@@ -35,6 +35,9 @@ html2pdf -page-width 91 -page-height 55 input.html   # カスタムページサ�
 html2pdf -scale 0.95 input.html        # 内容を 95% に縮小
 html2pdf -e '<h1>Hello</h1>'           # HTML を直接指定。output.html と output.pdf を出力
 html2pdf -format png input.html        # input.png を出力（PNG 画像出力）
+cat doc.html | html2pdf -o - > doc.pdf   # 標準入力から標準出力へ
+html2pdf examples/*.html                 # 各ファイルを順に変換
+html2pdf -o outdir a.html b.html         # outdir は既存のディレクトリが必要
 ```
 
 Markdown ファイルは `md2pdf` で変換します。
@@ -45,6 +48,8 @@ go install github.com/kujirahand/html2pdf-go/cmd/md2pdf@latest
 md2pdf input.md                        # input.pdf を出力
 md2pdf -o out.pdf -margin 48 input.md
 md2pdf -css style.css input.md         # 既定のスタイルシートの後ろに自分の CSS を追加
+cat notes.md | md2pdf -o - > notes.pdf
+md2pdf notes/*.md
 ```
 
 フラグの一覧は [docs/reference-ja.md](docs/reference-ja.md)、Markdown の詳細は [docs/markdown-ja.md](docs/markdown-ja.md) を参照してください。
