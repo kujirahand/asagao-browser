@@ -190,7 +190,24 @@ func (f *family) path(bold, italic bool) string {
 	return f.bold
 }
 
-// FaceFor resolves a family and style, using base faces when no family matches.
+// FallbackFor returns the set's default face (same weight) when it has a
+// glyph for r and face does not; otherwise nil.
+func (s *FontSet) FallbackFor(face *Face, r rune, bold bool) *Face {
+	fb := s.Regular
+	if bold {
+		fb = s.Bold
+	}
+	if fb == nil || fb == face || (face != nil && face.GlyphID(r) != 0) || fb.GlyphID(r) == 0 {
+		return nil
+	}
+	return fb
+}
+
+// FaceFor returns the face for the first family in families that names an
+// installed font (case-insensitively), choosing its bold/italic face. The
+// generic name monospace resolves through monospace; other generic names
+// such as serif are skipped. If none match it returns the base face for
+// the requested style.
 func (s *FontSet) FaceFor(families []string, bold, italic bool) *Face {
 	for _, name := range families {
 		key := strings.ToLower(strings.TrimSpace(name))
@@ -481,6 +498,13 @@ func (s *FontSet) buildIndex() {
 			} else if sc := styleScore(f, "regular"); fam.regular == "" || sc < regScore[key] {
 				fam.regular, regScore[key] = p, sc
 			}
+		}
+	}
+	// A family whose files are all italic/oblique would otherwise resolve
+	// to nothing for plain text; keep them as its regular/bold candidates.
+	for _, fam := range s.index {
+		if fam.regular == "" && fam.bold == "" {
+			fam.regular, fam.bold = fam.italic, fam.boldItalic
 		}
 	}
 }

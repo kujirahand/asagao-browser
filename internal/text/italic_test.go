@@ -104,3 +104,34 @@ func TestBaseItalicAutoResolution(t *testing.T) {
 		t.Errorf("bold italic auto slot, got %v", f)
 	}
 }
+
+// A family with only italic files still resolves for plain text (the
+// pre-italic behavior) instead of falling back to an unrelated base family.
+func TestItalicOnlyFamilyKeepsRegularCandidates(t *testing.T) {
+	dir := t.TempDir()
+	for name, data := range map[string][]byte{"regular.ttf": goregular.TTF, "italic.ttf": goitalic.TTF} {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fs, err := LoadFontSet([]string{dir}, filepath.Join(dir, "regular.ttf"), "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Remove the upright file so the family has only an italic face.
+	if err := os.Remove(filepath.Join(dir, "regular.ttf")); err != nil {
+		t.Fatal(err)
+	}
+	fs.once.Do(fs.buildIndex)
+	if len(fs.index) != 1 {
+		t.Fatalf("index = %v, want one family", fs.index)
+	}
+	for key, fam := range fs.index {
+		if fam.regular == "" {
+			t.Fatalf("italic-only family %q has no regular candidate", key)
+		}
+		if f := fs.FaceFor([]string{key}, false, false); f == nil || f == fs.Regular {
+			t.Fatalf("FaceFor(%q) fell back to the base face", key)
+		}
+	}
+}
