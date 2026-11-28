@@ -194,9 +194,6 @@ func main() {
 
 		FontFileBold: *fontBold,
 	}
-	if !inline {
-		opts.FileName = filepath.Base(input)
-	}
 	if *pageWidth > 0 {
 		opts.PageWidth = mmToPt(*pageWidth)
 	}
@@ -209,6 +206,10 @@ func main() {
 	failed := false
 	for _, job := range jobs {
 		opts.BaseDir = job.BaseDir
+		opts.FileName = ""
+		if job.Input != "" {
+			opts.FileName = filepath.Base(job.Input)
+		}
 		outFormat, _ := resolveFormat(*format, job.Output)
 		var src []byte
 		var err error
