@@ -164,19 +164,45 @@ func (l *layouter) loadImage(src string) (string, *imgInfo) {
 }
 
 // imageBox sizes an <img>; it returns nil if the image cannot be used.
+// The intrinsic size is the pixel size × 0.75. A positive width, height, or
+// both overrides that: one side keeps the aspect ratio, and both sides are
+// used as given (the image is stretched; object-fit is not applied). A
+// percentage height is ignored because the parent height is indefinite, and
+// a non-positive length is treated as unspecified.
 func (l *layouter) imageBox(st *css.Style, src string, cw float64) *imgBox {
 	path, info := l.loadImage(src)
 	if !info.ok {
 		return nil
 	}
 	w, h := float64(info.w)*0.75, float64(info.h)*0.75
-	if st.Width != nil {
-		nw := st.Width.Resolve(st.FontSize.Value, css.RootFontSize, cw)
-		if nw > 0 {
-			w, h = nw, nw*float64(info.h)/float64(info.w)
-		}
+	fs := st.FontSize.Value
+	nw, haveW := usedLength(st.Width, fs, cw, true)
+	nh, haveH := usedLength(st.Height, fs, 0, false)
+	switch {
+	case haveW && haveH:
+		w, h = nw, nh
+	case haveW:
+		w = nw
+		h = nw * float64(info.h) / float64(info.w)
+	case haveH:
+		h = nh
+		w = nh * float64(info.w) / float64(info.h)
 	}
 	return &imgBox{path: path, dir: l.opt.BaseDir, w: w, h: h}
+}
+
+// usedLength resolves l when it is a usable size. Percentages are usable
+// only when allowPercent is set: width refers to the containing block, and
+// height does not.
+func usedLength(l *css.Length, fontSize, percentBase float64, allowPercent bool) (float64, bool) {
+	if l == nil || (l.Unit == css.UnitPercent && !allowPercent) {
+		return 0, false
+	}
+	v := l.Resolve(fontSize, css.RootFontSize, percentBase)
+	if v <= 0 {
+		return 0, false
+	}
+	return v, true
 }
 
 func isSpace(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f' }

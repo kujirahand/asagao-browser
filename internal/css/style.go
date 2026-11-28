@@ -34,7 +34,7 @@ type Style struct {
 	BorderColor    [4]Color
 	BorderStyle    [4]string // "none", "solid", "dashed", "dotted" or "double"
 	Width          *Length   // nil means auto
-	Height         *Length   // nil means auto; only iframe uses it
+	Height         *Length   // nil means auto; used by iframe, table cells, and images
 	PageBreakAfter bool
 	// BorderRadiusX and BorderRadiusY are the horizontal and vertical corner
 	// radii, ordered top-left, top-right, bottom-right, bottom-left.

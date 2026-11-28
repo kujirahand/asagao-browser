@@ -1,8 +1,11 @@
 package raster
 
 import (
+	"bytes"
+	"encoding/base64"
 	"image"
 	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -168,6 +171,97 @@ func TestRenderClip(t *testing.T) {
 	}
 	if got := imgs[0].NRGBAAt(150, 50); got != (color.NRGBA{R: 255, G: 255, B: 255, A: 255}) {
 		t.Errorf("outside clip = %v, want white", got)
+	}
+}
+
+func redPNGDataURI(t *testing.T, w, h int) string {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetRGBA(x, y, color.RGBA{R: 255, A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
+// inkBounds is the bounding box of non-white pixels.
+func inkBounds(img *image.NRGBA) (image.Rectangle, bool) {
+	b := img.Bounds()
+	minX, minY := b.Max.X, b.Max.Y
+	maxX, maxY := b.Min.X, b.Min.Y
+	found := false
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			c := img.NRGBAAt(x, y)
+			if c.R == 255 && c.G == 255 && c.B == 255 {
+				continue
+			}
+			found = true
+			if x < minX {
+				minX = x
+			}
+			if y < minY {
+				minY = y
+			}
+			if x+1 > maxX {
+				maxX = x + 1
+			}
+			if y+1 > maxY {
+				maxY = y + 1
+			}
+		}
+	}
+	if !found {
+		return image.Rectangle{}, false
+	}
+	return image.Rect(minX, minY, maxX, maxY), true
+}
+
+func TestRenderImageDrawnSize(t *testing.T) {
+	fonts := testFonts(t)
+	uri := redPNGDataURI(t, 40, 20)
+	// 40×20 px is 30×15 pt. scale 1 maps points to pixels.
+	cases := []struct {
+		name  string
+		style string
+		w, h  int
+	}{
+		{"height only", `height:80px`, 120, 60},
+		{"width and height", `width:80px;height:80px`, 60, 60},
+		{"width only", `width:80px`, 60, 30},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			doc, err := dom.Parse(strings.NewReader(
+				`<body style="margin:0"><img src="` + uri + `" style="` + c.style + `"></body>`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			styles := css.ComputeStyles(doc, nil)
+			pages, err := layout.Layout(doc, styles, fonts, layout.Options{PageWidth: 400, PageHeight: 300})
+			if err != nil {
+				t.Fatal(err)
+			}
+			imgs, err := Render(pages, fonts, "", false, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(imgs) != 1 {
+				t.Fatalf("got %d pages, want 1", len(imgs))
+			}
+			box, ok := inkBounds(imgs[0])
+			if !ok {
+				t.Fatal("image was not drawn")
+			}
+			if box.Dx() != c.w || box.Dy() != c.h {
+				t.Errorf("drawn size = %dx%d, want %dx%d", box.Dx(), box.Dy(), c.w, c.h)
+			}
+		})
 	}
 }
 
