@@ -27,6 +27,11 @@ func TestPlan(t *testing.T) {
 		{name: "file stdin", args: []string{"a", "-"}, bad: true},
 		{name: "batch file output", args: []string{"a", "b"}, out: "out.pdf", bad: true},
 		{name: "batch stdout", args: []string{"a", "b"}, out: "-", bad: true},
+		{name: "same derived output", args: []string{"a.html", "a.xhtml"}, bad: true},
+		{name: "output equals later input", args: []string{"a.html", "a.pdf"}, bad: true},
+		{name: "output equals own input", args: []string{"input.pdf"}, bad: true},
+		{name: "batch default outputs", args: []string{"a.html", "b.html"}, want: []Job{{Input: "a.html", BaseDir: ".", Output: "a.pdf"}, {Input: "b.html", BaseDir: ".", Output: "b.pdf"}}},
+		{name: "directory distinct names", args: []string{"x/a.html", "y/b.html"}, out: dir, want: []Job{{Input: "x/a.html", BaseDir: "x", Output: filepath.Join(dir, "a.pdf")}, {Input: "y/b.html", BaseDir: "y", Output: filepath.Join(dir, "b.pdf")}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := Plan(tc.inline, tc.args, tc.out, tc.pipe)
