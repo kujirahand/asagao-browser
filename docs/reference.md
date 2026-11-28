@@ -199,7 +199,7 @@ Any property not listed here is ignored.
 | `display` | any keyword | Layout recognizes `none`, `block`, `list-item`, `table`, `table-row-group`, `table-row`, `table-cell`, `table-caption`. Every other value (`inline`, `inline-block`, `flex`, `grid`, ...) is treated as inline. Not validated. |
 | `font-size` | length, or `xx-small` `x-small` `small` `medium` `large` `x-large` `xx-large` `smaller` `larger` | Keywords: 9, 10, 13, 16, 18, 24, 32px; `smaller` = 0.8333em, `larger` = 1.2em. A unitless number or negative value is ignored. Inherited. |
 | `font-weight` | `bold`, `bolder`, `normal`, `lighter`, number | `bold`/`bolder` = 700, `normal`/`lighter` = 400. A number of 700 or more is drawn bold, otherwise regular (only two faces exist). Inherited. |
-| `font-family` | comma-separated family names | Quotes (`'` or `"`) and surrounding whitespace are stripped from each name. Names are tried in order against the family names of installed fonts (case-insensitive, name table only, not file names); the first match is used, in its bold face for bold text. The generic name `monospace` resolves the way a web browser's fixed-font default does, by OS and UI locale: MS Gothic on Japanese Windows, Courier New on English Windows, Osaka-Mono on Japanese macOS, Courier on English macOS, and on Linux the usual fontconfig choices (Noto Sans Mono CJK JP for Japanese; DejaVu Sans Mono or Liberation Mono otherwise). The locale is read from LC_ALL, LC_CTYPE, then LANG; when it cannot be determined, the Japanese and Western candidates for the OS are both tried. If none of those browser defaults is installed, any installed family whose name contains "Mono" is used (Japanese-capable ones preferred), and with no monospace font at all, the base font is used. If the resolved monospace font has no Japanese glyphs, Japanese text set in it is not drawn. The other generic names (`serif`, `sans-serif`, `cursive`, `fantasy`, `system-ui`, `ui-serif`, `ui-sans-serif`, `ui-monospace`, `ui-rounded`) are skipped. With no match, the base font is used. Inherited. |
+| `font-family` | comma-separated family names | Quotes (`'` or `"`) and surrounding whitespace are stripped from each name. Names are tried in order against the family names of installed fonts (case-insensitive, name table only, not file names); the first match is used, in its bold face for bold text. The generic name `monospace` resolves the way a web browser's fixed-font default does, by OS and UI locale: MS Gothic on Japanese Windows, Courier New on English Windows, Osaka-Mono on Japanese macOS, Courier on English macOS, and on Linux the usual fontconfig choices (Noto Sans Mono CJK JP for Japanese; DejaVu Sans Mono or Liberation Mono otherwise). The locale is read from LC_ALL, LC_CTYPE, then LANG; when it cannot be determined, the Japanese and Western candidates for the OS are both tried. If none of those browser defaults is installed, any installed family whose name contains "Mono" is used (Japanese-capable ones preferred), and with no monospace font at all, the base font is used. Whatever font is resolved, a character it has no glyph for is drawn per character with the base font (same weight) when the base font has one, so Japanese text in `<pre>` or `<code>` still shows when the monospace font has no Japanese glyphs; characters neither font covers are not drawn. The other generic names (`serif`, `sans-serif`, `cursive`, `fantasy`, `system-ui`, `ui-serif`, `ui-sans-serif`, `ui-monospace`, `ui-rounded`) are skipped. With no match, the base font is used. Inherited. |
 | `color` | color | Inherited. Also the default border color. |
 | `background-color` | color | Drawn on blocks, tables, rows (`tr`) and cells. Also drawn behind inline elements, per line. |
 | `background` | shorthand | Only the first color token is used; everything else (images, position, ...) is ignored. The values `transparent` and `none` clear the background. |
@@ -264,7 +264,7 @@ The initial font size is 16px (12pt). Elements not covered by these rules (for e
 
 ## 9. Layout behavior notes
 
-**Blocks.** `width` sets the content width; padding and border are added outside it. Vertical margins collapse between adjacent block siblings (the larger one wins); there is no parent/child margin collapsing, and negative margins do not collapse. `height`, `min-*` and `max-*` do not exist (except that `height` works on an `iframe` box), so heights always follow the content. A block with a background or border that fits on one page is kept on one page.
+**Blocks.** `width` sets the content width; padding and border are added outside it. Vertical margins collapse between adjacent block siblings (the larger one wins); there is no parent/child margin collapsing, and negative margins do not collapse. `height`, `min-*` and `max-*` do not exist (except that `height` works on an `iframe` box and as a minimum row height on a table cell), so heights always follow the content. A block with a background or border that fits on one page is kept on one page.
 
 **Inline content.** Inline elements affect only their text: `color`, `font-size`, `font-weight`, underline and `line-height`. Margin, padding and border on inline elements are ignored, but `background-color` is drawn behind the text run (split per line when it wraps). Whitespace (including newlines, even in `pre`) collapses to single spaces; leading spaces in a line are dropped. `&nbsp;` is kept and does not break. Block-level elements inside inline content start a new line.
 
@@ -283,7 +283,7 @@ The initial font size is 16px (12pt). Elements not covered by these rules (for e
 - Cells are placed left to right; `colspan` makes a cell span columns. There is no `rowspan`. A table of more than 10000 columns, or a document whose layout work exceeds a fixed budget (for example deeply nested tables), makes the conversion fail.
 - Column widths: a cell `width` (including the attribute) fixes its column (content width plus padding and border); `%` widths are used when the table has a `width`, or when an auto-width table has to shrink. Other columns get their max-content width; surplus space is shared equally, and when space is short columns shrink toward their min-content width. Spanning cells only widen columns that are too narrow.
 - A table without `width` is as wide as its content, up to the available width. With a `width`, if every column has a fixed width they are scaled to fill it.
-- Cell content is always vertically centered. Row height is the tallest cell.
+- Cell content is always vertically centered. Row height is the tallest cell. A cell `height` (absolute lengths; a percentage is ignored) is a border-box minimum for the row: taller content still wins.
 - Each cell draws its own borders; there is no `border-collapse` or `border-spacing`, so adjacent cell borders do not merge.
 - A table is centered when its `text-align` (inherited) is `center` and it is narrower than its container. `margin: auto` does not center it.
 
@@ -344,14 +344,15 @@ Functions: `Convert(src []byte, w io.Writer, opts *Options) error` and `ConvertF
 ### CLI
 
 ```
-html2pdf [flags] input.html
+html2pdf [flags] [input.html ... | -]
 html2pdf [flags] -e '<html>'
+md2pdf [flags] [input.md ... | -]
 ```
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `-e` | none | HTML source given directly instead of an input file; it is also written to `output.html` in the current directory. Relative paths resolve against the current directory. Cannot be combined with an input file. |
-| `-o` | input name with `.pdf` (`output.pdf` with `-e`) | Output PDF path. |
+| `-e` | none | Inline HTML, also written to `output.html` in the current directory. Cannot be combined with stdin or input files. |
+| `-o` | input name with `.pdf` (`output.pdf` for stdin and `-e`) | Output path, existing directory, or `-` for stdout. |
 | `-page-size` | `A4` | `A4`, `A5` or `Letter`. |
 | `-page-width` | `0` | Page width in millimetres (`Options.PageWidth`). Overrides the width of `-page-size`; `0` keeps the named size. Must be positive. |
 | `-page-height` | `0` | Page height in millimetres (`Options.PageHeight`). Overrides the height of `-page-size`; `0` keeps the named size. Must be positive. |
@@ -368,6 +369,8 @@ html2pdf [flags] -e '<html>'
 | `-png-scale` | 2 | Rasterization scale for `-format png`, relative to 72-dpi points (2 = 144 dpi). |
 | `-verbose` | off | Print the font directories searched and the fonts used to standard error. |
 
+`-e` is available only in `html2pdf`; `md2pdf` also accepts `-css` to append a stylesheet. Both CLIs read stdin for input `-`, or when no file is given and stdin is a pipe or redirected file. Stdin does not write `output.html`. `-e`, stdin, and input files cannot be combined; a pipe is ignored when `-e` or files are given. `-o -` writes to stdout; logs and errors go to stderr. A single-page PNG can be written to stdout, but a multi-page PNG is an error. Batch conversion reports failures on stderr, continues with remaining files, and exits non-zero if any failed. With multiple inputs, `-o` must be an existing directory. An existing directory also works for a single input, stdin, or `-e`.
+
 The CLI collects the font directories and passes them as `Options.FontDirs`, in this order: `-font-dirs`, then the environment variable `HTML2PDF_FONT_DIRS` (the OS path list format: `:` on Unix, `;` on Windows), then the operating system's font directories. Directories collected earlier take priority, and a repeated directory keeps its first position. `-font-dirs` no longer replaces the standard directories; it adds directories that are searched first. With `-verbose`, each directory is printed before conversion as `font dir [flag|env|os]: <path>`, and each resolved font after conversion as `font: <family or (default)> (bold) -> <path>`.
 
-The CLI sets `BaseDir` to the input file's directory. `PageWidth` and `PageHeight` are set from `-page-width` and `-page-height`, converted from millimetres to points. Flags may appear before or after the input file.
+The CLI sets `BaseDir` to the input file's directory, or the current directory for stdin and `-e`. `PageWidth` and `PageHeight` are set from `-page-width` and `-page-height`, converted from millimetres to points. Flags may appear before or after the input file.
