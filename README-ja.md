@@ -48,6 +48,7 @@ go install github.com/kujirahand/html2pdf-go/cmd/md2pdf@latest
 md2pdf input.md                        # input.pdf を出力
 md2pdf -o out.pdf -margin 48 input.md
 md2pdf -css style.css input.md         # 既定のスタイルシートの後ろに自分の CSS を追加
+md2pdf -footer "{title}  —  {page}/{pages}" input.md   # ページ番号付きフッター
 cat notes.md | md2pdf -o - > notes.pdf
 md2pdf notes/*.md
 ```

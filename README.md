@@ -48,6 +48,7 @@ go install github.com/kujirahand/html2pdf-go/cmd/md2pdf@latest
 md2pdf input.md                        # writes input.pdf
 md2pdf -o out.pdf -margin 48 input.md
 md2pdf -css style.css input.md         # appends your CSS after the default stylesheet
+md2pdf -footer "{title}  —  {page}/{pages}" input.md   # footer with page numbers
 cat notes.md | md2pdf -o - > notes.pdf
 md2pdf notes/*.md
 ```
