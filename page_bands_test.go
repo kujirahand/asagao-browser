@@ -18,7 +18,7 @@ import (
 
 func TestPageBands(t *testing.T) {
 	skipWithoutFonts(t)
-	fonts, err := text.LoadFontSet(nil, "", "")
+	fonts, err := text.LoadFontSet(nil, "", "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestPageBands(t *testing.T) {
 
 func TestBandMarginsAndPagination(t *testing.T) {
 	skipWithoutFonts(t)
-	fonts, _ := text.LoadFontSet(nil, "", "")
+	fonts, _ := text.LoadFontSet(nil, "", "", "", "")
 	doc, _ := dom.Parse(strings.NewReader(`<style>body { margin: 0 } p { margin: 0 }</style><p>first</p><page-break><p>second</p><page-break>`))
 	styles := css.ComputeStyles(doc, nil)
 	layoutPages := func(m float64, enabled bool) []*layout.Page {

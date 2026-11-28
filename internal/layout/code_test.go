@@ -22,11 +22,11 @@ func textItems(pages []*Page) []TextItem {
 // Runes the monospace face lacks are drawn with the default face instead of
 // tofu, and ASCII keeps the monospace face.
 func TestCodeCJKFallback(t *testing.T) {
-	fonts, err := text.LoadFontSet(nil, "", "")
+	fonts, err := text.LoadFontSet(nil, "", "", "", "")
 	if err != nil {
 		t.Skipf("no system font available: %v", err)
 	}
-	mono := fonts.FaceFor([]string{"monospace"}, false)
+	mono := fonts.FaceFor([]string{"monospace"}, false, false)
 	const jp = "こんにちは"
 	if fonts.Regular.GlyphID('こ') == 0 || mono.GlyphID('こ') != 0 {
 		t.Skip("needs a default face with Japanese glyphs and a monospace face without")
@@ -56,11 +56,11 @@ func TestCodeCJKFallback(t *testing.T) {
 
 // Code the monospace face fully covers stays a single item with that face.
 func TestCodeASCIISingleFace(t *testing.T) {
-	fonts, err := text.LoadFontSet(nil, "", "")
+	fonts, err := text.LoadFontSet(nil, "", "", "", "")
 	if err != nil {
 		t.Skipf("no system font available: %v", err)
 	}
-	mono := fonts.FaceFor([]string{"monospace"}, false)
+	mono := fonts.FaceFor([]string{"monospace"}, false, false)
 	items := textItems(layoutWithFonts(t, `<body><pre>x := 1</pre></body>`, Options{}, fonts))
 	if len(items) != 1 || items[0].Face != mono {
 		t.Errorf("got %d items %v, want one item with the monospace face", len(items), items)

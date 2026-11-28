@@ -25,7 +25,7 @@ func addPageBands(pages []*layout.Page, fonts *text.FontSet, opts *Options, titl
 		return
 	}
 	date := now().Local().Format("2006-01-02")
-	face := fonts.FaceFor(nil, false)
+	face := fonts.FaceFor(nil, false, false)
 	for i, page := range pages {
 		scale := page.Scale
 		if scale <= 0 {

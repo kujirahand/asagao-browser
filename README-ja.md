@@ -61,7 +61,7 @@ md2pdf notes/*.md
 - CSS: クラス・ID・要素・子孫セレクタ、フォント・色・背景・margin と padding・罫線（`border-radius` を含む）・`width`・`text-align`・`line-height`、`page-break-after` による改ページ。全一覧: [docs/reference-ja.md](docs/reference-ja.md)。
 - Markdown: 見出し、太字、リスト（入れ子・タスクリストを含む）、引用、コードブロック、GFM の表、水平線、リンク、画像、生の HTML。全一覧: [docs/markdown-ja.md](docs/markdown-ja.md)。
 
-未対応: `float`、`position`、flex・grid レイアウト、`@media` / `@font-face`、属性セレクタと擬似クラス、斜体、JavaScript。
+未対応: `float`、`position`、flex・grid レイアウト、`@media` / `@font-face`、属性セレクタと擬似クラス、JavaScript。
 
 ## ドキュメント
 

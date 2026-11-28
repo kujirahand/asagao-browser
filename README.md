@@ -61,7 +61,7 @@ The full flag list is in [docs/reference.md](docs/reference.md), and the Markdow
 - CSS: class, ID, element and descendant selectors; fonts, colors, backgrounds, margin and padding, borders (including `border-radius`), `width`, `text-align` and `line-height`; page breaks through `page-break-after`. Full list: [docs/reference.md](docs/reference.md).
 - Markdown: headings, bold, lists (including nested and task lists), blockquotes, code blocks, GFM tables, horizontal rules, links, images and raw HTML. Full list: [docs/markdown.md](docs/markdown.md).
 
-Not supported: `float`, `position`, flex and grid layout, `@media` / `@font-face`, attribute selectors and pseudo-classes, italic, and JavaScript.
+Not supported: `float`, `position`, flex and grid layout, `@media` / `@font-face`, attribute selectors and pseudo-classes, and JavaScript.
 
 ## Documentation
 
