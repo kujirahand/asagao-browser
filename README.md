@@ -81,6 +81,7 @@ Not supported: `float`, `position`, flex and grid layout, `@media` / `@font-face
 ## Documentation
 
 - [Tutorial](docs/tutorial.md): convert one HTML file to PDF with the CLI.
+- [FAQ](docs/faq.md): task-based answers — page breaks, paper size, margins, tables, fonts and more.
 - [Library guide](docs/library.md): use html2pdf-go as a Go library.
 - [Support reference](docs/reference.md): supported HTML elements, CSS and conversion options.
 - [Markdown](docs/markdown.md): how Markdown is converted (md2pdf).

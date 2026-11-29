@@ -81,6 +81,7 @@ md2pdf notes/*.md
 ## ドキュメント
 
 - [チュートリアル](docs/tutorial-ja.md): CLI で HTML ファイルを 1 つ PDF に変換する手順。
+- [FAQ](docs/faq-ja.md): 目的から引ける逆引きの回答集 — 改ページ、用紙サイズ、余白、表、フォントなど。
 - [ライブラリガイド](docs/library-ja.md): Go ライブラリとしての使い方。
 - [対応範囲リファレンス](docs/reference-ja.md): 対応する HTML 要素・CSS・変換オプション。
 - [Markdown](docs/markdown-ja.md): Markdown の変換（md2pdf）の解説。
