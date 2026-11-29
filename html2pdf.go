@@ -37,6 +37,8 @@ type FontUse struct {
 
 // Options configures a conversion.
 type Options struct {
+	// NoRepeatThead disables repeating thead on continuation pages; the zero value repeats it.
+	NoRepeatThead bool
 	// OnWarning receives aggregated warnings after conversion, including on errors.
 	OnWarning func(Warning)
 	// Title, Author and Subject override corresponding HTML metadata when nonempty.
@@ -167,6 +169,7 @@ func Convert(src []byte, w io.Writer, opts *Options) error {
 		Scale:      opts.Scale,
 
 		AllowExternalFiles: opts.AllowExternalFiles,
+		NoRepeatThead:      opts.NoRepeatThead,
 
 		MarginTop:    bandMargin(opts.Margin, opts.Header),
 		MarginRight:  opts.Margin,
@@ -255,6 +258,7 @@ func ConvertPNG(src []byte, opts *Options, scale float64) ([][]byte, error) {
 		Scale:      opts.Scale,
 
 		AllowExternalFiles: opts.AllowExternalFiles,
+		NoRepeatThead:      opts.NoRepeatThead,
 
 		MarginTop:    bandMargin(opts.Margin, opts.Header),
 		MarginRight:  opts.Margin,
