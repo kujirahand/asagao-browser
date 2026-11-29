@@ -114,3 +114,80 @@ func checkOutputs(jobs []Job) error {
 	}
 	return nil
 }
+
+// stripPageSuffix removes a trailing -<digits> from base, the page number a
+// multi-page PNG output inserts before .png. It reports whether one was removed.
+func stripPageSuffix(base string) (string, bool) {
+	i := strings.LastIndexByte(base, '-')
+	if i < 0 || i == len(base)-1 {
+		return base, false
+	}
+	for _, r := range base[i+1:] {
+		if r < '0' || r > '9' {
+			return base, false
+		}
+	}
+	return base[:i], true
+}
+
+// pngOverlap reports whether PNG outputs derived from the bases a and b can
+// name the same file: equal bases, or one being the other plus -<digits>.
+func pngOverlap(a, b string) bool {
+	if a == b {
+		return true
+	}
+	if s, ok := stripPageSuffix(a); ok && s == b {
+		return true
+	}
+	if s, ok := stripPageSuffix(b); ok && s == a {
+		return true
+	}
+	return false
+}
+
+// CheckPNGOutputs rejects plans where PNG output of two jobs could write the
+// same file, or could overwrite an input file. A job with output base B writes
+// B.png (one page) or B-1.png, B-2.png, ... (several pages); the page count is
+// unknown before conversion, so every such name is treated as possible.
+// Stdout outputs are skipped.
+func CheckPNGOutputs(jobs []Job) error {
+	// bases holds comparable keys; disp holds the same bases as given on the
+	// command line, for error messages (like checkOutputs).
+	var bases, disp []string
+	for _, j := range jobs {
+		if j.Output == "-" {
+			continue
+		}
+		base := strings.TrimSuffix(j.Output, filepath.Ext(j.Output))
+		bases = append(bases, pathKey(base))
+		disp = append(disp, base)
+	}
+	for i := range bases {
+		for k := i + 1; k < len(bases); k++ {
+			if pngOverlap(bases[i], bases[k]) {
+				child := disp[k]
+				if len(bases[i]) > len(bases[k]) {
+					child = disp[i]
+				}
+				return fmt.Errorf("multiple inputs write to the same PNG output %s.png", child)
+			}
+		}
+	}
+	for _, j := range jobs {
+		if j.Input == "" || j.Stdin || j.Inline {
+			continue
+		}
+		in := pathKey(j.Input)
+		if !strings.EqualFold(filepath.Ext(in), ".png") {
+			continue
+		}
+		inBase := strings.TrimSuffix(in, filepath.Ext(in))
+		for _, b := range bases {
+			if pngOverlap(inBase, b) {
+				dispBase := strings.TrimSuffix(j.Input, filepath.Ext(j.Input))
+				return fmt.Errorf("PNG output %s.png would overwrite the input %s", dispBase, j.Input)
+			}
+		}
+	}
+	return nil
+}

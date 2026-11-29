@@ -44,7 +44,7 @@ html2pdf -o out.pdf -page-size A4 input.html
 html2pdf -page-size B5 -margin 36 -margin-left 72 input.html   # JIS B5、左余白だけ広く
 html2pdf -page-width 91 -page-height 55 input.html   # カスタムページサイズ（ミリメートル）
 html2pdf -scale 0.95 input.html        # 内容を 95% に縮小
-html2pdf -e '<h1>Hello</h1>'           # HTML を直接指定。output.html と output.pdf を出力
+html2pdf -e '<h1>Hello</h1>'           # HTML を直接指定。output.pdf を出力
 html2pdf -format png input.html        # input.png を出力（PNG 画像出力）
 cat doc.html | html2pdf -o - > doc.pdf   # 標準入力から標準出力へ
 html2pdf examples/*.html                 # 各ファイルを順に変換
