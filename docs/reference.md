@@ -22,6 +22,37 @@ This manual lists what html2pdf-go supports. Everything here is taken from the s
 
 An unnamed `@page` rule sets the page size and the page margins when `Options` and the CLI do not set them.
 
+It is simple to write: just put `@page` inside a `<style>` element in the HTML. The following example makes the pages A5 landscape with a 15mm margin on every side.
+
+```html
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @page {
+    size: A5 landscape;
+    margin: 15mm;
+  }
+</style>
+</head>
+<body>
+  <h1>Heading</h1>
+  <p>This document is printed as A5 landscape with a 15mm margin.</p>
+</body>
+</html>
+```
+
+To set a margin for one side only, add a property such as `margin-top`.
+
+```css
+@page {
+  size: A4;
+  margin: 20mm 15mm;      /* 20mm top and bottom, 15mm left and right */
+  margin-bottom: 25mm;    /* override just the bottom margin with 25mm */
+}
+```
+
 `size` accepts:
 
 - a named size, optionally with `landscape` or `portrait` in either order: `A4`, `A4 landscape`, `landscape A4`
