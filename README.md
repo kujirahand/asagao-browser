@@ -38,7 +38,10 @@ html2pdf -format png input.html        # writes input.png (PNG image output)
 cat doc.html | html2pdf -o - > doc.pdf   # stdin to stdout
 html2pdf examples/*.html                 # converts each file in turn
 html2pdf -o outdir a.html b.html         # outdir must be an existing directory
+html2pdf -title "Report" -author "Jane Doe" input.html   # sets the PDF metadata
 ```
+
+PDF output includes clickable links (external URLs and in-page `#anchor`s), heading bookmarks and document metadata (`-title`, `-author`, `-subject`; `-bookmarks=false` disables the bookmarks). See [docs/reference.md](docs/reference.md).
 
 Markdown files are converted with `md2pdf`:
 

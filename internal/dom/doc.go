@@ -36,6 +36,9 @@ type Document struct {
 	Body *Node
 	// Title is the text of the first title element.
 	Title string
+	// Author, Subject and Keywords come from <meta name="author">,
+	// <meta name="description"> and <meta name="keywords">.
+	Author, Subject, Keywords string
 	// Frameset is the first <frameset> element, or nil for a normal document.
 	Frameset *Node
 	// StylesheetText holds the contents of all <style> elements in document order.
@@ -89,6 +92,30 @@ func Parse(r io.Reader) (*Document, error) {
 							if t.Type == html.TextNode {
 								doc.Title += t.Data
 							}
+						}
+					}
+				case "meta":
+					var name, content string
+					for _, a := range c.Attr {
+						switch strings.ToLower(a.Key) {
+						case "name":
+							name = strings.ToLower(strings.TrimSpace(a.Val))
+						case "content":
+							content = a.Val
+						}
+					}
+					switch name {
+					case "author":
+						if doc.Author == "" {
+							doc.Author = content
+						}
+					case "description":
+						if doc.Subject == "" {
+							doc.Subject = content
+						}
+					case "keywords":
+						if doc.Keywords == "" {
+							doc.Keywords = content
 						}
 					}
 				case "style":

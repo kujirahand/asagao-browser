@@ -46,7 +46,9 @@ type seg struct {
 	// bg is the background color of the innermost inline ancestor that has
 	// one, or nil. background-color is not inherited by the cascade, so
 	// collect tracks it separately for the inline background painting.
-	bg *css.Color
+	bg   *css.Color
+	href string
+	id   string
 }
 
 type imgBox struct {
@@ -61,10 +63,12 @@ type imgInfo struct {
 }
 
 type cellr struct {
-	r   rune
-	st  *css.Style
-	img *imgBox
-	bg  *css.Color // inline background from seg, nil for none
+	r    rune
+	st   *css.Style
+	img  *imgBox
+	bg   *css.Color // inline background from seg, nil for none
+	href string
+	id   string
 }
 
 type para struct {
@@ -73,27 +77,50 @@ type para struct {
 }
 
 // collect appends the inline content of n to out.
-func (l *layouter) collect(n *dom.Node, out *[]seg) { l.collectBg(n, out, nil) }
+func (l *layouter) collect(n *dom.Node, out *[]seg) { l.collectBg(n, out, nil, "", "") }
 
 // collectBg is collect with the inline background in effect at n: the
 // background color of the nearest inline ancestor that sets one. A
 // block-level element's own background is painted by the block code, so it
 // does not become the inline background of its children.
-func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color) {
+func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href, id string) {
 	if n.IsText() {
-		*out = append(*out, seg{kind: segText, text: n.Text, st: l.styles.Style(n), bg: bg})
+		if l.pendingID != "" && strings.TrimSpace(n.Text) != "" {
+			// An empty anchor such as <a id="x"></a> has no glyphs of its
+			// own; its target is the next visible text.
+			if id == "" {
+				id = l.pendingID
+			}
+			l.pendingID = ""
+		}
+		*out = append(*out, seg{kind: segText, text: n.Text, st: l.styles.Style(n), bg: bg, href: href, id: id})
 		return
 	}
 	st := l.styles.Style(n)
 	if st.Display == "none" {
 		return
 	}
+	if !isBlockLevel(st.Display) {
+		anchor := n.Attr["id"]
+		if anchor == "" && n.Tag == "a" {
+			anchor = n.Attr["name"]
+		}
+		if anchor != "" {
+			id = anchor
+			if len(n.Children) == 0 && l.pendingID == "" {
+				l.pendingID = anchor
+			}
+		}
+	}
+	if n.Tag == "a" {
+		href = n.Attr["href"]
+	}
 	switch n.Tag {
 	case "br":
 		*out = append(*out, seg{kind: segBr, st: st})
 		return
 	case "img":
-		*out = append(*out, seg{kind: segImg, text: n.Attr["src"], st: st, bg: bg})
+		*out = append(*out, seg{kind: segImg, text: n.Attr["src"], st: st, bg: bg, href: href, id: id})
 		return
 	case "iframe":
 		// Only a block-level iframe is drawn (see flow); its fallback
@@ -107,7 +134,7 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color) {
 		bg = st.BackgroundColor
 	}
 	for _, c := range n.Children {
-		l.collectBg(c, out, bg)
+		l.collectBg(c, out, bg, href, id)
 	}
 	if block {
 		*out = append(*out, seg{kind: segSoft, st: st})
@@ -217,11 +244,11 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 			for _, r := range s.text {
 				if isSpace(r) {
 					if len(cur) > 0 && cur[len(cur)-1].r != ' ' {
-						cur = append(cur, cellr{r: ' ', st: s.st, bg: s.bg})
+						cur = append(cur, cellr{r: ' ', st: s.st, bg: s.bg, href: s.href, id: s.id})
 					}
 					continue
 				}
-				cur = append(cur, cellr{r: r, st: s.st, bg: s.bg})
+				cur = append(cur, cellr{r: r, st: s.st, bg: s.bg, href: s.href, id: s.id})
 			}
 		case segBr:
 			out = append(out, para{cells: cur, endSt: s.st})
@@ -233,7 +260,7 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 			cur = nil
 		case segImg:
 			if box := l.imageBox(s.st, s.text, cw); box != nil {
-				cur = append(cur, cellr{r: objChar, st: s.st, img: box, bg: s.bg})
+				cur = append(cur, cellr{r: objChar, st: s.st, img: box, bg: s.bg, href: s.href, id: s.id})
 			}
 		}
 	}
@@ -261,6 +288,8 @@ func (l *layouter) advance(c cellr) float64 {
 
 // inline lays out an inline run as line boxes inside the block style bst.
 func (l *layouter) inline(segs []seg, bst *css.Style, x, y, cw float64) float64 {
+	var lastY float64
+	laid := false
 	for _, p := range l.paragraphs(segs, cw) {
 		rs := make([]rune, len(p.cells))
 		adv := make([]float64, len(p.cells))
@@ -272,8 +301,20 @@ func (l *layouter) inline(segs []seg, bst *css.Style, x, y, cw float64) float64 
 			spans = [][2]int{{0, 0}}
 		}
 		for _, sp := range spans {
+			lastY, laid = y, true
 			y = l.line(p.cells[sp[0]:sp[1]], adv[sp[0]:sp[1]], p.endSt, bst, x, y, cw)
 		}
+	}
+	// An empty element at the end of the run (<span id="x"></span>) found no
+	// later text in this run, so its target is the last line laid out.
+	if l.pendingID != "" {
+		if !laid {
+			// No line at all (<a id="top"></a> before a block): the target
+			// is the flow position where the run would have started.
+			lastY = y
+		}
+		l.emit(prim{kind: pTarget, x: x, y: lastY, w: lastY, id: l.pendingID})
+		l.pendingID = ""
 	}
 	return y
 }
@@ -333,6 +374,31 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 		}
 		l.emit(prim{kind: pFill, x: bx, y: baseline - rAsc, w: w, h: rAsc + rDesc, color: *bg})
 		bx += w
+		i = j
+	}
+
+	// Record the first visible position of inline IDs.
+	ax := x0
+	for i, c := range cells {
+		if c.id != "" && (i == 0 || cells[i-1].id != c.id) {
+			l.emit(prim{kind: pTarget, x: ax, y: y, w: y, id: c.id})
+		}
+		ax += adv[i]
+	}
+
+	// Record contiguous linked cells separately on each laid-out line.
+	lx := x0
+	for i := 0; i < len(cells); {
+		href := cells[i].href
+		j, width := i, 0.0
+		for j < len(cells) && cells[j].href == href {
+			width += adv[j]
+			j++
+		}
+		if href != "" && width > 0 {
+			l.emit(prim{kind: pLink, x: lx, y: y, w: width, h: asc + desc, text: href})
+		}
+		lx += width
 		i = j
 	}
 
