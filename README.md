@@ -35,8 +35,6 @@ See the sample catalog [examples/README.md](examples/README.md) (in Japanese) fo
 ## Using the CLI
 
 ```sh
-go install github.com/kujirahand/html2pdf-go/cmd/html2pdf@latest
-
 html2pdf input.html                    # writes input.pdf
 html2pdf -o out.pdf -page-size A4 input.html
 html2pdf -page-size B5 -margin 36 -margin-left 72 input.html   # JIS B5, wider left margin
