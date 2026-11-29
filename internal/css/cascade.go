@@ -11,6 +11,8 @@ import (
 // Computed maps document nodes to their computed styles.
 type Computed struct {
 	styles map[*dom.Node]*Style
+	// Page is the merged unnamed @page rule from the author stylesheets.
+	Page Page
 }
 
 // Style returns the computed style of n. Nodes outside the computed tree get
@@ -110,7 +112,9 @@ func ComputeStylesW(doc *dom.Document, stylesheetText []string, w *warn.Collecto
 	c := &Computed{styles: map[*dom.Node]*Style{}}
 	var author []rule
 	for _, t := range stylesheetText {
-		author = append(author, parseSheetW(t, w)...)
+		rules, pg := parseSheetW(t, w)
+		author = append(author, rules...)
+		c.Page.merge(pg)
 	}
 	root := defaultStyle()
 	root.finish()

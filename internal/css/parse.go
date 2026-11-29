@@ -101,51 +101,38 @@ func parseDecls(s string) []decl {
 	return out
 }
 
-func parseSheet(src string) []rule { return parseSheetW(src, nil) }
+func parseSheet(src string) []rule {
+	rules, _ := parseSheetW(src, nil)
+	return rules
+}
 
-func parseSheetW(src string, w *warn.Collector) []rule {
+func parseSheetW(src string, w *warn.Collector) ([]rule, Page) {
 	s := stripComments(src)
 	var rules []rule
+	var page Page
 	for {
 		s = strings.TrimSpace(s)
 		if s == "" {
-			return rules
+			return rules, page
 		}
 		open := strings.IndexByte(s, '{')
 		if s[0] == '@' {
-			if w != nil {
-				end := strings.IndexFunc(s, func(r rune) bool {
-					return !(r == '@' || r == '-' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9')
-				})
-				if end < 0 {
-					end = len(s)
-				}
-				key := strings.ToLower(s[:end])
-				if key != "@charset" && key != "@namespace" {
-					w.Add("css-at-rule", key, "unsupported CSS at-rule: "+key)
-				}
-			}
+			key := atKeyword(s)
 			semi := strings.IndexByte(s, ';')
 			if semi >= 0 && (open < 0 || semi < open) {
+				warnAtRule(w, key)
 				s = s[semi+1:]
 				continue
 			}
-		}
-		if open < 0 {
-			return rules
-		}
-		depth, end := 0, -1
-		for i := open; i < len(s); i++ {
-			if s[i] == '{' {
-				depth++
-			} else if s[i] == '}' {
-				depth--
-				if depth == 0 {
-					end = i
-					break
-				}
+			if open < 0 {
+				warnAtRule(w, key)
+				return rules, page
 			}
 		}
+		if open < 0 {
+			return rules, page
+		}
+		end := skipBraceBlock(s, open)
 		if end < 0 {
 			end = len(s)
 		}
@@ -160,6 +147,14 @@ func parseSheetW(src string, w *warn.Collector) []rule {
 			s = ""
 		}
 		if strings.HasPrefix(prelude, "@") {
+			// An unnamed @page rule contributes its size and margin.
+			// Named pages and selectors such as :left are ignored.
+			// Nested margin boxes are skipped inside parsePageBody.
+			if isPlainPage(prelude) {
+				page.merge(parsePageBody(body))
+			} else {
+				warnAtRule(w, atKeyword(prelude))
+			}
 			continue
 		}
 		r := rule{decls: parseDecls(body)}
@@ -173,6 +168,29 @@ func parseSheetW(src string, w *warn.Collector) []rule {
 		}
 		rules = append(rules, r)
 	}
+}
+
+// atKeyword returns the leading at-rule name, such as "@media", in lower case.
+func atKeyword(s string) string {
+	end := strings.IndexFunc(s, func(r rune) bool {
+		return !(r == '@' || r == '-' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9')
+	})
+	if end < 0 {
+		end = len(s)
+	}
+	return strings.ToLower(s[:end])
+}
+
+func warnAtRule(w *warn.Collector, key string) {
+	if w == nil || key == "@charset" || key == "@namespace" {
+		return
+	}
+	w.Add("css-at-rule", key, "unsupported CSS at-rule: "+key)
+}
+
+// isPlainPage reports an unnamed @page prelude with no page selector.
+func isPlainPage(prelude string) bool {
+	return strings.EqualFold(strings.TrimSpace(prelude), "@page")
 }
 
 func parseSelector(s string) selector {
