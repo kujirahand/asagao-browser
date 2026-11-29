@@ -34,6 +34,8 @@ See the sample catalog [examples/README.md](examples/README.md) (in Japanese) fo
 
 ## Using the CLI
 
+You can generate a PDF from HTML/CSS. Run the html2pdf command as follows:
+
 ```sh
 html2pdf input.html                    # writes input.pdf
 html2pdf -o out.pdf -page-size A4 input.html

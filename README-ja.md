@@ -34,6 +34,8 @@ go install github.com/kujirahand/html2pdf-go/cmd/html2pdf@latest
 
 ## CLI の使い方
 
+HTML/CSSからPDFを生成できます。次のようにhtml2pdfコマンドを実行します。
+
 ```sh
 html2pdf input.html                    # input.pdf を出力
 html2pdf -o out.pdf -page-size A4 input.html
