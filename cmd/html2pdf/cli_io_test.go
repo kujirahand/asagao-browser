@@ -114,7 +114,25 @@ func TestInputOutputAndBatch(t *testing.T) {
 	if _, e, c := run("", "-e", "<p>y</p>", "-o", "inline.pdf"); c != 0 {
 		t.Fatalf("inline: %d %s", c, e)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "output.html")); err != nil {
-		t.Fatalf("-e did not write output.html: %v", err)
+	if _, err := os.Stat(filepath.Join(dir, "output.html")); !os.IsNotExist(err) {
+		t.Fatalf("-e wrote output.html: %v", err)
+	}
+
+	pngDir := filepath.Join(dir, "png")
+	if err := os.Mkdir(pngDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	twoPages := `<p>one</p><div style="page-break-before:always"></div><p>two</p>`
+	if err := os.WriteFile(filepath.Join(dir, "p.html"), []byte(twoPages), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "p-1.html"), []byte("<p>x</p>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, e, c := run("", "-format", "png", "-o", pngDir, "p.html", "p-1.html"); c != 2 {
+		t.Fatalf("png collision: %d %s", c, e)
+	}
+	if entries, _ := os.ReadDir(pngDir); len(entries) != 0 {
+		t.Fatalf("png collision wrote %d files", len(entries))
 	}
 }

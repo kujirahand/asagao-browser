@@ -5,6 +5,41 @@ import (
 	"testing"
 )
 
+func TestCheckPNGOutputs(t *testing.T) {
+	out := func(outputs ...string) []Job {
+		var jobs []Job
+		for _, o := range outputs {
+			jobs = append(jobs, Job{Output: o})
+		}
+		return jobs
+	}
+	for _, tc := range []struct {
+		name string
+		jobs []Job
+		bad  bool
+	}{
+		{name: "numbered after plain", jobs: out("a.pdf", "a-1.pdf"), bad: true},
+		{name: "plain after numbered", jobs: out("a-1.pdf", "a.pdf"), bad: true},
+		{name: "high page number", jobs: out("a.pdf", "a-2.pdf"), bad: true},
+		{name: "same directory", jobs: out("dir/a.pdf", "dir/a-1.pdf"), bad: true},
+		{name: "distinct names", jobs: out("a.pdf", "b.pdf")},
+		{name: "non-numeric suffix", jobs: out("a.pdf", "a-b.pdf")},
+		{name: "numbered siblings", jobs: out("a-1.pdf", "a-2.pdf")},
+		{name: "different directories", jobs: out("x/a.pdf", "y/a-1.pdf")},
+		{name: "input a.png", jobs: []Job{{Input: "a.png", Output: "a.pdf"}, {Input: "b.html", Output: "b.pdf"}}, bad: true},
+		{name: "input a-3.png", jobs: []Job{{Input: "a.html", Output: "a.pdf"}, {Input: "a-3.png", Output: "c.pdf"}}, bad: true},
+		{name: "input png elsewhere", jobs: []Job{{Input: "z.png", Output: "a.pdf"}}},
+		{name: "stdout skipped", jobs: out("-", "-")},
+		{name: "stdout beside file", jobs: out("-", "a.pdf")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := CheckPNGOutputs(tc.jobs); (err != nil) != tc.bad {
+				t.Fatalf("error = %v, want error %v", err, tc.bad)
+			}
+		})
+	}
+}
+
 func TestPlan(t *testing.T) {
 	dir := t.TempDir()
 	for _, tc := range []struct {

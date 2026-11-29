@@ -78,14 +78,34 @@ func pngPaths(output string, n int) []string {
 	return paths
 }
 
-// writePNGs writes the pages to the files named by pngPaths.
-func writePNGs(output string, pages [][]byte) error {
-	for i, path := range pngPaths(output, len(pages)) {
+// writePNGs writes the pages to the files named by pngPaths. written holds the
+// files already written by earlier jobs; if any name is in it, nothing is
+// written. The names written are added to it.
+func writePNGs(output string, pages [][]byte, written map[string]bool) error {
+	paths := pngPaths(output, len(pages))
+	keys := make([]string, len(paths))
+	for i, path := range paths {
+		keys[i] = pngKey(path)
+		if written[keys[i]] {
+			return fmt.Errorf("%s was already written by another input", path)
+		}
+	}
+	for i, path := range paths {
 		if err := os.WriteFile(path, pages[i], 0o644); err != nil {
 			return err
 		}
+		written[keys[i]] = true
 	}
 	return nil
+}
+
+// pngKey returns a comparable form of path: absolute and cleaned, or just
+// cleaned when the absolute path cannot be determined.
+func pngKey(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		return filepath.Clean(abs)
+	}
+	return filepath.Clean(path)
 }
 
 // resolveFormat decides the output format: an explicit -format wins;
@@ -137,7 +157,7 @@ func main() {
 	author := flag.String("author", "", "document author")
 	subject := flag.String("subject", "", "document subject")
 	showVersion := flag.Bool("version", false, "print version and exit")
-	htmlSrc := flag.String("e", "", "HTML source given directly instead of an input file; it is also written to output.html")
+	htmlSrc := flag.String("e", "", "HTML source given directly instead of an input file")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: html2pdf [flags] [input ... | -]")
 		fmt.Fprintln(os.Stderr, "       html2pdf [flags] -e '<html>'")
@@ -178,11 +198,13 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if inline {
-		// Keep the inline source for debugging, as before.
-		if err := os.WriteFile("output.html", []byte(*htmlSrc), 0o644); err != nil {
-			fmt.Fprintf(os.Stderr, "html2pdf: %v\n", err)
-			os.Exit(1)
+	for _, job := range jobs {
+		if f, _ := resolveFormat(*format, job.Output); f == "png" {
+			if err := cliio.CheckPNGOutputs(jobs); err != nil {
+				fmt.Fprintf(os.Stderr, "html2pdf: %v\n", err)
+				os.Exit(2)
+			}
+			break
 		}
 	}
 
@@ -238,6 +260,7 @@ func main() {
 		opts.OnFontUse = func(u html2pdf.FontUse) { uses = append(uses, u) }
 	}
 	failed := false
+	writtenPNGs := map[string]bool{}
 	for _, job := range jobs {
 		opts.BaseDir = job.BaseDir
 		opts.FileName = ""
@@ -265,7 +288,7 @@ func main() {
 						_, err = os.Stdout.Write(pages[0])
 					}
 				} else {
-					err = writePNGs(job.Output, pages)
+					err = writePNGs(job.Output, pages, writtenPNGs)
 				}
 			}
 		} else if err == nil {

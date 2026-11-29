@@ -44,7 +44,7 @@ html2pdf -o out.pdf -page-size A4 input.html
 html2pdf -page-size B5 -margin 36 -margin-left 72 input.html   # JIS B5, wider left margin
 html2pdf -page-width 91 -page-height 55 input.html   # custom page size in millimetres
 html2pdf -scale 0.95 input.html        # shrinks the content to 95%
-html2pdf -e '<h1>Hello</h1>'           # HTML given directly; writes output.html and output.pdf
+html2pdf -e '<h1>Hello</h1>'           # HTML given directly; writes output.pdf
 html2pdf -format png input.html        # writes input.png (PNG image output)
 cat doc.html | html2pdf -o - > doc.pdf   # stdin to stdout
 html2pdf examples/*.html                 # converts each file in turn
