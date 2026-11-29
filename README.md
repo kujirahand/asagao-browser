@@ -8,6 +8,8 @@ A library and CLI for converting HTML/CSS/Markdown to PDF. By supporting the maj
 
 ## Install
 
+Open a command line (PowerShell on Windows, or a terminal on macOS/Linux) and run the command below to install.
+
 ```sh
 # Linux / macOS
 curl -fsSL https://raw.githubusercontent.com/kujirahand/html2pdf-go/main/scripts/install.sh | sh
@@ -20,15 +22,21 @@ irm https://raw.githubusercontent.com/kujirahand/html2pdf-go/main/scripts/instal
 
 The binaries are unsigned, so downloading them in a browser makes the OS block them (Gatekeeper / SmartScreen); installing with these scripts avoids that, and they verify the SHA-256 checksum before installing.
 
+If you have Go installed, you can install it with the following command:
+
+```sh
+go install github.com/kujirahand/html2pdf-go/cmd/html2pdf@latest
+```
+
 ## Examples
 
 See the sample catalog [examples/README.md](examples/README.md) (in Japanese) for the kinds of PDFs it can create.
 
 ## Using the CLI
 
-```sh
-go install github.com/kujirahand/html2pdf-go/cmd/html2pdf@latest
+You can generate a PDF from HTML/CSS. Run the html2pdf command as follows:
 
+```sh
 html2pdf input.html                    # writes input.pdf
 html2pdf -o out.pdf -page-size A4 input.html
 html2pdf -page-size B5 -margin 36 -margin-left 72 input.html   # JIS B5, wider left margin
