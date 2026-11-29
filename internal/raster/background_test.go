@@ -104,3 +104,22 @@ func TestBackgroundImagePixels(t *testing.T) {
 		t.Errorf("outside the clip = %+v, want white", c)
 	}
 }
+
+// The same background URL is decoded once, however many times it is painted.
+func TestBackgroundDecodedOnce(t *testing.T) {
+	uri := solidURI(t, 4, 4, color.NRGBA{R: 255, A: 255})
+	r := &renderer{
+		scale:  1,
+		k:      1,
+		dst:    image.NewNRGBA(image.Rect(0, 0, 8, 8)),
+		images: map[string]image.Image{},
+		failed: map[string]error{},
+	}
+	it := layout.BackgroundImageItem{Src: uri, W: 8, H: 8, TileW: 4, TileH: 4, RepeatX: true, RepeatY: true}
+	for i := 0; i < 5; i++ {
+		r.background(it)
+	}
+	if r.totalPixels != 16 {
+		t.Fatalf("decoded pixels = %d, want 16", r.totalPixels)
+	}
+}

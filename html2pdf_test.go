@@ -3,7 +3,9 @@ package html2pdf
 import (
 	"bytes"
 	"encoding/base64"
+	"fmt"
 	"image"
+	"image/color"
 	"image/gif"
 	"image/jpeg"
 	pngpkg "image/png"
@@ -13,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/kujirahand/html2pdf-go/internal/text"
+	"golang.org/x/image/font/gofont/goregular"
 )
 
 func skipWithoutFonts(t *testing.T) {
@@ -150,6 +153,54 @@ func TestConvertBackgroundImage(t *testing.T) {
 	r, _, _, _ := decoded.At(4, 4).RGBA()
 	if r < 0x8000 {
 		t.Errorf("PNG background pixel = %+v, want red", decoded.At(4, 4))
+	}
+}
+
+// A thead background that repeats on every page is embedded once.
+func TestTheadBackgroundEmbeddedOnce(t *testing.T) {
+	dir := t.TempDir()
+	font := filepath.Join(dir, "regular.ttf")
+	if err := os.WriteFile(font, goregular.TTF, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	img := image.NewNRGBA(image.Rect(0, 0, 8, 8))
+	for y := 0; y < 8; y++ {
+		for x := 0; x < 8; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: 200, G: 40, B: 40, A: 255})
+		}
+	}
+	var png bytes.Buffer
+	if err := pngpkg.Encode(&png, img); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bg.png"), png.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	b.WriteString(`<table><thead><tr><th style="background-image:url(bg.png)">H</th></tr></thead><tbody>`)
+	for i := 0; i < 100; i++ {
+		fmt.Fprintf(&b, `<tr><td style="padding:8px">R%03d</td></tr>`, i)
+	}
+	b.WriteString(`</tbody></table>`)
+	opt := &Options{BaseDir: dir, FontFile: font, PageWidth: 280, PageHeight: 240, Margin: 16}
+	var buf bytes.Buffer
+	if err := Convert([]byte(b.String()), &buf, opt); err != nil {
+		t.Fatal(err)
+	}
+	pdf := buf.Bytes()
+	pages := bytes.Count(pdf, []byte("/Type /Page")) - bytes.Count(pdf, []byte("/Type /Pages"))
+	if pages < 3 {
+		t.Fatalf("pages = %d, want at least 3", pages)
+	}
+	if n := bytes.Count(pdf, []byte("/Subtype /Image")); n != 1 {
+		t.Fatalf("image objects = %d, want 1 across %d pages", n, pages)
+	}
+	pngs, err := ConvertPNG([]byte(b.String()), opt, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pngs) != pages {
+		t.Fatalf("PNG pages = %d, PDF pages = %d", len(pngs), pages)
 	}
 }
 

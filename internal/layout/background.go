@@ -43,8 +43,10 @@ func (l *layouter) emitBackground(st *css.Style, boxX, boxY, boxW, boxH float64,
 }
 
 // bgPrim builds a background-image primitive. The image is loaded with the
-// same rules as <img>. The tile is sized against the padding box and
-// positioned from its top-left; the clip is the border box.
+// same rules and the same per-source cache as <img> (see loadImage), so
+// repeating a thead background on later pages does not read it again. The
+// tile is sized against the padding box and positioned from its top-left;
+// the clip is the border box.
 func (l *layouter) bgPrim(st *css.Style, boxX, boxY, boxW, boxH float64, bm boxm, rx, ry [4]float64) (prim, bool) {
 	if st.BackgroundImage == "" || !(boxW > 0) || !(boxH > 0) {
 		return prim{}, false

@@ -62,7 +62,7 @@ The full flag list is in [docs/reference.md](docs/reference.md), and the Markdow
 ## Supported HTML/CSS/Markdown
 
 - HTML: document structure (`div`, `section`, `center`, `page-break`, ...), headings and paragraphs, lists, tables (including nested ones), images (PNG/JPEG/GIF), and frames (`frameset`, `iframe`). Full list: [docs/reference.md](docs/reference.md).
-- CSS: class, ID, element and descendant selectors; fonts, colors, background colors and images, margin and padding, borders (including `border-radius`), `width` and `height` (on images, `iframe`, and table cells), `text-align` and `line-height`; page breaks through `page-break-after`. Full list: [docs/reference.md](docs/reference.md).
+- CSS: class, ID, element and descendant selectors; fonts, colors, background colors and images (the same image URL is read once per document during layout, including a `thead` background repeated on later pages), margin and padding, borders (including `border-radius`), `width` and `height` (on images, `iframe`, and table cells), `text-align` and `line-height`; page breaks through `page-break-after`. Full list: [docs/reference.md](docs/reference.md).
 - Markdown: headings, bold, lists (including nested and task lists), blockquotes, code blocks, GFM tables, horizontal rules, links, images and raw HTML. Full list: [docs/markdown.md](docs/markdown.md).
 
 Not supported: `float`, `position`, flex and grid layout, `@media` / `@font-face`, attribute selectors and pseudo-classes, and JavaScript.
