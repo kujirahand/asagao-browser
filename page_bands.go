@@ -13,6 +13,15 @@ import (
 
 var now = time.Now
 
+// chosenMargin returns the per-side margin when it is set, otherwise
+// the common margin. Zero means unspecified.
+func chosenMargin(individual, common float64) float64 {
+	if individual != 0 {
+		return individual
+	}
+	return common
+}
+
 func bandMargin(m float64, value string) float64 {
 	if value != "" && m < 24 {
 		return 24
@@ -33,12 +42,16 @@ func addPageBands(pages []*layout.Page, fonts *text.FontSet, opts *Options, titl
 		}
 		// Clip body ink to the reserved bands, including glyphs that extend
 		// beyond their line boxes and oversized content.
+		topM := chosenMargin(opts.MarginTop, opts.Margin)
+		rightM := chosenMargin(opts.MarginRight, opts.Margin)
+		bottomM := chosenMargin(opts.MarginBottom, opts.Margin)
+		leftM := chosenMargin(opts.MarginLeft, opts.Margin)
 		top, bottom := 0.0, 0.0
 		if opts.Header != "" {
-			top = bandMargin(opts.Margin, opts.Header)
+			top = bandMargin(topM, opts.Header)
 		}
 		if opts.Footer != "" {
-			bottom = bandMargin(opts.Margin, opts.Footer)
+			bottom = bandMargin(bottomM, opts.Footer)
 		}
 		height := math.Max(0, page.Height-top-bottom)
 		page.Items = append([]layout.Item{layout.ClipItem{X: 0, Y: top / scale, W: page.Width / scale, H: height / scale}}, page.Items...)
@@ -52,7 +65,7 @@ func addPageBands(pages []*layout.Page, fonts *text.FontSet, opts *Options, titl
 			}
 			value := strings.NewReplacer("{page}", fmt.Sprint(i+1), "{pages}", fmt.Sprint(len(pages)), "{title}", title, "{date}", date, "{file}", opts.FileName).Replace(b.value)
 			value = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ", "\t", " ").Replace(value)
-			width := page.Width - 2*opts.Margin
+			width := page.Width - leftM - rightM
 			if width < 0 {
 				width = 0
 			}
@@ -75,13 +88,18 @@ func addPageBands(pages []*layout.Page, fonts *text.FontSet, opts *Options, titl
 					value = string(runes) + "…"
 				}
 			}
-			band := bandMargin(opts.Margin, b.value)
+			side := topM
+			if !b.top {
+				side = bottomM
+			}
+			band := bandMargin(side, b.value)
 			center := band / 2
 			if !b.top {
 				center = page.Height - band/2
 			}
 			baseline := center + (face.Ascent(9)-face.Descent(9))/2
-			page.Items = append(page.Items, layout.TextItem{Text: value, X: (page.Width - face.Measure(value, 9)) / 2 / scale, Y: baseline / scale, Size: 9 / scale, Face: face, Color: css.Color{R: 0x44 / 255.0, G: 0x44 / 255.0, B: 0x44 / 255.0}})
+			x := leftM + (width-face.Measure(value, 9))/2
+			page.Items = append(page.Items, layout.TextItem{Text: value, X: x / scale, Y: baseline / scale, Size: 9 / scale, Face: face, Color: css.Color{R: 0x44 / 255.0, G: 0x44 / 255.0, B: 0x44 / 255.0}})
 		}
 	}
 }

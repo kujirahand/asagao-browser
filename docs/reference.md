@@ -14,9 +14,51 @@ This manual lists what html2pdf-go supports. Everything here is taken from the s
 - `@import` is skipped, in external CSS files too.
 - `<script>` is dropped, and no JavaScript runs.
 - CSS comments (`/* ... */`) are stripped. Unknown properties and invalid values are silently ignored.
-- At-rule blocks (`@media`, `@page`, `@font-face`, `@keyframes`, ...) are skipped entirely, including the rules nested inside them.
+- At-rule blocks (`@media`, `@font-face`, `@keyframes`, ...) are skipped entirely, including the rules nested inside them. An unnamed `@page` rule is the exception: its `size` and `margin` (including `margin-top`, `margin-right`, `margin-bottom`, and `margin-left`) are applied, and margin boxes nested inside it are skipped. See "Page box (`@page`)" below.
 - `!important` is stripped from the value but has **no effect** on priority.
 - The keywords `inherit`, `initial` and `unset`, `var()` and `calc()` are not supported.
+
+### Page box (`@page`)
+
+An unnamed `@page` rule sets the page size and the page margins when `Options` and the CLI do not set them.
+
+`size` accepts:
+
+- a named size, optionally with `landscape` or `portrait` in either order: `A4`, `A4 landscape`, `landscape A4`
+- `landscape` or `portrait` alone, which uses A4 when no other size is set
+- one length (a square page) or two lengths (width, then height), such as `10cm 20cm`
+
+Lengths use the same units as other CSS lengths (`px`, `pt`, `mm`, `cm`, `in`, `em`, `rem`). Percentages and `auto` are ignored.
+
+`margin` takes one to four values, like a CSS margin. `margin-top`, `margin-right`, `margin-bottom` and `margin-left` override one side. `auto` is 0. A percentage is ignored.
+
+Priority, highest first:
+
+1. An explicit `Options` value, or a CLI flag that was actually passed.
+2. `@page`.
+3. The default: A4, and a page margin of 0 (the `body` element's own margin is separate).
+
+An empty `PageSize` and a margin of 0 are unspecified, not an explicit A4 or an explicit zero. On the CLI, omitting `-page-size` leaves the size unspecified, so `@page` can replace the default A4; passing `-page-size A4` overrides `@page`. `-page-width` and `-page-height`, when greater than 0, override that dimension. `MarginTop`, `MarginRight`, `MarginBottom` and `MarginLeft` (and `-margin-top`, `-margin-right`, `-margin-bottom`, `-margin-left`) override `Margin` on that side when they are not 0. A per-side value of 0 does not force that side to 0 while `Margin` or `@page` sets another value.
+
+`Options.Landscape` / `-landscape` swaps the page once and wins over an `@page` `portrait` or `landscape` keyword. When it is left false, an `@page` `landscape` keyword still applies. Setting both `PageWidth` and `PageHeight` uses those dimensions as given and ignores `Landscape` and an `@page` `size`.
+
+Named pages and page selectors (`@page :left`, `:right`, `:first`, `:blank`, or a named page) are ignored. Nested margin boxes (`@top-center`, `@bottom-left`, and the others) are skipped; they do not draw headers or footers and do not stop conversion. An `@page` rule nested inside another at-rule, such as `@media`, is not read. A frame document is still laid out in its cell with no page margin; its own `@page` rule is not applied.
+
+| Name | Width × height (pt) | Definition |
+|---|---|---|
+| `A3` | 841.89 × 1190.55 | 297 × 420 mm |
+| `A4` | 595.28 × 841.89 | 210 × 297 mm |
+| `A5` | 419.53 × 595.28 | 148 × 210 mm |
+| `A6` | 297.64 × 419.53 | 105 × 148 mm |
+| `B4` | 728.50 × 1031.81 | JIS 257 × 364 mm |
+| `B5` | 515.91 × 728.50 | JIS 182 × 257 mm |
+| `B6` | 362.83 × 515.91 | JIS 128 × 182 mm |
+| `Letter` | 612 × 792 | 8.5 × 11 in |
+| `Legal` | 612 × 1008 | 8.5 × 14 in |
+| `Tabloid` | 792 × 1224 | 11 × 17 in |
+| `Executive` | 522 × 756 | 7.25 × 10.5 in |
+
+Points for the A sizes and the JIS B sizes are millimetres × 72 / 25.4, rounded to 0.01 pt. `Letter`, `Legal`, `Tabloid` and `Executive` are exact inch sizes. Names are case-insensitive. Any other name is an error.
 
 ## 2. Supported HTML elements
 
@@ -329,7 +371,7 @@ The initial font size is 16px (12pt). Elements not covered by these rules (for e
 - Tables: `border-collapse`, `border-spacing`, `cellspacing`/`cellpadding`, table `caption`, `colgroup`/`col`, `vertical-align` in cells, `table-layout`, `border-radius` on cells.
 - Lists: `list-style`, `list-style-type`, `ol start`, custom markers.
 - Backgrounds: gradients (`linear-gradient`, `radial-gradient`, and the repeating and conic forms), more than one background layer, `background-attachment`, `background-clip`, `background-origin`, `background-repeat` of `space` and `round`, the edge-offset form of `background-position` (`right 10px bottom 20px`), and background images on inline elements.
-- Selectors and rules: attribute selectors, pseudo-classes, pseudo-elements, `>` `+` `~`, `@media`, `@import`, `@page`, `@font-face`, `!important` priority, `inherit`/`initial`, `var()`, `calc()`.
+- Selectors and rules: attribute selectors, pseudo-classes, pseudo-elements, `>` `+` `~`, `@media`, `@import`, `@page` selectors and margin boxes (`:left`, `:right`, `:first`, `@top-center`, ...), `@font-face`, `!important` priority, `inherit`/`initial`, `var()`, `calc()`.
 - Other: remote CSS, remote frames, remote images, SVG, forms, JavaScript, `page-break-before`/`page-break-inside`.
 
 ## 11. Conversion options
@@ -347,9 +389,9 @@ PDF links use one rectangle per line. Block IDs target the top of the box; inlin
 | Field | Type | Meaning |
 |---|---|---|
 | `NoRepeatThead` | bool | Set to true to disable repeated table headings. The default false repeats them. |
-| `PageSize` | string | `A4` (595.28 × 841.89pt), `A5` (419.53 × 595.28pt) or `Letter` (612 × 792pt); case-insensitive. Empty = `A4`. Other names are an error. |
-| `PageWidth`, `PageHeight` | float64 (points) | Custom size. If both are greater than 0 they are used as given and `PageSize` and `Landscape` are ignored. If only one is set, the other comes from `PageSize`. |
-| `Landscape` | bool | Swaps width and height of the `PageSize` size. |
+| `PageSize` | string | Named size from the table under "Page box (`@page`)". Case-insensitive. Empty means unspecified: an `@page` `size` is used when present, otherwise A4. A non-empty value overrides `@page`. Any other name is an error. |
+| `PageWidth`, `PageHeight` | float64 (points) | Custom size. If both are greater than 0 they are used as given and `PageSize`, `Landscape` and an `@page` `size` are ignored. If only one is set, the other comes from the named size (`PageSize`, otherwise `@page`, otherwise A4). |
+| `Landscape` | bool | Swaps width and height once. `true` wins over an `@page` orientation keyword. `false` still honors an `@page` `landscape` keyword when `PageSize` is empty. Ignored when both `PageWidth` and `PageHeight` are set. |
 | `BaseDir` | string | Directory against which relative paths (images, stylesheets, frame documents) resolve. Unless `AllowExternalFiles` is set, these files must lie inside it. |
 | `Title`, `Author`, `Subject` | string | Nonempty values override the corresponding HTML metadata. |
 | `NoBookmarks` | bool | Disable heading bookmarks; default false. |
@@ -360,7 +402,8 @@ PDF links use one rectangle per line. Block IDs target the top of the box; inlin
 | `FontFileBold` | string | Path of the bold face. If `FontFile` is set without `FontFileBold`, bold text uses the regular face. An unreadable file is an error. |
 | `FontFileItalic`, `FontFileBoldItalic` | string | Italic and bold italic paths. When omitted, automatic discovery and upright fallback apply as described above. Invalid paths are errors. |
 | `Scale` | float64 | Shrinks (below 1) or enlarges (above 1) the content. 0 or less means 1.0; NaN or infinity is an error. |
-| `Margin` | float64 (points) | Page margin on all four sides. 0 = no margin (the `body` still has its own 8px margin). |
+| `Margin` | float64 (points) | Page margin on every side that has no individual margin. 0 means unspecified: an `@page` margin is used when the document sets one, otherwise there is no page margin (the `body` still has its own 8px margin). |
+| `MarginTop`, `MarginRight`, `MarginBottom`, `MarginLeft` | float64 (points) | Override `Margin` and `@page` on that side. 0 means unspecified, so it does not force the side to 0. |
 | `Header`, `Footer` | string | Header and footer templates; empty disables drawing. |
 | `FileName` | string | Input file name used for `{file}`. |
 | `MarkdownCSS` | string | Extra CSS appended after `DefaultMarkdownCSS`. Used only by `ConvertMarkdown` and `ConvertMarkdownFile`; see [markdown.md](markdown.md). |
@@ -381,15 +424,16 @@ md2pdf [flags] [input.md ... | -]
 |---|---|---|
 | `-e` | none | Inline HTML, also written to `output.html` in the current directory. Cannot be combined with stdin or input files. |
 | `-o` | input name with `.pdf` (`output.pdf` for stdin and `-e`) | Output path, existing directory, or `-` for stdout. |
-| `-page-size` | `A4` | `A4`, `A5` or `Letter`. |
+| `-page-size` | `A4` | Named size from the table under "Page box (`@page`)": `A3`, `A4`, `A5`, `A6`, `B4`, `B5`, `B6` (JIS), `Letter`, `Legal`, `Tabloid`, `Executive`. The default is not explicit. Omitting the flag lets an `@page` `size` apply; passing the flag, including `-page-size A4`, overrides `@page`. |
 | `-repeat-thead` | `true` | Repeat table headings on continuation pages; set to `false` to disable. |
-| `-page-width` | `0` | Page width in millimetres (`Options.PageWidth`). Overrides the width of `-page-size`; `0` keeps the named size. Must be positive. |
-| `-page-height` | `0` | Page height in millimetres (`Options.PageHeight`). Overrides the height of `-page-size`; `0` keeps the named size. Must be positive. |
+| `-page-width` | `0` | Page width in millimetres (`Options.PageWidth`). Overrides the width of `-page-size` and of `@page`; `0` keeps the named size. Must be positive. |
+| `-page-height` | `0` | Page height in millimetres (`Options.PageHeight`). Overrides the height of `-page-size` and of `@page`; `0` keeps the named size. Must be positive. |
 | `-landscape` | off | Landscape orientation. |
 | `-bookmarks` | `true` | Include heading bookmarks. |
 | `-title`, `-author`, `-subject` | empty | Override document metadata. |
 | `-scale` | `1.0` | Content scale factor. |
-| `-margin` | `0` | Page margin in points, all sides. |
+| `-margin` | `0` | Page margin in points on every side that has no per-side margin. 0 is unspecified, so an `@page` margin still applies. Passing `-margin 0` is the same as omitting the flag. |
+| `-margin-top`, `-margin-right`, `-margin-bottom`, `-margin-left` | `0` | Per-side page margin in points. A non-zero value overrides `-margin` and `@page` on that side. 0 keeps `-margin` or `@page`. |
 | `-header` | empty | Header template (`Options.Header`). |
 | `-footer` | empty | Footer template (`Options.Footer`). |
 | `-font` | auto-detect | Regular font file (`Options.FontFile`). |
