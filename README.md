@@ -30,6 +30,8 @@ go install github.com/kujirahand/html2pdf-go/cmd/html2pdf@latest
 
 ## Examples
 
+As examples of converting HTML/CSS/Markdown to PDF, samples such as invoices, receipts, calendars, boarding passes, event invitations and cafe menus are provided. Start by taking a look at the samples.
+
 See the sample catalog [examples/README.md](examples/README.md) (in Japanese) for the kinds of PDFs it can create.
 
 ## Using the CLI
