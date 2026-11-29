@@ -1,0 +1,514 @@
+package css
+
+import "strings"
+
+// Background size kinds for Style.BackgroundSize.
+const (
+	BgSizeAuto = iota
+	BgSizeCover
+	BgSizeContain
+	BgSizeLengths
+)
+
+// setBackgroundColor applies background-color. transparent and none clear it.
+func (s *Style) setBackgroundColor(val string) {
+	for _, t := range splitTokens(val) {
+		if c, ok := ParseColor(t); ok {
+			c := c
+			s.BackgroundColor = &c
+			return
+		}
+	}
+	lv := strings.ToLower(strings.TrimSpace(val))
+	if lv == "transparent" || lv == "none" {
+		s.BackgroundColor = nil
+	}
+}
+
+// applyBackground applies the background shorthand. It resets every
+// background longhand, then reads one layer (color, one url(), repeat,
+// position and size). A comma-separated list uses only the first layer.
+// Attachment and box keywords are skipped; the engine always behaves as
+// scroll / border-box clip / padding-box origin.
+func (s *Style) applyBackground(val string) {
+	// An invalid shorthand is dropped whole, leaving earlier longhands alone.
+	if !backgroundValue(strings.ToLower(strings.TrimSpace(firstBgLayer(val)))) {
+		return
+	}
+	s.resetBackground()
+	tokens := splitTokens(firstBgLayer(spaceSlash(val)))
+	pre, size := splitBgSize(tokens)
+	if len(size) > 0 && len(size) <= 2 {
+		s.setBackgroundSize(strings.Join(size, " "))
+	}
+	var pos, rep []string
+	for _, t := range pre {
+		lt := strings.ToLower(t)
+		switch {
+		case lt == "none" || lt == "transparent":
+			// color and image are already at their initial values
+		case lt == "scroll" || lt == "fixed" || lt == "local" ||
+			lt == "border-box" || lt == "padding-box" || lt == "content-box":
+			// attachment, clip and origin are not applied
+		case isRepeatToken(lt):
+			rep = append(rep, lt)
+		case isPosKeyword(lt) || isBgLength(t):
+			pos = append(pos, t)
+		default:
+			if u, ok := parseCSSURL(t); ok {
+				if s.BackgroundImage == "" {
+					s.BackgroundImage = u
+				}
+				continue
+			}
+			if s.BackgroundColor == nil {
+				if c, ok := ParseColor(t); ok {
+					c := c
+					s.BackgroundColor = &c
+				}
+			}
+		}
+	}
+	if len(rep) > 0 && len(rep) <= 2 {
+		s.setBackgroundRepeat(strings.Join(rep, " "))
+	}
+	if len(pos) > 0 && len(pos) <= 2 {
+		s.setBackgroundPosition(strings.Join(pos, " "))
+	}
+}
+
+// setBackgroundImage applies background-image. Only none or a single url()
+// in the first layer is accepted; anything else leaves the value unchanged.
+func (s *Style) setBackgroundImage(val string) {
+	tokens := splitTokens(firstBgLayer(val))
+	if len(tokens) != 1 {
+		return
+	}
+	if strings.EqualFold(tokens[0], "none") {
+		s.BackgroundImage = ""
+		return
+	}
+	if u, ok := parseCSSURL(tokens[0]); ok {
+		s.BackgroundImage = u
+	}
+}
+
+// setBackgroundRepeat applies background-repeat. space and round are rejected.
+func (s *Style) setBackgroundRepeat(val string) bool {
+	ts := splitTokens(val)
+	if len(ts) == 0 || len(ts) > 2 {
+		return false
+	}
+	low := make([]string, len(ts))
+	for i, t := range ts {
+		low[i] = strings.ToLower(t)
+	}
+	if len(low) == 1 {
+		switch low[0] {
+		case "repeat":
+			s.BackgroundRepeatX, s.BackgroundRepeatY = true, true
+		case "no-repeat":
+			s.BackgroundRepeatX, s.BackgroundRepeatY = false, false
+		case "repeat-x":
+			s.BackgroundRepeatX, s.BackgroundRepeatY = true, false
+		case "repeat-y":
+			s.BackgroundRepeatX, s.BackgroundRepeatY = false, true
+		default:
+			return false
+		}
+		return true
+	}
+	var axes [2]bool
+	for i, t := range low {
+		switch t {
+		case "repeat":
+			axes[i] = true
+		case "no-repeat":
+			axes[i] = false
+		default:
+			return false
+		}
+	}
+	s.BackgroundRepeatX, s.BackgroundRepeatY = axes[0], axes[1]
+	return true
+}
+
+// setBackgroundPosition applies a one- or two-value background-position.
+// The three- and four-value forms are rejected.
+func (s *Style) setBackgroundPosition(val string) bool {
+	ts := splitTokens(val)
+	if len(ts) == 0 || len(ts) > 2 {
+		return false
+	}
+	center := Length{50, UnitPercent}
+	if len(ts) == 1 {
+		t := strings.ToLower(ts[0])
+		switch t {
+		case "left", "right", "center":
+			l, ok := posKeyword(t, true)
+			if !ok {
+				return false
+			}
+			s.BackgroundPosX, s.BackgroundPosY = l, center
+			return true
+		case "top", "bottom":
+			l, ok := posKeyword(t, false)
+			if !ok {
+				return false
+			}
+			s.BackgroundPosX, s.BackgroundPosY = center, l
+			return true
+		}
+		l, ok := ParseLength(ts[0])
+		if !ok {
+			return false
+		}
+		s.BackgroundPosX, s.BackgroundPosY = l, center
+		return true
+	}
+	x, y, ok := pairPosition(ts[0], ts[1])
+	if !ok {
+		return false
+	}
+	s.BackgroundPosX, s.BackgroundPosY = x, y
+	return true
+}
+
+// setBackgroundSize applies background-size.
+func (s *Style) setBackgroundSize(val string) bool {
+	ts := splitTokens(val)
+	if len(ts) == 0 || len(ts) > 2 {
+		return false
+	}
+	if len(ts) == 1 {
+		switch strings.ToLower(ts[0]) {
+		case "cover":
+			s.BackgroundSize = BgSizeCover
+			return true
+		case "contain":
+			s.BackgroundSize = BgSizeContain
+			return true
+		case "auto":
+			s.BackgroundSize = BgSizeAuto
+			s.BackgroundSizeWAuto, s.BackgroundSizeHAuto = true, true
+			return true
+		}
+		l, ok := ParseLength(ts[0])
+		if !ok || l.Value < 0 {
+			return false
+		}
+		s.BackgroundSize = BgSizeLengths
+		s.BackgroundSizeW, s.BackgroundSizeWAuto = l, false
+		s.BackgroundSizeH, s.BackgroundSizeHAuto = Length{}, true
+		return true
+	}
+	w, wAuto, okW := parseSizeAxis(ts[0])
+	h, hAuto, okH := parseSizeAxis(ts[1])
+	if !okW || !okH {
+		return false
+	}
+	if wAuto && hAuto {
+		s.BackgroundSize = BgSizeAuto
+		s.BackgroundSizeWAuto, s.BackgroundSizeHAuto = true, true
+		return true
+	}
+	s.BackgroundSize = BgSizeLengths
+	s.BackgroundSizeW, s.BackgroundSizeWAuto = w, wAuto
+	s.BackgroundSizeH, s.BackgroundSizeHAuto = h, hAuto
+	return true
+}
+
+func parseSizeAxis(t string) (Length, bool, bool) {
+	if strings.EqualFold(t, "auto") {
+		return Length{}, true, true
+	}
+	l, ok := ParseLength(t)
+	if !ok || l.Value < 0 {
+		return Length{}, false, false
+	}
+	return l, false, true
+}
+
+// spaceSlash inserts spaces around a `/` that is outside parentheses, so
+// `center/cover` splits into a position and a size.
+func spaceSlash(val string) string {
+	var b strings.Builder
+	depth := 0
+	for i := 0; i < len(val); i++ {
+		c := val[i]
+		switch c {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		}
+		if c == '/' && depth == 0 {
+			b.WriteString(" / ")
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+// firstBgLayer returns the text before the first comma that is outside
+// parentheses, so a multi-layer list keeps only its first layer.
+func firstBgLayer(val string) string {
+	depth := 0
+	for i := 0; i < len(val); i++ {
+		switch val[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				return val[:i]
+			}
+		}
+	}
+	return val
+}
+
+func hasBgComma(val string) bool {
+	return firstBgLayer(val) != val
+}
+
+// parseCSSURL parses a url() token, including quoted forms and surrounding
+// whitespace inside the parentheses. The returned string keeps its case.
+func parseCSSURL(tok string) (string, bool) {
+	t := strings.TrimSpace(tok)
+	if len(t) < 5 || !strings.EqualFold(t[:4], "url(") || t[len(t)-1] != ')' {
+		return "", false
+	}
+	inner := strings.TrimSpace(t[4 : len(t)-1])
+	if inner == "" {
+		return "", false
+	}
+	if len(inner) >= 2 {
+		q := inner[0]
+		if (q == '"' || q == '\'') && inner[len(inner)-1] == q {
+			inner = strings.TrimSpace(inner[1 : len(inner)-1])
+		} else if strings.ContainsAny(inner, " \t\n\r\"'") {
+			return "", false
+		}
+	}
+	if inner == "" {
+		return "", false
+	}
+	return inner, true
+}
+
+func isRepeatToken(t string) bool {
+	switch t {
+	case "repeat", "no-repeat", "repeat-x", "repeat-y":
+		return true
+	}
+	return false
+}
+
+func isPosKeyword(t string) bool {
+	switch t {
+	case "left", "right", "top", "bottom", "center":
+		return true
+	}
+	return false
+}
+
+func isBgLength(t string) bool {
+	_, ok := ParseLength(t)
+	return ok
+}
+
+func posKeyword(t string, horiz bool) (Length, bool) {
+	switch t {
+	case "left":
+		if !horiz {
+			return Length{}, false
+		}
+		return Length{0, UnitPercent}, true
+	case "right":
+		if !horiz {
+			return Length{}, false
+		}
+		return Length{100, UnitPercent}, true
+	case "top":
+		if horiz {
+			return Length{}, false
+		}
+		return Length{0, UnitPercent}, true
+	case "bottom":
+		if horiz {
+			return Length{}, false
+		}
+		return Length{100, UnitPercent}, true
+	case "center":
+		return Length{50, UnitPercent}, true
+	}
+	return Length{}, false
+}
+
+// pairPosition resolves two background-position tokens to x and y.
+func pairPosition(a, b string) (x, y Length, ok bool) {
+	la, lb := strings.ToLower(a), strings.ToLower(b)
+	horiz := func(t string) bool { return t == "left" || t == "right" }
+	vert := func(t string) bool { return t == "top" || t == "bottom" }
+	var xs, ys string
+	xLen, yLen := false, false
+	switch {
+	case (horiz(la) || la == "center") && (vert(lb) || lb == "center") && (horiz(la) || vert(lb) || la == "center"):
+		// "left top", "left center", "center center", "center top".
+		// "center left" is not this case: left is horizontal, not vertical.
+		if la == "center" && horiz(lb) {
+			xs, ys = b, a
+		} else {
+			xs, ys = a, b
+		}
+	case (vert(la) || la == "center") && (horiz(lb) || lb == "center"):
+		xs, ys = b, a
+	case horiz(la) && isBgLength(b):
+		xs, ys, yLen = a, b, true
+	case isBgLength(a) && vert(lb):
+		xs, ys, xLen = a, b, true
+	case isBgLength(a) && (isBgLength(b) || lb == "center"):
+		xs, ys, xLen = a, b, true
+		yLen = lb != "center"
+	case la == "center" && isBgLength(b):
+		xs, ys, yLen = a, b, true
+	default:
+		return Length{}, Length{}, false
+	}
+	if xLen {
+		x, ok = ParseLength(xs)
+	} else {
+		x, ok = posKeyword(strings.ToLower(xs), true)
+	}
+	if !ok {
+		return Length{}, Length{}, false
+	}
+	if yLen {
+		y, ok = ParseLength(ys)
+	} else {
+		y, ok = posKeyword(strings.ToLower(ys), false)
+	}
+	if !ok {
+		return Length{}, Length{}, false
+	}
+	return x, y, true
+}
+
+// backgroundValue reports whether a background shorthand value is supported.
+// checkDecl passes the value already lower-cased.
+func backgroundValue(v string) bool {
+	if hasBgComma(v) {
+		return false
+	}
+	tokens := splitTokens(spaceSlash(v))
+	if len(tokens) == 0 {
+		return false
+	}
+	pre, sizeTokens := splitBgSize(tokens)
+	if len(sizeTokens) > 2 {
+		return false
+	}
+	for _, t := range sizeTokens {
+		if !sizeTokenOK(t) {
+			return false
+		}
+	}
+	var colors, urls, reps, poss int
+	var repTokens, posTokens []string
+	for _, t := range pre {
+		switch {
+		case t == "none" || t == "transparent":
+		case t == "scroll" || t == "fixed" || t == "local" ||
+			t == "border-box" || t == "padding-box" || t == "content-box":
+		case isRepeatToken(t):
+			reps++
+			repTokens = append(repTokens, t)
+		case isPosKeyword(t) || isBgLength(t):
+			poss++
+			posTokens = append(posTokens, t)
+		case func() bool { _, ok := parseCSSURL(t); return ok }():
+			urls++
+		case color(t):
+			colors++
+		default:
+			return false
+		}
+	}
+	if colors > 1 || urls > 1 || reps > 2 || poss > 2 {
+		return false
+	}
+	s := &Style{}
+	if len(repTokens) > 0 && !s.setBackgroundRepeat(strings.Join(repTokens, " ")) {
+		return false
+	}
+	if len(posTokens) > 0 && !s.setBackgroundPosition(strings.Join(posTokens, " ")) {
+		return false
+	}
+	if len(sizeTokens) > 0 && !s.setBackgroundSize(strings.Join(sizeTokens, " ")) {
+		return false
+	}
+	return true
+}
+
+// splitBgSize pulls the one or two size tokens that follow a `/`.
+// Anything that is not a size token stays with the rest of the layer, so
+// `center / cover no-repeat red` does not treat `no-repeat` as a size.
+func splitBgSize(tokens []string) (pre, size []string) {
+	for i := 0; i < len(tokens); i++ {
+		if tokens[i] != "/" || len(size) > 0 {
+			pre = append(pre, tokens[i])
+			continue
+		}
+		for n := 0; n < 2 && i+1 < len(tokens) && sizeTokenOK(tokens[i+1]); n++ {
+			i++
+			size = append(size, tokens[i])
+		}
+	}
+	return pre, size
+}
+
+func sizeTokenOK(t string) bool {
+	switch t {
+	case "auto", "cover", "contain":
+		return true
+	}
+	l, ok := ParseLength(t)
+	return ok && l.Value >= 0
+}
+
+func backgroundImageValue(v string) bool {
+	if hasBgComma(v) {
+		return false
+	}
+	ts := splitTokens(v)
+	if len(ts) != 1 {
+		return false
+	}
+	if ts[0] == "none" {
+		return true
+	}
+	_, ok := parseCSSURL(ts[0])
+	return ok
+}
+
+func backgroundRepeatValue(v string) bool {
+	s := &Style{}
+	return s.setBackgroundRepeat(v)
+}
+
+func backgroundPositionValue(v string) bool {
+	s := &Style{}
+	return s.setBackgroundPosition(v)
+}
+
+func backgroundSizeValue(v string) bool {
+	s := &Style{}
+	return s.setBackgroundSize(v)
+}

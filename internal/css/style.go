@@ -23,8 +23,24 @@ type Style struct {
 	FontFamily      []string // family names in order, unquoted
 	Color           Color
 	BackgroundColor *Color
-	TextAlign       string // left, right, center
-	TextDecoration  string // none, underline
+	// BackgroundImage is the first url() of background-image (a path or a
+	// data: URI). Empty means none. Not inherited.
+	BackgroundImage   string
+	BackgroundRepeatX bool // initial true (repeat)
+	BackgroundRepeatY bool
+	// BackgroundPosX and BackgroundPosY are the CSS background-position.
+	// A percentage aligns that fraction of the image with the same fraction
+	// of the padding box; other units are offsets from the left and top.
+	BackgroundPosX Length
+	BackgroundPosY Length
+	// BackgroundSize is BgSizeAuto, BgSizeCover, BgSizeContain or BgSizeLengths.
+	BackgroundSize      int
+	BackgroundSizeW     Length
+	BackgroundSizeH     Length
+	BackgroundSizeWAuto bool
+	BackgroundSizeHAuto bool
+	TextAlign           string // left, right, center
+	TextDecoration      string // none, underline
 	// LineHeight is a multiplier of the font size; LineHeightPt is an absolute
 	// height. Both zero means the font's default line height.
 	LineHeight     float64
@@ -61,7 +77,23 @@ func defaultStyle() *Style {
 		TextDecoration: "none",
 	}
 	s.resetBoxes()
+	s.resetBackground()
 	return s
+}
+
+// resetBackground restores the background longhands to their initial values.
+func (s *Style) resetBackground() {
+	s.BackgroundColor = nil
+	s.BackgroundImage = ""
+	s.BackgroundRepeatX = true
+	s.BackgroundRepeatY = true
+	s.BackgroundPosX = Length{0, UnitPercent}
+	s.BackgroundPosY = Length{0, UnitPercent}
+	s.BackgroundSize = BgSizeAuto
+	s.BackgroundSizeW = Length{}
+	s.BackgroundSizeH = Length{}
+	s.BackgroundSizeWAuto = true
+	s.BackgroundSizeHAuto = true
 }
 
 func (s *Style) resetBoxes() {
@@ -336,17 +368,18 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		if c, ok := ParseColor(val); ok {
 			s.Color = c
 		}
-	case "background-color", "background":
-		for _, t := range splitTokens(val) {
-			if c, ok := ParseColor(t); ok {
-				c := c
-				s.BackgroundColor = &c
-				return
-			}
-		}
-		if lv == "transparent" || lv == "none" {
-			s.BackgroundColor = nil
-		}
+	case "background-color":
+		s.setBackgroundColor(val)
+	case "background":
+		s.applyBackground(val)
+	case "background-image":
+		s.setBackgroundImage(val)
+	case "background-repeat":
+		s.setBackgroundRepeat(val)
+	case "background-position":
+		s.setBackgroundPosition(val)
+	case "background-size":
+		s.setBackgroundSize(val)
 	case "text-align":
 		switch lv {
 		case "left", "right", "center":

@@ -19,6 +19,7 @@ type Page struct {
 	objID         int
 	contentID     int
 	annots        []annotation
+	patterns      []*bgPattern
 }
 
 // AddPage appends a page of the given size in points.
@@ -86,7 +87,15 @@ func (p *Page) ClipRect(x, y, w, h float64) {
 	fmt.Fprintf(&p.buf, "q\n%s %s %s %s re W n\n", num(x), num(p.fy(y+h)), num(w), num(h))
 }
 
-// Restore restores the graphics state saved by ClipRect.
+// ClipRoundedRect saves the graphics state and restricts drawing to a rounded
+// rectangle. Radii use the same order and clamping as FillRoundedRect. Call
+// Restore to end the clip.
+func (p *Page) ClipRoundedRect(x, y, w, h float64, rx, ry [4]float64) {
+	p.buf.WriteString("q\n")
+	p.roundedRect(x, y, w, h, rx, ry, "W n")
+}
+
+// Restore restores the graphics state saved by ClipRect or ClipRoundedRect.
 func (p *Page) Restore() { p.buf.WriteString("Q\n") }
 
 // kappa is the cubic Bezier control-point factor that approximates a
@@ -220,6 +229,68 @@ func (p *Page) DrawImage(img *Image, x, y, w, h float64) {
 		num(w), num(h), num(x), num(p.fy(y+h)), img.name())
 }
 
+// bgPattern is a colored tiling pattern used to paint a repeating background.
+type bgPattern struct {
+	img          *Image
+	tileW, tileH float64
+	stepX, stepY float64
+	tx, ty       float64
+	name         string
+	objID        int
+}
+
+// DrawBackground paints img clipped to the border box (x, y, w, h). One tile
+// of size tileW × tileH has its top-left at (originX, originY) in the same
+// top-left coordinate space. repX and repY repeat the tile from that point.
+// Radii match FillRoundedRect; all zero is a rectangular clip.
+func (p *Page) DrawBackground(img *Image, x, y, w, h float64, rx, ry [4]float64, originX, originY, tileW, tileH float64, repX, repY bool) {
+	if img == nil || !(w > 0) || !(h > 0) || !(tileW > 0) || !(tileH > 0) {
+		return
+	}
+	rounded := rx != [4]float64{} || ry != [4]float64{}
+	if !repX && !repY {
+		if rounded {
+			p.ClipRoundedRect(x, y, w, h, rx, ry)
+		} else {
+			p.ClipRect(x, y, w, h)
+		}
+		p.DrawImage(img, originX, originY, tileW, tileH)
+		p.Restore()
+		return
+	}
+	tw, th := p.sc(tileW), p.sc(tileH)
+	if !(tw > 0) || !(th > 0) {
+		return
+	}
+	// A non-repeating axis uses a step large enough that only the phase at
+	// the origin intersects the page.
+	stepX, stepY := tw, th
+	span := p.width + p.height + tw + th
+	if !repX {
+		stepX = span
+	}
+	if !repY {
+		stepY = span
+	}
+	pat := &bgPattern{
+		img:   img,
+		tileW: tw, tileH: th,
+		stepX: stepX, stepY: stepY,
+		tx:   p.sc(originX),
+		ty:   p.fy(p.sc(originY + tileH)),
+		name: fmt.Sprintf("P%d", len(p.patterns)),
+	}
+	p.patterns = append(p.patterns, pat)
+	p.buf.WriteString("q\n")
+	fmt.Fprintf(&p.buf, "/Pattern cs /%s scn\n", pat.name)
+	if rounded {
+		p.roundedRect(x, y, w, h, rx, ry, "f")
+	} else {
+		p.rect(x, y, w, h, "f")
+	}
+	p.buf.WriteString("Q\n")
+}
+
 func (w *Writer) writePage(p *Page) {
 	w.stream(p.contentID, "", p.buf.Bytes(), true)
 	var res strings.Builder
@@ -235,6 +306,13 @@ func (w *Writer) writePage(p *Page) {
 		res.WriteString(" /XObject <<")
 		for _, im := range p.images {
 			fmt.Fprintf(&res, " /%s %d 0 R", im.name(), im.objID)
+		}
+		res.WriteString(" >>")
+	}
+	if len(p.patterns) > 0 {
+		res.WriteString(" /Pattern <<")
+		for _, pat := range p.patterns {
+			fmt.Fprintf(&res, " /%s %d 0 R", pat.name, pat.objID)
 		}
 		res.WriteString(" >>")
 	}

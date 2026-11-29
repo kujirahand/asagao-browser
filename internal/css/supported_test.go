@@ -23,12 +23,12 @@ func TestWarnings(t *testing.T) {
 	for _, v := range got {
 		counts[v.Kind+":"+v.Key] = v.Count
 	}
-	for k, n := range map[string]int{"css-at-rule:@media": 1, "css-at-rule:@import": 1, "css-property:font-style": 3, "css-value:display: flex": 1, "html-attribute:td[align]": 1} {
+	for k, n := range map[string]int{"css-at-rule:@media": 1, "css-at-rule:@import": 1, "css-value:display: flex": 1, "html-attribute:td[align]": 1} {
 		if counts[k] != n {
 			t.Errorf("%s: %+v", k, got)
 		}
 	}
-	if len(got) != 5 {
+	if len(got) != 4 {
 		t.Fatalf("unexpected warnings: %+v", got)
 	}
 }
@@ -40,12 +40,22 @@ func TestSupportedSamples(t *testing.T) {
 			sample = "block"
 		case prop == "font-weight":
 			sample = "bold"
+		case prop == "font-style":
+			sample = "italic"
 		case prop == "font-family":
 			sample = "serif"
 		case prop == "text-align":
 			sample = "left"
 		case strings.HasPrefix(prop, "text-decoration"):
 			sample = "underline"
+		case prop == "background-image":
+			sample = "none"
+		case prop == "background-repeat":
+			sample = "repeat"
+		case prop == "background-position":
+			sample = "center"
+		case prop == "background-size":
+			sample = "auto"
 		case strings.Contains(prop, "color") || prop == "background":
 			sample = "red"
 		case strings.HasSuffix(prop, "style"):

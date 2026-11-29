@@ -1,0 +1,141 @@
+package layout
+
+import "github.com/kujirahand/html2pdf-go/internal/css"
+
+// reserveBackground reserves primitive slots that sit behind an element's
+// content: the background color, then the background image. imageSlot is -1
+// when the element has no background-image. The slots are filled once the
+// border box is known.
+func (l *layouter) reserveBackground(st *css.Style) (colorSlot, imageSlot int) {
+	colorSlot = l.reserve()
+	imageSlot = -1
+	if st != nil && st.BackgroundImage != "" {
+		imageSlot = l.reserve()
+	}
+	return colorSlot, imageSlot
+}
+
+// finishBackground writes the background color and image into slots reserved
+// by reserveBackground. box is the border box; bm supplies the border widths
+// that inset the padding box (the positioning area).
+func (l *layouter) finishBackground(st *css.Style, colorSlot, imageSlot int, boxX, boxY, boxW, boxH float64, bm boxm, rx, ry [4]float64) {
+	if st.BackgroundColor != nil && boxH > 0 && boxW > 0 {
+		l.prims[colorSlot] = prim{kind: pFill, x: boxX, y: boxY, w: boxW, h: boxH, color: *st.BackgroundColor, rx: rx, ry: ry}
+	}
+	if imageSlot >= 0 {
+		if p, ok := l.bgPrim(st, boxX, boxY, boxW, boxH, bm, rx, ry); ok {
+			l.prims[imageSlot] = p
+		}
+	}
+}
+
+// emitBackground paints a background in place. Use it when the background is
+// emitted immediately before the element's own content (table cells).
+func (l *layouter) emitBackground(st *css.Style, boxX, boxY, boxW, boxH float64, bm boxm, rx, ry [4]float64) {
+	if st.BackgroundColor != nil && boxH > 0 && boxW > 0 {
+		l.emit(prim{kind: pFill, x: boxX, y: boxY, w: boxW, h: boxH, color: *st.BackgroundColor, rx: rx, ry: ry})
+	}
+	if st.BackgroundImage != "" {
+		if p, ok := l.bgPrim(st, boxX, boxY, boxW, boxH, bm, rx, ry); ok {
+			l.emit(p)
+		}
+	}
+}
+
+// bgPrim builds a background-image primitive. The image is loaded with the
+// same rules as <img>. The tile is sized against the padding box and
+// positioned from its top-left; the clip is the border box.
+func (l *layouter) bgPrim(st *css.Style, boxX, boxY, boxW, boxH float64, bm boxm, rx, ry [4]float64) (prim, bool) {
+	if st.BackgroundImage == "" || !(boxW > 0) || !(boxH > 0) {
+		return prim{}, false
+	}
+	path, info := l.loadImage(st.BackgroundImage)
+	if !info.ok || info.w <= 0 || info.h <= 0 {
+		return prim{}, false
+	}
+	imgW, imgH := float64(info.w)*0.75, float64(info.h)*0.75
+	padX := boxX + bm.b[css.Left]
+	padY := boxY + bm.b[css.Top]
+	padW := max(boxW-bm.b[css.Left]-bm.b[css.Right], 0)
+	padH := max(boxH-bm.b[css.Top]-bm.b[css.Bottom], 0)
+	tw, th := bgTileSize(st, imgW, imgH, padW, padH)
+	if !(tw > 0) || !(th > 0) {
+		return prim{}, false
+	}
+	fs := st.FontSize.Value
+	return prim{
+		kind: pBgImage,
+		x:    boxX, y: boxY, w: boxW, h: boxH,
+		rx: rx, ry: ry,
+		src: path, dir: l.opt.BaseDir,
+		ox: padX + bgOffset(st.BackgroundPosX, padW, tw, fs),
+		oy: padY + bgOffset(st.BackgroundPosY, padH, th, fs),
+		tw: tw, th: th,
+		repX: st.BackgroundRepeatX, repY: st.BackgroundRepeatY,
+	}, true
+}
+
+// bgTileSize resolves background-size against the padding box. auto uses the
+// intrinsic size in points (pixels × 0.75), the same scale as <img>.
+func bgTileSize(st *css.Style, imgW, imgH, areaW, areaH float64) (float64, float64) {
+	if !(imgW > 0) || !(imgH > 0) {
+		return 0, 0
+	}
+	fs := st.FontSize.Value
+	switch st.BackgroundSize {
+	case css.BgSizeCover:
+		if !(areaW > 0) || !(areaH > 0) {
+			return 0, 0
+		}
+		s := areaW / imgW
+		if areaH/imgH > s {
+			s = areaH / imgH
+		}
+		return imgW * s, imgH * s
+	case css.BgSizeContain:
+		if !(areaW > 0) || !(areaH > 0) {
+			return 0, 0
+		}
+		s := areaW / imgW
+		if areaH/imgH < s {
+			s = areaH / imgH
+		}
+		return imgW * s, imgH * s
+	case css.BgSizeLengths:
+		var tw, th float64
+		wSet := !st.BackgroundSizeWAuto
+		hSet := !st.BackgroundSizeHAuto
+		if wSet {
+			tw = st.BackgroundSizeW.Resolve(fs, css.RootFontSize, areaW)
+		}
+		if hSet {
+			th = st.BackgroundSizeH.Resolve(fs, css.RootFontSize, areaH)
+		}
+		// An explicit zero on either axis paints nothing; the intrinsic
+		// fallback is only for a genuinely auto axis.
+		if (wSet && !(tw > 0)) || (hSet && !(th > 0)) {
+			return 0, 0
+		}
+		switch {
+		case wSet && hSet:
+			return tw, th
+		case wSet:
+			return tw, imgH * tw / imgW
+		case hSet:
+			return imgW * th / imgH, th
+		default:
+			return imgW, imgH
+		}
+	default:
+		return imgW, imgH
+	}
+}
+
+// bgOffset resolves one background-position axis. Percentages use the CSS
+// formula (area - tile) * p, not a fraction of the area alone.
+func bgOffset(l css.Length, area, tile, fontSize float64) float64 {
+	if l.Unit == css.UnitPercent {
+		return (area - tile) * l.Value / 100
+	}
+	return l.Resolve(fontSize, css.RootFontSize, area)
+}

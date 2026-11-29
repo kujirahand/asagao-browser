@@ -74,6 +74,19 @@ func (l *layouter) paginate() []*Page {
 		case pImage:
 			k := pageOf(p.y)
 			pages[k].Items = append(pages[k].Items, ImageItem{Src: p.src, Dir: p.dir, X: p.x, Y: p.y + off(k), W: p.w, H: p.h})
+		case pBgImage:
+			for k := pageOf(p.y); k <= pageOf(p.y+p.h-pageEps); k++ {
+				if top, bot := span(k, p.y, p.h); bot-top > pageEps {
+					pages[k].Items = append(pages[k].Items, BackgroundImageItem{
+						Src: p.src, Dir: p.dir,
+						X: p.x, Y: top + off(k), W: p.w, H: bot - top,
+						RadiusX: p.rx, RadiusY: p.ry,
+						OriginX: p.ox, OriginY: p.oy + off(k),
+						TileW: p.tw, TileH: p.th,
+						RepeatX: p.repX, RepeatY: p.repY,
+					})
+				}
+			}
 		case pFrame:
 			// The frame is never split: it goes whole on the page of its top.
 			k := pageOf(p.y)
@@ -94,7 +107,7 @@ func (l *layouter) paginate() []*Page {
 	hasContent := func(pg *Page) bool {
 		for _, it := range pg.Items {
 			switch it.(type) {
-			case TextItem, ImageItem, ClipItem:
+			case TextItem, ImageItem, BackgroundImageItem, ClipItem:
 				return true
 			}
 		}

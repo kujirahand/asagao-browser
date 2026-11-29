@@ -117,6 +117,42 @@ func TestConvertDataURIImageFormats(t *testing.T) {
 	}
 }
 
+func TestConvertBackgroundImage(t *testing.T) {
+	skipWithoutFonts(t)
+	img := image.NewNRGBA(image.Rect(0, 0, 4, 4))
+	for i := 0; i < len(img.Pix); i += 4 {
+		img.Pix[i], img.Pix[i+3] = 255, 255
+	}
+	var png bytes.Buffer
+	if err := pngpkg.Encode(&png, img); err != nil {
+		t.Fatal(err)
+	}
+	uri := "data:image/png;base64," + base64.StdEncoding.EncodeToString(png.Bytes())
+	html := `<body style="margin:0"><div style="width:40pt;padding-top:20pt;background:url(` + uri + `) repeat red"></div></body>`
+	var buf bytes.Buffer
+	if err := Convert([]byte(html), &buf, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(buf.Bytes(), []byte("/Subtype /Image")) || !bytes.Contains(buf.Bytes(), []byte("/PatternType 1")) {
+		t.Error("repeating background did not embed an image pattern")
+	}
+	pngs, err := ConvertPNG([]byte(html), nil, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pngs) != 1 {
+		t.Fatalf("%d pages, want 1", len(pngs))
+	}
+	decoded, err := pngpkg.Decode(bytes.NewReader(pngs[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, _, _, _ := decoded.At(4, 4).RGBA()
+	if r < 0x8000 {
+		t.Errorf("PNG background pixel = %+v, want red", decoded.At(4, 4))
+	}
+}
+
 func TestPageSize(t *testing.T) {
 	w, h, err := (&Options{PageSize: "letter"}).pageSize()
 	if err != nil || w != 612 || h != 792 {

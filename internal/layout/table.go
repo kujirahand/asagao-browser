@@ -332,7 +332,7 @@ func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 		colX[i+1] = colX[i] + w
 	}
 
-	slot := l.reserve()
+	colorSlot, imageSlot := l.reserveBackground(st)
 	before := len(l.units)
 	if id := n.Attr["id"]; id != "" {
 		l.emit(prim{kind: pTarget, x: left, y: top, w: top, id: id})
@@ -405,9 +405,7 @@ func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 	emitBlock := func(blk block, y float64, anchors bool) {
 		pos := y
 		for i := blk.start; i < blk.end; i++ {
-			if rows[i].st.BackgroundColor != nil && heights[i] > 0 {
-				l.emit(prim{kind: pFill, x: tx, y: pos, w: contentW, h: heights[i], color: *rows[i].st.BackgroundColor})
-			}
+			l.emitBackground(rows[i].st, tx, pos, contentW, heights[i], boxm{}, [4]float64{}, [4]float64{})
 			pos += heights[i]
 		}
 		pos = y
@@ -429,9 +427,7 @@ func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 				if id := c.n.Attr["id"]; anchors && id != "" {
 					l.emit(prim{kind: pTarget, x: cx, y: pos, w: pos, id: id})
 				}
-				if c.st.BackgroundColor != nil {
-					l.emit(prim{kind: pFill, x: cx, y: pos, w: cellW, h: h, color: *c.st.BackgroundColor})
-				}
+				l.emitBackground(c.st, cx, pos, cellW, h, c.bm, [4]float64{}, [4]float64{})
 				cy := pos + c.bm.b[css.Top] + c.bm.p[css.Top] + (h-c.height)/2
 				l.noUnits++
 				l.flow(c.n, c.st, cx+c.bm.b[css.Left]+c.bm.p[css.Left], cy, innerW)
@@ -513,9 +509,7 @@ func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 	}
 	bottom := yy + bm.p[css.Bottom] + bm.b[css.Bottom]
 	rx, ry := boxRadii(st, tableW, bottom-top)
-	if st.BackgroundColor != nil {
-		l.prims[slot] = prim{kind: pFill, x: left, y: top, w: tableW, h: bottom - top, color: *st.BackgroundColor, rx: rx, ry: ry}
-	}
+	l.finishBackground(st, colorSlot, imageSlot, left, top, tableW, bottom-top, bm, rx, ry)
 	l.drawBorders(st, bm, left, top, tableW, bottom-top, rx, ry)
 	l.extendUnits(before, top, bottom)
 	if st.PageBreakAfter {

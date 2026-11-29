@@ -80,17 +80,14 @@ var supported = func() map[string]valueCheck {
 			l, ok := ParseLength(v)
 			return ok && l.Unit == UnitNone
 		},
-		"font-family": func(v string) bool { return len(parseFontFamily(v)) > 0 }, "color": color,
-		"background-color": func(v string) bool { return color(v) || v == "none" },
-		"background": func(v string) bool {
-			for _, t := range splitTokens(v) {
-				if color(t) {
-					return true
-				}
-			}
-			return v == "none"
-		},
-		"text-align": oneOf("left", "right", "center", "start", "end"), "text-decoration": oneOf("none", "underline"), "text-decoration-line": oneOf("none", "underline"),
+		"font-family": func(v string) bool { return len(parseFontFamily(v)) > 0 }, "font-style": oneOf("normal", "italic", "oblique"), "color": color,
+		"background-color":    func(v string) bool { return color(v) || v == "transparent" || v == "none" },
+		"background":          backgroundValue,
+		"background-image":    backgroundImageValue,
+		"background-repeat":   backgroundRepeatValue,
+		"background-position": backgroundPositionValue,
+		"background-size":     backgroundSizeValue,
+		"text-align":          oneOf("left", "right", "center", "start", "end"), "text-decoration": oneOf("none", "underline"), "text-decoration-line": oneOf("none", "underline"),
 		"line-height": func(v string) bool { return v == "normal" || nonnegative(v) }, "margin": box, "padding": box,
 		"width": func(v string) bool { return v == "auto" || nonnegative(v) }, "height": func(v string) bool {
 			if v == "auto" {
