@@ -72,7 +72,7 @@ It is based on measurements of invoice HTML.
   - `em` is relative to the element's own `font-size` (except that a `font-size` specification itself is relative to the parent element's `font-size`), and `rem` is relative to the root element's `font-size`
   - The basis of `%` differs per property (for `width`-like properties it is the width of the containing block). A percentage `height` is ignored, because the parent height is indefinite
 
-Rows connected by `rowspan` form one pagination unit. The table layout simulates pagination with `pageSim` and redraws the first `thead` in flow coordinates on continuation pages when it fits with the next block.
+Rows connected by `rowspan` form one pagination unit. The table layout simulates pagination with `pageSim` and redraws the first `thead` in flow coordinates on continuation pages when it fits with the next block. A background image on that heading comes from the same per-URL cache as `<img>`, so repeating the heading does not read the file again.
 
 ## Limitations
 

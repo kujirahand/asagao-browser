@@ -8,6 +8,7 @@ import (
 	_ "image/png"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/kujirahand/html2pdf-go/internal/css"
@@ -141,7 +142,16 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href, id st
 	}
 }
 
-// loadImage reads (and caches) the dimensions of an image file.
+// imageReadCount counts loadImage load attempts on a cache miss: a data
+// URI it tries to decode, or a file it tries to open. A cache hit does not
+// increment it. It is atomic because Convert calls may run concurrently.
+// Tests use it to check that a repeated background, including a thead
+// painted on every page, is read once.
+var imageReadCount atomic.Int64
+
+// loadImage reads (and caches) the dimensions of an image file. The cache
+// is per layouter and shared by <img> and background-image, keyed by the
+// source string, so one document reads each URL once here.
 func (l *layouter) loadImage(src string) (string, *imgInfo) {
 	if len(src) >= 5 && strings.EqualFold(src[:5], "data:") {
 		if info, ok := l.imgs[src]; ok {
@@ -149,6 +159,7 @@ func (l *layouter) loadImage(src string) (string, *imgInfo) {
 		}
 	}
 	if data, isData, err := datauri.Decode(src); isData {
+		imageReadCount.Add(1)
 		info := &imgInfo{}
 		if err == nil {
 			if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil && cfg.Width > 0 && cfg.Height > 0 &&
@@ -200,6 +211,7 @@ func (l *layouter) loadImage(src string) (string, *imgInfo) {
 	if root == "" {
 		root = l.opt.BaseDir
 	}
+	imageReadCount.Add(1)
 	if f, err := filex.OpenUnder(root, resolved, l.opt.AllowExternalFiles); err == nil {
 		if cfg, _, err := image.DecodeConfig(f); err == nil && cfg.Width > 0 && cfg.Height > 0 &&
 			cfg.Width <= maxImageDim && cfg.Height <= maxImageDim &&
