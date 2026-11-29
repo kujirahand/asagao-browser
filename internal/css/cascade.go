@@ -47,6 +47,7 @@ h3 { font-size: 1.17em; font-weight: bold; margin: 1em 0 }
 h4 { font-weight: bold; margin: 1.33em 0 }
 h5 { font-size: 0.83em; font-weight: bold; margin: 1.67em 0 }
 h6 { font-size: 0.67em; font-weight: bold; margin: 2.33em 0 }
+h1, h2, h3, h4, h5, h6 { page-break-after: avoid; page-break-inside: avoid }
 ul, ol { margin: 1em 0; padding-left: 40px }
 ul ul, ul ol, ol ul, ol ol { margin: 0 }
 b, strong { font-weight: bold }

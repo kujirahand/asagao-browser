@@ -57,10 +57,12 @@ type prim struct {
 }
 
 // unit is an atomic vertical extent that pagination never splits, or a
-// forced page break marker.
+// forced page break marker. keepWithNext asks pagination to keep this
+// fragment with the following content when the two fit on one page.
 type unit struct {
-	top, bottom float64
-	forced      bool
+	top, bottom  float64
+	forced       bool
+	keepWithNext bool
 }
 
 type marker struct {
@@ -158,6 +160,39 @@ func (l *layouter) forceBreak() {
 	}
 }
 
+// breakBefore inserts a forced page break when the box asks for one. Inside
+// a table cell (noUnits > 0) and on inline layout it does nothing.
+func (l *layouter) breakBefore(st *css.Style) {
+	if st.PageBreakBefore {
+		l.forceBreak()
+	}
+}
+
+// finishBreakAfter records keep-with-next and a forced break after the box
+// whose units start at index before.
+func (l *layouter) finishBreakAfter(st *css.Style, before int) {
+	if st.PageBreakAfterAvoid {
+		l.markKeepWithNext(before)
+	}
+	if st.PageBreakAfter {
+		l.forceBreak()
+	}
+}
+
+// markKeepWithNext marks the last fragment of the box just laid out so
+// pagination can keep it with the following content.
+func (l *layouter) markKeepWithNext(before int) {
+	if l.noUnits > 0 {
+		return
+	}
+	for i := len(l.units) - 1; i >= before && i >= 0; i-- {
+		if !l.units[i].forced {
+			l.units[i].keepWithNext = true
+			return
+		}
+	}
+}
+
 // isWhitespaceRun reports whether a pending inline run contains nothing
 // but whitespace text (no <br>, no <img>, no visible characters).
 func isWhitespaceRun(run []*dom.Node) bool {
@@ -197,16 +232,20 @@ func (l *layouter) mergeUnits(before int, top, bottom float64) bool {
 	if l.noUnits > 0 {
 		return false
 	}
+	keep := false
 	for i := before; i < len(l.units); i++ {
 		if l.units[i].forced {
 			return false
 		}
+		if l.units[i].keepWithNext {
+			keep = true
+		}
 	}
 	if len(l.units) == before {
-		l.units = append(l.units, unit{top: top, bottom: bottom})
+		l.units = append(l.units, unit{top: top, bottom: bottom, keepWithNext: keep})
 		return true
 	}
-	l.units[before] = unit{top: top, bottom: bottom}
+	l.units[before] = unit{top: top, bottom: bottom, keepWithNext: keep}
 	l.units = l.units[:before+1]
 	return true
 }
@@ -413,6 +452,7 @@ func (l *layouter) block(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 		overlap = min(l.lastMB, bm.m[css.Top])
 	}
 	top := y + bm.m[css.Top] - overlap
+	l.breakBefore(st)
 	colorSlot, imageSlot := l.reserveBackground(st)
 	before := len(l.units)
 
@@ -440,18 +480,18 @@ func (l *layouter) block(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 	l.drawBorders(st, bm, boxX, top, boxW, bottom-top, rx, ry)
 	hasBorder := bm.b[css.Top]+bm.b[css.Right]+bm.b[css.Bottom]+bm.b[css.Left] > 0
 	hasBg := st.BackgroundColor != nil || st.BackgroundImage != ""
+	// A bordered or filled box, or one with page-break-inside: avoid, that
+	// fits on one page is kept together. A taller box stays in pieces so
+	// pagination can split it instead of overflowing or looping.
+	keepTogether := (hasBorder || hasBg || st.PageBreakInsideAvoid) && bottom-top <= l.avail()
 	if len(l.units) == before && bottom > top {
 		l.addUnit(top, bottom)
-	} else if (hasBorder || hasBg) && bottom-top <= l.avail() && l.mergeUnits(before, top, bottom) {
-		// A bordered or filled box that fits on one page is kept together:
-		// splitting it at a line boundary would orphan its bottom border
-		// and background on the next page.
+	} else if keepTogether && l.mergeUnits(before, top, bottom) {
+		// One unit covers the whole box.
 	} else {
 		l.extendUnits(before, top, bottom)
 	}
-	if st.PageBreakAfter {
-		l.forceBreak()
-	}
+	l.finishBreakAfter(st, before)
 	l.lastMB = bm.m[css.Bottom]
 	return bottom + bm.m[css.Bottom]
 }
@@ -487,6 +527,7 @@ func (l *layouter) iframe(n *dom.Node, st *css.Style, x, y, cw float64) float64 
 		overlap = min(l.lastMB, bm.m[css.Top])
 	}
 	top := y + bm.m[css.Top] - overlap
+	l.breakBefore(st)
 	bottom := top + boxH
 
 	// Layout has no error path through block and flow, so the first frame
@@ -514,12 +555,11 @@ func (l *layouter) iframe(n *dom.Node, st *css.Style, x, y, cw float64) float64 
 		}
 	}
 	l.drawBorders(st, bm, boxX, top, boxW, boxH, rx, ry)
+	before := len(l.units)
 	if bottom > top {
 		l.addUnit(top, bottom)
 	}
-	if st.PageBreakAfter {
-		l.forceBreak()
-	}
+	l.finishBreakAfter(st, before)
 	l.lastMB = bm.m[css.Bottom]
 	return bottom + bm.m[css.Bottom]
 }

@@ -230,7 +230,9 @@ Any property not listed here is ignored.
 | `border-top-color`, ... `border-left-color` | color | Per-side longhands of `border-color`. |
 | `border-radius` | 1–4 lengths, optionally `/` and 1–4 more | Horizontal radii, then vertical radii after `/` (default: same as horizontal). Order: top-left, top-right, bottom-right, bottom-left. Negative values are ignored. Percentages refer to the box width (X) and height (Y). |
 | `border-top-left-radius`, `border-top-right-radius`, `border-bottom-right-radius`, `border-bottom-left-radius` | length [length] | Per-corner longhands of `border-radius`. |
-| `page-break-after`, `break-after` | `always`, `page`, `left`, `right`, `auto`, `avoid` | The first four force a page break after the element; `auto` and `avoid` cancel it. Other values are ignored. Not inherited. |
+| `page-break-before`, `break-before` | `always`, `page`, `left`, `right`, `auto`, `avoid` | The first four force a page break before the element. `left` and `right` are the same as `always` (they do not select a left or right page). `auto` and `avoid` cancel it. Other values are ignored. Not inherited. See section 9. |
+| `page-break-after`, `break-after` | `always`, `page`, `left`, `right`, `auto`, `avoid` | The first four force a page break after the element. `left` and `right` are the same as `always`. `avoid` keeps the end of the element with the following content when the two fit on one page. `auto` cancels a forced break and that keeping. Other values are ignored. Not inherited. See section 9. |
+| `page-break-inside`, `break-inside` | `auto`, `avoid` | `avoid` moves the box to the next page when it fits in one page's usable height but not in the space left on the current page. A taller box may split. `auto` cancels it. Other values are ignored. Not inherited. See section 9. |
 
 **Shorthand and longhand.** Shorthands that take 1–4 values (`margin`, `padding`, `border-width`, `border-style`, `border-color`) expand in the order top, right, bottom, left: one value for all sides; two = top/bottom, left/right; three = top, left/right, bottom. `border` sets width, style and color of all sides, overriding earlier longhands; a later longhand overrides one aspect of one side. `border-radius` expands in the order top-left, top-right, bottom-right, bottom-left in the same way.
 
@@ -257,6 +259,7 @@ Any property not listed here is ignored.
 | `h4` | bold (1em), `margin: 1.33em 0` |
 | `h5` | `font-size: 0.83em`, bold, `margin: 1.67em 0` |
 | `h6` | `font-size: 0.67em`, bold, `margin: 2.33em 0` |
+| `h1`–`h6` | `page-break-after: avoid`, `page-break-inside: avoid` |
 | `ul`, `ol` | `margin: 1em 0`, `padding-left: 40px` |
 | `ul ul`, `ul ol`, `ol ul`, `ol ol` | `margin: 0` |
 | `b`, `strong` | bold |
@@ -302,10 +305,13 @@ The initial font size is 16px (12pt). Elements not covered by these rules (for e
 - Rows connected by `rowspan` form an indivisible block. The first `thead` repeats on continuation pages by default, unless the heading and next block cannot fit together on a page.
 
 **Page breaks.**
-- Lines of text (inline images sit inside lines), table rows and `rowspan` blocks, and bordered or filled boxes that fit on one page are never split across pages. A row, `rowspan` block or box taller than a page is not split either, and the overflow is not drawn.
-- `page-break-after` / `break-after` forces a new page after a block or a table. It is ignored inside table cells and on inline elements and table rows. `page-break-before`, `page-break-inside`, `break-before` and `break-inside` are not supported.
+- Lines of text (inline images sit inside lines) and table rows and `rowspan` blocks are never split across pages. A line, row, or `rowspan` block taller than a page is not split either, and the overflow is not drawn. A bordered or filled box, and a box with `page-break-inside: avoid`, stay on one page when the border box fits in the usable page height. A taller box is split between its lines or rows.
+- `page-break-before` / `break-before` forces a new page before a block, a table, or an iframe. `always`, `page`, `left`, and `right` all force the break (`left` and `right` do not select a left or right page). `auto` and `avoid` cancel it. It is ignored inside table cells and on inline elements and table rows.
+- `page-break-after` / `break-after`: `always`, `page`, `left`, and `right` force a new page after a block, a table, or an iframe (`left` and `right` do not select a left or right page). `avoid` keeps the end of that element with the following content when the two fit together on one page; if they do not, the break is allowed. `auto` cancels both. The same cell, inline, and table-row restrictions apply. Headings `h1`–`h6` default to `page-break-after: avoid` and `page-break-inside: avoid` (section 8), so a heading that fits on one page moves with the following content instead of sitting alone at the bottom of a page. `page-break-after: auto` on the heading cancels that.
+- `page-break-inside` / `break-inside: avoid` keeps a block or a table whole when its border box fits in one page's usable height but not in the space left on the current page: the box moves to the next page. A box taller than that usable height is split where it stands, so it does not leave a blank page or get pushed forever. `auto` cancels it. Ignored inside table cells and on inline elements and table rows. An outer avoid box that itself fits on one page is kept whole, including its children. When the outer box is taller than a page, an inner avoid box that fits is still kept whole.
 - `<page-break>` is a dedicated element for a forced page break: the content after it starts on the next page. It is built on `page-break-after: always` (section 8), so the same restrictions apply. The parser would nest what follows an unclosed `<page-break>` inside it, so the children are moved to just after the element, keeping their order; `<p>a</p><page-break><p>b</p>` therefore puts `b` on the next page. A `<page-break>` at the start or end of the document, or several in a row, does not create blank pages. A `<page-break>` placed inside an inline element does not break the page.
 - A page that would contain no text or images is dropped, so a blank page cannot be produced.
+- `widows` and `orphans` are not supported. `page-break-after: avoid` avoids a break after the element; it does not keep the whole of the following block together.
 
 **Text.** Base regular and bold faces are selected from Japanese-capable fonts or specified with `FontFile` / `FontFileBold`. Italic and bold italic are searched in the base regular family, or specified with `FontFileItalic` / `FontFileBoldItalic` (CLI: `-font-italic` / `-font-bold-italic`). Setting `FontFile` disables automatic italic discovery. A matching named family uses its own faces. Missing italic falls back to regular; missing bold italic falls back to bold, then regular. `-verbose` reports the requested italic or bold italic and the actual path. The index scans `FontDirs` (standard directories if empty); one face represents each `.ttc`. Synthetic italic is not supported.
 
@@ -323,14 +329,14 @@ The initial font size is 16px (12pt). Elements not covered by these rules (for e
 
 ## 10. Not supported
 
-- Fonts and text: `font` shorthand, `letter-spacing`, `word-spacing`, `text-indent`, `text-transform`, `white-space`, `vertical-align`, `text-shadow`, `line-through` / `overline`, `justify` alignment.
+- Fonts and text: `font` shorthand, `letter-spacing`, `word-spacing`, `text-indent`, `text-transform`, `white-space`, `vertical-align`, `text-shadow`, `line-through` / `overline`, `justify` alignment, `widows`, `orphans`.
 - Box: `height` (except on `iframe`, on `img`, and as a minimum row height on a table cell), `min-width`, `max-width`, `min-height`, `max-height`, `box-sizing`, `overflow`, `outline`, `box-shadow`, `opacity`, `visibility`, `margin: auto` centering.
 - Layout: `float`, `clear`, `position` (`absolute`, `fixed`, `relative`, `sticky`), `z-index`, flex, grid, multi-column, `inline-block` behavior.
 - Tables: `border-collapse`, `border-spacing`, `cellspacing`/`cellpadding`, table `caption`, `colgroup`/`col`, `vertical-align` in cells, `table-layout`, `border-radius` on cells.
 - Lists: `list-style`, `list-style-type`, `ol start`, custom markers.
 - Backgrounds: gradients (`linear-gradient`, `radial-gradient`, and the repeating and conic forms), more than one background layer, `background-attachment`, `background-clip`, `background-origin`, `background-repeat` of `space` and `round`, the edge-offset form of `background-position` (`right 10px bottom 20px`), and background images on inline elements.
 - Selectors and rules: attribute selectors, pseudo-classes, pseudo-elements, `>` `+` `~`, `@media`, `@import`, `@page`, `@font-face`, `!important` priority, `inherit`/`initial`, `var()`, `calc()`.
-- Other: remote CSS, remote frames, remote images, SVG, forms, JavaScript, `page-break-before`/`page-break-inside`.
+- Other: remote CSS, remote frames, remote images, SVG, forms, JavaScript.
 
 ## 11. Conversion options
 
