@@ -244,7 +244,7 @@ type bgPattern struct {
 // top-left coordinate space. repX and repY repeat the tile from that point.
 // Radii match FillRoundedRect; all zero is a rectangular clip.
 func (p *Page) DrawBackground(img *Image, x, y, w, h float64, rx, ry [4]float64, originX, originY, tileW, tileH float64, repX, repY bool) {
-	if img == nil || !(w > 0) || !(h > 0) || !(tileW > 0.01) || !(tileH > 0.01) {
+	if img == nil || !(w > 0) || !(h > 0) || !(tileW > 0) || !(tileH > 0) {
 		return
 	}
 	rounded := rx != [4]float64{} || ry != [4]float64{}

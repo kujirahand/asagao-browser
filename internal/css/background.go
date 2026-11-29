@@ -31,6 +31,10 @@ func (s *Style) setBackgroundColor(val string) {
 // Attachment and box keywords are skipped; the engine always behaves as
 // scroll / border-box clip / padding-box origin.
 func (s *Style) applyBackground(val string) {
+	// An invalid shorthand is dropped whole, leaving earlier longhands alone.
+	if !backgroundValue(strings.ToLower(strings.TrimSpace(firstBgLayer(val)))) {
+		return
+	}
 	s.resetBackground()
 	tokens := splitTokens(firstBgLayer(spaceSlash(val)))
 	pre, size := splitBgSize(tokens)

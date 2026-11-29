@@ -111,12 +111,17 @@ func bgTileSize(st *css.Style, imgW, imgH, areaW, areaH float64) (float64, float
 		if hSet {
 			th = st.BackgroundSizeH.Resolve(fs, css.RootFontSize, areaH)
 		}
+		// An explicit zero on either axis paints nothing; the intrinsic
+		// fallback is only for a genuinely auto axis.
+		if (wSet && !(tw > 0)) || (hSet && !(th > 0)) {
+			return 0, 0
+		}
 		switch {
 		case wSet && hSet:
 			return tw, th
-		case wSet && tw > 0:
+		case wSet:
 			return tw, imgH * tw / imgW
-		case hSet && th > 0:
+		case hSet:
 			return imgW * th / imgH, th
 		default:
 			return imgW, imgH
