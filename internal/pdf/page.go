@@ -307,7 +307,10 @@ func (p *Page) ShowText(f *Font, size, x, y float64, s string) {
 }
 
 // DrawImage draws img into the rectangle with top-left corner (x, y).
+// An image paints with its own alpha (its SMask, if any), so a fill alpha
+// selected for an earlier element must not leak into it.
 func (p *Page) DrawImage(img *Image, x, y, w, h float64) {
+	p.setAlpha(false, 1)
 	if !p.imageSet[img] {
 		p.imageSet[img] = true
 		p.images = append(p.images, img)
@@ -369,6 +372,10 @@ func (p *Page) DrawBackground(img *Image, x, y, w, h float64, rx, ry [4]float64,
 		name: fmt.Sprintf("P%d", len(p.patterns)),
 	}
 	p.patterns = append(p.patterns, pat)
+	// The pattern's tiles are images: like DrawImage, they paint with
+	// their own alpha, not with a fill alpha left over from the
+	// background color or an earlier element.
+	p.setAlpha(false, 1)
 	p.buf.WriteString("q\n")
 	fmt.Fprintf(&p.buf, "/Pattern cs /%s scn\n", pat.name)
 	if rounded {

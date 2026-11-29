@@ -1,6 +1,7 @@
 package css
 
 import (
+	"math"
 	"strconv"
 	"strings"
 )
@@ -199,13 +200,13 @@ func parseHexColor(h string) (Color, bool) {
 func parseRGBComponent(s string) (float64, bool) {
 	if strings.HasSuffix(s, "%") {
 		v, err := strconv.ParseFloat(s[:len(s)-1], 64)
-		if err != nil {
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
 			return 0, false
 		}
 		return clamp01(v / 100), true
 	}
 	v, err := strconv.ParseFloat(s, 64)
-	if err != nil {
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
 		return 0, false
 	}
 	return clamp01(v / 255), true
@@ -215,13 +216,13 @@ func parseRGBComponent(s string) (float64, bool) {
 func parseAlpha(s string) (float64, bool) {
 	if strings.HasSuffix(s, "%") {
 		v, err := strconv.ParseFloat(s[:len(s)-1], 64)
-		if err != nil {
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
 			return 0, false
 		}
 		return clamp01(v / 100), true
 	}
 	v, err := strconv.ParseFloat(s, 64)
-	if err != nil {
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
 		return 0, false
 	}
 	return clamp01(v), true

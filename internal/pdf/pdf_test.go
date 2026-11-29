@@ -169,6 +169,48 @@ func TestAlphaRestoredWithClip(t *testing.T) {
 	}
 }
 
+// A fill alpha selected for one element must not leak into an image or a
+// repeating background pattern painted after it: both paint with their
+// own alpha.
+func TestImageAndPatternIgnoreFillAlpha(t *testing.T) {
+	src := image.NewNRGBA(image.Rect(0, 0, 2, 2))
+	src.Set(0, 0, color.NRGBA{G: 255, A: 255})
+	var png1 bytes.Buffer
+	if err := png.Encode(&png1, src); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	w := NewWriter(&buf)
+	img, err := w.AddPNGImage(png1.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := w.AddPage(200, 200)
+	p.SetFillColorAlpha(1, 0, 0, 0.25)
+	p.FillRect(0, 0, 50, 50)
+	p.DrawImage(img, 60, 0, 20, 20)
+	p.SetFillColorAlpha(1, 0, 0, 0.25)
+	p.FillRect(0, 60, 50, 50)
+	p.DrawBackground(img, 0, 60, 50, 50, [4]float64{}, [4]float64{}, 0, 60, 10, 10, true, true)
+	cs := p.buf.String()
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.Bytes()
+	if !bytes.Contains(out, []byte("/ca 0.25")) || !bytes.Contains(out, []byte("/ca 1")) {
+		t.Fatalf("output lacks the translucent and reset ExtGStates:\n%s", out)
+	}
+	// DrawImage must select the opaque state (GS1 is /ca 1) right before
+	// its q/Do, and the repeating background must do the same right
+	// before its q/pattern fill.
+	if !strings.Contains(cs, "/GS1 gs\nq ") || !strings.Contains(cs, " Do Q\n") {
+		t.Errorf("image is not painted right after the opaque reset:\n%s", cs)
+	}
+	if !strings.Contains(cs, "/GS1 gs\nq\n/Pattern cs") {
+		t.Errorf("pattern fill is not painted right after the opaque reset:\n%s", cs)
+	}
+}
+
 func TestDrawStyledLine(t *testing.T) {
 	var buf bytes.Buffer
 	w := NewWriter(&buf)
