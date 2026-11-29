@@ -487,10 +487,10 @@ func (l *layouter) iframe(n *dom.Node, st *css.Style, x, y, cw float64) float64 
 
 	// Layout has no error path through block and flow, so the first frame
 	// error is kept for Layout to return; later frames are skipped.
-	var items []Item
+	var fp *Page
 	if contentW > 0 && contentH > 0 && l.err == nil {
 		var err error
-		if items, err = l.iframeItems(n, contentW, contentH); err != nil {
+		if fp, err = l.iframePage(n, contentW, contentH); err != nil {
 			l.err = err
 		}
 	}
@@ -498,9 +498,18 @@ func (l *layouter) iframe(n *dom.Node, st *css.Style, x, y, cw float64) float64 
 	if st.BackgroundColor != nil && bottom > top {
 		l.emit(prim{kind: pFill, x: boxX, y: top, w: boxW, h: boxH, color: *st.BackgroundColor, rx: rx, ry: ry})
 	}
-	if items != nil {
-		l.emit(prim{kind: pFrame, x: boxX + bm.b[css.Left] + bm.p[css.Left], y: top + bm.b[css.Top] + bm.p[css.Top],
-			w: contentW, h: contentH, items: items})
+	if fp != nil {
+		ox, oy := boxX+bm.b[css.Left]+bm.p[css.Left], top+bm.b[css.Top]+bm.p[css.Top]
+		l.emit(prim{kind: pFrame, x: ox, y: oy, w: contentW, h: contentH, items: fp.Items})
+		links, targets := frameNav(fp, ox, oy, contentW, contentH)
+		for _, lk := range links {
+			l.emit(prim{kind: pLink, text: lk.Href, x: lk.X, y: lk.Y, w: lk.W, h: lk.H})
+		}
+		for _, t := range targets {
+			if t.ID != "" {
+				l.emit(prim{kind: pTarget, id: t.ID, x: t.X, y: t.Y, w: t.Y, level: t.Level, text: t.Title})
+			}
+		}
 	}
 	l.drawBorders(st, bm, boxX, top, boxW, boxH, rx, ry)
 	if bottom > top {
@@ -549,6 +558,7 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 			return
 		}
 		var segs []seg
+		l.pendingID = "" // an empty element's id never crosses into another run
 		for _, c := range run {
 			l.collect(c, &segs)
 		}

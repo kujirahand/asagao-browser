@@ -65,16 +65,19 @@ func layoutFramesetIn(page *Page, fs *dom.Node, fonts *text.FontSet, opt Options
 						return err
 					}
 				} else {
-					items, err := layoutFrame(cell, fonts, opt, scale, cw, rh)
+					fp, err := layoutFrame(cell, fonts, opt, scale, cw, rh)
 					if err != nil {
 						return err
 					}
-					if items != nil {
+					if fp != nil {
 						page.Items = append(page.Items, ClipItem{X: x, Y: y, W: cw, H: rh})
-						for _, it := range items {
+						for _, it := range fp.Items {
 							page.Items = append(page.Items, translate(it, x, y))
 						}
 						page.Items = append(page.Items, ClipItem{End: true})
+						links, targets := frameNav(fp, x, y, cw, rh)
+						page.Links = append(page.Links, links...)
+						page.Targets = append(page.Targets, targets...)
 					}
 				}
 			}
@@ -86,9 +89,9 @@ func layoutFramesetIn(page *Page, fs *dom.Node, fonts *text.FontSet, opt Options
 }
 
 // layoutFrame lays out the document a frame refers to in a w x h cell (in
-// virtual units) and returns the items of its first page. It returns nil for
-// an empty cell: no src, or a src that is a URL rather than a file path.
-func layoutFrame(frame *dom.Node, fonts *text.FontSet, opt Options, scale, w, h float64) ([]Item, error) {
+// virtual units) and returns its first page. It returns nil for an empty
+// cell: no src, or a src that is a URL rather than a file path.
+func layoutFrame(frame *dom.Node, fonts *text.FontSet, opt Options, scale, w, h float64) (*Page, error) {
 	src := strings.TrimSpace(frame.Attr["src"])
 	if src == "" || css.IsURL(src) || filex.IsNetworkPath(src) {
 		return nil, nil
@@ -109,9 +112,9 @@ func layoutFrame(frame *dom.Node, fonts *text.FontSet, opt Options, scale, w, h 
 }
 
 // layoutFrameDoc lays out the HTML source of a frame document, whose
-// relative references resolve against dir, in a w x h box and returns the
-// items of its first page.
-func layoutFrameDoc(src, dir string, fonts *text.FontSet, opt Options, scale, w, h float64) ([]Item, error) {
+// relative references resolve against dir, in a w x h box and returns its
+// first page (items, links and targets in frame coordinates).
+func layoutFrameDoc(src, dir string, fonts *text.FontSet, opt Options, scale, w, h float64) (*Page, error) {
 	if opt.frames == nil {
 		opt.frames = new(int)
 	}
@@ -144,16 +147,42 @@ func layoutFrameDoc(src, dir string, fonts *text.FontSet, opt Options, scale, w,
 		return nil, err
 	}
 	if len(pages) == 0 {
-		return []Item{}, nil
+		return &Page{Items: []Item{}}, nil
 	}
-	return pages[0].Items, nil
+	return pages[0], nil
 }
 
-// iframeItems lays out the document an <iframe> shows in a w x h content
-// box (in virtual units) and returns the items of its first page. srcdoc
-// takes precedence over src. It returns nil for an empty box: no src, or a
-// src that is a URL rather than a file path. Frames share the nesting limit of framesets.
-func (l *layouter) iframeItems(n *dom.Node, w, h float64) ([]Item, error) {
+// frameNav translates the links and targets of frame page fp into the
+// coordinates of the containing document, given the frame content box origin
+// (x0, y0) and size w x h. Navigation outside the box is dropped, as the
+// drawing there is clipped.
+func frameNav(fp *Page, x0, y0, w, h float64) ([]Link, []Target) {
+	var links []Link
+	for _, lk := range fp.Links {
+		ix0, iy0 := max(lk.X, 0), max(lk.Y, 0)
+		ix1, iy1 := min(lk.X+lk.W, w), min(lk.Y+lk.H, h)
+		if ix1 <= ix0 || iy1 <= iy0 {
+			continue
+		}
+		links = append(links, Link{Href: lk.Href, X: x0 + ix0, Y: y0 + iy0, W: ix1 - ix0, H: iy1 - iy0})
+	}
+	var targets []Target
+	for _, t := range fp.Targets {
+		if t.X < 0 || t.X > w || t.Y < 0 || t.Y > h {
+			continue
+		}
+		t.X += x0
+		t.Y += y0
+		targets = append(targets, t)
+	}
+	return links, targets
+}
+
+// iframePage lays out the document an <iframe> shows in a w x h content box
+// (in virtual units) and returns its first page. srcdoc takes precedence over
+// src. It returns nil for an empty box: no src, or a src that is a URL rather
+// than a file path. Frames share the nesting limit of framesets.
+func (l *layouter) iframePage(n *dom.Node, w, h float64) (*Page, error) {
 	if l.opt.depth >= maxFrameDepth {
 		return nil, fmt.Errorf("layout: frames nested more than %d levels deep", maxFrameDepth)
 	}

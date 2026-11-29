@@ -288,6 +288,8 @@ func (l *layouter) advance(c cellr) float64 {
 
 // inline lays out an inline run as line boxes inside the block style bst.
 func (l *layouter) inline(segs []seg, bst *css.Style, x, y, cw float64) float64 {
+	var lastY float64
+	laid := false
 	for _, p := range l.paragraphs(segs, cw) {
 		rs := make([]rune, len(p.cells))
 		adv := make([]float64, len(p.cells))
@@ -299,8 +301,20 @@ func (l *layouter) inline(segs []seg, bst *css.Style, x, y, cw float64) float64 
 			spans = [][2]int{{0, 0}}
 		}
 		for _, sp := range spans {
+			lastY, laid = y, true
 			y = l.line(p.cells[sp[0]:sp[1]], adv[sp[0]:sp[1]], p.endSt, bst, x, y, cw)
 		}
+	}
+	// An empty element at the end of the run (<span id="x"></span>) found no
+	// later text in this run, so its target is the last line laid out.
+	if l.pendingID != "" {
+		if !laid {
+			// No line at all (<a id="top"></a> before a block): the target
+			// is the flow position where the run would have started.
+			lastY = y
+		}
+		l.emit(prim{kind: pTarget, x: x, y: lastY, w: lastY, id: l.pendingID})
+		l.pendingID = ""
 	}
 	return y
 }

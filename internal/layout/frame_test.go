@@ -174,6 +174,61 @@ func findText(p *Page, s string) *TextItem {
 	return nil
 }
 
+func findTarget(p *Page, id string) *Target {
+	for _, t := range p.Targets {
+		if t.ID == id {
+			return &t
+		}
+	}
+	return nil
+}
+
+func TestEmptyElementIDStaysInItsBlock(t *testing.T) {
+	pages := layoutFrameFiles(t, map[string]string{
+		"index.html": `<body><p>First para text.<span id="x"></span></p><p>Second para</p></body>`,
+	}, "index.html")
+	first, second := findText(pages[0], "First"), findText(pages[0], "Second")
+	if first == nil || second == nil {
+		t.Fatalf("texts missing: first=%v second=%v", first, second)
+	}
+	tg := findTarget(pages[0], "x")
+	if tg == nil {
+		t.Fatal("target x missing")
+	}
+	// Target Y is the line top; text Y is the baseline, below it.
+	if tg.Y > first.Y {
+		t.Errorf("target y=%v should be on the first paragraph (text y=%v), not the second (y=%v)", tg.Y, first.Y, second.Y)
+	}
+}
+
+func TestIframeLinksAndTargets(t *testing.T) {
+	pages := layoutFrameFiles(t, map[string]string{
+		"index.html": `<body><p><a href="#inner">jump</a></p>` +
+			`<iframe width="200" height="100" srcdoc="<p>hello <a href='https://frame.example.org'>out</a></p><p id='inner'>target</p>"></iframe></body>`,
+	}, "index.html")
+	p := pages[0]
+	var ext *Link
+	for _, lk := range p.Links {
+		if lk.Href == "https://frame.example.org" {
+			lk := lk
+			ext = &lk
+		}
+	}
+	if ext == nil {
+		t.Fatalf("no link for the frame's external href; links=%v", p.Links)
+	}
+	if ext.W <= 0 || ext.H <= 0 || ext.X < 0 || ext.X+ext.W > 200*0.75+1 {
+		t.Errorf("frame link outside the frame box: %+v", *ext)
+	}
+	inner := findTarget(p, "inner")
+	if inner == nil {
+		t.Fatalf("target inside the frame missing; targets=%v", p.Targets)
+	}
+	if inner.Y <= ext.Y {
+		t.Errorf("inner target y=%v should be below the first frame line y=%v", inner.Y, ext.Y)
+	}
+}
+
 func TestIframeSrc(t *testing.T) {
 	pages := layoutFrameFiles(t, map[string]string{
 		"index.html": `<body><iframe src="a.html" width="200" height="100"></iframe></body>`,
