@@ -8,6 +8,8 @@ HTML/CSS/Markdown→PDFの変換ライブラリとCLIです。HTML/CSSの主要�
 
 ## インストール
 
+コマンドライン(WindowsならPowerShell、macOS/Linuxならターミナル)を起動して、下記のコマンドを実行するとインストールができます。
+
 ```sh
 # Linux / macOS
 curl -fsSL https://raw.githubusercontent.com/kujirahand/html2pdf-go/main/scripts/install.sh | sh
@@ -19,6 +21,12 @@ irm https://raw.githubusercontent.com/kujirahand/html2pdf-go/main/scripts/instal
 ```
 
 バイナリは署名されていないため、ブラウザでダウンロードすると OS にブロックされます（Gatekeeper / SmartScreen）。これらのスクリプトでインストールすればブロックを避けられ、インストール前に SHA-256 チェックサムも検証します。
+
+Go言語がインストールされていれば、以下のコマンドでインストールできます。
+
+```sh
+go install github.com/kujirahand/html2pdf-go/cmd/html2pdf@latest
+```
 
 ## サンプル
 
