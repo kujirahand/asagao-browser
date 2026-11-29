@@ -96,7 +96,9 @@ var supported = func() map[string]valueCheck {
 			l, ok := ParseLength(v)
 			return ok && l.Value >= 0 && l.Unit != UnitPercent
 		},
+		"page-break-before": oneOf("always", "page", "left", "right", "auto", "avoid"), "break-before": oneOf("always", "page", "left", "right", "auto", "avoid"),
 		"page-break-after": oneOf("always", "page", "left", "right", "auto", "avoid"), "break-after": oneOf("always", "page", "left", "right", "auto", "avoid"),
+		"page-break-inside": oneOf("auto", "avoid"), "break-inside": oneOf("auto", "avoid"),
 		"border-radius": radius, "border": border, "border-width": tokens(borderWidth, 4), "border-style": tokens(borderStyle, 4), "border-color": tokens(color, 4),
 	}
 	for _, s := range []string{"top", "right", "bottom", "left"} {

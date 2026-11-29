@@ -8,6 +8,8 @@ A library and CLI for converting HTML/CSS/Markdown to PDF. By supporting the maj
 
 ## Install
 
+Open a command line (PowerShell on Windows, or a terminal on macOS/Linux) and run the command below to install.
+
 ```sh
 # Linux / macOS
 curl -fsSL https://raw.githubusercontent.com/kujirahand/html2pdf-go/main/scripts/install.sh | sh
@@ -20,17 +22,24 @@ irm https://raw.githubusercontent.com/kujirahand/html2pdf-go/main/scripts/instal
 
 The binaries are unsigned, so downloading them in a browser makes the OS block them (Gatekeeper / SmartScreen); installing with these scripts avoids that, and they verify the SHA-256 checksum before installing.
 
+If you have Go installed, you can install it with the following command:
+
+```sh
+go install github.com/kujirahand/html2pdf-go/cmd/html2pdf@latest
+```
+
 ## Examples
 
 See the sample catalog [examples/README.md](examples/README.md) (in Japanese) for the kinds of PDFs it can create.
 
 ## Using the CLI
 
-```sh
-go install github.com/kujirahand/html2pdf-go/cmd/html2pdf@latest
+You can generate a PDF from HTML/CSS. Run the html2pdf command as follows:
 
+```sh
 html2pdf input.html                    # writes input.pdf
 html2pdf -o out.pdf -page-size A4 input.html
+html2pdf -page-size B5 -margin 36 -margin-left 72 input.html   # JIS B5, wider left margin
 html2pdf -page-width 91 -page-height 55 input.html   # custom page size in millimetres
 html2pdf -scale 0.95 input.html        # shrinks the content to 95%
 html2pdf -e '<h1>Hello</h1>'           # HTML given directly; writes output.html and output.pdf
@@ -62,7 +71,7 @@ The full flag list is in [docs/reference.md](docs/reference.md), and the Markdow
 ## Supported HTML/CSS/Markdown
 
 - HTML: document structure (`div`, `section`, `center`, `page-break`, ...), headings and paragraphs, lists, tables (including nested ones), images (PNG/JPEG/GIF), and frames (`frameset`, `iframe`). Full list: [docs/reference.md](docs/reference.md).
-- CSS: class, ID, element and descendant selectors; fonts, colors, background colors and images (the same image URL is read once per document during layout, including a `thead` background repeated on later pages), margin and padding, borders (including `border-radius`), `width` and `height` (on images, `iframe`, and table cells), `text-align` and `line-height`; page breaks through `page-break-after`. Full list: [docs/reference.md](docs/reference.md).
+- CSS: class, ID, element and descendant selectors; fonts, colors, background colors and images (the same image URL is read once per document during layout, including a `thead` background repeated on later pages), margin and padding, borders (including `border-radius`), `width` and `height` (on images, `iframe`, and table cells), `text-align` and `line-height`; page breaks through `page-break-before`, `page-break-after`, and `page-break-inside`; an unnamed `@page` rule's `size` and `margin`. Full list: [docs/reference.md](docs/reference.md).
 - Markdown: headings, bold, lists (including nested and task lists), blockquotes, code blocks, GFM tables, horizontal rules, links, images and raw HTML. Full list: [docs/markdown.md](docs/markdown.md).
 
 Not supported: `float`, `position`, flex and grid layout, `@media` / `@font-face`, attribute selectors and pseudo-classes, and JavaScript.

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kujirahand/html2pdf-go/internal/css"
 	"github.com/kujirahand/html2pdf-go/internal/text"
 	"golang.org/x/image/font/gofont/goregular"
 )
@@ -205,16 +206,16 @@ func TestTheadBackgroundEmbeddedOnce(t *testing.T) {
 }
 
 func TestPageSize(t *testing.T) {
-	w, h, err := (&Options{PageSize: "letter"}).pageSize()
+	w, h, err := (&Options{PageSize: "letter"}).pageSize(css.Page{})
 	if err != nil || w != 612 || h != 792 {
 		t.Errorf("letter = %v x %v, %v", w, h, err)
 	}
-	w, h, _ = (&Options{PageSize: "A5", PageWidth: 100}).pageSize()
+	w, h, _ = (&Options{PageSize: "A5", PageWidth: 100}).pageSize(css.Page{})
 	if w != 100 || h != 595.28 {
 		t.Errorf("explicit width = %v x %v", w, h)
 	}
-	if _, _, err := (&Options{PageSize: "B9"}).pageSize(); err == nil {
-		t.Error("unknown page size should fail")
+	if _, _, err := (&Options{PageSize: "B9"}).pageSize(css.Page{}); err == nil || !strings.Contains(err.Error(), `unknown page size "B9"`) {
+		t.Errorf("unknown page size error = %v", err)
 	}
 }
 

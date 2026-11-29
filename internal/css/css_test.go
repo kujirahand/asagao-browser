@@ -143,6 +143,38 @@ div { border: 1px solid navy; border-bottom: 2px solid red; padding: 4px }
 	}
 }
 
+func TestPageBreakProperties(t *testing.T) {
+	doc, cs := compute(t, `<style>
+h2 { page-break-before: always; page-break-after: auto; page-break-inside: auto }
+p { break-before: left; break-after: avoid; break-inside: avoid }
+span { page-break-before: avoid; page-break-after: always }
+div { page-break-inside: auto }
+b { page-break-before: nope; page-break-inside: always }
+</style><body><div><h2>h</h2><p><span>s</span><b>b</b></p></div></body>`)
+	h2 := cs.Style(find(doc.Body, "h2"))
+	if !h2.PageBreakBefore || h2.PageBreakAfter || h2.PageBreakAfterAvoid || h2.PageBreakInsideAvoid {
+		t.Errorf("h2 breaks = before %v after %v avoid %v inside %v", h2.PageBreakBefore, h2.PageBreakAfter, h2.PageBreakAfterAvoid, h2.PageBreakInsideAvoid)
+	}
+	p := cs.Style(find(doc.Body, "p"))
+	if !p.PageBreakBefore || p.PageBreakAfter || !p.PageBreakAfterAvoid || !p.PageBreakInsideAvoid {
+		t.Errorf("p breaks = before %v after %v avoid %v inside %v", p.PageBreakBefore, p.PageBreakAfter, p.PageBreakAfterAvoid, p.PageBreakInsideAvoid)
+	}
+	span := cs.Style(find(doc.Body, "span"))
+	if span.PageBreakBefore || !span.PageBreakAfter || span.PageBreakAfterAvoid || span.PageBreakInsideAvoid {
+		t.Errorf("span should not inherit p, got before %v after %v avoid %v inside %v", span.PageBreakBefore, span.PageBreakAfter, span.PageBreakAfterAvoid, span.PageBreakInsideAvoid)
+	}
+	b := cs.Style(find(doc.Body, "b"))
+	if b.PageBreakBefore || b.PageBreakInsideAvoid {
+		t.Errorf("unknown values should not set flags: %+v", b)
+	}
+	// UA keeps headings with the following block unless the author cancels it.
+	plain, plainCS := compute(t, `<h2>h</h2>`)
+	uh := plainCS.Style(find(plain.Body, "h2"))
+	if uh.PageBreakAfter || !uh.PageBreakAfterAvoid || !uh.PageBreakInsideAvoid {
+		t.Errorf("UA heading breaks = after %v avoid %v inside %v", uh.PageBreakAfter, uh.PageBreakAfterAvoid, uh.PageBreakInsideAvoid)
+	}
+}
+
 func TestWidthHint(t *testing.T) {
 	doc, cs := compute(t, `<style>.w { width: 30% }</style><body><table width="100%"><tr><td width="50%" class="w">x</td><td width="40"></td></tr></table></body>`)
 	tds := find(doc.Body, "table").Children[0].Children[0].Children

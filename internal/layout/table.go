@@ -101,9 +101,13 @@ func (l *layouter) collectRows(n *dom.Node, out *[]*trow, cw float64) {
 }
 
 // pageSim mirrors pagination while table units are being emitted.
+// breakAt is the flow y of the page started by the last feed that returned true.
 type pageSim struct {
 	cur           float64
 	placed, force bool
+	keep          bool
+	keepTop       float64
+	breakAt       float64
 }
 
 func (s *pageSim) wouldBreak(u unit, avail float64) bool {
@@ -112,13 +116,35 @@ func (s *pageSim) wouldBreak(u unit, avail float64) bool {
 func (s *pageSim) feed(u unit, avail float64) bool {
 	if u.forced {
 		s.force = true
+		s.keep = false
 		return false
+	}
+	// keep-with-next: the previous fragment asked not to be split from this
+	// one. Move both to the next page when they fit there together. If they
+	// do not, allow the break so a tall follower cannot loop or leave a
+	// blank page.
+	if s.keep && s.placed && !s.force && u.bottom-s.cur > avail+pageEps && u.bottom-s.keepTop <= avail+pageEps {
+		s.breakAt = s.keepTop
+		s.cur = s.keepTop
+		s.placed, s.force = true, false
+		// The chain continues; keepTop stays at the chain's start.
+		s.keep = u.keepWithNext
+		return true
 	}
 	broke := s.wouldBreak(u, avail)
 	if broke {
 		s.cur = u.top
+		s.breakAt = u.top
 	}
 	s.placed, s.force = true, false
+	// keepTop is set only when a chain starts, not for each link.
+	if u.keepWithNext && !s.keep {
+		s.keepTop = u.top
+	}
+	if broke && u.keepWithNext {
+		s.keepTop = u.top
+	}
+	s.keep = u.keepWithNext
 	return broke
 }
 
@@ -332,6 +358,7 @@ func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 		colX[i+1] = colX[i] + w
 	}
 
+	l.breakBefore(st)
 	colorSlot, imageSlot := l.reserveBackground(st)
 	before := len(l.units)
 	if id := n.Attr["id"]; id != "" {
@@ -511,10 +538,12 @@ func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 	rx, ry := boxRadii(st, tableW, bottom-top)
 	l.finishBackground(st, colorSlot, imageSlot, left, top, tableW, bottom-top, bm, rx, ry)
 	l.drawBorders(st, bm, left, top, tableW, bottom-top, rx, ry)
-	l.extendUnits(before, top, bottom)
-	if st.PageBreakAfter {
-		l.forceBreak()
+	// page-break-inside: avoid keeps the table whole when it fits on one
+	// page. A taller table stays in row units so it can split.
+	if !(st.PageBreakInsideAvoid && bottom-top <= l.avail() && l.mergeUnits(before, top, bottom)) {
+		l.extendUnits(before, top, bottom)
 	}
+	l.finishBreakAfter(st, before)
 	l.lastMB = bm.m[css.Bottom]
 	return bottom + bm.m[css.Bottom]
 }

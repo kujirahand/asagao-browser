@@ -43,16 +43,24 @@ type Style struct {
 	TextDecoration      string // none, underline
 	// LineHeight is a multiplier of the font size; LineHeightPt is an absolute
 	// height. Both zero means the font's default line height.
-	LineHeight     float64
-	LineHeightPt   float64
-	Margin         [4]Length
-	Padding        [4]Length
-	BorderWidth    [4]Length
-	BorderColor    [4]Color
-	BorderStyle    [4]string // "none", "solid", "dashed", "dotted" or "double"
-	Width          *Length   // nil means auto
-	Height         *Length   // nil means auto; used by iframe, table cells, and images
-	PageBreakAfter bool
+	LineHeight   float64
+	LineHeightPt float64
+	Margin       [4]Length
+	Padding      [4]Length
+	BorderWidth  [4]Length
+	BorderColor  [4]Color
+	BorderStyle  [4]string // "none", "solid", "dashed", "dotted" or "double"
+	Width        *Length   // nil means auto
+	Height       *Length   // nil means auto; used by iframe, table cells, and images
+	// PageBreakBefore forces a page break before the box.
+	// PageBreakAfter forces one after the box. PageBreakAfterAvoid keeps the
+	// end of the box with the following content when the two fit on one page.
+	// PageBreakInsideAvoid keeps the box whole when it fits in one page's
+	// usable height; a taller box may still split.
+	PageBreakBefore      bool
+	PageBreakAfter       bool
+	PageBreakAfterAvoid  bool
+	PageBreakInsideAvoid bool
 	// BorderRadiusX and BorderRadiusY are the horizontal and vertical corner
 	// radii, ordered top-left, top-right, bottom-right, bottom-left.
 	BorderRadiusX [4]Length
@@ -430,12 +438,30 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		} else if l, ok := ParseLength(val); ok && l.Value >= 0 && l.Unit != UnitPercent {
 			s.Height = &l
 		}
+	case "page-break-before", "break-before":
+		// left and right force a break, same as always; they do not select a
+		// left or right page. auto and avoid cancel a break.
+		switch lv {
+		case "always", "page", "left", "right":
+			s.PageBreakBefore = true
+		case "auto", "avoid":
+			s.PageBreakBefore = false
+		}
 	case "page-break-after", "break-after":
 		switch lv {
 		case "always", "page", "left", "right":
-			s.PageBreakAfter = true
-		case "auto", "avoid":
-			s.PageBreakAfter = false
+			s.PageBreakAfter, s.PageBreakAfterAvoid = true, false
+		case "avoid":
+			s.PageBreakAfter, s.PageBreakAfterAvoid = false, true
+		case "auto":
+			s.PageBreakAfter, s.PageBreakAfterAvoid = false, false
+		}
+	case "page-break-inside", "break-inside":
+		switch lv {
+		case "avoid":
+			s.PageBreakInsideAvoid = true
+		case "auto":
+			s.PageBreakInsideAvoid = false
 		}
 	case "border-radius":
 		s.setBorderRadius(val)

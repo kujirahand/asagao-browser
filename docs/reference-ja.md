@@ -14,9 +14,51 @@
 - `@import` はスキップされます（外部 CSS ファイルの中でも同じです）。
 - `<script>` は破棄され、JavaScript は実行されません。
 - CSS コメント（`/* ... */`）は除去されます。未知のプロパティや不正な値は黙って無視されます。
-- アットルールのブロック（`@media`、`@page`、`@font-face`、`@keyframes` など）は、中に入れ子になったルールも含めて丸ごと読み飛ばされます。
+- アットルールのブロック（`@media`、`@font-face`、`@keyframes` など）は、中に入れ子になったルールも含めて丸ごと読み飛ばされます。例外は名前のない `@page` 規則で、その `size` と `margin`（`margin-top`、`margin-right`、`margin-bottom`、`margin-left` を含む）は適用され、中のマージンボックスは読み飛ばされます。下記の「ページボックス（`@page`）」を参照してください。
 - `!important` は値から取り除かれますが、優先順位には**影響しません**。
 - キーワード `inherit`・`initial`・`unset`、`var()`、`calc()` は未対応です。
+
+### ページボックス（`@page`）
+
+名前のない `@page` 規則は、`Options` と CLI が指定していないときにページサイズとページ余白を決めます。
+
+`size` に書けるものは次のとおりです。
+
+- 名前付きサイズ。`landscape` または `portrait` を前後どちらにも付けられます。例: `A4`、`A4 landscape`、`landscape A4`
+- `landscape` または `portrait` だけ。ほかにサイズが無ければ A4 を使います
+- 長さ 1 つ（正方形）または長さ 2 つ（幅、高さの順）。例: `10cm 20cm`
+
+長さの単位はほかの CSS の長さと同じです（`px`、`pt`、`mm`、`cm`、`in`、`em`、`rem`）。パーセントと `auto` は無視します。
+
+`margin` は CSS の margin と同じく 1〜4 個の値を取ります。`margin-top`、`margin-right`、`margin-bottom`、`margin-left` はその辺だけを上書きします。`auto` は 0 です。パーセントは無視します。
+
+優先順位は、高い方から次のとおりです。
+
+1. 明示した `Options` の値、または実際に渡した CLI フラグ。
+2. `@page`。
+3. 既定。A4、ページ余白 0（`body` 要素自身の margin とは別です）。
+
+空の `PageSize` と余白 0 は未指定であり、明示した A4 や明示した 0 ではありません。CLI で `-page-size` を省略するとサイズは未指定のままで、`@page` が既定の A4 を置き換えられます。`-page-size A4` を渡すと `@page` より優先します。`-page-width` と `-page-height` は 0 より大きいとき、その辺の長さを上書きします。`MarginTop`、`MarginRight`、`MarginBottom`、`MarginLeft`（および `-margin-top`、`-margin-right`、`-margin-bottom`、`-margin-left`）は 0 でないとき、その辺の `Margin` を上書きします。辺ごとの値が 0 のときは、`Margin` や `@page` が別の値を指定していても、その辺を 0 にはしません。
+
+`Options.Landscape` / `-landscape` はページを一度だけ入れ替え、`@page` の `portrait` または `landscape` より優先します。false のままなら、`@page` の `landscape` は適用されます。`PageWidth` と `PageHeight` を両方指定すると、その寸法をそのまま使い、`Landscape` と `@page` の `size` は無視します。
+
+名前付きページとページセレクタ（`@page :left`、`:right`、`:first`、`:blank`、名前付きページ）は無視します。入れ子のマージンボックス（`@top-center`、`@bottom-left` など）は読み飛ばします。ヘッダーやフッターは描かず、変換も止めません。`@media` など別のアットルールの中にある `@page` は読みません。フレーム文書はこれまでどおりセルの大きさ・余白 0 でレイアウトされ、その文書自身の `@page` は適用しません。
+
+| 名前 | 幅 × 高さ（pt） | 定義 |
+|---|---|---|
+| `A3` | 841.89 × 1190.55 | 297 × 420 mm |
+| `A4` | 595.28 × 841.89 | 210 × 297 mm |
+| `A5` | 419.53 × 595.28 | 148 × 210 mm |
+| `A6` | 297.64 × 419.53 | 105 × 148 mm |
+| `B4` | 728.50 × 1031.81 | JIS 257 × 364 mm |
+| `B5` | 515.91 × 728.50 | JIS 182 × 257 mm |
+| `B6` | 362.83 × 515.91 | JIS 128 × 182 mm |
+| `Letter` | 612 × 792 | 8.5 × 11 in |
+| `Legal` | 612 × 1008 | 8.5 × 14 in |
+| `Tabloid` | 792 × 1224 | 11 × 17 in |
+| `Executive` | 522 × 756 | 7.25 × 10.5 in |
+
+A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 pt に丸めた値です。`Letter`、`Legal`、`Tabloid`、`Executive` はインチの寸法そのものです。名前の大文字小文字は区別しません。これ以外の名前はエラーです。
 
 ## 2. 対応 HTML 要素
 
@@ -230,7 +272,9 @@
 | `border-top-color`, ... `border-left-color` | 色 | `border-color` の各辺のロングハンド。 |
 | `border-radius` | 長さ 1〜4 個、必要なら `/` に続けてさらに 1〜4 個 | 水平半径、`/` の後に垂直半径（省略時は水平と同じ）。順序は左上・右上・右下・左下。負の値は無視。パーセントはボックスの幅（X）・高さ（Y）が基準。 |
 | `border-top-left-radius`, `border-top-right-radius`, `border-bottom-right-radius`, `border-bottom-left-radius` | 長さ [長さ] | `border-radius` の各隅のロングハンド。 |
-| `page-break-after`, `break-after` | `always`, `page`, `left`, `right`, `auto`, `avoid` | 最初の 4 つは要素の後ろで強制改ページ、`auto` と `avoid` は取り消し。それ以外の値は無視。継承されません。 |
+| `page-break-before`, `break-before` | `always`, `page`, `left`, `right`, `auto`, `avoid` | 最初の 4 つは要素の前で強制改ページします。`left` と `right` は `always` と同じです（左右のページは選びません）。`auto` と `avoid` は取り消し。それ以外の値は無視。継承されません。9 章を参照。 |
+| `page-break-after`, `break-after` | `always`, `page`, `left`, `right`, `auto`, `avoid` | 最初の 4 つは要素の後ろで強制改ページします。`left` と `right` は `always` と同じです。`avoid` は、要素の末尾と直後の内容が 1 ページに収まるとき、それらを同じページに保ちます。`auto` は強制改ページとその保持の両方を取り消します。それ以外の値は無視。継承されません。9 章を参照。 |
+| `page-break-inside`, `break-inside` | `auto`, `avoid` | `avoid` は、ボックスが 1 ページの使用可能高さには収まるが現在のページの残りには収まらないとき、次のページへまとめて移します。それより高いボックスは分割されることがあります。`auto` は取り消し。それ以外の値は無視。継承されません。9 章を参照。 |
 
 **ショートハンドとロングハンド。** 1〜4 個の値を取るショートハンド（`margin`、`padding`、`border-width`、`border-style`、`border-color`）は、上・右・下・左の順に展開されます。1 個なら全辺、2 個なら上下 / 左右、3 個なら 上 / 左右 / 下です。`border` は全辺の太さ・スタイル・色を設定し、それ以前のロングハンドを上書きします。後から書いたロングハンドは、1 辺の 1 要素だけを上書きします。`border-radius` も同様に、左上・右上・右下・左下の順に展開されます。
 
@@ -257,6 +301,7 @@
 | `h4` | 太字（1em）、`margin: 1.33em 0` |
 | `h5` | `font-size: 0.83em`、太字、`margin: 1.67em 0` |
 | `h6` | `font-size: 0.67em`、太字、`margin: 2.33em 0` |
+| `h1`–`h6` | `page-break-after: avoid`、`page-break-inside: avoid` |
 | `ul`, `ol` | `margin: 1em 0`、`padding-left: 40px` |
 | `ul ul`, `ul ol`, `ol ul`, `ol ol` | `margin: 0` |
 | `b`, `strong` | 太字 |
@@ -302,10 +347,13 @@
 - `rowspan` でつながる行は分割しないブロックになります。最初の `thead` は既定で継続ページに繰り返され、見出しと次のブロックが同じページに収まらない場合は繰り返されません。
 
 **改ページ。**
-- テキストの行（インライン画像は行の中に含まれます）、表の行と `rowspan` ブロック、1 ページに収まる罫線・背景付きのボックスは、ページをまたいで分割されません。1 ページより高い行、`rowspan` ブロックやボックスも分割されず、はみ出した部分は描画されません。
-- `page-break-after` / `break-after` は、ブロックまたは表の後ろで強制的に改ページします。表のセルの内側、インライン要素、表の行では無視されます。`page-break-before`、`page-break-inside`、`break-before`、`break-inside` は未対応です。
+- テキストの行（インライン画像は行の中に含まれます）と、表の行および `rowspan` ブロックは、ページをまたいで分割されません。1 ページより高い行や `rowspan` ブロックも分割されず、はみ出した部分は描画されません。罫線や背景を持つボックス、および `page-break-inside: avoid` のボックスは、border ボックスが 1 ページの使用可能高さに収まるとき 1 ページに保たれます。それより高いボックスは、テキストの行や表の行の境界で分割されます。
+- `page-break-before` / `break-before` は、ブロック、表、または iframe の前で改ページします。`always`、`page`、`left`、`right` はいずれも改ページし（`left` と `right` は左右のページを選びません）、`auto` と `avoid` は取り消します。表のセルの内側、インライン要素、表の行では無視されます。
+- `page-break-after` / `break-after` は、`always`、`page`、`left`、`right` でブロック、表、または iframe の後ろに改ページします（`left` と `right` は左右のページを選びません）。`avoid` は、要素の末尾と直後の内容が 1 ページに一緒に収まるとき、それらを同じページに保ちます。収まらなければ改ページを許します。`auto` は両方を取り消します。セル内・インライン・表の行では、before と同じく無視されます。見出し `h1`–`h6` は既定で `page-break-after: avoid` と `page-break-inside: avoid` です（8 章）。1 ページに収まる見出しは、ページ末尾に孤立せず、直後の内容と一緒に次のページへ移ります。見出しに `page-break-after: auto` を指定すると、この保持は取り消されます。
+- `page-break-inside` / `break-inside: avoid` は、ブロックまたは表の border ボックスが 1 ページの使用可能高さには収まるが、現在のページの残りには収まらないとき、ボックスを次のページへまとめて移します。使用可能高さより高いボックスはその場で分割されるため、空白ページになったり、際限なく送られたりはしません。`auto` は取り消します。表のセルの内側、インライン要素、表の行では無視されます。外側の avoid ボックス自身が 1 ページに収まるときは、子を含めてまとめて保たれます。外側が 1 ページより高いときは、1 ページに収まる内側の avoid ボックスだけがまとめて保たれます。
 - `<page-break>` は強制改ページ専用の要素で、後ろの内容が次のページから始まります。`page-break-after: always`（8 章）を使って実現しているため、制限も同じです。閉じていない `<page-break>` の後ろの内容はパーサーによって要素の子になってしまうため、子要素を順序を保ったまま要素の直後へ移します。したがって `<p>a</p><page-break><p>b</p>` と書いても `b` は次のページになります。文書の先頭・末尾に置いた場合や連続して置いた場合も、空白ページはできません。インライン要素の中に置いた `<page-break>` は改ページしません。
 - テキストも画像も含まないページは破棄されるため、空白ページは作れません。
+- `widows` と `orphans` は未対応です。`page-break-after: avoid` は要素の直後での分割を避けるだけで、直後のブロック全体をまとめて伴うわけではありません。
 
 **テキスト。** 基本の通常・太字は日本語対応フォントから自動選択するか `FontFile` / `FontFileBold` で指定します。斜体・太字斜体は基本通常と同じファミリーから自動検索し、`FontFileItalic` / `FontFileBoldItalic`（CLI: `-font-italic` / `-font-bold-italic`）で指定できます。`FontFile` 指定時は斜体を自動検索しません。ファミリー指定が一致すればそのファミリー内で選びます。斜体がなければ通常、太字斜体がなければ太字、さらに通常へフォールバックします。`-verbose` は要求された斜体・太字斜体と実際のパスを表示します。索引は `FontDirs`（空なら標準ディレクトリ）を走査し、`.ttc` は 1 フェイスで代表します。合成斜体は未対応です。
 
@@ -323,14 +371,14 @@
 
 ## 10. 未対応
 
-- フォントとテキスト: `font` ショートハンド、`letter-spacing`、`word-spacing`、`text-indent`、`text-transform`、`white-space`、`vertical-align`、`text-shadow`、`line-through` / `overline`、`justify`（両端揃え）。
+- フォントとテキスト: `font` ショートハンド、`letter-spacing`、`word-spacing`、`text-indent`、`text-transform`、`white-space`、`vertical-align`、`text-shadow`、`line-through` / `overline`、`justify`（両端揃え）、`widows`、`orphans`。
 - ボックス: `height`（`iframe`、`img`、および表セルの行高さの最小値を除く）、`min-width`、`max-width`、`min-height`、`max-height`、`box-sizing`、`overflow`、`outline`、`box-shadow`、`opacity`、`visibility`、`margin: auto` による中央寄せ。
 - レイアウト: `float`、`clear`、`position`（`absolute`、`fixed`、`relative`、`sticky`）、`z-index`、flex、grid、マルチカラム、`inline-block` の挙動。
 - 表: `border-collapse`、`border-spacing`、`cellspacing` / `cellpadding`、表の `caption`、`colgroup` / `col`、セルの `vertical-align`、`table-layout`、セルの `border-radius`。
 - リスト: `list-style`、`list-style-type`、`ol` の `start`、独自マーカー。
 - 背景: グラデーション（`linear-gradient`、`radial-gradient`、および repeating / conic の各形式）、背景レイヤーの複数指定、`background-attachment`、`background-clip`、`background-origin`、`background-repeat` の `space` と `round`、`background-position` の端からのオフセット形式（`right 10px bottom 20px`）、インライン要素の背景画像。
-- セレクタとルール: 属性セレクタ、擬似クラス、擬似要素、`>` `+` `~`、`@media`、`@import`、`@page`、`@font-face`、`!important` による優先、`inherit` / `initial`、`var()`、`calc()`。
-- その他: リモート CSS、リモートのフレーム、リモート画像、SVG、フォーム、JavaScript、`page-break-before` / `page-break-inside`。
+- セレクタとルール: 属性セレクタ、擬似クラス、擬似要素、`>` `+` `~`、`@media`、`@import`、`@page` のセレクタとマージンボックス（`:left`、`:right`、`:first`、`@top-center` など）、`@font-face`、`!important` による優先、`inherit` / `initial`、`var()`、`calc()`。
+- その他: リモート CSS、リモートのフレーム、リモート画像、SVG、フォーム、JavaScript。
 
 ## 11. 変換オプション
 
@@ -347,9 +395,9 @@ PDF のリンク矩形は行ごとに作られます。ブロックの ID はボ
 | フィールド | 型 | 意味 |
 |---|---|---|
 | `NoRepeatThead` | bool | true で表の `thead` の繰り返しを止めます。既定の false では繰り返します。 |
-| `PageSize` | string | `A4`（595.28 × 841.89pt）、`A5`（419.53 × 595.28pt）、`Letter`（612 × 792pt）。大文字小文字は区別しません。空なら `A4`。それ以外の名前はエラー。 |
-| `PageWidth`, `PageHeight` | float64（pt） | 任意のサイズ。両方が 0 より大きいときはそのまま使われ、`PageSize` と `Landscape` は無視されます。片方だけ指定したときは、もう片方を `PageSize` から取ります。 |
-| `Landscape` | bool | `PageSize` のサイズの幅と高さを入れ替えます。 |
+| `PageSize` | string | 「ページボックス（`@page`）」の表にある名前付きサイズ。大文字小文字は区別しません。空は未指定で、`@page` の `size` があればそれを、無ければ A4 を使います。空でなければ `@page` より優先します。それ以外の名前はエラーです。 |
+| `PageWidth`, `PageHeight` | float64（pt） | 任意のサイズ。両方が 0 より大きいときはそのまま使われ、`PageSize`、`Landscape`、`@page` の `size` は無視されます。片方だけ指定したときは、もう片方を名前付きサイズ（`PageSize`、無ければ `@page`、それも無ければ A4）から取ります。 |
+| `Landscape` | bool | 幅と高さを一度入れ替えます。`true` は `@page` の向きキーワードより優先します。`false` でも、`PageSize` が空なら `@page` の `landscape` は有効です。`PageWidth` と `PageHeight` を両方指定したときは無視されます。 |
 | `BaseDir` | string | 相対パス（画像・スタイルシート・フレーム文書）を解決する基準ディレクトリ。`AllowExternalFiles` を指定しない限り、これらのファイルはこのディレクトリの内側になければなりません。 |
 | `Title`, `Author`, `Subject` | string | 空でなければ対応する HTML メタデータを上書きします。 |
 | `NoBookmarks` | bool | 見出しのしおりを無効化します。既定は false。 |
@@ -360,7 +408,8 @@ PDF のリンク矩形は行ごとに作られます。ブロックの ID はボ
 | `FontFileBold` | string | 太字フェイスのファイルパス。`FontFile` だけを指定した場合、太字は通常フェイスで代用されます。読み込めないファイルはエラーです。 |
 | `FontFileItalic`, `FontFileBoldItalic` | string | 斜体・太字斜体のパス。未指定時は上記の自動検索と立体フォールバックを使います。不正なパスはエラーです。 |
 | `Scale` | float64 | 内容を縮小（1 未満）・拡大（1 超）します。0 以下は 1.0 として扱い、NaN と無限大はエラー。 |
-| `Margin` | float64（pt） | 4 辺共通のページ余白。0 は余白なし（`body` 自身の 8px の margin は残ります）。 |
+| `Margin` | float64（pt） | 個別指定の無い辺のページ余白。0 は未指定で、文書が `@page` の余白を書いていればそれを、無ければページ余白なしです（`body` 自身の 8px の margin は残ります）。 |
+| `MarginTop`, `MarginRight`, `MarginBottom`, `MarginLeft` | float64（pt） | その辺の `Margin` と `@page` を上書きします。0 は未指定なので、その辺を 0 にはしません。 |
 | `Header`, `Footer` | string | ヘッダー・フッターのテンプレート。空なら描画しません。 |
 | `FileName` | string | `{file}` に使う入力ファイル名。 |
 | `MarkdownCSS` | string | `DefaultMarkdownCSS` の後ろに追加される CSS。`ConvertMarkdown` と `ConvertMarkdownFile` だけが使います。[markdown-ja.md](markdown-ja.md) を参照。 |
@@ -381,15 +430,16 @@ md2pdf [flags] [input.md ... | -]
 |---|---|---|
 | `-e` | なし | 直接指定する HTML。カレントディレクトリの `output.html` にも書き出します。標準入力や入力ファイルとは同時に指定できません。 |
 | `-o` | 入力名の拡張子を `.pdf` にしたもの（標準入力と `-e` は `output.pdf`） | 出力パス、既存ディレクトリ、または標準出力を表す `-`。 |
-| `-page-size` | `A4` | `A4`、`A5`、`Letter`。 |
+| `-page-size` | `A4` | 「ページボックス（`@page`）」の表にある名前付きサイズ。`A3`、`A4`、`A5`、`A6`、`B4`、`B5`、`B6`（JIS）、`Letter`、`Legal`、`Tabloid`、`Executive`。既定値は明示した指定ではありません。フラグを省略すると `@page` の `size` が使え、`-page-size A4` を含むフラグの指定は `@page` より優先します。 |
 | `-repeat-thead` | `true` | 継続ページに表の見出しを繰り返します。`false` で無効にします。 |
-| `-page-width` | `0` | ページ幅（mm、`Options.PageWidth`）。`-page-size` の幅を上書きします。`0` なら名前付きサイズのままです。正の値のみ指定できます。 |
-| `-page-height` | `0` | ページ高さ（mm、`Options.PageHeight`）。`-page-size` の高さを上書きします。`0` なら名前付きサイズのままです。正の値のみ指定できます。 |
+| `-page-width` | `0` | ページ幅（mm、`Options.PageWidth`）。`-page-size` と `@page` の幅を上書きします。`0` なら名前付きサイズのままです。正の値のみ指定できます。 |
+| `-page-height` | `0` | ページ高さ（mm、`Options.PageHeight`）。`-page-size` と `@page` の高さを上書きします。`0` なら名前付きサイズのままです。正の値のみ指定できます。 |
 | `-landscape` | オフ | 横向き。 |
 | `-bookmarks` | `true` | 見出しのしおりを出力します。 |
 | `-title`, `-author`, `-subject` | 空 | 文書メタデータを上書きします。 |
 | `-scale` | `1.0` | 内容の拡大縮小率。 |
-| `-margin` | `0` | 4 辺共通のページ余白（pt）。 |
+| `-margin` | `0` | 個別指定の無い辺のページ余白（pt）。0 は未指定なので、`@page` の余白は適用されます。`-margin 0` はフラグを省略したときと同じです。 |
+| `-margin-top`, `-margin-right`, `-margin-bottom`, `-margin-left` | `0` | 辺ごとのページ余白（pt）。0 でない値は、その辺の `-margin` と `@page` を上書きします。0 は `-margin` または `@page` のままです。 |
 | `-header` | 空 | ヘッダーのテンプレート（`Options.Header`）。 |
 | `-footer` | 空 | フッターのテンプレート（`Options.Footer`）。 |
 | `-font` | 自動検出 | 通常フェイスのフォントファイル（`Options.FontFile`）。 |

@@ -30,6 +30,8 @@ PDF
 
 The `text` package is used by `layout` and `render` for font measurement and line breaking.
 
+When styles are computed, `size` and `margin` from an unnamed `@page` rule are kept for the page box. Explicit `Options` and CLI values override them. Otherwise the page is A4 with no page margin.
+
 After layout, headers and footers are added to each page using the final count after empty pages are removed, and shared by PDF and PNG rendering. Their placement and size remain in physical points regardless of `Scale`.
 
 ## Package responsibilities
@@ -63,7 +65,8 @@ It is based on measurements of invoice HTML.
 
 - **Tags**: `h1`, `p`, `div`, `br`, `table`, `tr`, `th`, `td`, `img`, `center`, `ul`, `li`, `ol` (`ul`, `li`, `ol` are not used in invoices, but are included in the initial supported range because they are essential for general documents)
 - **Selectors**: `*`, element, `.class`, `#id`, and compounds of them (such as `element.class`, `element#id`, `.class#id`), and descendants (such as `.total td`). Specificity is a triple of (number of IDs, number of classes, number of elements)
-- **Properties**: `font-size`, `font-weight`, `font-style`, `font-family` (specified via `FontFile` / `FontFileBold` / `FontFileItalic` / `FontFileBoldItalic`, or by the family name of an installed font), `color`, `background-color`, `background-image`, `background-repeat`, `background-position`, `background-size` (and the `background` shorthand, including `url(...)`), `text-align`, `text-decoration`, `line-height`, `margin` (and each side), `padding` (and each side), `border` (and each side; styles are solid / dashed / dotted / double, and corner rounding uses `border-radius` and the longhands for each corner), `width`, `height` (image size, an `iframe` box, and a table cell's minimum row height), `page-break-after`
+- **Properties**: `font-size`, `font-weight`, `font-style`, `font-family` (specified via `FontFile` / `FontFileBold` / `FontFileItalic` / `FontFileBoldItalic`, or by the family name of an installed font), `color`, `background-color`, `background-image`, `background-repeat`, `background-position`, `background-size` (and the `background` shorthand, including `url(...)`), `text-align`, `text-decoration`, `line-height`, `margin` (and each side), `padding` (and each side), `border` (and each side; styles are solid / dashed / dotted / double, and corner rounding uses `border-radius` and the longhands for each corner), `width`, `height` (image size, an `iframe` box, and a table cell's minimum row height), `page-break-before`, `page-break-after`, `page-break-inside`
+- **Page box**: an unnamed `@page` rule's `size` and `margin` (the shorthand and the four sides). Named pages, `:left` / `:right` / `:first`, and margin boxes such as `@top-center` are ignored. See [reference.md](reference.md).
 - **Units**: The units supported for length-like properties (such as `width`, `height`, `margin`, `padding`, `font-size`) are `px`, `em`, `rem`, `%`, `pt`, `mm`, `cm`, `in`, and a unit-less `0`
   - Conversion basis: 1px = 0.75pt (96dpi → 72pt), 1in = 25.4mm = 72pt
   - `em` is relative to the element's own `font-size` (except that a `font-size` specification itself is relative to the parent element's `font-size`), and `rem` is relative to the root element's `font-size`

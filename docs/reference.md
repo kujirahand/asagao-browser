@@ -14,9 +14,51 @@ This manual lists what html2pdf-go supports. Everything here is taken from the s
 - `@import` is skipped, in external CSS files too.
 - `<script>` is dropped, and no JavaScript runs.
 - CSS comments (`/* ... */`) are stripped. Unknown properties and invalid values are silently ignored.
-- At-rule blocks (`@media`, `@page`, `@font-face`, `@keyframes`, ...) are skipped entirely, including the rules nested inside them.
+- At-rule blocks (`@media`, `@font-face`, `@keyframes`, ...) are skipped entirely, including the rules nested inside them. An unnamed `@page` rule is the exception: its `size` and `margin` (including `margin-top`, `margin-right`, `margin-bottom`, and `margin-left`) are applied, and margin boxes nested inside it are skipped. See "Page box (`@page`)" below.
 - `!important` is stripped from the value but has **no effect** on priority.
 - The keywords `inherit`, `initial` and `unset`, `var()` and `calc()` are not supported.
+
+### Page box (`@page`)
+
+An unnamed `@page` rule sets the page size and the page margins when `Options` and the CLI do not set them.
+
+`size` accepts:
+
+- a named size, optionally with `landscape` or `portrait` in either order: `A4`, `A4 landscape`, `landscape A4`
+- `landscape` or `portrait` alone, which uses A4 when no other size is set
+- one length (a square page) or two lengths (width, then height), such as `10cm 20cm`
+
+Lengths use the same units as other CSS lengths (`px`, `pt`, `mm`, `cm`, `in`, `em`, `rem`). Percentages and `auto` are ignored.
+
+`margin` takes one to four values, like a CSS margin. `margin-top`, `margin-right`, `margin-bottom` and `margin-left` override one side. `auto` is 0. A percentage is ignored.
+
+Priority, highest first:
+
+1. An explicit `Options` value, or a CLI flag that was actually passed.
+2. `@page`.
+3. The default: A4, and a page margin of 0 (the `body` element's own margin is separate).
+
+An empty `PageSize` and a margin of 0 are unspecified, not an explicit A4 or an explicit zero. On the CLI, omitting `-page-size` leaves the size unspecified, so `@page` can replace the default A4; passing `-page-size A4` overrides `@page`. `-page-width` and `-page-height`, when greater than 0, override that dimension. `MarginTop`, `MarginRight`, `MarginBottom` and `MarginLeft` (and `-margin-top`, `-margin-right`, `-margin-bottom`, `-margin-left`) override `Margin` on that side when they are not 0. A per-side value of 0 does not force that side to 0 while `Margin` or `@page` sets another value.
+
+`Options.Landscape` / `-landscape` swaps the page once and wins over an `@page` `portrait` or `landscape` keyword. When it is left false, an `@page` `landscape` keyword still applies. Setting both `PageWidth` and `PageHeight` uses those dimensions as given and ignores `Landscape` and an `@page` `size`.
+
+Named pages and page selectors (`@page :left`, `:right`, `:first`, `:blank`, or a named page) are ignored. Nested margin boxes (`@top-center`, `@bottom-left`, and the others) are skipped; they do not draw headers or footers and do not stop conversion. An `@page` rule nested inside another at-rule, such as `@media`, is not read. A frame document is still laid out in its cell with no page margin; its own `@page` rule is not applied.
+
+| Name | Width × height (pt) | Definition |
+|---|---|---|
+| `A3` | 841.89 × 1190.55 | 297 × 420 mm |
+| `A4` | 595.28 × 841.89 | 210 × 297 mm |
+| `A5` | 419.53 × 595.28 | 148 × 210 mm |
+| `A6` | 297.64 × 419.53 | 105 × 148 mm |
+| `B4` | 728.50 × 1031.81 | JIS 257 × 364 mm |
+| `B5` | 515.91 × 728.50 | JIS 182 × 257 mm |
+| `B6` | 362.83 × 515.91 | JIS 128 × 182 mm |
+| `Letter` | 612 × 792 | 8.5 × 11 in |
+| `Legal` | 612 × 1008 | 8.5 × 14 in |
+| `Tabloid` | 792 × 1224 | 11 × 17 in |
+| `Executive` | 522 × 756 | 7.25 × 10.5 in |
+
+Points for the A sizes and the JIS B sizes are millimetres × 72 / 25.4, rounded to 0.01 pt. `Letter`, `Legal`, `Tabloid` and `Executive` are exact inch sizes. Names are case-insensitive. Any other name is an error.
 
 ## 2. Supported HTML elements
 
@@ -230,7 +272,9 @@ Any property not listed here is ignored.
 | `border-top-color`, ... `border-left-color` | color | Per-side longhands of `border-color`. |
 | `border-radius` | 1–4 lengths, optionally `/` and 1–4 more | Horizontal radii, then vertical radii after `/` (default: same as horizontal). Order: top-left, top-right, bottom-right, bottom-left. Negative values are ignored. Percentages refer to the box width (X) and height (Y). |
 | `border-top-left-radius`, `border-top-right-radius`, `border-bottom-right-radius`, `border-bottom-left-radius` | length [length] | Per-corner longhands of `border-radius`. |
-| `page-break-after`, `break-after` | `always`, `page`, `left`, `right`, `auto`, `avoid` | The first four force a page break after the element; `auto` and `avoid` cancel it. Other values are ignored. Not inherited. |
+| `page-break-before`, `break-before` | `always`, `page`, `left`, `right`, `auto`, `avoid` | The first four force a page break before the element. `left` and `right` are the same as `always` (they do not select a left or right page). `auto` and `avoid` cancel it. Other values are ignored. Not inherited. See section 9. |
+| `page-break-after`, `break-after` | `always`, `page`, `left`, `right`, `auto`, `avoid` | The first four force a page break after the element. `left` and `right` are the same as `always`. `avoid` keeps the end of the element with the following content when the two fit on one page. `auto` cancels a forced break and that keeping. Other values are ignored. Not inherited. See section 9. |
+| `page-break-inside`, `break-inside` | `auto`, `avoid` | `avoid` moves the box to the next page when it fits in one page's usable height but not in the space left on the current page. A taller box may split. `auto` cancels it. Other values are ignored. Not inherited. See section 9. |
 
 **Shorthand and longhand.** Shorthands that take 1–4 values (`margin`, `padding`, `border-width`, `border-style`, `border-color`) expand in the order top, right, bottom, left: one value for all sides; two = top/bottom, left/right; three = top, left/right, bottom. `border` sets width, style and color of all sides, overriding earlier longhands; a later longhand overrides one aspect of one side. `border-radius` expands in the order top-left, top-right, bottom-right, bottom-left in the same way.
 
@@ -257,6 +301,7 @@ Any property not listed here is ignored.
 | `h4` | bold (1em), `margin: 1.33em 0` |
 | `h5` | `font-size: 0.83em`, bold, `margin: 1.67em 0` |
 | `h6` | `font-size: 0.67em`, bold, `margin: 2.33em 0` |
+| `h1`–`h6` | `page-break-after: avoid`, `page-break-inside: avoid` |
 | `ul`, `ol` | `margin: 1em 0`, `padding-left: 40px` |
 | `ul ul`, `ul ol`, `ol ul`, `ol ol` | `margin: 0` |
 | `b`, `strong` | bold |
@@ -302,10 +347,13 @@ The initial font size is 16px (12pt). Elements not covered by these rules (for e
 - Rows connected by `rowspan` form an indivisible block. The first `thead` repeats on continuation pages by default, unless the heading and next block cannot fit together on a page.
 
 **Page breaks.**
-- Lines of text (inline images sit inside lines), table rows and `rowspan` blocks, and bordered or filled boxes that fit on one page are never split across pages. A row, `rowspan` block or box taller than a page is not split either, and the overflow is not drawn.
-- `page-break-after` / `break-after` forces a new page after a block or a table. It is ignored inside table cells and on inline elements and table rows. `page-break-before`, `page-break-inside`, `break-before` and `break-inside` are not supported.
+- Lines of text (inline images sit inside lines) and table rows and `rowspan` blocks are never split across pages. A line, row, or `rowspan` block taller than a page is not split either, and the overflow is not drawn. A bordered or filled box, and a box with `page-break-inside: avoid`, stay on one page when the border box fits in the usable page height. A taller box is split between its lines or rows.
+- `page-break-before` / `break-before` forces a new page before a block, a table, or an iframe. `always`, `page`, `left`, and `right` all force the break (`left` and `right` do not select a left or right page). `auto` and `avoid` cancel it. It is ignored inside table cells and on inline elements and table rows.
+- `page-break-after` / `break-after`: `always`, `page`, `left`, and `right` force a new page after a block, a table, or an iframe (`left` and `right` do not select a left or right page). `avoid` keeps the end of that element with the following content when the two fit together on one page; if they do not, the break is allowed. `auto` cancels both. The same cell, inline, and table-row restrictions apply. Headings `h1`–`h6` default to `page-break-after: avoid` and `page-break-inside: avoid` (section 8), so a heading that fits on one page moves with the following content instead of sitting alone at the bottom of a page. `page-break-after: auto` on the heading cancels that.
+- `page-break-inside` / `break-inside: avoid` keeps a block or a table whole when its border box fits in one page's usable height but not in the space left on the current page: the box moves to the next page. A box taller than that usable height is split where it stands, so it does not leave a blank page or get pushed forever. `auto` cancels it. Ignored inside table cells and on inline elements and table rows. An outer avoid box that itself fits on one page is kept whole, including its children. When the outer box is taller than a page, an inner avoid box that fits is still kept whole.
 - `<page-break>` is a dedicated element for a forced page break: the content after it starts on the next page. It is built on `page-break-after: always` (section 8), so the same restrictions apply. The parser would nest what follows an unclosed `<page-break>` inside it, so the children are moved to just after the element, keeping their order; `<p>a</p><page-break><p>b</p>` therefore puts `b` on the next page. A `<page-break>` at the start or end of the document, or several in a row, does not create blank pages. A `<page-break>` placed inside an inline element does not break the page.
 - A page that would contain no text or images is dropped, so a blank page cannot be produced.
+- `widows` and `orphans` are not supported. `page-break-after: avoid` avoids a break after the element; it does not keep the whole of the following block together.
 
 **Text.** Base regular and bold faces are selected from Japanese-capable fonts or specified with `FontFile` / `FontFileBold`. Italic and bold italic are searched in the base regular family, or specified with `FontFileItalic` / `FontFileBoldItalic` (CLI: `-font-italic` / `-font-bold-italic`). Setting `FontFile` disables automatic italic discovery. A matching named family uses its own faces. Missing italic falls back to regular; missing bold italic falls back to bold, then regular. `-verbose` reports the requested italic or bold italic and the actual path. The index scans `FontDirs` (standard directories if empty); one face represents each `.ttc`. Synthetic italic is not supported.
 
@@ -323,14 +371,14 @@ The initial font size is 16px (12pt). Elements not covered by these rules (for e
 
 ## 10. Not supported
 
-- Fonts and text: `font` shorthand, `letter-spacing`, `word-spacing`, `text-indent`, `text-transform`, `white-space`, `vertical-align`, `text-shadow`, `line-through` / `overline`, `justify` alignment.
+- Fonts and text: `font` shorthand, `letter-spacing`, `word-spacing`, `text-indent`, `text-transform`, `white-space`, `vertical-align`, `text-shadow`, `line-through` / `overline`, `justify` alignment, `widows`, `orphans`.
 - Box: `height` (except on `iframe`, on `img`, and as a minimum row height on a table cell), `min-width`, `max-width`, `min-height`, `max-height`, `box-sizing`, `overflow`, `outline`, `box-shadow`, `opacity`, `visibility`, `margin: auto` centering.
 - Layout: `float`, `clear`, `position` (`absolute`, `fixed`, `relative`, `sticky`), `z-index`, flex, grid, multi-column, `inline-block` behavior.
 - Tables: `border-collapse`, `border-spacing`, `cellspacing`/`cellpadding`, table `caption`, `colgroup`/`col`, `vertical-align` in cells, `table-layout`, `border-radius` on cells.
 - Lists: `list-style`, `list-style-type`, `ol start`, custom markers.
 - Backgrounds: gradients (`linear-gradient`, `radial-gradient`, and the repeating and conic forms), more than one background layer, `background-attachment`, `background-clip`, `background-origin`, `background-repeat` of `space` and `round`, the edge-offset form of `background-position` (`right 10px bottom 20px`), and background images on inline elements.
-- Selectors and rules: attribute selectors, pseudo-classes, pseudo-elements, `>` `+` `~`, `@media`, `@import`, `@page`, `@font-face`, `!important` priority, `inherit`/`initial`, `var()`, `calc()`.
-- Other: remote CSS, remote frames, remote images, SVG, forms, JavaScript, `page-break-before`/`page-break-inside`.
+- Selectors and rules: attribute selectors, pseudo-classes, pseudo-elements, `>` `+` `~`, `@media`, `@import`, `@page` selectors and margin boxes (`:left`, `:right`, `:first`, `@top-center`, ...), `@font-face`, `!important` priority, `inherit`/`initial`, `var()`, `calc()`.
+- Other: remote CSS, remote frames, remote images, SVG, forms, JavaScript.
 
 ## 11. Conversion options
 
@@ -347,9 +395,9 @@ PDF links use one rectangle per line. Block IDs target the top of the box; inlin
 | Field | Type | Meaning |
 |---|---|---|
 | `NoRepeatThead` | bool | Set to true to disable repeated table headings. The default false repeats them. |
-| `PageSize` | string | `A4` (595.28 × 841.89pt), `A5` (419.53 × 595.28pt) or `Letter` (612 × 792pt); case-insensitive. Empty = `A4`. Other names are an error. |
-| `PageWidth`, `PageHeight` | float64 (points) | Custom size. If both are greater than 0 they are used as given and `PageSize` and `Landscape` are ignored. If only one is set, the other comes from `PageSize`. |
-| `Landscape` | bool | Swaps width and height of the `PageSize` size. |
+| `PageSize` | string | Named size from the table under "Page box (`@page`)". Case-insensitive. Empty means unspecified: an `@page` `size` is used when present, otherwise A4. A non-empty value overrides `@page`. Any other name is an error. |
+| `PageWidth`, `PageHeight` | float64 (points) | Custom size. If both are greater than 0 they are used as given and `PageSize`, `Landscape` and an `@page` `size` are ignored. If only one is set, the other comes from the named size (`PageSize`, otherwise `@page`, otherwise A4). |
+| `Landscape` | bool | Swaps width and height once. `true` wins over an `@page` orientation keyword. `false` still honors an `@page` `landscape` keyword when `PageSize` is empty. Ignored when both `PageWidth` and `PageHeight` are set. |
 | `BaseDir` | string | Directory against which relative paths (images, stylesheets, frame documents) resolve. Unless `AllowExternalFiles` is set, these files must lie inside it. |
 | `Title`, `Author`, `Subject` | string | Nonempty values override the corresponding HTML metadata. |
 | `NoBookmarks` | bool | Disable heading bookmarks; default false. |
@@ -360,7 +408,8 @@ PDF links use one rectangle per line. Block IDs target the top of the box; inlin
 | `FontFileBold` | string | Path of the bold face. If `FontFile` is set without `FontFileBold`, bold text uses the regular face. An unreadable file is an error. |
 | `FontFileItalic`, `FontFileBoldItalic` | string | Italic and bold italic paths. When omitted, automatic discovery and upright fallback apply as described above. Invalid paths are errors. |
 | `Scale` | float64 | Shrinks (below 1) or enlarges (above 1) the content. 0 or less means 1.0; NaN or infinity is an error. |
-| `Margin` | float64 (points) | Page margin on all four sides. 0 = no margin (the `body` still has its own 8px margin). |
+| `Margin` | float64 (points) | Page margin on every side that has no individual margin. 0 means unspecified: an `@page` margin is used when the document sets one, otherwise there is no page margin (the `body` still has its own 8px margin). |
+| `MarginTop`, `MarginRight`, `MarginBottom`, `MarginLeft` | float64 (points) | Override `Margin` and `@page` on that side. 0 means unspecified, so it does not force the side to 0. |
 | `Header`, `Footer` | string | Header and footer templates; empty disables drawing. |
 | `FileName` | string | Input file name used for `{file}`. |
 | `MarkdownCSS` | string | Extra CSS appended after `DefaultMarkdownCSS`. Used only by `ConvertMarkdown` and `ConvertMarkdownFile`; see [markdown.md](markdown.md). |
@@ -381,15 +430,16 @@ md2pdf [flags] [input.md ... | -]
 |---|---|---|
 | `-e` | none | Inline HTML, also written to `output.html` in the current directory. Cannot be combined with stdin or input files. |
 | `-o` | input name with `.pdf` (`output.pdf` for stdin and `-e`) | Output path, existing directory, or `-` for stdout. |
-| `-page-size` | `A4` | `A4`, `A5` or `Letter`. |
+| `-page-size` | `A4` | Named size from the table under "Page box (`@page`)": `A3`, `A4`, `A5`, `A6`, `B4`, `B5`, `B6` (JIS), `Letter`, `Legal`, `Tabloid`, `Executive`. The default is not explicit. Omitting the flag lets an `@page` `size` apply; passing the flag, including `-page-size A4`, overrides `@page`. |
 | `-repeat-thead` | `true` | Repeat table headings on continuation pages; set to `false` to disable. |
-| `-page-width` | `0` | Page width in millimetres (`Options.PageWidth`). Overrides the width of `-page-size`; `0` keeps the named size. Must be positive. |
-| `-page-height` | `0` | Page height in millimetres (`Options.PageHeight`). Overrides the height of `-page-size`; `0` keeps the named size. Must be positive. |
+| `-page-width` | `0` | Page width in millimetres (`Options.PageWidth`). Overrides the width of `-page-size` and of `@page`; `0` keeps the named size. Must be positive. |
+| `-page-height` | `0` | Page height in millimetres (`Options.PageHeight`). Overrides the height of `-page-size` and of `@page`; `0` keeps the named size. Must be positive. |
 | `-landscape` | off | Landscape orientation. |
 | `-bookmarks` | `true` | Include heading bookmarks. |
 | `-title`, `-author`, `-subject` | empty | Override document metadata. |
 | `-scale` | `1.0` | Content scale factor. |
-| `-margin` | `0` | Page margin in points, all sides. |
+| `-margin` | `0` | Page margin in points on every side that has no per-side margin. 0 is unspecified, so an `@page` margin still applies. Passing `-margin 0` is the same as omitting the flag. |
+| `-margin-top`, `-margin-right`, `-margin-bottom`, `-margin-left` | `0` | Per-side page margin in points. A non-zero value overrides `-margin` and `@page` on that side. 0 keeps `-margin` or `@page`. |
 | `-header` | empty | Header template (`Options.Header`). |
 | `-footer` | empty | Footer template (`Options.Footer`). |
 | `-font` | auto-detect | Regular font file (`Options.FontFile`). |

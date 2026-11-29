@@ -8,6 +8,8 @@ HTML/CSS/Markdown→PDFの変換ライブラリとCLIです。HTML/CSSの主要�
 
 ## インストール
 
+コマンドライン(WindowsならPowerShell、macOS/Linuxならターミナル)を起動して、下記のコマンドを実行するとインストールができます。
+
 ```sh
 # Linux / macOS
 curl -fsSL https://raw.githubusercontent.com/kujirahand/html2pdf-go/main/scripts/install.sh | sh
@@ -20,17 +22,24 @@ irm https://raw.githubusercontent.com/kujirahand/html2pdf-go/main/scripts/instal
 
 バイナリは署名されていないため、ブラウザでダウンロードすると OS にブロックされます（Gatekeeper / SmartScreen）。これらのスクリプトでインストールすればブロックを避けられ、インストール前に SHA-256 チェックサムも検証します。
 
+Go言語がインストールされていれば、以下のコマンドでインストールできます。
+
+```sh
+go install github.com/kujirahand/html2pdf-go/cmd/html2pdf@latest
+```
+
 ## サンプル
 
 どんな PDF が作れるかは、サンプル文書のカタログ [examples/README.md](examples/README.md)（日本語）をご覧ください。
 
 ## CLI の使い方
 
-```sh
-go install github.com/kujirahand/html2pdf-go/cmd/html2pdf@latest
+HTML/CSSからPDFを生成できます。次のようにhtml2pdfコマンドを実行します。
 
+```sh
 html2pdf input.html                    # input.pdf を出力
 html2pdf -o out.pdf -page-size A4 input.html
+html2pdf -page-size B5 -margin 36 -margin-left 72 input.html   # JIS B5、左余白だけ広く
 html2pdf -page-width 91 -page-height 55 input.html   # カスタムページサイズ（ミリメートル）
 html2pdf -scale 0.95 input.html        # 内容を 95% に縮小
 html2pdf -e '<h1>Hello</h1>'           # HTML を直接指定。output.html と output.pdf を出力
@@ -62,7 +71,7 @@ md2pdf notes/*.md
 ## 対応する HTML/CSS/Markdown
 
 - HTML: 文書構造（`div`、`section`、`center`、`page-break` など）、見出しと段落、リスト、表（入れ子を含む）、画像（PNG/JPEG/GIF）、フレーム（`frameset`、`iframe`）。全一覧: [docs/reference-ja.md](docs/reference-ja.md)。
-- CSS: クラス・ID・要素・子孫セレクタ、フォント・色・背景色と背景画像（同じ画像 URL はレイアウト中に文書あたり 1 回だけ読みます。継続ページに繰り返される `thead` の背景も同様です）・margin と padding・罫線（`border-radius` を含む）・`width` と `height`（画像、`iframe`、表のセル）・`text-align`・`line-height`、`page-break-after` による改ページ。全一覧: [docs/reference-ja.md](docs/reference-ja.md)。
+- CSS: クラス・ID・要素・子孫セレクタ、フォント・色・背景色と背景画像（同じ画像 URL はレイアウト中に文書あたり 1 回だけ読みます。継続ページに繰り返される `thead` の背景も同様です）・margin と padding・罫線（`border-radius` を含む）・`width` と `height`（画像、`iframe`、表のセル）・`text-align`・`line-height`、`page-break-before`、`page-break-after`、`page-break-inside` による改ページ、名前のない `@page` 規則の `size` と `margin`。全一覧: [docs/reference-ja.md](docs/reference-ja.md)。
 - Markdown: 見出し、太字、リスト（入れ子・タスクリストを含む）、引用、コードブロック、GFM の表、水平線、リンク、画像、生の HTML。全一覧: [docs/markdown-ja.md](docs/markdown-ja.md)。
 
 未対応: `float`、`position`、flex・grid レイアウト、`@media` / `@font-face`、属性セレクタと擬似クラス、JavaScript。

@@ -60,6 +60,8 @@ func TestSupportedSamples(t *testing.T) {
 			sample = "red"
 		case strings.HasSuffix(prop, "style"):
 			sample = "solid"
+		case prop == "page-break-inside" || prop == "break-inside":
+			sample = "avoid"
 		case strings.HasPrefix(prop, "break-") || strings.HasPrefix(prop, "page-break-"):
 			sample = "always"
 		}
