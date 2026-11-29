@@ -42,7 +42,10 @@ html2pdf -format png in.html
 PNG writes one file per page (`page-1.png`, `page-2.png`, …) at
 `-png-scale` resolution (2 = 144 dpi by default). Multi-page PNG
 cannot go to standard output. Headers, footers, backgrounds and
-tables render the same as in PDF.
+tables render the same as in PDF. When several inputs are converted
+at once and one input's page files could overwrite another's (for
+example `a.html` together with `a-1.html`), the run stops with an
+error before writing anything.
 
 ## Markdown
 

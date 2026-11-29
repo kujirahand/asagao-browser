@@ -151,19 +151,23 @@ func pngOverlap(a, b string) bool {
 // unknown before conversion, so every such name is treated as possible.
 // Stdout outputs are skipped.
 func CheckPNGOutputs(jobs []Job) error {
-	var bases []string
+	// bases holds comparable keys; disp holds the same bases as given on the
+	// command line, for error messages (like checkOutputs).
+	var bases, disp []string
 	for _, j := range jobs {
 		if j.Output == "-" {
 			continue
 		}
-		bases = append(bases, pathKey(strings.TrimSuffix(j.Output, filepath.Ext(j.Output))))
+		base := strings.TrimSuffix(j.Output, filepath.Ext(j.Output))
+		bases = append(bases, pathKey(base))
+		disp = append(disp, base)
 	}
 	for i := range bases {
 		for k := i + 1; k < len(bases); k++ {
 			if pngOverlap(bases[i], bases[k]) {
-				child := bases[k]
+				child := disp[k]
 				if len(bases[i]) > len(bases[k]) {
-					child = bases[i]
+					child = disp[i]
 				}
 				return fmt.Errorf("multiple inputs write to the same PNG output %s.png", child)
 			}
@@ -180,7 +184,8 @@ func CheckPNGOutputs(jobs []Job) error {
 		inBase := strings.TrimSuffix(in, filepath.Ext(in))
 		for _, b := range bases {
 			if pngOverlap(inBase, b) {
-				return fmt.Errorf("PNG output %s.png would overwrite the input %s", inBase, j.Input)
+				dispBase := strings.TrimSuffix(j.Input, filepath.Ext(j.Input))
+				return fmt.Errorf("PNG output %s.png would overwrite the input %s", dispBase, j.Input)
 			}
 		}
 	}
