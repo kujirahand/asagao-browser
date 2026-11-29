@@ -24,7 +24,7 @@ func layoutImage(t *testing.T, src, baseDir string) []*Page {
 	if err := os.WriteFile(path, goregular.TTF, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fonts, err := text.LoadFontSet([]string{filepath.Dir(path)}, path, "")
+	fonts, err := text.LoadFontSet([]string{filepath.Dir(path)}, path, "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
