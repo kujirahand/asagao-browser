@@ -256,6 +256,43 @@ func TestHeadingKeptWithNext(t *testing.T) {
 	}
 }
 
+func TestKeepWithNextChain(t *testing.T) {
+	// 40 lines leave 41.89pt: both headings fit, the following 60pt avoid box
+	// does not. The whole chain moves, so the first heading is not orphaned.
+	src := breakCSS + repeatLines(40, "F") + `<h2>HEADA</h2><h2>HEADB</h2><div style="page-break-inside: avoid">` + repeatLines(3, "K") + `</div>`
+	pages := run(t, src)
+	if len(pages) != 2 {
+		t.Fatalf("got %d pages, want 2", len(pages))
+	}
+	if pageHas(pages[0], "HEADA") || pageHas(pages[0], "HEADB") || pageHas(pages[0], "K-0") || !pageHas(pages[0], "F-39") {
+		t.Fatalf("page 1 = %q", pageTexts(pages[0]))
+	}
+	for _, s := range []string{"HEADA", "HEADB", "K-0", "K-2"} {
+		if !pageHas(pages[1], s) {
+			t.Fatalf("page 2 missing %s: %q", s, pageTexts(pages[1]))
+		}
+	}
+}
+
+func TestKeepWithNextThroughBorderedBox(t *testing.T) {
+	// 39 lines leave 61.89pt. The bordered box (about 42pt) fits; the 40pt
+	// avoid box after it does not.
+	follower := `<div style="page-break-inside: avoid">` + repeatLines(2, "K") + `</div>`
+	box := func(inner string) string {
+		return breakCSS + repeatLines(39, "F") + `<div style="border: 1px solid #000">` + inner + `</div>` + follower
+	}
+	// A heading last inside the box keeps the box with the next block.
+	pages := run(t, box(`<p>PARA</p><h2>HEAD</h2>`))
+	if len(pages) != 2 || pageHas(pages[0], "HEAD") || pageHas(pages[0], "K-0") || !pageHas(pages[1], "HEAD") || !pageHas(pages[1], "K-0") {
+		t.Fatalf("heading last: %d pages, p1 %q", len(pages), pageTexts(pages[0]))
+	}
+	// A heading followed by a paragraph inside does not drag the box along.
+	pages = run(t, box(`<h2>HEAD</h2><p>PARA</p>`))
+	if len(pages) != 2 || !pageHas(pages[0], "HEAD") || !pageHas(pages[0], "PARA") || pageHas(pages[0], "K-0") || !pageHas(pages[1], "K-0") {
+		t.Fatalf("heading first: %d pages, p1 %q", len(pages), pageTexts(pages[0]))
+	}
+}
+
 func TestKeepWithNextAllowsTallFollower(t *testing.T) {
 	// The heading fits, but the heading plus the following avoid box (840pt)
 	// is taller than a page. The break is allowed and the box moves whole.

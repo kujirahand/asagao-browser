@@ -232,14 +232,15 @@ func (l *layouter) mergeUnits(before int, top, bottom float64) bool {
 	if l.noUnits > 0 {
 		return false
 	}
+	// Like the box's own page-break-after, keep-with-next comes only from
+	// the last inner unit; a heading followed by more content must not glue
+	// the whole box to what follows it.
 	keep := false
 	for i := before; i < len(l.units); i++ {
 		if l.units[i].forced {
 			return false
 		}
-		if l.units[i].keepWithNext {
-			keep = true
-		}
+		keep = l.units[i].keepWithNext
 	}
 	if len(l.units) == before {
 		l.units = append(l.units, unit{top: top, bottom: bottom, keepWithNext: keep})

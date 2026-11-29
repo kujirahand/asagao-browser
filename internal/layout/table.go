@@ -127,10 +127,8 @@ func (s *pageSim) feed(u unit, avail float64) bool {
 		s.breakAt = s.keepTop
 		s.cur = s.keepTop
 		s.placed, s.force = true, false
+		// The chain continues; keepTop stays at the chain's start.
 		s.keep = u.keepWithNext
-		if u.keepWithNext {
-			s.keepTop = u.top
-		}
 		return true
 	}
 	broke := s.wouldBreak(u, avail)
@@ -139,10 +137,14 @@ func (s *pageSim) feed(u unit, avail float64) bool {
 		s.breakAt = u.top
 	}
 	s.placed, s.force = true, false
-	s.keep = u.keepWithNext
-	if u.keepWithNext {
+	// keepTop is set only when a chain starts, not for each link.
+	if u.keepWithNext && !s.keep {
 		s.keepTop = u.top
 	}
+	if broke && u.keepWithNext {
+		s.keepTop = u.top
+	}
+	s.keep = u.keepWithNext
 	return broke
 }
 
