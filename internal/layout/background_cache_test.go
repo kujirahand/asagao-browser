@@ -52,7 +52,7 @@ func TestTheadBackgroundImageReadOnce(t *testing.T) {
 		BaseDir: dir,
 		Warn:    &warn.Collector{},
 	}
-	imageReadCount = 0
+	imageReadCount.Store(0)
 	pages := layoutSrc(t, src, opt)
 	if len(pages) < 3 {
 		t.Fatalf("pages = %d, want at least 3", len(pages))
@@ -71,12 +71,12 @@ func TestTheadBackgroundImageReadOnce(t *testing.T) {
 	if !sawImg {
 		t.Fatal("img was not laid out, so the shared cache was not exercised")
 	}
-	if imageReadCount != 2 {
-		t.Fatalf("image reads = %d, want 2 (bg.png once for the img and the repeated thead, other.png once); pages = %d", imageReadCount, len(pages))
+	if imageReadCount.Load() != 2 {
+		t.Fatalf("image reads = %d, want 2 (bg.png once for the img and the repeated thead, other.png once); pages = %d", imageReadCount.Load(), len(pages))
 	}
 
 	uri := solidDataURI(t, 8, 8, "png")
-	imageReadCount = 0
+	imageReadCount.Store(0)
 	pages = layoutSrc(t, longTable(uri, 80), opt)
 	if len(pages) < 3 {
 		t.Fatalf("data URI pages = %d, want at least 3", len(pages))
@@ -84,7 +84,7 @@ func TestTheadBackgroundImageReadOnce(t *testing.T) {
 	if n := len(bgItems(pages)); n < len(pages) {
 		t.Fatalf("data URI background items = %d, pages = %d", n, len(pages))
 	}
-	if imageReadCount != 1 {
-		t.Fatalf("data URI reads = %d, want 1; pages = %d", imageReadCount, len(pages))
+	if imageReadCount.Load() != 1 {
+		t.Fatalf("data URI reads = %d, want 1; pages = %d", imageReadCount.Load(), len(pages))
 	}
 }
