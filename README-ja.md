@@ -4,7 +4,7 @@
 
 [English README](README.md)
 
-HTML/CSS/Markdown→PDFの変換ライブラリとCLIです。HTML/CSSの主要タグをサポートすることで、それなりに見栄えの良いPDFを手軽に作成できます。Pure Go言語で実装しているので、実行ファイル1つで、ブラウザ依存もなく、手軽に使える小さなツールです。
+HTML/CSS/Markdown→PDFの変換ライブラリとCLIです。HTML/CSSの主要タグをサポートすることで、それなりに見栄えの良いPDFを手軽に作成できます。Pure Go言語で実装しているので、実行ファイル1つで、ブラウザ依存もなく、手軽に使える小さなツールです。実行ファイルは、数MBなので、業務ツールに梱包したり、定期フローにも組みやすいです。
 
 ## インストール
 
@@ -35,7 +35,14 @@ html2pdf -page-width 91 -page-height 55 input.html   # カスタムページサ�
 html2pdf -scale 0.95 input.html        # 内容を 95% に縮小
 html2pdf -e '<h1>Hello</h1>'           # HTML を直接指定。output.html と output.pdf を出力
 html2pdf -format png input.html        # input.png を出力（PNG 画像出力）
+cat doc.html | html2pdf -o - > doc.pdf   # 標準入力から標準出力へ
+html2pdf examples/*.html                 # 各ファイルを順に変換
+html2pdf -o outdir a.html b.html         # outdir は既存のディレクトリが必要
+html2pdf -title "Report" -author "Jane Doe" input.html   # PDF のメタデータを設定
+html2pdf -warn input.html              # 未対応または無視された CSS/HTML を標準エラーに表示
 ```
+
+PDF にはクリック可能なリンク（外部 URL とページ内の `#anchor`）、見出しのしおり、文書メタデータ（`-title`、`-author`、`-subject`。`-bookmarks=false` でしおりを無効化）が含まれます。詳細は [docs/reference-ja.md](docs/reference-ja.md) を参照してください。
 
 Markdown ファイルは `md2pdf` で変換します。
 
@@ -45,6 +52,9 @@ go install github.com/kujirahand/html2pdf-go/cmd/md2pdf@latest
 md2pdf input.md                        # input.pdf を出力
 md2pdf -o out.pdf -margin 48 input.md
 md2pdf -css style.css input.md         # 既定のスタイルシートの後ろに自分の CSS を追加
+md2pdf -footer "{title}  —  {page}/{pages}" input.md   # ページ番号付きフッター
+cat notes.md | md2pdf -o - > notes.pdf
+md2pdf notes/*.md
 ```
 
 フラグの一覧は [docs/reference-ja.md](docs/reference-ja.md)、Markdown の詳細は [docs/markdown-ja.md](docs/markdown-ja.md) を参照してください。
@@ -55,7 +65,7 @@ md2pdf -css style.css input.md         # 既定のスタイルシートの後ろ
 - CSS: クラス・ID・要素・子孫セレクタ、フォント・色・背景・margin と padding・罫線（`border-radius` を含む）・`width`・`text-align`・`line-height`、`page-break-after` による改ページ。全一覧: [docs/reference-ja.md](docs/reference-ja.md)。
 - Markdown: 見出し、太字、リスト（入れ子・タスクリストを含む）、引用、コードブロック、GFM の表、水平線、リンク、画像、生の HTML。全一覧: [docs/markdown-ja.md](docs/markdown-ja.md)。
 
-未対応: `float`、`position`、flex・grid レイアウト、`@media` / `@font-face`、属性セレクタと擬似クラス、斜体、JavaScript。
+未対応: `float`、`position`、flex・grid レイアウト、`@media` / `@font-face`、属性セレクタと擬似クラス、JavaScript。
 
 ## ドキュメント
 

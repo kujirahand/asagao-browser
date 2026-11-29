@@ -28,6 +28,7 @@ type tcell struct {
 }
 
 type trow struct {
+	n     *dom.Node
 	st    *css.Style
 	cells []*tcell
 	group int
@@ -55,7 +56,7 @@ func (l *layouter) collectRows(n *dom.Node, out *[]*trow, cw float64) {
 				group++
 				groupID = group
 			case "table-row":
-				r := &trow{st: cs, group: groupID, head: head}
+				r := &trow{n: c, st: cs, group: groupID, head: head}
 				for _, cc := range c.Children {
 					if cc.IsText() {
 						continue
@@ -152,6 +153,10 @@ func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 					return 0
 				}
 				conflict := -1
+				l.charge(c.span)
+				if l.err != nil {
+					return 0
+				}
 				for j := col; j < col+c.span && j < len(busy); j++ {
 					if busy[j] > i {
 						conflict = j
@@ -329,6 +334,9 @@ func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 
 	slot := l.reserve()
 	before := len(l.units)
+	if id := n.Attr["id"]; id != "" {
+		l.emit(prim{kind: pTarget, x: left, y: top, w: top, id: id})
+	}
 	yy := top + bm.b[css.Top] + bm.p[css.Top]
 	// Measure all cells before distributing spanning-cell height.
 	heights := make([]float64, len(rows))
@@ -393,7 +401,8 @@ func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 		blocks = append(blocks, block{i, end, h})
 		i = end
 	}
-	emitBlock := func(blk block, y float64) {
+	// anchors is false for repeated headings, so an id is emitted once.
+	emitBlock := func(blk block, y float64, anchors bool) {
 		pos := y
 		for i := blk.start; i < blk.end; i++ {
 			if rows[i].st.BackgroundColor != nil && heights[i] > 0 {
@@ -403,6 +412,9 @@ func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 		}
 		pos = y
 		for i := blk.start; i < blk.end; i++ {
+			if id := rows[i].n.Attr["id"]; anchors && id != "" {
+				l.emit(prim{kind: pTarget, x: tx, y: pos, w: pos, id: id})
+			}
 			for _, c := range rows[i].cells {
 				if l.err != nil {
 					return
@@ -414,6 +426,9 @@ func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 				cx := tx + colX[c.col]
 				cellW := colX[c.col+c.span] - colX[c.col]
 				innerW := max(cellW-c.bm.hExtra(), 0)
+				if id := c.n.Attr["id"]; anchors && id != "" {
+					l.emit(prim{kind: pTarget, x: cx, y: pos, w: pos, id: id})
+				}
 				if c.st.BackgroundColor != nil {
 					l.emit(prim{kind: pFill, x: cx, y: pos, w: cellW, h: h, color: *c.st.BackgroundColor})
 				}
@@ -442,6 +457,7 @@ func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 	repeat := l.noUnits == 0 && !l.opt.NoRepeatThead && headStart >= 0
 	var sim pageSim
 	if repeat {
+		l.charge(len(l.units))
 		for _, u := range l.units {
 			sim.feed(u, l.avail())
 		}
@@ -465,14 +481,14 @@ func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 		if repeat && i == headStart {
 			start := yy
 			for ; i < headEnd; i++ {
-				emitBlock(blocks[i], yy)
+				emitBlock(blocks[i], yy, true)
 				if l.err != nil {
 					return 0
 				}
 				yy += blocks[i].height
 			}
 			if i < len(blocks) {
-				emitBlock(blocks[i], yy)
+				emitBlock(blocks[i], yy, true)
 				if l.err != nil {
 					return 0
 				}
@@ -484,11 +500,11 @@ func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 		start := yy
 		if repeat && i >= headEnd && sim.wouldBreak(unit{top: yy, bottom: yy + b.height}, l.avail()) && headH+b.height <= l.avail() {
 			for _, hb := range blocks[headStart:headEnd] {
-				emitBlock(hb, yy)
+				emitBlock(hb, yy, false)
 				yy += hb.height
 			}
 		}
-		emitBlock(b, yy)
+		emitBlock(b, yy, true)
 		yy += b.height
 		register(start, yy)
 		if l.err != nil {

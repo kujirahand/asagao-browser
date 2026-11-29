@@ -15,6 +15,8 @@ Markdown → (goldmark) → HTML → コードブロック変換 → + 既定 CS
 3. 結果を完全な HTML 文書で包みます。`<style>` 要素には `DefaultMarkdownCSS` と、指定があれば追加の CSS を続けて入れます。
 4. 文書を `Convert` に渡します。そのため、通常の `Options`（ページサイズ、余白、フォント、拡大率）がそのまま使えます。
 
+ヘッダー・フッター（`-header` / `-footer`、`Options.Header` / `Options.Footer`）は Markdown でも使えます。Markdown には `<title>` がないため、`ConvertMarkdown` と `ConvertMarkdownFile` は最初の `<h1>` のテキストを `{title}` に使います（`MarkdownToHTML` の出力は変わりません）。プレースホルダは [reference-ja.md](reference-ja.md) を参照してください。
+
 関数:
 
 - `MarkdownToHTML(src []byte) ([]byte, error)` は HTML 文書を返します（`DefaultMarkdownCSS` のみ入ります）。
@@ -41,7 +43,7 @@ body { font-size: 12pt; }
 |---|---|
 | `#` から `######` | `h1` から `h6` |
 | 段落、`**bold**` | `p`、太字 |
-| `*emphasis*` | `em`。通常の文字で描かれます（斜体のフェースがないため） |
+| `*emphasis*` | `em`。斜体フェイスがあれば斜体で描かれます |
 | `~~strikethrough~~` | `del`。通常の文字で描かれます |
 | `` `code` `` | `code`。背景は描かれません（5 章参照） |
 | フェンス付き・インデント形式のコードブロック | `pre`。改行とインデントを保持 |
@@ -50,7 +52,7 @@ body { font-size: 12pt; }
 | `>` の引用 | `blockquote` |
 | GFM の表 | 罫線付きの `table` |
 | `---` | `hr`（水平線。CSS で描画） |
-| `[text](url)` | `a`。青い下線付きの文字（クリックできるリンクにはなりません） |
+| `[text](url)` | `a`。青い下線付きの文字（対応する URL はクリック可能） |
 | `![alt](path)` | `img`。相対パスは `BaseDir` を基準に解決 |
 | 生の HTML | そのまま通します |
 
@@ -67,7 +69,9 @@ Markdown の表は `thead` を持ち、既定では継続ページに見出し�
 
 ## 5. 制限
 
-- 斜体はありません。強調は通常の文字で描かれます。
-- リンクは描かれますが、クリックはできません。
+- 日本語フォントには斜体フェイスがないことが多く、その場合は強調を立体で描きます。
+- PDF のリンクは `http`、`https`、`mailto`、同一文書のフラグメントに対応し、他のスキームは無視します。
 - 長いコード行は通常の文章と同じように折り返されます。
 - ソース中の生の HTML はそのまま通ります（goldmark を unsafe レンダリングで動かしています）。信頼できる Markdown だけを変換してください。
+
+PDF のしおりは既定で有効です（`-bookmarks=false` で無効化）。`-title`、`-author`、`-subject` でメタデータを上書きできます。タイトルが指定されず生成 HTML に `<title>` がない場合、最初の空でない `h1` をタイトルにします。PNG 出力ではこれらの PDF 機能を無視します。
