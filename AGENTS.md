@@ -21,7 +21,7 @@
 | `docs/<名前>.md` | `docs/<名前>-ja.md` |
 
 - 無印が英語版、`-ja` が付いたものが日本語版です。
-- 現在のペア: `README.md` / `README-ja.md`、`docs/architecture.md` / `docs/architecture-ja.md`、`docs/reference.md` / `docs/reference-ja.md`、`docs/tutorial.md` / `docs/tutorial-ja.md`、`docs/markdown.md` / `docs/markdown-ja.md`
+- 現在のペア: `README.md` / `README-ja.md`、`docs/architecture.md` / `docs/architecture-ja.md`、`docs/reference.md` / `docs/reference-ja.md`、`docs/tutorial.md` / `docs/tutorial-ja.md`、`docs/markdown.md` / `docs/markdown-ja.md`、`docs/library.md` / `docs/library-ja.md`、`docs/development.md` / `docs/development-ja.md`
 
 ### 同時更新のルール
 
@@ -51,6 +51,7 @@
 | `internal/layout/warn.go` | 最終レイアウトのグリフ欠落検査 |
 | `internal/text/` | フォントの読み込み・選択・計測、文字列の折り返しと禁則処理 |
 | `internal/layout/` | ボックス生成、ブロック／テーブルレイアウト、ページ分割（ページネーション） |
+| `internal/cliio/` | CLI 用の標準入力判定と入出力ジョブの計画 |
 | `internal/fontcfg/` | CLI 用のフォントフォルダ収集（`-font-dirs` → 環境変数 `HTML2PDF_FONT_DIRS` → OS 既定）。ライブラリは使わない |
 | `internal/filex/` | 文書が参照するローカルファイル（画像・スタイルシート・フレーム文書）を読む唯一の入口。既定では `BaseDir` の内側に閉じ込め（`os.OpenRoot`）、通常ファイルのみ・サイズ上限つきで読む。`AllowExternalFiles` で外部参照を許可する |
 | `internal/raster/` | レイアウト結果を PNG 画像にラスタライズする（`-format png` / `ConvertPNG`）。PDF 経路とは独立 |

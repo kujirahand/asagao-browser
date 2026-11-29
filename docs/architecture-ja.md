@@ -30,6 +30,8 @@ PDF
 
 `text` パッケージは、フォントの計測と折り返しのために `layout` と `render` から利用されます。
 
+レイアウト後、空ページ除去後の総数を使ってヘッダー・フッターを各ページに追加し、PDF と PNG の描画で共有します。文字は `Scale` によらず実寸で配置します。
+
 ## パッケージの責務
 
 | パッケージ | 責務 |
@@ -42,6 +44,8 @@ PDF
 | `internal/datauri` | `data:` URI のデコード（base64／パーセントエンコード）。`layout` と `render` が画像ソースとして使う |
 | `internal/render` | レイアウト済みページを `pdf` パッケージ経由で描画する |
 | `internal/pdf` | PDF ファイルの書き出し（オブジェクト、コンテンツストリーム、フォント・画像の埋め込み） |
+
+レイアウトはリンク矩形と ID・見出しの位置をページ座標に変換します。描画段階で内部リンクを解決し、PDF ライターがアノテーション、しおり、文書情報を書き出します。これらには描画と同じ Scale と Y 軸反転を使います。
 
 ## Scale（縮小・拡大率）
 
@@ -59,7 +63,7 @@ PDF
 
 - **タグ**: `h1`, `p`, `div`, `br`, `table`, `tr`, `th`, `td`, `img`, `center`, `ul`, `li`, `ol`（`ul`, `li`, `ol` は請求書では未使用だが、一般的な文書で必須のため初期対応範囲に含める）
 - **セレクタ**: `*`、要素、`.class`、`#id`、それらの複合（`要素.class`、`要素#id`、`.class#id` など）、子孫（`.total td` など）。specificity は（ID 数, クラス数, 要素数）の 3 つ組
-- **プロパティ**: `font-size`, `font-weight`, `font-family`（`FontFile` / `FontFileBold` や、インストール済みフォントのファミリー名で指定）, `color`, `background-color`, `text-align`, `text-decoration`, `line-height`, `margin`（および各辺）, `padding`（および各辺）, `border`（および各辺。スタイルは solid / dashed / dotted / double、角丸は `border-radius` と各隅のロングハンド）, `width`, `page-break-after`
+- **プロパティ**: `font-size`, `font-weight`, `font-style`, `font-family`（`FontFile` / `FontFileBold` / `FontFileItalic` / `FontFileBoldItalic` や、インストール済みフォントのファミリー名で指定）, `color`, `background-color`, `text-align`, `text-decoration`, `line-height`, `margin`（および各辺）, `padding`（および各辺）, `border`（および各辺。スタイルは solid / dashed / dotted / double、角丸は `border-radius` と各隅のロングハンド）, `width`, `page-break-after`
 - **単位**: 長さ系プロパティ（`width`, `margin`, `padding`, `font-size` など）でサポートする単位は `px`, `em`, `rem`, `%`, `pt`, `mm`, `cm`, `in`、および単位なしの `0`
   - 換算基準: 1px = 0.75pt（96dpi → 72pt）、1in = 25.4mm = 72pt
   - `em` は当該要素の `font-size` 基準（ただし `font-size` 自身の指定では親要素の `font-size` 基準）、`rem` はルート要素の `font-size` 基準

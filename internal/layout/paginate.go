@@ -43,6 +43,12 @@ func (l *layouter) paginate() []*Page {
 
 	for _, p := range l.prims {
 		switch p.kind {
+		case pLink:
+			k := pageOf(p.y)
+			pages[k].Links = append(pages[k].Links, Link{Href: p.text, X: p.x, Y: p.y + off(k), W: p.w, H: p.h})
+		case pTarget:
+			k := pageOf(p.w)
+			pages[k].Targets = append(pages[k].Targets, Target{ID: p.id, Title: p.text, Level: p.level, X: p.x, Y: max(p.y, starts[k]) + off(k)})
 		case pFill:
 			for k := pageOf(p.y); k <= pageOf(p.y+p.h-pageEps); k++ {
 				if top, bot := span(k, p.y, p.h); bot-top > pageEps {
@@ -70,7 +76,7 @@ func (l *layouter) paginate() []*Page {
 		case pText:
 			k := pageOf(p.y)
 			pages[k].Items = append(pages[k].Items, TextItem{Text: p.text, X: p.x, Y: p.y + off(k), Size: p.size,
-				Bold: p.bold, Face: p.face, Color: p.color, Underline: p.underline})
+				Bold: p.bold, Italic: p.italic, Face: p.face, Color: p.color, Underline: p.underline})
 		case pImage:
 			k := pageOf(p.y)
 			pages[k].Items = append(pages[k].Items, ImageItem{Src: p.src, Dir: p.dir, X: p.x, Y: p.y + off(k), W: p.w, H: p.h})

@@ -29,6 +29,8 @@ type FontUse struct {
 	// Bold reports whether bold was requested. If there is no bold face,
 	// Path is the regular file and Bold is still true.
 	Bold bool
+	// Italic reports whether italic or oblique was requested, including fallback.
+	Italic bool
 	// Path is the font file the face was loaded from.
 	Path string
 }
@@ -37,6 +39,10 @@ type FontUse struct {
 type Options struct {
 	// OnWarning receives aggregated warnings after conversion, including on errors.
 	OnWarning func(Warning)
+	// Title, Author and Subject override corresponding HTML metadata when nonempty.
+	Title, Author, Subject string
+	// NoBookmarks disables heading bookmarks.
+	NoBookmarks bool
 	// PageSize is a named page size such as "A4", "A5", or "Letter".
 	PageSize string
 	// PageWidth and PageHeight are in points; 0 means derive from PageSize.
@@ -68,12 +74,20 @@ type Options struct {
 	// FontFileBold is the path of the bold face. If FontFile is set without
 	// FontFileBold, bold text uses the regular face.
 	FontFileBold string
+	// FontFileItalic and FontFileBoldItalic select italic faces. When omitted,
+	// matching faces are auto-detected unless FontFile is specified; missing faces use upright fonts.
+	FontFileItalic     string
+	FontFileBoldItalic string
 	// Scale shrinks (<1) or enlarges (>1) the content, like wkhtmltopdf's
 	// zoom or Chrome's printToPDF scale. 0 or less means 1.0.
 	Scale float64
 	// Margin is the page margin in points, applied to all four sides.
 	// 0 means no margin.
 	Margin float64
+	// Header and Footer are single-line templates drawn in the page margins.
+	Header, Footer string
+	// FileName supplies the {file} placeholder for in-memory conversions.
+	FileName string
 	// MarkdownCSS is extra CSS appended after DefaultMarkdownCSS. It is used
 	// only by ConvertMarkdown and ConvertMarkdownFile; Convert ignores it.
 	MarkdownCSS string
@@ -125,13 +139,13 @@ func Convert(src []byte, w io.Writer, opts *Options) error {
 	if err != nil {
 		return err
 	}
-	fonts, err := text.LoadFontSet(opts.FontDirs, opts.FontFile, opts.FontFileBold)
+	fonts, err := text.LoadFontSet(opts.FontDirs, opts.FontFile, opts.FontFileBold, opts.FontFileItalic, opts.FontFileBoldItalic)
 	if err != nil {
 		return err
 	}
 	if opts.OnFontUse != nil {
-		fonts.OnUse = func(family string, bold bool, path string) {
-			opts.OnFontUse(FontUse{Family: family, Bold: bold, Path: path})
+		fonts.OnUse = func(family string, bold, italic bool, path string) {
+			opts.OnFontUse(FontUse{Family: family, Bold: bold, Italic: italic, Path: path})
 		}
 	}
 	doc, err := dom.Parse(bytes.NewReader(src))
@@ -154,16 +168,17 @@ func Convert(src []byte, w io.Writer, opts *Options) error {
 
 		AllowExternalFiles: opts.AllowExternalFiles,
 
-		MarginTop:    opts.Margin,
+		MarginTop:    bandMargin(opts.Margin, opts.Header),
 		MarginRight:  opts.Margin,
-		MarginBottom: opts.Margin,
+		MarginBottom: bandMargin(opts.Margin, opts.Footer),
 		MarginLeft:   opts.Margin,
 	})
 	if err != nil {
 		return err
 	}
 	layout.WarnMissingGlyphs(pages, fonts, wc)
-	return render.Render(pages, fonts, opts.BaseDir, opts.AllowExternalFiles, w)
+	addPageBands(pages, fonts, opts, doc.Title)
+	return render.RenderDocument(pages, fonts, opts.BaseDir, opts.AllowExternalFiles, w, render.Options{Title: firstNonempty(opts.Title, doc.Title), Author: firstNonempty(opts.Author, doc.Author), Subject: firstNonempty(opts.Subject, doc.Subject), Keywords: doc.Keywords, NoBookmarks: opts.NoBookmarks})
 }
 
 // ConvertFile reads the HTML file at htmlPath and writes the PDF to pdfPath.
@@ -179,6 +194,9 @@ func ConvertFile(htmlPath, pdfPath string, opts *Options) error {
 	}
 	if o.BaseDir == "" {
 		o.BaseDir = filepath.Dir(htmlPath)
+	}
+	if o.FileName == "" {
+		o.FileName = filepath.Base(htmlPath)
 	}
 	// Render into memory first so a failed conversion leaves no partial file.
 	var buf bytes.Buffer
@@ -209,13 +227,13 @@ func ConvertPNG(src []byte, opts *Options, scale float64) ([][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	fonts, err := text.LoadFontSet(opts.FontDirs, opts.FontFile, opts.FontFileBold)
+	fonts, err := text.LoadFontSet(opts.FontDirs, opts.FontFile, opts.FontFileBold, opts.FontFileItalic, opts.FontFileBoldItalic)
 	if err != nil {
 		return nil, err
 	}
 	if opts.OnFontUse != nil {
-		fonts.OnUse = func(family string, bold bool, path string) {
-			opts.OnFontUse(FontUse{Family: family, Bold: bold, Path: path})
+		fonts.OnUse = func(family string, bold, italic bool, path string) {
+			opts.OnFontUse(FontUse{Family: family, Bold: bold, Italic: italic, Path: path})
 		}
 	}
 	doc, err := dom.Parse(bytes.NewReader(src))
@@ -238,15 +256,16 @@ func ConvertPNG(src []byte, opts *Options, scale float64) ([][]byte, error) {
 
 		AllowExternalFiles: opts.AllowExternalFiles,
 
-		MarginTop:    opts.Margin,
+		MarginTop:    bandMargin(opts.Margin, opts.Header),
 		MarginRight:  opts.Margin,
-		MarginBottom: opts.Margin,
+		MarginBottom: bandMargin(opts.Margin, opts.Footer),
 		MarginLeft:   opts.Margin,
 	})
 	if err != nil {
 		return nil, err
 	}
 	layout.WarnMissingGlyphs(pages, fonts, wc)
+	addPageBands(pages, fonts, opts, doc.Title)
 	var out [][]byte
 	err = raster.RenderEach(pages, fonts, opts.BaseDir, opts.AllowExternalFiles, scale, func(img *image.NRGBA) error {
 		var buf bytes.Buffer
@@ -260,4 +279,11 @@ func ConvertPNG(src []byte, opts *Options, scale float64) ([][]byte, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+func firstNonempty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

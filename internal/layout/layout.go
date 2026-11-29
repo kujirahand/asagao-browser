@@ -14,6 +14,8 @@ type primKind int
 
 const (
 	pNone primKind = iota
+	pLink
+	pTarget
 	pFill
 	pHLine // horizontal line at y from x to x+w
 	pVLine // vertical line at x from y to y+h
@@ -32,8 +34,11 @@ type prim struct {
 	text       string
 	size       float64
 	bold       bool
+	italic     bool
 	face       *text.Face
 	underline  bool
+	level      int
+	id         string
 	src        string
 	dir        string // directory a pImage src resolves against
 	// rx and ry are corner radii for pFill and pRoundStroke (top-left,
@@ -67,7 +72,10 @@ type layouter struct {
 	units   []unit
 	noUnits int // >0 while laying out table cell content
 	marker  *marker
-	imgs    map[string]*imgInfo
+	// pendingID is the id of an empty inline element, waiting for the next
+	// text to attach to.
+	pendingID string
+	imgs      map[string]*imgInfo
 	// lastMB is the bottom margin of the previous block-level sibling in
 	// the current flow, for sibling margin collapsing. flow() saves and
 	// restores it so nested flows start with a clean state.
@@ -226,7 +234,19 @@ func (l *layouter) scratch(f func()) {
 
 // face returns the face for st's font-family list and weight.
 func (l *layouter) face(st *css.Style) *text.Face {
-	return l.fonts.FaceFor(st.FontFamily, st.Bold())
+	return l.fonts.FaceFor(st.FontFamily, st.Bold(), st.Italic())
+}
+
+// faceForRune returns the face that draws r in st: the style's face, or the
+// default face when the style's face lacks a glyph that the default has.
+func (l *layouter) faceForRune(st *css.Style, r rune) *text.Face {
+	f := l.face(st)
+	if f.GlyphID(r) == 0 {
+		if fb := l.fonts.FallbackFor(f, r, st.Bold()); fb != nil {
+			return fb
+		}
+	}
+	return f
 }
 
 // metrics returns the line-box ascent and descent contributed by st,
@@ -397,6 +417,17 @@ func (l *layouter) block(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 	}
 	end := l.flow(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW)
 	l.marker = nil
+	if n.Attr["id"] != "" || len(n.Tag) == 2 && n.Tag[0] == 'h' && n.Tag[1] >= '1' && n.Tag[1] <= '6' {
+		level := 0
+		if len(n.Tag) == 2 && n.Tag[0] == 'h' && n.Tag[1] >= '1' && n.Tag[1] <= '6' {
+			level = int(n.Tag[1] - '0')
+		}
+		targetY := top
+		if before < len(l.units) {
+			targetY = l.units[before].top
+		}
+		l.emit(prim{kind: pTarget, x: boxX, y: top, w: targetY, id: n.Attr["id"], level: level, text: nodeText(n)})
+	}
 	bottom := end + bm.p[css.Bottom] + bm.b[css.Bottom]
 
 	rx, ry := boxRadii(st, boxW, bottom-top)
@@ -456,10 +487,10 @@ func (l *layouter) iframe(n *dom.Node, st *css.Style, x, y, cw float64) float64 
 
 	// Layout has no error path through block and flow, so the first frame
 	// error is kept for Layout to return; later frames are skipped.
-	var items []Item
+	var fp *Page
 	if contentW > 0 && contentH > 0 && l.err == nil {
 		var err error
-		if items, err = l.iframeItems(n, contentW, contentH); err != nil {
+		if fp, err = l.iframePage(n, contentW, contentH); err != nil {
 			l.err = err
 		}
 	}
@@ -467,9 +498,18 @@ func (l *layouter) iframe(n *dom.Node, st *css.Style, x, y, cw float64) float64 
 	if st.BackgroundColor != nil && bottom > top {
 		l.emit(prim{kind: pFill, x: boxX, y: top, w: boxW, h: boxH, color: *st.BackgroundColor, rx: rx, ry: ry})
 	}
-	if items != nil {
-		l.emit(prim{kind: pFrame, x: boxX + bm.b[css.Left] + bm.p[css.Left], y: top + bm.b[css.Top] + bm.p[css.Top],
-			w: contentW, h: contentH, items: items})
+	if fp != nil {
+		ox, oy := boxX+bm.b[css.Left]+bm.p[css.Left], top+bm.b[css.Top]+bm.p[css.Top]
+		l.emit(prim{kind: pFrame, x: ox, y: oy, w: contentW, h: contentH, items: fp.Items})
+		links, targets := frameNav(fp, ox, oy, contentW, contentH)
+		for _, lk := range links {
+			l.emit(prim{kind: pLink, text: lk.Href, x: lk.X, y: lk.Y, w: lk.W, h: lk.H})
+		}
+		for _, t := range targets {
+			if t.ID != "" {
+				l.emit(prim{kind: pTarget, id: t.ID, x: t.X, y: t.Y, w: t.Y, level: t.Level, text: t.Title})
+			}
+		}
 	}
 	l.drawBorders(st, bm, boxX, top, boxW, boxH, rx, ry)
 	if bottom > top {
@@ -518,6 +558,7 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 			return
 		}
 		var segs []seg
+		l.pendingID = "" // an empty element's id never crosses into another run
 		for _, c := range run {
 			l.collect(c, &segs)
 		}
