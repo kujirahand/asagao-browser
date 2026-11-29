@@ -39,6 +39,7 @@ cat doc.html | html2pdf -o - > doc.pdf   # 標準入力から標準出力へ
 html2pdf examples/*.html                 # 各ファイルを順に変換
 html2pdf -o outdir a.html b.html         # outdir は既存のディレクトリが必要
 html2pdf -title "Report" -author "Jane Doe" input.html   # PDF のメタデータを設定
+html2pdf -warn input.html              # 未対応または無視された CSS/HTML を標準エラーに表示
 ```
 
 PDF にはクリック可能なリンク（外部 URL とページ内の `#anchor`）、見出しのしおり、文書メタデータ（`-title`、`-author`、`-subject`。`-bookmarks=false` でしおりを無効化）が含まれます。詳細は [docs/reference-ja.md](docs/reference-ja.md) を参照してください。

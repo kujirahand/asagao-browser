@@ -324,6 +324,12 @@
 
 ## 11. 変換オプション
 
+### 警告
+
+`-warn` は未対応の CSS プロパティ（`css-property`）、値（`css-value`）、at-rule（`css-at-rule`）、効果のない HTML 属性（`html-attribute`）、無視されたリモートリソース（`remote-resource`）、使用できない画像（`image-decode`）、不足するグリフ（`missing-glyph`）を報告します。対応 CSS の一覧は `internal/css/supported.go` で管理します。組み込みスタイルシート自体は警告を出しません。
+
+警告は種類とキーで集計し、その順にソートして `html2pdf: warning: unsupported CSS property: font-style (3 times)` の形式で標準エラーに表示します（`md2pdf` では `md2pdf:`）。1 回の場合は回数を省略します。警告があっても変換は続き、成功時の終了コードは 0 です。`-warn` は `-verbose` と独立しており併用できます。`-warn-error` は今後の検討事項です。
+
 PDF のリンク矩形は行ごとに作られます。ブロックの ID はボックスの上端、インラインの ID（と `<a name>`）は最初の表示内容を指し、`<a id="x"></a>` のような空のインライン要素は次のテキストを指します。ID を持つインライン要素が入れ子の場合は最も内側の ID だけが到達先になり、フレーム文書内の ID は到達先に使えません。`h1`〜`h6` は既定で階層付きしおりになります。PDF 文書情報は `<title>` と `author`・`description`・`keywords` の meta 要素を使い、Creator と Producer は `html2pdf-go` です。作成日時は出力しません。PDF のナビゲーションと文書情報は PNG には適用されません。
 
 ### ライブラリ（`html2pdf.Options`）
@@ -347,6 +353,8 @@ PDF のリンク矩形は行ごとに作られます。ブロックの ID はボ
 | `Header`, `Footer` | string | ヘッダー・フッターのテンプレート。空なら描画しません。 |
 | `FileName` | string | `{file}` に使う入力ファイル名。 |
 | `MarkdownCSS` | string | `DefaultMarkdownCSS` の後ろに追加される CSS。`ConvertMarkdown` と `ConvertMarkdownFile` だけが使います。[markdown-ja.md](markdown-ja.md) を参照。 |
+
+`Options.OnWarning` を設定すると、変換後（エラー時も）呼び出し元の goroutine で集計済み `Warning`（`Kind`、`Key`、`Message`、`Count`）を受け取れます。`Warning.String()` で整形でき、コールバックが nil なら収集しません。PNG と Markdown の変換にも適用されます。
 
 関数: `Convert(src []byte, w io.Writer, opts *Options) error` と `ConvertFile(htmlPath, pdfPath string, opts *Options) error`（`opts` は nil 可。`ConvertFile` は変換が成功したときだけファイルを書き出します）。
 
@@ -380,6 +388,7 @@ md2pdf [flags] [input.md ... | -]
 | `-allow-external-files` | オフ | 文書が自身のフォルダの外のファイルを読むことを許可します（`Options.AllowExternalFiles`）。信頼できる文書専用です。 |
 | `-format` | 自動 | 出力形式: `pdf` または `png`。このフラグを省略すると、`-o` の名前が `.png` で終わる場合は PNG、それ以外は PDF になります。`png` ではページごとに PNG 画像を書き出し、複数ページの場合は `.png` の前に `-1`、`-2`、... が付きます。 |
 | `-png-scale` | 2 | `-format png` のラスタライズ倍率。72dpi のポイントに対する倍率です（2 = 144dpi）。 |
+| `-warn` | オフ | 未対応または無視された項目を標準エラーに表示します。 |
 | `-verbose` | オフ | 検索したフォントディレクトリと使われたフォントを標準エラーに表示します。 |
 
 `-e` は `html2pdf` のみで使えます。`md2pdf` ではスタイルシートを追加する `-css` も使えます。両 CLI は入力 `-`、または入力ファイルの指定がなく標準入力がパイプやリダイレクトされたファイルの場合に標準入力を読みます。標準入力では `output.html` は書き出しません。`-e`、標準入力、入力ファイルは同時に指定できません。`-e` またはファイル指定時はパイプを無視します。`-o -` は標準出力に書き出し、ログとエラーは標準エラーに出ます。1 ページの PNG は標準出力に書けますが、複数ページの場合はエラーです。複数ファイルの変換は失敗を標準エラーに報告して残りを続行し、失敗があれば非ゼロで終了します。複数入力時の `-o` は既存ディレクトリに限ります。既存ディレクトリは単一入力、標準入力、`-e` にも使えます。

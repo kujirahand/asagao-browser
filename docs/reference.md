@@ -324,6 +324,12 @@ The initial font size is 16px (12pt). Elements not covered by these rules (for e
 
 ## 11. Conversion options
 
+### Warnings
+
+`-warn` reports unsupported CSS properties (`css-property`), values (`css-value`) and at-rules (`css-at-rule`), ineffective HTML attributes (`html-attribute`), ignored remote resources (`remote-resource`), unusable images (`image-decode`) and missing glyphs (`missing-glyph`). The supported CSS list is maintained in `internal/css/supported.go`. Built-in stylesheets do not produce warnings by themselves.
+
+Warnings are aggregated by kind and key, sorted by kind and key, and printed to standard error as `html2pdf: warning: unsupported CSS property: font-style (3 times)` (with `md2pdf:` for that CLI); the count is omitted for one occurrence. Warnings do not prevent conversion or change a successful exit code of 0. `-warn` is independent of `-verbose` and can be combined with it. A `-warn-error` option is a possible follow-up.
+
 PDF links use one rectangle per line. Block IDs target the top of the box; inline IDs (and `<a name>`) target their first visible content; an empty inline element such as `<a id="x"></a>` targets the next text. When inline elements with IDs are nested, only the innermost ID is a destination, and IDs in frame documents are not available as destinations. Headings `h1`–`h6` generate hierarchical bookmarks by default. The PDF information dictionary uses `<title>` and the `author`, `description`, and `keywords` meta elements; Creator and Producer are `html2pdf-go`. No creation date is written. PDF navigation and metadata do not apply to PNG.
 
 ### Library (`html2pdf.Options`)
@@ -347,6 +353,8 @@ PDF links use one rectangle per line. Block IDs target the top of the box; inlin
 | `Header`, `Footer` | string | Header and footer templates; empty disables drawing. |
 | `FileName` | string | Input file name used for `{file}`. |
 | `MarkdownCSS` | string | Extra CSS appended after `DefaultMarkdownCSS`. Used only by `ConvertMarkdown` and `ConvertMarkdownFile`; see [markdown.md](markdown.md). |
+
+Set `Options.OnWarning` to receive each aggregated `Warning` (`Kind`, `Key`, `Message`, `Count`) on the caller’s goroutine after conversion, including on errors. `Warning.String()` formats it; a nil callback disables collection. This also applies to PNG and Markdown conversions.
 
 Functions: `Convert(src []byte, w io.Writer, opts *Options) error` and `ConvertFile(htmlPath, pdfPath string, opts *Options) error` (nil `opts` is allowed; `ConvertFile` writes the file only on success).
 
@@ -380,6 +388,7 @@ md2pdf [flags] [input.md ... | -]
 | `-allow-external-files` | off | Let the document read files outside its own directory (`Options.AllowExternalFiles`). For trusted documents only. |
 | `-format` | auto | Output format: `pdf` or `png`. Without this flag, a `-o` name ending in `.png` selects PNG and anything else selects PDF. With `png`, each page is written as a PNG image; a multi-page document gets `-1`, `-2`, ... inserted before the `.png` extension. |
 | `-png-scale` | 2 | Rasterization scale for `-format png`, relative to 72-dpi points (2 = 144 dpi). |
+| `-warn` | off | Report unsupported or ignored items to standard error. |
 | `-verbose` | off | Print the font directories searched and the fonts used to standard error. |
 
 `-e` is available only in `html2pdf`; `md2pdf` also accepts `-css` to append a stylesheet. Both CLIs read stdin for input `-`, or when no file is given and stdin is a pipe or redirected file. Stdin does not write `output.html`. `-e`, stdin, and input files cannot be combined; a pipe is ignored when `-e` or files are given. `-o -` writes to stdout; logs and errors go to stderr. A single-page PNG can be written to stdout, but a multi-page PNG is an error. Batch conversion reports failures on stderr, continues with remaining files, and exits non-zero if any failed. With multiple inputs, `-o` must be an existing directory. An existing directory also works for a single input, stdin, or `-e`.
