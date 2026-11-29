@@ -86,11 +86,24 @@ func parsePageBody(body string) Page {
 }
 
 // skipBraceBlock returns the index of the closing brace that matches the
-// opening brace at open. It returns -1 when the block is unclosed.
+// opening brace at open. Braces inside quoted strings are not counted, and a
+// backslash escapes the next byte. It returns -1 when the block is unclosed.
 func skipBraceBlock(s string, open int) int {
 	depth := 0
+	var quote byte
 	for i := open; i < len(s); i++ {
-		switch s[i] {
+		c := s[i]
+		if quote != 0 {
+			if c == '\\' {
+				i++
+			} else if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
 		case '{':
 			depth++
 		case '}':
@@ -122,7 +135,7 @@ func (p *Page) setSize(val string) {
 			return
 		}
 		if l, ok := ParseLength(t); ok {
-			if l.Value < 0 || l.Unit == UnitPercent {
+			if l.Value <= 0 || l.Unit == UnitPercent {
 				return
 			}
 			lengths = append(lengths, l)

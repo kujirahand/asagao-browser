@@ -132,18 +132,7 @@ func parseSheetW(src string, w *warn.Collector) ([]rule, Page) {
 		if open < 0 {
 			return rules, page
 		}
-		depth, end := 0, -1
-		for i := open; i < len(s); i++ {
-			if s[i] == '{' {
-				depth++
-			} else if s[i] == '}' {
-				depth--
-				if depth == 0 {
-					end = i
-					break
-				}
-			}
-		}
+		end := skipBraceBlock(s, open)
 		if end < 0 {
 			end = len(s)
 		}

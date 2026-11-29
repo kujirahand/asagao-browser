@@ -89,3 +89,32 @@ func TestPageRuleIgnoresSelectorsAndNestedBoxes(t *testing.T) {
 		t.Fatalf("merged = %+v", c.Page)
 	}
 }
+
+func TestPageRuleZeroSizeIsIgnored(t *testing.T) {
+	for _, bad := range []string{"0", "0pt", "0mm", "0 10mm", "10mm 0pt"} {
+		_, page := parseSheetW(`@page { size: A5 } @page { size: `+bad+` }`, nil)
+		if !page.HasSize || page.Name != "A5" || page.SizeW != 0 || page.SizeH != 0 {
+			t.Fatalf("size %q erased earlier size: %+v", bad, page)
+		}
+	}
+	_, page := parseSheetW(`@page { size: 0 }`, nil)
+	if page.HasSize {
+		t.Fatalf("lone zero size accepted: %+v", page)
+	}
+}
+
+func TestPageRuleBracesInStrings(t *testing.T) {
+	for _, s := range []string{`"}"`, `"{"`, `'}'`, `"\"}"`} {
+		src := `@page { @top-center { content: ` + s + `; } size: A5; margin-top: 3pt }`
+		_, page := parseSheetW(src, nil)
+		if !page.HasSize || page.Name != "A5" || !page.MarginSet[Top] || page.Margin[Top] != 3 {
+			t.Fatalf("content %s broke following declarations: %+v", s, page)
+		}
+	}
+
+	src := `@media print { p::before { content: "}"; } @page { size: A3 } } @page { size: A5 }`
+	rules, page := parseSheetW(src, nil)
+	if len(rules) != 0 || page.Name != "A5" {
+		t.Fatalf("string brace in @media leaked: rules=%+v page=%+v", rules, page)
+	}
+}
