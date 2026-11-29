@@ -30,6 +30,8 @@ go install github.com/kujirahand/html2pdf-go/cmd/html2pdf@latest
 
 ## サンプル
 
+HTML/CSS/MarkdownからPDFへの変換例として、請求書、レシート、カレンダー、搭乗券、イベントの案内、カフェメニューなどを用意しています、まずは、サンプルをご覧ください。
+
 どんな PDF が作れるかは、サンプル文書のカタログ [examples/README.md](examples/README.md)（日本語）をご覧ください。
 
 ## CLI の使い方
