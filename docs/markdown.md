@@ -2,7 +2,7 @@
 
 [日本語版 / Japanese](markdown-ja.md)
 
-`md2pdf` converts a Markdown file into a PDF with the same engine as `html2pdf`. For the HTML and CSS the engine supports, see [reference.md](reference.md).
+`md2pdf` converts a Markdown file into a PDF with the same engine as `html2pdf`. It accepts the same flags as `html2pdf` plus `-css` for an extra stylesheet. For the HTML and CSS the engine supports, see [reference.md](reference.md).
 
 ## 1. Pipeline
 
@@ -14,6 +14,8 @@ Markdown → (goldmark) → HTML → code-block transform → + default CSS → 
 2. Every `<pre>` block is rewritten so that line breaks and indentation survive (section 4).
 3. The result is wrapped in a complete HTML document whose `<style>` element holds `DefaultMarkdownCSS` followed by your extra CSS, if any.
 4. The document is passed to `Convert`, so the usual `Options` (page size, margin, fonts, scale) apply.
+
+Headers and footers (`-header` / `-footer`, `Options.Header` / `Options.Footer`) work for Markdown too. Because Markdown has no `<title>`, `ConvertMarkdown` and `ConvertMarkdownFile` use the text of the first `<h1>` as `{title}` (`MarkdownToHTML` output is unchanged). See [reference.md](reference.md) for the placeholders.
 
 Functions:
 
@@ -41,7 +43,7 @@ body { font-size: 12pt; }
 |---|---|
 | `#` to `######` | `h1` to `h6` |
 | Paragraphs, `**bold**` | `p`, bold text |
-| `*emphasis*` | `em`, drawn as regular text (no italic face) |
+| `*emphasis*` | `em`, drawn with an italic face when available |
 | `~~strikethrough~~` | `del`, drawn as regular text |
 | `` `code` `` | `code`; the background is not drawn (see section 5) |
 | Fenced and indented code blocks | `pre`, with line breaks and indentation preserved |
@@ -65,9 +67,7 @@ The layout engine collapses all whitespace (including newlines) and has no white
 
 ## 5. Limitations
 
-- No italic: emphasis is drawn as regular text.
-- Code blocks and inline code are not set in a monospace font; the engine skips generic font families such as `monospace`. Indentation and line breaks are preserved, but characters are not aligned in columns.
-- Background color is not drawn on inline elements, so inline `code` has no background. Code blocks (blocks) do.
+- Japanese fonts often lack italic faces; emphasis then falls back to upright text.
 - PDF links support `http`, `https`, `mailto`, and same-document fragments; other schemes are ignored.
 - Long code lines wrap like normal text.
 - Raw HTML in the source is passed through (goldmark runs with unsafe rendering enabled). Only convert Markdown you trust.

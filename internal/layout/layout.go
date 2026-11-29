@@ -34,6 +34,7 @@ type prim struct {
 	text       string
 	size       float64
 	bold       bool
+	italic     bool
 	face       *text.Face
 	underline  bool
 	level      int
@@ -233,7 +234,19 @@ func (l *layouter) scratch(f func()) {
 
 // face returns the face for st's font-family list and weight.
 func (l *layouter) face(st *css.Style) *text.Face {
-	return l.fonts.FaceFor(st.FontFamily, st.Bold())
+	return l.fonts.FaceFor(st.FontFamily, st.Bold(), st.Italic())
+}
+
+// faceForRune returns the face that draws r in st: the style's face, or the
+// default face when the style's face lacks a glyph that the default has.
+func (l *layouter) faceForRune(st *css.Style, r rune) *text.Face {
+	f := l.face(st)
+	if f.GlyphID(r) == 0 {
+		if fb := l.fonts.FallbackFor(f, r, st.Bold()); fb != nil {
+			return fb
+		}
+	}
+	return f
 }
 
 // metrics returns the line-box ascent and descent contributed by st,

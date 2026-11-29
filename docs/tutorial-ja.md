@@ -70,11 +70,18 @@ html2pdf hello.html
 ```sh
 html2pdf -o out.pdf -page-size A4 -margin 48 hello.html   # 出力先と余白を指定
 html2pdf -scale 0.95 hello.html                            # 全体を 95% に縮小
+html2pdf -footer "{page} / {pages}" hello.html             # フッターにページ番号
+```
+
+パイプを使って標準出力に PDF を書き出すこともできます。
+
+```sh
+cat hello.html | html2pdf -o - > hello.pdf
 ```
 
 ## 4. 次のステップ
 
 - 見た目を変える: `<style>` の中身を変えます。使える HTML 要素と CSS は [reference-ja.md](reference-ja.md) に一覧があります
 - 改ページする: 次のページを始めたい位置に `<page-break></page-break>` を置きます（例: `<p>Page 1</p><page-break></page-break><p>Page 2</p>`）。先頭・末尾・連続した `<page-break>` で空白ページはできません
-- Go のプログラムから使う: [README-ja.md](../README-ja.md) の「ライブラリとしての使い方」を見てください
+- Go のプログラムから使う: [ライブラリガイド](library-ja.md)を見てください
 - 実例を見る: [examples/](../examples/) に住所録、領収書、イベント案内状、コンサートチケット、カフェメニュー、名刺、カレンダー、搭乗券、議事録、レシピなどのサンプル文書（HTML と Markdown、日英両版）があります。`just examples` で全てを `examples/pdf/` に PDF 化できます

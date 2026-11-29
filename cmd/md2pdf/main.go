@@ -2,13 +2,17 @@
 package main
 
 import (
+	"bytes"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
 	html2pdf "github.com/kujirahand/html2pdf-go"
+	"github.com/kujirahand/html2pdf-go/internal/cliio"
 	"github.com/kujirahand/html2pdf-go/internal/fontcfg"
 )
 
@@ -21,14 +25,18 @@ func fontUseLine(u html2pdf.FontUse) string {
 	if family == "" {
 		family = "(default)"
 	}
-	if u.Bold {
+	if u.Bold && u.Italic {
+		family += " (bold italic)"
+	} else if u.Bold {
 		family += " (bold)"
+	} else if u.Italic {
+		family += " (italic)"
 	}
 	return "font: " + family + " -> " + u.Path
 }
 
 // valueFlags lists the flags that take a value (so "-o out.pdf" moves as a pair).
-var valueFlags = map[string]bool{"title": true, "author": true, "subject": true, "o": true, "page-size": true, "page-width": true, "page-height": true, "scale": true, "margin": true, "font": true, "font-bold": true, "font-dirs": true, "css": true, "format": true, "png-scale": true}
+var valueFlags = map[string]bool{"title": true, "author": true, "subject": true, "o": true, "page-size": true, "page-width": true, "page-height": true, "scale": true, "margin": true, "font": true, "font-bold": true, "font-italic": true, "font-bold-italic": true, "font-dirs": true, "css": true, "format": true, "png-scale": true, "header": true, "footer": true}
 
 // reorderArgs moves flags (and their values) in front of positional
 // arguments, because the flag package stops parsing at the first one.
@@ -100,7 +108,7 @@ func resolveFormat(format, output string) (string, error) {
 func mmToPt(mm float64) float64 { return mm * 72 / 25.4 }
 
 func main() {
-	out := flag.String("o", "", "output path (default: input with .pdf extension; a .png extension selects PNG output unless -format is given)")
+	out := flag.String("o", "", "output path or existing directory; - writes to stdout (default: input with .pdf extension, or output.pdf for stdin)")
 	format := flag.String("format", "", "output format: pdf or png (default: png when the -o name ends in .png, otherwise pdf; png writes one file per page, name-1.png, name-2.png, ...)")
 	pngScale := flag.Float64("png-scale", 2, "rasterization scale for -format png (2 = 144 dpi)")
 	pageSize := flag.String("page-size", "A4", "page size, e.g. A4")
@@ -109,8 +117,12 @@ func main() {
 	landscape := flag.Bool("landscape", false, "landscape orientation (swap page width and height)")
 	scale := flag.Float64("scale", 1.0, "content scale factor, e.g. 0.95 to shrink slightly")
 	margin := flag.Float64("margin", 0, "page margin in points, applied to all sides")
+	header := flag.String("header", "", "centered header template")
+	footer := flag.String("footer", "", "centered footer template")
 	fontFile := flag.String("font", "", "regular font file (default: auto-detect a Japanese font)")
 	fontBold := flag.String("font-bold", "", "bold font file (default: the regular font)")
+	fontItalic := flag.String("font-italic", "", "italic font file")
+	fontBoldItalic := flag.String("font-bold-italic", "", "bold italic font file")
 	fontDirs := flag.String("font-dirs", "", "comma-separated directories searched first for fonts")
 	verbose := flag.Bool("verbose", false, "print the font directories searched and the fonts used to stderr")
 	cssFile := flag.String("css", "", "CSS file appended after the default Markdown stylesheet")
@@ -121,7 +133,10 @@ func main() {
 	subject := flag.String("subject", "", "document subject")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: md2pdf [flags] input.md")
+		fmt.Fprintln(os.Stderr, "usage: md2pdf [flags] [input ... | -]")
+		fmt.Fprintln(os.Stderr, "Use - for stdin, or omit input when stdin is piped; -o - writes to stdout.")
+		fmt.Fprintln(os.Stderr, "Multiple files are converted independently; failures are reported and remaining files continue.")
+		fmt.Fprintln(os.Stderr, "With multiple inputs, -o must be an existing directory. Multi-page PNG cannot go to stdout.")
 		flag.PrintDefaults()
 	}
 	flag.CommandLine.Parse(reorderArgs(os.Args[1:]))
@@ -136,14 +151,13 @@ func main() {
 		os.Exit(2)
 	}
 
-	if flag.NArg() < 1 {
+	jobs, err := cliio.Plan(false, flag.Args(), *out, cliio.StdinPipe())
+	if err != nil {
+		if !errors.Is(err, cliio.ErrNoInput) {
+			fmt.Fprintf(os.Stderr, "md2pdf: %v\n", err)
+		}
 		flag.Usage()
 		os.Exit(2)
-	}
-	input := flag.Arg(0)
-	output := *out
-	if output == "" {
-		output = strings.TrimSuffix(input, filepath.Ext(input)) + ".pdf"
 	}
 
 	if *pageWidth < 0 || *pageHeight < 0 {
@@ -173,16 +187,20 @@ func main() {
 		NoBookmarks: !*bookmarks, Title: *title, Author: *author, Subject: *subject,
 		PageSize:  *pageSize,
 		Landscape: *landscape,
-		BaseDir:   filepath.Dir(input),
+		BaseDir:   ".",
 		Scale:     *scale,
 
 		AllowExternalFiles: *allowExternal,
 		Margin:             *margin,
+		Header:             *header,
+		Footer:             *footer,
 		FontFile:           *fontFile,
 		FontDirs:           fontcfg.Paths(dirs),
 
-		FontFileBold: *fontBold,
-		MarkdownCSS:  extraCSS,
+		FontFileBold:       *fontBold,
+		FontFileItalic:     *fontItalic,
+		FontFileBoldItalic: *fontBoldItalic,
+		MarkdownCSS:        extraCSS,
 	}
 	if *pageWidth > 0 {
 		opts.PageWidth = mmToPt(*pageWidth)
@@ -193,30 +211,64 @@ func main() {
 	if *verbose {
 		opts.OnFontUse = func(u html2pdf.FontUse) { uses = append(uses, u) }
 	}
-	outFormat, ferr := resolveFormat(*format, output)
-	if ferr != nil {
-		fmt.Fprintf(os.Stderr, "md2pdf: %v\n", ferr)
-		os.Exit(2)
-	}
-	var err error
-	if outFormat == "png" {
+	failed := false
+	for _, job := range jobs {
+		opts.BaseDir = job.BaseDir
+		opts.FileName = ""
+		if job.Input != "" {
+			opts.FileName = filepath.Base(job.Input)
+		}
+		outFormat, _ := resolveFormat(*format, job.Output)
 		var src []byte
-		if src, err = os.ReadFile(input); err == nil {
+		var err error
+		if job.Stdin {
+			src, err = io.ReadAll(os.Stdin)
+		} else {
+			src, err = os.ReadFile(job.Input)
+		}
+		if err == nil && outFormat == "png" {
 			var pages [][]byte
-			if pages, err = html2pdf.ConvertMarkdownPNG(src, opts, *pngScale); err == nil {
-				err = writePNGs(output, pages)
+			pages, err = html2pdf.ConvertMarkdownPNG(src, opts, *pngScale)
+			if err == nil {
+				if job.Output == "-" {
+					if len(pages) != 1 {
+						err = fmt.Errorf("cannot write a multi-page PNG to stdout (got %d pages)", len(pages))
+					} else {
+						_, err = os.Stdout.Write(pages[0])
+					}
+				} else {
+					err = writePNGs(job.Output, pages)
+				}
+			}
+		} else if err == nil {
+			var buf bytes.Buffer
+			err = html2pdf.ConvertMarkdown(src, &buf, opts)
+			if err == nil {
+				if job.Output == "-" {
+					_, err = buf.WriteTo(os.Stdout)
+				} else {
+					err = os.WriteFile(job.Output, buf.Bytes(), 0o644)
+				}
 			}
 		}
-	} else {
-		err = html2pdf.ConvertMarkdownFile(input, output, opts)
+		if err != nil {
+			label := job.Input
+			if job.Stdin {
+				label = "stdin"
+			}
+			if job.Inline {
+				label = "inline HTML"
+			}
+			fmt.Fprintf(os.Stderr, "md2pdf: %s: %v\n", label, err)
+			failed = true
+		}
 	}
 	if *verbose {
 		for _, u := range uses {
 			fmt.Fprintln(os.Stderr, fontUseLine(u))
 		}
 	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+	if failed {
 		os.Exit(1)
 	}
 }

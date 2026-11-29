@@ -2,7 +2,7 @@
 
 [English](markdown.md)
 
-`md2pdf` は、`html2pdf` と同じエンジンで Markdown ファイルを PDF に変換します。エンジンが対応する HTML と CSS は [reference-ja.md](reference-ja.md) を参照してください。
+`md2pdf` は、`html2pdf` と同じエンジンで Markdown ファイルを PDF に変換します。フラグは `html2pdf` と共通で、追加のスタイルシートを指定する `-css` があります。エンジンが対応する HTML と CSS は [reference-ja.md](reference-ja.md) を参照してください。
 
 ## 1. 処理の流れ
 
@@ -14,6 +14,8 @@ Markdown → (goldmark) → HTML → コードブロック変換 → + 既定 CS
 2. すべての `<pre>` ブロックを書き換え、改行とインデントが残るようにします（4 章）。
 3. 結果を完全な HTML 文書で包みます。`<style>` 要素には `DefaultMarkdownCSS` と、指定があれば追加の CSS を続けて入れます。
 4. 文書を `Convert` に渡します。そのため、通常の `Options`（ページサイズ、余白、フォント、拡大率）がそのまま使えます。
+
+ヘッダー・フッター（`-header` / `-footer`、`Options.Header` / `Options.Footer`）は Markdown でも使えます。Markdown には `<title>` がないため、`ConvertMarkdown` と `ConvertMarkdownFile` は最初の `<h1>` のテキストを `{title}` に使います（`MarkdownToHTML` の出力は変わりません）。プレースホルダは [reference-ja.md](reference-ja.md) を参照してください。
 
 関数:
 
@@ -41,7 +43,7 @@ body { font-size: 12pt; }
 |---|---|
 | `#` から `######` | `h1` から `h6` |
 | 段落、`**bold**` | `p`、太字 |
-| `*emphasis*` | `em`。通常の文字で描かれます（斜体のフェースがないため） |
+| `*emphasis*` | `em`。斜体フェイスがあれば斜体で描かれます |
 | `~~strikethrough~~` | `del`。通常の文字で描かれます |
 | `` `code` `` | `code`。背景は描かれません（5 章参照） |
 | フェンス付き・インデント形式のコードブロック | `pre`。改行とインデントを保持 |
@@ -65,9 +67,7 @@ body { font-size: 12pt; }
 
 ## 5. 制限
 
-- 斜体はありません。強調は通常の文字で描かれます。
-- コードブロックとインラインコードは等幅フォントになりません。エンジンは `monospace` などの総称フォントファミリーを読み飛ばすためです。インデントと改行は保たれますが、文字は桁揃えになりません。
-- インライン要素には背景色が描かれないため、インラインの `code` に背景は付きません。コードブロック（ブロック要素）には付きます。
+- 日本語フォントには斜体フェイスがないことが多く、その場合は強調を立体で描きます。
 - PDF のリンクは `http`、`https`、`mailto`、同一文書のフラグメントに対応し、他のスキームは無視します。
 - 長いコード行は通常の文章と同じように折り返されます。
 - ソース中の生の HTML はそのまま通ります（goldmark を unsafe レンダリングで動かしています）。信頼できる Markdown だけを変換してください。
