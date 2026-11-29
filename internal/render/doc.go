@@ -111,21 +111,21 @@ func (r *renderer) item(pg *pdf.Page, it layout.Item) error {
 		if face == nil {
 			face = r.fonts.BaseFace(it.Bold, it.Italic)
 		}
-		pg.SetFillColor(it.Color.R, it.Color.G, it.Color.B)
+		pg.SetFillColorAlpha(it.Color.R, it.Color.G, it.Color.B, it.Color.Alpha())
 		pg.ShowText(r.font(face), it.Size, it.X, it.Y, it.Text)
 		if it.Underline {
 			width := face.Measure(it.Text, it.Size)
 			thickness := max(it.Size/18, 0.5)
 			y := it.Y + it.Size*0.12
-			pg.SetStrokeColor(it.Color.R, it.Color.G, it.Color.B)
+			pg.SetStrokeColorAlpha(it.Color.R, it.Color.G, it.Color.B, it.Color.Alpha())
 			pg.DrawLine(it.X, y, it.X+width, y, thickness)
 		}
 	case layout.RectItem:
 		if it.Fill != nil {
-			pg.SetFillColor(it.Fill.R, it.Fill.G, it.Fill.B)
+			pg.SetFillColorAlpha(it.Fill.R, it.Fill.G, it.Fill.B, it.Fill.Alpha())
 		}
 		if it.Stroke != nil {
-			pg.SetStrokeColor(it.Stroke.R, it.Stroke.G, it.Stroke.B)
+			pg.SetStrokeColorAlpha(it.Stroke.R, it.Stroke.G, it.Stroke.B, it.Stroke.Alpha())
 		}
 		rounded := it.RadiusX != [4]float64{} && it.RadiusY != [4]float64{}
 		switch {
@@ -149,7 +149,7 @@ func (r *renderer) item(pg *pdf.Page, it layout.Item) error {
 			pg.ClipRect(it.X, it.Y, it.W, it.H)
 		}
 	case layout.LineItem:
-		pg.SetStrokeColor(it.Color.R, it.Color.G, it.Color.B)
+		pg.SetStrokeColorAlpha(it.Color.R, it.Color.G, it.Color.B, it.Color.Alpha())
 		pg.DrawStyledLine(it.X1, it.Y1, it.X2, it.Y2, it.LineWidth, it.Style)
 	case layout.ImageItem:
 		// An unusable image is skipped, matching layout's handling of

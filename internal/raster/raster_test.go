@@ -120,6 +120,45 @@ func TestRenderRoundedStrokeAndLines(t *testing.T) {
 	}
 }
 
+func TestRenderAlpha(t *testing.T) {
+	fonts := testFonts(t)
+	blue := css.Color{B: 1, A: 1, HasAlpha: true}
+	red := css.Color{R: 1, A: 0.5, HasAlpha: true}
+	clear := css.Color{R: 1, A: 0, HasAlpha: true}
+	page := &layout.Page{Width: pageW, Height: pageH, Items: []layout.Item{
+		layout.RectItem{X: 10, Y: 10, W: 40, H: 40, Fill: &blue},
+		layout.RectItem{X: 10, Y: 10, W: 40, H: 40, Fill: &red},
+		layout.RectItem{X: 60, Y: 10, W: 40, H: 40, Fill: &blue},
+		layout.RectItem{X: 60, Y: 10, W: 40, H: 40, Fill: &clear},
+	}}
+	imgs, err := Render([]*layout.Page{page}, fonts, "", false, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 50% red over opaque blue.
+	got := imgs[0].NRGBAAt(30, 30)
+	if got.G != 0 || got.A != 255 || got.R < 120 || got.R > 135 || got.B < 120 || got.B > 135 {
+		t.Errorf("blended pixel = %v, want about {128, 0, 127, 255}", got)
+	}
+	// Alpha 0 leaves the blue underneath.
+	if got := imgs[0].NRGBAAt(80, 30); got != (color.NRGBA{B: 255, A: 255}) {
+		t.Errorf("transparent pixel = %v, want blue", got)
+	}
+	// A color literal with no alpha is still opaque red.
+	opaque := css.Color{R: 1}
+	page2 := &layout.Page{Width: pageW, Height: pageH, Items: []layout.Item{
+		layout.RectItem{X: 10, Y: 10, W: 40, H: 40, Fill: &blue},
+		layout.RectItem{X: 10, Y: 10, W: 40, H: 40, Fill: &opaque},
+	}}
+	imgs, err = Render([]*layout.Page{page2}, fonts, "", false, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := imgs[0].NRGBAAt(30, 30); got != (color.NRGBA{R: 255, A: 255}) {
+		t.Errorf("opaque literal pixel = %v, want red", got)
+	}
+}
+
 func TestRenderText(t *testing.T) {
 	fonts := testFonts(t)
 	pages := layoutPages(t, fonts, "<p style='font-size:24pt'>Hello</p>")
