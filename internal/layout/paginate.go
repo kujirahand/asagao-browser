@@ -12,8 +12,8 @@ func (l *layouter) paginate() []*Page {
 	starts := []float64{0}
 	var sim pageSim
 	for _, u := range l.units {
-		if sim.feed(u, avail) {
-			starts = append(starts, u.top)
+		if sim.feed(u, avail) && sim.breakAt > starts[len(starts)-1]+pageEps {
+			starts = append(starts, sim.breakAt)
 		}
 	}
 

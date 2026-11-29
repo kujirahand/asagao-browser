@@ -272,7 +272,9 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | `border-top-color`, ... `border-left-color` | 色 | `border-color` の各辺のロングハンド。 |
 | `border-radius` | 長さ 1〜4 個、必要なら `/` に続けてさらに 1〜4 個 | 水平半径、`/` の後に垂直半径（省略時は水平と同じ）。順序は左上・右上・右下・左下。負の値は無視。パーセントはボックスの幅（X）・高さ（Y）が基準。 |
 | `border-top-left-radius`, `border-top-right-radius`, `border-bottom-right-radius`, `border-bottom-left-radius` | 長さ [長さ] | `border-radius` の各隅のロングハンド。 |
-| `page-break-after`, `break-after` | `always`, `page`, `left`, `right`, `auto`, `avoid` | 最初の 4 つは要素の後ろで強制改ページ、`auto` と `avoid` は取り消し。それ以外の値は無視。継承されません。 |
+| `page-break-before`, `break-before` | `always`, `page`, `left`, `right`, `auto`, `avoid` | 最初の 4 つは要素の前で強制改ページします。`left` と `right` は `always` と同じです（左右のページは選びません）。`auto` と `avoid` は取り消し。それ以外の値は無視。継承されません。9 章を参照。 |
+| `page-break-after`, `break-after` | `always`, `page`, `left`, `right`, `auto`, `avoid` | 最初の 4 つは要素の後ろで強制改ページします。`left` と `right` は `always` と同じです。`avoid` は、要素の末尾と直後の内容が 1 ページに収まるとき、それらを同じページに保ちます。`auto` は強制改ページとその保持の両方を取り消します。それ以外の値は無視。継承されません。9 章を参照。 |
+| `page-break-inside`, `break-inside` | `auto`, `avoid` | `avoid` は、ボックスが 1 ページの使用可能高さには収まるが現在のページの残りには収まらないとき、次のページへまとめて移します。それより高いボックスは分割されることがあります。`auto` は取り消し。それ以外の値は無視。継承されません。9 章を参照。 |
 
 **ショートハンドとロングハンド。** 1〜4 個の値を取るショートハンド（`margin`、`padding`、`border-width`、`border-style`、`border-color`）は、上・右・下・左の順に展開されます。1 個なら全辺、2 個なら上下 / 左右、3 個なら 上 / 左右 / 下です。`border` は全辺の太さ・スタイル・色を設定し、それ以前のロングハンドを上書きします。後から書いたロングハンドは、1 辺の 1 要素だけを上書きします。`border-radius` も同様に、左上・右上・右下・左下の順に展開されます。
 
@@ -299,6 +301,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | `h4` | 太字（1em）、`margin: 1.33em 0` |
 | `h5` | `font-size: 0.83em`、太字、`margin: 1.67em 0` |
 | `h6` | `font-size: 0.67em`、太字、`margin: 2.33em 0` |
+| `h1`–`h6` | `page-break-after: avoid`、`page-break-inside: avoid` |
 | `ul`, `ol` | `margin: 1em 0`、`padding-left: 40px` |
 | `ul ul`, `ul ol`, `ol ul`, `ol ol` | `margin: 0` |
 | `b`, `strong` | 太字 |
@@ -344,10 +347,13 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 - `rowspan` でつながる行は分割しないブロックになります。最初の `thead` は既定で継続ページに繰り返され、見出しと次のブロックが同じページに収まらない場合は繰り返されません。
 
 **改ページ。**
-- テキストの行（インライン画像は行の中に含まれます）、表の行と `rowspan` ブロック、1 ページに収まる罫線・背景付きのボックスは、ページをまたいで分割されません。1 ページより高い行、`rowspan` ブロックやボックスも分割されず、はみ出した部分は描画されません。
-- `page-break-after` / `break-after` は、ブロックまたは表の後ろで強制的に改ページします。表のセルの内側、インライン要素、表の行では無視されます。`page-break-before`、`page-break-inside`、`break-before`、`break-inside` は未対応です。
+- テキストの行（インライン画像は行の中に含まれます）と、表の行および `rowspan` ブロックは、ページをまたいで分割されません。1 ページより高い行や `rowspan` ブロックも分割されず、はみ出した部分は描画されません。罫線や背景を持つボックス、および `page-break-inside: avoid` のボックスは、border ボックスが 1 ページの使用可能高さに収まるとき 1 ページに保たれます。それより高いボックスは、テキストの行や表の行の境界で分割されます。
+- `page-break-before` / `break-before` は、ブロック、表、または iframe の前で改ページします。`always`、`page`、`left`、`right` はいずれも改ページし（`left` と `right` は左右のページを選びません）、`auto` と `avoid` は取り消します。表のセルの内側、インライン要素、表の行では無視されます。
+- `page-break-after` / `break-after` は、`always`、`page`、`left`、`right` でブロック、表、または iframe の後ろに改ページします（`left` と `right` は左右のページを選びません）。`avoid` は、要素の末尾と直後の内容が 1 ページに一緒に収まるとき、それらを同じページに保ちます。収まらなければ改ページを許します。`auto` は両方を取り消します。セル内・インライン・表の行では、before と同じく無視されます。見出し `h1`–`h6` は既定で `page-break-after: avoid` と `page-break-inside: avoid` です（8 章）。1 ページに収まる見出しは、ページ末尾に孤立せず、直後の内容と一緒に次のページへ移ります。見出しに `page-break-after: auto` を指定すると、この保持は取り消されます。
+- `page-break-inside` / `break-inside: avoid` は、ブロックまたは表の border ボックスが 1 ページの使用可能高さには収まるが、現在のページの残りには収まらないとき、ボックスを次のページへまとめて移します。使用可能高さより高いボックスはその場で分割されるため、空白ページになったり、際限なく送られたりはしません。`auto` は取り消します。表のセルの内側、インライン要素、表の行では無視されます。外側の avoid ボックス自身が 1 ページに収まるときは、子を含めてまとめて保たれます。外側が 1 ページより高いときは、1 ページに収まる内側の avoid ボックスだけがまとめて保たれます。
 - `<page-break>` は強制改ページ専用の要素で、後ろの内容が次のページから始まります。`page-break-after: always`（8 章）を使って実現しているため、制限も同じです。閉じていない `<page-break>` の後ろの内容はパーサーによって要素の子になってしまうため、子要素を順序を保ったまま要素の直後へ移します。したがって `<p>a</p><page-break><p>b</p>` と書いても `b` は次のページになります。文書の先頭・末尾に置いた場合や連続して置いた場合も、空白ページはできません。インライン要素の中に置いた `<page-break>` は改ページしません。
 - テキストも画像も含まないページは破棄されるため、空白ページは作れません。
+- `widows` と `orphans` は未対応です。`page-break-after: avoid` は要素の直後での分割を避けるだけで、直後のブロック全体をまとめて伴うわけではありません。
 
 **テキスト。** 基本の通常・太字は日本語対応フォントから自動選択するか `FontFile` / `FontFileBold` で指定します。斜体・太字斜体は基本通常と同じファミリーから自動検索し、`FontFileItalic` / `FontFileBoldItalic`（CLI: `-font-italic` / `-font-bold-italic`）で指定できます。`FontFile` 指定時は斜体を自動検索しません。ファミリー指定が一致すればそのファミリー内で選びます。斜体がなければ通常、太字斜体がなければ太字、さらに通常へフォールバックします。`-verbose` は要求された斜体・太字斜体と実際のパスを表示します。索引は `FontDirs`（空なら標準ディレクトリ）を走査し、`.ttc` は 1 フェイスで代表します。合成斜体は未対応です。
 
@@ -365,14 +371,14 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 
 ## 10. 未対応
 
-- フォントとテキスト: `font` ショートハンド、`letter-spacing`、`word-spacing`、`text-indent`、`text-transform`、`white-space`、`vertical-align`、`text-shadow`、`line-through` / `overline`、`justify`（両端揃え）。
+- フォントとテキスト: `font` ショートハンド、`letter-spacing`、`word-spacing`、`text-indent`、`text-transform`、`white-space`、`vertical-align`、`text-shadow`、`line-through` / `overline`、`justify`（両端揃え）、`widows`、`orphans`。
 - ボックス: `height`（`iframe`、`img`、および表セルの行高さの最小値を除く）、`min-width`、`max-width`、`min-height`、`max-height`、`box-sizing`、`overflow`、`outline`、`box-shadow`、`opacity`、`visibility`、`margin: auto` による中央寄せ。
 - レイアウト: `float`、`clear`、`position`（`absolute`、`fixed`、`relative`、`sticky`）、`z-index`、flex、grid、マルチカラム、`inline-block` の挙動。
 - 表: `border-collapse`、`border-spacing`、`cellspacing` / `cellpadding`、表の `caption`、`colgroup` / `col`、セルの `vertical-align`、`table-layout`、セルの `border-radius`。
 - リスト: `list-style`、`list-style-type`、`ol` の `start`、独自マーカー。
 - 背景: グラデーション（`linear-gradient`、`radial-gradient`、および repeating / conic の各形式）、背景レイヤーの複数指定、`background-attachment`、`background-clip`、`background-origin`、`background-repeat` の `space` と `round`、`background-position` の端からのオフセット形式（`right 10px bottom 20px`）、インライン要素の背景画像。
 - セレクタとルール: 属性セレクタ、擬似クラス、擬似要素、`>` `+` `~`、`@media`、`@import`、`@page` のセレクタとマージンボックス（`:left`、`:right`、`:first`、`@top-center` など）、`@font-face`、`!important` による優先、`inherit` / `initial`、`var()`、`calc()`。
-- その他: リモート CSS、リモートのフレーム、リモート画像、SVG、フォーム、JavaScript、`page-break-before` / `page-break-inside`。
+- その他: リモート CSS、リモートのフレーム、リモート画像、SVG、フォーム、JavaScript。
 
 ## 11. 変換オプション
 
