@@ -15,6 +15,8 @@ Markdown → (goldmark) → HTML → code-block transform → + default CSS → 
 3. The result is wrapped in a complete HTML document whose `<style>` element holds `DefaultMarkdownCSS` followed by your extra CSS, if any.
 4. The document is passed to `Convert`, so the usual `Options` (page size, margin, fonts, scale) apply.
 
+Headers and footers (`-header` / `-footer`, `Options.Header` / `Options.Footer`) work for Markdown too. Because Markdown has no `<title>`, `ConvertMarkdown` and `ConvertMarkdownFile` use the text of the first `<h1>` as `{title}` (`MarkdownToHTML` output is unchanged). See [reference.md](reference.md) for the placeholders.
+
 Functions:
 
 - `MarkdownToHTML(src []byte) ([]byte, error)` returns the HTML document (with `DefaultMarkdownCSS` only).
@@ -41,7 +43,7 @@ body { font-size: 12pt; }
 |---|---|
 | `#` to `######` | `h1` to `h6` |
 | Paragraphs, `**bold**` | `p`, bold text |
-| `*emphasis*` | `em`, drawn as regular text (no italic face) |
+| `*emphasis*` | `em`, drawn with an italic face when available |
 | `~~strikethrough~~` | `del`, drawn as regular text |
 | `` `code` `` | `code`; the background is not drawn (see section 5) |
 | Fenced and indented code blocks | `pre`, with line breaks and indentation preserved |
@@ -50,9 +52,11 @@ body { font-size: 12pt; }
 | `>` blockquotes | `blockquote` |
 | GFM tables | `table` with borders |
 | `---` | `hr`, a horizontal rule (drawn through CSS) |
-| `[text](url)` | `a`, blue underlined text (the link is not clickable) |
+| `[text](url)` | `a`, blue underlined text (clickable for supported URLs) |
 | `![alt](path)` | `img`; relative paths resolve against `BaseDir` |
 | Raw HTML | passed through as-is |
+
+Markdown tables have a `thead`, which repeats on continuation pages by default. Pass `-repeat-thead=false` to `md2pdf` or set `Options.NoRepeatThead` to disable it.
 
 ## 4. Code-block whitespace transform
 
@@ -65,7 +69,9 @@ The layout engine collapses all whitespace (including newlines) and has no white
 
 ## 5. Limitations
 
-- No italic: emphasis is drawn as regular text.
-- Links are drawn but are not clickable.
+- Japanese fonts often lack italic faces; emphasis then falls back to upright text.
+- PDF links support `http`, `https`, `mailto`, and same-document fragments; other schemes are ignored.
 - Long code lines wrap like normal text.
 - Raw HTML in the source is passed through (goldmark runs with unsafe rendering enabled). Only convert Markdown you trust.
+
+PDF bookmarks are enabled by default (`-bookmarks=false` disables them). `-title`, `-author`, and `-subject` override metadata. If no title is specified and the generated HTML has no `<title>`, the first nonempty `h1` supplies the title. PNG output ignores these PDF features.

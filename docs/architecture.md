@@ -30,6 +30,8 @@ PDF
 
 The `text` package is used by `layout` and `render` for font measurement and line breaking.
 
+After layout, headers and footers are added to each page using the final count after empty pages are removed, and shared by PDF and PNG rendering. Their placement and size remain in physical points regardless of `Scale`.
+
 ## Package responsibilities
 
 | Package | Responsibility |
@@ -37,10 +39,13 @@ The `text` package is used by `layout` and `render` for font measurement and lin
 | `internal/dom` | Parses HTML and builds the styled document tree (will use `x/net/html` in the future) |
 | `internal/css` | CSS parsing, selector matching, the cascade, and computed-style generation |
 | `internal/text` | Font loading and measurement, and text shaping (line breaking and line-break rules / kinsoku) |
+| `internal/warn` | Optional warning aggregation; `internal/css/supported.go` lists supported CSS and ineffective attributes |
 | `internal/layout` | Box tree generation, block/table layout, and pagination |
 | `internal/datauri` | Decodes `data:` URIs (base64 / percent-encoded); used by `layout` and `render` as an image source |
 | `internal/render` | Renders laid-out pages via the `pdf` package |
 | `internal/pdf` | PDF file writing (objects, content streams, and font/image embedding) |
+
+Layout maps link rectangles and ID and heading positions to pages. Rendering resolves internal links, and the PDF writer emits annotations, bookmarks, and document information. These use the same scale and Y-axis inversion as drawing.
 
 ## Scale (shrink / enlarge factor)
 
@@ -58,15 +63,17 @@ It is based on measurements of invoice HTML.
 
 - **Tags**: `h1`, `p`, `div`, `br`, `table`, `tr`, `th`, `td`, `img`, `center`, `ul`, `li`, `ol` (`ul`, `li`, `ol` are not used in invoices, but are included in the initial supported range because they are essential for general documents)
 - **Selectors**: `*`, element, `.class`, `#id`, and compounds of them (such as `element.class`, `element#id`, `.class#id`), and descendants (such as `.total td`). Specificity is a triple of (number of IDs, number of classes, number of elements)
-- **Properties**: `font-size`, `font-weight`, `font-family` (specified via `FontFile` / `FontFileBold`, or by the family name of an installed font), `color`, `background-color`, `text-align`, `text-decoration`, `line-height`, `margin` (and each side), `padding` (and each side), `border` (and each side; styles are solid / dashed / dotted / double, and corner rounding uses `border-radius` and the longhands for each corner), `width`, `height` (image size, an `iframe` box, and a table cell's minimum row height), `page-break-after`
+- **Properties**: `font-size`, `font-weight`, `font-style`, `font-family` (specified via `FontFile` / `FontFileBold` / `FontFileItalic` / `FontFileBoldItalic`, or by the family name of an installed font), `color`, `background-color`, `text-align`, `text-decoration`, `line-height`, `margin` (and each side), `padding` (and each side), `border` (and each side; styles are solid / dashed / dotted / double, and corner rounding uses `border-radius` and the longhands for each corner), `width`, `height` (image size, an `iframe` box, and a table cell's minimum row height), `page-break-after`
 - **Units**: The units supported for length-like properties (such as `width`, `height`, `margin`, `padding`, `font-size`) are `px`, `em`, `rem`, `%`, `pt`, `mm`, `cm`, `in`, and a unit-less `0`
   - Conversion basis: 1px = 0.75pt (96dpi → 72pt), 1in = 25.4mm = 72pt
   - `em` is relative to the element's own `font-size` (except that a `font-size` specification itself is relative to the parent element's `font-size`), and `rem` is relative to the root element's `font-size`
   - The basis of `%` differs per property (for `width`-like properties it is the width of the containing block). A percentage `height` is ignored, because the parent height is indefinite
 
+Rows connected by `rowspan` form one pagination unit. The table layout simulates pagination with `pageSim` and redraws the first `thead` in flow coordinates on continuation pages when it fits with the next block.
+
 ## Limitations
 
-- A table row or image taller than one page is not split; the overflowing part is not drawn
+- A table row, `rowspan` block or image taller than one page is not split; the overflowing part is not drawn
 - Processing time for nested tables grows exponentially with depth, so deeply nested tables are not a good fit
 - Table column widths use automatic layout; in a table with no `width` specified, a cell's `%` specification is not used when the column widths fit in total, and is used only when shrinking is required
 - Inside a block with `text-align: center`, a table is centered (a difference from browsers)

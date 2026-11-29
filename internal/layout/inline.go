@@ -46,7 +46,9 @@ type seg struct {
 	// bg is the background color of the innermost inline ancestor that has
 	// one, or nil. background-color is not inherited by the cascade, so
 	// collect tracks it separately for the inline background painting.
-	bg *css.Color
+	bg   *css.Color
+	href string
+	id   string
 }
 
 type imgBox struct {
@@ -61,10 +63,12 @@ type imgInfo struct {
 }
 
 type cellr struct {
-	r   rune
-	st  *css.Style
-	img *imgBox
-	bg  *css.Color // inline background from seg, nil for none
+	r    rune
+	st   *css.Style
+	img  *imgBox
+	bg   *css.Color // inline background from seg, nil for none
+	href string
+	id   string
 }
 
 type para struct {
@@ -73,27 +77,50 @@ type para struct {
 }
 
 // collect appends the inline content of n to out.
-func (l *layouter) collect(n *dom.Node, out *[]seg) { l.collectBg(n, out, nil) }
+func (l *layouter) collect(n *dom.Node, out *[]seg) { l.collectBg(n, out, nil, "", "") }
 
 // collectBg is collect with the inline background in effect at n: the
 // background color of the nearest inline ancestor that sets one. A
 // block-level element's own background is painted by the block code, so it
 // does not become the inline background of its children.
-func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color) {
+func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href, id string) {
 	if n.IsText() {
-		*out = append(*out, seg{kind: segText, text: n.Text, st: l.styles.Style(n), bg: bg})
+		if l.pendingID != "" && strings.TrimSpace(n.Text) != "" {
+			// An empty anchor such as <a id="x"></a> has no glyphs of its
+			// own; its target is the next visible text.
+			if id == "" {
+				id = l.pendingID
+			}
+			l.pendingID = ""
+		}
+		*out = append(*out, seg{kind: segText, text: n.Text, st: l.styles.Style(n), bg: bg, href: href, id: id})
 		return
 	}
 	st := l.styles.Style(n)
 	if st.Display == "none" {
 		return
 	}
+	if !isBlockLevel(st.Display) {
+		anchor := n.Attr["id"]
+		if anchor == "" && n.Tag == "a" {
+			anchor = n.Attr["name"]
+		}
+		if anchor != "" {
+			id = anchor
+			if len(n.Children) == 0 && l.pendingID == "" {
+				l.pendingID = anchor
+			}
+		}
+	}
+	if n.Tag == "a" {
+		href = n.Attr["href"]
+	}
 	switch n.Tag {
 	case "br":
 		*out = append(*out, seg{kind: segBr, st: st})
 		return
 	case "img":
-		*out = append(*out, seg{kind: segImg, text: n.Attr["src"], st: st, bg: bg})
+		*out = append(*out, seg{kind: segImg, text: n.Attr["src"], st: st, bg: bg, href: href, id: id})
 		return
 	case "iframe":
 		// Only a block-level iframe is drawn (see flow); its fallback
@@ -107,7 +134,7 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color) {
 		bg = st.BackgroundColor
 	}
 	for _, c := range n.Children {
-		l.collectBg(c, out, bg)
+		l.collectBg(c, out, bg, href, id)
 	}
 	if block {
 		*out = append(*out, seg{kind: segSoft, st: st})
@@ -130,11 +157,33 @@ func (l *layouter) loadImage(src string) (string, *imgInfo) {
 				info = &imgInfo{w: cfg.Width, h: cfg.Height, ok: true}
 			}
 		}
+		decodeFailed := !info.ok
+		if info.ok && l.opt.Warn != nil {
+			_, _, err := image.Decode(bytes.NewReader(data))
+			decodeFailed = err != nil
+		}
 		l.imgs[src] = info
+		if decodeFailed && l.opt.Warn != nil {
+			key := src
+			if i := strings.IndexByte(key, ','); i >= 0 {
+				key = key[:i+1] + "..."
+			}
+			if len(key) > 80 {
+				key = key[:80] + "..."
+			}
+			l.opt.Warn.Add("image-decode", key, "unusable image: "+key)
+		}
 		return src, info
 	}
-	if src == "" || strings.Contains(src, "://") || filex.IsNetworkPath(src) {
+	if src == "" {
 		return "", &imgInfo{}
+	}
+	if strings.Contains(src, "://") || filex.IsNetworkPath(src) {
+		if _, ok := l.imgs[src]; !ok {
+			l.imgs[src] = &imgInfo{}
+			l.opt.Warn.Add("remote-resource", src, "ignored remote image: "+src)
+		}
+		return "", l.imgs[src]
 	}
 	// src stays as written: the renderer resolves it against the same
 	// directory (ImageItem.Dir) with the same rules.
@@ -157,9 +206,19 @@ func (l *layouter) loadImage(src string) (string, *imgInfo) {
 			cfg.Width*cfg.Height <= maxImagePixels {
 			info = &imgInfo{w: cfg.Width, h: cfg.Height, ok: true}
 		}
+		if info.ok && l.opt.Warn != nil {
+			if _, err := f.Seek(0, 0); err != nil {
+				l.opt.Warn.Add("image-decode", src, "unusable image: "+src)
+			} else if _, _, err := image.Decode(f); err != nil {
+				l.opt.Warn.Add("image-decode", src, "unusable image: "+src)
+			}
+		}
 		f.Close()
 	}
 	l.imgs[p] = info
+	if !info.ok {
+		l.opt.Warn.Add("image-decode", src, "unusable image: "+src)
+	}
 	return p, info
 }
 
@@ -243,11 +302,11 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 			for _, r := range s.text {
 				if isSpace(r) {
 					if len(cur) > 0 && cur[len(cur)-1].r != ' ' {
-						cur = append(cur, cellr{r: ' ', st: s.st, bg: s.bg})
+						cur = append(cur, cellr{r: ' ', st: s.st, bg: s.bg, href: s.href, id: s.id})
 					}
 					continue
 				}
-				cur = append(cur, cellr{r: r, st: s.st, bg: s.bg})
+				cur = append(cur, cellr{r: r, st: s.st, bg: s.bg, href: s.href, id: s.id})
 			}
 		case segBr:
 			out = append(out, para{cells: cur, endSt: s.st})
@@ -259,7 +318,7 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 			cur = nil
 		case segImg:
 			if box := l.imageBox(s.st, s.text, cw); box != nil {
-				cur = append(cur, cellr{r: objChar, st: s.st, img: box, bg: s.bg})
+				cur = append(cur, cellr{r: objChar, st: s.st, img: box, bg: s.bg, href: s.href, id: s.id})
 			}
 		}
 	}
@@ -287,6 +346,8 @@ func (l *layouter) advance(c cellr) float64 {
 
 // inline lays out an inline run as line boxes inside the block style bst.
 func (l *layouter) inline(segs []seg, bst *css.Style, x, y, cw float64) float64 {
+	var lastY float64
+	laid := false
 	for _, p := range l.paragraphs(segs, cw) {
 		rs := make([]rune, len(p.cells))
 		adv := make([]float64, len(p.cells))
@@ -298,8 +359,20 @@ func (l *layouter) inline(segs []seg, bst *css.Style, x, y, cw float64) float64 
 			spans = [][2]int{{0, 0}}
 		}
 		for _, sp := range spans {
+			lastY, laid = y, true
 			y = l.line(p.cells[sp[0]:sp[1]], adv[sp[0]:sp[1]], p.endSt, bst, x, y, cw)
 		}
+	}
+	// An empty element at the end of the run (<span id="x"></span>) found no
+	// later text in this run, so its target is the last line laid out.
+	if l.pendingID != "" {
+		if !laid {
+			// No line at all (<a id="top"></a> before a block): the target
+			// is the flow position where the run would have started.
+			lastY = y
+		}
+		l.emit(prim{kind: pTarget, x: x, y: lastY, w: lastY, id: l.pendingID})
+		l.pendingID = ""
 	}
 	return y
 }
@@ -362,10 +435,35 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 		i = j
 	}
 
+	// Record the first visible position of inline IDs.
+	ax := x0
+	for i, c := range cells {
+		if c.id != "" && (i == 0 || cells[i-1].id != c.id) {
+			l.emit(prim{kind: pTarget, x: ax, y: y, w: y, id: c.id})
+		}
+		ax += adv[i]
+	}
+
+	// Record contiguous linked cells separately on each laid-out line.
+	lx := x0
+	for i := 0; i < len(cells); {
+		href := cells[i].href
+		j, width := i, 0.0
+		for j < len(cells) && cells[j].href == href {
+			width += adv[j]
+			j++
+		}
+		if href != "" && width > 0 {
+			l.emit(prim{kind: pLink, x: lx, y: y, w: width, h: asc + desc, text: href})
+		}
+		lx += width
+		i = j
+	}
+
 	if m := l.marker; m != nil {
 		l.marker = nil
 		l.emit(prim{kind: pText, x: m.x - m.w, y: baseline, text: m.text, size: m.st.FontSize.Value,
-			bold: m.st.Bold(), face: l.face(m.st), color: m.st.Color})
+			bold: m.st.Bold(), italic: m.st.Italic(), face: l.face(m.st), color: m.st.Color})
 	}
 
 	cx := x0
@@ -394,7 +492,7 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 		ul := c.st.TextDecoration == "underline"
 		if ul || strings.TrimSpace(s) != "" {
 			l.emit(prim{kind: pText, x: cx, y: baseline, text: s, size: c.st.FontSize.Value,
-				bold: c.st.Bold(), face: face, color: c.st.Color, underline: ul})
+				bold: c.st.Bold(), italic: c.st.Italic(), face: face, color: c.st.Color, underline: ul})
 		}
 		cx += w
 		i = j
