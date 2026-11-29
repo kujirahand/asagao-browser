@@ -22,6 +22,37 @@
 
 名前のない `@page` 規則は、`Options` と CLI が指定していないときにページサイズとページ余白を決めます。
 
+書き方は簡単で、HTML の `<style>` の中に `@page` を書くだけです。次の例は、ページを A5 の横向きにして、周囲に 15mm の余白を付けます。
+
+```html
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @page {
+    size: A5 landscape;
+    margin: 15mm;
+  }
+</style>
+</head>
+<body>
+  <h1>見出し</h1>
+  <p>この文書は A5 横向き、余白 15mm で出力されます。</p>
+</body>
+</html>
+```
+
+辺ごとに余白を変えたいときは、`margin-top` などを書き足します。
+
+```css
+@page {
+  size: A4;
+  margin: 20mm 15mm;      /* 上下 20mm、左右 15mm */
+  margin-bottom: 25mm;    /* 下だけ 25mm に上書き */
+}
+```
+
 `size` に書けるものは次のとおりです。
 
 - 名前付きサイズ。`landscape` または `portrait` を前後どちらにも付けられます。例: `A4`、`A4 landscape`、`landscape A4`
