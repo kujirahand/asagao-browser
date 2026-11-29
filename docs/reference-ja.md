@@ -260,11 +260,14 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 
 | 形式 | 備考 |
 |---|---|
-| `#rgb`, `#rrggbb` | 16 進。`#rgba` と `#rrggbbaa` は拒否されます。 |
-| `rgb(r, g, b)`, `rgba(r, g, b, a)` | 各成分は 0–255 またはパーセント。区切りはカンマ・空白・`/`。範囲外は丸められます。アルファ値は**無視**されます。 |
-| 名前付き色 | `black`, `white`, `navy`, `red`, `blue`, `green`, `gray`, `grey`, `silver`, `maroon`, `purple`, `yellow`, `orange`, `lime`, `aqua`, `cyan`, `fuchsia`, `magenta`, `teal`, `olive`, `brown`, `pink`, `lightgray`, `lightgrey`, `darkgray`, `darkgrey` |
+| `#rgb`, `#rrggbb` | 16 進。不透明です。 |
+| `#rgba`, `#rrggbbaa` | アルファ付き 16 進。`#rgba` は各桁を繰り返します（`#f008` は `#ff000088`）。`00` は完全な透明、`ff` は不透明です。 |
+| `rgb()` / `rgba()` | `rgb(r, g, b)`、`rgba(r, g, b, a)`、およびスラッシュ形式 `rgb(r g b / a)`（`rgba(...)` も同じ形式を受け付けます）。RGB 成分は 0–255 またはパーセント。アルファは 0 から 1 の数値、またはパーセント（`0.5` または `50%`）です。区切りはカンマ・空白・`/`。範囲外は丸められます。アルファを省くと不透明です。 |
+| 名前付き色 | `black`, `white`, `navy`, `red`, `blue`, `green`, `gray`, `grey`, `silver`, `maroon`, `purple`, `yellow`, `orange`, `lime`, `aqua`, `cyan`, `fuchsia`, `magenta`, `teal`, `olive`, `brown`, `pink`, `lightgray`, `lightgrey`, `darkgray`, `darkgrey`。いずれも不透明です。 |
 
-未対応: `hsl()`、色の値としての `transparent`、`currentColor`、その他すべての CSS 色名。文字色の既定は黒（`color` の初期値）です。
+アルファは色を受け付けるすべての箇所（`color`、`background-color`、`border-color`、および色を取るショートハンド）で有効です。PDF と PNG のどちらでも、すでに描かれたものの上に合成されます。不透明な色は、アルファを書かなかった色と同じ方法で描かれます。
+
+未対応: `hsl()`、色の値としての `transparent`（`transparent` は引き続き `background-color` をクリアします）、`currentColor`、その他すべての CSS 色名。文字色の既定は黒（`color` の初期値）です。
 
 ## 7. 対応 CSS プロパティ
 

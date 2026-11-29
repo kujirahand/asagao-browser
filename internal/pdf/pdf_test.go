@@ -84,6 +84,133 @@ func contentStreams(out []byte) string {
 	return sb.String()
 }
 
+func TestOpaqueColorOmitsExtGState(t *testing.T) {
+	var buf bytes.Buffer
+	w := NewWriter(&buf)
+	p := w.AddPage(100, 100)
+	p.SetFillColor(1, 0, 0)
+	p.FillRect(0, 0, 10, 10)
+	p.SetStrokeColor(0, 0, 0)
+	p.StrokeRect(0, 0, 10, 10, 1)
+	p.SetFillColorAlpha(0, 1, 0, 1)
+	p.FillRect(10, 10, 10, 10)
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.Bytes()
+	if bytes.Contains(out, []byte("ExtGState")) || bytes.Contains(out, []byte("/GS")) {
+		t.Fatalf("opaque page emitted an ExtGState:\n%s", out)
+	}
+	cs := contentStreams(out)
+	want := "1 0 0 rg\n0 90 10 10 re f\n0 0 0 RG\n1 w\n0 90 10 10 re S\n0 1 0 rg\n10 80 10 10 re f\n"
+	if cs != want {
+		t.Fatalf("content stream =\n%s\nwant\n%s", cs, want)
+	}
+}
+
+func TestFillAndStrokeAlpha(t *testing.T) {
+	var buf bytes.Buffer
+	w := NewWriter(&buf)
+	p := w.AddPage(100, 100)
+	p.SetFillColorAlpha(1, 0, 0, 0.5)
+	p.FillRect(0, 0, 10, 10)
+	// The same alpha is reused and does not emit another gs.
+	p.SetFillColorAlpha(0, 1, 0, 0.5)
+	p.FillRect(10, 0, 10, 10)
+	p.SetStrokeColorAlpha(0, 0, 1, 0.25)
+	p.FillStrokeRect(0, 20, 10, 10, 2)
+	// Returning the stroke to opaque emits a CA of 1; the fill alpha stays 0.5.
+	p.SetStrokeColor(0, 0, 0)
+	p.StrokeRect(20, 20, 10, 10, 1)
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.Bytes()
+	for _, want := range []string{"/Type /ExtGState", "/ca 0.5", "/CA 0.25", "/CA 1", "/ExtGState << /GS0 "} {
+		if !bytes.Contains(out, []byte(want)) {
+			t.Errorf("output lacks %q", want)
+		}
+	}
+	cs := contentStreams(out)
+	if strings.Count(cs, " gs\n") != 3 {
+		t.Errorf("got %d gs operators, want 3 (one fill alpha, one stroke alpha, one stroke reset):\n%s", strings.Count(cs, " gs\n"), cs)
+	}
+	if !strings.Contains(cs, "/GS0 gs\n1 0 0 rg\n") || !strings.Contains(cs, "/GS1 gs\n0 0 1 RG\n") || !strings.Contains(cs, "/GS2 gs\n0 0 0 RG\n") {
+		t.Errorf("content stream:\n%s", cs)
+	}
+	// The second fill shares GS0 and must not repeat the gs operator.
+	if strings.Count(cs, "/GS0 gs\n") != 1 {
+		t.Errorf("fill alpha was not reused:\n%s", cs)
+	}
+}
+
+func TestAlphaRestoredWithClip(t *testing.T) {
+	var buf bytes.Buffer
+	w := NewWriter(&buf)
+	p := w.AddPage(100, 100)
+	p.SetFillColor(0, 0, 0)
+	p.ClipRect(0, 0, 50, 50)
+	p.SetFillColorAlpha(1, 0, 0, 0.5)
+	p.FillRect(0, 0, 10, 10)
+	p.Restore()
+	p.SetFillColor(0, 0, 1)
+	p.FillRect(10, 10, 10, 10)
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.Bytes()
+	if bytes.Contains(out, []byte("/ca 1")) {
+		t.Fatalf("clip restore should not need an opaque ExtGState:\n%s", out)
+	}
+	cs := contentStreams(out)
+	want := "0 0 0 rg\nq\n0 50 50 50 re W n\n/GS0 gs\n1 0 0 rg\n0 90 10 10 re f\nQ\n0 0 1 rg\n10 80 10 10 re f\n"
+	if cs != want {
+		t.Fatalf("content stream =\n%s\nwant\n%s", cs, want)
+	}
+}
+
+// A fill alpha selected for one element must not leak into an image or a
+// repeating background pattern painted after it: both paint with their
+// own alpha.
+func TestImageAndPatternIgnoreFillAlpha(t *testing.T) {
+	src := image.NewNRGBA(image.Rect(0, 0, 2, 2))
+	src.Set(0, 0, color.NRGBA{G: 255, A: 255})
+	var png1 bytes.Buffer
+	if err := png.Encode(&png1, src); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	w := NewWriter(&buf)
+	img, err := w.AddPNGImage(png1.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := w.AddPage(200, 200)
+	p.SetFillColorAlpha(1, 0, 0, 0.25)
+	p.FillRect(0, 0, 50, 50)
+	p.DrawImage(img, 60, 0, 20, 20)
+	p.SetFillColorAlpha(1, 0, 0, 0.25)
+	p.FillRect(0, 60, 50, 50)
+	p.DrawBackground(img, 0, 60, 50, 50, [4]float64{}, [4]float64{}, 0, 60, 10, 10, true, true)
+	cs := p.buf.String()
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.Bytes()
+	if !bytes.Contains(out, []byte("/ca 0.25")) || !bytes.Contains(out, []byte("/ca 1")) {
+		t.Fatalf("output lacks the translucent and reset ExtGStates:\n%s", out)
+	}
+	// DrawImage must select the opaque state (GS1 is /ca 1) right before
+	// its q/Do, and the repeating background must do the same right
+	// before its q/pattern fill.
+	if !strings.Contains(cs, "/GS1 gs\nq ") || !strings.Contains(cs, " Do Q\n") {
+		t.Errorf("image is not painted right after the opaque reset:\n%s", cs)
+	}
+	if !strings.Contains(cs, "/GS1 gs\nq\n/Pattern cs") {
+		t.Errorf("pattern fill is not painted right after the opaque reset:\n%s", cs)
+	}
+}
+
 func TestDrawStyledLine(t *testing.T) {
 	var buf bytes.Buffer
 	w := NewWriter(&buf)

@@ -1,6 +1,7 @@
 package css
 
 import (
+	"math"
 	"strconv"
 	"strings"
 )
@@ -89,10 +90,28 @@ func (l Length) Resolve(fontSize, rootFontSize, percentBase float64) float64 {
 	return l.Value * 0.75 // px and bare numbers
 }
 
-// Color is an RGB color with components in 0..1.
-type Color struct{ R, G, B float64 }
+// Color is an sRGB color. R, G, B and A are in 0..1.
+// When HasAlpha is true, A is the alpha (0 is fully transparent, 1 is opaque).
+// When HasAlpha is false, the color is opaque. The zero Color is therefore
+// opaque black: the initial color property, and composite literals that set
+// only R, G and B, stay opaque.
+type Color struct {
+	R, G, B  float64
+	A        float64
+	HasAlpha bool
+}
 
-func rgb8(r, g, b int) Color { return Color{float64(r) / 255, float64(g) / 255, float64(b) / 255} }
+// Alpha returns the alpha in 0..1. A color with HasAlpha false is opaque.
+func (c Color) Alpha() float64 {
+	if !c.HasAlpha {
+		return 1
+	}
+	return clamp01(c.A)
+}
+
+func rgb8(r, g, b int) Color {
+	return Color{float64(r) / 255, float64(g) / 255, float64(b) / 255, 1, true}
+}
 
 var namedColors = map[string]Color{
 	"black": rgb8(0, 0, 0), "white": rgb8(255, 255, 255), "navy": rgb8(0, 0, 128),
@@ -106,25 +125,16 @@ var namedColors = map[string]Color{
 	"darkgray": rgb8(169, 169, 169), "darkgrey": rgb8(169, 169, 169),
 }
 
-// ParseColor parses a named color, #rgb, #rrggbb, or rgb()/rgba().
+// ParseColor parses a named color, #rgb/#rgba/#rrggbb/#rrggbbaa, or rgb()/rgba().
+// An omitted alpha is opaque. In rgb()/rgba() the alpha is a 0..1 number or a
+// percentage; RGB components are 0..255 or percentages.
 func ParseColor(s string) (Color, bool) {
 	s = strings.ToLower(strings.TrimSpace(s))
 	if c, ok := namedColors[s]; ok {
 		return c, true
 	}
 	if strings.HasPrefix(s, "#") {
-		h := s[1:]
-		if len(h) == 3 {
-			h = string([]byte{h[0], h[0], h[1], h[1], h[2], h[2]})
-		}
-		if len(h) != 6 {
-			return Color{}, false
-		}
-		v, err := strconv.ParseUint(h, 16, 32)
-		if err != nil {
-			return Color{}, false
-		}
-		return rgb8(int(v>>16), int(v>>8&0xff), int(v&0xff)), true
+		return parseHexColor(s[1:])
 	}
 	if strings.HasPrefix(s, "rgb") && strings.HasSuffix(s, ")") {
 		open := strings.IndexByte(s, '(')
@@ -132,29 +142,90 @@ func ParseColor(s string) (Color, bool) {
 			return Color{}, false
 		}
 		args := strings.FieldsFunc(s[open+1:len(s)-1], func(r rune) bool { return r == ',' || r == ' ' || r == '/' })
-		if len(args) < 3 {
+		if len(args) < 3 || len(args) > 4 {
 			return Color{}, false
 		}
 		var comp [3]float64
 		for i := 0; i < 3; i++ {
-			a := args[i]
-			if strings.HasSuffix(a, "%") {
-				v, err := strconv.ParseFloat(a[:len(a)-1], 64)
-				if err != nil {
-					return Color{}, false
-				}
-				comp[i] = clamp01(v / 100)
-			} else {
-				v, err := strconv.ParseFloat(a, 64)
-				if err != nil {
-					return Color{}, false
-				}
-				comp[i] = clamp01(v / 255)
+			v, ok := parseRGBComponent(args[i])
+			if !ok {
+				return Color{}, false
 			}
+			comp[i] = v
 		}
-		return Color{comp[0], comp[1], comp[2]}, true
+		alpha := 1.0
+		if len(args) == 4 {
+			v, ok := parseAlpha(args[3])
+			if !ok {
+				return Color{}, false
+			}
+			alpha = v
+		}
+		return Color{comp[0], comp[1], comp[2], alpha, true}, true
 	}
 	return Color{}, false
+}
+
+// parseHexColor parses rgb, rgba, rrggbb, or rrggbbaa hex digits.
+func parseHexColor(h string) (Color, bool) {
+	switch len(h) {
+	case 3, 4:
+		var b strings.Builder
+		b.Grow(len(h) * 2)
+		for i := 0; i < len(h); i++ {
+			b.WriteByte(h[i])
+			b.WriteByte(h[i])
+		}
+		h = b.String()
+	case 6, 8:
+	default:
+		return Color{}, false
+	}
+	v, err := strconv.ParseUint(h, 16, 32)
+	if err != nil {
+		return Color{}, false
+	}
+	if len(h) == 6 {
+		return rgb8(int(v>>16), int(v>>8&0xff), int(v&0xff)), true
+	}
+	return Color{
+		float64(v>>24) / 255,
+		float64(v>>16&0xff) / 255,
+		float64(v>>8&0xff) / 255,
+		float64(v&0xff) / 255,
+		true,
+	}, true
+}
+
+func parseRGBComponent(s string) (float64, bool) {
+	if strings.HasSuffix(s, "%") {
+		v, err := strconv.ParseFloat(s[:len(s)-1], 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			return 0, false
+		}
+		return clamp01(v / 100), true
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, false
+	}
+	return clamp01(v / 255), true
+}
+
+// parseAlpha parses a CSS alpha value: a number in 0..1, or a percentage.
+func parseAlpha(s string) (float64, bool) {
+	if strings.HasSuffix(s, "%") {
+		v, err := strconv.ParseFloat(s[:len(s)-1], 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			return 0, false
+		}
+		return clamp01(v / 100), true
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, false
+	}
+	return clamp01(v), true
 }
 
 func clamp01(v float64) float64 {

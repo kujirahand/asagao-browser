@@ -3,6 +3,7 @@ package pdf
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -20,16 +21,40 @@ type Page struct {
 	contentID     int
 	annots        []annotation
 	patterns      []*bgPattern
+	// fillAlpha and strokeAlpha are the current non-stroking (ca) and
+	// stroking (CA) alphas. Both start at 1. gstates lists the ExtGState
+	// resources this page has referenced, in first-use order.
+	fillAlpha   float64
+	strokeAlpha float64
+	gsStack     []graphicsState
+	gstates     []*extGState
+	gsIndex     map[string]string
+}
+
+// graphicsState is the alpha pair saved by q and restored by Q.
+type graphicsState struct {
+	fill, stroke float64
+}
+
+// extGState is one ExtGState resource. op is "ca" or "CA".
+type extGState struct {
+	name  string
+	op    string
+	alpha float64
+	objID int
 }
 
 // AddPage appends a page of the given size in points.
 func (w *Writer) AddPage(width, height float64) *Page {
 	p := &Page{
-		w:        w,
-		width:    width,
-		height:   height,
-		chunkSet: make(map[*fontChunk]bool),
-		imageSet: make(map[*Image]bool),
+		w:           w,
+		width:       width,
+		height:      height,
+		chunkSet:    make(map[*fontChunk]bool),
+		imageSet:    make(map[*Image]bool),
+		fillAlpha:   1,
+		strokeAlpha: 1,
+		gsIndex:     map[string]string{},
 	}
 	w.pages = append(w.pages, p)
 	return p
@@ -50,14 +75,72 @@ func (p *Page) sc(v float64) float64 {
 // fy converts a top-left-origin y to PDF's bottom-left-origin y.
 func (p *Page) fy(y float64) float64 { return p.height - y }
 
-// SetFillColor sets the fill color; components are 0..1.
-func (p *Page) SetFillColor(r, g, b float64) {
+// SetFillColor sets an opaque fill color; components are 0..1.
+func (p *Page) SetFillColor(r, g, b float64) { p.SetFillColorAlpha(r, g, b, 1) }
+
+// SetFillColorAlpha sets the fill color and the non-stroking alpha (0..1).
+// An alpha of 1 leaves the content stream unchanged from SetFillColor.
+func (p *Page) SetFillColorAlpha(r, g, b, a float64) {
+	p.setAlpha(false, a)
 	fmt.Fprintf(&p.buf, "%s %s %s rg\n", num(r), num(g), num(b))
 }
 
-// SetStrokeColor sets the stroke color; components are 0..1.
-func (p *Page) SetStrokeColor(r, g, b float64) {
+// SetStrokeColor sets an opaque stroke color; components are 0..1.
+func (p *Page) SetStrokeColor(r, g, b float64) { p.SetStrokeColorAlpha(r, g, b, 1) }
+
+// SetStrokeColorAlpha sets the stroke color and the stroking alpha (0..1).
+// An alpha of 1 leaves the content stream unchanged from SetStrokeColor.
+func (p *Page) SetStrokeColorAlpha(r, g, b, a float64) {
+	p.setAlpha(true, a)
 	fmt.Fprintf(&p.buf, "%s %s %s RG\n", num(r), num(g), num(b))
+}
+
+// setAlpha selects an ExtGState so the stroking or non-stroking alpha becomes
+// a. The default alpha is 1, and an ExtGState is emitted only when the value
+// actually changes, so a page that stays opaque never references one.
+func (p *Page) setAlpha(stroking bool, a float64) {
+	if math.IsNaN(a) || a < 0 {
+		a = 0
+	} else if a > 1 {
+		a = 1
+	}
+	cur := &p.fillAlpha
+	op := "ca"
+	if stroking {
+		cur = &p.strokeAlpha
+		op = "CA"
+	}
+	if *cur == a {
+		return
+	}
+	*cur = a
+	fmt.Fprintf(&p.buf, "/%s gs\n", p.extGState(op, a))
+}
+
+func (p *Page) extGState(op string, a float64) string {
+	key := op + " " + num(a)
+	if name, ok := p.gsIndex[key]; ok {
+		return name
+	}
+	gs := &extGState{name: fmt.Sprintf("GS%d", len(p.gstates)), op: op, alpha: a}
+	p.gstates = append(p.gstates, gs)
+	p.gsIndex[key] = gs.name
+	return gs.name
+}
+
+func (p *Page) saveGS() {
+	p.gsStack = append(p.gsStack, graphicsState{p.fillAlpha, p.strokeAlpha})
+}
+
+func (p *Page) restoreGS() {
+	n := len(p.gsStack)
+	if n == 0 {
+		return
+	}
+	top := p.gsStack[n-1]
+	p.gsStack = p.gsStack[:n-1]
+	p.fillAlpha = top.fill
+	p.strokeAlpha = top.stroke
 }
 
 func (p *Page) rect(x, y, w, h float64, op string) {
@@ -83,6 +166,7 @@ func (p *Page) FillStrokeRect(x, y, w, h, lineWidth float64) {
 // ClipRect saves the graphics state and restricts drawing to a rectangle whose
 // top-left corner is (x, y). Call Restore to end the clip.
 func (p *Page) ClipRect(x, y, w, h float64) {
+	p.saveGS()
 	x, y, w, h = p.sc(x), p.sc(y), p.sc(w), p.sc(h)
 	fmt.Fprintf(&p.buf, "q\n%s %s %s %s re W n\n", num(x), num(p.fy(y+h)), num(w), num(h))
 }
@@ -91,12 +175,16 @@ func (p *Page) ClipRect(x, y, w, h float64) {
 // rectangle. Radii use the same order and clamping as FillRoundedRect. Call
 // Restore to end the clip.
 func (p *Page) ClipRoundedRect(x, y, w, h float64, rx, ry [4]float64) {
+	p.saveGS()
 	p.buf.WriteString("q\n")
 	p.roundedRect(x, y, w, h, rx, ry, "W n")
 }
 
 // Restore restores the graphics state saved by ClipRect or ClipRoundedRect.
-func (p *Page) Restore() { p.buf.WriteString("Q\n") }
+func (p *Page) Restore() {
+	p.buf.WriteString("Q\n")
+	p.restoreGS()
+}
 
 // kappa is the cubic Bezier control-point factor that approximates a
 // quarter circle.
@@ -219,7 +307,10 @@ func (p *Page) ShowText(f *Font, size, x, y float64, s string) {
 }
 
 // DrawImage draws img into the rectangle with top-left corner (x, y).
+// An image paints with its own alpha (its SMask, if any), so a fill alpha
+// selected for an earlier element must not leak into it.
 func (p *Page) DrawImage(img *Image, x, y, w, h float64) {
+	p.setAlpha(false, 1)
 	if !p.imageSet[img] {
 		p.imageSet[img] = true
 		p.images = append(p.images, img)
@@ -281,6 +372,10 @@ func (p *Page) DrawBackground(img *Image, x, y, w, h float64, rx, ry [4]float64,
 		name: fmt.Sprintf("P%d", len(p.patterns)),
 	}
 	p.patterns = append(p.patterns, pat)
+	// The pattern's tiles are images: like DrawImage, they paint with
+	// their own alpha, not with a fill alpha left over from the
+	// background color or an earlier element.
+	p.setAlpha(false, 1)
 	p.buf.WriteString("q\n")
 	fmt.Fprintf(&p.buf, "/Pattern cs /%s scn\n", pat.name)
 	if rounded {
@@ -313,6 +408,13 @@ func (w *Writer) writePage(p *Page) {
 		res.WriteString(" /Pattern <<")
 		for _, pat := range p.patterns {
 			fmt.Fprintf(&res, " /%s %d 0 R", pat.name, pat.objID)
+		}
+		res.WriteString(" >>")
+	}
+	if len(p.gstates) > 0 {
+		res.WriteString(" /ExtGState <<")
+		for _, gs := range p.gstates {
+			fmt.Fprintf(&res, " /%s %d 0 R", gs.name, gs.objID)
 		}
 		res.WriteString(" >>")
 	}

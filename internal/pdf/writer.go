@@ -99,6 +99,9 @@ func (w *Writer) Close() error {
 		for _, pat := range p.patterns {
 			pat.objID = w.alloc()
 		}
+		for _, gs := range p.gstates {
+			gs.objID = w.alloc()
+		}
 	}
 	for _, p := range w.pages {
 		p.objID = w.alloc()
@@ -129,6 +132,9 @@ func (w *Writer) Close() error {
 	for _, p := range w.pages {
 		for _, pat := range p.patterns {
 			w.writePattern(pat)
+		}
+		for _, gs := range p.gstates {
+			w.obj(gs.objID, fmt.Sprintf("<< /Type /ExtGState /%s %s >>", gs.op, num(gs.alpha)))
 		}
 	}
 	for _, p := range w.pages {

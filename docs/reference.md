@@ -260,11 +260,14 @@ Other units (`vw`, `vh`, `ex`, `pc`, `ch`, ...) are not supported. A leading `+`
 
 | Form | Notes |
 |---|---|
-| `#rgb`, `#rrggbb` | Hex. `#rgba` and `#rrggbbaa` are rejected. |
-| `rgb(r, g, b)`, `rgba(r, g, b, a)` | Components are 0–255 or percentages, separated by commas, spaces or `/`; values are clamped. The alpha value is **ignored**. |
-| Named colors | `black`, `white`, `navy`, `red`, `blue`, `green`, `gray`, `grey`, `silver`, `maroon`, `purple`, `yellow`, `orange`, `lime`, `aqua`, `cyan`, `fuchsia`, `magenta`, `teal`, `olive`, `brown`, `pink`, `lightgray`, `lightgrey`, `darkgray`, `darkgrey` |
+| `#rgb`, `#rrggbb` | Hex. Opaque. |
+| `#rgba`, `#rrggbbaa` | Hex with alpha. Each digit of `#rgba` is repeated (`#f008` is `#ff000088`). `00` is fully transparent and `ff` is opaque. |
+| `rgb()` / `rgba()` | `rgb(r, g, b)`, `rgba(r, g, b, a)`, and the slash form `rgb(r g b / a)` (`rgba(...)` accepts the same forms). RGB components are 0–255 or percentages. Alpha is a number from 0 to 1 or a percentage (`0.5` or `50%`). Separators are commas, spaces, or `/`. Out-of-range values are clamped. Omitting alpha means opaque. |
+| Named colors | `black`, `white`, `navy`, `red`, `blue`, `green`, `gray`, `grey`, `silver`, `maroon`, `purple`, `yellow`, `orange`, `lime`, `aqua`, `cyan`, `fuchsia`, `magenta`, `teal`, `olive`, `brown`, `pink`, `lightgray`, `lightgrey`, `darkgray`, `darkgrey`. All opaque. |
 
-Not supported: `hsl()`, `transparent` as a color value, `currentColor`, and all other CSS color names. The default text color is black (the initial `color`).
+Alpha applies wherever a color is accepted (`color`, `background-color`, `border-color`, and the shorthands that take a color). It is composited over what has already been painted, in both PDF and PNG. An opaque color is painted the same way as a color written without an alpha.
+
+Not supported: `hsl()`, `transparent` as a color value (`transparent` still clears `background-color`), `currentColor`, and all other CSS color names. The default text color is black (the initial `color`).
 
 ## 7. Supported CSS properties
 

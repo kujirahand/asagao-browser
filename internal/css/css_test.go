@@ -57,20 +57,56 @@ func TestResolve(t *testing.T) {
 
 func TestParseColor(t *testing.T) {
 	tests := []struct {
-		in      string
-		r, g, b float64
+		in         string
+		r, g, b, a float64
 	}{
-		{"navy", 0, 0, 128.0 / 255}, {"#fff", 1, 1, 1}, {"#000080", 0, 0, 128.0 / 255},
-		{"rgb(255, 0, 0)", 1, 0, 0}, {"White", 1, 1, 1},
+		{"navy", 0, 0, 128.0 / 255, 1}, {"#fff", 1, 1, 1, 1}, {"#000080", 0, 0, 128.0 / 255, 1},
+		{"rgb(255, 0, 0)", 1, 0, 0, 1}, {"White", 1, 1, 1, 1},
+		{"#ff000080", 1, 0, 0, 128.0 / 255}, {"#f008", 1, 0, 0, 0x88 / 255.0},
+		{"#f00f", 1, 0, 0, 1}, {"#00ff00ff", 0, 1, 0, 1}, {"#00000000", 0, 0, 0, 0},
+		{"rgba(255, 0, 0, 0.5)", 1, 0, 0, 0.5}, {"rgb(255, 0, 0, 0.5)", 1, 0, 0, 0.5},
+		{"rgb(255 0 0 / 0.5)", 1, 0, 0, 0.5}, {"rgb(255 0 0/0.5)", 1, 0, 0, 0.5},
+		{"rgb(100%, 0%, 0%, 50%)", 1, 0, 0, 0.5}, {"rgba(255 0 0 / 40%)", 1, 0, 0, 0.4},
+		{"rgb(300, -10, 0, 2)", 1, 0, 0, 1}, {"rgba(255, 0, 0, 0)", 1, 0, 0, 0},
+		{"rgba(0, 0, 255, .25)", 0, 0, 1, 0.25},
 	}
 	for _, tt := range tests {
 		c, ok := ParseColor(tt.in)
-		if !ok || !near(c.R, tt.r) || !near(c.G, tt.g) || !near(c.B, tt.b) {
-			t.Errorf("ParseColor(%q) = %v, %v", tt.in, c, ok)
+		if !ok || !c.HasAlpha || c.Alpha() != c.A ||
+			!near(c.R, tt.r) || !near(c.G, tt.g) || !near(c.B, tt.b) || !near(c.A, tt.a) {
+			t.Errorf("ParseColor(%q) = %+v, %v", tt.in, c, ok)
 		}
 	}
-	if _, ok := ParseColor("nonsense"); ok {
-		t.Error("ParseColor(nonsense) should fail")
+	for _, bad := range []string{"nonsense", "#ff0000gg", "#12345", "#12", "#", "#ff0000f", "rgb(1, 2)", "rgba(255, 0, 0, nope)", "rgb(255, 0, 0, 0.5, 1)"} {
+		if _, ok := ParseColor(bad); ok {
+			t.Errorf("ParseColor(%q) should fail", bad)
+		}
+	}
+}
+
+func TestZeroColorIsOpaque(t *testing.T) {
+	c := Color{}
+	if c.HasAlpha || c.Alpha() != 1 {
+		t.Fatalf("zero Color = %+v, alpha %v; want opaque black", c, c.Alpha())
+	}
+}
+
+func TestColorAlphaInProperties(t *testing.T) {
+	doc, cs := compute(t, `<div style="color:#ff000080; background-color: rgba(255, 0, 0, 0.5); border: 2px solid rgb(0 0 255 / 25%)">x</div>`)
+	st := cs.Style(find(doc.Body, "div"))
+	if !near(st.Color.A, 128.0/255) || st.Color.Alpha() == 1 {
+		t.Errorf("color = %+v", st.Color)
+	}
+	if st.BackgroundColor == nil || !near(st.BackgroundColor.A, 0.5) {
+		t.Errorf("background = %+v", st.BackgroundColor)
+	}
+	if !near(st.BorderColor[Top].A, 0.25) || st.BorderColor[Right] != st.BorderColor[Top] {
+		t.Errorf("border color = %+v", st.BorderColor)
+	}
+	plain, cs2 := compute(t, `<p>t</p>`)
+	init := cs2.Style(find(plain.Body, "p")).Color
+	if init.HasAlpha || init.Alpha() != 1 {
+		t.Errorf("initial color = %+v", init)
 	}
 }
 

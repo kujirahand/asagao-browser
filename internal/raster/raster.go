@@ -214,7 +214,8 @@ func (r *renderer) item(it layout.Item) {
 	}
 }
 
-// toColor converts a CSS color (components 0..1) to an opaque pixel color.
+// toColor converts a CSS color (components 0..1) to a pixel color.
+// A color with no alpha is opaque.
 func toColor(c css.Color) color.NRGBA {
 	u := func(v float64) uint8 {
 		if math.IsNaN(v) {
@@ -222,7 +223,7 @@ func toColor(c css.Color) color.NRGBA {
 		}
 		return uint8(math.Round(min(max(v, 0), 1) * 255))
 	}
-	return color.NRGBA{R: u(c.R), G: u(c.G), B: u(c.B), A: 255}
+	return color.NRGBA{R: u(c.R), G: u(c.G), B: u(c.B), A: u(c.Alpha())}
 }
 
 func (r *renderer) pushClip(it layout.ClipItem) {
