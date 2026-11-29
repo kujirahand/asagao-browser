@@ -31,6 +31,7 @@ go install github.com/kujirahand/html2pdf-go/cmd/html2pdf@latest
 
 html2pdf input.html                    # writes input.pdf
 html2pdf -o out.pdf -page-size A4 input.html
+html2pdf -page-size B5 -margin 36 -margin-left 72 input.html   # JIS B5, wider left margin
 html2pdf -page-width 91 -page-height 55 input.html   # custom page size in millimetres
 html2pdf -scale 0.95 input.html        # shrinks the content to 95%
 html2pdf -e '<h1>Hello</h1>'           # HTML given directly; writes output.html and output.pdf
@@ -62,7 +63,7 @@ The full flag list is in [docs/reference.md](docs/reference.md), and the Markdow
 ## Supported HTML/CSS/Markdown
 
 - HTML: document structure (`div`, `section`, `center`, `page-break`, ...), headings and paragraphs, lists, tables (including nested ones), images (PNG/JPEG/GIF), and frames (`frameset`, `iframe`). Full list: [docs/reference.md](docs/reference.md).
-- CSS: class, ID, element and descendant selectors; fonts, colors, background colors and images, margin and padding, borders (including `border-radius`), `width` and `height` (on images, `iframe`, and table cells), `text-align` and `line-height`; page breaks through `page-break-after`. Full list: [docs/reference.md](docs/reference.md).
+- CSS: class, ID, element and descendant selectors; fonts, colors, background colors and images, margin and padding, borders (including `border-radius`), `width` and `height` (on images, `iframe`, and table cells), `text-align` and `line-height`; page breaks through `page-break-after`; an unnamed `@page` rule's `size` and `margin`. Full list: [docs/reference.md](docs/reference.md).
 - Markdown: headings, bold, lists (including nested and task lists), blockquotes, code blocks, GFM tables, horizontal rules, links, images and raw HTML. Full list: [docs/markdown.md](docs/markdown.md).
 
 Not supported: `float`, `position`, flex and grid layout, `@media` / `@font-face`, attribute selectors and pseudo-classes, and JavaScript.

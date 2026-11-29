@@ -36,7 +36,7 @@ func fontUseLine(u html2pdf.FontUse) string {
 }
 
 // valueFlags lists the flags that take a value (so "-o out.pdf" moves as a pair).
-var valueFlags = map[string]bool{"title": true, "author": true, "subject": true, "o": true, "page-size": true, "page-width": true, "page-height": true, "scale": true, "margin": true, "font": true, "font-bold": true, "font-italic": true, "font-bold-italic": true, "font-dirs": true, "css": true, "format": true, "png-scale": true, "header": true, "footer": true}
+var valueFlags = map[string]bool{"title": true, "author": true, "subject": true, "o": true, "page-size": true, "page-width": true, "page-height": true, "scale": true, "margin": true, "margin-top": true, "margin-right": true, "margin-bottom": true, "margin-left": true, "font": true, "font-bold": true, "font-italic": true, "font-bold-italic": true, "font-dirs": true, "css": true, "format": true, "png-scale": true, "header": true, "footer": true}
 
 // reorderArgs moves flags (and their values) in front of positional
 // arguments, because the flag package stops parsing at the first one.
@@ -111,13 +111,17 @@ func main() {
 	out := flag.String("o", "", "output path or existing directory; - writes to stdout (default: input with .pdf extension, or output.pdf for stdin)")
 	format := flag.String("format", "", "output format: pdf or png (default: png when the -o name ends in .png, otherwise pdf; png writes one file per page, name-1.png, name-2.png, ...)")
 	pngScale := flag.Float64("png-scale", 2, "rasterization scale for -format png (2 = 144 dpi)")
-	pageSize := flag.String("page-size", "A4", "page size, e.g. A4")
+	pageSize := flag.String("page-size", "A4", "page size, e.g. A4, B5, Letter, Legal (the default is not explicit: omit this flag to let @page set the size)")
 	pageWidth := flag.Float64("page-width", 0, "page width in millimetres (overrides -page-size width; 0 keeps the named size)")
 	pageHeight := flag.Float64("page-height", 0, "page height in millimetres (overrides -page-size height; 0 keeps the named size)")
 	repeatThead := flag.Bool("repeat-thead", true, "repeat table headings on continuation pages")
 	landscape := flag.Bool("landscape", false, "landscape orientation (swap page width and height)")
 	scale := flag.Float64("scale", 1.0, "content scale factor, e.g. 0.95 to shrink slightly")
-	margin := flag.Float64("margin", 0, "page margin in points, applied to all sides")
+	margin := flag.Float64("margin", 0, "page margin in points, applied to every side that has no per-side margin (0 keeps an @page margin)")
+	marginTop := flag.Float64("margin-top", 0, "top page margin in points; overrides -margin on that side (0 keeps -margin or @page)")
+	marginRight := flag.Float64("margin-right", 0, "right page margin in points; overrides -margin on that side (0 keeps -margin or @page)")
+	marginBottom := flag.Float64("margin-bottom", 0, "bottom page margin in points; overrides -margin on that side (0 keeps -margin or @page)")
+	marginLeft := flag.Float64("margin-left", 0, "left page margin in points; overrides -margin on that side (0 keeps -margin or @page)")
 	header := flag.String("header", "", "centered header template")
 	footer := flag.String("footer", "", "centered footer template")
 	fontFile := flag.String("font", "", "regular font file (default: auto-detect a Japanese font)")
@@ -186,9 +190,15 @@ func main() {
 		extraCSS = string(b)
 	}
 
+	pageSizeSet := false
+	flag.CommandLine.Visit(func(f *flag.Flag) {
+		if f.Name == "page-size" {
+			pageSizeSet = true
+		}
+	})
+
 	opts := &html2pdf.Options{
 		NoBookmarks: !*bookmarks, Title: *title, Author: *author, Subject: *subject,
-		PageSize:  *pageSize,
 		Landscape: *landscape,
 		BaseDir:   ".",
 		Scale:     *scale,
@@ -196,6 +206,10 @@ func main() {
 		AllowExternalFiles: *allowExternal,
 		NoRepeatThead:      !*repeatThead,
 		Margin:             *margin,
+		MarginTop:          *marginTop,
+		MarginRight:        *marginRight,
+		MarginBottom:       *marginBottom,
+		MarginLeft:         *marginLeft,
 		Header:             *header,
 		Footer:             *footer,
 		FontFile:           *fontFile,
@@ -205,6 +219,9 @@ func main() {
 		FontFileItalic:     *fontItalic,
 		FontFileBoldItalic: *fontBoldItalic,
 		MarkdownCSS:        extraCSS,
+	}
+	if pageSizeSet {
+		opts.PageSize = *pageSize
 	}
 	if *pageWidth > 0 {
 		opts.PageWidth = mmToPt(*pageWidth)
