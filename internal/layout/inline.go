@@ -25,6 +25,31 @@ const (
 	maxImagePixels = 33000000
 )
 
+// maxLayoutImageDecodePixels bounds the total pixels fully decoded in the
+// layout stage in one conversion. Layout only fully decodes an image to
+// validate it for warnings (see loadImage); without a total budget, a
+// document referencing many large images could make that validation cost
+// unbounded CPU and transient memory, even though the render stage caps
+// its own total at maxTotalImagePixels. A variable so tests can lower it.
+var maxLayoutImageDecodePixels = 100_000_000
+
+// tryDecodeBudget charges pixels against the shared full-decode budget
+// (Options.imgDecode) and reports whether a full decode of that many
+// pixels may proceed. When it returns false the caller skips the decode:
+// the image's dimensions are already known to be usable, so a skip is not
+// a decode failure (no "unusable image" warning), but the caller reports
+// the skip itself so it is not silent.
+func (l *layouter) tryDecodeBudget(pixels int) bool {
+	if l.opt.imgDecode == nil {
+		l.opt.imgDecode = new(int)
+	}
+	if pixels > maxLayoutImageDecodePixels-*l.opt.imgDecode {
+		return false
+	}
+	*l.opt.imgDecode += pixels
+	return true
+}
+
 const (
 	nbsp    = ' '
 	objChar = '￼' // stands in for an inline image in a run
@@ -150,8 +175,14 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href, id st
 var imageReadCount atomic.Int64
 
 // loadImage reads (and caches) the dimensions of an image file. The cache
-// is per layouter and shared by <img> and background-image, keyed by the
-// source string, so one document reads each URL once here.
+// is per layouter and shared by <img> and background-image: data URIs are
+// keyed by their string and files by their resolved path, so one document
+// reads each image once here even when the same file is spelled in
+// lexically different ways (a.png, ./a.png, sub/../a.png). When warnings
+// are enabled the image is also fully decoded once to check it is usable;
+// those decodes share the total budget maxLayoutImageDecodePixels, and a
+// decode skipped for that budget is reported once per conversion (kind
+// "image-decode-budget") so a skipped validation is never silent.
 func (l *layouter) loadImage(src string) (string, *imgInfo) {
 	if len(src) >= 5 && strings.EqualFold(src[:5], "data:") {
 		if info, ok := l.imgs[src]; ok {
@@ -170,8 +201,12 @@ func (l *layouter) loadImage(src string) (string, *imgInfo) {
 		}
 		decodeFailed := !info.ok
 		if info.ok && l.opt.Warn != nil {
-			_, _, err := image.Decode(bytes.NewReader(data))
-			decodeFailed = err != nil
+			if l.tryDecodeBudget(info.w * info.h) {
+				_, _, err := image.Decode(bytes.NewReader(data))
+				decodeFailed = err != nil
+			} else {
+				l.opt.Warn.Add("image-decode-budget", "budget", "image validation skipped: layout decode budget exhausted")
+			}
 		}
 		l.imgs[src] = info
 		if decodeFailed && l.opt.Warn != nil {
@@ -196,17 +231,23 @@ func (l *layouter) loadImage(src string) (string, *imgInfo) {
 		}
 		return "", l.imgs[src]
 	}
-	// src stays as written: the renderer resolves it against the same
-	// directory (ImageItem.Dir) with the same rules.
-	p := src
-	if info, ok := l.imgs[p]; ok {
-		return p, info
-	}
-	info := &imgInfo{}
+	// src stays as written in the return value: the renderer resolves it
+	// against the same directory (ImageItem.Dir) with the same rules. The
+	// cache, however, is keyed by the resolved path, so different spellings
+	// of one file (a.png, ./a.png, sub/../a.png, or an absolute path) share
+	// a single entry and the file is read and validated only once.
 	resolved := src
 	if !filepath.IsAbs(resolved) {
 		resolved = filepath.Join(l.opt.BaseDir, resolved)
 	}
+	key := filepath.Clean(resolved)
+	if abs, err := filepath.Abs(resolved); err == nil {
+		key = abs
+	}
+	if info, ok := l.imgs[key]; ok {
+		return src, info
+	}
+	info := &imgInfo{}
 	root := l.opt.RootDir
 	if root == "" {
 		root = l.opt.BaseDir
@@ -219,19 +260,23 @@ func (l *layouter) loadImage(src string) (string, *imgInfo) {
 			info = &imgInfo{w: cfg.Width, h: cfg.Height, ok: true}
 		}
 		if info.ok && l.opt.Warn != nil {
-			if _, err := f.Seek(0, 0); err != nil {
-				l.opt.Warn.Add("image-decode", src, "unusable image: "+src)
-			} else if _, _, err := image.Decode(f); err != nil {
-				l.opt.Warn.Add("image-decode", src, "unusable image: "+src)
+			if l.tryDecodeBudget(info.w * info.h) {
+				if _, err := f.Seek(0, 0); err != nil {
+					l.opt.Warn.Add("image-decode", src, "unusable image: "+src)
+				} else if _, _, err := image.Decode(f); err != nil {
+					l.opt.Warn.Add("image-decode", src, "unusable image: "+src)
+				}
+			} else {
+				l.opt.Warn.Add("image-decode-budget", "budget", "image validation skipped: layout decode budget exhausted")
 			}
 		}
 		f.Close()
 	}
-	l.imgs[p] = info
+	l.imgs[key] = info
 	if !info.ok {
 		l.opt.Warn.Add("image-decode", src, "unusable image: "+src)
 	}
-	return p, info
+	return src, info
 }
 
 // imageBox sizes an <img>; it returns nil if the image cannot be used.

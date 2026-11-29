@@ -418,7 +418,7 @@ The initial font size is 16px (12pt). Elements not covered by these rules (for e
 
 ### Warnings
 
-`-warn` reports unsupported CSS properties (`css-property`), values (`css-value`) and at-rules (`css-at-rule`), ineffective HTML attributes (`html-attribute`), ignored remote resources (`remote-resource`), unusable images (`image-decode`) and missing glyphs (`missing-glyph`). The supported CSS list is maintained in `internal/css/supported.go`. Built-in stylesheets do not produce warnings by themselves.
+`-warn` reports unsupported CSS properties (`css-property`), values (`css-value`) and at-rules (`css-at-rule`), ineffective HTML attributes (`html-attribute`), ignored remote resources (`remote-resource`), unusable images (`image-decode`), image validations skipped after the layout decode budget is exhausted (`image-decode-budget`) and missing glyphs (`missing-glyph`). The supported CSS list is maintained in `internal/css/supported.go`. Built-in stylesheets do not produce warnings by themselves.
 
 Warnings are aggregated by kind and key, sorted by kind and key, and printed to standard error as `html2pdf: warning: unsupported CSS property: font-style (3 times)` (with `md2pdf:` for that CLI); the count is omitted for one occurrence. Warnings do not prevent conversion or change a successful exit code of 0. `-warn` is independent of `-verbose` and can be combined with it. A `-warn-error` option is a possible follow-up.
 

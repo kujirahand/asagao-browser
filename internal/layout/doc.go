@@ -43,6 +43,11 @@ type Options struct {
 	// conversion like frames, so frame documents cannot each spend a full
 	// budget. Layout creates it when nil.
 	work *int
+	// imgDecode counts the pixels fully decoded in the layout stage to
+	// validate images for warnings, shared by all nested layouts of one
+	// conversion like work, so frame documents cannot each spend a full
+	// budget. Layout creates it when nil.
+	imgDecode *int
 }
 
 // Page is one laid-out page.
@@ -137,6 +142,9 @@ func Layout(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, opt Op
 	}
 	if opt.work == nil {
 		opt.work = new(int)
+	}
+	if opt.imgDecode == nil {
+		opt.imgDecode = new(int)
 	}
 	if opt.RootDir == "" {
 		opt.RootDir = opt.BaseDir

@@ -13,6 +13,7 @@ const (
 	WarningKindHTMLAttribute  = "html-attribute"
 	WarningKindRemoteResource = "remote-resource"
 	WarningKindImageDecode    = "image-decode"
+	WarningKindImageBudget    = "image-decode-budget"
 	WarningKindMissingGlyph   = "missing-glyph"
 )
 

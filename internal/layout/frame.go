@@ -144,6 +144,7 @@ func layoutFrameDoc(src, dir string, fonts *text.FontSet, opt Options, scale, w,
 		depth:              opt.depth + 1,
 		frames:             opt.frames,
 		work:               opt.work,
+		imgDecode:          opt.imgDecode,
 	})
 	if err != nil {
 		return nil, err
