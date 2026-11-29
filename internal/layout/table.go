@@ -1,7 +1,9 @@
 package layout
 
 import (
+	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 
 	"github.com/kujirahand/html2pdf-go/internal/css"
@@ -17,6 +19,9 @@ type tcell struct {
 	st         *css.Style
 	bm         boxm
 	col, span  int
+	rowspan    int
+	height     float64 // natural border-box height of the content
+	need       float64 // height the rows must provide (height, or a CSS height minimum)
 	minW, maxW float64 // outer (border-box) widths
 	fixed      float64 // outer width, or -1
 	pct        float64 // percentage of the table width, or -1
@@ -26,50 +31,95 @@ type trow struct {
 	n     *dom.Node
 	st    *css.Style
 	cells []*tcell
+	group int
+	head  bool
 }
 
 func (l *layouter) collectRows(n *dom.Node, out *[]*trow, cw float64) {
-	for _, c := range n.Children {
-		if c.IsText() {
-			continue
-		}
-		cs := l.styles.Style(c)
-		switch cs.Display {
-		case "table-row-group":
-			l.collectRows(c, out, cw)
-		case "table-row":
-			r := &trow{n: c, st: cs}
-			col := 0
-			for _, cc := range c.Children {
-				if cc.IsText() {
-					continue
-				}
-				ccs := l.styles.Style(cc)
-				if ccs.Display != "table-cell" {
-					continue
-				}
-				span := 1
-				if v, err := strconv.Atoi(cc.Attr["colspan"]); err == nil && v > 1 {
-					span = min(v, 1000)
-				}
-				tc := &tcell{n: cc, st: ccs, col: col, span: span, fixed: -1, pct: -1}
-				tc.bm = l.boxMetrics(ccs, cw)
-				extra := tc.bm.hExtra()
-				mn, mx := l.contentWidths(cc, ccs, cw)
-				tc.minW, tc.maxW = mn+extra, mx+extra
-				if w := ccs.Width; w != nil {
-					if w.Unit == css.UnitPercent {
-						tc.pct = w.Value
-					} else {
-						tc.fixed = w.Resolve(ccs.FontSize.Value, css.RootFontSize, cw) + extra
-					}
-				}
-				r.cells = append(r.cells, tc)
-				col += span
+	group := 0
+	seenHead := false
+	var collect func(*dom.Node, int, bool)
+	collect = func(parent *dom.Node, groupID int, head bool) {
+		for _, c := range parent.Children {
+			if c.IsText() {
+				continue
 			}
-			*out = append(*out, r)
+			cs := l.styles.Style(c)
+			switch cs.Display {
+			case "table-row-group":
+				group++
+				isHead := c.Tag == "thead" && !seenHead
+				if c.Tag == "thead" {
+					seenHead = true
+				}
+				collect(c, group, isHead)
+				group++
+				groupID = group
+			case "table-row":
+				r := &trow{n: c, st: cs, group: groupID, head: head}
+				for _, cc := range c.Children {
+					if cc.IsText() {
+						continue
+					}
+					ccs := l.styles.Style(cc)
+					if ccs.Display != "table-cell" {
+						continue
+					}
+					span, rowspan := 1, 1
+					if v, err := strconv.Atoi(cc.Attr["colspan"]); err == nil && v > 1 {
+						span = min(v, 1000)
+					}
+					if v, err := strconv.Atoi(cc.Attr["rowspan"]); err == nil && v > 1 {
+						rowspan = min(v, 1000)
+					} else if errors.Is(err, strconv.ErrRange) && v > 0 {
+						rowspan = 1000
+					}
+					tc := &tcell{n: cc, st: ccs, span: span, rowspan: rowspan, fixed: -1, pct: -1}
+					tc.bm = l.boxMetrics(ccs, cw)
+					extra := tc.bm.hExtra()
+					mn, mx := l.contentWidths(cc, ccs, cw)
+					tc.minW, tc.maxW = mn+extra, mx+extra
+					if w := ccs.Width; w != nil {
+						if w.Unit == css.UnitPercent {
+							tc.pct = w.Value
+						} else {
+							tc.fixed = w.Resolve(ccs.FontSize.Value, css.RootFontSize, cw) + extra
+						}
+					}
+					r.cells = append(r.cells, tc)
+				}
+				*out = append(*out, r)
+			default:
+				if parent == n {
+					group++
+					groupID = group
+				}
+			}
 		}
 	}
+	collect(n, 0, false)
+}
+
+// pageSim mirrors pagination while table units are being emitted.
+type pageSim struct {
+	cur           float64
+	placed, force bool
+}
+
+func (s *pageSim) wouldBreak(u unit, avail float64) bool {
+	return !u.forced && s.placed && (s.force || u.bottom-s.cur > avail+pageEps)
+}
+func (s *pageSim) feed(u unit, avail float64) bool {
+	if u.forced {
+		s.force = true
+		return false
+	}
+	broke := s.wouldBreak(u, avail)
+	if broke {
+		s.cur = u.top
+	}
+	s.placed, s.force = true, false
+	return broke
 }
 
 // table lays out a table box. Widths follow a simple algorithm: explicit
@@ -85,15 +135,49 @@ func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 	l.collectRows(n, &rows, cw)
 
 	ncols := 0
-	for _, r := range rows {
-		if len(r.cells) > 0 {
-			last := r.cells[len(r.cells)-1]
-			ncols = max(ncols, last.col+last.span)
+	busy := make([]int, 0)
+	end := 0
+	for i, r := range rows {
+		if i == end {
+			end = i + 1
+			for end < len(rows) && rows[end].group == r.group {
+				end++
+			}
 		}
-	}
-	if ncols > maxTableCols {
-		l.err = fmt.Errorf("layout: table has too many columns (%d)", ncols)
-		return 0
+		col := 0
+		for _, c := range r.cells {
+			c.rowspan = min(c.rowspan, end-i)
+			for {
+				if col+c.span > maxTableCols {
+					l.err = fmt.Errorf("layout: table has too many columns (%d)", col+c.span)
+					return 0
+				}
+				conflict := -1
+				l.charge(c.span)
+				if l.err != nil {
+					return 0
+				}
+				for j := col; j < col+c.span && j < len(busy); j++ {
+					if busy[j] > i {
+						conflict = j
+						break
+					}
+				}
+				if conflict < 0 {
+					break
+				}
+				col = conflict + 1
+			}
+			c.col = col
+			for len(busy) < col+c.span {
+				busy = append(busy, 0)
+			}
+			for j := col; j < col+c.span; j++ {
+				busy[j] = i + c.rowspan
+			}
+			col += c.span
+			ncols = max(ncols, col)
+		}
 	}
 	// Sibling margin collapsing, as in block().
 	overlap := 0.0
@@ -254,54 +338,178 @@ func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 		l.emit(prim{kind: pTarget, x: left, y: top, w: top, id: id})
 	}
 	yy := top + bm.b[css.Top] + bm.p[css.Top]
-	for _, r := range rows {
-		rowTop := yy
-		if id := r.n.Attr["id"]; id != "" {
-			l.emit(prim{kind: pTarget, x: tx, y: rowTop, w: rowTop, id: id})
-		}
-		heights := make([]float64, len(r.cells))
-		var rowH float64
-		for i, c := range r.cells {
+	// Measure all cells before distributing spanning-cell height.
+	heights := make([]float64, len(rows))
+	type spanning struct {
+		row  int
+		cell *tcell
+	}
+	var spans []spanning
+	for i, r := range rows {
+		for _, c := range r.cells {
 			cellW := colX[c.col+c.span] - colX[c.col]
 			innerW := max(cellW-c.bm.hExtra(), 0)
 			var ch float64
 			l.scratch(func() { ch = l.flow(c.n, c.st, 0, 0, innerW) })
-			heights[i] = c.bm.b[css.Top] + c.bm.p[css.Top] + ch + c.bm.p[css.Bottom] + c.bm.b[css.Bottom]
-			rowH = max(rowH, heights[i])
+			if l.err != nil {
+				return 0
+			}
+			c.height = c.bm.b[css.Top] + c.bm.p[css.Top] + ch + c.bm.p[css.Bottom] + c.bm.b[css.Bottom]
 			// A specified height is a border-box minimum for the cell (as in
 			// browsers, where table-cell height acts as a minimum). Percentages
 			// are ignored: a cell has no definite base for them. It raises the
-			// row only, so the content stays vertically centred as before;
+			// rows only, so the content stays vertically centred as before;
 			// taller content still wins.
+			c.need = c.height
 			if h := c.st.Height; h != nil && h.Unit != css.UnitPercent {
-				rowH = max(rowH, h.Resolve(c.st.FontSize.Value, css.RootFontSize, 0))
+				c.need = max(c.need, h.Resolve(c.st.FontSize.Value, css.RootFontSize, 0))
+			}
+			if c.rowspan == 1 {
+				heights[i] = max(heights[i], c.need)
+			} else {
+				spans = append(spans, spanning{i, c})
 			}
 		}
-		rowSlot := l.reserve()
-		for i, c := range r.cells {
-			cx := tx + colX[c.col]
-			cellW := colX[c.col+c.span] - colX[c.col]
-			innerW := max(cellW-c.bm.hExtra(), 0)
-			if id := c.n.Attr["id"]; id != "" {
-				l.emit(prim{kind: pTarget, x: cx, y: rowTop, w: rowTop, id: id})
+	}
+	sort.SliceStable(spans, func(i, j int) bool { return spans[i].row+spans[i].cell.rowspan < spans[j].row+spans[j].cell.rowspan })
+	for _, sp := range spans {
+		end := sp.row + sp.cell.rowspan
+		var h float64
+		for _, v := range heights[sp.row:end] {
+			h += v
+		}
+		if h < sp.cell.need {
+			heights[end-1] += sp.cell.need - h
+		}
+	}
+	type block struct {
+		start, end int
+		height     float64
+	}
+	var blocks []block
+	for i := 0; i < len(rows); {
+		end := i + 1
+		for j := i; j < end; j++ {
+			for _, c := range rows[j].cells {
+				end = max(end, j+c.rowspan)
 			}
-			if c.st.BackgroundColor != nil {
-				l.emit(prim{kind: pFill, x: cx, y: rowTop, w: cellW, h: rowH, color: *c.st.BackgroundColor})
+		}
+		var h float64
+		for _, v := range heights[i:end] {
+			h += v
+		}
+		blocks = append(blocks, block{i, end, h})
+		i = end
+	}
+	// anchors is false for repeated headings, so an id is emitted once.
+	emitBlock := func(blk block, y float64, anchors bool) {
+		pos := y
+		for i := blk.start; i < blk.end; i++ {
+			if rows[i].st.BackgroundColor != nil && heights[i] > 0 {
+				l.emit(prim{kind: pFill, x: tx, y: pos, w: contentW, h: heights[i], color: *rows[i].st.BackgroundColor})
 			}
-			// Cell content is vertically centered, as in HTML's default.
-			cy := rowTop + c.bm.b[css.Top] + c.bm.p[css.Top] + (rowH-heights[i])/2
-			l.noUnits++
-			l.flow(c.n, c.st, cx+c.bm.b[css.Left]+c.bm.p[css.Left], cy, innerW)
-			l.noUnits--
-			l.drawBorders(c.st, c.bm, cx, rowTop, cellW, rowH, [4]float64{}, [4]float64{}) // cell radii are not supported
+			pos += heights[i]
 		}
-		if r.st.BackgroundColor != nil && rowH > 0 {
-			l.prims[rowSlot] = prim{kind: pFill, x: tx, y: rowTop, w: contentW, h: rowH, color: *r.st.BackgroundColor}
+		pos = y
+		for i := blk.start; i < blk.end; i++ {
+			if id := rows[i].n.Attr["id"]; anchors && id != "" {
+				l.emit(prim{kind: pTarget, x: tx, y: pos, w: pos, id: id})
+			}
+			for _, c := range rows[i].cells {
+				if l.err != nil {
+					return
+				}
+				var h float64
+				for _, v := range heights[i : i+c.rowspan] {
+					h += v
+				}
+				cx := tx + colX[c.col]
+				cellW := colX[c.col+c.span] - colX[c.col]
+				innerW := max(cellW-c.bm.hExtra(), 0)
+				if id := c.n.Attr["id"]; anchors && id != "" {
+					l.emit(prim{kind: pTarget, x: cx, y: pos, w: pos, id: id})
+				}
+				if c.st.BackgroundColor != nil {
+					l.emit(prim{kind: pFill, x: cx, y: pos, w: cellW, h: h, color: *c.st.BackgroundColor})
+				}
+				cy := pos + c.bm.b[css.Top] + c.bm.p[css.Top] + (h-c.height)/2
+				l.noUnits++
+				l.flow(c.n, c.st, cx+c.bm.b[css.Left]+c.bm.p[css.Left], cy, innerW)
+				l.noUnits--
+				l.drawBorders(c.st, c.bm, cx, pos, cellW, h, [4]float64{}, [4]float64{})
+			}
+			pos += heights[i]
 		}
-		if rowH > 0 {
-			l.addUnit(rowTop, rowTop+rowH)
+	}
+	// Only the first thead is repeatable; preserve all groups in source order.
+	headStart, headEnd := -1, -1
+	for i, b := range blocks {
+		if rows[b.start].head {
+			headStart = i
+			group := rows[b.start].group
+			headEnd = i
+			for headEnd < len(blocks) && rows[blocks[headEnd].start].group == group {
+				headEnd++
+			}
+			break
 		}
-		yy += rowH
+	}
+	repeat := l.noUnits == 0 && !l.opt.NoRepeatThead && headStart >= 0
+	var sim pageSim
+	if repeat {
+		l.charge(len(l.units))
+		for _, u := range l.units {
+			sim.feed(u, l.avail())
+		}
+	}
+	var headH float64
+	if repeat {
+		for _, b := range blocks[headStart:headEnd] {
+			headH += b.height
+		}
+	}
+	register := func(top, bottom float64) {
+		if bottom > top {
+			l.addUnit(top, bottom)
+			if repeat {
+				sim.feed(unit{top: top, bottom: bottom}, l.avail())
+			}
+		}
+	}
+	for i := 0; i < len(blocks); i++ {
+		b := blocks[i]
+		if repeat && i == headStart {
+			start := yy
+			for ; i < headEnd; i++ {
+				emitBlock(blocks[i], yy, true)
+				if l.err != nil {
+					return 0
+				}
+				yy += blocks[i].height
+			}
+			if i < len(blocks) {
+				emitBlock(blocks[i], yy, true)
+				if l.err != nil {
+					return 0
+				}
+				yy += blocks[i].height
+			}
+			register(start, yy)
+			continue
+		}
+		start := yy
+		if repeat && i >= headEnd && sim.wouldBreak(unit{top: yy, bottom: yy + b.height}, l.avail()) && headH+b.height <= l.avail() {
+			for _, hb := range blocks[headStart:headEnd] {
+				emitBlock(hb, yy, false)
+				yy += hb.height
+			}
+		}
+		emitBlock(b, yy, true)
+		yy += b.height
+		register(start, yy)
+		if l.err != nil {
+			return 0
+		}
 	}
 	bottom := yy + bm.p[css.Bottom] + bm.b[css.Bottom]
 	rx, ry := boxRadii(st, tableW, bottom-top)

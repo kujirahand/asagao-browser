@@ -8,7 +8,7 @@ import (
 )
 
 func TestWarnings(t *testing.T) {
-	doc, err := dom.Parse(strings.NewReader(`<style>@charset "utf-8"; @media print { p { nope: 1 } } @import "x"; .no { font-style: italic; display: flex } p { font-style: italic }</style><p style="font-style: italic">a</p><table><tr><td rowspan="2">b</td></tr></table>`))
+	doc, err := dom.Parse(strings.NewReader(`<style>@charset "utf-8"; @media print { p { nope: 1 } } @import "x"; .no { font-style: italic; display: flex } p { font-style: italic }</style><p style="font-style: italic">a</p><table><tr><td align="right">b</td></tr></table>`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +23,7 @@ func TestWarnings(t *testing.T) {
 	for _, v := range got {
 		counts[v.Kind+":"+v.Key] = v.Count
 	}
-	for k, n := range map[string]int{"css-at-rule:@media": 1, "css-at-rule:@import": 1, "css-property:font-style": 3, "css-value:display: flex": 1, "html-attribute:td[rowspan]": 1} {
+	for k, n := range map[string]int{"css-at-rule:@media": 1, "css-at-rule:@import": 1, "css-property:font-style": 3, "css-value:display: flex": 1, "html-attribute:td[align]": 1} {
 		if counts[k] != n {
 			t.Errorf("%s: %+v", k, got)
 		}

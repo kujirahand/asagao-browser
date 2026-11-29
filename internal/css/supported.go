@@ -116,7 +116,7 @@ var supported = func() map[string]valueCheck {
 	return m
 }()
 var ineffective = map[string][]string{
-	"td": {"rowspan", "align", "valign", "bgcolor", "nowrap"}, "th": {"rowspan", "align", "valign", "bgcolor", "nowrap"},
+	"td": {"align", "valign", "bgcolor", "nowrap"}, "th": {"align", "valign", "bgcolor", "nowrap"},
 	"table": {"border", "cellpadding", "cellspacing", "bgcolor", "align"}, "font": {"color", "face", "size"},
 	"img": {"hspace", "vspace", "align", "border"},
 }
