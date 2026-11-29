@@ -163,3 +163,48 @@ func TestPNGImage(t *testing.T) {
 		t.Error("expected error for invalid PNG")
 	}
 }
+
+func TestBackgroundPattern(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 2, 2))
+	img.SetNRGBA(0, 0, color.NRGBA{R: 255, A: 255})
+	var png1 bytes.Buffer
+	if err := png.Encode(&png1, img); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	w := NewWriter(&buf)
+	im, err := w.AddPNGImage(png1.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := w.AddPage(200, 100)
+	p.DrawBackground(im, 0, 0, 80, 40, [4]float64{}, [4]float64{}, 10, 10, 20, 10, true, true)
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.Bytes()
+	checkStructure(t, out)
+	for _, want := range []string{"/PatternType 1", "/BBox [0 0 20 10]", "/XStep 20", "/YStep 10", "/Matrix [1 0 0 1 10 80]"} {
+		if !bytes.Contains(out, []byte(want)) {
+			t.Errorf("output lacks %q", want)
+		}
+	}
+
+	buf.Reset()
+	w = NewWriter(&buf)
+	im, err = w.AddPNGImage(png1.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p = w.AddPage(200, 100)
+	p.DrawBackground(im, 0, 0, 80, 40, [4]float64{4, 4, 4, 4}, [4]float64{4, 4, 4, 4}, 0, 0, 80, 40, false, false)
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(buf.Bytes(), []byte("/PatternType")) {
+		t.Error("no-repeat background should not use a tiling pattern")
+	}
+	if !bytes.Contains(buf.Bytes(), []byte("/Subtype /Image")) {
+		t.Error("no-repeat background did not embed the image")
+	}
+}

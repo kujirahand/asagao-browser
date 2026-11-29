@@ -23,6 +23,7 @@ const (
 	pImage
 	pRoundStroke // rounded rectangle outline; x, y, w, h is the path, lw its width
 	pFrame       // iframe document: items relative to x, y, clipped to w x h
+	pBgImage     // background image clipped to the border box x, y, w, h
 )
 
 // prim is a drawing primitive in flow coordinates.
@@ -40,10 +41,14 @@ type prim struct {
 	level      int
 	id         string
 	src        string
-	dir        string // directory a pImage src resolves against
-	// rx and ry are corner radii for pFill and pRoundStroke (top-left,
-	// top-right, bottom-right, bottom-left); all zero means square.
+	dir        string // directory a pImage or pBgImage src resolves against
+	// rx and ry are corner radii for pFill, pRoundStroke and pBgImage
+	// (top-left, top-right, bottom-right, bottom-left); all zero means square.
 	rx, ry [4]float64
+	// ox, oy, tw, th and repX, repY place the pBgImage tile. (ox, oy) is the
+	// top-left of one tile in flow coordinates; tw, th is the tile size.
+	ox, oy, tw, th float64
+	repX, repY     bool
 	// style is the line style for pHLine and pVLine: "" or "solid",
 	// "dashed" or "dotted".
 	style string
@@ -408,7 +413,7 @@ func (l *layouter) block(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 		overlap = min(l.lastMB, bm.m[css.Top])
 	}
 	top := y + bm.m[css.Top] - overlap
-	slot := l.reserve()
+	colorSlot, imageSlot := l.reserveBackground(st)
 	before := len(l.units)
 
 	cx := boxX + bm.b[css.Left] + bm.p[css.Left]
@@ -431,14 +436,13 @@ func (l *layouter) block(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 	bottom := end + bm.p[css.Bottom] + bm.b[css.Bottom]
 
 	rx, ry := boxRadii(st, boxW, bottom-top)
-	if st.BackgroundColor != nil && bottom > top {
-		l.prims[slot] = prim{kind: pFill, x: boxX, y: top, w: boxW, h: bottom - top, color: *st.BackgroundColor, rx: rx, ry: ry}
-	}
+	l.finishBackground(st, colorSlot, imageSlot, boxX, top, boxW, bottom-top, bm, rx, ry)
 	l.drawBorders(st, bm, boxX, top, boxW, bottom-top, rx, ry)
 	hasBorder := bm.b[css.Top]+bm.b[css.Right]+bm.b[css.Bottom]+bm.b[css.Left] > 0
+	hasBg := st.BackgroundColor != nil || st.BackgroundImage != ""
 	if len(l.units) == before && bottom > top {
 		l.addUnit(top, bottom)
-	} else if (hasBorder || st.BackgroundColor != nil) && bottom-top <= l.avail() && l.mergeUnits(before, top, bottom) {
+	} else if (hasBorder || hasBg) && bottom-top <= l.avail() && l.mergeUnits(before, top, bottom) {
 		// A bordered or filled box that fits on one page is kept together:
 		// splitting it at a line boundary would orphan its bottom border
 		// and background on the next page.
@@ -495,9 +499,7 @@ func (l *layouter) iframe(n *dom.Node, st *css.Style, x, y, cw float64) float64 
 		}
 	}
 	rx, ry := boxRadii(st, boxW, boxH)
-	if st.BackgroundColor != nil && bottom > top {
-		l.emit(prim{kind: pFill, x: boxX, y: top, w: boxW, h: boxH, color: *st.BackgroundColor, rx: rx, ry: ry})
-	}
+	l.emitBackground(st, boxX, top, boxW, boxH, bm, rx, ry)
 	if fp != nil {
 		ox, oy := boxX+bm.b[css.Left]+bm.p[css.Left], top+bm.b[css.Top]+bm.p[css.Top]
 		l.emit(prim{kind: pFrame, x: ox, y: oy, w: contentW, h: contentH, items: fp.Items})

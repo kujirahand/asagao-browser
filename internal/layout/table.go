@@ -248,7 +248,7 @@ func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 		colX[i+1] = colX[i] + w
 	}
 
-	slot := l.reserve()
+	colorSlot, imageSlot := l.reserveBackground(st)
 	before := len(l.units)
 	if id := n.Attr["id"]; id != "" {
 		l.emit(prim{kind: pTarget, x: left, y: top, w: top, id: id})
@@ -277,7 +277,7 @@ func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 				rowH = max(rowH, h.Resolve(c.st.FontSize.Value, css.RootFontSize, 0))
 			}
 		}
-		rowSlot := l.reserve()
+		rowColor, rowImage := l.reserveBackground(r.st)
 		for i, c := range r.cells {
 			cx := tx + colX[c.col]
 			cellW := colX[c.col+c.span] - colX[c.col]
@@ -285,9 +285,7 @@ func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 			if id := c.n.Attr["id"]; id != "" {
 				l.emit(prim{kind: pTarget, x: cx, y: rowTop, w: rowTop, id: id})
 			}
-			if c.st.BackgroundColor != nil {
-				l.emit(prim{kind: pFill, x: cx, y: rowTop, w: cellW, h: rowH, color: *c.st.BackgroundColor})
-			}
+			l.emitBackground(c.st, cx, rowTop, cellW, rowH, c.bm, [4]float64{}, [4]float64{})
 			// Cell content is vertically centered, as in HTML's default.
 			cy := rowTop + c.bm.b[css.Top] + c.bm.p[css.Top] + (rowH-heights[i])/2
 			l.noUnits++
@@ -295,8 +293,8 @@ func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 			l.noUnits--
 			l.drawBorders(c.st, c.bm, cx, rowTop, cellW, rowH, [4]float64{}, [4]float64{}) // cell radii are not supported
 		}
-		if r.st.BackgroundColor != nil && rowH > 0 {
-			l.prims[rowSlot] = prim{kind: pFill, x: tx, y: rowTop, w: contentW, h: rowH, color: *r.st.BackgroundColor}
+		if rowH > 0 {
+			l.finishBackground(r.st, rowColor, rowImage, tx, rowTop, contentW, rowH, boxm{}, [4]float64{}, [4]float64{})
 		}
 		if rowH > 0 {
 			l.addUnit(rowTop, rowTop+rowH)
@@ -305,9 +303,7 @@ func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 	}
 	bottom := yy + bm.p[css.Bottom] + bm.b[css.Bottom]
 	rx, ry := boxRadii(st, tableW, bottom-top)
-	if st.BackgroundColor != nil {
-		l.prims[slot] = prim{kind: pFill, x: left, y: top, w: tableW, h: bottom - top, color: *st.BackgroundColor, rx: rx, ry: ry}
-	}
+	l.finishBackground(st, colorSlot, imageSlot, left, top, tableW, bottom-top, bm, rx, ry)
 	l.drawBorders(st, bm, left, top, tableW, bottom-top, rx, ry)
 	l.extendUnits(before, top, bottom)
 	if st.PageBreakAfter {

@@ -94,6 +94,21 @@ type ImageItem struct {
 	X, Y, W, H float64
 }
 
+// BackgroundImageItem paints Src (a file path resolved against Dir, or a
+// data: URI) as a CSS background. The image is clipped to the border box
+// (X, Y, W, H), with RadiusX and RadiusY matching the background-color fill
+// (all zero is a rectangle). One tile of size TileW × TileH has its top-left
+// at (OriginX, OriginY); RepeatX and RepeatY tile from there. The tile is
+// positioned against the padding box, which may differ from the clip.
+type BackgroundImageItem struct {
+	Src, Dir         string
+	X, Y, W, H       float64
+	RadiusX, RadiusY [4]float64
+	OriginX, OriginY float64
+	TileW, TileH     float64
+	RepeatX, RepeatY bool
+}
+
 // ClipItem starts a clip to the rectangle (X, Y, W, H), or with End set ends
 // the innermost one. Frameset pages and pages with an iframe contain them,
 // always in pairs.
@@ -102,11 +117,12 @@ type ClipItem struct {
 	End        bool
 }
 
-func (ClipItem) isItem()  {}
-func (TextItem) isItem()  {}
-func (RectItem) isItem()  {}
-func (LineItem) isItem()  {}
-func (ImageItem) isItem() {}
+func (ClipItem) isItem()            {}
+func (TextItem) isItem()            {}
+func (RectItem) isItem()            {}
+func (LineItem) isItem()            {}
+func (ImageItem) isItem()           {}
+func (BackgroundImageItem) isItem() {}
 
 // Layout lays out doc using the computed styles and returns the pages.
 func Layout(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, opt Options) ([]*Page, error) {

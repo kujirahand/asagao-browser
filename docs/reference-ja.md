@@ -204,8 +204,12 @@
 | `font-style` | `normal`, `italic`, `oblique` | 継承されます。`oblique` は `italic` と同じフェイスを使います。 |
 | `font-family` | カンマ区切りのファミリー名 | 各名前から前後の空白と引用符（`'` または `"`）を取り除きます。名前は先頭から順に、インストール済みフォントのファミリー名（大文字小文字を区別せず、name テーブルのみ。ファイル名では照合しない）と照合され、最初に一致したものが使われます（必要に応じて太字・斜体・太字斜体のフェイス。ファミリーに無いスタイルは通常または太字のフェイスにフォールバックします）。汎用名 `monospace` は、Webブラウザの等幅フォントのデフォルトと同じ考え方で、OSと言語環境によって解決されます。日本語の Windows では MS Gothic、英語の Windows では Courier New、日本語の macOS では Osaka-Mono、英語の macOS では Courier、Linux では fontconfig の一般的な選択（日本語なら Noto Sans Mono CJK JP、それ以外は DejaVu Sans Mono や Liberation Mono）です。言語環境は LC_ALL、LC_CTYPE、LANG の順に読み、判定できない場合はその OS の日本語候補と欧文候補の両方を試します。ブラウザのデフォルト候補がどれもインストールされていない場合は、ファミリー名に "Mono" を含むインストール済みフォント（日本語対応のものを優先）を使い、等幅フォントが全く無ければ基本フォントにフォールバックします。解決されたフォントにグリフが無い文字は、基本フォント（同じ太さ）にグリフがあれば文字単位で基本フォントで描かれます。そのため、等幅フォントに日本語グリフが無くても、`<pre>` や `<code>` 内の日本語は表示されます。斜体のフェイスに日本語グリフが無い場合も、斜体の日本語は同様にフォールバックします。どちらのフォントにも無い文字は描かれません。それ以外の汎用名（`serif`、`sans-serif`、`cursive`、`fantasy`、`system-ui`、`ui-serif`、`ui-sans-serif`、`ui-monospace`、`ui-rounded`）は読み飛ばされます。一致がなければ基本フォントを使います。継承されます。 |
 | `color` | 色 | 継承されます。罫線色の既定値でもあります。 |
-| `background-color` | 色 | ブロック、表、行（`tr`）、セルに描かれます。インライン要素にも、行ごとにテキストの背面へ描かれます。 |
-| `background` | ショートハンド | 最初に見つかった色のトークンだけを使い、他（画像・位置など）は無視します。値が `transparent` / `none` なら背景をクリアします。 |
+| `background-color` | 色、`transparent`、`none` | ブロック、表、行（`tr`）、セルに描かれます。インライン要素にも、行ごとにテキストの背面へ描かれます。`transparent` と `none` はクリアします。背景画像はこの色の上に描かれます。 |
+| `background-image` | `url(...)`、`none` | 画像 1 枚。PNG / JPEG / GIF で、`<img>` と同じ読み込みです（`data:` URI を含む。`BaseDir` / `AllowExternalFiles`。リモートは取得しない）。ブロック、表、行、セル、iframe に、背景色の上へ描かれます。インライン要素には描かれません。`none` はクリアします。 |
+| `background-repeat` | `repeat`、`no-repeat`、`repeat-x`、`repeat-y`、または `repeat` / `no-repeat` を 2 つ | 初期値は `repeat`。`space` と `round` は拒否されます。 |
+| `background-position` | `left` `right` `top` `bottom` `center` と長さ / パーセントを 1 つまたは 2 つ | 初期値は `0% 0%`（padding ボックスの左上）。値が 1 つのときは、もう一方の軸は `center` です。パーセントは、画像のその位置を padding ボックスの同じ位置に合わせます。キーワードは順不同です（`top left`）。端からのオフセット形式（`right 10px bottom 20px`、およびインセットとしての `top 10px`）は拒否されます。 |
+| `background-size` | `auto`、`cover`、`contain`、または長さ / `auto` を 1 つまたは 2 つ | 初期値 `auto` は画像のピクセルサイズ × 0.75 で、`<img>` と同じ倍率です。`cover` と `contain` は padding ボックスに対して縦横比を保ちます。長さ 1 つは幅で、高さは縦横比に従います。一方の軸の `auto` も同様です。パーセントは padding ボックスが基準です。負の長さは拒否されます。 |
+| `background` | ショートハンド | 色・画像・繰り返し・位置・サイズを初期値に戻してから、1 層を適用します。`url(...)` が画像です。`/` は位置とサイズの区切りです（`center / cover` または `center/cover`）。`transparent` と `none` は色をクリアしたままにし、`none` は画像もクリアしたままにします。カンマ区切りの複数層は未対応で、`-warn` が値を報告します。書かれた場合は最初の層だけを使います。`scroll`、`fixed`、`local`、`border-box`、`padding-box`、`content-box` は無視され、描画は常に `scroll`、クリップは border ボックス、配置の基準は padding ボックスです。 |
 | `text-align` | `left`, `right`, `center` | `justify` と `start` は `left`、`end` は `right` になります。継承されます。親より狭い表の中央寄せにも使われます。 |
 | `text-decoration`, `text-decoration-line` | `underline` または `none` を含む値 | 下線のみ対応。`line-through` と `overline` は無視されます。継承されます。 |
 | `line-height` | `normal`, 数値, 長さ | 数値はフォントサイズの倍率、長さ（`%` を含む）は絶対値。継承されます。 |
@@ -228,7 +232,7 @@
 
 **ショートハンドとロングハンド。** 1〜4 個の値を取るショートハンド（`margin`、`padding`、`border-width`、`border-style`、`border-color`）は、上・右・下・左の順に展開されます。1 個なら全辺、2 個なら上下 / 左右、3 個なら 上 / 左右 / 下です。`border` は全辺の太さ・スタイル・色を設定し、それ以前のロングハンドを上書きします。後から書いたロングハンドは、1 辺の 1 要素だけを上書きします。`border-radius` も同様に、左上・右上・右下・左下の順に展開されます。
 
-**罫線と角丸の描画。** 各辺は罫線の太さの中心に線として描かれます。角丸がある場合、4 辺の太さと色が同じで、すべて `solid` の罫線は、角丸の 1 本の輪郭線として描かれます。太さ・色・スタイルが辺ごとに異なる場合や、`dashed`・`dotted`・`double` の辺がある場合は、直線 4 本が描かれ、角丸は背景の形にだけ反映されます。`double` は太さの 3 分の 1 の線 2 本で描かれます。半径がボックスに収まらないときは全体が縮小されます。表のセルは `border-radius` に対応しません。
+**罫線と角丸の描画。** 各辺は罫線の太さの中心に線として描かれます。角丸がある場合、4 辺の太さと色が同じで、すべて `solid` の罫線は、角丸の 1 本の輪郭線として描かれます。太さ・色・スタイルが辺ごとに異なる場合や、`dashed`・`dotted`・`double` の辺がある場合は、直線 4 本が描かれ、角丸は背景の形にだけ反映されます。`double` は太さの 3 分の 1 の線 2 本で描かれます。半径がボックスに収まらないときは全体が縮小されます。背景画像は、色の上で、この背景色と同じ角丸の border ボックスにクリップされます。ページをまたぐボックスは、色の塗りと同じように、各断片をクリップします。表のセルは `border-radius` に対応しないため、セルの画像はセルの矩形にクリップされます。
 
 ## 8. 組み込み（UA）の既定スタイル
 
@@ -270,7 +274,7 @@
 
 **ブロック。** `width` は content 幅で、padding と罫線はその外側に加わります。縦方向の margin は隣り合うブロック同士で相殺されます（大きい方が採用）。親子間の margin 相殺はなく、負の margin は相殺されません。`height`、`min-*`、`max-*` は存在しない（ただし `iframe` のボックスでは `height` が効き、テーブルセルでは行の高さの最小値として効く）ため、高さは常に内容で決まります。背景や罫線を持つブロックは、1 ページに収まるなら 1 ページにまとめられます。
 
-**インライン内容。** インライン要素が影響するのは、テキストの `color`、`font-size`、`font-weight`、`font-style`、下線、`line-height` だけです。インライン要素の margin、padding、罫線は無視されますが、`background-color` はテキストの背面に描かれます（折り返す場合は行ごとに分割されます）。空白（改行を含み、`pre` の中でも）は 1 個の空白に畳まれ、行頭の空白は捨てられます。`&nbsp;` は保持され、そこでは改行されません。インライン内容の中のブロック要素は新しい行を始めます。
+**インライン内容。** インライン要素が影響するのは、テキストの `color`、`font-size`、`font-weight`、`font-style`、下線、`line-height` だけです。インライン要素の margin、padding、罫線は無視されますが、`background-color` はテキストの背面に描かれます（折り返す場合は行ごとに分割されます）。インライン要素の `background-image` は描かれません。空白（改行を含み、`pre` の中でも）は 1 個の空白に畳まれ、行頭の空白は捨てられます。`&nbsp;` は保持され、そこでは改行されません。インライン内容の中のブロック要素は新しい行を始めます。
 
 **改行と禁則処理。**
 - 空白の位置と、CJK 文字（CJK 漢字・かな、ハングル、CJK 互換文字・全角形、U+20000–3FFFF）の間で改行されます。
@@ -282,6 +286,8 @@
 **リスト。** `ul` の項目は入れ子の深さに関係なく `• ` のマーカーが付きます（`list-style` は未対応）。`ol` の項目は、その項目までの `ol` の `display: list-item` の子を数えて `1. `、`2. `、… と番号が付きます（`start` と `reversed` は未対応）。親が `ol` でない `li` には黒丸が付きます。マーカーは項目の最初の行に 1 回だけ、項目の content ボックスの左側（リストの padding 部分）に、項目のフォントサイズ・太さ・色で描かれます。インライン内容のない項目にはマーカーが付きません。
 
 **画像。** `img` はインラインで、下端がテキストのベースラインに揃います。既定のサイズは、画像（ファイル、またはデコードした `data:` URI）のピクセルサイズ × 0.75 です。CSS または属性の `width` で幅を指定でき、高さは縦横比から決まります（`height` は無視）。1 辺が 8192 ピクセルを超える、または 3300 万ピクセルを超える画像、読み込めない・不正な・非対応（SVG を含む）の画像は黙ってスキップされます（代替表示も `alt` テキストもありません）。
+
+**背景画像。** `background-image` と、`background` ショートハンド中の `url(...)` は、ブロック、表、表の行（`tr`）、表のセル、iframe に画像を 1 枚描きます。これは、`background-color` が border ボックスを塗る箱と同じで、インライン要素は除きます。画像は色の上に描かれます。位置とサイズの基準は padding ボックス、クリップは border ボックスです（第 7 章）。読み込みは上の `<img>` と同じで、`data:` URI と `BaseDir` / `AllowExternalFiles` の制限を含みます。画像が無い、または使えないときは、色があれば色だけが残り、他は描かれません。
 
 **表。**
 - セルは左から順に配置され、`colspan` で列を結合できます。`rowspan` はありません。列数が 10000 を超える表や、レイアウトの作業量が固定の予算を超える文書（たとえば深くネストした表）は、変換がエラーになります。
@@ -318,7 +324,7 @@
 - レイアウト: `float`、`clear`、`position`（`absolute`、`fixed`、`relative`、`sticky`）、`z-index`、flex、grid、マルチカラム、`inline-block` の挙動。
 - 表: `rowspan`、`border-collapse`、`border-spacing`、`cellspacing` / `cellpadding`、表の `caption`、`colgroup` / `col`、セルの `vertical-align`、`table-layout`、セルの `border-radius`。
 - リスト: `list-style`、`list-style-type`、`ol` の `start`、独自マーカー。
-- 背景: `background-image`、グラデーション、`background-position`、`background-repeat`。
+- 背景: グラデーション（`linear-gradient`、`radial-gradient`、および repeating / conic の各形式）、背景レイヤーの複数指定、`background-attachment`、`background-clip`、`background-origin`、`background-repeat` の `space` と `round`、`background-position` の端からのオフセット形式（`right 10px bottom 20px`）、インライン要素の背景画像。
 - セレクタとルール: 属性セレクタ、擬似クラス、擬似要素、`>` `+` `~`、`@media`、`@import`、`@page`、`@font-face`、`!important` による優先、`inherit` / `initial`、`var()`、`calc()`。
 - その他: リモート CSS、リモートのフレーム、リモート画像、SVG、フォーム、JavaScript、`page-break-before` / `page-break-inside`。
 

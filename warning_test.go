@@ -17,7 +17,7 @@ func TestConversionWarnings(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "bad.png"), []byte("bad"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	src := []byte(`<style>@media print { p { ignored: yes } } p { font-style: italic; display: flex } .none { font-style: normal }</style><link rel="stylesheet" href="https://example.test/a.css"><table><tr><td rowspan="2"><img src="https://example.test/a.png"><img src="bad.png">&#x10ffff;</td></tr></table>`)
+	src := []byte(`<style>@media print { p { ignored: yes } } p { float: left; display: flex } .none { float: right }</style><link rel="stylesheet" href="https://example.test/a.css"><table><tr><td rowspan="2"><img src="https://example.test/a.png"><img src="bad.png">&#x10ffff;</td></tr></table>`)
 	var got []Warning
 	opts := &Options{BaseDir: dir, OnWarning: func(w Warning) { got = append(got, w) }}
 	var with, without bytes.Buffer
@@ -30,10 +30,10 @@ func TestConversionWarnings(t *testing.T) {
 	if !bytes.Equal(with.Bytes(), without.Bytes()) {
 		t.Fatal("warnings changed PDF")
 	}
-	want := map[string]int{"css-property:font-style": 2, "css-value:display: flex": 1, "css-at-rule:@media": 1, "html-attribute:td[rowspan]": 1, "remote-resource:https://example.test/a.css": 1, "remote-resource:https://example.test/a.png": 1, "image-decode:bad.png": 1, "missing-glyph:U+10FFFF": 1}
+	want := map[string]int{"css-property:float": 2, "css-value:display: flex": 1, "css-at-rule:@media": 1, "html-attribute:td[rowspan]": 1, "remote-resource:https://example.test/a.css": 1, "remote-resource:https://example.test/a.png": 1, "image-decode:bad.png": 1, "missing-glyph:U+10FFFF": 1}
 	for _, w := range got {
 		delete(want, w.Kind+":"+w.Key)
-		if w.Key == "font-style" && w.Count != 2 {
+		if w.Key == "float" && w.Count != 2 {
 			t.Fatal(w)
 		}
 	}
@@ -49,8 +49,8 @@ func TestConversionWarnings(t *testing.T) {
 		t.Fatalf("PNG: %v %+v", err, got)
 	}
 	got = nil
-	opts.MarkdownCSS = "p { font-style: italic }"
-	if err := ConvertMarkdown([]byte("hello"), &bytes.Buffer{}, opts); err != nil || len(got) != 1 || got[0].Key != "font-style" {
+	opts.MarkdownCSS = "p { float: left }"
+	if err := ConvertMarkdown([]byte("hello"), &bytes.Buffer{}, opts); err != nil || len(got) != 1 || got[0].Key != "float" {
 		t.Fatalf("Markdown: %v %+v", err, got)
 	}
 	got = nil

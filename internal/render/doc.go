@@ -157,6 +157,11 @@ func (r *renderer) item(pg *pdf.Page, it layout.Item) error {
 		if img, err := r.image(it.Src, it.Dir); err == nil {
 			pg.DrawImage(img, it.X, it.Y, it.W, it.H)
 		}
+	case layout.BackgroundImageItem:
+		if img, err := r.image(it.Src, it.Dir); err == nil {
+			pg.DrawBackground(img, it.X, it.Y, it.W, it.H, it.RadiusX, it.RadiusY,
+				it.OriginX, it.OriginY, it.TileW, it.TileH, it.RepeatX, it.RepeatY)
+		}
 	}
 	return nil
 }

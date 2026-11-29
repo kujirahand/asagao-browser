@@ -203,6 +203,8 @@ func (r *renderer) item(it layout.Item) {
 		r.line(it)
 	case layout.ImageItem:
 		r.image(it)
+	case layout.BackgroundImageItem:
+		r.background(it)
 	case layout.ClipItem:
 		if it.End {
 			r.popClip()
@@ -456,6 +458,126 @@ func (r *renderer) line(it layout.LineItem) {
 		polys = [][]point{span(0, length)}
 	}
 	r.fill(toColor(it.Color), polys...)
+}
+
+// background paints a CSS background image over the pixels already in the
+// clip, so it sits on top of a background color drawn earlier. A rounded
+// border box clips the image the same way the color fill is shaped.
+func (r *renderer) background(it layout.BackgroundImageItem) {
+	if !(it.W > 0) || !(it.H > 0) || !(it.TileW > 0) || !(it.TileH > 0) || !(r.k > 0) {
+		return
+	}
+	img, err := r.loadImage(it.Src, it.Dir)
+	if err != nil {
+		return
+	}
+	b := img.Bounds()
+	if b.Dx() <= 0 || b.Dy() <= 0 {
+		return
+	}
+	x0 := int(math.Floor(sane(it.X * r.k)))
+	y0 := int(math.Floor(sane(it.Y * r.k)))
+	x1 := int(math.Ceil(sane((it.X + it.W) * r.k)))
+	y1 := int(math.Ceil(sane((it.Y + it.H) * r.k)))
+	rect := image.Rect(x0, y0, x1, y1).Intersect(r.dst.Bounds())
+	if rect.Empty() {
+		return
+	}
+	rounded := it.RadiusX != [4]float64{} || it.RadiusY != [4]float64{}
+	for py := rect.Min.Y; py < rect.Max.Y; py++ {
+		for px := rect.Min.X; px < rect.Max.X; px++ {
+			lx := (float64(px) + 0.5) / r.k
+			ly := (float64(py) + 0.5) / r.k
+			if lx < it.X || ly < it.Y || lx >= it.X+it.W || ly >= it.Y+it.H {
+				continue
+			}
+			if rounded && !inRoundedRect(lx, ly, it.X, it.Y, it.W, it.H, it.RadiusX, it.RadiusY) {
+				continue
+			}
+			relX, relY := lx-it.OriginX, ly-it.OriginY
+			if it.RepeatX {
+				relX = math.Mod(relX, it.TileW)
+				if relX < 0 {
+					relX += it.TileW
+				}
+			} else if relX < 0 || relX >= it.TileW {
+				continue
+			}
+			if it.RepeatY {
+				relY = math.Mod(relY, it.TileH)
+				if relY < 0 {
+					relY += it.TileH
+				}
+			} else if relY < 0 || relY >= it.TileH {
+				continue
+			}
+			sx := int(relX / it.TileW * float64(b.Dx()))
+			sy := int(relY / it.TileH * float64(b.Dy()))
+			if sx < 0 {
+				sx = 0
+			} else if sx >= b.Dx() {
+				sx = b.Dx() - 1
+			}
+			if sy < 0 {
+				sy = 0
+			} else if sy >= b.Dy() {
+				sy = b.Dy() - 1
+			}
+			src := color.NRGBAModel.Convert(img.At(b.Min.X+sx, b.Min.Y+sy)).(color.NRGBA)
+			if src.A == 0 {
+				continue
+			}
+			i := r.dst.PixOffset(px, py)
+			dst := color.NRGBA{R: r.dst.Pix[i], G: r.dst.Pix[i+1], B: r.dst.Pix[i+2], A: r.dst.Pix[i+3]}
+			out := src
+			if src.A != 255 {
+				out = blendOver(dst, src)
+			}
+			r.dst.Pix[i] = out.R
+			r.dst.Pix[i+1] = out.G
+			r.dst.Pix[i+2] = out.B
+			r.dst.Pix[i+3] = 255
+		}
+	}
+}
+
+// inRoundedRect reports whether p lies inside a rectangle with elliptical
+// corners. Radii are ordered top-left, top-right, bottom-right, bottom-left.
+func inRoundedRect(px, py, x, y, w, h float64, rx, ry [4]float64) bool {
+	if px < x || py < y || px >= x+w || py >= y+h {
+		return false
+	}
+	// Corner regions: a point in a corner square is inside only when it is
+	// inside that corner's ellipse.
+	type corner struct{ cx, cy, rx, ry, dx, dy float64 }
+	// dx/dy are the signs toward the outside of the box from the center.
+	corners := [4]corner{
+		{x + rx[0], y + ry[0], rx[0], ry[0], -1, -1},
+		{x + w - rx[1], y + ry[1], rx[1], ry[1], 1, -1},
+		{x + w - rx[2], y + h - ry[2], rx[2], ry[2], 1, 1},
+		{x + rx[3], y + h - ry[3], rx[3], ry[3], -1, 1},
+	}
+	for _, c := range corners {
+		if !(c.rx > 0 && c.ry > 0) {
+			continue
+		}
+		if (px-c.cx)*c.dx > 0 && (py-c.cy)*c.dy > 0 {
+			dx := (px - c.cx) / c.rx
+			dy := (py - c.cy) / c.ry
+			return dx*dx+dy*dy <= 1
+		}
+	}
+	return true
+}
+
+// blendOver composites src over an opaque dst.
+func blendOver(dst, src color.NRGBA) color.NRGBA {
+	a := uint32(src.A)
+	inv := 255 - a
+	mix := func(s, d uint8) uint8 {
+		return uint8((uint32(s)*a + uint32(d)*inv) / 255)
+	}
+	return color.NRGBA{R: mix(src.R, dst.R), G: mix(src.G, dst.G), B: mix(src.B, dst.B), A: 255}
 }
 
 func (r *renderer) image(it layout.ImageItem) {

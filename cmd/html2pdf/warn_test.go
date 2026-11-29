@@ -13,7 +13,7 @@ func TestWarnFlag(t *testing.T) {
 	bin := buildCLI(t)
 	dir := t.TempDir()
 	src := filepath.Join(dir, "input.html")
-	if err := os.WriteFile(src, []byte(`<p style="font-style: italic">hello</p>`), 0600); err != nil {
+	if err := os.WriteFile(src, []byte(`<p style="float: left">hello</p>`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	for _, verbose := range []bool{false, true} {
@@ -28,7 +28,7 @@ func TestWarnFlag(t *testing.T) {
 		if err := cmd.Run(); err != nil {
 			t.Fatal(err, stderr.String())
 		}
-		if !strings.Contains(stderr.String(), "html2pdf: warning: unsupported CSS property: font-style") {
+		if !strings.Contains(stderr.String(), "html2pdf: warning: unsupported CSS property: float") {
 			t.Fatal(stderr.String())
 		}
 		if verbose && !strings.Contains(stderr.String(), "font dir [") {

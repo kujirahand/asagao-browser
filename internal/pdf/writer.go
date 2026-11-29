@@ -96,6 +96,11 @@ func (w *Writer) Close() error {
 		}
 	}
 	for _, p := range w.pages {
+		for _, pat := range p.patterns {
+			pat.objID = w.alloc()
+		}
+	}
+	for _, p := range w.pages {
 		p.objID = w.alloc()
 		p.contentID = w.alloc()
 	}
@@ -120,6 +125,11 @@ func (w *Writer) Close() error {
 	}
 	for _, im := range w.images {
 		w.writeImage(im)
+	}
+	for _, p := range w.pages {
+		for _, pat := range p.patterns {
+			w.writePattern(pat)
+		}
 	}
 	for _, p := range w.pages {
 		w.writePage(p)
@@ -153,3 +163,11 @@ func numP(v float64, prec int) string {
 }
 
 func num(v float64) string { return numP(v, 4) }
+
+// writePattern writes a colored tiling pattern that draws one image tile.
+func (w *Writer) writePattern(pat *bgPattern) {
+	dict := fmt.Sprintf("/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 %s %s] /XStep %s /YStep %s /Matrix [1 0 0 1 %s %s] /Resources << /XObject << /%s %d 0 R >> >>",
+		num(pat.tileW), num(pat.tileH), num(pat.stepX), num(pat.stepY), num(pat.tx), num(pat.ty), pat.img.name(), pat.img.objID)
+	stream := fmt.Sprintf("q %s 0 0 %s 0 0 cm /%s Do Q\n", num(pat.tileW), num(pat.tileH), pat.img.name())
+	w.stream(pat.objID, dict, []byte(stream), false)
+}
