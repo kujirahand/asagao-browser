@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"os"
 	"path"
@@ -24,6 +25,7 @@ import (
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
+	"golang.org/x/net/publicsuffix"
 )
 
 const (
@@ -62,11 +64,22 @@ type Request struct {
 // Loader loads pages with an injectable HTTP client.
 type Loader struct {
 	// Client is used for the page and its subresources. A nil Client
-	// means a default client with a 30s timeout.
+	// means the shared default client (see NewClient): a 30s timeout and
+	// an in-memory cookie jar, so cookies persist across loads.
 	Client *http.Client
 }
 
-var defaultClient = &http.Client{Timeout: 30 * time.Second}
+// NewClient returns an http.Client with a 30s timeout and a cookie
+// jar that applies publicsuffix domain rules.
+func NewClient() *http.Client {
+	c := &http.Client{Timeout: 30 * time.Second}
+	if jar, err := cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List}); err == nil {
+		c.Jar = jar
+	}
+	return c
+}
+
+var defaultClient = NewClient()
 
 func (ld *Loader) client() *http.Client {
 	if ld != nil && ld.Client != nil {
