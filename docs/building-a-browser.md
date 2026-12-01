@@ -1,0 +1,153 @@
+# Building a Browser — The Development Log of "Asagao", a Browser Built on html2pdf-go
+
+English | [日本語](building-a-browser-ja.md)
+
+This document is the development log of Asagao, a self-made browser: what it is built on, what was made, what works, and what went wrong, in the order the work happened. For design details see [architecture](architecture.md) and [reference](reference.md).
+
+## 0. Starting point — the layout engine already existed
+
+Asagao is built on html2pdf-go, a pure-Go HTML-to-PDF/PNG conversion engine. HTML parsing, CSS application, layout including line breaking and pagination, and conversion into drawing commands (text, rectangles, lines, images) were all in place.
+
+What a browser needs on top of that:
+
+- Display pages on screen, with scrolling
+- Click links and navigate
+- Fetch pages over http/https
+- Keep cookies
+- Display forms, accept input, and submit them
+- (Later) Run JavaScript
+
+The approach: keep the layout engine as it is, and add the browser parts around it. Because the engine turns a page into a sequence of drawing commands, the output target can just as well be a PDF, a PNG, or a GUI.
+
+Note that this repository is a fork-style tree based on html2pdf-go, because Go's internal-package rule requires the browser code to live in the same module as the engine. Engine updates are merged in from the upstream kujirahand/html2pdf-go.
+
+## 1. Choosing a platform — adopting Gio, and verifying Japanese input
+
+Gio (gioui.org) was adopted for display and input. The comparison with the other candidate, SDL3:
+
+| | Gio | SDL3 |
+| --- | --- | --- |
+| Japanese input (IME) | A finished Editor widget is included | Must be built by hand |
+| Text shaping | Easy to share with the engine | Needs separate work |
+| Distribution | A single pure-Go binary | C libraries must be bundled |
+| Track record / longevity | Still developing | Overwhelmingly larger |
+
+The deciding factor was the IME: a browser whose address bar and form fields cannot take Japanese input is not practical.
+
+Before adopting it, we verified end-to-end on a virtual Linux setup (Xvfb + IBus + Mozc) that synthetic key input into Gio's Editor produced "nihongo" → 「にほんご」 and "kanji" → conversion → a committed 「感じ」. Gotchas found on the way:
+
+- If `XMODIFIERS` does not contain `@im=ibus`, the editor silently fails to connect to IBus
+- mozc_server refuses to run as root (a test user is needed)
+- With synthetic input, Space did not act as the conversion key; the Henkan key started conversion. Conversion with Space on a real Mac keyboard remains unverified
+
+## 2. First display — drawing commands to Gio vector operations
+
+internal/giobackend translates the engine's output (the item list of a layout.Page) into Gio drawing operations, and cmd/gio-viewer shows them in a window. It started as an experiment that pasted the engine's PNG output into the window and scrolled it, then moved to a vector backend that draws glyph outlines directly.
+
+Links worked almost for free: the engine already emitted `Page.Links` (the list of link rectangles), so adding hit-testing was enough to navigate.
+
+As a side discovery, `<hr>` drew nothing. The cause: the UA stylesheet had no rule for hr, so as an inline element it produced no item. Adding `hr { display: block; margin: 0.5em auto; border: 1px inset #808080 }` to the UA defaults fixed it (upstream Issue #79 / PR #80).
+
+## 3. Networking — the "localize" approach
+
+Instead of teaching the engine about the network, fetching completes on the loader side. internal/netload:
+
+1. Fetches the page and converts its character encoding to UTF-8
+2. Fetches linked CSS and inlines it as `<style>`; also fetches what CSS `url()` references, such as images
+3. Writes the fetched resources to a temporary folder as files, and rewrites the references in the HTML to those local files
+4. Hands the result to the existing local-file pipeline, unchanged
+
+The viewer navigates for real on link clicks and keeps a history with Back (Alt+Left). Problems hit here:
+
+- **A loaded page never appears**: a stationary Gio window gets no FrameEvent, so a finished asynchronous load is never drawn. Calling `w.Invalidate()` on completion is required
+- **When history commits**: a page that failed to load must not enter the history, so the history index only advances once a load has succeeded and been applied to the screen
+- **Plain-text logging of clicked URLs**: the early implementation wrote click targets to a log file; that is poor for privacy and was removed
+
+## 4. Reworking the plan — splitting a big plan into small issues
+
+By the time networking worked, a rough route existed — cookies → forms → cache → JavaScript — but before implementing it, the whole plan was reviewed (Claude Code Opus) and corrected against the actual code. The main corrections:
+
+- **Order change**: the cache is not a prerequisite for forms (and is the hardest part), so it moved after forms
+- **Cookie persistence redesign**: the original idea, "save the cookiejar as JSON", is impossible — the standard library's cookiejar has no export API. It was replaced with recording Set-Cookie headers at the transport layer and replaying them into a fresh jar at startup
+- **Build tag name**: the JavaScript tag first proposed, `js`, collides with GOOS=js, so it became `asagao_js`
+- **Scope of the first forms step**: MediaWiki's login needs a hidden token, so "hidden and password are in from the start"
+
+The plan lives in Issue #2, split into small per-feature issues #3–#22. Since then the rhythm is one issue, one PR.
+
+## 5. Cookies — wiring the jar, then persistence
+
+- C-1: the standard cookiejar (with publicsuffix) became the default client, shared between the page and its subresources
+- C-2: Set-Cookie headers are recorded by a RoundTripper and saved to a file (0600, atomic replacement, only cookies with an expiry), then replayed into the jar at startup
+
+Discoveries and problems on the way:
+
+- **Loopback is a secure context**: Go's jar treats 127.0.0.1 as a secure context, so Secure cookies are sent over plain http to it. The Secure test had to dial the test server under a different host name on purpose
+- **A cookie lost at exit**: saving was debounced by 200ms, so a cookie set just before quitting could be lost before it was written; a review caught this. A FlushPending call on exit was added
+- **Record-key mismatch**: host-only cookies and `Domain=<host>` cookies landed in separate records, and a stale value could come back. The key now matches the jar's own identity (name, domain, path)
+
+The end-to-end check used a local server that sets a cookie: the first launch stored it, and a second launch (a fresh process) sent it back, confirmed on screen.
+
+## 6. Drawing forms — controls as replaced elements
+
+The engine drew no form controls at all (zero size). In F-1, input / select / textarea / button are laid out as inline replaced elements, following the `<img>` mechanism, and drawn statically from the existing drawing primitives only (fills, lines, rounded strokes, text). Because no new drawing command was introduced, they appear in PDF, PNG and Gio output alike.
+
+- Text fields show their value, passwords are masked, checkboxes and radios show their state, selects show the selected option, buttons show their label. An empty value shows the placeholder in gray
+- Sizes come from the size / cols / rows attributes and font metrics; a CSS width / height wins, under the same rules as images
+- input type=hidden draws nothing
+
+Problems fixed in review:
+
+- **Negative rectangles at tiny sizes**: with CSS such as width: 2pt, the inner mark's size went negative and produced invalid drawing commands. Derived inner sizes are now clamped at zero, and a mark that does not fit is not drawn
+- **hidden counted as content**: the whitespace test treated hidden inputs as content; that was fixed. The related observation — a paragraph holding only a hidden input still leaves its paragraph margins — turned out to be the engine's general empty-block behavior (an empty paragraph behaves the same), not something specific to hidden inputs; that was verified by isolation
+
+## 7. Exposing the controls — layout.Page.Controls
+
+For the viewer to overlay Gio widgets on the controls, it needs to know which node was drawn where on the page. F-2 added `Page.Controls`, carried through pagination by a dedicated primitive, the same mechanism as Links. Each Control holds the DOM node, its kind, and its page-relative rectangle.
+
+Hidden inputs are not drawn. At first they were collected as a side effect of the sizing function; a review pointed out that this misses hidden inputs under a display:none ancestor and breaks document order, so collection was rewritten as a direct walk of the document tree. The API contract — Controls on each page are in document order, and hidden inputs ride on the first page with a zero rectangle, mixed in by document order — is written in the type's comment.
+
+## 8. Building a submission — internal/form
+
+F-3 is a pure package, internal/form, that builds what a browser would send when a submit button is pressed (sending itself is F-5).
+
+- Form-owner resolution (the form attribute, then the nearest ancestor form)
+- Collecting the successful controls: disabled controls, descendants of a disabled fieldset (except inside its first legend), unchecked checkboxes and radios, and submit buttons that were not pressed are excluded. A select contributes its selected options; an image submitter contributes name.x / name.y
+- Encodings: GET (the query is replaced, the fragment dropped), application/x-www-form-urlencoded, and text/plain. Newlines are normalized to CRLF
+- multipart/form-data is deferred to F-6 and returns a dedicated error at this stage
+- An Edits value (overrides for values and checked states) is provided so F-4 onward can plug the viewer's edited state in
+
+## 9. How the work runs — implementation vs. verification, mutation testing
+
+The working pattern of this project:
+
+- Implementation is delegated to Claude Code Sonnet or Codex Terra; the other side concentrates on verification
+- Before a PR is opened, tests are made thorough, and **mutation testing** (deliberately breaking the implementation and confirming the tests fail) exposes tests that cannot detect anything
+- Reviews are done by a different model (agy, Codex Terra, Codex Sol); findings are never taken at face value — each is checked against the real code and by experiment before being fixed. Some findings turn out to be only partly right, or to be pre-existing engine behavior (the hidden-input case in section 6)
+- Merging a PR requires the user's approval; after merging, the result is verified on main itself
+
+## 10. Collected pitfalls
+
+- **Missing vulkan/vulkan.h broke the tests**: merely importing Gio needed a C header in some environments. The GUI moved behind the `browser` build tag so a plain `go test ./...` passes (builds use `-tags 'novulkan browser'`)
+- **An unsplittable oversized block stays on page 1**: pagination only adds pages at break opportunities. A 2000pt empty div does not move to page 2; a test that needs a second page must stack paragraphs
+- **Text items split at element boundaries**: when verifying "the layout did not change", compare glyph positions (baselines and start positions), not item counts
+- **The cookiejar has no export API**: see section 5. What the standard library can and cannot do must be checked against the real thing at planning time
+
+## 11. Where things stand, and what remains
+
+Working:
+
+- Page display (vector drawing, scrolling, link navigation, history)
+- Network fetching (CSS and image loading, character-encoding conversion, redirects)
+- Cookie sending, receiving, and persistence
+- Form control drawing, and control geometry exposure (Page.Controls)
+- Form submission building (internal/form)
+
+Next (the Issue #2 plan):
+
+- F-4: overlay Gio Editors and other widgets on the controls, so they can actually be typed into and selected
+- F-5: actually send what internal/form builds, and verify a login end to end (MediaWiki and the like)
+- F-6: multipart/form-data (file upload)
+- K-1–K-4: HTTP caching
+- J-0–J-5: JavaScript (goja hidden behind the `asagao_js` tag)
+
+The binary size, measured when networking landed, was 17.4MB (12.4MB stripped, 5.1MB gzipped).
