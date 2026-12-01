@@ -141,13 +141,37 @@ F-3 では、送信ボタンが押されたときに「ブラウザが何を送�
 - クッキーの送受信と永続化
 - フォーム部品の描画と、部品位置の公開（Page.Controls）
 - フォーム送信内容の組み立て（internal/form）
+- ビューアでのテキスト入力（F-4）
+- ビューアでの checkbox / radio のクリック操作と、internal/form の状態モデル（F-5）
 
 これから（Issue #2 の計画）:
 
-- F-4: 部品の上に Gio の Editor などを重ねて、実際に入力・選択できるようにする
-- F-5: internal/form の結果を実際に送信し、ログインの通し確認（MediaWiki など）をする
-- F-6: multipart/form-data（ファイルアップロード）
+- F-6: ビューアで select（ドロップダウン）を操作する
+- F-7（Issue #33）: internal/form の結果を実際に送信して遷移し、ログインの通し確認をする
+- multipart/form-data（ファイルアップロード）
 - K-1〜K-4: HTTP キャッシュ
 - J-0〜J-5: JavaScript（goja を `asagao_js` タグの内側に隠す）
 
 バイナリの大きさは、ネットワーク対応の時点で 17.4MB（strip 後 12.4MB、gzip 後 5.1MB）でした。
+
+## 12. どのモデルが何をしたか ― 委任の記録
+
+このプロジェクト自体が「AI モデルへ仕事を委任する実験」でもあるので、誰が何をしたかも記録の一部です。実行ごとのトークン数は残していないため、表には役割と回数を書き、手元にある数値として最新の Codex Sol レビューが 13,353 トークンでした。
+
+| 作業 | 実装 | レビュー |
+|---|---|---|
+| IME 検証、ベクター描画、ネットワーク対応（土台） | Muse | ネットワーク対応の PR は agy（Gemini 4 Neon）。条件を直してからマージ |
+| エンジンの `<hr>` 対応 | Codex Terra（下書き）を Muse が補正 | agy（Gemini 4 Neon） |
+| 計画の小 Issue への分割（4節） | ― | Claude Opus |
+| P0-1 リクエスト基盤（PR #23） | Claude Code Sonnet | Muse（検証とミューテーションテスト） |
+| P0-2 ナビゲーションモデル（PR #24） | Claude Code Sonnet | Codex Terra（指摘なし） |
+| C-1 クッキーの jar（PR #25） | Claude Code Sonnet | Muse（検証） |
+| C-2 クッキーの永続化（PR #26） | Claude Code Sonnet | Codex Terra（指摘3件を全件修正） |
+| F-1 フォーム描画（PR #27） | Claude Code Sonnet | Codex Sol（条件付き可→修正） |
+| F-2 Page.Controls（PR #28） | Claude Code Sonnet | Codex Sol（条件付き可→修正） |
+| F-3 送信の組み立て（PR #29） | Claude Code Sonnet | Codex Sol（1度「不可」。Issue 本文自体の誤りも直してマージ） |
+| 本書（PR #30） | Muse | Codex Sol（表現を事実に合わせて修正） |
+| F-4 ビューアのテキスト入力（PR #31） | Claude Code Sonnet | Codex Sol（条件付き可。必須条件の「ラベル除去を描画元ノードの一致にする」を実装） |
+| F-5 checkbox / radio（PR #32） | Claude Code Sonnet | レビュー待ち |
+
+通して、Muse（全体を進めるエージェント）が委任の指示書を書き、結果の検証（テスト、ミューテーションテスト、コードの読み直し、ヘッドレス X サーバーでの画面確認）、実装者やレビュアーの誤りの修正、マージと記録を担いました。形になった分担は、実装は Sonnet、重いレビューは Sol、手早いレビューは Terra、計画は Opus。そしてレビュアーの言うままに直すことはせず、指摘は必ず裏取りしてから反映する、という進め方です。
