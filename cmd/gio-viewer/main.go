@@ -33,6 +33,7 @@ import (
 
 	"github.com/kujirahand/html2pdf-go/internal/giobackend"
 	hlayout "github.com/kujirahand/html2pdf-go/internal/layout"
+	"github.com/kujirahand/html2pdf-go/internal/nav"
 	"github.com/kujirahand/html2pdf-go/internal/netload"
 )
 
@@ -134,8 +135,7 @@ func main() {
 type browserState struct {
 	page    loadedPage
 	byPage  map[int][]*linkClick
-	history []string
-	hIndex  int
+	hist    *nav.History
 	loading bool
 }
 
@@ -148,19 +148,14 @@ func (st *browserState) apply(lp loadedPage) {
 	for _, c := range lp.clicks {
 		st.byPage[c.page] = append(st.byPage[c.page], c)
 	}
-	if lp.goIndex >= 0 {
-		// 履歴内の移動は、読み込みが成功したここで初めて確定する。
-		// 失敗したら表示中のページとインデックスはそのまま残る。
-		st.hIndex = lp.goIndex
-	} else {
-		st.history = append(st.history[:st.hIndex+1], lp.loc)
-		st.hIndex = len(st.history) - 1
-	}
+	// 履歴は、読み込みが成功したここで初めて確定する。
+	// 失敗したら表示中のページとインデックスはそのまま残る。
+	st.hist.Commit(nav.Entry{URL: lp.loc}, lp.goIndex)
 	fmt.Printf("LOADED %q pages=%d\n", lp.loc, len(lp.doc.Pages))
 }
 
 func run(w *app.Window, first loadedPage) error {
-	st := &browserState{hIndex: -1}
+	st := &browserState{hist: nav.NewHistory()}
 	st.apply(first)
 	navCh := make(chan loadedPage, 1)
 	defer func() {
@@ -234,8 +229,10 @@ func run(w *app.Window, first loadedPage) error {
 				if !ok {
 					break
 				}
-				if ke, ok := ev.(key.Event); ok && ke.State == key.Press && !st.loading && st.hIndex > 0 {
-					navigate(st.history[st.hIndex-1], "", st.hIndex-1)
+				if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+					if e, idx, ok := st.hist.Back(); ok && !st.loading {
+						navigate(e.URL, "", idx)
+					}
 				}
 			}
 			// リンククリック処理
@@ -249,11 +246,6 @@ func run(w *app.Window, first loadedPage) error {
 						continue
 					}
 					href := strings.TrimSpace(c.link.Href)
-					fmt.Printf("CLICKED %q\n", href)
-					if f, err := os.OpenFile("clicked.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
-						fmt.Fprintln(f, href)
-						f.Close()
-					}
 					if strings.HasPrefix(href, "#") {
 						if id, err := url.PathUnescape(href[1:]); err == nil {
 							if t, ok := st.page.doc.Targets[id]; ok {
@@ -263,7 +255,7 @@ func run(w *app.Window, first loadedPage) error {
 						}
 						continue
 					}
-					if loc, frag, ok := resolveLink(st, href); ok {
+					if loc, frag, ok := nav.ResolveLink(st.page.base, st.page.fileDir, href); ok {
 						navigate(loc, frag, -1)
 					}
 				}
@@ -304,34 +296,4 @@ func run(w *app.Window, first loadedPage) error {
 			e.Frame(gtx.Ops)
 		}
 	}
-}
-
-// resolveLink turns a clicked href into a location to navigate to.
-// Web pages resolve against their URL; local pages resolve http(s)
-// URLs directly and relative paths against the current file.
-func resolveLink(st *browserState, href string) (loc, frag string, ok bool) {
-	if st.page.base != nil {
-		u, err := st.page.base.Parse(href)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
-			return "", "", false
-		}
-		frag = u.Fragment
-		u.Fragment = ""
-		return u.String(), frag, true
-	}
-	if strings.HasPrefix(href, "http://") || strings.HasPrefix(href, "https://") {
-		return href, "", true
-	}
-	if u, err := url.Parse(href); err == nil && u.Scheme != "" {
-		return "", "", false // mailto: など、ファイルでも Web でもないリンクは対象外
-	}
-	pathPart := href
-	if i := strings.Index(href, "#"); i >= 0 {
-		pathPart, frag = href[:i], href[i+1:]
-	}
-	p := filepath.Join(st.page.fileDir, pathPart)
-	if _, err := os.Stat(p); err != nil {
-		return "", "", false
-	}
-	return p, frag, true
 }
