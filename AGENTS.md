@@ -44,6 +44,9 @@
 | `markdown_test.go` | Markdown 変換のテスト |
 | `cmd/html2pdf/` | CLI ツール本体（`main.go`）。フラグはライブラリの `Options` に対応させる |
 | `cmd/md2pdf/` | Markdown 用 CLI（`main.go`）。`html2pdf` と同じフラグに `-css` を加えたもの |
+| `cmd/gio-viewer/` | アサガオブラウザ本体（`browser` タグ付きでのみビルド）。Gio ウィンドウでページを表示し、リンク遷移と履歴を持つ |
+| `internal/giobackend/` | レイアウト結果を Gio のベクター描画オペレーションへ変換するバックエンド |
+| `internal/netload/` | http/https のページとサブリソース（CSS・画像）を取得し、ローカルファイルへ書き換えてエンジンで読める形にする |
 | `internal/dom/` | HTML のパースと文書ツリーの構築 |
 | `internal/css/` | CSS のパース、セレクタ照合、カスケード、計算済みスタイルの生成。`supported.go` は警告用の対応一覧 |
 | `internal/warn/` | 警告の集計とソート |

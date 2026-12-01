@@ -18,16 +18,20 @@ Chromium も WebView も使わず、描画に C ライブラリも使いませ�
 - ベクター描画: 文字はグリフのアウトラインで描くので、ウィンドウの
   大きさによらずくっきり表示されます
 - マウスホイールでのスクロール
-- クリックできるリンク: 外部リンクは `clicked.log` に記録され、
-  ページ内 `#フラグメント` リンクは対象位置へジャンプします
+- クリックできるリンク: リンク先のページへ実際に遷移し（ローカル・
+  Web どちらも）、ページ内 `#フラグメント` リンクは対象位置へ
+  ジャンプ、Alt+Left で履歴を戻ります。クリックしたリンクは
+  `clicked.log` にも記録されます
+- ネットワーク通信: http/https のページを、スタイルシートと画像
+  ごと取得して表示します
 - 日本語の表示。日本語入力（IME）は Gio の Editor ウィジェットで
   変換・確定まで確認済みです（アドレスバーに使う予定）
 
 まだないもの:
 
-- ネットワーク通信 — 開けるのはローカルの HTML ファイルだけです
-- JavaScript
+- HTTP キャッシュとクッキー
 - フォームと、ページ内での文字入力
+- JavaScript（ビルド時に選べる任意機能として実装予定）
 - 描画の対応範囲は html2pdf-go エンジンに準じます。未対応の要素や
   CSS もまだあります
 
@@ -41,20 +45,23 @@ Chromium も WebView も使わず、描画に C ライブラリも使いませ�
   フォントを使います）
 
 ```sh
-go build -tags novulkan -o asagao-browser ./cmd/gio-viewer
+go build -tags 'novulkan browser' -o asagao-browser ./cmd/gio-viewer
 ```
 
 `novulkan` タグを付けると Vulkan ヘッダーなしでビルドでき、
-代わりに OpenGL で描画します。
+代わりに OpenGL で描画します。`browser` タグは GUI 本体の印です。
+既定のビルドからは外してあるので、通常の `go test ./...` は
+GUI のプラットフォームライブラリなしで実行できます。
 
 ## 実行
 
 ```sh
 ./asagao-browser sample/sample.html
+./asagao-browser https://example.com/
 ```
 
-引数にはローカルの HTML ファイルを指定します。クリックした外部リンクは、
-作業ディレクトリの `clicked.log` に追記されます。
+引数にはローカルの HTML ファイルか http/https の URL を指定します。
+クリックしたリンクは、作業ディレクトリの `clicked.log` に追記されます。
 
 ## 仕組み
 

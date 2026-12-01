@@ -1,0 +1,372 @@
+// Package netload fetches an http/https document and localizes it:
+// the HTML and its subresources (stylesheets, images, CSS url()
+// targets) are downloaded into a temporary directory and references
+// are rewritten to the local files, so the layout engine can render
+// the page entirely from local files.
+package netload
+
+import (
+	"crypto/sha1"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/charset"
+)
+
+const (
+	userAgent    = "Mozilla/5.0 (compatible; asagao-browser/0.1; +https://github.com/kujirahand/asagao-browser)"
+	maxHTMLBytes = 16 << 20
+	maxResBytes  = 32 << 20
+	maxResources = 200
+)
+
+// Document is a localized web page.
+type Document struct {
+	// Path is the local HTML file to render.
+	Path string
+	// Base is the final page URL after redirects; relative links in
+	// the page resolve against it.
+	Base *url.URL
+	// Failed lists subresource URLs that could not be downloaded.
+	// Their references are left as-is, so they render as missing.
+	Failed []string
+	// Cleanup removes the temporary directory.
+	Cleanup func()
+}
+
+var client = &http.Client{Timeout: 30 * time.Second}
+
+// fetchText GETs rawurl and returns the body charset-decoded to
+// UTF-8, the final URL after redirects, and the content type.
+// fetchRaw is the same without charset decoding, for binary files.
+func fetchText(rawurl string, limit int64) ([]byte, *url.URL, string, error) {
+	return fetch(rawurl, limit, true)
+}
+
+func fetchRaw(rawurl string, limit int64) ([]byte, *url.URL, string, error) {
+	return fetch(rawurl, limit, false)
+}
+
+func fetch(rawurl string, limit int64, decode bool) ([]byte, *url.URL, string, error) {
+	req, err := http.NewRequest(http.MethodGet, rawurl, nil)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("Accept", "text/html,application/xhtml+xml,text/css,image/*,*/*;q=0.8")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, nil, "", fmt.Errorf("http status %s", resp.Status)
+	}
+	ct := resp.Header.Get("Content-Type")
+	var r io.Reader = resp.Body
+	if decode {
+		r, err = charset.NewReader(resp.Body, ct)
+		if err != nil {
+			return nil, nil, "", err
+		}
+	}
+	body, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if int64(len(body)) > limit {
+		return nil, nil, "", fmt.Errorf("body exceeds %d bytes", limit)
+	}
+	return body, resp.Request.URL, ct, nil
+}
+
+// Load fetches rawurl and localizes it as described in the package
+// documentation.
+func Load(rawurl string) (*Document, error) {
+	body, base, _, err := fetchText(rawurl, maxHTMLBytes)
+	if err != nil {
+		return nil, err
+	}
+	root, err := html.Parse(strings.NewReader(string(body)))
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp("", "asagao-netload-")
+	if err != nil {
+		return nil, err
+	}
+	l := &loader{base: base, dir: dir, names: map[string]string{}}
+	l.collect(root)
+	l.downloadAll()
+	l.rewrite(root)
+
+	index := filepath.Join(dir, "index.html")
+	f, err := os.Create(index)
+	if err != nil {
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	if err := html.Render(f, root); err != nil {
+		f.Close()
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	if err := f.Close(); err != nil {
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	return &Document{
+		Path:    index,
+		Base:    base,
+		Failed:  l.failed,
+		Cleanup: func() { os.RemoveAll(dir) },
+	}, nil
+}
+
+// loader gathers subresource URLs, downloads them in parallel and
+// rewrites the tree to point at the local copies.
+type loader struct {
+	base   *url.URL
+	dir    string
+	names  map[string]string // absolute URL -> local file name
+	failed []string
+
+	cssNodes []*html.Node // <style> elements whose text needs url() rewriting
+	cssLinks []*html.Node // <link rel=stylesheet> elements to inline
+	imgNodes []*html.Node // <img> elements with a remote src
+	cssText  map[*html.Node]string
+}
+
+func (l *loader) resolve(ref string) (string, bool) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" || strings.HasPrefix(ref, "data:") || strings.HasPrefix(ref, "blob:") ||
+		strings.HasPrefix(ref, "javascript:") || strings.HasPrefix(ref, "#") {
+		return "", false
+	}
+	u, err := l.base.Parse(ref)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", false
+	}
+	return u.String(), true
+}
+
+func attr(n *html.Node, key string) (string, bool) {
+	for _, a := range n.Attr {
+		if a.Key == key {
+			return a.Val, true
+		}
+	}
+	return "", false
+}
+
+func setAttr(n *html.Node, key, val string) {
+	for i := range n.Attr {
+		if n.Attr[i].Key == key {
+			n.Attr[i].Val = val
+			return
+		}
+	}
+	n.Attr = append(n.Attr, html.Attribute{Key: key, Val: val})
+}
+
+func (l *loader) collect(root *html.Node) {
+	l.cssText = map[*html.Node]string{}
+	var walk func(n *html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode {
+			switch n.Data {
+			case "img":
+				if src, ok := attr(n, "src"); ok {
+					if abs, ok := l.resolve(src); ok {
+						l.names[abs] = ""
+						l.imgNodes = append(l.imgNodes, n)
+					}
+				}
+			case "link":
+				rel, _ := attr(n, "rel")
+				href, ok := attr(n, "href")
+				if ok && strings.Contains(strings.ToLower(rel), "stylesheet") {
+					if _, ok := l.resolve(href); ok {
+						l.cssLinks = append(l.cssLinks, n)
+					}
+				}
+			case "style":
+				if n.FirstChild != nil && n.FirstChild.Type == html.TextNode {
+					l.cssNodes = append(l.cssNodes, n)
+					l.registerCSSURLs(n.FirstChild.Data, l.base)
+				}
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(root)
+}
+
+// cssURLRe matches a CSS url() reference; group 1 is the URL without
+// quotes. (RE2 has no backreferences, so the quotes are matched loosely.)
+var cssURLRe = regexp.MustCompile(`url\(\s*['"]?([^)'"\s]+)['"]?\s*\)`)
+
+// registerCSSURLs records every downloadable url() target in css,
+// resolved against base (the stylesheet's own URL for linked CSS,
+// the page URL for inline styles).
+func (l *loader) registerCSSURLs(css string, base *url.URL) {
+	for _, m := range cssURLRe.FindAllStringSubmatch(css, -1) {
+		ref := strings.TrimSpace(m[1])
+		if ref == "" || strings.HasPrefix(ref, "data:") || strings.HasPrefix(ref, "#") {
+			continue
+		}
+		u, err := base.Parse(ref)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+			continue
+		}
+		l.names[u.String()] = ""
+	}
+}
+
+// rewriteCSSURLs replaces url() targets that were downloaded with
+// their local file names.
+func (l *loader) rewriteCSSURLs(css string, base *url.URL) string {
+	return cssURLRe.ReplaceAllStringFunc(css, func(s string) string {
+		m := cssURLRe.FindStringSubmatch(s)
+		u, err := base.Parse(strings.TrimSpace(m[1]))
+		if err != nil {
+			return s
+		}
+		if name, ok := l.names[u.String()]; ok && name != "" {
+			return "url(" + name + ")"
+		}
+		return s
+	})
+}
+
+func fileName(absURL string) string {
+	sum := sha1.Sum([]byte(absURL))
+	ext := path.Ext(strings.SplitN(absURL, "?", 2)[0])
+	if len(ext) > 6 || strings.ContainsAny(ext, "/\\") {
+		ext = ".bin"
+	}
+	if ext == "" {
+		ext = ".bin"
+	}
+	return fmt.Sprintf("%x%s", sum[:10], ext)
+}
+
+// downloadAll downloads every registered URL (and the linked
+// stylesheets, whose url() targets join the queue) with a small
+// worker pool.
+func (l *loader) downloadAll() {
+	// Fetch the stylesheets first: their url() targets extend the
+	// download set before the pool runs.
+	type cssJob struct {
+		node *html.Node
+		abs  string
+	}
+	var jobs []cssJob
+	for _, n := range l.cssLinks {
+		href, _ := attr(n, "href")
+		abs, _ := l.resolve(href)
+		jobs = append(jobs, cssJob{n, abs})
+	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, job := range jobs {
+		wg.Add(1)
+		go func(job cssJob) {
+			defer wg.Done()
+			body, final, _, err := fetchText(job.abs, maxResBytes)
+			if err != nil {
+				mu.Lock()
+				l.failed = append(l.failed, job.abs)
+				mu.Unlock()
+				return
+			}
+			css := string(body)
+			mu.Lock()
+			l.cssText[job.node] = css
+			l.registerCSSURLs(css, final)
+			mu.Unlock()
+		}(job)
+	}
+	wg.Wait()
+
+	urls := make([]string, 0, len(l.names))
+	for abs := range l.names {
+		urls = append(urls, abs)
+		if len(urls) >= maxResources {
+			break
+		}
+	}
+	sem := make(chan struct{}, 8)
+	for _, abs := range urls {
+		wg.Add(1)
+		go func(abs string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			body, _, _, err := fetchRaw(abs, maxResBytes)
+			if err != nil {
+				mu.Lock()
+				l.failed = append(l.failed, abs)
+				mu.Unlock()
+				return
+			}
+			name := fileName(abs)
+			if err := os.WriteFile(filepath.Join(l.dir, name), body, 0o644); err != nil {
+				mu.Lock()
+				l.failed = append(l.failed, abs)
+				mu.Unlock()
+				return
+			}
+			mu.Lock()
+			l.names[abs] = name
+			mu.Unlock()
+		}(abs)
+	}
+	wg.Wait()
+}
+
+// rewrite applies the localization to the tree: img src attributes
+// point at local files, linked stylesheets become inline <style>
+// elements, and CSS url() targets are rewritten.
+func (l *loader) rewrite(root *html.Node) {
+	for _, n := range l.imgNodes {
+		src, _ := attr(n, "src")
+		abs, ok := l.resolve(src)
+		if !ok {
+			continue
+		}
+		if name := l.names[abs]; name != "" {
+			setAttr(n, "src", name)
+		}
+	}
+	for _, n := range l.cssLinks {
+		css, ok := l.cssText[n]
+		if !ok {
+			continue // fetch failed: leave the link (the engine ignores remote CSS)
+		}
+		href, _ := attr(n, "href")
+		abs, _ := l.resolve(href)
+		cssBase, _ := url.Parse(abs)
+		style := &html.Node{Type: html.ElementNode, Data: "style"}
+		style.AppendChild(&html.Node{Type: html.TextNode, Data: l.rewriteCSSURLs(css, cssBase)})
+		n.Parent.InsertBefore(style, n)
+		n.Parent.RemoveChild(n)
+	}
+	for _, n := range l.cssNodes {
+		if n.FirstChild != nil {
+			n.FirstChild.Data = l.rewriteCSSURLs(n.FirstChild.Data, l.base)
+		}
+	}
+}
