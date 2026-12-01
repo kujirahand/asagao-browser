@@ -175,11 +175,33 @@ func TestHiddenInputDoesNotAffectLayout(t *testing.T) {
 	if !nearF(with, empty) {
 		t.Errorf("b at y=%v with hidden input, %v with an empty block", with, empty)
 	}
-	// Inline, a hidden input between words changes nothing either.
-	inWith := textY(t, run(t, `<p>a <input type="hidden" name="h"> b</p>`), "b")
-	inWithout := textY(t, run(t, `<p>a b</p>`), "b")
-	if !nearF(inWith, inWithout) {
-		t.Errorf("inline b at y=%v with hidden input, %v without", inWith, inWithout)
+	// Inline, a hidden input between words moves nothing either.
+	// (The text items themselves may split at the element boundary,
+	// as they do at any inline element; the glyphs stay in place, so
+	// compare the start position and the set of baselines.)
+	startAndBaselines := func(src string) (float64, map[float64]bool) {
+		items := textItems(run(t, src))
+		if len(items) == 0 {
+			t.Fatal("no text items")
+		}
+		ys := map[float64]bool{}
+		for _, ti := range items {
+			ys[ti.Y] = true
+		}
+		return items[0].X, ys
+	}
+	xWith, ysWith := startAndBaselines(`<p>a <input type="hidden" name="h"> b</p>`)
+	xWithout, ysWithout := startAndBaselines(`<p>a b</p>`)
+	if !nearF(xWith, xWithout) {
+		t.Errorf("inline text starts at x=%v with hidden input, %v without", xWith, xWithout)
+	}
+	if len(ysWith) != len(ysWithout) {
+		t.Fatalf("inline baselines = %v with hidden input, %v without", ysWith, ysWithout)
+	}
+	for y := range ysWith {
+		if !ysWithout[y] {
+			t.Errorf("baseline %v with hidden input not present without", y)
+		}
 	}
 }
 
