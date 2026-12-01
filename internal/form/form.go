@@ -1,0 +1,544 @@
+// Package form builds HTML form submissions: it collects a form's successful
+// controls into an entry list and encodes that list for a GET query or a POST
+// body. It never touches the network; sending the request is the caller's job.
+package form
+
+import (
+	"errors"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/kujirahand/html2pdf-go/internal/dom"
+)
+
+// Entry is one name/value pair of the entry list.
+type Entry struct{ Name, Value string }
+
+// Edits carries values the viewer changed since the document was parsed. A
+// nil *Edits, or a missing key, means the document's own value is used.
+type Edits struct {
+	Value   map[*dom.Node]string
+	Checked map[*dom.Node]bool
+	// Selected overrides option selection, keyed by option element. If any
+	// option of a select is registered, that select's selection is decided by
+	// the map alone (an unregistered option is unselected).
+	Selected map[*dom.Node]bool
+	// Click holds the click position of an image submitter. An image submitter
+	// without an entry (for example a keyboard submission) reports 0, 0.
+	Click map[*dom.Node]Point
+}
+
+// Point is a click position in an image submitter, in CSS pixels.
+type Point struct{ X, Y int }
+
+func (e *Edits) selected(o *dom.Node) (bool, bool) {
+	if e == nil {
+		return false, false
+	}
+	s, ok := e.Selected[o]
+	return s, ok
+}
+
+func (e *Edits) click(n *dom.Node) Point {
+	if e == nil {
+		return Point{}
+	}
+	return e.Click[n]
+}
+
+func (e *Edits) value(n *dom.Node) (string, bool) {
+	if e == nil {
+		return "", false
+	}
+	v, ok := e.Value[n]
+	return v, ok
+}
+
+func (e *Edits) checked(n *dom.Node) (bool, bool) {
+	if e == nil {
+		return false, false
+	}
+	c, ok := e.Checked[n]
+	return c, ok
+}
+
+// Owner returns the form owner of the control n: the form that n's form
+// attribute names, otherwise the nearest ancestor form, otherwise nil. A form
+// attribute that names no form element yields nil.
+func Owner(doc *dom.Document, n *dom.Node) *dom.Node {
+	if id, ok := n.Attr["form"]; ok {
+		if doc == nil || doc.Body == nil || id == "" {
+			return nil
+		}
+		if f := findByID(doc.Body, id); f != nil && f.Tag == "form" {
+			return f
+		}
+		return nil
+	}
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.Tag == "form" {
+			return p
+		}
+	}
+	return nil
+}
+
+func findByID(n *dom.Node, id string) *dom.Node {
+	if !n.IsText() && n.Attr["id"] == id {
+		return n
+	}
+	for _, c := range n.Children {
+		if f := findByID(c, id); f != nil {
+			return f
+		}
+	}
+	return nil
+}
+
+// Entries collects the successful controls of form in document order.
+// submitter is the submit button that was pressed, or nil for an implicit
+// submission.
+func Entries(doc *dom.Document, form, submitter *dom.Node, edits *Edits) []Entry {
+	var out []Entry
+	if doc == nil || doc.Body == nil || form == nil {
+		return nil
+	}
+	var walk func(n *dom.Node)
+	walk = func(n *dom.Node) {
+		if n.IsText() {
+			return
+		}
+		switch n.Tag {
+		case "datalist":
+			// Controls inside a datalist are barred from submission.
+			return
+		case "input", "select", "textarea", "button":
+			if Owner(doc, n) == form {
+				out = appendControl(out, n, submitter, edits)
+			}
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(doc.Body)
+	return out
+}
+
+func appendControl(out []Entry, n, submitter *dom.Node, edits *Edits) []Entry {
+	if _, ok := n.Attr["disabled"]; ok || inDisabledFieldset(n) {
+		return out
+	}
+	name := n.Attr["name"]
+	switch n.Tag {
+	case "button":
+		if name == "" || n != submitter {
+			return out
+		}
+		switch buttonType(n) {
+		case "submit":
+			return append(out, Entry{name, n.Attr["value"]})
+		}
+		return out
+	case "textarea":
+		if name == "" {
+			return out
+		}
+		v, ok := edits.value(n)
+		if !ok {
+			v = textareaValue(n)
+		}
+		out = append(out, Entry{name, v})
+		return appendDirname(out, n)
+	case "select":
+		if name == "" {
+			return out
+		}
+		for _, v := range selectedValues(n, edits) {
+			out = append(out, Entry{name, v})
+		}
+		return out
+	}
+
+	// input
+	typ := inputType(n)
+	switch typ {
+	case "button", "reset":
+		return out
+	case "file":
+		// The viewer cannot select files, so a file input always submits as
+		// an empty file name. Multipart (F-6) will need a real file part.
+		if name == "" {
+			return out
+		}
+		return append(out, Entry{name, ""})
+	case "submit":
+		if n != submitter || name == "" {
+			return out
+		}
+		return append(out, Entry{name, n.Attr["value"]})
+	case "image":
+		if n != submitter {
+			return out
+		}
+		px, py := "x", "y"
+		if name != "" {
+			px, py = name+".x", name+".y"
+		}
+		pt := edits.click(n)
+		return append(out, Entry{px, strconv.Itoa(pt.X)}, Entry{py, strconv.Itoa(pt.Y)})
+	case "checkbox", "radio":
+		if name == "" {
+			return out
+		}
+		checked, ok := edits.checked(n)
+		if !ok {
+			_, checked = n.Attr["checked"]
+		}
+		if !checked {
+			return out
+		}
+		v, ok := n.Attr["value"]
+		if !ok {
+			v = "on"
+		}
+		return append(out, Entry{name, v})
+	}
+	if name == "" {
+		return out
+	}
+	v, ok := edits.value(n)
+	if !ok {
+		v = n.Attr["value"]
+	}
+	if typ == "hidden" && name == "_charset_" {
+		// The value is the submission's encoding name; this package always
+		// encodes as UTF-8. An explicit value attribute or edit wins.
+		if _, has := n.Attr["value"]; !has && !ok {
+			v = "UTF-8"
+		}
+	}
+	out = append(out, Entry{name, v})
+	if typ != "hidden" {
+		out = appendDirname(out, n)
+	}
+	return out
+}
+
+// appendDirname adds the dirname entry that follows a control carrying a
+// non-empty dirname attribute: the attribute's value as name, the control's
+// directionality as value.
+func appendDirname(out []Entry, n *dom.Node) []Entry {
+	dn := n.Attr["dirname"]
+	if dn == "" {
+		return out
+	}
+	return append(out, Entry{dn, direction(n)})
+}
+
+// direction returns "rtl" if n or the nearest ancestor with a dir attribute
+// says rtl, and "ltr" otherwise. dir=auto needs bidirectional text detection,
+// which is not done here; it is approximated as "ltr".
+func direction(n *dom.Node) string {
+	for p := n; p != nil; p = p.Parent {
+		if p.IsText() {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(p.Attr["dir"])) {
+		case "rtl":
+			return "rtl"
+		case "ltr":
+			return "ltr"
+		}
+	}
+	return "ltr"
+}
+
+func inputType(n *dom.Node) string {
+	return strings.ToLower(strings.TrimSpace(n.Attr["type"]))
+}
+
+// buttonType returns "submit", "reset" or "button"; a missing or unknown type
+// is "submit".
+func buttonType(n *dom.Node) string {
+	switch t := strings.ToLower(strings.TrimSpace(n.Attr["type"])); t {
+	case "reset", "button":
+		return t
+	}
+	return "submit"
+}
+
+// isSubmitButton reports whether n can submit a form.
+func isSubmitButton(n *dom.Node) bool {
+	switch n.Tag {
+	case "button":
+		return buttonType(n) == "submit"
+	case "input":
+		t := inputType(n)
+		return t == "submit" || t == "image"
+	}
+	return false
+}
+
+// inDisabledFieldset reports whether n sits inside a disabled fieldset,
+// excluding descendants of that fieldset's first legend child.
+func inDisabledFieldset(n *dom.Node) bool {
+	prev := n
+	for p := n.Parent; p != nil; prev, p = p, p.Parent {
+		if p.Tag != "fieldset" {
+			continue
+		}
+		if _, ok := p.Attr["disabled"]; !ok {
+			continue
+		}
+		var legend *dom.Node
+		for _, c := range p.Children {
+			if c.Tag == "legend" {
+				legend = c
+				break
+			}
+		}
+		if prev != legend {
+			return true
+		}
+	}
+	return false
+}
+
+// textareaValue returns the textarea's child text. The HTML parser already
+// drops the single newline that may follow the start tag, so it is not
+// stripped a second time here.
+func textareaValue(n *dom.Node) string {
+	var sb strings.Builder
+	collectText(n, &sb)
+	return sb.String()
+}
+
+func collectText(n *dom.Node, sb *strings.Builder) {
+	for _, c := range n.Children {
+		if c.IsText() {
+			sb.WriteString(c.Text)
+		} else {
+			collectText(c, sb)
+		}
+	}
+}
+
+// selectedValues returns the values of the selected, enabled options of a
+// select element.
+func selectedValues(sel *dom.Node, edits *Edits) []string {
+	_, multiple := sel.Attr["multiple"]
+	var opts []*dom.Node
+	var find func(n *dom.Node)
+	find = func(n *dom.Node) {
+		for _, c := range n.Children {
+			switch c.Tag {
+			case "option":
+				opts = append(opts, c)
+			case "optgroup":
+				find(c)
+			}
+		}
+	}
+	find(sel)
+
+	overridden := false
+	for _, o := range opts {
+		if _, ok := edits.selected(o); ok {
+			overridden = true
+			break
+		}
+	}
+	var selected []*dom.Node
+	for _, o := range opts {
+		var on bool
+		if overridden {
+			on, _ = edits.selected(o)
+		} else {
+			_, on = o.Attr["selected"]
+		}
+		if on {
+			selected = append(selected, o)
+		}
+	}
+	if !multiple {
+		if len(selected) > 1 {
+			selected = selected[len(selected)-1:]
+		} else if len(selected) == 0 {
+			// A single-choice select with nothing marked shows its first
+			// non-disabled option.
+			for _, o := range opts {
+				if !optionDisabled(o) {
+					selected = []*dom.Node{o}
+					break
+				}
+			}
+		}
+	}
+	var vals []string
+	for _, o := range selected {
+		if optionDisabled(o) {
+			continue
+		}
+		v, ok := o.Attr["value"]
+		if !ok {
+			var sb strings.Builder
+			collectText(o, &sb)
+			v = strings.Join(strings.Fields(sb.String()), " ")
+		}
+		vals = append(vals, v)
+	}
+	return vals
+}
+
+func optionDisabled(o *dom.Node) bool {
+	if _, ok := o.Attr["disabled"]; ok {
+		return true
+	}
+	if g := o.Parent; g != nil && g.Tag == "optgroup" {
+		_, ok := g.Attr["disabled"]
+		return ok
+	}
+	return false
+}
+
+// Submission is a fully built form request, ready to send.
+type Submission struct {
+	Method      string // "GET" or "POST"
+	URL         string
+	ContentType string // empty for GET
+	Body        []byte // nil for GET
+}
+
+// ErrMultipart is returned for enctype multipart/form-data, which is not
+// supported yet (F-6).
+var ErrMultipart = errors.New("form: multipart/form-data is not supported yet")
+
+// ErrDialog is returned for method=dialog, which submits nothing.
+var ErrDialog = errors.New("form: method=dialog does not submit")
+
+// Build assembles the request for submitting form. base is the document URL
+// that a missing or relative action resolves against.
+func Build(doc *dom.Document, base string, form, submitter *dom.Node, edits *Edits) (Submission, error) {
+	if form == nil {
+		return Submission{}, errors.New("form: nil form")
+	}
+	// A submitter only counts if it really is one of this form's submit
+	// buttons.
+	if submitter != nil && (!isSubmitButton(submitter) || Owner(doc, submitter) != form) {
+		submitter = nil
+	}
+	attr := func(formAttr, submitterAttr string) (string, bool) {
+		if submitter != nil {
+			if v, ok := submitter.Attr[submitterAttr]; ok {
+				return v, true
+			}
+		}
+		v, ok := form.Attr[formAttr]
+		return v, ok
+	}
+
+	method, _ := attr("method", "formmethod")
+	switch strings.ToLower(strings.TrimSpace(method)) {
+	case "dialog":
+		return Submission{}, ErrDialog
+	case "post":
+		method = "POST"
+	default:
+		method = "GET"
+	}
+
+	action, _ := attr("action", "formaction")
+	action = strings.TrimSpace(action)
+	baseURL, err := url.Parse(base)
+	if err != nil {
+		return Submission{}, err
+	}
+	target := baseURL
+	if action != "" {
+		ref, err := url.Parse(action)
+		if err != nil {
+			return Submission{}, err
+		}
+		target = baseURL.ResolveReference(ref)
+	}
+	u := *target
+
+	entries := Entries(doc, form, submitter, edits)
+
+	if method == "GET" {
+		u.RawQuery = encodeURL(entries)
+		u.ForceQuery = false
+		return Submission{Method: "GET", URL: u.String()}, nil
+	}
+
+	enctype, _ := attr("enctype", "formenctype")
+	switch strings.ToLower(strings.TrimSpace(enctype)) {
+	case "multipart/form-data":
+		return Submission{}, ErrMultipart
+	case "text/plain":
+		return Submission{Method: "POST", URL: u.String(), ContentType: "text/plain", Body: []byte(encodePlain(entries))}, nil
+	}
+	return Submission{
+		Method:      "POST",
+		URL:         u.String(),
+		ContentType: "application/x-www-form-urlencoded",
+		Body:        []byte(encodeURL(entries)),
+	}, nil
+}
+
+// normalizeNewlines converts every CR, LF and CRLF to CRLF.
+func normalizeNewlines(s string) string {
+	if !strings.ContainsAny(s, "\r\n") {
+		return s
+	}
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	return strings.ReplaceAll(s, "\n", "\r\n")
+}
+
+// encodeURL encodes entries as application/x-www-form-urlencoded.
+func encodeURL(entries []Entry) string {
+	var sb strings.Builder
+	for i, e := range entries {
+		if i > 0 {
+			sb.WriteByte('&')
+		}
+		percentEncode(&sb, normalizeNewlines(e.Name))
+		sb.WriteByte('=')
+		percentEncode(&sb, normalizeNewlines(e.Value))
+	}
+	return sb.String()
+}
+
+func percentEncode(sb *strings.Builder, s string) {
+	const hex = "0123456789ABCDEF"
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9',
+			c == '*', c == '-', c == '.', c == '_':
+			sb.WriteByte(c)
+		case c == ' ':
+			sb.WriteByte('+')
+		default:
+			sb.WriteByte('%')
+			sb.WriteByte(hex[c>>4])
+			sb.WriteByte(hex[c&15])
+		}
+	}
+}
+
+// encodePlain encodes entries as text/plain: one name=value line per entry,
+// each terminated by CRLF, with no escaping.
+func encodePlain(entries []Entry) string {
+	var sb strings.Builder
+	for _, e := range entries {
+		sb.WriteString(normalizeNewlines(e.Name))
+		sb.WriteByte('=')
+		sb.WriteString(normalizeNewlines(e.Value))
+		sb.WriteString("\r\n")
+	}
+	return sb.String()
+}

@@ -48,6 +48,7 @@
 | `internal/giobackend/` | レイアウト結果を Gio のベクター描画オペレーションへ変換するバックエンド |
 | `internal/netload/` | http/https のページとサブリソース（CSS・画像）を取得し、ローカルファイルへ書き換えてエンジンで読める形にする |
 | `internal/dom/` | HTML のパースと文書ツリーの構築 |
+| `internal/form/` | フォーム送信の entry list 構築と符号化（urlencoded / text/plain）。送信（ネットワーク）はしない |
 | `internal/css/` | CSS のパース、セレクタ照合、カスケード、計算済みスタイルの生成。`supported.go` は警告用の対応一覧 |
 | `internal/warn/` | 警告の集計とソート |
 | `warn.go` | 警告の公開 API と収集処理 |
