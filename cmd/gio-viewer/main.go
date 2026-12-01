@@ -111,7 +111,7 @@ func run(w *app.Window, doc *giobackend.Document, clicks []*linkClick) error {
 				clip.Rect{Max: gtx.Constraints.Max}.Op())
 			if pending != nil {
 				list.Position.First = pending.Page
-				list.Position.Offset = -int(pending.Y*float64(lastK)) + 10
+				list.Position.Offset = max(int(pending.Y*float64(lastK))-10, 0)
 				pending = nil
 			}
 			list.Layout(gtx, len(doc.Pages), func(gtx layout.Context, i int) layout.Dimensions {
