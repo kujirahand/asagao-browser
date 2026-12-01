@@ -10,9 +10,11 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"image"
 	"image/color"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -36,6 +38,22 @@ import (
 	"github.com/kujirahand/html2pdf-go/internal/nav"
 	"github.com/kujirahand/html2pdf-go/internal/netload"
 )
+
+// loader は全ページ読み込みで共有する Loader です。クッキーを永続化できれば
+// それを使い、できなければ（保存先を作れない等）通常の Loader にフォールバックします。
+var loader = newLoader()
+
+func newLoader() *netload.Loader {
+	p, err := netload.DefaultCookiePath()
+	if err == nil {
+		var c *http.Client
+		if c, err = netload.NewPersistentClient(p); err == nil {
+			return &netload.Loader{Client: c}
+		}
+	}
+	fmt.Fprintf(os.Stderr, "cookie persistence disabled: %v\n", err)
+	return &netload.Loader{}
+}
 
 type linkClick struct {
 	click *gesture.Click
@@ -69,7 +87,7 @@ func loadLocation(loc, frag string, goIndex int) loadedPage {
 	}
 	var path string
 	if strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://") {
-		nd, err := netload.Load(loc)
+		nd, err := loader.Load(context.Background(), netload.Request{URL: loc})
 		if err != nil {
 			lp.err = err
 			return lp
@@ -159,6 +177,8 @@ func run(w *app.Window, first loadedPage) error {
 	st.apply(first)
 	navCh := make(chan loadedPage, 1)
 	defer func() {
+		// 終了直前に受け取ったクッキーも保存する（保存のデバウンス待ちをしない）。
+		netload.FlushPending(loader.Client)
 		// 終了時に一時フォルダを残さない（表示中＋読み込み完了済みの分）。
 		if st.page.cleanup != nil {
 			st.page.cleanup()
