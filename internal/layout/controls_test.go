@@ -158,3 +158,13 @@ func TestControlsSelectTextareaButton(t *testing.T) {
 		t.Errorf("Kinds = %s", got)
 	}
 }
+
+func TestControlFontSize(t *testing.T) {
+	pages := run(t, `<input type="text" style="font-size:20pt">`)
+	if len(pages) != 1 || len(pages[0].Controls) != 1 {
+		t.Fatalf("pages/controls = %d/%d", len(pages), len(pages[0].Controls))
+	}
+	if got := pages[0].Controls[0].FontSize; !nearF(got, 20) {
+		t.Errorf("FontSize = %v, want 20", got)
+	}
+}

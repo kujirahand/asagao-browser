@@ -40,6 +40,7 @@ type Page struct {
 	Width, Height float64 // pt
 	Call          op.CallOp
 	Links         []layout.Link
+	Controls      []layout.Control
 	ops           *op.Ops // Call の参照先を生かし続けるため保持する
 }
 
@@ -133,7 +134,11 @@ func (b *builder) record(p *layout.Page) (*Page, error) {
 	rec := op.Record(ops)
 	// ページ背景（白）
 	b.fillRect(ops, 0, 0, p.Width, p.Height, color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff})
+	editors := editorNodes(p.Controls)
 	for _, it := range p.Items {
+		if ti, ok := it.(layout.TextItem); ok && replacedByEditor(editors, ti) {
+			continue // ビューアが Gio の Editor を重ねて描く
+		}
 		b.item(ops, it)
 	}
 	for len(b.clips) > 0 {
@@ -141,7 +146,38 @@ func (b *builder) record(p *layout.Page) (*Page, error) {
 		b.clips = b.clips[:len(b.clips)-1]
 		s.Pop()
 	}
-	return &Page{Width: p.Width, Height: p.Height, Call: rec.Stop(), Links: p.Links, ops: ops}, nil
+	return &Page{Width: p.Width, Height: p.Height, Call: rec.Stop(), Links: p.Links, Controls: p.Controls, ops: ops}, nil
+}
+
+// EditorBacked は、ビューアがエンジンの静的描画の代わりに Gio の Editor で
+// 置き換える部品かどうかを返します。kind は layout.Control.Kind です。
+// エンジンがテキストとして描く部品（テキスト系と未知の type）と textarea が対象です。
+func EditorBacked(kind string) bool {
+	switch kind {
+	case "checkbox", "radio", "submit", "reset", "button", "image", "select", "hidden",
+		"file", "date", "month", "week", "time", "datetime-local", "range", "color":
+		return false
+	}
+	return true
+}
+
+// editorNodes は、EditorBacked な部品のノード集合を返します。
+func editorNodes(cs []layout.Control) map[*dom.Node]bool {
+	m := make(map[*dom.Node]bool, len(cs))
+	for _, c := range cs {
+		if EditorBacked(c.Kind) {
+			m[c.Node] = true
+		}
+	}
+	return m
+}
+
+// replacedByEditor は、その文字が Editor で置き換える部品自身のラベル
+// かどうかを返します。判定は座標ではなく、文字がどのノードから描かれたか
+// （layout.TextItem.Control）で行うので、部品に重なった通常テキストは
+// 消えません。
+func replacedByEditor(editors map[*dom.Node]bool, it layout.TextItem) bool {
+	return it.Control != nil && editors[it.Control]
 }
 
 func (b *builder) item(ops *op.Ops, it layout.Item) {

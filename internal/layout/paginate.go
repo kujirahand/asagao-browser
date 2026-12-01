@@ -42,7 +42,7 @@ func (l *layouter) paginate() []*Page {
 			pages[k].Links = append(pages[k].Links, Link{Href: p.text, X: p.x, Y: p.y + off(k), W: p.w, H: p.h})
 		case pControl:
 			k := pageOf(p.y)
-			pages[k].Controls = append(pages[k].Controls, Control{Node: p.node, Kind: p.text, X: p.x, Y: p.y + off(k), W: p.w, H: p.h})
+			pages[k].Controls = append(pages[k].Controls, Control{Node: p.node, Kind: p.text, X: p.x, Y: p.y + off(k), W: p.w, H: p.h, FontSize: p.fs})
 		case pTarget:
 			k := pageOf(p.w)
 			pages[k].Targets = append(pages[k].Targets, Target{ID: p.id, Title: p.text, Level: p.level, X: p.x, Y: max(p.y, starts[k]) + off(k)})
@@ -73,7 +73,7 @@ func (l *layouter) paginate() []*Page {
 		case pText:
 			k := pageOf(p.y)
 			pages[k].Items = append(pages[k].Items, TextItem{Text: p.text, X: p.x, Y: p.y + off(k), Size: p.size,
-				Bold: p.bold, Italic: p.italic, Face: p.face, Color: p.color, Underline: p.underline})
+				Bold: p.bold, Italic: p.italic, Face: p.face, Color: p.color, Underline: p.underline, Control: p.node})
 		case pImage:
 			k := pageOf(p.y)
 			pages[k].Items = append(pages[k].Items, ImageItem{Src: p.src, Dir: p.dir, X: p.x, Y: p.y + off(k), W: p.w, H: p.h})

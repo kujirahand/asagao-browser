@@ -217,7 +217,7 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 			return
 		}
 		l.emit(prim{kind: pText, x: tx, y: baseline, text: s, size: fs, bold: st.Bold(), italic: st.Italic(),
-			face: face, color: textColor})
+			face: face, color: textColor, node: c.node})
 	}
 	asc, desc := face.LineAscent(fs), face.LineDescent(fs)
 	middle := y + h/2 + (asc-desc)/2

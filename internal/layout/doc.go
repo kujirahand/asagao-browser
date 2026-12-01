@@ -80,6 +80,9 @@ type TextItem struct {
 	Face      *text.Face // resolved font; nil means the base face chosen by Bold and Italic
 	Color     css.Color
 	Underline bool
+	// Control is the form control this text is the label or content of;
+	// nil for ordinary text. It is not used when drawing.
+	Control *dom.Node
 }
 
 // RectItem draws a rectangle; Fill and Stroke are optional.
@@ -244,6 +247,9 @@ type Control struct {
 	// a text field.
 	Kind       string
 	X, Y, W, H float64
+	// FontSize is the control's font size in points, as used to draw it.
+	// Zero for hidden controls, which are not drawn.
+	FontSize float64
 }
 
 // Target identifies an element or heading in page coordinates.
