@@ -62,6 +62,7 @@ const (
 	segBr           // forced line break
 	segSoft         // end of paragraph only if one is open (block inside inline)
 	segImg
+	segCtrl // form control drawn as an inline replaced element (seg.node)
 )
 
 // seg is a piece of inline content.
@@ -75,6 +76,7 @@ type seg struct {
 	bg   *css.Color
 	href string
 	id   string
+	node *dom.Node // the control for segCtrl
 }
 
 type imgBox struct {
@@ -92,6 +94,7 @@ type cellr struct {
 	r    rune
 	st   *css.Style
 	img  *imgBox
+	ctrl *ctrlBox
 	bg   *css.Color // inline background from seg, nil for none
 	href string
 	id   string
@@ -147,6 +150,9 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href, id st
 		return
 	case "img":
 		*out = append(*out, seg{kind: segImg, text: n.Attr["src"], st: st, bg: bg, href: href, id: id})
+		return
+	case "input", "select", "textarea", "button":
+		*out = append(*out, seg{kind: segCtrl, node: n, st: st, bg: bg, href: href, id: id})
 		return
 	case "iframe":
 		// Only a block-level iframe is drawn (see flow); its fallback
@@ -377,6 +383,10 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 			if box := l.imageBox(s.st, s.text, cw); box != nil {
 				cur = append(cur, cellr{r: objChar, st: s.st, img: box, bg: s.bg, href: s.href, id: s.id})
 			}
+		case segCtrl:
+			if box := l.controlBox(s.node, s.st, cw); box != nil {
+				cur = append(cur, cellr{r: objChar, st: s.st, ctrl: box, bg: s.bg, href: s.href, id: s.id})
+			}
 		}
 	}
 	if hasContent(cur) {
@@ -396,6 +406,9 @@ func runeOf(r rune) rune {
 func (l *layouter) advance(c cellr) float64 {
 	if c.img != nil {
 		return c.img.w
+	}
+	if c.ctrl != nil {
+		return c.ctrl.w
 	}
 	r := runeOf(c.r)
 	return l.faceForRune(c.st, r).Advance(r, c.st.FontSize.Value)
@@ -448,6 +461,10 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 			asc = max(asc, c.img.h)
 			continue
 		}
+		if c.ctrl != nil {
+			asc = max(asc, c.ctrl.h)
+			continue
+		}
 		a, d := l.metrics(c.st)
 		asc, desc = max(asc, a), max(desc, d)
 	}
@@ -481,6 +498,8 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 			w += adv[j]
 			if cells[j].img != nil {
 				rAsc = max(rAsc, cells[j].img.h)
+			} else if cells[j].ctrl != nil {
+				rAsc = max(rAsc, cells[j].ctrl.h)
 			} else {
 				a, d := l.metrics(cells[j].st)
 				rAsc, rDesc = max(rAsc, a), max(rDesc, d)
@@ -532,11 +551,17 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 			i++
 			continue
 		}
+		if c.ctrl != nil {
+			l.emitControl(c.ctrl, cx, baseline-c.ctrl.h)
+			cx += adv[i]
+			i++
+			continue
+		}
 		var sb strings.Builder
 		var w float64
 		j := i
 		face := l.faceForRune(c.st, runeOf(c.r))
-		for j < len(cells) && cells[j].img == nil && cells[j].st == c.st {
+		for j < len(cells) && cells[j].img == nil && cells[j].ctrl == nil && cells[j].st == c.st {
 			r := runeOf(cells[j].r)
 			if j > i && l.faceForRune(c.st, r) != face {
 				break
@@ -572,7 +597,7 @@ func (l *layouter) inlineWidths(segs []seg, cw float64) (mn, mx float64) {
 			switch {
 			case c.r == ' ':
 				mn, word = max(mn, word), 0
-			case wide(c.r) && c.img == nil:
+			case wide(c.r) && c.img == nil && c.ctrl == nil:
 				mn, word = max(mn, word, a), 0
 			default:
 				word += a
