@@ -94,6 +94,10 @@ type RectItem struct {
 	// RadiusX and RadiusY are the corner radii (top-left, top-right,
 	// bottom-right, bottom-left); all zero means a square rectangle.
 	RadiusX, RadiusY [4]float64
+	// Control is the checkbox or radio this rectangle is the check mark of;
+	// nil for ordinary rectangles and for the control's frame. It is not
+	// used when drawing.
+	Control *dom.Node
 }
 
 // LineItem draws a straight line. Style is "" or "solid" for a solid line,

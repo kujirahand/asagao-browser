@@ -256,7 +256,7 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 	case ctrlCheckbox:
 		frame(ctrlWhite)
 		if iw, ih := max(0, w-4), max(0, h-4); c.checked && iw > 0 && ih > 0 {
-			l.emit(prim{kind: pFill, x: x + 2, y: y + 2, w: iw, h: ih, color: ctrlDarkColor})
+			l.emit(prim{kind: pFill, x: x + 2, y: y + 2, w: iw, h: ih, color: ctrlDarkColor, node: c.node})
 		}
 	case ctrlRadio:
 		r := w / 2
@@ -265,7 +265,7 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 			rx: [4]float64{r, r, r, r}, ry: [4]float64{r, r, r, r}})
 		if ir := r / 2; c.checked && ir > 0 && h >= 2*ir {
 			l.emit(prim{kind: pFill, x: x + r - ir, y: y + h/2 - ir, w: 2 * ir, h: 2 * ir, color: ctrlDarkColor,
-				rx: [4]float64{ir, ir, ir, ir}, ry: [4]float64{ir, ir, ir, ir}})
+				rx: [4]float64{ir, ir, ir, ir}, ry: [4]float64{ir, ir, ir, ir}, node: c.node})
 		}
 	}
 }

@@ -35,6 +35,28 @@ func TestReplacedByEditor(t *testing.T) {
 	}
 }
 
+func TestIsCheckMark(t *testing.T) {
+	cb := &dom.Node{Tag: "input", Attr: map[string]string{"type": "checkbox"}}
+	radio := &dom.Node{Tag: "input", Attr: map[string]string{"type": " Radio "}}
+	text := &dom.Node{Tag: "input", Attr: map[string]string{"type": "text"}}
+	cases := []struct {
+		name string
+		it   layout.RectItem
+		want bool
+	}{
+		{"checkbox mark", layout.RectItem{W: 6, H: 6, Control: cb}, true},
+		{"radio mark", layout.RectItem{W: 5, H: 5, Control: radio}, true},
+		{"ordinary rect", layout.RectItem{W: 6, H: 6}, false},
+		{"frame of a control", layout.RectItem{W: 10, H: 10}, false},
+		{"other control", layout.RectItem{W: 6, H: 6, Control: text}, false},
+	}
+	for _, c := range cases {
+		if got := isCheckMark(c.it); got != c.want {
+			t.Errorf("%s: isCheckMark = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 func TestEditorBacked(t *testing.T) {
 	cases := map[string]bool{
 		"textarea": true, "text": true, "search": true, "password": true,
