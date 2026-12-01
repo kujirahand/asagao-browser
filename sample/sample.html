@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head><meta charset="utf-8"><title>Gioベクター描画テスト</title></head>
+<body style="font-family: sans-serif; margin: 40px; color: #222;">
+<h1 id="top" style="color: #1a5fb4; border-bottom: 3px solid #1a5fb4; padding-bottom: 8px;">Gioベクター描画テスト</h1>
+<p>このページは html2pdf-go のレイアウト結果を、PNGではなくGioのベクター描画で表示しています。文字はフォントのアウトラインそのものです。</p>
+<p>リンクのテスト：
+<a href="https://example.com/">外部リンク（example.com）</a>、
+<a href="https://kujirahand.com/">kujirahand.com</a>、
+<a href="#sec2">第2節へジャンプ</a>
+</p>
+<div style="border: 2px solid #1a5fb4; border-radius: 16px; padding: 12px; background: #eef4fb;">
+角丸ボックス（border-radius: 16px）のテストです。角が滑らかに描けるか確認してください。
+</div>
+<hr style="border: none; border-top: 2px dashed #999;">
+<p>上の線は dashed のテストです。</p>
+<p><img src="stamp.png" width="100" height="100"> 画像（ImageItem）のテストです。ダミーの印影画像を表示しています。</p>
+<h2 style="color: #333; background: #eef4fb; padding: 6px 10px;">長い本文</h2>
+<p>吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。何でも薄暗いじめじめした所でニャーニャー泣いていた事だけは記憶している。吾輩はここで始めて人間というものを見た。しかもあとで聞くとそれは書生という人間中で一番獰悪な種族であったそうだ。</p>
+<p>この書生というのは時々我々を捕えて煮て食うという話である。しかしその当時は何という考もなかったから別段恐しいとも思わなかった。ただ彼の掌に載せられてスーと持ち上げられた時何だかフワフワした感じがあったばかりである。</p>
+<p>掌の上で少し落ちついて書生の顔を上から下へ眺めておやっと考えた。これが人間という顔かと。</p>
+<p>吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。何でも薄暗いじめじめした所でニャーニャー泣いていた事だけは記憶している。吾輩はここで始めて人間というものを見た。しかもあとで聞くとそれは書生という人間中で一番獰悪な種族であったそうだ。</p>
+<p>この書生というのは時々我々を捕えて煮て食うという話である。しかしその当時は何という考もなかったから別段恐しいとも思わなかった。ただ彼の掌に載せられてスーと持ち上げられた時何だかフワフワした感じがあったばかりである。</p>
+<p>掌の上で少し落ちついて書生の顔を上から下へ眺めておやっと考えた。これが人間という顔かと。</p>
+<h2 id="sec2" style="color: #333; background: #e8f5e9; padding: 6px 10px;">第2節：ジャンプ先</h2>
+<p>文書内リンクでここまで飛んで来られたら成功です。<a href="#top">先頭へ戻る</a>、<a href="https://example.org/">2ページ目の外部リンク</a>も置いておきます。</p>
+<table border="1" cellspacing="0" cellpadding="8" style="border-collapse: collapse; width: 100%;">
+<tr style="background: #1a5fb4; color: white;"><th>項目</th><th>内容</th></tr>
+<tr><td>ベクター描画</td><td>Gio clip.Path</td></tr>
+<tr><td>リンク</td><td>layout.Page.Links</td></tr>
+</table>
+<p>おしまい。</p>
+</body>
+</html>

@@ -39,3 +39,6 @@ dist/
 bin/
 fonts/*
 !fonts/README.md
+
+# gio-viewer のクリック記録
+clicked.log

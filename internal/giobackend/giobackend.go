@@ -1,0 +1,443 @@
+// Package giobackend は html2pdf-go のレイアウト結果（layout.Page の Item 列）を
+// Gio のベクター描画オペレーションに翻訳する実験用バックエンドです。
+//
+// PNG ラスタ経路と違い、テキストはフォントのアウトライン（text.Face.GlyphOutline）を
+// そのまま clip.Path に変換して描くため、拡大しても鮮明で、レイアウトが測った
+// アドバンスと完全に一致します。座標系はページのポイント（pt）のまま記録し、
+// 表示側で拡大率を掛けます。
+package giobackend
+
+import (
+	"bytes"
+	"fmt"
+	"image"
+	"image/color"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"gioui.org/f32"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+
+	"github.com/kujirahand/html2pdf-go/internal/css"
+	"github.com/kujirahand/html2pdf-go/internal/datauri"
+	"github.com/kujirahand/html2pdf-go/internal/dom"
+	"github.com/kujirahand/html2pdf-go/internal/filex"
+	"github.com/kujirahand/html2pdf-go/internal/fontcfg"
+	"github.com/kujirahand/html2pdf-go/internal/layout"
+	"github.com/kujirahand/html2pdf-go/internal/text"
+	"github.com/kujirahand/html2pdf-go/internal/warn"
+)
+
+// Page は記録済み描画オペレーションを持つ1ページです。
+type Page struct {
+	Width, Height float64 // pt
+	Call          op.CallOp
+	Links         []layout.Link
+	ops           *op.Ops // Call の参照先を生かし続けるため保持する
+}
+
+// Target は文書内リンクの飛び先です。
+type Target struct {
+	Page int
+	X, Y float64
+}
+
+// Document はレイアウト済み文書全体です。
+type Document struct {
+	Pages   []*Page
+	Targets map[string]Target
+}
+
+// LoadHTML は HTML ファイルを読み、レイアウトして Gio 描画用に記録します。
+// ページサイズは A4 固定（@page の size 指定は未対応の実験仕様）です。
+func LoadHTML(path string) (*Document, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	src, err := os.ReadFile(abs)
+	if err != nil {
+		return nil, err
+	}
+	baseDir := filepath.Dir(abs)
+
+	dirs := fontcfg.Gather("")
+	fonts, err := text.LoadFontSet(fontcfg.Paths(dirs), "", "", "", "")
+	if err != nil {
+		return nil, err
+	}
+	doc, err := dom.Parse(bytes.NewReader(src))
+	if err != nil {
+		return nil, err
+	}
+	sheets, err := css.ResolveSheets(doc, baseDir, baseDir, false)
+	if err != nil {
+		return nil, err
+	}
+	wc := &warn.Collector{}
+	styles := css.ComputeStylesW(doc, sheets, wc)
+	lay := layout.Options{
+		Warn:       wc,
+		PageWidth:  595.28, // A4
+		PageHeight: 841.89,
+		BaseDir:    baseDir,
+		RootDir:    baseDir,
+	}
+	pages, err := layout.Layout(doc, styles, fonts, lay)
+	if err != nil {
+		return nil, err
+	}
+
+	b := &builder{fonts: fonts, rootDir: baseDir,
+		glyphs: map[glyphKey][]text.Segment{}, images: map[string]paint.ImageOp{}}
+	out := &Document{Targets: map[string]Target{}}
+	for i, p := range pages {
+		gp, err := b.record(p)
+		if err != nil {
+			return nil, fmt.Errorf("page %d: %w", i, err)
+		}
+		out.Pages = append(out.Pages, gp)
+		for _, t := range p.Targets {
+			if t.ID != "" {
+				if _, ok := out.Targets[t.ID]; !ok {
+					out.Targets[t.ID] = Target{Page: i, X: t.X, Y: t.Y}
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+type glyphKey struct {
+	face *text.Face
+	gid  uint16
+}
+
+type builder struct {
+	fonts   *text.FontSet
+	rootDir string
+	glyphs  map[glyphKey][]text.Segment
+	images  map[string]paint.ImageOp
+	clips   []clip.Stack
+}
+
+func (b *builder) record(p *layout.Page) (*Page, error) {
+	ops := new(op.Ops)
+	rec := op.Record(ops)
+	// ページ背景（白）
+	b.fillRect(ops, 0, 0, p.Width, p.Height, color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff})
+	for _, it := range p.Items {
+		b.item(ops, it)
+	}
+	for len(b.clips) > 0 {
+		s := b.clips[len(b.clips)-1]
+		b.clips = b.clips[:len(b.clips)-1]
+		s.Pop()
+	}
+	return &Page{Width: p.Width, Height: p.Height, Call: rec.Stop(), Links: p.Links, ops: ops}, nil
+}
+
+func (b *builder) item(ops *op.Ops, it layout.Item) {
+	switch it := it.(type) {
+	case layout.TextItem:
+		b.textItem(ops, it)
+	case layout.RectItem:
+		b.rectItem(ops, it)
+	case layout.LineItem:
+		b.lineItem(ops, it)
+	case layout.ImageItem:
+		b.imageItem(ops, it.Src, it.Dir, it.X, it.Y, it.W, it.H)
+	case layout.BackgroundImageItem:
+		b.backgroundItem(ops, it)
+	case layout.ClipItem:
+		if it.End {
+			if n := len(b.clips); n > 0 {
+				b.clips[n-1].Pop()
+				b.clips = b.clips[:n-1]
+			}
+		} else {
+			r := clip.Rect{Min: image.Pt(int(it.X), int(it.Y)), Max: image.Pt(int(it.X+it.W+0.5), int(it.Y+it.H+0.5))}
+			b.clips = append(b.clips, r.Push(ops))
+		}
+	}
+}
+
+func toNRGBA(c css.Color) color.NRGBA {
+	u := func(v float64) uint8 {
+		if math.IsNaN(v) {
+			return 0
+		}
+		return uint8(math.Round(min(max(v, 0), 1) * 255))
+	}
+	return color.NRGBA{R: u(c.R), G: u(c.G), B: u(c.B), A: u(c.Alpha())}
+}
+
+func fpt(x, y float64) f32.Point { return f32.Pt(float32(x), float32(y)) }
+
+const kappa = 0.5522847498307936
+
+// roundedRectPath は角丸矩形のパスを作ります。rx/ry は [左上, 右上, 右下, 左下] です。
+func roundedRectPath(p *clip.Path, x, y, w, h float64, rx, ry [4]float64) {
+	var cx, cy [4]float64
+	for i := range rx {
+		cx[i] = min(max(rx[i], 0), w/2)
+		cy[i] = min(max(ry[i], 0), h/2)
+		if !(cx[i] > 0 && cy[i] > 0) {
+			cx[i], cy[i] = 0, 0
+		}
+	}
+	p.MoveTo(fpt(x+cx[0], y))
+	// 上辺 → 右上角
+	p.LineTo(fpt(x+w-cx[1], y))
+	if cx[1] > 0 {
+		p.CubeTo(fpt(x+w-cx[1]+kappa*cx[1], y), fpt(x+w, y+cy[1]-kappa*cy[1]), fpt(x+w, y+cy[1]))
+	} else {
+		p.LineTo(fpt(x+w, y))
+	}
+	// 右辺 → 右下角
+	p.LineTo(fpt(x+w, y+h-cy[2]))
+	if cx[2] > 0 {
+		p.CubeTo(fpt(x+w, y+h-cy[2]+kappa*cy[2]), fpt(x+w-cx[2]+kappa*cx[2], y+h), fpt(x+w-cx[2], y+h))
+	} else {
+		p.LineTo(fpt(x+w, y+h))
+	}
+	// 下辺 → 左下角
+	p.LineTo(fpt(x+cx[3], y+h))
+	if cx[3] > 0 {
+		p.CubeTo(fpt(x+cx[3]-kappa*cx[3], y+h), fpt(x, y+h-cy[3]+kappa*cy[3]), fpt(x, y+h-cy[3]))
+	} else {
+		p.LineTo(fpt(x, y+h))
+	}
+	// 左辺 → 左上角
+	p.LineTo(fpt(x, y+cy[0]))
+	if cx[0] > 0 {
+		p.CubeTo(fpt(x, y+cy[0]-kappa*cy[0]), fpt(x+cx[0]-kappa*cx[0], y), fpt(x+cx[0], y))
+	} else {
+		p.LineTo(fpt(x, y))
+	}
+	p.Close()
+}
+
+func (b *builder) fillPath(ops *op.Ops, col color.NRGBA, build func(p *clip.Path)) {
+	var p clip.Path
+	p.Begin(ops)
+	build(&p)
+	paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
+}
+
+func (b *builder) fillRect(ops *op.Ops, x, y, w, h float64, col color.NRGBA) {
+	b.fillPath(ops, col, func(p *clip.Path) {
+		roundedRectPath(p, x, y, w, h, [4]float64{}, [4]float64{})
+	})
+}
+
+func (b *builder) rectItem(ops *op.Ops, it layout.RectItem) {
+	if it.W <= 0 || it.H <= 0 {
+		return
+	}
+	if it.Fill != nil {
+		col := toNRGBA(*it.Fill)
+		b.fillPath(ops, col, func(p *clip.Path) {
+			roundedRectPath(p, it.X, it.Y, it.W, it.H, it.RadiusX, it.RadiusY)
+		})
+	}
+	if it.Stroke != nil {
+		lw := it.LineWidth
+		if lw <= 0 {
+			lw = 0.5
+		}
+		var p clip.Path
+		p.Begin(ops)
+		roundedRectPath(&p, it.X, it.Y, it.W, it.H, it.RadiusX, it.RadiusY)
+		paint.FillShape(ops, toNRGBA(*it.Stroke), clip.Stroke{Path: p.End(), Width: float32(lw)}.Op())
+	}
+}
+
+func (b *builder) lineItem(ops *op.Ops, it layout.LineItem) {
+	lw := it.LineWidth
+	if lw <= 0 {
+		lw = 0.5
+	}
+	length := math.Hypot(it.X2-it.X1, it.Y2-it.Y1)
+	if length == 0 {
+		return
+	}
+	col := toNRGBA(it.Color)
+	ux, uy := (it.X2-it.X1)/length, (it.Y2-it.Y1)/length
+	switch it.Style {
+	case "dashed":
+		var p clip.Path
+		p.Begin(ops)
+		for t := 0.0; t < length; t += 5 * lw {
+			e := min(t+3*lw, length)
+			p.MoveTo(fpt(it.X1+ux*t, it.Y1+uy*t))
+			p.LineTo(fpt(it.X1+ux*e, it.Y1+uy*e))
+		}
+		paint.FillShape(ops, col, clip.Stroke{Path: p.End(), Width: float32(lw)}.Op())
+	case "dotted":
+		r := lw / 2
+		b.fillPath(ops, col, func(p *clip.Path) {
+			for t := 0.0; t <= length; t += 2 * lw {
+				cx, cy := it.X1+ux*t, it.Y1+uy*t
+				// 円を4つの四分弧で描く
+				p.MoveTo(fpt(cx+r, cy))
+				p.CubeTo(fpt(cx+r, cy+kappa*r), fpt(cx+kappa*r, cy+r), fpt(cx, cy+r))
+				p.CubeTo(fpt(cx-kappa*r, cy+r), fpt(cx-r, cy+kappa*r), fpt(cx-r, cy))
+				p.CubeTo(fpt(cx-r, cy-kappa*r), fpt(cx-kappa*r, cy-r), fpt(cx, cy-r))
+				p.CubeTo(fpt(cx+kappa*r, cy-r), fpt(cx+r, cy-kappa*r), fpt(cx+r, cy))
+				p.Close()
+			}
+		})
+	default:
+		var p clip.Path
+		p.Begin(ops)
+		p.MoveTo(fpt(it.X1, it.Y1))
+		p.LineTo(fpt(it.X2, it.Y2))
+		paint.FillShape(ops, col, clip.Stroke{Path: p.End(), Width: float32(lw)}.Op())
+	}
+}
+
+func (b *builder) textItem(ops *op.Ops, it layout.TextItem) {
+	face := it.Face
+	if face == nil {
+		face = b.fonts.BaseFace(it.Bold, it.Italic)
+	}
+	if face == nil || !(it.Size > 0) {
+		return
+	}
+	gs := it.Size / face.UnitsPerEm()
+	penX := it.X
+	col := toNRGBA(it.Color)
+	var p clip.Path
+	p.Begin(ops)
+	started := false
+	for _, ch := range it.Text {
+		if ch < 0x20 {
+			continue
+		}
+		gid := face.GlyphID(ch)
+		key := glyphKey{face, gid}
+		segs, ok := b.glyphs[key]
+		if !ok {
+			segs = face.GlyphOutline(gid)
+			b.glyphs[key] = segs
+		}
+		bx := penX
+		for _, s := range segs {
+			tp := func(pt text.Point) f32.Point {
+				return fpt(bx+pt.X*gs, it.Y-pt.Y*gs)
+			}
+			switch s.Type {
+			case text.SegMoveTo:
+				if started {
+					p.Close()
+				}
+				p.MoveTo(tp(s.Points[0]))
+				started = true
+			case text.SegLineTo:
+				p.LineTo(tp(s.Points[0]))
+			case text.SegQuadTo:
+				p.QuadTo(tp(s.Points[0]), tp(s.Points[1]))
+			case text.SegCubeTo:
+				p.CubeTo(tp(s.Points[0]), tp(s.Points[1]), tp(s.Points[2]))
+			}
+		}
+		penX += face.Advance(ch, it.Size)
+	}
+	if started {
+		p.Close()
+		paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
+	}
+	if it.Underline {
+		w := face.Measure(it.Text, it.Size)
+		th := max(it.Size/18, 0.5)
+		b.fillRect(ops, it.X, it.Y+it.Size*0.12, w, th, col)
+	}
+}
+
+func (b *builder) loadImageOp(src, dir string) (paint.ImageOp, int, int, bool) {
+	key := src
+	if len(src) < 5 || !strings.EqualFold(src[:5], "data:") {
+		key = dir + "\x00" + src
+	}
+	if io, ok := b.images[key]; ok {
+		sz := io.Size()
+		return io, sz.X, sz.Y, true
+	}
+	data, isData, err := datauri.Decode(src)
+	if err != nil {
+		return paint.ImageOp{}, 0, 0, false
+	}
+	if !isData {
+		p := src
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(dir, p)
+		}
+		data, err = filex.ReadUnder(b.rootDir, p, 64<<20, false)
+		if err != nil {
+			return paint.ImageOp{}, 0, 0, false
+		}
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return paint.ImageOp{}, 0, 0, false
+	}
+	io := paint.NewImageOp(img)
+	b.images[key] = io
+	sz := io.Size()
+	return io, sz.X, sz.Y, true
+}
+
+func (b *builder) imageItem(ops *op.Ops, src, dir string, x, y, w, h float64) {
+	io, iw, ih, ok := b.loadImageOp(src, dir)
+	if !ok || iw == 0 || ih == 0 || w <= 0 || h <= 0 {
+		return
+	}
+	off := op.Affine(f32.Affine2D{}.Offset(f32.Pt(float32(x), float32(y)))).Push(ops)
+	sc := op.Affine(f32.Affine2D{}.Scale(f32.Pt(0, 0), f32.Pt(float32(w)/float32(iw), float32(h)/float32(ih)))).Push(ops)
+	io.Add(ops)
+	paint.PaintOp{}.Add(ops)
+	sc.Pop()
+	off.Pop()
+}
+
+func (b *builder) backgroundItem(ops *op.Ops, it layout.BackgroundImageItem) {
+	if it.W <= 0 || it.H <= 0 || it.TileW <= 0 || it.TileH <= 0 {
+		return
+	}
+	var p clip.Path
+	p.Begin(ops)
+	roundedRectPath(&p, it.X, it.Y, it.W, it.H, it.RadiusX, it.RadiusY)
+	st := clip.Outline{Path: p.End()}.Op().Push(ops)
+	startX := it.OriginX
+	if it.RepeatX {
+		for startX > it.X {
+			startX -= it.TileW
+		}
+	}
+	startY := it.OriginY
+	if it.RepeatY {
+		for startY > it.Y {
+			startY -= it.TileH
+		}
+	}
+	for tx := startX; tx < it.X+it.W; tx += it.TileW {
+		for ty := startY; ty < it.Y+it.H; ty += it.TileH {
+			b.imageItem(ops, it.Src, it.Dir, tx, ty, it.TileW, it.TileH)
+			if !it.RepeatY {
+				break
+			}
+		}
+		if !it.RepeatX {
+			break
+		}
+	}
+	st.Pop()
+}
