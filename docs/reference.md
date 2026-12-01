@@ -136,6 +136,7 @@ An `iframe` that appears as a block-level child is drawn as an embedded document
 |---|---|---|
 | `p` | block, margin `1em 0` | |
 | `h1` – `h6` | block, bold, sized and spaced by the built-in defaults (section 8) | |
+| `hr` | block, margin `0.5em auto`, border `1px inset #808080` | Horizontal rule. The `inset` style is drawn as a solid line. |
 | `blockquote` | block, margin `1em 0` | No indentation. |
 | `pre` | block, monospace | Uses a monospace font; whitespace and newlines are still collapsed. |
 | `code`, `kbd`, `samp`, `tt` | inline, monospace, background `#f0f0f0` | |
@@ -328,6 +329,7 @@ Any property not listed here is ignored.
 | `td`, `th` | `display: table-cell` |
 | `caption` | `display: table-caption` (not drawn) |
 | `body` | `margin: 8px` |
+| `hr` | `display: block; margin: 0.5em auto; border: 1px inset #808080` |
 | `p`, `blockquote` | `margin: 1em 0` |
 | `h1` | `font-size: 2em`, bold, `margin: 0.67em 0` |
 | `h2` | `font-size: 1.5em`, bold, `margin: 0.83em 0` |

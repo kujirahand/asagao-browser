@@ -136,6 +136,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 |---|---|---|
 | `p` | ブロック、margin `1em 0` | |
 | `h1` – `h6` | ブロック、太字。サイズと余白は組み込みの既定値（8 章） | |
+| `hr` | ブロック、margin `0.5em auto`、border `1px inset #808080` | 水平線。`inset` スタイルは実線で描かれます。 |
 | `blockquote` | ブロック、margin `1em 0` | インデントなし。 |
 | `pre` | ブロック、等幅 | 等幅フォントで描かれます。空白・改行は引き続き畳まれます。 |
 | `code`, `kbd`, `samp`, `tt` | インライン、等幅、背景 `#f0f0f0` | |
@@ -328,6 +329,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | `td`, `th` | `display: table-cell` |
 | `caption` | `display: table-caption`（描画されない） |
 | `body` | `margin: 8px` |
+| `hr` | `display: block; margin: 0.5em auto; border: 1px inset #808080` |
 | `p`, `blockquote` | `margin: 1em 0` |
 | `h1` | `font-size: 2em`、太字、`margin: 0.67em 0` |
 | `h2` | `font-size: 1.5em`、太字、`margin: 0.83em 0` |

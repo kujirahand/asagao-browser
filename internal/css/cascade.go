@@ -42,6 +42,7 @@ td, th { display: table-cell }
 caption { display: table-caption }
 
 body { margin: 8px }
+hr { display: block; margin: 0.5em auto; border: 1px inset #808080 }
 p, blockquote { margin: 1em 0 }
 h1 { font-size: 2em; font-weight: bold; margin: 0.67em 0 }
 h2 { font-size: 1.5em; font-weight: bold; margin: 0.83em 0 }
