@@ -80,6 +80,9 @@ type TextItem struct {
 	Face      *text.Face // resolved font; nil means the base face chosen by Bold and Italic
 	Color     css.Color
 	Underline bool
+	// Control is the form control this text is the label or content of;
+	// nil for ordinary text. It is not used when drawing.
+	Control *dom.Node
 }
 
 // RectItem draws a rectangle; Fill and Stroke are optional.

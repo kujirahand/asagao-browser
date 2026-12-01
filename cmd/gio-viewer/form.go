@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"math"
 	"strings"
 
 	"gioui.org/font"
@@ -106,7 +107,7 @@ func (st *browserState) layoutControls(gtx layout.Context, sh *text.Shaper, page
 			continue
 		}
 		c := w.ctrl
-		r := image.Rect(int(c.X), int(c.Y), int(c.X+c.W+0.5), int(c.Y+c.H+0.5))
+		r := image.Rect(round(c.X), round(c.Y), round(c.X+c.W), round(c.Y+c.H))
 		cs := clip.Rect(r).Push(gtx.Ops)
 		tr := op.Offset(r.Min).Push(gtx.Ops)
 		g := gtx
@@ -118,6 +119,8 @@ func (st *browserState) layoutControls(gtx layout.Context, sh *text.Shaper, page
 		cs.Pop()
 	}
 }
+
+func round(v float64) int { return int(math.Round(v)) }
 
 // editorMaterials は Editor の文字色（黒）と選択範囲の色（半透明の青）を作ります。
 func editorMaterials(ops *op.Ops) (textM, selectM op.CallOp) {

@@ -282,3 +282,28 @@ func TestControlInlineWithText(t *testing.T) {
 		t.Errorf("text baselines differ: %v vs %v", name.Y, end.Y)
 	}
 }
+
+func TestTextItemControl(t *testing.T) {
+	pages := run(t, `<p>plain</p><input type="text" value="hello"><select><option>Two</option></select>`)
+	want := map[string]string{"plain": "", "hello": "input", "Two": "select"}
+	seen := map[string]bool{}
+	for _, ti := range textItems(pages) {
+		tag, ok := want[ti.Text]
+		if !ok {
+			continue
+		}
+		seen[ti.Text] = true
+		got := ""
+		if ti.Control != nil {
+			got = ti.Control.Tag
+		}
+		if got != tag {
+			t.Errorf("TextItem %q: Control tag = %q, want %q", ti.Text, got, tag)
+		}
+	}
+	for s := range want {
+		if !seen[s] {
+			t.Errorf("no TextItem %q", s)
+		}
+	}
+}

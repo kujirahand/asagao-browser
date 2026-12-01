@@ -41,7 +41,7 @@ type prim struct {
 	underline  bool
 	level      int
 	id         string
-	node       *dom.Node // the form control of a pControl
+	node       *dom.Node // the form control of a pControl, or of the pText that labels it
 	fs         float64   // font size in points, for a pControl
 	src        string
 	dir        string // directory a pImage or pBgImage src resolves against

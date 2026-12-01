@@ -3,8 +3,37 @@ package giobackend
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/kujirahand/html2pdf-go/internal/dom"
+	"github.com/kujirahand/html2pdf-go/internal/layout"
 )
+
+func TestReplacedByEditor(t *testing.T) {
+	input, sel := &dom.Node{Tag: "input"}, &dom.Node{Tag: "select"}
+	editors := editorNodes([]layout.Control{
+		{Node: input, Kind: "text", X: 0, Y: 0, W: 100, H: 20},
+		{Node: sel, Kind: "select", X: 0, Y: 30, W: 100, H: 20},
+	})
+	if len(editors) != 1 || !editors[input] {
+		t.Fatalf("editorNodes = %v, want only the input", editors)
+	}
+	cases := []struct {
+		name string
+		it   layout.TextItem
+		want bool
+	}{
+		{"editor label", layout.TextItem{Text: "hi", X: 5, Y: 10, Control: input}, true},
+		{"plain text at the same position", layout.TextItem{Text: "hi", X: 5, Y: 10}, false},
+		{"select label", layout.TextItem{Text: "One", X: 5, Y: 40, Control: sel}, false},
+	}
+	for _, c := range cases {
+		if got := replacedByEditor(editors, c.it); got != c.want {
+			t.Errorf("%s: replacedByEditor = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
 
 func TestEditorBacked(t *testing.T) {
 	cases := map[string]bool{
@@ -35,7 +64,10 @@ func TestPageControls(t *testing.T) {
 	}
 	doc, err := LoadHTML(path)
 	if err != nil {
-		t.Skipf("LoadHTML unavailable (fonts?): %v", err)
+		if strings.Contains(err.Error(), "font") {
+			t.Skipf("LoadHTML unavailable (fonts?): %v", err)
+		}
+		t.Fatalf("LoadHTML: %v", err)
 	}
 	var kinds []string
 	for _, p := range doc.Pages {

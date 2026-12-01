@@ -134,8 +134,9 @@ func (b *builder) record(p *layout.Page) (*Page, error) {
 	rec := op.Record(ops)
 	// ページ背景（白）
 	b.fillRect(ops, 0, 0, p.Width, p.Height, color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff})
+	editors := editorNodes(p.Controls)
 	for _, it := range p.Items {
-		if ti, ok := it.(layout.TextItem); ok && insideEditor(p.Controls, ti) {
+		if ti, ok := it.(layout.TextItem); ok && replacedByEditor(editors, ti) {
 			continue // ビューアが Gio の Editor を重ねて描く
 		}
 		b.item(ops, it)
@@ -160,15 +161,23 @@ func EditorBacked(kind string) bool {
 	return true
 }
 
-// insideEditor は、テキストの起点が EditorBacked な部品の矩形
-// [X, X+W) × [Y, Y+H] の中にあるかを返します。
-func insideEditor(cs []layout.Control, it layout.TextItem) bool {
+// editorNodes は、EditorBacked な部品のノード集合を返します。
+func editorNodes(cs []layout.Control) map[*dom.Node]bool {
+	m := make(map[*dom.Node]bool, len(cs))
 	for _, c := range cs {
-		if EditorBacked(c.Kind) && it.X >= c.X && it.X < c.X+c.W && it.Y >= c.Y && it.Y <= c.Y+c.H {
-			return true
+		if EditorBacked(c.Kind) {
+			m[c.Node] = true
 		}
 	}
-	return false
+	return m
+}
+
+// replacedByEditor は、その文字が Editor で置き換える部品自身のラベル
+// かどうかを返します。判定は座標ではなく、文字がどのノードから描かれたか
+// （layout.TextItem.Control）で行うので、部品に重なった通常テキストは
+// 消えません。
+func replacedByEditor(editors map[*dom.Node]bool, it layout.TextItem) bool {
+	return it.Control != nil && editors[it.Control]
 }
 
 func (b *builder) item(ops *op.Ops, it layout.Item) {
