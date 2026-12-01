@@ -17,9 +17,9 @@ What a browser needs on top of that:
 - Display forms, accept input, and submit them
 - (Later) Run JavaScript
 
-The approach: keep the layout engine as it is, and add the browser parts around it. Because the engine turns a page into a sequence of drawing commands, the output target can just as well be a PDF, a PNG, or a GUI.
+The approach: reuse the existing pipeline as the core. The browser parts are added around it, and display features the engine lacks (such as form controls) are added to the engine as well. Because the engine turns a page into a sequence of drawing commands, the output target can just as well be a PDF, a PNG, or a GUI.
 
-Note that this repository is a fork-style tree based on html2pdf-go, because Go's internal-package rule requires the browser code to live in the same module as the engine. Engine updates are merged in from the upstream kujirahand/html2pdf-go.
+Note that this repository is a fork-style tree based on html2pdf-go: Go's internal-package rule (an internal package can only be imported from within the tree rooted at its parent directory) means the browser code has to live in the same tree as the engine. Engine updates are merged in from the upstream kujirahand/html2pdf-go.
 
 ## 1. Choosing a platform — adopting Gio, and verifying Japanese input
 
@@ -27,9 +27,9 @@ Gio (gioui.org) was adopted for display and input. The comparison with the other
 
 | | Gio | SDL3 |
 | --- | --- | --- |
-| Japanese input (IME) | A finished Editor widget is included | Must be built by hand |
+| Japanese input (IME) | A finished Editor widget is included | Text-input and IME events are provided, but the editing widget, composition display, and caret/selection integration are up to you |
 | Text shaping | Easy to share with the engine | Needs separate work |
-| Distribution | A single pure-Go binary | C libraries must be bundled |
+| Distribution | Ships as a single binary | C libraries must be bundled |
 | Track record / longevity | Still developing | Overwhelmingly larger |
 
 The deciding factor was the IME: a browser whose address bar and form fields cannot take Japanese input is not practical.
@@ -68,7 +68,7 @@ The viewer navigates for real on link clicks and keeps a history with Back (Alt+
 By the time networking worked, a rough route existed — cookies → forms → cache → JavaScript — but before implementing it, the whole plan was reviewed (Claude Code Opus) and corrected against the actual code. The main corrections:
 
 - **Order change**: the cache is not a prerequisite for forms (and is the hardest part), so it moved after forms
-- **Cookie persistence redesign**: the original idea, "save the cookiejar as JSON", is impossible — the standard library's cookiejar has no export API. It was replaced with recording Set-Cookie headers at the transport layer and replaying them into a fresh jar at startup
+- **Cookie persistence redesign**: the original idea, "save the cookiejar as JSON", does not work — the standard library's cookiejar has no API to read its contents back out. It was replaced with recording Set-Cookie headers at the transport layer and replaying them into a fresh jar at startup
 - **Build tag name**: the JavaScript tag first proposed, `js`, collides with GOOS=js, so it became `asagao_js`
 - **Scope of the first forms step**: MediaWiki's login needs a hidden token, so "hidden and password are in from the start"
 
@@ -81,7 +81,7 @@ The plan lives in Issue #2, split into small per-feature issues #3–#22. Since 
 
 Discoveries and problems on the way:
 
-- **Loopback is a secure context**: Go's jar treats 127.0.0.1 as a secure context, so Secure cookies are sent over plain http to it. The Secure test had to dial the test server under a different host name on purpose
+- **Testing Secure cookies against loopback**: while writing the tests we found that a Secure cookie is still sent to 127.0.0.1 over plain http. The Secure test therefore had to address the test server by a non-loopback host name on purpose
 - **A cookie lost at exit**: saving was debounced by 200ms, so a cookie set just before quitting could be lost before it was written; a review caught this. A FlushPending call on exit was added
 - **Record-key mismatch**: host-only cookies and `Domain=<host>` cookies landed in separate records, and a stale value could come back. The key now matches the jar's own identity (name, domain, path)
 
@@ -111,8 +111,8 @@ Hidden inputs are not drawn. At first they were collected as a side effect of th
 F-3 is a pure package, internal/form, that builds what a browser would send when a submit button is pressed (sending itself is F-5).
 
 - Form-owner resolution (the form attribute, then the nearest ancestor form)
-- Collecting the successful controls: disabled controls, descendants of a disabled fieldset (except inside its first legend), unchecked checkboxes and radios, and submit buttons that were not pressed are excluded. A select contributes its selected options; an image submitter contributes name.x / name.y
-- Encodings: GET (the query is replaced, the fragment dropped), application/x-www-form-urlencoded, and text/plain. Newlines are normalized to CRLF
+- Collecting the successful controls: disabled controls, descendants of a disabled fieldset (except inside its first legend), unchecked checkboxes and radios, submit buttons that were not pressed, and controls inside a datalist are excluded. A select contributes its selected options; an image submitter contributes name.x / name.y. Finer points of the algorithm, such as the extra dirname entry and the hidden _charset_ field, are covered too
+- Encodings: GET (the query is replaced, the fragment kept), application/x-www-form-urlencoded, and text/plain. Newlines are normalized to CRLF
 - multipart/form-data is deferred to F-6 and returns a dedicated error at this stage
 - An Edits value (overrides for values and checked states) is provided so F-4 onward can plug the viewer's edited state in
 
