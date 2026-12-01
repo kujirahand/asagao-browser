@@ -177,6 +177,8 @@ func run(w *app.Window, first loadedPage) error {
 	st.apply(first)
 	navCh := make(chan loadedPage, 1)
 	defer func() {
+		// 終了直前に受け取ったクッキーも保存する（保存のデバウンス待ちをしない）。
+		netload.FlushPending(loader.Client)
 		// 終了時に一時フォルダを残さない（表示中＋読み込み完了済みの分）。
 		if st.page.cleanup != nil {
 			st.page.cleanup()

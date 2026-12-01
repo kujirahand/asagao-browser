@@ -1,6 +1,7 @@
 package netload
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -232,4 +234,87 @@ func TestPersistentClientUnusableDir(t *testing.T) {
 	if _, err := NewPersistentClient(filepath.Join(file, "sub", "cookies.json")); err == nil {
 		t.Fatal("expected an error when the directory cannot be created")
 	}
+}
+
+// Regression tests for the PR #26 review (Codex Terra): the record
+// key must treat a host-only cookie and a Domain=<host> cookie as
+// the same slot, the RFC default path must not be cleaned, and
+// pending records must be flushable before exit.
+
+func TestRecordKeyHostOnlyMatchesDomain(t *testing.T) {
+	u, _ := url.Parse("http://example.com/dir/page")
+	hostOnly, err := http.ParseSetCookie("k=1; Path=/; Max-Age=3600")
+	if err != nil {
+		t.Fatal(err)
+	}
+	withDomain, err := http.ParseSetCookie("k=2; Domain=example.com; Path=/; Max-Age=3600")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recordKey(hostOnly, u) != recordKey(withDomain, u) {
+		t.Errorf("host-only and Domain= keys differ: %q vs %q",
+			recordKey(hostOnly, u), recordKey(withDomain, u))
+	}
+	// Recording both must leave one record holding the latest value.
+	s := &cookieStore{path: filepath.Join(t.TempDir(), "c.json"), records: map[string]cookieRecord{}}
+	s.record(u, "k=1; Path=/; Max-Age=3600")
+	s.record(u, "k=2; Domain=example.com; Path=/; Max-Age=3600")
+	if len(s.records) != 1 {
+		t.Fatalf("records = %d, want 1", len(s.records))
+	}
+	for _, r := range s.records {
+		if !strings.Contains(r.SetCookie, "k=2") {
+			t.Errorf("stored record = %q, want the latest k=2", r.SetCookie)
+		}
+	}
+}
+
+func TestDefaultCookiePath(t *testing.T) {
+	for raw, want := range map[string]string{
+		"http://h/foo/bar":  "/foo",
+		"http://h/foo":      "/",
+		"http://h/":         "/",
+		"http://h":          "/",
+		"http://h//foo/bar": "//foo",
+		"http://h/foo/":     "/foo",
+		"http://h/foo//bar": "/foo/",
+	} {
+		u, _ := url.Parse(raw)
+		if got := defaultCookiePath(u); got != want {
+			t.Errorf("defaultCookiePath(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
+func TestFlushPendingWritesImmediately(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cookies.json")
+	mux := http.NewServeMux()
+	mux.HandleFunc("/set", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Set-Cookie", "fp=1; Max-Age=3600; Path=/")
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, `<html><body>set</body></html>`)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	c, err := NewPersistentClient(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := (&Loader{Client: c}).Load(context.Background(), Request{URL: srv.URL + "/set"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.Cleanup()
+	FlushPending(c)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("cookie file not written by FlushPending: %v", err)
+	}
+	if !strings.Contains(string(data), "fp=1") {
+		t.Errorf("cookie file = %s, want fp=1 recorded", data)
+	}
+	// A client without persistence is ignored without panicking.
+	FlushPending(NewClient())
+	FlushPending(nil)
 }

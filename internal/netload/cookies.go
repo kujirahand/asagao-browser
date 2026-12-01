@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -75,6 +74,27 @@ func NewPersistentClient(path string) (*http.Client, error) {
 	return c, nil
 }
 
+// FlushPending writes any recorded but not yet saved cookies of a
+// client created by NewPersistentClient. Call it before exit so a
+// cookie received just before shutdown is not lost to the save
+// debounce. Other clients are ignored.
+func FlushPending(c *http.Client) {
+	if c == nil {
+		return
+	}
+	t, ok := c.Transport.(*cookieTransport)
+	if !ok {
+		return
+	}
+	t.store.mu.Lock()
+	if t.store.timer != nil {
+		t.store.timer.Stop()
+		t.store.timer = nil
+	}
+	t.store.mu.Unlock()
+	t.store.flush()
+}
+
 // load reads the file, drops expired records and replays the rest into
 // the client's jar.
 func (s *cookieStore) load(c *http.Client) {
@@ -113,13 +133,15 @@ func (s *cookieStore) load(c *http.Client) {
 	}
 }
 
-// recordKey identifies a cookie by name, domain and path. Host-only
-// cookies and cookies without an explicit Path would otherwise collide
-// across hosts and directories, so the request URL fills those in.
+// recordKey identifies a cookie by name, domain and path, matching
+// the jar's own replacement identity: a host-only cookie uses the
+// request host as its domain, so it shares a key with an explicit
+// Domain=<host> cookie for the same name and path. Cookies without
+// an explicit Path get the request URL's default path.
 func recordKey(ck *http.Cookie, u *url.URL) string {
 	domain := strings.ToLower(strings.TrimPrefix(ck.Domain, "."))
 	if domain == "" {
-		domain = "=" + strings.ToLower(u.Hostname())
+		domain = strings.ToLower(u.Hostname())
 	}
 	p := ck.Path
 	if p == "" || p[0] != '/' {
@@ -128,14 +150,16 @@ func recordKey(ck *http.Cookie, u *url.URL) string {
 	return ck.Name + "\x00" + domain + "\x00" + p
 }
 
-// defaultCookiePath is the RFC 6265 default-path of the request URL.
+// defaultCookiePath is the RFC 6265 default-path of the request URL:
+// the path up to but not including its last '/'. It is not cleaned;
+// "//foo/bar" has the default path "//foo".
 func defaultCookiePath(u *url.URL) string {
 	p := u.Path
 	if p == "" || p[0] != '/' {
 		return "/"
 	}
 	if i := strings.LastIndex(p, "/"); i > 0 {
-		return path.Clean(p[:i])
+		return p[:i]
 	}
 	return "/"
 }
