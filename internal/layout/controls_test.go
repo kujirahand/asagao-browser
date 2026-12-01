@@ -1,0 +1,126 @@
+package layout
+
+import (
+	"math"
+	"strings"
+	"testing"
+)
+
+// allControls collects the Controls of every page.
+func allControls(pages []*Page) []Control {
+	var out []Control
+	for _, p := range pages {
+		out = append(out, p.Controls...)
+	}
+	return out
+}
+
+func TestControlsTextAndCheckbox(t *testing.T) {
+	pages := run(t, `<p><input type="text" name="a"> <input type="checkbox" name="b"></p>`)
+	cs := pages[0].Controls
+	if len(cs) != 2 {
+		t.Fatalf("Controls = %d, want 2", len(cs))
+	}
+	if cs[0].Kind != "text" || cs[1].Kind != "checkbox" {
+		t.Errorf("Kinds = %q, %q", cs[0].Kind, cs[1].Kind)
+	}
+	if cs[0].Node.Attr["name"] != "a" || cs[1].Node.Attr["name"] != "b" {
+		t.Errorf("nodes = %q, %q", cs[0].Node.Attr["name"], cs[1].Node.Attr["name"])
+	}
+	// Each control's rectangle matches its white drawn frame.
+	var whites []RectItem
+	for _, r := range allRects(pages) {
+		if r.Fill != nil && r.Fill.R == 1 && r.Fill.G == 1 && r.Fill.B == 1 {
+			whites = append(whites, r)
+		}
+	}
+	if len(whites) != 2 {
+		t.Fatalf("white rects = %d, want 2", len(whites))
+	}
+	for i, c := range cs {
+		r := whites[i]
+		if math.Abs(c.X-r.X) > 0.01 || math.Abs(c.Y-r.Y) > 0.01 || math.Abs(c.W-r.W) > 0.01 || math.Abs(c.H-r.H) > 0.01 {
+			t.Errorf("control %d = (%g,%g,%g,%g), rect = (%g,%g,%g,%g)", i, c.X, c.Y, c.W, c.H, r.X, r.Y, r.W, r.H)
+		}
+	}
+}
+
+func TestControlsRawTypeKind(t *testing.T) {
+	pages := run(t, `<input type="EMAIL"><input><input type="Password">`)
+	var kinds []string
+	for _, c := range allControls(pages) {
+		kinds = append(kinds, c.Kind)
+	}
+	if got := strings.Join(kinds, ","); got != "email,text,password" {
+		t.Errorf("Kinds = %s", got)
+	}
+}
+
+func TestControlsOnSecondPage(t *testing.T) {
+	// Enough paragraphs to overflow the first page. A single oversized
+	// block would not do: it cannot split, so it stays on page 1.
+	src := strings.Repeat("<p>行</p>", 70) + `<p><input type="text" name="late"></p>`
+	pages := run(t, src)
+	if len(pages) < 2 {
+		t.Fatalf("pages = %d, want >= 2", len(pages))
+	}
+	if len(pages[0].Controls) != 0 {
+		t.Errorf("page 1 Controls = %d, want 0", len(pages[0].Controls))
+	}
+	var found *Control
+	var on int
+	for pi, pg := range pages {
+		for i := range pg.Controls {
+			if pg.Controls[i].Node.Attr["name"] == "late" {
+				found, on = &pg.Controls[i], pi
+			}
+		}
+	}
+	if found == nil {
+		t.Fatal("control not found on any page")
+	}
+	if on == 0 {
+		t.Fatal("control is on page 1, want a later page")
+	}
+	if found.Y < 0 || found.Y+found.H > pages[on].Height {
+		t.Errorf("Y = %g, H = %g not within page height %g", found.Y, found.H, pages[on].Height)
+	}
+}
+
+func TestControlsHidden(t *testing.T) {
+	plain := run(t, `<p>x</p>`)
+	pages := run(t, `<form><input type="hidden" name="secret" value="1"><p>x</p></form>`)
+	cs := pages[0].Controls
+	if len(cs) != 1 {
+		t.Fatalf("Controls = %d, want 1", len(cs))
+	}
+	c := cs[0]
+	if c.Kind != "hidden" || c.W != 0 || c.H != 0 || c.Node.Attr["name"] != "secret" {
+		t.Errorf("hidden control = %+v", c)
+	}
+	if len(pages[0].Items) != len(plain[0].Items) {
+		t.Errorf("Items = %d, want %d", len(pages[0].Items), len(plain[0].Items))
+	}
+}
+
+func TestControlsDocumentOrder(t *testing.T) {
+	pages := run(t, `<p><input name="n1"></p><p><input type="radio" name="n2"></p><p><input type="submit" name="n3"></p>`)
+	var names []string
+	for _, c := range allControls(pages) {
+		names = append(names, c.Node.Attr["name"])
+	}
+	if got := strings.Join(names, ","); got != "n1,n2,n3" {
+		t.Errorf("order = %s", got)
+	}
+}
+
+func TestControlsSelectTextareaButton(t *testing.T) {
+	pages := run(t, `<select><option>a</option></select><textarea>t</textarea><button>go</button>`)
+	var kinds []string
+	for _, c := range allControls(pages) {
+		kinds = append(kinds, c.Kind)
+	}
+	if got := strings.Join(kinds, ","); got != "select,textarea,button" {
+		t.Errorf("Kinds = %s", got)
+	}
+}

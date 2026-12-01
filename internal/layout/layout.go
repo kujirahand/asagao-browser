@@ -24,6 +24,7 @@ const (
 	pRoundStroke // rounded rectangle outline; x, y, w, h is the path, lw its width
 	pFrame       // iframe document: items relative to x, y, clipped to w x h
 	pBgImage     // background image clipped to the border box x, y, w, h
+	pControl     // form control: node, text is its Control.Kind; x, y, w, h its box
 )
 
 // prim is a drawing primitive in flow coordinates.
@@ -40,6 +41,7 @@ type prim struct {
 	underline  bool
 	level      int
 	id         string
+	node       *dom.Node // the form control of a pControl
 	src        string
 	dir        string // directory a pImage or pBgImage src resolves against
 	// rx and ry are corner radii for pFill, pRoundStroke and pBgImage
@@ -79,6 +81,8 @@ type layouter struct {
 	units   []unit
 	noUnits int // >0 while laying out table cell content
 	marker  *marker
+	// hiddenCtrls are the input type=hidden elements, which are not drawn.
+	hiddenCtrls []*dom.Node
 	// pendingID is the id of an empty inline element, waiting for the next
 	// text to attach to.
 	pendingID string

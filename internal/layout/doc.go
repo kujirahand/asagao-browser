@@ -54,10 +54,13 @@ type Options struct {
 type Page struct {
 	Width, Height float64
 	// Scale is the factor the renderer applies to all Items coordinates.
-	Scale   float64
-	Items   []Item
-	Links   []Link
-	Targets []Target
+	Scale float64
+	Items []Item
+	Links []Link
+	// Controls are the form controls of the page in document order. The
+	// type=hidden inputs of the document come last on the first page.
+	Controls []Control
+	Targets  []Target
 }
 
 // Item is a drawing command.
@@ -173,6 +176,11 @@ func Layout(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, opt Op
 			return nil, l.err
 		}
 		pages = l.paginate()
+		if len(pages) > 0 {
+			for _, n := range l.hiddenCtrls {
+				pages[0].Controls = append(pages[0].Controls, Control{Node: n, Kind: "hidden"})
+			}
+		}
 	}
 	for _, p := range pages {
 		p.Width *= scale
@@ -185,6 +193,20 @@ func Layout(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, opt Op
 // Link is a clickable line fragment in page coordinates.
 type Link struct {
 	Href       string
+	X, Y, W, H float64
+}
+
+// Control is one form control drawn on a page. Coordinates are in points
+// within the page. An input type=hidden has Kind "hidden" and a zero
+// position and size. Controls inside an iframe are not listed: a frame is
+// laid out as a separate document, so its controls are not in the top
+// document's Page.Controls.
+type Control struct {
+	Node *dom.Node
+	// Kind is the lower-cased type attribute of an input ("text" when it is
+	// absent, otherwise as written, e.g. "email"), or "select", "textarea"
+	// or "button" for those elements.
+	Kind       string
 	X, Y, W, H float64
 }
 
