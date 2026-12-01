@@ -4,13 +4,21 @@
 default:
     @just --list
 
-# テスト
+# テスト（ブラウザ本体は browser タグで切り離してあるので、GUI の依存なしで回る）
 test:
     go test ./...
 
 # ビルド
 build:
     go build ./...
+
+# アサガオブラウザ本体をビルド
+browser:
+    go build -tags 'novulkan browser' -o asagao-browser ./cmd/gio-viewer
+
+# ブラウザ本体の vet（通常の check ではタグの外にあるため、GUI のプラットフォームライブラリがある環境で別途確認する）
+vet-browser:
+    go vet -tags 'novulkan browser' ./cmd/gio-viewer
 
 # ネイティブ CLI バイナリを bin/ に生成
 make:
