@@ -3,11 +3,13 @@ package netload
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -269,5 +271,149 @@ func TestLoadHTTPError(t *testing.T) {
 	defer srv.Close()
 	if _, err := Load(srv.URL); err == nil {
 		t.Error("want error for 404")
+	}
+}
+
+func TestCookieAcrossRedirects(t *testing.T) {
+	var mu sync.Mutex
+	var homeCookie string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "sid", Value: "abc", Path: "/"})
+		http.Redirect(w, r, "/home", http.StatusFound)
+	})
+	mux.HandleFunc("/home", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		homeCookie = r.Header.Get("Cookie")
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, `<html><body>home</body></html>`)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	ld := &Loader{Client: NewClient()}
+	doc, err := ld.Load(context.Background(), Request{URL: srv.URL + "/login"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Cleanup()
+	mu.Lock()
+	defer mu.Unlock()
+	if !strings.Contains(homeCookie, "sid=abc") {
+		t.Errorf("/home Cookie = %q, want sid=abc", homeCookie)
+	}
+}
+
+func TestCookieSentToSubresource(t *testing.T) {
+	var mu sync.Mutex
+	var imgCookie string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/page", func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "sid", Value: "xyz", Path: "/"})
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, `<html><body><img src="/img.png"></body></html>`)
+	})
+	mux.HandleFunc("/img.png", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		imgCookie = r.Header.Get("Cookie")
+		mu.Unlock()
+		w.Write([]byte{0x89, 'P', 'N', 'G'})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	ld := &Loader{Client: NewClient()}
+	doc, err := ld.Load(context.Background(), Request{URL: srv.URL + "/page"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Cleanup()
+	mu.Lock()
+	defer mu.Unlock()
+	if !strings.Contains(imgCookie, "sid=xyz") {
+		t.Errorf("/img.png Cookie = %q, want sid=xyz", imgCookie)
+	}
+}
+
+func TestSecureCookieNotSentOverHTTP(t *testing.T) {
+	var mu sync.Mutex
+	var second string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/set", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Set-Cookie", "sec=1; Secure; Path=/")
+		w.Header().Add("Set-Cookie", "plain=1; Path=/")
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, `<html><body>set</body></html>`)
+	})
+	mux.HandleFunc("/other", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		second = r.Header.Get("Cookie")
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, `<html><body>other</body></html>`)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	// The standard jar treats loopback as a secure context (as
+	// browsers do), so it would send a Secure cookie to 127.0.0.1
+	// even over http. Use a non-loopback host name, dialed to the
+	// test server, to observe the plain-http exclusion.
+	client := NewClient()
+	client.Transport = &http.Transport{
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, network, srv.Listener.Addr().String())
+		},
+	}
+	ld := &Loader{Client: client}
+	for _, p := range []string{"/set", "/other"} {
+		doc, err := ld.Load(context.Background(), Request{URL: "http://asagao.test" + p})
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc.Cleanup()
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !strings.Contains(second, "plain=1") {
+		t.Errorf("Cookie = %q, want plain=1", second)
+	}
+	if strings.Contains(second, "sec=") {
+		t.Errorf("Cookie = %q, Secure cookie must not be sent over http", second)
+	}
+}
+
+func TestPackageLoadKeepsCookies(t *testing.T) {
+	var mu sync.Mutex
+	var second string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/first", func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "pkgloadkeeps", Value: "1", Path: "/"})
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, `<html><body>first</body></html>`)
+	})
+	mux.HandleFunc("/second", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		second = r.Header.Get("Cookie")
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/html")
+		io.WriteString(w, `<html><body>second</body></html>`)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	for _, p := range []string{"/first", "/second"} {
+		doc, err := Load(srv.URL + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc.Cleanup()
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !strings.Contains(second, "pkgloadkeeps=1") {
+		t.Errorf("/second Cookie = %q, want pkgloadkeeps=1", second)
 	}
 }
