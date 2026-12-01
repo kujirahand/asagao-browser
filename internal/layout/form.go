@@ -85,7 +85,6 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 		_, checked := n.Attr["checked"]
 		switch typ {
 		case "hidden":
-			l.noteHidden(n)
 			return nil
 		case "checkbox", "radio":
 			c.kind, c.checked = ctrlCheckbox, checked
@@ -150,16 +149,6 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 		c.h = h
 	}
 	return c
-}
-
-// noteHidden records an input type=hidden, once however often it is laid out.
-func (l *layouter) noteHidden(n *dom.Node) {
-	for _, h := range l.hiddenCtrls {
-		if h == n {
-			return
-		}
-	}
-	l.hiddenCtrls = append(l.hiddenCtrls, n)
 }
 
 // selectedOption returns the text of the selected <option>, or of the first.

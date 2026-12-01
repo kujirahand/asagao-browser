@@ -7,6 +7,9 @@
 package layout
 
 import (
+	"sort"
+	"strings"
+
 	"github.com/kujirahand/html2pdf-go/internal/css"
 	"github.com/kujirahand/html2pdf-go/internal/dom"
 	"github.com/kujirahand/html2pdf-go/internal/text"
@@ -58,7 +61,8 @@ type Page struct {
 	Items []Item
 	Links []Link
 	// Controls are the form controls of the page in document order. The
-	// type=hidden inputs of the document come last on the first page.
+	// type=hidden inputs of the document are mixed in, in document order, on
+	// the first page.
 	Controls []Control
 	Targets  []Target
 }
@@ -176,11 +180,7 @@ func Layout(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, opt Op
 			return nil, l.err
 		}
 		pages = l.paginate()
-		if len(pages) > 0 {
-			for _, n := range l.hiddenCtrls {
-				pages[0].Controls = append(pages[0].Controls, Control{Node: n, Kind: "hidden"})
-			}
-		}
+		addHidden(doc.Body, pages)
 	}
 	for _, p := range pages {
 		p.Width *= scale
@@ -190,6 +190,40 @@ func Layout(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, opt Op
 	return pages, nil
 }
 
+// addHidden adds the input type=hidden elements under root to pages[0].Controls
+// and sorts the Controls of every page into document order. Hidden inputs are
+// found by walking the tree, so ones the layout never reaches (inside a
+// display:none ancestor) are included. It does nothing without pages.
+func addHidden(root *dom.Node, pages []*Page) {
+	if len(pages) == 0 {
+		return
+	}
+	order := map[*dom.Node]int{}
+	var hidden []*dom.Node
+	var walk func(n *dom.Node)
+	walk = func(n *dom.Node) {
+		if n.IsText() {
+			return
+		}
+		order[n] = len(order)
+		if n.Tag == "input" && strings.ToLower(strings.TrimSpace(n.Attr["type"])) == "hidden" {
+			hidden = append(hidden, n)
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(root)
+	for _, n := range hidden {
+		pages[0].Controls = append(pages[0].Controls, Control{Node: n, Kind: "hidden"})
+	}
+	for _, p := range pages {
+		sort.SliceStable(p.Controls, func(i, j int) bool {
+			return order[p.Controls[i].Node] < order[p.Controls[j].Node]
+		})
+	}
+}
+
 // Link is a clickable line fragment in page coordinates.
 type Link struct {
 	Href       string
@@ -197,15 +231,17 @@ type Link struct {
 }
 
 // Control is one form control drawn on a page. Coordinates are in points
-// within the page. An input type=hidden has Kind "hidden" and a zero
-// position and size. Controls inside an iframe are not listed: a frame is
+// within the page. Each page lists its Controls in document order. An input
+// type=hidden has Kind "hidden" and no rectangle (a zero position and size);
+// it is listed on the first page, mixed in by document order. Controls inside an iframe are not listed: a frame is
 // laid out as a separate document, so its controls are not in the top
 // document's Page.Controls.
 type Control struct {
 	Node *dom.Node
-	// Kind is the lower-cased type attribute of an input ("text" when it is
-	// absent, otherwise as written, e.g. "email"), or "select", "textarea"
-	// or "button" for those elements.
+	// Kind is the lower-cased type attribute of an input as written in the
+	// document ("text" when it is absent, e.g. "email"), or "select",
+	// "textarea" or "button" for those elements. An unknown Kind behaves as
+	// a text field.
 	Kind       string
 	X, Y, W, H float64
 }

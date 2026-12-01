@@ -103,6 +103,40 @@ func TestControlsHidden(t *testing.T) {
 	}
 }
 
+// ctrlNames lists the name attributes of the page's Controls in order.
+func ctrlNames(p *Page) string {
+	var names []string
+	for _, c := range p.Controls {
+		names = append(names, c.Node.Attr["name"])
+	}
+	return strings.Join(names, ",")
+}
+
+func TestControlsHiddenInterleaved(t *testing.T) {
+	pages := run(t, `<input type="hidden" name="h1"><input name="a"><input type="hidden" name="h2">`)
+	if got := ctrlNames(pages[0]); got != "h1,a,h2" {
+		t.Errorf("order = %s, want h1,a,h2", got)
+	}
+}
+
+func TestControlsHiddenInNoneAncestor(t *testing.T) {
+	pages := run(t, `<div style="display:none"><input type="hidden" name="x"></div><p>t</p>`)
+	if got := ctrlNames(pages[0]); got != "x" {
+		t.Errorf("Controls = %q, want x", got)
+	}
+}
+
+func TestControlsHiddenOnly(t *testing.T) {
+	pages := run(t, `<input type="hidden" name="only">`)
+	if len(pages) == 0 {
+		t.Fatal("no pages")
+	}
+	cs := pages[0].Controls
+	if len(cs) != 1 || cs[0].Kind != "hidden" || cs[0].Node.Attr["name"] != "only" {
+		t.Errorf("Controls = %+v", cs)
+	}
+}
+
 func TestControlsDocumentOrder(t *testing.T) {
 	pages := run(t, `<p><input name="n1"></p><p><input type="radio" name="n2"></p><p><input type="submit" name="n3"></p>`)
 	var names []string

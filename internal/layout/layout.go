@@ -81,8 +81,6 @@ type layouter struct {
 	units   []unit
 	noUnits int // >0 while laying out table cell content
 	marker  *marker
-	// hiddenCtrls are the input type=hidden elements, which are not drawn.
-	hiddenCtrls []*dom.Node
 	// pendingID is the id of an empty inline element, waiting for the next
 	// text to attach to.
 	pendingID string
