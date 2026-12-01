@@ -30,6 +30,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
@@ -155,6 +156,7 @@ type browserState struct {
 	byPage  map[int][]*linkClick
 	hist    *nav.History
 	loading bool
+	widgets []*controlWidget
 }
 
 func (st *browserState) apply(lp loadedPage) {
@@ -166,6 +168,7 @@ func (st *browserState) apply(lp loadedPage) {
 	for _, c := range lp.clicks {
 		st.byPage[c.page] = append(st.byPage[c.page], c)
 	}
+	st.widgets = buildControlWidgets(lp.doc)
 	// 履歴は、読み込みが成功したここで初めて確定する。
 	// 失敗したら表示中のページとインデックスはそのまま残る。
 	st.hist.Commit(nav.Entry{URL: lp.loc}, lp.goIndex)
@@ -208,6 +211,7 @@ func run(w *app.Window, first loadedPage) error {
 	var list widget.List
 	list.Axis = layout.Vertical
 	var ops op.Ops
+	shaper := text.NewShaper()
 	var pending *giobackend.Target
 	lastK := float32(1)
 	var keyTag int
@@ -280,6 +284,8 @@ func run(w *app.Window, first loadedPage) error {
 					}
 				}
 			}
+			st.pollEdits(gtx)
+			textM, selectM := editorMaterials(gtx.Ops)
 			// 背景（ページの外側）はグレー
 			paint.FillShape(gtx.Ops, color.NRGBA{R: 0x66, G: 0x66, B: 0x66, A: 0xff},
 				clip.Rect{Max: gtx.Constraints.Max}.Op())
@@ -310,6 +316,7 @@ func run(w *app.Window, first loadedPage) error {
 					pointer.CursorPointer.Add(gtx.Ops)
 					cs.Pop()
 				}
+				st.layoutControls(gtx, shaper, i, textM, selectM)
 				s.Pop()
 				return layout.Dimensions{Size: image.Pt(winW, pageH+gap)}
 			})

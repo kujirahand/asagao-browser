@@ -553,7 +553,7 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 		}
 		if c.ctrl != nil {
 			l.emitControl(c.ctrl, cx, baseline-c.ctrl.h)
-			l.emit(prim{kind: pControl, node: c.ctrl.node, text: c.ctrl.kindName, x: cx, y: baseline - c.ctrl.h, w: c.ctrl.w, h: c.ctrl.h})
+			l.emit(prim{kind: pControl, node: c.ctrl.node, text: c.ctrl.kindName, x: cx, y: baseline - c.ctrl.h, w: c.ctrl.w, h: c.ctrl.h, fs: c.ctrl.st.FontSize.Value})
 			cx += adv[i]
 			i++
 			continue
