@@ -1,93 +1,74 @@
-![html2pdf-go — HTML/CSS/Markdown から PDF へ](docs/html2pdf-go-logo800.png)
+# asagao-browser
 
-# html2pdf-go - HTML/CSS/Markdown→PDF
+pure Go で書かれた小さなブラウザ。
 
 [English README](README.md)
 
-HTML/CSS/Markdown→PDFの変換ライブラリとCLIです。HTML/CSSの主要タグをサポートすることで、それなりに見栄えの良いPDFを手軽に作成できます。Pure Go言語で実装しているので、実行ファイル1つで、ブラウザ依存もなく、手軽に使える小さなツールです。実行ファイルは、数MBなので、業務ツールに梱包したり、定期フローにも組みやすいです。
+asagao-browser は、[html2pdf-go](https://github.com/kujirahand/html2pdf-go)
+のレイアウトエンジンを土台にした実験的なブラウザです。
+エンジンが HTML 文書をレイアウトし、その結果を
+[Gio](https://gioui.org) でベクター描画します。
+Chromium も WebView も使わず、描画に C ライブラリも使いません。
+パースからピクセルまで、すべて Go です。
 
-## インストール
+## 現在の状態
 
-コマンドライン(WindowsならPowerShell、macOS/Linuxならターミナル)を起動して、下記のコマンドを実行するとインストールができます。
+動くもの:
 
-```sh
-# Linux / macOS
-curl -fsSL https://raw.githubusercontent.com/kujirahand/html2pdf-go/main/scripts/install.sh | sh
-```
+- ベクター描画: 文字はグリフのアウトラインで描くので、ウィンドウの
+  大きさによらずくっきり表示されます
+- マウスホイールでのスクロール
+- クリックできるリンク: 外部リンクは `clicked.log` に記録され、
+  ページ内 `#フラグメント` リンクは対象位置へジャンプします
+- 日本語の表示。日本語入力（IME）は Gio の Editor ウィジェットで
+  変換・確定まで確認済みです（アドレスバーに使う予定）
 
-```powershell
-# Windows (PowerShell)
-irm https://raw.githubusercontent.com/kujirahand/html2pdf-go/main/scripts/install.ps1 | iex
-```
+まだないもの:
 
-バイナリは署名されていないため、ブラウザでダウンロードすると OS にブロックされます（Gatekeeper / SmartScreen）。これらのスクリプトでインストールすればブロックを避けられ、インストール前に SHA-256 チェックサムも検証します。
+- ネットワーク通信 — 開けるのはローカルの HTML ファイルだけです
+- JavaScript
+- フォームと、ページ内での文字入力
+- 描画の対応範囲は html2pdf-go エンジンに準じます。未対応の要素や
+  CSS もまだあります
 
-Go言語がインストールされていれば、以下のコマンドでインストールできます。
+## ビルド
 
-```sh
-go install github.com/kujirahand/html2pdf-go/cmd/html2pdf@latest
-```
+必要なもの:
 
-## サンプル
-
-HTML/CSS/MarkdownからPDFへの変換例として、請求書、レシート、カレンダー、搭乗券、イベントの案内、カフェメニューなどを用意しています、まずは、サンプルをご覧ください。
-
-どんな PDF が作れるかは、サンプル文書のカタログ [examples/README.md](examples/README.md)（日本語）をご覧ください。
-
-## CLI の使い方
-
-HTML/CSSからPDFを生成できます。次のようにhtml2pdfコマンドを実行します。
-
-```sh
-html2pdf input.html                    # input.pdf を出力
-html2pdf -o out.pdf -page-size A4 input.html
-html2pdf -page-size B5 -margin 36 -margin-left 72 input.html   # JIS B5、左余白だけ広く
-html2pdf -page-width 91 -page-height 55 input.html   # カスタムページサイズ（ミリメートル）
-html2pdf -scale 0.95 input.html        # 内容を 95% に縮小
-html2pdf -e '<h1>Hello</h1>'           # HTML を直接指定。output.pdf を出力
-html2pdf -format png input.html        # input.png を出力（PNG 画像出力）
-cat doc.html | html2pdf -o - > doc.pdf   # 標準入力から標準出力へ
-html2pdf examples/*.html                 # 各ファイルを順に変換
-html2pdf -o outdir a.html b.html         # outdir は既存のディレクトリが必要
-html2pdf -title "Report" -author "Jane Doe" input.html   # PDF のメタデータを設定
-html2pdf -warn input.html              # 未対応または無視された CSS/HTML を標準エラーに表示
-```
-
-PDF にはクリック可能なリンク（外部 URL とページ内の `#anchor`）、見出しのしおり、文書メタデータ（`-title`、`-author`、`-subject`。`-bookmarks=false` でしおりを無効化）が含まれます。詳細は [docs/reference-ja.md](docs/reference-ja.md) を参照してください。
-
-Markdown ファイルは `md2pdf` で変換します。
+- Go（バージョンは `go.mod` を参照）
+- Linux では、Gio が必要とする X11 / Wayland の開発ライブラリ
+- 日本語のページを読む場合は日本語フォント（エンジンはシステムの
+  フォントを使います）
 
 ```sh
-go install github.com/kujirahand/html2pdf-go/cmd/md2pdf@latest
-
-md2pdf input.md                        # input.pdf を出力
-md2pdf -o out.pdf -margin 48 input.md
-md2pdf -css style.css input.md         # 既定のスタイルシートの後ろに自分の CSS を追加
-md2pdf -footer "{title}  —  {page}/{pages}" input.md   # ページ番号付きフッター
-cat notes.md | md2pdf -o - > notes.pdf
-md2pdf notes/*.md
+go build -tags novulkan -o asagao-browser ./cmd/gio-viewer
 ```
 
-フラグの一覧は [docs/reference-ja.md](docs/reference-ja.md)、Markdown の詳細は [docs/markdown-ja.md](docs/markdown-ja.md) を参照してください。
+`novulkan` タグを付けると Vulkan ヘッダーなしでビルドでき、
+代わりに OpenGL で描画します。
 
-## 対応する HTML/CSS/Markdown
+## 実行
 
-- HTML: 文書構造（`div`、`section`、`center`、`page-break` など）、見出しと段落、リスト、表（入れ子を含む）、画像（PNG/JPEG/GIF）、フレーム（`frameset`、`iframe`）。全一覧: [docs/reference-ja.md](docs/reference-ja.md)。
-- CSS: クラス・ID・要素・子孫セレクタ、フォント・色（アルファ値を含む）・背景色と背景画像（同じ画像 URL はレイアウト中に文書あたり 1 回だけ読みます。継続ページに繰り返される `thead` の背景も同様です）・margin と padding・罫線（`border-radius` を含む）・`width` と `height`（画像、`iframe`、表のセル）・`text-align`・`line-height`、`page-break-before`、`page-break-after`、`page-break-inside` による改ページ、名前のない `@page` 規則の `size` と `margin`。全一覧: [docs/reference-ja.md](docs/reference-ja.md)。
-- Markdown: 見出し、太字、リスト（入れ子・タスクリストを含む）、引用、コードブロック、GFM の表、水平線、リンク、画像、生の HTML。全一覧: [docs/markdown-ja.md](docs/markdown-ja.md)。
+```sh
+./asagao-browser sample/sample.html
+```
 
-未対応: `float`、`position`、flex・grid レイアウト、`@media` / `@font-face`、属性セレクタと擬似クラス、JavaScript。
+引数にはローカルの HTML ファイルを指定します。クリックした外部リンクは、
+作業ディレクトリの `clicked.log` に追記されます。
 
-## ドキュメント
+## 仕組み
 
-- [チュートリアル](docs/tutorial-ja.md): CLI で HTML ファイルを 1 つ PDF に変換する手順。
-- [FAQ](docs/faq-ja.md): 目的から引ける逆引きの回答集 — 改ページ、用紙サイズ、余白、表、フォントなど。
-- [ライブラリガイド](docs/library-ja.md): Go ライブラリとしての使い方。
-- [対応範囲リファレンス](docs/reference-ja.md): 対応する HTML 要素・CSS・変換オプション。
-- [Markdown](docs/markdown-ja.md): Markdown の変換（md2pdf）の解説。
-- [アーキテクチャ](docs/architecture-ja.md): 設計と変換パイプライン。
-- [開発](docs/development-ja.md): `just` による開発タスク。
+- HTML/CSS のレイアウトエンジンは html2pdf-go で、このリポジトリの
+  土台として含んでいます（Go の `internal` パッケージ規則のため、
+  ブラウザ側のコードはエンジンと同じモジュールに置く必要があります。
+  エンジンの更新は upstream から取り込みます）。将来 html2pdf-go に
+  レイアウト結果の公開 API ができれば、このリポジトリは UI だけの
+  小さな構成に分離できます。
+- `internal/giobackend` が、レイアウト済みのページ（文字・箱・線・画像）を
+  Gio の描画オペレーションに翻訳します。
+- `cmd/gio-viewer` がビューア本体です。ページ表示、スクロール、
+  リンククリックの処理を担当します。
 
 ## ライセンス
 
-MIT ライセンスです。詳細は `LICENSE` ファイルを参照してください。
+MIT

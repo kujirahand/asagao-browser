@@ -17,6 +17,4 @@ require (
 	golang.org/x/text v0.44.0 // indirect
 )
 
-require gioui.org v0.0.0
-
-replace gioui.org => /home/hatch/workspace/gio
+require gioui.org v0.0.0-20261130100621-140e82ce989e

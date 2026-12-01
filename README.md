@@ -1,93 +1,72 @@
-![html2pdf-go — HTML/CSS/Markdown to PDF](docs/html2pdf-go-logo800.png)
+# asagao-browser
 
-# html2pdf-go - HTML/CSS/Markdown→PDF
+A small web browser written in pure Go.
 
-[日本語版 README](README-ja.md)
+[日本語版はこちら](README-ja.md)
 
-A library and CLI for converting HTML/CSS/Markdown to PDF. By supporting the major HTML/CSS tags, it makes it easy to create reasonably good-looking PDFs. Implemented in pure Go, it is a small, handy tool that runs as a single executable with no browser dependency. The executable is only a few megabytes, so it is easy to bundle with business tools or build into scheduled workflows.
+asagao-browser is an experimental browser built on the
+[html2pdf-go](https://github.com/kujirahand/html2pdf-go) layout engine.
+The engine lays out an HTML document, and the result is drawn as vector
+graphics with [Gio](https://gioui.org) — no Chromium, no WebView, no C
+libraries for rendering. Everything from parsing to pixels is Go.
 
-## Install
+## Current status
 
-Open a command line (PowerShell on Windows, or a terminal on macOS/Linux) and run the command below to install.
+Working:
 
-```sh
-# Linux / macOS
-curl -fsSL https://raw.githubusercontent.com/kujirahand/html2pdf-go/main/scripts/install.sh | sh
-```
+- Vector rendering: text is drawn from glyph outlines, so pages stay
+  crisp at any window size
+- Mouse-wheel scrolling
+- Clickable links: external links are recorded in `clicked.log`, and
+  in-page `#fragment` links jump to their target
+- Japanese text rendering, and Japanese IME input verified with Gio's
+  Editor widget (to be used for the address bar)
 
-```powershell
-# Windows (PowerShell)
-irm https://raw.githubusercontent.com/kujirahand/html2pdf-go/main/scripts/install.ps1 | iex
-```
+Not yet:
 
-The binaries are unsigned, so downloading them in a browser makes the OS block them (Gatekeeper / SmartScreen); installing with these scripts avoids that, and they verify the SHA-256 checksum before installing.
+- Networking — only local HTML files can be opened
+- JavaScript
+- Forms and text input inside pages
+- Rendering coverage follows the html2pdf-go engine; some elements and
+  CSS are not supported yet
 
-If you have Go installed, you can install it with the following command:
+## Build
 
-```sh
-go install github.com/kujirahand/html2pdf-go/cmd/html2pdf@latest
-```
+Requirements:
 
-## Examples
-
-As examples of converting HTML/CSS/Markdown to PDF, samples such as invoices, receipts, calendars, boarding passes, event invitations and cafe menus are provided. Start by taking a look at the samples.
-
-See the sample catalog [examples/README.md](examples/README.md) (in Japanese) for the kinds of PDFs it can create.
-
-## Using the CLI
-
-You can generate a PDF from HTML/CSS. Run the html2pdf command as follows:
-
-```sh
-html2pdf input.html                    # writes input.pdf
-html2pdf -o out.pdf -page-size A4 input.html
-html2pdf -page-size B5 -margin 36 -margin-left 72 input.html   # JIS B5, wider left margin
-html2pdf -page-width 91 -page-height 55 input.html   # custom page size in millimetres
-html2pdf -scale 0.95 input.html        # shrinks the content to 95%
-html2pdf -e '<h1>Hello</h1>'           # HTML given directly; writes output.pdf
-html2pdf -format png input.html        # writes input.png (PNG image output)
-cat doc.html | html2pdf -o - > doc.pdf   # stdin to stdout
-html2pdf examples/*.html                 # converts each file in turn
-html2pdf -o outdir a.html b.html         # outdir must be an existing directory
-html2pdf -title "Report" -author "Jane Doe" input.html   # sets the PDF metadata
-html2pdf -warn input.html              # reports unsupported or ignored CSS/HTML on stderr
-```
-
-PDF output includes clickable links (external URLs and in-page `#anchor`s), heading bookmarks and document metadata (`-title`, `-author`, `-subject`; `-bookmarks=false` disables the bookmarks). See [docs/reference.md](docs/reference.md).
-
-Markdown files are converted with `md2pdf`:
+- Go (the version in `go.mod`)
+- On Linux: the X11 / Wayland development libraries Gio needs
+- A Japanese font if you want to read Japanese pages (the engine uses
+  system fonts)
 
 ```sh
-go install github.com/kujirahand/html2pdf-go/cmd/md2pdf@latest
-
-md2pdf input.md                        # writes input.pdf
-md2pdf -o out.pdf -margin 48 input.md
-md2pdf -css style.css input.md         # appends your CSS after the default stylesheet
-md2pdf -footer "{title}  —  {page}/{pages}" input.md   # footer with page numbers
-cat notes.md | md2pdf -o - > notes.pdf
-md2pdf notes/*.md
+go build -tags novulkan -o asagao-browser ./cmd/gio-viewer
 ```
 
-The full flag list is in [docs/reference.md](docs/reference.md), and the Markdown details are in [docs/markdown.md](docs/markdown.md).
+The `novulkan` tag builds without the Vulkan headers and uses the
+OpenGL renderer instead.
 
-## Supported HTML/CSS/Markdown
+## Run
 
-- HTML: document structure (`div`, `section`, `center`, `page-break`, ...), headings and paragraphs, lists, tables (including nested ones), images (PNG/JPEG/GIF), and frames (`frameset`, `iframe`). Full list: [docs/reference.md](docs/reference.md).
-- CSS: class, ID, element and descendant selectors; fonts, colors (including alpha), background colors and images (the same image URL is read once per document during layout, including a `thead` background repeated on later pages), margin and padding, borders (including `border-radius`), `width` and `height` (on images, `iframe`, and table cells), `text-align` and `line-height`; page breaks through `page-break-before`, `page-break-after`, and `page-break-inside`; an unnamed `@page` rule's `size` and `margin`. Full list: [docs/reference.md](docs/reference.md).
-- Markdown: headings, bold, lists (including nested and task lists), blockquotes, code blocks, GFM tables, horizontal rules, links, images and raw HTML. Full list: [docs/markdown.md](docs/markdown.md).
+```sh
+./asagao-browser sample/sample.html
+```
 
-Not supported: `float`, `position`, flex and grid layout, `@media` / `@font-face`, attribute selectors and pseudo-classes, and JavaScript.
+Pass any local HTML file as the argument. Clicked external links are
+appended to `clicked.log` in the working directory.
 
-## Documentation
+## How it works
 
-- [Tutorial](docs/tutorial.md): convert one HTML file to PDF with the CLI.
-- [FAQ](docs/faq.md): task-based answers — page breaks, paper size, margins, tables, fonts and more.
-- [Library guide](docs/library.md): use html2pdf-go as a Go library.
-- [Support reference](docs/reference.md): supported HTML elements, CSS and conversion options.
-- [Markdown](docs/markdown.md): how Markdown is converted (md2pdf).
-- [Architecture](docs/architecture.md): design and conversion pipeline.
-- [Development](docs/development.md): development tasks with `just`.
+- The HTML/CSS layout engine is html2pdf-go, included as the base of
+  this repository (Go's `internal` package rule requires the browser
+  code to live in the same module as the engine; engine updates are
+  merged in from upstream). If html2pdf-go grows a public layout API,
+  this repository can shrink to just the UI.
+- `internal/giobackend` translates the laid-out page (text, boxes,
+  lines, images) into Gio drawing operations.
+- `cmd/gio-viewer` is the viewer: it displays the pages, handles
+  scrolling, and dispatches link clicks.
 
 ## License
 
-MIT License. See the `LICENSE` file for details.
+MIT
