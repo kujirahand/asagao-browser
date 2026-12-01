@@ -6,6 +6,7 @@ package form
 import (
 	"errors"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/kujirahand/html2pdf-go/internal/dom"
@@ -19,6 +20,31 @@ type Entry struct{ Name, Value string }
 type Edits struct {
 	Value   map[*dom.Node]string
 	Checked map[*dom.Node]bool
+	// Selected overrides option selection, keyed by option element. If any
+	// option of a select is registered, that select's selection is decided by
+	// the map alone (an unregistered option is unselected).
+	Selected map[*dom.Node]bool
+	// Click holds the click position of an image submitter. An image submitter
+	// without an entry (for example a keyboard submission) reports 0, 0.
+	Click map[*dom.Node]Point
+}
+
+// Point is a click position in an image submitter, in CSS pixels.
+type Point struct{ X, Y int }
+
+func (e *Edits) selected(o *dom.Node) (bool, bool) {
+	if e == nil {
+		return false, false
+	}
+	s, ok := e.Selected[o]
+	return s, ok
+}
+
+func (e *Edits) click(n *dom.Node) Point {
+	if e == nil {
+		return Point{}
+	}
+	return e.Click[n]
 }
 
 func (e *Edits) value(n *dom.Node) (string, bool) {
@@ -84,6 +110,9 @@ func Entries(doc *dom.Document, form, submitter *dom.Node, edits *Edits) []Entry
 			return
 		}
 		switch n.Tag {
+		case "datalist":
+			// Controls inside a datalist are barred from submission.
+			return
 		case "input", "select", "textarea", "button":
 			if Owner(doc, n) == form {
 				out = appendControl(out, n, submitter, edits)
@@ -120,12 +149,13 @@ func appendControl(out []Entry, n, submitter *dom.Node, edits *Edits) []Entry {
 		if !ok {
 			v = textareaValue(n)
 		}
-		return append(out, Entry{name, v})
+		out = append(out, Entry{name, v})
+		return appendDirname(out, n)
 	case "select":
 		if name == "" {
 			return out
 		}
-		for _, v := range selectedValues(n) {
+		for _, v := range selectedValues(n, edits) {
 			out = append(out, Entry{name, v})
 		}
 		return out
@@ -137,9 +167,12 @@ func appendControl(out []Entry, n, submitter *dom.Node, edits *Edits) []Entry {
 	case "button", "reset":
 		return out
 	case "file":
-		// File inputs are skipped: the viewer cannot hold file data yet, so
-		// there is nothing to send. Multipart support (F-6) revisits this.
-		return out
+		// The viewer cannot select files, so a file input always submits as
+		// an empty file name. Multipart (F-6) will need a real file part.
+		if name == "" {
+			return out
+		}
+		return append(out, Entry{name, ""})
 	case "submit":
 		if n != submitter || name == "" {
 			return out
@@ -153,7 +186,8 @@ func appendControl(out []Entry, n, submitter *dom.Node, edits *Edits) []Entry {
 		if name != "" {
 			px, py = name+".x", name+".y"
 		}
-		return append(out, Entry{px, "0"}, Entry{py, "0"})
+		pt := edits.click(n)
+		return append(out, Entry{px, strconv.Itoa(pt.X)}, Entry{py, strconv.Itoa(pt.Y)})
 	case "checkbox", "radio":
 		if name == "" {
 			return out
@@ -178,7 +212,47 @@ func appendControl(out []Entry, n, submitter *dom.Node, edits *Edits) []Entry {
 	if !ok {
 		v = n.Attr["value"]
 	}
-	return append(out, Entry{name, v})
+	if typ == "hidden" && name == "_charset_" {
+		// The value is the submission's encoding name; this package always
+		// encodes as UTF-8. An explicit value attribute or edit wins.
+		if _, has := n.Attr["value"]; !has && !ok {
+			v = "UTF-8"
+		}
+	}
+	out = append(out, Entry{name, v})
+	if typ != "hidden" {
+		out = appendDirname(out, n)
+	}
+	return out
+}
+
+// appendDirname adds the dirname entry that follows a control carrying a
+// non-empty dirname attribute: the attribute's value as name, the control's
+// directionality as value.
+func appendDirname(out []Entry, n *dom.Node) []Entry {
+	dn := n.Attr["dirname"]
+	if dn == "" {
+		return out
+	}
+	return append(out, Entry{dn, direction(n)})
+}
+
+// direction returns "rtl" if n or the nearest ancestor with a dir attribute
+// says rtl, and "ltr" otherwise. dir=auto needs bidirectional text detection,
+// which is not done here; it is approximated as "ltr".
+func direction(n *dom.Node) string {
+	for p := n; p != nil; p = p.Parent {
+		if p.IsText() {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(p.Attr["dir"])) {
+		case "rtl":
+			return "rtl"
+		case "ltr":
+			return "ltr"
+		}
+	}
+	return "ltr"
 }
 
 func inputType(n *dom.Node) string {
@@ -253,7 +327,7 @@ func collectText(n *dom.Node, sb *strings.Builder) {
 
 // selectedValues returns the values of the selected, enabled options of a
 // select element.
-func selectedValues(sel *dom.Node) []string {
+func selectedValues(sel *dom.Node, edits *Edits) []string {
 	_, multiple := sel.Attr["multiple"]
 	var opts []*dom.Node
 	var find func(n *dom.Node)
@@ -269,9 +343,22 @@ func selectedValues(sel *dom.Node) []string {
 	}
 	find(sel)
 
+	overridden := false
+	for _, o := range opts {
+		if _, ok := edits.selected(o); ok {
+			overridden = true
+			break
+		}
+	}
 	var selected []*dom.Node
 	for _, o := range opts {
-		if _, ok := o.Attr["selected"]; ok {
+		var on bool
+		if overridden {
+			on, _ = edits.selected(o)
+		} else {
+			_, on = o.Attr["selected"]
+		}
+		if on {
 			selected = append(selected, o)
 		}
 	}
@@ -383,7 +470,6 @@ func Build(doc *dom.Document, base string, form, submitter *dom.Node, edits *Edi
 	if method == "GET" {
 		u.RawQuery = encodeURL(entries)
 		u.ForceQuery = false
-		u.Fragment, u.RawFragment = "", ""
 		return Submission{Method: "GET", URL: u.String()}, nil
 	}
 

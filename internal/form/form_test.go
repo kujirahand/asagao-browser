@@ -74,7 +74,7 @@ func TestGetEncodesAndReplacesQuery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "http://example.com/search?q=%E6%97%A5%E6%9C%AC%E8%AA%9E&n=a+b"
+	want := "http://example.com/search?q=%E6%97%A5%E6%9C%AC%E8%AA%9E&n=a+b#frag"
 	if s.Method != "GET" || s.URL != want || s.Body != nil || s.ContentType != "" {
 		t.Errorf("got %+v, want URL %s", s, want)
 	}
@@ -85,7 +85,7 @@ func TestGetDefaultsToBase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.URL != "http://example.com/p?a=1" {
+	if s.URL != "http://example.com/p?a=1#f" {
 		t.Errorf("URL = %s", s.URL)
 	}
 }
@@ -157,12 +157,12 @@ func TestFormAttribute(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v want %v", got, want)
 	}
-	doc := parse(t, `<form id=f></form><input id=i form=f><form><input id=j></form>`)
-	if Owner(doc, byID(t, doc, "i")) != byID(t, doc, "f") {
-		t.Error("form= owner not found")
+	doc := parse(t, `<form id=f></form><input id=i form=f><form id=g><input id=j></form>`)
+	if got, want := Owner(doc, byID(t, doc, "i")), byID(t, doc, "f"); got != want {
+		t.Errorf("form= owner = %v, want #f", got)
 	}
-	if Owner(doc, byID(t, doc, "j")) != byTag(t, doc, "form") && Owner(doc, byID(t, doc, "j")) == nil {
-		t.Error("ancestor owner not found")
+	if got, want := Owner(doc, byID(t, doc, "j")), byID(t, doc, "g"); got != want {
+		t.Errorf("ancestor owner = %v, want #g", got)
 	}
 }
 
@@ -279,5 +279,87 @@ func TestSubmitterOverrides(t *testing.T) {
 	}
 	if s.Method != "GET" || s.URL != "http://e.com/a?q=1" {
 		t.Errorf("implicit: got %+v", s)
+	}
+}
+
+func TestImageClick(t *testing.T) {
+	doc := parse(t, `<form><input type=image id=im name=pic src=x.png></form>`)
+	f, im := byTag(t, doc, "form"), byID(t, doc, "im")
+	edits := &Edits{Click: map[*dom.Node]Point{im: {12, 34}}}
+	got := Entries(doc, f, im, edits)
+	want := []Entry{{"pic.x", "12"}, {"pic.y", "34"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v want %v", got, want)
+	}
+	got = Entries(doc, f, im, &Edits{})
+	want = []Entry{{"pic.x", "0"}, {"pic.y", "0"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("no click: got %v want %v", got, want)
+	}
+}
+
+func TestSelectEdits(t *testing.T) {
+	doc := parse(t, `<form>
+<select name=a><option id=a1 value=1>1<option id=a2 value=2 selected>2<option id=a3 value=3>3</select>
+<select name=m multiple><option id=m1 value=1 selected>1<option id=m2 value=2>2<option id=m3 value=3>3</select>
+</form>`)
+	f := byTag(t, doc, "form")
+	n := func(id string) *dom.Node { return byID(t, doc, id) }
+	cases := []struct {
+		name string
+		sel  map[*dom.Node]bool
+		want []Entry
+	}{
+		{"none", nil, []Entry{{"a", "2"}, {"m", "1"}}},
+		{"single change", map[*dom.Node]bool{n("a3"): true}, []Entry{{"a", "3"}, {"m", "1"}}},
+		{"multiple change", map[*dom.Node]bool{n("m2"): true, n("m3"): true},
+			[]Entry{{"a", "2"}, {"m", "2"}, {"m", "3"}}},
+		{"multiple deselect", map[*dom.Node]bool{n("m1"): false}, []Entry{{"a", "2"}}},
+		{"single deselect falls back to first", map[*dom.Node]bool{n("a2"): false}, []Entry{{"a", "1"}, {"m", "1"}}},
+	}
+	for _, c := range cases {
+		got := Entries(doc, f, nil, &Edits{Selected: c.sel})
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: got %v want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestDatalistExcluded(t *testing.T) {
+	got := entries(t, `<input form=f name=outside value=0>
+<form id=f><input name=a value=1><datalist id=d><input form=f name=x value=1><option value=o></datalist></form>
+<datalist><input form=f name=y value=2></datalist>`, "")
+	want := []Entry{{"outside", "0"}, {"a", "1"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v want %v", got, want)
+	}
+}
+
+func TestDirname(t *testing.T) {
+	got := entries(t, `<form><textarea name=t dirname=t.dir>x</textarea><input name=q dirname=q.dir value=v></form>`, "")
+	want := []Entry{{"t", "x"}, {"t.dir", "ltr"}, {"q", "v"}, {"q.dir", "ltr"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v want %v", got, want)
+	}
+	got = entries(t, `<div dir=rtl><form><textarea name=t dirname=t.dir>x</textarea></form></div>`, "")
+	want = []Entry{{"t", "x"}, {"t.dir", "rtl"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("rtl: got %v want %v", got, want)
+	}
+}
+
+func TestCharset(t *testing.T) {
+	got := entries(t, `<form><input type=hidden name=_charset_><input type=hidden name=_charset_ value=Shift_JIS></form>`, "")
+	want := []Entry{{"_charset_", "UTF-8"}, {"_charset_", "Shift_JIS"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v want %v", got, want)
+	}
+}
+
+func TestFileInput(t *testing.T) {
+	got := entries(t, `<form><input type=file name=up><input type=file><input type=file name=off disabled></form>`, "")
+	want := []Entry{{"up", ""}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v want %v", got, want)
 	}
 }
