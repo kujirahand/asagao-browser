@@ -1,0 +1,261 @@
+package layout
+
+import (
+	"strconv"
+	"strings"
+
+	"github.com/kujirahand/html2pdf-go/internal/css"
+	"github.com/kujirahand/html2pdf-go/internal/dom"
+	"github.com/kujirahand/html2pdf-go/internal/text"
+)
+
+// ctrlKind classifies a form control for sizing and drawing.
+type ctrlKind int
+
+const (
+	ctrlText ctrlKind = iota
+	ctrlCheckbox
+	ctrlRadio
+	ctrlButton // submit-like inputs and <button>
+	ctrlSelect
+	ctrlTextarea
+)
+
+// ctrlBox is a form control laid out as an inline replaced element. It is
+// drawn statically from existing primitives; it cannot be operated.
+type ctrlBox struct {
+	kind    ctrlKind
+	st      *css.Style
+	w, h    float64
+	label   string   // text shown in a text field, button or select
+	lines   []string // textarea content lines
+	checked bool
+	hint    bool // label or lines hold a placeholder, drawn in gray
+}
+
+var (
+	ctrlBorderColor = css.Color{R: 0.45, G: 0.45, B: 0.45, A: 1, HasAlpha: true}
+	ctrlDarkColor   = css.Color{R: 0.25, G: 0.25, B: 0.25, A: 1, HasAlpha: true}
+	ctrlButtonFill  = css.Color{R: 0.94, G: 0.94, B: 0.94, A: 1, HasAlpha: true}
+	ctrlWhite       = css.Color{R: 1, G: 1, B: 1, A: 1, HasAlpha: true}
+	ctrlHintColor   = css.Color{R: 0.55, G: 0.55, B: 0.55, A: 1, HasAlpha: true}
+)
+
+const (
+	ctrlBorderWidth = 0.75
+	ctrlPadX        = 4 // left padding of the label inside a field
+)
+
+// attrInt reads a positive integer attribute, or def.
+func attrInt(n *dom.Node, name string, def int) int {
+	if v, err := strconv.Atoi(strings.TrimSpace(n.Attr[name])); err == nil && v > 0 {
+		return v
+	}
+	return def
+}
+
+// rawText is the direct text of n with line structure kept (textarea).
+func rawText(n *dom.Node) string {
+	var sb strings.Builder
+	for _, c := range n.Children {
+		if c.IsText() {
+			sb.WriteString(c.Text)
+		}
+	}
+	return strings.ReplaceAll(strings.ReplaceAll(sb.String(), "\r\n", "\n"), "\r", "\n")
+}
+
+// controlBox sizes the form control n, or returns nil for one that is not
+// drawn (input type=hidden). A CSS width or height overrides the default.
+func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
+	face, fs := l.face(st), st.FontSize.Value
+	zero := face.Advance('0', fs)
+	fieldH := face.LineAscent(fs) + face.LineDescent(fs) + 6
+	c := &ctrlBox{st: st}
+	switch n.Tag {
+	case "input":
+		typ := strings.ToLower(strings.TrimSpace(n.Attr["type"]))
+		_, checked := n.Attr["checked"]
+		switch typ {
+		case "hidden":
+			return nil
+		case "checkbox", "radio":
+			c.kind, c.checked = ctrlCheckbox, checked
+			if typ == "radio" {
+				c.kind = ctrlRadio
+			}
+			c.w, c.h = 10, 10
+		case "submit", "reset", "button", "image":
+			c.kind = ctrlButton
+			switch typ {
+			case "submit":
+				c.label = "Submit"
+			case "reset":
+				c.label = "Reset"
+			case "image":
+				c.label = n.Attr["alt"]
+			}
+			if v, ok := n.Attr["value"]; ok && typ != "image" {
+				c.label = v
+			}
+			c.w, c.h = face.Measure(c.label, fs)+16, fieldH
+		default:
+			c.kind = ctrlText
+			c.label = n.Attr["value"]
+			if typ == "password" {
+				c.label = strings.Repeat("•", len([]rune(c.label)))
+			}
+			if ph := n.Attr["placeholder"]; c.label == "" && ph != "" {
+				c.label, c.hint = ph, true
+			}
+			c.w, c.h = float64(attrInt(n, "size", 20))*zero+8, fieldH
+		}
+	case "button":
+		c.kind = ctrlButton
+		c.label = nodeText(n)
+		c.w, c.h = face.Measure(c.label, fs)+16, fieldH
+	case "select":
+		c.kind = ctrlSelect
+		c.label = selectedOption(n)
+		c.w, c.h = face.Measure(c.label, fs)+24, fieldH
+	case "textarea":
+		c.kind = ctrlTextarea
+		c.lines = strings.Split(strings.TrimPrefix(rawText(n), "\n"), "\n")
+		if ph := n.Attr["placeholder"]; ph != "" && strings.TrimSpace(rawText(n)) == "" {
+			c.lines, c.hint = []string{ph}, true
+		}
+		rows := attrInt(n, "rows", 2)
+		c.w = float64(attrInt(n, "cols", 20))*zero + 8
+		asc, desc := l.metrics(st)
+		c.h = float64(rows)*(asc+desc) + 6
+		if len(c.lines) > rows {
+			c.lines = c.lines[:rows]
+		}
+	}
+	if w, ok := usedLength(st.Width, fs, cw, true); ok {
+		c.w = w
+	}
+	if h, ok := usedLength(st.Height, fs, 0, false); ok {
+		c.h = h
+	}
+	return c
+}
+
+// selectedOption returns the text of the selected <option>, or of the first.
+func selectedOption(n *dom.Node) string {
+	var first, pick *dom.Node
+	var walk func(n *dom.Node)
+	walk = func(n *dom.Node) {
+		for _, c := range n.Children {
+			if c.IsText() {
+				continue
+			}
+			if c.Tag == "option" {
+				if first == nil {
+					first = c
+				}
+				if _, ok := c.Attr["selected"]; ok && pick == nil {
+					pick = c
+				}
+				continue
+			}
+			walk(c)
+		}
+	}
+	walk(n)
+	if pick == nil {
+		pick = first
+	}
+	if pick == nil {
+		return ""
+	}
+	return nodeText(pick)
+}
+
+// clipText cuts s so that it fits in maxW.
+func clipText(face *text.Face, size float64, s string, maxW float64) string {
+	var w float64
+	for i, r := range s {
+		w += face.Advance(r, size)
+		if w > maxW {
+			return s[:i]
+		}
+	}
+	return s
+}
+
+// emitControl draws c with its top-left corner at (x, y).
+func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
+	st := c.st
+	face, fs := l.face(st), st.FontSize.Value
+	w, h := c.w, c.h
+	frame := func(fill css.Color) {
+		l.emit(prim{kind: pFill, x: x, y: y, w: w, h: h, color: fill})
+		bw := ctrlBorderWidth
+		l.emit(prim{kind: pHLine, x: x, y: y + bw/2, w: w, lw: bw, color: ctrlBorderColor})
+		l.emit(prim{kind: pHLine, x: x, y: y + h - bw/2, w: w, lw: bw, color: ctrlBorderColor})
+		l.emit(prim{kind: pVLine, x: x + bw/2, y: y, h: h, lw: bw, color: ctrlBorderColor})
+		l.emit(prim{kind: pVLine, x: x + w - bw/2, y: y, h: h, lw: bw, color: ctrlBorderColor})
+	}
+	textColor := st.Color
+	if c.hint {
+		textColor = ctrlHintColor
+	}
+	label := func(s string, tx, baseline, maxW float64) {
+		s = clipText(face, fs, s, maxW)
+		if strings.TrimSpace(s) == "" {
+			return
+		}
+		l.emit(prim{kind: pText, x: tx, y: baseline, text: s, size: fs, bold: st.Bold(), italic: st.Italic(),
+			face: face, color: textColor})
+	}
+	asc, desc := face.LineAscent(fs), face.LineDescent(fs)
+	middle := y + h/2 + (asc-desc)/2
+
+	switch c.kind {
+	case ctrlText:
+		frame(ctrlWhite)
+		label(c.label, x+ctrlPadX, middle, max(0, w-2*ctrlPadX))
+	case ctrlSelect:
+		frame(ctrlWhite)
+		const arrowW = 20.0
+		label(c.label, x+ctrlPadX, middle, max(0, w-arrowW-ctrlPadX))
+		// Three shortening bars stand in for a downward arrow; skipped
+		// when the control is too small to hold them.
+		if w >= arrowW && h >= 6 {
+			for i, aw := range []float64{8, 6, 4} {
+				ay := y + h/2 - 2 + float64(i)*1.5
+				l.emit(prim{kind: pHLine, x: x + w - 10 - aw/2, y: ay, w: aw, lw: 1, color: ctrlDarkColor})
+			}
+		}
+	case ctrlTextarea:
+		frame(ctrlWhite)
+		a, d := l.metrics(st)
+		for i, line := range c.lines {
+			label(line, x+ctrlPadX, y+3+float64(i)*(a+d)+a, max(0, w-2*ctrlPadX))
+		}
+	case ctrlButton:
+		frame(ctrlButtonFill)
+		tw := face.Measure(c.label, fs)
+		maxW := max(0, w-2*ctrlPadX)
+		if tw > maxW {
+			label(c.label, x+ctrlPadX, middle, maxW)
+		} else {
+			label(c.label, x+(w-tw)/2, middle, maxW)
+		}
+	case ctrlCheckbox:
+		frame(ctrlWhite)
+		if iw, ih := max(0, w-4), max(0, h-4); c.checked && iw > 0 && ih > 0 {
+			l.emit(prim{kind: pFill, x: x + 2, y: y + 2, w: iw, h: ih, color: ctrlDarkColor})
+		}
+	case ctrlRadio:
+		r := w / 2
+		l.emit(prim{kind: pRoundStroke, x: x + ctrlBorderWidth/2, y: y + ctrlBorderWidth/2,
+			w: max(0, w-ctrlBorderWidth), h: max(0, h-ctrlBorderWidth), lw: ctrlBorderWidth, color: ctrlBorderColor,
+			rx: [4]float64{r, r, r, r}, ry: [4]float64{r, r, r, r}})
+		if ir := r / 2; c.checked && ir > 0 && h >= 2*ir {
+			l.emit(prim{kind: pFill, x: x + r - ir, y: y + h/2 - ir, w: 2 * ir, h: 2 * ir, color: ctrlDarkColor,
+				rx: [4]float64{ir, ir, ir, ir}, ry: [4]float64{ir, ir, ir, ir}})
+		}
+	}
+}

@@ -202,7 +202,10 @@ func isWhitespaceRun(run []*dom.Node) bool {
 			// Only ASCII whitespace counts; U+00A0 (&nbsp;) is visible content.
 			return strings.Trim(n.Text, " \t\n\r\f\v") == ""
 		}
-		if n.Tag == "br" || n.Tag == "img" {
+		if n.Tag == "input" && strings.ToLower(strings.TrimSpace(n.Attr["type"])) == "hidden" {
+			return true // draws no box
+		}
+		if n.Tag == "br" || n.Tag == "img" || n.Tag == "input" || n.Tag == "select" || n.Tag == "textarea" || n.Tag == "button" {
 			return false
 		}
 		for _, c := range n.Children {
