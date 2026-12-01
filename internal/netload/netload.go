@@ -6,6 +6,8 @@
 package netload
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha1"
 	"fmt"
 	"io"
@@ -39,6 +41,9 @@ type Document struct {
 	// Base is the final page URL after redirects; relative links in
 	// the page resolve against it.
 	Base *url.URL
+	// Charset is the main document's character encoding name as
+	// determined by charset.DetermineEncoding (e.g. "shift-jis").
+	Charset string
 	// Failed lists subresource URLs that could not be downloaded.
 	// Their references are left as-is, so they render as missing.
 	Failed []string
@@ -46,27 +51,60 @@ type Document struct {
 	Cleanup func()
 }
 
-var client = &http.Client{Timeout: 30 * time.Second}
+// Request describes the main document request. Method defaults to GET.
+type Request struct {
+	Method      string
+	URL         string
+	Body        []byte
+	ContentType string
+}
+
+// Loader loads pages with an injectable HTTP client.
+type Loader struct {
+	// Client is used for the page and its subresources. A nil Client
+	// means a default client with a 30s timeout.
+	Client *http.Client
+}
+
+var defaultClient = &http.Client{Timeout: 30 * time.Second}
+
+func (ld *Loader) client() *http.Client {
+	if ld != nil && ld.Client != nil {
+		return ld.Client
+	}
+	return defaultClient
+}
 
 // fetchText GETs rawurl and returns the body charset-decoded to
 // UTF-8, the final URL after redirects, and the content type.
 // fetchRaw is the same without charset decoding, for binary files.
-func fetchText(rawurl string, limit int64) ([]byte, *url.URL, string, error) {
-	return fetch(rawurl, limit, true)
+func fetchText(ctx context.Context, c *http.Client, rawurl string, limit int64) ([]byte, *url.URL, string, error) {
+	return fetch(ctx, c, Request{URL: rawurl}, limit, true)
 }
 
-func fetchRaw(rawurl string, limit int64) ([]byte, *url.URL, string, error) {
-	return fetch(rawurl, limit, false)
+func fetchRaw(ctx context.Context, c *http.Client, rawurl string, limit int64) ([]byte, *url.URL, string, error) {
+	return fetch(ctx, c, Request{URL: rawurl}, limit, false)
 }
 
-func fetch(rawurl string, limit int64, decode bool) ([]byte, *url.URL, string, error) {
-	req, err := http.NewRequest(http.MethodGet, rawurl, nil)
+func fetch(ctx context.Context, c *http.Client, r Request, limit int64, decode bool) ([]byte, *url.URL, string, error) {
+	method := r.Method
+	if method == "" {
+		method = http.MethodGet
+	}
+	var bodyReader io.Reader
+	if r.Body != nil {
+		bodyReader = bytes.NewReader(r.Body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, r.URL, bodyReader)
 	if err != nil {
 		return nil, nil, "", err
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,text/css,image/*,*/*;q=0.8")
-	resp, err := client.Do(req)
+	if r.ContentType != "" {
+		req.Header.Set("Content-Type", r.ContentType)
+	}
+	resp, err := c.Do(req)
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -75,14 +113,14 @@ func fetch(rawurl string, limit int64, decode bool) ([]byte, *url.URL, string, e
 		return nil, nil, "", fmt.Errorf("http status %s", resp.Status)
 	}
 	ct := resp.Header.Get("Content-Type")
-	var r io.Reader = resp.Body
+	var br io.Reader = resp.Body
 	if decode {
-		r, err = charset.NewReader(resp.Body, ct)
+		br, err = charset.NewReader(resp.Body, ct)
 		if err != nil {
 			return nil, nil, "", err
 		}
 	}
-	body, err := io.ReadAll(io.LimitReader(r, limit+1))
+	body, err := io.ReadAll(io.LimitReader(br, limit+1))
 	if err != nil {
 		return nil, nil, "", err
 	}
@@ -95,11 +133,23 @@ func fetch(rawurl string, limit int64, decode bool) ([]byte, *url.URL, string, e
 // Load fetches rawurl and localizes it as described in the package
 // documentation.
 func Load(rawurl string) (*Document, error) {
-	body, base, _, err := fetchText(rawurl, maxHTMLBytes)
+	return (&Loader{}).Load(context.Background(), Request{URL: rawurl})
+}
+
+// Load performs req and localizes the response. Subresources are
+// always fetched with GET through the same client.
+func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
+	c := ld.client()
+	raw, base, ct, err := fetch(ctx, c, req, maxHTMLBytes, false)
 	if err != nil {
 		return nil, err
 	}
-	root, err := html.Parse(strings.NewReader(string(body)))
+	enc, charsetName, _ := charset.DetermineEncoding(raw, ct)
+	body, err := enc.NewDecoder().Bytes(raw)
+	if err != nil {
+		return nil, err
+	}
+	root, err := html.Parse(bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +157,7 @@ func Load(rawurl string) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &loader{base: base, dir: dir, names: map[string]string{}}
+	l := &localizer{client: c, ctx: ctx, base: base, dir: dir, names: map[string]string{}}
 	l.collect(root)
 	l.downloadAll()
 	l.rewrite(root)
@@ -130,14 +180,17 @@ func Load(rawurl string) (*Document, error) {
 	return &Document{
 		Path:    index,
 		Base:    base,
+		Charset: charsetName,
 		Failed:  l.failed,
 		Cleanup: func() { os.RemoveAll(dir) },
 	}, nil
 }
 
-// loader gathers subresource URLs, downloads them in parallel and
+// localizer gathers subresource URLs, downloads them in parallel and
 // rewrites the tree to point at the local copies.
-type loader struct {
+type localizer struct {
+	client *http.Client
+	ctx    context.Context
 	base   *url.URL
 	dir    string
 	names  map[string]string // absolute URL -> local file name
@@ -157,7 +210,7 @@ type fetchedCSS struct {
 	base *url.URL
 }
 
-func (l *loader) resolve(ref string) (string, bool) {
+func (l *localizer) resolve(ref string) (string, bool) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" || strings.HasPrefix(ref, "data:") || strings.HasPrefix(ref, "blob:") ||
 		strings.HasPrefix(ref, "javascript:") || strings.HasPrefix(ref, "#") {
@@ -189,7 +242,7 @@ func setAttr(n *html.Node, key, val string) {
 	n.Attr = append(n.Attr, html.Attribute{Key: key, Val: val})
 }
 
-func (l *loader) collect(root *html.Node) {
+func (l *localizer) collect(root *html.Node) {
 	l.cssText = map[*html.Node]fetchedCSS{}
 	var walk func(n *html.Node)
 	walk = func(n *html.Node) {
@@ -231,7 +284,7 @@ var cssURLRe = regexp.MustCompile(`url\(\s*['"]?([^)'"\s]+)['"]?\s*\)`)
 // registerCSSURLs records every downloadable url() target in css,
 // resolved against base (the stylesheet's own URL for linked CSS,
 // the page URL for inline styles).
-func (l *loader) registerCSSURLs(css string, base *url.URL) {
+func (l *localizer) registerCSSURLs(css string, base *url.URL) {
 	for _, m := range cssURLRe.FindAllStringSubmatch(css, -1) {
 		ref := strings.TrimSpace(m[1])
 		if ref == "" || strings.HasPrefix(ref, "data:") || strings.HasPrefix(ref, "#") {
@@ -247,7 +300,7 @@ func (l *loader) registerCSSURLs(css string, base *url.URL) {
 
 // rewriteCSSURLs replaces url() targets that were downloaded with
 // their local file names.
-func (l *loader) rewriteCSSURLs(css string, base *url.URL) string {
+func (l *localizer) rewriteCSSURLs(css string, base *url.URL) string {
 	return cssURLRe.ReplaceAllStringFunc(css, func(s string) string {
 		m := cssURLRe.FindStringSubmatch(s)
 		u, err := base.Parse(strings.TrimSpace(m[1]))
@@ -279,7 +332,7 @@ func fileName(absURL string) string {
 // downloadAll downloads every registered URL (and the linked
 // stylesheets, whose url() targets join the queue) with a small
 // worker pool.
-func (l *loader) downloadAll() {
+func (l *localizer) downloadAll() {
 	// Fetch the stylesheets first: their url() targets extend the
 	// download set before the pool runs.
 	type cssJob struct {
@@ -307,7 +360,7 @@ func (l *loader) downloadAll() {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			body, final, _, err := fetchText(job.abs, maxResBytes)
+			body, final, _, err := fetchText(l.ctx, l.client, job.abs, maxResBytes)
 			if err != nil {
 				mu.Lock()
 				l.failed = append(l.failed, job.abs)
@@ -338,7 +391,7 @@ func (l *loader) downloadAll() {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			body, _, _, err := fetchRaw(abs, maxResBytes)
+			body, _, _, err := fetchRaw(l.ctx, l.client, abs, maxResBytes)
 			if err != nil {
 				mu.Lock()
 				l.failed = append(l.failed, abs)
@@ -363,7 +416,7 @@ func (l *loader) downloadAll() {
 // rewrite applies the localization to the tree: img src attributes
 // point at local files, linked stylesheets become inline <style>
 // elements, and CSS url() targets are rewritten.
-func (l *loader) rewrite(root *html.Node) {
+func (l *localizer) rewrite(root *html.Node) {
 	for _, n := range l.imgNodes {
 		src, _ := attr(n, "src")
 		abs, ok := l.resolve(src)

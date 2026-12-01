@@ -1,6 +1,7 @@
 package netload
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -174,6 +175,92 @@ func TestCleanupRemovesDir(t *testing.T) {
 	doc.Cleanup()
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Errorf("temp dir still exists after Cleanup: %v", err)
+	}
+}
+
+func TestLoaderPost(t *testing.T) {
+	var gotMethod, gotCT, gotBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotCT = r.Header.Get("Content-Type")
+		b, _ := io.ReadAll(r.Body)
+		gotBody = string(b)
+		io.WriteString(w, `<p>ok</p>`)
+	}))
+	defer srv.Close()
+
+	doc, err := (&Loader{}).Load(context.Background(), Request{
+		Method:      http.MethodPost,
+		URL:         srv.URL,
+		Body:        []byte("a=1&b=2"),
+		ContentType: "application/x-www-form-urlencoded",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Cleanup()
+	if gotMethod != http.MethodPost || gotBody != "a=1&b=2" || gotCT != "application/x-www-form-urlencoded" {
+		t.Errorf("server saw method=%q body=%q content-type=%q", gotMethod, gotBody, gotCT)
+	}
+}
+
+func TestLoaderCharset(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=Shift_JIS")
+		w.Write([]byte{0x82, 0xA0, 0x82, 0xA2})
+	}))
+	defer srv.Close()
+
+	doc, err := (&Loader{}).Load(context.Background(), Request{URL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Cleanup()
+	if !strings.Contains(doc.Charset, "shift") {
+		t.Errorf("Charset = %q, want shift-jis", doc.Charset)
+	}
+}
+
+type recordingTransport struct {
+	urls []string
+}
+
+func (rt *recordingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	rt.urls = append(rt.urls, r.URL.String())
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+func TestLoaderInjectedClient(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/img.png" {
+			w.Write([]byte{0x89, 'P', 'N', 'G'})
+			return
+		}
+		io.WriteString(w, `<img src="/img.png">`)
+	}))
+	defer srv.Close()
+
+	rt := &recordingTransport{}
+	doc, err := (&Loader{Client: &http.Client{Transport: rt}}).Load(context.Background(), Request{URL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Cleanup()
+	if len(rt.urls) != 2 {
+		t.Errorf("transport saw %v, want page and image", rt.urls)
+	}
+}
+
+func TestLoaderCanceledContext(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `<p>hi</p>`)
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := (&Loader{}).Load(ctx, Request{URL: srv.URL}); err == nil {
+		t.Error("want error for canceled context")
 	}
 }
 
