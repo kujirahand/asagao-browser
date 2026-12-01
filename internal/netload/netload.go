@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -24,10 +25,11 @@ import (
 )
 
 const (
-	userAgent    = "Mozilla/5.0 (compatible; asagao-browser/0.1; +https://github.com/kujirahand/asagao-browser)"
-	maxHTMLBytes = 16 << 20
-	maxResBytes  = 32 << 20
-	maxResources = 200
+	userAgent      = "Mozilla/5.0 (compatible; asagao-browser/0.1; +https://github.com/kujirahand/asagao-browser)"
+	maxHTMLBytes   = 16 << 20
+	maxResBytes    = 32 << 20
+	maxResources   = 200
+	maxStylesheets = 64
 )
 
 // Document is a localized web page.
@@ -144,7 +146,15 @@ type loader struct {
 	cssNodes []*html.Node // <style> elements whose text needs url() rewriting
 	cssLinks []*html.Node // <link rel=stylesheet> elements to inline
 	imgNodes []*html.Node // <img> elements with a remote src
-	cssText  map[*html.Node]string
+	cssText  map[*html.Node]fetchedCSS
+}
+
+// fetchedCSS is a downloaded stylesheet plus the final URL it came
+// from (after redirects); url() references resolve against that URL,
+// not the pre-redirect href.
+type fetchedCSS struct {
+	text string
+	base *url.URL
 }
 
 func (l *loader) resolve(ref string) (string, bool) {
@@ -180,7 +190,7 @@ func setAttr(n *html.Node, key, val string) {
 }
 
 func (l *loader) collect(root *html.Node) {
-	l.cssText = map[*html.Node]string{}
+	l.cssText = map[*html.Node]fetchedCSS{}
 	var walk func(n *html.Node)
 	walk = func(n *html.Node) {
 		if n.Type == html.ElementNode {
@@ -253,7 +263,10 @@ func (l *loader) rewriteCSSURLs(css string, base *url.URL) string {
 
 func fileName(absURL string) string {
 	sum := sha1.Sum([]byte(absURL))
-	ext := path.Ext(strings.SplitN(absURL, "?", 2)[0])
+	ext := ""
+	if u, err := url.Parse(absURL); err == nil {
+		ext = path.Ext(u.Path)
+	}
 	if len(ext) > 6 || strings.ContainsAny(ext, "/\\") {
 		ext = ".bin"
 	}
@@ -281,10 +294,19 @@ func (l *loader) downloadAll() {
 	}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
+	sem := make(chan struct{}, 8)
+	if len(jobs) > maxStylesheets {
+		for _, job := range jobs[maxStylesheets:] {
+			l.failed = append(l.failed, job.abs)
+		}
+		jobs = jobs[:maxStylesheets]
+	}
 	for _, job := range jobs {
 		wg.Add(1)
 		go func(job cssJob) {
 			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
 			body, final, _, err := fetchText(job.abs, maxResBytes)
 			if err != nil {
 				mu.Lock()
@@ -294,7 +316,7 @@ func (l *loader) downloadAll() {
 			}
 			css := string(body)
 			mu.Lock()
-			l.cssText[job.node] = css
+			l.cssText[job.node] = fetchedCSS{text: css, base: final}
 			l.registerCSSURLs(css, final)
 			mu.Unlock()
 		}(job)
@@ -304,11 +326,12 @@ func (l *loader) downloadAll() {
 	urls := make([]string, 0, len(l.names))
 	for abs := range l.names {
 		urls = append(urls, abs)
-		if len(urls) >= maxResources {
-			break
-		}
 	}
-	sem := make(chan struct{}, 8)
+	sort.Strings(urls)
+	if len(urls) > maxResources {
+		l.failed = append(l.failed, urls[maxResources:]...)
+		urls = urls[:maxResources]
+	}
 	for _, abs := range urls {
 		wg.Add(1)
 		go func(abs string) {
@@ -356,11 +379,8 @@ func (l *loader) rewrite(root *html.Node) {
 		if !ok {
 			continue // fetch failed: leave the link (the engine ignores remote CSS)
 		}
-		href, _ := attr(n, "href")
-		abs, _ := l.resolve(href)
-		cssBase, _ := url.Parse(abs)
 		style := &html.Node{Type: html.ElementNode, Data: "style"}
-		style.AppendChild(&html.Node{Type: html.TextNode, Data: l.rewriteCSSURLs(css, cssBase)})
+		style.AppendChild(&html.Node{Type: html.TextNode, Data: l.rewriteCSSURLs(css.text, css.base)})
 		n.Parent.InsertBefore(style, n)
 		n.Parent.RemoveChild(n)
 	}

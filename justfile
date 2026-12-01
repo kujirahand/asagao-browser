@@ -16,6 +16,10 @@ build:
 browser:
     go build -tags 'novulkan browser' -o asagao-browser ./cmd/gio-viewer
 
+# ブラウザ本体の vet（通常の check ではタグの外にあるため、GUI のプラットフォームライブラリがある環境で別途確認する）
+vet-browser:
+    go vet -tags 'novulkan browser' ./cmd/gio-viewer
+
 # ネイティブ CLI バイナリを bin/ に生成
 make:
     mkdir -p bin

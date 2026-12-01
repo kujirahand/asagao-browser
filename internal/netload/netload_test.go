@@ -61,6 +61,9 @@ func TestLoadLocalizesResources(t *testing.T) {
 	if strings.Contains(html, "/img.png") || strings.Contains(html, "/bg.png") {
 		t.Errorf("remote image reference left in place: %s", html)
 	}
+	if strings.Contains(html, "img2.png") {
+		t.Errorf("linked stylesheet url() not rewritten: %s", html)
+	}
 	// Three downloaded resources sit next to index.html.
 	entries, err := os.ReadDir(filepath.Dir(doc.Path))
 	if err != nil {
@@ -72,6 +75,105 @@ func TestLoadLocalizesResources(t *testing.T) {
 			names = append(names, e.Name())
 		}
 		t.Errorf("temp dir = %v, want index.html + 3 resources", names)
+	}
+}
+
+// A stylesheet that redirects must have its url() references resolved
+// against the final URL, not the pre-redirect href.
+func TestLoadCSSRedirectBase(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/page", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `<link rel="stylesheet" href="/style.css">`)
+	})
+	mux.HandleFunc("/style.css", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/assets/v2/style.css", http.StatusFound)
+	})
+	mux.HandleFunc("/assets/v2/style.css", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `p { background: url("img2.png") }`)
+	})
+	mux.HandleFunc("/assets/v2/img2.png", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte{0x89, 'P', 'N', 'G'})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	doc, err := Load(srv.URL + "/page")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Cleanup()
+	if len(doc.Failed) != 0 {
+		t.Errorf("failed = %v, want none", doc.Failed)
+	}
+	b, _ := os.ReadFile(doc.Path)
+	if strings.Contains(string(b), "img2.png") {
+		t.Errorf("url() from redirected stylesheet not rewritten: %s", b)
+	}
+}
+
+// A missing subresource is recorded in Failed and its reference is
+// left in place; the load itself succeeds.
+func TestLoadFailedResource(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/page", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `<img src="/missing.png"><img src="data:,">`)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	doc, err := Load(srv.URL + "/page")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Cleanup()
+	if len(doc.Failed) != 1 || !strings.HasSuffix(doc.Failed[0], "/missing.png") {
+		t.Errorf("failed = %v, want the missing image", doc.Failed)
+	}
+	b, _ := os.ReadFile(doc.Path)
+	if !strings.Contains(string(b), "/missing.png") {
+		t.Errorf("failed reference should stay: %s", b)
+	}
+	if !strings.Contains(string(b), "data:,") {
+		t.Errorf("data: URI should stay untouched: %s", b)
+	}
+}
+
+// Non-UTF-8 documents are converted by the charset reader.
+func TestLoadShiftJIS(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/page", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=Shift_JIS")
+		// "あい" in Shift_JIS.
+		w.Write([]byte{0x82, 0xA0, 0x82, 0xA2})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	doc, err := Load(srv.URL + "/page")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Cleanup()
+	b, _ := os.ReadFile(doc.Path)
+	if !strings.Contains(string(b), "あい") {
+		t.Errorf("Shift_JIS not decoded to UTF-8: %q", b)
+	}
+}
+
+// Cleanup removes the temporary directory.
+func TestCleanupRemovesDir(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `<p>hi</p>`)
+	}))
+	defer srv.Close()
+	doc, err := Load(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(doc.Path)
+	doc.Cleanup()
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("temp dir still exists after Cleanup: %v", err)
 	}
 }
 

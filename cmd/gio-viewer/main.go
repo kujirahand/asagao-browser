@@ -51,14 +51,21 @@ type loadedPage struct {
 	cleanup func()
 	loc     string // canonical location (URL or absolute file path)
 	frag    string // fragment to jump to after loading, "" for none
-	push    bool   // record in history when applied
+	goIndex int    // history index to adopt on success; -1 pushes a new entry
 	err     error
 }
 
 // loadLocation loads loc (an http/https URL or a file path) into a
 // renderable document. Web pages are localized by netload first.
-func loadLocation(loc, frag string, push bool) loadedPage {
-	lp := loadedPage{loc: loc, frag: frag, push: push}
+func loadLocation(loc, frag string, goIndex int) loadedPage {
+	lp := loadedPage{loc: loc, frag: frag, goIndex: goIndex}
+	if frag == "" && (strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://")) {
+		if i := strings.Index(loc, "#"); i >= 0 {
+			lp.frag = loc[i+1:]
+			loc = loc[:i]
+			lp.loc = loc
+		}
+	}
 	var path string
 	if strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://") {
 		nd, err := netload.Load(loc)
@@ -105,7 +112,7 @@ func main() {
 	if len(os.Args) > 1 {
 		loc = os.Args[1]
 	}
-	first := loadLocation(loc, "", true)
+	first := loadLocation(loc, "", -1)
 	if first.err != nil {
 		fmt.Fprintln(os.Stderr, "load:", first.err)
 		os.Exit(1)
@@ -141,7 +148,11 @@ func (st *browserState) apply(lp loadedPage) {
 	for _, c := range lp.clicks {
 		st.byPage[c.page] = append(st.byPage[c.page], c)
 	}
-	if lp.push {
+	if lp.goIndex >= 0 {
+		// 履歴内の移動は、読み込みが成功したここで初めて確定する。
+		// 失敗したら表示中のページとインデックスはそのまま残る。
+		st.hIndex = lp.goIndex
+	} else {
 		st.history = append(st.history[:st.hIndex+1], lp.loc)
 		st.hIndex = len(st.history) - 1
 	}
@@ -152,7 +163,20 @@ func run(w *app.Window, first loadedPage) error {
 	st := &browserState{hIndex: -1}
 	st.apply(first)
 	navCh := make(chan loadedPage, 1)
-	navigate := func(loc, frag string, push bool) {
+	defer func() {
+		// 終了時に一時フォルダを残さない（表示中＋読み込み完了済みの分）。
+		if st.page.cleanup != nil {
+			st.page.cleanup()
+		}
+		select {
+		case lp := <-navCh:
+			if lp.cleanup != nil {
+				lp.cleanup()
+			}
+		default:
+		}
+	}()
+	navigate := func(loc, frag string, goIndex int) {
 		if st.loading {
 			fmt.Printf("NAVIGATE IGNORED (loading) %q\n", loc)
 			return
@@ -160,7 +184,7 @@ func run(w *app.Window, first loadedPage) error {
 		st.loading = true
 		fmt.Printf("NAVIGATE %q\n", loc)
 		go func() {
-			navCh <- loadLocation(loc, frag, push)
+			navCh <- loadLocation(loc, frag, goIndex)
 			// 静止したウィンドウでは FrameEvent が来ないため、
 			// 読み込み完了をフレーム側へ知らせる。
 			w.Invalidate()
@@ -191,7 +215,11 @@ func run(w *app.Window, first loadedPage) error {
 					pending = nil
 					w.Option(app.Title(lp.loc))
 					if lp.frag != "" {
-						if t, ok := lp.doc.Targets[lp.frag]; ok {
+						id := lp.frag
+						if u, err := url.PathUnescape(id); err == nil {
+							id = u
+						}
+						if t, ok := lp.doc.Targets[id]; ok {
 							tt := t
 							pending = &tt
 						}
@@ -206,9 +234,8 @@ func run(w *app.Window, first loadedPage) error {
 				if !ok {
 					break
 				}
-				if ke, ok := ev.(key.Event); ok && ke.State == key.Press && st.hIndex > 0 {
-					st.hIndex--
-					navigate(st.history[st.hIndex], "", false)
+				if ke, ok := ev.(key.Event); ok && ke.State == key.Press && !st.loading && st.hIndex > 0 {
+					navigate(st.history[st.hIndex-1], "", st.hIndex-1)
 				}
 			}
 			// リンククリック処理
@@ -237,7 +264,7 @@ func run(w *app.Window, first loadedPage) error {
 						continue
 					}
 					if loc, frag, ok := resolveLink(st, href); ok {
-						navigate(loc, frag, true)
+						navigate(loc, frag, -1)
 					}
 				}
 			}
@@ -295,8 +322,8 @@ func resolveLink(st *browserState, href string) (loc, frag string, ok bool) {
 	if strings.HasPrefix(href, "http://") || strings.HasPrefix(href, "https://") {
 		return href, "", true
 	}
-	if strings.Contains(href, "://") {
-		return "", "", false // mailto: などは対象外
+	if u, err := url.Parse(href); err == nil && u.Scheme != "" {
+		return "", "", false // mailto: など、ファイルでも Web でもないリンクは対象外
 	}
 	pathPart := href
 	if i := strings.Index(href, "#"); i >= 0 {
