@@ -153,6 +153,88 @@ func TestControlCSSWidth(t *testing.T) {
 	}
 }
 
+func textY(t *testing.T, pages []*Page, s string) float64 {
+	t.Helper()
+	for _, ti := range textItems(pages) {
+		if ti.Text == s {
+			return ti.Y
+		}
+	}
+	t.Fatalf("no TextItem %q", s)
+	return 0
+}
+
+func TestHiddenInputDoesNotAffectLayout(t *testing.T) {
+	// A hidden input generates no box, so a block holding only one
+	// lays out exactly like the same block left empty. (The block's
+	// own margins still apply, as they do for any empty block; that
+	// is the engine's general empty-block behavior, not an effect
+	// of the input.)
+	with := textY(t, run(t, `<p>a</p><p><input type="hidden" name="h"></p><p>b</p>`), "b")
+	empty := textY(t, run(t, `<p>a</p><p></p><p>b</p>`), "b")
+	if !nearF(with, empty) {
+		t.Errorf("b at y=%v with hidden input, %v with an empty block", with, empty)
+	}
+	// Inline, a hidden input between words changes nothing either.
+	inWith := textY(t, run(t, `<p>a <input type="hidden" name="h"> b</p>`), "b")
+	inWithout := textY(t, run(t, `<p>a b</p>`), "b")
+	if !nearF(inWith, inWithout) {
+		t.Errorf("inline b at y=%v with hidden input, %v without", inWith, inWithout)
+	}
+}
+
+func TestTinyControlNoNegativeRects(t *testing.T) {
+	for _, h := range []string{
+		`<input type="checkbox" checked style="width: 2pt; height: 2pt">`,
+		`<input type="radio" checked style="width: 2pt; height: 2pt">`,
+		`<select style="width: 2pt; height: 2pt"><option>One</option></select>`,
+	} {
+		for _, r := range allRects(run(t, h)) {
+			if r.W < 0 || r.H < 0 {
+				t.Errorf("%s: negative rect %vx%v", h, r.W, r.H)
+			}
+		}
+	}
+}
+
+func TestPlaceholder(t *testing.T) {
+	gray := func(pages []*Page, s string) bool {
+		for _, ti := range textItems(pages) {
+			if ti.Text == s {
+				return nearF(ti.Color.R, 0.55)
+			}
+		}
+		return false
+	}
+	pages := run(t, `<input type="text" placeholder="Name">`)
+	if !hasText(pages, "Name") || !gray(pages, "Name") {
+		t.Errorf("want gray placeholder Name, got %v", textItems(pages))
+	}
+	pages = run(t, `<input type="text" value="Bob" placeholder="Name">`)
+	if !hasText(pages, "Bob") || hasText(pages, "Name") {
+		t.Errorf("want value Bob only, got %v", textItems(pages))
+	}
+	pages = run(t, `<input type="password" placeholder="Secret">`)
+	if !hasText(pages, "Secret") {
+		t.Errorf("want plain password placeholder, got %v", textItems(pages))
+	}
+	pages = run(t, `<textarea placeholder="Notes"></textarea>`)
+	if !hasText(pages, "Notes") || !gray(pages, "Notes") {
+		t.Errorf("want gray textarea placeholder, got %v", textItems(pages))
+	}
+	pages = run(t, `<textarea placeholder="Notes">real</textarea>`)
+	if !hasText(pages, "real") || hasText(pages, "Notes") {
+		t.Errorf("want textarea content only, got %v", textItems(pages))
+	}
+}
+
+func TestControlCSSHeight(t *testing.T) {
+	box := firstFill(t, run(t, `<input type="text" style="height: 40px">`))
+	if !nearF(box.H, 30) {
+		t.Errorf("height = %v, want 30pt", box.H)
+	}
+}
+
 func TestControlInlineWithText(t *testing.T) {
 	pages := run(t, `<p>Name: <input type="text" value="Bob"> end</p>`)
 	var name, bob, end *TextItem

@@ -30,6 +30,7 @@ type ctrlBox struct {
 	label   string   // text shown in a text field, button or select
 	lines   []string // textarea content lines
 	checked bool
+	hint    bool // label or lines hold a placeholder, drawn in gray
 }
 
 var (
@@ -37,6 +38,7 @@ var (
 	ctrlDarkColor   = css.Color{R: 0.25, G: 0.25, B: 0.25, A: 1, HasAlpha: true}
 	ctrlButtonFill  = css.Color{R: 0.94, G: 0.94, B: 0.94, A: 1, HasAlpha: true}
 	ctrlWhite       = css.Color{R: 1, G: 1, B: 1, A: 1, HasAlpha: true}
+	ctrlHintColor   = css.Color{R: 0.55, G: 0.55, B: 0.55, A: 1, HasAlpha: true}
 )
 
 const (
@@ -103,6 +105,9 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 			if typ == "password" {
 				c.label = strings.Repeat("•", len([]rune(c.label)))
 			}
+			if ph := n.Attr["placeholder"]; c.label == "" && ph != "" {
+				c.label, c.hint = ph, true
+			}
 			c.w, c.h = float64(attrInt(n, "size", 20))*zero+8, fieldH
 		}
 	case "button":
@@ -116,6 +121,9 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 	case "textarea":
 		c.kind = ctrlTextarea
 		c.lines = strings.Split(strings.TrimPrefix(rawText(n), "\n"), "\n")
+		if ph := n.Attr["placeholder"]; ph != "" && strings.TrimSpace(rawText(n)) == "" {
+			c.lines, c.hint = []string{ph}, true
+		}
 		rows := attrInt(n, "rows", 2)
 		c.w = float64(attrInt(n, "cols", 20))*zero + 8
 		asc, desc := l.metrics(st)
@@ -189,13 +197,17 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 		l.emit(prim{kind: pVLine, x: x + bw/2, y: y, h: h, lw: bw, color: ctrlBorderColor})
 		l.emit(prim{kind: pVLine, x: x + w - bw/2, y: y, h: h, lw: bw, color: ctrlBorderColor})
 	}
+	textColor := st.Color
+	if c.hint {
+		textColor = ctrlHintColor
+	}
 	label := func(s string, tx, baseline, maxW float64) {
 		s = clipText(face, fs, s, maxW)
 		if strings.TrimSpace(s) == "" {
 			return
 		}
 		l.emit(prim{kind: pText, x: tx, y: baseline, text: s, size: fs, bold: st.Bold(), italic: st.Italic(),
-			face: face, color: st.Color})
+			face: face, color: textColor})
 	}
 	asc, desc := face.LineAscent(fs), face.LineDescent(fs)
 	middle := y + h/2 + (asc-desc)/2
@@ -203,26 +215,29 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 	switch c.kind {
 	case ctrlText:
 		frame(ctrlWhite)
-		label(c.label, x+ctrlPadX, middle, w-2*ctrlPadX)
+		label(c.label, x+ctrlPadX, middle, max(0, w-2*ctrlPadX))
 	case ctrlSelect:
 		frame(ctrlWhite)
 		const arrowW = 20.0
-		label(c.label, x+ctrlPadX, middle, w-arrowW-ctrlPadX)
-		// Three shortening bars stand in for a downward arrow.
-		for i, aw := range []float64{8, 6, 4} {
-			ay := y + h/2 - 2 + float64(i)*1.5
-			l.emit(prim{kind: pHLine, x: x + w - 10 - aw/2, y: ay, w: aw, lw: 1, color: ctrlDarkColor})
+		label(c.label, x+ctrlPadX, middle, max(0, w-arrowW-ctrlPadX))
+		// Three shortening bars stand in for a downward arrow; skipped
+		// when the control is too small to hold them.
+		if w >= arrowW && h >= 6 {
+			for i, aw := range []float64{8, 6, 4} {
+				ay := y + h/2 - 2 + float64(i)*1.5
+				l.emit(prim{kind: pHLine, x: x + w - 10 - aw/2, y: ay, w: aw, lw: 1, color: ctrlDarkColor})
+			}
 		}
 	case ctrlTextarea:
 		frame(ctrlWhite)
 		a, d := l.metrics(st)
 		for i, line := range c.lines {
-			label(line, x+ctrlPadX, y+3+float64(i)*(a+d)+a, w-2*ctrlPadX)
+			label(line, x+ctrlPadX, y+3+float64(i)*(a+d)+a, max(0, w-2*ctrlPadX))
 		}
 	case ctrlButton:
 		frame(ctrlButtonFill)
 		tw := face.Measure(c.label, fs)
-		maxW := w - 2*ctrlPadX
+		maxW := max(0, w-2*ctrlPadX)
 		if tw > maxW {
 			label(c.label, x+ctrlPadX, middle, maxW)
 		} else {
@@ -230,16 +245,15 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 		}
 	case ctrlCheckbox:
 		frame(ctrlWhite)
-		if c.checked {
-			l.emit(prim{kind: pFill, x: x + 2, y: y + 2, w: w - 4, h: h - 4, color: ctrlDarkColor})
+		if iw, ih := max(0, w-4), max(0, h-4); c.checked && iw > 0 && ih > 0 {
+			l.emit(prim{kind: pFill, x: x + 2, y: y + 2, w: iw, h: ih, color: ctrlDarkColor})
 		}
 	case ctrlRadio:
 		r := w / 2
 		l.emit(prim{kind: pRoundStroke, x: x + ctrlBorderWidth/2, y: y + ctrlBorderWidth/2,
-			w: w - ctrlBorderWidth, h: h - ctrlBorderWidth, lw: ctrlBorderWidth, color: ctrlBorderColor,
+			w: max(0, w-ctrlBorderWidth), h: max(0, h-ctrlBorderWidth), lw: ctrlBorderWidth, color: ctrlBorderColor,
 			rx: [4]float64{r, r, r, r}, ry: [4]float64{r, r, r, r}})
-		if c.checked {
-			ir := r / 2
+		if ir := r / 2; c.checked && ir > 0 && h >= 2*ir {
 			l.emit(prim{kind: pFill, x: x + r - ir, y: y + h/2 - ir, w: 2 * ir, h: 2 * ir, color: ctrlDarkColor,
 				rx: [4]float64{ir, ir, ir, ir}, ry: [4]float64{ir, ir, ir, ir}})
 		}
