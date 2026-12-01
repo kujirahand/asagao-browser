@@ -31,6 +31,9 @@ type ctrlBox struct {
 	lines   []string // textarea content lines
 	checked bool
 	hint    bool // label or lines hold a placeholder, drawn in gray
+	node    *dom.Node
+	// kindName is the Control.Kind reported for the control.
+	kindName string
 }
 
 var (
@@ -71,10 +74,14 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 	face, fs := l.face(st), st.FontSize.Value
 	zero := face.Advance('0', fs)
 	fieldH := face.LineAscent(fs) + face.LineDescent(fs) + 6
-	c := &ctrlBox{st: st}
+	c := &ctrlBox{st: st, node: n}
 	switch n.Tag {
 	case "input":
 		typ := strings.ToLower(strings.TrimSpace(n.Attr["type"]))
+		c.kindName = typ
+		if typ == "" {
+			c.kindName = "text"
+		}
 		_, checked := n.Attr["checked"]
 		switch typ {
 		case "hidden":
@@ -111,14 +118,17 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 			c.w, c.h = float64(attrInt(n, "size", 20))*zero+8, fieldH
 		}
 	case "button":
+		c.kindName = "button"
 		c.kind = ctrlButton
 		c.label = nodeText(n)
 		c.w, c.h = face.Measure(c.label, fs)+16, fieldH
 	case "select":
+		c.kindName = "select"
 		c.kind = ctrlSelect
 		c.label = selectedOption(n)
 		c.w, c.h = face.Measure(c.label, fs)+24, fieldH
 	case "textarea":
+		c.kindName = "textarea"
 		c.kind = ctrlTextarea
 		c.lines = strings.Split(strings.TrimPrefix(rawText(n), "\n"), "\n")
 		if ph := n.Attr["placeholder"]; ph != "" && strings.TrimSpace(rawText(n)) == "" {
