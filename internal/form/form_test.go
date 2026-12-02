@@ -219,6 +219,18 @@ y</textarea></form>`, "http://e.com/", "", nil)
 	}
 }
 
+func TestTextareaEditNewlinesEncoded(t *testing.T) {
+	doc := parse(t, `<form method=post><textarea name=t>old</textarea></form>`)
+	edits := &Edits{Value: map[*dom.Node]string{byTag(t, doc, "textarea"): "a\nb\r\nc\rd"}}
+	s, err := Build(doc, "http://e.com/", byTag(t, doc, "form"), nil, edits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(s.Body) != "t=a%0D%0Ab%0D%0Ac%0D%0Ad" {
+		t.Errorf("edited textarea body = %q", s.Body)
+	}
+}
+
 func TestMultipartAndDialog(t *testing.T) {
 	_, err := build(t, `<form method=post enctype="multipart/form-data"></form>`, "http://e.com/", "", nil)
 	if !errors.Is(err, ErrMultipart) {

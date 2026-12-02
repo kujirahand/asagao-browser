@@ -160,6 +160,10 @@ type browserState struct {
 	widgets    []*controlWidget
 	checks     *form.State
 	checkables []*checkClick
+	selects    []*selectWidget
+	open       *selectWidget // ドロップダウンが開いている select。無ければ nil
+	rows       []*optionRow  // 開いているドロップダウンの行
+	dismiss    *gesture.Click
 }
 
 func (st *browserState) apply(lp loadedPage) {
@@ -174,6 +178,8 @@ func (st *browserState) apply(lp loadedPage) {
 	st.widgets = buildControlWidgets(lp.doc)
 	st.checks = form.NewState(lp.doc.DOM)
 	st.checkables = buildCheckClicks(lp.doc)
+	st.selects = buildSelectWidgets(lp.doc)
+	st.closeSelect()
 	// 履歴は、読み込みが成功したここで初めて確定する。
 	// 失敗したら表示中のページとインデックスはそのまま残る。
 	st.hist.Commit(nav.Entry{URL: lp.loc}, lp.goIndex)
@@ -264,6 +270,16 @@ func run(w *app.Window, first loadedPage) error {
 					}
 				}
 			}
+			// Esc でドロップダウンを閉じる
+			for {
+				ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+				if !ok {
+					break
+				}
+				if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+					st.closeSelect()
+				}
+			}
 			// リンククリック処理
 			for _, c := range st.page.clicks {
 				for {
@@ -291,7 +307,11 @@ func run(w *app.Window, first loadedPage) error {
 			}
 			// checkbox / radio のクリック処理
 			st.pollChecks(gtx)
+			st.pollSelects(gtx)
 			st.pollEdits(gtx)
+			for _, sw := range st.selects {
+				sw.vis = false
+			}
 			textM, selectM := editorMaterials(gtx.Ops)
 			// 背景（ページの外側）はグレー
 			paint.FillShape(gtx.Ops, color.NRGBA{R: 0x66, G: 0x66, B: 0x66, A: 0xff},
@@ -325,9 +345,12 @@ func run(w *app.Window, first loadedPage) error {
 				}
 				st.layoutChecks(gtx, i)
 				st.layoutControls(gtx, shaper, i, textM, selectM)
+				originY := pageOriginY(doc, list.Position.First, list.Position.Offset, i, winW)
+				st.layoutSelects(gtx, shaper, i, k, originY, textM)
 				s.Pop()
 				return layout.Dimensions{Size: image.Pt(winW, pageH+gap)}
 			})
+			st.layoutDropdown(gtx, shaper, lastK)
 			e.Frame(gtx.Ops)
 		}
 	}

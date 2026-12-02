@@ -16,8 +16,8 @@ func TestReplacedByEditor(t *testing.T) {
 		{Node: input, Kind: "text", X: 0, Y: 0, W: 100, H: 20},
 		{Node: sel, Kind: "select", X: 0, Y: 30, W: 100, H: 20},
 	})
-	if len(editors) != 1 || !editors[input] {
-		t.Fatalf("editorNodes = %v, want only the input", editors)
+	if len(editors) != 2 || !editors[input] || !editors[sel] {
+		t.Fatalf("editorNodes = %v, want the input and the select", editors)
 	}
 	cases := []struct {
 		name string
@@ -26,7 +26,8 @@ func TestReplacedByEditor(t *testing.T) {
 	}{
 		{"editor label", layout.TextItem{Text: "hi", X: 5, Y: 10, Control: input}, true},
 		{"plain text at the same position", layout.TextItem{Text: "hi", X: 5, Y: 10}, false},
-		{"select label", layout.TextItem{Text: "One", X: 5, Y: 40, Control: sel}, false},
+		{"select label", layout.TextItem{Text: "One", X: 5, Y: 40, Control: sel}, true},
+		{"plain text over the select", layout.TextItem{Text: "One", X: 5, Y: 40}, false},
 	}
 	for _, c := range cases {
 		if got := replacedByEditor(editors, c.it); got != c.want {

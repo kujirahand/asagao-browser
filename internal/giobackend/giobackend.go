@@ -167,11 +167,13 @@ func EditorBacked(kind string) bool {
 	return true
 }
 
-// editorNodes は、EditorBacked な部品のノード集合を返します。
+// editorNodes は、ビューアが現在の値を自前で描く部品（EditorBacked な部品と
+// select）のノード集合を返します。select の静的ラベルは初期選択のままなので除きます。
+// 矢印の線（LineItem）は残ります。
 func editorNodes(cs []layout.Control) map[*dom.Node]bool {
 	m := make(map[*dom.Node]bool, len(cs))
 	for _, c := range cs {
-		if EditorBacked(c.Kind) {
+		if EditorBacked(c.Kind) || c.Kind == "select" {
 			m[c.Node] = true
 		}
 	}
