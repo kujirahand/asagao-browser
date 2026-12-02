@@ -34,6 +34,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends fonts-noto-cjk fonts-dejavu-core fonts-liberation
       - name: Test
         run: go test ./...
+      - name: Install browser build dependencies
+        # scripts/build-release.sh also builds the Gio browser for the
+        # host platform (ubuntu-latest = linux/amd64), which needs the
+        # X11/Wayland/GL development libraries.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc pkg-config libx11-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libegl1-mesa-dev libgles2-mesa-dev libxcursor-dev libffi-dev libvulkan-dev
       - name: Build
         run: sh scripts/build-release.sh "$TAG"
       - name: Publish

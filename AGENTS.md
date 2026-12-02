@@ -70,8 +70,8 @@
 | `fonts/` | `just fonts` で取得する IPAex フォントの置き場。`README.md` 以外は git 管理対象外 |
 | `out/` | 生成したサンプル PDF の出力先。git 管理対象外 |
 | `bin/` | `just make` で生成する CLI バイナリの出力先。git 管理対象外 |
-| `scripts/` | 開発・リリース用のシェルスクリプト。`build-release.sh` は両 CLI を 6 ターゲット（linux/darwin/windows × amd64/arm64）向けにクロスコンパイルし、アーカイブと `checksums.txt` を `dist/` に出力する。`install.sh`（Linux/macOS）と `install.ps1`（Windows）は、curl／irm 経由で最新リリースのバイナリを取得・SHA-256 検証・インストールする利用者向けインストーラ |
-| `.github/workflows/` | CI／リリース自動化。`test.yml` は PR と main への push で `just test` を実行する（フォント依存テストが空回りしないよう、Noto CJK・DejaVu・Liberation を入れてから実行）。`release.yml` は `v*` タグの push（または手動実行）で `scripts/build-release.sh` を実行し、CLI の成果物を GitHub Release に添付する。ブラウザの配布物はこのスクリプトに含まれない |
+| `scripts/` | 開発・リリース用のシェルスクリプト。`build-release.sh` は両 CLI を 6 ターゲット（linux/darwin/windows × amd64/arm64）向けにクロスコンパイルし、アーカイブと `checksums.txt` を `dist/` に出力する。加えてブラウザ（cmd/gio-viewer）は CGO の GUI バイナリのためクロスコンパイルせず、ホストプラットフォーム向けにネイティブビルドして同様に `dist/` へ出力する。`install.sh`（Linux/macOS）と `install.ps1`（Windows）は、curl／irm 経由で最新リリースのバイナリを取得・SHA-256 検証・インストールする利用者向けインストーラ |
+| `.github/workflows/` | CI／リリース自動化。`test.yml` は PR と main への push で `just test` を実行する（フォント依存テストが空回りしないよう、Noto CJK・DejaVu・Liberation を入れてから実行）。`release.yml` は `v*` タグの push（または手動実行）で `scripts/build-release.sh` を実行し、CLI の成果物と、ホスト（CI では linux/amd64）向けブラウザの成果物を GitHub Release に添付する |
 | `dist/` | リリース用アーカイブの出力先。git 管理対象外 |
 | `justfile` | 開発用タスクランナーの定義（`test` / `check` / `build` / `build_nojs` / `vet-browser` / `fonts` など） |
 | `README.md` / `README-ja.md` | 利用者向けの入口ドキュメント（英語／日本語）。必ず同時に更新する |
