@@ -352,3 +352,81 @@ func TestFlexLineStaysOnOnePage(t *testing.T) {
 		t.Errorf("item A starts on page %d with %d of 10 lines there, want all 10 on page 1 (index 1)", pageOfA, countA)
 	}
 }
+
+func flexRects(p *Page) []RectItem {
+	var out []RectItem
+	for _, it := range p.Items {
+		if r, ok := it.(RectItem); ok {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func TestFlexColumnJustifyFixedHeight(t *testing.T) {
+	one := func(jc string) RectItem {
+		pages := run(t, `<body style="margin:0"><div style="display:flex;flex-direction:column;height:200px;justify-content:`+jc+`">`+
+			`<div style="background:#00f">A</div></div></body>`)
+		rs := flexRects(pages[0])
+		if len(rs) != 1 {
+			t.Fatalf("rects = %d, want 1", len(rs))
+		}
+		return rs[0]
+	}
+	if r := one("flex-start"); !flexNear(r.Y, 0) {
+		t.Errorf("flex-start y = %v, want 0", r.Y)
+	}
+	if r := one("flex-end"); r.Y < 120 {
+		t.Errorf("flex-end y = %v, want near the 150pt bottom", r.Y)
+	}
+	if r := one("center"); r.Y < 50 || r.Y > 90 {
+		t.Errorf("center y = %v, want near the middle of 150pt", r.Y)
+	}
+}
+
+func TestFlexColumnBasisAndGrow(t *testing.T) {
+	// flex-basis sets the base height in a column; flex-grow then
+	// distributes the fixed container height's free space.
+	pages := run(t, `<body style="margin:0"><div style="display:flex;flex-direction:column;height:300px">`+
+		`<div style="flex-basis:50px;background:#00f">A</div>`+
+		`<div style="flex-basis:50px;flex-grow:1;background:#0f0">B</div></div></body>`)
+	rs := flexRects(pages[0])
+	if len(rs) != 2 {
+		t.Fatalf("rects = %d, want 2", len(rs))
+	}
+	if !flexNear(rs[0].H, 37.5) || !flexNear(rs[1].Y, 37.5) || !flexNear(rs[1].H, 187.5) {
+		t.Errorf("rects = %+v, want A h37.5 at 0, B h187.5 at 37.5", rs)
+	}
+}
+
+func TestFlexColumnBasisIsNotWidth(t *testing.T) {
+	// In a column, flex-basis is the main (vertical) size; the cross
+	// width of a flex-start item is its max-content width.
+	pages := run(t, `<body style="margin:0"><div style="display:flex;flex-direction:column;align-items:flex-start">`+
+		`<div style="flex-basis:200px;background:#00f">A</div></div></body>`)
+	rs := flexRects(pages[0])
+	if len(rs) != 1 {
+		t.Fatalf("rects = %d, want 1", len(rs))
+	}
+	if rs[0].W > 30 {
+		t.Errorf("item width = %v, want max-content (flex-basis must not widen it)", rs[0].W)
+	}
+	if !flexNear(rs[0].H, 150) {
+		t.Errorf("item height = %v, want 150 (flex-basis 200px)", rs[0].H)
+	}
+}
+
+func TestFlexColumnReverseFixedHeight(t *testing.T) {
+	// column-reverse packs from the bottom: the first item sits at
+	// the bottom of a fixed-height container.
+	pages := run(t, `<body style="margin:0"><div style="display:flex;flex-direction:column-reverse;height:200px">`+
+		`<div style="background:#00f">A</div><div style="background:#0f0">B</div></div></body>`)
+	rs := flexRects(pages[0])
+	if len(rs) != 2 {
+		t.Fatalf("rects = %d, want 2", len(rs))
+	}
+	// Rects are emitted in layout order (A first, then B).
+	if rs[0].Y < 120 || rs[1].Y > rs[0].Y {
+		t.Errorf("rects = %+v, want A at the bottom, B above it", rs)
+	}
+}

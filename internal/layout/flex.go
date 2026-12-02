@@ -11,12 +11,12 @@ import (
 // ignored, as the spec requires, and each item is its own block
 // formatting context, so floats inside an item stay inside it.
 //
-// Scope: row, row-reverse and column directions, wrap and wrap-reverse,
-// flex-grow/shrink/basis, gap, justify-content, align-items/align-self
-// (baseline reads as flex-start), stretch, and auto margins absorbing
-// free space. In the column direction items stack at their natural
-// heights, so justify-content has no free space to distribute (block
-// heights are content-driven in this engine).
+// Scope: row, row-reverse and column directions (wrap in the row
+// direction; column wrap is not supported), flex-grow/shrink/basis,
+// gap, justify-content, align-items/align-self (baseline reads as
+// flex-start), stretch, and auto margins absorbing free space. In the
+// column direction, grow/shrink and justify-content apply when the
+// container has a definite height.
 
 // flexItem is one flex item: an element child, or an anonymous item
 // wrapping a run of inline content (text and inline elements).
@@ -27,6 +27,7 @@ type flexItem struct {
 	bm     boxm
 	basis  float64 // flex base size: content-box width before flexing
 	minW   float64 // min-content width: the shrink floor
+	maxW   float64 // max-content width: the column cross-size default
 	grow   float64
 	shrink float64
 	w      float64 // resolved content-box width
@@ -41,6 +42,16 @@ type flexItem struct {
 // outerW is the item's margin-box width at content width w.
 func (it *flexItem) outerW(w float64) float64 {
 	return w + it.bm.hExtra() + it.bm.m[css.Left] + it.bm.m[css.Right]
+}
+
+// vExtra is the item's vertical padding plus border.
+func (it *flexItem) vExtra() float64 {
+	return it.bm.p[css.Top] + it.bm.p[css.Bottom] + it.bm.b[css.Top] + it.bm.b[css.Bottom]
+}
+
+// outerH is the item's margin-box height at content height h.
+func (it *flexItem) outerH(h float64) float64 {
+	return h + it.vExtra() + it.bm.m[css.Top] + it.bm.m[css.Bottom]
 }
 
 // flexContent lays out the children of a flex container whose content box
@@ -91,23 +102,30 @@ func (l *layouter) flexContent(n *dom.Node, st *css.Style, x, y, cw float64) flo
 	return y
 }
 
-// flexColumn lays out a column-direction container: items stack at their
-// natural heights (margins never collapse between flex items), each as
-// wide as align-items says — stretched to the content width by default,
-// or shrink-to-fit. Item content keeps its own pagination units.
+// flexColumn lays out a column-direction container. Cross-axis widths
+// follow align-items (stretch by default); the main axis stacks the
+// items at their flexed heights: a definite flex-basis sets the base
+// height, and when the container has a definite height, flex-grow and
+// flex-shrink distribute the difference and justify-content positions
+// the stack. column-reverse measures positions from the bottom (the
+// main-start edge). Column wrap is not supported. Item content keeps
+// its own pagination units.
 func (l *layouter) flexColumn(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 	items := l.flexItems(n, st, cw)
-	if st.FlexDirection == "column-reverse" {
-		for i, j := 0, len(items)-1; i < j; i, j = i+1, j-1 {
-			items[i], items[j] = items[j], items[i]
-		}
-	}
+	rev := st.FlexDirection == "column-reverse"
 	fs := st.FontSize.Value
 	rowGap := st.RowGap.Resolve(fs, css.RootFontSize, cw)
-	for i, it := range items {
-		if i > 0 {
-			y += rowGap
-		}
+
+	// The container's content height, when definite.
+	defH, hasH := 0.0, false
+	if st.Height != nil && st.Height.Unit != css.UnitPercent {
+		defH, hasH = max(st.Height.Resolve(fs, css.RootFontSize, 0), 0), true
+	}
+
+	// Cross axis first (widths), then measure natural heights and
+	// resolve each item's flex base height.
+	bases := make([]float64, len(items))
+	for _, it := range items {
 		align := st.AlignItems
 		if it.node != nil && it.st.AlignSelf != "auto" {
 			align = it.st.AlignSelf
@@ -119,7 +137,73 @@ func (l *layouter) flexColumn(n *dom.Node, st *css.Style, x, y, cw float64) floa
 		case align == "stretch":
 			it.w = avail
 		default:
-			it.w = min(it.basis, avail)
+			// flex-basis is the main-axis size in a column; it must
+			// not leak into the cross width.
+			it.w = min(it.maxW, avail)
+		}
+		it.h = l.flexMeasure(it, cw)
+	}
+	for i, it := range items {
+		natural := max(it.h-it.vExtra()-it.bm.m[css.Top]-it.bm.m[css.Bottom], 0)
+		bases[i] = natural
+		if it.node == nil || it.st.FlexBasisContent {
+			continue
+		}
+		if b := it.st.FlexBasis; b != nil {
+			if b.Unit == css.UnitPercent {
+				if hasH {
+					bases[i] = max(b.Resolve(it.st.FontSize.Value, css.RootFontSize, defH), 0)
+				}
+			} else {
+				bases[i] = max(b.Resolve(it.st.FontSize.Value, css.RootFontSize, cw), 0)
+			}
+		}
+	}
+
+	gaps := 0.0
+	if len(items) > 1 {
+		gaps = rowGap * float64(len(items)-1)
+	}
+	total := gaps
+	for i, it := range items {
+		total += it.outerH(bases[i])
+	}
+	contH := total
+	targets := bases
+	start, extra := 0.0, 0.0
+	if hasH {
+		contH = defH
+		targets = flexColumnFlex(l, items, bases, cw, defH, gaps)
+		used := gaps
+		for i, it := range items {
+			used += it.outerH(targets[i])
+		}
+		leftover := max(defH-used, 0)
+		switch st.JustifyContent {
+		case "flex-end":
+			start = leftover
+		case "center":
+			start = leftover / 2
+		case "space-between":
+			if len(items) > 1 {
+				extra = leftover / float64(len(items)-1)
+			}
+		case "space-around":
+			if len(items) > 0 {
+				extra = leftover / float64(len(items))
+				start = extra / 2
+			}
+		case "space-evenly":
+			extra = leftover / float64(len(items)+1)
+			start = extra
+		}
+	}
+
+	pos := start
+	for i, it := range items {
+		align := st.AlignItems
+		if it.node != nil && it.st.AlignSelf != "auto" {
+			align = it.st.AlignSelf
 		}
 		off := 0.0
 		switch align {
@@ -128,10 +212,106 @@ func (l *layouter) flexColumn(n *dom.Node, st *css.Style, x, y, cw float64) floa
 		case "flex-end":
 			off = max(cw-it.outerW(it.w), 0)
 		}
+		iy := y + pos
+		if rev {
+			iy = y + contH - pos - it.outerH(targets[i])
+		}
+		var hov *float64
+		if targets[i] != bases[i] || (it.node != nil && it.st.FlexBasis != nil && !it.st.FlexBasisContent) {
+			h := targets[i] + it.vExtra()
+			hov = &h
+		}
 		it.extraL = 0
-		y += l.flexLayout(it, x+off, y, cw, nil)
+		l.flexLayout(it, x+off, iy, cw, hov)
+		pos += it.outerH(targets[i]) + rowGap + extra
 	}
-	return y
+	return y + contH
+}
+
+// flexColumnFlex distributes a column container's definite free height
+// over the items: positive space goes to growers, a deficit is taken
+// from shrinkable items in proportion to flex-shrink × base height,
+// freezing at each item's min-content height (its height at its
+// min-content width). It returns the target content heights.
+func flexColumnFlex(l *layouter, items []*flexItem, bases []float64, cw, defH, gaps float64) []float64 {
+	targets := append([]float64(nil), bases...)
+	total := gaps
+	for i, it := range items {
+		total += it.outerH(bases[i])
+	}
+	free := defH - total
+	if free > 0 {
+		grow := 0.0
+		for _, it := range items {
+			grow += it.grow
+		}
+		if grow > 0 {
+			for i, it := range items {
+				targets[i] = bases[i] + free*it.grow/grow
+			}
+		}
+		return targets
+	}
+	if free == 0 {
+		return targets
+	}
+	mins := make([]float64, len(items))
+	for i, it := range items {
+		if it.shrink <= 0 {
+			mins[i] = bases[i]
+			continue
+		}
+		saved := it.w
+		it.w = min(it.minW, saved)
+		h := l.flexMeasure(it, cw)
+		it.w = saved
+		mins[i] = max(h-it.vExtra()-it.bm.m[css.Top]-it.bm.m[css.Bottom], 0)
+	}
+	// The same restart-from-base rounds as the row shrink resolution.
+	frozen := make([]bool, len(items))
+	for {
+		used := gaps
+		scaled := 0.0
+		for i, it := range items {
+			if frozen[i] {
+				used += it.outerH(targets[i])
+			} else {
+				used += it.outerH(bases[i])
+				if it.shrink > 0 {
+					scaled += it.shrink * bases[i]
+				}
+			}
+		}
+		free := defH - used
+		if free >= 0 || scaled == 0 {
+			for i := range items {
+				if !frozen[i] {
+					targets[i] = bases[i]
+				}
+			}
+			return targets
+		}
+		froze := false
+		for i, it := range items {
+			if frozen[i] {
+				continue
+			}
+			if it.shrink == 0 {
+				targets[i] = bases[i]
+				continue
+			}
+			h := bases[i] + free*it.shrink*bases[i]/scaled
+			if h < mins[i] {
+				h = mins[i]
+				frozen[i] = true
+				froze = true
+			}
+			targets[i] = h
+		}
+		if !froze {
+			return targets
+		}
+	}
 }
 
 // flexLines groups items into lines. With wrap, an item that would pass
@@ -203,6 +383,7 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, cw float64) []*flexItem
 		fs := cs.FontSize.Value
 		mn, mx := l.contentWidths(c, cs, cw)
 		it.minW = mn
+		it.maxW = mx
 		switch {
 		case cs.FlexBasis != nil:
 			it.basis = cs.FlexBasis.Resolve(fs, css.RootFontSize, cw)
