@@ -347,6 +347,8 @@ func run(w *app.Window, first loadedPage) error {
 		}
 		// 終了直前に受け取ったクッキーも保存する（保存のデバウンス待ちをしない）。
 		netload.FlushPending(loader.Client)
+		// localStorage の未保存分も書き出す。
+		giobackend.FlushStorage()
 		// 終了時に一時フォルダを残さない（表示中＋読み込み完了済みの分）。
 		if st.page.cleanup != nil {
 			st.page.cleanup()

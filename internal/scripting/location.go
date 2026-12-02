@@ -72,3 +72,25 @@ func newLocationParts(u *url.URL) locationParts {
 	p.Href = p.Protocol + "//" + auth + p.Host + p.Pathname + p.Search + p.Hash
 	return p
 }
+
+// storageOrigin is the webstorage bucket key for u. Pages with a
+// tuple origin share one bucket per origin. file: pages share a
+// single bucket (browsers give every file an opaque origin of its
+// own, but a local browser is friendlier with one), and a page with
+// no URL is about:blank. Any other opaque origin is keyed by scheme
+// so unrelated pages do not share data by accident.
+func storageOrigin(u *url.URL) string {
+	if u == nil {
+		return "about:blank"
+	}
+	if origin := newLocationParts(u).Origin; origin != "null" {
+		return origin
+	}
+	if strings.EqualFold(u.Scheme, "file") {
+		return "file://"
+	}
+	if strings.EqualFold(u.Scheme, "about") {
+		return u.String()
+	}
+	return "opaque:" + strings.ToLower(u.Scheme)
+}

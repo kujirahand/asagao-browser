@@ -30,7 +30,9 @@ Working:
 - Forms: text input, checkboxes, radio buttons, drop-downs and
   submission, including multipart forms
 - JavaScript, as an optional build (see below): DOM reading and
-  writing, click and submit events, and timers
+  writing, click and submit events, timers, and Web Storage
+  (`localStorage` persists per origin; `sessionStorage` lasts for
+  the run)
 - A toolbar: a "←" back button, a URL field (Enter navigates; a bare
   host name gets https://), and a "≡" popup menu (Back, Reload, Copy
   URL). The window title shows the page's <title>

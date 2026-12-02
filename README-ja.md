@@ -31,7 +31,9 @@ Chromium も WebView も使わず、描画に C ライブラリも使いませ�
 - フォーム: 文字入力、チェックボックス、ラジオボタン、ドロップ
   ダウン、送信（multipart 含む）
 - JavaScript は任意ビルドとして対応（下記）: DOM の読み書き、
-  click / submit イベント、タイマー
+  click / submit イベント、タイマー、Web Storage
+  （`localStorage` はオリジンごとに永続化、`sessionStorage` は
+  起動中のみ）
 - ツールバー: 「←」戻るボタン、URL 入力欄（Enter で移動。ホスト名
   だけなら https:// を補います）、「≡」メニュー（戻る・再読み込み・
   URL をコピー）。ウィンドウのタイトルにはページの <title> を表示
