@@ -95,6 +95,7 @@ func TestSameDocTraverseNotifyAndHostTraverse(t *testing.T) {
 		t.Fatal("traverseHistory(1) = false, want true")
 	}
 	wantNoSameDoc(t, ch)
+	ts.waitJob(t) // the traverse job itself
 	ts.waitJob(t) // the popstate task
 	if got := ts.logs.String(); !strings.Contains(got, "pop:/b") {
 		t.Errorf("logs = %q, want popstate for /b", got)

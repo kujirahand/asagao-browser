@@ -103,3 +103,17 @@ func TestApplySameDocSyncsHistory(t *testing.T) {
 		t.Errorf("foreign-doc event applied: len=%d index=%d", st.hist.Len(), st.hist.Index())
 	}
 }
+
+func TestReloadTargetUsesCurrentEntry(t *testing.T) {
+	st := &browserState{hist: nav.NewHistory()}
+	if _, _, _, ok := st.reloadTarget(); ok {
+		t.Fatal("reloadTarget on empty history = ok, want not ok")
+	}
+	st.hist.Commit(nav.Entry{URL: "https://example.com/a", Doc: 1}, -1)
+	// A pushState entry becomes the reload target, not the loaded page.
+	st.hist.Commit(nav.Entry{URL: "https://example.com/pushed", Frag: "f", Doc: 1}, -1)
+	loc, frag, idx, ok := st.reloadTarget()
+	if !ok || loc != "https://example.com/pushed" || frag != "f" || idx != 1 {
+		t.Errorf("reloadTarget = %q, %q, %d, %v; want the pushed entry", loc, frag, idx, ok)
+	}
+}

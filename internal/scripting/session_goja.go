@@ -51,6 +51,7 @@ type gojaSession struct {
 	pendingNav     *pendingNavigation
 	onSameDoc      func(SameDocNavigation)
 	pendingSameDoc []SameDocNavigation
+	sameDocMu      sync.Mutex
 	httpMu         sync.Mutex
 	httpClient     *http.Client
 
@@ -711,6 +712,12 @@ func (s *gojaSession) requestNavigate(u *url.URL, replace, reload bool) {
 }
 
 func (s *gojaSession) setOnSameDocNavigate(f func(SameDocNavigation)) {
+	// Hold sameDocMu across registration and the pending flush so a
+	// concurrent notifySameDoc cannot overtake the queued events with
+	// a newer one: it either queues before registration (and is part of
+	// pending) or delivers after the flush.
+	s.sameDocMu.Lock()
+	defer s.sameDocMu.Unlock()
 	s.cbMu.Lock()
 	s.onSameDoc = f
 	var pending []SameDocNavigation
@@ -724,15 +731,17 @@ func (s *gojaSession) setOnSameDocNavigate(f func(SameDocNavigation)) {
 }
 
 func (s *gojaSession) notifySameDoc(ev SameDocNavigation) {
+	s.sameDocMu.Lock()
+	defer s.sameDocMu.Unlock()
 	s.cbMu.Lock()
 	f := s.onSameDoc
 	if f == nil {
 		s.pendingSameDoc = append(s.pendingSameDoc, ev)
+		s.cbMu.Unlock()
+		return
 	}
 	s.cbMu.Unlock()
-	if f != nil {
-		f(ev)
-	}
+	f(ev)
 }
 
 func (s *gojaSession) traverseHistory(delta int) bool {

@@ -447,6 +447,17 @@ func (st *browserState) applySameDoc(req sameDocReq) {
 	}
 }
 
+// reloadTarget returns the location to reload: the current history
+// entry (which pushState may have moved to a different path than the
+// loaded page) and its index.
+func (st *browserState) reloadTarget() (loc, frag string, idx int, ok bool) {
+	e, ok := st.hist.Current()
+	if !ok {
+		return "", "", -1, false
+	}
+	return e.URL, e.Frag, st.hist.Index(), true
+}
+
 // rebuild recreates the per-document click targets and widgets from the
 // current document. Form state (st.checks) is keyed by DOM node and is
 // not touched, so it survives a re-layout.
@@ -568,6 +579,16 @@ func run(w *app.Window, first loadedPage) error {
 	navigate := func(loc, frag string, goIndex int) {
 		navigateReq(loc, nil, netload.CacheDefault, frag, goIndex)
 	}
+	reloadCurrent := func() {
+		if st.loading {
+			return
+		}
+		loc, frag, idx, ok := st.reloadTarget()
+		if !ok {
+			return
+		}
+		navigateReq(loc, nil, netload.CacheReload, frag, idx)
+	}
 	goHistory := func(delta int) {
 		if st.loading {
 			return
@@ -687,8 +708,8 @@ func run(w *app.Window, first loadedPage) error {
 					if !ok {
 						break
 					}
-					if ke, ok := ev.(key.Event); ok && ke.State == key.Press && !st.loading && st.hist.Index() >= 0 {
-						navigateReq(st.page.loc, nil, netload.CacheReload, "", st.hist.Index())
+					if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+						reloadCurrent()
 					}
 				}
 			}
@@ -747,9 +768,7 @@ func run(w *app.Window, first loadedPage) error {
 				case intentForward:
 					goHistory(1)
 				case intentReload:
-					if !st.loading {
-						navigateReq(st.page.loc, nil, netload.CacheReload, "", st.hist.Index())
-					}
+					reloadCurrent()
 				case intentGo:
 					if !st.loading {
 						navigate(it.loc, "", -1)
