@@ -159,7 +159,16 @@ func loadRequest(loc string, req *netload.Request, mode netload.CacheMode, frag 
 		lp.loc = abs
 		lp.fileDir = filepath.Dir(abs)
 	}
-	parsed, err := giobackend.ParseFile(path)
+	// Scripts see the page's real URL (with the fragment) as location,
+	// not the local file netload rewrote it to. Local files get nil,
+	// which ParseFileAt turns into the file: URL.
+	var pageURL *url.URL
+	if lp.base != nil {
+		u := *lp.base
+		u.Fragment, u.RawFragment = lp.frag, ""
+		pageURL = &u
+	}
+	parsed, err := giobackend.ParseFileAt(path, pageURL)
 	if err != nil {
 		if lp.cleanup != nil {
 			lp.cleanup()

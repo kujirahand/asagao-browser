@@ -154,6 +154,8 @@ Working:
 
 - Toolbar and address bar (Issue #53): a strip at the top of the window with "←" (back), a URL field and "≡" (a popup menu). The URL field is a regular Editor widget; Enter navigates to what was typed (a bare host name such as `example.com` gets https://, and a bare name ending in a document extension is treated as a local file). The menu holds Back, Reload and Copy URL. The window title shows the page's `<title>` (or the location when there is none). The page list is drawn shifted down by the strip's height, and the select drop-down's coordinate math adds the same offset
 
+- `location` (Issue #56): scripts get `location` (also reachable as `window.location` and `document.location`) and `document.URL`. They show the page's real URL, not the local file netload rewrote it to (`giobackend.ParseFileAt` passes it in; a local file shows its `file:` URL). `href`, `protocol`, `host`, `hostname`, `port`, `pathname`, `search`, `hash`, `origin` and `toString()` follow the URL Standard's serialization (a default port is omitted; `file:` has origin `null`). Navigating from scripts is not supported yet: assigning `href` and calling `assign()`, `replace()` or `reload()` only log a warning
+
 The Issue #2 plan (P0 through J-5) is complete.
 
 The binary size, measured when networking landed, was 17.4MB (12.4MB stripped, 5.1MB gzipped).

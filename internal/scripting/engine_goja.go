@@ -3,6 +3,7 @@
 package scripting
 
 import (
+	"net/url"
 	"time"
 
 	"github.com/kujirahand/html2pdf-go/internal/dom"
@@ -33,11 +34,11 @@ func newEngine() Engine {
 func (*gojaEngine) Enabled() bool { return true }
 
 func (e *gojaEngine) Run(doc *dom.Document, scripts []Script, log func(level, text string)) {
-	s := startSession(doc, log, realClock{}, e.timeLimit, e.memLimit)
+	s := startSession(doc, nil, log, realClock{}, e.timeLimit, e.memLimit)
 	defer s.close()
 	s.run(scripts)
 }
 
-func newSession(doc *dom.Document, log func(level, text string)) sessionImpl {
-	return startSession(doc, log, realClock{}, defaultTimeLimit, defaultMemLimit)
+func newSession(doc *dom.Document, pageURL *url.URL, log func(level, text string)) sessionImpl {
+	return startSession(doc, pageURL, log, realClock{}, defaultTimeLimit, defaultMemLimit)
 }

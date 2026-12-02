@@ -100,7 +100,7 @@ func newTestSession(t *testing.T, html string) *testSession {
 	t.Helper()
 	logs := &syncLog{}
 	clk := newFakeClock()
-	s := startSession(parseDoc(t, html), logs.add, clk, 5*time.Second, defaultMemLimit)
+	s := startSession(parseDoc(t, html), nil, logs.add, clk, 5*time.Second, defaultMemLimit)
 	ts := &testSession{gojaSession: s, clk: clk, logs: logs, jobs: make(chan struct{}, 100)}
 	s.setOnJobDone(func() { ts.jobs <- struct{}{} })
 	t.Cleanup(s.close)
@@ -210,7 +210,7 @@ func TestSessionCloseDiscardsTimers(t *testing.T) {
 func TestSessionTimerRunsUnderTimeLimit(t *testing.T) {
 	logs := &syncLog{}
 	clk := newFakeClock()
-	s := startSession(parseDoc(t, `<p>x</p>`), logs.add, clk, 50*time.Millisecond, defaultMemLimit)
+	s := startSession(parseDoc(t, `<p>x</p>`), nil, logs.add, clk, 50*time.Millisecond, defaultMemLimit)
 	defer s.close()
 	done := make(chan struct{}, 10)
 	s.setOnJobDone(func() { done <- struct{}{} })
@@ -399,7 +399,7 @@ func TestCloseFromLogCallback(t *testing.T) {
 			s.close() // on the loop goroutine: must not deadlock
 		}
 	}
-	s = startSession(parseDoc(t, `<p id="x">hi</p>`), logFn, newFakeClock(), 5*time.Second, defaultMemLimit)
+	s = startSession(parseDoc(t, `<p id="x">hi</p>`), nil, logFn, newFakeClock(), 5*time.Second, defaultMemLimit)
 	withTimeout(t, func() {
 		s.run([]Script{{Source: `console.log("bye");`}})
 	})
