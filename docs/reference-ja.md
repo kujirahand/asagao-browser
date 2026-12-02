@@ -283,7 +283,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | `flex-direction` | `row`、`row-reverse`、`column`、`column-reverse` | flex コンテナ用。継承されません。column 方向ではアイテムが自然な高さで縦に積まれます。 |
 | `flex-wrap` | `nowrap`、`wrap`、`wrap-reverse` | flex コンテナ用。継承されません。 |
 | `flex` | `none`、`auto`、`initial`、または grow/shrink の数値と basis | `flex-grow`、`flex-shrink`、`flex-basis` の一括指定。数値だけの場合は grow がその値で basis は `0%`。継承されません。 |
-| `flex-grow`、`flex-shrink` | 数値 | 余りは `flex-grow` の比で配分し、不足は `flex-shrink` × basis の比で差し引きます。どのアイテムも min-content 幅を下回りません。継承されません。 |
+| `flex-grow`、`flex-shrink` | 数値 | 余りは `flex-grow` の比で配分し、不足は `flex-shrink` × basis の比で差し引きます。どのアイテムも min-content サイズを下回りません（row では min-content 幅、確定高さのある column では min-content 高さ）。継承されません。 |
 | `flex-basis` | 長さ、`auto`、`content` | 伸縮前のアイテムの基準サイズ。`auto` のときは `width` か内容で決まります。継承されません。 |
 | `justify-content` | `flex-start`、`flex-end`、`center`、`space-between`、`space-around`、`space-evenly` | `start`/`left` は `flex-start`、`end`/`right` は `flex-end` として読みます。row 方向のみ。auto マージンが余りを先に吸収します。継承されません。 |
 | `align-items`、`align-self` | `stretch`、`flex-start`、`flex-end`、`center`、`baseline` | `baseline` は `flex-start` として読みます。`align-self: auto` のときはコンテナの `align-items` を使います。継承されません。 |
@@ -424,7 +424,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 
 - フォントとテキスト: `font` ショートハンド、`letter-spacing`、`word-spacing`、`text-indent`、`text-transform`、`white-space`、`vertical-align`、`text-shadow`、`line-through` / `overline`、`justify`（両端揃え）、`widows`、`orphans`。
 - ボックス: `height`（`iframe`、`img`、および表セルの行高さの最小値を除く）、`min-width`、`max-width`、`min-height`、`max-height`、`box-sizing`、`overflow`、`outline`、`box-shadow`、`opacity`、`visibility`、`margin: auto` による中央寄せ。
-- レイアウト: `position`（`absolute`、`fixed`、`relative`、`sticky`）、`z-index`、grid、マルチカラム、`inline-block` の挙動。Flexbox は対応しています（プロパティ表を参照）が、`order`、`align-content`、逆方向の折り返しの細部、正確な baseline 揃えは除きます。
+- レイアウト: `position`（`absolute`、`fixed`、`relative`、`sticky`）、`z-index`、grid、マルチカラム、`inline-block` の挙動。Flexbox は対応しています（プロパティ表を参照）が、`order`、`align-content`、column 方向の折り返し、正確な baseline 揃えは除きます。
 - 表: `border-collapse`、`border-spacing`、`cellspacing` / `cellpadding`、表の `caption`、`colgroup` / `col`、セルの `vertical-align`、`table-layout`、セルの `border-radius`。
 - リスト: `list-style`、`list-style-type`、`ol` の `start`、独自マーカー。
 - 背景: グラデーション（`linear-gradient`、`radial-gradient`、および repeating / conic の各形式）、背景レイヤーの複数指定、`background-attachment`、`background-clip`、`background-origin`、`background-repeat` の `space` と `round`、`background-position` の端からのオフセット形式（`right 10px bottom 20px`）、インライン要素の背景画像。

@@ -283,7 +283,7 @@ Any property not listed here is ignored.
 | `flex-direction` | `row`, `row-reverse`, `column`, `column-reverse` | On a flex container. Not inherited. In the column direction, items stack at their natural heights. |
 | `flex-wrap` | `nowrap`, `wrap`, `wrap-reverse` | On a flex container. Not inherited. |
 | `flex` | `none`, `auto`, `initial`, or grow/shrink numbers and a basis | Shorthand for `flex-grow`, `flex-shrink` and `flex-basis`. A lone number sets the grow factor with basis `0%`. Not inherited. |
-| `flex-grow`, `flex-shrink` | number | Free space is distributed in proportion to `flex-grow`; a deficit is taken in proportion to `flex-shrink` × basis, and no item shrinks below its min-content width. Not inherited. |
+| `flex-grow`, `flex-shrink` | number | Free space is distributed in proportion to `flex-grow`; a deficit is taken in proportion to `flex-shrink` × basis, and no item shrinks below its min-content size (its min-content width in a row; in a column with a definite container height, its min-content height). Not inherited. |
 | `flex-basis` | length, `auto`, `content` | The item's base size before flexing; `auto` uses the `width` or the content. Not inherited. |
 | `justify-content` | `flex-start`, `flex-end`, `center`, `space-between`, `space-around`, `space-evenly` | `start`/`left` read as `flex-start`, `end`/`right` as `flex-end`. Row direction only; auto margins absorb free space first. Not inherited. |
 | `align-items`, `align-self` | `stretch`, `flex-start`, `flex-end`, `center`, `baseline` | `baseline` reads as `flex-start`. `align-self: auto` uses the container's `align-items`. Not inherited. |
@@ -424,7 +424,7 @@ The initial font size is 16px (12pt). Elements not covered by these rules (for e
 
 - Fonts and text: `font` shorthand, `letter-spacing`, `word-spacing`, `text-indent`, `text-transform`, `white-space`, `vertical-align`, `text-shadow`, `line-through` / `overline`, `justify` alignment, `widows`, `orphans`.
 - Box: `height` (except on `iframe`, on `img`, and as a minimum row height on a table cell), `min-width`, `max-width`, `min-height`, `max-height`, `box-sizing`, `overflow`, `outline`, `box-shadow`, `opacity`, `visibility`, `margin: auto` centering.
-- Layout: `position` (`absolute`, `fixed`, `relative`, `sticky`), `z-index`, grid, multi-column, `inline-block` behavior. Flexbox is supported (see the property table) except `order`, `align-content`, the reverse wrap and cross-axis packing details, and true baseline alignment.
+- Layout: `position` (`absolute`, `fixed`, `relative`, `sticky`), `z-index`, grid, multi-column, `inline-block` behavior. Flexbox is supported (see the property table) except `order`, `align-content`, wrapping in the column direction, and true baseline alignment.
 - Tables: `border-collapse`, `border-spacing`, `cellspacing`/`cellpadding`, table `caption`, `colgroup`/`col`, `vertical-align` in cells, `table-layout`, `border-radius` on cells.
 - Lists: `list-style`, `list-style-type`, `ol start`, custom markers.
 - Backgrounds: gradients (`linear-gradient`, `radial-gradient`, and the repeating and conic forms), more than one background layer, `background-attachment`, `background-clip`, `background-origin`, `background-repeat` of `space` and `round`, the edge-offset form of `background-position` (`right 10px bottom 20px`), and background images on inline elements.
