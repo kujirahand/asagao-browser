@@ -42,7 +42,7 @@ func (s *gojaSession) storageObject(area *webstorage.Area) goja.Value {
 		key, val := call.Argument(0).String(), call.Argument(1).String()
 		if err := area.Set(key, val); err != nil {
 			if errors.Is(err, webstorage.ErrQuota) {
-				panic(vm.NewGoError(quotaError(key)))
+				s.throwQuota(key)
 			}
 			panic(err)
 		}
@@ -74,6 +74,12 @@ func (s *gojaSession) storageObject(area *webstorage.Area) goja.Value {
 
 	handler := vm.NewObject()
 	handler.Set("get", func(call goja.FunctionCall) goja.Value {
+		if sym, ok := call.Argument(1).(*goja.Symbol); ok {
+			if v := call.Argument(0).ToObject(vm).GetSymbol(sym); v != nil {
+				return v
+			}
+			return goja.Undefined()
+		}
 		prop := call.Argument(1).String()
 		if methods[prop] {
 			return call.Argument(0).ToObject(vm).Get(prop)
@@ -81,29 +87,41 @@ func (s *gojaSession) storageObject(area *webstorage.Area) goja.Value {
 		if v, ok := area.Get(prop); ok {
 			return vm.ToValue(v)
 		}
+		if v := call.Argument(0).ToObject(vm).Get(prop); v != nil {
+			return v
+		}
 		return goja.Undefined()
 	})
 	handler.Set("set", func(call goja.FunctionCall) goja.Value {
+		if _, ok := call.Argument(1).(*goja.Symbol); ok {
+			return vm.ToValue(false)
+		}
 		prop := call.Argument(1).String()
 		if methods[prop] {
 			return vm.ToValue(false)
 		}
 		if err := area.Set(prop, call.Argument(2).String()); err != nil {
 			if errors.Is(err, webstorage.ErrQuota) {
-				panic(vm.NewGoError(quotaError(prop)))
+				s.throwQuota(prop)
 			}
 			panic(err)
 		}
 		return vm.ToValue(true)
 	})
 	handler.Set("deleteProperty", func(call goja.FunctionCall) goja.Value {
+		if _, ok := call.Argument(1).(*goja.Symbol); ok {
+			return vm.ToValue(true)
+		}
 		area.Remove(call.Argument(1).String())
 		return vm.ToValue(true)
 	})
 	handler.Set("has", func(call goja.FunctionCall) goja.Value {
+		if sym, ok := call.Argument(1).(*goja.Symbol); ok {
+			return vm.ToValue(call.Argument(0).ToObject(vm).GetSymbol(sym) != nil)
+		}
 		prop := call.Argument(1).String()
 		_, stored := area.Get(prop)
-		return vm.ToValue(methods[prop] || stored)
+		return vm.ToValue(methods[prop] || stored || call.Argument(0).ToObject(vm).Get(prop) != nil)
 	})
 	handler.Set("ownKeys", func(goja.FunctionCall) goja.Value {
 		keys := area.Keys()
@@ -114,6 +132,9 @@ func (s *gojaSession) storageObject(area *webstorage.Area) goja.Value {
 		return vm.ToValue(vals)
 	})
 	handler.Set("getOwnPropertyDescriptor", func(call goja.FunctionCall) goja.Value {
+		if _, ok := call.Argument(1).(*goja.Symbol); ok {
+			return goja.Undefined()
+		}
 		prop := call.Argument(1).String()
 		if v, ok := area.Get(prop); ok {
 			d := vm.NewObject()
@@ -137,6 +158,14 @@ func (s *gojaSession) storageObject(area *webstorage.Area) goja.Value {
 		return target
 	}
 	return proxy
+}
+
+// throwQuota panics with a JS error named QuotaExceededError,
+// matching the DOMException browsers throw when storage is full.
+func (s *gojaSession) throwQuota(key string) {
+	errObj := s.vm.NewGoError(quotaError(key))
+	_ = errObj.Set("name", "QuotaExceededError")
+	panic(errObj)
 }
 
 // quotaError builds the error thrown when a storage area is full,

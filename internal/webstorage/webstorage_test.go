@@ -1,9 +1,11 @@
 package webstorage
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -97,5 +99,38 @@ func TestOriginsAreSeparate(t *testing.T) {
 	}
 	if s.Local("https://a.example") != s.Local("https://a.example") {
 		t.Error("same origin, different area")
+	}
+}
+
+func TestConcurrentSetAndFlush(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "storage.json")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := s.Local("https://example.com")
+	var wg sync.WaitGroup
+	for g := 0; g < 4; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 20; i++ {
+				_ = a.Set(fmt.Sprintf("k%d", id), fmt.Sprintf("%d", i))
+				_ = s.Flush()
+			}
+		}(g)
+	}
+	wg.Wait()
+	if err := s.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	s2, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for g := 0; g < 4; g++ {
+		if v, ok := s2.Local("https://example.com").Get(fmt.Sprintf("k%d", g)); !ok || v != "19" {
+			t.Errorf("k%d = %q, %v; want 19, true", g, v, ok)
+		}
 	}
 }

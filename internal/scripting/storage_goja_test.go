@@ -109,11 +109,31 @@ func TestStorageQuota(t *testing.T) {
 			localStorage.setItem("big", "x".repeat(6 * 1024 * 1024));
 			console.log("no throw");
 		} catch (e) {
-			console.log("threw:", String(e.message || e).includes("QuotaExceededError"));
+			console.log("threw:", e.name, String(e.message || e).includes("QuotaExceededError"));
 		}
 		console.log(localStorage.getItem("big"), localStorage.length);
 	`}})
-	want := "log: threw: true|log: null 0"
+	want := "log: threw: QuotaExceededError true|log: null 0"
+	if got := logs.String(); got != want {
+		t.Errorf("logs:\n got %s\nwant %s", got, want)
+	}
+}
+
+// TestStoragePrototypeAndSymbol checks Object.prototype methods and
+// Symbol property access through the Proxy traps.
+func TestStoragePrototypeAndSymbol(t *testing.T) {
+	u, _ := url.Parse("https://example.com/")
+	logs := &syncLog{}
+	s := startSession(parseDoc(t, `<p>x</p>`), u, webstorage.Memory(), logs.add, newFakeClock(), 5*time.Second, defaultMemLimit)
+	defer s.close()
+	s.run([]Script{{Name: "inline", Source: `
+		localStorage.setItem("k", "v");
+		const sym = Symbol("s");
+		localStorage[sym] = "ignored";
+		console.log(typeof String(localStorage), localStorage.hasOwnProperty("k"), localStorage.hasOwnProperty("missing"));
+		console.log("toString" in localStorage, typeof localStorage[sym], localStorage.length);
+	`}})
+	want := "log: string true false|log: true undefined 1"
 	if got := logs.String(); got != want {
 		t.Errorf("logs:\n got %s\nwant %s", got, want)
 	}

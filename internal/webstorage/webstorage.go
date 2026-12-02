@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"sync"
 	"time"
 )
@@ -158,6 +157,7 @@ func (a *Area) load(p pairs) {
 
 // Store holds the local and session areas of every origin.
 type Store struct {
+	flushMu sync.Mutex // serializes Flush calls to avoid out-of-order writes
 	mu      sync.Mutex
 	path    string // local areas' file; "" means memory only
 	local   map[string]*Area
@@ -242,24 +242,23 @@ func (s *Store) markDirty() {
 // Flush writes the local areas to disk now, if any changed. Safe to
 // call repeatedly and from any goroutine.
 func (s *Store) Flush() error {
+	s.flushMu.Lock()
+	defer s.flushMu.Unlock()
+
 	s.mu.Lock()
 	if s.saveTmr != nil {
 		s.saveTmr.Stop()
 		s.saveTmr = nil
 	}
 	if !s.unsaved || s.path == "" {
+		err := s.saveErr
 		s.mu.Unlock()
-		return s.saveErr
+		return err
 	}
 	s.unsaved = false
-	origins := make([]string, 0, len(s.local))
-	for o := range s.local {
-		origins = append(origins, o)
-	}
-	sort.Strings(origins)
-	areas := make(map[string]*Area, len(origins))
-	for _, o := range origins {
-		areas[o] = s.local[o]
+	areas := make(map[string]*Area, len(s.local))
+	for o, a := range s.local {
+		areas[o] = a
 	}
 	path := s.path
 	s.mu.Unlock()
