@@ -113,13 +113,13 @@ func TestFetchHTTPErrorResolvesAndNetworkErrorRejects(t *testing.T) {
 		fetch("/down").then(function() { console.log("down resolved"); },
 			function(e) { console.log("down rejected"); });
 	`}})
+	// The two fetches race each other: wait for both outcomes, not
+	// just the rejection, or the assertion can run before the 404
+	// response has been delivered to the event loop.
 	waitUntil(t, 2*time.Second, func() bool {
-		return strings.Contains(logs.String(), "down rejected")
+		s := logs.String()
+		return strings.Contains(s, "down rejected") && strings.Contains(s, "log: missing 404 false")
 	})
-	got := logs.String()
-	if !strings.Contains(got, "log: missing 404 false") {
-		t.Errorf("logs = %s", got)
-	}
 }
 
 func TestFetchGetWithBodyRejects(t *testing.T) {
