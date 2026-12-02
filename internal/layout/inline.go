@@ -474,7 +474,14 @@ func (l *layouter) advance(c cellr) float64 {
 		return c.ctrl.w
 	}
 	r := runeOf(c.r)
-	return l.faceForRune(c.st, r).Advance(r, c.st.FontSize.Value)
+	if text.IsEmojiJoiner(r) {
+		return 0
+	}
+	face := l.faceForRune(c.st, r)
+	if em := l.fonts.EmojiFor(face, r); em != nil {
+		return em.Advance(r, c.st.FontSize.Value)
+	}
+	return face.Advance(r, c.st.FontSize.Value)
 }
 
 // inline lays out an inline run as line boxes inside the block style bst.
