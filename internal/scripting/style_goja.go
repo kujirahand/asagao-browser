@@ -1,0 +1,395 @@
+//go:build asagao_js
+
+package scripting
+
+import (
+	"strings"
+
+	"github.com/dop251/goja"
+
+	"github.com/kujirahand/html2pdf-go/internal/dom"
+)
+
+// This file adds the two element APIs page scripts reach for first
+// when showing and hiding content (Issue #66): el.style and
+// el.classList. Both are backed by the element's attributes, so a
+// write is a DOM mutation like setAttribute and the next layout
+// picks it up.
+//
+// style is a CSSStyleDeclaration in miniature: named properties in
+// camelCase (el.style.display, el.style.backgroundColor),
+// getPropertyValue / setProperty / removeProperty with kebab-case
+// names, cssText, length and item(). classList is a DOMTokenList in
+// miniature: add / remove / toggle / contains, length and item().
+
+// cssDecl is one declaration of a style attribute. A segment that
+// does not parse as name:value keeps name "" and its raw text in
+// value, so serializing restores it byte for byte (data URIs in
+// url() contain ';' and must survive a round trip).
+type cssDecl struct{ name, value string }
+
+func parseStyle(attr string) []cssDecl {
+	var out []cssDecl
+	for _, seg := range strings.Split(attr, ";") {
+		seg = strings.TrimSpace(seg)
+		if seg == "" {
+			continue
+		}
+		if i := strings.Index(seg, ":"); i > 0 {
+			out = append(out, cssDecl{
+				strings.ToLower(strings.TrimSpace(seg[:i])),
+				strings.TrimSpace(seg[i+1:]),
+			})
+		} else {
+			out = append(out, cssDecl{"", seg})
+		}
+	}
+	return out
+}
+
+func serializeStyle(decls []cssDecl) string {
+	parts := make([]string, len(decls))
+	for i, d := range decls {
+		if d.name == "" {
+			parts[i] = d.value
+		} else {
+			parts[i] = d.name + ": " + d.value
+		}
+	}
+	return strings.Join(parts, "; ")
+}
+
+// styleValue reads one property (kebab-case) from n's style
+// attribute; "" when absent.
+func styleValue(n *dom.Node, prop string) string {
+	for _, d := range parseStyle(n.Attr["style"]) {
+		if d.name == prop {
+			return d.value
+		}
+	}
+	return ""
+}
+
+// setStyleValue writes one property (kebab-case) in n's style
+// attribute, removing it when value is empty.
+func setStyleValue(n *dom.Node, prop, value string) {
+	decls := parseStyle(n.Attr["style"])
+	out := decls[:0]
+	found := false
+	for _, d := range decls {
+		if d.name == prop {
+			found = true
+			if value != "" {
+				out = append(out, cssDecl{prop, value})
+			}
+			continue
+		}
+		out = append(out, d)
+	}
+	if !found && value != "" {
+		out = append(out, cssDecl{prop, value})
+	}
+	if len(out) == 0 {
+		delete(n.Attr, "style")
+		return
+	}
+	setAttr(n, "style", serializeStyle(out))
+}
+
+// camelToKebab maps a CSSOM property name to its CSS name:
+// backgroundColor → background-color, cssFloat → float.
+func camelToKebab(s string) string {
+	if s == "cssFloat" {
+		return "float"
+	}
+	var b strings.Builder
+	for i, r := range s {
+		if r >= 'A' && r <= 'Z' {
+			if i > 0 {
+				b.WriteByte('-')
+			}
+			b.WriteRune(r - 'A' + 'a')
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// kebabToCamel is the inverse of camelToKebab.
+func kebabToCamel(s string) string {
+	if s == "float" {
+		return "cssFloat"
+	}
+	var b strings.Builder
+	up := false
+	for _, r := range s {
+		if r == '-' {
+			up = true
+			continue
+		}
+		if up && r >= 'a' && r <= 'z' {
+			r = r - 'a' + 'A'
+		}
+		up = false
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// newStyleObject builds el.style for n.
+func newStyleObject(vm *goja.Runtime, n *dom.Node) goja.Value {
+	target := vm.NewObject()
+	target.Set("getPropertyValue", func(name string) string {
+		return styleValue(n, camelToKebab(strings.TrimSpace(name)))
+	})
+	target.Set("setProperty", func(name, value string) {
+		setStyleValue(n, camelToKebab(strings.TrimSpace(name)), strings.TrimSpace(value))
+	})
+	target.Set("removeProperty", func(name string) string {
+		prop := camelToKebab(strings.TrimSpace(name))
+		old := styleValue(n, prop)
+		setStyleValue(n, prop, "")
+		return old
+	})
+	target.Set("item", func(i int) goja.Value {
+		decls := parseStyle(n.Attr["style"])
+		names := make([]string, 0, len(decls))
+		for _, d := range decls {
+			if d.name != "" {
+				names = append(names, d.name)
+			}
+		}
+		if i >= 0 && i < len(names) {
+			return vm.ToValue(names[i])
+		}
+		return vm.ToValue("")
+	})
+	if err := target.DefineAccessorProperty("length",
+		vm.ToValue(func(goja.FunctionCall) goja.Value {
+			c := 0
+			for _, d := range parseStyle(n.Attr["style"]) {
+				if d.name != "" {
+					c++
+				}
+			}
+			return vm.ToValue(c)
+		}), nil, goja.FLAG_TRUE, goja.FLAG_FALSE); err != nil {
+		panic(err)
+	}
+	if err := target.DefineAccessorProperty("cssText",
+		vm.ToValue(func(goja.FunctionCall) goja.Value { return vm.ToValue(n.Attr["style"]) }),
+		vm.ToValue(func(v string) {
+			if v = strings.TrimSpace(v); v == "" {
+				delete(n.Attr, "style")
+			} else {
+				setAttr(n, "style", v)
+			}
+		}), goja.FLAG_TRUE, goja.FLAG_TRUE); err != nil {
+		panic(err)
+	}
+
+	handler := vm.NewObject()
+	members := map[string]bool{
+		"getPropertyValue": true, "setProperty": true,
+		"removeProperty": true, "item": true,
+		"length": true, "cssText": true,
+	}
+	handler.Set("get", func(call goja.FunctionCall) goja.Value {
+		t := call.Argument(0).ToObject(vm)
+		if sym, ok := call.Argument(1).(*goja.Symbol); ok {
+			if v := t.GetSymbol(sym); v != nil {
+				return v
+			}
+			return goja.Undefined()
+		}
+		prop := call.Argument(1).String()
+		if members[prop] {
+			return t.Get(prop)
+		}
+		if v := styleValue(n, camelToKebab(prop)); v != "" {
+			return vm.ToValue(v)
+		}
+		if v := t.Get(prop); v != nil {
+			return v
+		}
+		return vm.ToValue("")
+	})
+	handler.Set("set", func(call goja.FunctionCall) goja.Value {
+		if _, ok := call.Argument(1).(*goja.Symbol); ok {
+			return vm.ToValue(false)
+		}
+		prop := call.Argument(1).String()
+		if prop == "cssText" || members[prop] {
+			t := call.Argument(0).ToObject(vm)
+			t.Set(prop, call.Argument(2))
+			return vm.ToValue(true)
+		}
+		setStyleValue(n, camelToKebab(prop), call.Argument(2).String())
+		return vm.ToValue(true)
+	})
+	handler.Set("deleteProperty", func(call goja.FunctionCall) goja.Value {
+		if _, ok := call.Argument(1).(*goja.Symbol); ok {
+			return vm.ToValue(true)
+		}
+		setStyleValue(n, camelToKebab(call.Argument(1).String()), "")
+		return vm.ToValue(true)
+	})
+	handler.Set("has", func(call goja.FunctionCall) goja.Value {
+		t := call.Argument(0).ToObject(vm)
+		if sym, ok := call.Argument(1).(*goja.Symbol); ok {
+			return vm.ToValue(t.GetSymbol(sym) != nil)
+		}
+		prop := call.Argument(1).String()
+		return vm.ToValue(members[prop] || styleValue(n, camelToKebab(prop)) != "" || t.Get(prop) != nil)
+	})
+	handler.Set("ownKeys", func(goja.FunctionCall) goja.Value {
+		var keys []any
+		for _, d := range parseStyle(n.Attr["style"]) {
+			if d.name != "" {
+				keys = append(keys, kebabToCamel(d.name))
+			}
+		}
+		return vm.ToValue(keys)
+	})
+	handler.Set("getOwnPropertyDescriptor", func(call goja.FunctionCall) goja.Value {
+		if _, ok := call.Argument(1).(*goja.Symbol); ok {
+			return goja.Undefined()
+		}
+		prop := call.Argument(1).String()
+		if v := styleValue(n, camelToKebab(prop)); v != "" {
+			d := vm.NewObject()
+			d.Set("value", v)
+			d.Set("writable", true)
+			d.Set("enumerable", true)
+			d.Set("configurable", true)
+			return d
+		}
+		return goja.Undefined()
+	})
+
+	ctor, ok := goja.AssertConstructor(vm.Get("Proxy"))
+	if !ok {
+		return target
+	}
+	proxy, err := ctor(nil, target, handler)
+	if err != nil {
+		return target
+	}
+	return proxy
+}
+
+// classTokensOf parses a class attribute value into an ordered,
+// duplicate-free token list.
+func classTokensOf(attr string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, f := range strings.Fields(attr) {
+		if !seen[f] {
+			seen[f] = true
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// classTokens returns n's class list in order, without duplicates.
+func classTokens(n *dom.Node) []string { return classTokensOf(n.Attr["class"]) }
+
+func setClassTokens(n *dom.Node, toks []string) {
+	if len(toks) == 0 {
+		delete(n.Attr, "class")
+		return
+	}
+	setAttr(n, "class", strings.Join(toks, " "))
+}
+
+// newClassListObject builds el.classList for n.
+func newClassListObject(vm *goja.Runtime, n *dom.Node) goja.Value {
+	o := vm.NewObject()
+	o.Set("add", func(call goja.FunctionCall) goja.Value {
+		toks := classTokens(n)
+		have := map[string]bool{}
+		for _, t := range toks {
+			have[t] = true
+		}
+		for _, a := range call.Arguments {
+			if name := a.String(); name != "" && !have[name] {
+				have[name] = true
+				toks = append(toks, name)
+			}
+		}
+		setClassTokens(n, toks)
+		return goja.Undefined()
+	})
+	o.Set("remove", func(call goja.FunctionCall) goja.Value {
+		drop := map[string]bool{}
+		for _, a := range call.Arguments {
+			drop[a.String()] = true
+		}
+		var toks []string
+		for _, t := range classTokens(n) {
+			if !drop[t] {
+				toks = append(toks, t)
+			}
+		}
+		setClassTokens(n, toks)
+		return goja.Undefined()
+	})
+	o.Set("toggle", func(call goja.FunctionCall) goja.Value {
+		name := call.Argument(0).String()
+		toks := classTokens(n)
+		present := false
+		for _, t := range toks {
+			if t == name {
+				present = true
+			}
+		}
+		want := !present
+		if len(call.Arguments) > 1 {
+			want = call.Argument(1).ToBoolean()
+		}
+		if want && !present {
+			toks = append(toks, name)
+		}
+		if !want && present {
+			out := toks[:0]
+			for _, t := range toks {
+				if t != name {
+					out = append(out, t)
+				}
+			}
+			toks = out
+		}
+		setClassTokens(n, toks)
+		return vm.ToValue(want)
+	})
+	o.Set("contains", func(name string) bool {
+		for _, t := range classTokens(n) {
+			if t == name {
+				return true
+			}
+		}
+		return false
+	})
+	o.Set("item", func(i int) goja.Value {
+		toks := classTokens(n)
+		if i >= 0 && i < len(toks) {
+			return vm.ToValue(toks[i])
+		}
+		return goja.Null()
+	})
+	o.Set("toString", func() string { return n.Attr["class"] })
+	if err := o.DefineAccessorProperty("length",
+		vm.ToValue(func(goja.FunctionCall) goja.Value { return vm.ToValue(len(classTokens(n))) }),
+		nil, goja.FLAG_TRUE, goja.FLAG_FALSE); err != nil {
+		panic(err)
+	}
+	if err := o.DefineAccessorProperty("value",
+		vm.ToValue(func(goja.FunctionCall) goja.Value { return vm.ToValue(n.Attr["class"]) }),
+		vm.ToValue(func(v string) { setClassTokens(n, classTokensOf(v)) }),
+		goja.FLAG_TRUE, goja.FLAG_TRUE); err != nil {
+		panic(err)
+	}
+	return o
+}

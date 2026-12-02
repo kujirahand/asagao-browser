@@ -72,6 +72,14 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 		})
 		o.Set("setAttribute", func(name, value string) { setAttr(n, strings.ToLower(name), value) })
 		o.Set("removeAttribute", func(name string) { delete(n.Attr, strings.ToLower(name)) })
+		if n.Tag != "" {
+			// Elements get style and classList (Issue #66), both
+			// backed by the style / class attributes.
+			o.Set("style", newStyleObject(vm, n))
+			o.Set("classList", newClassListObject(vm, n))
+			o.DefineAccessorProperty("className", vm.ToValue(func() string { return n.Attr["class"] }),
+				vm.ToValue(func(v string) { setClassTokens(n, classTokensOf(v)) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
+		}
 		o.Set("appendChild", func(child goja.Value) goja.Value {
 			c := unwrap(child)
 			if n.IsText() {
