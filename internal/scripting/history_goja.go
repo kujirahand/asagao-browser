@@ -109,11 +109,13 @@ func (s *gojaSession) installHistory() {
 		})
 		index++
 		s.curURL = cloneURL(u)
+		s.notifySameDoc(SameDocNavigation{URL: u.String()})
 	}
 	// A replace that only changes the fragment rewrites the current entry.
 	s.hashReplace = func(u *url.URL) {
 		entries[index].url = cloneURL(u)
 		s.curURL = cloneURL(u)
+		s.notifySameDoc(SameDocNavigation{URL: u.String(), Replace: true})
 	}
 
 	proto := vm.NewObject()
@@ -192,6 +194,7 @@ func (s *gojaSession) installHistory() {
 			index++
 		}
 		s.curURL = cloneURL(nextURL)
+		s.notifySameDoc(SameDocNavigation{URL: nextURL.String(), Replace: replace})
 		return goja.Undefined()
 	}
 
@@ -202,13 +205,13 @@ func (s *gojaSession) installHistory() {
 		return updateState(true, call)
 	})
 
-	traverse := func(delta int) {
+	traverseImpl := func(delta int, notify bool) bool {
 		if delta == 0 {
-			return
+			return false
 		}
 		target := index + delta
 		if target < 0 || target >= len(entries) {
-			return
+			return false
 		}
 		oldParts := newLocationParts(s.curURL)
 		index = target
@@ -220,6 +223,9 @@ func (s *gojaSession) installHistory() {
 			oldParts.Search == newParts.Search &&
 			oldParts.Hash != newParts.Hash
 
+		if notify {
+			s.notifySameDoc(SameDocNavigation{URL: entries[index].url.String(), Delta: delta})
+		}
 		// Queue popstate (and hashchange if only hash changed) on the event loop.
 		s.scheduleInternalTask("popstate", func() {
 			stateVal := goja.Value(goja.Null())
@@ -236,24 +242,26 @@ func (s *gojaSession) installHistory() {
 				})
 			}
 		})
+		return true
 	}
 
 	_ = hist.Set("go", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) == 0 || goja.IsUndefined(call.Argument(0)) || goja.IsNull(call.Argument(0)) {
 			return goja.Undefined()
 		}
-		traverse(int(call.Argument(0).ToInteger()))
+		traverseImpl(int(call.Argument(0).ToInteger()), true)
 		return goja.Undefined()
 	})
 	_ = hist.Set("back", func(goja.FunctionCall) goja.Value {
-		traverse(-1)
+		traverseImpl(-1, true)
 		return goja.Undefined()
 	})
 	_ = hist.Set("forward", func(goja.FunctionCall) goja.Value {
-		traverse(1)
+		traverseImpl(1, true)
 		return goja.Undefined()
 	})
 
+	s.histTraverse = traverseImpl
 	_ = vm.Set("history", hist)
 }
 

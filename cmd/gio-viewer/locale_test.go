@@ -47,7 +47,7 @@ func TestUIStringsForLocale(t *testing.T) {
 		t.Errorf("no locale: got %+v, want Japanese (default)", got)
 	}
 	// Every field is translated (guards a forgotten field).
-	if uiStringsEN.Back == "" || uiStringsEN.Reload == "" || uiStringsEN.CopyURL == "" ||
+	if uiStringsEN.Back == "" || uiStringsEN.Forward == "" || uiStringsEN.Reload == "" || uiStringsEN.CopyURL == "" ||
 		uiStringsEN.SavePDF == "" || uiStringsEN.SavePNG == "" ||
 		uiStringsEN.Saved == "" || uiStringsEN.SaveFailed == "" {
 		t.Errorf("English strings have an empty field: %+v", uiStringsEN)
@@ -57,10 +57,10 @@ func TestUIStringsForLocale(t *testing.T) {
 // The toolbar is built from the selected strings.
 func TestToolbarUsesUIStrings(t *testing.T) {
 	tb := newToolbar()
-	if len(tb.items) != 5 {
-		t.Fatalf("menu items = %d, want 5", len(tb.items))
+	if len(tb.items) != 6 {
+		t.Fatalf("menu items = %d, want 6", len(tb.items))
 	}
-	want := []string{uiText.Back, uiText.Reload, uiText.CopyURL, uiText.SavePDF, uiText.SavePNG}
+	want := []string{uiText.Back, uiText.Forward, uiText.Reload, uiText.CopyURL, uiText.SavePDF, uiText.SavePNG}
 	for i, w := range want {
 		if tb.items[i].label != w {
 			t.Errorf("item %d label = %q, want %q", i, tb.items[i].label, w)

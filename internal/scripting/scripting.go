@@ -37,6 +37,16 @@ type Script struct {
 	ref int
 }
 
+// SameDocNavigation describes a same-document history change. Delta == 0
+// with Replace false is a new entry, Delta == 0 with Replace true rewrites
+// the current entry, and Delta != 0 is a traversal by Delta. URL is the
+// resulting URL.
+type SameDocNavigation struct {
+	URL     string
+	Replace bool
+	Delta   int
+}
+
 // Engine is the interface the rest of the browser uses to run scripts.
 type Engine interface {
 	// Enabled reports whether scripts can actually run.
@@ -54,7 +64,9 @@ type sessionImpl interface {
 	dispatchSubmit(n *dom.Node) bool
 	close()
 	setOnJobDone(f func())
-	setOnNavigate(f func(url string, replace bool))
+	setOnNavigate(f func(url string, replace, reload bool))
+	setOnSameDocNavigate(f func(SameDocNavigation))
+	traverseHistory(delta int) bool
 	setHTTPClient(c *http.Client)
 	sync(fn func())
 	jobsDone() int64
@@ -147,13 +159,33 @@ func (s *Session) SetOnJobDone(f func()) { s.impl.setOnJobDone(f) }
 // document navigation (location.assign, location.replace, assigning
 // location.href or window.location, location.reload). url is the
 // resolved absolute URL and replace is true for replace and reload.
+// reload is true only for location.reload(); the host should bypass or
+// revalidate its HTTP cache for such a load (the viewer uses CacheReload).
 // f is normally called from the loop goroutine, but a navigation
 // requested before f is registered (by an initial script, say) is
 // delivered by the goroutine that registers f. f must therefore be
 // safe to call from any goroutine; it must not call back into the
 // Session and should hand the request to the host (for example via a
 // channel). Registering a new handler replaces the previous one.
-func (s *Session) SetOnNavigate(f func(url string, replace bool)) { s.impl.setOnNavigate(f) }
+func (s *Session) SetOnNavigate(f func(url string, replace, reload bool)) { s.impl.setOnNavigate(f) }
+
+// SetOnSameDocNavigate registers f to be called when a script changes the
+// current document's history through a fragment navigation, pushState,
+// replaceState, back, forward, or go. Notifications that happen before f
+// is registered are queued and delivered in order by the goroutine that
+// registers f. f must therefore be safe to call from any goroutine; it
+// must not call back into the Session and should hand the request to the
+// host (for example via a channel). Registering a new handler replaces the
+// previous one.
+func (s *Session) SetOnSameDocNavigate(f func(SameDocNavigation)) {
+	s.impl.setOnSameDocNavigate(f)
+}
+
+// TraverseHistory performs a host-driven same-document history traversal.
+// It does not call the SetOnSameDocNavigate handler because the host initiated
+// the traversal and updates its own history model. It returns false when the
+// target is out of range or scripting is disabled.
+func (s *Session) TraverseHistory(delta int) bool { return s.impl.traverseHistory(delta) }
 
 // SetHTTPClient sets the HTTP client used by XMLHttpRequest in this session.
 // A nil client falls back to a default client with a 30s timeout.

@@ -11,18 +11,20 @@ import (
 type navReq struct {
 	url     string
 	replace bool
+	reload  bool
 }
 
 // hookNav registers a navigation hook on ts and returns the channel that
 // receives each request.
 func hookNav(ts *testSession) chan navReq {
 	ch := make(chan navReq, 16)
-	ts.setOnNavigate(func(u string, replace bool) { ch <- navReq{u, replace} })
+	ts.setOnNavigate(func(u string, replace, reload bool) { ch <- navReq{u, replace, reload} })
 	return ch
 }
 
-func wantNav(t *testing.T, ch chan navReq, want navReq) {
+func wantNav(t *testing.T, ch chan navReq, url string, replace, reload bool) {
 	t.Helper()
+	want := navReq{url, replace, reload}
 	select {
 	case got := <-ch:
 		if got != want {
@@ -52,10 +54,10 @@ func TestLocationAssignReplaceHrefNavigation(t *testing.T) {
 		window.location = "/fourth";
 	`}})
 	ts.waitJob(t)
-	wantNav(t, ch, navReq{"https://example.com/next", false})
-	wantNav(t, ch, navReq{"https://example.com/other", true})
-	wantNav(t, ch, navReq{"https://example.com/third", false})
-	wantNav(t, ch, navReq{"https://example.com/fourth", false})
+	wantNav(t, ch, "https://example.com/next", false, false)
+	wantNav(t, ch, "https://example.com/other", true, false)
+	wantNav(t, ch, "https://example.com/third", false, false)
+	wantNav(t, ch, "https://example.com/fourth", false, false)
 }
 
 func TestLocationNavigationPendingUntilRegistered(t *testing.T) {
@@ -63,7 +65,7 @@ func TestLocationNavigationPendingUntilRegistered(t *testing.T) {
 	ts.run([]Script{{Name: "inline", Source: `location.replace("/later");`}})
 	ts.waitJob(t)
 	ch := hookNav(ts)
-	wantNav(t, ch, navReq{"https://example.com/later", true})
+	wantNav(t, ch, "https://example.com/later", true, false)
 }
 
 func TestLocationFragmentNavigationStaysInSession(t *testing.T) {
@@ -117,7 +119,15 @@ func TestLocationReloadRequestsNavigation(t *testing.T) {
 	ch := hookNav(ts)
 	ts.run([]Script{{Name: "inline", Source: `location.reload();`}})
 	ts.waitJob(t)
-	wantNav(t, ch, navReq{"https://example.com/start?q=1", true})
+	wantNav(t, ch, "https://example.com/start?q=1", true, true)
+}
+
+func TestLocationReloadPendingDeliveredWithReloadFlag(t *testing.T) {
+	ts := newTestSessionURL(t, "https://example.com/start?q=1", `<html><body></body></html>`)
+	ts.run([]Script{{Name: "inline", Source: `location.reload();`}})
+	ts.waitJob(t)
+	ch := hookNav(ts)
+	wantNav(t, ch, "https://example.com/start?q=1", true, true)
 }
 
 func TestLocationNavigationFileSchemeGate(t *testing.T) {
@@ -136,7 +146,7 @@ func TestLocationNavigationFileSchemeGate(t *testing.T) {
 	ch2 := hookNav(ts2)
 	ts2.run([]Script{{Name: "inline", Source: `location.assign("b.html");`}})
 	ts2.waitJob(t)
-	wantNav(t, ch2, navReq{"file:///tmp/navtest/b.html", false})
+	wantNav(t, ch2, "file:///tmp/navtest/b.html", false, false)
 }
 
 func TestLocationNavigationLastPendingWins(t *testing.T) {
@@ -149,6 +159,6 @@ func TestLocationNavigationLastPendingWins(t *testing.T) {
 	`}})
 	ts.waitJob(t)
 	ch := hookNav(ts)
-	wantNav(t, ch, navReq{"https://example.com/second", true})
+	wantNav(t, ch, "https://example.com/second", true, false)
 	wantNoNav(t, ch)
 }

@@ -229,6 +229,14 @@ func main() {
 type scriptNavReq struct {
 	url     string
 	replace bool
+	reload  bool   // location.reload(): 読み込みはキャッシュを再検証する
+	gen     uint64 // 要求を出したページの世代（browserState.navGen）
+}
+
+type sameDocReq struct {
+	ev  scripting.SameDocNavigation
+	gen uint64
+	doc int
 }
 
 // browserState is the mutable display state: the current page plus
@@ -255,6 +263,89 @@ type browserState struct {
 	// in a browser; it is consumed by the frame loop when no load is in
 	// flight.
 	scriptNavReq *scriptNavReq
+	// navGen is the generation of the current page, incremented on every
+	// apply; requests tagged with an older generation are stale and
+	// discarded.
+	navGen uint64
+	docSeq int
+	curDoc int
+
+	sameDocMu    sync.Mutex
+	sameDocQueue []sameDocReq
+
+	fragScroll    string
+	hasFragScroll bool
+	displayURL    string
+}
+
+// beginNavGeneration starts a new page generation: it drops any pending
+// script navigation request (it came from the page being replaced) and
+// returns the generation the new page's session must tag its requests with.
+func (st *browserState) beginNavGeneration() uint64 {
+	st.scriptNavMu.Lock()
+	defer st.scriptNavMu.Unlock()
+	st.navGen++
+	st.scriptNavReq = nil
+	return st.navGen
+}
+
+// offerScriptNav stores req as the pending script navigation; the latest
+// request wins.
+func (st *browserState) offerScriptNav(req scriptNavReq) {
+	st.scriptNavMu.Lock()
+	st.scriptNavReq = &req
+	st.scriptNavMu.Unlock()
+}
+
+// takeScriptNav removes and returns the pending script navigation request,
+// or nil if there is none or it was made by a replaced page.
+func (st *browserState) takeScriptNav() *scriptNavReq {
+	st.scriptNavMu.Lock()
+	defer st.scriptNavMu.Unlock()
+	req := st.scriptNavReq
+	st.scriptNavReq = nil
+	if req == nil || req.gen != st.navGen {
+		return nil
+	}
+	return req
+}
+
+func splitFragLoc(raw string) (loc, frag string) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw, ""
+	}
+	switch u.Scheme {
+	case "file":
+		return u.Path, u.Fragment
+	case "http", "https":
+		frag = u.Fragment
+		u.Fragment = ""
+		return u.String(), frag
+	default:
+		return raw, ""
+	}
+}
+
+func displayLoc(loc, frag string) string {
+	if frag != "" {
+		return loc + "#" + frag
+	}
+	return loc
+}
+
+func (st *browserState) offerSameDoc(req sameDocReq) {
+	st.sameDocMu.Lock()
+	st.sameDocQueue = append(st.sameDocQueue, req)
+	st.sameDocMu.Unlock()
+}
+
+func (st *browserState) drainSameDoc() []sameDocReq {
+	st.sameDocMu.Lock()
+	defer st.sameDocMu.Unlock()
+	q := st.sameDocQueue
+	st.sameDocQueue = nil
+	return q
 }
 
 // pageTitle is the window title for a loaded page: the document's
@@ -277,6 +368,10 @@ func (st *browserState) apply(lp loadedPage) {
 		st.page.cleanup()
 	}
 	st.page = lp
+	gen := st.beginNavGeneration()
+	st.docSeq++
+	seq := st.docSeq
+	st.curDoc = seq
 	if lp.parsed != nil {
 		p := lp.parsed
 		p.Session.SetOnJobDone(func() {
@@ -288,10 +383,14 @@ func (st *browserState) apply(lp loadedPage) {
 				winRef.Invalidate()
 			}
 		})
-		p.Session.SetOnNavigate(func(u string, replace bool) {
-			st.scriptNavMu.Lock()
-			st.scriptNavReq = &scriptNavReq{url: u, replace: replace}
-			st.scriptNavMu.Unlock()
+		p.Session.SetOnNavigate(func(u string, replace, reload bool) {
+			st.offerScriptNav(scriptNavReq{url: u, replace: replace, reload: reload, gen: gen})
+			if winRef != nil {
+				winRef.Invalidate()
+			}
+		})
+		p.Session.SetOnSameDocNavigate(func(ev scripting.SameDocNavigation) {
+			st.offerSameDoc(sameDocReq{ev: ev, gen: gen, doc: seq})
 			if winRef != nil {
 				winRef.Invalidate()
 			}
@@ -302,18 +401,61 @@ func (st *browserState) apply(lp loadedPage) {
 	st.checks = form.NewState(lp.doc.DOM)
 	// 履歴は、読み込みが成功したここで初めて確定する。
 	// 失敗したら表示中のページとインデックスはそのまま残る。
+	st.displayURL = displayLoc(lp.loc, lp.frag)
 	if lp.replace {
-		st.hist.CommitReplace(nav.Entry{URL: lp.loc})
+		st.hist.CommitReplace(nav.Entry{URL: lp.loc, Frag: lp.frag, Doc: seq})
+	} else if lp.goIndex >= 0 {
+		st.hist.Commit(nav.Entry{}, lp.goIndex)
+		st.hist.Retag(lp.goIndex, seq)
 	} else {
-		st.hist.Commit(nav.Entry{URL: lp.loc}, lp.goIndex)
+		st.hist.Commit(nav.Entry{URL: lp.loc, Frag: lp.frag, Doc: seq}, -1)
 	}
-	if st.toolbar != nil && st.toolbar.urlEd.Text() != lp.loc {
-		st.toolbar.urlEd.SetText(lp.loc)
+	if st.toolbar != nil && st.toolbar.urlEd.Text() != st.displayURL {
+		st.toolbar.urlEd.SetText(st.displayURL)
 	}
 	if winRef != nil {
 		winRef.Option(app.Title(pageTitle(lp)))
 	}
 	fmt.Printf("LOADED %q pages=%d\n", lp.loc, len(lp.doc.Pages))
+}
+
+func (st *browserState) applySameDoc(req sameDocReq) {
+	if req.gen != st.navGen || req.doc != st.curDoc {
+		return
+	}
+	loc, frag := splitFragLoc(req.ev.URL)
+	switch {
+	case req.ev.Delta != 0:
+		target := st.hist.Index() + req.ev.Delta
+		if _, ok := st.hist.At(target); ok {
+			st.hist.Commit(nav.Entry{}, target)
+		} else {
+			return
+		}
+	case req.ev.Replace:
+		st.hist.CommitReplace(nav.Entry{URL: loc, Frag: frag, Doc: st.curDoc})
+	default:
+		st.hist.Commit(nav.Entry{URL: loc, Frag: frag, Doc: st.curDoc}, -1)
+	}
+	st.displayURL = displayLoc(loc, frag)
+	if st.toolbar != nil && st.toolbar.urlEd.Text() != st.displayURL {
+		st.toolbar.urlEd.SetText(st.displayURL)
+	}
+	if frag != "" {
+		st.fragScroll = frag
+		st.hasFragScroll = true
+	}
+}
+
+// reloadTarget returns the location to reload: the current history
+// entry (which pushState may have moved to a different path than the
+// loaded page) and its index.
+func (st *browserState) reloadTarget() (loc, frag string, idx int, ok bool) {
+	e, ok := st.hist.Current()
+	if !ok {
+		return "", "", -1, false
+	}
+	return e.URL, e.Frag, st.hist.Index(), true
 }
 
 // rebuild recreates the per-document click targets and widgets from the
@@ -422,9 +564,13 @@ func run(w *app.Window, first loadedPage) error {
 			return
 		}
 		st.loading = true
-		fmt.Printf("NAVIGATE (script) %q replace=%v\n", loc, req.replace)
+		mode := netload.CacheDefault
+		if req.reload {
+			mode = netload.CacheReload
+		}
+		fmt.Printf("NAVIGATE (script) %q replace=%v reload=%v\n", loc, req.replace, req.reload)
 		go func() {
-			lp := loadRequest(loc, nil, netload.CacheDefault, frag, -1)
+			lp := loadRequest(loc, nil, mode, frag, -1)
 			lp.replace = req.replace
 			navCh <- lp
 			w.Invalidate()
@@ -432,6 +578,45 @@ func run(w *app.Window, first loadedPage) error {
 	}
 	navigate := func(loc, frag string, goIndex int) {
 		navigateReq(loc, nil, netload.CacheDefault, frag, goIndex)
+	}
+	reloadCurrent := func() {
+		if st.loading {
+			return
+		}
+		loc, frag, idx, ok := st.reloadTarget()
+		if !ok {
+			return
+		}
+		navigateReq(loc, nil, netload.CacheReload, frag, idx)
+	}
+	goHistory := func(delta int) {
+		if st.loading {
+			return
+		}
+		var e nav.Entry
+		var idx int
+		var ok bool
+		if delta < 0 {
+			e, idx, ok = st.hist.Back()
+		} else {
+			e, idx, ok = st.hist.Forward()
+		}
+		if !ok {
+			return
+		}
+		if e.Doc == st.curDoc && st.page.parsed != nil && st.page.parsed.Session.TraverseHistory(delta) {
+			st.hist.Commit(nav.Entry{}, idx)
+			st.displayURL = displayLoc(e.URL, e.Frag)
+			if st.toolbar.urlEd.Text() != st.displayURL {
+				st.toolbar.urlEd.SetText(st.displayURL)
+			}
+			if e.Frag != "" {
+				st.fragScroll = e.Frag
+				st.hasFragScroll = true
+			}
+			return
+		}
+		navigateReq(e.URL, nil, netload.CacheHistory, e.Frag, idx)
 	}
 	var list widget.List
 	list.Axis = layout.Vertical
@@ -458,16 +643,13 @@ func run(w *app.Window, first loadedPage) error {
 			}
 			// スクリプトからの遷移要求を実行する。読み込み中は
 			// 要求を保持し、終わってから実行する。
-			st.scriptNavMu.Lock()
-			sreq := st.scriptNavReq
-			if sreq != nil && !st.loading {
-				st.scriptNavReq = nil
-			} else {
-				sreq = nil
+			if !st.loading {
+				if sreq := st.takeScriptNav(); sreq != nil {
+					navigateScript(*sreq)
+				}
 			}
-			st.scriptNavMu.Unlock()
-			if sreq != nil {
-				navigateScript(*sreq)
+			for _, req := range st.drainSameDoc() {
+				st.applySameDoc(req)
 			}
 			// 届いた遷移結果を反映する
 			select {
@@ -502,9 +684,17 @@ func run(w *app.Window, first loadedPage) error {
 					break
 				}
 				if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
-					if e, idx, ok := st.hist.Back(); ok && !st.loading {
-						navigateReq(e.URL, nil, netload.CacheHistory, "", idx)
-					}
+					goHistory(-1)
+				}
+			}
+			// Alt+Right で履歴を進む
+			for {
+				ev, ok := gtx.Event(key.Filter{Name: key.NameRightArrow, Required: key.ModAlt})
+				if !ok {
+					break
+				}
+				if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+					goHistory(1)
 				}
 			}
 			// Command+R / Ctrl+R / F5 で現在のページを読み直す（キャッシュを再検証し、履歴の位置は維持）
@@ -518,8 +708,8 @@ func run(w *app.Window, first loadedPage) error {
 					if !ok {
 						break
 					}
-					if ke, ok := ev.(key.Event); ok && ke.State == key.Press && !st.loading && st.hist.Index() >= 0 {
-						navigateReq(st.page.loc, nil, netload.CacheReload, "", st.hist.Index())
+					if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+						reloadCurrent()
 					}
 				}
 			}
@@ -574,13 +764,11 @@ func run(w *app.Window, first loadedPage) error {
 			if it, ok := st.toolbar.poll(gtx); ok {
 				switch it.kind {
 				case intentBack:
-					if e, idx, ok := st.hist.Back(); ok && !st.loading {
-						navigateReq(e.URL, nil, netload.CacheHistory, "", idx)
-					}
+					goHistory(-1)
+				case intentForward:
+					goHistory(1)
 				case intentReload:
-					if !st.loading {
-						navigateReq(st.page.loc, nil, netload.CacheReload, "", st.hist.Index())
-					}
+					reloadCurrent()
 				case intentGo:
 					if !st.loading {
 						navigate(it.loc, "", -1)
@@ -601,7 +789,11 @@ func run(w *app.Window, first loadedPage) error {
 				case intentCopy:
 					// Copy the displayed page's location, not the text
 					// currently being edited in the URL field.
-					gtx.Execute(clipboard.WriteCmd{Data: io.NopCloser(strings.NewReader(st.page.loc))})
+					loc := st.displayURL
+					if loc == "" {
+						loc = st.page.loc
+					}
+					gtx.Execute(clipboard.WriteCmd{Data: io.NopCloser(strings.NewReader(loc))})
 				}
 			}
 			st.pollSelects(gtx)
@@ -617,6 +809,17 @@ func run(w *app.Window, first loadedPage) error {
 				bg = st.page.doc.Background
 			}
 			paint.FillShape(gtx.Ops, bg, clip.Rect{Max: gtx.Constraints.Max}.Op())
+			if st.hasFragScroll {
+				st.hasFragScroll = false
+				id := st.fragScroll
+				if u, err := url.PathUnescape(id); err == nil {
+					id = u
+				}
+				if t, ok := st.page.doc.Targets[id]; ok {
+					tt := t
+					pending = &tt
+				}
+			}
 			if pending != nil {
 				list.Position.First = pending.Page
 				list.Position.Offset = max(int(pending.Y*float64(lastK))-10, 0)

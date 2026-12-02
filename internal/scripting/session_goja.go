@@ -45,18 +45,22 @@ type gojaSession struct {
 	loopID    atomic.Int64
 	jobsDoneN atomic.Int64
 
-	cbMu       sync.Mutex
-	onJobDone  func()
-	onNavigate func(string, bool)
-	pendingNav *pendingNavigation
-	httpMu     sync.Mutex
-	httpClient *http.Client
+	cbMu           sync.Mutex
+	onJobDone      func()
+	onNavigate     func(string, bool, bool)
+	pendingNav     *pendingNavigation
+	onSameDoc      func(SameDocNavigation)
+	pendingSameDoc []SameDocNavigation
+	sameDocMu      sync.Mutex
+	httpMu         sync.Mutex
+	httpClient     *http.Client
 
 	// loop-owned
 	vm           *goja.Runtime
 	curURL       *url.URL
 	hashNav      func(u *url.URL) // set by installHistory: push a history entry for a fragment change
 	hashReplace  func(u *url.URL) // set by installHistory: replace the current history entry's URL
+	histTraverse func(delta int, notify bool) bool
 	cookies      *jsCookieStore
 	respData     map[*goja.Object]xhrResult
 	blobs        map[*goja.Object]*blobData
@@ -677,9 +681,10 @@ func (s *gojaSession) setOnJobDone(f func()) {
 type pendingNavigation struct {
 	url     string
 	replace bool
+	reload  bool
 }
 
-func (s *gojaSession) setOnNavigate(f func(string, bool)) {
+func (s *gojaSession) setOnNavigate(f func(string, bool, bool)) {
 	s.cbMu.Lock()
 	s.onNavigate = f
 	var p *pendingNavigation
@@ -688,22 +693,67 @@ func (s *gojaSession) setOnNavigate(f func(string, bool)) {
 	}
 	s.cbMu.Unlock()
 	if p != nil {
-		f(p.url, p.replace)
+		f(p.url, p.replace, p.reload)
 	}
 }
 
 // requestNavigate delivers a script navigation request to the host, or
 // remembers it (the last one wins) until the host registers a handler.
-func (s *gojaSession) requestNavigate(u *url.URL, replace bool) {
+func (s *gojaSession) requestNavigate(u *url.URL, replace, reload bool) {
 	s.cbMu.Lock()
 	f := s.onNavigate
 	if f == nil {
-		s.pendingNav = &pendingNavigation{url: u.String(), replace: replace}
+		s.pendingNav = &pendingNavigation{url: u.String(), replace: replace, reload: reload}
 	}
 	s.cbMu.Unlock()
 	if f != nil {
-		f(u.String(), replace)
+		f(u.String(), replace, reload)
 	}
+}
+
+func (s *gojaSession) setOnSameDocNavigate(f func(SameDocNavigation)) {
+	// Hold sameDocMu across registration and the pending flush so a
+	// concurrent notifySameDoc cannot overtake the queued events with
+	// a newer one: it either queues before registration (and is part of
+	// pending) or delivers after the flush.
+	s.sameDocMu.Lock()
+	defer s.sameDocMu.Unlock()
+	s.cbMu.Lock()
+	s.onSameDoc = f
+	var pending []SameDocNavigation
+	if f != nil {
+		pending, s.pendingSameDoc = s.pendingSameDoc, nil
+	}
+	s.cbMu.Unlock()
+	for _, ev := range pending {
+		f(ev)
+	}
+}
+
+func (s *gojaSession) notifySameDoc(ev SameDocNavigation) {
+	s.sameDocMu.Lock()
+	defer s.sameDocMu.Unlock()
+	s.cbMu.Lock()
+	f := s.onSameDoc
+	if f == nil {
+		s.pendingSameDoc = append(s.pendingSameDoc, ev)
+		s.cbMu.Unlock()
+		return
+	}
+	s.cbMu.Unlock()
+	f(ev)
+}
+
+func (s *gojaSession) traverseHistory(delta int) bool {
+	traversed := false
+	submitted := s.submit(func() {
+		s.runJob(func() {
+			if s.histTraverse != nil {
+				traversed = s.histTraverse(delta, false)
+			}
+		})
+	})
+	return submitted && traversed
 }
 
 func (s *gojaSession) setHTTPClient(c *http.Client) {

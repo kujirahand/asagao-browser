@@ -84,7 +84,7 @@ func (s *gojaSession) installLocation() {
 			s.log("warn", "location.reload is not supported without a page URL")
 			return
 		}
-		s.requestNavigate(cloneURL(s.curURL), true)
+		s.requestNavigate(cloneURL(s.curURL), true, true)
 	})
 
 	vm.GlobalObject().DefineAccessorProperty("location", vm.ToValue(func() goja.Value { return loc }),
@@ -147,5 +147,5 @@ func (s *gojaSession) navigateTo(raw string, replace bool) {
 		})
 		return
 	}
-	s.requestNavigate(u, replace)
+	s.requestNavigate(u, replace, false)
 }
