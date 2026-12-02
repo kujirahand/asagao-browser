@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kujirahand/html2pdf-go/internal/form"
 	"github.com/kujirahand/html2pdf-go/internal/giobackend"
 )
 
@@ -24,7 +25,11 @@ func loadWidgets(t *testing.T, body string) *browserState {
 		}
 		t.Fatalf("LoadHTML: %v", err)
 	}
-	return &browserState{widgets: buildControlWidgets(doc)}
+	return &browserState{
+		widgets: buildControlWidgets(doc),
+		checks:  form.NewState(doc.DOM),
+		selects: buildSelectWidgets(doc),
+	}
 }
 
 func widgetByKind(t *testing.T, st *browserState, kind string) *controlWidget {

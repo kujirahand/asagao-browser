@@ -222,7 +222,9 @@ func (st *browserState) collectEdits() *form.Edits {
 		}
 	}
 	if st.checks != nil {
-		e.Checked = st.checks.Edits().Checked
+		ce := st.checks.Edits()
+		e.Checked = ce.Checked
+		e.Selected = ce.Selected
 	}
 	return e
 }

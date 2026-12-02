@@ -373,19 +373,7 @@ func collectText(n *dom.Node, sb *strings.Builder) {
 // select element.
 func selectedValues(sel *dom.Node, edits *Edits) []string {
 	_, multiple := sel.Attr["multiple"]
-	var opts []*dom.Node
-	var find func(n *dom.Node)
-	find = func(n *dom.Node) {
-		for _, c := range n.Children {
-			switch c.Tag {
-			case "option":
-				opts = append(opts, c)
-			case "optgroup":
-				find(c)
-			}
-		}
-	}
-	find(sel)
+	opts := selectOptions(sel)
 
 	overridden := false
 	for _, o := range opts {
@@ -434,6 +422,25 @@ func selectedValues(sel *dom.Node, edits *Edits) []string {
 		vals = append(vals, v)
 	}
 	return vals
+}
+
+// selectOptions returns the options of a select in document order, including
+// those inside an optgroup.
+func selectOptions(sel *dom.Node) []*dom.Node {
+	var opts []*dom.Node
+	var find func(n *dom.Node)
+	find = func(n *dom.Node) {
+		for _, c := range n.Children {
+			switch c.Tag {
+			case "option":
+				opts = append(opts, c)
+			case "optgroup":
+				find(c)
+			}
+		}
+	}
+	find(sel)
+	return opts
 }
 
 func optionDisabled(o *dom.Node) bool {
