@@ -62,6 +62,7 @@ type menuItem struct {
 type toolbarState struct {
 	urlEd   *widget.Editor
 	back    *gesture.Click
+	reload  *gesture.Click
 	menu    *gesture.Click
 	dismiss *gesture.Click
 	open    bool
@@ -73,9 +74,10 @@ func newToolbar() *toolbarState {
 	ed.SingleLine = true
 	ed.Submit = true
 	return &toolbarState{
-		urlEd: ed,
-		back:  new(gesture.Click),
-		menu:  new(gesture.Click),
+		urlEd:  ed,
+		back:   new(gesture.Click),
+		reload: new(gesture.Click),
+		menu:   new(gesture.Click),
 		items: []*menuItem{
 			{click: new(gesture.Click), label: uiText.Back, act: intentBack},
 			{click: new(gesture.Click), label: uiText.Reload, act: intentReload},
@@ -157,6 +159,15 @@ func (tb *toolbarState) poll(gtx layout.Context) (toolbarIntent, bool) {
 		}
 	}
 	for {
+		ev, ok := tb.reload.Update(gtx.Source)
+		if !ok {
+			break
+		}
+		if ev.Kind == gesture.KindClick {
+			return toolbarIntent{kind: intentReload}, true
+		}
+	}
+	for {
 		ev, ok := tb.menu.Update(gtx.Source)
 		if !ok {
 			break
@@ -219,10 +230,11 @@ func (tb *toolbarState) layout(gtx layout.Context, sh *text.Shaper, textM, selec
 		backMat = dim
 	}
 	drawButton(image.Rect(pad, 0, pad+btn, h), "←", tb.back, backMat)
+	drawButton(image.Rect(pad+btn, 0, pad+2*btn, h), "↻", tb.reload, black)
 	drawButton(image.Rect(winW-pad-btn, 0, winW-pad, h), "≡", tb.menu, black)
 
 	// URL field: a white box with the editor inside.
-	field := image.Rect(pad+btn+pad, pad, winW-pad-btn-pad, h-pad)
+	field := image.Rect(pad+2*btn+pad, pad, winW-pad-btn-pad, h-pad)
 	paint.FillShape(gtx.Ops, barBorder, clip.Rect(field).Op())
 	paint.FillShape(gtx.Ops, barField, clip.Rect(field.Inset(1)).Op())
 	{
