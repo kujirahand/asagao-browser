@@ -473,6 +473,21 @@ Warnings are aggregated by kind and key, sorted by kind and key, and printed to 
 
 PDF links use one rectangle per line. Block IDs target the top of the box; inline IDs (and `<a name>`) target their first visible content; an empty inline element such as `<a id="x"></a>` targets the next text. When inline elements with IDs are nested, only the innermost ID is a destination, and IDs in frame documents are not available as destinations. Headings `h1`–`h6` generate hierarchical bookmarks by default. The PDF information dictionary uses `<title>` and the `author`, `description`, and `keywords` meta elements; Creator and Producer are `html2pdf-go`. No creation date is written. PDF navigation and metadata do not apply to PNG.
 
+### Linting (`asagao-lint`)
+
+```
+asagao-lint [-format text|json] [-strict] input...
+```
+
+`asagao-lint` checks whether pages, stylesheets and SVG images can be shown correctly by asagao-browser. It reuses the warning collection described above: an HTML input goes through the same parse, cascade and layout path as the viewer (screen media, A4 width, continuous layout), and every warning becomes a finding. Build it with `just build` (`go build -o bin/asagao-lint ./cmd/asagao-lint`); it needs no build tag.
+
+- **Inputs.** Local files or `http`/`https` URLs, any number of them. The kind comes from the extension: `.html` / `.htm` is HTML, `.css` is CSS, `.svg` is SVG. Without a known extension the content decides: an SVG document is SVG, text starting with `<` that contains `html` or `doctype` is HTML, anything else is CSS. URLs are loaded with the same loader as `asagao-render` (cookies and HTTP cache) and the localized copy is checked; relative stylesheets and images of an HTML file resolve against its directory.
+- **Findings.** Each finding has `file`, `line`, `col`, `severity` (`error` or `warning`), `code`, `message` and `count`. HTML and CSS warnings use the warning kinds listed above as `code` (`css-property`, `css-value`, `css-at-rule`, `html-attribute`, `remote-resource`, `image-decode`, `image-decode-budget`, `missing-glyph`) and are always warnings, in the order of kind and key. Errors: `html-parse` (the HTML cannot be parsed), `layout` (layout failed), `svg-parse` (not an SVG or malformed XML), `svg-render` (the SVG cannot be rasterized) and `load` (the input could not be read; the other inputs are still checked). SVG warnings: `svg-viewbox` (the root `viewBox` is not four numbers with a positive size), `svg-script` (`<script>` is not executed), `svg-text` (`<text>` is not drawn by the SVG rasterizer) and `svg-size` (no width, height or valid viewBox, so the size is not determined).
+- **Text output (default).** One line per finding, `file: severity code message`, with ` (xN)` appended when `count` is 2 or more. The summary goes to standard error, for example `asagao-lint: 2 errors, 3 warnings`.
+- **JSON output.** `{"findings":[...],"errors":E,"warnings":W}` on standard output.
+- **Exit codes.** `0` when there is no error; `1` when there is at least one error, or at least one warning with `-strict`; `2` for a usage error (no input, unknown flag, invalid `-format`).
+- **Scope of the MVP.** No source positions (`line` and `col` are always 0, meaning unknown), JavaScript is not run (the page is checked as written, not after its scripts ran), and SARIF output is not supported. Configuration files and structural checks such as duplicate IDs are not implemented either.
+
 ### Library (`html2pdf.Options`)
 
 | Field | Type | Meaning |

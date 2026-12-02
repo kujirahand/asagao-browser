@@ -17,6 +17,8 @@ build:
     go build -tags 'novulkan browser asagao_js' -o bin/asagao-browser ./cmd/gio-viewer
     # ヘッドレス描画コマンド（GUI なし、JavaScript 有効）
     go build -tags asagao_js -o bin/asagao-render ./cmd/asagao-render
+    # 互換性 linter（JavaScript は実行しないのでタグなし）
+    go build -o bin/asagao-lint ./cmd/asagao-lint
 
 # アサガオブラウザ本体を JavaScript なしでビルド
 build_nojs:

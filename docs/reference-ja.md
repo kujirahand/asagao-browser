@@ -473,6 +473,21 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 
 PDF のリンク矩形は行ごとに作られます。ブロックの ID はボックスの上端、インラインの ID（と `<a name>`）は最初の表示内容を指し、`<a id="x"></a>` のような空のインライン要素は次のテキストを指します。ID を持つインライン要素が入れ子の場合は最も内側の ID だけが到達先になり、フレーム文書内の ID は到達先に使えません。`h1`〜`h6` は既定で階層付きしおりになります。PDF 文書情報は `<title>` と `author`・`description`・`keywords` の meta 要素を使い、Creator と Producer は `html2pdf-go` です。作成日時は出力しません。PDF のナビゲーションと文書情報は PNG には適用されません。
 
+### Lint（`asagao-lint`）
+
+```
+asagao-lint [-format text|json] [-strict] input...
+```
+
+`asagao-lint` は、ページ・スタイルシート・SVG 画像がアサガオブラウザで正しく表示できるかを調べます。上で説明した警告の収集をそのまま使います。HTML の入力はビューアと同じパース・カスケード・レイアウトの経路（screen メディア、A4 幅、連続レイアウト）を通り、出た警告がすべて指摘（finding）になります。`just build` でビルドします（`go build -o bin/asagao-lint ./cmd/asagao-lint`。ビルドタグは不要）。
+
+- **入力。** ローカルファイルまたは `http`/`https` の URL を、いくつでも指定できます。種別は拡張子で決まります。`.html` / `.htm` は HTML、`.css` は CSS、`.svg` は SVG です。拡張子が無い・不明な場合は内容で判定します。SVG 文書なら SVG、`<` で始まり `html` か `doctype` を含むテキストなら HTML、それ以外は CSS です。URL は `asagao-render` と同じローダー（クッキーと HTTP キャッシュ）で読み込み、ローカライズされたコピーを調べます。HTML ファイルの相対パスのスタイルシートと画像は、そのファイルのあるディレクトリを基準に解決します。
+- **指摘。** 各指摘は `file`、`line`、`col`、`severity`（`error` または `warning`）、`code`、`message`、`count` を持ちます。HTML と CSS の警告は、上に挙げた警告の種類（`css-property`、`css-value`、`css-at-rule`、`html-attribute`、`remote-resource`、`image-decode`、`image-decode-budget`、`missing-glyph`）を `code` とし、常に warning で、種類とキーの順に並びます。error は `html-parse`（HTML をパースできない）、`layout`（レイアウトに失敗）、`svg-parse`（SVG ではない、または XML が壊れている）、`svg-render`（SVG をラスタライズできない）、`load`（入力を読み込めない。残りの入力は引き続き調べます）です。SVG の warning は `svg-viewbox`（ルートの `viewBox` が、正の幅・高さを持つ 4 つの数値になっていない）、`svg-script`（`<script>` は実行されない）、`svg-text`（SVG ラスタライザは `<text>` を描かない）、`svg-size`（幅・高さも有効な viewBox も無いためサイズが決まらない）です。
+- **テキスト出力（既定）。** 1 件 1 行で `file: severity code message` の形式です。`count` が 2 以上なら末尾に ` (xN)` を付けます。サマリは標準エラーに出します（例: `asagao-lint: 2 errors, 3 warnings`）。
+- **JSON 出力。** 標準出力に `{"findings":[...],"errors":E,"warnings":W}` を出します。
+- **終了コード。** error が無ければ `0`、error が 1 件でもあれば `1`、`-strict` のときは warning が 1 件でもあれば `1` です。引数エラー（入力なし、未知のフラグ、不正な `-format`）は `2` です。
+- **MVP の範囲。** 位置情報は付きません（`line` と `col` は常に 0 で、不明を表します）。JavaScript は実行しません（スクリプト実行後ではなく、書かれたままのページを調べます）。SARIF 出力は未対応です。設定ファイルや、ID の重複のような構造チェックも未実装です。
+
 ### ライブラリ（`html2pdf.Options`）
 
 | フィールド | 型 | 意味 |
