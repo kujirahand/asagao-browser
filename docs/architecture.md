@@ -43,6 +43,8 @@ After layout, headers and footers are added to each page using the final count a
 | `internal/text` | Font loading and measurement, and text shaping (line breaking and line-break rules / kinsoku) |
 | `internal/warn` | Optional warning aggregation; `internal/css/supported.go` lists supported CSS and ineffective attributes |
 | `internal/layout` | Box tree generation, block/table layout, and pagination |
+| `internal/pagesetup` | Resolves page dimensions and margins and adds headers and footers after layout |
+| `internal/mdhtml` | Converts Markdown into HTML for rendering, preserving `<pre>` whitespace and replacing task-list checkboxes with text markers |
 | `internal/datauri` | Decodes `data:` URIs (base64 / percent-encoded); used by `layout` and `render` as an image source |
 | `internal/render` | Renders laid-out pages via the `pdf` package |
 | `internal/pdf` | PDF file writing (objects, content streams, and font/image embedding) |
