@@ -1,34 +1,34 @@
 <!DOCTYPE html>
-<html lang="ja">
-<head><meta charset="utf-8"><title>Gioベクター描画テスト</title></head>
+<html lang="en">
+<head><meta charset="utf-8"><title>Gio Vector Rendering Test</title></head>
 <body style="font-family: sans-serif; margin: 40px; color: #222;">
-<h1 id="top" style="color: #1a5fb4; border-bottom: 3px solid #1a5fb4; padding-bottom: 8px;">Gioベクター描画テスト</h1>
-<p>このページは html2pdf-go のレイアウト結果を、PNGではなくGioのベクター描画で表示しています。文字はフォントのアウトラインそのものです。</p>
-<p>リンクのテスト：
-<a href="https://example.com/">外部リンク（example.com）</a>、
-<a href="https://kujirahand.com/">kujirahand.com</a>、
-<a href="#sec2">第2節へジャンプ</a>
+<h1 id="top" style="color: #1a5fb4; border-bottom: 3px solid #1a5fb4; padding-bottom: 8px;">Gio Vector Rendering Test</h1>
+<p>This page displays the layout output of html2pdf-go using Gio vector rendering instead of PNG. Text is rendered directly from font outlines.</p>
+<p>Link test:
+<a href="https://example.com/">External link (example.com)</a>,
+<a href="https://kujirahand.com/">kujirahand.com</a>,
+<a href="#sec2">Jump to Section 2</a>
 </p>
 <div style="border: 2px solid #1a5fb4; border-radius: 16px; padding: 12px; background: #eef4fb;">
-角丸ボックス（border-radius: 16px）のテストです。角が滑らかに描けるか確認してください。
+This is a test of a rounded box (border-radius: 16px). Please check that the corners are drawn smoothly.
 </div>
 <hr style="border: none; border-top: 2px dashed #999;">
-<p>上の線は dashed のテストです。</p>
-<p><img src="stamp.png" width="100" height="100"> 画像（ImageItem）のテストです。ダミーの印影画像を表示しています。</p>
-<h2 style="color: #333; background: #eef4fb; padding: 6px 10px;">長い本文</h2>
-<p>吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。何でも薄暗いじめじめした所でニャーニャー泣いていた事だけは記憶している。吾輩はここで始めて人間というものを見た。しかもあとで聞くとそれは書生という人間中で一番獰悪な種族であったそうだ。</p>
-<p>この書生というのは時々我々を捕えて煮て食うという話である。しかしその当時は何という考もなかったから別段恐しいとも思わなかった。ただ彼の掌に載せられてスーと持ち上げられた時何だかフワフワした感じがあったばかりである。</p>
-<p>掌の上で少し落ちついて書生の顔を上から下へ眺めておやっと考えた。これが人間という顔かと。</p>
-<p>吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。何でも薄暗いじめじめした所でニャーニャー泣いていた事だけは記憶している。吾輩はここで始めて人間というものを見た。しかもあとで聞くとそれは書生という人間中で一番獰悪な種族であったそうだ。</p>
-<p>この書生というのは時々我々を捕えて煮て食うという話である。しかしその当時は何という考もなかったから別段恐しいとも思わなかった。ただ彼の掌に載せられてスーと持ち上げられた時何だかフワフワした感じがあったばかりである。</p>
-<p>掌の上で少し落ちついて書生の顔を上から下へ眺めておやっと考えた。これが人間という顔かと。</p>
-<h2 id="sec2" style="color: #333; background: #e8f5e9; padding: 6px 10px;">第2節：ジャンプ先</h2>
-<p>文書内リンクでここまで飛んで来られたら成功です。<a href="#top">先頭へ戻る</a>、<a href="https://example.org/">2ページ目の外部リンク</a>も置いておきます。</p>
+<p>The line above is a test of a dashed border.</p>
+<p><img src="stamp.png" width="100" height="100"> This is a test of an image (ImageItem). A dummy stamp image is displayed.</p>
+<h2 style="color: #333; background: #eef4fb; padding: 6px 10px;">Long Body Text</h2>
+<p>I am a cat. As yet I have no name. I have no idea where I was born. All I remember is crying meow-meow in a dim, damp place. It was there that I first saw a human being. Later I learned that this creature belonged to the fiercest tribe of humans, known as live-in students.</p>
+<p>They say these students sometimes catch us, boil us, and eat us. At the time, however, I had no such notion, so I was not particularly afraid. I only felt a strange floating sensation when he placed me on his palm and lifted me swiftly into the air.</p>
+<p>Settling down a little on his palm, I looked at the student's face from top to bottom and thought with surprise, "So this is what a human face looks like."</p>
+<p>I am a cat. As yet I have no name. I have no idea where I was born. All I remember is crying meow-meow in a dim, damp place. It was there that I first saw a human being. Later I learned that this creature belonged to the fiercest tribe of humans, known as live-in students.</p>
+<p>They say these students sometimes catch us, boil us, and eat us. At the time, however, I had no such notion, so I was not particularly afraid. I only felt a strange floating sensation when he placed me on his palm and lifted me swiftly into the air.</p>
+<p>Settling down a little on his palm, I looked at the student's face from top to bottom and thought with surprise, "So this is what a human face looks like."</p>
+<h2 id="sec2" style="color: #333; background: #e8f5e9; padding: 6px 10px;">Section 2: Jump Target</h2>
+<p>If you jumped here via the in-document link, it worked. Here are also <a href="#top">Back to top</a> and <a href="https://example.org/">an external link on the second section</a>.</p>
 <table border="1" cellspacing="0" cellpadding="8" style="border-collapse: collapse; width: 100%;">
-<tr style="background: #1a5fb4; color: white;"><th>項目</th><th>内容</th></tr>
-<tr><td>ベクター描画</td><td>Gio clip.Path</td></tr>
-<tr><td>リンク</td><td>layout.Page.Links</td></tr>
+<tr style="background: #1a5fb4; color: white;"><th>Item</th><th>Description</th></tr>
+<tr><td>Vector rendering</td><td>Gio clip.Path</td></tr>
+<tr><td>Links</td><td>layout.Page.Links</td></tr>
 </table>
-<p>おしまい。</p>
+<p>The end.</p>
 </body>
 </html>
