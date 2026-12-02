@@ -117,3 +117,28 @@ func TestReloadTargetUsesCurrentEntry(t *testing.T) {
 		t.Errorf("reloadTarget = %q, %q, %d, %v; want the pushed entry", loc, frag, idx, ok)
 	}
 }
+
+func TestVisibleYRange(t *testing.T) {
+	cases := []struct {
+		name           string
+		originY, viewH int
+		k              float32
+		wantMin        float64
+		wantMax        float64
+	}{
+		{"top of page", 0, 600, 1.5, 0, 400},
+		{"scrolled down", -300, 600, 1.5, 200, 600},
+		{"overscrolled top", 60, 600, 2.0, -30, 270},
+		{"zero scale", 0, 600, 0, 0, 0},
+		{"zero height", 0, 0, 1.5, 0, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotMin, gotMax := visibleYRange(tc.originY, tc.viewH, tc.k)
+			if gotMin != tc.wantMin || gotMax != tc.wantMax {
+				t.Errorf("visibleYRange(%d, %d, %v) = (%v, %v), want (%v, %v)",
+					tc.originY, tc.viewH, tc.k, gotMin, gotMax, tc.wantMin, tc.wantMax)
+			}
+		})
+	}
+}

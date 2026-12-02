@@ -34,6 +34,8 @@ When styles are computed, `size` and `margin` from an unnamed `@page` rule are k
 
 After layout, headers and footers are added to each page using the final count after empty pages are removed, and shared by PDF and PNG rendering. Their placement and size remain in physical points regardless of `Scale`.
 
+The Gio browser records and caches page drawing operations in 256 pt bands. Each frame draws only bands intersecting the viewport at the final scroll position, then draws interactive controls over the page content.
+
 ## Package responsibilities
 
 | Package | Responsibility |
