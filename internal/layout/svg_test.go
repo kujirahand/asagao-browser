@@ -70,9 +70,65 @@ func TestSVGFileImage(t *testing.T) {
 	}
 }
 
+// An SVG file whose <svg tag sits beyond the first sniff
+// chunk (a long leading comment) is still detected.
+func TestSVGFileLongProlog(t *testing.T) {
+	fonts, err := text.LoadFontSet(nil, "", "", "", "")
+	if err != nil {
+		t.Skipf("no system font available: %v", err)
+	}
+	dir := t.TempDir()
+	content := "<!--" + strings.Repeat("x", 6000) + "-->" + svgRect
+	if err := os.WriteFile(filepath.Join(dir, "pic.svg"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := dom.Parse(strings.NewReader(`<body><p>x <img src="pic.svg"></p></body>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	styles := css.ComputeStyles(doc, doc.StylesheetText)
+	pages, err := Layout(doc, styles, fonts, Options{PageWidth: 595.28, PageHeight: 841.89, BaseDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if items := imageItems(pages); len(items) != 1 {
+		t.Fatalf("got %d image items, want 1 (long-prolog SVG)", len(items))
+	}
+}
+
+// An SVG larger than maxSVGFileBytes is not sized (it falls
+// back to unusable) instead of being read without bound.
+func TestSVGFileOverReadLimit(t *testing.T) {
+	saved := maxSVGFileBytes
+	maxSVGFileBytes = 1024
+	defer func() { maxSVGFileBytes = saved }()
+	dir := t.TempDir()
+	content := "<!--" + strings.Repeat("x", 100000) + "-->" + svgRect
+	if err := os.WriteFile(filepath.Join(dir, "pic.svg"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fonts, err := text.LoadFontSet(nil, "", "", "", "")
+	if err != nil {
+		t.Skipf("no system font available: %v", err)
+	}
+	doc, err := dom.Parse(strings.NewReader(`<body><p>x <img src="pic.svg"></p></body>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	styles := css.ComputeStyles(doc, doc.StylesheetText)
+	pages, err := Layout(doc, styles, fonts, Options{PageWidth: 595.28, PageHeight: 841.89, BaseDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if items := imageItems(pages); len(items) != 0 {
+		t.Fatalf("got %d image items, want 0 (SVG over the read limit)", len(items))
+	}
+}
+
 // The wiki float structure with an SVG: the floated image
-// produces an item and the following text starts beside it
-// (Issue #88; the float-in-flex case stays Issue #83).
+// produces an item at the floated width (Issue #88; text wrap
+// itself is covered by the float tests, and the float-in-flex
+// case stays Issue #83).
 func TestSVGFloatedImage(t *testing.T) {
 	html := `<body><div style="float:left"><img src="` + svgDataURI(svgRect) + `" width="100"></div><p>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</p></body>`
 	items := imageItems(run(t, html))

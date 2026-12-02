@@ -277,7 +277,8 @@ func (r *Renderer) Layout(p *Parsed) (*Document, error) {
 
 	canvas := canvasColor(doc, styles)
 	b := &builder{fonts: fonts, rootDir: baseDir, canvas: canvas,
-		glyphs: map[glyphKey][]text.Segment{}, images: map[string]paint.ImageOp{}}
+		glyphs: map[glyphKey][]text.Segment{}, images: map[string]paint.ImageOp{},
+		svgSrc: map[string]svgSource{}}
 	out := &Document{Targets: map[string]Target{}, DOM: doc, Session: p.Session, Background: canvas}
 	for i, p := range pages {
 		gp, err := b.record(p)
@@ -301,12 +302,20 @@ type glyphKey struct {
 	gid  uint16
 }
 
+// svgSource caches an SVG's bytes and intrinsic size so repeat
+// uses at other display sizes do not re-read the file.
+type svgSource struct {
+	data []byte
+	w, h int
+}
+
 type builder struct {
 	fonts   *text.FontSet
 	rootDir string
 	canvas  color.NRGBA
 	glyphs  map[glyphKey][]text.Segment
 	images  map[string]paint.ImageOp
+	svgSrc  map[string]svgSource
 	clips   []clip.Stack
 }
 
@@ -685,18 +694,25 @@ func (b *builder) loadImageOp(src, dir string, hintW, hintH float64) (paint.Imag
 		sz := io.Size()
 		return io, sz.X, sz.Y, true
 	}
-	data, isData, err := datauri.Decode(src)
-	if err != nil {
-		return paint.ImageOp{}, 0, 0, false
-	}
-	if !isData {
-		p := src
-		if !filepath.IsAbs(p) {
-			p = filepath.Join(dir, p)
-		}
-		data, err = filex.ReadUnder(b.rootDir, p, 64<<20, false)
+	var data []byte
+	if sv, ok := b.svgSrc[key]; ok {
+		data = sv.data
+	} else {
+		var isData bool
+		var err error
+		data, isData, err = datauri.Decode(src)
 		if err != nil {
 			return paint.ImageOp{}, 0, 0, false
+		}
+		if !isData {
+			p := src
+			if !filepath.IsAbs(p) {
+				p = filepath.Join(dir, p)
+			}
+			data, err = filex.ReadUnder(b.rootDir, p, 64<<20, false)
+			if err != nil {
+				return paint.ImageOp{}, 0, 0, false
+			}
 		}
 	}
 	if svgimg.IsSVG(data) {
@@ -704,6 +720,10 @@ func (b *builder) loadImageOp(src, dir string, hintW, hintH float64) (paint.Imag
 		if !ok {
 			return paint.ImageOp{}, 0, 0, false
 		}
+		if b.svgSrc == nil {
+			b.svgSrc = map[string]svgSource{}
+		}
+		b.svgSrc[key] = svgSource{data: data, w: cw, h: ch}
 		tw, th := svgRasterSize(cw, ch, hintW, hintH)
 		skey := key + "\x00svg" + strconv.Itoa(tw) + "x" + strconv.Itoa(th)
 		if io, ok := b.images[skey]; ok {

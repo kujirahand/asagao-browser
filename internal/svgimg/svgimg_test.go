@@ -55,6 +55,54 @@ func TestConfig(t *testing.T) {
 	}
 }
 
+func TestConfigEdgeCases(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		w, h int
+	}{
+		{"spaces around =", `<svg width = "40" height = "20"></svg>`, 40, 20},
+		{"svg inside a comment is not the root", `<!-- <svg width="1" height="1"> --><svg width="400" height="200"></svg>`, 400, 200},
+		{"NaN width falls back", `<svg width="NaN" viewBox="0 0 200 100"></svg>`, 200, 100},
+		{"Inf height falls back", `<svg width="50" height="Inf" viewBox="0 0 200 100"></svg>`, 50, 25},
+		{"percent of viewBox", `<svg width="50%" viewBox="0 0 200 100"></svg>`, 100, 50},
+	}
+	for _, c := range cases {
+		w, h, ok := Config([]byte(c.in))
+		if !ok || w != c.w || h != c.h {
+			t.Errorf("%s: Config = %d,%d,%v; want %d,%d,true", c.name, w, h, ok, c.w, c.h)
+		}
+	}
+}
+
+func TestCouldBeSVG(t *testing.T) {
+	for _, in := range []string{"", "<", "<s", "<!--", "<!-- long comment stil", "<?xml version=", "<svg", "<svg width="} {
+		if !CouldBeSVG([]byte(in)) {
+			t.Errorf("CouldBeSVG(%q) = false, want true", in)
+		}
+	}
+	for _, in := range []string{"<html>", "\x89PNG", "<div", "text"} {
+		if CouldBeSVG([]byte(in)) {
+			t.Errorf("CouldBeSVG(%q) = true, want false", in)
+		}
+	}
+}
+
+// Malformed inputs must produce errors, never panics.
+func TestMalformedSVGNoPanic(t *testing.T) {
+	inputs := []string{
+		`<svg width="40" height="20"><rect`,
+		`<svg viewBox="0 0 100 100"><path d="M z z z"/></svg>`,
+		`<svg><g><g><path d="!!!!"/></g></g></svg>`,
+		`<svg width="99999999999999999999" height="1"></svg>`,
+		"<svg\x00binary\xff</svg>",
+	}
+	for _, in := range inputs {
+		_, _ = Decode([]byte(in))
+		_, _ = Rasterize([]byte(in), 10, 10)
+	}
+}
+
 func TestRasterizePixels(t *testing.T) {
 	img, err := Rasterize([]byte(rectSVG), 40, 20)
 	if err != nil {

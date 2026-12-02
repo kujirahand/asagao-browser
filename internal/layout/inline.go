@@ -34,6 +34,11 @@ const (
 // its own total at maxTotalImagePixels. A variable so tests can lower it.
 var maxLayoutImageDecodePixels = 100_000_000
 
+// maxSVGFileBytes bounds how much of an SVG file layout reads to
+// size it (renderers cap image files at 64 MiB the same way). A
+// var so tests can shrink it.
+var maxSVGFileBytes = 64 << 20
+
 // tryDecodeBudget charges pixels against the shared full-decode budget
 // (Options.imgDecode) and reports whether a full decode of that many
 // pixels may proceed. When it returns false the caller skips the decode:
@@ -261,22 +266,41 @@ func (l *layouter) loadImage(src string) (string, *imgInfo) {
 	}
 	imageReadCount.Add(1)
 	if f, err := filex.OpenUnder(root, resolved, l.opt.AllowExternalFiles); err == nil {
-		// SVG sizing needs the document text, not a header sniff:
-		// read the head, and only when it is an SVG read the rest
-		// and size it from its markup. Raster formats keep the
-		// streaming path below.
-		head := make([]byte, 4096)
-		hn, _ := io.ReadFull(f, head)
-		head = head[:hn]
-		if svgimg.IsSVG(head) {
-			rest, rerr := io.ReadAll(f)
-			data := append(head, rest...)
-			if rerr == nil {
-				if w, h, ok := svgimg.ConfigOf(data); ok &&
-					w <= maxImageDim && h <= maxImageDim &&
-					w*h <= maxImagePixels {
-					info = &imgInfo{w: w, h: h, ok: true}
+		// SVG sizing needs the document text, not a header sniff.
+		// Read the start in chunks while it could still be an SVG
+		// prolog (a long comment or DOCTYPE must not push the
+		// <svg tag out of the sniff window); once it is known to
+		// be an SVG, read the rest, bounded by maxSVGFileBytes.
+		// Raster formats keep the streaming path below.
+		var head []byte
+		chunk := make([]byte, 4096)
+		isSVG := false
+		for {
+			n, rerr := f.Read(chunk)
+			if n > 0 {
+				head = append(head, chunk[:n]...)
+				if svgimg.IsSVG(head) {
+					isSVG = true
+					break
 				}
+				if !svgimg.CouldBeSVG(head) || len(head) >= maxSVGFileBytes {
+					break
+				}
+			}
+			if rerr != nil {
+				break
+			}
+		}
+		if isSVG {
+			data := head
+			if len(data) < maxSVGFileBytes {
+				rest, _ := io.ReadAll(io.LimitReader(f, int64(maxSVGFileBytes-len(data))))
+				data = append(data, rest...)
+			}
+			if w, h, ok := svgimg.ConfigOf(data); ok &&
+				w <= maxImageDim && h <= maxImageDim &&
+				w*h <= maxImagePixels {
+				info = &imgInfo{w: w, h: h, ok: true}
 			}
 			if info.ok && l.opt.Warn != nil {
 				if l.tryDecodeBudget(info.w * info.h) {

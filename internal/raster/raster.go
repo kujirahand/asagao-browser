@@ -637,9 +637,9 @@ func (r *renderer) decodeImage(src, dir string) (image.Image, error) {
 	if err != nil {
 		return nil, fmt.Errorf("raster: read image: %w", err)
 	}
-	cw, ch, ok := svgimg.ConfigOf(data)
-	if !ok {
-		return nil, fmt.Errorf("raster: decode image %s: cannot read the image size", label)
+	cw, ch, cerr := svgimg.ConfigOfErr(data)
+	if cerr != nil {
+		return nil, fmt.Errorf("raster: decode image %s: %w", label, cerr)
 	}
 	cfg := image.Config{Width: cw, Height: ch}
 	if cfg.Width > maxImageDim || cfg.Height > maxImageDim ||
