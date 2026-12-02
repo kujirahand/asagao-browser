@@ -45,14 +45,20 @@ jobs:
         run: just test
 
   test-js:
-    # asagao_js タグ付きのビルドとテスト。GUI 依存のないパッケージだけが対象
-    # （cmd/gio-viewer は browser タグの外）なので、フォントや just は不要。
+    # asagao_js タグ付きのビルドとテスト。対象は ./... 全体（cmd/gio-viewer は
+    # browser タグの外で自動的に対象外）なので、変換系のテストが実フォントを
+    # 要求する。通常の test ジョブと同じフォント導入が必要（無いと
+    # "no usable font found" で落ちる。run 46786081274 で実際に発生）。
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Install fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk fonts-dejavu-core fonts-liberation
       - name: Build with asagao_js
         run: go build -tags asagao_js ./...
       - name: Test with asagao_js
