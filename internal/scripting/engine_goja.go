@@ -4,6 +4,7 @@ package scripting
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -13,14 +14,23 @@ import (
 // defaultTimeLimit bounds the total running time of one Run call.
 const defaultTimeLimit = 5 * time.Second
 
+// defaultMemLimit bounds the JS heap of one Run call. A watchdog polls
+// the process heap and interrupts the runtime past the limit; the figure
+// is approximate (it is the whole process heap, sampled), not a hard cap.
+const defaultMemLimit = 256 << 20
+
 // gojaEngine runs scripts on goja. There is no DOM yet (J-2), so document
 // and window are undefined; only console is provided.
 type gojaEngine struct {
 	// timeLimit is the budget for a whole Run call; tests shorten it.
 	timeLimit time.Duration
+	// memLimit is the heap budget for a whole Run call; tests lower it.
+	memLimit uint64
 }
 
-func newEngine() Engine { return &gojaEngine{timeLimit: defaultTimeLimit} }
+func newEngine() Engine {
+	return &gojaEngine{timeLimit: defaultTimeLimit, memLimit: defaultMemLimit}
+}
 
 func (*gojaEngine) Enabled() bool { return true }
 
@@ -42,6 +52,27 @@ func (e *gojaEngine) Run(scripts []Script, log func(level, text string)) {
 
 	timer := time.AfterFunc(e.timeLimit, func() { vm.Interrupt("time limit exceeded") })
 	defer timer.Stop()
+	if e.memLimit > 0 {
+		done := make(chan struct{})
+		defer close(done)
+		go func() {
+			tick := time.NewTicker(25 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				select {
+				case <-done:
+					return
+				case <-tick.C:
+					var m runtime.MemStats
+					runtime.ReadMemStats(&m)
+					if m.HeapAlloc > e.memLimit {
+						vm.Interrupt("memory limit exceeded")
+						return
+					}
+				}
+			}
+		}()
+	}
 
 	for _, s := range scripts {
 		_, err := vm.RunScript(s.Name, s.Source)

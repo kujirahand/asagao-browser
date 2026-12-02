@@ -60,6 +60,14 @@ func Collect(doc *dom.Document, resolve func(src string) (string, bool)) []Scrip
 	return out
 }
 
+// IsJavaScriptType reports whether a script type attribute names a
+// JavaScript MIME type (or is empty). Other types, including "module",
+// are not run. Fetchers use the same predicate so they never download a
+// script that would not run.
+func IsJavaScriptType(t string) bool {
+	return isJavaScriptType(t)
+}
+
 func isJavaScriptType(t string) bool {
 	switch strings.ToLower(strings.TrimSpace(t)) {
 	case "", "text/javascript", "application/javascript",

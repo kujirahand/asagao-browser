@@ -58,3 +58,14 @@ func TestRunTimeLimit(t *testing.T) {
 		t.Errorf("log = %v, want a single timeout error", *out)
 	}
 }
+
+func TestRunMemoryLimit(t *testing.T) {
+	e := &gojaEngine{timeLimit: 30 * time.Second, memLimit: 8 << 20}
+	var logs []string
+	e.Run([]Script{{Name: "alloc", Source: `const a = []; for (;;) { a.push("x".repeat(100000)); }`}},
+		func(level, text string) { logs = append(logs, level+": "+text) })
+	joined := strings.Join(logs, "\n")
+	if !strings.Contains(joined, "memory limit exceeded") {
+		t.Errorf("logs = %q, want a memory limit report", joined)
+	}
+}

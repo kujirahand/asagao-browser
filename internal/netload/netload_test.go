@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -448,5 +449,35 @@ func TestPackageLoadKeepsCookies(t *testing.T) {
 	defer mu.Unlock()
 	if !strings.Contains(second, "pkgloadkeeps=1") {
 		t.Errorf("/second Cookie = %q, want pkgloadkeeps=1", second)
+	}
+}
+
+func TestLoadSkipsNonJavaScriptScripts(t *testing.T) {
+	var dataHits, moduleHits int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/page", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `<script type="application/json" src="/data.js"></script><script type="module" src="/mod.js"></script>`)
+	})
+	mux.HandleFunc("/data.js", func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&dataHits, 1)
+		io.WriteString(w, `{}`)
+	})
+	mux.HandleFunc("/mod.js", func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&moduleHits, 1)
+		io.WriteString(w, `export {}`)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	doc, err := Load(srv.URL + "/page")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Cleanup()
+	if dataHits != 0 || moduleHits != 0 {
+		t.Errorf("fetched non-JavaScript scripts: data=%d module=%d, want 0", dataHits, moduleHits)
+	}
+	if len(doc.Failed) != 0 {
+		t.Errorf("failed = %v, want none (skipped scripts are not failures)", doc.Failed)
 	}
 }

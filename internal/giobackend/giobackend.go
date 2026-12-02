@@ -17,6 +17,7 @@ import (
 	_ "image/png"
 	"log"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -94,8 +95,11 @@ func LoadHTML(path string) (*Document, error) {
 		return nil, err
 	}
 	if engine.Enabled() {
-		// With scripts on, the fallback content of <noscript> is hidden.
-		sheets = append(sheets, "noscript { display: none }")
+		// With scripts on, <noscript> fallback content is not rendered.
+		// Remove the elements outright: a CSS rule could be overridden
+		// by author styles or an inline style, but a removed subtree
+		// cannot come back.
+		pruneNoscript(doc.Body)
 	}
 	wc := &warn.Collector{}
 	styles := css.ComputeStylesW(doc, sheets, wc)
@@ -516,14 +520,38 @@ func (b *builder) backgroundItem(ops *op.Ops, it layout.BackgroundImageItem) {
 // maxScriptFileSize bounds a script file read from disk.
 const maxScriptFileSize = 8 << 20
 
+// pruneNoscript removes every <noscript> subtree under n.
+func pruneNoscript(n *dom.Node) {
+	if n == nil {
+		return
+	}
+	kept := n.Children[:0]
+	for _, c := range n.Children {
+		if c.Tag == "noscript" {
+			continue
+		}
+		pruneNoscript(c)
+		kept = append(kept, c)
+	}
+	n.Children = kept
+}
+
 // localScript returns a resolver for script src values: files under baseDir
 // only. Absolute paths, URLs and paths that leave baseDir are refused.
 func localScript(baseDir string) func(src string) (string, bool) {
 	return func(src string) (string, bool) {
-		if css.IsURL(src) || filepath.IsAbs(src) || filex.IsNetworkPath(src) {
+		// src is a URL reference: drop any query and fragment and
+		// percent-decode the path before treating it as a file path,
+		// so "app.js?v=1" finds app.js.
+		u, err := url.Parse(src)
+		if err != nil || u.Scheme != "" || u.Host != "" {
 			return "", false
 		}
-		data, err := filex.ReadUnder(baseDir, filepath.Join(baseDir, src), maxScriptFileSize, false)
+		p := u.Path
+		if css.IsURL(src) || filepath.IsAbs(p) || filex.IsNetworkPath(p) {
+			return "", false
+		}
+		data, err := filex.ReadUnder(baseDir, filepath.Join(baseDir, p), maxScriptFileSize, false)
 		if err != nil {
 			log.Printf("JS: cannot read script %q: %v", src, err)
 			return "", false

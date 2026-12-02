@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kujirahand/html2pdf-go/internal/scripting"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
 	"golang.org/x/net/publicsuffix"
@@ -298,6 +299,13 @@ func (l *localizer) collect(root *html.Node) {
 					}
 				}
 			case "script":
+				// Fetch only scripts that would run: a non-JavaScript
+				// type (data blocks, modules) is never executed, so
+				// downloading it would waste traffic and could record
+				// a spurious failure.
+				if typ, has := attr(n, "type"); has && !scripting.IsJavaScriptType(typ) {
+					break
+				}
 				if src, ok := attr(n, "src"); ok {
 					if abs, ok := l.resolve(src); ok {
 						l.names[abs] = ""
