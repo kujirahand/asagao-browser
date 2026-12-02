@@ -152,6 +152,11 @@ func (s *pageSim) feed(u unit, avail float64) bool {
 // cell widths first, then the remaining columns get their max-content width
 // (surplus shared equally), shrinking towards min-content when space is short.
 func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
+	return l.tableW(n, st, x, y, cw, nil)
+}
+
+// tableW is table with an optional flex-resolved content width.
+func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOverride *float64) float64 {
 	if l.err != nil {
 		return 0
 	}
@@ -258,7 +263,7 @@ func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 
 	extras := bm.hExtra()
 	avail := cw - bm.m[css.Left] - bm.m[css.Right]
-	autoWidth := st.Width == nil
+	autoWidth := st.Width == nil && widthOverride == nil
 	var tableW float64
 	pref := make([]float64, ncols)
 	var sumPref float64
@@ -275,6 +280,8 @@ func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 			sumPref += pref[i]
 		}
 		tableW = min(avail, sumPref+extras)
+	} else if widthOverride != nil {
+		tableW = max(*widthOverride+extras, extras)
 	} else {
 		tableW = max(st.Width.Resolve(fs, css.RootFontSize, cw), extras)
 	}

@@ -148,24 +148,43 @@ func (l *layouter) flexResolve(items []*flexItem, cw float64) {
 	if free == 0 {
 		return
 	}
+	// Each round restarts the unfrozen items from their bases and
+	// distributes the space the frozen items leave, as in §9.7;
+	// restarting from the previous round's widths would count the
+	// shrink already applied twice.
 	frozen := make([]bool, len(items))
 	for {
-		deficit := -free
+		used := 0.0
 		scaled := 0.0
 		for i, it := range items {
-			if !frozen[i] && it.shrink > 0 {
-				scaled += it.shrink * it.basis
+			if frozen[i] {
+				used += it.outerW(it.w)
+			} else {
+				used += it.outerW(it.basis)
+				if it.shrink > 0 {
+					scaled += it.shrink * it.basis
+				}
 			}
 		}
-		if scaled == 0 {
+		free := cw - used
+		if free >= 0 || scaled == 0 {
+			for i, it := range items {
+				if !frozen[i] {
+					it.w = it.basis
+				}
+			}
 			return
 		}
 		froze := false
 		for i, it := range items {
-			if frozen[i] || it.shrink == 0 {
+			if frozen[i] {
 				continue
 			}
-			w := it.basis - deficit*it.shrink*it.basis/scaled
+			if it.shrink == 0 {
+				it.w = it.basis
+				continue
+			}
+			w := it.basis + free*it.shrink*it.basis/scaled
 			if w < it.minW {
 				w = it.minW
 				frozen[i] = true
@@ -174,14 +193,6 @@ func (l *layouter) flexResolve(items []*flexItem, cw float64) {
 			it.w = w
 		}
 		if !froze {
-			return
-		}
-		total = 0
-		for _, it := range items {
-			total += it.outerW(it.w)
-		}
-		free = cw - total
-		if free >= 0 {
 			return
 		}
 	}
@@ -212,9 +223,9 @@ func (l *layouter) flexLayout(it *flexItem, x, y, cw float64) float64 {
 		}
 		h = l.inline(segs, it.st, x, y, it.w) - y
 	} else if it.node.Tag == "iframe" && it.st.Display == "block" {
-		h = l.iframe(it.node, it.st, x, y, cw) - y
+		h = l.iframeW(it.node, it.st, x, y, cw, &it.w) - y
 	} else if it.st.Display == "table" {
-		h = l.table(it.node, it.st, x, y, cw) - y
+		h = l.tableW(it.node, it.st, x, y, cw, &it.w) - y
 	} else {
 		h = l.blockW(it.node, it.st, x, y, cw, &it.w) - y
 	}

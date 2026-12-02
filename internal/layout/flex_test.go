@@ -91,3 +91,63 @@ func TestFlexBasisContentIgnoresWidth(t *testing.T) {
 		t.Errorf("B x = %v, want content-sized first item (well under 150)", pos["B"][0])
 	}
 }
+
+func TestFlexShrinkFreezeRedistributes(t *testing.T) {
+	// A's min-content (one long word) is wider than its proportional
+	// share, so A freezes and B must absorb the whole remaining
+	// deficit: the two items together exactly fill the container.
+	pages := run(t, `<body style="margin:0"><div style="display:flex;width:200px">`+
+		`<div style="flex-basis:150px">aaaaaaaaaaaaaaaaaaaa</div>`+
+		`<div style="flex-basis:150px;background:#00f">b</div></div></body>`)
+	var rect *RectItem
+	for _, it := range pages[0].Items {
+		if r, ok := it.(RectItem); ok {
+			r := r
+			rect = &r
+		}
+	}
+	if rect == nil {
+		t.Fatal("no background rect for item B")
+	}
+	if rect.X <= 90 {
+		t.Errorf("B x = %v, want A frozen above its 75pt equal share", rect.X)
+	}
+	if want := 150 - rect.X; !flexNear(rect.W, want) {
+		t.Errorf("B width = %v, want %v (container minus A)", rect.W, want)
+	}
+}
+
+func TestFlexTableItemWidth(t *testing.T) {
+	// A table flex item is laid out at its flex-resolved width, not
+	// at its natural shrink-to-fit width.
+	pages := run(t, `<body style="margin:0"><div style="display:flex;width:400px">`+
+		`<table style="flex-basis:100px;background:#00f"><tr><td>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</td></tr></table>`+
+		`<div>B</div></div></body>`)
+	found := false
+	for _, it := range pages[0].Items {
+		if r, ok := it.(RectItem); ok {
+			found = true
+			if !flexNear(r.W, 75) {
+				t.Errorf("table item width = %v, want 75 (flex-basis 100px)", r.W)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no background rect for the table item")
+	}
+}
+
+func TestFlexIframeItemWidth(t *testing.T) {
+	// An iframe flex item uses its flex-resolved width, not the
+	// default 300px frame width.
+	pages := run(t, `<body style="margin:0"><div style="display:flex;width:400px">`+
+		`<iframe style="flex-basis:100px" srcdoc="<p>hi</p>"></iframe>`+
+		`<div>B</div></div></body>`)
+	clips := iframeClips(pages[0])
+	if len(clips) != 1 {
+		t.Fatalf("clips = %d, want 1", len(clips))
+	}
+	if !flexNear(clips[0].W, 75) {
+		t.Errorf("iframe item width = %v, want 75 (flex-basis 100px)", clips[0].W)
+	}
+}

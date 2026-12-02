@@ -551,8 +551,16 @@ func iframeSize(st *css.Style, cw float64) (w, h float64) {
 // document is placed in it. Margin, padding, border and background work as
 // for a block; the box is one unbreakable unit.
 func (l *layouter) iframe(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
+	return l.iframeW(n, st, x, y, cw, nil)
+}
+
+// iframeW is iframe with an optional flex-resolved content width.
+func (l *layouter) iframeW(n *dom.Node, st *css.Style, x, y, cw float64, widthOverride *float64) float64 {
 	bm := l.boxMetrics(st, cw)
 	contentW, contentH := iframeSize(st, cw)
+	if widthOverride != nil {
+		contentW = max(*widthOverride, 0)
+	}
 	boxX := x + bm.m[css.Left]
 	boxW := contentW + bm.hExtra()
 	boxH := contentH + bm.p[css.Top] + bm.p[css.Bottom] + bm.b[css.Top] + bm.b[css.Bottom]
