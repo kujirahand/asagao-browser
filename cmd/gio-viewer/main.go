@@ -528,10 +528,10 @@ func run(w *app.Window, first loadedPage) error {
 					dir, err := savePage(st.page.parsed, format)
 					if err != nil {
 						fmt.Printf("SAVE ERROR %v\n", err)
-						w.Option(app.Title("保存に失敗しました — " + err.Error()))
+						w.Option(app.Title(uiText.SaveFailed + " — " + err.Error()))
 					} else {
 						fmt.Printf("SAVED %s\n", dir)
-						w.Option(app.Title("保存しました — " + dir))
+						w.Option(app.Title(uiText.Saved + " — " + dir))
 					}
 				case intentCopy:
 					// Copy the displayed page's location, not the text
