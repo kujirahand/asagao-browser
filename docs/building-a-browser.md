@@ -183,5 +183,6 @@ This project itself is an experiment in delegating work to AI models, so who did
 | K-2 disk cache store (PR #42) | Claude Code Sonnet | Muse (verification, mutation testing) |
 | K-3 cache transport (PR #42) | Claude Code Sonnet | Muse (verification, mutation testing) |
 | K-4 cache wiring (PR #42) | Claude Code Sonnet | Muse (verification, mutation testing) |
+| J-0 scripting boundary and the asagao_js tag (PR #43) | Claude Code Sonnet | Muse (verification) |
 
 Throughout, Muse (the coordinating agent) wrote the delegation briefs, verified every result (tests, mutation testing, reading the code, on-screen checks in a headless X server), fixed what the implementer or a reviewer got wrong, and handled merging and the records. The pattern that emerged: implementation by Sonnet, hard reviews by Sol, quick reviews by Terra, the plan by Opus — and no finding merged on a reviewer's say-so alone.

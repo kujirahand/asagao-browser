@@ -49,6 +49,7 @@
 | `internal/netload/` | http/https のページとサブリソース（CSS・画像）を取得し、ローカルファイルへ書き換えてエンジンで読める形にする |
 | `internal/httpcache/` | HTTP キャッシュの方針だけを担う純粋関数（RFC 9111）。保存してよいか（`Storable`）、明示的な鮮度寿命（`Lifetime`）、保存済み応答が新鮮か（`Fresh`）を判定する。保存や通信はしない |
 | `internal/cachestore/` | HTTP キャッシュのディスクストア。URL の sha256 をキーに `v1/xx/<hash>.entry` へ 1 エントリ 1 ファイル（マジック・メタデータ JSON・本文・本文長）で保存する。書き込みは一時ファイル→rename で原子的、読み出し時に長さ・マジック・URL を検証し、壊れていればミス扱い。Set-Cookie と hop-by-hop ヘッダーは保存しない。容量上限（既定 256MiB）を超えたら mtime の古い順に 90% まで削除する。保存してよいかの判断はしない（`internal/httpcache` が担う） |
+| `internal/scripting/` | スクリプト実行の境界。`Engine` インターフェース（現状は `Enabled()` のみ）と `New()` を置く。ビルドタグなしでは常に無効。`asagao_js` タグ（`js` は GOOS=js と衝突するため使えない）を付けると J-1 以降で goja 実装になるが、現状は同じく無効なスタブ。goja がタグなしビルドに入らないことは `scripts/check-no-goja.sh`（`just check-deps`）が確認する |
 | `internal/dom/` | HTML のパースと文書ツリーの構築 |
 | `internal/form/` | フォーム送信の entry list 構築と符号化（urlencoded / text/plain）。送信（ネットワーク）はしない。`state.go` は checkbox / radio のチェック状態モデル（`State`。初期状態は checked 属性、`Click` で反転／グループ排他、`Edits` で変更分だけを返す）で、ビューアから独立している |
 | `internal/css/` | CSS のパース、セレクタ照合、カスケード、計算済みスタイルの生成。`supported.go` は警告用の対応一覧 |

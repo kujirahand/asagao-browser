@@ -34,8 +34,12 @@ vet:
 fmt:
     gofmt -w .
 
-# vet + test をまとめて実行
-check: vet test
+# goja がタグなしビルドの依存に入っていないことを確認
+check-deps:
+    sh scripts/check-no-goja.sh
+
+# vet + test + 依存確認をまとめて実行
+check: vet test check-deps
 
 # IPAex フォントを fonts/ に取得（既にあれば何もしない）
 # ダウンロード元: https://moji.or.jp/wp-content/ipafont/IPAexfont/IPAexfont00401.zip
