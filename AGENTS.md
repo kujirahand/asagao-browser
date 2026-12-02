@@ -20,7 +20,7 @@
 | `docs/<名前>.md` | `docs/<名前>-ja.md` |
 
 - 無印が英語版、`-ja` が付いたものが日本語版です。
-- 現在のペア: `README.md` / `README-ja.md`、`docs/building-a-browser.md` / `docs/building-a-browser-ja.md`、`docs/architecture.md` / `docs/architecture-ja.md`、`docs/reference.md` / `docs/reference-ja.md`、`docs/unsupported.md` / `docs/unsupported-ja.md`、`docs/tutorial.md` / `docs/tutorial-ja.md`、`docs/markdown.md` / `docs/markdown-ja.md`、`docs/library.md` / `docs/library-ja.md`、`docs/development.md` / `docs/development-ja.md`、`docs/faq.md` / `docs/faq-ja.md`（索引）とトピック別の `docs/faq-<topic>.md` / `docs/faq-<topic>-ja.md`
+- 現在のペア: `README.md` / `README-ja.md`、`docs/building-a-browser.md` / `docs/building-a-browser-ja.md`、`docs/architecture.md` / `docs/architecture-ja.md`、`docs/reference.md` / `docs/reference-ja.md`、`docs/unsupported.md` / `docs/unsupported-ja.md`、`docs/tutorial.md` / `docs/tutorial-ja.md`、`docs/markdown.md` / `docs/markdown-ja.md`、`docs/library.md` / `docs/library-ja.md`、`docs/development.md` / `docs/development-ja.md`、`docs/faq.md` / `docs/faq-ja.md`（索引）とトピック別の `docs/faq-<topic>.md` / `docs/faq-<topic>-ja.md`、`docs/dev-http_requests.md` / `docs/dev-http_requests-ja.md`（開発ノート: HTTP リクエスト経路の一覧）
 
 ### ドキュメントの同時更新ルール
 

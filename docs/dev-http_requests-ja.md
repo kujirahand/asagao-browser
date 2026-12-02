@@ -1,0 +1,217 @@
+# HTTP リクエスト経路 — 一覧とルール
+
+Asagao の中で HTTP リクエストを発行しうるコード経路をすべて洗い出し、
+各経路が守るべきルールをまとめた開発ノートです。
+
+## 経緯
+
+- 2026年12月、ブラウザからの繰り返しリクエストが実際に観測され、
+  サーバーから **429 Too Many Requests** が返ってきました。
+  [Issue #142](https://github.com/kujirahand/asagao-browser/issues/142)
+  で追跡しました。
+- 調査で分かったのは、経路ごとに対策がばらばらだったことです。
+  ページローダー（internal/netload）は1回の読み込みの中で
+  サブリソースの重複排除と総量の上限を持っていた一方、
+  JavaScript 起点の経路には歯止めが何もありませんでした:
+  - 429 や `Retry-After` に対応するコードが全体のどこにも無かった。
+  - EventSource は 429 を返すエンドポイントへ `Retry-After: 30` を
+    無視して約3秒間隔で再接続し続けていた（実測: 7秒で3リクエスト）。
+  - 同じ URL への同時 `fetch()` 2件が2リクエストになっていた
+    （in-flight の合体なし、実測）。
+  - スクリプト起点の遷移ループ（`location.assign` / `reload` /
+    `replace`。特に replace は履歴に残らないため「戻る」で逃げられない）
+    に頻度ガードが無かった。
+- 修正は
+  [PR #147](https://github.com/kujirahand/asagao-browser/pull/147)
+  で入りました: 共有リクエストガード（`internal/reqguard`）、
+  EventSource の `Retry-After` 対応、ビューアのスクリプト遷移
+  ループガードです。Claude Opus と GitHub Copilot の詳解レビューを
+  受け、条件（ヘッダーを考慮した合体、ストリーミングの対象外化、
+  リーダーエラーの伝播など）をすべて満たしてからマージしました。
+  設計方針は
+  [「ブラウザの作り方」第3節](building-a-browser-ja.md)
+  （[PR #143](https://github.com/kujirahand/asagao-browser/pull/143)）
+  にも記録されています。
+- 調査で挙がったケースにはすべて「サーバーに実際に届いた
+  リクエスト回数を数えるテスト」があります。Python ダミーサーバーを
+  使う E2E テスト（`tests/request_guard_e2e_test.go` と
+  `tests/testdata/dummy_server.py`）を含みます。
+
+## 経路をまとめざるを得ない理由
+
+- リクエストは複数の独立したサブシステム（ページローダー、fetch、
+  XHR、EventSource、動的スクリプト、Cache API）から発生します。
+  もともと各経路が別々のクライアントを使っていたため、1つの経路に
+  入れた安全策が他の経路には静かに効きませんでした。Issue #142 で
+  起きたのはまさにこれで、ローダーは慎重なのに JS 経路は無防備でした。
+- 「すべてのリクエストがガードを通る」ことを保証するには、
+  経路の一覧を1か所に集めるしかありません。新しいリクエスト経路は、
+  下記の共有クライアントを通し、**この一覧に追記するまで完了では
+  ありません**。レビューでは新しいネットワークコードをこの文書と
+  照らして確認します。
+- サーバー運営者から過剰アクセスや 429 の報告を受けたとき、
+  どのコード経路がトラフィックを生みうるかを示す地図がこの一覧です。
+
+## 共有スタック
+
+ガード対象のリクエストはすべて同じ層を通ります:
+
+- 呼び出し側（ローダーまたは JS API）
+  → `http.Client`
+  → クッキー層: `cookieTransport.RoundTrip`
+  （`internal/netload/cookies.go`）
+  → HTTP キャッシュ: `cacheTransport.RoundTrip`
+  （`internal/netload/cache.go`）——キャッシュヒットはここで返り、
+  ガードには到達しない
+  → リクエストガード: `(*reqguard.Transport).RoundTrip`
+  （`internal/reqguard/reqguard.go`）
+  → `http.DefaultTransport` → ネットワーク
+
+クライアントが構築されるのは次の3か所だけです:
+
+- `NewClient`（`internal/netload/netload.go`）——メモリ内クッキー。
+  ローダーと組み込み利用が使う。
+- `NewPersistentClient`（`internal/netload/cookies.go`）——永続
+  クッキー。`WithCache`（`internal/netload/cache.go`）がクッキー層と
+  ガードの間にキャッシュを差し込む。
+- `defaultXHRClient`（`internal/scripting/xhr_goja.go`）——ホストが
+  クライアントを注入しなかった場合の JS API 用フォールバック。
+
+ビューアは `newLoader`（`cmd/gio-viewer/main.go`）でクライアントを
+構築し、`SetHTTPClient`（`internal/giobackend/giobackend.go`）で
+セッションへ注入します。
+
+## 経路の一覧
+
+### 1. ページとサブリソースの読み込み（ローダー）
+
+- 入口: `loadRequest` と `newLoader`（`cmd/gio-viewer/main.go`）。
+  ライブラリ利用では `Load` と `(*Loader).Load`
+  （`internal/netload/netload.go`）。
+- 送信者: `fetch`（`internal/netload/netload.go`）が `client.Do` を
+  呼ぶ。`fetchText` / `fetchRaw` はそのラッパー。
+- サブリソース（スタイルシートを先に、その後 画像・スクリプト・
+  CSS の `url()` 参照先）: `(*localizer).downloadAll`
+  （`internal/netload/netload.go`）。収集は
+  `(*localizer).collect` と `(*localizer).registerCSSURLs`。
+- 組み込みの歯止め: 1回の読み込みの中では URL を重複排除する
+  （`names` マップ）、並列度は8ワーカー、総量の上限あり
+  （`maxResources` = 200、`maxStylesheets` = 64）。リトライはしない。
+- フォーム送信も遷移の一種です。ビューアが `cmd/gio-viewer/submit.go` /
+  `form.go` で `netload.Request` を組み立て、この同じ経路で送ります。
+
+### 2. `fetch()`
+
+- `installFetch`（`internal/scripting/fetch_goja.go`）がリクエストを
+  組み立て、ゴルーチンで `executeXHR`
+  （`internal/scripting/xhr_goja.go`）を通す。これは `client.Do` を
+  呼ぶ共有の送信者です。
+- クライアント: `(*gojaSession).getHTTPClient`
+  （`internal/scripting/session_goja.go`）——ホスト注入のクライアント、
+  無ければ `defaultXHRClient`。
+
+### 3. `XMLHttpRequest`
+
+- `installXHR`（`internal/scripting/xhr_goja.go`）。送信は `fetch()` と
+  同じ `executeXHR` を通るため、クライアント選択・リダイレクトの
+  固定・ガードを共有します。
+
+### 4. `EventSource`
+
+- `installEventSource` 内の `connectOnce`
+  （`internal/scripting/eventsource_goja.go`）が `client.Do` を直接
+  呼ぶ。クライアントは `getHTTPClient()` に `sameOriginHTTPClient`
+  （`internal/scripting/xhr_goja.go`）を被せたもの。
+- 再接続ループの待ちは `retryDelay`（既定3秒、またはサーバーの
+  `retry:` フィールドを100ms〜60秒にクランプ）。429 のときは応答の
+  `Retry-After`（1秒〜5分にクランプ）で待ちを上書きします。
+  これとは独立に、ガードのホスト単位クールダウンも再接続を遅らせます。
+
+### 5. 動的スクリプト挿入
+
+- `onScriptInserted`（`internal/scripting/dynscript_goja.go`）が、
+  ページスクリプトが追加した `<script src>` を `getHTTPClient()` の
+  クライアントで `client.Do` して取得します。初期 HTML にある
+  スクリプトはローダー（経路1）が取得します。
+
+### 6. Cache API（`caches.add` / `addAll` / fetch からの `put`）
+
+- `internal/scripting/cache_goja.go` が `sameOriginHTTPClient(getHTTPClient())`
+  で同じ `executeXHR` を通して取得します。`addAll` は並列バッチに
+  上限があります。
+
+### 7. リダイレクト
+
+- 全経路とも `http.Client` の内部で処理されます（Go の既定上限は
+  10回）。XHR/fetch では加えて、資格情報つきリクエストの
+  リダイレクトを `sameOriginHTTPClient` が固定します。
+
+### リクエスト経路ではないもの
+
+- レイアウトと描画は `internal/filex` 経由でローカルファイルだけを
+  読みます。エンジン自体はネットワークに触れません。
+- WebSocket と WebRTC は未実装です
+  （[Issue #119](https://github.com/kujirahand/asagao-browser/issues/119)、
+  [Issue #120](https://github.com/kujirahand/asagao-browser/issues/120)）。
+  実装するときはこの一覧に加わります。
+- favicon の取得はしません。
+
+## ガード: `internal/reqguard`
+
+`(*Transport).RoundTrip` とその内部の `network`
+（`internal/reqguard/reqguard.go`）が、上記の全経路に対して次を提供します:
+
+- **in-flight 合体**: 同一の GET/HEAD が同時に飛んだら1回の
+  ネットワーク呼び出しを共有します。キーはメソッド＋URL＋`Accept`＋
+  `Accept-Language`。`Range`、`Authorization`、`Cookie`、`If-*`、
+  `Last-Event-ID` を持つリクエストは合体しません。本文が32MiBを
+  超える場合は共有せず、フォロワーは各自取得します。
+- **429 クールダウン**: 429 応答を受けると、そのホストは
+  `Retry-After` の期間（`ParseRetryAfter` / `RetryDelay`、無い場合は
+  5秒、1秒〜5分にクランプ）クールダウンに入ります。そのホストへの
+  リクエストは、同時実行枠を取る**前に**クールダウン明けまで待ちます。
+  待ちはコンテキストでキャンセルできます。
+- **ホスト単位の同時実行上限**: 1ホストあたりネットワークリクエストは
+  同時8件まで。枠は応答本文を閉じるまで保持します。
+- **ストリーミングの例外**: `Accept: text/event-stream` のリクエストは
+  合体も枠の対象にもならないため、長寿命のストリームがホストを
+  飢えさせることはありません。
+- **リーダーエラーの伝播**: 合体のリーダーが失敗したら、フォロワーは
+  サーバーへ殺到せず同じエラーを受け取ります（コンテキスト
+  キャンセルの場合だけ各自取得します）。
+
+スクリプト起点の遷移ループはビューア側で別にガードします:
+`navLoopGuard.allow` / `reset`（`cmd/gio-viewer/main.go`）は
+10秒間に5回までのスクリプト遷移を許可し、超えたら5秒の静止期間まで
+抑制します。ユーザーの操作による遷移（リンククリック・履歴・手動
+リロード）でガードはリセットされます。
+
+## 新しいリクエスト経路を足すときのルール
+
+- 共有クライアントを使うこと。ローダー側は `netload.NewClient` /
+  `NewPersistentClient`、セッション側は `getHTTPClient()`。
+  `http.DefaultClient` や、既定トランスポートのままの新しい
+  `http.Client` は使わない。
+- ホストがクライアントを注入する場合（`Loader.Client`、
+  `Session.SetHTTPClient`）も、同じ方法で構築されたクライアントで
+  あることが前提です。ビューアはそうしています。
+- 同じ PR でこの一覧に経路を追記すること（このファイルの日英両版）。
+- サーバー到達回数を数えるテストを足すこと。
+  `internal/scripting/reqguard_session_goja_test.go` か、Python
+  ダミーサーバーの E2E テストが手本です。
+
+## Issue #142 の現状
+
+調査で挙がったケースはすべて修正・テスト済みでマージされています。
+PR #147 に記録した、受け入れた制限は次のとおりです:
+
+- 合体のキーは `Accept` / `Accept-Language` のみ。他の応答可変
+  ヘッダーがあるリクエストは、キーに含めるのではなく合体の対象外に
+  なります。
+- クールダウンがクライアントの30秒タイムアウトより長くなることが
+  あります（待ちはリクエストのコンテキストで打ち切られるため、
+  その場合は遅いリクエストと同様に失敗します）。
+- 遷移ループガードはループを遅くしてログに残すもので、ページを
+  永久に完全停止させるものではありません。
+- ホスト枠は応答本文を閉じたときに解放されます。リポジトリ内の
+  呼び出し側はすべて本文を閉じていることをレビューで確認済みです。
