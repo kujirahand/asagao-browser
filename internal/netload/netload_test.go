@@ -481,3 +481,55 @@ func TestLoadSkipsNonJavaScriptScripts(t *testing.T) {
 		t.Errorf("failed = %v, want none (skipped scripts are not failures)", doc.Failed)
 	}
 }
+
+// An empty stylesheet (200 with no body) is a valid sheet, not a
+// failure (issue #67: google.com serves one).
+func TestLoadEmptyStylesheet(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/page", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `<link rel="stylesheet" href="/empty.css"><p>x</p>`)
+	})
+	mux.HandleFunc("/empty.css", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/css; charset=UTF-8")
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	doc, err := Load(srv.URL + "/page")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Cleanup()
+	if len(doc.Failed) != 0 {
+		t.Errorf("failed = %v, want none", doc.Failed)
+	}
+	b, _ := os.ReadFile(doc.Path)
+	if strings.Contains(string(b), "<link") {
+		t.Errorf("empty stylesheet link not inlined: %s", b)
+	}
+}
+
+// A stylesheet that cannot be fetched keeps its link, rewritten to the
+// absolute URL so the engine ignores it instead of reading a local file
+// (issue #67).
+func TestLoadFailedStylesheetAbsolute(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/page", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `<link rel="stylesheet" href="/gone.css"><p>x</p>`)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	doc, err := Load(srv.URL + "/page")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Cleanup()
+	if len(doc.Failed) != 1 || !strings.HasSuffix(doc.Failed[0], "/gone.css") {
+		t.Errorf("failed = %v, want gone.css", doc.Failed)
+	}
+	b, _ := os.ReadFile(doc.Path)
+	if !strings.Contains(string(b), `href="`+srv.URL+`/gone.css"`) {
+		t.Errorf("failed stylesheet href not made absolute: %s", b)
+	}
+}
