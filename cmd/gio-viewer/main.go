@@ -229,6 +229,8 @@ func main() {
 type scriptNavReq struct {
 	url     string
 	replace bool
+	reload  bool   // location.reload(): 読み込みはキャッシュを再検証する
+	gen     uint64 // 要求を出したページの世代（browserState.navGen）
 }
 
 // browserState is the mutable display state: the current page plus
@@ -255,6 +257,42 @@ type browserState struct {
 	// in a browser; it is consumed by the frame loop when no load is in
 	// flight.
 	scriptNavReq *scriptNavReq
+	// navGen is the generation of the current page, incremented on every
+	// apply; requests tagged with an older generation are stale and
+	// discarded.
+	navGen uint64
+}
+
+// beginNavGeneration starts a new page generation: it drops any pending
+// script navigation request (it came from the page being replaced) and
+// returns the generation the new page's session must tag its requests with.
+func (st *browserState) beginNavGeneration() uint64 {
+	st.scriptNavMu.Lock()
+	defer st.scriptNavMu.Unlock()
+	st.navGen++
+	st.scriptNavReq = nil
+	return st.navGen
+}
+
+// offerScriptNav stores req as the pending script navigation; the latest
+// request wins.
+func (st *browserState) offerScriptNav(req scriptNavReq) {
+	st.scriptNavMu.Lock()
+	st.scriptNavReq = &req
+	st.scriptNavMu.Unlock()
+}
+
+// takeScriptNav removes and returns the pending script navigation request,
+// or nil if there is none or it was made by a replaced page.
+func (st *browserState) takeScriptNav() *scriptNavReq {
+	st.scriptNavMu.Lock()
+	defer st.scriptNavMu.Unlock()
+	req := st.scriptNavReq
+	st.scriptNavReq = nil
+	if req == nil || req.gen != st.navGen {
+		return nil
+	}
+	return req
 }
 
 // pageTitle is the window title for a loaded page: the document's
@@ -277,6 +315,7 @@ func (st *browserState) apply(lp loadedPage) {
 		st.page.cleanup()
 	}
 	st.page = lp
+	gen := st.beginNavGeneration()
 	if lp.parsed != nil {
 		p := lp.parsed
 		p.Session.SetOnJobDone(func() {
@@ -288,10 +327,8 @@ func (st *browserState) apply(lp loadedPage) {
 				winRef.Invalidate()
 			}
 		})
-		p.Session.SetOnNavigate(func(u string, replace bool) {
-			st.scriptNavMu.Lock()
-			st.scriptNavReq = &scriptNavReq{url: u, replace: replace}
-			st.scriptNavMu.Unlock()
+		p.Session.SetOnNavigate(func(u string, replace, reload bool) {
+			st.offerScriptNav(scriptNavReq{url: u, replace: replace, reload: reload, gen: gen})
 			if winRef != nil {
 				winRef.Invalidate()
 			}
@@ -422,9 +459,13 @@ func run(w *app.Window, first loadedPage) error {
 			return
 		}
 		st.loading = true
-		fmt.Printf("NAVIGATE (script) %q replace=%v\n", loc, req.replace)
+		mode := netload.CacheDefault
+		if req.reload {
+			mode = netload.CacheReload
+		}
+		fmt.Printf("NAVIGATE (script) %q replace=%v reload=%v\n", loc, req.replace, req.reload)
 		go func() {
-			lp := loadRequest(loc, nil, netload.CacheDefault, frag, -1)
+			lp := loadRequest(loc, nil, mode, frag, -1)
 			lp.replace = req.replace
 			navCh <- lp
 			w.Invalidate()
@@ -458,16 +499,10 @@ func run(w *app.Window, first loadedPage) error {
 			}
 			// スクリプトからの遷移要求を実行する。読み込み中は
 			// 要求を保持し、終わってから実行する。
-			st.scriptNavMu.Lock()
-			sreq := st.scriptNavReq
-			if sreq != nil && !st.loading {
-				st.scriptNavReq = nil
-			} else {
-				sreq = nil
-			}
-			st.scriptNavMu.Unlock()
-			if sreq != nil {
-				navigateScript(*sreq)
+			if !st.loading {
+				if sreq := st.takeScriptNav(); sreq != nil {
+					navigateScript(*sreq)
+				}
 			}
 			// 届いた遷移結果を反映する
 			select {

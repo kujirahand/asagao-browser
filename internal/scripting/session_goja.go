@@ -47,7 +47,7 @@ type gojaSession struct {
 
 	cbMu       sync.Mutex
 	onJobDone  func()
-	onNavigate func(string, bool)
+	onNavigate func(string, bool, bool)
 	pendingNav *pendingNavigation
 	httpMu     sync.Mutex
 	httpClient *http.Client
@@ -677,9 +677,10 @@ func (s *gojaSession) setOnJobDone(f func()) {
 type pendingNavigation struct {
 	url     string
 	replace bool
+	reload  bool
 }
 
-func (s *gojaSession) setOnNavigate(f func(string, bool)) {
+func (s *gojaSession) setOnNavigate(f func(string, bool, bool)) {
 	s.cbMu.Lock()
 	s.onNavigate = f
 	var p *pendingNavigation
@@ -688,21 +689,21 @@ func (s *gojaSession) setOnNavigate(f func(string, bool)) {
 	}
 	s.cbMu.Unlock()
 	if p != nil {
-		f(p.url, p.replace)
+		f(p.url, p.replace, p.reload)
 	}
 }
 
 // requestNavigate delivers a script navigation request to the host, or
 // remembers it (the last one wins) until the host registers a handler.
-func (s *gojaSession) requestNavigate(u *url.URL, replace bool) {
+func (s *gojaSession) requestNavigate(u *url.URL, replace, reload bool) {
 	s.cbMu.Lock()
 	f := s.onNavigate
 	if f == nil {
-		s.pendingNav = &pendingNavigation{url: u.String(), replace: replace}
+		s.pendingNav = &pendingNavigation{url: u.String(), replace: replace, reload: reload}
 	}
 	s.cbMu.Unlock()
 	if f != nil {
-		f(u.String(), replace)
+		f(u.String(), replace, reload)
 	}
 }
 
