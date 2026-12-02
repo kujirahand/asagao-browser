@@ -1,5 +1,5 @@
 #!/bin/sh
-# Cross-compile both CLIs and package them into dist/.
+# Cross-compile both CLIs, build the browser for the host platform, and package them into dist/.
 # Usage: scripts/build-release.sh [version]   (version defaults to "dev")
 set -eu
 
@@ -41,6 +41,28 @@ for target in $targets; do
 	fi
 	rm -rf "$stage"
 done
+
+# The browser (cmd/gio-viewer) is a CGO GUI binary, so unlike the CLIs
+# it cannot be cross-compiled here; build it for the host platform
+# only and package it next to the CLI archives.
+hostos=$(go env GOOS)
+hostarch=$(go env GOARCH)
+bname="asagao-browser_${filever}_${hostos}_${hostarch}"
+bext=""
+[ "$hostos" = windows ] && bext=".exe"
+stage=$(mktemp -d)
+echo "build asagao-browser ($hostos/$hostarch)"
+CGO_ENABLED=1 go build -trimpath \
+	-tags 'novulkan browser asagao_js' \
+	-ldflags "-s -w" \
+	-o "$stage/asagao-browser$bext" ./cmd/gio-viewer
+cp README.md README-ja.md LICENSE "$stage/"
+if [ "$hostos" = windows ]; then
+	(cd "$stage" && zip -q -r "$dist/$bname.zip" .)
+else
+	tar -C "$stage" -czf "$dist/$bname.tar.gz" .
+fi
+rm -rf "$stage"
 
 cd "$dist"
 if command -v sha256sum >/dev/null 2>&1; then
