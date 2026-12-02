@@ -12,14 +12,17 @@ import (
 )
 
 // installDocument exposes doc to vm as document, and makes window an alias
-// of the global object. Scripts can read and mutate the tree (J-3);
-// innerHTML is not supported.
+// of the global object. Scripts can read and mutate the tree (J-3),
+// including innerHTML (Issue #92).
 //
 // dom.Node keeps attributes in a map, so their order is not preserved; no
 // attribute-enumeration API (attributes, getAttributeNames) is provided,
 // because its order would be undefined.
 // docBinding is what installDocument hands back to the session.
 type docBinding struct {
+	// document is the parsed document, used by the innerHTML
+	// setter to register inserted <style> sheets.
+	document *dom.Document
 	// root is the tree root (the html element), used to resync the
 	// document after jobs.
 	root *dom.Node
@@ -134,6 +137,10 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			vm.ToValue(func(v string) { setAttr(n, "id", v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 		o.DefineAccessorProperty("textContent", vm.ToValue(func() string { return textContent(n) }),
 			vm.ToValue(func(v string) { setTextContent(n, v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
+		if !n.IsText() {
+			o.DefineAccessorProperty("innerHTML", vm.ToValue(func() string { return innerHTMLOf(n) }),
+				vm.ToValue(func(v string) { setInnerHTML(b, n, v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
+		}
 		o.Set("getAttribute", func(name string) goja.Value {
 			if v, ok := n.Attr[strings.ToLower(name)]; ok {
 				return vm.ToValue(v)
@@ -343,6 +350,7 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 	g.Set("innerHeight", 768)
 	g.Set("devicePixelRatio", 1)
 	b.root, b.wrap, b.doc = root, wrap, d
+	b.document = doc
 	return b
 }
 

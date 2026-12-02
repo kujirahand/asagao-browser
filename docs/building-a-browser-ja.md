@@ -170,6 +170,7 @@ F-3 では、送信ボタンが押されたときに「ブラウザが何を送�
 
 - Web Crypto の基本セット（Issue #80）: `crypto.getRandomValues`（整数型の型付き配列のみ、65,536 バイト超は QuotaExceededError）、`crypto.randomUUID`、`crypto.subtle.digest`（SHA-1/256/384/512、Promise で ArrayBuffer を返す。データは手元にあるため計算は同期だが、Promise の reaction は通常どおり現在のスクリプトの後に流れる）。subtle の残り（暗号化・署名・鍵管理）は未実装
 - SVG 画像（Issue #88）: `<img>` と背景画像の SVG を、width/height/viewBox からサイズを決めて oksvg/rasterx でラスタライズし（`internal/svgimg`）、ビューア・PNG 出力・PDF 出力とも既存のラスタ画像と同じ経路で描く（ビューアは表示サイズの2倍でラスタライズし、拡大してもぼやけないようにする）。HTML に直接書く `<svg>` 要素、フィルタ・マスク・アニメーション、`<text>`（ラスタライザへフォントを渡していないため）は未対応
+- innerHTML と fetch（Issue #92）: `innerHTML` の取得と設定に対応した。設定は要素の文脈でフラグメントとしてパースし（`dom.ParseFragment`、table なら tbody が補われる）、接続済み要素では挿入されたスクリプトを実行し、挿入された `<style>` は文書のシートとして登録する（再設定しても登録済みシートは取り消されない）。`fetch` はセッションの HTTP スタックでリクエストし、Response（status、ok、Set-Cookie を除くヘッダ、1回だけ読める text / json / arrayBuffer）で Promise を解決する。Issue が挙げていた `setInterval` と `XMLHttpRequest` は実装済みだった。scripting.go のコメントに setInterval が未対応と残っていたのもあわせて直した
 
 Issue #2 の計画（P0〜J-5）は完了しました。
 
@@ -222,3 +223,4 @@ Issue #2 の計画（P0〜J-5）は完了しました。
 | 要素の querySelector / querySelectorAll（Issue #78） | Muse 本体 | 実装・テスト（スコープのミューテーション確認） |
 | Web Crypto 基本セット（Issue #80） | Muse 本体 | 実装・テスト（乱数・ダイジェストのミューテーション確認） |
 | SVG 画像の表示（Issue #88） | Muse 本体 | 実装・テスト（ミューテーション確認）、実機で Wiki のクジラ SVG を確認 |
+| innerHTML / fetch の実装（Issue #92） | Muse 本体 | 実装・テスト（ミューテーション確認） |

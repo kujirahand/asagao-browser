@@ -170,6 +170,7 @@ Working:
 
 - Basic Web Crypto (Issue #80): `crypto.getRandomValues` (integer typed arrays only; over 65,536 bytes throws QuotaExceededError), `crypto.randomUUID`, and `crypto.subtle.digest` (SHA-1/256/384/512, returning a promise for an ArrayBuffer; the hash is computed synchronously since the data is already in memory, but promise reactions run after the current script as usual). The rest of SubtleCrypto (encryption, signing, key management) is not implemented
 - SVG images (Issue #88): `<img>` and background SVGs are sized from the SVG width/height/viewBox and rasterized with oksvg/rasterx (`internal/svgimg`), then drawn through the same path as raster images in the viewer, PNG output and PDF output (the viewer rasterizes at twice the display size so enlargements stay sharp). Inline `<svg>` elements, filters/masks/animation and `<text>` (no fonts are given to the rasterizer) are not supported
+- innerHTML and fetch (Issue #92): `innerHTML` gets and sets — the setter parses the value as a fragment in the element's context (`dom.ParseFragment`, so a table gains its tbody wrapper), runs inserted scripts when the element is connected, and registers inserted `<style>` texts as document sheets (registered sheets are not withdrawn when innerHTML is set again). `fetch` performs the request with the session's HTTP stack and settles a Promise with a Response (status, ok, headers without Set-Cookie, and text / json / arrayBuffer bodies that can be consumed once). `setInterval` and `XMLHttpRequest`, also named by the issue, were already implemented; the package comment in scripting.go that still listed setInterval as unsupported was corrected
 
 The Issue #2 plan (P0 through J-5) is complete.
 
@@ -222,3 +223,4 @@ Throughout, Muse (the coordinating agent) wrote the delegation briefs, verified 
 | Element-scoped querySelector / querySelectorAll (Issue #78) | Muse itself | Implementation, tests (scope mutation checked) |
 | Basic Web Crypto (Issue #80) | Muse itself | Implementation, tests (random-fill and digest mutations checked) |
 | SVG image display (Issue #88) | Muse itself | Implementation, tests (mutations checked), the wiki whale SVG verified in the viewer |
+| innerHTML / fetch implementation (Issue #92) | Muse itself | Implementation, tests (mutations checked) |
