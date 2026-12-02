@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"gioui.org/f32"
 	"gioui.org/op"
@@ -44,7 +45,11 @@ type Page struct {
 	Call          op.CallOp
 	Links         []layout.Link
 	Controls      []layout.Control
-	ops           *op.Ops // Call の参照先を生かし続けるため保持する
+	// Text は、このページの文字列（TextItem の Text）を描画順に連結したものです。
+	// テストや検索のためで、描画には使いません。
+	Text string
+	// Call の参照先を生かし続けるため保持する
+	ops *op.Ops // Call の参照先を生かし続けるため保持する
 }
 
 // Target は文書内リンクの飛び先です。
@@ -62,9 +67,16 @@ type Document struct {
 	DOM *dom.Document
 }
 
-// LoadHTML は HTML ファイルを読み、レイアウトして Gio 描画用に記録します。
-// ページサイズは A4 固定（@page の size 指定は未対応の実験仕様）です。
-func LoadHTML(path string) (*Document, error) {
+// Parsed はパースとスクリプト実行を終えた文書です。Layout は DOM を変えないので、
+// 同じ Parsed から繰り返しレイアウトできます。
+type Parsed struct {
+	Doc     *dom.Document
+	BaseDir string
+}
+
+// ParseFile は HTML ファイルを読み、パースし、スクリプトを実行します
+// （有効なビルドのみ）。スクリプトが有効なときは <noscript> も取り除きます。
+func ParseFile(path string) (*Parsed, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -74,12 +86,6 @@ func LoadHTML(path string) (*Document, error) {
 		return nil, err
 	}
 	baseDir := filepath.Dir(abs)
-
-	dirs := fontcfg.Gather("")
-	fonts, err := text.LoadFontSet(fontcfg.Paths(dirs), "", "", "", "")
-	if err != nil {
-		return nil, err
-	}
 	doc, err := dom.Parse(bytes.NewReader(src))
 	if err != nil {
 		return nil, err
@@ -89,17 +95,56 @@ func LoadHTML(path string) (*Document, error) {
 		engine.Run(doc, scripting.Collect(doc, localScript(baseDir)), func(level, text string) {
 			log.Printf("JS %s: %s", level, text)
 		})
-	}
-	sheets, err := css.ResolveSheets(doc, baseDir, baseDir, false)
-	if err != nil {
-		return nil, err
-	}
-	if engine.Enabled() {
 		// With scripts on, <noscript> fallback content is not rendered.
 		// Remove the elements outright: a CSS rule could be overridden
 		// by author styles or an inline style, but a removed subtree
 		// cannot come back.
 		pruneNoscript(doc.Body)
+	}
+	return &Parsed{Doc: doc, BaseDir: baseDir}, nil
+}
+
+// Renderer はフォントセットを遅延で一度だけ構築し、レイアウトのたびに使い回します。
+type Renderer struct {
+	once  sync.Once
+	fonts *text.FontSet
+	err   error
+}
+
+// NewRenderer は Renderer を返します。フォントは最初の Layout まで読みません。
+func NewRenderer() *Renderer { return &Renderer{} }
+
+func (r *Renderer) fontSet() (*text.FontSet, error) {
+	r.once.Do(func() {
+		dirs := fontcfg.Gather("")
+		r.fonts, r.err = text.LoadFontSet(fontcfg.Paths(dirs), "", "", "", "")
+	})
+	return r.fonts, r.err
+}
+
+var defaultRenderer = NewRenderer()
+
+// LoadHTML は HTML ファイルを読み、レイアウトして Gio 描画用に記録します。
+// ParseFile と、共有の既定 Renderer による Layout を続けて呼ぶ互換ラッパーです。
+// ページサイズは A4 固定（@page の size 指定は未対応の実験仕様）です。
+func LoadHTML(path string) (*Document, error) {
+	p, err := ParseFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return defaultRenderer.Layout(p)
+}
+
+// Layout は p のシート解決・スタイル計算・レイアウトを行い、描画用に記録します。
+func (r *Renderer) Layout(p *Parsed) (*Document, error) {
+	fonts, err := r.fontSet()
+	if err != nil {
+		return nil, err
+	}
+	doc, baseDir := p.Doc, p.BaseDir
+	sheets, err := css.ResolveSheets(doc, baseDir, baseDir, false)
+	if err != nil {
+		return nil, err
 	}
 	wc := &warn.Collector{}
 	styles := css.ComputeStylesW(doc, sheets, wc)
@@ -154,9 +199,13 @@ func (b *builder) record(p *layout.Page) (*Page, error) {
 	// ページ背景（白）
 	b.fillRect(ops, 0, 0, p.Width, p.Height, color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff})
 	editors := editorNodes(p.Controls)
+	var txt strings.Builder
 	for _, it := range p.Items {
-		if ti, ok := it.(layout.TextItem); ok && replacedByEditor(editors, ti) {
-			continue // ビューアが Gio の Editor を重ねて描く
+		if ti, ok := it.(layout.TextItem); ok {
+			txt.WriteString(ti.Text)
+			if replacedByEditor(editors, ti) {
+				continue // ビューアが Gio の Editor を重ねて描く
+			}
 		}
 		if ri, ok := it.(layout.RectItem); ok && isCheckMark(ri) {
 			continue // ビューアが状態に応じて印を描く
@@ -168,7 +217,7 @@ func (b *builder) record(p *layout.Page) (*Page, error) {
 		b.clips = b.clips[:len(b.clips)-1]
 		s.Pop()
 	}
-	return &Page{Width: p.Width, Height: p.Height, Call: rec.Stop(), Links: p.Links, Controls: p.Controls, ops: ops}, nil
+	return &Page{Width: p.Width, Height: p.Height, Call: rec.Stop(), Links: p.Links, Controls: p.Controls, Text: txt.String(), ops: ops}, nil
 }
 
 // EditorBacked は、ビューアがエンジンの静的描画の代わりに Gio の Editor で
