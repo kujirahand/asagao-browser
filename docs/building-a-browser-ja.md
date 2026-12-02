@@ -160,6 +160,8 @@ F-3 では、送信ボタンが押されたときに「ブラウザが何を送�
 
 - ウィンドウの余白（Issue #58）: ページ領域の四方に 8dp の余白を空け、内容がウィンドウの端にくっつかないようにした（外側のグレー背景が枠に見える）。ページの拡大率は余白を引いた幅で計算し、select のドロップダウンのウィンドウ座標にも同じ余白を加えている
 
+- Web Storage（Issue #62）: スクリプトから `localStorage` と `sessionStorage` が使える。`getItem` / `setItem` / `removeItem` / `clear` / `key` / `length` に加え、名前付きプロパティ（`localStorage.name`、`Object.keys`）にも対応し、同名のキーを保存してもメソッドが優先される。領域はオリジンごとで挿入順を保ち、上限は 5MiB（超える保存は QuotaExceededError を投げる）。データは `internal/webstorage` が持ち、local はクッキーと同じ場所の `localstorage.json` へ永続化（デバウンス付きの原子的書き込み、0600。`ASAGAO_STORAGE_FILE` で場所を変更可）、session はプロセス内（タブセッション）にだけ残る。オリジンの決め方は `location` と同じで、タプルオリジンはその直列化、`file:` ページは1つのバケットを共有し、`about:blank` は独立
+
 Issue #2 の計画（P0〜J-5）は完了しました。
 
 バイナリの大きさは、ネットワーク対応の時点で 17.4MB（strip 後 12.4MB、gzip 後 5.1MB）でした。
@@ -200,6 +202,7 @@ Issue #2 の計画（P0〜J-5）は完了しました。
 | ツールバーとアドレスバー（Issue #53、PR #55） | Muse | — |
 | ページ分割の廃止（Issue #54、PR #59） | Muse（初版）、クジラさんがエンジン側の Continuous 方式に作り替え | — |
 | ウィンドウの余白（Issue #58、PR #65） | Muse | — |
+| Web Storage: localStorage / sessionStorage（Issue #62、PR #63） | Muse | — |
 | J-0 scripting の境界と asagao_js タグ（PR #43） | Claude Code Sonnet | Muse（検証） |
 
 通して、Muse（全体を進めるエージェント）が委任の指示書を書き、結果の検証（テスト、ミューテーションテスト、コードの読み直し、ヘッドレス X サーバーでの画面確認）、実装者やレビュアーの誤りの修正、マージと記録を担いました。形になった分担は、実装は Sonnet、重いレビューは Sol、手早いレビューは Terra、計画は Opus。そしてレビュアーの言うままに直すことはせず、指摘は必ず裏取りしてから反映する、という進め方です。

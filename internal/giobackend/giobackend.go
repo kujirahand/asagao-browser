@@ -37,6 +37,7 @@ import (
 	"github.com/kujirahand/html2pdf-go/internal/scripting"
 	"github.com/kujirahand/html2pdf-go/internal/text"
 	"github.com/kujirahand/html2pdf-go/internal/warn"
+	"github.com/kujirahand/html2pdf-go/internal/webstorage"
 )
 
 // Page は記録済み描画オペレーションを持つ1ページです。
@@ -81,6 +82,51 @@ type Parsed struct {
 	Session *scripting.Session
 }
 
+var (
+	storageMu sync.Mutex
+	storage   *webstorage.Store
+)
+
+// DefaultStorage returns the process-wide store behind
+// localStorage and sessionStorage. The local areas persist to
+// os.UserConfigDir()/asagao-browser/localstorage.json; the
+// ASAGAO_STORAGE_FILE environment variable overrides the path
+// (empty keeps everything in memory). If the file cannot be used,
+// storage silently falls back to memory only.
+func DefaultStorage() *webstorage.Store {
+	storageMu.Lock()
+	defer storageMu.Unlock()
+	if storage != nil {
+		return storage
+	}
+	path, ok := os.LookupEnv("ASAGAO_STORAGE_FILE")
+	if !ok {
+		if dir, err := os.UserConfigDir(); err == nil {
+			path = filepath.Join(dir, "asagao-browser", "localstorage.json")
+		}
+	}
+	s, err := webstorage.Open(path)
+	if err != nil {
+		log.Printf("webstorage: %v (using memory only)", err)
+		s = webstorage.Memory()
+	}
+	storage = s
+	return storage
+}
+
+// FlushStorage writes any pending localStorage data to disk. The
+// viewer calls it on exit; the store also saves on its own debounce.
+func FlushStorage() {
+	storageMu.Lock()
+	s := storage
+	storageMu.Unlock()
+	if s != nil {
+		if err := s.Flush(); err != nil {
+			log.Printf("webstorage flush: %v", err)
+		}
+	}
+}
+
 // ParseFile は HTML ファイルを読み、パースし、スクリプトを実行します
 // （有効なビルドのみ）。スクリプトが有効なときは <noscript> も取り除きます。
 // スクリプトから見える location はそのファイルの file: URL です。
@@ -112,7 +158,7 @@ func ParseFileAt(path string, pageURL *url.URL) (*Parsed, error) {
 	if err != nil {
 		return nil, err
 	}
-	session := scripting.NewSession(doc, pageURL, func(level, text string) {
+	session := scripting.NewSession(doc, pageURL, DefaultStorage(), func(level, text string) {
 		log.Printf("JS %s: %s", level, text)
 	})
 	if scripting.New().Enabled() {
@@ -236,7 +282,6 @@ type builder struct {
 }
 
 const a4Height = 841.89
-
 
 func (b *builder) record(p *layout.Page) (*Page, error) {
 	ops := new(op.Ops)

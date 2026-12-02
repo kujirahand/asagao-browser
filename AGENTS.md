@@ -51,6 +51,7 @@
 | `internal/scripting/` | スクリプト実行の境界。`Engine` インターフェース（現状は `Enabled()` のみ）と `New()` を置く。ビルドタグなしでは常に無効。`asagao_js` タグ（`js` は GOOS=js と衝突するため使えない）を付けると J-1 以降で goja 実装になるが、現状は同じく無効なスタブ。goja がタグなしビルドに入らないことは `scripts/check-no-goja.sh`（`just check-deps`）が確認する |
 | `internal/dom/` | HTML のパースと文書ツリーの構築 |
 | `internal/form/` | フォーム送信の entry list 構築と符号化（urlencoded / text/plain）。送信（ネットワーク）はしない。`state.go` は checkbox / radio のチェック状態モデル（`State`。初期状態は checked 属性、`Click` で反転／グループ排他、`Edits` で変更分だけを返す）で、ビューアから独立している |
+| `internal/webstorage/` | Web Storage（localStorage / sessionStorage）の保存領域。オリジンごとの挿入順マップ（`Area`、上限 5MiB）を持ち、local は JSON ファイルへデバウンス付きで原子的に保存（0600）、session はメモリのみ。JS との結合は `internal/scripting` 側 |
 | `internal/css/` | CSS のパース、セレクタ照合、カスケード、計算済みスタイルの生成。`supported.go` は警告用の対応一覧 |
 | `internal/warn/` | 警告の集計とソート |
 | `warn.go` | 警告の公開 API と収集処理 |

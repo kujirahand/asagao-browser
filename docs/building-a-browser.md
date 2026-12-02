@@ -160,6 +160,8 @@ Working:
 
 - Window padding (Issue #58): the page area is inset by 8dp on every side, so content no longer touches the window edges and the gray backdrop shows as a frame. The page scale uses the inset width, and the select drop-down's window coordinates add the same inset
 
+- Web Storage (Issue #62): scripts get `localStorage` and `sessionStorage` with the full Storage surface — `getItem` / `setItem` / `removeItem` / `clear` / `key` / `length` plus named property access (`localStorage.name`, `Object.keys`), where the methods win over a stored key of the same name. Areas are per origin and insertion-ordered, capped at 5 MiB (setting past the cap throws a QuotaExceededError). Data lives in `internal/webstorage`: local areas persist to `localstorage.json` next to the cookie file (debounced atomic writes, mode 0600; `ASAGAO_STORAGE_FILE` overrides the path), session areas live in memory for the process, which is the tab session. Origins follow `location`: tuple origins as serialized, all `file:` pages share one bucket, `about:blank` is its own
+
 The Issue #2 plan (P0 through J-5) is complete.
 
 The binary size, measured when networking landed, was 17.4MB (12.4MB stripped, 5.1MB gzipped).
@@ -200,6 +202,7 @@ This project itself is an experiment in delegating work to AI models, so who did
 | Toolbar and address bar (Issue #53, PR #55) | Muse | — |
 | No pagination (Issue #54, PR #59) | Muse (first version), reworked by kujirahand into the engine-level Continuous design | — |
 | Window padding (Issue #58, PR #65) | Muse | — |
+| Web Storage: localStorage / sessionStorage (Issue #62, PR #63) | Muse | — |
 | J-0 scripting boundary and the asagao_js tag (PR #43) | Claude Code Sonnet | Muse (verification) |
 
 Throughout, Muse (the coordinating agent) wrote the delegation briefs, verified every result (tests, mutation testing, reading the code, on-screen checks in a headless X server), fixed what the implementer or a reviewer got wrong, and handled merging and the records. The pattern that emerged: implementation by Sonnet, hard reviews by Sol, quick reviews by Terra, the plan by Opus — and no finding merged on a reviewer's say-so alone.

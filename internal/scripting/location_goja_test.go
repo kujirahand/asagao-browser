@@ -12,7 +12,7 @@ import (
 func TestLocationGlobal(t *testing.T) {
 	u, _ := url.Parse("https://example.com:8443/dir/page.html?q=1#sec")
 	logs := &syncLog{}
-	s := startSession(parseDoc(t, `<p>x</p>`), u, logs.add, newFakeClock(), 5*time.Second, defaultMemLimit)
+	s := startSession(parseDoc(t, `<p>x</p>`), u, nil, logs.add, newFakeClock(), 5*time.Second, defaultMemLimit)
 	defer s.close()
 	s.run([]Script{{Name: "inline", Source: `
 		console.log(location.href, location.protocol, location.host, location.hostname,
@@ -39,7 +39,7 @@ func TestLocationGlobal(t *testing.T) {
 // defines location (Issue #56: "location is not defined").
 func TestLocationAboutBlank(t *testing.T) {
 	logs := &syncLog{}
-	s := startSession(parseDoc(t, `<p>x</p>`), nil, logs.add, newFakeClock(), 5*time.Second, defaultMemLimit)
+	s := startSession(parseDoc(t, `<p>x</p>`), nil, nil, logs.add, newFakeClock(), 5*time.Second, defaultMemLimit)
 	defer s.close()
 	s.run([]Script{{Name: "inline", Source: `console.log(typeof location, location.href, location.origin)`}})
 	if got, want := logs.String(), "log: object about:blank null"; got != want {

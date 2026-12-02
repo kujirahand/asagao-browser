@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"github.com/kujirahand/html2pdf-go/internal/dom"
+	"github.com/kujirahand/html2pdf-go/internal/webstorage"
 )
 
 // Script is one piece of code to run.
@@ -76,11 +77,12 @@ type Session struct {
 }
 
 // NewSession returns a Session for doc. pageURL is the document URL that
-// scripts see as location and document.URL; nil means about:blank. log
-// receives console output and errors; level is "log", "info", "warn" or
+// scripts see as location and document.URL; nil means about:blank. store
+// backs localStorage and sessionStorage (nil keeps both in memory only).
+// log receives console output and errors; level is "log", "info", "warn" or
 // "error". The caller must call Close when the page goes away.
-func NewSession(doc *dom.Document, pageURL *url.URL, log func(level, text string)) *Session {
-	return &Session{impl: newSession(doc, pageURL, log)}
+func NewSession(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, log func(level, text string)) *Session {
+	return &Session{impl: newSession(doc, pageURL, store, log)}
 }
 
 // Run executes scripts in order as one job and waits for it to finish. An

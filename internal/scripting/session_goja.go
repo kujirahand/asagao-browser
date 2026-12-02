@@ -16,6 +16,7 @@ import (
 	"github.com/dop251/goja"
 
 	"github.com/kujirahand/html2pdf-go/internal/dom"
+	"github.com/kujirahand/html2pdf-go/internal/webstorage"
 )
 
 // gojaSession is a Session implementation on goja. One goroutine (loop)
@@ -25,6 +26,7 @@ import (
 type gojaSession struct {
 	doc     *dom.Document
 	pageURL *url.URL
+	store   *webstorage.Store
 	log     func(level, text string)
 	clk     clock
 
@@ -66,9 +68,12 @@ type listener struct {
 }
 
 // startSession builds the runtime and starts the loop.
-func startSession(doc *dom.Document, pageURL *url.URL, log func(level, text string), clk clock, timeLimit time.Duration, memLimit uint64) *gojaSession {
+func startSession(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, log func(level, text string), clk clock, timeLimit time.Duration, memLimit uint64) *gojaSession {
+	if store == nil {
+		store = webstorage.Memory()
+	}
 	s := &gojaSession{
-		doc: doc, pageURL: pageURL, log: log, clk: clk,
+		doc: doc, pageURL: pageURL, store: store, log: log, clk: clk,
 		timeLimit: timeLimit, memLimit: memLimit,
 		jobs: make(chan func()), quit: make(chan struct{}), done: make(chan struct{}),
 		vm:        goja.New(),
@@ -101,6 +106,7 @@ func (s *gojaSession) install() {
 	s.b = installDocument(vm, s.doc, func(o *goja.Object, n *dom.Node) { s.addEventMethods(o, n) })
 	s.addEventMethods(s.b.doc, s.docNode)
 	s.installLocation()
+	s.installStorage()
 
 	vm.Set("setTimeout", func(call goja.FunctionCall) goja.Value {
 		fn, ok := goja.AssertFunction(call.Argument(0))
