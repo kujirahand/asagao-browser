@@ -148,3 +148,86 @@ func TestTextItemMixedOutlineAndEmoji(t *testing.T) {
 		t.Fatal("expected a bitmap alongside the text outlines")
 	}
 }
+
+func TestPageDrawLazyBands(t *testing.T) {
+	dir := t.TempDir()
+	long := "<!DOCTYPE html><html><body>" + strings.Repeat("<p>line of text here</p>", 120) + "</body></html>"
+	p := filepath.Join(dir, "long.html")
+	if err := os.WriteFile(p, []byte(long), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := LoadHTML(p)
+	if err != nil {
+		if strings.Contains(err.Error(), "font") {
+			t.Skipf("LoadHTML unavailable (fonts?): %v", err)
+		}
+		t.Fatal(err)
+	}
+	page := doc.Pages[0]
+	if len(page.bands) != 0 {
+		t.Fatalf("bands recorded eagerly = %d, want 0", len(page.bands))
+	}
+
+	var ops op.Ops
+	page.Draw(&ops, 0, 500)
+	if len(page.bands) != 2 || page.bands[0] == nil || page.bands[1] == nil {
+		t.Fatalf("bands after Draw(0, 500) = %v, want only bands 0 and 1", page.bands)
+	}
+	b0 := page.bands[0]
+	page.Draw(&ops, 0, 500)
+	if page.bands[0] != b0 {
+		t.Fatal("band 0 was re-recorded instead of reused from cache")
+	}
+
+	page.Draw(&ops, 1000, 1200)
+	if page.bands[2] != nil {
+		t.Fatal("band 2 should not be recorded when drawing [1000, 1200]")
+	}
+	if page.bands[3] == nil || page.bands[4] == nil {
+		t.Fatalf("bands 3 and 4 should be recorded for [1000, 1200], got %v", page.bands)
+	}
+
+	// Out-of-bounds ranges should be no-ops.
+	before := len(page.bands)
+	page.Draw(&ops, -200, 0)
+	page.Draw(&ops, page.Height, page.Height+500)
+	if len(page.bands) != before {
+		t.Fatalf("out-of-bounds Draw recorded new bands: %d -> %d", before, len(page.bands))
+	}
+}
+
+func TestPageDrawClipCulling(t *testing.T) {
+	b := &builder{
+		glyphs:   map[glyphKey][]text.Segment{},
+		images:   map[string]paint.ImageOp{},
+		emojiOps: map[*text.EmojiGlyph]paint.ImageOp{},
+		svgSrc:   map[string]svgSource{},
+	}
+	page := &Page{
+		Width:   600,
+		Height:  1024,
+		builder: b,
+		bands:   map[int]*pageBand{},
+		items: []layout.Item{
+			// Clip completely above band 2 ([512, 768]) with nested clip.
+			layout.ClipItem{X: 0, Y: 10, W: 100, H: 100},
+			layout.ClipItem{X: 10, Y: 20, W: 50, H: 50},
+			layout.RectItem{X: 10, Y: 20, W: 50, H: 50},
+			layout.ClipItem{End: true},
+			layout.ClipItem{End: true},
+			// Clip overlapping band 2.
+			layout.ClipItem{X: 0, Y: 500, W: 200, H: 200},
+			layout.LineItem{X1: 10, Y1: 0, X2: 10, Y2: 1000, LineWidth: 2, Style: "dashed"},
+			layout.LineItem{X1: 20, Y1: 0, X2: 20, Y2: 1000, LineWidth: 2, Style: "dotted"},
+			layout.ClipItem{End: true},
+		},
+	}
+	var ops op.Ops
+	page.Draw(&ops, 512, 768)
+	if len(page.bands) != 1 || page.bands[2] == nil {
+		t.Fatalf("bands = %v, want only band 2", page.bands)
+	}
+	if len(b.clips) != 0 {
+		t.Fatalf("leaked clips = %d, want 0", len(b.clips))
+	}
+}

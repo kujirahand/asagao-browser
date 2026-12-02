@@ -835,6 +835,7 @@ func run(w *app.Window, first loadedPage) error {
 			gtx.Constraints.Max.X -= 2 * padPx
 			gtx.Constraints.Max.Y -= barPx + padPx
 			doc := st.page.doc
+			viewH := gtx.Constraints.Max.Y
 			list.Layout(gtx, len(doc.Pages), func(gtx layout.Context, i int) layout.Dimensions {
 				page := doc.Pages[i]
 				winW := gtx.Constraints.Max.X
@@ -844,7 +845,9 @@ func run(w *app.Window, first loadedPage) error {
 				const gap = 16
 				gtx.Constraints = layout.Exact(image.Pt(winW, pageH+gap))
 				s := op.Affine(f32.Affine2D{}.Scale(f32.Pt(0, 0), f32.Pt(k, k))).Push(gtx.Ops)
-				page.Call.Add(gtx.Ops)
+				listOriginY := pageOriginY(doc, list.Position.First, list.Position.Offset, i, winW)
+				visMinY, visMaxY := visibleYRange(listOriginY, viewH, k)
+				page.Draw(gtx.Ops, visMinY, visMaxY)
 				for _, c := range st.byPage[i] {
 					l := c.link
 					r := clip.Rect{
@@ -860,7 +863,7 @@ func run(w *app.Window, first loadedPage) error {
 				st.layoutButtons(gtx, i)
 				st.layoutSubmits(gtx, i)
 				st.layoutControls(gtx, shaper, i, textM, selectM)
-				originY := pageOriginY(doc, list.Position.First, list.Position.Offset, i, winW) + barPx + padPx
+				originY := listOriginY + barPx + padPx
 				st.layoutSelects(gtx, shaper, i, k, padPx, originY, textM)
 				s.Pop()
 				return layout.Dimensions{Size: image.Pt(winW, pageH+gap)}
@@ -871,4 +874,14 @@ func run(w *app.Window, first loadedPage) error {
 			e.Frame(gtx.Ops)
 		}
 	}
+}
+
+// visibleYRange は、リスト領域の上端を 0 としたページの開始位置 originY（px）、
+// リスト領域の高さ viewH（px）、拡大率 k（px/pt）から、ページ座標（pt）での
+// 表示範囲 [minY, maxY] を返します。
+func visibleYRange(originY, viewH int, k float32) (minY, maxY float64) {
+	if k <= 0 || viewH <= 0 {
+		return 0, 0
+	}
+	return float64(-originY) / float64(k), float64(-originY+viewH) / float64(k)
 }
