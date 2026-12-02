@@ -84,4 +84,20 @@ cat hello.html | html2pdf -o - > hello.pdf
 - 見た目を変える: `<style>` の中身を変えます。使える HTML 要素と CSS は [reference-ja.md](reference-ja.md) に一覧があります
 - 改ページする: 次のページを始めたい位置に `<page-break></page-break>` を置きます（例: `<p>Page 1</p><page-break></page-break><p>Page 2</p>`）。先頭・末尾・連続した `<page-break>` で空白ページはできません
 - Go のプログラムから使う: [ライブラリガイド](library-ja.md)を見てください
-- 実例を見る: [examples/](../examples/) に住所録、領収書、イベント案内状、コンサートチケット、カフェメニュー、名刺、カレンダー、搭乗券、議事録、レシピなどのサンプル文書（HTML と Markdown、日英両版）があります。`just examples` で全てを `examples/pdf/` に PDF 化できます
+- [examples/](../examples/) に日本語と英語の HTML・Markdown サンプルがあります。
+
+## ブラウザで Web ページを開く
+
+リポジトリのルートで `just build` を実行してブラウザをビルドします。実行ファイルの最初の引数に URL を渡すと、そのページがブラウザのウィンドウで開きます。
+
+```sh
+just build
+./bin/asagao-browser https://example.com
+```
+
+ローカルの HTML ファイルを開くには、URL の代わりにファイルのパスを渡します。
+
+```sh
+# Show local HTML file
+./bin/asagao-browser sample/sample.html
+```
