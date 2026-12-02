@@ -35,7 +35,7 @@ For the full list of `Options` fields, see [reference.md](reference.md).
 
 ## 2. Converting HTML
 
-`html2pdf.Convert` takes HTML bytes and writes the PDF to an `io.Writer`. To get PNG images instead of a PDF, use `html2pdf.ConvertPNG(src, opts, scale)`, which returns one PNG per page. Each page is rasterized at `scale` times the 72-dpi point size (a value of 0 or less means 2, i.e. 144 dpi).
+`html2pdf.Convert` takes HTML bytes and writes the PDF to an `io.Writer`. To get PNG images instead of a PDF, use `html2pdf.ConvertPNG(src, opts, scale)`, which returns one PNG per page. Each page is rasterized at `scale` times the 72-dpi point size (a value of 0 or less means 2, i.e. 144 dpi). `html2pdf.ConvertSVG(src, opts)` likewise returns one SVG document per page, with text written as `<text>` elements.
 
 ## 3. Converting Markdown
 

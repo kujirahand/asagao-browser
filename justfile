@@ -15,6 +15,8 @@ build:
     go build -o bin/html2pdf ./cmd/html2pdf
     # ブラウザ
     go build -tags 'novulkan browser asagao_js' -o bin/asagao-browser ./cmd/gio-viewer
+    # ヘッドレス描画コマンド（GUI なし、JavaScript 有効）
+    go build -tags asagao_js -o bin/asagao-render ./cmd/asagao-render
 
 # アサガオブラウザ本体を JavaScript なしでビルド
 build_nojs:

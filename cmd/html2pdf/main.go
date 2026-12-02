@@ -66,14 +66,17 @@ func reorderArgs(args []string) []string {
 // pngPaths returns the file names for n PNG pages: output with its extension
 // replaced by .png for a single page, or with -1, -2, ... inserted before
 // .png for several.
-func pngPaths(output string, n int) []string {
+func pngPaths(output string, n int) []string { return pagePaths(output, ".png", n) }
+
+// pagePaths is pngPaths for any page file extension ext (".png", ".svg").
+func pagePaths(output, ext string, n int) []string {
 	base := strings.TrimSuffix(output, filepath.Ext(output))
 	if n == 1 {
-		return []string{base + ".png"}
+		return []string{base + ext}
 	}
 	paths := make([]string, n)
 	for i := range paths {
-		paths[i] = fmt.Sprintf("%s-%d.png", base, i+1)
+		paths[i] = fmt.Sprintf("%s-%d%s", base, i+1, ext)
 	}
 	return paths
 }
@@ -82,7 +85,12 @@ func pngPaths(output string, n int) []string {
 // files already written by earlier jobs; if any name is in it, nothing is
 // written. The names written are added to it.
 func writePNGs(output string, pages [][]byte, written map[string]bool) error {
-	paths := pngPaths(output, len(pages))
+	return writePages(output, ".png", pages, written)
+}
+
+// writePages is writePNGs for any page file extension ext.
+func writePages(output, ext string, pages [][]byte, written map[string]bool) error {
+	paths := pagePaths(output, ext, len(pages))
 	keys := make([]string, len(paths))
 	for i, path := range paths {
 		keys[i] = pngKey(path)
@@ -109,18 +117,22 @@ func pngKey(path string) string {
 }
 
 // resolveFormat decides the output format: an explicit -format wins;
-// without one, a .png output name selects PNG and anything else PDF.
+// without one, a .png output name selects PNG, .svg selects SVG and anything
+// else PDF.
 func resolveFormat(format, output string) (string, error) {
 	switch format {
-	case "pdf", "png":
+	case "pdf", "png", "svg":
 		return format, nil
 	case "":
-		if strings.EqualFold(filepath.Ext(output), ".png") {
+		switch {
+		case strings.EqualFold(filepath.Ext(output), ".png"):
 			return "png", nil
+		case strings.EqualFold(filepath.Ext(output), ".svg"):
+			return "svg", nil
 		}
 		return "pdf", nil
 	default:
-		return "", fmt.Errorf("unknown -format %q (want pdf or png)", format)
+		return "", fmt.Errorf("unknown -format %q (want pdf, png or svg)", format)
 	}
 }
 
@@ -129,7 +141,7 @@ func mmToPt(mm float64) float64 { return mm * 72 / 25.4 }
 
 func main() {
 	out := flag.String("o", "", "output path or existing directory; - writes to stdout (default: input with .pdf extension, or output.pdf for stdin or -e)")
-	format := flag.String("format", "", "output format: pdf or png (default: png when the -o name ends in .png, otherwise pdf; png writes one file per page, name-1.png, name-2.png, ...)")
+	format := flag.String("format", "", "output format: pdf, png or svg (default: png when the -o name ends in .png, svg when it ends in .svg, otherwise pdf; png and svg write one file per page, name-1.png, name-2.png, ...)")
 	pngScale := flag.Float64("png-scale", 2, "rasterization scale for -format png (2 = 144 dpi)")
 	pageSize := flag.String("page-size", "A4", "page size, e.g. A4, B5, Letter, Legal (the default is not explicit: omit this flag to let @page set the size)")
 	pageWidth := flag.Float64("page-width", 0, "page width in millimetres (overrides -page-size width; 0 keeps the named size)")
@@ -163,7 +175,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "       html2pdf [flags] -e '<html>'")
 		fmt.Fprintln(os.Stderr, "Use - for stdin, or omit input when stdin is piped; -o - writes to stdout.")
 		fmt.Fprintln(os.Stderr, "Multiple files are converted independently; failures are reported and remaining files continue.")
-		fmt.Fprintln(os.Stderr, "With multiple inputs, -o must be an existing directory. Multi-page PNG cannot go to stdout.")
+		fmt.Fprintln(os.Stderr, "With multiple inputs, -o must be an existing directory. Multi-page PNG or SVG cannot go to stdout.")
 		flag.PrintDefaults()
 	}
 	flag.CommandLine.Parse(reorderArgs(os.Args[1:]))
@@ -173,8 +185,8 @@ func main() {
 		return
 	}
 
-	if *format != "" && *format != "pdf" && *format != "png" {
-		fmt.Fprintf(os.Stderr, "html2pdf: unknown -format %q (want pdf or png)\n", *format)
+	if *format != "" && *format != "pdf" && *format != "png" && *format != "svg" {
+		fmt.Fprintf(os.Stderr, "html2pdf: unknown -format %q (want pdf, png or svg)\n", *format)
 		os.Exit(2)
 	}
 
@@ -199,8 +211,8 @@ func main() {
 		os.Exit(2)
 	}
 	for _, job := range jobs {
-		if f, _ := resolveFormat(*format, job.Output); f == "png" {
-			if err := cliio.CheckPNGOutputs(jobs); err != nil {
+		if f, _ := resolveFormat(*format, job.Output); f == "png" || f == "svg" {
+			if err := cliio.CheckPageOutputs(jobs, "."+f, strings.ToUpper(f)); err != nil {
 				fmt.Fprintf(os.Stderr, "html2pdf: %v\n", err)
 				os.Exit(2)
 			}
@@ -277,18 +289,22 @@ func main() {
 		} else {
 			src, err = os.ReadFile(job.Input)
 		}
-		if err == nil && outFormat == "png" {
+		if err == nil && (outFormat == "png" || outFormat == "svg") {
 			var pages [][]byte
-			pages, err = html2pdf.ConvertPNG(src, opts, *pngScale)
+			if outFormat == "png" {
+				pages, err = html2pdf.ConvertPNG(src, opts, *pngScale)
+			} else {
+				pages, err = html2pdf.ConvertSVG(src, opts)
+			}
 			if err == nil {
 				if job.Output == "-" {
 					if len(pages) != 1 {
-						err = fmt.Errorf("cannot write a multi-page PNG to stdout (got %d pages)", len(pages))
+						err = fmt.Errorf("cannot write a multi-page %s to stdout (got %d pages)", strings.ToUpper(outFormat), len(pages))
 					} else {
 						_, err = os.Stdout.Write(pages[0])
 					}
 				} else {
-					err = writePNGs(job.Output, pages, writtenPNGs)
+					err = writePages(job.Output, "."+outFormat, pages, writtenPNGs)
 				}
 			}
 		} else if err == nil {

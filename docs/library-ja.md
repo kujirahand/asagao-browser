@@ -35,7 +35,7 @@ func main() {
 
 ## 2. HTML の変換
 
-`html2pdf.Convert` は HTML のバイト列を受け取り、PDF を `io.Writer` に書き出します。PDF の代わりに PNG 画像が欲しいときは `html2pdf.ConvertPNG(src, opts, scale)` を使います。ページごとの PNG を返します。各ページは 72dpi のポイントサイズの `scale` 倍で描画されます（0 以下なら 2、つまり 144dpi）。
+`html2pdf.Convert` は HTML のバイト列を受け取り、PDF を `io.Writer` に書き出します。PDF の代わりに PNG 画像が欲しいときは `html2pdf.ConvertPNG(src, opts, scale)` を使います。ページごとの PNG を返します。各ページは 72dpi のポイントサイズの `scale` 倍で描画されます（0 以下なら 2、つまり 144dpi）。`html2pdf.ConvertSVG(src, opts)` も同様に、ページごとの SVG 文書を返します。文字は `<text>` 要素で書きます。
 
 ## 3. Markdown の変換
 

@@ -14,6 +14,11 @@ func TestResolveFormat(t *testing.T) {
 		{"", "a.txt", "pdf", false},
 		{"png", "a.pdf", "png", false},
 		{"pdf", "a.png", "pdf", false},
+		{"", "a.svg", "svg", false},
+		{"", "a.SVG", "svg", false},
+		{"svg", "a.pdf", "svg", false},
+		{"svg", "a.png", "svg", false},
+		{"pdf", "a.svg", "pdf", false},
 		{"gif", "a.png", "", true},
 		{"gif", "a.pdf", "", true},
 	}

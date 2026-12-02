@@ -101,6 +101,62 @@ GUI のプラットフォームライブラリなしで実行できます。
 
 引数にはローカルの HTML ファイルか http/https の URL を指定します。
 
+## ヘッドレス描画（asagao-render）
+
+`asagao-render` は、ウィンドウを開かずにページを読み込み、JavaScript を
+実行し、落ち着くまで待ってから結果を書き出します。スクリプトで組み立てる
+ページが実際にどう見えるかを、スクリプトや AI エージェントから確認する
+ために使います。ローダー、スクリプトエンジン、レイアウトはビューアと
+共通ですが、GUI ライブラリも `browser` タグも要りません。
+
+```sh
+go build -tags asagao_js -o bin/asagao-render ./cmd/asagao-render
+```
+
+`just build` でも一緒にビルドされます。JavaScript の実行には `asagao_js`
+タグが必要です。タグなしでも動きますが、HTML そのままの状態で描画します
+（標準エラーに `JS: disabled`、有効なら `JS: enabled` と出ます）。
+
+```sh
+asagao-render page.html                         # page.png（2 倍スケール）
+asagao-render https://example.com/ -o out.png
+asagao-render page.html -o out.svg              # 文字列ごとに <text>
+asagao-render page.html -format svg -svg-text outline -o out.svg
+asagao-render page.html -format text -o -       # アイテム一覧を標準出力へ
+asagao-render page.html -format json -debug     # 詳細付きの page.json
+asagao-render page.html -format dom -o -        # スクリプト実行後の DOM
+```
+
+- 入力はローカルファイルか http/https の URL です。URL はビューアと同じ
+  ローダー（永続クッキーと HTTP キャッシュ）で読み込み、ダウンロードに
+  失敗したサブリソースは標準エラーに `RESOURCE FAILED <url>` と出します。
+  クッキー、キャッシュ、Web Storage はビューアと共有で、ページからは
+  ビューアと同じプロファイルに読み書きすることになります。
+- `-format` は `png`（既定）、`svg`、`text`、`dom`、`json` です。省略時は
+  `-o` の拡張子で決まります（`.svg`、`.txt`、`.html`、`.json`）。`-o` を
+  省略すると入力名から決まる名前（`page.png`、`page.svg`、`page.txt`、
+  `page.json`、`page.dom.html`）になり、`-o -` は標準出力へ書きます。
+  複数ページ（png、svg）は `name-1.png`、`name-2.png`、… に書き出し、
+  標準出力には出せません。
+- ページをパースしたあと、スクリプトエンジンを 50ms ごとに確認し、
+  `-settle`（既定 300ms）の間スクリプトのジョブ（タイマー、イベント、
+  fetch のコールバック）が一度も動かなければ完了とみなします。
+  `-timeout`（既定 10 秒）を過ぎてもスクリプトが動き続けていれば、警告を
+  出してその時点の状態で描画します。そのため、`-settle` より遅く発火する
+  タイマーは取りこぼします。そういうページでは `-settle` を長くしてください。
+- `-scale` は PNG のスケールです（既定 2、つまり 144 dpi）。`-svg-text` は
+  `text`（既定。`<text>` 要素で、選択できますがフォントに依存します）か
+  `outline`（どこでも同じ見た目になるグリフのパス）です。SVG ではカラー
+  絵文字も通常のグリフとして描き、ページの背景は常に白です。
+- `-debug` を付けると、SVG の各アイテムを `<g data-item-index
+  data-item-type>`（文字には `data-text` も）で包み、text と JSON の一覧
+  にはアイテムのフォームコントロールなどの詳細を加えます。
+- ページはビューアと同じく、1 枚の連続したページとしてレイアウトします。
+
+`html2pdf` も `-format svg` で SVG を書き出せます（1 ページ 1 ファイルで
+`out-1.svg`、`out-2.svg`、…。1 ページだけなら `out.svg`）。ライブラリには
+`html2pdf.ConvertSVG` があります。
+
 ## 仕組み
 
 - HTML/CSS のレイアウトエンジンは html2pdf-go で、このリポジトリの
