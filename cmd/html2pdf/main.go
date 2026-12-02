@@ -211,8 +211,8 @@ func main() {
 		os.Exit(2)
 	}
 	for _, job := range jobs {
-		if f, _ := resolveFormat(*format, job.Output); f == "png" {
-			if err := cliio.CheckPNGOutputs(jobs); err != nil {
+		if f, _ := resolveFormat(*format, job.Output); f == "png" || f == "svg" {
+			if err := cliio.CheckPageOutputs(jobs, "."+f, strings.ToUpper(f)); err != nil {
 				fmt.Fprintf(os.Stderr, "html2pdf: %v\n", err)
 				os.Exit(2)
 			}

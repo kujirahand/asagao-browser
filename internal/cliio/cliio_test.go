@@ -40,6 +40,21 @@ func TestCheckPNGOutputs(t *testing.T) {
 	}
 }
 
+func TestCheckPageOutputsSVG(t *testing.T) {
+	// The .svg variant guards .svg inputs the way the .png one guards .png.
+	jobs := []Job{{Input: "diagram.svg", Output: "diagram.pdf"}}
+	if err := CheckPageOutputs(jobs, ".svg", "SVG"); err == nil {
+		t.Fatal("expected an overwrite error for a .svg input")
+	}
+	if err := CheckPageOutputs(jobs, ".png", "PNG"); err != nil {
+		t.Fatalf("png check must ignore a .svg input: %v", err)
+	}
+	jobs = []Job{{Input: "a.html", Output: "a.pdf"}, {Input: "b.html", Output: "a-1.pdf"}}
+	if err := CheckPageOutputs(jobs, ".svg", "SVG"); err == nil {
+		t.Fatal("expected a collision error for numbered svg outputs")
+	}
+}
+
 func TestPlan(t *testing.T) {
 	dir := t.TempDir()
 	for _, tc := range []struct {

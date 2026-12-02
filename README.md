@@ -133,6 +133,8 @@ asagao-render page.html -format dom -o -        # DOM after the scripts ran
 - Input is a local file or an http/https URL. A URL goes through the
   viewer's loader (persistent cookies and HTTP cache); subresources that
   fail to download are reported on stderr as `RESOURCE FAILED <url>`.
+  Cookies, the cache and Web Storage are shared with the viewer, so a
+  page can read and write the same profile the viewer uses.
 - `-format` is `png` (default), `svg`, `text`, `dom` or `json`; without it
   the `-o` extension decides (`.svg`, `.txt`, `.html`, `.json`). Without
   `-o` the output is named after the input (`page.png`, `page.svg`,

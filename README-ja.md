@@ -130,6 +130,8 @@ asagao-render page.html -format dom -o -        # スクリプト実行後の DO
 - 入力はローカルファイルか http/https の URL です。URL はビューアと同じ
   ローダー（永続クッキーと HTTP キャッシュ）で読み込み、ダウンロードに
   失敗したサブリソースは標準エラーに `RESOURCE FAILED <url>` と出します。
+  クッキー、キャッシュ、Web Storage はビューアと共有で、ページからは
+  ビューアと同じプロファイルに読み書きすることになります。
 - `-format` は `png`（既定）、`svg`、`text`、`dom`、`json` です。省略時は
   `-o` の拡張子で決まります（`.svg`、`.txt`、`.html`、`.json`）。`-o` を
   省略すると入力名から決まる名前（`page.png`、`page.svg`、`page.txt`、

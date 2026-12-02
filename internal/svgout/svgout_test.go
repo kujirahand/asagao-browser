@@ -217,6 +217,37 @@ func TestRenderAlphaAndMissingImage(t *testing.T) {
 	}
 }
 
+func TestRenderImageConfinement(t *testing.T) {
+	// A real image outside rootDir: embedded only with allowExternal.
+	root := t.TempDir()
+	outside := t.TempDir()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(outside, "outside.png")
+	if err := os.WriteFile(name, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := &layout.Page{Width: 20, Height: 20, Scale: 1, Items: []layout.Item{
+		layout.ImageItem{Src: name, Dir: root, X: 1, Y: 1, W: 4, H: 4},
+	}}
+	out, err := Render([]*layout.Page{p}, nil, root, false, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out[0]), "<image") {
+		t.Errorf("image outside rootDir was embedded without allowExternal:\n%s", out[0])
+	}
+	out, err = Render([]*layout.Page{p}, nil, root, true, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out[0]), "<image") {
+		t.Errorf("image outside rootDir was not embedded with allowExternal:\n%s", out[0])
+	}
+}
+
 func TestRenderDataURIImage(t *testing.T) {
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, 1, 1))); err != nil {

@@ -59,7 +59,7 @@ func dumpText(pages []*layout.Page, debug bool) string {
 	var sb strings.Builder
 	for pi, p := range pages {
 		if len(pages) > 1 {
-			fmt.Fprintf(&sb, "# page %d %sx%s\n", pi, f2(p.Width), f2(p.Height))
+			fmt.Fprintf(&sb, "# page %d %sx%s\n", pi+1, f2(p.Width), f2(p.Height))
 		}
 		for i, it := range p.Items {
 			fmt.Fprintf(&sb, "[item %d] %s\n", i, textLine(it, debug))

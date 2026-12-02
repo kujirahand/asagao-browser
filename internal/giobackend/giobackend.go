@@ -225,18 +225,22 @@ func ParseFileAt(path string, pageURL *url.URL) (*Parsed, error) {
 		// With scripts on, <noscript> fallback content is not rendered.
 		// Remove the elements outright: a CSS rule could be overridden
 		// by author styles or an inline style, but a removed subtree
-		// cannot come back.
-		pruneNoscript(doc.Body)
-		// Their stylesheets go too: a <link> inside <noscript> would
-		// otherwise still be fetched, and fail the whole load when it
-		// is a root-relative path that cannot be read from disk.
-		kept := doc.Sheets[:0]
-		for _, sh := range doc.Sheets {
-			if !sh.InNoscript {
-				kept = append(kept, sh)
+		// cannot come back. Their stylesheets go too: a <link> inside
+		// <noscript> would otherwise still be fetched, and fail the whole
+		// load when it is a root-relative path that cannot be read from
+		// disk. Both edits run on the session's loop goroutine: a timer
+		// scheduled by an initial script may already be reading the tree
+		// on that goroutine, and pruning from here would race it.
+		session.Sync(func() {
+			pruneNoscript(doc.Body)
+			kept := doc.Sheets[:0]
+			for _, sh := range doc.Sheets {
+				if !sh.InNoscript {
+					kept = append(kept, sh)
+				}
 			}
-		}
-		doc.Sheets = kept
+			doc.Sheets = kept
+		})
 	}
 	return &Parsed{Doc: doc, BaseDir: baseDir, Session: session}, nil
 }

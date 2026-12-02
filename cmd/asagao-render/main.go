@@ -273,6 +273,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	defer parsed.Session.Close()
+	defer giobackend.FlushStorage()
 	if jsOn {
 		waitSettle(parsed.Session.JobsDone, c.timeout, c.settle, func(msg string) {
 			fmt.Fprintf(stderr, "warning: %s\n", msg)
@@ -293,6 +294,7 @@ func render(p *giobackend.Parsed, c *config) ([][]byte, error) {
 	if c.format == "dom" {
 		var out string
 		p.Session.Sync(func() { out = dumpDOM(p.Doc) })
+		p.Session.Close()
 		return [][]byte{[]byte(out)}, nil
 	}
 	r := giobackend.NewRenderer()
@@ -302,6 +304,11 @@ func render(p *giobackend.Parsed, c *config) ([][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The layout is final: stop the script loop before encoding. The dump
+	// and SVG paths read DOM nodes through item Control fields, and a
+	// timer that fires late must not mutate them concurrently. Close is
+	// idempotent; run's defer calls it again.
+	p.Session.Close()
 	switch c.format {
 	case "text":
 		return [][]byte{[]byte(dumpText(pages, c.debug))}, nil

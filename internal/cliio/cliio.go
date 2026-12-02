@@ -151,6 +151,13 @@ func pngOverlap(a, b string) bool {
 // unknown before conversion, so every such name is treated as possible.
 // Stdout outputs are skipped.
 func CheckPNGOutputs(jobs []Job) error {
+	return CheckPageOutputs(jobs, ".png", "PNG")
+}
+
+// CheckPageOutputs is CheckPNGOutputs for another paged file format: ext is
+// the output extension (".png", ".svg") and label its name in messages
+// ("PNG", "SVG").
+func CheckPageOutputs(jobs []Job, ext, label string) error {
 	// bases holds comparable keys; disp holds the same bases as given on the
 	// command line, for error messages (like checkOutputs).
 	var bases, disp []string
@@ -169,7 +176,7 @@ func CheckPNGOutputs(jobs []Job) error {
 				if len(bases[i]) > len(bases[k]) {
 					child = disp[i]
 				}
-				return fmt.Errorf("multiple inputs write to the same PNG output %s.png", child)
+				return fmt.Errorf("multiple inputs write to the same %s output %s%s", label, child, ext)
 			}
 		}
 	}
@@ -178,14 +185,14 @@ func CheckPNGOutputs(jobs []Job) error {
 			continue
 		}
 		in := pathKey(j.Input)
-		if !strings.EqualFold(filepath.Ext(in), ".png") {
+		if !strings.EqualFold(filepath.Ext(in), ext) {
 			continue
 		}
 		inBase := strings.TrimSuffix(in, filepath.Ext(in))
 		for _, b := range bases {
 			if pngOverlap(inBase, b) {
 				dispBase := strings.TrimSuffix(j.Input, filepath.Ext(j.Input))
-				return fmt.Errorf("PNG output %s.png would overwrite the input %s", dispBase, j.Input)
+				return fmt.Errorf("%s output %s%s would overwrite the input %s", label, dispBase, ext, j.Input)
 			}
 		}
 	}

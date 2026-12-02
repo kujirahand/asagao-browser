@@ -79,7 +79,7 @@ func TestDumpTextMultiPageAndControl(t *testing.T) {
 		{Width: 10, Height: 20, Items: []layout.Item{layout.TextItem{Text: "b"}}},
 	}
 	plain := dumpText(pages, false)
-	if !strings.Contains(plain, "# page 0 10x20") || !strings.Contains(plain, "# page 1 10x20") {
+	if !strings.Contains(plain, "# page 1 10x20") || !strings.Contains(plain, "# page 2 10x20") {
 		t.Errorf("page headers missing:\n%s", plain)
 	}
 	if strings.Contains(plain, "control=") {

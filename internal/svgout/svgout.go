@@ -51,9 +51,15 @@ type Options struct {
 
 // Image limits; larger images are skipped. Keep in sync with internal/raster.
 const (
-	maxImageDim      = 8192
-	maxImagePixels   = 33000000
-	maxImageFileSize = 64 << 20
+	maxImageDim    = 8192
+	maxImagePixels = 33000000
+	// maxTotalImagePixels bounds the decoded pixels of all images in one
+	// Render call, as in internal/raster. Note the output still repeats an
+	// image's data URI at each use; the budget bounds decoding work and the
+	// size one distinct image can contribute per display size, not the
+	// number of uses.
+	maxTotalImagePixels = 100_000_000
+	maxImageFileSize    = 64 << 20
 	// maxSVGRasterSide caps the side of a rasterized input SVG image.
 	maxSVGRasterSide = 2048
 )
@@ -102,6 +108,9 @@ type renderer struct {
 	// images caches the encoded data URI of each loaded image, "" for one
 	// that could not be used.
 	images map[string]string
+	// totalPixels accumulates the decoded pixels of the images encoded so
+	// far, bounded by maxTotalImagePixels (the same budget as raster).
+	totalPixels int
 
 	// Per-page state.
 	buf    bytes.Buffer
@@ -126,7 +135,7 @@ func num(v float64) string {
 func esc(s string) string {
 	var clean strings.Builder
 	for _, ch := range s {
-		if ch == '\t' || ch == '\n' || ch == '\r' || (ch >= 0x20 && ch != 0xFFFE && ch != 0xFFFF && ch != 0xFFFD) {
+		if ch == '\t' || ch == '\n' || ch == '\r' || (ch >= 0x20 && ch != 0xFFFE && ch != 0xFFFF) {
 			clean.WriteRune(ch)
 		}
 	}
@@ -295,7 +304,7 @@ func (r *renderer) text(it layout.TextItem) {
 	}
 	family := "sans-serif"
 	if n := face.FamilyName(); n != "" {
-		family = "'" + strings.ReplaceAll(esc(n), "'", "") + "', sans-serif"
+		family = "'" + esc(strings.ReplaceAll(n, "'", "")) + "', sans-serif"
 	}
 	s := fmt.Sprintf(`<text x="%s" y="%s" font-family="%s" font-size="%s"`, num(it.X), num(it.Y), family, num(it.Size))
 	if it.Bold {
@@ -548,6 +557,9 @@ func (r *renderer) encodeImage(src, dir string, dispW, dispH float64) string {
 	if svgimg.IsSVG(data) {
 		w := min(max(int(math.Ceil(dispW*2)), cw), maxSVGRasterSide)
 		h := min(max(int(math.Ceil(dispH*2)), ch), maxSVGRasterSide)
+		if !r.addPixels(w * h) {
+			return ""
+		}
 		img, err := svgimg.Rasterize(data, w, h)
 		if err != nil {
 			return ""
@@ -556,7 +568,10 @@ func (r *renderer) encodeImage(src, dir string, dispW, dispH float64) string {
 	}
 	// PNG, JPEG and GIF go in as they are; anything else the decoder knows
 	// is converted to PNG.
-	if _, format, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
+	if cfg, format, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
+		if !r.addPixels(cfg.Width * cfg.Height) {
+			return ""
+		}
 		switch format {
 		case "png", "jpeg", "gif":
 			return "data:image/" + format + ";base64," + base64.StdEncoding.EncodeToString(data)
@@ -567,6 +582,16 @@ func (r *renderer) encodeImage(src, dir string, dispW, dispH float64) string {
 		return ""
 	}
 	return pngURI(img)
+}
+
+// addPixels charges n decoded pixels against the total image budget and
+// reports whether they still fit.
+func (r *renderer) addPixels(n int) bool {
+	if r.totalPixels+n > maxTotalImagePixels {
+		return false
+	}
+	r.totalPixels += n
+	return true
 }
 
 func pngURI(img image.Image) string {
