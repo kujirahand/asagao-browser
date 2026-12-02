@@ -127,3 +127,69 @@ func TestLocationHashChangeEvent(t *testing.T) {
 		t.Fatalf("hashchange event missing:\n%s", got)
 	}
 }
+
+func TestLocationHashPushesHistoryEntry(t *testing.T) {
+	ts := newTestSessionURL(t, "https://example.com/doc", `<html><body></body></html>`)
+	ts.run([]Script{{Name: "inline", Source: `
+		history.pushState({ page: 7 }, "", "/doc");
+		console.log("before-hash", history.length);
+		location.hash = "#sec1";
+		console.log("after-hash", history.length, location.hash, history.state.page);
+	`}})
+	ts.waitJob(t) // initial run
+	ts.waitJob(t) // hashchange task
+	ts.run([]Script{{Name: "inline", Source: `
+		history.back();
+		console.log("after-back", location.hash === "" ? "(empty)" : location.hash, history.state.page);
+	`}})
+	ts.waitJob(t) // run
+	ts.waitJob(t) // popstate task
+	got := ts.logs.String()
+	for _, want := range []string{
+		"log: before-hash 2",
+		"log: after-hash 3 #sec1 7",
+		"log: after-back (empty) 7",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in:\n%s", want, got)
+		}
+	}
+}
+
+func TestHistoryStateIsolationAndCloneErrors(t *testing.T) {
+	ts := newTestSessionURL(t, "https://example.com/doc", `<html><body></body></html>`)
+	ts.run([]Script{{Name: "inline", Source: `
+		history.pushState({ page: 1, nested: { x: 1 } }, "", "/a");
+		var st = history.state;
+		st.page = 99;
+		st.nested.x = 99;
+		console.log("isolated", history.state.page, history.state.nested.x);
+		var cyc = {};
+		cyc.self = cyc;
+		try {
+			history.pushState(cyc, "", "/b");
+			console.log("cyclic accepted");
+		} catch (e) {
+			console.log("cyclic", e.name);
+		}
+		try {
+			history.pushState({ fn: function() {} }, "", "/c");
+			console.log("fn accepted");
+		} catch (e) {
+			console.log("fn", e.name);
+		}
+		console.log("length", history.length);
+	`}})
+	ts.waitJob(t)
+	got := ts.logs.String()
+	for _, want := range []string{
+		"log: isolated 1 1",
+		"log: cyclic DataCloneError",
+		"log: fn DataCloneError",
+		"log: length 2",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in:\n%s", want, got)
+		}
+	}
+}

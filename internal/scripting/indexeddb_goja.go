@@ -77,18 +77,37 @@ func cloneIDBValue(v any) any {
 	}
 }
 
-func jsToIDBValue(vm *goja.Runtime, v goja.Value) any {
+// jsToIDBValue converts a JS value into the stored representation.
+// ok is false for values the structured clone algorithm cannot handle
+// (functions, symbols, cyclic objects, excessive nesting); callers turn
+// that into a DataCloneError (or DataError for key positions). The seen
+// set is what stops a cyclic value from recursing until the stack is
+// exhausted.
+func jsToIDBValue(vm *goja.Runtime, v goja.Value) (any, bool) {
+	return jsToIDBValueInner(vm, v, map[*goja.Object]bool{}, 0)
+}
+
+func jsToIDBValueInner(vm *goja.Runtime, v goja.Value, seen map[*goja.Object]bool, depth int) (any, bool) {
+	if depth > 100 {
+		return nil, false
+	}
 	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
-		return nil
+		return nil, true
+	}
+	if _, isFn := goja.AssertFunction(v); isFn {
+		return nil, false
 	}
 	if o, ok := v.(*goja.Object); ok {
+		if seen[o] {
+			return nil, false
+		}
 		// Check for Date
 		if o.ClassName() == "Date" {
 			if getTime, ok := goja.AssertFunction(o.Get("getTime")); ok {
 				if msVal, err := getTime(o); err == nil {
 					ms := msVal.ToFloat()
 					if !math.IsNaN(ms) {
-						return time.UnixMilli(int64(ms)).UTC()
+						return time.UnixMilli(int64(ms)).UTC(), true
 					}
 				}
 			}
@@ -97,16 +116,22 @@ func jsToIDBValue(vm *goja.Runtime, v goja.Value) any {
 		if buf, off, length, ok := viewBytes(v); ok {
 			cp := make([]byte, length)
 			copy(cp, buf[off:off+length])
-			return cp
+			return cp, true
 		}
+		seen[o] = true
+		defer delete(seen, o)
 		// Check for Array
 		if o.ClassName() == "Array" {
 			n := int(o.Get("length").ToInteger())
 			arr := make([]any, n)
 			for i := 0; i < n; i++ {
-				arr[i] = jsToIDBValue(vm, o.Get(itoa(i)))
+				ev, ok := jsToIDBValueInner(vm, o.Get(itoa(i)), seen, depth+1)
+				if !ok {
+					return nil, false
+				}
+				arr[i] = ev
 			}
-			return arr
+			return arr, true
 		}
 		// Plain object
 		m := map[string]any{}
@@ -115,20 +140,24 @@ func jsToIDBValue(vm *goja.Runtime, v goja.Value) any {
 			if fv == nil || goja.IsUndefined(fv) {
 				continue
 			}
-			m[k] = jsToIDBValue(vm, fv)
+			mv, ok := jsToIDBValueInner(vm, fv, seen, depth+1)
+			if !ok {
+				return nil, false
+			}
+			m[k] = mv
 		}
-		return m
+		return m, true
 	}
 	exp := v.Export()
 	switch x := exp.(type) {
 	case int64:
-		return float64(x)
+		return float64(x), true
 	case int:
-		return float64(x)
+		return float64(x), true
 	case float64, bool, string:
-		return x
+		return x, true
 	default:
-		return exp
+		return nil, false
 	}
 }
 
@@ -448,8 +477,8 @@ func (s *gojaSession) installIndexedDB() {
 		_ = o.Set("lowerOpen", r.lowerOpen)
 		_ = o.Set("upperOpen", r.upperOpen)
 		_ = o.Set("includes", func(call goja.FunctionCall) goja.Value {
-			k := jsToIDBValue(vm, call.Argument(0))
-			if !idbValidKey(k) {
+			k, kok := jsToIDBValue(vm, call.Argument(0))
+			if !kok || !idbValidKey(k) {
 				panic(s.namedError("DataError", "IDBKeyRange.includes: invalid key"))
 			}
 			return vm.ToValue(r.includes(k))
@@ -459,32 +488,32 @@ func (s *gojaSession) installIndexedDB() {
 	}
 
 	_ = krCtor.Set("only", func(call goja.FunctionCall) goja.Value {
-		k := jsToIDBValue(vm, call.Argument(0))
-		if !idbValidKey(k) {
+		k, kok := jsToIDBValue(vm, call.Argument(0))
+		if !kok || !idbValidKey(k) {
 			panic(s.namedError("DataError", "IDBKeyRange.only: invalid key"))
 		}
 		return wrapKeyRange(&idbKeyRange{lower: k, upper: k, hasLower: true, hasUpper: true})
 	})
 	_ = krCtor.Set("lowerBound", func(call goja.FunctionCall) goja.Value {
-		k := jsToIDBValue(vm, call.Argument(0))
-		if !idbValidKey(k) {
+		k, kok := jsToIDBValue(vm, call.Argument(0))
+		if !kok || !idbValidKey(k) {
 			panic(s.namedError("DataError", "IDBKeyRange.lowerBound: invalid key"))
 		}
 		open := len(call.Arguments) > 1 && call.Argument(1).ToBoolean()
 		return wrapKeyRange(&idbKeyRange{lower: k, hasLower: true, lowerOpen: open})
 	})
 	_ = krCtor.Set("upperBound", func(call goja.FunctionCall) goja.Value {
-		k := jsToIDBValue(vm, call.Argument(0))
-		if !idbValidKey(k) {
+		k, kok := jsToIDBValue(vm, call.Argument(0))
+		if !kok || !idbValidKey(k) {
 			panic(s.namedError("DataError", "IDBKeyRange.upperBound: invalid key"))
 		}
 		open := len(call.Arguments) > 1 && call.Argument(1).ToBoolean()
 		return wrapKeyRange(&idbKeyRange{upper: k, hasUpper: true, upperOpen: open})
 	})
 	_ = krCtor.Set("bound", func(call goja.FunctionCall) goja.Value {
-		lo := jsToIDBValue(vm, call.Argument(0))
-		hi := jsToIDBValue(vm, call.Argument(1))
-		if !idbValidKey(lo) || !idbValidKey(hi) {
+		lo, lok := jsToIDBValue(vm, call.Argument(0))
+		hi, hik := jsToIDBValue(vm, call.Argument(1))
+		if !lok || !hik || !idbValidKey(lo) || !idbValidKey(hi) {
 			panic(s.namedError("DataError", "IDBKeyRange.bound: invalid key"))
 		}
 		loOpen := len(call.Arguments) > 2 && call.Argument(2).ToBoolean()
@@ -508,8 +537,8 @@ func (s *gojaSession) installIndexedDB() {
 				return r, true
 			}
 		}
-		k := jsToIDBValue(vm, v)
-		if !idbValidKey(k) {
+		k, kok := jsToIDBValue(vm, v)
+		if !kok || !idbValidKey(k) {
 			return nil, false
 		}
 		return &idbKeyRange{lower: k, upper: k, hasLower: true, hasUpper: true}, true
@@ -521,7 +550,12 @@ func (s *gojaSession) installIndexedDB() {
 		val goja.Value
 		fn  goja.Callable
 	}
-	attachEvents := func(o *goja.Object) func(typ string, extra map[string]goja.Value) {
+	// attachEvents wires addEventListener/removeEventListener and the
+	// on<event> properties of an IDB object. The returned fire function
+	// dispatches an event (with preventDefault support); the second
+	// return reports whether the most recently fired event was canceled
+	// — a canceled request error keeps its transaction alive.
+	attachEvents := func(o *goja.Object) (func(typ string, extra map[string]goja.Value), func() bool) {
 		var ls []*idbListener
 		_ = o.Set("addEventListener", func(call goja.FunctionCall) goja.Value {
 			typ := call.Argument(0).String()
@@ -547,11 +581,17 @@ func (s *gojaSession) installIndexedDB() {
 			}
 			return goja.Undefined()
 		})
-		return func(typ string, extra map[string]goja.Value) {
+		prevented := false
+		fire := func(typ string, extra map[string]goja.Value) {
+			prevented = false
 			ev := vm.NewObject()
 			_ = ev.Set("type", typ)
 			_ = ev.Set("target", o)
 			_ = ev.Set("currentTarget", o)
+			_ = ev.Set("preventDefault", func() { prevented = true })
+			_ = ev.DefineAccessorProperty("defaultPrevented",
+				vm.ToValue(func() bool { return prevented }),
+				nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 			for k, v := range extra {
 				_ = ev.Set(k, v)
 			}
@@ -567,6 +607,7 @@ func (s *gojaSession) installIndexedDB() {
 				}
 			}
 		}
+		return fire, func() bool { return prevented }
 	}
 
 	makeStringList := func(names func() []string) *goja.Object {
@@ -596,19 +637,20 @@ func (s *gojaSession) installIndexedDB() {
 	}
 
 	type idbReqState struct {
-		obj      *goja.Object
-		fire     func(typ string, extra map[string]goja.Value)
-		result   goja.Value
-		errVal   goja.Value
-		done     bool
-		setState func(res, errVal goja.Value, done bool)
+		obj       *goja.Object
+		fire      func(typ string, extra map[string]goja.Value)
+		prevented func() bool
+		result    goja.Value
+		errVal    goja.Value
+		done      bool
+		setState  func(res, errVal goja.Value, done bool)
 	}
 
 	newRequest := func(proto *goja.Object, source, tx goja.Value) *idbReqState {
 		o := vm.NewObject()
 		_ = o.SetPrototype(proto)
-		fire := attachEvents(o)
-		st := &idbReqState{obj: o, fire: fire, result: goja.Undefined(), errVal: goja.Null()}
+		fire, prevented := attachEvents(o)
+		st := &idbReqState{obj: o, fire: fire, prevented: prevented, result: goja.Undefined(), errVal: goja.Null()}
 		st.setState = func(res, errVal goja.Value, done bool) {
 			st.result = res
 			st.errVal = errVal
@@ -662,6 +704,29 @@ func (s *gojaSession) installIndexedDB() {
 		tx.fire("complete", nil)
 	}
 
+	// abortTx rolls a transaction back to its snapshots and fires the
+	// abort event. A failed request aborts its transaction (the spec's
+	// default; this engine's IDB events do not track preventDefault on
+	// error events, so the abort is unconditional).
+	abortTx := func(tx *idbTxState, errVal goja.Value) {
+		if tx.aborted || tx.finished {
+			return
+		}
+		tx.aborted = true
+		tx.finished = true
+		if errVal != nil {
+			tx.errVal = errVal
+		}
+		for name, snap := range tx.snapshots {
+			if st, ok := tx.db.stores[name]; ok {
+				st.restore(snap)
+			}
+		}
+		s.scheduleInternalTask("IDBTransaction.abort", func() {
+			tx.fire("abort", nil)
+		})
+	}
+
 	scheduleTxRequest := func(tx *idbTxState, source goja.Value, work func() (goja.Value, goja.Value)) *goja.Object {
 		if tx.aborted || tx.finished {
 			panic(s.namedError("TransactionInactiveError", "The transaction has finished"))
@@ -688,6 +753,11 @@ func (s *gojaSession) installIndexedDB() {
 				req.setState(goja.Undefined(), errVal, true)
 				req.fire("error", nil)
 				tx.fire("error", nil)
+				// The transaction aborts unless a handler canceled
+				// the request's error event.
+				if !req.prevented() {
+					abortTx(tx, errVal)
+				}
 				return
 			}
 			req.setState(res, goja.Null(), true)
@@ -787,8 +857,8 @@ func (s *gojaSession) installIndexedDB() {
 					}
 					moved = true
 					if len(call.Arguments) > 0 && !goja.IsUndefined(call.Argument(0)) && !goja.IsNull(call.Argument(0)) {
-						target := jsToIDBValue(vm, call.Argument(0))
-						if !idbValidKey(target) {
+						target, tok := jsToIDBValue(vm, call.Argument(0))
+						if !tok || !idbValidKey(target) {
 							panic(s.namedError("DataError", "IDBCursor.continue: invalid key"))
 						}
 						pos++
@@ -827,8 +897,20 @@ func (s *gojaSession) installIndexedDB() {
 					if tx.mode == "readonly" {
 						panic(s.namedError("ReadOnlyError", "Cannot update in a readonly transaction"))
 					}
-					newVal := jsToIDBValue(vm, call.Argument(0))
+					newVal, vok := jsToIDBValue(vm, call.Argument(0))
+					if !vok {
+						panic(s.namedError("DataCloneError", "The value could not be cloned"))
+					}
 					pk := cur.primaryKey
+					if st.hasKeyPath {
+						// The updated value must carry the cursor's
+						// primary key; anything else is a DataError,
+						// never a silent insert under a new key.
+						nk, ok := extractKeyByPath(newVal, st.keyPath, st.isCompound)
+						if !ok || idbCompareKeys(nk, pk) != 0 {
+							panic(s.namedError("DataError", "IDBCursor.update: the value's key does not match the cursor's primary key"))
+						}
+					}
 					return scheduleTxRequest(tx, co, func() (goja.Value, goja.Value) {
 						var k any
 						var errName string
@@ -904,6 +986,9 @@ func (s *gojaSession) installIndexedDB() {
 		}
 
 		_ = io.Set("get", func(call goja.FunctionCall) goja.Value {
+			if len(call.Arguments) < 1 || goja.IsUndefined(call.Argument(0)) || goja.IsNull(call.Argument(0)) {
+				panic(s.namedError("DataError", "IDBIndex.get: a key or range is required"))
+			}
 			rng, ok := queryToRange(call.Argument(0))
 			if !ok {
 				panic(s.namedError("DataError", "IDBIndex.get: invalid key"))
@@ -918,6 +1003,9 @@ func (s *gojaSession) installIndexedDB() {
 			})
 		})
 		_ = io.Set("getKey", func(call goja.FunctionCall) goja.Value {
+			if len(call.Arguments) < 1 || goja.IsUndefined(call.Argument(0)) || goja.IsNull(call.Argument(0)) {
+				panic(s.namedError("DataError", "IDBIndex.getKey: a key or range is required"))
+			}
 			rng, ok := queryToRange(call.Argument(0))
 			if !ok {
 				panic(s.namedError("DataError", "IDBIndex.getKey: invalid key"))
@@ -1028,10 +1116,17 @@ func (s *gojaSession) installIndexedDB() {
 			if tx.mode == "readonly" {
 				panic(s.namedError("ReadOnlyError", "The transaction is read-only"))
 			}
-			val := jsToIDBValue(vm, call.Argument(0))
+			val, vok := jsToIDBValue(vm, call.Argument(0))
+			if !vok {
+				panic(s.namedError("DataCloneError", "The value could not be cloned"))
+			}
 			var expKey any
 			if len(call.Arguments) > 1 && !goja.IsUndefined(call.Argument(1)) {
-				expKey = jsToIDBValue(vm, call.Argument(1))
+				ek, eok := jsToIDBValue(vm, call.Argument(1))
+				if !eok {
+					panic(s.namedError("DataCloneError", "The key could not be cloned"))
+				}
+				expKey = ek
 			}
 			return scheduleTxRequest(tx, so, func() (goja.Value, goja.Value) {
 				k, errName, err := st.putRecord(val, expKey, noOverwrite)
@@ -1045,6 +1140,9 @@ func (s *gojaSession) installIndexedDB() {
 		_ = so.Set("add", func(call goja.FunctionCall) goja.Value { return writeOp(call, true) })
 
 		_ = so.Set("get", func(call goja.FunctionCall) goja.Value {
+			if len(call.Arguments) < 1 || goja.IsUndefined(call.Argument(0)) || goja.IsNull(call.Argument(0)) {
+				panic(s.namedError("DataError", "IDBObjectStore.get: a key or range is required"))
+			}
 			rng, ok := queryToRange(call.Argument(0))
 			if !ok {
 				panic(s.namedError("DataError", "IDBObjectStore.get: invalid key"))
@@ -1059,6 +1157,9 @@ func (s *gojaSession) installIndexedDB() {
 			})
 		})
 		_ = so.Set("getKey", func(call goja.FunctionCall) goja.Value {
+			if len(call.Arguments) < 1 || goja.IsUndefined(call.Argument(0)) || goja.IsNull(call.Argument(0)) {
+				panic(s.namedError("DataError", "IDBObjectStore.getKey: a key or range is required"))
+			}
 			rng, ok := queryToRange(call.Argument(0))
 			if !ok {
 				panic(s.namedError("DataError", "IDBObjectStore.getKey: invalid key"))
@@ -1119,6 +1220,9 @@ func (s *gojaSession) installIndexedDB() {
 		_ = so.Set("delete", func(call goja.FunctionCall) goja.Value {
 			if tx.mode == "readonly" {
 				panic(s.namedError("ReadOnlyError", "The transaction is read-only"))
+			}
+			if len(call.Arguments) < 1 || goja.IsUndefined(call.Argument(0)) || goja.IsNull(call.Argument(0)) {
+				panic(s.namedError("DataError", "IDBObjectStore.delete: a key or range is required"))
 			}
 			rng, ok := queryToRange(call.Argument(0))
 			if !ok {
@@ -1202,6 +1306,26 @@ func (s *gojaSession) installIndexedDB() {
 					}
 				}
 			}
+			if idx.unique {
+				// Creating a unique index over existing records fails
+				// when two records share an index key.
+				var seen []any
+				for _, rec := range st.records {
+					for _, k := range st.indexKeysForRecord(idx, rec.val) {
+						dup := false
+						for _, prev := range seen {
+							if idbCompareKeys(prev, k) == 0 {
+								dup = true
+								break
+							}
+						}
+						if dup {
+							panic(s.namedError("ConstraintError", "createIndex: duplicate key for unique index "+name))
+						}
+						seen = append(seen, k)
+					}
+				}
+			}
 			st.indexes[name] = idx
 			st.indexOrder = append(st.indexOrder, name)
 			sort.Strings(st.indexOrder)
@@ -1249,7 +1373,7 @@ func (s *gojaSession) installIndexedDB() {
 		}
 		to := vm.NewObject()
 		_ = to.SetPrototype(txProto)
-		fire := attachEvents(to)
+		fire, _ := attachEvents(to)
 		tx := &idbTxState{
 			db:         db,
 			dbObj:      dbObj,
@@ -1291,19 +1415,7 @@ func (s *gojaSession) installIndexedDB() {
 			return wrapStore(tx, st)
 		})
 		_ = to.Set("abort", func(goja.FunctionCall) goja.Value {
-			if tx.aborted || tx.finished {
-				return goja.Undefined()
-			}
-			tx.aborted = true
-			tx.finished = true
-			for name, snap := range tx.snapshots {
-				if st, ok := db.stores[name]; ok {
-					st.restore(snap)
-				}
-			}
-			s.scheduleInternalTask("IDBTransaction.abort", func() {
-				tx.fire("abort", nil)
-			})
+			abortTx(tx, nil)
 			return goja.Undefined()
 		})
 		_ = to.Set("commit", func(goja.FunctionCall) goja.Value {
@@ -1363,6 +1475,9 @@ func (s *gojaSession) installIndexedDB() {
 						st.autoIncrement = aiVal.ToBoolean()
 					}
 				}
+			}
+			if st.autoIncrement && st.isCompound {
+				panic(s.namedError("InvalidAccessError", "createObjectStore: an array keyPath cannot be combined with autoIncrement"))
 			}
 			db.stores[name] = st
 			db.storeOrder = append(db.storeOrder, name)
@@ -1437,7 +1552,7 @@ func (s *gojaSession) installIndexedDB() {
 		hasVersion := false
 		if len(call.Arguments) > 1 && !goja.IsUndefined(call.Argument(1)) {
 			vf := call.Argument(1).ToFloat()
-			if math.IsNaN(vf) || vf < 1 {
+			if math.IsNaN(vf) || vf < 1 || vf != math.Trunc(vf) {
 				panic(vm.NewTypeError("indexedDB.open: version must be a positive integer"))
 			}
 			reqVersion = int64(vf)
@@ -1538,9 +1653,9 @@ func (s *gojaSession) installIndexedDB() {
 		if len(call.Arguments) < 2 {
 			panic(vm.NewTypeError("indexedDB.cmp: 2 arguments required"))
 		}
-		a := jsToIDBValue(vm, call.Argument(0))
-		b := jsToIDBValue(vm, call.Argument(1))
-		if !idbValidKey(a) || !idbValidKey(b) {
+		a, aok := jsToIDBValue(vm, call.Argument(0))
+		b, bok := jsToIDBValue(vm, call.Argument(1))
+		if !aok || !bok || !idbValidKey(a) || !idbValidKey(b) {
 			panic(s.namedError("DataError", "indexedDB.cmp: invalid key"))
 		}
 		return vm.ToValue(idbCompareKeys(a, b))

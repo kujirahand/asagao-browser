@@ -3,6 +3,7 @@
 package scripting
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -132,6 +133,123 @@ func TestStreamsAPI(t *testing.T) {
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in logs:\n%s", want, got)
+		}
+	}
+}
+
+func TestStreamsBackpressureAndLockRelease(t *testing.T) {
+	ts := newTestSessionURL(t, "https://example.com/", `<html><body></body></html>`)
+	ts.run([]Script{{Name: "inline", Source: `
+		var pulls = 0;
+		var src = new ReadableStream({
+			pull: function(c) { pulls++; c.enqueue(pulls); }
+		});
+		var branches = src.tee();
+		console.log("pulls-idle", pulls);
+		var r1 = branches[0].getReader();
+		r1.read().then(function(res) {
+			console.log("b1-first", res.value);
+			console.log("pulls-after-read", pulls);
+		});
+
+		// releaseLock rejects a pending read.
+		var src2 = new ReadableStream({ start: function(c) {} });
+		var r2 = src2.getReader();
+		var pending = r2.read();
+		r2.releaseLock();
+		pending.then(function() {
+			console.log("pending resolved");
+		}, function(e) {
+			console.log("pending", e.name);
+		});
+		// A new reader can be acquired after release.
+		var r3 = src2.getReader();
+		console.log("relocked", src2.locked);
+		r3.releaseLock();
+	`}})
+	ts.waitJob(t)
+	got := ts.logs.String()
+	for _, want := range []string{
+		"log: pulls-idle 1",
+		"log: b1-first 1",
+		"log: pending TypeError",
+		"log: relocked true",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in:\n%s", want, got)
+		}
+	}
+	// After one branch read, only a bounded number of extra pulls may
+	// have happened (no runaway draining of the source).
+	for _, line := range strings.Split(got, "|") {
+		if strings.HasPrefix(line, "log: pulls-after-read ") {
+			var n int
+			if _, err := fmt.Sscanf(line, "log: pulls-after-read %d", &n); err != nil || n > 3 {
+				t.Fatalf("pulls-after-read = %q (n=%d), want <= 3", line, n)
+			}
+		}
+	}
+}
+
+func TestWritableStreamSerializesWrites(t *testing.T) {
+	ts := newTestSessionURL(t, "https://example.com/", `<html><body></body></html>`)
+	ts.run([]Script{{Name: "inline", Source: `
+		var order = [];
+		var ws = new WritableStream({
+			write: function(chunk) {
+				order.push("start-" + chunk);
+				if (chunk === "a") {
+					// Completes a microtask later; without
+					// serialization "b" would start first.
+					return Promise.resolve().then(function() { order.push("end-a"); });
+				}
+				order.push("end-" + chunk);
+			},
+			close: function() { order.push("close"); }
+		});
+		var w = ws.getWriter();
+		var p1 = w.write("a");
+		var p2 = w.write("b");
+		var pc = w.close();
+		Promise.all([p1, p2, pc]).then(function() {
+			console.log("order", order.join(","));
+		});
+	`}})
+	waitUntil(t, 3*time.Second, func() bool {
+		return strings.Contains(ts.logs.String(), "log: order ")
+	})
+	got := ts.logs.String()
+	if !strings.Contains(got, "log: order start-a,end-a,start-b,end-b,close") {
+		t.Fatalf("writes not serialized:\n%s", got)
+	}
+}
+
+func TestTextDecoderStreamAndFileReaderEncoding(t *testing.T) {
+	ts := newTestSessionURL(t, "https://example.com/", `<html><body></body></html>`)
+	ts.run([]Script{{Name: "inline", Source: `
+		var td = new TextDecoder("utf-8");
+		var part1 = td.decode(new Uint8Array([0xE3, 0x81]), { stream: true });
+		var part2 = td.decode(new Uint8Array([0x82]));
+		console.log("streamed", JSON.stringify(part1), JSON.stringify(part2));
+
+		var td16 = new TextDecoder("utf-16");
+		// FE FF BOM + BE "a" (0x0061)
+		console.log("utf16-be", td16.decode(new Uint8Array([0xFE, 0xFF, 0x00, 0x61])));
+
+		var fr = new FileReader();
+		fr.onload = function() { console.log("filereader", JSON.stringify(fr.result)); };
+		fr.readAsText(new Blob([new Uint8Array([0xFF, 0xFE, 0x61, 0x00])]), "utf-16");
+	`}})
+	ts.waitJob(t) // initial run
+	ts.waitJob(t) // FileReader completion task
+	got := ts.logs.String()
+	for _, want := range []string{
+		`log: streamed "" "あ"`,
+		"log: utf16-be a",
+		`log: filereader "a"`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in:\n%s", want, got)
 		}
 	}
 }

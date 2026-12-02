@@ -11,7 +11,7 @@ import (
 )
 
 type historyEntry struct {
-	state goja.Value
+	state any // cloned state value (JSON-shaped Go data); nil means null
 	title string
 	url   *url.URL
 }
@@ -28,26 +28,33 @@ func cloneURL(u *url.URL) *url.URL {
 	return &cp
 }
 
-// cloneHistoryState performs a lightweight structured clone of a history state
-// value so mutating the caller's object does not mutate stored history entries.
-func cloneHistoryState(vm *goja.Runtime, v goja.Value) goja.Value {
+// cloneHistoryStateValue performs a structured clone of a history state
+// value into plain Go data, so mutating the caller's object does not
+// mutate stored history entries (and vice versa: each read of
+// history.state materializes a fresh copy). ok is false for values the
+// structured clone algorithm rejects (functions, cyclic objects, ...),
+// which the caller turns into a DataCloneError.
+func cloneHistoryStateValue(v goja.Value) (any, bool) {
 	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
-		return goja.Null()
+		return nil, true
+	}
+	if _, isFn := goja.AssertFunction(v); isFn {
+		return nil, false
 	}
 	exp := v.Export()
 	switch exp.(type) {
 	case bool, int64, float64, string:
-		return vm.ToValue(exp)
+		return exp, true
 	}
 	b, err := json.Marshal(exp)
 	if err != nil {
-		return vm.ToValue(exp)
+		return nil, false
 	}
 	var out any
 	if err := json.Unmarshal(b, &out); err != nil {
-		return vm.ToValue(exp)
+		return nil, false
 	}
-	return vm.ToValue(out)
+	return out, true
 }
 
 // resolveHistoryURL resolves rawURL against base and verifies that the result
@@ -85,12 +92,24 @@ const errSecurityOrigin = securityError("Failed to execute state update on 'Hist
 func (s *gojaSession) installHistory() {
 	vm := s.vm
 	entries := []historyEntry{{
-		state: goja.Null(),
+		state: nil,
 		title: "",
 		url:   cloneURL(s.curURL),
 	}}
 	index := 0
 	scrollRestoration := "auto"
+
+	// A fragment change (location.hash assignment) is a same-document
+	// navigation: it pushes a new entry carrying the current state.
+	s.hashNav = func(u *url.URL) {
+		entries = append(entries[:index+1], historyEntry{
+			state: entries[index].state,
+			title: entries[index].title,
+			url:   cloneURL(u),
+		})
+		index++
+		s.curURL = cloneURL(u)
+	}
 
 	proto := vm.NewObject()
 	proto.DefineDataPropertySymbol(goja.SymToStringTag, vm.ToValue("History"),
@@ -111,7 +130,13 @@ func (s *gojaSession) installHistory() {
 		vm.ToValue(func() int { return len(entries) }),
 		nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 	_ = hist.DefineAccessorProperty("state",
-		vm.ToValue(func() goja.Value { return entries[index].state }),
+		vm.ToValue(func() goja.Value {
+			st := entries[index].state
+			if st == nil {
+				return goja.Null()
+			}
+			return vm.ToValue(cloneIDBValue(st))
+		}),
 		nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 	_ = hist.DefineAccessorProperty("scrollRestoration",
 		vm.ToValue(func() string { return scrollRestoration }),
@@ -132,7 +157,10 @@ func (s *gojaSession) installHistory() {
 			}
 			panic(vm.NewTypeError("History." + name + ": at least 2 arguments required"))
 		}
-		stateVal := cloneHistoryState(vm, call.Argument(0))
+		stateVal, ok := cloneHistoryStateValue(call.Argument(0))
+		if !ok {
+			panic(s.namedError("DataCloneError", "History state could not be cloned"))
+		}
 		title := call.Argument(1).String()
 		nextURL := cloneURL(s.curURL)
 		if len(call.Arguments) >= 3 {
@@ -181,7 +209,7 @@ func (s *gojaSession) installHistory() {
 		index = target
 		s.curURL = cloneURL(entries[index].url)
 		newParts := newLocationParts(s.curURL)
-		stateSnap := entries[index].state
+		targetEntry := entries[index]
 		hashOnly := oldParts.Origin == newParts.Origin &&
 			oldParts.Pathname == newParts.Pathname &&
 			oldParts.Search == newParts.Search &&
@@ -189,8 +217,12 @@ func (s *gojaSession) installHistory() {
 
 		// Queue popstate (and hashchange if only hash changed) on the event loop.
 		s.scheduleInternalTask("popstate", func() {
+			stateVal := goja.Value(goja.Null())
+			if targetEntry.state != nil {
+				stateVal = vm.ToValue(cloneIDBValue(targetEntry.state))
+			}
 			s.fireWindowEvent("popstate", map[string]goja.Value{
-				"state": stateSnap,
+				"state": stateVal,
 			})
 			if hashOnly {
 				s.fireWindowEvent("hashchange", map[string]goja.Value{

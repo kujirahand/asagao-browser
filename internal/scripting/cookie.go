@@ -5,6 +5,15 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"golang.org/x/net/publicsuffix"
+)
+
+// Bounds mirroring browser cookie limits, so a page cannot grow the
+// store without limit.
+const (
+	maxCookiePairBytes = 4096
+	maxStoredCookies   = 1000
 )
 
 // cookieEntry is one cookie managed by the scripting layer for document.cookie
@@ -97,6 +106,12 @@ func sameSiteString(ss http.SameSite) string {
 	}
 }
 
+var errCrossOriginCookieURL = errCookieURL("cookieStore: url must be on the document origin")
+
+type errCookieURL string
+
+func (e errCookieURL) Error() string { return string(e) }
+
 func isHTTPURL(u *url.URL) bool {
 	if u == nil {
 		return false
@@ -164,12 +179,26 @@ func (cs *jsCookieStore) setFromHeader(u *url.URL, raw string, now time.Time, ja
 func (cs *jsCookieStore) setEntry(u *url.URL, e cookieEntry, now time.Time) (changed, deleted *cookieEntry, ok bool) {
 	host := cookieHostForURL(u)
 	e.Host = host
+	if len(e.Name)+len(e.Value) > maxCookiePairBytes {
+		return nil, nil, false
+	}
+	// A Secure cookie cannot be set from an insecure origin (loopback
+	// counts as trustworthy, as in browsers).
+	if e.Secure && u != nil && strings.EqualFold(u.Scheme, "http") &&
+		host != "localhost" && host != "127.0.0.1" && host != "::1" {
+		return nil, nil, false
+	}
 	if e.Domain == "" {
 		e.HostOnly = true
 		e.Domain = host
 	} else {
 		e.Domain = strings.ToLower(strings.TrimPrefix(e.Domain, "."))
 		if host != "" && !cookieDomainMatches(host, e.Domain, false) {
+			return nil, nil, false
+		}
+		// Cookies for a public suffix (e.g. Domain=com) would leak to
+		// every origin under it; browsers reject them.
+		if ps, _ := publicsuffix.PublicSuffix(e.Domain); ps == e.Domain {
 			return nil, nil, false
 		}
 	}
@@ -199,6 +228,10 @@ func (cs *jsCookieStore) setEntry(u *url.URL, e cookieEntry, now time.Time) (cha
 	}
 	cp := e
 	cs.entries = append(cs.entries, &cp)
+	// Evict the oldest cookies beyond the store cap.
+	for len(cs.entries) > maxStoredCookies {
+		cs.entries = append(cs.entries[:0:0], cs.entries[1:]...)
+	}
 	return &cp, nil, true
 }
 

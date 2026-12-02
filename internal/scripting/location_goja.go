@@ -45,7 +45,11 @@ func (s *gojaSession) installLocation() {
 				return goja.Undefined()
 			}
 			u.Fragment = frag
-			s.curURL = u
+			if s.hashNav != nil {
+				s.hashNav(u) // pushes a history entry and updates curURL
+			} else {
+				s.curURL = u
+			}
 			newHref := parts().Href
 			s.scheduleInternalTask("hashchange", func() {
 				s.fireWindowEvent("hashchange", map[string]goja.Value{

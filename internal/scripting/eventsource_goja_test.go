@@ -67,10 +67,74 @@ func TestEventSourceStreaming(t *testing.T) {
 	}
 }
 
-func TestEventSourceRejectsCrossOrigin(t *testing.T) {
+func TestEventSourceCrossOriginConnects(t *testing.T) {
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: 200,
+			Status:     "200 OK",
+			Header:     http.Header{"Content-Type": {"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader("data: from-other\n\n")),
+			Request:    req,
+		}, nil
+	})}
+	s, logs := fetchSession(t, client, "<html></html>")
+	s.run([]Script{{Name: "inline", Source: `
+		const es = new EventSource("https://other.example/events");
+		es.onmessage = (e) => { console.log("msg", e.data, e.origin); es.close(); };
+	`}})
+	waitUntil(t, 2*time.Second, func() bool {
+		return strings.Contains(logs.String(), "log: msg from-other https://other.example")
+	})
+}
+
+func TestEventSourceReconnectsWithLastEventID(t *testing.T) {
+	var attempts int
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		attempts++
+		if attempts == 1 {
+			if got := req.Header.Get("Last-Event-ID"); got != "" {
+				t.Errorf("first attempt Last-Event-ID = %q, want empty", got)
+			}
+			return &http.Response{
+				StatusCode: 200,
+				Status:     "200 OK",
+				Header:     http.Header{"Content-Type": {"text/event-stream"}},
+				Body:       io.NopCloser(strings.NewReader("retry: 100\nid: 41\ndata: first\n\n")),
+				Request:    req,
+			}, nil
+		}
+		if got := req.Header.Get("Last-Event-ID"); got != "41" {
+			t.Errorf("reconnect Last-Event-ID = %q, want 41", got)
+		}
+		return &http.Response{
+			StatusCode: 200,
+			Status:     "200 OK",
+			Header:     http.Header{"Content-Type": {"text/event-stream"}},
+			Body:       io.NopCloser(strings.NewReader("id: 42\ndata: second\n\n")),
+			Request:    req,
+		}, nil
+	})}
+	s, logs := fetchSession(t, client, "<html></html>")
+	s.run([]Script{{Name: "inline", Source: `
+		const es = new EventSource("/events");
+		es.onerror = () => console.log("err", es.readyState);
+		es.onmessage = (e) => {
+			console.log("msg", e.lastEventId, e.data);
+			if (e.data === "second") es.close();
+		};
+	`}})
+	waitUntil(t, 3*time.Second, func() bool {
+		got := logs.String()
+		return strings.Contains(got, "log: msg 41 first") &&
+			strings.Contains(got, "log: err 0") &&
+			strings.Contains(got, "log: msg 42 second")
+	})
+}
+
+func TestEventSourceRedirectOffOriginFails(t *testing.T) {
 	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Host != "example.com" {
-			t.Errorf("unexpected cross-origin request to %s", req.URL.Host)
+			t.Errorf("request escaped to %s", req.URL.Host)
 		}
 		return &http.Response{
 			StatusCode: http.StatusFound,
@@ -81,14 +145,12 @@ func TestEventSourceRejectsCrossOrigin(t *testing.T) {
 	})}
 	s, logs := fetchSession(t, client, "<html></html>")
 	s.run([]Script{{Name: "inline", Source: `
-		for (const url of ["https://other.example/events", "/redirect"]) {
-			const es = new EventSource(url);
-			es.onerror = () => console.log(url, es.readyState);
-		}
+		const es = new EventSource("/redirect");
+		es.onerror = () => { console.log("redirect-err", es.readyState); es.close(); };
 	`}})
 	waitUntil(t, 2*time.Second, func() bool {
-		got := logs.String()
-		return strings.Contains(got, "log: https://other.example/events 2") &&
-			strings.Contains(got, "log: /redirect 2")
+		// A failed connection announces an error in CONNECTING state
+		// (it will retry until closed), never silently CLOSED.
+		return strings.Contains(logs.String(), "log: redirect-err 0")
 	})
 }

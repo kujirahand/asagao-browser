@@ -93,7 +93,11 @@ func (s *gojaSession) installEncodingAndBlob() {
 		if goja.IsUndefined(call.Argument(0)) {
 			return goja.Undefined()
 		}
-		return idbValueToJS(vm, cloneIDBValue(jsToIDBValue(vm, call.Argument(0))))
+		cv, ok := jsToIDBValue(vm, call.Argument(0))
+		if !ok {
+			panic(s.namedError("DataCloneError", "The value could not be cloned"))
+		}
+		return idbValueToJS(vm, cloneIDBValue(cv))
 	})
 
 	// TextEncoder
@@ -159,6 +163,10 @@ func (s *gojaSession) installEncodingAndBlob() {
 		if encName == "" {
 			panic(s.newRangeError("The encoding label provided ('" + label + "') is invalid."))
 		}
+		if label == "utf-16" {
+			// The "utf-16" decoder sniffs the BOM for endianness.
+			dec = unicode.UTF16(unicode.LittleEndian, unicode.UseBOM)
+		}
 		fatal := false
 		ignoreBOM := false
 		if len(call.Arguments) > 1 && !goja.IsUndefined(call.Argument(1)) && !goja.IsNull(call.Argument(1)) {
@@ -176,6 +184,11 @@ func (s *gojaSession) installEncodingAndBlob() {
 		_ = o.Set("encoding", encName)
 		_ = o.Set("fatal", fatal)
 		_ = o.Set("ignoreBOM", ignoreBOM)
+		// Streaming state: bytes of an incomplete sequence held back
+		// between decode(..., {stream: true}) calls, and whether any
+		// input has been seen (the BOM is only special at the start).
+		var pending []byte
+		started := false
 		_ = o.Set("decode", func(dcall goja.FunctionCall) goja.Value {
 			if len(dcall.Arguments) == 0 || goja.IsUndefined(dcall.Argument(0)) {
 				return vm.ToValue("")
@@ -184,15 +197,37 @@ func (s *gojaSession) installEncodingAndBlob() {
 			if !ok {
 				panic(vm.NewTypeError("TextDecoder.decode: argument is not a BufferSource"))
 			}
-			raw := buf[off : off+length]
+			stream := false
+			if len(dcall.Arguments) > 1 && !goja.IsUndefined(dcall.Argument(1)) && !goja.IsNull(dcall.Argument(1)) {
+				if opts, ok := dcall.Argument(1).(*goja.Object); ok {
+					if sv := opts.Get("stream"); sv != nil && !goja.IsUndefined(sv) {
+						stream = sv.ToBoolean()
+					}
+				}
+			}
+			raw := append(append([]byte(nil), pending...), buf[off:off+length]...)
+			pending = nil
+			first := !started
+			started = true
 			if encName == "utf-8" {
-				if !ignoreBOM && len(raw) >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF {
+				if stream {
+					if tail := utf8IncompleteTail(raw); tail > 0 {
+						pending = append([]byte(nil), raw[len(raw)-tail:]...)
+						raw = raw[:len(raw)-tail]
+					}
+				}
+				if first && !ignoreBOM && len(raw) >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF {
 					raw = raw[3:]
 				}
 				if fatal && !utf8.Valid(raw) {
 					panic(vm.NewTypeError("The encoded data was not valid for encoding utf-8"))
 				}
 				return vm.ToValue(string(bytes.ToValidUTF8(raw, []byte("\uFFFD"))))
+			}
+			if stream && (encName == "utf-16le" || encName == "utf-16be") && len(raw)%2 == 1 {
+				// Hold back the odd byte of a split UTF-16 unit.
+				pending = append([]byte(nil), raw[len(raw)-1])
+				raw = raw[:len(raw)-1]
 			}
 			out, err := dec.NewDecoder().Bytes(raw)
 			if err != nil {
@@ -202,7 +237,7 @@ func (s *gojaSession) installEncodingAndBlob() {
 				return vm.ToValue(string(out))
 			}
 			res := string(out)
-			if !ignoreBOM && strings.HasPrefix(res, "\uFEFF") {
+			if first && !ignoreBOM && strings.HasPrefix(res, "\uFEFF") {
 				res = strings.TrimPrefix(res, "\uFEFF")
 			}
 			return vm.ToValue(res)
@@ -392,8 +427,12 @@ func (s *gojaSession) installEncodingAndBlob() {
 		}
 
 		_ = o.Set("readAsText", func(c goja.FunctionCall) goja.Value {
+			label := "utf-8"
+			if len(c.Arguments) > 1 && !goja.IsUndefined(c.Argument(1)) && !goja.IsNull(c.Argument(1)) {
+				label = strings.ToLower(strings.TrimSpace(c.Argument(1).String()))
+			}
 			return startRead(c.Argument(0), func(bd *blobData) goja.Value {
-				return vm.ToValue(string(bd.data))
+				return vm.ToValue(decodeBytesAsText(label, bd.data))
 			})
 		})
 		_ = o.Set("readAsArrayBuffer", func(c goja.FunctionCall) goja.Value {
@@ -527,6 +566,59 @@ func (s *gojaSession) newRangeError(msg string) goja.Value {
 		}
 	}
 	return s.namedError("RangeError", msg)
+}
+
+// utf8IncompleteTail returns the number of trailing bytes of b that
+// form a proper prefix of a multi-byte UTF-8 sequence — bytes a
+// streaming decoder should hold back for the next chunk — or 0.
+func utf8IncompleteTail(b []byte) int {
+	n := len(b)
+	cont := 0
+	for cont < 3 && cont < n && b[n-1-cont] >= 0x80 && b[n-1-cont] <= 0xBF {
+		cont++
+	}
+	if cont == 0 || cont == n {
+		return 0
+	}
+	lead := b[n-1-cont]
+	var need int
+	switch {
+	case lead >= 0xC2 && lead <= 0xDF:
+		need = 2
+	case lead >= 0xE0 && lead <= 0xEF:
+		need = 3
+	case lead >= 0xF0 && lead <= 0xF4:
+		need = 4
+	default:
+		return 0
+	}
+	if cont+1 < need {
+		return cont + 1
+	}
+	return 0
+}
+
+// decodeBytesAsText decodes raw with the encoding named by label
+// (UTF-8 when the label is empty or unknown), stripping a BOM.
+func decodeBytesAsText(label string, raw []byte) string {
+	encName, dec := resolveTextEncoding(label)
+	if encName == "" {
+		encName, dec = "utf-8", unicode.UTF8
+	}
+	if label == "utf-16" {
+		dec = unicode.UTF16(unicode.LittleEndian, unicode.UseBOM)
+	}
+	if encName == "utf-8" {
+		if len(raw) >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF {
+			raw = raw[3:]
+		}
+		return string(bytes.ToValidUTF8(raw, []byte("�")))
+	}
+	out, err := dec.NewDecoder().Bytes(raw)
+	if err != nil {
+		return string(out)
+	}
+	return strings.TrimPrefix(string(out), "\uFEFF")
 }
 
 func resolveTextEncoding(label string) (string, encoding.Encoding) {

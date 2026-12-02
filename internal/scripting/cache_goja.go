@@ -52,6 +52,10 @@ func (s *gojaSession) installCaches() {
 
 	var order []string
 	buckets := map[string]*jsCacheBucket{}
+	// Total stored body bytes across all buckets, capped so a page
+	// cannot grow the in-memory Cache Storage without limit.
+	totalBytes := 0
+	const maxCacheStorageBytes = 64 << 20
 
 	resolveCacheReq := func(v goja.Value) (reqURL, method string, hdrs http.Header, err error) {
 		method = http.MethodGet
@@ -85,6 +89,7 @@ func (s *gojaSession) installCaches() {
 	type cacheMatchOpts struct {
 		ignoreSearch bool
 		ignoreMethod bool
+		ignoreVary   bool
 		cacheName    string
 	}
 	parseMatchOpts := func(v goja.Value) cacheMatchOpts {
@@ -98,6 +103,9 @@ func (s *gojaSession) installCaches() {
 			}
 			if x := o.Get("ignoreMethod"); x != nil && !goja.IsUndefined(x) {
 				opts.ignoreMethod = x.ToBoolean()
+			}
+			if x := o.Get("ignoreVary"); x != nil && !goja.IsUndefined(x) {
+				opts.ignoreVary = x.ToBoolean()
 			}
 			if x := o.Get("cacheName"); x != nil && !goja.IsUndefined(x) && !goja.IsNull(x) {
 				opts.cacheName = x.String()
@@ -116,14 +124,34 @@ func (s *gojaSession) installCaches() {
 		return u.String()
 	}
 
-	recordMatches := func(rec *cacheRecord, reqURL, method string, opts cacheMatchOpts) bool {
+	recordMatches := func(rec *cacheRecord, reqURL, method string, reqHdrs http.Header, opts cacheMatchOpts) bool {
 		if !opts.ignoreMethod && rec.method != method {
 			return false
 		}
 		if opts.ignoreSearch {
-			return stripSearch(rec.reqURL) == stripSearch(reqURL)
+			if stripSearch(rec.reqURL) != stripSearch(reqURL) {
+				return false
+			}
+		} else if rec.reqURL != reqURL {
+			return false
 		}
-		return rec.reqURL == reqURL
+		if !opts.ignoreVary {
+			// A stored response only matches when the request headers
+			// named by its Vary header agree with the stored request's.
+			vary := rec.resp.headers.Get("Vary")
+			if vary != "" {
+				for _, name := range strings.Split(vary, ",") {
+					name = strings.TrimSpace(name)
+					if name == "*" {
+						return false
+					}
+					if name != "" && rec.headers.Get(name) != reqHdrs.Get(name) {
+						return false
+					}
+				}
+			}
+		}
+		return true
 	}
 
 	extractResponse := func(v goja.Value, fallbackURL string) (xhrResult, bool) {
@@ -177,20 +205,31 @@ func (s *gojaSession) installCaches() {
 		return o
 	}
 
-	putRecord := func(b *jsCacheBucket, reqURL, method string, hdrs http.Header, res xhrResult) {
+	putRecord := func(b *jsCacheBucket, reqURL, method string, hdrs http.Header, res xhrResult) bool {
 		rec := &cacheRecord{
 			reqURL:  reqURL,
 			method:  method,
 			headers: hdrs.Clone(),
 			resp:    cloneXHRResult(res),
 		}
+		delta := len(rec.resp.body)
 		for i, existing := range b.records {
 			if existing.reqURL == reqURL && existing.method == method {
+				delta -= len(existing.resp.body)
+				if totalBytes+delta > maxCacheStorageBytes {
+					return false
+				}
+				totalBytes += delta
 				b.records[i] = rec
-				return
+				return true
 			}
 		}
+		if totalBytes+delta > maxCacheStorageBytes {
+			return false
+		}
+		totalBytes += delta
 		b.records = append(b.records, rec)
+		return true
 	}
 
 	wrapCache := func(b *jsCacheBucket) *goja.Object {
@@ -221,7 +260,10 @@ func (s *gojaSession) installCaches() {
 				_ = reject(vm.NewTypeError("Cache.put: Partial response (status code 206) is unsupported"))
 				return vm.ToValue(p)
 			}
-			putRecord(b, reqURL, method, hdrs, res)
+			if !putRecord(b, reqURL, method, hdrs, res) {
+				_ = reject(s.namedError("QuotaExceededError", "Cache.put: storage quota exceeded"))
+				return vm.ToValue(p)
+			}
 			_ = resolve(goja.Undefined())
 			return vm.ToValue(p)
 		})
@@ -232,14 +274,14 @@ func (s *gojaSession) installCaches() {
 				_ = reject(vm.NewTypeError("Cache.match: 1 argument required"))
 				return vm.ToValue(p)
 			}
-			reqURL, method, _, err := resolveCacheReq(call.Argument(0))
+			reqURL, method, hdrs, err := resolveCacheReq(call.Argument(0))
 			if err != nil {
 				_ = reject(vm.NewTypeError("Cache.match: " + err.Error()))
 				return vm.ToValue(p)
 			}
 			opts := parseMatchOpts(call.Argument(1))
 			for _, rec := range b.records {
-				if recordMatches(rec, reqURL, method, opts) {
+				if recordMatches(rec, reqURL, method, hdrs, opts) {
 					_ = resolve(s.newFetchResponse(cloneXHRResult(rec.resp), rec.reqURL))
 					return vm.ToValue(p)
 				}
@@ -252,10 +294,11 @@ func (s *gojaSession) installCaches() {
 			p, resolve, reject := vm.NewPromise()
 			var hasReq bool
 			var reqURL, method string
+			var reqHdrs http.Header
 			var opts cacheMatchOpts
 			if len(call.Arguments) > 0 && !goja.IsUndefined(call.Argument(0)) && !goja.IsNull(call.Argument(0)) {
 				var err error
-				reqURL, method, _, err = resolveCacheReq(call.Argument(0))
+				reqURL, method, reqHdrs, err = resolveCacheReq(call.Argument(0))
 				if err != nil {
 					_ = reject(vm.NewTypeError("Cache.matchAll: " + err.Error()))
 					return vm.ToValue(p)
@@ -265,7 +308,7 @@ func (s *gojaSession) installCaches() {
 			}
 			var out []any
 			for _, rec := range b.records {
-				if !hasReq || recordMatches(rec, reqURL, method, opts) {
+				if !hasReq || recordMatches(rec, reqURL, method, reqHdrs, opts) {
 					out = append(out, s.newFetchResponse(cloneXHRResult(rec.resp), rec.reqURL))
 				}
 			}
@@ -279,7 +322,7 @@ func (s *gojaSession) installCaches() {
 				_ = reject(vm.NewTypeError("Cache.delete: 1 argument required"))
 				return vm.ToValue(p)
 			}
-			reqURL, method, _, err := resolveCacheReq(call.Argument(0))
+			reqURL, method, hdrs, err := resolveCacheReq(call.Argument(0))
 			if err != nil {
 				_ = reject(vm.NewTypeError("Cache.delete: " + err.Error()))
 				return vm.ToValue(p)
@@ -288,8 +331,9 @@ func (s *gojaSession) installCaches() {
 			deleted := false
 			kept := b.records[:0]
 			for _, rec := range b.records {
-				if recordMatches(rec, reqURL, method, opts) {
+				if recordMatches(rec, reqURL, method, hdrs, opts) {
 					deleted = true
+					totalBytes -= len(rec.resp.body)
 					continue
 				}
 				kept = append(kept, rec)
@@ -303,10 +347,11 @@ func (s *gojaSession) installCaches() {
 			p, resolve, reject := vm.NewPromise()
 			var hasReq bool
 			var reqURL, method string
+			var reqHdrs http.Header
 			var opts cacheMatchOpts
 			if len(call.Arguments) > 0 && !goja.IsUndefined(call.Argument(0)) && !goja.IsNull(call.Argument(0)) {
 				var err error
-				reqURL, method, _, err = resolveCacheReq(call.Argument(0))
+				reqURL, method, reqHdrs, err = resolveCacheReq(call.Argument(0))
 				if err != nil {
 					_ = reject(vm.NewTypeError("Cache.keys: " + err.Error()))
 					return vm.ToValue(p)
@@ -316,7 +361,7 @@ func (s *gojaSession) installCaches() {
 			}
 			var out []any
 			for _, rec := range b.records {
-				if !hasReq || recordMatches(rec, reqURL, method, opts) {
+				if !hasReq || recordMatches(rec, reqURL, method, reqHdrs, opts) {
 					out = append(out, newRequestObj(rec))
 				}
 			}
@@ -385,7 +430,10 @@ func (s *gojaSession) installCaches() {
 					_ = reject(errVal)
 					return
 				}
-				putRecord(b, rec.reqURL, rec.method, rec.headers, rec.resp)
+				if !putRecord(b, rec.reqURL, rec.method, rec.headers, rec.resp) {
+					_ = reject(s.namedError("QuotaExceededError", "Cache.add: storage quota exceeded"))
+					return
+				}
 				_ = resolve(goja.Undefined())
 			})
 			return vm.ToValue(p)
@@ -403,6 +451,13 @@ func (s *gojaSession) installCaches() {
 				return vm.ToValue(p)
 			}
 			n := int(arrObj.Get("length").ToInteger())
+			// The batch is fetched in parallel; cap it so a hostile
+			// array-like cannot force a huge allocation or fan-out.
+			const maxAddAllBatch = 256
+			if n < 0 || n > maxAddAllBatch {
+				_ = reject(vm.NewTypeError("Cache.addAll: batch size out of range"))
+				return vm.ToValue(p)
+			}
 			if n == 0 {
 				_ = resolve(goja.Undefined())
 				return vm.ToValue(p)
@@ -425,7 +480,10 @@ func (s *gojaSession) installCaches() {
 					remaining--
 					if remaining == 0 {
 						for _, rec := range records {
-							putRecord(b, rec.reqURL, rec.method, rec.headers, rec.resp)
+							if !putRecord(b, rec.reqURL, rec.method, rec.headers, rec.resp) {
+								_ = reject(s.namedError("QuotaExceededError", "Cache.addAll: storage quota exceeded"))
+								return
+							}
 						}
 						_ = resolve(goja.Undefined())
 					}
@@ -475,8 +533,11 @@ func (s *gojaSession) installCaches() {
 			return vm.ToValue(p)
 		}
 		name := call.Argument(0).String()
-		_, ok := buckets[name]
+		b, ok := buckets[name]
 		if ok {
+			for _, rec := range b.records {
+				totalBytes -= len(rec.resp.body)
+			}
 			delete(buckets, name)
 			kept := order[:0]
 			for _, k := range order {
@@ -506,7 +567,7 @@ func (s *gojaSession) installCaches() {
 			_ = reject(vm.NewTypeError("caches.match: request is required"))
 			return vm.ToValue(p)
 		}
-		reqURL, method, _, err := resolveCacheReq(call.Argument(0))
+		reqURL, method, hdrs, err := resolveCacheReq(call.Argument(0))
 		if err != nil {
 			_ = reject(vm.NewTypeError("caches.match: " + err.Error()))
 			return vm.ToValue(p)
@@ -523,7 +584,7 @@ func (s *gojaSession) installCaches() {
 		for _, name := range searchNames {
 			b := buckets[name]
 			for _, rec := range b.records {
-				if recordMatches(rec, reqURL, method, opts) {
+				if recordMatches(rec, reqURL, method, hdrs, opts) {
 					_ = resolve(s.newFetchResponse(cloneXHRResult(rec.resp), rec.reqURL))
 					return vm.ToValue(p)
 				}

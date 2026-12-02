@@ -6,8 +6,10 @@ import (
 	"bufio"
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/dop251/goja"
 )
@@ -112,123 +114,177 @@ func (s *gojaSession) installEventSource() {
 			return goja.Undefined()
 		})
 
-		origin := newLocationParts(s.currentURL()).Origin
-		client := sameOriginHTTPClient(s.getHTTPClient(), origin)
-		fail := func() {
+		// Like fetch and XMLHttpRequest in this engine, the connection
+		// itself may be cross-origin (no CORS implementation); only
+		// redirects are pinned to the document origin.
+		docOrigin := newLocationParts(s.currentURL()).Origin
+		streamOrigin := newLocationParts(target).Origin
+		client := sameOriginHTTPClient(s.getHTTPClient(), docOrigin)
+		targetStr := target.String()
+
+		// announceFailure fires the error event and drops back to
+		// CONNECTING; the connection is then re-established after the
+		// retry delay, per the EventSource algorithm.
+		announceFailure := func() {
 			s.submit(func() {
 				s.runJob(func() {
 					if readyState.Load() == 2 {
 						return
 					}
-					readyState.Store(2)
+					readyState.Store(0) // CONNECTING
 					fire("error", nil)
 				})
 			})
 		}
-		targetStr := target.String()
-
-		go func() {
-			defer cancel()
-			if newLocationParts(target).Origin != origin {
-				fail()
-				return
-			}
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetStr, nil)
-			if err != nil {
-				fail()
-				return
-			}
-			req.Header.Set("Accept", "text/event-stream")
-			req.Header.Set("Cache-Control", "no-cache")
-			req.Header.Set("User-Agent", DefaultUserAgent)
-
-			resp, err := client.Do(req)
-			if err != nil {
-				fail()
-				return
-			}
-			defer resp.Body.Close()
-
-			ct := strings.ToLower(resp.Header.Get("Content-Type"))
-			if resp.StatusCode != http.StatusOK || !strings.Contains(ct, "text/event-stream") {
-				fail()
-				return
-			}
-
+		announceClosed := func() {
 			s.submit(func() {
 				s.runJob(func() {
 					if readyState.Load() == 2 {
 						return
 					}
-					readyState.Store(1) // OPEN
-					fire("open", nil)
+					readyState.Store(2) // CLOSED
+					fire("error", nil)
 				})
 			})
+		}
 
-			scanner := bufio.NewScanner(resp.Body)
-			scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-			var eventType string
-			var dataLines []string
+		go func() {
+			defer cancel()
 			var lastID string
+			retryDelay := 3 * time.Second
 
-			dispatchEvent := func() {
-				if len(dataLines) == 0 {
-					eventType = ""
-					return
+			// connectOnce runs one connection until it ends. It
+			// reports whether the source is permanently done
+			// (closed by script, session over, or a 204 response).
+			connectOnce := func() bool {
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetStr, nil)
+				if err != nil {
+					return true
 				}
-				typ := eventType
-				if typ == "" {
-					typ = "message"
+				req.Header.Set("Accept", "text/event-stream")
+				req.Header.Set("Cache-Control", "no-cache")
+				req.Header.Set("User-Agent", DefaultUserAgent)
+				if lastID != "" {
+					req.Header.Set("Last-Event-ID", lastID)
 				}
-				data := strings.Join(dataLines, "\n")
-				evID := lastID
-				eventType = ""
-				dataLines = nil
+
+				resp, err := client.Do(req)
+				if err != nil {
+					return false
+				}
+				defer resp.Body.Close()
+
+				if resp.StatusCode == http.StatusNoContent {
+					// 204: the server asks the client to stop.
+					announceClosed()
+					return true
+				}
+				ct := strings.ToLower(resp.Header.Get("Content-Type"))
+				if resp.StatusCode != http.StatusOK || !strings.Contains(ct, "text/event-stream") {
+					return false
+				}
 
 				s.submit(func() {
 					s.runJob(func() {
 						if readyState.Load() == 2 {
 							return
 						}
-						fire(typ, map[string]goja.Value{
-							"data":        vm.ToValue(data),
-							"origin":      vm.ToValue(origin),
-							"lastEventId": vm.ToValue(evID),
-						})
+						readyState.Store(1) // OPEN
+						fire("open", nil)
 					})
 				})
+
+				scanner := bufio.NewScanner(resp.Body)
+				scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+				var eventType string
+				var dataLines []string
+
+				dispatchEvent := func() {
+					if len(dataLines) == 0 {
+						eventType = ""
+						return
+					}
+					typ := eventType
+					if typ == "" {
+						typ = "message"
+					}
+					data := strings.Join(dataLines, "\n")
+					evID := lastID
+					eventType = ""
+					dataLines = nil
+
+					s.submit(func() {
+						s.runJob(func() {
+							if readyState.Load() == 2 {
+								return
+							}
+							fire(typ, map[string]goja.Value{
+								"data":        vm.ToValue(data),
+								"origin":      vm.ToValue(streamOrigin),
+								"lastEventId": vm.ToValue(evID),
+							})
+						})
+					})
+				}
+
+				for scanner.Scan() {
+					if readyState.Load() == 2 {
+						return true
+					}
+					line := strings.TrimSuffix(scanner.Text(), "\r")
+					if line == "" {
+						dispatchEvent()
+						continue
+					}
+					if strings.HasPrefix(line, ":") {
+						continue // comment
+					}
+					field, value, hasColon := strings.Cut(line, ":")
+					if hasColon && strings.HasPrefix(value, " ") {
+						value = value[1:]
+					}
+					switch field {
+					case "event":
+						eventType = value
+					case "data":
+						dataLines = append(dataLines, value)
+					case "id":
+						if !strings.ContainsRune(value, '\x00') {
+							lastID = value
+						}
+					case "retry":
+						if ms, err := strconv.Atoi(strings.TrimSpace(value)); err == nil && ms >= 0 {
+							d := time.Duration(ms) * time.Millisecond
+							if d < 100*time.Millisecond {
+								d = 100 * time.Millisecond
+							}
+							if d > 60*time.Second {
+								d = 60 * time.Second
+							}
+							retryDelay = d
+						}
+					}
+				}
+				return false
 			}
 
-			for scanner.Scan() {
-				if readyState.Load() == 2 {
+			for {
+				if readyState.Load() == 2 || ctx.Err() != nil {
 					return
 				}
-				line := strings.TrimSuffix(scanner.Text(), "\r")
-				if line == "" {
-					dispatchEvent()
-					continue
+				if connectOnce() {
+					return
 				}
-				if strings.HasPrefix(line, ":") {
-					continue // comment
+				if readyState.Load() == 2 || ctx.Err() != nil {
+					return
 				}
-				field, value, hasColon := strings.Cut(line, ":")
-				if hasColon && strings.HasPrefix(value, " ") {
-					value = value[1:]
-				}
-				switch field {
-				case "event":
-					eventType = value
-				case "data":
-					dataLines = append(dataLines, value)
-				case "id":
-					if !strings.ContainsRune(value, '\x00') {
-						lastID = value
-					}
-				case "retry":
-					// Accepted and ignored (no automatic reconnect loop in single-shot SSE).
+				announceFailure()
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(retryDelay):
 				}
 			}
-			fail()
 		}()
 
 		return nil

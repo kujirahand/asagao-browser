@@ -53,6 +53,7 @@ type gojaSession struct {
 	// loop-owned
 	vm           *goja.Runtime
 	curURL       *url.URL
+	hashNav      func(u *url.URL) // set by installHistory: push a history entry for a fragment change
 	cookies      *jsCookieStore
 	respData     map[*goja.Object]xhrResult
 	blobs        map[*goja.Object]*blobData

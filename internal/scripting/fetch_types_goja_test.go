@@ -185,3 +185,64 @@ func TestResponseBodyConsumption(t *testing.T) {
 		}
 	}
 }
+
+func TestRequestBodyUsedSharingAndFormDataType(t *testing.T) {
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: 200,
+			Status:     "200 OK",
+			Header:     http.Header{"Content-Type": {"text/plain"}},
+			Body:       io.NopCloser(strings.NewReader("a=1")),
+			Request:    req,
+		}, nil
+	})}
+	ts, logs := fetchSession(t, client, `<html><body></body></html>`)
+	_ = ts
+	ts.run([]Script{{Name: "inline", Source: `
+		var req = new Request("/submit", { method: "POST", body: "hello" });
+		req.text().then(function(t) {
+			console.log("req-text", t, req.bodyUsed);
+			return fetch(req);
+		}).then(function() {
+			console.log("fetch-after-consume accepted");
+		}).catch(function(e) {
+			console.log("fetch-after-consume", e.name);
+		}).then(function() {
+			var req2 = new Request("/submit", { method: "POST", body: "world" });
+			return fetch(req2).then(function(res) {
+				console.log("after-fetch bodyUsed", req2.bodyUsed);
+				return res.formData();
+			});
+		}).then(function() {
+			console.log("formdata-plaintext accepted");
+		}).catch(function(e) {
+			console.log("formdata-plaintext", e.name);
+		}).then(function() {
+			var req3 = new Request("/x", { method: "POST", body: "z" });
+			var req4 = new Request(req3);
+			console.log("ctor-consumes", req3.bodyUsed, req4.bodyUsed);
+			try {
+				var req5 = new Request(req3);
+				console.log("ctor-after-consume accepted");
+			} catch (e) {
+				console.log("ctor-after-consume", e.name);
+			}
+		});
+	`}})
+	waitUntil(t, 3*time.Second, func() bool {
+		return strings.Contains(logs.String(), "log: ctor-after-consume ")
+	})
+	got := logs.String()
+	for _, want := range []string{
+		"log: req-text hello true",
+		"log: fetch-after-consume TypeError",
+		"log: after-fetch bodyUsed true",
+		"log: formdata-plaintext TypeError",
+		"log: ctor-consumes true false",
+		"log: ctor-after-consume TypeError",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in:\n%s", want, got)
+		}
+	}
+}

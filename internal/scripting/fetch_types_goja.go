@@ -5,6 +5,7 @@ package scripting
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime/multipart"
 	"net/http"
@@ -25,8 +26,13 @@ type abortSignalState struct {
 	aborted   bool
 	reason    goja.Value
 	listeners []*abortListener
-	goHooks   []func()
+	goHooks   []*abortHook
 }
+
+// abortHook is a Go-side abort callback registered on a signal. The
+// pointer identity lets a settled fetch unregister its own hook so
+// long-lived signals do not accumulate dead callbacks.
+type abortHook struct{ fn func() }
 
 type abortListener struct {
 	val goja.Value
@@ -94,6 +100,12 @@ type jsRequestData struct {
 	hasBody     bool
 	contentType string
 	signal      *abortSignalState
+	// used is the shared bodyUsed flag: consuming the body through the
+	// Request object, fetch(), or new Request() all observe it.
+	used bool
+	// err is set when the body could not be taken from an input
+	// Request because it was already used.
+	err error
 }
 
 func (s *gojaSession) installFetchTypes() {
@@ -175,7 +187,7 @@ func (s *gojaSession) installFetchTypes() {
 		hooks := st.goHooks
 		st.goHooks = nil
 		for _, h := range hooks {
-			h()
+			h.fn()
 		}
 		ev := vm.NewObject()
 		_ = ev.Set("type", "abort")
@@ -250,9 +262,9 @@ func (s *gojaSession) installFetchTypes() {
 				return st.obj
 			}
 			srcCopy := src
-			srcCopy.goHooks = append(srcCopy.goHooks, func() {
+			srcCopy.goHooks = append(srcCopy.goHooks, &abortHook{fn: func() {
 				triggerAbort(st, srcCopy.reason)
-			})
+			}})
 		}
 		return st.obj
 	})
@@ -450,6 +462,9 @@ func (s *gojaSession) installFetchTypes() {
 			panic(vm.NewTypeError("Request: 1 argument required"))
 		}
 		rd := s.parseRequestArgs(call.Arguments)
+		if rd.err != nil {
+			panic(vm.NewTypeError(rd.err.Error()))
+		}
 		s.initRequestObject(call.This, rd)
 		return nil
 	}).ToObject(vm)
@@ -742,9 +757,27 @@ func (s *gojaSession) parseRequestArgs(args []goja.Value) *jsRequestData {
 			rd.method = prev.method
 			rd.headers = prev.headers.Clone()
 			if prev.hasBody {
-				rd.body = append([]byte(nil), prev.body...)
-				rd.hasBody = true
-				rd.contentType = prev.contentType
+				// Taking the body consumes the input Request (its
+				// bodyUsed becomes true), unless an init body
+				// replaces it below.
+				initHasBody := false
+				if len(args) > 1 && !goja.IsUndefined(args[1]) && !goja.IsNull(args[1]) {
+					if io2 := args[1].ToObject(vm); io2 != nil {
+						if bv := io2.Get("body"); bv != nil && !goja.IsUndefined(bv) && !goja.IsNull(bv) {
+							initHasBody = true
+						}
+					}
+				}
+				if !initHasBody {
+					if prev.used {
+						rd.err = errors.New("Request body is already used")
+					} else {
+						prev.used = true
+						rd.body = append([]byte(nil), prev.body...)
+						rd.hasBody = true
+						rd.contentType = prev.contentType
+					}
+				}
 			}
 			rd.signal = prev.signal
 		} else {
@@ -806,13 +839,12 @@ func (s *gojaSession) initRequestObject(o *goja.Object, rd *jsRequestData) *goja
 		_ = o.Set("signal", goja.Null())
 	}
 
-	used := false
-	_ = o.DefineAccessorProperty("bodyUsed", vm.ToValue(func() bool { return used }), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+	_ = o.DefineAccessorProperty("bodyUsed", vm.ToValue(func() bool { return rd.used }), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 	consume := func() ([]byte, bool) {
-		if used {
+		if rd.used {
 			return nil, false
 		}
-		used = true
+		rd.used = true
 		return rd.body, true
 	}
 	_ = o.Set("text", func() goja.Value {
@@ -861,7 +893,7 @@ func (s *gojaSession) initRequestObject(o *goja.Object, rd *jsRequestData) *goja
 		return vm.ToValue(p)
 	})
 	_ = o.Set("clone", func() goja.Value {
-		if used {
+		if rd.used {
 			panic(vm.NewTypeError("Request body is already used"))
 		}
 		cp := &jsRequestData{

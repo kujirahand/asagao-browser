@@ -37,9 +37,10 @@ func TestIndexedDBCRUDAndIndexes(t *testing.T) {
 			var r2 = store.add({ name: "Bob", email: "b@example.com", tags: ["js"] });
 			r2.onsuccess = function() { console.log("added2", r2.result); };
 
-			// Duplicate unique index should error
+			// Duplicate unique index should error; canceling the
+			// error event keeps the transaction alive (spec behavior).
 			var rDup = store.add({ name: "Alice2", email: "a@example.com", tags: [] });
-			rDup.onerror = function() { console.log("dup-err", rDup.error.name); };
+			rDup.onerror = function(e) { e.preventDefault(); console.log("dup-err", rDup.error.name); };
 
 			tx.oncomplete = function() {
 				console.log("tx1-complete");
@@ -155,6 +156,178 @@ func TestIndexedDBCursorKeyRangeAndAbort(t *testing.T) {
 		"log: includes true false",
 		"log: cursor-prev 30:v30,20:v20",
 		"log: after-abort undefined",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in logs:\n%s", want, got)
+		}
+	}
+}
+
+func TestIndexedDBSpecFixes(t *testing.T) {
+	ts := newTestSessionURL(t, "https://example.com/", `<html><body></body></html>`)
+	ts.run([]Script{{Name: "inline", Source: `
+		// Non-integer version must be a TypeError.
+		try { indexedDB.open("badver", 1.5); console.log("ver accepted"); }
+		catch (e) { console.log("ver", e.name); }
+
+		var req = indexedDB.open("specdb", 1);
+		req.onupgradeneeded = function(e) {
+			var db = e.target.result;
+			var st = db.createObjectStore("items", { keyPath: "id" });
+			st.createIndex("by_g", "g", { unique: false });
+			// Compound keyPath + autoIncrement is InvalidAccessError.
+			try {
+				db.createObjectStore("bad", { keyPath: ["a", "b"], autoIncrement: true });
+				console.log("compound accepted");
+			} catch (e2) { console.log("compound", e2.name); }
+		};
+		req.onsuccess = function(e) {
+			var db = e.target.result;
+			// Seed two records.
+			var tx = db.transaction("items", "readwrite");
+			var store = tx.objectStore("items");
+			store.put({ id: 1, g: "x" });
+			store.put({ id: 2, g: "x" });
+			tx.oncomplete = function() {
+				// get/delete without a key throw DataError synchronously.
+				var tx2 = db.transaction("items", "readwrite");
+				var s2 = tx2.objectStore("items");
+				try { s2.get(); console.log("get accepted"); }
+				catch (e3) { console.log("get-nokey", e3.name); }
+				try { s2.delete(); console.log("delete accepted"); }
+				catch (e4) { console.log("delete-nokey", e4.name); }
+				// Cyclic value cannot be stored.
+				var cyc = { id: 9 }; cyc.self = cyc;
+				try { s2.put(cyc); console.log("cyclic accepted"); }
+				catch (e5) { console.log("cyclic", e5.name); }
+				tx2.oncomplete = function() {
+					// Rollback: first put succeeds, second violates a
+					// unique index without preventDefault -> abort.
+					var tx3 = db.transaction("items", "readwrite");
+					var s3 = tx3.objectStore("items");
+					s3.createIndex; // no-op reference
+					var idxTx = db.transaction("items", "readwrite");
+					idxTx.oncomplete = function() {};
+					var txu = db.transaction("items", "readwrite");
+					var su = txu.objectStore("items");
+					su.put({ id: 3, g: "y" });
+					var dup = su.add({ id: 3, g: "z" });
+					dup.onerror = function() { console.log("rollback-dup", dup.error.name); };
+					txu.onabort = function() {
+						console.log("tx-aborted", txu.error ? txu.error.name : "none");
+						var tx4 = db.transaction("items", "readonly");
+						var s4 = tx4.objectStore("items");
+						s4.count().onsuccess = function(ev) {
+							console.log("count-after-abort", ev.target.result);
+						};
+						s4.get(3).onsuccess = function(ev) {
+							console.log("get3-after-abort", ev.target.result === undefined ? "missing" : "present");
+						};
+					};
+					txu.oncomplete = function() { console.log("txu-completed-unexpectedly"); };
+				};
+			};
+		};
+	`}})
+	waitUntil(t, 3*time.Second, func() bool {
+		return strings.Contains(ts.logs.String(), "log: get3-after-abort ")
+	})
+	got := ts.logs.String()
+	for _, want := range []string{
+		"log: ver TypeError",
+		"log: compound InvalidAccessError",
+		"log: get-nokey DataError",
+		"log: delete-nokey DataError",
+		"log: cyclic DataCloneError",
+		"log: rollback-dup ConstraintError",
+		"log: tx-aborted ConstraintError",
+		"log: count-after-abort 2",
+		"log: get3-after-abort missing",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in logs:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "txu-completed-unexpectedly") {
+		t.Errorf("aborted transaction fired complete:\n%s", got)
+	}
+}
+
+func TestIndexedDBCursorUpdateKeyAndUniqueIndexCreation(t *testing.T) {
+	ts := newTestSessionURL(t, "https://example.com/", `<html><body></body></html>`)
+	ts.run([]Script{{Name: "inline", Source: `
+		var req = indexedDB.open("curdb", 1);
+		req.onupgradeneeded = function(e) {
+			e.target.result.createObjectStore("items", { keyPath: "id" });
+		};
+		req.onsuccess = function(e) {
+			var db = e.target.result;
+			var tx = db.transaction("items", "readwrite");
+			var store = tx.objectStore("items");
+			store.put({ id: 1, v: "a" });
+			store.put({ id: 2, v: "b" });
+			tx.oncomplete = function() {
+				var tx2 = db.transaction("items", "readwrite");
+				var s2 = tx2.objectStore("items");
+				s2.openCursor().onsuccess = function(ev) {
+					var cur = ev.target.result;
+					if (!cur) { return; }
+					if (cur.key === 1) {
+						try {
+							cur.update({ id: 99, v: "moved" });
+							console.log("update-mismatch accepted");
+						} catch (e2) { console.log("update-mismatch", e2.name); }
+						cur.update({ id: 1, v: "a2" });
+					}
+					cur.continue();
+				};
+				tx2.oncomplete = function() {
+					var tx3 = db.transaction("items", "readonly");
+					tx3.objectStore("items").get(1).onsuccess = function(ev) {
+						console.log("after-update", ev.target.result.v);
+					};
+					tx3.objectStore("items").count().onsuccess = function(ev) {
+						console.log("count", ev.target.result);
+						// A unique index created over existing
+						// duplicated values must fail at creation.
+						var r0 = indexedDB.open("uidx", 1);
+						r0.onupgradeneeded = function(e0) {
+							e0.target.result.createObjectStore("s", { keyPath: "id" });
+						};
+						r0.onsuccess = function(e0) {
+							var db0 = e0.target.result;
+							var t0 = db0.transaction("s", "readwrite");
+							var s0 = t0.objectStore("s");
+							s0.put({ id: 1, v: "x" });
+							s0.put({ id: 2, v: "x" });
+							t0.oncomplete = function() {
+								db0.close();
+								var req2 = indexedDB.open("uidx", 2);
+								req2.onupgradeneeded = function(e2) {
+									var us = e2.target.transaction.objectStore("s");
+									try {
+										us.createIndex("by_v", "v", { unique: true });
+										console.log("unique-index accepted");
+									} catch (e3) { console.log("unique-index", e3.name); }
+								};
+								req2.onsuccess = function() { console.log("v2-opened"); };
+							};
+						};
+					};
+				};
+			};
+		};
+	`}})
+	waitUntil(t, 3*time.Second, func() bool {
+		got := ts.logs.String()
+		return strings.Contains(got, "log: unique-index ") || strings.Contains(got, "log: unique-index accepted")
+	})
+	got := ts.logs.String()
+	for _, want := range []string{
+		"log: update-mismatch DataError",
+		"log: after-update a2",
+		"log: count 2",
+		"log: unique-index ConstraintError",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in logs:\n%s", want, got)

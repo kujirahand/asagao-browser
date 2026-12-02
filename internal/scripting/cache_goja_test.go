@@ -129,3 +129,43 @@ func TestCacheWithFetchAndAddAll(t *testing.T) {
 		}
 	}
 }
+
+func TestCacheAddAllBatchCapAndVary(t *testing.T) {
+	ts := newTestSessionURL(t, "https://example.com/app/", `<html><body></body></html>`)
+	ts.run([]Script{{Name: "inline", Source: `
+		caches.open("v").then(function(cache) {
+			return cache.addAll({ length: 1000000000 }).then(function() {
+				console.log("addall accepted");
+			}).catch(function(e) {
+				console.log("addall", e.name);
+			}).then(function() { return cache; });
+		}).then(function(cache) {
+			return cache.put(new Request("/lang", { headers: { "Accept-Language": "en" } }),
+				new Response("hello", { headers: { "Vary": "Accept-Language" } }))
+			.then(function() { return cache; });
+		}).then(function(cache) {
+			return cache.match(new Request("/lang", { headers: { "Accept-Language": "ja" } }))
+			.then(function(res) {
+				console.log("vary-ja", res === undefined ? "miss" : "hit");
+				return cache.match(new Request("/lang", { headers: { "Accept-Language": "en" } }));
+			}).then(function(res2) {
+				console.log("vary-en", res2 === undefined ? "miss" : "hit");
+				return cache.match(new Request("/lang", { headers: { "Accept-Language": "ja" } }), { ignoreVary: true });
+			}).then(function(res3) {
+				console.log("vary-ignored", res3 === undefined ? "miss" : "hit");
+			});
+		});
+	`}})
+	ts.waitJob(t)
+	got := ts.logs.String()
+	for _, want := range []string{
+		"log: addall TypeError",
+		"log: vary-ja miss",
+		"log: vary-en hit",
+		"log: vary-ignored hit",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in:\n%s", want, got)
+		}
+	}
+}

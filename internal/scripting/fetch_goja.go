@@ -34,6 +34,9 @@ func (s *gojaSession) installFetch() {
 			return fail(errors.New("fetch: at least one argument is required"))
 		}
 		rd := s.parseRequestArgs(call.Arguments)
+		if rd.err != nil {
+			return fail(rd.err)
+		}
 		if rd.signal != nil && rd.signal.aborted {
 			_ = reject(rd.signal.reason)
 			return vm.ToValue(promise)
@@ -71,20 +74,29 @@ func (s *gojaSession) installFetch() {
 			}
 		}
 		ctx, cancel := context.WithCancel(s.ctx)
-		if rd.signal != nil {
-			sig := rd.signal
-			sig.goHooks = append(sig.goHooks, func() {
-				cancel()
-			})
+		sig := rd.signal
+		var hook *abortHook
+		if sig != nil {
+			hook = &abortHook{fn: func() { cancel() }}
+			sig.goHooks = append(sig.goHooks, hook)
 		}
 		client := s.getHTTPClient()
 		targetStr := target.String()
-		sig := rd.signal
 		go func() {
 			defer cancel()
 			res := executeXHR(ctx, client, m, targetStr, hdrs, bodyBytes, "", "", false)
 			s.submit(func() {
 				s.runJob(func() {
+					// Unregister this fetch's abort hook so a reused
+					// signal does not accumulate settled callbacks.
+					if sig != nil && hook != nil {
+						for i, h := range sig.goHooks {
+							if h == hook {
+								sig.goHooks = append(sig.goHooks[:i:i], sig.goHooks[i+1:]...)
+								break
+							}
+						}
+					}
 					if sig != nil && sig.aborted {
 						_ = reject(sig.reason)
 						return
@@ -159,6 +171,9 @@ func (s *gojaSession) initFetchResponse(o *goja.Object, res xhrResult, requestUR
 		if bodyStream != nil {
 			s.readStreams[bodyStream].queue = nil
 		}
+		// The stored copy for Cache.put extraction is no longer
+		// needed once the body is consumed.
+		delete(s.respData, o)
 		return res.body, true
 	}
 	consumed := func(reject func(interface{}) error) {
@@ -232,14 +247,23 @@ func (s *gojaSession) initFetchResponse(o *goja.Object, res xhrResult, requestUR
 		}
 		appendFn, _ := goja.AssertFunction(fdObj.Get("append"))
 		mediaType, params, _ := mime.ParseMediaType(ct)
-		if mediaType == "multipart/form-data" && params["boundary"] != "" {
+		switch {
+		case mediaType == "multipart/form-data" && params["boundary"] != "":
 			mr := multipart.NewReader(bytes.NewReader(b), params["boundary"])
 			for {
 				part, err := mr.NextPart()
-				if err != nil {
+				if err == io.EOF {
 					break
 				}
-				buf, _ := io.ReadAll(part)
+				if err != nil {
+					_ = reject(vm.NewTypeError("Response.formData: " + err.Error()))
+					return vm.ToValue(p)
+				}
+				buf, rerr := io.ReadAll(part)
+				if rerr != nil {
+					_ = reject(vm.NewTypeError("Response.formData: " + rerr.Error()))
+					return vm.ToValue(p)
+				}
 				if part.FileName() != "" {
 					bl := s.newBlobObject(buf, part.Header.Get("Content-Type"))
 					_, _ = appendFn(fdObj, vm.ToValue(part.FormName()), bl, vm.ToValue(part.FileName()))
@@ -247,7 +271,7 @@ func (s *gojaSession) initFetchResponse(o *goja.Object, res xhrResult, requestUR
 					_, _ = appendFn(fdObj, vm.ToValue(part.FormName()), vm.ToValue(string(buf)))
 				}
 			}
-		} else {
+		case mediaType == "application/x-www-form-urlencoded":
 			vals, perr := url.ParseQuery(string(b))
 			if perr != nil {
 				_ = reject(vm.NewTypeError("Response.formData: " + perr.Error()))
@@ -258,6 +282,9 @@ func (s *gojaSession) initFetchResponse(o *goja.Object, res xhrResult, requestUR
 					_, _ = appendFn(fdObj, vm.ToValue(k), vm.ToValue(val))
 				}
 			}
+		default:
+			_ = reject(vm.NewTypeError("Response.formData: unsupported Content-Type " + ct))
+			return vm.ToValue(p)
 		}
 		_ = resolve(fdObj)
 		return vm.ToValue(p)

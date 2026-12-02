@@ -71,3 +71,33 @@ func TestIDBKeyOrderAndRange(t *testing.T) {
 		t.Error("range should exclude 21")
 	}
 }
+
+func TestJSCookieStorePublicSuffixAndSecure(t *testing.T) {
+	now := time.Unix(1000, 0).UTC()
+	cs := newJSCookieStore()
+	attacker, _ := url.Parse("https://attacker.com/")
+	// A cookie for a public suffix must be rejected: it would
+	// otherwise be sent to every origin under the suffix.
+	if _, _, ok := cs.setFromHeader(attacker, "leak=1; Domain=com; Path=/", now, nil); ok {
+		t.Fatal("public-suffix cookie should be rejected")
+	}
+	victim, _ := url.Parse("https://victim.com/")
+	if got := cs.cookieHeader(victim, now); got != "" {
+		t.Fatalf("cookieHeader for victim = %q, want empty", got)
+	}
+	// A Secure cookie must not be set from an http: page.
+	httpPage, _ := url.Parse("http://example.com/")
+	if _, _, ok := cs.setFromHeader(httpPage, "sec=1; Secure; Path=/", now, nil); ok {
+		t.Fatal("Secure cookie from http should be rejected")
+	}
+	httpsPage, _ := url.Parse("https://example.com/")
+	if _, _, ok := cs.setFromHeader(httpsPage, "sec=1; Secure; Path=/", now, nil); !ok {
+		t.Fatal("Secure cookie from https should be accepted")
+	}
+	if got := cs.cookieHeader(httpsPage, now); got != "sec=1" {
+		t.Fatalf("cookieHeader = %q, want sec=1", got)
+	}
+	if got := cs.cookieHeader(httpPage, now); got != "" {
+		t.Fatalf("Secure cookie must not be sent over http, got %q", got)
+	}
+}

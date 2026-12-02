@@ -137,3 +137,29 @@ func TestCookieStoreAPI(t *testing.T) {
 		}
 	}
 }
+
+func TestCookieStoreCrossOriginURLRejected(t *testing.T) {
+	ts := newTestSessionURL(t, "https://example.com/app/", `<html><body></body></html>`)
+	ts.run([]Script{{Name: "inline", Source: `
+		cookieStore.set({ name: "mine", value: "1" }).then(function() {
+			return cookieStore.getAll({ url: "https://other.example/" });
+		}).then(function(list) {
+			console.log("cross-origin accepted", list.length);
+		}).catch(function(e) {
+			console.log("cross-origin", e.name);
+			return cookieStore.getAll({ url: "https://example.com/app/x" });
+		}).then(function(list) {
+			if (list) {
+				console.log("same-origin", list.length, list[0].name);
+			}
+		});
+	`}})
+	ts.waitJob(t)
+	got := ts.logs.String()
+	if !strings.Contains(got, "log: cross-origin TypeError") {
+		t.Fatalf("cross-origin cookieStore URL not rejected:\n%s", got)
+	}
+	if !strings.Contains(got, "log: same-origin 1 mine") {
+		t.Fatalf("same-origin cookieStore URL failed:\n%s", got)
+	}
+}

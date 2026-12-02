@@ -27,6 +27,9 @@ type readableStreamState struct {
 	closedP   *goja.Promise
 	closedRes func(any) error
 	closedRej func(any) error
+	// onRead, when set, is invoked whenever a read consumes a queued
+	// chunk or registers a waiter (used by tee for backpressure).
+	onRead func()
 }
 
 type readWaiter struct {
@@ -49,6 +52,10 @@ type writableStreamState struct {
 	closedP   *goja.Promise
 	closedRes func(any) error
 	closedRej func(any) error
+	// Write/close operations are serialized through this queue: a job
+	// runs only after the previous job reports completion.
+	busy bool
+	jobs []func(finish func())
 }
 
 func (s *gojaSession) installStreams() {
@@ -401,6 +408,9 @@ func (s *gojaSession) initReadableStream(o *goja.Object, src goja.Value, hwm flo
 			_ = res.Set("value", chunk)
 			_ = res.Set("done", false)
 			_ = resolve(res)
+			if rs.onRead != nil {
+				rs.onRead()
+			}
 			return vm.ToValue(p)
 		}
 		if rs.errored {
@@ -415,6 +425,9 @@ func (s *gojaSession) initReadableStream(o *goja.Object, src goja.Value, hwm flo
 			return vm.ToValue(p)
 		}
 		rs.waiters = append(rs.waiters, readWaiter{resolve: resolve, reject: reject})
+		if rs.onRead != nil {
+			rs.onRead()
+		}
 		if rs.pullFn != nil {
 			if _, err := rs.pullFn(rs.sourceObj, rs.ctrlObj); err != nil {
 				if ex, ok := err.(*goja.Exception); ok {
@@ -465,6 +478,13 @@ func (s *gojaSession) initReadableStream(o *goja.Object, src goja.Value, hwm flo
 			if !released {
 				released = true
 				rs.locked = false
+				// Reads still pending on this reader are rejected,
+				// not left to resolve under a future reader.
+				errVal := vm.NewTypeError("Reader has been released")
+				for _, w := range rs.waiters {
+					_ = w.reject(errVal)
+				}
+				rs.waiters = nil
 			}
 			return goja.Undefined()
 		})
@@ -492,13 +512,28 @@ func (s *gojaSession) initReadableStream(o *goja.Object, src goja.Value, hwm flo
 		b1Obj, b2Obj := vm.NewObject(), vm.NewObject()
 		b1 := s.initReadableStream(b1Obj, goja.Undefined(), 1)
 		b2 := s.initReadableStream(b2Obj, goja.Undefined(), 1)
+		// Backpressure: the source is pulled only while at least one
+		// branch has a waiting reader or an empty queue. Without this
+		// gate an on-demand source would be drained into the branch
+		// queues as fast as promises resolve, growing them without
+		// bound when nobody reads a branch.
+		pumping := false
+		demand := func() bool {
+			return len(b1.waiters) > 0 || len(b1.queue) == 0 ||
+				len(b2.waiters) > 0 || len(b2.queue) == 0
+		}
 		var pump func()
 		pump = func() {
+			if pumping || !demand() {
+				return
+			}
+			pumping = true
 			pVal := readOne()
 			pObj := pVal.ToObject(vm)
 			thenFn, _ := goja.AssertFunction(pObj.Get("then"))
 			_, _ = thenFn(pObj,
 				vm.ToValue(func(c goja.FunctionCall) goja.Value {
+					pumping = false
 					resObj := c.Argument(0).ToObject(vm)
 					if resObj.Get("done").ToBoolean() {
 						s.rsClose(b1)
@@ -512,12 +547,15 @@ func (s *gojaSession) initReadableStream(o *goja.Object, src goja.Value, hwm flo
 					return goja.Undefined()
 				}),
 				vm.ToValue(func(c goja.FunctionCall) goja.Value {
+					pumping = false
 					s.rsError(b1, c.Argument(0))
 					s.rsError(b2, c.Argument(0))
 					return goja.Undefined()
 				}),
 			)
 		}
+		b1.onRead = pump
+		b2.onRead = pump
 		pump()
 		return vm.NewArray(b1Obj, b2Obj)
 	})
@@ -611,6 +649,20 @@ func (s *gojaSession) initReadableStream(o *goja.Object, src goja.Value, hwm flo
 	return rs
 }
 
+// wsPump runs queued write/close jobs one at a time, in call order.
+func (s *gojaSession) wsPump(ws *writableStreamState) {
+	if ws.busy || len(ws.jobs) == 0 {
+		return
+	}
+	ws.busy = true
+	job := ws.jobs[0]
+	ws.jobs = ws.jobs[1:]
+	job(func() {
+		ws.busy = false
+		s.wsPump(ws)
+	})
+}
+
 func (s *gojaSession) wsWrite(ws *writableStreamState, chunk goja.Value) goja.Value {
 	vm := s.vm
 	p, resolve, reject := vm.NewPromise()
@@ -622,7 +674,17 @@ func (s *gojaSession) wsWrite(ws *writableStreamState, chunk goja.Value) goja.Va
 		_ = reject(vm.NewTypeError("WritableStream is closed"))
 		return vm.ToValue(p)
 	}
-	if ws.writeFn != nil {
+	ws.jobs = append(ws.jobs, func(finish func()) {
+		if ws.errored {
+			_ = reject(ws.errVal)
+			finish()
+			return
+		}
+		if ws.writeFn == nil {
+			_ = resolve(goja.Undefined())
+			finish()
+			return
+		}
 		ret, err := ws.writeFn(ws.sinkObj, chunk, ws.ctrlObj)
 		if err != nil {
 			if ex, ok := err.(*goja.Exception); ok {
@@ -634,27 +696,34 @@ func (s *gojaSession) wsWrite(ws *writableStreamState, chunk goja.Value) goja.Va
 				ws.errVal = vm.NewGoError(err)
 				_ = reject(ws.errVal)
 			}
-			return vm.ToValue(p)
+			finish()
+			return
 		}
 		if ro, ok := ret.(*goja.Object); ok {
 			if thenFn, ok := goja.AssertFunction(ro.Get("then")); ok {
+				// The job stays in flight until the sink's promise
+				// settles, so the next write cannot overtake it.
 				_, _ = thenFn(ro,
 					vm.ToValue(func(goja.FunctionCall) goja.Value {
 						_ = resolve(goja.Undefined())
+						finish()
 						return goja.Undefined()
 					}),
 					vm.ToValue(func(ec goja.FunctionCall) goja.Value {
 						ws.errored = true
 						ws.errVal = ec.Argument(0)
 						_ = reject(ec.Argument(0))
+						finish()
 						return goja.Undefined()
 					}),
 				)
-				return vm.ToValue(p)
+				return // finish runs from the callbacks above
 			}
 		}
-	}
-	_ = resolve(goja.Undefined())
+		_ = resolve(goja.Undefined())
+		finish()
+	})
+	s.wsPump(ws)
 	return vm.ToValue(p)
 }
 
@@ -670,7 +739,14 @@ func (s *gojaSession) wsClose(ws *writableStreamState) goja.Value {
 		return vm.ToValue(p)
 	}
 	ws.closed = true
-	if ws.closeFn != nil {
+	// The sink's close runs only after all queued writes settle.
+	ws.jobs = append(ws.jobs, func(finish func()) {
+		if ws.closeFn == nil {
+			_ = ws.closedRes(goja.Undefined())
+			_ = resolve(goja.Undefined())
+			finish()
+			return
+		}
 		ret, err := ws.closeFn(ws.sinkObj)
 		if err != nil {
 			if ex, ok := err.(*goja.Exception); ok {
@@ -678,7 +754,8 @@ func (s *gojaSession) wsClose(ws *writableStreamState) goja.Value {
 			} else {
 				_ = reject(vm.NewGoError(err))
 			}
-			return vm.ToValue(p)
+			finish()
+			return
 		}
 		if ro, ok := ret.(*goja.Object); ok {
 			if thenFn, ok := goja.AssertFunction(ro.Get("then")); ok {
@@ -686,20 +763,24 @@ func (s *gojaSession) wsClose(ws *writableStreamState) goja.Value {
 					vm.ToValue(func(goja.FunctionCall) goja.Value {
 						_ = ws.closedRes(goja.Undefined())
 						_ = resolve(goja.Undefined())
+						finish()
 						return goja.Undefined()
 					}),
 					vm.ToValue(func(ec goja.FunctionCall) goja.Value {
 						_ = ws.closedRej(ec.Argument(0))
 						_ = reject(ec.Argument(0))
+						finish()
 						return goja.Undefined()
 					}),
 				)
-				return vm.ToValue(p)
+				return // finish runs from the callbacks above
 			}
 		}
-	}
-	_ = ws.closedRes(goja.Undefined())
-	_ = resolve(goja.Undefined())
+		_ = ws.closedRes(goja.Undefined())
+		_ = resolve(goja.Undefined())
+		finish()
+	})
+	s.wsPump(ws)
 	return vm.ToValue(p)
 }
 
