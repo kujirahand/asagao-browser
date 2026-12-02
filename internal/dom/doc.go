@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 )
 
 // Node is an element or text node.
@@ -196,6 +197,65 @@ func Parse(r io.Reader) (*Document, error) {
 	}
 	hoistPageBreakChildren(doc.Body)
 	return doc, nil
+}
+
+// ParseFragment parses s as an HTML fragment in the context of
+// an element with the given tag (the element the fragment would
+// become the children of), following the HTML fragment parsing
+// algorithm: a fragment for a "table" context gains its tbody
+// wrapper, one for "script" is raw text, and so on. Scripting is
+// disabled during the parse, as in Parse.
+//
+// Unlike Parse, script and style elements stay in the returned
+// tree (as nodes whose text child holds their content), so a
+// caller grafting the fragment can run inserted scripts the way
+// it runs appendChild-inserted ones. The style elements' texts
+// are also returned, in document order, so the caller can
+// register them as document sheets; Parse's extraction into
+// Document.Sheets is the caller's job here.
+func ParseFragment(contextTag, s string) ([]*Node, []string, error) {
+	ctx := &html.Node{Type: html.ElementNode, Data: contextTag, DataAtom: atom.Lookup([]byte(contextTag))}
+	roots, err := html.ParseFragmentWithOptions(strings.NewReader(s), ctx,
+		html.ParseOptionEnableScripting(false))
+	if err != nil {
+		return nil, nil, err
+	}
+	var sheets []string
+	var conv func(h *html.Node, parent *Node) *Node
+	conv = func(h *html.Node, parent *Node) *Node {
+		switch h.Type {
+		case html.TextNode:
+			return &Node{Text: h.Data, Parent: parent}
+		case html.ElementNode:
+			n := &Node{Tag: h.Data, Attr: map[string]string{}, Parent: parent}
+			for _, a := range h.Attr {
+				n.Attr[strings.ToLower(a.Key)] = a.Val
+			}
+			for c := h.FirstChild; c != nil; c = c.NextSibling {
+				if cn := conv(c, n); cn != nil {
+					n.Children = append(n.Children, cn)
+				}
+			}
+			if n.Tag == "style" {
+				var sb strings.Builder
+				for _, c := range n.Children {
+					if c.IsText() {
+						sb.WriteString(c.Text)
+					}
+				}
+				sheets = append(sheets, sb.String())
+			}
+			return n
+		}
+		return nil // comments and other node types are dropped, as in Parse
+	}
+	var out []*Node
+	for _, r := range roots {
+		if n := conv(r, nil); n != nil {
+			out = append(out, n)
+		}
+	}
+	return out, sheets, nil
 }
 
 // hoistPageBreakChildren moves the children of every <page-break> element
