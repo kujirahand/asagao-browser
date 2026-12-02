@@ -158,6 +158,8 @@ Working:
 
 - `location` (Issue #56): scripts get `location` (also reachable as `window.location` and `document.location`) and `document.URL`. They show the page's real URL, not the local file netload rewrote it to (`giobackend.ParseFileAt` passes it in; a local file shows its `file:` URL). `href`, `protocol`, `host`, `hostname`, `port`, `pathname`, `search`, `hash`, `origin` and `toString()` follow the URL Standard's serialization (a default port is omitted; `file:` has origin `null`). Navigating from scripts is not supported yet: assigning `href` and calling `assign()`, `replace()` or `reload()` only log a warning
 
+- Window padding (Issue #58): the page area is inset by 8dp on every side, so content no longer touches the window edges and the gray backdrop shows as a frame. The page scale uses the inset width, and the select drop-down's window coordinates add the same inset
+
 - Web Storage (Issue #62): scripts get `localStorage` and `sessionStorage` with the full Storage surface — `getItem` / `setItem` / `removeItem` / `clear` / `key` / `length` plus named property access (`localStorage.name`, `Object.keys`), where the methods win over a stored key of the same name. Areas are per origin and insertion-ordered, capped at 5 MiB (setting past the cap throws a QuotaExceededError). Data lives in `internal/webstorage`: local areas persist to `localstorage.json` next to the cookie file (debounced atomic writes, mode 0600; `ASAGAO_STORAGE_FILE` overrides the path), session areas live in memory for the process, which is the tab session. Origins follow `location`: tuple origins as serialized, all `file:` pages share one bucket, `about:blank` is its own
 
 The Issue #2 plan (P0 through J-5) is complete.
@@ -199,6 +201,7 @@ This project itself is an experiment in delegating work to AI models, so who did
 | J-5 JavaScript build size (PR #49) | Muse (measurement and README record) | — |
 | Toolbar and address bar (Issue #53, PR #55) | Muse | — |
 | No pagination (Issue #54, PR #59) | Muse (first version), reworked by kujirahand into the engine-level Continuous design | — |
+| Window padding (Issue #58, PR #65) | Muse | — |
 | Web Storage: localStorage / sessionStorage (Issue #62, PR #63) | Muse | — |
 | J-0 scripting boundary and the asagao_js tag (PR #43) | Claude Code Sonnet | Muse (verification) |
 

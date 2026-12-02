@@ -22,6 +22,10 @@ import (
 // toolbarHeight is the height of the address bar strip, in dp.
 const toolbarHeight = 44
 
+// windowPadding is the margin between the window edge and the page
+// area, in dp (Issue #58).
+const windowPadding = 8
+
 var (
 	barBG     = color.NRGBA{R: 0xe8, G: 0xe8, B: 0xe8, A: 0xff}
 	barBorder = color.NRGBA{R: 0xb8, G: 0xb8, B: 0xb8, A: 0xff}

@@ -540,10 +540,14 @@ func run(w *app.Window, first loadedPage) error {
 				pending = nil
 			}
 			// 上部にツールバー、その下にページ一覧をずらして描く。
+			// ページ領域の四方には windowPadding の余白を空け、内容が
+			// ウィンドウの端にくっつかないようにする (Issue #58)。
 			st.toolbar.layout(gtx, shaper, textM, selectM, st.hist.Index() > 0)
 			barPx := gtx.Dp(unit.Dp(toolbarHeight))
-			off := op.Offset(image.Pt(0, barPx)).Push(gtx.Ops)
-			gtx.Constraints.Max.Y -= barPx
+			padPx := gtx.Dp(unit.Dp(windowPadding))
+			off := op.Offset(image.Pt(padPx, barPx+padPx)).Push(gtx.Ops)
+			gtx.Constraints.Max.X -= 2 * padPx
+			gtx.Constraints.Max.Y -= barPx + padPx
 			doc := st.page.doc
 			list.Layout(gtx, len(doc.Pages), func(gtx layout.Context, i int) layout.Dimensions {
 				page := doc.Pages[i]
@@ -570,8 +574,8 @@ func run(w *app.Window, first loadedPage) error {
 				st.layoutButtons(gtx, i)
 				st.layoutSubmits(gtx, i)
 				st.layoutControls(gtx, shaper, i, textM, selectM)
-				originY := pageOriginY(doc, list.Position.First, list.Position.Offset, i, winW) + barPx
-				st.layoutSelects(gtx, shaper, i, k, originY, textM)
+				originY := pageOriginY(doc, list.Position.First, list.Position.Offset, i, winW) + barPx + padPx
+				st.layoutSelects(gtx, shaper, i, k, padPx, originY, textM)
 				s.Pop()
 				return layout.Dimensions{Size: image.Pt(winW, pageH+gap)}
 			})
