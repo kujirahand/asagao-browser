@@ -90,6 +90,9 @@ type Style struct {
 
 	borderColorSet [4]bool
 	lhLen          *Length
+	// customs holds the node's resolved custom properties (--name),
+	// inherited from its parent and overridden by its own declarations.
+	customs map[string]string
 }
 
 // Bold reports whether the font weight is bold.
@@ -153,6 +156,7 @@ func inheritFrom(p *Style) *Style {
 	s.TextDecoration = p.TextDecoration
 	s.LineHeight = p.LineHeight
 	s.LineHeightPt = p.LineHeightPt
+	s.customs = p.customs
 	return s
 }
 
@@ -746,6 +750,164 @@ func (s *Style) setFlex(lv string) {
 }
 
 // applySide handles margin-top, border-left-width, and similar per-side properties.
+// expandProp maps a written property to the longhand properties it
+// sets, for invalid-at-computed-value-time tracking: a shorthand whose
+// var() substitution fails unsets every longhand it would have set.
+func expandProp(prop string) []string {
+	sides := []string{"top", "right", "bottom", "left"}
+	switch prop {
+	case "margin", "padding":
+		out := make([]string, 4)
+		for i, sd := range sides {
+			out[i] = prop + "-" + sd
+		}
+		return out
+	case "border":
+		var out []string
+		for _, sd := range sides {
+			for _, part := range []string{"width", "style", "color"} {
+				out = append(out, "border-"+sd+"-"+part)
+			}
+		}
+		return out
+	case "border-width", "border-style", "border-color":
+		part := strings.TrimPrefix(prop, "border-")
+		out := make([]string, 4)
+		for i, sd := range sides {
+			out[i] = "border-" + sd + "-" + part
+		}
+		return out
+	case "background":
+		return []string{"background-color", "background-image", "background-repeat", "background-position", "background-size"}
+	case "flex":
+		return []string{"flex-grow", "flex-shrink", "flex-basis"}
+	case "gap":
+		return []string{"row-gap", "column-gap"}
+	case "text-decoration-line":
+		return []string{"text-decoration"}
+	case "break-before":
+		return []string{"page-break-before"}
+	case "break-after":
+		return []string{"page-break-after"}
+	case "break-inside":
+		return []string{"page-break-inside"}
+	}
+	return []string{prop}
+}
+
+// inheritedProp reports whether prop is inherited (its unset value is
+// the parent's computed value rather than the initial value).
+func inheritedProp(prop string) bool {
+	switch prop {
+	case "font-size", "font-weight", "font-style", "font-family",
+		"color", "text-align", "text-decoration", "line-height":
+		return true
+	}
+	return false
+}
+
+// copyLonghand copies one longhand property's fields from src to s.
+// It restores the unset value of a property whose winning declaration
+// was invalid at computed-value time.
+func (s *Style) copyLonghand(src *Style, prop string) {
+	switch prop {
+	case "display":
+		s.Display = src.Display
+	case "float":
+		s.Float = src.Float
+	case "clear":
+		s.Clear = src.Clear
+	case "font-size":
+		s.FontSize = src.FontSize
+	case "font-weight":
+		s.FontWeight = src.FontWeight
+	case "font-style":
+		s.FontStyle = src.FontStyle
+	case "font-family":
+		s.FontFamily = src.FontFamily
+	case "color":
+		s.Color = src.Color
+	case "background-color":
+		s.BackgroundColor = src.BackgroundColor
+	case "background-image":
+		s.BackgroundImage = src.BackgroundImage
+	case "background-repeat":
+		s.BackgroundRepeatX, s.BackgroundRepeatY = src.BackgroundRepeatX, src.BackgroundRepeatY
+	case "background-position":
+		s.BackgroundPosX, s.BackgroundPosY = src.BackgroundPosX, src.BackgroundPosY
+	case "background-size":
+		s.BackgroundSize, s.BackgroundSizeW, s.BackgroundSizeH = src.BackgroundSize, src.BackgroundSizeW, src.BackgroundSizeH
+		s.BackgroundSizeWAuto, s.BackgroundSizeHAuto = src.BackgroundSizeWAuto, src.BackgroundSizeHAuto
+	case "text-align":
+		s.TextAlign = src.TextAlign
+	case "text-decoration":
+		s.TextDecoration = src.TextDecoration
+	case "line-height":
+		s.LineHeight, s.LineHeightPt, s.lhLen = src.LineHeight, src.LineHeightPt, src.lhLen
+	case "width":
+		s.Width = src.Width
+	case "height":
+		s.Height = src.Height
+	case "flex-direction":
+		s.FlexDirection = src.FlexDirection
+	case "flex-wrap":
+		s.FlexWrap = src.FlexWrap
+	case "justify-content":
+		s.JustifyContent = src.JustifyContent
+	case "align-items":
+		s.AlignItems = src.AlignItems
+	case "align-self":
+		s.AlignSelf = src.AlignSelf
+	case "flex-grow":
+		s.FlexGrow = src.FlexGrow
+	case "flex-shrink":
+		s.FlexShrink = src.FlexShrink
+	case "flex-basis":
+		s.FlexBasis, s.FlexBasisContent = src.FlexBasis, src.FlexBasisContent
+	case "row-gap":
+		s.RowGap = src.RowGap
+	case "column-gap":
+		s.ColumnGap = src.ColumnGap
+	case "page-break-before":
+		s.PageBreakBefore = src.PageBreakBefore
+	case "page-break-after":
+		s.PageBreakAfter, s.PageBreakAfterAvoid = src.PageBreakAfter, src.PageBreakAfterAvoid
+	case "page-break-inside":
+		s.PageBreakInsideAvoid = src.PageBreakInsideAvoid
+	case "border-radius":
+		s.BorderRadiusX, s.BorderRadiusY = src.BorderRadiusX, src.BorderRadiusY
+	default:
+		if i, ok := cornerProps[prop]; ok {
+			s.BorderRadiusX[i], s.BorderRadiusY[i] = src.BorderRadiusX[i], src.BorderRadiusY[i]
+			return
+		}
+		parts := strings.Split(prop, "-")
+		if len(parts) == 2 {
+			if i, ok := sideNames[parts[1]]; ok {
+				switch parts[0] {
+				case "margin":
+					s.Margin[i], s.MarginAuto[i] = src.Margin[i], src.MarginAuto[i]
+				case "padding":
+					s.Padding[i] = src.Padding[i]
+				}
+			}
+			return
+		}
+		if len(parts) == 3 && parts[0] == "border" {
+			if i, ok := sideNames[parts[1]]; ok {
+				switch parts[2] {
+				case "width":
+					s.BorderWidth[i] = src.BorderWidth[i]
+				case "style":
+					s.BorderStyle[i] = src.BorderStyle[i]
+				case "color":
+					s.BorderColor[i], s.borderColorSet[i] = src.BorderColor[i], src.borderColorSet[i]
+				}
+			}
+		}
+	}
+}
+
 func (s *Style) applySide(prop, val string) {
 	parts := strings.Split(prop, "-")
 	if len(parts) < 2 {

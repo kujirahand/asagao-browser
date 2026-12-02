@@ -352,9 +352,7 @@ const (
 
 // canvasColor resolves the document's canvas background the way CSS
 // prescribes: the root (html) element's background wins, then the
-// body's, then white. (The engine's cascade starts at body, so in
-// practice the root check finds no background until the cascade
-// grows root styling.) A fully transparent background counts as
+// body's, then white. A fully transparent background counts as
 // unset; a translucent one is composited over white.
 func canvasColor(doc *dom.Document, styles *css.Computed) color.NRGBA {
 	white := color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
