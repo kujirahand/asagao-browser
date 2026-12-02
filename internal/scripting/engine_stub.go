@@ -6,6 +6,7 @@ import (
 	"net/url"
 
 	"github.com/kujirahand/html2pdf-go/internal/dom"
+	"github.com/kujirahand/html2pdf-go/internal/webstorage"
 )
 
 // stubEngine is the engine used when the asagao_js tag is absent: scripting
@@ -21,7 +22,9 @@ func (stubEngine) Run(*dom.Document, []Script, func(level, text string)) {}
 // stubSession is the Session implementation without scripting.
 type stubSession struct{}
 
-func newSession(*dom.Document, *url.URL, func(level, text string)) sessionImpl { return stubSession{} }
+func newSession(*dom.Document, *url.URL, *webstorage.Store, func(level, text string)) sessionImpl {
+	return stubSession{}
+}
 
 func (stubSession) run([]Script)                         {}
 func (stubSession) dispatchClick(*dom.Node) (bool, bool) { return false, false }
