@@ -65,6 +65,19 @@ func (h *History) Commit(e Entry, adopt int) {
 	h.index = len(h.entries) - 1
 }
 
+// CommitReplace records a successful load that replaces the current
+// entry (location.replace or a reload): the entry at the current
+// position is swapped for e, the index does not move, and entries
+// after it are kept. On an empty history it behaves like Commit with
+// adopt < 0.
+func (h *History) CommitReplace(e Entry) {
+	if h.index < 0 || h.index >= len(h.entries) {
+		h.Commit(e, -1)
+		return
+	}
+	h.entries[h.index] = e
+}
+
 // ResolveLink turns a clicked href into a location to navigate to.
 // When base is non-nil (a web page) href resolves against it and only
 // http/https results are accepted. When base is nil (a local page) http(s)

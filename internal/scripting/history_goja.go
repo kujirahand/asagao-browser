@@ -110,6 +110,11 @@ func (s *gojaSession) installHistory() {
 		index++
 		s.curURL = cloneURL(u)
 	}
+	// A replace that only changes the fragment rewrites the current entry.
+	s.hashReplace = func(u *url.URL) {
+		entries[index].url = cloneURL(u)
+		s.curURL = cloneURL(u)
+	}
 
 	proto := vm.NewObject()
 	proto.DefineDataPropertySymbol(goja.SymToStringTag, vm.ToValue("History"),

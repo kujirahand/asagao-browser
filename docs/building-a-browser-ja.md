@@ -178,7 +178,7 @@ Flexbox（Issue #98）と `@media` / `var()`（Issue #99）を実装して、よ
 
 - ブラウザは連続レイアウトを使います（Issue #54）。CSS で指定された強制改ページも無効にし、表の見出しは一度だけ描画します。スクロール範囲には、フレームのボックスや描画のない余白も含めます。空の文書と frameset は A4 の高さを維持します。
 
-- `location`（Issue #56）: スクリプトから `location`（`window.location`・`document.location` からも同じもの）と `document.URL` が使える。値は netload が書き換えたローカルファイルではなく、ページの本来の URL（`giobackend.ParseFileAt` が渡す。ローカルファイルではその `file:` URL）。`href`、`protocol`、`host`、`hostname`、`port`、`pathname`、`search`、`hash`、`origin`、`toString()` は URL Standard の直列化に従う（既定ポートは省き、`file:` の origin は `null`）。スクリプトからのページ遷移はまだ未対応で、`href` への代入と `assign()`・`replace()`・`reload()` は警告をログに出すだけ
+- `location`（Issue #56）: スクリプトから `location`（`window.location`・`document.location` からも同じもの）と `document.URL` が使える。値は netload が書き換えたローカルファイルではなく、ページの本来の URL（`giobackend.ParseFileAt` が渡す。ローカルファイルではその `file:` URL）。`href`、`protocol`、`host`、`hostname`、`port`、`pathname`、`search`、`hash`、`origin`、`toString()` は URL Standard の直列化に従う（既定ポートは省き、`file:` の origin は `null`）。スクリプトからのページ遷移に対応した（Issue #123）: `href` への代入と `assign()`・`replace()`・`reload()` は `Session.SetOnNavigate` 経由でホストへ通知され、ビューアが実際に遷移する（`replace` と `reload` は履歴エントリを置き換える）。断片だけの変更は同一文書内遷移としてセッション内で処理する
 
 - ウィンドウの余白（Issue #58）: ページ領域の四方に 8dp の余白を空け、内容がウィンドウの端にくっつかないようにした（外側のグレー背景が枠に見える）。ページの拡大率は余白を引いた幅で計算し、select のドロップダウンのウィンドウ座標にも同じ余白を加えている
 

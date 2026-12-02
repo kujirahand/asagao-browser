@@ -13,8 +13,8 @@ import (
 // global) and document.location, plus document.URL. Values reflect the live
 // session URL so history.pushState / replaceState / traversal and
 // location.hash updates are immediately visible. Full document navigation
-// (assigning href, assign, replace, reload) is not supported yet and logs a
-// warning.
+// (assigning href, assign, replace, reload) is reported to the host through
+// requestNavigate; fragment-only changes stay inside the session.
 func (s *gojaSession) installLocation() {
 	vm := s.vm
 	parts := func() locationParts { return newLocationParts(s.currentURL()) }
@@ -61,27 +61,83 @@ func (s *gojaSession) installLocation() {
 		}),
 		goja.FLAG_FALSE, goja.FLAG_TRUE)
 
-	unsupported := func(what string) func(goja.FunctionCall) goja.Value {
+	setter := func(call goja.FunctionCall) goja.Value {
+		s.navigateTo(call.Argument(0).String(), false)
+		return goja.Undefined()
+	}
+	navFn := func(replace bool) func(goja.FunctionCall) goja.Value {
 		return func(call goja.FunctionCall) goja.Value {
-			msg := what + " is not supported (scripts cannot navigate yet)"
-			if len(call.Arguments) > 0 {
-				msg += ": " + call.Argument(0).String()
+			if len(call.Arguments) == 0 || goja.IsUndefined(call.Argument(0)) {
+				return goja.Undefined()
 			}
-			s.log("warn", msg)
+			s.navigateTo(call.Argument(0).String(), replace)
 			return goja.Undefined()
 		}
 	}
 	loc.DefineAccessorProperty("href", vm.ToValue(func() string { return parts().Href }),
-		vm.ToValue(unsupported("setting location.href")), goja.FLAG_FALSE, goja.FLAG_TRUE)
+		vm.ToValue(setter), goja.FLAG_FALSE, goja.FLAG_TRUE)
 	loc.Set("toString", func() string { return parts().Href })
-	loc.Set("assign", unsupported("location.assign"))
-	loc.Set("replace", unsupported("location.replace"))
-	loc.Set("reload", unsupported("location.reload"))
+	loc.Set("assign", navFn(false))
+	loc.Set("replace", navFn(true))
+	loc.Set("reload", func() {
+		if s.curURL == nil {
+			s.log("warn", "location.reload is not supported without a page URL")
+			return
+		}
+		s.requestNavigate(cloneURL(s.curURL), true)
+	})
 
 	vm.GlobalObject().DefineAccessorProperty("location", vm.ToValue(func() goja.Value { return loc }),
-		vm.ToValue(unsupported("setting location")), goja.FLAG_FALSE, goja.FLAG_TRUE)
+		vm.ToValue(setter), goja.FLAG_FALSE, goja.FLAG_TRUE)
 	s.b.doc.DefineAccessorProperty("location", vm.ToValue(func() goja.Value { return loc }),
-		vm.ToValue(unsupported("setting document.location")), goja.FLAG_FALSE, goja.FLAG_TRUE)
+		vm.ToValue(setter), goja.FLAG_FALSE, goja.FLAG_TRUE)
 	s.b.doc.DefineAccessorProperty("URL", vm.ToValue(func() string { return parts().Href }),
 		nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+}
+
+// navigateTo resolves raw against the current URL and navigates there.
+// Only http, https and file URLs are accepted. A change of the fragment
+// alone is a same-document navigation handled in the session; anything
+// else is handed to the host.
+func (s *gojaSession) navigateTo(raw string, replace bool) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		s.log("warn", "location: invalid URL "+raw+": "+err.Error())
+		return
+	}
+	if s.curURL != nil {
+		u = s.curURL.ResolveReference(u)
+	}
+	switch u.Scheme {
+	case "http", "https", "file":
+	default:
+		s.log("warn", "location: navigation to "+u.Scheme+": URLs is not supported: "+raw)
+		return
+	}
+	if cur := s.curURL; cur != nil && cur.Fragment != u.Fragment &&
+		cur.Scheme == u.Scheme && cur.Host == u.Host &&
+		cur.Path == u.Path && cur.RawQuery == u.RawQuery {
+		oldHref := cur.String()
+		resolved := cloneURL(u)
+		if replace {
+			if s.hashReplace != nil {
+				s.hashReplace(resolved)
+			} else {
+				s.curURL = cloneURL(resolved)
+			}
+		} else if s.hashNav != nil {
+			s.hashNav(resolved)
+		} else {
+			s.curURL = cloneURL(resolved)
+		}
+		newHref := resolved.String()
+		s.scheduleInternalTask("hashchange", func() {
+			s.fireWindowEvent("hashchange", map[string]goja.Value{
+				"oldURL": s.vm.ToValue(oldHref),
+				"newURL": s.vm.ToValue(newHref),
+			})
+		})
+		return
+	}
+	s.requestNavigate(u, replace)
 }
