@@ -334,3 +334,54 @@ func TestTextItemControl(t *testing.T) {
 		}
 	}
 }
+
+func TestButtonColors(t *testing.T) {
+	// Default button inside a white-text parent gets black text on gray background.
+	pages := run(t, `<div style="color: white"><button>OK</button></div>`)
+	box := firstFill(t, pages)
+	if !nearF(box.Fill.R, 240.0/255) || !nearF(box.Fill.G, 240.0/255) || !nearF(box.Fill.B, 240.0/255) {
+		t.Errorf("default button fill = %+v, want #f0f0f0", box.Fill)
+	}
+	items := textItems(pages)
+	if len(items) != 1 || items[0].Text != "OK" {
+		t.Fatalf("got text items %+v, want single OK", items)
+	}
+	if items[0].Color.R != 0 || items[0].Color.G != 0 || items[0].Color.B != 0 {
+		t.Errorf("default button text color = %+v, want black", items[0].Color)
+	}
+
+	// Author-styled button honors both background-color and color.
+	pages = run(t, `<button style="background-color: #0066cc; color: white">Go</button>`)
+	box = firstFill(t, pages)
+	if !nearF(box.Fill.R, 0) || !nearF(box.Fill.G, 0x66/255.0) || !nearF(box.Fill.B, 0xcc/255.0) {
+		t.Errorf("styled button fill = %+v, want #0066cc", box.Fill)
+	}
+	items = textItems(pages)
+	if len(items) != 1 || items[0].Text != "Go" {
+		t.Fatalf("got text items %+v, want single Go", items)
+	}
+	if !nearF(items[0].Color.R, 1) || !nearF(items[0].Color.G, 1) || !nearF(items[0].Color.B, 1) {
+		t.Errorf("styled button text color = %+v, want white", items[0].Color)
+	}
+
+	// Transparent button emits no background fill.
+	pages = run(t, `<button style="background-color: transparent; color: white">Ghost</button>`)
+	if n := countFills(pages); n != 0 {
+		t.Errorf("transparent button emitted %d fills, want 0", n)
+	}
+	items = textItems(pages)
+	if len(items) != 1 || !nearF(items[0].Color.R, 1) || !nearF(items[0].Color.G, 1) || !nearF(items[0].Color.B, 1) {
+		t.Errorf("transparent button text = %+v, want white", items)
+	}
+
+	// Submit input inside a white-text parent also gets black text on gray background.
+	pages = run(t, `<div style="color: white"><input type="submit" value="Send"></div>`)
+	box = firstFill(t, pages)
+	if !nearF(box.Fill.R, 240.0/255) || !nearF(box.Fill.G, 240.0/255) || !nearF(box.Fill.B, 240.0/255) {
+		t.Errorf("submit fill = %+v, want #f0f0f0", box.Fill)
+	}
+	items = textItems(pages)
+	if len(items) != 1 || items[0].Color.R != 0 || items[0].Color.G != 0 || items[0].Color.B != 0 {
+		t.Errorf("submit text = %+v, want black", items)
+	}
+}

@@ -266,3 +266,69 @@ func TestDialogDisplay(t *testing.T) {
 		}
 	}
 }
+
+func TestButtonDefaultColors(t *testing.T) {
+	doc, cs := compute(t, `
+		<style>
+			.dark { background-color: #222; color: white }
+			.primary { background-color: #0066cc; color: white }
+			.ghost { background-color: transparent; color: white }
+		</style>
+		<body class="dark">
+			<button id="def">OK</button>
+			<button id="primary" class="primary">Go</button>
+			<button id="ghost" class="ghost">Close</button>
+			<input id="sub" type="submit" value="Send">
+			<input id="rst" type="reset" value="Reset">
+			<input id="btn" type="button" value="Click">
+			<input id="txt" type="text" value="Hi">
+			<select id="sel"><option>A</option></select>
+			<textarea id="ta">B</textarea>
+		</body>`)
+	black, _ := ParseColor("#000")
+	white, _ := ParseColor("white")
+	gray, _ := ParseColor("#f0f0f0")
+	blue, _ := ParseColor("#0066cc")
+
+	bs := findAll(doc.Body, "button")
+	if len(bs) != 3 {
+		t.Fatalf("got %d buttons, want 3", len(bs))
+	}
+	def := cs.Style(bs[0])
+	if def.Color != black {
+		t.Errorf("default button color = %+v, want black %+v", def.Color, black)
+	}
+	if def.BackgroundColor == nil || *def.BackgroundColor != gray {
+		t.Errorf("default button background = %+v, want gray %+v", def.BackgroundColor, gray)
+	}
+
+	pri := cs.Style(bs[1])
+	if pri.Color != white || pri.BackgroundColor == nil || *pri.BackgroundColor != blue {
+		t.Errorf("primary button = color %+v bg %+v, want white / blue", pri.Color, pri.BackgroundColor)
+	}
+
+	ghost := cs.Style(bs[2])
+	if ghost.Color != white || ghost.BackgroundColor != nil {
+		t.Errorf("ghost button = color %+v bg %+v, want white / nil", ghost.Color, ghost.BackgroundColor)
+	}
+
+	for _, inp := range findAll(doc.Body, "input") {
+		st := cs.Style(inp)
+		if st.Color != black {
+			t.Errorf("input#%s color = %+v, want black", inp.Attr["id"], st.Color)
+		}
+		isBtn := inp.Attr["type"] != "text"
+		if isBtn && (st.BackgroundColor == nil || *st.BackgroundColor != gray) {
+			t.Errorf("input#%s background = %+v, want gray", inp.Attr["id"], st.BackgroundColor)
+		}
+		if !isBtn && st.BackgroundColor != nil {
+			t.Errorf("input#%s background = %+v, want nil", inp.Attr["id"], st.BackgroundColor)
+		}
+	}
+	if st := cs.Style(find(doc.Body, "select")); st.Color != black {
+		t.Errorf("select color = %+v, want black", st.Color)
+	}
+	if st := cs.Style(find(doc.Body, "textarea")); st.Color != black {
+		t.Errorf("textarea color = %+v, want black", st.Color)
+	}
+}
