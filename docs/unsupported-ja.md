@@ -215,7 +215,7 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 |---|---|
 | `Event`, `CustomEvent`, `MouseEvent`, `KeyboardEvent`, `InputEvent`, `FocusEvent`, `PointerEvent`, `TouchEvent`, `WheelEvent`, `SubmitEvent`, `ProgressEvent`, `ErrorEvent`, `MessageEvent`, `HashChangeEvent`, `PopStateEvent`, `StorageEvent` | イベントコンストラクタは未実装（`dispatchEvent()` も未実装。対応イベントは `click` / `submit` / `DOMContentLoaded` / `load` と XHR のみ）。 |
 | `EventTarget` | コンストラクタは未実装。 |
-| `DocumentFragment`, `Text`, `Comment`, `Attr`, `NamedNodeMap`, `NodeList`, `HTMLCollection`, `DOMTokenList`, `DOMStringMap` | コンストラクタや専用コレクションは未実装（`querySelectorAll` 等は静的配列を返す。`element.dataset` も未実装）。 |
+| `DocumentFragment`, `Text`, `Comment`, `Attr`, `NamedNodeMap`, `NodeList`, `HTMLCollection`, `DOMTokenList`, `DOMStringMap` | コンストラクタや専用コレクションは未実装（`querySelectorAll` 等は静的配列を返す。`element.dataset` は `data-*` 属性の生きたビューとして実装済み）。 |
 | `DOMParser`, `XMLSerializer` | HTML / XML 文字列のパース・シリアライズ API は未実装。 |
 | `Range`, `Selection`, `TreeWalker`, `NodeIterator`, `XPathEvaluator` | 選択範囲・ツリー走査・XPath は未実装。 |
 | `MutationObserver`, `IntersectionObserver`, `ResizeObserver`, `PerformanceObserver`, `ReportingObserver` | 各種 Observer API は未実装。 |

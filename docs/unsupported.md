@@ -215,7 +215,7 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 |---|---|
 | `Event`, `CustomEvent`, `MouseEvent`, `KeyboardEvent`, `InputEvent`, `FocusEvent`, `PointerEvent`, `TouchEvent`, `WheelEvent`, `SubmitEvent`, `ProgressEvent`, `ErrorEvent`, `MessageEvent`, `HashChangeEvent`, `PopStateEvent`, `StorageEvent` | Event constructors are not implemented (`dispatchEvent()` is also unimplemented; supported events are limited to `click`, `submit`, `DOMContentLoaded`, `load`, and XHR events). |
 | `EventTarget` | Constructor is not implemented. |
-| `DocumentFragment`, `Text`, `Comment`, `Attr`, `NamedNodeMap`, `NodeList`, `HTMLCollection`, `DOMTokenList`, `DOMStringMap` | Constructors and dedicated collection types are not implemented (`querySelectorAll`, etc. return static arrays; `element.dataset` is also unimplemented). |
+| `DocumentFragment`, `Text`, `Comment`, `Attr`, `NamedNodeMap`, `NodeList`, `HTMLCollection`, `DOMTokenList`, `DOMStringMap` | Constructors and dedicated collection types are not implemented (`querySelectorAll`, etc. return static arrays; `element.dataset` is a live view over the `data-*` attributes). |
 | `DOMParser`, `XMLSerializer` | Parsing and serializing HTML/XML strings from JS is not implemented. |
 | `Range`, `Selection`, `TreeWalker`, `NodeIterator`, `XPathEvaluator` | Selection, tree traversal, and XPath APIs are not implemented. |
 | `MutationObserver`, `IntersectionObserver`, `ResizeObserver`, `PerformanceObserver`, `ReportingObserver` | Observer APIs are not implemented. |

@@ -75,7 +75,7 @@ console.log(document.getElementById("main") === document.querySelector("#main"))
 }
 
 func TestDocumentBadSelectorThrows(t *testing.T) {
-	got := runJS(t, `document.querySelector("a[href]")`)
+	got := runJS(t, `document.querySelector("a:hover")`)
 	if !strings.Contains(got, "error: t: ") || !strings.Contains(got, "unsupported selector") {
 		t.Errorf("log = %q", got)
 	}
@@ -130,6 +130,48 @@ func TestURLSearchParamsAndNodeName(t *testing.T) {
 var e = document.getElementById("main");
 console.log(p.get("a"), p.get("z"), p.has("b"), e.nodeName, e.nodeType, document.nodeType);`)
 	want := "log: 1 null true DIV 1 9"
+	if got != want {
+		t.Errorf("log = %q, want %q", got, want)
+	}
+}
+
+func TestDocumentQuerySelectorRoot(t *testing.T) {
+	got := runJS(t, `console.log(document.querySelector("html").tagName,
+  document.querySelectorAll("html").length);
+document.querySelector("html").classList.add("js");
+console.log(document.documentElement.className);`)
+	want := "log: HTML 1|log: js"
+	if got != want {
+		t.Errorf("log = %q, want %q", got, want)
+	}
+}
+
+func TestElementDataset(t *testing.T) {
+	got := runJS(t, `var e = document.getElementById("main");
+console.log(e.dataset.x, e.dataset.nope === undefined, "x" in e.dataset);
+e.dataset.fooBar = "v";
+console.log(e.getAttribute("data-foo-bar"), JSON.stringify(e.dataset));
+delete e.dataset.x;
+console.log(e.hasAttribute("data-x"), Object.keys(e.dataset).join());`)
+	want := `log: 1 true true|log: v {"fooBar":"v","x":"1"}|log: false fooBar`
+	if got != want {
+		t.Errorf("log = %q, want %q", got, want)
+	}
+}
+
+func TestWindowNameDefault(t *testing.T) {
+	got := runJS(t, `console.log(JSON.stringify(window.name), typeof name);`)
+	want := `log: "" string`
+	if got != want {
+		t.Errorf("log = %q, want %q", got, want)
+	}
+}
+
+func TestImageConstructor(t *testing.T) {
+	got := runJS(t, `var i = new Image(3, 4);
+i.src = "http://example.invalid/p.gif";
+console.log(i.tagName, i.getAttribute("width"), i.getAttribute("height"), i.parentNode === null);`)
+	want := "log: IMG 3 4 true"
 	if got != want {
 		t.Errorf("log = %q, want %q", got, want)
 	}

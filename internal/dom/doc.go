@@ -58,6 +58,9 @@ type ScriptRef struct {
 	OrigSrc string
 	// Text is the element's text content.
 	Text string
+	// Attr holds every other attribute (lower-case names), such as id and
+	// data-*, so scripts can find their own element.
+	Attr map[string]string
 }
 
 // Document is a parsed HTML document.
@@ -162,8 +165,9 @@ func Parse(r io.Reader) (*Document, error) {
 					doc.Sheets = append(doc.Sheets, SheetRef{Text: sb.String(), InNoscript: inNoscript(parent)})
 					continue
 				case "script":
-					ref := ScriptRef{}
+					ref := ScriptRef{Attr: map[string]string{}}
 					for _, a := range c.Attr {
+						ref.Attr[strings.ToLower(a.Key)] = a.Val
 						switch strings.ToLower(a.Key) {
 						case "type":
 							ref.Type, ref.HasType = a.Val, true
