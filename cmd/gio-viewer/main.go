@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"gioui.org/app"
 	"gioui.org/f32"
@@ -110,6 +111,7 @@ type loadedPage struct {
 	loc        string // canonical location (URL or absolute file path)
 	frag       string // fragment to jump to after loading, "" for none
 	goIndex    int    // history index to adopt on success; -1 pushes a new entry
+	replace    bool   // script-driven replace navigation (location.replace / reload): swap the current entry
 	err        error
 }
 
@@ -223,6 +225,12 @@ func main() {
 	app.Main()
 }
 
+// scriptNavReq is a navigation requested by a page script.
+type scriptNavReq struct {
+	url     string
+	replace bool
+}
+
 // browserState is the mutable display state: the current page plus
 // navigation history.
 type browserState struct {
@@ -241,6 +249,12 @@ type browserState struct {
 	rows        []*optionRow  // 開いているドロップダウンの行
 	dismiss     *gesture.Click
 	toolbar     *toolbarState
+	scriptNavMu sync.Mutex
+	// scriptNavReq is the latest navigation requested by a page script.
+	// A newer request supersedes an older one that has not run yet, as
+	// in a browser; it is consumed by the frame loop when no load is in
+	// flight.
+	scriptNavReq *scriptNavReq
 }
 
 // pageTitle is the window title for a loaded page: the document's
@@ -274,13 +288,25 @@ func (st *browserState) apply(lp loadedPage) {
 				winRef.Invalidate()
 			}
 		})
+		p.Session.SetOnNavigate(func(u string, replace bool) {
+			st.scriptNavMu.Lock()
+			st.scriptNavReq = &scriptNavReq{url: u, replace: replace}
+			st.scriptNavMu.Unlock()
+			if winRef != nil {
+				winRef.Invalidate()
+			}
+		})
 	}
 	st.jobsLaidOut = lp.jobsAtLoad
 	st.rebuild()
 	st.checks = form.NewState(lp.doc.DOM)
 	// 履歴は、読み込みが成功したここで初めて確定する。
 	// 失敗したら表示中のページとインデックスはそのまま残る。
-	st.hist.Commit(nav.Entry{URL: lp.loc}, lp.goIndex)
+	if lp.replace {
+		st.hist.CommitReplace(nav.Entry{URL: lp.loc})
+	} else {
+		st.hist.Commit(nav.Entry{URL: lp.loc}, lp.goIndex)
+	}
 	if st.toolbar != nil && st.toolbar.urlEd.Text() != lp.loc {
 		st.toolbar.urlEd.SetText(lp.loc)
 	}
@@ -379,6 +405,31 @@ func run(w *app.Window, first loadedPage) error {
 			w.Invalidate()
 		}()
 	}
+	navigateScript := func(req scriptNavReq) {
+		u, err := url.Parse(req.url)
+		if err != nil {
+			fmt.Printf("SCRIPT NAVIGATE BAD URL %q: %v\n", req.url, err)
+			return
+		}
+		frag := u.Fragment
+		u.Fragment = ""
+		loc := u.String()
+		if u.Scheme == "file" {
+			loc = u.Path
+		}
+		if st.loading {
+			fmt.Printf("NAVIGATE IGNORED (loading) %q\n", loc)
+			return
+		}
+		st.loading = true
+		fmt.Printf("NAVIGATE (script) %q replace=%v\n", loc, req.replace)
+		go func() {
+			lp := loadRequest(loc, nil, netload.CacheDefault, frag, -1)
+			lp.replace = req.replace
+			navCh <- lp
+			w.Invalidate()
+		}()
+	}
 	navigate := func(loc, frag string, goIndex int) {
 		navigateReq(loc, nil, netload.CacheDefault, frag, goIndex)
 	}
@@ -404,6 +455,19 @@ func run(w *app.Window, first loadedPage) error {
 			}
 			if st.page.parsed != nil && st.page.parsed.Session.JobsDone() != st.jobsLaidOut {
 				st.relayout()
+			}
+			// スクリプトからの遷移要求を実行する。読み込み中は
+			// 要求を保持し、終わってから実行する。
+			st.scriptNavMu.Lock()
+			sreq := st.scriptNavReq
+			if sreq != nil && !st.loading {
+				st.scriptNavReq = nil
+			} else {
+				sreq = nil
+			}
+			st.scriptNavMu.Unlock()
+			if sreq != nil {
+				navigateScript(*sreq)
 			}
 			// 届いた遷移結果を反映する
 			select {

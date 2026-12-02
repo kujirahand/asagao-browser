@@ -26,8 +26,9 @@ func TestLocationGlobal(t *testing.T) {
 	want := []string{
 		"log: https://example.com:8443/dir/page.html?q=1#sec https: example.com:8443 example.com 8443 /dir/page.html ?q=1 #sec https://example.com:8443",
 		"log: true true https://example.com:8443/dir/page.html?q=1#sec https://example.com:8443/dir/page.html?q=1#sec",
-		"warn: setting location.href is not supported (scripts cannot navigate yet): /other",
-		"warn: location.assign is not supported (scripts cannot navigate yet): /x",
+		// Assigning href and assign() now request a navigation from the
+		// host (Issue #123); with no handler registered the requests are
+		// held as pending and the session URL does not change.
 		"log: https://example.com:8443/dir/page.html?q=1#sec",
 	}
 	if got := logs.String(); got != strings.Join(want, "|") {
