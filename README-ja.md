@@ -26,14 +26,17 @@ Chromium も WebView も使わず、描画に C ライブラリも使いませ�
   Web どちらも）、ページ内 `#フラグメント` リンクは対象位置へ
   ジャンプ、Alt+Left で履歴を戻ります
 - ネットワーク通信: http/https のページを、スタイルシートと画像
-  ごと取得して表示します
+  ごと取得して表示します（SVG 画像はラスタライズして表示）
 - クッキー（再起動後も保持）と、ディスク上の HTTP キャッシュ
 - フォーム: 文字入力、チェックボックス、ラジオボタン、ドロップ
   ダウン、送信（multipart 含む）
-- JavaScript は任意ビルドとして対応（下記）: DOM の読み書き、
-  click / submit イベント、タイマー、Web Storage
+- JavaScript は任意ビルドとして対応（下記）: DOM の読み書き
+  （`innerHTML` 含む）、click / submit イベント、タイマー
+  （`setTimeout` / `setInterval`）、動的に挿入されたスクリプト、
+  `XMLHttpRequest` と `fetch`、`location`、Web Storage
   （`localStorage` はオリジンごとに永続化、`sessionStorage` は
-  起動中のみ）
+  起動中のみ）、Web Crypto の基本部分（`getRandomValues`、
+  `randomUUID`、`subtle.digest`）
 - ツールバー: 「←」戻るボタン、URL 入力欄（Enter で移動。ホスト名
   だけなら https:// を補います）、「≡」メニュー（戻る・再読み込み・
   URL をコピー・ページをPDFで保存・ページをPNGで保存）。
@@ -45,8 +48,10 @@ Chromium も WebView も使わず、描画に C ライブラリも使いませ�
 
 まだないもの:
 
-- JavaScript の一部: `innerHTML`、`setInterval`、`fetch`、
-  `XMLHttpRequest` は未対応です
+- JavaScript の一部: `digest` 以外の SubtleCrypto の大半、
+  `Request` / `Response` / `Headers` コンストラクタ、
+  `blob()` / `formData()` のボディ読み取り
+- インラインの `<svg>` 要素（画像ファイルとしての SVG は表示可）
 - 描画の対応範囲は html2pdf-go エンジンに準じます。未対応の要素や
   CSS もまだあります
 
@@ -74,9 +79,9 @@ GUI のプラットフォームライブラリなしで実行できます。
 
 | ビルド | バイナリ | strip 後 | strip + gzip |
 | --- | ---: | ---: | ---: |
-| JavaScript なし | 19.8 MB | 14.2 MB | 5.8 MB |
-| JavaScript あり | 31.6 MB | 23.0 MB | 8.8 MB |
-| 差分 | +11.8 MB | +8.8 MB | +3.0 MB |
+| JavaScript なし | 20.8 MB | 14.8 MB | 6.1 MB |
+| JavaScript あり | 33.1 MB | 24.0 MB | 9.2 MB |
+| 差分 | +12.3 MB | +9.2 MB | +3.1 MB |
 
 エンジンだけで約12MB増えるため、既定ではなくビルド時に選ぶ
 任意タグのままにしています。
@@ -89,7 +94,6 @@ GUI のプラットフォームライブラリなしで実行できます。
 ```
 
 引数にはローカルの HTML ファイルか http/https の URL を指定します。
-クリックしたリンクは、作業ディレクトリの `clicked.log` に追記されます。
 
 ## 仕組み
 

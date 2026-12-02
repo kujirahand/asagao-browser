@@ -25,14 +25,18 @@ Working:
   in-page `#fragment` links jump to their target, and Alt+Left goes
   back in history
 - Networking: http/https pages are fetched together with their
-  stylesheets and images and rendered
+  stylesheets and images and rendered (SVG images are rasterized
+  and displayed)
 - Cookies (persisted across runs) and an HTTP cache on disk
 - Forms: text input, checkboxes, radio buttons, drop-downs and
   submission, including multipart forms
 - JavaScript, as an optional build (see below): DOM reading and
-  writing, click and submit events, timers, and Web Storage
-  (`localStorage` persists per origin; `sessionStorage` lasts for
-  the run)
+  writing (including `innerHTML`), click and submit events,
+  timers (`setTimeout` / `setInterval`), dynamically inserted
+  scripts, `XMLHttpRequest` and `fetch`, `location`, and Web
+  Storage (`localStorage` persists per origin; `sessionStorage`
+  lasts for the run), plus the basic Web Crypto surface
+  (`getRandomValues`, `randomUUID`, `subtle.digest`)
 - A toolbar: a "←" back button, a URL field (Enter navigates; a bare
   host name gets https://), and a "≡" popup menu (Back, Reload, Copy
   URL, Save Page as PDF, Save Page as PNG). The window title shows the
@@ -44,8 +48,10 @@ Working:
 
 Not yet:
 
-- Some JavaScript APIs: `innerHTML`, `setInterval`, `fetch` and
-  `XMLHttpRequest` are not supported
+- Some JavaScript APIs: most of SubtleCrypto beyond `digest`, the
+  `Request` / `Response` / `Headers` constructors, and the
+  `blob()` / `formData()` body readers
+- Inline `<svg>` elements (an SVG referenced as an image works)
 - Rendering coverage follows the html2pdf-go engine; some elements and
   CSS are not supported yet
 
@@ -73,9 +79,9 @@ goja engine linked in). Measured on linux/amd64 with Go 1.27.3 on
 
 | Build | Binary | Stripped | Stripped + gzip |
 | --- | ---: | ---: | ---: |
-| Without JavaScript | 19.8 MB | 14.2 MB | 5.8 MB |
-| With JavaScript | 31.6 MB | 23.0 MB | 8.8 MB |
-| Difference | +11.8 MB | +8.8 MB | +3.0 MB |
+| Without JavaScript | 20.8 MB | 14.8 MB | 6.1 MB |
+| With JavaScript | 33.1 MB | 24.0 MB | 9.2 MB |
+| Difference | +12.3 MB | +9.2 MB | +3.1 MB |
 
 The engine costs roughly 12 MB of binary, which is why it stays an
 opt-in build tag rather than a default.
@@ -87,8 +93,7 @@ opt-in build tag rather than a default.
 ./asagao-browser https://example.com/
 ```
 
-Pass a local HTML file or an http/https URL as the argument. Clicked
-links are appended to `clicked.log` in the working directory.
+Pass a local HTML file or an http/https URL as the argument.
 
 ## How it works
 
