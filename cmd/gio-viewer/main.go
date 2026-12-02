@@ -34,6 +34,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/kujirahand/html2pdf-go/internal/form"
 	"github.com/kujirahand/html2pdf-go/internal/giobackend"
 	hlayout "github.com/kujirahand/html2pdf-go/internal/layout"
 	"github.com/kujirahand/html2pdf-go/internal/nav"
@@ -152,11 +153,13 @@ func main() {
 // browserState is the mutable display state: the current page plus
 // navigation history.
 type browserState struct {
-	page    loadedPage
-	byPage  map[int][]*linkClick
-	hist    *nav.History
-	loading bool
-	widgets []*controlWidget
+	page       loadedPage
+	byPage     map[int][]*linkClick
+	hist       *nav.History
+	loading    bool
+	widgets    []*controlWidget
+	checks     *form.State
+	checkables []*checkClick
 }
 
 func (st *browserState) apply(lp loadedPage) {
@@ -169,6 +172,8 @@ func (st *browserState) apply(lp loadedPage) {
 		st.byPage[c.page] = append(st.byPage[c.page], c)
 	}
 	st.widgets = buildControlWidgets(lp.doc)
+	st.checks = form.NewState(lp.doc.DOM)
+	st.checkables = buildCheckClicks(lp.doc)
 	// 履歴は、読み込みが成功したここで初めて確定する。
 	// 失敗したら表示中のページとインデックスはそのまま残る。
 	st.hist.Commit(nav.Entry{URL: lp.loc}, lp.goIndex)
@@ -284,6 +289,8 @@ func run(w *app.Window, first loadedPage) error {
 					}
 				}
 			}
+			// checkbox / radio のクリック処理
+			st.pollChecks(gtx)
 			st.pollEdits(gtx)
 			textM, selectM := editorMaterials(gtx.Ops)
 			// 背景（ページの外側）はグレー
@@ -316,6 +323,7 @@ func run(w *app.Window, first loadedPage) error {
 					pointer.CursorPointer.Add(gtx.Ops)
 					cs.Pop()
 				}
+				st.layoutChecks(gtx, i)
 				st.layoutControls(gtx, shaper, i, textM, selectM)
 				s.Pop()
 				return layout.Dimensions{Size: image.Pt(winW, pageH+gap)}

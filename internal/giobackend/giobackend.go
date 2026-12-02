@@ -54,6 +54,9 @@ type Target struct {
 type Document struct {
 	Pages   []*Page
 	Targets map[string]Target
+	// DOM は Pages.Controls のノードを持つ文書ツリーです。
+	// ビューアがフォームの状態（form.State）を作るのに使います。
+	DOM *dom.Document
 }
 
 // LoadHTML は HTML ファイルを読み、レイアウトして Gio 描画用に記録します。
@@ -98,7 +101,7 @@ func LoadHTML(path string) (*Document, error) {
 
 	b := &builder{fonts: fonts, rootDir: baseDir,
 		glyphs: map[glyphKey][]text.Segment{}, images: map[string]paint.ImageOp{}}
-	out := &Document{Targets: map[string]Target{}}
+	out := &Document{Targets: map[string]Target{}, DOM: doc}
 	for i, p := range pages {
 		gp, err := b.record(p)
 		if err != nil {
@@ -139,6 +142,9 @@ func (b *builder) record(p *layout.Page) (*Page, error) {
 		if ti, ok := it.(layout.TextItem); ok && replacedByEditor(editors, ti) {
 			continue // ビューアが Gio の Editor を重ねて描く
 		}
+		if ri, ok := it.(layout.RectItem); ok && isCheckMark(ri) {
+			continue // ビューアが状態に応じて印を描く
+		}
 		b.item(ops, it)
 	}
 	for len(b.clips) > 0 {
@@ -178,6 +184,21 @@ func editorNodes(cs []layout.Control) map[*dom.Node]bool {
 // 消えません。
 func replacedByEditor(editors map[*dom.Node]bool, it layout.TextItem) bool {
 	return it.Control != nil && editors[it.Control]
+}
+
+// isCheckMark は、その矩形が checkbox / radio のチェック印（layout.RectItem.Control）
+// かどうかを返します。印はビューアが State に応じて描くので静的描画から除きます。
+// 枠は Control を持たないので残ります。
+func isCheckMark(it layout.RectItem) bool {
+	n := it.Control
+	if n == nil || n.Tag != "input" {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(n.Attr["type"])) {
+	case "checkbox", "radio":
+		return true
+	}
+	return false
 }
 
 func (b *builder) item(ops *op.Ops, it layout.Item) {

@@ -363,3 +363,21 @@ func TestFileInput(t *testing.T) {
 		t.Errorf("got %v want %v", got, want)
 	}
 }
+
+func TestRadioGroupSubmitsLastCheckedOnly(t *testing.T) {
+	got := entries(t, `<form>
+<input type="radio" name="r" value="a" checked>
+<input type="radio" name="r" value="b" checked>
+<input type="radio" name="s" value="x" checked>
+<input type="radio" name="s" value="y">
+</form>`, "")
+	want := []Entry{{"r", "b"}, {"s", "x"}}
+	if len(got) != len(want) {
+		t.Fatalf("entries = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("entries[%d] = %v, want %v", i, got[i], want[i])
+		}
+	}
+}

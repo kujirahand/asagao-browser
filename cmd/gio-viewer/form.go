@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"gioui.org/font"
+	"gioui.org/gesture"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -120,6 +122,83 @@ func (st *browserState) layoutControls(gtx layout.Context, sh *text.Shaper, page
 	}
 }
 
+// checkClick は checkbox / radio のクリック対象です。リンクの linkClick と同じく
+// gesture.Click でクリックを受けます。
+type checkClick struct {
+	click *gesture.Click
+	page  int
+	ctrl  hlayout.Control
+}
+
+// buildCheckClicks は全ページの Controls から checkbox / radio の部品を集めます。
+func buildCheckClicks(doc *giobackend.Document) []*checkClick {
+	var out []*checkClick
+	for pi, p := range doc.Pages {
+		for _, c := range p.Controls {
+			if c.Kind == "checkbox" || c.Kind == "radio" {
+				out = append(out, &checkClick{click: new(gesture.Click), page: pi, ctrl: c})
+			}
+		}
+	}
+	return out
+}
+
+// pollChecks はクリックされた checkbox / radio の状態を切り替えます。
+// disabled な部品はクリックを受けないので、ここには届きません。
+func (st *browserState) pollChecks(gtx layout.Context) {
+	for _, c := range st.checkables {
+		for {
+			ev, ok := c.click.Update(gtx.Source)
+			if !ok {
+				break
+			}
+			if ev.Kind != gesture.KindClick {
+				continue
+			}
+			st.checks.Click(c.ctrl.Node)
+			fmt.Printf("CHECK name=%q value=%q checked=%v\n", c.ctrl.Node.Attr["name"], c.ctrl.Node.Attr["value"], st.checks.Checked(c.ctrl.Node))
+		}
+	}
+}
+
+// ctrlDark はエンジンの ctrlDarkColor（rgb 0.25）と同じ色です。
+var ctrlDark = color.NRGBA{R: 0x40, G: 0x40, B: 0x40, A: 0xff}
+
+// layoutChecks は page 番号のページの checkbox / radio について、チェック済みなら
+// 印を描き、disabled でなければクリック対象を置きます。ページ座標系（pt）に
+// 拡大をかけた中で呼ぶこと。
+func (st *browserState) layoutChecks(gtx layout.Context, page int) {
+	for _, c := range st.checkables {
+		if c.page != page {
+			continue
+		}
+		ct := c.ctrl
+		r := image.Rect(round(ct.X), round(ct.Y), round(ct.X+ct.W), round(ct.Y+ct.H))
+		if st.checks.Checked(ct.Node) {
+			if ct.Kind == "checkbox" {
+				m := image.Rect(round(ct.X+2), round(ct.Y+2), round(ct.X+ct.W-2), round(ct.Y+ct.H-2))
+				if !m.Empty() {
+					paint.FillShape(gtx.Ops, ctrlDark, clip.Rect(m).Op())
+				}
+			} else {
+				cx, cy, rad := ct.X+ct.W/2, ct.Y+ct.H/2, ct.W/4
+				e := clip.Ellipse{
+					Min: image.Pt(round(cx-rad), round(cy-rad)),
+					Max: image.Pt(round(cx+rad), round(cy+rad)),
+				}
+				paint.FillShape(gtx.Ops, ctrlDark, e.Op(gtx.Ops))
+			}
+		}
+		if form.Disabled(ct.Node) {
+			continue
+		}
+		cs := clip.Rect(r).Push(gtx.Ops)
+		c.click.Add(gtx.Ops)
+		pointer.CursorPointer.Add(gtx.Ops)
+		cs.Pop()
+	}
+}
+
 func round(v float64) int { return int(math.Round(v)) }
 
 // editorMaterials は Editor の文字色（黒）と選択範囲の色（半透明の青）を作ります。
@@ -141,6 +220,9 @@ func (st *browserState) collectEdits() *form.Edits {
 		if v := w.ed.Text(); v != w.init {
 			e.Value[w.ctrl.Node] = v
 		}
+	}
+	if st.checks != nil {
+		e.Checked = st.checks.Edits().Checked
 	}
 	return e
 }

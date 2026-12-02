@@ -111,6 +111,33 @@ func TestCheckboxAndRadioChecked(t *testing.T) {
 	}
 }
 
+func TestCheckMarkIsIdentifiable(t *testing.T) {
+	for _, typ := range []string{"checkbox", "radio"} {
+		var marks, others int
+		for _, r := range allRects(run(t, `<input type="`+typ+`" checked>`)) {
+			if r.Control != nil {
+				if r.Control.Tag != "input" || r.Control.Attr["type"] != typ {
+					t.Errorf("%s: mark Control = %+v", typ, r.Control)
+				}
+				marks++
+			} else {
+				others++
+			}
+		}
+		if marks != 1 {
+			t.Errorf("%s: %d marks with Control, want 1", typ, marks)
+		}
+		if others == 0 {
+			t.Errorf("%s: the frame should be a RectItem without Control", typ)
+		}
+	}
+	for _, r := range allRects(run(t, `<input type="checkbox">`)) {
+		if r.Control != nil {
+			t.Errorf("unchecked checkbox has a mark with Control: %+v", r)
+		}
+	}
+}
+
 func TestSubmitLabel(t *testing.T) {
 	if !hasText(run(t, `<input type="submit" value="Go">`), "Go") {
 		t.Error("want label Go")
