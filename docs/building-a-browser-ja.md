@@ -190,6 +190,7 @@ F-3 では、送信ボタンが押されたときに「ブラウザが何を送�
 | J-1 スクリプト実行と console（PR #45） | Claude Code Sonnet | Muse（検証、ミューテーションテスト） |
 | J-2 DOM 読み取り API（PR #46） | Claude Code Sonnet | Muse（検証、ミューテーションテスト） |
 | J-3 DOM 書き換え API と再レイアウト（PR #47） | Claude Code Sonnet | Muse（検証、ミューテーションテスト） |
+| J-4 イベントとタイマー（PR #48） | Claude Code Sonnet（Session とイベントループ）、Muse（ビューア配線） | — |
 | J-0 scripting の境界と asagao_js タグ（PR #43） | Claude Code Sonnet | Muse（検証） |
 
 通して、Muse（全体を進めるエージェント）が委任の指示書を書き、結果の検証（テスト、ミューテーションテスト、コードの読み直し、ヘッドレス X サーバーでの画面確認）、実装者やレビュアーの誤りの修正、マージと記録を担いました。形になった分担は、実装は Sonnet、重いレビューは Sol、手早いレビューは Terra、計画は Opus。そしてレビュアーの言うままに直すことはせず、指摘は必ず裏取りしてから反映する、という進め方です。
