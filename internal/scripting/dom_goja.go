@@ -177,7 +177,10 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 					panic(vm.NewTypeError("the reference node is not a child of this node"))
 				}
 			}
-			insertChild(n, unwrap(child), r)
+			c := unwrap(child)
+			if c != r {
+				insertChild(n, c, r)
+			}
 			return child
 		})
 		o.DefineAccessorProperty("parentNode", vm.ToValue(func() goja.Value { return wrap(n.Parent) }),

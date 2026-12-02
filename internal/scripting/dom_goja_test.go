@@ -29,6 +29,17 @@ console.log(document.getElementById("nope") === null);`)
 	}
 }
 
+func TestInsertBeforeSelfPreservesOrder(t *testing.T) {
+	got := runJS(t, `var parent = document.getElementById("main");
+var first = document.querySelectorAll("#main p")[0];
+console.log(parent.insertBefore(first, first) === first,
+  document.querySelectorAll("#main p")[0] === first);`)
+	want := "log: true true"
+	if got != want {
+		t.Errorf("log = %q, want %q", got, want)
+	}
+}
+
 func TestDocumentAttributes(t *testing.T) {
 	got := runJS(t, `var e = document.getElementById("main");
 console.log(e.getAttribute("data-x"), e.getAttribute("missing") === null,
