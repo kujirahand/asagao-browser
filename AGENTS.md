@@ -45,7 +45,7 @@
 | `internal/scripting/` | JavaScript 実行とブラウザ API の境界。通常ビルドでは無効、`asagao_js` タグ付きでは goja を使用する。`just check-deps` は通常ビルドに goja が入らないことを確認する |
 | `internal/nav/` | ブラウザのナビゲーション履歴を管理する |
 | `internal/dom/` | HTML のパースと文書ツリーの構築 |
-| `internal/form/` | フォーム送信の entry list 構築と符号化（urlencoded / text/plain / multipart）。送信（ネットワーク）はしない。`state.go` は checkbox / radio のチェック状態モデル（`State`。初期状態は checked 属性、`Click` で反転／グループ排他、`Edits` で変更分だけを返す）で、ビューアから独立している |
+| `internal/form/` | フォーム送信の entry list 構築と符号化（urlencoded / text/plain / multipart）。送信（ネットワーク）はしない。`state.go` は checkbox / radio のチェック状態モデル（`State`。初期状態は checked 属性、`Click` で反転／グループ排他、`Edits` で変更分だけを返す）で、ビューアから独立している。`range.go` は `input[type=range]` の値ロジック（`RangeSpec` による min / max / step の解釈、`Sanitize` のクランプとスナップ、`RangeValue` の既定値）で、layout・scripting・ビューアが共有する |
 | `internal/svgimg/` | SVG 画像の検出・固有サイズ決定（width/height/viewBox）・ラスタライズ（oksvg/rasterx）。`<img>` と背景画像の読み込みで layout・render・raster・giobackend が使う |
 | `internal/webstorage/` | Web Storage（localStorage / sessionStorage）の保存領域。オリジンごとの挿入順マップ（`Area`、上限 5MiB）を持ち、local は JSON ファイルへデバウンス付きで原子的に保存（0600）、session はメモリのみ。JS との結合は `internal/scripting` 側 |
 | `internal/css/` | CSS のパース、セレクタ照合、カスケード、計算済みスタイルの生成。`supported.go` は警告用の対応一覧 |

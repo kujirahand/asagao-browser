@@ -7,6 +7,7 @@ import (
 
 	"github.com/kujirahand/html2pdf-go/internal/css"
 	"github.com/kujirahand/html2pdf-go/internal/dom"
+	"github.com/kujirahand/html2pdf-go/internal/form"
 	"github.com/kujirahand/html2pdf-go/internal/text"
 )
 
@@ -22,6 +23,7 @@ const (
 	ctrlTextarea
 	ctrlProgress
 	ctrlMeter
+	ctrlRange
 )
 
 // ctrlBox is a form control laid out as an inline replaced element. It is
@@ -167,6 +169,13 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 				c.label = v
 			}
 			c.w, c.h = face.Measure(c.label, fs)+16, fieldH
+		case "range":
+			c.kind = ctrlRange
+			sp := form.RangeSpecOf(n)
+			if sp.Max > sp.Min {
+				c.frac = (form.RangeValue(n) - sp.Min) / (sp.Max - sp.Min)
+			}
+			c.w, c.h = 160, 16
 		default:
 			c.kind = ctrlText
 			c.label = n.Attr["value"]
@@ -347,6 +356,25 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 		}
 		if fw > 0 && h > 2 {
 			l.emit(prim{kind: pFill, x: x + 1, y: y + 1, w: fw, h: h - 2, color: bar})
+		}
+	case ctrlRange:
+		// No frame, so the element's own background shows through.
+		if h < 4 {
+			break
+		}
+		d := math.Min(h, 14)
+		cx := x + d/2 + c.frac*math.Max(0, w-d)
+		r := [4]float64{2, 2, 2, 2}
+		ty := y + h/2 - 2
+		l.emit(prim{kind: pFill, x: x, y: ty, w: w, h: 4, color: gaugeTrackColor, rx: r, ry: r})
+		if fw := math.Min(w, cx-x); fw > 0 {
+			l.emit(prim{kind: pFill, x: x, y: ty, w: fw, h: 4, color: progressColor, rx: r, ry: r})
+		}
+		for i, col := range []css.Color{ctrlBorderColor, ctrlWhite} {
+			dd := d - 2*float64(i)
+			rr := dd / 2
+			rad := [4]float64{rr, rr, rr, rr}
+			l.emit(prim{kind: pFill, x: cx - rr, y: y + h/2 - rr, w: dd, h: dd, color: col, rx: rad, ry: rad})
 		}
 	case ctrlText:
 		frame(&ctrlWhite)

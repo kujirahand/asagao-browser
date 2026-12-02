@@ -252,6 +252,8 @@ type browserState struct {
 	submits     []*submitClick
 	buttons     []*btnClick
 	summaries   []*summaryClick
+	ranges      []*rangeWidget
+	rangeDrags  map[*dom.Node]*rangeDrag // ドラッグ状態。再レイアウトをまたいで残す
 	labels      []*labelClick
 	jobsLaidOut int64
 	selects     []*selectWidget
@@ -473,6 +475,10 @@ func (st *browserState) rebuild() {
 	st.submits = buildSubmitClicks(st.page.doc)
 	st.buttons = buildButtonClicks(st.page.doc)
 	st.summaries = buildSummaryClicks(st.page.doc)
+	if st.rangeDrags == nil {
+		st.rangeDrags = map[*dom.Node]*rangeDrag{}
+	}
+	st.ranges = buildRangeWidgets(st.page.doc, st.rangeDrags)
 	st.labels = buildLabelClicks(st.page.doc)
 	st.selects = buildSelectWidgets(st.page.doc)
 	st.closeSelect()
@@ -768,6 +774,7 @@ func run(w *app.Window, first loadedPage) error {
 				navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
 			}
 			st.pollSummaries(gtx)
+			st.pollRanges(gtx)
 			// ツールバーの操作（戻る・再読み込み・URL 入力で移動）
 			if it, ok := st.toolbar.poll(gtx); ok {
 				switch it.kind {
@@ -866,6 +873,7 @@ func run(w *app.Window, first loadedPage) error {
 				}
 				st.layoutLabels(gtx, i)
 				st.layoutSummaries(gtx, i)
+				st.layoutRanges(gtx, i)
 				st.layoutChecks(gtx, i)
 				st.layoutButtons(gtx, i)
 				st.layoutSubmits(gtx, i)
