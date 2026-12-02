@@ -50,12 +50,15 @@ type Style struct {
 	LineHeight   float64
 	LineHeightPt float64
 	Margin       [4]Length
-	Padding      [4]Length
-	BorderWidth  [4]Length
-	BorderColor  [4]Color
-	BorderStyle  [4]string // "none", "solid", "dashed", "dotted" or "double"
-	Width        *Length   // nil means auto
-	Height       *Length   // nil means auto; used by iframe, table cells, and images
+	// MarginAuto marks sides declared as auto; their Length stays 0.
+	// Only flex layout distributes free space into them for now.
+	MarginAuto  [4]bool
+	Padding     [4]Length
+	BorderWidth [4]Length
+	BorderColor [4]Color
+	BorderStyle [4]string // "none", "solid", "dashed", "dotted" or "double"
+	Width       *Length   // nil means auto
+	Height      *Length   // nil means auto; used by iframe, table cells, and images
 	// Flex container and item properties. None are inherited. FlexBasis is
 	// nil for auto (the item's width or content decides) and for content
 	// (FlexBasisContent set: the content decides, ignoring width).
@@ -457,6 +460,7 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 	case "margin":
 		if b, ok := parseBoxLengths(val); ok {
 			s.Margin = b
+			s.MarginAuto = boxAutos(val)
 		}
 	case "padding":
 		if b, ok := parseBoxLengths(val); ok {
@@ -615,7 +619,28 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 	}
 }
 
-// applySide handles margin-top, border-left-width, and similar per-side properties.
+// boxAutos reports which sides of a margin shorthand are declared auto,
+// expanded like the lengths (1 value for all sides, 2 for vertical and
+// horizontal, 3 for top, horizontal and bottom).
+func boxAutos(v string) [4]bool {
+	var flags []bool
+	for _, t := range splitTokens(v) {
+		flags = append(flags, strings.EqualFold(t, "auto"))
+	}
+	var out [4]bool
+	switch len(flags) {
+	case 1:
+		out = [4]bool{flags[0], flags[0], flags[0], flags[0]}
+	case 2:
+		out = [4]bool{flags[0], flags[1], flags[0], flags[1]}
+	case 3:
+		out = [4]bool{flags[0], flags[1], flags[2], flags[1]}
+	case 4:
+		out = [4]bool{flags[0], flags[1], flags[2], flags[3]}
+	}
+	return out
+}
+
 // alignValue normalizes an align-items/align-self keyword; start and end
 // read as flex-start and flex-end.
 func alignValue(lv string) (string, bool) {
@@ -720,6 +745,7 @@ func (s *Style) setFlex(lv string) {
 	s.FlexGrow, s.FlexShrink, s.FlexBasis, s.FlexBasisContent = grow, shrink, basis, basisContent
 }
 
+// applySide handles margin-top, border-left-width, and similar per-side properties.
 func (s *Style) applySide(prop, val string) {
 	parts := strings.Split(prop, "-")
 	if len(parts) < 2 {
@@ -738,6 +764,7 @@ func (s *Style) applySide(prop, val string) {
 			}
 			if parts[0] == "margin" {
 				s.Margin[i] = l
+				s.MarginAuto[i] = strings.EqualFold(strings.TrimSpace(val), "auto")
 			} else {
 				s.Padding[i] = l
 			}

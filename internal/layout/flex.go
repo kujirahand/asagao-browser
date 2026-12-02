@@ -11,9 +11,10 @@ import (
 // ignored, as the spec requires, and each item is its own block
 // formatting context, so floats inside an item stay inside it.
 //
-// Step 2 scope: row and row-reverse, nowrap, flex-grow/shrink/basis.
-// Wrapping, gaps, alignment and the column direction arrive in later
-// steps; a column container falls back to normal flow for now.
+// Scope: row and row-reverse, wrap and wrap-reverse, flex-grow/shrink/
+// basis, gap, justify-content, align-items/align-self (baseline reads as
+// flex-start), stretch, and auto margins absorbing free space. The
+// column direction falls back to normal flow for now.
 
 // flexItem is one flex item: an element child, or an anonymous item
 // wrapping a run of inline content (text and inline elements).
@@ -28,6 +29,11 @@ type flexItem struct {
 	shrink float64
 	w      float64 // resolved content-box width
 	h      float64 // measured margin-box height at w
+	autoL  bool    // margin-left: auto
+	autoR  bool    // margin-right: auto
+	autoT  bool    // margin-top: auto
+	autoB  bool    // margin-bottom: auto
+	extraL float64 // free space absorbed by an auto left margin
 }
 
 // outerW is the item's margin-box width at content width w.
@@ -47,24 +53,62 @@ func (l *layouter) flexContent(n *dom.Node, st *css.Style, x, y, cw float64) flo
 		// Column direction is a later step; normal flow is the fallback.
 		return l.flow(n, st, x, y, cw)
 	}
+	// Items stay in DOM order even for row-reverse: flexPlaceLine
+	// measures positions from the main-start edge (the right there),
+	// which puts the first item at the right without reversing.
 	items := l.flexItems(n, st, cw)
-	if st.FlexDirection == "row-reverse" {
-		for i, j := 0, len(items)-1; i < j; i, j = i+1, j-1 {
-			items[i], items[j] = items[j], items[i]
+	fs := st.FontSize.Value
+	colGap := st.ColumnGap.Resolve(fs, css.RootFontSize, cw)
+	rowGap := st.RowGap.Resolve(fs, css.RootFontSize, cw)
+	lines := flexLines(items, st.FlexWrap, cw, colGap)
+	if st.FlexWrap == "wrap-reverse" {
+		for i, j := 0, len(lines)-1; i < j; i, j = i+1, j-1 {
+			lines[i], lines[j] = lines[j], lines[i]
 		}
 	}
-	l.flexResolve(items, cw)
-	lineH := 0.0
-	for _, it := range items {
-		it.h = l.flexMeasure(it, cw)
-		lineH = max(lineH, it.h)
+	for li, line := range lines {
+		if li > 0 {
+			y += rowGap
+		}
+		l.flexResolve(line, cw, colGap)
+		lineH := 0.0
+		for _, it := range line {
+			it.h = l.flexMeasure(it, cw)
+			lineH = max(lineH, it.h)
+		}
+		l.flexPlaceLine(line, st, x, y, cw, colGap, lineH)
+		y += lineH
 	}
-	cx := x
-	for _, it := range items {
-		l.flexPlace(it, cx, y, cw)
-		cx += it.outerW(it.w)
+	return y
+}
+
+// flexLines groups items into lines. With wrap, an item that would pass
+// the container's width starts a new line; a lone item may overflow.
+func flexLines(items []*flexItem, wrap string, cw, colGap float64) [][]*flexItem {
+	if len(items) == 0 {
+		return nil
 	}
-	return y + lineH
+	if wrap != "wrap" && wrap != "wrap-reverse" {
+		return [][]*flexItem{items}
+	}
+	var lines [][]*flexItem
+	var line []*flexItem
+	used := 0.0
+	for _, it := range items {
+		w := it.outerW(it.basis)
+		add := w
+		if len(line) > 0 {
+			add += colGap
+		}
+		if len(line) > 0 && used+add > cw+0.01 {
+			lines = append(lines, line)
+			line, used = nil, 0
+			add = w
+		}
+		line = append(line, it)
+		used += add
+	}
+	return append(lines, line)
 }
 
 // flexItems collects the container's items in document order. Runs of
@@ -100,6 +144,10 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, cw float64) []*flexItem
 		flush()
 		it := &flexItem{node: c, st: cs, grow: cs.FlexGrow, shrink: cs.FlexShrink}
 		it.bm = l.boxMetrics(cs, cw)
+		it.autoL = cs.MarginAuto[css.Left]
+		it.autoR = cs.MarginAuto[css.Right]
+		it.autoT = cs.MarginAuto[css.Top]
+		it.autoB = cs.MarginAuto[css.Bottom]
 		fs := cs.FontSize.Value
 		mn, mx := l.contentWidths(c, cs, cw)
 		it.minW = mn
@@ -121,16 +169,19 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, cw float64) []*flexItem
 	return items
 }
 
-// flexResolve distributes the container's width over the items: positive
-// free space goes to growers in proportion to flex-grow, a deficit is
-// taken from shrinkable items in proportion to flex-shrink × basis, and
-// no item shrinks below its min-content width (frozen items leave the
+// flexResolve distributes one line's width over its items: positive free
+// space goes to growers in proportion to flex-grow, a deficit is taken
+// from shrinkable items in proportion to flex-shrink × basis, and no
+// item shrinks below its min-content width (frozen items leave the
 // distribution and the rest is resolved again, as in CSS Flexbox §9.7).
-func (l *layouter) flexResolve(items []*flexItem, cw float64) {
+func (l *layouter) flexResolve(items []*flexItem, cw, colGap float64) {
 	total := 0.0
 	for _, it := range items {
 		it.w = it.basis
 		total += it.outerW(it.basis)
+	}
+	if len(items) > 1 {
+		total += colGap * float64(len(items)-1)
 	}
 	free := cw - total
 	if free > 0 {
@@ -152,9 +203,13 @@ func (l *layouter) flexResolve(items []*flexItem, cw float64) {
 	// distributes the space the frozen items leave, as in §9.7;
 	// restarting from the previous round's widths would count the
 	// shrink already applied twice.
+	gaps := 0.0
+	if len(items) > 1 {
+		gaps = colGap * float64(len(items)-1)
+	}
 	frozen := make([]bool, len(items))
 	for {
-		used := 0.0
+		used := gaps
 		scaled := 0.0
 		for i, it := range items {
 			if frozen[i] {
@@ -203,14 +258,16 @@ func (l *layouter) flexResolve(items []*flexItem, cw float64) {
 func (l *layouter) flexMeasure(it *flexItem, cw float64) float64 {
 	var h float64
 	l.scratch(func() {
-		h = l.flexLayout(it, 0, 0, cw)
+		h = l.flexLayout(it, 0, 0, cw, nil)
 	})
 	return h
 }
 
 // flexLayout lays out one item with its margin box at (x, y) and returns
-// the margin-box height. Floats inside the item are contained in it.
-func (l *layouter) flexLayout(it *flexItem, x, y, cw float64) float64 {
+// the margin-box height. A non-nil heightOverride (a border-box height)
+// stretches the item's own box; content keeps its natural layout. Floats
+// inside the item are contained in it.
+func (l *layouter) flexLayout(it *flexItem, x, y, cw float64, heightOverride *float64) float64 {
 	savedFloats := l.floats
 	l.floats = nil
 	savedMB := l.lastMB
@@ -221,13 +278,13 @@ func (l *layouter) flexLayout(it *flexItem, x, y, cw float64) float64 {
 		for _, c := range it.run {
 			l.collect(c, &segs)
 		}
-		h = l.inline(segs, it.st, x, y, it.w) - y
+		h = l.inline(segs, it.st, x+it.extraL, y, it.w) - y
 	} else if it.node.Tag == "iframe" && it.st.Display == "block" {
-		h = l.iframeW(it.node, it.st, x, y, cw, &it.w) - y
+		h = l.iframeW(it.node, it.st, x+it.extraL, y, cw, &it.w) - y
 	} else if it.st.Display == "table" {
-		h = l.tableW(it.node, it.st, x, y, cw, &it.w) - y
+		h = l.tableW(it.node, it.st, x+it.extraL, y, cw, &it.w) - y
 	} else {
-		h = l.blockW(it.node, it.st, x, y, cw, &it.w) - y
+		h = l.blockWH(it.node, it.st, x+it.extraL, y, cw, &it.w, heightOverride) - y
 	}
 	h = max(h, l.floatsBottom()-y)
 	l.floats = savedFloats
@@ -235,7 +292,105 @@ func (l *layouter) flexLayout(it *flexItem, x, y, cw float64) float64 {
 	return h
 }
 
-// flexPlace lays out one item for real at margin-box origin (x, y).
-func (l *layouter) flexPlace(it *flexItem, x, y, cw float64) {
-	l.flexLayout(it, x, y, cw)
+// flexPlaceLine positions one resolved, measured line: auto margins
+// absorb the free space first (justify-content then has no effect), and
+// each item is aligned inside the line's height.
+func (l *layouter) flexPlaceLine(line []*flexItem, st *css.Style, x, y, cw, colGap, lineH float64) {
+	// Positions are computed as distances from the main-start edge:
+	// the left for row, the right for row-reverse (the items are
+	// already in main order, reversed for row-reverse). justify-content
+	// and auto margins are defined against that edge, so flex-start
+	// packs to the right in row-reverse, and the auto margin on the
+	// main-start side — margin-right there — absorbs first.
+	rev := st.FlexDirection == "row-reverse"
+	used := colGap * float64(max(len(line)-1, 0))
+	autos := 0
+	for _, it := range line {
+		used += it.outerW(it.w)
+		if it.autoL {
+			autos++
+		}
+		if it.autoR {
+			autos++
+		}
+	}
+	leftover := max(cw-used, 0)
+	start, extra, autoShare := 0.0, 0.0, 0.0
+	if autos > 0 {
+		autoShare = leftover / float64(autos)
+	} else {
+		switch st.JustifyContent {
+		case "flex-end":
+			start = leftover
+		case "center":
+			start = leftover / 2
+		case "space-between":
+			if len(line) > 1 {
+				extra = leftover / float64(len(line)-1)
+			}
+		case "space-around":
+			if len(line) > 0 {
+				extra = leftover / float64(len(line))
+				start = extra / 2
+			}
+		case "space-evenly":
+			extra = leftover / float64(len(line)+1)
+			start = extra
+		}
+	}
+	pos := start
+	for _, it := range line {
+		if autoShare > 0 && ((!rev && it.autoL) || (rev && it.autoR)) {
+			pos += autoShare
+		}
+		it.extraL = 0
+		ix := x + pos
+		if rev {
+			ix = x + cw - pos - it.outerW(it.w)
+		}
+		l.flexPlaceItem(it, st, ix, y, cw, lineH)
+		pos += it.outerW(it.w) + colGap + extra
+		if autoShare > 0 && ((!rev && it.autoR) || (rev && it.autoL)) {
+			pos += autoShare
+		}
+	}
+}
+
+// flexPlaceItem lays out one item at margin-box origin (x, y), aligned
+// within the line height.
+func (l *layouter) flexPlaceItem(it *flexItem, st *css.Style, x, y, cw, lineH float64) {
+	align := st.AlignItems
+	if it.node != nil && it.st.AlignSelf != "auto" {
+		align = it.st.AlignSelf
+	}
+	if it.node == nil {
+		align = "flex-start" // anonymous items have no box to stretch
+	}
+	// Cross-axis auto margins absorb the line's free cross space and
+	// take precedence over alignment.
+	if it.autoT || it.autoB {
+		free := max(lineH-it.h, 0)
+		off := 0.0
+		if it.autoT && it.autoB {
+			off = free / 2
+		} else if it.autoT {
+			off = free
+		}
+		l.flexLayout(it, x, y+off, cw, nil)
+		return
+	}
+	off := 0.0
+	var hov *float64
+	switch align {
+	case "flex-end":
+		off = lineH - it.h
+	case "center":
+		off = (lineH - it.h) / 2
+	case "stretch":
+		if it.node != nil && it.st.Height == nil && it.h < lineH {
+			h := lineH - it.bm.m[css.Top] - it.bm.m[css.Bottom]
+			hov = &h
+		}
+	}
+	l.flexLayout(it, x, y+off, cw, hov)
 }

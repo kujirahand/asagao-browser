@@ -151,3 +151,114 @@ func TestFlexIframeItemWidth(t *testing.T) {
 		t.Errorf("iframe item width = %v, want 75 (flex-basis 100px)", clips[0].W)
 	}
 }
+
+func TestFlexWrap(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="display:flex;flex-wrap:wrap;width:200px">`+
+		`<div style="width:100px">A</div><div style="width:100px">B</div><div style="width:100px">C</div></div></body>`)
+	pos := textPos(pages[0])
+	if !flexNear(pos["B"][0], 75) || pos["A"][1] != pos["B"][1] {
+		t.Errorf("first line wrong: %v", pos)
+	}
+	if !flexNear(pos["C"][0], 0) || !(pos["C"][1] > pos["A"][1]) {
+		t.Errorf("wrapped item = %v, want x=0 on the next line", pos["C"])
+	}
+}
+
+func TestFlexGap(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="display:flex;width:300px;column-gap:20px">`+
+		`<div style="width:100px">A</div><div style="width:100px">B</div></div></body>`)
+	pos := textPos(pages[0])
+	if !flexNear(pos["B"][0], 90) {
+		t.Errorf("B x = %v, want 90 (75 + 15pt gap)", pos["B"][0])
+	}
+}
+
+func TestFlexJustify(t *testing.T) {
+	one := func(jc string) map[string][2]float64 {
+		pages := run(t, `<body style="margin:0"><div style="display:flex;width:300px;justify-content:`+jc+`">`+
+			`<div style="width:100px">A</div><div style="width:100px">B</div></div></body>`)
+		return textPos(pages[0])
+	}
+	if pos := one("flex-end"); !flexNear(pos["A"][0], 75) {
+		t.Errorf("flex-end A x = %v, want 75", pos["A"][0])
+	}
+	if pos := one("center"); !flexNear(pos["A"][0], 37.5) {
+		t.Errorf("center A x = %v, want 37.5", pos["A"][0])
+	}
+	if pos := one("space-between"); !flexNear(pos["B"][0], 150) {
+		t.Errorf("space-between B x = %v, want 150", pos["B"][0])
+	}
+}
+
+func TestFlexAlignStretchAndCenter(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="display:flex;width:300px">`+
+		`<div style="width:100px;background:#f00">A</div><div style="width:100px">B<br>B<br>B</div></div></body>`)
+	var rectH float64
+	for _, it := range pages[0].Items {
+		if r, ok := it.(RectItem); ok && r.H > rectH {
+			rectH = r.H
+		}
+	}
+	pos := textPos(pages[0])
+	lineH := pos["B"][1] // first B line; the third B line sits 2 lines lower
+	_ = lineH
+	// The stretched item's background covers the whole line: at least
+	// three text lines tall (a single line is well under 30pt).
+	if rectH < 30 {
+		t.Errorf("stretched background height = %v, want >= 30 (3 lines)", rectH)
+	}
+	pages = run(t, `<body style="margin:0"><div style="display:flex;width:300px;align-items:center">`+
+		`<div style="width:100px">A</div><div style="width:100px">B<br>B<br>B</div></div></body>`)
+	pos = textPos(pages[0])
+	firstB := 1e9
+	for _, it := range pages[0].Items {
+		if ti, ok := it.(TextItem); ok && ti.Text == "B" && ti.Y < firstB {
+			firstB = ti.Y
+		}
+	}
+	if !(pos["A"][1] > firstB) {
+		t.Errorf("centered A y = %v, want below the first B line y = %v", pos["A"][1], firstB)
+	}
+}
+
+func TestFlexAutoMargin(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="display:flex;width:300px">`+
+		`<div style="width:50px">A</div><div style="width:50px;margin-left:auto">B</div></div></body>`)
+	pos := textPos(pages[0])
+	if !flexNear(pos["B"][0], 187.5) {
+		t.Errorf("B x = %v, want 187.5 (pushed to the right edge)", pos["B"][0])
+	}
+}
+
+func TestFlexRowReverseJustify(t *testing.T) {
+	// In row-reverse the main-start edge is the right: flex-start
+	// packs the (reversed) items to the right, flex-end to the left.
+	one := func(jc string) map[string][2]float64 {
+		pages := run(t, `<body style="margin:0"><div style="display:flex;flex-direction:row-reverse;width:300px;justify-content:`+jc+`">`+
+			`<div style="width:100px">A</div><div style="width:100px">B</div></div></body>`)
+		return textPos(pages[0])
+	}
+	if pos := one("flex-start"); !flexNear(pos["A"][0], 150) || !flexNear(pos["B"][0], 75) {
+		t.Errorf("row-reverse flex-start = %v, want A 150 / B 75 (packed right)", pos)
+	}
+	if pos := one("flex-end"); !flexNear(pos["A"][0], 75) || !flexNear(pos["B"][0], 0) {
+		t.Errorf("row-reverse flex-end = %v, want A 75 / B 0 (packed left)", pos)
+	}
+}
+
+func TestFlexCrossAxisAutoMargin(t *testing.T) {
+	// margin-top: auto pushes the short item to the bottom of the
+	// line, ahead of any align-items value.
+	pages := run(t, `<body style="margin:0"><div style="display:flex;width:300px">`+
+		`<div style="width:100px;margin-top:auto">A</div><div style="width:100px">B<br>B<br>B</div></div></body>`)
+	pos := textPos(pages[0])
+	firstB := 1e9
+	for _, it := range pages[0].Items {
+		if ti, ok := it.(TextItem); ok && ti.Text == "B" && ti.Y < firstB {
+			firstB = ti.Y
+		}
+	}
+	if !(pos["A"][1] > firstB+20) {
+		t.Errorf("auto-top A y = %v, want near the line bottom (first B y = %v)", pos["A"][1], firstB)
+	}
+}
