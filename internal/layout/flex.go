@@ -11,10 +11,12 @@ import (
 // ignored, as the spec requires, and each item is its own block
 // formatting context, so floats inside an item stay inside it.
 //
-// Scope: row and row-reverse, wrap and wrap-reverse, flex-grow/shrink/
-// basis, gap, justify-content, align-items/align-self (baseline reads as
-// flex-start), stretch, and auto margins absorbing free space. The
-// column direction falls back to normal flow for now.
+// Scope: row, row-reverse and column directions, wrap and wrap-reverse,
+// flex-grow/shrink/basis, gap, justify-content, align-items/align-self
+// (baseline reads as flex-start), stretch, and auto margins absorbing
+// free space. In the column direction items stack at their natural
+// heights, so justify-content has no free space to distribute (block
+// heights are content-driven in this engine).
 
 // flexItem is one flex item: an element child, or an anonymous item
 // wrapping a run of inline content (text and inline elements).
@@ -50,8 +52,7 @@ func (l *layouter) flexContent(n *dom.Node, st *css.Style, x, y, cw float64) flo
 		return y
 	}
 	if st.FlexDirection == "column" || st.FlexDirection == "column-reverse" {
-		// Column direction is a later step; normal flow is the fallback.
-		return l.flow(n, st, x, y, cw)
+		return l.flexColumn(n, st, x, y, cw)
 	}
 	// Items stay in DOM order even for row-reverse: flexPlaceLine
 	// measures positions from the main-start edge (the right there),
@@ -76,8 +77,59 @@ func (l *layouter) flexContent(n *dom.Node, st *css.Style, x, y, cw float64) flo
 			it.h = l.flexMeasure(it, cw)
 			lineH = max(lineH, it.h)
 		}
+		// A line is one pagination unit, like a table row: it moves to
+		// the next page whole rather than splitting between items. A
+		// line taller than a page overflows, again like a table row.
+		l.noUnits++
 		l.flexPlaceLine(line, st, x, y, cw, colGap, lineH)
+		l.noUnits--
+		if lineH > 0 {
+			l.addUnit(y, y+lineH)
+		}
 		y += lineH
+	}
+	return y
+}
+
+// flexColumn lays out a column-direction container: items stack at their
+// natural heights (margins never collapse between flex items), each as
+// wide as align-items says — stretched to the content width by default,
+// or shrink-to-fit. Item content keeps its own pagination units.
+func (l *layouter) flexColumn(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
+	items := l.flexItems(n, st, cw)
+	if st.FlexDirection == "column-reverse" {
+		for i, j := 0, len(items)-1; i < j; i, j = i+1, j-1 {
+			items[i], items[j] = items[j], items[i]
+		}
+	}
+	fs := st.FontSize.Value
+	rowGap := st.RowGap.Resolve(fs, css.RootFontSize, cw)
+	for i, it := range items {
+		if i > 0 {
+			y += rowGap
+		}
+		align := st.AlignItems
+		if it.node != nil && it.st.AlignSelf != "auto" {
+			align = it.st.AlignSelf
+		}
+		avail := max(cw-it.bm.m[css.Left]-it.bm.m[css.Right]-it.bm.hExtra(), 0)
+		switch {
+		case it.node != nil && it.st.Width != nil:
+			it.w = it.st.Width.Resolve(it.st.FontSize.Value, css.RootFontSize, cw)
+		case align == "stretch":
+			it.w = avail
+		default:
+			it.w = min(it.basis, avail)
+		}
+		off := 0.0
+		switch align {
+		case "center":
+			off = max((cw-it.outerW(it.w))/2, 0)
+		case "flex-end":
+			off = max(cw-it.outerW(it.w), 0)
+		}
+		it.extraL = 0
+		y += l.flexLayout(it, x+off, y, cw, nil)
 	}
 	return y
 }

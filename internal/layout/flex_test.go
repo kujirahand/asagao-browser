@@ -2,6 +2,7 @@ package layout
 
 import (
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -260,5 +261,94 @@ func TestFlexCrossAxisAutoMargin(t *testing.T) {
 	}
 	if !(pos["A"][1] > firstB+20) {
 		t.Errorf("auto-top A y = %v, want near the line bottom (first B y = %v)", pos["A"][1], firstB)
+	}
+}
+
+func TestFlexColumn(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="display:flex;flex-direction:column;width:300px">`+
+		`<div style="background:#f00">A</div><div>B</div></div></body>`)
+	pos := textPos(pages[0])
+	if !(pos["B"][1] > pos["A"][1]) {
+		t.Errorf("column items not stacked: %v", pos)
+	}
+	// Default align-items: stretch makes the first item's background as
+	// wide as the container (225pt).
+	w := 0.0
+	for _, it := range pages[0].Items {
+		if r, ok := it.(RectItem); ok {
+			w = max(w, r.W)
+		}
+	}
+	if !flexNear(w, 225) {
+		t.Errorf("stretched item width = %v, want 225", w)
+	}
+}
+
+func TestFlexColumnCenter(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="display:flex;flex-direction:column;width:300px;align-items:center">`+
+		`<div style="width:100px">A</div></div></body>`)
+	pos := textPos(pages[0])
+	if !flexNear(pos["A"][0], 75) {
+		t.Errorf("centered column item x = %v, want 75", pos["A"][0])
+	}
+}
+
+// TestFlexWikiShape is the Issue #83 regression: a floated box inside a
+// block inside a flex item must narrow the text beside it, and the flex
+// container must grow to contain the float (the item is a BFC, so the
+// float does not leak into the following paragraph either).
+func TestFlexWikiShape(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="display:flex"><div style="width:100%">`+
+		`<div style="float:left;width:100px">F<br>F<br>F</div>`+
+		`<p style="margin:0">aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn oooo pppp qqqq rrrr ssss tttt</p>`+
+		`</div></div><p style="margin:0">after</p></body>`)
+	var besideX, afterX, afterY float64
+	besideX = -1
+	for _, it := range pages[0].Items {
+		ti, ok := it.(TextItem)
+		if !ok {
+			continue
+		}
+		if strings.HasPrefix(ti.Text, "aaaa") {
+			besideX = ti.X
+		}
+		if ti.Text == "after" {
+			afterX, afterY = ti.X, ti.Y
+		}
+	}
+	if besideX < 74 {
+		t.Errorf("text beside float starts at x = %v, want >= 74 (float is 75 wide)", besideX)
+	}
+	if afterY < 40 || afterX != 0 {
+		t.Errorf("after = %v,%v, want below the contained float at x=0", afterX, afterY)
+	}
+}
+
+func TestFlexLineStaysOnOnePage(t *testing.T) {
+	// The filler leaves less room than the 10-line item needs, so the
+	// whole line must move to page 2 instead of splitting mid-item.
+	filler := ""
+	for i := 0; i < 64; i++ {
+		filler += "x<br>"
+	}
+	pages := run(t, `<body style="margin:0"><div>`+filler+`</div>`+
+		`<div style="display:flex"><div style="width:100px">A<br>A<br>A<br>A<br>A<br>A<br>A<br>A<br>A<br>A</div>`+
+		`<div style="width:100px">B</div></div></body>`)
+	pageOfA := -1
+	countA := 0
+	for pi, p := range pages {
+		for _, it := range p.Items {
+			if ti, ok := it.(TextItem); ok && ti.Text == "A" {
+				if pageOfA < 0 {
+					pageOfA = pi
+				}
+				if pi == pageOfA {
+					countA++
+				}
+			}
+		}
+	}
+	if pageOfA != 1 || countA != 10 {
+		t.Errorf("item A starts on page %d with %d of 10 lines there, want all 10 on page 1 (index 1)", pageOfA, countA)
 	}
 }
