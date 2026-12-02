@@ -154,6 +154,8 @@ F-3 では、送信ボタンが押されたときに「ブラウザが何を送�
 
 - ツールバーとアドレスバー（Issue #53）: 画面上部に「←」（戻る）・URL 入力欄・「≡」（ポップアップメニュー）の帯を表示する。URL 欄は通常の Editor ウィジェットで、Enter で入力先へ移動する（`example.com` のようなホスト名には https:// を補い、文書の拡張子で終わる裸の名前はローカルファイルとして扱う）。メニューの中身は「戻る」「再読み込み」「URLをコピー」。ウィンドウのタイトルにはページの `<title>` を表示する（無ければ場所そのもの）。ページ一覧は帯の高さだけ下にずらして描き、select のドロップダウンの座標計算にもその分を加えている
 
+- ブラウザは連続レイアウトを使います（Issue #54）。CSS で指定された強制改ページも無効にし、表の見出しは一度だけ描画します。スクロール範囲には、フレームのボックスや描画のない余白も含めます。空の文書と frameset は A4 の高さを維持します。
+
 - `location`（Issue #56）: スクリプトから `location`（`window.location`・`document.location` からも同じもの）と `document.URL` が使える。値は netload が書き換えたローカルファイルではなく、ページの本来の URL（`giobackend.ParseFileAt` が渡す。ローカルファイルではその `file:` URL）。`href`、`protocol`、`host`、`hostname`、`port`、`pathname`、`search`、`hash`、`origin`、`toString()` は URL Standard の直列化に従う（既定ポートは省き、`file:` の origin は `null`）。スクリプトからのページ遷移はまだ未対応で、`href` への代入と `assign()`・`replace()`・`reload()` は警告をログに出すだけ
 
 Issue #2 の計画（P0〜J-5）は完了しました。
@@ -194,6 +196,7 @@ Issue #2 の計画（P0〜J-5）は完了しました。
 | J-4 イベントとタイマー（PR #48） | Claude Code Sonnet（Session とイベントループ）、Muse（ビューア配線） | — |
 | J-5 JavaScript ビルドのサイズ計測（PR #49） | Muse（計測と README への記録） | — |
 | ツールバーとアドレスバー（Issue #53、PR #55） | Muse | — |
+| ページ分割の廃止（Issue #54、PR #59） | Muse（初版）、クジラさんがエンジン側の Continuous 方式に作り替え | — |
 | J-0 scripting の境界と asagao_js タグ（PR #43） | Claude Code Sonnet | Muse（検証） |
 
 通して、Muse（全体を進めるエージェント）が委任の指示書を書き、結果の検証（テスト、ミューテーションテスト、コードの読み直し、ヘッドレス X サーバーでの画面確認）、実装者やレビュアーの誤りの修正、マージと記録を担いました。形になった分担は、実装は Sonnet、重いレビューは Sol、手早いレビューは Terra、計画は Opus。そしてレビュアーの言うままに直すことはせず、指摘は必ず裏取りしてから反映する、という進め方です。

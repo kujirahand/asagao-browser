@@ -18,6 +18,9 @@ import (
 
 // Options configures page geometry. All values are in points.
 type Options struct {
+	// Continuous lays out the outer document on one page sized to its flow.
+	// PageHeight remains the fallback for an empty document and for framesets.
+	Continuous bool
 	// NoRepeatThead disables repeated table headings on continuation pages.
 	NoRepeatThead                                    bool
 	Warn                                             *warn.Collector
@@ -182,11 +185,11 @@ func Layout(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, opt Op
 	} else {
 		l := &layouter{styles: styles, fonts: fonts, opt: opt, imgs: map[string]*imgInfo{}}
 		cw := opt.PageWidth - opt.MarginLeft - opt.MarginRight
-		l.block(doc.Body, styles.Style(doc.Body), opt.MarginLeft, 0, cw)
+		bottom := l.block(doc.Body, styles.Style(doc.Body), opt.MarginLeft, 0, cw)
 		if l.err != nil {
 			return nil, l.err
 		}
-		pages = l.paginate()
+		pages = l.paginate(bottom)
 		addHidden(doc.Body, pages)
 	}
 	for _, p := range pages {

@@ -154,6 +154,8 @@ Working:
 
 - Toolbar and address bar (Issue #53): a strip at the top of the window with "←" (back), a URL field and "≡" (a popup menu). The URL field is a regular Editor widget; Enter navigates to what was typed (a bare host name such as `example.com` gets https://, and a bare name ending in a document extension is treated as a local file). The menu holds Back, Reload and Copy URL. The window title shows the page's `<title>` (or the location when there is none). The page list is drawn shifted down by the strip's height, and the select drop-down's coordinate math adds the same offset
 
+- The browser uses continuous layout (Issue #54). It skips page breaks, including explicit CSS breaks, and renders table headings once. The scroll height follows the document flow, including frame boxes and blank space. Empty documents and framesets keep the A4 height.
+
 - `location` (Issue #56): scripts get `location` (also reachable as `window.location` and `document.location`) and `document.URL`. They show the page's real URL, not the local file netload rewrote it to (`giobackend.ParseFileAt` passes it in; a local file shows its `file:` URL). `href`, `protocol`, `host`, `hostname`, `port`, `pathname`, `search`, `hash`, `origin` and `toString()` follow the URL Standard's serialization (a default port is omitted; `file:` has origin `null`). Navigating from scripts is not supported yet: assigning `href` and calling `assign()`, `replace()` or `reload()` only log a warning
 
 The Issue #2 plan (P0 through J-5) is complete.
@@ -194,6 +196,7 @@ This project itself is an experiment in delegating work to AI models, so who did
 | J-4 events and timers (PR #48) | Claude Code Sonnet (Session and event loop), Muse (viewer wiring) | — |
 | J-5 JavaScript build size (PR #49) | Muse (measurement and README record) | — |
 | Toolbar and address bar (Issue #53, PR #55) | Muse | — |
+| No pagination (Issue #54, PR #59) | Muse (first version), reworked by kujirahand into the engine-level Continuous design | — |
 | J-0 scripting boundary and the asagao_js tag (PR #43) | Claude Code Sonnet | Muse (verification) |
 
 Throughout, Muse (the coordinating agent) wrote the delegation briefs, verified every result (tests, mutation testing, reading the code, on-screen checks in a headless X server), fixed what the implementer or a reviewer got wrong, and handled merging and the records. The pattern that emerged: implementation by Sonnet, hard reviews by Sol, quick reviews by Terra, the plan by Opus — and no finding merged on a reviewer's say-so alone.

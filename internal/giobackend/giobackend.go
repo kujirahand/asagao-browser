@@ -191,8 +191,9 @@ func (r *Renderer) Layout(p *Parsed) (*Document, error) {
 	styles := css.ComputeStylesW(doc, sheets, wc)
 	lay := layout.Options{
 		Warn:       wc,
-		PageWidth:  595.28, // A4
-		PageHeight: 841.89,
+		PageWidth:  595.28,   // A4
+		PageHeight: a4Height, // A4 fallback for empty documents and framesets
+		Continuous: true,
 		BaseDir:    baseDir,
 		RootDir:    baseDir,
 	}
@@ -233,6 +234,9 @@ type builder struct {
 	images  map[string]paint.ImageOp
 	clips   []clip.Stack
 }
+
+const a4Height = 841.89
+
 
 func (b *builder) record(p *layout.Page) (*Page, error) {
 	ops := new(op.Ops)
