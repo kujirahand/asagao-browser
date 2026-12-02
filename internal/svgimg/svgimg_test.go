@@ -149,3 +149,38 @@ func TestDecodeUsesIntrinsicSize(t *testing.T) {
 		t.Errorf("bounds = %v, want 40x20", b)
 	}
 }
+
+func TestParseViewBoxAndExplicitSize(t *testing.T) {
+	for _, tc := range []struct {
+		vb string
+		ok bool
+	}{
+		{"0 0 100 50", true},
+		{"0,0,100,50", true},
+		{"0 0 x y", false},
+		{"0 0 Inf 100", false},
+		{"0 0 NaN 100", false},
+		{"0-10 20 30", false}, // compact sign-separated form: not read, like Config
+		{"0 0 -5 100", false},
+	} {
+		if _, _, ok := ParseViewBox(tc.vb); ok != tc.ok {
+			t.Errorf("ParseViewBox(%q) ok=%v, want %v", tc.vb, ok, tc.ok)
+		}
+	}
+	const ns = `xmlns="http://www.w3.org/2000/svg"`
+	for _, tc := range []struct {
+		svg  string
+		want bool
+	}{
+		{`<svg ` + ns + ` width="10" height="10"/>`, true},
+		{`<svg ` + ns + ` width="200"/>`, true},
+		{`<svg ` + ns + ` viewBox="0 0 100 50"/>`, true},
+		{`<svg ` + ns + ` width="invalid"/>`, false},
+		{`<svg ` + ns + ` width="100%"/>`, false},
+		{`<svg ` + ns + `/>`, false},
+	} {
+		if got := HasExplicitSize([]byte(tc.svg)); got != tc.want {
+			t.Errorf("HasExplicitSize(%s) = %v, want %v", tc.svg, got, tc.want)
+		}
+	}
+}

@@ -253,6 +253,47 @@ func length(s string, pctBase float64) (float64, bool) {
 	return 0, false // em/ex/rem need font metrics; unsupported
 }
 
+// ParseViewBox parses a viewBox attribute value the way Config
+// does: four numbers whose width and height are positive and
+// finite. ok is false for anything else, including the compact
+// sign-separated forms the plain field split cannot read.
+func ParseViewBox(v string) (w, h float64, ok bool) {
+	parts := strings.Fields(strings.ReplaceAll(v, ",", " "))
+	if len(parts) != 4 {
+		return 0, 0, false
+	}
+	var n [4]float64
+	for i, p := range parts {
+		f, err := strconv.ParseFloat(p, 64)
+		if err != nil {
+			return 0, 0, false
+		}
+		n[i] = f
+	}
+	if !(n[2] > 0) || !(n[3] > 0) || math.IsInf(n[2], 0) || math.IsInf(n[3], 0) {
+		return 0, 0, false
+	}
+	return n[2], n[3], true
+}
+
+// HasExplicitSize reports whether the SVG's intrinsic size comes
+// from its own width/height attributes or its viewBox, following
+// the same rules as Config, rather than from the CSS default of
+// 300x150 that Config falls back to.
+func HasExplicitSize(data []byte) bool {
+	attrs, found := rootAttrs(data)
+	if !found {
+		return false
+	}
+	var vbW float64
+	if vb, present := attrs["viewBox"]; present {
+		vbW, _, _ = ParseViewBox(vb)
+	}
+	_, hasW := length(attrs["width"], vbW)
+	_, hasH := length(attrs["height"], vbW)
+	return hasW || hasH || vbW > 0
+}
+
 // Config returns the intrinsic size of the SVG in px, following
 // the replaced-element sizing rules: absolute width/height win,
 // a single absolute side derives the other from the viewBox
@@ -265,19 +306,7 @@ func Config(data []byte) (w, h int, ok bool) {
 	}
 	var vbW, vbH float64
 	if vb, present := attrs["viewBox"]; present {
-		parts := strings.Fields(strings.ReplaceAll(vb, ",", " "))
-		if len(parts) == 4 {
-			minX, e1 := strconv.ParseFloat(parts[0], 64)
-			minY, e2 := strconv.ParseFloat(parts[1], 64)
-			w2, e3 := strconv.ParseFloat(parts[2], 64)
-			h2, e4 := strconv.ParseFloat(parts[3], 64)
-			if e1 == nil && e2 == nil && e3 == nil && e4 == nil && w2 > 0 && h2 > 0 &&
-				!math.IsInf(w2, 0) && !math.IsInf(h2, 0) {
-				_ = minX
-				_ = minY
-				vbW, vbH = w2, h2
-			}
-		}
+		vbW, vbH, _ = ParseViewBox(vb)
 	}
 	wA, hasW := length(attrs["width"], vbW)
 	hA, hasH := length(attrs["height"], vbH)
