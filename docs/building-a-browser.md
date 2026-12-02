@@ -166,7 +166,9 @@ Working:
 
 - `navigator` and `XMLHttpRequest` (Issues #71, #72): globals now expose a read-only `navigator` (`userAgent`, `appName`, `appCodeName`, `appVersion`, `product`, `platform`, `language`, `languages`, `onLine`, `cookieEnabled`, `hardwareConcurrency`, `maxTouchPoints`, `webdriver`, `doNotTrack`, `javaEnabled()`, `sendBeacon()`) and `XMLHttpRequest` (`open`, `send`, `abort`, `setRequestHeader`, `getResponseHeader`, `getAllResponseHeaders`, `overrideMimeType`, state constants, `responseText`, `response` for `""` / `"text"` / `"json"`, `status`, `statusText`, `responseURL`, `timeout`, `onreadystatechange` and other event handler properties plus `addEventListener` / `removeEventListener`). `navigator.userAgent` shares the same string as `netload`. `XMLHttpRequest` only allows http/https URLs (rejecting `file:` etc.); async requests run in a background goroutine and deliver their completion as an event-loop job (closing the Session on navigation cancels in-flight requests). The viewer also passes its shared HTTP client (with cookies and cache) to each Session
 
-- `performance`: globals now expose a read-only `performance` (also `window.performance`) with `now()`, `timeOrigin`, User Timing APIs (`mark`, `measure`, `clearMarks`, `clearMeasures`, `getEntries`, `getEntriesByType`, `getEntriesByName`), and the legacy `timing` / `navigation` properties for compatibility with existing telemetry scripts
+- `performance`: globals now expose a read-only `performance` (also `window.performance`) with `now()`, `timeOrigin`, User Timing (`mark` / `measure` / `clearMarks` / `clearMeasures` / `getEntries` / `getEntriesByType` / `getEntriesByName`) and the legacy `timing` / `navigation` properties for existing measurement scripts
+
+- Basic Web Crypto (Issue #80): `crypto.getRandomValues` (integer typed arrays only; over 65,536 bytes throws QuotaExceededError), `crypto.randomUUID`, and `crypto.subtle.digest` (SHA-1/256/384/512, returning a promise for an ArrayBuffer; the hash is computed synchronously since the data is already in memory, but promise reactions run after the current script as usual). The rest of SubtleCrypto (encryption, signing, key management) is not implemented
 
 The Issue #2 plan (P0 through J-5) is complete.
 
@@ -217,3 +219,4 @@ Throughout, Muse (the coordinating agent) wrote the delegation briefs, verified 
 | Painting the window margin in the page background color | Muse itself | Design, implementation, tests (canvas color propagation, pixel-level check) |
 | The missing DOM APIs (getElementsByTagName / HTMLScriptElement / dynamic scripts / window events) | Muse itself | Design, implementation, tests (three mutations, live check of load and dynamic loading) |
 | Element-scoped querySelector / querySelectorAll (Issue #78) | Muse itself | Implementation, tests (scope mutation checked) |
+| Basic Web Crypto (Issue #80) | Muse itself | Implementation, tests (random-fill and digest mutations checked) |
