@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"math"
 	"strconv"
 	"strings"
 
@@ -19,6 +20,8 @@ const (
 	ctrlButton // submit-like inputs and <button>
 	ctrlSelect
 	ctrlTextarea
+	ctrlProgress
+	ctrlMeter
 )
 
 // ctrlBox is a form control laid out as an inline replaced element. It is
@@ -32,6 +35,9 @@ type ctrlBox struct {
 	checked bool
 	hint    bool // label or lines hold a placeholder, drawn in gray
 	node    *dom.Node
+	frac    float64 // progress/meter: filled fraction, 0..1
+	determ  bool    // progress: has a value (determinate)
+	level   int     // meter: 0 optimal, 1 suboptimal, 2 sub-suboptimal
 	// kindName is the Control.Kind reported for the control.
 	kindName string
 }
@@ -41,6 +47,14 @@ var (
 	ctrlDarkColor   = css.Color{R: 0.25, G: 0.25, B: 0.25, A: 1, HasAlpha: true}
 	ctrlWhite       = css.Color{R: 1, G: 1, B: 1, A: 1, HasAlpha: true}
 	ctrlHintColor   = css.Color{R: 0.55, G: 0.55, B: 0.55, A: 1, HasAlpha: true}
+
+	gaugeTrackColor = css.Color{R: 0.88, G: 0.88, B: 0.88, A: 1, HasAlpha: true}
+	progressColor   = css.Color{R: 0.1, G: 0.45, B: 0.85, A: 1, HasAlpha: true}
+	meterColors     = [3]css.Color{
+		{R: 0.15, G: 0.65, B: 0.3, A: 1, HasAlpha: true},
+		{R: 0.85, G: 0.65, B: 0.1, A: 1, HasAlpha: true},
+		{R: 0.85, G: 0.25, B: 0.2, A: 1, HasAlpha: true},
+	}
 )
 
 const (
@@ -54,6 +68,54 @@ func attrInt(n *dom.Node, name string, def int) int {
 		return v
 	}
 	return def
+}
+
+// attrFloatOK parses the float attribute name of n.
+func attrFloatOK(n *dom.Node, name string) (float64, bool) {
+	s, ok := n.Attr[name]
+	if !ok {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, false
+	}
+	return v, true
+}
+
+// attrFloat reads a float attribute, or def.
+func attrFloat(n *dom.Node, name string, def float64) float64 {
+	if v, ok := attrFloatOK(n, name); ok {
+		return v
+	}
+	return def
+}
+
+// meterLevel classifies value against the low/high/optimum regions (HTML
+// spec): 0 optimal, 1 suboptimal, 2 sub-suboptimal.
+func meterLevel(value, low, high, optimum float64) int {
+	switch {
+	case optimum < low:
+		if value < low {
+			return 0
+		}
+		if value <= high {
+			return 1
+		}
+		return 2
+	case optimum > high:
+		if value > high {
+			return 0
+		}
+		if value >= low {
+			return 1
+		}
+		return 2
+	}
+	if value >= low && value <= high {
+		return 0
+	}
+	return 1
 }
 
 // rawText is the direct text of n with line structure kept (textarea).
@@ -126,6 +188,42 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 		c.kind = ctrlSelect
 		c.label = selectedOption(n)
 		c.w, c.h = face.Measure(c.label, fs)+24, fieldH
+	case "progress":
+		c.kindName = "progress"
+		c.kind = ctrlProgress
+		maxV := attrFloat(n, "max", 1)
+		if maxV <= 0 {
+			maxV = 1
+		}
+		if v, ok := attrFloatOK(n, "value"); ok {
+			c.determ = true
+			c.frac = math.Min(1, math.Max(0, v/maxV))
+		}
+		c.w, c.h = 120, 12
+	case "meter":
+		c.kindName = "meter"
+		c.kind = ctrlMeter
+		lo := attrFloat(n, "min", 0)
+		hi := attrFloat(n, "max", 1)
+		if hi < lo {
+			hi = lo
+		}
+		clamp := func(v float64) float64 { return math.Min(hi, math.Max(lo, v)) }
+		value := clamp(attrFloat(n, "value", 0))
+		switch {
+		case hi > lo:
+			c.frac = (value - lo) / (hi - lo)
+		case value >= hi:
+			c.frac = 1
+		}
+		low := clamp(attrFloat(n, "low", lo))
+		high := clamp(attrFloat(n, "high", hi))
+		if low > high {
+			low = high
+		}
+		optimum := clamp(attrFloat(n, "optimum", (lo+hi)/2))
+		c.level = meterLevel(value, low, high, optimum)
+		c.w, c.h = 120, 12
 	case "textarea":
 		c.kindName = "textarea"
 		c.kind = ctrlTextarea
@@ -193,6 +291,21 @@ func clipText(face *text.Face, size float64, s string, maxW float64) string {
 	return s
 }
 
+// emitDisclosureMarker draws the <summary> marker of details in the left
+// padding zone: a downward arrow when it is open, a right-pointing one when
+// closed. (cx, cy) is the left edge and vertical center of the first line.
+func (l *layouter) emitDisclosureMarker(details *dom.Node, st *css.Style, cx, cy float64) {
+	if _, open := details.Attr["open"]; open {
+		for i, aw := range []float64{8, 6, 4} {
+			l.emit(prim{kind: pHLine, x: cx + 4 - aw/2, y: cy - 2 + float64(i)*1.5, w: aw, lw: 1, color: st.Color})
+		}
+		return
+	}
+	for i, ah := range []float64{4, 6, 8} {
+		l.emit(prim{kind: pVLine, x: cx + 1 + float64(i)*1.5, y: cy - ah/2, h: ah, lw: 1, color: st.Color})
+	}
+}
+
 // emitControl draws c with its top-left corner at (x, y).
 func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 	st := c.st
@@ -224,6 +337,17 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 	middle := y + h/2 + (asc-desc)/2
 
 	switch c.kind {
+	case ctrlProgress, ctrlMeter:
+		frame(&gaugeTrackColor)
+		bar, fw := progressColor, (w-2)*c.frac
+		if c.kind == ctrlMeter {
+			bar = meterColors[c.level]
+		} else if !c.determ {
+			fw = (w - 2) * 0.4
+		}
+		if fw > 0 && h > 2 {
+			l.emit(prim{kind: pFill, x: x + 1, y: y + 1, w: fw, h: h - 2, color: bar})
+		}
 	case ctrlText:
 		frame(&ctrlWhite)
 		label(c.label, x+ctrlPadX, middle, max(0, w-2*ctrlPadX))

@@ -65,6 +65,10 @@ type Page struct {
 	Scale float64
 	Items []Item
 	Links []Link
+	// Labels are the text runs of <label> elements, each with the label as
+	// Node and an empty Href. A viewer uses them to activate the labeled
+	// control; they are not drawn.
+	Labels []Link
 	// Controls are the form controls of the page in document order. The
 	// type=hidden inputs of the document are mixed in, in document order, on
 	// the first page.

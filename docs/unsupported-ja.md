@@ -70,11 +70,9 @@
 | タグ | 現状・未対応内容 |
 |---|---|
 | `<fieldset>`, `<legend>` | 枠線とブロック配置には対応。見出しで枠線を途切れさせる描画は未対応。 |
-| `<label>` | クリックによる関連コントロールのフォーカス・トグル連動は未対応。 |
 | `<optgroup>` | ドロップダウン内のグループ見出し表示は未対応（`internal/form` の `disabled` 判定のみ実装）。 |
 | `<datalist>` | 入力補完候補 UI は未対応（`internal/form` の送信除外のみ実装）。 |
 | `<output>` | 計算結果出力要素の専用処理は未対応。 |
-| `<progress>`, `<meter>` | 進捗バー・メーターのグラフィカル描画は未対応。 |
 
 > 補足:
 > - `<input>` は `text` / `search` / `password` / `email` / `url` / `tel` / `number` / `checkbox` / `radio` / `submit` / `reset` / `button` / `image` / `hidden` に対応しています。`date` / `datetime-local` / `month` / `week` / `time` / `color` / `range` には専用 UI がなくテキスト欄として描画され、`file` のファイル選択 UI も未実装です。
@@ -83,9 +81,8 @@
 
 | タグ | 現状・未対応内容 |
 |---|---|
-| `<details>`, `<summary>` | 折りたたみ開閉 UI と開閉マーカーは未対応。 |
-| `<slot>` | Shadow DOM のスロット投影は未対応。 |
-| `<dialog>`（モーダル機能） | `open` 属性による `display: none` / `block` 切替のみ対応。モーダル配置、`::backdrop`、`showModal()` / `close()` API は未対応。 |
+| `<slot>` | Shadow DOM の投影は未対応。要素のフォールバックの子要素はその場で描画される。 |
+| `<dialog>`（モーダル機能） | `show()` / `showModal()` / `close()` と `open` プロパティは対応。モーダル配置と `::backdrop` は未対応で、開いた dialog は通常のブロックボックスとして配置される。 |
 | `<template>`（JS API） | UA で `display: none` になるが、`template.content`（`DocumentFragment`）は未実装。 |
 | `<script type="module">` | ES Modules の読み込みおよび `import` / `export` は未対応。 |
 

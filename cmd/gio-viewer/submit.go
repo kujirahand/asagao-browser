@@ -91,35 +91,42 @@ func (st *browserState) pollSubmits(gtx layout.Context) (netload.Request, bool) 
 			if ev.Kind != gesture.KindClick || found {
 				continue
 			}
-			// JS の click と submit を先に配送する。submit が
-			// preventDefault されたら送信しない。
-			if st.page.parsed != nil {
-				sess := st.page.parsed.Session
-				if _, prevented := sess.DispatchClick(c.ctrl.Node); prevented {
-					fmt.Printf("SUBMIT PREVENTED BY JS (click) name=%q\n", c.ctrl.Node.Attr["name"])
-					continue
-				}
-				if f := form.Owner(st.page.doc.DOM, c.ctrl.Node); f != nil && sess.DispatchSubmit(f) {
-					fmt.Printf("SUBMIT PREVENTED BY JS name=%q\n", c.ctrl.Node.Attr["name"])
-					continue
-				}
-			}
 			// ev.Position はページ座標（pt）。部品の左上を原点にそろえる。
 			pos := image.Pt(ev.Position.X-round(c.ctrl.X), ev.Position.Y-round(c.ctrl.Y))
-			req, err := st.submitRequest(c.ctrl.Node, pos)
-			if err != nil {
-				fmt.Printf("SUBMIT SKIPPED name=%q: %v\n", c.ctrl.Node.Attr["name"], err)
-				continue
+			if req, ok := st.trySubmit(c.ctrl.Node, pos); ok {
+				out, found = req, true
 			}
-			method := req.Method
-			if method == "" {
-				method = "GET"
-			}
-			fmt.Printf("SUBMIT %s %q\n", method, req.URL)
-			out, found = req, true
 		}
 	}
 	return out, found
+}
+
+// trySubmit は送信ボタン btn のクリックによる送信を組み立てます。JS の click と
+// submit を先に配送し、preventDefault されたときや送れないときは false を返します。
+// pos は input type=image のクリック位置（部品の左上が原点、pt）です。
+func (st *browserState) trySubmit(btn *dom.Node, pos image.Point) (netload.Request, bool) {
+	if st.page.parsed != nil {
+		sess := st.page.parsed.Session
+		if _, prevented := sess.DispatchClick(btn); prevented {
+			fmt.Printf("SUBMIT PREVENTED BY JS (click) name=%q\n", btn.Attr["name"])
+			return netload.Request{}, false
+		}
+		if f := form.Owner(st.page.doc.DOM, btn); f != nil && sess.DispatchSubmit(f) {
+			fmt.Printf("SUBMIT PREVENTED BY JS name=%q\n", btn.Attr["name"])
+			return netload.Request{}, false
+		}
+	}
+	req, err := st.submitRequest(btn, pos)
+	if err != nil {
+		fmt.Printf("SUBMIT SKIPPED name=%q: %v\n", btn.Attr["name"], err)
+		return netload.Request{}, false
+	}
+	method := req.Method
+	if method == "" {
+		method = "GET"
+	}
+	fmt.Printf("SUBMIT %s %q\n", method, req.URL)
+	return req, true
 }
 
 // layoutSubmits は page 番号のページの送信ボタンにクリック対象を置きます。

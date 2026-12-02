@@ -55,6 +55,7 @@ import (
 type Page struct {
 	Width, Height float64 // pt
 	Links         []layout.Link
+	Labels        []layout.Link // <label> のテキスト部分（Node が label）。クリックで部品を操作する
 	Controls      []layout.Control
 	// Text は、このページの文字列（TextItem の Text）を描画順に連結したものです。
 	// テストや検索のためで、描画には使いません。
@@ -431,6 +432,7 @@ func (b *builder) record(p *layout.Page) (*Page, error) {
 		Width:    p.Width,
 		Height:   p.Height,
 		Links:    p.Links,
+		Labels:   p.Labels,
 		Controls: p.Controls,
 		Text:     txt.String(),
 		items:    items,
@@ -557,7 +559,8 @@ func itemYRange(it layout.Item) (minY, maxY float64, ok bool) {
 func EditorBacked(kind string) bool {
 	switch kind {
 	case "checkbox", "radio", "submit", "reset", "button", "image", "select", "hidden",
-		"file", "date", "month", "week", "time", "datetime-local", "range", "color":
+		"file", "date", "month", "week", "time", "datetime-local", "range", "color",
+		"progress", "meter", "summary":
 		return false
 	}
 	return true
