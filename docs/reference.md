@@ -14,9 +14,9 @@ This manual lists what html2pdf-go supports. Everything here is taken from the s
 - `@import` is skipped, in external CSS files too.
 - `<script>` is dropped, and no JavaScript runs.
 - CSS comments (`/* ... */`) are stripped. Unknown properties and invalid values are silently ignored.
-- At-rule blocks (`@media`, `@font-face`, `@keyframes`, ...) are skipped entirely, including the rules nested inside them. An unnamed `@page` rule is the exception: its `size` and `margin` (including `margin-top`, `margin-right`, `margin-bottom`, and `margin-left`) are applied, and margin boxes nested inside it are skipped. See "Page box (`@page`)" below.
+- At-rule blocks (`@font-face`, `@keyframes`, ...) are skipped entirely, including the rules nested inside them. `@media` is the exception: matching blocks apply (see "Media queries (`@media`)" below), and so is an unnamed `@page` rule: its `size` and `margin` (including `margin-top`, `margin-right`, `margin-bottom`, and `margin-left`) are applied, and margin boxes nested inside it are skipped. See "Page box (`@page`)" below.
 - `!important` is stripped from the value but has **no effect** on priority.
-- The keywords `inherit`, `initial` and `unset`, `var()` and `calc()` are not supported.
+- The keywords `inherit`, `initial` and `unset`, and `calc()` are not supported. Custom properties (`--name`) and `var()` are supported; see "Custom properties (`var()`)" below.
 
 ### Page box (`@page`)
 
@@ -74,6 +74,20 @@ An empty `PageSize` and a margin of 0 are unspecified, not an explicit A4 or an 
 `Options.Landscape` / `-landscape` swaps the page once and wins over an `@page` `portrait` or `landscape` keyword. When it is left false, an `@page` `landscape` keyword still applies. Setting both `PageWidth` and `PageHeight` uses those dimensions as given and ignores `Landscape` and an `@page` `size`.
 
 Named pages and page selectors (`@page :left`, `:right`, `:first`, `:blank`, or a named page) are ignored. Nested margin boxes (`@top-center`, `@bottom-left`, and the others) are skipped; they do not draw headers or footers and do not stop conversion. An `@page` rule nested inside another at-rule, such as `@media`, is not read. A frame document is still laid out in its cell with no page margin; its own `@page` rule is not applied.
+
+## Media queries (`@media`)
+
+`@media` blocks are evaluated against the output medium and apply when they match; `@media` blocks may nest, and a stylesheet's `media` attribute is honored the same way. The environment is fixed per output path:
+
+- PDF and PNG output: type `print`, width and height of the page's content box (the page minus its margins) in CSS px.
+- The GUI viewer: type `screen`, the A4 width in CSS px.
+- A frame document: type `screen` in continuous layout, otherwise `print`, sized by the frame's cell.
+
+Supported query syntax: media types (`screen`, `print`, `all`, and unknown types, which never match except under `not`), `only` and `not` prefixes, `and` chains, comma-separated lists, and the features `width`, `min-width`, `max-width` and `orientation`, including the Media Queries 4 range forms `(width >= 600px)` and `(400px <= width <= 800px)`. Lengths in `em` and `rem` use the initial font size of 16px. Any other feature (including all height features) makes its query never match, as CSS prescribes for unknown features.
+
+## Custom properties (`var()`)
+
+Declarations whose name starts with `--` define custom properties. They inherit like other inherited properties, can be set by any rule (including `:root`, which matches the `html` element) or an inline `style`, and their values may reference other custom properties. `var(--name)` and `var(--name, fallback)` in any declaration value are substituted before the value is applied; fallbacks may nest. Names are case-sensitive. A reference cycle makes every name in the cycle invalid, and a declaration whose substitution fails (an undefined or invalid name without a fallback) is dropped, leaving earlier declarations in place — an approximation of CSS's "invalid at computed-value time", which would use the `unset` value instead.
 
 | Name | Width × height (pt) | Definition |
 |---|---|---|
@@ -428,7 +442,7 @@ The initial font size is 16px (12pt). Elements not covered by these rules (for e
 - Tables: `border-collapse`, `border-spacing`, `cellspacing`/`cellpadding`, table `caption`, `colgroup`/`col`, `vertical-align` in cells, `table-layout`, `border-radius` on cells.
 - Lists: `list-style`, `list-style-type`, `ol start`, custom markers.
 - Backgrounds: gradients (`linear-gradient`, `radial-gradient`, and the repeating and conic forms), more than one background layer, `background-attachment`, `background-clip`, `background-origin`, `background-repeat` of `space` and `round`, the edge-offset form of `background-position` (`right 10px bottom 20px`), and background images on inline elements.
-- Selectors and rules: attribute selectors, pseudo-classes, pseudo-elements, `>` `+` `~`, `@media`, `@import`, `@page` selectors and margin boxes (`:left`, `:right`, `:first`, `@top-center`, ...), `@font-face`, `!important` priority, `inherit`/`initial`, `var()`, `calc()`.
+- Selectors and rules: attribute selectors, pseudo-classes other than `:root`, pseudo-elements, `>` `+` `~`, `@import`, `@page` selectors and margin boxes (`:left`, `:right`, `:first`, `@top-center`, ...), `@font-face`, `!important` priority, `inherit`/`initial`, `calc()`. Media features other than width and orientation, and height features, never match.
 - Other: remote CSS, remote frames, remote images, SVG, forms, JavaScript.
 
 ## 11. Conversion options
