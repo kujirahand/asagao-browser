@@ -198,17 +198,33 @@ func Convert(src []byte, w io.Writer, opts *Options) error {
 // attributes can be the page's content-box size in CSS pixels, and then
 // computes the document styles against that environment.
 func computePrintStyles(doc *dom.Document, sheets []css.Sheet, opts *Options, wc *warn.Collector) (*css.Computed, layout.Options, [4]float64, error) {
-	texts := make([]string, len(sheets))
-	for i, sh := range sheets {
-		texts[i] = sh.Text
+	scale := opts.Scale
+	if scale <= 0 {
+		scale = 1
+	}
+	// The @page rules come only from sheets whose media attribute
+	// matches print; a screen-only sheet must not change the printed
+	// page size or margins. The attribute is tested against a
+	// provisional print environment (the default page setup), since
+	// the real one depends on the @page rules themselves.
+	provLay, provMargins, err := preparedLayout(opts, css.Page{}, wc)
+	if err != nil {
+		return nil, layout.Options{}, provMargins, err
+	}
+	prov := css.Media{
+		Type:   "print",
+		Width:  (provLay.PageWidth - provMargins[css.Left] - provMargins[css.Right]) / 0.75 / scale,
+		Height: (provLay.PageHeight - provMargins[css.Top] - provMargins[css.Bottom]) / 0.75 / scale,
+	}
+	var texts []string
+	for _, sh := range sheets {
+		if sh.Media == "" || prov.MatchesAttr(sh.Media) {
+			texts = append(texts, sh.Text)
+		}
 	}
 	lay, margins, err := preparedLayout(opts, css.ParsePage(texts), wc)
 	if err != nil {
 		return nil, layout.Options{}, margins, err
-	}
-	scale := opts.Scale
-	if scale <= 0 {
-		scale = 1
 	}
 	media := css.Media{
 		Type:   "print",

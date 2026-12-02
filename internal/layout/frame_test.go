@@ -428,3 +428,27 @@ func TestIframeDirectChildOfParagraph(t *testing.T) {
 		t.Error("frame text missing")
 	}
 }
+
+func TestFrameMediaUsesScaledViewport(t *testing.T) {
+	// The frame's media environment is its layout viewport: at
+	// Scale 2 a 300px-wide frame offers 150 CSS px, so a
+	// (min-width: 200px) rule must stop matching.
+	src := `<body style="margin:0"><iframe width="300" height="100" srcdoc="<style>@media (min-width: 200px) { p { color: #f00 } }</style><p>hi</p>"></iframe></body>`
+	colorAt := func(scale float64) css.Color {
+		pages := runOpts(t, src, Options{Scale: scale})
+		for _, it := range pages[0].Items {
+			if ti, ok := it.(TextItem); ok && ti.Text == "hi" {
+				return ti.Color
+			}
+		}
+		t.Fatalf("no frame text at scale %v", scale)
+		return css.Color{}
+	}
+	red, _ := css.ParseColor("#f00")
+	if got := colorAt(1); got != red {
+		t.Errorf("scale 1 frame text = %v, want red (media matches)", got)
+	}
+	if got := colorAt(2); got == red {
+		t.Errorf("scale 2 frame text = red, want unstyled (media must not match the scaled viewport)")
+	}
+}

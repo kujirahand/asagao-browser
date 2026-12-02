@@ -151,6 +151,13 @@ func parseMediaCond(s string) mediaCond {
 
 // matches reports whether the environment satisfies any query in the
 // list. An empty list matches, as in CSS.
+// MatchesAttr reports whether a media attribute value (a media query
+// list, as on <style media> or <link media>) matches this environment.
+// An empty attribute matches every environment.
+func (m Media) MatchesAttr(attr string) bool {
+	return m.matches(parseMediaQueryList(attr))
+}
+
 func (m Media) matches(list []mediaQuery) bool {
 	if len(list) == 0 {
 		return true
