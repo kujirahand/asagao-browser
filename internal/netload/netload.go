@@ -10,6 +10,10 @@ import (
 	"context"
 	"crypto/sha1"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -24,6 +28,7 @@ import (
 	"time"
 
 	"github.com/kujirahand/html2pdf-go/internal/scripting"
+	"github.com/kujirahand/html2pdf-go/internal/svgimg"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
 	"golang.org/x/net/publicsuffix"
@@ -190,10 +195,43 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cfg, format, err := image.DecodeConfig(bytes.NewReader(raw)); err == nil && cfg.Width > 0 && cfg.Height > 0 {
+		dir, err := os.MkdirTemp("", "asagao-netload-")
+		if err != nil {
+			return nil, err
+		}
+		out := filepath.Join(dir, "image."+format)
+		if err := os.WriteFile(out, raw, 0o600); err != nil {
+			os.RemoveAll(dir)
+			return nil, err
+		}
+		return &Document{
+			Path:    out,
+			Base:    base,
+			Cleanup: func() { os.RemoveAll(dir) },
+		}, nil
+	}
 	enc, charsetName, _ := charset.DetermineEncoding(raw, ct)
 	body, err := enc.NewDecoder().Bytes(raw)
 	if err != nil {
 		return nil, err
+	}
+	if svgimg.IsSVG(body) {
+		dir, err := os.MkdirTemp("", "asagao-netload-")
+		if err != nil {
+			return nil, err
+		}
+		out := filepath.Join(dir, "image.svg")
+		if err := os.WriteFile(out, body, 0o600); err != nil {
+			os.RemoveAll(dir)
+			return nil, err
+		}
+		return &Document{
+			Path:    out,
+			Base:    base,
+			Charset: charsetName,
+			Cleanup: func() { os.RemoveAll(dir) },
+		}, nil
 	}
 	root, err := html.Parse(bytes.NewReader(body))
 	if err != nil {

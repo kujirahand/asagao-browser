@@ -169,7 +169,7 @@ F-3 では、送信ボタンが押されたときに「ブラウザが何を送�
 - `performance`: グローバルに読み取り専用の `performance`（`window.performance` からも同じもの）を追加した。`now()` と `timeOrigin` に加え、User Timing API（`mark` / `measure` / `clearMarks` / `clearMeasures` / `getEntries` / `getEntriesByType` / `getEntriesByName`）と、既存の計測スクリプト向けの `timing` / `navigation` プロパティを提供する
 
 - Web Crypto の基本セット（Issue #80）: `crypto.getRandomValues`（整数型の型付き配列のみ、65,536 バイト超は QuotaExceededError）、`crypto.randomUUID`、`crypto.subtle.digest`（SHA-1/256/384/512、Promise で ArrayBuffer を返す。データは手元にあるため計算は同期だが、Promise の reaction は通常どおり現在のスクリプトの後に流れる）。subtle の残り（暗号化・署名・鍵管理）は未実装
-- SVG 画像（Issue #88）: `<img>` と背景画像の SVG を、width/height/viewBox からサイズを決めて oksvg/rasterx でラスタライズし（`internal/svgimg`）、ビューア・PNG 出力・PDF 出力とも既存のラスタ画像と同じ経路で描く（ビューアは表示サイズの2倍でラスタライズし、拡大してもぼやけないようにする）。HTML に直接書く `<svg>` 要素、フィルタ・マスク・アニメーション、`<text>`（ラスタライザへフォントを渡していないため）は未対応
+- SVG 画像（Issue #88）: `<img>` と背景画像の SVG を、width/height/viewBox からサイズを決めて oksvg/rasterx でラスタライズし（`internal/svgimg`）、ビューア・PNG 出力・PDF 出力とも既存のラスタ画像と同じ経路で描く（ビューアは表示サイズの2倍でラスタライズし、拡大してもぼやけないようにする）。また、ビューアに SVG や PNG/JPEG/GIF のファイル・URL を直接指定したときも、最小限の HTML に包んで同じ経路で画像として表示する。HTML に直接書く `<svg>` 要素、フィルタ・マスク・アニメーション、`<text>`（ラスタライザへフォントを渡していないため）は未対応
 
 Issue #2 の計画（P0〜J-5）は完了しました。
 
