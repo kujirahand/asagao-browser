@@ -15,6 +15,7 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -31,6 +32,7 @@ import (
 	"github.com/kujirahand/html2pdf-go/internal/filex"
 	"github.com/kujirahand/html2pdf-go/internal/fontcfg"
 	"github.com/kujirahand/html2pdf-go/internal/layout"
+	"github.com/kujirahand/html2pdf-go/internal/scripting"
 	"github.com/kujirahand/html2pdf-go/internal/text"
 	"github.com/kujirahand/html2pdf-go/internal/warn"
 )
@@ -81,9 +83,19 @@ func LoadHTML(path string) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
+	engine := scripting.New()
+	if engine.Enabled() {
+		engine.Run(scripting.Collect(doc, localScript(baseDir)), func(level, text string) {
+			log.Printf("JS %s: %s", level, text)
+		})
+	}
 	sheets, err := css.ResolveSheets(doc, baseDir, baseDir, false)
 	if err != nil {
 		return nil, err
+	}
+	if engine.Enabled() {
+		// With scripts on, the fallback content of <noscript> is hidden.
+		sheets = append(sheets, "noscript { display: none }")
 	}
 	wc := &warn.Collector{}
 	styles := css.ComputeStylesW(doc, sheets, wc)
@@ -499,4 +511,23 @@ func (b *builder) backgroundItem(ops *op.Ops, it layout.BackgroundImageItem) {
 		}
 	}
 	st.Pop()
+}
+
+// maxScriptFileSize bounds a script file read from disk.
+const maxScriptFileSize = 8 << 20
+
+// localScript returns a resolver for script src values: files under baseDir
+// only. Absolute paths, URLs and paths that leave baseDir are refused.
+func localScript(baseDir string) func(src string) (string, bool) {
+	return func(src string) (string, bool) {
+		if css.IsURL(src) || filepath.IsAbs(src) || filex.IsNetworkPath(src) {
+			return "", false
+		}
+		data, err := filex.ReadUnder(baseDir, filepath.Join(baseDir, src), maxScriptFileSize, false)
+		if err != nil {
+			log.Printf("JS: cannot read script %q: %v", src, err)
+			return "", false
+		}
+		return string(data), true
+	}
 }

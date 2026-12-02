@@ -141,6 +141,39 @@ func TestLoadFailedResource(t *testing.T) {
 	}
 }
 
+func TestLoadLocalizesScripts(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/page", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `<script src="/app.js"></script><script src="/gone.js"></script><script>inline()</script>`)
+	})
+	mux.HandleFunc("/app.js", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `console.log("hi")`)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	doc, err := Load(srv.URL + "/page")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Cleanup()
+	b, _ := os.ReadFile(doc.Path)
+	html := string(b)
+	if strings.Contains(html, `src="/app.js"`) || !strings.Contains(html, `.js"></script>`) {
+		t.Errorf("script src not rewritten: %s", html)
+	}
+	if !strings.Contains(html, `src="/gone.js"`) {
+		t.Errorf("failed script src should stay: %s", html)
+	}
+	if len(doc.Failed) != 1 || !strings.HasSuffix(doc.Failed[0], "/gone.js") {
+		t.Errorf("failed = %v, want gone.js", doc.Failed)
+	}
+	entries, _ := os.ReadDir(filepath.Dir(doc.Path))
+	if len(entries) != 2 {
+		t.Errorf("temp dir has %d entries, want index.html + the script", len(entries))
+	}
+}
+
 // Non-UTF-8 documents are converted by the charset reader.
 func TestLoadShiftJIS(t *testing.T) {
 	mux := http.NewServeMux()
