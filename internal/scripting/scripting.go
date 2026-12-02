@@ -62,6 +62,7 @@ type sessionImpl interface {
 	run(scripts []Script)
 	dispatchClick(n *dom.Node) (ran, prevented bool)
 	dispatchSubmit(n *dom.Node) bool
+	dispatchEvent(typ string, n *dom.Node) (ran, prevented bool)
 	close()
 	setOnJobDone(f func())
 	setOnNavigate(f func(url string, replace, reload bool))
@@ -143,6 +144,14 @@ func (s *Session) DispatchClick(n *dom.Node) (ran, prevented bool) {
 // DispatchSubmit fires a submit event at n (normally a form) and waits for
 // it to finish. It reports whether a listener called preventDefault.
 func (s *Session) DispatchSubmit(n *dom.Node) bool { return s.impl.dispatchSubmit(n) }
+
+// DispatchEvent fires a plain event of type typ (such as "input" or
+// "change") at n, propagating to its ancestors and then document, and waits
+// for it to finish. It reports whether any listener ran, and whether one
+// called preventDefault.
+func (s *Session) DispatchEvent(typ string, n *dom.Node) (ran, prevented bool) {
+	return s.impl.dispatchEvent(typ, n)
+}
 
 // Close stops the loop and discards all timers; a timer that has not yet
 // fired never will. It may be called any number of times. Afterwards the

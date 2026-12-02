@@ -75,7 +75,7 @@ Elements that have no special handling in the built-in (UA) stylesheet (`interna
 | `<output>` | Dedicated calculation-output behavior is not supported. |
 
 > Notes:
-> - `<input>` supports `text`, `search`, `password`, `email`, `url`, `tel`, `number`, `checkbox`, `radio`, `submit`, `reset`, `button`, `image`, and `hidden`. `date`, `datetime-local`, `month`, `week`, `time`, `color`, and `range` have no dedicated UI and are drawn as text fields; `file` has no file-picker UI yet.
+> - `<input>` supports `text`, `search`, `password`, `email`, `url`, `tel`, `number`, `checkbox`, `radio`, `submit`, `reset`, `button`, `image`, `range`, and `hidden`. `range` is drawn as a slider operated by pointer (no keyboard operation, no vertical orientation, and no `::-webkit-slider-thumb` styling). `date`, `datetime-local`, `month`, `week`, `time`, and `color` have no dedicated UI and are drawn as text fields; `file` has no file-picker UI yet.
 
 ### Interactive elements, Web Components, and scripts
 

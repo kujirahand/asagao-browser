@@ -75,7 +75,7 @@
 | `<output>` | 計算結果出力要素の専用処理は未対応。 |
 
 > 補足:
-> - `<input>` は `text` / `search` / `password` / `email` / `url` / `tel` / `number` / `checkbox` / `radio` / `submit` / `reset` / `button` / `image` / `hidden` に対応しています。`date` / `datetime-local` / `month` / `week` / `time` / `color` / `range` には専用 UI がなくテキスト欄として描画され、`file` のファイル選択 UI も未実装です。
+> - `<input>` は `text` / `search` / `password` / `email` / `url` / `tel` / `number` / `checkbox` / `radio` / `submit` / `reset` / `button` / `image` / `range` / `hidden` に対応しています。`range` はスライダーとして描画されポインタで操作できます（キーボード操作、縦向き、`::-webkit-slider-thumb` のスタイル指定は未対応）。`date` / `datetime-local` / `month` / `week` / `time` / `color` には専用 UI がなくテキスト欄として描画され、`file` のファイル選択 UI も未実装です。
 
 ### インタラクティブ・Web Components・スクリプト
 

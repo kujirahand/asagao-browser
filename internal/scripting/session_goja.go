@@ -163,6 +163,7 @@ func (s *gojaSession) install() {
 	s.b = installDocument(vm, s.doc, func(o *goja.Object, n *dom.Node) {
 		s.addEventMethods(o, n)
 		s.addDisclosureMembers(o, n)
+		s.addRangeMembers(o, n)
 	})
 	s.addEventMethods(s.b.doc, s.docNode)
 	s.addEventMethods(vm.GlobalObject(), s.winNode)
@@ -584,6 +585,11 @@ func (s *gojaSession) dispatchSubmit(n *dom.Node) bool {
 	prevented := false
 	s.dispatch("submit", n, new(bool), &prevented)
 	return prevented
+}
+
+func (s *gojaSession) dispatchEvent(typ string, n *dom.Node) (ran, prevented bool) {
+	s.dispatch(typ, n, &ran, &prevented)
+	return ran, prevented
 }
 
 // dispatch fires an event of type typ at n and sets *ran if any listener
