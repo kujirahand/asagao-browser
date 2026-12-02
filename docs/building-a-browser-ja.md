@@ -158,6 +158,8 @@ F-3 では、送信ボタンが押されたときに「ブラウザが何を送�
 
 - `location`（Issue #56）: スクリプトから `location`（`window.location`・`document.location` からも同じもの）と `document.URL` が使える。値は netload が書き換えたローカルファイルではなく、ページの本来の URL（`giobackend.ParseFileAt` が渡す。ローカルファイルではその `file:` URL）。`href`、`protocol`、`host`、`hostname`、`port`、`pathname`、`search`、`hash`、`origin`、`toString()` は URL Standard の直列化に従う（既定ポートは省き、`file:` の origin は `null`）。スクリプトからのページ遷移はまだ未対応で、`href` への代入と `assign()`・`replace()`・`reload()` は警告をログに出すだけ
 
+- ウィンドウの余白（Issue #58）: ページ領域の四方に 8dp の余白を空け、内容がウィンドウの端にくっつかないようにした（外側のグレー背景が枠に見える）。ページの拡大率は余白を引いた幅で計算し、select のドロップダウンのウィンドウ座標にも同じ余白を加えている
+
 Issue #2 の計画（P0〜J-5）は完了しました。
 
 バイナリの大きさは、ネットワーク対応の時点で 17.4MB（strip 後 12.4MB、gzip 後 5.1MB）でした。
@@ -197,6 +199,7 @@ Issue #2 の計画（P0〜J-5）は完了しました。
 | J-5 JavaScript ビルドのサイズ計測（PR #49） | Muse（計測と README への記録） | — |
 | ツールバーとアドレスバー（Issue #53、PR #55） | Muse | — |
 | ページ分割の廃止（Issue #54、PR #59） | Muse（初版）、クジラさんがエンジン側の Continuous 方式に作り替え | — |
+| ウィンドウの余白（Issue #58、PR #TBD） | Muse | — |
 | J-0 scripting の境界と asagao_js タグ（PR #43） | Claude Code Sonnet | Muse（検証） |
 
 通して、Muse（全体を進めるエージェント）が委任の指示書を書き、結果の検証（テスト、ミューテーションテスト、コードの読み直し、ヘッドレス X サーバーでの画面確認）、実装者やレビュアーの誤りの修正、マージと記録を担いました。形になった分担は、実装は Sonnet、重いレビューは Sol、手早いレビューは Terra、計画は Opus。そしてレビュアーの言うままに直すことはせず、指摘は必ず裏取りしてから反映する、という進め方です。

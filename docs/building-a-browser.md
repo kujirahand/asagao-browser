@@ -158,6 +158,8 @@ Working:
 
 - `location` (Issue #56): scripts get `location` (also reachable as `window.location` and `document.location`) and `document.URL`. They show the page's real URL, not the local file netload rewrote it to (`giobackend.ParseFileAt` passes it in; a local file shows its `file:` URL). `href`, `protocol`, `host`, `hostname`, `port`, `pathname`, `search`, `hash`, `origin` and `toString()` follow the URL Standard's serialization (a default port is omitted; `file:` has origin `null`). Navigating from scripts is not supported yet: assigning `href` and calling `assign()`, `replace()` or `reload()` only log a warning
 
+- Window padding (Issue #58): the page area is inset by 8dp on every side, so content no longer touches the window edges and the gray backdrop shows as a frame. The page scale uses the inset width, and the select drop-down's window coordinates add the same inset
+
 The Issue #2 plan (P0 through J-5) is complete.
 
 The binary size, measured when networking landed, was 17.4MB (12.4MB stripped, 5.1MB gzipped).
@@ -197,6 +199,7 @@ This project itself is an experiment in delegating work to AI models, so who did
 | J-5 JavaScript build size (PR #49) | Muse (measurement and README record) | — |
 | Toolbar and address bar (Issue #53, PR #55) | Muse | — |
 | No pagination (Issue #54, PR #59) | Muse (first version), reworked by kujirahand into the engine-level Continuous design | — |
+| Window padding (Issue #58, PR #TBD) | Muse | — |
 | J-0 scripting boundary and the asagao_js tag (PR #43) | Claude Code Sonnet | Muse (verification) |
 
 Throughout, Muse (the coordinating agent) wrote the delegation briefs, verified every result (tests, mutation testing, reading the code, on-screen checks in a headless X server), fixed what the implementer or a reviewer got wrong, and handled merging and the records. The pattern that emerged: implementation by Sonnet, hard reviews by Sol, quick reviews by Terra, the plan by Opus — and no finding merged on a reviewer's say-so alone.

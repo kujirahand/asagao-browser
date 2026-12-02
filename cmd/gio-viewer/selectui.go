@@ -169,8 +169,8 @@ func pageOriginY(doc *giobackend.Document, first, offset, i, winW int) int {
 
 // layoutSelects は page 番号のページの select に、現在選択中の option のテキストを
 // 描き、クリック対象を置きます。ページ座標系（pt）に拡大 k をかけた中で呼ぶこと。
-// originY はそのページの上端のウィンドウ座標（px）です。
-func (st *browserState) layoutSelects(gtx layout.Context, sh *text.Shaper, page int, k float32, originY int, textM op.CallOp) {
+// originX / originY はそのページの左上のウィンドウ座標（px）です。
+func (st *browserState) layoutSelects(gtx layout.Context, sh *text.Shaper, page int, k float32, originX, originY int, textM op.CallOp) {
 	gtx.Metric = unit.Metric{PxPerDp: 1, PxPerSp: 1}
 	for _, sw := range st.selects {
 		if sw.page != page {
@@ -178,8 +178,8 @@ func (st *browserState) layoutSelects(gtx layout.Context, sh *text.Shaper, page 
 		}
 		c := sw.ctrl
 		sw.win = image.Rect(
-			round(c.X*float64(k)), originY+round(c.Y*float64(k)),
-			round((c.X+c.W)*float64(k)), originY+round((c.Y+c.H)*float64(k)))
+			originX+round(c.X*float64(k)), originY+round(c.Y*float64(k)),
+			originX+round((c.X+c.W)*float64(k)), originY+round((c.Y+c.H)*float64(k)))
 		sw.vis = true
 		r := image.Rect(round(c.X), round(c.Y), round(c.X+c.W), round(c.Y+c.H))
 		cs := clip.Rect(r).Push(gtx.Ops)
