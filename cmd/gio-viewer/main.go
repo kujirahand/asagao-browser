@@ -275,11 +275,16 @@ func (st *browserState) beginNavGeneration() uint64 {
 }
 
 // offerScriptNav stores req as the pending script navigation; the latest
-// request wins.
+// request wins. A request from a replaced page (an older generation) is
+// rejected here, not just when taken, so it cannot overwrite a valid
+// request the current page already stored.
 func (st *browserState) offerScriptNav(req scriptNavReq) {
 	st.scriptNavMu.Lock()
+	defer st.scriptNavMu.Unlock()
+	if req.gen != st.navGen {
+		return
+	}
 	st.scriptNavReq = &req
-	st.scriptNavMu.Unlock()
 }
 
 // takeScriptNav removes and returns the pending script navigation request,

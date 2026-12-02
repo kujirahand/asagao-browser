@@ -21,7 +21,10 @@ func TestScriptNavGenerationDiscardsStale(t *testing.T) {
 		t.Fatalf("stale request was not discarded: %+v", got)
 	}
 
+	// A late write from the old session must not overwrite a valid
+	// request the current page already stored.
 	st.offerScriptNav(scriptNavReq{url: "http://b/", replace: true, reload: true, gen: gen2})
+	st.offerScriptNav(scriptNavReq{url: "http://stale2/", gen: gen1})
 	got := st.takeScriptNav()
 	if got == nil || got.url != "http://b/" || !got.replace || !got.reload {
 		t.Fatalf("takeScriptNav = %+v, want the current request", got)
