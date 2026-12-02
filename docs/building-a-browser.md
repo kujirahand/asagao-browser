@@ -150,7 +150,7 @@ Working:
 Next (the Issue #2 plan):
 
 
-- K-1–K-4: HTTP caching
+- K-2–K-4: HTTP caching (the policy functions of K-1 are in internal/httpcache: storability, explicit lifetimes, freshness with RFC 9111 age calculation; no heuristic freshness)
 - J-0–J-5: JavaScript (goja hidden behind the `asagao_js` tag)
 
 The binary size, measured when networking landed, was 17.4MB (12.4MB stripped, 5.1MB gzipped).
@@ -177,6 +177,7 @@ This project itself is an experiment in delegating work to AI models, so who did
 | F-6 select drop-downs (PR #35) | Claude Code Sonnet | Codex Sol (no required changes) |
 | This record itself (PR #34) | Muse | Codex Sol (conditional; the wording above was aligned with the table) |
 | F-7 form submission and navigation (PR #37) | Claude Code Sonnet | pending |
-| F-8 multipart/form-data (PR #40) | Claude Code Sonnet | pending |
+| F-8 multipart/form-data (PR #40) | Claude Code Sonnet | GitHub Copilot (one medium finding, a Content-Type header injection, verified and fixed) |
+| K-1 cache policy functions (PR #41) | Claude Code Sonnet | pending |
 
 Throughout, Muse (the coordinating agent) wrote the delegation briefs, verified every result (tests, mutation testing, reading the code, on-screen checks in a headless X server), fixed what the implementer or a reviewer got wrong, and handled merging and the records. The pattern that emerged: implementation by Sonnet, hard reviews by Sol, quick reviews by Terra, the plan by Opus — and no finding merged on a reviewer's say-so alone.

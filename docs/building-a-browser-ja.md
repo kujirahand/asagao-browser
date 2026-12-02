@@ -150,7 +150,7 @@ F-3 では、送信ボタンが押されたときに「ブラウザが何を送�
 これから（Issue #2 の計画）:
 
 
-- K-1〜K-4: HTTP キャッシュ
+- K-2〜K-4: HTTP キャッシュ（K-1 の方針関数は internal/httpcache に実装済み: 保存可否、明示的な寿命、RFC 9111 の年齢計算による鮮度判定。ヒューリスティック鮮度は使わない）
 - J-0〜J-5: JavaScript（goja を `asagao_js` タグの内側に隠す）
 
 バイナリの大きさは、ネットワーク対応の時点で 17.4MB（strip 後 12.4MB、gzip 後 5.1MB）でした。
@@ -177,6 +177,7 @@ F-3 では、送信ボタンが押されたときに「ブラウザが何を送�
 | F-6 select のドロップダウン（PR #35） | Claude Code Sonnet | Codex Sol（必須の修正なし） |
 | 本書のこの記録自体（PR #34） | Muse | Codex Sol（条件付き可。上の説明文を表の実態に合わせた） |
 | F-7 送信の実行と遷移（PR #37） | Claude Code Sonnet | レビュー待ち |
-| F-8 multipart/form-data（PR #40） | Claude Code Sonnet | レビュー待ち |
+| F-8 multipart/form-data（PR #40） | Claude Code Sonnet | GitHub Copilot（中1件: Content-Type のヘッダー注入。裏取りして修正） |
+| K-1 キャッシュ方針の純粋関数（PR #41） | Claude Code Sonnet | レビュー待ち |
 
 通して、Muse（全体を進めるエージェント）が委任の指示書を書き、結果の検証（テスト、ミューテーションテスト、コードの読み直し、ヘッドレス X サーバーでの画面確認）、実装者やレビュアーの誤りの修正、マージと記録を担いました。形になった分担は、実装は Sonnet、重いレビューは Sol、手早いレビューは Terra、計画は Opus。そしてレビュアーの言うままに直すことはせず、指摘は必ず裏取りしてから反映する、という進め方です。
