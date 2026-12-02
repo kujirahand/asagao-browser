@@ -3,30 +3,13 @@ package css
 import (
 	"strings"
 
-	"github.com/kujirahand/html2pdf-go/internal/dom"
 	"github.com/kujirahand/html2pdf-go/internal/warn"
 )
 
 type decl struct{ prop, val string }
 
-// compound is one simple-selector sequence: an optional tag, classes and
-// at most one id.
-type compound struct {
-	tag     string // "" or "*" matches any element
-	classes []string
-	id      string
-	root    bool // :root, matching the document element
-	invalid bool // uses unsupported syntax (attribute, pseudo, ...)
-}
-
-// selector is a chain of compounds joined by descendant combinators.
-type selector struct {
-	parts   []compound
-	invalid bool
-}
-
 type rule struct {
-	sels  []selector
+	sels  []extSelector
 	decls []decl
 }
 
@@ -182,8 +165,27 @@ func parseSheetEnv(src string, w *warn.Collector, env *Media) ([]rule, Page) {
 				checkDecl(d, w)
 			}
 		}
-		for _, sel := range strings.Split(prelude, ",") {
-			r.sels = append(r.sels, parseSelector(sel))
+		for _, part := range splitTop(prelude, ',') {
+			sel, ok := parseExtSelector(part)
+			if !ok && strings.Contains(part, ",") {
+				// An unclosed bracket or quote hid the commas from
+				// splitTop; retry with a plain split so a valid
+				// selector later in the list still applies.
+				for _, piece := range strings.Split(part, ",") {
+					s2, ok2 := parseExtSelector(piece)
+					if !ok2 {
+						s2 = extSelector{never: true}
+					}
+					r.sels = append(r.sels, s2)
+				}
+				continue
+			}
+			if !ok {
+				// Unsupported or malformed: keep a selector that never
+				// matches so the rest of the list still applies.
+				sel = extSelector{never: true}
+			}
+			r.sels = append(r.sels, sel)
 		}
 		rules = append(rules, r)
 	}
@@ -210,135 +212,4 @@ func warnAtRule(w *warn.Collector, key string) {
 // isPlainPage reports an unnamed @page prelude with no page selector.
 func isPlainPage(prelude string) bool {
 	return strings.EqualFold(strings.TrimSpace(prelude), "@page")
-}
-
-func parseSelector(s string) selector {
-	var sel selector
-	for _, f := range strings.Fields(s) {
-		c := parseCompound(f)
-		if c.invalid {
-			sel.invalid = true
-		}
-		sel.parts = append(sel.parts, c)
-	}
-	if len(sel.parts) == 0 {
-		sel.invalid = true
-	}
-	return sel
-}
-
-func parseCompound(s string) compound {
-	var c compound
-	if s == ":root" {
-		// The one pseudo-class this engine understands.
-		return compound{root: true}
-	}
-	if strings.ContainsAny(s, "[]:>+~()") {
-		c.invalid = true
-		return c
-	}
-	// Split into the leading tag and ".class" / "#id" fragments.
-	start, kind := 0, byte(0)
-	flush := func(end int) bool {
-		frag := s[start:end]
-		switch kind {
-		case 0:
-			c.tag = strings.ToLower(frag)
-		case '.':
-			if frag == "" {
-				return false
-			}
-			c.classes = append(c.classes, frag)
-		case '#':
-			if frag == "" || c.id != "" {
-				return false
-			}
-			c.id = frag
-		}
-		return true
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] != '.' && s[i] != '#' {
-			continue
-		}
-		if !flush(i) {
-			return compound{invalid: true}
-		}
-		start, kind = i+1, s[i]
-	}
-	if !flush(len(s)) {
-		return compound{invalid: true}
-	}
-	return c
-}
-
-func (c compound) matches(n *dom.Node) bool {
-	if c.invalid || n.IsText() {
-		return false
-	}
-	if c.root {
-		return n.Tag == "html"
-	}
-	if c.tag != "" && c.tag != "*" && c.tag != n.Tag {
-		return false
-	}
-	if c.id != "" && c.id != n.Attr["id"] {
-		return false
-	}
-	if len(c.classes) == 0 {
-		return true
-	}
-	have := strings.Fields(n.Attr["class"])
-	for _, want := range c.classes {
-		found := false
-		for _, h := range have {
-			if h == want {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return false
-		}
-	}
-	return true
-}
-
-func (s selector) matches(n *dom.Node) bool {
-	if s.invalid || len(s.parts) == 0 {
-		return false
-	}
-	last := len(s.parts) - 1
-	if !s.parts[last].matches(n) {
-		return false
-	}
-	anc := n.Parent
-	for i := last - 1; i >= 0; i-- {
-		for anc != nil && !s.parts[i].matches(anc) {
-			anc = anc.Parent
-		}
-		if anc == nil {
-			return false
-		}
-		anc = anc.Parent
-	}
-	return true
-}
-
-// specificity returns (id count, class count, element count).
-func (s selector) specificity() (int, int, int) {
-	var a, b, e int
-	for _, c := range s.parts {
-		if c.id != "" {
-			a++
-		}
-		b += len(c.classes)
-		if c.root {
-			b++ // a pseudo-class counts as a class
-		}
-		if c.tag != "" && c.tag != "*" {
-			e++
-		}
-	}
-	return a, b, e
 }

@@ -6,10 +6,12 @@ import (
 	"github.com/kujirahand/html2pdf-go/internal/dom"
 )
 
-// This file holds the richer selector syntax used by CompileSelector
-// (querySelector and friends): attribute selectors, the child and sibling
-// combinators, and a few structural pseudo-classes. Stylesheets keep using
-// the simpler parseSelector, so their behavior and warnings are unchanged.
+// This file holds the selector engine shared by the cascade and
+// CompileSelector (querySelector and friends): tag, class and id selectors,
+// attribute selectors, the descendant, child and sibling combinators, and a
+// few structural pseudo-classes. A stylesheet selector that fails to parse
+// (dynamic pseudo-classes such as :hover, pseudo-elements, and so on) becomes
+// a selector that never matches.
 
 type attrSel struct {
 	name string
@@ -36,6 +38,7 @@ type extCompound struct {
 type extSelector struct {
 	parts []extCompound
 	combs []byte
+	never bool // unparseable in a stylesheet: matches nothing
 }
 
 // parseSelectorList parses a comma-separated selector list; ok is false
@@ -437,7 +440,49 @@ func (c extCompound) matches(n *dom.Node) bool {
 }
 
 func (s extSelector) matches(n *dom.Node) bool {
+	if s.never || len(s.parts) == 0 {
+		return false
+	}
 	return s.matchAt(len(s.parts)-1, n)
+}
+
+// specificity returns (id count, class/attribute/pseudo-class count,
+// element count) for the whole selector.
+func (s extSelector) specificity() (int, int, int) {
+	var a, b, c int
+	for _, p := range s.parts {
+		pa, pb, pc := p.specificity()
+		a, b, c = a+pa, b+pb, c+pc
+	}
+	return a, b, c
+}
+
+// specificity of one compound. :not() counts as its most specific argument
+// rather than as a pseudo-class itself.
+func (c extCompound) specificity() (int, int, int) {
+	var a, b, e int
+	if c.id != "" {
+		a++
+	}
+	b += len(c.classes) + len(c.attrs)
+	if c.tag != "" && c.tag != "*" {
+		e++
+	}
+	for _, p := range c.pseudos {
+		if p.name != "not" {
+			b++
+			continue
+		}
+		var ma, mb, me int
+		for _, arg := range p.not {
+			xa, xb, xe := arg.specificity()
+			if xa > ma || xa == ma && (xb > mb || xb == mb && xe > me) {
+				ma, mb, me = xa, xb, xe
+			}
+		}
+		a, b, e = a+ma, b+mb, e+me
+	}
+	return a, b, e
 }
 
 func (s extSelector) matchAt(i int, n *dom.Node) bool {

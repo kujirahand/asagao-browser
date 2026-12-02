@@ -236,14 +236,18 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | 要素 + ID、クラス + ID | `div#main`, `.a#b`, `div.note#main` |
 | 子孫（空白） | `.total td`, `div p span` |
 | セレクタリスト（カンマ） | `h1, h2, .title` |
+| 属性セレクタ: 存在、`=`、`~=`、`\|=`、`^=`、`$=`、`*=`（任意の `i` / `s` フラグ付き） | `[type]`, `[type=text]`, `[title~="a b"]`, `[lang\|=en]`, `[href$=".pdf" i]` |
+| 子・隣接兄弟・一般兄弟コンビネータ | `ul > li`, `h1 + p`, `h1 ~ p` |
+| 構造擬似クラス | `:root`, `:first-child`, `:last-child`, `:only-child` |
+| 否定 | `:not(.a)`, `:not(.a, #b)`（複合セレクタのみ） |
 
 | 対応しないもの | 例 |
 |---|---|
-| 属性セレクタ | `[type=text]` |
-| 擬似クラス・擬似要素 | `:first-child`, `::before` |
-| 子・隣接・間接兄弟コンビネータ | `>`, `+`, `~` |
+| 動的擬似クラス（解釈はするが一致しない） | `:hover`, `:focus`, `:active`, `:visited` |
+| その他の擬似クラス | `:nth-child()`, `:last-of-type`, `:is()`, `:where()`, `:has()` |
+| 擬似要素 | `::before`, `::after`, `::placeholder` |
 
-`[ ] : > + ~ ( )` のいずれかを含む複合セレクタは**無効**となり、どの要素にもマッチしません。空の断片（`#`、`div#`、`a..b`）や 2 つ以上の `#`（`#a#b`）を含むものも無効です。無効なセレクタはエラーにならず、カンマ区切りの他のセレクタは有効なままです。`div>p` も `div > p` も、`>` の部分が無効になるため無効です。
+未対応の構文を使うセレクタ、空の断片（`#`、`div#`、`a..b`）を含むセレクタ、不正な形（閉じていない `[`、先頭や末尾の結合子）のセレクタは**無効**となり、どの要素にもマッチしません。無効なセレクタはエラーにならず、カンマ区切りの他のセレクタやルールの残りは有効なままです。スタイルシートと `querySelector` は同じセレクタエンジンを使います。
 
 ## 5. カスケード
 
@@ -259,10 +263,10 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 **specificity** は左から順に比較する 3 つの数の組です。
 
 1. セレクタ内の ID の数（すべての複合セレクタの合計）
-2. クラス名の数（同じく合計）
+2. クラス名・属性セレクタ・擬似クラスの数（同じく合計）。`:root` は 1 と数え、`:not()` 自体は数えず、引数のうち最も specificity が大きいものに置き換えます。
 3. 要素名の数（同じく合計）。`*` は 0 と数えます。
 
-例: `#a` = (1, 0, 0)、`div#a.b` = (1, 1, 1)、`td.a.b` = (0, 2, 1)、`.total td` = (0, 1, 1)、`p` = (0, 0, 1)。ID はクラスがいくつあっても常に優先されます。
+例: `#a` = (1, 0, 0)、`div#a.b` = (1, 1, 1)、`td.a.b` = (0, 2, 1)、`.total td` = (0, 1, 1)、`p` = (0, 0, 1)、`input[type=text]` = (0, 1, 1)、`li:first-child` = (0, 1, 1)、`p:not(#a)` = (1, 0, 1)。ID はクラスがいくつあっても常に優先されます。
 
 **継承。** 継承されるプロパティは `font-size`、`font-weight`、`font-style`、`font-family`、`color`、`text-align`、`text-decoration`、`line-height` だけです。それ以外は要素ごとに初期値から始まります。
 
@@ -456,7 +460,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 - 表: `border-collapse`、`border-spacing`、`cellspacing` / `cellpadding`、`colgroup` / `col`、セルの `vertical-align`、`table-layout`、セルの `border-radius`。
 - リスト: `list-style`、`list-style-type`、`ol` の `start`、独自マーカー。
 - 背景: `radial-gradient`、`conic-gradient`、および repeating 系のグラデーション、`linear-gradient` への `background-size` / `background-position` / `background-repeat` の適用、背景レイヤーの複数指定、`background-attachment`、`background-clip`、`background-origin`、`background-repeat` の `space` と `round`、`background-position` の端からのオフセット形式（`right 10px bottom 20px`）、インライン要素の背景画像。
-- セレクタとルール: 属性セレクタ、`:root` 以外の擬似クラス、擬似要素、`>` `+` `~`、`@import`、`@page` のセレクタとマージンボックス（`:left`、`:right`、`:first`、`@top-center` など）、`@font-face`、`!important` による優先、`inherit` / `initial`。width と orientation 以外のメディア特徴と height 系の特徴は一致しません。
+- セレクタとルール: 動的擬似クラス（`:hover` などは一致しません）、`:root`・`:first-child`・`:last-child`・`:only-child`・`:not()` 以外の擬似クラス、擬似要素、`@import`、`@page` のセレクタとマージンボックス（`:left`、`:right`、`:first`、`@top-center` など）、`@font-face`、`!important` による優先、`inherit` / `initial`。width と orientation 以外のメディア特徴と height 系の特徴は一致しません。
 - その他: リモート CSS、リモートのフレーム、リモート画像、SVG、フォーム、JavaScript。
 
 ## 11. 変換オプション

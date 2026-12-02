@@ -166,7 +166,7 @@ The authoritative list of supported properties is in `internal/css/supported.go`
 
 - **Custom properties and functions**: `--*`, `var()`, `min()`, `max()`, `clamp()`, `attr()`, `env()`, `radial-gradient()`, `conic-gradient()`
 - **Cascade and keywords**: `!important` (stripped from values with no effect on priority), `inherit`, `initial`, `unset`, `revert`, `all`
-- **Selectors**: attribute selectors (`[type=text]`, etc.), pseudo-classes (`:hover`, `:focus`, `:first-child`, `:nth-child()`, `:not()`, `:is()`, `:where()`, `:has()`, etc.), pseudo-elements (`::before`, `::after`, `::placeholder`, `::backdrop`, etc.), combinators (`>`, `+`, `~`)
+- **Selectors**: dynamic pseudo-classes (`:hover`, `:focus`, etc.; they never match), pseudo-classes other than `:root`, `:first-child`, `:last-child`, `:only-child` and `:not()` (`:nth-child()`, `:is()`, `:where()`, `:has()`, etc.), pseudo-elements (`::before`, `::after`, `::placeholder`, `::backdrop`, etc.). Attribute selectors and the `>`, `+`, `~` combinators are supported.
 - **At-rules**: `@media`, `@supports`, `@import`, `@font-face`, `@keyframes`, `@layer`, `@container`, `@property`, `@scope`, `@counter-style`, named `@page` rules and margin boxes (`@top-center`, etc.)
 - **Colors and units**: `hsl()`, `hsla()`, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `color-mix()`, `currentColor`, CSS named colors beyond the 27 implemented names, viewport units (`vw`, `vh`, `vmin`, `vmax`, `svh`, `dvh`, `lvh`, etc.), `ch`, `ex`, `pc`, `fr`, `cqw`, `cqh`
 
