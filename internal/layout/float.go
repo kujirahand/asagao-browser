@@ -87,15 +87,16 @@ func (l *layouter) clearBlock(st *css.Style, y float64) float64 {
 // placeInlineFloats places the floated descendants of an inline run member
 // (for example an <img> inside a link) before the run's lines are broken.
 func (l *layouter) placeInlineFloats(n *dom.Node, x, y, cw float64) {
-	l.placeInlineFloatsHref(n, x, y, cw, "")
+	l.placeInlineFloatsHref(n, x, y, cw, "", nil)
 }
 
-func (l *layouter) placeInlineFloatsHref(n *dom.Node, x, y, cw float64, href string) {
+func (l *layouter) placeInlineFloatsHref(n *dom.Node, x, y, cw float64, href string, linkNode *dom.Node) {
 	if n.IsText() {
 		return
 	}
 	if n.Tag == "a" {
 		href = n.Attr["href"]
+		linkNode = n
 	}
 	for _, c := range n.Children {
 		if c.IsText() {
@@ -105,9 +106,9 @@ func (l *layouter) placeInlineFloatsHref(n *dom.Node, x, y, cw float64, href str
 		switch {
 		case cs.Display == "none":
 		case isFloated(c, cs):
-			l.placeFloatHref(c, cs, x, y, cw, href)
+			l.placeFloatHref(c, cs, x, y, cw, href, linkNode)
 		case !isBlockLevel(cs.Display):
-			l.placeInlineFloatsHref(c, x, y, cw, href)
+			l.placeInlineFloatsHref(c, x, y, cw, href, linkNode)
 		}
 	}
 }
@@ -118,16 +119,18 @@ func (l *layouter) placeInlineFloatsHref(n *dom.Node, x, y, cw float64, href str
 // The float is its own block formatting context: it has no floats inside
 // from outside, and its units are one unbreakable unit.
 func (l *layouter) placeFloat(n *dom.Node, st *css.Style, x, y, cw float64) {
-	l.placeFloatHref(n, st, x, y, cw, "")
+	l.placeFloatHref(n, st, x, y, cw, "", nil)
 }
 
-func (l *layouter) placeFloatHref(n *dom.Node, st *css.Style, x, y, cw float64, href string) {
+func (l *layouter) placeFloatHref(n *dom.Node, st *css.Style, x, y, cw float64, href string, linkNode *dom.Node) {
 	l.step()
 	if l.err != nil {
 		return
 	}
-	if n.Tag == "a" && n.Attr["href"] != "" {
+	ownLink := n.Tag == "a" && n.Attr["href"] != ""
+	if ownLink {
 		href = n.Attr["href"]
+		linkNode = n
 	}
 	fs := st.FontSize.Value
 	bm := l.boxMetrics(st, cw)
@@ -183,7 +186,7 @@ func (l *layouter) placeFloatHref(n *dom.Node, st *css.Style, x, y, cw float64, 
 			ix, iy := fx+bm.m[css.Left], fy+bm.m[css.Top]
 			l.emit(prim{kind: pImage, x: ix, y: iy, w: img.w, h: img.h, src: img.path, dir: img.dir})
 			if href != "" && img.w > 0 && img.h > 0 {
-				l.emit(prim{kind: pLink, x: ix, y: iy, w: img.w, h: img.h, text: href})
+				l.emit(prim{kind: pLink, x: ix, y: iy, w: img.w, h: img.h, text: href, node: linkNode})
 			}
 			return bm.m[css.Top] + img.h + bm.m[css.Bottom]
 		}
@@ -193,11 +196,15 @@ func (l *layouter) placeFloatHref(n *dom.Node, st *css.Style, x, y, cw float64, 
 		} else {
 			bh = l.block(n, &resolved, fx, fy, outerW) - fy
 		}
-		if href != "" {
+		bh = max(bh, l.floatsBottom()-fy)
+		// blockWH already emits pLink for an <a> element's own href; emit
+		// here for inherited links (e.g. a floated element inside <a>) or
+		// table-display links.
+		if href != "" && (!ownLink || resolved.Display == "table") {
 			bx, by := fx+bm.m[css.Left], fy+bm.m[css.Top]
 			bw, boxH := outerW-margins, bh-bm.m[css.Top]-bm.m[css.Bottom]
 			if bw > 0 && boxH > 0 {
-				l.emit(prim{kind: pLink, x: bx, y: by, w: bw, h: boxH, text: href})
+				l.emit(prim{kind: pLink, x: bx, y: by, w: bw, h: boxH, text: href, node: linkNode})
 			}
 		}
 		return bh
