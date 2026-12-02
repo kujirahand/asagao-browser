@@ -86,7 +86,7 @@ func (h *History) Commit(e Entry, adopt int) {
 }
 
 // CommitReplace records a successful load that replaces the current
-// entry (location.replace or a reload): the entry at the current
+// entry (location.replace): the entry at the current
 // position is swapped for e, the index does not move, and entries
 // after it are dropped, as browsers do for replacement navigations.
 // On an empty history it behaves like Commit with adopt < 0.
@@ -98,11 +98,11 @@ func (h *History) CommitReplace(e Entry) {
 	h.entries = append(h.entries[:h.index], e)
 }
 
-// Retag sets the document sequence number of the entry at i.
+// Update replaces the entry at i without dropping forward history.
 // It does nothing when i is out of range.
-func (h *History) Retag(i, doc int) {
+func (h *History) Update(i int, e Entry) {
 	if i >= 0 && i < len(h.entries) {
-		h.entries[i].Doc = doc
+		h.entries[i] = e
 	}
 }
 
@@ -118,7 +118,7 @@ func ResolveLink(base *url.URL, fileDir string, href string) (loc, frag string, 
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 			return "", "", false
 		}
-		frag = u.Fragment
+		frag = u.EscapedFragment()
 		u.Fragment = ""
 		return u.String(), frag, true
 	}

@@ -2,7 +2,7 @@ package nav
 
 import "testing"
 
-func TestForwardAtRetag(t *testing.T) {
+func TestForwardAtUpdate(t *testing.T) {
 	h := NewHistory()
 	if _, _, ok := h.Forward(); ok {
 		t.Fatal("Forward on empty history = ok, want not ok")
@@ -33,14 +33,14 @@ func TestForwardAtRetag(t *testing.T) {
 		t.Fatal("At(-1) = ok, want not ok")
 	}
 
-	// Retag updates only the addressed entry; out of range is a no-op.
-	h.Retag(2, 5)
-	if got, _ := h.At(2); got.Doc != 5 {
-		t.Errorf("after Retag, Doc = %d, want 5", got.Doc)
+	// Update updates only the addressed entry; out of range is a no-op.
+	h.Update(2, Entry{URL: "https://example.com/redirected", Doc: 5})
+	if got, _ := h.At(2); got.Doc != 5 || got.URL != "https://example.com/redirected" {
+		t.Errorf("after Update, Doc = %d, want 5", got.Doc)
 	}
 	if got, _ := h.At(1); got.Doc != 1 {
-		t.Errorf("Retag touched another entry: Doc = %d, want 1", got.Doc)
+		t.Errorf("Update touched another entry: Doc = %d, want 1", got.Doc)
 	}
-	h.Retag(99, 7)
-	h.Retag(-1, 7)
+	h.Update(99, Entry{})
+	h.Update(-1, Entry{})
 }

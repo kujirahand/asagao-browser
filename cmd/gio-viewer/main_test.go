@@ -3,7 +3,12 @@
 package main
 
 import (
+	"net/url"
+	"strings"
 	"testing"
+
+	"github.com/kujirahand/html2pdf-go/internal/dom"
+	"github.com/kujirahand/html2pdf-go/internal/giobackend"
 
 	"github.com/kujirahand/html2pdf-go/internal/nav"
 	"github.com/kujirahand/html2pdf-go/internal/scripting"
@@ -38,6 +43,7 @@ func TestScriptNavGenerationDiscardsStale(t *testing.T) {
 
 func TestSplitFragLoc(t *testing.T) {
 	cases := []struct{ raw, loc, frag string }{
+		{"https://example.com/a#%2520", "https://example.com/a", "%2520"},
 		{"https://example.com/a#s1", "https://example.com/a", "s1"},
 		{"https://example.com/a", "https://example.com/a", ""},
 		{"file:///tmp/p.html#x", "/tmp/p.html", "x"},
@@ -83,12 +89,20 @@ func TestApplySameDocSyncsHistory(t *testing.T) {
 		t.Errorf("current frag = %q, want s2", cur.Frag)
 	}
 
+	// Replacing an earlier entry preserves the forward entry in both histories.
+	st.hist.Commit(nav.Entry{}, 0)
+	st.applySameDoc(sameDocReq{ev: scripting.SameDocNavigation{URL: "https://example.com/earlier", Replace: true}, gen: gen, doc: 7})
+	if e, _, ok := st.hist.Forward(); !ok || e.Frag != "s2" {
+		t.Fatalf("forward after replacing earlier entry = %+v, ok=%v", e, ok)
+	}
+	st.hist.Commit(nav.Entry{}, 1)
+
 	// JS traversal moves the viewer index without a load.
-	st.applySameDoc(sameDocReq{ev: scripting.SameDocNavigation{URL: "https://example.com/a", Delta: -1}, gen: gen, doc: 7})
+	st.applySameDoc(sameDocReq{ev: scripting.SameDocNavigation{URL: "https://example.com/earlier", Delta: -1}, gen: gen, doc: 7})
 	if st.hist.Index() != 0 {
 		t.Fatalf("after traverse: index=%d, want 0", st.hist.Index())
 	}
-	if st.displayURL != "https://example.com/a" {
+	if st.displayURL != "https://example.com/earlier" || st.hasFragScroll {
 		t.Errorf("displayURL = %q, want no fragment", st.displayURL)
 	}
 
@@ -115,5 +129,39 @@ func TestReloadTargetUsesCurrentEntry(t *testing.T) {
 	loc, frag, idx, ok := st.reloadTarget()
 	if !ok || loc != "https://example.com/pushed" || frag != "f" || idx != 1 {
 		t.Errorf("reloadTarget = %q, %q, %d, %v; want the pushed entry", loc, frag, idx, ok)
+	}
+}
+
+func TestHistoryStepDrainsPendingScriptNavigation(t *testing.T) {
+	if !scripting.New().Enabled() {
+		t.Skip("requires asagao_js")
+	}
+	const base = "https://example.com/"
+	u, err := url.Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := dom.Parse(strings.NewReader("<html></html>"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := scripting.NewSession(doc, u, nil, func(level, message string) {
+		t.Logf("%s: %s", level, message)
+	})
+	t.Cleanup(session.Close)
+	st := &browserState{hist: nav.NewHistory(), curDoc: 1}
+	st.page.parsed = &giobackend.Parsed{Session: session}
+	st.hist.Commit(nav.Entry{URL: base, Doc: 1}, -1)
+	session.SetOnSameDocNavigate(func(ev scripting.SameDocNavigation) {
+		st.offerSameDoc(sameDocReq{ev: ev, doc: 1})
+	})
+	session.Run([]scripting.Script{{Source: "location.hash = 'first'; location.hash = 'second';"}})
+	if _, _, load := st.historyStep(-1); load || st.hist.Index() != 1 || st.displayURL != base+"#first" {
+		t.Fatalf("back: load=%v, index=%d, URL=%q", load, st.hist.Index(), st.displayURL)
+	}
+	session.Run([]scripting.Script{{Source: "history.replaceState(null, '', '#replaced'); history.forward();"}})
+	st.flushSameDoc()
+	if st.hist.Index() != 2 || st.displayURL != base+"#second" {
+		t.Fatalf("forward: index=%d, URL=%q", st.hist.Index(), st.displayURL)
 	}
 }
