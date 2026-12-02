@@ -141,13 +141,39 @@ Working:
 - Cookie sending, receiving, and persistence
 - Form control drawing, and control geometry exposure (Page.Controls)
 - Form submission building (internal/form)
+- Typing into text fields and textareas in the viewer (F-4)
+- Clicking checkboxes and radios in the viewer, with the state model in internal/form (F-5)
 
 Next (the Issue #2 plan):
 
-- F-4: overlay Gio Editors and other widgets on the controls, so they can actually be typed into and selected
-- F-5: actually send what internal/form builds, and verify a login end to end (MediaWiki and the like)
-- F-6: multipart/form-data (file upload)
+- F-6: operating select drop-downs in the viewer
+- F-7 (Issue #33): actually sending what internal/form builds, navigating to the response, and verifying a login end to end
+- multipart/form-data (file upload)
 - K-1–K-4: HTTP caching
 - J-0–J-5: JavaScript (goja hidden behind the `asagao_js` tag)
 
 The binary size, measured when networking landed, was 17.4MB (12.4MB stripped, 5.1MB gzipped).
+
+## 12. Which model did what — the delegation record
+
+This project itself is an experiment in delegating work to AI models, so who did what is part of the record. Token counts were not logged for every run, so the table records, for each step, which model implemented it and which reviewed it. One figure that is at hand: the Codex Sol review of PR #31 used 13,353 tokens, and the joint Sol review of PRs #32, #35 and #34 used 30,013.
+
+| Work | Implementation | Review |
+|---|---|---|
+| IME verification, vector backend, networking (the base) | Muse | agy (Gemini 4 Neon) on the networking PR, conditions fixed before merging |
+| The `<hr>` fix in the engine | Codex Terra (draft), corrected by Muse | agy (Gemini 4 Neon) |
+| Reworking the plan into small issues (section 4) | — | Claude Opus |
+| P0-1 request plumbing (PR #23) | Claude Code Sonnet | Muse (verification, mutation testing) |
+| P0-2 navigation model (PR #24) | Claude Code Sonnet | Codex Terra (no findings) |
+| C-1 cookie jar (PR #25) | Claude Code Sonnet | Muse (verification) |
+| C-2 cookie persistence (PR #26) | Claude Code Sonnet | Codex Terra (3 findings, all fixed) |
+| F-1 form rendering (PR #27) | Claude Code Sonnet | Codex Sol (conditional, fixed) |
+| F-2 Page.Controls (PR #28) | Claude Code Sonnet | Codex Sol (conditional, fixed) |
+| F-3 submission building (PR #29) | Claude Code Sonnet | Codex Sol (rejected once; a mistake in the issue text itself was corrected, then merged) |
+| This document (PR #30) | Muse | Codex Sol (wording corrected against the facts) |
+| F-4 viewer text input (PR #31) | Claude Code Sonnet | Codex Sol (conditional; the mandatory condition — tying label suppression to the source node — was implemented) |
+| F-5 checkboxes and radios (PR #32) | Claude Code Sonnet | Codex Sol (conditional; radio-group normalization in the entry list was added) |
+| F-6 select drop-downs (PR #35) | Claude Code Sonnet | Codex Sol (no required changes) |
+| This record itself (PR #34) | Muse | Codex Sol (conditional; the wording above was aligned with the table) |
+
+Throughout, Muse (the coordinating agent) wrote the delegation briefs, verified every result (tests, mutation testing, reading the code, on-screen checks in a headless X server), fixed what the implementer or a reviewer got wrong, and handled merging and the records. The pattern that emerged: implementation by Sonnet, hard reviews by Sol, quick reviews by Terra, the plan by Opus — and no finding merged on a reviewer's say-so alone.
