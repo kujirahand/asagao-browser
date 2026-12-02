@@ -31,8 +31,11 @@ Working:
   submission, including multipart forms
 - JavaScript, as an optional build (see below): DOM reading and
   writing, click and submit events, and timers
+- A toolbar: a "←" back button, a URL field (Enter navigates; a bare
+  host name gets https://), and a "≡" popup menu (Back, Reload, Copy
+  URL). The window title shows the page's <title>
 - Japanese text rendering, and Japanese IME input verified with Gio's
-  Editor widget (to be used for the address bar)
+  Editor widget (used by the address bar and forms)
 
 Not yet:
 

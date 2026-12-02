@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,6 +24,7 @@ import (
 	"gioui.org/app"
 	"gioui.org/f32"
 	"gioui.org/gesture"
+	"gioui.org/io/clipboard"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -228,6 +230,18 @@ type browserState struct {
 	open        *selectWidget // ドロップダウンが開いている select。無ければ nil
 	rows        []*optionRow  // 開いているドロップダウンの行
 	dismiss     *gesture.Click
+	toolbar     *toolbarState
+}
+
+// pageTitle is the window title for a loaded page: the document's
+// <title> when it has one, else the location itself.
+func pageTitle(lp loadedPage) string {
+	if lp.doc != nil && lp.doc.DOM != nil {
+		if t := strings.TrimSpace(lp.doc.DOM.Title); t != "" {
+			return t
+		}
+	}
+	return lp.loc
 }
 
 func (st *browserState) apply(lp loadedPage) {
@@ -257,6 +271,12 @@ func (st *browserState) apply(lp loadedPage) {
 	// 履歴は、読み込みが成功したここで初めて確定する。
 	// 失敗したら表示中のページとインデックスはそのまま残る。
 	st.hist.Commit(nav.Entry{URL: lp.loc}, lp.goIndex)
+	if st.toolbar != nil && st.toolbar.urlEd.Text() != lp.loc {
+		st.toolbar.urlEd.SetText(lp.loc)
+	}
+	if winRef != nil {
+		winRef.Option(app.Title(pageTitle(lp)))
+	}
 	fmt.Printf("LOADED %q pages=%d\n", lp.loc, len(lp.doc.Pages))
 }
 
@@ -309,7 +329,7 @@ func (st *browserState) relayout() {
 
 func run(w *app.Window, first loadedPage) error {
 	winRef = w
-	st := &browserState{hist: nav.NewHistory()}
+	st := &browserState{hist: nav.NewHistory(), toolbar: newToolbar()}
 	st.apply(first)
 	navCh := make(chan loadedPage, 1)
 	defer func() {
@@ -384,7 +404,7 @@ func run(w *app.Window, first loadedPage) error {
 					list.Position.First = 0
 					list.Position.Offset = 0
 					pending = nil
-					w.Option(app.Title(lp.loc))
+					w.Option(app.Title(pageTitle(lp)))
 					if lp.frag != "" {
 						id := lp.frag
 						if u, err := url.PathUnescape(id); err == nil {
@@ -473,6 +493,27 @@ func run(w *app.Window, first loadedPage) error {
 			if req, ok := st.pollSubmits(gtx); ok {
 				navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
 			}
+			// ツールバーの操作（戻る・再読み込み・URL 入力で移動）
+			if it, ok := st.toolbar.poll(gtx); ok {
+				switch it.kind {
+				case intentBack:
+					if e, idx, ok := st.hist.Back(); ok && !st.loading {
+						navigateReq(e.URL, nil, netload.CacheHistory, "", idx)
+					}
+				case intentReload:
+					if !st.loading {
+						navigateReq(st.page.loc, nil, netload.CacheReload, "", st.hist.Index())
+					}
+				case intentGo:
+					if !st.loading {
+						navigate(it.loc, "", -1)
+					}
+				case intentCopy:
+					// Copy the displayed page's location, not the text
+					// currently being edited in the URL field.
+					gtx.Execute(clipboard.WriteCmd{Data: io.NopCloser(strings.NewReader(st.page.loc))})
+				}
+			}
 			st.pollSelects(gtx)
 			st.pollEdits(gtx)
 			for _, sw := range st.selects {
@@ -487,6 +528,11 @@ func run(w *app.Window, first loadedPage) error {
 				list.Position.Offset = max(int(pending.Y*float64(lastK))-10, 0)
 				pending = nil
 			}
+			// 上部にツールバー、その下にページ一覧をずらして描く。
+			st.toolbar.layout(gtx, shaper, textM, selectM, st.hist.Index() > 0)
+			barPx := gtx.Dp(unit.Dp(toolbarHeight))
+			off := op.Offset(image.Pt(0, barPx)).Push(gtx.Ops)
+			gtx.Constraints.Max.Y -= barPx
 			doc := st.page.doc
 			list.Layout(gtx, len(doc.Pages), func(gtx layout.Context, i int) layout.Dimensions {
 				page := doc.Pages[i]
@@ -513,12 +559,14 @@ func run(w *app.Window, first loadedPage) error {
 				st.layoutButtons(gtx, i)
 				st.layoutSubmits(gtx, i)
 				st.layoutControls(gtx, shaper, i, textM, selectM)
-				originY := pageOriginY(doc, list.Position.First, list.Position.Offset, i, winW)
+				originY := pageOriginY(doc, list.Position.First, list.Position.Offset, i, winW) + barPx
 				st.layoutSelects(gtx, shaper, i, k, originY, textM)
 				s.Pop()
 				return layout.Dimensions{Size: image.Pt(winW, pageH+gap)}
 			})
+			off.Pop()
 			st.layoutDropdown(gtx, shaper, lastK)
+			st.toolbar.layoutMenu(gtx, shaper)
 			e.Frame(gtx.Ops)
 		}
 	}

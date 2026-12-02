@@ -152,10 +152,9 @@ F-3 では、送信ボタンが押されたときに「ブラウザが何を送�
 - DOM の書き換え API と再レイアウト（J-3）: 要素に `textContent` の setter、`setAttribute` / `removeAttribute`、`appendChild` / `removeChild` / `remove`、`document.createElement` / `createTextNode` が付いた。`innerHTML` は未対応。スクリプトはスタイル計算とレイアウトの前に実行されるため、書き換えはまとめて1回のレイアウトに反映される。読み込みは ParseFile（パースとスクリプト実行）と Renderer（フォントセットを一度だけ構築し、パース済み文書を何度でもレイアウトできる）に分けた。スクロール位置とフォーム入力はレイアウトの外（ビューアの状態、ノードを鍵にするフォーム状態）にあるため、再レイアウトでも保持される
 - イベントとタイマー（J-4）: `setTimeout` / `clearTimeout`、および要素と `document` の `addEventListener` / `removeEventListener`（対応する type は `click` と `submit`）。イベントオブジェクトは `type`、`target`、`currentTarget`、`preventDefault()`、`defaultPrevented`、`stopPropagation()` を持ち、イベントは対象から祖先をたどって `document` まで伝播する（キャプチャ段階はない）。goja はスレッドセーフではないため、JS のランタイムはページの生存期間だけ生き、専用の goroutine（イベントループ）が所有する。初期スクリプト・タイマーのコールバック・リスナーはすべてジョブとしてそこで1つずつ実行され、ジョブごとに J-1 と同じ上限（5秒、メモリ監視）がかかる。ループは時刻の取得と待ちを小さな clock インターフェース越しに行うので、テストでは偽の時計でタイマーを進められる。ホストは `scripting.Session`（`Run`、`DispatchClick`、`DispatchSubmit`、再描画通知用の `SetOnJobDone`、`Close`）を通してループとやり取りし、`giobackend.ParseFile` が Session を作って `Parsed.Session` と `Document.Session` から辿れるようにする。ページ遷移では Session を `Close` する必要があり、これでループが止まり、待機中のタイマーはすべて破棄される。未対応: `setInterval`、`fetch`、`XMLHttpRequest`。ジョブはループの goroutine 上で DOM を書き換えるため、ホストのレイアウトは `Session.Sync`（レイアウトをジョブとしてループ上で実行する）を通す。ビューアは再描画通知が合体して失われても変更を取りこぼさないよう、終わったジョブの数（`JobsDone`）が動いたら再レイアウトする。ログやジョブ完了のコールバックから Session へ呼び戻すのは安全で、ループの goroutine 上では待たずにその場で実行される
 
-これから（Issue #2 の計画）:
+- ツールバーとアドレスバー（Issue #53）: 画面上部に「←」（戻る）・URL 入力欄・「≡」（ポップアップメニュー）の帯を表示する。URL 欄は通常の Editor ウィジェットで、Enter で入力先へ移動する（`example.com` のようなホスト名には https:// を補い、文書の拡張子で終わる裸の名前はローカルファイルとして扱う）。メニューの中身は「戻る」「再読み込み」「URLをコピー」。ウィンドウのタイトルにはページの `<title>` を表示する（無ければ場所そのもの）。ページ一覧は帯の高さだけ下にずらして描き、select のドロップダウンの座標計算にもその分を加えている
 
-
-- J-0〜J-5: JavaScript（goja を `asagao_js` タグの内側に隠す）
+Issue #2 の計画（P0〜J-5）は完了しました。
 
 バイナリの大きさは、ネットワーク対応の時点で 17.4MB（strip 後 12.4MB、gzip 後 5.1MB）でした。
 
@@ -192,6 +191,7 @@ F-3 では、送信ボタンが押されたときに「ブラウザが何を送�
 | J-3 DOM 書き換え API と再レイアウト（PR #47） | Claude Code Sonnet | Muse（検証、ミューテーションテスト） |
 | J-4 イベントとタイマー（PR #48） | Claude Code Sonnet（Session とイベントループ）、Muse（ビューア配線） | — |
 | J-5 JavaScript ビルドのサイズ計測（PR #49） | Muse（計測と README への記録） | — |
+| ツールバーとアドレスバー（Issue #53、PR #55） | Muse | — |
 | J-0 scripting の境界と asagao_js タグ（PR #43） | Claude Code Sonnet | Muse（検証） |
 
 通して、Muse（全体を進めるエージェント）が委任の指示書を書き、結果の検証（テスト、ミューテーションテスト、コードの読み直し、ヘッドレス X サーバーでの画面確認）、実装者やレビュアーの誤りの修正、マージと記録を担いました。形になった分担は、実装は Sonnet、重いレビューは Sol、手早いレビューは Terra、計画は Opus。そしてレビュアーの言うままに直すことはせず、指摘は必ず裏取りしてから反映する、という進め方です。
