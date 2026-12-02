@@ -1,0 +1,221 @@
+# HTTP Request Paths — Inventory and Rules
+
+A development note that inventories every code path in Asagao that can
+issue an HTTP request, and the rules each path must follow.
+
+## Background
+
+- In December 2026, repeated requests from the browser were observed
+  in practice, and a server returned **429 Too Many Requests**.
+  Tracked as
+  [Issue #142](https://github.com/kujirahand/asagao-browser/issues/142).
+- The investigation found an uneven picture: the page loader
+  (internal/netload) already deduplicated subresources within one
+  load and had volume caps, but the JavaScript-driven paths had no
+  restraint at all:
+  - Nothing in the codebase handled 429 or `Retry-After`.
+  - EventSource reconnected every ~3 seconds against a 429 endpoint,
+    ignoring `Retry-After: 30` (measured: 3 requests in 7 seconds).
+  - Two concurrent `fetch()` calls for the same URL produced 2
+    requests (no in-flight coalescing; measured).
+  - Script-driven navigation loops (`location.assign` / `reload` /
+    `replace` — the last one leaves no history entry, so Back cannot
+    escape it) had no frequency guard.
+- The fix landed in
+  [PR #147](https://github.com/kujirahand/asagao-browser/pull/147):
+  a shared request guard (`internal/reqguard`), `Retry-After`
+  handling in EventSource, and a script-navigation loop guard in the
+  viewer. It was reviewed in depth by Claude Opus and GitHub Copilot;
+  their conditions (header-aware coalescing, streaming exemption,
+  leader-error propagation, and more) were all addressed before
+  merging. The design policy is also recorded in
+  [Building a Browser, section 3](building-a-browser.md)
+  ([PR #143](https://github.com/kujirahand/asagao-browser/pull/143)).
+- Every case from the investigation has a counting test (a test that
+  counts how many requests actually reach a server), including an
+  end-to-end test against a Python dummy server:
+  `tests/request_guard_e2e_test.go` with
+  `tests/testdata/dummy_server.py`.
+
+## Why the paths are gathered in one place
+
+- Requests originate from several independent subsystems (page
+  loader, fetch, XHR, EventSource, dynamic scripts, the Cache API).
+  Each originally used its own client, so a safety measure applied to
+  one path silently missed the others — exactly what Issue #142
+  showed: the loader was careful, the JS paths were not.
+- The only way to guarantee "every request passes through the guard"
+  is a single inventory. A new request path is not done until it is
+  routed through the shared clients below **and** added to this
+  list; reviewers check new network code against this document.
+- When a server operator reports abuse or a 429 incident, this list
+  is the map of every code path that could have produced traffic.
+
+## The shared stack
+
+Every guarded request flows through the same layers:
+
+- Caller (loader or JS API)
+  → `http.Client`
+  → cookie layer: `cookieTransport.RoundTrip`
+  (`internal/netload/cookies.go`)
+  → HTTP cache: `cacheTransport.RoundTrip`
+  (`internal/netload/cache.go`) — cache hits return here and never
+  reach the guard
+  → request guard: `(*reqguard.Transport).RoundTrip`
+  (`internal/reqguard/reqguard.go`)
+  → `http.DefaultTransport` → network
+
+Clients are constructed in exactly three places:
+
+- `NewClient` (`internal/netload/netload.go`) — in-memory cookies,
+  used by the loader and embedders.
+- `NewPersistentClient` (`internal/netload/cookies.go`) — persistent
+  cookies; `WithCache` (`internal/netload/cache.go`) layers the cache
+  between the cookie layer and the guard.
+- `defaultXHRClient` (`internal/scripting/xhr_goja.go`) — the
+  fallback for JS APIs when the host injected no client.
+
+The viewer builds its client with `newLoader`
+(`cmd/gio-viewer/main.go`) and injects it into sessions via
+`SetHTTPClient` (`internal/giobackend/giobackend.go`).
+
+## Path inventory
+
+### 1. Page and subresource loading (the loader)
+
+- Entry points: `loadRequest` and `newLoader`
+  (`cmd/gio-viewer/main.go`); for library use, `Load` and
+  `(*Loader).Load` (`internal/netload/netload.go`).
+- Sender: `fetch` (`internal/netload/netload.go`), which calls
+  `client.Do`; `fetchText` / `fetchRaw` are its wrappers.
+- Subresources (stylesheets first, then images, scripts, CSS `url()`
+  targets): `(*localizer).downloadAll`
+  (`internal/netload/netload.go`), after collection by
+  `(*localizer).collect` and `(*localizer).registerCSSURLs`.
+- Built-in restraint: URLs are deduplicated within one load (the
+  `names` map), parallelism is 8 workers, and there are hard caps
+  (`maxResources` = 200, `maxStylesheets` = 64). No retries.
+- Form submissions are navigations too: the viewer builds a
+  `netload.Request` in `cmd/gio-viewer/submit.go` / `form.go` and
+  sends it through this same path.
+
+### 2. `fetch()`
+
+- `installFetch` (`internal/scripting/fetch_goja.go`) builds the
+  request and runs it in a goroutine through `executeXHR`
+  (`internal/scripting/xhr_goja.go`), the shared sender that calls
+  `client.Do`.
+- Client: `(*gojaSession).getHTTPClient`
+  (`internal/scripting/session_goja.go`) — the host-injected client,
+  or `defaultXHRClient` as the fallback.
+
+### 3. `XMLHttpRequest`
+
+- `installXHR` (`internal/scripting/xhr_goja.go`); sending goes
+  through the same `executeXHR` as `fetch()`, so both share client
+  selection, redirect pinning, and the guard.
+
+### 4. `EventSource`
+
+- `connectOnce` inside `installEventSource`
+  (`internal/scripting/eventsource_goja.go`) calls `client.Do`
+  directly; the client is `sameOriginHTTPClient`
+  (`internal/scripting/xhr_goja.go`) wrapped around
+  `getHTTPClient()`.
+- The reconnect loop waits `retryDelay` (3s default, or the server's
+  `retry:` field clamped to 100ms–60s). On a 429 it overrides the
+  delay with the response's `Retry-After` (clamped to 1s–5min).
+  Independently, the guard's per-host cooldown also delays
+  reconnects.
+
+### 5. Dynamic script insertion
+
+- `onScriptInserted` (`internal/scripting/dynscript_goja.go`)
+  fetches a `<script src>` added by page script, calling `client.Do`
+  with the client from `getHTTPClient()`. Scripts present in the
+  initial HTML are instead downloaded by the loader (path 1).
+
+### 6. Cache API (`caches.add` / `addAll` / `put` from a fetch)
+
+- `internal/scripting/cache_goja.go` fetches through the same
+  `executeXHR`, with `sameOriginHTTPClient(getHTTPClient())`.
+  `addAll` caps its parallel batch.
+
+### 7. Redirects
+
+- Handled inside `http.Client` for every path (Go's default limit of
+  10 redirects). XHR/fetch additionally pin redirects for
+  credentialed requests via `sameOriginHTTPClient`.
+
+### Not request paths
+
+- Layout and rendering read local files only, through
+  `internal/filex` — the engine itself never touches the network.
+- WebSocket and WebRTC are not implemented
+  ([Issue #119](https://github.com/kujirahand/asagao-browser/issues/119),
+  [Issue #120](https://github.com/kujirahand/asagao-browser/issues/120));
+  when they are added, they join this inventory.
+- No favicon fetching.
+
+## The guard: `internal/reqguard`
+
+`(*Transport).RoundTrip` and its `network` helper
+(`internal/reqguard/reqguard.go`) provide, for every path above:
+
+- **In-flight coalescing**: concurrent identical GET/HEAD requests
+  share one network call. The key is method + URL + `Accept` +
+  `Accept-Language`. Requests carrying `Range`, `Authorization`,
+  `Cookie`, `If-*`, or `Last-Event-ID` headers are never coalesced.
+  Bodies over 32MiB are not shared (followers fetch on their own).
+- **429 cooldown**: a 429 response puts its host into cooldown for
+  the `Retry-After` duration (`ParseRetryAfter` / `RetryDelay`;
+  default 5s, clamped to 1s–5min). Requests to that host wait out
+  the cooldown *before* taking a concurrency slot, and waiting is
+  context-cancellable.
+- **Per-host concurrency cap**: at most 8 network requests in flight
+  per host; a slot is held until the response body is closed.
+- **Streaming exemption**: `Accept: text/event-stream` requests are
+  neither coalesced nor slot-capped, so long-lived streams cannot
+  starve their host.
+- **Leader-error propagation**: if a coalesced leader fails,
+  followers receive the same error instead of stampeding the server
+  (except on context cancellation, where they fetch on their own).
+
+Script-driven navigation loops are guarded separately, in the
+viewer: `navLoopGuard.allow` / `reset`
+(`cmd/gio-viewer/main.go`) allows at most 5 script navigations in
+10 seconds, then suppresses further ones until 5 seconds of quiet;
+user-initiated navigation (link click, history, manual reload)
+resets the guard.
+
+## Rules for adding a new request path
+
+- Use the shared clients: `netload.NewClient` /
+  `NewPersistentClient` for loader-side code, `getHTTPClient()` for
+  session-side code. Never use `http.DefaultClient` or a fresh
+  `http.Client` with a default transport.
+- If the host injects a client (`Loader.Client`,
+  `Session.SetHTTPClient`), that client is expected to be built the
+  same way; the viewer already does this.
+- Add the path to this inventory in the same PR (both language
+  versions of this file).
+- Add a counting test that asserts how many requests reach a server,
+  modeled on `internal/scripting/reqguard_session_goja_test.go` or
+  the Python dummy-server E2E test.
+
+## Status of Issue #142
+
+All investigated cases are fixed, tested, and merged. Accepted
+limitations, recorded in PR #147:
+
+- Coalescing keys on `Accept` / `Accept-Language` only; any other
+  response-varying header opts the request out of coalescing rather
+  than being keyed.
+- A cooldown can outlast the client's 30s timeout (waiting is
+  bounded by the request context, so the request then fails like
+  any slow request).
+- The navigation loop guard slows loops down and logs them; it does
+  not hard-stop a page forever.
+- The per-host slot is released when the response body is closed;
+  all in-repo callers close their bodies (verified in review).
