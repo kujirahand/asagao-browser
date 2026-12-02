@@ -343,13 +343,22 @@ func (l *localizer) collect(root *html.Node) {
 // quotes. (RE2 has no backreferences, so the quotes are matched loosely.)
 var cssURLRe = regexp.MustCompile(`url\(\s*['"]?([^)'"\s]+)['"]?\s*\)`)
 
+// isFragmentRef reports whether a url() target is not a downloadable
+// resource: empty, a data: URI, or a fragment-only reference. "%23a" is
+// "#a" percent-encoded; it appears when an SVG with fill="url(#a)" is
+// embedded in a data: URI, where the regexp below finds the inner url().
+func isFragmentRef(ref string) bool {
+	return ref == "" || strings.HasPrefix(ref, "data:") || strings.HasPrefix(ref, "#") ||
+		strings.HasPrefix(strings.ToLower(ref), "%23")
+}
+
 // registerCSSURLs records every downloadable url() target in css,
 // resolved against base (the stylesheet's own URL for linked CSS,
 // the page URL for inline styles).
 func (l *localizer) registerCSSURLs(css string, base *url.URL) {
 	for _, m := range cssURLRe.FindAllStringSubmatch(css, -1) {
 		ref := strings.TrimSpace(m[1])
-		if ref == "" || strings.HasPrefix(ref, "data:") || strings.HasPrefix(ref, "#") {
+		if isFragmentRef(ref) {
 			continue
 		}
 		u, err := base.Parse(ref)
@@ -365,6 +374,9 @@ func (l *localizer) registerCSSURLs(css string, base *url.URL) {
 func (l *localizer) rewriteCSSURLs(css string, base *url.URL) string {
 	return cssURLRe.ReplaceAllStringFunc(css, func(s string) string {
 		m := cssURLRe.FindStringSubmatch(s)
+		if isFragmentRef(strings.TrimSpace(m[1])) {
+			return s
+		}
 		u, err := base.Parse(strings.TrimSpace(m[1]))
 		if err != nil {
 			return s
@@ -487,6 +499,11 @@ func (l *localizer) rewrite(root *html.Node) {
 		}
 		if name := l.names[abs]; name != "" {
 			setAttr(n, "src", name)
+			// Scripts read their own URL (document.currentScript.src)
+			// for query parameters, so keep the original.
+			if n.Data == "script" {
+				setAttr(n, "data-asagao-src", abs)
+			}
 		}
 	}
 	for _, n := range l.cssLinks {

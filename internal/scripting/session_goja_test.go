@@ -425,3 +425,20 @@ func TestSyncAndJobsDone(t *testing.T) {
 		t.Errorf("JobsDone = %d, want > %d", ts.jobsDone(), before)
 	}
 }
+
+// Issue #77: setInterval repeats until clearInterval.
+func TestSessionSetInterval(t *testing.T) {
+	ts := newTestSession(t, `<p>x</p>`)
+	ts.run([]Script{{Name: "s", Source: `var n = 0; var id = setInterval(function () {
+  n++; console.log("tick", n); if (n == 2) clearInterval(id); }, 100)`}})
+	ts.waitJob(t)
+	ts.clk.Advance(100 * time.Millisecond)
+	ts.waitJob(t)
+	ts.clk.Advance(100 * time.Millisecond)
+	ts.waitJob(t)
+	ts.clk.Advance(time.Hour)
+	ts.noJob(t)
+	if got := ts.logs.String(); got != "log: tick 1|log: tick 2" {
+		t.Errorf("log = %q", got)
+	}
+}

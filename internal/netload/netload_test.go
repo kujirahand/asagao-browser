@@ -533,3 +533,17 @@ func TestLoadFailedStylesheetAbsolute(t *testing.T) {
 		t.Errorf("failed stylesheet href not made absolute: %s", b)
 	}
 }
+
+// Issue #77: url(%23a) inside an SVG data: URI is a fragment, not a resource.
+func TestIsFragmentRef(t *testing.T) {
+	for _, ref := range []string{"", "#a", "%23a", "%23clip0_3_131", "data:image/png;base64,AA"} {
+		if !isFragmentRef(ref) {
+			t.Errorf("isFragmentRef(%q) = false, want true", ref)
+		}
+	}
+	for _, ref := range []string{"a.png", "/img/b.svg#x", "https://e.com/c.png"} {
+		if isFragmentRef(ref) {
+			t.Errorf("isFragmentRef(%q) = true, want false", ref)
+		}
+	}
+}

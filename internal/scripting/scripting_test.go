@@ -27,13 +27,13 @@ func TestCollect(t *testing.T) {
 	}
 	got := Collect(doc, resolve)
 	want := []Script{
-		{"one()", "inline"}, {"two()", "inline"}, {"fromA()", "a.js"}, {"three()", "inline"},
+		{Source: "one()", Name: "inline"}, {Source: "two()", Name: "inline"}, {Source: "fromA()", Name: "a.js"}, {Source: "three()", Name: "inline"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("Collect = %v, want %v", got, want)
 	}
 	for i := range want {
-		if got[i] != want[i] {
+		if got[i].Source != want[i].Source || got[i].Name != want[i].Name || got[i].ref == 0 {
 			t.Errorf("Collect[%d] = %v, want %v", i, got[i], want[i])
 		}
 	}

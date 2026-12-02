@@ -32,6 +32,9 @@ type Script struct {
 	// Name identifies the script in error messages: the src URL, or
 	// "inline" for an inline script.
 	Name string
+	// ref is 1 + the index in dom.Document.Scripts, or 0 when unknown.
+	// It lets the engine set document.currentScript.
+	ref int
 }
 
 // Engine is the interface the rest of the browser uses to run scripts.
@@ -150,7 +153,7 @@ func New() Engine {
 // are run. type="module" is not supported at this stage and is skipped.
 func Collect(doc *dom.Document, resolve func(src string) (string, bool)) []Script {
 	var out []Script
-	for _, s := range doc.Scripts {
+	for idx, s := range doc.Scripts {
 		if s.HasType && !isJavaScriptType(s.Type) {
 			continue
 		}
@@ -159,10 +162,10 @@ func Collect(doc *dom.Document, resolve func(src string) (string, bool)) []Scrip
 			if !ok {
 				continue
 			}
-			out = append(out, Script{Source: code, Name: s.Src})
+			out = append(out, Script{Source: code, Name: s.Src, ref: idx + 1})
 			continue
 		}
-		out = append(out, Script{Source: s.Text, Name: "inline"})
+		out = append(out, Script{Source: s.Text, Name: "inline", ref: idx + 1})
 	}
 	return out
 }
