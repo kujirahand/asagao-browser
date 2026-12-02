@@ -113,6 +113,22 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 				b.scriptHook(sc)
 			}
 		}
+		if b.document != nil && connectedTo(n, b.root) {
+			// Style elements in a subtree take effect when the
+			// subtree becomes connected: register their texts
+			// as document sheets, like inserted scripts running.
+			var walk func(x *dom.Node)
+			walk = func(x *dom.Node) {
+				if x.Tag == "style" {
+					b.document.Sheets = append(b.document.Sheets,
+						dom.SheetRef{Text: textContent(x)})
+				}
+				for _, ch := range x.Children {
+					walk(ch)
+				}
+			}
+			walk(c)
+		}
 	}
 	wrap = func(n *dom.Node) goja.Value {
 		if n == nil {

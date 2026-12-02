@@ -15,7 +15,10 @@ import (
 // appendChild for side effects: inserted scripts run when the
 // element is connected, and inserted <style> texts are
 // registered as document sheets so the next layout applies
-// them. Registered sheets are not withdrawn when the element's
+// them — only for connected elements, since a detached subtree
+// must not affect the document (a style registers when the
+// subtree is inserted, through the appendChild path).
+// Registered sheets are not withdrawn when the element's
 // innerHTML is set again — the cascade keeps the later rules,
 // which is a known simplification.
 
@@ -28,11 +31,13 @@ var voidElements = map[string]bool{
 }
 
 // rawTextElements have their text children serialized without
-// escaping, per the fragment serializing algorithm.
+// escaping, per the fragment serializing algorithm. noscript is
+// not in the spec's list for a scripting-disabled document —
+// this engine parses with scripting disabled, so noscript
+// content is real elements whose text escapes like any other.
 var rawTextElements = map[string]bool{
 	"script": true, "style": true, "iframe": true, "xmp": true,
-	"noembed": true, "noframes": true, "noscript": true,
-	"plaintext": true,
+	"noembed": true, "noframes": true, "plaintext": true,
 }
 
 var (
@@ -99,12 +104,22 @@ func setInnerHTML(b *docBinding, n *dom.Node, s string) {
 		c.Parent = n
 		n.Children = append(n.Children, c)
 	}
-	if b.document != nil {
+	connected := connectedTo(n, b.root)
+	if b.document != nil && connected {
+		// Styles take effect only in a connected tree: a
+		// detached element's <style> must not change the
+		// document (it registers later, if the element is
+		// inserted, through the appendChild path). Setting
+		// innerHTML on a <style> element itself parses as
+		// text, so register the element's new text directly.
+		if n.Tag == "style" {
+			sheets = append(sheets, textContent(n))
+		}
 		for _, t := range sheets {
 			b.document.Sheets = append(b.document.Sheets, dom.SheetRef{Text: t})
 		}
 	}
-	if b.scriptHook != nil && connectedTo(n, b.root) {
+	if b.scriptHook != nil && connected {
 		// Collect first, in document order: a running inline
 		// script may mutate the subtree being inserted.
 		var scripts []*dom.Node

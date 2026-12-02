@@ -92,6 +92,65 @@ func TestInnerHTMLSetterTableContext(t *testing.T) {
 	}
 }
 
+// A <style> set on a detached element must not register as a
+// document sheet; it registers when the element is inserted.
+func TestInnerHTMLDetachedStyleNotRegistered(t *testing.T) {
+	doc, _ := runHTML(t,
+		`<html><body><p>x</p></body></html>`,
+		`var d = document.createElement("div");
+		 d.innerHTML = "<style>.det { color: blue; }</style><p>y</p>";`)
+	for _, sh := range doc.Sheets {
+		if strings.Contains(sh.Text, ".det") {
+			t.Errorf("detached style registered: %+v", doc.Sheets)
+		}
+	}
+}
+
+func TestInnerHTMLDetachedStyleRegisteredOnInsert(t *testing.T) {
+	doc, _ := runHTML(t,
+		`<html><body><p>x</p></body></html>`,
+		`var d = document.createElement("div");
+		 d.innerHTML = "<style>.det { color: blue; }</style><p>y</p>";
+		 document.body.appendChild(d);`)
+	found := false
+	for _, sh := range doc.Sheets {
+		if strings.Contains(sh.Text, ".det") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("style not registered on insert: %+v", doc.Sheets)
+	}
+}
+
+// Setting innerHTML on a <style> element itself registers its
+// new text as a sheet.
+func TestInnerHTMLOnStyleElement(t *testing.T) {
+	doc, _ := runHTML(t,
+		`<html><body><p>x</p></body></html>`,
+		`document.body.innerHTML = "<style id='st'>.a { color: red; }</style><p>y</p>";
+		 document.getElementById("st").innerHTML = ".b { color: blue; }";`)
+	var texts []string
+	for _, sh := range doc.Sheets {
+		texts = append(texts, sh.Text)
+	}
+	joined := strings.Join(texts, " ")
+	if !strings.Contains(joined, ".a") || !strings.Contains(joined, ".b") {
+		t.Errorf("sheets = %q, want both .a and .b", joined)
+	}
+}
+
+// noscript content is parsed as elements (scripting is off), so
+// its text serializes escaped, not raw.
+func TestInnerHTMLNoscriptEscapes(t *testing.T) {
+	_, got := runHTML(t,
+		`<html><body><div id="d"><noscript>a &amp; b</noscript></div></body></html>`,
+		`console.log(document.getElementById("d").innerHTML);`)
+	if want := `log: <noscript>a &amp; b</noscript>`; got != want {
+		t.Errorf("log = %q, want %q", got, want)
+	}
+}
+
 func TestInnerHTMLEmptyClears(t *testing.T) {
 	doc, _ := runHTML(t,
 		`<html><body><div id="d"><p>x</p></div></body></html>`,
