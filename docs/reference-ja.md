@@ -14,9 +14,9 @@
 - `@import` はスキップされます（外部 CSS ファイルの中でも同じです）。
 - `<script>` は破棄され、JavaScript は実行されません。
 - CSS コメント（`/* ... */`）は除去されます。未知のプロパティや不正な値は黙って無視されます。
-- アットルールのブロック（`@media`、`@font-face`、`@keyframes` など）は、中に入れ子になったルールも含めて丸ごと読み飛ばされます。例外は名前のない `@page` 規則で、その `size` と `margin`（`margin-top`、`margin-right`、`margin-bottom`、`margin-left` を含む）は適用され、中のマージンボックスは読み飛ばされます。下記の「ページボックス（`@page`）」を参照してください。
+- アットルールのブロック（`@font-face`、`@keyframes` など）は、中に入れ子になったルールも含めて丸ごと読み飛ばされます。例外が `@media`（一致したブロックが適用されます。下記の「メディアクエリ（`@media`）」を参照）と、名前のない `@page` 規則で、その `size` と `margin`（`margin-top`、`margin-right`、`margin-bottom`、`margin-left` を含む）は適用され、中のマージンボックスは読み飛ばされます。下記の「ページボックス（`@page`）」を参照してください。
 - `!important` は値から取り除かれますが、優先順位には**影響しません**。
-- キーワード `inherit`・`initial`・`unset`、`var()`、`calc()` は未対応です。
+- キーワード `inherit`・`initial`・`unset` と `calc()` は未対応です。カスタムプロパティ（`--name`）と `var()` には対応しています（下記の「カスタムプロパティ（`var()`）」を参照）。
 
 ### ページボックス（`@page`）
 
@@ -74,6 +74,20 @@
 `Options.Landscape` / `-landscape` はページを一度だけ入れ替え、`@page` の `portrait` または `landscape` より優先します。false のままなら、`@page` の `landscape` は適用されます。`PageWidth` と `PageHeight` を両方指定すると、その寸法をそのまま使い、`Landscape` と `@page` の `size` は無視します。
 
 名前付きページとページセレクタ（`@page :left`、`:right`、`:first`、`:blank`、名前付きページ）は無視します。入れ子のマージンボックス（`@top-center`、`@bottom-left` など）は読み飛ばします。ヘッダーやフッターは描かず、変換も止めません。`@media` など別のアットルールの中にある `@page` は読みません。フレーム文書はこれまでどおりセルの大きさ・余白 0 でレイアウトされ、その文書自身の `@page` は適用しません。
+
+## メディアクエリ（`@media`）
+
+`@media` ブロックは出力メディアに対して評価され、一致したものが適用されます。`@media` は入れ子にでき、スタイルシートの `media` 属性も同じように扱います。環境は出力経路ごとに固定です。
+
+- PDF・PNG 出力: 種別 `print`、幅と高さはページの内容ボックス（ページから余白を除いた部分）の CSS px。
+- GUI ビューア: 種別 `screen`、幅は A4 の CSS px。
+- フレーム文書: 連続レイアウトでは `screen`、それ以外は `print` で、大きさはフレームのセル。
+
+対応するクエリ構文は、メディア種別（`screen`・`print`・`all` と、不明な種別＝`not` の下でだけ一致）、`only` と `not` の前置、`and` の連結、カンマ区切りのリスト、特徴 `width`・`min-width`・`max-width`・`orientation` で、Media Queries 4 の範囲形式 `(width >= 600px)` や `(400px <= width <= 800px)` も含みます。`em` と `rem` の長さは初期フォントサイズ 16px で解釈します。それ以外の特徴（height 系をすべて含む）は、そのクエリを決して一致させません（不明な特徴に対する CSS の規定どおり）。
+
+## カスタムプロパティ（`var()`）
+
+`--` で始まる名前の宣言がカスタムプロパティを定義します。他の継承プロパティと同じように継承され、任意のルール（`html` 要素に一致する `:root` を含む）やインライン `style` で設定でき、値の中で他のカスタムプロパティを参照できます。任意の宣言値の中の `var(--name)` と `var(--name, fallback)` は、値が適用される前に置換されます。フォールバックは入れ子にできます。名前の大文字小文字は区別します。参照の循環は、その循環に関わる名前をすべて無効にします。置換に失敗した宣言（フォールバックのない未定義・無効な名前）は捨てられ、前の宣言が残ります。これは CSS の「計算値の時点で無効」（本来は `unset` の値になる）の近似です。
 
 | 名前 | 幅 × 高さ（pt） | 定義 |
 |---|---|---|
@@ -428,7 +442,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 - 表: `border-collapse`、`border-spacing`、`cellspacing` / `cellpadding`、表の `caption`、`colgroup` / `col`、セルの `vertical-align`、`table-layout`、セルの `border-radius`。
 - リスト: `list-style`、`list-style-type`、`ol` の `start`、独自マーカー。
 - 背景: グラデーション（`linear-gradient`、`radial-gradient`、および repeating / conic の各形式）、背景レイヤーの複数指定、`background-attachment`、`background-clip`、`background-origin`、`background-repeat` の `space` と `round`、`background-position` の端からのオフセット形式（`right 10px bottom 20px`）、インライン要素の背景画像。
-- セレクタとルール: 属性セレクタ、擬似クラス、擬似要素、`>` `+` `~`、`@media`、`@import`、`@page` のセレクタとマージンボックス（`:left`、`:right`、`:first`、`@top-center` など）、`@font-face`、`!important` による優先、`inherit` / `initial`、`var()`、`calc()`。
+- セレクタとルール: 属性セレクタ、`:root` 以外の擬似クラス、擬似要素、`>` `+` `~`、`@import`、`@page` のセレクタとマージンボックス（`:left`、`:right`、`:first`、`@top-center` など）、`@font-face`、`!important` による優先、`inherit` / `initial`、`calc()`。width と orientation 以外のメディア特徴と height 系の特徴は一致しません。
 - その他: リモート CSS、リモートのフレーム、リモート画像、SVG、フォーム、JavaScript。
 
 ## 11. 変換オプション

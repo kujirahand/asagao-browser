@@ -18,14 +18,18 @@ func DefaultMedia() Media {
 	return Media{Type: "print", Width: 595.28 / 0.75, Height: 841.89 / 0.75}
 }
 
-// mediaCond is one media feature condition, such as (min-width: 600px).
+// mediaCond is one media feature condition, such as (min-width: 600px)
+// or the range form (400px <= width <= 800px). Width conditions are
+// normalized to an interval [lo, hi] in CSS px with inclusivity flags.
 // A condition whose feature is unknown or whose value does not parse
 // never matches, as CSS requires (the query becomes "not all").
 type mediaCond struct {
-	name string
-	val  float64 // length in CSS px, for width features
-	ori  string  // portrait or landscape, for orientation
-	bad  bool
+	name   string
+	lo, hi float64
+	loInc  bool
+	hiInc  bool
+	ori    string // portrait or landscape, for orientation
+	bad    bool
 }
 
 type mediaQuery struct {
@@ -114,33 +118,137 @@ func parseMediaQuery(s string) mediaQuery {
 	return q
 }
 
+// mediaPx converts a media query length to CSS pixels. em and rem use
+// the initial font size, 16px (12pt); Resolve returns points, so the
+// result is converted back.
+func mediaPx(l Length) float64 {
+	return l.Resolve(12, 12, 0) / 0.75
+}
+
 func parseMediaCond(s string) mediaCond {
+	s = strings.TrimSpace(s)
+	if strings.ContainsAny(s, "<>") {
+		return parseRangeCond(s)
+	}
 	name, val, found := strings.Cut(s, ":")
-	c := mediaCond{name: strings.ToLower(strings.TrimSpace(name))}
+	c := mediaCond{name: strings.ToLower(strings.TrimSpace(name)), loInc: true, hiInc: true}
+	c.hi = 1e30
 	if !found {
 		// A bare feature like (width) tests for a non-zero value.
-		switch c.name {
-		case "width":
-			c.val = -1 // marker: bare width
-		default:
+		if c.name == "width" {
+			c.lo = 0
+			c.loInc = false
+		} else {
 			c.bad = true
 		}
 		return c
 	}
 	val = strings.TrimSpace(val)
 	switch c.name {
-	case "min-width", "max-width", "width":
+	case "min-width":
+		c.name = "width"
 		l, ok := ParseLength(val)
 		if !ok || l.Unit == UnitPercent {
 			c.bad = true
 			return c
 		}
-		// em and rem in media queries use the initial font size, 16px
-		// (12pt); Resolve returns points, so convert back to pixels.
-		c.val = l.Resolve(12, 12, 0) / 0.75
+		c.lo = mediaPx(l)
+	case "max-width":
+		c.name = "width"
+		l, ok := ParseLength(val)
+		if !ok || l.Unit == UnitPercent {
+			c.bad = true
+			return c
+		}
+		c.hi = mediaPx(l)
+	case "width":
+		l, ok := ParseLength(val)
+		if !ok || l.Unit == UnitPercent {
+			c.bad = true
+			return c
+		}
+		c.lo, c.hi = mediaPx(l), mediaPx(l)
 	case "orientation":
 		c.ori = strings.ToLower(val)
 		if c.ori != "portrait" && c.ori != "landscape" {
+			c.bad = true
+		}
+	default:
+		c.bad = true
+	}
+	return c
+}
+
+// parseRangeCond parses the Media Queries 4 range form:
+// (width >= 600px), (600px < width), or (400px <= width <= 800px).
+// Only the width feature is supported.
+func parseRangeCond(s string) mediaCond {
+	c := mediaCond{name: "width", loInc: true, hiInc: true}
+	c.hi = 1e30
+	// Split into [operand, op, operand] or [operand, op, operand, op, operand].
+	var parts []string
+	for len(s) > 0 {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			break
+		}
+		if strings.HasPrefix(s, "<=") || strings.HasPrefix(s, ">=") {
+			parts = append(parts, s[:2])
+			s = s[2:]
+			continue
+		}
+		if s[0] == '<' || s[0] == '>' {
+			parts = append(parts, s[:1])
+			s = s[1:]
+			continue
+		}
+		i := strings.IndexAny(s, "<>")
+		if i < 0 {
+			parts = append(parts, strings.TrimSpace(s))
+			break
+		}
+		parts = append(parts, strings.TrimSpace(s[:i]))
+		s = s[i:]
+	}
+	isOp := func(p string) bool { return p == "<" || p == "<=" || p == ">" || p == ">=" }
+	// bound applies "feature op value" (flip=false) or "value op feature"
+	// (flip=true) to the interval.
+	bound := func(op, valStr string, flip bool) bool {
+		l, ok := ParseLength(valStr)
+		if !ok || l.Unit == UnitPercent {
+			return false
+		}
+		v := mediaPx(l)
+		if flip {
+			op = map[string]string{"<": ">", "<=": ">=", ">": "<", ">=": "<="}[op]
+		}
+		switch op {
+		case ">":
+			c.lo, c.loInc = v, false
+		case ">=":
+			c.lo, c.loInc = v, true
+		case "<":
+			c.hi, c.hiInc = v, false
+		case "<=":
+			c.hi, c.hiInc = v, true
+		}
+		return true
+	}
+	switch {
+	case len(parts) == 3 && isOp(parts[1]):
+		if parts[0] == "width" {
+			if !bound(parts[1], parts[2], false) {
+				c.bad = true
+			}
+		} else if parts[2] == "width" {
+			if !bound(parts[1], parts[0], true) {
+				c.bad = true
+			}
+		} else {
+			c.bad = true
+		}
+	case len(parts) == 5 && isOp(parts[1]) && isOp(parts[3]) && parts[2] == "width":
+		if !bound(parts[1], parts[0], true) || !bound(parts[3], parts[4], false) {
 			c.bad = true
 		}
 	default:
@@ -198,15 +306,22 @@ func (m Media) matchCond(c mediaCond) bool {
 		return false
 	}
 	switch c.name {
-	case "min-width":
-		return m.Width >= c.val
-	case "max-width":
-		return m.Width <= c.val
 	case "width":
-		if c.val < 0 {
-			return m.Width > 0
+		if c.loInc {
+			if m.Width < c.lo {
+				return false
+			}
+		} else if m.Width <= c.lo {
+			return false
 		}
-		return m.Width == c.val
+		if c.hiInc {
+			if m.Width > c.hi {
+				return false
+			}
+		} else if m.Width >= c.hi {
+			return false
+		}
+		return true
 	case "orientation":
 		landscape := m.Width > m.Height && m.Height > 0
 		if c.ori == "landscape" {

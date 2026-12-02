@@ -101,3 +101,28 @@ func TestMediaAttributeFiltersSheet(t *testing.T) {
 		t.Errorf("print color = %v, want #222222 (screen sheet must be skipped)", got)
 	}
 }
+
+func TestMediaRangeSyntax(t *testing.T) {
+	print800 := Media{Type: "print", Width: 800, Height: 1000}
+	tests := []struct {
+		q    string
+		want bool
+	}{
+		{"(width >= 600px)", true},
+		{"(width > 800px)", false},
+		{"(width <= 800px)", true},
+		{"(width < 800px)", false},
+		{"(600px <= width)", true},
+		{"(900px > width)", true},
+		{"(400px <= width <= 800px)", true},
+		{"(400px <= width < 800px)", false},
+		{"(400px < width <= 900px)", true},
+		{"(width >= 40em)", true}, // 640px
+		{"(height >= 600px)", false}, // height features unsupported: not all
+	}
+	for _, tt := range tests {
+		if got := print800.matches(parseMediaQueryList(tt.q)); got != tt.want {
+			t.Errorf("matches(%q) = %v, want %v", tt.q, got, tt.want)
+		}
+	}
+}
