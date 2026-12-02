@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,6 +24,7 @@ import (
 	"gioui.org/app"
 	"gioui.org/f32"
 	"gioui.org/gesture"
+	"gioui.org/io/clipboard"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -500,6 +502,10 @@ func run(w *app.Window, first loadedPage) error {
 					if !st.loading {
 						navigate(it.loc, "", -1)
 					}
+				case intentCopy:
+					// Copy the displayed page's location, not the text
+					// currently being edited in the URL field.
+					gtx.Execute(clipboard.WriteCmd{Data: io.NopCloser(strings.NewReader(st.page.loc))})
 				}
 			}
 			st.pollSelects(gtx)

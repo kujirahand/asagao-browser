@@ -5,12 +5,10 @@ package main
 import (
 	"image"
 	"image/color"
-	"io"
 	"strings"
 
 	"gioui.org/font"
 	"gioui.org/gesture"
-	"gioui.org/io/clipboard"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -43,6 +41,7 @@ const (
 	intentBack toolbarIntentKind = iota + 1
 	intentReload
 	intentGo
+	intentCopy // copy the displayed page's location (the caller knows it)
 )
 
 // menuItem is one row of the popup menu.
@@ -74,7 +73,7 @@ func newToolbar() *toolbarState {
 		items: []*menuItem{
 			{click: new(gesture.Click), label: "戻る", act: intentBack},
 			{click: new(gesture.Click), label: "再読み込み", act: intentReload},
-			{click: new(gesture.Click), label: "URLをコピー", act: 0},
+			{click: new(gesture.Click), label: "URLをコピー", act: intentCopy},
 		},
 	}
 }
@@ -113,8 +112,9 @@ func normalizeLocation(s string) (string, bool) {
 }
 
 // poll reads the toolbar's input for this frame and returns the action
-// to run, if any. Copying the URL is handled here directly because it
-// needs nothing from the navigation state.
+// to run, if any. Every action is returned as an intent: the caller
+// owns the navigation state (and the displayed page's location, which
+// is what "Copy URL" must copy — not the text being edited).
 func (tb *toolbarState) poll(gtx layout.Context) (toolbarIntent, bool) {
 	for {
 		ev, ok := tb.urlEd.Update(gtx)
@@ -171,10 +171,6 @@ func (tb *toolbarState) poll(gtx layout.Context) (toolbarIntent, bool) {
 					continue
 				}
 				tb.open = false
-				if it.act == 0 { // URLをコピー
-					gtx.Execute(clipboard.WriteCmd{Data: io.NopCloser(strings.NewReader(tb.urlEd.Text()))})
-					continue
-				}
 				return toolbarIntent{kind: it.act}, true
 			}
 		}
