@@ -98,10 +98,10 @@ type imgInfo struct {
 }
 
 type cellr struct {
-	r    rune
-	st   *css.Style
-	img  *imgBox
-	ctrl *ctrlBox
+	r        rune
+	st       *css.Style
+	img      *imgBox
+	ctrl     *ctrlBox
 	bg       *css.Color // inline background from seg, nil for none
 	href     string
 	linkNode *dom.Node
@@ -474,12 +474,14 @@ func (l *layouter) advance(c cellr) float64 {
 		return c.ctrl.w
 	}
 	r := runeOf(c.r)
-	if text.IsEmojiJoiner(r) {
-		return 0
-	}
 	face := l.faceForRune(c.st, r)
-	if em := l.fonts.EmojiFor(face, r); em != nil {
-		return em.Advance(r, c.st.FontSize.Value)
+	if l.opt.ColorEmoji {
+		if text.IsEmojiJoiner(r) {
+			return 0
+		}
+		if em := l.fonts.EmojiFor(face, r); em != nil {
+			return em.Advance(r, c.st.FontSize.Value)
+		}
 	}
 	return face.Advance(r, c.st.FontSize.Value)
 }

@@ -648,6 +648,13 @@ func (b *builder) textItem(ops *op.Ops, it layout.TextItem) {
 	col := toNRGBA(it.Color)
 	var p clip.Path
 	started := false
+	flush := func() {
+		if started {
+			p.Close()
+			paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
+			started = false
+		}
+	}
 	for _, ch := range it.Text {
 		if ch < 0x20 {
 			continue
@@ -656,9 +663,8 @@ func (b *builder) textItem(ops *op.Ops, it layout.TextItem) {
 			continue
 		}
 		if em := b.fonts.EmojiFor(face, ch); em != nil {
-			if g := em.Glyph(ch); g != nil {
-				b.emojiGlyph(ops, g, penX, it.Y, it.Size)
-			}
+			flush()
+			b.emojiGlyph(ops, em.Glyph(ch), penX, it.Y, it.Size)
 			penX += em.Advance(ch, it.Size)
 			continue
 		}
@@ -699,10 +705,7 @@ func (b *builder) textItem(ops *op.Ops, it layout.TextItem) {
 		}
 		penX += face.Advance(ch, it.Size)
 	}
-	if started {
-		p.Close()
-		paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
-	}
+	flush()
 	if it.Underline {
 		w := penX - it.X
 		th := max(it.Size/18, 0.5)
@@ -937,6 +940,7 @@ func layoutPage(doc *dom.Document, baseDir string, fonts *text.FontSet, continuo
 		PageWidth:  a4Width,  // A4
 		PageHeight: a4Height, // A4 fallback for empty documents and framesets
 		Continuous: continuous,
+		ColorEmoji: true,
 		BaseDir:    baseDir,
 		RootDir:    baseDir,
 	}

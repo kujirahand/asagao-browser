@@ -310,6 +310,10 @@ func (e *EmojiFont) load(gid uint16, depth int) *EmojiGlyph {
 		}
 		return e.load(binary.BigEndian.Uint16(b[8:]), depth+1)
 	case "png ":
+		cfg, err := png.DecodeConfig(bytes.NewReader(b[8:]))
+		if err != nil || cfg.Width > 512 || cfg.Height > 512 {
+			return nil
+		}
 		img, err := png.Decode(bytes.NewReader(b[8:]))
 		if err != nil {
 			return nil
@@ -370,7 +374,7 @@ func (s *FontSet) EmojiFor(face *Face, r rune) *EmojiFont {
 	if !isEmojiRune(r) || (face != nil && face.GlyphID(r) != 0) {
 		return nil
 	}
-	if e := s.Emoji(); e.Has(r) {
+	if e := s.Emoji(); e.Glyph(r) != nil {
 		return e
 	}
 	return nil

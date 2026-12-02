@@ -21,6 +21,8 @@ type Options struct {
 	// Continuous lays out the outer document on one page sized to its flow.
 	// PageHeight remains the fallback for an empty document and for framesets.
 	Continuous bool
+	// ColorEmoji enables bitmap emoji metrics for the screen renderer.
+	ColorEmoji bool
 	// NoRepeatThead disables repeated table headings on continuation pages.
 	NoRepeatThead                                    bool
 	Warn                                             *warn.Collector

@@ -151,6 +151,7 @@ func layoutFrameDoc(src, dir string, fonts *text.FontSet, opt Options, scale, w,
 		Scale:      scale,
 
 		AllowExternalFiles: opt.AllowExternalFiles,
+		ColorEmoji:         opt.ColorEmoji,
 		depth:              opt.depth + 1,
 		frames:             opt.frames,
 		work:               opt.work,

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"gioui.org/op"
+	"gioui.org/op/paint"
 
 	"github.com/kujirahand/html2pdf-go/internal/dom"
 	"github.com/kujirahand/html2pdf-go/internal/layout"
@@ -126,4 +127,24 @@ func TestTextItemEmptyOutlineDoesNotBreakOps(t *testing.T) {
 	// 空白のみのテキスト（アウトラインが空）を描いた後に別のパスを描いても panic しないこと
 	b.textItem(&ops, layout.TextItem{Text: "   ", X: 10, Y: 20, Size: 12})
 	b.textItem(&ops, layout.TextItem{Text: "hello", X: 10, Y: 40, Size: 12})
+}
+
+func TestTextItemMixedOutlineAndEmoji(t *testing.T) {
+	fonts, err := defaultRenderer.fontSet()
+	if err != nil {
+		t.Skipf("fonts unavailable: %v", err)
+	}
+	b := &builder{
+		fonts:    fonts,
+		glyphs:   map[glyphKey][]text.Segment{},
+		emojiOps: map[*text.EmojiGlyph]paint.ImageOp{},
+	}
+	if fonts.Emoji().Glyph('🔍') == nil {
+		t.Skip("no sbix bitmap for magnifying glass")
+	}
+	var ops op.Ops
+	b.textItem(&ops, layout.TextItem{Text: "A🔍B", X: 10, Y: 20, Size: 16})
+	if len(b.emojiOps) != 1 {
+		t.Fatal("expected a bitmap alongside the text outlines")
+	}
 }
