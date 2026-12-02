@@ -43,3 +43,17 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: just test
         run: just test
+
+  test-js:
+    # asagao_js タグ付きのビルドとテスト。GUI 依存のないパッケージだけが対象
+    # （cmd/gio-viewer は browser タグの外）なので、フォントや just は不要。
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build with asagao_js
+        run: go build -tags asagao_js ./...
+      - name: Test with asagao_js
+        run: go test -tags asagao_js ./...
