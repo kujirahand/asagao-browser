@@ -180,8 +180,7 @@ func Convert(src []byte, w io.Writer, opts *Options) error {
 	if err != nil {
 		return err
 	}
-	styles := css.ComputeStylesW(doc, sheets, wc)
-	lay, margins, err := preparedLayout(opts, styles.Page, wc)
+	styles, lay, margins, err := computePrintStyles(doc, sheets, opts, wc)
 	if err != nil {
 		return err
 	}
@@ -192,6 +191,32 @@ func Convert(src []byte, w io.Writer, opts *Options) error {
 	layout.WarnMissingGlyphs(pages, fonts, wc)
 	pagesetup.AddBands(pages, fonts, opts.pageSetup().WithMargins(margins), doc.Title)
 	return render.RenderDocument(pages, fonts, opts.BaseDir, opts.AllowExternalFiles, w, render.Options{Title: firstNonempty(opts.Title, doc.Title), Author: firstNonempty(opts.Author, doc.Author), Subject: firstNonempty(opts.Subject, doc.Subject), Keywords: doc.Keywords, NoBookmarks: opts.NoBookmarks})
+}
+
+// computePrintStyles resolves the page setup first (from the top-level
+// @page rules) so the media environment used for @media blocks and media
+// attributes can be the page's content-box size in CSS pixels, and then
+// computes the document styles against that environment.
+func computePrintStyles(doc *dom.Document, sheets []css.Sheet, opts *Options, wc *warn.Collector) (*css.Computed, layout.Options, [4]float64, error) {
+	texts := make([]string, len(sheets))
+	for i, sh := range sheets {
+		texts[i] = sh.Text
+	}
+	lay, margins, err := preparedLayout(opts, css.ParsePage(texts), wc)
+	if err != nil {
+		return nil, layout.Options{}, margins, err
+	}
+	scale := opts.Scale
+	if scale <= 0 {
+		scale = 1
+	}
+	media := css.Media{
+		Type:   "print",
+		Width:  (lay.PageWidth - margins[css.Left] - margins[css.Right]) / 0.75 / scale,
+		Height: (lay.PageHeight - margins[css.Top] - margins[css.Bottom]) / 0.75 / scale,
+	}
+	styles := css.ComputeStylesOpts(doc, sheets, wc, css.ComputeOptions{Media: media})
+	return styles, lay, margins, nil
 }
 
 // ConvertFile reads the HTML file at htmlPath and writes the PDF to pdfPath.
@@ -257,8 +282,7 @@ func ConvertPNG(src []byte, opts *Options, scale float64) ([][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	styles := css.ComputeStylesW(doc, sheets, wc)
-	lay, margins, err := preparedLayout(opts, styles.Page, wc)
+	styles, lay, margins, err := computePrintStyles(doc, sheets, opts, wc)
 	if err != nil {
 		return nil, err
 	}

@@ -59,7 +59,11 @@ func layoutFrameFiles(t *testing.T, files map[string]string, main string) []*Pag
 	if err != nil {
 		t.Fatal(err)
 	}
-	pages, err := Layout(doc, css.ComputeStyles(doc, sheets), fonts, Options{PageWidth: 400, PageHeight: 300, BaseDir: dir})
+	texts := make([]string, len(sheets))
+	for i, sh := range sheets {
+		texts[i] = sh.Text
+	}
+	pages, err := Layout(doc, css.ComputeStyles(doc, texts), fonts, Options{PageWidth: 400, PageHeight: 300, BaseDir: dir})
 	if err != nil {
 		t.Fatal(err)
 	}

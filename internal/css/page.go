@@ -24,6 +24,19 @@ type Page struct {
 
 // merge applies o on top of p. A size in o replaces p's size entirely.
 // Margin sides in o replace those sides only.
+// ParsePage extracts the top-level @page settings from stylesheet
+// texts, without computing any styles. Callers that need the page size
+// before they can fix the media environment (see ComputeStylesOpts)
+// use it to break the dependency cycle.
+func ParsePage(stylesheetText []string) Page {
+	var pg Page
+	for _, t := range stylesheetText {
+		_, p := parseSheetW(t, nil)
+		pg.merge(p)
+	}
+	return pg
+}
+
 func (p *Page) merge(o Page) {
 	if o.HasSize {
 		p.HasSize = true
