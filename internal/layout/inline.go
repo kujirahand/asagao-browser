@@ -714,7 +714,7 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 	if l.err != nil {
 		return 0, 0
 	}
-	sum := st.Display == "table-row"
+	sum := st.Display == "table-row" || isFlexDisplay(st.Display)
 	var run []*dom.Node
 	add := func(a, b float64) {
 		if sum {

@@ -32,7 +32,8 @@ func TestConversionWarnings(t *testing.T) {
 	if !bytes.Equal(with.Bytes(), without.Bytes()) {
 		t.Fatal("warnings changed PDF")
 	}
-	want := map[string]int{"css-property:position": 2, "css-value:display: flex": 1, "css-at-rule:@media": 1, "html-attribute:td[align]": 1, "remote-resource:https://example.test/a.css": 1, "remote-resource:https://example.test/a.png": 1, "image-decode:bad.png": 1, "missing-glyph:U+10FFFF": 1}
+	// display:flex and @media are supported now, so they no longer warn.
+	want := map[string]int{"css-property:position": 2, "html-attribute:td[align]": 1, "remote-resource:https://example.test/a.css": 1, "remote-resource:https://example.test/a.png": 1, "image-decode:bad.png": 1, "missing-glyph:U+10FFFF": 1}
 	for _, w := range got {
 		delete(want, w.Kind+":"+w.Key)
 		if w.Key == "position" && w.Count != 2 {

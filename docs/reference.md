@@ -14,9 +14,9 @@ This manual lists what html2pdf-go supports. Everything here is taken from the s
 - `@import` is skipped, in external CSS files too.
 - `<script>` is dropped, and no JavaScript runs.
 - CSS comments (`/* ... */`) are stripped. Unknown properties and invalid values are silently ignored.
-- At-rule blocks (`@media`, `@font-face`, `@keyframes`, ...) are skipped entirely, including the rules nested inside them. An unnamed `@page` rule is the exception: its `size` and `margin` (including `margin-top`, `margin-right`, `margin-bottom`, and `margin-left`) are applied, and margin boxes nested inside it are skipped. See "Page box (`@page`)" below.
+- At-rule blocks (`@font-face`, `@keyframes`, ...) are skipped entirely, including the rules nested inside them. `@media` is the exception: matching blocks apply (see "Media queries (`@media`)" below), and so is an unnamed `@page` rule: its `size` and `margin` (including `margin-top`, `margin-right`, `margin-bottom`, and `margin-left`) are applied, and margin boxes nested inside it are skipped. See "Page box (`@page`)" below.
 - `!important` is stripped from the value but has **no effect** on priority.
-- The keywords `inherit`, `initial` and `unset`, `var()` and `calc()` are not supported.
+- The keywords `inherit`, `initial` and `unset`, and `calc()` are not supported. Custom properties (`--name`) and `var()` are supported; see "Custom properties (`var()`)" below.
 
 ### Page box (`@page`)
 
@@ -74,6 +74,20 @@ An empty `PageSize` and a margin of 0 are unspecified, not an explicit A4 or an 
 `Options.Landscape` / `-landscape` swaps the page once and wins over an `@page` `portrait` or `landscape` keyword. When it is left false, an `@page` `landscape` keyword still applies. Setting both `PageWidth` and `PageHeight` uses those dimensions as given and ignores `Landscape` and an `@page` `size`.
 
 Named pages and page selectors (`@page :left`, `:right`, `:first`, `:blank`, or a named page) are ignored. Nested margin boxes (`@top-center`, `@bottom-left`, and the others) are skipped; they do not draw headers or footers and do not stop conversion. An `@page` rule nested inside another at-rule, such as `@media`, is not read. A frame document is still laid out in its cell with no page margin; its own `@page` rule is not applied.
+
+## Media queries (`@media`)
+
+`@media` blocks are evaluated against the output medium and apply when they match; `@media` blocks may nest, and a stylesheet's `media` attribute is honored the same way. The environment is fixed per output path:
+
+- PDF and PNG output: type `print`, width and height of the page's content box (the page minus its margins) in CSS px.
+- The GUI viewer: type `screen`, the A4 width in CSS px.
+- A frame document: type `screen` in continuous layout, otherwise `print`, sized by the frame's cell.
+
+Supported query syntax: media types (`screen`, `print`, `all`, and unknown types, which never match except under `not`), `only` and `not` prefixes, `and` chains, comma-separated lists, and the features `width`, `min-width`, `max-width` and `orientation`, including the Media Queries 4 range forms `(width >= 600px)` and `(400px <= width <= 800px)`. Lengths in `em` and `rem` use the initial font size of 16px. Any other feature (including all height features) makes its query never match, as CSS prescribes for unknown features.
+
+## Custom properties (`var()`)
+
+Declarations whose name starts with `--` define custom properties. They inherit like other inherited properties, can be set by any rule (including `:root`, which matches the `html` element) or an inline `style`, and their values may reference other custom properties. `var(--name)` and `var(--name, fallback)` in any declaration value are substituted before the value is applied; fallbacks may nest. Names are case-sensitive. A reference cycle makes every name in the cycle invalid, and a declaration whose substitution fails (an undefined or invalid name without a fallback) is dropped, leaving earlier declarations in place — an approximation of CSS's "invalid at computed-value time", which would use the `unset` value instead.
 
 | Name | Width × height (pt) | Definition |
 |---|---|---|
@@ -277,9 +291,17 @@ Any property not listed here is ignored.
 
 | Property | Values | Notes |
 |---|---|---|
-| `display` | any keyword | Layout recognizes `none`, `block`, `list-item`, `table`, `table-row-group`, `table-row`, `table-cell`, `table-caption`. Every other value (`inline`, `inline-block`, `flex`, `grid`, ...) is treated as inline. Not validated. |
+| `display` | any keyword | Layout recognizes `none`, `block`, `list-item`, `table`, `table-row-group`, `table-row`, `table-cell`, `table-caption`, `flex` and `inline-flex` (laid out as a block-level flex container; the engine has no atomic inline boxes). Every other value (`inline`, `inline-block`, `grid`, ...) is treated as inline. Not validated. |
 | `float` | `none`, `left`, `right` | Not inherited. A floated element is laid out as a block (an `img` as a box of its size; with no `width`, other elements shrink to fit their content) and moves to the left or right edge of its container, below earlier floats that leave it no room. Lines of following text and inline content narrow beside it; a line whose first word does not fit moves below the float. A float does not add to its parent's height, but it extends the page. Floats inside a table cell stay in that cell. Not supported: a floated `input`, `select`, `textarea`, `button` or `iframe` (laid out inline), and block boxes, tables and `iframe`s beside a float (they overlap it; only their text wraps). |
 | `clear` | `none`, `left`, `right`, `both` | Not inherited. On a block-level element, moves it below the floats on the named side(s). Ignored on inline elements. |
+| `flex-direction` | `row`, `row-reverse`, `column`, `column-reverse` | On a flex container. Not inherited. In the column direction, items stack at their natural heights. |
+| `flex-wrap` | `nowrap`, `wrap`, `wrap-reverse` | On a flex container. Not inherited. |
+| `flex` | `none`, `auto`, `initial`, or grow/shrink numbers and a basis | Shorthand for `flex-grow`, `flex-shrink` and `flex-basis`. A lone number sets the grow factor with basis `0%`. Not inherited. |
+| `flex-grow`, `flex-shrink` | number | Free space is distributed in proportion to `flex-grow`; a deficit is taken in proportion to `flex-shrink` × basis, and no item shrinks below its min-content size (its min-content width in a row; in a column with a definite container height, its min-content height). Not inherited. |
+| `flex-basis` | length, `auto`, `content` | The item's base size before flexing; `auto` uses the `width` or the content. Not inherited. |
+| `justify-content` | `flex-start`, `flex-end`, `center`, `space-between`, `space-around`, `space-evenly` | `start`/`left` read as `flex-start`, `end`/`right` as `flex-end`. Row direction only; auto margins absorb free space first. Not inherited. |
+| `align-items`, `align-self` | `stretch`, `flex-start`, `flex-end`, `center`, `baseline` | `baseline` reads as `flex-start`. `align-self: auto` uses the container's `align-items`. Not inherited. |
+| `gap`, `row-gap`, `column-gap` | length, `normal` | Spacing between flex items and flex lines. Not inherited. |
 | `font-size` | length, or `xx-small` `x-small` `small` `medium` `large` `x-large` `xx-large` `smaller` `larger` | Keywords: 9, 10, 13, 16, 18, 24, 32px; `smaller` = 0.8333em, `larger` = 1.2em. A unitless number or negative value is ignored. Inherited. |
 | `font-weight` | `bold`, `bolder`, `normal`, `lighter`, number | `bold`/`bolder` = 700, `normal`/`lighter` = 400. A number of 700 or more is drawn bold, otherwise regular. Inherited. |
 | `font-style` | `normal`, `italic`, `oblique` | Inherited. `oblique` uses the same face as `italic`. |
@@ -294,7 +316,7 @@ Any property not listed here is ignored.
 | `text-align` | `left`, `right`, `center` | `justify` and `start` become `left`; `end` becomes `right`. Inherited. Also centers a table narrower than its container. |
 | `text-decoration`, `text-decoration-line` | contains `underline` or `none` | Only underline is supported; `line-through` and `overline` are ignored. Inherited. |
 | `line-height` | `normal`, number, length | A number is a multiplier of the font size; a length (including `%`) is absolute. Inherited. |
-| `margin` | 1–4 lengths, `auto` | `auto` is treated as 0 (no automatic centering). Negative values allowed. |
+| `margin` | 1–4 lengths, `auto` | `auto` is treated as 0 (no automatic centering), except in flex layout, where auto margins absorb free space. Negative values allowed. |
 | `margin-top`, `margin-right`, `margin-bottom`, `margin-left` | length, `auto` | Longhands of `margin`. |
 | `padding` | 1–4 lengths | Negative values are treated as 0. |
 | `padding-top`, `padding-right`, `padding-bottom`, `padding-left` | length | Longhands of `padding`. |
@@ -416,11 +438,11 @@ The initial font size is 16px (12pt). Elements not covered by these rules (for e
 
 - Fonts and text: `font` shorthand, `letter-spacing`, `word-spacing`, `text-indent`, `text-transform`, `white-space`, `vertical-align`, `text-shadow`, `line-through` / `overline`, `justify` alignment, `widows`, `orphans`.
 - Box: `height` (except on `iframe`, on `img`, and as a minimum row height on a table cell), `min-width`, `max-width`, `min-height`, `max-height`, `box-sizing`, `overflow`, `outline`, `box-shadow`, `opacity`, `visibility`, `margin: auto` centering.
-- Layout: `position` (`absolute`, `fixed`, `relative`, `sticky`), `z-index`, flex, grid, multi-column, `inline-block` behavior.
+- Layout: `position` (`absolute`, `fixed`, `relative`, `sticky`), `z-index`, grid, multi-column, `inline-block` behavior. Flexbox is supported (see the property table) except `order`, `align-content`, wrapping in the column direction, and true baseline alignment.
 - Tables: `border-collapse`, `border-spacing`, `cellspacing`/`cellpadding`, table `caption`, `colgroup`/`col`, `vertical-align` in cells, `table-layout`, `border-radius` on cells.
 - Lists: `list-style`, `list-style-type`, `ol start`, custom markers.
 - Backgrounds: gradients (`linear-gradient`, `radial-gradient`, and the repeating and conic forms), more than one background layer, `background-attachment`, `background-clip`, `background-origin`, `background-repeat` of `space` and `round`, the edge-offset form of `background-position` (`right 10px bottom 20px`), and background images on inline elements.
-- Selectors and rules: attribute selectors, pseudo-classes, pseudo-elements, `>` `+` `~`, `@media`, `@import`, `@page` selectors and margin boxes (`:left`, `:right`, `:first`, `@top-center`, ...), `@font-face`, `!important` priority, `inherit`/`initial`, `var()`, `calc()`.
+- Selectors and rules: attribute selectors, pseudo-classes other than `:root`, pseudo-elements, `>` `+` `~`, `@import`, `@page` selectors and margin boxes (`:left`, `:right`, `:first`, `@top-center`, ...), `@font-face`, `!important` priority, `inherit`/`initial`, `calc()`. Media features other than width and orientation, and height features, never match.
 - Other: remote CSS, remote frames, remote images, SVG, forms, JavaScript.
 
 ## 11. Conversion options

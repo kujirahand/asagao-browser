@@ -112,10 +112,27 @@ func ComputeStyles(doc *dom.Document, stylesheetText []string) *Computed {
 }
 
 func ComputeStylesW(doc *dom.Document, stylesheetText []string, w *warn.Collector) *Computed {
+	return ComputeStylesOpts(doc, SheetsOf(stylesheetText), w, ComputeOptions{Media: DefaultMedia()})
+}
+
+// ComputeOptions carries the environment stylesheets are evaluated
+// against.
+type ComputeOptions struct {
+	Media Media
+}
+
+// ComputeStylesOpts is ComputeStylesW with resolved Sheets (each may
+// carry a media attribute) and an explicit media environment. Sheets
+// whose media attribute does not match the environment are skipped, and
+// @media blocks are evaluated against it.
+func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opts ComputeOptions) *Computed {
 	c := &Computed{styles: map[*dom.Node]*Style{}}
 	var author []rule
-	for _, t := range stylesheetText {
-		rules, pg := parseSheetW(t, w)
+	for _, sh := range sheets {
+		if sh.Media != "" && !opts.Media.matches(parseMediaQueryList(sh.Media)) {
+			continue
+		}
+		rules, pg := parseSheetEnv(sh.Text, w, &opts.Media)
 		author = append(author, rules...)
 		c.Page.merge(pg)
 	}
@@ -147,11 +164,63 @@ func ComputeStylesW(doc *dom.Document, stylesheetText []string, w *warn.Collecto
 				s.Height = &l
 			}
 		}
+		var uaDecls, authorDecls, inlineDecls []decl
 		for _, m := range matchRules(uaRules, n) {
-			for _, d := range m.decls {
-				s.apply(d.prop, d.val, pfs)
+			uaDecls = append(uaDecls, m.decls...)
+		}
+		for _, m := range matchRules(author, n) {
+			authorDecls = append(authorDecls, m.decls...)
+		}
+		if inline, ok := n.Attr["style"]; ok {
+			inlineDecls = parseDecls(strings.TrimSpace(inline))
+			for _, d := range inlineDecls {
+				checkDecl(d, w)
 			}
 		}
+		// Custom properties resolve first, against the node's full map,
+		// so ordinary declarations can substitute var() against the
+		// final values regardless of declaration order.
+		var own []decl
+		for _, ds := range [][]decl{uaDecls, authorDecls, inlineDecls} {
+			for _, d := range ds {
+				if strings.HasPrefix(d.prop, "--") {
+					own = append(own, d)
+				}
+			}
+		}
+		s.customs = resolveCustoms(parent.customs, own)
+		// invalid tracks longhands whose current winning declaration
+		// failed var() substitution: such a declaration is "invalid at
+		// computed-value time", so the property falls to its unset
+		// value (inherited or initial) instead of keeping an earlier
+		// declaration. A later successful declaration clears the mark.
+		invalid := map[string]bool{}
+		applyDecls := func(ds []decl) {
+			for _, d := range ds {
+				if strings.HasPrefix(d.prop, "--") {
+					continue
+				}
+				v := d.val
+				if indexVarFunc(v) >= 0 {
+					nv, ok := substituteVars(v, func(name string) (string, bool) {
+						val, ok := s.customs[name]
+						return val, ok
+					}, 0)
+					if !ok {
+						for _, lh := range expandProp(d.prop) {
+							invalid[lh] = true
+						}
+						continue
+					}
+					v = nv
+				}
+				for _, lh := range expandProp(d.prop) {
+					invalid[lh] = false
+				}
+				s.apply(d.prop, v, pfs)
+			}
+		}
+		applyDecls(uaDecls)
 		// HTML UA rule: dialog:not([open]) { display: none }, dialog[open] { display: block }.
 		if n.Tag == "dialog" {
 			if _, open := n.Attr["open"]; open {
@@ -168,15 +237,32 @@ func ComputeStylesW(doc *dom.Document, stylesheetText []string, w *warn.Collecto
 				s.BackgroundColor = &c
 			}
 		}
-		for _, m := range matchRules(author, n) {
-			for _, d := range m.decls {
-				s.apply(d.prop, d.val, pfs)
+		applyDecls(authorDecls)
+		applyDecls(inlineDecls)
+		// Restore the unset value of every property whose winning
+		// declaration was invalid at computed-value time.
+		unset := false
+		for _, bad := range invalid {
+			if bad {
+				unset = true
+				break
 			}
 		}
-		if inline, ok := n.Attr["style"]; ok {
-			for _, d := range parseDecls(strings.TrimSpace(inline)) {
-				checkDecl(d, w)
-				s.apply(d.prop, d.val, pfs)
+		if unset {
+			inh := inheritFrom(parent)
+			var def *Style
+			for lh, bad := range invalid {
+				if !bad {
+					continue
+				}
+				if inheritedProp(lh) {
+					s.copyLonghand(inh, lh)
+				} else {
+					if def == nil {
+						def = defaultStyle()
+					}
+					s.copyLonghand(def, lh)
+				}
 			}
 		}
 		s.finish()
@@ -186,7 +272,13 @@ func ComputeStylesW(doc *dom.Document, stylesheetText []string, w *warn.Collecto
 		}
 	}
 	if doc != nil && doc.Body != nil {
-		walk(doc.Body, root)
+		// Start at the document element, not at body, so :root rules and
+		// custom properties declared on html reach the whole tree.
+		start := doc.Body
+		for start.Parent != nil && !start.Parent.IsText() {
+			start = start.Parent
+		}
+		walk(start, root)
 	}
 	return c
 }

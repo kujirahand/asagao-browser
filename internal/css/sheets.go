@@ -21,18 +21,35 @@ func IsURL(ref string) bool {
 	return strings.HasPrefix(ref, "//") || urlScheme.MatchString(ref)
 }
 
-// ResolveSheets returns the text of doc's stylesheets in document order,
-// ready for ComputeStyles. Linked sheets are read from the local file system,
+// Sheet is one resolved stylesheet: its text and the media attribute of
+// the element that referenced it (empty means all media).
+type Sheet struct {
+	Text  string
+	Media string
+}
+
+// SheetsOf wraps plain stylesheet texts as Sheets with no media
+// restriction.
+func SheetsOf(texts []string) []Sheet {
+	out := make([]Sheet, len(texts))
+	for i, t := range texts {
+		out[i] = Sheet{Text: t}
+	}
+	return out
+}
+
+// ResolveSheets returns doc's stylesheets in document order, ready for
+// ComputeStyles. Linked sheets are read from the local file system,
 // relative paths resolved against baseDir. Unless allowExternal is set, a
 // sheet must lie inside rootDir (see filex.ReadUnder); rootDir is the
 // outermost document's directory, so a frame document may use sheets from
 // anywhere in the same tree. Links that are URLs rather than file paths (see
 // IsURL) are ignored. A local file that cannot be read is an error.
-func ResolveSheets(doc *dom.Document, baseDir, rootDir string, allowExternal bool) ([]string, error) {
-	var out []string
+func ResolveSheets(doc *dom.Document, baseDir, rootDir string, allowExternal bool) ([]Sheet, error) {
+	var out []Sheet
 	for _, s := range doc.Sheets {
 		if s.Href == "" {
-			out = append(out, s.Text)
+			out = append(out, Sheet{Text: s.Text, Media: s.Media})
 			continue
 		}
 		if IsURL(s.Href) || filex.IsNetworkPath(s.Href) {
@@ -46,7 +63,7 @@ func ResolveSheets(doc *dom.Document, baseDir, rootDir string, allowExternal boo
 		if err != nil {
 			return nil, fmt.Errorf("css: read stylesheet: %w", err)
 		}
-		out = append(out, string(data))
+		out = append(out, Sheet{Text: string(data), Media: s.Media})
 	}
 	return out, nil
 }

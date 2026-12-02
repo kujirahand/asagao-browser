@@ -14,9 +14,9 @@
 - `@import` はスキップされます（外部 CSS ファイルの中でも同じです）。
 - `<script>` は破棄され、JavaScript は実行されません。
 - CSS コメント（`/* ... */`）は除去されます。未知のプロパティや不正な値は黙って無視されます。
-- アットルールのブロック（`@media`、`@font-face`、`@keyframes` など）は、中に入れ子になったルールも含めて丸ごと読み飛ばされます。例外は名前のない `@page` 規則で、その `size` と `margin`（`margin-top`、`margin-right`、`margin-bottom`、`margin-left` を含む）は適用され、中のマージンボックスは読み飛ばされます。下記の「ページボックス（`@page`）」を参照してください。
+- アットルールのブロック（`@font-face`、`@keyframes` など）は、中に入れ子になったルールも含めて丸ごと読み飛ばされます。例外が `@media`（一致したブロックが適用されます。下記の「メディアクエリ（`@media`）」を参照）と、名前のない `@page` 規則で、その `size` と `margin`（`margin-top`、`margin-right`、`margin-bottom`、`margin-left` を含む）は適用され、中のマージンボックスは読み飛ばされます。下記の「ページボックス（`@page`）」を参照してください。
 - `!important` は値から取り除かれますが、優先順位には**影響しません**。
-- キーワード `inherit`・`initial`・`unset`、`var()`、`calc()` は未対応です。
+- キーワード `inherit`・`initial`・`unset` と `calc()` は未対応です。カスタムプロパティ（`--name`）と `var()` には対応しています（下記の「カスタムプロパティ（`var()`）」を参照）。
 
 ### ページボックス（`@page`）
 
@@ -74,6 +74,20 @@
 `Options.Landscape` / `-landscape` はページを一度だけ入れ替え、`@page` の `portrait` または `landscape` より優先します。false のままなら、`@page` の `landscape` は適用されます。`PageWidth` と `PageHeight` を両方指定すると、その寸法をそのまま使い、`Landscape` と `@page` の `size` は無視します。
 
 名前付きページとページセレクタ（`@page :left`、`:right`、`:first`、`:blank`、名前付きページ）は無視します。入れ子のマージンボックス（`@top-center`、`@bottom-left` など）は読み飛ばします。ヘッダーやフッターは描かず、変換も止めません。`@media` など別のアットルールの中にある `@page` は読みません。フレーム文書はこれまでどおりセルの大きさ・余白 0 でレイアウトされ、その文書自身の `@page` は適用しません。
+
+## メディアクエリ（`@media`）
+
+`@media` ブロックは出力メディアに対して評価され、一致したものが適用されます。`@media` は入れ子にでき、スタイルシートの `media` 属性も同じように扱います。環境は出力経路ごとに固定です。
+
+- PDF・PNG 出力: 種別 `print`、幅と高さはページの内容ボックス（ページから余白を除いた部分）の CSS px。
+- GUI ビューア: 種別 `screen`、幅は A4 の CSS px。
+- フレーム文書: 連続レイアウトでは `screen`、それ以外は `print` で、大きさはフレームのセル。
+
+対応するクエリ構文は、メディア種別（`screen`・`print`・`all` と、不明な種別＝`not` の下でだけ一致）、`only` と `not` の前置、`and` の連結、カンマ区切りのリスト、特徴 `width`・`min-width`・`max-width`・`orientation` で、Media Queries 4 の範囲形式 `(width >= 600px)` や `(400px <= width <= 800px)` も含みます。`em` と `rem` の長さは初期フォントサイズ 16px で解釈します。それ以外の特徴（height 系をすべて含む）は、そのクエリを決して一致させません（不明な特徴に対する CSS の規定どおり）。
+
+## カスタムプロパティ（`var()`）
+
+`--` で始まる名前の宣言がカスタムプロパティを定義します。他の継承プロパティと同じように継承され、任意のルール（`html` 要素に一致する `:root` を含む）やインライン `style` で設定でき、値の中で他のカスタムプロパティを参照できます。任意の宣言値の中の `var(--name)` と `var(--name, fallback)` は、値が適用される前に置換されます。フォールバックは入れ子にできます。名前の大文字小文字は区別します。参照の循環は、その循環に関わる名前をすべて無効にします。置換に失敗した宣言（フォールバックのない未定義・無効な名前）は捨てられ、前の宣言が残ります。これは CSS の「計算値の時点で無効」（本来は `unset` の値になる）の近似です。
 
 | 名前 | 幅 × 高さ（pt） | 定義 |
 |---|---|---|
@@ -277,9 +291,17 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 
 | プロパティ | 値 | 備考 |
 |---|---|---|
-| `display` | 任意のキーワード | レイアウトが認識するのは `none`、`block`、`list-item`、`table`、`table-row-group`、`table-row`、`table-cell`、`table-caption`。それ以外の値（`inline`、`inline-block`、`flex`、`grid` など）はすべてインライン扱い。値の検証はありません。 |
+| `display` | 任意のキーワード | レイアウトが認識するのは `none`、`block`、`list-item`、`table`、`table-row-group`、`table-row`、`table-cell`、`table-caption`、`flex`、`inline-flex`（ブロックレベルの flex コンテナとしてレイアウト。エンジンには atomic なインラインボックスがありません）。それ以外の値（`inline`、`inline-block`、`grid` など）はすべてインライン扱い。値の検証はありません。 |
 | `float` | `none`, `left`, `right` | 継承されません。float した要素はブロックとしてレイアウトされ（`img` はその大きさのボックス、`width` が無いほかの要素は内容に合わせて縮みます）、コンテナの左端または右端に寄ります。前の float で場所が足りなければその下に置かれます。後続のテキストやインライン内容は float の脇で幅が狭まり、先頭の単語が収まらない行は float の下へ送られます。float は親の高さを増やしませんが、ページの長さには含まれます。テーブルセル内の float はそのセルの中に収まります。未対応: `input`・`select`・`textarea`・`button`・`iframe` の float（インライン扱い）、float の脇に置かれたブロックボックス・テーブル・`iframe`（float と重なり、テキストだけが回り込みます）。 |
 | `clear` | `none`, `left`, `right`, `both` | 継承されません。ブロックレベルの要素を、指定した側の float の下へ送ります。インライン要素では無視されます。 |
+| `flex-direction` | `row`、`row-reverse`、`column`、`column-reverse` | flex コンテナ用。継承されません。column 方向ではアイテムが自然な高さで縦に積まれます。 |
+| `flex-wrap` | `nowrap`、`wrap`、`wrap-reverse` | flex コンテナ用。継承されません。 |
+| `flex` | `none`、`auto`、`initial`、または grow/shrink の数値と basis | `flex-grow`、`flex-shrink`、`flex-basis` の一括指定。数値だけの場合は grow がその値で basis は `0%`。継承されません。 |
+| `flex-grow`、`flex-shrink` | 数値 | 余りは `flex-grow` の比で配分し、不足は `flex-shrink` × basis の比で差し引きます。どのアイテムも min-content サイズを下回りません（row では min-content 幅、確定高さのある column では min-content 高さ）。継承されません。 |
+| `flex-basis` | 長さ、`auto`、`content` | 伸縮前のアイテムの基準サイズ。`auto` のときは `width` か内容で決まります。継承されません。 |
+| `justify-content` | `flex-start`、`flex-end`、`center`、`space-between`、`space-around`、`space-evenly` | `start`/`left` は `flex-start`、`end`/`right` は `flex-end` として読みます。row 方向のみ。auto マージンが余りを先に吸収します。継承されません。 |
+| `align-items`、`align-self` | `stretch`、`flex-start`、`flex-end`、`center`、`baseline` | `baseline` は `flex-start` として読みます。`align-self: auto` のときはコンテナの `align-items` を使います。継承されません。 |
+| `gap`、`row-gap`、`column-gap` | 長さ、`normal` | flex アイテム間と flex ライン間の間隔。継承されません。 |
 | `font-size` | 長さ、または `xx-small` `x-small` `small` `medium` `large` `x-large` `xx-large` `smaller` `larger` | キーワードは 9, 10, 13, 16, 18, 24, 32px。`smaller` = 0.8333em、`larger` = 1.2em。単位なしの数値や負の値は無視。継承されます。 |
 | `font-weight` | `bold`, `bolder`, `normal`, `lighter`, 数値 | `bold`/`bolder` = 700、`normal`/`lighter` = 400。数値は 700 以上なら太字、未満なら通常。継承されます。 |
 | `font-style` | `normal`, `italic`, `oblique` | 継承されます。`oblique` は `italic` と同じフェイスを使います。 |
@@ -294,7 +316,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | `text-align` | `left`, `right`, `center` | `justify` と `start` は `left`、`end` は `right` になります。継承されます。親より狭い表の中央寄せにも使われます。 |
 | `text-decoration`, `text-decoration-line` | `underline` または `none` を含む値 | 下線のみ対応。`line-through` と `overline` は無視されます。継承されます。 |
 | `line-height` | `normal`, 数値, 長さ | 数値はフォントサイズの倍率、長さ（`%` を含む）は絶対値。継承されます。 |
-| `margin` | 1〜4 個の長さ、`auto` | `auto` は 0 として扱われます（自動中央寄せはありません）。負の値も可。 |
+| `margin` | 1〜4 個の長さ、`auto` | `auto` は 0 として扱われます（自動中央寄せはありません）が、flex レイアウトでは auto マージンが余りを吸収します。負の値も可。 |
 | `margin-top`, `margin-right`, `margin-bottom`, `margin-left` | 長さ、`auto` | `margin` の各辺のロングハンド。 |
 | `padding` | 1〜4 個の長さ | 負の値は 0 として扱われます。 |
 | `padding-top`, `padding-right`, `padding-bottom`, `padding-left` | 長さ | `padding` の各辺のロングハンド。 |
@@ -416,11 +438,11 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 
 - フォントとテキスト: `font` ショートハンド、`letter-spacing`、`word-spacing`、`text-indent`、`text-transform`、`white-space`、`vertical-align`、`text-shadow`、`line-through` / `overline`、`justify`（両端揃え）、`widows`、`orphans`。
 - ボックス: `height`（`iframe`、`img`、および表セルの行高さの最小値を除く）、`min-width`、`max-width`、`min-height`、`max-height`、`box-sizing`、`overflow`、`outline`、`box-shadow`、`opacity`、`visibility`、`margin: auto` による中央寄せ。
-- レイアウト: `position`（`absolute`、`fixed`、`relative`、`sticky`）、`z-index`、flex、grid、マルチカラム、`inline-block` の挙動。
+- レイアウト: `position`（`absolute`、`fixed`、`relative`、`sticky`）、`z-index`、grid、マルチカラム、`inline-block` の挙動。Flexbox は対応しています（プロパティ表を参照）が、`order`、`align-content`、column 方向の折り返し、正確な baseline 揃えは除きます。
 - 表: `border-collapse`、`border-spacing`、`cellspacing` / `cellpadding`、表の `caption`、`colgroup` / `col`、セルの `vertical-align`、`table-layout`、セルの `border-radius`。
 - リスト: `list-style`、`list-style-type`、`ol` の `start`、独自マーカー。
 - 背景: グラデーション（`linear-gradient`、`radial-gradient`、および repeating / conic の各形式）、背景レイヤーの複数指定、`background-attachment`、`background-clip`、`background-origin`、`background-repeat` の `space` と `round`、`background-position` の端からのオフセット形式（`right 10px bottom 20px`）、インライン要素の背景画像。
-- セレクタとルール: 属性セレクタ、擬似クラス、擬似要素、`>` `+` `~`、`@media`、`@import`、`@page` のセレクタとマージンボックス（`:left`、`:right`、`:first`、`@top-center` など）、`@font-face`、`!important` による優先、`inherit` / `initial`、`var()`、`calc()`。
+- セレクタとルール: 属性セレクタ、`:root` 以外の擬似クラス、擬似要素、`>` `+` `~`、`@import`、`@page` のセレクタとマージンボックス（`:left`、`:right`、`:first`、`@top-center` など）、`@font-face`、`!important` による優先、`inherit` / `initial`、`calc()`。width と orientation 以外のメディア特徴と height 系の特徴は一致しません。
 - その他: リモート CSS、リモートのフレーム、リモート画像、SVG、フォーム、JavaScript。
 
 ## 11. 変換オプション

@@ -30,6 +30,8 @@ type SheetRef struct {
 	Href string
 	// Text is the contents of a <style> element; empty for a link.
 	Text string
+	// Media is the media attribute; empty means all media.
+	Media string
 	// InNoscript is true when the element sits inside <noscript>. A
 	// script-enabled viewer ignores such sheets.
 	InNoscript bool
@@ -162,7 +164,13 @@ func Parse(r io.Reader) (*Document, error) {
 						}
 					}
 					doc.StylesheetText = append(doc.StylesheetText, sb.String())
-					doc.Sheets = append(doc.Sheets, SheetRef{Text: sb.String(), InNoscript: inNoscript(parent)})
+					ref := SheetRef{Text: sb.String(), InNoscript: inNoscript(parent)}
+					for _, a := range c.Attr {
+						if strings.ToLower(a.Key) == "media" {
+							ref.Media = strings.TrimSpace(a.Val)
+						}
+					}
+					doc.Sheets = append(doc.Sheets, ref)
 					continue
 				case "script":
 					ref := ScriptRef{Attr: map[string]string{}}
@@ -198,7 +206,7 @@ func Parse(r io.Reader) (*Document, error) {
 					doc.Frameset = n
 				}
 				if c.Data == "link" && isStylesheetLink(n.Attr) {
-					doc.Sheets = append(doc.Sheets, SheetRef{Href: strings.TrimSpace(n.Attr["href"]), InNoscript: inNoscript(parent)})
+					doc.Sheets = append(doc.Sheets, SheetRef{Href: strings.TrimSpace(n.Attr["href"]), Media: strings.TrimSpace(n.Attr["media"]), InNoscript: inNoscript(parent)})
 				}
 				if parent != nil {
 					parent.Children = append(parent.Children, n)
