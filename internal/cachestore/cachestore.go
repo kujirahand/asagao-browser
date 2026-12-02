@@ -67,10 +67,17 @@ type Store struct {
 	root     string
 	maxBytes int64
 
-	// mu guards total and evicting only. It is never held during file I/O.
+	// mu guards total, evicting, gen and inflight only. It is never held
+	// during file I/O.
 	mu       sync.Mutex
 	total    int64 // approximate bytes on disk; resynced by every eviction scan
 	evicting bool
+	// gen counts completed Put/Delete adjustments; inflight counts Put and
+	// Delete calls between their file operation and their total adjustment.
+	// An eviction scan may only publish its total when both are unchanged
+	// across the scan, so a concurrent mutation is never overwritten.
+	gen      uint64
+	inflight int
 }
 
 // Open returns a store rooted at dir, creating it (mode 0700) if needed.
@@ -83,6 +90,10 @@ func Open(dir string, maxBytes int64) (*Store, error) {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return nil, err
 	}
+	// MkdirAll leaves an existing directory's mode untouched; tighten a
+	// pre-existing root (and the store dir above it) to owner-only.
+	_ = os.Chmod(dir, 0o700)
+	_ = os.Chmod(root, 0o700)
 	s := &Store{root: root, maxBytes: maxBytes}
 	files, _ := s.scan()
 	for _, f := range files {
@@ -125,6 +136,14 @@ func (s *Store) Get(url string) (*Entry, bool) {
 // Put stores e under url, replacing any previous entry. Set-Cookie and
 // hop-by-hop headers are dropped; e itself is not modified.
 func (s *Store) Put(url string, e *Entry) error {
+	s.mu.Lock()
+	s.inflight++
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.inflight--
+		s.mu.Unlock()
+	}()
 	meta := metadata{
 		URL:      url,
 		Status:   e.Status,
@@ -161,6 +180,7 @@ func (s *Store) Put(url string, e *Entry) error {
 
 	s.mu.Lock()
 	s.total += int64(len(data)) - oldSize
+	s.gen++
 	over := s.total > s.maxBytes
 	s.mu.Unlock()
 	if over {
@@ -175,6 +195,14 @@ func (s *Store) Delete(url string) {
 }
 
 func (s *Store) removeFile(p string) {
+	s.mu.Lock()
+	s.inflight++
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.inflight--
+		s.mu.Unlock()
+	}()
 	var size int64
 	if fi, err := os.Stat(p); err == nil {
 		size = fi.Size()
@@ -182,6 +210,7 @@ func (s *Store) removeFile(p string) {
 	if err := os.Remove(p); err == nil {
 		s.mu.Lock()
 		s.total -= size
+		s.gen++
 		if s.total < 0 {
 			s.total = 0
 		}
@@ -224,6 +253,7 @@ func (s *Store) evict() {
 		return
 	}
 	s.evicting = true
+	gen, inflight := s.gen, s.inflight
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
@@ -245,7 +275,12 @@ func (s *Store) evict() {
 		}
 	}
 	s.mu.Lock()
-	s.total = total
+	if s.gen == gen && s.inflight == inflight {
+		// No Put or Delete overlapped the scan, so its total is exact.
+		// Otherwise the incrementally maintained total stands; the next
+		// over-limit Put runs eviction again.
+		s.total = total
+	}
 	s.mu.Unlock()
 }
 

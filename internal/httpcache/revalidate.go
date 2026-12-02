@@ -121,3 +121,13 @@ func ParseRequestControl(reqHdr http.Header) RequestControl {
 	}
 	return rc
 }
+
+// RequiresRevalidation reports whether a stored response forbids serving
+// it without revalidation: its Cache-Control carries no-cache or
+// must-revalidate. A client's max-stale must not override either.
+func RequiresRevalidation(respHdr http.Header) bool {
+	dirs := directives(respHdr)
+	_, noCache := dirs["no-cache"]
+	_, mustReval := dirs["must-revalidate"]
+	return noCache || mustReval
+}

@@ -405,3 +405,39 @@ func TestCacheUnreadBodyNotStored(t *testing.T) {
 		t.Error("fully read response not stored")
 	}
 }
+
+func TestCacheAuthorizationBypassesLookup(t *testing.T) {
+	e := newCacheEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "max-age=300")
+		io.WriteString(w, "data")
+	})
+	e.do("GET", "/p")
+	e.do("GET", "/p")
+	e.wantHits(1) // second GET served from cache
+	// An authorized request must not be answered from the stored entry.
+	e.do("GET", "/p", "Authorization", "Bearer secret")
+	e.wantHits(2)
+}
+
+func TestCacheMaxStaleRespectsNoCache(t *testing.T) {
+	e := newCacheEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "max-age=60, no-cache")
+		io.WriteString(w, "data")
+	})
+	e.do("GET", "/p")
+	// max-stale must not override the stored no-cache: revalidate.
+	e.do("GET", "/p", "Cache-Control", "max-stale")
+	e.wantHits(2)
+}
+
+func TestCacheMaxStaleRespectsMustRevalidate(t *testing.T) {
+	e := newCacheEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "max-age=60, must-revalidate")
+		io.WriteString(w, "data")
+	})
+	e.do("GET", "/p")
+	e.clock = e.clock.Add(61 * time.Second) // now stale
+	// max-stale must not override must-revalidate once stale.
+	e.do("GET", "/p", "Cache-Control", "max-stale")
+	e.wantHits(2)
+}

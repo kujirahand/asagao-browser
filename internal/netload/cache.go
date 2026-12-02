@@ -98,7 +98,10 @@ func (t *cacheTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return t.roundTripOther(req)
 	}
 	rc := httpcache.ParseRequestControl(req.Header)
-	if rc.NoStore {
+	if rc.NoStore || req.Header.Get("Authorization") != "" {
+		// Authorized requests never read the cache: a stored response was
+		// fetched without credentials and must not answer for one that has
+		// them. (Storing is already refused by httpcache.Storable.)
 		return t.base.RoundTrip(req)
 	}
 	key := cacheKey(req.URL)
@@ -121,8 +124,11 @@ func (t *cacheTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	// max-stale (the history mode): a stored response that is stale by no
 	// more than the accepted amount is served without using the network.
-	if !rc.Revalidate && (rc.MaxStaleAny || (rc.MaxStale > 0 &&
-		httpcache.Staleness(cached.Header, cached.StoredAt, t.now()) <= rc.MaxStale)) {
+	// A stored no-cache or must-revalidate forbids this: the origin
+	// required revalidation, so the entry falls through to it.
+	if !rc.Revalidate && !httpcache.RequiresRevalidation(cached.Header) &&
+		(rc.MaxStaleAny || (rc.MaxStale > 0 &&
+			httpcache.Staleness(cached.Header, cached.StoredAt, t.now()) <= rc.MaxStale)) {
 		return replay(req, cached, cached.Status, cached.Header), nil
 	}
 
