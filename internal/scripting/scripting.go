@@ -66,7 +66,8 @@ type sessionImpl interface {
 // Supported: setTimeout / clearTimeout, addEventListener /
 // removeEventListener for "click" and "submit" on elements and document,
 // location (window.location, document.location) and document.URL (read-only),
-// navigator (read-only), localStorage / sessionStorage, and XMLHttpRequest.
+// navigator (read-only), performance, localStorage / sessionStorage, and
+// XMLHttpRequest.
 // Not supported: setInterval, fetch.
 //
 // The loop mutates the DOM from its own goroutine, so a host must not read

@@ -166,6 +166,8 @@ F-3 では、送信ボタンが押されたときに「ブラウザが何を送�
 
 - `navigator` と `XMLHttpRequest`（Issue #71・#72）: グローバルに読み取り専用の `navigator`（`userAgent`・`appName`・`appCodeName`・`appVersion`・`product`・`platform`・`language`・`languages`・`onLine`・`cookieEnabled`・`hardwareConcurrency`・`maxTouchPoints`・`webdriver`・`doNotTrack`・`javaEnabled()`・`sendBeacon()`）と `XMLHttpRequest`（`open` / `send` / `abort` / `setRequestHeader` / `getResponseHeader` / `getAllResponseHeaders` / `overrideMimeType`、状態定数、`responseText` / `response`（`""`・`"text"`・`"json"`）/ `status` / `statusText` / `responseURL`、`timeout`、`onreadystatechange` 等のイベントハンドラと `addEventListener` / `removeEventListener`）を追加した。`navigator.userAgent` は `netload` と同じ文字列を共有する。`XMLHttpRequest` は http/https のみを許可し（`file:` 等は拒否）、非同期リクエストは裏の goroutine で通信して結果をイベントループのジョブとして返す（ページ遷移で Session を閉じると進行中の通信もキャンセルされる）。ビューアは共有 HTTP クライアント（クッキーとキャッシュ付き）を Session にも渡している
 
+- `performance`: グローバルに読み取り専用の `performance`（`window.performance` からも同じもの）を追加した。`now()` と `timeOrigin` に加え、User Timing API（`mark` / `measure` / `clearMarks` / `clearMeasures` / `getEntries` / `getEntriesByType` / `getEntriesByName`）と、既存の計測スクリプト向けの `timing` / `navigation` プロパティを提供する
+
 Issue #2 の計画（P0〜J-5）は完了しました。
 
 バイナリの大きさは、ネットワーク対応の時点で 17.4MB（strip 後 12.4MB、gzip 後 5.1MB）でした。

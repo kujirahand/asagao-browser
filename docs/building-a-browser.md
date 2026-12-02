@@ -166,6 +166,8 @@ Working:
 
 - `navigator` and `XMLHttpRequest` (Issues #71, #72): globals now expose a read-only `navigator` (`userAgent`, `appName`, `appCodeName`, `appVersion`, `product`, `platform`, `language`, `languages`, `onLine`, `cookieEnabled`, `hardwareConcurrency`, `maxTouchPoints`, `webdriver`, `doNotTrack`, `javaEnabled()`, `sendBeacon()`) and `XMLHttpRequest` (`open`, `send`, `abort`, `setRequestHeader`, `getResponseHeader`, `getAllResponseHeaders`, `overrideMimeType`, state constants, `responseText`, `response` for `""` / `"text"` / `"json"`, `status`, `statusText`, `responseURL`, `timeout`, `onreadystatechange` and other event handler properties plus `addEventListener` / `removeEventListener`). `navigator.userAgent` shares the same string as `netload`. `XMLHttpRequest` only allows http/https URLs (rejecting `file:` etc.); async requests run in a background goroutine and deliver their completion as an event-loop job (closing the Session on navigation cancels in-flight requests). The viewer also passes its shared HTTP client (with cookies and cache) to each Session
 
+- `performance`: globals now expose a read-only `performance` (also `window.performance`) with `now()`, `timeOrigin`, User Timing APIs (`mark`, `measure`, `clearMarks`, `clearMeasures`, `getEntries`, `getEntriesByType`, `getEntriesByName`), and the legacy `timing` / `navigation` properties for compatibility with existing telemetry scripts
+
 The Issue #2 plan (P0 through J-5) is complete.
 
 The binary size, measured when networking landed, was 17.4MB (12.4MB stripped, 5.1MB gzipped).
