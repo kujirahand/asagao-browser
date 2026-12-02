@@ -38,8 +38,16 @@ func splitList(s string) []string {
 	var parts []string
 	var b strings.Builder
 	quoted := false
+	escaped := false
 	for _, r := range s {
 		switch {
+		case escaped:
+			// A quoted-pair: the rune is data, never a delimiter.
+			escaped = false
+			b.WriteRune(r)
+		case quoted && r == '\\':
+			escaped = true
+			b.WriteRune(r)
 		case r == '"':
 			quoted = !quoted
 			b.WriteRune(r)

@@ -110,3 +110,18 @@ func TestFresh(t *testing.T) {
 		}
 	}
 }
+
+func TestLifetimeQuotedPairEscape(t *testing.T) {
+	// The comma sits inside a quoted extension value (with an escaped
+	// quote), so it must not split off a real max-age directive.
+	h := make(http.Header)
+	h.Set("Cache-Control", `extension="x\", max-age=60"`)
+	if d, ok := Lifetime(h); ok || d != 0 {
+		t.Errorf("Lifetime = %v, %v; want 0, false", d, ok)
+	}
+	// A real directive after the quoted value still parses.
+	h.Set("Cache-Control", `extension="x\", y", max-age=30`)
+	if d, ok := Lifetime(h); !ok || d != 30*time.Second {
+		t.Errorf("Lifetime = %v, %v; want 30s, true", d, ok)
+	}
+}
