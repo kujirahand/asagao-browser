@@ -16,7 +16,7 @@ func (s *gojaSession) installURL() {
 	vm := s.vm
 	s.b.doc.Set("characterSet", "UTF-8")
 	s.b.doc.Set("charset", "UTF-8")
-	newSearchParams := func(raw string) *goja.Object {
+	newSearchParams := func(raw string, sp *goja.Object, update func(string)) *goja.Object {
 		// Ordered name/value pairs: positional queries such as "?Page&action"
 		// depend on iteration order, so a map is not enough.
 		type pair struct{ k, v string }
@@ -34,7 +34,23 @@ func (s *gojaSession) installURL() {
 			}
 			pairs = append(pairs, pair{k, v})
 		}
-		sp := vm.NewObject()
+		serialize := func() string {
+			var sb strings.Builder
+			for i, p := range pairs {
+				if i > 0 {
+					sb.WriteByte('&')
+				}
+				sb.WriteString(url.QueryEscape(p.k))
+				sb.WriteByte('=')
+				sb.WriteString(url.QueryEscape(p.v))
+			}
+			return sb.String()
+		}
+		changed := func() {
+			if update != nil {
+				update(serialize())
+			}
+		}
 		sp.Set("get", func(name string) goja.Value {
 			for _, p := range pairs {
 				if p.k == name {
@@ -60,7 +76,7 @@ func (s *gojaSession) installURL() {
 			}
 			return false
 		})
-		sp.Set("append", func(name, value string) { pairs = append(pairs, pair{name, value}) })
+		sp.Set("append", func(name, value string) { pairs = append(pairs, pair{name, value}); changed() })
 		sp.Set("set", func(name, value string) {
 			out := pairs[:0:0]
 			done := false
@@ -76,6 +92,7 @@ func (s *gojaSession) installURL() {
 				out = append(out, pair{name, value})
 			}
 			pairs = out
+			changed()
 		})
 		sp.Set("delete", func(name string) {
 			out := pairs[:0:0]
@@ -85,50 +102,54 @@ func (s *gojaSession) installURL() {
 				}
 			}
 			pairs = out
+			changed()
 		})
-		sp.Set("keys", func() goja.Value {
-			vals := make([]interface{}, len(pairs))
-			for i, p := range pairs {
-				vals[i] = p.k
-			}
-			return vm.NewArray(vals...)
-		})
-		sp.Set("values", func() goja.Value {
-			vals := make([]interface{}, len(pairs))
-			for i, p := range pairs {
-				vals[i] = p.v
-			}
-			return vm.NewArray(vals...)
-		})
-		sp.Set("entries", func() goja.Value {
-			vals := make([]interface{}, len(pairs))
-			for i, p := range pairs {
-				vals[i] = vm.NewArray(p.k, p.v)
-			}
-			return vm.NewArray(vals...)
-		})
+		iterator := func(kind string) *goja.Object {
+			it := vm.NewObject()
+			index := 0
+			done := false
+			it.Set("next", func() *goja.Object {
+				result := vm.NewObject()
+				if done || index >= len(pairs) {
+					done = true
+					result.Set("done", true)
+					result.Set("value", goja.Undefined())
+					return result
+				}
+				p := pairs[index]
+				index++
+				result.Set("done", false)
+				switch kind {
+				case "keys":
+					result.Set("value", p.k)
+				case "values":
+					result.Set("value", p.v)
+				default:
+					result.Set("value", vm.NewArray(p.k, p.v))
+				}
+				return result
+			})
+			it.SetSymbol(goja.SymIterator, func() *goja.Object { return it })
+			return it
+		}
+		sp.Set("keys", func() *goja.Object { return iterator("keys") })
+		sp.Set("values", func() *goja.Object { return iterator("values") })
+		sp.Set("entries", func() *goja.Object { return iterator("entries") })
+		sp.SetSymbol(goja.SymIterator, func() *goja.Object { return iterator("entries") })
 		sp.Set("forEach", func(call goja.FunctionCall) goja.Value {
 			fn, ok := goja.AssertFunction(call.Argument(0))
 			if !ok {
-				return goja.Undefined()
+				panic(vm.NewTypeError("callback is not a function"))
 			}
-			for _, p := range append([]pair(nil), pairs...) {
-				_, _ = fn(call.Argument(1), vm.ToValue(p.v), vm.ToValue(p.k), sp)
+			for i := 0; i < len(pairs); i++ {
+				p := pairs[i]
+				if _, err := fn(call.Argument(1), vm.ToValue(p.v), vm.ToValue(p.k), sp); err != nil {
+					panic(err)
+				}
 			}
 			return goja.Undefined()
 		})
-		sp.Set("toString", func() string {
-			var sb strings.Builder
-			for i, p := range pairs {
-				if i > 0 {
-					sb.WriteByte('&')
-				}
-				sb.WriteString(url.QueryEscape(p.k))
-				sb.WriteByte('=')
-				sb.WriteString(url.QueryEscape(p.v))
-			}
-			return sb.String()
-		})
+		sp.Set("toString", serialize)
 		return sp
 	}
 	vm.Set("URLSearchParams", func(call goja.ConstructorCall) *goja.Object {
@@ -136,10 +157,7 @@ func (s *gojaSession) installURL() {
 		if a := call.Argument(0); !goja.IsUndefined(a) && !goja.IsNull(a) {
 			raw = strings.TrimPrefix(a.String(), "?")
 		}
-		sp := newSearchParams(raw)
-		for _, k := range sp.Keys() {
-			call.This.Set(k, sp.Get(k))
-		}
+		newSearchParams(raw, call.This, nil)
 		return nil
 	})
 	vm.Set("URL", func(call goja.ConstructorCall) *goja.Object {
@@ -170,7 +188,13 @@ func (s *gojaSession) installURL() {
 		}
 		o.Set("toString", func() string { return p.Href })
 		o.Set("toJSON", func() string { return p.Href })
-		sp := newSearchParams(u.RawQuery)
+		sp := newSearchParams(u.RawQuery, vm.NewObject(), func(query string) {
+			u.RawQuery = query
+			u.ForceQuery = false
+			p = newLocationParts(u)
+			o.Set("href", p.Href)
+			o.Set("search", p.Search)
+		})
 		o.Set("searchParams", sp)
 		return nil
 	})

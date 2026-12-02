@@ -278,5 +278,5 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 - **`Element` / `Node`**: `outerHTML`, `innerText`, `children`, `childNodes`, `firstChild`, `lastChild`, `firstElementChild`, `lastElementChild`, `nextSibling`, `previousSibling`, `nextElementSibling`, `previousElementSibling`, `matches()`, `closest()`, `contains()`, `cloneNode()`, `replaceChild()`, `replaceWith()`, `append()`, `prepend()`, `before()`, `after()`, `insertAdjacentHTML()`, `insertAdjacentElement()`, `getElementsByClassName()`, `attributes`, `getAttributeNames()`, `dataset`, `focus()`, `blur()`, `click()`, `dispatchEvent()`
 - **`location`**: assigning `href`, `assign()`, `replace()`, `reload()` (all log a warning only and do not navigate)
 - **`navigator`**: `sendBeacon()` (logs a warning only and returns `false`)
-- **`URLSearchParams`**: `sort()`, `[Symbol.iterator]` (`append()`, `delete()`, `set()`, `entries()`, `keys()`, `values()` and `forEach()` are implemented; `entries()` / `keys()` / `values()` return arrays, so `for…of` works)
+- **`URLSearchParams`**: `sort()` (`append()`, `delete()`, `set()`, `entries()`, `keys()`, `values()`, `forEach()` and `[Symbol.iterator]` are implemented)
 - **`XMLHttpRequest`**: `"arraybuffer"`, `"blob"`, and `"document"` for `responseType`, `responseXML` (always `null`), `upload`
