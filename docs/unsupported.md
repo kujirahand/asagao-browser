@@ -177,7 +177,9 @@ The authoritative list of supported properties is in `internal/css/supported.go`
 
 ## 3. Unsupported JavaScript objects and Web APIs
 
-JavaScript runs on `goja` when built with `-tags asagao_js` (disabled in default builds). Currently implemented globals and APIs are `window`, `document`, `Node`, `Element`, `HTMLElement`, `HTML*Element` (prototypes for `instanceof`), `console`, `screen`, `location` (read-only), `navigator` (basic info only), `performance`, `localStorage`, `sessionStorage`, `XMLHttpRequest`, `fetch`, `crypto` (partial), `URL`, `URLSearchParams` (read-only), and timers (`setTimeout` / `setInterval`).
+JavaScript runs on `goja` when built with `-tags asagao_js` (disabled in default builds). Currently implemented globals and APIs are `window`, `document` (including `document.cookie`), `Node`, `Element`, `HTMLElement`, `HTML*Element` (prototypes for `instanceof`), `console`, `screen`, `location` (read-only except `hash` and `history` updates), `history`, `navigator` (basic info only), `performance`, `localStorage`, `sessionStorage`, `cookieStore`, `caches` (in-memory, same-origin HTTP(S) for `add` and `addAll`), `indexedDB` (in-memory), `XMLHttpRequest`, `fetch`, `Headers`, `Request`, `Response`, `FormData`, `AbortController` / `AbortSignal`, `EventSource` (HTTP(S), with automatic reconnection), `TextEncoder` / `TextDecoder`, `Blob` / `File` / `FileReader`, `ReadableStream` / `WritableStream` / `TransformStream` / `ByteLengthQueuingStrategy` / `CountQueuingStrategy`, `atob` / `btoa`, `structuredClone`, `crypto` (partial), `URL`, `URLSearchParams` (read-only), timers (`setTimeout` / `setInterval`), and scheduling functions (`queueMicrotask`, `requestAnimationFrame` / `cancelAnimationFrame`, `requestIdleCallback` / `cancelIdleCallback`).
+
+Script cookie APIs expose cookies written by scripts. Those writes are also sent to the HTTP cookie jar when configured. Server-set cookies remain in the HTTP jar.
 
 Below are the major JavaScript objects, constructors, and Web APIs that are not currently implemented.
 
@@ -185,11 +187,7 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 
 | Object / API | Current status / missing behavior |
 |---|---|
-| `Headers`, `Request`, `Response` | Global constructors are not implemented (`fetch()` returns a response object, but `blob()`, `formData()`, `clone()`, and `body` streams are not supported). |
-| `AbortController`, `AbortSignal` | Request cancellation for `fetch`, etc. is not implemented. |
-| `FormData` | Constructing form data for `fetch` / `XMLHttpRequest` is not implemented. |
 | `WebSocket` | Bidirectional WebSocket connections are not implemented. |
-| `EventSource` | Server-Sent Events (SSE) are not implemented. |
 | `WebTransport` | HTTP/3 bidirectional transport is not implemented. |
 | `RTCPeerConnection`, `RTCDataChannel`, `RTCSessionDescription` | WebRTC is not implemented. |
 
@@ -197,18 +195,14 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 
 | Object / API | Current status / missing behavior |
 |---|---|
-| `TextEncoder`, `TextDecoder` | Character encoding conversion (UTF-8, etc.) is not implemented. |
-| `Blob`, `File`, `FileList`, `FileReader` | Binary blob and file-reading APIs are not implemented. |
-| `ReadableStream`, `WritableStream`, `TransformStream`, `ByteLengthQueuingStrategy`, `CountQueuingStrategy` | Streams API is not implemented. |
+| `FileList` | File input `FileList` collection is not implemented (`Blob`, `File`, and `FileReader` are implemented). |
 | `CompressionStream`, `DecompressionStream` | gzip / deflate compression streams are not implemented. |
-| `atob()`, `btoa()` | Global Base64 encode/decode functions are not implemented. |
-| `structuredClone()` | Structured cloning function is not implemented. |
 
 ### DOM, events, observers, and CSSOM
 
 | Object / API | Current status / missing behavior |
 |---|---|
-| `Event`, `CustomEvent`, `MouseEvent`, `KeyboardEvent`, `InputEvent`, `FocusEvent`, `PointerEvent`, `TouchEvent`, `WheelEvent`, `SubmitEvent`, `ProgressEvent`, `ErrorEvent`, `MessageEvent`, `HashChangeEvent`, `PopStateEvent`, `StorageEvent` | Event constructors are not implemented (`dispatchEvent()` is also unimplemented; supported events are limited to `click`, `submit`, `DOMContentLoaded`, `load`, and XHR events). |
+| `Event`, `CustomEvent`, `MouseEvent`, `KeyboardEvent`, `InputEvent`, `FocusEvent`, `PointerEvent`, `TouchEvent`, `WheelEvent`, `SubmitEvent`, `ProgressEvent`, `ErrorEvent`, `MessageEvent`, `HashChangeEvent`, `PopStateEvent`, `StorageEvent` | Event constructors are not implemented (`dispatchEvent()` is also unimplemented; supported events are limited to `click`, `submit`, `DOMContentLoaded`, `load`, `popstate`, `hashchange`, XHR, cookieStore, and IndexedDB events). |
 | `EventTarget` | Constructor is not implemented. |
 | `DocumentFragment`, `Text`, `Comment`, `Attr`, `NamedNodeMap`, `NodeList`, `HTMLCollection`, `DOMTokenList`, `DOMStringMap` | Constructors and dedicated collection types are not implemented (`querySelectorAll`, etc. return static arrays; `element.dataset` is a live view over the `data-*` attributes). |
 | `DOMParser`, `XMLSerializer` | Parsing and serializing HTML/XML strings from JS is not implemented. |
@@ -222,18 +216,13 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 
 | Object / API | Current status / missing behavior |
 |---|---|
-| `history` / `History` | `pushState`, `replaceState`, `back`, `forward`, `go`, `state`, etc. are not implemented. |
 | `BroadcastChannel`, `MessageChannel`, `MessagePort` | Cross-context messaging is not implemented. |
 | Window manipulation functions | `open()`, `close()`, `postMessage()`, `alert()`, `confirm()`, `prompt()`, `print()`, `scrollTo()`, `scrollBy()`, `focus()`, `blur()` are not implemented. |
-| Scheduling functions | `requestAnimationFrame()`, `cancelAnimationFrame()`, `requestIdleCallback()`, `cancelIdleCallback()`, `queueMicrotask()` are not implemented. |
 
 ### Storage and caching
 
 | Object / API | Current status / missing behavior |
 |---|---|
-| `indexedDB` (`IDBFactory`, `IDBDatabase`, `IDBTransaction`, `IDBObjectStore`, `IDBRequest`, etc.) | IndexedDB is not implemented. |
-| `caches` (`CacheStorage`, `Cache`) | Cache API is not implemented. |
-| `cookieStore` (`CookieStore`) | Cookie Store API is not implemented (`document.cookie` is also unimplemented). |
 | `StorageManager` (`navigator.storage`) | Storage quota queries and persistence requests are not implemented. |
 | `Storage` | Constructor is not implemented (only the `localStorage` and `sessionStorage` instances are exposed). |
 
@@ -285,7 +274,7 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 
 ### Notable unimplemented members on existing objects
 
-- **`document`**: `cookie`, `referrer`, `readyState`, `visibilityState`, `hidden`, `activeElement`, `forms`, `images`, `links`, `scripts`, `styleSheets`, `getElementsByClassName()`, `getElementsByName()`, `createDocumentFragment()`, `createComment()`, `createElementNS()`, `write()`, `writeln()`, `hasFocus()`
+- **`document`**: `referrer`, `readyState`, `visibilityState`, `hidden`, `activeElement`, `forms`, `images`, `links`, `scripts`, `styleSheets`, `getElementsByClassName()`, `getElementsByName()`, `createDocumentFragment()`, `createComment()`, `createElementNS()`, `write()`, `writeln()`, `hasFocus()`
 - **`Element` / `Node`**: `outerHTML`, `innerText`, `children`, `childNodes`, `firstChild`, `lastChild`, `firstElementChild`, `lastElementChild`, `nextSibling`, `previousSibling`, `nextElementSibling`, `previousElementSibling`, `matches()`, `closest()`, `contains()`, `cloneNode()`, `replaceChild()`, `replaceWith()`, `append()`, `prepend()`, `before()`, `after()`, `insertAdjacentHTML()`, `insertAdjacentElement()`, `getElementsByClassName()`, `attributes`, `getAttributeNames()`, `dataset`, `focus()`, `blur()`, `click()`, `dispatchEvent()`
 - **`location`**: assigning `href`, `assign()`, `replace()`, `reload()` (all log a warning only and do not navigate)
 - **`navigator`**: `sendBeacon()` (logs a warning only and returns `false`)

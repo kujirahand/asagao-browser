@@ -21,19 +21,13 @@ type perfEntry struct {
 // scope (performance / window.performance).
 func (s *gojaSession) installPerformance() {
 	vm := s.vm
-	origin := s.clk.Now()
+	origin := s.perfOrigin
 	timeOrigin := float64(origin.UnixNano()) / float64(time.Millisecond)
 	originMs := origin.UnixMilli()
 
 	var entries []perfEntry
 
-	nowMs := func() float64 {
-		d := float64(s.clk.Now().Sub(origin)) / float64(time.Millisecond)
-		if d < 0 {
-			return 0
-		}
-		return d
-	}
+	nowMs := s.perfNowMs
 
 	toEntryObj := func(e perfEntry) *goja.Object {
 		o := vm.NewObject()

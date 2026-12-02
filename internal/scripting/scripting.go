@@ -77,10 +77,20 @@ type sessionImpl interface {
 // for instanceof checks, dynamically inserted scripts (inline
 // ones run at once, external ones are fetched and run), location
 // (window.location, document.location) and document.URL
-// (read-only), navigator (read-only), performance,
-// localStorage / sessionStorage, XMLHttpRequest, fetch (with
-// text / json / arrayBuffer bodies; no Request / Response /
-// Headers constructors), setTimeout / setInterval, and the
+// (dynamically updated by history and location.hash), history
+// (pushState / replaceState / back / forward / go / state),
+// navigator (read-only), performance,
+// localStorage / sessionStorage, document.cookie / cookieStore,
+// caches (CacheStorage / Cache, in-memory), indexedDB
+// (in-memory IDBFactory / IDBDatabase / IDBTransaction /
+// IDBObjectStore / IDBIndex / IDBCursor / IDBKeyRange),
+// XMLHttpRequest, fetch (with Headers / Request / Response /
+// FormData / AbortController / AbortSignal, text / json /
+// arrayBuffer / blob / formData / body ReadableStream / clone),
+// EventSource (SSE), TextEncoder / TextDecoder, Blob / File / FileReader,
+// Streams API (ReadableStream / WritableStream / TransformStream),
+// atob / btoa / structuredClone, setTimeout / setInterval,
+// queueMicrotask / requestAnimationFrame / requestIdleCallback, and the
 // basic Web Crypto surface (crypto with getRandomValues,
 // randomUUID and subtle.digest; the rest of SubtleCrypto is
 // not implemented).
