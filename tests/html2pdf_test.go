@@ -1,4 +1,4 @@
-package html2pdf
+package tests
 
 import (
 	"bytes"
@@ -14,22 +14,16 @@ import (
 	"strings"
 	"testing"
 
+	html2pdf "github.com/kujirahand/html2pdf-go"
 	"github.com/kujirahand/html2pdf-go/internal/css"
-	"github.com/kujirahand/html2pdf-go/internal/text"
+	"github.com/kujirahand/html2pdf-go/internal/pagesetup"
 	"golang.org/x/image/font/gofont/goregular"
 )
-
-func skipWithoutFonts(t *testing.T) {
-	t.Helper()
-	if _, err := text.LoadFonts(nil); err != nil {
-		t.Skipf("no system font available: %v", err)
-	}
-}
 
 func TestConvertMinimal(t *testing.T) {
 	skipWithoutFonts(t)
 	var buf bytes.Buffer
-	if err := Convert([]byte("<p>hello</p>"), &buf, nil); err != nil {
+	if err := html2pdf.Convert([]byte("<p>hello</p>"), &buf, nil); err != nil {
 		t.Fatalf("Convert: %v", err)
 	}
 	if !bytes.HasPrefix(buf.Bytes(), []byte("%PDF-")) {
@@ -40,12 +34,12 @@ func TestConvertMinimal(t *testing.T) {
 func TestConvertFixtures(t *testing.T) {
 	skipWithoutFonts(t)
 	for _, name := range []string{"minimal.html", "invoice.html"} {
-		src, err := os.ReadFile("testdata/" + name)
+		src, err := os.ReadFile(filepath.Join(testdataDir, name))
 		if err != nil {
 			t.Fatal(err)
 		}
 		var buf bytes.Buffer
-		if err := Convert(src, &buf, &Options{BaseDir: "testdata"}); err != nil {
+		if err := html2pdf.Convert(src, &buf, &html2pdf.Options{BaseDir: testdataDir}); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		if !strings.HasPrefix(buf.String(), "%PDF-") {
@@ -55,12 +49,12 @@ func TestConvertFixtures(t *testing.T) {
 }
 
 func TestConvertFontFileMissing(t *testing.T) {
-	for _, o := range []*Options{
+	for _, o := range []*html2pdf.Options{
 		{FontFile: "/nonexistent/font.ttf"},
 		{FontFileBold: "/nonexistent/bold.ttf"},
 	} {
 		var buf bytes.Buffer
-		if err := Convert([]byte("<p>hello</p>"), &buf, o); err == nil {
+		if err := html2pdf.Convert([]byte("<p>hello</p>"), &buf, o); err == nil {
 			t.Errorf("Convert(%+v) succeeded, want error for unreadable font file", o)
 		}
 	}
@@ -73,7 +67,7 @@ func TestConvertFontFile(t *testing.T) {
 	}
 	src := `<style>h1 { font-family: "Noto Serif CJK JP", serif }</style><h1>見出し</h1><p><b>本文</b></p>`
 	var buf bytes.Buffer
-	if err := Convert([]byte(src), &buf, &Options{FontFile: font}); err != nil {
+	if err := html2pdf.Convert([]byte(src), &buf, &html2pdf.Options{FontFile: font}); err != nil {
 		t.Fatalf("Convert with FontFile: %v", err)
 	}
 	if !bytes.HasPrefix(buf.Bytes(), []byte("%PDF-")) {
@@ -89,7 +83,7 @@ func TestConvertDataURIImage(t *testing.T) {
 	}
 	uri := "data:image/png;base64," + base64.StdEncoding.EncodeToString(png.Bytes())
 	var buf bytes.Buffer
-	if err := Convert([]byte(`<p>hi <img src="`+uri+`"></p>`), &buf, nil); err != nil {
+	if err := html2pdf.Convert([]byte(`<p>hi <img src="`+uri+`"></p>`), &buf, nil); err != nil {
 		t.Fatalf("Convert: %v", err)
 	}
 	if !bytes.Contains(buf.Bytes(), []byte("/Subtype /Image")) {
@@ -112,7 +106,7 @@ func TestConvertDataURIImageFormats(t *testing.T) {
 		"jpeg": "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(j.Bytes()),
 	} {
 		var buf bytes.Buffer
-		if err := Convert([]byte(`<p>hi <img src="`+uri+`"></p>`), &buf, nil); err != nil {
+		if err := html2pdf.Convert([]byte(`<p>hi <img src="`+uri+`"></p>`), &buf, nil); err != nil {
 			t.Fatalf("%s: Convert: %v", name, err)
 		}
 		if !bytes.Contains(buf.Bytes(), []byte("/Subtype /Image")) {
@@ -134,13 +128,13 @@ func TestConvertBackgroundImage(t *testing.T) {
 	uri := "data:image/png;base64," + base64.StdEncoding.EncodeToString(png.Bytes())
 	html := `<body style="margin:0"><div style="width:40pt;padding-top:20pt;background:url(` + uri + `) repeat red"></div></body>`
 	var buf bytes.Buffer
-	if err := Convert([]byte(html), &buf, nil); err != nil {
+	if err := html2pdf.Convert([]byte(html), &buf, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Contains(buf.Bytes(), []byte("/Subtype /Image")) || !bytes.Contains(buf.Bytes(), []byte("/PatternType 1")) {
 		t.Error("repeating background did not embed an image pattern")
 	}
-	pngs, err := ConvertPNG([]byte(html), nil, 2)
+	pngs, err := html2pdf.ConvertPNG([]byte(html), nil, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,9 +177,9 @@ func TestTheadBackgroundEmbeddedOnce(t *testing.T) {
 		fmt.Fprintf(&b, `<tr><td style="padding:8px">R%03d</td></tr>`, i)
 	}
 	b.WriteString(`</tbody></table>`)
-	opt := &Options{BaseDir: dir, FontFile: font, PageWidth: 280, PageHeight: 240, Margin: 16}
+	opt := &html2pdf.Options{BaseDir: dir, FontFile: font, PageWidth: 280, PageHeight: 240, Margin: 16}
 	var buf bytes.Buffer
-	if err := Convert([]byte(b.String()), &buf, opt); err != nil {
+	if err := html2pdf.Convert([]byte(b.String()), &buf, opt); err != nil {
 		t.Fatal(err)
 	}
 	pdf := buf.Bytes()
@@ -196,7 +190,7 @@ func TestTheadBackgroundEmbeddedOnce(t *testing.T) {
 	if n := bytes.Count(pdf, []byte("/Subtype /Image")); n != 1 {
 		t.Fatalf("image objects = %d, want 1 across %d pages", n, pages)
 	}
-	pngs, err := ConvertPNG([]byte(b.String()), opt, 1)
+	pngs, err := html2pdf.ConvertPNG([]byte(b.String()), opt, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,15 +200,15 @@ func TestTheadBackgroundEmbeddedOnce(t *testing.T) {
 }
 
 func TestPageSize(t *testing.T) {
-	w, h, err := (&Options{PageSize: "letter"}).pageSize(css.Page{})
+	w, h, err := (&pagesetup.Spec{PageSize: "letter"}).Dimensions(css.Page{})
 	if err != nil || w != 612 || h != 792 {
 		t.Errorf("letter = %v x %v, %v", w, h, err)
 	}
-	w, h, _ = (&Options{PageSize: "A5", PageWidth: 100}).pageSize(css.Page{})
+	w, h, _ = (&pagesetup.Spec{PageSize: "A5", PageWidth: 100}).Dimensions(css.Page{})
 	if w != 100 || h != 595.28 {
 		t.Errorf("explicit width = %v x %v", w, h)
 	}
-	if _, _, err := (&Options{PageSize: "B9"}).pageSize(css.Page{}); err == nil || !strings.Contains(err.Error(), `unknown page size "B9"`) {
+	if _, _, err := (&pagesetup.Spec{PageSize: "B9"}).Dimensions(css.Page{}); err == nil || !strings.Contains(err.Error(), `unknown page size "B9"`) {
 		t.Errorf("unknown page size error = %v", err)
 	}
 }
@@ -232,7 +226,7 @@ func TestConvertFileExternalCSS(t *testing.T) {
 	write("style.css", "p { color: red }")
 	in := write("in.html", `<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="http://example.com/x.css"><p>hello</p>`)
 	out := filepath.Join(dir, "out.pdf")
-	if err := ConvertFile(in, out, &Options{BaseDir: dir}); err != nil {
+	if err := html2pdf.ConvertFile(in, out, &html2pdf.Options{BaseDir: dir}); err != nil {
 		t.Fatalf("ConvertFile: %v", err)
 	}
 	pdf, err := os.ReadFile(out)
@@ -242,7 +236,7 @@ func TestConvertFileExternalCSS(t *testing.T) {
 
 	bad := write("bad.html", `<link rel="stylesheet" href="missing.css"><p>hello</p>`)
 	badOut := filepath.Join(dir, "bad.pdf")
-	if err := ConvertFile(bad, badOut, &Options{BaseDir: dir}); err == nil {
+	if err := html2pdf.ConvertFile(bad, badOut, &html2pdf.Options{BaseDir: dir}); err == nil {
 		t.Error("ConvertFile with a missing stylesheet succeeded, want error")
 	}
 	if _, err := os.Stat(badOut); err == nil {
@@ -263,7 +257,7 @@ func TestConvertFrameset(t *testing.T) {
 	}
 	src := `<frameset cols="50%,50%"><frame src="a.html"><frame src="b.html"></frameset>`
 	var buf bytes.Buffer
-	if err := Convert([]byte(src), &buf, &Options{BaseDir: dir}); err != nil {
+	if err := html2pdf.Convert([]byte(src), &buf, &html2pdf.Options{BaseDir: dir}); err != nil {
 		t.Fatalf("Convert: %v", err)
 	}
 	if !bytes.HasPrefix(buf.Bytes(), []byte("%PDF-")) {
@@ -280,10 +274,10 @@ func TestConvertRepeatThead(t *testing.T) {
 	}
 	src.WriteString(`</tbody></table>`)
 	var repeated, once bytes.Buffer
-	if err := Convert([]byte(src.String()), &repeated, &Options{}); err != nil {
+	if err := html2pdf.Convert([]byte(src.String()), &repeated, &html2pdf.Options{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := Convert([]byte(src.String()), &once, &Options{NoRepeatThead: true}); err != nil {
+	if err := html2pdf.Convert([]byte(src.String()), &once, &html2pdf.Options{NoRepeatThead: true}); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.HasPrefix(repeated.Bytes(), []byte("%PDF-")) || bytes.Equal(repeated.Bytes(), once.Bytes()) {
@@ -295,10 +289,10 @@ func TestMarkdownRepeatThead(t *testing.T) {
 	skipWithoutFonts(t)
 	src := "| Heading |\n|---|\n" + strings.Repeat("| body row |\n", 80)
 	var repeated, once bytes.Buffer
-	if err := ConvertMarkdown([]byte(src), &repeated, &Options{}); err != nil {
+	if err := html2pdf.ConvertMarkdown([]byte(src), &repeated, &html2pdf.Options{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := ConvertMarkdown([]byte(src), &once, &Options{NoRepeatThead: true}); err != nil {
+	if err := html2pdf.ConvertMarkdown([]byte(src), &once, &html2pdf.Options{NoRepeatThead: true}); err != nil {
 		t.Fatal(err)
 	}
 	if bytes.Equal(repeated.Bytes(), once.Bytes()) {

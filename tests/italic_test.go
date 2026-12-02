@@ -1,13 +1,15 @@
-package html2pdf
+package tests
 
 import (
 	"bytes"
-	"golang.org/x/image/font/gofont/gobolditalic"
-	"golang.org/x/image/font/gofont/goitalic"
-	"golang.org/x/image/font/gofont/goregular"
 	"os"
 	"path/filepath"
 	"testing"
+
+	html2pdf "github.com/kujirahand/html2pdf-go"
+	"golang.org/x/image/font/gofont/gobolditalic"
+	"golang.org/x/image/font/gofont/goitalic"
+	"golang.org/x/image/font/gofont/goregular"
 )
 
 func TestItalicOptionsAndMarkdown(t *testing.T) {
@@ -19,10 +21,10 @@ func TestItalicOptionsAndMarkdown(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var uses []FontUse
-	opts := &Options{FontFile: paths[0], FontFileItalic: paths[1], FontFileBoldItalic: paths[2], OnFontUse: func(u FontUse) { uses = append(uses, u) }}
+	var uses []html2pdf.FontUse
+	opts := &html2pdf.Options{FontFile: paths[0], FontFileItalic: paths[1], FontFileBoldItalic: paths[2], OnFontUse: func(u html2pdf.FontUse) { uses = append(uses, u) }}
 	var buf bytes.Buffer
-	if err := ConvertMarkdown([]byte("*emphasis* and ***bold italic***"), &buf, opts); err != nil {
+	if err := html2pdf.ConvertMarkdown([]byte("*emphasis* and ***bold italic***"), &buf, opts); err != nil {
 		t.Fatal(err)
 	}
 	found := map[string]bool{}
@@ -38,20 +40,20 @@ func TestItalicOptionsAndMarkdown(t *testing.T) {
 	opts.FontFileBoldItalic = ""
 	uses = nil
 	buf.Reset()
-	if err := Convert([]byte("<em>fallback</em>"), &buf, opts); err != nil {
+	if err := html2pdf.Convert([]byte("<em>fallback</em>"), &buf, opts); err != nil {
 		t.Fatal(err)
 	}
 	if len(uses) == 0 || uses[0].Path != paths[0] || !uses[0].Italic {
 		t.Fatalf("fallback: %+v", uses)
 	}
 	for _, which := range []bool{false, true} {
-		o := Options{FontFile: paths[0]}
+		o := html2pdf.Options{FontFile: paths[0]}
 		if which {
 			o.FontFileBoldItalic = filepath.Join(d, "missing")
 		} else {
 			o.FontFileItalic = filepath.Join(d, "missing")
 		}
-		if err := Convert([]byte("x"), &buf, &o); err == nil {
+		if err := html2pdf.Convert([]byte("x"), &buf, &o); err == nil {
 			t.Error("missing italic font accepted")
 		}
 	}
@@ -69,10 +71,10 @@ func TestRegularOutputUnaffectedByItalicOptions(t *testing.T) {
 	}
 	var a, b bytes.Buffer
 	source := []byte("<p>Plain document</p>")
-	if err := Convert(source, &a, &Options{FontFile: regular}); err != nil {
+	if err := html2pdf.Convert(source, &a, &html2pdf.Options{FontFile: regular}); err != nil {
 		t.Fatal(err)
 	}
-	if err := Convert(source, &b, &Options{FontFile: regular, FontFileItalic: italic}); err != nil {
+	if err := html2pdf.Convert(source, &b, &html2pdf.Options{FontFile: regular, FontFileItalic: italic}); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(a.Bytes(), b.Bytes()) {

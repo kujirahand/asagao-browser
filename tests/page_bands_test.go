@@ -1,4 +1,4 @@
-package html2pdf
+package tests
 
 import (
 	"bytes"
@@ -10,9 +10,12 @@ import (
 	"testing"
 	"time"
 
+	html2pdf "github.com/kujirahand/html2pdf-go"
 	"github.com/kujirahand/html2pdf-go/internal/css"
 	"github.com/kujirahand/html2pdf-go/internal/dom"
 	"github.com/kujirahand/html2pdf-go/internal/layout"
+	"github.com/kujirahand/html2pdf-go/internal/mdhtml"
+	"github.com/kujirahand/html2pdf-go/internal/pagesetup"
 	"github.com/kujirahand/html2pdf-go/internal/text"
 )
 
@@ -22,12 +25,12 @@ func TestPageBands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := now
-	now = func() time.Time { return time.Date(2024, 2, 3, 12, 0, 0, 0, time.Local) }
-	defer func() { now = old }()
+	old := pagesetup.Now
+	pagesetup.Now = func() time.Time { return time.Date(2024, 2, 3, 12, 0, 0, 0, time.Local) }
+	defer func() { pagesetup.Now = old }()
 	pages := []*layout.Page{{Width: 300, Height: 400, Scale: 2}, {Width: 300, Height: 400, Scale: 2}}
-	opts := &Options{Header: "{page}/{pages} {title} {date} {file}\n{foo}", Footer: "footer\ttext", FileName: "input.html"}
-	addPageBands(pages, fonts, opts, "Example")
+	opts := &pagesetup.Spec{Header: "{page}/{pages} {title} {date} {file}\n{foo}", Footer: "footer\ttext", FileName: "input.html"}
+	pagesetup.AddBands(pages, fonts, opts, "Example")
 	for i, p := range pages {
 		h := p.Items[len(p.Items)-2].(layout.TextItem)
 		f := p.Items[len(p.Items)-1].(layout.TextItem)
@@ -40,7 +43,7 @@ func TestPageBands(t *testing.T) {
 		}
 	}
 	p := &layout.Page{Width: 50, Height: 100, Scale: 1}
-	addPageBands([]*layout.Page{p}, fonts, &Options{Header: strings.Repeat("long ", 40)}, "")
+	pagesetup.AddBands([]*layout.Page{p}, fonts, &pagesetup.Spec{Header: strings.Repeat("long ", 40)}, "")
 	item := p.Items[len(p.Items)-1].(layout.TextItem)
 	if !strings.HasSuffix(item.Text, "…") || fonts.Regular.Measure(item.Text, 9) > 50 {
 		t.Fatalf("bad truncation %q", item.Text)
@@ -57,7 +60,7 @@ func TestBandMarginsAndPagination(t *testing.T) {
 		if enabled {
 			band = "x"
 		}
-		pages, err := layout.Layout(doc, styles, fonts, layout.Options{PageWidth: 200, PageHeight: 100, MarginTop: bandMargin(m, band), MarginBottom: bandMargin(m, band)})
+		pages, err := layout.Layout(doc, styles, fonts, layout.Options{PageWidth: 200, PageHeight: 100, MarginTop: pagesetup.BandMargin(m, band), MarginBottom: pagesetup.BandMargin(m, band)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -78,7 +81,7 @@ func TestBandMarginsAndPagination(t *testing.T) {
 	if a[0].Items[0] != b[0].Items[0] {
 		t.Fatal("body moved with sufficient margin")
 	}
-	addPageBands(pages, fonts, &Options{Header: "{page}/{pages}"}, "")
+	pagesetup.AddBands(pages, fonts, &pagesetup.Spec{Header: "{page}/{pages}"}, "")
 	for i, p := range pages {
 		h := p.Items[len(p.Items)-1].(layout.TextItem)
 		if h.Text != []string{"1/2", "2/2"}[i] {
@@ -91,16 +94,16 @@ func TestBandsPNGAndEmptyCompatibility(t *testing.T) {
 	skipWithoutFonts(t)
 	src := []byte(`<p>body</p>`)
 	var a, b bytes.Buffer
-	if err := Convert(src, &a, nil); err != nil {
+	if err := html2pdf.Convert(src, &a, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := Convert(src, &b, &Options{Header: "", Footer: ""}); err != nil {
+	if err := html2pdf.Convert(src, &b, &html2pdf.Options{Header: "", Footer: ""}); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(a.Bytes(), b.Bytes()) {
 		t.Fatal("empty bands changed output")
 	}
-	images, err := ConvertPNG(src, &Options{Header: "header", Footer: "footer", Scale: 2}, 1)
+	images, err := html2pdf.ConvertPNG(src, &html2pdf.Options{Header: "header", Footer: "footer", Scale: 2}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,14 +133,14 @@ func TestBandsPNGAndEmptyCompatibility(t *testing.T) {
 
 func TestMarkdownConversionTitle(t *testing.T) {
 	src := []byte("# Hello *world* & more\n")
-	raw, err := MarkdownToHTML(src)
+	raw, err := html2pdf.MarkdownToHTML(src)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if bytes.Contains(raw, []byte("<title>")) {
 		t.Fatal("MarkdownToHTML changed")
 	}
-	converted, err := markdownConversionDocument(src, "")
+	converted, err := mdhtml.ConversionDocument(src, html2pdf.DefaultMarkdownCSS, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,12 +163,12 @@ func TestFileNamesForFileConversions(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, custom := range []string{"", "override"} {
-			opts := &Options{Header: "{file}", FileName: custom, BaseDir: dir}
+			opts := &html2pdf.Options{Header: "{file}", FileName: custom, BaseDir: dir}
 			var err error
 			if tc.markdown {
-				err = ConvertMarkdownFile(input, output, opts)
+				err = html2pdf.ConvertMarkdownFile(input, output, opts)
 			} else {
-				err = ConvertFile(input, output, opts)
+				err = html2pdf.ConvertFile(input, output, opts)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -182,9 +185,9 @@ func TestFileNamesForFileConversions(t *testing.T) {
 			compare := *opts
 			compare.FileName = expected
 			if tc.markdown {
-				err = ConvertMarkdown([]byte(tc.src), &buf, &compare)
+				err = html2pdf.ConvertMarkdown([]byte(tc.src), &buf, &compare)
 			} else {
-				err = Convert([]byte(tc.src), &buf, &compare)
+				err = html2pdf.Convert([]byte(tc.src), &buf, &compare)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -204,11 +207,11 @@ func TestFramesetWithBands(t *testing.T) {
 	}
 	src := []byte(`<frameset><frame src="frame.html"></frameset>`)
 	var pdf bytes.Buffer
-	opts := &Options{BaseDir: dir, Header: "header", Footer: "footer", Scale: 0.7}
-	if err := Convert(src, &pdf, opts); err != nil {
+	opts := &html2pdf.Options{BaseDir: dir, Header: "header", Footer: "footer", Scale: 0.7}
+	if err := html2pdf.Convert(src, &pdf, opts); err != nil {
 		t.Fatal(err)
 	}
-	if pages, err := ConvertPNG(src, opts, 1); err != nil || len(pages) != 1 {
+	if pages, err := html2pdf.ConvertPNG(src, opts, 1); err != nil || len(pages) != 1 {
 		t.Fatalf("frameset PNG: %d pages, %v", len(pages), err)
 	}
 }

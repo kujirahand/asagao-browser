@@ -1,4 +1,4 @@
-package html2pdf
+package tests
 
 import (
 	"bytes"
@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	html2pdf "github.com/kujirahand/html2pdf-go"
 )
 
 // TestInternalLinkTargetsOnLaterPage checks that a link on page 1 jumps to
@@ -18,7 +20,7 @@ func TestInternalLinkTargetsOnLaterPage(t *testing.T) {
 	}
 	sb.WriteString(`<h2 id="late">Late</h2><p>x<span id="empty"></span> y</p><p><a name="named"></a>Named</p>`)
 	var b bytes.Buffer
-	if err := Convert([]byte(sb.String()), &b, nil); err != nil {
+	if err := html2pdf.Convert([]byte(sb.String()), &b, nil); err != nil {
 		t.Fatal(err)
 	}
 	s := b.String()
@@ -38,7 +40,7 @@ func TestInternalLinkTargetsOnLaterPage(t *testing.T) {
 
 func TestSkippedHeadingLevelsKeepOutlinesValid(t *testing.T) {
 	var b bytes.Buffer
-	if err := Convert([]byte(`<h3>deep first</h3><h1>top</h1><h4>jump</h4><h2>mid</h2><h1></h1>`), &b, nil); err != nil {
+	if err := html2pdf.Convert([]byte(`<h3>deep first</h3><h1>top</h1><h4>jump</h4><h2>mid</h2><h1></h1>`), &b, nil); err != nil {
 		t.Fatal(err)
 	}
 	s := b.String()
