@@ -107,6 +107,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | `frame` | グリッドの 1 セル | 下の「フレーム」を参照。`noframes` の中身は描画されません。 |
 | `iframe` | ブロックレベルの埋め込み文書 | 下の「インラインフレーム」を参照。 |
 | `head`, `style`, `script`, `title`, `meta`, `link`, `noscript`, `template`, `object`, `embed`, `svg` | 非表示（`display: none`） | 子要素を含めて一切描画されません。 |
+| `dialog` | `open` なしのときは非表示（`display: none`）、`open` ありのときはブロック | 作者 CSS の `display` で上書きできます。 |
 
 ### フレーム
 
@@ -320,6 +321,8 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | セレクタ | 既定値 |
 |---|---|
 | `head`, `style`, `script`, `title`, `meta`, `link`, `noscript`, `template`, `object`, `embed`, `svg` | `display: none` |
+| `dialog`（`open` なし） | `display: none` |
+| `dialog`（`open` あり） | `display: block` |
 | `iframe` | `display: block` |
 | `body`, `div`, `p`, `h1`–`h6`, `blockquote`, `pre`, `center`, `section`, `article`, `header`, `footer`, `address`, `page-break`, `ul`, `ol` | `display: block` |
 | `li` | `display: list-item` |

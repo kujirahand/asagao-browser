@@ -107,6 +107,7 @@ Elements that are not listed here, and unknown elements, have `display: inline` 
 | `frame` | one grid cell | See "Frames" below. `noframes` content is not drawn. |
 | `iframe` | block-level embedded document | See "Inline frames" below. |
 | `head`, `style`, `script`, `title`, `meta`, `link`, `noscript`, `template`, `object`, `embed`, `svg` | hidden (`display: none`) | Not drawn at all, including children. |
+| `dialog` | hidden (`display: none`) without `open`; block with `open` | Author CSS can override `display`. |
 
 ### Frames
 
@@ -320,6 +321,8 @@ Any property not listed here is ignored.
 | Selector | Default |
 |---|---|
 | `head`, `style`, `script`, `title`, `meta`, `link`, `noscript`, `template`, `object`, `embed`, `svg` | `display: none` |
+| `dialog` (without `open`) | `display: none` |
+| `dialog` (with `open`) | `display: block` |
 | `iframe` | `display: block` |
 | `body`, `div`, `p`, `h1`–`h6`, `blockquote`, `pre`, `center`, `section`, `article`, `header`, `footer`, `address`, `page-break`, `ul`, `ol` | `display: block` |
 | `li` | `display: list-item` |

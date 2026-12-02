@@ -22,6 +22,17 @@ func find(n *dom.Node, tag string) *dom.Node {
 	return nil
 }
 
+func findAll(n *dom.Node, tag string) []*dom.Node {
+	var out []*dom.Node
+	if n.Tag == tag {
+		out = append(out, n)
+	}
+	for _, c := range n.Children {
+		out = append(out, findAll(c, tag)...)
+	}
+	return out
+}
+
 func compute(t *testing.T, src string) (*dom.Document, *Computed) {
 	t.Helper()
 	doc, err := dom.Parse(strings.NewReader(src))
@@ -222,5 +233,36 @@ func TestWidthHint(t *testing.T) {
 	}
 	if w := cs.Style(tds[1]).Width; w == nil || w.Unit != UnitPX || w.Value != 40 {
 		t.Errorf("bare numeric width hint = %v", w)
+	}
+}
+
+func TestDialogDisplay(t *testing.T) {
+	doc, cs := compute(t, `
+		<style>
+			.show { display: block }
+		</style>
+		<body>
+			<dialog id="closed"><p>hidden</p></dialog>
+			<dialog id="opened" open><p>visible</p></dialog>
+			<dialog id="forced" class="show"><p>author</p></dialog>
+			<dialog id="inline-hide" open style="display: none"><p>hidden</p></dialog>
+		</body>`)
+	ds := findAll(doc.Body, "dialog")
+	if len(ds) != 4 {
+		t.Fatalf("got %d dialog nodes, want 4", len(ds))
+	}
+	want := []struct {
+		id      string
+		display string
+	}{
+		{"closed", "none"},
+		{"opened", "block"},
+		{"forced", "block"},
+		{"inline-hide", "none"},
+	}
+	for i, w := range want {
+		if got := cs.Style(ds[i]).Display; got != w.display {
+			t.Errorf("dialog#%s display = %q, want %q", w.id, got, w.display)
+		}
 	}
 }
