@@ -43,6 +43,7 @@ type toolbarIntentKind = int
 
 const (
 	intentBack toolbarIntentKind = iota + 1
+	intentForward
 	intentReload
 	intentGo
 	intentCopy // copy the displayed page's location (the caller knows it)
@@ -80,6 +81,7 @@ func newToolbar() *toolbarState {
 		menu:   new(gesture.Click),
 		items: []*menuItem{
 			{click: new(gesture.Click), label: uiText.Back, act: intentBack},
+			{click: new(gesture.Click), label: uiText.Forward, act: intentForward},
 			{click: new(gesture.Click), label: uiText.Reload, act: intentReload},
 			{click: new(gesture.Click), label: uiText.CopyURL, act: intentCopy},
 			{click: new(gesture.Click), label: uiText.SavePDF, act: intentSavePDF},

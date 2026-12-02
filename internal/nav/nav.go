@@ -16,6 +16,8 @@ type Entry struct {
 	URL    string
 	Method string
 	Body   []byte
+	Doc    int
+	Frag   string
 }
 
 // History is a history model that is only settled when a load succeeds.
@@ -53,6 +55,24 @@ func (h *History) Back() (Entry, int, bool) {
 	return h.entries[h.index-1], h.index - 1, true
 }
 
+// Forward returns the next entry and its index without moving the current
+// position; the move is settled by Commit once the load succeeds.
+// ok is false when there is nothing to go forward to.
+func (h *History) Forward() (Entry, int, bool) {
+	if h.index < 0 || h.index+1 >= len(h.entries) {
+		return Entry{}, 0, false
+	}
+	return h.entries[h.index+1], h.index + 1, true
+}
+
+// At returns the entry at i.
+func (h *History) At(i int) (Entry, bool) {
+	if i < 0 || i >= len(h.entries) {
+		return Entry{}, false
+	}
+	return h.entries[i], true
+}
+
 // Commit records a successful load. With adopt >= 0 it only moves the index
 // to adopt. With adopt < 0 it drops the entries after the current position,
 // appends e and moves to the end.
@@ -76,6 +96,14 @@ func (h *History) CommitReplace(e Entry) {
 		return
 	}
 	h.entries = append(h.entries[:h.index], e)
+}
+
+// Retag sets the document sequence number of the entry at i.
+// It does nothing when i is out of range.
+func (h *History) Retag(i, doc int) {
+	if i >= 0 && i < len(h.entries) {
+		h.entries[i].Doc = doc
+	}
 }
 
 // ResolveLink turns a clicked href into a location to navigate to.

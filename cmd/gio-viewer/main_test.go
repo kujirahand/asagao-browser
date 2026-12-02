@@ -2,7 +2,12 @@
 
 package main
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/kujirahand/html2pdf-go/internal/nav"
+	"github.com/kujirahand/html2pdf-go/internal/scripting"
+)
 
 func TestScriptNavGenerationDiscardsStale(t *testing.T) {
 	st := &browserState{}
@@ -28,5 +33,73 @@ func TestScriptNavGenerationDiscardsStale(t *testing.T) {
 	}
 	if again := st.takeScriptNav(); again != nil {
 		t.Fatalf("second takeScriptNav = %+v, want nil", again)
+	}
+}
+
+func TestSplitFragLoc(t *testing.T) {
+	cases := []struct{ raw, loc, frag string }{
+		{"https://example.com/a#s1", "https://example.com/a", "s1"},
+		{"https://example.com/a", "https://example.com/a", ""},
+		{"file:///tmp/p.html#x", "/tmp/p.html", "x"},
+		{"/tmp/p.html", "/tmp/p.html", ""},
+	}
+	for _, c := range cases {
+		loc, frag := splitFragLoc(c.raw)
+		if loc != c.loc || frag != c.frag {
+			t.Errorf("splitFragLoc(%q) = %q, %q; want %q, %q", c.raw, loc, frag, c.loc, c.frag)
+		}
+	}
+}
+
+func TestApplySameDocSyncsHistory(t *testing.T) {
+	st := &browserState{hist: nav.NewHistory(), toolbar: newToolbar()}
+	st.hist.Commit(nav.Entry{URL: "https://example.com/a", Doc: 7}, -1)
+	st.curDoc = 7
+	gen := st.beginNavGeneration()
+
+	// Push (fragment change): a new entry appears and the bar updates.
+	st.applySameDoc(sameDocReq{ev: scripting.SameDocNavigation{URL: "https://example.com/a#s1"}, gen: gen, doc: 7})
+	if st.hist.Len() != 2 || st.hist.Index() != 1 {
+		t.Fatalf("after push: len=%d index=%d, want 2/1", st.hist.Len(), st.hist.Index())
+	}
+	cur, _ := st.hist.Current()
+	if cur.Frag != "s1" || cur.Doc != 7 || cur.URL != "https://example.com/a" {
+		t.Errorf("current = %+v, want the #s1 entry of doc 7", cur)
+	}
+	if st.displayURL != "https://example.com/a#s1" {
+		t.Errorf("displayURL = %q, want with fragment", st.displayURL)
+	}
+	if !st.hasFragScroll || st.fragScroll != "s1" {
+		t.Errorf("fragScroll = %q/%v, want s1/true", st.fragScroll, st.hasFragScroll)
+	}
+
+	// Replace rewrites the current entry without growing the history.
+	st.applySameDoc(sameDocReq{ev: scripting.SameDocNavigation{URL: "https://example.com/a#s2", Replace: true}, gen: gen, doc: 7})
+	if st.hist.Len() != 2 || st.hist.Index() != 1 {
+		t.Fatalf("after replace: len=%d index=%d, want 2/1", st.hist.Len(), st.hist.Index())
+	}
+	cur, _ = st.hist.Current()
+	if cur.Frag != "s2" {
+		t.Errorf("current frag = %q, want s2", cur.Frag)
+	}
+
+	// JS traversal moves the viewer index without a load.
+	st.applySameDoc(sameDocReq{ev: scripting.SameDocNavigation{URL: "https://example.com/a", Delta: -1}, gen: gen, doc: 7})
+	if st.hist.Index() != 0 {
+		t.Fatalf("after traverse: index=%d, want 0", st.hist.Index())
+	}
+	if st.displayURL != "https://example.com/a" {
+		t.Errorf("displayURL = %q, want no fragment", st.displayURL)
+	}
+
+	// A stale generation (replaced page) is ignored.
+	st.applySameDoc(sameDocReq{ev: scripting.SameDocNavigation{URL: "https://example.com/a#stale"}, gen: gen - 1, doc: 7})
+	if st.hist.Len() != 2 || st.hist.Index() != 0 {
+		t.Errorf("stale event applied: len=%d index=%d", st.hist.Len(), st.hist.Index())
+	}
+	// An event from a different document instance is ignored.
+	st.applySameDoc(sameDocReq{ev: scripting.SameDocNavigation{URL: "https://example.com/a#x"}, gen: gen, doc: 99})
+	if st.hist.Len() != 2 || st.hist.Index() != 0 {
+		t.Errorf("foreign-doc event applied: len=%d index=%d", st.hist.Len(), st.hist.Index())
 	}
 }

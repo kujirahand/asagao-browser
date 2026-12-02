@@ -45,18 +45,21 @@ type gojaSession struct {
 	loopID    atomic.Int64
 	jobsDoneN atomic.Int64
 
-	cbMu       sync.Mutex
-	onJobDone  func()
-	onNavigate func(string, bool, bool)
-	pendingNav *pendingNavigation
-	httpMu     sync.Mutex
-	httpClient *http.Client
+	cbMu           sync.Mutex
+	onJobDone      func()
+	onNavigate     func(string, bool, bool)
+	pendingNav     *pendingNavigation
+	onSameDoc      func(SameDocNavigation)
+	pendingSameDoc []SameDocNavigation
+	httpMu         sync.Mutex
+	httpClient     *http.Client
 
 	// loop-owned
 	vm           *goja.Runtime
 	curURL       *url.URL
 	hashNav      func(u *url.URL) // set by installHistory: push a history entry for a fragment change
 	hashReplace  func(u *url.URL) // set by installHistory: replace the current history entry's URL
+	histTraverse func(delta int, notify bool) bool
 	cookies      *jsCookieStore
 	respData     map[*goja.Object]xhrResult
 	blobs        map[*goja.Object]*blobData
@@ -705,6 +708,43 @@ func (s *gojaSession) requestNavigate(u *url.URL, replace, reload bool) {
 	if f != nil {
 		f(u.String(), replace, reload)
 	}
+}
+
+func (s *gojaSession) setOnSameDocNavigate(f func(SameDocNavigation)) {
+	s.cbMu.Lock()
+	s.onSameDoc = f
+	var pending []SameDocNavigation
+	if f != nil {
+		pending, s.pendingSameDoc = s.pendingSameDoc, nil
+	}
+	s.cbMu.Unlock()
+	for _, ev := range pending {
+		f(ev)
+	}
+}
+
+func (s *gojaSession) notifySameDoc(ev SameDocNavigation) {
+	s.cbMu.Lock()
+	f := s.onSameDoc
+	if f == nil {
+		s.pendingSameDoc = append(s.pendingSameDoc, ev)
+	}
+	s.cbMu.Unlock()
+	if f != nil {
+		f(ev)
+	}
+}
+
+func (s *gojaSession) traverseHistory(delta int) bool {
+	traversed := false
+	submitted := s.submit(func() {
+		s.runJob(func() {
+			if s.histTraverse != nil {
+				traversed = s.histTraverse(delta, false)
+			}
+		})
+	})
+	return submitted && traversed
 }
 
 func (s *gojaSession) setHTTPClient(c *http.Client) {

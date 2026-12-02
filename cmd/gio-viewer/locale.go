@@ -17,6 +17,7 @@ import (
 
 type uiStrings struct {
 	Back       string
+	Forward    string
 	Reload     string
 	CopyURL    string
 	SavePDF    string
@@ -26,13 +27,13 @@ type uiStrings struct {
 }
 
 var uiStringsJA = uiStrings{
-	Back: "戻る", Reload: "再読み込み", CopyURL: "URLをコピー",
+	Back: "戻る", Forward: "進む", Reload: "再読み込み", CopyURL: "URLをコピー",
 	SavePDF: "ページをPDFで保存", SavePNG: "ページをPNGで保存",
 	Saved: "保存しました", SaveFailed: "保存に失敗しました",
 }
 
 var uiStringsEN = uiStrings{
-	Back: "Back", Reload: "Reload", CopyURL: "Copy URL",
+	Back: "Back", Forward: "Forward", Reload: "Reload", CopyURL: "Copy URL",
 	SavePDF: "Save Page as PDF", SavePNG: "Save Page as PNG",
 	Saved: "Saved", SaveFailed: "Failed to save",
 }
