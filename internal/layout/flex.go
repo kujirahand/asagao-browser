@@ -31,6 +31,8 @@ type flexItem struct {
 	h      float64 // measured margin-box height at w
 	autoL  bool    // margin-left: auto
 	autoR  bool    // margin-right: auto
+	autoT  bool    // margin-top: auto
+	autoB  bool    // margin-bottom: auto
 	extraL float64 // free space absorbed by an auto left margin
 }
 
@@ -51,12 +53,10 @@ func (l *layouter) flexContent(n *dom.Node, st *css.Style, x, y, cw float64) flo
 		// Column direction is a later step; normal flow is the fallback.
 		return l.flow(n, st, x, y, cw)
 	}
+	// Items stay in DOM order even for row-reverse: flexPlaceLine
+	// measures positions from the main-start edge (the right there),
+	// which puts the first item at the right without reversing.
 	items := l.flexItems(n, st, cw)
-	if st.FlexDirection == "row-reverse" {
-		for i, j := 0, len(items)-1; i < j; i, j = i+1, j-1 {
-			items[i], items[j] = items[j], items[i]
-		}
-	}
 	fs := st.FontSize.Value
 	colGap := st.ColumnGap.Resolve(fs, css.RootFontSize, cw)
 	rowGap := st.RowGap.Resolve(fs, css.RootFontSize, cw)
@@ -146,6 +146,8 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, cw float64) []*flexItem
 		it.bm = l.boxMetrics(cs, cw)
 		it.autoL = cs.MarginAuto[css.Left]
 		it.autoR = cs.MarginAuto[css.Right]
+		it.autoT = cs.MarginAuto[css.Top]
+		it.autoB = cs.MarginAuto[css.Bottom]
 		fs := cs.FontSize.Value
 		mn, mx := l.contentWidths(c, cs, cw)
 		it.minW = mn
@@ -294,6 +296,13 @@ func (l *layouter) flexLayout(it *flexItem, x, y, cw float64, heightOverride *fl
 // absorb the free space first (justify-content then has no effect), and
 // each item is aligned inside the line's height.
 func (l *layouter) flexPlaceLine(line []*flexItem, st *css.Style, x, y, cw, colGap, lineH float64) {
+	// Positions are computed as distances from the main-start edge:
+	// the left for row, the right for row-reverse (the items are
+	// already in main order, reversed for row-reverse). justify-content
+	// and auto margins are defined against that edge, so flex-start
+	// packs to the right in row-reverse, and the auto margin on the
+	// main-start side — margin-right there — absorbs first.
+	rev := st.FlexDirection == "row-reverse"
 	used := colGap * float64(max(len(line)-1, 0))
 	autos := 0
 	for _, it := range line {
@@ -306,46 +315,44 @@ func (l *layouter) flexPlaceLine(line []*flexItem, st *css.Style, x, y, cw, colG
 		}
 	}
 	leftover := max(cw-used, 0)
-	offset, extra := 0.0, 0.0
+	start, extra, autoShare := 0.0, 0.0, 0.0
 	if autos > 0 {
-		share := leftover / float64(autos)
-		cx := x
-		for _, it := range line {
-			it.extraL = 0
-			if it.autoL {
-				it.extraL = share
+		autoShare = leftover / float64(autos)
+	} else {
+		switch st.JustifyContent {
+		case "flex-end":
+			start = leftover
+		case "center":
+			start = leftover / 2
+		case "space-between":
+			if len(line) > 1 {
+				extra = leftover / float64(len(line)-1)
 			}
-			l.flexPlaceItem(it, st, cx, y, cw, lineH)
-			cx += it.extraL + it.outerW(it.w) + colGap
-			if it.autoR {
-				cx += share
+		case "space-around":
+			if len(line) > 0 {
+				extra = leftover / float64(len(line))
+				start = extra / 2
 			}
+		case "space-evenly":
+			extra = leftover / float64(len(line)+1)
+			start = extra
 		}
-		return
 	}
-	switch st.JustifyContent {
-	case "flex-end":
-		offset = leftover
-	case "center":
-		offset = leftover / 2
-	case "space-between":
-		if len(line) > 1 {
-			extra = leftover / float64(len(line)-1)
-		}
-	case "space-around":
-		if len(line) > 0 {
-			extra = leftover / float64(len(line))
-			offset = extra / 2
-		}
-	case "space-evenly":
-		extra = leftover / float64(len(line)+1)
-		offset = extra
-	}
-	cx := x + offset
+	pos := start
 	for _, it := range line {
+		if autoShare > 0 && ((!rev && it.autoL) || (rev && it.autoR)) {
+			pos += autoShare
+		}
 		it.extraL = 0
-		l.flexPlaceItem(it, st, cx, y, cw, lineH)
-		cx += it.outerW(it.w) + colGap + extra
+		ix := x + pos
+		if rev {
+			ix = x + cw - pos - it.outerW(it.w)
+		}
+		l.flexPlaceItem(it, st, ix, y, cw, lineH)
+		pos += it.outerW(it.w) + colGap + extra
+		if autoShare > 0 && ((!rev && it.autoR) || (rev && it.autoL)) {
+			pos += autoShare
+		}
 	}
 }
 
@@ -358,6 +365,19 @@ func (l *layouter) flexPlaceItem(it *flexItem, st *css.Style, x, y, cw, lineH fl
 	}
 	if it.node == nil {
 		align = "flex-start" // anonymous items have no box to stretch
+	}
+	// Cross-axis auto margins absorb the line's free cross space and
+	// take precedence over alignment.
+	if it.autoT || it.autoB {
+		free := max(lineH-it.h, 0)
+		off := 0.0
+		if it.autoT && it.autoB {
+			off = free / 2
+		} else if it.autoT {
+			off = free
+		}
+		l.flexLayout(it, x, y+off, cw, nil)
+		return
 	}
 	off := 0.0
 	var hov *float64

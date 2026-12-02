@@ -229,3 +229,36 @@ func TestFlexAutoMargin(t *testing.T) {
 		t.Errorf("B x = %v, want 187.5 (pushed to the right edge)", pos["B"][0])
 	}
 }
+
+func TestFlexRowReverseJustify(t *testing.T) {
+	// In row-reverse the main-start edge is the right: flex-start
+	// packs the (reversed) items to the right, flex-end to the left.
+	one := func(jc string) map[string][2]float64 {
+		pages := run(t, `<body style="margin:0"><div style="display:flex;flex-direction:row-reverse;width:300px;justify-content:`+jc+`">`+
+			`<div style="width:100px">A</div><div style="width:100px">B</div></div></body>`)
+		return textPos(pages[0])
+	}
+	if pos := one("flex-start"); !flexNear(pos["A"][0], 150) || !flexNear(pos["B"][0], 75) {
+		t.Errorf("row-reverse flex-start = %v, want A 150 / B 75 (packed right)", pos)
+	}
+	if pos := one("flex-end"); !flexNear(pos["A"][0], 75) || !flexNear(pos["B"][0], 0) {
+		t.Errorf("row-reverse flex-end = %v, want A 75 / B 0 (packed left)", pos)
+	}
+}
+
+func TestFlexCrossAxisAutoMargin(t *testing.T) {
+	// margin-top: auto pushes the short item to the bottom of the
+	// line, ahead of any align-items value.
+	pages := run(t, `<body style="margin:0"><div style="display:flex;width:300px">`+
+		`<div style="width:100px;margin-top:auto">A</div><div style="width:100px">B<br>B<br>B</div></div></body>`)
+	pos := textPos(pages[0])
+	firstB := 1e9
+	for _, it := range pages[0].Items {
+		if ti, ok := it.(TextItem); ok && ti.Text == "B" && ti.Y < firstB {
+			firstB = ti.Y
+		}
+	}
+	if !(pos["A"][1] > firstB+20) {
+		t.Errorf("auto-top A y = %v, want near the line bottom (first B y = %v)", pos["A"][1], firstB)
+	}
+}
