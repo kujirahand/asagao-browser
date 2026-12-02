@@ -627,15 +627,17 @@ func localScript(baseDir string) func(src string) (string, bool) {
 		// so "app.js?v=1" finds app.js.
 		u, err := url.Parse(src)
 		if err != nil || u.Scheme != "" || u.Host != "" {
+			log.Printf("JS error: cannot load script %q: external or invalid URL", src)
 			return "", false
 		}
 		p := u.Path
 		if css.IsURL(src) || filepath.IsAbs(p) || filex.IsNetworkPath(p) {
+			log.Printf("JS error: cannot load script %q: path outside document directory", src)
 			return "", false
 		}
 		data, err := filex.ReadUnder(baseDir, filepath.Join(baseDir, p), maxScriptFileSize, false)
 		if err != nil {
-			log.Printf("JS: cannot read script %q: %v", src, err)
+			log.Printf("JS error: cannot read script %q: %v", src, err)
 			return "", false
 		}
 		return string(data), true

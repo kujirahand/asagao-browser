@@ -56,6 +56,20 @@ func TestRunContinuesAfterException(t *testing.T) {
 	}
 }
 
+func TestExceptionIncludesStackTrace(t *testing.T) {
+	log, out := collectLog()
+	New().Run(emptyDoc(t), []Script{
+		{Name: "app.js", Source: "function inner() { throw new Error('kaboom'); }\nfunction outer() { inner(); }\nouter();"},
+	}, log)
+	if len(*out) != 1 {
+		t.Fatalf("log = %v, want 1 error", *out)
+	}
+	msg := (*out)[0]
+	if !strings.Contains(msg, "kaboom") || !strings.Contains(msg, "inner") || !strings.Contains(msg, "outer") {
+		t.Errorf("error log missing stack trace: %q", msg)
+	}
+}
+
 func TestRunTimeLimit(t *testing.T) {
 	log, out := collectLog()
 	e := &gojaEngine{timeLimit: 50 * time.Millisecond}

@@ -40,6 +40,7 @@ import (
 	hlayout "github.com/kujirahand/html2pdf-go/internal/layout"
 	"github.com/kujirahand/html2pdf-go/internal/nav"
 	"github.com/kujirahand/html2pdf-go/internal/netload"
+	"github.com/kujirahand/html2pdf-go/internal/scripting"
 )
 
 // loader は全ページ読み込みで共有する Loader です。クッキーの永続化と HTTP
@@ -184,6 +185,11 @@ func loadRequest(loc string, req *netload.Request, mode netload.CacheMode, frag 
 }
 
 func main() {
+	if scripting.New().Enabled() {
+		fmt.Fprintln(os.Stderr, "JS: enabled")
+	} else {
+		fmt.Fprintln(os.Stderr, "JS: disabled (build with -tags 'novulkan browser asagao_js' to enable)")
+	}
 	loc := "sample/sample.html"
 	if len(os.Args) > 1 {
 		loc = os.Args[1]
