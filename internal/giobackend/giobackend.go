@@ -83,7 +83,16 @@ type Parsed struct {
 
 // ParseFile は HTML ファイルを読み、パースし、スクリプトを実行します
 // （有効なビルドのみ）。スクリプトが有効なときは <noscript> も取り除きます。
+// スクリプトから見える location はそのファイルの file: URL です。
 func ParseFile(path string) (*Parsed, error) {
+	return ParseFileAt(path, nil)
+}
+
+// ParseFileAt は ParseFile と同じですが、スクリプトから見える文書の URL
+// （location・document.URL）を pageURL にします。Web ページをローカルファイルへ
+// 書き換えて読むときに、元の URL を渡すために使います。nil ならファイルの
+// file: URL を使います。
+func ParseFileAt(path string, pageURL *url.URL) (*Parsed, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -93,11 +102,17 @@ func ParseFile(path string) (*Parsed, error) {
 		return nil, err
 	}
 	baseDir := filepath.Dir(abs)
+	if pageURL == nil {
+		pageURL = &url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}
+		if !strings.HasPrefix(pageURL.Path, "/") {
+			pageURL.Path = "/" + pageURL.Path // Windows: C:/x → /C:/x
+		}
+	}
 	doc, err := dom.Parse(bytes.NewReader(src))
 	if err != nil {
 		return nil, err
 	}
-	session := scripting.NewSession(doc, func(level, text string) {
+	session := scripting.NewSession(doc, pageURL, func(level, text string) {
 		log.Printf("JS %s: %s", level, text)
 	})
 	if scripting.New().Enabled() {

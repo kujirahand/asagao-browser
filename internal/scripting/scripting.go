@@ -17,6 +17,7 @@
 package scripting
 
 import (
+	"net/url"
 	"strings"
 
 	"github.com/kujirahand/html2pdf-go/internal/dom"
@@ -61,6 +62,8 @@ type sessionImpl interface {
 //
 // Supported: setTimeout / clearTimeout, and addEventListener /
 // removeEventListener for "click" and "submit" on elements and document.
+// location (window.location, document.location) and document.URL are
+// read-only; scripts cannot navigate.
 // Not supported: setInterval, fetch, XMLHttpRequest.
 //
 // The loop mutates the DOM from its own goroutine, so a host must not read
@@ -72,11 +75,12 @@ type Session struct {
 	impl sessionImpl
 }
 
-// NewSession returns a Session for doc. log receives console output and
-// errors; level is "log", "info", "warn" or "error". The caller must call
-// Close when the page goes away.
-func NewSession(doc *dom.Document, log func(level, text string)) *Session {
-	return &Session{impl: newSession(doc, log)}
+// NewSession returns a Session for doc. pageURL is the document URL that
+// scripts see as location and document.URL; nil means about:blank. log
+// receives console output and errors; level is "log", "info", "warn" or
+// "error". The caller must call Close when the page goes away.
+func NewSession(doc *dom.Document, pageURL *url.URL, log func(level, text string)) *Session {
+	return &Session{impl: newSession(doc, pageURL, log)}
 }
 
 // Run executes scripts in order as one job and waits for it to finish. An

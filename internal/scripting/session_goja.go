@@ -4,6 +4,7 @@ package scripting
 
 import (
 	"fmt"
+	"net/url"
 	"runtime"
 	"sort"
 	"strconv"
@@ -22,9 +23,10 @@ import (
 // goroutine reaches them only by handing the loop a job. The fields below
 // the "loop-owned" marker must not be touched from anywhere else.
 type gojaSession struct {
-	doc *dom.Document
-	log func(level, text string)
-	clk clock
+	doc     *dom.Document
+	pageURL *url.URL
+	log     func(level, text string)
+	clk     clock
 
 	timeLimit time.Duration
 	memLimit  uint64
@@ -64,9 +66,9 @@ type listener struct {
 }
 
 // startSession builds the runtime and starts the loop.
-func startSession(doc *dom.Document, log func(level, text string), clk clock, timeLimit time.Duration, memLimit uint64) *gojaSession {
+func startSession(doc *dom.Document, pageURL *url.URL, log func(level, text string), clk clock, timeLimit time.Duration, memLimit uint64) *gojaSession {
 	s := &gojaSession{
-		doc: doc, log: log, clk: clk,
+		doc: doc, pageURL: pageURL, log: log, clk: clk,
 		timeLimit: timeLimit, memLimit: memLimit,
 		jobs: make(chan func()), quit: make(chan struct{}), done: make(chan struct{}),
 		vm:        goja.New(),
@@ -98,6 +100,7 @@ func (s *gojaSession) install() {
 	vm.Set("console", console)
 	s.b = installDocument(vm, s.doc, func(o *goja.Object, n *dom.Node) { s.addEventMethods(o, n) })
 	s.addEventMethods(s.b.doc, s.docNode)
+	s.installLocation()
 
 	vm.Set("setTimeout", func(call goja.FunctionCall) goja.Value {
 		fn, ok := goja.AssertFunction(call.Argument(0))

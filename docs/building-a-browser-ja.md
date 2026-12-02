@@ -154,6 +154,8 @@ F-3 では、送信ボタンが押されたときに「ブラウザが何を送�
 
 - ツールバーとアドレスバー（Issue #53）: 画面上部に「←」（戻る）・URL 入力欄・「≡」（ポップアップメニュー）の帯を表示する。URL 欄は通常の Editor ウィジェットで、Enter で入力先へ移動する（`example.com` のようなホスト名には https:// を補い、文書の拡張子で終わる裸の名前はローカルファイルとして扱う）。メニューの中身は「戻る」「再読み込み」「URLをコピー」。ウィンドウのタイトルにはページの `<title>` を表示する（無ければ場所そのもの）。ページ一覧は帯の高さだけ下にずらして描き、select のドロップダウンの座標計算にもその分を加えている
 
+- `location`（Issue #56）: スクリプトから `location`（`window.location`・`document.location` からも同じもの）と `document.URL` が使える。値は netload が書き換えたローカルファイルではなく、ページの本来の URL（`giobackend.ParseFileAt` が渡す。ローカルファイルではその `file:` URL）。`href`、`protocol`、`host`、`hostname`、`port`、`pathname`、`search`、`hash`、`origin`、`toString()` は URL Standard の直列化に従う（既定ポートは省き、`file:` の origin は `null`）。スクリプトからのページ遷移はまだ未対応で、`href` への代入と `assign()`・`replace()`・`reload()` は警告をログに出すだけ
+
 Issue #2 の計画（P0〜J-5）は完了しました。
 
 バイナリの大きさは、ネットワーク対応の時点で 17.4MB（strip 後 12.4MB、gzip 後 5.1MB）でした。
