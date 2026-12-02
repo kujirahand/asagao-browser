@@ -235,6 +235,8 @@ func addHidden(root *dom.Node, pages []*Page) {
 type Link struct {
 	Href       string
 	X, Y, W, H float64
+	// Node is the element that carries the link (an <a> element).
+	Node *dom.Node
 }
 
 // Control is one form control drawn on a page. Coordinates are in points

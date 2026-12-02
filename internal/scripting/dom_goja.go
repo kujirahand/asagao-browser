@@ -18,9 +18,21 @@ import (
 // dom.Node keeps attributes in a map, so their order is not preserved; no
 // attribute-enumeration API (attributes, getAttributeNames) is provided,
 // because its order would be undefined.
-// installDocument exposes doc to vm and returns the tree root (the html
-// element), which Run uses to resync the document afterwards.
-func installDocument(vm *goja.Runtime, doc *dom.Document) *dom.Node {
+// docBinding is what installDocument hands back to the session.
+type docBinding struct {
+	// root is the tree root (the html element), used to resync the
+	// document after jobs.
+	root *dom.Node
+	// wrap maps a node to its (cached) JS object.
+	wrap func(n *dom.Node) goja.Value
+	// doc is the JS document object.
+	doc *goja.Object
+}
+
+// installDocument exposes doc to vm. decorate, if non-nil, is called once
+// for every element object as it is created (the session adds event
+// methods there).
+func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.Object, n *dom.Node)) *docBinding {
 	wrapped := map[*dom.Node]*goja.Object{}
 	nodes := map[*goja.Object]*dom.Node{}
 	var wrap func(n *dom.Node) goja.Value
@@ -84,6 +96,9 @@ func installDocument(vm *goja.Runtime, doc *dom.Document) *dom.Node {
 			return child
 		})
 		o.Set("remove", func() { detach(n) })
+		if decorate != nil {
+			decorate(o, n)
+		}
 		return o
 	}
 
@@ -169,7 +184,7 @@ func installDocument(vm *goja.Runtime, doc *dom.Document) *dom.Node {
 
 	vm.Set("document", d)
 	vm.Set("window", vm.GlobalObject())
-	return root
+	return &docBinding{root: root, wrap: wrap, doc: d}
 }
 
 // findBody returns the first body element under root in document order.

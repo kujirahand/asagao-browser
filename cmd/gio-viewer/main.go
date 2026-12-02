@@ -34,6 +34,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/kujirahand/html2pdf-go/internal/dom"
 	"github.com/kujirahand/html2pdf-go/internal/form"
 	"github.com/kujirahand/html2pdf-go/internal/giobackend"
 	hlayout "github.com/kujirahand/html2pdf-go/internal/layout"
@@ -44,6 +45,28 @@ import (
 // loader は全ページ読み込みで共有する Loader です。クッキーの永続化と HTTP
 // キャッシュを使い、どちらかの保存先を用意できなければ、その機能だけ無効にして続けます。
 var loader = newLoader()
+
+// renderer is shared by all loads and JS-triggered re-layouts, so the
+// font set is built once for the whole viewer session.
+var renderer = giobackend.NewRenderer()
+
+// jsCh receives the Parsed whose scripts ran a job (timer or event) and
+// may have changed the DOM; the frame loop re-lays it out.
+var jsCh = make(chan *giobackend.Parsed, 1)
+
+// winRef is the window, for invalidating from the JS job callback.
+var winRef *app.Window
+
+// buildLinkClicks collects the clickable links of a laid-out document.
+func buildLinkClicks(doc *giobackend.Document) []*linkClick {
+	var out []*linkClick
+	for pi, p := range doc.Pages {
+		for _, l := range p.Links {
+			out = append(out, &linkClick{click: new(gesture.Click), page: pi, link: l})
+		}
+	}
+	return out
+}
 
 func newLoader() *netload.Loader {
 	var c *http.Client
@@ -74,6 +97,7 @@ type linkClick struct {
 // loadedPage is one fully loaded document, ready to display.
 type loadedPage struct {
 	doc     *giobackend.Document
+	parsed  *giobackend.Parsed
 	clicks  []*linkClick
 	base    *url.URL // page URL for web pages, nil for local files
 	fileDir string   // directory of the file for local pages
@@ -131,7 +155,7 @@ func loadRequest(loc string, req *netload.Request, mode netload.CacheMode, frag 
 		lp.loc = abs
 		lp.fileDir = filepath.Dir(abs)
 	}
-	doc, err := giobackend.LoadHTML(path)
+	parsed, err := giobackend.ParseFile(path)
 	if err != nil {
 		if lp.cleanup != nil {
 			lp.cleanup()
@@ -139,12 +163,18 @@ func loadRequest(loc string, req *netload.Request, mode netload.CacheMode, frag 
 		lp.err = err
 		return lp
 	}
-	lp.doc = doc
-	for pi, p := range doc.Pages {
-		for _, l := range p.Links {
-			lp.clicks = append(lp.clicks, &linkClick{click: new(gesture.Click), page: pi, link: l})
+	doc, err := renderer.Layout(parsed)
+	if err != nil {
+		parsed.Session.Close()
+		if lp.cleanup != nil {
+			lp.cleanup()
 		}
+		lp.err = err
+		return lp
 	}
+	lp.parsed = parsed
+	lp.doc = doc
+	lp.clicks = buildLinkClicks(doc)
 	return lp
 }
 
@@ -181,6 +211,7 @@ type browserState struct {
 	checks     *form.State
 	checkables []*checkClick
 	submits    []*submitClick
+	buttons    []*btnClick
 	selects    []*selectWidget
 	open       *selectWidget // ドロップダウンが開いている select。無ければ nil
 	rows       []*optionRow  // 開いているドロップダウンの行
@@ -188,27 +219,80 @@ type browserState struct {
 }
 
 func (st *browserState) apply(lp loadedPage) {
+	// Leaving a page discards its session: pending timers never fire.
+	if st.page.parsed != nil && st.page.parsed != lp.parsed {
+		st.page.parsed.Session.Close()
+	}
 	if st.page.cleanup != nil {
 		st.page.cleanup()
 	}
 	st.page = lp
-	st.byPage = map[int][]*linkClick{}
-	for _, c := range lp.clicks {
-		st.byPage[c.page] = append(st.byPage[c.page], c)
+	if lp.parsed != nil {
+		p := lp.parsed
+		p.Session.SetOnJobDone(func() {
+			select {
+			case jsCh <- p:
+			default:
+			}
+			if winRef != nil {
+				winRef.Invalidate()
+			}
+		})
 	}
-	st.widgets = buildControlWidgets(lp.doc)
+	st.rebuild()
 	st.checks = form.NewState(lp.doc.DOM)
-	st.checkables = buildCheckClicks(lp.doc)
-	st.submits = buildSubmitClicks(lp.doc)
-	st.selects = buildSelectWidgets(lp.doc)
-	st.closeSelect()
 	// 履歴は、読み込みが成功したここで初めて確定する。
 	// 失敗したら表示中のページとインデックスはそのまま残る。
 	st.hist.Commit(nav.Entry{URL: lp.loc}, lp.goIndex)
 	fmt.Printf("LOADED %q pages=%d\n", lp.loc, len(lp.doc.Pages))
 }
 
+// rebuild recreates the per-document click targets and widgets from the
+// current document. Form state (st.checks) is keyed by DOM node and is
+// not touched, so it survives a re-layout.
+func (st *browserState) rebuild() {
+	st.byPage = map[int][]*linkClick{}
+	for _, c := range st.page.clicks {
+		st.byPage[c.page] = append(st.byPage[c.page], c)
+	}
+	st.widgets = buildControlWidgets(st.page.doc)
+	st.checkables = buildCheckClicks(st.page.doc)
+	st.submits = buildSubmitClicks(st.page.doc)
+	st.buttons = buildButtonClicks(st.page.doc)
+	st.selects = buildSelectWidgets(st.page.doc)
+	st.closeSelect()
+}
+
+// relayout re-lays the current parsed document after its scripts changed
+// the DOM, keeping the scroll position, the form state and the text in
+// the editors.
+func (st *browserState) relayout() {
+	if st.page.parsed == nil {
+		return
+	}
+	texts := map[*dom.Node]string{}
+	for _, cw := range st.widgets {
+		texts[cw.ctrl.Node] = cw.ed.Text()
+	}
+	doc, err := renderer.Layout(st.page.parsed)
+	if err != nil {
+		fmt.Printf("RELAYOUT FAILED: %v\n", err)
+		return
+	}
+	st.page.doc = doc
+	st.page.clicks = buildLinkClicks(doc)
+	st.rebuild()
+	for _, cw := range st.widgets {
+		if t, ok := texts[cw.ctrl.Node]; ok && t != cw.init {
+			cw.ed.SetText(t)
+			cw.logged = t
+		}
+	}
+	fmt.Printf("RELAYOUT (JS)\n")
+}
+
 func run(w *app.Window, first loadedPage) error {
+	winRef = w
 	st := &browserState{hist: nav.NewHistory()}
 	st.apply(first)
 	navCh := make(chan loadedPage, 1)
@@ -257,6 +341,14 @@ func run(w *app.Window, first loadedPage) error {
 			return e.Err
 		case app.FrameEvent:
 			gtx := app.NewContext(&ops, e)
+			// JS のジョブで DOM が変わっていたら再レイアウトする
+			select {
+			case p := <-jsCh:
+				if p == st.page.parsed {
+					st.relayout()
+				}
+			default:
+			}
 			// 届いた遷移結果を反映する
 			select {
 			case lp := <-navCh:
@@ -330,6 +422,12 @@ func run(w *app.Window, first loadedPage) error {
 					if ev.Kind != gesture.KindClick {
 						continue
 					}
+					if st.page.parsed != nil {
+						if _, prevented := st.page.parsed.Session.DispatchClick(c.link.Node); prevented {
+							fmt.Printf("JS: click on %q prevented\n", c.link.Href)
+							continue
+						}
+					}
 					href := strings.TrimSpace(c.link.Href)
 					if strings.HasPrefix(href, "#") {
 						if id, err := url.PathUnescape(href[1:]); err == nil {
@@ -347,6 +445,7 @@ func run(w *app.Window, first loadedPage) error {
 			}
 			// checkbox / radio のクリック処理
 			st.pollChecks(gtx)
+			st.pollButtons(gtx)
 			if req, ok := st.pollSubmits(gtx); ok {
 				navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
 			}
@@ -387,6 +486,7 @@ func run(w *app.Window, first loadedPage) error {
 					cs.Pop()
 				}
 				st.layoutChecks(gtx, i)
+				st.layoutButtons(gtx, i)
 				st.layoutSubmits(gtx, i)
 				st.layoutControls(gtx, shaper, i, textM, selectM)
 				originY := pageOriginY(doc, list.Position.First, list.Position.Offset, i, winW)

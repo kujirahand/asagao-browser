@@ -1,0 +1,355 @@
+//go:build asagao_js
+
+package scripting
+
+import (
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/kujirahand/html2pdf-go/internal/dom"
+)
+
+// fakeClock is a clock the test advances by hand.
+type fakeClock struct {
+	mu     sync.Mutex
+	now    time.Time
+	timers []*fakeTimer
+}
+
+type fakeTimer struct {
+	when    time.Time
+	c       chan time.Time
+	stopped bool
+	clk     *fakeClock
+}
+
+func (f *fakeTimer) C() <-chan time.Time { return f.c }
+
+func (f *fakeTimer) Stop() {
+	f.clk.mu.Lock()
+	f.stopped = true
+	f.clk.mu.Unlock()
+}
+
+func newFakeClock() *fakeClock { return &fakeClock{now: time.Unix(1000, 0)} }
+
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *fakeClock) NewTimer(d time.Duration) clockTimer {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t := &fakeTimer{when: c.now.Add(d), c: make(chan time.Time, 1), clk: c}
+	if d <= 0 {
+		t.c <- c.now
+	} else {
+		c.timers = append(c.timers, t)
+	}
+	return t
+}
+
+// Advance moves the clock forward and fires the timers that became due.
+func (c *fakeClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+	keep := c.timers[:0]
+	for _, t := range c.timers {
+		if !t.when.After(c.now) {
+			if !t.stopped {
+				t.c <- c.now
+			}
+			continue
+		}
+		keep = append(keep, t)
+	}
+	c.timers = keep
+}
+
+// testSession is a session on a fake clock whose finished jobs are counted.
+type testSession struct {
+	*gojaSession
+	clk  *fakeClock
+	logs *syncLog
+	jobs chan struct{}
+}
+
+type syncLog struct {
+	mu  sync.Mutex
+	out []string
+}
+
+func (l *syncLog) add(level, text string) {
+	l.mu.Lock()
+	l.out = append(l.out, level+": "+text)
+	l.mu.Unlock()
+}
+
+func (l *syncLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Join(l.out, "|")
+}
+
+func newTestSession(t *testing.T, html string) *testSession {
+	t.Helper()
+	logs := &syncLog{}
+	clk := newFakeClock()
+	s := startSession(parseDoc(t, html), logs.add, clk, 5*time.Second, defaultMemLimit)
+	ts := &testSession{gojaSession: s, clk: clk, logs: logs, jobs: make(chan struct{}, 100)}
+	s.setOnJobDone(func() { ts.jobs <- struct{}{} })
+	t.Cleanup(s.close)
+	return ts
+}
+
+// waitJob waits for one finished job (the run itself counts as one).
+func (ts *testSession) waitJob(t *testing.T) {
+	t.Helper()
+	select {
+	case <-ts.jobs:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for a job")
+	}
+}
+
+// noJob asserts no job finishes shortly.
+func (ts *testSession) noJob(t *testing.T) {
+	t.Helper()
+	select {
+	case <-ts.jobs:
+		t.Fatal("a job ran, want none")
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func byID(doc *dom.Document, id string) *dom.Node {
+	var found *dom.Node
+	var walk func(n *dom.Node)
+	walk = func(n *dom.Node) {
+		if n.Attr["id"] == id && found == nil {
+			found = n
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(doc.Body)
+	return found
+}
+
+func TestSessionTimerFiresOnlyAfterDeadline(t *testing.T) {
+	ts := newTestSession(t, `<p>x</p>`)
+	ts.run([]Script{{Name: "s", Source: `var id = setTimeout(function (a) { console.log("fired", a) }, 100, "arg"); console.log(typeof id)`}})
+	ts.waitJob(t)
+	ts.clk.Advance(99 * time.Millisecond)
+	ts.noJob(t)
+	if got := ts.logs.String(); got != "log: number" {
+		t.Fatalf("log before deadline = %q", got)
+	}
+	ts.clk.Advance(1 * time.Millisecond)
+	ts.waitJob(t)
+	if got := ts.logs.String(); got != "log: number|log: fired arg" {
+		t.Errorf("log = %q", got)
+	}
+	ts.clk.Advance(time.Hour)
+	ts.noJob(t) // one-shot
+}
+
+func TestSessionTimerOrder(t *testing.T) {
+	ts := newTestSession(t, `<p>x</p>`)
+	ts.run([]Script{{Name: "s", Source: `
+setTimeout(function () { console.log("b") }, 20);
+setTimeout(function () { console.log("a") }, 10);
+setTimeout(function () { console.log("c") }, 20);`}})
+	ts.waitJob(t)
+	ts.clk.Advance(time.Second)
+	for i := 0; i < 3; i++ {
+		ts.waitJob(t)
+	}
+	if got := ts.logs.String(); got != "log: a|log: b|log: c" {
+		t.Errorf("log = %q", got)
+	}
+}
+
+func TestSessionClearTimeout(t *testing.T) {
+	ts := newTestSession(t, `<p>x</p>`)
+	ts.run([]Script{{Name: "s", Source: `var id = setTimeout(function () { console.log("no") }, 10); clearTimeout(id); clearTimeout(12345); clearTimeout()`}})
+	ts.waitJob(t)
+	ts.clk.Advance(time.Second)
+	ts.noJob(t)
+	if got := ts.logs.String(); got != "" {
+		t.Errorf("log = %q, want empty", got)
+	}
+}
+
+func TestSessionCloseDiscardsTimers(t *testing.T) {
+	ts := newTestSession(t, `<p>x</p>`)
+	ts.run([]Script{{Name: "s", Source: `setTimeout(function () { console.log("no") }, 10)`}})
+	ts.waitJob(t)
+	ts.close()
+	ts.close() // idempotent
+	ts.clk.Advance(time.Second)
+	ts.noJob(t)
+	if got := ts.logs.String(); got != "" {
+		t.Errorf("log = %q, want empty", got)
+	}
+	if ran, _ := ts.dispatchClick(ts.doc.Body); ran || ts.dispatchSubmit(ts.doc.Body) {
+		t.Error("dispatch after close returned true")
+	}
+	ts.run([]Script{{Name: "late", Source: `console.log("late")`}}) // no-op, must not hang
+	if got := ts.logs.String(); got != "" {
+		t.Errorf("log after close = %q", got)
+	}
+}
+
+func TestSessionTimerRunsUnderTimeLimit(t *testing.T) {
+	logs := &syncLog{}
+	clk := newFakeClock()
+	s := startSession(parseDoc(t, `<p>x</p>`), logs.add, clk, 50*time.Millisecond, defaultMemLimit)
+	defer s.close()
+	done := make(chan struct{}, 10)
+	s.setOnJobDone(func() { done <- struct{}{} })
+	s.run([]Script{{Name: "s", Source: `setTimeout(function () { while (true) {} }, 1); setTimeout(function () { console.log("next") }, 2)`}})
+	<-done
+	clk.Advance(time.Second)
+	for i := 0; i < 2; i++ {
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed-out timer was not interrupted")
+		}
+	}
+	got := logs.String()
+	if !strings.Contains(got, "time limit exceeded") || !strings.HasSuffix(got, "log: next") {
+		t.Errorf("log = %q", got)
+	}
+}
+
+const clickDoc = `<html><body>
+<div id="outer"><button id="inner">go</button></div>
+<p id="other">x</p>
+</body></html>`
+
+func TestSessionClickPropagation(t *testing.T) {
+	ts := newTestSession(t, clickDoc)
+	ts.run([]Script{{Name: "s", Source: `
+var log = console.log;
+function h(name) {
+  return function (e) {
+    log(name, e.type, e.target.id, e.currentTarget === this, e.currentTarget.id || "doc");
+  };
+}
+document.getElementById("inner").addEventListener("click", h("inner"));
+document.getElementById("outer").addEventListener("click", h("outer"));
+document.body.addEventListener("click", h("body"));
+document.addEventListener("click", h("document"));
+document.getElementById("other").addEventListener("submit", h("never"));
+`}})
+	if ran, _ := ts.dispatchClick(byID(ts.doc, "inner")); !ran {
+		t.Fatal("dispatchClick = false, want true")
+	}
+	want := "log: inner click inner true inner|log: outer click inner true outer|log: body click inner true doc|log: document click inner true doc"
+	if got := ts.logs.String(); got != want {
+		t.Errorf("log =\n %q\nwant\n %q", got, want)
+	}
+	// With no listeners on the path, nothing ran.
+	ts2 := newTestSession(t, clickDoc)
+	if ran, _ := ts2.dispatchClick(byID(ts2.doc, "inner")); ran {
+		t.Error("dispatchClick without listeners = true")
+	}
+}
+
+func TestSessionStopPropagation(t *testing.T) {
+	ts := newTestSession(t, clickDoc)
+	ts.run([]Script{{Name: "s", Source: `
+var inner = document.getElementById("inner");
+inner.addEventListener("click", function (e) { console.log("first"); e.stopPropagation() });
+inner.addEventListener("click", function () { console.log("second") });
+document.getElementById("outer").addEventListener("click", function () { console.log("outer") });
+document.addEventListener("click", function () { console.log("doc") });
+`}})
+	if ran, _ := ts.dispatchClick(byID(ts.doc, "inner")); !ran {
+		t.Fatal("dispatchClick = false")
+	}
+	if got := ts.logs.String(); got != "log: first|log: second" {
+		t.Errorf("log = %q", got)
+	}
+}
+
+func TestSessionRemoveEventListener(t *testing.T) {
+	ts := newTestSession(t, clickDoc)
+	ts.run([]Script{{Name: "s", Source: `
+var b = document.getElementById("inner");
+function f() { console.log("f") }
+b.addEventListener("click", f);
+b.addEventListener("click", f); // duplicate is ignored
+b.addEventListener("click", function () { console.log("g") });
+b.removeEventListener("click", f);
+`}})
+	ts.dispatchClick(byID(ts.doc, "inner"))
+	if got := ts.logs.String(); got != "log: g" {
+		t.Errorf("log = %q", got)
+	}
+}
+
+func TestSessionListenerErrorDoesNotStopOthers(t *testing.T) {
+	ts := newTestSession(t, clickDoc)
+	ts.run([]Script{{Name: "s", Source: `
+var b = document.getElementById("inner");
+b.addEventListener("click", function () { throw new Error("boom") });
+b.addEventListener("click", function () { console.log("ok") });
+`}})
+	ts.dispatchClick(byID(ts.doc, "inner"))
+	got := ts.logs.String()
+	if !strings.Contains(got, "error: click listener: ") || !strings.HasSuffix(got, "log: ok") {
+		t.Errorf("log = %q", got)
+	}
+}
+
+func TestSessionSubmitPreventDefault(t *testing.T) {
+	ts := newTestSession(t, `<html><body>
+<form id="a"><input name="q"></form><form id="b"><input name="r"></form>
+</body></html>`)
+	ts.run([]Script{{Name: "s", Source: `
+document.getElementById("a").addEventListener("submit", function (e) {
+  console.log(e.type, e.defaultPrevented);
+  e.preventDefault();
+  console.log(e.defaultPrevented);
+});
+document.getElementById("b").addEventListener("submit", function () { console.log("b") });
+`}})
+	if !ts.dispatchSubmit(byID(ts.doc, "a")) {
+		t.Error("dispatchSubmit(a) = false, want true (prevented)")
+	}
+	if ts.dispatchSubmit(byID(ts.doc, "b")) {
+		t.Error("dispatchSubmit(b) = true, want false")
+	}
+	if got := ts.logs.String(); got != "log: submit false|log: true|log: b" {
+		t.Errorf("log = %q", got)
+	}
+}
+
+func TestSessionEventMutatesDocument(t *testing.T) {
+	ts := newTestSession(t, clickDoc)
+	ts.run([]Script{{Name: "s", Source: `
+document.getElementById("inner").addEventListener("click", function () {
+  document.getElementById("other").textContent = "changed";
+});`}})
+	ts.dispatchClick(byID(ts.doc, "inner"))
+	if got := textContent(byID(ts.doc, "other")); got != "changed" {
+		t.Errorf("textContent = %q", got)
+	}
+}
+
+func TestSessionJobDoneNotified(t *testing.T) {
+	ts := newTestSession(t, clickDoc)
+	ts.run([]Script{{Name: "s", Source: `1`}})
+	ts.waitJob(t) // initial scripts
+	ts.dispatchClick(byID(ts.doc, "inner"))
+	ts.waitJob(t) // the event
+}

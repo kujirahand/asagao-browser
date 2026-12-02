@@ -65,6 +65,9 @@ type Document struct {
 	// DOM は Pages.Controls のノードを持つ文書ツリーです。
 	// ビューアがフォームの状態（form.State）を作るのに使います。
 	DOM *dom.Document
+	// Session は文書のスクリプト環境です（Parsed.Session と同じもの）。
+	// ページの生存期間だけ生きるので、遷移で破棄するときに Close します。
+	Session *scripting.Session
 }
 
 // Parsed はパースとスクリプト実行を終えた文書です。Layout は DOM を変えないので、
@@ -72,6 +75,10 @@ type Document struct {
 type Parsed struct {
 	Doc     *dom.Document
 	BaseDir string
+	// Session は初期スクリプトを実行したスクリプト環境です。タイマーとイベントは
+	// これが生きている間だけ動きます。ページを捨てるときに Close してください。
+	// スクリプトが無効なビルドでは何もしない Session が入ります。
+	Session *scripting.Session
 }
 
 // ParseFile は HTML ファイルを読み、パースし、スクリプトを実行します
@@ -90,18 +97,18 @@ func ParseFile(path string) (*Parsed, error) {
 	if err != nil {
 		return nil, err
 	}
-	engine := scripting.New()
-	if engine.Enabled() {
-		engine.Run(doc, scripting.Collect(doc, localScript(baseDir)), func(level, text string) {
-			log.Printf("JS %s: %s", level, text)
-		})
+	session := scripting.NewSession(doc, func(level, text string) {
+		log.Printf("JS %s: %s", level, text)
+	})
+	if scripting.New().Enabled() {
+		session.Run(scripting.Collect(doc, localScript(baseDir)))
 		// With scripts on, <noscript> fallback content is not rendered.
 		// Remove the elements outright: a CSS rule could be overridden
 		// by author styles or an inline style, but a removed subtree
 		// cannot come back.
 		pruneNoscript(doc.Body)
 	}
-	return &Parsed{Doc: doc, BaseDir: baseDir}, nil
+	return &Parsed{Doc: doc, BaseDir: baseDir, Session: session}, nil
 }
 
 // Renderer はフォントセットを遅延で一度だけ構築し、レイアウトのたびに使い回します。
@@ -144,6 +151,9 @@ func LoadHTML(path string) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
+	// この一回きりの経路にはタイマーやイベントを受ける主体がいないので、
+	// レイアウト後に Session を閉じてタイマーを破棄する。
+	defer p.Session.Close()
 	return defaultRenderer.Layout(p)
 }
 
@@ -174,7 +184,7 @@ func (r *Renderer) Layout(p *Parsed) (*Document, error) {
 
 	b := &builder{fonts: fonts, rootDir: baseDir,
 		glyphs: map[glyphKey][]text.Segment{}, images: map[string]paint.ImageOp{}}
-	out := &Document{Targets: map[string]Target{}, DOM: doc}
+	out := &Document{Targets: map[string]Target{}, DOM: doc, Session: p.Session}
 	for i, p := range pages {
 		gp, err := b.record(p)
 		if err != nil {

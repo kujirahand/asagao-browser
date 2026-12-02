@@ -228,3 +228,62 @@ func (st *browserState) collectEdits() *form.Edits {
 	}
 	return e
 }
+
+// btnClick は、送信でもチェックでもないボタン（type=button / reset）の
+// クリック対象です。クリックは JS の click イベントとして配送されます。
+type btnClick struct {
+	click *gesture.Click
+	page  int
+	ctrl  hlayout.Control
+}
+
+// buildButtonClicks は全ページの Controls から type=button / reset の部品を集めます。
+func buildButtonClicks(doc *giobackend.Document) []*btnClick {
+	var out []*btnClick
+	for pi, p := range doc.Pages {
+		for _, c := range p.Controls {
+			if (c.Kind == "button" || c.Kind == "reset") && !form.Disabled(c.Node) {
+				out = append(out, &btnClick{click: new(gesture.Click), page: pi, ctrl: c})
+			}
+		}
+	}
+	return out
+}
+
+// pollButtons はクリックされたボタンへ JS の click イベントを配送します。
+func (st *browserState) pollButtons(gtx layout.Context) {
+	for _, c := range st.buttons {
+		for {
+			ev, ok := c.click.Update(gtx.Source)
+			if !ok {
+				break
+			}
+			if ev.Kind != gesture.KindClick {
+				continue
+			}
+			if st.page.parsed != nil {
+				if ran, _ := st.page.parsed.Session.DispatchClick(c.ctrl.Node); ran {
+					fmt.Printf("JS CLICK button name=%q\n", c.ctrl.Node.Attr["name"])
+				}
+			}
+		}
+	}
+}
+
+// layoutButtons は page 番号のページのボタンにクリック対象を置きます。
+func (st *browserState) layoutButtons(gtx layout.Context, page int) {
+	for _, c := range st.buttons {
+		if c.page != page {
+			continue
+		}
+		ct := c.ctrl
+		r := clip.Rect{
+			Min: image.Pt(round(ct.X), round(ct.Y)),
+			Max: image.Pt(round(ct.X+ct.W), round(ct.Y+ct.H)),
+		}
+		cs := r.Push(gtx.Ops)
+		c.click.Add(gtx.Ops)
+		pointer.CursorPointer.Add(gtx.Ops)
+		cs.Pop()
+	}
+}

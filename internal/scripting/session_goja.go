@@ -1,0 +1,414 @@
+//go:build asagao_js
+
+package scripting
+
+import (
+	"fmt"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dop251/goja"
+
+	"github.com/kujirahand/html2pdf-go/internal/dom"
+)
+
+// gojaSession is a Session implementation on goja. One goroutine (loop)
+// owns the runtime, the timers and the listener table; every other
+// goroutine reaches them only by handing the loop a job. The fields below
+// the "loop-owned" marker must not be touched from anywhere else.
+type gojaSession struct {
+	doc *dom.Document
+	log func(level, text string)
+	clk clock
+
+	timeLimit time.Duration
+	memLimit  uint64
+
+	jobs      chan func()
+	quit      chan struct{}
+	done      chan struct{}
+	closeOnce sync.Once
+
+	cbMu      sync.Mutex
+	onJobDone func()
+
+	// loop-owned
+	vm        *goja.Runtime
+	b         *docBinding
+	docNode   *dom.Node // stands for document in the listener table
+	timers    map[int]*jsTimer
+	nextID    int
+	nextSeq   int
+	listeners map[*dom.Node][]*listener
+}
+
+type jsTimer struct {
+	id   int
+	seq  int
+	when time.Time
+	fn   goja.Callable
+	args []goja.Value
+}
+
+type listener struct {
+	typ string
+	val goja.Value
+	fn  goja.Callable
+}
+
+// startSession builds the runtime and starts the loop.
+func startSession(doc *dom.Document, log func(level, text string), clk clock, timeLimit time.Duration, memLimit uint64) *gojaSession {
+	s := &gojaSession{
+		doc: doc, log: log, clk: clk,
+		timeLimit: timeLimit, memLimit: memLimit,
+		jobs: make(chan func()), quit: make(chan struct{}), done: make(chan struct{}),
+		vm:        goja.New(),
+		docNode:   &dom.Node{},
+		timers:    map[int]*jsTimer{},
+		listeners: map[*dom.Node][]*listener{},
+	}
+	s.install()
+	go s.loop()
+	return s
+}
+
+// install sets up the globals. It runs before the loop starts, so it is
+// the only code that touches loop-owned state from the caller's goroutine.
+func (s *gojaSession) install() {
+	vm := s.vm
+	console := vm.NewObject()
+	for _, level := range []string{"log", "info", "warn", "error"} {
+		level := level
+		console.Set(level, func(call goja.FunctionCall) goja.Value {
+			parts := make([]string, len(call.Arguments))
+			for i, a := range call.Arguments {
+				parts[i] = a.String()
+			}
+			s.log(level, strings.Join(parts, " "))
+			return goja.Undefined()
+		})
+	}
+	vm.Set("console", console)
+	s.b = installDocument(vm, s.doc, func(o *goja.Object, n *dom.Node) { s.addEventMethods(o, n) })
+	s.addEventMethods(s.b.doc, s.docNode)
+
+	vm.Set("setTimeout", func(call goja.FunctionCall) goja.Value {
+		fn, ok := goja.AssertFunction(call.Argument(0))
+		if !ok {
+			panic(vm.NewTypeError("setTimeout: first argument is not a function"))
+		}
+		ms := call.Argument(1).ToFloat()
+		if !(ms > 0) { // also catches NaN
+			ms = 0
+		}
+		var args []goja.Value
+		if len(call.Arguments) > 2 {
+			args = append(args, call.Arguments[2:]...)
+		}
+		s.nextID++
+		s.nextSeq++
+		t := &jsTimer{id: s.nextID, seq: s.nextSeq, fn: fn, args: args,
+			when: s.clk.Now().Add(time.Duration(ms * float64(time.Millisecond)))}
+		s.timers[t.id] = t
+		return vm.ToValue(t.id)
+	})
+	vm.Set("clearTimeout", func(call goja.FunctionCall) goja.Value {
+		if v := call.Argument(0); !goja.IsUndefined(v) && !goja.IsNull(v) {
+			delete(s.timers, int(v.ToInteger()))
+		}
+		return goja.Undefined()
+	})
+}
+
+// addEventMethods gives o (the JS object of n, or of document when n is
+// docNode) addEventListener and removeEventListener.
+func (s *gojaSession) addEventMethods(o *goja.Object, n *dom.Node) {
+	o.Set("addEventListener", func(call goja.FunctionCall) goja.Value {
+		typ := call.Argument(0).String()
+		fn, ok := goja.AssertFunction(call.Argument(1))
+		if !ok {
+			return goja.Undefined()
+		}
+		for _, l := range s.listeners[n] {
+			if l.typ == typ && l.val.StrictEquals(call.Argument(1)) {
+				return goja.Undefined() // same listener twice is a no-op
+			}
+		}
+		s.listeners[n] = append(s.listeners[n], &listener{typ: typ, val: call.Argument(1), fn: fn})
+		return goja.Undefined()
+	})
+	o.Set("removeEventListener", func(call goja.FunctionCall) goja.Value {
+		typ := call.Argument(0).String()
+		ls := s.listeners[n]
+		for i, l := range ls {
+			if l.typ == typ && l.val.StrictEquals(call.Argument(1)) {
+				s.listeners[n] = append(ls[:i:i], ls[i+1:]...)
+				break
+			}
+		}
+		return goja.Undefined()
+	})
+}
+
+// loop is the event loop: it runs submitted jobs and due timers until Close.
+func (s *gojaSession) loop() {
+	defer close(s.done)
+	for {
+		var tm clockTimer
+		var fire <-chan time.Time
+		if t := s.earliest(); t != nil {
+			tm = s.clk.NewTimer(t.when.Sub(s.clk.Now()))
+			fire = tm.C()
+		}
+		select {
+		case <-s.quit:
+			if tm != nil {
+				tm.Stop()
+			}
+			return
+		case job := <-s.jobs:
+			job()
+		case <-fire:
+			s.fireDue()
+		}
+		if tm != nil {
+			tm.Stop()
+		}
+	}
+}
+
+// earliest returns the next timer to fire, or nil.
+func (s *gojaSession) earliest() *jsTimer {
+	var best *jsTimer
+	for _, t := range s.timers {
+		if best == nil || t.when.Before(best.when) || (t.when.Equal(best.when) && t.seq < best.seq) {
+			best = t
+		}
+	}
+	return best
+}
+
+// fireDue runs the timers that are due now, in order. Timers a callback
+// schedules wait for the next turn of the loop, so setTimeout(f, 0)
+// recursion cannot starve other jobs.
+func (s *gojaSession) fireDue() {
+	now := s.clk.Now()
+	var due []*jsTimer
+	for _, t := range s.timers {
+		if !t.when.After(now) {
+			due = append(due, t)
+		}
+	}
+	sort.Slice(due, func(i, j int) bool {
+		if !due[i].when.Equal(due[j].when) {
+			return due[i].when.Before(due[j].when)
+		}
+		return due[i].seq < due[j].seq
+	})
+	for _, t := range due {
+		select {
+		case <-s.quit:
+			return
+		default:
+		}
+		if s.timers[t.id] != t { // cleared by an earlier callback
+			continue
+		}
+		delete(s.timers, t.id)
+		s.runJob(func() { s.call("setTimeout", t.fn, goja.Undefined(), t.args...) })
+	}
+}
+
+// runJob runs fn under the time and memory limits, then resyncs the
+// document and notifies the host.
+func (s *gojaSession) runJob(fn func()) {
+	stop := s.guard()
+	fn()
+	stop()
+	s.vm.ClearInterrupt()
+	resyncDocument(s.doc, s.b.root)
+	s.cbMu.Lock()
+	f := s.onJobDone
+	s.cbMu.Unlock()
+	if f != nil {
+		f()
+	}
+}
+
+// guard arms the time limit and memory watchdog for one job and returns
+// the function that disarms them. After it returns, no late interrupt can
+// reach the runtime.
+func (s *gojaSession) guard() (stop func()) {
+	var mu sync.Mutex
+	finished := false
+	interrupt := func(msg string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if !finished {
+			s.vm.Interrupt(msg)
+		}
+	}
+	timer := time.AfterFunc(s.timeLimit, func() { interrupt("time limit exceeded") })
+	var done chan struct{}
+	if s.memLimit > 0 {
+		done = make(chan struct{})
+		go func() {
+			tick := time.NewTicker(25 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				select {
+				case <-done:
+					return
+				case <-tick.C:
+					var m runtime.MemStats
+					runtime.ReadMemStats(&m)
+					if m.HeapAlloc > s.memLimit {
+						interrupt("memory limit exceeded")
+						return
+					}
+				}
+			}
+		}()
+	}
+	return func() {
+		timer.Stop()
+		if done != nil {
+			close(done)
+		}
+		mu.Lock()
+		finished = true
+		mu.Unlock()
+	}
+}
+
+// call invokes fn, reporting an exception to the log. It returns true if
+// the job was interrupted and should stop.
+func (s *gojaSession) call(name string, fn goja.Callable, this goja.Value, args ...goja.Value) (interrupted bool) {
+	_, err := fn(this, args...)
+	if err == nil {
+		return false
+	}
+	if _, ok := err.(*goja.InterruptedError); ok {
+		s.log("error", fmt.Sprintf("%s: %v", name, err))
+		return true
+	}
+	s.log("error", fmt.Sprintf("%s: %v", name, err))
+	return false
+}
+
+// submit hands f to the loop and waits for it. It reports false, without
+// running f, if the session is closed. The jobs channel is unbuffered, so
+// a job the loop has taken always runs to completion.
+func (s *gojaSession) submit(f func()) bool {
+	fin := make(chan struct{})
+	select {
+	case s.jobs <- func() { defer close(fin); f() }:
+	case <-s.quit:
+		return false
+	}
+	<-fin
+	return true
+}
+
+func (s *gojaSession) run(scripts []Script) {
+	s.submit(func() {
+		s.runJob(func() {
+			for _, sc := range scripts {
+				_, err := s.vm.RunScript(sc.Name, sc.Source)
+				if err == nil {
+					continue
+				}
+				if _, ok := err.(*goja.InterruptedError); ok {
+					s.log("error", fmt.Sprintf("%s: %v (remaining scripts skipped)", sc.Name, err))
+					return
+				}
+				s.log("error", fmt.Sprintf("%s: %v", sc.Name, err))
+			}
+		})
+	})
+}
+
+func (s *gojaSession) dispatchClick(n *dom.Node) (ran, prevented bool) {
+	s.dispatch("click", n, &ran, &prevented)
+	return ran, prevented
+}
+
+func (s *gojaSession) dispatchSubmit(n *dom.Node) bool {
+	prevented := false
+	s.dispatch("submit", n, new(bool), &prevented)
+	return prevented
+}
+
+// dispatch fires an event of type typ at n and sets *ran if any listener
+// ran, *prevented if one called preventDefault.
+func (s *gojaSession) dispatch(typ string, n *dom.Node, ran, prevented *bool) {
+	if n == nil {
+		return
+	}
+	s.submit(func() {
+		s.runJob(func() { s.fire(typ, n, ran, prevented) })
+	})
+}
+
+// fire runs the listeners for one event along the path from n up through
+// its ancestors to document (only if n is attached to the tree).
+func (s *gojaSession) fire(typ string, n *dom.Node, ran, prevented *bool) {
+	vm := s.vm
+	stopped := false
+	ev := vm.NewObject()
+	ev.Set("type", typ)
+	ev.Set("target", s.b.wrap(n))
+	ev.Set("preventDefault", func() { *prevented = true })
+	ev.DefineAccessorProperty("defaultPrevented", vm.ToValue(func() bool { return *prevented }),
+		nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+	ev.Set("stopPropagation", func() { stopped = true })
+
+	var path []*dom.Node
+	top := n
+	for a := n; a != nil; a = a.Parent {
+		path = append(path, a)
+		top = a
+	}
+	if top == s.b.root {
+		path = append(path, s.docNode)
+	}
+	for _, t := range path {
+		var ls []*listener
+		for _, l := range s.listeners[t] {
+			if l.typ == typ {
+				ls = append(ls, l)
+			}
+		}
+		if len(ls) == 0 {
+			continue
+		}
+		var cur goja.Value = s.b.doc
+		if t != s.docNode {
+			cur = s.b.wrap(t)
+		}
+		ev.Set("currentTarget", cur)
+		for _, l := range ls {
+			*ran = true
+			if s.call(typ+" listener", l.fn, cur, ev) {
+				return
+			}
+		}
+		if stopped {
+			return
+		}
+	}
+}
+
+func (s *gojaSession) close() {
+	s.closeOnce.Do(func() { close(s.quit) })
+	<-s.done
+}
+
+func (s *gojaSession) setOnJobDone(f func()) {
+	s.cbMu.Lock()
+	s.onJobDone = f
+	s.cbMu.Unlock()
+}
