@@ -3,27 +3,24 @@
 package scripting
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
-	"sort"
-	"strings"
+	"net/url"
 
 	"github.com/dop251/goja"
 )
 
-// fetch support (Issue #92). fetch() performs an HTTP request
-// with the session's client (cookies and cache included) on a
-// goroutine and settles the returned promise from a loop job,
-// like XMLHttpRequest's async path. Only http/https URLs are
-// allowed, resolved against the page URL. The Response surface
-// is status / statusText / ok / url / redirected / type,
-// a headers object (get / has / forEach; Set-Cookie is hidden,
-// as with XHR), and the body readers text() / json() /
-// arrayBuffer(), which consume the body once (bodyUsed).
-// Request / Response / Headers constructors, blob(), formData()
-// and clone() are not provided.
+// fetch support (Issue #92, extended in Issue #112).
+// fetch() performs an HTTP request with the session's client (cookies and
+// cache included) on a goroutine and settles the returned promise from a loop
+// job. Supports Request / Response / Headers constructors, FormData / Blob /
+// BufferSource bodies, Response.body ReadableStream, and AbortSignal.
 
 func (s *gojaSession) installFetch() {
 	vm := s.vm
@@ -36,36 +33,62 @@ func (s *gojaSession) installFetch() {
 		if len(call.Arguments) == 0 {
 			return fail(errors.New("fetch: at least one argument is required"))
 		}
-		rawURL, method, hdrs, body, hasBody := parseFetchInput(vm, call)
-		target, err := resolveXHRURL(s.pageURL, rawURL)
+		rd := s.parseRequestArgs(call.Arguments)
+		if rd.signal != nil && rd.signal.aborted {
+			_ = reject(rd.signal.reason)
+			return vm.ToValue(promise)
+		}
+		target, err := resolveXHRURL(s.currentURL(), rd.url)
 		if err != nil {
 			return fail(err)
 		}
-		m, err := normalizeXHRMethod(method)
+		m, err := normalizeXHRMethod(rd.method)
 		if err != nil {
 			return fail(err)
 		}
-		if hasBody && (m == http.MethodGet || m == http.MethodHead) {
+		if rd.hasBody && (m == http.MethodGet || m == http.MethodHead) {
 			return fail(errors.New("Request with GET/HEAD method cannot have body"))
+		}
+		hdrs := http.Header{}
+		for k, vals := range rd.headers {
+			if isForbiddenRequestHeader(k) {
+				continue
+			}
+			hdrs[k] = append([]string(nil), vals...)
 		}
 		if hdrs.Get("User-Agent") == "" {
 			hdrs.Set("User-Agent", DefaultUserAgent)
 		}
 		var bodyBytes []byte
-		if hasBody {
-			bodyBytes = []byte(body)
+		if rd.hasBody {
+			bodyBytes = rd.body
 			if hdrs.Get("Content-Type") == "" {
-				hdrs.Set("Content-Type", "text/plain;charset=UTF-8")
+				if rd.contentType != "" {
+					hdrs.Set("Content-Type", rd.contentType)
+				} else {
+					hdrs.Set("Content-Type", "text/plain;charset=UTF-8")
+				}
 			}
 		}
 		ctx, cancel := context.WithCancel(s.ctx)
+		if rd.signal != nil {
+			sig := rd.signal
+			sig.goHooks = append(sig.goHooks, func() {
+				cancel()
+			})
+		}
 		client := s.getHTTPClient()
 		targetStr := target.String()
+		sig := rd.signal
 		go func() {
 			defer cancel()
 			res := executeXHR(ctx, client, m, targetStr, hdrs, bodyBytes, "", "", false)
 			s.submit(func() {
 				s.runJob(func() {
+					if sig != nil && sig.aborted {
+						_ = reject(sig.reason)
+						return
+					}
 					if res.err != nil {
 						_ = reject(vm.NewTypeError("NetworkError: " + res.err.Error()))
 						return
@@ -78,122 +101,43 @@ func (s *gojaSession) installFetch() {
 	})
 }
 
-// parseFetchInput reads fetch(input, init): input is a URL
-// string or a Request-like object with a url property; init may
-// carry method, headers and body, overriding the input's.
-func parseFetchInput(vm *goja.Runtime, call goja.FunctionCall) (rawURL, method string, hdrs http.Header, body string, hasBody bool) {
-	method = http.MethodGet
-	hdrs = http.Header{}
-	input := call.Argument(0)
-	if _, isStr := input.Export().(string); isStr {
-		rawURL = input.String()
-	} else if o := input.ToObject(vm); o != nil {
-		if u := o.Get("url"); u != nil && !goja.IsUndefined(u) {
-			rawURL = u.String()
-		}
-		method, hdrs, body, hasBody = fetchInit(vm, o, method, hdrs, body, hasBody)
-	}
-	if len(call.Arguments) > 1 {
-		if o := call.Argument(1).ToObject(vm); o != nil {
-			method, hdrs, body, hasBody = fetchInit(vm, o, method, hdrs, body, hasBody)
-		}
-	}
-	return rawURL, method, hdrs, body, hasBody
-}
-
-// fetchInit reads method / headers / body properties from a
-// Request-like or init object.
-func fetchInit(vm *goja.Runtime, o *goja.Object, method string, hdrs http.Header, body string, hasBody bool) (string, http.Header, string, bool) {
-	if v := o.Get("method"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
-		method = v.String()
-	}
-	if v := o.Get("headers"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
-		hdrs = fetchHeaders(vm, v)
-	}
-	if v := o.Get("body"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
-		body, hasBody = v.String(), true
-	}
-	return method, hdrs, body, hasBody
-}
-
-// fetchHeaders builds request headers from a plain object or an
-// array of [name, value] pairs. Forbidden headers are skipped,
-// as the Fetch spec requires.
-func fetchHeaders(vm *goja.Runtime, v goja.Value) http.Header {
-	h := http.Header{}
-	add := func(name, value string) {
-		if name == "" || isForbiddenRequestHeader(name) {
-			return
-		}
-		if existing := h.Get(name); existing != "" {
-			h.Set(name, existing+", "+value)
-		} else {
-			h.Set(name, value)
-		}
-	}
-	if arr, ok := v.Export().([]interface{}); ok {
-		for _, e := range arr {
-			if pair, ok := e.([]interface{}); ok && len(pair) == 2 {
-				name, _ := pair[0].(string)
-				val, _ := pair[1].(string)
-				add(name, val)
-			}
-		}
-		return h
-	}
-	o := v.ToObject(vm)
-	for _, k := range o.Keys() {
-		add(k, o.Get(k).String())
-	}
-	return h
-}
-
-// newFetchResponse builds the Response object for a completed
-// request, on the loop goroutine.
+// newFetchResponse builds a Response object for a completed request.
 func (s *gojaSession) newFetchResponse(res xhrResult, requestURL string) goja.Value {
+	o := s.vm.NewObject()
+	return s.initFetchResponse(o, res, requestURL, "basic")
+}
+
+func (s *gojaSession) initFetchResponse(o *goja.Object, res xhrResult, requestURL, respType string) *goja.Object {
 	vm := s.vm
-	o := vm.NewObject()
+	if s.respProto != nil {
+		_ = o.SetPrototype(s.respProto)
+	}
 	_ = o.Set("status", res.status)
 	_ = o.Set("statusText", res.statusText)
 	_ = o.Set("ok", res.status >= 200 && res.status <= 299)
 	_ = o.Set("url", res.responseURL)
-	_ = o.Set("redirected", res.responseURL != "" && res.responseURL != requestURL)
-	_ = o.Set("type", "basic")
+	_ = o.Set("redirected", requestURL != "" && res.responseURL != "" && res.responseURL != requestURL)
+	_ = o.Set("type", respType)
 
-	ho := vm.NewObject()
-	_ = ho.Set("get", func(name string) goja.Value {
-		if v, ok := lookupResponseHeader(res.headers, name); ok {
-			return vm.ToValue(v)
-		}
-		return goja.Null()
-	})
-	_ = ho.Set("has", func(name string) bool {
-		_, ok := lookupResponseHeader(res.headers, name)
-		return ok
-	})
-	_ = ho.Set("forEach", func(call goja.FunctionCall) goja.Value {
-		fn, ok := goja.AssertFunction(call.Argument(0))
-		if !ok {
-			return goja.Undefined()
-		}
-		names := make([]string, 0, len(res.headers))
-		for k := range res.headers {
-			lower := strings.ToLower(k)
-			if lower == "set-cookie" || lower == "set-cookie2" {
-				continue
-			}
-			names = append(names, lower)
-		}
-		sort.Strings(names)
-		for _, name := range names {
-			v, _ := lookupResponseHeader(res.headers, name)
-			_, _ = fn(goja.Undefined(), vm.ToValue(v), vm.ToValue(name), ho)
-		}
-		return goja.Undefined()
-	})
-	_ = o.Set("headers", ho)
+	hdrCopy := http.Header{}
+	if res.headers != nil {
+		hdrCopy = res.headers.Clone()
+	}
+	_ = o.Set("headers", s.newHeadersObject(hdrCopy, respType == "basic"))
 
 	used := false
+	var bodyStream *goja.Object
+	_ = o.DefineAccessorProperty("body",
+		vm.ToValue(func() goja.Value {
+			if len(res.body) == 0 && respType == "error" {
+				return goja.Null()
+			}
+			if bodyStream == nil {
+				bodyStream = s.newBytesReadableStream(res.body)
+			}
+			return bodyStream
+		}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+
 	_ = o.DefineAccessorProperty("bodyUsed",
 		vm.ToValue(func() bool { return used }),
 		vm.ToValue(func() {}), goja.FLAG_FALSE, goja.FLAG_TRUE)
@@ -242,5 +186,91 @@ func (s *gojaSession) newFetchResponse(res xhrResult, requestURL string) goja.Va
 		_ = resolve(s.newArrayBuffer(b))
 		return vm.ToValue(p)
 	})
+	_ = o.Set("blob", func() goja.Value {
+		p, resolve, reject := vm.NewPromise()
+		b, ok := consume()
+		if !ok {
+			consumed(reject)
+			return vm.ToValue(p)
+		}
+		ct := ""
+		if res.headers != nil {
+			ct = res.headers.Get("Content-Type")
+		}
+		_ = resolve(s.newBlobObject(b, ct))
+		return vm.ToValue(p)
+	})
+	_ = o.Set("formData", func() goja.Value {
+		p, resolve, reject := vm.NewPromise()
+		b, ok := consume()
+		if !ok {
+			consumed(reject)
+			return vm.ToValue(p)
+		}
+		ct := ""
+		if res.headers != nil {
+			ct = res.headers.Get("Content-Type")
+		}
+		fdCtor, _ := goja.AssertConstructor(vm.Get("FormData"))
+		fdObj, err := fdCtor(nil)
+		if err != nil {
+			_ = reject(vm.NewTypeError(err.Error()))
+			return vm.ToValue(p)
+		}
+		appendFn, _ := goja.AssertFunction(fdObj.Get("append"))
+		mediaType, params, _ := mime.ParseMediaType(ct)
+		if mediaType == "multipart/form-data" && params["boundary"] != "" {
+			mr := multipart.NewReader(bytes.NewReader(b), params["boundary"])
+			for {
+				part, err := mr.NextPart()
+				if err != nil {
+					break
+				}
+				buf, _ := io.ReadAll(part)
+				if part.FileName() != "" {
+					bl := s.newBlobObject(buf, part.Header.Get("Content-Type"))
+					_, _ = appendFn(fdObj, vm.ToValue(part.FormName()), bl, vm.ToValue(part.FileName()))
+				} else {
+					_, _ = appendFn(fdObj, vm.ToValue(part.FormName()), vm.ToValue(string(buf)))
+				}
+			}
+		} else {
+			vals, perr := url.ParseQuery(string(b))
+			if perr != nil {
+				_ = reject(vm.NewTypeError("Response.formData: " + perr.Error()))
+				return vm.ToValue(p)
+			}
+			for k, vs := range vals {
+				for _, val := range vs {
+					_, _ = appendFn(fdObj, vm.ToValue(k), vm.ToValue(val))
+				}
+			}
+		}
+		_ = resolve(fdObj)
+		return vm.ToValue(p)
+	})
+	_ = o.Set("clone", func() goja.Value {
+		if used {
+			panic(vm.NewTypeError("Response body is already used"))
+		}
+		cp := cloneXHRResult(res)
+		no := vm.NewObject()
+		return s.initFetchResponse(no, cp, requestURL, respType)
+	})
+	if s.respData == nil {
+		s.respData = map[*goja.Object]xhrResult{}
+	}
+	s.respData[o] = cloneXHRResult(res)
 	return o
+}
+
+func cloneXHRResult(res xhrResult) xhrResult {
+	cp := res
+	if res.headers != nil {
+		cp.headers = res.headers.Clone()
+	}
+	if res.body != nil {
+		cp.body = append([]byte(nil), res.body...)
+	}
+	return cp
 }

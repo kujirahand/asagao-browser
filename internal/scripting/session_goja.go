@@ -26,11 +26,12 @@ import (
 // goroutine reaches them only by handing the loop a job. The fields below
 // the "loop-owned" marker must not be touched from anywhere else.
 type gojaSession struct {
-	doc     *dom.Document
-	pageURL *url.URL
-	store   *webstorage.Store
-	log     func(level, text string)
-	clk     clock
+	doc        *dom.Document
+	pageURL    *url.URL
+	store      *webstorage.Store
+	log        func(level, text string)
+	clk        clock
+	perfOrigin time.Time
 
 	timeLimit time.Duration
 	memLimit  uint64
@@ -50,15 +51,33 @@ type gojaSession struct {
 	httpClient *http.Client
 
 	// loop-owned
-	vm        *goja.Runtime
-	abHelper  goja.Callable // lazily built ArrayBuffer constructor (crypto)
-	b         *docBinding
-	docNode   *dom.Node // stands for document in the listener table
-	winNode   *dom.Node // stands for window in the listener table
-	timers    map[int]*jsTimer
-	nextID    int
-	nextSeq   int
-	listeners map[*dom.Node][]*listener
+	vm           *goja.Runtime
+	curURL       *url.URL
+	cookies      *jsCookieStore
+	respData     map[*goja.Object]xhrResult
+	blobs        map[*goja.Object]*blobData
+	blobProto    *goja.Object
+	fileProto    *goja.Object
+	readStreams  map[*goja.Object]*readableStreamState
+	writeStreams map[*goja.Object]*writableStreamState
+	rsProto      *goja.Object
+	wsProto      *goja.Object
+	signals      map[*goja.Object]*abortSignalState
+	sigProto     *goja.Object
+	formDatas    map[*goja.Object]*formDataState
+	headersMap   map[*goja.Object]*headersState
+	hdrProto     *goja.Object
+	reqData      map[*goja.Object]*jsRequestData
+	reqProto     *goja.Object
+	respProto    *goja.Object
+	abHelper     goja.Callable // lazily built ArrayBuffer constructor (crypto)
+	b            *docBinding
+	docNode      *dom.Node // stands for document in the listener table
+	winNode      *dom.Node // stands for window in the listener table
+	timers       map[int]*jsTimer
+	nextID       int
+	nextSeq      int
+	listeners    map[*dom.Node][]*listener
 	// started holds the script elements that have already run (the
 	// parser's scripts, run by the host, plus dynamically inserted
 	// ones), so re-inserting a node never runs it twice.
@@ -74,11 +93,14 @@ type gojaSession struct {
 }
 
 type jsTimer struct {
-	id   int
-	seq  int
-	when time.Time
-	fn   goja.Callable
-	args []goja.Value
+	id       int
+	seq      int
+	kind     timerKind
+	name     string
+	when     time.Time
+	fn       goja.Callable
+	args     []goja.Value
+	makeArgs func() []goja.Value
 	// every is the repeat period of a setInterval timer; 0 for setTimeout.
 	every time.Duration
 }
@@ -96,8 +118,9 @@ func startSession(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, 
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &gojaSession{
-		doc: doc, pageURL: pageURL, store: store, log: log, clk: clk,
-		timeLimit: timeLimit, memLimit: memLimit,
+		doc: doc, pageURL: pageURL, curURL: cloneURL(pageURL), store: store, log: log, clk: clk,
+		perfOrigin: clk.Now(),
+		timeLimit:  timeLimit, memLimit: memLimit,
 		jobs: make(chan func()), quit: make(chan struct{}), done: make(chan struct{}),
 		ctx: ctx, cancelCtx: cancel,
 		vm:        goja.New(),
@@ -186,13 +209,22 @@ func (s *gojaSession) install() {
 	}
 	mark(s.b.root)
 	s.installLocation()
+	s.installHistory()
 	s.installNavigator()
 	s.installPerformance()
 	s.installStorage()
+	s.installCookies()
+	s.installIndexedDB()
+	s.installEncodingAndBlob()
+	s.installStreams()
+	s.installFetchTypes()
 	s.installXHR()
 	s.installFetch()
+	s.installCaches()
+	s.installEventSource()
 	s.installCrypto()
 	s.installURL()
+	s.installScheduling()
 
 	vm.Set("setTimeout", func(call goja.FunctionCall) goja.Value {
 		fn, ok := goja.AssertFunction(call.Argument(0))
@@ -238,7 +270,10 @@ func (s *gojaSession) install() {
 	vm.Set("setInterval", setInterval)
 	vm.Set("clearTimeout", func(call goja.FunctionCall) goja.Value {
 		if v := call.Argument(0); !goja.IsUndefined(v) && !goja.IsNull(v) {
-			delete(s.timers, int(v.ToInteger()))
+			id := int(v.ToInteger())
+			if t, ok := s.timers[id]; ok && t.kind == timerTimeout {
+				delete(s.timers, id)
+			}
 		}
 		return goja.Undefined()
 	})
@@ -362,7 +397,15 @@ func (s *gojaSession) fireDue() {
 		} else {
 			delete(s.timers, t.id)
 		}
-		s.runJob(func() { s.call("setTimeout", t.fn, goja.Undefined(), t.args...) })
+		name := t.name
+		if name == "" {
+			name = "setTimeout"
+		}
+		args := t.args
+		if t.makeArgs != nil {
+			args = t.makeArgs()
+		}
+		s.runJob(func() { s.call(name, t.fn, goja.Undefined(), args...) })
 	}
 }
 

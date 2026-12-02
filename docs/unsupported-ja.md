@@ -177,7 +177,7 @@
 
 ## 3. 未実装の JavaScript オブジェクト・Web API
 
-JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（通常ビルドでは JS 自体が無効）。現在、`window` / `document` / `Node` / `Element` / `HTMLElement` / `HTML*Element`（`instanceof` 用のプロトタイプ群）/ `console` / `screen` / `location`（読み取り専用）/ `navigator`（基本情報のみ）/ `performance` / `localStorage` / `sessionStorage` / `XMLHttpRequest` / `fetch` / `crypto`（一部）/ `URL` / `URLSearchParams`（読み取り専用）/ タイマー（`setTimeout` / `setInterval`）が実装されています。
+JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（通常ビルドでは JS 自体が無効）。現在、`window` / `document`（`document.cookie` を含む）/ `Node` / `Element` / `HTMLElement` / `HTML*Element`（`instanceof` 用のプロトタイプ群）/ `console` / `screen` / `location`（`hash` 代入および `history` による更新以外は読み取り専用）/ `history` / `navigator`（基本情報のみ）/ `performance` / `localStorage` / `sessionStorage` / `cookieStore` / `caches`（インメモリ）/ `indexedDB`（インメモリ）/ `XMLHttpRequest` / `fetch` / `Headers` / `Request` / `Response` / `FormData` / `AbortController` / `AbortSignal` / `EventSource` / `TextEncoder` / `TextDecoder` / `Blob` / `File` / `FileReader` / `ReadableStream` / `WritableStream` / `TransformStream` / `ByteLengthQueuingStrategy` / `CountQueuingStrategy` / `atob` / `btoa` / `structuredClone` / `crypto`（一部）/ `URL` / `URLSearchParams`（読み取り専用）/ タイマー（`setTimeout` / `setInterval`）/ スケジューリング関数（`queueMicrotask`, `requestAnimationFrame` / `cancelAnimationFrame`, `requestIdleCallback` / `cancelIdleCallback`）が実装されています。
 
 以下は現在未実装の主な JavaScript オブジェクト・コンストラクタ・Web API の一覧です。
 
@@ -185,11 +185,7 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 
 | オブジェクト / API | 現状・未対応内容 |
 |---|---|
-| `Headers`, `Request`, `Response` | グローバルコンストラクタは未実装（`fetch()` が返すレスポンスオブジェクト自体は存在するが、`blob()` / `formData()` / `clone()` / `body` ストリームは未対応）。 |
-| `AbortController`, `AbortSignal` | `fetch` 等のキャンセル制御は未実装。 |
-| `FormData` | フォームデータの構築・`fetch` / `XMLHttpRequest` 送信は未実装。 |
 | `WebSocket` | 双方向 WebSocket 通信は未実装。 |
-| `EventSource` | Server-Sent Events（SSE）は未実装。 |
 | `WebTransport` | HTTP/3 ベースの双方向通信は未実装。 |
 | `RTCPeerConnection`, `RTCDataChannel`, `RTCSessionDescription` | WebRTC は未実装。 |
 
@@ -197,18 +193,14 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 
 | オブジェクト / API | 現状・未対応内容 |
 |---|---|
-| `TextEncoder`, `TextDecoder` | UTF-8 等の文字エンコーディング変換は未実装。 |
-| `Blob`, `File`, `FileList`, `FileReader` | バイナリデータ・ファイル読み取り API は未実装。 |
-| `ReadableStream`, `WritableStream`, `TransformStream`, `ByteLengthQueuingStrategy`, `CountQueuingStrategy` | Streams API は未実装。 |
+| `FileList` | ファイル入力の `FileList` コレクションは未実装（`Blob` / `File` / `FileReader` は実装済み）。 |
 | `CompressionStream`, `DecompressionStream` | gzip / deflate 圧縮・展開ストリームは未実装。 |
-| `atob()`, `btoa()` | Base64 エンコード／デコードのグローバル関数は未実装。 |
-| `structuredClone()` | 構造化複製関数は未実装。 |
 
 ### DOM・イベント・オブザーバー・CSSOM
 
 | オブジェクト / API | 現状・未対応内容 |
 |---|---|
-| `Event`, `CustomEvent`, `MouseEvent`, `KeyboardEvent`, `InputEvent`, `FocusEvent`, `PointerEvent`, `TouchEvent`, `WheelEvent`, `SubmitEvent`, `ProgressEvent`, `ErrorEvent`, `MessageEvent`, `HashChangeEvent`, `PopStateEvent`, `StorageEvent` | イベントコンストラクタは未実装（`dispatchEvent()` も未実装。対応イベントは `click` / `submit` / `DOMContentLoaded` / `load` と XHR のみ）。 |
+| `Event`, `CustomEvent`, `MouseEvent`, `KeyboardEvent`, `InputEvent`, `FocusEvent`, `PointerEvent`, `TouchEvent`, `WheelEvent`, `SubmitEvent`, `ProgressEvent`, `ErrorEvent`, `MessageEvent`, `HashChangeEvent`, `PopStateEvent`, `StorageEvent` | イベントコンストラクタは未実装（`dispatchEvent()` も未実装。対応イベントは `click` / `submit` / `DOMContentLoaded` / `load` / `popstate` / `hashchange` と XHR / cookieStore / IndexedDB のみ）。 |
 | `EventTarget` | コンストラクタは未実装。 |
 | `DocumentFragment`, `Text`, `Comment`, `Attr`, `NamedNodeMap`, `NodeList`, `HTMLCollection`, `DOMTokenList`, `DOMStringMap` | コンストラクタや専用コレクションは未実装（`querySelectorAll` 等は静的配列を返す。`element.dataset` は `data-*` 属性の生きたビューとして実装済み）。 |
 | `DOMParser`, `XMLSerializer` | HTML / XML 文字列のパース・シリアライズ API は未実装。 |
@@ -222,18 +214,13 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 
 | オブジェクト / API | 現状・未対応内容 |
 |---|---|
-| `history` / `History` | `pushState`、`replaceState`、`back`、`forward`、`go`、`state` 等は未実装。 |
 | `BroadcastChannel`, `MessageChannel`, `MessagePort` | コンテキスト間メッセージングは未実装。 |
 | ウィンドウ操作関数 | `open()`, `close()`, `postMessage()`, `alert()`, `confirm()`, `prompt()`, `print()`, `scrollTo()`, `scrollBy()`, `focus()`, `blur()` は未実装。 |
-| スケジューリング関数 | `requestAnimationFrame()`, `cancelAnimationFrame()`, `requestIdleCallback()`, `cancelIdleCallback()`, `queueMicrotask()` は未実装。 |
 
 ### ストレージ・キャッシュ
 
 | オブジェクト / API | 現状・未対応内容 |
 |---|---|
-| `indexedDB`（`IDBFactory`, `IDBDatabase`, `IDBTransaction`, `IDBObjectStore`, `IDBRequest` 等） | IndexedDB は未実装。 |
-| `caches`（`CacheStorage`, `Cache`） | Cache API は未実装。 |
-| `cookieStore`（`CookieStore`） | Cookie Store API は未実装（`document.cookie` も未実装）。 |
 | `StorageManager`（`navigator.storage`） | ストレージ容量照会・永続化要求は未実装。 |
 | `Storage` | コンストラクタは未実装（`localStorage` / `sessionStorage` インスタンスのみ提供）。 |
 
@@ -285,7 +272,7 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 
 ### 既存オブジェクト内の主な未実装メンバー
 
-- **`document`**: `cookie`, `referrer`, `readyState`, `visibilityState`, `hidden`, `activeElement`, `forms`, `images`, `links`, `scripts`, `styleSheets`, `getElementsByClassName()`, `getElementsByName()`, `createDocumentFragment()`, `createComment()`, `createElementNS()`, `write()`, `writeln()`, `hasFocus()`
+- **`document`**: `referrer`, `readyState`, `visibilityState`, `hidden`, `activeElement`, `forms`, `images`, `links`, `scripts`, `styleSheets`, `getElementsByClassName()`, `getElementsByName()`, `createDocumentFragment()`, `createComment()`, `createElementNS()`, `write()`, `writeln()`, `hasFocus()`
 - **`Element` / `Node`**: `outerHTML`, `innerText`, `children`, `childNodes`, `firstChild`, `lastChild`, `firstElementChild`, `lastElementChild`, `nextSibling`, `previousSibling`, `nextElementSibling`, `previousElementSibling`, `matches()`, `closest()`, `contains()`, `cloneNode()`, `replaceChild()`, `replaceWith()`, `append()`, `prepend()`, `before()`, `after()`, `insertAdjacentHTML()`, `insertAdjacentElement()`, `getElementsByClassName()`, `attributes`, `getAttributeNames()`, `dataset`, `focus()`, `blur()`, `click()`, `dispatchEvent()`
 - **`location`**: `href` 代入、`assign()`, `replace()`, `reload()`（いずれも警告ログのみで遷移しない）
 - **`navigator`**: `sendBeacon()`（警告ログのみで `false` を返す）
