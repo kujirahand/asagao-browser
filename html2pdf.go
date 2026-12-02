@@ -10,11 +10,11 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/kujirahand/html2pdf-go/internal/css"
 	"github.com/kujirahand/html2pdf-go/internal/dom"
 	"github.com/kujirahand/html2pdf-go/internal/layout"
+	"github.com/kujirahand/html2pdf-go/internal/pagesetup"
 	"github.com/kujirahand/html2pdf-go/internal/raster"
 	"github.com/kujirahand/html2pdf-go/internal/render"
 	"github.com/kujirahand/html2pdf-go/internal/text"
@@ -103,120 +103,34 @@ type Options struct {
 	MarkdownCSS string
 }
 
-// ptFromMM converts millimetres to points (1 mm = 72/25.4 pt), rounded
-// to 0.01 pt so the named sizes stay stable.
-func ptFromMM(mm float64) float64 {
-	return math.Round(mm*72/25.4*100) / 100
-}
-
-// pageSizes maps upper-case names to (width, height) in points.
-// A and B sizes are ISO A and JIS B. The inch sizes are exact.
-var pageSizes = map[string][2]float64{
-	"A3":        {ptFromMM(297), ptFromMM(420)},
-	"A4":        {ptFromMM(210), ptFromMM(297)},
-	"A5":        {ptFromMM(148), ptFromMM(210)},
-	"A6":        {ptFromMM(105), ptFromMM(148)},
-	"B4":        {ptFromMM(257), ptFromMM(364)},
-	"B5":        {ptFromMM(182), ptFromMM(257)},
-	"B6":        {ptFromMM(128), ptFromMM(182)},
-	"LETTER":    {612, 792},
-	"LEGAL":     {612, 1008},
-	"TABLOID":   {792, 1224},
-	"EXECUTIVE": {522, 756},
-}
-
-// explicitPageSizeError reports an unknown named size that was set
-// directly. An empty PageSize is unspecified and is not an error.
-func explicitPageSizeError(o *Options) error {
-	if o.PageWidth > 0 && o.PageHeight > 0 {
-		return nil
+// pageSetup returns the page-related subset of o.
+func (o *Options) pageSetup() *pagesetup.Spec {
+	return &pagesetup.Spec{
+		PageSize:     o.PageSize,
+		PageWidth:    o.PageWidth,
+		PageHeight:   o.PageHeight,
+		Landscape:    o.Landscape,
+		Margin:       o.Margin,
+		MarginTop:    o.MarginTop,
+		MarginRight:  o.MarginRight,
+		MarginBottom: o.MarginBottom,
+		MarginLeft:   o.MarginLeft,
+		Header:       o.Header,
+		Footer:       o.Footer,
+		FileName:     o.FileName,
 	}
-	name := strings.TrimSpace(o.PageSize)
-	if name == "" {
-		return nil
-	}
-	if _, ok := pageSizes[strings.ToUpper(name)]; !ok {
-		return fmt.Errorf("html2pdf: unknown page size %q", o.PageSize)
-	}
-	return nil
-}
-
-// pageSize resolves the page dimensions. Explicit width and height win,
-// then an explicit PageSize, then pg, then A4. Landscape swaps the
-// result once; an @page landscape keyword also swaps when PageSize is
-// empty and Options.Landscape is false.
-func (o *Options) pageSize(pg css.Page) (w, h float64, err error) {
-	if o.PageWidth > 0 && o.PageHeight > 0 {
-		return o.PageWidth, o.PageHeight, nil
-	}
-	explicitName := strings.TrimSpace(o.PageSize) != ""
-	name := strings.ToUpper(strings.TrimSpace(o.PageSize))
-	orient := ""
-	usePage := false
-	if !explicitName && pg.HasSize && pg.SizeW > 0 && pg.SizeH > 0 {
-		w, h = pg.SizeW, pg.SizeH
-		orient = pg.Orientation
-		usePage = true
-	} else {
-		if !explicitName && pg.HasSize {
-			usePage = true
-			orient = pg.Orientation
-			if pg.Name != "" {
-				name = strings.ToUpper(pg.Name)
-			}
-		}
-		if name == "" {
-			name = "A4"
-		}
-		size, ok := pageSizes[name]
-		if !ok {
-			label := o.PageSize
-			if !explicitName {
-				label = name
-			}
-			return 0, 0, fmt.Errorf("html2pdf: unknown page size %q", label)
-		}
-		w, h = size[0], size[1]
-	}
-	if o.PageWidth > 0 {
-		w = o.PageWidth
-	}
-	if o.PageHeight > 0 {
-		h = o.PageHeight
-	}
-	if o.Landscape || (usePage && orient == "landscape" && !o.Landscape) {
-		w, h = h, w
-	}
-	return w, h, nil
-}
-
-// resolveMargins combines per-side margins, the common margin, and @page.
-// A zero Options value is unspecified. @page distinguishes 0 from unset
-// with MarginSet.
-func resolveMargins(opts *Options, page css.Page) (m [4]float64) {
-	ind := [4]float64{opts.MarginTop, opts.MarginRight, opts.MarginBottom, opts.MarginLeft}
-	for i := 0; i < 4; i++ {
-		switch {
-		case ind[i] != 0:
-			m[i] = ind[i]
-		case opts.Margin != 0:
-			m[i] = opts.Margin
-		case page.MarginSet[i]:
-			m[i] = page.Margin[i]
-		}
-	}
-	return m
 }
 
 // preparedLayout builds the layout options for one conversion.
 // The returned margins are the resolved page margins before a header
 // or footer widens the top or bottom band.
 func preparedLayout(opts *Options, page css.Page, wc *warn.Collector) (layout.Options, [4]float64, error) {
-	pageW, pageH, err := opts.pageSize(page)
+	spec := opts.pageSetup()
+	pageW, pageH, err := spec.Dimensions(page)
 	if err != nil {
 		return layout.Options{}, [4]float64{}, err
 	}
-	m := resolveMargins(opts, page)
+	m := pagesetup.ResolveMargins(spec, page)
 	return layout.Options{
 		Warn:       wc,
 		PageWidth:  pageW,
@@ -228,9 +142,9 @@ func preparedLayout(opts *Options, page css.Page, wc *warn.Collector) (layout.Op
 		AllowExternalFiles: opts.AllowExternalFiles,
 		NoRepeatThead:      opts.NoRepeatThead,
 
-		MarginTop:    bandMargin(m[css.Top], opts.Header),
+		MarginTop:    pagesetup.BandMargin(m[css.Top], opts.Header),
 		MarginRight:  m[css.Right],
-		MarginBottom: bandMargin(m[css.Bottom], opts.Footer),
+		MarginBottom: pagesetup.BandMargin(m[css.Bottom], opts.Footer),
 		MarginLeft:   m[css.Left],
 	}, m, nil
 }
@@ -245,7 +159,7 @@ func Convert(src []byte, w io.Writer, opts *Options) error {
 	if math.IsNaN(opts.Scale) || math.IsInf(opts.Scale, 0) {
 		return fmt.Errorf("html2pdf: invalid scale %v", opts.Scale)
 	}
-	if err := explicitPageSizeError(opts); err != nil {
+	if err := pagesetup.ExplicitSizeError(opts.pageSetup()); err != nil {
 		return err
 	}
 	fonts, err := text.LoadFontSet(opts.FontDirs, opts.FontFile, opts.FontFileBold, opts.FontFileItalic, opts.FontFileBoldItalic)
@@ -276,7 +190,7 @@ func Convert(src []byte, w io.Writer, opts *Options) error {
 		return err
 	}
 	layout.WarnMissingGlyphs(pages, fonts, wc)
-	addPageBands(pages, fonts, bandOptions(opts, margins), doc.Title)
+	pagesetup.AddBands(pages, fonts, opts.pageSetup().WithMargins(margins), doc.Title)
 	return render.RenderDocument(pages, fonts, opts.BaseDir, opts.AllowExternalFiles, w, render.Options{Title: firstNonempty(opts.Title, doc.Title), Author: firstNonempty(opts.Author, doc.Author), Subject: firstNonempty(opts.Subject, doc.Subject), Keywords: doc.Keywords, NoBookmarks: opts.NoBookmarks})
 }
 
@@ -322,7 +236,7 @@ func ConvertPNG(src []byte, opts *Options, scale float64) ([][]byte, error) {
 	if math.IsNaN(scale) || math.IsInf(scale, 0) {
 		return nil, fmt.Errorf("html2pdf: invalid PNG scale %v", scale)
 	}
-	if err := explicitPageSizeError(opts); err != nil {
+	if err := pagesetup.ExplicitSizeError(opts.pageSetup()); err != nil {
 		return nil, err
 	}
 	fonts, err := text.LoadFontSet(opts.FontDirs, opts.FontFile, opts.FontFileBold, opts.FontFileItalic, opts.FontFileBoldItalic)
@@ -353,7 +267,7 @@ func ConvertPNG(src []byte, opts *Options, scale float64) ([][]byte, error) {
 		return nil, err
 	}
 	layout.WarnMissingGlyphs(pages, fonts, wc)
-	addPageBands(pages, fonts, bandOptions(opts, margins), doc.Title)
+	pagesetup.AddBands(pages, fonts, opts.pageSetup().WithMargins(margins), doc.Title)
 	var out [][]byte
 	err = raster.RenderEach(pages, fonts, opts.BaseDir, opts.AllowExternalFiles, scale, func(img *image.NRGBA) error {
 		var buf bytes.Buffer
@@ -367,18 +281,6 @@ func ConvertPNG(src []byte, opts *Options, scale float64) ([][]byte, error) {
 		return nil, err
 	}
 	return out, nil
-}
-
-// bandOptions copies opts with the resolved page margins filled in, so
-// header and footer placement uses the same sides as the body.
-func bandOptions(opts *Options, margins [4]float64) *Options {
-	cp := *opts
-	cp.Margin = 0
-	cp.MarginTop = margins[css.Top]
-	cp.MarginRight = margins[css.Right]
-	cp.MarginBottom = margins[css.Bottom]
-	cp.MarginLeft = margins[css.Left]
-	return &cp
 }
 
 func firstNonempty(a, b string) string {

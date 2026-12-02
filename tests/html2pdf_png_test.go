@@ -1,15 +1,17 @@
-package html2pdf
+package tests
 
 import (
 	"bytes"
 	"testing"
+
+	html2pdf "github.com/kujirahand/html2pdf-go"
 )
 
 var pngSignature = []byte("\x89PNG\r\n\x1a\n")
 
 func TestConvertPNG(t *testing.T) {
 	skipWithoutFonts(t)
-	pages, err := ConvertPNG([]byte("<p>hello</p>"), nil, 0)
+	pages, err := html2pdf.ConvertPNG([]byte("<p>hello</p>"), nil, 0)
 	if err != nil {
 		t.Fatalf("ConvertPNG: %v", err)
 	}
@@ -23,7 +25,7 @@ func TestConvertPNG(t *testing.T) {
 
 func TestConvertPNGPageBreak(t *testing.T) {
 	skipWithoutFonts(t)
-	pages, err := ConvertPNG([]byte("<p>one</p><page-break><p>two</p>"), nil, 1)
+	pages, err := html2pdf.ConvertPNG([]byte("<p>one</p><page-break><p>two</p>"), nil, 1)
 	if err != nil {
 		t.Fatalf("ConvertPNG: %v", err)
 	}
@@ -34,7 +36,7 @@ func TestConvertPNGPageBreak(t *testing.T) {
 
 func TestConvertMarkdownPNG(t *testing.T) {
 	skipWithoutFonts(t)
-	pages, err := ConvertMarkdownPNG([]byte("# Hi"), nil, 1)
+	pages, err := html2pdf.ConvertMarkdownPNG([]byte("# Hi"), nil, 1)
 	if err != nil {
 		t.Fatalf("ConvertMarkdownPNG: %v", err)
 	}

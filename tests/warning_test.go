@@ -1,4 +1,4 @@
-package html2pdf
+package tests
 
 import (
 	"bytes"
@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	html2pdf "github.com/kujirahand/html2pdf-go"
 )
 
 type failWriter struct{}
@@ -18,13 +20,13 @@ func TestConversionWarnings(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := []byte(`<style>@media print { p { ignored: yes } } p { float: left; display: flex } .none { float: right }</style><link rel="stylesheet" href="https://example.test/a.css"><table><tr><td align="right"><img src="https://example.test/a.png"><img src="bad.png">&#x10ffff;</td></tr></table>`)
-	var got []Warning
-	opts := &Options{BaseDir: dir, OnWarning: func(w Warning) { got = append(got, w) }}
+	var got []html2pdf.Warning
+	opts := &html2pdf.Options{BaseDir: dir, OnWarning: func(w html2pdf.Warning) { got = append(got, w) }}
 	var with, without bytes.Buffer
-	if err := Convert(src, &with, opts); err != nil {
+	if err := html2pdf.Convert(src, &with, opts); err != nil {
 		t.Fatal(err)
 	}
-	if err := Convert(src, &without, &Options{BaseDir: dir}); err != nil {
+	if err := html2pdf.Convert(src, &without, &html2pdf.Options{BaseDir: dir}); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(with.Bytes(), without.Bytes()) {
@@ -41,23 +43,23 @@ func TestConversionWarnings(t *testing.T) {
 		t.Fatalf("missing %v; got %+v", want, got)
 	}
 	got = nil
-	if err := Convert(src, failWriter{}, opts); err == nil || len(got) == 0 {
+	if err := html2pdf.Convert(src, failWriter{}, opts); err == nil || len(got) == 0 {
 		t.Fatalf("error or warnings missing: %v %+v", err, got)
 	}
 	got = nil
-	if _, err := ConvertPNG(src, opts, 0.2); err != nil || len(got) == 0 {
+	if _, err := html2pdf.ConvertPNG(src, opts, 0.2); err != nil || len(got) == 0 {
 		t.Fatalf("PNG: %v %+v", err, got)
 	}
 	got = nil
 	opts.MarkdownCSS = "p { float: left }"
-	if err := ConvertMarkdown([]byte("hello"), &bytes.Buffer{}, opts); err != nil || len(got) != 1 || got[0].Key != "float" {
+	if err := html2pdf.ConvertMarkdown([]byte("hello"), &bytes.Buffer{}, opts); err != nil || len(got) != 1 || got[0].Key != "float" {
 		t.Fatalf("Markdown: %v %+v", err, got)
 	}
 	got = nil
-	if err := Convert([]byte("<p>hello</p>"), &bytes.Buffer{}, opts); err != nil || len(got) != 0 {
+	if err := html2pdf.Convert([]byte("<p>hello</p>"), &bytes.Buffer{}, opts); err != nil || len(got) != 0 {
 		t.Fatalf("clean: %v %+v", err, got)
 	}
-	if s := (Warning{Message: "example", Count: 3}).String(); !strings.Contains(s, "(3 times)") {
+	if s := (html2pdf.Warning{Message: "example", Count: 3}).String(); !strings.Contains(s, "(3 times)") {
 		t.Fatal(s)
 	}
 }

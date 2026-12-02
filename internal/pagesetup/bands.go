@@ -1,4 +1,4 @@
-package html2pdf
+package pagesetup
 
 import (
 	"fmt"
@@ -11,7 +11,8 @@ import (
 	"github.com/kujirahand/html2pdf-go/internal/text"
 )
 
-var now = time.Now
+// Now returns the current time for the {date} placeholder. Tests replace it.
+var Now = time.Now
 
 // chosenMargin returns the per-side margin when it is set, otherwise
 // the common margin. Zero means unspecified.
@@ -22,18 +23,21 @@ func chosenMargin(individual, common float64) float64 {
 	return common
 }
 
-func bandMargin(m float64, value string) float64 {
+// BandMargin widens a margin to 24pt when a header or footer value is set.
+func BandMargin(m float64, value string) float64 {
 	if value != "" && m < 24 {
 		return 24
 	}
 	return m
 }
 
-func addPageBands(pages []*layout.Page, fonts *text.FontSet, opts *Options, title string) {
+// AddBands draws the header and footer on every page and clips the body
+// to the area between them. It does nothing when both are empty.
+func AddBands(pages []*layout.Page, fonts *text.FontSet, opts *Spec, title string) {
 	if opts.Header == "" && opts.Footer == "" {
 		return
 	}
-	date := now().Local().Format("2006-01-02")
+	date := Now().Local().Format("2006-01-02")
 	face := fonts.FaceFor(nil, false, false)
 	for i, page := range pages {
 		scale := page.Scale
@@ -48,10 +52,10 @@ func addPageBands(pages []*layout.Page, fonts *text.FontSet, opts *Options, titl
 		leftM := chosenMargin(opts.MarginLeft, opts.Margin)
 		top, bottom := 0.0, 0.0
 		if opts.Header != "" {
-			top = bandMargin(topM, opts.Header)
+			top = BandMargin(topM, opts.Header)
 		}
 		if opts.Footer != "" {
-			bottom = bandMargin(bottomM, opts.Footer)
+			bottom = BandMargin(bottomM, opts.Footer)
 		}
 		height := math.Max(0, page.Height-top-bottom)
 		page.Items = append([]layout.Item{layout.ClipItem{X: 0, Y: top / scale, W: page.Width / scale, H: height / scale}}, page.Items...)
@@ -92,7 +96,7 @@ func addPageBands(pages []*layout.Page, fonts *text.FontSet, opts *Options, titl
 			if !b.top {
 				side = bottomM
 			}
-			band := bandMargin(side, b.value)
+			band := BandMargin(side, b.value)
 			center := band / 2
 			if !b.top {
 				center = page.Height - band/2

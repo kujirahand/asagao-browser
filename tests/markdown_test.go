@@ -1,4 +1,4 @@
-package html2pdf
+package tests
 
 import (
 	"bytes"
@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	html2pdf "github.com/kujirahand/html2pdf-go"
+	"github.com/kujirahand/html2pdf-go/internal/mdhtml"
 )
 
 const testMarkdown = "# Title\n\n" +
@@ -19,7 +22,7 @@ const testMarkdown = "# Title\n\n" +
 	"```go\nfunc main() {\n\tx  := 1\n\n\tprintln(x)\n}\n```\n"
 
 func TestMarkdownToHTML(t *testing.T) {
-	out, err := MarkdownToHTML([]byte(testMarkdown))
+	out, err := html2pdf.MarkdownToHTML([]byte(testMarkdown))
 	if err != nil {
 		t.Fatalf("MarkdownToHTML: %v", err)
 	}
@@ -49,13 +52,13 @@ func TestMarkdownToHTML(t *testing.T) {
 func TestPreservePreBlocksWithoutCode(t *testing.T) {
 	in := "<p>a b</p><pre>x  y\n\tz\n</pre><p>c d</p><pre>q r</pre>"
 	want := "<p>a b</p><pre>x&nbsp;&nbsp;y<br>&nbsp;&nbsp;&nbsp;&nbsp;z</pre><p>c d</p><pre>q&nbsp;r</pre>"
-	if got := string(preservePreBlocks([]byte(in))); got != want {
+	if got := string(mdhtml.PreservePreBlocks([]byte(in))); got != want {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
 }
 
 func TestMarkdownToHTMLIndentedCode(t *testing.T) {
-	out, err := MarkdownToHTML([]byte("text\n\n    a  b\n    c\n"))
+	out, err := html2pdf.MarkdownToHTML([]byte("text\n\n    a  b\n    c\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +71,7 @@ func TestConvertMarkdown(t *testing.T) {
 	skipWithoutFonts(t)
 	src := "# 見出し\n\n本文です。**太字**も使えます。\n\n| 項目 | 内容 |\n|---|---|\n| 名前 | 山田 |\n"
 	var buf bytes.Buffer
-	if err := ConvertMarkdown([]byte(src), &buf, &Options{MarkdownCSS: "p { color: #333333; }"}); err != nil {
+	if err := html2pdf.ConvertMarkdown([]byte(src), &buf, &html2pdf.Options{MarkdownCSS: "p { color: #333333; }"}); err != nil {
 		t.Fatalf("ConvertMarkdown: %v", err)
 	}
 	if !bytes.HasPrefix(buf.Bytes(), []byte("%PDF-")) {
@@ -84,13 +87,13 @@ func TestConvertMarkdownFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	opts := &Options{}
+	opts := &html2pdf.Options{}
 	pdf := filepath.Join(dir, "doc.pdf")
-	if err := ConvertMarkdownFile(md, pdf, opts); err != nil {
+	if err := html2pdf.ConvertMarkdownFile(md, pdf, opts); err != nil {
 		t.Fatalf("ConvertMarkdownFile: %v", err)
 	}
 	if opts.BaseDir != "" {
-		t.Errorf("caller's Options was modified: BaseDir = %q", opts.BaseDir)
+		t.Errorf("caller's html2pdf.Options was modified: BaseDir = %q", opts.BaseDir)
 	}
 	b, err := os.ReadFile(pdf)
 	if err != nil {
@@ -101,7 +104,7 @@ func TestConvertMarkdownFile(t *testing.T) {
 	}
 
 	bad := filepath.Join(dir, "bad.pdf")
-	if err := ConvertMarkdownFile(md, bad, &Options{PageSize: "nonexistent"}); err == nil {
+	if err := html2pdf.ConvertMarkdownFile(md, bad, &html2pdf.Options{PageSize: "nonexistent"}); err == nil {
 		t.Fatal("expected an error for an unknown page size")
 	}
 	if _, err := os.Stat(bad); !os.IsNotExist(err) {
@@ -110,7 +113,7 @@ func TestConvertMarkdownFile(t *testing.T) {
 }
 
 func TestMarkdownTaskListMarkers(t *testing.T) {
-	html, err := MarkdownToHTML([]byte("- [ ] pending\n- [x] done\n"))
+	html, err := html2pdf.MarkdownToHTML([]byte("- [ ] pending\n- [x] done\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +131,7 @@ func TestMarkdownTaskListMarkers(t *testing.T) {
 func TestMarkdownPreRawHTMLCaseAndQuotedAttr(t *testing.T) {
 	// Raw HTML <pre> in upper case, with a '>' inside a quoted attribute,
 	// must still have its whitespace preserved.
-	html, err := MarkdownToHTML([]byte("<PRE title=\"a>b\">x  y\n  z</PRE>\n"))
+	html, err := html2pdf.MarkdownToHTML([]byte("<PRE title=\"a>b\">x  y\n  z</PRE>\n"))
 	if err != nil {
 		t.Fatal(err)
 	}

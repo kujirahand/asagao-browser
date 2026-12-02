@@ -1,4 +1,4 @@
-package html2pdf
+package tests
 
 import (
 	"bytes"
@@ -10,18 +10,20 @@ import (
 	"strings"
 	"testing"
 
+	html2pdf "github.com/kujirahand/html2pdf-go"
 	"github.com/kujirahand/html2pdf-go/internal/css"
+	"github.com/kujirahand/html2pdf-go/internal/pagesetup"
 )
 
 func TestNamedPageSizes(t *testing.T) {
 	want := map[string][2]float64{
-		"A3":        {ptFromMM(297), ptFromMM(420)},
-		"A4":        {ptFromMM(210), ptFromMM(297)},
-		"A5":        {ptFromMM(148), ptFromMM(210)},
-		"A6":        {ptFromMM(105), ptFromMM(148)},
-		"B4":        {ptFromMM(257), ptFromMM(364)},
-		"B5":        {ptFromMM(182), ptFromMM(257)},
-		"B6":        {ptFromMM(128), ptFromMM(182)},
+		"A3":        {pagesetup.PtFromMM(297), pagesetup.PtFromMM(420)},
+		"A4":        {pagesetup.PtFromMM(210), pagesetup.PtFromMM(297)},
+		"A5":        {pagesetup.PtFromMM(148), pagesetup.PtFromMM(210)},
+		"A6":        {pagesetup.PtFromMM(105), pagesetup.PtFromMM(148)},
+		"B4":        {pagesetup.PtFromMM(257), pagesetup.PtFromMM(364)},
+		"B5":        {pagesetup.PtFromMM(182), pagesetup.PtFromMM(257)},
+		"B6":        {pagesetup.PtFromMM(128), pagesetup.PtFromMM(182)},
 		"Letter":    {612, 792},
 		"Legal":     {612, 1008},
 		"Tabloid":   {792, 1224},
@@ -34,21 +36,21 @@ func TestNamedPageSizes(t *testing.T) {
 		t.Fatalf("A sizes drifted: A4 %v A5 %v", want["A4"], want["A5"])
 	}
 	for name, size := range want {
-		w, h, err := (&Options{PageSize: name}).pageSize(css.Page{})
+		w, h, err := (&pagesetup.Spec{PageSize: name}).Dimensions(css.Page{})
 		if err != nil || w != size[0] || h != size[1] {
 			t.Errorf("%s = %v x %v, %v; want %v x %v", name, w, h, err, size[0], size[1])
 		}
 	}
-	w, h, err := (&Options{PageSize: "A4", Landscape: true}).pageSize(css.Page{})
+	w, h, err := (&pagesetup.Spec{PageSize: "A4", Landscape: true}).Dimensions(css.Page{})
 	if err != nil || w != 841.89 || h != 595.28 {
 		t.Errorf("landscape A4 = %v x %v, %v", w, h, err)
 	}
 	// One explicit dimension is applied before landscape swaps, as before.
-	w, h, err = (&Options{PageWidth: 100, Landscape: true}).pageSize(css.Page{})
+	w, h, err = (&pagesetup.Spec{PageWidth: 100, Landscape: true}).Dimensions(css.Page{})
 	if err != nil || w != 841.89 || h != 100 {
 		t.Errorf("width then landscape = %v x %v, %v", w, h, err)
 	}
-	w, h, err = (&Options{PageWidth: 50, PageHeight: 60, Landscape: true}).pageSize(css.Page{HasSize: true, Name: "A3", Orientation: "landscape"})
+	w, h, err = (&pagesetup.Spec{PageWidth: 50, PageHeight: 60, Landscape: true}).Dimensions(css.Page{HasSize: true, Name: "A3", Orientation: "landscape"})
 	if err != nil || w != 50 || h != 60 {
 		t.Errorf("both dimensions = %v x %v, %v", w, h, err)
 	}
@@ -56,49 +58,49 @@ func TestNamedPageSizes(t *testing.T) {
 
 func TestPageRulePriority(t *testing.T) {
 	a5 := css.Page{HasSize: true, Name: "A5", Orientation: "landscape"}
-	w, h, err := (&Options{}).pageSize(a5)
+	w, h, err := (&pagesetup.Spec{}).Dimensions(a5)
 	if err != nil || w != 595.28 || h != 419.53 {
 		t.Errorf("@page landscape = %v x %v, %v", w, h, err)
 	}
-	w, h, err = (&Options{Landscape: true}).pageSize(a5)
+	w, h, err = (&pagesetup.Spec{Landscape: true}).Dimensions(a5)
 	if err != nil || w != 595.28 || h != 419.53 {
 		t.Errorf("landscape flag plus @page landscape = %v x %v, %v", w, h, err)
 	}
-	w, h, err = (&Options{PageSize: "A4"}).pageSize(a5)
+	w, h, err = (&pagesetup.Spec{PageSize: "A4"}).Dimensions(a5)
 	if err != nil || w != 595.28 || h != 841.89 {
 		t.Errorf("explicit A4 = %v x %v, %v", w, h, err)
 	}
-	w, h, err = (&Options{}).pageSize(css.Page{HasSize: true, SizeW: 100, SizeH: 200})
+	w, h, err = (&pagesetup.Spec{}).Dimensions(css.Page{HasSize: true, SizeW: 100, SizeH: 200})
 	if err != nil || w != 100 || h != 200 {
 		t.Errorf("lengths = %v x %v, %v", w, h, err)
 	}
-	w, h, err = (&Options{PageWidth: 40}).pageSize(css.Page{HasSize: true, Name: "A5"})
+	w, h, err = (&pagesetup.Spec{PageWidth: 40}).Dimensions(css.Page{HasSize: true, Name: "A5"})
 	if err != nil || w != 40 || h != 595.28 {
 		t.Errorf("width over @page = %v x %v, %v", w, h, err)
 	}
-	if _, _, err := (&Options{}).pageSize(css.Page{HasSize: true, Name: "B9"}); err == nil || !strings.Contains(err.Error(), `unknown page size "B9"`) {
+	if _, _, err := (&pagesetup.Spec{}).Dimensions(css.Page{HasSize: true, Name: "B9"}); err == nil || !strings.Contains(err.Error(), `unknown page size "B9"`) {
 		t.Errorf("@page unknown = %v", err)
 	}
 
 	var buf bytes.Buffer
-	if err := Convert([]byte("<p>x</p>"), &buf, &Options{PageSize: "nope"}); err == nil || !strings.Contains(err.Error(), `unknown page size "nope"`) {
+	if err := html2pdf.Convert([]byte("<p>x</p>"), &buf, &html2pdf.Options{PageSize: "nope"}); err == nil || !strings.Contains(err.Error(), `unknown page size "nope"`) {
 		t.Fatalf("Convert unknown = %v", err)
 	}
 }
 
 func TestResolveMargins(t *testing.T) {
 	page := css.Page{Margin: [4]float64{10, 11, 12, 13}, MarginSet: [4]bool{true, true, true, true}}
-	if got := resolveMargins(&Options{Margin: 36, MarginLeft: 72}, page); got != [4]float64{36, 36, 36, 72} {
+	if got := pagesetup.ResolveMargins(&pagesetup.Spec{Margin: 36, MarginLeft: 72}, page); got != [4]float64{36, 36, 36, 72} {
 		t.Fatalf("explicit = %v", got)
 	}
-	if got := resolveMargins(&Options{}, page); got != page.Margin {
+	if got := pagesetup.ResolveMargins(&pagesetup.Spec{}, page); got != page.Margin {
 		t.Fatalf("@page = %v", got)
 	}
-	if got := resolveMargins(&Options{MarginLeft: 72}, page); got != [4]float64{10, 11, 12, 72} {
+	if got := pagesetup.ResolveMargins(&pagesetup.Spec{MarginLeft: 72}, page); got != [4]float64{10, 11, 12, 72} {
 		t.Fatalf("one side over @page = %v", got)
 	}
 	zero := css.Page{MarginSet: [4]bool{true, true, true, true}}
-	if got := resolveMargins(&Options{}, zero); got != [4]float64{} {
+	if got := pagesetup.ResolveMargins(&pagesetup.Spec{}, zero); got != [4]float64{} {
 		t.Fatalf("explicit zero @page margin = %v", got)
 	}
 }
@@ -116,11 +118,11 @@ func TestPageRuleConverts(t *testing.T) {
 		@page :left { size: A3; margin: 1mm }
 	</style><p>X</p>`
 	var with, plain bytes.Buffer
-	if err := Convert([]byte(html), &with, nil); err != nil {
+	if err := html2pdf.Convert([]byte(html), &with, nil); err != nil {
 		t.Fatalf("nested margin boxes: %v", err)
 	}
 	plainHTML := `<style>body, p { margin: 0; padding: 0 }</style><p>X</p>`
-	if err := Convert([]byte(plainHTML), &plain, &Options{PageSize: "A5"}); err != nil {
+	if err := html2pdf.Convert([]byte(plainHTML), &plain, &html2pdf.Options{PageSize: "A5"}); err != nil {
 		t.Fatal(err)
 	}
 	w, h := mediaSize(t, with.Bytes())
@@ -135,7 +137,7 @@ func TestPageRuleConverts(t *testing.T) {
 	}
 
 	var forced bytes.Buffer
-	if err := Convert([]byte(html), &forced, &Options{PageSize: "A4", Margin: 36, MarginLeft: 72}); err != nil {
+	if err := html2pdf.Convert([]byte(html), &forced, &html2pdf.Options{PageSize: "A4", Margin: 36, MarginLeft: 72}); err != nil {
 		t.Fatal(err)
 	}
 	w, h = mediaSize(t, forced.Bytes())
@@ -143,7 +145,7 @@ func TestPageRuleConverts(t *testing.T) {
 		t.Fatalf("explicit A4 MediaBox = %v x %v", w, h)
 	}
 	var a4 bytes.Buffer
-	if err := Convert([]byte(plainHTML), &a4, &Options{PageSize: "A4"}); err != nil {
+	if err := html2pdf.Convert([]byte(plainHTML), &a4, &html2pdf.Options{PageSize: "A4"}); err != nil {
 		t.Fatal(err)
 	}
 	ax, ay := firstText(t, a4.Bytes())
@@ -154,10 +156,10 @@ func TestPageRuleConverts(t *testing.T) {
 
 	rightHTML := `<style>body, p { margin: 0; padding: 0 } p { text-align: right }</style><p>X</p>`
 	var base, wide bytes.Buffer
-	if err := Convert([]byte(rightHTML), &base, &Options{Margin: 36}); err != nil {
+	if err := html2pdf.Convert([]byte(rightHTML), &base, &html2pdf.Options{Margin: 36}); err != nil {
 		t.Fatal(err)
 	}
-	if err := Convert([]byte(rightHTML), &wide, &Options{Margin: 36, MarginRight: 72}); err != nil {
+	if err := html2pdf.Convert([]byte(rightHTML), &wide, &html2pdf.Options{Margin: 36, MarginRight: 72}); err != nil {
 		t.Fatal(err)
 	}
 	rx0, _ := firstText(t, base.Bytes())
@@ -168,10 +170,10 @@ func TestPageRuleConverts(t *testing.T) {
 
 	lines := `<style>body,p{margin:0;padding:0;font-size:12pt;line-height:12pt}</style>` + strings.Repeat("<p>line</p>", 10)
 	var one, two bytes.Buffer
-	if err := Convert([]byte(lines), &one, &Options{PageHeight: 200}); err != nil {
+	if err := html2pdf.Convert([]byte(lines), &one, &html2pdf.Options{PageHeight: 200}); err != nil {
 		t.Fatal(err)
 	}
-	if err := Convert([]byte(lines), &two, &Options{PageHeight: 200, MarginBottom: 120}); err != nil {
+	if err := html2pdf.Convert([]byte(lines), &two, &html2pdf.Options{PageHeight: 200, MarginBottom: 120}); err != nil {
 		t.Fatal(err)
 	}
 	if n, m := bytes.Count(one.Bytes(), []byte("/MediaBox")), bytes.Count(two.Bytes(), []byte("/MediaBox")); n != 1 || m < 2 {

@@ -1,4 +1,4 @@
-package html2pdf
+package tests
 
 import (
 	"bytes"
@@ -8,16 +8,17 @@ import (
 	"path/filepath"
 	"testing"
 
+	html2pdf "github.com/kujirahand/html2pdf-go"
 	"golang.org/x/image/font/gofont/goregular"
 )
 
-func testFontOpts(t *testing.T) *Options {
+func testFontOpts(t *testing.T) *html2pdf.Options {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "regular.ttf")
 	if err := os.WriteFile(path, goregular.TTF, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return &Options{FontFile: path}
+	return &html2pdf.Options{FontFile: path}
 }
 
 func TestOpaqueDocumentOmitsExtGState(t *testing.T) {
@@ -29,7 +30,7 @@ func TestOpaqueDocumentOmitsExtGState(t *testing.T) {
 		`<p>Hi</p>`,
 	} {
 		var buf bytes.Buffer
-		if err := Convert([]byte(html), &buf, opt); err != nil {
+		if err := html2pdf.Convert([]byte(html), &buf, opt); err != nil {
 			t.Fatalf("Convert(%s): %v", html, err)
 		}
 		if bytes.Contains(buf.Bytes(), []byte("ExtGState")) {
@@ -40,11 +41,11 @@ func TestOpaqueDocumentOmitsExtGState(t *testing.T) {
 
 func TestAlphaReachesPDF(t *testing.T) {
 	opt := testFontOpts(t)
-	var warns []Warning
-	opt.OnWarning = func(w Warning) { warns = append(warns, w) }
+	var warns []html2pdf.Warning
+	opt.OnWarning = func(w html2pdf.Warning) { warns = append(warns, w) }
 	html := `<p style="color:rgba(255,0,0,0.5);background:#0000ff80;border:3px solid rgb(0 128 0 / 25%);text-decoration:underline">Hi</p>`
 	var buf bytes.Buffer
-	if err := Convert([]byte(html), &buf, opt); err != nil {
+	if err := html2pdf.Convert([]byte(html), &buf, opt); err != nil {
 		t.Fatal(err)
 	}
 	out := buf.Bytes()
@@ -63,7 +64,7 @@ func TestAlphaReachesPDF(t *testing.T) {
 func TestAlphaCompositesInPNG(t *testing.T) {
 	opt := testFontOpts(t)
 	html := `<body style="margin:0"><div style="background-color:#0000ff;width:80px;padding:10px"><div style="background-color:rgba(255,0,0,0.5);width:40px;padding-top:20px"></div></div></body>`
-	pages, err := ConvertPNG([]byte(html), opt, 2)
+	pages, err := html2pdf.ConvertPNG([]byte(html), opt, 2)
 	if err != nil {
 		t.Fatal(err)
 	}

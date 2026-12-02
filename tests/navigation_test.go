@@ -1,16 +1,18 @@
-package html2pdf
+package tests
 
 import (
 	"bytes"
 	"regexp"
 	"strings"
 	"testing"
+
+	html2pdf "github.com/kujirahand/html2pdf-go"
 )
 
 func TestPDFNavigationMetadata(t *testing.T) {
 	html := `<html><head><title>日本</title><meta NAME="AUTHOR" content="Original"><meta name="description" content="Description"><meta name="keywords" content="keys"></head><body><a href="https://example.org/日">external</a><a href="javascript:alert(1)">bad</a><a href=" ">empty</a><a href="#nope">missing</a><a href="#sec">go</a><page-break></page-break><h1 id="sec">Section</h1><h3>Sub</h3></body></html>`
 	var b bytes.Buffer
-	if err := Convert([]byte(html), &b, &Options{Title: "Override", Author: "Alice", Subject: "Subject"}); err != nil {
+	if err := html2pdf.Convert([]byte(html), &b, &html2pdf.Options{Title: "Override", Author: "Alice", Subject: "Subject"}); err != nil {
 		t.Fatal(err)
 	}
 	s := b.String()
@@ -28,7 +30,7 @@ func TestPDFNavigationMetadata(t *testing.T) {
 		t.Errorf("destination page: %v pages: %v", d, m)
 	}
 	b.Reset()
-	if err := Convert([]byte(html), &b, &Options{NoBookmarks: true}); err != nil {
+	if err := html2pdf.Convert([]byte(html), &b, &html2pdf.Options{NoBookmarks: true}); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(b.String(), "/Outlines") || !strings.Contains(b.String(), "/Title <FEFF65E5672C>") {
@@ -37,7 +39,7 @@ func TestPDFNavigationMetadata(t *testing.T) {
 }
 func TestMarkdownNavigationTitle(t *testing.T) {
 	var b bytes.Buffer
-	if err := ConvertMarkdown([]byte("# Heading\n\n[link](https://example.org)"), &b, nil); err != nil {
+	if err := html2pdf.ConvertMarkdown([]byte("# Heading\n\n[link](https://example.org)"), &b, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, s := range []string{"/URI (https://example.org)", "/Title (Heading)", "/Outlines"} {
@@ -49,7 +51,7 @@ func TestMarkdownNavigationTitle(t *testing.T) {
 
 func TestWrappedLinkAndEmptyMetadata(t *testing.T) {
 	var b bytes.Buffer
-	if err := Convert([]byte(`<a href="https://example.org">one two three four five six seven eight nine ten eleven twelve thirteen fourteen</a>`), &b, &Options{PageWidth: 80, PageHeight: 55}); err != nil {
+	if err := html2pdf.Convert([]byte(`<a href="https://example.org">one two three four five six seven eight nine ten eleven twelve thirteen fourteen</a>`), &b, &html2pdf.Options{PageWidth: 80, PageHeight: 55}); err != nil {
 		t.Fatal(err)
 	}
 	s := b.String()
