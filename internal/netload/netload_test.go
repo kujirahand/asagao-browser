@@ -1,7 +1,10 @@
 package netload
 
 import (
+	"bytes"
 	"context"
+	"image"
+	imgpng "image/png"
 	"io"
 	"net"
 	"net/http"
@@ -545,5 +548,69 @@ func TestIsFragmentRef(t *testing.T) {
 		if isFragmentRef(ref) {
 			t.Errorf("isFragmentRef(%q) = true, want false", ref)
 		}
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestLoadStandaloneSVG(t *testing.T) {
+	const svgBody = `<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><title>画像</title><rect width="10" height="10"/></svg>`
+	ld := &Loader{Client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Status:     "200 OK",
+			Header:     http.Header{"Content-Type": []string{"image/svg+xml"}},
+			Body:       io.NopCloser(strings.NewReader(svgBody)),
+			Request:    req,
+		}, nil
+	})}}
+	doc, err := ld.Load(context.Background(), Request{URL: "https://example.com/kujira.svg"})
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	defer doc.Cleanup()
+	if !strings.HasSuffix(doc.Path, ".svg") {
+		t.Errorf("Path = %q, want .svg suffix", doc.Path)
+	}
+	got, err := os.ReadFile(doc.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != svgBody {
+		t.Errorf("saved SVG mismatch: got %q, want %q", string(got), svgBody)
+	}
+}
+
+func TestLoadStandalonePNG(t *testing.T) {
+	var buf bytes.Buffer
+	if err := imgpng.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 12, 8))); err != nil {
+		t.Fatal(err)
+	}
+	want := buf.Bytes()
+	ld := &Loader{Client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Status:     "200 OK",
+			Header:     http.Header{"Content-Type": []string{"image/png"}},
+			Body:       io.NopCloser(bytes.NewReader(want)),
+			Request:    req,
+		}, nil
+	})}}
+	doc, err := ld.Load(context.Background(), Request{URL: "https://example.com/photo.png"})
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	defer doc.Cleanup()
+	if !strings.HasSuffix(doc.Path, ".png") {
+		t.Errorf("Path = %q, want .png suffix", doc.Path)
+	}
+	got, err := os.ReadFile(doc.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("saved PNG bytes differ from original (%d vs %d bytes)", len(got), len(want))
 	}
 }

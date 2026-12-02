@@ -9,7 +9,9 @@ package giobackend
 
 import (
 	"bytes"
+	"encoding/base64"
 	"fmt"
+	"html"
 	"image"
 	"image/color"
 	_ "image/gif"
@@ -20,6 +22,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	urlpath "path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -178,6 +181,15 @@ func ParseFileAt(path string, pageURL *url.URL) (*Parsed, error) {
 			pageURL.Path = "/" + pageURL.Path // Windows: C:/x → /C:/x
 		}
 	}
+	if mime, w, ok := detectStandaloneImage(src); ok {
+		title := filepath.Base(abs)
+		if pageURL != nil && pageURL.Scheme != "file" {
+			if b := urlpath.Base(pageURL.Path); b != "" && b != "/" && b != "." {
+				title = b
+			}
+		}
+		src = wrapImageHTML(src, mime, w, title)
+	}
 	doc, err := dom.Parse(bytes.NewReader(src))
 	if err != nil {
 		return nil, err
@@ -305,7 +317,38 @@ type builder struct {
 	clips   []clip.Stack
 }
 
-const a4Height = 841.89
+// detectStandaloneImage reports whether data is a standalone image
+// (SVG, PNG, JPEG, or GIF), returning its MIME type and intrinsic width.
+func detectStandaloneImage(data []byte) (mime string, width int, ok bool) {
+	if svgimg.IsSVG(data) {
+		w, _, _ := svgimg.Config(data)
+		return "image/svg+xml", w, true
+	}
+	if cfg, format, err := image.DecodeConfig(bytes.NewReader(data)); err == nil && cfg.Width > 0 && cfg.Height > 0 {
+		return "image/" + format, cfg.Width, true
+	}
+	return "", 0, false
+}
+
+// wrapImageHTML wraps a standalone image in a minimal HTML page
+// containing an <img> data URI so the existing layout, viewer and
+// export pipelines display it like any other image.
+func wrapImageHTML(data []byte, mime string, width int, title string) []byte {
+	imgStyle := ""
+	if width > 0 && float64(width)*0.75 > a4Width {
+		imgStyle = "img{width:100%}"
+	}
+	src := "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
+	return []byte(fmt.Sprintf(
+		"<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>%s</title><style>body{margin:0}%s</style></head><body><img src=\"%s\"></body></html>",
+		html.EscapeString(title), imgStyle, src,
+	))
+}
+
+const (
+	a4Width  = 595.28
+	a4Height = 841.89
+)
 
 // canvasColor resolves the document's canvas background the way CSS
 // prescribes: the root (html) element's background wins, then the
@@ -836,7 +879,7 @@ func layoutPage(doc *dom.Document, baseDir string, fonts *text.FontSet, continuo
 	styles := css.ComputeStylesW(doc, sheets, wc)
 	lay := layout.Options{
 		Warn:       wc,
-		PageWidth:  595.28,   // A4
+		PageWidth:  a4Width,  // A4
 		PageHeight: a4Height, // A4 fallback for empty documents and framesets
 		Continuous: continuous,
 		BaseDir:    baseDir,

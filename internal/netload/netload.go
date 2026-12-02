@@ -10,6 +10,10 @@ import (
 	"context"
 	"crypto/sha1"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -22,8 +26,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kujirahand/html2pdf-go/internal/scripting"
+	"github.com/kujirahand/html2pdf-go/internal/svgimg"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
 	"golang.org/x/net/publicsuffix"
@@ -176,6 +182,24 @@ func fetch(ctx context.Context, c *http.Client, r Request, limit int64, decode b
 	return body, resp.Request.URL, ct, nil
 }
 
+func saveStandaloneImage(body []byte, base *url.URL, format, charsetName string) (*Document, error) {
+	dir, err := os.MkdirTemp("", "asagao-netload-")
+	if err != nil {
+		return nil, err
+	}
+	out := filepath.Join(dir, "image."+format)
+	if err := os.WriteFile(out, body, 0o600); err != nil {
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	return &Document{
+		Path:    out,
+		Base:    base,
+		Charset: charsetName,
+		Cleanup: func() { os.RemoveAll(dir) },
+	}, nil
+}
+
 // Load fetches rawurl and localizes it as described in the package
 // documentation.
 func Load(rawurl string) (*Document, error) {
@@ -190,10 +214,19 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cfg, format, err := image.DecodeConfig(bytes.NewReader(raw)); err == nil && cfg.Width > 0 && cfg.Height > 0 {
+		return saveStandaloneImage(raw, base, format, "")
+	}
+	if svgimg.IsSVG(raw) && utf8.Valid(raw) {
+		return saveStandaloneImage(raw, base, "svg", "utf-8")
+	}
 	enc, charsetName, _ := charset.DetermineEncoding(raw, ct)
 	body, err := enc.NewDecoder().Bytes(raw)
 	if err != nil {
 		return nil, err
+	}
+	if svgimg.IsSVG(body) {
+		return saveStandaloneImage(body, base, "svg", charsetName)
 	}
 	root, err := html.Parse(bytes.NewReader(body))
 	if err != nil {
