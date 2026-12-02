@@ -115,6 +115,7 @@ func (s *gojaSession) install() {
 	s.addEventMethods(s.b.doc, s.docNode)
 	s.installLocation()
 	s.installNavigator()
+	s.installPerformance()
 	s.installStorage()
 	s.installXHR()
 
