@@ -44,9 +44,13 @@ type prim struct {
 	level      int
 	id         string
 	node       *dom.Node // the form control of a pControl, or of the pText that labels it
-	fs         float64   // font size in points, for a pControl
-	src        string
-	dir        string // directory a pImage or pBgImage src resolves against
+	// from is the node the primitive was generated from (a text node, an
+	// element), for Item.Source; nil when unknown. Unlike node it carries no
+	// control semantics.
+	from *dom.Node
+	fs   float64 // font size in points, for a pControl
+	src  string
+	dir  string // directory a pImage or pBgImage src resolves against
 	// rx and ry are corner radii for pFill, pRoundStroke and pBgImage
 	// (top-left, top-right, bottom-right, bottom-left); all zero means square.
 	rx, ry [4]float64
@@ -94,6 +98,7 @@ type layouter struct {
 	// text to attach to.
 	pendingID string
 	imgs      map[string]*imgInfo
+	srcs      map[*dom.Node]*ItemSource // memo for srcOf
 	// lastMB is the bottom margin of the previous block-level sibling in
 	// the current flow, for sibling margin collapsing. flow() saves and
 	// restores it so nested flows start with a clean state.
@@ -529,7 +534,7 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	}
 
 	rx, ry := boxRadii(st, boxW, bottom-top)
-	l.finishBackground(st, colorSlot, imageSlot, boxX, top, boxW, bottom-top, bm, rx, ry)
+	l.finishBackground(n, st, colorSlot, imageSlot, boxX, top, boxW, bottom-top, bm, rx, ry)
 	l.drawBorders(st, bm, boxX, top, boxW, bottom-top, rx, ry)
 	if n.Tag == "a" && n.Attr["href"] != "" && boxW > 0 && bottom-top > 0 {
 		l.emit(prim{kind: pLink, x: boxX, y: top, w: boxW, h: bottom - top, text: n.Attr["href"], node: n})
@@ -608,7 +613,7 @@ func (l *layouter) iframeW(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 		}
 	}
 	rx, ry := boxRadii(st, boxW, boxH)
-	l.emitBackground(st, boxX, top, boxW, boxH, bm, rx, ry)
+	l.emitBackground(n, st, boxX, top, boxW, boxH, bm, rx, ry)
 	if fp != nil {
 		ox, oy := boxX+bm.b[css.Left]+bm.p[css.Left], top+bm.b[css.Top]+bm.p[css.Top]
 		l.emit(prim{kind: pFrame, x: ox, y: oy, w: contentW, h: contentH, items: fp.Items})

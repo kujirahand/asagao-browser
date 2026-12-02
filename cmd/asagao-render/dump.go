@@ -47,6 +47,28 @@ func controlLabel(n *dom.Node) string {
 	return s
 }
 
+// sourceOf returns where in the HTML an item came from; the zero value
+// (empty Tag) means unknown.
+func sourceOf(it layout.Item) layout.ItemSource {
+	switch it := it.(type) {
+	case layout.TextItem:
+		return it.Source
+	case layout.RectItem:
+		return it.Source
+	case layout.LineItem:
+		return it.Source
+	case layout.ImageItem:
+		return it.Source
+	case layout.BackgroundImageItem:
+		return it.Source
+	case layout.GradientItem:
+		return it.Source
+	case layout.ClipItem:
+		return it.Source
+	}
+	return layout.ItemSource{}
+}
+
 func hasRadius(rx, ry [4]float64) bool { return rx != [4]float64{} && ry != [4]float64{} }
 
 // dumpText lists the drawing items, one line each, as
@@ -54,7 +76,9 @@ func hasRadius(rx, ry [4]float64) bool { return rx != [4]float64{} && ry != [4]f
 //	[item 0] text x=10 y=20 size=16 color=#000000 "Hello"
 //
 // With several pages each list starts with a "# page N WxH" line. debug adds
-// the form control an item belongs to.
+// the form control an item belongs to and, for items with a known origin,
+// the source line and element path as " @L<line> <path>" (@L- if the line is
+// unknown).
 func dumpText(pages []*layout.Page, debug bool) string {
 	var sb strings.Builder
 	for pi, p := range pages {
@@ -62,7 +86,15 @@ func dumpText(pages []*layout.Page, debug bool) string {
 			fmt.Fprintf(&sb, "# page %d %sx%s\n", pi+1, f2(p.Width), f2(p.Height))
 		}
 		for i, it := range p.Items {
-			fmt.Fprintf(&sb, "[item %d] %s\n", i, textLine(it, debug))
+			line := textLine(it, debug)
+			if s := sourceOf(it); debug && s.Tag != "" {
+				if s.Line > 0 {
+					line += fmt.Sprintf(" @L%d %s", s.Line, s.Path)
+				} else {
+					line += " @L- " + s.Path
+				}
+			}
+			fmt.Fprintf(&sb, "[item %d] %s\n", i, line)
 		}
 	}
 	return sb.String()
@@ -161,6 +193,15 @@ type jsonItem struct {
 	Stops     int          `json:"stops,omitempty"`
 	Control   *jsonControl `json:"control,omitempty"`
 	Font      string       `json:"font,omitempty"`
+	Source    *jsonSource  `json:"source,omitempty"`
+}
+
+// jsonSource is the HTML element an item was generated from.
+type jsonSource struct {
+	Line int    `json:"line,omitempty"`
+	Tag  string `json:"tag"`
+	ID   string `json:"id,omitempty"`
+	Path string `json:"path"`
 }
 
 // jsonControl identifies the form control an item belongs to (debug only).
@@ -271,6 +312,9 @@ func jsonOf(i int, it layout.Item, debug bool) jsonItem {
 		}
 	default:
 		j.Type = "unknown"
+	}
+	if s := sourceOf(it); s.Tag != "" {
+		j.Source = &jsonSource{Line: s.Line, Tag: s.Tag, ID: s.ID, Path: s.Path}
 	}
 	return j
 }

@@ -1,8 +1,38 @@
 package layout
 
-import "sort"
+import (
+	"sort"
+
+	"github.com/kujirahand/html2pdf-go/internal/dom"
+)
 
 const pageEps = 0.01
+
+// srcOf describes the element behind n for Item.Source: nil for a nil node;
+// for a text node the tag, id and path come from its parent element and the
+// line from the node itself (it inherits the parent's). Results are memoized
+// per node, so the items of one element share a value.
+func (l *layouter) srcOf(n *dom.Node) *ItemSource {
+	if n == nil {
+		return nil
+	}
+	if s, ok := l.srcs[n]; ok {
+		return s
+	}
+	el := n
+	if n.IsText() {
+		el = n.Parent
+	}
+	var s *ItemSource
+	if el != nil {
+		s = &ItemSource{Line: n.Line, Tag: el.Tag, ID: el.Attr["id"], Path: dom.NodePath(el)}
+	}
+	if l.srcs == nil {
+		l.srcs = map[*dom.Node]*ItemSource{}
+	}
+	l.srcs[n] = s
+	return s
+}
 
 // paginate chooses page start positions in flow space and maps every
 // primitive to its page.
@@ -45,6 +75,17 @@ func (l *layouter) paginate(bottom float64) []*Page {
 	off := func(k int) float64 { return o.MarginTop - starts[k] }
 
 	for _, p := range l.prims {
+		from := p.from
+		if from == nil {
+			from = p.node
+		}
+		var src ItemSource
+		switch p.kind {
+		case pFill, pRoundStroke, pHLine, pVLine, pText, pImage, pBgImage, pGradient:
+			if s := l.srcOf(from); s != nil {
+				src = *s
+			}
+		}
 		switch p.kind {
 		case pLink:
 			k := pageOf(p.y)
@@ -62,33 +103,33 @@ func (l *layouter) paginate(bottom float64) []*Page {
 			for k := pageOf(p.y); k <= pageOf(p.y+p.h-pageEps); k++ {
 				if top, bot := span(k, p.y, p.h); bot-top > pageEps {
 					c := p.color
-					pages[k].Items = append(pages[k].Items, RectItem{X: p.x, Y: top + off(k), W: p.w, H: bot - top, Fill: &c, RadiusX: p.rx, RadiusY: p.ry, Control: p.node})
+					pages[k].Items = append(pages[k].Items, RectItem{X: p.x, Y: top + off(k), W: p.w, H: bot - top, Fill: &c, RadiusX: p.rx, RadiusY: p.ry, Control: p.node, Source: src})
 				}
 			}
 		case pRoundStroke:
 			for k := pageOf(p.y); k <= pageOf(p.y+p.h-pageEps); k++ {
 				if top, bot := span(k, p.y, p.h); bot-top > pageEps {
 					c := p.color
-					pages[k].Items = append(pages[k].Items, RectItem{X: p.x, Y: top + off(k), W: p.w, H: bot - top, Stroke: &c, LineWidth: p.lw, RadiusX: p.rx, RadiusY: p.ry})
+					pages[k].Items = append(pages[k].Items, RectItem{X: p.x, Y: top + off(k), W: p.w, H: bot - top, Stroke: &c, LineWidth: p.lw, RadiusX: p.rx, RadiusY: p.ry, Source: src})
 				}
 			}
 		case pHLine:
 			k := pageOf(p.y)
 			y := p.y + off(k)
-			pages[k].Items = append(pages[k].Items, LineItem{X1: p.x, Y1: y, X2: p.x + p.w, Y2: y, LineWidth: p.lw, Color: p.color, Style: p.style})
+			pages[k].Items = append(pages[k].Items, LineItem{X1: p.x, Y1: y, X2: p.x + p.w, Y2: y, LineWidth: p.lw, Color: p.color, Style: p.style, Source: src})
 		case pVLine:
 			for k := pageOf(p.y); k <= pageOf(p.y+p.h-pageEps); k++ {
 				if top, bot := span(k, p.y, p.h); bot-top > pageEps {
-					pages[k].Items = append(pages[k].Items, LineItem{X1: p.x, Y1: top + off(k), X2: p.x, Y2: bot + off(k), LineWidth: p.lw, Color: p.color, Style: p.style})
+					pages[k].Items = append(pages[k].Items, LineItem{X1: p.x, Y1: top + off(k), X2: p.x, Y2: bot + off(k), LineWidth: p.lw, Color: p.color, Style: p.style, Source: src})
 				}
 			}
 		case pText:
 			k := pageOf(p.y)
 			pages[k].Items = append(pages[k].Items, TextItem{Text: p.text, X: p.x, Y: p.y + off(k), Size: p.size,
-				Bold: p.bold, Italic: p.italic, Face: p.face, Color: p.color, Underline: p.underline, Control: p.node})
+				Bold: p.bold, Italic: p.italic, Face: p.face, Color: p.color, Underline: p.underline, Control: p.node, Source: src})
 		case pImage:
 			k := pageOf(p.y)
-			pages[k].Items = append(pages[k].Items, ImageItem{Src: p.src, Dir: p.dir, X: p.x, Y: p.y + off(k), W: p.w, H: p.h})
+			pages[k].Items = append(pages[k].Items, ImageItem{Src: p.src, Dir: p.dir, X: p.x, Y: p.y + off(k), W: p.w, H: p.h, Source: src})
 		case pBgImage:
 			for k := pageOf(p.y); k <= pageOf(p.y+p.h-pageEps); k++ {
 				if top, bot := span(k, p.y, p.h); bot-top > pageEps {
@@ -99,6 +140,7 @@ func (l *layouter) paginate(bottom float64) []*Page {
 						OriginX: p.ox, OriginY: p.oy + off(k),
 						TileW: p.tw, TileH: p.th,
 						RepeatX: p.repX, RepeatY: p.repY,
+						Source: src,
 					})
 				}
 			}
@@ -110,7 +152,7 @@ func (l *layouter) paginate(bottom float64) []*Page {
 						RadiusX: p.rx, RadiusY: p.ry,
 						GradX: p.gx, GradY: p.gy + off(k), GradW: p.gw, GradH: p.gh,
 						VX: p.vx, VY: p.vy, LineLen: p.lineLen,
-						Stops: p.stops,
+						Stops: p.stops, Source: src,
 					})
 				}
 			}
