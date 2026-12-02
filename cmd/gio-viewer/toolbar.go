@@ -77,11 +77,11 @@ func newToolbar() *toolbarState {
 		back:  new(gesture.Click),
 		menu:  new(gesture.Click),
 		items: []*menuItem{
-			{click: new(gesture.Click), label: "戻る", act: intentBack},
-			{click: new(gesture.Click), label: "再読み込み", act: intentReload},
-			{click: new(gesture.Click), label: "URLをコピー", act: intentCopy},
-			{click: new(gesture.Click), label: "ページをPDFで保存", act: intentSavePDF},
-			{click: new(gesture.Click), label: "ページをPNGで保存", act: intentSavePNG},
+			{click: new(gesture.Click), label: uiText.Back, act: intentBack},
+			{click: new(gesture.Click), label: uiText.Reload, act: intentReload},
+			{click: new(gesture.Click), label: uiText.CopyURL, act: intentCopy},
+			{click: new(gesture.Click), label: uiText.SavePDF, act: intentSavePDF},
+			{click: new(gesture.Click), label: uiText.SavePNG, act: intentSavePNG},
 		},
 	}
 }
