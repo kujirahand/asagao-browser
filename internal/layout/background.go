@@ -144,10 +144,12 @@ func bgTileSize(st *css.Style, imgW, imgH, areaW, areaH float64) (float64, float
 }
 
 // bgOffset resolves one background-position axis. Percentages use the CSS
-// formula (area - tile) * p, not a fraction of the area alone.
+// formula (area - tile) * p, not a fraction of the area alone, and a
+// calc() with a percentage term resolves its percentage against the same
+// (area - tile) base, as in browsers.
 func bgOffset(l css.Length, area, tile, fontSize float64) float64 {
-	if l.Unit == css.UnitPercent {
-		return (area - tile) * l.Value / 100
+	if l.HasPercent() {
+		return l.Resolve(fontSize, css.RootFontSize, area-tile)
 	}
 	return l.Resolve(fontSize, css.RootFontSize, area)
 }

@@ -23,7 +23,7 @@ func TestFlexLonghands(t *testing.T) {
 	if s.FlexGrow != 2 || s.FlexShrink != 0 || s.AlignSelf != "flex-end" {
 		t.Errorf("item props = %+v", s)
 	}
-	if s.FlexBasis == nil || *s.FlexBasis != (Length{120, UnitPX}) {
+	if s.FlexBasis == nil || *s.FlexBasis != (Length{Value: 120, Unit: UnitPX}) {
 		t.Errorf("basis = %v", s.FlexBasis)
 	}
 	s = flexStyle(t, "flex-basis:auto; justify-content:end; align-items:start")
@@ -38,11 +38,11 @@ func TestFlexShorthand(t *testing.T) {
 		grow, shrink float64
 		basis        *Length
 	}{
-		{"flex:1", 1, 1, &Length{0, UnitPercent}},
-		{"flex:2 0", 2, 0, &Length{0, UnitPercent}},
-		{"flex:0 0 50%", 0, 0, &Length{50, UnitPercent}},
-		{"flex:120px", 1, 1, &Length{120, UnitPX}},
-		{"flex:1 30px", 1, 1, &Length{30, UnitPX}},
+		{"flex:1", 1, 1, &Length{Value: 0, Unit: UnitPercent}},
+		{"flex:2 0", 2, 0, &Length{Value: 0, Unit: UnitPercent}},
+		{"flex:0 0 50%", 0, 0, &Length{Value: 50, Unit: UnitPercent}},
+		{"flex:120px", 1, 1, &Length{Value: 120, Unit: UnitPX}},
+		{"flex:1 30px", 1, 1, &Length{Value: 30, Unit: UnitPX}},
 		{"flex:none", 0, 0, nil},
 		{"flex:auto", 1, 1, nil},
 		{"flex:initial", 0, 1, nil},
@@ -66,11 +66,11 @@ func TestFlexShorthand(t *testing.T) {
 
 func TestGapProperties(t *testing.T) {
 	s := flexStyle(t, "gap:8px 16px")
-	if s.RowGap != (Length{8, UnitPX}) || s.ColumnGap != (Length{16, UnitPX}) {
+	if s.RowGap != (Length{Value: 8, Unit: UnitPX}) || s.ColumnGap != (Length{Value: 16, Unit: UnitPX}) {
 		t.Errorf("gap = %v %v", s.RowGap, s.ColumnGap)
 	}
 	s = flexStyle(t, "gap:5px; row-gap:normal")
-	if s.RowGap != (Length{}) || s.ColumnGap != (Length{5, UnitPX}) {
+	if s.RowGap != (Length{}) || s.ColumnGap != (Length{Value: 5, Unit: UnitPX}) {
 		t.Errorf("gap longhand = %v %v", s.RowGap, s.ColumnGap)
 	}
 }

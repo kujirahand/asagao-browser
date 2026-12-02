@@ -164,7 +164,7 @@ The authoritative list of supported properties is in `internal/css/supported.go`
 
 ### Related unsupported CSS syntax and features
 
-- **Custom properties and functions**: `--*`, `var()`, `calc()`, `min()`, `max()`, `clamp()`, `attr()`, `env()`, `radial-gradient()`, `conic-gradient()`
+- **Custom properties and functions**: `--*`, `var()`, `min()`, `max()`, `clamp()`, `attr()`, `env()`, `radial-gradient()`, `conic-gradient()`
 - **Cascade and keywords**: `!important` (stripped from values with no effect on priority), `inherit`, `initial`, `unset`, `revert`, `all`
 - **Selectors**: attribute selectors (`[type=text]`, etc.), pseudo-classes (`:hover`, `:focus`, `:first-child`, `:nth-child()`, `:not()`, `:is()`, `:where()`, `:has()`, etc.), pseudo-elements (`::before`, `::after`, `::placeholder`, `::backdrop`, etc.), combinators (`>`, `+`, `~`)
 - **At-rules**: `@media`, `@supports`, `@import`, `@font-face`, `@keyframes`, `@layer`, `@container`, `@property`, `@scope`, `@counter-style`, named `@page` rules and margin boxes (`@top-center`, etc.)

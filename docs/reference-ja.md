@@ -16,7 +16,7 @@
 - CSS コメント（`/* ... */`）は除去されます。未知のプロパティや不正な値は黙って無視されます。
 - アットルールのブロック（`@font-face`、`@keyframes` など）は、中に入れ子になったルールも含めて丸ごと読み飛ばされます。例外が `@media`（一致したブロックが適用されます。下記の「メディアクエリ（`@media`）」を参照）と、名前のない `@page` 規則で、その `size` と `margin`（`margin-top`、`margin-right`、`margin-bottom`、`margin-left` を含む）は適用され、中のマージンボックスは読み飛ばされます。下記の「ページボックス（`@page`）」を参照してください。
 - `!important` は値から取り除かれますが、優先順位には**影響しません**。
-- キーワード `inherit`・`initial`・`unset` と `calc()` は未対応です。カスタムプロパティ（`--name`）と `var()` には対応しています（下記の「カスタムプロパティ（`var()`）」を参照）。
+- キーワード `inherit`・`initial`・`unset` は未対応です。カスタムプロパティ（`--name`）、`var()`、`calc()` には対応しています（下記の「カスタムプロパティ（`var()`）」と「`calc()`」を参照）。
 
 ### ページボックス（`@page`）
 
@@ -104,6 +104,18 @@
 | `Executive` | 522 × 756 | 7.25 × 10.5 in |
 
 A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 pt に丸めた値です。`Letter`、`Legal`、`Tabloid`、`Executive` はインチの寸法そのものです。名前の大文字小文字は区別しません。これ以外の名前はエラーです。
+
+## `calc()`
+
+`calc()` は、通常の宣言で長さを受け付ける場所（`width`、`margin`、`padding`、`font-size`、`gap`、`flex-basis` など）で使えます。`var()` の置換後の値にも使えます。演算子は `+`、`-`、`*`、`/` で、括弧と入れ子の `calc()` に対応します。絶対単位（`px`、`pt`、`mm`、`cm`、`in`）、`em`、`rem`、`%` を 1 つの式に混在させられます。各項は解析時に畳み込まれ、値が使われるときに合計が解決されます（`em` は要素のフォントサイズ、`%` はそのプロパティで通常の百分率が使うのと同じ基準）。規則は次のとおりです。
+
+- `+` と `-` は同じ種類同士（長さと長さ、数値と数値）のみ。長さと裸の数値の加減算は無効です。
+- `*` は少なくとも片方が裸の数値であること（長さ × 長さは無効）。`/` は右辺が 0 でない裸の数値であること。
+- 結果が裸の数値になる式は、その数値と同じ扱いになります。
+- `%` の項を含む `calc()` は、百分率が不定になる場所では百分率と同じ扱いです。`height` では無視され（親の高さが不定のため）、`%` に依存する `flex-basis` はコンテナの高さが確定しているときだけ解決されます。
+- 不正な式は、他の不正な値と同様に宣言全体が無効になります。
+- メディアクエリ、`@page`、HTML 属性では `calc()` を受け付けません。
+- `min()`、`max()`、`clamp()` は未対応です。
 
 ## 2. 対応 HTML 要素
 
@@ -444,7 +456,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 - 表: `border-collapse`、`border-spacing`、`cellspacing` / `cellpadding`、`colgroup` / `col`、セルの `vertical-align`、`table-layout`、セルの `border-radius`。
 - リスト: `list-style`、`list-style-type`、`ol` の `start`、独自マーカー。
 - 背景: `radial-gradient`、`conic-gradient`、および repeating 系のグラデーション、`linear-gradient` への `background-size` / `background-position` / `background-repeat` の適用、背景レイヤーの複数指定、`background-attachment`、`background-clip`、`background-origin`、`background-repeat` の `space` と `round`、`background-position` の端からのオフセット形式（`right 10px bottom 20px`）、インライン要素の背景画像。
-- セレクタとルール: 属性セレクタ、`:root` 以外の擬似クラス、擬似要素、`>` `+` `~`、`@import`、`@page` のセレクタとマージンボックス（`:left`、`:right`、`:first`、`@top-center` など）、`@font-face`、`!important` による優先、`inherit` / `initial`、`calc()`。width と orientation 以外のメディア特徴と height 系の特徴は一致しません。
+- セレクタとルール: 属性セレクタ、`:root` 以外の擬似クラス、擬似要素、`>` `+` `~`、`@import`、`@page` のセレクタとマージンボックス（`:left`、`:right`、`:first`、`@top-center` など）、`@font-face`、`!important` による優先、`inherit` / `initial`。width と orientation 以外のメディア特徴と height 系の特徴は一致しません。
 - その他: リモート CSS、リモートのフレーム、リモート画像、SVG、フォーム、JavaScript。
 
 ## 11. 変換オプション

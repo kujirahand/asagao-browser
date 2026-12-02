@@ -62,6 +62,7 @@ The viewer navigates for real on link clicks and keeps a history with Back (Alt+
 - **A loaded page never appears**: a stationary Gio window gets no FrameEvent, so a finished asynchronous load is never drawn. Calling `w.Invalidate()` on completion is required
 - **When history commits**: a page that failed to load must not enter the history, so the history index only advances once a load has succeeded and been applied to the screen
 - **Plain-text logging of clicked URLs**: the early implementation wrote click targets to a log file; that is poor for privacy and was removed
+- **A safety valve against request floods**: a browser must never hammer a server. Page scripts can poll with fetch/XHR, reconnect EventSource streams, or loop `location.reload()`, and a 429 (Too Many Requests) is the server asking for restraint. The rule for Asagao: coalesce identical in-flight GETs, back off on retries and reconnects (honoring `Retry-After`), and pace repeated requests to the same host within a short window. Issue #142 tracks the investigation; the first findings were that EventSource ignored `Retry-After` on a 429 and kept reconnecting every few seconds, and that concurrent identical `fetch()` calls were not coalesced
 
 ## 4. Reworking the plan — splitting a big plan into small issues
 

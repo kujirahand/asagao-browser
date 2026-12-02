@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/dop251/goja"
+
+	"github.com/kujirahand/html2pdf-go/internal/reqguard"
 )
 
 const (
@@ -26,7 +28,14 @@ const (
 	maxXHRBytes = 16 << 20
 )
 
-var defaultXHRClient = &http.Client{Timeout: 30 * time.Second}
+// defaultXHRClient is the shared fallback client of every session without
+// an injected one (XHR, fetch, EventSource, script loading). It goes through
+// reqguard so identical in-flight requests are coalesced and a 429 puts the
+// host in a cooldown.
+var defaultXHRClient = &http.Client{
+	Timeout:   30 * time.Second,
+	Transport: reqguard.NewTransport(http.DefaultTransport),
+}
 
 // installXHR exposes the XMLHttpRequest constructor on the global object.
 func (s *gojaSession) installXHR() {

@@ -66,11 +66,9 @@ func NewPersistentClient(path string) (*http.Client, error) {
 	}
 	s := &cookieStore{path: path, records: map[string]cookieRecord{}}
 	s.load(c)
-	base := c.Transport
-	if base == nil {
-		base = http.DefaultTransport
-	}
-	c.Transport = &cookieTransport{base: base, store: s}
+	// c.Transport is the guarded transport from NewClient; WithCache later
+	// layers the cache between the cookie transport and it.
+	c.Transport = &cookieTransport{base: c.Transport, store: s}
 	return c, nil
 }
 

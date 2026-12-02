@@ -40,6 +40,7 @@
 | `cmd/gio-viewer/` | アサガオブラウザ本体（`browser` タグ付きでのみビルド）。Gio ウィンドウでページを表示し、リンク遷移と履歴を持つ |
 | `internal/giobackend/` | レイアウト結果を Gio のベクター描画オペレーションへ変換するバックエンド |
 | `internal/netload/` | http/https のページとサブリソース（CSS・画像）を取得し、ローカルファイルへ書き換えてエンジンで読める形にする |
+| `internal/reqguard/` | HTTP リクエストの安全弁。同一GETの in-flight 合体、429 クールダウン、同一ホスト同時実行上限を担う RoundTripper ラッパー。netload と scripting の共有クライアントが使う |
 | `internal/httpcache/` | HTTP キャッシュの方針だけを担う純粋関数（RFC 9111）。保存してよいか（`Storable`）、明示的な鮮度寿命（`Lifetime`）、保存済み応答が新鮮か（`Fresh`）を判定する。保存や通信はしない |
 | `internal/cachestore/` | HTTP キャッシュのディスクストア。URL の sha256 をキーに `v1/xx/<hash>.entry` へ 1 エントリ 1 ファイル（マジック・メタデータ JSON・本文・本文長）で保存する。書き込みは一時ファイル→rename で原子的、読み出し時に長さ・マジック・URL を検証し、壊れていればミス扱い。Set-Cookie と hop-by-hop ヘッダーは保存しない。容量上限（既定 256MiB）を超えたら mtime の古い順に 90% まで削除する。保存してよいかの判断はしない（`internal/httpcache` が担う） |
 | `internal/scripting/` | JavaScript 実行とブラウザ API の境界。通常ビルドでは無効、`asagao_js` タグ付きでは goja を使用する。`just check-deps` は通常ビルドに goja が入らないことを確認する |

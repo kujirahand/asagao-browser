@@ -80,6 +80,8 @@ func (l *layouter) collectRows(n *dom.Node, out *[]*trow, cw float64) {
 					mn, mx := l.contentWidths(cc, ccs, cw)
 					tc.minW, tc.maxW = mn+extra, mx+extra
 					if w := ccs.Width; w != nil {
+						// Only a plain percentage is a column-share weight;
+						// calc() (even with a % term) resolves against cw as a fixed width.
 						if w.Unit == css.UnitPercent {
 							tc.pct = w.Value
 						} else {
@@ -404,7 +406,7 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 			// rows only, so the content stays vertically centred as before;
 			// taller content still wins.
 			c.need = c.height
-			if h := c.st.Height; h != nil && h.Unit != css.UnitPercent {
+			if h := c.st.Height; h != nil && !h.HasPercent() {
 				c.need = max(c.need, h.Resolve(c.st.FontSize.Value, css.RootFontSize, 0))
 			}
 			if c.rowspan == 1 {

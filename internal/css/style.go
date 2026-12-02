@@ -108,7 +108,7 @@ func defaultStyle() *Style {
 		Display:        "inline",
 		Float:          "none",
 		Clear:          "none",
-		FontSize:       Length{RootFontSize, UnitPT},
+		FontSize:       Length{Value: RootFontSize, Unit: UnitPT},
 		FontWeight:     400,
 		FontStyle:      "normal",
 		TextAlign:      "left",
@@ -132,8 +132,8 @@ func (s *Style) resetBackground() {
 	s.BackgroundGradient = nil
 	s.BackgroundRepeatX = true
 	s.BackgroundRepeatY = true
-	s.BackgroundPosX = Length{0, UnitPercent}
-	s.BackgroundPosY = Length{0, UnitPercent}
+	s.BackgroundPosX = Length{Value: 0, Unit: UnitPercent}
+	s.BackgroundPosY = Length{Value: 0, Unit: UnitPercent}
 	s.BackgroundSize = BgSizeAuto
 	s.BackgroundSizeW = Length{}
 	s.BackgroundSizeH = Length{}
@@ -143,7 +143,7 @@ func (s *Style) resetBackground() {
 
 func (s *Style) resetBoxes() {
 	for i := 0; i < 4; i++ {
-		s.BorderWidth[i] = Length{3, UnitPX}
+		s.BorderWidth[i] = Length{Value: 3, Unit: UnitPX}
 		s.BorderStyle[i] = "none"
 	}
 }
@@ -247,9 +247,9 @@ func parseBoxLengths(v string) ([4]Length, bool) {
 var sideNames = map[string]int{"top": Top, "right": Right, "bottom": Bottom, "left": Left}
 
 var fontSizeKeywords = map[string]Length{
-	"xx-small": {9, UnitPX}, "x-small": {10, UnitPX}, "small": {13, UnitPX}, "medium": {16, UnitPX},
-	"large": {18, UnitPX}, "x-large": {24, UnitPX}, "xx-large": {32, UnitPX},
-	"smaller": {0.8333, UnitEM}, "larger": {1.2, UnitEM},
+	"xx-small": {Value: 9, Unit: UnitPX}, "x-small": {Value: 10, Unit: UnitPX}, "small": {Value: 13, Unit: UnitPX}, "medium": {Value: 16, Unit: UnitPX},
+	"large": {Value: 18, Unit: UnitPX}, "x-large": {Value: 24, Unit: UnitPX}, "xx-large": {Value: 32, Unit: UnitPX},
+	"smaller": {Value: 0.8333, Unit: UnitEM}, "larger": {Value: 1.2, Unit: UnitEM},
 }
 
 func parseBorderStyle(t string) (string, bool) {
@@ -267,18 +267,18 @@ func parseBorderStyle(t string) (string, bool) {
 func parseBorderWidth(t string) (Length, bool) {
 	switch strings.ToLower(t) {
 	case "thin":
-		return Length{1, UnitPX}, true
+		return Length{Value: 1, Unit: UnitPX}, true
 	case "medium":
-		return Length{3, UnitPX}, true
+		return Length{Value: 3, Unit: UnitPX}, true
 	case "thick":
-		return Length{5, UnitPX}, true
+		return Length{Value: 5, Unit: UnitPX}, true
 	}
 	return ParseLength(t)
 }
 
 // setBorderSide applies a border shorthand value to side i.
 func (s *Style) setBorderSide(i int, v string) {
-	w, st := Length{3, UnitPX}, "none"
+	w, st := Length{Value: 3, Unit: UnitPX}, "none"
 	var col Color
 	colSet := false
 	for _, t := range splitTokens(v) {
@@ -325,7 +325,7 @@ func parseRadiusList(v string) ([]Length, bool) {
 	var ls []Length
 	for _, t := range splitTokens(v) {
 		l, ok := ParseLength(t)
-		if !ok || l.Value < 0 {
+		if !ok || l.DefinitelyNegative() {
 			return nil, false
 		}
 		ls = append(ls, l)
@@ -398,11 +398,11 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		l, ok := fontSizeKeywords[lv]
 		if !ok {
 			l, ok = ParseLength(val)
-			if !ok || l.Unit == UnitNone || l.Value < 0 {
+			if !ok || l.Unit == UnitNone || l.DefinitelyNegative() {
 				return
 			}
 		}
-		s.FontSize = Length{l.Resolve(parentFontSize, RootFontSize, parentFontSize), UnitPT}
+		s.FontSize = Length{Value: l.Resolve(parentFontSize, RootFontSize, parentFontSize), Unit: UnitPT}
 	case "font-weight":
 		switch lv {
 		case "bold", "bolder":
@@ -457,7 +457,7 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 			return
 		}
 		l, ok := ParseLength(val)
-		if !ok || l.Value < 0 {
+		if !ok || l.DefinitelyNegative() {
 			return
 		}
 		if l.Unit == UnitNone {
@@ -477,14 +477,15 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 	case "width":
 		if lv == "auto" {
 			s.Width = nil
-		} else if l, ok := ParseLength(val); ok && l.Value >= 0 {
+		} else if l, ok := ParseLength(val); ok && !l.DefinitelyNegative() {
 			s.Width = &l
 		}
 	case "height":
-		// Percentages are rejected: the parent height is indefinite.
+		// Percentages (and calc() terms with a percentage) are rejected:
+		// the parent height is indefinite.
 		if lv == "auto" {
 			s.Height = nil
-		} else if l, ok := ParseLength(val); ok && l.Value >= 0 && l.Unit != UnitPercent {
+		} else if l, ok := ParseLength(val); ok && !l.DefinitelyNegative() && !l.HasPercent() {
 			s.Height = &l
 		}
 	case "flex-direction":
@@ -669,7 +670,7 @@ func gapLength(lv, val string) (Length, bool) {
 		return Length{}, true
 	}
 	l, ok := ParseLength(val)
-	return l, ok && l.Value >= 0
+	return l, ok && !l.DefinitelyNegative()
 }
 
 // setFlexBasis applies a flex-basis value. auto clears the basis so
@@ -747,7 +748,7 @@ func (s *Style) setFlex(lv string) {
 	}
 	if basis == nil && !basisSeen {
 		// A numeric-only shorthand (flex: 1) uses a zero basis.
-		zero := Length{0, UnitPercent}
+		zero := Length{Value: 0, Unit: UnitPercent}
 		basis = &zero
 	}
 	s.FlexGrow, s.FlexShrink, s.FlexBasis, s.FlexBasisContent = grow, shrink, basis, basisContent

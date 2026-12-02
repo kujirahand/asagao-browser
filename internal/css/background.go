@@ -154,7 +154,7 @@ func (s *Style) setBackgroundPosition(val string) bool {
 	if len(ts) == 0 || len(ts) > 2 {
 		return false
 	}
-	center := Length{50, UnitPercent}
+	center := Length{Value: 50, Unit: UnitPercent}
 	if len(ts) == 1 {
 		t := strings.ToLower(ts[0])
 		switch t {
@@ -344,24 +344,24 @@ func posKeyword(t string, horiz bool) (Length, bool) {
 		if !horiz {
 			return Length{}, false
 		}
-		return Length{0, UnitPercent}, true
+		return Length{Value: 0, Unit: UnitPercent}, true
 	case "right":
 		if !horiz {
 			return Length{}, false
 		}
-		return Length{100, UnitPercent}, true
+		return Length{Value: 100, Unit: UnitPercent}, true
 	case "top":
 		if horiz {
 			return Length{}, false
 		}
-		return Length{0, UnitPercent}, true
+		return Length{Value: 0, Unit: UnitPercent}, true
 	case "bottom":
 		if horiz {
 			return Length{}, false
 		}
-		return Length{100, UnitPercent}, true
+		return Length{Value: 100, Unit: UnitPercent}, true
 	case "center":
-		return Length{50, UnitPercent}, true
+		return Length{Value: 50, Unit: UnitPercent}, true
 	}
 	return Length{}, false
 }

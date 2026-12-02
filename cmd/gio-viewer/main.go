@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"gioui.org/app"
 	"gioui.org/f32"
@@ -239,6 +240,54 @@ type sameDocReq struct {
 	doc int
 }
 
+const (
+	// navLoopMax is how many script navigations are allowed within
+	// navLoopWindow before the guard trips.
+	navLoopMax    = 5
+	navLoopWindow = 10 * time.Second
+	// navLoopCooldown is how long script navigations are suppressed once
+	// the guard has tripped.
+	navLoopCooldown = 5 * time.Second
+)
+
+// navLoopGuard stops a page script from navigating in a tight loop (for
+// example a reload on every load): more than navLoopMax script navigations
+// within navLoopWindow suppress further ones for navLoopCooldown. It is used
+// only from the frame loop, so it needs no locking. The zero value is ready.
+type navLoopGuard struct {
+	times           []time.Time
+	suppressedUntil time.Time
+}
+
+// reset clears the recorded navigations and any suppression. User-initiated
+// navigations call it so a tripped guard does not outlive the user's action.
+func (g *navLoopGuard) reset() {
+	g.times = nil
+	g.suppressedUntil = time.Time{}
+}
+
+// allow reports whether a script navigation at now may proceed, and records
+// it if so.
+func (g *navLoopGuard) allow(now time.Time) bool {
+	if now.Before(g.suppressedUntil) {
+		return false
+	}
+	kept := g.times[:0]
+	for _, t := range g.times {
+		if now.Sub(t) < navLoopWindow {
+			kept = append(kept, t)
+		}
+	}
+	g.times = kept
+	if len(g.times) >= navLoopMax {
+		g.times = nil
+		g.suppressedUntil = now.Add(navLoopCooldown)
+		return false
+	}
+	g.times = append(g.times, now)
+	return true
+}
+
 // browserState is the mutable display state: the current page plus
 // navigation history.
 type browserState struct {
@@ -278,6 +327,9 @@ type browserState struct {
 	fragScroll    string
 	hasFragScroll bool
 	displayURL    string
+
+	// navGuard limits script-initiated navigations (frame loop only).
+	navGuard navLoopGuard
 }
 
 // beginNavGeneration starts a new page generation: it drops any pending
@@ -581,6 +633,7 @@ func run(w *app.Window, first loadedPage) error {
 		}()
 	}
 	navigate := func(loc, frag string, goIndex int) {
+		st.navGuard.reset() // user-initiated: start the loop guard afresh
 		navigateReq(loc, nil, netload.CacheDefault, frag, goIndex)
 	}
 	reloadCurrent := func() {
@@ -591,12 +644,14 @@ func run(w *app.Window, first loadedPage) error {
 		if !ok {
 			return
 		}
+		st.navGuard.reset()
 		navigateReq(loc, nil, netload.CacheReload, frag, idx)
 	}
 	goHistory := func(delta int) {
 		if st.loading {
 			return
 		}
+		st.navGuard.reset()
 		var e nav.Entry
 		var idx int
 		var ok bool
@@ -649,7 +704,11 @@ func run(w *app.Window, first loadedPage) error {
 			// 要求を保持し、終わってから実行する。
 			if !st.loading {
 				if sreq := st.takeScriptNav(); sreq != nil {
-					navigateScript(*sreq)
+					if st.navGuard.allow(time.Now()) {
+						navigateScript(*sreq)
+					} else {
+						fmt.Printf("NAVIGATE (script) SUPPRESSED (loop guard) %q\n", sreq.url)
+					}
 				}
 			}
 			for _, req := range st.drainSameDoc() {

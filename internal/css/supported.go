@@ -95,7 +95,7 @@ var supported = func() map[string]valueCheck {
 				return true
 			}
 			l, ok := ParseLength(v)
-			return ok && l.Value >= 0 && l.Unit != UnitPercent
+			return ok && l.Value >= 0 && !l.HasPercent()
 		},
 		"flex-direction": oneOf("row", "row-reverse", "column", "column-reverse"), "flex-wrap": oneOf("nowrap", "wrap", "wrap-reverse"),
 		"justify-content": oneOf("flex-start", "flex-end", "center", "space-between", "space-around", "space-evenly", "start", "end", "left", "right", "normal"),

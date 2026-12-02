@@ -164,7 +164,7 @@
 
 ### 関連する未対応の CSS 構文・機能
 
-- **カスタムプロパティ・関数**: `--*`、`var()`、`calc()`、`min()`、`max()`、`clamp()`、`attr()`、`env()`、`radial-gradient()`、`conic-gradient()`
+- **カスタムプロパティ・関数**: `--*`、`var()`、`min()`、`max()`、`clamp()`、`attr()`、`env()`、`radial-gradient()`、`conic-gradient()`
 - **カスケード・キーワード**: `!important`（値から除去されるが優先度に影響しない）、`inherit`、`initial`、`unset`、`revert`、`all`
 - **セレクタ**: 属性セレクタ（`[type=text]` 等）、擬似クラス（`:hover`, `:focus`, `:first-child`, `:nth-child()`, `:not()`, `:is()`, `:where()`, `:has()` 等）、擬似要素（`::before`, `::after`, `::placeholder`, `::backdrop` 等）、結合子（`>`, `+`, `~`）
 - **アットルール**: `@media`, `@supports`, `@import`, `@font-face`, `@keyframes`, `@layer`, `@container`, `@property`, `@scope`, `@counter-style`、名前付き `@page` とマージンボックス（`@top-center` 等）

@@ -118,7 +118,7 @@ func (l *layouter) flexColumn(n *dom.Node, st *css.Style, x, y, cw float64) floa
 
 	// The container's content height, when definite.
 	defH, hasH := 0.0, false
-	if st.Height != nil && st.Height.Unit != css.UnitPercent {
+	if st.Height != nil && !st.Height.HasPercent() {
 		defH, hasH = max(st.Height.Resolve(fs, css.RootFontSize, 0), 0), true
 	}
 
@@ -150,7 +150,7 @@ func (l *layouter) flexColumn(n *dom.Node, st *css.Style, x, y, cw float64) floa
 			continue
 		}
 		if b := it.st.FlexBasis; b != nil {
-			if b.Unit == css.UnitPercent {
+			if b.HasPercent() {
 				if hasH {
 					bases[i] = max(b.Resolve(it.st.FontSize.Value, css.RootFontSize, defH), 0)
 				}

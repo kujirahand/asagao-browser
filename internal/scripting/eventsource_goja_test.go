@@ -131,6 +131,43 @@ func TestEventSourceReconnectsWithLastEventID(t *testing.T) {
 	})
 }
 
+func TestEventSource429UsesRetryAfter(t *testing.T) {
+	// The default reconnect delay is 3s and the response sets no retry:
+	// field, so a second request within 2.5s can only come from the
+	// Retry-After: 1 header.
+	reqs := make(chan time.Time, 8)
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		reqs <- time.Now()
+		return &http.Response{
+			StatusCode: http.StatusTooManyRequests,
+			Status:     "429 Too Many Requests",
+			Header:     http.Header{"Retry-After": {"1"}},
+			Body:       http.NoBody,
+			Request:    req,
+		}, nil
+	})}
+	s, _ := fetchSession(t, client, "<html></html>")
+	s.run([]Script{{Name: "inline", Source: `
+		const es = new EventSource("/events");
+		es.onerror = () => {};
+	`}})
+
+	var first time.Time
+	select {
+	case first = <-reqs:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no first request")
+	}
+	select {
+	case second := <-reqs:
+		if d := second.Sub(first); d < 900*time.Millisecond {
+			t.Errorf("second request after %v, want about the 1s Retry-After", d)
+		}
+	case <-time.After(2500 * time.Millisecond):
+		t.Fatal("no second request within 2.5s: Retry-After was not used as the reconnect delay")
+	}
+}
+
 func TestEventSourceRedirectOffOriginFails(t *testing.T) {
 	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Host != "example.com" {
