@@ -122,3 +122,23 @@ try { m.appendChild(m); } catch (e) { console.log("cycle"); }`)
 		t.Error("removed nodes still in the tree")
 	}
 }
+
+func TestBodyRemovalResyncsDocument(t *testing.T) {
+	doc, _ := runWrite(t, `document.body.remove();`)
+	if doc.Body == nil {
+		t.Fatal("doc.Body is nil after body removal")
+	}
+	if doc.Body.Tag != "body" || len(doc.Body.Children) != 0 {
+		t.Errorf("doc.Body = %+v, want a fresh empty body", doc.Body)
+	}
+	if doc.Body.Parent == nil || doc.Body.Parent.Tag != "html" {
+		t.Errorf("resynced body is not attached under html: %+v", doc.Body.Parent)
+	}
+}
+
+func TestDocumentElementTextWipeResyncs(t *testing.T) {
+	doc, _ := runWrite(t, `document.documentElement.textContent = "wiped";`)
+	if doc.Body == nil || len(doc.Body.Children) != 0 {
+		t.Errorf("doc.Body = %+v, want a fresh empty body", doc.Body)
+	}
+}

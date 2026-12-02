@@ -18,7 +18,9 @@ import (
 // dom.Node keeps attributes in a map, so their order is not preserved; no
 // attribute-enumeration API (attributes, getAttributeNames) is provided,
 // because its order would be undefined.
-func installDocument(vm *goja.Runtime, doc *dom.Document) {
+// installDocument exposes doc to vm and returns the tree root (the html
+// element), which Run uses to resync the document afterwards.
+func installDocument(vm *goja.Runtime, doc *dom.Document) *dom.Node {
 	wrapped := map[*dom.Node]*goja.Object{}
 	nodes := map[*goja.Object]*dom.Node{}
 	var wrap func(n *dom.Node) goja.Value
@@ -112,7 +114,14 @@ func installDocument(vm *goja.Runtime, doc *dom.Document) {
 
 	d := vm.NewObject()
 	d.Set("title", doc.Title)
-	d.Set("body", wrap(doc.Body))
+	// body is looked up on every access: scripts can remove or replace
+	// it, and a snapshot would go stale.
+	d.DefineAccessorProperty("body", vm.ToValue(func() goja.Value {
+		if b := findBody(root); b != nil {
+			return wrap(b)
+		}
+		return goja.Null()
+	}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 	d.Set("documentElement", wrap(root))
 	d.Set("getElementById", func(id string) goja.Value {
 		if id == "" {
@@ -160,6 +169,60 @@ func installDocument(vm *goja.Runtime, doc *dom.Document) {
 
 	vm.Set("document", d)
 	vm.Set("window", vm.GlobalObject())
+	return root
+}
+
+// findBody returns the first body element under root in document order.
+func findBody(root *dom.Node) *dom.Node {
+	var found *dom.Node
+	var walk func(n *dom.Node)
+	walk = func(n *dom.Node) {
+		if found != nil {
+			return
+		}
+		if n.Tag == "body" {
+			found = n
+			return
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(root)
+	return found
+}
+
+// resyncDocument points doc.Body and doc.Frameset at the live tree after
+// scripts have run: mutations may have removed or replaced the elements
+// the parser recorded, and layout reads the document through these
+// fields. A document whose body was removed gets a fresh empty one under
+// the root, mirroring the parser's own guarantee that Body is never nil.
+func resyncDocument(doc *dom.Document, root *dom.Node) {
+	if root == nil {
+		return
+	}
+	if b := findBody(root); b != nil {
+		doc.Body = b
+	} else {
+		b := &dom.Node{Tag: "body", Attr: map[string]string{}, Parent: root}
+		root.Children = append(root.Children, b)
+		doc.Body = b
+	}
+	doc.Frameset = nil
+	var walk func(n *dom.Node)
+	walk = func(n *dom.Node) {
+		if doc.Frameset != nil {
+			return
+		}
+		if n.Tag == "frameset" {
+			doc.Frameset = n
+			return
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(root)
 }
 
 type selectorError struct{ sel string }

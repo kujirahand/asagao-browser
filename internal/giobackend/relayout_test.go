@@ -103,6 +103,17 @@ func TestFormStateSurvivesRelayout(t *testing.T) {
 	if d2.DOM != d1.DOM {
 		t.Fatal("re-layout changed the DOM")
 	}
+	// The re-layout's controls must reference the very nodes the state
+	// is keyed by, or the preserved state would bind to nothing.
+	c1, c2 := d1.Pages[0].Controls, d2.Pages[0].Controls
+	if len(c1) != len(c2) {
+		t.Fatalf("controls differ after re-layout: %d vs %d", len(c1), len(c2))
+	}
+	for i := range c1 {
+		if c1[i].Node != c2[i].Node || c1[i].Kind != c2[i].Kind {
+			t.Errorf("control %d changed across re-layout", i)
+		}
+	}
 	after := st.Edits()
 	if !reflect.DeepEqual(before.Checked, after.Checked) {
 		t.Errorf("edits after = %v, want %v", after.Checked, before.Checked)

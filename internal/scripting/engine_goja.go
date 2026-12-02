@@ -51,7 +51,11 @@ func (e *gojaEngine) Run(doc *dom.Document, scripts []Script, log func(level, te
 		})
 	}
 	vm.Set("console", console)
-	installDocument(vm, doc)
+	root := installDocument(vm, doc)
+	// Scripts may remove or replace body and frameset; point the
+	// document fields layout reads at the live tree when Run ends,
+	// however it ends.
+	defer resyncDocument(doc, root)
 
 	timer := time.AfterFunc(e.timeLimit, func() { vm.Interrupt("time limit exceeded") })
 	defer timer.Stop()

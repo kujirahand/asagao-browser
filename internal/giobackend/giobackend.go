@@ -105,21 +105,28 @@ func ParseFile(path string) (*Parsed, error) {
 }
 
 // Renderer はフォントセットを遅延で一度だけ構築し、レイアウトのたびに使い回します。
+// 構築に失敗した場合は固定せず、次の呼び出しで再試行します。
 type Renderer struct {
-	once  sync.Once
+	mu    sync.Mutex
 	fonts *text.FontSet
-	err   error
 }
 
 // NewRenderer は Renderer を返します。フォントは最初の Layout まで読みません。
 func NewRenderer() *Renderer { return &Renderer{} }
 
 func (r *Renderer) fontSet() (*text.FontSet, error) {
-	r.once.Do(func() {
-		dirs := fontcfg.Gather("")
-		r.fonts, r.err = text.LoadFontSet(fontcfg.Paths(dirs), "", "", "", "")
-	})
-	return r.fonts, r.err
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.fonts != nil {
+		return r.fonts, nil
+	}
+	dirs := fontcfg.Gather("")
+	fonts, err := text.LoadFontSet(fontcfg.Paths(dirs), "", "", "", "")
+	if err != nil {
+		return nil, err
+	}
+	r.fonts = fonts
+	return fonts, nil
 }
 
 var defaultRenderer = NewRenderer()
@@ -128,6 +135,11 @@ var defaultRenderer = NewRenderer()
 // ParseFile と、共有の既定 Renderer による Layout を続けて呼ぶ互換ラッパーです。
 // ページサイズは A4 固定（@page の size 指定は未対応の実験仕様）です。
 func LoadHTML(path string) (*Document, error) {
+	// Keep the historical order: fonts load before the file is parsed
+	// and its scripts run, so a font failure has no script side effects.
+	if _, err := defaultRenderer.fontSet(); err != nil {
+		return nil, err
+	}
 	p, err := ParseFile(path)
 	if err != nil {
 		return nil, err
