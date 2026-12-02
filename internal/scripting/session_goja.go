@@ -62,7 +62,9 @@ type gojaSession struct {
 	// parser's scripts, run by the host, plus dynamically inserted
 	// ones), so re-inserting a node never runs it twice.
 	started     map[*dom.Node]bool
-	scriptDepth int // nesting depth of dynamically inserted inline scripts
+	scriptNodes []*dom.Node // tree nodes of the parser's scripts, by Document.Scripts index
+	curScript   *dom.Node   // document.currentScript while a parser script runs
+	scriptDepth int         // nesting depth of dynamically inserted inline scripts
 	// pendingDyn counts dynamically inserted external scripts still
 	// being fetched; the window load event waits for them.
 	pendingDyn  int
@@ -76,6 +78,8 @@ type jsTimer struct {
 	when time.Time
 	fn   goja.Callable
 	args []goja.Value
+	// every is the repeat period of a setInterval timer; 0 for setTimeout.
+	every time.Duration
 }
 
 type listener struct {
@@ -130,6 +134,42 @@ func (s *gojaSession) install() {
 	s.b.scriptHook = s.onScriptInserted
 	// The parser's script elements are run by the host through Run;
 	// mark them so inserting one again does not run it a second time.
+	// The parser keeps script elements out of the tree. Put a node for
+	// each into <head> (never laid out) so scripts that look for
+	// "the first script" (the loader pattern) and document.currentScript
+	// find them with a parent to insert next to.
+	host := findHead(s.b.root)
+	if host == nil {
+		host = s.b.root
+	}
+	for _, ref := range s.doc.Scripts {
+		n := &dom.Node{Tag: "script", Attr: map[string]string{}, Parent: host}
+		if ref.HasType {
+			n.Attr["type"] = ref.Type
+		}
+		if ref.OrigSrc != "" {
+			n.Attr["src"] = ref.OrigSrc
+		} else if ref.Src != "" {
+			n.Attr["src"] = ref.Src
+		} else if ref.Text != "" {
+			n.Children = []*dom.Node{{Text: ref.Text, Parent: n}}
+		}
+		host.Children = append(host.Children, n)
+		s.scriptNodes = append(s.scriptNodes, n)
+	}
+	s.b.doc.DefineAccessorProperty("currentScript", vm.ToValue(func() goja.Value {
+		return s.b.wrap(s.curScript)
+	}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+	tag := func(o *goja.Object, name string) {
+		o.DefineDataPropertySymbol(goja.SymToStringTag, vm.ToValue(name), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE)
+	}
+	tag(vm.GlobalObject(), "Window")
+	tag(s.b.doc, "HTMLDocument")
+	screen := vm.NewObject()
+	for k, v := range map[string]int{"width": 1024, "height": 768, "availWidth": 1024, "availHeight": 768, "colorDepth": 24, "pixelDepth": 24} {
+		screen.Set(k, v)
+	}
+	vm.Set("screen", screen)
 	var mark func(n *dom.Node)
 	mark = func(n *dom.Node) {
 		if n.Tag == "script" {
@@ -145,6 +185,7 @@ func (s *gojaSession) install() {
 	s.installPerformance()
 	s.installStorage()
 	s.installXHR()
+	s.installURL()
 
 	vm.Set("setTimeout", func(call goja.FunctionCall) goja.Value {
 		fn, ok := goja.AssertFunction(call.Argument(0))
@@ -166,12 +207,35 @@ func (s *gojaSession) install() {
 		s.timers[t.id] = t
 		return vm.ToValue(t.id)
 	})
+	setInterval := func(call goja.FunctionCall) goja.Value {
+		fn, ok := goja.AssertFunction(call.Argument(0))
+		if !ok {
+			panic(vm.NewTypeError("setInterval: first argument is not a function"))
+		}
+		ms := call.Argument(1).ToFloat()
+		if !(ms >= 4) { // also catches NaN; keeps a 0ms interval from spinning
+			ms = 4
+		}
+		var args []goja.Value
+		if len(call.Arguments) > 2 {
+			args = append(args, call.Arguments[2:]...)
+		}
+		s.nextID++
+		s.nextSeq++
+		t := &jsTimer{id: s.nextID, seq: s.nextSeq, fn: fn, args: args,
+			every: time.Duration(ms * float64(time.Millisecond))}
+		t.when = s.clk.Now().Add(t.every)
+		s.timers[t.id] = t
+		return vm.ToValue(t.id)
+	}
+	vm.Set("setInterval", setInterval)
 	vm.Set("clearTimeout", func(call goja.FunctionCall) goja.Value {
 		if v := call.Argument(0); !goja.IsUndefined(v) && !goja.IsNull(v) {
 			delete(s.timers, int(v.ToInteger()))
 		}
 		return goja.Undefined()
 	})
+	vm.Set("clearInterval", vm.Get("clearTimeout"))
 }
 
 // addEventMethods gives o (the JS object of n, or of document when n is
@@ -283,7 +347,14 @@ func (s *gojaSession) fireDue() {
 		if s.timers[t.id] != t { // cleared by an earlier callback
 			continue
 		}
-		delete(s.timers, t.id)
+		if t.every > 0 {
+			// Re-arm before running so clearInterval from the callback wins.
+			t.when = s.clk.Now().Add(t.every)
+			s.nextSeq++
+			t.seq = s.nextSeq
+		} else {
+			delete(s.timers, t.id)
+		}
 		s.runJob(func() { s.call("setTimeout", t.fn, goja.Undefined(), t.args...) })
 	}
 }
@@ -404,7 +475,12 @@ func (s *gojaSession) jobsDone() int64 { return s.jobsDoneN.Load() }
 func (s *gojaSession) run(scripts []Script) {
 	s.submit(func() {
 		s.runJob(func() {
+			defer func() { s.curScript = nil }()
 			for _, sc := range scripts {
+				s.curScript = nil
+				if sc.ref > 0 && sc.ref <= len(s.scriptNodes) {
+					s.curScript = s.scriptNodes[sc.ref-1]
+				}
 				_, err := s.vm.RunScript(sc.Name, sc.Source)
 				if err == nil {
 					continue

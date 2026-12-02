@@ -39,6 +39,9 @@ type ScriptRef struct {
 	HasType bool
 	// Src is the src attribute (trimmed); empty for an inline script.
 	Src string
+	// OrigSrc is the data-asagao-src attribute: the original absolute URL
+	// when the loader rewrote Src to a local file name. Empty otherwise.
+	OrigSrc string
 	// Text is the element's text content.
 	Text string
 }
@@ -152,6 +155,8 @@ func Parse(r io.Reader) (*Document, error) {
 							ref.Type, ref.HasType = a.Val, true
 						case "src":
 							ref.Src = strings.TrimSpace(a.Val)
+						case "data-asagao-src":
+							ref.OrigSrc = strings.TrimSpace(a.Val)
 						}
 					}
 					var sb strings.Builder

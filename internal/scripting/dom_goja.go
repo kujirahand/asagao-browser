@@ -67,6 +67,47 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 		}
 		panic(vm.NewTypeError("argument is not a node"))
 	}
+	insertChild := func(n, c, before *dom.Node) {
+		if n.IsText() {
+			panic(vm.NewTypeError("cannot append to a text node"))
+		}
+		for a := n; a != nil; a = a.Parent {
+			if a == c {
+				panic(vm.NewTypeError("cannot append a node to itself or its descendant"))
+			}
+		}
+		detach(c)
+		c.Parent = n
+		at := len(n.Children)
+		for i, x := range n.Children {
+			if x == before {
+				at = i
+				break
+			}
+		}
+		n.Children = append(n.Children, nil)
+		copy(n.Children[at+1:], n.Children[at:])
+		n.Children[at] = c
+		if b.scriptHook != nil && connectedTo(n, b.root) {
+			// Collect the subtree's scripts first, in document
+			// order: a running inline script may mutate the
+			// subtree being inserted.
+			var scripts []*dom.Node
+			var walk func(x *dom.Node)
+			walk = func(x *dom.Node) {
+				if x.Tag == "script" {
+					scripts = append(scripts, x)
+				}
+				for _, ch := range x.Children {
+					walk(ch)
+				}
+			}
+			walk(c)
+			for _, sc := range scripts {
+				b.scriptHook(sc)
+			}
+		}
+	}
 	wrap = func(n *dom.Node) goja.Value {
 		if n == nil {
 			return goja.Null()
@@ -79,6 +120,13 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 		wrapped[n] = o
 		nodes[o] = n
 		o.Set("tagName", strings.ToUpper(n.Tag))
+		if n.IsText() {
+			o.Set("nodeName", "#text")
+			o.Set("nodeType", 3)
+		} else {
+			o.Set("nodeName", strings.ToUpper(n.Tag))
+			o.Set("nodeType", 1)
+		}
 		o.DefineAccessorProperty("id", vm.ToValue(func() string { return n.Attr["id"] }),
 			vm.ToValue(func(v string) { setAttr(n, "id", v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 		o.DefineAccessorProperty("textContent", vm.ToValue(func() string { return textContent(n) }),
@@ -118,39 +166,27 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 				vm.ToValue(func(v string) { setTextContent(n, v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 		}
 		o.Set("appendChild", func(child goja.Value) goja.Value {
+			insertChild(n, unwrap(child), nil)
+			return child
+		})
+		o.Set("insertBefore", func(child, ref goja.Value) goja.Value {
+			var r *dom.Node
+			if !goja.IsNull(ref) && !goja.IsUndefined(ref) {
+				r = unwrap(ref)
+				if r.Parent != n {
+					panic(vm.NewTypeError("the reference node is not a child of this node"))
+				}
+			}
 			c := unwrap(child)
-			if n.IsText() {
-				panic(vm.NewTypeError("cannot append to a text node"))
-			}
-			for a := n; a != nil; a = a.Parent {
-				if a == c {
-					panic(vm.NewTypeError("cannot append a node to itself or its descendant"))
-				}
-			}
-			detach(c)
-			c.Parent = n
-			n.Children = append(n.Children, c)
-			if b.scriptHook != nil && connectedTo(n, b.root) {
-				// Collect the subtree's scripts first, in document
-				// order: a running inline script may mutate the
-				// subtree being inserted.
-				var scripts []*dom.Node
-				var walk func(x *dom.Node)
-				walk = func(x *dom.Node) {
-					if x.Tag == "script" {
-						scripts = append(scripts, x)
-					}
-					for _, ch := range x.Children {
-						walk(ch)
-					}
-				}
-				walk(c)
-				for _, sc := range scripts {
-					b.scriptHook(sc)
-				}
+			if c != r {
+				insertChild(n, c, r)
 			}
 			return child
 		})
+		o.DefineAccessorProperty("parentNode", vm.ToValue(func() goja.Value { return wrap(n.Parent) }),
+			nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+		o.DefineAccessorProperty("parentElement", vm.ToValue(func() goja.Value { return wrap(n.Parent) }),
+			nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 		o.Set("removeChild", func(child goja.Value) goja.Value {
 			c := unwrap(child)
 			if c.Parent != n {
@@ -160,6 +196,22 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			return child
 		})
 		o.Set("remove", func() { detach(n) })
+		// Scripts such as UAL reach window through node.ownerDocument.defaultView.
+		o.DefineAccessorProperty("ownerDocument", vm.ToValue(func() goja.Value { return b.doc }), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+		if n.Tag != "" {
+			// No layout is available to scripts: report an empty box.
+			o.Set("getBoundingClientRect", func() goja.Value {
+				r := vm.NewObject()
+				for _, k := range []string{"x", "y", "top", "left", "right", "bottom", "width", "height"} {
+					r.Set(k, 0)
+				}
+				return r
+			})
+			for _, k := range []string{"offsetTop", "offsetLeft", "offsetWidth", "offsetHeight", "scrollTop", "scrollLeft", "clientWidth", "clientHeight"} {
+				o.Set(k, 0)
+			}
+			o.Set("offsetParent", goja.Null())
+		}
 		if decorate != nil {
 			decorate(o, n)
 		}
@@ -194,6 +246,8 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 	d := vm.NewObject()
 	d.SetPrototype(ifaces.document)
 	d.Set("title", doc.Title)
+	d.Set("nodeName", "#document")
+	d.Set("nodeType", 9)
 	// body is looked up on every access: scripts can remove or replace
 	// it, and a snapshot would go stale.
 	d.DefineAccessorProperty("body", vm.ToValue(func() goja.Value {
@@ -261,6 +315,17 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 
 	vm.Set("document", d)
 	vm.Set("window", vm.GlobalObject())
+	g := vm.GlobalObject()
+	for _, k := range []string{"self", "top", "parent", "frames", "globalThis"} {
+		g.Set(k, g)
+	}
+	d.Set("defaultView", g)
+	for _, k := range []string{"pageXOffset", "pageYOffset", "scrollX", "scrollY", "screenX", "screenY"} {
+		g.Set(k, 0)
+	}
+	g.Set("innerWidth", 1024)
+	g.Set("innerHeight", 768)
+	g.Set("devicePixelRatio", 1)
 	b.root, b.wrap, b.doc = root, wrap, d
 	return b
 }
