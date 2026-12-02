@@ -148,7 +148,7 @@ func (p *Page) setSize(val string) {
 			return
 		}
 		if l, ok := ParseLength(t); ok {
-			if l.Value <= 0 || l.Unit == UnitPercent {
+			if l.Value <= 0 || l.Unit == UnitPercent || l.Unit == UnitCalc { // calc() in @page is not supported
 				return
 			}
 			lengths = append(lengths, l)
@@ -197,7 +197,7 @@ func (p *Page) setMargin(val string) {
 	}
 	var pt [4]float64
 	for i, l := range b {
-		if l.Unit == UnitPercent {
+		if l.Unit == UnitPercent || l.Unit == UnitCalc { // calc() in @page is not supported
 			return
 		}
 		pt[i] = l.Resolve(RootFontSize, RootFontSize, 0)
@@ -216,7 +216,7 @@ func (p *Page) setMarginSide(side int, val string) {
 		return
 	}
 	l, ok := ParseLength(val)
-	if !ok || l.Unit == UnitPercent {
+	if !ok || l.Unit == UnitPercent || l.Unit == UnitCalc { // calc() in @page is not supported
 		return
 	}
 	p.Margin[side] = l.Resolve(RootFontSize, RootFontSize, 0)

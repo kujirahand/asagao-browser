@@ -19,12 +19,20 @@ const (
 	UnitMM
 	UnitCM
 	UnitIN
+	UnitCalc // calc() expression; the terms are in Length.Calc
 )
 
 // Length is a CSS length with its unit.
 type Length struct {
 	Value float64
 	Unit  Unit
+	Calc  *CalcTerms // non-nil only when Unit == UnitCalc
+}
+
+// CalcTerms is a calc() expression folded into a linear form:
+// length = Pt + Em*fontSize + Rem*rootFontSize + Pct*percentBase/100.
+type CalcTerms struct {
+	Pt, Em, Rem, Pct float64
 }
 
 var unitNames = map[string]Unit{
@@ -38,6 +46,9 @@ func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 // "2.em" are rejected, as in CSS.
 func ParseLength(s string) (Length, bool) {
 	s = strings.ToLower(strings.TrimSpace(s))
+	if strings.HasPrefix(s, "calc(") {
+		return parseCalc(s)
+	}
 	i := 0
 	if i < len(s) && (s[i] == '+' || s[i] == '-') {
 		i++
@@ -65,13 +76,35 @@ func ParseLength(s string) (Length, bool) {
 	if !ok {
 		return Length{}, false
 	}
-	return Length{v, u}, true
+	return Length{Value: v, Unit: u}, true
 }
 
 // Resolve converts l to points. fontSize and rootFontSize are in points;
 // percentBase is the reference size for percentages.
+// DefinitelyNegative reports whether the length resolves to a negative
+// value under every font size and percentage base (both are always
+// non-negative). A plain length checks its value; a calc() is definite
+// only when all of its terms are non-positive and at least one is
+// negative, since a mix of signs can resolve either way. Guards that
+// reject negative lengths (width, height, font-size, ...) use this so
+// calc() cannot slip a negative past them through the zero Value.
+func (l Length) DefinitelyNegative() bool {
+	if l.Unit != UnitCalc || l.Calc == nil {
+		return l.Value < 0
+	}
+	c := l.Calc
+	return c.Pt <= 0 && c.Em <= 0 && c.Rem <= 0 && c.Pct <= 0 &&
+		(c.Pt < 0 || c.Em < 0 || c.Rem < 0 || c.Pct < 0)
+}
+
 func (l Length) Resolve(fontSize, rootFontSize, percentBase float64) float64 {
 	switch l.Unit {
+	case UnitCalc:
+		if l.Calc == nil {
+			return 0
+		}
+		c := l.Calc
+		return c.Pt + c.Em*fontSize + c.Rem*rootFontSize + c.Pct*percentBase/100
 	case UnitEM:
 		return l.Value * fontSize
 	case UnitREM:
@@ -88,6 +121,223 @@ func (l Length) Resolve(fontSize, rootFontSize, percentBase float64) float64 {
 		return l.Value * 72
 	}
 	return l.Value * 0.75 // px and bare numbers
+}
+
+// HasPercent reports whether the resolved value depends on the percentage
+// base: a plain percentage, or a calc() with a nonzero percentage term.
+func (l Length) HasPercent() bool {
+	return l.Unit == UnitPercent || (l.Unit == UnitCalc && l.Calc != nil && l.Calc.Pct != 0)
+}
+
+// isCalcValue reports whether s is written as a calc() expression.
+func isCalcValue(s string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(s)), "calc(")
+}
+
+// calcVal is a value during calc() evaluation: a pure number (isNum) or a
+// length in linear form.
+type calcVal struct {
+	isNum bool
+	n     float64
+	t     CalcTerms
+}
+
+func (a calcVal) scale(k float64) calcVal {
+	return calcVal{isNum: a.isNum, n: a.n * k, t: CalcTerms{a.t.Pt * k, a.t.Em * k, a.t.Rem * k, a.t.Pct * k}}
+}
+
+type calcParser struct {
+	s   string
+	pos int
+}
+
+// parseCalc parses a complete "calc(...)" value (already lower-cased and
+// trimmed). A result without any length term is a bare number.
+func parseCalc(s string) (Length, bool) {
+	p := &calcParser{s: s}
+	v, ok := p.factor()
+	if !ok {
+		return Length{}, false
+	}
+	p.skipSpace()
+	if p.pos != len(p.s) {
+		return Length{}, false
+	}
+	if v.isNum {
+		if math.IsNaN(v.n) || math.IsInf(v.n, 0) {
+			return Length{}, false
+		}
+		return Length{Value: v.n, Unit: UnitNone}, true
+	}
+	for _, f := range [...]float64{v.t.Pt, v.t.Em, v.t.Rem, v.t.Pct} {
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return Length{}, false
+		}
+	}
+	t := v.t
+	return Length{Unit: UnitCalc, Calc: &t}, true
+}
+
+func (p *calcParser) skipSpace() {
+	for p.pos < len(p.s) && (p.s[p.pos] == ' ' || p.s[p.pos] == '\t' || p.s[p.pos] == '\n' || p.s[p.pos] == '\r' || p.s[p.pos] == '\f') {
+		p.pos++
+	}
+}
+
+// expr := term (('+'|'-') term)*
+func (p *calcParser) expr() (calcVal, bool) {
+	a, ok := p.term()
+	if !ok {
+		return a, false
+	}
+	for {
+		p.skipSpace()
+		if p.pos >= len(p.s) || (p.s[p.pos] != '+' && p.s[p.pos] != '-') {
+			return a, true
+		}
+		op := p.s[p.pos]
+		p.pos++
+		b, ok := p.term()
+		if !ok || a.isNum != b.isNum {
+			return a, false
+		}
+		if op == '-' {
+			b = b.scale(-1)
+		}
+		a.n += b.n
+		a.t.Pt += b.t.Pt
+		a.t.Em += b.t.Em
+		a.t.Rem += b.t.Rem
+		a.t.Pct += b.t.Pct
+	}
+}
+
+// term := factor (('*'|'/') factor)*
+func (p *calcParser) term() (calcVal, bool) {
+	a, ok := p.factor()
+	if !ok {
+		return a, false
+	}
+	for {
+		p.skipSpace()
+		if p.pos >= len(p.s) || (p.s[p.pos] != '*' && p.s[p.pos] != '/') {
+			return a, true
+		}
+		op := p.s[p.pos]
+		p.pos++
+		b, ok := p.factor()
+		if !ok {
+			return a, false
+		}
+		if op == '*' {
+			switch {
+			case a.isNum:
+				a = b.scale(a.n)
+			case b.isNum:
+				a = a.scale(b.n)
+			default:
+				return a, false // length * length
+			}
+			continue
+		}
+		if !b.isNum || b.n == 0 {
+			return a, false
+		}
+		a = a.scale(1 / b.n)
+	}
+}
+
+// factor := number[unit] | '(' expr ')' | 'calc(' expr ')' | ('-'|'+') factor
+func (p *calcParser) factor() (calcVal, bool) {
+	p.skipSpace()
+	if p.pos >= len(p.s) {
+		return calcVal{}, false
+	}
+	switch c := p.s[p.pos]; {
+	case c == '(':
+		p.pos++
+		return p.group()
+	case strings.HasPrefix(p.s[p.pos:], "calc("):
+		p.pos += len("calc(")
+		return p.group()
+	case c == '-' || c == '+':
+		p.pos++
+		v, ok := p.factor()
+		if !ok {
+			return v, false
+		}
+		if c == '-' {
+			v = v.scale(-1)
+		}
+		return v, true
+	}
+	return p.number()
+}
+
+// group parses the inside of a parenthesis whose '(' is already consumed.
+func (p *calcParser) group() (calcVal, bool) {
+	v, ok := p.expr()
+	if !ok {
+		return v, false
+	}
+	p.skipSpace()
+	if p.pos >= len(p.s) || p.s[p.pos] != ')' {
+		return v, false
+	}
+	p.pos++
+	return v, true
+}
+
+// number parses an unsigned number with an optional unit and folds the unit
+// into the linear form.
+func (p *calcParser) number() (calcVal, bool) {
+	s, i := p.s, p.pos
+	digits := 0
+	for i < len(s) && isDigit(s[i]) {
+		i++
+		digits++
+	}
+	if i+1 < len(s) && s[i] == '.' && isDigit(s[i+1]) {
+		i++
+		for i < len(s) && isDigit(s[i]) {
+			i++
+			digits++
+		}
+	}
+	if digits == 0 {
+		return calcVal{}, false
+	}
+	v, err := strconv.ParseFloat(s[p.pos:i], 64)
+	if err != nil {
+		return calcVal{}, false
+	}
+	j := i
+	for j < len(s) && (s[j] >= 'a' && s[j] <= 'z' || s[j] == '%') {
+		j++
+	}
+	unit := s[i:j]
+	p.pos = j
+	switch unit {
+	case "":
+		return calcVal{isNum: true, n: v}, true
+	case "px":
+		return calcVal{t: CalcTerms{Pt: v * 0.75}}, true
+	case "pt":
+		return calcVal{t: CalcTerms{Pt: v}}, true
+	case "mm":
+		return calcVal{t: CalcTerms{Pt: v * 72 / 25.4}}, true
+	case "cm":
+		return calcVal{t: CalcTerms{Pt: v * 720 / 25.4}}, true
+	case "in":
+		return calcVal{t: CalcTerms{Pt: v * 72}}, true
+	case "em":
+		return calcVal{t: CalcTerms{Em: v}}, true
+	case "rem":
+		return calcVal{t: CalcTerms{Rem: v}}, true
+	case "%":
+		return calcVal{t: CalcTerms{Pct: v}}, true
+	}
+	return calcVal{}, false
 }
 
 // Color is an sRGB color. R, G, B and A are in 0..1.

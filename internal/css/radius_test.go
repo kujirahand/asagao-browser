@@ -3,8 +3,8 @@ package css
 import "testing"
 
 func TestBorderRadius(t *testing.T) {
-	px := func(v float64) Length { return Length{v, UnitPX} }
-	pc := Length{50, UnitPercent}
+	px := func(v float64) Length { return Length{Value: v, Unit: UnitPX} }
+	pc := Length{Value: 50, Unit: UnitPercent}
 	tests := []struct {
 		decl   string
 		wx, wy [4]Length
@@ -30,8 +30,8 @@ func TestBorderRadiusLonghand(t *testing.T) {
 	doc, cs := compute(t, `<div style="border-top-left-radius: 2mm; border-top-right-radius: 4px 8px;
 		border-bottom-right-radius: 1em; border-bottom-left-radius: 1rem">x</div>`)
 	st := cs.Style(find(doc.Body, "div"))
-	wantX := [4]Length{{2, UnitMM}, {4, UnitPX}, {1, UnitEM}, {1, UnitREM}}
-	wantY := [4]Length{{2, UnitMM}, {8, UnitPX}, {1, UnitEM}, {1, UnitREM}}
+	wantX := [4]Length{{Value: 2, Unit: UnitMM}, {Value: 4, Unit: UnitPX}, {Value: 1, Unit: UnitEM}, {Value: 1, Unit: UnitREM}}
+	wantY := [4]Length{{Value: 2, Unit: UnitMM}, {Value: 8, Unit: UnitPX}, {Value: 1, Unit: UnitEM}, {Value: 1, Unit: UnitREM}}
 	if st.BorderRadiusX != wantX || st.BorderRadiusY != wantY {
 		t.Errorf("got X=%v Y=%v, want X=%v Y=%v", st.BorderRadiusX, st.BorderRadiusY, wantX, wantY)
 	}
