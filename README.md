@@ -1,23 +1,29 @@
-<p align="center">
-  <img src="docs/logo-800.png" alt="asagao-browser logo" width="800">
-</p>
+![asagao-browser](docs/logo-800.png)
 
 # asagao-browser
 
-A small web browser written in pure Go.
+A small browser written in **pure Go**.
 
 [日本語版はこちら](README-ja.md)
 
-asagao-browser is an experimental browser built on the
-[html2pdf-go](https://github.com/kujirahand/html2pdf-go) layout engine.
-The engine lays out an HTML document, and the result is drawn as vector
-graphics with [Gio](https://gioui.org) — no Chromium, no WebView, no C
-libraries for rendering. Everything from parsing to pixels is Go.
+asagao-browser is a small, experimental browser written in Go.
+The engine lays out an HTML document and renders the result as vector graphics with [Gio](https://gioui.org).
+You can easily export the displayed browser page as PDF or PNG.
+
+It uses neither Chromium nor WebView, and no C libraries for rendering.
+Everything from parsing HTML/CSS/JS to rendering is written in Go.
+For JavaScript, it uses [goja](https://github.com/dop251/goja).
+
+So far, the distribution size (gzip) is **under 10 MB**.
+Compared to Chromium's distribution size of 170–200 MB, it is a very small browser.
+However, it does not support all of HTML/CSS/JS.
 
 ## Current status
 
 Working:
 
+- Rendering and scripting of simple HTML/CSS/JS
+- GET/POST form submission
 - Vector rendering: text is drawn from glyph outlines, so pages stay
   crisp at any window size
 - Mouse-wheel scrolling
@@ -55,7 +61,7 @@ Not yet:
 - Rendering coverage follows the html2pdf-go engine; some elements and
   CSS are not supported yet
 
-## Build
+## Build and run
 
 Requirements:
 
