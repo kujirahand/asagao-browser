@@ -204,7 +204,7 @@ Issue #2 の計画（P0〜J-5）は完了しました。
 | ツールバーとアドレスバー（Issue #53、PR #55） | Muse | — |
 | ページ分割の廃止（Issue #54、PR #59） | Muse（初版）、クジラさんがエンジン側の Continuous 方式に作り替え | — |
 | ウィンドウの余白（Issue #58、PR #65） | Muse | — |
-| 表示切り替えのための el.style と el.classList（Issue #66、PR #TBD） | Muse | — |
+| 表示切り替えのための el.style と el.classList（Issue #66、PR #68） | Muse | — |
 | Web Storage: localStorage / sessionStorage（Issue #62、PR #63） | Muse | — |
 | J-0 scripting の境界と asagao_js タグ（PR #43） | Claude Code Sonnet | Muse（検証） |
 

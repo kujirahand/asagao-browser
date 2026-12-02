@@ -204,7 +204,7 @@ This project itself is an experiment in delegating work to AI models, so who did
 | Toolbar and address bar (Issue #53, PR #55) | Muse | — |
 | No pagination (Issue #54, PR #59) | Muse (first version), reworked by kujirahand into the engine-level Continuous design | — |
 | Window padding (Issue #58, PR #65) | Muse | — |
-| el.style and el.classList for display toggling (Issue #66, PR #TBD) | Muse | — |
+| el.style and el.classList for display toggling (Issue #66, PR #68) | Muse | — |
 | Web Storage: localStorage / sessionStorage (Issue #62, PR #63) | Muse | — |
 | J-0 scripting boundary and the asagao_js tag (PR #43) | Claude Code Sonnet | Muse (verification) |
 
