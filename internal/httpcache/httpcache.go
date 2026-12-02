@@ -133,6 +133,18 @@ func Fresh(respHdr http.Header, storedAt, now time.Time) bool {
 	if !ok {
 		return false
 	}
+	return currentAge(respHdr, storedAt, now) < life
+}
+
+// Staleness returns how long past its lifetime a response stored at
+// storedAt is at now, or 0 while it is still fresh. A response without an
+// explicit lifetime has a lifetime of zero, so its staleness is its age.
+func Staleness(respHdr http.Header, storedAt, now time.Time) time.Duration {
+	life, _ := Lifetime(respHdr)
+	return max(currentAge(respHdr, storedAt, now)-life, 0)
+}
+
+func currentAge(respHdr http.Header, storedAt, now time.Time) time.Duration {
 	var apparent time.Duration
 	if date, ok := httpDate(respHdr, "Date"); ok {
 		apparent = max(storedAt.Sub(date), 0)
@@ -143,8 +155,7 @@ func Fresh(respHdr http.Header, storedAt, now time.Time) bool {
 			ageHdr = time.Duration(secs) * time.Second
 		}
 	}
-	age := max(apparent, ageHdr) + max(now.Sub(storedAt), 0)
-	return age < life
+	return max(apparent, ageHdr) + max(now.Sub(storedAt), 0)
 }
 
 func httpDate(h http.Header, name string) (time.Time, bool) {

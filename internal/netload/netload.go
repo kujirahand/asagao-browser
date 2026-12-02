@@ -53,12 +53,38 @@ type Document struct {
 	Cleanup func()
 }
 
+// CacheMode says how a load treats the HTTP cache. It applies to every
+// request the load issues, the page and its subresources alike.
+type CacheMode int
+
+const (
+	// CacheDefault follows the normal HTTP caching rules.
+	CacheDefault CacheMode = iota
+	// CacheReload revalidates everything (Cache-Control: no-cache).
+	CacheReload
+	// CacheHistory prefers stored responses however stale
+	// (Cache-Control: max-stale), for back navigation.
+	CacheHistory
+)
+
+// setHeader sets the Cache-Control request header for the mode.
+func (m CacheMode) setHeader(h http.Header) {
+	switch m {
+	case CacheReload:
+		h.Set("Cache-Control", "no-cache")
+	case CacheHistory:
+		h.Set("Cache-Control", "max-stale")
+	}
+}
+
 // Request describes the main document request. Method defaults to GET.
 type Request struct {
 	Method      string
 	URL         string
 	Body        []byte
 	ContentType string
+	// Cache is the cache mode of the load; the zero value is CacheDefault.
+	Cache CacheMode
 }
 
 // Loader loads pages with an injectable HTTP client.
@@ -91,12 +117,12 @@ func (ld *Loader) client() *http.Client {
 // fetchText GETs rawurl and returns the body charset-decoded to
 // UTF-8, the final URL after redirects, and the content type.
 // fetchRaw is the same without charset decoding, for binary files.
-func fetchText(ctx context.Context, c *http.Client, rawurl string, limit int64) ([]byte, *url.URL, string, error) {
-	return fetch(ctx, c, Request{URL: rawurl}, limit, true)
+func fetchText(ctx context.Context, c *http.Client, rawurl string, mode CacheMode, limit int64) ([]byte, *url.URL, string, error) {
+	return fetch(ctx, c, Request{URL: rawurl, Cache: mode}, limit, true)
 }
 
-func fetchRaw(ctx context.Context, c *http.Client, rawurl string, limit int64) ([]byte, *url.URL, string, error) {
-	return fetch(ctx, c, Request{URL: rawurl}, limit, false)
+func fetchRaw(ctx context.Context, c *http.Client, rawurl string, mode CacheMode, limit int64) ([]byte, *url.URL, string, error) {
+	return fetch(ctx, c, Request{URL: rawurl, Cache: mode}, limit, false)
 }
 
 func fetch(ctx context.Context, c *http.Client, r Request, limit int64, decode bool) ([]byte, *url.URL, string, error) {
@@ -117,6 +143,7 @@ func fetch(ctx context.Context, c *http.Client, r Request, limit int64, decode b
 	if r.ContentType != "" {
 		req.Header.Set("Content-Type", r.ContentType)
 	}
+	r.Cache.setHeader(req.Header)
 	resp, err := c.Do(req)
 	if err != nil {
 		return nil, nil, "", err
@@ -170,7 +197,7 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &localizer{client: c, ctx: ctx, base: base, dir: dir, names: map[string]string{}}
+	l := &localizer{client: c, ctx: ctx, mode: req.Cache, base: base, dir: dir, names: map[string]string{}}
 	l.collect(root)
 	l.downloadAll()
 	l.rewrite(root)
@@ -204,6 +231,7 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 type localizer struct {
 	client *http.Client
 	ctx    context.Context
+	mode   CacheMode // applied to every subresource request
 	base   *url.URL
 	dir    string
 	names  map[string]string // absolute URL -> local file name
@@ -373,7 +401,7 @@ func (l *localizer) downloadAll() {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			body, final, _, err := fetchText(l.ctx, l.client, job.abs, maxResBytes)
+			body, final, _, err := fetchText(l.ctx, l.client, job.abs, l.mode, maxResBytes)
 			if err != nil {
 				mu.Lock()
 				l.failed = append(l.failed, job.abs)
@@ -404,7 +432,7 @@ func (l *localizer) downloadAll() {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			body, _, _, err := fetchRaw(l.ctx, l.client, abs, maxResBytes)
+			body, _, _, err := fetchRaw(l.ctx, l.client, abs, l.mode, maxResBytes)
 			if err != nil {
 				mu.Lock()
 				l.failed = append(l.failed, abs)

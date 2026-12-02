@@ -146,11 +146,11 @@ Working:
 - Operating select drop-downs in the viewer (F-6)
 - Sending a submission and navigating to the response, verified end to end with a login form on a local test server: hidden token, credentials, a session cookie and a redirect (F-7)
 - multipart/form-data bodies: text parts, and file parts that carry content supplied through Edits.Files; an unchosen file input sends an empty file part, as browsers do. Verified against a local server (F-8). A file picker in the viewer is still to come
+- HTTP caching: the policy functions (K-1), a disk store (K-2), a transport with revalidation and invalidation (K-3), and the viewer wiring (K-4): Ctrl+R reloads, going back serves the cache. Verified end to end: on a second launch the viewer made no requests at all
 
 Next (the Issue #2 plan):
 
 
-- K-2–K-4: HTTP caching (the policy functions of K-1 are in internal/httpcache: storability, explicit lifetimes, freshness with RFC 9111 age calculation; no heuristic freshness)
 - J-0–J-5: JavaScript (goja hidden behind the `asagao_js` tag)
 
 The binary size, measured when networking landed, was 17.4MB (12.4MB stripped, 5.1MB gzipped).
@@ -179,5 +179,9 @@ This project itself is an experiment in delegating work to AI models, so who did
 | F-7 form submission and navigation (PR #37) | Claude Code Sonnet | pending |
 | F-8 multipart/form-data (PR #40) | Claude Code Sonnet | GitHub Copilot (one medium finding, a Content-Type header injection, verified and fixed) |
 | K-1 cache policy functions (PR #41) | Claude Code Sonnet | pending |
+| Cache design for K-2 to K-4 | Claude Opus (design only) | — |
+| K-2 disk cache store (PR #42) | Claude Code Sonnet | Muse (verification, mutation testing) |
+| K-3 cache transport (PR #42) | Claude Code Sonnet | Muse (verification, mutation testing) |
+| K-4 cache wiring (PR #42) | Claude Code Sonnet | Muse (verification, mutation testing) |
 
 Throughout, Muse (the coordinating agent) wrote the delegation briefs, verified every result (tests, mutation testing, reading the code, on-screen checks in a headless X server), fixed what the implementer or a reviewer got wrong, and handled merging and the records. The pattern that emerged: implementation by Sonnet, hard reviews by Sol, quick reviews by Terra, the plan by Opus — and no finding merged on a reviewer's say-so alone.
