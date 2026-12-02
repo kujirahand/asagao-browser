@@ -156,7 +156,7 @@ The binary size, measured when networking landed, was 17.4MB (12.4MB stripped, 5
 
 ## 12. Which model did what — the delegation record
 
-This project itself is an experiment in delegating work to AI models, so who did what is part of the record. Token counts were not logged for every run, so the table records the role and the number of rounds instead; the one figure at hand is the latest Codex Sol review, at 13,353 tokens.
+This project itself is an experiment in delegating work to AI models, so who did what is part of the record. Token counts were not logged for every run, so the table records, for each step, which model implemented it and which reviewed it. One figure that is at hand: the Codex Sol review of PR #31 used 13,353 tokens, and the joint Sol review of PRs #32, #35 and #34 used 30,013.
 
 | Work | Implementation | Review |
 |---|---|---|
@@ -172,6 +172,8 @@ This project itself is an experiment in delegating work to AI models, so who did
 | F-3 submission building (PR #29) | Claude Code Sonnet | Codex Sol (rejected once; a mistake in the issue text itself was corrected, then merged) |
 | This document (PR #30) | Muse | Codex Sol (wording corrected against the facts) |
 | F-4 viewer text input (PR #31) | Claude Code Sonnet | Codex Sol (conditional; the mandatory condition — tying label suppression to the source node — was implemented) |
-| F-5 checkboxes and radios (PR #32) | Claude Code Sonnet | pending |
+| F-5 checkboxes and radios (PR #32) | Claude Code Sonnet | Codex Sol (conditional; radio-group normalization in the entry list was added) |
+| F-6 select drop-downs (PR #35) | Claude Code Sonnet | Codex Sol (no required changes) |
+| This record itself (PR #34) | Muse | Codex Sol (conditional; the wording above was aligned with the table) |
 
 Throughout, Muse (the coordinating agent) wrote the delegation briefs, verified every result (tests, mutation testing, reading the code, on-screen checks in a headless X server), fixed what the implementer or a reviewer got wrong, and handled merging and the records. The pattern that emerged: implementation by Sonnet, hard reviews by Sol, quick reviews by Terra, the plan by Opus — and no finding merged on a reviewer's say-so alone.
