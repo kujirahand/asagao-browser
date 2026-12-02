@@ -189,6 +189,12 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 			}
 		}
 		s.customs = resolveCustoms(parent.customs, own)
+		// invalid tracks longhands whose current winning declaration
+		// failed var() substitution: such a declaration is "invalid at
+		// computed-value time", so the property falls to its unset
+		// value (inherited or initial) instead of keeping an earlier
+		// declaration. A later successful declaration clears the mark.
+		invalid := map[string]bool{}
 		applyDecls := func(ds []decl) {
 			for _, d := range ds {
 				if strings.HasPrefix(d.prop, "--") {
@@ -201,9 +207,15 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 						return val, ok
 					}, 0)
 					if !ok {
-						continue // invalid at computed-value time: drop it
+						for _, lh := range expandProp(d.prop) {
+							invalid[lh] = true
+						}
+						continue
 					}
 					v = nv
+				}
+				for _, lh := range expandProp(d.prop) {
+					invalid[lh] = false
 				}
 				s.apply(d.prop, v, pfs)
 			}
@@ -227,6 +239,32 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		}
 		applyDecls(authorDecls)
 		applyDecls(inlineDecls)
+		// Restore the unset value of every property whose winning
+		// declaration was invalid at computed-value time.
+		unset := false
+		for _, bad := range invalid {
+			if bad {
+				unset = true
+				break
+			}
+		}
+		if unset {
+			inh := inheritFrom(parent)
+			var def *Style
+			for lh, bad := range invalid {
+				if !bad {
+					continue
+				}
+				if inheritedProp(lh) {
+					s.copyLonghand(inh, lh)
+				} else {
+					if def == nil {
+						def = defaultStyle()
+					}
+					s.copyLonghand(def, lh)
+				}
+			}
+		}
 		s.finish()
 		c.styles[n] = s
 		for _, ch := range n.Children {
