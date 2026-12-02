@@ -74,11 +74,28 @@ func (l *layouter) clearFloats(st *css.Style, y float64) float64 {
 	return y
 }
 
+// clearBlock moves y below the floats that st's clear property names and
+// resets sibling margin collapsing when clearance actually advances y.
+func (l *layouter) clearBlock(st *css.Style, y float64) float64 {
+	if ny := l.clearFloats(st, y); ny > y {
+		l.lastMB = 0
+		return ny
+	}
+	return y
+}
+
 // placeInlineFloats places the floated descendants of an inline run member
 // (for example an <img> inside a link) before the run's lines are broken.
 func (l *layouter) placeInlineFloats(n *dom.Node, x, y, cw float64) {
+	l.placeInlineFloatsHref(n, x, y, cw, "")
+}
+
+func (l *layouter) placeInlineFloatsHref(n *dom.Node, x, y, cw float64, href string) {
 	if n.IsText() {
 		return
+	}
+	if n.Tag == "a" {
+		href = n.Attr["href"]
 	}
 	for _, c := range n.Children {
 		if c.IsText() {
@@ -88,9 +105,9 @@ func (l *layouter) placeInlineFloats(n *dom.Node, x, y, cw float64) {
 		switch {
 		case cs.Display == "none":
 		case isFloated(c, cs):
-			l.placeFloat(c, cs, x, y, cw)
+			l.placeFloatHref(c, cs, x, y, cw, href)
 		case !isBlockLevel(cs.Display):
-			l.placeInlineFloats(c, x, y, cw)
+			l.placeInlineFloatsHref(c, x, y, cw, href)
 		}
 	}
 }
@@ -101,34 +118,59 @@ func (l *layouter) placeInlineFloats(n *dom.Node, x, y, cw float64) {
 // The float is its own block formatting context: it has no floats inside
 // from outside, and its units are one unbreakable unit.
 func (l *layouter) placeFloat(n *dom.Node, st *css.Style, x, y, cw float64) {
+	l.placeFloatHref(n, st, x, y, cw, "")
+}
+
+func (l *layouter) placeFloatHref(n *dom.Node, st *css.Style, x, y, cw float64, href string) {
 	l.step()
 	if l.err != nil {
 		return
+	}
+	if n.Tag == "a" && n.Attr["href"] != "" {
+		href = n.Attr["href"]
 	}
 	fs := st.FontSize.Value
 	bm := l.boxMetrics(st, cw)
 	margins := bm.m[css.Left] + bm.m[css.Right]
 	var contentW float64
+	var outerW float64
 	var img *imgBox
+	resolved := *st
+	for i := 0; i < 4; i++ {
+		resolved.Margin[i] = css.Length{Value: bm.m[i], Unit: css.UnitPT}
+		resolved.Padding[i] = css.Length{Value: bm.p[i], Unit: css.UnitPT}
+	}
 	switch {
 	case n.Tag == "img":
 		img = l.imageBox(st, n.Attr["src"], cw)
 		if img == nil {
 			return
 		}
-		contentW = img.w
+		contentW = max(img.w, 0)
+		outerW = contentW + margins
+	case st.Display == "table":
+		if st.Width != nil {
+			tw := max(st.Width.Resolve(fs, css.RootFontSize, cw), bm.hExtra())
+			w := css.Length{Value: tw, Unit: css.UnitPT}
+			resolved.Width = &w
+			outerW = tw + margins
+		} else {
+			avail := max(cw-margins-bm.hExtra(), 0)
+			mn, mx := l.contentWidths(n, st, avail)
+			contentW = max(min(max(mn, min(mx, avail)), avail), 0)
+			outerW = contentW + bm.hExtra() + margins
+		}
 	case st.Width != nil:
-		contentW = st.Width.Resolve(fs, css.RootFontSize, cw)
+		contentW = max(st.Width.Resolve(fs, css.RootFontSize, cw), 0)
+		w := css.Length{Value: contentW, Unit: css.UnitPT}
+		resolved.Width = &w
+		outerW = contentW + bm.hExtra() + margins
 	default:
 		avail := max(cw-margins-bm.hExtra(), 0)
 		mn, mx := l.contentWidths(n, st, avail)
-		contentW = min(max(mn, min(mx, avail)), avail)
-	}
-	contentW = max(contentW, 0)
-	var outerW float64
-	if img != nil {
-		outerW = contentW + margins
-	} else {
+		contentW = max(min(max(mn, min(mx, avail)), avail), 0)
+		w := css.Length{Value: contentW, Unit: css.UnitPT}
+		resolved.Width = &w
 		outerW = contentW + bm.hExtra() + margins
 	}
 
@@ -138,13 +180,27 @@ func (l *layouter) placeFloat(n *dom.Node, st *css.Style, x, y, cw float64) {
 		l.noUnits++
 		defer func() { l.noUnits--; l.floats, l.lastMB = saved, savedMB }()
 		if img != nil {
-			l.emit(prim{kind: pImage, x: fx + bm.m[css.Left], y: fy + bm.m[css.Top], w: img.w, h: img.h, src: img.path, dir: img.dir})
+			ix, iy := fx+bm.m[css.Left], fy+bm.m[css.Top]
+			l.emit(prim{kind: pImage, x: ix, y: iy, w: img.w, h: img.h, src: img.path, dir: img.dir})
+			if href != "" && img.w > 0 && img.h > 0 {
+				l.emit(prim{kind: pLink, x: ix, y: iy, w: img.w, h: img.h, text: href})
+			}
 			return bm.m[css.Top] + img.h + bm.m[css.Bottom]
 		}
-		if st.Display == "table" {
-			return l.table(n, st, fx, fy, outerW) - fy
+		var bh float64
+		if resolved.Display == "table" {
+			bh = l.table(n, &resolved, fx, fy, outerW) - fy
+		} else {
+			bh = l.block(n, &resolved, fx, fy, outerW) - fy
 		}
-		return l.block(n, st, fx, fy, outerW) - fy
+		if href != "" {
+			bx, by := fx+bm.m[css.Left], fy+bm.m[css.Top]
+			bw, boxH := outerW-margins, bh-bm.m[css.Top]-bm.m[css.Bottom]
+			if bw > 0 && boxH > 0 {
+				l.emit(prim{kind: pLink, x: bx, y: by, w: bw, h: boxH, text: href})
+			}
+		}
+		return bh
 	}
 	var h float64
 	l.scratch(func() { h = run(0, 0) })

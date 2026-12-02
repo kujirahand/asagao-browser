@@ -648,15 +648,15 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 			l.placeFloat(c, cs, x, y, cw)
 		case c.Tag == "iframe" && cs.Display == "block":
 			flushRun()
-			y = l.clearFloats(cs, y)
+			y = l.clearBlock(cs, y)
 			y = l.iframe(c, cs, x, y, cw)
 		case cs.Display == "table":
 			flushRun()
-			y = l.clearFloats(cs, y)
+			y = l.clearBlock(cs, y)
 			y = l.table(c, cs, x, y, cw)
 		case isBlockLevel(cs.Display):
 			flushRun()
-			y = l.clearFloats(cs, y)
+			y = l.clearBlock(cs, y)
 			y = l.block(c, cs, x, y, cw)
 		default:
 			run = append(run, c)
