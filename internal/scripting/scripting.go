@@ -54,6 +54,7 @@ type sessionImpl interface {
 	dispatchSubmit(n *dom.Node) bool
 	close()
 	setOnJobDone(f func())
+	setOnNavigate(f func(url string, replace bool))
 	setHTTPClient(c *http.Client)
 	sync(fn func())
 	jobsDone() int64
@@ -77,7 +78,8 @@ type sessionImpl interface {
 // for instanceof checks, dynamically inserted scripts (inline
 // ones run at once, external ones are fetched and run), location
 // (window.location, document.location) and document.URL
-// (dynamically updated by history and location.hash), history
+// (dynamically updated by history and location.hash; assign / replace /
+// href assignment / reload are reported through SetOnNavigate), history
 // (pushState / replaceState / back / forward / go / state),
 // navigator (read-only), performance,
 // localStorage / sessionStorage, document.cookie / cookieStore,
@@ -140,6 +142,18 @@ func (s *Session) Close() { s.impl.close() }
 // schedule a redraw. f runs on the loop goroutine; calling back into the
 // Session from it is safe (the call runs inline instead of queueing).
 func (s *Session) SetOnJobDone(f func()) { s.impl.setOnJobDone(f) }
+
+// SetOnNavigate registers f to be called when a script requests a full
+// document navigation (location.assign, location.replace, assigning
+// location.href or window.location, location.reload). url is the
+// resolved absolute URL and replace is true for replace and reload.
+// f is normally called from the loop goroutine, but a navigation
+// requested before f is registered (by an initial script, say) is
+// delivered by the goroutine that registers f. f must therefore be
+// safe to call from any goroutine; it must not call back into the
+// Session and should hand the request to the host (for example via a
+// channel). Registering a new handler replaces the previous one.
+func (s *Session) SetOnNavigate(f func(url string, replace bool)) { s.impl.setOnNavigate(f) }
 
 // SetHTTPClient sets the HTTP client used by XMLHttpRequest in this session.
 // A nil client falls back to a default client with a 30s timeout.

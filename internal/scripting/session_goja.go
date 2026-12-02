@@ -47,6 +47,8 @@ type gojaSession struct {
 
 	cbMu       sync.Mutex
 	onJobDone  func()
+	onNavigate func(string, bool)
+	pendingNav *pendingNavigation
 	httpMu     sync.Mutex
 	httpClient *http.Client
 
@@ -54,6 +56,7 @@ type gojaSession struct {
 	vm           *goja.Runtime
 	curURL       *url.URL
 	hashNav      func(u *url.URL) // set by installHistory: push a history entry for a fragment change
+	hashReplace  func(u *url.URL) // set by installHistory: replace the current history entry's URL
 	cookies      *jsCookieStore
 	respData     map[*goja.Object]xhrResult
 	blobs        map[*goja.Object]*blobData
@@ -669,6 +672,38 @@ func (s *gojaSession) setOnJobDone(f func()) {
 	s.cbMu.Lock()
 	s.onJobDone = f
 	s.cbMu.Unlock()
+}
+
+type pendingNavigation struct {
+	url     string
+	replace bool
+}
+
+func (s *gojaSession) setOnNavigate(f func(string, bool)) {
+	s.cbMu.Lock()
+	s.onNavigate = f
+	var p *pendingNavigation
+	if f != nil {
+		p, s.pendingNav = s.pendingNav, nil
+	}
+	s.cbMu.Unlock()
+	if p != nil {
+		f(p.url, p.replace)
+	}
+}
+
+// requestNavigate delivers a script navigation request to the host, or
+// remembers it (the last one wins) until the host registers a handler.
+func (s *gojaSession) requestNavigate(u *url.URL, replace bool) {
+	s.cbMu.Lock()
+	f := s.onNavigate
+	if f == nil {
+		s.pendingNav = &pendingNavigation{url: u.String(), replace: replace}
+	}
+	s.cbMu.Unlock()
+	if f != nil {
+		f(u.String(), replace)
+	}
 }
 
 func (s *gojaSession) setHTTPClient(c *http.Client) {

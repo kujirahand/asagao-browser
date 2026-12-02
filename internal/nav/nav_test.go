@@ -80,6 +80,35 @@ func TestHistoryBackReturnsPrevious(t *testing.T) {
 	}
 }
 
+func TestHistoryCommitReplace(t *testing.T) {
+	h := filled(t)
+	e, idx, _ := h.Back()
+	h.Commit(e, idx) // at "b", with "c" ahead
+	h.CommitReplace(Entry{URL: "x"})
+	// A replacement navigation drops the forward entries ("c"),
+	// as browsers do.
+	if h.Index() != 1 || h.Len() != 2 {
+		t.Fatalf("Index=%d Len=%d, want 1 and 2", h.Index(), h.Len())
+	}
+	if cur, _ := h.Current(); cur.URL != "x" {
+		t.Errorf("Current=%q, want x", cur.URL)
+	}
+	if h.entries[0].URL != "a" || h.entries[1].URL != "x" {
+		t.Errorf("entries=%v, want a,x", h.entries)
+	}
+}
+
+func TestHistoryCommitReplaceEmpty(t *testing.T) {
+	h := NewHistory()
+	h.CommitReplace(Entry{URL: "a"})
+	if h.Index() != 0 || h.Len() != 1 {
+		t.Fatalf("Index=%d Len=%d, want 0 and 1", h.Index(), h.Len())
+	}
+	if cur, ok := h.Current(); !ok || cur.URL != "a" {
+		t.Errorf("Current=%v,%v, want a", cur, ok)
+	}
+}
+
 func TestHistoryBackAtStart(t *testing.T) {
 	h := NewHistory()
 	h.Commit(Entry{URL: "a"}, -1)
