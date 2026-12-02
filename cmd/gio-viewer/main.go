@@ -41,20 +41,28 @@ import (
 	"github.com/kujirahand/html2pdf-go/internal/netload"
 )
 
-// loader は全ページ読み込みで共有する Loader です。クッキーを永続化できれば
-// それを使い、できなければ（保存先を作れない等）通常の Loader にフォールバックします。
+// loader は全ページ読み込みで共有する Loader です。クッキーの永続化と HTTP
+// キャッシュを使い、どちらかの保存先を用意できなければ、その機能だけ無効にして続けます。
 var loader = newLoader()
 
 func newLoader() *netload.Loader {
+	var c *http.Client
 	p, err := netload.DefaultCookiePath()
 	if err == nil {
-		var c *http.Client
-		if c, err = netload.NewPersistentClient(p); err == nil {
-			return &netload.Loader{Client: c}
-		}
+		c, err = netload.NewPersistentClient(p)
 	}
-	fmt.Fprintf(os.Stderr, "cookie persistence disabled: %v\n", err)
-	return &netload.Loader{}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cookie persistence disabled: %v\n", err)
+		c = netload.NewClient()
+	}
+	dir, err := netload.DefaultCacheDir()
+	if err == nil {
+		err = netload.WithCache(c, dir)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "http cache disabled: %v\n", err)
+	}
+	return &netload.Loader{Client: c}
 }
 
 type linkClick struct {
@@ -79,12 +87,13 @@ type loadedPage struct {
 // loadLocation loads loc (an http/https URL or a file path) into a
 // renderable document. Web pages are localized by netload first.
 func loadLocation(loc, frag string, goIndex int) loadedPage {
-	return loadRequest(loc, nil, frag, goIndex)
+	return loadRequest(loc, nil, netload.CacheDefault, frag, goIndex)
 }
 
 // loadRequest is loadLocation with an optional request for http(s) pages
-// (a form submission). A nil req means a plain GET of loc.
-func loadRequest(loc string, req *netload.Request, frag string, goIndex int) loadedPage {
+// (a form submission). A nil req means a plain GET of loc. mode applies to
+// every request of the load, the page and its subresources.
+func loadRequest(loc string, req *netload.Request, mode netload.CacheMode, frag string, goIndex int) loadedPage {
 	lp := loadedPage{loc: loc, frag: frag, goIndex: goIndex}
 	if frag == "" && (strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://")) {
 		if i := strings.Index(loc, "#"); i >= 0 {
@@ -99,6 +108,7 @@ func loadRequest(loc string, req *netload.Request, frag string, goIndex int) loa
 		if req != nil {
 			r = *req
 		}
+		r.Cache = mode
 		nd, err := loader.Load(context.Background(), r)
 		if err != nil {
 			lp.err = err
@@ -217,7 +227,7 @@ func run(w *app.Window, first loadedPage) error {
 		default:
 		}
 	}()
-	navigateReq := func(loc string, req *netload.Request, frag string, goIndex int) {
+	navigateReq := func(loc string, req *netload.Request, mode netload.CacheMode, frag string, goIndex int) {
 		if st.loading {
 			fmt.Printf("NAVIGATE IGNORED (loading) %q\n", loc)
 			return
@@ -225,13 +235,15 @@ func run(w *app.Window, first loadedPage) error {
 		st.loading = true
 		fmt.Printf("NAVIGATE %q\n", loc)
 		go func() {
-			navCh <- loadRequest(loc, req, frag, goIndex)
+			navCh <- loadRequest(loc, req, mode, frag, goIndex)
 			// 静止したウィンドウでは FrameEvent が来ないため、
 			// 読み込み完了をフレーム側へ知らせる。
 			w.Invalidate()
 		}()
 	}
-	navigate := func(loc, frag string, goIndex int) { navigateReq(loc, nil, frag, goIndex) }
+	navigate := func(loc, frag string, goIndex int) {
+		navigateReq(loc, nil, netload.CacheDefault, frag, goIndex)
+	}
 	var list widget.List
 	list.Axis = layout.Vertical
 	var ops op.Ops
@@ -279,7 +291,22 @@ func run(w *app.Window, first loadedPage) error {
 				}
 				if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
 					if e, idx, ok := st.hist.Back(); ok && !st.loading {
-						navigate(e.URL, "", idx)
+						navigateReq(e.URL, nil, netload.CacheHistory, "", idx)
+					}
+				}
+			}
+			// Ctrl+R / F5 で現在のページを読み直す（キャッシュを再検証し、履歴の位置は維持）
+			for _, f := range []key.Filter{
+				{Name: "R", Required: key.ModCtrl},
+				{Name: key.NameF5},
+			} {
+				for {
+					ev, ok := gtx.Event(f)
+					if !ok {
+						break
+					}
+					if ke, ok := ev.(key.Event); ok && ke.State == key.Press && !st.loading && st.hist.Index() >= 0 {
+						navigateReq(st.page.loc, nil, netload.CacheReload, "", st.hist.Index())
 					}
 				}
 			}
@@ -321,7 +348,7 @@ func run(w *app.Window, first loadedPage) error {
 			// checkbox / radio のクリック処理
 			st.pollChecks(gtx)
 			if req, ok := st.pollSubmits(gtx); ok {
-				navigateReq(req.URL, &req, "", -1)
+				navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
 			}
 			st.pollSelects(gtx)
 			st.pollEdits(gtx)

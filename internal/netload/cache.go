@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -32,6 +34,50 @@ type cacheTransport struct {
 	base  http.RoundTripper
 	store *cachestore.Store
 	now   func() time.Time
+}
+
+// DefaultCacheDir returns the default cache directory: the value of
+// ASAGAO_CACHE_DIR if set, otherwise os.UserCacheDir()/asagao-browser/http.
+func DefaultCacheDir() (string, error) {
+	if p := os.Getenv("ASAGAO_CACHE_DIR"); p != "" {
+		return p, nil
+	}
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "asagao-browser", "http"), nil
+}
+
+// WithCache opens the disk cache in dir and layers it onto c's transport.
+// Over a client from NewPersistentClient the cache goes inside the cookie
+// layer (Client -> cookies -> cache -> network), so cached responses still
+// pass through cookie recording. If the store cannot be opened, c is left
+// unchanged and the error is returned.
+func WithCache(c *http.Client, dir string) error {
+	store, err := cachestore.Open(dir, 0)
+	if err != nil {
+		return err
+	}
+	if ct, ok := c.Transport.(*cookieTransport); ok {
+		ct.base = newCacheTransport(ct.base, store)
+		return nil
+	}
+	c.Transport = newCacheTransport(c.Transport, store)
+	return nil
+}
+
+// NewCachedPersistentClient is NewPersistentClient with the HTTP cache in
+// cacheDir layered on. An unusable cache directory is an error.
+func NewCachedPersistentClient(cookiePath, cacheDir string) (*http.Client, error) {
+	c, err := NewPersistentClient(cookiePath)
+	if err != nil {
+		return nil, err
+	}
+	if err := WithCache(c, cacheDir); err != nil {
+		return nil, err
+	}
+	return c, nil
 }
 
 func newCacheTransport(base http.RoundTripper, store *cachestore.Store) *cacheTransport {
@@ -71,6 +117,12 @@ func (t *cacheTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 
 	if !rc.Revalidate && httpcache.Fresh(cached.Header, cached.StoredAt, t.now()) {
+		return replay(req, cached, cached.Status, cached.Header), nil
+	}
+	// max-stale (the history mode): a stored response that is stale by no
+	// more than the accepted amount is served without using the network.
+	if !rc.Revalidate && (rc.MaxStaleAny || (rc.MaxStale > 0 &&
+		httpcache.Staleness(cached.Header, cached.StoredAt, t.now()) <= rc.MaxStale)) {
 		return replay(req, cached, cached.Status, cached.Header), nil
 	}
 
