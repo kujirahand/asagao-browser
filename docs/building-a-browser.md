@@ -199,7 +199,7 @@ This project itself is an experiment in delegating work to AI models, so who did
 | J-5 JavaScript build size (PR #49) | Muse (measurement and README record) | — |
 | Toolbar and address bar (Issue #53, PR #55) | Muse | — |
 | No pagination (Issue #54, PR #59) | Muse (first version), reworked by kujirahand into the engine-level Continuous design | — |
-| Web Storage: localStorage / sessionStorage (Issue #62, PR #TBD) | Muse | — |
+| Web Storage: localStorage / sessionStorage (Issue #62, PR #63) | Muse | — |
 | J-0 scripting boundary and the asagao_js tag (PR #43) | Claude Code Sonnet | Muse (verification) |
 
 Throughout, Muse (the coordinating agent) wrote the delegation briefs, verified every result (tests, mutation testing, reading the code, on-screen checks in a headless X server), fixed what the implementer or a reviewer got wrong, and handled merging and the records. The pattern that emerged: implementation by Sonnet, hard reviews by Sol, quick reviews by Terra, the plan by Opus — and no finding merged on a reviewer's say-so alone.
