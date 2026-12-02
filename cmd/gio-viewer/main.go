@@ -443,9 +443,10 @@ func run(w *app.Window, first loadedPage) error {
 					}
 				}
 			}
-			// Ctrl+R / F5 で現在のページを読み直す（キャッシュを再検証し、履歴の位置は維持）
+			// Command+R / Ctrl+R / F5 で現在のページを読み直す（キャッシュを再検証し、履歴の位置は維持）
 			for _, f := range []key.Filter{
 				{Name: "R", Required: key.ModCtrl},
+				{Name: "R", Required: key.ModCommand},
 				{Name: key.NameF5},
 			} {
 				for {
