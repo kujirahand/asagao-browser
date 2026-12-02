@@ -11,15 +11,28 @@ import (
 	"github.com/kujirahand/html2pdf-go/internal/dom"
 )
 
-// installDocument exposes doc to vm as a read-only document, and makes
-// window an alias of the global object. Writes are J-3.
+// installDocument exposes doc to vm as document, and makes window an alias
+// of the global object. Scripts can read and mutate the tree (J-3);
+// innerHTML is not supported.
 //
 // dom.Node keeps attributes in a map, so their order is not preserved; no
 // attribute-enumeration API (attributes, getAttributeNames) is provided,
 // because its order would be undefined.
-func installDocument(vm *goja.Runtime, doc *dom.Document) {
+// installDocument exposes doc to vm and returns the tree root (the html
+// element), which Run uses to resync the document afterwards.
+func installDocument(vm *goja.Runtime, doc *dom.Document) *dom.Node {
 	wrapped := map[*dom.Node]*goja.Object{}
+	nodes := map[*goja.Object]*dom.Node{}
 	var wrap func(n *dom.Node) goja.Value
+	// unwrap maps a JS value back to its node; anything else throws TypeError.
+	unwrap := func(v goja.Value) *dom.Node {
+		if o, ok := v.(*goja.Object); ok {
+			if n, ok := nodes[o]; ok {
+				return n
+			}
+		}
+		panic(vm.NewTypeError("argument is not a node"))
+	}
 	wrap = func(n *dom.Node) goja.Value {
 		if n == nil {
 			return goja.Null()
@@ -29,9 +42,12 @@ func installDocument(vm *goja.Runtime, doc *dom.Document) {
 		}
 		o := vm.NewObject()
 		wrapped[n] = o
+		nodes[o] = n
 		o.Set("tagName", strings.ToUpper(n.Tag))
-		o.Set("id", n.Attr["id"])
-		o.Set("textContent", textContent(n))
+		o.DefineAccessorProperty("id", vm.ToValue(func() string { return n.Attr["id"] }),
+			vm.ToValue(func(v string) { setAttr(n, "id", v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
+		o.DefineAccessorProperty("textContent", vm.ToValue(func() string { return textContent(n) }),
+			vm.ToValue(func(v string) { setTextContent(n, v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 		o.Set("getAttribute", func(name string) goja.Value {
 			if v, ok := n.Attr[strings.ToLower(name)]; ok {
 				return vm.ToValue(v)
@@ -42,6 +58,32 @@ func installDocument(vm *goja.Runtime, doc *dom.Document) {
 			_, ok := n.Attr[strings.ToLower(name)]
 			return ok
 		})
+		o.Set("setAttribute", func(name, value string) { setAttr(n, strings.ToLower(name), value) })
+		o.Set("removeAttribute", func(name string) { delete(n.Attr, strings.ToLower(name)) })
+		o.Set("appendChild", func(child goja.Value) goja.Value {
+			c := unwrap(child)
+			if n.IsText() {
+				panic(vm.NewTypeError("cannot append to a text node"))
+			}
+			for a := n; a != nil; a = a.Parent {
+				if a == c {
+					panic(vm.NewTypeError("cannot append a node to itself or its descendant"))
+				}
+			}
+			detach(c)
+			c.Parent = n
+			n.Children = append(n.Children, c)
+			return child
+		})
+		o.Set("removeChild", func(child goja.Value) goja.Value {
+			c := unwrap(child)
+			if c.Parent != n {
+				panic(vm.NewTypeError("the node is not a child of this node"))
+			}
+			detach(c)
+			return child
+		})
+		o.Set("remove", func() { detach(n) })
 		return o
 	}
 
@@ -72,7 +114,14 @@ func installDocument(vm *goja.Runtime, doc *dom.Document) {
 
 	d := vm.NewObject()
 	d.Set("title", doc.Title)
-	d.Set("body", wrap(doc.Body))
+	// body is looked up on every access: scripts can remove or replace
+	// it, and a snapshot would go stale.
+	d.DefineAccessorProperty("body", vm.ToValue(func() goja.Value {
+		if b := findBody(root); b != nil {
+			return wrap(b)
+		}
+		return goja.Null()
+	}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 	d.Set("documentElement", wrap(root))
 	d.Set("getElementById", func(id string) goja.Value {
 		if id == "" {
@@ -111,16 +160,119 @@ func installDocument(vm *goja.Runtime, doc *dom.Document) {
 		return vm.NewArray(vals...)
 	})
 
+	d.Set("createElement", func(tag string) goja.Value {
+		return wrap(&dom.Node{Tag: strings.ToLower(tag), Attr: map[string]string{}})
+	})
+	d.Set("createTextNode", func(text string) goja.Value {
+		return wrap(&dom.Node{Text: text})
+	})
+
 	vm.Set("document", d)
 	vm.Set("window", vm.GlobalObject())
+	return root
+}
+
+// findBody returns the first body element under root in document order.
+func findBody(root *dom.Node) *dom.Node {
+	var found *dom.Node
+	var walk func(n *dom.Node)
+	walk = func(n *dom.Node) {
+		if found != nil {
+			return
+		}
+		if n.Tag == "body" {
+			found = n
+			return
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(root)
+	return found
+}
+
+// resyncDocument points doc.Body and doc.Frameset at the live tree after
+// scripts have run: mutations may have removed or replaced the elements
+// the parser recorded, and layout reads the document through these
+// fields. A document whose body was removed gets a fresh empty one under
+// the root, mirroring the parser's own guarantee that Body is never nil.
+func resyncDocument(doc *dom.Document, root *dom.Node) {
+	if root == nil {
+		return
+	}
+	if b := findBody(root); b != nil {
+		doc.Body = b
+	} else {
+		b := &dom.Node{Tag: "body", Attr: map[string]string{}, Parent: root}
+		root.Children = append(root.Children, b)
+		doc.Body = b
+	}
+	doc.Frameset = nil
+	var walk func(n *dom.Node)
+	walk = func(n *dom.Node) {
+		if doc.Frameset != nil {
+			return
+		}
+		if n.Tag == "frameset" {
+			doc.Frameset = n
+			return
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(root)
 }
 
 type selectorError struct{ sel string }
 
 func (e *selectorError) Error() string { return "unsupported selector: " + e.sel }
 
-// textContent concatenates the text of n's descendants.
+// setAttr sets an attribute, allocating the map for nodes that have none.
+func setAttr(n *dom.Node, name, value string) {
+	if n.Attr == nil {
+		n.Attr = map[string]string{}
+	}
+	n.Attr[name] = value
+}
+
+// detach removes n from its parent, if any, and clears n.Parent.
+func detach(n *dom.Node) {
+	p := n.Parent
+	if p == nil {
+		return
+	}
+	for i, c := range p.Children {
+		if c == n {
+			p.Children = append(p.Children[:i:i], p.Children[i+1:]...)
+			break
+		}
+	}
+	n.Parent = nil
+}
+
+// setTextContent replaces all children of n with one text node (none for
+// an empty string). On a text node it sets the character data.
+func setTextContent(n *dom.Node, s string) {
+	if n.IsText() {
+		n.Text = s
+		return
+	}
+	for _, c := range n.Children {
+		c.Parent = nil
+	}
+	n.Children = nil
+	if s != "" {
+		n.Children = []*dom.Node{{Text: s, Parent: n}}
+	}
+}
+
+// textContent concatenates the text of n's descendants (the data of a text node).
 func textContent(n *dom.Node) string {
+	if n.IsText() {
+		return n.Text
+	}
 	var sb strings.Builder
 	var walk func(n *dom.Node)
 	walk = func(n *dom.Node) {
