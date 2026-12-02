@@ -31,9 +31,23 @@ type SheetRef struct {
 	Text string
 }
 
+// ScriptRef is one <script> element, recorded in document order. Script
+// elements are not part of the node tree.
+type ScriptRef struct {
+	// Type is the type attribute; HasType tells whether it was present.
+	Type    string
+	HasType bool
+	// Src is the src attribute (trimmed); empty for an inline script.
+	Src string
+	// Text is the element's text content.
+	Text string
+}
+
 // Document is a parsed HTML document.
 type Document struct {
-	Body *Node
+	// Scripts lists the <script> elements in document order.
+	Scripts []ScriptRef
+	Body    *Node
 	// Title is the text of the first title element.
 	Title string
 	// Author, Subject and Keywords come from <meta name="author">,
@@ -69,7 +83,9 @@ func isStylesheetLink(attr map[string]string) bool {
 
 // Parse reads HTML from r and builds a Document.
 func Parse(r io.Reader) (*Document, error) {
-	root, err := html.Parse(r)
+	// Parse as if scripting were off so that <noscript> content becomes
+	// elements; whether it shows is decided by style (see giobackend).
+	root, err := html.ParseWithOptions(r, html.ParseOptionEnableScripting(false))
 	if err != nil {
 		return nil, err
 	}
@@ -129,6 +145,23 @@ func Parse(r io.Reader) (*Document, error) {
 					doc.Sheets = append(doc.Sheets, SheetRef{Text: sb.String()})
 					continue
 				case "script":
+					ref := ScriptRef{}
+					for _, a := range c.Attr {
+						switch strings.ToLower(a.Key) {
+						case "type":
+							ref.Type, ref.HasType = a.Val, true
+						case "src":
+							ref.Src = strings.TrimSpace(a.Val)
+						}
+					}
+					var sb strings.Builder
+					for t := c.FirstChild; t != nil; t = t.NextSibling {
+						if t.Type == html.TextNode {
+							sb.WriteString(t.Data)
+						}
+					}
+					ref.Text = sb.String()
+					doc.Scripts = append(doc.Scripts, ref)
 					continue
 				}
 				n := &Node{Tag: c.Data, Attr: map[string]string{}, Parent: parent}

@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kujirahand/html2pdf-go/internal/scripting"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
 	"golang.org/x/net/publicsuffix"
@@ -240,6 +241,7 @@ type localizer struct {
 	cssNodes []*html.Node // <style> elements whose text needs url() rewriting
 	cssLinks []*html.Node // <link rel=stylesheet> elements to inline
 	imgNodes []*html.Node // <img> elements with a remote src
+	jsNodes  []*html.Node // <script src> elements with a remote src
 	cssText  map[*html.Node]fetchedCSS
 }
 
@@ -294,6 +296,20 @@ func (l *localizer) collect(root *html.Node) {
 					if abs, ok := l.resolve(src); ok {
 						l.names[abs] = ""
 						l.imgNodes = append(l.imgNodes, n)
+					}
+				}
+			case "script":
+				// Fetch only scripts that would run: a non-JavaScript
+				// type (data blocks, modules) is never executed, so
+				// downloading it would waste traffic and could record
+				// a spurious failure.
+				if typ, has := attr(n, "type"); has && !scripting.IsJavaScriptType(typ) {
+					break
+				}
+				if src, ok := attr(n, "src"); ok {
+					if abs, ok := l.resolve(src); ok {
+						l.names[abs] = ""
+						l.jsNodes = append(l.jsNodes, n)
 					}
 				}
 			case "link":
@@ -454,11 +470,11 @@ func (l *localizer) downloadAll() {
 	wg.Wait()
 }
 
-// rewrite applies the localization to the tree: img src attributes
-// point at local files, linked stylesheets become inline <style>
+// rewrite applies the localization to the tree: img and script src
+// attributes point at local files, linked stylesheets become inline <style>
 // elements, and CSS url() targets are rewritten.
 func (l *localizer) rewrite(root *html.Node) {
-	for _, n := range l.imgNodes {
+	for _, n := range append(append([]*html.Node{}, l.imgNodes...), l.jsNodes...) {
 		src, _ := attr(n, "src")
 		abs, ok := l.resolve(src)
 		if !ok {

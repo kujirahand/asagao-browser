@@ -3,18 +3,76 @@
 //
 // Without a build tag the engine is always disabled. The build tag is
 // asagao_js rather than js because js collides with GOOS=js (wasm). With
-// asagao_js, a goja-backed engine will be used from J-1 onwards; until then
-// the tag only selects a stub that is still disabled.
+// asagao_js, a goja-backed engine is used.
 package scripting
 
+import (
+	"strings"
+
+	"github.com/kujirahand/html2pdf-go/internal/dom"
+)
+
+// Script is one piece of code to run.
+type Script struct {
+	// Source is the code.
+	Source string
+	// Name identifies the script in error messages: the src URL, or
+	// "inline" for an inline script.
+	Name string
+}
+
 // Engine is the interface the rest of the browser uses to run scripts.
-// Methods for executing scripts are added in J-1.
 type Engine interface {
 	// Enabled reports whether scripts can actually run.
 	Enabled() bool
+	// Run executes scripts in order in one shared environment. log receives
+	// console output and errors; level is "log", "info", "warn" or "error".
+	Run(scripts []Script, log func(level, text string))
 }
 
 // New returns the Engine selected by the build tags.
 func New() Engine {
 	return newEngine()
+}
+
+// Collect returns the runnable scripts of doc in document order. resolve
+// maps a src value to the script's code; a script whose code cannot be
+// obtained is skipped. It works with or without the build tag.
+//
+// With a type attribute, only JavaScript MIME types (and the empty string)
+// are run. type="module" is not supported at this stage and is skipped.
+func Collect(doc *dom.Document, resolve func(src string) (string, bool)) []Script {
+	var out []Script
+	for _, s := range doc.Scripts {
+		if s.HasType && !isJavaScriptType(s.Type) {
+			continue
+		}
+		if s.Src != "" {
+			code, ok := resolve(s.Src)
+			if !ok {
+				continue
+			}
+			out = append(out, Script{Source: code, Name: s.Src})
+			continue
+		}
+		out = append(out, Script{Source: s.Text, Name: "inline"})
+	}
+	return out
+}
+
+// IsJavaScriptType reports whether a script type attribute names a
+// JavaScript MIME type (or is empty). Other types, including "module",
+// are not run. Fetchers use the same predicate so they never download a
+// script that would not run.
+func IsJavaScriptType(t string) bool {
+	return isJavaScriptType(t)
+}
+
+func isJavaScriptType(t string) bool {
+	switch strings.ToLower(strings.TrimSpace(t)) {
+	case "", "text/javascript", "application/javascript",
+		"text/ecmascript", "application/ecmascript":
+		return true
+	}
+	return false
 }

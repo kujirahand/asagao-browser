@@ -15,7 +15,9 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
+	"log"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,6 +33,7 @@ import (
 	"github.com/kujirahand/html2pdf-go/internal/filex"
 	"github.com/kujirahand/html2pdf-go/internal/fontcfg"
 	"github.com/kujirahand/html2pdf-go/internal/layout"
+	"github.com/kujirahand/html2pdf-go/internal/scripting"
 	"github.com/kujirahand/html2pdf-go/internal/text"
 	"github.com/kujirahand/html2pdf-go/internal/warn"
 )
@@ -81,9 +84,22 @@ func LoadHTML(path string) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
+	engine := scripting.New()
+	if engine.Enabled() {
+		engine.Run(scripting.Collect(doc, localScript(baseDir)), func(level, text string) {
+			log.Printf("JS %s: %s", level, text)
+		})
+	}
 	sheets, err := css.ResolveSheets(doc, baseDir, baseDir, false)
 	if err != nil {
 		return nil, err
+	}
+	if engine.Enabled() {
+		// With scripts on, <noscript> fallback content is not rendered.
+		// Remove the elements outright: a CSS rule could be overridden
+		// by author styles or an inline style, but a removed subtree
+		// cannot come back.
+		pruneNoscript(doc.Body)
 	}
 	wc := &warn.Collector{}
 	styles := css.ComputeStylesW(doc, sheets, wc)
@@ -499,4 +515,47 @@ func (b *builder) backgroundItem(ops *op.Ops, it layout.BackgroundImageItem) {
 		}
 	}
 	st.Pop()
+}
+
+// maxScriptFileSize bounds a script file read from disk.
+const maxScriptFileSize = 8 << 20
+
+// pruneNoscript removes every <noscript> subtree under n.
+func pruneNoscript(n *dom.Node) {
+	if n == nil {
+		return
+	}
+	kept := n.Children[:0]
+	for _, c := range n.Children {
+		if c.Tag == "noscript" {
+			continue
+		}
+		pruneNoscript(c)
+		kept = append(kept, c)
+	}
+	n.Children = kept
+}
+
+// localScript returns a resolver for script src values: files under baseDir
+// only. Absolute paths, URLs and paths that leave baseDir are refused.
+func localScript(baseDir string) func(src string) (string, bool) {
+	return func(src string) (string, bool) {
+		// src is a URL reference: drop any query and fragment and
+		// percent-decode the path before treating it as a file path,
+		// so "app.js?v=1" finds app.js.
+		u, err := url.Parse(src)
+		if err != nil || u.Scheme != "" || u.Host != "" {
+			return "", false
+		}
+		p := u.Path
+		if css.IsURL(src) || filepath.IsAbs(p) || filex.IsNetworkPath(p) {
+			return "", false
+		}
+		data, err := filex.ReadUnder(baseDir, filepath.Join(baseDir, p), maxScriptFileSize, false)
+		if err != nil {
+			log.Printf("JS: cannot read script %q: %v", src, err)
+			return "", false
+		}
+		return string(data), true
+	}
 }
