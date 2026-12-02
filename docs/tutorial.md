@@ -84,4 +84,20 @@ cat hello.html | html2pdf -o - > hello.pdf
 - Change the appearance: edit the contents of the `<style>` element. The available HTML elements and CSS are listed in [reference.md](reference.md)
 - Start a new page: put `<page-break></page-break>` where the next page should begin, for example `<p>Page 1</p><page-break></page-break><p>Page 2</p>`. Leading, trailing, and repeated `<page-break>` elements do not create blank pages
 - Use it from a Go program: see the [library guide](library.md)
-- See real examples: [examples/](../examples/) contains sample HTML and Markdown documents — an address book, a receipt, an event flyer, a concert ticket, a cafe menu, a business card, a calendar, a boarding pass, meeting minutes, a recipe and more, in Japanese and English. Run `just examples` to convert them all into `examples/pdf/`
+- [examples/](../examples/) contains HTML and Markdown samples in Japanese and English.
+
+## Open a web page in the browser
+
+Run `just build` from the repository root to build the browser. Pass a URL as the first argument to open that page in the browser window.
+
+```sh
+just build
+./bin/asagao-browser https://example.com
+```
+
+To open a local HTML file, pass its path instead of a URL.
+
+```sh
+# Show local HTML file
+./bin/asagao-browser sample/sample.html
+```

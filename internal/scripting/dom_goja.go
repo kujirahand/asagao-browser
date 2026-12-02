@@ -174,6 +174,7 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			// backed by the style / class attributes.
 			o.Set("style", newStyleObject(vm, n))
 			o.Set("classList", newClassListObject(vm, n))
+			o.Set("dataset", newDatasetObject(vm, n))
 			o.DefineAccessorProperty("className", vm.ToValue(func() string { return n.Attr["class"] }),
 				vm.ToValue(func(v string) { setClassTokens(n, classTokensOf(v)) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 			o.Set("getElementsByTagName", func(tag string) goja.Value {
@@ -323,15 +324,24 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 		}
 		return m.Matches
 	}
+	// Unlike the element versions, the document's queries also match the
+	// root element itself: document.querySelector("html") finds <html>.
+	docAll := func(m func(*dom.Node) bool) []*dom.Node {
+		found := all(root, m)
+		if m(root) {
+			found = append([]*dom.Node{root}, found...)
+		}
+		return found
+	}
 	d.Set("querySelector", func(sel string) goja.Value {
-		found := all(root, matches(sel))
+		found := docAll(matches(sel))
 		if len(found) == 0 {
 			return goja.Null()
 		}
 		return wrap(found[0])
 	})
 	d.Set("querySelectorAll", func(sel string) goja.Value {
-		return wrapAll(all(root, matches(sel)))
+		return wrapAll(docAll(matches(sel)))
 	})
 	// Unlike a browser's live HTMLCollection, the result is a static
 	// array snapshot, as with querySelectorAll above. The document
@@ -352,6 +362,18 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 		return wrap(&dom.Node{Text: text})
 	})
 
+	// new Image() makes a detached <img>. Nothing is ever loaded from it,
+	// so tracking pixels set up by analytics scripts stay inert.
+	vm.Set("Image", func(call goja.ConstructorCall) *goja.Object {
+		n := &dom.Node{Tag: "img", Attr: map[string]string{}}
+		if len(call.Arguments) > 0 {
+			setAttr(n, "width", call.Argument(0).String())
+		}
+		if len(call.Arguments) > 1 {
+			setAttr(n, "height", call.Argument(1).String())
+		}
+		return wrap(n).(*goja.Object)
+	})
 	vm.Set("document", d)
 	vm.Set("window", vm.GlobalObject())
 	g := vm.GlobalObject()
@@ -362,6 +384,8 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 	for _, k := range []string{"pageXOffset", "pageYOffset", "scrollX", "scrollY", "screenX", "screenY"} {
 		g.Set(k, 0)
 	}
+	// window.name is an empty string by default; Matomo splits it.
+	g.Set("name", "")
 	g.Set("innerWidth", 1024)
 	g.Set("innerHeight", 768)
 	g.Set("devicePixelRatio", 1)

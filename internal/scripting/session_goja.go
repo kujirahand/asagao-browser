@@ -145,6 +145,10 @@ func (s *gojaSession) install() {
 	}
 	for _, ref := range s.doc.Scripts {
 		n := &dom.Node{Tag: "script", Attr: map[string]string{}, Parent: host}
+		for k, v := range ref.Attr {
+			n.Attr[k] = v
+		}
+		delete(n.Attr, "data-asagao-src")
 		if ref.HasType {
 			n.Attr["type"] = ref.Type
 		}

@@ -207,6 +207,16 @@ func ParseFileAt(path string, pageURL *url.URL) (*Parsed, error) {
 		// by author styles or an inline style, but a removed subtree
 		// cannot come back.
 		pruneNoscript(doc.Body)
+		// Their stylesheets go too: a <link> inside <noscript> would
+		// otherwise still be fetched, and fail the whole load when it
+		// is a root-relative path that cannot be read from disk.
+		kept := doc.Sheets[:0]
+		for _, sh := range doc.Sheets {
+			if !sh.InNoscript {
+				kept = append(kept, sh)
+			}
+		}
+		doc.Sheets = kept
 	}
 	return &Parsed{Doc: doc, BaseDir: baseDir, Session: session}, nil
 }

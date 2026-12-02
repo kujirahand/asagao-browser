@@ -1,0 +1,483 @@
+package css
+
+import (
+	"strings"
+
+	"github.com/kujirahand/html2pdf-go/internal/dom"
+)
+
+// This file holds the richer selector syntax used by CompileSelector
+// (querySelector and friends): attribute selectors, the child and sibling
+// combinators, and a few structural pseudo-classes. Stylesheets keep using
+// the simpler parseSelector, so their behavior and warnings are unchanged.
+
+type attrSel struct {
+	name string
+	op   string // "", "=", "~=", "|=", "^=", "$=", "*="
+	val  string
+	ci   bool
+}
+
+type pseudoSel struct {
+	name string
+	not  []extCompound // arguments of :not()
+}
+
+type extCompound struct {
+	tag     string
+	id      string
+	classes []string
+	attrs   []attrSel
+	pseudos []pseudoSel
+}
+
+// extSelector is a chain of compounds. combs[i] joins parts[i-1] and
+// parts[i]: ' ' (descendant), '>', '+' or '~'. combs[0] is unused.
+type extSelector struct {
+	parts []extCompound
+	combs []byte
+}
+
+// parseSelectorList parses a comma-separated selector list; ok is false
+// when any selector is empty or uses unsupported syntax.
+func parseSelectorList(s string) ([]extSelector, bool) {
+	var out []extSelector
+	for _, part := range splitTop(s, ',') {
+		sel, ok := parseExtSelector(part)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, sel)
+	}
+	return out, len(out) > 0
+}
+
+// splitTop splits s on sep outside quotes, brackets and parentheses.
+func splitTop(s string, sep byte) []string {
+	var out []string
+	depth, start := 0, 0
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quote != 0:
+			if c == '\\' {
+				i++
+			} else if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '[' || c == '(':
+			depth++
+		case c == ']' || c == ')':
+			depth--
+		case c == sep && depth == 0:
+			out = append(out, s[start:i])
+			start = i + 1
+		}
+	}
+	return append(out, s[start:])
+}
+
+func isSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' }
+
+func parseExtSelector(s string) (extSelector, bool) {
+	var sel extSelector
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return sel, false
+	}
+	comb := byte(0)
+	i := 0
+	for i < len(s) {
+		sawSpace := false
+		for i < len(s) && isSpace(s[i]) {
+			i++
+			sawSpace = true
+		}
+		if i >= len(s) {
+			return sel, false // trailing combinator
+		}
+		if c := s[i]; c == '>' || c == '+' || c == '~' {
+			if len(sel.parts) == 0 || comb != 0 {
+				return sel, false
+			}
+			comb = c
+			i++
+			continue
+		}
+		if len(sel.parts) > 0 && comb == 0 {
+			if !sawSpace {
+				return sel, false
+			}
+			comb = ' '
+		}
+		// Find the end of this compound.
+		start, depth := i, 0
+		var quote byte
+		for ; i < len(s); i++ {
+			c := s[i]
+			if quote != 0 {
+				if c == '\\' {
+					i++
+				} else if c == quote {
+					quote = 0
+				}
+				continue
+			}
+			if c == '"' || c == '\'' {
+				quote = c
+			} else if c == '[' || c == '(' {
+				depth++
+			} else if c == ']' || c == ')' {
+				depth--
+			} else if depth == 0 && (isSpace(c) || c == '>' || c == '+' || c == '~') {
+				break
+			}
+		}
+		c, ok := parseExtCompound(s[start:i])
+		if !ok {
+			return sel, false
+		}
+		sel.parts = append(sel.parts, c)
+		sel.combs = append(sel.combs, comb)
+		comb = 0
+	}
+	if comb != 0 || len(sel.parts) == 0 {
+		return sel, false
+	}
+	return sel, true
+}
+
+func isIdentByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c >= 0x80
+}
+
+func readIdent(s string, i int) (string, int) {
+	j := i
+	for j < len(s) && isIdentByte(s[j]) {
+		j++
+	}
+	return s[i:j], j
+}
+
+func parseExtCompound(s string) (extCompound, bool) {
+	var c extCompound
+	if s == "" {
+		return c, false
+	}
+	i := 0
+	if s[0] == '*' {
+		c.tag = "*"
+		i = 1
+	} else if isIdentByte(s[0]) {
+		var id string
+		id, i = readIdent(s, 0)
+		c.tag = strings.ToLower(id)
+	}
+	for i < len(s) {
+		switch s[i] {
+		case '.', '#':
+			kind := s[i]
+			id, j := readIdent(s, i+1)
+			if id == "" {
+				return c, false
+			}
+			if kind == '.' {
+				c.classes = append(c.classes, id)
+			} else {
+				if c.id != "" {
+					return c, false
+				}
+				c.id = id
+			}
+			i = j
+		case '[':
+			end := matchClose(s, i, '[', ']')
+			if end < 0 {
+				return c, false
+			}
+			a, ok := parseAttrSel(s[i+1 : end])
+			if !ok {
+				return c, false
+			}
+			c.attrs = append(c.attrs, a)
+			i = end + 1
+		case ':':
+			if i+1 < len(s) && s[i+1] == ':' {
+				return c, false // pseudo-element
+			}
+			name, j := readIdent(s, i+1)
+			name = strings.ToLower(name)
+			p := pseudoSel{name: name}
+			if j < len(s) && s[j] == '(' {
+				end := matchClose(s, j, '(', ')')
+				if end < 0 || name != "not" {
+					return c, false
+				}
+				for _, arg := range splitTop(s[j+1:end], ',') {
+					ac, ok := parseExtCompound(strings.TrimSpace(arg))
+					if !ok {
+						return c, false
+					}
+					p.not = append(p.not, ac)
+				}
+				j = end + 1
+			} else {
+				switch name {
+				case "first-child", "last-child", "only-child", "root":
+				default:
+					return c, false
+				}
+			}
+			c.pseudos = append(c.pseudos, p)
+			i = j
+		default:
+			return c, false
+		}
+	}
+	return c, true
+}
+
+// matchClose returns the index of the bracket closing the one at s[i], or
+// -1. Quoted text is skipped.
+func matchClose(s string, i int, open, closeB byte) int {
+	depth := 0
+	var quote byte
+	for ; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == '\\' {
+				i++
+			} else if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'':
+			quote = c
+		case open:
+			depth++
+		case closeB:
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func parseAttrSel(s string) (attrSel, bool) {
+	var a attrSel
+	s = strings.TrimSpace(s)
+	name, i := readIdent(s, 0)
+	if name == "" {
+		return a, false
+	}
+	a.name = strings.ToLower(name)
+	rest := strings.TrimSpace(s[i:])
+	if rest == "" {
+		return a, true
+	}
+	switch {
+	case strings.HasPrefix(rest, "="):
+		a.op, rest = "=", rest[1:]
+	case len(rest) >= 2 && rest[1] == '=' && strings.IndexByte("~|^$*", rest[0]) >= 0:
+		a.op, rest = rest[:2], rest[2:]
+	default:
+		return a, false
+	}
+	rest = strings.TrimSpace(rest)
+	if rest == "" {
+		return a, false
+	}
+	if q := rest[0]; q == '"' || q == '\'' {
+		end := strings.IndexByte(rest[1:], q)
+		if end < 0 {
+			return a, false
+		}
+		a.val = rest[1 : 1+end]
+		rest = strings.TrimSpace(rest[end+2:])
+	} else {
+		v, j := readIdent(rest, 0)
+		if v == "" {
+			return a, false
+		}
+		a.val = v
+		rest = strings.TrimSpace(rest[j:])
+	}
+	switch strings.ToLower(rest) {
+	case "":
+	case "i":
+		a.ci = true
+	case "s":
+	default:
+		return a, false
+	}
+	return a, true
+}
+
+func (a attrSel) matches(n *dom.Node) bool {
+	v, has := n.Attr[a.name]
+	if !has {
+		return false
+	}
+	want := a.val
+	if a.ci {
+		v, want = strings.ToLower(v), strings.ToLower(want)
+	}
+	switch a.op {
+	case "":
+		return true
+	case "=":
+		return v == want
+	case "~=":
+		if want == "" || strings.ContainsAny(want, " \t\n\r\f") {
+			return false
+		}
+		for _, f := range strings.Fields(v) {
+			if f == want {
+				return true
+			}
+		}
+		return false
+	case "|=":
+		return v == want || strings.HasPrefix(v, want+"-")
+	case "^=":
+		return want != "" && strings.HasPrefix(v, want)
+	case "$=":
+		return want != "" && strings.HasSuffix(v, want)
+	case "*=":
+		return want != "" && strings.Contains(v, want)
+	}
+	return false
+}
+
+// elementIndex returns n's index among its parent's element children, and their count.
+func elementIndex(n *dom.Node) (idx, count int) {
+	if n.Parent == nil {
+		return 0, 1
+	}
+	idx = -1
+	for _, c := range n.Parent.Children {
+		if c.IsText() {
+			continue
+		}
+		if c == n {
+			idx = count
+		}
+		count++
+	}
+	return idx, count
+}
+
+func (p pseudoSel) matches(n *dom.Node) bool {
+	switch p.name {
+	case "root":
+		return n.Parent == nil
+	case "first-child":
+		i, _ := elementIndex(n)
+		return i == 0
+	case "last-child":
+		i, c := elementIndex(n)
+		return i == c-1
+	case "only-child":
+		_, c := elementIndex(n)
+		return c == 1
+	case "not":
+		for _, a := range p.not {
+			if a.matches(n) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func (c extCompound) matches(n *dom.Node) bool {
+	if n.IsText() {
+		return false
+	}
+	if c.tag != "" && c.tag != "*" && c.tag != n.Tag {
+		return false
+	}
+	if c.id != "" && c.id != n.Attr["id"] {
+		return false
+	}
+	if len(c.classes) > 0 {
+		have := strings.Fields(n.Attr["class"])
+		for _, want := range c.classes {
+			found := false
+			for _, h := range have {
+				if h == want {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return false
+			}
+		}
+	}
+	for _, a := range c.attrs {
+		if !a.matches(n) {
+			return false
+		}
+	}
+	for _, p := range c.pseudos {
+		if !p.matches(n) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s extSelector) matches(n *dom.Node) bool {
+	return s.matchAt(len(s.parts)-1, n)
+}
+
+func (s extSelector) matchAt(i int, n *dom.Node) bool {
+	if !s.parts[i].matches(n) {
+		return false
+	}
+	if i == 0 {
+		return true
+	}
+	switch s.combs[i] {
+	case '>':
+		return n.Parent != nil && s.matchAt(i-1, n.Parent)
+	case '+', '~':
+		if n.Parent == nil {
+			return false
+		}
+		var prev []*dom.Node
+		for _, c := range n.Parent.Children {
+			if c == n {
+				break
+			}
+			if !c.IsText() {
+				prev = append(prev, c)
+			}
+		}
+		if s.combs[i] == '+' {
+			return len(prev) > 0 && s.matchAt(i-1, prev[len(prev)-1])
+		}
+		for _, p := range prev {
+			if s.matchAt(i-1, p) {
+				return true
+			}
+		}
+		return false
+	default:
+		for a := n.Parent; a != nil; a = a.Parent {
+			if s.matchAt(i-1, a) {
+				return true
+			}
+		}
+		return false
+	}
+}

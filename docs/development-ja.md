@@ -5,8 +5,13 @@
 タスクランナー [just](https://github.com/casey/just) を使います。`just` だけでレシピ一覧を表示します。
 
 ```sh
-just test      # go test ./...
-just make      # ネイティブの CLI バイナリを bin/ に生成
-just fonts     # IPAex フォントを fonts/ に取得（取得済みなら何もしない）
-just samples   # サンプル PDF 一式を out/ に生成
+just test                  # go test ./... を実行
+just check                 # vet、test、依存確認を実行
+just make                  # IPAex フォントを必要に応じて取得し、html2pdf とブラウザをビルド
+just build                 # html2pdf と JavaScript 有効のブラウザを bin/ にビルド
+just build_nojs            # JavaScript なしのブラウザを ./asagao-browser にビルド
+just vet-browser           # ブラウザを vet（GUI のプラットフォームライブラリが必要）
+just fonts                 # IPAex フォントを fonts/ に取得（取得済みなら何もしない）
+just release-binaries v0.1.0 # 指定したバージョンのリリースアーカイブを生成
+just clean                 # out/ と dist/ の生成物を削除
 ```

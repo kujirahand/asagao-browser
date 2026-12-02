@@ -32,6 +32,19 @@ type SheetRef struct {
 	Text string
 	// Media is the media attribute; empty means all media.
 	Media string
+	// InNoscript is true when the element sits inside <noscript>. A
+	// script-enabled viewer ignores such sheets.
+	InNoscript bool
+}
+
+// inNoscript reports whether n or one of its ancestors is a <noscript>.
+func inNoscript(n *Node) bool {
+	for ; n != nil; n = n.Parent {
+		if n.Tag == "noscript" {
+			return true
+		}
+	}
+	return false
 }
 
 // ScriptRef is one <script> element, recorded in document order. Script
@@ -47,6 +60,9 @@ type ScriptRef struct {
 	OrigSrc string
 	// Text is the element's text content.
 	Text string
+	// Attr holds every other attribute (lower-case names), such as id and
+	// data-*, so scripts can find their own element.
+	Attr map[string]string
 }
 
 // Document is a parsed HTML document.
@@ -148,7 +164,7 @@ func Parse(r io.Reader) (*Document, error) {
 						}
 					}
 					doc.StylesheetText = append(doc.StylesheetText, sb.String())
-					ref := SheetRef{Text: sb.String()}
+					ref := SheetRef{Text: sb.String(), InNoscript: inNoscript(parent)}
 					for _, a := range c.Attr {
 						if strings.ToLower(a.Key) == "media" {
 							ref.Media = strings.TrimSpace(a.Val)
@@ -157,8 +173,9 @@ func Parse(r io.Reader) (*Document, error) {
 					doc.Sheets = append(doc.Sheets, ref)
 					continue
 				case "script":
-					ref := ScriptRef{}
+					ref := ScriptRef{Attr: map[string]string{}}
 					for _, a := range c.Attr {
+						ref.Attr[strings.ToLower(a.Key)] = a.Val
 						switch strings.ToLower(a.Key) {
 						case "type":
 							ref.Type, ref.HasType = a.Val, true
@@ -189,7 +206,7 @@ func Parse(r io.Reader) (*Document, error) {
 					doc.Frameset = n
 				}
 				if c.Data == "link" && isStylesheetLink(n.Attr) {
-					doc.Sheets = append(doc.Sheets, SheetRef{Href: strings.TrimSpace(n.Attr["href"]), Media: strings.TrimSpace(n.Attr["media"])})
+					doc.Sheets = append(doc.Sheets, SheetRef{Href: strings.TrimSpace(n.Attr["href"]), Media: strings.TrimSpace(n.Attr["media"]), InNoscript: inNoscript(parent)})
 				}
 				if parent != nil {
 					parent.Children = append(parent.Children, n)
