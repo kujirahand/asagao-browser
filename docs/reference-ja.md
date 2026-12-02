@@ -277,9 +277,17 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 
 | プロパティ | 値 | 備考 |
 |---|---|---|
-| `display` | 任意のキーワード | レイアウトが認識するのは `none`、`block`、`list-item`、`table`、`table-row-group`、`table-row`、`table-cell`、`table-caption`。それ以外の値（`inline`、`inline-block`、`flex`、`grid` など）はすべてインライン扱い。値の検証はありません。 |
+| `display` | 任意のキーワード | レイアウトが認識するのは `none`、`block`、`list-item`、`table`、`table-row-group`、`table-row`、`table-cell`、`table-caption`、`flex`、`inline-flex`（ブロックレベルの flex コンテナとしてレイアウト。エンジンには atomic なインラインボックスがありません）。それ以外の値（`inline`、`inline-block`、`grid` など）はすべてインライン扱い。値の検証はありません。 |
 | `float` | `none`, `left`, `right` | 継承されません。float した要素はブロックとしてレイアウトされ（`img` はその大きさのボックス、`width` が無いほかの要素は内容に合わせて縮みます）、コンテナの左端または右端に寄ります。前の float で場所が足りなければその下に置かれます。後続のテキストやインライン内容は float の脇で幅が狭まり、先頭の単語が収まらない行は float の下へ送られます。float は親の高さを増やしませんが、ページの長さには含まれます。テーブルセル内の float はそのセルの中に収まります。未対応: `input`・`select`・`textarea`・`button`・`iframe` の float（インライン扱い）、float の脇に置かれたブロックボックス・テーブル・`iframe`（float と重なり、テキストだけが回り込みます）。 |
 | `clear` | `none`, `left`, `right`, `both` | 継承されません。ブロックレベルの要素を、指定した側の float の下へ送ります。インライン要素では無視されます。 |
+| `flex-direction` | `row`、`row-reverse`、`column`、`column-reverse` | flex コンテナ用。継承されません。column 方向ではアイテムが自然な高さで縦に積まれます。 |
+| `flex-wrap` | `nowrap`、`wrap`、`wrap-reverse` | flex コンテナ用。継承されません。 |
+| `flex` | `none`、`auto`、`initial`、または grow/shrink の数値と basis | `flex-grow`、`flex-shrink`、`flex-basis` の一括指定。数値だけの場合は grow がその値で basis は `0%`。継承されません。 |
+| `flex-grow`、`flex-shrink` | 数値 | 余りは `flex-grow` の比で配分し、不足は `flex-shrink` × basis の比で差し引きます。どのアイテムも min-content 幅を下回りません。継承されません。 |
+| `flex-basis` | 長さ、`auto`、`content` | 伸縮前のアイテムの基準サイズ。`auto` のときは `width` か内容で決まります。継承されません。 |
+| `justify-content` | `flex-start`、`flex-end`、`center`、`space-between`、`space-around`、`space-evenly` | `start`/`left` は `flex-start`、`end`/`right` は `flex-end` として読みます。row 方向のみ。auto マージンが余りを先に吸収します。継承されません。 |
+| `align-items`、`align-self` | `stretch`、`flex-start`、`flex-end`、`center`、`baseline` | `baseline` は `flex-start` として読みます。`align-self: auto` のときはコンテナの `align-items` を使います。継承されません。 |
+| `gap`、`row-gap`、`column-gap` | 長さ、`normal` | flex アイテム間と flex ライン間の間隔。継承されません。 |
 | `font-size` | 長さ、または `xx-small` `x-small` `small` `medium` `large` `x-large` `xx-large` `smaller` `larger` | キーワードは 9, 10, 13, 16, 18, 24, 32px。`smaller` = 0.8333em、`larger` = 1.2em。単位なしの数値や負の値は無視。継承されます。 |
 | `font-weight` | `bold`, `bolder`, `normal`, `lighter`, 数値 | `bold`/`bolder` = 700、`normal`/`lighter` = 400。数値は 700 以上なら太字、未満なら通常。継承されます。 |
 | `font-style` | `normal`, `italic`, `oblique` | 継承されます。`oblique` は `italic` と同じフェイスを使います。 |
@@ -294,7 +302,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | `text-align` | `left`, `right`, `center` | `justify` と `start` は `left`、`end` は `right` になります。継承されます。親より狭い表の中央寄せにも使われます。 |
 | `text-decoration`, `text-decoration-line` | `underline` または `none` を含む値 | 下線のみ対応。`line-through` と `overline` は無視されます。継承されます。 |
 | `line-height` | `normal`, 数値, 長さ | 数値はフォントサイズの倍率、長さ（`%` を含む）は絶対値。継承されます。 |
-| `margin` | 1〜4 個の長さ、`auto` | `auto` は 0 として扱われます（自動中央寄せはありません）。負の値も可。 |
+| `margin` | 1〜4 個の長さ、`auto` | `auto` は 0 として扱われます（自動中央寄せはありません）が、flex レイアウトでは auto マージンが余りを吸収します。負の値も可。 |
 | `margin-top`, `margin-right`, `margin-bottom`, `margin-left` | 長さ、`auto` | `margin` の各辺のロングハンド。 |
 | `padding` | 1〜4 個の長さ | 負の値は 0 として扱われます。 |
 | `padding-top`, `padding-right`, `padding-bottom`, `padding-left` | 長さ | `padding` の各辺のロングハンド。 |
@@ -416,7 +424,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 
 - フォントとテキスト: `font` ショートハンド、`letter-spacing`、`word-spacing`、`text-indent`、`text-transform`、`white-space`、`vertical-align`、`text-shadow`、`line-through` / `overline`、`justify`（両端揃え）、`widows`、`orphans`。
 - ボックス: `height`（`iframe`、`img`、および表セルの行高さの最小値を除く）、`min-width`、`max-width`、`min-height`、`max-height`、`box-sizing`、`overflow`、`outline`、`box-shadow`、`opacity`、`visibility`、`margin: auto` による中央寄せ。
-- レイアウト: `position`（`absolute`、`fixed`、`relative`、`sticky`）、`z-index`、flex、grid、マルチカラム、`inline-block` の挙動。
+- レイアウト: `position`（`absolute`、`fixed`、`relative`、`sticky`）、`z-index`、grid、マルチカラム、`inline-block` の挙動。Flexbox は対応しています（プロパティ表を参照）が、`order`、`align-content`、逆方向の折り返しの細部、正確な baseline 揃えは除きます。
 - 表: `border-collapse`、`border-spacing`、`cellspacing` / `cellpadding`、表の `caption`、`colgroup` / `col`、セルの `vertical-align`、`table-layout`、セルの `border-radius`。
 - リスト: `list-style`、`list-style-type`、`ol` の `start`、独自マーカー。
 - 背景: グラデーション（`linear-gradient`、`radial-gradient`、および repeating / conic の各形式）、背景レイヤーの複数指定、`background-attachment`、`background-clip`、`background-origin`、`background-repeat` の `space` と `round`、`background-position` の端からのオフセット形式（`right 10px bottom 20px`）、インライン要素の背景画像。
