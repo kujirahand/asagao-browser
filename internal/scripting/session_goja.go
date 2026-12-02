@@ -53,10 +53,16 @@ type gojaSession struct {
 	vm        *goja.Runtime
 	b         *docBinding
 	docNode   *dom.Node // stands for document in the listener table
+	winNode   *dom.Node // stands for window in the listener table
 	timers    map[int]*jsTimer
 	nextID    int
 	nextSeq   int
 	listeners map[*dom.Node][]*listener
+	// started holds the script elements that have already run (the
+	// parser's scripts, run by the host, plus dynamically inserted
+	// ones), so re-inserting a node never runs it twice.
+	started     map[*dom.Node]bool
+	scriptDepth int // nesting depth of dynamically inserted inline scripts
 }
 
 type jsTimer struct {
@@ -86,8 +92,10 @@ func startSession(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, 
 		ctx: ctx, cancelCtx: cancel,
 		vm:        goja.New(),
 		docNode:   &dom.Node{},
+		winNode:   &dom.Node{},
 		timers:    map[int]*jsTimer{},
 		listeners: map[*dom.Node][]*listener{},
+		started:   map[*dom.Node]bool{},
 	}
 	s.install()
 	go s.loop()
@@ -113,6 +121,20 @@ func (s *gojaSession) install() {
 	vm.Set("console", console)
 	s.b = installDocument(vm, s.doc, func(o *goja.Object, n *dom.Node) { s.addEventMethods(o, n) })
 	s.addEventMethods(s.b.doc, s.docNode)
+	s.addEventMethods(vm.GlobalObject(), s.winNode)
+	s.b.scriptHook = s.onScriptInserted
+	// The parser's script elements are run by the host through Run;
+	// mark them so inserting one again does not run it a second time.
+	var mark func(n *dom.Node)
+	mark = func(n *dom.Node) {
+		if n.Tag == "script" {
+			s.started[n] = true
+		}
+		for _, c := range n.Children {
+			mark(c)
+		}
+	}
+	mark(s.b.root)
 	s.installLocation()
 	s.installNavigator()
 	s.installPerformance()
@@ -388,6 +410,11 @@ func (s *gojaSession) run(scripts []Script) {
 				}
 				s.log("error", fmt.Sprintf("%s: %s", sc.Name, formatJSError(err)))
 			}
+			// The document is parsed and its scripts have run: fire
+			// DOMContentLoaded at the document, then load at window.
+			var ran, prevented bool
+			s.fire("DOMContentLoaded", s.docNode, &ran, &prevented)
+			s.fire("load", s.winNode, &ran, &prevented)
 		})
 	})
 }
@@ -415,26 +442,44 @@ func (s *gojaSession) dispatch(typ string, n *dom.Node, ran, prevented *bool) {
 }
 
 // fire runs the listeners for one event along the path from n up through
-// its ancestors to document (only if n is attached to the tree).
+// its ancestors to document and window (only if n is attached to the
+// tree).
 func (s *gojaSession) fire(typ string, n *dom.Node, ran, prevented *bool) {
 	vm := s.vm
 	stopped := false
 	ev := vm.NewObject()
 	ev.Set("type", typ)
-	ev.Set("target", s.b.wrap(n))
+	targetOf := func(t *dom.Node) goja.Value {
+		switch t {
+		case s.winNode:
+			return vm.GlobalObject()
+		case s.docNode:
+			return s.b.doc
+		default:
+			return s.b.wrap(t)
+		}
+	}
+	ev.Set("target", targetOf(n))
 	ev.Set("preventDefault", func() { *prevented = true })
 	ev.DefineAccessorProperty("defaultPrevented", vm.ToValue(func() bool { return *prevented }),
 		nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 	ev.Set("stopPropagation", func() { stopped = true })
 
 	var path []*dom.Node
-	top := n
-	for a := n; a != nil; a = a.Parent {
-		path = append(path, a)
-		top = a
-	}
-	if top == s.b.root {
-		path = append(path, s.docNode)
+	switch n {
+	case s.winNode:
+		path = []*dom.Node{s.winNode}
+	case s.docNode:
+		path = []*dom.Node{s.docNode, s.winNode}
+	default:
+		top := n
+		for a := n; a != nil; a = a.Parent {
+			path = append(path, a)
+			top = a
+		}
+		if top == s.b.root {
+			path = append(path, s.docNode, s.winNode)
+		}
 	}
 	for _, t := range path {
 		var ls []*listener
@@ -446,10 +491,7 @@ func (s *gojaSession) fire(typ string, n *dom.Node, ran, prevented *bool) {
 		if len(ls) == 0 {
 			continue
 		}
-		var cur goja.Value = s.b.doc
-		if t != s.docNode {
-			cur = s.b.wrap(t)
-		}
+		cur := targetOf(t)
 		ev.Set("currentTarget", cur)
 		for _, l := range ls {
 			*ran = true

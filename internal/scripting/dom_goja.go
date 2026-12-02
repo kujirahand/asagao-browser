@@ -27,15 +27,35 @@ type docBinding struct {
 	wrap func(n *dom.Node) goja.Value
 	// doc is the JS document object.
 	doc *goja.Object
+	// scriptHook, when set by the session, is called from appendChild
+	// for every script element inserted into the tree, so dynamically
+	// added scripts can run.
+	scriptHook func(n *dom.Node)
 }
 
 // installDocument exposes doc to vm. decorate, if non-nil, is called once
 // for every element object as it is created (the session adds event
 // methods there).
 func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.Object, n *dom.Node)) *docBinding {
+	ifaces := installInterfaces(vm)
+	b := &docBinding{}
 	wrapped := map[*dom.Node]*goja.Object{}
 	nodes := map[*goja.Object]*dom.Node{}
 	var wrap func(n *dom.Node) goja.Value
+	// all returns the elements under root (excluding root) in document
+	// order; assigned below, before any script can call it.
+	var all func(root *dom.Node, match func(*dom.Node) bool) []*dom.Node
+	wrapAll := func(found []*dom.Node) goja.Value {
+		vals := make([]interface{}, len(found))
+		for i, n := range found {
+			vals[i] = wrap(n)
+		}
+		return vm.NewArray(vals...)
+	}
+	byTag := func(tag string) func(*dom.Node) bool {
+		want := strings.ToLower(tag)
+		return func(n *dom.Node) bool { return want == "*" || n.Tag == want }
+	}
 	// unwrap maps a JS value back to its node; anything else throws TypeError.
 	unwrap := func(v goja.Value) *dom.Node {
 		if o, ok := v.(*goja.Object); ok {
@@ -53,6 +73,7 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			return o
 		}
 		o := vm.NewObject()
+		o.SetPrototype(ifaces.protoFor(n))
 		wrapped[n] = o
 		nodes[o] = n
 		o.Set("tagName", strings.ToUpper(n.Tag))
@@ -79,6 +100,20 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			o.Set("classList", newClassListObject(vm, n))
 			o.DefineAccessorProperty("className", vm.ToValue(func() string { return n.Attr["class"] }),
 				vm.ToValue(func(v string) { setClassTokens(n, classTokensOf(v)) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
+			o.Set("getElementsByTagName", func(tag string) goja.Value {
+				return wrapAll(all(n, byTag(tag)))
+			})
+		}
+		if n.Tag == "script" {
+			// The classic loader pattern sets script.src / .type as
+			// properties; back them by the attributes, and .text by
+			// the element's text.
+			o.DefineAccessorProperty("src", vm.ToValue(func() string { return n.Attr["src"] }),
+				vm.ToValue(func(v string) { setAttr(n, "src", v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
+			o.DefineAccessorProperty("type", vm.ToValue(func() string { return n.Attr["type"] }),
+				vm.ToValue(func(v string) { setAttr(n, "type", v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
+			o.DefineAccessorProperty("text", vm.ToValue(func() string { return textContent(n) }),
+				vm.ToValue(func(v string) { setTextContent(n, v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 		}
 		o.Set("appendChild", func(child goja.Value) goja.Value {
 			c := unwrap(child)
@@ -93,6 +128,9 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			detach(c)
 			c.Parent = n
 			n.Children = append(n.Children, c)
+			if c.Tag == "script" && b.scriptHook != nil {
+				b.scriptHook(c)
+			}
 			return child
 		})
 		o.Set("removeChild", func(child goja.Value) goja.Value {
@@ -111,7 +149,7 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 	}
 
 	// all returns the elements under root (excluding root) in document order.
-	all := func(root *dom.Node, match func(*dom.Node) bool) []*dom.Node {
+	all = func(root *dom.Node, match func(*dom.Node) bool) []*dom.Node {
 		var out []*dom.Node
 		var walk func(n *dom.Node)
 		walk = func(n *dom.Node) {
@@ -136,12 +174,19 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 	}
 
 	d := vm.NewObject()
+	d.SetPrototype(ifaces.document)
 	d.Set("title", doc.Title)
 	// body is looked up on every access: scripts can remove or replace
 	// it, and a snapshot would go stale.
 	d.DefineAccessorProperty("body", vm.ToValue(func() goja.Value {
 		if b := findBody(root); b != nil {
 			return wrap(b)
+		}
+		return goja.Null()
+	}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+	d.DefineAccessorProperty("head", vm.ToValue(func() goja.Value {
+		if h := findHead(root); h != nil {
+			return wrap(h)
 		}
 		return goja.Null()
 	}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
@@ -175,12 +220,18 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 		return wrap(found[0])
 	})
 	d.Set("querySelectorAll", func(sel string) goja.Value {
-		found := all(root, matches(sel))
-		vals := make([]interface{}, len(found))
-		for i, n := range found {
-			vals[i] = wrap(n)
+		return wrapAll(all(root, matches(sel)))
+	})
+	// Unlike a browser's live HTMLCollection, the result is a static
+	// array snapshot, as with querySelectorAll above. The document
+	// version also matches the root element itself.
+	d.Set("getElementsByTagName", func(tag string) goja.Value {
+		m := byTag(tag)
+		found := all(root, m)
+		if m(root) {
+			found = append([]*dom.Node{root}, found...)
 		}
-		return vm.NewArray(vals...)
+		return wrapAll(found)
 	})
 
 	d.Set("createElement", func(tag string) goja.Value {
@@ -192,7 +243,28 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 
 	vm.Set("document", d)
 	vm.Set("window", vm.GlobalObject())
-	return &docBinding{root: root, wrap: wrap, doc: d}
+	b.root, b.wrap, b.doc = root, wrap, d
+	return b
+}
+
+// findHead returns the first head element under root in document order.
+func findHead(root *dom.Node) *dom.Node {
+	var found *dom.Node
+	var walk func(n *dom.Node)
+	walk = func(n *dom.Node) {
+		if found != nil {
+			return
+		}
+		if n.Tag == "head" {
+			found = n
+			return
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(root)
+	return found
 }
 
 // findBody returns the first body element under root in document order.
