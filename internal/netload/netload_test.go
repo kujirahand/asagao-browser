@@ -614,3 +614,23 @@ func TestLoadStandalonePNG(t *testing.T) {
 		t.Errorf("saved PNG bytes differ from original (%d vs %d bytes)", len(got), len(want))
 	}
 }
+
+func TestLoadMarkdown(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		w.Write([]byte("# Hello\n\n[Next](next.md)"))
+	}))
+	defer srv.Close()
+	doc, err := Load(srv.URL + "/readme.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Cleanup()
+	b, err := os.ReadFile(doc.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "<h1") || !strings.Contains(string(b), "Hello</h1>") {
+		t.Fatalf("Markdown was not rendered: %s", b)
+	}
+}

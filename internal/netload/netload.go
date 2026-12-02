@@ -7,9 +7,11 @@ package netload
 
 import (
 	"bytes"
+
 	"context"
 	"crypto/sha1"
 	"fmt"
+	html2pdf "github.com/kujirahand/html2pdf-go"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
@@ -227,6 +229,12 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 	}
 	if svgimg.IsSVG(body) {
 		return saveStandaloneImage(body, base, "svg", charsetName)
+	}
+	if strings.EqualFold(path.Ext(base.Path), ".md") || strings.EqualFold(path.Ext(base.Path), ".markdown") || strings.HasPrefix(strings.ToLower(ct), "text/markdown") {
+		body, err = html2pdf.MarkdownToHTML(body)
+		if err != nil {
+			return nil, err
+		}
 	}
 	root, err := html.Parse(bytes.NewReader(body))
 	if err != nil {
