@@ -31,3 +31,14 @@ func TestDetailsDisplay(t *testing.T) {
 		}
 	}
 }
+
+// A details without a summary child renders its contents expanded: there
+// is no summary to disclose them with, and no default label is synthesized.
+func TestDetailsWithoutSummaryRendersContents(t *testing.T) {
+	doc, cs := compute(t, `<body><details id="bare"><div id="barebody">shown</div></details></body>`)
+	for _, n := range findAll(doc.Body, "div") {
+		if n.Attr["id"] == "barebody" && cs.Style(n).Display == "none" {
+			t.Errorf("contents of a summary-less details are hidden; want them rendered")
+		}
+	}
+}

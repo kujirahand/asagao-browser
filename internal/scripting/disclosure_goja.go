@@ -34,6 +34,23 @@ func (s *gojaSession) addDisclosureMembers(o *goja.Object, n *dom.Node) {
 		return true
 	}
 	if n.Tag == "details" {
+		// The toggle event also fires when the open state changes
+		// through setAttribute / removeAttribute, so wrap those members
+		// (the generic ones in dom_goja.go have no session access).
+		for _, name := range []string{"setAttribute", "removeAttribute"} {
+			orig, ok := goja.AssertFunction(o.Get(name))
+			if !ok {
+				continue
+			}
+			o.Set(name, func(call goja.FunctionCall) goja.Value {
+				was := isOpen()
+				_, _ = orig(goja.Undefined(), call.Arguments...)
+				if isOpen() != was {
+					s.fireOpts("toggle", n, new(bool), new(bool), false)
+				}
+				return goja.Undefined()
+			})
+		}
 		o.DefineAccessorProperty("open", vm.ToValue(isOpen), vm.ToValue(func(v bool) {
 			if setOpen(v) {
 				// The spec queues the toggle event as a task; firing it

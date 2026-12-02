@@ -378,7 +378,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | `i`, `em`, `cite`, `dfn`, `var`, `address` | `font-style: italic` |
 | `pre` | `font-family: monospace` |
 
-初期フォントサイズは 16px（12pt）です。`main`、`nav`、`aside`、`search`、`hgroup`、`dl`、`dt`、`dd`、`figure`、`figcaption`、`form`、`fieldset`、`legend` はブロックとして配置します。`dd` は左に 40px インデントし、`dl` と `figure` には既定の余白があります。`fieldset` は枠線付きで、`legend` は枠の内側に配置します。`details` と `summary` もブロックです。`details` の子のうち最初の `summary` 以外は、`open` 属性がなければ非表示になります。`summary` は左に 1em のパディングを持ち、そこに開閉マーカー（閉じているときは右向き、開いているときは下向きの矢印）が描かれます。ブラウザでは `summary` をクリックすると `open` が切り替わります。`slot` は子要素をその場で描画し（Shadow DOM の投影は行いません）、`dialog` は `open` があるときだけ枠線付きのブロックとして表示されます。
+初期フォントサイズは 16px（12pt）です。`main`、`nav`、`aside`、`search`、`hgroup`、`dl`、`dt`、`dd`、`figure`、`figcaption`、`form`、`fieldset`、`legend` はブロックとして配置します。`dd` は左に 40px インデントし、`dl` と `figure` には既定の余白があります。`fieldset` は枠線付きで、`legend` は枠の内側に配置します。`details` と `summary` もブロックです。`details` の子のうち最初の `summary` 以外は、`open` 属性がなければ非表示になります（`summary` 子要素のない `details` は、既定ラベルを合成せず展開して描画します）。`summary` は左に 1em のパディングを持ち、そこに開閉マーカー（閉じているときは右向き、開いているときは下向きの矢印）が描かれます。ブラウザでは `summary` をクリックすると `open` が切り替わります。`slot` は子要素をその場で描画し（Shadow DOM の投影は行いません）、`dialog` は `open` があるときだけ枠線付きのブロックとして表示されます。
 
 ## 9. レイアウトの挙動
 

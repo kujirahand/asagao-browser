@@ -45,6 +45,25 @@ func TestDetailsOpenProperty(t *testing.T) {
 	}
 }
 
+// The toggle event also fires when the open state changes through
+// setAttribute / removeAttribute, not only through the IDL setter.
+func TestDetailsToggleViaAttribute(t *testing.T) {
+	got := runDisclosure(t, `<details id="d"><summary>S</summary>body</details>`, `
+		var d = document.getElementById("d");
+		var n = 0;
+		d.addEventListener("toggle", function () { n++; console.log("toggled", n, d.open); });
+		d.setAttribute("open", "");
+		d.setAttribute("open", ""); // no change, no event
+		d.removeAttribute("open");
+		console.log("done", n);
+	`)
+	for _, frag := range []string{"log: toggled 1 true", "log: toggled 2 false", "log: done 2"} {
+		if !strings.Contains(got, frag) {
+			t.Errorf("missing %q in logs: %s", frag, got)
+		}
+	}
+}
+
 func TestDialogAPI(t *testing.T) {
 	got := runDisclosure(t, `<dialog id="m"><p>hi</p></dialog>`, `
 		var m = document.getElementById("m");

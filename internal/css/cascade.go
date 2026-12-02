@@ -312,6 +312,12 @@ func inClosedDetails(n *dom.Node) bool {
 				break
 			}
 		}
+		if first == nil {
+			// A details without a summary has nothing to disclose
+			// with; browsers synthesize a default label, this engine
+			// instead renders the contents expanded.
+			continue
+		}
 		if child != first {
 			return true
 		}
