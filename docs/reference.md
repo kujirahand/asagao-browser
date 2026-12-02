@@ -177,7 +177,7 @@ An `iframe` that appears as a block-level child is drawn as an embedded document
 | `tr` | table row | |
 | `td` | table cell, padding 1px | |
 | `th` | table cell, padding 1px, bold, centered | |
-| `caption` | — | Not drawn (ignored by the table layout). |
+| `caption` | — | Drawn above the table. |
 | `colgroup`, `col` | — | Ignored. |
 
 Text or non-row elements placed directly inside `table`, a row group or `tr` are not drawn.
@@ -354,7 +354,7 @@ Any property not listed here is ignored.
 | `thead`, `tbody`, `tfoot` | `display: table-row-group` |
 | `tr` | `display: table-row` |
 | `td`, `th` | `display: table-cell` |
-| `caption` | `display: table-caption` (not drawn) |
+| `caption` | `display: table-caption` (above the table) |
 | `body` | `margin: 8px` |
 | `hr` | `display: block; margin: 0.5em auto; border: 1px inset #808080` |
 | `p`, `blockquote` | `margin: 1em 0` |
@@ -378,7 +378,7 @@ Any property not listed here is ignored.
 | `i`, `em`, `cite`, `dfn`, `var`, `address` | `font-style: italic` |
 | `pre` | `font-family: monospace` |
 
-The initial font size is 16px (12pt). Elements not covered by these rules (for example `nav`, `main`, `aside`, `figure`, `dl`, `dt`, `dd`, `form`, `hr`, `fieldset`) are inline: they get no line break or margin around them, and `hr` draws nothing.
+The initial font size is 16px (12pt). The UA stylesheet lays out `main`, `nav`, `aside`, `search`, `hgroup`, `dl`, `dt`, `dd`, `figure`, `figcaption`, `form`, `fieldset`, and `legend` as blocks. The `dd` element is indented by 40px, and `dl` and `figure` have default margins. A `fieldset` has a border and lays out its `legend` inside it.
 
 ## 9. Layout behavior notes
 
@@ -439,7 +439,7 @@ The initial font size is 16px (12pt). Elements not covered by these rules (for e
 - Fonts and text: `font` shorthand, `letter-spacing`, `word-spacing`, `text-indent`, `text-transform`, `white-space`, `vertical-align`, `text-shadow`, `line-through` / `overline`, `justify` alignment, `widows`, `orphans`.
 - Box: `height` (except on `iframe`, on `img`, and as a minimum row height on a table cell), `min-width`, `max-width`, `min-height`, `max-height`, `box-sizing`, `overflow`, `outline`, `box-shadow`, `opacity`, `visibility`, `margin: auto` centering.
 - Layout: `position` (`absolute`, `fixed`, `relative`, `sticky`), `z-index`, grid, multi-column, `inline-block` behavior. Flexbox is supported (see the property table) except `order`, `align-content`, wrapping in the column direction, and true baseline alignment.
-- Tables: `border-collapse`, `border-spacing`, `cellspacing`/`cellpadding`, table `caption`, `colgroup`/`col`, `vertical-align` in cells, `table-layout`, `border-radius` on cells.
+- Tables: `border-collapse`, `border-spacing`, `cellspacing`/`cellpadding`, `colgroup`/`col`, `vertical-align` in cells, `table-layout`, `border-radius` on cells.
 - Lists: `list-style`, `list-style-type`, `ol start`, custom markers.
 - Backgrounds: gradients (`linear-gradient`, `radial-gradient`, and the repeating and conic forms), more than one background layer, `background-attachment`, `background-clip`, `background-origin`, `background-repeat` of `space` and `round`, the edge-offset form of `background-position` (`right 10px bottom 20px`), and background images on inline elements.
 - Selectors and rules: attribute selectors, pseudo-classes other than `:root`, pseudo-elements, `>` `+` `~`, `@import`, `@page` selectors and margin boxes (`:left`, `:right`, `:first`, `@top-center`, ...), `@font-face`, `!important` priority, `inherit`/`initial`, `calc()`. Media features other than width and orientation, and height features, never match.

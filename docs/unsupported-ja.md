@@ -24,15 +24,12 @@
 
 | タグ | 現状・未対応内容 |
 |---|---|
-| `<main>`, `<nav>`, `<aside>`, `<search>` | UA スタイルがなく `display: block` にならない（インライン扱い）。 |
-| `<hgroup>` | UA スタイルおよび見出しグループ化は未対応（インライン扱い）。 |
+| `<hgroup>` | ブロック配置のみ。見出しグループ化は未対応。 |
 
 ### グループ化・リスト・定義リスト
 
 | タグ | 現状・未対応内容 |
 |---|---|
-| `<dl>`, `<dt>`, `<dd>` | 定義リストのブロック配置・インデントは未対応（インライン扱い）。 |
-| `<figure>`, `<figcaption>` | ブロック配置・余白は未対応（インライン扱い）。 |
 | `<menu>` | リストとしての描画・マーカーは未対応（インライン扱い）。 |
 
 ### テキスト意味づけ・ルビ・双方向
@@ -53,7 +50,6 @@
 
 | タグ | 現状・未対応内容 |
 |---|---|
-| `<caption>` | UA 上は `display: table-caption` だが、表レイアウトが無視するため描画されない。 |
 | `<colgroup>`, `<col>` | 列グループ・列単位のスタイルや幅指定は無視される。 |
 
 ### 埋め込み・メディア・グラフィックス
@@ -73,7 +69,7 @@
 
 | タグ | 現状・未対応内容 |
 |---|---|
-| `<fieldset>`, `<legend>` | 枠線と見出しの描画は未対応（`internal/form` の `disabled` 判定のみ実装）。 |
+| `<fieldset>`, `<legend>` | 枠線とブロック配置には対応。見出しで枠線を途切れさせる描画は未対応。 |
 | `<label>` | クリックによる関連コントロールのフォーカス・トグル連動は未対応。 |
 | `<optgroup>` | ドロップダウン内のグループ見出し表示は未対応（`internal/form` の `disabled` 判定のみ実装）。 |
 | `<datalist>` | 入力補完候補 UI は未対応（`internal/form` の送信除外のみ実装）。 |
@@ -81,7 +77,6 @@
 | `<progress>`, `<meter>` | 進捗バー・メーターのグラフィカル描画は未対応。 |
 
 > 補足:
-> - `<form>` は送信ロジック（`internal/form`）を実装済みですが、UA スタイルに `display: block` がありません。
 > - `<input>` は `text` / `search` / `password` / `email` / `url` / `tel` / `number` / `checkbox` / `radio` / `submit` / `reset` / `button` / `image` / `hidden` に対応しています。`date` / `datetime-local` / `month` / `week` / `time` / `color` / `range` には専用 UI がなくテキスト欄として描画され、`file` のファイル選択 UI も未実装です。
 
 ### インタラクティブ・Web Components・スクリプト
