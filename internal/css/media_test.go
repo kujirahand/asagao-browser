@@ -1,0 +1,103 @@
+package css
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/kujirahand/html2pdf-go/internal/dom"
+)
+
+func mustColor(t *testing.T, s string) Color {
+	t.Helper()
+	c, ok := ParseColor(s)
+	if !ok {
+		t.Fatalf("ParseColor(%q) failed", s)
+	}
+	return c
+}
+
+func TestMediaMatches(t *testing.T) {
+	print800 := Media{Type: "print", Width: 800, Height: 1000}
+	screen400 := Media{Type: "screen", Width: 400, Height: 300}
+	tests := []struct {
+		q    string
+		env  Media
+		want bool
+	}{
+		{"print", print800, true},
+		{"screen", print800, false},
+		{"all", screen400, true},
+		{"", print800, true},
+		{"only screen", screen400, true},
+		{"not screen", print800, true},
+		{"not print", print800, false},
+		{"screen, print", print800, true},
+		{"tv", print800, false},
+		{"not tv", print800, true},
+		{"(max-width: 600px)", screen400, true},
+		{"(max-width: 600px)", print800, false},
+		{"(min-width: 600px)", print800, true},
+		{"screen and (min-width: 300px) and (max-width: 500px)", screen400, true},
+		{"print and (max-width: 600px)", print800, false},
+		{"(min-width: 40em)", print800, true},  // 40em = 640px
+		{"(min-width: 60em)", print800, false}, // 60em = 960px
+		{"(orientation: portrait)", print800, true},
+		{"(orientation: landscape)", screen400, true},
+		{"(orientation: landscape)", print800, false},
+		{"(hover: hover)", print800, false}, // unknown feature: not all
+		{"(width)", print800, true},
+		{"not (max-width: 600px)", print800, true},
+	}
+	for _, tt := range tests {
+		if got := tt.env.matches(parseMediaQueryList(tt.q)); got != tt.want {
+			t.Errorf("matches(%q, %+v) = %v, want %v", tt.q, tt.env, got, tt.want)
+		}
+	}
+}
+
+func TestMediaBlocksApply(t *testing.T) {
+	src := `<style>
+		p { color: #111111 }
+		@media print { p { color: #222222 } }
+		@media screen { p { color: #333333 } }
+		@media (max-width: 600px) { p { font-size: 20pt } }
+		@media print { @media (min-width: 100px) { p { text-decoration: underline } } }
+	</style><p>x</p>`
+	computeWith := func(env Media) *Style {
+		doc, err := dom.Parse(strings.NewReader(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		styles := ComputeStylesOpts(doc, SheetsOf(doc.StylesheetText), nil, ComputeOptions{Media: env})
+		return styles.Style(find(doc.Body, "p"))
+	}
+	p := computeWith(Media{Type: "print", Width: 800, Height: 1000})
+	if p.Color != mustColor(t, "#222222") {
+		t.Errorf("print color = %v, want #222222", p.Color)
+	}
+	if p.TextDecoration != "underline" {
+		t.Errorf("nested @media did not apply: %q", p.TextDecoration)
+	}
+	s := computeWith(Media{Type: "screen", Width: 400, Height: 300})
+	if s.Color != mustColor(t, "#333333") {
+		t.Errorf("screen color = %v, want #333333", s.Color)
+	}
+	if s.FontSize.Value != 20 {
+		t.Errorf("max-width font-size = %v, want 20", s.FontSize.Value)
+	}
+}
+
+func TestMediaAttributeFiltersSheet(t *testing.T) {
+	doc, err := dom.Parse(strings.NewReader(`<style media="screen">p { color: #333333 }</style><style media="print">p { color: #222222 }</style><p>x</p>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheets, err := ResolveSheets(doc, "", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	styles := ComputeStylesOpts(doc, sheets, nil, ComputeOptions{Media: Media{Type: "print", Width: 800}})
+	if got := styles.Style(find(doc.Body, "p")).Color; got != mustColor(t, "#222222") {
+		t.Errorf("print color = %v, want #222222 (screen sheet must be skipped)", got)
+	}
+}

@@ -30,6 +30,8 @@ type SheetRef struct {
 	Href string
 	// Text is the contents of a <style> element; empty for a link.
 	Text string
+	// Media is the media attribute; empty means all media.
+	Media string
 }
 
 // ScriptRef is one <script> element, recorded in document order. Script
@@ -146,7 +148,13 @@ func Parse(r io.Reader) (*Document, error) {
 						}
 					}
 					doc.StylesheetText = append(doc.StylesheetText, sb.String())
-					doc.Sheets = append(doc.Sheets, SheetRef{Text: sb.String()})
+					ref := SheetRef{Text: sb.String()}
+					for _, a := range c.Attr {
+						if strings.ToLower(a.Key) == "media" {
+							ref.Media = strings.TrimSpace(a.Val)
+						}
+					}
+					doc.Sheets = append(doc.Sheets, ref)
 					continue
 				case "script":
 					ref := ScriptRef{}
@@ -181,7 +189,7 @@ func Parse(r io.Reader) (*Document, error) {
 					doc.Frameset = n
 				}
 				if c.Data == "link" && isStylesheetLink(n.Attr) {
-					doc.Sheets = append(doc.Sheets, SheetRef{Href: strings.TrimSpace(n.Attr["href"])})
+					doc.Sheets = append(doc.Sheets, SheetRef{Href: strings.TrimSpace(n.Attr["href"]), Media: strings.TrimSpace(n.Attr["media"])})
 				}
 				if parent != nil {
 					parent.Children = append(parent.Children, n)

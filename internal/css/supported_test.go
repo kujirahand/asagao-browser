@@ -17,13 +17,16 @@ func TestWarnings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ComputeStylesW(doc, sheets, w)
+	ComputeStylesOpts(doc, sheets, w, ComputeOptions{Media: DefaultMedia()})
 	got := w.Sorted()
 	counts := map[string]int{}
 	for _, v := range got {
 		counts[v.Kind+":"+v.Key] = v.Count
 	}
-	for k, n := range map[string]int{"css-at-rule:@media": 1, "css-at-rule:@import": 1, "css-value:display: grid": 1, "html-attribute:td[align]": 1} {
+	// @media print now matches the print environment, so its inner rule
+	// is parsed and the unknown property inside it is reported instead of
+	// the at-rule itself.
+	for k, n := range map[string]int{"css-property:nope": 1, "css-at-rule:@import": 1, "css-value:display: grid": 1, "html-attribute:td[align]": 1} {
 		if counts[k] != n {
 			t.Errorf("%s: %+v", k, got)
 		}

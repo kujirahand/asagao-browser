@@ -107,6 +107,15 @@ func parseSheet(src string) []rule {
 }
 
 func parseSheetW(src string, w *warn.Collector) ([]rule, Page) {
+	return parseSheetEnv(src, w, nil)
+}
+
+// parseSheetEnv parses one stylesheet. When env is non-nil, @media
+// blocks are evaluated against it and matching blocks contribute their
+// rules in source order (a @page inside @media is not read, as
+// documented); with a nil env, @media is skipped with a warning, as
+// before.
+func parseSheetEnv(src string, w *warn.Collector, env *Media) ([]rule, Page) {
 	s := stripComments(src)
 	var rules []rule
 	var page Page
@@ -152,6 +161,11 @@ func parseSheetW(src string, w *warn.Collector) ([]rule, Page) {
 			// Nested margin boxes are skipped inside parsePageBody.
 			if isPlainPage(prelude) {
 				page.merge(parsePageBody(body))
+			} else if env != nil && atKeyword(prelude) == "@media" {
+				if env.matches(parseMediaQueryList(prelude[len("@media"):])) {
+					inner, _ := parseSheetEnv(body, w, env)
+					rules = append(rules, inner...)
+				}
 			} else {
 				warnAtRule(w, atKeyword(prelude))
 			}

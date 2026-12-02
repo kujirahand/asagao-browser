@@ -40,7 +40,7 @@ func TestResolveSheetsAppliesExternalCSS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	styles := ComputeStyles(doc, sheets)
+	styles := ComputeStylesOpts(doc, sheets, nil, ComputeOptions{Media: DefaultMedia()})
 	p := findTag(doc.Body, "p")
 	if p == nil {
 		t.Fatal("no <p> found")
@@ -66,7 +66,7 @@ func TestResolveSheetsDocumentOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	styles := ComputeStyles(doc, sheets)
+	styles := ComputeStylesOpts(doc, sheets, nil, ComputeOptions{Media: DefaultMedia()})
 	p := findTag(doc.Body, "p")
 	if got := styles.Style(p).FontSize.Resolve(12, 12, 0); got != 10 {
 		t.Fatalf("font-size = %v, want 10 (the later <style> wins)", got)
@@ -133,7 +133,7 @@ func TestResolveSheetsConfinement(t *testing.T) {
 			t.Errorf("href %q outside baseDir was read by default", href)
 		}
 		sheets, err := ResolveSheets(doc, base, base, true)
-		if err != nil || len(sheets) != 1 || !strings.Contains(sheets[0], "32pt") {
+		if err != nil || len(sheets) != 1 || !strings.Contains(sheets[0].Text, "32pt") {
 			t.Errorf("href %q with allowExternal: %v, %v", href, sheets, err)
 		}
 	}

@@ -130,7 +130,17 @@ func layoutFrameDoc(src, dir string, fonts *text.FontSet, opt Options, scale, w,
 	if err != nil {
 		return nil, err
 	}
-	pages, err := Layout(doc, css.ComputeStylesW(doc, sheets, opt.Warn), fonts, Options{
+	mediaType := "print"
+	if opt.Continuous {
+		mediaType = "screen"
+	}
+	// The media size is the frame's layout viewport in CSS pixels:
+	// Layout divides the page size by scale, so the media features
+	// must be evaluated against the same scaled size.
+	frameStyles := css.ComputeStylesOpts(doc, sheets, opt.Warn, css.ComputeOptions{Media: css.Media{
+		Type: mediaType, Width: w / 0.75 / scale, Height: h / 0.75 / scale,
+	}})
+	pages, err := Layout(doc, frameStyles, fonts, Options{
 		// Layout divides the page size by scale again, giving a virtual
 		// page of exactly the cell size.
 		Warn:       opt.Warn,

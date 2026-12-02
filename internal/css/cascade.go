@@ -112,10 +112,27 @@ func ComputeStyles(doc *dom.Document, stylesheetText []string) *Computed {
 }
 
 func ComputeStylesW(doc *dom.Document, stylesheetText []string, w *warn.Collector) *Computed {
+	return ComputeStylesOpts(doc, SheetsOf(stylesheetText), w, ComputeOptions{Media: DefaultMedia()})
+}
+
+// ComputeOptions carries the environment stylesheets are evaluated
+// against.
+type ComputeOptions struct {
+	Media Media
+}
+
+// ComputeStylesOpts is ComputeStylesW with resolved Sheets (each may
+// carry a media attribute) and an explicit media environment. Sheets
+// whose media attribute does not match the environment are skipped, and
+// @media blocks are evaluated against it.
+func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opts ComputeOptions) *Computed {
 	c := &Computed{styles: map[*dom.Node]*Style{}}
 	var author []rule
-	for _, t := range stylesheetText {
-		rules, pg := parseSheetW(t, w)
+	for _, sh := range sheets {
+		if sh.Media != "" && !opts.Media.matches(parseMediaQueryList(sh.Media)) {
+			continue
+		}
+		rules, pg := parseSheetEnv(sh.Text, w, &opts.Media)
 		author = append(author, rules...)
 		c.Page.merge(pg)
 	}

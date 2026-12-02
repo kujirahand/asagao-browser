@@ -876,7 +876,9 @@ func layoutPage(doc *dom.Document, baseDir string, fonts *text.FontSet, continuo
 		return nil, nil, err
 	}
 	wc := &warn.Collector{}
-	styles := css.ComputeStylesW(doc, sheets, wc)
+	styles := css.ComputeStylesOpts(doc, sheets, wc, css.ComputeOptions{Media: css.Media{
+		Type: "screen", Width: a4Width / 0.75, Height: a4Height / 0.75,
+	}})
 	lay := layout.Options{
 		Warn:       wc,
 		PageWidth:  a4Width,  // A4

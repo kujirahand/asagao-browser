@@ -245,3 +245,28 @@ func firstText(t *testing.T, pdf []byte) (float64, float64) {
 	t.Fatal("text position not found")
 	return 0, 0
 }
+
+func TestPageRuleIgnoresScreenOnlySheet(t *testing.T) {
+	skipWithoutFonts(t)
+	// A @page rule inside a media="screen" sheet must not change the
+	// printed page size, whichever order the sheets appear in.
+	for _, html := range []string{
+		`<style media="screen">@page { size: A6 }</style><style>@page { size: A5 }</style><p>X</p>`,
+		`<style>@page { size: A5 }</style><style media="screen">@page { size: A6 }</style><p>X</p>`,
+		`<style media="screen">@page { size: A6 }</style><p>X</p>`,
+	} {
+		var buf bytes.Buffer
+		if err := html2pdf.Convert([]byte(html), &buf, nil); err != nil {
+			t.Fatalf("convert: %v", err)
+		}
+		w, h := mediaSize(t, buf.Bytes())
+		wantW, wantH := 419.53, 595.28 // A5; the third case has no print @page but defaults to A4 below
+		if strings.Contains(html, "size: A5") {
+			if math.Abs(w-wantW) > 0.02 || math.Abs(h-wantH) > 0.02 {
+				t.Errorf("MediaBox = %v x %v, want A5 (screen @page leaked)", w, h)
+			}
+		} else if math.Abs(w-595.28) > 0.02 || math.Abs(h-841.89) > 0.02 {
+			t.Errorf("MediaBox = %v x %v, want default A4 (screen @page leaked)", w, h)
+		}
+	}
+}
