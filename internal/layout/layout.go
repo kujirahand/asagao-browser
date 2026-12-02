@@ -523,6 +523,9 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	rx, ry := boxRadii(st, boxW, bottom-top)
 	l.finishBackground(st, colorSlot, imageSlot, boxX, top, boxW, bottom-top, bm, rx, ry)
 	l.drawBorders(st, bm, boxX, top, boxW, bottom-top, rx, ry)
+	if n.Tag == "a" && n.Attr["href"] != "" && boxW > 0 && bottom-top > 0 {
+		l.emit(prim{kind: pLink, x: boxX, y: top, w: boxW, h: bottom - top, text: n.Attr["href"], node: n})
+	}
 	hasBorder := bm.b[css.Top]+bm.b[css.Right]+bm.b[css.Bottom]+bm.b[css.Left] > 0
 	hasBg := st.BackgroundColor != nil || st.BackgroundImage != ""
 	// A bordered or filled box, or one with page-break-inside: avoid, that
@@ -599,7 +602,7 @@ func (l *layouter) iframeW(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 		l.emit(prim{kind: pFrame, x: ox, y: oy, w: contentW, h: contentH, items: fp.Items})
 		links, targets := frameNav(fp, ox, oy, contentW, contentH)
 		for _, lk := range links {
-			l.emit(prim{kind: pLink, text: lk.Href, x: lk.X, y: lk.Y, w: lk.W, h: lk.H})
+			l.emit(prim{kind: pLink, text: lk.Href, x: lk.X, y: lk.Y, w: lk.W, h: lk.H, node: lk.Node})
 		}
 		for _, t := range targets {
 			if t.ID != "" {

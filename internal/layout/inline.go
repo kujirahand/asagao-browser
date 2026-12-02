@@ -79,10 +79,11 @@ type seg struct {
 	// bg is the background color of the innermost inline ancestor that has
 	// one, or nil. background-color is not inherited by the cascade, so
 	// collect tracks it separately for the inline background painting.
-	bg   *css.Color
-	href string
-	id   string
-	node *dom.Node // the control for segCtrl
+	bg       *css.Color
+	href     string
+	linkNode *dom.Node
+	id       string
+	node     *dom.Node // the control for segCtrl
 }
 
 type imgBox struct {
@@ -101,9 +102,10 @@ type cellr struct {
 	st   *css.Style
 	img  *imgBox
 	ctrl *ctrlBox
-	bg   *css.Color // inline background from seg, nil for none
-	href string
-	id   string
+	bg       *css.Color // inline background from seg, nil for none
+	href     string
+	linkNode *dom.Node
+	id       string
 }
 
 type para struct {
@@ -112,13 +114,13 @@ type para struct {
 }
 
 // collect appends the inline content of n to out.
-func (l *layouter) collect(n *dom.Node, out *[]seg) { l.collectBg(n, out, nil, "", "") }
+func (l *layouter) collect(n *dom.Node, out *[]seg) { l.collectBg(n, out, nil, "", nil, "") }
 
 // collectBg is collect with the inline background in effect at n: the
 // background color of the nearest inline ancestor that sets one. A
 // block-level element's own background is painted by the block code, so it
 // does not become the inline background of its children.
-func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href, id string) {
+func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string, linkNode *dom.Node, id string) {
 	if n.IsText() {
 		if l.pendingID != "" && strings.TrimSpace(n.Text) != "" {
 			// An empty anchor such as <a id="x"></a> has no glyphs of its
@@ -128,7 +130,7 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href, id st
 			}
 			l.pendingID = ""
 		}
-		*out = append(*out, seg{kind: segText, text: n.Text, st: l.styles.Style(n), bg: bg, href: href, id: id})
+		*out = append(*out, seg{kind: segText, text: n.Text, st: l.styles.Style(n), bg: bg, href: href, linkNode: linkNode, id: id})
 		return
 	}
 	st := l.styles.Style(n)
@@ -149,16 +151,17 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href, id st
 	}
 	if n.Tag == "a" {
 		href = n.Attr["href"]
+		linkNode = n
 	}
 	switch n.Tag {
 	case "br":
 		*out = append(*out, seg{kind: segBr, st: st})
 		return
 	case "img":
-		*out = append(*out, seg{kind: segImg, text: n.Attr["src"], st: st, bg: bg, href: href, id: id})
+		*out = append(*out, seg{kind: segImg, text: n.Attr["src"], st: st, bg: bg, href: href, linkNode: linkNode, id: id})
 		return
 	case "input", "select", "textarea", "button":
-		*out = append(*out, seg{kind: segCtrl, node: n, st: st, bg: bg, href: href, id: id})
+		*out = append(*out, seg{kind: segCtrl, node: n, st: st, bg: bg, href: href, linkNode: linkNode, id: id})
 		return
 	case "iframe":
 		// Only a block-level iframe is drawn (see flow); its fallback
@@ -172,7 +175,7 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href, id st
 		bg = st.BackgroundColor
 	}
 	for _, c := range n.Children {
-		l.collectBg(c, out, bg, href, id)
+		l.collectBg(c, out, bg, href, linkNode, id)
 	}
 	if block {
 		*out = append(*out, seg{kind: segSoft, st: st})
@@ -425,11 +428,11 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 			for _, r := range s.text {
 				if isSpace(r) {
 					if len(cur) > 0 && cur[len(cur)-1].r != ' ' {
-						cur = append(cur, cellr{r: ' ', st: s.st, bg: s.bg, href: s.href, id: s.id})
+						cur = append(cur, cellr{r: ' ', st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id})
 					}
 					continue
 				}
-				cur = append(cur, cellr{r: r, st: s.st, bg: s.bg, href: s.href, id: s.id})
+				cur = append(cur, cellr{r: r, st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id})
 			}
 		case segBr:
 			out = append(out, para{cells: cur, endSt: s.st})
@@ -441,11 +444,11 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 			cur = nil
 		case segImg:
 			if box := l.imageBox(s.st, s.text, cw); box != nil {
-				cur = append(cur, cellr{r: objChar, st: s.st, img: box, bg: s.bg, href: s.href, id: s.id})
+				cur = append(cur, cellr{r: objChar, st: s.st, img: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id})
 			}
 		case segCtrl:
 			if box := l.controlBox(s.node, s.st, cw); box != nil {
-				cur = append(cur, cellr{r: objChar, st: s.st, ctrl: box, bg: s.bg, href: s.href, id: s.id})
+				cur = append(cur, cellr{r: objChar, st: s.st, ctrl: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id})
 			}
 		}
 	}
@@ -623,13 +626,14 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 	lx := x0
 	for i := 0; i < len(cells); {
 		href := cells[i].href
+		linkNode := cells[i].linkNode
 		j, width := i, 0.0
-		for j < len(cells) && cells[j].href == href {
+		for j < len(cells) && cells[j].href == href && cells[j].linkNode == linkNode {
 			width += adv[j]
 			j++
 		}
 		if href != "" && width > 0 {
-			l.emit(prim{kind: pLink, x: lx, y: y, w: width, h: asc + desc, text: href})
+			l.emit(prim{kind: pLink, x: lx, y: y, w: width, h: asc + desc, text: href, node: linkNode})
 		}
 		lx += width
 		i = j

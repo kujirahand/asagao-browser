@@ -168,6 +168,41 @@ func TestFloatedLinkPreservesHref(t *testing.T) {
 	if len(pages[0].Links) != 1 || pages[0].Links[0].Href != "https://example.test/next" {
 		t.Fatalf("links = %+v, want 1 link to https://example.test/next", pages[0].Links)
 	}
+	lk := pages[0].Links[0]
+	if lk.Node == nil || lk.Node.Tag != "a" {
+		t.Errorf("link node = %+v, want <a>", lk.Node)
+	}
+	if lk.X < pages[0].Width/2 || lk.W <= 0 || lk.H <= 0 {
+		t.Errorf("right-floated link rect = (%v,%v,%v,%v), want on the right with positive size", lk.X, lk.Y, lk.W, lk.H)
+	}
+}
+
+func TestBlockAndInlineLinkNodes(t *testing.T) {
+	pages := run(t, `<body style="margin:0">`+
+		`<a href="https://example.test/block" style="display:block">Block</a>`+
+		`<p style="margin:0"><a href="https://example.test/inline">Inline</a></p>`+
+		`<p style="margin:0"><a href="https://example.test/childfloat"><span style="float:right">RF</span></a></p>`+
+		`</body>`)
+	want := []string{
+		"https://example.test/block",
+		"https://example.test/inline",
+		"https://example.test/childfloat",
+	}
+	if len(pages[0].Links) != len(want) {
+		t.Fatalf("links = %+v, want %d links", pages[0].Links, len(want))
+	}
+	for i, href := range want {
+		lk := pages[0].Links[i]
+		if lk.Href != href {
+			t.Errorf("link[%d].Href = %q, want %q", i, lk.Href, href)
+		}
+		if lk.Node == nil || lk.Node.Tag != "a" {
+			t.Errorf("link[%d].Node = %+v, want <a>", i, lk.Node)
+		}
+		if lk.W <= 0 || lk.H <= 0 {
+			t.Errorf("link[%d] size = (%v, %v), want positive", i, lk.W, lk.H)
+		}
+	}
 }
 
 func TestInlineFloatInTableCellHasWidth(t *testing.T) {

@@ -430,3 +430,35 @@ func TestFlexColumnReverseFixedHeight(t *testing.T) {
 		t.Errorf("rects = %+v, want A at the bottom, B above it", rs)
 	}
 }
+
+func TestFlexItemLinks(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="display:flex">`+
+		`<a href="https://example.test/home" style="display:inline-flex"><span>Home</span></a>`+
+		`<a href="https://example.test/search" style="margin-left:auto">Search</a>`+
+		`</div><div style="display:flex">`+
+		`<a href="https://example.test/floated" style="float:right">Right</a>`+
+		`</div></body>`)
+	if len(pages[0].Links) != 3 {
+		t.Fatalf("links = %+v, want 3 links", pages[0].Links)
+	}
+	want := []string{
+		"https://example.test/home",
+		"https://example.test/search",
+		"https://example.test/floated",
+	}
+	for i, href := range want {
+		lk := pages[0].Links[i]
+		if lk.Href != href {
+			t.Errorf("link[%d].Href = %q, want %q", i, lk.Href, href)
+		}
+		if lk.Node == nil || lk.Node.Tag != "a" {
+			t.Errorf("link[%d].Node = %+v, want <a>", i, lk.Node)
+		}
+		if lk.W <= 0 || lk.H <= 0 {
+			t.Errorf("link[%d] size = (%v, %v), want positive", i, lk.W, lk.H)
+		}
+	}
+	if pages[0].Links[1].X < pages[0].Width/2 {
+		t.Errorf("margin-left:auto link x = %v, want on the right side of page width %v", pages[0].Links[1].X, pages[0].Width)
+	}
+}
