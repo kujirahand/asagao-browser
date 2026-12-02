@@ -40,7 +40,7 @@ PDF
 |---|---|
 | `internal/dom` | HTML をパースし、スタイル適用済みの文書ツリーを構築する（将来 `x/net/html` を利用） |
 | `internal/css` | CSS のパース、セレクタマッチング、カスケード、計算済みスタイルの生成 |
-| `internal/text` | フォントの読み込み・計測、文字列の整形（折り返し・禁則処理） |
+| `internal/text` | フォントの読み込み・計測、文字列の整形（折り返し・禁則処理）。sbix 形式のカラー絵文字フォント（Apple Color Emoji）をビットマップとして読む。描画するのはブラウザの画面表示（`giobackend`）だけで、PDF/PNG 出力では引き続きグリフ欠落になる |
 | `internal/warn` | 任意の警告集計。`internal/css/supported.go` に対応 CSS と効果のない属性を列挙 |
 | `internal/layout` | ボックスツリーの生成、ブロック/テーブルレイアウト、ページネーション |
 | `internal/pagesetup` | ページ寸法と余白を解決し、レイアウト後にヘッダーとフッターを追加する |

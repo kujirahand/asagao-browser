@@ -293,7 +293,7 @@ func (r *Renderer) Layout(p *Parsed) (*Document, error) {
 
 	canvas := canvasColor(doc, styles)
 	b := &builder{fonts: fonts, rootDir: baseDir, canvas: canvas,
-		glyphs: map[glyphKey][]text.Segment{}, images: map[string]paint.ImageOp{},
+		glyphs: map[glyphKey][]text.Segment{}, images: map[string]paint.ImageOp{}, emojiOps: map[*text.EmojiGlyph]paint.ImageOp{},
 		svgSrc: map[string]svgSource{}}
 	out := &Document{Targets: map[string]Target{}, DOM: doc, Session: p.Session, Background: canvas}
 	for i, p := range pages {
@@ -331,8 +331,10 @@ type builder struct {
 	canvas  color.NRGBA
 	glyphs  map[glyphKey][]text.Segment
 	images  map[string]paint.ImageOp
-	svgSrc  map[string]svgSource
-	clips   []clip.Stack
+	// emojiOps caches the image op of each color emoji bitmap.
+	emojiOps map[*text.EmojiGlyph]paint.ImageOp
+	svgSrc   map[string]svgSource
+	clips    []clip.Stack
 }
 
 // detectStandaloneImage reports whether data is a standalone image
@@ -646,8 +648,24 @@ func (b *builder) textItem(ops *op.Ops, it layout.TextItem) {
 	col := toNRGBA(it.Color)
 	var p clip.Path
 	started := false
+	flush := func() {
+		if started {
+			p.Close()
+			paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
+			started = false
+		}
+	}
 	for _, ch := range it.Text {
 		if ch < 0x20 {
+			continue
+		}
+		if text.IsEmojiJoiner(ch) {
+			continue
+		}
+		if em := b.fonts.EmojiFor(face, ch); em != nil {
+			flush()
+			b.emojiGlyph(ops, em.Glyph(ch), penX, it.Y, it.Size)
+			penX += em.Advance(ch, it.Size)
 			continue
 		}
 		gid := face.GlyphID(ch)
@@ -687,15 +705,37 @@ func (b *builder) textItem(ops *op.Ops, it layout.TextItem) {
 		}
 		penX += face.Advance(ch, it.Size)
 	}
-	if started {
-		p.Close()
-		paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
-	}
+	flush()
 	if it.Underline {
-		w := face.Measure(it.Text, it.Size)
+		w := penX - it.X
 		th := max(it.Size/18, 0.5)
 		b.fillRect(ops, it.X, it.Y+it.Size*0.12, w, th, col)
 	}
+}
+
+// emojiGlyph draws a color emoji bitmap with its pen position at (x, baseline)
+// for text of the given size.
+func (b *builder) emojiGlyph(ops *op.Ops, g *text.EmojiGlyph, x, baseline, size float64) {
+	bd := g.Image.Bounds()
+	iw, ih := bd.Dx(), bd.Dy()
+	if iw == 0 || ih == 0 || g.PPEM <= 0 {
+		return
+	}
+	io, ok := b.emojiOps[g]
+	if !ok {
+		io = paint.NewImageOp(g.Image)
+		io.Filter = paint.FilterLinear
+		b.emojiOps[g] = io
+	}
+	sc := size / g.PPEM
+	left := x + g.OriginX*sc
+	top := baseline - (g.OriginY+float64(ih))*sc
+	off := op.Affine(f32.Affine2D{}.Offset(f32.Pt(float32(left), float32(top)))).Push(ops)
+	scale := op.Affine(f32.Affine2D{}.Scale(f32.Pt(0, 0), f32.Pt(float32(sc), float32(sc)))).Push(ops)
+	io.Add(ops)
+	paint.PaintOp{}.Add(ops)
+	scale.Pop()
+	off.Pop()
 }
 
 // svgRasterSize picks the rasterization size for an SVG shown
@@ -900,6 +940,7 @@ func layoutPage(doc *dom.Document, baseDir string, fonts *text.FontSet, continuo
 		PageWidth:  a4Width,  // A4
 		PageHeight: a4Height, // A4 fallback for empty documents and framesets
 		Continuous: continuous,
+		ColorEmoji: true,
 		BaseDir:    baseDir,
 		RootDir:    baseDir,
 	}

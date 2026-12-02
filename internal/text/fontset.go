@@ -42,6 +42,9 @@ type FontSet struct {
 	useMu sync.Mutex
 	used  map[useKey]bool
 
+	emojiOnce sync.Once
+	emoji     *EmojiFont // color emoji font, found on first use; nil if none
+
 	monoMu   sync.Mutex
 	monoDone [4]bool // cached per weight and slant
 	mono     [4]*Face
@@ -522,8 +525,8 @@ func styleScore(f *Face, weight string) int {
 	}
 	plain := sub == weight ||
 		(weight == "regular" && (sub == "" || sub == "book" || sub == "roman" ||
-			strings.HasPrefix(sub, "regular "))) ||
-		(weight == "bold" && strings.HasPrefix(sub, "bold "))
+			strings.HasPrefix(sub, "regular ") || sub == "w3")) ||
+		(weight == "bold" && (strings.HasPrefix(sub, "bold ") || sub == "w6"))
 	if plain {
 		return sc
 	}
