@@ -16,8 +16,19 @@ type Fonts struct{ Regular, Bold *Face }
 const maxScanDepth = 4
 
 var (
-	regularNames = []string{"NotoSansCJK-Regular.ttc", "NotoSansJP-Regular.ttf"}
-	boldNames    = []string{"NotoSansCJK-Bold.ttc", "NotoSansJP-Bold.ttf"}
+	regularNames = []string{
+		"NotoSansCJK-Regular.ttc",
+		"NotoSansJP-Regular.ttf",
+		// macOS の日本語標準フォント（ファイル名が NFD で返る場合があるため NFC/NFD 両方を並べる）
+		"ヒラギノ角ゴシック W3.ttc",
+		"ヒラキ\u3099ノ角コ\u3099シック W3.ttc",
+	}
+	boldNames = []string{
+		"NotoSansCJK-Bold.ttc",
+		"NotoSansJP-Bold.ttf",
+		"ヒラギノ角ゴシック W6.ttc",
+		"ヒラキ\u3099ノ角コ\u3099シック W6.ttc",
+	}
 )
 
 // DefaultFontDirs returns the operating system's standard font directories,
@@ -106,8 +117,20 @@ func isBoldName(base string) bool { return strings.Contains(strings.ToLower(base
 
 func isCJKName(base string) bool { return strings.Contains(strings.ToLower(base), "cjk") }
 
-// hasJapaneseGlyphs reports whether f can render Japanese text (checked via 'あ').
-func hasJapaneseGlyphs(f *Face) bool { return f.GlyphID('あ') != 0 }
+// hasJapaneseGlyphs reports whether f can render Japanese and ASCII text
+// (checked via 'あ', '漢', and 'A'). Checking both cmap coverage and non-empty
+// glyph outlines excludes partial/symbol fonts such as macOS's
+// CJKSymbolsFallback.ttc, which matches isCJKName and contains 'あ' but lacks
+// kanji and ASCII glyphs.
+func hasJapaneseGlyphs(f *Face) bool {
+	for _, r := range []rune{'あ', '漢', 'A'} {
+		gid := f.GlyphID(r)
+		if gid == 0 || len(f.GlyphOutline(gid)) == 0 {
+			return false
+		}
+	}
+	return true
+}
 
 // firstLoadable loads the first file whose base name satisfies match and
 // whose face satisfies ok (nil accepts any face).
