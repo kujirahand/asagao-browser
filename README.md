@@ -154,7 +154,9 @@ asagao-render page.html -format dom -o -        # DOM after the scripts ran
   white.
 - `-debug` wraps each SVG item in `<g data-item-index data-item-type>`
   (plus `data-text` for text) and adds details such as the form control of
-  an item to the text and JSON lists.
+  an item to the text and JSON lists. The source line and element path of
+  an item go to the SVG as `data-src-line` and `data-node-path`, to the
+  text list as `@L<line> <path>`, and to the JSON as `source` (always).
 - The page is laid out as one continuous page, as in the viewer.
 
 `html2pdf` can also write SVG with `-format svg` (one file per page,

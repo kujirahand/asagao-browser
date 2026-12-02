@@ -85,6 +85,7 @@ type seg struct {
 	id       string
 	node     *dom.Node // the control for segCtrl
 	label    *dom.Node // the <label> a segText sits in, or nil
+	src      *dom.Node // the text node of a segText, or the element of a segImg
 }
 
 type imgBox struct {
@@ -108,6 +109,7 @@ type cellr struct {
 	linkNode *dom.Node
 	id       string
 	label    *dom.Node // the <label> a text cell sits in, or nil
+	src      *dom.Node // text node or image element the cell came from
 }
 
 // labelOf returns the nearest <label> ancestor of n, or nil.
@@ -142,7 +144,7 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string
 			}
 			l.pendingID = ""
 		}
-		*out = append(*out, seg{kind: segText, text: n.Text, st: l.styles.Style(n), bg: bg, href: href, linkNode: linkNode, id: id, label: labelOf(n)})
+		*out = append(*out, seg{kind: segText, text: n.Text, st: l.styles.Style(n), bg: bg, href: href, linkNode: linkNode, id: id, label: labelOf(n), src: n})
 		return
 	}
 	st := l.styles.Style(n)
@@ -170,7 +172,7 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string
 		*out = append(*out, seg{kind: segBr, st: st})
 		return
 	case "img":
-		*out = append(*out, seg{kind: segImg, text: n.Attr["src"], st: st, bg: bg, href: href, linkNode: linkNode, id: id})
+		*out = append(*out, seg{kind: segImg, text: n.Attr["src"], st: st, bg: bg, href: href, linkNode: linkNode, id: id, src: n})
 		return
 	case "input", "select", "textarea", "button", "progress", "meter":
 		*out = append(*out, seg{kind: segCtrl, node: n, st: st, bg: bg, href: href, linkNode: linkNode, id: id})
@@ -440,11 +442,11 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 			for _, r := range s.text {
 				if isSpace(r) {
 					if len(cur) > 0 && cur[len(cur)-1].r != ' ' {
-						cur = append(cur, cellr{r: ' ', st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, label: s.label})
+						cur = append(cur, cellr{r: ' ', st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, label: s.label, src: s.src})
 					}
 					continue
 				}
-				cur = append(cur, cellr{r: r, st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, label: s.label})
+				cur = append(cur, cellr{r: r, st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, label: s.label, src: s.src})
 			}
 		case segBr:
 			out = append(out, para{cells: cur, endSt: s.st})
@@ -456,7 +458,7 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 			cur = nil
 		case segImg:
 			if box := l.imageBox(s.st, s.text, cw); box != nil {
-				cur = append(cur, cellr{r: objChar, st: s.st, img: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id})
+				cur = append(cur, cellr{r: objChar, st: s.st, img: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src})
 			}
 		case segCtrl:
 			if box := l.controlBox(s.node, s.st, cw); box != nil {
@@ -685,7 +687,7 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 	for i := 0; i < len(cells); {
 		c := cells[i]
 		if c.img != nil {
-			l.emit(prim{kind: pImage, x: cx, y: baseline - c.img.h, w: c.img.w, h: c.img.h, src: c.img.path, dir: c.img.dir})
+			l.emit(prim{kind: pImage, x: cx, y: baseline - c.img.h, w: c.img.w, h: c.img.h, src: c.img.path, dir: c.img.dir, from: c.src})
 			cx += adv[i]
 			i++
 			continue
@@ -714,7 +716,7 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 		ul := c.st.TextDecoration == "underline"
 		if ul || strings.TrimSpace(s) != "" {
 			l.emit(prim{kind: pText, x: cx, y: baseline, text: s, size: c.st.FontSize.Value,
-				bold: c.st.Bold(), italic: c.st.Italic(), face: face, color: c.st.Color, underline: ul})
+				bold: c.st.Bold(), italic: c.st.Italic(), face: face, color: c.st.Color, underline: ul, from: c.src})
 		}
 		cx += w
 		i = j

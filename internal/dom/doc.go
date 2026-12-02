@@ -2,6 +2,7 @@
 package dom
 
 import (
+	"bytes"
 	"io"
 	"strings"
 
@@ -18,6 +19,10 @@ type Node struct {
 	Parent   *Node
 	// Text is the character data of a text node.
 	Text string
+	// Line is the source line (1-based) of the element's start tag; a text
+	// node has the line of its parent. 0 means unknown, as for nodes the
+	// parser added or a script created.
+	Line int
 }
 
 // IsText reports whether n is a text node.
@@ -107,11 +112,16 @@ func isStylesheetLink(attr map[string]string) bool {
 func Parse(r io.Reader) (*Document, error) {
 	// Parse as if scripting were off so that <noscript> content becomes
 	// elements; whether it shows is decided by style (see giobackend).
-	root, err := html.ParseWithOptions(r, html.ParseOptionEnableScripting(false))
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	root, err := html.ParseWithOptions(bytes.NewReader(data), html.ParseOptionEnableScripting(false))
 	if err != nil {
 		return nil, err
 	}
 	doc := &Document{}
+	var elems []*Node // elements in document order, for assignLines
 	titleFound := false
 	var walk func(h *html.Node, parent *Node)
 	walk = func(h *html.Node, parent *Node) {
@@ -211,12 +221,14 @@ func Parse(r io.Reader) (*Document, error) {
 				if parent != nil {
 					parent.Children = append(parent.Children, n)
 				}
+				elems = append(elems, n)
 				walk(c, n)
 			}
 			// Comments, doctypes, and other node types are dropped.
 		}
 	}
 	walk(root, nil)
+	assignLines(elems, data)
 	if doc.Body == nil {
 		doc.Body = &Node{Tag: "body", Attr: map[string]string{}}
 	}

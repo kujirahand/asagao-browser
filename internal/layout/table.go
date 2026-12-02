@@ -450,7 +450,7 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 	emitBlock := func(blk block, y float64, anchors bool) {
 		pos := y
 		for i := blk.start; i < blk.end; i++ {
-			l.emitBackground(rows[i].st, tx, pos, contentW, heights[i], boxm{}, [4]float64{}, [4]float64{})
+			l.emitBackground(rows[i].n, rows[i].st, tx, pos, contentW, heights[i], boxm{}, [4]float64{}, [4]float64{})
 			pos += heights[i]
 		}
 		pos = y
@@ -472,7 +472,7 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 				if id := c.n.Attr["id"]; anchors && id != "" {
 					l.emit(prim{kind: pTarget, x: cx, y: pos, w: pos, id: id})
 				}
-				l.emitBackground(c.st, cx, pos, cellW, h, c.bm, [4]float64{}, [4]float64{})
+				l.emitBackground(c.n, c.st, cx, pos, cellW, h, c.bm, [4]float64{}, [4]float64{})
 				cy := pos + c.bm.b[css.Top] + c.bm.p[css.Top] + (h-c.height)/2
 				l.noUnits++
 				l.cellFlow(c.n, c.st, cx+c.bm.b[css.Left]+c.bm.p[css.Left], cy, innerW)
@@ -554,7 +554,7 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 	}
 	bottom := yy + bm.p[css.Bottom] + bm.b[css.Bottom]
 	rx, ry := boxRadii(st, tableW, bottom-top)
-	l.finishBackground(st, colorSlot, imageSlot, left, top, tableW, bottom-top, bm, rx, ry)
+	l.finishBackground(n, st, colorSlot, imageSlot, left, top, tableW, bottom-top, bm, rx, ry)
 	l.drawBorders(st, bm, left, top, tableW, bottom-top, rx, ry)
 	// page-break-inside: avoid keeps the table whole when it fits on one
 	// page. A taller table stays in row units so it can split.
