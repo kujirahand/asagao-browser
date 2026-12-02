@@ -234,20 +234,22 @@ func parseRangeCond(s string) mediaCond {
 		}
 		return true
 	}
+	// Feature names are ASCII case-insensitive, as in CSS.
+	isWidth := func(p string) bool { return strings.EqualFold(p, "width") }
 	switch {
 	case len(parts) == 3 && isOp(parts[1]):
-		if parts[0] == "width" {
+		if isWidth(parts[0]) {
 			if !bound(parts[1], parts[2], false) {
 				c.bad = true
 			}
-		} else if parts[2] == "width" {
+		} else if isWidth(parts[2]) {
 			if !bound(parts[1], parts[0], true) {
 				c.bad = true
 			}
 		} else {
 			c.bad = true
 		}
-	case len(parts) == 5 && isOp(parts[1]) && isOp(parts[3]) && parts[2] == "width":
+	case len(parts) == 5 && isOp(parts[1]) && isOp(parts[3]) && isWidth(parts[2]):
 		if !bound(parts[1], parts[0], true) || !bound(parts[3], parts[4], false) {
 			c.bad = true
 		}

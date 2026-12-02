@@ -118,6 +118,9 @@ func TestMediaRangeSyntax(t *testing.T) {
 		{"(400px <= width < 800px)", false},
 		{"(400px < width <= 900px)", true},
 		{"(width >= 40em)", true}, // 640px
+		{"(WIDTH >= 600px)", true},  // feature names are case-insensitive
+		{"(600px <= Width)", true},  // in every position
+		{"(400px <= WIDTH <= 800px)", true},
 		{"(height >= 600px)", false}, // height features unsupported: not all
 	}
 	for _, tt := range tests {
