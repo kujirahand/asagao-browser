@@ -6,6 +6,7 @@ package form
 import (
 	"bytes"
 	"errors"
+	"mime"
 	"mime/multipart"
 	"net/textproto"
 	"net/url"
@@ -626,7 +627,10 @@ func encodeMultipart(entries []Entry, files map[int]*dom.Node, edits *Edits) (st
 				fd = edits.Files[n]
 			}
 			ct := fd.ContentType
-			if ct == "" {
+			if ct == "" || !validContentType(ct) {
+				// A content type is copied into a part header verbatim,
+				// so anything that is not a clean media type (notably
+				// one carrying CR/LF) must not reach the header.
 				ct = "application/octet-stream"
 			}
 			h := textproto.MIMEHeader{}
@@ -654,6 +658,19 @@ func encodeMultipart(entries []Entry, files map[int]*dom.Node, edits *Edits) (st
 // quoteEscaper escapes a name or file name for a quoted header parameter, as
 // the standard library's multipart writer does.
 var quoteEscaper = strings.NewReplacer("\\", "\\\\", `"`, "\\\"", "\r", "%0D", "\n", "%0A")
+
+// validContentType reports whether s is usable as a part Content-Type:
+// a media type that mime.ParseMediaType accepts and that contains no
+// control characters.
+func validContentType(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return false
+		}
+	}
+	_, _, err := mime.ParseMediaType(s)
+	return err == nil
+}
 
 // encodePlain encodes entries as text/plain: one name=value line per entry,
 // each terminated by CRLF, with no escaping.

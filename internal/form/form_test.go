@@ -491,3 +491,21 @@ func TestRadioGroupSubmitsLastCheckedOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestMultipartContentTypeInjection(t *testing.T) {
+	src := `<form method="post" enctype="multipart/form-data" action="/u"><input type="file" id="f" name="f"></form>`
+	doc := parse(t, src)
+	fnode := byID(t, doc, "f")
+	edits := &Edits{Files: map[*dom.Node]FileData{fnode: {Filename: "a.txt", ContentType: "text/plain\r\nX-Injected: yes", Data: []byte("x")}}}
+	sub, err := Build(doc, "https://example.com/", byTag(t, doc, "form"), nil, edits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(sub.Body), "X-Injected") {
+		t.Errorf("content type injected a header into the body:\n%s", sub.Body)
+	}
+	parts := readMultipart(t, sub)
+	if len(parts) != 1 || parts[0].ctype != "application/octet-stream" {
+		t.Errorf("parts = %+v, want the file part downgraded to application/octet-stream", parts)
+	}
+}
