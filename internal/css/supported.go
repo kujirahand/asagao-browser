@@ -66,7 +66,7 @@ func radius(v string) bool {
 var supported = func() map[string]valueCheck {
 	m := map[string]valueCheck{
 		"float": oneOf("none", "left", "right"), "clear": oneOf("none", "left", "right", "both"),
-		"display": oneOf("none", "block", "inline", "list-item", "table", "table-row", "table-cell", "table-row-group", "table-caption"),
+		"display": oneOf("none", "block", "inline", "list-item", "table", "table-row", "table-cell", "table-row-group", "table-caption", "flex", "inline-flex"),
 		"font-size": func(v string) bool {
 			if _, ok := fontSizeKeywords[v]; ok {
 				return true
@@ -97,6 +97,45 @@ var supported = func() map[string]valueCheck {
 			l, ok := ParseLength(v)
 			return ok && l.Value >= 0 && l.Unit != UnitPercent
 		},
+		"flex-direction": oneOf("row", "row-reverse", "column", "column-reverse"), "flex-wrap": oneOf("nowrap", "wrap", "wrap-reverse"),
+		"justify-content": oneOf("flex-start", "flex-end", "center", "space-between", "space-around", "space-evenly", "start", "end", "left", "right", "normal"),
+		"align-items":     oneOf("stretch", "flex-start", "flex-end", "center", "baseline", "start", "end", "self-start", "self-end"),
+		"align-self":      oneOf("auto", "stretch", "flex-start", "flex-end", "center", "baseline", "start", "end", "self-start", "self-end"),
+		"flex-grow":       func(v string) bool { l, ok := ParseLength(v); return ok && l.Unit == UnitNone && l.Value >= 0 },
+		"flex-shrink":     func(v string) bool { l, ok := ParseLength(v); return ok && l.Unit == UnitNone && l.Value >= 0 },
+		"flex-basis":      func(v string) bool { return v == "auto" || v == "content" || nonnegative(v) },
+		"flex": func(v string) bool {
+			if oneOf("none", "auto", "initial")(v) {
+				return true
+			}
+			nums, basis := 0, false
+			for _, p := range strings.Fields(v) {
+				if l, ok := ParseLength(p); ok && l.Unit == UnitNone && l.Value >= 0 {
+					nums++
+					continue
+				}
+				if (p == "auto" || p == "content" || nonnegative(p)) && !basis {
+					basis = true
+					continue
+				}
+				return false
+			}
+			return nums <= 2 && (nums > 0 || basis)
+		},
+		"gap": func(v string) bool {
+			parts := strings.Fields(v)
+			if len(parts) < 1 || len(parts) > 2 {
+				return false
+			}
+			for _, p := range parts {
+				if p != "normal" && !nonnegative(p) {
+					return false
+				}
+			}
+			return true
+		},
+		"row-gap":           func(v string) bool { return v == "normal" || nonnegative(v) },
+		"column-gap":        func(v string) bool { return v == "normal" || nonnegative(v) },
 		"page-break-before": oneOf("always", "page", "left", "right", "auto", "avoid"), "break-before": oneOf("always", "page", "left", "right", "auto", "avoid"),
 		"page-break-after": oneOf("always", "page", "left", "right", "auto", "avoid"), "break-after": oneOf("always", "page", "left", "right", "auto", "avoid"),
 		"page-break-inside": oneOf("auto", "avoid"), "break-inside": oneOf("auto", "avoid"),
