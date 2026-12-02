@@ -6,8 +6,11 @@ import (
 	"strings"
 	"testing"
 
+	"gioui.org/op"
+
 	"github.com/kujirahand/html2pdf-go/internal/dom"
 	"github.com/kujirahand/html2pdf-go/internal/layout"
+	"github.com/kujirahand/html2pdf-go/internal/text"
 )
 
 func TestReplacedByEditor(t *testing.T) {
@@ -108,4 +111,19 @@ func TestPageControls(t *testing.T) {
 			break
 		}
 	}
+}
+
+func TestTextItemEmptyOutlineDoesNotBreakOps(t *testing.T) {
+	fonts, err := defaultRenderer.fontSet()
+	if err != nil {
+		t.Skipf("fonts unavailable: %v", err)
+	}
+	b := &builder{
+		fonts:  fonts,
+		glyphs: map[glyphKey][]text.Segment{},
+	}
+	var ops op.Ops
+	// 空白のみのテキスト（アウトラインが空）を描いた後に別のパスを描いても panic しないこと
+	b.textItem(&ops, layout.TextItem{Text: "   ", X: 10, Y: 20, Size: 12})
+	b.textItem(&ops, layout.TextItem{Text: "hello", X: 10, Y: 40, Size: 12})
 }

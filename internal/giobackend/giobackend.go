@@ -452,7 +452,6 @@ func (b *builder) textItem(ops *op.Ops, it layout.TextItem) {
 	penX := it.X
 	col := toNRGBA(it.Color)
 	var p clip.Path
-	p.Begin(ops)
 	started := false
 	for _, ch := range it.Text {
 		if ch < 0x20 {
@@ -474,15 +473,23 @@ func (b *builder) textItem(ops *op.Ops, it layout.TextItem) {
 			case text.SegMoveTo:
 				if started {
 					p.Close()
+				} else {
+					p.Begin(ops)
+					started = true
 				}
 				p.MoveTo(tp(s.Points[0]))
-				started = true
 			case text.SegLineTo:
-				p.LineTo(tp(s.Points[0]))
+				if started {
+					p.LineTo(tp(s.Points[0]))
+				}
 			case text.SegQuadTo:
-				p.QuadTo(tp(s.Points[0]), tp(s.Points[1]))
+				if started {
+					p.QuadTo(tp(s.Points[0]), tp(s.Points[1]))
+				}
 			case text.SegCubeTo:
-				p.CubeTo(tp(s.Points[0]), tp(s.Points[1]), tp(s.Points[2]))
+				if started {
+					p.CubeTo(tp(s.Points[0]), tp(s.Points[1]), tp(s.Points[2]))
+				}
 			}
 		}
 		penX += face.Advance(ch, it.Size)
