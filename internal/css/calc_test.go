@@ -1,0 +1,211 @@
+package css
+
+import (
+	"math"
+	"testing"
+)
+
+func TestCalcResolve(t *testing.T) {
+	const fs, root, base = 10.0, 12.0, 200.0
+	tests := []struct {
+		in   string
+		want float64 // points
+	}{
+		{"calc(10px + 20px)", 22.5},
+		{"calc(10px - 4px)", 4.5},
+		{"calc(10px * 3)", 22.5},
+		{"calc(3 * 10px)", 22.5},
+		{"calc(30px / 2)", 11.25},
+		{"calc(2 * (10px + 5px))", 22.5},
+		{"calc((10px + 5px) * 2)", 22.5},
+		{"calc(10px + calc(20px * 2))", 37.5},
+		{"calc(calc(10px))", 7.5},
+		{"CALC(10PX + 20PX)", 22.5},
+		{"  calc( 10px+20px )  ", 22.5},
+		{"calc(1in + 12pt)", 84},
+		{"calc(25.4mm)", 72},
+		{"calc(2.54cm)", 72},
+		{"calc(50%)", 100},
+		{"calc(100% - 10px)", 192.5},
+		{"calc(50% - 10px)", 92.5},
+		{"calc(50% + 1em + 1rem)", 100 + 10 + 12},
+		{"calc(2em - 1rem)", 8},
+		{"calc(-10px)", -7.5},
+		{"calc(-(10px))", -7.5},
+		{"calc(10px + -5px)", 3.75},
+		{"calc(+10px)", 7.5},
+		{"calc(10px - -5px)", 11.25},
+		{"calc(100% / 4 + 2px)", 51.5},
+	}
+	for _, tt := range tests {
+		l, ok := ParseLength(tt.in)
+		if !ok {
+			t.Errorf("ParseLength(%q) failed", tt.in)
+			continue
+		}
+		if l.Unit != UnitCalc || l.Calc == nil {
+			t.Errorf("ParseLength(%q) = %+v, want UnitCalc with terms", tt.in, l)
+			continue
+		}
+		if got := l.Resolve(fs, root, base); math.Abs(got-tt.want) > 1e-9 {
+			t.Errorf("%q resolved to %v, want %v", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestCalcTerms(t *testing.T) {
+	l, ok := ParseLength("calc(10px + 2em - 1rem + 25%)")
+	if !ok || l.Calc == nil {
+		t.Fatalf("parse failed: %+v %v", l, ok)
+	}
+	want := CalcTerms{Pt: 7.5, Em: 2, Rem: -1, Pct: 25}
+	if *l.Calc != want {
+		t.Errorf("terms = %+v, want %+v", *l.Calc, want)
+	}
+}
+
+func TestCalcPureNumber(t *testing.T) {
+	tests := map[string]float64{
+		"calc(1 + 2)":         3,
+		"calc(2 * 3 - 1)":     5,
+		"calc((1 + 1) / 4)":   0.5,
+		"calc(1 - 1.5)":       -0.5,
+		"calc(calc(2) * 0.5)": 1,
+	}
+	for in, want := range tests {
+		l, ok := ParseLength(in)
+		if !ok {
+			t.Errorf("ParseLength(%q) failed", in)
+			continue
+		}
+		if l.Unit != UnitNone || l.Calc != nil || math.Abs(l.Value-want) > 1e-9 {
+			t.Errorf("ParseLength(%q) = %+v, want bare number %v", in, l, want)
+		}
+	}
+}
+
+func TestCalcInvalid(t *testing.T) {
+	bad := []string{
+		"calc()",
+		"calc( )",
+		"calc(10px * 10px)",
+		"calc(10px / 10px)",
+		"calc(10 / 10px)",
+		"calc(10px / 0)",
+		"calc(1 / 0)",
+		"calc(10px + 5)",
+		"calc(5 + 10px)",
+		"calc(10px - 5)",
+		"calc((10px + 5px)",
+		"calc(10px + 5px))",
+		"calc(10px + 5px) 3px",
+		"calc(10px 5px)",
+		"calc(10px +)",
+		"calc(* 2)",
+		"calc(10foo)",
+		"calc(10px + )",
+		"calc(abc)",
+		"calc(10px",
+		"calc(1e3px)",
+		"calc(min(1px, 2px))",
+	}
+	for _, in := range bad {
+		if l, ok := ParseLength(in); ok {
+			t.Errorf("ParseLength(%q) = %+v, want failure", in, l)
+		}
+	}
+}
+
+func TestHasPercent(t *testing.T) {
+	tests := map[string]bool{
+		"10px":                false,
+		"50%":                 true,
+		"calc(10px + 20px)":   false,
+		"calc(50% - 10px)":    true,
+		"calc(50% - 50%)":     false, // the terms cancel out
+		"calc(1em + 1rem)":    false,
+		"calc(100% / 2)":      true,
+		"calc(1 + 2)":         false,
+		"calc(10px + 0 * 5%)": false,
+	}
+	for in, want := range tests {
+		l, ok := ParseLength(in)
+		if !ok {
+			t.Errorf("ParseLength(%q) failed", in)
+			continue
+		}
+		if got := l.HasPercent(); got != want {
+			t.Errorf("HasPercent(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
+
+func TestCalcWithVar(t *testing.T) {
+	doc, styles := compute(t, `<style>.c { width: calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--p)) }</style>`+
+		`<div style="--thumb: 16px; --p: 0.5"><p class="c">x</p></div>`)
+	s := styles.Style(find(doc.Body, "p"))
+	if s.Width == nil || s.Width.Unit != UnitCalc || s.Width.Calc == nil {
+		t.Fatalf("width = %+v, want a calc length", s.Width)
+	}
+	// 8px + (100% - 16px) * 0.5 = 0px + 50% in terms of px/%: 8px - 8px + 50%.
+	want := CalcTerms{Pt: 0, Pct: 50}
+	got := *s.Width.Calc
+	if math.Abs(got.Pt-want.Pt) > 1e-9 || math.Abs(got.Pct-want.Pct) > 1e-9 || got.Em != 0 || got.Rem != 0 {
+		t.Errorf("terms = %+v, want %+v", got, want)
+	}
+	if w := s.Width.Resolve(10, 12, 300); math.Abs(w-150) > 1e-9 {
+		t.Errorf("resolved width = %v, want 150", w)
+	}
+}
+
+func TestCalcHeightPercentRejected(t *testing.T) {
+	for _, v := range []string{"50%", "calc(50%)", "calc(100% - 10px)"} {
+		doc, styles := compute(t, `<style>p { height: `+v+` }</style><p>x</p>`)
+		if s := styles.Style(find(doc.Body, "p")); s.Height != nil {
+			t.Errorf("height: %s accepted as %+v, want indefinite (nil)", v, s.Height)
+		}
+	}
+	doc, styles := compute(t, `<style>p { height: calc(10px + 2em) }</style><p>x</p>`)
+	if s := styles.Style(find(doc.Body, "p")); s.Height == nil || s.Height.Unit != UnitCalc {
+		t.Errorf("height with a percentage-free calc = %+v, want accepted", s.Height)
+	}
+}
+
+// A calc() whose terms are all non-positive is definitely negative and
+// must be rejected by the same guards that reject a plain negative
+// length (a calc Length's Value is zero, so a Value check alone would
+// let it through). A calc() with mixed signs stays accepted.
+func TestCalcNegativeGuards(t *testing.T) {
+	doc, styles := compute(t, `<style>
+		#neg { width: calc(-10px) }
+		#mixed { width: calc(-10px + 20px) }
+		#fs { font-size: calc(-2px) }
+	</style><p id="neg">a</p><p id="mixed">b</p><p id="fs">c</p>`)
+	byID := map[string]*Style{}
+	for _, n := range findAll(doc.Body, "p") {
+		byID[n.Attr["id"]] = styles.Style(n)
+	}
+	if s := byID["neg"]; s.Width != nil {
+		t.Errorf("width: calc(-10px) accepted as %+v, want rejected", s.Width)
+	}
+	if s := byID["mixed"]; s.Width == nil {
+		t.Errorf("width: calc(-10px + 20px) rejected, want accepted")
+	} else if got := s.Width.Resolve(12, 12, 0); got != 7.5 {
+		t.Errorf("width: calc(-10px + 20px) resolves to %v, want 7.5", got)
+	}
+	if s := byID["fs"]; s.FontSize.Value <= 0 {
+		t.Errorf("font-size: calc(-2px) applied (font size %v), want the default kept", s.FontSize.Value)
+	}
+}
+
+func TestCalcNotInMediaQueryOrAttributes(t *testing.T) {
+	for _, c := range []string{"min-width: calc(100px + 1px)", "max-width: calc(100px)", "width: calc(100px)"} {
+		if !parseMediaCond(c).bad {
+			t.Errorf("calc() accepted in media feature %q", c)
+		}
+	}
+	doc, styles := compute(t, `<table width="calc(10px + 5px)"><tr><td>x</td></tr></table>`)
+	if s := styles.Style(find(doc.Body, "table")); s.Width != nil {
+		t.Errorf("width attribute accepted calc: %+v", s.Width)
+	}
+}

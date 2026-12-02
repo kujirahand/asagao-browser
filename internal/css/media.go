@@ -148,7 +148,7 @@ func parseMediaCond(s string) mediaCond {
 	case "min-width":
 		c.name = "width"
 		l, ok := ParseLength(val)
-		if !ok || l.Unit == UnitPercent {
+		if !ok || l.Unit == UnitPercent || l.Unit == UnitCalc { // calc() is not accepted in media features
 			c.bad = true
 			return c
 		}
@@ -156,14 +156,14 @@ func parseMediaCond(s string) mediaCond {
 	case "max-width":
 		c.name = "width"
 		l, ok := ParseLength(val)
-		if !ok || l.Unit == UnitPercent {
+		if !ok || l.Unit == UnitPercent || l.Unit == UnitCalc { // calc() is not accepted in media features
 			c.bad = true
 			return c
 		}
 		c.hi = mediaPx(l)
 	case "width":
 		l, ok := ParseLength(val)
-		if !ok || l.Unit == UnitPercent {
+		if !ok || l.Unit == UnitPercent || l.Unit == UnitCalc { // calc() is not accepted in media features
 			c.bad = true
 			return c
 		}
@@ -215,7 +215,7 @@ func parseRangeCond(s string) mediaCond {
 	// (flip=true) to the interval.
 	bound := func(op, valStr string, flip bool) bool {
 		l, ok := ParseLength(valStr)
-		if !ok || l.Unit == UnitPercent {
+		if !ok || l.Unit == UnitPercent || l.Unit == UnitCalc { // calc() is not accepted in media features
 			return false
 		}
 		v := mediaPx(l)

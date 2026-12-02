@@ -156,7 +156,8 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		checkAttrs(n, w)
 		pfs := parent.FontSize.Value
 		if v, ok := n.Attr["width"]; ok {
-			if l, ok := ParseLength(v); ok && l.Value >= 0 {
+			// HTML attributes are not CSS: calc() is not accepted here.
+			if l, ok := ParseLength(v); ok && l.Value >= 0 && !isCalcValue(v) {
 				if l.Unit == UnitNone {
 					l.Unit = UnitPX
 				}
@@ -166,7 +167,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		if v, ok := n.Attr["height"]; ok {
 			// A percentage has no definite parent height to refer to, so
 			// only plain pixel numbers are hints.
-			if l, ok := ParseLength(v); ok && l.Value >= 0 && l.Unit == UnitNone {
+			if l, ok := ParseLength(v); ok && l.Value >= 0 && l.Unit == UnitNone && !isCalcValue(v) {
 				l.Unit = UnitPX
 				s.Height = &l
 			}

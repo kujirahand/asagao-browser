@@ -392,7 +392,7 @@ func (l *layouter) imageBox(st *css.Style, src string, cw float64) *imgBox {
 // only when allowPercent is set: width refers to the containing block, and
 // height does not.
 func usedLength(l *css.Length, fontSize, percentBase float64, allowPercent bool) (float64, bool) {
-	if l == nil || (l.Unit == css.UnitPercent && !allowPercent) {
+	if l == nil || (l.HasPercent() && !allowPercent) {
 		return 0, false
 	}
 	v := l.Resolve(fontSize, css.RootFontSize, percentBase)
@@ -803,7 +803,7 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 			// The box is as wide as it is drawn (see iframe).
 			w, _ := iframeSize(cs, cw)
 			a, b = w, w
-		} else if cs.Width != nil && cs.Width.Unit != css.UnitPercent {
+		} else if cs.Width != nil && !cs.Width.HasPercent() {
 			w := cs.Width.Resolve(cs.FontSize.Value, css.RootFontSize, cw)
 			a, b = w, w
 		}

@@ -16,7 +16,7 @@ This manual lists what html2pdf-go supports. Everything here is taken from the s
 - CSS comments (`/* ... */`) are stripped. Unknown properties and invalid values are silently ignored.
 - At-rule blocks (`@font-face`, `@keyframes`, ...) are skipped entirely, including the rules nested inside them. `@media` is the exception: matching blocks apply (see "Media queries (`@media`)" below), and so is an unnamed `@page` rule: its `size` and `margin` (including `margin-top`, `margin-right`, `margin-bottom`, and `margin-left`) are applied, and margin boxes nested inside it are skipped. See "Page box (`@page`)" below.
 - `!important` is stripped from the value but has **no effect** on priority.
-- The keywords `inherit`, `initial` and `unset`, and `calc()` are not supported. Custom properties (`--name`) and `var()` are supported; see "Custom properties (`var()`)" below.
+- The keywords `inherit`, `initial` and `unset` are not supported. Custom properties (`--name`), `var()` and `calc()` are supported; see "Custom properties (`var()`)" and "`calc()`" below.
 
 ### Page box (`@page`)
 
@@ -104,6 +104,18 @@ Declarations whose name starts with `--` define custom properties. They inherit 
 | `Executive` | 522 × 756 | 7.25 × 10.5 in |
 
 Points for the A sizes and the JIS B sizes are millimetres × 72 / 25.4, rounded to 0.01 pt. `Letter`, `Legal`, `Tabloid` and `Executive` are exact inch sizes. Names are case-insensitive. Any other name is an error.
+
+## `calc()`
+
+`calc()` is supported wherever a length is accepted in an ordinary declaration (`width`, `margin`, `padding`, `font-size`, `gap`, `flex-basis`, and so on), including after `var()` substitution. The operators are `+`, `-`, `*` and `/`, with parentheses and nested `calc()`. Absolute units (`px`, `pt`, `mm`, `cm`, `in`), `em`, `rem` and `%` can be mixed in one expression; each term is folded at parse time and the sum is resolved when the value is used (`em` against the element's font size, `%` against the same base a plain percentage uses for that property). Rules:
+
+- `+` and `-` need operands of the same kind: length with length, or number with number. A length plus a bare number is invalid.
+- In `*`, at least one side must be a bare number (length × length is invalid). In `/`, the right side must be a non-zero bare number.
+- An expression that reduces to a bare number is treated like that number.
+- A `calc()` containing a `%` term is treated like a percentage where a percentage is indefinite: it is ignored in `height` (the parent height is indefinite), and a `%`-dependent `flex-basis` resolves only when the container height is definite.
+- An invalid expression makes the whole declaration invalid, like any other invalid value.
+- `calc()` is not accepted in media queries, `@page`, or HTML attributes.
+- `min()`, `max()` and `clamp()` are not supported.
 
 ## 2. Supported HTML elements
 
@@ -442,7 +454,7 @@ The initial font size is 16px (12pt). The UA stylesheet lays out `main`, `nav`, 
 - Tables: `border-collapse`, `border-spacing`, `cellspacing`/`cellpadding`, `colgroup`/`col`, `vertical-align` in cells, `table-layout`, `border-radius` on cells.
 - Lists: `list-style`, `list-style-type`, `ol start`, custom markers.
 - Backgrounds: gradients (`linear-gradient`, `radial-gradient`, and the repeating and conic forms), more than one background layer, `background-attachment`, `background-clip`, `background-origin`, `background-repeat` of `space` and `round`, the edge-offset form of `background-position` (`right 10px bottom 20px`), and background images on inline elements.
-- Selectors and rules: attribute selectors, pseudo-classes other than `:root`, pseudo-elements, `>` `+` `~`, `@import`, `@page` selectors and margin boxes (`:left`, `:right`, `:first`, `@top-center`, ...), `@font-face`, `!important` priority, `inherit`/`initial`, `calc()`. Media features other than width and orientation, and height features, never match.
+- Selectors and rules: attribute selectors, pseudo-classes other than `:root`, pseudo-elements, `>` `+` `~`, `@import`, `@page` selectors and margin boxes (`:left`, `:right`, `:first`, `@top-center`, ...), `@font-face`, `!important` priority, `inherit`/`initial`. Media features other than width and orientation, and height features, never match.
 - Other: remote CSS, remote frames, remote images, SVG, forms, JavaScript.
 
 ## 11. Conversion options
