@@ -85,14 +85,16 @@ func TestHistoryCommitReplace(t *testing.T) {
 	e, idx, _ := h.Back()
 	h.Commit(e, idx) // at "b", with "c" ahead
 	h.CommitReplace(Entry{URL: "x"})
-	if h.Index() != 1 || h.Len() != 3 {
-		t.Fatalf("Index=%d Len=%d, want 1 and 3", h.Index(), h.Len())
+	// A replacement navigation drops the forward entries ("c"),
+	// as browsers do.
+	if h.Index() != 1 || h.Len() != 2 {
+		t.Fatalf("Index=%d Len=%d, want 1 and 2", h.Index(), h.Len())
 	}
 	if cur, _ := h.Current(); cur.URL != "x" {
 		t.Errorf("Current=%q, want x", cur.URL)
 	}
-	if h.entries[0].URL != "a" || h.entries[2].URL != "c" {
-		t.Errorf("entries=%v, want a,x,c", h.entries)
+	if h.entries[0].URL != "a" || h.entries[1].URL != "x" {
+		t.Errorf("entries=%v, want a,x", h.entries)
 	}
 }
 

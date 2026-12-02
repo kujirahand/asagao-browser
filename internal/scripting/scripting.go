@@ -147,10 +147,12 @@ func (s *Session) SetOnJobDone(f func()) { s.impl.setOnJobDone(f) }
 // document navigation (location.assign, location.replace, assigning
 // location.href or window.location, location.reload). url is the
 // resolved absolute URL and replace is true for replace and reload.
-// f is called from the loop goroutine; it must not call back into the
+// f is normally called from the loop goroutine, but a navigation
+// requested before f is registered (by an initial script, say) is
+// delivered by the goroutine that registers f. f must therefore be
+// safe to call from any goroutine; it must not call back into the
 // Session and should hand the request to the host (for example via a
-// channel). A navigation requested before f is registered (by an
-// initial script, say) is delivered to f when it is registered.
+// channel). Registering a new handler replaces the previous one.
 func (s *Session) SetOnNavigate(f func(url string, replace bool)) { s.impl.setOnNavigate(f) }
 
 // SetHTTPClient sets the HTTP client used by XMLHttpRequest in this session.

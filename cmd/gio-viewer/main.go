@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"gioui.org/app"
 	"gioui.org/f32"
@@ -248,7 +249,12 @@ type browserState struct {
 	rows        []*optionRow  // 開いているドロップダウンの行
 	dismiss     *gesture.Click
 	toolbar     *toolbarState
-	scriptNav   chan scriptNavReq // navigation requests from page scripts
+	scriptNavMu sync.Mutex
+	// scriptNavReq is the latest navigation requested by a page script.
+	// A newer request supersedes an older one that has not run yet, as
+	// in a browser; it is consumed by the frame loop when no load is in
+	// flight.
+	scriptNavReq *scriptNavReq
 }
 
 // pageTitle is the window title for a loaded page: the document's
@@ -283,12 +289,9 @@ func (st *browserState) apply(lp loadedPage) {
 			}
 		})
 		p.Session.SetOnNavigate(func(u string, replace bool) {
-			if st.scriptNav != nil {
-				select {
-				case st.scriptNav <- scriptNavReq{url: u, replace: replace}:
-				default:
-				}
-			}
+			st.scriptNavMu.Lock()
+			st.scriptNavReq = &scriptNavReq{url: u, replace: replace}
+			st.scriptNavMu.Unlock()
 			if winRef != nil {
 				winRef.Invalidate()
 			}
@@ -362,8 +365,7 @@ func (st *browserState) relayout() {
 
 func run(w *app.Window, first loadedPage) error {
 	winRef = w
-	scriptNavCh := make(chan scriptNavReq, 1)
-	st := &browserState{hist: nav.NewHistory(), toolbar: newToolbar(), scriptNav: scriptNavCh}
+	st := &browserState{hist: nav.NewHistory(), toolbar: newToolbar()}
 	st.apply(first)
 	navCh := make(chan loadedPage, 1)
 	defer func() {
@@ -454,14 +456,18 @@ func run(w *app.Window, first loadedPage) error {
 			if st.page.parsed != nil && st.page.parsed.Session.JobsDone() != st.jobsLaidOut {
 				st.relayout()
 			}
-			// スクリプトからの遷移要求を実行する
-			for draining := true; draining; {
-				select {
-				case req := <-scriptNavCh:
-					navigateScript(req)
-				default:
-					draining = false
-				}
+			// スクリプトからの遷移要求を実行する。読み込み中は
+			// 要求を保持し、終わってから実行する。
+			st.scriptNavMu.Lock()
+			sreq := st.scriptNavReq
+			if sreq != nil && !st.loading {
+				st.scriptNavReq = nil
+			} else {
+				sreq = nil
+			}
+			st.scriptNavMu.Unlock()
+			if sreq != nil {
+				navigateScript(*sreq)
 			}
 			// 届いた遷移結果を反映する
 			select {

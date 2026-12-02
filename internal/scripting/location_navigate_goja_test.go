@@ -119,3 +119,36 @@ func TestLocationReloadRequestsNavigation(t *testing.T) {
 	ts.waitJob(t)
 	wantNav(t, ch, navReq{"https://example.com/start?q=1", true})
 }
+
+func TestLocationNavigationFileSchemeGate(t *testing.T) {
+	// A web page must not navigate to a local file.
+	ts := newTestSessionURL(t, "https://example.com/start", `<html><body></body></html>`)
+	ch := hookNav(ts)
+	ts.run([]Script{{Name: "inline", Source: `location.assign("file:///etc/passwd");`}})
+	ts.waitJob(t)
+	wantNoNav(t, ch)
+	if !strings.Contains(ts.logs.String(), "warn: location: navigation to file:") {
+		t.Errorf("expected a file: navigation warning in:\n%s", ts.logs.String())
+	}
+
+	// A file page may navigate to another file.
+	ts2 := newTestSessionURL(t, "file:///tmp/navtest/a.html", `<html><body></body></html>`)
+	ch2 := hookNav(ts2)
+	ts2.run([]Script{{Name: "inline", Source: `location.assign("b.html");`}})
+	ts2.waitJob(t)
+	wantNav(t, ch2, navReq{"file:///tmp/navtest/b.html", false})
+}
+
+func TestLocationNavigationLastPendingWins(t *testing.T) {
+	ts := newTestSessionURL(t, "https://example.com/start", `<html><body></body></html>`)
+	// No hook registered yet: both requests are made before the host
+	// registers its handler, so only the last one is delivered.
+	ts.run([]Script{{Name: "inline", Source: `
+		location.replace("/first");
+		location.replace("/second");
+	`}})
+	ts.waitJob(t)
+	ch := hookNav(ts)
+	wantNav(t, ch, navReq{"https://example.com/second", true})
+	wantNoNav(t, ch)
+}

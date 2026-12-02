@@ -109,7 +109,15 @@ func (s *gojaSession) navigateTo(raw string, replace bool) {
 		u = s.curURL.ResolveReference(u)
 	}
 	switch u.Scheme {
-	case "http", "https", "file":
+	case "http", "https":
+	case "file":
+		// Like link navigation, a web page must not navigate to a
+		// local file: file URLs are only reachable from file pages,
+		// and a remote host part is never honored.
+		if s.curURL == nil || s.curURL.Scheme != "file" || (u.Host != "" && u.Host != "localhost") {
+			s.log("warn", "location: navigation to file: URLs is only allowed from file: pages: "+raw)
+			return
+		}
 	default:
 		s.log("warn", "location: navigation to "+u.Scheme+": URLs is not supported: "+raw)
 		return
