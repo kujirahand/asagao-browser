@@ -532,9 +532,13 @@ func run(w *app.Window, first loadedPage) error {
 				sw.vis = false
 			}
 			textM, selectM := editorMaterials(gtx.Ops)
-			// 背景（ページの外側）はグレー
-			paint.FillShape(gtx.Ops, color.NRGBA{R: 0x66, G: 0x66, B: 0x66, A: 0xff},
-				clip.Rect{Max: gtx.Constraints.Max}.Op())
+			// 背景（ページの外側の余白）はページの背景色で塗り、余白が
+			// ページの一部に見えるようにする。文書が無い間だけグレー。
+			bg := color.NRGBA{R: 0x66, G: 0x66, B: 0x66, A: 0xff}
+			if st.page.doc != nil {
+				bg = st.page.doc.Background
+			}
+			paint.FillShape(gtx.Ops, bg, clip.Rect{Max: gtx.Constraints.Max}.Op())
 			if pending != nil {
 				list.Position.First = pending.Page
 				list.Position.Offset = max(int(pending.Y*float64(lastK))-10, 0)

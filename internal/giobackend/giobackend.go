@@ -64,6 +64,10 @@ type Target struct {
 type Document struct {
 	Pages   []*Page
 	Targets map[string]Target
+	// Background は文書の canvas 背景色です（CSS の伝播規則どおり、
+	// html 要素の背景色、無ければ body の背景色、どちらも無ければ白）。
+	// ビューアはウィンドウの余白をこの色で塗ります。
+	Background color.NRGBA
 	// DOM は Pages.Controls のノードを持つ文書ツリーです。
 	// ビューアがフォームの状態（form.State）を作るのに使います。
 	DOM *dom.Document
@@ -269,9 +273,10 @@ func (r *Renderer) Layout(p *Parsed) (*Document, error) {
 		return nil, err
 	}
 
-	b := &builder{fonts: fonts, rootDir: baseDir,
+	canvas := canvasColor(doc, styles)
+	b := &builder{fonts: fonts, rootDir: baseDir, canvas: canvas,
 		glyphs: map[glyphKey][]text.Segment{}, images: map[string]paint.ImageOp{}}
-	out := &Document{Targets: map[string]Target{}, DOM: doc, Session: p.Session}
+	out := &Document{Targets: map[string]Target{}, DOM: doc, Session: p.Session, Background: canvas}
 	for i, p := range pages {
 		gp, err := b.record(p)
 		if err != nil {
@@ -297,6 +302,7 @@ type glyphKey struct {
 type builder struct {
 	fonts   *text.FontSet
 	rootDir string
+	canvas  color.NRGBA
 	glyphs  map[glyphKey][]text.Segment
 	images  map[string]paint.ImageOp
 	clips   []clip.Stack
@@ -304,11 +310,43 @@ type builder struct {
 
 const a4Height = 841.89
 
+// canvasColor resolves the document's canvas background the way CSS
+// prescribes: the root (html) element's background wins, then the
+// body's, then white. (The engine's cascade starts at body, so in
+// practice the root check finds no background until the cascade
+// grows root styling.) A fully transparent background counts as
+// unset; a translucent one is composited over white.
+func canvasColor(doc *dom.Document, styles *css.Computed) color.NRGBA {
+	white := color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
+	var root *dom.Node
+	for n := doc.Body; n != nil; n = n.Parent {
+		root = n
+	}
+	for _, n := range []*dom.Node{root, doc.Body} {
+		if n == nil {
+			continue
+		}
+		bg := styles.Style(n).BackgroundColor
+		if bg == nil || bg.Alpha() <= 0 {
+			continue
+		}
+		c := toNRGBA(*bg)
+		if a := bg.Alpha(); a < 1 {
+			blend := func(v uint8) uint8 {
+				return uint8(math.Round(float64(v)*a + 255*(1-a)))
+			}
+			c = color.NRGBA{R: blend(c.R), G: blend(c.G), B: blend(c.B), A: 0xff}
+		}
+		return c
+	}
+	return white
+}
+
 func (b *builder) record(p *layout.Page) (*Page, error) {
 	ops := new(op.Ops)
 	rec := op.Record(ops)
-	// ページ背景（白）
-	b.fillRect(ops, 0, 0, p.Width, p.Height, color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff})
+	// ページ背景（文書の canvas 色）
+	b.fillRect(ops, 0, 0, p.Width, p.Height, b.canvas)
 	editors := editorNodes(p.Controls)
 	var txt strings.Builder
 	for _, it := range p.Items {

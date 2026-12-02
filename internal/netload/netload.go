@@ -157,6 +157,11 @@ func fetch(ctx context.Context, c *http.Client, r Request, limit int64, decode b
 	var br io.Reader = resp.Body
 	if decode {
 		br, err = charset.NewReader(resp.Body, ct)
+		if err == io.EOF {
+			// charset.NewReader reports an empty body as io.EOF; an empty
+			// stylesheet is valid, not a failure.
+			return []byte{}, resp.Request.URL, ct, nil
+		}
 		if err != nil {
 			return nil, nil, "", err
 		}
@@ -487,7 +492,14 @@ func (l *localizer) rewrite(root *html.Node) {
 	for _, n := range l.cssLinks {
 		css, ok := l.cssText[n]
 		if !ok {
-			continue // fetch failed: leave the link (the engine ignores remote CSS)
+			// Fetch failed: point the link at its absolute URL, which the
+			// engine ignores. Left as-is, a root-relative href such as
+			// "/a.css" would be read as a local file and fail the load.
+			href, _ := attr(n, "href")
+			if abs, ok := l.resolve(href); ok {
+				setAttr(n, "href", abs)
+			}
+			continue
 		}
 		style := &html.Node{Type: html.ElementNode, Data: "style"}
 		style.AppendChild(&html.Node{Type: html.TextNode, Data: l.rewriteCSSURLs(css.text, css.base)})
