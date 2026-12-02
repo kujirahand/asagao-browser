@@ -216,3 +216,4 @@ Throughout, Muse (the coordinating agent) wrote the delegation briefs, verified 
 
 | Painting the window margin in the page background color | Muse itself | Design, implementation, tests (canvas color propagation, pixel-level check) |
 | The missing DOM APIs (getElementsByTagName / HTMLScriptElement / dynamic scripts / window events) | Muse itself | Design, implementation, tests (three mutations, live check of load and dynamic loading) |
+| Element-scoped querySelector / querySelectorAll (Issue #78) | Muse itself | Implementation, tests (scope mutation checked) |
