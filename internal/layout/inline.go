@@ -1,11 +1,11 @@
 package layout
 
 import (
-	"bytes"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
+	"io"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -15,6 +15,7 @@ import (
 	"github.com/kujirahand/html2pdf-go/internal/datauri"
 	"github.com/kujirahand/html2pdf-go/internal/dom"
 	"github.com/kujirahand/html2pdf-go/internal/filex"
+	"github.com/kujirahand/html2pdf-go/internal/svgimg"
 	"github.com/kujirahand/html2pdf-go/internal/text"
 )
 
@@ -199,16 +200,16 @@ func (l *layouter) loadImage(src string) (string, *imgInfo) {
 		imageReadCount.Add(1)
 		info := &imgInfo{}
 		if err == nil {
-			if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil && cfg.Width > 0 && cfg.Height > 0 &&
-				cfg.Width <= maxImageDim && cfg.Height <= maxImageDim &&
-				cfg.Width*cfg.Height <= maxImagePixels {
-				info = &imgInfo{w: cfg.Width, h: cfg.Height, ok: true}
+			if w, h, ok := svgimg.ConfigOf(data); ok &&
+				w <= maxImageDim && h <= maxImageDim &&
+				w*h <= maxImagePixels {
+				info = &imgInfo{w: w, h: h, ok: true}
 			}
 		}
 		decodeFailed := !info.ok
 		if info.ok && l.opt.Warn != nil {
 			if l.tryDecodeBudget(info.w * info.h) {
-				_, _, err := image.Decode(bytes.NewReader(data))
+				_, err := svgimg.DecodeOf(data)
 				decodeFailed = err != nil
 			} else {
 				l.opt.Warn.Add("image-decode-budget", "budget", "image validation skipped: layout decode budget exhausted")
@@ -260,20 +261,55 @@ func (l *layouter) loadImage(src string) (string, *imgInfo) {
 	}
 	imageReadCount.Add(1)
 	if f, err := filex.OpenUnder(root, resolved, l.opt.AllowExternalFiles); err == nil {
-		if cfg, _, err := image.DecodeConfig(f); err == nil && cfg.Width > 0 && cfg.Height > 0 &&
-			cfg.Width <= maxImageDim && cfg.Height <= maxImageDim &&
-			cfg.Width*cfg.Height <= maxImagePixels {
-			info = &imgInfo{w: cfg.Width, h: cfg.Height, ok: true}
-		}
-		if info.ok && l.opt.Warn != nil {
-			if l.tryDecodeBudget(info.w * info.h) {
-				if _, err := f.Seek(0, 0); err != nil {
-					l.opt.Warn.Add("image-decode", src, "unusable image: "+src)
-				} else if _, _, err := image.Decode(f); err != nil {
-					l.opt.Warn.Add("image-decode", src, "unusable image: "+src)
+		// SVG sizing needs the document text, not a header sniff:
+		// read the head, and only when it is an SVG read the rest
+		// and size it from its markup. Raster formats keep the
+		// streaming path below.
+		head := make([]byte, 4096)
+		hn, _ := io.ReadFull(f, head)
+		head = head[:hn]
+		if svgimg.IsSVG(head) {
+			rest, rerr := io.ReadAll(f)
+			data := append(head, rest...)
+			if rerr == nil {
+				if w, h, ok := svgimg.ConfigOf(data); ok &&
+					w <= maxImageDim && h <= maxImageDim &&
+					w*h <= maxImagePixels {
+					info = &imgInfo{w: w, h: h, ok: true}
 				}
-			} else {
-				l.opt.Warn.Add("image-decode-budget", "budget", "image validation skipped: layout decode budget exhausted")
+			}
+			if info.ok && l.opt.Warn != nil {
+				if l.tryDecodeBudget(info.w * info.h) {
+					if _, err := svgimg.DecodeOf(data); err != nil {
+						l.opt.Warn.Add("image-decode", src, "unusable image: "+src)
+					}
+				} else {
+					l.opt.Warn.Add("image-decode-budget", "budget", "image validation skipped: layout decode budget exhausted")
+				}
+			}
+			f.Close()
+			l.imgs[key] = info
+			if !info.ok {
+				l.opt.Warn.Add("image-decode", src, "unusable image: "+src)
+			}
+			return src, info
+		}
+		if _, err := f.Seek(0, 0); err == nil {
+			if cfg, _, err := image.DecodeConfig(f); err == nil && cfg.Width > 0 && cfg.Height > 0 &&
+				cfg.Width <= maxImageDim && cfg.Height <= maxImageDim &&
+				cfg.Width*cfg.Height <= maxImagePixels {
+				info = &imgInfo{w: cfg.Width, h: cfg.Height, ok: true}
+			}
+			if info.ok && l.opt.Warn != nil {
+				if l.tryDecodeBudget(info.w * info.h) {
+					if _, err := f.Seek(0, 0); err != nil {
+						l.opt.Warn.Add("image-decode", src, "unusable image: "+src)
+					} else if _, _, err := image.Decode(f); err != nil {
+						l.opt.Warn.Add("image-decode", src, "unusable image: "+src)
+					}
+				} else {
+					l.opt.Warn.Add("image-decode-budget", "budget", "image validation skipped: layout decode budget exhausted")
+				}
 			}
 		}
 		f.Close()

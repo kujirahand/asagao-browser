@@ -169,6 +169,7 @@ Working:
 - `performance`: globals now expose a read-only `performance` (also `window.performance`) with `now()`, `timeOrigin`, User Timing (`mark` / `measure` / `clearMarks` / `clearMeasures` / `getEntries` / `getEntriesByType` / `getEntriesByName`) and the legacy `timing` / `navigation` properties for existing measurement scripts
 
 - Basic Web Crypto (Issue #80): `crypto.getRandomValues` (integer typed arrays only; over 65,536 bytes throws QuotaExceededError), `crypto.randomUUID`, and `crypto.subtle.digest` (SHA-1/256/384/512, returning a promise for an ArrayBuffer; the hash is computed synchronously since the data is already in memory, but promise reactions run after the current script as usual). The rest of SubtleCrypto (encryption, signing, key management) is not implemented
+- SVG images (Issue #88): `<img>` and background SVGs are sized from the SVG width/height/viewBox and rasterized with oksvg/rasterx (`internal/svgimg`), then drawn through the same path as raster images in the viewer, PNG output and PDF output (the viewer rasterizes at twice the display size so enlargements stay sharp). Inline `<svg>` elements, filters/masks/animation and `<text>` (no fonts are given to the rasterizer) are not supported
 
 The Issue #2 plan (P0 through J-5) is complete.
 
@@ -220,3 +221,4 @@ Throughout, Muse (the coordinating agent) wrote the delegation briefs, verified 
 | The missing DOM APIs (getElementsByTagName / HTMLScriptElement / dynamic scripts / window events) | Muse itself | Design, implementation, tests (three mutations, live check of load and dynamic loading) |
 | Element-scoped querySelector / querySelectorAll (Issue #78) | Muse itself | Implementation, tests (scope mutation checked) |
 | Basic Web Crypto (Issue #80) | Muse itself | Implementation, tests (random-fill and digest mutations checked) |
+| SVG image display (Issue #88) | Muse itself | Implementation, tests (mutations checked), the wiki whale SVG verified in the viewer |

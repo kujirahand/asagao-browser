@@ -4,7 +4,6 @@
 package raster
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"image"
@@ -20,6 +19,7 @@ import (
 	"github.com/kujirahand/html2pdf-go/internal/datauri"
 	"github.com/kujirahand/html2pdf-go/internal/filex"
 	"github.com/kujirahand/html2pdf-go/internal/layout"
+	"github.com/kujirahand/html2pdf-go/internal/svgimg"
 	"github.com/kujirahand/html2pdf-go/internal/text"
 	"golang.org/x/image/draw"
 	"golang.org/x/image/font"
@@ -637,18 +637,19 @@ func (r *renderer) decodeImage(src, dir string) (image.Image, error) {
 	if err != nil {
 		return nil, fmt.Errorf("raster: read image: %w", err)
 	}
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return nil, fmt.Errorf("raster: decode image %s: %w", label, err)
+	cw, ch, ok := svgimg.ConfigOf(data)
+	if !ok {
+		return nil, fmt.Errorf("raster: decode image %s: cannot read the image size", label)
 	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxImageDim || cfg.Height > maxImageDim ||
+	cfg := image.Config{Width: cw, Height: ch}
+	if cfg.Width > maxImageDim || cfg.Height > maxImageDim ||
 		cfg.Width*cfg.Height > maxImagePixels {
 		return nil, fmt.Errorf("raster: image %s too large (%dx%d)", label, cfg.Width, cfg.Height)
 	}
 	if r.totalPixels+cfg.Width*cfg.Height > maxTotalImagePixels {
 		return nil, fmt.Errorf("raster: image %s exceeds the total image budget of %d pixels", label, maxTotalImagePixels)
 	}
-	img, _, err := image.Decode(bytes.NewReader(data))
+	img, err := svgimg.DecodeOf(data)
 	if err != nil {
 		return nil, fmt.Errorf("raster: decode image %s: %w", label, err)
 	}

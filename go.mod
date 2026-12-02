@@ -23,4 +23,6 @@ require (
 require (
 	gioui.org v0.0.0-20261130100621-140e82ce989e
 	github.com/dop251/goja v0.0.0-20261127213540-516d13cfa287
+	github.com/srwiley/oksvg v0.0.0-20261130192221-7226c6c68bde
+	github.com/srwiley/rasterx v0.0.0-20261128041338-3ef3aeed05cd
 )
