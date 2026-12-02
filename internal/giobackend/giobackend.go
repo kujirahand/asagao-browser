@@ -9,8 +9,10 @@ package giobackend
 
 import (
 	"bytes"
+
 	"encoding/base64"
 	"fmt"
+	html2pdf "github.com/kujirahand/html2pdf-go"
 	"html"
 	"image"
 	"image/color"
@@ -179,6 +181,12 @@ func ParseFileAt(path string, pageURL *url.URL) (*Parsed, error) {
 		pageURL = &url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}
 		if !strings.HasPrefix(pageURL.Path, "/") {
 			pageURL.Path = "/" + pageURL.Path // Windows: C:/x → /C:/x
+		}
+	}
+	if strings.EqualFold(filepath.Ext(abs), ".md") || strings.EqualFold(filepath.Ext(abs), ".markdown") {
+		src, err = html2pdf.MarkdownToHTML(src)
+		if err != nil {
+			return nil, err
 		}
 	}
 	if mime, w, ok := detectStandaloneImage(src); ok {

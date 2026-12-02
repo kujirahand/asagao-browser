@@ -8,21 +8,23 @@
 
 asagao-browser は、Go言語で書かれた小さくて実験的なブラウザです。
 エンジンが HTML 文書をレイアウトし、その結果を[Gio](https://gioui.org) でベクター描画します。
-表示したブラウザ画面を手軽にPDF/PNGで出力できます。
+表示したHTML/CSS/JSやMarkdownを画面に表示し、それを手軽にPDF/PNGで出力できます。
 
-Chromium も WebView も使わず、描画に C ライブラリも使いません。
-HTML/CSS/JSのパースから描画まで、すべて Go です。
-JSには[goja](https://github.com/dop251/goja)を採用しています。
+pure Goだから、Chromium も WebView も使わず、描画に C ライブラリも使いません。
+HTML/CSS/JS/Markdownのパースから描画まで、すべて Go です。
+なお、JSエンジンには[goja](https://github.com/dop251/goja)を採用しています。
 
 今のところ、配布サイズ(gzip)は、**10MB以下**です。
-Chromiumの配布サイズが、170-200MBなので、とても小さなブラウザと言えます。
-ただし、すべてのHTML/CSS/JSをサポートしているわけではありません。
+(Chromiumの配布サイズが、170-200MBであることを考えると、とても小さなブラウザです。)
+
+ただし、残念ながらすべてのHTML/CSS/JSをサポートしているわけではありません。
 
 ## 現在の状態
 
 動くもの:
 
-- 簡単なHTML/CSS/JSのレンダリングとスクリプト。
+- HTML/CSS/JSのレンダリングとスクリプト。
+- Markdownファイルを直接表示できます。
 - フォームからGET/POSTの投稿。
 - ベクター描画: 文字はグリフのアウトラインで描くので、ウィンドウの大きさによらずくっきり表示されます
 - マウスホイールでのスクロール

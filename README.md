@@ -8,10 +8,10 @@ A small browser written in **pure Go**.
 
 asagao-browser is a small, experimental browser written in Go.
 The engine lays out an HTML document and renders the result as vector graphics with [Gio](https://gioui.org).
-You can easily export the displayed browser page as PDF or PNG.
+It displays HTML/CSS/JS and Markdown, and can easily export the displayed content as PDF or PNG.
 
 It uses neither Chromium nor WebView, and no C libraries for rendering.
-Everything from parsing HTML/CSS/JS to rendering is written in Go.
+Everything from parsing HTML/CSS/JS/Markdown to rendering is written in Go.
 For JavaScript, it uses [goja](https://github.com/dop251/goja).
 
 So far, the distribution size (gzip) is **under 10 MB**.
@@ -22,7 +22,8 @@ However, it does not support all of HTML/CSS/JS.
 
 Working:
 
-- Rendering and scripting of simple HTML/CSS/JS
+- HTML/CSS/JS rendering and scripting
+- Direct display of Markdown files
 - GET/POST form submission
 - Vector rendering: text is drawn from glyph outlines, so pages stay
   crisp at any window size
