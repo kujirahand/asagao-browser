@@ -37,6 +37,7 @@
 | `tests/` | ルートパッケージ `html2pdf` のテスト一式（公開 API および `internal/pagesetup` / `internal/mdhtml` のテスト） |
 | `cmd/html2pdf/` | CLI ツール本体（`main.go`）。フラグはライブラリの `Options` に対応させる |
 | `cmd/md2pdf/` | Markdown 用 CLI（`main.go`）。`html2pdf` と同じフラグに `-css` を加えたもの |
+| `cmd/asagao-render/` | ヘッドレス描画コマンド（browser タグなし。JavaScript は `asagao_js` タグで有効）。ページ（ファイルまたは URL）を読み込み、スクリプトを実行して落ち着くまで待ち、png / svg / text / dom / json で出力する。URL の読み込みはビューアと同じ netload を使う。`dump.go` はアイテム一覧の text / JSON ダンプ |
 | `cmd/gio-viewer/` | アサガオブラウザ本体（`browser` タグ付きでのみビルド）。Gio ウィンドウでページを表示し、リンク遷移と履歴を持つ |
 | `internal/giobackend/` | レイアウト結果を Gio のベクター描画オペレーションへ変換するバックエンド |
 | `internal/netload/` | http/https のページとサブリソース（CSS・画像）を取得し、ローカルファイルへ書き換えてエンジンで読める形にする |
@@ -59,6 +60,7 @@
 | `internal/fontcfg/` | CLI 用のフォントフォルダ収集（`-font-dirs` → 環境変数 `HTML2PDF_FONT_DIRS` → OS 既定）。ライブラリは使わない |
 | `internal/filex/` | 文書が参照するローカルファイル（画像・スタイルシート・フレーム文書）を読む唯一の入口。既定では `BaseDir` の内側に閉じ込め（`os.OpenRoot`）、通常ファイルのみ・サイズ上限つきで読む。`AllowExternalFiles` で外部参照を許可する |
 | `internal/raster/` | レイアウト結果を PNG 画像にラスタライズする（`-format png` / `ConvertPNG`）。PDF 経路とは独立 |
+| `internal/svgout/` | レイアウト結果（`layout.Page` の Item 列）を SVG 文字列へ変換する（ページごとに 1 つ）。文字は `<text>` またはグリフのアウトライン（`<path>`）、画像は data URI 埋め込み（入力 SVG 画像は PNG にラスタライズ）。`Debug` で各アイテムを `data-item-index` / `data-item-type` 付きの `<g>` で包む。`internal/raster` の SVG 版で、`html2pdf.ConvertSVG`、`cmd/html2pdf -format svg`、`cmd/asagao-render` が使う |
 | `internal/datauri/` | `data:` URI のデコード（base64／パーセントエンコード）。`layout` と `render` が画像ソースとして使う |
 | `internal/pagesetup/` | ページサイズ・余白の解決とヘッダー／フッター帯の描画（`html2pdf.Options` のページ設定ロジック） |
 | `internal/mdhtml/` | Markdown からレンダリング用 HTML 文書への変換（`<pre>` の空白保持やタスクリスト変換を含む） |

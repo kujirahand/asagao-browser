@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/png"
 
+	"github.com/kujirahand/html2pdf-go/internal/layout"
 	"github.com/kujirahand/html2pdf-go/internal/raster"
 	"github.com/kujirahand/html2pdf-go/internal/render"
 	"github.com/kujirahand/html2pdf-go/internal/text"
@@ -24,6 +25,25 @@ func (r *Renderer) Export(p *Parsed, format string) ([][]byte, error) {
 	})
 	return files, err
 }
+
+// LayoutPages lays out p's current DOM as one continuous page (the same
+// layout the viewer shows) and returns the laid-out pages, for callers that
+// want the drawing items themselves rather than an encoded file.
+//
+// The layout reads the DOM, so call it inside p.Session.Sync: that keeps a
+// script job from changing the tree while it is being read.
+func (r *Renderer) LayoutPages(p *Parsed) ([]*layout.Page, error) {
+	fonts, err := r.fontSet()
+	if err != nil {
+		return nil, err
+	}
+	pages, _, err := layoutPage(p.Doc, p.BaseDir, fonts, true)
+	return pages, err
+}
+
+// Fonts returns the renderer's font set, loading it on first use. Callers
+// that draw the pages from LayoutPages (png, svg) need the same set.
+func (r *Renderer) Fonts() (*text.FontSet, error) { return r.fontSet() }
 
 func exportPage(p *Parsed, fonts *text.FontSet, format string) ([][]byte, error) {
 	pages, _, err := layoutPage(p.Doc, p.BaseDir, fonts, false)

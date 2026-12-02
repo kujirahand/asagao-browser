@@ -17,6 +17,7 @@ import (
 	"github.com/kujirahand/html2pdf-go/internal/pagesetup"
 	"github.com/kujirahand/html2pdf-go/internal/raster"
 	"github.com/kujirahand/html2pdf-go/internal/render"
+	"github.com/kujirahand/html2pdf-go/internal/svgout"
 	"github.com/kujirahand/html2pdf-go/internal/text"
 	"github.com/kujirahand/html2pdf-go/internal/warn"
 )
@@ -277,37 +278,10 @@ func ConvertPNG(src []byte, opts *Options, scale float64) ([][]byte, error) {
 	if math.IsNaN(scale) || math.IsInf(scale, 0) {
 		return nil, fmt.Errorf("html2pdf: invalid PNG scale %v", scale)
 	}
-	if err := pagesetup.ExplicitSizeError(opts.pageSetup()); err != nil {
-		return nil, err
-	}
-	fonts, err := text.LoadFontSet(opts.FontDirs, opts.FontFile, opts.FontFileBold, opts.FontFileItalic, opts.FontFileBoldItalic)
+	pages, fonts, err := layoutPages(src, opts, wc)
 	if err != nil {
 		return nil, err
 	}
-	if opts.OnFontUse != nil {
-		fonts.OnUse = func(family string, bold, italic bool, path string) {
-			opts.OnFontUse(FontUse{Family: family, Bold: bold, Italic: italic, Path: path})
-		}
-	}
-	doc, err := dom.Parse(bytes.NewReader(src))
-	if err != nil {
-		return nil, err
-	}
-	css.WarnRemoteSheets(doc, wc)
-	sheets, err := css.ResolveSheets(doc, opts.BaseDir, opts.BaseDir, opts.AllowExternalFiles)
-	if err != nil {
-		return nil, err
-	}
-	styles, lay, margins, err := computePrintStyles(doc, sheets, opts, wc)
-	if err != nil {
-		return nil, err
-	}
-	pages, err := layout.Layout(doc, styles, fonts, lay)
-	if err != nil {
-		return nil, err
-	}
-	layout.WarnMissingGlyphs(pages, fonts, wc)
-	pagesetup.AddBands(pages, fonts, opts.pageSetup().WithMargins(margins), doc.Title)
 	var out [][]byte
 	err = raster.RenderEach(pages, fonts, opts.BaseDir, opts.AllowExternalFiles, scale, func(img *image.NRGBA) error {
 		var buf bytes.Buffer
@@ -321,6 +295,64 @@ func ConvertPNG(src []byte, opts *Options, scale float64) ([][]byte, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// ConvertSVG converts the HTML document src into one SVG document per page,
+// each returned as UTF-8 bytes. Pages are laid out like ConvertPNG's, and
+// text is written as <text> elements. File access follows the same rules as
+// Convert (see Options.BaseDir and Options.AllowExternalFiles).
+func ConvertSVG(src []byte, opts *Options) ([][]byte, error) {
+	if opts == nil {
+		opts = &Options{}
+	}
+	wc, flushWarnings := warningCollector(opts)
+	defer flushWarnings()
+	pages, fonts, err := layoutPages(src, opts, wc)
+	if err != nil {
+		return nil, err
+	}
+	return svgout.Render(pages, fonts, opts.BaseDir, opts.AllowExternalFiles, svgout.Options{})
+}
+
+// layoutPages is the preparation shared by the bitmap-like outputs (PNG, SVG):
+// it validates opts, loads fonts, parses src and lays it out into pages with
+// the page bands added.
+func layoutPages(src []byte, opts *Options, wc *warn.Collector) ([]*layout.Page, *text.FontSet, error) {
+	if math.IsNaN(opts.Scale) || math.IsInf(opts.Scale, 0) {
+		return nil, nil, fmt.Errorf("html2pdf: invalid scale %v", opts.Scale)
+	}
+	if err := pagesetup.ExplicitSizeError(opts.pageSetup()); err != nil {
+		return nil, nil, err
+	}
+	fonts, err := text.LoadFontSet(opts.FontDirs, opts.FontFile, opts.FontFileBold, opts.FontFileItalic, opts.FontFileBoldItalic)
+	if err != nil {
+		return nil, nil, err
+	}
+	if opts.OnFontUse != nil {
+		fonts.OnUse = func(family string, bold, italic bool, path string) {
+			opts.OnFontUse(FontUse{Family: family, Bold: bold, Italic: italic, Path: path})
+		}
+	}
+	doc, err := dom.Parse(bytes.NewReader(src))
+	if err != nil {
+		return nil, nil, err
+	}
+	css.WarnRemoteSheets(doc, wc)
+	sheets, err := css.ResolveSheets(doc, opts.BaseDir, opts.BaseDir, opts.AllowExternalFiles)
+	if err != nil {
+		return nil, nil, err
+	}
+	styles, lay, margins, err := computePrintStyles(doc, sheets, opts, wc)
+	if err != nil {
+		return nil, nil, err
+	}
+	pages, err := layout.Layout(doc, styles, fonts, lay)
+	if err != nil {
+		return nil, nil, err
+	}
+	layout.WarnMissingGlyphs(pages, fonts, wc)
+	pagesetup.AddBands(pages, fonts, opts.pageSetup().WithMargins(margins), doc.Title)
+	return pages, fonts, nil
 }
 
 func firstNonempty(a, b string) string {

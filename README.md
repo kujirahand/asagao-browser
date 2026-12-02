@@ -104,6 +104,61 @@ opt-in build tag rather than a default.
 
 Pass a local HTML file or an http/https URL as the argument.
 
+## Headless rendering (asagao-render)
+
+`asagao-render` loads a page, runs its JavaScript, waits for it to
+settle, and writes the result without opening a window. Use it to see
+what a script-built page really looks like, from a script or from an AI
+agent. It shares the loader, script engine and layout of the viewer, but
+it needs no GUI libraries and no `browser` tag.
+
+```sh
+go build -tags asagao_js -o bin/asagao-render ./cmd/asagao-render
+```
+
+`just build` builds it too. JavaScript needs the `asagao_js` tag: without
+it the command still works, but the page is rendered as its HTML left it
+(it prints `JS: disabled` to stderr; `JS: enabled` otherwise).
+
+```sh
+asagao-render page.html                         # page.png (2x scale)
+asagao-render https://example.com/ -o out.png
+asagao-render page.html -o out.svg              # one <text> per run
+asagao-render page.html -format svg -svg-text outline -o out.svg
+asagao-render page.html -format text -o -       # item list on stdout
+asagao-render page.html -format json -debug     # page.json with details
+asagao-render page.html -format dom -o -        # DOM after the scripts ran
+```
+
+- Input is a local file or an http/https URL. A URL goes through the
+  viewer's loader (persistent cookies and HTTP cache); subresources that
+  fail to download are reported on stderr as `RESOURCE FAILED <url>`.
+- `-format` is `png` (default), `svg`, `text`, `dom` or `json`; without it
+  the `-o` extension decides (`.svg`, `.txt`, `.html`, `.json`). Without
+  `-o` the output is named after the input (`page.png`, `page.svg`,
+  `page.txt`, `page.json`, `page.dom.html`); `-o -` writes to stdout.
+  Several pages (png, svg) are written as `name-1.png`, `name-2.png`, ...
+  and cannot go to stdout.
+- After the page is parsed, the command polls the script engine every
+  50 ms and treats the page as finished when no script job (timer, event,
+  fetch callback) has run for `-settle` (default 300ms). If scripts are
+  still running after `-timeout` (default 10s), it prints a warning and
+  renders the page as it is. A timer that fires later than `-settle` is
+  therefore missed; raise `-settle` for such pages.
+- `-scale` sets the PNG scale (default 2, i.e. 144 dpi). `-svg-text` is
+  `text` (default; `<text>` elements, selectable but font-dependent) or
+  `outline` (glyph paths that look the same everywhere). Color emoji are
+  drawn as ordinary glyphs in SVG, and the page background is always
+  white.
+- `-debug` wraps each SVG item in `<g data-item-index data-item-type>`
+  (plus `data-text` for text) and adds details such as the form control of
+  an item to the text and JSON lists.
+- The page is laid out as one continuous page, as in the viewer.
+
+`html2pdf` can also write SVG with `-format svg` (one file per page,
+`out-1.svg`, `out-2.svg`, ...; a single page is `out.svg`), and the
+library has `html2pdf.ConvertSVG`.
+
 ## How it works
 
 - The HTML/CSS layout engine is html2pdf-go, included as the base of
