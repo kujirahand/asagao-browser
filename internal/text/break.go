@@ -69,6 +69,65 @@ func BreakLines(f *Face, s string, size float64, maxWidth float64) []string {
 	return lines
 }
 
+// BreakNext breaks a single line from the front of rs against maxWidth.
+// It returns end (the exclusive index of the line's visible content, with
+// trailing spaces trimmed), next (the index where the following line starts,
+// past any break spaces), and fit (whether at least one break opportunity fit
+// within maxWidth without splitting inside an unbreakable unit).
+func BreakNext(rs []rune, adv []float64, maxWidth float64) (end, next int, fit bool) {
+	n := len(rs)
+	if n == 0 {
+		return 0, 0, true
+	}
+	if maxWidth <= 0 {
+		return n, n, false
+	}
+	const eps = 1e-6
+	sum := 0.0
+	best, over := -1, -1
+	for j := 1; j <= n; j++ {
+		sum += adv[j-1]
+		// Compute visible width of rs[0:j] without trailing spaces or hanging punctuation.
+		vis := sum
+		k := j
+		for k > 0 && rs[k-1] == ' ' {
+			k--
+			vis -= adv[k]
+		}
+		for hang := 0; hang < maxHang && k > 1 && noStart(rs[k-1]); hang++ {
+			k--
+			vis -= adv[k]
+		}
+		if vis > maxWidth+eps {
+			over = j
+			break
+		}
+		if j == n || canBreak(rs, j) {
+			best = j
+		}
+	}
+	fit = best >= 0
+	if !fit {
+		// No break opportunity fits: split inside the unit.
+		best = over - 1
+		if best <= 0 {
+			best = 1
+		}
+		for best > 1 && best < n && (noStart(rs[best]) || noEnd(rs[best-1])) {
+			best--
+		}
+	}
+	end = best
+	for end > 0 && rs[end-1] == ' ' {
+		end--
+	}
+	next = best
+	for next < n && rs[next] == ' ' {
+		next++
+	}
+	return end, next, fit
+}
+
 // BreakSpans is the core of BreakLines. It takes the runes and their advance
 // widths and returns each line as a half-open [start, end) range of rs.
 // Trailing spaces are excluded from a span; spaces at a break are skipped.

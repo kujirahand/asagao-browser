@@ -126,8 +126,8 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href, id st
 		return
 	}
 	st := l.styles.Style(n)
-	if st.Display == "none" {
-		return
+	if st.Display == "none" || isFloated(n, st) {
+		return // a floated box is laid out by placeFloat, not in the line
 	}
 	if !isBlockLevel(st.Display) {
 		anchor := n.Attr["id"]
@@ -424,13 +424,52 @@ func (l *layouter) inline(segs []seg, bst *css.Style, x, y, cw float64) float64 
 		for i, c := range p.cells {
 			rs[i], adv[i] = c.r, l.advance(c)
 		}
-		spans := text.BreakSpans(rs, adv, cw)
-		if len(spans) == 0 {
-			spans = [][2]int{{0, 0}}
+		if len(l.floats) == 0 || y >= l.floatsBottom() {
+			spans := text.BreakSpans(rs, adv, cw)
+			if len(spans) == 0 {
+				spans = [][2]int{{0, 0}}
+			}
+			for _, sp := range spans {
+				lastY, laid = y, true
+				y = l.line(p.cells[sp[0]:sp[1]], adv[sp[0]:sp[1]], p.endSt, bst, x, y, cw)
+			}
+			continue
 		}
-		for _, sp := range spans {
+		// Floats narrow the lines beside them, so break one line at a time
+		// against the width left at its y.
+		start := 0
+		for first := true; first || start < len(rs); first = false {
+			l.step()
+			if l.err != nil {
+				return y
+			}
+			asc, desc := l.metrics(bst)
+			lh := asc + desc
+			lx, w := x, cw
+			var end, next int
+			for tries := 0; ; tries++ {
+				var rx float64
+				lx, rx = l.floatEdges(y, y+lh, x, x+cw)
+				w = rx - lx
+				if start >= len(rs) {
+					break
+				}
+				var fit bool
+				end, next, fit = text.BreakNext(rs[start:], adv[start:], w)
+				if fit || tries > len(l.floats) {
+					break
+				}
+				// The first word does not fit beside the float: move below it.
+				ny := l.nextFloatBottom(y, y+lh)
+				if ny <= y {
+					break
+				}
+				y = ny
+			}
+			from, to := start, start+end
 			lastY, laid = y, true
-			y = l.line(p.cells[sp[0]:sp[1]], adv[sp[0]:sp[1]], p.endSt, bst, x, y, cw)
+			y = l.line(p.cells[from:to], adv[from:to], p.endSt, bst, lx, y, w)
+			start += next
 		}
 	}
 	// An empty element at the end of the run (<span id="x"></span>) found no
@@ -644,7 +683,16 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 		if cs.Display == "none" {
 			continue
 		}
-		if !isBlockLevel(cs.Display) {
+		if isFloated(c, cs) && c.Tag == "img" {
+			flush()
+			if img := l.imageBox(cs, c.Attr["src"], cw); img != nil {
+				bm := l.boxMetrics(cs, cw)
+				w := img.w + bm.m[css.Left] + bm.m[css.Right]
+				add(w, w)
+			}
+			continue
+		}
+		if !isBlockLevel(cs.Display) && !isFloated(c, cs) {
 			run = append(run, c)
 			continue
 		}

@@ -38,6 +38,8 @@ func TestSupportedSamples(t *testing.T) {
 		switch {
 		case prop == "display":
 			sample = "block"
+		case prop == "float" || prop == "clear":
+			sample = "left"
 		case prop == "font-weight":
 			sample = "bold"
 		case prop == "font-style":

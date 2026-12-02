@@ -278,6 +278,8 @@ Any property not listed here is ignored.
 | Property | Values | Notes |
 |---|---|---|
 | `display` | any keyword | Layout recognizes `none`, `block`, `list-item`, `table`, `table-row-group`, `table-row`, `table-cell`, `table-caption`. Every other value (`inline`, `inline-block`, `flex`, `grid`, ...) is treated as inline. Not validated. |
+| `float` | `none`, `left`, `right` | Not inherited. A floated element is laid out as a block (an `img` as a box of its size; with no `width`, other elements shrink to fit their content) and moves to the left or right edge of its container, below earlier floats that leave it no room. Lines of following text and inline content narrow beside it; a line whose first word does not fit moves below the float. A float does not add to its parent's height, but it extends the page. Floats inside a table cell stay in that cell. Not supported: a floated `input`, `select`, `textarea`, `button` or `iframe` (laid out inline), and block boxes, tables and `iframe`s beside a float (they overlap it; only their text wraps). |
+| `clear` | `none`, `left`, `right`, `both` | Not inherited. On a block-level element, moves it below the floats on the named side(s). Ignored on inline elements. |
 | `font-size` | length, or `xx-small` `x-small` `small` `medium` `large` `x-large` `xx-large` `smaller` `larger` | Keywords: 9, 10, 13, 16, 18, 24, 32px; `smaller` = 0.8333em, `larger` = 1.2em. A unitless number or negative value is ignored. Inherited. |
 | `font-weight` | `bold`, `bolder`, `normal`, `lighter`, number | `bold`/`bolder` = 700, `normal`/`lighter` = 400. A number of 700 or more is drawn bold, otherwise regular. Inherited. |
 | `font-style` | `normal`, `italic`, `oblique` | Inherited. `oblique` uses the same face as `italic`. |
@@ -414,7 +416,7 @@ The initial font size is 16px (12pt). Elements not covered by these rules (for e
 
 - Fonts and text: `font` shorthand, `letter-spacing`, `word-spacing`, `text-indent`, `text-transform`, `white-space`, `vertical-align`, `text-shadow`, `line-through` / `overline`, `justify` alignment, `widows`, `orphans`.
 - Box: `height` (except on `iframe`, on `img`, and as a minimum row height on a table cell), `min-width`, `max-width`, `min-height`, `max-height`, `box-sizing`, `overflow`, `outline`, `box-shadow`, `opacity`, `visibility`, `margin: auto` centering.
-- Layout: `float`, `clear`, `position` (`absolute`, `fixed`, `relative`, `sticky`), `z-index`, flex, grid, multi-column, `inline-block` behavior.
+- Layout: `position` (`absolute`, `fixed`, `relative`, `sticky`), `z-index`, flex, grid, multi-column, `inline-block` behavior.
 - Tables: `border-collapse`, `border-spacing`, `cellspacing`/`cellpadding`, table `caption`, `colgroup`/`col`, `vertical-align` in cells, `table-layout`, `border-radius` on cells.
 - Lists: `list-style`, `list-style-type`, `ol start`, custom markers.
 - Backgrounds: gradients (`linear-gradient`, `radial-gradient`, and the repeating and conic forms), more than one background layer, `background-attachment`, `background-clip`, `background-origin`, `background-repeat` of `space` and `round`, the edge-offset form of `background-position` (`right 10px bottom 20px`), and background images on inline elements.
