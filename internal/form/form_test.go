@@ -1,7 +1,11 @@
 package form
 
 import (
+	"bytes"
 	"errors"
+	"io"
+	"mime"
+	"mime/multipart"
 	"reflect"
 	"strings"
 	"testing"
@@ -231,12 +235,106 @@ func TestTextareaEditNewlinesEncoded(t *testing.T) {
 	}
 }
 
-func TestMultipartAndDialog(t *testing.T) {
-	_, err := build(t, `<form method=post enctype="multipart/form-data"></form>`, "http://e.com/", "", nil)
-	if !errors.Is(err, ErrMultipart) {
-		t.Errorf("err = %v", err)
+type mpPart struct {
+	name, filename, ctype, body string
+}
+
+func readMultipart(t *testing.T, s Submission) []mpPart {
+	t.Helper()
+	mt, params, err := mime.ParseMediaType(s.ContentType)
+	if err != nil || mt != "multipart/form-data" || params["boundary"] == "" {
+		t.Fatalf("ContentType = %q (%v)", s.ContentType, err)
 	}
-	_, err = build(t, `<form method=DIALOG></form>`, "http://e.com/", "", nil)
+	r := multipart.NewReader(bytes.NewReader(s.Body), params["boundary"])
+	var out []mpPart
+	for {
+		p, err := r.NextPart()
+		if err == io.EOF {
+			return out
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(p)
+		out = append(out, mpPart{p.FormName(), p.FileName(), p.Header.Get("Content-Type"), string(b)})
+	}
+}
+
+const multipartForm = `<form method=post action=/up enctype="multipart/form-data">
+<input type=text name=t value="a
+b">
+<input type=hidden name=h value=secret>
+<input type=file id=f name=up>
+</form>`
+
+func TestMultipartFields(t *testing.T) {
+	s, err := build(t, multipartForm, "http://e.com/", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Method != "POST" || s.URL != "http://e.com/up" {
+		t.Errorf("method/url = %s %s", s.Method, s.URL)
+	}
+	want := []mpPart{
+		{"t", "", "", "a\r\nb"},
+		{"h", "", "", "secret"},
+		{"up", "", "application/octet-stream", ""},
+	}
+	if got := readMultipart(t, s); !reflect.DeepEqual(got, want) {
+		t.Errorf("parts = %q, want %q", got, want)
+	}
+}
+
+func TestMultipartFileContent(t *testing.T) {
+	doc := parse(t, multipartForm)
+	edits := &Edits{Files: map[*dom.Node]FileData{
+		byID(t, doc, "f"): {Filename: `my "doc".txt`, ContentType: "text/plain", Data: []byte("hello\nworld")},
+	}}
+	s, err := Build(doc, "http://e.com/", byTag(t, doc, "form"), nil, edits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := readMultipart(t, s)
+	want := mpPart{"up", `my "doc".txt`, "text/plain", "hello\nworld"}
+	if len(got) != 3 || got[2] != want {
+		t.Errorf("parts = %q", got)
+	}
+
+	// A file without a content type is sent as application/octet-stream.
+	edits.Files[byID(t, doc, "f")] = FileData{Filename: "a.bin", Data: []byte{0, 1}}
+	s, err = Build(doc, "http://e.com/", byTag(t, doc, "form"), nil, edits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = readMultipart(t, s)
+	if want := (mpPart{"up", "a.bin", "application/octet-stream", "\x00\x01"}); got[2] != want {
+		t.Errorf("part = %q", got[2])
+	}
+}
+
+func TestMultipartViaSubmitterEnctype(t *testing.T) {
+	s, err := build(t, `<form method=post><input name=a value=1><input type=submit id=s formenctype="multipart/form-data"></form>`, "http://e.com/", "s", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readMultipart(t, s); len(got) != 1 || got[0].name != "a" || got[0].body != "1" {
+		t.Errorf("parts = %q", got)
+	}
+}
+
+func TestMultipartDirname(t *testing.T) {
+	s, err := build(t, `<form method=post enctype="multipart/form-data"><input name=q dirname=q.dir value=x></form>`, "http://e.com/", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []mpPart{{"q", "", "", "x"}, {"q.dir", "", "", "ltr"}}
+	if got := readMultipart(t, s); !reflect.DeepEqual(got, want) {
+		t.Errorf("parts = %q", got)
+	}
+}
+
+func TestDialog(t *testing.T) {
+	_, err := build(t, `<form method=DIALOG></form>`, "http://e.com/", "", nil)
 	if !errors.Is(err, ErrDialog) {
 		t.Errorf("err = %v", err)
 	}
@@ -391,5 +489,23 @@ func TestRadioGroupSubmitsLastCheckedOnly(t *testing.T) {
 		if got[i] != want[i] {
 			t.Errorf("entries[%d] = %v, want %v", i, got[i], want[i])
 		}
+	}
+}
+
+func TestMultipartContentTypeInjection(t *testing.T) {
+	src := `<form method="post" enctype="multipart/form-data" action="/u"><input type="file" id="f" name="f"></form>`
+	doc := parse(t, src)
+	fnode := byID(t, doc, "f")
+	edits := &Edits{Files: map[*dom.Node]FileData{fnode: {Filename: "a.txt", ContentType: "text/plain\r\nX-Injected: yes", Data: []byte("x")}}}
+	sub, err := Build(doc, "https://example.com/", byTag(t, doc, "form"), nil, edits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(sub.Body), "X-Injected") {
+		t.Errorf("content type injected a header into the body:\n%s", sub.Body)
+	}
+	parts := readMultipart(t, sub)
+	if len(parts) != 1 || parts[0].ctype != "application/octet-stream" {
+		t.Errorf("parts = %+v, want the file part downgraded to application/octet-stream", parts)
 	}
 }

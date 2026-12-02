@@ -4,7 +4,11 @@
 package form
 
 import (
+	"bytes"
 	"errors"
+	"mime"
+	"mime/multipart"
+	"net/textproto"
 	"net/url"
 	"strconv"
 	"strings"
@@ -27,6 +31,16 @@ type Edits struct {
 	// Click holds the click position of an image submitter. An image submitter
 	// without an entry (for example a keyboard submission) reports 0, 0.
 	Click map[*dom.Node]Point
+	// Files holds the file chosen in a file input, keyed by the input. A
+	// file input without an entry is submitted as if no file was selected.
+	Files map[*dom.Node]FileData
+}
+
+// FileData is a file chosen in a file input.
+type FileData struct {
+	Filename    string
+	ContentType string // empty means application/octet-stream
+	Data        []byte
 }
 
 // Point is a click position in an image submitter, in CSS pixels.
@@ -100,9 +114,17 @@ func findByID(n *dom.Node, id string) *dom.Node {
 // submitter is the submit button that was pressed, or nil for an implicit
 // submission.
 func Entries(doc *dom.Document, form, submitter *dom.Node, edits *Edits) []Entry {
+	out, _ := collect(doc, form, submitter, edits)
+	return out
+}
+
+// collect is Entries plus a map from the index of each file input's entry to
+// that input, which multipart encoding needs to find the file content.
+func collect(doc *dom.Document, form, submitter *dom.Node, edits *Edits) ([]Entry, map[int]*dom.Node) {
 	var out []Entry
+	files := map[int]*dom.Node{}
 	if doc == nil || doc.Body == nil || form == nil {
-		return nil
+		return nil, files
 	}
 	winners := radioWinners(doc, form, edits)
 	var walk func(n *dom.Node)
@@ -116,7 +138,7 @@ func Entries(doc *dom.Document, form, submitter *dom.Node, edits *Edits) []Entry
 			return
 		case "input", "select", "textarea", "button":
 			if Owner(doc, n) == form {
-				out = appendControl(out, n, submitter, edits, winners)
+				out = appendControl(out, files, n, submitter, edits, winners)
 			}
 		}
 		for _, c := range n.Children {
@@ -124,7 +146,7 @@ func Entries(doc *dom.Document, form, submitter *dom.Node, edits *Edits) []Entry
 		}
 	}
 	walk(doc.Body)
-	return out
+	return out, files
 }
 
 // radioWinners returns the set of radio inputs that may contribute an
@@ -166,7 +188,7 @@ func radioWinners(doc *dom.Document, form *dom.Node, edits *Edits) map[*dom.Node
 	return winners
 }
 
-func appendControl(out []Entry, n, submitter *dom.Node, edits *Edits, winners map[*dom.Node]bool) []Entry {
+func appendControl(out []Entry, files map[int]*dom.Node, n, submitter *dom.Node, edits *Edits, winners map[*dom.Node]bool) []Entry {
 	if _, ok := n.Attr["disabled"]; ok || inDisabledFieldset(n) {
 		return out
 	}
@@ -207,11 +229,12 @@ func appendControl(out []Entry, n, submitter *dom.Node, edits *Edits, winners ma
 	case "button", "reset":
 		return out
 	case "file":
-		// The viewer cannot select files, so a file input always submits as
-		// an empty file name. Multipart (F-6) will need a real file part.
+		// Outside multipart a file input submits only its (empty) file name;
+		// files records the input so multipart can build a real file part.
 		if name == "" {
 			return out
 		}
+		files[len(out)] = n
 		return append(out, Entry{name, ""})
 	case "submit":
 		if n != submitter || name == "" {
@@ -466,9 +489,10 @@ type Submission struct {
 	Body        []byte // nil for GET
 }
 
-// ErrMultipart is returned for enctype multipart/form-data, which is not
-// supported yet (F-6).
-var ErrMultipart = errors.New("form: multipart/form-data is not supported yet")
+// ErrMultipart is returned when a multipart/form-data body cannot be
+// assembled, for example when the multipart writer fails. A successful
+// multipart submission never returns it.
+var ErrMultipart = errors.New("form: cannot build multipart/form-data body")
 
 // ErrDialog is returned for method=dialog, which submits nothing.
 var ErrDialog = errors.New("form: method=dialog does not submit")
@@ -520,7 +544,7 @@ func Build(doc *dom.Document, base string, form, submitter *dom.Node, edits *Edi
 	}
 	u := *target
 
-	entries := Entries(doc, form, submitter, edits)
+	entries, files := collect(doc, form, submitter, edits)
 
 	if method == "GET" {
 		u.RawQuery = encodeURL(entries)
@@ -531,7 +555,11 @@ func Build(doc *dom.Document, base string, form, submitter *dom.Node, edits *Edi
 	enctype, _ := attr("enctype", "formenctype")
 	switch strings.ToLower(strings.TrimSpace(enctype)) {
 	case "multipart/form-data":
-		return Submission{}, ErrMultipart
+		ct, body, err := encodeMultipart(entries, files, edits)
+		if err != nil {
+			return Submission{}, errors.Join(ErrMultipart, err)
+		}
+		return Submission{Method: "POST", URL: u.String(), ContentType: ct, Body: body}, nil
 	case "text/plain":
 		return Submission{Method: "POST", URL: u.String(), ContentType: "text/plain", Body: []byte(encodePlain(entries))}, nil
 	}
@@ -583,6 +611,65 @@ func percentEncode(sb *strings.Builder, s string) {
 			sb.WriteByte(hex[c&15])
 		}
 	}
+}
+
+// encodeMultipart encodes entries as multipart/form-data. Entries whose index
+// is in files become file parts, filled from edits; the rest are plain form
+// fields. It returns the Content-Type (with the boundary) and the body.
+func encodeMultipart(entries []Entry, files map[int]*dom.Node, edits *Edits) (string, []byte, error) {
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	for i, e := range entries {
+		name := normalizeNewlines(e.Name)
+		if n, ok := files[i]; ok {
+			var fd FileData
+			if edits != nil {
+				fd = edits.Files[n]
+			}
+			ct := fd.ContentType
+			if ct == "" || !validContentType(ct) {
+				// A content type is copied into a part header verbatim,
+				// so anything that is not a clean media type (notably
+				// one carrying CR/LF) must not reach the header.
+				ct = "application/octet-stream"
+			}
+			h := textproto.MIMEHeader{}
+			h.Set("Content-Disposition", `form-data; name="`+quoteEscaper.Replace(name)+`"; filename="`+quoteEscaper.Replace(fd.Filename)+`"`)
+			h.Set("Content-Type", ct)
+			pw, err := w.CreatePart(h)
+			if err != nil {
+				return "", nil, err
+			}
+			if _, err := pw.Write(fd.Data); err != nil {
+				return "", nil, err
+			}
+			continue
+		}
+		if err := w.WriteField(name, normalizeNewlines(e.Value)); err != nil {
+			return "", nil, err
+		}
+	}
+	if err := w.Close(); err != nil {
+		return "", nil, err
+	}
+	return w.FormDataContentType(), buf.Bytes(), nil
+}
+
+// quoteEscaper escapes a name or file name for a quoted header parameter, as
+// the standard library's multipart writer does.
+var quoteEscaper = strings.NewReplacer("\\", "\\\\", `"`, "\\\"", "\r", "%0D", "\n", "%0A")
+
+// validContentType reports whether s is usable as a part Content-Type:
+// a media type that mime.ParseMediaType accepts and that contains no
+// control characters.
+func validContentType(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return false
+		}
+	}
+	_, _, err := mime.ParseMediaType(s)
+	return err == nil
 }
 
 // encodePlain encodes entries as text/plain: one name=value line per entry,
