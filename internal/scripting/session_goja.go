@@ -186,6 +186,7 @@ func (s *gojaSession) install() {
 	s.installPerformance()
 	s.installStorage()
 	s.installXHR()
+	s.installFetch()
 	s.installCrypto()
 	s.installURL()
 

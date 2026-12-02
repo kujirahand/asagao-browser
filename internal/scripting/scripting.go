@@ -71,16 +71,19 @@ type sessionImpl interface {
 // and window (window also receives "load", the document
 // "DOMContentLoaded", after the initial scripts), DOM queries and
 // mutation (getElementById, querySelector(All), getElementsByTagName,
-// createElement, appendChild, ...), the DOM interface constructors
-// (HTMLElement, HTMLScriptElement, ...) for instanceof checks,
-// dynamically inserted scripts (inline ones run at once, external
-// ones are fetched and run), location (window.location,
-// document.location) and document.URL (read-only), navigator
-// (read-only), performance, localStorage / sessionStorage,
-// XMLHttpRequest, and the basic Web Crypto surface (crypto with
-// getRandomValues, randomUUID and subtle.digest; the rest of
-// SubtleCrypto is not implemented).
-// Not supported: setInterval, fetch.
+// createElement, appendChild, ...), innerHTML (get and set; the
+// setter parses a fragment in the element's context), the DOM
+// interface constructors (HTMLElement, HTMLScriptElement, ...)
+// for instanceof checks, dynamically inserted scripts (inline
+// ones run at once, external ones are fetched and run), location
+// (window.location, document.location) and document.URL
+// (read-only), navigator (read-only), performance,
+// localStorage / sessionStorage, XMLHttpRequest, fetch (with
+// text / json / arrayBuffer bodies; no Request / Response /
+// Headers constructors), setTimeout / setInterval, and the
+// basic Web Crypto surface (crypto with getRandomValues,
+// randomUUID and subtle.digest; the rest of SubtleCrypto is
+// not implemented).
 //
 // The loop mutates the DOM from its own goroutine, so a host must not read
 // the tree (to lay it out, say) while a job may be running; SetOnJobDone
