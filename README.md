@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/logo-800.png" alt="asagao-browser logo" width="800">
+</p>
+
 # asagao-browser
 
 A small web browser written in pure Go.
