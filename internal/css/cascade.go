@@ -63,6 +63,8 @@ td, th { padding: 1px }
 page-break { page-break-after: always }
 code, kbd, samp, tt { font-family: monospace; background-color: #f0f0f0 }
 pre { font-family: monospace }
+button, input, select, textarea { color: #000 }
+button { background-color: #f0f0f0 }
 `
 
 var uaRules = parseSheet(uaSheet)
@@ -156,6 +158,14 @@ func ComputeStylesW(doc *dom.Document, stylesheetText []string, w *warn.Collecto
 				s.Display = "block"
 			} else {
 				s.Display = "none"
+			}
+		}
+		// HTML UA rule: button-like inputs default to a light gray background.
+		if n.Tag == "input" {
+			switch strings.ToLower(strings.TrimSpace(n.Attr["type"])) {
+			case "submit", "reset", "button", "image":
+				c := rgb8(0xf0, 0xf0, 0xf0)
+				s.BackgroundColor = &c
 			}
 		}
 		for _, m := range matchRules(author, n) {

@@ -39,7 +39,6 @@ type ctrlBox struct {
 var (
 	ctrlBorderColor = css.Color{R: 0.45, G: 0.45, B: 0.45, A: 1, HasAlpha: true}
 	ctrlDarkColor   = css.Color{R: 0.25, G: 0.25, B: 0.25, A: 1, HasAlpha: true}
-	ctrlButtonFill  = css.Color{R: 0.94, G: 0.94, B: 0.94, A: 1, HasAlpha: true}
 	ctrlWhite       = css.Color{R: 1, G: 1, B: 1, A: 1, HasAlpha: true}
 	ctrlHintColor   = css.Color{R: 0.55, G: 0.55, B: 0.55, A: 1, HasAlpha: true}
 )
@@ -199,8 +198,10 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 	st := c.st
 	face, fs := l.face(st), st.FontSize.Value
 	w, h := c.w, c.h
-	frame := func(fill css.Color) {
-		l.emit(prim{kind: pFill, x: x, y: y, w: w, h: h, color: fill})
+	frame := func(fill *css.Color) {
+		if fill != nil {
+			l.emit(prim{kind: pFill, x: x, y: y, w: w, h: h, color: *fill})
+		}
 		bw := ctrlBorderWidth
 		l.emit(prim{kind: pHLine, x: x, y: y + bw/2, w: w, lw: bw, color: ctrlBorderColor})
 		l.emit(prim{kind: pHLine, x: x, y: y + h - bw/2, w: w, lw: bw, color: ctrlBorderColor})
@@ -224,10 +225,10 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 
 	switch c.kind {
 	case ctrlText:
-		frame(ctrlWhite)
+		frame(&ctrlWhite)
 		label(c.label, x+ctrlPadX, middle, max(0, w-2*ctrlPadX))
 	case ctrlSelect:
-		frame(ctrlWhite)
+		frame(&ctrlWhite)
 		const arrowW = 20.0
 		label(c.label, x+ctrlPadX, middle, max(0, w-arrowW-ctrlPadX))
 		// Three shortening bars stand in for a downward arrow; skipped
@@ -239,13 +240,13 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 			}
 		}
 	case ctrlTextarea:
-		frame(ctrlWhite)
+		frame(&ctrlWhite)
 		a, d := l.metrics(st)
 		for i, line := range c.lines {
 			label(line, x+ctrlPadX, y+3+float64(i)*(a+d)+a, max(0, w-2*ctrlPadX))
 		}
 	case ctrlButton:
-		frame(ctrlButtonFill)
+		frame(st.BackgroundColor)
 		tw := face.Measure(c.label, fs)
 		maxW := max(0, w-2*ctrlPadX)
 		if tw > maxW {
@@ -254,7 +255,7 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 			label(c.label, x+(w-tw)/2, middle, maxW)
 		}
 	case ctrlCheckbox:
-		frame(ctrlWhite)
+		frame(&ctrlWhite)
 		if iw, ih := max(0, w-4), max(0, h-4); c.checked && iw > 0 && ih > 0 {
 			l.emit(prim{kind: pFill, x: x + 2, y: y + 2, w: iw, h: ih, color: ctrlDarkColor, node: c.node})
 		}
