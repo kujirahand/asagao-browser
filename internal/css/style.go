@@ -56,6 +56,21 @@ type Style struct {
 	BorderStyle  [4]string // "none", "solid", "dashed", "dotted" or "double"
 	Width        *Length   // nil means auto
 	Height       *Length   // nil means auto; used by iframe, table cells, and images
+	// Flex container and item properties. None are inherited. FlexBasis is
+	// nil for auto (the item's width or content decides) and for content
+	// (FlexBasisContent set: the content decides, ignoring width).
+	// FlexShrink defaults to 1, FlexGrow to 0.
+	FlexDirection    string // row, row-reverse, column or column-reverse
+	FlexWrap         string // nowrap, wrap or wrap-reverse
+	JustifyContent   string // flex-start, flex-end, center, space-between, space-around or space-evenly
+	AlignItems       string // stretch, flex-start, flex-end, center or baseline
+	AlignSelf        string // auto, stretch, flex-start, flex-end, center or baseline
+	FlexGrow         float64
+	FlexShrink       float64
+	FlexBasis        *Length
+	FlexBasisContent bool
+	RowGap           Length
+	ColumnGap        Length
 	// PageBreakBefore forces a page break before the box.
 	// PageBreakAfter forces one after the box. PageBreakAfterAvoid keeps the
 	// end of the box with the following content when the two fit on one page.
@@ -89,6 +104,12 @@ func defaultStyle() *Style {
 		FontStyle:      "normal",
 		TextAlign:      "left",
 		TextDecoration: "none",
+		FlexDirection:  "row",
+		FlexWrap:       "nowrap",
+		JustifyContent: "flex-start",
+		AlignItems:     "stretch",
+		AlignSelf:      "auto",
+		FlexShrink:     1,
 	}
 	s.resetBoxes()
 	s.resetBackground()
@@ -454,6 +475,69 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		} else if l, ok := ParseLength(val); ok && l.Value >= 0 && l.Unit != UnitPercent {
 			s.Height = &l
 		}
+	case "flex-direction":
+		switch lv {
+		case "row", "row-reverse", "column", "column-reverse":
+			s.FlexDirection = lv
+		}
+	case "flex-wrap":
+		switch lv {
+		case "nowrap", "wrap", "wrap-reverse":
+			s.FlexWrap = lv
+		}
+	case "justify-content":
+		switch lv {
+		case "flex-start", "start", "left", "normal":
+			s.JustifyContent = "flex-start"
+		case "flex-end", "end", "right":
+			s.JustifyContent = "flex-end"
+		case "center", "space-between", "space-around", "space-evenly":
+			s.JustifyContent = lv
+		}
+	case "align-items":
+		if v, ok := alignValue(lv); ok {
+			s.AlignItems = v
+		}
+	case "align-self":
+		if lv == "auto" {
+			s.AlignSelf = "auto"
+		} else if v, ok := alignValue(lv); ok {
+			s.AlignSelf = v
+		}
+	case "flex-grow":
+		if l, ok := ParseLength(val); ok && l.Unit == UnitNone && l.Value >= 0 {
+			s.FlexGrow = l.Value
+		}
+	case "flex-shrink":
+		if l, ok := ParseLength(val); ok && l.Unit == UnitNone && l.Value >= 0 {
+			s.FlexShrink = l.Value
+		}
+	case "flex-basis":
+		s.setFlexBasis(lv, val)
+	case "flex":
+		s.setFlex(lv)
+	case "gap":
+		// The shorthand is atomic: one or two valid lengths, or the
+		// whole declaration is dropped.
+		parts := strings.Fields(lv)
+		if len(parts) == 1 || len(parts) == 2 {
+			row, ok1 := gapLength(parts[0], parts[0])
+			col, ok2 := row, ok1
+			if len(parts) == 2 {
+				col, ok2 = gapLength(parts[1], parts[1])
+			}
+			if ok1 && ok2 {
+				s.RowGap, s.ColumnGap = row, col
+			}
+		}
+	case "row-gap":
+		if l, ok := gapLength(lv, val); ok {
+			s.RowGap = l
+		}
+	case "column-gap":
+		if l, ok := gapLength(lv, val); ok {
+			s.ColumnGap = l
+		}
 	case "page-break-before", "break-before":
 		// left and right force a break, same as always; they do not select a
 		// left or right page. auto and avoid cancel a break.
@@ -532,6 +616,110 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 }
 
 // applySide handles margin-top, border-left-width, and similar per-side properties.
+// alignValue normalizes an align-items/align-self keyword; start and end
+// read as flex-start and flex-end.
+func alignValue(lv string) (string, bool) {
+	switch lv {
+	case "stretch", "center", "baseline":
+		return lv, true
+	case "flex-start", "start", "self-start":
+		return "flex-start", true
+	case "flex-end", "end", "self-end":
+		return "flex-end", true
+	}
+	return "", false
+}
+
+// gapLength parses a row-gap/column-gap value; normal means zero.
+func gapLength(lv, val string) (Length, bool) {
+	if lv == "normal" {
+		return Length{}, true
+	}
+	l, ok := ParseLength(val)
+	return l, ok && l.Value >= 0
+}
+
+// setFlexBasis applies a flex-basis value. auto clears the basis so
+// the item's width decides; content is kept distinct (the flag), since
+// it asks for the content size regardless of width.
+func (s *Style) setFlexBasis(lv, val string) {
+	switch lv {
+	case "auto":
+		s.FlexBasis, s.FlexBasisContent = nil, false
+	case "content":
+		s.FlexBasis, s.FlexBasisContent = nil, true
+	default:
+		if l, ok := ParseLength(val); ok && l.Value >= 0 {
+			s.FlexBasis, s.FlexBasisContent = &l, false
+		}
+	}
+}
+
+// setFlex expands the flex shorthand. The grammar is
+// "none | auto | initial | [ <grow> <shrink>? || <basis> ]": a lone number
+// sets the grow factor with basis 0%, a lone length sets the basis with
+// grow and shrink 1.
+func (s *Style) setFlex(lv string) {
+	switch lv {
+	case "none":
+		s.FlexGrow, s.FlexShrink, s.FlexBasis, s.FlexBasisContent = 0, 0, nil, false
+		return
+	case "auto":
+		s.FlexGrow, s.FlexShrink, s.FlexBasis, s.FlexBasisContent = 1, 1, nil, false
+		return
+	case "initial":
+		s.FlexGrow, s.FlexShrink, s.FlexBasis, s.FlexBasisContent = 0, 1, nil, false
+		return
+	}
+	grow, shrink := -1.0, -1.0
+	var basis *Length
+	basisSeen, basisContent := false, false
+	for _, p := range strings.Fields(lv) {
+		if l, ok := ParseLength(p); ok && l.Unit == UnitNone && l.Value >= 0 {
+			if grow < 0 {
+				grow = l.Value
+			} else if shrink < 0 {
+				shrink = l.Value
+			} else {
+				return // a third number is invalid
+			}
+			continue
+		}
+		if p == "auto" || p == "content" {
+			if basisSeen {
+				return // a second basis is invalid
+			}
+			basisSeen, basisContent = true, p == "content"
+			continue
+		}
+		if l, ok := ParseLength(p); ok && l.Value >= 0 {
+			if basisSeen {
+				return // a second basis is invalid
+			}
+			basisSeen = true
+			b := l
+			basis = &b
+			continue
+		}
+		return // unknown token: drop the whole declaration
+	}
+	if grow < 0 && !basisSeen {
+		return
+	}
+	if grow < 0 {
+		grow = 1
+	}
+	if shrink < 0 {
+		shrink = 1
+	}
+	if basis == nil && !basisSeen {
+		// A numeric-only shorthand (flex: 1) uses a zero basis.
+		zero := Length{0, UnitPercent}
+		basis = &zero
+	}
+	s.FlexGrow, s.FlexShrink, s.FlexBasis, s.FlexBasisContent = grow, shrink, basis, basisContent
+}
+
 func (s *Style) applySide(prop, val string) {
 	parts := strings.Split(prop, "-")
 	if len(parts) < 2 {

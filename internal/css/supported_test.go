@@ -8,7 +8,7 @@ import (
 )
 
 func TestWarnings(t *testing.T) {
-	doc, err := dom.Parse(strings.NewReader(`<style>@charset "utf-8"; @media print { p { nope: 1 } } @import "x"; .no { font-style: italic; display: flex } p { font-style: italic }</style><p style="font-style: italic">a</p><table><tr><td align="right">b</td></tr></table>`))
+	doc, err := dom.Parse(strings.NewReader(`<style>@charset "utf-8"; @media print { p { nope: 1 } } @import "x"; .no { font-style: italic; display: grid } p { font-style: italic }</style><p style="font-style: italic">a</p><table><tr><td align="right">b</td></tr></table>`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +23,7 @@ func TestWarnings(t *testing.T) {
 	for _, v := range got {
 		counts[v.Kind+":"+v.Key] = v.Count
 	}
-	for k, n := range map[string]int{"css-at-rule:@media": 1, "css-at-rule:@import": 1, "css-value:display: flex": 1, "html-attribute:td[align]": 1} {
+	for k, n := range map[string]int{"css-at-rule:@media": 1, "css-at-rule:@import": 1, "css-value:display: grid": 1, "html-attribute:td[align]": 1} {
 		if counts[k] != n {
 			t.Errorf("%s: %+v", k, got)
 		}
@@ -64,6 +64,20 @@ func TestSupportedSamples(t *testing.T) {
 			sample = "solid"
 		case prop == "page-break-inside" || prop == "break-inside":
 			sample = "avoid"
+		case prop == "flex-direction":
+			sample = "row"
+		case prop == "flex-wrap":
+			sample = "nowrap"
+		case prop == "justify-content":
+			sample = "center"
+		case prop == "align-items":
+			sample = "stretch"
+		case prop == "align-self":
+			sample = "auto"
+		case prop == "flex-grow" || prop == "flex-shrink" || prop == "flex":
+			sample = "1"
+		case prop == "flex-basis":
+			sample = "auto"
 		case strings.HasPrefix(prop, "break-") || strings.HasPrefix(prop, "page-break-"):
 			sample = "always"
 		}
