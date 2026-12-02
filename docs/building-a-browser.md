@@ -152,10 +152,9 @@ Working:
 - DOM write API and re-layout (J-3): elements gain a `textContent` setter, `setAttribute` / `removeAttribute`, `appendChild` / `removeChild` / `remove`, and `document.createElement` / `createTextNode`. `innerHTML` is not supported yet. Scripts still run before styling and layout, so all mutations are laid out in a single pass. The loader is split into ParseFile (parse and run scripts) and a Renderer that builds the font set once and lays a parsed document out any number of times; scroll position and form input live outside layout (viewer state, node-keyed form state), so a re-layout preserves them
 - Events and timers (J-4): `setTimeout` / `clearTimeout`, and `addEventListener` / `removeEventListener` on elements and `document` for `click` and `submit`. The event object has `type`, `target`, `currentTarget`, `preventDefault()`, `defaultPrevented` and `stopPropagation()`; events propagate from the target up through its ancestors to `document` (no capture phase). goja is not thread-safe, so the JS runtime lives as long as the page and is owned by one dedicated goroutine, an event loop; initial scripts, timer callbacks and listeners all run there as jobs, one at a time, each under the same limits as J-1 (5 seconds, memory watch). The loop reads time and waits through a small clock interface, so tests drive timers with a fake clock. The host talks to the loop through a `scripting.Session` (`Run`, `DispatchClick`, `DispatchSubmit`, `SetOnJobDone` for redraw notifications, `Close`); `giobackend.ParseFile` creates it and exposes it as `Parsed.Session` and `Document.Session`. Navigating away must `Close` the Session, which stops the loop and discards every pending timer. Not supported: `setInterval`, `fetch` and `XMLHttpRequest`. Because jobs mutate the DOM on the loop goroutine, the host lays out through `Session.Sync`, which runs the layout as a job on the loop; the viewer also re-lays out whenever the finished-job count (`JobsDone`) moves, so a coalesced redraw notification cannot lose a change. Calling back into the Session from the log or job-done callbacks is safe: on the loop goroutine such a call runs inline instead of waiting for itself
 
-Next (the Issue #2 plan):
+- Toolbar and address bar (Issue #53): a strip at the top of the window with "←" (back), a URL field and "≡" (a popup menu). The URL field is a regular Editor widget; Enter navigates to what was typed (a bare host name such as `example.com` gets https://, and a bare name ending in a document extension is treated as a local file). The menu holds Back, Reload and Copy URL. The window title shows the page's `<title>` (or the location when there is none). The page list is drawn shifted down by the strip's height, and the select drop-down's coordinate math adds the same offset
 
-
-- J-0–J-5: JavaScript (goja hidden behind the `asagao_js` tag)
+The Issue #2 plan (P0 through J-5) is complete.
 
 The binary size, measured when networking landed, was 17.4MB (12.4MB stripped, 5.1MB gzipped).
 
@@ -192,6 +191,7 @@ This project itself is an experiment in delegating work to AI models, so who did
 | J-3 DOM write API and re-layout (PR #47) | Claude Code Sonnet | Muse (verification, mutation testing) |
 | J-4 events and timers (PR #48) | Claude Code Sonnet (Session and event loop), Muse (viewer wiring) | — |
 | J-5 JavaScript build size (PR #49) | Muse (measurement and README record) | — |
+| Toolbar and address bar (Issue #53, PR #50) | Muse | — |
 | J-0 scripting boundary and the asagao_js tag (PR #43) | Claude Code Sonnet | Muse (verification) |
 
 Throughout, Muse (the coordinating agent) wrote the delegation briefs, verified every result (tests, mutation testing, reading the code, on-screen checks in a headless X server), fixed what the implementer or a reviewer got wrong, and handled merging and the records. The pattern that emerged: implementation by Sonnet, hard reviews by Sol, quick reviews by Terra, the plan by Opus — and no finding merged on a reviewer's say-so alone.
