@@ -313,6 +313,10 @@ func buttonType(n *dom.Node) string {
 	return "submit"
 }
 
+// IsSubmitButton reports whether n can submit a form: an input of type submit
+// or image, or a button element whose type is submit or missing.
+func IsSubmitButton(n *dom.Node) bool { return isSubmitButton(n) }
+
 // isSubmitButton reports whether n can submit a form.
 func isSubmitButton(n *dom.Node) bool {
 	switch n.Tag {

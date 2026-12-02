@@ -143,11 +143,11 @@ Working:
 - Form submission building (internal/form)
 - Typing into text fields and textareas in the viewer (F-4)
 - Clicking checkboxes and radios in the viewer, with the state model in internal/form (F-5)
+- Operating select drop-downs in the viewer (F-6)
+- Sending a submission and navigating to the response, verified end to end with a login form on a local test server: hidden token, credentials, a session cookie and a redirect (F-7)
 
 Next (the Issue #2 plan):
 
-- F-6: operating select drop-downs in the viewer
-- F-7 (Issue #33): actually sending what internal/form builds, navigating to the response, and verifying a login end to end
 - multipart/form-data (file upload)
 - K-1–K-4: HTTP caching
 - J-0–J-5: JavaScript (goja hidden behind the `asagao_js` tag)
@@ -175,5 +175,6 @@ This project itself is an experiment in delegating work to AI models, so who did
 | F-5 checkboxes and radios (PR #32) | Claude Code Sonnet | Codex Sol (conditional; radio-group normalization in the entry list was added) |
 | F-6 select drop-downs (PR #35) | Claude Code Sonnet | Codex Sol (no required changes) |
 | This record itself (PR #34) | Muse | Codex Sol (conditional; the wording above was aligned with the table) |
+| F-7 form submission and navigation (PR #37) | Claude Code Sonnet | pending |
 
 Throughout, Muse (the coordinating agent) wrote the delegation briefs, verified every result (tests, mutation testing, reading the code, on-screen checks in a headless X server), fixed what the implementer or a reviewer got wrong, and handled merging and the records. The pattern that emerged: implementation by Sonnet, hard reviews by Sol, quick reviews by Terra, the plan by Opus — and no finding merged on a reviewer's say-so alone.
