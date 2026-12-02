@@ -88,6 +88,7 @@ func newLoader() *netload.Loader {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "http cache disabled: %v\n", err)
 	}
+	giobackend.SetHTTPClient(c)
 	return &netload.Loader{Client: c}
 }
 

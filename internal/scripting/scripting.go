@@ -17,6 +17,7 @@
 package scripting
 
 import (
+	"net/http"
 	"net/url"
 	"strings"
 
@@ -50,6 +51,7 @@ type sessionImpl interface {
 	dispatchSubmit(n *dom.Node) bool
 	close()
 	setOnJobDone(f func())
+	setHTTPClient(c *http.Client)
 	sync(fn func())
 	jobsDone() int64
 }
@@ -61,11 +63,11 @@ type sessionImpl interface {
 // Without the asagao_js tag every method does nothing and the Dispatch
 // methods return false.
 //
-// Supported: setTimeout / clearTimeout, and addEventListener /
-// removeEventListener for "click" and "submit" on elements and document.
-// location (window.location, document.location) and document.URL are
-// read-only; scripts cannot navigate.
-// Not supported: setInterval, fetch, XMLHttpRequest.
+// Supported: setTimeout / clearTimeout, addEventListener /
+// removeEventListener for "click" and "submit" on elements and document,
+// location (window.location, document.location) and document.URL (read-only),
+// navigator (read-only), localStorage / sessionStorage, and XMLHttpRequest.
+// Not supported: setInterval, fetch.
 //
 // The loop mutates the DOM from its own goroutine, so a host must not read
 // the tree (to lay it out, say) while a job may be running; SetOnJobDone
@@ -112,6 +114,10 @@ func (s *Session) Close() { s.impl.close() }
 // schedule a redraw. f runs on the loop goroutine; calling back into the
 // Session from it is safe (the call runs inline instead of queueing).
 func (s *Session) SetOnJobDone(f func()) { s.impl.setOnJobDone(f) }
+
+// SetHTTPClient sets the HTTP client used by XMLHttpRequest in this session.
+// A nil client falls back to a default client with a 30s timeout.
+func (s *Session) SetHTTPClient(c *http.Client) { s.impl.setHTTPClient(c) }
 
 // Sync runs fn on the event-loop goroutine and waits for it, so host code
 // that reads the DOM (layout, above all) never races a job mutating it.

@@ -164,6 +164,8 @@ F-3 では、送信ボタンが押されたときに「ブラウザが何を送�
 
 - Web Storage（Issue #62）: スクリプトから `localStorage` と `sessionStorage` が使える。`getItem` / `setItem` / `removeItem` / `clear` / `key` / `length` に加え、名前付きプロパティ（`localStorage.name`、`Object.keys`）にも対応し、同名のキーを保存してもメソッドが優先される。領域はオリジンごとで挿入順を保ち、上限は 5MiB（超える保存は QuotaExceededError を投げる）。データは `internal/webstorage` が持ち、local はクッキーと同じ場所の `localstorage.json` へ永続化（デバウンス付きの原子的書き込み、0600。`ASAGAO_STORAGE_FILE` で場所を変更可）、session はプロセス内（タブセッション）にだけ残る。オリジンの決め方は `location` と同じで、タプルオリジンはその直列化、`file:` ページは1つのバケットを共有し、`about:blank` は独立
 
+- `navigator` と `XMLHttpRequest`（Issue #71・#72）: グローバルに読み取り専用の `navigator`（`userAgent`・`appName`・`appCodeName`・`appVersion`・`product`・`platform`・`language`・`languages`・`onLine`・`cookieEnabled`・`hardwareConcurrency`・`maxTouchPoints`・`webdriver`・`doNotTrack`・`javaEnabled()`・`sendBeacon()`）と `XMLHttpRequest`（`open` / `send` / `abort` / `setRequestHeader` / `getResponseHeader` / `getAllResponseHeaders` / `overrideMimeType`、状態定数、`responseText` / `response`（`""`・`"text"`・`"json"`）/ `status` / `statusText` / `responseURL`、`timeout`、`onreadystatechange` 等のイベントハンドラと `addEventListener` / `removeEventListener`）を追加した。`navigator.userAgent` は `netload` と同じ文字列を共有する。`XMLHttpRequest` は http/https のみを許可し（`file:` 等は拒否）、非同期リクエストは裏の goroutine で通信して結果をイベントループのジョブとして返す（ページ遷移で Session を閉じると進行中の通信もキャンセルされる）。ビューアは共有 HTTP クライアント（クッキーとキャッシュ付き）を Session にも渡している
+
 Issue #2 の計画（P0〜J-5）は完了しました。
 
 バイナリの大きさは、ネットワーク対応の時点で 17.4MB（strip 後 12.4MB、gzip 後 5.1MB）でした。

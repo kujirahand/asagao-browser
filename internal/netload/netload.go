@@ -30,7 +30,7 @@ import (
 )
 
 const (
-	userAgent      = "Mozilla/5.0 (compatible; asagao-browser/0.1; +https://github.com/kujirahand/asagao-browser)"
+	userAgent      = scripting.DefaultUserAgent
 	maxHTMLBytes   = 16 << 20
 	maxResBytes    = 32 << 20
 	maxResources   = 200

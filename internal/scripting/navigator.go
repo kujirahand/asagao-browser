@@ -1,0 +1,127 @@
+package scripting
+
+import (
+	"os"
+	"runtime"
+	"strings"
+)
+
+// DefaultUserAgent is the User-Agent string shared by HTTP requests and
+// navigator.userAgent.
+const DefaultUserAgent = "Mozilla/5.0 (compatible; asagao-browser/0.1; +https://github.com/kujirahand/asagao-browser)"
+
+// navigatorInfo holds the static values exposed on the JS navigator object.
+// It is pure Go so its helpers can be tested without the asagao_js tag.
+type navigatorInfo struct {
+	UserAgent           string
+	AppName             string
+	AppCodeName         string
+	AppVersion          string
+	Product             string
+	ProductSub          string
+	Vendor              string
+	VendorSub           string
+	Platform            string
+	Language            string
+	Languages           []string
+	OnLine              bool
+	CookieEnabled       bool
+	HardwareConcurrency int
+	MaxTouchPoints      int
+	Webdriver           bool
+}
+
+func newNavigatorInfo() navigatorInfo {
+	langs := detectLanguages(os.Getenv)
+	cpus := runtime.NumCPU()
+	if cpus < 1 {
+		cpus = 1
+	}
+	return navigatorInfo{
+		UserAgent:           DefaultUserAgent,
+		AppName:             "Netscape",
+		AppCodeName:         "Mozilla",
+		AppVersion:          strings.TrimPrefix(DefaultUserAgent, "Mozilla/"),
+		Product:             "Gecko",
+		ProductSub:          "20030107",
+		Vendor:              "",
+		VendorSub:           "",
+		Platform:            navigatorPlatform(runtime.GOOS, runtime.GOARCH),
+		Language:            langs[0],
+		Languages:           langs,
+		OnLine:              true,
+		CookieEnabled:       true,
+		HardwareConcurrency: cpus,
+		MaxTouchPoints:      0,
+		Webdriver:           false,
+	}
+}
+
+func navigatorPlatform(goos, goarch string) string {
+	switch goos {
+	case "darwin":
+		return "MacIntel"
+	case "windows":
+		return "Win32"
+	case "linux":
+		switch goarch {
+		case "amd64":
+			return "Linux x86_64"
+		case "arm64":
+			return "Linux aarch64"
+		case "386":
+			return "Linux i686"
+		default:
+			return "Linux " + goarch
+		}
+	default:
+		if goarch == "" {
+			return goos
+		}
+		return goos + " " + goarch
+	}
+}
+
+// detectLanguages converts POSIX locale variables (LC_ALL, LC_MESSAGES,
+// LANG) into a BCP 47 language list such as ["ja-JP", "ja"]. Falls back to
+// ["en-US", "en"].
+func detectLanguages(getenv func(string) string) []string {
+	var raw string
+	for _, key := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
+		if v := strings.TrimSpace(getenv(key)); v != "" {
+			raw = v
+			break
+		}
+	}
+	tag := parseLocaleTag(raw)
+	if tag == "" {
+		return []string{"en-US", "en"}
+	}
+	if i := strings.IndexByte(tag, '-'); i > 0 {
+		return []string{tag, tag[:i]}
+	}
+	return []string{tag}
+}
+
+func parseLocaleTag(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	if i := strings.IndexAny(raw, ".@"); i >= 0 {
+		raw = raw[:i]
+	}
+	raw = strings.TrimSpace(raw)
+	upper := strings.ToUpper(raw)
+	if raw == "" || upper == "C" || upper == "POSIX" {
+		return ""
+	}
+	parts := strings.Split(strings.ReplaceAll(raw, "_", "-"), "-")
+	if len(parts) == 0 || parts[0] == "" {
+		return ""
+	}
+	parts[0] = strings.ToLower(parts[0])
+	if len(parts) >= 2 && len(parts[1]) == 2 {
+		parts[1] = strings.ToUpper(parts[1])
+	}
+	return strings.Join(parts, "-")
+}

@@ -3,7 +3,9 @@
 package scripting
 
 import (
+	"context"
 	"fmt"
+	"net/http"
 	"net/url"
 	"runtime"
 	"sort"
@@ -37,11 +39,15 @@ type gojaSession struct {
 	quit      chan struct{}
 	done      chan struct{}
 	closeOnce sync.Once
+	ctx       context.Context
+	cancelCtx context.CancelFunc
 	loopID    atomic.Int64
 	jobsDoneN atomic.Int64
 
-	cbMu      sync.Mutex
-	onJobDone func()
+	cbMu       sync.Mutex
+	onJobDone  func()
+	httpMu     sync.Mutex
+	httpClient *http.Client
 
 	// loop-owned
 	vm        *goja.Runtime
@@ -72,10 +78,12 @@ func startSession(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, 
 	if store == nil {
 		store = webstorage.Memory()
 	}
+	ctx, cancel := context.WithCancel(context.Background())
 	s := &gojaSession{
 		doc: doc, pageURL: pageURL, store: store, log: log, clk: clk,
 		timeLimit: timeLimit, memLimit: memLimit,
 		jobs: make(chan func()), quit: make(chan struct{}), done: make(chan struct{}),
+		ctx: ctx, cancelCtx: cancel,
 		vm:        goja.New(),
 		docNode:   &dom.Node{},
 		timers:    map[int]*jsTimer{},
@@ -106,7 +114,9 @@ func (s *gojaSession) install() {
 	s.b = installDocument(vm, s.doc, func(o *goja.Object, n *dom.Node) { s.addEventMethods(o, n) })
 	s.addEventMethods(s.b.doc, s.docNode)
 	s.installLocation()
+	s.installNavigator()
 	s.installStorage()
+	s.installXHR()
 
 	vm.Set("setTimeout", func(call goja.FunctionCall) goja.Value {
 		fn, ok := goja.AssertFunction(call.Argument(0))
@@ -453,7 +463,10 @@ func (s *gojaSession) fire(typ string, n *dom.Node, ran, prevented *bool) {
 }
 
 func (s *gojaSession) close() {
-	s.closeOnce.Do(func() { close(s.quit) })
+	s.closeOnce.Do(func() {
+		s.cancelCtx()
+		close(s.quit)
+	})
 	// From the loop goroutine, waiting for done would wait for the
 	// current job, which is this call: signal and return; the loop
 	// exits when the job does.
@@ -467,4 +480,20 @@ func (s *gojaSession) setOnJobDone(f func()) {
 	s.cbMu.Lock()
 	s.onJobDone = f
 	s.cbMu.Unlock()
+}
+
+func (s *gojaSession) setHTTPClient(c *http.Client) {
+	s.httpMu.Lock()
+	s.httpClient = c
+	s.httpMu.Unlock()
+}
+
+func (s *gojaSession) getHTTPClient() *http.Client {
+	s.httpMu.Lock()
+	c := s.httpClient
+	s.httpMu.Unlock()
+	if c != nil {
+		return c
+	}
+	return defaultXHRClient
 }

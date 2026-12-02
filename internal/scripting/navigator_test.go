@@ -1,0 +1,86 @@
+package scripting
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestNavigatorPlatform(t *testing.T) {
+	cases := []struct {
+		goos, goarch, want string
+	}{
+		{"darwin", "arm64", "MacIntel"},
+		{"darwin", "amd64", "MacIntel"},
+		{"windows", "amd64", "Win32"},
+		{"linux", "amd64", "Linux x86_64"},
+		{"linux", "arm64", "Linux aarch64"},
+		{"linux", "386", "Linux i686"},
+		{"freebsd", "amd64", "freebsd amd64"},
+	}
+	for _, tc := range cases {
+		if got := navigatorPlatform(tc.goos, tc.goarch); got != tc.want {
+			t.Errorf("navigatorPlatform(%q, %q) = %q, want %q", tc.goos, tc.goarch, got, tc.want)
+		}
+	}
+}
+
+func TestDetectLanguages(t *testing.T) {
+	cases := []struct {
+		name string
+		env  map[string]string
+		want []string
+	}{
+		{
+			name: "ja_JP.UTF-8",
+			env:  map[string]string{"LANG": "ja_JP.UTF-8"},
+			want: []string{"ja-JP", "ja"},
+		},
+		{
+			name: "LC_ALL overrides LANG",
+			env:  map[string]string{"LANG": "ja_JP.UTF-8", "LC_ALL": "fr_FR.UTF-8@euro"},
+			want: []string{"fr-FR", "fr"},
+		},
+		{
+			name: "C locale falls back",
+			env:  map[string]string{"LANG": "C.UTF-8"},
+			want: []string{"en-US", "en"},
+		},
+		{
+			name: "POSIX falls back",
+			env:  map[string]string{"LANG": "POSIX"},
+			want: []string{"en-US", "en"},
+		},
+		{
+			name: "empty falls back",
+			env:  map[string]string{},
+			want: []string{"en-US", "en"},
+		},
+		{
+			name: "language only",
+			env:  map[string]string{"LANG": "ja"},
+			want: []string{"ja"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := detectLanguages(func(k string) string { return tc.env[k] })
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("detectLanguages() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestNewNavigatorInfo(t *testing.T) {
+	info := newNavigatorInfo()
+	if info.UserAgent != DefaultUserAgent {
+		t.Errorf("UserAgent = %q, want %q", info.UserAgent, DefaultUserAgent)
+	}
+	if !strings.HasPrefix(info.AppVersion, "5.0 ") {
+		t.Errorf("AppVersion = %q, want prefix \"5.0 \"", info.AppVersion)
+	}
+	if info.HardwareConcurrency < 1 {
+		t.Errorf("HardwareConcurrency = %d, want >= 1", info.HardwareConcurrency)
+	}
+}

@@ -3,6 +3,7 @@
 package scripting
 
 import (
+	"net/http"
 	"net/url"
 
 	"github.com/kujirahand/html2pdf-go/internal/dom"
@@ -29,7 +30,8 @@ func newSession(*dom.Document, *url.URL, *webstorage.Store, func(level, text str
 func (stubSession) run([]Script)                         {}
 func (stubSession) dispatchClick(*dom.Node) (bool, bool) { return false, false }
 func (stubSession) dispatchSubmit(*dom.Node) bool        { return false }
-func (stubSession) close()                               {}
-func (stubSession) setOnJobDone(func())                  {}
-func (stubSession) sync(fn func())                       { fn() }
+func (stubSession) close()                       {}
+func (stubSession) setOnJobDone(func())          {}
+func (stubSession) setHTTPClient(*http.Client)   {}
+func (stubSession) sync(fn func())               { fn() }
 func (stubSession) jobsDone() int64                      { return 0 }

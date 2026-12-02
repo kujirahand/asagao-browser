@@ -17,6 +17,7 @@ import (
 	_ "image/png"
 	"log"
 	"math"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -83,9 +84,26 @@ type Parsed struct {
 }
 
 var (
-	storageMu sync.Mutex
-	storage   *webstorage.Store
+	storageMu    sync.Mutex
+	storage      *webstorage.Store
+	httpClientMu sync.Mutex
+	httpClient   *http.Client
 )
+
+// SetHTTPClient sets the HTTP client shared by script XMLHttpRequest calls
+// in pages parsed via ParseFile / ParseFileAt.
+func SetHTTPClient(c *http.Client) {
+	httpClientMu.Lock()
+	httpClient = c
+	httpClientMu.Unlock()
+}
+
+func defaultHTTPClient() *http.Client {
+	httpClientMu.Lock()
+	c := httpClient
+	httpClientMu.Unlock()
+	return c
+}
 
 // DefaultStorage returns the process-wide store behind
 // localStorage and sessionStorage. The local areas persist to
@@ -161,6 +179,9 @@ func ParseFileAt(path string, pageURL *url.URL) (*Parsed, error) {
 	session := scripting.NewSession(doc, pageURL, DefaultStorage(), func(level, text string) {
 		log.Printf("JS %s: %s", level, text)
 	})
+	if c := defaultHTTPClient(); c != nil {
+		session.SetHTTPClient(c)
+	}
 	if scripting.New().Enabled() {
 		session.Run(scripting.Collect(doc, localScript(baseDir)))
 		// With scripts on, <noscript> fallback content is not rendered.
