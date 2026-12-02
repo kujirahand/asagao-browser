@@ -64,9 +64,16 @@ type sessionImpl interface {
 // methods return false.
 //
 // Supported: setTimeout / clearTimeout, addEventListener /
-// removeEventListener for "click" and "submit" on elements and document,
-// location (window.location, document.location) and document.URL (read-only),
-// navigator (read-only), performance, localStorage / sessionStorage, and
+// removeEventListener for "click" and "submit" on elements, document
+// and window (window also receives "load", the document
+// "DOMContentLoaded", after the initial scripts), DOM queries and
+// mutation (getElementById, querySelector(All), getElementsByTagName,
+// createElement, appendChild, ...), the DOM interface constructors
+// (HTMLElement, HTMLScriptElement, ...) for instanceof checks,
+// dynamically inserted scripts (inline ones run at once, external
+// ones are fetched and run), location (window.location,
+// document.location) and document.URL (read-only), navigator
+// (read-only), performance, localStorage / sessionStorage, and
 // XMLHttpRequest.
 // Not supported: setInterval, fetch.
 //

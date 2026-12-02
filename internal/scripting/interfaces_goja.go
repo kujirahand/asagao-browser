@@ -1,0 +1,104 @@
+//go:build asagao_js
+
+package scripting
+
+import (
+	"github.com/dop251/goja"
+
+	"github.com/kujirahand/html2pdf-go/internal/dom"
+)
+
+// interfaceSet holds the DOM interface constructors (Node, Element,
+// HTMLElement, HTMLScriptElement, ...) exposed as globals, and the
+// prototype object each node wrapper should carry so that
+// `el instanceof HTMLScriptElement` and friends work. The
+// constructors themselves throw, as in browsers ("Illegal
+// constructor"); they exist for identity checks, not for calling.
+type interfaceSet struct {
+	byTag    map[string]*goja.Object // tag name -> prototype
+	node     *goja.Object            // Node.prototype (also text nodes)
+	element  *goja.Object            // Element.prototype
+	htmlElem *goja.Object            // HTMLElement.prototype (fallback)
+	document *goja.Object            // HTMLDocument.prototype
+}
+
+// tagInterfaces maps tag names to their DOM interface names. Tags
+// sharing an interface (h1-h6, q/blockquote) share one constructor.
+var tagInterfaces = map[string]string{
+	"a": "HTMLAnchorElement", "img": "HTMLImageElement",
+	"input": "HTMLInputElement", "button": "HTMLButtonElement",
+	"select": "HTMLSelectElement", "textarea": "HTMLTextAreaElement",
+	"form": "HTMLFormElement", "body": "HTMLBodyElement",
+	"head": "HTMLHeadElement", "html": "HTMLHtmlElement",
+	"div": "HTMLDivElement", "span": "HTMLSpanElement",
+	"p": "HTMLParagraphElement", "ul": "HTMLUListElement",
+	"ol": "HTMLOListElement", "li": "HTMLLIElement",
+	"table": "HTMLTableElement", "tr": "HTMLTableRowElement",
+	"td": "HTMLTableCellElement", "th": "HTMLTableCellElement",
+	"thead": "HTMLTableSectionElement", "tbody": "HTMLTableSectionElement",
+	"tfoot": "HTMLTableSectionElement", "caption": "HTMLTableCaptionElement",
+	"link": "HTMLLinkElement", "meta": "HTMLMetaElement",
+	"title": "HTMLTitleElement", "label": "HTMLLabelElement",
+	"option": "HTMLOptionElement", "iframe": "HTMLIFrameElement",
+	"br": "HTMLBRElement", "hr": "HTMLHRElement",
+	"h1": "HTMLHeadingElement", "h2": "HTMLHeadingElement",
+	"h3": "HTMLHeadingElement", "h4": "HTMLHeadingElement",
+	"h5": "HTMLHeadingElement", "h6": "HTMLHeadingElement",
+	"script": "HTMLScriptElement", "style": "HTMLStyleElement",
+	"canvas": "HTMLCanvasElement", "video": "HTMLVideoElement",
+	"audio": "HTMLAudioElement", "source": "HTMLSourceElement",
+	"pre": "HTMLPreElement", "blockquote": "HTMLQuoteElement",
+	"q": "HTMLQuoteElement", "dl": "HTMLDListElement",
+	"fieldset": "HTMLFieldSetElement", "legend": "HTMLLegendElement",
+	"details": "HTMLDetailsElement", "dialog": "HTMLDialogElement",
+	"template": "HTMLTemplateElement", "picture": "HTMLPictureElement",
+}
+
+func installInterfaces(vm *goja.Runtime) *interfaceSet {
+	// mk creates one interface constructor as a real JS function (so
+	// instanceof works) whose prototype chains to parent.
+	mk := func(name string, parent *goja.Object) *goja.Object {
+		v, err := vm.RunString("(function " + name + "() { throw new TypeError('Illegal constructor'); })")
+		if err != nil {
+			panic(err)
+		}
+		ctor := v.(*goja.Object)
+		proto := ctor.Get("prototype").(*goja.Object)
+		if parent != nil {
+			proto.SetPrototype(parent)
+		}
+		proto.Set("constructor", ctor)
+		vm.Set(name, ctor)
+		return proto
+	}
+	set := &interfaceSet{byTag: map[string]*goja.Object{}}
+	set.node = mk("Node", nil)
+	set.element = mk("Element", set.node)
+	set.htmlElem = mk("HTMLElement", set.element)
+	docProto := mk("Document", set.node)
+	set.document = mk("HTMLDocument", docProto)
+	seen := map[string]*goja.Object{}
+	for tag, name := range tagInterfaces {
+		proto, ok := seen[name]
+		if !ok {
+			proto = mk(name, set.htmlElem)
+			seen[name] = proto
+		}
+		set.byTag[tag] = proto
+	}
+	return set
+}
+
+// protoFor returns the prototype a wrapper for n should carry.
+func (s *interfaceSet) protoFor(n *dom.Node) *goja.Object {
+	if n.IsText() {
+		return s.node
+	}
+	if p, ok := s.byTag[n.Tag]; ok {
+		return p
+	}
+	if n.Tag != "" {
+		return s.htmlElem
+	}
+	return s.node
+}
