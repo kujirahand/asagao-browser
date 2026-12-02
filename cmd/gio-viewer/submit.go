@@ -91,6 +91,19 @@ func (st *browserState) pollSubmits(gtx layout.Context) (netload.Request, bool) 
 			if ev.Kind != gesture.KindClick || found {
 				continue
 			}
+			// JS の click と submit を先に配送する。submit が
+			// preventDefault されたら送信しない。
+			if st.page.parsed != nil {
+				sess := st.page.parsed.Session
+				if _, prevented := sess.DispatchClick(c.ctrl.Node); prevented {
+					fmt.Printf("SUBMIT PREVENTED BY JS (click) name=%q\n", c.ctrl.Node.Attr["name"])
+					continue
+				}
+				if f := form.Owner(st.page.doc.DOM, c.ctrl.Node); f != nil && sess.DispatchSubmit(f) {
+					fmt.Printf("SUBMIT PREVENTED BY JS name=%q\n", c.ctrl.Node.Attr["name"])
+					continue
+				}
+			}
 			// ev.Position はページ座標（pt）。部品の左上を原点にそろえる。
 			pos := image.Pt(ev.Position.X-round(c.ctrl.X), ev.Position.Y-round(c.ctrl.Y))
 			req, err := st.submitRequest(c.ctrl.Node, pos)

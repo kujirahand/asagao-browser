@@ -39,7 +39,7 @@ func (l *layouter) paginate() []*Page {
 		switch p.kind {
 		case pLink:
 			k := pageOf(p.y)
-			pages[k].Links = append(pages[k].Links, Link{Href: p.text, X: p.x, Y: p.y + off(k), W: p.w, H: p.h})
+			pages[k].Links = append(pages[k].Links, Link{Href: p.text, X: p.x, Y: p.y + off(k), W: p.w, H: p.h, Node: p.node})
 		case pControl:
 			k := pageOf(p.y)
 			pages[k].Controls = append(pages[k].Controls, Control{Node: p.node, Kind: p.text, X: p.x, Y: p.y + off(k), W: p.w, H: p.h, FontSize: p.fs})

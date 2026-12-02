@@ -167,7 +167,7 @@ func frameNav(fp *Page, x0, y0, w, h float64) ([]Link, []Target) {
 		if ix1 <= ix0 || iy1 <= iy0 {
 			continue
 		}
-		links = append(links, Link{Href: lk.Href, X: x0 + ix0, Y: y0 + iy0, W: ix1 - ix0, H: iy1 - iy0})
+		links = append(links, Link{Href: lk.Href, X: x0 + ix0, Y: y0 + iy0, W: ix1 - ix0, H: iy1 - iy0, Node: lk.Node})
 	}
 	var targets []Target
 	for _, t := range fp.Targets {

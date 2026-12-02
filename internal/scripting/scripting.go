@@ -41,6 +41,82 @@ type Engine interface {
 	Run(doc *dom.Document, scripts []Script, log func(level, text string))
 }
 
+// sessionImpl is the build-tag-selected implementation behind Session.
+type sessionImpl interface {
+	run(scripts []Script)
+	dispatchClick(n *dom.Node) (ran, prevented bool)
+	dispatchSubmit(n *dom.Node) bool
+	close()
+	setOnJobDone(f func())
+	sync(fn func())
+	jobsDone() int64
+}
+
+// Session is a page's script environment (J-4). With scripting enabled it
+// keeps one JS runtime alive for the life of the page, owned by a
+// dedicated event-loop goroutine: every piece of JS (initial scripts,
+// timer callbacks, event listeners) runs there as a job, one at a time.
+// Without the asagao_js tag every method does nothing and the Dispatch
+// methods return false.
+//
+// Supported: setTimeout / clearTimeout, and addEventListener /
+// removeEventListener for "click" and "submit" on elements and document.
+// Not supported: setInterval, fetch, XMLHttpRequest.
+//
+// The loop mutates the DOM from its own goroutine, so a host must not read
+// the tree (to lay it out, say) while a job may be running; SetOnJobDone
+// is the signal that a job just finished. Run, Dispatch* and Close must
+// not be called from inside a job or from the SetOnJobDone callback: they
+// wait for the loop and would deadlock.
+type Session struct {
+	impl sessionImpl
+}
+
+// NewSession returns a Session for doc. log receives console output and
+// errors; level is "log", "info", "warn" or "error". The caller must call
+// Close when the page goes away.
+func NewSession(doc *dom.Document, log func(level, text string)) *Session {
+	return &Session{impl: newSession(doc, log)}
+}
+
+// Run executes scripts in order as one job and waits for it to finish. An
+// exception is reported to log and the next script runs; an interrupt
+// (time or memory limit) skips the rest. The document is resynced when it
+// ends.
+func (s *Session) Run(scripts []Script) { s.impl.run(scripts) }
+
+// DispatchClick fires a click event at n, propagating to its ancestors and
+// then document, and waits for it to finish. It reports whether any
+// listener ran, and whether one called preventDefault.
+func (s *Session) DispatchClick(n *dom.Node) (ran, prevented bool) {
+	return s.impl.dispatchClick(n)
+}
+
+// DispatchSubmit fires a submit event at n (normally a form) and waits for
+// it to finish. It reports whether a listener called preventDefault.
+func (s *Session) DispatchSubmit(n *dom.Node) bool { return s.impl.dispatchSubmit(n) }
+
+// Close stops the loop and discards all timers; a timer that has not yet
+// fired never will. It may be called any number of times. Afterwards the
+// Dispatch methods return false immediately.
+func (s *Session) Close() { s.impl.close() }
+
+// SetOnJobDone registers f to be called from the loop goroutine after each
+// job (initial scripts, a timer, an event) finishes, so the host can
+// schedule a redraw. f runs on the loop goroutine; calling back into the
+// Session from it is safe (the call runs inline instead of queueing).
+func (s *Session) SetOnJobDone(f func()) { s.impl.setOnJobDone(f) }
+
+// Sync runs fn on the event-loop goroutine and waits for it, so host code
+// that reads the DOM (layout, above all) never races a job mutating it.
+// Called from the loop goroutine itself, fn runs inline.
+func (s *Session) Sync(fn func()) { s.impl.sync(fn) }
+
+// JobsDone returns how many jobs have finished. It only ever increases,
+// so the host can notice jobs it has not yet reacted to (for example a
+// redraw it coalesced away) by comparing against a value it remembered.
+func (s *Session) JobsDone() int64 { return s.impl.jobsDone() }
+
 // New returns the Engine selected by the build tags.
 func New() Engine {
 	return newEngine()
