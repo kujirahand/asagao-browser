@@ -6,7 +6,20 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kujirahand/html2pdf-go/internal/dom"
 )
+
+func parseDoc(t *testing.T, src string) *dom.Document {
+	t.Helper()
+	doc, err := dom.Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+func emptyDoc(t *testing.T) *dom.Document { return parseDoc(t, "<p>x</p>") }
 
 func collectLog() (func(level, text string), *[]string) {
 	var out []string
@@ -21,7 +34,7 @@ func TestEnabled(t *testing.T) {
 
 func TestRunOrderAndConsole(t *testing.T) {
 	log, out := collectLog()
-	New().Run([]Script{
+	New().Run(emptyDoc(t), []Script{
 		{Name: "a", Source: `console.log("one", 1); var x = 2;`},
 		{Name: "b", Source: `console.warn("two", x + 1); console.info("i"); console.error("e")`},
 	}, log)
@@ -33,7 +46,7 @@ func TestRunOrderAndConsole(t *testing.T) {
 
 func TestRunContinuesAfterException(t *testing.T) {
 	log, out := collectLog()
-	New().Run([]Script{
+	New().Run(emptyDoc(t), []Script{
 		{Name: "bad.js", Source: `throw new Error("boom")`},
 		{Name: "good", Source: `console.log("after")`},
 	}, log)
@@ -47,7 +60,7 @@ func TestRunTimeLimit(t *testing.T) {
 	log, out := collectLog()
 	e := &gojaEngine{timeLimit: 50 * time.Millisecond}
 	start := time.Now()
-	e.Run([]Script{
+	e.Run(emptyDoc(t), []Script{
 		{Name: "loop", Source: `while (true) {}`},
 		{Name: "never", Source: `console.log("ran")`},
 	}, log)
@@ -62,7 +75,7 @@ func TestRunTimeLimit(t *testing.T) {
 func TestRunMemoryLimit(t *testing.T) {
 	e := &gojaEngine{timeLimit: 30 * time.Second, memLimit: 8 << 20}
 	var logs []string
-	e.Run([]Script{{Name: "alloc", Source: `const a = []; for (;;) { a.push("x".repeat(100000)); }`}},
+	e.Run(emptyDoc(t), []Script{{Name: "alloc", Source: `const a = []; for (;;) { a.push("x".repeat(100000)); }`}},
 		func(level, text string) { logs = append(logs, level+": "+text) })
 	joined := strings.Join(logs, "\n")
 	if !strings.Contains(joined, "memory limit exceeded") {

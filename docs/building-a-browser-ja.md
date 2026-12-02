@@ -148,6 +148,8 @@ F-3 では、送信ボタンが押されたときに「ブラウザが何を送�
 - multipart/form-data の組み立て: テキストパートと、Edits.Files で渡された内容を持つファイルパート。ファイル未選択ならブラウザと同じく空のファイルパートを送る。ローカルサーバーで受信確認済み（F-8）。ビューアのファイル選択 UI は今後
 - HTTP キャッシュ: 方針関数（K-1）、ディスクストア（K-2）、再検証と無効化のあるトランスポート（K-3）、ビューアへの配線（K-4: Ctrl+R で再読み込み、戻る操作ではキャッシュを使う）。2 回目の起動でリクエストが 0 件になることを通し確認済み
 
+- DOM の読み取り API（J-2）: スクリプトから読み取り専用の `document`（`getElementById`、`querySelector`、`querySelectorAll`、`body`、`documentElement`、`title`）と要素オブジェクト（`tagName`、`id`、`textContent`、`getAttribute`、`hasAttribute`）が使える。`window` はグローバル自身の別名。セレクタは internal/css を流用するため、使えるのはタグ・`.class`・`#id`・子孫・カンマ区切りだけで、それ以外は例外になる。制約: `dom.Node` は属性を map で持つので属性の順序を保持しない。列挙 API（`attributes`、`getAttributeNames`）は順序が不定になるため提供しない
+
 これから（Issue #2 の計画）:
 
 
@@ -184,6 +186,7 @@ F-3 では、送信ボタンが押されたときに「ブラウザが何を送�
 | K-3 キャッシュトランスポート（PR #42） | Claude Code Sonnet | Muse（検証、ミューテーションテスト） |
 | K-4 キャッシュの組み込み（PR #42） | Claude Code Sonnet | Muse（検証、ミューテーションテスト） |
 | J-1 スクリプト実行と console（PR #45） | Claude Code Sonnet | Muse（検証、ミューテーションテスト） |
+| J-2 DOM 読み取り API（PR #46） | Claude Code Sonnet | Muse（検証、ミューテーションテスト） |
 | J-0 scripting の境界と asagao_js タグ（PR #43） | Claude Code Sonnet | Muse（検証） |
 
 通して、Muse（全体を進めるエージェント）が委任の指示書を書き、結果の検証（テスト、ミューテーションテスト、コードの読み直し、ヘッドレス X サーバーでの画面確認）、実装者やレビュアーの誤りの修正、マージと記録を担いました。形になった分担は、実装は Sonnet、重いレビューは Sol、手早いレビューは Terra、計画は Opus。そしてレビュアーの言うままに直すことはせず、指摘は必ず裏取りしてから反映する、という進め方です。

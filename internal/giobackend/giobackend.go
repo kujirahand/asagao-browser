@@ -86,7 +86,7 @@ func LoadHTML(path string) (*Document, error) {
 	}
 	engine := scripting.New()
 	if engine.Enabled() {
-		engine.Run(scripting.Collect(doc, localScript(baseDir)), func(level, text string) {
+		engine.Run(doc, scripting.Collect(doc, localScript(baseDir)), func(level, text string) {
 			log.Printf("JS %s: %s", level, text)
 		})
 	}

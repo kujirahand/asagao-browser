@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/dop251/goja"
+
+	"github.com/kujirahand/html2pdf-go/internal/dom"
 )
 
 // defaultTimeLimit bounds the total running time of one Run call.
@@ -19,8 +21,8 @@ const defaultTimeLimit = 5 * time.Second
 // is approximate (it is the whole process heap, sampled), not a hard cap.
 const defaultMemLimit = 256 << 20
 
-// gojaEngine runs scripts on goja. There is no DOM yet (J-2), so document
-// and window are undefined; only console is provided.
+// gojaEngine runs scripts on goja. It provides console, a read-only
+// document (see dom_goja.go) and window, an alias of the global object.
 type gojaEngine struct {
 	// timeLimit is the budget for a whole Run call; tests shorten it.
 	timeLimit time.Duration
@@ -34,7 +36,7 @@ func newEngine() Engine {
 
 func (*gojaEngine) Enabled() bool { return true }
 
-func (e *gojaEngine) Run(scripts []Script, log func(level, text string)) {
+func (e *gojaEngine) Run(doc *dom.Document, scripts []Script, log func(level, text string)) {
 	vm := goja.New()
 	console := vm.NewObject()
 	for _, level := range []string{"log", "info", "warn", "error"} {
@@ -49,6 +51,7 @@ func (e *gojaEngine) Run(scripts []Script, log func(level, text string)) {
 		})
 	}
 	vm.Set("console", console)
+	installDocument(vm, doc)
 
 	timer := time.AfterFunc(e.timeLimit, func() { vm.Interrupt("time limit exceeded") })
 	defer timer.Stop()
