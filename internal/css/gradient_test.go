@@ -43,10 +43,10 @@ func TestParseLinearGradient(t *testing.T) {
 	if g.Stops[0].Color.R != 1 || g.Stops[0].HasPos {
 		t.Errorf("stop 0 = %+v", g.Stops[0])
 	}
-	if g.Stops[1].Color.Alpha() != 0.5 || !g.Stops[1].HasPos || g.Stops[1].Pos != (Length{80, UnitPercent}) {
+	if g.Stops[1].Color.Alpha() != 0.5 || !g.Stops[1].HasPos || g.Stops[1].Pos != (Length{Value: 80, Unit: UnitPercent}) {
 		t.Errorf("stop 1 = %+v", g.Stops[1])
 	}
-	if !g.Stops[2].HasPos || g.Stops[2].Pos != (Length{20, UnitPX}) {
+	if !g.Stops[2].HasPos || g.Stops[2].Pos != (Length{Value: 20, Unit: UnitPX}) {
 		t.Errorf("stop 2 = %+v", g.Stops[2])
 	}
 }
