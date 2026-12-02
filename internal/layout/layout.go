@@ -323,10 +323,17 @@ func (l *layouter) metrics(st *css.Style) (asc, desc float64) {
 
 func isBlockLevel(display string) bool {
 	switch display {
-	case "block", "list-item", "table", "table-row", "table-cell", "table-row-group", "table-caption":
+	case "block", "list-item", "table", "table-row", "table-cell", "table-row-group", "table-caption", "flex", "inline-flex":
 		return true
 	}
 	return false
+}
+
+// isFlexDisplay reports whether display makes the element a flex
+// container. inline-flex is laid out as a block-level container for now;
+// the engine has no atomic inline boxes (no inline-block either).
+func isFlexDisplay(display string) bool {
+	return display == "flex" || display == "inline-flex"
 }
 
 // boxRadii resolves the border radii of a w x h border box. X percentages
@@ -444,10 +451,20 @@ func (l *layouter) emitBorderLine(kind primKind, x, y, n, lw float64, color css.
 // content box has x-origin x and width cw, starting at flow position y.
 // It returns the y position below the box including its bottom margin.
 func (l *layouter) block(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
+	return l.blockW(n, st, x, y, cw, nil)
+}
+
+// blockW is block with an optional forced content-box width, used by flex
+// layout where the flex algorithm, not the width property, decides how
+// wide an item is. cw is still the containing block's width, used to
+// resolve percentages in margins and padding.
+func (l *layouter) blockW(n *dom.Node, st *css.Style, x, y, cw float64, widthOverride *float64) float64 {
 	fs := st.FontSize.Value
 	bm := l.boxMetrics(st, cw)
 	var contentW float64
-	if st.Width != nil {
+	if widthOverride != nil {
+		contentW = *widthOverride
+	} else if st.Width != nil {
 		contentW = st.Width.Resolve(fs, css.RootFontSize, cw)
 	} else {
 		contentW = cw - bm.m[css.Left] - bm.m[css.Right] - bm.hExtra()
@@ -473,7 +490,12 @@ func (l *layouter) block(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 	if st.Display == "list-item" {
 		l.marker = l.newMarker(n, st, cx)
 	}
-	end := l.flow(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW)
+	var end float64
+	if isFlexDisplay(st.Display) {
+		end = l.flexContent(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW)
+	} else {
+		end = l.flow(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW)
+	}
 	l.marker = nil
 	if n.Attr["id"] != "" || len(n.Tag) == 2 && n.Tag[0] == 'h' && n.Tag[1] >= '1' && n.Tag[1] <= '6' {
 		level := 0
@@ -529,8 +551,16 @@ func iframeSize(st *css.Style, cw float64) (w, h float64) {
 // document is placed in it. Margin, padding, border and background work as
 // for a block; the box is one unbreakable unit.
 func (l *layouter) iframe(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
+	return l.iframeW(n, st, x, y, cw, nil)
+}
+
+// iframeW is iframe with an optional flex-resolved content width.
+func (l *layouter) iframeW(n *dom.Node, st *css.Style, x, y, cw float64, widthOverride *float64) float64 {
 	bm := l.boxMetrics(st, cw)
 	contentW, contentH := iframeSize(st, cw)
+	if widthOverride != nil {
+		contentW = max(*widthOverride, 0)
+	}
 	boxX := x + bm.m[css.Left]
 	boxW := contentW + bm.hExtra()
 	boxH := contentH + bm.p[css.Top] + bm.p[css.Bottom] + bm.b[css.Top] + bm.b[css.Bottom]

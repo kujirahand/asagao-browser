@@ -1,0 +1,153 @@
+package layout
+
+import (
+	"math"
+	"testing"
+)
+
+func flexNear(a, b float64) bool { return math.Abs(a-b) < 0.6 }
+
+func TestFlexRowPositions(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="display:flex;width:300px">`+
+		`<div style="width:100px">A</div><div style="width:100px">B</div><div style="width:100px">C</div></div></body>`)
+	pos := textPos(pages[0])
+	if !flexNear(pos["A"][0], 0) || !flexNear(pos["B"][0], 75) || !flexNear(pos["C"][0], 150) {
+		t.Errorf("item x = %v %v %v, want 0/75/150", pos["A"][0], pos["B"][0], pos["C"][0])
+	}
+	if pos["A"][1] != pos["B"][1] || pos["B"][1] != pos["C"][1] {
+		t.Errorf("items not on one line: %v", pos)
+	}
+}
+
+func TestFlexGrow(t *testing.T) {
+	// Shrink factors differ on purpose: a grow/shrink mix-up in the
+	// distribution must change the result.
+	pages := run(t, `<body style="margin:0"><div style="display:flex;width:300px">`+
+		`<div style="flex:1 3">A</div><div style="flex:3 1">B</div></div></body>`)
+	pos := textPos(pages[0])
+	// 225pt split 1:3 -> A is 56.25 wide, B starts there.
+	if !flexNear(pos["B"][0], 56.25) {
+		t.Errorf("B x = %v, want 56.25 (grow 1:3 over 225pt)", pos["B"][0])
+	}
+}
+
+func TestFlexShrink(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="display:flex;width:200px">`+
+		`<div style="flex-basis:150px">A</div><div style="flex-basis:150px">B</div></div></body>`)
+	pos := textPos(pages[0])
+	// Two 112.5pt bases in 150pt: equal shrink -> 75pt each.
+	if !flexNear(pos["B"][0], 75) {
+		t.Errorf("B x = %v, want 75 (equal shrink)", pos["B"][0])
+	}
+}
+
+func TestFlexPercentColumns(t *testing.T) {
+	// The pure.css grid shape: a flex row of percentage columns.
+	pages := run(t, `<body style="margin:0"><div style="display:flex;width:600px">`+
+		`<div style="width:25%">A</div><div style="width:25%">B</div><div style="width:50%">C</div></div></body>`)
+	pos := textPos(pages[0])
+	if !flexNear(pos["B"][0], 112.5) || !flexNear(pos["C"][0], 225) {
+		t.Errorf("percent columns x = %v %v, want 112.5/225", pos["B"][0], pos["C"][0])
+	}
+}
+
+func TestFlexItemFloatIgnored(t *testing.T) {
+	// A float on a flex item has no effect: the item stays in the row.
+	pages := run(t, `<body style="margin:0"><div style="display:flex;width:300px">`+
+		`<div style="float:left;width:100px">A</div><div style="width:100px">B</div></div></body>`)
+	pos := textPos(pages[0])
+	if !flexNear(pos["B"][0], 75) || pos["A"][1] != pos["B"][1] {
+		t.Errorf("floated item broke the row: %v", pos)
+	}
+}
+
+func TestFlexAnonymousTextItem(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="display:flex;width:300px">hello<div style="width:100px">B</div></div></body>`)
+	pos := textPos(pages[0])
+	h, b := pos["hello"], pos["B"]
+	if b[0] <= h[0] || h[1] != b[1] {
+		t.Errorf("text item and div item not in a row: %v", pos)
+	}
+}
+
+func TestFlexContainerHeight(t *testing.T) {
+	// The container is as tall as its tallest item, and following content
+	// starts below it.
+	pages := run(t, `<body style="margin:0"><div style="display:flex;width:300px">`+
+		`<div style="width:100px">A<br>A<br>A</div><div style="width:100px">B</div></div><p style="margin:0">after</p></body>`)
+	pos := textPos(pages[0])
+	if !(pos["after"][1] > pos["B"][1]) {
+		t.Errorf("after y = %v, want below the flex line (B y = %v)", pos["after"][1], pos["B"][1])
+	}
+}
+
+func TestFlexBasisContentIgnoresWidth(t *testing.T) {
+	// flex-basis: content sizes the item by its content even when a
+	// width is set; flex-basis: auto would use the width (150pt here).
+	pages := run(t, `<body style="margin:0"><div style="display:flex;width:400px">`+
+		`<div style="width:200px;flex-basis:content">AAAA</div><div>B</div></div></body>`)
+	pos := textPos(pages[0])
+	if pos["B"][0] >= 100 {
+		t.Errorf("B x = %v, want content-sized first item (well under 150)", pos["B"][0])
+	}
+}
+
+func TestFlexShrinkFreezeRedistributes(t *testing.T) {
+	// A's min-content (one long word) is wider than its proportional
+	// share, so A freezes and B must absorb the whole remaining
+	// deficit: the two items together exactly fill the container.
+	pages := run(t, `<body style="margin:0"><div style="display:flex;width:200px">`+
+		`<div style="flex-basis:150px">aaaaaaaaaaaaaaaaaaaa</div>`+
+		`<div style="flex-basis:150px;background:#00f">b</div></div></body>`)
+	var rect *RectItem
+	for _, it := range pages[0].Items {
+		if r, ok := it.(RectItem); ok {
+			r := r
+			rect = &r
+		}
+	}
+	if rect == nil {
+		t.Fatal("no background rect for item B")
+	}
+	if rect.X <= 90 {
+		t.Errorf("B x = %v, want A frozen above its 75pt equal share", rect.X)
+	}
+	if want := 150 - rect.X; !flexNear(rect.W, want) {
+		t.Errorf("B width = %v, want %v (container minus A)", rect.W, want)
+	}
+}
+
+func TestFlexTableItemWidth(t *testing.T) {
+	// A table flex item is laid out at its flex-resolved width, not
+	// at its natural shrink-to-fit width.
+	pages := run(t, `<body style="margin:0"><div style="display:flex;width:400px">`+
+		`<table style="flex-basis:100px;background:#00f"><tr><td>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</td></tr></table>`+
+		`<div>B</div></div></body>`)
+	found := false
+	for _, it := range pages[0].Items {
+		if r, ok := it.(RectItem); ok {
+			found = true
+			if !flexNear(r.W, 75) {
+				t.Errorf("table item width = %v, want 75 (flex-basis 100px)", r.W)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no background rect for the table item")
+	}
+}
+
+func TestFlexIframeItemWidth(t *testing.T) {
+	// An iframe flex item uses its flex-resolved width, not the
+	// default 300px frame width.
+	pages := run(t, `<body style="margin:0"><div style="display:flex;width:400px">`+
+		`<iframe style="flex-basis:100px" srcdoc="<p>hi</p>"></iframe>`+
+		`<div>B</div></div></body>`)
+	clips := iframeClips(pages[0])
+	if len(clips) != 1 {
+		t.Fatalf("clips = %d, want 1", len(clips))
+	}
+	if !flexNear(clips[0].W, 75) {
+		t.Errorf("iframe item width = %v, want 75 (flex-basis 100px)", clips[0].W)
+	}
+}
