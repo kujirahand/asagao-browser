@@ -49,17 +49,28 @@ import (
 )
 
 // Page は記録済み描画オペレーションを持つ1ページです。
+// 長い連続ページの描画オペレーションを一度に GPU へ送ると、Metal のステージング
+// バッファ上限（1 GiB）を超えることがあるため、縦方向に一定の高さ（bandHeight）の
+// 帯へ分けて、表示範囲に入った帯だけを遅延で記録・キャッシュします。
 type Page struct {
 	Width, Height float64 // pt
-	Call          op.CallOp
 	Links         []layout.Link
 	Labels        []layout.Link // <label> のテキスト部分（Node が label）。クリックで部品を操作する
 	Controls      []layout.Control
 	// Text は、このページの文字列（TextItem の Text）を描画順に連結したものです。
 	// テストや検索のためで、描画には使いません。
 	Text string
-	// Call の参照先を生かし続けるため保持する
-	ops *op.Ops // Call の参照先を生かし続けるため保持する
+
+	items   []layout.Item
+	builder *builder
+	bands   map[int]*pageBand
+}
+
+const bandHeight = 256.0 // pt
+
+type pageBand struct {
+	call op.CallOp
+	ops  *op.Ops // call の参照先を生かし続けるため保持する
 }
 
 // Target は文書内リンクの飛び先です。
@@ -402,11 +413,8 @@ func canvasColor(doc *dom.Document, styles *css.Computed) color.NRGBA {
 }
 
 func (b *builder) record(p *layout.Page) (*Page, error) {
-	ops := new(op.Ops)
-	rec := op.Record(ops)
-	// ページ背景（文書の canvas 色）
-	b.fillRect(ops, 0, 0, p.Width, p.Height, b.canvas)
 	editors := editorNodes(p.Controls)
+	items := make([]layout.Item, 0, len(p.Items))
 	var txt strings.Builder
 	for _, it := range p.Items {
 		if ti, ok := it.(layout.TextItem); ok {
@@ -418,14 +426,131 @@ func (b *builder) record(p *layout.Page) (*Page, error) {
 		if ri, ok := it.(layout.RectItem); ok && isCheckMark(ri) {
 			continue // ビューアが状態に応じて印を描く
 		}
-		b.item(ops, it)
+		items = append(items, it)
 	}
-	for len(b.clips) > 0 {
-		s := b.clips[len(b.clips)-1]
-		b.clips = b.clips[:len(b.clips)-1]
+	return &Page{
+		Width:    p.Width,
+		Height:   p.Height,
+		Links:    p.Links,
+		Labels:   p.Labels,
+		Controls: p.Controls,
+		Text:     txt.String(),
+		items:    items,
+		builder:  b,
+		bands:    map[int]*pageBand{},
+	}, nil
+}
+
+// Draw は、ページの縦方向 [minY, maxY]（pt）に重なる帯の描画オペレーションを
+// ops に追加します。各帯は初回描画時に一度だけ記録してキャッシュするため、
+// 長い連続ページでも画面外のパスを GPU へ送らず、スクロール中もパスキャッシュが効きます。
+func (p *Page) Draw(ops *op.Ops, minY, maxY float64) {
+	if p == nil || p.builder == nil || p.Height <= 0 {
+		return
+	}
+	if minY < 0 {
+		minY = 0
+	}
+	if maxY > p.Height {
+		maxY = p.Height
+	}
+	if maxY <= minY {
+		return
+	}
+	first := int(math.Floor(minY / bandHeight))
+	last := int(math.Ceil(maxY/bandHeight)) - 1
+	maxBand := int(math.Ceil(p.Height/bandHeight)) - 1
+	if first < 0 {
+		first = 0
+	}
+	if last > maxBand {
+		last = maxBand
+	}
+	for idx := first; idx <= last; idx++ {
+		band := p.bands[idx]
+		if band == nil {
+			band = p.recordBand(idx)
+			p.bands[idx] = band
+		}
+		band.call.Add(ops)
+	}
+}
+
+func (p *Page) recordBand(idx int) *pageBand {
+	bandTop := float64(idx) * bandHeight
+	bandBottom := min(bandTop+bandHeight, p.Height)
+	ops := new(op.Ops)
+	rec := op.Record(ops)
+	bandClip := clip.Rect{
+		Min: image.Pt(0, int(bandTop)),
+		Max: image.Pt(int(math.Ceil(p.Width)), int(math.Ceil(bandBottom))),
+	}.Push(ops)
+	// 帯のページ背景（文書の canvas 色）
+	p.builder.fillRect(ops, 0, bandTop, p.Width, bandBottom-bandTop, p.builder.canvas)
+	skipClipDepth := 0
+	for _, it := range p.items {
+		if ci, ok := it.(layout.ClipItem); ok {
+			if ci.End {
+				if skipClipDepth > 0 {
+					skipClipDepth--
+				} else if n := len(p.builder.clips); n > 0 {
+					p.builder.clips[n-1].Pop()
+					p.builder.clips = p.builder.clips[:n-1]
+				}
+				continue
+			}
+			if skipClipDepth > 0 || ci.H <= 0 || ci.Y+ci.H+0.5 < bandTop || ci.Y > bandBottom {
+				skipClipDepth++
+				continue
+			}
+			r := clip.Rect{Min: image.Pt(int(ci.X), int(ci.Y)), Max: image.Pt(int(ci.X+ci.W+0.5), int(ci.Y+ci.H+0.5))}
+			p.builder.clips = append(p.builder.clips, r.Push(ops))
+			continue
+		}
+		if skipClipDepth > 0 {
+			continue
+		}
+		if yMin, yMax, ok := itemYRange(it); ok && (yMax < bandTop || yMin > bandBottom) {
+			continue
+		}
+		p.builder.itemInBand(ops, it, bandTop, bandBottom)
+	}
+	for len(p.builder.clips) > 0 {
+		s := p.builder.clips[len(p.builder.clips)-1]
+		p.builder.clips = p.builder.clips[:len(p.builder.clips)-1]
 		s.Pop()
 	}
-	return &Page{Width: p.Width, Height: p.Height, Call: rec.Stop(), Links: p.Links, Labels: p.Labels, Controls: p.Controls, Text: txt.String(), ops: ops}, nil
+	bandClip.Pop()
+	return &pageBand{call: rec.Stop(), ops: ops}
+}
+
+func itemYRange(it layout.Item) (minY, maxY float64, ok bool) {
+	switch it := it.(type) {
+	case layout.TextItem:
+		ascent := max(it.Size*2.0, 16)
+		descent := max(it.Size*1.0, 8)
+		return it.Y - ascent, it.Y + descent, true
+	case layout.RectItem:
+		lw := it.LineWidth
+		if it.Stroke != nil && lw <= 0 {
+			lw = 0.5
+		}
+		pad := lw / 2
+		return it.Y - pad, it.Y + it.H + pad, true
+	case layout.LineItem:
+		lw := it.LineWidth
+		if lw <= 0 {
+			lw = 0.5
+		}
+		pad := lw / 2
+		return min(it.Y1, it.Y2) - pad, max(it.Y1, it.Y2) + pad, true
+	case layout.ImageItem:
+		return it.Y, it.Y + it.H, true
+	case layout.BackgroundImageItem:
+		return it.Y, it.Y + it.H, true
+	default:
+		return 0, 0, false
+	}
 }
 
 // EditorBacked は、ビューアがエンジンの静的描画の代わりに Gio の Editor で
@@ -477,18 +602,18 @@ func isCheckMark(it layout.RectItem) bool {
 	return false
 }
 
-func (b *builder) item(ops *op.Ops, it layout.Item) {
+func (b *builder) itemInBand(ops *op.Ops, it layout.Item, bandTop, bandBottom float64) {
 	switch it := it.(type) {
 	case layout.TextItem:
 		b.textItem(ops, it)
 	case layout.RectItem:
 		b.rectItem(ops, it)
 	case layout.LineItem:
-		b.lineItem(ops, it)
+		b.lineItem(ops, it, bandTop, bandBottom)
 	case layout.ImageItem:
 		b.imageItem(ops, it.Src, it.Dir, it.X, it.Y, it.W, it.H)
 	case layout.BackgroundImageItem:
-		b.backgroundItem(ops, it)
+		b.backgroundItem(ops, it, bandTop, bandBottom)
 	case layout.ClipItem:
 		if it.End {
 			if n := len(b.clips); n > 0 {
@@ -593,7 +718,7 @@ func (b *builder) rectItem(ops *op.Ops, it layout.RectItem) {
 	}
 }
 
-func (b *builder) lineItem(ops *op.Ops, it layout.LineItem) {
+func (b *builder) lineItem(ops *op.Ops, it layout.LineItem, bandTop, bandBottom float64) {
 	lw := it.LineWidth
 	if lw <= 0 {
 		lw = 0.5
@@ -607,27 +732,47 @@ func (b *builder) lineItem(ops *op.Ops, it layout.LineItem) {
 	switch it.Style {
 	case "dashed":
 		var p clip.Path
-		p.Begin(ops)
+		started := false
 		for t := 0.0; t < length; t += 5 * lw {
 			e := min(t+3*lw, length)
-			p.MoveTo(fpt(it.X1+ux*t, it.Y1+uy*t))
-			p.LineTo(fpt(it.X1+ux*e, it.Y1+uy*e))
+			y1, y2 := it.Y1+uy*t, it.Y1+uy*e
+			if max(y1, y2)+lw < bandTop || min(y1, y2)-lw > bandBottom {
+				continue
+			}
+			if !started {
+				p.Begin(ops)
+				started = true
+			}
+			p.MoveTo(fpt(it.X1+ux*t, y1))
+			p.LineTo(fpt(it.X1+ux*e, y2))
 		}
-		paint.FillShape(ops, col, clip.Stroke{Path: p.End(), Width: float32(lw)}.Op())
+		if started {
+			paint.FillShape(ops, col, clip.Stroke{Path: p.End(), Width: float32(lw)}.Op())
+		}
 	case "dotted":
 		r := lw / 2
-		b.fillPath(ops, col, func(p *clip.Path) {
-			for t := 0.0; t <= length; t += 2 * lw {
-				cx, cy := it.X1+ux*t, it.Y1+uy*t
-				// 円を4つの四分弧で描く
-				p.MoveTo(fpt(cx+r, cy))
-				p.CubeTo(fpt(cx+r, cy+kappa*r), fpt(cx+kappa*r, cy+r), fpt(cx, cy+r))
-				p.CubeTo(fpt(cx-kappa*r, cy+r), fpt(cx-r, cy+kappa*r), fpt(cx-r, cy))
-				p.CubeTo(fpt(cx-r, cy-kappa*r), fpt(cx-kappa*r, cy-r), fpt(cx, cy-r))
-				p.CubeTo(fpt(cx+kappa*r, cy-r), fpt(cx+r, cy-kappa*r), fpt(cx+r, cy))
-				p.Close()
+		var p clip.Path
+		started := false
+		for t := 0.0; t <= length; t += 2 * lw {
+			cx, cy := it.X1+ux*t, it.Y1+uy*t
+			if cy+r < bandTop || cy-r > bandBottom {
+				continue
 			}
-		})
+			if !started {
+				p.Begin(ops)
+				started = true
+			}
+			// 円を4つの四分弧で描く
+			p.MoveTo(fpt(cx+r, cy))
+			p.CubeTo(fpt(cx+r, cy+kappa*r), fpt(cx+kappa*r, cy+r), fpt(cx, cy+r))
+			p.CubeTo(fpt(cx-kappa*r, cy+r), fpt(cx-r, cy+kappa*r), fpt(cx-r, cy))
+			p.CubeTo(fpt(cx-r, cy-kappa*r), fpt(cx-kappa*r, cy-r), fpt(cx, cy-r))
+			p.CubeTo(fpt(cx+kappa*r, cy-r), fpt(cx+r, cy-kappa*r), fpt(cx+r, cy))
+			p.Close()
+		}
+		if started {
+			paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
+		}
 	default:
 		var p clip.Path
 		p.Begin(ops)
@@ -849,7 +994,7 @@ func (b *builder) imageItem(ops *op.Ops, src, dir string, x, y, w, h float64) {
 	off.Pop()
 }
 
-func (b *builder) backgroundItem(ops *op.Ops, it layout.BackgroundImageItem) {
+func (b *builder) backgroundItem(ops *op.Ops, it layout.BackgroundImageItem, bandTop, bandBottom float64) {
 	if it.W <= 0 || it.H <= 0 || it.TileW <= 0 || it.TileH <= 0 {
 		return
 	}
@@ -871,7 +1016,9 @@ func (b *builder) backgroundItem(ops *op.Ops, it layout.BackgroundImageItem) {
 	}
 	for tx := startX; tx < it.X+it.W; tx += it.TileW {
 		for ty := startY; ty < it.Y+it.H; ty += it.TileH {
-			b.imageItem(ops, it.Src, it.Dir, tx, ty, it.TileW, it.TileH)
+			if ty+it.TileH >= bandTop && ty <= bandBottom {
+				b.imageItem(ops, it.Src, it.Dir, tx, ty, it.TileW, it.TileH)
+			}
 			if !it.RepeatY {
 				break
 			}

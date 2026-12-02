@@ -155,14 +155,15 @@ func (st *browserState) pollSelects(gtx layout.Context) {
 	}
 }
 
+const pageGap = 16
+
 // pageOriginY は、縦リストでページ i の上端がウィンドウ上のどこにあるか（px）を
 // 返します。first / offset は list.Position です。
 func pageOriginY(doc *giobackend.Document, first, offset, i, winW int) int {
-	const gap = 16
 	y := -offset
 	for j := first; j < i && j < len(doc.Pages); j++ {
 		k := float32(winW) / float32(doc.Pages[j].Width)
-		y += int(doc.Pages[j].Height*float64(k)) + gap
+		y += int(doc.Pages[j].Height*float64(k)) + pageGap
 	}
 	return y
 }
