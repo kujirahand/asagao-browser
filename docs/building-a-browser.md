@@ -148,6 +148,8 @@ Working:
 - multipart/form-data bodies: text parts, and file parts that carry content supplied through Edits.Files; an unchosen file input sends an empty file part, as browsers do. Verified against a local server (F-8). A file picker in the viewer is still to come
 - HTTP caching: the policy functions (K-1), a disk store (K-2), a transport with revalidation and invalidation (K-3), and the viewer wiring (K-4): Ctrl+R reloads, going back serves the cache. Verified end to end: on a second launch the viewer made no requests at all
 
+- DOM read API (J-2): scripts get a read-only `document` (`getElementById`, `querySelector`, `querySelectorAll`, `body`, `documentElement`, `title`) and element objects (`tagName`, `id`, `textContent`, `getAttribute`, `hasAttribute`). `window` is an alias of the global object. Selectors reuse internal/css, so only tag, `.class`, `#id`, descendant and comma lists work; anything else throws. Constraint: `dom.Node` keeps attributes in a map, so attribute order is not preserved. No attribute-enumeration API (`attributes`, `getAttributeNames`) is provided, because its order would be undefined
+
 Next (the Issue #2 plan):
 
 
@@ -184,6 +186,7 @@ This project itself is an experiment in delegating work to AI models, so who did
 | K-3 cache transport (PR #42) | Claude Code Sonnet | Muse (verification, mutation testing) |
 | K-4 cache wiring (PR #42) | Claude Code Sonnet | Muse (verification, mutation testing) |
 | J-1 script execution and console (PR #45) | Claude Code Sonnet | Muse (verification, mutation testing) |
+| J-2 DOM read API (PR #46) | Claude Code Sonnet | Muse (verification, mutation testing) |
 | J-0 scripting boundary and the asagao_js tag (PR #43) | Claude Code Sonnet | Muse (verification) |
 
 Throughout, Muse (the coordinating agent) wrote the delegation briefs, verified every result (tests, mutation testing, reading the code, on-screen checks in a headless X server), fixed what the implementer or a reviewer got wrong, and handled merging and the records. The pattern that emerged: implementation by Sonnet, hard reviews by Sol, quick reviews by Terra, the plan by Opus — and no finding merged on a reviewer's say-so alone.

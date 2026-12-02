@@ -4,6 +4,16 @@
 // Without a build tag the engine is always disabled. The build tag is
 // asagao_js rather than js because js collides with GOOS=js (wasm). With
 // asagao_js, a goja-backed engine is used.
+//
+// Scripts see a read-only document (J-2): getElementById, querySelector,
+// querySelectorAll, body, documentElement, title, and element objects with
+// tagName, id, textContent, getAttribute and hasAttribute. Selectors are
+// the subset internal/css understands (tag, .class, #id, descendant, and
+// comma lists).
+//
+// Limitation: dom.Node keeps attributes in a map, so their order is not
+// preserved. Any API that enumerates attributes (attributes,
+// getAttributeNames) would have an undefined order; none is provided.
 package scripting
 
 import (
@@ -27,7 +37,8 @@ type Engine interface {
 	Enabled() bool
 	// Run executes scripts in order in one shared environment. log receives
 	// console output and errors; level is "log", "info", "warn" or "error".
-	Run(scripts []Script, log func(level, text string))
+	// doc is exposed to the scripts as document (read-only).
+	Run(doc *dom.Document, scripts []Script, log func(level, text string))
 }
 
 // New returns the Engine selected by the build tags.
