@@ -177,7 +177,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | `tr` | 表の行 | |
 | `td` | セル、padding 1px | |
 | `th` | セル、padding 1px、太字、中央寄せ | |
-| `caption` | — | 描画されません（表レイアウトが無視します）。 |
+| `caption` | — | 表の上に描画します。 |
 | `colgroup`, `col` | — | 無視されます。 |
 
 `table`・行グループ・`tr` の直下に置かれたテキストや、行以外の要素は描画されません。
@@ -354,7 +354,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | `thead`, `tbody`, `tfoot` | `display: table-row-group` |
 | `tr` | `display: table-row` |
 | `td`, `th` | `display: table-cell` |
-| `caption` | `display: table-caption`（描画されない） |
+| `caption` | `display: table-caption`（表の上に描画） |
 | `body` | `margin: 8px` |
 | `hr` | `display: block; margin: 0.5em auto; border: 1px inset #808080` |
 | `p`, `blockquote` | `margin: 1em 0` |
@@ -378,7 +378,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | `i`, `em`, `cite`, `dfn`, `var`, `address` | `font-style: italic` |
 | `pre` | `font-family: monospace` |
 
-初期フォントサイズは 16px（12pt）です。これらのルールにない要素（例: `nav`、`main`、`aside`、`figure`、`dl`、`dt`、`dd`、`form`、`hr`、`fieldset`）はインラインになり、前後の改行や余白は付きません。`hr` は何も描きません。
+初期フォントサイズは 16px（12pt）です。`main`、`nav`、`aside`、`search`、`hgroup`、`dl`、`dt`、`dd`、`figure`、`figcaption`、`form`、`fieldset`、`legend` はブロックとして配置します。`dd` は左に 40px インデントし、`dl` と `figure` には既定の余白があります。`fieldset` は枠線付きで、`legend` は枠の内側に配置します。
 
 ## 9. レイアウトの挙動
 
@@ -439,7 +439,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 - フォントとテキスト: `font` ショートハンド、`letter-spacing`、`word-spacing`、`text-indent`、`text-transform`、`white-space`、`vertical-align`、`text-shadow`、`line-through` / `overline`、`justify`（両端揃え）、`widows`、`orphans`。
 - ボックス: `height`（`iframe`、`img`、および表セルの行高さの最小値を除く）、`min-width`、`max-width`、`min-height`、`max-height`、`box-sizing`、`overflow`、`outline`、`box-shadow`、`opacity`、`visibility`、`margin: auto` による中央寄せ。
 - レイアウト: `position`（`absolute`、`fixed`、`relative`、`sticky`）、`z-index`、grid、マルチカラム、`inline-block` の挙動。Flexbox は対応しています（プロパティ表を参照）が、`order`、`align-content`、column 方向の折り返し、正確な baseline 揃えは除きます。
-- 表: `border-collapse`、`border-spacing`、`cellspacing` / `cellpadding`、表の `caption`、`colgroup` / `col`、セルの `vertical-align`、`table-layout`、セルの `border-radius`。
+- 表: `border-collapse`、`border-spacing`、`cellspacing` / `cellpadding`、`colgroup` / `col`、セルの `vertical-align`、`table-layout`、セルの `border-radius`。
 - リスト: `list-style`、`list-style-type`、`ol` の `start`、独自マーカー。
 - 背景: グラデーション（`linear-gradient`、`radial-gradient`、および repeating / conic の各形式）、背景レイヤーの複数指定、`background-attachment`、`background-clip`、`background-origin`、`background-repeat` の `space` と `round`、`background-position` の端からのオフセット形式（`right 10px bottom 20px`）、インライン要素の背景画像。
 - セレクタとルール: 属性セレクタ、`:root` 以外の擬似クラス、擬似要素、`>` `+` `~`、`@import`、`@page` のセレクタとマージンボックス（`:left`、`:right`、`:first`、`@top-center` など）、`@font-face`、`!important` による優先、`inherit` / `initial`、`calc()`。width と orientation 以外のメディア特徴と height 系の特徴は一致しません。

@@ -30,8 +30,9 @@ func (c *Computed) Style(n *dom.Node) *Style {
 
 // uaSheet is the user-agent stylesheet.
 const uaSheet = `
-head, style, script, title, meta, link, template, object, embed, svg { display: none }
+head, style, script, title, meta, link, template, object, embed, svg, colgroup, col { display: none }
 body, div, p, h1, h2, h3, h4, h5, h6, blockquote, pre, center, section, article, header, footer, address, page-break { display: block }
+main, nav, aside, search, hgroup, dl, dt, dd, figure, figcaption, fieldset, legend, form { display: block }
 ul, ol { display: block }
 iframe { display: block }
 li { display: list-item }
@@ -43,7 +44,11 @@ caption { display: table-caption }
 
 body { margin: 8px }
 hr { display: block; margin: 0.5em auto; border: 1px inset #808080 }
-p, blockquote { margin: 1em 0 }
+p, blockquote, dl { margin: 1em 0 }
+dd { margin-left: 40px }
+figure { margin: 1em 40px }
+fieldset { margin: 0 2px; padding: 0.35em 0.75em 0.625em; border: 2px solid #808080 }
+legend { padding: 0 2px }
 h1 { font-size: 2em; font-weight: bold; margin: 0.67em 0 }
 h2 { font-size: 1.5em; font-weight: bold; margin: 0.83em 0 }
 h3 { font-size: 1.17em; font-weight: bold; margin: 1em 0 }

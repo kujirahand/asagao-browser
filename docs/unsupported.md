@@ -24,15 +24,12 @@ Elements that have no special handling in the built-in (UA) stylesheet (`interna
 
 | Tag | Current status / missing behavior |
 |---|---|
-| `<main>`, `<nav>`, `<aside>`, `<search>` | No UA rule sets `display: block` (treated as inline). |
-| `<hgroup>` | No UA styling or heading-group behavior (treated as inline). |
+| `<hgroup>` | Block layout only. Heading grouping is unsupported. |
 
 ### Grouping, lists, and description lists
 
 | Tag | Current status / missing behavior |
 |---|---|
-| `<dl>`, `<dt>`, `<dd>` | No block layout or indentation for description lists (treated as inline). |
-| `<figure>`, `<figcaption>` | No block layout or margins (treated as inline). |
 | `<menu>` | Not laid out as a list with markers (treated as inline). |
 
 ### Text semantics, ruby, and bidi
@@ -53,7 +50,6 @@ Elements that have no special handling in the built-in (UA) stylesheet (`interna
 
 | Tag | Current status / missing behavior |
 |---|---|
-| `<caption>` | Has `display: table-caption` in the UA stylesheet, but is ignored by the table layout and not drawn. |
 | `<colgroup>`, `<col>` | Column-group and column-level styles and widths are ignored. |
 
 ### Embedded content, media, and graphics
@@ -73,7 +69,7 @@ Elements that have no special handling in the built-in (UA) stylesheet (`interna
 
 | Tag | Current status / missing behavior |
 |---|---|
-| `<fieldset>`, `<legend>` | Border and legend rendering are not supported (only `disabled` handling in `internal/form` is implemented). |
+| `<fieldset>`, `<legend>` | Border and block layout are supported. The legend does not cut a gap in the border. |
 | `<label>` | Clicking to focus or toggle the associated control is not supported. |
 | `<optgroup>` | Group headings inside dropdowns are not rendered (only `disabled` handling in `internal/form` is implemented). |
 | `<datalist>` | Autocomplete suggestion UI is not supported (only submission exclusion in `internal/form` is implemented). |
@@ -81,7 +77,6 @@ Elements that have no special handling in the built-in (UA) stylesheet (`interna
 | `<progress>`, `<meter>` | Graphical progress bar and meter rendering are not supported. |
 
 > Notes:
-> - `<form>` submission logic is implemented in `internal/form`, but `<form>` has no `display: block` rule in the UA stylesheet.
 > - `<input>` supports `text`, `search`, `password`, `email`, `url`, `tel`, `number`, `checkbox`, `radio`, `submit`, `reset`, `button`, `image`, and `hidden`. `date`, `datetime-local`, `month`, `week`, `time`, `color`, and `range` have no dedicated UI and are drawn as text fields; `file` has no file-picker UI yet.
 
 ### Interactive elements, Web Components, and scripts

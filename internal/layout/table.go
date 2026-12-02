@@ -160,6 +160,15 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 	if l.err != nil {
 		return 0
 	}
+	for _, child := range n.Children {
+		if child.Tag != "caption" {
+			continue
+		}
+		style := l.styles.Style(child)
+		if style.Display != "none" {
+			y = l.block(child, style, x, y, cw)
+		}
+	}
 	fs := st.FontSize.Value
 	bm := l.boxMetrics(st, cw)
 	var rows []*trow
