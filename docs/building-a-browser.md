@@ -215,5 +215,4 @@ This project itself is an experiment in delegating work to AI models, so who did
 Throughout, Muse (the coordinating agent) wrote the delegation briefs, verified every result (tests, mutation testing, reading the code, on-screen checks in a headless X server), fixed what the implementer or a reviewer got wrong, and handled merging and the records. The pattern that emerged: implementation by Sonnet, hard reviews by Sol, quick reviews by Terra, the plan by Opus — and no finding merged on a reviewer's say-so alone.
 
 | Painting the window margin in the page background color | Muse itself | Design, implementation, tests (canvas color propagation, pixel-level check) |
-
 | The missing DOM APIs (getElementsByTagName / HTMLScriptElement / dynamic scripts / window events) | Muse itself | Design, implementation, tests (three mutations, live check of load and dynamic loading) |

@@ -58,6 +58,7 @@ func (s *gojaSession) onScriptInserted(n *dom.Node) {
 	}
 	client := s.getHTTPClient()
 	url := target.String()
+	s.pendingDyn++
 	go func() {
 		req, err := http.NewRequestWithContext(s.ctx, http.MethodGet, url, nil)
 		var body []byte
@@ -68,18 +69,28 @@ func (s *gojaSession) onScriptInserted(n *dom.Node) {
 			resp, err = client.Do(req)
 			if err == nil {
 				status = resp.StatusCode
-				body, err = io.ReadAll(io.LimitReader(resp.Body, maxDynamicScriptBytes))
+				// Read one byte past the cap so an oversize body is
+				// rejected instead of executed truncated.
+				body, err = io.ReadAll(io.LimitReader(resp.Body, maxDynamicScriptBytes+1))
 				resp.Body.Close()
 			}
 		}
 		s.submit(func() {
 			s.runJob(func() {
+				defer func() {
+					s.pendingDyn--
+					s.maybeFireLoad()
+				}()
 				if err != nil {
 					s.log("warn", "dynamic script "+url+": "+err.Error())
 					return
 				}
 				if status < 200 || status > 299 {
 					s.log("warn", "dynamic script "+url+": HTTP status "+http.StatusText(status))
+					return
+				}
+				if len(body) > maxDynamicScriptBytes {
+					s.log("warn", "dynamic script "+url+": too large, skipped")
 					return
 				}
 				_, rerr := s.vm.RunScript(url, string(body))

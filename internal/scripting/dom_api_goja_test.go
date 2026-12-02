@@ -120,6 +120,85 @@ func TestDynamicScripts(t *testing.T) {
 	}
 }
 
+// A script in a detached subtree does not run; it runs when the
+// subtree is connected to the document (and only once).
+func TestDynamicScriptSubtree(t *testing.T) {
+	logs := &syncLog{}
+	s := startSession(parseDoc(t, `<p>x</p>`), nil, nil, logs.add,
+		newFakeClock(), 5*time.Second, defaultMemLimit)
+	defer s.close()
+	s.run([]Script{{Name: "inline", Source: `
+		var holder = document.createElement("div");
+		var sc = document.createElement("script");
+		sc.text = "console.log('subtree-ran')";
+		holder.appendChild(sc);
+		console.log("before-connect", document.getElementsByTagName("script").length);
+		document.body.appendChild(holder);
+		document.body.appendChild(holder); // re-insert: no second run
+	`}})
+	s.sync(func() {})
+	got := logs.String()
+	if n := strings.Count(got, "subtree-ran"); n != 1 {
+		t.Errorf("subtree-ran count = %d, want 1: %s", n, got)
+	}
+	if strings.Index(got, "subtree-ran") < strings.Index(got, "before-connect") {
+		t.Errorf("script ran before the subtree was connected: %s", got)
+	}
+}
+
+// An oversize dynamic script is rejected, not executed truncated.
+func TestDynamicScriptTooLarge(t *testing.T) {
+	big := "/*" + strings.Repeat("x", maxDynamicScriptBytes) + "*/ console.log('too-large-ran');"
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return makeResponse(req, 200, "200 OK", big, http.Header{"Content-Type": {"text/javascript"}}), nil
+	})}
+	pageURL, _ := url.Parse("https://example.com/page.html")
+	logs := &syncLog{}
+	s := startSession(parseDoc(t, `<p>x</p>`), pageURL, nil, logs.add,
+		newFakeClock(), 5*time.Second, defaultMemLimit)
+	defer s.close()
+	s.setHTTPClient(client)
+	s.run([]Script{{Name: "inline", Source: `
+		var sc = document.createElement("script");
+		sc.src = "big.js";
+		document.head.appendChild(sc);
+	`}})
+	waitUntil(t, 5*time.Second, func() bool {
+		return strings.Contains(logs.String(), "too large")
+	})
+	if strings.Contains(logs.String(), "too-large-ran") {
+		t.Errorf("oversize script was executed: %s", logs.String()[:200])
+	}
+}
+
+// The window load event waits for a dynamic external script inserted
+// by an initial script.
+func TestLoadWaitsForDynamicScript(t *testing.T) {
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return makeResponse(req, 200, "200 OK", `console.log("lib-first");`,
+			http.Header{"Content-Type": {"text/javascript"}}), nil
+	})}
+	pageURL, _ := url.Parse("https://example.com/page.html")
+	logs := &syncLog{}
+	s := startSession(parseDoc(t, `<p>x</p>`), pageURL, nil, logs.add,
+		newFakeClock(), 5*time.Second, defaultMemLimit)
+	defer s.close()
+	s.setHTTPClient(client)
+	s.run([]Script{{Name: "inline", Source: `
+		window.addEventListener("load", function() { console.log("load-after"); });
+		var sc = document.createElement("script");
+		sc.src = "lib.js";
+		document.head.appendChild(sc);
+	`}})
+	waitUntil(t, 5*time.Second, func() bool {
+		return strings.Contains(logs.String(), "load-after")
+	})
+	got := logs.String()
+	if strings.Index(got, "lib-first") > strings.Index(got, "load-after") {
+		t.Errorf("load fired before the dynamic script ran: %s", got)
+	}
+}
+
 // Issue #74: window.addEventListener works, click events reach the
 // window at the end of the bubble path, and DOMContentLoaded / load
 // fire after the initial scripts.

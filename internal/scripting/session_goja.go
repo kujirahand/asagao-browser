@@ -63,6 +63,11 @@ type gojaSession struct {
 	// ones), so re-inserting a node never runs it twice.
 	started     map[*dom.Node]bool
 	scriptDepth int // nesting depth of dynamically inserted inline scripts
+	// pendingDyn counts dynamically inserted external scripts still
+	// being fetched; the window load event waits for them.
+	pendingDyn  int
+	initialDone bool // the initial scripts and DOMContentLoaded are done
+	loadFired   bool
 }
 
 type jsTimer struct {
@@ -411,12 +416,26 @@ func (s *gojaSession) run(scripts []Script) {
 				s.log("error", fmt.Sprintf("%s: %s", sc.Name, formatJSError(err)))
 			}
 			// The document is parsed and its scripts have run: fire
-			// DOMContentLoaded at the document, then load at window.
+			// DOMContentLoaded at the document. The window load
+			// event additionally waits for any dynamically inserted
+			// external scripts still being fetched.
 			var ran, prevented bool
 			s.fire("DOMContentLoaded", s.docNode, &ran, &prevented)
-			s.fire("load", s.winNode, &ran, &prevented)
+			s.initialDone = true
+			s.maybeFireLoad()
 		})
 	})
+}
+
+// maybeFireLoad fires the window load event once the initial scripts
+// are done and no dynamic external script is still loading.
+func (s *gojaSession) maybeFireLoad() {
+	if !s.initialDone || s.loadFired || s.pendingDyn > 0 {
+		return
+	}
+	s.loadFired = true
+	var ran, prevented bool
+	s.fire("load", s.winNode, &ran, &prevented)
 }
 
 func (s *gojaSession) dispatchClick(n *dom.Node) (ran, prevented bool) {

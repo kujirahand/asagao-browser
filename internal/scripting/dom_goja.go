@@ -28,8 +28,10 @@ type docBinding struct {
 	// doc is the JS document object.
 	doc *goja.Object
 	// scriptHook, when set by the session, is called from appendChild
-	// for every script element inserted into the tree, so dynamically
-	// added scripts can run.
+	// for every script element in a subtree inserted into the
+	// document (connected to the root), so dynamically added scripts
+	// can run. Scripts in detached subtrees are not called until the
+	// subtree is connected.
 	scriptHook func(n *dom.Node)
 }
 
@@ -128,8 +130,24 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			detach(c)
 			c.Parent = n
 			n.Children = append(n.Children, c)
-			if c.Tag == "script" && b.scriptHook != nil {
-				b.scriptHook(c)
+			if b.scriptHook != nil && connectedTo(n, b.root) {
+				// Collect the subtree's scripts first, in document
+				// order: a running inline script may mutate the
+				// subtree being inserted.
+				var scripts []*dom.Node
+				var walk func(x *dom.Node)
+				walk = func(x *dom.Node) {
+					if x.Tag == "script" {
+						scripts = append(scripts, x)
+					}
+					for _, ch := range x.Children {
+						walk(ch)
+					}
+				}
+				walk(c)
+				for _, sc := range scripts {
+					b.scriptHook(sc)
+				}
 			}
 			return child
 		})
@@ -245,6 +263,16 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 	vm.Set("window", vm.GlobalObject())
 	b.root, b.wrap, b.doc = root, wrap, d
 	return b
+}
+
+// connectedTo reports whether n is in the tree rooted at root.
+func connectedTo(n, root *dom.Node) bool {
+	for a := n; a != nil; a = a.Parent {
+		if a == root {
+			return true
+		}
+	}
+	return false
 }
 
 // findHead returns the first head element under root in document order.
