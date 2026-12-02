@@ -113,7 +113,7 @@ F-3 is a pure package, internal/form, that builds what a browser would send when
 - Form-owner resolution (the form attribute, then the nearest ancestor form)
 - Collecting the successful controls: disabled controls, descendants of a disabled fieldset (except inside its first legend), unchecked checkboxes and radios, submit buttons that were not pressed, and controls inside a datalist are excluded. A select contributes its selected options; an image submitter contributes name.x / name.y. Finer points of the algorithm, such as the extra dirname entry and the hidden _charset_ field, are covered too
 - Encodings: GET (the query is replaced, the fragment kept), application/x-www-form-urlencoded, and text/plain. Newlines are normalized to CRLF
-- multipart/form-data is deferred to F-6 and returns a dedicated error at this stage
+- multipart/form-data was deferred at this stage and returned a dedicated error; it was implemented later, in F-8 (section 11)
 - An Edits value (overrides for values and checked states) is provided so F-4 onward can plug the viewer's edited state in
 
 ## 9. How the work runs — implementation vs. verification, mutation testing
@@ -145,10 +145,11 @@ Working:
 - Clicking checkboxes and radios in the viewer, with the state model in internal/form (F-5)
 - Operating select drop-downs in the viewer (F-6)
 - Sending a submission and navigating to the response, verified end to end with a login form on a local test server: hidden token, credentials, a session cookie and a redirect (F-7)
+- multipart/form-data bodies: text parts, and file parts that carry content supplied through Edits.Files; an unchosen file input sends an empty file part, as browsers do. Verified against a local server (F-8). A file picker in the viewer is still to come
 
 Next (the Issue #2 plan):
 
-- multipart/form-data (file upload)
+
 - K-1–K-4: HTTP caching
 - J-0–J-5: JavaScript (goja hidden behind the `asagao_js` tag)
 
@@ -176,5 +177,6 @@ This project itself is an experiment in delegating work to AI models, so who did
 | F-6 select drop-downs (PR #35) | Claude Code Sonnet | Codex Sol (no required changes) |
 | This record itself (PR #34) | Muse | Codex Sol (conditional; the wording above was aligned with the table) |
 | F-7 form submission and navigation (PR #37) | Claude Code Sonnet | pending |
+| F-8 multipart/form-data (PR #40) | Claude Code Sonnet | pending |
 
 Throughout, Muse (the coordinating agent) wrote the delegation briefs, verified every result (tests, mutation testing, reading the code, on-screen checks in a headless X server), fixed what the implementer or a reviewer got wrong, and handled merging and the records. The pattern that emerged: implementation by Sonnet, hard reviews by Sol, quick reviews by Terra, the plan by Opus — and no finding merged on a reviewer's say-so alone.

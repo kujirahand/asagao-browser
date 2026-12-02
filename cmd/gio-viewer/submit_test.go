@@ -128,9 +128,25 @@ func TestSubmitNotTriggered(t *testing.T) {
 	}
 }
 
+func TestSubmitMultipart(t *testing.T) {
+	st := loadSubmitPage(t, `<form method="post" enctype="multipart/form-data" action="/u"><input name="note" value="hi"><input type="submit"></form>`, "https://example.com/")
+	if len(st.submits) != 1 {
+		t.Fatalf("got %d submit targets", len(st.submits))
+	}
+	req, err := st.submitRequest(st.submits[0].ctrl.Node, image.Point{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.Method != "POST" || !strings.HasPrefix(req.ContentType, "multipart/form-data; boundary=") {
+		t.Errorf("req = %+v, want a multipart POST", req)
+	}
+	if !strings.Contains(string(req.Body), "hi") {
+		t.Errorf("body does not contain the field value: %q", req.Body)
+	}
+}
+
 func TestSubmitUnsupported(t *testing.T) {
 	cases := map[string]struct{ html, loc string }{
-		"multipart": {`<form method="post" enctype="multipart/form-data" action="/u"><input type="submit"></form>`, "https://example.com/"},
 		"file page": {`<form action="next.html"><input type="submit"></form>`, "/tmp/page.html"},
 	}
 	for name, c := range cases {

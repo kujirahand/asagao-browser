@@ -42,7 +42,7 @@ func buildSubmitClicks(doc *giobackend.Document) []*submitClick {
 }
 
 // errUnsupportedSubmit は、ビューアがまだ送れない送信（http(s) 以外の URL、
-// multipart など）です。
+// method=dialog など）です。
 var errUnsupportedSubmit = errors.New("unsupported submission")
 
 // submitRequest は、ボタン btn のクリックで起きる送信を netload.Request にします。
@@ -63,7 +63,7 @@ func (st *browserState) submitRequest(btn *dom.Node, click image.Point) (netload
 	}
 	sub, err := form.Build(doc, st.page.loc, f, btn, edits)
 	if err != nil {
-		if errors.Is(err, form.ErrMultipart) || errors.Is(err, form.ErrDialog) {
+		if errors.Is(err, form.ErrDialog) {
 			return netload.Request{}, fmt.Errorf("%w: %v", errUnsupportedSubmit, err)
 		}
 		return netload.Request{}, err

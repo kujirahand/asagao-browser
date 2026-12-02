@@ -113,7 +113,7 @@ F-3 では、送信ボタンが押されたときに「ブラウザが何を送�
 - フォームオーナーの解決（form 属性 → 祖先の form）
 - successful controls の収集: disabled、disabled な fieldset の子孫（最初の legend の中は例外）、未チェックの checkbox / radio、押されていない送信ボタン、datalist の中の部品を除く。select は選択中の option、image の送信ボタンは name.x / name.y。dirname の追加エントリや、hidden の _charset_ のような仕様の細部にも合わせた
 - 符号化: GET（クエリは置き換え、フラグメントは保持）、application/x-www-form-urlencoded、text/plain。改行は CRLF に正規化
-- multipart/form-data は F-6 へ送り、この段階では専用のエラーを返す
+- multipart/form-data はこの段階では専用のエラーを返し、実装は後の F-8 に送った（11節）
 - ビューア側の編集値を差し替えるための Edits（値と checked の上書き）も用意し、F-4 以降が使えるようにした
 
 ## 9. 進め方 ― 実装と検証の分担、ミューテーションテスト
@@ -145,10 +145,11 @@ F-3 では、送信ボタンが押されたときに「ブラウザが何を送�
 - ビューアでの checkbox / radio のクリック操作と、internal/form の状態モデル（F-5）
 - ビューアで select（ドロップダウン）を操作する（F-6）
 - 送信の実行と応答への遷移。ローカルテストサーバーのログインフォーム（hidden トークン、資格情報、セッションクッキー、リダイレクト）で通し確認済み（F-7）
+- multipart/form-data の組み立て: テキストパートと、Edits.Files で渡された内容を持つファイルパート。ファイル未選択ならブラウザと同じく空のファイルパートを送る。ローカルサーバーで受信確認済み（F-8）。ビューアのファイル選択 UI は今後
 
 これから（Issue #2 の計画）:
 
-- multipart/form-data（ファイルアップロード）
+
 - K-1〜K-4: HTTP キャッシュ
 - J-0〜J-5: JavaScript（goja を `asagao_js` タグの内側に隠す）
 
@@ -176,5 +177,6 @@ F-3 では、送信ボタンが押されたときに「ブラウザが何を送�
 | F-6 select のドロップダウン（PR #35） | Claude Code Sonnet | Codex Sol（必須の修正なし） |
 | 本書のこの記録自体（PR #34） | Muse | Codex Sol（条件付き可。上の説明文を表の実態に合わせた） |
 | F-7 送信の実行と遷移（PR #37） | Claude Code Sonnet | レビュー待ち |
+| F-8 multipart/form-data（PR #40） | Claude Code Sonnet | レビュー待ち |
 
 通して、Muse（全体を進めるエージェント）が委任の指示書を書き、結果の検証（テスト、ミューテーションテスト、コードの読み直し、ヘッドレス X サーバーでの画面確認）、実装者やレビュアーの誤りの修正、マージと記録を担いました。形になった分担は、実装は Sonnet、重いレビューは Sol、手早いレビューは Terra、計画は Opus。そしてレビュアーの言うままに直すことはせず、指摘は必ず裏取りしてから反映する、という進め方です。
