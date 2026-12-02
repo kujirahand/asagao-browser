@@ -92,6 +92,9 @@ type layouter struct {
 	lastMB float64
 	// err is the first error from an iframe's document or a tripped limit.
 	err error
+	// floats are the floated boxes of the current block formatting context,
+	// in flow coordinates. Table cells and floats start with none.
+	floats []floatBox
 }
 
 // maxLayoutWork bounds the work one document may cause. Nested tables lay
@@ -278,9 +281,12 @@ func (l *layouter) extendUnits(before int, top, bottom float64) {
 
 // scratch runs f and discards everything it emitted; used for measuring.
 func (l *layouter) scratch(f func()) {
-	np, nu, mk := len(l.prims), len(l.units), l.marker
+	np, nu, mk, nf := len(l.prims), len(l.units), l.marker, len(l.floats)
 	f()
 	l.prims, l.units, l.marker = l.prims[:np], l.units[:nu], mk
+	if len(l.floats) >= nf {
+		l.floats = l.floats[:nf]
+	}
 }
 
 // face returns the face for st's font-family list and weight.
@@ -609,6 +615,9 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 		var segs []seg
 		l.pendingID = "" // an empty element's id never crosses into another run
 		for _, c := range run {
+			l.placeInlineFloats(c, x, y, cw)
+		}
+		for _, c := range run {
 			l.collect(c, &segs)
 		}
 		run = run[:0]
@@ -635,14 +644,19 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 		cs := l.styles.Style(c)
 		switch {
 		case cs.Display == "none":
+		case isFloated(c, cs):
+			l.placeFloat(c, cs, x, y, cw)
 		case c.Tag == "iframe" && cs.Display == "block":
 			flushRun()
+			y = l.clearFloats(cs, y)
 			y = l.iframe(c, cs, x, y, cw)
 		case cs.Display == "table":
 			flushRun()
+			y = l.clearFloats(cs, y)
 			y = l.table(c, cs, x, y, cw)
 		case isBlockLevel(cs.Display):
 			flushRun()
+			y = l.clearFloats(cs, y)
 			y = l.block(c, cs, x, y, cw)
 		default:
 			run = append(run, c)

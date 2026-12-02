@@ -16,7 +16,11 @@ const (
 // Style is the computed style of a node. FontSize is always in points
 // (UnitPT); other lengths are kept unresolved so layout can resolve them.
 type Style struct {
-	Display         string
+	Display string
+	// Float is "none", "left" or "right"; Clear is "none", "left", "right"
+	// or "both". Neither is inherited.
+	Float           string
+	Clear           string
 	FontSize        Length
 	FontWeight      int
 	FontStyle       string
@@ -78,6 +82,8 @@ func (s *Style) Italic() bool { return s.FontStyle == "italic" || s.FontStyle ==
 func defaultStyle() *Style {
 	s := &Style{
 		Display:        "inline",
+		Float:          "none",
+		Clear:          "none",
 		FontSize:       Length{RootFontSize, UnitPT},
 		FontWeight:     400,
 		FontStyle:      "normal",
@@ -346,6 +352,16 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 	switch prop {
 	case "display":
 		s.Display = lv
+	case "float":
+		switch lv {
+		case "none", "left", "right":
+			s.Float = lv
+		}
+	case "clear":
+		switch lv {
+		case "none", "left", "right", "both":
+			s.Clear = lv
+		}
 	case "font-size":
 		l, ok := fontSizeKeywords[lv]
 		if !ok {

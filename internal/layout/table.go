@@ -377,7 +377,7 @@ func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 			cellW := colX[c.col+c.span] - colX[c.col]
 			innerW := max(cellW-c.bm.hExtra(), 0)
 			var ch float64
-			l.scratch(func() { ch = l.flow(c.n, c.st, 0, 0, innerW) })
+			l.scratch(func() { ch = l.cellFlow(c.n, c.st, 0, 0, innerW) })
 			if l.err != nil {
 				return 0
 			}
@@ -457,7 +457,7 @@ func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 				l.emitBackground(c.st, cx, pos, cellW, h, c.bm, [4]float64{}, [4]float64{})
 				cy := pos + c.bm.b[css.Top] + c.bm.p[css.Top] + (h-c.height)/2
 				l.noUnits++
-				l.flow(c.n, c.st, cx+c.bm.b[css.Left]+c.bm.p[css.Left], cy, innerW)
+				l.cellFlow(c.n, c.st, cx+c.bm.b[css.Left]+c.bm.p[css.Left], cy, innerW)
 				l.noUnits--
 				l.drawBorders(c.st, c.bm, cx, pos, cellW, h, [4]float64{}, [4]float64{})
 			}

@@ -65,6 +65,7 @@ func radius(v string) bool {
 
 var supported = func() map[string]valueCheck {
 	m := map[string]valueCheck{
+		"float": oneOf("none", "left", "right"), "clear": oneOf("none", "left", "right", "both"),
 		"display": oneOf("none", "block", "inline", "list-item", "table", "table-row", "table-cell", "table-row-group", "table-caption"),
 		"font-size": func(v string) bool {
 			if _, ok := fontSizeKeywords[v]; ok {

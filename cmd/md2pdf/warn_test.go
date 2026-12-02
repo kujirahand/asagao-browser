@@ -16,7 +16,7 @@ func TestWarnFlag(t *testing.T) {
 		t.Fatal(err, string(b))
 	}
 	src := filepath.Join(dir, "input.md")
-	if err := os.WriteFile(src, []byte(`<p style="float: left">hello</p>`), 0600); err != nil {
+	if err := os.WriteFile(src, []byte(`<p style="position: absolute">hello</p>`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	for _, verbose := range []bool{false, true} {
@@ -31,7 +31,7 @@ func TestWarnFlag(t *testing.T) {
 		if err := cmd.Run(); err != nil {
 			t.Fatal(err, stderr.String())
 		}
-		if !strings.Contains(stderr.String(), "md2pdf: warning: unsupported CSS property: float") {
+		if !strings.Contains(stderr.String(), "md2pdf: warning: unsupported CSS property: position") {
 			t.Fatal(stderr.String())
 		}
 		if verbose && !strings.Contains(stderr.String(), "font dir [") {

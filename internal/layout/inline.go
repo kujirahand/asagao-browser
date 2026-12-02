@@ -126,8 +126,8 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href, id st
 		return
 	}
 	st := l.styles.Style(n)
-	if st.Display == "none" {
-		return
+	if st.Display == "none" || isFloated(n, st) {
+		return // a floated box is laid out by placeFloat, not in the line
 	}
 	if !isBlockLevel(st.Display) {
 		anchor := n.Attr["id"]
@@ -424,13 +424,68 @@ func (l *layouter) inline(segs []seg, bst *css.Style, x, y, cw float64) float64 
 		for i, c := range p.cells {
 			rs[i], adv[i] = c.r, l.advance(c)
 		}
-		spans := text.BreakSpans(rs, adv, cw)
-		if len(spans) == 0 {
-			spans = [][2]int{{0, 0}}
+		if len(l.floats) == 0 {
+			spans := text.BreakSpans(rs, adv, cw)
+			if len(spans) == 0 {
+				spans = [][2]int{{0, 0}}
+			}
+			for _, sp := range spans {
+				lastY, laid = y, true
+				y = l.line(p.cells[sp[0]:sp[1]], adv[sp[0]:sp[1]], p.endSt, bst, x, y, cw)
+			}
+			continue
 		}
-		for _, sp := range spans {
+		// Floats narrow the lines beside them, so break one line at a time
+		// against the width left at its y.
+		start := 0
+		for first := true; first || start < len(rs); first = false {
+			l.step()
+			if l.err != nil {
+				return y
+			}
+			asc, desc := l.metrics(bst)
+			lh := asc + desc
+			lx, w := x, cw
+			for tries := 0; ; tries++ {
+				var rx float64
+				lx, rx = l.floatEdges(y, y+lh, x, x+cw)
+				w = rx - lx
+				if start >= len(rs) {
+					break
+				}
+				spans := text.BreakSpans(rs[start:], adv[start:], w)
+				need := 0.0
+				if len(spans) > 0 {
+					for _, a := range adv[start+spans[0][0] : start+spans[0][1]] {
+						need += a
+					}
+				}
+				if need <= w+0.01 || tries > len(l.floats) {
+					break
+				}
+				// The first word does not fit beside the float: move below it.
+				ny := l.nextFloatBottom(y, y+lh)
+				if ny <= y {
+					break
+				}
+				y = ny
+			}
+			from, end := start, len(rs)
+			if start < len(rs) {
+				spans := text.BreakSpans(rs[start:], adv[start:], w)
+				if len(spans) > 0 && spans[0][1] > 0 {
+					from, end = start+spans[0][0], start+spans[0][1]
+				} else {
+					end = start + 1
+				}
+			}
 			lastY, laid = y, true
-			y = l.line(p.cells[sp[0]:sp[1]], adv[sp[0]:sp[1]], p.endSt, bst, x, y, cw)
+			y = l.line(p.cells[from:end], adv[from:end], p.endSt, bst, lx, y, w)
+			start = end
+			// The space the line broke at belongs to no line.
+			for start < len(rs) && rs[start] == ' ' {
+				start++
+			}
 		}
 	}
 	// An empty element at the end of the run (<span id="x"></span>) found no

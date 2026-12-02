@@ -189,6 +189,7 @@ func Layout(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, opt Op
 		if l.err != nil {
 			return nil, l.err
 		}
+		bottom = max(bottom, l.floatsBottom())
 		pages = l.paginate(bottom)
 		addHidden(doc.Body, pages)
 	}
