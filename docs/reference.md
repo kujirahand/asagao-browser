@@ -236,14 +236,18 @@ Only these attributes are read by the implementation. All other attributes (`alt
 | Element + ID, class + ID | `div#main`, `.a#b`, `div.note#main` |
 | Descendant (whitespace) | `.total td`, `div p span` |
 | Selector list (comma) | `h1, h2, .title` |
+| Attribute selector: presence, `=`, `~=`, `\|=`, `^=`, `$=`, `*=`, with an optional `i` / `s` flag | `[type]`, `[type=text]`, `[title~="a b"]`, `[lang\|=en]`, `[href$=".pdf" i]` |
+| Child, adjacent-sibling and general-sibling combinators | `ul > li`, `h1 + p`, `h1 ~ p` |
+| Structural pseudo-classes | `:root`, `:first-child`, `:last-child`, `:only-child` |
+| Negation | `:not(.a)`, `:not(.a, #b)` (compound selectors only) |
 
 | Not supported | Example |
 |---|---|
-| Attribute selector | `[type=text]` |
-| Pseudo-classes / pseudo-elements | `:first-child`, `::before` |
-| Child and sibling combinators | `>`, `+`, `~` |
+| Dynamic pseudo-classes (parsed but never match) | `:hover`, `:focus`, `:active`, `:visited` |
+| Other pseudo-classes | `:nth-child()`, `:last-of-type`, `:is()`, `:where()`, `:has()` |
+| Pseudo-elements | `::before`, `::after`, `::placeholder` |
 
-A compound selector that contains any of `[ ] : > + ~ ( )` is **invalid** and never matches. So is one with an empty fragment (`#`, `div#`, `a..b`) or more than one `#` (`#a#b`). Invalid selectors are not an error: in a comma list, the other selectors still work. Note that `div>p` and `div > p` are both invalid, because the `>` makes a part invalid.
+A selector that uses unsupported syntax, is empty (`#`, `div#`, `a..b`), or is malformed (an unclosed `[`, a leading or trailing combinator) is **invalid** and never matches. Invalid selectors are not an error: in a comma list, the other selectors still work, and the rest of the rule is unaffected. The same selector engine serves stylesheets and `querySelector`.
 
 ## 5. Cascade
 
@@ -259,10 +263,10 @@ Within one rule, later declarations win. `!important` is ignored.
 **Specificity** is a triple compared left to right:
 
 1. The number of IDs in the selector (summed over all compounds).
-2. The number of class names (summed over all compounds).
+2. The number of class names, attribute selectors and pseudo-classes (summed over all compounds). `:root` counts as one; `:not()` itself counts as nothing and is replaced by its most specific argument.
 3. The number of element names (summed over all compounds). `*` counts as 0.
 
-Example: `#a` = (1, 0, 0); `div#a.b` = (1, 1, 1); `td.a.b` = (0, 2, 1); `.total td` = (0, 1, 1); `p` = (0, 0, 1). An ID always beats any number of classes.
+Example: `#a` = (1, 0, 0); `div#a.b` = (1, 1, 1); `td.a.b` = (0, 2, 1); `.total td` = (0, 1, 1); `p` = (0, 0, 1); `input[type=text]` = (0, 1, 1); `li:first-child` = (0, 1, 1); `p:not(#a)` = (1, 0, 1). An ID always beats any number of classes.
 
 **Inheritance.** Only these properties are inherited: `font-size`, `font-weight`, `font-style`, `font-family`, `color`, `text-align`, `text-decoration`, `line-height`. All others start from their initial value on every element.
 
@@ -456,7 +460,7 @@ The initial font size is 16px (12pt). The UA stylesheet lays out `main`, `nav`, 
 - Tables: `border-collapse`, `border-spacing`, `cellspacing`/`cellpadding`, `colgroup`/`col`, `vertical-align` in cells, `table-layout`, `border-radius` on cells.
 - Lists: `list-style`, `list-style-type`, `ol start`, custom markers.
 - Backgrounds: `radial-gradient`, `conic-gradient` and the `repeating-` gradient forms, `background-size` / `background-position` / `background-repeat` applied to a `linear-gradient`, more than one background layer, `background-attachment`, `background-clip`, `background-origin`, `background-repeat` of `space` and `round`, the edge-offset form of `background-position` (`right 10px bottom 20px`), and background images on inline elements.
-- Selectors and rules: attribute selectors, pseudo-classes other than `:root`, pseudo-elements, `>` `+` `~`, `@import`, `@page` selectors and margin boxes (`:left`, `:right`, `:first`, `@top-center`, ...), `@font-face`, `!important` priority, `inherit`/`initial`. Media features other than width and orientation, and height features, never match.
+- Selectors and rules: dynamic pseudo-classes (`:hover` and the like never match), pseudo-classes other than `:root`, `:first-child`, `:last-child`, `:only-child` and `:not()`, pseudo-elements, `@import`, `@page` selectors and margin boxes (`:left`, `:right`, `:first`, `@top-center`, ...), `@font-face`, `!important` priority, `inherit`/`initial`. Media features other than width and orientation, and height features, never match.
 - Other: remote CSS, remote frames, remote images, SVG, forms, JavaScript.
 
 ## 11. Conversion options

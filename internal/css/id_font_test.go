@@ -8,31 +8,31 @@ import (
 func TestParseCompoundID(t *testing.T) {
 	tests := []struct {
 		in      string
-		want    compound
+		want    extCompound
 		invalid bool
 	}{
-		{in: "#main", want: compound{id: "main"}},
-		{in: "div#main", want: compound{tag: "div", id: "main"}},
-		{in: "div.note#main", want: compound{tag: "div", classes: []string{"note"}, id: "main"}},
-		{in: ".a#b", want: compound{classes: []string{"a"}, id: "b"}},
-		{in: "#b.a", want: compound{classes: []string{"a"}, id: "b"}},
-		{in: "*#x", want: compound{tag: "*", id: "x"}},
+		{in: "#main", want: extCompound{id: "main"}},
+		{in: "div#main", want: extCompound{tag: "div", id: "main"}},
+		{in: "div.note#main", want: extCompound{tag: "div", classes: []string{"note"}, id: "main"}},
+		{in: ".a#b", want: extCompound{classes: []string{"a"}, id: "b"}},
+		{in: "#b.a", want: extCompound{classes: []string{"a"}, id: "b"}},
+		{in: "*#x", want: extCompound{tag: "*", id: "x"}},
 		{in: "#", invalid: true},
 		{in: "div#", invalid: true},
 		{in: "#a#b", invalid: true},
 		{in: "#a.", invalid: true},
 		{in: "a..b", invalid: true},
 		{in: "#a:hover", invalid: true},
-		{in: "#a[x]", invalid: true},
+		{in: "#a[", invalid: true},
 	}
 	for _, tt := range tests {
-		got := parseCompound(tt.in)
-		if got.invalid != tt.invalid {
-			t.Errorf("parseCompound(%q).invalid = %v, want %v", tt.in, got.invalid, tt.invalid)
+		got, ok := parseExtCompound(tt.in)
+		if ok == tt.invalid {
+			t.Errorf("parseExtCompound(%q) ok = %v, want %v", tt.in, ok, !tt.invalid)
 			continue
 		}
-		if !tt.invalid && !reflect.DeepEqual(got, tt.want) {
-			t.Errorf("parseCompound(%q) = %+v, want %+v", tt.in, got, tt.want)
+		if ok && !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("parseExtCompound(%q) = %+v, want %+v", tt.in, got, tt.want)
 		}
 	}
 }
@@ -85,9 +85,20 @@ func TestSpecificityTriple(t *testing.T) {
 		{"div#a.b", 1, 1, 1},
 		{"ul li #a", 1, 0, 2},
 		{"*", 0, 0, 0},
+		{"input[type=text]", 0, 1, 1},
+		{".a > li:first-child", 0, 2, 1},
+		{":root", 0, 1, 0},
+		{"p:not(.a)", 0, 1, 1},
+		{"p:not(#a, .b)", 1, 0, 1},
+		{"a ~ b + c[x][y]", 0, 2, 3},
 	}
 	for _, tt := range tests {
-		a, b, c := parseSelector(tt.sel).specificity()
+		sel, ok := parseExtSelector(tt.sel)
+		if !ok {
+			t.Errorf("parseExtSelector(%q) failed", tt.sel)
+			continue
+		}
+		a, b, c := sel.specificity()
 		if a != tt.a || b != tt.b || c != tt.c {
 			t.Errorf("specificity(%q) = (%d,%d,%d), want (%d,%d,%d)", tt.sel, a, b, c, tt.a, tt.b, tt.c)
 		}
