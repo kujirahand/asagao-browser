@@ -8,12 +8,12 @@ default:
 test:
     go test ./...
 
-# ビルド
+# アサガオブラウザ本体を全部入り（JavaScript 有効）でビルド
 build:
-    go build ./...
+    go build -tags 'novulkan browser asagao_js' -o asagao-browser ./cmd/gio-viewer
 
-# アサガオブラウザ本体をビルド
-browser:
+# アサガオブラウザ本体を JavaScript なしでビルド
+build_nojs:
     go build -tags 'novulkan browser' -o asagao-browser ./cmd/gio-viewer
 
 # ブラウザ本体の vet（通常の check ではタグの外にあるため、GUI のプラットフォームライブラリがある環境で別途確認する）

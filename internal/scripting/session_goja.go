@@ -304,6 +304,15 @@ func (s *gojaSession) guard() (stop func()) {
 	}
 }
 
+// formatJSError formats a goja error for the console. For a JS exception,
+// String() includes the stack trace; other errors use Error().
+func formatJSError(err error) string {
+	if ex, ok := err.(*goja.Exception); ok {
+		return strings.TrimRight(ex.String(), "\n")
+	}
+	return err.Error()
+}
+
 // call invokes fn, reporting an exception to the log. It returns true if
 // the job was interrupted and should stop.
 func (s *gojaSession) call(name string, fn goja.Callable, this goja.Value, args ...goja.Value) (interrupted bool) {
@@ -315,7 +324,7 @@ func (s *gojaSession) call(name string, fn goja.Callable, this goja.Value, args 
 		s.log("error", fmt.Sprintf("%s: %v", name, err))
 		return true
 	}
-	s.log("error", fmt.Sprintf("%s: %v", name, err))
+	s.log("error", fmt.Sprintf("%s: %s", name, formatJSError(err)))
 	return false
 }
 
@@ -357,7 +366,7 @@ func (s *gojaSession) run(scripts []Script) {
 					s.log("error", fmt.Sprintf("%s: %v (remaining scripts skipped)", sc.Name, err))
 					return
 				}
-				s.log("error", fmt.Sprintf("%s: %v", sc.Name, err))
+				s.log("error", fmt.Sprintf("%s: %s", sc.Name, formatJSError(err)))
 			}
 		})
 	})
