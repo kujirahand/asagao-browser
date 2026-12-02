@@ -47,6 +47,9 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 	// all returns the elements under root (excluding root) in document
 	// order; assigned below, before any script can call it.
 	var all func(root *dom.Node, match func(*dom.Node) bool) []*dom.Node
+	// matches compiles a selector for the query methods; assigned
+	// below, before any script can call it.
+	var matches func(sel string) func(*dom.Node) bool
 	wrapAll := func(found []*dom.Node) goja.Value {
 		vals := make([]interface{}, len(found))
 		for i, n := range found {
@@ -152,6 +155,19 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 				vm.ToValue(func(v string) { setClassTokens(n, classTokensOf(v)) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 			o.Set("getElementsByTagName", func(tag string) goja.Value {
 				return wrapAll(all(n, byTag(tag)))
+			})
+			// Element-scoped queries: the selector is matched
+			// against the whole tree (as in browsers) and the
+			// results are filtered to this element's descendants.
+			o.Set("querySelector", func(sel string) goja.Value {
+				found := all(n, matches(sel))
+				if len(found) == 0 {
+					return goja.Null()
+				}
+				return wrap(found[0])
+			})
+			o.Set("querySelectorAll", func(sel string) goja.Value {
+				return wrapAll(all(n, matches(sel)))
 			})
 		}
 		if n.Tag == "script" {
@@ -277,7 +293,7 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 		return wrap(top[0])
 	})
 	// matches compiles sel; an unsupported selector throws a SyntaxError.
-	matches := func(sel string) func(*dom.Node) bool {
+	matches = func(sel string) func(*dom.Node) bool {
 		m, ok := css.CompileSelector(sel)
 		if !ok {
 			panic(vm.NewGoError(&selectorError{sel}))

@@ -216,3 +216,4 @@ Issue #2 の計画（P0〜J-5）は完了しました。
 
 | ウィンドウ余白をページ背景色で塗る | Muse 本体 | 設計・実装・テスト（canvas 色の伝播規則、ピクセル実測） |
 | DOM API の不足分（getElementsByTagName / HTMLScriptElement / 動的 script / window イベント） | Muse 本体 | 設計・実装・テスト（ミューテーション3件、実機で load と動的読込を確認） |
+| 要素の querySelector / querySelectorAll（Issue #78） | Muse 本体 | 実装・テスト（スコープのミューテーション確認） |
