@@ -34,11 +34,10 @@ func (c *cookieEntry) key() string {
 // same cookie state.
 type jsCookieStore struct {
 	entries []*cookieEntry
-	deleted map[string]bool // names explicitly deleted by JS
 }
 
 func newJSCookieStore() *jsCookieStore {
-	return &jsCookieStore{deleted: map[string]bool{}}
+	return &jsCookieStore{}
 }
 
 func defaultCookiePathForURL(u *url.URL) string {
@@ -188,66 +187,48 @@ func (cs *jsCookieStore) setEntry(u *url.URL, e cookieEntry, now time.Time) (cha
 			if expired {
 				cp := *cur
 				cs.entries = append(cs.entries[:i], cs.entries[i+1:]...)
-				cs.deleted[e.Name] = true
 				return nil, &cp, true
 			}
 			cp := e
 			cs.entries[i] = &cp
-			delete(cs.deleted, e.Name)
 			return &cp, nil, true
 		}
 	}
 	if expired {
-		cs.deleted[e.Name] = true
 		return nil, &e, true
 	}
 	cp := e
 	cs.entries = append(cs.entries, &cp)
-	delete(cs.deleted, e.Name)
 	return &cp, nil, true
 }
 
-// deleteByName removes cookies matching name (and optional domain/path).
+// deleteByName removes the script-visible cookie with the requested identity.
 func (cs *jsCookieStore) deleteByName(u *url.URL, name, domain, path string, jar http.CookieJar) *cookieEntry {
-	hasPath := path != ""
-	if !hasPath {
-		path = "/"
+	identity := cookieEntry{
+		Name: name, Domain: strings.ToLower(strings.TrimPrefix(domain, ".")),
+		Host: cookieHostForURL(u), HostOnly: domain == "", Path: path,
 	}
-	normDomain := strings.ToLower(strings.TrimPrefix(domain, "."))
-	var removed *cookieEntry
-	kept := cs.entries[:0]
-	for _, cur := range cs.entries {
-		match := cur.Name == name
-		if match && normDomain != "" && cur.Domain != normDomain {
-			match = false
-		}
-		if match && hasPath && cur.Path != path {
-			match = false
-		}
-		if match && removed == nil {
-			cp := *cur
-			removed = &cp
+	if identity.Path == "" {
+		identity.Path = "/"
+	}
+	for i, cur := range cs.entries {
+		if cur.key() != identity.key() || !cookieDomainMatches(identity.Host, cur.Domain, cur.HostOnly) {
 			continue
 		}
-		kept = append(kept, cur)
+		cs.entries = append(cs.entries[:i], cs.entries[i+1:]...)
+		if jar != nil && isHTTPURL(u) {
+			jar.SetCookies(u, []*http.Cookie{{
+				Name: name, Domain: identity.Domain, Path: identity.Path, MaxAge: -1,
+			}})
+		}
+		return cur
 	}
-	cs.entries = kept
-	cs.deleted[name] = true
-	if jar != nil && isHTTPURL(u) {
-		jar.SetCookies(u, []*http.Cookie{{
-			Name:   name,
-			Value:  "",
-			Domain: normDomain,
-			Path:   path,
-			MaxAge: -1,
-		}})
-	}
-	return removed
+	return nil
 }
 
-// match returns all non-expired cookies applicable to u, merging any cookies
-// from jar that were received via HTTP responses.
-func (cs *jsCookieStore) match(u *url.URL, now time.Time, jar http.CookieJar) []*cookieEntry {
+// match returns script-visible cookies. The HTTP jar does not preserve
+// HttpOnly metadata in Cookies, so its entries cannot be exposed to scripts.
+func (cs *jsCookieStore) match(u *url.URL, now time.Time) []*cookieEntry {
 	host := cookieHostForURL(u)
 	reqPath := "/"
 	if u != nil && u.Path != "" {
@@ -266,7 +247,6 @@ func (cs *jsCookieStore) match(u *url.URL, now time.Time, jar http.CookieJar) []
 	cs.entries = live
 
 	var out []*cookieEntry
-	seenNames := map[string]bool{}
 	for _, c := range cs.entries {
 		if c.Secure && !isHTTPS {
 			continue
@@ -279,31 +259,14 @@ func (cs *jsCookieStore) match(u *url.URL, now time.Time, jar http.CookieJar) []
 		}
 		cp := *c
 		out = append(out, &cp)
-		seenNames[c.Name] = true
 	}
 
-	if jar != nil && isHTTPURL(u) {
-		for _, hc := range jar.Cookies(u) {
-			if seenNames[hc.Name] || cs.deleted[hc.Name] {
-				continue
-			}
-			out = append(out, &cookieEntry{
-				Name:     hc.Name,
-				Value:    hc.Value,
-				Domain:   host,
-				Host:     host,
-				HostOnly: true,
-				Path:     "/",
-				SameSite: "lax",
-			})
-		}
-	}
 	return out
 }
 
 // cookieHeader formats matching cookies as a document.cookie string.
-func (cs *jsCookieStore) cookieHeader(u *url.URL, now time.Time, jar http.CookieJar) string {
-	list := cs.match(u, now, jar)
+func (cs *jsCookieStore) cookieHeader(u *url.URL, now time.Time) string {
+	list := cs.match(u, now)
 	if len(list) == 0 {
 		return ""
 	}

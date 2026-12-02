@@ -565,3 +565,22 @@ func executeXHR(ctx context.Context, client *http.Client, method, targetURL stri
 		body:        data,
 	}
 }
+
+// sameOriginHTTPClient restricts redirects for APIs that require the document origin.
+func sameOriginHTTPClient(base *http.Client, origin string) *http.Client {
+	client := *base
+	checkRedirect := client.CheckRedirect
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if !isHTTPURL(req.URL) || newLocationParts(req.URL).Origin != origin {
+			return errors.New("redirect must stay on the document origin")
+		}
+		if checkRedirect != nil {
+			return checkRedirect(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return &client
+}

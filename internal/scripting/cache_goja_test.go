@@ -98,7 +98,12 @@ func TestCacheWithFetchAndAddAll(t *testing.T) {
 				return cache.put("/a.txt", cloned).then(function() { return res.text(); });
 			}).then(function(origText) {
 				console.log("orig", origText);
-				return cache.addAll(["/b.txt"]);
+				return cache.addAll(["/b.txt", "/missing"]).catch(function() {
+					return cache.match("/b.txt");
+				}).then(function(missing) {
+					console.log("failed-batch", missing === undefined);
+					return cache.addAll(["/b.txt"]);
+				});
 			}).then(function() {
 				return cache.matchAll();
 			}).then(function(all) {
@@ -115,6 +120,7 @@ func TestCacheWithFetchAndAddAll(t *testing.T) {
 	got := logs.String()
 	for _, want := range []string{
 		"log: orig alpha",
+		"log: failed-batch true",
 		"log: all-len 2",
 		"log: cached-texts alpha,beta",
 	} {

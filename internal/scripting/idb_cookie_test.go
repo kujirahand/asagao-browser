@@ -26,7 +26,7 @@ func TestJSCookieStorePure(t *testing.T) {
 		t.Fatal("HttpOnly cookie should be ignored")
 	}
 
-	got := cs.cookieHeader(u, now, nil)
+	got := cs.cookieHeader(u, now)
 	if got != "k1=v1; k2=v2" {
 		t.Fatalf("cookieHeader = %q, want %q", got, "k1=v1; k2=v2")
 	}

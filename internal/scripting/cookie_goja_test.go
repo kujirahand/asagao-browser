@@ -62,20 +62,21 @@ func TestDocumentCookieSharedWithHTTPJar(t *testing.T) {
 		t.Fatal(err)
 	}
 	u, _ := url.Parse("https://example.com/")
-	jar.SetCookies(u, []*http.Cookie{{Name: "srv", Value: "from-server", Path: "/"}})
+	jar.SetCookies(u, []*http.Cookie{{Name: "srv", Value: "from-server", Path: "/", HttpOnly: true}})
 
 	ts := newTestSessionURL(t, "https://example.com/", `<html><body></body></html>`)
 	ts.setHTTPClient(&http.Client{Jar: jar})
 	ts.run([]Script{{Name: "inline", Source: `
-		console.log("initial", document.cookie);
+		console.log("initial", document.cookie === "");
+		cookieStore.get("srv").then(function(cookie) { console.log("cookie-store", cookie === null); });
 		document.cookie = "cli=from-js; path=/";
 		console.log("after-js", document.cookie);
 	`}})
 	ts.waitJob(t)
 
 	got := ts.logs.String()
-	if !strings.Contains(got, "log: initial srv=from-server") {
-		t.Fatalf("expected server cookie in document.cookie:\n%s", got)
+	if !strings.Contains(got, "log: initial true") || !strings.Contains(got, "log: cookie-store true") {
+		t.Fatalf("expected HttpOnly cookie to stay hidden:\n%s", got)
 	}
 	if !strings.Contains(got, "cli=from-js") {
 		t.Fatalf("expected js cookie in document.cookie:\n%s", got)

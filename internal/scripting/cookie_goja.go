@@ -30,7 +30,7 @@ func (s *gojaSession) installCookies() {
 	// document.cookie
 	_ = s.b.doc.DefineAccessorProperty("cookie",
 		vm.ToValue(func() string {
-			return s.cookies.cookieHeader(s.currentURL(), s.clk.Now(), httpJar())
+			return s.cookies.cookieHeader(s.currentURL(), s.clk.Now())
 		}),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			raw := call.Argument(0).String()
@@ -178,7 +178,7 @@ func (s *gojaSession) installCookies() {
 			_ = reject(vm.NewTypeError(err.Error()))
 			return vm.ToValue(p)
 		}
-		list := s.cookies.match(targetURL, s.clk.Now(), httpJar())
+		list := s.cookies.match(targetURL, s.clk.Now())
 		for _, c := range list {
 			if !hasName || c.Name == name {
 				_ = resolve(toCookieItem(c))
@@ -200,7 +200,7 @@ func (s *gojaSession) installCookies() {
 			_ = reject(vm.NewTypeError(err.Error()))
 			return vm.ToValue(p)
 		}
-		list := s.cookies.match(targetURL, s.clk.Now(), httpJar())
+		list := s.cookies.match(targetURL, s.clk.Now())
 		var items []any
 		for _, c := range list {
 			if !hasName || c.Name == name {

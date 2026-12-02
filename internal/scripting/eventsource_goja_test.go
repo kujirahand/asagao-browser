@@ -66,3 +66,29 @@ func TestEventSourceStreaming(t *testing.T) {
 		}
 	}
 }
+
+func TestEventSourceRejectsCrossOrigin(t *testing.T) {
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host != "example.com" {
+			t.Errorf("unexpected cross-origin request to %s", req.URL.Host)
+		}
+		return &http.Response{
+			StatusCode: http.StatusFound,
+			Header:     http.Header{"Location": {"https://other.example/events"}},
+			Body:       http.NoBody,
+			Request:    req,
+		}, nil
+	})}
+	s, logs := fetchSession(t, client, "<html></html>")
+	s.run([]Script{{Name: "inline", Source: `
+		for (const url of ["https://other.example/events", "/redirect"]) {
+			const es = new EventSource(url);
+			es.onerror = () => console.log(url, es.readyState);
+		}
+	`}})
+	waitUntil(t, 2*time.Second, func() bool {
+		got := logs.String()
+		return strings.Contains(got, "log: https://other.example/events 2") &&
+			strings.Contains(got, "log: /redirect 2")
+	})
+}

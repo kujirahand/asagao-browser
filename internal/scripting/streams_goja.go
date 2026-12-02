@@ -18,6 +18,7 @@ type readableStreamState struct {
 	errored   bool
 	errVal    goja.Value
 	locked    bool
+	disturbed bool
 	pullFn    goja.Callable
 	cancelFn  goja.Callable
 	sourceObj goja.Value
@@ -391,6 +392,7 @@ func (s *gojaSession) initReadableStream(o *goja.Object, src goja.Value, hwm flo
 	_ = o.DefineAccessorProperty("locked", vm.ToValue(func() bool { return rs.locked }), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 
 	readOne := func() goja.Value {
+		rs.disturbed = true
 		p, resolve, reject := vm.NewPromise()
 		if len(rs.queue) > 0 {
 			chunk := rs.queue[0]
@@ -426,6 +428,7 @@ func (s *gojaSession) initReadableStream(o *goja.Object, src goja.Value, hwm flo
 	}
 
 	cancelStream := func(reason goja.Value) goja.Value {
+		rs.disturbed = true
 		p, resolve, reject := vm.NewPromise()
 		rs.queue = nil
 		s.rsClose(rs)

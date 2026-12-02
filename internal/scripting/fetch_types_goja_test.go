@@ -82,7 +82,7 @@ func TestFetchWithFormDataBlobStreamAndAbort(t *testing.T) {
 			seenCT = req.Header.Get("Content-Type")
 			b, _ := io.ReadAll(req.Body)
 			seenBody = string(b)
-			return makeResponse(req, 200, "200 OK", "uploaded", http.Header{"Content-Type": {"text/plain"}}), nil
+			return makeResponse(req, 200, "200 OK", "uploaded", http.Header{"Content-Type": {"text/plain"}, "Set-Cookie": {"sid=private; HttpOnly"}}), nil
 		case "/slow":
 			select {
 			case <-req.Context().Done():
@@ -120,6 +120,7 @@ func TestFetchWithFormDataBlobStreamAndAbort(t *testing.T) {
 		fd.append("file", new File(["abc"], "a.txt", { type: "text/plain" }));
 		fetch(new Request("/upload", { method: "POST", body: fd })).then(function(r) {
 			console.log("resp-types", r instanceof Response, r.headers instanceof Headers, r.body instanceof ReadableStream);
+			console.log("filtered-headers", new Headers(r.headers).has("Set-Cookie"));
 			return r.blob();
 		}).then(function(bl) {
 			return bl.text();
@@ -144,6 +145,7 @@ func TestFetchWithFormDataBlobStreamAndAbort(t *testing.T) {
 		"log: inflight-aborted AbortError",
 		"log: resp-types true true true",
 		"log: upload-res uploaded",
+		"log: filtered-headers false",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in logs:\n%s", want, got)
@@ -154,5 +156,32 @@ func TestFetchWithFormDataBlobStreamAndAbort(t *testing.T) {
 	}
 	if !strings.Contains(seenBody, `name="field"`) || !strings.Contains(seenBody, `filename="a.txt"`) {
 		t.Errorf("unexpected multipart body:\n%s", seenBody)
+	}
+}
+
+func TestResponseBodyConsumption(t *testing.T) {
+	ts := newTestSessionURL(t, "https://example.com/", "<html></html>")
+	ts.run([]Script{{Name: "inline", Source: `
+		(async () => {
+			const r = new Response("hello");
+			const reader = r.body.getReader();
+			console.log("locked", r.bodyUsed);
+			try { r.clone(); } catch (e) { console.log("clone", e.name); }
+			try { await r.text(); } catch (e) { console.log("locked-text", e.name); }
+			await reader.read();
+			reader.releaseLock();
+			console.log("read", r.bodyUsed);
+			try { await r.text(); } catch (e) { console.log("read-text", e.name); }
+			const consumed = new Response("hello");
+			const stream = consumed.body;
+			await consumed.text();
+			console.log("consumed", (await stream.getReader().read()).done);
+		})();
+	`}})
+	ts.waitJob(t)
+	for _, want := range []string{"locked false", "clone TypeError", "locked-text TypeError", "read true", "read-text TypeError", "consumed true"} {
+		if !strings.Contains(ts.logs.String(), "log: "+want) {
+			t.Errorf("missing %q in logs:\n%s", want, ts.logs.String())
+		}
 	}
 }

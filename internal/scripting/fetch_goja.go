@@ -127,25 +127,38 @@ func (s *gojaSession) initFetchResponse(o *goja.Object, res xhrResult, requestUR
 
 	used := false
 	var bodyStream *goja.Object
+	bodyUsed := func() bool {
+		return used || (bodyStream != nil && s.readStreams[bodyStream].disturbed)
+	}
+	bodyUnavailable := func() bool {
+		return bodyUsed() || (bodyStream != nil && s.readStreams[bodyStream].locked)
+	}
 	_ = o.DefineAccessorProperty("body",
 		vm.ToValue(func() goja.Value {
 			if len(res.body) == 0 && respType == "error" {
 				return goja.Null()
 			}
 			if bodyStream == nil {
-				bodyStream = s.newBytesReadableStream(res.body)
+				if used {
+					bodyStream = s.newBytesReadableStream(nil)
+				} else {
+					bodyStream = s.newBytesReadableStream(res.body)
+				}
 			}
 			return bodyStream
 		}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 
 	_ = o.DefineAccessorProperty("bodyUsed",
-		vm.ToValue(func() bool { return used }),
+		vm.ToValue(bodyUsed),
 		vm.ToValue(func() {}), goja.FLAG_FALSE, goja.FLAG_TRUE)
 	consume := func() ([]byte, bool) {
-		if used {
+		if bodyUnavailable() {
 			return nil, false
 		}
 		used = true
+		if bodyStream != nil {
+			s.readStreams[bodyStream].queue = nil
+		}
 		return res.body, true
 	}
 	consumed := func(reject func(interface{}) error) {
@@ -250,7 +263,7 @@ func (s *gojaSession) initFetchResponse(o *goja.Object, res xhrResult, requestUR
 		return vm.ToValue(p)
 	})
 	_ = o.Set("clone", func() goja.Value {
-		if used {
+		if bodyUnavailable() {
 			panic(vm.NewTypeError("Response body is already used"))
 		}
 		cp := cloneXHRResult(res)

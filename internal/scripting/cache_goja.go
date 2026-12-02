@@ -324,26 +324,36 @@ func (s *gojaSession) installCaches() {
 			return vm.ToValue(p)
 		})
 
-		fetchAndStore := func(rawReq goja.Value, onDone func(errVal goja.Value)) {
+		fetchRecord := func(rawReq goja.Value, onDone func(*cacheRecord, goja.Value)) {
 			reqURL, method, hdrs, err := resolveCacheReq(rawReq)
 			if err != nil {
-				onDone(vm.NewTypeError(err.Error()))
+				onDone(nil, vm.NewTypeError(err.Error()))
 				return
 			}
 			if method != http.MethodGet {
-				onDone(vm.NewTypeError("Cache.add: Request method '" + method + "' is unsupported"))
+				onDone(nil, vm.NewTypeError("Cache.add: Request method '"+method+"' is unsupported"))
 				return
 			}
 			target, err := resolveXHRURL(s.currentURL(), reqURL)
 			if err != nil {
-				onDone(vm.NewTypeError(err.Error()))
+				onDone(nil, vm.NewTypeError(err.Error()))
+				return
+			}
+			for name := range hdrs {
+				if isForbiddenRequestHeader(name) {
+					delete(hdrs, name)
+				}
+			}
+			origin := newLocationParts(s.currentURL()).Origin
+			if newLocationParts(target).Origin != origin {
+				onDone(nil, vm.NewTypeError("Cache.add: URL must stay on the document origin"))
 				return
 			}
 			if hdrs.Get("User-Agent") == "" {
 				hdrs.Set("User-Agent", DefaultUserAgent)
 			}
 			ctx, cancel := context.WithCancel(s.ctx)
-			client := s.getHTTPClient()
+			client := sameOriginHTTPClient(s.getHTTPClient(), origin)
 			targetStr := target.String()
 			go func() {
 				defer cancel()
@@ -351,15 +361,14 @@ func (s *gojaSession) installCaches() {
 				s.submit(func() {
 					s.runJob(func() {
 						if res.err != nil {
-							onDone(vm.NewTypeError("NetworkError: " + res.err.Error()))
+							onDone(nil, vm.NewTypeError("NetworkError: "+res.err.Error()))
 							return
 						}
 						if res.status < 200 || res.status > 299 {
-							onDone(vm.NewTypeError("Cache.add: bad response status"))
+							onDone(nil, vm.NewTypeError("Cache.add: bad response status"))
 							return
 						}
-						putRecord(b, targetStr, method, hdrs, res)
-						onDone(nil)
+						onDone(&cacheRecord{reqURL: targetStr, method: method, headers: hdrs, resp: res}, nil)
 					})
 				})
 			}()
@@ -371,11 +380,12 @@ func (s *gojaSession) installCaches() {
 				_ = reject(vm.NewTypeError("Cache.add: 1 argument required"))
 				return vm.ToValue(p)
 			}
-			fetchAndStore(call.Argument(0), func(errVal goja.Value) {
+			fetchRecord(call.Argument(0), func(rec *cacheRecord, errVal goja.Value) {
 				if errVal != nil {
 					_ = reject(errVal)
 					return
 				}
+				putRecord(b, rec.reqURL, rec.method, rec.headers, rec.resp)
 				_ = resolve(goja.Undefined())
 			})
 			return vm.ToValue(p)
@@ -397,11 +407,12 @@ func (s *gojaSession) installCaches() {
 				_ = resolve(goja.Undefined())
 				return vm.ToValue(p)
 			}
+			records := make([]*cacheRecord, n)
 			remaining := n
 			failed := false
 			for i := 0; i < n; i++ {
 				item := arrObj.Get(itoa(i))
-				fetchAndStore(item, func(errVal goja.Value) {
+				fetchRecord(item, func(rec *cacheRecord, errVal goja.Value) {
 					if failed {
 						return
 					}
@@ -410,8 +421,12 @@ func (s *gojaSession) installCaches() {
 						_ = reject(errVal)
 						return
 					}
+					records[i] = rec
 					remaining--
 					if remaining == 0 {
+						for _, rec := range records {
+							putRecord(b, rec.reqURL, rec.method, rec.headers, rec.resp)
+						}
 						_ = resolve(goja.Undefined())
 					}
 				})

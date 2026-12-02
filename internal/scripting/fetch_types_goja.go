@@ -570,6 +570,9 @@ func (s *gojaSession) populateHeaders(h http.Header, v goja.Value) {
 	if o, ok := v.(*goja.Object); ok {
 		if st, exists := s.headersMap[o]; exists {
 			for k, vals := range st.h {
+				if st.hideSetCookie && isCookieResponseHeader(k) {
+					continue
+				}
 				for _, val := range vals {
 					h.Add(k, val)
 				}
@@ -598,6 +601,10 @@ func (s *gojaSession) populateHeaders(h http.Header, v goja.Value) {
 	}
 }
 
+func isCookieResponseHeader(name string) bool {
+	return strings.EqualFold(name, "Set-Cookie") || strings.EqualFold(name, "Set-Cookie2")
+}
+
 func (s *gojaSession) newHeadersObject(h http.Header, hideSetCookie bool) *goja.Object {
 	o := s.vm.NewObject()
 	return s.initHeadersObject(o, h, hideSetCookie)
@@ -613,11 +620,7 @@ func (s *gojaSession) initHeadersObject(o *goja.Object, h http.Header, hideSetCo
 	s.headersMap[o] = st
 
 	hidden := func(name string) bool {
-		if !st.hideSetCookie {
-			return false
-		}
-		l := strings.ToLower(name)
-		return l == "set-cookie" || l == "set-cookie2"
+		return st.hideSetCookie && isCookieResponseHeader(name)
 	}
 	sortedNames := func() []string {
 		var names []string

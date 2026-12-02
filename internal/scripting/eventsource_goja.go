@@ -112,20 +112,30 @@ func (s *gojaSession) installEventSource() {
 			return goja.Undefined()
 		})
 
-		client := s.getHTTPClient()
-		origin := newLocationParts(target).Origin
+		origin := newLocationParts(s.currentURL()).Origin
+		client := sameOriginHTTPClient(s.getHTTPClient(), origin)
+		fail := func() {
+			s.submit(func() {
+				s.runJob(func() {
+					if readyState.Load() == 2 {
+						return
+					}
+					readyState.Store(2)
+					fire("error", nil)
+				})
+			})
+		}
 		targetStr := target.String()
 
 		go func() {
 			defer cancel()
+			if newLocationParts(target).Origin != origin {
+				fail()
+				return
+			}
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetStr, nil)
 			if err != nil {
-				s.submit(func() {
-					s.runJob(func() {
-						readyState.Store(2)
-						fire("error", nil)
-					})
-				})
+				fail()
 				return
 			}
 			req.Header.Set("Accept", "text/event-stream")
@@ -134,27 +144,14 @@ func (s *gojaSession) installEventSource() {
 
 			resp, err := client.Do(req)
 			if err != nil {
-				if readyState.Load() == 2 {
-					return
-				}
-				s.submit(func() {
-					s.runJob(func() {
-						readyState.Store(2)
-						fire("error", nil)
-					})
-				})
+				fail()
 				return
 			}
 			defer resp.Body.Close()
 
 			ct := strings.ToLower(resp.Header.Get("Content-Type"))
 			if resp.StatusCode != http.StatusOK || !strings.Contains(ct, "text/event-stream") {
-				s.submit(func() {
-					s.runJob(func() {
-						readyState.Store(2)
-						fire("error", nil)
-					})
-				})
+				fail()
 				return
 			}
 
@@ -231,18 +228,7 @@ func (s *gojaSession) installEventSource() {
 					// Accepted and ignored (no automatic reconnect loop in single-shot SSE).
 				}
 			}
-			// Stream ended.
-			if readyState.Load() != 2 {
-				s.submit(func() {
-					s.runJob(func() {
-						if readyState.Load() == 2 {
-							return
-						}
-						readyState.Store(2)
-						fire("error", nil)
-					})
-				})
-			}
+			fail()
 		}()
 
 		return nil
