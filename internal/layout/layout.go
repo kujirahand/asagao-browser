@@ -158,7 +158,7 @@ func (l *layouter) addUnit(top, bottom float64) {
 }
 
 func (l *layouter) forceBreak() {
-	if l.noUnits == 0 {
+	if l.noUnits == 0 && !l.opt.Continuous {
 		l.units = append(l.units, unit{forced: true})
 	}
 }

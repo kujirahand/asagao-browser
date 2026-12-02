@@ -6,14 +6,23 @@ const pageEps = 0.01
 
 // paginate chooses page start positions in flow space and maps every
 // primitive to its page.
-func (l *layouter) paginate() []*Page {
+func (l *layouter) paginate(bottom float64) []*Page {
 	o := l.opt
 	avail := o.PageHeight - o.MarginTop - o.MarginBottom
 	starts := []float64{0}
-	var sim pageSim
-	for _, u := range l.units {
-		if sim.feed(u, avail) && sim.breakAt > starts[len(starts)-1]+pageEps {
-			starts = append(starts, sim.breakAt)
+	if o.Continuous {
+		if len(l.units) > 0 {
+			for _, u := range l.units {
+				bottom = max(bottom, u.bottom)
+			}
+			o.PageHeight = max(0, bottom+o.MarginTop+o.MarginBottom)
+		}
+	} else {
+		var sim pageSim
+		for _, u := range l.units {
+			if sim.feed(u, avail) && sim.breakAt > starts[len(starts)-1]+pageEps {
+				starts = append(starts, sim.breakAt)
+			}
 		}
 	}
 

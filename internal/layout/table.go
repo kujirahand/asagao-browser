@@ -477,7 +477,7 @@ func (l *layouter) table(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 			break
 		}
 	}
-	repeat := l.noUnits == 0 && !l.opt.NoRepeatThead && headStart >= 0
+	repeat := l.noUnits == 0 && !l.opt.Continuous && !l.opt.NoRepeatThead && headStart >= 0
 	var sim pageSim
 	if repeat {
 		l.charge(len(l.units))

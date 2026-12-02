@@ -74,6 +74,8 @@ It is based on measurements of invoice HTML.
 
 Rows connected by `rowspan` form one pagination unit. The table layout simulates pagination with `pageSim` and redraws the first `thead` in flow coordinates on continuation pages when it fits with the next block. A background image on that heading comes from the same per-URL cache as `<img>`, so repeating the heading does not read the file again.
 
+The browser uses the same flow layout with continuous mode enabled. This mode maps the flow to a single page, sizes it from the flow extent, and disables page breaks and repeated table headings. PDF and PNG keep paginated layout.
+
 ## Limitations
 
 - A table row, `rowspan` block or image taller than one page is not split; the overflowing part is not drawn
