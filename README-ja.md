@@ -57,6 +57,7 @@ Chromiumの配布サイズが、170-200MBなので、とても小さなブラウ
   `blob()` / `formData()` のボディ読み取り
 - インラインの `<svg>` 要素（画像ファイルとしての SVG は表示可）
 - 描画の対応範囲は html2pdf-go エンジンに準じます。未対応の要素やCSS もまだあります
+- 未実装の HTML タグ・CSS プロパティ・JS オブジェクトの詳しい一覧は [docs/unsupported-ja.md](docs/unsupported-ja.md) を参照してください
 
 ## ビルドして動かす方法
 

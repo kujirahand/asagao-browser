@@ -60,6 +60,8 @@ Not yet:
 - Inline `<svg>` elements (an SVG referenced as an image works)
 - Rendering coverage follows the html2pdf-go engine; some elements and
   CSS are not supported yet
+- For a detailed list of unsupported HTML tags, CSS properties, and JS
+  objects, see [docs/unsupported.md](docs/unsupported.md)
 
 ## Build and run
 
