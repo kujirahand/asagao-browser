@@ -459,6 +459,13 @@ func (l *layouter) block(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 // wide an item is. cw is still the containing block's width, used to
 // resolve percentages in margins and padding.
 func (l *layouter) blockW(n *dom.Node, st *css.Style, x, y, cw float64, widthOverride *float64) float64 {
+	return l.blockWH(n, st, x, y, cw, widthOverride, nil)
+}
+
+// blockWH is blockW with an optional minimum border-box height, used by
+// flex stretch: the box grows to the height, its background and borders
+// cover it, and content keeps its natural layout at the top.
+func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOverride, heightOverride *float64) float64 {
 	fs := st.FontSize.Value
 	bm := l.boxMetrics(st, cw)
 	var contentW float64
@@ -509,6 +516,9 @@ func (l *layouter) blockW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 		l.emit(prim{kind: pTarget, x: boxX, y: top, w: targetY, id: n.Attr["id"], level: level, text: nodeText(n)})
 	}
 	bottom := end + bm.p[css.Bottom] + bm.b[css.Bottom]
+	if heightOverride != nil && *heightOverride > bottom-top {
+		bottom = top + *heightOverride
+	}
 
 	rx, ry := boxRadii(st, boxW, bottom-top)
 	l.finishBackground(st, colorSlot, imageSlot, boxX, top, boxW, bottom-top, bm, rx, ry)
