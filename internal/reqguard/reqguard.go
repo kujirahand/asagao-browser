@@ -6,6 +6,8 @@ package reqguard
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -34,6 +36,10 @@ type call struct {
 	// or its body was too large to buffer; followers then fetch on
 	// their own.
 	shared bool
+	// err is the leader's network error. Followers return it instead of
+	// fetching again, unless it is a context error (the leader's own
+	// cancellation says nothing about the followers' requests).
+	err    error
 	status string
 	code   int
 	proto  string
@@ -41,6 +47,9 @@ type call struct {
 	minor  int
 	header http.Header
 	body   []byte
+
+	contentLength int64
+	trailer       http.Header
 }
 
 type hostState struct {
@@ -96,11 +105,10 @@ func ParseRetryAfter(v string, now time.Time) (d time.Duration, ok bool) {
 	if v == "" {
 		return 0, false
 	}
-	if n, err := strconv.ParseInt(v, 10, 64); err == nil {
-		if n < 0 {
-			return 0, false
-		}
-		if n > int64(maxCooldown/time.Second) {
+	if isDigits(v) {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n > int64(maxCooldown/time.Second) {
+			// Out of int64 range is certainly beyond the cap.
 			return maxCooldown, true
 		}
 		return time.Duration(n) * time.Second, true
@@ -112,6 +120,19 @@ func ParseRetryAfter(v string, now time.Time) (d time.Duration, ok bool) {
 		return d, true
 	}
 	return 0, false
+}
+
+// isDigits reports whether s is a non-empty run of ASCII digits.
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // RetryDelay returns the Retry-After delay of a 429 response header,
@@ -139,7 +160,9 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if !coalescable(req) {
 		return t.network(req)
 	}
-	key := req.Method + "\n" + req.URL.String()
+	key := req.Method + "\n" + req.URL.String() +
+		"\nAccept: " + req.Header.Get("Accept") +
+		"\nAccept-Language: " + req.Header.Get("Accept-Language")
 
 	t.mu.Lock()
 	if c, ok := t.calls[key]; ok {
@@ -152,6 +175,9 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		if c.shared {
 			return c.response(req), nil
+		}
+		if c.err != nil && !errors.Is(c.err, context.Canceled) && !errors.Is(c.err, context.DeadlineExceeded) {
+			return nil, c.err
 		}
 		return t.network(req)
 	}
@@ -167,6 +193,7 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	t.mu.Unlock()
 
 	if err != nil || n == 0 {
+		c.err = err
 		close(c.done) // c.shared is false: no follower will use it
 		return resp, err
 	}
@@ -175,6 +202,7 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	data, rest, err := readLimited(resp.Body, t.shareLimit)
 	if err != nil {
 		resp.Body.Close()
+		c.err = err
 		close(c.done)
 		return nil, err
 	}
@@ -189,16 +217,43 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	c.proto, c.major, c.minor = resp.Proto, resp.ProtoMajor, resp.ProtoMinor
 	c.header = resp.Header.Clone()
 	c.body = data
+	c.contentLength = resp.ContentLength
+	c.trailer = resp.Trailer.Clone()
 	c.shared = true
 	close(c.done)
 	return c.response(req), nil
+}
+
+// uncoalescableHeaders are request headers that make a response specific
+// to one request (conditional, ranged or credentialed), so it must not be
+// handed to another caller.
+var uncoalescableHeaders = []string{
+	"Range", "Authorization", "Cookie",
+	"If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since",
+	"If-Range", "Last-Event-ID",
 }
 
 func coalescable(req *http.Request) bool {
 	if req.Method != http.MethodGet && req.Method != http.MethodHead {
 		return false
 	}
-	return req.Body == nil || req.Body == http.NoBody
+	if req.Body != nil && req.Body != http.NoBody {
+		return false
+	}
+	if isEventStream(req) {
+		return false
+	}
+	for _, h := range uncoalescableHeaders {
+		if req.Header.Get(h) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+// isEventStream reports whether req asks for a Server-Sent Events stream.
+func isEventStream(req *http.Request) bool {
+	return strings.Contains(strings.ToLower(req.Header.Get("Accept")), "text/event-stream")
 }
 
 // response builds a fresh response from the buffered result.
@@ -211,7 +266,8 @@ func (c *call) response(req *http.Request) *http.Response {
 		ProtoMinor:    c.minor,
 		Header:        c.header.Clone(),
 		Body:          io.NopCloser(bytes.NewReader(c.body)),
-		ContentLength: int64(len(c.body)),
+		ContentLength: c.contentLength,
+		Trailer:       c.trailer.Clone(),
 		Request:       req,
 	}
 }
@@ -246,7 +302,8 @@ func (t *Transport) host(key string) *hostState {
 }
 
 // network performs the real request under the host's cooldown and
-// concurrency cap.
+// concurrency cap. Event streams are long-lived, so they observe the
+// cooldown but never take a concurrency slot.
 func (t *Transport) network(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
 
@@ -254,15 +311,8 @@ func (t *Transport) network(req *http.Request) (*http.Response, error) {
 	h := t.host(req.URL.Host)
 	t.mu.Unlock()
 
-	select {
-	case h.sem <- struct{}{}:
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	var once sync.Once
-	release := func() { once.Do(func() { <-h.sem }) }
-
-	// Wait out any cooldown (it may be extended while waiting).
+	// Wait out any cooldown (it may be extended while waiting) before
+	// taking a slot, so waiting requests do not hold slots.
 	for {
 		t.mu.Lock()
 		wait := time.Until(h.cooldownUntil)
@@ -275,9 +325,19 @@ func (t *Transport) network(req *http.Request) (*http.Response, error) {
 		case <-timer.C:
 		case <-ctx.Done():
 			timer.Stop()
-			release()
 			return nil, ctx.Err()
 		}
+	}
+
+	release := func() {}
+	if !isEventStream(req) {
+		select {
+		case h.sem <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		var once sync.Once
+		release = func() { once.Do(func() { <-h.sem }) }
 	}
 
 	resp, err := t.base.RoundTrip(req)

@@ -259,6 +259,13 @@ type navLoopGuard struct {
 	suppressedUntil time.Time
 }
 
+// reset clears the recorded navigations and any suppression. User-initiated
+// navigations call it so a tripped guard does not outlive the user's action.
+func (g *navLoopGuard) reset() {
+	g.times = nil
+	g.suppressedUntil = time.Time{}
+}
+
 // allow reports whether a script navigation at now may proceed, and records
 // it if so.
 func (g *navLoopGuard) allow(now time.Time) bool {
@@ -626,6 +633,7 @@ func run(w *app.Window, first loadedPage) error {
 		}()
 	}
 	navigate := func(loc, frag string, goIndex int) {
+		st.navGuard.reset() // user-initiated: start the loop guard afresh
 		navigateReq(loc, nil, netload.CacheDefault, frag, goIndex)
 	}
 	reloadCurrent := func() {
@@ -636,12 +644,14 @@ func run(w *app.Window, first loadedPage) error {
 		if !ok {
 			return
 		}
+		st.navGuard.reset()
 		navigateReq(loc, nil, netload.CacheReload, frag, idx)
 	}
 	goHistory := func(delta int) {
 		if st.loading {
 			return
 		}
+		st.navGuard.reset()
 		var e nav.Entry
 		var idx int
 		var ok bool

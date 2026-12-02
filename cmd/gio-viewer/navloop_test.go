@@ -39,6 +39,35 @@ func TestNavLoopGuardCooldown(t *testing.T) {
 	}
 }
 
+func TestNavLoopGuardResetClearsSuppression(t *testing.T) {
+	var g navLoopGuard
+	t0 := time.Unix(1000, 0)
+	for i := 0; i < navLoopMax; i++ {
+		g.allow(t0)
+	}
+	if g.allow(t0) {
+		t.Fatal("limit exceeded but allowed")
+	}
+	g.reset()
+	if !g.allow(t0) {
+		t.Error("suppressed right after reset")
+	}
+}
+
+func TestNavLoopGuardAllowedAtSuppressedUntil(t *testing.T) {
+	var g navLoopGuard
+	t0 := time.Unix(1000, 0)
+	for i := 0; i < navLoopMax; i++ {
+		g.allow(t0)
+	}
+	if g.allow(t0) {
+		t.Fatal("limit exceeded but allowed")
+	}
+	if !g.allow(t0.Add(navLoopCooldown)) {
+		t.Error("suppressed exactly at suppressedUntil, want allowed")
+	}
+}
+
 func TestNavLoopGuardSlowNavigationsAlwaysAllowed(t *testing.T) {
 	var g navLoopGuard
 	now := time.Unix(1000, 0)

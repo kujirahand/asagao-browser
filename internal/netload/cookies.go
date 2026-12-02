@@ -12,8 +12,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/kujirahand/html2pdf-go/internal/reqguard"
 )
 
 // cookieSaveDelay is the debounce interval: records arriving within it
@@ -70,11 +68,7 @@ func NewPersistentClient(path string) (*http.Client, error) {
 	s.load(c)
 	// c.Transport is the guarded transport from NewClient; WithCache later
 	// layers the cache between the cookie transport and it.
-	base := c.Transport
-	if base == nil {
-		base = reqguard.NewTransport(http.DefaultTransport)
-	}
-	c.Transport = &cookieTransport{base: base, store: s}
+	c.Transport = &cookieTransport{base: c.Transport, store: s}
 	return c, nil
 }
 

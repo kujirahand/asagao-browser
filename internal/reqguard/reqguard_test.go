@@ -2,6 +2,7 @@ package reqguard
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -297,6 +298,10 @@ func TestParseRetryAfter(t *testing.T) {
 		{"-1", 0, false},
 		{"", 0, false},
 		{"abc", 0, false},
+		{"+5", 0, false},
+		{"5x", 0, false},
+		{" 5x", 0, false},
+		{"99999999999999999999", 5 * time.Minute, true},
 		{now.Add(10 * time.Second).Format(http.TimeFormat), 10 * time.Second, true},
 		{now.Add(-time.Hour).Format(http.TimeFormat), 0, true},
 		{"99999", 5 * time.Minute, true},
@@ -410,6 +415,264 @@ func TestSlotHeldUntilBodyClosed(t *testing.T) {
 	rp.Body.Close()
 	rp.Body.Close() // idempotent
 	doClose(t, tr, "http://a.test/3")
+}
+
+func getH(t *testing.T, rt http.RoundTripper, ctx context.Context, method, url string, hdr http.Header) (*http.Response, error) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(ctx, method, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range hdr {
+		req.Header[k] = v
+	}
+	return rt.RoundTrip(req)
+}
+
+// waitFollowers blocks until n followers are attached to in-flight calls.
+func waitFollowers(t *testing.T, tr *Transport, n int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		tr.mu.Lock()
+		got := 0
+		for _, c := range tr.calls {
+			got += c.followers
+		}
+		tr.mu.Unlock()
+		if got == n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("followers = %d, want %d", got, n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// assertNotCoalesced runs two concurrent GETs of one URL with the given
+// headers and requires that the base sees both.
+func assertNotCoalesced(t *testing.T, h1, h2 http.Header) {
+	t.Helper()
+	var calls atomic.Int32
+	gate := make(chan struct{})
+	var once sync.Once
+	open := func() { once.Do(func() { close(gate) }) }
+	defer open()
+	tr := NewTransport(rtFunc(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		<-gate
+		return resp(r, 200, "x", nil), nil
+	}))
+	var wg sync.WaitGroup
+	for _, h := range []http.Header{h1, h2} {
+		wg.Add(1)
+		go func(h http.Header) {
+			defer wg.Done()
+			rp, err := getH(t, tr, context.Background(), "GET", "http://a.test/x", h)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			io.Copy(io.Discard, rp.Body)
+			rp.Body.Close()
+		}(h)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for calls.Load() < 2 {
+		if time.Now().After(deadline) {
+			t.Fatalf("base calls = %d, want 2 (not coalesced)", calls.Load())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	open()
+	wg.Wait()
+	if n := calls.Load(); n != 2 {
+		t.Fatalf("base calls = %d, want 2", n)
+	}
+}
+
+func TestDifferentAcceptNotCoalesced(t *testing.T) {
+	assertNotCoalesced(t, http.Header{"Accept": {"text/html"}}, http.Header{"Accept": {"application/json"}})
+}
+
+func TestRangeNotCoalesced(t *testing.T) {
+	assertNotCoalesced(t, http.Header{"Range": {"bytes=0-9"}}, nil)
+}
+
+func TestCredentialedAndConditionalNotCoalesced(t *testing.T) {
+	for _, name := range uncoalescableHeaders {
+		h := http.Header{}
+		h.Set(name, "v") // canonical key, as real requests carry
+		assertNotCoalesced(t, h, h)
+	}
+}
+
+func TestEventStreamNotCoalesced(t *testing.T) {
+	h := http.Header{"Accept": {"text/event-stream"}}
+	assertNotCoalesced(t, h, h)
+}
+
+func TestLeaderErrorPropagatesToFollowers(t *testing.T) {
+	var calls atomic.Int32
+	gate := make(chan struct{})
+	boom := errors.New("boom")
+	tr := NewTransport(rtFunc(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		<-gate
+		return nil, boom
+	}))
+	errs := make(chan error, 2)
+	run := func() {
+		_, err := get(t, tr, context.Background(), "GET", "http://a.test/x")
+		errs <- err
+	}
+	go run()
+	for calls.Load() < 1 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	go run()
+	waitFollowers(t, tr, 1)
+	close(gate)
+	for i := 0; i < 2; i++ {
+		if err := <-errs; err == nil {
+			t.Fatalf("caller %d got no error", i)
+		}
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("base calls = %d, want 1", n)
+	}
+}
+
+func TestEventStreamsDoNotTakeSlots(t *testing.T) {
+	var started atomic.Int32
+	release := make(chan struct{})
+	var once sync.Once
+	open := func() { once.Do(func() { close(release) }) }
+	defer open()
+	tr := NewTransport(rtFunc(func(r *http.Request) (*http.Response, error) {
+		if isEventStream(r) {
+			started.Add(1)
+			<-release
+		}
+		return resp(r, 200, "x", nil), nil
+	}))
+	const streams = 9 // more than the per-host cap
+	var wg sync.WaitGroup
+	for i := 0; i < streams; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			rp, err := getH(t, tr, context.Background(), "GET", "http://a.test/s"+string(rune('a'+i)),
+				http.Header{"Accept": {"text/event-stream"}})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			rp.Body.Close()
+		}(i)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for started.Load() < streams {
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d streams started", started.Load())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	// A normal request to the same host still gets a slot.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	rp, err := get(t, tr, ctx, "GET", "http://a.test/normal")
+	if err != nil {
+		t.Fatalf("normal GET blocked behind streams: %v", err)
+	}
+	rp.Body.Close()
+	open()
+	wg.Wait()
+}
+
+func TestCoalescedHEADKeepsContentLength(t *testing.T) {
+	var calls atomic.Int32
+	gate := make(chan struct{})
+	tr := NewTransport(rtFunc(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		<-gate
+		rp := resp(r, 200, "", nil)
+		rp.ContentLength = 1234
+		return rp, nil
+	}))
+	lengths := make(chan int64, 2)
+	run := func() {
+		rp, err := get(t, tr, context.Background(), "HEAD", "http://a.test/x")
+		if err != nil {
+			t.Error(err)
+			lengths <- -1
+			return
+		}
+		rp.Body.Close()
+		lengths <- rp.ContentLength
+	}
+	go run()
+	for calls.Load() < 1 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	go run()
+	waitFollowers(t, tr, 1)
+	close(gate)
+	for i := 0; i < 2; i++ {
+		if n := <-lengths; n != 1234 {
+			t.Fatalf("ContentLength = %d, want 1234", n)
+		}
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("base calls = %d, want 1", n)
+	}
+}
+
+func TestCooldownWaitDoesNotHoldSlot(t *testing.T) {
+	var calls atomic.Int32
+	tr := NewTransport(cooldownBase(http.Header{"Retry-After": {"1"}}, &calls))
+	tr.perHost = 1
+	doClose(t, tr, "http://a.test/1") // 429: a.test cools down for ~1s
+
+	done := make(chan error, 1)
+	go func() {
+		rp, err := get(t, tr, context.Background(), "GET", "http://a.test/2")
+		if err == nil {
+			rp.Body.Close()
+		}
+		done <- err
+	}()
+	time.Sleep(150 * time.Millisecond) // the request is now waiting out the cooldown
+
+	tr.mu.Lock()
+	held := len(tr.hosts["a.test"].sem)
+	tr.mu.Unlock()
+	if held != 0 {
+		t.Fatalf("waiting request holds %d slot(s)", held)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("request finished during cooldown: %v", err)
+	default:
+	}
+
+	// Another host proceeds meanwhile.
+	start := time.Now()
+	doClose(t, tr, "http://b.test/1")
+	if d := time.Since(start); d > 300*time.Millisecond {
+		t.Fatalf("other host waited %v", d)
+	}
+
+	// After the cooldown expires the waiting request proceeds.
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("waiting request did not proceed after cooldown")
+	}
 }
 
 func TestNilBaseAndNewClient(t *testing.T) {
