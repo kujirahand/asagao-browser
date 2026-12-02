@@ -80,3 +80,14 @@ func TestFlexContainerHeight(t *testing.T) {
 		t.Errorf("after y = %v, want below the flex line (B y = %v)", pos["after"][1], pos["B"][1])
 	}
 }
+
+func TestFlexBasisContentIgnoresWidth(t *testing.T) {
+	// flex-basis: content sizes the item by its content even when a
+	// width is set; flex-basis: auto would use the width (150pt here).
+	pages := run(t, `<body style="margin:0"><div style="display:flex;width:400px">`+
+		`<div style="width:200px;flex-basis:content">AAAA</div><div>B</div></div></body>`)
+	pos := textPos(pages[0])
+	if pos["B"][0] >= 100 {
+		t.Errorf("B x = %v, want content-sized first item (well under 150)", pos["B"][0])
+	}
+}

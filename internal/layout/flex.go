@@ -106,6 +106,9 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, cw float64) []*flexItem
 		switch {
 		case cs.FlexBasis != nil:
 			it.basis = cs.FlexBasis.Resolve(fs, css.RootFontSize, cw)
+		case cs.FlexBasisContent:
+			// flex-basis: content — the content size, ignoring width.
+			it.basis = mx
 		case cs.Width != nil:
 			it.basis = cs.Width.Resolve(fs, css.RootFontSize, cw)
 		default:
