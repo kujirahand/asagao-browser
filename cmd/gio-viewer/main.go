@@ -251,6 +251,8 @@ type browserState struct {
 	checkables  []*checkClick
 	submits     []*submitClick
 	buttons     []*btnClick
+	summaries   []*summaryClick
+	labels      []*labelClick
 	jobsLaidOut int64
 	selects     []*selectWidget
 	open        *selectWidget // ドロップダウンが開いている select。無ければ nil
@@ -470,6 +472,8 @@ func (st *browserState) rebuild() {
 	st.checkables = buildCheckClicks(st.page.doc)
 	st.submits = buildSubmitClicks(st.page.doc)
 	st.buttons = buildButtonClicks(st.page.doc)
+	st.summaries = buildSummaryClicks(st.page.doc)
+	st.labels = buildLabelClicks(st.page.doc)
 	st.selects = buildSelectWidgets(st.page.doc)
 	st.closeSelect()
 }
@@ -760,6 +764,10 @@ func run(w *app.Window, first loadedPage) error {
 			if req, ok := st.pollSubmits(gtx); ok {
 				navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
 			}
+			if req, ok := st.pollLabels(gtx); ok {
+				navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
+			}
+			st.pollSummaries(gtx)
 			// ツールバーの操作（戻る・再読み込み・URL 入力で移動）
 			if it, ok := st.toolbar.poll(gtx); ok {
 				switch it.kind {
@@ -845,6 +853,8 @@ func run(w *app.Window, first loadedPage) error {
 				gtx.Constraints = layout.Exact(image.Pt(winW, pageH+gap))
 				s := op.Affine(f32.Affine2D{}.Scale(f32.Pt(0, 0), f32.Pt(k, k))).Push(gtx.Ops)
 				page.Call.Add(gtx.Ops)
+				st.layoutLabels(gtx, i)
+				st.layoutSummaries(gtx, i)
 				for _, c := range st.byPage[i] {
 					l := c.link
 					r := clip.Rect{

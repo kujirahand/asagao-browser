@@ -160,7 +160,10 @@ func (s *gojaSession) install() {
 		})
 	}
 	vm.Set("console", console)
-	s.b = installDocument(vm, s.doc, func(o *goja.Object, n *dom.Node) { s.addEventMethods(o, n) })
+	s.b = installDocument(vm, s.doc, func(o *goja.Object, n *dom.Node) {
+		s.addEventMethods(o, n)
+		s.addDisclosureMembers(o, n)
+	})
 	s.addEventMethods(s.b.doc, s.docNode)
 	s.addEventMethods(vm.GlobalObject(), s.winNode)
 	s.b.scriptHook = s.onScriptInserted
@@ -598,6 +601,11 @@ func (s *gojaSession) dispatch(typ string, n *dom.Node, ran, prevented *bool) {
 // its ancestors to document and window (only if n is attached to the
 // tree).
 func (s *gojaSession) fire(typ string, n *dom.Node, ran, prevented *bool) {
+	s.fireOpts(typ, n, ran, prevented, true)
+}
+
+// fireOpts is fire; without bubbles only the listeners on n itself run.
+func (s *gojaSession) fireOpts(typ string, n *dom.Node, ran, prevented *bool, bubbles bool) {
 	vm := s.vm
 	stopped := false
 	ev := vm.NewObject()
@@ -617,6 +625,7 @@ func (s *gojaSession) fire(typ string, n *dom.Node, ran, prevented *bool) {
 	ev.DefineAccessorProperty("defaultPrevented", vm.ToValue(func() bool { return *prevented }),
 		nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 	ev.Set("stopPropagation", func() { stopped = true })
+	ev.Set("bubbles", bubbles)
 
 	var path []*dom.Node
 	switch n {
@@ -633,6 +642,9 @@ func (s *gojaSession) fire(typ string, n *dom.Node, ran, prevented *bool) {
 		if top == s.b.root {
 			path = append(path, s.docNode, s.winNode)
 		}
+	}
+	if !bubbles {
+		path = path[:1]
 	}
 	for _, t := range path {
 		var ls []*listener

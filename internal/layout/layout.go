@@ -25,6 +25,7 @@ const (
 	pFrame       // iframe document: items relative to x, y, clipped to w x h
 	pBgImage     // background image clipped to the border box x, y, w, h
 	pControl     // form control: node, text is its Control.Kind; x, y, w, h its box
+	pLabel       // clickable text run of a <label>: node is the label; x, y, w, h its box
 )
 
 // prim is a drawing primitive in flow coordinates.
@@ -211,7 +212,7 @@ func isWhitespaceRun(run []*dom.Node) bool {
 		if n.Tag == "input" && strings.ToLower(strings.TrimSpace(n.Attr["type"])) == "hidden" {
 			return true // draws no box
 		}
-		if n.Tag == "br" || n.Tag == "img" || n.Tag == "input" || n.Tag == "select" || n.Tag == "textarea" || n.Tag == "button" {
+		if n.Tag == "br" || n.Tag == "img" || n.Tag == "input" || n.Tag == "select" || n.Tag == "textarea" || n.Tag == "button" || n.Tag == "progress" || n.Tag == "meter" {
 			return false
 		}
 		for _, c := range n.Children {
@@ -525,6 +526,10 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	l.drawBorders(st, bm, boxX, top, boxW, bottom-top, rx, ry)
 	if n.Tag == "a" && n.Attr["href"] != "" && boxW > 0 && bottom-top > 0 {
 		l.emit(prim{kind: pLink, x: boxX, y: top, w: boxW, h: bottom - top, text: n.Attr["href"], node: n})
+	}
+	if n.Tag == "summary" && n.Parent != nil && n.Parent.Tag == "details" && boxW > 0 && bottom-top > 0 {
+		l.emit(prim{kind: pControl, node: n, text: "summary", x: boxX, y: top, w: boxW, h: bottom - top, fs: fs})
+		l.emitDisclosureMarker(n.Parent, st, boxX+2, top+bm.b[css.Top]+bm.p[css.Top]+fs*0.55)
 	}
 	hasBorder := bm.b[css.Top]+bm.b[css.Right]+bm.b[css.Bottom]+bm.b[css.Left] > 0
 	hasBg := st.BackgroundColor != nil || st.BackgroundImage != ""

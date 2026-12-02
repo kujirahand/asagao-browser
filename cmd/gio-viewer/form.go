@@ -11,6 +11,7 @@ import (
 
 	"gioui.org/font"
 	"gioui.org/gesture"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -24,6 +25,7 @@ import (
 	"github.com/kujirahand/html2pdf-go/internal/form"
 	"github.com/kujirahand/html2pdf-go/internal/giobackend"
 	hlayout "github.com/kujirahand/html2pdf-go/internal/layout"
+	"github.com/kujirahand/html2pdf-go/internal/netload"
 )
 
 // controlWidget は、エンジンの静的描画の代わりに Gio の Editor で置き換える
@@ -292,6 +294,269 @@ func (st *browserState) layoutButtons(gtx layout.Context, page int) {
 		cs := r.Push(gtx.Ops)
 		c.click.Add(gtx.Ops)
 		pointer.CursorPointer.Add(gtx.Ops)
+		cs.Pop()
+	}
+}
+
+// summaryClick は <details> の先頭の <summary> のクリック対象です。クリックで
+// 親の details の open 属性が切り替わります。
+type summaryClick struct {
+	click *gesture.Click
+	page  int
+	ctrl  hlayout.Control
+}
+
+// buildSummaryClicks は全ページの Controls から details を開閉できる summary を
+// 集めます。details の最初の summary 子要素だけが対象です。
+func buildSummaryClicks(doc *giobackend.Document) []*summaryClick {
+	var out []*summaryClick
+	for pi, p := range doc.Pages {
+		for _, c := range p.Controls {
+			if c.Kind == "summary" && firstSummary(c.Node.Parent) == c.Node {
+				out = append(out, &summaryClick{click: new(gesture.Click), page: pi, ctrl: c})
+			}
+		}
+	}
+	return out
+}
+
+// firstSummary は details の最初の summary 子要素を返します。無ければ nil です。
+func firstSummary(details *dom.Node) *dom.Node {
+	if details == nil || details.Tag != "details" {
+		return nil
+	}
+	for _, c := range details.Children {
+		if !c.IsText() && c.Tag == "summary" {
+			return c
+		}
+	}
+	return nil
+}
+
+// toggleDetailsOpen は summary の親 details の open 属性を切り替え、その details と
+// 切り替え後の開閉状態を返します。親が details でなければ nil を返します。
+func toggleDetailsOpen(summary *dom.Node) (details *dom.Node, open bool) {
+	details = summary.Parent
+	if details == nil || details.Tag != "details" {
+		return nil, false
+	}
+	if _, wasOpen := details.Attr["open"]; wasOpen {
+		delete(details.Attr, "open")
+		return details, false
+	}
+	if details.Attr == nil {
+		details.Attr = map[string]string{}
+	}
+	details.Attr["open"] = ""
+	return details, true
+}
+
+// pollSummaries はクリックされた summary の details を開閉し、再レイアウトします。
+func (st *browserState) pollSummaries(gtx layout.Context) {
+	for _, c := range st.summaries {
+		for {
+			ev, ok := c.click.Update(gtx.Source)
+			if !ok {
+				break
+			}
+			if ev.Kind != gesture.KindClick {
+				continue
+			}
+			if st.page.parsed != nil {
+				if _, prevented := st.page.parsed.Session.DispatchClick(c.ctrl.Node); prevented {
+					fmt.Printf("JS: summary click prevented\n")
+					continue
+				}
+			}
+			if d, open := toggleDetailsOpen(c.ctrl.Node); d != nil {
+				fmt.Printf("DETAILS open=%v\n", open)
+				st.relayout()
+				return // 再レイアウトでクリック対象が作り直された
+			}
+		}
+	}
+}
+
+// layoutSummaries は page 番号のページの summary にクリック対象を置きます。
+// ページ座標系（pt）に拡大をかけた中で呼ぶこと。
+func (st *browserState) layoutSummaries(gtx layout.Context, page int) {
+	for _, c := range st.summaries {
+		if c.page != page {
+			continue
+		}
+		ct := c.ctrl
+		r := image.Rect(round(ct.X), round(ct.Y), round(ct.X+ct.W), round(ct.Y+ct.H))
+		cs := clip.Rect(r).Push(gtx.Ops)
+		c.click.Add(gtx.Ops)
+		pointer.CursorPointer.Add(gtx.Ops)
+		cs.Pop()
+	}
+}
+
+// labelClick は <label> のテキスト部分のクリック対象です。label は対象の
+// label 要素です。
+type labelClick struct {
+	click *gesture.Click
+	page  int
+	area  hlayout.Link
+	label *dom.Node
+}
+
+// buildLabelClicks は全ページの Labels から、操作できる部品を持つ label の
+// クリック対象を集めます。
+func buildLabelClicks(doc *giobackend.Document) []*labelClick {
+	var out []*labelClick
+	if doc.DOM == nil || doc.DOM.Body == nil {
+		return nil
+	}
+	for pi, p := range doc.Pages {
+		for _, a := range p.Labels {
+			if a.Node != nil && labelTarget(doc.DOM.Body, a.Node) != nil {
+				out = append(out, &labelClick{click: new(gesture.Click), page: pi, area: a, label: a.Node})
+			}
+		}
+	}
+	return out
+}
+
+// labelable は n が label の対象になれる要素（input / select / textarea / button）か
+// を返します。type=hidden の input は対象外です。
+func labelable(n *dom.Node) bool {
+	switch n.Tag {
+	case "select", "textarea", "button":
+		return true
+	case "input":
+		return strings.ToLower(strings.TrimSpace(n.Attr["type"])) != "hidden"
+	}
+	return false
+}
+
+// labelTarget は label が操作する部品を返します。for 属性があれば root の下で id が
+// 一致する要素（操作できる要素でなければ nil）、無ければ label の子孫で文書順に
+// 最初の操作できる要素です。無ければ nil を返します。
+func labelTarget(root, label *dom.Node) *dom.Node {
+	if id := label.Attr["for"]; id != "" {
+		var found *dom.Node
+		var walk func(n *dom.Node)
+		walk = func(n *dom.Node) {
+			for _, c := range n.Children {
+				if found != nil {
+					return
+				}
+				if c.IsText() {
+					continue
+				}
+				if c.Attr["id"] == id {
+					found = c
+					return
+				}
+				walk(c)
+			}
+		}
+		walk(root)
+		if found != nil && labelable(found) {
+			return found
+		}
+		return nil
+	}
+	var first *dom.Node
+	var walk func(n *dom.Node)
+	walk = func(n *dom.Node) {
+		for _, c := range n.Children {
+			if first != nil {
+				return
+			}
+			if c.IsText() {
+				continue
+			}
+			if labelable(c) {
+				first = c
+				return
+			}
+			walk(c)
+		}
+	}
+	walk(label)
+	return first
+}
+
+// pollLabels はクリックされた label の部品を操作します。送信ボタンを押したことに
+// なるときは、その Request を返します。
+func (st *browserState) pollLabels(gtx layout.Context) (netload.Request, bool) {
+	var out netload.Request
+	var found bool
+	for _, c := range st.labels {
+		for {
+			ev, ok := c.click.Update(gtx.Source)
+			if !ok {
+				break
+			}
+			if ev.Kind != gesture.KindClick || found {
+				continue
+			}
+			target := labelTarget(st.page.doc.DOM.Body, c.label)
+			if target == nil || form.Disabled(target) {
+				continue
+			}
+			if req, ok := st.activateLabeled(gtx, target); ok {
+				out, found = req, true
+			}
+		}
+	}
+	return out, found
+}
+
+// activateLabeled は label のクリックで部品 target を操作します。送信になるときは
+// その Request を返します。
+func (st *browserState) activateLabeled(gtx layout.Context, target *dom.Node) (netload.Request, bool) {
+	typ := strings.ToLower(strings.TrimSpace(target.Attr["type"]))
+	switch {
+	case target.Tag == "input" && (typ == "checkbox" || typ == "radio"):
+		if st.page.parsed != nil {
+			if _, prevented := st.page.parsed.Session.DispatchClick(target); prevented {
+				fmt.Printf("JS: label click prevented name=%q\n", target.Attr["name"])
+				return netload.Request{}, false
+			}
+		}
+		st.checks.Click(target)
+		fmt.Printf("CHECK name=%q value=%q checked=%v\n", target.Attr["name"], target.Attr["value"], st.checks.Checked(target))
+	case form.IsSubmitButton(target):
+		return st.trySubmit(target, image.Point{})
+	case target.Tag == "button" || typ == "button" || typ == "reset":
+		if st.page.parsed != nil {
+			if ran, _ := st.page.parsed.Session.DispatchClick(target); ran {
+				fmt.Printf("JS CLICK button name=%q\n", target.Attr["name"])
+			}
+		}
+	case target.Tag == "select":
+		for _, sw := range st.selects {
+			if sw.ctrl.Node == target {
+				st.openSelect(sw)
+				break
+			}
+		}
+	default:
+		for _, w := range st.widgets {
+			if w.ctrl.Node == target {
+				gtx.Execute(key.FocusCmd{Tag: w.ed})
+				break
+			}
+		}
+	}
+	return netload.Request{}, false
+}
+
+// layoutLabels は page 番号のページの label のテキストにクリック対象を置きます。
+// ページ座標系（pt）に拡大をかけた中で呼ぶこと。
+func (st *browserState) layoutLabels(gtx layout.Context, page int) {
+	for _, c := range st.labels {
+		if c.page != page {
+			continue
+		}
+		a := c.area
+		r := image.Rect(round(a.X), round(a.Y), round(a.X+a.W), round(a.Y+a.H))
+		cs := clip.Rect(r).Push(gtx.Ops)
+		c.click.Add(gtx.Ops)
 		cs.Pop()
 	}
 }

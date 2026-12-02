@@ -84,6 +84,7 @@ type seg struct {
 	linkNode *dom.Node
 	id       string
 	node     *dom.Node // the control for segCtrl
+	label    *dom.Node // the <label> a segText sits in, or nil
 }
 
 type imgBox struct {
@@ -106,6 +107,17 @@ type cellr struct {
 	href     string
 	linkNode *dom.Node
 	id       string
+	label    *dom.Node // the <label> a text cell sits in, or nil
+}
+
+// labelOf returns the nearest <label> ancestor of n, or nil.
+func labelOf(n *dom.Node) *dom.Node {
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.Tag == "label" {
+			return p
+		}
+	}
+	return nil
 }
 
 type para struct {
@@ -130,7 +142,7 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string
 			}
 			l.pendingID = ""
 		}
-		*out = append(*out, seg{kind: segText, text: n.Text, st: l.styles.Style(n), bg: bg, href: href, linkNode: linkNode, id: id})
+		*out = append(*out, seg{kind: segText, text: n.Text, st: l.styles.Style(n), bg: bg, href: href, linkNode: linkNode, id: id, label: labelOf(n)})
 		return
 	}
 	st := l.styles.Style(n)
@@ -160,7 +172,7 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string
 	case "img":
 		*out = append(*out, seg{kind: segImg, text: n.Attr["src"], st: st, bg: bg, href: href, linkNode: linkNode, id: id})
 		return
-	case "input", "select", "textarea", "button":
+	case "input", "select", "textarea", "button", "progress", "meter":
 		*out = append(*out, seg{kind: segCtrl, node: n, st: st, bg: bg, href: href, linkNode: linkNode, id: id})
 		return
 	case "iframe":
@@ -428,11 +440,11 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 			for _, r := range s.text {
 				if isSpace(r) {
 					if len(cur) > 0 && cur[len(cur)-1].r != ' ' {
-						cur = append(cur, cellr{r: ' ', st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id})
+						cur = append(cur, cellr{r: ' ', st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, label: s.label})
 					}
 					continue
 				}
-				cur = append(cur, cellr{r: r, st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id})
+				cur = append(cur, cellr{r: r, st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, label: s.label})
 			}
 		case segBr:
 			out = append(out, para{cells: cur, endSt: s.st})
@@ -643,6 +655,21 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 		}
 		if href != "" && width > 0 {
 			l.emit(prim{kind: pLink, x: lx, y: y, w: width, h: asc + desc, text: href, node: linkNode})
+		}
+		lx += width
+		i = j
+	}
+	// Record contiguous label text the same way, for click activation.
+	lx = x0
+	for i := 0; i < len(cells); {
+		label := cells[i].label
+		j, width := i, 0.0
+		for j < len(cells) && cells[j].label == label {
+			width += adv[j]
+			j++
+		}
+		if label != nil && width > 0 {
+			l.emit(prim{kind: pLabel, x: lx, y: y, w: width, h: asc + desc, node: label})
 		}
 		lx += width
 		i = j

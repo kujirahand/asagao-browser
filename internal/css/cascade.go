@@ -32,7 +32,7 @@ func (c *Computed) Style(n *dom.Node) *Style {
 const uaSheet = `
 head, style, script, title, meta, link, template, object, embed, svg, colgroup, col { display: none }
 body, div, p, h1, h2, h3, h4, h5, h6, blockquote, pre, center, section, article, header, footer, address, page-break { display: block }
-main, nav, aside, search, hgroup, dl, dt, dd, figure, figcaption, fieldset, legend, form { display: block }
+main, nav, aside, search, hgroup, dl, dt, dd, figure, figcaption, fieldset, legend, form, details, summary { display: block }
 ul, ol { display: block }
 iframe { display: block }
 li { display: list-item }
@@ -49,6 +49,8 @@ dd { margin-left: 40px }
 figure { margin: 1em 40px }
 fieldset { margin: 0 2px; padding: 0.35em 0.75em 0.625em; border: 2px solid #808080 }
 legend { padding: 0 2px }
+summary { padding-left: 1em }
+dialog { border: 2px solid #808080; padding: 1em; background-color: #ffffff }
 h1 { font-size: 2em; font-weight: bold; margin: 0.67em 0 }
 h2 { font-size: 1.5em; font-weight: bold; margin: 0.83em 0 }
 h3 { font-size: 1.17em; font-weight: bold; margin: 1em 0 }
@@ -234,6 +236,10 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 				s.Display = "none"
 			}
 		}
+		// HTML UA rule: the content of a closed <details> is not rendered.
+		if inClosedDetails(n) {
+			s.Display = "none"
+		}
 		// HTML UA rule: button-like inputs default to a light gray background.
 		if n.Tag == "input" {
 			switch strings.ToLower(strings.TrimSpace(n.Attr["type"])) {
@@ -286,4 +292,29 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		walk(start, root)
 	}
 	return c
+}
+
+// inClosedDetails reports whether n sits inside a <details> without the open
+// attribute, other than within that details' first <summary> child.
+func inClosedDetails(n *dom.Node) bool {
+	child := n
+	for p := n.Parent; p != nil; child, p = p, p.Parent {
+		if p.Tag != "details" {
+			continue
+		}
+		if _, open := p.Attr["open"]; open {
+			continue
+		}
+		var first *dom.Node
+		for _, c := range p.Children {
+			if !c.IsText() && c.Tag == "summary" {
+				first = c
+				break
+			}
+		}
+		if child != first {
+			return true
+		}
+	}
+	return false
 }

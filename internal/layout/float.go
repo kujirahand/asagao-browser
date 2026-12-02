@@ -18,7 +18,7 @@ func isFloated(n *dom.Node, st *css.Style) bool {
 		return false
 	}
 	switch n.Tag {
-	case "input", "select", "textarea", "button", "iframe", "br":
+	case "input", "select", "textarea", "button", "progress", "meter", "iframe", "br":
 		return false
 	}
 	return st.Display != "none"
