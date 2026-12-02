@@ -30,6 +30,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kujirahand/html2pdf-go/internal/reqguard"
 	"github.com/kujirahand/html2pdf-go/internal/scripting"
 	"github.com/kujirahand/html2pdf-go/internal/svgimg"
 	"golang.org/x/net/html"
@@ -107,7 +108,10 @@ type Loader struct {
 // NewClient returns an http.Client with a 30s timeout and a cookie
 // jar that applies publicsuffix domain rules.
 func NewClient() *http.Client {
-	c := &http.Client{Timeout: 30 * time.Second}
+	c := &http.Client{
+		Timeout:   30 * time.Second,
+		Transport: reqguard.NewTransport(http.DefaultTransport),
+	}
 	if jar, err := cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List}); err == nil {
 		c.Jar = jar
 	}

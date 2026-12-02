@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/dop251/goja"
+
+	"github.com/kujirahand/html2pdf-go/internal/reqguard"
 )
 
 // EventSource (Server-Sent Events) implementation (Issue #112).
@@ -152,6 +154,9 @@ func (s *gojaSession) installEventSource() {
 			defer cancel()
 			var lastID string
 			retryDelay := 3 * time.Second
+			// throttleDelay is the Retry-After of a 429 response; it
+			// replaces the reconnect delay for that cycle only.
+			var throttleDelay time.Duration
 
 			// connectOnce runs one connection until it ends. It
 			// reports whether the source is permanently done
@@ -178,6 +183,12 @@ func (s *gojaSession) installEventSource() {
 					// 204: the server asks the client to stop.
 					announceClosed()
 					return true
+				}
+				if resp.StatusCode == http.StatusTooManyRequests {
+					if d, ok := reqguard.RetryDelay(resp.Header, time.Now()); ok {
+						throttleDelay = d
+					}
+					return false
 				}
 				ct := strings.ToLower(resp.Header.Get("Content-Type"))
 				if resp.StatusCode != http.StatusOK || !strings.Contains(ct, "text/event-stream") {
@@ -279,10 +290,14 @@ func (s *gojaSession) installEventSource() {
 					return
 				}
 				announceFailure()
+				delay := retryDelay
+				if throttleDelay > 0 {
+					delay, throttleDelay = throttleDelay, 0
+				}
 				select {
 				case <-ctx.Done():
 					return
-				case <-time.After(retryDelay):
+				case <-time.After(delay):
 				}
 			}
 		}()
