@@ -23,17 +23,21 @@ Working:
 - Mouse-wheel scrolling
 - Clickable links: links navigate to the target page (local or web),
   in-page `#fragment` links jump to their target, and Alt+Left goes
-  back in history. Clicked links are also recorded in `clicked.log`
+  back in history
 - Networking: http/https pages are fetched together with their
   stylesheets and images and rendered
+- Cookies (persisted across runs) and an HTTP cache on disk
+- Forms: text input, checkboxes, radio buttons, drop-downs and
+  submission, including multipart forms
+- JavaScript, as an optional build (see below): DOM reading and
+  writing, click and submit events, and timers
 - Japanese text rendering, and Japanese IME input verified with Gio's
   Editor widget (to be used for the address bar)
 
 Not yet:
 
-- HTTP cache and cookies
-- Forms and text input inside pages
-- JavaScript (planned as an optional build-time feature)
+- Some JavaScript APIs: `innerHTML`, `setInterval`, `fetch` and
+  `XMLHttpRequest` are not supported
 - Rendering coverage follows the html2pdf-go engine; some elements and
   CSS are not supported yet
 
@@ -54,6 +58,19 @@ The `novulkan` tag builds without the Vulkan headers and uses the
 OpenGL renderer instead. The `browser` tag selects the GUI code: it is
 kept out of the default build so that a plain `go test ./...` never
 needs the GUI platform libraries.
+
+Adding the `asagao_js` tag builds the viewer with JavaScript (the
+goja engine linked in). Measured on linux/amd64 with Go 1.27.3 on
+2026-12-02:
+
+| Build | Binary | Stripped | Stripped + gzip |
+| --- | ---: | ---: | ---: |
+| Without JavaScript | 19.8 MB | 14.2 MB | 5.8 MB |
+| With JavaScript | 31.6 MB | 23.0 MB | 8.8 MB |
+| Difference | +11.8 MB | +8.8 MB | +3.0 MB |
+
+The engine costs roughly 12 MB of binary, which is why it stays an
+opt-in build tag rather than a default.
 
 ## Run
 
