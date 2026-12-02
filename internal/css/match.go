@@ -1,30 +1,26 @@
 package css
 
 import (
-	"strings"
-
 	"github.com/kujirahand/html2pdf-go/internal/dom"
 )
 
 // Matcher is a compiled selector list, for matching nodes outside the
 // cascade (for example querySelector).
 type Matcher struct {
-	sels []selector
+	sels []extSelector
 }
 
-// CompileSelector parses a comma-separated selector list. It accepts the
-// same syntax as stylesheets do (tag, .class, #id, descendant); ok is false
-// when any selector is empty or uses unsupported syntax.
+// CompileSelector parses a comma-separated selector list. It accepts tag,
+// .class, #id, attribute selectors, the descendant, child and sibling
+// combinators, and :first-child, :last-child, :only-child, :root and
+// :not(). ok is false when any selector is empty or uses unsupported
+// syntax.
 func CompileSelector(s string) (m *Matcher, ok bool) {
-	m = &Matcher{}
-	for _, part := range strings.Split(s, ",") {
-		sel := parseSelector(part)
-		if sel.invalid {
-			return nil, false
-		}
-		m.sels = append(m.sels, sel)
+	sels, ok := parseSelectorList(s)
+	if !ok {
+		return nil, false
 	}
-	return m, true
+	return &Matcher{sels: sels}, true
 }
 
 // Matches reports whether n matches any selector in the list.
