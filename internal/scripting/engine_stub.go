@@ -24,3 +24,5 @@ func (stubSession) dispatchClick(*dom.Node) (bool, bool) { return false, false }
 func (stubSession) dispatchSubmit(*dom.Node) bool        { return false }
 func (stubSession) close()                               {}
 func (stubSession) setOnJobDone(func())                  {}
+func (stubSession) sync(fn func())                       { fn() }
+func (stubSession) jobsDone() int64                      { return 0 }

@@ -155,6 +155,14 @@ func (st *browserState) pollChecks(gtx layout.Context) {
 			if ev.Kind != gesture.KindClick {
 				continue
 			}
+			// JS の click を先に配送する。preventDefault されたら
+			// 既定動作（状態の切り替え）をしない。
+			if st.page.parsed != nil {
+				if _, prevented := st.page.parsed.Session.DispatchClick(c.ctrl.Node); prevented {
+					fmt.Printf("JS: check click prevented name=%q\n", c.ctrl.Node.Attr["name"])
+					continue
+				}
+			}
 			st.checks.Click(c.ctrl.Node)
 			fmt.Printf("CHECK name=%q value=%q checked=%v\n", c.ctrl.Node.Attr["name"], c.ctrl.Node.Attr["value"], st.checks.Checked(c.ctrl.Node))
 		}

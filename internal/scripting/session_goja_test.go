@@ -353,3 +353,75 @@ func TestSessionJobDoneNotified(t *testing.T) {
 	ts.dispatchClick(byID(ts.doc, "inner"))
 	ts.waitJob(t) // the event
 }
+
+// withTimeout runs f and fails the test if it does not return in time;
+// the reentrancy tests below would deadlock without the loop-goroutine
+// inline path.
+func withTimeout(t *testing.T, f func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() { defer close(done); f() }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out (deadlock?)")
+	}
+}
+
+func TestReentrantDispatchFromOnJobDone(t *testing.T) {
+	ts := newTestSession(t, `<div id="outer"><p id="inner">x</p></div>`)
+	ts.run([]Script{{Source: `
+document.getElementById("inner").addEventListener("click", function () { console.log("inner-clicked"); });
+`}})
+	once := false
+	ts.setOnJobDone(func() {
+		if once {
+			return
+		}
+		once = true
+		// Called on the loop goroutine: must run inline, not deadlock.
+		ts.dispatchClick(byID(ts.doc, "inner"))
+	})
+	withTimeout(t, func() {
+		ts.dispatchClick(ts.doc.Body)
+	})
+	if !strings.Contains(ts.logs.String(), "inner-clicked") {
+		t.Errorf("logs = %q, want the reentrant dispatch to have run", ts.logs.String())
+	}
+}
+
+func TestCloseFromLogCallback(t *testing.T) {
+	var s *gojaSession
+	var logs strings.Builder
+	logFn := func(level, text string) {
+		logs.WriteString(level + ": " + text + "|")
+		if s != nil {
+			s.close() // on the loop goroutine: must not deadlock
+		}
+	}
+	s = startSession(parseDoc(t, `<p id="x">hi</p>`), logFn, newFakeClock(), 5*time.Second, defaultMemLimit)
+	withTimeout(t, func() {
+		s.run([]Script{{Source: `console.log("bye");`}})
+	})
+	if !strings.Contains(logs.String(), "bye") {
+		t.Errorf("logs = %q", logs.String())
+	}
+	// After close, dispatches return immediately without running.
+	if ran, _ := s.dispatchClick(s.doc.Body); ran {
+		t.Error("dispatch after close ran a listener")
+	}
+}
+
+func TestSyncAndJobsDone(t *testing.T) {
+	ts := newTestSession(t, `<p id="x">hi</p>`)
+	before := ts.jobsDone()
+	ran := false
+	ts.sync(func() { ran = true })
+	if !ran {
+		t.Fatal("Sync did not run fn")
+	}
+	ts.run([]Script{{Source: `console.log("x");`}})
+	if ts.jobsDone() <= before {
+		t.Errorf("JobsDone = %d, want > %d", ts.jobsDone(), before)
+	}
+}

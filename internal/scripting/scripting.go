@@ -48,6 +48,8 @@ type sessionImpl interface {
 	dispatchSubmit(n *dom.Node) bool
 	close()
 	setOnJobDone(f func())
+	sync(fn func())
+	jobsDone() int64
 }
 
 // Session is a page's script environment (J-4). With scripting enabled it
@@ -101,9 +103,19 @@ func (s *Session) Close() { s.impl.close() }
 
 // SetOnJobDone registers f to be called from the loop goroutine after each
 // job (initial scripts, a timer, an event) finishes, so the host can
-// schedule a redraw. f must return quickly and must not call back into
-// the Session.
+// schedule a redraw. f runs on the loop goroutine; calling back into the
+// Session from it is safe (the call runs inline instead of queueing).
 func (s *Session) SetOnJobDone(f func()) { s.impl.setOnJobDone(f) }
+
+// Sync runs fn on the event-loop goroutine and waits for it, so host code
+// that reads the DOM (layout, above all) never races a job mutating it.
+// Called from the loop goroutine itself, fn runs inline.
+func (s *Session) Sync(fn func()) { s.impl.sync(fn) }
+
+// JobsDone returns how many jobs have finished. It only ever increases,
+// so the host can notice jobs it has not yet reacted to (for example a
+// redraw it coalesced away) by comparing against a value it remembered.
+func (s *Session) JobsDone() int64 { return s.impl.jobsDone() }
 
 // New returns the Engine selected by the build tags.
 func New() Engine {

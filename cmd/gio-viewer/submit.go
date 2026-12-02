@@ -95,7 +95,10 @@ func (st *browserState) pollSubmits(gtx layout.Context) (netload.Request, bool) 
 			// preventDefault されたら送信しない。
 			if st.page.parsed != nil {
 				sess := st.page.parsed.Session
-				sess.DispatchClick(c.ctrl.Node)
+				if _, prevented := sess.DispatchClick(c.ctrl.Node); prevented {
+					fmt.Printf("SUBMIT PREVENTED BY JS (click) name=%q\n", c.ctrl.Node.Attr["name"])
+					continue
+				}
 				if f := form.Owner(st.page.doc.DOM, c.ctrl.Node); f != nil && sess.DispatchSubmit(f) {
 					fmt.Printf("SUBMIT PREVENTED BY JS name=%q\n", c.ctrl.Node.Attr["name"])
 					continue

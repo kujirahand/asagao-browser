@@ -96,16 +96,17 @@ type linkClick struct {
 
 // loadedPage is one fully loaded document, ready to display.
 type loadedPage struct {
-	doc     *giobackend.Document
-	parsed  *giobackend.Parsed
-	clicks  []*linkClick
-	base    *url.URL // page URL for web pages, nil for local files
-	fileDir string   // directory of the file for local pages
-	cleanup func()
-	loc     string // canonical location (URL or absolute file path)
-	frag    string // fragment to jump to after loading, "" for none
-	goIndex int    // history index to adopt on success; -1 pushes a new entry
-	err     error
+	doc        *giobackend.Document
+	parsed     *giobackend.Parsed
+	jobsAtLoad int64
+	clicks     []*linkClick
+	base       *url.URL // page URL for web pages, nil for local files
+	fileDir    string   // directory of the file for local pages
+	cleanup    func()
+	loc        string // canonical location (URL or absolute file path)
+	frag       string // fragment to jump to after loading, "" for none
+	goIndex    int    // history index to adopt on success; -1 pushes a new entry
+	err        error
 }
 
 // loadLocation loads loc (an http/https URL or a file path) into a
@@ -163,7 +164,10 @@ func loadRequest(loc string, req *netload.Request, mode netload.CacheMode, frag 
 		lp.err = err
 		return lp
 	}
-	doc, err := renderer.Layout(parsed)
+	// Lay out on the session's loop goroutine, so a timer callback
+	// cannot mutate the DOM in the middle of the layout.
+	var doc *giobackend.Document
+	parsed.Session.Sync(func() { doc, err = renderer.Layout(parsed) })
 	if err != nil {
 		parsed.Session.Close()
 		if lp.cleanup != nil {
@@ -173,6 +177,7 @@ func loadRequest(loc string, req *netload.Request, mode netload.CacheMode, frag 
 		return lp
 	}
 	lp.parsed = parsed
+	lp.jobsAtLoad = parsed.Session.JobsDone()
 	lp.doc = doc
 	lp.clicks = buildLinkClicks(doc)
 	return lp
@@ -203,19 +208,20 @@ func main() {
 // browserState is the mutable display state: the current page plus
 // navigation history.
 type browserState struct {
-	page       loadedPage
-	byPage     map[int][]*linkClick
-	hist       *nav.History
-	loading    bool
-	widgets    []*controlWidget
-	checks     *form.State
-	checkables []*checkClick
-	submits    []*submitClick
-	buttons    []*btnClick
-	selects    []*selectWidget
-	open       *selectWidget // ドロップダウンが開いている select。無ければ nil
-	rows       []*optionRow  // 開いているドロップダウンの行
-	dismiss    *gesture.Click
+	page        loadedPage
+	byPage      map[int][]*linkClick
+	hist        *nav.History
+	loading     bool
+	widgets     []*controlWidget
+	checks      *form.State
+	checkables  []*checkClick
+	submits     []*submitClick
+	buttons     []*btnClick
+	jobsLaidOut int64
+	selects     []*selectWidget
+	open        *selectWidget // ドロップダウンが開いている select。無ければ nil
+	rows        []*optionRow  // 開いているドロップダウンの行
+	dismiss     *gesture.Click
 }
 
 func (st *browserState) apply(lp loadedPage) {
@@ -239,6 +245,7 @@ func (st *browserState) apply(lp loadedPage) {
 			}
 		})
 	}
+	st.jobsLaidOut = lp.jobsAtLoad
 	st.rebuild()
 	st.checks = form.NewState(lp.doc.DOM)
 	// 履歴は、読み込みが成功したここで初めて確定する。
@@ -274,7 +281,10 @@ func (st *browserState) relayout() {
 	for _, cw := range st.widgets {
 		texts[cw.ctrl.Node] = cw.ed.Text()
 	}
-	doc, err := renderer.Layout(st.page.parsed)
+	var doc *giobackend.Document
+	var err error
+	st.page.parsed.Session.Sync(func() { doc, err = renderer.Layout(st.page.parsed) })
+	st.jobsLaidOut = st.page.parsed.Session.JobsDone()
 	if err != nil {
 		fmt.Printf("RELAYOUT FAILED: %v\n", err)
 		return
@@ -297,6 +307,9 @@ func run(w *app.Window, first loadedPage) error {
 	st.apply(first)
 	navCh := make(chan loadedPage, 1)
 	defer func() {
+		if st.page.parsed != nil {
+			st.page.parsed.Session.Close()
+		}
 		// 終了直前に受け取ったクッキーも保存する（保存のデバウンス待ちをしない）。
 		netload.FlushPending(loader.Client)
 		// 終了時に一時フォルダを残さない（表示中＋読み込み完了済みの分）。
@@ -305,6 +318,9 @@ func run(w *app.Window, first loadedPage) error {
 		}
 		select {
 		case lp := <-navCh:
+			if lp.parsed != nil {
+				lp.parsed.Session.Close()
+			}
 			if lp.cleanup != nil {
 				lp.cleanup()
 			}
@@ -341,13 +357,15 @@ func run(w *app.Window, first loadedPage) error {
 			return e.Err
 		case app.FrameEvent:
 			gtx := app.NewContext(&ops, e)
-			// JS のジョブで DOM が変わっていたら再レイアウトする
+			// JS のジョブで DOM が変わっていたら再レイアウトする。
+			// 通知は合体して失われることがあるため、終わったジョブの
+			// 数で判定する（通知は起床のきっかけにすぎない）。
 			select {
-			case p := <-jsCh:
-				if p == st.page.parsed {
-					st.relayout()
-				}
+			case <-jsCh:
 			default:
+			}
+			if st.page.parsed != nil && st.page.parsed.Session.JobsDone() != st.jobsLaidOut {
+				st.relayout()
 			}
 			// 届いた遷移結果を反映する
 			select {

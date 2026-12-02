@@ -152,9 +152,13 @@ func LoadHTML(path string) (*Document, error) {
 		return nil, err
 	}
 	// この一回きりの経路にはタイマーやイベントを受ける主体がいないので、
-	// レイアウト後に Session を閉じてタイマーを破棄する。
+	// レイアウト後に Session を閉じてタイマーを破棄する。レイアウトは
+	// Session のループ上で行い、タイマーの書き換えと競合させない。
 	defer p.Session.Close()
-	return defaultRenderer.Layout(p)
+	var doc *Document
+	var lerr error
+	p.Session.Sync(func() { doc, lerr = defaultRenderer.Layout(p) })
+	return doc, lerr
 }
 
 // Layout は p のシート解決・スタイル計算・レイアウトを行い、描画用に記録します。

@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dop251/goja"
@@ -31,6 +33,8 @@ type gojaSession struct {
 	quit      chan struct{}
 	done      chan struct{}
 	closeOnce sync.Once
+	loopID    atomic.Int64
+	jobsDoneN atomic.Int64
 
 	cbMu      sync.Mutex
 	onJobDone func()
@@ -154,7 +158,22 @@ func (s *gojaSession) addEventMethods(o *goja.Object, n *dom.Node) {
 }
 
 // loop is the event loop: it runs submitted jobs and due timers until Close.
+// goid returns the current goroutine's id, parsed from its stack
+// header. It only distinguishes the loop goroutine from all others.
+func goid() int64 {
+	var buf [64]byte
+	n := runtime.Stack(buf[:], false)
+	fields := strings.Fields(string(buf[:n]))
+	if len(fields) >= 2 {
+		if id, err := strconv.ParseInt(fields[1], 10, 64); err == nil {
+			return id
+		}
+	}
+	return -1
+}
+
 func (s *gojaSession) loop() {
+	s.loopID.Store(goid())
 	defer close(s.done)
 	for {
 		var tm clockTimer
@@ -230,6 +249,7 @@ func (s *gojaSession) runJob(fn func()) {
 	stop()
 	s.vm.ClearInterrupt()
 	resyncDocument(s.doc, s.b.root)
+	s.jobsDoneN.Add(1)
 	s.cbMu.Lock()
 	f := s.onJobDone
 	s.cbMu.Unlock()
@@ -303,6 +323,14 @@ func (s *gojaSession) call(name string, fn goja.Callable, this goja.Value, args 
 // running f, if the session is closed. The jobs channel is unbuffered, so
 // a job the loop has taken always runs to completion.
 func (s *gojaSession) submit(f func()) bool {
+	// A call from the loop goroutine itself (the log callback, the
+	// OnJobDone callback, a host Sync nested in a job) would wait for
+	// itself forever; run the work inline instead, which is exactly
+	// where it belongs.
+	if id := s.loopID.Load(); id != 0 && id == goid() {
+		f()
+		return true
+	}
 	fin := make(chan struct{})
 	select {
 	case s.jobs <- func() { defer close(fin); f() }:
@@ -312,6 +340,10 @@ func (s *gojaSession) submit(f func()) bool {
 	<-fin
 	return true
 }
+
+func (s *gojaSession) sync(fn func()) { s.submit(fn) }
+
+func (s *gojaSession) jobsDone() int64 { return s.jobsDoneN.Load() }
 
 func (s *gojaSession) run(scripts []Script) {
 	s.submit(func() {
@@ -404,6 +436,12 @@ func (s *gojaSession) fire(typ string, n *dom.Node, ran, prevented *bool) {
 
 func (s *gojaSession) close() {
 	s.closeOnce.Do(func() { close(s.quit) })
+	// From the loop goroutine, waiting for done would wait for the
+	// current job, which is this call: signal and return; the loop
+	// exits when the job does.
+	if id := s.loopID.Load(); id != 0 && id == goid() {
+		return
+	}
 	<-s.done
 }
 
