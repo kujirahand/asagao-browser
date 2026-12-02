@@ -451,7 +451,7 @@ func TestFlexItemLinks(t *testing.T) {
 		if lk.Href != href {
 			t.Errorf("link[%d].Href = %q, want %q", i, lk.Href, href)
 		}
-		if lk.Node == nil || lk.Node.Tag != "a" {
+		if lk.Node == nil || lk.Node.Tag != "a" || lk.Node.Attr["href"] != lk.Href {
 			t.Errorf("link[%d].Node = %+v, want <a>", i, lk.Node)
 		}
 		if lk.W <= 0 || lk.H <= 0 {
@@ -460,5 +460,24 @@ func TestFlexItemLinks(t *testing.T) {
 	}
 	if pages[0].Links[1].X < pages[0].Width/2 {
 		t.Errorf("margin-left:auto link x = %v, want on the right side of page width %v", pages[0].Links[1].X, pages[0].Width)
+	}
+}
+
+func TestFlexContainerLink(t *testing.T) {
+	pages := run(t, `<body style="margin:0">`+
+		`<a href="https://example.test/flexbox" style="display:flex"><span>One</span><span>Two</span></a>`+
+		`</body>`)
+	if len(pages[0].Links) != 1 {
+		t.Fatalf("links = %+v, want exactly 1 link", pages[0].Links)
+	}
+	lk := pages[0].Links[0]
+	if lk.Href != "https://example.test/flexbox" {
+		t.Errorf("link href = %q, want %q", lk.Href, "https://example.test/flexbox")
+	}
+	if lk.Node == nil || lk.Node.Tag != "a" || lk.Node.Attr["href"] != lk.Href {
+		t.Errorf("link node = %+v, want the <a> element itself", lk.Node)
+	}
+	if lk.W <= 0 || lk.H <= 0 {
+		t.Errorf("link size = (%v, %v), want positive", lk.W, lk.H)
 	}
 }

@@ -196,7 +196,7 @@ func TestBlockAndInlineLinkNodes(t *testing.T) {
 		if lk.Href != href {
 			t.Errorf("link[%d].Href = %q, want %q", i, lk.Href, href)
 		}
-		if lk.Node == nil || lk.Node.Tag != "a" {
+		if lk.Node == nil || lk.Node.Tag != "a" || lk.Node.Attr["href"] != lk.Href {
 			t.Errorf("link[%d].Node = %+v, want <a>", i, lk.Node)
 		}
 		if lk.W <= 0 || lk.H <= 0 {
@@ -215,5 +215,25 @@ func TestInlineFloatInTableCellHasWidth(t *testing.T) {
 	}
 	if w <= 10 {
 		t.Errorf("table cell width containing inline float = %v, want > 10", w)
+	}
+}
+
+func TestFloatedLinkNotInflatedBySiblingFloat(t *testing.T) {
+	// A tall sibling float placed before a short floated <a> must not
+	// inflate the <a>'s link rect: floatsBottom inside placeFloatHref
+	// only sees the floats placed within that float's own BFC.
+	pages := run(t, `<body style="margin:0">`+
+		`<div style="float:left;width:100px;height:200px">T</div>`+
+		`<a href="https://example.test/short" style="float:left;width:100px">Short</a>`+
+		`</body>`)
+	if len(pages[0].Links) != 1 {
+		t.Fatalf("links = %+v, want 1", pages[0].Links)
+	}
+	lk := pages[0].Links[0]
+	if lk.Node == nil || lk.Node.Attr["href"] != lk.Href {
+		t.Errorf("link node = %+v, want the <a> element itself", lk.Node)
+	}
+	if lk.H >= 100 {
+		t.Errorf("link height = %v, inflated by the sibling float (want a single line height)", lk.H)
 	}
 }
