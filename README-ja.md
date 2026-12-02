@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/logo-800.png" alt="asagao-browser ロゴ" width="800">
+</p>
+
 # asagao-browser
 
 pure Go で書かれた小さなブラウザ。
