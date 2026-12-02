@@ -46,6 +46,8 @@ const (
 	intentReload
 	intentGo
 	intentCopy // copy the displayed page's location (the caller knows it)
+	intentSavePDF
+	intentSavePNG
 )
 
 // menuItem is one row of the popup menu.
@@ -78,6 +80,8 @@ func newToolbar() *toolbarState {
 			{click: new(gesture.Click), label: "戻る", act: intentBack},
 			{click: new(gesture.Click), label: "再読み込み", act: intentReload},
 			{click: new(gesture.Click), label: "URLをコピー", act: intentCopy},
+			{click: new(gesture.Click), label: "ページをPDFで保存", act: intentSavePDF},
+			{click: new(gesture.Click), label: "ページをPNGで保存", act: intentSavePNG},
 		},
 	}
 }

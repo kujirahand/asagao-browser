@@ -520,6 +520,19 @@ func run(w *app.Window, first loadedPage) error {
 					if !st.loading {
 						navigate(it.loc, "", -1)
 					}
+				case intentSavePDF, intentSavePNG:
+					format := "pdf"
+					if it.kind == intentSavePNG {
+						format = "png"
+					}
+					dir, err := savePage(st.page.parsed, format)
+					if err != nil {
+						fmt.Printf("SAVE ERROR %v\n", err)
+						w.Option(app.Title("保存に失敗しました — " + err.Error()))
+					} else {
+						fmt.Printf("SAVED %s\n", dir)
+						w.Option(app.Title("保存しました — " + dir))
+					}
 				case intentCopy:
 					// Copy the displayed page's location, not the text
 					// currently being edited in the URL field.

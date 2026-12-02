@@ -254,21 +254,7 @@ func (r *Renderer) Layout(p *Parsed) (*Document, error) {
 		return nil, err
 	}
 	doc, baseDir := p.Doc, p.BaseDir
-	sheets, err := css.ResolveSheets(doc, baseDir, baseDir, false)
-	if err != nil {
-		return nil, err
-	}
-	wc := &warn.Collector{}
-	styles := css.ComputeStylesW(doc, sheets, wc)
-	lay := layout.Options{
-		Warn:       wc,
-		PageWidth:  595.28,   // A4
-		PageHeight: a4Height, // A4 fallback for empty documents and framesets
-		Continuous: true,
-		BaseDir:    baseDir,
-		RootDir:    baseDir,
-	}
-	pages, err := layout.Layout(doc, styles, fonts, lay)
+	pages, styles, err := layoutPage(doc, baseDir, fonts, true)
 	if err != nil {
 		return nil, err
 	}
@@ -765,4 +751,27 @@ func localScript(baseDir string) func(src string) (string, bool) {
 		}
 		return string(data), true
 	}
+}
+
+func layoutPage(doc *dom.Document, baseDir string, fonts *text.FontSet, continuous bool) ([]*layout.Page, *css.Computed, error) {
+	sheets, err := css.ResolveSheets(doc, baseDir, baseDir, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	wc := &warn.Collector{}
+	styles := css.ComputeStylesW(doc, sheets, wc)
+	lay := layout.Options{
+		Warn:       wc,
+		PageWidth:  595.28,   // A4
+		PageHeight: a4Height, // A4 fallback for empty documents and framesets
+		Continuous: continuous,
+		BaseDir:    baseDir,
+		RootDir:    baseDir,
+	}
+	pages, err := layout.Layout(doc, styles, fonts, lay)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return pages, styles, nil
 }
