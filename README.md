@@ -35,7 +35,10 @@ Working:
   the run)
 - A toolbar: a "←" back button, a URL field (Enter navigates; a bare
   host name gets https://), and a "≡" popup menu (Back, Reload, Copy
-  URL). The window title shows the page's <title>
+  URL, Save Page as PDF, Save Page as PNG). The window title shows the
+  page's <title> or the result of a save. Each export creates a new
+  folder in `~/Downloads` and saves the current document as one PDF
+  or one PNG per A4 page.
 - Japanese text rendering, and Japanese IME input verified with Gio's
   Editor widget (used by the address bar and forms)
 
