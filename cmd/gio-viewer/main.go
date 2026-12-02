@@ -79,6 +79,12 @@ type loadedPage struct {
 // loadLocation loads loc (an http/https URL or a file path) into a
 // renderable document. Web pages are localized by netload first.
 func loadLocation(loc, frag string, goIndex int) loadedPage {
+	return loadRequest(loc, nil, frag, goIndex)
+}
+
+// loadRequest is loadLocation with an optional request for http(s) pages
+// (a form submission). A nil req means a plain GET of loc.
+func loadRequest(loc string, req *netload.Request, frag string, goIndex int) loadedPage {
 	lp := loadedPage{loc: loc, frag: frag, goIndex: goIndex}
 	if frag == "" && (strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://")) {
 		if i := strings.Index(loc, "#"); i >= 0 {
@@ -89,7 +95,11 @@ func loadLocation(loc, frag string, goIndex int) loadedPage {
 	}
 	var path string
 	if strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://") {
-		nd, err := loader.Load(context.Background(), netload.Request{URL: loc})
+		r := netload.Request{URL: loc}
+		if req != nil {
+			r = *req
+		}
+		nd, err := loader.Load(context.Background(), r)
 		if err != nil {
 			lp.err = err
 			return lp
@@ -160,6 +170,7 @@ type browserState struct {
 	widgets    []*controlWidget
 	checks     *form.State
 	checkables []*checkClick
+	submits    []*submitClick
 	selects    []*selectWidget
 	open       *selectWidget // ドロップダウンが開いている select。無ければ nil
 	rows       []*optionRow  // 開いているドロップダウンの行
@@ -178,6 +189,7 @@ func (st *browserState) apply(lp loadedPage) {
 	st.widgets = buildControlWidgets(lp.doc)
 	st.checks = form.NewState(lp.doc.DOM)
 	st.checkables = buildCheckClicks(lp.doc)
+	st.submits = buildSubmitClicks(lp.doc)
 	st.selects = buildSelectWidgets(lp.doc)
 	st.closeSelect()
 	// 履歴は、読み込みが成功したここで初めて確定する。
@@ -205,7 +217,7 @@ func run(w *app.Window, first loadedPage) error {
 		default:
 		}
 	}()
-	navigate := func(loc, frag string, goIndex int) {
+	navigateReq := func(loc string, req *netload.Request, frag string, goIndex int) {
 		if st.loading {
 			fmt.Printf("NAVIGATE IGNORED (loading) %q\n", loc)
 			return
@@ -213,12 +225,13 @@ func run(w *app.Window, first loadedPage) error {
 		st.loading = true
 		fmt.Printf("NAVIGATE %q\n", loc)
 		go func() {
-			navCh <- loadLocation(loc, frag, goIndex)
+			navCh <- loadRequest(loc, req, frag, goIndex)
 			// 静止したウィンドウでは FrameEvent が来ないため、
 			// 読み込み完了をフレーム側へ知らせる。
 			w.Invalidate()
 		}()
 	}
+	navigate := func(loc, frag string, goIndex int) { navigateReq(loc, nil, frag, goIndex) }
 	var list widget.List
 	list.Axis = layout.Vertical
 	var ops op.Ops
@@ -307,6 +320,9 @@ func run(w *app.Window, first loadedPage) error {
 			}
 			// checkbox / radio のクリック処理
 			st.pollChecks(gtx)
+			if req, ok := st.pollSubmits(gtx); ok {
+				navigateReq(req.URL, &req, "", -1)
+			}
 			st.pollSelects(gtx)
 			st.pollEdits(gtx)
 			for _, sw := range st.selects {
@@ -344,6 +360,7 @@ func run(w *app.Window, first loadedPage) error {
 					cs.Pop()
 				}
 				st.layoutChecks(gtx, i)
+				st.layoutSubmits(gtx, i)
 				st.layoutControls(gtx, shaper, i, textM, selectM)
 				originY := pageOriginY(doc, list.Position.First, list.Position.Offset, i, winW)
 				st.layoutSelects(gtx, shaper, i, k, originY, textM)

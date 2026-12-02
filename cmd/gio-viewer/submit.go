@@ -1,0 +1,126 @@
+//go:build browser
+
+package main
+
+import (
+	"errors"
+	"fmt"
+	"image"
+	"strings"
+
+	"gioui.org/gesture"
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/op/clip"
+
+	"github.com/kujirahand/html2pdf-go/internal/dom"
+	"github.com/kujirahand/html2pdf-go/internal/form"
+	"github.com/kujirahand/html2pdf-go/internal/giobackend"
+	hlayout "github.com/kujirahand/html2pdf-go/internal/layout"
+	"github.com/kujirahand/html2pdf-go/internal/netload"
+)
+
+// submitClick は送信ボタン（input type=submit / image、button 要素）のクリック対象です。
+type submitClick struct {
+	click *gesture.Click
+	page  int
+	ctrl  hlayout.Control
+}
+
+// buildSubmitClicks は全ページの Controls から、フォームを送信できる部品を集めます。
+// disabled な部品と、type=button / reset のボタンは対象にしません。
+func buildSubmitClicks(doc *giobackend.Document) []*submitClick {
+	var out []*submitClick
+	for pi, p := range doc.Pages {
+		for _, c := range p.Controls {
+			if form.IsSubmitButton(c.Node) && !form.Disabled(c.Node) {
+				out = append(out, &submitClick{click: new(gesture.Click), page: pi, ctrl: c})
+			}
+		}
+	}
+	return out
+}
+
+// errUnsupportedSubmit は、ビューアがまだ送れない送信（http(s) 以外の URL、
+// multipart など）です。
+var errUnsupportedSubmit = errors.New("unsupported submission")
+
+// submitRequest は、ボタン btn のクリックで起きる送信を netload.Request にします。
+// click は input type=image のときのクリック位置（部品の左上が原点、pt）です。
+// 送れないときは errUnsupportedSubmit を包んだエラーを返します。
+func (st *browserState) submitRequest(btn *dom.Node, click image.Point) (netload.Request, error) {
+	if !form.IsSubmitButton(btn) || form.Disabled(btn) {
+		return netload.Request{}, fmt.Errorf("%w: not a submit button", errUnsupportedSubmit)
+	}
+	doc := st.page.doc.DOM
+	f := form.Owner(doc, btn)
+	if f == nil {
+		return netload.Request{}, fmt.Errorf("%w: button has no form", errUnsupportedSubmit)
+	}
+	edits := st.collectEdits()
+	if btn.Tag == "input" && strings.EqualFold(strings.TrimSpace(btn.Attr["type"]), "image") {
+		edits.Click = map[*dom.Node]form.Point{btn: {X: click.X, Y: click.Y}}
+	}
+	sub, err := form.Build(doc, st.page.loc, f, btn, edits)
+	if err != nil {
+		if errors.Is(err, form.ErrMultipart) || errors.Is(err, form.ErrDialog) {
+			return netload.Request{}, fmt.Errorf("%w: %v", errUnsupportedSubmit, err)
+		}
+		return netload.Request{}, err
+	}
+	if !strings.HasPrefix(sub.URL, "http://") && !strings.HasPrefix(sub.URL, "https://") {
+		return netload.Request{}, fmt.Errorf("%w: %s", errUnsupportedSubmit, sub.URL)
+	}
+	if sub.Method == "GET" {
+		return netload.Request{URL: sub.URL}, nil
+	}
+	return netload.Request{Method: sub.Method, URL: sub.URL, Body: sub.Body, ContentType: sub.ContentType}, nil
+}
+
+// pollSubmits はクリックされた送信ボタンの送信を組み立てます。送れるものが
+// あれば、その Request を返します。
+func (st *browserState) pollSubmits(gtx layout.Context) (netload.Request, bool) {
+	var out netload.Request
+	var found bool
+	for _, c := range st.submits {
+		for {
+			ev, ok := c.click.Update(gtx.Source)
+			if !ok {
+				break
+			}
+			if ev.Kind != gesture.KindClick || found {
+				continue
+			}
+			// ev.Position はページ座標（pt）。部品の左上を原点にそろえる。
+			pos := image.Pt(ev.Position.X-round(c.ctrl.X), ev.Position.Y-round(c.ctrl.Y))
+			req, err := st.submitRequest(c.ctrl.Node, pos)
+			if err != nil {
+				fmt.Printf("SUBMIT SKIPPED name=%q: %v\n", c.ctrl.Node.Attr["name"], err)
+				continue
+			}
+			method := req.Method
+			if method == "" {
+				method = "GET"
+			}
+			fmt.Printf("SUBMIT %s %q\n", method, req.URL)
+			out, found = req, true
+		}
+	}
+	return out, found
+}
+
+// layoutSubmits は page 番号のページの送信ボタンにクリック対象を置きます。
+// ページ座標系（pt）に拡大をかけた中で呼ぶこと。
+func (st *browserState) layoutSubmits(gtx layout.Context, page int) {
+	for _, c := range st.submits {
+		if c.page != page {
+			continue
+		}
+		ct := c.ctrl
+		r := image.Rect(round(ct.X), round(ct.Y), round(ct.X+ct.W), round(ct.Y+ct.H))
+		cs := clip.Rect(r).Push(gtx.Ops)
+		c.click.Add(gtx.Ops)
+		pointer.CursorPointer.Add(gtx.Ops)
+		cs.Pop()
+	}
+}
