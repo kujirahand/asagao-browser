@@ -17,23 +17,118 @@ func (s *gojaSession) installURL() {
 	s.b.doc.Set("characterSet", "UTF-8")
 	s.b.doc.Set("charset", "UTF-8")
 	newSearchParams := func(raw string) *goja.Object {
-		q, _ := url.ParseQuery(raw)
+		// Ordered name/value pairs: positional queries such as "?Page&action"
+		// depend on iteration order, so a map is not enough.
+		type pair struct{ k, v string }
+		var pairs []pair
+		for _, part := range strings.Split(raw, "&") {
+			if part == "" {
+				continue
+			}
+			k, v, _ := strings.Cut(part, "=")
+			if dk, err := url.QueryUnescape(k); err == nil {
+				k = dk
+			}
+			if dv, err := url.QueryUnescape(v); err == nil {
+				v = dv
+			}
+			pairs = append(pairs, pair{k, v})
+		}
 		sp := vm.NewObject()
 		sp.Set("get", func(name string) goja.Value {
-			if v, ok := q[name]; ok && len(v) > 0 {
-				return vm.ToValue(v[0])
+			for _, p := range pairs {
+				if p.k == name {
+					return vm.ToValue(p.v)
+				}
 			}
 			return goja.Null()
 		})
 		sp.Set("getAll", func(name string) goja.Value {
-			vals := make([]interface{}, len(q[name]))
-			for i, v := range q[name] {
-				vals[i] = v
+			vals := []interface{}{}
+			for _, p := range pairs {
+				if p.k == name {
+					vals = append(vals, p.v)
+				}
 			}
 			return vm.NewArray(vals...)
 		})
-		sp.Set("has", func(name string) bool { _, ok := q[name]; return ok })
-		sp.Set("toString", func() string { return q.Encode() })
+		sp.Set("has", func(name string) bool {
+			for _, p := range pairs {
+				if p.k == name {
+					return true
+				}
+			}
+			return false
+		})
+		sp.Set("append", func(name, value string) { pairs = append(pairs, pair{name, value}) })
+		sp.Set("set", func(name, value string) {
+			out := pairs[:0:0]
+			done := false
+			for _, p := range pairs {
+				if p.k != name {
+					out = append(out, p)
+				} else if !done {
+					out = append(out, pair{name, value})
+					done = true
+				}
+			}
+			if !done {
+				out = append(out, pair{name, value})
+			}
+			pairs = out
+		})
+		sp.Set("delete", func(name string) {
+			out := pairs[:0:0]
+			for _, p := range pairs {
+				if p.k != name {
+					out = append(out, p)
+				}
+			}
+			pairs = out
+		})
+		sp.Set("keys", func() goja.Value {
+			vals := make([]interface{}, len(pairs))
+			for i, p := range pairs {
+				vals[i] = p.k
+			}
+			return vm.NewArray(vals...)
+		})
+		sp.Set("values", func() goja.Value {
+			vals := make([]interface{}, len(pairs))
+			for i, p := range pairs {
+				vals[i] = p.v
+			}
+			return vm.NewArray(vals...)
+		})
+		sp.Set("entries", func() goja.Value {
+			vals := make([]interface{}, len(pairs))
+			for i, p := range pairs {
+				vals[i] = vm.NewArray(p.k, p.v)
+			}
+			return vm.NewArray(vals...)
+		})
+		sp.Set("forEach", func(call goja.FunctionCall) goja.Value {
+			fn, ok := goja.AssertFunction(call.Argument(0))
+			if !ok {
+				return goja.Undefined()
+			}
+			for _, p := range append([]pair(nil), pairs...) {
+				_, _ = fn(call.Argument(1), vm.ToValue(p.v), vm.ToValue(p.k), sp)
+			}
+			return goja.Undefined()
+		})
+		sp.Set("toString", func() string {
+			var sb strings.Builder
+			for i, p := range pairs {
+				if i > 0 {
+					sb.WriteByte('&')
+				}
+				sb.WriteString(url.QueryEscape(p.k))
+				sb.WriteByte('=')
+				sb.WriteString(url.QueryEscape(p.v))
+			}
+			return sb.String()
+		})
 		return sp
 	}
 	vm.Set("URLSearchParams", func(call goja.ConstructorCall) *goja.Object {
