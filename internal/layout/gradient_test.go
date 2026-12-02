@@ -1,0 +1,186 @@
+package layout
+
+import (
+	"math"
+	"strings"
+	"testing"
+)
+
+func gradItems(pages []*Page) []GradientItem {
+	var out []GradientItem
+	for _, p := range pages {
+		for _, it := range p.Items {
+			if g, ok := it.(GradientItem); ok {
+				out = append(out, g)
+			}
+		}
+	}
+	return out
+}
+
+func oneGradient(t *testing.T, style string) GradientItem {
+	t.Helper()
+	pages := run(t, `<body style="margin:0"><div style="`+style+`"></div></body>`)
+	got := gradItems(pages)
+	if len(got) != 1 {
+		t.Fatalf("%s: %d gradient items, want 1", style, len(got))
+	}
+	return got[0]
+}
+
+func TestGradientHorizontal(t *testing.T) {
+	// The padding box is 100×40 pt: width plus padding-top, with a 5pt border.
+	g := oneGradient(t, "width:100pt;padding-top:40pt;border:5pt solid black;background-image:linear-gradient(to right, red, blue)")
+	if !bgNear(g.W, 110) || !bgNear(g.H, 50) {
+		t.Errorf("clip = %v×%v, want the 110×50 border box", g.W, g.H)
+	}
+	if !bgNear(g.GradW, 100) || !bgNear(g.GradH, 40) || !bgNear(g.GradX, g.X+5) || !bgNear(g.GradY, g.Y+5) {
+		t.Errorf("gradient area = %+v", g)
+	}
+	if !bgNear(g.VX, 1) || !bgNear(g.VY, 0) || !bgNear(g.LineLen, 100) {
+		t.Errorf("direction = (%v, %v) length %v, want (1, 0) 100", g.VX, g.VY, g.LineLen)
+	}
+	if len(g.Stops) != 2 || g.Stops[0].Pos != 0 || g.Stops[1].Pos != 1 {
+		t.Fatalf("stops = %+v", g.Stops)
+	}
+	if g.Stops[0].Color.R != 1 || g.Stops[1].Color.B != 1 {
+		t.Errorf("stop colors = %+v", g.Stops)
+	}
+	// Left edge, center and right edge of the area.
+	if f := g.Frac(g.GradX, g.GradY); !bgNear(f, 0) {
+		t.Errorf("left frac = %v", f)
+	}
+	if f := g.Frac(g.GradX+50, g.GradY+20); !bgNear(f, 0.5) {
+		t.Errorf("center frac = %v", f)
+	}
+	if f := g.Frac(g.GradX+100, g.GradY+40); !bgNear(f, 1) {
+		t.Errorf("right frac = %v", f)
+	}
+}
+
+func TestGradientDefaultAndAngles(t *testing.T) {
+	g := oneGradient(t, "width:100pt;padding-top:50pt;background:linear-gradient(red, blue)")
+	if !bgNear(g.VX, 0) || !bgNear(g.VY, 1) || !bgNear(g.LineLen, 50) {
+		t.Errorf("default direction = (%v, %v) length %v, want (0, 1) 50", g.VX, g.VY, g.LineLen)
+	}
+	// 45deg on a 100×50 box: v = (√½, -√½), L = (100+50)·√½.
+	g = oneGradient(t, "width:100pt;padding-top:50pt;background:linear-gradient(45deg, red, blue)")
+	s := math.Sqrt(0.5)
+	if !bgNear(g.VX, s) || !bgNear(g.VY, -s) || !bgNear(g.LineLen, 150*s) {
+		t.Errorf("45deg direction = (%v, %v) length %v", g.VX, g.VY, g.LineLen)
+	}
+}
+
+func TestGradientCorner(t *testing.T) {
+	// "to top right" on 200×100: the corners sit exactly at 0 (bottom-left)
+	// and 1 (top-right), and the direction is perpendicular to the diagonal
+	// from the top-left to the bottom-right corner.
+	g := oneGradient(t, "width:200pt;padding-top:100pt;background:linear-gradient(to top right, red, blue)")
+	if f := g.Frac(g.GradX, g.GradY+100); !bgNear(f, 0) {
+		t.Errorf("bottom-left frac = %v, want 0", f)
+	}
+	if f := g.Frac(g.GradX+200, g.GradY); !bgNear(f, 1) {
+		t.Errorf("top-right frac = %v, want 1", f)
+	}
+	if f := g.Frac(g.GradX, g.GradY); !bgNear(f, 0.5) {
+		t.Errorf("top-left frac = %v, want 0.5", f)
+	}
+	if f := g.Frac(g.GradX+200, g.GradY+100); !bgNear(f, 0.5) {
+		t.Errorf("bottom-right frac = %v, want 0.5", f)
+	}
+}
+
+func TestGradientStopResolution(t *testing.T) {
+	pos := func(style string) []float64 {
+		t.Helper()
+		g := oneGradient(t, "width:200pt;padding-top:10pt;background:"+style)
+		var out []float64
+		for _, s := range g.Stops {
+			out = append(out, s.Pos)
+		}
+		return out
+	}
+	same := func(name string, got, want []float64) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Errorf("%s: %v, want %v", name, got, want)
+			return
+		}
+		for i := range got {
+			if !bgNear(got[i], want[i]) {
+				t.Errorf("%s: %v, want %v", name, got, want)
+				return
+			}
+		}
+	}
+	same("even", pos("linear-gradient(to right, red, yellow, lime, blue)"), []float64{0, 1.0 / 3, 2.0 / 3, 1})
+	same("between", pos("linear-gradient(to right, red 20%, yellow, lime, blue 80%)"), []float64{0.2, 0.4, 0.6, 0.8})
+	same("ends", pos("linear-gradient(to right, red 10%, blue 60%)"), []float64{0.1, 0.6})
+	same("middle only", pos("linear-gradient(to right, red, yellow 25%, blue)"), []float64{0, 0.25, 1})
+	// A stop before its predecessor is clamped up to it.
+	same("monotonic", pos("linear-gradient(to right, red 60%, yellow 30%, blue)"), []float64{0.6, 0.6, 1})
+	// The clamp happens before unpositioned stops are spread, so the
+	// lime between the clamped yellow (60%) and blue (100%) lands at 80%.
+	same("clamp before spread", pos("linear-gradient(to right, red 60%, yellow 30%, lime, blue)"), []float64{0.6, 0.6, 0.8, 1})
+	// Lengths are divided by the gradient line length (200pt).
+	same("length", pos("linear-gradient(to right, red 50pt, blue 150pt)"), []float64{0.25, 0.75})
+	same("px", pos("linear-gradient(to right, red 0, blue 200px)"), []float64{0, 200 * 0.75 / 200})
+}
+
+func TestGradientNone(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="width:100pt;padding-top:40pt;background-image:linear-gradient(red, blue);background-image:none"></div></body>`)
+	if got := gradItems(pages); len(got) != 0 {
+		t.Errorf("%d gradient items for background-image:none", len(got))
+	}
+}
+
+func TestGradientSplitAcrossPages(t *testing.T) {
+	// A single unbreakable box taller than a page stays on one page, so
+	// the tall box is made with flowing text content: the div's box then
+	// spans pages and its background must split with it.
+	content := strings.Repeat("line<br>", 120)
+	pages := run(t, `<body style="margin:0"><div style="background:linear-gradient(red, blue)">`+content+`</div></body>`)
+	got := gradItems(pages)
+	if len(got) < 2 {
+		t.Fatalf("%d gradient items, want at least 2 pages", len(got))
+	}
+	gradH := got[0].GradH
+	if gradH <= 841 {
+		t.Fatalf("GradH = %v, want a multi-page height", gradH)
+	}
+	// Every fragment shares the gradient area's size, shifted by the page
+	// offset so it stays one continuous gradient; the clips are slices.
+	var clipH float64
+	for i, g := range got {
+		if !bgNear(g.GradH, gradH) {
+			t.Errorf("fragment %d: GradH = %v, want %v", i, g.GradH, gradH)
+		}
+		if g.H >= gradH {
+			t.Errorf("fragment %d: clip H = %v is not a slice", i, g.H)
+		}
+		clipH += g.H
+	}
+	if !bgNear(clipH, gradH) {
+		t.Errorf("clip heights sum to %v, want %v", clipH, gradH)
+	}
+	// Each clip sits at its own offset into the gradient area: the second
+	// fragment starts where the first one ended.
+	if !bgNear(got[0].Y-got[0].GradY, 0) || !bgNear(got[1].Y-got[1].GradY, got[0].H) {
+		t.Errorf("clip offsets into the gradient = %v, %v; first clip H = %v",
+			got[0].Y-got[0].GradY, got[1].Y-got[1].GradY, got[0].H)
+	}
+}
+
+func TestGradientColorAt(t *testing.T) {
+	g := oneGradient(t, "width:100pt;padding-top:10pt;background:linear-gradient(to right, red, blue 50%, lime)")
+	mid := g.ColorAt(0.25)
+	if mid.R < 126 || mid.R > 129 || mid.B < 126 || mid.B > 129 || mid.A != 255 {
+		t.Errorf("ColorAt(0.25) = %+v, want about (128, 0, 128)", mid)
+	}
+	if c := g.ColorAt(-1); c.R != 255 {
+		t.Errorf("before the first stop = %+v, want red", c)
+	}
+	if c := g.ColorAt(2); c.G != 255 {
+		t.Errorf("after the last stop = %+v, want lime", c)
+	}
+}

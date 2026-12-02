@@ -163,8 +163,44 @@ func (r *renderer) item(pg *pdf.Page, it layout.Item) error {
 			pg.DrawBackground(img, it.X, it.Y, it.W, it.H, it.RadiusX, it.RadiusY,
 				it.OriginX, it.OriginY, it.TileW, it.TileH, it.RepeatX, it.RepeatY)
 		}
+	case layout.GradientItem:
+		if img := r.gradientImage(it); img != nil {
+			pg.ClipRoundedRect(it.X, it.Y, it.W, it.H, it.RadiusX, it.RadiusY)
+			pg.DrawImage(img, it.GradX, it.GradY, it.GradW, it.GradH)
+			pg.Restore()
+		}
 	}
 	return nil
+}
+
+// gradientImage rasterizes the gradient area (2px/pt, each side capped at
+// 1024px) and registers it as a PDF image. A box split across pages yields
+// one item per page with the same gradient area, so the image is cached by
+// the area's geometry and stops (not by the per-page clip or offset).
+func (r *renderer) gradientImage(it layout.GradientItem) *pdf.Image {
+	key := fmt.Sprintf("\x00gradient\x00%v\x00%v\x00%v\x00%v\x00%v\x00%v", it.GradW, it.GradH, it.VX, it.VY, it.LineLen, it.Stops)
+	if img, ok := r.images[key]; ok {
+		return img
+	}
+	bm := it.Bitmap(2, 1024)
+	if bm == nil {
+		return nil
+	}
+	n := bm.Bounds().Dx() * bm.Bounds().Dy()
+	if r.totalPixels+n > maxTotalImagePixels {
+		return nil
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, bm); err != nil {
+		return nil
+	}
+	img, err := r.w.AddPNGImage(buf.Bytes())
+	if err != nil {
+		return nil
+	}
+	r.totalPixels += n
+	r.images[key] = img
+	return img
 }
 
 // image loads src (a file path resolved against dir, or a data: URI) and

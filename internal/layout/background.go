@@ -9,7 +9,7 @@ import "github.com/kujirahand/html2pdf-go/internal/css"
 func (l *layouter) reserveBackground(st *css.Style) (colorSlot, imageSlot int) {
 	colorSlot = l.reserve()
 	imageSlot = -1
-	if st != nil && st.BackgroundImage != "" {
+	if st != nil && (st.BackgroundImage != "" || st.BackgroundGradient != nil) {
 		imageSlot = l.reserve()
 	}
 	return colorSlot, imageSlot
@@ -23,7 +23,7 @@ func (l *layouter) finishBackground(st *css.Style, colorSlot, imageSlot int, box
 		l.prims[colorSlot] = prim{kind: pFill, x: boxX, y: boxY, w: boxW, h: boxH, color: *st.BackgroundColor, rx: rx, ry: ry}
 	}
 	if imageSlot >= 0 {
-		if p, ok := l.bgPrim(st, boxX, boxY, boxW, boxH, bm, rx, ry); ok {
+		if p, ok := l.imagePrim(st, boxX, boxY, boxW, boxH, bm, rx, ry); ok {
 			l.prims[imageSlot] = p
 		}
 	}
@@ -35,11 +35,21 @@ func (l *layouter) emitBackground(st *css.Style, boxX, boxY, boxW, boxH float64,
 	if st.BackgroundColor != nil && boxH > 0 && boxW > 0 {
 		l.emit(prim{kind: pFill, x: boxX, y: boxY, w: boxW, h: boxH, color: *st.BackgroundColor, rx: rx, ry: ry})
 	}
-	if st.BackgroundImage != "" {
-		if p, ok := l.bgPrim(st, boxX, boxY, boxW, boxH, bm, rx, ry); ok {
+	if st.BackgroundImage != "" || st.BackgroundGradient != nil {
+		if p, ok := l.imagePrim(st, boxX, boxY, boxW, boxH, bm, rx, ry); ok {
 			l.emit(p)
 		}
 	}
+}
+
+// imagePrim builds the background-image primitive: the gradient when there is
+// one (it wins over a url(), though css keeps the two exclusive), else the
+// image.
+func (l *layouter) imagePrim(st *css.Style, boxX, boxY, boxW, boxH float64, bm boxm, rx, ry [4]float64) (prim, bool) {
+	if st.BackgroundGradient != nil {
+		return gradPrim(st, boxX, boxY, boxW, boxH, bm, rx, ry)
+	}
+	return l.bgPrim(st, boxX, boxY, boxW, boxH, bm, rx, ry)
 }
 
 // bgPrim builds a background-image primitive. The image is loaded with the

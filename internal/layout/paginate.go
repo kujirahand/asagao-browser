@@ -102,6 +102,18 @@ func (l *layouter) paginate(bottom float64) []*Page {
 					})
 				}
 			}
+		case pGradient:
+			for k := pageOf(p.y); k <= pageOf(p.y+p.h-pageEps); k++ {
+				if top, bot := span(k, p.y, p.h); bot-top > pageEps {
+					pages[k].Items = append(pages[k].Items, GradientItem{
+						X: p.x, Y: top + off(k), W: p.w, H: bot - top,
+						RadiusX: p.rx, RadiusY: p.ry,
+						GradX: p.gx, GradY: p.gy + off(k), GradW: p.gw, GradH: p.gh,
+						VX: p.vx, VY: p.vy, LineLen: p.lineLen,
+						Stops: p.stops,
+					})
+				}
+			}
 		case pFrame:
 			// The frame is never split: it goes whole on the page of its top.
 			k := pageOf(p.y)
@@ -122,7 +134,7 @@ func (l *layouter) paginate(bottom float64) []*Page {
 	hasContent := func(pg *Page) bool {
 		for _, it := range pg.Items {
 			switch it.(type) {
-			case TextItem, ImageItem, BackgroundImageItem, ClipItem:
+			case TextItem, ImageItem, BackgroundImageItem, GradientItem, ClipItem:
 				return true
 			}
 		}

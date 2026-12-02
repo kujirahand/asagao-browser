@@ -205,6 +205,8 @@ func (r *renderer) item(it layout.Item) {
 		r.image(it)
 	case layout.BackgroundImageItem:
 		r.background(it)
+	case layout.GradientItem:
+		r.gradient(it)
 	case layout.ClipItem:
 		if it.End {
 			r.popClip()
@@ -525,6 +527,51 @@ func (r *renderer) background(it layout.BackgroundImageItem) {
 				sy = b.Dy() - 1
 			}
 			src := color.NRGBAModel.Convert(img.At(b.Min.X+sx, b.Min.Y+sy)).(color.NRGBA)
+			if src.A == 0 {
+				continue
+			}
+			i := r.dst.PixOffset(px, py)
+			dst := color.NRGBA{R: r.dst.Pix[i], G: r.dst.Pix[i+1], B: r.dst.Pix[i+2], A: r.dst.Pix[i+3]}
+			out := src
+			if src.A != 255 {
+				out = blendOver(dst, src)
+			}
+			r.dst.Pix[i] = out.R
+			r.dst.Pix[i+1] = out.G
+			r.dst.Pix[i+2] = out.B
+			r.dst.Pix[i+3] = 255
+		}
+	}
+}
+
+// gradient paints a linear-gradient background over the pixels already in the
+// clip. Each pixel center inside the border box (rounded when the box has
+// radii) takes the gradient color for its position along the gradient line
+// and is composited source-over.
+func (r *renderer) gradient(it layout.GradientItem) {
+	if !(it.W > 0) || !(it.H > 0) || !(it.LineLen > 0) || len(it.Stops) == 0 || !(r.k > 0) {
+		return
+	}
+	x0 := int(math.Floor(sane(it.X * r.k)))
+	y0 := int(math.Floor(sane(it.Y * r.k)))
+	x1 := int(math.Ceil(sane((it.X + it.W) * r.k)))
+	y1 := int(math.Ceil(sane((it.Y + it.H) * r.k)))
+	rect := image.Rect(x0, y0, x1, y1).Intersect(r.dst.Bounds())
+	if rect.Empty() {
+		return
+	}
+	rounded := it.RadiusX != [4]float64{} || it.RadiusY != [4]float64{}
+	for py := rect.Min.Y; py < rect.Max.Y; py++ {
+		for px := rect.Min.X; px < rect.Max.X; px++ {
+			lx := (float64(px) + 0.5) / r.k
+			ly := (float64(py) + 0.5) / r.k
+			if lx < it.X || ly < it.Y || lx >= it.X+it.W || ly >= it.Y+it.H {
+				continue
+			}
+			if rounded && !inRoundedRect(lx, ly, it.X, it.Y, it.W, it.H, it.RadiusX, it.RadiusY) {
+				continue
+			}
+			src := it.ColorAt(it.Frac(lx, ly))
 			if src.A == 0 {
 				continue
 			}

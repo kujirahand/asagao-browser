@@ -312,6 +312,12 @@ func translate(it Item, dx, dy float64) Item {
 		it.OriginX += dx
 		it.OriginY += dy
 		return it
+	case GradientItem:
+		it.X += dx
+		it.Y += dy
+		it.GradX += dx
+		it.GradY += dy
+		return it
 	case ClipItem:
 		it.X += dx
 		it.Y += dy

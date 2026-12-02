@@ -132,7 +132,7 @@
 |---|---|
 | 透明度・可視性 | `opacity`, `visibility` |
 | 影・アウトライン | `box-shadow`, `outline`, `outline-width`, `outline-style`, `outline-color`, `outline-offset` |
-| 背景詳細 | `background-attachment`, `background-clip`, `background-origin`, `background-blend-mode`（複数レイヤー、グラデーション、`background-repeat` の `space` / `round`、`background-position` の端オフセット形式も未対応） |
+| 背景詳細 | `background-attachment`, `background-clip`, `background-origin`, `background-blend-mode`（複数レイヤー、`radial-gradient` / `conic-gradient` / `repeating-*-gradient`、`linear-gradient` への `background-size` / `background-position` / `background-repeat` の適用、`background-repeat` の `space` / `round`、`background-position` の端オフセット形式も未対応） |
 | 枠線画像 | `border-image`, `border-image-source`, `border-image-slice`, `border-image-width`, `border-image-outset`, `border-image-repeat` |
 | ブレンド・フィルタ・マスク | `mix-blend-mode`, `isolation`, `filter`, `backdrop-filter`, `mask`, `mask-image`, `mask-mode`, `mask-repeat`, `mask-position`, `mask-size`, `mask-origin`, `mask-clip`, `mask-composite` |
 | UI 色 | `accent-color`, `color-scheme`, `caret-color` |
@@ -164,7 +164,7 @@
 
 ### 関連する未対応の CSS 構文・機能
 
-- **カスタムプロパティ・関数**: `--*`、`var()`、`calc()`、`min()`、`max()`、`clamp()`、`attr()`、`env()`、`linear-gradient()`、`radial-gradient()`、`conic-gradient()`
+- **カスタムプロパティ・関数**: `--*`、`var()`、`calc()`、`min()`、`max()`、`clamp()`、`attr()`、`env()`、`radial-gradient()`、`conic-gradient()`
 - **カスケード・キーワード**: `!important`（値から除去されるが優先度に影響しない）、`inherit`、`initial`、`unset`、`revert`、`all`
 - **セレクタ**: 属性セレクタ（`[type=text]` 等）、擬似クラス（`:hover`, `:focus`, `:first-child`, `:nth-child()`, `:not()`, `:is()`, `:where()`, `:has()` 等）、擬似要素（`::before`, `::after`, `::placeholder`, `::backdrop` 等）、結合子（`>`, `+`, `~`）
 - **アットルール**: `@media`, `@supports`, `@import`, `@font-face`, `@keyframes`, `@layer`, `@container`, `@property`, `@scope`, `@counter-style`、名前付き `@page` とマージンボックス（`@top-center` 等）

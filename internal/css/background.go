@@ -55,8 +55,14 @@ func (s *Style) applyBackground(val string) {
 		case isPosKeyword(lt) || isBgLength(t):
 			pos = append(pos, t)
 		default:
+			if isGradientToken(t) {
+				if g, ok := parseLinearGradient(t); ok && s.BackgroundImage == "" && s.BackgroundGradient == nil {
+					s.BackgroundGradient = g
+				}
+				continue
+			}
 			if u, ok := parseCSSURL(t); ok {
-				if s.BackgroundImage == "" {
+				if s.BackgroundImage == "" && s.BackgroundGradient == nil {
 					s.BackgroundImage = u
 				}
 				continue
@@ -77,8 +83,9 @@ func (s *Style) applyBackground(val string) {
 	}
 }
 
-// setBackgroundImage applies background-image. Only none or a single url()
-// in the first layer is accepted; anything else leaves the value unchanged.
+// setBackgroundImage applies background-image. Only none, a single url() or a
+// single linear-gradient() in the first layer is accepted; anything else
+// leaves the value unchanged. A gradient and a url() exclude each other.
 func (s *Style) setBackgroundImage(val string) {
 	tokens := splitTokens(firstBgLayer(val))
 	if len(tokens) != 1 {
@@ -86,10 +93,17 @@ func (s *Style) setBackgroundImage(val string) {
 	}
 	if strings.EqualFold(tokens[0], "none") {
 		s.BackgroundImage = ""
+		s.BackgroundGradient = nil
+		return
+	}
+	if g, ok := parseLinearGradient(tokens[0]); ok {
+		s.BackgroundGradient = g
+		s.BackgroundImage = ""
 		return
 	}
 	if u, ok := parseCSSURL(tokens[0]); ok {
 		s.BackgroundImage = u
+		s.BackgroundGradient = nil
 	}
 }
 
@@ -435,6 +449,11 @@ func backgroundValue(v string) bool {
 			posTokens = append(posTokens, t)
 		case func() bool { _, ok := parseCSSURL(t); return ok }():
 			urls++
+		case isGradientToken(t):
+			if _, ok := parseLinearGradient(t); !ok {
+				return false
+			}
+			urls++
 		case color(t):
 			colors++
 		default:
@@ -493,6 +512,10 @@ func backgroundImageValue(v string) bool {
 	}
 	if ts[0] == "none" {
 		return true
+	}
+	if isGradientToken(ts[0]) {
+		_, ok := parseLinearGradient(ts[0])
+		return ok
 	}
 	_, ok := parseCSSURL(ts[0])
 	return ok
