@@ -104,6 +104,7 @@ func Entries(doc *dom.Document, form, submitter *dom.Node, edits *Edits) []Entry
 	if doc == nil || doc.Body == nil || form == nil {
 		return nil
 	}
+	winners := radioWinners(doc, form, edits)
 	var walk func(n *dom.Node)
 	walk = func(n *dom.Node) {
 		if n.IsText() {
@@ -115,7 +116,7 @@ func Entries(doc *dom.Document, form, submitter *dom.Node, edits *Edits) []Entry
 			return
 		case "input", "select", "textarea", "button":
 			if Owner(doc, n) == form {
-				out = appendControl(out, n, submitter, edits)
+				out = appendControl(out, n, submitter, edits, winners)
 			}
 		}
 		for _, c := range n.Children {
@@ -126,7 +127,46 @@ func Entries(doc *dom.Document, form, submitter *dom.Node, edits *Edits) []Entry
 	return out
 }
 
-func appendControl(out []Entry, n, submitter *dom.Node, edits *Edits) []Entry {
+// radioWinners returns the set of radio inputs that may contribute an
+// entry: within each group (same form owner and name), only the last
+// effectively checked radio wins. A parsed document can carry several
+// checked attributes in one group, which a browser's parser would have
+// normalized away; the entry list must do the same. Effective
+// checkedness honors edits over the attribute.
+func radioWinners(doc *dom.Document, form *dom.Node, edits *Edits) map[*dom.Node]bool {
+	last := map[string]*dom.Node{}
+	var walk func(n *dom.Node)
+	walk = func(n *dom.Node) {
+		if n.IsText() {
+			return
+		}
+		if n.Tag == "datalist" {
+			return
+		}
+		if n.Tag == "input" && inputType(n) == "radio" && Owner(doc, n) == form {
+			if name := n.Attr["name"]; name != "" {
+				checked, ok := edits.checked(n)
+				if !ok {
+					_, checked = n.Attr["checked"]
+				}
+				if checked {
+					last[name] = n
+				}
+			}
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(doc.Body)
+	winners := make(map[*dom.Node]bool, len(last))
+	for _, n := range last {
+		winners[n] = true
+	}
+	return winners
+}
+
+func appendControl(out []Entry, n, submitter *dom.Node, edits *Edits, winners map[*dom.Node]bool) []Entry {
 	if _, ok := n.Attr["disabled"]; ok || inDisabledFieldset(n) {
 		return out
 	}
@@ -197,6 +237,10 @@ func appendControl(out []Entry, n, submitter *dom.Node, edits *Edits) []Entry {
 			_, checked = n.Attr["checked"]
 		}
 		if !checked {
+			return out
+		}
+		if typ == "radio" && !winners[n] {
+			// Another radio in the group is the checked one.
 			return out
 		}
 		v, ok := n.Attr["value"]

@@ -119,3 +119,18 @@ func TestStateEditsFeedBuild(t *testing.T) {
 		t.Errorf("URL = %s, want %s", sub.URL, want)
 	}
 }
+
+func TestStateDoubleCheckedRadioFeedsBuild(t *testing.T) {
+	src := `<form method="post" action="/x">
+<input type="radio" name="r" value="a" checked>
+<input type="radio" name="r" value="b" checked>
+</form>`
+	doc := parse(t, src)
+	sub, err := Build(doc, "http://example.com/", byTag(t, doc, "form"), nil, NewState(doc).Edits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(sub.Body) != "r=b" {
+		t.Errorf("body = %s, want r=b (the viewer's state and the submission must agree)", sub.Body)
+	}
+}
