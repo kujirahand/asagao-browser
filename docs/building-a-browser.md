@@ -113,7 +113,7 @@ F-3 is a pure package, internal/form, that builds what a browser would send when
 - Form-owner resolution (the form attribute, then the nearest ancestor form)
 - Collecting the successful controls: disabled controls, descendants of a disabled fieldset (except inside its first legend), unchecked checkboxes and radios, submit buttons that were not pressed, and controls inside a datalist are excluded. A select contributes its selected options; an image submitter contributes name.x / name.y. Finer points of the algorithm, such as the extra dirname entry and the hidden _charset_ field, are covered too
 - Encodings: GET (the query is replaced, the fragment kept), application/x-www-form-urlencoded, and text/plain. Newlines are normalized to CRLF
-- multipart/form-data was deferred at this stage and returned a dedicated error; it was implemented later, in F-8 (section 11)
+- multipart/form-data was deferred at this stage and returned a dedicated error; it was implemented later, in F-8 (section 13)
 - An Edits value (overrides for values and checked states) is provided so F-4 onward can plug the viewer's edited state in
 
 ## 9. How the work runs — implementation vs. verification, mutation testing
@@ -132,7 +132,29 @@ The working pattern of this project:
 - **Text items split at element boundaries**: when verifying "the layout did not change", compare glyph positions (baselines and start positions), not item counts
 - **The cookiejar has no export API**: see section 5. What the standard library can and cannot do must be checked against the real thing at planning time
 
-## 11. Where things stand, and what remains
+## 11. Half-finished JavaScript support — errors everywhere, and almost nothing worked
+
+Partial JavaScript support did not mean "partly working". One missing API stops the whole script with an exception.
+
+- No `el.style` / `el.classList`, so hamburger menus never opened (Issue #66)
+- Scripts died on undefined `element.dataset` / `classList`, and `querySelector` threw on unsupported selectors (Issue #115, the brave.com error log)
+- Libraries feature-detect browser APIs, so even the absence of a stub that merely answers an existence check was fatal (Issue #77)
+
+The static rendering still appeared, so pages "looked displayed", but everything interactive — menus, search, dynamic loading — was effectively dead. In the early days of the JavaScript work, opening a real site produced an endless stream of error logs, and scripts could accomplish almost nothing.
+
+So the approach changed: instead of implementing APIs in specification order, open real sites, collect the error logs, and implement the APIs real pages actually trip over, in that order (Issues #77, #92, #115, #121). The lesson: measure JavaScript support not by the number of APIs implemented, but by whether real pages' scripts run to completion.
+
+## 12. Broken layouts — even simple pages rendered broken
+
+The layout side was the same. However "simple" a page looks, today's pages are written assuming flex layout. While flex was missing, rows collapsed into vertical stacks and body text overlapped floated elements; most real pages rendered broken.
+
+- Floats did not work inside flex containers, so text that should have wrapped beside an image overlapped it (Issue #83, the whale SVG on kujirahand.com/wiki)
+- `@media` had no effect, so screen, print and mobile styles were applied mixed together
+- Without `var()`, color and spacing declarations themselves disappeared (Issue #99)
+
+Only after implementing Flexbox (Issue #98) and `@media` / `var()` (Issue #99) did real pages start to look roughly right. A missing engine feature does not show up as one missing piece; it shows up as the whole page falling apart. There is no such thing as a "simple page" anymore: modern pages assume flex, media queries and custom properties. Layout priorities, too, should be set by what real pages actually use.
+
+## 13. Where things stand, and what remains
 
 Working:
 
@@ -179,7 +201,7 @@ The Issue #2 plan (P0 through J-5) is complete.
 
 The binary size, measured when networking landed, was 17.4MB (12.4MB stripped, 5.1MB gzipped).
 
-## 12. Which model did what — the delegation record
+## 14. Which model did what — the delegation record
 
 This project itself is an experiment in delegating work to AI models, so who did what is part of the record. Token counts were not logged for every run, so the table records, for each step, which model implemented it and which reviewed it. One figure that is at hand: the Codex Sol review of PR #31 used 13,353 tokens, and the joint Sol review of PRs #32, #35 and #34 used 30,013.
 
