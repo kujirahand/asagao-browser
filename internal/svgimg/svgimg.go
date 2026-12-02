@@ -1,0 +1,387 @@
+// Package svgimg adds basic SVG support to the image pipeline:
+// detecting SVG documents, reading their intrinsic size, and
+// rasterizing them with oksvg/rasterx so the rest of the engine
+// can treat an SVG like any other raster image.
+//
+// Only the <img> / background-image path is covered (an SVG file
+// referenced by URL), not inline <svg> elements. Advanced SVG
+// features (filters, masks, animation) are limited by the
+// rasterizer, and <text> is drawn only when the rasterizer has
+// fonts, which this package does not provide — text in an SVG is
+// skipped.
+package svgimg
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"image"
+	"math"
+	"strconv"
+	"strings"
+
+	"github.com/srwiley/oksvg"
+	"github.com/srwiley/rasterx"
+)
+
+// Scan states for scanToSVG.
+const (
+	scanNotSVG = iota
+	scanFound
+	scanNeedMore // data ended inside the prolog; more bytes could decide
+)
+
+// scanToSVG skips an optional BOM, whitespace, the XML prolog,
+// comments and the DOCTYPE, and reports where the root <svg tag
+// starts. It is shared by IsSVG, CouldBeSVG and rootAttrs so all
+// three agree on what the root element is (a "<svg" inside a
+// comment is not the root).
+func scanToSVG(data []byte) (int, int) {
+	i := 0
+	if bytes.HasPrefix(data, []byte{0xEF, 0xBB, 0xBF}) {
+		i = 3
+	}
+	for {
+		for i < len(data) && (data[i] == ' ' || data[i] == '\t' || data[i] == '\r' || data[i] == '\n') {
+			i++
+		}
+		if i >= len(data) {
+			return 0, scanNeedMore
+		}
+		rest := data[i:]
+		switch {
+		case bytes.HasPrefix(rest, []byte("<?")):
+			j := bytes.Index(rest, []byte("?>"))
+			if j < 0 {
+				return 0, scanNeedMore
+			}
+			i += j + 2
+		case bytes.HasPrefix(rest, []byte("<!--")):
+			j := bytes.Index(rest, []byte("-->"))
+			if j < 0 {
+				return 0, scanNeedMore
+			}
+			i += j + 3
+		case bytes.HasPrefix(rest, []byte("<!")):
+			// DOCTYPE, possibly with an [ ... ] internal subset.
+			depth := 0
+			k := 0
+			closed := false
+			for k < len(rest) {
+				switch rest[k] {
+				case '[':
+					depth++
+				case ']':
+					depth--
+				case '>':
+					if depth <= 0 {
+						closed = true
+					}
+				}
+				k++
+				if closed {
+					break
+				}
+			}
+			if !closed {
+				return 0, scanNeedMore
+			}
+			i += k
+		case hasSVGTag(rest):
+			return i, scanFound
+		default:
+			if isPrologPrefix(rest) {
+				return 0, scanNeedMore
+			}
+			return 0, scanNotSVG
+		}
+	}
+}
+
+// isPrologPrefix reports whether rest is a strict prefix of one
+// of the constructs scanToSVG skips or of the <svg tag itself,
+// i.e. more bytes could still make it an SVG.
+func isPrologPrefix(rest []byte) bool {
+	for _, p := range []string{"<?", "<!--", "<!", "<svg"} {
+		if len(rest) <= len(p) && strings.HasPrefix(p, string(rest)) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsSVG reports whether data is an SVG document: an optional
+// BOM, XML prolog, comments and DOCTYPE, then an <svg> root
+// element.
+func IsSVG(data []byte) bool {
+	_, state := scanToSVG(data)
+	return state == scanFound
+}
+
+// CouldBeSVG reports whether data is an SVG or a prefix that
+// could still become one (it ends inside the prolog). Callers
+// reading a stream use it to decide whether to read more before
+// giving up on SVG detection.
+func CouldBeSVG(data []byte) bool {
+	_, state := scanToSVG(data)
+	return state != scanNotSVG
+}
+
+func hasSVGTag(data []byte) bool {
+	if len(data) < 5 || string(data[:4]) != "<svg" {
+		return false
+	}
+	switch data[4] {
+	case ' ', '\t', '\n', '\r', '>', '/':
+		return true
+	}
+	return false
+}
+
+// rootAttrs extracts the attributes of the root <svg> tag.
+func rootAttrs(data []byte) (map[string]string, bool) {
+	i, state := scanToSVG(data)
+	if state != scanFound {
+		return nil, false
+	}
+	rest := data[i+4:]
+	// Scan to the tag's '>' respecting quoted attribute values.
+	end := -1
+	var quote byte
+	for j := 0; j < len(rest); j++ {
+		c := rest[j]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'':
+			quote = c
+		case '>':
+			end = j
+		}
+		if end >= 0 {
+			break
+		}
+	}
+	if end < 0 {
+		return nil, false
+	}
+	tag := string(rest[:end])
+	attrs := map[string]string{}
+	for len(tag) > 0 {
+		tag = strings.TrimLeft(tag, " \t\r\n/")
+		if tag == "" {
+			break
+		}
+		eq := strings.IndexByte(tag, '=')
+		if eq < 0 {
+			break
+		}
+		name := strings.TrimSpace(tag[:eq])
+		tag = strings.TrimLeft(tag[eq+1:], " \t\r\n")
+		if tag == "" {
+			break
+		}
+		q := tag[0]
+		if q != '"' && q != '\'' {
+			// Unquoted value: runs to whitespace.
+			sp := strings.IndexAny(tag, " \t\r\n")
+			if sp < 0 {
+				sp = len(tag)
+			}
+			attrs[name] = tag[:sp]
+			tag = tag[sp:]
+			continue
+		}
+		close := strings.IndexByte(tag[1:], q)
+		if close < 0 {
+			return nil, false
+		}
+		attrs[name] = tag[1 : 1+close]
+		tag = tag[1+close+1:]
+	}
+	return attrs, true
+}
+
+// length parses an SVG length into px. Percentages resolve
+// against pctBase (the viewBox size — the spec resolves them
+// against the viewport, which an intrinsic-size query does not
+// have); a percentage with no base is not absolute. NaN and Inf,
+// which strconv.ParseFloat accepts, are rejected.
+func length(s string, pctBase float64) (float64, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, false
+	}
+	if strings.HasSuffix(s, "%") {
+		if pctBase <= 0 {
+			return 0, false
+		}
+		v, err := strconv.ParseFloat(strings.TrimSuffix(s, "%"), 64)
+		if err != nil || v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+			return 0, false
+		}
+		return v / 100 * pctBase, true
+	}
+	unit := ""
+	for _, u := range []string{"px", "pt", "in", "mm", "cm", "em", "ex", "rem"} {
+		if strings.HasSuffix(s, u) {
+			unit = u
+			s = strings.TrimSuffix(s, u)
+			break
+		}
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, false
+	}
+	switch unit {
+	case "", "px":
+		return v, true
+	case "pt":
+		return v * 96 / 72, true
+	case "in":
+		return v * 96, true
+	case "mm":
+		return v * 96 / 25.4, true
+	case "cm":
+		return v * 96 / 2.54, true
+	}
+	return 0, false // em/ex/rem need font metrics; unsupported
+}
+
+// Config returns the intrinsic size of the SVG in px, following
+// the replaced-element sizing rules: absolute width/height win,
+// a single absolute side derives the other from the viewBox
+// ratio, a lone viewBox gives its own size, and with neither the
+// CSS default of 300x150 applies.
+func Config(data []byte) (w, h int, ok bool) {
+	attrs, found := rootAttrs(data)
+	if !found {
+		return 0, 0, false
+	}
+	var vbW, vbH float64
+	if vb, present := attrs["viewBox"]; present {
+		parts := strings.Fields(strings.ReplaceAll(vb, ",", " "))
+		if len(parts) == 4 {
+			minX, e1 := strconv.ParseFloat(parts[0], 64)
+			minY, e2 := strconv.ParseFloat(parts[1], 64)
+			w2, e3 := strconv.ParseFloat(parts[2], 64)
+			h2, e4 := strconv.ParseFloat(parts[3], 64)
+			if e1 == nil && e2 == nil && e3 == nil && e4 == nil && w2 > 0 && h2 > 0 &&
+				!math.IsInf(w2, 0) && !math.IsInf(h2, 0) {
+				_ = minX
+				_ = minY
+				vbW, vbH = w2, h2
+			}
+		}
+	}
+	wA, hasW := length(attrs["width"], vbW)
+	hA, hasH := length(attrs["height"], vbH)
+	var fw, fh float64
+	switch {
+	case hasW && hasH:
+		fw, fh = wA, hA
+	case hasW && vbW > 0:
+		fw, fh = wA, wA*vbH/vbW
+	case hasH && vbW > 0:
+		fw, fh = hA*vbW/vbH, hA
+	case hasW:
+		fw, fh = wA, wA/2
+	case hasH:
+		fw, fh = hA*2, hA
+	case vbW > 0:
+		fw, fh = vbW, vbH
+	default:
+		fw, fh = 300, 150
+	}
+	w = int(fw + 0.5)
+	h = int(fh + 0.5)
+	if w < 1 {
+		w = 1
+	}
+	if h < 1 {
+		h = 1
+	}
+	return w, h, true
+}
+
+// Rasterize draws the SVG into a new RGBA image of w x h px.
+// The SVG's viewBox (or its own width/height) is scaled to fill
+// the target, matching how an <img> box is filled. A panic from
+// the rasterizer on hostile input is reported as an error so one
+// bad image cannot abort a whole conversion.
+func Rasterize(data []byte, w, h int) (img *image.RGBA, err error) {
+	if w < 1 || h < 1 {
+		return nil, errors.New("svgimg: invalid raster size")
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			img = nil
+			err = fmt.Errorf("svgimg: rasterizer panic: %v", r)
+		}
+	}()
+	icon, err := oksvg.ReadIconStream(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	icon.SetTarget(0, 0, float64(w), float64(h))
+	img = image.NewRGBA(image.Rect(0, 0, w, h))
+	scanner := rasterx.NewScannerGV(w, h, img, img.Bounds())
+	dasher := rasterx.NewDasher(w, h, scanner)
+	icon.Draw(dasher, 1.0)
+	return img, nil
+}
+
+// Decode rasterizes the SVG at its intrinsic size, mirroring
+// image.Decode for callers that do not pick a size.
+func Decode(data []byte) (image.Image, error) {
+	w, h, ok := Config(data)
+	if !ok {
+		return nil, errors.New("svgimg: cannot read the SVG size")
+	}
+	return Rasterize(data, w, h)
+}
+
+// ConfigOf returns the pixel size of an image in any format the
+// engine supports: SVG via Config, raster formats via
+// image.DecodeConfig. It is the SVG-aware replacement for calling
+// image.DecodeConfig directly.
+func ConfigOf(data []byte) (int, int, bool) {
+	w, h, err := ConfigOfErr(data)
+	return w, h, err == nil
+}
+
+// ConfigOfErr is ConfigOf with the underlying error, for callers
+// that report why an image was rejected.
+func ConfigOfErr(data []byte) (int, int, error) {
+	if IsSVG(data) {
+		w, h, ok := Config(data)
+		if !ok {
+			return 0, 0, errors.New("svgimg: cannot parse the root <svg> element")
+		}
+		return w, h, nil
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return 0, 0, err
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 {
+		return 0, 0, errors.New("svgimg: image has no size")
+	}
+	return cfg.Width, cfg.Height, nil
+}
+
+// DecodeOf decodes an image in any supported format: SVG is
+// rasterized at its intrinsic size, raster formats go through
+// image.Decode. It is the SVG-aware replacement for image.Decode.
+func DecodeOf(data []byte) (image.Image, error) {
+	if IsSVG(data) {
+		return Decode(data)
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
+	return img, err
+}

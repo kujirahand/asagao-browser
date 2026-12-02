@@ -16,6 +16,7 @@ import (
 	"github.com/kujirahand/html2pdf-go/internal/filex"
 	"github.com/kujirahand/html2pdf-go/internal/layout"
 	"github.com/kujirahand/html2pdf-go/internal/pdf"
+	"github.com/kujirahand/html2pdf-go/internal/svgimg"
 	"github.com/kujirahand/html2pdf-go/internal/text"
 )
 
@@ -208,11 +209,12 @@ func (r *renderer) loadImage(src, dir, key string) (*pdf.Image, error) {
 	if err != nil {
 		return nil, fmt.Errorf("render: read image: %w", err)
 	}
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return nil, fmt.Errorf("render: decode image %s: %w", label, err)
+	cw, ch, cerr := svgimg.ConfigOfErr(data)
+	if cerr != nil {
+		return nil, fmt.Errorf("render: decode image %s: %w", label, cerr)
 	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxImageDim || cfg.Height > maxImageDim ||
+	cfg := image.Config{Width: cw, Height: ch}
+	if cfg.Width > maxImageDim || cfg.Height > maxImageDim ||
 		cfg.Width*cfg.Height > maxImagePixels {
 		return nil, fmt.Errorf("render: image %s too large (%dx%d)", label, cfg.Width, cfg.Height)
 	}
@@ -220,7 +222,7 @@ func (r *renderer) loadImage(src, dir, key string) (*pdf.Image, error) {
 		return nil, fmt.Errorf("render: image %s exceeds the total image budget of %d pixels", label, maxTotalImagePixels)
 	}
 	if !bytes.HasPrefix(data, pngSignature) {
-		decoded, _, err := image.Decode(bytes.NewReader(data))
+		decoded, err := svgimg.DecodeOf(data)
 		if err != nil {
 			return nil, fmt.Errorf("render: decode image %s: %w", label, err)
 		}

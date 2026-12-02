@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -36,6 +37,7 @@ import (
 	"github.com/kujirahand/html2pdf-go/internal/fontcfg"
 	"github.com/kujirahand/html2pdf-go/internal/layout"
 	"github.com/kujirahand/html2pdf-go/internal/scripting"
+	"github.com/kujirahand/html2pdf-go/internal/svgimg"
 	"github.com/kujirahand/html2pdf-go/internal/text"
 	"github.com/kujirahand/html2pdf-go/internal/warn"
 	"github.com/kujirahand/html2pdf-go/internal/webstorage"
@@ -261,7 +263,8 @@ func (r *Renderer) Layout(p *Parsed) (*Document, error) {
 
 	canvas := canvasColor(doc, styles)
 	b := &builder{fonts: fonts, rootDir: baseDir, canvas: canvas,
-		glyphs: map[glyphKey][]text.Segment{}, images: map[string]paint.ImageOp{}}
+		glyphs: map[glyphKey][]text.Segment{}, images: map[string]paint.ImageOp{},
+		svgSrc: map[string]svgSource{}}
 	out := &Document{Targets: map[string]Target{}, DOM: doc, Session: p.Session, Background: canvas}
 	for i, p := range pages {
 		gp, err := b.record(p)
@@ -285,12 +288,20 @@ type glyphKey struct {
 	gid  uint16
 }
 
+// svgSource caches an SVG's bytes and intrinsic size so repeat
+// uses at other display sizes do not re-read the file.
+type svgSource struct {
+	data []byte
+	w, h int
+}
+
 type builder struct {
 	fonts   *text.FontSet
 	rootDir string
 	canvas  color.NRGBA
 	glyphs  map[glyphKey][]text.Segment
 	images  map[string]paint.ImageOp
+	svgSrc  map[string]svgSource
 	clips   []clip.Stack
 }
 
@@ -628,7 +639,39 @@ func (b *builder) textItem(ops *op.Ops, it layout.TextItem) {
 	}
 }
 
-func (b *builder) loadImageOp(src, dir string) (paint.ImageOp, int, int, bool) {
+// svgRasterSize picks the rasterization size for an SVG shown
+// at hintW x hintH pt: at least the intrinsic size and at least
+// twice the display size in px (1 pt = 1/72 in, 1 px = 1/96 in),
+// at most 2048 px a side, so an enlarged SVG stays sharp without
+// unbounded memory.
+func svgRasterSize(cw, ch int, hintW, hintH float64) (int, int) {
+	tw, th := cw, ch
+	if hintW > 0 && hintH > 0 {
+		if dw := int(hintW * 96 / 72 * 2); dw > tw {
+			tw = dw
+		}
+		if dh := int(hintH * 96 / 72 * 2); dh > th {
+			th = dh
+		}
+	}
+	if tw > 2048 {
+		th = th * 2048 / tw
+		tw = 2048
+	}
+	if th > 2048 {
+		tw = tw * 2048 / th
+		th = 2048
+	}
+	if tw < 1 {
+		tw = 1
+	}
+	if th < 1 {
+		th = 1
+	}
+	return tw, th
+}
+
+func (b *builder) loadImageOp(src, dir string, hintW, hintH float64) (paint.ImageOp, int, int, bool) {
 	key := src
 	if len(src) < 5 || !strings.EqualFold(src[:5], "data:") {
 		key = dir + "\x00" + src
@@ -637,19 +680,50 @@ func (b *builder) loadImageOp(src, dir string) (paint.ImageOp, int, int, bool) {
 		sz := io.Size()
 		return io, sz.X, sz.Y, true
 	}
-	data, isData, err := datauri.Decode(src)
-	if err != nil {
-		return paint.ImageOp{}, 0, 0, false
-	}
-	if !isData {
-		p := src
-		if !filepath.IsAbs(p) {
-			p = filepath.Join(dir, p)
-		}
-		data, err = filex.ReadUnder(b.rootDir, p, 64<<20, false)
+	var data []byte
+	if sv, ok := b.svgSrc[key]; ok {
+		data = sv.data
+	} else {
+		var isData bool
+		var err error
+		data, isData, err = datauri.Decode(src)
 		if err != nil {
 			return paint.ImageOp{}, 0, 0, false
 		}
+		if !isData {
+			p := src
+			if !filepath.IsAbs(p) {
+				p = filepath.Join(dir, p)
+			}
+			data, err = filex.ReadUnder(b.rootDir, p, 64<<20, false)
+			if err != nil {
+				return paint.ImageOp{}, 0, 0, false
+			}
+		}
+	}
+	if svgimg.IsSVG(data) {
+		cw, ch, ok := svgimg.Config(data)
+		if !ok {
+			return paint.ImageOp{}, 0, 0, false
+		}
+		if b.svgSrc == nil {
+			b.svgSrc = map[string]svgSource{}
+		}
+		b.svgSrc[key] = svgSource{data: data, w: cw, h: ch}
+		tw, th := svgRasterSize(cw, ch, hintW, hintH)
+		skey := key + "\x00svg" + strconv.Itoa(tw) + "x" + strconv.Itoa(th)
+		if io, ok := b.images[skey]; ok {
+			sz := io.Size()
+			return io, sz.X, sz.Y, true
+		}
+		img, err := svgimg.Rasterize(data, tw, th)
+		if err != nil {
+			return paint.ImageOp{}, 0, 0, false
+		}
+		io := paint.NewImageOp(img)
+		b.images[skey] = io
+		sz := io.Size()
+		return io, sz.X, sz.Y, true
 	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
@@ -662,7 +736,7 @@ func (b *builder) loadImageOp(src, dir string) (paint.ImageOp, int, int, bool) {
 }
 
 func (b *builder) imageItem(ops *op.Ops, src, dir string, x, y, w, h float64) {
-	io, iw, ih, ok := b.loadImageOp(src, dir)
+	io, iw, ih, ok := b.loadImageOp(src, dir, w, h)
 	if !ok || iw == 0 || ih == 0 || w <= 0 || h <= 0 {
 		return
 	}

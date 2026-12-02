@@ -1,11 +1,11 @@
 package layout
 
 import (
-	"bytes"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
+	"io"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -15,6 +15,7 @@ import (
 	"github.com/kujirahand/html2pdf-go/internal/datauri"
 	"github.com/kujirahand/html2pdf-go/internal/dom"
 	"github.com/kujirahand/html2pdf-go/internal/filex"
+	"github.com/kujirahand/html2pdf-go/internal/svgimg"
 	"github.com/kujirahand/html2pdf-go/internal/text"
 )
 
@@ -32,6 +33,11 @@ const (
 // unbounded CPU and transient memory, even though the render stage caps
 // its own total at maxTotalImagePixels. A variable so tests can lower it.
 var maxLayoutImageDecodePixels = 100_000_000
+
+// maxSVGFileBytes bounds how much of an SVG file layout reads to
+// size it (renderers cap image files at 64 MiB the same way). A
+// var so tests can shrink it.
+var maxSVGFileBytes = 64 << 20
 
 // tryDecodeBudget charges pixels against the shared full-decode budget
 // (Options.imgDecode) and reports whether a full decode of that many
@@ -199,16 +205,16 @@ func (l *layouter) loadImage(src string) (string, *imgInfo) {
 		imageReadCount.Add(1)
 		info := &imgInfo{}
 		if err == nil {
-			if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil && cfg.Width > 0 && cfg.Height > 0 &&
-				cfg.Width <= maxImageDim && cfg.Height <= maxImageDim &&
-				cfg.Width*cfg.Height <= maxImagePixels {
-				info = &imgInfo{w: cfg.Width, h: cfg.Height, ok: true}
+			if w, h, ok := svgimg.ConfigOf(data); ok &&
+				w <= maxImageDim && h <= maxImageDim &&
+				w*h <= maxImagePixels {
+				info = &imgInfo{w: w, h: h, ok: true}
 			}
 		}
 		decodeFailed := !info.ok
 		if info.ok && l.opt.Warn != nil {
 			if l.tryDecodeBudget(info.w * info.h) {
-				_, _, err := image.Decode(bytes.NewReader(data))
+				_, err := svgimg.DecodeOf(data)
 				decodeFailed = err != nil
 			} else {
 				l.opt.Warn.Add("image-decode-budget", "budget", "image validation skipped: layout decode budget exhausted")
@@ -260,20 +266,74 @@ func (l *layouter) loadImage(src string) (string, *imgInfo) {
 	}
 	imageReadCount.Add(1)
 	if f, err := filex.OpenUnder(root, resolved, l.opt.AllowExternalFiles); err == nil {
-		if cfg, _, err := image.DecodeConfig(f); err == nil && cfg.Width > 0 && cfg.Height > 0 &&
-			cfg.Width <= maxImageDim && cfg.Height <= maxImageDim &&
-			cfg.Width*cfg.Height <= maxImagePixels {
-			info = &imgInfo{w: cfg.Width, h: cfg.Height, ok: true}
-		}
-		if info.ok && l.opt.Warn != nil {
-			if l.tryDecodeBudget(info.w * info.h) {
-				if _, err := f.Seek(0, 0); err != nil {
-					l.opt.Warn.Add("image-decode", src, "unusable image: "+src)
-				} else if _, _, err := image.Decode(f); err != nil {
-					l.opt.Warn.Add("image-decode", src, "unusable image: "+src)
+		// SVG sizing needs the document text, not a header sniff.
+		// Read the start in chunks while it could still be an SVG
+		// prolog (a long comment or DOCTYPE must not push the
+		// <svg tag out of the sniff window); once it is known to
+		// be an SVG, read the rest, bounded by maxSVGFileBytes.
+		// Raster formats keep the streaming path below.
+		var head []byte
+		chunk := make([]byte, 4096)
+		isSVG := false
+		for {
+			n, rerr := f.Read(chunk)
+			if n > 0 {
+				head = append(head, chunk[:n]...)
+				if svgimg.IsSVG(head) {
+					isSVG = true
+					break
 				}
-			} else {
-				l.opt.Warn.Add("image-decode-budget", "budget", "image validation skipped: layout decode budget exhausted")
+				if !svgimg.CouldBeSVG(head) || len(head) >= maxSVGFileBytes {
+					break
+				}
+			}
+			if rerr != nil {
+				break
+			}
+		}
+		if isSVG {
+			data := head
+			if len(data) < maxSVGFileBytes {
+				rest, _ := io.ReadAll(io.LimitReader(f, int64(maxSVGFileBytes-len(data))))
+				data = append(data, rest...)
+			}
+			if w, h, ok := svgimg.ConfigOf(data); ok &&
+				w <= maxImageDim && h <= maxImageDim &&
+				w*h <= maxImagePixels {
+				info = &imgInfo{w: w, h: h, ok: true}
+			}
+			if info.ok && l.opt.Warn != nil {
+				if l.tryDecodeBudget(info.w * info.h) {
+					if _, err := svgimg.DecodeOf(data); err != nil {
+						l.opt.Warn.Add("image-decode", src, "unusable image: "+src)
+					}
+				} else {
+					l.opt.Warn.Add("image-decode-budget", "budget", "image validation skipped: layout decode budget exhausted")
+				}
+			}
+			f.Close()
+			l.imgs[key] = info
+			if !info.ok {
+				l.opt.Warn.Add("image-decode", src, "unusable image: "+src)
+			}
+			return src, info
+		}
+		if _, err := f.Seek(0, 0); err == nil {
+			if cfg, _, err := image.DecodeConfig(f); err == nil && cfg.Width > 0 && cfg.Height > 0 &&
+				cfg.Width <= maxImageDim && cfg.Height <= maxImageDim &&
+				cfg.Width*cfg.Height <= maxImagePixels {
+				info = &imgInfo{w: cfg.Width, h: cfg.Height, ok: true}
+			}
+			if info.ok && l.opt.Warn != nil {
+				if l.tryDecodeBudget(info.w * info.h) {
+					if _, err := f.Seek(0, 0); err != nil {
+						l.opt.Warn.Add("image-decode", src, "unusable image: "+src)
+					} else if _, _, err := image.Decode(f); err != nil {
+						l.opt.Warn.Add("image-decode", src, "unusable image: "+src)
+					}
+				} else {
+					l.opt.Warn.Add("image-decode-budget", "budget", "image validation skipped: layout decode budget exhausted")
+				}
 			}
 		}
 		f.Close()
