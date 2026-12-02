@@ -1,6 +1,9 @@
 package layout
 
-import "github.com/kujirahand/html2pdf-go/internal/css"
+import (
+	"github.com/kujirahand/html2pdf-go/internal/css"
+	"github.com/kujirahand/html2pdf-go/internal/dom"
+)
 
 // reserveBackground reserves primitive slots that sit behind an element's
 // content: the background color, then the background image. imageSlot is -1
@@ -17,13 +20,15 @@ func (l *layouter) reserveBackground(st *css.Style) (colorSlot, imageSlot int) {
 
 // finishBackground writes the background color and image into slots reserved
 // by reserveBackground. box is the border box; bm supplies the border widths
-// that inset the padding box (the positioning area).
-func (l *layouter) finishBackground(st *css.Style, colorSlot, imageSlot int, boxX, boxY, boxW, boxH float64, bm boxm, rx, ry [4]float64) {
+// that inset the padding box (the positioning area). n is the element the
+// background belongs to, recorded as the source of the primitives.
+func (l *layouter) finishBackground(n *dom.Node, st *css.Style, colorSlot, imageSlot int, boxX, boxY, boxW, boxH float64, bm boxm, rx, ry [4]float64) {
 	if st.BackgroundColor != nil && boxH > 0 && boxW > 0 {
-		l.prims[colorSlot] = prim{kind: pFill, x: boxX, y: boxY, w: boxW, h: boxH, color: *st.BackgroundColor, rx: rx, ry: ry}
+		l.prims[colorSlot] = prim{kind: pFill, x: boxX, y: boxY, w: boxW, h: boxH, color: *st.BackgroundColor, rx: rx, ry: ry, from: n}
 	}
 	if imageSlot >= 0 {
 		if p, ok := l.imagePrim(st, boxX, boxY, boxW, boxH, bm, rx, ry); ok {
+			p.from = n
 			l.prims[imageSlot] = p
 		}
 	}
@@ -31,12 +36,13 @@ func (l *layouter) finishBackground(st *css.Style, colorSlot, imageSlot int, box
 
 // emitBackground paints a background in place. Use it when the background is
 // emitted immediately before the element's own content (table cells).
-func (l *layouter) emitBackground(st *css.Style, boxX, boxY, boxW, boxH float64, bm boxm, rx, ry [4]float64) {
+func (l *layouter) emitBackground(n *dom.Node, st *css.Style, boxX, boxY, boxW, boxH float64, bm boxm, rx, ry [4]float64) {
 	if st.BackgroundColor != nil && boxH > 0 && boxW > 0 {
-		l.emit(prim{kind: pFill, x: boxX, y: boxY, w: boxW, h: boxH, color: *st.BackgroundColor, rx: rx, ry: ry})
+		l.emit(prim{kind: pFill, x: boxX, y: boxY, w: boxW, h: boxH, color: *st.BackgroundColor, rx: rx, ry: ry, from: n})
 	}
 	if st.BackgroundImage != "" || st.BackgroundGradient != nil {
 		if p, ok := l.imagePrim(st, boxX, boxY, boxW, boxH, bm, rx, ry); ok {
+			p.from = n
 			l.emit(p)
 		}
 	}

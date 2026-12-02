@@ -184,7 +184,7 @@ func (l *layouter) placeFloatHref(n *dom.Node, st *css.Style, x, y, cw float64, 
 		defer func() { l.noUnits--; l.floats, l.lastMB = saved, savedMB }()
 		if img != nil {
 			ix, iy := fx+bm.m[css.Left], fy+bm.m[css.Top]
-			l.emit(prim{kind: pImage, x: ix, y: iy, w: img.w, h: img.h, src: img.path, dir: img.dir})
+			l.emit(prim{kind: pImage, x: ix, y: iy, w: img.w, h: img.h, src: img.path, dir: img.dir, from: n})
 			if href != "" && img.w > 0 && img.h > 0 {
 				l.emit(prim{kind: pLink, x: ix, y: iy, w: img.w, h: img.h, text: href, node: linkNode})
 			}

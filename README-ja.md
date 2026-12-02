@@ -150,7 +150,9 @@ asagao-render page.html -format dom -o -        # スクリプト実行後の DO
   絵文字も通常のグリフとして描き、ページの背景は常に白です。
 - `-debug` を付けると、SVG の各アイテムを `<g data-item-index
   data-item-type>`（文字には `data-text` も）で包み、text と JSON の一覧
-  にはアイテムのフォームコントロールなどの詳細を加えます。
+  にはアイテムのフォームコントロールなどの詳細を加えます。アイテムの
+  元のソース行と要素パスは、SVG では `data-src-line` と `data-node-path`、
+  text 一覧では `@L<行> <パス>`、JSON では `source`（常に出力）として出ます。
 - ページはビューアと同じく、1 枚の連続したページとしてレイアウトします。
 
 `html2pdf` も `-format svg` で SVG を書き出せます（1 ページ 1 ファイルで

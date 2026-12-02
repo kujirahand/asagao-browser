@@ -79,6 +79,17 @@ type Page struct {
 // Item is a drawing command.
 type Item interface{ isItem() }
 
+// ItemSource says where in the HTML source an Item came from. It is
+// best-effort: items the layout cannot trace to an element carry none.
+type ItemSource struct {
+	// Line is the source line of the element's start tag; 0 if unknown.
+	Line int
+	// Tag is the element name and ID its id attribute (possibly empty).
+	Tag, ID string
+	// Path is the element path, such as /html/body/div[1]/p[2].
+	Path string
+}
+
 // TextItem draws Text with its baseline starting at (X, Y).
 type TextItem struct {
 	Text      string
@@ -92,6 +103,9 @@ type TextItem struct {
 	// Control is the form control this text is the label or content of;
 	// nil for ordinary text. It is not used when drawing.
 	Control *dom.Node
+	// Source is the element the text came from; the zero value when unknown. It
+	// is not used when drawing (likewise on every other item type).
+	Source ItemSource
 }
 
 // RectItem draws a rectangle; Fill and Stroke are optional.
@@ -107,6 +121,7 @@ type RectItem struct {
 	// nil for ordinary rectangles and for the control's frame. It is not
 	// used when drawing.
 	Control *dom.Node
+	Source  ItemSource
 }
 
 // LineItem draws a straight line. Style is "" or "solid" for a solid line,
@@ -115,6 +130,7 @@ type LineItem struct {
 	X1, Y1, X2, Y2, LineWidth float64
 	Color                     css.Color
 	Style                     string
+	Source                    ItemSource
 }
 
 // ImageItem draws the image at Src, a file path resolved against Dir or a
@@ -122,6 +138,7 @@ type LineItem struct {
 type ImageItem struct {
 	Src, Dir   string
 	X, Y, W, H float64
+	Source     ItemSource
 }
 
 // BackgroundImageItem paints Src (a file path resolved against Dir, or a
@@ -137,6 +154,7 @@ type BackgroundImageItem struct {
 	OriginX, OriginY float64
 	TileW, TileH     float64
 	RepeatX, RepeatY bool
+	Source           ItemSource
 }
 
 // GradientStopF is a resolved color stop: Pos is the fraction (0..1, not
@@ -160,6 +178,7 @@ type GradientItem struct {
 	GradW, GradH     float64
 	VX, VY, LineLen  float64
 	Stops            []GradientStopF
+	Source           ItemSource
 }
 
 // ClipItem starts a clip to the rectangle (X, Y, W, H), or with End set ends
@@ -168,6 +187,7 @@ type GradientItem struct {
 type ClipItem struct {
 	X, Y, W, H float64
 	End        bool
+	Source     ItemSource
 }
 
 func (ClipItem) isItem()            {}

@@ -203,25 +203,26 @@ func (r *renderer) page(p *layout.Page) []byte {
 type itemInfo struct {
 	typ, text string
 	control   string
+	source    layout.ItemSource
 }
 
 func (r *renderer) item(i int, it layout.Item) {
 	var info itemInfo
 	switch it := it.(type) {
 	case layout.TextItem:
-		info = itemInfo{typ: "text", text: it.Text}
+		info = itemInfo{typ: "text", text: it.Text, source: it.Source}
 		if it.Control != nil {
 			info.control = it.Control.Tag + "#" + it.Control.Attr["id"]
 		}
 	case layout.RectItem:
-		info = itemInfo{typ: "rect"}
+		info = itemInfo{typ: "rect", source: it.Source}
 		if it.Control != nil {
 			info.control = it.Control.Tag + "#" + it.Control.Attr["id"]
 		}
 	case layout.LineItem:
 		info = itemInfo{typ: "line"}
 	case layout.ImageItem:
-		info = itemInfo{typ: "image"}
+		info = itemInfo{typ: "image", source: it.Source}
 	case layout.BackgroundImageItem:
 		info = itemInfo{typ: "background"}
 	case layout.GradientItem:
@@ -239,6 +240,12 @@ func (r *renderer) item(i int, it layout.Item) {
 		}
 		if info.control != "" {
 			attrs += ` data-control="` + esc(info.control) + `"`
+		}
+		if s := info.source; s.Tag != "" {
+			if s.Line > 0 {
+				attrs += fmt.Sprintf(` data-src-line="%d"`, s.Line)
+			}
+			attrs += ` data-node-path="` + esc(s.Path) + `"`
 		}
 	}
 	// A clip start opens a group that outlives this item, so it carries the
