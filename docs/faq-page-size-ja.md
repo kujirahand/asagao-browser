@@ -5,9 +5,9 @@
 ## CLI で指定する
 
 ```sh
-html2pdf -page-size B5 in.html            # 名前で指定
-html2pdf -page-width 100 -page-height 148 in.html   # ミリメートル
-html2pdf -page-size A5 -landscape in.html # 幅と高さを入れ替え
+asagao render -format pdf -page-size B5 in.html            # 名前で指定
+asagao render -format pdf -page-width 100 -page-height 148 in.html   # ミリメートル
+asagao render -format pdf -page-size A5 -landscape in.html # 幅と高さを入れ替え
 ```
 
 使える名前は `A4`、`A5`、`A3`、`A6`、`B4`、`B5`、`B6`（JIS）、

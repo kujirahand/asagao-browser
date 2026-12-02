@@ -32,7 +32,7 @@ HTML・CSS・オプションの全一覧は
 ## ツールの使い方
 
 - [まとめて変換したい、標準入出力を使いたい、PNG で出したいときは？](faq-cli-ja.md)
-  — 一括変換、パイプ、`md2pdf`、PNG 出力。
+  — 一括変換、パイプ、Markdown 入力、PNG 出力。
 - [CSS が効かない、文字が豆腐になるときは？](faq-troubleshooting-ja.md)
   — `-warn` で無視された指定を確認し、`-verbose` でフォントの
   解決を見る。

@@ -15,7 +15,7 @@ plain Japanese documents work out of the box.
 ## Point at a folder of fonts
 
 ```sh
-html2pdf -font-dirs /path/to/fonts,/another/dir in.html
+asagao render -format pdf -font-dirs /path/to/fonts,/another/dir in.html
 ```
 
 Folders given with `-font-dirs` are searched first, then the
@@ -28,7 +28,7 @@ folder.
 ## Pin exact font files
 
 ```sh
-html2pdf -font MyFont-Regular.ttf -font-bold MyFont-Bold.ttf \
+asagao render -format pdf -font MyFont-Regular.ttf -font-bold MyFont-Bold.ttf \
   -font-italic MyFont-Italic.ttf \
   -font-bold-italic MyFont-BoldItalic.ttf in.html
 ```
@@ -42,7 +42,7 @@ no bold file, the regular face is used. From Go these are
 ## Check what was actually used
 
 ```sh
-html2pdf -verbose in.html
+asagao render -format pdf -verbose in.html
 ```
 
 prints the directories searched and the font chosen for each style

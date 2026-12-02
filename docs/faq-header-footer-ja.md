@@ -6,8 +6,8 @@
 描かれます。PDF でも PNG でも同じです。
 
 ```sh
-html2pdf -footer "{page} / {pages}" in.html
-html2pdf -header "{title}" -footer "{page}" in.html
+asagao render -format pdf -footer "{page} / {pages}" in.html
+asagao render -format pdf -header "{title}" -footer "{page}" in.html
 ```
 
 | プレースホルダ | 置き換わる内容 |
@@ -28,7 +28,7 @@ Go からは `Options.Header` と `Options.Footer` に同じ文字列を
 ため、余白を設定してください。
 
 ```sh
-html2pdf -margin 36 -margin-top 54 -margin-bottom 54 \
+asagao render -format pdf -margin 36 -margin-top 54 -margin-bottom 54 \
   -header "{title}" -footer "{page} / {pages}" in.html
 ```
 

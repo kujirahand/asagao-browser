@@ -1,8 +1,8 @@
-# Markdown to PDF (md2pdf)
+# Markdown to PDF (asagao render)
 
 [日本語版 / Japanese](markdown-ja.md)
 
-`md2pdf` converts a Markdown file into a PDF with the same engine as `html2pdf`. It accepts the same flags as `html2pdf` plus `-css` for an extra stylesheet. For the HTML and CSS the engine supports, see [reference.md](reference.md).
+`asagao render` converts a Markdown file into a PDF with the same engine as for HTML. An input is treated as Markdown by its file extension, and it accepts the same flags as for HTML plus `-css` for an extra stylesheet, for example `asagao render -css style.css README.md -o README.pdf`. For the HTML and CSS the engine supports, see [reference.md](reference.md).
 
 ## 1. Pipeline
 
@@ -56,7 +56,7 @@ body { font-size: 12pt; }
 | `![alt](path)` | `img`; relative paths resolve against `BaseDir` |
 | Raw HTML | passed through as-is |
 
-Markdown tables have a `thead`, which repeats on continuation pages by default. Pass `-repeat-thead=false` to `md2pdf` or set `Options.NoRepeatThead` to disable it.
+Markdown tables have a `thead`, which repeats on continuation pages by default. Pass `-repeat-thead=false` to `asagao render` or set `Options.NoRepeatThead` to disable it.
 
 ## 4. Code-block whitespace transform
 

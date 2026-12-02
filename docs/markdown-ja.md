@@ -1,8 +1,8 @@
-# Markdown から PDF へ（md2pdf）
+# Markdown から PDF へ（asagao render）
 
 [English](markdown.md)
 
-`md2pdf` は、`html2pdf` と同じエンジンで Markdown ファイルを PDF に変換します。フラグは `html2pdf` と共通で、追加のスタイルシートを指定する `-css` があります。エンジンが対応する HTML と CSS は [reference-ja.md](reference-ja.md) を参照してください。
+`asagao render` は、HTML と同じエンジンで Markdown ファイルを PDF に変換します。入力は拡張子で Markdown と判定され、フラグは HTML の場合と共通で、追加のスタイルシートを指定する `-css` があります（例: `asagao render -css style.css README.md -o README.pdf`）。エンジンが対応する HTML と CSS は [reference-ja.md](reference-ja.md) を参照してください。
 
 ## 1. 処理の流れ
 
@@ -56,7 +56,7 @@ body { font-size: 12pt; }
 | `![alt](path)` | `img`。相対パスは `BaseDir` を基準に解決 |
 | 生の HTML | そのまま通します |
 
-Markdown の表は `thead` を持ち、既定では継続ページに見出しが繰り返されます。`md2pdf` に `-repeat-thead=false` を指定するか、`Options.NoRepeatThead` を設定すると無効になります。
+Markdown の表は `thead` を持ち、既定では継続ページに見出しが繰り返されます。`asagao render` に `-repeat-thead=false` を指定するか、`Options.NoRepeatThead` を設定すると無効になります。
 
 ## 4. コードブロックの空白変換
 

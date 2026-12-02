@@ -9,7 +9,7 @@ Two flags tell you what happened.
 ## What was skipped: -warn
 
 ```sh
-html2pdf -warn in.html
+asagao render -format pdf -warn in.html
 ```
 
 reports, grouped and counted, on standard error:
@@ -39,7 +39,7 @@ and with `-verbose` to see which fonts were searched and chosen.
 Then either install a font that covers them, or point at one:
 
 ```sh
-html2pdf -font-dirs /path/to/fonts -verbose in.html
+asagao render -format pdf -font-dirs /path/to/fonts -verbose in.html
 ```
 
 See the [fonts FAQ](faq-fonts.md).

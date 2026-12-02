@@ -5,7 +5,7 @@
 ## 複数ファイルを一度に
 
 ```sh
-html2pdf a.html b.html c.html -o outdir/
+asagao render -format pdf a.html b.html c.html -o outdir/
 ```
 
 各入力が独立に変換されます。入力が複数のとき `-o` は既存の
@@ -21,24 +21,27 @@ html2pdf a.html b.html c.html -o outdir/
 `-` が標準入力 / 標準出力を表します。
 
 ```sh
-cat in.html | html2pdf - -o - > out.pdf
-html2pdf in.html -o - | lp -
+cat in.html | asagao render -format pdf - -o - > out.pdf
+asagao render -format pdf in.html -o - | lp -
 ```
 
 標準入力がパイプされているときは、入力を省略すると標準入力が
 読まれます。ちょっとした断片なら、ファイルなしでも変換できます。
 
 ```sh
-html2pdf -e '<h1>Hello</h1>' -o hello.pdf
+asagao render -format pdf -e '<h1>Hello</h1>' -o hello.pdf
 ```
 
 ## PDF ではなく PNG で
 
 ```sh
-html2pdf -o page.png in.html        # 拡張子で形式が決まる
-html2pdf -format png in.html
+asagao render -paged -o page.png in.html        # 拡張子で形式が決まる
+asagao render -paged -format png in.html
 ```
 
+`-paged` なしの PNG と SVG は、ビューアと同じ 1 枚の連続したページとして
+描かれます（`asagao render in.html` は `in.png` を書き出します）。ページ
+分割で出力するには `-paged` が必要です。`-paged` を付けると、
 PNG はページごとに1ファイル（`page-1.png`、`page-2.png`、…）を
 `-png-scale` の解像度（既定は 2 = 144 dpi）で書きます。複数
 ページの PNG は標準出力へは出せません。ヘッダー、フッター、
@@ -49,11 +52,12 @@ PNG はページごとに1ファイル（`page-1.png`、`page-2.png`、…）を
 
 ## Markdown
 
-`md2pdf` は同じフラグに加えて、既定の Markdown CSS の上に自分の
-スタイルシートを重ねる `-css file` が使えます。
+`asagao render` は、拡張子で Markdown と判定した入力に同じフラグが使え、
+加えて既定の Markdown CSS の上に自分のスタイルシートを重ねる `-css file`
+も使えます。
 
 ```sh
-md2pdf -css style.css README.md -o README.pdf
+asagao render -css style.css README.md -o README.pdf
 ```
 
 関連: [チュートリアル](tutorial-ja.md) と

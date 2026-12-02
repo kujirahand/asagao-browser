@@ -10,8 +10,8 @@
 単位はポイントです（72 pt = 1 インチ、約 25.4 mm）。
 
 ```sh
-html2pdf -margin 36 in.html                 # 四辺すべて
-html2pdf -margin 36 -margin-left 72 in.html # 左だけ広く
+asagao render -format pdf -margin 36 in.html                 # 四辺すべて
+asagao render -format pdf -margin 36 -margin-left 72 in.html # 左だけ広く
 ```
 
 `-margin-top`、`-margin-right`、`-margin-bottom`、`-margin-left`

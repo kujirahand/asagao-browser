@@ -43,6 +43,6 @@ just examples   # examples/ の全サンプルを examples/pdf/ に PDF 化
 個別に変換する場合は、各 CLI を直接使います。
 
 ```sh
-html2pdf examples/receipt.html -o receipt.pdf
-md2pdf examples/recipe-ja.md -o recipe.pdf
+asagao render examples/receipt.html -o receipt.pdf
+asagao render examples/recipe-ja.md -o recipe.pdf
 ```
