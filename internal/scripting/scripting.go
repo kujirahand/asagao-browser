@@ -76,8 +76,10 @@ type sessionImpl interface {
 // dynamically inserted scripts (inline ones run at once, external
 // ones are fetched and run), location (window.location,
 // document.location) and document.URL (read-only), navigator
-// (read-only), performance, localStorage / sessionStorage, and
-// XMLHttpRequest.
+// (read-only), performance, localStorage / sessionStorage,
+// XMLHttpRequest, and the basic Web Crypto surface (crypto with
+// getRandomValues, randomUUID and subtle.digest; the rest of
+// SubtleCrypto is not implemented).
 // Not supported: setInterval, fetch.
 //
 // The loop mutates the DOM from its own goroutine, so a host must not read

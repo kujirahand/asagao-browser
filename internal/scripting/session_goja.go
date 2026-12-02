@@ -51,6 +51,7 @@ type gojaSession struct {
 
 	// loop-owned
 	vm        *goja.Runtime
+	abHelper  goja.Callable // lazily built ArrayBuffer constructor (crypto)
 	b         *docBinding
 	docNode   *dom.Node // stands for document in the listener table
 	winNode   *dom.Node // stands for window in the listener table
@@ -185,6 +186,7 @@ func (s *gojaSession) install() {
 	s.installPerformance()
 	s.installStorage()
 	s.installXHR()
+	s.installCrypto()
 	s.installURL()
 
 	vm.Set("setTimeout", func(call goja.FunctionCall) goja.Value {
