@@ -90,6 +90,9 @@ type Style struct {
 
 	borderColorSet [4]bool
 	lhLen          *Length
+	// customs holds the node's resolved custom properties (--name),
+	// inherited from its parent and overridden by its own declarations.
+	customs map[string]string
 }
 
 // Bold reports whether the font weight is bold.
@@ -153,6 +156,7 @@ func inheritFrom(p *Style) *Style {
 	s.TextDecoration = p.TextDecoration
 	s.LineHeight = p.LineHeight
 	s.LineHeightPt = p.LineHeightPt
+	s.customs = p.customs
 	return s
 }
 

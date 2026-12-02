@@ -15,6 +15,7 @@ type compound struct {
 	tag     string // "" or "*" matches any element
 	classes []string
 	id      string
+	root    bool // :root, matching the document element
 	invalid bool // uses unsupported syntax (attribute, pseudo, ...)
 }
 
@@ -89,7 +90,11 @@ func parseDecls(s string) []decl {
 		if i < 0 {
 			continue
 		}
-		prop := strings.ToLower(strings.TrimSpace(part[:i]))
+		prop := strings.TrimSpace(part[:i])
+		if !strings.HasPrefix(prop, "--") {
+			// Custom property names are case-sensitive; others are not.
+			prop = strings.ToLower(prop)
+		}
 		val := strings.TrimSpace(part[i+1:])
 		if k := strings.Index(strings.ToLower(val), "!important"); k >= 0 {
 			val = strings.TrimSpace(val[:k])
@@ -224,6 +229,10 @@ func parseSelector(s string) selector {
 
 func parseCompound(s string) compound {
 	var c compound
+	if s == ":root" {
+		// The one pseudo-class this engine understands.
+		return compound{root: true}
+	}
 	if strings.ContainsAny(s, "[]:>+~()") {
 		c.invalid = true
 		return c
@@ -266,6 +275,9 @@ func parseCompound(s string) compound {
 func (c compound) matches(n *dom.Node) bool {
 	if c.invalid || n.IsText() {
 		return false
+	}
+	if c.root {
+		return n.Tag == "html"
 	}
 	if c.tag != "" && c.tag != "*" && c.tag != n.Tag {
 		return false
@@ -321,6 +333,9 @@ func (s selector) specificity() (int, int, int) {
 			a++
 		}
 		b += len(c.classes)
+		if c.root {
+			b++ // a pseudo-class counts as a class
+		}
 		if c.tag != "" && c.tag != "*" {
 			e++
 		}

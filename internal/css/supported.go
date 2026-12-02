@@ -164,12 +164,18 @@ func checkDecl(d decl, w *warn.Collector) {
 	if w == nil {
 		return
 	}
+	if strings.HasPrefix(d.prop, "--") {
+		return // custom properties take any value
+	}
 	check, ok := supported[d.prop]
 	if !ok {
 		w.Add("css-property", d.prop, "unsupported CSS property: "+d.prop)
 		return
 	}
 	v := strings.ToLower(strings.TrimSpace(d.val))
+	if strings.Contains(v, "var(") {
+		return // validated after substitution, at computed-value time
+	}
 	if !check(v) {
 		key := d.prop + ": " + v
 		w.Add("css-value", key, "unsupported CSS value: "+key)

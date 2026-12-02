@@ -35,11 +35,11 @@ func TestCanvasColor(t *testing.T) {
 			`<style>body { background: #228b22 }</style><p>x</p>`,
 			color.NRGBA{R: 0x22, G: 0x8b, B: 0x22, A: 0xff},
 		},
-		// The engine's cascade starts at body, so html rules never
-		// apply anywhere (not just here); the body color is used.
-		"html background not styled by the engine": {
+		// The cascade starts at the document element, so the root
+		// element's background wins over the body's, as CSS prescribes.
+		"html background wins over body": {
 			`<style>html { background-color: #111111 } body { background-color: #eeeeee }</style><p>x</p>`,
-			color.NRGBA{R: 0xee, G: 0xee, B: 0xee, A: 0xff},
+			color.NRGBA{R: 0x11, G: 0x11, B: 0x11, A: 0xff},
 		},
 		"transparent html falls through to body": {
 			`<style>html { background-color: transparent } body { background-color: #123456 }</style><p>x</p>`,
