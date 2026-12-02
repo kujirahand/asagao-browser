@@ -139,6 +139,29 @@ type BackgroundImageItem struct {
 	RepeatX, RepeatY bool
 }
 
+// GradientStopF is a resolved color stop: Pos is the fraction (0..1, not
+// clamped to that range) along the gradient line.
+type GradientStopF struct {
+	Pos   float64
+	Color css.Color
+}
+
+// GradientItem paints a CSS linear-gradient() background. It is clipped to the
+// border box (X, Y, W, H), with RadiusX and RadiusY matching the
+// background-color fill. The gradient itself spans the padding box
+// (GradX, GradY, GradW, GradH), which may differ from the clip, especially
+// when a box is split across pages. (VX, VY) is the unit direction of the
+// gradient line in page coordinates (y down) and LineLen its length; a point
+// p lies at fraction 0.5 + (p - center)·V / LineLen.
+type GradientItem struct {
+	X, Y, W, H       float64
+	RadiusX, RadiusY [4]float64
+	GradX, GradY     float64
+	GradW, GradH     float64
+	VX, VY, LineLen  float64
+	Stops            []GradientStopF
+}
+
 // ClipItem starts a clip to the rectangle (X, Y, W, H), or with End set ends
 // the innermost one. Frameset pages and pages with an iframe contain them,
 // always in pairs.
@@ -153,6 +176,7 @@ func (RectItem) isItem()            {}
 func (LineItem) isItem()            {}
 func (ImageItem) isItem()           {}
 func (BackgroundImageItem) isItem() {}
+func (GradientItem) isItem()        {}
 
 // Layout lays out doc using the computed styles and returns the pages.
 func Layout(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, opt Options) ([]*Page, error) {

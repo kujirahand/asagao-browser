@@ -29,9 +29,12 @@ type Style struct {
 	BackgroundColor *Color
 	// BackgroundImage is the first url() of background-image (a path or a
 	// data: URI). Empty means none. Not inherited.
-	BackgroundImage   string
-	BackgroundRepeatX bool // initial true (repeat)
-	BackgroundRepeatY bool
+	BackgroundImage string
+	// BackgroundGradient is the linear-gradient() of background-image, or
+	// nil. It excludes BackgroundImage. Not inherited.
+	BackgroundGradient *Gradient
+	BackgroundRepeatX  bool // initial true (repeat)
+	BackgroundRepeatY  bool
 	// BackgroundPosX and BackgroundPosY are the CSS background-position.
 	// A percentage aligns that fraction of the image with the same fraction
 	// of the padding box; other units are offsets from the left and top.
@@ -126,6 +129,7 @@ func defaultStyle() *Style {
 func (s *Style) resetBackground() {
 	s.BackgroundColor = nil
 	s.BackgroundImage = ""
+	s.BackgroundGradient = nil
 	s.BackgroundRepeatX = true
 	s.BackgroundRepeatY = true
 	s.BackgroundPosX = Length{Value: 0, Unit: UnitPercent}
@@ -832,6 +836,7 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.BackgroundColor = src.BackgroundColor
 	case "background-image":
 		s.BackgroundImage = src.BackgroundImage
+		s.BackgroundGradient = src.BackgroundGradient
 	case "background-repeat":
 		s.BackgroundRepeatX, s.BackgroundRepeatY = src.BackgroundRepeatX, src.BackgroundRepeatY
 	case "background-position":

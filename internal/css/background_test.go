@@ -98,7 +98,6 @@ func TestBackgroundWarnings(t *testing.T) {
 		kinds[v.Kind+":"+v.Key] = true
 	}
 	for _, k := range []string{
-		"css-value:background-image: linear-gradient(red, blue)",
 		"css-value:background-repeat: space",
 		"css-value:background: url(a.png), url(b.png)",
 	} {

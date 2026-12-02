@@ -346,7 +346,10 @@ type builder struct {
 	// emojiOps caches the image op of each color emoji bitmap.
 	emojiOps map[*text.EmojiGlyph]paint.ImageOp
 	svgSrc   map[string]svgSource
-	clips    []clip.Stack
+	// gradOps caches each linear gradient's rasterized image op, so
+	// redraws (scrolling, invalidation) do not rasterize it again.
+	gradOps map[string]paint.ImageOp
+	clips   []clip.Stack
 }
 
 // detectStandaloneImage reports whether data is a standalone image
@@ -548,6 +551,8 @@ func itemYRange(it layout.Item) (minY, maxY float64, ok bool) {
 		return it.Y, it.Y + it.H, true
 	case layout.BackgroundImageItem:
 		return it.Y, it.Y + it.H, true
+	case layout.GradientItem:
+		return it.Y, it.Y + it.H, true
 	default:
 		return 0, 0, false
 	}
@@ -614,6 +619,8 @@ func (b *builder) itemInBand(ops *op.Ops, it layout.Item, bandTop, bandBottom fl
 		b.imageItem(ops, it.Src, it.Dir, it.X, it.Y, it.W, it.H)
 	case layout.BackgroundImageItem:
 		b.backgroundItem(ops, it, bandTop, bandBottom)
+	case layout.GradientItem:
+		b.gradientItem(ops, it, bandTop, bandBottom)
 	case layout.ClipItem:
 		if it.End {
 			if n := len(b.clips); n > 0 {
@@ -1027,6 +1034,47 @@ func (b *builder) backgroundItem(ops *op.Ops, it layout.BackgroundImageItem, ban
 			break
 		}
 	}
+	st.Pop()
+}
+
+// gradientItem paints a linear-gradient background. The gradient area is
+// rasterized once into a bitmap (2px/pt, each side capped at 1024px) and
+// painted under the border-box clip, so rounded corners match the color fill.
+func (b *builder) gradientItem(ops *op.Ops, it layout.GradientItem, bandTop, bandBottom float64) {
+	if it.W <= 0 || it.H <= 0 || it.GradW <= 0 || it.GradH <= 0 {
+		return
+	}
+	if it.Y+it.H < bandTop || it.Y > bandBottom {
+		return
+	}
+	key := fmt.Sprintf("%v|%v|%v|%v|%v|%v", it.GradW, it.GradH, it.VX, it.VY, it.LineLen, it.Stops)
+	iop, ok := b.gradOps[key]
+	if !ok {
+		img := it.Bitmap(2, 1024)
+		if img == nil {
+			return
+		}
+		iop = paint.NewImageOp(img)
+		// The cache is bounded: past the cap a gradient is simply
+		// rasterized again on each draw instead of kept.
+		if len(b.gradOps) < 32 {
+			if b.gradOps == nil {
+				b.gradOps = map[string]paint.ImageOp{}
+			}
+			b.gradOps[key] = iop
+		}
+	}
+	var p clip.Path
+	p.Begin(ops)
+	roundedRectPath(&p, it.X, it.Y, it.W, it.H, it.RadiusX, it.RadiusY)
+	st := clip.Outline{Path: p.End()}.Op().Push(ops)
+	sz := iop.Size()
+	off := op.Affine(f32.Affine2D{}.Offset(f32.Pt(float32(it.GradX), float32(it.GradY)))).Push(ops)
+	sc := op.Affine(f32.Affine2D{}.Scale(f32.Pt(0, 0), f32.Pt(float32(it.GradW)/float32(sz.X), float32(it.GradH)/float32(sz.Y)))).Push(ops)
+	iop.Add(ops)
+	paint.PaintOp{}.Add(ops)
+	sc.Pop()
+	off.Pop()
 	st.Pop()
 }
 

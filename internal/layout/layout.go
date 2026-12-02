@@ -24,6 +24,7 @@ const (
 	pRoundStroke // rounded rectangle outline; x, y, w, h is the path, lw its width
 	pFrame       // iframe document: items relative to x, y, clipped to w x h
 	pBgImage     // background image clipped to the border box x, y, w, h
+	pGradient    // linear-gradient background clipped to the border box x, y, w, h
 	pControl     // form control: node, text is its Control.Kind; x, y, w, h its box
 	pLabel       // clickable text run of a <label>: node is the label; x, y, w, h its box
 )
@@ -53,6 +54,12 @@ type prim struct {
 	// top-left of one tile in flow coordinates; tw, th is the tile size.
 	ox, oy, tw, th float64
 	repX, repY     bool
+	// gx, gy, gw, gh are the gradient area (the padding box) of a pGradient,
+	// (vx, vy) the unit direction of the gradient line, lineLen its length
+	// and stops the resolved color stops. rx and ry clip it as for pBgImage.
+	gx, gy, gw, gh  float64
+	vx, vy, lineLen float64
+	stops           []GradientStopF
 	// style is the line style for pHLine and pVLine: "" or "solid",
 	// "dashed" or "dotted".
 	style string
@@ -532,7 +539,7 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 		l.emitDisclosureMarker(n.Parent, st, boxX+2, top+bm.b[css.Top]+bm.p[css.Top]+fs*0.55)
 	}
 	hasBorder := bm.b[css.Top]+bm.b[css.Right]+bm.b[css.Bottom]+bm.b[css.Left] > 0
-	hasBg := st.BackgroundColor != nil || st.BackgroundImage != ""
+	hasBg := st.BackgroundColor != nil || st.BackgroundImage != "" || st.BackgroundGradient != nil
 	// A bordered or filled box, or one with page-break-inside: avoid, that
 	// fits on one page is kept together. A taller box stays in pieces so
 	// pagination can split it instead of overflowing or looping.

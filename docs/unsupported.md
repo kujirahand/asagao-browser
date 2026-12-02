@@ -132,7 +132,7 @@ The authoritative list of supported properties is in `internal/css/supported.go`
 |---|---|
 | Opacity and visibility | `opacity`, `visibility` |
 | Shadows and outlines | `box-shadow`, `outline`, `outline-width`, `outline-style`, `outline-color`, `outline-offset` |
-| Background details | `background-attachment`, `background-clip`, `background-origin`, `background-blend-mode` (multiple layers, gradients, `background-repeat` `space` / `round`, and edge-offset `background-position` syntax are also unsupported) |
+| Background details | `background-attachment`, `background-clip`, `background-origin`, `background-blend-mode` (multiple layers, `radial-gradient` / `conic-gradient` / `repeating-*-gradient`, `background-size` / `background-position` / `background-repeat` on a `linear-gradient`, `background-repeat` `space` / `round`, and edge-offset `background-position` syntax are also unsupported) |
 | Border images | `border-image`, `border-image-source`, `border-image-slice`, `border-image-width`, `border-image-outset`, `border-image-repeat` |
 | Blending, filters, and masking | `mix-blend-mode`, `isolation`, `filter`, `backdrop-filter`, `mask`, `mask-image`, `mask-mode`, `mask-repeat`, `mask-position`, `mask-size`, `mask-origin`, `mask-clip`, `mask-composite` |
 | UI colors | `accent-color`, `color-scheme`, `caret-color` |
@@ -164,7 +164,7 @@ The authoritative list of supported properties is in `internal/css/supported.go`
 
 ### Related unsupported CSS syntax and features
 
-- **Custom properties and functions**: `--*`, `var()`, `min()`, `max()`, `clamp()`, `attr()`, `env()`, `linear-gradient()`, `radial-gradient()`, `conic-gradient()`
+- **Custom properties and functions**: `--*`, `var()`, `min()`, `max()`, `clamp()`, `attr()`, `env()`, `radial-gradient()`, `conic-gradient()`
 - **Cascade and keywords**: `!important` (stripped from values with no effect on priority), `inherit`, `initial`, `unset`, `revert`, `all`
 - **Selectors**: attribute selectors (`[type=text]`, etc.), pseudo-classes (`:hover`, `:focus`, `:first-child`, `:nth-child()`, `:not()`, `:is()`, `:where()`, `:has()`, etc.), pseudo-elements (`::before`, `::after`, `::placeholder`, `::backdrop`, etc.), combinators (`>`, `+`, `~`)
 - **At-rules**: `@media`, `@supports`, `@import`, `@font-face`, `@keyframes`, `@layer`, `@container`, `@property`, `@scope`, `@counter-style`, named `@page` rules and margin boxes (`@top-center`, etc.)
