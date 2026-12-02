@@ -57,18 +57,20 @@ type Style struct {
 	Width        *Length   // nil means auto
 	Height       *Length   // nil means auto; used by iframe, table cells, and images
 	// Flex container and item properties. None are inherited. FlexBasis is
-	// nil for auto (the item's width or content decides). FlexShrink
-	// defaults to 1, FlexGrow to 0.
-	FlexDirection  string // row, row-reverse, column or column-reverse
-	FlexWrap       string // nowrap, wrap or wrap-reverse
-	JustifyContent string // flex-start, flex-end, center, space-between, space-around or space-evenly
-	AlignItems     string // stretch, flex-start, flex-end, center or baseline
-	AlignSelf      string // auto, stretch, flex-start, flex-end, center or baseline
-	FlexGrow       float64
-	FlexShrink     float64
-	FlexBasis      *Length
-	RowGap         Length
-	ColumnGap      Length
+	// nil for auto (the item's width or content decides) and for content
+	// (FlexBasisContent set: the content decides, ignoring width).
+	// FlexShrink defaults to 1, FlexGrow to 0.
+	FlexDirection    string // row, row-reverse, column or column-reverse
+	FlexWrap         string // nowrap, wrap or wrap-reverse
+	JustifyContent   string // flex-start, flex-end, center, space-between, space-around or space-evenly
+	AlignItems       string // stretch, flex-start, flex-end, center or baseline
+	AlignSelf        string // auto, stretch, flex-start, flex-end, center or baseline
+	FlexGrow         float64
+	FlexShrink       float64
+	FlexBasis        *Length
+	FlexBasisContent bool
+	RowGap           Length
+	ColumnGap        Length
 	// PageBreakBefore forces a page break before the box.
 	// PageBreakAfter forces one after the box. PageBreakAfterAvoid keeps the
 	// end of the box with the following content when the two fit on one page.
@@ -515,16 +517,17 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 	case "flex":
 		s.setFlex(lv)
 	case "gap":
+		// The shorthand is atomic: one or two valid lengths, or the
+		// whole declaration is dropped.
 		parts := strings.Fields(lv)
-		if len(parts) >= 1 {
-			if l, ok := ParseLength(parts[0]); ok && l.Value >= 0 {
-				s.RowGap = l
-				s.ColumnGap = l
+		if len(parts) == 1 || len(parts) == 2 {
+			row, ok1 := gapLength(parts[0], parts[0])
+			col, ok2 := row, ok1
+			if len(parts) == 2 {
+				col, ok2 = gapLength(parts[1], parts[1])
 			}
-		}
-		if len(parts) >= 2 {
-			if l, ok := ParseLength(parts[1]); ok && l.Value >= 0 {
-				s.ColumnGap = l
+			if ok1 && ok2 {
+				s.RowGap, s.ColumnGap = row, col
 			}
 		}
 	case "row-gap":
@@ -636,15 +639,18 @@ func gapLength(lv, val string) (Length, bool) {
 	return l, ok && l.Value >= 0
 }
 
-// setFlexBasis applies a flex-basis value; auto and content clear the
-// basis so the item's width or content decides.
+// setFlexBasis applies a flex-basis value. auto clears the basis so
+// the item's width decides; content is kept distinct (the flag), since
+// it asks for the content size regardless of width.
 func (s *Style) setFlexBasis(lv, val string) {
 	switch lv {
-	case "auto", "content":
-		s.FlexBasis = nil
+	case "auto":
+		s.FlexBasis, s.FlexBasisContent = nil, false
+	case "content":
+		s.FlexBasis, s.FlexBasisContent = nil, true
 	default:
 		if l, ok := ParseLength(val); ok && l.Value >= 0 {
-			s.FlexBasis = &l
+			s.FlexBasis, s.FlexBasisContent = &l, false
 		}
 	}
 }
@@ -656,17 +662,18 @@ func (s *Style) setFlexBasis(lv, val string) {
 func (s *Style) setFlex(lv string) {
 	switch lv {
 	case "none":
-		s.FlexGrow, s.FlexShrink, s.FlexBasis = 0, 0, nil
+		s.FlexGrow, s.FlexShrink, s.FlexBasis, s.FlexBasisContent = 0, 0, nil, false
 		return
 	case "auto":
-		s.FlexGrow, s.FlexShrink, s.FlexBasis = 1, 1, nil
+		s.FlexGrow, s.FlexShrink, s.FlexBasis, s.FlexBasisContent = 1, 1, nil, false
 		return
 	case "initial":
-		s.FlexGrow, s.FlexShrink, s.FlexBasis = 0, 1, nil
+		s.FlexGrow, s.FlexShrink, s.FlexBasis, s.FlexBasisContent = 0, 1, nil, false
 		return
 	}
 	grow, shrink := -1.0, -1.0
 	var basis *Length
+	basisSeen, basisContent := false, false
 	for _, p := range strings.Fields(lv) {
 		if l, ok := ParseLength(p); ok && l.Unit == UnitNone && l.Value >= 0 {
 			if grow < 0 {
@@ -679,23 +686,24 @@ func (s *Style) setFlex(lv string) {
 			continue
 		}
 		if p == "auto" || p == "content" {
-			if basis != nil {
-				return
+			if basisSeen {
+				return // a second basis is invalid
 			}
-			basis = nil
+			basisSeen, basisContent = true, p == "content"
 			continue
 		}
 		if l, ok := ParseLength(p); ok && l.Value >= 0 {
-			if basis != nil {
+			if basisSeen {
 				return // a second basis is invalid
 			}
+			basisSeen = true
 			b := l
 			basis = &b
 			continue
 		}
 		return // unknown token: drop the whole declaration
 	}
-	if grow < 0 && basis == nil {
+	if grow < 0 && !basisSeen {
 		return
 	}
 	if grow < 0 {
@@ -704,12 +712,12 @@ func (s *Style) setFlex(lv string) {
 	if shrink < 0 {
 		shrink = 1
 	}
-	if basis == nil && lv != "" && !strings.Contains(lv, "auto") && !strings.Contains(lv, "content") {
+	if basis == nil && !basisSeen {
 		// A numeric-only shorthand (flex: 1) uses a zero basis.
 		zero := Length{0, UnitPercent}
 		basis = &zero
 	}
-	s.FlexGrow, s.FlexShrink, s.FlexBasis = grow, shrink, basis
+	s.FlexGrow, s.FlexShrink, s.FlexBasis, s.FlexBasisContent = grow, shrink, basis, basisContent
 }
 
 func (s *Style) applySide(prop, val string) {

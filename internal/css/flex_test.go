@@ -82,3 +82,29 @@ func TestFlexNotInherited(t *testing.T) {
 		t.Errorf("flex props leaked to child: %+v", p)
 	}
 }
+
+func TestFlexInvalidDeclarationsDropped(t *testing.T) {
+	// gap is atomic: an invalid component drops the whole declaration.
+	doc, styles := compute(t, `<style>p { gap: 8px; gap: 8px bogus }</style><p>x</p>`)
+	ps := styles.Style(find(doc.Body, "p"))
+	if ps.RowGap.Value != 8 || ps.ColumnGap.Value != 8 {
+		t.Errorf("invalid gap overwrote: row=%v col=%v, want 8/8", ps.RowGap.Value, ps.ColumnGap.Value)
+	}
+	doc, styles = compute(t, `<style>p { gap: 8px; gap: normal }</style><p>x</p>`)
+	ps = styles.Style(find(doc.Body, "p"))
+	if ps.RowGap.Value != 0 || ps.ColumnGap.Value != 0 {
+		t.Errorf("gap normal = %v/%v, want 0/0", ps.RowGap.Value, ps.ColumnGap.Value)
+	}
+	// A second basis token invalidates the flex shorthand.
+	doc, styles = compute(t, `<style>p { flex: 2; flex: 1 auto 100px }</style><p>x</p>`)
+	ps = styles.Style(find(doc.Body, "p"))
+	if ps.FlexGrow != 2 {
+		t.Errorf("double-basis flex applied: grow=%v, want 2 (unchanged)", ps.FlexGrow)
+	}
+	// flex-basis: content is distinct from auto.
+	doc, styles = compute(t, `<style>p { flex-basis: content }</style><p>x</p>`)
+	ps = styles.Style(find(doc.Body, "p"))
+	if !ps.FlexBasisContent || ps.FlexBasis != nil {
+		t.Errorf("basis content: content=%v basis=%v, want true/nil", ps.FlexBasisContent, ps.FlexBasis)
+	}
+}
