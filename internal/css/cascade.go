@@ -145,11 +145,22 @@ func ComputeStylesW(doc *dom.Document, stylesheetText []string, w *warn.Collecto
 				s.Height = &l
 			}
 		}
-		for _, rules := range [][]rule{uaRules, author} {
-			for _, m := range matchRules(rules, n) {
-				for _, d := range m.decls {
-					s.apply(d.prop, d.val, pfs)
-				}
+		for _, m := range matchRules(uaRules, n) {
+			for _, d := range m.decls {
+				s.apply(d.prop, d.val, pfs)
+			}
+		}
+		// HTML UA rule: dialog:not([open]) { display: none }, dialog[open] { display: block }.
+		if n.Tag == "dialog" {
+			if _, open := n.Attr["open"]; open {
+				s.Display = "block"
+			} else {
+				s.Display = "none"
+			}
+		}
+		for _, m := range matchRules(author, n) {
+			for _, d := range m.decls {
+				s.apply(d.prop, d.val, pfs)
 			}
 		}
 		if inline, ok := n.Attr["style"]; ok {
