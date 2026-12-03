@@ -60,6 +60,22 @@ func SubmitRequest(doc *dom.Document, loc string, btn *dom.Node, edits *form.Edi
 		cp.Click = map[*dom.Node]form.Point{btn: {X: click.X, Y: click.Y}}
 		edits = &cp
 	}
+	return submitBuild(doc, loc, f, btn, edits)
+}
+
+// SubmitForm builds the request for submitting the form f without a
+// submitter (element.submit(), implicit submission with no default
+// button). The same refusals as SubmitRequest apply.
+func SubmitForm(doc *dom.Document, loc string, f *dom.Node) (netload.Request, error) {
+	if f == nil || f.Tag != "form" {
+		return netload.Request{}, fmt.Errorf("%w: not a form", ErrUnsupportedSubmit)
+	}
+	return submitBuild(doc, loc, f, nil, &form.Edits{})
+}
+
+// submitBuild is the shared tail of SubmitRequest and SubmitForm:
+// build the submission and turn it into a netload.Request.
+func submitBuild(doc *dom.Document, loc string, f, btn *dom.Node, edits *form.Edits) (netload.Request, error) {
 	sub, err := form.Build(doc, loc, f, btn, edits)
 	if err != nil {
 		if errors.Is(err, form.ErrDialog) {
