@@ -190,7 +190,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | `td` | セル、padding 1px | |
 | `th` | セル、padding 1px、太字、中央寄せ | |
 | `caption` | — | 表の上に描画します。 |
-| `colgroup`, `col` | — | 無視されます。 |
+| `colgroup`, `col` | — | 列幅は有効です。`width` 属性と CSS の `width` が `span` とともに列幅の決定に使われます（セル側のより広い指定が優先）。幅以外の列単位のスタイルは適用されません。 |
 
 `table`・行グループ・`tr` の直下に置かれたテキストや、行以外の要素は描画されません。
 
@@ -457,7 +457,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 - フォントとテキスト: `font` ショートハンド、`letter-spacing`、`word-spacing`、`text-indent`、`text-transform`、`white-space`、`vertical-align`、`text-shadow`、`line-through` / `overline`、`justify`（両端揃え）、`widows`、`orphans`。
 - ボックス: `height`（`iframe`、`img`、および表セルの行高さの最小値を除く）、`min-width`、`max-width`、`min-height`、`max-height`、`box-sizing`、`overflow`、`outline`、`box-shadow`、`opacity`、`visibility`、`margin: auto` による中央寄せ。
 - レイアウト: `position`（`absolute`、`fixed`、`relative`、`sticky`）、`z-index`、grid、マルチカラム、`inline-block` の挙動。Flexbox は対応しています（プロパティ表を参照）が、`order`、`align-content`、column 方向の折り返し、正確な baseline 揃えは除きます。
-- 表: `border-collapse`、`border-spacing`、`cellspacing` / `cellpadding`、`colgroup` / `col`、セルの `vertical-align`、`table-layout`、セルの `border-radius`。
+- 表: `border-collapse`、`border-spacing`、`cellspacing` / `cellpadding`、セルの `vertical-align`、`table-layout`、セルの `border-radius`。
 - リスト: `list-style`、`list-style-type`、`ol` の `start`、独自マーカー。
 - 背景: `radial-gradient`、`conic-gradient`、および repeating 系のグラデーション、`linear-gradient` への `background-size` / `background-position` / `background-repeat` の適用、背景レイヤーの複数指定、`background-attachment`、`background-clip`、`background-origin`、`background-repeat` の `space` と `round`、`background-position` の端からのオフセット形式（`right 10px bottom 20px`）、インライン要素の背景画像。
 - セレクタとルール: 動的擬似クラス（`:hover` などは一致しません）、`:root`・`:first-child`・`:last-child`・`:only-child`・`:not()` 以外の擬似クラス、擬似要素、`@import`、`@page` のセレクタとマージンボックス（`:left`、`:right`、`:first`、`@top-center` など）、`@font-face`、`!important` による優先、`inherit` / `initial`。width と orientation 以外のメディア特徴と height 系の特徴は一致しません。

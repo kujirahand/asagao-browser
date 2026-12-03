@@ -150,6 +150,60 @@ func (s *pageSim) feed(u unit, avail float64) bool {
 	return broke
 }
 
+// tableColWidths returns the per-column width prescriptions of the
+// table's <colgroup> and <col> elements, in column order: fixed[i] is
+// an absolute width and pct[i] a percentage of the table width, -1
+// when the column prescribes neither. A colgroup with <col> children
+// contributes its columns (its own width and span are ignored, as
+// the HTML standard says); a colgroup without <col> children stands
+// for span columns of its own width. The width comes from the
+// computed style, which covers both CSS width and the width
+// attribute (a presentational hint in the cascade).
+func (l *layouter) tableColWidths(n *dom.Node, fs, cw float64) (fixed, pct []float64) {
+	spanOf := func(node *dom.Node) int {
+		if v, err := strconv.Atoi(node.Attr["span"]); err == nil && v > 1 {
+			return min(v, maxTableCols)
+		}
+		return 1
+	}
+	add := func(node *dom.Node) {
+		st := l.styles.Style(node)
+		f, p := -1.0, -1.0
+		if w := st.Width; w != nil {
+			if w.Unit == css.UnitPercent {
+				p = w.Value
+			} else {
+				f = w.Resolve(st.FontSize.Value, css.RootFontSize, cw)
+			}
+		}
+		for i, span := 0, spanOf(node); i < span; i++ {
+			fixed = append(fixed, f)
+			pct = append(pct, p)
+		}
+	}
+	for _, c := range n.Children {
+		switch c.Tag {
+		case "col":
+			add(c)
+		case "colgroup":
+			var cols []*dom.Node
+			for _, g := range c.Children {
+				if g.Tag == "col" {
+					cols = append(cols, g)
+				}
+			}
+			if len(cols) == 0 {
+				add(c)
+			} else {
+				for _, col := range cols {
+					add(col)
+				}
+			}
+		}
+	}
+	return fixed, pct
+}
+
 // table lays out a table box. Widths follow a simple algorithm: explicit
 // cell widths first, then the remaining columns get their max-content width
 // (surplus shared equally), shrinking towards min-content when space is short.
@@ -238,6 +292,14 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 	maxW := make([]float64, ncols)
 	for i := range fixed {
 		fixed[i], pct[i] = -1, -1
+	}
+	// Column widths prescribed by <colgroup>/<col> seed the same
+	// fixed/pct slots the cells feed; the wider prescription wins,
+	// as when several cells share a column.
+	colFixed, colPct := l.tableColWidths(n, fs, cw)
+	for i := 0; i < ncols && i < len(colFixed); i++ {
+		fixed[i] = max(fixed[i], colFixed[i])
+		pct[i] = max(pct[i], colPct[i])
 	}
 	for _, r := range rows {
 		for _, c := range r.cells {

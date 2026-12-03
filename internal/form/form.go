@@ -534,6 +534,21 @@ func Build(doc *dom.Document, base string, form, submitter *dom.Node, edits *Edi
 	if err != nil {
 		return Submission{}, err
 	}
+	// A <base href> in the document replaces the document URL as
+	// the base the action resolves against. Only http/https (or a
+	// scheme-less local) base is adopted: a javascript:, data: or
+	// file: base href must not become a submission target.
+	if doc != nil {
+		if href := doc.BaseHref(); href != "" {
+			if bu, err := url.Parse(href); err == nil {
+				resolved := baseURL.ResolveReference(bu)
+				switch resolved.Scheme {
+				case "http", "https", "":
+					baseURL = resolved
+				}
+			}
+		}
+	}
 	target := baseURL
 	if action != "" {
 		ref, err := url.Parse(action)
