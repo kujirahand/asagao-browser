@@ -68,7 +68,7 @@ func (l *layouter) flexContent(n *dom.Node, st *css.Style, x, y, cw float64) flo
 	// Items stay in DOM order even for row-reverse: flexPlaceLine
 	// measures positions from the main-start edge (the right there),
 	// which puts the first item at the right without reversing.
-	items := l.flexItems(n, st, cw)
+	items := l.flexItems(n, st, x, y, cw)
 	fs := st.FontSize.Value
 	colGap := st.ColumnGap.Resolve(fs, css.RootFontSize, cw)
 	rowGap := st.RowGap.Resolve(fs, css.RootFontSize, cw)
@@ -111,7 +111,7 @@ func (l *layouter) flexContent(n *dom.Node, st *css.Style, x, y, cw float64) flo
 // main-start edge). Column wrap is not supported. Item content keeps
 // its own pagination units.
 func (l *layouter) flexColumn(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
-	items := l.flexItems(n, st, cw)
+	items := l.flexItems(n, st, x, y, cw)
 	rev := st.FlexDirection == "column-reverse"
 	fs := st.FontSize.Value
 	rowGap := st.RowGap.Resolve(fs, css.RootFontSize, cw)
@@ -345,8 +345,9 @@ func flexLines(items []*flexItem, wrap string, cw, colGap float64) [][]*flexItem
 
 // flexItems collects the container's items in document order. Runs of
 // inline content become anonymous items; whitespace-only runs vanish, as
-// they do between blocks.
-func (l *layouter) flexItems(n *dom.Node, st *css.Style, cw float64) []*flexItem {
+// they do between blocks. x, y is the container's content-box origin,
+// used as the static position of out-of-flow children.
+func (l *layouter) flexItems(n *dom.Node, st *css.Style, x, y, cw float64) []*flexItem {
 	var items []*flexItem
 	var run []*dom.Node
 	flush := func() {
@@ -375,9 +376,10 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, cw float64) []*flexItem
 		}
 		if cs.Position == "absolute" || cs.Position == "fixed" {
 			// Out-of-flow children of a flex container are not flex
-			// items. flexItems has no position to offer as the static
-			// position, so 0,0 stands in; explicit insets are exact.
-			l.deferAbsolute(c, cs, 0, 0, cs.Position == "fixed")
+			// items. Their static position is approximated by the
+			// container's content-box origin; explicit insets are
+			// exact.
+			l.deferAbsolute(c, cs, x, y, cs.Position == "fixed")
 			continue
 		}
 		flush()

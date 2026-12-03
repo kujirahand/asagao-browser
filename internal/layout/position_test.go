@@ -2,7 +2,12 @@ package layout
 
 import (
 	"math"
+	"strings"
 	"testing"
+
+	"github.com/kujirahand/asagao-browser/internal/css"
+	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/text"
 )
 
 // posNear asserts two coordinates agree within half a point.
@@ -155,6 +160,52 @@ func TestAbsoluteChildOfFlexContainer(t *testing.T) {
 	posNear(t, "flex item 2 x", two.X, ctwo.X)
 	f := findItemText(t, got, "F")
 	posNear(t, "F.x", f.X, 6+3.75) // body margin + 5px against the container
+}
+
+// A fixed element inside a root-level absolutely positioned element
+// is deferred back into the root context during that context's own
+// flush; it must still be laid out, against the page.
+func TestFixedInsideAbsoluteAtRoot(t *testing.T) {
+	pages := run(t, `<div style="position:absolute;left:10px;top:10px">O<div style="position:fixed;left:20px;top:20px">F</div></div>`)
+	f := findItemText(t, textItems(pages), "F")
+	posNear(t, "F.x", f.X, 15) // 20px against the page, not 10px + 20px
+}
+
+func runContinuous(t *testing.T, src string) []*Page {
+	t.Helper()
+	fonts, err := text.LoadFontSet(nil, "", "", "", "")
+	if err != nil {
+		t.Skipf("no system font available: %v", err)
+	}
+	doc, err := dom.Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	styles := css.ComputeStyles(doc, doc.StylesheetText)
+	pages, err := Layout(doc, styles, fonts, Options{
+		PageWidth: 595.28, PageHeight: 841.89, BaseDir: "../../testdata", Continuous: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pages
+}
+
+// A relative shift is paint-only: however far it moves the drawing,
+// it must not grow the continuous page. An absolutely positioned box,
+// by contrast, does extend the page to cover it.
+func TestRelativeShiftDoesNotExtendContinuousPage(t *testing.T) {
+	pages := runContinuous(t, `<div style="position:relative;top:100000px">R</div><div>B</div>`)
+	if len(pages) != 1 {
+		t.Fatalf("pages = %d, want 1", len(pages))
+	}
+	if pages[0].Height > 2000 {
+		t.Errorf("page height = %.0f, want the flow height only (relative shift leaked into it)", pages[0].Height)
+	}
+	pages = runContinuous(t, `<div style="position:absolute;top:1000px">A</div>`)
+	if pages[0].Height < 750 {
+		t.Errorf("page height = %.0f, want it extended past 750 (1000px) for the absolute box", pages[0].Height)
+	}
 }
 
 // A positioned ancestor that comes from a class rule (not an inline

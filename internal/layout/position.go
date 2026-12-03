@@ -62,12 +62,32 @@ func (l *layouter) deferAbsolute(n *dom.Node, st *css.Style, staticX, staticY fl
 }
 
 // flushPosCtx lays out every element deferred to ctx. The caller
-// guarantees ctx.h is final.
+// guarantees ctx.h is final. It drains in batches: laying out a
+// root-level element can defer a position:fixed descendant back into
+// the root context, and that element belongs to this same flush.
 func (l *layouter) flushPosCtx(ctx *posCtx) {
-	pending := ctx.pending
-	ctx.pending = nil
-	for _, p := range pending {
-		l.layoutAbsolute(p, ctx)
+	for len(ctx.pending) > 0 {
+		pending := ctx.pending
+		ctx.pending = nil
+		start := len(l.prims)
+		for _, p := range pending {
+			l.layoutAbsolute(p, ctx)
+		}
+		l.trackAbsExtent(start)
+	}
+}
+
+// trackAbsExtent grows absBottom to cover the primitives emitted
+// since index start. Only out-of-flow content is tracked this way, so
+// ordinary flow (and relative shifts of it) never extends the page.
+func (l *layouter) trackAbsExtent(start int) {
+	for i := start; i < len(l.prims); i++ {
+		p := &l.prims[i]
+		b := p.y + p.h
+		if p.kind == pText {
+			b = p.y + p.size // text prims carry no height; the baseline plus a line is a safe bound
+		}
+		l.absBottom = max(l.absBottom, b)
 	}
 }
 
@@ -171,12 +191,11 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 	savedMB, savedFloats := l.lastMB, l.floats
 	l.lastMB, l.floats = 0, nil
 	l.noUnits++
-	ret := l.blockWH(p.n, p.st,
+	l.blockWH(p.n, p.st,
 		boxLeft-bm.m[css.Left], boxTop-bm.m[css.Top], ctx.w,
 		&contentW, heightOverride)
 	l.noUnits--
 	l.lastMB, l.floats = savedMB, savedFloats
-	l.absBottom = max(l.absBottom, ret-bm.m[css.Bottom])
 }
 
 // shiftPrims moves every primitive emitted since index start by
@@ -196,9 +215,6 @@ func (l *layouter) shiftPrims(start int, dx, dy float64) {
 		if p.kind == pGradient {
 			p.gx += dx
 			p.gy += dy
-		}
-		if p.h > 0 {
-			l.absBottom = max(l.absBottom, p.y+p.h)
 		}
 	}
 }

@@ -313,6 +313,8 @@ func (l *layouter) extendUnits(before int, top, bottom float64) {
 // scratch runs f and discards everything it emitted; used for measuring.
 func (l *layouter) scratch(f func()) {
 	np, nu, mk, nf := len(l.prims), len(l.units), l.marker, len(l.floats)
+	savedAbsBottom := l.absBottom
+	defer func() { l.absBottom = savedAbsBottom }()
 	// Absolutely positioned elements a measuring pass defers must not
 	// survive it: the real pass defers them again. The stack depth is
 	// balanced by blockWH's push/pop, so only the pending lengths of
@@ -674,6 +676,7 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 		l.emit(prim{kind: pControl, node: n, text: "summary", x: boxX, y: top, w: boxW, h: bottom - top, fs: fs})
 		l.emitDisclosureMarker(n.Parent, st, boxX+2, top+bm.b[css.Top]+bm.p[css.Top]+fs*0.55)
 	}
+	flushStart := len(l.prims)
 	if pctx != nil {
 		// The padding box is final now: lay out the deferred
 		// absolutely positioned descendants against it. This runs
@@ -686,6 +689,10 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	if st.Position == "relative" {
 		if dx, dy := l.relativeShift(st, cw); dx != 0 || dy != 0 {
 			l.shiftPrims(primStart, dx, dy)
+			// The shifted out-of-flow descendants move with the
+			// box; re-track their extent at the new position. The
+			// box's own in-flow drawing never extends the page.
+			l.trackAbsExtent(flushStart)
 		}
 	}
 	hasBorder := bm.b[css.Top]+bm.b[css.Right]+bm.b[css.Bottom]+bm.b[css.Left] > 0
