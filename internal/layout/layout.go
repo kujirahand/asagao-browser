@@ -123,6 +123,10 @@ type layouter struct {
 	// pages grow to cover positioned content.
 	posStack  []*posCtx
 	absRanges [][2]int
+	// relStack holds the containing-block heights used to resolve
+	// percentage relative offsets (see position.go); every blockWH
+	// pushes one context for its children and finalizes it on close.
+	relStack []*cbCtx
 	// vp is the viewport of the document being laid out, taken from
 	// the Computed; viewport units resolve against it.
 	vp css.Viewport
@@ -325,6 +329,10 @@ func (l *layouter) scratch(f func()) {
 	for i, ctx := range l.posStack {
 		pending[i] = len(ctx.pending)
 	}
+	relPending := make([]int, len(l.relStack))
+	for i, ctx := range l.relStack {
+		relPending[i] = len(ctx.pending)
+	}
 	f()
 	l.prims, l.units, l.markers, l.insideMarker = l.prims[:np], l.units[:nu], mk, imk
 	if len(l.floats) >= nf {
@@ -333,6 +341,11 @@ func (l *layouter) scratch(f func()) {
 	for i, n := range pending {
 		if i < len(l.posStack) {
 			l.posStack[i].pending = l.posStack[i].pending[:n]
+		}
+	}
+	for i, n := range relPending {
+		if i < len(l.relStack) {
+			l.relStack[i].pending = l.relStack[i].pending[:n]
 		}
 	}
 }
@@ -570,6 +583,10 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	// primStart marks where this box's drawing begins, so a relative
 	// box can shift everything it emitted once its size is known.
 	primStart := len(l.prims)
+	// This box is the containing block of its children: their
+	// percentage relative offsets resolve against its height, which
+	// is known only when the box closes (see finalizeCbCtx).
+	ownCb := l.pushCbCtx()
 	fs := st.FontSize.Value
 	bm := l.boxMetrics(st, cw)
 	var contentW float64
@@ -720,8 +737,9 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	}
 	// Inline-level position:relative boxes inside this block shift
 	// only their own drawing; blockWH's range shift below cannot see
-	// them individually.
-	l.applyInlineRelative(primStart, n, cw)
+	// them individually. The shift is deferred to this box's
+	// finalizeCbCtx, when its height (the percentage base) is known.
+	ownCb.pending = append(ownCb.pending, relPending{start: primStart, node: n, cw: cw})
 	if pctx != nil {
 		// The padding box is final now: lay out the deferred
 		// absolutely positioned descendants against it. This runs
@@ -735,10 +753,15 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 		l.emit(prim{kind: pBox, node: n, x: boxX, y: boxTop, w: boxW, h: bottom - boxTop,
 			lw: bm.b[css.Left] + bm.b[css.Right], base: bm.b[css.Top] + bm.b[css.Bottom]})
 	}
+	// The box's height is final: resolve the deferred relative
+	// shifts of everything inside it, then defer this box's own
+	// relative shift to its containing block, whose height may not
+	// be known yet either.
+	l.popCbCtx()
+	ownCb.h, ownCb.definite = l.cbHeight(st, bm, heightOverride)
+	l.applyRelPending(ownCb)
 	if st.Position == "relative" {
-		if dx, dy := l.relativeShift(st, cw); dx != 0 || dy != 0 {
-			l.shiftPrims(primStart, dx, dy)
-		}
+		l.deferRelative(primStart, st, cw)
 	}
 	hasBorder := bm.b[css.Top]+bm.b[css.Right]+bm.b[css.Bottom]+bm.b[css.Left] > 0
 	hasBg := st.BackgroundColor != nil || st.BackgroundImage != "" || st.BackgroundGradient != nil
@@ -866,6 +889,7 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 		l.pendingID = "" // an empty element's id never crosses into another run
 		for _, c := range run {
 			l.placeInlineFloats(c, x, y, cw)
+			l.extractInlineAbsolutes(c, x, y)
 		}
 		for _, c := range run {
 			l.collect(c, &segs)

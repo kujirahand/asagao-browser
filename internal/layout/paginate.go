@@ -78,7 +78,41 @@ func (l *layouter) paginate(bottom float64) []*Page {
 	}
 	off := func(k int) float64 { return o.MarginTop - starts[k] }
 
-	for _, p := range l.prims {
+	// position:fixed content repeats on every page: duplicate its
+	// primitives once per extra page, shifted to that page's start.
+	// (In continuous output there is a single page, so nothing
+	// duplicates; pinning fixed content to the viewport while
+	// scrolling is a viewer concern, not pagination's.)
+	prims := l.prims
+	if !o.Continuous && len(starts) > 1 {
+		expanded := make([]prim, 0, len(prims))
+		for i := range prims {
+			p := prims[i]
+			expanded = append(expanded, p)
+			switch p.kind {
+			case pFill, pRoundStroke, pHLine, pVLine, pText, pImage, pBgImage, pGradient, pLink:
+			default:
+				continue
+			}
+			if !l.primIsFixed(&p) {
+				continue
+			}
+			for k := 1; k < len(starts); k++ {
+				q := p
+				q.y += starts[k] - starts[0]
+				if q.kind == pBgImage {
+					q.oy += starts[k] - starts[0]
+				}
+				if q.kind == pGradient {
+					q.gy += starts[k] - starts[0]
+				}
+				expanded = append(expanded, q)
+			}
+		}
+		prims = expanded
+	}
+
+	for _, p := range prims {
 		from := p.from
 		if from == nil {
 			from = p.node

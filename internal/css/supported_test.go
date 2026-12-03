@@ -46,6 +46,8 @@ func TestSupportedSamples(t *testing.T) {
 			sample = "left"
 		case prop == "position":
 			sample = "absolute"
+		case prop == "z-index":
+			sample = "1"
 		case prop == "font-weight":
 			sample = "bold"
 		case prop == "font-style":

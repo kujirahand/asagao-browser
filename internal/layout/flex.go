@@ -1,6 +1,8 @@
 package layout
 
 import (
+	"strings"
+
 	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 )
@@ -374,12 +376,20 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, x, y, cw float64) []*fl
 		if cs.Display == "none" {
 			continue
 		}
+		if c.Tag == "input" && strings.EqualFold(strings.TrimSpace(c.Attr["type"]), "hidden") {
+			// A hidden input generates no box (it is still registered
+			// as a hidden Control by the document walk), so it is not
+			// a flex item and takes no part in the distribution.
+			continue
+		}
 		if cs.Position == "absolute" || cs.Position == "fixed" {
 			// Out-of-flow children of a flex container are not flex
-			// items. Their static position is approximated by the
-			// container's content-box origin; explicit insets are
-			// exact.
-			l.deferAbsolute(c, cs, x, y, cs.Position == "fixed")
+			// items. Their static position is where the child would
+			// have been placed as the container's sole flex item
+			// (the CSS Flexbox static-position rule); explicit
+			// insets are exact regardless.
+			sx, sy := l.flexStaticPosition(c, cs, st, x, y, cw)
+			l.deferAbsolute(c, cs, sx, sy, cs.Position == "fixed")
 			continue
 		}
 		flush()
@@ -409,6 +419,77 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, x, y, cw float64) []*fl
 	}
 	flush()
 	return items
+}
+
+// flexStaticPosition computes the static position of an out-of-flow
+// child of a flex container: the margin-box origin the child would
+// have had as the container's sole flex item, with justify-content
+// distributing the main-axis free space around that one item and
+// align-items / align-self placing it on the cross axis. A
+// container whose cross (row) or main (column) size is indefinite
+// sizes to the item, so the offset on that axis is 0.
+func (l *layouter) flexStaticPosition(c *dom.Node, cs, contSt *css.Style, x, y, cw float64) (float64, float64) {
+	it := &flexItem{node: c, st: cs, shrink: 1}
+	it.bm = l.boxMetrics(cs, cw)
+	_, mx := l.contentWidths(c, cs, cw)
+	it.basis = mx
+	if cs.Width != nil {
+		it.basis = cs.Width.ResolveVP(l.vp, cs.FontSize.Value, css.RootFontSize, cw)
+	}
+	it.basis = max(it.basis, 0)
+	it.w = min(it.basis, max(cw-it.bm.hExtra()-it.bm.m[css.Left]-it.bm.m[css.Right], 0))
+	outerW := it.outerW(it.w)
+	it.h = l.flexMeasure(it, cw) // margin-box height at w
+	outerH := it.h
+
+	align := contSt.AlignItems
+	if cs.AlignSelf != "auto" {
+		align = cs.AlignSelf
+	}
+	contH, hasContH := 0.0, false
+	if contSt.Height != nil && !contSt.Height.HasPercent() {
+		contH, hasContH = max(contSt.Height.ResolveVP(l.vp, contSt.FontSize.Value, css.RootFontSize, 0), 0), true
+	}
+	justify := func(free float64) float64 {
+		switch contSt.JustifyContent {
+		case "center", "space-around", "space-evenly":
+			return max(free, 0) / 2
+		case "flex-end":
+			return max(free, 0)
+		}
+		return 0
+	}
+	cross := func(align string, free float64) float64 {
+		switch align {
+		case "center":
+			return max(free, 0) / 2
+		case "flex-end":
+			return max(free, 0)
+		}
+		return 0
+	}
+	if contSt.FlexDirection == "column" || contSt.FlexDirection == "column-reverse" {
+		sx := x + cross(align, cw-outerW)
+		sy := y
+		if hasContH {
+			off := justify(contH - outerH)
+			if contSt.FlexDirection == "column-reverse" {
+				sy = y + contH - outerH - off
+			} else {
+				sy = y + off
+			}
+		}
+		return sx, sy
+	}
+	sx := x + justify(cw-outerW)
+	if contSt.FlexDirection == "row-reverse" {
+		sx = x + cw - outerW - justify(cw-outerW)
+	}
+	sy := y
+	if hasContH {
+		sy = y + cross(align, contH-outerH)
+	}
+	return sx, sy
 }
 
 // flexResolve distributes one line's width over its items: positive free
@@ -518,6 +599,7 @@ func (l *layouter) flexLayout(it *flexItem, x, y, cw float64, heightOverride *fl
 	if it.node == nil {
 		var segs []seg
 		for _, c := range it.run {
+			l.extractInlineAbsolutes(c, x, y)
 			l.collect(c, &segs)
 		}
 		h = l.inline(segs, it.st, x+it.extraL, y, it.w) - y
@@ -525,6 +607,8 @@ func (l *layouter) flexLayout(it *flexItem, x, y, cw float64, heightOverride *fl
 		h = l.iframeW(it.node, it.st, x+it.extraL, y, cw, &it.w) - y
 	} else if it.st.Display == "table" {
 		h = l.tableW(it.node, it.st, x+it.extraL, y, cw, &it.w) - y
+	} else if isReplacedItem(it.node.Tag) {
+		h = l.flexReplaced(it, x+it.extraL, y, cw, heightOverride)
 	} else {
 		h = l.blockWH(it.node, it.st, x+it.extraL, y, cw, &it.w, heightOverride) - y
 	}
@@ -532,6 +616,132 @@ func (l *layouter) flexLayout(it *flexItem, x, y, cw float64, heightOverride *fl
 	l.floats = savedFloats
 	l.lastMB = savedMB
 	return h
+}
+
+// isReplacedItem reports whether tag is a replaced element or a form
+// control: an element whose box is its own intrinsic content (a control
+// drawn by controlBox, an image or canvas drawn as a picture), not a
+// container whose children flow inside it.
+func isReplacedItem(tag string) bool {
+	switch tag {
+	case "input", "select", "textarea", "button", "progress", "meter", "img", "canvas":
+		return true
+	}
+	return false
+}
+
+// replacedSize returns the intrinsic size of a replaced element or form
+// control n. ok is false when the element draws nothing: a hidden input
+// or an image that cannot be loaded.
+func (l *layouter) replacedSize(n *dom.Node, st *css.Style, cw float64) (w, h float64, ok bool) {
+	switch n.Tag {
+	case "input", "select", "textarea", "button", "progress", "meter":
+		c := l.controlBox(n, st, cw)
+		if c == nil {
+			return 0, 0, false
+		}
+		return c.w, c.h, true
+	case "img", "canvas":
+		img := l.nodeImageBox(st, n, n.Attr["src"], cw)
+		if img == nil {
+			return 0, 0, false
+		}
+		return img.w, img.h, true
+	}
+	return 0, 0, false
+}
+
+// flexReplaced lays out one flex item that is a replaced element or a
+// form control (Issue #288). Unlike blockWH, its children are not
+// flowed — a button's label, a select's options and a textarea's text
+// are the control's own content, drawn by emitControl — and the
+// control itself is drawn and registered at the flex-resolved width.
+// Margins, padding, border and background work as for a block box.
+// It returns the item's margin-box height.
+func (l *layouter) flexReplaced(it *flexItem, x, y, cw float64, heightOverride *float64) float64 {
+	n, st := it.node, it.st
+	primStart := len(l.prims)
+	bm := l.boxMetrics(st, cw)
+	boxX := x + bm.m[css.Left]
+	top := y + bm.m[css.Top]
+	contentW := max(it.w, 0)
+	boxW := contentW + bm.hExtra()
+
+	var contentH float64
+	var control *ctrlBox
+	var image *imgBox
+	switch n.Tag {
+	case "input", "select", "textarea", "button", "progress", "meter":
+		control = l.controlBox(n, st, cw)
+		if control == nil {
+			return bm.m[css.Top] + bm.m[css.Bottom]
+		}
+		contentH = control.h
+	case "img", "canvas":
+		image = l.nodeImageBox(st, n, n.Attr["src"], cw)
+		if image == nil {
+			return bm.m[css.Top] + bm.m[css.Bottom]
+		}
+		contentH = image.h
+		// A flex-resolved width replaces the intrinsic width. Keep
+		// the aspect ratio unless a CSS height pins the other side
+		// (sizeImage has already applied a CSS height to image.h).
+		if st.Height == nil && image.w > 0 {
+			contentH = image.h * contentW / image.w
+		}
+		image.w, image.h = contentW, contentH
+	}
+	boxH := contentH + bm.p[css.Top] + bm.p[css.Bottom] + bm.b[css.Top] + bm.b[css.Bottom]
+	if heightOverride != nil && *heightOverride > boxH {
+		boxH = *heightOverride
+	}
+
+	l.breakBefore(st)
+	colorSlot, imageSlot := l.reserveBackground(st)
+	before := len(l.units)
+	contentX := boxX + bm.b[css.Left] + bm.p[css.Left]
+	contentY := top + bm.b[css.Top] + bm.p[css.Top]
+	if control != nil {
+		// A control is drawn over its whole border box, as in the
+		// inline layout: its frame is the element's box, so the
+		// element's padding and border are part of the control's own
+		// size, not an offset inside it.
+		control.w, control.h = boxW, boxH
+		if control.kind == ctrlText {
+			// The text baseline sits in the middle of the field;
+			// keep it there when the box is stretched.
+			face := l.face(control.st)
+			fs := control.st.FontSize.Value
+			control.base = boxH/2 + (face.LineAscent(fs)-face.LineDescent(fs))/2
+		}
+		l.emitControl(control, boxX, top)
+		l.emit(prim{kind: pControl, node: n, text: control.kindName,
+			x: boxX, y: top, w: control.w, h: control.h,
+			fs: st.FontSize.Value, base: control.base})
+	} else {
+		image.h = contentH
+		l.emit(prim{kind: pImage, x: contentX, y: contentY, w: image.w, h: image.h,
+			src: image.path, dir: image.dir, from: n})
+	}
+	rx, ry := boxRadii(l.vp, st, boxW, boxH)
+	l.finishBackground(n, st, colorSlot, imageSlot, boxX, top, boxW, boxH, bm, rx, ry)
+	l.drawBorders(st, bm, boxX, top, boxW, boxH, rx, ry)
+	if l.opt.Boxes != nil {
+		l.emit(prim{kind: pBox, node: n, x: boxX, y: top, w: boxW, h: boxH,
+			lw: bm.b[css.Left] + bm.b[css.Right], base: bm.b[css.Top] + bm.b[css.Bottom]})
+	}
+	l.applyInlineRelative(primStart, n, cw, 0)
+	if st.Position == "relative" {
+		if dx, dy := l.relativeShift(st, cw, 0); dx != 0 || dy != 0 {
+			l.shiftPrims(primStart, dx, dy)
+		}
+	}
+	if boxH > 0 {
+		l.addUnit(top, top+boxH)
+	}
+	l.finishBreakAfter(st, before)
+	l.lastMB = bm.m[css.Bottom]
+	return boxH + bm.m[css.Top] + bm.m[css.Bottom]
 }
 
 // flexPlaceLine positions one resolved, measured line: auto margins

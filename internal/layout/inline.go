@@ -246,6 +246,10 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string
 	if st.Display == "none" || isFloated(n, st) {
 		return // a floated box is laid out by placeFloat, not in the line
 	}
+	if st.Position == "absolute" || st.Position == "fixed" {
+		return // out of flow: extractInlineAbsolutes defers it to its
+		// containing block; it takes no space in the line
+	}
 	if !isBlockLevel(st.Display) {
 		anchor := n.Attr["id"]
 		if anchor == "" && n.Tag == "a" {
@@ -1420,6 +1424,15 @@ func (l *layouter) inlineWidths(segs []seg, cw float64) (mn, mx float64) {
 func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx float64) {
 	l.step()
 	if l.err != nil {
+		return 0, 0
+	}
+	// A replaced element or form control sizes by its own intrinsic
+	// box, not by its children: a button's label or a select's options
+	// are the control's content, not separate content (Issue #288).
+	if isReplacedItem(n.Tag) {
+		if w, _, ok := l.replacedSize(n, st, cw); ok {
+			return w, w
+		}
 		return 0, 0
 	}
 	sum := st.Display == "table-row" || isFlexDisplay(st.Display)

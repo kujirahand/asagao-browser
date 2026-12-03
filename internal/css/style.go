@@ -1,6 +1,9 @@
 package css
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 // RootFontSize is the root font size in points (16px).
 const RootFontSize = 12.0
@@ -21,11 +24,17 @@ type Style struct {
 	// it. The zero value means DefaultViewport.
 	vp      Viewport
 	Display string
-	// Position is "static", "relative", "absolute" or "fixed". Inset
-	// holds the top/right/bottom/left offsets indexed by the Side
-	// constants; a nil entry means auto. Neither is inherited.
+	// Position is "static", "relative", "absolute", "fixed" or
+	// "sticky". Inset holds the top/right/bottom/left offsets indexed
+	// by the Side constants; a nil entry means auto. Neither is
+	// inherited.
 	Position string
 	Inset    [4]*Length
+	// ZIndex is the z-index of a positioned box. ZIndexAuto is true
+	// when z-index computes to auto (the initial value), in which
+	// case ZIndex is meaningless. Not inherited.
+	ZIndex     int
+	ZIndexAuto bool
 	// Float is "none", "left" or "right"; Clear is "none", "left", "right"
 	// or "both". Neither is inherited.
 	Float           string
@@ -132,6 +141,7 @@ func defaultStyle() *Style {
 	s := &Style{
 		Display:        "inline",
 		Position:       "static",
+		ZIndexAuto:     true,
 		Float:          "none",
 		Clear:          "none",
 		FontSize:       Length{Value: RootFontSize, Unit: UnitPT},
@@ -418,11 +428,15 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 	case "display":
 		s.Display = lv
 	case "position":
-		// "sticky" is not supported and leaves the value unchanged;
-		// supported.go reports it as an unsupported value.
 		switch lv {
-		case "static", "relative", "absolute", "fixed":
+		case "static", "relative", "absolute", "fixed", "sticky":
 			s.Position = lv
+		}
+	case "z-index":
+		if lv == "auto" {
+			s.ZIndex, s.ZIndexAuto = 0, true
+		} else if n, err := strconv.Atoi(lv); err == nil {
+			s.ZIndex, s.ZIndexAuto = n, false
 		}
 	case "top", "right", "bottom", "left":
 		i := sideNames[prop]
@@ -926,6 +940,8 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.Display = src.Display
 	case "position":
 		s.Position = src.Position
+	case "z-index":
+		s.ZIndex, s.ZIndexAuto = src.ZIndex, src.ZIndexAuto
 	case "top", "right", "bottom", "left":
 		s.Inset[sideNames[prop]] = src.Inset[sideNames[prop]]
 	case "float":
