@@ -120,6 +120,12 @@ type layouter struct {
 	// floats are the floated boxes of the current block formatting context,
 	// in flow coordinates. Table cells and floats start with none.
 	floats []floatBox
+	// posStack holds the containing blocks for absolutely positioned
+	// elements (see position.go); index 0 is the initial containing
+	// block. absBottom is the lowest bottom edge of any out-of-flow
+	// positioned box, so continuous pages can grow to cover them.
+	posStack  []*posCtx
+	absBottom float64
 }
 
 // maxLayoutWork bounds the work one document may cause. Nested tables lay
@@ -307,10 +313,23 @@ func (l *layouter) extendUnits(before int, top, bottom float64) {
 // scratch runs f and discards everything it emitted; used for measuring.
 func (l *layouter) scratch(f func()) {
 	np, nu, mk, nf := len(l.prims), len(l.units), l.marker, len(l.floats)
+	// Absolutely positioned elements a measuring pass defers must not
+	// survive it: the real pass defers them again. The stack depth is
+	// balanced by blockWH's push/pop, so only the pending lengths of
+	// the contexts present at entry need restoring.
+	pending := make([]int, len(l.posStack))
+	for i, ctx := range l.posStack {
+		pending[i] = len(ctx.pending)
+	}
 	f()
 	l.prims, l.units, l.marker = l.prims[:np], l.units[:nu], mk
 	if len(l.floats) >= nf {
 		l.floats = l.floats[:nf]
+	}
+	for i, n := range pending {
+		if i < len(l.posStack) {
+			l.posStack[i].pending = l.posStack[i].pending[:n]
+		}
 	}
 }
 
@@ -544,6 +563,9 @@ func (l *layouter) blockW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 // flex stretch: the box grows to the height, its background and borders
 // cover it, and content keeps its natural layout at the top.
 func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOverride, heightOverride *float64) float64 {
+	// primStart marks where this box's drawing begins, so a relative
+	// box can shift everything it emitted once its size is known.
+	primStart := len(l.prims)
 	fs := st.FontSize.Value
 	bm := l.boxMetrics(st, cw)
 	var contentW float64
@@ -592,6 +614,14 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 				boxTop = top + legendH/2
 			}
 		}
+	}
+	// A positioned box is the containing block for its absolutely
+	// positioned descendants; they are laid out when it closes, once
+	// its padding box (in particular its height) is final.
+	var pctx *posCtx
+	if st.Position != "static" {
+		pctx = l.pushPosCtx(boxX+bm.b[css.Left], boxTop+bm.b[css.Top],
+			contentW+bm.p[css.Left]+bm.p[css.Right])
 	}
 	var end float64
 	if isFlexDisplay(st.Display) {
@@ -643,6 +673,20 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	if n.Tag == "summary" && n.Parent != nil && n.Parent.Tag == "details" && boxW > 0 && bottom-top > 0 {
 		l.emit(prim{kind: pControl, node: n, text: "summary", x: boxX, y: top, w: boxW, h: bottom - top, fs: fs})
 		l.emitDisclosureMarker(n.Parent, st, boxX+2, top+bm.b[css.Top]+bm.p[css.Top]+fs*0.55)
+	}
+	if pctx != nil {
+		// The padding box is final now: lay out the deferred
+		// absolutely positioned descendants against it. This runs
+		// before the relative shift below so their primitives fall
+		// inside the shifted range and move with the box.
+		pctx.h = (bottom - bm.b[css.Bottom]) - pctx.y
+		l.flushPosCtx(pctx)
+		l.popPosCtx()
+	}
+	if st.Position == "relative" {
+		if dx, dy := l.relativeShift(st, cw); dx != 0 || dy != 0 {
+			l.shiftPrims(primStart, dx, dy)
+		}
 	}
 	hasBorder := bm.b[css.Top]+bm.b[css.Right]+bm.b[css.Bottom]+bm.b[css.Left] > 0
 	hasBg := st.BackgroundColor != nil || st.BackgroundImage != "" || st.BackgroundGradient != nil
@@ -808,6 +852,9 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 		cs := l.styles.Style(c)
 		switch {
 		case cs.Display == "none":
+		case cs.Position == "absolute" || cs.Position == "fixed":
+			flushRun()
+			l.deferAbsolute(c, cs, x, y, cs.Position == "fixed")
 		case isFloated(c, cs):
 			l.placeFloat(c, cs, x, y, cw)
 		case c.Tag == "iframe" && cs.Display == "block":

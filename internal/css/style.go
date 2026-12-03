@@ -17,6 +17,11 @@ const (
 // (UnitPT); other lengths are kept unresolved so layout can resolve them.
 type Style struct {
 	Display string
+	// Position is "static", "relative", "absolute" or "fixed". Inset
+	// holds the top/right/bottom/left offsets indexed by the Side
+	// constants; a nil entry means auto. Neither is inherited.
+	Position string
+	Inset    [4]*Length
 	// Float is "none", "left" or "right"; Clear is "none", "left", "right"
 	// or "both". Neither is inherited.
 	Float           string
@@ -112,6 +117,7 @@ func (s *Style) Italic() bool { return s.FontStyle == "italic" || s.FontStyle ==
 func defaultStyle() *Style {
 	s := &Style{
 		Display:        "inline",
+		Position:       "static",
 		Float:          "none",
 		Clear:          "none",
 		FontSize:       Length{Value: RootFontSize, Unit: UnitPT},
@@ -390,6 +396,40 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 	switch prop {
 	case "display":
 		s.Display = lv
+	case "position":
+		// "sticky" is not supported and leaves the value unchanged;
+		// supported.go reports it as an unsupported value.
+		switch lv {
+		case "static", "relative", "absolute", "fixed":
+			s.Position = lv
+		}
+	case "top", "right", "bottom", "left":
+		i := sideNames[prop]
+		if lv == "auto" {
+			s.Inset[i] = nil
+		} else if l, ok := ParseLength(val); ok {
+			s.Inset[i] = &l
+		}
+	case "inset":
+		toks := splitTokens(val)
+		vals := make([]*Length, len(toks))
+		valid := true
+		for i, t := range toks {
+			if strings.EqualFold(t, "auto") {
+				continue
+			}
+			l, ok := ParseLength(t)
+			if !ok {
+				valid = false
+				break
+			}
+			vals[i] = &l
+		}
+		if valid {
+			if b, ok := expand4(vals); ok {
+				s.Inset = b
+			}
+		}
 	case "float":
 		switch lv {
 		case "none", "left", "right":
@@ -820,6 +860,8 @@ func expandProp(prop string) []string {
 		return []string{"font-style", "font-weight", "font-size", "line-height", "font-family"}
 	case "gap":
 		return []string{"row-gap", "column-gap"}
+	case "inset":
+		return []string{"top", "right", "bottom", "left"}
 	case "text-decoration-line":
 		return []string{"text-decoration"}
 	case "break-before":
@@ -850,6 +892,10 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 	switch prop {
 	case "display":
 		s.Display = src.Display
+	case "position":
+		s.Position = src.Position
+	case "top", "right", "bottom", "left":
+		s.Inset[sideNames[prop]] = src.Inset[sideNames[prop]]
 	case "float":
 		s.Float = src.Float
 	case "clear":

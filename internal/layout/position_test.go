@@ -1,0 +1,158 @@
+package layout
+
+import (
+	"math"
+	"testing"
+)
+
+// posNear asserts two coordinates agree within half a point.
+func posNear(t *testing.T, what string, got, want float64) {
+	t.Helper()
+	if math.Abs(got-want) > 0.6 {
+		t.Errorf("%s = %.2f, want %.2f", what, got, want)
+	}
+}
+
+// fillRect returns the first filled RectItem of the first page.
+func fillRect(t *testing.T, pages []*Page) RectItem {
+	t.Helper()
+	for _, it := range pages[0].Items {
+		if r, ok := it.(RectItem); ok && r.Fill != nil {
+			return r
+		}
+	}
+	t.Fatalf("no filled rect in %v", pages[0].Items)
+	return RectItem{}
+}
+
+// The issue's acceptance case: an absolutely positioned box lands at
+// the specified coordinates (300px = 225pt, 200px = 150pt) and the
+// following sibling closes up as if the box were not in flow.
+func TestAbsolutePositionAndSiblingClosesUp(t *testing.T) {
+	pages := run(t, `<div style="position:absolute;left:300px;top:200px;width:40px">A</div><div>B</div>`)
+	items := textItems(pages)
+	a := findItemText(t, items, "A")
+	posNear(t, "A.x", a.X, 225)
+	if a.Y < 150 || a.Y > 175 {
+		t.Errorf("A.y (baseline) = %.2f, want within (150, 175)", a.Y)
+	}
+	ctrl := textItems(run(t, `<div>B</div>`))
+	b := findItemText(t, items, "B")
+	cb := findItemText(t, ctrl, "B")
+	posNear(t, "B.x vs control", b.X, cb.X)
+	posNear(t, "B.y vs control", b.Y, cb.Y)
+}
+
+// A relative box draws shifted but leaves the flow (and its siblings)
+// exactly where they were.
+func TestRelativeShiftLeavesFlowAlone(t *testing.T) {
+	pages := run(t, `<div style="position:relative;left:40px;top:30px">R</div><div>S</div>`)
+	items := textItems(pages)
+	ctrl := textItems(run(t, `<div>R</div><div>S</div>`))
+	r, cr := findItemText(t, items, "R"), findItemText(t, ctrl, "R")
+	posNear(t, "R.x shift", r.X, cr.X+30)   // 40px
+	posNear(t, "R.y shift", r.Y, cr.Y+22.5) // 30px
+	s, cs := findItemText(t, items, "S"), findItemText(t, ctrl, "S")
+	posNear(t, "S.x unchanged", s.X, cs.X)
+	posNear(t, "S.y unchanged", s.Y, cs.Y)
+}
+
+// right and bottom win over the static position and resolve negatively.
+func TestRelativeRightBottomShift(t *testing.T) {
+	pages := run(t, `<div style="position:relative;right:20px;bottom:10px">R</div>`)
+	items := textItems(pages)
+	ctrl := textItems(run(t, `<div>R</div>`))
+	r, cr := findItemText(t, items, "R"), findItemText(t, ctrl, "R")
+	posNear(t, "R.x", r.X, cr.X-15)  // -20px
+	posNear(t, "R.y", r.Y, cr.Y-7.5) // -10px
+}
+
+// An absolutely positioned child resolves against the padding box of
+// its nearest positioned ancestor, not the page.
+func TestAbsoluteInsideRelativeParent(t *testing.T) {
+	const child = `<div style="position:absolute;left:10px;top:10px">C</div>`
+	pages := run(t, `<div style="position:relative;margin-left:100px;width:200px">P`+child+`</div>`)
+	c := findItemText(t, textItems(pages), "C")
+	// 6pt is the UA body margin (8px); then the parent's margin and
+	// the child's left inset.
+	posNear(t, "C.x inside relative parent", c.X, 6+75+7.5)
+
+	pages = run(t, `<div style="margin-left:100px;width:200px">P`+child+`</div>`)
+	c = findItemText(t, textItems(pages), "C")
+	posNear(t, "C.x without positioned ancestor", c.X, 7.5) // page is the containing block
+}
+
+// right/bottom anchor against the page: A4 is 595.28 x 841.89pt with
+// zero margins in these tests.
+func TestAbsoluteRightBottomAgainstPage(t *testing.T) {
+	pages := run(t, `<div style="position:absolute;right:0;bottom:0;width:40px;background:#ff0000">Z</div>`)
+	z := findItemText(t, textItems(pages), "Z")
+	posNear(t, "Z.x", z.X, 595.28-30) // 40px box flush right
+	r := fillRect(t, pages)
+	posNear(t, "rect right edge", r.X+r.W, 595.28)
+	if bottom := r.Y + r.H; bottom < 841.89-25 || bottom > 841.89+0.6 {
+		t.Errorf("rect bottom = %.2f, want at the page bottom (841.89)", bottom)
+	}
+}
+
+// position:fixed uses the initial containing block even inside a
+// positioned ancestor.
+func TestFixedUsesPageNotAncestor(t *testing.T) {
+	pages := run(t, `<div style="position:relative;margin-left:100px;width:200px">P<div style="position:fixed;left:10px;top:10px">F</div></div>`)
+	f := findItemText(t, textItems(pages), "F")
+	posNear(t, "F.x", f.X, 7.5)
+}
+
+// An absolutely positioned box inside another one resolves against the
+// outer box.
+func TestAbsoluteNested(t *testing.T) {
+	pages := run(t, `<div style="position:absolute;left:100px;top:100px;width:200px">O<div style="position:absolute;left:10px;top:10px">I</div></div>`)
+	i := findItemText(t, textItems(pages), "I")
+	posNear(t, "I.x", i.X, 75+7.5) // outer left 100px + inner left 10px
+}
+
+// left+right with an auto width stretches the box; an explicit height
+// applies to positioned boxes.
+func TestAbsoluteStretchAndHeight(t *testing.T) {
+	pages := run(t, `<div style="position:relative;width:200px"><div style="position:absolute;left:10px;right:10px;height:100px;background:#00ff00">S</div></div>`)
+	r := fillRect(t, pages)
+	posNear(t, "stretch x", r.X, 6+7.5) // body margin + left inset
+	posNear(t, "stretch w", r.W, 150-15) // 200px parent - 2*10px insets
+	posNear(t, "explicit height", r.H, 75)
+}
+
+// With no insets at all, an absolutely positioned box takes its static
+// position: where it would have been laid out in flow.
+func TestAbsoluteStaticPositionFallback(t *testing.T) {
+	pages := run(t, `<div>X</div><div style="position:absolute">Y</div>`)
+	y := findItemText(t, textItems(pages), "Y")
+	ctrl := textItems(run(t, `<div>X</div><div>Y</div>`))
+	cy := findItemText(t, ctrl, "Y")
+	posNear(t, "Y.x static", y.X, cy.X)
+	posNear(t, "Y.y static", y.Y, cy.Y)
+}
+
+// Absolutely positioned children of a flex container are not flex
+// items and do not disturb the items' layout.
+func TestAbsoluteChildOfFlexContainer(t *testing.T) {
+	const items = `<div>1</div><div>2</div>`
+	pages := run(t, `<div style="display:flex;position:relative;width:300px">`+items+`<div style="position:absolute;left:5px;top:5px">F</div></div>`)
+	got := textItems(pages)
+	ctrl := textItems(run(t, `<div style="display:flex;position:relative;width:300px">`+items+`</div>`))
+	two, ctwo := findItemText(t, got, "2"), findItemText(t, ctrl, "2")
+	posNear(t, "flex item 2 x", two.X, ctwo.X)
+	f := findItemText(t, got, "F")
+	posNear(t, "F.x", f.X, 6+3.75) // body margin + 5px against the container
+}
+
+// A positioned ancestor that comes from a class rule (not an inline
+// style) works the same, and the deferred box does not leak into the
+// following page content in paged output.
+func TestAbsoluteDoesNotCreatePages(t *testing.T) {
+	pages := run(t, `<style>.a{position:absolute;left:10px;top:10px}</style><div class="a">A</div><div>B</div>`)
+	if len(pages) != 1 {
+		t.Fatalf("pages = %d, want 1", len(pages))
+	}
+	a := findItemText(t, textItems(pages), "A")
+	posNear(t, "A.x", a.X, 7.5)
+}

@@ -373,6 +373,13 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, cw float64) []*flexItem
 		if cs.Display == "none" {
 			continue
 		}
+		if cs.Position == "absolute" || cs.Position == "fixed" {
+			// Out-of-flow children of a flex container are not flex
+			// items. flexItems has no position to offer as the static
+			// position, so 0,0 stands in; explicit insets are exact.
+			l.deferAbsolute(c, cs, 0, 0, cs.Position == "fixed")
+			continue
+		}
 		flush()
 		it := &flexItem{node: c, st: cs, grow: cs.FlexGrow, shrink: cs.FlexShrink}
 		it.bm = l.boxMetrics(cs, cw)
