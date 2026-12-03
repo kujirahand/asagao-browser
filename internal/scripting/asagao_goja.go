@@ -78,7 +78,11 @@ func (s *gojaSession) installAsagao() {
 				if err != nil {
 					return nil, err
 				}
-				obj := call.Argument(1).ToObject(vm)
+				arg := call.Argument(1)
+				if arg == nil || goja.IsUndefined(arg) || goja.IsNull(arg) {
+					return nil, errBookmarkTitle
+				}
+				obj := arg.ToObject(vm)
 				title := ""
 				if obj != nil {
 					if v := obj.Get("title"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
@@ -125,7 +129,11 @@ func (s *gojaSession) bookmarkAddArgs(call goja.FunctionCall) (title, url string
 	if len(call.Arguments) < 1 {
 		return "", "", errBookmarkArgs
 	}
-	obj := call.Argument(0).ToObject(s.vm)
+	arg := call.Argument(0)
+	if arg == nil || goja.IsUndefined(arg) || goja.IsNull(arg) {
+		return "", "", errBookmarkArgs
+	}
+	obj := arg.ToObject(s.vm)
 	if obj == nil {
 		return "", "", errBookmarkArgs
 	}

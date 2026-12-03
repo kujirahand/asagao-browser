@@ -41,6 +41,22 @@ func TestAsagaoBookmarksAPI(t *testing.T) {
 			} catch (e) {
 				console.log("bad-add", "rejected");
 			}
+			// Bad arguments must reject the promise, never throw
+			// synchronously: every method returns a Promise.
+			var r1 = "sync";
+			try {
+				var p1 = window.asagao.bookmarks.add(null);
+				r1 = (p1 && typeof p1.then === "function") ? "promise" : "notpromise";
+				p1.catch(function() {});
+			} catch (e) { r1 = "threw"; }
+			console.log("null-add", r1);
+			var r2 = "sync";
+			try {
+				var p2 = window.asagao.bookmarks.update("https://example.org/");
+				r2 = (p2 && typeof p2.then === "function") ? "promise" : "notpromise";
+				p2.catch(function() {});
+			} catch (e) { r2 = "threw"; }
+			console.log("bare-update", r2);
 		})();
 	`}})
 	s.sync(func() {})
@@ -48,7 +64,7 @@ func TestAsagaoBookmarksAPI(t *testing.T) {
 	// a chance to drain them before reading the log.
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if strings.Contains(logs.String(), "bad-add") {
+		if strings.Contains(logs.String(), "bare-update") {
 			break
 		}
 		s.sync(func() {})
@@ -61,6 +77,8 @@ func TestAsagaoBookmarksAPI(t *testing.T) {
 		"log: contains true false",
 		"log: after 1 Renamed",
 		"log: bad-add rejected",
+		"log: null-add promise",
+		"log: bare-update promise",
 	}, "|")
 	if got := logs.String(); got != want {
 		t.Errorf("logs:\n got %s\nwant %s", got, want)

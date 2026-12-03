@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"net/url"
 	"strings"
 
 	"gioui.org/gesture"
@@ -70,7 +71,14 @@ func (st *browserState) submitRequest(btn *dom.Node, click image.Point) (netload
 	}
 	// The internal bookmarks page may submit its rename form back to
 	// itself (Issue #238); every other non-http(s) target is refused.
-	internal := st.page.loc == bookmarksPageLoc && strings.HasPrefix(sub.URL, bookmarksPageLoc)
+	// The target must be exactly the bookmarks page (a query is fine);
+	// a mere prefix such as asagao:bookmarksX does not qualify.
+	internal := false
+	if st.page.loc == bookmarksPageLoc {
+		if u, err := url.Parse(sub.URL); err == nil {
+			internal = giobackend.IsBookmarksPage(u)
+		}
+	}
 	if !internal && !strings.HasPrefix(sub.URL, "http://") && !strings.HasPrefix(sub.URL, "https://") {
 		return netload.Request{}, fmt.Errorf("%w: %s", errUnsupportedSubmit, sub.URL)
 	}
