@@ -585,6 +585,7 @@ asagao lint -config ci-lint.json *.html
 | `css-at-rule` | warning | 未対応の at-rule |
 | `html-attribute` | warning | エンジンが無視する HTML 属性 |
 | `html-unclosed` | warning | 終了タグが必要なのに無い要素 |
+| `html-unmatched-end-tag` | warning | 対応する開始タグの無い終了タグ |
 | `remote-resource` | warning | 静的チェックでは読み込まれないリモート画像 |
 | `image-decode` | warning | デコードできない、または使えない画像 |
 | `image-decode-budget` | warning | 画像デコードの総量予算を超過した |

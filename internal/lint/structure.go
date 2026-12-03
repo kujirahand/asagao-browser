@@ -85,6 +85,8 @@ var pClosingElements = map[string]bool{
 func checkStructure(name string, data []byte) []Finding {
 	z := html.NewTokenizer(bytes.NewReader(data))
 	var stack []string
+	unmatchedCounts := make(map[string]int)
+	var unmatchedOrder []string
 
 	popWhileTopIs := func(names map[string]bool) {
 		for len(stack) > 0 && names[stack[len(stack)-1]] {
@@ -191,11 +193,25 @@ func checkStructure(name string, data []byte) []Finding {
 			tag, _ := z.TagName()
 			name := string(tag)
 
+			matched := false
 			for i := len(stack) - 1; i >= 0; i-- {
 				if stack[i] == name {
 					stack = stack[:i]
+					matched = true
 					break
 				}
+			}
+			if matched {
+				continue
+			}
+			switch name {
+			case "html", "head", "body":
+				// A fragment input may omit these start tags.
+			default:
+				if unmatchedCounts[name] == 0 {
+					unmatchedOrder = append(unmatchedOrder, name)
+				}
+				unmatchedCounts[name]++
 			}
 		}
 	}
@@ -214,7 +230,7 @@ done:
 		counts[tag]++
 	}
 
-	out := make([]Finding, 0, len(order))
+	out := make([]Finding, 0, len(order)+len(unmatchedOrder))
 	for _, tag := range order {
 		finding := newFinding(
 			name,
@@ -223,6 +239,16 @@ done:
 			fmt.Sprintf("unclosed element: <%s> is never closed", tag),
 		)
 		finding.Count = counts[tag]
+		out = append(out, finding)
+	}
+	for _, tag := range unmatchedOrder {
+		finding := newFinding(
+			name,
+			SeverityWarning,
+			"html-unmatched-end-tag",
+			fmt.Sprintf("end tag without a matching start tag: </%s>", tag),
+		)
+		finding.Count = unmatchedCounts[tag]
 		out = append(out, finding)
 	}
 	return out
