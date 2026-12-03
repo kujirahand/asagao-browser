@@ -68,13 +68,18 @@ func TestEventSourceStreaming(t *testing.T) {
 }
 
 func TestEventSourceCrossOriginConnects(t *testing.T) {
+	// Cross-origin streams connect when the server opts in via CORS
+	// (Issue #118); the no-ACAO case is covered by the CORS tests.
 	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{
 			StatusCode: 200,
 			Status:     "200 OK",
-			Header:     http.Header{"Content-Type": {"text/event-stream"}},
-			Body:       io.NopCloser(strings.NewReader("data: from-other\n\n")),
-			Request:    req,
+			Header: http.Header{
+				"Content-Type":                {"text/event-stream"},
+				"Access-Control-Allow-Origin": {"https://example.com"},
+			},
+			Body:    io.NopCloser(strings.NewReader("data: from-other\n\n")),
+			Request: req,
 		}, nil
 	})}
 	s, logs := fetchSession(t, client, "<html></html>")

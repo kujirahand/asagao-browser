@@ -159,6 +159,59 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 		if !n.IsText() {
 			o.DefineAccessorProperty("innerHTML", vm.ToValue(func() string { return innerHTMLOf(n) }),
 				vm.ToValue(func(v string) { setInnerHTML(b, n, v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
+			o.Set("insertAdjacentHTML", func(position, text string) {
+				insertAdjacentHTML(vm, b, n, position, text)
+			})
+			o.Set("insertAdjacentElement", func(position string, el goja.Value) goja.Value {
+				c := unwrap(el)
+				if c.IsText() {
+					panic(vm.NewTypeError("insertAdjacentElement: argument is not an element"))
+				}
+				switch strings.ToLower(position) {
+				case "beforebegin", "afterbegin", "beforeend", "afterend":
+				default:
+					panic(vm.NewTypeError("insertAdjacentElement: invalid position " + position))
+				}
+				switch strings.ToLower(position) {
+				case "beforebegin":
+					p := n.Parent
+					if p == nil {
+						return goja.Null()
+					}
+					if c != n {
+						insertChild(p, c, n)
+					}
+					return el
+				case "afterbegin":
+					var ref *dom.Node
+					if len(n.Children) > 0 {
+						ref = n.Children[0]
+					}
+					if c != ref { // already the first child: no-op, as in insertBefore
+						insertChild(n, c, ref)
+					}
+					return el
+				case "beforeend":
+					insertChild(n, c, nil)
+					return el
+				case "afterend":
+					p := n.Parent
+					if p == nil {
+						return goja.Null()
+					}
+					if c != n {
+						var ref *dom.Node
+						if i := childIndex(p, n); i+1 < len(p.Children) {
+							ref = p.Children[i+1]
+						}
+						if c != ref { // already right after n: no-op, as in insertBefore
+							insertChild(p, c, ref)
+						}
+					}
+					return el
+				}
+				return goja.Null()
+			})
 		}
 		o.Set("getAttribute", func(name string) goja.Value {
 			if v, ok := n.Attr[strings.ToLower(name)]; ok {

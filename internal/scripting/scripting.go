@@ -17,6 +17,7 @@
 package scripting
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -61,6 +62,7 @@ type Engine interface {
 // sessionImpl is the build-tag-selected implementation behind Session.
 type sessionImpl interface {
 	run(scripts []Script)
+	eval(source, name string) (string, bool, error)
 	dispatchClick(n *dom.Node) (ran, prevented bool)
 	dispatchSubmit(n *dom.Node) bool
 	dispatchEvent(typ string, n *dom.Node) (ran, prevented bool)
@@ -160,6 +162,22 @@ func NewSessionWithBookmarks(doc *dom.Document, pageURL *url.URL, store *webstor
 // (time or memory limit) skips the rest. The document is resynced when it
 // ends.
 func (s *Session) Run(scripts []Script) { s.impl.run(scripts) }
+
+// ErrScriptingDisabled is returned by Eval in a build without the
+// asagao_js tag: there is no JavaScript engine to run the code on.
+var ErrScriptingDisabled = errors.New("scripting is disabled")
+
+// Eval runs source as one job on the session's event loop and waits for
+// it to finish, like a script the page itself loaded later. name
+// identifies the code in error messages (a file name, or a label such
+// as "-script #1"). It returns the completion value stringified and
+// whether the code produced a value at all (undefined produces none).
+// A JavaScript exception is returned as an error; the document is
+// resynced either way, and timers or fetches the code started keep
+// running as ordinary jobs the host can wait for with JobsDone.
+func (s *Session) Eval(source, name string) (string, bool, error) {
+	return s.impl.eval(source, name)
+}
 
 // DispatchClick fires a click event at n, propagating to its ancestors and
 // then document, and waits for it to finish. It reports whether any

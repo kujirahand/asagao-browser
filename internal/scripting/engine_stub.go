@@ -31,7 +31,10 @@ func newSessionBookmarks(*dom.Document, *url.URL, *webstorage.Store, func(level,
 	return stubSession{}
 }
 
-func (stubSession) run([]Script)                                 {}
+func (stubSession) run([]Script) {}
+func (stubSession) eval(string, string) (string, bool, error) {
+	return "", false, ErrScriptingDisabled
+}
 func (stubSession) dispatchClick(*dom.Node) (bool, bool)         { return false, false }
 func (stubSession) dispatchSubmit(*dom.Node) bool                { return false }
 func (stubSession) dispatchEvent(string, *dom.Node) (bool, bool) { return false, false }

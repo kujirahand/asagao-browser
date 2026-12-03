@@ -415,11 +415,21 @@ func (x *xhrState) send(call goja.FunctionCall) goja.Value {
 	x.cancel = cancel
 
 	method := x.method
-	targetURL := x.target.String()
 	user, pass, hasAuth := x.user, x.password, x.hasAuth
+	corsReq := corsFetchRequest{
+		Doc:          x.session.currentURL(),
+		Method:       method,
+		Target:       x.target,
+		Headers:      hdrs,
+		Body:         bodyBytes,
+		User:         user,
+		Pass:         pass,
+		HasAuth:      hasAuth,
+		Credentialed: x.withCredentials,
+	}
 
 	if !x.async {
-		res := executeXHR(reqCtx, client, method, targetURL, hdrs, bodyBytes, user, pass, hasAuth)
+		res := executeCORSRequest(reqCtx, client, corsReq)
 		cancel()
 		x.cancel = nil
 		x.sent = false
@@ -435,7 +445,7 @@ func (x *xhrState) send(call goja.FunctionCall) goja.Value {
 	x.fireEvent("loadstart", 0, 0)
 	go func() {
 		defer cancel()
-		res := executeXHR(reqCtx, client, method, targetURL, hdrs, bodyBytes, user, pass, hasAuth)
+		res := executeCORSRequest(reqCtx, client, corsReq)
 		x.session.submit(func() {
 			x.session.runJob(func() {
 				x.finishAsync(gen, res)

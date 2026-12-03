@@ -2,28 +2,30 @@
 
 # asagao-browser
 
-**pure Go** で書かれた小さなブラウザ。
-
 [English README](README.md)
 
-asagao-browser は、Go言語で書かれた小さくて実験的なブラウザです。
-エンジンが HTML 文書をレイアウトし、その結果を[Gio](https://gioui.org) でベクター描画します。
-表示したHTML/CSS/JSやMarkdownを画面に表示し、それを手軽にPDF/PNGで出力できます。
+asagaoは、Go言語で書かれたミニブラウザです。 HTML・Markdown・SVGの表示に対応しています。
 
-pure Goだから、Chromium も WebView も使わず、描画に C ライブラリも使いません。
-HTML/CSS/JS/Markdownのパースから描画まで、すべて Go です。
-なお、JSエンジンには[goja](https://github.com/dop251/goja)を採用しています。
+単なるWebブラウザとしても使えますが、任意のページを画像やPDFとして出力できます。
 
-今のところ、配布サイズ(gzip)は、**15MB以下**です。
-(Chromiumの配布サイズが、170-200MBであることを考えると、とても小さなブラウザです。)
+CSSクエリを指定することで、スクレイピングもできます。ほかにlinterとしても使えます。
 
-ただし、残念ながらすべてのHTML/CSS/JSをサポートしているわけではありません。
+pure Goだから、Chromium も WebView も使いません。 JSエンジン自体にも[goja](https://github.com/dop251/goja)を採用しています。
+
+配布サイズ(gzip)は15MB以下です。 (Chromiumは170MB以上) ただし、asagaoがすべてのHTML/CSS/JSをサポートしているわけではありません。
 
 ## 現在の状態
 
 動くもの:
 
 - HTML/CSS/JSのレンダリングとスクリプト。
+- HTMLパーサとlinterの信頼性: ブラウザ各社が使う共通テストスイート
+  html5lib-tests / Web Platform Tests（Issue #166）で検証しており、
+  全10,766件中、ツリー構築は94.5%（1,864/1,973件）、
+  トークナイザは86.1%（5,871/6,820件）、linterは76.7%
+  （1,514/1,973件）が一致します。残りの不一致は既知の失敗として
+  ベースラインに記録し、新しい不一致が出たらテストが落ちる仕組みの
+  ため、信頼度はかなり高くなっています（`just test-html5lib` で実行）。
 - Markdownファイルを直接表示できます。
 - フォームからGET/POSTの投稿。
 - ベクター描画: 文字はグリフのアウトラインで描くので、ウィンドウの大きさによらずくっきり表示されます
@@ -147,6 +149,8 @@ asagao render page.html -format text -o -       # アイテム一覧を標準出
 asagao render page.html -format json -debug     # 詳細付きの page.json
 asagao render page.html -format dom -o -        # スクリプト実行後の DOM
 asagao render page.html -nojs -o out.png        # スクリプトを実行しない
+asagao render -script 'document.title = "x"' page.html   # 自分のJSをページで実行
+asagao render -script-file setup.js page.html   # ファイルからも指定できる
 ```
 
 - 入力はローカルファイルか http/https の URL です。URL はビューアと同じ
@@ -166,6 +170,15 @@ asagao render page.html -nojs -o out.png        # スクリプトを実行しな
   `-timeout`（既定 10 秒）を過ぎてもスクリプトが動き続けていれば、警告を
   出してその時点の状態で描画します。そのため、`-settle` より遅く発火する
   タイマーは取りこぼします。そういうページでは `-settle` を長くしてください。
+- `-script <code>` と `-script-file <path>` は、ページが落ち着いた後・
+  描画の前に、自分の JavaScript をページの文脈で実行します。出力には
+  その変更が反映されます。どちらも繰り返し指定でき、指定順に実行します。
+  最後のスクリプトの戻り値は標準エラーに `SCRIPT RESULT <値>` と出します。
+  スクリプトエラーでは終了コード 1 で止まり、対象スクリプト名も出します。
+  注入コードは利用者自身のもので、ページのスクリプトと同じ権限
+  （DOM・fetch 等。goja にはファイルアクセスはありません）で動きます。
+  どちらのフラグも JavaScript が必要で、`-nojs` や `asagao_js` タグなし
+  ビルドではエラーになります。
 - `-scale` は PNG のスケールです（既定 2、つまり 144 dpi）。`-svg-text` は
   `text`（既定。`<text>` 要素で、選択できますがフォントに依存します）か
   `outline`（どこでも同じ見た目になるグリフのパス）です。SVG ではカラー

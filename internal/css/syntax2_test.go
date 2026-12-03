@@ -63,11 +63,28 @@ func TestSyntax2HSLAndHWB(t *testing.T) {
 	checkColor(t, "hsl(0 50% 50%)", 0.75, 0.25, 0.25, 1, 1e-9)
 	checkColor(t, "hsl(0, 50%, 50%)", 0.75, 0.25, 0.25, 1, 1e-9)
 	for _, bad := range []string{"hsl(120, 100%)", "hsl(x, 1%, 1%)", "hwb(0 0%)",
-		"hsl(0 50 50)", "hsl(0, 50, 50%)", "hwb(0 50 50)", "hwb(0 50% 50)"} {
+		"hsl(0 50 50)", "hsl(0, 50, 50%)", "hwb(0 50 50)", "hwb(0 50% 50)",
+		// The legacy comma syntax and the modern space syntax must not be
+		// mixed, and the modern alpha needs its "/".
+		"hsl(0, 50% 50%)", "hsl(0 50% 50% 0.5)", "hsl(0, 50%, 50% / 0.5)",
+		"rgb(255, 0 0)", "rgb(255 0 0 0.5)", "rgb(255, 0, 0 / 0.5)", "rgb(255 0, 0)",
+		// Only rgb()/hsl() have a legacy comma syntax at all, the legacy
+		// syntax has no "none", and legacy rgb() does not mix numbers
+		// and percentages.
+		"lab(50, 20, 30)", "lch(50, 20, 30)", "oklab(0.5, 0.1, 0.1)", "oklch(0.5, 0.1, 30)",
+		"hwb(0, 10%, 10%)", "hsl(none, 50%, 50%)", "hsl(0, none, 50%)", "rgba(255, 0, 0, none)",
+		"rgb(255, 50%, 0)", "rgb(255, 0%, 0)"} {
 		if _, ok := ParseColor(bad); ok {
 			t.Errorf("ParseColor(%q) should fail", bad)
 		}
 	}
+	// The unmixed forms, including a "/" glued to its neighbours.
+	checkColor(t, "hsla(0, 50%, 50%, 0.5)", 0.75, 0.25, 0.25, 0.5, 1e-9)
+	checkColor(t, "hsl(0 50% 50%/0.5)", 0.75, 0.25, 0.25, 0.5, 1e-9)
+	checkColor(t, "rgb(255 0 0 / 50%)", 1, 0, 0, 0.5, 1e-9)
+	checkColor(t, "rgba(255, 0, 0, 0.5)", 1, 0, 0, 0.5, 1e-9)
+	// The modern rgb() syntax does mix numbers and percentages.
+	checkColor(t, "rgb(255 50% 0)", 1, 0.5, 0, 1, 1e-9)
 }
 
 func TestSyntax2LabLikeColors(t *testing.T) {
@@ -80,6 +97,26 @@ func TestSyntax2LabLikeColors(t *testing.T) {
 	checkColor(t, "oklab(0.62796 0.22486 0.12585)", 1, 0, 0, 1, 0.01)
 	checkColor(t, "oklch(0.62796 0.25768 29.2339)", 1, 0, 0, 1, 0.01)
 	checkColor(t, "oklch(100% 0 0 / 50%)", 1, 1, 1, 0.5, 0.01)
+	// Lightness outside the range is clamped before conversion, so an
+	// out-of-range color equals the color at the range end (with a
+	// non-zero chroma, clipping the converted RGB would differ).
+	for _, pair := range [][2]string{
+		{"lab(120 30 20)", "lab(100 30 20)"},
+		{"lab(-20 30 20)", "lab(0 30 20)"},
+		{"lch(120 40 30)", "lch(100 40 30)"},
+		{"oklab(1.2 0.1 0.1)", "oklab(1 0.1 0.1)"},
+		{"oklab(-0.2 0.1 0.1)", "oklab(0 0.1 0.1)"},
+		{"oklch(120% 0.1 30)", "oklch(100% 0.1 30)"},
+		// A negative chroma clamps to 0 instead of flipping the hue.
+		{"lch(50 -40 30)", "lch(50 0 30)"},
+		{"oklch(0.5 -0.1 30)", "oklch(0.5 0 30)"},
+	} {
+		a, okA := ParseColor(pair[0])
+		b, okB := ParseColor(pair[1])
+		if !okA || !okB || a != b {
+			t.Errorf("ParseColor(%q) = %+v, %v; want equal to %q (%+v, %v)", pair[0], a, okA, pair[1], b, okB)
+		}
+	}
 	// Out-of-gamut values are clipped to sRGB, not rejected.
 	c, ok := ParseColor("oklch(0.7 0.4 150)")
 	if !ok || c.R < 0 || c.R > 1 || c.G < 0 || c.G > 1 || c.B < 0 || c.B > 1 {
@@ -248,6 +285,28 @@ func TestSyntax2MinMaxClamp(t *testing.T) {
 	}
 	if l, _ := ParseLength("max(-1px, 5px)"); l.DefinitelyNegative() {
 		t.Error("max(-1px, 5px) is not negative")
+	}
+	// clamp(lo, val, hi) = max(lo, min(val, hi)) is definitely negative
+	// exactly when lo is negative and at least one of val/hi is.
+	for _, tc := range []struct {
+		in   string
+		want bool
+	}{
+		{"clamp(-3px, -2px, -1px)", true},
+		{"clamp(-1px, 1px, -1px)", true},
+		{"clamp(-1px, -1px, 1px)", true},
+		{"clamp(1px, 1px, -1px)", false},
+		{"clamp(1px, -1px, -2px)", false},
+		{"clamp(-1px, 1px, 2px)", false},
+	} {
+		l, ok := ParseLength(tc.in)
+		if !ok {
+			t.Errorf("ParseLength(%q) failed", tc.in)
+			continue
+		}
+		if got := l.DefinitelyNegative(); got != tc.want {
+			t.Errorf("%s: DefinitelyNegative() = %v, want %v", tc.in, got, tc.want)
+		}
 	}
 	if l, _ := ParseLength("min(50%, 10px)"); !l.HasPercent() {
 		t.Error("min(50%, 10px) should depend on the percentage base")
@@ -604,6 +663,23 @@ func TestSyntax2Has(t *testing.T) {
 	}
 	if _, ok := CompileSelector("div:has(:unsupported-thing)"); ok {
 		t.Error("div:has(:unsupported-thing) should fail when no branch parses")
+	}
+	// A :has() nested inside a :has() is invalid at any depth, so a
+	// selector whose only :has() branch nests one fails to compile.
+	for _, sel := range []string{
+		"div:has(span:has(b))",
+		"div:has(:is(span:has(b)))",
+		"div:has(:where(span:has(b)))",
+		"div:has(:not(span:has(b)))",
+		"div:has(:nth-child(1 of span:has(b)))",
+	} {
+		if _, ok := CompileSelector(sel); ok {
+			t.Errorf("CompileSelector(%q) should fail (nested :has())", sel)
+		}
+	}
+	// But the forgiving list keeps a valid branch next to a nested one.
+	if got := div("div:has(b, span:has(b))"); !sameStrings(got, []string{"a"}) {
+		t.Errorf("forgiving :has() with a nested branch = %v, want [a]", got)
 	}
 	// In a stylesheet, with :has() counted at its most specific argument.
 	doc, styles := compute(t, `<style>div:has(#in) { color: #ff0000 } div.o { color: #0000ff }</style><div class="o"><p id="in">x</p></div>`)
@@ -1188,6 +1264,31 @@ func TestSyntax2AttrEnv(t *testing.T) {
 	if !near(s.Margin[Left].Resolve(12, 12, 0), 10) {
 		t.Errorf("calc with env() = %+v", s.Margin[Left])
 	}
+	// A var() inside an attr() fallback is expanded too: the cascade
+	// substitutes var() and attr() in turns until neither remains.
+	s = varStyle(t, `<p style="--fb: 17pt; width: attr(data-w px, var(--fb))">x</p>`)
+	if s.Width == nil || *s.Width != (Length{Value: 17, Unit: UnitPT}) {
+		t.Errorf("attr fallback var(--fb) = %+v, want 17pt", s.Width)
+	}
+	s = varStyle(t, `<p data-w="5" style="--fb: 17pt; width: attr(data-w px, var(--fb))">x</p>`)
+	if s.Width == nil || *s.Width != (Length{Value: 5, Unit: UnitPX}) {
+		t.Errorf("attr value wins over the var() fallback = %+v, want 5px", s.Width)
+	}
+	s = varStyle(t, `<style>p { width: 50pt }</style><p style="width: attr(data-w px, var(--missing))">x</p>`)
+	if s.Width != nil {
+		t.Errorf("attr fallback var(--missing) kept %+v, want unset (auto)", s.Width)
+	}
+	// A var() that only appears once attr() has run — the attribute text
+	// itself, or a fallback taken from another attr() — is expanded by a
+	// later pass. A single var-then-attr pass left it unresolved.
+	s = varStyle(t, `<p data-w="var(--fb)" style="--fb: 23pt; width: attr(data-w)">x</p>`)
+	if s.Width == nil || *s.Width != (Length{Value: 23, Unit: UnitPT}) {
+		t.Errorf("attr text var(--fb) = %+v, want 23pt", s.Width)
+	}
+	s = varStyle(t, `<p data-a="var(--fb)" style="--fb: 19pt; width: attr(data-w, attr(data-a))">x</p>`)
+	if s.Width == nil || *s.Width != (Length{Value: 19, Unit: UnitPT}) {
+		t.Errorf("attr fallback from another attr with var() = %+v, want 19pt", s.Width)
+	}
 
 	// The substitution function itself.
 	attr := func(name string) (string, bool) {
@@ -1243,5 +1344,79 @@ func TestSyntax2WarningsForNewValues(t *testing.T) {
 	}
 	if !sameStrings(got, []string{"css-value: all: bogus"}) {
 		t.Errorf("warnings = %v, want only the bad all value", got)
+	}
+}
+
+func TestSyntax2ImportParentMedia(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("a.css", `p { margin-left: 33pt }`)
+	write("outer.css", `@import "a.css" (min-width: 500px); p { margin-top: 9pt }`)
+	write("leaf.css", `p { margin-right: 22pt }`)
+	write("mid.css", `@import "leaf.css" (max-width: 200px);`)
+	resolve := func(html string, env Media) (*dom.Document, *Computed) {
+		t.Helper()
+		doc, err := dom.Parse(strings.NewReader(html))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sheets, err := ResolveSheets(doc, dir, dir, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return doc, ComputeStylesOpts(doc, sheets, nil, ComputeOptions{Media: env})
+	}
+	margin := func(doc *dom.Document, styles *Computed, side int) Length {
+		return styles.Style(find(doc.Body, "p")).Margin[side]
+	}
+	pt33 := Length{Value: 33, Unit: UnitPT}
+	// Issue #195: a sheet loaded with media="print" imports with
+	// (min-width: 500px). Both conditions must hold (AND).
+	doc, styles := resolve(`<link rel="stylesheet" href="outer.css" media="print"><p>x</p>`,
+		Media{Type: "print", Width: 800, Height: 1000})
+	if got := margin(doc, styles, Left); got != pt33 {
+		t.Errorf("print/800: margin-left = %+v, want 33pt (both conditions hold)", got)
+	}
+	doc, styles = resolve(`<link rel="stylesheet" href="outer.css" media="print"><p>x</p>`,
+		Media{Type: "screen", Width: 800, Height: 1000})
+	if got := margin(doc, styles, Left); got == pt33 {
+		t.Error("screen/800: @import applied although the parent sheet is print-only")
+	}
+	doc, styles = resolve(`<link rel="stylesheet" href="outer.css" media="print"><p>x</p>`,
+		Media{Type: "print", Width: 400, Height: 1000})
+	if got := margin(doc, styles, Left); got == pt33 {
+		t.Error("print/400: @import applied although (min-width: 500px) fails")
+	}
+	if got := margin(doc, styles, Top); got != (Length{Value: 9, Unit: UnitPT}) {
+		t.Errorf("print/400: the importing sheet's own rule = %+v, want margin-top 9pt", got)
+	}
+	// The same through a <style media> element.
+	doc, styles = resolve(`<style media="print">@import "a.css" (min-width: 500px);</style><p>x</p>`,
+		Media{Type: "screen", Width: 800, Height: 1000})
+	if got := margin(doc, styles, Left); got == pt33 {
+		t.Error("style media=print: @import applied on screen")
+	}
+	// Nested imports AND all levels: screen AND (min-width: 100px) AND
+	// (max-width: 200px).
+	pt22 := Length{Value: 22, Unit: UnitPT}
+	doc, styles = resolve(`<style media="screen">@import "mid.css" (min-width: 100px);</style><p>x</p>`,
+		Media{Type: "screen", Width: 150, Height: 100})
+	if got := margin(doc, styles, Right); got != pt22 {
+		t.Errorf("nested screen/150: margin-right = %+v, want 22pt", got)
+	}
+	doc, styles = resolve(`<style media="screen">@import "mid.css" (min-width: 100px);</style><p>x</p>`,
+		Media{Type: "screen", Width: 250, Height: 100})
+	if got := margin(doc, styles, Right); got == pt22 {
+		t.Error("nested screen/250: leaf applied although (max-width: 200px) fails")
+	}
+	doc, styles = resolve(`<style media="screen">@import "mid.css" (min-width: 100px);</style><p>x</p>`,
+		Media{Type: "print", Width: 150, Height: 100})
+	if got := margin(doc, styles, Right); got == pt22 {
+		t.Error("nested print/150: leaf applied although the outer sheet is screen-only")
 	}
 }

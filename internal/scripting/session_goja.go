@@ -585,6 +585,34 @@ func (s *gojaSession) run(scripts []Script) {
 	})
 }
 
+// eval runs one piece of host-supplied code (Session.Eval) as a job on
+// the loop, under the same limits as any other job.
+func (s *gojaSession) eval(source, name string) (string, bool, error) {
+	var result string
+	var has bool
+	var err error
+	ok := s.submit(func() {
+		s.runJob(func() {
+			v, rerr := s.vm.RunScript(name, source)
+			if rerr != nil {
+				if _, interrupted := rerr.(*goja.InterruptedError); interrupted {
+					err = rerr
+				} else {
+					err = fmt.Errorf("%s", formatJSError(rerr))
+				}
+				return
+			}
+			if v != nil && !goja.IsUndefined(v) {
+				result, has = v.String(), true
+			}
+		})
+	})
+	if !ok {
+		return "", false, fmt.Errorf("scripting session is closed")
+	}
+	return result, has, err
+}
+
 // maybeFireLoad fires the window load event once the initial scripts
 // are done and no dynamic external script is still loading.
 func (s *gojaSession) maybeFireLoad() {

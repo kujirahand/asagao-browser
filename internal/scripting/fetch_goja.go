@@ -82,9 +82,17 @@ func (s *gojaSession) installFetch() {
 		}
 		client := s.getHTTPClient()
 		targetStr := target.String()
+		docURL := s.currentURL()
 		go func() {
 			defer cancel()
-			res := executeXHR(ctx, client, m, targetStr, hdrs, bodyBytes, "", "", false)
+			res := executeCORSRequest(ctx, client, corsFetchRequest{
+				Doc:          docURL,
+				Method:       m,
+				Target:       target,
+				Headers:      hdrs,
+				Body:         bodyBytes,
+				Credentialed: rd.credentialed(),
+			})
 			s.submit(func() {
 				s.runJob(func() {
 					// Unregister this fetch's abort hook so a reused
