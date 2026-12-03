@@ -3,6 +3,8 @@
 package scripting
 
 import (
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/dop251/goja"
@@ -15,9 +17,6 @@ import (
 // of the global object. Scripts can read and mutate the tree (J-3),
 // including innerHTML (Issue #92).
 //
-// dom.Node keeps attributes in a map, so their order is not preserved; no
-// attribute-enumeration API (attributes, getAttributeNames) is provided,
-// because its order would be undefined.
 // docBinding is what installDocument hands back to the session.
 type docBinding struct {
 	// document is the parsed document, used by the innerHTML
@@ -226,6 +225,19 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 		o.Set("setAttribute", func(name, value string) { setAttr(n, strings.ToLower(name), value) })
 		o.Set("removeAttribute", func(name string) { delete(n.Attr, strings.ToLower(name)) })
 		if n.Tag != "" {
+			// Like the query methods, attributes returns an iterable snapshot.
+			// The tree stores attributes in a map, so use deterministic name order.
+			o.DefineAccessorProperty("attributes", vm.ToValue(func() goja.Value {
+				names := slices.Sorted(maps.Keys(n.Attr))
+				values := make([]interface{}, 0, len(names))
+				for _, name := range names {
+					attr := vm.NewObject()
+					attr.Set("name", name)
+					attr.Set("value", n.Attr[name])
+					values = append(values, attr)
+				}
+				return vm.NewArray(values...)
+			}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 			// Elements get style and classList (Issue #66), both
 			// backed by the style / class attributes.
 			o.Set("style", newStyleObject(vm, n))
@@ -286,6 +298,8 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			}
 			return child
 		})
+		o.DefineAccessorProperty("childNodes", vm.ToValue(func() goja.Value { return wrapAll(n.Children) }),
+			nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 		o.DefineAccessorProperty("parentNode", vm.ToValue(func() goja.Value { return wrap(n.Parent) }),
 			nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 		o.DefineAccessorProperty("parentElement", vm.ToValue(func() goja.Value { return wrap(n.Parent) }),
