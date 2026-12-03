@@ -16,6 +16,11 @@ func TestCheckHTMLFindings(t *testing.T) {
 		expected []expectedFinding
 	}{
 		{
+			name:     "missing doctype",
+			html:     `<html><body><p>text</p></body></html>`,
+			expected: []expectedFinding{{code: "html-doctype", severity: SeverityWarning}},
+		},
+		{
 			name:     "foster parenting",
 			html:     `<table><p>stray</p><tr><td>c</td></tr></table>`,
 			expected: []expectedFinding{{code: "html-table-structure", severity: SeverityWarning}},
@@ -178,13 +183,12 @@ func TestCheckHTMLInvalidButSilent(t *testing.T) {
 		{name: "duplicate id", data: []byte(`<p id="a">one</p><p id="a">two</p>`)},
 		{name: "duplicate attribute", data: []byte(`<p id="a" id="b">text</p>`)},
 		{name: "bad entity", data: []byte(`<p>&nosuchentity;</p>`)},
+		{name: "title in body", data: []byte(`<!doctype html><html><body><title>Title</title></body></html>`)},
 		{name: "unclosed comment", data: []byte(`<!-- oops`)},
 		{name: "obsolete elements", data: []byte(`<center>text</center><marquee>text</marquee>`)},
-		{name: "missing doctype", data: []byte(`<html><body><p>text</p></body></html>`)},
 		{name: "empty input", data: []byte(``)},
 		{name: "plain text", data: []byte(`plain text with no tags`)},
 		{name: "invalid UTF-8", data: []byte{'<', 'p', '>', 0xff, '<', '/', 'p', '>'}},
-		{name: "title in body", data: []byte(`<html><body><title>Title</title></body></html>`)},
 		{name: "bogus charset", data: []byte(`<meta charset="bogus-charset">`)},
 		{name: "undefined CSS variable", data: []byte(`<style>p { color: var(--nope) }</style><p>text</p>`)},
 		{name: "unclosed CSS block", data: []byte(`<style>p { color: red; </style><p>text</p>`)},
@@ -210,7 +214,7 @@ func TestCheckHTMLValidControls(t *testing.T) {
 	}{
 		{
 			name: "basic document",
-			html: `<html><body><h1>Title</h1><p>hello</p></body></html>`,
+			html: `<!doctype html><html><body><h1>Title</h1><p>hello</p></body></html>`,
 		},
 		{
 			name: "doctype and valid stylesheet",

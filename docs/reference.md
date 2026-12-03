@@ -587,6 +587,7 @@ Without `-config`, a file named `.asagaolint.json` in the current directory is u
 | `html-unclosed` | warning | Element whose end tag is required but missing |
 | `html-unmatched-end-tag` | warning | End tag with no matching start tag |
 | `html-table-structure` | warning | Content the parser moves out of a table, or a cell outside a row |
+| `html-doctype` | warning | Missing doctype (documents only), a doctype name other than `html`, or a doctype that is not first |
 | `remote-resource` | warning | Remote image that is not loaded by the static check |
 | `image-decode` | warning | Image that cannot be decoded or used |
 | `image-decode-budget` | warning | The total image decoding budget was exceeded |

@@ -172,6 +172,53 @@ func TestCheckStructure(t *testing.T) {
 			input: "<table><caption><div>x</div></caption><tr><td>a</td></tr></table>",
 		},
 		{
+			name:  "missing doctype in document",
+			input: "<html><body>x</body></html>",
+			want: []Finding{
+				{
+					File:     "test.html",
+					Severity: SeverityWarning,
+					Code:     "html-doctype",
+					Message:  "the document has no doctype; without one, browsers use quirks mode",
+					Count:    1,
+				},
+			},
+		},
+		{
+			name:  "doctype omitted in fragment",
+			input: "<p>x</p>",
+		},
+		{
+			name:  "html doctype",
+			input: "<!DOCTYPE html><html><body>x</body></html>",
+		},
+		{
+			name:  "invalid doctype name",
+			input: "<!DOCTYPE foo><html><body>x</body></html>",
+			want: []Finding{
+				{
+					File:     "test.html",
+					Severity: SeverityWarning,
+					Code:     "html-doctype",
+					Message:  `the doctype name is "foo", not "html"; browsers use quirks mode`,
+					Count:    1,
+				},
+			},
+		},
+		{
+			name:  "late doctype",
+			input: "<html><!DOCTYPE html><body>x</body></html>",
+			want: []Finding{
+				{
+					File:     "test.html",
+					Severity: SeverityWarning,
+					Code:     "html-doctype",
+					Message:  "the doctype is not the first thing in the document and is ignored",
+					Count:    1,
+				},
+			},
+		},
+		{
 			name:  "aggregate repeated unclosed tag",
 			input: "<div><div>",
 			want: []Finding{
