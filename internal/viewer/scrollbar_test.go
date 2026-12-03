@@ -224,6 +224,21 @@ func TestSmartScrollbarHoverAndDrag(t *testing.T) {
 	if sb.dragging || sb.visible() {
 		t.Fatalf("after release outside strip, expected hidden & not dragging; got visible=%v dragging=%v", sb.visible(), sb.dragging)
 	}
+
+	runFrame(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, PointerID: 1, Position: f32.Pt(516, 450)})
+	runFrame()
+	runFrame(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, PointerID: 1, Position: f32.Pt(516, 450)})
+	runFrame()
+	if !sb.dragging || sb.dragID != 1 {
+		t.Fatal("expected a drag with a nonzero pointer ID before cancellation")
+	}
+
+	// The router broadcasts cancellation without the original pointer ID.
+	runFrame(pointer.Event{Kind: pointer.Cancel})
+	runFrame()
+	if sb.dragging || sb.visible() {
+		t.Fatalf("after cancellation, expected hidden and idle; got visible=%v dragging=%v", sb.visible(), sb.dragging)
+	}
 }
 
 func TestSmartScrollbarWheelScrollAndShortDoc(t *testing.T) {

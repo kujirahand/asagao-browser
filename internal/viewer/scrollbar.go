@@ -298,9 +298,8 @@ func (sb *smartScrollbar) poll(gtx layout.Context, doc *giobackend.Document, pos
 				sb.hovered = false
 			}
 		case pointer.Cancel:
-			if sb.dragging && pe.PointerID == sb.dragID {
-				sb.dragging = false
-			}
+			// Gio emits cancellation without the original pointer ID.
+			sb.resetDrag()
 			sb.hovered = false
 		case pointer.Scroll:
 			if pe.Scroll.Y != 0 {
