@@ -260,7 +260,9 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 ### Notable unimplemented members on existing objects
 
 - **`document`**: `referrer`, `readyState`, `visibilityState`, `hidden`, `activeElement`, `forms`, `images`, `links`, `scripts`, `styleSheets`, `getElementsByClassName()`, `getElementsByName()`, `createDocumentFragment()`, `createComment()`, `createElementNS()`, `write()`, `writeln()`, `hasFocus()`
-- **`Element` / `Node`**: `outerHTML`, `innerText`, `children`, `childNodes`, `firstChild`, `lastChild`, `firstElementChild`, `lastElementChild`, `nextSibling`, `previousSibling`, `nextElementSibling`, `previousElementSibling`, `matches()`, `closest()`, `contains()`, `cloneNode()`, `replaceChild()`, `replaceWith()`, `append()`, `prepend()`, `before()`, `after()`, `getElementsByClassName()`, `attributes`, `getAttributeNames()`, `dataset`, `focus()`, `blur()`, `click()`, `dispatchEvent()`
+- **`Element` / `Node`**: `outerHTML`, `children`, `firstChild`, `lastChild`, `firstElementChild`, `lastElementChild`, `nextSibling`, `previousSibling`, `nextElementSibling`, `previousElementSibling`, `matches()`, `closest()`, `contains()`, `cloneNode()`, `replaceChild()`, `replaceWith()`, `append()`, `prepend()`, `before()`, `after()`, `getElementsByClassName()`, `getAttributeNames()`, `focus()`, `blur()`, `click()`, `dispatchEvent()`
 - **`navigator`**: `sendBeacon()` (logs a warning only and returns `false`)
 - **`URLSearchParams`**: `sort()` (`append()`, `delete()`, `set()`, `entries()`, `keys()`, `values()`, `forEach()` and `[Symbol.iterator]` are implemented)
 - **`XMLHttpRequest`**: `"arraybuffer"`, `"blob"`, and `"document"` for `responseType`, `responseXML` (always `null`), `upload`
+
+Implemented with differences from the spec: `innerText` is an alias of `textContent` (no layout-aware line breaks or visibility handling), `childNodes` and `attributes` return snapshot arrays rather than live `NodeList` / `NamedNodeMap` objects, and `dataset` is a live view over the `data-*` attributes. (Inventory verified by probe in Issue #248; `TestUnsupportedInventory248` guards this list.)
