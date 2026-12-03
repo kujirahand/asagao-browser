@@ -747,6 +747,7 @@ func run(w *app.Window, first loadedPage) error {
 	}
 	var list widget.List
 	list.Axis = layout.Vertical
+	sb := new(smartScrollbar)
 	var ops op.Ops
 	shaper := text.NewShaper()
 	var pending *giobackend.Target
@@ -792,6 +793,7 @@ func run(w *app.Window, first loadedPage) error {
 					st.apply(lp)
 					list.Position.First = 0
 					list.Position.Offset = 0
+					sb.resetDrag()
 					pending = nil
 					w.Option(app.Title(pageTitle(lp)))
 					if lp.frag != "" {
@@ -973,12 +975,17 @@ func run(w *app.Window, first loadedPage) error {
 			// ページ領域の四方には windowPadding の余白を空け、内容が
 			// ウィンドウの端にくっつかないようにする (Issue #58)。
 			st.toolbar.layout(gtx, shaper, textM, selectM, st.hist.Index() > 0)
+			fullSize := gtx.Constraints.Max
 			barPx := gtx.Dp(unit.Dp(toolbarHeight))
 			padPx := gtx.Dp(unit.Dp(windowPadding))
-			off := op.Offset(image.Pt(padPx, barPx+padPx)).Push(gtx.Ops)
-			gtx.Constraints.Max.X -= 2 * padPx
-			gtx.Constraints.Max.Y -= barPx + padPx
 			doc := st.page.doc
+			winW := fullSize.X - 2*padPx
+			viewH := fullSize.Y - barPx - padPx
+			// スクロールバーのドラッグ・クリックを list.Layout より先に反映する (Issue #139)。
+			sb.poll(gtx, doc, &list.Position, winW, viewH, barPx, fullSize)
+			off := op.Offset(image.Pt(padPx, barPx+padPx)).Push(gtx.Ops)
+			gtx.Constraints.Max.X = winW
+			gtx.Constraints.Max.Y = viewH
 			controls := op.Record(gtx.Ops)
 			dims := list.Layout(gtx, len(doc.Pages), func(gtx layout.Context, i int) layout.Dimensions {
 				page := doc.Pages[i]
@@ -1016,6 +1023,7 @@ func run(w *app.Window, first loadedPage) error {
 			drawVisiblePages(gtx.Ops, doc, list.Position, dims.Size)
 			controlOps.Add(gtx.Ops)
 			off.Pop()
+			sb.layout(gtx, doc, list.Position, winW, viewH, barPx, fullSize, bg)
 			st.layoutDropdown(gtx, shaper, lastK)
 			st.toolbar.layoutMenu(gtx, shaper)
 			e.Frame(gtx.Ops)
