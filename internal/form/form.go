@@ -380,17 +380,19 @@ func inDisabledFieldset(n *dom.Node) bool {
 // ControlValue returns the live input or textarea value, falling back to its
 // markup default until the control is edited.
 func ControlValue(n *dom.Node) string {
+	value := n.Attr["value"]
 	if n.FormValue != nil {
-		return *n.FormValue
+		value = *n.FormValue
+	} else if n.Tag == "textarea" {
+		// The parser has already dropped the first newline after the start tag.
+		var sb strings.Builder
+		collectText(n, &sb)
+		value = sb.String()
 	}
-	if n.Tag != "textarea" {
-		return n.Attr["value"]
+	if n.Tag == "textarea" {
+		return strings.ReplaceAll(strings.ReplaceAll(value, "\r\n", "\n"), "\r", "\n")
 	}
-	// The parser has already dropped the first newline after the start tag.
-
-	var sb strings.Builder
-	collectText(n, &sb)
-	return sb.String()
+	return value
 }
 
 func collectText(n *dom.Node, sb *strings.Builder) {

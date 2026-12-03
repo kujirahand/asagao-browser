@@ -655,6 +655,7 @@ func (st *browserState) relayout() {
 			continue
 		}
 		domVal := cw.logged
+		old.ed.ReadOnly = cw.ed.ReadOnly
 		cw.ed = old.ed
 		if domVal != old.logged {
 			cw.ed.SetText(domVal)

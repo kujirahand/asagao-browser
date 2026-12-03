@@ -226,7 +226,7 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 	case "textarea":
 		c.kindName = "textarea"
 		c.kind = ctrlTextarea
-		v := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(form.ControlValue(n))
+		v := form.ControlValue(n)
 		c.lines = strings.Split(v, "\n")
 		if ph := n.Attr["placeholder"]; ph != "" && v == "" {
 			c.lines, c.hint = []string{ph}, true
