@@ -60,7 +60,10 @@ func TestSyntax2HSLAndHWB(t *testing.T) {
 	checkColor(t, "hwb(0 100% 0%)", 1, 1, 1, 1, 1e-9)
 	checkColor(t, "hwb(120 20% 20%)", 0.2, 0.8, 0.2, 1, 1e-9)
 	checkColor(t, "hwb(0 50% 50% / 25%)", 0.5, 0.5, 0.5, 0.25, 1e-9)
-	for _, bad := range []string{"hsl(120, 100%)", "hsl(x, 1%, 1%)", "hwb(0 0%)"} {
+	checkColor(t, "hsl(0 50% 50%)", 0.75, 0.25, 0.25, 1, 1e-9)
+	checkColor(t, "hsl(0, 50%, 50%)", 0.75, 0.25, 0.25, 1, 1e-9)
+	for _, bad := range []string{"hsl(120, 100%)", "hsl(x, 1%, 1%)", "hwb(0 0%)",
+		"hsl(0 50 50)", "hsl(0, 50, 50%)", "hwb(0 50 50)", "hwb(0 50% 50)"} {
 		if _, ok := ParseColor(bad); ok {
 			t.Errorf("ParseColor(%q) should fail", bad)
 		}
@@ -330,8 +333,18 @@ func TestSyntax2Important(t *testing.T) {
 	if s.Color != mustColor(t, "#ff0000") || s.Margin[Top].Value != 0 {
 		t.Errorf("custom property / shorthand important = %v margin %+v", s.Color, s.Margin[Top])
 	}
+	// !important only counts at the very end of the value.
+	ds := parseDecls(`color: red !important junk; font-family: "a !important b", serif`)
+	if len(ds) != 2 || ds[0].important || ds[0].val != "red !important junk" ||
+		ds[1].important || ds[1].val != `"a !important b", serif` {
+		t.Errorf("parseDecls with !important not at the end = %+v", ds)
+	}
+	ds = parseDecls(`color: red ! IMPORTANT `)
+	if len(ds) != 1 || !ds[0].important || ds[0].val != "red" {
+		t.Errorf("parseDecls with spaced !important = %+v", ds)
+	}
 	// A "!" inside a value is not an importance flag.
-	ds := parseDecls(`background-image: url("a!b.png"); color: red !important`)
+	ds = parseDecls(`background-image: url("a!b.png"); color: red !important`)
 	if len(ds) != 2 || ds[0].important || ds[0].val != `url("a!b.png")` || !ds[1].important || ds[1].val != "red" {
 		t.Errorf("parseDecls = %+v", ds)
 	}
@@ -495,10 +508,21 @@ func TestSyntax2IsWhere(t *testing.T) {
 		t.Errorf("complex :is() arguments = %v", got)
 	}
 	// :not() still takes compound selectors only.
-	for _, bad := range []string{"p:not(:is(.a, .b) p)", ":is()", ":is(.a,)", ":where(::before)", ":is(:hover)"} {
+	for _, bad := range []string{"p:not(:is(.a, .b) p)", ":is()", ":is()", ":where(::before)", ":is(:hover)"} {
 		if _, ok := CompileSelector(bad); ok {
 			t.Errorf("CompileSelector(%q) should fail", bad)
 		}
+	}
+	// :is() and :where() take forgiving lists: invalid branches are dropped.
+	html2 := `<p class="valid">1</p><p class="other">2</p>`
+	if got := matchingTexts(t, html2, ":is(.valid, :unsupported-thing)", "p"); !sameStrings(got, []string{"1"}) {
+		t.Errorf(":is(.valid, :unsupported-thing) = %v", got)
+	}
+	if got := matchingTexts(t, html2, ":where(:unsupported-thing, .valid, )", "p"); !sameStrings(got, []string{"1"}) {
+		t.Errorf(":where() with invalid branches = %v", got)
+	}
+	if _, ok := CompileSelector("p:not(.valid, :unsupported-thing)"); ok {
+		t.Error(":not() must stay strict")
 	}
 	spec := func(sel string) [3]int {
 		t.Helper()
@@ -576,6 +600,13 @@ func TestSyntax2Has(t *testing.T) {
 	}
 	if _, ok := CompileSelector("div:has()"); ok {
 		t.Error("div:has() should fail")
+	}
+	// :has() takes a forgiving list: the valid branch still matches.
+	if got := div("div:has(> p, > :unsupported-thing)"); !sameStrings(got, []string{"a", "b"}) {
+		t.Errorf("forgiving :has() = %v", got)
+	}
+	if _, ok := CompileSelector("div:has(:unsupported-thing)"); ok {
+		t.Error("div:has(:unsupported-thing) should fail when no branch parses")
 	}
 	// In a stylesheet, with :has() counted at its most specific argument.
 	doc, styles := compute(t, `<style>div:has(#in) { color: #ff0000 } div.o { color: #0000ff }</style><div class="o"><p id="in">x</p></div>`)
@@ -1126,6 +1157,21 @@ func TestSyntax2AttrEnv(t *testing.T) {
 	if s.Width != nil {
 		t.Errorf("attr() without value or fallback kept %+v, want unset (auto)", s.Width)
 	}
+	// Typed attr(): only a bare number converts; otherwise the fallback is
+	// used, and without one the declaration is invalid.
+	for _, tc := range []struct {
+		attr string
+		want float64
+	}{{"abc", 10}, {"3px", 10}, {"3", 3}} {
+		s = varStyle(t, `<p data-w="`+tc.attr+`" style="width: attr(data-w px, 10px)">x</p>`)
+		if s.Width == nil || *s.Width != (Length{Value: tc.want, Unit: UnitPX}) {
+			t.Errorf("attr(data-w px, 10px) with data-w=%q = %+v, want %vpx", tc.attr, s.Width, tc.want)
+		}
+	}
+	s = varStyle(t, `<style>p { width: 50pt }</style><p data-w="abc" style="width: attr(data-w px)">x</p>`)
+	if s.Width != nil {
+		t.Errorf("typed attr() on a non-number without fallback kept %+v, want unset", s.Width)
+	}
 	// env(): the safe-area insets are 0px, unknown names use the fallback.
 	s = varStyle(t, `<p style="margin-top: env(safe-area-inset-top); margin-right: env(safe-area-inset-right, 5pt); margin-bottom: env(unknown-name, 7pt); margin-left: 30pt; padding-left: env(unknown-name)">x</p>`)
 	if s.Margin[Top] != (Length{Value: 0, Unit: UnitPX}) {
@@ -1159,7 +1205,8 @@ func TestSyntax2AttrEnv(t *testing.T) {
 		{"attr(a)", "1", true},
 		{"x attr(a) y attr(b) z", "x 1 y two words z", true},
 		{"ATTR(A px)", "1px", true},
-		{"attr(b px)", "two words", true}, // not a number: no unit is appended
+		{"attr(b px)", "", false}, // not a number: typed conversion fails
+		{"attr(b px, 5px)", "5px", true},
 		{"attr(c, none)", "none", true},
 		{"attr(c, attr(a))", "1", true},
 		{"attr(c)", "", false},

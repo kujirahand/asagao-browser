@@ -268,17 +268,24 @@ func parseExtCompound(s string) (extCompound, bool) {
 						p.not = append(p.not, ac)
 					}
 				case "is", "where":
-					var ok bool
-					if p.sels, ok = parseSelectorList(args); !ok {
+					// Forgiving list: invalid branches are dropped.
+					for _, part := range splitTop(args, ',') {
+						if sel, ok := parseExtSelector(part); ok && sel.pseudoElem == "" {
+							p.sels = append(p.sels, sel)
+						}
+					}
+					if len(p.sels) == 0 {
 						return c, false
 					}
 				case "has":
+					// Forgiving list: invalid branches are dropped.
 					for _, arg := range splitTop(args, ',') {
-						rs, ok := parseRelSel(arg)
-						if !ok {
-							return c, false
+						if rs, ok := parseRelSel(arg); ok {
+							p.rel = append(p.rel, rs)
 						}
-						p.rel = append(p.rel, rs)
+					}
+					if len(p.rel) == 0 {
+						return c, false
 					}
 				case "nth-child", "nth-last-child":
 					an, of := splitNthOf(args)

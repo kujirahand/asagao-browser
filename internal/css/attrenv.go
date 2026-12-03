@@ -95,8 +95,12 @@ func substituteAttrEnv(val string, attr func(name string) (string, bool), depth 
 				res, found = v, true
 				if len(first) > 1 {
 					if t := strings.ToLower(first[1]); attrUnits[t] {
-						if _, isNum := ParseLength(strings.TrimSpace(v)); isNum {
+						// A typed attr() needs a bare number; anything else
+						// fails the conversion and uses the fallback.
+						if l, isNum := ParseLength(strings.TrimSpace(v)); isNum && l.Unit == UnitNone && l.Calc == nil {
 							res = strings.TrimSpace(v) + t
+						} else {
+							res, found = "", false
 						}
 					}
 				}

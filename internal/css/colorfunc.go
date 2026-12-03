@@ -65,6 +65,15 @@ func parseNumPct(s string, pctScale float64) (float64, bool) {
 	return v, true
 }
 
+// parsePctOnly parses a percentage (as 0..1) or none; bare numbers are
+// invalid (hsl() saturation/lightness, hwb() whiteness/blackness).
+func parsePctOnly(s string) (float64, bool) {
+	if s != "none" && !strings.HasSuffix(s, "%") {
+		return 0, false
+	}
+	return parseNumPct(s, 1)
+}
+
 func parseColorFunc(name, inner string) (Color, bool) {
 	comp, alphaStr, hasAlpha, ok := colorArgs(inner)
 	if !ok {
@@ -80,31 +89,18 @@ func parseColorFunc(name, inner string) (Color, bool) {
 	switch name {
 	case "hsl", "hsla":
 		h, ok1 := parseHue(comp[0])
-		s, ok2 := parseNumPct(comp[1], 1)
-		l, ok3 := parseNumPct(comp[2], 1)
+		s, ok2 := parsePctOnly(comp[1])
+		l, ok3 := parsePctOnly(comp[2])
 		if !ok1 || !ok2 || !ok3 {
 			return Color{}, false
-		}
-		// Without a percent sign the modern syntax takes 0..100.
-		if !strings.HasSuffix(comp[1], "%") {
-			s /= 100
-		}
-		if !strings.HasSuffix(comp[2], "%") {
-			l /= 100
 		}
 		r, g, b = hslToRGB(h, clamp01(s), clamp01(l))
 	case "hwb":
 		h, ok1 := parseHue(comp[0])
-		w, ok2 := parseNumPct(comp[1], 1)
-		bl, ok3 := parseNumPct(comp[2], 1)
+		w, ok2 := parsePctOnly(comp[1])
+		bl, ok3 := parsePctOnly(comp[2])
 		if !ok1 || !ok2 || !ok3 {
 			return Color{}, false
-		}
-		if !strings.HasSuffix(comp[1], "%") {
-			w /= 100
-		}
-		if !strings.HasSuffix(comp[2], "%") {
-			bl /= 100
 		}
 		w, bl = clamp01(w), clamp01(bl)
 		if w+bl >= 1 {

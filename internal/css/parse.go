@@ -95,12 +95,9 @@ func parseDecls(s string) []decl {
 		}
 		val := strings.TrimSpace(part[i+1:])
 		important := false
-		if lv := strings.ToLower(val); strings.Contains(lv, "!") {
-			if k := strings.LastIndexByte(lv, '!'); strings.TrimSpace(lv[k+1:]) == "important" {
-				val, important = strings.TrimSpace(val[:k]), true
-			} else if k := strings.Index(lv, "!important"); k >= 0 {
-				val, important = strings.TrimSpace(val[:k]), true
-			}
+		// !important is only valid at the very end of the value.
+		if k := strings.LastIndexByte(val, '!'); k >= 0 && strings.EqualFold(strings.TrimSpace(val[k+1:]), "important") {
+			val, important = strings.TrimSpace(val[:k]), true
 		}
 		if prop != "" && val != "" {
 			out = append(out, decl{prop: prop, val: val, important: important})
