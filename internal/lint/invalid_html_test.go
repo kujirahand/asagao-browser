@@ -16,6 +16,46 @@ func TestCheckHTMLFindings(t *testing.T) {
 		expected []expectedFinding
 	}{
 		{
+			name:     "broken inline SVG",
+			html:     `<svg><rect></svg>`,
+			expected: []expectedFinding{{code: "html-unclosed", severity: SeverityWarning}},
+		},
+		{
+			name:     "missing doctype",
+			html:     `<html><body><p>text</p></body></html>`,
+			expected: []expectedFinding{{code: "html-doctype", severity: SeverityWarning}},
+		},
+		{
+			name:     "foster parenting",
+			html:     `<table><p>stray</p><tr><td>c</td></tr></table>`,
+			expected: []expectedFinding{{code: "html-table-structure", severity: SeverityWarning}},
+		},
+		{
+			name:     "stray end tags",
+			html:     `</div></span>`,
+			expected: []expectedFinding{{code: "html-unmatched-end-tag", severity: SeverityWarning}},
+		},
+		{
+			name:     "mismatched nesting",
+			html:     `<b><i>text</b></i>`,
+			expected: []expectedFinding{{code: "html-unmatched-end-tag", severity: SeverityWarning}},
+		},
+		{
+			name:     "nested paragraphs",
+			html:     `<p>outer<p>inner</p></p>`,
+			expected: []expectedFinding{{code: "html-unmatched-end-tag", severity: SeverityWarning}},
+		},
+		{
+			name:     "nested anchors",
+			html:     `<a href="#"><a href="#">text</a></a>`,
+			expected: []expectedFinding{{code: "html-unmatched-end-tag", severity: SeverityWarning}},
+		},
+		{
+			name:     "nested forms",
+			html:     `<form><form><input></form></form>`,
+			expected: []expectedFinding{{code: "html-unmatched-end-tag", severity: SeverityWarning}},
+		},
+		{
 			name:     "unclosed tags",
 			html:     `<div><p>text`,
 			expected: []expectedFinding{{code: "html-unclosed", severity: SeverityWarning}},
@@ -143,28 +183,20 @@ func TestCheckHTMLInvalidButSilent(t *testing.T) {
 		name string
 		data []byte
 	}{
-		{name: "stray end tags", data: []byte(`</div></span>`)},
-		{name: "mismatched nesting", data: []byte(`<b><i>text</b></i>`)},
 		{name: "unknown elements", data: []byte(`<foo>one</foo><blink>two</blink>`)},
 		{name: "unknown attribute", data: []byte(`<p bogusattr="1">text</p>`)},
 		{name: "duplicate id", data: []byte(`<p id="a">one</p><p id="a">two</p>`)},
 		{name: "duplicate attribute", data: []byte(`<p id="a" id="b">text</p>`)},
-		{name: "nested paragraphs", data: []byte(`<p>outer<p>inner</p></p>`)},
-		{name: "nested anchors", data: []byte(`<a href="#"><a href="#">text</a></a>`)},
-		{name: "nested forms", data: []byte(`<form><form><input></form></form>`)},
 		{name: "bad entity", data: []byte(`<p>&nosuchentity;</p>`)},
+		{name: "title in body", data: []byte(`<!doctype html><html><body><title>Title</title></body></html>`)},
 		{name: "unclosed comment", data: []byte(`<!-- oops`)},
 		{name: "obsolete elements", data: []byte(`<center>text</center><marquee>text</marquee>`)},
-		{name: "missing doctype", data: []byte(`<html><body><p>text</p></body></html>`)},
 		{name: "empty input", data: []byte(``)},
 		{name: "plain text", data: []byte(`plain text with no tags`)},
 		{name: "invalid UTF-8", data: []byte{'<', 'p', '>', 0xff, '<', '/', 'p', '>'}},
-		{name: "foster parenting", data: []byte(`<table><p>stray</p><tr><td>c</td></tr></table>`)},
-		{name: "title in body", data: []byte(`<html><body><title>Title</title></body></html>`)},
 		{name: "bogus charset", data: []byte(`<meta charset="bogus-charset">`)},
 		{name: "undefined CSS variable", data: []byte(`<style>p { color: var(--nope) }</style><p>text</p>`)},
 		{name: "unclosed CSS block", data: []byte(`<style>p { color: red; </style><p>text</p>`)},
-		{name: "broken inline SVG", data: []byte(`<svg><rect></svg>`)},
 	}
 
 	for _, tt := range tests {
@@ -186,7 +218,7 @@ func TestCheckHTMLValidControls(t *testing.T) {
 	}{
 		{
 			name: "basic document",
-			html: `<html><body><h1>Title</h1><p>hello</p></body></html>`,
+			html: `<!doctype html><html><body><h1>Title</h1><p>hello</p></body></html>`,
 		},
 		{
 			name: "doctype and valid stylesheet",

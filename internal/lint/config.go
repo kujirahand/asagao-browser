@@ -16,8 +16,9 @@ var KnownCodes = map[string]bool{
 	"html-attribute": true, "remote-resource": true,
 	"image-decode": true, "image-decode-budget": true, "missing-glyph": true,
 	"html-parse": true, "layout": true, "load": true,
-	"html-unclosed": true,
-	"svg-parse":     true, "svg-render": true, "svg-viewbox": true,
+	"html-unclosed": true, "html-unmatched-end-tag": true,
+	"html-table-structure": true, "html-doctype": true,
+	"svg-parse": true, "svg-render": true, "svg-viewbox": true,
 	"svg-script": true, "svg-text": true, "svg-size": true,
 }
 
