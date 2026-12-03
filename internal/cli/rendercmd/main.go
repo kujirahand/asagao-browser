@@ -5,10 +5,9 @@
 // can also inject their own JavaScript with -script / -script-file, which
 // runs in the page after it settles and before the result is written.
 // It needs no window: it uses the same loader, script engine and layout
-// as the viewer, so build with -tags asagao_js to get JavaScript
-// (without the tag it renders the
-// page as the scripts left it, that is, untouched). -nojs skips the scripts
-// even in a JavaScript build.
+// as the viewer, so build with -tags asagao_js to get JavaScript (without
+// the tag it renders the page as the scripts left it, that is, untouched).
+// -nojs skips the scripts even in a JavaScript build.
 package rendercmd
 
 import (
