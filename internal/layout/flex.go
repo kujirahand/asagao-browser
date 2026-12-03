@@ -730,9 +730,9 @@ func (l *layouter) flexReplaced(it *flexItem, x, y, cw float64, heightOverride *
 		l.emit(prim{kind: pBox, node: n, x: boxX, y: top, w: boxW, h: boxH,
 			lw: bm.b[css.Left] + bm.b[css.Right], base: bm.b[css.Top] + bm.b[css.Bottom]})
 	}
-	l.applyInlineRelative(primStart, n, cw)
+	l.applyInlineRelative(primStart, n, cw, 0)
 	if st.Position == "relative" {
-		if dx, dy := l.relativeShift(st, cw); dx != 0 || dy != 0 {
+		if dx, dy := l.relativeShift(st, cw, 0); dx != 0 || dy != 0 {
 			l.shiftPrims(primStart, dx, dy)
 		}
 	}
