@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/draw"
 	"math"
+	"sort"
 
 	"golang.org/x/image/vector"
 )
@@ -197,11 +198,12 @@ func (g *canvasGradient) source(tf matrix) pixSrc {
 type canvasPattern struct {
 	img        *image.RGBA
 	repX, repY bool
+	tf         matrix
 	handle     any
 }
 
 func (p *canvasPattern) source(tf matrix) pixSrc {
-	inv, ok := tf.invert()
+	inv, ok := tf.mul(p.tf).invert()
 	w, h := p.img.Bounds().Dx(), p.img.Bounds().Dy()
 	if !ok || w == 0 || h == 0 {
 		return nil
@@ -234,10 +236,10 @@ func (p *canvasPattern) source(tf matrix) pixSrc {
 
 // --- coverage, painting and clearing ---
 
-// coverage rasterizes the polygons (device space, nonzero winding) into a
-// mask over their bounding box clipped to the bitmap. It returns nil when
-// there is nothing to draw.
-func (c *canvas2d) coverage(polys [][]pt) *image.Alpha {
+// coverage rasterizes the polygons (device space, nonzero or even-odd
+// winding) into a mask over their bounding box clipped to the bitmap. It
+// returns nil when there is nothing to draw.
+func (c *canvas2d) coverage(polys [][]pt, evenOdd bool) *image.Alpha {
 	b := c.img.Bounds()
 	if b.Empty() {
 		return nil
@@ -257,6 +259,9 @@ func (c *canvas2d) coverage(polys [][]pt) *image.Alpha {
 	box := image.Rect(int(math.Floor(minX)), int(math.Floor(minY)), int(math.Ceil(maxX)), int(math.Ceil(maxY))).Intersect(b)
 	if box.Empty() {
 		return nil
+	}
+	if evenOdd {
+		return coverageEvenOdd(polys, box)
 	}
 	var z vector.Rasterizer
 	z.Reset(box.Dx(), box.Dy())
@@ -286,13 +291,94 @@ func (c *canvas2d) coverage(polys [][]pt) *image.Alpha {
 	return mask
 }
 
+// coverageEvenOdd rasterizes polys over box using the even-odd rule with
+// 8x vertical scanline supersampling and exact horizontal span coverage.
+func coverageEvenOdd(polys [][]pt, box image.Rectangle) *image.Alpha {
+	type edge struct{ a, b pt }
+	var edges []edge
+	for _, poly := range polys {
+		n := len(poly)
+		if n < 3 {
+			continue
+		}
+		for i := 0; i < n; i++ {
+			p0, p1 := poly[i], poly[(i+1)%n]
+			a := pt{clampCoord(p0.x), clampCoord(p0.y)}
+			b := pt{clampCoord(p1.x), clampCoord(p1.y)}
+			if a.y == b.y {
+				continue
+			}
+			edges = append(edges, edge{a, b})
+		}
+	}
+	if len(edges) == 0 {
+		return nil
+	}
+	const subSamples = 8
+	mask := image.NewAlpha(box)
+	rowCov := make([]float64, box.Dx())
+	var xs []float64
+	minX, maxX := float64(box.Min.X), float64(box.Max.X)
+	for y := box.Min.Y; y < box.Max.Y; y++ {
+		clear(rowCov)
+		for s := 0; s < subSamples; s++ {
+			ys := float64(y) + (float64(s)+0.5)/float64(subSamples)
+			xs = xs[:0]
+			for _, e := range edges {
+				if (e.a.y <= ys) == (e.b.y <= ys) {
+					continue
+				}
+				x := e.a.x + (ys-e.a.y)/(e.b.y-e.a.y)*(e.b.x-e.a.x)
+				xs = append(xs, x)
+			}
+			sort.Float64s(xs)
+			for i := 0; i+1 < len(xs); i += 2 {
+				x0, x1 := xs[i], xs[i+1]
+				if x1 <= minX || x0 >= maxX {
+					continue
+				}
+				if x0 < minX {
+					x0 = minX
+				}
+				if x1 > maxX {
+					x1 = maxX
+				}
+				px0, px1 := int(math.Floor(x0)), int(math.Floor(x1))
+				if px0 == px1 {
+					if px0 < box.Max.X {
+						rowCov[px0-box.Min.X] += x1 - x0
+					}
+					continue
+				}
+				rowCov[px0-box.Min.X] += float64(px0+1) - x0
+				for px := px0 + 1; px < px1; px++ {
+					rowCov[px-box.Min.X] += 1
+				}
+				if px1 < box.Max.X {
+					rowCov[px1-box.Min.X] += x1 - float64(px1)
+				}
+			}
+		}
+		for dx, cov := range rowCov {
+			if cov > 0 {
+				v := int(math.Round(cov / float64(subSamples) * 255))
+				if v > 255 {
+					v = 255
+				}
+				mask.Pix[mask.PixOffset(box.Min.X+dx, y)] = uint8(v)
+			}
+		}
+	}
+	return mask
+}
+
 // paint draws src through the polygons' coverage with globalAlpha, the
 // clip, the shadow and the composite operation. A nil src draws nothing.
-func (c *canvas2d) paint(src pixSrc, polys [][]pt) {
+func (c *canvas2d) paint(src pixSrc, polys [][]pt, evenOdd bool) {
 	if src == nil {
 		return
 	}
-	mask := c.coverage(polys)
+	mask := c.coverage(polys, evenOdd)
 	if mask == nil {
 		return
 	}
@@ -321,7 +407,7 @@ func (c *canvas2d) paint(src pixSrc, polys [][]pt) {
 // obeys the clip but ignores the composite operation, globalAlpha and the
 // shadow.
 func (c *canvas2d) clearPolys(polys [][]pt) {
-	mask := c.coverage(polys)
+	mask := c.coverage(polys, false)
 	if mask == nil {
 		return
 	}
@@ -347,9 +433,9 @@ func (c *canvas2d) clearPolys(polys [][]pt) {
 // --- clipping ---
 
 // clipSubs intersects the clip region with the area of the subpaths
-// (nonzero rule). An empty path clips everything. The mask is replaced, not
-// edited, so states saved earlier keep their own clip.
-func (c *canvas2d) clipSubs(subs []subpath) {
+// (nonzero or even-odd rule). An empty path clips everything. The mask is
+// replaced, not edited, so states saved earlier keep their own clip.
+func (c *canvas2d) clipSubs(subs []subpath, evenOdd bool) {
 	c.ensure()
 	b := c.img.Bounds()
 	if b.Empty() {
@@ -360,7 +446,7 @@ func (c *canvas2d) clipSubs(subs []subpath) {
 		polys = append(polys, s.pts)
 	}
 	next := image.NewAlpha(b)
-	if mask := c.coverage(polys); mask != nil {
+	if mask := c.coverage(polys, evenOdd); mask != nil {
 		for y := mask.Rect.Min.Y; y < mask.Rect.Max.Y; y++ {
 			for x := mask.Rect.Min.X; x < mask.Rect.Max.X; x++ {
 				m := int(mask.Pix[mask.PixOffset(x, y)])
@@ -590,10 +676,68 @@ func hardLight(cb, cs float64) float64 {
 	return cb + s - cb*s
 }
 
+// Non-separable blend modes (W3C Compositing and Blending Level 1).
+func lumColor(c [3]float64) float64 {
+	return 0.3*c[0] + 0.59*c[1] + 0.11*c[2]
+}
+
+func clipColor(c [3]float64) [3]float64 {
+	l := lumColor(c)
+	n := math.Min(c[0], math.Min(c[1], c[2]))
+	x := math.Max(c[0], math.Max(c[1], c[2]))
+	if n < 0 {
+		for i := range c {
+			c[i] = l + ((c[i]-l)*l)/(l-n)
+		}
+	}
+	if x > 1 {
+		for i := range c {
+			c[i] = l + ((c[i]-l)*(1-l))/(x-l)
+		}
+	}
+	return c
+}
+
+func setLum(c [3]float64, l float64) [3]float64 {
+	d := l - lumColor(c)
+	return clipColor([3]float64{c[0] + d, c[1] + d, c[2] + d})
+}
+
+func satColor(c [3]float64) float64 {
+	return math.Max(c[0], math.Max(c[1], c[2])) - math.Min(c[0], math.Min(c[1], c[2]))
+}
+
+func setSat(c [3]float64, s float64) [3]float64 {
+	iMin, iMid, iMax := 0, 1, 2
+	if c[iMin] > c[iMid] {
+		iMin, iMid = iMid, iMin
+	}
+	if c[iMid] > c[iMax] {
+		iMid, iMax = iMax, iMid
+	}
+	if c[iMin] > c[iMid] {
+		iMin, iMid = iMid, iMin
+	}
+	if c[iMax] > c[iMin] {
+		c[iMid] = ((c[iMid] - c[iMin]) * s) / (c[iMax] - c[iMin])
+		c[iMax] = s
+	} else {
+		c[iMid] = 0
+		c[iMax] = 0
+	}
+	c[iMin] = 0
+	return c
+}
+
+var nonSeparableBlendFuncs = map[string]func(cb, cs [3]float64) [3]float64{
+	"hue":        func(cb, cs [3]float64) [3]float64 { return setLum(setSat(cs, satColor(cb)), lumColor(cb)) },
+	"saturation": func(cb, cs [3]float64) [3]float64 { return setLum(setSat(cb, satColor(cs)), lumColor(cb)) },
+	"color":      func(cb, cs [3]float64) [3]float64 { return setLum(cs, lumColor(cb)) },
+	"luminosity": func(cb, cs [3]float64) [3]float64 { return setLum(cb, lumColor(cs)) },
+}
+
 // validCompositeOps lists every value the specification accepts for
-// globalCompositeOperation. compositeImplemented tells which of them are
-// drawn as such: the non-separable blend modes (hue, saturation, color,
-// luminosity) are accepted but fall back to source-over.
+// globalCompositeOperation.
 var validCompositeOps = map[string]bool{
 	"source-over": true, "source-in": true, "source-out": true, "source-atop": true,
 	"destination-over": true, "destination-in": true, "destination-out": true, "destination-atop": true,
@@ -602,18 +746,6 @@ var validCompositeOps = map[string]bool{
 	"color-dodge": true, "color-burn": true, "hard-light": true, "soft-light": true,
 	"difference": true, "exclusion": true,
 	"hue": true, "saturation": true, "color": true, "luminosity": true,
-}
-
-// compositeImplemented reports whether op is drawn as itself.
-func compositeImplemented(op string) bool {
-	if _, ok := blendFuncs[op]; ok {
-		return true
-	}
-	switch op {
-	case "hue", "saturation", "color", "luminosity":
-		return false
-	}
-	return validCompositeOps[op]
 }
 
 // compositeFunc returns the pixel function of op on premultiplied RGBA in
@@ -671,6 +803,27 @@ func compositeFunc(op string) (f func(s, d [4]float64) [4]float64, everywhere bo
 			return r
 		}, false
 	}
+	if blend, ok := nonSeparableBlendFuncs[op]; ok {
+		return func(s, d [4]float64) [4]float64 {
+			sa, da := s[3], d[3]
+			var cs, cd [3]float64
+			for i := 0; i < 3; i++ {
+				if sa > 0 {
+					cs[i] = s[i] / sa
+				}
+				if da > 0 {
+					cd[i] = d[i] / da
+				}
+			}
+			b := blend(cd, cs)
+			var r [4]float64
+			for i := 0; i < 3; i++ {
+				r[i] = math.Max(0, math.Min(1, (1-da)*s[i]+(1-sa)*d[i]+sa*da*b[i]))
+			}
+			r[3] = sa + da - sa*da
+			return r
+		}, false
+	}
 	return pd(func(sa, _ float64) (float64, float64) { return 1, 1 - sa }), false
 }
 
@@ -679,14 +832,24 @@ func compositeFunc(op string) (f func(s, d [4]float64) [4]float64, everywhere bo
 // pointInSubs reports whether the device-space point (x, y) is inside the
 // subpaths, each implicitly closed, by the nonzero or the even-odd rule.
 func pointInSubs(subs []subpath, x, y float64, evenOdd bool) bool {
-	wind, crossings := 0, 0
+	polys := make([][]pt, 0, len(subs))
 	for _, s := range subs {
-		n := len(s.pts)
+		polys = append(polys, s.pts)
+	}
+	return pointInPolys(polys, x, y, evenOdd)
+}
+
+// pointInPolys reports whether the device-space point (x, y) is inside the
+// polygons, each implicitly closed, by the nonzero or the even-odd rule.
+func pointInPolys(polys [][]pt, x, y float64, evenOdd bool) bool {
+	wind, crossings := 0, 0
+	for _, poly := range polys {
+		n := len(poly)
 		if n < 3 {
 			continue
 		}
 		for i := 0; i < n; i++ {
-			a, b := s.pts[i], s.pts[(i+1)%n]
+			a, b := poly[i], poly[(i+1)%n]
 			if (a.y <= y) == (b.y <= y) {
 				continue
 			}

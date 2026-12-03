@@ -194,7 +194,7 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 | `Range`, `Selection`, `TreeWalker`, `NodeIterator`, `XPathEvaluator` | 選択範囲・ツリー走査・XPath は未実装。 |
 | `MutationObserver`, `IntersectionObserver`, `ResizeObserver`, `PerformanceObserver`, `ReportingObserver` | 各種 Observer API は未実装。 |
 | `ShadowRoot`, `CustomElementRegistry`（`customElements`） | Web Components（Shadow DOM / Custom Elements）は未実装。 |
-| `DOMException`, `DOMRect`, `DOMRectReadOnly`, `DOMPoint`, `DOMMatrix` | コンストラクタは未実装（`getBoundingClientRect()` は全フィールド `0` のスタブオブジェクトを返す）。 |
+| `DOMException`, `DOMRect`, `DOMRectReadOnly`, `DOMPoint` | コンストラクタは未実装（`getBoundingClientRect()` は全フィールド `0` のスタブオブジェクトを返す）。 |
 | `CSS`, `CSSStyleSheet`, `CSSRule`, `CSSStyleRule`, `CSSStyleDeclaration`, `MediaQueryList` | CSSOM コンストラクタおよび `window.getComputedStyle()` / `window.matchMedia()` は未実装。 |
 
 ### ナビゲーション・履歴・ウィンドウ・スケジューリング
@@ -222,8 +222,7 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 
 | オブジェクト / API | 現状・未対応内容 |
 |---|---|
-| `CanvasRenderingContext2D`, `ImageData`, `CanvasGradient`, `CanvasPattern`, `Path2D`, `OffscreenCanvas` | 対応: 状態、変換（`getTransform`）、矩形、パス（`roundRect`、`Path2D`）、線端・接合つきの塗りと線描画、グラデーションとパターン、影、合成（Porter-Duff 系と分離可能なブレンドモード）、`clip`、テキスト、`drawImage`、ピクセル操作、`canvas.toBlob`、`OffscreenCanvas.convertToBlob`。未実装: 描画とクリップでの `evenodd` 塗りつぶし規則（nonzero で描き、コンソールに警告。`isPointInPath` は対応）、ブレンドモードの `hue`・`saturation`・`color`・`luminosity`（`source-over` として描き、コンソールに警告）、破線（`setLineDash` は警告）、`isPointInStroke`、`CanvasPattern.setTransform`、`imageSmoothing*`。 |
-| `ImageBitmap`, `DOMMatrix`, `OffscreenCanvas.transferToImageBitmap` | 未実装。 |
+| `CanvasRenderingContext2D`, `ImageData`, `CanvasGradient`, `CanvasPattern`, `Path2D`, `OffscreenCanvas`, `ImageBitmap`, `DOMMatrix` | 対応: 状態、変換（`DOMMatrix`、`getTransform`）、矩形、パス（`roundRect`、`Path2D`）、線端・接合・破線（`setLineDash` / `getLineDash` / `lineDashOffset`）つきの塗りと線描画、`evenodd` の塗り・クリップ規則、`isPointInPath` / `isPointInStroke`、グラデーションとパターン（`CanvasPattern.setTransform` を含む）、影、合成（Porter-Duff 系と分離可能・分離不可能なすべてのブレンドモード）、`clip`、テキスト、`imageSmoothing*` つきの `drawImage`、ピクセル操作、`canvas.toBlob`、`OffscreenCanvas.convertToBlob`、`OffscreenCanvas.transferToImageBitmap`、`createImageBitmap`。 |
 | `WebGLRenderingContext`, `WebGL2RenderingContext`, `GPU` | WebGL / WebGPU は未実装。 |
 | `Image`, `Audio` | `new Image()` / `new Audio()` コンストラクタは未実装。 |
 | `AudioContext`, `OfflineAudioContext`, `AudioNode` | Web Audio API は未実装。 |

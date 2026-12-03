@@ -95,8 +95,23 @@ func (s *gojaSession) installCanvas() {
 		return goja.Undefined()
 	})
 	s.patProto = s.illegalConstructor("CanvasPattern")
-	s.patProto.Set("setTransform", func() { s.canvasWarn("CanvasPattern.setTransform") })
+	s.patProto.Set("setTransform", func(call goja.FunctionCall) goja.Value {
+		p, _ := s.handleOf(call.This).(*canvasPattern)
+		if p == nil {
+			panic(vm.NewTypeError("Illegal invocation"))
+		}
+		if len(call.Arguments) == 0 || goja.IsUndefined(call.Argument(0)) {
+			p.tf = identityMatrix
+			return goja.Undefined()
+		}
+		if m, ok := s.matrixFrom(call.Argument(0)); ok {
+			p.tf = m
+		}
+		return goja.Undefined()
+	})
 
+	s.installImageBitmap()
+	s.installDOMMatrix()
 	s.installPath2D()
 	s.installOffscreenCanvas()
 }
@@ -348,18 +363,13 @@ func (s *gojaSession) newContext(c *canvas2d, owner goja.Value) *goja.Object {
 	numProp("shadowBlur", &c.st.shadowBlur, func(f float64) bool { return f >= 0 })
 	numProp("shadowOffsetX", &c.st.shadowX, func(float64) bool { return true })
 	numProp("shadowOffsetY", &c.st.shadowY, func(float64) bool { return true })
-	// An unknown value is ignored; a valid one that is not implemented
-	// (the non-separable blend modes) is kept but drawn as source-over,
-	// with a console warning.
+	// An unknown value is ignored.
 	prop("globalCompositeOperation", func() goja.Value { return vm.ToValue(c.st.comp) }, func(v goja.Value) {
 		op := v.String()
 		if !validCompositeOps[op] {
 			return
 		}
 		c.st.comp = op
-		if !compositeImplemented(op) {
-			s.canvasWarn("the hue, saturation, color and luminosity blend modes (drawn as source-over)")
-		}
 	})
 	numProp("lineWidth", &c.st.lineWidth, func(f float64) bool { return f > 0 })
 	numProp("miterLimit", &c.st.miterLimit, func(f float64) bool { return f > 0 })
@@ -395,7 +405,7 @@ func (s *gojaSession) newContext(c *canvas2d, owner goja.Value) *goja.Object {
 	def("resetTransform", 0, func([]float64) { c.setTransform(1, 0, 0, 1, 0, 0) })
 	o.Set("getTransform", func() goja.Value {
 		c.ensure()
-		return s.newMatrixObject(c.st.tf)
+		return s.newDOMMatrix(c.st.tf)
 	})
 
 	// rectangles
@@ -449,22 +459,14 @@ func (s *gojaSession) newContext(c *canvas2d, owner goja.Value) *goja.Object {
 		}
 		return subs, evenOdd
 	}
-	// Rendering and clipping always use the nonzero rule: evenodd is
-	// reported once instead of drawn wrongly.
 	o.Set("fill", func(call goja.FunctionCall) goja.Value {
 		subs, evenOdd := fillArgs(call, "fill")
-		if evenOdd {
-			s.canvasWarn("evenodd fill rule")
-		}
-		c.fillSubs(subs)
+		c.fillSubs(subs, evenOdd)
 		return goja.Undefined()
 	})
 	o.Set("clip", func(call goja.FunctionCall) goja.Value {
 		subs, evenOdd := fillArgs(call, "clip")
-		if evenOdd {
-			s.canvasWarn("evenodd fill rule")
-		}
-		c.clipSubs(subs)
+		c.clipSubs(subs, evenOdd)
 		return goja.Undefined()
 	})
 	o.Set("stroke", func(call goja.FunctionCall) goja.Value {
@@ -731,7 +733,7 @@ func (s *gojaSession) newContext(c *canvas2d, owner goja.Value) *goja.Object {
 		}
 		// The pattern is a snapshot: later drawing on a canvas source does
 		// not change it.
-		p := &canvasPattern{img: toRGBA(src), repX: repX, repY: repY}
+		p := &canvasPattern{img: toRGBA(src), repX: repX, repY: repY, tf: identityMatrix}
 		pobj := vm.NewObject()
 		pobj.SetPrototype(s.patProto)
 		s.setHandle(pobj, p)
@@ -739,53 +741,73 @@ func (s *gojaSession) newContext(c *canvas2d, owner goja.Value) *goja.Object {
 		return pobj
 	})
 
-	// Not implemented: say so instead of drawing something wrong. Line
-	// dashes and stroke hit testing only add an effect, so they are ignored
-	// with a console warning once.
-	o.Set("setLineDash", func() { s.canvasWarn("setLineDash") })
-	o.Set("isPointInStroke", func() bool {
-		s.canvasWarn("isPointInStroke")
-		return false
-	})
-	o.Set("getLineDash", func() goja.Value { return vm.NewArray() })
-	// Properties with no effect yet keep what is assigned to them.
-	o.Set("imageSmoothingEnabled", true)
-	o.Set("imageSmoothingQuality", "low")
-	o.Set("lineDashOffset", 0)
-	return o
-}
-
-// newMatrixObject makes the object getTransform returns: a, b, c, d, e, f
-// and their m11 to m42 aliases, is2D, isIdentity and transformPoint.
-func (s *gojaSession) newMatrixObject(m matrix) goja.Value {
-	vm := s.vm
-	o := vm.NewObject()
-	for name, v := range map[string]float64{
-		"a": m.a, "m11": m.a, "b": m.b, "m12": m.b, "c": m.c, "m21": m.c,
-		"d": m.d, "m22": m.d, "e": m.e, "m41": m.e, "f": m.f, "m42": m.f,
-	} {
-		o.Set(name, v)
-	}
-	o.Set("is2D", true)
-	o.Set("isIdentity", m == identityMatrix)
-	o.Set("transformPoint", func(call goja.FunctionCall) goja.Value {
-		var x, y float64
-		if pt, ok := call.Argument(0).(*goja.Object); ok {
-			if v := pt.Get("x"); v != nil && !goja.IsUndefined(v) {
-				x = v.ToFloat()
+	// Line dashes, stroke hit testing, and image smoothing.
+	o.Set("setLineDash", func(call goja.FunctionCall) goja.Value {
+		c.ensure()
+		if len(call.Arguments) < 1 {
+			panic(vm.NewTypeError("Failed to execute 'setLineDash' on 'CanvasRenderingContext2D': 1 argument required, but only 0 present."))
+		}
+		arr, ok := call.Argument(0).(*goja.Object)
+		if !ok {
+			panic(vm.NewTypeError("Failed to execute 'setLineDash' on 'CanvasRenderingContext2D': The provided value cannot be converted to a sequence."))
+		}
+		lv := arr.Get("length")
+		if lv == nil || goja.IsUndefined(lv) {
+			panic(vm.NewTypeError("Failed to execute 'setLineDash' on 'CanvasRenderingContext2D': The provided value cannot be converted to a sequence."))
+		}
+		n := int(lv.ToInteger())
+		if n < 0 {
+			n = 0
+		}
+		segs := make([]float64, n)
+		for i := 0; i < n; i++ {
+			v := arr.Get(strconv.Itoa(i)).ToFloat()
+			if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+				return goja.Undefined()
 			}
-			if v := pt.Get("y"); v != nil && !goja.IsUndefined(v) {
-				y = v.ToFloat()
+			segs[i] = v
+		}
+		if len(segs)%2 == 1 {
+			segs = append(segs, segs...)
+		}
+		c.st.lineDash = segs
+		return goja.Undefined()
+	})
+	o.Set("getLineDash", func() goja.Value {
+		c.ensure()
+		arr := vm.NewArray()
+		for i, v := range c.st.lineDash {
+			arr.Set(strconv.Itoa(i), v)
+		}
+		return arr
+	})
+	numProp("lineDashOffset", &c.st.lineDashOffset, func(float64) bool { return true })
+	o.Set("isPointInStroke", func(call goja.FunctionCall) goja.Value {
+		c.ensure()
+		subs := c.pb.subs
+		args := call.Arguments
+		if len(args) > 0 {
+			if p := s.pathArg(args[0]); p != nil {
+				subs = p.replay(c.st.tf)
+				args = args[1:]
 			}
 		}
-		p := m.apply(x, y)
-		r := vm.NewObject()
-		r.Set("x", p.x)
-		r.Set("y", p.y)
-		r.Set("z", 0)
-		r.Set("w", 1)
-		return r
+		if len(args) < 2 {
+			panic(vm.NewTypeError("Failed to execute 'isPointInStroke' on 'CanvasRenderingContext2D': 2 arguments required, but only " +
+				strconv.Itoa(len(args)) + " present."))
+		}
+		x, y := args[0].ToFloat(), args[1].ToFloat()
+		if math.IsNaN(x) || math.IsInf(x, 0) || math.IsNaN(y) || math.IsInf(y, 0) {
+			return vm.ToValue(false)
+		}
+		return vm.ToValue(pointInPolys(c.strokePolys(subs), x, y, false))
 	})
+	prop("imageSmoothingEnabled", func() goja.Value {
+		return vm.ToValue(c.st.imageSmoothingEnabled)
+	}, func(v goja.Value) {
+		c.st.imageSmoothingEnabled = v.ToBoolean()
+	})
+	enumProp("imageSmoothingQuality", &c.st.imageSmoothingQuality, "low", "medium", "high")
 	return o
 }
 
@@ -840,7 +862,161 @@ func (s *gojaSession) installOffscreenCanvas() {
 			}
 			return vm.ToValue(p)
 		})
+		this.Set("transferToImageBitmap", func() goja.Value {
+			c.ensure()
+			if c.img.Bounds().Empty() {
+				panic(s.namedError("InvalidStateError", "Failed to execute 'transferToImageBitmap' on 'OffscreenCanvas': The image source has zero width or height."))
+			}
+			transferred := c.img
+			c.img = image.NewRGBA(transferred.Bounds())
+			return s.newImageBitmap(transferred)
+		})
 	})
+}
+
+type imageBitmap struct {
+	img    *image.RGBA
+	closed bool
+}
+
+func (s *gojaSession) newImageBitmap(img *image.RGBA) goja.Value {
+	o := s.vm.NewObject()
+	o.SetPrototype(s.imgBitmapProto)
+	s.setHandle(o, &imageBitmap{img: img})
+	return o
+}
+
+func (s *gojaSession) installImageBitmap() {
+	vm := s.vm
+	proto := s.illegalConstructor("ImageBitmap")
+	s.imgBitmapProto = proto
+	bitmapOf := func(call goja.FunctionCall) *imageBitmap {
+		bm, _ := s.handleOf(call.This).(*imageBitmap)
+		if bm == nil {
+			panic(vm.NewTypeError("Illegal invocation"))
+		}
+		return bm
+	}
+	proto.DefineAccessorProperty("width", vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		bm := bitmapOf(call)
+		if bm.closed || bm.img == nil {
+			return vm.ToValue(0)
+		}
+		return vm.ToValue(bm.img.Bounds().Dx())
+	}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+	proto.DefineAccessorProperty("height", vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		bm := bitmapOf(call)
+		if bm.closed || bm.img == nil {
+			return vm.ToValue(0)
+		}
+		return vm.ToValue(bm.img.Bounds().Dy())
+	}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+	proto.Set("close", func(call goja.FunctionCall) goja.Value {
+		bm := bitmapOf(call)
+		bm.closed = true
+		bm.img = nil
+		return goja.Undefined()
+	})
+
+	vm.Set("createImageBitmap", func(call goja.FunctionCall) goja.Value {
+		p, resolve, reject := vm.NewPromise()
+		if len(call.Arguments) < 1 {
+			_ = reject(vm.NewTypeError("Failed to execute 'createImageBitmap': 1 argument required, but only 0 present."))
+			return vm.ToValue(p)
+		}
+		src, errVal := s.imageBitmapSource(call.Argument(0))
+		if errVal != nil {
+			_ = reject(errVal)
+			return vm.ToValue(p)
+		}
+		b := src.Bounds()
+		sx, sy, sw, sh := 0, 0, b.Dx(), b.Dy()
+		if len(call.Arguments) >= 5 {
+			sx = int(call.Argument(1).ToInteger())
+			sy = int(call.Argument(2).ToInteger())
+			sw = int(call.Argument(3).ToInteger())
+			sh = int(call.Argument(4).ToInteger())
+			if sw == 0 || sh == 0 {
+				_ = reject(s.namedError("RangeError", "Failed to execute 'createImageBitmap': The crop rect width and height must be non-zero."))
+				return vm.ToValue(p)
+			}
+			if sw < 0 {
+				sx, sw = sx+sw, -sw
+			}
+			if sh < 0 {
+				sy, sh = sy+sh, -sh
+			}
+		}
+		dst := image.NewRGBA(image.Rect(0, 0, sw, sh))
+		for y := 0; y < sh; y++ {
+			for x := 0; x < sw; x++ {
+				sp := image.Pt(b.Min.X+sx+x, b.Min.Y+sy+y)
+				if !sp.In(b) {
+					continue
+				}
+				si := src.PixOffset(sp.X, sp.Y)
+				di := dst.PixOffset(x, y)
+				copy(dst.Pix[di:di+4], src.Pix[si:si+4])
+			}
+		}
+		_ = resolve(s.newImageBitmap(dst))
+		return vm.ToValue(p)
+	})
+}
+
+func (s *gojaSession) imageBitmapSource(v goja.Value) (*image.RGBA, goja.Value) {
+	if bm, ok := s.handleOf(v).(*imageBitmap); ok {
+		if bm.closed || bm.img == nil || bm.img.Bounds().Empty() {
+			return nil, s.namedError("InvalidStateError", "The image source is detached.")
+		}
+		return bm.img, nil
+	}
+	if cv, ok := s.handleOf(v).(*canvas2d); ok {
+		cv.ensure()
+		if cv.img.Bounds().Empty() {
+			return nil, s.namedError("InvalidStateError", "The image argument is a canvas element with a width or height of 0.")
+		}
+		return cv.img, nil
+	}
+	if o, ok := v.(*goja.Object); ok {
+		if buf, off, length, isView := viewBytes(o.Get("data")); isView {
+			w, h := int(o.Get("width").ToInteger()), int(o.Get("height").ToInteger())
+			if w > 0 && h > 0 && int64(w)*int64(h)*4 <= length {
+				out := image.NewRGBA(image.Rect(0, 0, w, h))
+				data := buf[off : off+length]
+				for y := 0; y < h; y++ {
+					for x := 0; x < w; x++ {
+						si := (y*w + x) * 4
+						di := out.PixOffset(x, y)
+						a := uint32(data[si+3])
+						out.Pix[di] = uint8((uint32(data[si])*a + 127) / 255)
+						out.Pix[di+1] = uint8((uint32(data[si+1])*a + 127) / 255)
+						out.Pix[di+2] = uint8((uint32(data[si+2])*a + 127) / 255)
+						out.Pix[di+3] = uint8(a)
+					}
+				}
+				return out, nil
+			}
+		}
+	}
+	if n := s.b.nodeOf(v); n != nil {
+		switch n.Tag {
+		case "canvas":
+			cv := s.canvasOf(n)
+			cv.ensure()
+			if cv.img.Bounds().Empty() {
+				return nil, s.namedError("InvalidStateError", "The image argument is a canvas element with a width or height of 0.")
+			}
+			return cv.img, nil
+		case "img":
+			img := s.loadCanvasImage(n)
+			if img == nil {
+				return nil, s.namedError("InvalidStateError", "The image could not be decoded.")
+			}
+			return img, nil
+		}
+	}
+	return nil, s.vm.NewTypeError("Failed to execute 'createImageBitmap': The provided value is not a valid image source.")
 }
 
 func absInt(v int) int {
@@ -936,6 +1112,12 @@ func (s *gojaSession) initImageData(this *goja.Object, a, b, c goja.Value) {
 func (s *gojaSession) canvasSource(v goja.Value, fn string) *image.RGBA {
 	zero := func() {
 		panic(s.namedError("InvalidStateError", "The image argument is a canvas element with a width or height of 0."))
+	}
+	if bm, ok := s.handleOf(v).(*imageBitmap); ok {
+		if bm.closed || bm.img == nil || bm.img.Bounds().Empty() {
+			panic(s.namedError("InvalidStateError", "The image source is detached."))
+		}
+		return bm.img
 	}
 	if cv, ok := s.handleOf(v).(*canvas2d); ok { // OffscreenCanvas
 		cv.ensure()
