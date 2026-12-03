@@ -64,6 +64,11 @@ ul ul, ul ol, ol ul, ol ol { margin: 0 }
 b, strong { font-weight: bold }
 i, em, cite, dfn, var, address { font-style: italic }
 u, ins { text-decoration: underline }
+s, del, strike { text-decoration: line-through }
+sub, sup { font-size: 0.83em }
+rt { font-size: 0.5em }
+rp { display: none }
+mark { background-color: #ffff00; color: #000000 }
 a { color: blue; text-decoration: underline }
 center { text-align: center }
 th { font-weight: bold; text-align: center }

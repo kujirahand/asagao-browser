@@ -325,8 +325,13 @@ func (r *renderer) text(it layout.TextItem) {
 		// different font still ends the run where layout expects.
 		s += fmt.Sprintf(` textLength="%s" lengthAdjust="spacing"`, num(width))
 	}
-	if it.Underline {
+	switch {
+	case it.Underline && it.LineThrough:
+		s += ` text-decoration="underline line-through"`
+	case it.Underline:
 		s += ` text-decoration="underline"`
+	case it.LineThrough:
+		s += ` text-decoration="line-through"`
 	}
 	s += paint("fill", it.Color)
 	r.printf(`%s xml:space="preserve">%s</text>`+"\n", s, esc(it.Text))
@@ -385,6 +390,10 @@ func (r *renderer) textOutline(it layout.TextItem, face *text.Face) {
 	if it.Underline {
 		th := max(it.Size/18, 0.5)
 		r.printf(`<rect x="%s" y="%s" width="%s" height="%s"%s/>`+"\n", num(it.X), num(it.Y+it.Size*0.12), num(penX-it.X), num(th), paint("fill", it.Color))
+	}
+	if it.LineThrough {
+		th := max(it.Size/18, 0.5)
+		r.printf(`<rect x="%s" y="%s" width="%s" height="%s"%s/>`+"\n", num(it.X), num(it.Y-it.Size*0.35), num(penX-it.X), num(th), paint("fill", it.Color))
 	}
 }
 

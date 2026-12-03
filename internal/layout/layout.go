@@ -41,6 +41,7 @@ type prim struct {
 	italic     bool
 	face       *text.Face
 	underline  bool
+	strike     bool
 	level      int
 	id         string
 	node       *dom.Node // the form control of a pControl, or of the pText that labels it

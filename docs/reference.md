@@ -171,6 +171,10 @@ An `iframe` that appears as a block-level child is drawn as an embedded document
 | `br` | forced line break | |
 | `b`, `strong` | bold | |
 | `u`, `ins` | underline | |
+| `s`, `del`, `strike` | line-through | |
+| `sub`, `sup` | smaller text (0.83em), baseline lowered / raised | The `vertical-align` property itself is not supported. |
+| `mark` | yellow highlight background | |
+| `ruby`, `rt`, `rp` | annotation above the base text | The annotation is set at half the base size, centered over the whole ruby run; the line grows to fit it. `rp` fallback parentheses are not rendered. Per-base annotation distribution (several `rt` for several base segments) is not supported: all `rt` text joins into one annotation. |
 | `a` | blue, underlined | Clickable `http`, `https`, `mailto`, and same-document fragment links in PDF. Other schemes are ignored; URLs are never fetched. |
 
 ### Lists
@@ -330,7 +334,7 @@ Any property not listed here is ignored.
 | `background-size` | `auto`, `cover`, `contain`, or one or two of a length / `auto` | Initial `auto` is the image's pixel size × 0.75, the same scale as `<img>`. `cover` and `contain` keep the aspect ratio against the padding box. One length sets the width and the height follows the aspect ratio; `auto` on one axis does the same. Percentages refer to the padding box. A negative length is rejected. |
 | `background` | shorthand | Resets the color, image, repeat, position and size, then applies one layer. `url(...)` or `linear-gradient(...)` is the image (not both). A `/` separates position and size (`center / cover` or `center/cover`). `transparent` and `none` leave the color clear; `none` also leaves the image clear. A comma-separated list is not supported (`-warn` reports the value); when one is written, only the first layer is used. `scroll`, `fixed`, `local`, `border-box`, `padding-box` and `content-box` are ignored: painting is always `scroll`, clipped to the border box and positioned against the padding box. |
 | `text-align` | `left`, `right`, `center` | `justify` and `start` become `left`; `end` becomes `right`. Inherited. Also centers a table narrower than its container. |
-| `text-decoration`, `text-decoration-line` | contains `underline` or `none` | Only underline is supported; `line-through` and `overline` are ignored. Inherited. |
+| `text-decoration`, `text-decoration-line` | `none`, or a combination of `underline` and `line-through` | `overline` is ignored. Inherited. |
 | `line-height` | `normal`, number, length | A number is a multiplier of the font size; a length (including `%`) is absolute. Inherited. |
 | `margin` | 1–4 lengths, `auto` | `auto` is treated as 0 (no automatic centering), except in flex layout, where auto margins absorb free space. Negative values allowed. |
 | `margin-top`, `margin-right`, `margin-bottom`, `margin-left` | length, `auto` | Longhands of `margin`. |
@@ -454,7 +458,7 @@ The initial font size is 16px (12pt). The UA stylesheet lays out `main`, `nav`, 
 
 ## 10. Not supported
 
-- Fonts and text: `font` shorthand, `letter-spacing`, `word-spacing`, `text-indent`, `text-transform`, `white-space`, `vertical-align`, `text-shadow`, `line-through` / `overline`, `justify` alignment, `widows`, `orphans`.
+- Fonts and text: `font` shorthand, `letter-spacing`, `word-spacing`, `text-indent`, `text-transform`, `white-space`, `vertical-align`, `text-shadow`, `overline`, `justify` alignment, `widows`, `orphans`.
 - Box: `height` (except on `iframe`, on `img`, and as a minimum row height on a table cell), `min-width`, `max-width`, `min-height`, `max-height`, `box-sizing`, `overflow`, `outline`, `box-shadow`, `opacity`, `visibility`, `margin: auto` centering.
 - Layout: `position` (`absolute`, `fixed`, `relative`, `sticky`), `z-index`, grid, multi-column, `inline-block` behavior. Flexbox is supported (see the property table) except `order`, `align-content`, wrapping in the column direction, and true baseline alignment.
 - Tables: `border-collapse`, `border-spacing`, `cellspacing`/`cellpadding`, `vertical-align` in cells, `table-layout`, `border-radius` on cells.

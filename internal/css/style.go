@@ -47,7 +47,7 @@ type Style struct {
 	BackgroundSizeWAuto bool
 	BackgroundSizeHAuto bool
 	TextAlign           string // left, right, center
-	TextDecoration      string // none, underline
+	TextDecoration      string // none, underline, line-through, or both
 	// LineHeight is a multiplier of the font size; LineHeightPt is an absolute
 	// height. Both zero means the font's default line height.
 	LineHeight   float64
@@ -446,10 +446,15 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 			s.TextAlign = "right"
 		}
 	case "text-decoration", "text-decoration-line":
-		if strings.Contains(lv, "underline") {
-			s.TextDecoration = "underline"
-		} else if strings.Contains(lv, "none") {
+		switch {
+		case strings.Contains(lv, "none"):
 			s.TextDecoration = "none"
+		case strings.Contains(lv, "underline") && strings.Contains(lv, "line-through"):
+			s.TextDecoration = "underline line-through"
+		case strings.Contains(lv, "underline"):
+			s.TextDecoration = "underline"
+		case strings.Contains(lv, "line-through"):
+			s.TextDecoration = "line-through"
 		}
 	case "line-height":
 		if lv == "normal" {

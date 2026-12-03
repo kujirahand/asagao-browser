@@ -69,6 +69,7 @@ const (
 	segSoft         // end of paragraph only if one is open (block inside inline)
 	segImg
 	segCtrl // form control drawn as an inline replaced element (seg.node)
+	segRuby // a <ruby> element (seg.ruby holds its base and annotation)
 )
 
 // seg is a piece of inline content.
@@ -86,6 +87,32 @@ type seg struct {
 	node     *dom.Node // the control for segCtrl
 	label    *dom.Node // the <label> a segText sits in, or nil
 	src      *dom.Node // the text node of a segText, or the element of a segImg
+	// shift is the baseline shift from <sub>/<sup> ancestors, in
+	// points: positive raises the text.
+	shift float64
+	// ruby holds the base and annotation segments of a segRuby.
+	ruby *rubyParts
+}
+
+// rubyParts is the collected content of one <ruby> element: the base
+// text and the annotation (<rt>) text, as inline segments. <rp>
+// fallback parentheses are dropped (this engine renders ruby).
+type rubyParts struct {
+	base, anno []seg
+}
+
+// rubyBox is a measured ruby unit, laid out as one unbreakable cell:
+// the annotation sits above the base text, both centered on the
+// wider of the two.
+type rubyBox struct {
+	base, anno []cellr
+	baseW      float64
+	annoW      float64
+	w          float64 // max(baseW, annoW)
+	asc        float64 // base ascent + the annotation's line height
+	desc       float64 // base descent
+	baseAsc    float64 // ascent of the base text alone
+	annoDesc   float64 // descent of the annotation text alone
 }
 
 type imgBox struct {
@@ -104,12 +131,14 @@ type cellr struct {
 	st       *css.Style
 	img      *imgBox
 	ctrl     *ctrlBox
+	ruby     *rubyBox
 	bg       *css.Color // inline background from seg, nil for none
 	href     string
 	linkNode *dom.Node
 	id       string
 	label    *dom.Node // the <label> a text cell sits in, or nil
 	src      *dom.Node // text node or image element the cell came from
+	shift    float64  // baseline shift from <sub>/<sup>; positive raises
 }
 
 // labelOf returns the nearest <label> ancestor of n, or nil.
@@ -128,13 +157,15 @@ type para struct {
 }
 
 // collect appends the inline content of n to out.
-func (l *layouter) collect(n *dom.Node, out *[]seg) { l.collectBg(n, out, nil, "", nil, "") }
+func (l *layouter) collect(n *dom.Node, out *[]seg) { l.collectBg(n, out, nil, "", nil, "", 0) }
 
-// collectBg is collect with the inline background in effect at n: the
-// background color of the nearest inline ancestor that sets one. A
-// block-level element's own background is painted by the block code, so it
-// does not become the inline background of its children.
-func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string, linkNode *dom.Node, id string) {
+// collectBg is collect with the inline context in effect at n: the
+// background color of the nearest inline ancestor that sets one, the
+// link being built, and the baseline shift from <sub>/<sup>
+// ancestors. A block-level element's own background is painted by
+// the block code, so it does not become the inline background of its
+// children.
+func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string, linkNode *dom.Node, id string, shift float64) {
 	if n.IsText() {
 		if l.pendingID != "" && strings.TrimSpace(n.Text) != "" {
 			// An empty anchor such as <a id="x"></a> has no glyphs of its
@@ -144,7 +175,7 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string
 			}
 			l.pendingID = ""
 		}
-		*out = append(*out, seg{kind: segText, text: n.Text, st: l.styles.Style(n), bg: bg, href: href, linkNode: linkNode, id: id, label: labelOf(n), src: n})
+		*out = append(*out, seg{kind: segText, text: n.Text, st: l.styles.Style(n), bg: bg, href: href, linkNode: linkNode, id: id, label: labelOf(n), src: n, shift: shift})
 		return
 	}
 	st := l.styles.Style(n)
@@ -171,11 +202,22 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string
 	case "br":
 		*out = append(*out, seg{kind: segBr, st: st})
 		return
+	case "ruby":
+		if st.BackgroundColor != nil {
+			bg = st.BackgroundColor
+		}
+		*out = append(*out, seg{kind: segRuby, st: st, bg: bg, href: href, linkNode: linkNode, id: id, src: n, shift: shift,
+			ruby: l.collectRuby(n, bg, href, linkNode, id, shift)})
+		return
+	case "sub":
+		shift -= 0.2 * st.FontSize.Value
+	case "sup":
+		shift += 0.35 * st.FontSize.Value
 	case "img":
-		*out = append(*out, seg{kind: segImg, text: n.Attr["src"], st: st, bg: bg, href: href, linkNode: linkNode, id: id, src: n})
+		*out = append(*out, seg{kind: segImg, text: n.Attr["src"], st: st, bg: bg, href: href, linkNode: linkNode, id: id, src: n, shift: shift})
 		return
 	case "input", "select", "textarea", "button", "progress", "meter":
-		*out = append(*out, seg{kind: segCtrl, node: n, st: st, bg: bg, href: href, linkNode: linkNode, id: id})
+		*out = append(*out, seg{kind: segCtrl, node: n, st: st, bg: bg, href: href, linkNode: linkNode, id: id, shift: shift})
 		return
 	case "iframe":
 		// Only a block-level iframe is drawn (see flow); its fallback
@@ -189,11 +231,40 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string
 		bg = st.BackgroundColor
 	}
 	for _, c := range n.Children {
-		l.collectBg(c, out, bg, href, linkNode, id)
+		l.collectBg(c, out, bg, href, linkNode, id, shift)
 	}
 	if block {
 		*out = append(*out, seg{kind: segSoft, st: st})
 	}
+}
+
+// collectRuby gathers the base and annotation segments of a <ruby>
+// element. Direct <rt> children (and <rt> inside <rtc>) form the
+// annotation; <rp> fallback content is dropped; everything else,
+// including <rbc> content, is base text.
+func (l *layouter) collectRuby(n *dom.Node, bg *css.Color, href string, linkNode *dom.Node, id string, shift float64) *rubyParts {
+	parts := &rubyParts{}
+	for _, c := range n.Children {
+		switch c.Tag {
+		case "rp":
+			// Fallback parentheses: not rendered when ruby is supported.
+		case "rt":
+			l.collectBg(c, &parts.anno, bg, href, linkNode, id, shift)
+		case "rtc":
+			for _, g := range c.Children {
+				if g.Tag == "rt" {
+					l.collectBg(g, &parts.anno, bg, href, linkNode, id, shift)
+				}
+			}
+		case "rbc":
+			for _, g := range c.Children {
+				l.collectBg(g, &parts.base, bg, href, linkNode, id, shift)
+			}
+		default:
+			l.collectBg(c, &parts.base, bg, href, linkNode, id, shift)
+		}
+	}
+	return parts
 }
 
 // imageReadCount counts loadImage load attempts on a cache miss: a data
@@ -442,11 +513,15 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 			for _, r := range s.text {
 				if isSpace(r) {
 					if len(cur) > 0 && cur[len(cur)-1].r != ' ' {
-						cur = append(cur, cellr{r: ' ', st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, label: s.label, src: s.src})
+						cur = append(cur, cellr{r: ' ', st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, label: s.label, src: s.src, shift: s.shift})
 					}
 					continue
 				}
-				cur = append(cur, cellr{r: r, st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, label: s.label, src: s.src})
+				cur = append(cur, cellr{r: r, st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, label: s.label, src: s.src, shift: s.shift})
+			}
+		case segRuby:
+			if box := l.rubyBoxOf(s.ruby); box != nil {
+				cur = append(cur, cellr{r: objChar, st: s.st, ruby: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift})
 			}
 		case segBr:
 			out = append(out, para{cells: cur, endSt: s.st})
@@ -458,11 +533,11 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 			cur = nil
 		case segImg:
 			if box := l.imageBox(s.st, s.text, cw); box != nil {
-				cur = append(cur, cellr{r: objChar, st: s.st, img: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src})
+				cur = append(cur, cellr{r: objChar, st: s.st, img: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift})
 			}
 		case segCtrl:
 			if box := l.controlBox(s.node, s.st, cw); box != nil {
-				cur = append(cur, cellr{r: objChar, st: s.st, ctrl: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id})
+				cur = append(cur, cellr{r: objChar, st: s.st, ctrl: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, shift: s.shift})
 			}
 		}
 	}
@@ -470,6 +545,77 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 		out = append(out, para{cells: cur, endSt: last})
 	}
 	return out
+}
+
+// rubyCells converts ruby base or annotation segments to cells.
+// Whitespace is collapsed and trimmed: a ruby unit is measured and
+// drawn as one piece, so edge spaces would only offset the centering.
+// A nested ruby flattens to its base text; form controls are dropped.
+func (l *layouter) rubyCells(segs []seg) []cellr {
+	var out []cellr
+	for _, s := range segs {
+		switch s.kind {
+		case segText:
+			for _, r := range s.text {
+				if isSpace(r) {
+					if len(out) > 0 && out[len(out)-1].r != ' ' {
+						out = append(out, cellr{r: ' ', st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, label: s.label, src: s.src, shift: s.shift})
+					}
+					continue
+				}
+				out = append(out, cellr{r: r, st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, label: s.label, src: s.src, shift: s.shift})
+			}
+		case segRuby:
+			out = append(out, l.rubyCells(s.ruby.base)...)
+		case segBr, segSoft:
+			// A ruby unit cannot break; a forced break degrades to a space.
+			if len(out) > 0 && out[len(out)-1].r != ' ' {
+				out = append(out, cellr{r: ' ', st: s.st, src: s.src})
+			}
+		case segImg:
+			if box := l.imageBox(s.st, s.text, 0); box != nil {
+				out = append(out, cellr{r: objChar, st: s.st, img: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift})
+			}
+		}
+	}
+	for len(out) > 0 && out[len(out)-1].r == ' ' {
+		out = out[:len(out)-1]
+	}
+	return out
+}
+
+// rubyBoxOf measures the base and annotation cells of one ruby unit.
+func (l *layouter) rubyBoxOf(p *rubyParts) *rubyBox {
+	if p == nil {
+		return nil
+	}
+	base := l.rubyCells(p.base)
+	anno := l.rubyCells(p.anno)
+	if len(base) == 0 && len(anno) == 0 {
+		return nil
+	}
+	box := &rubyBox{base: base, anno: anno}
+	for _, c := range base {
+		box.baseW += l.advance(c)
+		if c.img != nil {
+			box.baseAsc = max(box.baseAsc, c.img.h+c.shift)
+			box.desc = max(box.desc, max(0, -c.shift))
+			continue
+		}
+		a, d := l.metrics(c.st)
+		box.baseAsc = max(box.baseAsc, a+max(0, c.shift))
+		box.desc = max(box.desc, d+max(0, -c.shift))
+	}
+	var annoAsc float64
+	for _, c := range anno {
+		box.annoW += l.advance(c)
+		a, d := l.metrics(c.st)
+		annoAsc = max(annoAsc, a+max(0, c.shift))
+		box.annoDesc = max(box.annoDesc, d+max(0, -c.shift))
+	}
+	box.w = max(box.baseW, box.annoW)
+	box.asc = box.baseAsc + annoAsc + box.annoDesc
+	return box
 }
 
 // runeOf maps a non-breaking space to a plain space for measuring and drawing.
@@ -481,6 +627,9 @@ func runeOf(r rune) rune {
 }
 
 func (l *layouter) advance(c cellr) float64 {
+	if c.ruby != nil {
+		return c.ruby.w
+	}
 	if c.img != nil {
 		return c.img.w
 	}
@@ -582,16 +731,23 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 	var width float64
 	for i, c := range cells {
 		width += adv[i]
+		if c.ruby != nil {
+			asc = max(asc, c.ruby.asc+max(0, c.shift))
+			desc = max(desc, c.ruby.desc+max(0, -c.shift))
+			continue
+		}
 		if c.img != nil {
-			asc = max(asc, c.img.h)
+			asc = max(asc, c.img.h+c.shift)
+			desc = max(desc, max(0, -c.shift))
 			continue
 		}
 		if c.ctrl != nil {
-			asc = max(asc, c.ctrl.h)
+			asc = max(asc, c.ctrl.h+c.shift)
+			desc = max(desc, max(0, -c.shift))
 			continue
 		}
 		a, d := l.metrics(c.st)
-		asc, desc = max(asc, a), max(desc, d)
+		asc, desc = max(asc, a+max(0, c.shift)), max(desc, d+max(0, -c.shift))
 	}
 	baseline := y + asc
 	x0 := x
@@ -621,13 +777,19 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 		j := i
 		for j < len(cells) && cells[j].bg != nil && *cells[j].bg == *bg {
 			w += adv[j]
-			if cells[j].img != nil {
-				rAsc = max(rAsc, cells[j].img.h)
+			sh := cells[j].shift
+			if cells[j].ruby != nil {
+				rAsc = max(rAsc, cells[j].ruby.asc+max(0, sh))
+				rDesc = max(rDesc, cells[j].ruby.desc+max(0, -sh))
+			} else if cells[j].img != nil {
+				rAsc = max(rAsc, cells[j].img.h+sh)
+				rDesc = max(rDesc, max(0, -sh))
 			} else if cells[j].ctrl != nil {
-				rAsc = max(rAsc, cells[j].ctrl.h)
+				rAsc = max(rAsc, cells[j].ctrl.h+sh)
+				rDesc = max(rDesc, max(0, -sh))
 			} else {
 				a, d := l.metrics(cells[j].st)
-				rAsc, rDesc = max(rAsc, a), max(rDesc, d)
+				rAsc, rDesc = max(rAsc, a+max(0, sh)), max(rDesc, d+max(0, -sh))
 			}
 			j++
 		}
@@ -686,15 +848,29 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 	cx := x0
 	for i := 0; i < len(cells); {
 		c := cells[i]
+		if c.ruby != nil {
+			rb := c.ruby
+			baseX := cx + (rb.w-rb.baseW)/2
+			l.emitTextRun(rb.base, baseX, baseline-c.shift)
+			l.emitCellMeta(rb.base, baseX, y, asc+desc)
+			if len(rb.anno) > 0 {
+				annoX := cx + (rb.w-rb.annoW)/2
+				l.emitTextRun(rb.anno, annoX, baseline-c.shift-rb.baseAsc-rb.annoDesc)
+				l.emitCellMeta(rb.anno, annoX, y, asc+desc)
+			}
+			cx += adv[i]
+			i++
+			continue
+		}
 		if c.img != nil {
-			l.emit(prim{kind: pImage, x: cx, y: baseline - c.img.h, w: c.img.w, h: c.img.h, src: c.img.path, dir: c.img.dir, from: c.src})
+			l.emit(prim{kind: pImage, x: cx, y: baseline - c.shift - c.img.h, w: c.img.w, h: c.img.h, src: c.img.path, dir: c.img.dir, from: c.src})
 			cx += adv[i]
 			i++
 			continue
 		}
 		if c.ctrl != nil {
-			l.emitControl(c.ctrl, cx, baseline-c.ctrl.h)
-			l.emit(prim{kind: pControl, node: c.ctrl.node, text: c.ctrl.kindName, x: cx, y: baseline - c.ctrl.h, w: c.ctrl.w, h: c.ctrl.h, fs: c.ctrl.st.FontSize.Value})
+			l.emitControl(c.ctrl, cx, baseline-c.shift-c.ctrl.h)
+			l.emit(prim{kind: pControl, node: c.ctrl.node, text: c.ctrl.kindName, x: cx, y: baseline - c.shift - c.ctrl.h, w: c.ctrl.w, h: c.ctrl.h, fs: c.ctrl.st.FontSize.Value})
 			cx += adv[i]
 			i++
 			continue
@@ -703,7 +879,7 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 		var w float64
 		j := i
 		face := l.faceForRune(c.st, runeOf(c.r))
-		for j < len(cells) && cells[j].img == nil && cells[j].ctrl == nil && cells[j].st == c.st {
+		for j < len(cells) && cells[j].img == nil && cells[j].ctrl == nil && cells[j].ruby == nil && cells[j].st == c.st {
 			r := runeOf(cells[j].r)
 			if j > i && l.faceForRune(c.st, r) != face {
 				break
@@ -713,16 +889,130 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 			j++
 		}
 		s := sb.String()
-		ul := c.st.TextDecoration == "underline"
-		if ul || strings.TrimSpace(s) != "" {
-			l.emit(prim{kind: pText, x: cx, y: baseline, text: s, size: c.st.FontSize.Value,
-				bold: c.st.Bold(), italic: c.st.Italic(), face: face, color: c.st.Color, underline: ul, from: c.src})
+		ul := strings.Contains(c.st.TextDecoration, "underline")
+		strike := strings.Contains(c.st.TextDecoration, "line-through")
+		if ul || strike || strings.TrimSpace(s) != "" {
+			l.emit(prim{kind: pText, x: cx, y: baseline - c.shift, text: s, size: c.st.FontSize.Value,
+				bold: c.st.Bold(), italic: c.st.Italic(), face: face, color: c.st.Color, underline: ul, strike: strike, from: c.src})
 		}
 		cx += w
 		i = j
 	}
 	l.addUnit(y, y+asc+desc)
 	return y + asc + desc
+}
+
+// emitCellMeta emits the link, label, and fragment-target prims for
+// the cells of a ruby base or annotation run whose first cell starts
+// at x, mirroring what line does for ordinary cells. y and h are
+// the line box.
+func (l *layouter) emitCellMeta(cells []cellr, x, y, h float64) {
+	ax := x
+	for i, c := range cells {
+		if c.id != "" && (i == 0 || cells[i-1].id != c.id) {
+			l.emit(prim{kind: pTarget, x: ax, y: y, w: y, id: c.id})
+		}
+		ax += l.advance(c)
+	}
+	lx := x
+	for i := 0; i < len(cells); {
+		href, linkNode := cells[i].href, cells[i].linkNode
+		j, width := i, 0.0
+		for j < len(cells) && cells[j].href == href && cells[j].linkNode == linkNode {
+			width += l.advance(cells[j])
+			j++
+		}
+		if href != "" && width > 0 {
+			l.emit(prim{kind: pLink, x: lx, y: y, w: width, h: h, text: href, node: linkNode})
+		}
+		lx += width
+		i = j
+	}
+	lx = x
+	for i := 0; i < len(cells); {
+		label := cells[i].label
+		j, width := i, 0.0
+		for j < len(cells) && cells[j].label == label {
+			width += l.advance(cells[j])
+			j++
+		}
+		if label != nil && width > 0 {
+			l.emit(prim{kind: pLabel, x: lx, y: y, w: width, h: h, node: label})
+		}
+		lx += width
+		i = j
+	}
+}
+
+// paintRunBg paints the inline backgrounds of a run of cells (a
+// ruby base or annotation) behind where its text will be drawn,
+// honoring each cell's baseline shift.
+func (l *layouter) paintRunBg(cells []cellr, x, baseline float64) {
+	bx := x
+	for i := 0; i < len(cells); {
+		bg := cells[i].bg
+		if bg == nil {
+			bx += l.advance(cells[i])
+			i++
+			continue
+		}
+		var w, rAsc, rDesc float64
+		j := i
+		for j < len(cells) && cells[j].bg != nil && *cells[j].bg == *bg {
+			w += l.advance(cells[j])
+			sh := cells[j].shift
+			if cells[j].img != nil {
+				rAsc = max(rAsc, cells[j].img.h+sh)
+				rDesc = max(rDesc, max(0, -sh))
+			} else {
+				a, d := l.metrics(cells[j].st)
+				rAsc, rDesc = max(rAsc, a+max(0, sh)), max(rDesc, d+max(0, -sh))
+			}
+			j++
+		}
+		l.emit(prim{kind: pFill, x: bx, y: baseline - rAsc, w: w, h: rAsc + rDesc, color: *bg})
+		bx += w
+		i = j
+	}
+}
+
+// emitTextRun emits the cells of a ruby base or annotation as text
+// prims on the given baseline, starting at x. Runs are grouped by
+// style and face exactly as in line.
+func (l *layouter) emitTextRun(cells []cellr, x, baseline float64) {
+	l.paintRunBg(cells, x, baseline)
+	cx := x
+	for i := 0; i < len(cells); {
+		c := cells[i]
+		if c.img != nil {
+			l.emit(prim{kind: pImage, x: cx, y: baseline - c.shift - c.img.h, w: c.img.w, h: c.img.h, src: c.img.path, dir: c.img.dir, from: c.src})
+			cx += l.advance(c)
+			i++
+			continue
+		}
+		var sb strings.Builder
+		var w float64
+		j := i
+		face := l.faceForRune(c.st, runeOf(c.r))
+		for j < len(cells) && cells[j].img == nil && cells[j].st == c.st {
+			r := runeOf(cells[j].r)
+			if j > i && l.faceForRune(c.st, r) != face {
+				break
+			}
+			sb.WriteRune(r)
+			w += l.advance(cells[j])
+			j++
+		}
+		s := sb.String()
+		ul := strings.Contains(c.st.TextDecoration, "underline")
+		strike := strings.Contains(c.st.TextDecoration, "line-through")
+		if ul || strike || strings.TrimSpace(s) != "" {
+			l.emit(prim{kind: pText, x: cx, y: baseline - c.shift, text: s, size: c.st.FontSize.Value,
+				bold: c.st.Bold(), italic: c.st.Italic(), face: face, color: c.st.Color, underline: ul, strike: strike, from: c.src})
+		}
+		cx += w
+		i = j
+	}
 }
 
 // wide approximates text.isWide: characters that may break on either side.

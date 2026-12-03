@@ -119,6 +119,9 @@ func textLine(it layout.Item, debug bool) string {
 		if it.Underline {
 			s += " underline"
 		}
+		if it.LineThrough {
+			s += " line-through"
+		}
 		if debug && it.Control != nil {
 			s += " control=" + controlLabel(it.Control)
 		}
@@ -173,30 +176,31 @@ func shortSrc(src string) string {
 // jsonItem is one drawing item in the JSON dump. Geometry fields are
 // pointers so a legitimate 0 is written rather than dropped.
 type jsonItem struct {
-	Index     int          `json:"index"`
-	Type      string       `json:"type"`
-	X         *float64     `json:"x,omitempty"`
-	Y         *float64     `json:"y,omitempty"`
-	W         *float64     `json:"w,omitempty"`
-	H         *float64     `json:"h,omitempty"`
-	X2        *float64     `json:"x2,omitempty"`
-	Y2        *float64     `json:"y2,omitempty"`
-	Text      string       `json:"text,omitempty"`
-	Src       string       `json:"src,omitempty"`
-	Size      *float64     `json:"size,omitempty"`
-	Color     string       `json:"color,omitempty"`
-	Fill      string       `json:"fill,omitempty"`
-	Stroke    string       `json:"stroke,omitempty"`
-	LineWidth *float64     `json:"line_width,omitempty"`
-	Style     string       `json:"style,omitempty"`
-	Bold      bool         `json:"bold,omitempty"`
-	Italic    bool         `json:"italic,omitempty"`
-	Underline bool         `json:"underline,omitempty"`
-	ClipEnd   bool         `json:"clip_end,omitempty"`
-	Stops     int          `json:"stops,omitempty"`
-	Control   *jsonControl `json:"control,omitempty"`
-	Font      string       `json:"font,omitempty"`
-	Source    *jsonSource  `json:"source,omitempty"`
+	Index       int          `json:"index"`
+	Type        string       `json:"type"`
+	X           *float64     `json:"x,omitempty"`
+	Y           *float64     `json:"y,omitempty"`
+	W           *float64     `json:"w,omitempty"`
+	H           *float64     `json:"h,omitempty"`
+	X2          *float64     `json:"x2,omitempty"`
+	Y2          *float64     `json:"y2,omitempty"`
+	Text        string       `json:"text,omitempty"`
+	Src         string       `json:"src,omitempty"`
+	Size        *float64     `json:"size,omitempty"`
+	Color       string       `json:"color,omitempty"`
+	Fill        string       `json:"fill,omitempty"`
+	Stroke      string       `json:"stroke,omitempty"`
+	LineWidth   *float64     `json:"line_width,omitempty"`
+	Style       string       `json:"style,omitempty"`
+	Bold        bool         `json:"bold,omitempty"`
+	Italic      bool         `json:"italic,omitempty"`
+	Underline   bool         `json:"underline,omitempty"`
+	LineThrough bool         `json:"lineThrough,omitempty"`
+	ClipEnd     bool         `json:"clip_end,omitempty"`
+	Stops       int          `json:"stops,omitempty"`
+	Control     *jsonControl `json:"control,omitempty"`
+	Font        string       `json:"font,omitempty"`
+	Source      *jsonSource  `json:"source,omitempty"`
 }
 
 // jsonSource is the HTML element an item was generated from.
@@ -267,7 +271,7 @@ func jsonOf(i int, it layout.Item, debug bool) jsonItem {
 		j.X, j.Y, j.Size = fp(it.X), fp(it.Y), fp(it.Size)
 		j.Text = it.Text
 		j.Color = colorHex(it.Color)
-		j.Bold, j.Italic, j.Underline = it.Bold, it.Italic, it.Underline
+		j.Bold, j.Italic, j.Underline, j.LineThrough = it.Bold, it.Italic, it.Underline, it.LineThrough
 		if debug {
 			j.Control = controlInfo(it.Control)
 			if it.Face != nil {

@@ -171,6 +171,10 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | `br` | 強制改行 | |
 | `b`, `strong` | 太字 | |
 | `u`, `ins` | 下線 | |
+| `s`, `del`, `strike` | 取り消し線 | |
+| `sub`, `sup` | 小さい文字（0.83em）でベースラインを下げる／上げる | `vertical-align` プロパティ自体は未対応です。 |
+| `mark` | 黄色のハイライト背景 | |
+| `ruby`, `rt`, `rp` | ベーステキストの上に注釈 | 注釈はベースの半分のサイズで、ルビ全体の中央に配置されます。行の高さは注釈に合わせて広がります。`rp` のフォールバック括弧は描画されません。ベース区間ごとの注釈の割り当て（複数の `rt` を複数のベースに対応させる形）は未対応で、すべての `rt` のテキストは1つの注釈にまとまります。 |
 | `a` | 青色・下線 | PDF では `http`、`https`、`mailto`、同一文書のフラグメントがクリック可能です。他のスキームは無視し、URL は取得しません。 |
 
 ### リスト
@@ -330,7 +334,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | `background-size` | `auto`、`cover`、`contain`、または長さ / `auto` を 1 つまたは 2 つ | 初期値 `auto` は画像のピクセルサイズ × 0.75 で、`<img>` と同じ倍率です。`cover` と `contain` は padding ボックスに対して縦横比を保ちます。長さ 1 つは幅で、高さは縦横比に従います。一方の軸の `auto` も同様です。パーセントは padding ボックスが基準です。負の長さは拒否されます。 |
 | `background` | ショートハンド | 色・画像・繰り返し・位置・サイズを初期値に戻してから、1 層を適用します。`url(...)` または `linear-gradient(...)` が画像です（両方は不可）。`/` は位置とサイズの区切りです（`center / cover` または `center/cover`）。`transparent` と `none` は色をクリアしたままにし、`none` は画像もクリアしたままにします。カンマ区切りの複数層は未対応で、`-warn` が値を報告します。書かれた場合は最初の層だけを使います。`scroll`、`fixed`、`local`、`border-box`、`padding-box`、`content-box` は無視され、描画は常に `scroll`、クリップは border ボックス、配置の基準は padding ボックスです。 |
 | `text-align` | `left`, `right`, `center` | `justify` と `start` は `left`、`end` は `right` になります。継承されます。親より狭い表の中央寄せにも使われます。 |
-| `text-decoration`, `text-decoration-line` | `underline` または `none` を含む値 | 下線のみ対応。`line-through` と `overline` は無視されます。継承されます。 |
+| `text-decoration`, `text-decoration-line` | `none`、または `underline` と `line-through` の組み合わせ | `overline` は無視されます。継承されます。 |
 | `line-height` | `normal`, 数値, 長さ | 数値はフォントサイズの倍率、長さ（`%` を含む）は絶対値。継承されます。 |
 | `margin` | 1〜4 個の長さ、`auto` | `auto` は 0 として扱われます（自動中央寄せはありません）が、flex レイアウトでは auto マージンが余りを吸収します。負の値も可。 |
 | `margin-top`, `margin-right`, `margin-bottom`, `margin-left` | 長さ、`auto` | `margin` の各辺のロングハンド。 |
@@ -454,7 +458,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 
 ## 10. 未対応
 
-- フォントとテキスト: `font` ショートハンド、`letter-spacing`、`word-spacing`、`text-indent`、`text-transform`、`white-space`、`vertical-align`、`text-shadow`、`line-through` / `overline`、`justify`（両端揃え）、`widows`、`orphans`。
+- フォントとテキスト: `font` ショートハンド、`letter-spacing`、`word-spacing`、`text-indent`、`text-transform`、`white-space`、`vertical-align`、`text-shadow`、`overline`、`justify`（両端揃え）、`widows`、`orphans`。
 - ボックス: `height`（`iframe`、`img`、および表セルの行高さの最小値を除く）、`min-width`、`max-width`、`min-height`、`max-height`、`box-sizing`、`overflow`、`outline`、`box-shadow`、`opacity`、`visibility`、`margin: auto` による中央寄せ。
 - レイアウト: `position`（`absolute`、`fixed`、`relative`、`sticky`）、`z-index`、grid、マルチカラム、`inline-block` の挙動。Flexbox は対応しています（プロパティ表を参照）が、`order`、`align-content`、column 方向の折り返し、正確な baseline 揃えは除きます。
 - 表: `border-collapse`、`border-spacing`、`cellspacing` / `cellpadding`、セルの `vertical-align`、`table-layout`、セルの `border-radius`。
