@@ -301,8 +301,8 @@ func attributesText(attrs map[string]string) string {
 	return strings.Join(parts, "; ")
 }
 
-// formatNumber prints a box coordinate the way the JSON report does:
-// no trailing zeros (6, 30.04, 18.41).
+// formatNumber prints a box coordinate without trailing zeros
+// (6, 30.04, 18.41), matching the JSON report for layout-sized values.
 func formatNumber(v float64) string {
 	return strconv.FormatFloat(v, 'f', -1, 64)
 }
