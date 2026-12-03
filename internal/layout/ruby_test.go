@@ -118,6 +118,99 @@ func TestRubyBrBecomesSpace(t *testing.T) {
 	}
 }
 
+func TestRubyInnerLink(t *testing.T) {
+	pages := layoutTable(t, `<p><ruby><a href="https://example.com">漢字</a><rt>かんじ</rt></ruby></p>`, Options{})
+	found := false
+	for _, lk := range pages[0].Links {
+		if lk.Href == "https://example.com" && lk.W > 0 {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("link inside ruby should be emitted; links: %v", pages[0].Links)
+	}
+}
+
+func TestRubyInnerMarkBackground(t *testing.T) {
+	p := layoutTable(t, `<p><ruby><mark>漢字</mark><rt>かんじ</rt></ruby></p>`, Options{})[0]
+	found := false
+	for _, it := range p.Items {
+		if r, ok := it.(RectItem); ok && r.Fill != nil && r.Fill.R == 1 && r.Fill.G == 1 && r.Fill.B == 0 {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("mark inside ruby should paint its background; items: %v", p.Items)
+	}
+}
+
+func TestSupBackgroundFollowsGlyph(t *testing.T) {
+	p := layoutTable(t, `<p><sup style="background-color: #ff0000">x</sup></p>`, Options{})[0]
+	var fill *RectItem
+	var txt *TextItem
+	for _, it := range p.Items {
+		switch v := it.(type) {
+		case RectItem:
+			if v.Fill != nil && v.Fill.R == 1 && v.Fill.G == 0 && v.Fill.B == 0 {
+				r := v
+				fill = &r
+			}
+		case TextItem:
+			if v.Text == "x" {
+				tx := v
+				txt = &tx
+			}
+		}
+	}
+	if fill == nil || txt == nil {
+		t.Fatalf("sup background or text missing: %v", p.Items)
+	}
+	// The fill must cover the raised glyph: its top sits above the
+	// glyph's ascent top and its bottom at or below the baseline.
+	if fill.Y > txt.Y-0.75*txt.Size {
+		t.Errorf("sup background top %.1f does not cover the raised glyph (baseline %.1f, size %.1f)", fill.Y, txt.Y, txt.Size)
+	}
+	if fill.Y+fill.H < txt.Y {
+		t.Errorf("sup background bottom %.1f is above the baseline %.1f", fill.Y+fill.H, txt.Y)
+	}
+}
+
+func TestRubySupImageShift(t *testing.T) {
+	gap := func(src string) float64 {
+		pages := layoutTable(t, src, Options{})
+		var textY, imgBot float64
+		ok := false
+		for _, it := range pages[0].Items {
+			switch v := it.(type) {
+			case TextItem:
+				if v.Text == "字" {
+					textY = v.Y
+				}
+			case ImageItem:
+				imgBot = v.Y + v.H
+				ok = true
+			}
+		}
+		if !ok {
+			return -999
+		}
+		return textY - imgBot
+	}
+	plain := gap(`<p><ruby>字<img src="stamp.png"><rt>かん</rt></ruby></p>`)
+	sup := gap(`<p><ruby>字<sup><img src="stamp.png"></sup><rt>かん</rt></ruby></p>`)
+	if plain < -100 || sup < -100 {
+		t.Fatalf("images not laid out: plain %.1f sup %.1f", plain, sup)
+	}
+	// Without sup the image bottom sits on the base baseline; inside
+	// sup it is raised by the shift.
+	if plain < -0.5 || plain > 0.5 {
+		t.Errorf("plain image bottom should sit on the baseline, gap %.2f", plain)
+	}
+	if sup < 1 {
+		t.Errorf("image inside sup in ruby should be raised, gap %.2f", sup)
+	}
+}
+
 func TestMarkHighlight(t *testing.T) {
 	p := layoutTable(t, `<p><mark>強調</mark></p>`, Options{})[0]
 	found := false

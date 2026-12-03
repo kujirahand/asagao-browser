@@ -574,7 +574,7 @@ func (l *layouter) rubyCells(segs []seg) []cellr {
 			}
 		case segImg:
 			if box := l.imageBox(s.st, s.text, 0); box != nil {
-				out = append(out, cellr{r: objChar, st: s.st, img: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src})
+				out = append(out, cellr{r: objChar, st: s.st, img: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift})
 			}
 		}
 	}
@@ -777,15 +777,19 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 		j := i
 		for j < len(cells) && cells[j].bg != nil && *cells[j].bg == *bg {
 			w += adv[j]
+			sh := cells[j].shift
 			if cells[j].ruby != nil {
-				rAsc, rDesc = max(rAsc, cells[j].ruby.asc), max(rDesc, cells[j].ruby.desc)
+				rAsc = max(rAsc, cells[j].ruby.asc+max(0, sh))
+				rDesc = max(rDesc, cells[j].ruby.desc+max(0, -sh))
 			} else if cells[j].img != nil {
-				rAsc = max(rAsc, cells[j].img.h)
+				rAsc = max(rAsc, cells[j].img.h+sh)
+				rDesc = max(rDesc, max(0, -sh))
 			} else if cells[j].ctrl != nil {
-				rAsc = max(rAsc, cells[j].ctrl.h)
+				rAsc = max(rAsc, cells[j].ctrl.h+sh)
+				rDesc = max(rDesc, max(0, -sh))
 			} else {
 				a, d := l.metrics(cells[j].st)
-				rAsc, rDesc = max(rAsc, a), max(rDesc, d)
+				rAsc, rDesc = max(rAsc, a+max(0, sh)), max(rDesc, d+max(0, -sh))
 			}
 			j++
 		}
@@ -846,9 +850,13 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 		c := cells[i]
 		if c.ruby != nil {
 			rb := c.ruby
-			l.emitTextRun(rb.base, cx+(rb.w-rb.baseW)/2, baseline-c.shift)
+			baseX := cx + (rb.w-rb.baseW)/2
+			l.emitTextRun(rb.base, baseX, baseline-c.shift)
+			l.emitCellMeta(rb.base, baseX, y, asc+desc)
 			if len(rb.anno) > 0 {
-				l.emitTextRun(rb.anno, cx+(rb.w-rb.annoW)/2, baseline-c.shift-rb.baseAsc-rb.annoDesc)
+				annoX := cx + (rb.w-rb.annoW)/2
+				l.emitTextRun(rb.anno, annoX, baseline-c.shift-rb.baseAsc-rb.annoDesc)
+				l.emitCellMeta(rb.anno, annoX, y, asc+desc)
 			}
 			cx += adv[i]
 			i++
@@ -894,10 +902,85 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 	return y + asc + desc
 }
 
+// emitCellMeta emits the link, label, and fragment-target prims for
+// the cells of a ruby base or annotation run whose first cell starts
+// at x, mirroring what line does for ordinary cells. y and h are
+// the line box.
+func (l *layouter) emitCellMeta(cells []cellr, x, y, h float64) {
+	ax := x
+	for i, c := range cells {
+		if c.id != "" && (i == 0 || cells[i-1].id != c.id) {
+			l.emit(prim{kind: pTarget, x: ax, y: y, w: y, id: c.id})
+		}
+		ax += l.advance(c)
+	}
+	lx := x
+	for i := 0; i < len(cells); {
+		href, linkNode := cells[i].href, cells[i].linkNode
+		j, width := i, 0.0
+		for j < len(cells) && cells[j].href == href && cells[j].linkNode == linkNode {
+			width += l.advance(cells[j])
+			j++
+		}
+		if href != "" && width > 0 {
+			l.emit(prim{kind: pLink, x: lx, y: y, w: width, h: h, text: href, node: linkNode})
+		}
+		lx += width
+		i = j
+	}
+	lx = x
+	for i := 0; i < len(cells); {
+		label := cells[i].label
+		j, width := i, 0.0
+		for j < len(cells) && cells[j].label == label {
+			width += l.advance(cells[j])
+			j++
+		}
+		if label != nil && width > 0 {
+			l.emit(prim{kind: pLabel, x: lx, y: y, w: width, h: h, node: label})
+		}
+		lx += width
+		i = j
+	}
+}
+
+// paintRunBg paints the inline backgrounds of a run of cells (a
+// ruby base or annotation) behind where its text will be drawn,
+// honoring each cell's baseline shift.
+func (l *layouter) paintRunBg(cells []cellr, x, baseline float64) {
+	bx := x
+	for i := 0; i < len(cells); {
+		bg := cells[i].bg
+		if bg == nil {
+			bx += l.advance(cells[i])
+			i++
+			continue
+		}
+		var w, rAsc, rDesc float64
+		j := i
+		for j < len(cells) && cells[j].bg != nil && *cells[j].bg == *bg {
+			w += l.advance(cells[j])
+			sh := cells[j].shift
+			if cells[j].img != nil {
+				rAsc = max(rAsc, cells[j].img.h+sh)
+				rDesc = max(rDesc, max(0, -sh))
+			} else {
+				a, d := l.metrics(cells[j].st)
+				rAsc, rDesc = max(rAsc, a+max(0, sh)), max(rDesc, d+max(0, -sh))
+			}
+			j++
+		}
+		l.emit(prim{kind: pFill, x: bx, y: baseline - rAsc, w: w, h: rAsc + rDesc, color: *bg})
+		bx += w
+		i = j
+	}
+}
+
 // emitTextRun emits the cells of a ruby base or annotation as text
 // prims on the given baseline, starting at x. Runs are grouped by
 // style and face exactly as in line.
 func (l *layouter) emitTextRun(cells []cellr, x, baseline float64) {
+	l.paintRunBg(cells, x, baseline)
 	cx := x
 	for i := 0; i < len(cells); {
 		c := cells[i]
