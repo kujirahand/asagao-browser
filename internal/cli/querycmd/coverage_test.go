@@ -594,13 +594,11 @@ func TestBoxMediaQuery(t *testing.T) {
 	near(t, "screen media width", b.Width, 180*0.75, 1)
 }
 
-// TestBoxEmptySizedElement documents a known engine bug (Issue #155):
-// an empty element draws no background item at all (its height collapses
-// to zero: height on blocks is ignored, which is documented, but the
-// background of an empty, padded or sized element should still paint),
-// so the query reports no box for it.
+// TestBoxEmptySizedElement covers Issue #155: an empty element with a
+// width, a height and a background paints its background (its height
+// used to collapse to zero because height on blocks was ignored), so
+// the query reports the sized box.
 func TestBoxEmptySizedElement(t *testing.T) {
-	t.Skip("known bug: Issue #155 (empty elements get no height / background)")
 	page := `<html><body><div id="e" style="width:200px;height:50px;background:#f00"></div></body></html>`
 	b := mustBox(t, one(t, page, "#e"))
 	near(t, "width", b.Width, 200*0.75, 1)
