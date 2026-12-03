@@ -430,7 +430,11 @@ func itemRect(it layout.Item) (x, y, w, h float64, ok bool) {
 				w += it.Face.Advance(r, it.Size)
 			}
 		}
-		return it.X, it.Y - it.Size, w, it.Size * 1.3, true
+		// The box is one line: its height is the font size (the layout's
+		// line pitch) and its top is the baseline minus the glyph ascent.
+		// The face's own ascent includes line leading and would overshoot
+		// the line box, so a fixed fraction is used.
+		return it.X, it.Y - 0.88*it.Size, w, it.Size, true
 	case layout.RectItem:
 		return it.X, it.Y, it.W, it.H, true
 	case layout.LineItem:
