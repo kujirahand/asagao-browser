@@ -50,6 +50,7 @@ type prim struct {
 	// control semantics.
 	from *dom.Node
 	fs   float64 // font size in points, for a pControl
+	base float64 // baseline offset from the top, in points, for a pControl
 	src  string
 	dir  string // directory a pImage or pBgImage src resolves against
 	// rx and ry are corner radii for pFill, pRoundStroke and pBgImage

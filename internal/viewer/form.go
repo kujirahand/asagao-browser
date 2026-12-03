@@ -20,6 +20,7 @@ import (
 	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"golang.org/x/image/math/fixed"
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/form"
@@ -112,16 +113,67 @@ func (st *browserState) layoutControls(gtx layout.Context, sh *text.Shaper, page
 		}
 		c := w.ctrl
 		r := image.Rect(round(c.X), round(c.Y), round(c.X+c.W), round(c.Y+c.H))
-		cs := clip.Rect(r).Push(gtx.Ops)
-		tr := op.Offset(r.Min).Push(gtx.Ops)
-		g := gtx
-		g.Constraints = layout.Exact(r.Size())
 		// エンジンが描画に使ったフォントサイズをそのまま使う。
 		size := unit.Sp(c.FontSize)
+		// 静的描画とベースラインが一致するよう、Editor を縦にずらす。
+		// Gio の行メトリクス（hhea 系）はエンジンの typo メトリクスと
+		// 一致しないため、無補正だとフォントサイズに比例してずれる
+		// （Issue #256）。横は静的描画の左パディングに合わせる。
+		dy := 0
+		if c.Baseline != 0 && c.FontSize > 0 {
+			baseline, _ := gioLineMetrics(sh, gtx, size, editorSample(w.ed.Text()))
+			dy = round(c.Baseline - baseline)
+		}
+		// Editor の領域自体は枠と同じ大きさにしてずらす。はみ出しは
+		// 枠のクリップで切れる。領域を補正量ぶん縮めると、textarea の
+		// スクロール範囲やキャレットの可視判定が枠とずれるため。
+		cs := clip.Rect(r).Push(gtx.Ops)
+		tr := op.Offset(r.Min.Add(image.Pt(editorPadX, dy))).Push(gtx.Ops)
+		g := gtx
+		g.Constraints = layout.Exact(r.Size())
 		w.ed.Layout(g, sh, font.Font{}, size, textM, selectM)
 		tr.Pop()
 		cs.Pop()
 	}
+}
+
+// editorPadX は、静的描画がテキスト部品のラベルに付ける左パディング
+// （internal/layout の ctrlPadX）と同じ値です。Editor のテキストの
+// 開始位置を静的描画と揃えるために使います。
+const editorPadX = 4
+
+// editorSample は、行メトリクスの実測に使うサンプル文字列を返します。
+// 先頭行の先頭16文字までを使い、空なら "Ag" を使います（フォントの
+// フォールバックは文字列の内容で変わるため、なるべく実際のテキストで
+// 測ります）。
+func editorSample(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	if r := []rune(s); len(r) > 16 {
+		s = string(r[:16])
+	}
+	if s == "" {
+		return "Ag"
+	}
+	return s
+}
+
+// gioLineMetrics は Gio のシェイパーで sample を実測し、先頭行の
+// ベースラインの上端からの距離と、行の高さ（ascent + descent）を
+// ピクセル単位で返します。gtx の Metric で測るので、呼び出し側の
+// 座標系とそのまま比べられます。
+func gioLineMetrics(sh *text.Shaper, gtx layout.Context, size unit.Sp, sample string) (baseline, lineHeight float64) {
+	sh.LayoutString(text.Parameters{
+		Font:     font.Font{},
+		PxPerEm:  fixed.I(gtx.Sp(size)),
+		MaxWidth: 1 << 20,
+	}, sample)
+	g, ok := sh.NextGlyph()
+	if !ok {
+		return 0, 0
+	}
+	return float64(g.Y), float64(g.Ascent+g.Descent) / 64
 }
 
 // checkClick は checkbox / radio のクリック対象です。リンクの linkClick と同じく

@@ -241,8 +241,12 @@ func (tb *toolbarState) layout(gtx layout.Context, sh *text.Shaper, textM, selec
 	paint.FillShape(gtx.Ops, barField, clip.Rect(field.Inset(1)).Op())
 	{
 		inner := field.Inset(gtx.Dp(unit.Dp(6)))
+		// Editor の行ボックスが欄の上下中央に来るようずらす。無補正だと
+		// 行が上端に張り付き、フォーカス時に上寄りに見える（Issue #256）。
+		_, lineHeight := gioLineMetrics(sh, gtx, unit.Sp(14), editorSample(tb.urlEd.Text()))
+		dy := round((float64(inner.Dy()) - lineHeight) / 2)
 		cs := clip.Rect(inner).Push(gtx.Ops)
-		off := op.Offset(inner.Min).Push(gtx.Ops)
+		off := op.Offset(inner.Min.Add(image.Pt(0, dy))).Push(gtx.Ops)
 		g := gtx
 		g.Constraints = layout.Exact(inner.Size())
 		tb.urlEd.Layout(g, sh, font.Font{}, unit.Sp(14), textM, selectM)

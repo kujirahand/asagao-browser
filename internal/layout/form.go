@@ -32,6 +32,7 @@ type ctrlBox struct {
 	kind    ctrlKind
 	st      *css.Style
 	w, h    float64
+	base    float64  // baseline offset from the box top, for text-bearing kinds
 	label   string   // text shown in a text field, button or select
 	lines   []string // textarea content lines
 	checked bool
@@ -253,6 +254,18 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 	}
 	if h, ok := usedLength(l.vp, st.Height, fs, 0, false); ok {
 		c.h = h
+	}
+	// Record where the static drawing puts the first line's baseline, so
+	// the viewer can align its live editor to the same position
+	// (emitControl's middle for text fields, its first-line offset for
+	// textareas).
+	switch c.kind {
+	case ctrlText:
+		asc, desc := face.LineAscent(fs), face.LineDescent(fs)
+		c.base = c.h/2 + (asc-desc)/2
+	case ctrlTextarea:
+		a, _ := l.metrics(st)
+		c.base = 3 + a
 	}
 	return c
 }

@@ -115,7 +115,7 @@ func (l *layouter) paginate(bottom float64) []*Page {
 			pages[k].Labels = append(pages[k].Labels, Link{X: p.x, Y: p.y + off(k), W: p.w, H: p.h, Node: p.node})
 		case pControl:
 			k := pageOf(p.y)
-			pages[k].Controls = append(pages[k].Controls, Control{Node: p.node, Kind: p.text, X: p.x, Y: p.y + off(k), W: p.w, H: p.h, FontSize: p.fs})
+			pages[k].Controls = append(pages[k].Controls, Control{Node: p.node, Kind: p.text, X: p.x, Y: p.y + off(k), W: p.w, H: p.h, FontSize: p.fs, Baseline: p.base})
 		case pTarget:
 			k := pageOf(p.w)
 			pages[k].Targets = append(pages[k].Targets, Target{ID: p.id, Title: p.text, Level: p.level, X: p.x, Y: max(p.y, starts[k]) + off(k)})
