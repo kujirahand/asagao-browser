@@ -91,7 +91,8 @@ func TestFontShorthandLengthLineHeight(t *testing.T) {
 
 func TestFontShorthandInvalid(t *testing.T) {
 	base := fontStyleOf(t, `<p style="font-weight: bold; font-size: 20px; font-family: Foo">x</p>`, "p")
-	for _, v := range []string{"serif", "12px", "menu", "caption", "bogus 12px serif", "12px/ serif"} {
+	for _, v := range []string{"serif", "12px", "menu", "caption", "bogus 12px serif", "12px/ serif",
+		"italic italic 12px serif", "bold 700 12px serif", "300 700 12px serif"} {
 		s := fontStyleOf(t, `<p style="font-weight: bold; font-size: 20px; font-family: Foo; font: `+v+`">x</p>`, "p")
 		if s.FontWeight != base.FontWeight || s.FontSize != base.FontSize ||
 			!reflect.DeepEqual(s.FontFamily, base.FontFamily) || s.FontStyle != base.FontStyle {

@@ -79,6 +79,10 @@ func fontSizeValue(t string) (Length, bool) {
 func parseFont(val string) (fontDecl, bool) {
 	d := fontDecl{style: "normal", weight: 400, lhNormal: true}
 	toks := fontTokens(strings.TrimSpace(val))
+	// Each optional sub-property may appear at most once before the
+	// size (normal is exempt: it is a value of several of them, and the
+	// ignored variant / stretch words are exempt as well).
+	seenStyle, seenWeight := false, false
 	i := 0
 	var sizeTok, lhTok string
 	hasLH := false
@@ -89,21 +93,30 @@ func parseFont(val string) (fontDecl, bool) {
 		case lt == "normal" || fontVariantWords[lt] || fontStretchWords[lt]:
 			continue
 		case lt == "italic" || lt == "oblique":
-			d.style = lt
+			if seenStyle {
+				return fontDecl{}, false
+			}
+			seenStyle, d.style = true, lt
 			continue
 		case lt == "bold" || lt == "bolder":
-			d.weight = 700
+			if seenWeight {
+				return fontDecl{}, false
+			}
+			seenWeight, d.weight = true, 700
 			continue
 		case lt == "lighter":
-			d.weight = 400
+			if seenWeight {
+				return fontDecl{}, false
+			}
+			seenWeight, d.weight = true, 400
 			continue
 		}
 		if l, ok := ParseLength(t); ok && l.Unit == UnitNone && !strings.Contains(t, "/") {
 			// Bare number before the size: a numeric font-weight.
-			if l.Value < 1 || l.Value > 1000 {
+			if seenWeight || l.Value < 1 || l.Value > 1000 {
 				return fontDecl{}, false
 			}
-			d.weight = int(l.Value)
+			seenWeight, d.weight = true, int(l.Value)
 			continue
 		}
 		// This token must be the size, optionally with /line-height attached.
