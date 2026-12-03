@@ -109,6 +109,10 @@ Errors thrown to the script are JavaScript `Error` objects whose
   behaviour; there is no `switchTo().alert()`. Frames, multiple
   windows and tabs are not supported; `target=_blank` links are
   followed in the same tab when they navigate at all.
+- One process hosts one profile at a time: the script HTTP client
+  and the Web Storage store path are process-wide in the engine
+  (the same arrangement the viewer and `gao render` already use), so
+  concurrent runs need separate processes.
 - A WebDriver-compatible server (`gao serve`) is stage 2 of
   Issue #287 and is not part of this implementation; the Go API
   underneath (`internal/driver`) is protocol-independent so the

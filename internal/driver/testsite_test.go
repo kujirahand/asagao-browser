@@ -160,6 +160,27 @@ document.getElementById('push').addEventListener('click', function () {
 document.getElementById('b').addEventListener('click', function (ev) { ev.preventDefault(); });
 </script>`))
 	})
+	mux.HandleFunc("/pushed", func(w http.ResponseWriter, r *http.Request) {
+		// The pushState target: the same page, served under its new URL.
+		http.Redirect(w, r, "/push.html", http.StatusFound)
+	})
+	mux.HandleFunc("/trap.html", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, page("Trap", `
+<script>
+location.href = '/home?user=trap';
+</script>`))
+	})
+	mux.HandleFunc("/radio.html", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, page("Radio", `
+<form>
+<label><input type="radio" name="g" value="a" checked> A</label>
+<label><input id="rb" type="radio" name="g" value="b"> B</label>
+<label><input id="rc" type="radio" name="g" value="c"> C</label>
+</form>
+<script>
+document.getElementById('rb').addEventListener('click', function (ev) { ev.preventDefault(); });
+</script>`))
+	})
 	mux.HandleFunc("/enter.html", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, page("Enter", `
 <form method="post" action="/login">

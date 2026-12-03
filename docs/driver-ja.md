@@ -77,6 +77,7 @@ gao run [-timeout 10s] [-settle 300ms] [-profile dir] script.js [引数...]
 
 - フォームの値の正は DOM です。ページ自身のスクリプトが `input.value` に書いた値が、そのまま送信内容になり、`sendKeys` も同じ場所に書きます。
 - `alert` / `confirm` / `prompt` はページエンジンの固定の挙動のままで、`switchTo().alert()` はありません。フレーム、複数ウィンドウ・タブには対応しません。`target=_blank` のリンクは、遷移する場合に同じタブで開きます。
+- 1プロセスで扱えるプロファイルは1つです。スクリプト用 HTTP クライアントと Web Storage の保存先はエンジン全体でプロセス共有です（ビューアや `gao render` と同じ既存の構成）。並行実行はプロセスを分けてください。
 - WebDriver 互換サーバー（`gao serve`）は Issue #287 の段階2であり、本実装には含まれません。土台の Go API（`internal/driver`）はプロトコル非依存に作ってあるため、サーバーはその上に被せる薄い層として追加できます。
 
 実行できるサンプル: `examples/drive/login.js` と `examples/drive/screenshot.js`。

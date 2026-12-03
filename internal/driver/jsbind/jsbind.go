@@ -33,15 +33,25 @@ type Binding struct {
 	stdout    io.Writer
 	stderr    io.Writer
 	driverObj *goja.Object
+
+	// Registries keep Go handles on the Go side: scripts only ever
+	// see a numeric id, never the *driver.Element / driver.Condition
+	// itself, so a script cannot reach through a wrapper into the
+	// page's DOM or bypass the driver's checks (Codex Sol review).
+	nextID     int64
+	elements   map[int64]*driver.Element
+	conditions map[int64]driver.Condition
 }
 
 func New(d *driver.Driver, args []string, stdout, stderr io.Writer) *Binding {
 	b := &Binding{
-		driver: d,
-		vm:     goja.New(),
-		args:   append([]string(nil), args...),
-		stdout: stdout,
-		stderr: stderr,
+		driver:     d,
+		vm:         goja.New(),
+		args:       append([]string(nil), args...),
+		stdout:     stdout,
+		stderr:     stderr,
+		elements:   map[int64]*driver.Element{},
+		conditions: map[int64]driver.Condition{},
 	}
 	b.install()
 	return b
@@ -298,7 +308,9 @@ func (b *Binding) newConsoleObject() *goja.Object {
 
 func (b *Binding) wrapElement(el *driver.Element) goja.Value {
 	obj := b.vm.NewObject()
-	_ = obj.Set("_asagaoElement", el)
+	b.nextID++
+	_ = obj.Set("_asagaoId", b.nextID)
+	b.elements[b.nextID] = el
 
 	_ = obj.Set("click", func(goja.FunctionCall) goja.Value {
 		if err := el.Click(); err != nil {
@@ -410,15 +422,11 @@ func (b *Binding) wrapElement(el *driver.Element) goja.Value {
 }
 
 func (b *Binding) unwrapElement(value goja.Value) *driver.Element {
-	obj, ok := value.(*goja.Object)
-	if !ok {
-		b.throw(fmt.Errorf("expected an Element"))
+	if el := b.tryUnwrapElement(value); el != nil {
+		return el
 	}
-	el, ok := obj.Get("_asagaoElement").Export().(*driver.Element)
-	if !ok || el == nil {
-		b.throw(fmt.Errorf("expected an Element"))
-	}
-	return el
+	b.throw(fmt.Errorf("expected an Element"))
+	return nil
 }
 
 func (b *Binding) unwrapLocator(value goja.Value) driver.Locator {
@@ -431,7 +439,9 @@ func (b *Binding) unwrapLocator(value goja.Value) driver.Locator {
 
 func (b *Binding) wrapCondition(cond driver.Condition) goja.Value {
 	obj := b.vm.NewObject()
-	_ = obj.Set("_asagaoCondition", cond)
+	b.nextID++
+	_ = obj.Set("_asagaoId", b.nextID)
+	b.conditions[b.nextID] = cond
 	return obj
 }
 
@@ -456,7 +466,11 @@ func (b *Binding) unwrapCondition(value goja.Value) driver.Condition {
 	if !ok {
 		b.throw(fmt.Errorf("expected a condition or function"))
 	}
-	cond, ok := obj.Get("_asagaoCondition").Export().(driver.Condition)
+	idv := obj.Get("_asagaoId")
+	if idv == nil {
+		b.throw(fmt.Errorf("expected a condition or function"))
+	}
+	cond, ok := b.conditions[idv.ToInteger()]
 	if !ok {
 		b.throw(fmt.Errorf("expected a condition or function"))
 	}
@@ -468,8 +482,11 @@ func (b *Binding) tryUnwrapElement(value goja.Value) *driver.Element {
 	if !ok {
 		return nil
 	}
-	el, _ := obj.Get("_asagaoElement").Export().(*driver.Element)
-	return el
+	idv := obj.Get("_asagaoId")
+	if idv == nil {
+		return nil
+	}
+	return b.elements[idv.ToInteger()]
 }
 
 func (b *Binding) wrapResult(value any) goja.Value {

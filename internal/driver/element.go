@@ -51,6 +51,14 @@ func (e *Element) sync(fn func(n *dom.Node)) {
 	e.d.tab.Session().Sync(func() { fn(e.node) })
 }
 
+// describe returns the short element description used in error
+// messages, read inside a Sync.
+func (e *Element) describe() string {
+	var s string
+	e.sync(func(n *dom.Node) { s = describe(n) })
+	return s
+}
+
 // TagName returns the element's tag name.
 func (e *Element) TagName() (string, error) {
 	if err := e.checkStale(); err != nil {
@@ -176,7 +184,7 @@ func (e *Element) Click() error {
 		return err
 	}
 	if !displayed {
-		return notInteractable(describe(e.node))
+		return notInteractable(e.describe())
 	}
 	enabled, err := e.IsEnabled()
 	if err != nil {
@@ -185,25 +193,31 @@ func (e *Element) Click() error {
 	if !enabled {
 		return nil // a disabled control does not even fire events
 	}
-	// Pre-activation: toggle checkboxes, select radios.
+	// Pre-activation: toggle checkboxes, select radios. The whole
+	// group's prior state is snapshotted first, because a prevented
+	// click must restore it exactly — for a radio that includes the
+	// group member that was selected before (Codex Sol review).
 	var kind string
 	e.sync(func(n *dom.Node) {
 		if n.Tag == "input" {
 			kind = strings.ToLower(strings.TrimSpace(n.Attr["type"]))
 		}
 	})
-	toggled := false
+	var snapshot map[*dom.Node]bool
 	if kind == "checkbox" || kind == "radio" {
 		e.sync(func(n *dom.Node) {
+			snapshot = snapshotChecked(e.d.tab.Doc(), n, kind)
 			form.NewState(e.d.tab.Doc()).Click(n)
 		})
-		toggled = true
 	}
 	_, prevented := e.d.tab.Session().DispatchClick(e.node)
 	if prevented {
-		if toggled && kind == "checkbox" {
+		if snapshot != nil {
 			e.sync(func(n *dom.Node) {
-				form.NewState(e.d.tab.Doc()).Click(n)
+				for node, checked := range snapshot {
+					v := checked
+					node.FormChecked = &v
+				}
 			})
 		}
 		return e.d.tab.AfterAction()
@@ -225,14 +239,14 @@ func (e *Element) SendKeys(text string) error {
 	e.sync(func(n *dom.Node) { tag, typ = n.Tag, strings.ToLower(strings.TrimSpace(n.Attr["type"])) })
 	editable := tag == "textarea" || (tag == "input" && isTextType(typ))
 	if !editable {
-		return notInteractable(describe(e.node))
+		return notInteractable(e.describe())
 	}
 	enabled, err := e.IsEnabled()
 	if err != nil {
 		return err
 	}
 	if !enabled {
-		return notInteractable(describe(e.node))
+		return notInteractable(e.describe())
 	}
 	parts := strings.Split(text, EnterKey)
 	for i, part := range parts {
@@ -251,6 +265,31 @@ func (e *Element) SendKeys(text string) error {
 		}
 	}
 	return e.d.tab.AfterAction()
+}
+
+// snapshotChecked records the effective checkedness of n and, for
+// a radio, of every member of its group (same name and form owner),
+// so a prevented click can restore the exact prior state. Called
+// inside a Sync.
+func snapshotChecked(doc *dom.Document, n *dom.Node, kind string) map[*dom.Node]bool {
+	out := map[*dom.Node]bool{n: form.Checked(n)}
+	if kind != "radio" || doc == nil || doc.Body == nil {
+		return out
+	}
+	name := n.Attr["name"]
+	owner := form.Owner(doc, n)
+	var walk func(x *dom.Node)
+	walk = func(x *dom.Node) {
+		if x.Tag == "input" && strings.EqualFold(strings.TrimSpace(x.Attr["type"]), "radio") &&
+			x.Attr["name"] == name && form.Owner(doc, x) == owner {
+			out[x] = form.Checked(x)
+		}
+		for _, c := range x.Children {
+			walk(c)
+		}
+	}
+	walk(doc.Body)
+	return out
 }
 
 // isTextType reports whether an input type accepts typed text in

@@ -29,9 +29,15 @@ type Driver struct {
 	closed   bool
 }
 
-// New returns a Driver over tab.
+// New returns a Driver over tab. The reported pageLoad timeout
+// starts at the tab's effective timeout, so getTimeouts never
+// disagrees with the actual wait.
 func New(tab *browser.Tab) *Driver {
-	return &Driver{tab: tab}
+	pl := tab.Timeout
+	if pl <= 0 {
+		pl = browser.DefaultTimeout
+	}
+	return &Driver{tab: tab, pageLoad: pl}
 }
 
 // Tab returns the underlying tab.
@@ -44,7 +50,7 @@ func (d *Driver) SetTimeouts(implicit, pageLoad, script time.Duration) {
 	if implicit >= 0 {
 		d.implicit = implicit
 	}
-	if pageLoad >= 0 {
+	if pageLoad > 0 {
 		d.pageLoad = pageLoad
 		d.tab.Timeout = pageLoad
 	}
@@ -76,14 +82,32 @@ func (d *Driver) Title() string { return d.tab.Title() }
 // PageSource returns the current DOM as HTML.
 func (d *Driver) PageSource() string { return d.tab.PageSource() }
 
-// Back goes back one history entry.
-func (d *Driver) Back() error { return d.tab.Back() }
+// Back goes back one history entry, then follows any navigation
+// the landed page's scripts request, like Get does.
+func (d *Driver) Back() error {
+	if err := d.tab.Back(); err != nil {
+		return err
+	}
+	return d.tab.AfterAction()
+}
 
-// Forward goes forward one history entry.
-func (d *Driver) Forward() error { return d.tab.Forward() }
+// Forward goes forward one history entry, then follows any
+// script-requested navigation, like Back.
+func (d *Driver) Forward() error {
+	if err := d.tab.Forward(); err != nil {
+		return err
+	}
+	return d.tab.AfterAction()
+}
 
-// Refresh reloads the current page.
-func (d *Driver) Refresh() error { return d.tab.Refresh() }
+// Refresh reloads the current page, then follows any
+// script-requested navigation, like Back.
+func (d *Driver) Refresh() error {
+	if err := d.tab.Refresh(); err != nil {
+		return err
+	}
+	return d.tab.AfterAction()
+}
 
 // Quit closes the tab.
 func (d *Driver) Quit() {

@@ -317,6 +317,22 @@ func (t *Tab) hookSession() {
 	})
 	sess.SetOnSameDocNavigate(func(sd scripting.SameDocNavigation) {
 		t.curURL = sd.URL
+		// Keep the tab's history model in step with the page's own
+		// history changes, so Back/Forward see the same entries.
+		switch {
+		case sd.Delta != 0:
+			// The page itself traversed (history.back/forward/go):
+			// only the index moves.
+			if idx := t.hist.Index() + sd.Delta; idx >= 0 && idx < t.hist.Len() {
+				if e, ok := t.hist.At(idx); ok {
+					t.hist.Commit(e, idx)
+				}
+			}
+		case sd.Replace:
+			t.hist.CommitReplace(nav.Entry{URL: sd.URL, Doc: t.docSeq})
+		default:
+			t.hist.Commit(nav.Entry{URL: sd.URL, Doc: t.docSeq}, -1)
+		}
 	})
 }
 
@@ -486,33 +502,59 @@ func (t *Tab) Activate(n *dom.Node) (bool, error) {
 	}
 	doc := t.parsed.Doc
 	sess := t.parsed.Session
+	// Classify the node inside Sync: the tree must not be read while
+	// a script job may be running.
+	var (
+		isSubmit bool
+		isReset  bool
+		owner    *dom.Node
+	)
+	sess.Sync(func() {
+		isSubmit = form.IsSubmitButton(n) && !form.Disabled(n)
+		if isSubmit {
+			owner = form.Owner(doc, n)
+		}
+		isReset = isResetButton(n)
+		if isReset {
+			owner = form.Owner(doc, n)
+		}
+	})
 	// Submit button. A submit button without a form owner (a bare
 	// <button> defaults to type=submit) has no submission to make:
 	// browsers do nothing for it, and neither do we.
-	if form.IsSubmitButton(n) && !form.Disabled(n) {
-		f := form.Owner(doc, n)
-		if f == nil {
+	if isSubmit {
+		if owner == nil {
 			return false, nil
 		}
-		if sess.DispatchSubmit(f) {
+		if sess.DispatchSubmit(owner) {
 			return false, nil // prevented by a submit handler
 		}
-		req, err := SubmitRequest(doc, t.loc, n, nil, image.Point{})
+		var req netload.Request
+		var err error
+		sess.Sync(func() {
+			req, err = SubmitRequest(doc, t.loc, n, nil, image.Point{})
+		})
 		if err != nil {
 			return false, err
 		}
 		return true, t.Navigate(req)
 	}
 	// Reset button: restore the form's controls to their defaults.
-	if isResetButton(n) {
-		if f := form.Owner(doc, n); f != nil {
-			sess.Sync(func() { resetForm(f) })
+	if isReset {
+		if owner != nil {
+			sess.Sync(func() { resetForm(owner) })
 		}
 		return false, nil
 	}
 	// Link (the node itself or an ancestor anchor).
-	if a := LinkTarget(n); a != nil {
-		href := a.Attr["href"]
+	var href string
+	var isLink bool
+	sess.Sync(func() {
+		if a := LinkTarget(n); a != nil {
+			href, isLink = a.Attr["href"], true
+		}
+	})
+	if isLink {
 		return t.followLink(href)
 	}
 	return false, nil
@@ -621,7 +663,11 @@ func (t *Tab) SubmitForm(f *dom.Node) (bool, error) {
 	if t.parsed.Session.DispatchSubmit(f) {
 		return false, nil
 	}
-	req, err := SubmitForm(t.parsed.Doc, t.loc, f)
+	var req netload.Request
+	var err error
+	t.parsed.Session.Sync(func() {
+		req, err = SubmitForm(t.parsed.Doc, t.loc, f)
+	})
 	if err != nil {
 		return false, err
 	}

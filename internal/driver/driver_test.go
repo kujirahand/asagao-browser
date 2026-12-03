@@ -286,6 +286,80 @@ func TestEventOrderClickThenSubmit(t *testing.T) {
 	}
 }
 
+func TestRadioPreventedClickRestoresGroup(t *testing.T) {
+	s := newTestSite(t)
+	d := s.newDriver(t)
+	mustGet(t, d, s.url("/radio.html"))
+	a := mustFind(t, d, driver.CSS("input[value=a]"))
+	b := mustFind(t, d, driver.ID("rb"))
+	c := mustFind(t, d, driver.ID("rc"))
+	// B's click is prevented by the page: the group must stay on A.
+	if err := b.Click(); err != nil {
+		t.Fatal(err)
+	}
+	if sel, _ := a.IsSelected(); !sel {
+		t.Error("A lost its selection after B's prevented click")
+	}
+	if sel, _ := b.IsSelected(); sel {
+		t.Error("B stayed selected although its click was prevented")
+	}
+	// C's click is not prevented: the group moves to C.
+	if err := c.Click(); err != nil {
+		t.Fatal(err)
+	}
+	if sel, _ := c.IsSelected(); !sel {
+		t.Error("C was not selected after its click")
+	}
+	if sel, _ := a.IsSelected(); sel {
+		t.Error("A stayed selected after C's click")
+	}
+}
+
+func TestBackFollowsJSRedirect(t *testing.T) {
+	s := newTestSite(t)
+	d := s.newDriver(t)
+	mustGet(t, d, s.url("/links.html"))
+	mustGet(t, d, s.url("/trap.html")) // JS-redirects to /home?user=trap
+	if !strings.Contains(d.CurrentURL(), "user=trap") {
+		t.Fatalf("url = %q, want the trap redirect followed", d.CurrentURL())
+	}
+	if err := d.Back(); err != nil {
+		t.Fatal(err)
+	}
+	// Back lands on the trap page again, whose script redirects
+	// again: Back must follow it instead of returning on the trap.
+	if !strings.Contains(d.CurrentURL(), "user=trap") {
+		t.Errorf("after Back url = %q, want the re-run trap redirect followed", d.CurrentURL())
+	}
+	if got := d.Title(); got != "Home" {
+		t.Errorf("after Back title = %q, want Home", got)
+	}
+}
+
+func TestPushStateEntersTabHistory(t *testing.T) {
+	s := newTestSite(t)
+	d := s.newDriver(t)
+	mustGet(t, d, s.url("/push.html"))
+	if err := mustFind(t, d, driver.ID("push")).Click(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(d.CurrentURL(), "/pushed") {
+		t.Fatalf("url = %q, want /pushed after pushState", d.CurrentURL())
+	}
+	if err := d.Back(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(d.CurrentURL(), "/push.html") {
+		t.Errorf("after Back url = %q, want /push.html (the pushState entry must be in the tab history)", d.CurrentURL())
+	}
+	if err := d.Forward(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(d.CurrentURL(), "/pushed") && !strings.Contains(d.CurrentURL(), "/push.html") {
+		t.Errorf("after Forward url = %q", d.CurrentURL())
+	}
+}
+
 func TestExecuteScript(t *testing.T) {
 	s := newTestSite(t)
 	d := s.newDriver(t)
