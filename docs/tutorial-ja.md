@@ -6,22 +6,24 @@
 
 ## 1. インストールする
 
-Linux・macOS・Windows 向けのビルド済みバイナリは [GitHub Releases ページ](https://github.com/kujirahand/html2pdf-go/releases)にあります。コマンドラインから最新リリースをインストールするには、次のとおりです。
+Linux・macOS・Windows 向けのビルド済みバイナリは [GitHub Releases ページ](https://github.com/kujirahand/asagao-browser/releases)にあります。コマンドラインから最新リリースをインストールするには、次のとおりです。
 
 ```sh
 # Linux / macOS
-curl -fsSL https://raw.githubusercontent.com/kujirahand/html2pdf-go/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.sh | sh
 ```
 
 ```powershell
 # Windows (PowerShell)
-irm https://raw.githubusercontent.com/kujirahand/html2pdf-go/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.ps1 | iex
 ```
 
-バイナリは署名されていないため、ブラウザでダウンロードすると OS にブロックされます（Gatekeeper / SmartScreen）。これらのスクリプトでインストールすればブロックを避けられ、インストール前に SHA-256 チェックサムも検証します。Go を使う場合は次のとおりです。
+バイナリは署名されていないため、ブラウザでダウンロードすると OS にブロックされます（Gatekeeper / SmartScreen）。これらのスクリプトでインストールすればブロックを避けられ、インストール前に SHA-256 チェックサムも検証します。ソースからビルドする場合は次のとおりです（Go と [just](https://github.com/casey/just) が必要です）。
 
 ```sh
-go install github.com/kujirahand/html2pdf-go/cmd/asagao@latest
+git clone https://github.com/kujirahand/asagao-browser.git
+cd asagao-browser
+just build   # bin/asagao ができます
 ```
 
 ## 2. HTML ファイルを作る
@@ -42,7 +44,7 @@ go install github.com/kujirahand/html2pdf-go/cmd/asagao@latest
 </head>
 <body>
 <h1>はじめての PDF</h1>
-<p>これは html2pdf-go で作った PDF です。日本語もそのまま表示できます。</p>
+<p>これは asagao で作った PDF です。日本語もそのまま表示できます。</p>
 <ul>
   <li>見出しと段落</li>
   <li>箇条書き</li>
