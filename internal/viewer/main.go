@@ -667,6 +667,15 @@ func (st *browserState) relayout() {
 	fmt.Printf("RELAYOUT (JS)\n")
 }
 
+// updatePage processes editor input before a script-triggered relayout can
+// replace the values shown in those editors.
+func (st *browserState) updatePage(gtx layout.Context) {
+	st.pollEdits(gtx)
+	if st.page.parsed != nil && st.page.parsed.Session.JobsDone() != st.jobsLaidOut {
+		st.relayout()
+	}
+}
+
 func run(w *app.Window, first loadedPage) error {
 	winRef = w
 	st := &browserState{hist: nav.NewHistory(), toolbar: newToolbar()}
@@ -804,9 +813,7 @@ func run(w *app.Window, first loadedPage) error {
 			case <-jsCh:
 			default:
 			}
-			if st.page.parsed != nil && st.page.parsed.Session.JobsDone() != st.jobsLaidOut {
-				st.relayout()
-			}
+			st.updatePage(gtx)
 			// スクリプトからの遷移要求を実行する。読み込み中は
 			// 要求を保持し、終わってから実行する。
 			if !st.loading {
@@ -931,7 +938,6 @@ func run(w *app.Window, first loadedPage) error {
 					}
 				}
 			}
-			st.pollEdits(gtx)
 			// checkbox / radio のクリック処理
 			st.pollChecks(gtx)
 			st.pollButtons(gtx)
