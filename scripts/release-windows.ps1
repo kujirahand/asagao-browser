@@ -73,7 +73,7 @@ New-Item -ItemType Directory -Path $stage | Out-Null
 try {
     Write-Host "release-windows.ps1: building asagao (browser, windows/$arch) for $tag"
     $env:CGO_ENABLED = '1'
-    & go build -trimpath -tags 'novulkan browser asagao_js' -ldflags "-s -w -X main.version=$tag" -o (Join-Path $stage 'asagao.exe') ./cmd/asagao
+    & go build -trimpath -tags 'novulkan browser asagao_js asagao_websocket' -ldflags "-s -w -X main.version=$tag" -o (Join-Path $stage 'asagao.exe') ./cmd/asagao
     if ($LASTEXITCODE -ne 0) { throw 'release-windows.ps1: go build failed' }
 
     $ver = & (Join-Path $stage 'asagao.exe') version
