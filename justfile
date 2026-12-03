@@ -8,6 +8,10 @@ default:
 test:
     go test ./...
 
+# html5lib-tests の網羅テスト（通常の test / check には含まれない。ベースライン更新は UPDATE_BASELINE=1）
+test-html5lib:
+    go test -tags html5lib ./internal/html5libtest/
+
 # アサガオブラウザ本体を全部入り（JavaScript 有効）でビルド
 build:
     mkdir -p bin
