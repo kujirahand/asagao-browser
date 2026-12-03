@@ -3,8 +3,10 @@
 package scripting
 
 import (
+	"bytes"
 	"image"
 	"image/color"
+	"image/png"
 	"math"
 	"path/filepath"
 	"strconv"
@@ -20,7 +22,8 @@ import (
 
 // This file binds the Canvas 2D bitmap engine (canvas2d_goja.go) to
 // JavaScript: HTMLCanvasElement's width, height, getContext and toDataURL,
-// CanvasRenderingContext2D and ImageData (Issue #224, stage 1).
+// CanvasRenderingContext2D, ImageData, CanvasGradient, CanvasPattern,
+// OffscreenCanvas and (canvas_path2d_goja.go) Path2D (Issue #224).
 //
 // A canvas keeps its pixels here, not in the DOM. After every job
 // publishCanvases writes each changed bitmap into the element's
@@ -67,6 +70,35 @@ func (s *gojaSession) installCanvas() {
 	idCtor := v.(*goja.Object)
 	s.imgDataProto = idCtor.Get("prototype").(*goja.Object)
 	vm.Set("ImageData", idCtor)
+
+	s.gradProto = s.illegalConstructor("CanvasGradient")
+	s.gradProto.Set("addColorStop", func(call goja.FunctionCall) goja.Value {
+		g, _ := s.handleOf(call.This).(*canvasGradient)
+		if g == nil {
+			panic(vm.NewTypeError("Illegal invocation"))
+		}
+		if len(call.Arguments) < 2 {
+			panic(vm.NewTypeError("Failed to execute 'addColorStop' on 'CanvasGradient': 2 arguments required, but only " +
+				strconv.Itoa(len(call.Arguments)) + " present."))
+		}
+		off := call.Argument(0).ToFloat()
+		if math.IsNaN(off) || off < 0 || off > 1 {
+			panic(s.namedError("IndexSizeError", "Failed to execute 'addColorStop' on 'CanvasGradient': The provided value ("+
+				call.Argument(0).String()+") is outside the range (0.0, 1.0)."))
+		}
+		col, ok := parseCanvasColor(call.Argument(1).String())
+		if !ok {
+			panic(s.namedError("SyntaxError", "Failed to execute 'addColorStop' on 'CanvasGradient': The value provided ('"+
+				call.Argument(1).String()+"') could not be parsed as a color."))
+		}
+		g.addStop(off, col)
+		return goja.Undefined()
+	})
+	s.patProto = s.illegalConstructor("CanvasPattern")
+	s.patProto.Set("setTransform", func() { s.canvasWarn("CanvasPattern.setTransform") })
+
+	s.installPath2D()
+	s.installOffscreenCanvas()
 }
 
 // canvasOf returns the bitmap state of a <canvas> element, made on first
@@ -90,6 +122,7 @@ func (s *gojaSession) publishCanvases() {
 		c.ensure()
 		c.publish()
 	}
+	// (An OffscreenCanvas is not in s.canvases: it is never laid out.)
 }
 
 // canvasWarn logs once per feature that a canvas feature is not supported.
@@ -139,7 +172,15 @@ func (s *gojaSession) addCanvasMembers(o *goja.Object, n *dom.Node) {
 		if call.Argument(0).String() != "2d" {
 			return goja.Null() // webgl, bitmaprenderer and the rest
 		}
-		return s.canvasContext(n)
+		if ctx, ok := s.canvasCtx[n]; ok {
+			return ctx
+		}
+		ctx := s.newContext(s.canvasOf(n), s.b.wrap(n))
+		if s.canvasCtx == nil {
+			s.canvasCtx = map[*dom.Node]*goja.Object{}
+		}
+		s.canvasCtx[n] = ctx
+		return ctx
 	})
 	o.Set("toDataURL", func(call goja.FunctionCall) goja.Value {
 		// Only PNG is encoded; as the specification says for a type the
@@ -151,14 +192,55 @@ func (s *gojaSession) addCanvasMembers(o *goja.Object, n *dom.Node) {
 		}
 		return vm.ToValue("data:,") // a canvas with a zero dimension
 	})
+	o.Set("toBlob", func(call goja.FunctionCall) goja.Value {
+		cb, ok := goja.AssertFunction(call.Argument(0))
+		if !ok {
+			panic(vm.NewTypeError("Failed to execute 'toBlob' on 'HTMLCanvasElement': The callback provided as parameter 1 is not a function."))
+		}
+		c := s.canvasOf(n)
+		c.ensure()
+		s.blobTask("toBlob", c, func(blob goja.Value) {
+			if _, err := cb(goja.Undefined(), blob); err != nil {
+				if _, isInt := err.(*goja.InterruptedError); isInt {
+					panic(err)
+				}
+				s.log("error", "toBlob: "+formatJSError(err))
+			}
+		})
+		return goja.Undefined()
+	})
+}
+
+// pngBlob snapshots the bitmap as a PNG Blob; it is null for a canvas with
+// a zero dimension.
+func (s *gojaSession) pngBlob(c *canvas2d) goja.Value {
+	var buf bytes.Buffer
+	if c.img.Bounds().Empty() || png.Encode(&buf, c.img) != nil {
+		return goja.Null()
+	}
+	return s.newBlobObject(buf.Bytes(), "image/png")
+}
+
+// blobTask encodes the bitmap now (a later drawing does not change the
+// result) and hands the Blob to deliver in a task of the session's queue, so
+// the page counts as busy until it has run. Only PNG is produced, whatever
+// type was asked for.
+func (s *gojaSession) blobTask(name string, c *canvas2d, deliver func(blob goja.Value)) {
+	blob := s.pngBlob(c)
+	s.scheduleInternalTask(name, func() { deliver(blob) })
 }
 
 // nums reads n numeric arguments for method name. Too few arguments throw
 // a TypeError, as in browsers; ok is false when any is NaN or infinite,
 // and the call must then do nothing.
 func (s *gojaSession) nums(call goja.FunctionCall, name string, n int) (a []float64, ok bool) {
+	return s.numsOn(call, "CanvasRenderingContext2D", name, n)
+}
+
+// numsOn is nums for a method of the interface iface.
+func (s *gojaSession) numsOn(call goja.FunctionCall, iface, name string, n int) (a []float64, ok bool) {
 	if len(call.Arguments) < n {
-		panic(s.vm.NewTypeError("Failed to execute '" + name + "' on 'CanvasRenderingContext2D': " +
+		panic(s.vm.NewTypeError("Failed to execute '" + name + "' on '" + iface + "': " +
 			strconv.Itoa(n) + " arguments required, but only " + strconv.Itoa(len(call.Arguments)) + " present."))
 	}
 	a = make([]float64, n)
@@ -172,21 +254,15 @@ func (s *gojaSession) nums(call goja.FunctionCall, name string, n int) (a []floa
 	return a, ok
 }
 
-// canvasContext returns the CanvasRenderingContext2D of n, made on the
-// first getContext("2d"); later calls return the same object.
-func (s *gojaSession) canvasContext(n *dom.Node) goja.Value {
-	if o, ok := s.canvasCtx[n]; ok {
-		return o
-	}
+// newContext makes the CanvasRenderingContext2D of the bitmap c; owner is
+// the canvas element (or OffscreenCanvas) object that its canvas property
+// returns. The caller keeps the object so getContext returns the same one
+// each time.
+func (s *gojaSession) newContext(c *canvas2d, owner goja.Value) *goja.Object {
 	vm := s.vm
-	c := s.canvasOf(n)
 	o := vm.NewObject()
 	o.SetPrototype(s.ctxProto)
-	if s.canvasCtx == nil {
-		s.canvasCtx = map[*dom.Node]*goja.Object{}
-	}
-	s.canvasCtx[n] = o
-	o.Set("canvas", s.b.wrap(n))
+	o.Set("canvas", owner)
 
 	// def defines a method that takes n numbers and does nothing when one
 	// of them is not finite.
@@ -211,10 +287,34 @@ func (s *gojaSession) canvasContext(n *dom.Node) goja.Value {
 	}
 	colorProp := func(name string, p *color.NRGBA) {
 		prop(name, func() goja.Value { return vm.ToValue(canvasColorString(*p)) }, func(v goja.Value) {
-			// An invalid color (or a gradient, which is not supported)
-			// leaves the style unchanged.
+			// An invalid color leaves the value unchanged.
 			if col, ok := parseCanvasColor(v.String()); ok {
 				*p = col
+			}
+		})
+	}
+	// styleProp is fillStyle or strokeStyle: a color string, a gradient or a
+	// pattern. Reading gives back the same gradient or pattern object.
+	styleProp := func(name string, p *paintStyle) {
+		prop(name, func() goja.Value {
+			switch {
+			case p.grad != nil:
+				return p.grad.handle.(goja.Value)
+			case p.pat != nil:
+				return p.pat.handle.(goja.Value)
+			}
+			return vm.ToValue(canvasColorString(p.col))
+		}, func(v goja.Value) {
+			switch h := s.handleOf(v).(type) {
+			case *canvasGradient:
+				*p = paintStyle{grad: h}
+			case *canvasPattern:
+				*p = paintStyle{pat: h}
+			default:
+				// An invalid color leaves the style unchanged.
+				if col, ok := parseCanvasColor(v.String()); ok {
+					*p = paintStyle{col: col}
+				}
 			}
 		})
 	}
@@ -242,8 +342,25 @@ func (s *gojaSession) canvasContext(n *dom.Node) goja.Value {
 	def("save", 0, func([]float64) { c.save() })
 	def("restore", 0, func([]float64) { c.restore() })
 	o.Set("reset", func() { c.reset() })
-	colorProp("fillStyle", &c.st.fill)
-	colorProp("strokeStyle", &c.st.stroke)
+	styleProp("fillStyle", &c.st.fill)
+	styleProp("strokeStyle", &c.st.stroke)
+	colorProp("shadowColor", &c.st.shadowColor)
+	numProp("shadowBlur", &c.st.shadowBlur, func(f float64) bool { return f >= 0 })
+	numProp("shadowOffsetX", &c.st.shadowX, func(float64) bool { return true })
+	numProp("shadowOffsetY", &c.st.shadowY, func(float64) bool { return true })
+	// An unknown value is ignored; a valid one that is not implemented
+	// (the non-separable blend modes) is kept but drawn as source-over,
+	// with a console warning.
+	prop("globalCompositeOperation", func() goja.Value { return vm.ToValue(c.st.comp) }, func(v goja.Value) {
+		op := v.String()
+		if !validCompositeOps[op] {
+			return
+		}
+		c.st.comp = op
+		if !compositeImplemented(op) {
+			s.canvasWarn("the hue, saturation, color and luminosity blend modes (drawn as source-over)")
+		}
+	})
 	numProp("lineWidth", &c.st.lineWidth, func(f float64) bool { return f > 0 })
 	numProp("miterLimit", &c.st.miterLimit, func(f float64) bool { return f > 0 })
 	numProp("globalAlpha", &c.st.alpha, func(f float64) bool { return f >= 0 && f <= 1 })
@@ -261,8 +378,25 @@ func (s *gojaSession) canvasContext(n *dom.Node) goja.Value {
 		c.transform(cos, sin, -sin, cos, 0, 0)
 	})
 	def("transform", 6, func(a []float64) { c.transform(a[0], a[1], a[2], a[3], a[4], a[5]) })
-	def("setTransform", 6, func(a []float64) { c.setTransform(a[0], a[1], a[2], a[3], a[4], a[5]) })
+	// setTransform takes six numbers or one matrix object (a getTransform
+	// result, a DOMMatrix2DInit).
+	o.Set("setTransform", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) == 1 {
+			if m, ok := s.matrixFrom(call.Argument(0)); ok {
+				c.setTransform(m.a, m.b, m.c, m.d, m.e, m.f)
+			}
+			return goja.Undefined()
+		}
+		if a, ok := s.nums(call, "setTransform", 6); ok {
+			c.setTransform(a[0], a[1], a[2], a[3], a[4], a[5])
+		}
+		return goja.Undefined()
+	})
 	def("resetTransform", 0, func([]float64) { c.setTransform(1, 0, 0, 1, 0, 0) })
+	o.Set("getTransform", func() goja.Value {
+		c.ensure()
+		return s.newMatrixObject(c.st.tf)
+	})
 
 	// rectangles
 	def("fillRect", 4, func(a []float64) { c.fillRect(a[0], a[1], a[2], a[3]) })
@@ -271,63 +405,106 @@ func (s *gojaSession) canvasContext(n *dom.Node) goja.Value {
 
 	// paths
 	def("beginPath", 0, func([]float64) { c.beginPath() })
-	def("closePath", 0, func([]float64) { c.closePath() })
-	def("moveTo", 2, func(a []float64) { c.moveTo(a[0], a[1]) })
-	def("lineTo", 2, func(a []float64) { c.lineTo(a[0], a[1]) })
-	def("quadraticCurveTo", 4, func(a []float64) { c.quadraticCurveTo(a[0], a[1], a[2], a[3]) })
-	def("bezierCurveTo", 6, func(a []float64) { c.bezierCurveTo(a[0], a[1], a[2], a[3], a[4], a[5]) })
-	def("rect", 4, func(a []float64) { c.rect(a[0], a[1], a[2], a[3]) })
-	o.Set("arc", func(call goja.FunctionCall) goja.Value {
-		a, ok := s.nums(call, "arc", 5)
-		if ok {
-			if a[2] < 0 {
-				panic(s.namedError("IndexSizeError", "Failed to execute 'arc' on 'CanvasRenderingContext2D': The radius provided ("+
-					strconv.FormatFloat(a[2], 'f', -1, 64)+") is negative."))
-			}
-			c.ellipse(a[0], a[1], a[2], a[2], 0, a[3], a[4], call.Argument(5).ToBoolean())
-		}
-		return goja.Undefined()
-	})
-	o.Set("ellipse", func(call goja.FunctionCall) goja.Value {
-		a, ok := s.nums(call, "ellipse", 7)
-		if ok {
-			if a[2] < 0 || a[3] < 0 {
-				panic(s.namedError("IndexSizeError", "Failed to execute 'ellipse' on 'CanvasRenderingContext2D': The radius provided is negative."))
-			}
-			c.ellipse(a[0], a[1], a[2], a[3], a[4], a[5], a[6], call.Argument(7).ToBoolean())
-		}
-		return goja.Undefined()
-	})
-	o.Set("arcTo", func(call goja.FunctionCall) goja.Value {
-		a, ok := s.nums(call, "arcTo", 5)
-		if ok {
-			if a[4] < 0 {
-				panic(s.namedError("IndexSizeError", "Failed to execute 'arcTo' on 'CanvasRenderingContext2D': The radius provided ("+
-					strconv.FormatFloat(a[4], 'f', -1, 64)+") is negative."))
-			}
-			c.arcTo(a[0], a[1], a[2], a[3], a[4])
-		}
-		return goja.Undefined()
-	})
-	// The fill rule is always nonzero and Path2D is not supported; say
-	// so once instead of silently drawing with the wrong rule.
-	fillOrStroke := func(name string, draw func()) {
+	for _, name := range pathMethods {
 		o.Set(name, func(call goja.FunctionCall) goja.Value {
-			if len(call.Arguments) > 0 {
-				if rule, ok := call.Argument(0).Export().(string); ok {
-					if rule == "evenodd" {
-						s.canvasWarn("evenodd fill rule")
-					}
-				} else {
-					s.canvasWarn("Path2D")
-				}
+			if op, ok := s.pathOp("CanvasRenderingContext2D", name, call); ok {
+				op(c.builder())
 			}
-			draw()
 			return goja.Undefined()
 		})
 	}
-	fillOrStroke("fill", c.fill)
-	fillOrStroke("stroke", c.stroke)
+	// fillRule reads a CanvasFillRule argument (nil or undefined: nonzero)
+	// and reports whether it is "evenodd"; any other value throws.
+	fillRule := func(name string, v goja.Value) (evenOdd bool) {
+		if v == nil || goja.IsUndefined(v) {
+			return false
+		}
+		switch rule := v.String(); rule {
+		case "nonzero":
+			return false
+		case "evenodd":
+			return true
+		default:
+			panic(vm.NewTypeError("Failed to execute '" + name + "' on 'CanvasRenderingContext2D': The provided value '" +
+				rule + "' is not a valid enum value of type CanvasFillRule."))
+		}
+	}
+	// fillArgs reads the ([path,] [fillRule]) arguments of fill and clip:
+	// the subpaths to use (the current path, or a Path2D built under the
+	// current transform) and whether the rule is evenodd.
+	fillArgs := func(call goja.FunctionCall, name string) (subs []subpath, evenOdd bool) {
+		c.ensure()
+		subs = c.pb.subs
+		args := call.Arguments
+		if len(args) > 0 {
+			if p := s.pathArg(args[0]); p != nil {
+				subs = p.replay(c.st.tf)
+				args = args[1:]
+			} else if len(args) > 1 {
+				panic(vm.NewTypeError("Failed to execute '" + name + "' on 'CanvasRenderingContext2D': parameter 1 is not of type 'Path2D'."))
+			}
+		}
+		if len(args) > 0 {
+			evenOdd = fillRule(name, args[0])
+		}
+		return subs, evenOdd
+	}
+	// Rendering and clipping always use the nonzero rule: evenodd is
+	// reported once instead of drawn wrongly.
+	o.Set("fill", func(call goja.FunctionCall) goja.Value {
+		subs, evenOdd := fillArgs(call, "fill")
+		if evenOdd {
+			s.canvasWarn("evenodd fill rule")
+		}
+		c.fillSubs(subs)
+		return goja.Undefined()
+	})
+	o.Set("clip", func(call goja.FunctionCall) goja.Value {
+		subs, evenOdd := fillArgs(call, "clip")
+		if evenOdd {
+			s.canvasWarn("evenodd fill rule")
+		}
+		c.clipSubs(subs)
+		return goja.Undefined()
+	})
+	o.Set("stroke", func(call goja.FunctionCall) goja.Value {
+		c.ensure()
+		subs := c.pb.subs
+		if len(call.Arguments) > 0 {
+			p := s.pathArg(call.Argument(0))
+			if p == nil {
+				panic(vm.NewTypeError("Failed to execute 'stroke' on 'CanvasRenderingContext2D': parameter 1 is not of type 'Path2D'."))
+			}
+			subs = p.replay(c.st.tf)
+		}
+		c.strokeSubs(subs)
+		return goja.Undefined()
+	})
+	// isPointInPath([path,] x, y [, fillRule]): the point is in canvas
+	// pixels, not affected by the current transform.
+	o.Set("isPointInPath", func(call goja.FunctionCall) goja.Value {
+		c.ensure()
+		subs := c.pb.subs
+		args := call.Arguments
+		if p := s.pathArg(call.Argument(0)); p != nil {
+			subs = p.replay(c.st.tf)
+			args = args[1:]
+		}
+		if len(args) < 2 {
+			panic(vm.NewTypeError("Failed to execute 'isPointInPath' on 'CanvasRenderingContext2D': 2 arguments required, but only " +
+				strconv.Itoa(len(args)) + " present."))
+		}
+		x, y := args[0].ToFloat(), args[1].ToFloat()
+		if math.IsNaN(x) || math.IsInf(x, 0) || math.IsNaN(y) || math.IsInf(y, 0) {
+			return vm.ToValue(false)
+		}
+		var ruleArg goja.Value
+		if len(args) > 2 {
+			ruleArg = args[2]
+		}
+		// The rule is honored here (a point test needs no rasterizer).
+		return vm.ToValue(pointInSubs(subs, x, y, fillRule("isPointInPath", ruleArg)))
+	})
 
 	// text
 	textMethod := func(name string, draw func(str string, x, y, maxWidth float64)) {
@@ -388,7 +565,7 @@ func (s *gojaSession) canvasContext(n *dom.Node) goja.Value {
 			panic(vm.NewTypeError("Failed to execute 'drawImage' on 'CanvasRenderingContext2D': 3 arguments required, but only " +
 				strconv.Itoa(len(call.Arguments)) + " present."))
 		}
-		src := s.canvasSource(call.Argument(0))
+		src := s.canvasSource(call.Argument(0), "drawImage")
 		nargs := len(call.Arguments) - 1
 		if nargs != 2 && nargs != 4 && nargs != 8 {
 			panic(vm.NewTypeError("Failed to execute 'drawImage' on 'CanvasRenderingContext2D': Valid arities are: [3, 5, 9], but " +
@@ -491,34 +668,179 @@ func (s *gojaSession) canvasContext(n *dom.Node) goja.Value {
 		return goja.Undefined()
 	})
 
-	// Stage 2 and later. Nothing here draws something wrong without a
-	// word: features that only add an effect are ignored with a console
-	// warning, and those that must return an object throw.
-	for _, name := range []string{"clip", "setLineDash"} {
-		o.Set(name, func() { s.canvasWarn(name) })
+	// gradients and patterns
+	newGradient := func(kind int, p [6]float64) goja.Value {
+		g := &canvasGradient{kind: kind, p: p}
+		gobj := vm.NewObject()
+		gobj.SetPrototype(s.gradProto)
+		s.setHandle(gobj, g)
+		g.handle = gobj
+		return gobj
 	}
-	for _, name := range []string{"isPointInPath", "isPointInStroke"} {
-		o.Set(name, func() bool {
-			s.canvasWarn(name)
-			return false
-		})
-	}
+	o.Set("createLinearGradient", func(call goja.FunctionCall) goja.Value {
+		a, ok := s.nums(call, "createLinearGradient", 4)
+		if !ok {
+			// A non-finite coordinate throws, unlike the drawing methods.
+			panic(vm.NewTypeError("Failed to execute 'createLinearGradient' on 'CanvasRenderingContext2D': The provided double value is non-finite."))
+		}
+		return newGradient(gradLinear, [6]float64{a[0], a[1], a[2], a[3]})
+	})
+	o.Set("createRadialGradient", func(call goja.FunctionCall) goja.Value {
+		a, ok := s.nums(call, "createRadialGradient", 6)
+		if !ok {
+			panic(vm.NewTypeError("Failed to execute 'createRadialGradient' on 'CanvasRenderingContext2D': The provided double value is non-finite."))
+		}
+		if a[2] < 0 || a[5] < 0 {
+			panic(s.namedError("IndexSizeError", "Failed to execute 'createRadialGradient' on 'CanvasRenderingContext2D': The radius provided is negative."))
+		}
+		return newGradient(gradRadial, [6]float64{a[0], a[1], a[2], a[3], a[4], a[5]})
+	})
+	o.Set("createConicGradient", func(call goja.FunctionCall) goja.Value {
+		a, ok := s.nums(call, "createConicGradient", 3)
+		if !ok {
+			panic(vm.NewTypeError("Failed to execute 'createConicGradient' on 'CanvasRenderingContext2D': The provided double value is non-finite."))
+		}
+		return newGradient(gradConic, [6]float64{a[0], a[1], a[2]})
+	})
+	o.Set("createPattern", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) < 2 {
+			panic(vm.NewTypeError("Failed to execute 'createPattern' on 'CanvasRenderingContext2D': 2 arguments required, but only " +
+				strconv.Itoa(len(call.Arguments)) + " present."))
+		}
+		repX, repY := true, true
+		switch call.Argument(1).String() {
+		case "repeat", "":
+		case "repeat-x":
+			repY = false
+		case "repeat-y":
+			repX = false
+		case "no-repeat":
+			repX, repY = false, false
+		default:
+			if !goja.IsNull(call.Argument(1)) {
+				panic(vm.NewTypeError("Failed to execute 'createPattern' on 'CanvasRenderingContext2D': The provided type ('" +
+					call.Argument(1).String() + "') is not a valid repetition type."))
+			}
+		}
+		if goja.IsNull(call.Argument(0)) {
+			return goja.Null()
+		}
+		src := s.canvasSource(call.Argument(0), "createPattern")
+		if src == nil {
+			return goja.Null() // an image that is not loaded
+		}
+		// The pattern is a snapshot: later drawing on a canvas source does
+		// not change it.
+		p := &canvasPattern{img: toRGBA(src), repX: repX, repY: repY}
+		pobj := vm.NewObject()
+		pobj.SetPrototype(s.patProto)
+		s.setHandle(pobj, p)
+		p.handle = pobj
+		return pobj
+	})
+
+	// Not implemented: say so instead of drawing something wrong. Line
+	// dashes and stroke hit testing only add an effect, so they are ignored
+	// with a console warning once.
+	o.Set("setLineDash", func() { s.canvasWarn("setLineDash") })
+	o.Set("isPointInStroke", func() bool {
+		s.canvasWarn("isPointInStroke")
+		return false
+	})
 	o.Set("getLineDash", func() goja.Value { return vm.NewArray() })
-	for _, name := range []string{"createLinearGradient", "createRadialGradient", "createConicGradient", "createPattern", "roundRect", "getTransform"} {
-		o.Set(name, func() {
-			panic(s.namedError("NotSupportedError", "CanvasRenderingContext2D."+name+" is not supported"))
-		})
-	}
 	// Properties with no effect yet keep what is assigned to them.
-	o.Set("globalCompositeOperation", "source-over")
 	o.Set("imageSmoothingEnabled", true)
 	o.Set("imageSmoothingQuality", "low")
 	o.Set("lineDashOffset", 0)
-	o.Set("shadowBlur", 0)
-	o.Set("shadowColor", "rgba(0, 0, 0, 0)")
-	o.Set("shadowOffsetX", 0)
-	o.Set("shadowOffsetY", 0)
 	return o
+}
+
+// newMatrixObject makes the object getTransform returns: a, b, c, d, e, f
+// and their m11 to m42 aliases, is2D, isIdentity and transformPoint.
+func (s *gojaSession) newMatrixObject(m matrix) goja.Value {
+	vm := s.vm
+	o := vm.NewObject()
+	for name, v := range map[string]float64{
+		"a": m.a, "m11": m.a, "b": m.b, "m12": m.b, "c": m.c, "m21": m.c,
+		"d": m.d, "m22": m.d, "e": m.e, "m41": m.e, "f": m.f, "m42": m.f,
+	} {
+		o.Set(name, v)
+	}
+	o.Set("is2D", true)
+	o.Set("isIdentity", m == identityMatrix)
+	o.Set("transformPoint", func(call goja.FunctionCall) goja.Value {
+		var x, y float64
+		if pt, ok := call.Argument(0).(*goja.Object); ok {
+			if v := pt.Get("x"); v != nil && !goja.IsUndefined(v) {
+				x = v.ToFloat()
+			}
+			if v := pt.Get("y"); v != nil && !goja.IsUndefined(v) {
+				y = v.ToFloat()
+			}
+		}
+		p := m.apply(x, y)
+		r := vm.NewObject()
+		r.Set("x", p.x)
+		r.Set("y", p.y)
+		r.Set("z", 0)
+		r.Set("w", 1)
+		return r
+	})
+	return o
+}
+
+// installOffscreenCanvas defines OffscreenCanvas(width, height). Its bitmap
+// is the same canvas2d an element has, over a node that is not in the
+// document, so getContext("2d") gives the same context and drawImage takes
+// it as a source. It is never laid out, hence not in s.canvases.
+func (s *gojaSession) installOffscreenCanvas() {
+	vm := s.vm
+	s.constructible("OffscreenCanvas", func(this *goja.Object, argc int, a, b goja.Value) {
+		if argc < 2 {
+			panic(vm.NewTypeError("Failed to construct 'OffscreenCanvas': 2 arguments required, but only " + strconv.Itoa(argc) + " present."))
+		}
+		dim := func(v goja.Value) string {
+			return strconv.FormatInt(max(0, min(v.ToInteger(), math.MaxInt32)), 10)
+		}
+		n := &dom.Node{Tag: "canvas", Attr: map[string]string{"width": dim(a), "height": dim(b)}}
+		c := newCanvas2d(n)
+		s.setHandle(this, c)
+		for _, name := range []string{"width", "height"} {
+			this.DefineAccessorProperty(name, vm.ToValue(func() int {
+				w, h := dom.CanvasSize(n)
+				if name == "width" {
+					return w
+				}
+				return h
+			}), vm.ToValue(func(call goja.FunctionCall) goja.Value {
+				// Setting either size, even to the same value, clears the
+				// bitmap and the context state.
+				n.Attr[name] = dim(call.Argument(0))
+				c.reset()
+				return goja.Undefined()
+			}), goja.FLAG_FALSE, goja.FLAG_TRUE)
+		}
+		var ctx *goja.Object
+		this.Set("getContext", func(call goja.FunctionCall) goja.Value {
+			if call.Argument(0).String() != "2d" {
+				return goja.Null()
+			}
+			if ctx == nil {
+				ctx = s.newContext(c, this)
+			}
+			return ctx
+		})
+		this.Set("convertToBlob", func() goja.Value {
+			p, resolve, reject := vm.NewPromise()
+			c.ensure()
+			if c.img.Bounds().Empty() {
+				_ = reject(s.namedError("InvalidStateError", "The size of the OffscreenCanvas is zero."))
+			} else {
+				_ = resolve(s.pngBlob(c))
+			}
+			return vm.ToValue(p)
+		})
+	})
 }
 
 func absInt(v int) int {
@@ -607,10 +929,21 @@ func (s *gojaSession) initImageData(this *goja.Object, a, b, c goja.Value) {
 	s.defineImageData(this, w, h, s.newClampedArray(w*h*4))
 }
 
-// canvasSource resolves the first argument of drawImage to a bitmap: an
-// <img> element (a data: URI or a local file) or a <canvas> element. A nil
-// result means an image that could not be loaded.
-func (s *gojaSession) canvasSource(v goja.Value) *image.RGBA {
+// canvasSource resolves an image argument of method fn (drawImage,
+// createPattern) to a bitmap: an <img> element (a data: URI or a local
+// file), a <canvas> element or an OffscreenCanvas. A nil result means an
+// image that could not be loaded.
+func (s *gojaSession) canvasSource(v goja.Value, fn string) *image.RGBA {
+	zero := func() {
+		panic(s.namedError("InvalidStateError", "The image argument is a canvas element with a width or height of 0."))
+	}
+	if cv, ok := s.handleOf(v).(*canvas2d); ok { // OffscreenCanvas
+		cv.ensure()
+		if cv.img.Bounds().Empty() {
+			zero()
+		}
+		return cv.img
+	}
 	n := s.b.nodeOf(v)
 	if n != nil {
 		switch n.Tag {
@@ -618,14 +951,14 @@ func (s *gojaSession) canvasSource(v goja.Value) *image.RGBA {
 			cv := s.canvasOf(n)
 			cv.ensure()
 			if cv.img.Bounds().Empty() {
-				panic(s.namedError("InvalidStateError", "The image argument is a canvas element with a width or height of 0."))
+				zero()
 			}
 			return cv.img
 		case "img":
 			return s.loadCanvasImage(n)
 		}
 	}
-	panic(s.vm.NewTypeError("Failed to execute 'drawImage' on 'CanvasRenderingContext2D': The provided value is not of type '(CSSImageValue or HTMLImageElement or SVGImageElement or HTMLVideoElement or HTMLCanvasElement or ImageBitmap or OffscreenCanvas or VideoFrame)'."))
+	panic(s.vm.NewTypeError("Failed to execute '" + fn + "' on 'CanvasRenderingContext2D': The provided value is not of type '(CSSImageValue or HTMLImageElement or SVGImageElement or HTMLVideoElement or HTMLCanvasElement or ImageBitmap or OffscreenCanvas or VideoFrame)'."))
 }
 
 // loadCanvasImage decodes the image an <img> element points at, caching

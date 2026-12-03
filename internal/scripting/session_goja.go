@@ -80,7 +80,8 @@ type gojaSession struct {
 	reqProto     *goja.Object
 	respProto    *goja.Object
 	abHelper     goja.Callable // lazily built ArrayBuffer constructor (crypto)
-	// Canvas 2D (canvas_goja.go): bitmaps and context objects by element,
+	// Canvas 2D (canvas_goja.go; an OffscreenCanvas has a detached node):
+	// bitmaps and context objects by element,
 	// features already warned about, drawImage sources decoded by src (nil
 	// when it failed), the interface prototypes, and the directory local
 	// <img> files are read from.
@@ -90,6 +91,8 @@ type gojaSession struct {
 	canvasImgs   map[string]*image.RGBA
 	ctxProto     *goja.Object
 	imgDataProto *goja.Object
+	gradProto    *goja.Object
+	patProto     *goja.Object
 	baseDir      string
 	b            *docBinding
 	docNode      *dom.Node // stands for document in the listener table

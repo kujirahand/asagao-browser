@@ -54,7 +54,7 @@ Elements that have no special handling in the built-in (UA) stylesheet (`interna
 |---|---|
 | `<svg>` | Inline `<svg>` elements have `display: none` in the UA stylesheet and are not drawn (only SVG referenced via `<img>` or `background-image` is rasterized). |
 | `<math>` | MathML layout is not supported. |
-| `<canvas>` | Reserves its box and shows what scripts draw with the Canvas 2D API (stage 1; see the reference). WebGL and other contexts are not supported: `getContext` returns `null`. |
+| `<canvas>` | Reserves its box and shows what scripts draw with the Canvas 2D API (stages 1 and 2; see the reference). WebGL and other contexts are not supported: `getContext` returns `null`. |
 | `<picture>`, `<source>` | Responsive image and media source selection is not supported. |
 | `<video>`, `<audio>`, `<track>` | Video/audio playback, media controls, and caption tracks are not supported. |
 | `<map>`, `<area>` | Image maps and clickable areas are not supported. |
@@ -230,8 +230,8 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 
 | Object / API | Current status / missing behavior |
 |---|---|
-| `CanvasRenderingContext2D`, `ImageData` | Stage 1 only: state, transforms, rectangles, paths (nonzero fill), strokes with caps and joins, text, `drawImage` and pixel access. Not implemented: gradients, patterns, shadows, compositing modes, `clip`, line dashes, `roundRect`, `getTransform` and `canvas.toBlob`. |
-| `Path2D`, `ImageBitmap`, `OffscreenCanvas` | Not implemented. |
+| `CanvasRenderingContext2D`, `ImageData`, `CanvasGradient`, `CanvasPattern`, `Path2D`, `OffscreenCanvas` | Implemented: state, transforms (`getTransform`), rectangles, paths (`roundRect`, `Path2D`), fills and strokes with caps and joins, gradients and patterns, shadows, compositing (Porter-Duff modes and the separable blend modes), `clip`, text, `drawImage`, pixel access, `canvas.toBlob`, `OffscreenCanvas.convertToBlob`. Not implemented: the `evenodd` fill rule when drawing or clipping (drawn as nonzero, with a console warning; `isPointInPath` does honor it), the `hue`, `saturation`, `color` and `luminosity` blend modes (drawn as `source-over`, with a console warning), line dashes (`setLineDash` warns), `isPointInStroke`, `CanvasPattern.setTransform`, `imageSmoothing*`. |
+| `ImageBitmap`, `DOMMatrix`, `OffscreenCanvas.transferToImageBitmap` | Not implemented. |
 | `WebGLRenderingContext`, `WebGL2RenderingContext`, `GPU` | WebGL and WebGPU are not implemented. |
 | `Image`, `Audio` | `new Image()` and `new Audio()` constructors are not implemented. |
 | `AudioContext`, `OfflineAudioContext`, `AudioNode` | Web Audio API is not implemented. |
