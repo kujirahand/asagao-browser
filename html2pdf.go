@@ -219,7 +219,7 @@ func computePrintStyles(doc *dom.Document, sheets []css.Sheet, opts *Options, wc
 	}
 	var texts []string
 	for _, sh := range sheets {
-		if sh.Media == "" || prov.MatchesAttr(sh.Media) {
+		if sh.MatchesMedia(prov) {
 			texts = append(texts, sh.Text)
 		}
 	}

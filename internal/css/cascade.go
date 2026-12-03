@@ -193,7 +193,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 	var author []rule
 	st := newSheetState()
 	for i, sh := range sheets {
-		if sh.Media != "" && !opts.Media.matches(parseMediaQueryList(sh.Media)) {
+		if !sh.MatchesMedia(opts.Media) {
 			continue
 		}
 		rules, pg := parseSheetState(stripComments(sh.Text), w, &opts.Media, 1, st, parseCtx{})
