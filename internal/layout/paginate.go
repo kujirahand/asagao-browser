@@ -41,10 +41,14 @@ func (l *layouter) paginate(bottom float64) []*Page {
 	avail := o.PageHeight - o.MarginTop - o.MarginBottom
 	starts := []float64{0}
 	if o.Continuous {
-		if len(l.units) > 0 {
-			for _, u := range l.units {
-				bottom = max(bottom, u.bottom)
-			}
+		for _, u := range l.units {
+			bottom = max(bottom, u.bottom)
+		}
+		// The page is sized to the content once there is any, and it
+		// always grows to cover content past the default height —
+		// including documents whose only content is out of flow
+		// (positioned boxes create no units).
+		if len(l.units) > 0 || bottom > o.PageHeight {
 			o.PageHeight = max(0, bottom+o.MarginTop+o.MarginBottom)
 		}
 	} else {

@@ -263,7 +263,7 @@ func Layout(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, opt Op
 		// (and all fixed elements) are laid out last, once the flow
 		// height is known.
 		l.flushPosCtx(l.rootPosCtx())
-		bottom = max(bottom, l.absBottom)
+		bottom = max(bottom, l.absExtent())
 		pages = l.paginate(bottom)
 		addHidden(doc.Body, pages)
 	}

@@ -162,6 +162,49 @@ func TestAbsoluteChildOfFlexContainer(t *testing.T) {
 	posNear(t, "F.x", f.X, 6+3.75) // body margin + 5px against the container
 }
 
+// position:relative on an inline box shifts its own drawing only;
+// the text around it stays put. Nested relative inlines accumulate.
+func TestInlineRelativeShift(t *testing.T) {
+	ctrl := run(t, `<p>AA <span>BB</span> CC</p>`)
+	test := run(t, `<p>AA <span style="position:relative;left:20px">BB</span> CC</p>`)
+	cb := findItemText(t, textItems(ctrl), "BB")
+	tb := findItemText(t, textItems(test), "BB")
+	posNear(t, "inline relative dx", tb.X-cb.X, 15)
+	posNear(t, "inline relative dy", tb.Y-cb.Y, 0)
+	findTrimmed := func(items []TextItem, s string) TextItem {
+		for _, it := range items {
+			if strings.TrimSpace(it.Text) == s {
+				return it
+			}
+		}
+		t.Fatalf("text %q not found", s)
+		return TextItem{}
+	}
+	cc := findTrimmed(textItems(ctrl), "CC")
+	tc := findTrimmed(textItems(test), "CC")
+	posNear(t, "following text x", tc.X-cc.X, 0)
+
+	nested := run(t, `<p>AA <span style="position:relative;left:10px"><span style="position:relative;left:10px">BB</span></span></p>`)
+	nb := findItemText(t, textItems(nested), "BB")
+	posNear(t, "nested inline relative dx", nb.X-cb.X, 15)
+}
+
+// The extent of out-of-flow content is measured from final
+// positions: a relative ancestor shifting its absolute child up must
+// shrink the continuous page, not leave the unshifted extent behind.
+func TestRelativeShiftMovesAbsExtent(t *testing.T) {
+	child := `<div style="position:absolute;top:2000px">A</div>`
+	plain := runContinuous(t, `<div style="position:relative">`+child+`</div>`)
+	up := runContinuous(t, `<div style="position:relative;top:-100px">`+child+`</div>`)
+	if !(up[0].Height < plain[0].Height-50) {
+		t.Errorf("heights: plain %.0f, shifted up %.0f; want the upward shift to shrink the page", plain[0].Height, up[0].Height)
+	}
+	down := runContinuous(t, `<div style="position:relative;top:100px">`+child+`</div>`)
+	if !(down[0].Height > plain[0].Height+50) {
+		t.Errorf("heights: plain %.0f, shifted down %.0f; want the downward shift to grow the page", plain[0].Height, down[0].Height)
+	}
+}
+
 // A fixed element inside a root-level absolutely positioned element
 // is deferred back into the root context during that context's own
 // flush; it must still be laid out, against the page.
@@ -202,9 +245,9 @@ func TestRelativeShiftDoesNotExtendContinuousPage(t *testing.T) {
 	if pages[0].Height > 2000 {
 		t.Errorf("page height = %.0f, want the flow height only (relative shift leaked into it)", pages[0].Height)
 	}
-	pages = runContinuous(t, `<div style="position:absolute;top:1000px">A</div>`)
-	if pages[0].Height < 750 {
-		t.Errorf("page height = %.0f, want it extended past 750 (1000px) for the absolute box", pages[0].Height)
+	pages = runContinuous(t, `<div style="position:absolute;top:2000px">A</div>`)
+	if pages[0].Height < 1400 {
+		t.Errorf("page height = %.0f, want it extended past 1500 (2000px) for the absolute box", pages[0].Height)
 	}
 }
 

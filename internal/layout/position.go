@@ -73,28 +73,92 @@ func (l *layouter) flushPosCtx(ctx *posCtx) {
 		for _, p := range pending {
 			l.layoutAbsolute(p, ctx)
 		}
-		l.trackAbsExtent(start)
+		l.recordAbsRange(start)
 	}
 }
 
-// trackAbsExtent grows absBottom to cover the primitives emitted
-// since index start. Only out-of-flow content is tracked this way, so
-// ordinary flow (and relative shifts of it) never extends the page.
-func (l *layouter) trackAbsExtent(start int) {
+// recordAbsRange notes the primitive range an out-of-flow flush
+// emitted. The ranges are only measured at the end of Layout, from
+// the primitives' final positions, so a relative ancestor shifting
+// them afterwards (up or down) is accounted for exactly — and
+// ordinary in-flow content never extends the page this way.
+func (l *layouter) recordAbsRange(start int) {
+	if len(l.prims) > start {
+		l.absRanges = append(l.absRanges, [2]int{start, len(l.prims)})
+	}
+}
+
+// absExtent returns the lowest bottom edge over all recorded
+// out-of-flow ranges, reading the primitives as they now stand.
+func (l *layouter) absExtent() float64 {
+	bottom := 0.0
+	for _, r := range l.absRanges {
+		for i := r[0]; i < r[1] && i < len(l.prims); i++ {
+			p := &l.prims[i]
+			b := p.y + p.h
+			if p.kind == pText {
+				b = p.y + p.size // text prims carry no height; the baseline plus a font size is a safe bound
+			}
+			bottom = max(bottom, b)
+		}
+	}
+	return bottom
+}
+
+// applyInlineRelative shifts the primitives in [start, len(prims))
+// that belong to inline-level boxes with position:relative inside
+// the block box n. Block boxes apply their own shift in blockWH;
+// this pass covers the inline content in between. A primitive is
+// owned by n when the walk from its source node reaches n through
+// inline-level boxes only, accumulating their relative shifts; a
+// different block-level ancestor owns it instead (and has applied
+// its own pass already), so every blockWH running this pass over a
+// range that contains its descendants' primitives is safe.
+func (l *layouter) applyInlineRelative(start int, n *dom.Node, cw float64) {
 	for i := start; i < len(l.prims); i++ {
 		p := &l.prims[i]
-		b := p.y + p.h
-		if p.kind == pText {
-			b = p.y + p.size // text prims carry no height; the baseline plus a line is a safe bound
+		if p.from == nil {
+			continue
 		}
-		l.absBottom = max(l.absBottom, b)
+		dx, dy := 0.0, 0.0
+		owned := false
+		for m := p.from; m != nil; m = m.Parent {
+			if m == n {
+				owned = true
+				break
+			}
+			st := l.styles.Style(m)
+			if isBlockLevel(st.Display) {
+				break
+			}
+			if st.Position == "relative" {
+				sx, sy := l.relativeShift(st, cw)
+				dx += sx
+				dy += sy
+			}
+		}
+		if !owned {
+			continue
+		}
+		if dx != 0 || dy != 0 {
+			p.x += dx
+			p.y += dy
+			if p.kind == pBgImage {
+				p.ox += dx
+				p.oy += dy
+			}
+			if p.kind == pGradient {
+				p.gx += dx
+				p.gy += dy
+			}
+		}
 	}
 }
 
 // layoutAbsolute lays out one out-of-flow element against its containing
 // block. The element takes no space in flow: like a float, it is laid
 // out with units suppressed and the float list cleared, and its extent
-// is tracked in absBottom so continuous pages can grow to cover it.
+// is recorded as a primitive range so continuous pages can grow to cover it.
 func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 	fs := p.st.FontSize.Value
 	bm := l.boxMetrics(p.st, ctx.w)
