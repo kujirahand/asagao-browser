@@ -36,7 +36,6 @@
 
 | タグ | 現状・未対応内容 |
 |---|---|
-| `<sub>`, `<sup>` | 固定オフセットで対応。`vertical-align` プロパティ自体は未対応。 |
 | `<q>` | 引用符の自動付与は未対応。 |
 | `<abbr>`, `<time>`, `<data>` | ツールチップ・装飾等の専用処理は未対応。 |
 | `<bdi>`, `<bdo>` | 双方向テキスト（BiDi）の隔離・上書きは未対応。 |
@@ -119,7 +118,7 @@
 | テキスト整形 | `text-indent`, `text-transform`, `text-overflow`, `text-shadow`, `text-align-last`, `text-justify`, `text-wrap` |
 | テキスト装飾詳細 | `text-decoration-color`, `text-decoration-style`, `text-decoration-thickness`, `text-decoration-skip-ink`, `text-underline-offset`, `text-underline-position`, `text-emphasis`, `text-emphasis-*`（また `text-decoration` の `line-through` / `overline`） |
 | 空白・折り返し | `white-space`, `word-break`, `overflow-wrap`（`word-wrap`）, `line-break`, `hyphens` |
-| 垂直揃え | `vertical-align` |
+| 垂直揃え | 表のセルの `vertical-align`（インライン要素では対応済み） |
 | 書字方向・縦書き | `direction`, `unicode-bidi`, `writing-mode`, `text-orientation`, `text-combine-upright` |
 | 改ページ制御（行数） | `widows`, `orphans` |
 
