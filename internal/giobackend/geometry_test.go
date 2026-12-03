@@ -8,6 +8,34 @@ import (
 	"testing"
 )
 
+func TestScriptGeometryEdgeCases(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "geometry.html")
+	if err := os.WriteFile(path, []byte(`<!doctype html>
+<body style="margin:0">
+<noscript><link rel="stylesheet" href="/missing.css"><div style="height:200px">no js</div></noscript>
+<div id="box" style="height:3000px"></div>
+<input id="in" style="width:200px">
+<script>
+const box = document.getElementById("box");
+const input = document.getElementById("in");
+document.title = [box.getBoundingClientRect().y, box.offsetHeight,
+  document.documentElement.offsetHeight >= 3000,
+  document.documentElement.clientHeight < 3000,
+  input.clientWidth > 0].join(",");
+</script>`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := ParseFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Session.Close()
+	got, _, err := p.Session.Eval("document.title", "geometry test")
+	if err != nil || got != "0,3000,true,true,true" {
+		t.Fatalf("measurements = %q, %v", got, err)
+	}
+}
+
 func TestScriptMeasuresCurrentLayout(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "geometry.html")
 	if err := os.WriteFile(path, []byte(`<!doctype html>

@@ -282,24 +282,29 @@ func ParseFileAtJS(path string, pageURL *url.URL, runJS bool) (*Parsed, error) {
 			}
 			box := boxes[n]
 			if n.Tag == "html" {
-				box.Width, box.Height = a4Width, a4Height
-				box.ClientWidth, box.ClientHeight = a4Width, a4Height
+				// The border box follows the content; the client box is
+				// the viewport.
+				body := boxes[doc.Body]
+				box = layout.BoxGeometry{
+					Width: a4Width, Height: body.Y + body.Height,
+					ClientWidth: a4Width, ClientHeight: a4Height,
+				}
 			}
 			return scripting.Geometry{
 				X: box.X / 0.75, Y: box.Y / 0.75, Width: box.Width / 0.75, Height: box.Height / 0.75,
 				ClientWidth: box.ClientWidth / 0.75, ClientHeight: box.ClientHeight / 0.75,
 			}
 		})
-		session.Run(scripting.Collect(doc, localScript(baseDir)))
+		scripts := scripting.Collect(doc, localScript(baseDir))
 		// With scripts on, <noscript> fallback content is not rendered.
 		// Remove the elements outright: a CSS rule could be overridden
 		// by author styles or an inline style, but a removed subtree
 		// cannot come back. Their stylesheets go too: a <link> inside
 		// <noscript> would otherwise still be fetched, and fail the whole
 		// load when it is a root-relative path that cannot be read from
-		// disk. Both edits run on the session's loop goroutine: a timer
-		// scheduled by an initial script may already be reading the tree
-		// on that goroutine, and pruning from here would race it.
+		// disk. This happens before the scripts run, so that
+		// geometry queries never measure <noscript> content. Both edits run
+		// on the session's loop goroutine, which owns the tree.
 		session.Sync(func() {
 			pruneNoscript(doc.Body)
 			kept := doc.Sheets[:0]
@@ -310,6 +315,7 @@ func ParseFileAtJS(path string, pageURL *url.URL, runJS bool) (*Parsed, error) {
 			}
 			doc.Sheets = kept
 		})
+		session.Run(scripts)
 	}
 	return &Parsed{Doc: doc, BaseDir: baseDir, Session: session}, nil
 }

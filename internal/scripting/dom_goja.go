@@ -331,11 +331,18 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			}
 			o.Set("getBoundingClientRect", func() goja.Value {
 				g := measure()
-				return vm.ToValue(map[string]float64{
-					"x": g.X, "y": g.Y, "left": g.X, "top": g.Y,
-					"right": g.X + g.Width, "bottom": g.Y + g.Height,
-					"width": g.Width, "height": g.Height,
-				})
+				r := vm.NewObject()
+				for _, f := range []struct {
+					name  string
+					value float64
+				}{
+					{"x", g.X}, {"y", g.Y}, {"top", g.Y}, {"left", g.X},
+					{"right", g.X + g.Width}, {"bottom", g.Y + g.Height},
+					{"width", g.Width}, {"height", g.Height},
+				} {
+					r.Set(f.name, f.value)
+				}
+				return r
 			})
 			for name, read := range map[string]func(Geometry) float64{
 				"offsetWidth":  func(g Geometry) float64 { return g.Width },

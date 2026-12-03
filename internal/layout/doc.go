@@ -66,6 +66,15 @@ type BoxGeometry struct {
 	ClientWidth, ClientHeight float64
 }
 
+// addReplacedBox records the box of a control or image. A box already
+// measured by block layout is kept, as it includes borders. Otherwise the
+// drawn rectangle stands for both the border and the client box.
+func addReplacedBox(boxes map[*dom.Node]BoxGeometry, n *dom.Node, p prim) {
+	if _, ok := boxes[n]; !ok {
+		boxes[n] = BoxGeometry{p.x, p.y, p.w, p.h, p.w, p.h}
+	}
+}
+
 // Page is one laid-out page.
 type Page struct {
 	Width, Height float64
@@ -280,10 +289,10 @@ func Layout(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, opt Op
 				case pBox:
 					opt.Boxes[p.node] = BoxGeometry{p.x, p.y, p.w, p.h, max(0, p.w-p.lw), max(0, p.h-p.base)}
 				case pControl:
-					opt.Boxes[p.node] = BoxGeometry{X: p.x, Y: p.y, Width: p.w, Height: p.h}
+					addReplacedBox(opt.Boxes, p.node, p)
 				case pImage:
 					if p.from != nil && p.from.Tag == "img" {
-						opt.Boxes[p.from] = BoxGeometry{X: p.x, Y: p.y, Width: p.w, Height: p.h}
+						addReplacedBox(opt.Boxes, p.from, p)
 					}
 				}
 			}

@@ -538,6 +538,13 @@ func (s *gojaSession) guard(limit time.Duration) (stop func()) {
 					s.geometryMu.Lock()
 					var m runtime.MemStats
 					runtime.ReadMemStats(&m)
+					if m.HeapAlloc > s.memLimit {
+						// HeapAlloc includes garbage, such as what a
+						// geometry layout leaves behind: count only what
+						// survives a collection.
+						runtime.GC()
+						runtime.ReadMemStats(&m)
+					}
 					s.geometryMu.Unlock()
 					if m.HeapAlloc > s.memLimit {
 						interrupt("memory limit exceeded")

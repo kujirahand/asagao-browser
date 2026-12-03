@@ -194,7 +194,7 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 | `Range`, `Selection`, `TreeWalker`, `NodeIterator`, `XPathEvaluator` | Selection, tree traversal, and XPath APIs are not implemented. |
 | `MutationObserver`, `IntersectionObserver`, `ResizeObserver`, `PerformanceObserver`, `ReportingObserver` | Observer APIs are not implemented. |
 | `ShadowRoot`, `CustomElementRegistry` (`customElements`) | Web Components (Shadow DOM and Custom Elements) are not implemented. |
-| `DOMException`, `DOMRect`, `DOMRectReadOnly`, `DOMPoint` | Constructors are not implemented (`getBoundingClientRect()` returns a stub object with all fields set to `0`). |
+| `DOMException`, `DOMRect`, `DOMRectReadOnly`, `DOMPoint` | Constructors are not implemented (`getBoundingClientRect()` returns a plain object; it has real values for block elements, form controls and images, and all fields are `0` for other elements such as inline elements, tables and iframes). |
 | `CSS`, `CSSStyleSheet`, `CSSRule`, `CSSStyleRule`, `CSSStyleDeclaration`, `MediaQueryList` | CSSOM constructors as well as `window.getComputedStyle()` and `window.matchMedia()` are not implemented. |
 
 ### Navigation, history, window, and scheduling
