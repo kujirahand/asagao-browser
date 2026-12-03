@@ -150,6 +150,16 @@ document.getElementById('push').addEventListener('click', function () {
 });
 </script>`))
 	})
+	mux.HandleFunc("/clickprevent.html", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, page("ClickPrevent", `
+<form method="post" action="/prevent-target">
+<input type="text" name="x" value="1">
+<button id="b" type="submit">Send</button>
+</form>
+<script>
+document.getElementById('b').addEventListener('click', function (ev) { ev.preventDefault(); });
+</script>`))
+	})
 	mux.HandleFunc("/enter.html", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, page("Enter", `
 <form method="post" action="/login">

@@ -86,6 +86,23 @@ func TestPreventDefaultStopsSubmission(t *testing.T) {
 	}
 }
 
+func TestClickPreventDefaultStopsSubmission(t *testing.T) {
+	s := newTestSite(t)
+	d := s.newDriver(t)
+	mustGet(t, d, s.url("/clickprevent.html"))
+	before := d.CurrentURL()
+	if err := mustFind(t, d, driver.ID("b")).Click(); err != nil {
+		t.Fatal(err)
+	}
+	if d.CurrentURL() != before {
+		t.Errorf("url changed to %q although the click was prevented", d.CurrentURL())
+	}
+	_, prevent, _, _ := s.counts()
+	if prevent != 0 {
+		t.Errorf("prevent-target POSTs = %d, want 0", prevent)
+	}
+}
+
 func TestJSNavigationIsFollowed(t *testing.T) {
 	s := newTestSite(t)
 	d := s.newDriver(t)
