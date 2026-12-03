@@ -17,7 +17,6 @@ import (
 	"html"
 	"io"
 	"math"
-	"net/http"
 	"net/url"
 	"os"
 	"sort"
@@ -25,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kujirahand/asagao-browser/internal/browser"
 	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/giobackend"
@@ -616,48 +616,12 @@ func isURL(s string) bool {
 	return strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://")
 }
 
-// newLoader builds the loader shared with the viewer: persistent cookies
-// and the HTTP cache, each disabled with a note when it cannot be set up.
+// newLoader builds the loader shared with the viewer. The
+// implementation is shared in internal/browser (Issue #287).
 func newLoader(stderr io.Writer) *netload.Loader {
-	var c *http.Client
-	p, err := netload.DefaultCookiePath()
-	if err == nil {
-		c, err = netload.NewPersistentClient(p)
-	}
-	if err != nil {
-		fmt.Fprintf(stderr, "cookie persistence disabled: %v\n", err)
-		c = netload.NewClient()
-	}
-	dir, err := netload.DefaultCacheDir()
-	if err == nil {
-		err = netload.WithCache(c, dir)
-	}
-	if err != nil {
-		fmt.Fprintf(stderr, "http cache disabled: %v\n", err)
-	}
-	giobackend.SetHTTPClient(c)
-	return &netload.Loader{Client: c}
+	return browser.NewLoader(stderr)
 }
 
-// waitSettle polls jobsDone until no script job has run for settle, or the
-// timeout passes (then it warns and returns anyway).
 func waitSettle(jobsDone func() int64, timeout, settle time.Duration, warn func(string)) {
-	start := time.Now()
-	last := jobsDone()
-	lastChange := start
-	for {
-		time.Sleep(pollInterval)
-		now := time.Now()
-		if n := jobsDone(); n != last {
-			last, lastChange = n, now
-			continue
-		}
-		if now.Sub(lastChange) >= settle {
-			return
-		}
-		if now.Sub(start) >= timeout {
-			warn(fmt.Sprintf("scripts were still running after %v; querying the page as it is", timeout))
-			return
-		}
-	}
+	browser.WaitSettle(jobsDone, timeout, settle, warn)
 }

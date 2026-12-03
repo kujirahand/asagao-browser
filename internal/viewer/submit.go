@@ -3,17 +3,15 @@
 package viewer
 
 import (
-	"errors"
 	"fmt"
 	"image"
-	"net/url"
-	"strings"
 
 	"gioui.org/gesture"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 
+	"github.com/kujirahand/asagao-browser/internal/browser"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/form"
 	"github.com/kujirahand/asagao-browser/internal/giobackend"
@@ -43,55 +41,20 @@ func buildSubmitClicks(doc *giobackend.Document) []*submitClick {
 }
 
 // errUnsupportedSubmit は、ビューアがまだ送れない送信（http(s) 以外の URL、
-// method=dialog など）です。
-var errUnsupportedSubmit = errors.New("unsupported submission")
+// method=dialog など）です。本体は internal/browser へ共通化され、これは
+// その公開エラーの別名です（Issue #287）。
+var errUnsupportedSubmit = browser.ErrUnsupportedSubmit
 
 // submitRequest は、ボタン btn のクリックで起きる送信を netload.Request にします。
 // click は input type=image のときのクリック位置（部品の左上が原点、pt）です。
 // 送れないときは errUnsupportedSubmit を包んだエラーを返します。
+// 組み立て本体は internal/browser.SubmitRequest（Issue #287 で共通化）。
 func (st *browserState) submitRequest(btn *dom.Node, click image.Point) (netload.Request, error) {
-	if !form.IsSubmitButton(btn) || form.Disabled(btn) {
-		return netload.Request{}, fmt.Errorf("%w: not a submit button", errUnsupportedSubmit)
-	}
-	doc := st.page.doc.DOM
-	f := form.Owner(doc, btn)
-	if f == nil {
-		return netload.Request{}, fmt.Errorf("%w: button has no form", errUnsupportedSubmit)
-	}
 	edits := st.collectEdits()
 	// Live checkbox and select state is already stored on the DOM. The
 	// widget snapshot can be stale after a click or submit handler runs.
 	edits.Checked, edits.Selected = nil, nil
-	if btn.Tag == "input" && strings.EqualFold(strings.TrimSpace(btn.Attr["type"]), "image") {
-		edits.Click = map[*dom.Node]form.Point{btn: {X: click.X, Y: click.Y}}
-	}
-	sub, err := form.Build(doc, st.page.loc, f, btn, edits)
-	if err != nil {
-		if errors.Is(err, form.ErrDialog) {
-			return netload.Request{}, fmt.Errorf("%w: %v", errUnsupportedSubmit, err)
-		}
-		return netload.Request{}, err
-	}
-	// The internal bookmarks page may submit its rename form back to
-	// itself (Issue #238); every other non-http(s) target is refused.
-	// The target must be exactly the bookmarks page (a query is fine);
-	// a mere prefix such as asagao:bookmarksX does not qualify.
-	internal := false
-	if st.page.loc == bookmarksPageLoc {
-		if u, err := url.Parse(sub.URL); err == nil {
-			internal = giobackend.IsBookmarksPage(u)
-		}
-	}
-	if !internal && !strings.HasPrefix(sub.URL, "http://") && !strings.HasPrefix(sub.URL, "https://") {
-		return netload.Request{}, fmt.Errorf("%w: %s", errUnsupportedSubmit, sub.URL)
-	}
-	if sub.Method == "GET" {
-		return netload.Request{URL: sub.URL}, nil
-	}
-	if internal {
-		return netload.Request{}, fmt.Errorf("%w: %s", errUnsupportedSubmit, sub.URL)
-	}
-	return netload.Request{Method: sub.Method, URL: sub.URL, Body: sub.Body, ContentType: sub.ContentType}, nil
+	return browser.SubmitRequest(st.page.doc.DOM, st.page.loc, btn, edits, click)
 }
 
 // pollSubmits はクリックされた送信ボタンの送信を組み立てます。送れるものが
