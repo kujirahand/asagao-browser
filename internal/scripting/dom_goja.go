@@ -4,6 +4,7 @@ package scripting
 
 import (
 	"maps"
+	"math"
 	"slices"
 	"strings"
 
@@ -11,6 +12,7 @@ import (
 
 	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/form"
 )
 
 // installDocument exposes doc to vm as document, and makes window an alias
@@ -19,6 +21,7 @@ import (
 //
 // docBinding is what installDocument hands back to the session.
 type docBinding struct {
+	geometry func(*dom.Node) Geometry
 	// document is the parsed document, used by the innerHTML
 	// setter to register inserted <style> sheets.
 	document *dom.Document
@@ -319,21 +322,73 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 		// Scripts such as UAL reach window through node.ownerDocument.defaultView.
 		o.DefineAccessorProperty("ownerDocument", vm.ToValue(func() goja.Value { return b.doc }), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 		if n.Tag != "" {
-			// No layout is available to scripts: report an empty box.
-			o.Set("getBoundingClientRect", func() goja.Value {
-				r := vm.NewObject()
-				for _, k := range []string{"x", "y", "top", "left", "right", "bottom", "width", "height"} {
-					r.Set(k, 0)
+			measure := func() Geometry {
+				if b.geometry == nil || !connectedTo(n, b.root) {
+					return Geometry{}
 				}
-				return r
-			})
-			for _, k := range []string{"offsetTop", "offsetLeft", "offsetWidth", "offsetHeight", "scrollTop", "scrollLeft", "clientWidth", "clientHeight"} {
-				o.Set(k, 0)
+				resyncDocument(b.document, b.root)
+				return b.geometry(n)
 			}
+			o.Set("getBoundingClientRect", func() goja.Value {
+				g := measure()
+				return vm.ToValue(map[string]float64{
+					"x": g.X, "y": g.Y, "left": g.X, "top": g.Y,
+					"right": g.X + g.Width, "bottom": g.Y + g.Height,
+					"width": g.Width, "height": g.Height,
+				})
+			})
+			for name, read := range map[string]func(Geometry) float64{
+				"offsetWidth":  func(g Geometry) float64 { return g.Width },
+				"offsetHeight": func(g Geometry) float64 { return g.Height },
+				"clientWidth":  func(g Geometry) float64 { return g.ClientWidth },
+				"clientHeight": func(g Geometry) float64 { return g.ClientHeight },
+			} {
+				o.DefineAccessorProperty(name, vm.ToValue(func() float64 {
+					return math.Round(read(measure()))
+				}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+			}
+			o.Set("offsetLeft", 0)
+			o.Set("offsetTop", 0)
+			o.Set("scrollTop", 0)
+			o.Set("scrollLeft", 0)
 			o.Set("offsetParent", goja.Null())
 		}
 		if decorate != nil {
 			decorate(o, n)
+		}
+		if n.Tag == "form" {
+			// Resolve named controls against the live tree on each read.
+			proxy := vm.NewProxy(o, &goja.ProxyTrapConfig{
+				Get: func(target *goja.Object, name string, _ goja.Value) goja.Value {
+					if value := target.Get(name); value != nil {
+						return value
+					}
+					if name == "" {
+						return goja.Undefined()
+					}
+					root := n
+					for root.Parent != nil {
+						root = root.Parent
+					}
+					controls := all(root, func(c *dom.Node) bool {
+						if c.Attr["name"] != name && c.Attr["id"] != name {
+							return false
+						}
+						switch c.Tag {
+						case "button", "fieldset", "input", "object", "output", "select", "textarea":
+							return form.Owner(doc, c) == n
+						}
+						return false
+					})
+					if len(controls) != 0 {
+						return wrap(controls[0])
+					}
+					return goja.Undefined()
+				},
+			})
+			o = vm.ToValue(proxy).(*goja.Object)
+			wrapped[n] = o
+			nodes[o] = n
 		}
 		return o
 	}

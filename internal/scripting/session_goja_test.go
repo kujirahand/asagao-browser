@@ -3,6 +3,7 @@
 package scripting
 
 import (
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -461,5 +462,26 @@ func TestSessionSetInterval(t *testing.T) {
 	ts.noJob(t)
 	if got := ts.logs.String(); got != "log: tick 1|log: tick 2" {
 		t.Errorf("log = %q", got)
+	}
+}
+
+func TestGeometryHostAllocationDoesNotTripScriptMemoryLimit(t *testing.T) {
+	runtime.GC()
+	var mem runtime.MemStats
+	runtime.ReadMemStats(&mem)
+	log, out := collectLog()
+	s := startSession(parseDoc(t, "<div id='box'></div>"), nil, nil, log, newFakeClock(), 3*time.Second, mem.HeapAlloc+(16<<20))
+	defer s.close()
+	s.setGeometry(func(*dom.Node) Geometry {
+		buf := make([]byte, 32<<20)
+		time.Sleep(80 * time.Millisecond)
+		runtime.KeepAlive(buf)
+		buf = nil
+		runtime.GC()
+		return Geometry{ClientWidth: 32}
+	})
+	got, _, err := s.eval(`document.getElementById("box").clientWidth`, "geometry")
+	if err != nil || got != "32" {
+		t.Fatalf("geometry = %q, %v (logs %v)", got, err, *out)
 	}
 }

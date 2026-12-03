@@ -74,9 +74,19 @@ type sessionImpl interface {
 	traverseHistory(delta int) bool
 	setHTTPClient(c *http.Client)
 	setBaseDir(dir string)
+	setGeometry(func(*dom.Node) Geometry)
 	sync(fn func())
 	jobsDone() int64
 }
+
+// Geometry holds element dimensions in CSS pixels.
+type Geometry struct {
+	X, Y, Width, Height       float64
+	ClientWidth, ClientHeight float64
+}
+
+// SetGeometry installs a layout callback that runs on the JavaScript loop.
+func (s *Session) SetGeometry(f func(*dom.Node) Geometry) { s.impl.setGeometry(f) }
 
 // Session is a page's script environment (J-4). With scripting enabled it
 // keeps one JS runtime alive for the life of the page, owned by a

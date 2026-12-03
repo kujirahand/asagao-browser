@@ -132,3 +132,24 @@ func TestNavigatorClipboard(t *testing.T) {
 		t.Fatalf("out = %q, want よろしく (logs: %s)", got, ts.logs.String())
 	}
 }
+
+func TestNamedFormControlsInChangeHandler(t *testing.T) {
+	ts := newTestSession(t, `<form id="convert">
+		<select id="era" name="selectWareki" onchange="document.title = this.parentElement.selectWareki.value + ':' + this.parentElement.textNen.value">
+			<option>令和</option><option>大正</option>
+		</select>
+		<input id="year" name="textNen" value="1">
+	</form>`)
+	_, _, err := ts.eval(`document.getElementById("era").value = "大正"`, "select")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := findByID(ts.doc.Body, "era")
+	if ran, _ := ts.dispatchEvent("change", n); !ran {
+		t.Fatal("change handler did not run")
+	}
+	got, _, err := ts.eval("document.title", "result")
+	if got != "大正:1" || err != nil {
+		t.Fatalf("result = %q, %v", got, err)
+	}
+}

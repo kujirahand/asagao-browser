@@ -271,6 +271,25 @@ func ParseFileAtJS(path string, pageURL *url.URL, runJS bool) (*Parsed, error) {
 	}
 	session.SetBaseDir(baseDir)
 	if runJS && scripting.New().Enabled() {
+		session.SetGeometry(func(n *dom.Node) scripting.Geometry {
+			fonts, err := defaultRenderer.fontSet()
+			if err != nil {
+				return scripting.Geometry{}
+			}
+			boxes := make(map[*dom.Node]layout.BoxGeometry)
+			if _, _, err := layoutPageWithBoxes(doc, baseDir, fonts, true, boxes); err != nil {
+				return scripting.Geometry{}
+			}
+			box := boxes[n]
+			if n.Tag == "html" {
+				box.Width, box.Height = a4Width, a4Height
+				box.ClientWidth, box.ClientHeight = a4Width, a4Height
+			}
+			return scripting.Geometry{
+				X: box.X / 0.75, Y: box.Y / 0.75, Width: box.Width / 0.75, Height: box.Height / 0.75,
+				ClientWidth: box.ClientWidth / 0.75, ClientHeight: box.ClientHeight / 0.75,
+			}
+		})
 		session.Run(scripting.Collect(doc, localScript(baseDir)))
 		// With scripts on, <noscript> fallback content is not rendered.
 		// Remove the elements outright: a CSS rule could be overridden
@@ -1183,15 +1202,23 @@ func localScript(baseDir string) func(src string) (string, bool) {
 }
 
 func layoutPage(doc *dom.Document, baseDir string, fonts *text.FontSet, continuous bool) ([]*layout.Page, *css.Computed, error) {
+	return layoutPageWithBoxes(doc, baseDir, fonts, continuous, nil)
+}
+
+func layoutPageWithBoxes(doc *dom.Document, baseDir string, fonts *text.FontSet, continuous bool, boxes map[*dom.Node]layout.BoxGeometry) ([]*layout.Page, *css.Computed, error) {
 	sheets, err := css.ResolveSheets(doc, baseDir, baseDir, false)
 	if err != nil {
 		return nil, nil, err
 	}
-	wc := &warn.Collector{}
+	var wc *warn.Collector
+	if boxes == nil {
+		wc = &warn.Collector{}
+	}
 	styles := css.ComputeStylesOpts(doc, sheets, wc, css.ComputeOptions{Media: css.Media{
 		Type: "screen", Width: a4Width / 0.75, Height: a4Height / 0.75,
 	}})
 	lay := layout.Options{
+		Boxes:      boxes,
 		Warn:       wc,
 		PageWidth:  a4Width,  // A4
 		PageHeight: a4Height, // A4 fallback for empty documents and framesets

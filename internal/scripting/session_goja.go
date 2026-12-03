@@ -38,14 +38,15 @@ type gojaSession struct {
 	timeLimit time.Duration
 	memLimit  uint64
 
-	jobs      chan func()
-	quit      chan struct{}
-	done      chan struct{}
-	closeOnce sync.Once
-	ctx       context.Context
-	cancelCtx context.CancelFunc
-	loopID    atomic.Int64
-	jobsDoneN atomic.Int64
+	jobs       chan func()
+	quit       chan struct{}
+	done       chan struct{}
+	closeOnce  sync.Once
+	ctx        context.Context
+	cancelCtx  context.CancelFunc
+	loopID     atomic.Int64
+	jobsDoneN  atomic.Int64
+	geometryMu sync.Mutex
 
 	cbMu           sync.Mutex
 	onJobDone      func()
@@ -486,10 +487,18 @@ func (s *gojaSession) fireDue() {
 // runJob runs fn under the time and memory limits, then resyncs the
 // document and notifies the host.
 func (s *gojaSession) runJob(fn func()) {
-	stop := s.guard()
+	s.runGuarded(s.timeLimit, fn)
+	s.finishJob()
+}
+
+func (s *gojaSession) runGuarded(limit time.Duration, fn func()) {
+	stop := s.guard(limit)
 	fn()
 	stop()
 	s.vm.ClearInterrupt()
+}
+
+func (s *gojaSession) finishJob() {
 	s.publishCanvases()
 	resyncDocument(s.doc, s.b.root)
 	s.jobsDoneN.Add(1)
@@ -504,7 +513,7 @@ func (s *gojaSession) runJob(fn func()) {
 // guard arms the time limit and memory watchdog for one job and returns
 // the function that disarms them. After it returns, no late interrupt can
 // reach the runtime.
-func (s *gojaSession) guard() (stop func()) {
+func (s *gojaSession) guard(limit time.Duration) (stop func()) {
 	var mu sync.Mutex
 	finished := false
 	interrupt := func(msg string) {
@@ -514,7 +523,7 @@ func (s *gojaSession) guard() (stop func()) {
 			s.vm.Interrupt(msg)
 		}
 	}
-	timer := time.AfterFunc(s.timeLimit, func() { interrupt("time limit exceeded") })
+	timer := time.AfterFunc(limit, func() { interrupt("time limit exceeded") })
 	var done chan struct{}
 	if s.memLimit > 0 {
 		done = make(chan struct{})
@@ -526,8 +535,10 @@ func (s *gojaSession) guard() (stop func()) {
 				case <-done:
 					return
 				case <-tick.C:
+					s.geometryMu.Lock()
 					var m runtime.MemStats
 					runtime.ReadMemStats(&m)
+					s.geometryMu.Unlock()
 					if m.HeapAlloc > s.memLimit {
 						interrupt("memory limit exceeded")
 						return
@@ -593,29 +604,74 @@ func (s *gojaSession) submit(f func()) bool {
 	return true
 }
 
+func (s *gojaSession) setGeometry(f func(*dom.Node) Geometry) {
+	s.submit(func() {
+		if f == nil {
+			s.b.geometry = nil
+			return
+		}
+		s.b.geometry = func(n *dom.Node) Geometry {
+			// Host layout can temporarily allocate fonts and image data.
+			// Sample the JS budget outside this synchronous host call.
+			s.geometryMu.Lock()
+			defer s.geometryMu.Unlock()
+			return f(n)
+		}
+	})
+}
+
 func (s *gojaSession) sync(fn func()) { s.submit(fn) }
 
 func (s *gojaSession) jobsDone() int64 { return s.jobsDoneN.Load() }
 
 func (s *gojaSession) run(scripts []Script) {
 	s.submit(func() {
-		s.runJob(func() {
-			defer func() { s.curScript = nil }()
-			for _, sc := range scripts {
-				s.curScript = nil
+		defer s.finishJob()
+		deadline := time.Now().Add(s.timeLimit)
+		for _, sc := range scripts {
+			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				s.log("error", "initial script time limit exceeded (remaining scripts skipped)")
+				return
+			}
+			var interrupted *goja.InterruptedError
+			s.runGuarded(remaining, func() {
 				if sc.ref > 0 && sc.ref <= len(s.scriptNodes) {
 					s.curScript = s.scriptNodes[sc.ref-1]
 				}
 				_, err := s.vm.RunScript(sc.Name, sc.Source)
-				if err == nil {
+				s.curScript = nil
+				if err != nil {
+					if e, ok := err.(*goja.InterruptedError); ok {
+						interrupted = e
+					} else {
+						s.log("error", fmt.Sprintf("%s: %s", sc.Name, formatJSError(err)))
+					}
+				}
+			})
+			if interrupted == nil {
+				continue
+			}
+			if interrupted.Value() == "memory limit exceeded" {
+				// The watchdog samples the process heap, which includes
+				// unreachable allocations left by the interrupted script.
+				runtime.GC()
+				var mem runtime.MemStats
+				runtime.ReadMemStats(&mem)
+				if mem.HeapAlloc < s.memLimit {
+					s.log("error", fmt.Sprintf("%s: %v (script stopped; continuing page load)", sc.Name, interrupted))
 					continue
 				}
-				if _, ok := err.(*goja.InterruptedError); ok {
-					s.log("error", fmt.Sprintf("%s: %v (remaining scripts skipped)", sc.Name, err))
-					return
-				}
-				s.log("error", fmt.Sprintf("%s: %s", sc.Name, formatJSError(err)))
 			}
+			s.log("error", fmt.Sprintf("%s: %v (remaining scripts skipped)", sc.Name, interrupted))
+			return
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			s.log("error", "initial script time limit exceeded")
+			return
+		}
+		s.runGuarded(remaining, func() {
 			// The document is parsed and its scripts have run: fire
 			// DOMContentLoaded at the document. The window load
 			// event additionally waits for any dynamically inserted
