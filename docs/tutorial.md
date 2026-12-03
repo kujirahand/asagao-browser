@@ -167,7 +167,7 @@ asagao query "table tr" hello.html
 }
 ```
 
-(One match is left out here, and each match also carries `id`, `class` and all `attributes`.) The `text` field is the row's text with whitespace collapsed, so a table becomes a list of rows you can split and use directly. Save the result with `-o`, and note the exit code: `0` when something matched, `1` when nothing did — scripts can test for that.
+(One match is left out here, and a match with an `id`, a `class` or other attributes also carries them — empty ones are omitted.) The `text` field is the row's text with whitespace collapsed, so a table becomes a list of rows you can split and use directly. Save the result with `-o`, and note the exit code: `0` when something matched, `1` when nothing did — scripts can test for that.
 
 ### Extract links from a live page: the Kujira Web API
 
@@ -196,6 +196,35 @@ curl https://api.aoikujira.com/ip/json
 ```
 
 That is the pattern to remember: use `asagao query` to discover and extract what a page contains — links, tables, headings — and when a site offers a real API like this one, call the API for the data itself. In the browser build and in source builds, the page's scripts run before extraction, so content the page builds with JavaScript can be extracted too (in the `gao` build the scripts run the same way; `-nojs` turns scripts off).
+
+### Process the JSON with `jq`
+
+The JSON from `asagao query` pipes straight into `jq`. Start by looking at the whole report:
+
+```sh
+asagao query "a" https://api.aoikujira.com/ip/ | jq .
+```
+
+You can also pull out just the fields you want — here, the list of link targets:
+
+```sh
+asagao query "a" https://api.aoikujira.com/ip/ | jq -r '.matches[].attributes.href'
+```
+
+Or make a tab-separated list of text and link target, or look at only the count or the first match:
+
+```sh
+asagao query "a" https://api.aoikujira.com/ip/ | jq -r '.matches[] | [.text, .attributes.href] | @tsv'
+asagao query "a" https://api.aoikujira.com/ip/ | jq '.count'
+asagao query "a" https://api.aoikujira.com/ip/ | jq '.matches[0]'
+```
+
+When you would rather read the result as a table, change the format with `-format` instead of using `jq`: `csv` and `tsv` are easy to hand to a spreadsheet or another command, and `html` writes a table page you can open in a browser (the default is `json`):
+
+```sh
+asagao query "a" -format tsv https://api.aoikujira.com/ip/
+asagao query "a" -format html -o links.html https://api.aoikujira.com/ip/
+```
 
 ## 6. Next steps
 

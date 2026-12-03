@@ -358,6 +358,9 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 | `display` | 任意のキーワード | レイアウトが認識するのは `none`、`block`、`list-item`、`table`、`table-row-group`、`table-row`、`table-cell`、`table-caption`、`flex`、`inline-flex`（ブロックレベルの flex コンテナとしてレイアウト。エンジンには atomic なインラインボックスがありません）。それ以外の値（`inline`、`inline-block`、`grid` など）はすべてインライン扱い。値の検証はありません。 |
 | `float` | `none`, `left`, `right` | 継承されません。float した要素はブロックとしてレイアウトされ（`img` はその大きさのボックス、`width` が無いほかの要素は内容に合わせて縮みます）、コンテナの左端または右端に寄ります。前の float で場所が足りなければその下に置かれます。後続のテキストやインライン内容は float の脇で幅が狭まり、先頭の単語が収まらない行は float の下へ送られます。float は親の高さを増やしませんが、ページの長さには含まれます。テーブルセル内の float はそのセルの中に収まります。未対応: `input`・`select`・`textarea`・`button`・`iframe` の float（インライン扱い）、float の脇に置かれたブロックボックス・テーブル・`iframe`（float と重なり、テキストだけが回り込みます）。 |
 | `clear` | `none`, `left`, `right`, `both` | 継承されません。ブロックレベルの要素を、指定した側の float の下へ送ります。インライン要素では無視されます。 |
+| `position` | `static`, `relative`, `absolute`, `fixed` | 継承されません。`static` は通常フローです。`relative` はボックスをフローに残したまま、描画だけを inset の分ずらします（`left` が `right` より優先、`top` が `bottom` より優先。`top` / `bottom` のパーセンテージは、包含ブロックの高さが不定のため 0 として解決します）。`absolute` はボックスをフローから外し（後続の内容が詰まります）、最も近い位置指定祖先のパディングボックス、無ければページのコンテンツボックスを基準に配置します。`fixed` はページのコンテンツボックス基準で同じように配置し、1回だけ描きます（ページごとに繰り返さず、ビューアのスクロールにも追従しません）。位置指定されたボックスは、その子孫の位置指定要素の包含ブロックになります。位置指定要素は包含ブロックのレイアウト完了時に描かれるため、そのブロックのフロー内コンテンツより上に描かれます。`z-index` は未対応です。`sticky` は未対応で `static` として扱います。 |
+| `top`, `right`, `bottom`, `left` | 長さ、パーセンテージ、`auto` | 継承されません。位置指定ボックスの inset です。`absolute` / `fixed` では `left` / `right` のパーセンテージは包含ブロックの幅、`top` / `bottom` は高さに対する割合です。`left` と `right` の両方を指定して `width` が auto の場合、ボックスはその間いっぱいに伸びます。片方だけの場合は auto の幅は内容に合わせて縮みます。軸の両 inset が auto の場合は、その軸ではフローに置かれたはずの位置を取ります（flex コンテナの子では、フロー位置の代わりにコンテナのコンテンツボックスの原点を使います）。明示した `height` は位置指定ボックスに適用されます（内容がそれより高ければ内容に合わせて伸びます）。 |
+| `inset` | 1〜4 個の長さ / パーセンテージ / `auto` | `top`、`right`、`bottom`、`left` の一括指定で、`margin` と同じ展開をします。継承されません。 |
 | `flex-direction` | `row`、`row-reverse`、`column`、`column-reverse` | flex コンテナ用。継承されません。column 方向ではアイテムが自然な高さで縦に積まれます。 |
 | `flex-wrap` | `nowrap`、`wrap`、`wrap-reverse` | flex コンテナ用。継承されません。 |
 | `flex` | `none`、`auto`、`initial`、または grow/shrink の数値と basis | `flex-grow`、`flex-shrink`、`flex-basis` の一括指定。数値だけの場合は grow がその値で basis は `0%`。継承されません。 |
@@ -634,10 +637,11 @@ asagao query [flags] -i input selector
 
 `asagao query "#id" -i a.html -o a.json` は、CSS セレクタに一致する要素を JSON で出力します。ページのレイアウトをデバッグするための機能です。ページの読み込みは `asagao render` とまったく同じ（ローカルファイルまたは `http`/`https` URL、クッキーと HTTP キャッシュを含む）で、JavaScript を実行して落ち着いてから（`-nojs` または `-js=false` で無効化。JavaScript には `asagao_js` ビルドタグが必要）レイアウトも行うため、結果は表示される状態のページを反映します。セレクタは `querySelector` と同じ文法（タグ、`.class`、`#id`、属性セレクタ、コンビネータ、`:first-child` など、`:not()`、カンマ区切りのリスト）で、対応していない・不正なセレクタは引数エラーになります。
 
-- **出力。** `{"selector":..., "input":..., "count":N, "matches":[...]}` を標準出力、または `-o` のファイルへ。各 match は `index`、`tag`、`id`、`class`、`attributes`（全属性）、`text`（子孫テキスト。空白は圧縮し 500 文字で切り捨て）、`html`（outer HTML。4000 文字で切り捨て、その際は `htmlTruncated` が付く）、`line`（開始タグの元の行番号。スクリプトが作った要素は 0）、`path`（要素パス。例: `/html/body/div[1]/p[2]`）を持ちます。
-- **box。** `box` はレイアウトがその要素に与えた矩形で、その要素または子孫に辿れる描画アイテムの和集合です。`{"page":0, "x":..., "y":..., "width":..., "height":...}`（単位はポイント）。レイアウトがアイテムを生まなかった要素（`display:none` など）では `null` になります。テキストアイテムの幅は文字列の送り幅なので、テキストだけで決まる box は近似です。
-- **フラグ。** `-i` 入力（位置引数の代わり）、`-o` 出力（`-` は標準出力）、`-js` / `-nojs`、`-timeout` と `-settle`（`asagao render` と同じ落ち着き判定）。
-- **終了コード。** セレクタが 1 件以上に一致すれば `0`、一致がなければ `1`（JSON レポートは出力されます）、引数エラー（入力なし、不正なセレクタ、読めない入力）は `2`。
+- **出力。** `{"selector":..., "input":..., "count":N, "matches":[...]}` を標準出力、または `-o` のファイルへ。各 match は `index`、`tag`、`id`、`class`、`attributes`（全属性）、`text`（子孫テキスト。空白は圧縮し 500 文字で切り捨て）、`html`（outer HTML。4000 文字で切り捨て、その際は `htmlTruncated` が付く）、`line`（開始タグの元の行番号。スクリプトが作った要素は 0）、`path`（要素パス。例: `/html/body/div[1]/p[2]`）を持ちます。JSON は HTML をエスケープせずに書くため `html` 項目がタグとして読め、空の `id`、`class`、`attributes` は `""` や `{}` として出さず省略されます。
+- **box。** `box` はレイアウトがその要素に与えた矩形で、その要素または子孫に辿れる描画アイテムの和集合です。`{"page":0, "x":..., "y":..., "width":..., "height":...}`（単位はポイント）。レイアウトがアイテムを生まなかった要素（`display:none` など）では項目ごと省略されます。テキストアイテムの幅は文字列の送り幅なので、テキストだけで決まる box は近似です。
+- **形式。** `-format` で出力形式を選べます: `json`（既定。上記）、`csv`、`tsv`、`html`。それ以外の値は引数エラーです。`csv` と `tsv` はヘッダ行と一致 1 件につき 1 行を、平らな列 `index`、`tag`、`id`、`class`、`attributes`（全属性をキー順に `key=value; key=value` とつないだもの）、`text`、`html`、`line`、`path`、`box_page`、`box_x`、`box_y`、`box_width`、`box_height`（box が無い要素では空欄）で出力し、区切り文字・引用符・改行を含む値はクォートされます。`html` はセレクタ・入力・件数を表示し、同じ列を表にした、単独で完結する HTML 文書を出力します（すべての値は HTML エスケープされるため、一致した要素の outer HTML はテキストとして表示されます）。一致がなければ `csv` と `tsv` はヘッダ行のみ、`html` は空の表を出力します。
+- **フラグ。** `-i` 入力（位置引数の代わり）、`-o` 出力（`-` は標準出力）、`-format`（上記）、`-js` / `-nojs`、`-timeout` と `-settle`（`asagao render` と同じ落ち着き判定）。
+- **終了コード。** セレクタが 1 件以上に一致すれば `0`、一致がなければ `1`（選んだ形式でレポートは出力されます）、引数エラー（入力なし、不正なセレクタ、読めない入力、不正な `-format`）は `2`。
 
 ### スクリプト: Canvas 2D
 

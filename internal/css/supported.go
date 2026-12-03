@@ -84,9 +84,15 @@ func radius(v string) bool {
 	return true
 }
 
+// autoOrLength accepts the inset values: "auto" or any length.
+func autoOrLength(v string) bool { return v == "auto" || length(v) }
+
 var supported = func() map[string]valueCheck {
 	m := map[string]valueCheck{
 		"float": oneOf("none", "left", "right"), "clear": oneOf("none", "left", "right", "both"),
+		"position": oneOf("static", "relative", "absolute", "fixed"),
+		"top":      autoOrLength, "right": autoOrLength, "bottom": autoOrLength, "left": autoOrLength,
+		"inset":   tokens(autoOrLength, 4),
 		"display": oneOf("none", "block", "inline", "list-item", "table", "table-row", "table-cell", "table-row-group", "table-caption", "flex", "inline-flex"),
 		"font-size": func(v string) bool {
 			if _, ok := fontSizeKeywords[v]; ok {

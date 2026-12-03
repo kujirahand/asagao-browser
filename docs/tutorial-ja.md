@@ -167,7 +167,7 @@ asagao query "table tr" hello.html
 }
 ```
 
-（ここでは一致を 1 件省いています。各一致には `id`、`class`、すべての `attributes` も含まれます。）`text` フィールドは空白を畳んだ行のテキストなので、表が行のリストになって、そのまま分割して使えます。結果は `-o` でファイルに保存できます。終了コードにも注目してください。一致があれば `0`、無ければ `1` で、スクリプトから判定できます。
+（ここでは一致を 1 件省いています。`id`、`class`、その他の属性がある一致には、それらも含まれます。空のものは省略されます。）`text` フィールドは空白を畳んだ行のテキストなので、表が行のリストになって、そのまま分割して使えます。結果は `-o` でファイルに保存できます。終了コードにも注目してください。一致があれば `0`、無ければ `1` で、スクリプトから判定できます。
 
 ### 実在のページからリンクを取り出す: クジラ Web API
 
@@ -196,6 +196,35 @@ curl https://api.aoikujira.com/ip/json
 ```
 
 覚えておきたいパターンはこれです。ページに何が含まれているか（リンク、表、見出し）を調べたり取り出したりするには `asagao query` を使い、この API のように本物の API が用意されているサイトでは、データそのものは API で取得します。ブラウザビルドとソースビルドでは、取り出しの前にページのスクリプトが実行されるので、JavaScript が組み立てる内容も取り出せます（`gao` ビルドでもスクリプトは同じように実行されます。`-nojs` で切れます）。
+
+### JSON を `jq` で加工する
+
+`asagao query` の JSON は、そのまま `jq` に渡せます。まず全体を見る:
+
+```sh
+asagao query "a" https://api.aoikujira.com/ip/ | jq .
+```
+
+欲しい項目だけを取り出すこともできます。リンク先だけの一覧:
+
+```sh
+asagao query "a" https://api.aoikujira.com/ip/ | jq -r '.matches[].attributes.href'
+```
+
+テキストとリンク先をタブ区切りの一覧にしたり、件数や最初の 1 件だけを見たりもできます:
+
+```sh
+asagao query "a" https://api.aoikujira.com/ip/ | jq -r '.matches[] | [.text, .attributes.href] | @tsv'
+asagao query "a" https://api.aoikujira.com/ip/ | jq '.count'
+asagao query "a" https://api.aoikujira.com/ip/ | jq '.matches[0]'
+```
+
+表として読みたいときは、`jq` を使わず `-format` で形式を変える手もあります。`csv` と `tsv` は表計算ソフトや他のコマンドへ渡しやすく、`html` はブラウザで開ける表のページを出力します（既定は `json` です）:
+
+```sh
+asagao query "a" -format tsv https://api.aoikujira.com/ip/
+asagao query "a" -format html -o links.html https://api.aoikujira.com/ip/
+```
 
 ## 6. 次のステップ
 

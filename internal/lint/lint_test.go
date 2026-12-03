@@ -102,7 +102,7 @@ func TestCheckHTMLPositions(t *testing.T) {
 		"<style>\n" + // 2
 		"p { letter-spacing: 2px; }\n" + // 3
 		"</style>\n" + // 4
-		"<p style=\"position: absolute\">x</p>\n" + // 5
+		"<p style=\"transform: rotate(1deg)\">x</p>\n" + // 5
 		"<table><tr><td align=\"left\">y</td></tr></table>\n" // 6
 	got := CheckHTML("pos.html", []byte(page), t.TempDir())
 	byKey := map[string]Finding{}
@@ -114,7 +114,7 @@ func TestCheckHTMLPositions(t *testing.T) {
 		line int
 	}{
 		{"css-property/unsupported CSS property: letter-spacing", 3},
-		{"css-property/unsupported CSS property: position", 5},
+		{"css-property/unsupported CSS property: transform", 5},
 		{"html-attribute/ignored HTML attribute: td[align]", 6},
 	} {
 		f, ok := byKey[want.key]
@@ -161,24 +161,24 @@ func TestCheckSVGPositions(t *testing.T) {
 
 func TestCheckHTMLPositionOrderAndComments(t *testing.T) {
 	// The inline style on line 2 precedes the <style> block on line 5,
-	// so the position finding must point at line 2. The comment inside
+	// so the transform finding must point at line 2. The comment inside
 	// the style block mentions letter-spacing a line before the real
 	// declaration, which is on line 7.
 	page := "<!doctype html>\n" + // 1
-		"<p style=\"position: absolute\">x</p>\n" + // 2
+		"<p style=\"transform: rotate(1deg)\">x</p>\n" + // 2
 		"<pre>p { color: red; }</pre>\n" + // 3: same text as the sheet below, earlier in the body
 		"<style>\n" + // 4
 		"p { color: red; }\n" + // 5
 		"/* letter-spacing: 9px */\n" + // 6
-		"p { letter-spacing: 2px; position: fixed; }\n" + // 7
+		"p { letter-spacing: 2px; transform: rotate(2deg); }\n" + // 7
 		"</style>\n" // 8
 	got := CheckHTML("ord.html", []byte(page), t.TempDir())
 	lines := map[string]int{}
 	for _, f := range got {
 		lines[f.Message] = f.Line
 	}
-	if l := lines["unsupported CSS property: position"]; l != 2 {
-		t.Errorf("position line = %d, want 2 (inline style precedes the style block): %+v", l, got)
+	if l := lines["unsupported CSS property: transform"]; l != 2 {
+		t.Errorf("transform line = %d, want 2 (inline style precedes the style block): %+v", l, got)
 	}
 	if l := lines["unsupported CSS property: letter-spacing"]; l != 7 {
 		t.Errorf("letter-spacing line = %d, want 7 (comment mention must not win): %+v", l, got)
