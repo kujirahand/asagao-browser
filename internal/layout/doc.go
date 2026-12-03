@@ -334,6 +334,11 @@ type Control struct {
 	// FontSize is the control's font size in points, as used to draw it.
 	// Zero for hidden controls, which are not drawn.
 	FontSize float64
+	// Baseline is the offset in points from the control's top edge to the
+	// baseline of its first line of text, as drawn by the static renderer.
+	// Zero for controls that draw no text (and for hidden controls). The
+	// viewer aligns its live editors to this baseline.
+	Baseline float64
 }
 
 // Target identifies an element or heading in page coordinates.

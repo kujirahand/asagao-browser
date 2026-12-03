@@ -168,3 +168,42 @@ func TestControlFontSize(t *testing.T) {
 		t.Errorf("FontSize = %v, want 20", got)
 	}
 }
+
+// TestControlBaselineMatchesStaticText checks that the Baseline carried
+// by a Control is exactly where the static renderer draws the control's
+// text: Control.Y + Baseline must equal the label TextItem's baseline.
+func TestControlBaselineMatchesStaticText(t *testing.T) {
+	for _, src := range []string{
+		`<input type="text" value="Bob" style="font-size:20pt">`,
+		`<input type="text" value="Bob" style="font-size:20pt;height:40px">`,
+		`<textarea style="font-size:20pt">Bob</textarea>`,
+	} {
+		pages := run(t, src)
+		cs := pages[0].Controls
+		if len(cs) != 1 {
+			t.Fatalf("%s: Controls = %d, want 1", src, len(cs))
+		}
+		c := cs[0]
+		if c.Baseline <= 0 {
+			t.Fatalf("%s: Baseline = %v, want > 0", src, c.Baseline)
+		}
+		var bob *TextItem
+		for i, ti := range textItems(pages) {
+			if ti.Text == "Bob" {
+				bob = &textItems(pages)[i]
+			}
+		}
+		if bob == nil {
+			t.Fatalf("%s: no Bob text item", src)
+		}
+		if !nearF(c.Y+c.Baseline, bob.Y) {
+			t.Errorf("%s: Y+Baseline = %v + %v = %v, want drawn baseline %v",
+				src, c.Y, c.Baseline, c.Y+c.Baseline, bob.Y)
+		}
+	}
+	// Controls without text carry no baseline.
+	pages := run(t, `<input type="checkbox" name="b">`)
+	if got := pages[0].Controls[0].Baseline; got != 0 {
+		t.Errorf("checkbox Baseline = %v, want 0", got)
+	}
+}
