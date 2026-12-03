@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kujirahand/html2pdf-go/internal/lint"
+	"github.com/kujirahand/asagao-browser/internal/lint"
 )
 
 func TestParseArgs(t *testing.T) {

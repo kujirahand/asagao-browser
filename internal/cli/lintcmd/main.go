@@ -22,9 +22,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/kujirahand/html2pdf-go/internal/lint"
-	"github.com/kujirahand/html2pdf-go/internal/netload"
-	"github.com/kujirahand/html2pdf-go/internal/svgimg"
+	"github.com/kujirahand/asagao-browser/internal/lint"
+	"github.com/kujirahand/asagao-browser/internal/netload"
+	"github.com/kujirahand/asagao-browser/internal/svgimg"
 )
 
 // Input kinds.

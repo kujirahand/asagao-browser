@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kujirahand/html2pdf-go/internal/reqguard"
+	"github.com/kujirahand/asagao-browser/internal/reqguard"
 )
 
 func TestSessionConcurrentFetchCoalesced(t *testing.T) {

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kujirahand/html2pdf-go/internal/text"
+	"github.com/kujirahand/asagao-browser/internal/text"
 )
 
 func checkStructure(t *testing.T, out []byte) {

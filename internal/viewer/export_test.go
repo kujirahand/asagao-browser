@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/kujirahand/html2pdf-go/internal/giobackend"
+	"github.com/kujirahand/asagao-browser/internal/giobackend"
 )
 
 func TestSavePage(t *testing.T) {

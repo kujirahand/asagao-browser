@@ -6,8 +6,8 @@ import (
 	"math"
 	"testing"
 
-	"github.com/kujirahand/html2pdf-go/internal/dom"
-	"github.com/kujirahand/html2pdf-go/internal/form"
+	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/form"
 )
 
 func TestRangeValueAt(t *testing.T) {

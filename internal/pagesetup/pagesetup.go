@@ -9,7 +9,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/kujirahand/html2pdf-go/internal/css"
+	"github.com/kujirahand/asagao-browser/internal/css"
 )
 
 // Spec is the page-related subset of html2pdf.Options. The fields have the

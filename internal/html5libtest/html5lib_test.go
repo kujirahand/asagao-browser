@@ -10,7 +10,7 @@ import (
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 
-	"github.com/kujirahand/html2pdf-go/internal/lint"
+	"github.com/kujirahand/asagao-browser/internal/lint"
 )
 
 var errPanic = errors.New("panic")

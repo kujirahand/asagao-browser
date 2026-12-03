@@ -1,4 +1,4 @@
-module github.com/kujirahand/html2pdf-go
+module github.com/kujirahand/asagao-browser
 
 go 1.26.0
 

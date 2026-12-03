@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	html2pdf "github.com/kujirahand/html2pdf-go"
-	"github.com/kujirahand/html2pdf-go/internal/css"
-	"github.com/kujirahand/html2pdf-go/internal/pagesetup"
+	html2pdf "github.com/kujirahand/asagao-browser"
+	"github.com/kujirahand/asagao-browser/internal/css"
+	"github.com/kujirahand/asagao-browser/internal/pagesetup"
 )
 
 func TestNamedPageSizes(t *testing.T) {

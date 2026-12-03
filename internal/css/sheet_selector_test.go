@@ -3,7 +3,7 @@ package css
 import (
 	"testing"
 
-	"github.com/kujirahand/html2pdf-go/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/dom"
 )
 
 func nodeByID(n *dom.Node, id string) *dom.Node {

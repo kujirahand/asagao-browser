@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kujirahand/html2pdf-go/internal/css"
-	"github.com/kujirahand/html2pdf-go/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/css"
+	"github.com/kujirahand/asagao-browser/internal/dom"
 )
 
 func layoutTable(t *testing.T, src string, opt Options) []*Page {

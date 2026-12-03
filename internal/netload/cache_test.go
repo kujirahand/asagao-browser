@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kujirahand/html2pdf-go/internal/cachestore"
+	"github.com/kujirahand/asagao-browser/internal/cachestore"
 )
 
 type cacheEnv struct {

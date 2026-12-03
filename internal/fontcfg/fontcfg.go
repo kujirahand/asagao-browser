@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/kujirahand/html2pdf-go/internal/text"
+	"github.com/kujirahand/asagao-browser/internal/text"
 )
 
 // EnvVar is the environment variable holding extra font directories, in the

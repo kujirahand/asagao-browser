@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kujirahand/html2pdf-go/internal/form"
-	"github.com/kujirahand/html2pdf-go/internal/giobackend"
+	"github.com/kujirahand/asagao-browser/internal/form"
+	"github.com/kujirahand/asagao-browser/internal/giobackend"
 )
 
 func loadWidgets(t *testing.T, body string) *browserState {

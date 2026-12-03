@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kujirahand/html2pdf-go/internal/dom"
-	"github.com/kujirahand/html2pdf-go/internal/warn"
+	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/warn"
 )
 
 func nearPage(a, b float64) bool { return math.Abs(a-b) < 1e-6 }

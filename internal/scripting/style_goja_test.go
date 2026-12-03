@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kujirahand/html2pdf-go/internal/webstorage"
+	"github.com/kujirahand/asagao-browser/internal/webstorage"
 )
 
 // TestStyleObject drives el.style the way page scripts do: named

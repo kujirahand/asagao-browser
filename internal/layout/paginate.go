@@ -3,7 +3,7 @@ package layout
 import (
 	"sort"
 
-	"github.com/kujirahand/html2pdf-go/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/dom"
 )
 
 const pageEps = 0.01

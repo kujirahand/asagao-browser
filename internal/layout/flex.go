@@ -1,8 +1,8 @@
 package layout
 
 import (
-	"github.com/kujirahand/html2pdf-go/internal/css"
-	"github.com/kujirahand/html2pdf-go/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/css"
+	"github.com/kujirahand/asagao-browser/internal/dom"
 )
 
 // Flex layout (CSS Flexbox, row direction). A flex container's frame is

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode/utf16"
 
-	"github.com/kujirahand/html2pdf-go/internal/text"
+	"github.com/kujirahand/asagao-browser/internal/text"
 )
 
 // chunkSize is the number of glyphs per Type3 font object (single-byte codes).

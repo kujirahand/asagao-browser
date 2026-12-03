@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kujirahand/html2pdf-go/internal/dom"
-	"github.com/kujirahand/html2pdf-go/internal/giobackend"
-	"github.com/kujirahand/html2pdf-go/internal/nav"
+	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/giobackend"
+	"github.com/kujirahand/asagao-browser/internal/nav"
 )
 
 // loadSubmitPage は html を読み込み、loc を現在ページの URL にした browserState を返す。

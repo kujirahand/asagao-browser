@@ -8,7 +8,7 @@ import (
 
 	"gioui.org/layout"
 
-	"github.com/kujirahand/html2pdf-go/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/dom"
 )
 
 func parseBody(t *testing.T, src string) *dom.Node {

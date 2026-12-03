@@ -22,6 +22,13 @@ The binaries are unsigned, so downloading them in a browser makes the OS block t
 
 One thing to know: there are two builds. The installer above gives you the **browser build**, the `asagao` command — the full build with the browser window, JavaScript, and `render`, `lint` and `query`, so it covers this whole tutorial. There is also a smaller command-line build, the `gao` command (the `gao_...` archives on the same Releases page): it has `render`, `lint` and `query` with JavaScript, but no browser window, for headless servers and scripts.
 
+If you have Go installed, you can also install the command-line build with `go install` (no browser window; add `-tags asagao_js` for JavaScript, and rename the binary to `gao` if you want it to call itself that):
+
+```sh
+go install github.com/kujirahand/asagao-browser/cmd/asagao@latest
+go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@latest
+```
+
 To build from source (Go and [just](https://github.com/casey/just); the GUI part needs your platform's libraries, see the [development guide](development.md)):
 
 ```sh

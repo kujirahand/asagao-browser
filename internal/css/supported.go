@@ -3,9 +3,9 @@ package css
 import (
 	"strings"
 
-	"github.com/kujirahand/html2pdf-go/internal/dom"
-	"github.com/kujirahand/html2pdf-go/internal/filex"
-	"github.com/kujirahand/html2pdf-go/internal/warn"
+	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/filex"
+	"github.com/kujirahand/asagao-browser/internal/warn"
 )
 
 // This file is the single place that lists what the engine supports, for the

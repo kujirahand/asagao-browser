@@ -5,7 +5,7 @@
 ## 1. Getting started
 
 ```sh
-go get github.com/kujirahand/html2pdf-go
+go get github.com/kujirahand/asagao-browser
 ```
 
 ```go
@@ -16,7 +16,7 @@ import (
 	"log"
 	"os"
 
-	html2pdf "github.com/kujirahand/html2pdf-go"
+	html2pdf "github.com/kujirahand/asagao-browser"
 )
 
 func main() {

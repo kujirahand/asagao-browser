@@ -11,15 +11,15 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/kujirahand/html2pdf-go/internal/css"
-	"github.com/kujirahand/html2pdf-go/internal/dom"
-	"github.com/kujirahand/html2pdf-go/internal/layout"
-	"github.com/kujirahand/html2pdf-go/internal/pagesetup"
-	"github.com/kujirahand/html2pdf-go/internal/raster"
-	"github.com/kujirahand/html2pdf-go/internal/render"
-	"github.com/kujirahand/html2pdf-go/internal/svgout"
-	"github.com/kujirahand/html2pdf-go/internal/text"
-	"github.com/kujirahand/html2pdf-go/internal/warn"
+	"github.com/kujirahand/asagao-browser/internal/css"
+	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/layout"
+	"github.com/kujirahand/asagao-browser/internal/pagesetup"
+	"github.com/kujirahand/asagao-browser/internal/raster"
+	"github.com/kujirahand/asagao-browser/internal/render"
+	"github.com/kujirahand/asagao-browser/internal/svgout"
+	"github.com/kujirahand/asagao-browser/internal/text"
+	"github.com/kujirahand/asagao-browser/internal/warn"
 )
 
 // FontUse describes a font face resolved during conversion.

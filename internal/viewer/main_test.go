@@ -5,8 +5,8 @@ package viewer
 import (
 	"testing"
 
-	"github.com/kujirahand/html2pdf-go/internal/nav"
-	"github.com/kujirahand/html2pdf-go/internal/scripting"
+	"github.com/kujirahand/asagao-browser/internal/nav"
+	"github.com/kujirahand/asagao-browser/internal/scripting"
 )
 
 func TestScriptNavGenerationDiscardsStale(t *testing.T) {

@@ -1,7 +1,7 @@
 package css
 
 import (
-	"github.com/kujirahand/html2pdf-go/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/dom"
 )
 
 // Matcher is a compiled selector list, for matching nodes outside the

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kujirahand/html2pdf-go/internal/css"
+	"github.com/kujirahand/asagao-browser/internal/css"
 )
 
 // widestFill returns the widest filled RectItem that is not the track frame.
