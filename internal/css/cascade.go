@@ -207,7 +207,11 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		}
 		checkAttrs(n, w)
 		pfs := parent.FontSize.Value
-		if v, ok := n.Attr["width"]; ok {
+		// A <canvas> takes its size from its bitmap dimensions in the
+		// layout's replaced-element sizing, which scales one CSS side by
+		// the aspect ratio. Feeding the attributes in as hints here too
+		// would pin the other side to the attribute value instead.
+		if v, ok := n.Attr["width"]; ok && n.Tag != "canvas" {
 			// HTML attributes are not CSS: calc() is not accepted here.
 			if l, ok := ParseLength(v); ok && l.Value >= 0 && !isCalcValue(v) {
 				if l.Unit == UnitNone {
@@ -216,7 +220,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 				s.Width = &l
 			}
 		}
-		if v, ok := n.Attr["height"]; ok {
+		if v, ok := n.Attr["height"]; ok && n.Tag != "canvas" {
 			// A percentage has no definite parent height to refer to, so
 			// only plain pixel numbers are hints.
 			if l, ok := ParseLength(v); ok && l.Value >= 0 && l.Unit == UnitNone && !isCalcValue(v) {

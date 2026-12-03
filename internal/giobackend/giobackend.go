@@ -226,6 +226,7 @@ func ParseFileAtJS(path string, pageURL *url.URL, runJS bool) (*Parsed, error) {
 	if c := defaultHTTPClient(); c != nil {
 		session.SetHTTPClient(c)
 	}
+	session.SetBaseDir(baseDir)
 	if runJS && scripting.New().Enabled() {
 		session.Run(scripting.Collect(doc, localScript(baseDir)))
 		// With scripts on, <noscript> fallback content is not rendered.

@@ -49,9 +49,9 @@
 | `internal/reqguard/` | HTTP リクエストの安全弁。同一GETの in-flight 合体、429 クールダウン、同一ホスト同時実行上限を担う RoundTripper ラッパー。netload と scripting の共有クライアントが使う |
 | `internal/httpcache/` | HTTP キャッシュの方針だけを担う純粋関数（RFC 9111）。保存してよいか（`Storable`）、明示的な鮮度寿命（`Lifetime`）、保存済み応答が新鮮か（`Fresh`）を判定する。保存や通信はしない |
 | `internal/cachestore/` | HTTP キャッシュのディスクストア。URL の sha256 をキーに `v1/xx/<hash>.entry` へ 1 エントリ 1 ファイル（マジック・メタデータ JSON・本文・本文長）で保存する。書き込みは一時ファイル→rename で原子的、読み出し時に長さ・マジック・URL を検証し、壊れていればミス扱い。Set-Cookie と hop-by-hop ヘッダーは保存しない。容量上限（既定 256MiB）を超えたら mtime の古い順に 90% まで削除する。保存してよいかの判断はしない（`internal/httpcache` が担う） |
-| `internal/scripting/` | JavaScript 実行とブラウザ API の境界。通常ビルドでは無効、`asagao_js` タグ付きでは goja を使用する。`just check-deps` は通常ビルドに goja が入らないことを確認する |
+| `internal/scripting/` | JavaScript 実行とブラウザ API の境界。通常ビルドでは無効、`asagao_js` タグ付きでは goja を使用する。`just check-deps` は通常ビルドに goja が入らないことを確認する。Canvas 2D（Issue #224）は `canvas2d_goja.go`（ビットマップ描画エンジン。goja 非依存）と `canvas_goja.go`（getContext / ImageData などの JS 結合）で、描いたビットマップはジョブ終了時に PNG の data URI として `dom.CanvasBitmapAttr` 属性へ公開し、layout が `<img>` 相当として描く |
 | `internal/nav/` | ブラウザのナビゲーション履歴を管理する |
-| `internal/dom/` | HTML のパースと文書ツリーの構築 |
+| `internal/dom/` | HTML のパースと文書ツリーの構築。`canvas.go` は `<canvas>` の寸法（`CanvasSize`。既定 300×150）と、scripting が公開するビットマップ属性名（`CanvasBitmapAttr`。`Serialize` は出力しない）を持つ |
 | `internal/form/` | フォーム送信の entry list 構築と符号化（urlencoded / text/plain / multipart）。送信（ネットワーク）はしない。`state.go` は checkbox / radio のチェック状態モデル（`State`。初期状態は checked 属性、`Click` で反転／グループ排他、`Edits` で変更分だけを返す）で、ビューアから独立している。`range.go` は `input[type=range]` の値ロジック（`RangeSpec` による min / max / step の解釈、`Sanitize` のクランプとスナップ、`RangeValue` の既定値）で、layout・scripting・ビューアが共有する |
 | `internal/svgimg/` | SVG 画像の検出・固有サイズ決定（width/height/viewBox）・ラスタライズ（oksvg/rasterx）。`<img>` と背景画像の読み込みで layout・render・raster・giobackend が使う |
 | `internal/webstorage/` | Web Storage（localStorage / sessionStorage）の保存領域。オリジンごとの挿入順マップ（`Area`、上限 5MiB）を持ち、local は JSON ファイルへデバウンス付きで原子的に保存（0600）、session はメモリのみ。JS との結合は `internal/scripting` 側 |

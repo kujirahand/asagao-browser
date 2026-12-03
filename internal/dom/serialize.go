@@ -61,6 +61,9 @@ func serialize(n *Node, sb *strings.Builder) {
 	}
 	slices.Sort(names)
 	for _, name := range names {
+		if name == CanvasBitmapAttr {
+			continue
+		}
 		sb.WriteByte(' ')
 		sb.WriteString(name)
 		sb.WriteString("=\"")

@@ -247,7 +247,7 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string
 		*out = append(*out, seg{kind: segRuby, st: st, bg: bg, href: href, linkNode: linkNode, id: id, src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs,
 			ruby: l.collectRuby(n, st, bg, href, linkNode, id, 0)})
 		return
-	case "img":
+	case "img", "canvas":
 		*out = append(*out, seg{kind: segImg, text: n.Attr["src"], st: st, bg: bg, href: href, linkNode: linkNode, id: id, src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs})
 		return
 	case "input", "select", "textarea", "button", "progress", "meter":
@@ -479,7 +479,35 @@ func (l *layouter) imageBox(st *css.Style, src string, cw float64) *imgBox {
 	if !info.ok {
 		return nil
 	}
-	w, h := float64(info.w)*0.75, float64(info.h)*0.75
+	return l.sizeImage(st, path, info.w, info.h, cw)
+}
+
+// nodeImageBox sizes the replaced element n: an <img> (src is its src
+// attribute) or a <canvas>. A canvas has an intrinsic size from its width
+// and height attributes (default 300 x 150 pixels) and shows the bitmap
+// that scripts published in dom.CanvasBitmapAttr, if any.
+func (l *layouter) nodeImageBox(st *css.Style, n *dom.Node, src string, cw float64) *imgBox {
+	if n == nil || n.Tag != "canvas" {
+		return l.imageBox(st, src, cw)
+	}
+	iw, ih := dom.CanvasSize(n)
+	if iw <= 0 || ih <= 0 {
+		// A zero-sized canvas has no box to draw into.
+		return nil
+	}
+	path := transparentPNG
+	if bmp := n.Attr[dom.CanvasBitmapAttr]; bmp != "" {
+		if p, info := l.loadImage(bmp); info.ok {
+			path = p
+		}
+	}
+	return l.sizeImage(st, path, iw, ih, cw)
+}
+
+// sizeImage applies the width and height rules of imageBox to an image
+// whose intrinsic size is iw x ih pixels.
+func (l *layouter) sizeImage(st *css.Style, path string, iw, ih int, cw float64) *imgBox {
+	w, h := float64(iw)*0.75, float64(ih)*0.75
 	fs := st.FontSize.Value
 	nw, haveW := usedLength(st.Width, fs, cw, true)
 	nh, haveH := usedLength(st.Height, fs, 0, false)
@@ -488,10 +516,10 @@ func (l *layouter) imageBox(st *css.Style, src string, cw float64) *imgBox {
 		w, h = nw, nh
 	case haveW:
 		w = nw
-		h = nw * float64(info.h) / float64(info.w)
+		h = nw * float64(ih) / float64(iw)
 	case haveH:
 		h = nh
-		w = nh * float64(info.w) / float64(info.h)
+		w = nh * float64(iw) / float64(ih)
 	}
 	return &imgBox{path: path, dir: l.opt.BaseDir, w: w, h: h}
 }
@@ -567,7 +595,7 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 			}
 			cur = nil
 		case segImg:
-			if box := l.imageBox(s.st, s.text, cw); box != nil {
+			if box := l.nodeImageBox(s.st, s.src, s.text, cw); box != nil {
 				cur = append(cur, cellr{r: objChar, st: s.st, img: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 			}
 		case segCtrl:
@@ -608,7 +636,7 @@ func (l *layouter) rubyCells(segs []seg) []cellr {
 				out = append(out, cellr{r: ' ', st: s.st, src: s.src})
 			}
 		case segImg:
-			if box := l.imageBox(s.st, s.text, 0); box != nil {
+			if box := l.nodeImageBox(s.st, s.src, s.text, 0); box != nil {
 				out = append(out, cellr{r: objChar, st: s.st, img: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 			}
 		}
@@ -1173,16 +1201,16 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 		if cs.Display == "none" {
 			continue
 		}
-		if isFloated(c, cs) && c.Tag == "img" {
+		if isFloated(c, cs) && (c.Tag == "img" || c.Tag == "canvas") {
 			flush()
-			if img := l.imageBox(cs, c.Attr["src"], cw); img != nil {
+			if img := l.nodeImageBox(cs, c, c.Attr["src"], cw); img != nil {
 				bm := l.boxMetrics(cs, cw)
 				w := img.w + bm.m[css.Left] + bm.m[css.Right]
 				add(w, w)
 			}
 			continue
 		}
-		if !isBlockLevel(cs.Display) && !isFloated(c, cs) {
+		if (!isBlockLevel(cs.Display) || c.Tag == "canvas") && !isFloated(c, cs) {
 			run = append(run, c)
 			continue
 		}
