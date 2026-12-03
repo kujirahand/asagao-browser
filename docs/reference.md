@@ -488,6 +488,20 @@ asagao lint [-format text|json] [-strict] input...
 - **Exit codes.** `0` when there is no error; `1` when there is at least one error, or at least one warning with `-strict`; `2` for a usage error (no input, unknown flag, invalid `-format`).
 - **Scope of the MVP.** No source positions (`line` and `col` are always 0, meaning unknown), JavaScript is not run (the page is checked as written, not after its scripts ran), and SARIF output is not supported. Configuration files and structural checks such as duplicate IDs are not implemented either.
 
+### Querying elements (`asagao query`)
+
+```
+asagao query [flags] selector [input]
+asagao query [flags] -i input selector
+```
+
+`asagao query "#id" -i a.html -o a.json` prints the elements a CSS selector matches as JSON, for debugging how a page is laid out. The page is loaded exactly like `asagao render` (a local file or an `http`/`https` URL, cookies and HTTP cache included), its JavaScript runs and settles first (unless `-nojs` or `-js=false`; JavaScript needs the `asagao_js` build tag), and the layout runs, so the result reflects the page as displayed. The selector uses the same syntax as `querySelector` (tag, `.class`, `#id`, attribute selectors, combinators, `:first-child` and friends, `:not()`, comma-separated lists); an unsupported or invalid selector is a usage error.
+
+- **Output.** `{"selector":..., "input":..., "count":N, "matches":[...]}` on standard output, or in the `-o` file. Each match has `index`, `tag`, `id`, `class`, `attributes` (every attribute), `text` (the descendant text, whitespace collapsed, capped at 500 characters), `html` (the outer HTML, capped at 4000 characters with `htmlTruncated` set when cut), `line` (the source line of the start tag, 0 for elements a script created) and `path` (the element path, such as `/html/body/div[1]/p[2]`).
+- **Box.** `box` is the rectangle the layout gave the element — the union of the drawing items traced back to it or its descendants — as `{"page":0, "x":..., "y":..., "width":..., "height":...}` in points. It is `null` when the layout produced no item for the element (for example `display:none`). A text item's width is the advance of its runes, so a box built only from text is approximate.
+- **Flags.** `-i` input (alternative to the positional input), `-o` output (`-` is standard output), `-js` / `-nojs`, `-timeout` and `-settle` (the same settle rule as `asagao render`).
+- **Exit codes.** `0` when the selector matched at least one element; `1` when it matched nothing (the JSON report is still written); `2` for a usage error (missing input, invalid selector, unreadable input).
+
 ### Library (`html2pdf.Options`)
 
 | Field | Type | Meaning |

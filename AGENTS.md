@@ -40,6 +40,7 @@
 | `internal/cli/mdcmd/` | `asagao render` のページ分割変換（Markdown 入力）。htmlcmd と同じフラグに `-css` を加えたもの |
 | `internal/cli/rendercmd/` | `asagao render` のヘッドレス描画（browser タグなし。JavaScript は `asagao_js` タグで有効、`-nojs` / `-js=false` で実行時にも切れる）。ページ（ファイルまたは URL）を読み込み、スクリプトを実行して落ち着くまで待ち、png / svg / text / dom / json で出力する。`-i` で入力指定も可。URL の読み込みはビューアと同じ netload を使う。`dump.go` はアイテム一覧の text / JSON ダンプ |
 | `internal/cli/lintcmd/` | `asagao lint`（browser タグ・JavaScript タグなし）。ファイルまたは URL（複数可）を読み、アサガオで正しく表示できない点を text / json で出力する。入力種別は拡張子（なければ内容）で HTML / CSS / SVG を判定。error が 1 件でもあれば終了コード 1、`-strict` では warning も対象、引数エラーは 2。URL の読み込みは rendercmd と同じ netload |
+| `internal/cli/querycmd/` | `asagao query`（Issue #163）。ページを rendercmd と同じ経路で読み込み（JavaScript は `asagao_js` タグ、`-nojs` で切れる）、CSS セレクタ（css.CompileSelector）に一致する要素を JSON で出力する。各要素は属性・テキスト・outerHTML・行番号・要素パスと、Item.Source のパス突き合わせで求めたレイアウト矩形（box）を持つ。終了コードは一致あり 0、一致なし 1、引数エラー 2 |
 | `internal/lint/` | 互換性チェック本体。`CheckHTML`（ビューアと同じ dom→css→layout 経路を warn.Collector 付きで実行）、`CheckCSS`（最小文書に対するスタイル計算）、`CheckSVG`（XML 走査と svgimg による寸法・ラスタライズ確認）が、警告を `Finding`（file / line / col / severity / code / message / count）に変換する。位置情報（行・列）は未対応で 0 = 不明。JavaScript は実行しない |
 | `internal/viewer/` | アサガオブラウザ本体（`browser` タグ付きファイルが実体、`Run(args) error`。タグなしでは run_stub.go が「含まれていない」エラーを返す）。Gio ウィンドウでページを表示し、リンク遷移と履歴を持つ |
 | `internal/giobackend/` | レイアウト結果を Gio のベクター描画オペレーションへ変換するバックエンド |
