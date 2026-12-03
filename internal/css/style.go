@@ -91,6 +91,12 @@ type Style struct {
 	BorderRadiusX [4]Length
 	BorderRadiusY [4]Length
 
+	// VerticalAlign is the vertical-align keyword (sub, super, text-top,
+	// text-bottom, middle, top or bottom). It is empty for baseline and
+	// when a length or percentage is set (VerticalAlignLen). Not inherited.
+	VerticalAlign    string
+	VerticalAlignLen *Length
+
 	borderColorSet [4]bool
 	lhLen          *Length
 	// customs holds the node's resolved custom properties (--name),
@@ -457,6 +463,19 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 			s.TextDecoration = "underline"
 		case strings.Contains(lv, "line-through"):
 			s.TextDecoration = "line-through"
+		}
+	case "vertical-align":
+		switch lv {
+		case "baseline":
+			s.VerticalAlign, s.VerticalAlignLen = "", nil
+		case "sub", "super", "text-top", "text-bottom", "middle", "top", "bottom":
+			s.VerticalAlign, s.VerticalAlignLen = lv, nil
+		default:
+			l, ok := ParseLength(val)
+			if !ok || (l.Unit == UnitNone && l.Value != 0) {
+				return
+			}
+			s.VerticalAlign, s.VerticalAlignLen = "", &l
 		}
 	case "line-height":
 		if lv == "normal" {
@@ -859,6 +878,8 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.TextDecoration = src.TextDecoration
 	case "line-height":
 		s.LineHeight, s.LineHeightPt, s.lhLen = src.LineHeight, src.LineHeightPt, src.lhLen
+	case "vertical-align":
+		s.VerticalAlign, s.VerticalAlignLen = src.VerticalAlign, src.VerticalAlignLen
 	case "width":
 		s.Width = src.Width
 	case "height":

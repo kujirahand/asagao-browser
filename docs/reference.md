@@ -173,7 +173,7 @@ An `iframe` that appears as a block-level child is drawn as an embedded document
 | `u`, `ins` | underline | |
 | `s`, `del`, `strike` | line-through | |
 | `small` | smaller text (0.83em) | Nested elements are reduced relative to their parent. |
-| `sub`, `sup` | smaller text (0.83em), baseline lowered / raised | The `vertical-align` property itself is not supported. |
+| `sub`, `sup` | smaller text (0.83em), baseline lowered / raised | Implemented with the user-agent rules `sub { vertical-align: sub }` and `sup { vertical-align: super }`; author CSS can override them (for example `sup { vertical-align: baseline }`). |
 | `mark` | yellow highlight background | |
 | `ruby`, `rt`, `rp` | annotation above the base text | The annotation is set at half the base size, centered over the whole ruby run; the line grows to fit it. `rp` fallback parentheses are not rendered. Per-base annotation distribution (several `rt` for several base segments) is not supported: all `rt` text joins into one annotation. |
 | `a` | blue, underlined | Clickable `http`, `https`, `mailto`, and same-document fragment links in PDF. Other schemes are ignored; URLs are never fetched. |
@@ -340,6 +340,7 @@ Any property not listed here is ignored.
 | `text-decoration`, `text-decoration-line` | `none`, or a combination of `underline` and `line-through` | `overline` is ignored. Inherited. |
 | `font` | `[style] [weight] [variant] [stretch] size[/line-height] family` | Shorthand for `font-style`, `font-weight`, `font-size`, `line-height` and `font-family`. `size` and `family` are required; `size` and `line-height` are read like the individual properties, and the family list may contain quoted names. Before the size, `italic`/`oblique`, `bold`/`bolder`/`lighter` or a number (1–1000) and `normal` are accepted; `font-variant` words (`small-caps`, ...) and `font-stretch` words (`condensed`, `expanded`, ...) are accepted and ignored. Sub-properties that are omitted are reset to their initial values (`normal`, weight 400, `line-height: normal`). An invalid value, or a system font name (`caption`, `menu`, ...), ignores the whole declaration. |
 | `line-height` | `normal`, number, length | A number is a multiplier of the font size; a length (including `%`) is absolute. Inherited. |
+| `vertical-align` | `baseline`, `sub`, `super`, `text-top`, `text-bottom`, `middle`, `top`, `bottom`, length, `%` | Inline elements, images and controls. A length raises (negative lowers) the box; `%` is relative to the element's own `line-height`. `sub` / `super` shift by 0.2 / 0.35 of the font size. `middle`, `text-top` and `text-bottom` are relative to the parent's font (`middle` approximates the x-height as half the parent font size). `top` / `bottom` align the box to the line box edge (approximation: the box is first counted like an ordinary one when sizing the line). Not inherited. Not applied to table cells. |
 | `margin` | 1–4 lengths, `auto` | `auto` is treated as 0 (no automatic centering), except in flex layout, where auto margins absorb free space. Negative values allowed. |
 | `margin-top`, `margin-right`, `margin-bottom`, `margin-left` | length, `auto` | Longhands of `margin`. |
 | `padding` | 1–4 lengths | Negative values are treated as 0. |
@@ -462,7 +463,7 @@ The initial font size is 16px (12pt). The UA stylesheet lays out `main`, `nav`, 
 
 ## 10. Not supported
 
-- Fonts and text: `letter-spacing`, `word-spacing`, `text-indent`, `text-transform`, `white-space`, `vertical-align`, `text-shadow`, `overline`, `justify` alignment, `widows`, `orphans`.
+- Fonts and text: `letter-spacing`, `word-spacing`, `text-indent`, `text-transform`, `white-space`, `text-shadow`, `overline`, `justify` alignment, `widows`, `orphans`.
 - Box: `height` (except on `iframe`, on `img`, and as a minimum row height on a table cell), `min-width`, `max-width`, `min-height`, `max-height`, `box-sizing`, `overflow`, `outline`, `box-shadow`, `opacity`, `visibility`, `margin: auto` centering.
 - Layout: `position` (`absolute`, `fixed`, `relative`, `sticky`), `z-index`, grid, multi-column, `inline-block` behavior. Flexbox is supported (see the property table) except `order`, `align-content`, wrapping in the column direction, and true baseline alignment.
 - Tables: `border-collapse`, `border-spacing`, `cellspacing`/`cellpadding`, `vertical-align` in cells, `table-layout`, `border-radius` on cells.
