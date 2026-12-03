@@ -21,6 +21,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 
 	"github.com/kujirahand/asagao-browser/internal/cli/lintcmd"
@@ -29,7 +30,16 @@ import (
 )
 
 // version is stamped at build time with -ldflags "-X main.version=...".
-var version = "dev"
+// Binaries installed with "go install pkg@version" carry no stamp, so
+// they fall back to the module version recorded in the build info.
+var version = stampedVersion()
+
+func stampedVersion() string {
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return "dev"
+}
 
 // prog is the command name shown in the usage, the version output and
 // error prefixes. main sets it from os.Args[0]: the same source builds
