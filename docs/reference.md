@@ -673,6 +673,7 @@ With the `asagao_js` build tag, `<canvas>` and the Canvas 2D API work as follows
 - **Pixels.** `createImageData`, `getImageData`, `putImageData` (with or without a dirty rectangle) and `ImageData` (`new ImageData(w, h)` or `new ImageData(data, w[, h])`, with `width`, `height`, `data`, `colorSpace`).
 - **Limits.** A bitmap is limited to 16,777,216 pixels; a larger canvas gets an empty bitmap and drawing does nothing.
 - **OffscreenCanvas and ImageBitmap.** `new OffscreenCanvas(width, height)` has `width` and `height` (setting either clears the bitmap and the context state), `getContext("2d")` (the same context each time; `canvas` is the `OffscreenCanvas`; other types give `null`), `convertToBlob()`, which returns a `Promise` of a PNG `Blob` (rejected with an `InvalidStateError` for a zero size), and `transferToImageBitmap()`, which moves the bitmap into a new `ImageBitmap` and clears the `OffscreenCanvas` bitmap. `createImageBitmap(source[, sx, sy, sw, sh])` returns a `Promise<ImageBitmap>` from `img`, `<canvas>`, `OffscreenCanvas`, `ImageData` or `ImageBitmap`. `ImageBitmap` exposes `width`, `height` and `close()`. `OffscreenCanvas` is never laid out.
+- **Limits.** A bitmap crop is limited to 16,777,216 pixels. An empty or oversized crop rejects with `RangeError`. A dash sequence with more than 65,536 entries throws `RangeError`. If dash expansion reaches 65,536 steps, the stroke produces no output or hit.
 - **Not implemented.** WebGL and WebGPU are not available.
 
 ### Scripting: click handlers

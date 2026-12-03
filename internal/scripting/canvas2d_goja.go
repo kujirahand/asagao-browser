@@ -36,6 +36,9 @@ import (
 // canvas larger than this gets an empty bitmap: drawing does nothing.
 const maxCanvasPixels = 1 << 24
 
+// Bound dash expansion independently of bitmap size, including hit testing.
+const maxCanvasDashSteps = 1 << 16
+
 // pt is a point in device (bitmap pixel) space unless noted.
 type pt struct{ x, y float64 }
 
@@ -76,8 +79,8 @@ func (m matrix) invert() (matrix, bool) {
 
 // canvasState is what save and restore keep.
 type canvasState struct {
-	fill, stroke paintStyle
-	lineWidth    float64
+	fill, stroke          paintStyle
+	lineWidth             float64
 	lineCap               string
 	lineJoin              string
 	miterLimit            float64
@@ -86,13 +89,13 @@ type canvasState struct {
 	imageSmoothingEnabled bool
 	imageSmoothingQuality string
 	alpha                 float64
-	font         string // as set, whitespace-normalized
-	fontSize     float64
-	fontFamilies []string
-	bold, italic bool
-	textAlign    string
-	textBase     string
-	tf           matrix
+	font                  string // as set, whitespace-normalized
+	fontSize              float64
+	fontFamilies          []string
+	bold, italic          bool
+	textAlign             string
+	textBase              string
+	tf                    matrix
 	// comp is globalCompositeOperation as set; a value that is not
 	// implemented is drawn as source-over (see compositeFunc).
 	comp        string
@@ -107,22 +110,22 @@ type canvasState struct {
 
 func defaultCanvasState() canvasState {
 	return canvasState{
-		fill:         paintStyle{col: color.NRGBA{A: 255}},
-		stroke:       paintStyle{col: color.NRGBA{A: 255}},
-		lineWidth:    1,
+		fill:                  paintStyle{col: color.NRGBA{A: 255}},
+		stroke:                paintStyle{col: color.NRGBA{A: 255}},
+		lineWidth:             1,
 		lineCap:               "butt",
 		lineJoin:              "miter",
 		miterLimit:            10,
 		imageSmoothingEnabled: true,
 		imageSmoothingQuality: "low",
 		alpha:                 1,
-		font:         "10px sans-serif",
-		fontSize:     10,
-		fontFamilies: []string{"sans-serif"},
-		textAlign:    "start",
-		textBase:     "alphabetic",
-		tf:           identityMatrix,
-		comp:         "source-over",
+		font:                  "10px sans-serif",
+		fontSize:              10,
+		fontFamilies:          []string{"sans-serif"},
+		textAlign:             "start",
+		textBase:              "alphabetic",
+		tf:                    identityMatrix,
+		comp:                  "source-over",
 	}
 }
 
@@ -584,7 +587,7 @@ func (c *canvas2d) strokePolys(paths []subpath) [][]pt {
 	c.ensure()
 	scale := math.Sqrt(math.Abs(c.st.tf.det()))
 	hw := c.st.lineWidth * scale / 2
-	if !(hw > 0) {
+	if !(hw > 0) || math.IsInf(hw, 0) {
 		return nil
 	}
 	if len(c.st.lineDash) > 0 {
@@ -594,11 +597,15 @@ func (c *canvas2d) strokePolys(paths []subpath) [][]pt {
 			dash[i] = d * scale
 			total += dash[i]
 		}
-		if total > 0 {
+		if total > 0 && !math.IsInf(total, 0) {
+			budget := maxCanvasDashSteps
 			var dashed []subpath
 			off := c.st.lineDashOffset * scale
 			for _, s := range paths {
-				dashed = append(dashed, dashSubpath(s, dash, total, off)...)
+				dashed = append(dashed, dashSubpath(s, dash, total, off, &budget)...)
+				if budget == 0 {
+					return nil
+				}
 			}
 			paths = dashed
 		}
@@ -620,7 +627,7 @@ func (c *canvas2d) strokeSubs(paths []subpath) {
 
 // dashSubpath splits s into open (or full-loop closed) subpaths according to
 // dash (device-space lengths, total > 0) and offset.
-func dashSubpath(s subpath, dash []float64, total, offset float64) []subpath {
+func dashSubpath(s subpath, dash []float64, total, offset float64, budget *int) []subpath {
 	pts := make([]pt, 0, len(s.pts))
 	for _, p := range s.pts {
 		if len(pts) == 0 || p != pts[len(pts)-1] {
@@ -634,12 +641,15 @@ func dashSubpath(s subpath, dash []float64, total, offset float64) []subpath {
 		return nil
 	}
 	off := math.Mod(offset, total)
+	if math.IsNaN(off) {
+		off = 0
+	}
 	if off < 0 {
 		off += total
 	}
 	idx := 0
-	for off > 0 {
-		if off < dash[idx] {
+	for range dash {
+		if off <= 0 || off < dash[idx] {
 			break
 		}
 		off -= dash[idx]
@@ -652,11 +662,15 @@ func dashSubpath(s subpath, dash []float64, total, offset float64) []subpath {
 	for i := 0; i < len(pts)-1; i++ {
 		a, b := pts[i], pts[i+1]
 		segLen := dist(a, b)
-		if segLen == 0 {
+		if segLen == 0 || math.IsInf(segLen, 0) {
 			continue
 		}
 		pos := 0.0
 		for pos < segLen {
+			*budget -= 1
+			if *budget == 0 {
+				return nil
+			}
 			if rem <= 0 {
 				idx = (idx + 1) % len(dash)
 				rem = dash[idx]

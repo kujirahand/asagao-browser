@@ -673,6 +673,7 @@ asagao query [flags] -i input selector
 - **ピクセル。** `createImageData`、`getImageData`、`putImageData`（dirty 矩形の有無どちらも）、`ImageData`（`new ImageData(w, h)` または `new ImageData(data, w[, h])`。`width`、`height`、`data`、`colorSpace` を持つ）。
 - **上限。** ビットマップは 16,777,216 ピクセルまでです。それより大きい canvas は空のビットマップになり、描画は何も行われません。
 - **OffscreenCanvas と ImageBitmap。** `new OffscreenCanvas(width, height)` は `width` と `height`（どちらかを代入するとビットマップとコンテキストの状態がクリアされる）、`getContext("2d")`（毎回同じコンテキストを返し、`canvas` は `OffscreenCanvas` 自身。ほかの種別は `null`）、PNG の `Blob` の `Promise` を返す `convertToBlob()`（幅または高さが 0 なら `InvalidStateError` で reject）、およびビットマップを新しい `ImageBitmap` へ移して `OffscreenCanvas` を透明にクリアする `transferToImageBitmap()` を持ちます。`createImageBitmap(source[, sx, sy, sw, sh])` は `img`・`<canvas>`・`OffscreenCanvas`・`ImageData`・`ImageBitmap` から `Promise<ImageBitmap>` を返します。`ImageBitmap` は `width`・`height`・`close()` を持ちます。`OffscreenCanvas` はレイアウトされません。
+- **上限。** ビットマップの切り出しは 16,777,216 ピクセルまでです。空または上限を超える切り出しは `RangeError` で reject されます。破線の配列が 65,536 要素を超えると `RangeError` を投げます。破線の展開が 65,536 ステップに達した場合、ストロークの描画とヒット判定は行われません。
 - **未実装。** WebGL と WebGPU は使えません。
 
 ### スクリプト: クリックハンドラー

@@ -755,13 +755,17 @@ func (s *gojaSession) newContext(c *canvas2d, owner goja.Value) *goja.Object {
 		if lv == nil || goja.IsUndefined(lv) {
 			panic(vm.NewTypeError("Failed to execute 'setLineDash' on 'CanvasRenderingContext2D': The provided value cannot be converted to a sequence."))
 		}
-		n := int(lv.ToInteger())
-		if n < 0 {
-			n = 0
+		n := lv.ToInteger()
+		if n > maxCanvasDashSteps {
+			panic(s.namedError("RangeError", "The line dash sequence is too large."))
 		}
-		segs := make([]float64, n)
-		for i := 0; i < n; i++ {
-			v := arr.Get(strconv.Itoa(i)).ToFloat()
+		segs := make([]float64, max(0, n))
+		for i := range segs {
+			item := arr.Get(strconv.Itoa(i))
+			if item == nil {
+				return goja.Undefined()
+			}
+			v := item.ToFloat()
 			if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
 				return goja.Undefined()
 			}
@@ -932,14 +936,17 @@ func (s *gojaSession) installImageBitmap() {
 		b := src.Bounds()
 		sx, sy, sw, sh := 0, 0, b.Dx(), b.Dy()
 		if len(call.Arguments) >= 5 {
-			sx = int(call.Argument(1).ToInteger())
-			sy = int(call.Argument(2).ToInteger())
-			sw = int(call.Argument(3).ToInteger())
-			sh = int(call.Argument(4).ToInteger())
-			if sw == 0 || sh == 0 {
-				_ = reject(s.namedError("RangeError", "Failed to execute 'createImageBitmap': The crop rect width and height must be non-zero."))
+			const originLimit = 2 * maxCanvasPixels
+			sx = int(max(-originLimit, min(originLimit, call.Argument(1).ToInteger())))
+			sy = int(max(-originLimit, min(originLimit, call.Argument(2).ToInteger())))
+			width, height := call.Argument(3).ToInteger(), call.Argument(4).ToInteger()
+			if width == 0 || height == 0 || width < -maxCanvasPixels || width > maxCanvasPixels ||
+				height < -maxCanvasPixels || height > maxCanvasPixels ||
+				int64(absInt(int(width)))*int64(absInt(int(height))) > maxCanvasPixels {
+				_ = reject(s.namedError("RangeError", "The requested crop dimensions are outside the supported range."))
 				return vm.ToValue(p)
 			}
+			sw, sh = int(width), int(height)
 			if sw < 0 {
 				sx, sw = sx+sw, -sw
 			}
@@ -980,8 +987,14 @@ func (s *gojaSession) imageBitmapSource(v goja.Value) (*image.RGBA, goja.Value) 
 	}
 	if o, ok := v.(*goja.Object); ok {
 		if buf, off, length, isView := viewBytes(o.Get("data")); isView {
-			w, h := int(o.Get("width").ToInteger()), int(o.Get("height").ToInteger())
-			if w > 0 && h > 0 && int64(w)*int64(h)*4 <= length {
+			width, height := o.Get("width"), o.Get("height")
+			if width == nil || height == nil {
+				return nil, s.vm.NewTypeError("The image source has missing dimensions.")
+			}
+			w, h := width.ToInteger(), height.ToInteger()
+			if w > 0 && h > 0 && w <= maxCanvasPixels && h <= maxCanvasPixels &&
+				w*h <= maxCanvasPixels && w*h*4 <= length {
+				w, h := int(w), int(h)
 				out := image.NewRGBA(image.Rect(0, 0, w, h))
 				data := buf[off : off+length]
 				for y := 0; y < h; y++ {

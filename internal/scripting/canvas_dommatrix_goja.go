@@ -374,13 +374,17 @@ func (s *gojaSession) domMatrixFromInit(v goja.Value) *domMatrix {
 		panic(s.vm.NewTypeError("Failed to construct 'DOMMatrix': The provided value is not an object or string."))
 	}
 	if lv := o.Get("length"); lv != nil && !goja.IsUndefined(lv) {
-		n := int(lv.ToInteger())
+		n := lv.ToInteger()
 		if n != 6 && n != 16 {
 			panic(s.vm.NewTypeError("Failed to construct 'DOMMatrix': Sequence must contain 6 or 16 elements."))
 		}
 		vals := make([]float64, n)
-		for i := 0; i < n; i++ {
-			vals[i] = o.Get(strconv.Itoa(i)).ToFloat()
+		for i := range vals {
+			item := o.Get(strconv.Itoa(i))
+			if item == nil {
+				item = goja.Undefined()
+			}
+			vals[i] = item.ToFloat()
 		}
 		if n == 6 {
 			return domMatrixFrom2D(matrix{vals[0], vals[1], vals[2], vals[3], vals[4], vals[5]})

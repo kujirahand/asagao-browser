@@ -1188,3 +1188,22 @@ func TestCanvasImageBitmapAndTransfer(t *testing.T) {
 		"log: InvalidStateError",
 		"log: created true 6 6")
 }
+
+func TestCanvasBitmapAndDashLimits(t *testing.T) {
+	ts := newTestSession(t, `<canvas id="c" width="6" height="6"></canvas>`)
+	ts.run([]Script{{Name: "inline", Source: `
+		var canvas = document.getElementById("c");
+		var ctx = canvas.getContext("2d");
+		createImageBitmap(canvas, 0, 0, 8192, 8192).catch(e => console.log(e.name));
+		createImageBitmap({data: new Uint8ClampedArray(4)}).catch(e => console.log(e.name));
+		createImageBitmap(canvas, 2, 2, -2, -2).then(bm => console.log(bm.width, bm.height));
+		try { ctx.setLineDash({length: 65537}); } catch (e) { console.log(e.name); }
+		ctx.setLineDash([1e-12, 1e-12]);
+		ctx.moveTo(0, 1);
+		ctx.lineTo(5, 1);
+		console.log(ctx.isPointInStroke(2, 1));
+		console.log(Number.isNaN(new DOMMatrix(Array(6)).a));
+	`}})
+	ts.waitJob(t)
+	expectLog(t, ts.logs.String(), "log: RangeError", "log: false", "log: true", "log: RangeError", "log: TypeError", "log: 2 2")
+}
