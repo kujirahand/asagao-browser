@@ -3,6 +3,7 @@ package lint
 import (
 	"bytes"
 	"fmt"
+	"strings"
 
 	"golang.org/x/net/html"
 )
@@ -87,6 +88,19 @@ func checkStructure(name string, data []byte) []Finding {
 	var stack []string
 	unmatchedCounts := make(map[string]int)
 	var unmatchedOrder []string
+
+	var tableFindings []Finding
+	tableIndex := make(map[string]int)
+	recordTable := func(kind, subject, message string) {
+		key := kind + "\x00" + subject
+		if i, ok := tableIndex[key]; ok {
+			tableFindings[i].Count++
+			return
+		}
+		tableIndex[key] = len(tableFindings)
+		f := newFinding(name, SeverityWarning, "html-table-structure", message)
+		tableFindings = append(tableFindings, f)
+	}
 
 	popWhileTopIs := func(names map[string]bool) {
 		for len(stack) > 0 && names[stack[len(stack)-1]] {
@@ -182,8 +196,46 @@ func checkStructure(name string, data []byte) []Finding {
 				}
 			}
 
+			// Table structure: with the implied closes applied, the
+			// element now on top is the context this start tag lands
+			// in. Content that cannot sit directly in a table context
+			// is foster-parented (moved out of the table) by parsers.
+			if len(stack) > 0 {
+				ctx := stack[len(stack)-1]
+				switch ctx {
+				case "table", "thead", "tbody", "tfoot":
+					switch name {
+					case "caption", "colgroup", "thead", "tbody", "tfoot", "tr", "script", "style", "template":
+						if ctx != "table" && name != "tr" && name != "script" && name != "style" && name != "template" {
+							recordTable("element", name, "element <"+name+"> is not allowed directly inside <"+ctx+">; the parser moves it out of the table")
+						}
+					case "td", "th":
+						recordTable("cell", name, "table cell <"+name+"> is not inside a row (tr)")
+					default:
+						recordTable("element", name, "element <"+name+"> is not allowed directly inside <"+ctx+">; the parser moves it out of the table")
+					}
+				case "tr":
+					switch name {
+					case "td", "th", "script", "style", "template":
+					default:
+						recordTable("element", name, "element <"+name+"> is not allowed directly inside <tr>; the parser moves it out of the table")
+					}
+				}
+			}
+
 			if !voidElements[name] {
 				stack = append(stack, name)
+			}
+
+		case html.TextToken:
+			if len(stack) > 0 {
+				switch stack[len(stack)-1] {
+				case "table", "thead", "tbody", "tfoot", "tr":
+					if strings.TrimSpace(string(z.Text())) != "" {
+						ctx := stack[len(stack)-1]
+						recordTable("text", ctx, "text is not allowed directly inside <"+ctx+">; the parser moves it out of the table")
+					}
+				}
 			}
 
 		case html.SelfClosingTagToken:
@@ -251,5 +303,6 @@ done:
 		finding.Count = unmatchedCounts[tag]
 		out = append(out, finding)
 	}
+	out = append(out, tableFindings...)
 	return out
 }
