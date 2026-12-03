@@ -79,14 +79,15 @@ func TestWebSocketEcho(t *testing.T) {
 			ws.send("hello");
 		};
 		ws.onmessage = function(e) {
-			console.log("msg", e.data, e.origin === ws.url);
+			console.log("msg", e.data, e.origin);
 			ws.close();
 		};
 		ws.onclose = function(e) { console.log("closed", ws.readyState, e.wasClean); };
 	`}})
 	waitLog(t, logs, "log: closed 3 true")
 	got := logs.String()
-	for _, want := range []string{"log: init 0 1 true blob", "log: open 1", "log: msg hello true"} {
+	origin := "ws" + strings.TrimPrefix(srv.URL, "http")
+	for _, want := range []string{"log: init 0 1 true blob", "log: open 1", "log: msg hello " + origin} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in logs:\n%s", want, got)
 		}
@@ -223,6 +224,7 @@ func TestWebSocketErrors(t *testing.T) {
 		console.log("frag", name(function() { new WebSocket("` + wsURL + `#x"); }));
 		console.log("dup", name(function() { new WebSocket("` + wsURL + `", ["a", "a"]); }));
 		console.log("bad", name(function() { new WebSocket("` + wsURL + `", ["a b"]); }));
+		console.log("creds", name(function() { new WebSocket("ws://user:pass@example.com/"); }));
 		console.log("noarg", name(function() { new WebSocket(); }));
 		var ws = new WebSocket("` + wsURL + `");
 		console.log("send", name(function() { ws.send("x"); }));
@@ -236,7 +238,7 @@ func TestWebSocketErrors(t *testing.T) {
 	waitLog(t, logs, "log: obj ")
 	got := logs.String()
 	for _, want := range []string{
-		"log: http SyntaxError", "log: frag SyntaxError", "log: dup SyntaxError", "log: bad SyntaxError",
+		"log: http SyntaxError", "log: frag SyntaxError", "log: dup SyntaxError", "log: bad SyntaxError", "log: creds SyntaxError",
 		"log: noarg TypeError", "log: send InvalidStateError",
 		"log: c1001 InvalidAccessError", "log: reason SyntaxError", "log: obj TypeError",
 	} {

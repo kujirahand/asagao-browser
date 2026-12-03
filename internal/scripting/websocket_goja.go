@@ -66,6 +66,9 @@ func parseWebSocketURL(base *url.URL, raw string) (*url.URL, error) {
 	if u.Host == "" {
 		return nil, fmt.Errorf("missing host in WebSocket URL %q", raw)
 	}
+	if u.User != nil {
+		return nil, fmt.Errorf("the URL %q contains credentials, which are not allowed", raw)
+	}
 	return u, nil
 }
 
@@ -466,7 +469,7 @@ func (s *gojaSession) installWebSocket() {
 					}
 					fire("message", map[string]goja.Value{
 						"data":        payload,
-						"origin":      vm.ToValue(targetStr),
+						"origin":      vm.ToValue(newLocationParts(target).Origin),
 						"lastEventId": vm.ToValue(""),
 					})
 				})
