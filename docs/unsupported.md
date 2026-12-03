@@ -18,7 +18,7 @@ Elements that have no special handling in the built-in (UA) stylesheet (`interna
 |---|---|
 | `<base>` | `href` is honored in the browser: subresources, links and form actions resolve against it (on local files, links and form actions only — subresources still resolve against the file's directory). `target` is read but not applied (the viewer has no link-target concept). In library conversion, relative paths still resolve against `BaseDir`. |
 | `<link>` (other than `rel="stylesheet"`) | `icon`, `preload`, `preconnect`, `canonical`, `alternate`, etc. are ignored. |
-| `<meta>` (other than `author` / `description` / `keywords`) | `viewport`, `http-equiv="refresh"`, OGP, etc. are not supported. |
+| `<meta>` | `viewport` and OGP are not supported. `http-equiv="refresh"` is supported for directives in the original HTML in the GUI browser only. The HTTP `Refresh` header and dynamically inserted directives are not supported. |
 
 ### Sections and heading groups
 

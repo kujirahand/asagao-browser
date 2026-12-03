@@ -86,6 +86,8 @@ type Document struct {
 	// Author, Subject and Keywords come from <meta name="author">,
 	// <meta name="description"> and <meta name="keywords">.
 	Author, Subject, Keywords string
+	// MetaRefreshes lists syntactically valid refresh directives in document order.
+	MetaRefreshes []MetaRefresh
 	// Frameset is the first <frameset> element, or nil for a normal document.
 	Frameset *Node
 	// StylesheetText holds the contents of all <style> elements in document order.
@@ -214,6 +216,21 @@ func Parse(r io.Reader) (*Document, error) {
 				n := &Node{Tag: c.Data, Attr: map[string]string{}, Parent: parent}
 				for _, a := range c.Attr {
 					n.Attr[strings.ToLower(a.Key)] = a.Val
+				}
+				if c.Data == "meta" && c.Namespace == "" && strings.EqualFold(n.Attr["http-equiv"], "refresh") {
+					if refresh, ok := parseMetaRefresh(n.Attr["content"]); ok {
+						inTemplate := false
+						for a := c.Parent; a != nil; a = a.Parent {
+							if a.Data == "template" && a.Namespace == "" {
+								inTemplate = true
+								break
+							}
+						}
+						if !inTemplate {
+							refresh.InNoscript = inNoscript(parent)
+							doc.MetaRefreshes = append(doc.MetaRefreshes, refresh)
+						}
+					}
 				}
 				if c.Data == "body" && doc.Body == nil {
 					doc.Body = n

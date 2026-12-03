@@ -305,17 +305,17 @@ type sameDocReq struct {
 }
 
 const (
-	// navLoopMax is how many script navigations are allowed within
+	// navLoopMax is how many automatic navigations are allowed within
 	// navLoopWindow before the guard trips.
 	navLoopMax    = 5
 	navLoopWindow = 10 * time.Second
-	// navLoopCooldown is how long script navigations are suppressed once
+	// navLoopCooldown is how long automatic navigations are suppressed once
 	// the guard has tripped.
 	navLoopCooldown = 5 * time.Second
 )
 
-// navLoopGuard stops a page script from navigating in a tight loop (for
-// example a reload on every load): more than navLoopMax script navigations
+// navLoopGuard stops automatic navigation in a tight loop (for
+// example a reload on every load): more than navLoopMax automatic navigations
 // within navLoopWindow suppress further ones for navLoopCooldown. It is used
 // only from the frame loop, so it needs no locking. The zero value is ready.
 type navLoopGuard struct {
@@ -330,7 +330,7 @@ func (g *navLoopGuard) reset() {
 	g.suppressedUntil = time.Time{}
 }
 
-// allow reports whether a script navigation at now may proceed, and records
+// allow reports whether an automatic navigation at now may proceed, and records
 // it if so.
 func (g *navLoopGuard) allow(now time.Time) bool {
 	if now.Before(g.suppressedUntil) {
@@ -408,8 +408,9 @@ type browserState struct {
 	hasFragScroll bool
 	displayURL    string
 
-	// navGuard limits script-initiated navigations (frame loop only).
+	// Automatic navigation is owned by the frame loop.
 	navGuard navLoopGuard
+	refresh  *scheduledRefresh
 }
 
 // beginNavGeneration starts a new page generation: it drops any pending
@@ -507,6 +508,7 @@ func (st *browserState) apply(lp loadedPage) {
 		st.page.cleanup()
 	}
 	st.page = lp
+	st.armMetaRefresh(time.Now())
 	st.buttonFlashNode = nil
 	st.press = nil // a press never carries over to another document
 	gen := st.beginNavGeneration()
@@ -732,19 +734,25 @@ func run(w *app.Window, first loadedPage) error {
 		default:
 		}
 	}()
-	navigateReq := func(loc string, req *netload.Request, mode netload.CacheMode, frag string, goIndex int) {
+	startNavigation := func(loc string, req *netload.Request, mode netload.CacheMode, frag string, goIndex int, replace bool) {
 		if st.loading {
 			fmt.Printf("NAVIGATE IGNORED (loading) %q\n", loc)
 			return
 		}
 		st.loading = true
+		st.refresh = nil
 		fmt.Printf("NAVIGATE %q\n", loc)
 		go func() {
-			navCh <- loadRequest(loc, req, mode, frag, goIndex)
+			lp := loadRequest(loc, req, mode, frag, goIndex)
+			lp.replace = replace
+			navCh <- lp
 			// 静止したウィンドウでは FrameEvent が来ないため、
 			// 読み込み完了をフレーム側へ知らせる。
 			w.Invalidate()
 		}()
+	}
+	navigateReq := func(loc string, req *netload.Request, mode netload.CacheMode, frag string, goIndex int) {
+		startNavigation(loc, req, mode, frag, goIndex, false)
 	}
 	navigateScript := func(req scriptNavReq) {
 		u, err := url.Parse(req.url)
@@ -762,18 +770,12 @@ func run(w *app.Window, first loadedPage) error {
 			fmt.Printf("NAVIGATE IGNORED (loading) %q\n", loc)
 			return
 		}
-		st.loading = true
 		mode := netload.CacheDefault
 		if req.reload {
 			mode = netload.CacheReload
 		}
 		fmt.Printf("NAVIGATE (script) %q replace=%v reload=%v\n", loc, req.replace, req.reload)
-		go func() {
-			lp := loadRequest(loc, nil, mode, frag, -1)
-			lp.replace = req.replace
-			navCh <- lp
-			w.Invalidate()
-		}()
+		startNavigation(loc, nil, mode, frag, -1, req.replace)
 	}
 	navigate := func(loc, frag string, goIndex int) {
 		st.navGuard.reset() // user-initiated: start the loop guard afresh
@@ -1056,6 +1058,21 @@ func run(w *app.Window, first loadedPage) error {
 				list.Position.First = pending.Page
 				list.Position.Offset = max(int(pending.Y*float64(lastK))-10, 0)
 				pending = nil
+			}
+			// Give user input priority over a refresh due in the same frame.
+			if !st.loading && st.refresh != nil {
+				now := time.Now()
+				if req := st.takeMetaRefresh(now); req != nil {
+					if st.navGuard.allow(now) {
+						mode := netload.CacheDefault
+						if req.reload {
+							mode = netload.CacheReload
+						}
+						startNavigation(req.loc, nil, mode, req.frag, -1, true)
+					}
+				} else {
+					gtx.Execute(op.InvalidateCmd{At: st.refresh.at})
+				}
 			}
 			// 上部にツールバー、その下にページ一覧をずらして描く。
 			// ページ領域の四方には windowPadding の余白を空け、内容が

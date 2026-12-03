@@ -18,7 +18,7 @@
 |---|---|
 | `<base>` | `href` はブラウザで有効（サブリソース・リンク・フォーム送信先がそれを基準に解決される。ローカルファイルではリンクとフォーム送信先のみで、サブリソースはファイルのディレクトリ基準のまま）。`target` は読み取るが未適用（ビューアにリンクターゲットの概念がない）。ライブラリ変換では相対パスは引き続き `BaseDir` 基準。 |
 | `<link>`（`rel="stylesheet"` 以外） | `icon`、`preload`、`preconnect`、`canonical`、`alternate` 等は無視される。 |
-| `<meta>`（`author` / `description` / `keywords` 以外） | `viewport`、`http-equiv="refresh"`、OGP 等は未対応。 |
+| `<meta>` | `viewport`、OGP 等は未対応。`http-equiv="refresh"` は GUI ブラウザで元の HTML にある指定にのみ対応。HTTP の `Refresh` ヘッダーと動的に追加した指定は未対応。 |
 
 ### セクション・見出しグループ
 
