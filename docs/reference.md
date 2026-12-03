@@ -486,9 +486,88 @@ asagao lint [-format text|json] [-strict] [-config file] input...
 - **Text output (default).** One line per finding, `file[:line]: severity code message`, with ` (xN)` appended when `count` is 2 or more. The summary goes to standard error, for example `asagao lint: 2 errors, 3 warnings`.
 - **JSON output.** `{"findings":[...],"errors":E,"warnings":W}` on standard output.
 - **Exit codes.** `0` when there is no error; `1` when there is at least one error, or at least one warning with `-strict`; `2` for a usage error (no input, unknown flag, invalid `-format`).
-- **Configuration.** A JSON rule configuration can turn rules off or change their severity: `{"strict": false, "rules": {"css-property": "error", "svg-text": "off"}}`. Each rule is named by its finding code and set to `off`, `warning` or `error`; `strict` behaves like the flag. The file is named with `-config`, or read from `.asagaolint.json` in the current directory when one is present (the file used is reported on standard error). A named file that cannot be read or parsed is a usage error (exit 2), and so is a configuration naming an unknown field or rule code.
+- **Configuration.** A JSON rule configuration can turn rules off or change their severity per finding code, and can make warnings fail the run. See [Rule configuration](#rule-configuration) below for the file format, the full list of rule codes and examples.
 - **Source positions.** `line` is the source line of a finding's first occurrence where it can be recovered: SVG findings point at their element, `html-attribute` and image findings at the element they concern, and CSS findings at the first declaration of the property (in a `<style>` block, an inline style, or the stylesheet itself for a CSS input). Warnings that cannot be tied to a place (for example from linked stylesheets or the UA sheet, and `image-decode-budget`, which concerns the document as a whole) keep `line` 0, meaning unknown. `col` is always 0 (unknown).
 - **Out of scope.** JavaScript is not run (the page is checked as written, not after its scripts ran), and SARIF output is not supported. Structural checks such as duplicate IDs are not implemented either.
+
+#### Rule configuration
+
+A rule configuration is a small JSON file that adjusts which findings matter: it can turn a rule off, or change the severity of a rule, for one lint run. This is the way to adapt `asagao lint` to a project: for example, fail CI only on the rules the project cares about, and silence findings the project has accepted.
+
+```json
+{
+  "strict": false,
+  "rules": {
+    "css-property": "error",
+    "svg-text": "off"
+  }
+}
+```
+
+**How the file is chosen.** Name the file with `-config`:
+
+```
+asagao lint -config ci-lint.json *.html
+```
+
+Without `-config`, a file named `.asagaolint.json` in the current directory is used when one is present; placing it at the project root is the usual setup. When a configuration is used, the run reports it on standard error (`asagao lint: config .asagaolint.json`). With neither, the defaults apply. One configuration applies to the whole run and to every input.
+
+**Fields.**
+
+| Field | Meaning |
+|---|---|
+| `strict` | When `true`, warnings also make the run fail (exit code 1), like the `-strict` flag. The flag and the configuration combine: either one being on is enough. |
+| `rules` | A map from a finding code (see the table below) to `off`, `warning` or `error`. |
+
+**What a rule value does.**
+
+- `off` drops every finding with that code. Dropped findings appear neither in the output nor in the error / warning counts.
+- `warning` and `error` replace the finding's severity. The counts, the JSON output and the exit code all follow the adjusted severities, so upgrading a rule to `error` is what makes it fail a CI job, and downgrading a default error to `warning` (or `off`) is possible when a project accepts it.
+- Codes not named in `rules` keep their default severity.
+
+**Rule codes.** Every code a finding can carry can be named:
+
+| Code | Default | Finding |
+|---|---|---|
+| `css-property` | warning | Unsupported CSS property |
+| `css-value` | warning | Unsupported value for a CSS property |
+| `css-at-rule` | warning | Unsupported at-rule |
+| `html-attribute` | warning | HTML attribute the engine ignores |
+| `remote-resource` | warning | Remote image that is not loaded by the static check |
+| `image-decode` | warning | Image that cannot be decoded or used |
+| `image-decode-budget` | warning | The total image decoding budget was exceeded |
+| `missing-glyph` | warning | Glyph missing from the font |
+| `html-parse` | error | The HTML cannot be parsed |
+| `layout` | error | Layout failed (for example, a linked stylesheet cannot be read) |
+| `load` | error | The input could not be read |
+| `svg-parse` | error | Not an SVG document, or malformed XML |
+| `svg-render` | error | The SVG cannot be rasterized |
+| `svg-viewbox` | warning | The root `viewBox` is not four numbers with a positive size |
+| `svg-script` | warning | A `<script>` element in the SVG is not executed |
+| `svg-text` | warning | A `<text>` element is not drawn by the SVG rasterizer |
+| `svg-size` | warning | No width, height or valid viewBox, so the size is not determined |
+
+**Mistakes are errors, not silence.** A configuration that cannot be read or parsed, names an unknown field, an unknown rule code, or an unknown severity is a usage error (exit code 2) and the message names the file and the problem. This is deliberate: a typo in a rule name must not silently disable the check it meant to set.
+
+**Examples.**
+
+Fail CI when a page uses a CSS property asagao does not support, but keep everything else as warnings:
+
+```json
+{"rules": {"css-property": "error"}}
+```
+
+Silence one accepted finding — here, SVG files whose text is known not to be drawn:
+
+```json
+{"rules": {"svg-text": "off"}}
+```
+
+Make every warning fail, for a project that wants a clean report:
+
+```json
+{"strict": true}
+```
 
 ### Querying elements (`asagao query`)
 

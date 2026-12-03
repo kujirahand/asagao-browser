@@ -486,9 +486,88 @@ asagao lint [-format text|json] [-strict] [-config file] input...
 - **テキスト出力（既定）。** 1 件 1 行で `file[:line]: severity code message` の形式です。`count` が 2 以上なら末尾に ` (xN)` を付けます。サマリは標準エラーに出します（例: `asagao lint: 2 errors, 3 warnings`）。
 - **JSON 出力。** 標準出力に `{"findings":[...],"errors":E,"warnings":W}` を出します。
 - **終了コード。** error が無ければ `0`、error が 1 件でもあれば `1`、`-strict` のときは warning が 1 件でもあれば `1` です。引数エラー（入力なし、未知のフラグ、不正な `-format`）は `2` です。
-- **設定ファイル。** JSON のルール設定で、ルールを無効化したり severity を変えたりできます: `{"strict": false, "rules": {"css-property": "error", "svg-text": "off"}}`。ルールは指摘の code で指定し、`off` / `warning` / `error` のいずれかに設定します。`strict` はフラグと同じ働きです。ファイルは `-config` で指定するか、カレントディレクトリに `.asagaolint.json` があればそれを読みます（使ったファイルは標準エラーに表示されます）。指定したファイルが読めない・パースできない場合と、未知のフィールドやルール code を含む場合は、使い方の誤り（終了コード 2）です。
+- **設定ファイル。** JSON のルール設定で、指摘の code ごとにルールを無効化したり severity を変えたりでき、warning で実行を失敗させることもできます。ファイルの形式、ルール code の全一覧、使い方の例は、後の[ルール設定ファイル](#ルール設定ファイル)をご覧ください。
 - **位置情報。** `line` は、復元できる場合に指摘の最初の出現箇所の行番号が入ります。SVG の指摘はその要素、`html-attribute` と画像の指摘は関係する要素、CSS の指摘はプロパティの最初の宣言（`<style>` ブロック内、インラインスタイル、または CSS 入力ではそのスタイルシート自身）を指します。場所に結び付けられない警告（リンクされたスタイルシートや UA シート由来などと、文書全体に関わる `image-decode-budget`）は `line` が 0 のまま（不明）です。`col` は常に 0（不明）です。
 - **範囲外。** JavaScript は実行しません（スクリプト実行後ではなく、書かれたままのページを調べます）。SARIF 出力は未対応です。ID の重複のような構造チェックも未実装です。
+
+#### ルール設定ファイル
+
+ルール設定ファイルは、どの指摘を重視するかを調整する小さな JSON ファイルです。ルールを無効化したり、ルールの severity を変えたりできます（1 回の lint 実行に対して効きます）。`asagao lint` をプロジェクトに合わせて使うための仕組みで、たとえば「CI ではプロジェクトが重視するルールだけ落とす」「プロジェクトとして受け入れ済みの指摘は消す」といった使い方ができます。
+
+```json
+{
+  "strict": false,
+  "rules": {
+    "css-property": "error",
+    "svg-text": "off"
+  }
+}
+```
+
+**ファイルの選び方。** `-config` でファイルを指定します。
+
+```
+asagao lint -config ci-lint.json *.html
+```
+
+`-config` が無い場合は、カレントディレクトリに `.asagaolint.json` があればそれを使います。プロジェクトのルートに置くのが普通の使い方です。設定ファイルを使った場合は、標準エラーにその旨が出ます（`asagao lint: config .asagaolint.json`）。どちらも無ければ既定の severity で動きます。設定は実行全体とすべての入力に効きます。
+
+**フィールド。**
+
+| フィールド | 意味 |
+|---|---|
+| `strict` | `true` のとき、warning でも実行が失敗します（終了コード 1）。`-strict` フラグと同じ働きで、どちらか一方が有効なら有効になります。 |
+| `rules` | 指摘の code（後の一覧表）から `off` / `warning` / `error` への対応表です。 |
+
+**ルールの値がすること。**
+
+- `off` は、その code の指摘をすべて落とします。落とした指摘は出力にも error / warning の件数にも現れません。
+- `warning` と `error` は指摘の severity を置き換えます。件数、JSON 出力、終了コードはすべて置き換え後の severity に従います。そのため、ルールを `error` に格上げするのが CI で落とす方法で、既定で error のルールを `warning` や `off` に下げることも（プロジェクトが受け入れる場合に）できます。
+- `rules` に書かれていない code は、既定の severity のままです。
+
+**ルール code。** 指摘が取りうる code はすべて指定できます。
+
+| Code | 既定 | 指摘 |
+|---|---|---|
+| `css-property` | warning | 未対応の CSS プロパティ |
+| `css-value` | warning | CSS プロパティに対する未対応の値 |
+| `css-at-rule` | warning | 未対応の at-rule |
+| `html-attribute` | warning | エンジンが無視する HTML 属性 |
+| `remote-resource` | warning | 静的チェックでは読み込まれないリモート画像 |
+| `image-decode` | warning | デコードできない、または使えない画像 |
+| `image-decode-budget` | warning | 画像デコードの総量予算を超過した |
+| `missing-glyph` | warning | フォントにグリフが無い |
+| `html-parse` | error | HTML をパースできない |
+| `layout` | error | レイアウトに失敗した（例: リンクされたスタイルシートを読めない） |
+| `load` | error | 入力を読み込めない |
+| `svg-parse` | error | SVG 文書ではない、または XML が壊れている |
+| `svg-render` | error | SVG をラスタライズできない |
+| `svg-viewbox` | warning | ルートの `viewBox` が、正の幅・高さを持つ 4 つの数値になっていない |
+| `svg-script` | warning | SVG 内の `<script>` 要素は実行されない |
+| `svg-text` | warning | `<text>` 要素は SVG ラスタライザに描かれない |
+| `svg-size` | warning | 幅・高さも有効な viewBox も無いためサイズが決まらない |
+
+**書き間違いは黙って通さずエラーにします。** 読めない・パースできない設定ファイル、未知のフィールド、未知のルール code、未知の severity は、使い方の誤り（終了コード 2）で、メッセージにはファイル名と問題点が出ます。これは意図的な仕様です。ルール名の typo で、設定したかった検査が黙って無効になることがあってはいけません。
+
+**例。**
+
+アサガオが未対応の CSS プロパティを使ったら CI を落とし、それ以外は warning のままにする:
+
+```json
+{"rules": {"css-property": "error"}}
+```
+
+受け入れ済みの指摘を 1 つ消す（ここでは、テキストが描かれないことが分かっている SVG）:
+
+```json
+{"rules": {"svg-text": "off"}}
+```
+
+レポートをきれいに保ちたいプロジェクト向けに、すべての warning で失敗させる:
+
+```json
+{"strict": true}
+```
 
 ### 要素の抽出（`asagao query`）
 
