@@ -98,6 +98,55 @@ func TestUpdate(t *testing.T) {
 	}
 }
 
+func TestEdit(t *testing.T) {
+	store, _ := Open("")
+	_, _ = store.Add("One", "https://one.example")
+	_, _ = store.Add("Two", "https://two.example")
+	before := store.List()
+
+	// URL and title change in place: position and AddedAt are kept.
+	edited, err := store.Edit("https://one.example", "https://uno.example", "Uno")
+	if err != nil || !edited {
+		t.Fatalf("Edit() = %v, %v; want true, nil", edited, err)
+	}
+	got := store.List()
+	if len(got) != 2 || got[0].URL != "https://uno.example" || got[0].Title != "Uno" {
+		t.Fatalf("after Edit: %+v", got)
+	}
+	if !got[0].AddedAt.Equal(before[0].AddedAt) {
+		t.Errorf("AddedAt changed: %v -> %v", before[0].AddedAt, got[0].AddedAt)
+	}
+	if got[1].URL != "https://two.example" {
+		t.Errorf("second entry moved or changed: %+v", got[1])
+	}
+
+	// An empty title keeps the existing one (URL-only edit).
+	if _, err := store.Edit("https://uno.example", "https://one.example", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := store.List()[0]; got.URL != "https://one.example" || got.Title != "Uno" {
+		t.Errorf("URL-only Edit: %+v", got)
+	}
+
+	// A URL another entry already uses is an error and changes nothing.
+	if _, err := store.Edit("https://one.example", "https://two.example", "X"); err == nil {
+		t.Error("Edit() to a duplicate URL returned nil error")
+	}
+	if got := store.List()[0]; got.URL != "https://one.example" || got.Title != "Uno" {
+		t.Errorf("duplicate Edit changed the entry: %+v", got)
+	}
+
+	// Missing target: no change, no error.
+	edited, err = store.Edit("https://missing.example", "https://new.example", "X")
+	if err != nil || edited {
+		t.Errorf("missing Edit() = %v, %v; want false, nil", edited, err)
+	}
+	// Empty new URL is an error.
+	if _, err := store.Edit("https://one.example", "", "X"); err == nil {
+		t.Error("Edit() with empty URL returned nil error")
+	}
+}
+
 func TestPersistence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "bookmarks.json")
 	store, err := Open(path)

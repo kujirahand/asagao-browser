@@ -131,6 +131,39 @@ func (s *Store) Update(url, title string) (bool, error) {
 	return true, nil
 }
 
+// Edit changes the URL and/or title of the entry stored under oldURL,
+// preserving its position in the list and its AddedAt timestamp. An
+// empty title keeps the existing one. It reports an error when the
+// new URL is empty or already used by another entry.
+func (s *Store) Edit(oldURL, newURL, title string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if newURL == "" {
+		return false, errors.New("bookmark URL is empty")
+	}
+
+	index := s.index(oldURL)
+	if index < 0 {
+		return false, nil
+	}
+
+	if newURL != oldURL && s.index(newURL) >= 0 {
+		return false, errors.New("bookmark URL already exists")
+	}
+
+	oldEntry := s.entries[index]
+	s.entries[index].URL = newURL
+	if title != "" {
+		s.entries[index].Title = title
+	}
+	if err := s.save(); err != nil {
+		s.entries[index] = oldEntry
+		return false, err
+	}
+	return true, nil
+}
+
 func (s *Store) index(url string) int {
 	for i, entry := range s.entries {
 		if entry.URL == url {

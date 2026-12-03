@@ -35,6 +35,9 @@ func TestAsagaoBookmarksAPI(t *testing.T) {
 			await window.asagao.bookmarks.remove("https://example.com/");
 			items = await window.asagao.bookmarks.list();
 			console.log("after", items.length, items[0].title);
+			await window.asagao.bookmarks.update("https://example.org/", {url: "https://example.net/"});
+			items = await window.asagao.bookmarks.list();
+			console.log("moved", items.length, items[0].url, items[0].title);
 			try {
 				await window.asagao.bookmarks.add({});
 				console.log("bad-add", "no-throw");
@@ -76,6 +79,7 @@ func TestAsagaoBookmarksAPI(t *testing.T) {
 		"log: first Example https://example.com/ string",
 		"log: contains true false",
 		"log: after 1 Renamed",
+		"log: moved 1 https://example.net/ Renamed",
 		"log: bad-add rejected",
 		"log: null-add promise",
 		"log: bare-update promise",
@@ -83,7 +87,7 @@ func TestAsagaoBookmarksAPI(t *testing.T) {
 	if got := logs.String(); got != want {
 		t.Errorf("logs:\n got %s\nwant %s", got, want)
 	}
-	if got := store.List(); len(got) != 1 || got[0].Title != "Renamed" {
+	if got := store.List(); len(got) != 1 || got[0].Title != "Renamed" || got[0].URL != "https://example.net/" {
 		t.Errorf("store after API calls: %+v", got)
 	}
 }

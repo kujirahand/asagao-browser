@@ -144,6 +144,7 @@ type BookmarksProvider interface {
 	Add(title, url string) (bool, error)
 	Remove(url string) (bool, error)
 	Update(url, title string) (bool, error)
+	Edit(oldURL, newURL, title string) (bool, error)
 	Contains(url string) bool
 }
 

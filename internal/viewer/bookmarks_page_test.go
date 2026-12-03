@@ -65,6 +65,58 @@ func TestBookmarksRenameQuery(t *testing.T) {
 	}
 }
 
+// The edit form submits op=edit with the current URL in url and the
+// edited location in newurl: both the title and the URL change.
+func TestBookmarksEditQuery(t *testing.T) {
+	store := useTempBookmarks(t)
+	const target = "https://example.com/bookmarks-edit-test"
+	if _, err := store.Add("Before", target); err != nil {
+		t.Fatal(err)
+	}
+
+	loc := bookmarksPageLoc + "?op=edit&url=" + target + "&title=After&newurl=https://example.org/moved"
+	lp := loadRequest(loc, &netload.Request{URL: loc}, netload.CacheDefault, "", -1)
+	if lp.err != nil {
+		t.Fatalf("load bookmarks page with edit query: %v", lp.err)
+	}
+	defer lp.cleanup()
+	entries := store.List()
+	if len(entries) != 1 || entries[0].Title != "After" || entries[0].URL != "https://example.org/moved" {
+		t.Errorf("store after edit submission: %+v", entries)
+	}
+}
+
+// The add form submits op=add with a title and a URL.
+func TestBookmarksAddQuery(t *testing.T) {
+	store := useTempBookmarks(t)
+
+	loc := bookmarksPageLoc + "?op=add&title=Manual&url=https://example.com/manual-add"
+	lp := loadRequest(loc, &netload.Request{URL: loc}, netload.CacheDefault, "", -1)
+	if lp.err != nil {
+		t.Fatalf("load bookmarks page with add query: %v", lp.err)
+	}
+	defer lp.cleanup()
+	entries := store.List()
+	if len(entries) != 1 || entries[0].Title != "Manual" || entries[0].URL != "https://example.com/manual-add" {
+		t.Errorf("store after add submission: %+v", entries)
+	}
+}
+
+// A plain navigation carrying an add query must NOT add anything,
+// for the same reason as the rename case below.
+func TestBookmarksAddQueryIgnoredOnPlainNavigation(t *testing.T) {
+	store := useTempBookmarks(t)
+
+	lp := loadLocation(bookmarksPageLoc+"?op=add&title=Sneaky&url=https://example.com/sneaky", "", -1)
+	if lp.err != nil {
+		t.Fatalf("load bookmarks page: %v", lp.err)
+	}
+	defer lp.cleanup()
+	if entries := store.List(); len(entries) != 0 {
+		t.Errorf("plain navigation added a bookmark: %+v", entries)
+	}
+}
+
 // A plain navigation carrying a rename query must NOT rename
 // anything: any web page could otherwise alter a bookmark by linking
 // to asagao:bookmarks?op=rename&… (Terra review finding, Issue #238).

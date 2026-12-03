@@ -90,8 +90,8 @@ func prepareBookmarksPage(loc string, applyQuery bool) (string, *url.URL, func()
 }
 
 // applyBookmarksQuery performs the store operation a management form
-// submission asked for. Only the rename form uses this channel: it is
-// a plain GET form, because page scripts cannot read what the user
+// submission asked for. The add and edit forms use this channel: they
+// are plain GET forms, because page scripts cannot read what the user
 // typed into a text field (the engine has no input.value yet), while
 // form submission carries the field values natively. Deletion needs
 // no text input, so it goes through window.asagao.bookmarks.remove.
@@ -104,13 +104,41 @@ func applyBookmarksQuery(loc string) {
 	if err != nil {
 		return
 	}
+	store := bookmarkStore()
 	switch q.Get("op") {
 	case "rename":
 		target, title := q.Get("url"), strings.TrimSpace(q.Get("title"))
 		if target != "" && title != "" {
-			if _, err := bookmarkStore().Update(target, title); err != nil {
+			if _, err := store.Update(target, title); err != nil {
 				fmt.Printf("BOOKMARK RENAME FAILED %q: %v\n", target, err)
 			}
+		}
+	case "edit":
+		target := q.Get("url")
+		title := strings.TrimSpace(q.Get("title"))
+		newURL := strings.TrimSpace(q.Get("newurl"))
+		if target == "" {
+			return
+		}
+		if newURL == "" || newURL == target {
+			if title != "" {
+				if _, err := store.Update(target, title); err != nil {
+					fmt.Printf("BOOKMARK RENAME FAILED %q: %v\n", target, err)
+				}
+			}
+			return
+		}
+		if _, err := store.Edit(target, newURL, title); err != nil {
+			fmt.Printf("BOOKMARK EDIT FAILED %q: %v\n", target, err)
+		}
+	case "add":
+		u := strings.TrimSpace(q.Get("url"))
+		title := strings.TrimSpace(q.Get("title"))
+		if u == "" {
+			return
+		}
+		if _, err := store.Add(title, u); err != nil {
+			fmt.Printf("BOOKMARK ADD FAILED %q: %v\n", u, err)
 		}
 	}
 }
@@ -127,6 +155,9 @@ func bookmarksPageHTML() string {
 <style>
 body { font-family: sans-serif; margin: 24px; color: #222; }
 h1 { font-size: 20px; border-bottom: 2px solid #2f5496; padding-bottom: 6px; }
+h2 { font-size: 16px; margin: 18px 0 8px; }
+#addform { border-bottom: 1px solid #ccc; padding-bottom: 12px; }
+#addform input { margin-bottom: 6px; }
 .item { border-bottom: 1px solid #ccc; padding: 10px 0; }
 .item a { font-size: 16px; color: #1a5fb4; }
 .meta { color: #666; font-size: 12px; margin: 4px 0; }
@@ -138,12 +169,21 @@ input[type="text"] { width: 320px; }
 <body>
 <h1>%s</h1>
 <p id="noapi">%s</p>
+<h2>%s</h2>
+<form id="addform" method="get" action="asagao:bookmarks">
+<input type="hidden" name="op" value="add">
+<input type="text" name="title" placeholder="%s">
+<br>
+<input type="text" name="url" placeholder="URL">
+<br>
+<input type="submit" value="%s">
+</form>
 <p id="empty"></p>
 <div id="list"></div>
 <script>
 (function () {
   var DELETE_LABEL = %q;
-  var RENAME_LABEL = %q;
+  var EDIT_LABEL = %q;
   var SAVE_LABEL = %q;
   var EMPTY_TEXT = %q;
   if (typeof window.asagao === "undefined") { return; }
@@ -169,8 +209,8 @@ input[type="text"] { width: 320px; }
         render();
       });
       var ren = document.createElement("button");
-      ren.textContent = RENAME_LABEL;
-      ren.addEventListener("click", function () { showRename(row, it); });
+      ren.textContent = EDIT_LABEL;
+      ren.addEventListener("click", function () { showEdit(row, it); });
       row.appendChild(a);
       row.appendChild(meta);
       row.appendChild(del);
@@ -178,14 +218,14 @@ input[type="text"] { width: 320px; }
       list.appendChild(row);
     });
   }
-  function showRename(row, it) {
+  function showEdit(row, it) {
     var form = document.createElement("form");
     form.setAttribute("method", "get");
     form.setAttribute("action", "asagao:bookmarks");
     var op = document.createElement("input");
     op.setAttribute("type", "hidden");
     op.setAttribute("name", "op");
-    op.setAttribute("value", "rename");
+    op.setAttribute("value", "edit");
     var target = document.createElement("input");
     target.setAttribute("type", "hidden");
     target.setAttribute("name", "url");
@@ -194,15 +234,21 @@ input[type="text"] { width: 320px; }
     title.setAttribute("type", "text");
     title.setAttribute("name", "title");
     title.setAttribute("value", it.title);
+    var nu = document.createElement("input");
+    nu.setAttribute("type", "text");
+    nu.setAttribute("name", "newurl");
+    nu.setAttribute("value", it.url);
     var save = document.createElement("input");
     save.setAttribute("type", "submit");
     save.setAttribute("value", SAVE_LABEL);
     form.appendChild(op);
     form.appendChild(target);
     form.appendChild(title);
-    // The save button goes on its own line: a button placed right
+    // Every control goes on its own line: a button placed right
     // after a text field can sit inside the field editor's hit area
     // and never receive the click.
+    form.appendChild(document.createElement("br"));
+    form.appendChild(nu);
     form.appendChild(document.createElement("br"));
     form.appendChild(save);
     row.appendChild(form);
@@ -212,30 +258,37 @@ input[type="text"] { width: 320px; }
 </script>
 </body>
 </html>
-`, s.lang, s.heading, s.heading, s.noAPI, s.del, s.rename, s.save, s.empty)
+`, s.lang, s.heading, s.heading, s.noAPI, s.addHeading, s.titlePh, s.add, s.del, s.edit, s.save, s.empty)
 }
 
 type bookmarksPageStrings struct {
-	lang, heading, empty, del, rename, save, noAPI string
+	lang, heading, empty, del, edit, save, noAPI string
+	addHeading, add, titlePh                      string
 }
 
 func bookmarksPageText() bookmarksPageStrings {
 	if uiText == uiStringsJA {
 		return bookmarksPageStrings{
 			lang: "ja", heading: uiText.Bookmarks,
-			empty:  "ブックマークはまだありません。ページを開いてアドレスバーの ☆ を押すと追加できます。",
-			del:    "削除",
-			rename: "名前を変更",
-			save:   "保存",
-			noAPI:  "このビルドではブックマーク管理を使えません（JavaScript が無効です）。",
+			empty:      "ブックマークはまだありません。ページを開いてアドレスバーの ☆ を押すと追加できます。",
+			del:        "削除",
+			edit:       "編集",
+			save:       "保存",
+			noAPI:      "このビルドではブックマーク管理を使えません（JavaScript が無効です）。",
+			addHeading: "新規追加",
+			add:        "追加",
+			titlePh:    "タイトル",
 		}
 	}
 	return bookmarksPageStrings{
 		lang: "en", heading: uiText.Bookmarks,
-		empty:  "No bookmarks yet. Open a page and press the ☆ in the address bar to add one.",
-		del:    "Delete",
-		rename: "Rename",
-		save:   "Save",
-		noAPI:  "Bookmark management is not available in this build (JavaScript is disabled).",
+		empty:      "No bookmarks yet. Open a page and press the ☆ in the address bar to add one.",
+		del:        "Delete",
+		edit:       "Edit",
+		save:       "Save",
+		noAPI:      "Bookmark management is not available in this build (JavaScript is disabled).",
+		addHeading: "Add a bookmark",
+		add:        "Add",
+		titlePh:    "Title",
 	}
 }

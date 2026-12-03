@@ -83,11 +83,23 @@ func (s *gojaSession) installAsagao() {
 					return nil, errBookmarkTitle
 				}
 				obj := arg.ToObject(vm)
-				title := ""
+				title, newURL := "", ""
 				if obj != nil {
 					if v := obj.Get("title"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
 						title = v.String()
 					}
+					if v := obj.Get("url"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
+						newURL = v.String()
+					}
+				}
+				// A url in the patch re-targets the entry (an empty
+				// title then keeps the current one); without one,
+				// update is the plain rename and needs a title.
+				if newURL != "" && newURL != url {
+					if _, err := s.bookmarks.Edit(url, newURL, title); err != nil {
+						return nil, err
+					}
+					return goja.Undefined(), nil
 				}
 				if title == "" {
 					return nil, errBookmarkTitle
