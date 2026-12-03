@@ -667,7 +667,7 @@ asagao query [flags] -i input selector
 
 ### スクリプト: WebSocket（任意のビルドタグ）
 
-スクリプトエンジン（`asagao_js`）は `WebSocket` API の中核（テキスト・`Blob`・`ArrayBuffer`・型付き配列の `send`、`close`、`binaryType`、`onopen` / `onmessage` / `onerror` / `onclose`、`addEventListener`）も備えますが、`asagao_websocket` タグを加えたビルド（`just build_websocket`）でのみ有効です。このタグがなければ `WebSocket` は定義されません。受け付けるのは `ws:` と `wss:` の URL だけで、`https:` 文書からの平文 `ws:` 接続は拒否し、自動再接続はせず、圧縮拡張には対応しません。
+スクリプトエンジン（`asagao_js`）は `WebSocket` API の中核（テキスト・`Blob`・`ArrayBuffer`・型付き配列の `send`、`close`、`binaryType`、`onopen` / `onmessage` / `onerror` / `onclose`、`addEventListener`）も備えますが、`asagao_websocket` タグを加えたビルド（`just build` と両方のリリースバイナリに含まれます）でのみ有効です。このタグがなければ `WebSocket` は定義されません。受け付けるのは `ws:` と `wss:` の URL だけで、`https:` 文書からの平文 `ws:` 接続は拒否し、自動再接続はせず、圧縮拡張には対応しません。
 
 ### スクリプト: `window.asagao`（アサガオ拡張・内部ページ限定）
 
