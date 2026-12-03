@@ -87,7 +87,12 @@ func TestLint(t *testing.T) {
 		case c.HasErrors && n == 0:
 			fails["lint:"+c.key()] = "lint-silent"
 		case !c.HasErrors && n > 0:
-			fails["lint:"+c.key()] = "lint-false-positive"
+			// Not necessarily a false positive: the input is valid HTML,
+			// but a Finding can still be a legitimate engine-support
+			// warning (an ignored attribute or an unsupported CSS
+			// property). Issue #208 checked the two cases known at the
+			// time and both were by-design warnings.
+			fails["lint:"+c.key()] = "lint-on-valid-html"
 		}
 	}
 	finish(t, "lint", len(cases), 0, fails)

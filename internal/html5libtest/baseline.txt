@@ -468,7 +468,7 @@ lint:scriptdata01.dat#6 lint-silent
 lint:scriptdata01.dat#7 lint-silent
 lint:scriptdata01.dat#8 lint-silent
 lint:scriptdata01.dat#9 lint-silent
-lint:scripted_ark.dat#0 lint-false-positive
+lint:scripted_ark.dat#0 lint-on-valid-html
 lint:search-element.dat#0 lint-silent
 lint:search-element.dat#2 lint-silent
 lint:search-element.dat#3 lint-silent
@@ -1150,7 +1150,7 @@ lint:tests2.dat#4 lint-silent
 lint:tests2.dat#42 lint-silent
 lint:tests2.dat#44 lint-silent
 lint:tests2.dat#45 lint-silent
-lint:tests2.dat#47 lint-false-positive
+lint:tests2.dat#47 lint-on-valid-html
 lint:tests2.dat#49 lint-silent
 lint:tests2.dat#5 lint-silent
 lint:tests2.dat#52 lint-silent
