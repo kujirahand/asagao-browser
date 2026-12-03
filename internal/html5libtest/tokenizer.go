@@ -4,6 +4,7 @@ package html5libtest
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -33,6 +34,9 @@ func loadTokCases() ([]tokCase, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(paths) == 0 {
+		return nil, fmt.Errorf("no .test files found under %s; place the html5lib-tests corpus in testdata/html5lib/tokenizer (check that .gitignore's *.test is not excluding it)", filepath.Join(dataRoot, "tokenizer"))
+	}
 	sort.Strings(paths)
 	var all []tokCase
 	for _, p := range paths {
@@ -60,6 +64,9 @@ func loadTokCases() ([]tokCase, error) {
 				LastStartTag: t.LastStartTag, DoubleEscaped: t.DoubleEscaped,
 			})
 		}
+	}
+	if len(all) == 0 {
+		return nil, fmt.Errorf("no test cases found in %d .test files under %s; check the corpus in testdata/html5lib/tokenizer", len(paths), filepath.Join(dataRoot, "tokenizer"))
 	}
 	return all, nil
 }

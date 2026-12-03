@@ -3,6 +3,7 @@
 package html5libtest
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -103,6 +104,9 @@ func loadTreeCases() ([]treeCase, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(paths) == 0 {
+		return nil, fmt.Errorf("no .dat files found under %s; place the html5lib-tests corpus in testdata/html5lib/tree-construction", filepath.Join(dataRoot, "tree-construction"))
+	}
 	sort.Strings(paths)
 	var all []treeCase
 	for _, p := range paths {
@@ -111,6 +115,9 @@ func loadTreeCases() ([]treeCase, error) {
 			return nil, err
 		}
 		all = append(all, parseDat(filepath.Base(p), string(b))...)
+	}
+	if len(all) == 0 {
+		return nil, fmt.Errorf("no test cases parsed from %d .dat files under %s; check the corpus in testdata/html5lib/tree-construction", len(paths), filepath.Join(dataRoot, "tree-construction"))
 	}
 	return all, nil
 }
