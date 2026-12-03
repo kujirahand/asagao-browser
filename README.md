@@ -154,6 +154,8 @@ asagao render page.html -format text -o -       # item list on stdout
 asagao render page.html -format json -debug     # page.json with details
 asagao render page.html -format dom -o -        # DOM after the scripts ran
 asagao render page.html -nojs -o out.png        # do not run the scripts
+asagao render -script 'document.title = "x"' page.html   # run your own JS in the page
+asagao render -script-file setup.js page.html   # the same, from a file
 ```
 
 - Input is a local file or an http/https URL. A URL goes through the
@@ -173,6 +175,15 @@ asagao render page.html -nojs -o out.png        # do not run the scripts
   still running after `-timeout` (default 10s), it prints a warning and
   renders the page as it is. A timer that fires later than `-settle` is
   therefore missed; raise `-settle` for such pages.
+- `-script <code>` and `-script-file <path>` run your own JavaScript in
+  the page after it has settled and before it is rendered, so the output
+  reflects what the code changed. Both can be repeated and run in the
+  order given. The last script's return value is printed to stderr as
+  `SCRIPT RESULT <value>`; a script error aborts with exit code 1 and
+  names the script. The injected code is your own and runs with the
+  same privileges as the page's scripts (DOM, fetch and so on; goja has
+  no file access). Both flags need JavaScript: `-nojs` or a build
+  without the `asagao_js` tag makes them an error.
 - `-scale` sets the PNG scale (default 2, i.e. 144 dpi). `-svg-text` is
   `text` (default; `<text>` elements, selectable but font-dependent) or
   `outline` (glyph paths that look the same everywhere). Color emoji are

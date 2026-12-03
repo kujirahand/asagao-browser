@@ -1,11 +1,13 @@
 // Package rendercmd implements the headless "asagao render" command: it loads
 // a page (a local file or an http/https URL), runs its JavaScript, lets the
 // page settle, and writes the result as a PNG or SVG picture, a text or JSON
-// dump of the drawing items, or the DOM after the scripts ran. It needs no
-// window: it uses the same loader, script engine and layout as the viewer, so
-// build with -tags asagao_js to get JavaScript (without the tag it renders the
-// page as the scripts left it, that is, untouched). -nojs skips the scripts
-// even in a JavaScript build.
+// dump of the drawing items, or the DOM after the scripts ran. The caller
+// can also inject their own JavaScript with -script / -script-file, which
+// runs in the page after it settles and before the result is written.
+// It needs no window: it uses the same loader, script engine and layout
+// as the viewer, so build with -tags asagao_js to get JavaScript (without
+// the tag it renders the page as the scripts left it, that is, untouched).
+// -nojs skips the scripts even in a JavaScript build.
 package rendercmd
 
 import (
@@ -39,7 +41,7 @@ const pollInterval = 50 * time.Millisecond
 
 // valueFlags lists the flags that take a value, so "-o out.png" moves as a
 // pair when flags are reordered in front of the input.
-var valueFlags = map[string]bool{"o": true, "i": true, "format": true, "timeout": true, "settle": true, "scale": true, "svg-text": true}
+var valueFlags = map[string]bool{"o": true, "i": true, "format": true, "timeout": true, "settle": true, "scale": true, "svg-text": true, "script": true, "script-file": true}
 
 // reorderArgs moves flags (and their values) in front of the positional
 // arguments, because the flag package stops parsing at the first one.
@@ -82,6 +84,45 @@ type config struct {
 	svgText string
 	debug   bool
 	runJS   bool
+	scripts []userScript
+}
+
+// userScript is one piece of code given with -script or -script-file,
+// kept in command-line order across both flags.
+type userScript struct {
+	name   string // "-script #1" for inline code, the path for -script-file
+	source string
+}
+
+// scriptFlag collects -script values into the shared ordered list.
+type scriptFlag struct {
+	list  *[]userScript
+	count int
+}
+
+func (f *scriptFlag) String() string { return "" }
+
+func (f *scriptFlag) Set(v string) error {
+	f.count++
+	*f.list = append(*f.list, userScript{name: fmt.Sprintf("-script #%d", f.count), source: v})
+	return nil
+}
+
+// scriptFileFlag collects -script-file values into the shared ordered
+// list, reading each file as its flag is parsed.
+type scriptFileFlag struct {
+	list *[]userScript
+}
+
+func (f *scriptFileFlag) String() string { return "" }
+
+func (f *scriptFileFlag) Set(path string) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	*f.list = append(*f.list, userScript{name: path, source: string(b)})
+	return nil
 }
 
 // Run executes "asagao render" with the arguments after the subcommand name
@@ -114,6 +155,8 @@ func parseArgs(args []string, stderr io.Writer) (*config, error) {
 	fs.Float64Var(&c.scale, "scale", 2, "PNG scale relative to 72-dpi points (2 = 144 dpi)")
 	fs.StringVar(&c.svgText, "svg-text", svgout.TextModeText, "how SVG writes text: text (<text> elements) or outline (glyph paths)")
 	fs.BoolVar(&c.debug, "debug", false, "svg: wrap each item in <g data-item-index data-item-type>; json/text: add details such as the form control of an item")
+	fs.Var(&scriptFlag{list: &c.scripts}, "script", "JavaScript code to run in the page after it settles, before rendering; repeatable, runs in the order given (needs JavaScript)")
+	fs.Var(&scriptFileFlag{list: &c.scripts}, "script-file", "file with JavaScript code to run in the page, like -script; repeatable, runs in the order given (needs JavaScript)")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: asagao render [flags] input")
 		fmt.Fprintln(stderr, "       asagao render [flags] -i input")
@@ -136,6 +179,9 @@ func parseArgs(args []string, stderr io.Writer) (*config, error) {
 		return nil, errors.New("exactly one input is required")
 	}
 	c.runJS = js && !nojs
+	if len(c.scripts) > 0 && !c.runJS {
+		return nil, errors.New("-script and -script-file require JavaScript: do not pass -nojs or -js=false")
+	}
 	f, err := resolveFormat(c.format, c.output)
 	if err != nil {
 		return nil, err
@@ -272,6 +318,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	} else {
 		fmt.Fprintln(stderr, "JS: disabled")
 	}
+	if len(c.scripts) > 0 && !jsOn {
+		return errors.New("-script and -script-file require a build with the asagao_js tag")
+	}
 
 	var htmlPath string
 	var pageURL *url.URL
@@ -302,6 +351,26 @@ func run(args []string, stdout, stderr io.Writer) error {
 		waitSettle(parsed.Session.JobsDone, c.timeout, c.settle, func(msg string) {
 			fmt.Fprintf(stderr, "warning: %s\n", msg)
 		})
+	}
+
+	if len(c.scripts) > 0 {
+		var last string
+		var has bool
+		for _, sc := range c.scripts {
+			v, h, err := parsed.Session.Eval(sc.source, sc.name)
+			if err != nil {
+				return fmt.Errorf("%s: %w", sc.name, err)
+			}
+			last, has = v, h
+			// The injected code may have started timers or fetches:
+			// let the page settle again before rendering.
+			waitSettle(parsed.Session.JobsDone, c.timeout, c.settle, func(msg string) {
+				fmt.Fprintf(stderr, "warning: %s\n", msg)
+			})
+		}
+		if has {
+			fmt.Fprintf(stderr, "SCRIPT RESULT %s\n", last)
+		}
 	}
 
 	files, err := render(parsed, c)
