@@ -12,11 +12,15 @@ on:
 permissions:
   contents: write
 
+env:
+  TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+
 jobs:
-  release:
+  cli:
+    # The CLI build is CGO-free and cross-compiles for every target from
+    # a single Linux runner.
     runs-on: ubuntu-latest
     env:
-      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
@@ -34,15 +38,81 @@ jobs:
           sudo apt-get install -y --no-install-recommends fonts-noto-cjk fonts-dejavu-core fonts-liberation
       - name: Test
         run: go test ./...
-      - name: Install browser build dependencies
-        # scripts/build-release.sh also builds the Gio browser for the
-        # host platform (ubuntu-latest = linux/amd64), which needs the
-        # X11/Wayland/GL development libraries.
+      - name: Build CLI archives
+        run: sh scripts/build-release.sh "$TAG" cli
+      - name: Upload CLI archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-cli
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+
+  browser:
+    # The browser build is a CGO GUI binary and cannot be cross-compiled,
+    # so each platform is built on a native runner of that OS/arch.
+    # The installers (scripts/install.sh / install.ps1) download these
+    # asagao-browser_* archives.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os_name: linux, arch: amd64, runner: ubuntu-latest }
+          - { os_name: linux, arch: arm64, runner: ubuntu-24.04-arm }
+          - { os_name: darwin, arch: amd64, runner: macos-15-intel }
+          - { os_name: darwin, arch: arm64, runner: macos-latest }
+          - { os_name: windows, arch: amd64, runner: windows-latest }
+          - { os_name: windows, arch: arm64, runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install browser build dependencies (Linux)
+        if: matrix.os_name == 'linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc pkg-config libx11-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libegl1-mesa-dev libgles2-mesa-dev libxcursor-dev libffi-dev libvulkan-dev
-      - name: Build
-        run: sh scripts/build-release.sh "$TAG"
+      - name: Show C compiler (Windows)
+        if: matrix.os_name == 'windows'
+        shell: bash
+        run: gcc --version
+      - name: Build browser archive
+        shell: bash
+        run: sh scripts/build-release.sh "$TAG" browser
+      - name: Upload browser archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-browser-${{ matrix.os_name }}-${{ matrix.arch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    needs: [cli, browser]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Collect all archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - name: Generate checksums
+        run: |
+          cd dist
+          ls -la
+          sha256sum *.tar.gz *.zip > checksums.txt
+          cat checksums.txt
       - name: Publish
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then

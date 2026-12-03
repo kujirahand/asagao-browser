@@ -1,4 +1,6 @@
 # Install the latest (or a given) asagao release for Windows.
+# This installs the browser build (asagao-browser_* archives): the binary
+# includes the Gio browser and JavaScript, so `asagao browser` works.
 #
 #   irm https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.ps1 | iex
 #
@@ -47,7 +49,7 @@ if ($Version -eq 'latest') {
 # A tag may contain '/' (e.g. release/v1.0.0); build-release.sh replaces
 # it with '-' in archive names, while the download URL keeps the raw tag.
 $fileTag = $tag -replace '/', '-'
-$archive = "asagao_${fileTag}_windows_${arch}.zip"
+$archive = "asagao-browser_${fileTag}_windows_${arch}.zip"
 $base = "https://github.com/$repo/releases/download/$tag"
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("asagao-" + [Guid]::NewGuid().ToString('N'))
