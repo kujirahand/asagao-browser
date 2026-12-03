@@ -1,21 +1,27 @@
 // Package querycmd implements "asagao query": it loads a page the same way
 // "asagao render" does (JavaScript included, unless -nojs), finds the
-// elements a CSS selector matches, and writes them as JSON for debugging:
-// tag, attributes, text, outer HTML, the source line and element path, and
-// the box the layout gave the element.
+// elements a CSS selector matches, and writes them for debugging: tag,
+// attributes, text, outer HTML, the source line and element path, and the
+// box the layout gave the element. The output format is JSON by default
+// (-format), or a flat csv / tsv table, or a standalone HTML table page.
 package querycmd
 
 import (
+	"bytes"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"html"
 	"io"
 	"math"
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -45,11 +51,15 @@ const (
 	textRune = '…'
 )
 
+// formats lists the values -format accepts; json is the default.
+var formats = []string{"json", "csv", "tsv", "html"}
+
 // config is the parsed command line.
 type config struct {
 	selector string
 	input    string
 	output   string
+	format   string
 	runJS    bool
 	timeout  time.Duration
 	settle   time.Duration
@@ -57,7 +67,7 @@ type config struct {
 
 // valueFlags lists the flags that take a value, so "-o out.json" moves as a
 // pair when flags are reordered in front of the positional arguments.
-var valueFlags = map[string]bool{"o": true, "i": true, "timeout": true, "settle": true}
+var valueFlags = map[string]bool{"o": true, "i": true, "timeout": true, "settle": true, "format": true}
 
 // reorderArgs moves flags (and their values) in front of the positional
 // arguments, because the flag package stops parsing at the first one.
@@ -91,11 +101,12 @@ func reorderArgs(args []string) []string {
 func parseArgs(args []string, stderr io.Writer) (*config, error) {
 	fs := flag.NewFlagSet("asagao query", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	c := &config{output: "-"}
+	c := &config{output: "-", format: "json"}
 	var inFlag string
 	var js, nojs bool
 	fs.StringVar(&inFlag, "i", "", "input file or URL (alternative to the positional input)")
 	fs.StringVar(&c.output, "o", "-", "output path; - writes to stdout")
+	fs.StringVar(&c.format, "format", "json", "output format: json, csv, tsv or html")
 	fs.BoolVar(&js, "js", true, "run the page's JavaScript before querying (needs a build with the asagao_js tag)")
 	fs.BoolVar(&nojs, "nojs", false, "do not run JavaScript; query the page as written")
 	fs.DurationVar(&c.timeout, "timeout", 10*time.Second, "longest time to wait for scripts to finish; after it a warning is printed and the query continues")
@@ -122,6 +133,16 @@ func parseArgs(args []string, stderr io.Writer) (*config, error) {
 		return nil, errors.New("a selector and exactly one input are required")
 	}
 	c.runJS = js && !nojs
+	okFormat := false
+	for _, f := range formats {
+		if c.format == f {
+			okFormat = true
+			break
+		}
+	}
+	if !okFormat {
+		return nil, fmt.Errorf("-format must be one of %s", strings.Join(formats, ", "))
+	}
 	if c.timeout <= 0 {
 		return nil, errors.New("-timeout must be positive")
 	}
@@ -153,12 +174,11 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "asagao query: %v\n", err)
 		return exitUsage
 	}
-	data, err := json.MarshalIndent(rep, "", "  ")
+	data, err := formatReport(rep, c.format)
 	if err != nil {
 		fmt.Fprintf(stderr, "asagao query: %v\n", err)
 		return exitUsage
 	}
-	data = append(data, '\n')
 	if c.output == "-" {
 		if _, err := stdout.Write(data); err != nil {
 			fmt.Fprintf(stderr, "asagao query: %v\n", err)
@@ -184,19 +204,22 @@ type box struct {
 	Height float64 `json:"height"`
 }
 
-// match is one element the selector matched.
+// match is one element the selector matched. Empty id, class and
+// attributes are omitted from the JSON report, and so is a missing box
+// (an element the layout produced no item for), instead of printing
+// empty values and null for every match.
 type match struct {
 	Index         int               `json:"index"`
 	Tag           string            `json:"tag"`
-	ID            string            `json:"id"`
-	Class         string            `json:"class"`
-	Attributes    map[string]string `json:"attributes"`
+	ID            string            `json:"id,omitempty"`
+	Class         string            `json:"class,omitempty"`
+	Attributes    map[string]string `json:"attributes,omitempty"`
 	Text          string            `json:"text"`
 	HTML          string            `json:"html"`
 	HTMLTruncated bool              `json:"htmlTruncated,omitempty"`
 	Line          int               `json:"line"`
 	Path          string            `json:"path"`
-	Box           *box              `json:"box"`
+	Box           *box              `json:"box,omitempty"`
 }
 
 // report is the whole query result.
@@ -205,6 +228,132 @@ type report struct {
 	Input    string  `json:"input"`
 	Count    int     `json:"count"`
 	Matches  []match `json:"matches"`
+}
+
+// formatReport renders rep in the named format. parseArgs has already
+// validated the name, so the default arm is unreachable in practice.
+func formatReport(rep *report, format string) ([]byte, error) {
+	switch format {
+	case "json":
+		return formatJSON(rep)
+	case "csv":
+		return formatDelimited(rep, ',')
+	case "tsv":
+		return formatDelimited(rep, '\t')
+	case "html":
+		return formatHTML(rep), nil
+	}
+	return nil, fmt.Errorf("unsupported format %q", format)
+}
+
+// formatJSON writes the report as indented JSON without escaping HTML,
+// so the html field stays readable as tags ("<a href=...>") instead of
+// "\u003ca ...\u003e". Go's json package escapes <, > and & by default.
+func formatJSON(rep *report) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(rep); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// columns are the flat fields the csv, tsv and html formats share, in
+// order. The box is flattened into its five values; attributes are
+// joined into one cell.
+var columns = []string{
+	"index", "tag", "id", "class", "attributes", "text", "html",
+	"line", "path", "box_page", "box_x", "box_y", "box_width", "box_height",
+}
+
+// row flattens one match into the columns above. A missing box leaves
+// the box cells empty.
+func row(m match) []string {
+	cells := []string{
+		strconv.Itoa(m.Index), m.Tag, m.ID, m.Class, attributesText(m.Attributes),
+		m.Text, m.HTML, strconv.Itoa(m.Line), m.Path,
+		"", "", "", "", "",
+	}
+	if m.Box != nil {
+		cells[9] = strconv.Itoa(m.Box.Page)
+		cells[10] = formatNumber(m.Box.X)
+		cells[11] = formatNumber(m.Box.Y)
+		cells[12] = formatNumber(m.Box.Width)
+		cells[13] = formatNumber(m.Box.Height)
+	}
+	return cells
+}
+
+// attributesText joins attributes as "key=value; key=value" in key
+// order, so the flat formats stay deterministic.
+func attributesText(attrs map[string]string) string {
+	keys := make([]string, 0, len(attrs))
+	for k := range attrs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, k+"="+attrs[k])
+	}
+	return strings.Join(parts, "; ")
+}
+
+// formatNumber prints a box coordinate without trailing zeros
+// (6, 30.04, 18.41), matching the JSON report for layout-sized values.
+func formatNumber(v float64) string {
+	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+// formatDelimited writes the header row and one row per match, quoting
+// values that contain the delimiter, a quote or a newline (encoding/csv
+// follows RFC 4180; with a tab delimiter the same quoting applies).
+func formatDelimited(rep *report, comma rune) ([]byte, error) {
+	var buf bytes.Buffer
+	w := csv.NewWriter(&buf)
+	w.Comma = comma
+	if err := w.Write(columns); err != nil {
+		return nil, err
+	}
+	for _, m := range rep.Matches {
+		if err := w.Write(row(m)); err != nil {
+			return nil, err
+		}
+	}
+	w.Flush()
+	if err := w.Error(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// formatHTML writes a standalone HTML document: the selector, input and
+// count, then the matches as a table with the same columns as csv/tsv.
+// Every value is HTML-escaped, so a match's outer HTML shows as text in
+// its cell instead of becoming live markup in the report page.
+func formatHTML(rep *report) []byte {
+	var b strings.Builder
+	b.WriteString("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n")
+	fmt.Fprintf(&b, "<title>asagao query: %s</title>\n", html.EscapeString(rep.Selector))
+	b.WriteString("<style>table{border-collapse:collapse}th,td{border:1px solid #999;padding:2px 6px;text-align:left;vertical-align:top}</style>\n</head>\n<body>\n")
+	fmt.Fprintf(&b, "<h1>asagao query: %s</h1>\n", html.EscapeString(rep.Selector))
+	fmt.Fprintf(&b, "<p>Input: %s<br>Count: %d</p>\n", html.EscapeString(rep.Input), rep.Count)
+	b.WriteString("<table>\n<thead><tr>")
+	for _, c := range columns {
+		fmt.Fprintf(&b, "<th>%s</th>", html.EscapeString(c))
+	}
+	b.WriteString("</tr></thead>\n<tbody>\n")
+	for _, m := range rep.Matches {
+		b.WriteString("<tr>")
+		for _, cell := range row(m) {
+			fmt.Fprintf(&b, "<td>%s</td>", html.EscapeString(cell))
+		}
+		b.WriteString("</tr>\n")
+	}
+	b.WriteString("</tbody>\n</table>\n</body>\n</html>\n")
+	return []byte(b.String())
 }
 
 // query loads the page, settles its scripts and collects the matches. The
