@@ -127,6 +127,9 @@ type layouter struct {
 	// pages grow to cover positioned content.
 	posStack  []*posCtx
 	absRanges [][2]int
+	// vp is the viewport of the document being laid out, taken from
+	// the Computed; viewport units resolve against it.
+	vp css.Viewport
 }
 
 // maxLayoutWork bounds the work one document may cause. Nested tables lay
@@ -170,10 +173,10 @@ func (l *layouter) boxMetrics(st *css.Style, cw float64) boxm {
 	fs := st.FontSize.Value
 	var bm boxm
 	for i := 0; i < 4; i++ {
-		bm.m[i] = st.Margin[i].Resolve(fs, css.RootFontSize, cw)
-		bm.p[i] = max(0, st.Padding[i].Resolve(fs, css.RootFontSize, cw))
+		bm.m[i] = st.Margin[i].ResolveVP(l.vp, fs, css.RootFontSize, cw)
+		bm.p[i] = max(0, st.Padding[i].ResolveVP(l.vp, fs, css.RootFontSize, cw))
 		if s := st.BorderStyle[i]; s != "none" && s != "hidden" && s != "" {
-			bm.b[i] = max(0, st.BorderWidth[i].Resolve(fs, css.RootFontSize, cw))
+			bm.b[i] = max(0, st.BorderWidth[i].ResolveVP(l.vp, fs, css.RootFontSize, cw))
 		}
 	}
 	return bm
@@ -387,11 +390,11 @@ func isFlexDisplay(display string) bool {
 // refer to the box width and Y percentages to the box height. Following CSS
 // (§5.5), if the radii on any side add up to more than that side's length,
 // all radii are scaled down by the same factor.
-func boxRadii(st *css.Style, w, h float64) (rx, ry [4]float64) {
+func boxRadii(vp css.Viewport, st *css.Style, w, h float64) (rx, ry [4]float64) {
 	fs := st.FontSize.Value
 	for i := 0; i < 4; i++ {
-		rx[i] = max(0, st.BorderRadiusX[i].Resolve(fs, css.RootFontSize, w))
-		ry[i] = max(0, st.BorderRadiusY[i].Resolve(fs, css.RootFontSize, h))
+		rx[i] = max(0, st.BorderRadiusX[i].ResolveVP(vp, fs, css.RootFontSize, w))
+		ry[i] = max(0, st.BorderRadiusY[i].ResolveVP(vp, fs, css.RootFontSize, h))
 		if rx[i] == 0 || ry[i] == 0 {
 			// A corner with a zero radius on either axis is square.
 			rx[i], ry[i] = 0, 0
@@ -575,7 +578,7 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	if widthOverride != nil {
 		contentW = *widthOverride
 	} else if st.Width != nil {
-		contentW = st.Width.Resolve(fs, css.RootFontSize, cw)
+		contentW = st.Width.ResolveVP(l.vp, fs, css.RootFontSize, cw)
 	} else {
 		contentW = cw - bm.m[css.Left] - bm.m[css.Right] - bm.hExtra()
 	}
@@ -666,7 +669,7 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 		bottom = top + *heightOverride
 	}
 
-	rx, ry := boxRadii(st, boxW, bottom-boxTop)
+	rx, ry := boxRadii(l.vp, st, boxW, bottom-boxTop)
 	l.finishBackground(n, st, colorSlot, imageSlot, boxX, boxTop, boxW, bottom-boxTop, bm, rx, ry)
 	if legend != nil && bm.b[css.Top] > 0 && !isRounded(rx, ry) {
 		l.drawFieldsetBorders(st, bm, boxX, boxTop, boxW, bottom-boxTop, legendGapX, legendGapW)
@@ -727,14 +730,14 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 // iframeSize returns the content-box size of an <iframe>: the CSS (or
 // width/height attribute) size, or the HTML default of 300x150 px. cw is the
 // width a percentage width refers to.
-func iframeSize(st *css.Style, cw float64) (w, h float64) {
+func iframeSize(vp css.Viewport, st *css.Style, cw float64) (w, h float64) {
 	fs := st.FontSize.Value
 	w, h = 300*0.75, 150*0.75
 	if st.Width != nil {
-		w = st.Width.Resolve(fs, css.RootFontSize, cw)
+		w = st.Width.ResolveVP(vp, fs, css.RootFontSize, cw)
 	}
 	if st.Height != nil {
-		h = st.Height.Resolve(fs, css.RootFontSize, 0)
+		h = st.Height.ResolveVP(vp, fs, css.RootFontSize, 0)
 	}
 	return max(w, 0), max(h, 0)
 }
@@ -750,7 +753,7 @@ func (l *layouter) iframe(n *dom.Node, st *css.Style, x, y, cw float64) float64 
 // iframeW is iframe with an optional flex-resolved content width.
 func (l *layouter) iframeW(n *dom.Node, st *css.Style, x, y, cw float64, widthOverride *float64) float64 {
 	bm := l.boxMetrics(st, cw)
-	contentW, contentH := iframeSize(st, cw)
+	contentW, contentH := iframeSize(l.vp, st, cw)
 	if widthOverride != nil {
 		contentW = max(*widthOverride, 0)
 	}
@@ -775,7 +778,7 @@ func (l *layouter) iframeW(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 			l.err = err
 		}
 	}
-	rx, ry := boxRadii(st, boxW, boxH)
+	rx, ry := boxRadii(l.vp, st, boxW, boxH)
 	l.emitBackground(n, st, boxX, top, boxW, boxH, bm, rx, ry)
 	if fp != nil {
 		ox, oy := boxX+bm.b[css.Left]+bm.p[css.Left], top+bm.b[css.Top]+bm.p[css.Top]

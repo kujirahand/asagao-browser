@@ -53,7 +53,7 @@ func (l *layouter) emitBackground(n *dom.Node, st *css.Style, boxX, boxY, boxW, 
 // image.
 func (l *layouter) imagePrim(st *css.Style, boxX, boxY, boxW, boxH float64, bm boxm, rx, ry [4]float64) (prim, bool) {
 	if st.BackgroundGradient != nil {
-		return gradPrim(st, boxX, boxY, boxW, boxH, bm, rx, ry)
+		return gradPrim(l.vp, st, boxX, boxY, boxW, boxH, bm, rx, ry)
 	}
 	return l.bgPrim(st, boxX, boxY, boxW, boxH, bm, rx, ry)
 }
@@ -76,7 +76,7 @@ func (l *layouter) bgPrim(st *css.Style, boxX, boxY, boxW, boxH float64, bm boxm
 	padY := boxY + bm.b[css.Top]
 	padW := max(boxW-bm.b[css.Left]-bm.b[css.Right], 0)
 	padH := max(boxH-bm.b[css.Top]-bm.b[css.Bottom], 0)
-	tw, th := bgTileSize(st, imgW, imgH, padW, padH)
+	tw, th := bgTileSize(l.vp, st, imgW, imgH, padW, padH)
 	if !(tw > 0) || !(th > 0) {
 		return prim{}, false
 	}
@@ -86,8 +86,8 @@ func (l *layouter) bgPrim(st *css.Style, boxX, boxY, boxW, boxH float64, bm boxm
 		x:    boxX, y: boxY, w: boxW, h: boxH,
 		rx: rx, ry: ry,
 		src: path, dir: l.opt.BaseDir,
-		ox: padX + bgOffset(st.BackgroundPosX, padW, tw, fs),
-		oy: padY + bgOffset(st.BackgroundPosY, padH, th, fs),
+		ox: padX + bgOffset(l.vp, st.BackgroundPosX, padW, tw, fs),
+		oy: padY + bgOffset(l.vp, st.BackgroundPosY, padH, th, fs),
 		tw: tw, th: th,
 		repX: st.BackgroundRepeatX, repY: st.BackgroundRepeatY,
 	}, true
@@ -95,7 +95,7 @@ func (l *layouter) bgPrim(st *css.Style, boxX, boxY, boxW, boxH float64, bm boxm
 
 // bgTileSize resolves background-size against the padding box. auto uses the
 // intrinsic size in points (pixels × 0.75), the same scale as <img>.
-func bgTileSize(st *css.Style, imgW, imgH, areaW, areaH float64) (float64, float64) {
+func bgTileSize(vp css.Viewport, st *css.Style, imgW, imgH, areaW, areaH float64) (float64, float64) {
 	if !(imgW > 0) || !(imgH > 0) {
 		return 0, 0
 	}
@@ -124,10 +124,10 @@ func bgTileSize(st *css.Style, imgW, imgH, areaW, areaH float64) (float64, float
 		wSet := !st.BackgroundSizeWAuto
 		hSet := !st.BackgroundSizeHAuto
 		if wSet {
-			tw = st.BackgroundSizeW.Resolve(fs, css.RootFontSize, areaW)
+			tw = st.BackgroundSizeW.ResolveVP(vp, fs, css.RootFontSize, areaW)
 		}
 		if hSet {
-			th = st.BackgroundSizeH.Resolve(fs, css.RootFontSize, areaH)
+			th = st.BackgroundSizeH.ResolveVP(vp, fs, css.RootFontSize, areaH)
 		}
 		// An explicit zero on either axis paints nothing; the intrinsic
 		// fallback is only for a genuinely auto axis.
@@ -153,9 +153,9 @@ func bgTileSize(st *css.Style, imgW, imgH, areaW, areaH float64) (float64, float
 // formula (area - tile) * p, not a fraction of the area alone, and a
 // calc() with a percentage term resolves its percentage against the same
 // (area - tile) base, as in browsers.
-func bgOffset(l css.Length, area, tile, fontSize float64) float64 {
+func bgOffset(vp css.Viewport, l css.Length, area, tile, fontSize float64) float64 {
 	if l.HasPercent() {
-		return l.Resolve(fontSize, css.RootFontSize, area-tile)
+		return l.ResolveVP(vp, fontSize, css.RootFontSize, area-tile)
 	}
-	return l.Resolve(fontSize, css.RootFontSize, area)
+	return l.ResolveVP(vp, fontSize, css.RootFontSize, area)
 }

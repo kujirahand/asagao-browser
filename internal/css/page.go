@@ -20,6 +20,19 @@ type Page struct {
 	// sides a rule set, so a margin of 0 still counts as specified.
 	Margin    [4]float64
 	MarginSet [4]bool
+	// vp is the viewport of the media environment the rule was
+	// parsed against; its lengths resolve against it.
+	vp Viewport
+}
+
+// viewport returns the page rule's viewport, defaulting to
+// DefaultViewport for rules parsed without an environment
+// (ParsePage, which runs before the environment is fixed).
+func (p *Page) viewport() Viewport {
+	if p.vp == (Viewport{}) {
+		return DefaultViewport()
+	}
+	return p.vp
 }
 
 // merge applies o on top of p. A size in o replaces p's size entirely.
@@ -38,6 +51,9 @@ func ParsePage(stylesheetText []string) Page {
 }
 
 func (p *Page) merge(o Page) {
+	if o.vp != (Viewport{}) {
+		p.vp = o.vp
+	}
 	if o.HasSize {
 		p.HasSize = true
 		p.Name = o.Name
@@ -54,8 +70,13 @@ func (p *Page) merge(o Page) {
 
 // parsePageBody reads the declarations of one @page block. Nested
 // at-rules, including margin boxes such as @top-center, are skipped.
-func parsePageBody(body string) Page {
+// env is the media environment the sheet is parsed against; @page
+// lengths resolve against its viewport.
+func parsePageBody(body string, env *Media) Page {
 	var p Page
+	if env != nil {
+		p.vp = ViewportFromMedia(*env)
+	}
 	s := body
 	for {
 		s = strings.TrimSpace(s)
@@ -168,11 +189,11 @@ func (p *Page) setSize(val string) {
 	p.SizeW, p.SizeH = 0, 0
 	switch len(lengths) {
 	case 1:
-		d := lengths[0].Resolve(RootFontSize, RootFontSize, 0)
+		d := lengths[0].ResolveVP(p.viewport(), RootFontSize, RootFontSize, 0)
 		p.SizeW, p.SizeH = d, d
 	case 2:
-		p.SizeW = lengths[0].Resolve(RootFontSize, RootFontSize, 0)
-		p.SizeH = lengths[1].Resolve(RootFontSize, RootFontSize, 0)
+		p.SizeW = lengths[0].ResolveVP(p.viewport(), RootFontSize, RootFontSize, 0)
+		p.SizeH = lengths[1].ResolveVP(p.viewport(), RootFontSize, RootFontSize, 0)
 	}
 }
 
@@ -200,7 +221,7 @@ func (p *Page) setMargin(val string) {
 		if l.Unit == UnitPercent || l.Unit == UnitCalc { // calc() in @page is not supported
 			return
 		}
-		pt[i] = l.Resolve(RootFontSize, RootFontSize, 0)
+		pt[i] = l.ResolveVP(p.viewport(), RootFontSize, RootFontSize, 0)
 	}
 	for i := range pt {
 		p.Margin[i] = pt[i]
@@ -219,6 +240,6 @@ func (p *Page) setMarginSide(side int, val string) {
 	if !ok || l.Unit == UnitPercent || l.Unit == UnitCalc { // calc() in @page is not supported
 		return
 	}
-	p.Margin[side] = l.Resolve(RootFontSize, RootFontSize, 0)
+	p.Margin[side] = l.ResolveVP(p.viewport(), RootFontSize, RootFontSize, 0)
 	p.MarginSet[side] = true
 }

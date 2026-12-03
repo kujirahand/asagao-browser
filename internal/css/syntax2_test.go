@@ -156,8 +156,7 @@ func TestSyntax2CurrentColor(t *testing.T) {
 }
 
 func TestSyntax2NewUnits(t *testing.T) {
-	SetViewport(800, 600)
-	t.Cleanup(func() { SetViewport(0, 0) })
+	vp := Viewport{W: 600, H: 450} // 800x600 px
 	const fs, root, base = 10.0, 12.0, 200.0
 	tests := []struct {
 		in   string
@@ -180,7 +179,7 @@ func TestSyntax2NewUnits(t *testing.T) {
 			t.Errorf("ParseLength(%q) failed", tt.in)
 			continue
 		}
-		if got := l.Resolve(fs, root, base); !near(got, tt.want) {
+		if got := l.ResolveVP(vp, fs, root, base); !near(got, tt.want) {
 			t.Errorf("%q resolved to %v, want %v", tt.in, got, tt.want)
 		}
 	}
@@ -202,8 +201,7 @@ func TestSyntax2NewUnits(t *testing.T) {
 }
 
 func TestSyntax2MinMaxClamp(t *testing.T) {
-	SetViewport(800, 600)
-	t.Cleanup(func() { SetViewport(0, 0) })
+	vp := Viewport{W: 600, H: 450} // 800x600 px
 	const fs, root, base = 10.0, 12.0, 200.0
 	tests := []struct {
 		in   string
@@ -230,7 +228,7 @@ func TestSyntax2MinMaxClamp(t *testing.T) {
 			t.Errorf("ParseLength(%q) = %+v, want UnitMath", tt.in, l)
 			continue
 		}
-		if got := l.Resolve(fs, root, base); !near(got, tt.want) {
+		if got := l.ResolveVP(vp, fs, root, base); !near(got, tt.want) {
 			t.Errorf("%q resolved to %v, want %v", tt.in, got, tt.want)
 		}
 	}
@@ -268,26 +266,25 @@ func TestSyntax2UnitsThroughComputeStyles(t *testing.T) {
 		t.Fatal(err)
 	}
 	styles := ComputeStylesOpts(doc, SheetsOf(doc.StylesheetText), nil, ComputeOptions{Media: Media{Type: "screen", Width: 1000, Height: 500}})
-	t.Cleanup(func() { SetViewport(0, 0) })
 	s := styles.Style(find(doc.Body, "p"))
 	if !near(s.FontSize.Value, 37.5) {
 		t.Errorf("font-size: 5vw = %v pt, want 37.5 (1000px wide viewport)", s.FontSize.Value)
 	}
-	if s.Width == nil || !near(s.Width.Resolve(s.FontSize.Value, RootFontSize, 200), 200) || !near(s.Width.Resolve(s.FontSize.Value, RootFontSize, 500), 300) {
+	if s.Width == nil || !near(s.Width.ResolveVP(styles.Viewport(), s.FontSize.Value, RootFontSize, 200), 200) || !near(s.Width.ResolveVP(styles.Viewport(), s.FontSize.Value, RootFontSize, 500), 300) {
 		t.Errorf("width: min(100%%, 300pt) = %+v", s.Width)
 	}
-	if s.Height == nil || !near(s.Height.Resolve(s.FontSize.Value, RootFontSize, 0), 187.5) {
+	if s.Height == nil || !near(s.Height.ResolveVP(styles.Viewport(), s.FontSize.Value, RootFontSize, 0), 187.5) {
 		t.Errorf("height: 50vh = %+v, want 187.5pt (500px tall viewport)", s.Height)
 	}
 	// 2vw = 15pt lies inside the clamp range.
-	if got := s.Margin[Left].Resolve(s.FontSize.Value, RootFontSize, 0); !near(got, 15) {
+	if got := s.Margin[Left].ResolveVP(styles.Viewport(), s.FontSize.Value, RootFontSize, 0); !near(got, 15) {
 		t.Errorf("margin-left: clamp(10pt, 2vw, 20pt) = %v, want 15", got)
 	}
 	// A different viewport changes the result.
 	styles = ComputeStylesOpts(doc, SheetsOf(doc.StylesheetText), nil, ComputeOptions{Media: Media{Type: "screen", Width: 400, Height: 500}})
 	s = styles.Style(find(doc.Body, "p"))
-	if !near(s.FontSize.Value, 15) || !near(s.Margin[Left].Resolve(s.FontSize.Value, RootFontSize, 0), 10) {
-		t.Errorf("400px viewport: font-size %v, margin-left %v; want 15 and 10 (clamped)", s.FontSize.Value, s.Margin[Left].Resolve(s.FontSize.Value, RootFontSize, 0))
+	if !near(s.FontSize.Value, 15) || !near(s.Margin[Left].ResolveVP(styles.Viewport(), s.FontSize.Value, RootFontSize, 0), 10) {
+		t.Errorf("400px viewport: font-size %v, margin-left %v; want 15 and 10 (clamped)", s.FontSize.Value, s.Margin[Left].ResolveVP(styles.Viewport(), s.FontSize.Value, RootFontSize, 0))
 	}
 	// A negative min() cannot slip past the width guard.
 	s = varStyle(t, `<style>p { width: min(-1px, 5px) }</style><p>x</p>`)

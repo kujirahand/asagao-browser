@@ -248,10 +248,10 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 			c.lines = c.lines[:rows]
 		}
 	}
-	if w, ok := usedLength(st.Width, fs, cw, true); ok {
+	if w, ok := usedLength(l.vp, st.Width, fs, cw, true); ok {
 		c.w = w
 	}
-	if h, ok := usedLength(st.Height, fs, 0, false); ok {
+	if h, ok := usedLength(l.vp, st.Height, fs, 0, false); ok {
 		c.h = h
 	}
 	return c

@@ -70,8 +70,8 @@ func (l *layouter) flexContent(n *dom.Node, st *css.Style, x, y, cw float64) flo
 	// which puts the first item at the right without reversing.
 	items := l.flexItems(n, st, x, y, cw)
 	fs := st.FontSize.Value
-	colGap := st.ColumnGap.Resolve(fs, css.RootFontSize, cw)
-	rowGap := st.RowGap.Resolve(fs, css.RootFontSize, cw)
+	colGap := st.ColumnGap.ResolveVP(l.vp, fs, css.RootFontSize, cw)
+	rowGap := st.RowGap.ResolveVP(l.vp, fs, css.RootFontSize, cw)
 	lines := flexLines(items, st.FlexWrap, cw, colGap)
 	if st.FlexWrap == "wrap-reverse" {
 		for i, j := 0, len(lines)-1; i < j; i, j = i+1, j-1 {
@@ -114,12 +114,12 @@ func (l *layouter) flexColumn(n *dom.Node, st *css.Style, x, y, cw float64) floa
 	items := l.flexItems(n, st, x, y, cw)
 	rev := st.FlexDirection == "column-reverse"
 	fs := st.FontSize.Value
-	rowGap := st.RowGap.Resolve(fs, css.RootFontSize, cw)
+	rowGap := st.RowGap.ResolveVP(l.vp, fs, css.RootFontSize, cw)
 
 	// The container's content height, when definite.
 	defH, hasH := 0.0, false
 	if st.Height != nil && !st.Height.HasPercent() {
-		defH, hasH = max(st.Height.Resolve(fs, css.RootFontSize, 0), 0), true
+		defH, hasH = max(st.Height.ResolveVP(l.vp, fs, css.RootFontSize, 0), 0), true
 	}
 
 	// Cross axis first (widths), then measure natural heights and
@@ -133,7 +133,7 @@ func (l *layouter) flexColumn(n *dom.Node, st *css.Style, x, y, cw float64) floa
 		avail := max(cw-it.bm.m[css.Left]-it.bm.m[css.Right]-it.bm.hExtra(), 0)
 		switch {
 		case it.node != nil && it.st.Width != nil:
-			it.w = it.st.Width.Resolve(it.st.FontSize.Value, css.RootFontSize, cw)
+			it.w = it.st.Width.ResolveVP(l.vp, it.st.FontSize.Value, css.RootFontSize, cw)
 		case align == "stretch":
 			it.w = avail
 		default:
@@ -152,10 +152,10 @@ func (l *layouter) flexColumn(n *dom.Node, st *css.Style, x, y, cw float64) floa
 		if b := it.st.FlexBasis; b != nil {
 			if b.HasPercent() {
 				if hasH {
-					bases[i] = max(b.Resolve(it.st.FontSize.Value, css.RootFontSize, defH), 0)
+					bases[i] = max(b.ResolveVP(l.vp, it.st.FontSize.Value, css.RootFontSize, defH), 0)
 				}
 			} else {
-				bases[i] = max(b.Resolve(it.st.FontSize.Value, css.RootFontSize, cw), 0)
+				bases[i] = max(b.ResolveVP(l.vp, it.st.FontSize.Value, css.RootFontSize, cw), 0)
 			}
 		}
 	}
@@ -395,12 +395,12 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, x, y, cw float64) []*fl
 		it.maxW = mx
 		switch {
 		case cs.FlexBasis != nil:
-			it.basis = cs.FlexBasis.Resolve(fs, css.RootFontSize, cw)
+			it.basis = cs.FlexBasis.ResolveVP(l.vp, fs, css.RootFontSize, cw)
 		case cs.FlexBasisContent:
 			// flex-basis: content — the content size, ignoring width.
 			it.basis = mx
 		case cs.Width != nil:
-			it.basis = cs.Width.Resolve(fs, css.RootFontSize, cw)
+			it.basis = cs.Width.ResolveVP(l.vp, fs, css.RootFontSize, cw)
 		default:
 			it.basis = mx
 		}
