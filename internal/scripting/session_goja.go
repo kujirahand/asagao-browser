@@ -180,7 +180,7 @@ func (s *gojaSession) install() {
 	vm.Set("console", console)
 	s.b = installDocument(vm, s.doc, func(o *goja.Object, n *dom.Node) {
 		s.addEventMethods(o, n)
-		s.addClickHandler(o, n)
+		s.addEventHandlers(o, n)
 		s.addDisclosureMembers(o, n)
 		s.addRangeMembers(o, n)
 		s.addCanvasMembers(o, n)
@@ -314,40 +314,44 @@ func (s *gojaSession) install() {
 	vm.Set("clearInterval", vm.Get("clearTimeout"))
 }
 
-// addClickHandler exposes both the onclick content attribute and property.
-func (s *gojaSession) addClickHandler(o *goja.Object, n *dom.Node) {
-	var value goja.Value = goja.Null()
-	var source string
-	var fromProperty bool
-	getter := func() goja.Value {
-		if fromProperty {
+// addEventHandlers exposes common inline event handler content attributes
+// and properties (onclick, oninput, onchange, onsubmit).
+func (s *gojaSession) addEventHandlers(o *goja.Object, n *dom.Node) {
+	for _, prop := range []string{"onclick", "oninput", "onchange", "onsubmit"} {
+		prop := prop
+		var value goja.Value = goja.Null()
+		var source string
+		var fromProperty bool
+		getter := func() goja.Value {
+			if fromProperty {
+				return value
+			}
+			text, ok := n.Attr[prop]
+			if !ok {
+				return goja.Null()
+			}
+			if value == nil || goja.IsNull(value) || source != text {
+				source = text
+				v, err := s.vm.RunString("(function(event){\n" + text + "\n})")
+				if err != nil {
+					s.log("error", prop+": "+formatJSError(err))
+					value = goja.Null()
+				} else {
+					value = v
+				}
+			}
 			return value
 		}
-		text, ok := n.Attr["onclick"]
-		if !ok {
-			return goja.Null()
-		}
-		if value == nil || goja.IsNull(value) || source != text {
-			source = text
-			v, err := s.vm.RunString("(function(event){\n" + text + "\n})")
-			if err != nil {
-				s.log("error", "onclick: "+formatJSError(err))
-				value = goja.Null()
-			} else {
+		setter := func(v goja.Value) {
+			fromProperty = true
+			if _, ok := goja.AssertFunction(v); ok {
 				value = v
+			} else {
+				value = goja.Null()
 			}
 		}
-		return value
+		_ = o.DefineAccessorProperty(prop, s.vm.ToValue(getter), s.vm.ToValue(setter), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	}
-	setter := func(v goja.Value) {
-		fromProperty = true
-		if _, ok := goja.AssertFunction(v); ok {
-			value = v
-		} else {
-			value = goja.Null()
-		}
-	}
-	_ = o.DefineAccessorProperty("onclick", s.vm.ToValue(getter), s.vm.ToValue(setter), goja.FLAG_TRUE, goja.FLAG_TRUE)
 }
 
 // addEventMethods gives o (the JS object of n, or of document when n is
@@ -786,12 +790,13 @@ func (s *gojaSession) fireProps(typ string, n *dom.Node, ran, prevented *bool, b
 				return
 			}
 		}
-		if typ == "click" && t != s.winNode && t != s.docNode {
-			if fn, ok := goja.AssertFunction(cur.ToObject(vm).Get("onclick")); ok {
+		if (typ == "click" || typ == "input" || typ == "change" || typ == "submit") && t != s.winNode && t != s.docNode {
+			prop := "on" + typ
+			if fn, ok := goja.AssertFunction(cur.ToObject(vm).Get(prop)); ok {
 				*ran = true
 				result, err := fn(cur, ev)
 				if err != nil {
-					s.log("error", "onclick: "+formatJSError(err))
+					s.log("error", prop+": "+formatJSError(err))
 					if _, interrupted := err.(*goja.InterruptedError); interrupted {
 						return
 					}

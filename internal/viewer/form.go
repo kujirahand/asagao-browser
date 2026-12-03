@@ -36,8 +36,7 @@ type controlWidget struct {
 	page   int
 	ctrl   hlayout.Control
 	ed     *widget.Editor
-	init   string // 文書が持っていた初期値。変更の検出に使う
-	logged string // 最後に EDIT として出力した内容。初期値の SetText が出す変更イベントを抑える
+	logged string // エディターに反映済みの値。プログラムからの SetText が出す変更イベントを抑える
 }
 
 // buildControlWidgets は全ページの Controls から、EditorBacked な部品の
@@ -54,16 +53,9 @@ func buildControlWidgets(doc *giobackend.Document) []*controlWidget {
 			if c.Kind == "password" {
 				ed.Mask = '•'
 			}
-			var init string
-			if c.Kind == "textarea" {
-				// 開始タグ直後の改行1つは HTML パーサーが取り除き済み
-				// （internal/form の送信側と同じ値になる）。
-				init = nodeText(c.Node)
-			} else {
-				init = c.Node.Attr["value"]
-			}
+			init := form.ControlValue(c.Node)
 			ed.SetText(init)
-			out = append(out, &controlWidget{page: pi, ctrl: c, ed: ed, init: init, logged: init})
+			out = append(out, &controlWidget{page: pi, ctrl: c, ed: ed, logged: init})
 		}
 	}
 	return out
@@ -85,7 +77,8 @@ func nodeText(n *dom.Node) string {
 	return sb.String()
 }
 
-// pollEdits は各 Editor のイベントを処理し、内容が変わったら1行出力します。
+// pollEdits は各 Editor のイベントを処理し、内容が変わったら DOM へ反映して
+// input イベントを配送します。
 func (st *browserState) pollEdits(gtx layout.Context) {
 	for _, w := range st.widgets {
 		for {
@@ -96,11 +89,23 @@ func (st *browserState) pollEdits(gtx layout.Context) {
 			if _, ok := ev.(widget.ChangeEvent); ok {
 				if v := w.ed.Text(); v != w.logged {
 					w.logged = v
-					fmt.Printf("EDIT name=%q value=%q\n", w.ctrl.Node.Attr["name"], v)
+					st.syncControlValue(w, v)
 				}
 			}
 		}
 	}
+}
+
+func (st *browserState) syncControlValue(w *controlWidget, v string) {
+	if st.page.parsed != nil {
+		sess := st.page.parsed.Session
+		sess.Sync(func() {
+			w.ctrl.Node.FormValue = &v
+			sess.DispatchEvent("input", w.ctrl.Node)
+		})
+		return
+	}
+	w.ctrl.Node.FormValue = &v
 }
 
 // layoutControls は page 番号のページの入力部品を描きます。ページ座標系（pt）に
@@ -222,10 +227,31 @@ func (st *browserState) pollChecks(gtx layout.Context) {
 					continue
 				}
 			}
-			st.checks.Click(c.ctrl.Node)
+			st.toggleCheck(c.ctrl.Node)
 			fmt.Printf("CHECK name=%q value=%q checked=%v\n", c.ctrl.Node.Attr["name"], c.ctrl.Node.Attr["value"], st.checks.Checked(c.ctrl.Node))
 		}
 	}
+}
+
+// toggleCheck publishes the live checkedness before notifying the script.
+func (st *browserState) toggleCheck(n *dom.Node) {
+	update := func() {
+		st.checks = form.NewState(st.page.doc.DOM)
+		st.checks.Click(n)
+	}
+	if st.page.parsed == nil {
+		update()
+		return
+	}
+	sess := st.page.parsed.Session
+	sess.Sync(func() {
+		before := form.Checked(n)
+		update()
+		if st.checks.Checked(n) != before {
+			sess.DispatchEvent("input", n)
+			sess.DispatchEvent("change", n)
+		}
+	})
 }
 
 // ctrlDark はエンジンの ctrlDarkColor（rgb 0.25）と同じ色です。
@@ -299,12 +325,12 @@ func editorMaterials(ops *op.Ops) (textM, selectM op.CallOp) {
 	return
 }
 
-// collectEdits は、内容が初期値から変わったテキスト部品を form.Edits にまとめます。
+// collectEdits は、DOM にまだ同期していないテキスト部品を form.Edits にまとめます。
 // 送信時（F-5）に使います。
 func (st *browserState) collectEdits() *form.Edits {
 	e := &form.Edits{Value: map[*dom.Node]string{}}
 	for _, w := range st.widgets {
-		if v := w.ed.Text(); v != w.init {
+		if v := w.ed.Text(); v != w.logged {
 			e.Value[w.ctrl.Node] = v
 		}
 	}
@@ -637,7 +663,7 @@ func (st *browserState) activateLabeled(gtx layout.Context, target *dom.Node) (n
 				return netload.Request{}, false
 			}
 		}
-		st.checks.Click(target)
+		st.toggleCheck(target)
 		fmt.Printf("CHECK name=%q value=%q checked=%v\n", target.Attr["name"], target.Attr["value"], st.checks.Checked(target))
 	case form.IsSubmitButton(target):
 		return st.trySubmit(target, image.Point{})

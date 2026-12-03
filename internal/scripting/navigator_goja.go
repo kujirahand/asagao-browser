@@ -58,6 +58,26 @@ func (s *gojaSession) installNavigator() {
 		return vm.ToValue(false)
 	})
 
+	clipboardText := ""
+	cb := vm.NewObject()
+	cb.Set("writeText", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) > 0 {
+			clipboardText = call.Argument(0).String()
+		} else {
+			clipboardText = ""
+		}
+		p, resolve, _ := vm.NewPromise()
+		_ = resolve(goja.Undefined())
+		return vm.ToValue(p)
+	})
+	cb.Set("readText", func(call goja.FunctionCall) goja.Value {
+		p, resolve, _ := vm.NewPromise()
+		_ = resolve(vm.ToValue(clipboardText))
+		return vm.ToValue(p)
+	})
+	nav.DefineAccessorProperty("clipboard", vm.ToValue(func() goja.Value { return cb }),
+		nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+
 	vm.GlobalObject().DefineAccessorProperty("navigator", vm.ToValue(func() goja.Value { return nav }),
 		nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 }

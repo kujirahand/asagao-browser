@@ -619,25 +619,48 @@ func (st *browserState) relayout() {
 	if st.page.parsed == nil {
 		return
 	}
-	texts := map[*dom.Node]string{}
+	var openSelect *dom.Node
+	if st.open != nil {
+		openSelect = st.open.ctrl.Node
+	}
+	prev := map[*dom.Node]*controlWidget{}
 	for _, cw := range st.widgets {
-		texts[cw.ctrl.Node] = cw.ed.Text()
+		prev[cw.ctrl.Node] = cw
 	}
 	var doc *giobackend.Document
 	var err error
-	st.page.parsed.Session.Sync(func() { doc, err = renderer.Layout(st.page.parsed) })
-	st.jobsLaidOut = st.page.parsed.Session.JobsDone()
+	st.page.parsed.Session.Sync(func() {
+		doc, err = renderer.Layout(st.page.parsed)
+		if err == nil {
+			st.page.doc = doc
+			st.page.clicks = buildLinkClicks(doc)
+			st.checks = form.NewState(doc.DOM)
+			st.rebuild()
+			for _, sw := range st.selects {
+				if sw.ctrl.Node == openSelect {
+					st.openSelect(sw)
+					break
+				}
+			}
+		}
+		st.jobsLaidOut = st.page.parsed.Session.JobsDone()
+	})
 	if err != nil {
 		fmt.Printf("RELAYOUT FAILED: %v\n", err)
 		return
 	}
-	st.page.doc = doc
-	st.page.clicks = buildLinkClicks(doc)
-	st.rebuild()
 	for _, cw := range st.widgets {
-		if t, ok := texts[cw.ctrl.Node]; ok && t != cw.init {
-			cw.ed.SetText(t)
-			cw.logged = t
+		old, ok := prev[cw.ctrl.Node]
+		if !ok || old.ctrl.Kind != cw.ctrl.Kind {
+			continue
+		}
+		domVal := cw.logged
+		cw.ed = old.ed
+		if domVal != old.logged {
+			cw.ed.SetText(domVal)
+			cw.logged = domVal
+		} else {
+			cw.logged = old.logged
 		}
 	}
 	fmt.Printf("RELAYOUT (JS)\n")
@@ -907,6 +930,7 @@ func run(w *app.Window, first loadedPage) error {
 					}
 				}
 			}
+			st.pollEdits(gtx)
 			// checkbox / radio のクリック処理
 			st.pollChecks(gtx)
 			st.pollButtons(gtx)
@@ -963,7 +987,6 @@ func run(w *app.Window, first loadedPage) error {
 				}
 			}
 			st.pollSelects(gtx)
-			st.pollEdits(gtx)
 			for _, sw := range st.selects {
 				sw.vis = false
 			}

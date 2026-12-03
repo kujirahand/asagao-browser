@@ -23,6 +23,12 @@ type Node struct {
 	// node has the line of its parent. 0 means unknown, as for nodes the
 	// parser added or a script created.
 	Line int
+	// FormValue is the current value of an edited input or textarea. A nil
+	// pointer means the current value still follows the markup default.
+	FormValue *string
+	// FormSelected and FormChecked override the corresponding markup defaults.
+	FormSelected *bool
+	FormChecked  *bool
 }
 
 // IsText reports whether n is a text node.

@@ -653,6 +653,14 @@ asagao query [flags] -i input selector
 - **フラグ。** `-i` 入力（位置引数の代わり）、`-o` 出力（`-` は標準出力）、`-format`（上記）、`-js` / `-nojs`、`-timeout` と `-settle`（`asagao render` と同じ落ち着き判定）。
 - **終了コード。** セレクタが 1 件以上に一致すれば `0`、一致がなければ `1`（選んだ形式でレポートは出力されます）、引数エラー（入力なし、不正なセレクタ、読めない入力、不正な `-format`）は `2`。
 
+### スクリプト: フォーム部品
+
+`asagao_js` ビルドタグ付きでは、テキスト入力とテキストエリアの現在値を `value` で、HTML 上の初期値を `defaultValue` で読み書きできます。チェックボックスとラジオボタンの `checked`、option の `selected`、select の `value` は部品の現在の状態を返します。一致する option がない値を select に設定すると、選択が解除されます。
+
+要素の属性とプロパティでインラインハンドラー `onclick`、`oninput`、`onchange`、`onsubmit` を指定できます。ビューアでテキストを編集すると `input`、チェックボックス・ラジオボタン・select の状態を変更すると `input` と `change` が発生します。フォーム送信には submit ハンドラー実行後の状態を使います。
+
+`innerText` は DOM のテキストを読み書きします。スクロールメソッドは互換用のスタブで、`elementFromPoint` は `null` を返し、`navigator.clipboard` は現在の JavaScript セッション内だけにテキストを保存します。
+
 ### スクリプト: Canvas 2D
 
 `asagao_js` ビルドタグ付きでは、`<canvas>` と Canvas 2D API は次のように動作します（段階 1・2）。スクリプトが無効（タグなし、または `-nojs`）のときの canvas は空白の領域です。

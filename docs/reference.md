@@ -653,6 +653,14 @@ asagao query [flags] -i input selector
 - **Flags.** `-i` input (alternative to the positional input), `-o` output (`-` is standard output), `-format` (above), `-js` / `-nojs`, `-timeout` and `-settle` (the same settle rule as `asagao render`).
 - **Exit codes.** `0` when the selector matched at least one element; `1` when it matched nothing (the report is still written, in the chosen format); `2` for a usage error (missing input, invalid selector, unreadable input, invalid `-format`).
 
+### Scripting: form controls
+
+With the `asagao_js` build tag, JavaScript can read and write the current values of text inputs and textareas through `value`, and their markup defaults through `defaultValue`. Checkbox and radio `checked`, option `selected`, and select `value` expose the current control state. Setting a select value with no matching option clears its selection.
+
+Element attributes and properties support inline `onclick`, `oninput`, `onchange`, and `onsubmit` handlers. Viewer text edits deliver `input`, and changes to checkbox, radio, or select state deliver `input` and `change`. Form submission uses the control state after the submit handler runs.
+
+`innerText` reads and writes DOM text. The scroll methods are compatibility stubs, `elementFromPoint` returns `null`, and `navigator.clipboard` stores text in the current JavaScript session only.
+
 ### Scripting: Canvas 2D
 
 With the `asagao_js` build tag, `<canvas>` and the Canvas 2D API work as follows (stages 1 and 2). Without scripting (no tag, or `-nojs`) a canvas is a blank box.

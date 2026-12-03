@@ -59,6 +59,9 @@ func (st *browserState) submitRequest(btn *dom.Node, click image.Point) (netload
 		return netload.Request{}, fmt.Errorf("%w: button has no form", errUnsupportedSubmit)
 	}
 	edits := st.collectEdits()
+	// Live checkbox and select state is already stored on the DOM. The
+	// widget snapshot can be stale after a click or submit handler runs.
+	edits.Checked, edits.Selected = nil, nil
 	if btn.Tag == "input" && strings.EqualFold(strings.TrimSpace(btn.Attr["type"]), "image") {
 		edits.Click = map[*dom.Node]form.Point{btn: {X: click.X, Y: click.Y}}
 	}

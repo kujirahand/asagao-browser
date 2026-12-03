@@ -121,17 +121,6 @@ func meterLevel(value, low, high, optimum float64) int {
 	return 1
 }
 
-// rawText is the direct text of n with line structure kept (textarea).
-func rawText(n *dom.Node) string {
-	var sb strings.Builder
-	for _, c := range n.Children {
-		if c.IsText() {
-			sb.WriteString(c.Text)
-		}
-	}
-	return strings.ReplaceAll(strings.ReplaceAll(sb.String(), "\r\n", "\n"), "\r", "\n")
-}
-
 // controlBox sizes the form control n, or returns nil for one that is not
 // drawn (input type=hidden). A CSS width or height overrides the default.
 func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
@@ -146,7 +135,7 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 		if typ == "" {
 			c.kindName = "text"
 		}
-		_, checked := n.Attr["checked"]
+		checked := form.Checked(n)
 		switch typ {
 		case "hidden":
 			return nil
@@ -179,7 +168,7 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 			c.w, c.h = 160, 16
 		default:
 			c.kind = ctrlText
-			c.label = n.Attr["value"]
+			c.label = form.ControlValue(n)
 			if typ == "password" {
 				c.label = strings.Repeat("•", len([]rune(c.label)))
 			}
@@ -237,8 +226,9 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 	case "textarea":
 		c.kindName = "textarea"
 		c.kind = ctrlTextarea
-		c.lines = strings.Split(strings.TrimPrefix(rawText(n), "\n"), "\n")
-		if ph := n.Attr["placeholder"]; ph != "" && strings.TrimSpace(rawText(n)) == "" {
+		v := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(form.ControlValue(n))
+		c.lines = strings.Split(v, "\n")
+		if ph := n.Attr["placeholder"]; ph != "" && v == "" {
 			c.lines, c.hint = []string{ph}, true
 		}
 		rows := attrInt(n, "rows", 2)
@@ -270,35 +260,12 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 	return c
 }
 
-// selectedOption returns the text of the selected <option>, or of the first.
+// selectedOption returns the label of the first currently selected option.
 func selectedOption(n *dom.Node) string {
-	var first, pick *dom.Node
-	var walk func(n *dom.Node)
-	walk = func(n *dom.Node) {
-		for _, c := range n.Children {
-			if c.IsText() {
-				continue
-			}
-			if c.Tag == "option" {
-				if first == nil {
-					first = c
-				}
-				if _, ok := c.Attr["selected"]; ok && pick == nil {
-					pick = c
-				}
-				continue
-			}
-			walk(c)
-		}
+	if opts := form.SelectedOptions(n); len(opts) > 0 {
+		return nodeText(opts[0])
 	}
-	walk(n)
-	if pick == nil {
-		pick = first
-	}
-	if pick == nil {
-		return ""
-	}
-	return nodeText(pick)
+	return ""
 }
 
 // clipText cuts s so that it fits in maxW.
