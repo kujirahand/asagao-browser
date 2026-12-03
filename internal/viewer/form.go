@@ -28,6 +28,7 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/giobackend"
 	hlayout "github.com/kujirahand/asagao-browser/internal/layout"
 	"github.com/kujirahand/asagao-browser/internal/netload"
+	"github.com/kujirahand/asagao-browser/internal/scripting"
 )
 
 // controlWidget は、エンジンの静的描画の代わりに Gio の Editor で置き換える
@@ -37,6 +38,11 @@ type controlWidget struct {
 	ctrl   hlayout.Control
 	ed     *widget.Editor
 	logged string // エディターに反映済みの値。プログラムからの SetText が出す変更イベントを抑える
+	// フォーカス同期 (Issue #286): Gio Editor のフォーカス状態と
+	// スクリプトの focus / blur を対応させるための前回状態と、
+	// フォーカスを得た時点の値（blur 時の change 判定に使う）。
+	wasFocused bool
+	focusValue string
 }
 
 // buildControlWidgets は全ページの Controls から、EditorBacked な部品の
@@ -81,7 +87,9 @@ func nodeText(n *dom.Node) string {
 }
 
 // pollEdits は各 Editor のイベントを処理し、内容が変わったら DOM へ反映して
-// input イベントを配送します。
+// input イベントを配送します。あわせて Editor のフォーカスの出入りを
+// スクリプトの focus / blur（と、値が変わっていれば change）に同期します
+// (Issue #286)。
 func (st *browserState) pollEdits(gtx layout.Context) {
 	for _, w := range st.widgets {
 		for {
@@ -96,6 +104,35 @@ func (st *browserState) pollEdits(gtx layout.Context) {
 				}
 			}
 		}
+		st.syncEditorFocus(gtx, w)
+	}
+}
+
+// syncEditorFocus は Editor のフォーカス遷移をスクリプト側へ伝えます。
+// フォーカスを得たら focus / focusin を、失ったら blur / focusout を
+// 配送し、フォーカス中に値が変わっていれば change も配送します。
+func (st *browserState) syncEditorFocus(gtx layout.Context, w *controlWidget) {
+	focused := gtx.Focused(w.ed)
+	if focused == w.wasFocused {
+		return
+	}
+	w.wasFocused = focused
+	if st.page.parsed == nil {
+		return
+	}
+	sess := st.page.parsed.Session
+	if focused {
+		w.focusValue = w.ed.Text()
+		sess.FocusElement(w.ctrl.Node)
+		st.focusNode = w.ctrl.Node
+		return
+	}
+	if st.focusNode == w.ctrl.Node {
+		st.focusNode = nil
+	}
+	sess.BlurElement(w.ctrl.Node)
+	if v := w.ed.Text(); v != w.focusValue {
+		sess.DispatchEvent("change", w.ctrl.Node)
 	}
 }
 
@@ -657,6 +694,10 @@ func (st *browserState) pollLabels(gtx layout.Context) (netload.Request, bool) {
 // activateLabeled は label のクリックで部品 target を操作します。送信になるときは
 // その Request を返します。
 func (st *browserState) activateLabeled(gtx layout.Context, target *dom.Node) (netload.Request, bool) {
+	// A label activation also focuses the labeled control (Issue #286).
+	if scripting.IsFocusable(target) {
+		st.moveScriptFocus(target)
+	}
 	typ := strings.ToLower(strings.TrimSpace(target.Attr["type"]))
 	switch {
 	case target.Tag == "input" && (typ == "checkbox" || typ == "radio"):

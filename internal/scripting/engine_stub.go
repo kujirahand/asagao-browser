@@ -38,14 +38,22 @@ func (stubSession) eval(string, string) (string, bool, error) {
 func (stubSession) dispatchClick(*dom.Node) (bool, bool)         { return false, false }
 func (stubSession) dispatchSubmit(*dom.Node) bool                { return false }
 func (stubSession) dispatchEvent(string, *dom.Node) (bool, bool) { return false, false }
-func (stubSession) dispatchToggle(*dom.Node, bool)               {}
-func (stubSession) close()                                       {}
-func (stubSession) setOnJobDone(func())                          {}
-func (stubSession) setOnNavigate(func(string, bool, bool))       {}
-func (stubSession) setOnSameDocNavigate(func(SameDocNavigation)) {}
-func (stubSession) traverseHistory(int) bool                     { return false }
-func (stubSession) setHTTPClient(*http.Client)                   {}
-func (stubSession) setBaseDir(string)                            {}
-func (stubSession) setGeometry(func(*dom.Node) Geometry)         {}
-func (stubSession) sync(fn func())                               { fn() }
-func (stubSession) jobsDone() int64                              { return 0 }
+func (stubSession) dispatchMouse(string, *dom.Node, MouseData) (bool, bool) {
+	return false, false
+}
+func (stubSession) dispatchKey(string, *dom.Node, KeyData) (bool, bool) { return false, false }
+func (stubSession) focusElement(*dom.Node) bool                         { return false }
+func (stubSession) blurElement(*dom.Node)                               {}
+func (stubSession) focusedElement() *dom.Node                           { return nil }
+func (stubSession) setControlValue(*dom.Node, string, bool, bool)       {}
+func (stubSession) dispatchToggle(*dom.Node, bool)                      {}
+func (stubSession) close()                                              {}
+func (stubSession) setOnJobDone(func())                                 {}
+func (stubSession) setOnNavigate(func(string, bool, bool))              {}
+func (stubSession) setOnSameDocNavigate(func(SameDocNavigation))        {}
+func (stubSession) traverseHistory(int) bool                            { return false }
+func (stubSession) setHTTPClient(*http.Client)                          {}
+func (stubSession) setBaseDir(string)                                   {}
+func (stubSession) setGeometry(func(*dom.Node) Geometry)                {}
+func (stubSession) sync(fn func())                                      { fn() }
+func (stubSession) jobsDone() int64                                     { return 0 }

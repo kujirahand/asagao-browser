@@ -263,7 +263,7 @@ input[type="text"] { width: 320px; }
 
 type bookmarksPageStrings struct {
 	lang, heading, empty, del, edit, save, noAPI string
-	addHeading, add, titlePh                      string
+	addHeading, add, titlePh                     string
 }
 
 func bookmarksPageText() bookmarksPageStrings {

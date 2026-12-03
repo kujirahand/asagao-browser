@@ -87,24 +87,31 @@ type gojaSession struct {
 	// features already warned about, drawImage sources decoded by src (nil
 	// when it failed), the interface prototypes, and the directory local
 	// <img> files are read from.
-	canvases     map[*dom.Node]*canvas2d
-	canvasCtx    map[*dom.Node]*goja.Object
-	canvasWarned map[string]bool
-	canvasImgs   map[string]*image.RGBA
+	canvases       map[*dom.Node]*canvas2d
+	canvasCtx      map[*dom.Node]*goja.Object
+	canvasWarned   map[string]bool
+	canvasImgs     map[string]*image.RGBA
 	ctxProto       *goja.Object
 	imgDataProto   *goja.Object
 	gradProto      *goja.Object
 	patProto       *goja.Object
 	imgBitmapProto *goja.Object
 	domMatrixProto *goja.Object
-	baseDir      string
-	b            *docBinding
-	docNode      *dom.Node // stands for document in the listener table
-	winNode      *dom.Node // stands for window in the listener table
-	timers       map[int]*jsTimer
-	nextID       int
-	nextSeq      int
-	listeners    map[*dom.Node][]*listener
+	baseDir        string
+	b              *docBinding
+	docNode        *dom.Node // stands for document in the listener table
+	winNode        *dom.Node // stands for window in the listener table
+	timers         map[int]*jsTimer
+	nextID         int
+	nextSeq        int
+	listeners      map[*dom.Node][]*listener
+	// Events (events_goja.go, Issue #286): the states of the event
+	// objects scripts created or the host dispatched, the event
+	// interface prototypes, and the element that currently holds
+	// script focus (nil means no element; activeElement is body).
+	eventStates map[*goja.Object]*eventState
+	evProtos    *eventProtos
+	focused     *dom.Node
 	// started holds the script elements that have already run (the
 	// parser's scripts, run by the host, plus dynamically inserted
 	// ones), so re-inserting a node never runs it twice.
@@ -133,9 +140,11 @@ type jsTimer struct {
 }
 
 type listener struct {
-	typ string
-	val goja.Value
-	fn  goja.Callable
+	typ     string
+	val     goja.Value
+	fn      goja.Callable
+	capture bool
+	once    bool
 }
 
 // startSession builds the runtime and starts the loop.
@@ -150,12 +159,13 @@ func startSession(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, 
 		timeLimit:  timeLimit, memLimit: memLimit,
 		jobs: make(chan func()), quit: make(chan struct{}), done: make(chan struct{}),
 		ctx: ctx, cancelCtx: cancel,
-		vm:        goja.New(),
-		docNode:   &dom.Node{},
-		winNode:   &dom.Node{},
-		timers:    map[int]*jsTimer{},
-		listeners: map[*dom.Node][]*listener{},
-		started:   map[*dom.Node]bool{},
+		vm:          goja.New(),
+		docNode:     &dom.Node{},
+		winNode:     &dom.Node{},
+		timers:      map[int]*jsTimer{},
+		listeners:   map[*dom.Node][]*listener{},
+		started:     map[*dom.Node]bool{},
+		eventStates: map[*goja.Object]*eventState{},
 	}
 	s.install()
 	go s.loop()
@@ -182,13 +192,18 @@ func (s *gojaSession) install() {
 	s.b = installDocument(vm, s.doc, func(o *goja.Object, n *dom.Node) {
 		s.addEventMethods(o, n)
 		s.addEventHandlers(o, n)
+		s.addDispatchMethods(o, n)
 		s.addDisclosureMembers(o, n)
 		s.addRangeMembers(o, n)
 		s.addCanvasMembers(o, n)
 	})
 	s.installCanvas()
+	s.installEvents()
 	s.addEventMethods(s.b.doc, s.docNode)
+	s.addDispatchMethods(s.b.doc, s.docNode)
 	s.addEventMethods(vm.GlobalObject(), s.winNode)
+	s.addDispatchMethods(vm.GlobalObject(), s.winNode)
+	s.installActiveElement()
 	s.b.scriptHook = s.onScriptInserted
 	// The parser's script elements are run by the host through Run;
 	// mark them so inserting one again does not run it a second time.
@@ -355,6 +370,26 @@ func (s *gojaSession) addEventHandlers(o *goja.Object, n *dom.Node) {
 	}
 }
 
+// listenerOptions reads the third add/removeEventListener argument:
+// a boolean (capture) or an options object ({capture, once}).
+// The passive option is accepted and ignored: no listener here can
+// be a scroll-blocking one.
+func listenerOptions(v goja.Value) (capture, once bool) {
+	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
+		return false, false
+	}
+	if o, ok := v.(*goja.Object); ok {
+		if c := o.Get("capture"); c != nil {
+			capture = c.ToBoolean()
+		}
+		if c := o.Get("once"); c != nil {
+			once = c.ToBoolean()
+		}
+		return capture, once
+	}
+	return v.ToBoolean(), false
+}
+
 // addEventMethods gives o (the JS object of n, or of document when n is
 // docNode) addEventListener and removeEventListener.
 func (s *gojaSession) addEventMethods(o *goja.Object, n *dom.Node) {
@@ -364,19 +399,21 @@ func (s *gojaSession) addEventMethods(o *goja.Object, n *dom.Node) {
 		if !ok {
 			return goja.Undefined()
 		}
+		capture, once := listenerOptions(call.Argument(2))
 		for _, l := range s.listeners[n] {
-			if l.typ == typ && l.val.StrictEquals(call.Argument(1)) {
+			if l.typ == typ && l.capture == capture && l.val.StrictEquals(call.Argument(1)) {
 				return goja.Undefined() // same listener twice is a no-op
 			}
 		}
-		s.listeners[n] = append(s.listeners[n], &listener{typ: typ, val: call.Argument(1), fn: fn})
+		s.listeners[n] = append(s.listeners[n], &listener{typ: typ, val: call.Argument(1), fn: fn, capture: capture, once: once})
 		return goja.Undefined()
 	})
 	o.Set("removeEventListener", func(call goja.FunctionCall) goja.Value {
 		typ := call.Argument(0).String()
+		capture, _ := listenerOptions(call.Argument(2))
 		ls := s.listeners[n]
 		for i, l := range ls {
-			if l.typ == typ && l.val.StrictEquals(call.Argument(1)) {
+			if l.typ == typ && l.capture == capture && l.val.StrictEquals(call.Argument(1)) {
 				s.listeners[n] = append(ls[:i:i], ls[i+1:]...)
 				break
 			}
@@ -731,8 +768,9 @@ func (s *gojaSession) maybeFireLoad() {
 }
 
 func (s *gojaSession) dispatchClick(n *dom.Node) (ran, prevented bool) {
-	s.dispatch("click", n, &ran, &prevented)
-	return ran, prevented
+	// A host click is a MouseEvent with detail 1 (Issue #286); the
+	// coordinates stay 0 unless the host uses DispatchMouse.
+	return s.dispatchMouse("click", n, MouseData{Detail: 1})
 }
 
 func (s *gojaSession) dispatchSubmit(n *dom.Node) bool {
@@ -795,83 +833,16 @@ func (s *gojaSession) fireOpts(typ string, n *dom.Node, ran, prevented *bool, bu
 // fireProps is fireOpts with extra own properties set on the event
 // object before dispatch (a toggle event's oldState / newState).
 func (s *gojaSession) fireProps(typ string, n *dom.Node, ran, prevented *bool, bubbles bool, props map[string]string) {
-	vm := s.vm
-	stopped := false
-	ev := vm.NewObject()
-	ev.Set("type", typ)
-	for k, v := range props {
-		ev.Set(k, v)
-	}
-	targetOf := func(t *dom.Node) goja.Value {
-		switch t {
-		case s.winNode:
-			return vm.GlobalObject()
-		case s.docNode:
-			return s.b.doc
-		default:
-			return s.b.wrap(t)
+	var extra map[string]goja.Value
+	if len(props) > 0 {
+		extra = make(map[string]goja.Value, len(props))
+		for k, v := range props {
+			extra[k] = s.vm.ToValue(v)
 		}
 	}
-	ev.Set("target", targetOf(n))
-	ev.Set("preventDefault", func() { *prevented = true })
-	ev.DefineAccessorProperty("defaultPrevented", vm.ToValue(func() bool { return *prevented }),
-		nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
-	ev.Set("stopPropagation", func() { stopped = true })
-	ev.Set("bubbles", bubbles)
-
-	var path []*dom.Node
-	switch n {
-	case s.winNode:
-		path = []*dom.Node{s.winNode}
-	case s.docNode:
-		path = []*dom.Node{s.docNode, s.winNode}
-	default:
-		top := n
-		for a := n; a != nil; a = a.Parent {
-			path = append(path, a)
-			top = a
-		}
-		if top == s.b.root {
-			path = append(path, s.docNode, s.winNode)
-		}
-	}
-	if !bubbles {
-		path = path[:1]
-	}
-	for _, t := range path {
-		var ls []*listener
-		for _, l := range s.listeners[t] {
-			if l.typ == typ {
-				ls = append(ls, l)
-			}
-		}
-		cur := targetOf(t)
-		ev.Set("currentTarget", cur)
-		for _, l := range ls {
-			*ran = true
-			if s.call(typ+" listener", l.fn, cur, ev) {
-				return
-			}
-		}
-		if (typ == "click" || typ == "input" || typ == "change" || typ == "submit") && t != s.winNode && t != s.docNode {
-			prop := "on" + typ
-			if fn, ok := goja.AssertFunction(cur.ToObject(vm).Get(prop)); ok {
-				*ran = true
-				result, err := fn(cur, ev)
-				if err != nil {
-					s.log("error", prop+": "+formatJSError(err))
-					if _, interrupted := err.(*goja.InterruptedError); interrupted {
-						return
-					}
-				} else if result != nil && result.StrictEquals(vm.ToValue(false)) {
-					*prevented = true
-				}
-			}
-		}
-		if stopped {
-			return
-		}
-	}
+	ev, st := s.newEvent(typ, bubbles, true, nil, extra)
+	s.dispatchEventInternal(ev, st, n, ran, prevented)
+	*prevented = *prevented || st.prevented
 }
 
 func (s *gojaSession) close() {

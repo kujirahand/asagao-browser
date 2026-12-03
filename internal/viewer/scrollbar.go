@@ -240,8 +240,8 @@ func (sb *smartScrollbar) poll(gtx layout.Context, doc *giobackend.Document, pos
 	minThumb := gtx.Dp(unit.Dp(scrollbarThumbMinLen))
 	for {
 		ev, ok := gtx.Event(pointer.Filter{
-			Target: &sb.dragTag,
-			Kinds:  pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel | pointer.Scroll,
+			Target:  &sb.dragTag,
+			Kinds:   pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel | pointer.Scroll,
 			ScrollY: pointer.ScrollRange{Min: -1e6, Max: 1e6},
 		})
 		if !ok {

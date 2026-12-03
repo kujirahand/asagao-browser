@@ -187,7 +187,7 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 
 | オブジェクト / API | 現状・未対応内容 |
 |---|---|
-| `Event`, `CustomEvent`, `MouseEvent`, `KeyboardEvent`, `InputEvent`, `FocusEvent`, `PointerEvent`, `TouchEvent`, `WheelEvent`, `SubmitEvent`, `ProgressEvent`, `ErrorEvent`, `MessageEvent`, `HashChangeEvent`, `PopStateEvent`, `StorageEvent` | イベントコンストラクタは未実装（`dispatchEvent()` も未実装。対応イベントは `click` / `submit` / `DOMContentLoaded` / `load` / `popstate` / `hashchange` と XHR / cookieStore / IndexedDB のみ）。 |
+| `PointerEvent`, `TouchEvent`, `WheelEvent`, `SubmitEvent`, `ProgressEvent`, `ErrorEvent`, `MessageEvent`, `HashChangeEvent`, `PopStateEvent`, `StorageEvent` | これらのイベントコンストラクタは未実装（`Event` / `CustomEvent` / `UIEvent` / `MouseEvent` / `KeyboardEvent` / `InputEvent` / `FocusEvent` と `dispatchEvent()` は実装済み。リファレンスの「Scripting: events」参照）。ホストから配送されるイベントは `click` / `submit` / `input` / `change` / `toggle` / `focus`・`blur`・`focusin`・`focusout` / `mousedown`・`mouseup` / `keydown`・`keyup` / `DOMContentLoaded` / `load` / `popstate` / `hashchange` と XHR / cookieStore / IndexedDB のイベント。 |
 | `EventTarget` | コンストラクタは未実装。 |
 | `DocumentFragment`, `Text`, `Comment`, `Attr`, `NamedNodeMap`, `NodeList`, `HTMLCollection`, `DOMTokenList`, `DOMStringMap` | コンストラクタや専用コレクションは未実装（`querySelectorAll` 等は静的配列を返す。`element.dataset` は `data-*` 属性の生きたビューとして実装済み）。 |
 | `DOMParser`, `XMLSerializer` | HTML / XML 文字列のパース・シリアライズ API は未実装。 |
@@ -259,8 +259,8 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 
 ### 既存オブジェクト内の主な未実装メンバー
 
-- **`document`**: `referrer`, `readyState`, `visibilityState`, `hidden`, `activeElement`, `forms`, `images`, `links`, `scripts`, `styleSheets`, `getElementsByClassName()`, `getElementsByName()`, `createDocumentFragment()`, `createComment()`, `createElementNS()`, `write()`, `writeln()`, `hasFocus()`
-- **`Element` / `Node`**: `outerHTML`, `children`, `firstChild`, `lastChild`, `firstElementChild`, `lastElementChild`, `nextSibling`, `previousSibling`, `nextElementSibling`, `previousElementSibling`, `matches()`, `closest()`, `contains()`, `cloneNode()`, `replaceChild()`, `replaceWith()`, `append()`, `prepend()`, `before()`, `after()`, `getElementsByClassName()`, `getAttributeNames()`, `focus()`, `blur()`, `click()`, `dispatchEvent()`
+- **`document`**: `referrer`, `readyState`, `visibilityState`, `hidden`, `forms`, `images`, `links`, `scripts`, `styleSheets`, `getElementsByClassName()`, `getElementsByName()`, `createDocumentFragment()`, `createComment()`, `createElementNS()`, `write()`, `writeln()`
+- **`Element` / `Node`**: `outerHTML`, `children`, `firstChild`, `lastChild`, `firstElementChild`, `lastElementChild`, `nextSibling`, `previousSibling`, `nextElementSibling`, `previousElementSibling`, `matches()`, `closest()`, `contains()`, `cloneNode()`, `replaceChild()`, `replaceWith()`, `append()`, `prepend()`, `before()`, `after()`, `getElementsByClassName()`, `getAttributeNames()`
 - **`navigator`**: `sendBeacon()`（警告ログのみで `false` を返す）
 - **`URLSearchParams`**: `sort()`（`append()` / `delete()` / `set()` / `entries()` / `keys()` / `values()` / `forEach()` / `[Symbol.iterator]` は実装済み）
 - **`XMLHttpRequest`**: `responseType` の `"arraybuffer"` / `"blob"` / `"document"`、`responseXML`（常に `null`）、`upload`

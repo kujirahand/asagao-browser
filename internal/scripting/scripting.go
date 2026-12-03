@@ -24,6 +24,7 @@ import (
 
 	"github.com/kujirahand/asagao-browser/internal/bookmarks"
 	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/form"
 	"github.com/kujirahand/asagao-browser/internal/webstorage"
 )
 
@@ -66,6 +67,12 @@ type sessionImpl interface {
 	dispatchClick(n *dom.Node) (ran, prevented bool)
 	dispatchSubmit(n *dom.Node) bool
 	dispatchEvent(typ string, n *dom.Node) (ran, prevented bool)
+	dispatchMouse(typ string, n *dom.Node, d MouseData) (ran, prevented bool)
+	dispatchKey(typ string, n *dom.Node, d KeyData) (ran, prevented bool)
+	focusElement(n *dom.Node) bool
+	blurElement(n *dom.Node)
+	focusedElement() *dom.Node
+	setControlValue(n *dom.Node, value string, fireInput, fireChange bool)
 	dispatchToggle(n *dom.Node, wasOpen bool)
 	close()
 	setOnJobDone(f func())
@@ -96,9 +103,13 @@ func (s *Session) SetGeometry(f func(*dom.Node) Geometry) { s.impl.setGeometry(f
 // methods return false.
 //
 // Supported: setTimeout / clearTimeout, addEventListener /
-// removeEventListener for "click" and "submit" on elements, document
-// and window (window also receives "load", the document
-// "DOMContentLoaded", after the initial scripts), DOM queries and
+// removeEventListener (with capture and once options) on elements,
+// document and window (window also receives "load", the document
+// "DOMContentLoaded", after the initial scripts), the event
+// constructors (Event, CustomEvent, UIEvent, MouseEvent,
+// KeyboardEvent, FocusEvent, InputEvent) and dispatchEvent, click(),
+// focus() and blur() with document.activeElement (Issue #286),
+// DOM queries and
 // mutation (getElementById, querySelector(All), getElementsByTagName,
 // createElement, appendChild, ...), innerHTML (get and set; the
 // setter parses a fragment in the element's context), the DOM
@@ -206,6 +217,107 @@ func (s *Session) DispatchSubmit(n *dom.Node) bool { return s.impl.dispatchSubmi
 // called preventDefault.
 func (s *Session) DispatchEvent(typ string, n *dom.Node) (ran, prevented bool) {
 	return s.impl.dispatchEvent(typ, n)
+}
+
+// MouseData carries the detail properties of a mouse event the host
+// dispatches (Issue #286): coordinates in CSS pixels relative to the
+// page origin, the button that changed (0 = primary, 1 = middle,
+// 2 = secondary; -1 for a plain move), the buttons currently held,
+// the modifier keys, and the click count for click / dblclick.
+type MouseData struct {
+	ClientX, ClientY       float64
+	ScreenX, ScreenY       float64
+	Button                 int
+	Buttons                int
+	Ctrl, Alt, Shift, Meta bool
+	Detail                 int
+}
+
+// KeyData carries the detail properties of a keyboard event the host
+// dispatches (Issue #286): the key value ("a", "Enter", "ArrowLeft",
+// ...), the physical code ("KeyA", "Enter", ...), modifier keys, and
+// whether the event is an auto-repeat.
+type KeyData struct {
+	Key, Code              string
+	Ctrl, Alt, Shift, Meta bool
+	Repeat                 bool
+}
+
+// DispatchMouse fires a mouse event of type typ ("mousedown",
+// "mouseup", "click", "mousemove", "mouseover", "mouseout", ...) at n
+// with the detail properties of d, propagating like a real mouse
+// event, and waits for it to finish. It reports whether any listener
+// ran, and whether one called preventDefault.
+func (s *Session) DispatchMouse(typ string, n *dom.Node, d MouseData) (ran, prevented bool) {
+	return s.impl.dispatchMouse(typ, n, d)
+}
+
+// DispatchKey fires a keyboard event of type typ ("keydown" or
+// "keyup") at n with the detail properties of d, propagating to its
+// ancestors and then document and window, and waits for it to finish.
+// It reports whether any listener ran, and whether one called
+// preventDefault.
+func (s *Session) DispatchKey(typ string, n *dom.Node, d KeyData) (ran, prevented bool) {
+	return s.impl.dispatchKey(typ, n, d)
+}
+
+// FocusElement moves script focus to n as element.focus() would: the
+// previously focused element receives blur and focusout, n receives
+// focus and focusin, and document.activeElement follows. It reports
+// whether focus actually moved (it does not move to a disabled or
+// non-focusable element, or to the element already focused).
+func (s *Session) FocusElement(n *dom.Node) bool { return s.impl.focusElement(n) }
+
+// BlurElement removes script focus from n if n is the focused
+// element, firing blur and focusout, as element.blur() would.
+func (s *Session) BlurElement(n *dom.Node) { s.impl.blurElement(n) }
+
+// FocusedElement returns the element that currently holds script
+// focus, or nil when no element does (document.activeElement is the
+// body then).
+func (s *Session) FocusedElement() *dom.Node { return s.impl.focusedElement() }
+
+// SetControlValue records a host-side edit of a text control (the
+// viewer's editor widgets, a select choice): the value becomes the
+// control's live value (form.ControlValue), then an "input" event
+// fires when fireInput is set and a "change" event when fireChange
+// is set, both at n. Setting the value from a script through the
+// value property fires no events, as in browsers; this method is
+// the host's user-edit path.
+func (s *Session) SetControlValue(n *dom.Node, value string, fireInput, fireChange bool) {
+	s.impl.setControlValue(n, value, fireInput, fireChange)
+}
+
+// IsFocusable reports whether n can take script focus: a non-disabled
+// button, input (other than type=hidden), select or textarea, a link
+// with an href, or any element with a tabindex attribute. Disabled
+// follows form.Disabled, so a control inside a disabled fieldset is
+// not focusable either.
+func IsFocusable(n *dom.Node) bool {
+	if n == nil || n.IsText() {
+		return false
+	}
+	switch n.Tag {
+	case "input":
+		if strings.EqualFold(strings.TrimSpace(n.Attr["type"]), "hidden") {
+			return false
+		}
+		return !form.Disabled(n)
+	case "select", "textarea", "button":
+		return !form.Disabled(n)
+	}
+	if _, ok := n.Attr["tabindex"]; ok {
+		// The disabled attribute has no effect on elements that
+		// are not form controls; tabindex alone makes them
+		// focusable.
+		return true
+	}
+	switch n.Tag {
+	case "a", "area":
+		_, ok := n.Attr["href"]
+		return ok
+	}
+	return false
 }
 
 // DispatchToggle fires a toggle event at n, a details or dialog the host

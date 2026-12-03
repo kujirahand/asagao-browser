@@ -1,0 +1,89 @@
+package giobackend
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/kujirahand/asagao-browser/internal/dom"
+)
+
+// Issue #286: ElementBoxes maps laid-out items back to their
+// elements so the viewer can hit-test ordinary elements.
+func TestElementBoxes(t *testing.T) {
+	doc, err := dom.Parse(strings.NewReader(
+		`<html><body><div id="outer">hello <span id="inner">world</span></div><p id="second">next</p><input type="checkbox" id="chk"></body></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := NewRenderer()
+	d, err := r.Layout(&Parsed{Doc: doc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Pages) == 0 {
+		t.Fatal("no pages")
+	}
+	boxes := d.ElementBoxes()
+	byID := map[string]ElementBox{}
+	for _, b := range boxes {
+		if id := b.Node.Attr["id"]; id != "" {
+			byID[id] = b
+		}
+		if b.W <= 0 || b.H <= 0 {
+			t.Errorf("box for %s has no size: %+v", b.Node.Tag, b)
+		}
+	}
+	// "chk" is a form control: its box comes from the page's
+	// control geometry, not from a traced item.
+	for _, id := range []string{"outer", "inner", "second", "chk"} {
+		b, ok := byID[id]
+		if !ok {
+			t.Errorf("no box for #%s (boxes: %d)", id, len(boxes))
+			continue
+		}
+		if !b.Contains(b.X+b.W/2, b.Y+b.H/2) {
+			t.Errorf("box for #%s does not contain its center", id)
+		}
+	}
+	inner, outer := byID["inner"], byID["outer"]
+	if inner.X < outer.X || inner.Y < outer.Y {
+		t.Errorf("inner box (%v,%v) starts before outer (%v,%v)", inner.X, inner.Y, outer.X, outer.Y)
+	}
+	if got := (&Document{}).ElementBoxes(); got != nil {
+		t.Errorf("empty document boxes = %v, want nil", got)
+	}
+}
+
+// With LayoutRecordingBoxes, a block's box is its border box: it
+// covers padding and border areas even where the element produced
+// no traced item (an empty padded div has no items of its own).
+func TestElementBoxesRecordedBorderBox(t *testing.T) {
+	doc, err := dom.Parse(strings.NewReader(
+		`<html><body><div id="pad" style="width:200px; height:40px; padding:10px; border:2px solid #000"></div></body></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := NewRenderer()
+	d, err := r.LayoutRecordingBoxes(&Parsed{Doc: doc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pad *ElementBox
+	boxes := d.ElementBoxes()
+	for i, b := range boxes {
+		if b.Node.Attr["id"] == "pad" {
+			pad = &boxes[i]
+		}
+	}
+	if pad == nil {
+		t.Fatalf("no box for #pad in %v", boxes)
+	}
+	// 200px content + 2*10px padding + 2*2px border = 224px wide;
+	// layout points are px * 0.75, so 168pt x 48pt.
+	if pad.W < 167 || pad.W > 169 || pad.H < 47 || pad.H > 49 {
+		t.Errorf("pad box = %vx%v pt, want about 168x48", pad.W, pad.H)
+	}
+	if !pad.Contains(pad.X+pad.W-1, pad.Y+pad.H-1) {
+		t.Error("pad box does not contain its bottom-right padding area")
+	}
+}
