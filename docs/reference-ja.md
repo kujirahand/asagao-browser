@@ -476,7 +476,7 @@ PDF のリンク矩形は行ごとに作られます。ブロックの ID はボ
 ### Lint（`asagao lint`）
 
 ```
-asagao lint [-format text|json] [-strict] input...
+asagao lint [-format text|json] [-strict] [-config file] input...
 ```
 
 `asagao lint` は、ページ・スタイルシート・SVG 画像がアサガオブラウザで正しく表示できるかを調べます。上で説明した警告の収集をそのまま使います。HTML の入力はビューアと同じパース・カスケード・レイアウトの経路（screen メディア、A4 幅、連続レイアウト）を通り、出た警告がすべて指摘（finding）になります。単一の `asagao` コマンドの一部です（`just build` で `bin/asagao` としてビルド）。lint はビルドタグの有無にかかわらず使えます。
@@ -486,8 +486,9 @@ asagao lint [-format text|json] [-strict] input...
 - **テキスト出力（既定）。** 1 件 1 行で `file[:line]: severity code message` の形式です。`count` が 2 以上なら末尾に ` (xN)` を付けます。サマリは標準エラーに出します（例: `asagao lint: 2 errors, 3 warnings`）。
 - **JSON 出力。** 標準出力に `{"findings":[...],"errors":E,"warnings":W}` を出します。
 - **終了コード。** error が無ければ `0`、error が 1 件でもあれば `1`、`-strict` のときは warning が 1 件でもあれば `1` です。引数エラー（入力なし、未知のフラグ、不正な `-format`）は `2` です。
+- **設定ファイル。** JSON のルール設定で、ルールを無効化したり severity を変えたりできます: `{"strict": false, "rules": {"css-property": "error", "svg-text": "off"}}`。ルールは指摘の code で指定し、`off` / `warning` / `error` のいずれかに設定します。`strict` はフラグと同じ働きです。ファイルは `-config` で指定するか、カレントディレクトリに `.asagaolint.json` があればそれを読みます（使ったファイルは標準エラーに表示されます）。指定したファイルが読めない・パースできない場合と、未知のフィールドやルール code を含む場合は、使い方の誤り（終了コード 2）です。
 - **位置情報。** `line` は、復元できる場合に指摘の最初の出現箇所の行番号が入ります。SVG の指摘はその要素、`html-attribute` と画像の指摘は関係する要素、CSS の指摘はプロパティの最初の宣言（`<style>` ブロック内、インラインスタイル、または CSS 入力ではそのスタイルシート自身）を指します。場所に結び付けられない警告（リンクされたスタイルシートや UA シート由来などと、文書全体に関わる `image-decode-budget`）は `line` が 0 のまま（不明）です。`col` は常に 0（不明）です。
-- **範囲外。** JavaScript は実行しません（スクリプト実行後ではなく、書かれたままのページを調べます）。SARIF 出力は未対応です。設定ファイルや、ID の重複のような構造チェックも未実装です。
+- **範囲外。** JavaScript は実行しません（スクリプト実行後ではなく、書かれたままのページを調べます）。SARIF 出力は未対応です。ID の重複のような構造チェックも未実装です。
 
 ### 要素の抽出（`asagao query`）
 
