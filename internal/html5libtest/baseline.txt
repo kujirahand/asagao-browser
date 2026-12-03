@@ -598,7 +598,6 @@ tok:test2.test#6 token-mismatch
 tok:test2.test#7 token-mismatch
 tok:test2.test#8 token-mismatch
 tok:test2.test#9 token-mismatch
-tok:test3.test#0 token-mismatch
 tok:test3.test#1 unsupported-state
 tok:test3.test#1000 token-mismatch
 tok:test3.test#1001 token-mismatch
@@ -1482,8 +1481,6 @@ tok:test3.test#997 token-mismatch
 tok:test3.test#998 token-mismatch
 tok:test3.test#999 token-mismatch
 tok:test4.test#23 token-mismatch
-tok:test4.test#24 token-mismatch
-tok:test4.test#25 token-mismatch
 tok:test4.test#53 token-mismatch
 tok:test4.test#54 token-mismatch
 tok:test4.test#55 token-mismatch
@@ -1493,15 +1490,6 @@ tok:test4.test#71 token-mismatch
 tok:test4.test#72 token-mismatch
 tok:test4.test#73 token-mismatch
 tok:test4.test#74 token-mismatch
-tok:test4.test#76 token-mismatch
-tok:test4.test#77 token-mismatch
-tok:test4.test#78 token-mismatch
-tok:test4.test#79 token-mismatch
-tok:test4.test#80 token-mismatch
-tok:test4.test#81 token-mismatch
-tok:test4.test#82 token-mismatch
-tok:test4.test#83 token-mismatch
-tok:test4.test#84 token-mismatch
 tree:html5test-com.dat#11 dump-mismatch
 tree:plain-text-unsafe.dat#21 dump-mismatch
 tree:plain-text-unsafe.dat#22 dump-mismatch
