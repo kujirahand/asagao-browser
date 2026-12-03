@@ -1,6 +1,6 @@
 package form
 
-import "github.com/kujirahand/html2pdf-go/internal/dom"
+import "github.com/kujirahand/asagao-browser/internal/dom"
 
 // State holds the checked state of the checkboxes and radio buttons and the
 // option selection of the selects of one document, independent of any viewer.

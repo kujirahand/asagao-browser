@@ -25,13 +25,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kujirahand/html2pdf-go/internal/dom"
-	"github.com/kujirahand/html2pdf-go/internal/giobackend"
-	"github.com/kujirahand/html2pdf-go/internal/layout"
-	"github.com/kujirahand/html2pdf-go/internal/netload"
-	"github.com/kujirahand/html2pdf-go/internal/raster"
-	"github.com/kujirahand/html2pdf-go/internal/scripting"
-	"github.com/kujirahand/html2pdf-go/internal/svgout"
+	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/giobackend"
+	"github.com/kujirahand/asagao-browser/internal/layout"
+	"github.com/kujirahand/asagao-browser/internal/netload"
+	"github.com/kujirahand/asagao-browser/internal/raster"
+	"github.com/kujirahand/asagao-browser/internal/scripting"
+	"github.com/kujirahand/asagao-browser/internal/svgout"
 )
 
 // pollInterval is how often the settle loop looks at the script job counter.

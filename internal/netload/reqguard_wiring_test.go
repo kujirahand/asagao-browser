@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/kujirahand/html2pdf-go/internal/reqguard"
+	"github.com/kujirahand/asagao-browser/internal/reqguard"
 )
 
 func TestNewClientUsesReqguard(t *testing.T) {

@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/kujirahand/html2pdf-go/internal/css"
+	"github.com/kujirahand/asagao-browser/internal/css"
 )
 
 // A background-position calc() with a percentage resolves the

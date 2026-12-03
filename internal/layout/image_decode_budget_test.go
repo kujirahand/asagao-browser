@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/kujirahand/html2pdf-go/internal/warn"
+	"github.com/kujirahand/asagao-browser/internal/warn"
 )
 
 // The same file spelled three ways (a.png, ./a.png, sub/../a.png) is one

@@ -12,7 +12,7 @@ import (
 
 	"encoding/base64"
 	"fmt"
-	html2pdf "github.com/kujirahand/html2pdf-go"
+	html2pdf "github.com/kujirahand/asagao-browser"
 	"html"
 	"image"
 	"image/color"
@@ -35,17 +35,17 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 
-	"github.com/kujirahand/html2pdf-go/internal/css"
-	"github.com/kujirahand/html2pdf-go/internal/datauri"
-	"github.com/kujirahand/html2pdf-go/internal/dom"
-	"github.com/kujirahand/html2pdf-go/internal/filex"
-	"github.com/kujirahand/html2pdf-go/internal/fontcfg"
-	"github.com/kujirahand/html2pdf-go/internal/layout"
-	"github.com/kujirahand/html2pdf-go/internal/scripting"
-	"github.com/kujirahand/html2pdf-go/internal/svgimg"
-	"github.com/kujirahand/html2pdf-go/internal/text"
-	"github.com/kujirahand/html2pdf-go/internal/warn"
-	"github.com/kujirahand/html2pdf-go/internal/webstorage"
+	"github.com/kujirahand/asagao-browser/internal/css"
+	"github.com/kujirahand/asagao-browser/internal/datauri"
+	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/filex"
+	"github.com/kujirahand/asagao-browser/internal/fontcfg"
+	"github.com/kujirahand/asagao-browser/internal/layout"
+	"github.com/kujirahand/asagao-browser/internal/scripting"
+	"github.com/kujirahand/asagao-browser/internal/svgimg"
+	"github.com/kujirahand/asagao-browser/internal/text"
+	"github.com/kujirahand/asagao-browser/internal/warn"
+	"github.com/kujirahand/asagao-browser/internal/webstorage"
 )
 
 // Page は記録済み描画オペレーションを持つ1ページです。

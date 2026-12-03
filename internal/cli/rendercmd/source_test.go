@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kujirahand/html2pdf-go/internal/layout"
+	"github.com/kujirahand/asagao-browser/internal/layout"
 )
 
 func TestDumpSource(t *testing.T) {

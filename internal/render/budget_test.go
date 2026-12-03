@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/kujirahand/html2pdf-go/internal/pdf"
-	"github.com/kujirahand/html2pdf-go/internal/text"
+	"github.com/kujirahand/asagao-browser/internal/pdf"
+	"github.com/kujirahand/asagao-browser/internal/text"
 )
 
 func writePNG(t *testing.T, path string, w, h int) {

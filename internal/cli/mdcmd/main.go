@@ -12,13 +12,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	html2pdf "github.com/kujirahand/html2pdf-go"
-	"github.com/kujirahand/html2pdf-go/internal/cliio"
-	"github.com/kujirahand/html2pdf-go/internal/fontcfg"
+	html2pdf "github.com/kujirahand/asagao-browser"
+	"github.com/kujirahand/asagao-browser/internal/cliio"
+	"github.com/kujirahand/asagao-browser/internal/fontcfg"
 )
 
 // version is stamped at build time with
-// -ldflags "-X github.com/kujirahand/html2pdf-go/internal/cli/mdcmd.version=...".
+// -ldflags "-X github.com/kujirahand/asagao-browser/internal/cli/mdcmd.version=...".
 var version = "dev"
 
 // fontUseLine formats a resolved font for -verbose output.

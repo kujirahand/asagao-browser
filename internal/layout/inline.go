@@ -11,12 +11,12 @@ import (
 	"sync/atomic"
 	"unicode/utf8"
 
-	"github.com/kujirahand/html2pdf-go/internal/css"
-	"github.com/kujirahand/html2pdf-go/internal/datauri"
-	"github.com/kujirahand/html2pdf-go/internal/dom"
-	"github.com/kujirahand/html2pdf-go/internal/filex"
-	"github.com/kujirahand/html2pdf-go/internal/svgimg"
-	"github.com/kujirahand/html2pdf-go/internal/text"
+	"github.com/kujirahand/asagao-browser/internal/css"
+	"github.com/kujirahand/asagao-browser/internal/datauri"
+	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/filex"
+	"github.com/kujirahand/asagao-browser/internal/svgimg"
+	"github.com/kujirahand/asagao-browser/internal/text"
 )
 
 // Image dimension limits; larger images are treated as unreadable so a

@@ -5,7 +5,7 @@ package scripting
 import (
 	"strings"
 
-	"github.com/kujirahand/html2pdf-go/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/dom"
 )
 
 // innerHTML support (Issue #92): the getter serializes an

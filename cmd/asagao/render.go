@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/kujirahand/html2pdf-go/internal/cli/htmlcmd"
-	"github.com/kujirahand/html2pdf-go/internal/cli/mdcmd"
-	"github.com/kujirahand/html2pdf-go/internal/cli/rendercmd"
+	"github.com/kujirahand/asagao-browser/internal/cli/htmlcmd"
+	"github.com/kujirahand/asagao-browser/internal/cli/mdcmd"
+	"github.com/kujirahand/asagao-browser/internal/cli/rendercmd"
 )
 
 // pipeline is the implementation "asagao render" hands the command line to.

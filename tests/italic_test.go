@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	html2pdf "github.com/kujirahand/html2pdf-go"
+	html2pdf "github.com/kujirahand/asagao-browser"
 	"golang.org/x/image/font/gofont/gobolditalic"
 	"golang.org/x/image/font/gofont/goitalic"
 	"golang.org/x/image/font/gofont/goregular"

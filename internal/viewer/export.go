@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/kujirahand/html2pdf-go/internal/giobackend"
+	"github.com/kujirahand/asagao-browser/internal/giobackend"
 )
 
 func savePage(p *giobackend.Parsed, format string) (string, error) {

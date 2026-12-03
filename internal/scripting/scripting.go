@@ -21,8 +21,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/kujirahand/html2pdf-go/internal/dom"
-	"github.com/kujirahand/html2pdf-go/internal/webstorage"
+	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/webstorage"
 )
 
 // Script is one piece of code to run.

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kujirahand/html2pdf-go/internal/webstorage"
+	"github.com/kujirahand/asagao-browser/internal/webstorage"
 )
 
 // TestStorageBasics drives the Web Storage API the way a page would:

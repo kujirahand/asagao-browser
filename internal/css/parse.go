@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/kujirahand/html2pdf-go/internal/warn"
+	"github.com/kujirahand/asagao-browser/internal/warn"
 )
 
 type decl struct {

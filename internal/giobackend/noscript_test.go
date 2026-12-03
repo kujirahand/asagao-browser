@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kujirahand/html2pdf-go/internal/scripting"
+	"github.com/kujirahand/asagao-browser/internal/scripting"
 )
 
 // The text control inside <noscript> only reaches the layout when scripts

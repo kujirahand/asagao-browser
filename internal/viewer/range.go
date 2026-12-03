@@ -12,10 +12,10 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 
-	"github.com/kujirahand/html2pdf-go/internal/dom"
-	"github.com/kujirahand/html2pdf-go/internal/form"
-	"github.com/kujirahand/html2pdf-go/internal/giobackend"
-	hlayout "github.com/kujirahand/html2pdf-go/internal/layout"
+	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/form"
+	"github.com/kujirahand/asagao-browser/internal/giobackend"
+	hlayout "github.com/kujirahand/asagao-browser/internal/layout"
 )
 
 // rangeThumbMax はスライダーのつまみの最大直径（pt）です。layout の描画と同じ値です。

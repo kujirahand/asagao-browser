@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kujirahand/html2pdf-go/internal/cachestore"
-	"github.com/kujirahand/html2pdf-go/internal/httpcache"
+	"github.com/kujirahand/asagao-browser/internal/cachestore"
+	"github.com/kujirahand/asagao-browser/internal/httpcache"
 )
 
 const (
