@@ -564,6 +564,23 @@ func TestCanvasPatterns(t *testing.T) {
 		"log: true")
 }
 
+// A huge blur on a thin, wide canvas must not allocate a shadow plane
+// wildly larger than the canvas itself: the blur radius shrinks until
+// the plane fits its budget, and drawing still completes.
+func TestCanvasShadowBlurBudget(t *testing.T) {
+	_, got := runCanvas(t, `<canvas id="c" width="200000" height="1"></canvas>`, `
+		var ctx = document.getElementById("c").getContext("2d");
+		ctx.shadowColor = "#ff0000";
+		ctx.shadowBlur = 500;
+		ctx.shadowOffsetY = 0;
+		ctx.fillStyle = "#000000";
+		ctx.fillRect(10, 0, 5, 1);
+		var d = ctx.getImageData(12, 0, 1, 1).data;
+		console.log(d[0], d[1], d[2], d[3]);
+	`)
+	expectLog(t, got, "log: 0 0 0 255")
+}
+
 func TestCanvasShadows(t *testing.T) {
 	_, got := runCanvas(t, `<canvas id="c" width="30" height="30"></canvas>`, pixelJS+`
 		var ctx = document.getElementById("c").getContext("2d");

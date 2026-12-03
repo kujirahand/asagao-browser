@@ -399,6 +399,17 @@ func (c *canvas2d) shadowLayer(layer *image.RGBA) *image.RGBA {
 		}
 	}
 	pad := 3*r + 1
+	// The padded plane must stay within a memory budget: a large blur
+	// on a thin, wide layer would otherwise allocate orders of
+	// magnitude more than the canvas itself (a 16777216x1 canvas with
+	// blur 30 would need a ~50 GB plane). Shrink the blur radius —
+	// never the geometry — until the plane fits.
+	const shadowPlaneBudget = 4 * maxCanvasPixels
+	lw, lh := layer.Rect.Dx(), layer.Rect.Dy()
+	for r > 0 && (lw+2*pad)*(lh+2*pad) > shadowPlaneBudget {
+		r--
+		pad = 3*r + 1
+	}
 	dx := int(math.Round(clampCoord(st.shadowX)))
 	dy := int(math.Round(clampCoord(st.shadowY)))
 	pr := layer.Rect.Inset(-pad)
