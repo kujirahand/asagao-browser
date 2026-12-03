@@ -158,7 +158,7 @@ func addChar(toks []any, s string) []any {
 
 // mergeChars merges adjacent Character tokens of an expected output.
 func mergeChars(out []any) []any {
-	var toks []any
+	toks := []any{}
 	for _, t := range out {
 		if a, ok := t.([]any); ok && len(a) == 2 && a[0] == "Character" {
 			if s, ok := a[1].(string); ok {
