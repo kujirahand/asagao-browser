@@ -26,7 +26,7 @@ func (l *layouter) finishBackground(n *dom.Node, st *css.Style, colorSlot, image
 	if st.BackgroundColor != nil && boxH > 0 && boxW > 0 {
 		l.prims[colorSlot] = prim{kind: pFill, x: boxX, y: boxY, w: boxW, h: boxH, color: *st.BackgroundColor, rx: rx, ry: ry, from: n}
 	}
-	if imageSlot >= 0 {
+	if imageSlot >= 0 && l.opt.Boxes == nil {
 		if p, ok := l.imagePrim(st, boxX, boxY, boxW, boxH, bm, rx, ry); ok {
 			p.from = n
 			l.prims[imageSlot] = p
@@ -40,7 +40,7 @@ func (l *layouter) emitBackground(n *dom.Node, st *css.Style, boxX, boxY, boxW, 
 	if st.BackgroundColor != nil && boxH > 0 && boxW > 0 {
 		l.emit(prim{kind: pFill, x: boxX, y: boxY, w: boxW, h: boxH, color: *st.BackgroundColor, rx: rx, ry: ry, from: n})
 	}
-	if st.BackgroundImage != "" || st.BackgroundGradient != nil {
+	if l.opt.Boxes == nil && (st.BackgroundImage != "" || st.BackgroundGradient != nil) {
 		if p, ok := l.imagePrim(st, boxX, boxY, boxW, boxH, bm, rx, ry); ok {
 			p.from = n
 			l.emit(p)

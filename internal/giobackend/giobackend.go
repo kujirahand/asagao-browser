@@ -271,16 +271,40 @@ func ParseFileAtJS(path string, pageURL *url.URL, runJS bool) (*Parsed, error) {
 	}
 	session.SetBaseDir(baseDir)
 	if runJS && scripting.New().Enabled() {
-		session.Run(scripting.Collect(doc, localScript(baseDir)))
+		session.SetGeometry(func(n *dom.Node) scripting.Geometry {
+			fonts, err := defaultRenderer.fontSet()
+			if err != nil {
+				return scripting.Geometry{}
+			}
+			boxes := make(map[*dom.Node]layout.BoxGeometry)
+			if _, _, err := layoutPageWithBoxes(doc, baseDir, fonts, true, boxes); err != nil {
+				return scripting.Geometry{}
+			}
+			box := boxes[n]
+			if n.Tag == "html" {
+				// The border box follows the content; the client box is
+				// the viewport.
+				body := boxes[doc.Body]
+				box = layout.BoxGeometry{
+					Width: a4Width, Height: body.Y + body.Height,
+					ClientWidth: a4Width, ClientHeight: a4Height,
+				}
+			}
+			return scripting.Geometry{
+				X: box.X / 0.75, Y: box.Y / 0.75, Width: box.Width / 0.75, Height: box.Height / 0.75,
+				ClientWidth: box.ClientWidth / 0.75, ClientHeight: box.ClientHeight / 0.75,
+			}
+		})
+		scripts := scripting.Collect(doc, localScript(baseDir))
 		// With scripts on, <noscript> fallback content is not rendered.
 		// Remove the elements outright: a CSS rule could be overridden
 		// by author styles or an inline style, but a removed subtree
 		// cannot come back. Their stylesheets go too: a <link> inside
 		// <noscript> would otherwise still be fetched, and fail the whole
 		// load when it is a root-relative path that cannot be read from
-		// disk. Both edits run on the session's loop goroutine: a timer
-		// scheduled by an initial script may already be reading the tree
-		// on that goroutine, and pruning from here would race it.
+		// disk. This happens before the scripts run, so that
+		// geometry queries never measure <noscript> content. Both edits run
+		// on the session's loop goroutine, which owns the tree.
 		session.Sync(func() {
 			pruneNoscript(doc.Body)
 			kept := doc.Sheets[:0]
@@ -291,6 +315,7 @@ func ParseFileAtJS(path string, pageURL *url.URL, runJS bool) (*Parsed, error) {
 			}
 			doc.Sheets = kept
 		})
+		session.Run(scripts)
 	}
 	return &Parsed{Doc: doc, BaseDir: baseDir, Session: session}, nil
 }
@@ -1183,15 +1208,23 @@ func localScript(baseDir string) func(src string) (string, bool) {
 }
 
 func layoutPage(doc *dom.Document, baseDir string, fonts *text.FontSet, continuous bool) ([]*layout.Page, *css.Computed, error) {
+	return layoutPageWithBoxes(doc, baseDir, fonts, continuous, nil)
+}
+
+func layoutPageWithBoxes(doc *dom.Document, baseDir string, fonts *text.FontSet, continuous bool, boxes map[*dom.Node]layout.BoxGeometry) ([]*layout.Page, *css.Computed, error) {
 	sheets, err := css.ResolveSheets(doc, baseDir, baseDir, false)
 	if err != nil {
 		return nil, nil, err
 	}
-	wc := &warn.Collector{}
+	var wc *warn.Collector
+	if boxes == nil {
+		wc = &warn.Collector{}
+	}
 	styles := css.ComputeStylesOpts(doc, sheets, wc, css.ComputeOptions{Media: css.Media{
 		Type: "screen", Width: a4Width / 0.75, Height: a4Height / 0.75,
 	}})
 	lay := layout.Options{
+		Boxes:      boxes,
 		Warn:       wc,
 		PageWidth:  a4Width,  // A4
 		PageHeight: a4Height, // A4 fallback for empty documents and framesets

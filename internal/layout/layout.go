@@ -25,6 +25,7 @@ const (
 	pBgImage     // background image clipped to the border box x, y, w, h
 	pGradient    // linear-gradient background clipped to the border box x, y, w, h
 	pControl     // form control: node, text is its Control.Kind; x, y, w, h its box
+	pBox         // measured border box, emitted only for geometry queries
 	pLabel       // clickable text run of a <label>: node is the label; x, y, w, h its box
 )
 
@@ -729,6 +730,10 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 		pctx.h = (bottom - bm.b[css.Bottom]) - pctx.y
 		l.flushPosCtx(pctx)
 		l.popPosCtx()
+	}
+	if l.opt.Boxes != nil {
+		l.emit(prim{kind: pBox, node: n, x: boxX, y: boxTop, w: boxW, h: bottom - boxTop,
+			lw: bm.b[css.Left] + bm.b[css.Right], base: bm.b[css.Top] + bm.b[css.Bottom]})
 	}
 	if st.Position == "relative" {
 		if dx, dy := l.relativeShift(st, cw); dx != 0 || dy != 0 {

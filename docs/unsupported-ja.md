@@ -194,7 +194,7 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 | `Range`, `Selection`, `TreeWalker`, `NodeIterator`, `XPathEvaluator` | 選択範囲・ツリー走査・XPath は未実装。 |
 | `MutationObserver`, `IntersectionObserver`, `ResizeObserver`, `PerformanceObserver`, `ReportingObserver` | 各種 Observer API は未実装。 |
 | `ShadowRoot`, `CustomElementRegistry`（`customElements`） | Web Components（Shadow DOM / Custom Elements）は未実装。 |
-| `DOMException`, `DOMRect`, `DOMRectReadOnly`, `DOMPoint` | コンストラクタは未実装（`getBoundingClientRect()` は全フィールド `0` のスタブオブジェクトを返す）。 |
+| `DOMException`, `DOMRect`, `DOMRectReadOnly`, `DOMPoint` | コンストラクタは未実装（`getBoundingClientRect()` は素のオブジェクトを返す。ブロック要素・フォーム部品・画像では実際の値を持ち、インライン要素・表・iframe などそのほかの要素では全フィールドが `0`）。 |
 | `CSS`, `CSSStyleSheet`, `CSSRule`, `CSSStyleRule`, `CSSStyleDeclaration`, `MediaQueryList` | CSSOM コンストラクタおよび `window.getComputedStyle()` / `window.matchMedia()` は未実装。 |
 
 ### ナビゲーション・履歴・ウィンドウ・スケジューリング

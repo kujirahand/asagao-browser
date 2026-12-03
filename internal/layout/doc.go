@@ -18,6 +18,8 @@ import (
 
 // Options configures page geometry. All values are in points.
 type Options struct {
+	// Boxes requests element geometry instead of paginated drawing output.
+	Boxes map[*dom.Node]BoxGeometry
 	// Continuous lays out the outer document on one page sized to its flow.
 	// PageHeight remains the fallback for an empty document and for framesets.
 	Continuous bool
@@ -56,6 +58,21 @@ type Options struct {
 	// conversion like work, so frame documents cannot each spend a full
 	// budget. Layout creates it when nil.
 	imgDecode *int
+}
+
+// BoxGeometry records continuous layout coordinates in points.
+type BoxGeometry struct {
+	X, Y, Width, Height       float64
+	ClientWidth, ClientHeight float64
+}
+
+// addReplacedBox records the box of a control or image. A box already
+// measured by block layout is kept, as it includes borders. Otherwise the
+// drawn rectangle stands for both the border and the client box.
+func addReplacedBox(boxes map[*dom.Node]BoxGeometry, n *dom.Node, p prim) {
+	if _, ok := boxes[n]; !ok {
+		boxes[n] = BoxGeometry{p.x, p.y, p.w, p.h, p.w, p.h}
+	}
 }
 
 // Page is one laid-out page.
@@ -263,6 +280,24 @@ func Layout(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, opt Op
 		// (and all fixed elements) are laid out last, once the flow
 		// height is known.
 		l.flushPosCtx(l.rootPosCtx())
+		if l.err != nil {
+			return nil, l.err
+		}
+		if opt.Boxes != nil {
+			for _, p := range l.prims {
+				switch p.kind {
+				case pBox:
+					opt.Boxes[p.node] = BoxGeometry{p.x, p.y, p.w, p.h, max(0, p.w-p.lw), max(0, p.h-p.base)}
+				case pControl:
+					addReplacedBox(opt.Boxes, p.node, p)
+				case pImage:
+					if p.from != nil && p.from.Tag == "img" {
+						addReplacedBox(opt.Boxes, p.from, p)
+					}
+				}
+			}
+			return nil, nil
+		}
 		bottom = max(bottom, l.absExtent())
 		pages = l.paginate(bottom)
 		addHidden(doc.Body, pages)
