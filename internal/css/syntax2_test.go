@@ -1245,3 +1245,77 @@ func TestSyntax2WarningsForNewValues(t *testing.T) {
 		t.Errorf("warnings = %v, want only the bad all value", got)
 	}
 }
+
+func TestSyntax2ImportParentMedia(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("a.css", `p { margin-left: 33pt }`)
+	write("outer.css", `@import "a.css" (min-width: 500px); p { margin-top: 9pt }`)
+	write("leaf.css", `p { margin-right: 22pt }`)
+	write("mid.css", `@import "leaf.css" (max-width: 200px);`)
+	resolve := func(html string, env Media) (*dom.Document, *Computed) {
+		t.Helper()
+		doc, err := dom.Parse(strings.NewReader(html))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sheets, err := ResolveSheets(doc, dir, dir, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return doc, ComputeStylesOpts(doc, sheets, nil, ComputeOptions{Media: env})
+	}
+	margin := func(doc *dom.Document, styles *Computed, side int) Length {
+		return styles.Style(find(doc.Body, "p")).Margin[side]
+	}
+	pt33 := Length{Value: 33, Unit: UnitPT}
+	// Issue #195: a sheet loaded with media="print" imports with
+	// (min-width: 500px). Both conditions must hold (AND).
+	doc, styles := resolve(`<link rel="stylesheet" href="outer.css" media="print"><p>x</p>`,
+		Media{Type: "print", Width: 800, Height: 1000})
+	if got := margin(doc, styles, Left); got != pt33 {
+		t.Errorf("print/800: margin-left = %+v, want 33pt (both conditions hold)", got)
+	}
+	doc, styles = resolve(`<link rel="stylesheet" href="outer.css" media="print"><p>x</p>`,
+		Media{Type: "screen", Width: 800, Height: 1000})
+	if got := margin(doc, styles, Left); got == pt33 {
+		t.Error("screen/800: @import applied although the parent sheet is print-only")
+	}
+	doc, styles = resolve(`<link rel="stylesheet" href="outer.css" media="print"><p>x</p>`,
+		Media{Type: "print", Width: 400, Height: 1000})
+	if got := margin(doc, styles, Left); got == pt33 {
+		t.Error("print/400: @import applied although (min-width: 500px) fails")
+	}
+	if got := margin(doc, styles, Top); got != (Length{Value: 9, Unit: UnitPT}) {
+		t.Errorf("print/400: the importing sheet's own rule = %+v, want margin-top 9pt", got)
+	}
+	// The same through a <style media> element.
+	doc, styles = resolve(`<style media="print">@import "a.css" (min-width: 500px);</style><p>x</p>`,
+		Media{Type: "screen", Width: 800, Height: 1000})
+	if got := margin(doc, styles, Left); got == pt33 {
+		t.Error("style media=print: @import applied on screen")
+	}
+	// Nested imports AND all levels: screen AND (min-width: 100px) AND
+	// (max-width: 200px).
+	pt22 := Length{Value: 22, Unit: UnitPT}
+	doc, styles = resolve(`<style media="screen">@import "mid.css" (min-width: 100px);</style><p>x</p>`,
+		Media{Type: "screen", Width: 150, Height: 100})
+	if got := margin(doc, styles, Right); got != pt22 {
+		t.Errorf("nested screen/150: margin-right = %+v, want 22pt", got)
+	}
+	doc, styles = resolve(`<style media="screen">@import "mid.css" (min-width: 100px);</style><p>x</p>`,
+		Media{Type: "screen", Width: 250, Height: 100})
+	if got := margin(doc, styles, Right); got == pt22 {
+		t.Error("nested screen/250: leaf applied although (max-width: 200px) fails")
+	}
+	doc, styles = resolve(`<style media="screen">@import "mid.css" (min-width: 100px);</style><p>x</p>`,
+		Media{Type: "print", Width: 150, Height: 100})
+	if got := margin(doc, styles, Right); got == pt22 {
+		t.Error("nested print/150: leaf applied although the outer sheet is screen-only")
+	}
+}

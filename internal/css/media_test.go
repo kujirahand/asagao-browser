@@ -129,3 +129,47 @@ func TestMediaRangeSyntax(t *testing.T) {
 		}
 	}
 }
+
+func TestSheetMatchesMedia(t *testing.T) {
+	// Property: a sheet carrying two media lists matches exactly when
+	// both lists do, across a matrix of list shapes and environments
+	// (including unknown heights, where every height condition and
+	// "landscape" are false but "portrait" is true).
+	lists := []string{
+		"", "all", "screen", "print", "only screen",
+		"not screen", "not print", "not all", "tv", "not tv",
+		"(min-width: 500px)", "(max-width: 600px)", "(width)",
+		"(min-height: 0px)", "(min-height: 100px)",
+		"screen and (min-width: 300px)", "print, screen",
+		"screen and (min-width: 300px), print and (max-width: 600px)",
+		"(orientation: landscape)", "(orientation: portrait)",
+		"not (orientation: landscape)", "not (max-width: 600px)",
+		"(hover: hover)", "(min-width: 40em)",
+	}
+	envs := []Media{
+		{Type: "print", Width: 800, Height: 1000},
+		{Type: "screen", Width: 400, Height: 300},
+		{Type: "screen", Width: 800, Height: 600},
+		{Type: "print", Width: 400, Height: 300},
+		{Type: "screen", Width: 550, Height: 700},
+		{Type: "screen", Width: 800, Height: 0}, // height unknown
+		{Type: "print", Width: 800, Height: 0},
+	}
+	for _, a := range lists {
+		for _, b := range lists {
+			sh := Sheet{Media: []string{a, b}}
+			for _, env := range envs {
+				want := env.MatchesAttr(a) && env.MatchesAttr(b)
+				if got := sh.MatchesMedia(env); got != want {
+					t.Errorf("Sheet{%q, %q}.MatchesMedia(%+v) = %v, want %v", a, b, env, got, want)
+				}
+			}
+		}
+	}
+	// An empty chain and empty lists match everything.
+	for _, env := range envs {
+		if !(Sheet{}).MatchesMedia(env) {
+			t.Errorf("empty sheet does not match %+v", env)
+		}
+	}
+}
