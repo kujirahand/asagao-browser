@@ -21,17 +21,23 @@ func layoutWithMedia(t *testing.T, src string, pageW, pageH float64) []*Page {
 	if err != nil {
 		t.Skipf("no system font available: %v", err)
 	}
-	doc, err := dom.Parse(strings.NewReader(src))
-	if err != nil {
-		t.Fatal(err)
-	}
-	media := css.Media{Type: "screen", Width: pageW / 0.75, Height: pageH / 0.75}
-	styles := css.ComputeStylesOpts(doc, css.SheetsOf(doc.StylesheetText), nil, css.ComputeOptions{Media: media})
-	pages, err := Layout(doc, styles, fonts, Options{PageWidth: pageW, PageHeight: pageH, BaseDir: "../../testdata"})
+	pages, err := layoutWithMediaE(fonts, src, pageW, pageH)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return pages
+}
+
+// layoutWithMediaE is layoutWithMedia without testing.T, for use in
+// worker goroutines (t.Fatal must run in the test goroutine).
+func layoutWithMediaE(fonts *text.FontSet, src string, pageW, pageH float64) ([]*Page, error) {
+	doc, err := dom.Parse(strings.NewReader(src))
+	if err != nil {
+		return nil, err
+	}
+	media := css.Media{Type: "screen", Width: pageW / 0.75, Height: pageH / 0.75}
+	styles := css.ComputeStylesOpts(doc, css.SheetsOf(doc.StylesheetText), nil, css.ComputeOptions{Media: media})
+	return Layout(doc, styles, fonts, Options{PageWidth: pageW, PageHeight: pageH, BaseDir: "../../testdata"})
 }
 
 const vwDoc = `<div style="width:50vw;background:#f00">A</div>`
@@ -60,12 +66,20 @@ func TestViewportUnitsFollowDocumentMedia(t *testing.T) {
 // never see each other's viewport. Run with -race to also catch data
 // races on any shared state.
 func TestParallelConversionsKeepViewports(t *testing.T) {
+	fonts, err := text.LoadFontSet(nil, "", "", "", "")
+	if err != nil {
+		t.Skipf("no system font available: %v", err)
+	}
 	var wg sync.WaitGroup
 	errs := make(chan error, 2)
 	worker := func(pageW, want float64) {
 		defer wg.Done()
 		for i := 0; i < 30; i++ {
-			pages := layoutWithMedia(t, vwDoc, pageW, 1000)
+			pages, err := layoutWithMediaE(fonts, vwDoc, pageW, 1000)
+			if err != nil {
+				errs <- err
+				return
+			}
 			fs := fills(pages)
 			if len(fs) != 1 || !posNearEq(fs[0].W, want) {
 				errs <- &viewportError{pageW: pageW, got: fs}
