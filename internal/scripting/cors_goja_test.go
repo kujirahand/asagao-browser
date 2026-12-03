@@ -3,8 +3,10 @@
 package scripting
 
 import (
+	"context"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -295,5 +297,188 @@ func TestEventSourceCORSBlockedWithoutACAO(t *testing.T) {
 	})
 	if strings.Contains(logs.String(), "msg") {
 		t.Errorf("cross-origin event was delivered without CORS opt-in: %s", logs.String())
+	}
+}
+
+func TestFetchCORSRedirectPreflight(t *testing.T) {
+	// A same-origin non-simple request redirected to a cross-origin
+	// URL must be preflighted at the new destination before the real
+	// request is sent there.
+	const script = `
+		fetch("/jump", { method: "PUT", headers: { "X-Custom": "1" }, body: "v" })
+			.then(function(r) { return r.text(); })
+			.then(function(txt) { console.log("body", txt); })
+			.catch(function(e) { console.log("rejected"); });
+	`
+	run := func(t *testing.T, preflightOK bool) (*corsTransport, string) {
+		tr := &corsTransport{}
+		tr.fn = func(req *http.Request) (*http.Response, error) {
+			switch req.URL.Host {
+			case "example.com":
+				hdr := http.Header{"Location": {"https://other.example/item"}}
+				return makeResponse(req, 302, "302 Found", "", hdr), nil
+			case "other.example":
+				if req.Method == http.MethodOptions {
+					if got := req.Header.Get("Access-Control-Request-Method"); got != "PUT" {
+						t.Errorf("redirect preflight ACRM = %q, want PUT", got)
+					}
+					hdr := http.Header{}
+					if preflightOK {
+						hdr.Set("Access-Control-Allow-Origin", "https://example.com")
+						hdr.Set("Access-Control-Allow-Methods", "PUT")
+						hdr.Set("Access-Control-Allow-Headers", "X-Custom")
+					}
+					return makeResponse(req, 204, "204 No Content", "", hdr), nil
+				}
+				hdr := http.Header{"Access-Control-Allow-Origin": {"https://example.com"}}
+				return makeResponse(req, 200, "200 OK", "landed", hdr), nil
+			}
+			return makeResponse(req, 404, "404 Not Found", "", nil), nil
+		}
+		s, logs := fetchSession(t, &http.Client{Transport: tr}, `<p>x</p>`)
+		s.run([]Script{{Name: "inline", Source: script}})
+		waitUntil(t, 2*time.Second, func() bool {
+			return strings.Contains(logs.String(), "body") || strings.Contains(logs.String(), "rejected")
+		})
+		return tr, logs.String()
+	}
+
+	t.Run("preflight at the redirect destination succeeds", func(t *testing.T) {
+		tr, got := run(t, true)
+		if got != "log: body landed" {
+			t.Errorf("logs = %s", got)
+		}
+		want := []string{
+			"PUT https://example.com/jump",
+			"OPTIONS https://other.example/item",
+			"PUT https://other.example/item",
+		}
+		if len(tr.seen) != len(want) {
+			t.Fatalf("requests = %v, want %v", tr.seen, want)
+		}
+		for i := range want {
+			if tr.seen[i] != want[i] {
+				t.Errorf("requests = %v, want %v", tr.seen, want)
+				break
+			}
+		}
+	})
+
+	t.Run("failed preflight keeps the request from the destination", func(t *testing.T) {
+		tr, got := run(t, false)
+		if !strings.Contains(got, "log: rejected") {
+			t.Errorf("logs = %s", got)
+		}
+		for _, seen := range tr.seen {
+			if seen == "PUT https://other.example/item" {
+				t.Errorf("non-simple request reached the cross-origin destination without a successful preflight: %v", tr.seen)
+			}
+		}
+	})
+}
+
+func TestFetchCORSRedirectStripsAuthorization(t *testing.T) {
+	var authAtOther, authAtThird string
+	tr := &corsTransport{}
+	tr.fn = func(req *http.Request) (*http.Response, error) {
+		switch req.URL.Host {
+		case "other.example":
+			if req.Method == http.MethodOptions {
+				hdr := http.Header{
+					"Access-Control-Allow-Origin":  {"https://example.com"},
+					"Access-Control-Allow-Methods": {"POST"},
+					"Access-Control-Allow-Headers": {"Authorization, X-Custom"},
+				}
+				return makeResponse(req, 204, "204 No Content", "", hdr), nil
+			}
+			authAtOther = req.Header.Get("Authorization")
+			hdr := http.Header{
+				"Access-Control-Allow-Origin": {"https://example.com"},
+				"Location":                    {"https://third.example/data"},
+			}
+			return makeResponse(req, 302, "302 Found", "", hdr), nil
+		case "third.example":
+			if req.Method == http.MethodOptions {
+				hdr := http.Header{
+					"Access-Control-Allow-Origin":  {"https://example.com"},
+					"Access-Control-Allow-Methods": {"GET"},
+					"Access-Control-Allow-Headers": {"X-Custom"},
+				}
+				return makeResponse(req, 204, "204 No Content", "", hdr), nil
+			}
+			authAtThird = req.Header.Get("Authorization")
+			hdr := http.Header{"Access-Control-Allow-Origin": {"https://example.com"}}
+			return makeResponse(req, 200, "200 OK", "done", hdr), nil
+		}
+		return makeResponse(req, 404, "404 Not Found", "", nil), nil
+	}
+	s, logs := fetchSession(t, &http.Client{Transport: tr}, `<p>x</p>`)
+	s.run([]Script{{Name: "inline", Source: `
+		fetch("https://other.example/jump", { method: "POST",
+			headers: { "Authorization": "Bearer secret", "X-Custom": "1" }, body: "v" })
+			.then(function(r) { return r.text(); })
+			.then(function(txt) { console.log("body", txt); })
+			.catch(function(e) { console.log("rejected"); });
+	`}})
+	waitUntil(t, 2*time.Second, func() bool {
+		return strings.Contains(logs.String(), "body") || strings.Contains(logs.String(), "rejected")
+	})
+	if got := logs.String(); got != "log: body done" {
+		t.Fatalf("logs = %s", got)
+	}
+	if authAtOther != "Bearer secret" {
+		t.Errorf("Authorization at the first origin = %q, want it sent", authAtOther)
+	}
+	if authAtThird != "" {
+		t.Errorf("Authorization leaked across a cross-origin redirect: %q", authAtThird)
+	}
+}
+
+func TestCORSBasicAuthNeedsPreflight(t *testing.T) {
+	doc, _ := url.Parse("https://example.com/page")
+	target, _ := url.Parse("https://other.example/data")
+	run := func(t *testing.T, allowHeaders string) (*corsTransport, xhrResult) {
+		tr := &corsTransport{}
+		tr.fn = func(req *http.Request) (*http.Response, error) {
+			if req.Method == http.MethodOptions {
+				if got := req.Header.Get("Access-Control-Request-Headers"); !strings.Contains(got, "authorization") {
+					t.Errorf("preflight ACRH = %q, want it to contain authorization", got)
+				}
+				hdr := http.Header{
+					"Access-Control-Allow-Origin":  {"https://example.com"},
+					"Access-Control-Allow-Methods": {"GET"},
+					"Access-Control-Allow-Headers": {allowHeaders},
+				}
+				return makeResponse(req, 204, "204 No Content", "", hdr), nil
+			}
+			if got := req.Header.Get("Authorization"); !strings.HasPrefix(got, "Basic ") {
+				t.Errorf("Authorization = %q, want Basic credentials", got)
+			}
+			hdr := http.Header{"Access-Control-Allow-Origin": {"https://example.com"}}
+			return makeResponse(req, 200, "200 OK", "ok", hdr), nil
+		}
+		res := executeCORSRequest(context.Background(), &http.Client{Transport: tr}, corsFetchRequest{
+			Doc: doc, Method: "GET", Target: target,
+			Headers: http.Header{}, User: "u", Pass: "p", HasAuth: true,
+		})
+		return tr, res
+	}
+
+	tr, res := run(t, "Authorization")
+	if res.err != nil {
+		t.Fatalf("basic-auth request with explicit ACAH failed: %v", res.err)
+	}
+	if len(tr.seen) != 2 || !strings.HasPrefix(tr.seen[0], "OPTIONS ") {
+		t.Errorf("requests = %v, want preflight then GET", tr.seen)
+	}
+
+	tr, res = run(t, "X-Other")
+	if res.err == nil {
+		t.Error("basic-auth request passed a preflight that does not allow Authorization")
+	}
+	for _, seen := range tr.seen {
+		if strings.HasPrefix(seen, "GET ") {
+			t.Errorf("request was sent despite the failed preflight: %v", tr.seen)
+		}
 	}
 }

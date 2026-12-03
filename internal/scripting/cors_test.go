@@ -157,3 +157,46 @@ func TestCORSCheckPreflight(t *testing.T) {
 		t.Error("preflight without Access-Control-Allow-Origin passed")
 	}
 }
+
+func TestCORSCheckResponseMultipleACAO(t *testing.T) {
+	const origin = "https://example.com"
+	h := http.Header{"Access-Control-Allow-Origin": {origin, "*"}}
+	if err := corsCheckResponse(origin, false, h); err == nil {
+		t.Error("multiple Access-Control-Allow-Origin values passed the CORS check")
+	}
+	combined := http.Header{"Access-Control-Allow-Origin": {origin + ", *"}}
+	if err := corsCheckResponse(origin, false, combined); err == nil {
+		t.Error("combined Access-Control-Allow-Origin value passed the CORS check")
+	}
+}
+
+func TestCORSCheckPreflightAuthorizationWildcard(t *testing.T) {
+	const origin = "https://example.com"
+	wild := http.Header{
+		"Access-Control-Allow-Origin":  {"*"},
+		"Access-Control-Allow-Methods": {"*"},
+		"Access-Control-Allow-Headers": {"*"},
+	}
+	if err := corsCheckPreflight(origin, false, "PUT", []string{"authorization"}, wild); err == nil {
+		t.Error("wildcard Access-Control-Allow-Headers covered Authorization")
+	}
+	explicit := http.Header{
+		"Access-Control-Allow-Origin":  {"*"},
+		"Access-Control-Allow-Methods": {"*"},
+		"Access-Control-Allow-Headers": {"Authorization"},
+	}
+	if err := corsCheckPreflight(origin, false, "PUT", []string{"authorization"}, explicit); err != nil {
+		t.Errorf("explicitly listed Authorization rejected: %v", err)
+	}
+}
+
+func TestCORSCheckPreflightMethodCaseSensitive(t *testing.T) {
+	const origin = "https://example.com"
+	h := http.Header{
+		"Access-Control-Allow-Origin":  {origin},
+		"Access-Control-Allow-Methods": {"put"},
+	}
+	if err := corsCheckPreflight(origin, false, "PUT", nil, h); err == nil {
+		t.Error("lowercase Access-Control-Allow-Methods entry matched PUT")
+	}
+}

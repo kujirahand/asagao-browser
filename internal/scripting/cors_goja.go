@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 )
 
@@ -32,46 +33,13 @@ type corsFetchRequest struct {
 // preceded by a preflight, redirects are followed manually so every
 // hop's response is CORS-checked before it is exposed, and a response
 // that fails the check is reported as a network error (its body never
-// reaches the script). Same-origin requests behave exactly like
-// executeXHR, except that a redirect hop leaving the origin is checked.
+// reaches the script). A redirect hop that lands on a new cross-origin
+// destination is preflighted before the request is sent there, and an
+// author Authorization header is dropped when a redirect crosses
+// origins. Same-origin requests behave exactly like executeXHR, except
+// that a redirect hop leaving the origin is checked.
 func executeCORSRequest(ctx context.Context, client *http.Client, r corsFetchRequest) xhrResult {
 	docOrigin := corsSerializedOrigin(r.Doc)
-	crossOrigin := !corsSameOrigin(r.Doc, r.Target)
-
-	if crossOrigin && !corsIsSimpleRequest(r.Method, r.Headers) {
-		reqHeaders := corsNonSafelistedHeaders(r.Headers)
-		req, err := http.NewRequestWithContext(ctx, http.MethodOptions, r.Target.String(), nil)
-		if err != nil {
-			return corsErrorResult(ctx, err)
-		}
-		req.Header.Set("Origin", docOrigin)
-		req.Header.Set("Access-Control-Request-Method", r.Method)
-		if len(reqHeaders) > 0 {
-			req.Header.Set("Access-Control-Request-Headers", strings.Join(reqHeaders, ", "))
-		}
-
-		// A preflight never carries credentials: drop the cookie jar.
-		preflightClient := corsNoRedirectClient(client)
-		preflightClient.Jar = nil
-		resp, err := preflightClient.Do(req)
-		if err != nil {
-			return corsErrorResult(ctx, err)
-		}
-		_, readErr := io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
-		closeErr := resp.Body.Close()
-		if readErr != nil {
-			return corsErrorResult(ctx, readErr)
-		}
-		if closeErr != nil {
-			return corsErrorResult(ctx, closeErr)
-		}
-		if resp.StatusCode < 200 || resp.StatusCode > 299 {
-			return xhrResult{err: fmt.Errorf("cors: preflight returned HTTP status %d", resp.StatusCode)}
-		}
-		if err := corsCheckPreflight(docOrigin, r.Credentialed, r.Method, reqHeaders, resp.Header); err != nil {
-			return xhrResult{err: err}
-		}
-	}
 
 	currentURL := r.Target
 	originalOrigin := newLocationParts(r.Target).Origin
@@ -81,8 +49,22 @@ func executeCORSRequest(ctx context.Context, client *http.Client, r corsFetchReq
 	// redirect drops the body, Content-Type goes with it.
 	hdrs := r.Headers
 	noRedirectClient := corsNoRedirectClient(client)
+	// preflighted records the origins already cleared by a preflight,
+	// so each new cross-origin destination is checked exactly once.
+	preflighted := map[string]bool{}
 
 	for hop := 0; ; hop++ {
+		currentCrossOrigin := !corsSameOrigin(r.Doc, currentURL)
+		effectiveAuth := r.HasAuth && newLocationParts(currentURL).Origin == originalOrigin
+		if currentCrossOrigin && !preflighted[newLocationParts(currentURL).Origin] {
+			preflighted[newLocationParts(currentURL).Origin] = true
+			if corsNeedsPreflight(method, hdrs, effectiveAuth) {
+				if res := corsRunPreflight(ctx, client, docOrigin, currentURL, method, hdrs, effectiveAuth, r.Credentialed); res != nil {
+					return *res
+				}
+			}
+		}
+
 		var bodyReader io.Reader
 		if len(body) > 0 {
 			bodyReader = bytes.NewReader(body)
@@ -93,11 +75,10 @@ func executeCORSRequest(ctx context.Context, client *http.Client, r corsFetchReq
 		}
 		req.Header = corsCloneHeaders(hdrs)
 		req.Header.Del("Origin")
-		currentCrossOrigin := !corsSameOrigin(r.Doc, currentURL)
 		if currentCrossOrigin {
 			req.Header.Set("Origin", docOrigin)
 		}
-		if r.HasAuth && (hop == 0 || newLocationParts(currentURL).Origin == originalOrigin) {
+		if effectiveAuth {
 			req.SetBasicAuth(r.User, r.Pass)
 		}
 
@@ -154,6 +135,12 @@ func executeCORSRequest(ctx context.Context, client *http.Client, r corsFetchReq
 				hdrs = corsCloneHeaders(hdrs)
 				hdrs.Del("Content-Type")
 			}
+			if newLocationParts(nextURL).Origin != newLocationParts(currentURL).Origin {
+				// An author Authorization header must not leak to a
+				// different origin across a redirect.
+				hdrs = corsCloneHeaders(hdrs)
+				hdrs.Del("Authorization")
+			}
 			currentURL = nextURL
 			continue
 		}
@@ -171,6 +158,72 @@ func executeCORSRequest(ctx context.Context, client *http.Client, r corsFetchReq
 			body:        data,
 		}
 	}
+}
+
+// corsNeedsPreflight reports whether a cross-origin request with this
+// method, headers and (effective) basic-auth state is non-simple and
+// therefore needs a preflight. Basic auth counts: it puts an
+// Authorization header on the wire even though it is not in hdrs.
+func corsNeedsPreflight(method string, hdrs http.Header, hasAuth bool) bool {
+	return hasAuth || !corsIsSimpleRequest(method, hdrs)
+}
+
+// corsRunPreflight sends the OPTIONS preflight for a request to target
+// and validates the response. It returns nil on success, or the failed
+// xhrResult to return to the caller.
+func corsRunPreflight(ctx context.Context, client *http.Client, docOrigin string, target *url.URL, method string, hdrs http.Header, hasAuth, credentialed bool) *xhrResult {
+	reqHeaders := corsNonSafelistedHeaders(hdrs)
+	if hasAuth {
+		found := false
+		for _, name := range reqHeaders {
+			if name == "authorization" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			reqHeaders = append(reqHeaders, "authorization")
+			sort.Strings(reqHeaders)
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodOptions, target.String(), nil)
+	if err != nil {
+		res := corsErrorResult(ctx, err)
+		return &res
+	}
+	req.Header.Set("Origin", docOrigin)
+	req.Header.Set("Access-Control-Request-Method", method)
+	if len(reqHeaders) > 0 {
+		req.Header.Set("Access-Control-Request-Headers", strings.Join(reqHeaders, ", "))
+	}
+
+	// A preflight never carries credentials: drop the cookie jar.
+	preflightClient := corsNoRedirectClient(client)
+	preflightClient.Jar = nil
+	resp, err := preflightClient.Do(req)
+	if err != nil {
+		res := corsErrorResult(ctx, err)
+		return &res
+	}
+	_, readErr := io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	closeErr := resp.Body.Close()
+	if readErr != nil {
+		res := corsErrorResult(ctx, readErr)
+		return &res
+	}
+	if closeErr != nil {
+		res := corsErrorResult(ctx, closeErr)
+		return &res
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		res := xhrResult{err: fmt.Errorf("cors: preflight returned HTTP status %d", resp.StatusCode)}
+		return &res
+	}
+	if err := corsCheckPreflight(docOrigin, credentialed, method, reqHeaders, resp.Header); err != nil {
+		res := xhrResult{err: err}
+		return &res
+	}
+	return nil
 }
 
 func corsCloneHeaders(h http.Header) http.Header {

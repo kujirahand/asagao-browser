@@ -62,8 +62,22 @@ func corsNonSafelistedHeaders(h http.Header) []string {
 }
 
 func corsSafelistedHeader(name string, values []string) bool {
+	// A safelisted header value must be at most 128 bytes, and a Range
+	// header is safelisted only when it holds a single simple range.
+	for _, value := range values {
+		if len(value) > 128 {
+			return false
+		}
+	}
 	switch name {
-	case "accept", "accept-language", "content-language", "range":
+	case "accept", "accept-language", "content-language":
+		return true
+	case "range":
+		for _, value := range values {
+			if !corsSimpleRangeValue(value) {
+				return false
+			}
+		}
 		return true
 	case "content-type":
 		for _, value := range values {
@@ -80,14 +94,38 @@ func corsSafelistedHeader(name string, values []string) bool {
 	}
 }
 
+// corsSimpleRangeValue reports whether value is a "simple range
+// header value" per the Fetch spec: "bytes=" followed by a range start,
+// a "-", and an optional range end, with no further ranges.
+func corsSimpleRangeValue(value string) bool {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(value), "bytes=")
+	if !ok {
+		return false
+	}
+	start, end, ok := strings.Cut(rest, "-")
+	if !ok || start == "" || strings.Contains(end, "-") {
+		return false
+	}
+	for _, part := range []string{start, end} {
+		for _, c := range part {
+			if c < '0' || c > '9' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // corsCheckResponse validates a (possibly cross-origin) response's
 // Access-Control-Allow-Origin against the document origin. Credentialed
 // requests never accept "*" and additionally require
 // Access-Control-Allow-Credentials: true.
 func corsCheckResponse(docOrigin string, credentialed bool, h http.Header) error {
 	values := h.Values("Access-Control-Allow-Origin")
-	if len(values) == 0 {
-		return fmt.Errorf("cors: missing Access-Control-Allow-Origin")
+	if len(values) != 1 {
+		// Zero is a missing opt-in; more than one header (which a
+		// combined "a, b" value also represents) can never match.
+		return fmt.Errorf("cors: missing or multiple Access-Control-Allow-Origin")
 	}
 	allowedOrigin := strings.TrimSpace(values[0])
 
@@ -115,26 +153,43 @@ func corsCheckPreflight(docOrigin string, credentialed bool, method string, reqH
 		return err
 	}
 
-	if !corsListContains(h.Values("Access-Control-Allow-Methods"), method, !credentialed) {
+	if !corsMethodAllowed(h.Values("Access-Control-Allow-Methods"), method, !credentialed) {
 		return fmt.Errorf("cors: Access-Control-Allow-Methods does not allow method %q", method)
 	}
 
 	for _, name := range reqHeaders {
-		if !corsListContains(h.Values("Access-Control-Allow-Headers"), name, !credentialed) {
+		// A wildcard in Access-Control-Allow-Headers never covers
+		// Authorization; it must be listed explicitly.
+		allowWildcard := !credentialed && name != "authorization"
+		if !corsHeaderAllowed(h.Values("Access-Control-Allow-Headers"), name, allowWildcard) {
 			return fmt.Errorf("cors: Access-Control-Allow-Headers does not allow header %q", name)
 		}
 	}
 	return nil
 }
 
-func corsListContains(values []string, want string, allowWildcard bool) bool {
+// corsMethodAllowed reports whether the Access-Control-Allow-Methods
+// list allows method. Method names are compared case-sensitively, as
+// the Fetch spec requires.
+func corsMethodAllowed(values []string, method string, allowWildcard bool) bool {
+	return corsListContains(values, method, allowWildcard, false)
+}
+
+// corsHeaderAllowed reports whether the Access-Control-Allow-Headers
+// list allows the (lowercased) header name. Header names are compared
+// case-insensitively.
+func corsHeaderAllowed(values []string, name string, allowWildcard bool) bool {
+	return corsListContains(values, name, allowWildcard, true)
+}
+
+func corsListContains(values []string, want string, allowWildcard, fold bool) bool {
 	for _, value := range values {
 		for _, entry := range strings.Split(value, ",") {
 			entry = strings.TrimSpace(entry)
 			if allowWildcard && entry == "*" {
 				return true
 			}
-			if strings.EqualFold(entry, want) {
+			if entry == want || (fold && strings.EqualFold(entry, want)) {
 				return true
 			}
 		}
