@@ -1,4 +1,4 @@
-# html2pdf-go タスクランナー（https://github.com/casey/just）
+# asagao タスクランナー（https://github.com/casey/just）
 
 # 引数なしでレシピ一覧を表示
 default:

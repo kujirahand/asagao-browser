@@ -1,19 +1,22 @@
-# Install the latest (or a given) html2pdf-go release for Windows.
+# Install the latest (or a given) asagao release for Windows.
 #
-#   irm https://raw.githubusercontent.com/kujirahand/html2pdf-go/main/scripts/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.ps1 | iex
 #
 # Environment:
-#   HTML2PDF_VERSION      version tag to install (default: latest)
-#   HTML2PDF_INSTALL_DIR  install directory (default: %LOCALAPPDATA%\Programs\html2pdf-go)
+#   ASAGAO_VERSION      version tag to install (default: latest)
+#   ASAGAO_INSTALL_DIR  install directory (default: %LOCALAPPDATA%\Programs\asagao)
+# The old HTML2PDF_VERSION / HTML2PDF_INSTALL_DIR names are still
+# accepted as a fallback when the ASAGAO_* ones are not set.
 param(
-    [string]$Version = $env:HTML2PDF_VERSION
+    [string]$Version = $env:ASAGAO_VERSION
 )
 
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$repo = 'kujirahand/html2pdf-go'
+$repo = 'kujirahand/asagao-browser'
 
+if (-not $Version) { $Version = $env:HTML2PDF_VERSION }
 if (-not $Version) { $Version = 'latest' }
 
 switch ($env:PROCESSOR_ARCHITECTURE) {
@@ -44,10 +47,10 @@ if ($Version -eq 'latest') {
 # A tag may contain '/' (e.g. release/v1.0.0); build-release.sh replaces
 # it with '-' in archive names, while the download URL keeps the raw tag.
 $fileTag = $tag -replace '/', '-'
-$archive = "html2pdf-go_${fileTag}_windows_${arch}.zip"
+$archive = "asagao_${fileTag}_windows_${arch}.zip"
 $base = "https://github.com/$repo/releases/download/$tag"
 
-$tmp = Join-Path ([IO.Path]::GetTempPath()) ("html2pdf-go-" + [Guid]::NewGuid().ToString('N'))
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("asagao-" + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 
 try {
@@ -76,8 +79,9 @@ try {
     $extract = Join-Path $tmp 'extract'
     Expand-Archive -Path $zipPath -DestinationPath $extract -Force
 
-    $dir = $env:HTML2PDF_INSTALL_DIR
-    if (-not $dir) { $dir = Join-Path $env:LOCALAPPDATA 'Programs\html2pdf-go' }
+    $dir = $env:ASAGAO_INSTALL_DIR
+    if (-not $dir) { $dir = $env:HTML2PDF_INSTALL_DIR }
+    if (-not $dir) { $dir = Join-Path $env:LOCALAPPDATA 'Programs\asagao' }
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
 
     foreach ($name in 'asagao.exe') {

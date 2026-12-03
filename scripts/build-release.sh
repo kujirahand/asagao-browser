@@ -21,7 +21,7 @@ dist="$root/dist"
 for target in $targets; do
 	os=${target%/*}
 	arch=${target#*/}
-	name="html2pdf-go_${filever}_${os}_${arch}"
+	name="asagao_${filever}_${os}_${arch}"
 	ext=""
 	[ "$os" = windows ] && ext=".exe"
 
