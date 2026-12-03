@@ -50,6 +50,9 @@ func buildControlWidgets(doc *giobackend.Document) []*controlWidget {
 			}
 			ed := new(widget.Editor)
 			ed.SingleLine = c.Kind != "textarea"
+			if c.Kind == "textarea" {
+				_, ed.ReadOnly = c.Node.Attr["readonly"]
+			}
 			if c.Kind == "password" {
 				ed.Mask = '•'
 			}

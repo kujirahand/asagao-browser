@@ -8,6 +8,13 @@ import (
 	"path/filepath"
 	"testing"
 
+	"gioui.org/io/input"
+	"gioui.org/io/key"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/text"
+	"gioui.org/unit"
+
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/form"
 )
@@ -237,5 +244,72 @@ func TestInputValueSyncAndRelayout(t *testing.T) {
 	req, ok := st.trySubmit(st.submits[0].ctrl.Node, image.Point{})
 	if !ok || req.URL != "https://example.test/result?nums=submitted" {
 		t.Fatalf("submit = %v, %v; want only the value set by the submit handler", req.URL, ok)
+	}
+}
+func TestTextareaClickReadsNativeEditAndDisplaysScriptResult(t *testing.T) {
+	page := filepath.Join(t.TempDir(), "textarea.html")
+	src := `<textarea id="code">initial</textarea>
+<button type="button" onclick="run()">Run</button>
+<button type="button" onclick="document.getElementById('code').value = 'script'">Set</button>
+<textarea id="result" readonly style="display:none">default</textarea>
+<script>
+function run() {
+	const code = document.getElementById('code');
+	const result = document.getElementById('result');
+	result.value = code.value + '!';
+	result.style.display = 'block';
+}
+</script>`
+	if err := os.WriteFile(page, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lp := loadLocation(page, "", -1)
+	if lp.err != nil {
+		t.Fatal(lp.err)
+	}
+	defer lp.parsed.Session.Close()
+	if lp.cleanup != nil {
+		defer lp.cleanup()
+	}
+	st := &browserState{page: lp}
+	st.relayout()
+	code := widgetByKind(t, st, "textarea")
+	var router input.Router
+	var ops op.Ops
+	gtx := layout.Context{
+		Ops: &ops, Source: router.Source(),
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: layout.Exact(image.Pt(800, 600)),
+	}
+	textM, selectM := editorMaterials(&ops)
+	st.layoutControls(gtx, text.NewShaper(), code.page, textM, selectM)
+	router.Frame(&ops)
+	gtx.Execute(key.FocusCmd{Tag: code.ed})
+	st.pollEdits(gtx)
+	router.Frame(&ops)
+
+	// A script writes a new value before the frame picks up the user's edit.
+	// Relayout must wait until the queued edit has reached the DOM.
+	st.page.parsed.Session.DispatchClick(st.buttons[1].ctrl.Node)
+	if st.page.parsed.Session.JobsDone() == st.jobsLaidOut {
+		t.Fatal("expected a pending script relayout")
+	}
+	router.Queue(key.EditEvent{Text: "edited "})
+	st.updatePage(gtx)
+	st.page.parsed.Session.DispatchClick(st.buttons[0].ctrl.Node)
+	st.relayout()
+
+	if len(st.widgets) != 2 {
+		t.Fatalf("got %d textarea widgets after click, want 2", len(st.widgets))
+	}
+	if got := st.widgets[0].ed.Text(); got != "edited initial" {
+		t.Errorf("source editor = %q, want edited initial", got)
+	}
+	result := st.widgets[1]
+	if got := result.ed.Text(); got != "edited initial!" || !result.ed.ReadOnly {
+		t.Errorf("result editor = %q, readonly = %v, want edited initial!/true", got, result.ed.ReadOnly)
+	}
+	if got := nodeText(result.ctrl.Node); got != "default" {
+		t.Errorf("result child text = %q, want default", got)
 	}
 }
