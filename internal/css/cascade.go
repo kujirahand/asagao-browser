@@ -14,6 +14,10 @@ type Computed struct {
 	origins map[*dom.Node]map[string]DeclOrigin
 	// Page is the merged unnamed @page rule from the author stylesheets.
 	Page Page
+	// FontFaces are the @font-face rules of the author stylesheets. They
+	// are recorded but not loaded: the engine keeps using its normal font
+	// selection for the family names.
+	FontFaces []FontFace
 }
 
 // Style returns the computed style of n. Nodes outside the computed tree get
@@ -93,6 +97,7 @@ var uaRules = func() []rule {
 // matched is a declaration block from a matching selector.
 type matched struct {
 	a, b, c, order int
+	layer          int
 	decls          []decl
 	selText        string
 	line           int
@@ -114,6 +119,7 @@ func matchRules(rules []rule, n *dom.Node) []matched {
 				}
 				out = append(out, matched{
 					a: a, b: b, c: c, order: i,
+					layer:   r.layer,
 					decls:   r.decls,
 					selText: selText,
 					line:    r.line,
@@ -125,6 +131,11 @@ func matchRules(rules []rule, n *dom.Node) []matched {
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		x, y := out[i], out[j]
+		// A later layer beats an earlier one, and unlayered rules beat
+		// every layer, whatever the specificity (normal declarations).
+		if x.layer != y.layer {
+			return x.layer < y.layer
+		}
 		if x.a != y.a {
 			return x.a < y.a
 		}
@@ -166,18 +177,24 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		styles:  map[*dom.Node]*Style{},
 		origins: map[*dom.Node]map[string]DeclOrigin{},
 	}
+	// Viewport units resolve against the media environment. This is a
+	// package-level setting, so the library conversion path uses whatever
+	// Media its caller passes (DefaultMedia for ComputeStylesW).
+	SetViewport(opts.Media.Width, opts.Media.Height)
 	var author []rule
+	st := newSheetState()
 	for i, sh := range sheets {
 		if sh.Media != "" && !opts.Media.matches(parseMediaQueryList(sh.Media)) {
 			continue
 		}
-		rules, pg := parseSheetEnv(sh.Text, w, &opts.Media)
+		rules, pg := parseSheetState(stripComments(sh.Text), w, &opts.Media, 1, st, parseCtx{})
 		for j := range rules {
 			rules[j].sheet = i + 1
 		}
 		author = append(author, rules...)
 		c.Page.merge(pg)
 	}
+	c.FontFaces = st.fontFaces
 	root := defaultStyle()
 	root.finish()
 	var walk func(n *dom.Node, parent *Style)
@@ -235,15 +252,20 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		// Custom properties resolve first, against the node's full map,
 		// so ordinary declarations can substitute var() against the
 		// final values regardless of declaration order.
+		// Cascade order, lowest to highest: UA normal, author normal,
+		// inline normal, author important, inline important, UA important.
 		var own []decl
-		for _, ds := range [][]decl{uaDecls, authorDecls, inlineDecls} {
-			for _, d := range ds {
-				if strings.HasPrefix(d.prop, "--") {
+		for _, g := range [...]struct {
+			ds  []decl
+			imp bool
+		}{{uaDecls, false}, {authorDecls, false}, {inlineDecls, false}, {authorDecls, true}, {inlineDecls, true}, {uaDecls, true}} {
+			for _, d := range g.ds {
+				if d.important == g.imp && strings.HasPrefix(d.prop, "--") {
 					own = append(own, d)
 				}
 			}
 		}
-		s.customs = resolveCustoms(parent.customs, own)
+		s.customs = resolveCustomsReg(parent.customs, own, st.props)
 		// invalid tracks longhands whose current winning declaration
 		// failed var() substitution: such a declaration is "invalid at
 		// computed-value time", so the property falls to its unset
@@ -251,23 +273,45 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		// declaration. A later successful declaration clears the mark.
 		invalid := map[string]bool{}
 		var nodeOrigins map[string]DeclOrigin
-		applyDecls := func(ds []decl, os []DeclOrigin) {
+		// uaSnap is the style after the user-agent origin; `revert` in
+		// the author and inline origins returns to it.
+		var uaSnap *Style
+		markInvalid := func(prop string) {
+			for _, lh := range expandProp(prop) {
+				invalid[lh] = true
+				delete(nodeOrigins, lh)
+			}
+			delete(nodeOrigins, prop)
+		}
+		applyDecls := func(ds []decl, os []DeclOrigin, imp bool) {
 			for i, d := range ds {
-				if strings.HasPrefix(d.prop, "--") {
+				if d.important != imp || strings.HasPrefix(d.prop, "--") {
 					continue
 				}
 				v := d.val
 				if indexVarFunc(v) >= 0 {
 					nv, ok := substituteVars(v, func(name string) (string, bool) {
 						val, ok := s.customs[name]
+						if !ok {
+							if reg, found := st.props[name]; found && reg.HasInitial {
+								return reg.Initial, true
+							}
+						}
 						return val, ok
 					}, 0)
 					if !ok {
-						for _, lh := range expandProp(d.prop) {
-							invalid[lh] = true
-							delete(nodeOrigins, lh)
-						}
-						delete(nodeOrigins, d.prop)
+						markInvalid(d.prop)
+						continue
+					}
+					v = nv
+				}
+				if hasAttrEnv(v) {
+					nv, ok := substituteAttrEnv(v, func(name string) (string, bool) {
+						val, ok := n.Attr[name]
+						return val, ok
+					}, 0)
+					if !ok {
+						markInvalid(d.prop)
 						continue
 					}
 					v = nv
@@ -281,10 +325,14 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 					nodeOrigins[lh] = orig
 				}
 				nodeOrigins[d.prop] = orig
+				if isCSSWideKeyword(v) {
+					s.applyKeyword(strings.ToLower(strings.TrimSpace(v)), d.prop, parent, uaSnap)
+					continue
+				}
 				s.apply(d.prop, v, pfs)
 			}
 		}
-		applyDecls(uaDecls, uaOrigins)
+		applyDecls(uaDecls, uaOrigins, false)
 		// HTML UA rule: dialog:not([open]) { display: none }, dialog[open] { display: block }.
 		if n.Tag == "dialog" {
 			if _, open := n.Attr["open"]; open {
@@ -305,8 +353,13 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 				s.BackgroundColor = &c
 			}
 		}
-		applyDecls(authorDecls, authorOrigins)
-		applyDecls(inlineDecls, inlineOrigins)
+		snap := *s
+		uaSnap = &snap
+		applyDecls(authorDecls, authorOrigins, false)
+		applyDecls(inlineDecls, inlineOrigins, false)
+		applyDecls(authorDecls, authorOrigins, true)
+		applyDecls(inlineDecls, inlineOrigins, true)
+		applyDecls(uaDecls, uaOrigins, true)
 		// Restore the unset value of every property whose winning
 		// declaration was invalid at computed-value time.
 		unset := false
@@ -333,6 +386,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 				}
 			}
 		}
+		s.resolveCurrentColor(parent.Color)
 		s.finish()
 		c.styles[n] = s
 		if len(nodeOrigins) > 0 {

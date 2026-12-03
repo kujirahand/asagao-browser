@@ -801,6 +801,10 @@ func expandProp(prop string) []string {
 			}
 		}
 		return out
+	case "all":
+		return allLonghands
+	case "border-top", "border-right", "border-bottom", "border-left":
+		return []string{prop + "-width", prop + "-style", prop + "-color"}
 	case "border-width", "border-style", "border-color":
 		part := strings.TrimPrefix(prop, "border-")
 		out := make([]string, 4)

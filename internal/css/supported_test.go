@@ -25,13 +25,14 @@ func TestWarnings(t *testing.T) {
 	}
 	// @media print now matches the print environment, so its inner rule
 	// is parsed and the unknown property inside it is reported instead of
-	// the at-rule itself.
-	for k, n := range map[string]int{"css-property:nope": 1, "css-at-rule:@import": 1, "css-value:display: grid": 1, "html-attribute:td[align]": 1} {
+	// the at-rule itself. @import is supported now, so it no longer
+	// produces a css-at-rule warning either (the missing file is skipped).
+	for k, n := range map[string]int{"css-property:nope": 1, "css-value:display: grid": 1, "html-attribute:td[align]": 1} {
 		if counts[k] != n {
 			t.Errorf("%s: %+v", k, got)
 		}
 	}
-	if len(got) != 4 {
+	if len(got) != 3 {
 		t.Fatalf("unexpected warnings: %+v", got)
 	}
 }

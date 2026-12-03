@@ -65,6 +65,13 @@ type prim struct {
 	gx, gy, gw, gh  float64
 	vx, vy, lineLen float64
 	stops           []GradientStopF
+	// gkind, gcx, gcy, grx, gry, gfrom and grepeat are the radial and
+	// conic geometry and the repeat flag; see GradientItem.
+	gkind    int
+	gcx, gcy float64
+	grx, gry float64
+	gfrom    float64
+	grepeat  bool
 	// style is the line style for pHLine and pVLine: "" or "solid",
 	// "dashed" or "dotted".
 	style string

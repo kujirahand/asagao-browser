@@ -196,13 +196,20 @@ func checkDecl(d decl, w *warn.Collector) {
 	if strings.HasPrefix(d.prop, "--") {
 		return // custom properties take any value
 	}
+	if d.prop == "all" {
+		if !isCSSWideKeyword(d.val) {
+			key := "all: " + strings.ToLower(strings.TrimSpace(d.val))
+			w.Add("css-value", key, "unsupported CSS value: "+key)
+		}
+		return
+	}
 	check, ok := supported[d.prop]
 	if !ok {
 		w.Add("css-property", d.prop, "unsupported CSS property: "+d.prop)
 		return
 	}
 	v := strings.ToLower(strings.TrimSpace(d.val))
-	if strings.Contains(v, "var(") {
+	if strings.Contains(v, "var(") || hasAttrEnv(v) || isCSSWideKeyword(v) {
 		return // validated after substitution, at computed-value time
 	}
 	if !check(v) {
@@ -230,6 +237,14 @@ func WarnRemoteSheets(doc *dom.Document, w *warn.Collector) {
 	for _, s := range doc.Sheets {
 		if s.Href != "" && (IsURL(s.Href) || filex.IsNetworkPath(s.Href)) {
 			w.Add("remote-resource", s.Href, "ignored remote stylesheet: "+s.Href)
+		}
+		if s.Href == "" && strings.Contains(strings.ToLower(s.Text), "@import") {
+			_, imps := splitImports(s.Text)
+			for _, im := range imps {
+				if im.url != "" && (IsURL(im.url) || filex.IsNetworkPath(im.url)) {
+					w.Add("remote-resource", im.url, "ignored remote stylesheet: "+im.url)
+				}
+			}
 		}
 	}
 }

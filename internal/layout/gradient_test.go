@@ -171,6 +171,114 @@ func TestGradientSplitAcrossPages(t *testing.T) {
 	}
 }
 
+func TestRadialGradientGeometry(t *testing.T) {
+	// A 100×50 area. The default is ellipse farthest-corner at the center,
+	// so the corners sit exactly at fraction 1.
+	g := oneGradient(t, "width:100pt;padding-top:50pt;background-image:radial-gradient(red, blue)")
+	if g.Kind != 1 {
+		t.Fatalf("Kind = %d, want radial (1)", g.Kind)
+	}
+	if f := g.Frac(g.GradX+50, g.GradY+25); !bgNear(f, 0) {
+		t.Errorf("center frac = %v, want 0", f)
+	}
+	if f := g.Frac(g.GradX+100, g.GradY+50); !bgNear(f, 1) {
+		t.Errorf("corner frac = %v, want 1", f)
+	}
+	if f := g.Frac(g.GradX, g.GradY); !bgNear(f, 1) {
+		t.Errorf("opposite corner frac = %v, want 1", f)
+	}
+	// The ellipse keeps the box's aspect ratio: halfway along the width is
+	// the same fraction as halfway along the height.
+	if a, b := g.Frac(g.GradX+75, g.GradY+25), g.Frac(g.GradX+50, g.GradY+37.5); !bgNear(a, b) {
+		t.Errorf("ellipse fractions differ: %v vs %v", a, b)
+	}
+	// circle closest-side: radius is the distance to the nearest side (25).
+	g = oneGradient(t, "width:100pt;padding-top:50pt;background:radial-gradient(circle closest-side, red, blue)")
+	if f := g.Frac(g.GradX+75, g.GradY+25); !bgNear(f, 1) {
+		t.Errorf("closest-side frac at r=25 = %v, want 1", f)
+	}
+	if f := g.Frac(g.GradX+50, g.GradY+25+12.5); !bgNear(f, 0.5) {
+		t.Errorf("closest-side frac at r=12.5 = %v, want 0.5", f)
+	}
+	// An explicit circle radius and center.
+	g = oneGradient(t, "width:100pt;padding-top:50pt;background:radial-gradient(circle 20pt at 10pt 10pt, red, blue)")
+	if f := g.Frac(g.GradX+30, g.GradY+10); !bgNear(f, 1) {
+		t.Errorf("explicit radius frac = %v, want 1", f)
+	}
+	if f := g.Frac(g.GradX+10, g.GradY+10); !bgNear(f, 0) {
+		t.Errorf("explicit center frac = %v, want 0", f)
+	}
+	// Bitmap renders without panicking and paints the center with the
+	// first stop and the far corner with the last.
+	img := g.Bitmap(1, 256)
+	if img == nil {
+		t.Fatal("nil bitmap")
+	}
+	if c := img.NRGBAAt(10, 10); c.R < 240 {
+		t.Errorf("center pixel = %+v, want about red", c)
+	}
+	if c := img.NRGBAAt(99, 49); c.B != 255 {
+		t.Errorf("far pixel = %+v, want blue", c)
+	}
+}
+
+func TestConicGradientGeometry(t *testing.T) {
+	g := oneGradient(t, "width:100pt;padding-top:100pt;background-image:conic-gradient(red, blue)")
+	if g.Kind != 2 {
+		t.Fatalf("Kind = %d, want conic (2)", g.Kind)
+	}
+	cx, cy := g.GradX+50, g.GradY+50
+	for _, tt := range []struct {
+		name string
+		x, y float64
+		want float64
+	}{
+		{"top", cx, cy - 50, 0},
+		{"right", cx + 50, cy, 0.25},
+		{"bottom", cx, cy + 50, 0.5},
+		{"left", cx - 50, cy, 0.75},
+	} {
+		if f := g.Frac(tt.x, tt.y); !bgNear(f, tt.want) {
+			t.Errorf("%s frac = %v, want %v", tt.name, f, tt.want)
+		}
+	}
+	// "from 90deg" rotates the start to the right.
+	g = oneGradient(t, "width:100pt;padding-top:100pt;background-image:conic-gradient(from 90deg, red, blue)")
+	cx, cy = g.GradX+50, g.GradY+50
+	// The angle sits on the wrap-around, so accept either side of it.
+	if f := g.Frac(cx+50, cy); !bgNear(f, 0) && !bgNear(f, 1) {
+		t.Errorf("from 90deg: right frac = %v, want 0", f)
+	}
+	if f := g.Frac(cx, cy-50); !bgNear(f, 0.75) {
+		t.Errorf("from 90deg: top frac = %v, want 0.75", f)
+	}
+	// A custom center moves the origin of the angles.
+	g = oneGradient(t, "width:100pt;padding-top:100pt;background-image:conic-gradient(at 0% 0%, red, blue)")
+	if f := g.Frac(g.GradX+50, g.GradY); !bgNear(f, 0.25) {
+		t.Errorf("at 0%% 0%%: point right of the center frac = %v, want 0.25", f)
+	}
+}
+
+func TestRepeatingGradient(t *testing.T) {
+	// The stops span 0..20pt of a 100pt line, so the pattern repeats every
+	// 20% and fraction 0.25 looks like fraction 0.05.
+	g := oneGradient(t, "width:100pt;padding-top:10pt;background:repeating-linear-gradient(to right, red 0, blue 20pt)")
+	if !g.Repeat {
+		t.Fatal("Repeat not set")
+	}
+	if a, b := g.ColorAt(0.25), g.ColorAt(0.05); a != b {
+		t.Errorf("ColorAt(0.25) = %+v, ColorAt(0.05) = %+v, want equal", a, b)
+	}
+	if a, b := g.ColorAt(-0.15), g.ColorAt(0.05); a != b {
+		t.Errorf("ColorAt(-0.15) = %+v, ColorAt(0.05) = %+v, want equal", a, b)
+	}
+	// A non-repeating gradient holds the last color instead.
+	g = oneGradient(t, "width:100pt;padding-top:10pt;background:linear-gradient(to right, red 0, blue 20pt)")
+	if c := g.ColorAt(0.9); c.B != 255 {
+		t.Errorf("non-repeating ColorAt(0.9) = %+v, want blue", c)
+	}
+}
+
 func TestGradientColorAt(t *testing.T) {
 	g := oneGradient(t, "width:100pt;padding-top:10pt;background:linear-gradient(to right, red, blue 50%, lime)")
 	mid := g.ColorAt(0.25)

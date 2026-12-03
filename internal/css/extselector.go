@@ -25,6 +25,20 @@ type pseudoSel struct {
 	name string
 	not  []extCompound // arguments of :not()
 	a, b int64         // coefficients for the :nth-*() family
+	// sels are the arguments of :is() and :where(); of is the "of S" list
+	// of :nth-child() and :nth-last-child(); rel are the relative selectors
+	// of :has().
+	sels []extSelector
+	of   []extSelector
+	rel  []relSel
+}
+
+// relSel is a relative selector of :has(): a selector matched against
+// elements related to the subject by comb (' ' descendant, '>' child,
+// '+' next sibling, '~' following sibling).
+type relSel struct {
+	comb byte
+	sel  extSelector
 }
 
 type extCompound struct {
@@ -33,6 +47,10 @@ type extCompound struct {
 	classes []string
 	attrs   []attrSel
 	pseudos []pseudoSel
+	// pseudoElem is a trailing ::before, ::after, ::placeholder and so
+	// on. A compound with a pseudo-element never matches an element: the
+	// engine parses these rules but does not render them.
+	pseudoElem string
 }
 
 // extSelector is a chain of compounds. combs[i] joins parts[i-1] and
@@ -41,15 +59,19 @@ type extSelector struct {
 	parts []extCompound
 	combs []byte
 	never bool // unparseable in a stylesheet: matches nothing
+	// pseudoElem is the pseudo-element of the last compound, if any.
+	pseudoElem string
 }
 
 // parseSelectorList parses a comma-separated selector list; ok is false
-// when any selector is empty or uses unsupported syntax.
+// when any selector is empty or uses unsupported syntax. Pseudo-elements
+// are rejected here (querySelector, :is() and friends); only stylesheet
+// rules keep them, via parseExtSelector.
 func parseSelectorList(s string) ([]extSelector, bool) {
 	var out []extSelector
 	for _, part := range splitTop(s, ',') {
 		sel, ok := parseExtSelector(part)
-		if !ok {
+		if !ok || sel.pseudoElem != "" {
 			return nil, false
 		}
 		out = append(out, sel)
@@ -152,6 +174,13 @@ func parseExtSelector(s string) (extSelector, bool) {
 	if comb != 0 || len(sel.parts) == 0 {
 		return sel, false
 	}
+	// A pseudo-element can only end the selector.
+	for _, p := range sel.parts[:len(sel.parts)-1] {
+		if p.pseudoElem != "" {
+			return sel, false
+		}
+	}
+	sel.pseudoElem = sel.parts[len(sel.parts)-1].pseudoElem
 	return sel, true
 }
 
@@ -211,7 +240,14 @@ func parseExtCompound(s string) (extCompound, bool) {
 			i = end + 1
 		case ':':
 			if i+1 < len(s) && s[i+1] == ':' {
-				return c, false // pseudo-element
+				// Pseudo-element: it must end the compound.
+				name, j := readIdent(s, i+2)
+				if name == "" || j != len(s) {
+					return c, false
+				}
+				c.pseudoElem = strings.ToLower(name)
+				i = j
+				continue
 			}
 			name, j := readIdent(s, i+1)
 			name = strings.ToLower(name)
@@ -226,12 +262,43 @@ func parseExtCompound(s string) (extCompound, bool) {
 				case "not":
 					for _, arg := range splitTop(args, ',') {
 						ac, ok := parseExtCompound(strings.TrimSpace(arg))
-						if !ok {
+						if !ok || ac.pseudoElem != "" {
 							return c, false
 						}
 						p.not = append(p.not, ac)
 					}
-				case "nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type":
+				case "is", "where":
+					// Forgiving list: invalid branches are dropped.
+					for _, part := range splitTop(args, ',') {
+						if sel, ok := parseExtSelector(part); ok && sel.pseudoElem == "" {
+							p.sels = append(p.sels, sel)
+						}
+					}
+					if len(p.sels) == 0 {
+						return c, false
+					}
+				case "has":
+					// Forgiving list: invalid branches are dropped.
+					for _, arg := range splitTop(args, ',') {
+						if rs, ok := parseRelSel(arg); ok {
+							p.rel = append(p.rel, rs)
+						}
+					}
+					if len(p.rel) == 0 {
+						return c, false
+					}
+				case "nth-child", "nth-last-child":
+					an, of := splitNthOf(args)
+					var ok bool
+					if p.a, p.b, ok = parseAnPlusB(an); !ok {
+						return c, false
+					}
+					if of != "" {
+						if p.of, ok = parseSelectorList(of); !ok {
+							return c, false
+						}
+					}
+				case "nth-of-type", "nth-last-of-type":
 					var ok bool
 					p.a, p.b, ok = parseAnPlusB(args)
 					if !ok {
@@ -245,7 +312,17 @@ func parseExtCompound(s string) (extCompound, bool) {
 				switch name {
 				case "first-child", "last-child", "only-child", "root",
 					"first-of-type", "last-of-type", "only-of-type", "empty":
+				case "before", "after", "first-line", "first-letter":
+					// Legacy single-colon pseudo-elements.
+					if j != len(s) {
+						return c, false
+					}
+					c.pseudoElem = name
+					i = j
+					continue
 				default:
+					// Dynamic and other unsupported pseudo-classes
+					// (:hover, :focus, ...) never match.
 					return c, false
 				}
 			}
@@ -469,11 +546,26 @@ func (p pseudoSel) matches(n *dom.Node) bool {
 		i, count := elementIndex(n, p.name == "only-of-type")
 		return i == 0 && count == 1
 	case "nth-child", "nth-of-type":
+		if len(p.of) > 0 {
+			return p.nthOf(n)
+		}
 		i, _ := elementIndex(n, p.name == "nth-of-type")
 		return matchesNth(i+1, p.a, p.b)
 	case "nth-last-child", "nth-last-of-type":
+		if len(p.of) > 0 {
+			return p.nthOf(n)
+		}
 		i, count := elementIndex(n, p.name == "nth-last-of-type")
 		return i >= 0 && matchesNth(count-i, p.a, p.b)
+	case "is", "where":
+		return matchesAny(p.sels, n)
+	case "has":
+		for _, rs := range p.rel {
+			if hasRelated(n, rs) {
+				return true
+			}
+		}
+		return false
 	case "empty":
 		for _, c := range n.Children {
 			if !c.IsText() || strings.Trim(c.Text, " \t\n\r\f") != "" {
@@ -492,8 +584,148 @@ func (p pseudoSel) matches(n *dom.Node) bool {
 	return false
 }
 
+// parseRelSel parses one relative selector of :has(): an optional leading
+// combinator (> + ~) followed by a selector; no combinator means descendant.
+func parseRelSel(arg string) (relSel, bool) {
+	arg = strings.TrimSpace(arg)
+	if arg == "" {
+		return relSel{}, false
+	}
+	comb := byte(' ')
+	if c := arg[0]; c == '>' || c == '+' || c == '~' {
+		comb = c
+		arg = strings.TrimSpace(arg[1:])
+	}
+	sel, ok := parseExtSelector(arg)
+	if !ok || sel.pseudoElem != "" {
+		return relSel{}, false
+	}
+	return relSel{comb: comb, sel: sel}, true
+}
+
+// splitNthOf splits the argument of :nth-child() into the An+B part and
+// the selector list after the keyword "of" (empty when there is none).
+func splitNthOf(args string) (an, of string) {
+	l := strings.ToLower(args)
+	for i := 1; i+2 < len(l); i++ {
+		if l[i] == 'o' && l[i+1] == 'f' && isSpace(l[i-1]) && isSpace(l[i+2]) {
+			return strings.TrimSpace(args[:i]), strings.TrimSpace(args[i+2:])
+		}
+	}
+	return args, ""
+}
+
+func matchesAny(sels []extSelector, n *dom.Node) bool {
+	for _, s := range sels {
+		if s.matches(n) {
+			return true
+		}
+	}
+	return false
+}
+
+// nthOf matches :nth-child(an+b of S) and :nth-last-child(an+b of S): n
+// must itself match S, and is counted among the siblings that match S.
+func (p pseudoSel) nthOf(n *dom.Node) bool {
+	if !matchesAny(p.of, n) {
+		return false
+	}
+	if n.Parent == nil {
+		return matchesNth(1, p.a, p.b)
+	}
+	found, count := -1, 0
+	for _, c := range n.Parent.Children {
+		if c.IsText() || !matchesAny(p.of, c) {
+			continue
+		}
+		if c == n {
+			found = count
+		}
+		count++
+	}
+	if found < 0 {
+		return false
+	}
+	if p.name == "nth-last-child" {
+		return matchesNth(count-found, p.a, p.b)
+	}
+	return matchesNth(found+1, p.a, p.b)
+}
+
+// related returns the elements related to n by comb, in document order.
+func related(n *dom.Node, comb byte) []*dom.Node {
+	var out []*dom.Node
+	switch comb {
+	case '>':
+		for _, c := range n.Children {
+			if !c.IsText() {
+				out = append(out, c)
+			}
+		}
+	case '+', '~':
+		if n.Parent == nil {
+			return nil
+		}
+		after := false
+		for _, c := range n.Parent.Children {
+			if c == n {
+				after = true
+				continue
+			}
+			if !after || c.IsText() {
+				continue
+			}
+			out = append(out, c)
+			if comb == '+' {
+				break
+			}
+		}
+	default:
+		var walk func(p *dom.Node)
+		walk = func(p *dom.Node) {
+			for _, c := range p.Children {
+				if c.IsText() {
+					continue
+				}
+				out = append(out, c)
+				walk(c)
+			}
+		}
+		walk(n)
+	}
+	return out
+}
+
+// hasRelated reports whether some element related to n by rs.comb matches
+// the relative selector, reading its compounds left to right from there.
+func hasRelated(n *dom.Node, rs relSel) bool {
+	if len(rs.sel.parts) == 0 {
+		return false
+	}
+	for _, cand := range related(n, rs.comb) {
+		if rs.sel.parts[0].matches(cand) && matchForward(rs.sel, 0, cand) {
+			return true
+		}
+	}
+	return false
+}
+
+// matchForward continues a relative selector from the element cur that
+// matched sel.parts[i].
+func matchForward(sel extSelector, i int, cur *dom.Node) bool {
+	if i == len(sel.parts)-1 {
+		return true
+	}
+	for _, cand := range related(cur, sel.combs[i+1]) {
+		if sel.parts[i+1].matches(cand) && matchForward(sel, i+1, cand) {
+			return true
+		}
+	}
+	return false
+}
+
 func (c extCompound) matches(n *dom.Node) bool {
-	if n.IsText() {
+	if n.IsText() || c.pseudoElem != "" {
 		return false
 	}
 	if c.tag != "" && c.tag != "*" && c.tag != n.Tag {
@@ -537,6 +769,18 @@ func (s extSelector) matches(n *dom.Node) bool {
 	return s.matchAt(len(s.parts)-1, n)
 }
 
+// maxSpecificity returns the most specific of the selectors, as :is() and
+// :has() take the specificity of their most specific argument.
+func maxSpecificity(sels []extSelector) (a, b, c int) {
+	for _, s := range sels {
+		xa, xb, xc := s.specificity()
+		if xa > a || xa == a && (xb > b || xb == b && xc > c) {
+			a, b, c = xa, xb, xc
+		}
+	}
+	return a, b, c
+}
+
 // specificity returns (id count, class/attribute/pseudo-class count,
 // element count) for the whole selector.
 func (s extSelector) specificity() (int, int, int) {
@@ -559,7 +803,30 @@ func (c extCompound) specificity() (int, int, int) {
 	if c.tag != "" && c.tag != "*" {
 		e++
 	}
+	if c.pseudoElem != "" {
+		e++
+	}
 	for _, p := range c.pseudos {
+		switch p.name {
+		case "where":
+			continue // :where() has no specificity
+		case "is", "has":
+			ma, mb, me := maxSpecificity(p.sels)
+			if p.name == "has" {
+				var rel []extSelector
+				for _, rs := range p.rel {
+					rel = append(rel, rs.sel)
+				}
+				ma, mb, me = maxSpecificity(rel)
+			}
+			a, b, e = a+ma, b+mb, e+me
+			continue
+		case "nth-child", "nth-last-child":
+			// A pseudo-class plus the most specific selector of "of S".
+			ma, mb, me := maxSpecificity(p.of)
+			a, b, e = a+ma, b+mb+1, e+me
+			continue
+		}
 		if p.name != "not" {
 			b++
 			continue

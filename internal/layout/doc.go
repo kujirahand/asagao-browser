@@ -176,6 +176,14 @@ type GradientStopF struct {
 // when a box is split across pages. (VX, VY) is the unit direction of the
 // gradient line in page coordinates (y down) and LineLen its length; a point
 // p lies at fraction 0.5 + (p - center)·V / LineLen.
+//
+// Kind selects the geometry (css.GradLinear, css.GradRadial or
+// css.GradConic; the zero value is linear). A radial gradient is centered
+// at (GradX+CX, GradY+CY) with radii RX and RY (LineLen is RX), and the
+// fraction is the distance in radii. A conic gradient is centered the same
+// way, and the fraction is the clockwise angle from the top, offset by From
+// (radians), as a fraction of the turn. Repeat repeats the stops over their
+// own span (repeating-*-gradient()).
 type GradientItem struct {
 	X, Y, W, H       float64
 	RadiusX, RadiusY [4]float64
@@ -184,6 +192,11 @@ type GradientItem struct {
 	VX, VY, LineLen  float64
 	Stops            []GradientStopF
 	Source           ItemSource
+	Kind             int
+	CX, CY           float64 // center, relative to (GradX, GradY)
+	RX, RY           float64
+	From             float64
+	Repeat           bool
 }
 
 // ClipItem starts a clip to the rectangle (X, Y, W, H), or with End set ends

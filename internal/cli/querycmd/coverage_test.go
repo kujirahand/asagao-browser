@@ -226,7 +226,7 @@ func TestSelUnsupported(t *testing.T) {
 		"div >", "#", ".", ":empty()", ":only-of-type()", ":nth-last-of-type",
 		":nth-child(foo)", ":nth-child()", ":nth-child(2 n+1)", ":nth-child(n 1)",
 		":nth-child(n+-2)", ":nth-child(n + +2)", ":nth-child(1.5n)",
-		":nth-child(2 of .x)", ":nth-of-type(n+)", ":nth-last-child(--n)",
+		":nth-of-type(n+)", ":nth-last-child(--n)",
 	} {
 		var out, errb bytes.Buffer
 		if code := Run([]string{sel, page}, &out, &errb); code != exitUsage {

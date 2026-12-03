@@ -11,12 +11,11 @@
   - 文書内のどこにある `<style>` 要素でも読み込まれます（すべて、出現順）。
   - `<link rel="stylesheet" href="...">` 要素。`<style>` 要素と合わせて出現順に適用されます。読み込まれるのはローカルファイルだけで、相対パスはベースディレクトリが基準です。`AllowExternalFiles` を指定しない限りファイルはベースディレクトリの内側になければならず（`BaseDir` と `AllowExternalFiles` のオプションを参照）、通常のファイルで、サイズは 32 MiB 以下でなければなりません。`href` に `://` を含むものと `data:` で始まるものは無視され（リモート CSS は取得しません）、`rel` に `alternate` を含むものも無視されます。読み込めないローカルファイルを指す場合は、変換がエラーになります。
   - 要素の `style` 属性。
-- `@import` はスキップされます（外部 CSS ファイルの中でも同じです）。
+- スタイルシートの最上位にあるローカルファイルの `@import "file.css"` / `@import url(file.css)` は読み込まれます（`<style>` 要素の中でも外部 CSS ファイルの中でも同じで、それを含むファイルが基準の相対パスです。入れ子は最大 8 段、1 文書あたり最大 64 ファイルで、`<link>` と同じディレクトリの制限があります）。インポートされたルールは、インポートしたシートのルールより前に置かれ、URL の後ろのメディアクエリリストでそのルールを制限できます（`layer(...)` と `supports(...)` の条件は無視されます）。リモートのインポート（URL）と読み込めないインポートはスキップされ、リモートのものはリモートの `<link>` と同様に `-warn` で報告されます。未解決のまま届いた `@import`（例: ファイル解決をせずにライブラリへスタイルシートのテキストだけを渡した場合）は、未対応のアットルールとして報告されます。
 - `<script>` は破棄され、JavaScript は実行されません。
 - CSS コメント（`/* ... */`）は除去されます。未知のプロパティや不正な値は黙って無視されます。
-- アットルールのブロック（`@font-face`、`@keyframes` など）は、中に入れ子になったルールも含めて丸ごと読み飛ばされます。例外が `@media`（一致したブロックが適用されます。下記の「メディアクエリ（`@media`）」を参照）と、名前のない `@page` 規則で、その `size` と `margin`（`margin-top`、`margin-right`、`margin-bottom`、`margin-left` を含む）は適用され、中のマージンボックスは読み飛ばされます。下記の「ページボックス（`@page`）」を参照してください。
-- `!important` は値から取り除かれますが、優先順位には**影響しません**。
-- キーワード `inherit`・`initial`・`unset` は未対応です。カスタムプロパティ（`--name`）、`var()`、`calc()` には対応しています（下記の「カスタムプロパティ（`var()`）」と「`calc()`」を参照）。
+- アットルールのブロックは、中に入れ子になったルールも含めて丸ごと読み飛ばされます。例外は次のとおりです。`@media`・`@supports`・`@layer`・`@container`・`@scope` は条件が成り立つときにルールが適用されます（下記の「メディアクエリ（`@media`）」と「アットルール」を参照）。名前のない `@page` 規則も例外で、その `size` と `margin`（`margin-top`、`margin-right`、`margin-bottom`、`margin-left` を含む）は適用され、中のマージンボックスは読み飛ばされます。下記の「ページボックス（`@page`）」を参照してください。`@property` と `@font-face` は解釈されて記録され、`@keyframes` と `@counter-style` は解釈されますが効果はありません（この 4 つは警告されません）。それ以外のアットルールは未対応として報告されます。
+- `!important` は宣言の優先順位を上げます。宣言全体の値としてのキーワード `inherit`・`initial`・`unset`・`revert` と、ショートハンド `all` に対応しています（5 章「カスケード」を参照）。カスタムプロパティ（`--name`）、`var()`、`calc()`、`min()`、`max()`、`clamp()`、`attr()`、`env()` に対応しています（下記の「カスタムプロパティ（`var()`）」「`calc()`」「`min()`・`max()`・`clamp()`・`attr()`・`env()`」を参照）。
 
 ### ページボックス（`@page`）
 
@@ -83,7 +82,17 @@
 - GUI ビューア: 種別 `screen`、幅は A4 の CSS px。
 - フレーム文書: 連続レイアウトでは `screen`、それ以外は `print` で、大きさはフレームのセル。
 
-対応するクエリ構文は、メディア種別（`screen`・`print`・`all` と、不明な種別＝`not` の下でだけ一致）、`only` と `not` の前置、`and` の連結、カンマ区切りのリスト、特徴 `width`・`min-width`・`max-width`・`orientation` で、Media Queries 4 の範囲形式 `(width >= 600px)` や `(400px <= width <= 800px)` も含みます。`em` と `rem` の長さは初期フォントサイズ 16px で解釈します。それ以外の特徴（height 系をすべて含む）は、そのクエリを決して一致させません（不明な特徴に対する CSS の規定どおり）。
+対応するクエリ構文は、メディア種別（`screen`・`print`・`all` と、不明な種別＝`not` の下でだけ一致）、`only` と `not` の前置、`and` の連結、カンマ区切りのリスト、特徴 `width`・`min-width`・`max-width`・`height`・`min-height`・`max-height`・`orientation` で、Media Queries 4 の範囲形式 `(width >= 600px)` や `(400px <= width <= 800px)` も含みます（範囲形式は width のみ。height 系の特徴は高さが分かっているときだけ一致します）。`em` と `rem` の長さは初期フォントサイズ 16px で解釈します。それ以外の特徴（height の範囲形式を含む）は、そのクエリを決して一致させません（不明な特徴に対する CSS の規定どおり）。
+
+## アットルール
+
+- **`@supports`**: 条件は、括弧内の宣言 `(property: value)`、`selector(...)` のテスト、またはそれらを `not`・`and`・`or` で組み合わせたものです（`and` と `or` の混在には、CSS と同様に括弧が必要です）。宣言は、エンジンがそのプロパティと値に対応しているときに成り立ちます。判定には `-warn` と同じチェッカーを使います（そのため `@supports (display: grid)` は偽です）。カスタムプロパティは常に成り立ちます。ブロックのルールは条件が成り立つときだけ適用され、ブロックは入れ子にできます。
+- **`@layer`**: `@layer a, b;` は順序を宣言し、`@layer name { ... }` と無名の `@layer { ... }` がルールを持ちます。レイヤーはすべてのスタイルシートを通じて最初の宣言順に並び、後のレイヤーは詳細度に関係なく前のレイヤーに勝ち、レイヤーの外のルールはすべてのレイヤーに勝ちます（通常の宣言の場合）。レイヤー内では詳細度と出現順が通常どおり働き、レイヤーは後から再度開けます。未実装: レイヤー間での `!important` 宣言の逆転（CSS では前のレイヤーの important が後のレイヤーの important に勝ち、レイヤー内の important がレイヤー外の important に勝ちますが、ここでは important も通常のレイヤー順に従うため、後のレイヤーとレイヤー外のルールが勝ちます）、およびネストしたレイヤーは平坦化されます（`outer.inner` は親の内側ではなく、他の名前と同じく最初の出現順で順位が決まります）。
+- **`@container`**: サイズクエリ（`min-width`・`max-width`・`width`・`height`・`min-height`・`max-height`・`inline-size`・`block-size` とその `min-` / `max-` 形式、width の `(width >= 400px)` 範囲形式、`and`、`not`）は、実際のコンテナではなくメディア環境（ビューポートまたはページの内容ボックス）に対して評価されます。そのため封じ込めはなく、すべてのコンテナクエリが同じサイズを見ます。コンテナ名は省略可能で無視されます。`style()` と `scroll-state()` のクエリは決して一致しません。
+- **`@scope`**: `@scope (root) { ... }` と `@scope (root) to (limit) { ... }` は、各セレクタの前にルートセレクタを祖先（子孫結合子）として付けたものとしてルールを適用します。`:scope` はルート自身を指します。limit は無視され、ルートがリストの場合は最初のセレクタだけを使います。
+- **`@property`**: 登録されたカスタムプロパティ（`@property --name { syntax: ...; inherits: ...; initial-value: ... }`）の `initial-value` は、`var(--name)` がそのプロパティを参照していて、どの宣言も値を設定していないときに使われます（CSS と同様に、`var()` にフォールバックがあっても同じです）。`syntax` と `inherits` は記録されるだけで強制されません。値の型検査はなく、`inherits: false` で登録しても継承されます。
+- **`@font-face`**: ルールは解釈されて記録されます（`Computed.FontFaces`: ファミリー名、`src` の URL、weight、style）が、フォントファイルは読み込まれません。テキストはエンジンの通常のフォント選択を使い続けます。
+- **`@keyframes`・`@counter-style`**: 解釈されますが無視されます（アニメーションも独自カウンタもありません）。
 
 ## カスタムプロパティ（`var()`）
 
@@ -115,7 +124,16 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 - `%` の項を含む `calc()` は、百分率が不定になる場所では百分率と同じ扱いです。`height` では無視され（親の高さが不定のため）、`%` に依存する `flex-basis` はコンテナの高さが確定しているときだけ解決されます。
 - 不正な式は、他の不正な値と同様に宣言全体が無効になります。
 - メディアクエリ、`@page`、HTML 属性では `calc()` を受け付けません。
-- `min()`、`max()`、`clamp()` は未対応です。
+- `min()`、`max()`、`clamp()` は `calc()` の中では受け付けません。単独では使えます（下記を参照）。
+- ビューポート単位、`ch`、`ex`、`pc` は `calc()` の中で使えます（6 章「長さ」を参照）。
+
+## `min()`・`max()`・`clamp()`・`attr()`・`env()`
+
+**`min()`・`max()`・`clamp()`** は、通常の宣言で長さを受け付ける場所で使えます。`var()` の置換後の値にも使えます（`@page` と HTML 属性では使えません）。`min(a, b, ...)` と `max(a, b, ...)` は 1 つ以上の引数、`clamp(lo, value, hi)` はちょうど 3 つの引数を取ります。各引数は、長さ、`calc()`、`100% - 20px` のような `calc()` なしの計算式、または別の `min()` / `max()` / `clamp()` です。引数は値が使われるときに、同じフォントサイズと百分率の基準で解決され、結果は最小値、最大値、または `max(lo, min(value, hi))` になります。すべての引数が裸の数値の場合は数値に畳み込まれます。数値と長さは混在できません。負の値を拒否するガード（`width`、`font-size` など）では、`min()` はいずれかの引数が負なら負、`max()` はすべてが負のときに負と見なします。`clamp()` は負とは判定されません。
+
+**`attr()`** は、宣言の値の中で、値が適用される前に要素の属性テキストに置換されます。`attr(data-w)` は属性をそのまま挿入し、`attr(data-n px)` は属性が単位のない数値のときに単位キーワード（`px`、`em`、`%` など）を付け足し（`abc` や `3px` のような値は変換に失敗します）、`attr(data-x, fallback)` は属性がないとき、または型付き変換に失敗したときにフォールバックを使います。呼び出しの前後のテキストは保たれるので、`data-n="12"` のときの `attr(data-n)pt` は `12pt` です。使える値がなくフォールバックもない参照は、その宣言を「計算値の時点で無効」にします（プロパティは unset の値になります）。属性名の大文字小文字は区別しません。CSS Values 5 の `type()` 形式には対応していません。
+
+**`env()`**: `env(safe-area-inset-top)`（および `-right`、`-bottom`、`-left`、`keyboard-inset-*` の名前）は `0px` です。それ以外の名前はフォールバック `env(name, fallback)` を使い、フォールバックがなければ失敗した `var()` と同様に宣言が無効になります。
 
 ## 2. 対応 HTML 要素
 
@@ -245,32 +263,42 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | 子・隣接兄弟・一般兄弟コンビネータ | `ul > li`, `h1 + p`, `h1 ~ p` |
 | 構造擬似クラス | `:root`, `:first-child`, `:last-child`, `:only-child`, `:nth-child()`, `:nth-last-child()`, `:nth-of-type()`, `:nth-last-of-type()`, `:first-of-type`, `:last-of-type`, `:only-of-type`, `:empty` |
 | 否定 | `:not(.a)`, `:not(.a, #b)`（複合セレクタのみ） |
+| いずれかに一致 | `:is(.a, .b)`, `:where(.a, .b)`: 引数はセレクタリストで、各引数は結合子を含む複合セレクタでもよい（`:is(div > p, section p)`）。寛容なリストで、解釈できない引数は捨てられ、残りで照合します（すべて解釈できないときだけ無効） |
+| 関係セレクタ | `:has(b)`, `:has(> img)`, `:has(+ p)`, `:has(~ p)`, `:has(> p > b, em)`: 相対セレクタで、それぞれ任意の結合子（`>`, `+`, `~`。なければ子孫）で始まる。`:is()` と同じく寛容なリストで、解釈できない引数は捨てられます |
+| `an+b of S` | `:nth-child(2 of .x)`, `:nth-last-child(odd of li:not(.hidden))`: まず兄弟を `S` で絞り込み、その一覧の中で `an+b` を数える |
 
 | 対応しないもの | 例 |
 |---|---|
 | 動的擬似クラス（解釈はするが一致しない） | `:hover`, `:focus`, `:active`, `:visited` |
-| その他の擬似クラス | `:is()`, `:where()`, `:has()` |
-| 擬似要素 | `::before`, `::after`, `::placeholder` |
+| その他の擬似クラス（一致しない） | `:link`, `:checked`, `:disabled`, `:target`, `:lang()`, `:host` など |
+| 擬似要素（解釈はするが一致しない。下記を参照） | `::before`, `::after`, `::placeholder`, `::backdrop`, `::marker` |
 
-未対応の構文を使うセレクタ、空の断片（`#`、`div#`、`a..b`）を含むセレクタ、不正な形（閉じていない `[`、先頭や末尾の結合子）のセレクタは**無効**となり、どの要素にもマッチしません。無効なセレクタはエラーにならず、カンマ区切りの他のセレクタやルールの残りは有効なままです。スタイルシートと `querySelector` は同じセレクタエンジンを使います。
+未対応の構文を使うセレクタ、空の断片（`#`、`div#`、`a..b`）を含むセレクタ、不正な形（閉じていない `[`、先頭や末尾の結合子）のセレクタは**無効**となり、どの要素にもマッチしません。無効なセレクタはエラーにならず、カンマ区切りの他のセレクタやルールの残りは有効なままです。スタイルシートと `querySelector` は同じセレクタエンジンを使います（`querySelector` は擬似要素を拒否します）。
 
-nth 系の擬似クラスは要素を 1 から数え、テキストとコメントは数えません。`-of-type` 系は同じタグ名の兄弟要素のみを数えます。`an+b`（例: `2n+1`、`-n+3`）、整数、`odd`、`even` に対応します。オプションの `of <selector-list>` 句には対応していません。`:empty` は Selectors Level 4 に従い、コメントと空白文字（スペース、タブ、LF、CR、フォームフィード）だけのテキストを無視します。空白だけのテキストも内容として扱うブラウザがあります。
+セレクタが擬似要素（`p::before`、`input::placeholder`、`::backdrop`、および旧来のコロン 1 つの `:before` / `:after`）で終わるスタイルシートのルールは、解釈され（擬似要素は詳細度の要素数に加算されます）ますが、どの要素にも一致しないため、その宣言は何も行いません。`content` は描画されず、その他の擬似要素にもスタイルは適用されません。`-warn` は宣言ごとではなく擬似要素そのもの（`css-pseudo-element`）を報告し、シートの残りは影響を受けません。
+
+nth 系の擬似クラスは要素を 1 から数え、テキストとコメントは数えません。`-of-type` 系は同じタグ名の兄弟要素のみを数えます。`an+b`（例: `2n+1`、`-n+3`）、整数、`odd`、`even` に対応します。`:nth-child()` と `:nth-last-child()` は `of <selector-list>` 句にも対応します（`-of-type` 系は対応しません）。`:empty` は Selectors Level 4 に従い、コメントと空白文字（スペース、タブ、LF、CR、フォームフィード）だけのテキストを無視します。空白だけのテキストも内容として扱うブラウザがあります。
 
 ## 5. カスケード
 
 宣言は次の順に適用され、後の段階が前の段階を上書きします。
 
 1. `width` 属性のヒント
-2. 組み込み（UA）スタイルシート（8 章）
-3. 作者スタイルシート（`<style>` 要素）。specificity の昇順、同じなら出現順（後のルールが勝つ）。作者のルールは specificity に関係なく UA のルールより優先されます。
-4. インラインの `style` 属性
+2. 組み込み（UA）スタイルシート（8 章）の通常の宣言
+3. 作者スタイルシート（`<style>` 要素）の通常の宣言。カスケードレイヤー順（レイヤー外のルールはレイヤー内に勝ち、後のレイヤーは前のレイヤーに勝つ）、次に specificity の昇順、同じなら出現順（後のルールが勝つ）。作者のルールは specificity に関係なく UA のルールより優先されます。
+4. インラインの `style` 属性の通常の宣言
+5. 作者の `!important` 宣言（順序は 3 と同じ）
+6. インラインの `!important` 宣言
+7. UA の `!important` 宣言（組み込みスタイルシートにはありません）
 
-1 つのルール内では後の宣言が勝ちます。`!important` は無視されます。
+1 つのルール内では後の宣言が勝ちます。`!important`（`! important` と書いても同じ）は値の末尾から読み取られ、カスタムプロパティとショートハンドにも働きます。`@layer` については「アットルール」を参照してください（レイヤー間での important 宣言の逆転は未実装です）。
+
+**CSS 全体キーワード。** 宣言の値全体が `inherit`・`initial`・`unset`・`revert` のとき（`var()` から得られた場合も同じ）、ロングハンドごとに適用されます。`inherit` は（どのプロパティでも）親の計算値を取り、`initial` はそのプロパティの初期値、`unset` は継承されるプロパティでは `inherit`、それ以外では `initial` になり、`revert` はユーザーエージェントのスタイルシートが残した値に戻します（作者・インラインの `revert` はそれより前の作者宣言を無視します。継承されるプロパティではその値は継承値です）。`all: inherit | initial | unset | revert` は、エンジンが対応するすべてのプロパティにそのキーワードを適用します。カスタムプロパティは影響を受けず、`revert-layer` には対応していません。より長い値の中に書いたキーワード（`margin: 0 inherit`）は無効です。
 
 **specificity** は左から順に比較する 3 つの数の組です。
 
 1. セレクタ内の ID の数（すべての複合セレクタの合計）
-2. クラス名・属性セレクタ・擬似クラスの数（同じく合計）。`:root` は 1 と数え、`:not()` 自体は数えず、引数のうち最も specificity が大きいものに置き換えます。
+2. クラス名・属性セレクタ・擬似クラスの数（同じく合計）。`:root` は 1 と数え、`:not()`・`:is()`・`:has()` 自体は数えず、引数のうち最も specificity が大きいものに置き換えます。`:where()` は何も数えません。`:nth-child(an+b of S)` は擬似クラス 1 つに、最も specificity が大きい `S` を加えて数えます。
 3. 要素名の数（同じく合計）。`*` は 0 と数えます。
 
 例: `#a` = (1, 0, 0)、`div#a.b` = (1, 1, 1)、`td.a.b` = (0, 2, 1)、`.total td` = (0, 1, 1)、`p` = (0, 0, 1)、`input[type=text]` = (0, 1, 1)、`li:first-child` = (0, 1, 1)、`p:not(#a)` = (1, 0, 1)。ID はクラスがいくつあっても常に優先されます。
@@ -290,10 +318,14 @@ nth 系の擬似クラスは要素を 1 から数え、テキストとコメン�
 | `in` | インチ（72pt） |
 | `em` | その要素自身の `font-size`。`font-size` プロパティでは親の `font-size` |
 | `rem` | ルートのフォントサイズ（16px = 12pt） |
+| `pc` | パイカ、12pt |
+| `ch`, `ex` | 要素の `font-size` の半分（0.5em）で近似します。フォントの「0」の幅や x 高さは読みません |
+| `vw`, `vh`, `vmin`, `vmax` | ビューポートの幅、高さ、短辺、長辺の 1%。ビューポートはメディア環境（「メディアクエリ」を参照）で、PDF・PNG 出力ではページの内容ボックス、GUI ビューアでは A4 の幅です。メディア環境を渡さないライブラリ呼び出しは既定値（余白なしの A4）を使います。スモール・ダイナミック・ラージ版（`svw`、`dvh`、`lvmin` など）は通常のものと同じです。 |
+| `cqw`, `cqh`, `cqmin`, `cqmax` | コンテナクエリ単位は `vw`、`vh`、`vmin`、`vmax` に代替されます（`@container` と同様に実際のコンテナはありません） |
 | `%` | プロパティごとに基準が異なる。`width`・`margin`・`padding`・罫線の太さは包含ブロックの幅、`font-size` は親の `font-size`、`line-height` はフォントサイズ、`border-radius` はボックスの幅（X）・高さ（Y） |
 | 単位なし | px として扱う（例: `margin: 5`）。例外は `line-height`（倍率）、`font-weight`（太さ）、`font-size`（拒否される） |
 
-それ以外の単位（`vw`、`vh`、`ex`、`pc`、`ch` など）は未対応です。先頭の `+` / `-` は受け付けます。`2.em` のような不正な数値は拒否されます。
+それ以外の単位（`fr`、`vi`、`vb`、`lh`、`rlh`、`cap`、`ic`、`Q` など）は未対応です。`fr` は長さではなく（グリッドのもの）、常に無効です。先頭の `+` / `-` は受け付けます。`2.em` のような不正な数値は拒否されます。ビューポート単位は、文書のスタイルを計算するときに設定されるパッケージ全体で 1 つのビューポートに対して解決されるため、異なるメディア環境で複数の文書を同時に変換することには対応していません。`calc()` の中では、`ch` と `ex` は `em` の項に、`pc` はポイントに、`vw` / `vh` はそれぞれ独自の項に畳み込まれ、`vmin` と `vmax` は式を解析するときに短辺か長辺が選ばれます。上記の `min()`・`max()`・`clamp()` も参照してください。
 
 ### 色
 
@@ -302,11 +334,19 @@ nth 系の擬似クラスは要素を 1 から数え、テキストとコメン�
 | `#rgb`, `#rrggbb` | 16 進。不透明です。 |
 | `#rgba`, `#rrggbbaa` | アルファ付き 16 進。`#rgba` は各桁を繰り返します（`#f008` は `#ff000088`）。`00` は完全な透明、`ff` は不透明です。 |
 | `rgb()` / `rgba()` | `rgb(r, g, b)`、`rgba(r, g, b, a)`、およびスラッシュ形式 `rgb(r g b / a)`（`rgba(...)` も同じ形式を受け付けます）。RGB 成分は 0–255 またはパーセント。アルファは 0 から 1 の数値、またはパーセント（`0.5` または `50%`）です。区切りはカンマ・空白・`/`。範囲外は丸められます。アルファを省くと不透明です。 |
-| 名前付き色 | `black`, `white`, `navy`, `red`, `blue`, `green`, `gray`, `grey`, `silver`, `maroon`, `purple`, `yellow`, `orange`, `lime`, `aqua`, `cyan`, `fuchsia`, `magenta`, `teal`, `olive`, `brown`, `pink`, `lightgray`, `lightgrey`, `darkgray`, `darkgrey`。いずれも不透明です。 |
+| 名前付き色 | CSS の 148 個の色キーワードすべて（`rebeccapurple`、`aliceblue`、`lightgoldenrodyellow` など。`gray` / `grey` の両方の綴りを含む）。いずれも不透明です。大文字小文字は区別しません。 |
+| `hsl()` / `hsla()` | `hsl(120, 100%, 50%)`、`hsl(120 100% 50% / 0.5)`、4 番目の引数を取る `hsla(...)`。色相は度数の数値または角度（`deg`・`grad`・`rad`・`turn`）、彩度と明度はパーセント（または `none`）で、単位のない数値は無効です。 |
+| `hwb()` | `hwb(120 20% 20% / 50%)`: 色相・白・黒。白と黒はパーセント（または `none`）で、単位のない数値は無効です。 |
+| `lab()`, `lch()` | CIE Lab / LCH（D50）を sRGB に変換します: `lab(54.29 80.8 69.89)`、`lch(54.29% 106.84 40.85 / 0.8)`。L は 0–100（またはパーセント）で、`a` / `b` のパーセントは 100% あたり 125、彩度は 100% あたり 150 です。 |
+| `oklab()`, `oklch()` | Oklab / Oklch を sRGB に変換します: `oklab(0.628 0.225 0.126)`、`oklch(62.8% 0.258 29.2)`。L は 0–1（またはパーセント）で、`a`・`b`・彩度のパーセントは 100% あたり 0.4 です。 |
+| `color-mix()` | `color-mix(in srgb, red 30%, blue)`。補間色空間は `srgb` と `srgb-linear` のみです（色相の補間方法は未対応）。各色の前または後ろに任意のパーセントを付けられます。両方省略すると 50% / 50%、片方だけ省略すると 100% の残り、両方を指定して合計が 100% でないときは合計が 100% になるよう比例して調整され、合計が 100% 未満のときはその合計をアルファに掛けます。チャンネルはアルファで事前乗算して混合します。`currentColor` は混合できません。 |
+| `currentColor` | 要素の計算済みの `color`。`color` プロパティ自身では継承された色。`color`、`background-color`、`border` の色、グラデーションのストップで有効で、要素のすべての宣言が適用された後に解決されます（宣言の順序は関係ありません）。 |
+
+sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色は、チャンネルごとに切り詰められます（色域マッピングはありません）。成分としての `none` は 0 と読みます。色関数の区切りは `rgb()` と同じくカンマ・空白・`/` です。
 
 アルファは色を受け付けるすべての箇所（`color`、`background-color`、`border-color`、および色を取るショートハンド）で有効です。PDF と PNG のどちらでも、すでに描かれたものの上に合成されます。不透明な色は、アルファを書かなかった色と同じ方法で描かれます。
 
-未対応: `hsl()`、色の値としての `transparent`（`transparent` は引き続き `background-color` をクリアします）、`currentColor`、その他すべての CSS 色名。文字色の既定は黒（`color` の初期値）です。
+未対応: 色の値としての `transparent`（`transparent` は引き続き `background-color` をクリアします）、`color()`、`light-dark()`、相対色構文（`rgb(from red r g b)`）、システムカラー、他の色空間での `color-mix()`。文字色の既定は黒（`color` の初期値）です。
 
 ## 7. 対応 CSS プロパティ
 
@@ -331,11 +371,11 @@ nth 系の擬似クラスは要素を 1 から数え、テキストとコメン�
 | `font-family` | カンマ区切りのファミリー名 | 各名前から前後の空白と引用符（`'` または `"`）を取り除きます。名前は先頭から順に、インストール済みフォントのファミリー名（大文字小文字を区別せず、name テーブルのみ。ファイル名では照合しない）と照合され、最初に一致したものが使われます（必要に応じて太字・斜体・太字斜体のフェイス。ファミリーに無いスタイルは通常または太字のフェイスにフォールバックします）。汎用名 `monospace` は、Webブラウザの等幅フォントのデフォルトと同じ考え方で、OSと言語環境によって解決されます。日本語の Windows では MS Gothic、英語の Windows では Courier New、日本語の macOS では Osaka-Mono、英語の macOS では Courier、Linux では fontconfig の一般的な選択（日本語なら Noto Sans Mono CJK JP、それ以外は DejaVu Sans Mono や Liberation Mono）です。言語環境は LC_ALL、LC_CTYPE、LANG の順に読み、判定できない場合はその OS の日本語候補と欧文候補の両方を試します。ブラウザのデフォルト候補がどれもインストールされていない場合は、ファミリー名に "Mono" を含むインストール済みフォント（日本語対応のものを優先）を使い、等幅フォントが全く無ければ基本フォントにフォールバックします。解決されたフォントにグリフが無い文字は、基本フォント（同じ太さ）にグリフがあれば文字単位で基本フォントで描かれます。そのため、等幅フォントに日本語グリフが無くても、`<pre>` や `<code>` 内の日本語は表示されます。斜体のフェイスに日本語グリフが無い場合も、斜体の日本語は同様にフォールバックします。どちらのフォントにも無い文字は描かれません。それ以外の汎用名（`serif`、`sans-serif`、`cursive`、`fantasy`、`system-ui`、`ui-serif`、`ui-sans-serif`、`ui-monospace`、`ui-rounded`）は読み飛ばされます。一致がなければ基本フォントを使います。継承されます。 |
 | `color` | 色 | 継承されます。罫線色の既定値でもあります。 |
 | `background-color` | 色、`transparent`、`none` | ブロック、表、行（`tr`）、セルに描かれます。インライン要素にも、行ごとにテキストの背面へ描かれます。`transparent` と `none` はクリアします。背景画像はこの色の上に描かれます。 |
-| `background-image` | `url(...)`、`linear-gradient(...)`、`none` | 画像 1 枚、またはグラデーション 1 つ。`linear-gradient()` は、省略可能な方向（`deg`・`grad`・`rad`・`turn` の角度、単独の `0`、`to top` / `to right` / `to bottom` / `to left`、`to top right` のような隅指定。既定は `to bottom`）と、2 つ以上のカラーストップを取ります。カラーストップは色と、省略可能な位置（パーセントまたは長さ）です。位置のないストップは、位置のある前後のストップの間に等間隔で置かれます（先頭の既定は 0%、末尾は 100%）。前のストップより手前に書かれたストップは、前のストップの位置まで引き上げられます。位置が 2 つあるストップや、不正な引数が 1 つでもあると、グラデーション全体が拒否されます。`background-size`、`background-position`、`background-repeat` はグラデーションには適用されません。常に padding ボックス全体を塗り、border ボックス（角丸があれば丸め）でクリップされます。`radial-gradient()`、`conic-gradient()`、`repeating-` 系は未対応です。グラデーションと `url(...)` は排他です（最後に指定したものが有効）。この行の残りは画像についての説明です: 画像 1 枚。PNG / JPEG / GIF / SVG（ラスタライズ）で、`<img>` と同じ読み込みです（`data:` URI を含む。`BaseDir` / `AllowExternalFiles`。リモートは取得しない）。同じ URL は、レイアウト中に文書あたり 1 回だけ読まれます。繰り返される `thead` が毎ページに描く場合も同様です。ページの描画では、その URL を文書全体でさらにもう 1 回読みます。ブロック、表、行、セル、iframe に、背景色の上へ描かれます。インライン要素には描かれません。`none` はクリアします。 |
+| `background-image` | `url(...)`、`linear-gradient(...)`、`radial-gradient(...)`、`conic-gradient(...)`、`repeating-` 系、`none` | 画像 1 枚、またはグラデーション 1 つ。`radial-gradient()` は、省略可能な `circle` または `ellipse`（既定は `ellipse`）、サイズ（`closest-side`・`farthest-side`・`closest-corner`・`farthest-corner`。既定は `farthest-corner`。円の半径は長さ 1 つ、楕円の半径は長さ 2 つで、領域に対するパーセントも可）、`at <position>`（既定は `center`）を取り、その後にカラーストップが続きます。`conic-gradient()` は、省略可能な `from <angle>` と `at <position>` を取り、その後に角度またはパーセント（全周に対する）で位置を指定したカラーストップが続きます。`repeating-linear-gradient()`・`repeating-radial-gradient()`・`repeating-conic-gradient()` は、最初のストップから最後のストップまでの区間でストップを繰り返します。カラーヒント（ストップの間に置く単独のパーセント）、位置が 2 つあるストップ、ストップの色としての `transparent` キーワードは拒否されます（`rgba(r, g, b, 0)` と書いてください）。この行のこのあとの説明はすべての種類のグラデーションに当てはまり、`background-size`・`background-position`・`background-repeat` は適用されず、padding ボックスを塗ります。`linear-gradient()` は、省略可能な方向（`deg`・`grad`・`rad`・`turn` の角度、単独の `0`、`to top` / `to right` / `to bottom` / `to left`、`to top right` のような隅指定。既定は `to bottom`）と、2 つ以上のカラーストップを取ります。カラーストップは色と、省略可能な位置（パーセントまたは長さ）です。位置のないストップは、位置のある前後のストップの間に等間隔で置かれます（先頭の既定は 0%、末尾は 100%）。前のストップより手前に書かれたストップは、前のストップの位置まで引き上げられます。位置が 2 つあるストップや、不正な引数が 1 つでもあると、グラデーション全体が拒否されます。`background-size`、`background-position`、`background-repeat` はグラデーションには適用されません。常に padding ボックス全体を塗り、border ボックス（角丸があれば丸め）でクリップされます。グラデーションと `url(...)` は排他です（最後に指定したものが有効）。この行の残りは画像についての説明です: 画像 1 枚。PNG / JPEG / GIF / SVG（ラスタライズ）で、`<img>` と同じ読み込みです（`data:` URI を含む。`BaseDir` / `AllowExternalFiles`。リモートは取得しない）。同じ URL は、レイアウト中に文書あたり 1 回だけ読まれます。繰り返される `thead` が毎ページに描く場合も同様です。ページの描画では、その URL を文書全体でさらにもう 1 回読みます。ブロック、表、行、セル、iframe に、背景色の上へ描かれます。インライン要素には描かれません。`none` はクリアします。 |
 | `background-repeat` | `repeat`、`no-repeat`、`repeat-x`、`repeat-y`、または `repeat` / `no-repeat` を 2 つ | 初期値は `repeat`。`space` と `round` は拒否されます。 |
 | `background-position` | `left` `right` `top` `bottom` `center` と長さ / パーセントを 1 つまたは 2 つ | 初期値は `0% 0%`（padding ボックスの左上）。値が 1 つのときは、もう一方の軸は `center` です。パーセントは、画像のその位置を padding ボックスの同じ位置に合わせます。キーワードは順不同です（`top left`）。端からのオフセット形式（`right 10px bottom 20px`、およびインセットとしての `top 10px`）は拒否されます。 |
 | `background-size` | `auto`、`cover`、`contain`、または長さ / `auto` を 1 つまたは 2 つ | 初期値 `auto` は画像のピクセルサイズ × 0.75 で、`<img>` と同じ倍率です。`cover` と `contain` は padding ボックスに対して縦横比を保ちます。長さ 1 つは幅で、高さは縦横比に従います。一方の軸の `auto` も同様です。パーセントは padding ボックスが基準です。負の長さは拒否されます。 |
-| `background` | ショートハンド | 色・画像・繰り返し・位置・サイズを初期値に戻してから、1 層を適用します。`url(...)` または `linear-gradient(...)` が画像です（両方は不可）。`/` は位置とサイズの区切りです（`center / cover` または `center/cover`）。`transparent` と `none` は色をクリアしたままにし、`none` は画像もクリアしたままにします。カンマ区切りの複数層は未対応で、`-warn` が値を報告します。書かれた場合は最初の層だけを使います。`scroll`、`fixed`、`local`、`border-box`、`padding-box`、`content-box` は無視され、描画は常に `scroll`、クリップは border ボックス、配置の基準は padding ボックスです。 |
+| `background` | ショートハンド | 色・画像・繰り返し・位置・サイズを初期値に戻してから、1 層を適用します。`url(...)` またはグラデーション関数（`linear-gradient(...)`、`radial-gradient(...)`、`conic-gradient(...)`、`repeating-` 系）が画像です（両方は不可）。`/` は位置とサイズの区切りです（`center / cover` または `center/cover`）。`transparent` と `none` は色をクリアしたままにし、`none` は画像もクリアしたままにします。カンマ区切りの複数層は未対応で、`-warn` が値を報告します。書かれた場合は最初の層だけを使います。`scroll`、`fixed`、`local`、`border-box`、`padding-box`、`content-box` は無視され、描画は常に `scroll`、クリップは border ボックス、配置の基準は padding ボックスです。 |
 | `text-align` | `left`, `right`, `center` | `justify` と `start` は `left`、`end` は `right` になります。継承されます。親より狭い表の中央寄せにも使われます。 |
 | `text-decoration`, `text-decoration-line` | `none`、または `underline` と `line-through` の組み合わせ | `overline` は無視されます。継承されます。 |
 | `font` | `[style] [weight] [variant] [stretch] size[/line-height] family` | `font-style`、`font-weight`、`font-size`、`line-height`、`font-family` のショートハンド。`size` と `family` は必須で、`size` と `line-height` は個別のプロパティと同じ規則で読み、ファミリー一覧には引用符付きの名前を含められます。サイズより前には `italic`/`oblique`、`bold`/`bolder`/`lighter` または数値（1〜1000）と `normal` を置けます。`font-variant` の語（`small-caps` など）と `font-stretch` の語（`condensed`、`expanded` など）は受け付けますが無視されます。省略したサブプロパティは初期値（`normal`、太さ 400、`line-height: normal`）に戻ります。不正な値やシステムフォント名（`caption`、`menu` など）は宣言全体が無視されます。 |
@@ -428,6 +468,8 @@ nth 系の擬似クラスは要素を 1 から数え、テキストとコメン�
 
 **線形グラデーション。** `background-image` または `background` ショートハンド中の `linear-gradient()` は、背景画像と同じ箱に、背景色の上へ描かれます。ジオメトリは CSS Images 3 に従います。グラデーション線は padding ボックスの中心を指定の角度で通り、長さは `幅 × |sin θ| + 高さ × |cos θ|` です。このため、線の両端にあたる隅は、最初と最後のストップの色になります。`to top right` のような隅指定は、50% の線が残り 2 つの隅を通るように向きが決まります。色は非プリマルチプライの RGBA で線形補間され、最初のストップより手前と最後のストップより先は端の色が続きます。ストップの長さはグラデーション線の長さで割られます。このバージョンでは、グラデーションは常に padding ボックス全体を覆い、`background-size`、`background-position`、`background-repeat` は適用されません。PDF・PNG 出力とブラウザのどれでも、ページをまたぐ箱は 1 つの連続したグラデーションを各断片でクリップして描きます。
 
+**放射状・円錐グラデーション。** 同じ箱に描かれ、上記のストップの規則を共有します。放射状グラデーションは、padding ボックス内の指定位置を中心にし、ストップは中心からの距離（半径単位。長さは水平方向の半径で割られます）で、サイズキーワードは CSS Images 3 のとおり形を決めます。楕円では、closest-corner と farthest-corner のサイズは、closest-side と farthest-side のサイズの縦横比を保ちます。半径が 0（端に中心を置いた closest-side の形）の場合は最後のストップの色で塗られます。円錐グラデーションは、中心の周りを上から時計回りに（`from` でずらして）進み、ストップの位置は全周に対する割合です。repeating 系は、ストップの区間で位置を折り返します。色の補間は線形グラデーションと同じ（非プリマルチプライの RGBA）で、透明な色へのフェードでは途中でその透明色自身の RGB が見えます。
+
 **表。**
 - セルは左から順に配置され、`colspan` と `rowspan` で列と行を結合できます。上の行から占有された列と重なるセルは右にずれます。列数が 10000 を超える表や、レイアウトの作業量が固定の予算を超える文書（たとえば深くネストした表）は、変換がエラーになります。
 - 列幅: セルの `width`（属性を含む）でその列が固定されます（content 幅 + padding + 罫線）。`%` 指定は、表に `width` がある場合、または `width` 未指定の表が縮小を迫られた場合に使われます。それ以外の列は最大内容幅になり、余りは均等に配分され、足りないときは最小内容幅に向けて縮みます。結合セルは、幅が足りない列だけを広げます。
@@ -468,15 +510,15 @@ nth 系の擬似クラスは要素を 1 から数え、テキストとコメン�
 - レイアウト: `position`（`absolute`、`fixed`、`relative`、`sticky`）、`z-index`、grid、マルチカラム、`inline-block` の挙動。Flexbox は対応しています（プロパティ表を参照）が、`order`、`align-content`、column 方向の折り返し、正確な baseline 揃えは除きます。
 - 表: `border-collapse`、`border-spacing`、`cellspacing` / `cellpadding`、セルの `vertical-align`、`table-layout`、セルの `border-radius`。
 - リスト: `list-style`、`list-style-type`、`ol` の `start`、独自マーカー。
-- 背景: `radial-gradient`、`conic-gradient`、および repeating 系のグラデーション、`linear-gradient` への `background-size` / `background-position` / `background-repeat` の適用、背景レイヤーの複数指定、`background-attachment`、`background-clip`、`background-origin`、`background-repeat` の `space` と `round`、`background-position` の端からのオフセット形式（`right 10px bottom 20px`）、インライン要素の背景画像。
-- セレクタとルール: 動的擬似クラス（`:hover` などは一致しません）、未対応の擬似クラス（「4. CSS セレクタ」を参照）、擬似要素、`@import`、`@page` のセレクタとマージンボックス（`:left`、`:right`、`:first`、`@top-center` など）、`@font-face`、`!important` による優先、`inherit` / `initial`。width と orientation 以外のメディア特徴と height 系の特徴は一致しません。
+- 背景: グラデーションへの `background-size` / `background-position` / `background-repeat` の適用、グラデーションのカラーヒント、背景レイヤーの複数指定、`background-attachment`、`background-clip`、`background-origin`、`background-repeat` の `space` と `round`、`background-position` の端からのオフセット形式（`right 10px bottom 20px`）、インライン要素の背景画像。
+- セレクタとルール: 動的擬似クラス（`:hover` などは一致しません）、未対応の擬似クラス（「4. CSS セレクタ」を参照）、擬似要素の描画（`::before` / `::after` の `content`: ルールは解釈されますが描かれません）、リモートの `@import`、`@page` のセレクタとマージンボックス（`:left`、`:right`、`:first`、`@top-center` など）、`@font-face` のフォント読み込み、アニメーション（`@keyframes` は無視されます）、`@layer` での `!important` の逆転、`revert-layer`。width・height・orientation 以外のメディア特徴は一致しません。
 - その他: リモート CSS、リモートのフレーム、リモート画像、SVG、フォーム、JavaScript。
 
 ## 11. 変換オプション
 
 ### 警告
 
-`-warn` は未対応の CSS プロパティ（`css-property`）、値（`css-value`）、at-rule（`css-at-rule`）、効果のない HTML 属性（`html-attribute`）、無視されたリモートリソース（`remote-resource`）、使用できない画像（`image-decode`）、レイアウト段階のデコード予算を使い切って検証を省略した画像（`image-decode-budget`）、不足するグリフ（`missing-glyph`）を報告します。対応 CSS の一覧は `internal/css/supported.go` で管理します。組み込みスタイルシート自体は警告を出しません。
+`-warn` は未対応の CSS プロパティ（`css-property`）、値（`css-value`）、at-rule（`css-at-rule`）、解釈はされるが描画されない擬似要素のルール（`css-pseudo-element`）、効果のない HTML 属性（`html-attribute`）、無視されたリモートリソース（`remote-resource`）、使用できない画像（`image-decode`）、レイアウト段階のデコード予算を使い切って検証を省略した画像（`image-decode-budget`）、不足するグリフ（`missing-glyph`）を報告します。対応 CSS の一覧は `internal/css/supported.go` で管理します。組み込みスタイルシート自体は警告を出しません。
 
 警告は種類とキーで集計し、その順にソートして `asagao render: warning: unsupported CSS property: font-style (3 times)` の形式で標準エラーに表示します（`asagao render` コマンドでの表示。ライブラリの `Warning.String()` は先頭の `asagao render: ` を除いた同じ文字列を返します）。1 回の場合は回数を省略します。警告があっても変換は続き、成功時の終了コードは 0 です。`-warn` は `-verbose` と独立しており併用できます。`-warn-error` は今後の検討事項です。
 

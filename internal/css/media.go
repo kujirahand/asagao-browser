@@ -135,7 +135,7 @@ func parseMediaCond(s string) mediaCond {
 	c.hi = 1e30
 	if !found {
 		// A bare feature like (width) tests for a non-zero value.
-		if c.name == "width" {
+		if c.name == "width" || c.name == "height" {
 			c.lo = 0
 			c.loInc = false
 		} else {
@@ -144,24 +144,40 @@ func parseMediaCond(s string) mediaCond {
 		return c
 	}
 	val = strings.TrimSpace(val)
+	// inline-size and block-size (used by @container) read as width and
+	// height; the writing mode is always horizontal.
 	switch c.name {
-	case "min-width":
+	case "min-inline-size":
+		c.name = "min-width"
+	case "max-inline-size":
+		c.name = "max-width"
+	case "inline-size":
 		c.name = "width"
+	case "min-block-size":
+		c.name = "min-height"
+	case "max-block-size":
+		c.name = "max-height"
+	case "block-size":
+		c.name = "height"
+	}
+	switch c.name {
+	case "min-width", "min-height":
+		c.name = strings.TrimPrefix(c.name, "min-")
 		l, ok := ParseLength(val)
 		if !ok || l.Unit == UnitPercent || l.Unit == UnitCalc { // calc() is not accepted in media features
 			c.bad = true
 			return c
 		}
 		c.lo = mediaPx(l)
-	case "max-width":
-		c.name = "width"
+	case "max-width", "max-height":
+		c.name = strings.TrimPrefix(c.name, "max-")
 		l, ok := ParseLength(val)
 		if !ok || l.Unit == UnitPercent || l.Unit == UnitCalc { // calc() is not accepted in media features
 			c.bad = true
 			return c
 		}
 		c.hi = mediaPx(l)
-	case "width":
+	case "width", "height":
 		l, ok := ParseLength(val)
 		if !ok || l.Unit == UnitPercent || l.Unit == UnitCalc { // calc() is not accepted in media features
 			c.bad = true
@@ -308,19 +324,26 @@ func (m Media) matchCond(c mediaCond) bool {
 		return false
 	}
 	switch c.name {
-	case "width":
+	case "width", "height":
+		size := m.Width
+		if c.name == "height" {
+			size = m.Height
+			if !(size > 0) {
+				return false // the height is not known
+			}
+		}
 		if c.loInc {
-			if m.Width < c.lo {
+			if size < c.lo {
 				return false
 			}
-		} else if m.Width <= c.lo {
+		} else if size <= c.lo {
 			return false
 		}
 		if c.hiInc {
-			if m.Width > c.hi {
+			if size > c.hi {
 				return false
 			}
-		} else if m.Width >= c.hi {
+		} else if size >= c.hi {
 			return false
 		}
 		return true

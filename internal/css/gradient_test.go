@@ -57,7 +57,7 @@ func TestParseLinearGradientInvalid(t *testing.T) {
 		"linear-gradient(to right, red)",
 		"linear-gradient(to right)",
 		"linear-gradient()",
-		"radial-gradient(red, blue)",
+		"radial-gradient(red, blue)", // other kinds go through parseGradient
 		"repeating-linear-gradient(red, blue)",
 		"conic-gradient(red, blue)",
 		"gradient(red, blue)",
@@ -79,6 +79,77 @@ func TestParseLinearGradientInvalid(t *testing.T) {
 		if g, ok := parseLinearGradient(in); ok {
 			t.Errorf("%q accepted: %+v", in, g)
 		}
+	}
+}
+
+func TestParseRadialGradient(t *testing.T) {
+	g, ok := parseGradient("radial-gradient(red, blue)")
+	if !ok || g.Kind != GradRadial || g.Circle || g.HasSize || g.Extent != RadialFarthestCorner || len(g.Stops) != 2 {
+		t.Fatalf("default radial = %+v, %v", g, ok)
+	}
+	if g.PosX != (Length{Value: 50, Unit: UnitPercent}) || g.PosY != (Length{Value: 50, Unit: UnitPercent}) {
+		t.Errorf("default center = %+v %+v, want 50%% 50%%", g.PosX, g.PosY)
+	}
+	g, ok = parseGradient("radial-gradient(circle closest-side at 25% 75%, red, blue)")
+	if !ok || !g.Circle || g.Extent != RadialClosestSide ||
+		g.PosX != (Length{Value: 25, Unit: UnitPercent}) || g.PosY != (Length{Value: 75, Unit: UnitPercent}) {
+		t.Errorf("circle closest-side at = %+v, %v", g, ok)
+	}
+	g, ok = parseGradient("radial-gradient(40px 20px at left top, red, blue)")
+	if !ok || g.Circle || !g.HasSize || g.SizeX != (Length{Value: 40, Unit: UnitPX}) || g.SizeY != (Length{Value: 20, Unit: UnitPX}) ||
+		g.PosX.Value != 0 || g.PosY.Value != 0 {
+		t.Errorf("ellipse sized = %+v, %v", g, ok)
+	}
+	g, ok = parseGradient("radial-gradient(30px, red, blue)")
+	if !ok || !g.Circle || !g.HasSize || g.SizeX != (Length{Value: 30, Unit: UnitPX}) {
+		t.Errorf("circle radius = %+v, %v", g, ok)
+	}
+	g, ok = parseGradient("repeating-radial-gradient(circle, red 10px, blue 20px)")
+	if !ok || !g.Repeating || g.Kind != GradRadial {
+		t.Errorf("repeating radial = %+v, %v", g, ok)
+	}
+	for _, bad := range []string{
+		"radial-gradient(circle 10px 20px, red, blue)",
+		"radial-gradient(ellipse 10px, red, blue)",
+		"radial-gradient(circle 50%, red, blue)",
+		"radial-gradient(closest-side 10px, red, blue)",
+		"radial-gradient(at, red, blue)",
+		"radial-gradient(red)",
+	} {
+		if g, ok := parseGradient(bad); ok {
+			t.Errorf("%q accepted: %+v", bad, g)
+		}
+	}
+}
+
+func TestParseConicGradient(t *testing.T) {
+	g, ok := parseGradient("conic-gradient(from 90deg at 25% 75%, red 0deg, blue 180deg, green)")
+	if !ok || g.Kind != GradConic || !near(g.From, 90) || len(g.Stops) != 3 ||
+		g.PosX != (Length{Value: 25, Unit: UnitPercent}) || g.PosY != (Length{Value: 75, Unit: UnitPercent}) {
+		t.Fatalf("conic = %+v, %v", g, ok)
+	}
+	// Stop angles become percentages of the turn.
+	if st := g.Stops[1]; !st.HasPos || st.Pos.Unit != UnitPercent || !near(st.Pos.Value, 50) {
+		t.Errorf("180deg stop = %+v, want 50%%", st)
+	}
+	g, ok = parseGradient("repeating-conic-gradient(red 0turn, blue 0.25turn)")
+	if !ok || !g.Repeating || !near(g.Stops[1].Pos.Value, 25) {
+		t.Errorf("repeating conic = %+v, %v", g, ok)
+	}
+	if _, ok := parseGradient("conic-gradient(red 10px, blue)"); ok {
+		t.Error("conic stop with a length accepted")
+	}
+	s := gradDivStyle(t, "background: conic-gradient(red, blue)")
+	if s.BackgroundGradient == nil || s.BackgroundGradient.Kind != GradConic {
+		t.Errorf("background shorthand conic = %+v", s.BackgroundGradient)
+	}
+	s = gradDivStyle(t, "background-image: radial-gradient(circle, red, blue)")
+	if s.BackgroundGradient == nil || s.BackgroundGradient.Kind != GradRadial || !s.BackgroundGradient.Circle {
+		t.Errorf("background-image radial = %+v", s.BackgroundGradient)
+	}
+	g, ok = parseGradient("repeating-linear-gradient(45deg, red 0, blue 10px)")
+	if !ok || g.Kind != GradLinear || !g.Repeating || !near(g.Angle, 45) {
+		t.Errorf("repeating linear = %+v, %v", g, ok)
 	}
 }
 
