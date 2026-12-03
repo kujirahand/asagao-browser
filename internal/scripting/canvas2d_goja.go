@@ -774,7 +774,12 @@ func fontSizePx(tok string) (float64, bool) {
 			if err != nil || !(n > 0) || math.IsInf(n, 0) {
 				return 0, false
 			}
-			return n * u.k, true
+			// The conversion itself can overflow (1e308pt), and an
+			// infinite or absurd size is useless to the rasterizer.
+			if px := n * u.k; !math.IsInf(px, 0) && !math.IsNaN(px) && px <= 100000 {
+				return px, true
+			}
+			return 0, false
 		}
 	}
 	return 0, false

@@ -309,10 +309,25 @@ func (s *gojaSession) canvasContext(n *dom.Node) goja.Value {
 		}
 		return goja.Undefined()
 	})
-	// fill and stroke take no arguments here: the fill rule is always
-	// nonzero and Path2D is not supported.
-	def("fill", 0, func([]float64) { c.fill() })
-	def("stroke", 0, func([]float64) { c.stroke() })
+	// The fill rule is always nonzero and Path2D is not supported; say
+	// so once instead of silently drawing with the wrong rule.
+	fillOrStroke := func(name string, draw func()) {
+		o.Set(name, func(call goja.FunctionCall) goja.Value {
+			if len(call.Arguments) > 0 {
+				if rule, ok := call.Argument(0).Export().(string); ok {
+					if rule == "evenodd" {
+						s.canvasWarn("evenodd fill rule")
+					}
+				} else {
+					s.canvasWarn("Path2D")
+				}
+			}
+			draw()
+			return goja.Undefined()
+		})
+	}
+	fillOrStroke("fill", c.fill)
+	fillOrStroke("stroke", c.stroke)
 
 	// text
 	textMethod := func(name string, draw func(str string, x, y, maxWidth float64)) {
@@ -445,7 +460,12 @@ func (s *gojaSession) canvasContext(n *dom.Node) goja.Value {
 		}
 		w, h := int(src.Get("width").ToInteger()), int(src.Get("height").ToInteger())
 		buf, off, length, ok := viewBytes(src.Get("data"))
-		if !ok || w <= 0 || h <= 0 || length < int64(w)*int64(h)*4 {
+		// The width and height come from the argument object, which a
+		// script can fake: hold them to the same caps as a real ImageData
+		// before any product of them is trusted (an uncapped product can
+		// overflow and slip past the length check below).
+		if !ok || w <= 0 || h <= 0 || w > maxCanvasPixels || h > maxCanvasPixels ||
+			int64(w)*int64(h) > maxCanvasPixels || length < int64(w)*int64(h)*4 {
 			panic(vm.NewTypeError("Failed to execute 'putImageData' on 'CanvasRenderingContext2D': parameter 1 is not of type 'ImageData'."))
 		}
 		var f [6]float64
