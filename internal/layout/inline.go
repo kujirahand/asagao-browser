@@ -167,6 +167,28 @@ func labelOf(n *dom.Node) *dom.Node {
 	return nil
 }
 
+// quoteDepth returns the number of <q> ancestors enclosing n.
+func quoteDepth(n *dom.Node) int {
+	d := 0
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.Tag == "q" {
+			d++
+		}
+	}
+	return d
+}
+
+// quoteMarks returns the opening and closing quotation marks for a <q>
+// element at the given nesting depth (0 for outermost). Matches the HTML
+// UA default quotes ('\201c' '\201d' '\2018' '\2019'); deeper levels
+// repeat the innermost pair per CSS Generated Content.
+func quoteMarks(depth int) (open, close string) {
+	if depth == 0 {
+		return "\u201c", "\u201d"
+	}
+	return "\u2018", "\u2019"
+}
+
 type para struct {
 	cells []cellr
 	endSt *css.Style // style used for the height of an empty line
@@ -267,8 +289,24 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string
 	} else if st.BackgroundColor != nil {
 		bg = st.BackgroundColor
 	}
+	var closeQ string
+	if n.Tag == "q" {
+		var openQ string
+		openQ, closeQ = quoteMarks(quoteDepth(n))
+		qid := id
+		if l.pendingID != "" {
+			if qid == "" {
+				qid = l.pendingID
+			}
+			l.pendingID = ""
+		}
+		*out = append(*out, seg{kind: segText, text: openQ, st: st, bg: bg, href: href, linkNode: linkNode, id: qid, label: labelOf(n), src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs})
+	}
 	for _, c := range n.Children {
 		l.collectBg(c, out, bg, href, linkNode, id, shift, valign, vaAsc, vaDesc, vaFs, st)
+	}
+	if closeQ != "" {
+		*out = append(*out, seg{kind: segText, text: closeQ, st: st, bg: bg, href: href, linkNode: linkNode, id: id, label: labelOf(n), src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs})
 	}
 	if block {
 		*out = append(*out, seg{kind: segSoft, st: st})

@@ -4,9 +4,9 @@ import "strings"
 
 const (
 	// Characters that must not start a line.
-	noStartChars = "、。，．・：；？！ー〜）〕］｝」』】〉》ゃゅょぁぃぅぇぉっャュョァィゥェォッゝゞ々" + ",.:;?!)]}"
+	noStartChars = "、。，．・：；？！ー〜）〕］｝」』】〉》”’ゃゅょぁぃぅぇぉっャュョァィゥェォッゝゞ々" + ",.:;?!)]}"
 	// Characters that must not end a line.
-	noEndChars = "（〔［｛「『【〈《" + "([{"
+	noEndChars = "（〔［｛「『【〈《“‘" + "([{"
 )
 
 // maxHang is how many line-start-prohibited characters may overflow a line.

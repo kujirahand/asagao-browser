@@ -30,7 +30,7 @@ Elements that have no special handling in the built-in (UA) stylesheet (`interna
 
 | Tag | Current status / missing behavior |
 |---|---|
-| `<q>` | Automatic quotation marks are not inserted. |
+| `<q>` | Automatic quotation marks (`“…”`, nested `‘…’`) are supported. Language-specific quotation marks via `lang` (such as Japanese `「…」`) and the CSS `quotes` property are not supported. |
 | `<abbr>`, `<time>`, `<data>` | No special styling, tooltips, or dedicated behavior. |
 | `<bdi>`, `<bdo>` | Bidirectional text (BiDi) isolation and override are not supported. |
 | `<wbr>` | Line-break opportunity hints are not supported. |

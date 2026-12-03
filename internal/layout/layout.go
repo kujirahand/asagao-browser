@@ -241,7 +241,7 @@ func isWhitespaceRun(run []*dom.Node) bool {
 		if n.Tag == "input" && strings.ToLower(strings.TrimSpace(n.Attr["type"])) == "hidden" {
 			return true // draws no box
 		}
-		if n.Tag == "br" || n.Tag == "img" || n.Tag == "canvas" || n.Tag == "input" || n.Tag == "select" || n.Tag == "textarea" || n.Tag == "button" || n.Tag == "progress" || n.Tag == "meter" {
+		if n.Tag == "br" || n.Tag == "q" || n.Tag == "img" || n.Tag == "canvas" || n.Tag == "input" || n.Tag == "select" || n.Tag == "textarea" || n.Tag == "button" || n.Tag == "progress" || n.Tag == "meter" {
 			return false
 		}
 		for _, c := range n.Children {
@@ -839,15 +839,24 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 	savedMB := l.lastMB
 	l.lastMB = 0
 	defer func() { l.lastMB = savedMB }()
+	var openQ, closeQ string
+	if n.Tag == "q" {
+		openQ, closeQ = quoteMarks(quoteDepth(n))
+	}
 	var run []*dom.Node
-	flush := func() {
-		if len(run) == 0 && l.insideMarker == nil {
+	flush := func(closing bool) {
+		hasClose := closing && closeQ != ""
+		if len(run) == 0 && l.insideMarker == nil && openQ == "" && !hasClose {
 			return
 		}
 		var segs []seg
 		if l.insideMarker != nil {
 			segs = append(segs, insideMarkerSegs(l.insideMarker)...)
 			l.insideMarker = nil
+		}
+		if openQ != "" {
+			segs = append(segs, seg{kind: segText, text: openQ, st: st, label: labelOf(n), src: n})
+			openQ = ""
 		}
 		l.pendingID = "" // an empty element's id never crosses into another run
 		for _, c := range run {
@@ -857,6 +866,10 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 			l.collect(c, &segs)
 		}
 		run = run[:0]
+		if hasClose {
+			segs = append(segs, seg{kind: segText, text: closeQ, st: st, label: labelOf(n), src: n})
+			closeQ = ""
+		}
 		y = l.inline(segs, st, x, y, cw)
 		l.lastMB = 0 // inline content breaks margin adjacency
 	}
@@ -868,12 +881,12 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 	flushRun := func() {
 		if isWhitespaceRun(run) {
 			run = run[:0]
-			if l.insideMarker != nil {
-				flush()
+			if l.insideMarker != nil || openQ != "" {
+				flush(false)
 			}
 			return
 		}
-		flush()
+		flush(false)
 	}
 	for _, c := range n.Children {
 		if c.IsText() {
@@ -913,6 +926,6 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 			run = append(run, c)
 		}
 	}
-	flush()
+	flush(true)
 	return y
 }
