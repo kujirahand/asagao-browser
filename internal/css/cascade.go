@@ -303,32 +303,51 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 					continue
 				}
 				v := d.val
-				if indexVarFunc(v) >= 0 {
-					nv, ok := substituteVars(v, func(name string) (string, bool) {
-						val, ok := s.customs[name]
-						if !ok {
-							if reg, found := st.props[name]; found && reg.HasInitial {
-								return reg.Initial, true
+				// Substitute var() and attr()/env() in turns until neither
+				// remains: an attr() fallback can itself contain a var()
+				// (attr(data-w px, var(--fb))), which only appears once the
+				// attr() substitution has run, and a var() value can in
+				// turn hold an attr(). The passes are bounded like nested
+				// substitution itself.
+				valid := true
+				for pass := 0; pass < maxVarDepth; pass++ {
+					if indexVarFunc(v) >= 0 {
+						nv, ok := substituteVars(v, func(name string) (string, bool) {
+							val, ok := s.customs[name]
+							if !ok {
+								if reg, found := st.props[name]; found && reg.HasInitial {
+									return reg.Initial, true
+								}
 							}
+							return val, ok
+						}, 0)
+						if !ok {
+							valid = false
+							break
 						}
-						return val, ok
-					}, 0)
-					if !ok {
-						markInvalid(d.prop)
-						continue
+						v = nv
 					}
-					v = nv
+					if hasAttrEnv(v) {
+						nv, ok := substituteAttrEnv(v, func(name string) (string, bool) {
+							val, ok := n.Attr[name]
+							return val, ok
+						}, 0)
+						if !ok {
+							valid = false
+							break
+						}
+						v = nv
+					}
+					if indexVarFunc(v) < 0 && !hasAttrEnv(v) {
+						break
+					}
+					if pass == maxVarDepth-1 {
+						valid = false
+					}
 				}
-				if hasAttrEnv(v) {
-					nv, ok := substituteAttrEnv(v, func(name string) (string, bool) {
-						val, ok := n.Attr[name]
-						return val, ok
-					}, 0)
-					if !ok {
-						markInvalid(d.prop)
-						continue
-					}
-					v = nv
+				if !valid {
+					markInvalid(d.prop)
+					continue
 				}
 				if nodeOrigins == nil {
 					nodeOrigins = map[string]DeclOrigin{}

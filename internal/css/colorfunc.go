@@ -10,18 +10,75 @@ import (
 // oklch() and color-mix(). Results are converted to sRGB and clipped to
 // the sRGB gamut.
 
-// colorArgs splits the inside of a color function into its three
-// components and an optional alpha. Commas, spaces and "/" all separate.
-func colorArgs(inner string) (comp [3]string, alpha string, hasAlpha, ok bool) {
-	args := strings.FieldsFunc(inner, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '/' })
-	if len(args) < 3 || len(args) > 4 {
+// colorArgs parses the inside of a color function as either the legacy
+// comma syntax or the modern space syntax, returning its three components
+// and an optional alpha. The two syntaxes must not be mixed: the legacy
+// form is three or four comma-separated single tokens with no "/" and no
+// "none" component, and the modern form is exactly three space-separated
+// components with the alpha, when present, after a "/" (hsl(0 50% 50% /
+// 0.5)). A "/" glued to its neighbours ("50%/0.5") still separates, as CSS
+// tokenization does. Only rgb()/rgba() and hsl()/hsla() have a legacy
+// syntax at all; the other color functions pass allowLegacy=false.
+func colorArgs(inner string, allowLegacy bool) (comp [3]string, alpha string, hasAlpha, ok bool) {
+	if strings.Contains(inner, ",") {
+		if !allowLegacy {
+			return comp, "", false, false
+		}
+		parts := splitTopLevel(inner, ',')
+		if len(parts) != 3 && len(parts) != 4 {
+			return comp, "", false, false
+		}
+		for i, part := range parts {
+			part = strings.TrimSpace(part)
+			if strings.Contains(part, "/") || len(strings.Fields(part)) != 1 || part == "none" {
+				return comp, "", false, false
+			}
+			if i < 3 {
+				comp[i] = part
+			} else {
+				alpha = part
+			}
+		}
+		return comp, alpha, len(parts) == 4, true
+	}
+	var args []string
+	slashAt := -1
+	start := -1
+	flush := func(end int) {
+		if start >= 0 {
+			args = append(args, inner[start:end])
+			start = -1
+		}
+	}
+	for i := 0; i < len(inner); i++ {
+		switch inner[i] {
+		case ' ', '\t', '\n', '\r', '\f':
+			flush(i)
+		case '/':
+			flush(i)
+			if slashAt >= 0 {
+				return comp, "", false, false
+			}
+			slashAt = len(args)
+		default:
+			if start < 0 {
+				start = i
+			}
+		}
+	}
+	flush(len(inner))
+	if slashAt < 0 {
+		if len(args) != 3 {
+			return comp, "", false, false
+		}
+		copy(comp[:], args)
+		return comp, "", false, true
+	}
+	if slashAt != 3 || len(args) != 4 {
 		return comp, "", false, false
 	}
 	copy(comp[:], args[:3])
-	if len(args) == 4 {
-		return comp, args[3], true, true
-	}
-	return comp, "", false, true
+	return comp, args[3], true, true
 }
 
 // parseHue parses a hue: a bare number (degrees) or an angle. The result
@@ -75,7 +132,7 @@ func parsePctOnly(s string) (float64, bool) {
 }
 
 func parseColorFunc(name, inner string) (Color, bool) {
-	comp, alphaStr, hasAlpha, ok := colorArgs(inner)
+	comp, alphaStr, hasAlpha, ok := colorArgs(inner, name == "hsl" || name == "hsla")
 	if !ok {
 		return Color{}, false
 	}
@@ -116,6 +173,9 @@ func parseColorFunc(name, inner string) (Color, bool) {
 		if !ok1 {
 			return Color{}, false
 		}
+		// The lightness is clamped to [0, 100] before conversion; with a
+		// non-zero chroma this is not equivalent to clipping the result.
+		L = min(max(L, 0), 100)
 		var a, bb float64
 		if name == "lab" {
 			var ok2, ok3 bool
@@ -130,6 +190,9 @@ func parseColorFunc(name, inner string) (Color, bool) {
 			if !ok2 || !ok3 {
 				return Color{}, false
 			}
+			// A negative chroma is clamped to 0, not treated as the
+			// opposite hue.
+			c = max(c, 0)
 			a, bb = c*math.Cos(h*math.Pi/180), c*math.Sin(h*math.Pi/180)
 		}
 		r, g, b = labToSRGB(L, a, bb)
@@ -138,6 +201,7 @@ func parseColorFunc(name, inner string) (Color, bool) {
 		if !ok1 {
 			return Color{}, false
 		}
+		L = clamp01(L)
 		var a, bb float64
 		if name == "oklab" {
 			var ok2, ok3 bool
@@ -152,6 +216,7 @@ func parseColorFunc(name, inner string) (Color, bool) {
 			if !ok2 || !ok3 {
 				return Color{}, false
 			}
+			c = max(c, 0)
 			a, bb = c*math.Cos(h*math.Pi/180), c*math.Sin(h*math.Pi/180)
 		}
 		r, g, b = oklabToSRGB(L, a, bb)
