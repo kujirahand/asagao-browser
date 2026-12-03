@@ -168,15 +168,48 @@ b.addEventListener("keydown", function(e) { document.getElementById("out").textC
 		router.Frame(&ops)
 	}
 	frame() // register the key target
+	// A plain press of the A key reports key "a" (browsers report
+	// the produced character; Gio names the key "A" either way).
 	router.Queue(key.Event{Name: "A", State: key.Press})
 	frame()
 	out := findByID286(lp.doc.DOM.Body, "out")
-	if out == nil || len(out.Children) == 0 || out.Children[0].Text != "key:A:KeyA:65" {
+	if out == nil || len(out.Children) == 0 || out.Children[0].Text != "key:a:KeyA:65" {
 		var got string
 		if out != nil && len(out.Children) > 0 {
 			got = out.Children[0].Text
 		}
-		t.Errorf("out = %q, want key:A:KeyA:65", got)
+		t.Errorf("out = %q, want key:a:KeyA:65", got)
+	}
+	// With Shift held the same key reports "A".
+	router.Queue(key.Event{Name: "A", State: key.Press, Modifiers: key.ModShift})
+	frame()
+	if len(out.Children) == 0 || out.Children[0].Text != "key:A:KeyA:65" {
+		var got string
+		if len(out.Children) > 0 {
+			got = out.Children[0].Text
+		}
+		t.Errorf("out = %q, want key:A:KeyA:65 with Shift", got)
+	}
+}
+
+// The hit test follows the painting order (document order), not
+// the box size: an overlay that comes after a paragraph in the
+// document is what a click on the paragraph's area hits, because
+// the overlay paints over it.
+func TestHitElementPaintOrder(t *testing.T) {
+	para := &dom.Node{Tag: "p", Attr: map[string]string{"id": "para"}}
+	overlay := &dom.Node{Tag: "div", Attr: map[string]string{"id": "overlay"}}
+	boxes := []giobackend.ElementBox{
+		{Node: para, Page: 0, X: 0, Y: 0, W: 50, H: 10},
+		{Node: overlay, Page: 0, X: 0, Y: 0, W: 100, H: 100},
+	}
+	if got := hitElement(boxes, 0, 10, 5); got != overlay {
+		t.Errorf("hit = %v, want the overlay (painted last)", got)
+	}
+	// Reversed document order: now the paragraph paints last.
+	boxes[0], boxes[1] = boxes[1], boxes[0]
+	if got := hitElement(boxes, 0, 10, 5); got != para {
+		t.Errorf("hit = %v, want the paragraph (painted last)", got)
 	}
 }
 

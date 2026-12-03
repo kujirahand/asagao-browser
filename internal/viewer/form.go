@@ -130,19 +130,20 @@ func (st *browserState) syncEditorFocus(gtx layout.Context, w *controlWidget) {
 	if st.focusNode == w.ctrl.Node {
 		st.focusNode = nil
 	}
-	sess.BlurElement(w.ctrl.Node)
+	// A text control fires change when it loses focus, before the
+	// blur itself (the order browsers use: handlers that validate
+	// on blur see the change already announced).
 	if v := w.ed.Text(); v != w.focusValue {
 		sess.DispatchEvent("change", w.ctrl.Node)
 	}
+	sess.BlurElement(w.ctrl.Node)
 }
 
 func (st *browserState) syncControlValue(w *controlWidget, v string) {
 	if st.page.parsed != nil {
-		sess := st.page.parsed.Session
-		sess.Sync(func() {
-			w.ctrl.Node.FormValue = &v
-			sess.DispatchEvent("input", w.ctrl.Node)
-		})
+		// SetControlValue records the edit on the session's loop
+		// and fires input there, in one job.
+		st.page.parsed.Session.SetControlValue(w.ctrl.Node, v, true, false)
 		return
 	}
 	w.ctrl.Node.FormValue = &v

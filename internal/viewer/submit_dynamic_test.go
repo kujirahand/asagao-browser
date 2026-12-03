@@ -291,7 +291,7 @@ function run() {
 	// A script writes a new value before the frame picks up the user's edit.
 	// Relayout must wait until the queued edit has reached the DOM.
 	st.page.parsed.Session.DispatchClick(st.buttons[1].ctrl.Node)
-	if st.page.parsed.Session.JobsDone() == st.jobsLaidOut {
+	if st.page.parsed.Session.DirtyJobs() == st.jobsLaidOut {
 		t.Fatal("expected a pending script relayout")
 	}
 	router.Queue(key.EditEvent{Text: "edited "})

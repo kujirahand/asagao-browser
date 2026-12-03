@@ -108,27 +108,35 @@ func (st *browserState) dedicatedClick(n *dom.Node) bool {
 	return false
 }
 
-// hitElement returns the deepest element whose box on page contains
-// the point (x, y), preferring the smallest box and then the
-// deepest node on ties.
-func hitElement(boxes []giobackend.ElementBox, page int, x, y float64) *dom.Node {
-	var best *dom.Node
-	bestArea := 0.0
-	bestDepth := -1
-	for _, b := range boxes {
-		if b.Page != page || !b.Contains(x, y) {
+// hitBox returns the element box on page that a point (x, y)
+// hits. ElementBoxes lists boxes in document order, and document
+// order is the base of the CSS painting order: a descendant
+// paints above its ancestors and a later sibling above an earlier
+// one, so the *last* box containing the point is the topmost
+// element there. (The earlier smallest-area rule picked the
+// elements *under* a full-size overlay, because the overlay's box
+// is the largest.) Stacking contexts, z-index and positioned
+// elements can deviate from document order; the boxes carry no
+// style information to resolve those, and visibility:hidden /
+// pointer-events:none elements are not excluded for the same
+// reason.
+func hitBox(boxes []giobackend.ElementBox, page int, x, y float64) *giobackend.ElementBox {
+	var best *giobackend.ElementBox
+	for i := range boxes {
+		if boxes[i].Page != page || !boxes[i].Contains(x, y) {
 			continue
 		}
-		area := b.W * b.H
-		depth := 0
-		for a := b.Node; a != nil; a = a.Parent {
-			depth++
-		}
-		if best == nil || area < bestArea || (area == bestArea && depth > bestDepth) {
-			best, bestArea, bestDepth = b.Node, area, depth
-		}
+		best = &boxes[i]
 	}
 	return best
+}
+
+// hitElement returns the element a point hits (see hitBox).
+func hitElement(boxes []giobackend.ElementBox, page int, x, y float64) *dom.Node {
+	if b := hitBox(boxes, page, x, y); b != nil {
+		return b.Node
+	}
+	return nil
 }
 
 // focusableAncestor returns n or its nearest ancestor that can take
@@ -168,10 +176,11 @@ func (st *browserState) pollElements(gtx layout.Context) {
 				if pe.Source == pointer.Mouse && pe.Buttons != 0 && !pe.Buttons.Contain(pointer.ButtonPrimary) {
 					continue
 				}
-				target := hitElement(st.elemBoxes, a.page, x, y)
-				if target == nil {
+				box := hitBox(st.elemBoxes, a.page, x, y)
+				if box == nil {
 					continue
 				}
+				target := box.Node
 				st.press = &pressState{node: target, page: a.page, x: x, y: y}
 				btn := 0
 				if pe.Source == pointer.Mouse && pe.Buttons.Contain(pointer.ButtonSecondary) {
@@ -180,7 +189,8 @@ func (st *browserState) pollElements(gtx layout.Context) {
 				// Focus moves after mousedown, and not at all when
 				// a listener prevented the default (browser order).
 				ran, prevented := sess.DispatchMouse("mousedown", target, scripting.MouseData{
-					ClientX: x, ClientY: y, Button: btn, Buttons: 1, Detail: 0,
+					ClientX: x, ClientY: y, OffsetX: x - box.X, OffsetY: y - box.Y,
+					Button: btn, Buttons: 1, Detail: 0,
 				})
 				if ran {
 					fmt.Printf("JS MOUSEDOWN %s\n", target.Tag)
@@ -199,16 +209,18 @@ func (st *browserState) pollElements(gtx layout.Context) {
 				}
 				press := st.press
 				st.press = nil
-				target := hitElement(st.elemBoxes, a.page, x, y)
-				if target == nil {
+				box := hitBox(st.elemBoxes, a.page, x, y)
+				if box == nil {
 					// Released where no element is laid out:
 					// no mouseup and no click (a browser would
 					// target the document element, which has no
 					// box here).
 					continue
 				}
+				target := box.Node
 				if ran, _ := sess.DispatchMouse("mouseup", target, scripting.MouseData{
-					ClientX: x, ClientY: y, Button: 0, Buttons: 0, Detail: 0,
+					ClientX: x, ClientY: y, OffsetX: x - box.X, OffsetY: y - box.Y,
+					Button: 0, Buttons: 0, Detail: 0,
 				}); ran {
 					fmt.Printf("JS MOUSEUP %s\n", target.Tag)
 				}
@@ -220,7 +232,8 @@ func (st *browserState) pollElements(gtx layout.Context) {
 					continue // the dedicated path dispatches the click
 				}
 				if ran, _ := sess.DispatchMouse("click", target, scripting.MouseData{
-					ClientX: x, ClientY: y, Button: 0, Buttons: 0, Detail: 1,
+					ClientX: x, ClientY: y, OffsetX: x - box.X, OffsetY: y - box.Y,
+					Button: 0, Buttons: 0, Detail: 1,
 				}); ran {
 					fmt.Printf("JS CLICK %s\n", target.Tag)
 				}
