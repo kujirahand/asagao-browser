@@ -14,7 +14,7 @@ It uses neither Chromium nor WebView, and no C libraries for rendering.
 Everything from parsing HTML/CSS/JS/Markdown to rendering is written in Go.
 For JavaScript, it uses [goja](https://github.com/dop251/goja).
 
-So far, the distribution size (gzip) is **under 10 MB**.
+So far, the distribution size (gzip) is **under 15 MB**.
 Compared to Chromium's distribution size of 170–200 MB, it is a very small browser.
 However, it does not support all of HTML/CSS/JS.
 
@@ -89,15 +89,15 @@ needs the GUI platform libraries.
 
 Adding the `asagao_js` tag builds the viewer with JavaScript (the
 goja engine linked in). Measured on linux/amd64 with Go 1.27.3 on
-2026-12-02:
+2026-12-03:
 
 | Build | Binary | Stripped | Stripped + gzip |
 | --- | ---: | ---: | ---: |
-| Without JavaScript | 20.8 MB | 14.8 MB | 6.1 MB |
-| With JavaScript | 33.1 MB | 24.0 MB | 9.2 MB |
-| Difference | +12.3 MB | +9.2 MB | +3.1 MB |
+| Without JavaScript | 22.8 MB | 16.3 MB | 6.6 MB |
+| With JavaScript | 36.3 MB | 26.3 MB | 10.0 MB |
+| Difference | +13.5 MB | +10.0 MB | +3.4 MB |
 
-The engine costs roughly 12 MB of binary, which is why it stays an
+The engine costs roughly 13 MB of binary, which is why it stays an
 opt-in build tag rather than a default.
 
 ## Run

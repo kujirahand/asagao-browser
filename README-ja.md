@@ -14,7 +14,7 @@ pure Goだから、Chromium も WebView も使わず、描画に C ライブラ�
 HTML/CSS/JS/Markdownのパースから描画まで、すべて Go です。
 なお、JSエンジンには[goja](https://github.com/dop251/goja)を採用しています。
 
-今のところ、配布サイズ(gzip)は、**10MB以下**です。
+今のところ、配布サイズ(gzip)は、**15MB以下**です。
 (Chromiumの配布サイズが、170-200MBであることを考えると、とても小さなブラウザです。)
 
 ただし、残念ながらすべてのHTML/CSS/JSをサポートしているわけではありません。
@@ -85,16 +85,16 @@ go build -tags 'novulkan browser' -o asagao ./cmd/asagao
 GUI のプラットフォームライブラリなしで実行できます。
 
 `asagao_js` タグを付けると、JavaScript（goja エンジン）入りの
-ビューアになります。2026-12-02 に linux/amd64、Go 1.27.3 で
+ビューアになります。2026-12-03 に linux/amd64、Go 1.27.3 で
 計測したサイズは次のとおりです。
 
 | ビルド | バイナリ | strip 後 | strip + gzip |
 | --- | ---: | ---: | ---: |
-| JavaScript なし | 20.8 MB | 14.8 MB | 6.1 MB |
-| JavaScript あり | 33.1 MB | 24.0 MB | 9.2 MB |
-| 差分 | +12.3 MB | +9.2 MB | +3.1 MB |
+| JavaScript なし | 22.8 MB | 16.3 MB | 6.6 MB |
+| JavaScript あり | 36.3 MB | 26.3 MB | 10.0 MB |
+| 差分 | +13.5 MB | +10.0 MB | +3.4 MB |
 
-エンジンだけで約12MB増えるため、既定ではなくビルド時に選ぶ
+エンジンだけで約13MB増えるため、既定ではなくビルド時に選ぶ
 任意タグのままにしています。
 
 ## 実行
