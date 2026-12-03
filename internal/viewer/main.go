@@ -991,7 +991,7 @@ func run(w *app.Window, first loadedPage) error {
 			// 上部にツールバー、その下にページ一覧をずらして描く。
 			// ページ領域の四方には windowPadding の余白を空け、内容が
 			// ウィンドウの端にくっつかないようにする (Issue #58)。
-			st.toolbar.layout(gtx, shaper, textM, selectM, st.hist.Index() > 0, st.bookmarked())
+			st.toolbar.layout(gtx, shaper, textM, selectM, st.hist.Index() > 0, st.bookmarked(), st.loading)
 			fullSize := gtx.Constraints.Max
 			barPx := gtx.Dp(unit.Dp(toolbarHeight))
 			padPx := gtx.Dp(unit.Dp(windowPadding))
