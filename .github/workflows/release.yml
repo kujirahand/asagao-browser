@@ -28,7 +28,7 @@ jobs:
       - name: Install fonts
         # Same as the test workflow: several tests exercise real system
         # fonts and fail (rather than skip) when none are usable, e.g.
-        # the cmd tests that convert a document end to end.
+        # the CLI tests that convert a document end to end.
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends fonts-noto-cjk fonts-dejavu-core fonts-liberation

@@ -30,7 +30,7 @@ The PDF's document information is filled from the document itself,
 and the flags override it:
 
 ```sh
-html2pdf -title "Monthly Report" -author "A. Example" \
+asagao render -format pdf -title "Monthly Report" -author "A. Example" \
   -subject "Sales" in.html
 ```
 

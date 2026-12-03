@@ -74,8 +74,13 @@ Requirements:
   system fonts)
 
 ```sh
-go build -tags 'novulkan browser' -o asagao-browser ./cmd/gio-viewer
+go build -tags 'novulkan browser' -o asagao ./cmd/asagao
 ```
+
+This builds the single `asagao` command, which has four subcommands:
+`asagao browser` (the viewer window), `asagao render` (headless
+rendering and PDF conversion), `asagao lint` (compatibility check)
+and `asagao query` (extract elements matching a CSS selector, as JSON).
 
 The `novulkan` tag builds without the Vulkan headers and uses the
 OpenGL renderer instead. The `browser` tag selects the GUI code: it is
@@ -98,36 +103,49 @@ opt-in build tag rather than a default.
 ## Run
 
 ```sh
-./asagao-browser sample/sample.html
-./asagao-browser https://example.com/
+./asagao browser sample/sample.html
+./asagao browser https://example.com/
+./asagao sample/sample.html                     # shortcut for asagao browser
 ```
 
-Pass a local HTML file or an http/https URL as the argument.
+Pass a local HTML file or an http/https URL as the argument. The first
+argument of `asagao` is treated as a page to open when it starts with
+`http://` or `https://`, names an existing file, or ends in `.html`,
+`.htm` or `.md`.
 
-## Headless rendering (asagao-render)
+`asagao browser` needs a build with the `browser` tag. A build without it
+(for example the `go build ./cmd/asagao` of a plain checkout) still has
+`render` and `lint`, and `asagao browser` reports that browser mode is
+not included in this build.
 
-`asagao-render` loads a page, runs its JavaScript, waits for it to
+## Headless rendering (asagao render)
+
+`asagao render` loads a page, runs its JavaScript, waits for it to
 settle, and writes the result without opening a window. Use it to see
 what a script-built page really looks like, from a script or from an AI
 agent. It shares the loader, script engine and layout of the viewer, but
 it needs no GUI libraries and no `browser` tag.
 
 ```sh
-go build -tags asagao_js -o bin/asagao-render ./cmd/asagao-render
+go build -tags asagao_js -o bin/asagao ./cmd/asagao
 ```
 
 `just build` builds it too. JavaScript needs the `asagao_js` tag: without
 it the command still works, but the page is rendered as its HTML left it
-(it prints `JS: disabled` to stderr; `JS: enabled` otherwise).
+(it prints `JS: disabled` to stderr; `JS: enabled` otherwise). `-nojs`
+skips the scripts (and the wait for the page to settle) even in a build
+with JavaScript; `-js` (the default) is its opposite.
 
 ```sh
-asagao-render page.html                         # page.png (2x scale)
-asagao-render https://example.com/ -o out.png
-asagao-render page.html -o out.svg              # one <text> per run
-asagao-render page.html -format svg -svg-text outline -o out.svg
-asagao-render page.html -format text -o -       # item list on stdout
-asagao-render page.html -format json -debug     # page.json with details
-asagao-render page.html -format dom -o -        # DOM after the scripts ran
+asagao render page.html                         # page.png (2x scale)
+asagao render -i page.html                      # -i is the same as the argument
+asagao render https://example.com/ -o out.png
+asagao render page.html -o out.svg              # one <text> per run
+asagao render page.html -format svg -svg-text outline -o out.svg
+asagao render page.html -format text -o -       # item list on stdout
+asagao render page.html -format json -debug     # page.json with details
+asagao render page.html -format dom -o -        # DOM after the scripts ran
+asagao render page.html -nojs -o out.png        # do not run the scripts
 ```
 
 - Input is a local file or an http/https URL. A URL goes through the
@@ -163,9 +181,9 @@ asagao-render page.html -format dom -o -        # DOM after the scripts ran
   `-debug` text dumps.
 - The page is laid out as one continuous page, as in the viewer.
 
-`html2pdf` can also write SVG with `-format svg` (one file per page,
-`out-1.svg`, `out-2.svg`, ...; a single page is `out.svg`), and the
-library has `html2pdf.ConvertSVG`.
+The paged converter can also write SVG with `-paged -format svg` (one
+file per page, `out-1.svg`, `out-2.svg`, ...; a single page is
+`out.svg`), and the library has `html2pdf.ConvertSVG`.
 
 ## How it works
 
@@ -176,7 +194,7 @@ library has `html2pdf.ConvertSVG`.
   this repository can shrink to just the UI.
 - `internal/giobackend` translates the laid-out page (text, boxes,
   lines, images) into Gio drawing operations.
-- `cmd/gio-viewer` is the viewer: it displays the pages, handles
+- `internal/viewer` is the viewer: it displays the pages, handles
   scrolling, and dispatches link clicks.
 
 ## License

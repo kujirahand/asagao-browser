@@ -10,8 +10,8 @@ unless you set a margin.
 Values are in points (72 pt = 1 inch, about 25.4 mm):
 
 ```sh
-html2pdf -margin 36 in.html                 # all four sides
-html2pdf -margin 36 -margin-left 72 in.html # left side wider
+asagao render -format pdf -margin 36 in.html                 # all four sides
+asagao render -format pdf -margin 36 -margin-left 72 in.html # left side wider
 ```
 
 `-margin-top`, `-margin-right`, `-margin-bottom` and `-margin-left`

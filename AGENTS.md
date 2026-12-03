@@ -35,12 +35,14 @@
 | `html2pdf.go` | 公開 API。`Convert` / `ConvertFile` / `Options` の定義と、変換パイプラインの入口 |
 | `markdown.go` | Markdown 変換の公開 API。`MarkdownToHTML` / `ConvertMarkdown` / `ConvertMarkdownFile` / `DefaultMarkdownCSS` |
 | `tests/` | ルートパッケージ `html2pdf` のテスト一式（公開 API および `internal/pagesetup` / `internal/mdhtml` のテスト） |
-| `cmd/html2pdf/` | CLI ツール本体（`main.go`）。フラグはライブラリの `Options` に対応させる |
-| `cmd/md2pdf/` | Markdown 用 CLI（`main.go`）。`html2pdf` と同じフラグに `-css` を加えたもの |
-| `cmd/asagao-render/` | ヘッドレス描画コマンド（browser タグなし。JavaScript は `asagao_js` タグで有効）。ページ（ファイルまたは URL）を読み込み、スクリプトを実行して落ち着くまで待ち、png / svg / text / dom / json で出力する。URL の読み込みはビューアと同じ netload を使う。`dump.go` はアイテム一覧の text / JSON ダンプ |
-| `cmd/asagao-lint/` | 互換性 linter（browser タグ・JavaScript タグなし）。ファイルまたは URL（複数可）を読み、アサガオで正しく表示できない点を text / json で出力する。入力種別は拡張子（なければ内容）で HTML / CSS / SVG を判定。error が 1 件でもあれば終了コード 1、`-strict` では warning も対象、引数エラーは 2。URL の読み込みは asagao-render と同じ netload |
+| `cmd/asagao/` | 統合 CLI の入口（タグなし）。サブコマンド `browser` / `render` / `lint` / `version` / `help` へ振り分け、`asagao URL|file` は browser の短縮形。`render.go` の renderPipeline が render の出力形式と入力種別から担当パッケージ（rendercmd / htmlcmd / mdcmd）を決める。旧コマンド（html2pdf / md2pdf / asagao-render / asagao-lint / asagao-browser）は Issue #158 で廃止 |
+| `internal/cli/htmlcmd/` | `asagao render` のページ分割変換（HTML 入力、`Run(args, stdout, stderr) int`）。フラグはライブラリの `Options` に対応させる |
+| `internal/cli/mdcmd/` | `asagao render` のページ分割変換（Markdown 入力）。htmlcmd と同じフラグに `-css` を加えたもの |
+| `internal/cli/rendercmd/` | `asagao render` のヘッドレス描画（browser タグなし。JavaScript は `asagao_js` タグで有効、`-nojs` / `-js=false` で実行時にも切れる）。ページ（ファイルまたは URL）を読み込み、スクリプトを実行して落ち着くまで待ち、png / svg / text / dom / json で出力する。`-i` で入力指定も可。URL の読み込みはビューアと同じ netload を使う。`dump.go` はアイテム一覧の text / JSON ダンプ |
+| `internal/cli/lintcmd/` | `asagao lint`（browser タグ・JavaScript タグなし）。ファイルまたは URL（複数可）を読み、アサガオで正しく表示できない点を text / json で出力する。入力種別は拡張子（なければ内容）で HTML / CSS / SVG を判定。error が 1 件でもあれば終了コード 1、`-strict` では warning も対象、引数エラーは 2。URL の読み込みは rendercmd と同じ netload |
+| `internal/cli/querycmd/` | `asagao query`（Issue #163）。ページを rendercmd と同じ経路で読み込み（JavaScript は `asagao_js` タグ、`-nojs` で切れる）、CSS セレクタ（css.CompileSelector）に一致する要素を JSON で出力する。各要素は属性・テキスト・outerHTML・行番号・要素パスと、Item.Source のパス突き合わせで求めたレイアウト矩形（box）を持つ。終了コードは一致あり 0、一致なし 1、引数エラー 2 |
 | `internal/lint/` | 互換性チェック本体。`CheckHTML`（ビューアと同じ dom→css→layout 経路を warn.Collector 付きで実行）、`CheckCSS`（最小文書に対するスタイル計算）、`CheckSVG`（XML 走査と svgimg による寸法・ラスタライズ確認）が、警告を `Finding`（file / line / col / severity / code / message / count）に変換する。位置情報（行・列）は未対応で 0 = 不明。JavaScript は実行しない |
-| `cmd/gio-viewer/` | アサガオブラウザ本体（`browser` タグ付きでのみビルド）。Gio ウィンドウでページを表示し、リンク遷移と履歴を持つ |
+| `internal/viewer/` | アサガオブラウザ本体（`browser` タグ付きファイルが実体、`Run(args) error`。タグなしでは run_stub.go が「含まれていない」エラーを返す）。Gio ウィンドウでページを表示し、リンク遷移と履歴を持つ |
 | `internal/giobackend/` | レイアウト結果を Gio のベクター描画オペレーションへ変換するバックエンド |
 | `internal/netload/` | http/https のページとサブリソース（CSS・画像）を取得し、ローカルファイルへ書き換えてエンジンで読める形にする |
 | `internal/reqguard/` | HTTP リクエストの安全弁。同一GETの in-flight 合体、429 クールダウン、同一ホスト同時実行上限を担う RoundTripper ラッパー。netload と scripting の共有クライアントが使う |
@@ -62,20 +64,20 @@
 | `internal/fontcfg/` | CLI 用のフォントフォルダ収集（`-font-dirs` → 環境変数 `HTML2PDF_FONT_DIRS` → OS 既定）。ライブラリは使わない |
 | `internal/filex/` | 文書が参照するローカルファイル（画像・スタイルシート・フレーム文書）を読む唯一の入口。既定では `BaseDir` の内側に閉じ込め（`os.OpenRoot`）、通常ファイルのみ・サイズ上限つきで読む。`AllowExternalFiles` で外部参照を許可する |
 | `internal/raster/` | レイアウト結果を PNG 画像にラスタライズする（`-format png` / `ConvertPNG`）。PDF 経路とは独立 |
-| `internal/svgout/` | レイアウト結果（`layout.Page` の Item 列）を SVG 文字列へ変換する（ページごとに 1 つ）。文字は `<text>` またはグリフのアウトライン（`<path>`）、画像は data URI 埋め込み（入力 SVG 画像は PNG にラスタライズ）。`Debug` で各アイテムを `data-item-index` / `data-item-type` 付きの `<g>` で包む。`internal/raster` の SVG 版で、`html2pdf.ConvertSVG`、`cmd/html2pdf -format svg`、`cmd/asagao-render` が使う |
+| `internal/svgout/` | レイアウト結果（`layout.Page` の Item 列）を SVG 文字列へ変換する（ページごとに 1 つ）。文字は `<text>` またはグリフのアウトライン（`<path>`）、画像は data URI 埋め込み（入力 SVG 画像は PNG にラスタライズ）。`Debug` で各アイテムを `data-item-index` / `data-item-type` 付きの `<g>` で包む。`internal/raster` の SVG 版で、`html2pdf.ConvertSVG` と `asagao render` が使う |
 | `internal/datauri/` | `data:` URI のデコード（base64／パーセントエンコード）。`layout` と `render` が画像ソースとして使う |
 | `internal/pagesetup/` | ページサイズ・余白の解決とヘッダー／フッター帯の描画（`html2pdf.Options` のページ設定ロジック） |
 | `internal/mdhtml/` | Markdown からレンダリング用 HTML 文書への変換（`<pre>` の空白保持やタスクリスト変換を含む） |
 | `internal/render/` | レイアウト結果を `internal/pdf` 経由で描画する |
 | `internal/pdf/` | PDF の書き出し。オブジェクト、コンテンツストリーム、フォント（Type3 サブセット埋め込み）・画像の埋め込み |
-| `docs/` | 設計ドキュメント。二言語ペアで置く（上記ルール参照）。`architecture` は設計とパイプライン、`reference` は対応する HTML 要素・CSS の仕様一覧、`markdown` は Markdown 変換（md2pdf）の解説 |
-| `examples/` | サンプル文書と使用例。`basic/` は最小の Go 使用例、`*.html` は変換サンプル（住所録、領収書、フォント見本など）、`sample.md` は md2pdf 用のダミー Markdown 文書 |
+| `docs/` | 設計ドキュメント。二言語ペアで置く（上記ルール参照）。`architecture` は設計とパイプライン、`reference` は対応する HTML 要素・CSS の仕様一覧、`markdown` は Markdown 変換（asagao render）の解説 |
+| `examples/` | サンプル文書と使用例。`basic/` は最小の Go 使用例、`*.html` は変換サンプル（住所録、領収書、フォント見本など）、`sample.md` は Markdown 変換用のダミー Markdown 文書 |
 | `sample/` | ブラウザで開くサンプル HTML と画像 |
 | `testdata/` | テスト・サンプル生成用の入力 HTML と素材（請求書 `invoice.html`、印影のダミー画像など） |
 | `fonts/` | `just fonts` で取得する IPAex フォントの置き場。`README.md` 以外は git 管理対象外 |
 | `out/` | 生成したサンプル PDF の出力先。git 管理対象外 |
 | `bin/` | `just make` で生成する CLI バイナリの出力先。git 管理対象外 |
-| `scripts/` | 開発・リリース用のシェルスクリプト。`build-release.sh` は両 CLI を 6 ターゲット（linux/darwin/windows × amd64/arm64）向けにクロスコンパイルし、アーカイブと `checksums.txt` を `dist/` に出力する。加えてブラウザ（cmd/gio-viewer）は CGO の GUI バイナリのためクロスコンパイルせず、ホストプラットフォーム向けにネイティブビルドして同様に `dist/` へ出力する。`install.sh`（Linux/macOS）と `install.ps1`（Windows）は、curl／irm 経由で最新リリースのバイナリを取得・SHA-256 検証・インストールする利用者向けインストーラ |
+| `scripts/` | 開発・リリース用のシェルスクリプト。`build-release.sh` は asagao（CLI ビルド）を 6 ターゲット（linux/darwin/windows × amd64/arm64）向けにクロスコンパイルし、アーカイブと `checksums.txt` を `dist/` に出力する。加えてブラウザ同梱版の asagao は CGO の GUI バイナリのためクロスコンパイルせず、ホストプラットフォーム向けにネイティブビルドして同様に `dist/` へ出力する。`install.sh`（Linux/macOS）と `install.ps1`（Windows）は、curl／irm 経由で最新リリースのバイナリを取得・SHA-256 検証・インストールする利用者向けインストーラ |
 | `.github/workflows/` | CI／リリース自動化。`test.yml` は PR と main への push で `just test` を実行する（フォント依存テストが空回りしないよう、Noto CJK・DejaVu・Liberation を入れてから実行）。`release.yml` は `v*` タグの push（または手動実行）で `scripts/build-release.sh` を実行し、CLI の成果物と、ホスト（CI では linux/amd64）向けブラウザの成果物を GitHub Release に添付する |
 | `dist/` | リリース用アーカイブの出力先。git 管理対象外 |
 | `justfile` | 開発用タスクランナーの定義（`test` / `check` / `build` / `build_nojs` / `vet-browser` / `fonts` など） |
@@ -88,7 +90,7 @@
 ## 開発の進め方
 
 - タスクは `just` を使う。`just test`（`go test ./...`）、`just check`（vet・test・依存確認）、`just build`（JavaScript 有効）、`just build_nojs`、`just vet-browser`、`just fonts`（IPAex フォント取得）。
-- 変更後は必ず `just check` を通す。ブラウザ本体の変更では `go test -tags browser ./cmd/gio-viewer` と `just vet-browser` も実行し、表示に関わる変更では適切なサンプルをブラウザで開いて目視確認する。実行できない確認があれば理由を報告する。
+- 変更後は必ず `just check` を通す。ブラウザ本体の変更では `go test -tags browser ./internal/viewer` と `just vet-browser` も実行し、表示に関わる変更では適切なサンプルをブラウザで開いて目視確認する。実行できない確認があれば理由を報告する。
 - 対応範囲（HTML 要素・CSS）を変えたら、`docs/reference.md` と `docs/reference-ja.md` の両方に反映する。設計を変えたら `docs/architecture.md` と `docs/architecture-ja.md` の両方に反映する。
 
 ## データに関する注意

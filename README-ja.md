@@ -71,8 +71,13 @@ HTML/CSS/JS/Markdownのパースから描画まで、すべて Go です。
   フォントを使います）
 
 ```sh
-go build -tags 'novulkan browser' -o asagao-browser ./cmd/gio-viewer
+go build -tags 'novulkan browser' -o asagao ./cmd/asagao
 ```
+
+これで単一の `asagao` コマンドができます。サブコマンドは
+`asagao browser`（ビューアのウィンドウ）、`asagao render`（ヘッドレス
+描画と PDF 変換）、`asagao lint`（互換性チェック）、`asagao query`
+（CSS セレクタに一致する要素を JSON で抽出）の4つです。
 
 `novulkan` タグを付けると Vulkan ヘッダーなしでビルドでき、
 代わりに OpenGL で描画します。`browser` タグは GUI 本体の印です。
@@ -95,36 +100,49 @@ GUI のプラットフォームライブラリなしで実行できます。
 ## 実行
 
 ```sh
-./asagao-browser sample/sample.html
-./asagao-browser https://example.com/
+./asagao browser sample/sample.html
+./asagao browser https://example.com/
+./asagao sample/sample.html                     # asagao browser の短縮形
 ```
 
 引数にはローカルの HTML ファイルか http/https の URL を指定します。
+`asagao` の第1引数が `http://` / `https://` で始まる場合、実在する
+ファイルの場合、`.html` / `.htm` / `.md` で終わる場合は、開くページ
+として扱います。
 
-## ヘッドレス描画（asagao-render）
+`asagao browser` には `browser` タグ付きのビルドが必要です。タグなしの
+ビルド（たとえば素のチェックアウトでの `go build ./cmd/asagao`）でも
+`render` と `lint` は使え、`asagao browser` はブラウザモードがこの
+ビルドに含まれていないと表示します。
 
-`asagao-render` は、ウィンドウを開かずにページを読み込み、JavaScript を
+## ヘッドレス描画（asagao render）
+
+`asagao render` は、ウィンドウを開かずにページを読み込み、JavaScript を
 実行し、落ち着くまで待ってから結果を書き出します。スクリプトで組み立てる
 ページが実際にどう見えるかを、スクリプトや AI エージェントから確認する
 ために使います。ローダー、スクリプトエンジン、レイアウトはビューアと
 共通ですが、GUI ライブラリも `browser` タグも要りません。
 
 ```sh
-go build -tags asagao_js -o bin/asagao-render ./cmd/asagao-render
+go build -tags asagao_js -o bin/asagao ./cmd/asagao
 ```
 
 `just build` でも一緒にビルドされます。JavaScript の実行には `asagao_js`
 タグが必要です。タグなしでも動きますが、HTML そのままの状態で描画します
-（標準エラーに `JS: disabled`、有効なら `JS: enabled` と出ます）。
+（標準エラーに `JS: disabled`、有効なら `JS: enabled` と出ます）。`-nojs`
+を付けると、JavaScript 入りのビルドでもスクリプトを実行せず、落ち着く
+までの待ちもしません。`-js`（既定）はその反対です。
 
 ```sh
-asagao-render page.html                         # page.png（2 倍スケール）
-asagao-render https://example.com/ -o out.png
-asagao-render page.html -o out.svg              # 文字列ごとに <text>
-asagao-render page.html -format svg -svg-text outline -o out.svg
-asagao-render page.html -format text -o -       # アイテム一覧を標準出力へ
-asagao-render page.html -format json -debug     # 詳細付きの page.json
-asagao-render page.html -format dom -o -        # スクリプト実行後の DOM
+asagao render page.html                         # page.png（2 倍スケール）
+asagao render -i page.html                      # -i は位置引数と同じ
+asagao render https://example.com/ -o out.png
+asagao render page.html -o out.svg              # 文字列ごとに <text>
+asagao render page.html -format svg -svg-text outline -o out.svg
+asagao render page.html -format text -o -       # アイテム一覧を標準出力へ
+asagao render page.html -format json -debug     # 詳細付きの page.json
+asagao render page.html -format dom -o -        # スクリプト実行後の DOM
+asagao render page.html -nojs -o out.png        # スクリプトを実行しない
 ```
 
 - 入力はローカルファイルか http/https の URL です。URL はビューアと同じ
@@ -158,9 +176,9 @@ asagao-render page.html -format dom -o -        # スクリプト実行後の DO
   `source.css` と `-debug` 時の text 一覧の `(css: ...)` に出ます。
 - ページはビューアと同じく、1 枚の連続したページとしてレイアウトします。
 
-`html2pdf` も `-format svg` で SVG を書き出せます（1 ページ 1 ファイルで
-`out-1.svg`、`out-2.svg`、…。1 ページだけなら `out.svg`）。ライブラリには
-`html2pdf.ConvertSVG` があります。
+ページ分割の変換でも `-paged -format svg` で SVG を書き出せます
+（1 ページ 1 ファイルで `out-1.svg`、`out-2.svg`、…。1 ページだけなら
+`out.svg`）。ライブラリには `html2pdf.ConvertSVG` があります。
 
 ## 仕組み
 
@@ -172,7 +190,7 @@ asagao-render page.html -format dom -o -        # スクリプト実行後の DO
   小さな構成に分離できます。
 - `internal/giobackend` が、レイアウト済みのページ（文字・箱・線・画像）を
   Gio の描画オペレーションに翻訳します。
-- `cmd/gio-viewer` がビューア本体です。ページ表示、スクロール、
+- `internal/viewer` がビューア本体です。ページ表示、スクロール、
   リンククリックの処理を担当します。
 
 ## ライセンス

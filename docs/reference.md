@@ -469,24 +469,38 @@ The initial font size is 16px (12pt). The UA stylesheet lays out `main`, `nav`, 
 
 `-warn` reports unsupported CSS properties (`css-property`), values (`css-value`) and at-rules (`css-at-rule`), ineffective HTML attributes (`html-attribute`), ignored remote resources (`remote-resource`), unusable images (`image-decode`), image validations skipped after the layout decode budget is exhausted (`image-decode-budget`) and missing glyphs (`missing-glyph`). The supported CSS list is maintained in `internal/css/supported.go`. Built-in stylesheets do not produce warnings by themselves.
 
-Warnings are aggregated by kind and key, sorted by kind and key, and printed to standard error as `html2pdf: warning: unsupported CSS property: font-style (3 times)` (with `md2pdf:` for that CLI); the count is omitted for one occurrence. Warnings do not prevent conversion or change a successful exit code of 0. `-warn` is independent of `-verbose` and can be combined with it. A `-warn-error` option is a possible follow-up.
+Warnings are aggregated by kind and key, sorted by kind and key, and printed to standard error by the `asagao render` command as `asagao render: warning: unsupported CSS property: font-style (3 times)` (the library's `Warning.String()` gives the same text without the `asagao render: ` prefix); the count is omitted for one occurrence. Warnings do not prevent conversion or change a successful exit code of 0. `-warn` is independent of `-verbose` and can be combined with it. A `-warn-error` option is a possible follow-up.
 
 PDF links use one rectangle per line. Block IDs target the top of the box; inline IDs (and `<a name>`) target their first visible content; an empty inline element such as `<a id="x"></a>` targets the next text. When inline elements with IDs are nested, only the innermost ID is a destination, and IDs in frame documents are not available as destinations. Headings `h1`–`h6` generate hierarchical bookmarks by default. The PDF information dictionary uses `<title>` and the `author`, `description`, and `keywords` meta elements; Creator and Producer are `html2pdf-go`. No creation date is written. PDF navigation and metadata do not apply to PNG.
 
-### Linting (`asagao-lint`)
+### Linting (`asagao lint`)
 
 ```
-asagao-lint [-format text|json] [-strict] input...
+asagao lint [-format text|json] [-strict] input...
 ```
 
-`asagao-lint` checks whether pages, stylesheets and SVG images can be shown correctly by asagao-browser. It reuses the warning collection described above: an HTML input goes through the same parse, cascade and layout path as the viewer (screen media, A4 width, continuous layout), and every warning becomes a finding. Build it with `just build` (`go build -o bin/asagao-lint ./cmd/asagao-lint`); it needs no build tag.
+`asagao lint` checks whether pages, stylesheets and SVG images can be shown correctly by asagao-browser. It reuses the warning collection described above: an HTML input goes through the same parse, cascade and layout path as the viewer (screen media, A4 width, continuous layout), and every warning becomes a finding. It is part of the single `asagao` command (`just build` builds it as `bin/asagao`); lint works in every build, with or without build tags.
 
-- **Inputs.** Local files or `http`/`https` URLs, any number of them. The kind comes from the extension: `.html` / `.htm` is HTML, `.css` is CSS, `.svg` is SVG. Without a known extension the content decides: an SVG document is SVG, text starting with `<` that contains `html` or `doctype` is HTML, anything else is CSS. URLs are loaded with the same loader as `asagao-render` (cookies and HTTP cache) and the localized copy is checked; relative stylesheets and images of an HTML file resolve against its directory.
+- **Inputs.** Local files or `http`/`https` URLs, any number of them. The kind comes from the extension: `.html` / `.htm` is HTML, `.css` is CSS, `.svg` is SVG. Without a known extension the content decides: an SVG document is SVG, text starting with `<` that contains `html` or `doctype` is HTML, anything else is CSS. URLs are loaded with the same loader as `asagao render` (cookies and HTTP cache) and the localized copy is checked; relative stylesheets and images of an HTML file resolve against its directory.
 - **Findings.** Each finding has `file`, `line`, `col`, `severity` (`error` or `warning`), `code`, `message` and `count`. HTML and CSS warnings use the warning kinds listed above as `code` (`css-property`, `css-value`, `css-at-rule`, `html-attribute`, `remote-resource`, `image-decode`, `image-decode-budget`, `missing-glyph`) and are always warnings, in the order of kind and key. Errors: `html-parse` (the HTML cannot be parsed), `layout` (layout failed), `svg-parse` (not an SVG or malformed XML), `svg-render` (the SVG cannot be rasterized) and `load` (the input could not be read; the other inputs are still checked). SVG warnings: `svg-viewbox` (the root `viewBox` is not four numbers with a positive size), `svg-script` (`<script>` is not executed), `svg-text` (`<text>` is not drawn by the SVG rasterizer) and `svg-size` (no width, height or valid viewBox, so the size is not determined).
-- **Text output (default).** One line per finding, `file: severity code message`, with ` (xN)` appended when `count` is 2 or more. The summary goes to standard error, for example `asagao-lint: 2 errors, 3 warnings`.
+- **Text output (default).** One line per finding, `file: severity code message`, with ` (xN)` appended when `count` is 2 or more. The summary goes to standard error, for example `asagao lint: 2 errors, 3 warnings`.
 - **JSON output.** `{"findings":[...],"errors":E,"warnings":W}` on standard output.
 - **Exit codes.** `0` when there is no error; `1` when there is at least one error, or at least one warning with `-strict`; `2` for a usage error (no input, unknown flag, invalid `-format`).
 - **Scope of the MVP.** No source positions (`line` and `col` are always 0, meaning unknown), JavaScript is not run (the page is checked as written, not after its scripts ran), and SARIF output is not supported. Configuration files and structural checks such as duplicate IDs are not implemented either.
+
+### Querying elements (`asagao query`)
+
+```
+asagao query [flags] selector [input]
+asagao query [flags] -i input selector
+```
+
+`asagao query "#id" -i a.html -o a.json` prints the elements a CSS selector matches as JSON, for debugging how a page is laid out. The page is loaded exactly like `asagao render` (a local file or an `http`/`https` URL, cookies and HTTP cache included), its JavaScript runs and settles first (unless `-nojs` or `-js=false`; JavaScript needs the `asagao_js` build tag), and the layout runs, so the result reflects the page as displayed. The selector uses the same syntax as `querySelector` (tag, `.class`, `#id`, attribute selectors, combinators, `:first-child` and friends, `:not()`, comma-separated lists); an unsupported or invalid selector is a usage error.
+
+- **Output.** `{"selector":..., "input":..., "count":N, "matches":[...]}` on standard output, or in the `-o` file. Each match has `index`, `tag`, `id`, `class`, `attributes` (every attribute), `text` (the descendant text, whitespace collapsed, capped at 500 characters), `html` (the outer HTML, capped at 4000 characters with `htmlTruncated` set when cut), `line` (the source line of the start tag, 0 for elements a script created) and `path` (the element path, such as `/html/body/div[1]/p[2]`).
+- **Box.** `box` is the rectangle the layout gave the element — the union of the drawing items traced back to it or its descendants — as `{"page":0, "x":..., "y":..., "width":..., "height":...}` in points. It is `null` when the layout produced no item for the element (for example `display:none`). A text item's width is the advance of its runes, so a box built only from text is approximate.
+- **Flags.** `-i` input (alternative to the positional input), `-o` output (`-` is standard output), `-js` / `-nojs`, `-timeout` and `-settle` (the same settle rule as `asagao render`).
+- **Exit codes.** `0` when the selector matched at least one element; `1` when it matched nothing (the JSON report is still written); `2` for a usage error (missing input, invalid selector, unreadable input).
 
 ### Library (`html2pdf.Options`)
 
@@ -519,10 +533,14 @@ Functions: `Convert(src []byte, w io.Writer, opts *Options) error` and `ConvertF
 ### CLI
 
 ```
-html2pdf [flags] [input.html ... | -]
-html2pdf [flags] -e '<html>'
-md2pdf [flags] [input.md ... | -]
+asagao render [flags] [input.html ... | -]
+asagao render [flags] -e '<html>'
+asagao render [flags] [input.md ... | -]
 ```
+
+The paged conversion of `asagao render` (PDF output, or PNG/SVG with
+`-paged`) takes the flags below; the input kind is chosen by extension
+(`.md` / `.markdown` for Markdown, anything else for HTML).
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -551,8 +569,8 @@ md2pdf [flags] [input.md ... | -]
 | `-warn` | off | Report unsupported or ignored items to standard error. |
 | `-verbose` | off | Print the font directories searched and the fonts used to standard error. |
 
-`-e` is available only in `html2pdf`; `md2pdf` also accepts `-css` to append a stylesheet. Both CLIs read stdin for input `-`, or when no file is given and stdin is a pipe or redirected file. `-e`, stdin, and input files cannot be combined; a pipe is ignored when `-e` or files are given. `-o -` writes to stdout; logs and errors go to stderr. A single-page PNG or SVG can be written to stdout, but a multi-page one is an error. Batch conversion reports failures on stderr, continues with remaining files, and exits non-zero if any failed. For PNG or SVG output, if one input's page files could overwrite another input's output or an input file, the run fails before converting anything. With multiple inputs, `-o` must be an existing directory. An existing directory also works for a single input, stdin, or `-e`.
+`-e` is available only for HTML input; Markdown input also accepts `-css` to append a stylesheet. Both input kinds read stdin for input `-`, or when no file is given and stdin is a pipe or redirected file. `-e`, stdin, and input files cannot be combined; a pipe is ignored when `-e` or files are given. `-o -` writes to stdout; logs and errors go to stderr. A single-page PNG or SVG can be written to stdout, but a multi-page one is an error. Batch conversion reports failures on stderr, continues with remaining files, and exits non-zero if any failed. For PNG or SVG output, if one input's page files could overwrite another input's output or an input file, the run fails before converting anything. With multiple inputs, `-o` must be an existing directory. An existing directory also works for a single input, stdin, or `-e`.
 
-The CLI collects the font directories and passes them as `Options.FontDirs`, in this order: `-font-dirs`, then the environment variable `HTML2PDF_FONT_DIRS` (the OS path list format: `:` on Unix, `;` on Windows), then the operating system's font directories. Directories collected earlier take priority, and a repeated directory keeps its first position. `-font-dirs` no longer replaces the standard directories; it adds directories that are searched first. With `-verbose`, each directory is printed before conversion as `font dir [flag|env|os]: <path>`, and each resolved font after conversion as `font: <family or (default)> (bold) -> <path>`.
+`asagao render` collects the font directories and passes them as `Options.FontDirs`, in this order: `-font-dirs`, then the environment variable `HTML2PDF_FONT_DIRS` (the OS path list format: `:` on Unix, `;` on Windows), then the operating system's font directories. Directories collected earlier take priority, and a repeated directory keeps its first position. `-font-dirs` no longer replaces the standard directories; it adds directories that are searched first. With `-verbose`, each directory is printed before conversion as `font dir [flag|env|os]: <path>`, and each resolved font after conversion as `font: <family or (default)> (bold) -> <path>`.
 
-The CLI sets `BaseDir` to the input file's directory, or the current directory for stdin and `-e`. `PageWidth` and `PageHeight` are set from `-page-width` and `-page-height`, converted from millimetres to points. Flags may appear before or after the input file.
+`asagao render` sets `BaseDir` to the input file's directory, or the current directory for stdin and `-e`. `PageWidth` and `PageHeight` are set from `-page-width` and `-page-height`, converted from millimetres to points. Flags may appear before or after the input file.

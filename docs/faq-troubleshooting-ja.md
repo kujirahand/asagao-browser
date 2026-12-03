@@ -9,7 +9,7 @@ html2pdf-go が実装しているのは HTML と CSS のサブセットです。
 ## 何がスキップされたか: -warn
 
 ```sh
-html2pdf -warn in.html
+asagao render -format pdf -warn in.html
 ```
 
 次を、種類ごとに集約して標準エラーへ報告します。
@@ -40,7 +40,7 @@ Go からは、同じ報告が `Options.OnWarning` コールバックへ渡り
 ください。
 
 ```sh
-html2pdf -font-dirs /path/to/fonts -verbose in.html
+asagao render -format pdf -font-dirs /path/to/fonts -verbose in.html
 ```
 
 [フォントの FAQ](faq-fonts-ja.md) も参照してください。

@@ -1,0 +1,994 @@
+//go:build browser
+
+// viewer は html2pdf-go のレイアウト結果を Gio のベクター描画で表示する
+// ブラウザ本体です（asagao browser）。ローカルファイルと http/https のページを開けます。
+// リンクはクリックでき、外部リンクへは実際に遷移します（履歴は Alt+Left で戻る）。
+// 文書内リンク（#id）はその位置へスクロールします。
+//
+// browser タグ付きでのみビルドします。Gio のプラットフォーム依存コード
+// （Vulkan ヘッダー等）を、通常の go test ./... から切り離すためです。
+// タグなしでは run_stub.go の Run がエラーを返すだけです。
+package viewer
+
+import (
+	"context"
+	"fmt"
+	"image"
+	"image/color"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"gioui.org/app"
+	"gioui.org/f32"
+	"gioui.org/gesture"
+	"gioui.org/io/clipboard"
+	"gioui.org/io/event"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/text"
+	"gioui.org/unit"
+	"gioui.org/widget"
+
+	"github.com/kujirahand/html2pdf-go/internal/dom"
+	"github.com/kujirahand/html2pdf-go/internal/form"
+	"github.com/kujirahand/html2pdf-go/internal/giobackend"
+	hlayout "github.com/kujirahand/html2pdf-go/internal/layout"
+	"github.com/kujirahand/html2pdf-go/internal/nav"
+	"github.com/kujirahand/html2pdf-go/internal/netload"
+	"github.com/kujirahand/html2pdf-go/internal/scripting"
+)
+
+// loader は全ページ読み込みで共有する Loader です。クッキーの永続化と HTTP
+// キャッシュを使い、どちらかの保存先を用意できなければ、その機能だけ無効にして続けます。
+var loader = newLoader()
+
+// renderer is shared by all loads and JS-triggered re-layouts, so the
+// font set is built once for the whole viewer session.
+var renderer = giobackend.NewRenderer()
+
+// jsCh receives the Parsed whose scripts ran a job (timer or event) and
+// may have changed the DOM; the frame loop re-lays it out.
+var jsCh = make(chan *giobackend.Parsed, 1)
+
+// winRef is the window, for invalidating from the JS job callback.
+var winRef *app.Window
+
+// buildLinkClicks collects the clickable links of a laid-out document.
+func buildLinkClicks(doc *giobackend.Document) []*linkClick {
+	var out []*linkClick
+	for pi, p := range doc.Pages {
+		for _, l := range p.Links {
+			out = append(out, &linkClick{click: new(gesture.Click), page: pi, link: l})
+		}
+	}
+	return out
+}
+
+func newLoader() *netload.Loader {
+	var c *http.Client
+	p, err := netload.DefaultCookiePath()
+	if err == nil {
+		c, err = netload.NewPersistentClient(p)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cookie persistence disabled: %v\n", err)
+		c = netload.NewClient()
+	}
+	dir, err := netload.DefaultCacheDir()
+	if err == nil {
+		err = netload.WithCache(c, dir)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "http cache disabled: %v\n", err)
+	}
+	giobackend.SetHTTPClient(c)
+	return &netload.Loader{Client: c}
+}
+
+type linkClick struct {
+	click *gesture.Click
+	page  int
+	link  hlayout.Link
+}
+
+// loadedPage is one fully loaded document, ready to display.
+type loadedPage struct {
+	doc        *giobackend.Document
+	parsed     *giobackend.Parsed
+	jobsAtLoad int64
+	clicks     []*linkClick
+	base       *url.URL // page URL for web pages, nil for local files
+	fileDir    string   // directory of the file for local pages
+	cleanup    func()
+	loc        string // canonical location (URL or absolute file path)
+	frag       string // fragment to jump to after loading, "" for none
+	goIndex    int    // history index to adopt on success; -1 pushes a new entry
+	replace    bool   // script-driven replace navigation (location.replace / reload): swap the current entry
+	err        error
+}
+
+// loadLocation loads loc (an http/https URL or a file path) into a
+// renderable document. Web pages are localized by netload first.
+func loadLocation(loc, frag string, goIndex int) loadedPage {
+	return loadRequest(loc, nil, netload.CacheDefault, frag, goIndex)
+}
+
+// loadRequest is loadLocation with an optional request for http(s) pages
+// (a form submission). A nil req means a plain GET of loc. mode applies to
+// every request of the load, the page and its subresources.
+func loadRequest(loc string, req *netload.Request, mode netload.CacheMode, frag string, goIndex int) loadedPage {
+	lp := loadedPage{loc: loc, frag: frag, goIndex: goIndex}
+	if frag == "" && (strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://")) {
+		if i := strings.Index(loc, "#"); i >= 0 {
+			lp.frag = loc[i+1:]
+			loc = loc[:i]
+			lp.loc = loc
+		}
+	}
+	var path string
+	if strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://") {
+		r := netload.Request{URL: loc}
+		if req != nil {
+			r = *req
+		}
+		r.Cache = mode
+		nd, err := loader.Load(context.Background(), r)
+		if err != nil {
+			lp.err = err
+			return lp
+		}
+		path = nd.Path
+		lp.base = nd.Base
+		lp.loc = nd.Base.String()
+		lp.cleanup = nd.Cleanup
+		for _, f := range nd.Failed {
+			fmt.Printf("RESOURCE FAILED %s\n", f)
+		}
+	} else {
+		abs, err := filepath.Abs(loc)
+		if err != nil {
+			lp.err = err
+			return lp
+		}
+		path = abs
+		lp.loc = abs
+		lp.fileDir = filepath.Dir(abs)
+	}
+	// Scripts see the page's real URL (with the fragment) as location,
+	// not the local file netload rewrote it to. Local files get nil,
+	// which ParseFileAt turns into the file: URL.
+	var pageURL *url.URL
+	if lp.base != nil {
+		u := *lp.base
+		u.Fragment, u.RawFragment = lp.frag, ""
+		pageURL = &u
+	}
+	parsed, err := giobackend.ParseFileAt(path, pageURL)
+	if err != nil {
+		if lp.cleanup != nil {
+			lp.cleanup()
+		}
+		lp.err = err
+		return lp
+	}
+	// Lay out on the session's loop goroutine, so a timer callback
+	// cannot mutate the DOM in the middle of the layout.
+	var doc *giobackend.Document
+	parsed.Session.Sync(func() { doc, err = renderer.Layout(parsed) })
+	if err != nil {
+		parsed.Session.Close()
+		if lp.cleanup != nil {
+			lp.cleanup()
+		}
+		lp.err = err
+		return lp
+	}
+	lp.parsed = parsed
+	lp.jobsAtLoad = parsed.Session.JobsDone()
+	lp.doc = doc
+	lp.clicks = buildLinkClicks(doc)
+	return lp
+}
+
+// Run opens the browser window on the first element of args (a file or an
+// http/https URL; default sample/sample.html). It must be called on the main
+// goroutine (Gio's app.Main), and the process exits when the window closes.
+func Run(args []string) error {
+	if scripting.New().Enabled() {
+		fmt.Fprintln(os.Stderr, "JS: enabled")
+	} else {
+		fmt.Fprintln(os.Stderr, "JS: disabled (build with -tags 'novulkan browser asagao_js' to enable)")
+	}
+	loc := "sample/sample.html"
+	if len(args) > 0 {
+		loc = args[0]
+	}
+	first := loadLocation(loc, "", -1)
+	if first.err != nil {
+		fmt.Fprintln(os.Stderr, "load:", first.err)
+		os.Exit(1)
+	}
+	go func() {
+		w := new(app.Window)
+		w.Option(app.Title(first.loc), app.Size(unit.Dp(900), unit.Dp(700)))
+		if err := run(w, first); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}()
+	app.Main()
+	return nil
+}
+
+// scriptNavReq is a navigation requested by a page script.
+type scriptNavReq struct {
+	url     string
+	replace bool
+	reload  bool   // location.reload(): 読み込みはキャッシュを再検証する
+	gen     uint64 // 要求を出したページの世代（browserState.navGen）
+}
+
+type sameDocReq struct {
+	ev  scripting.SameDocNavigation
+	gen uint64
+	doc int
+}
+
+const (
+	// navLoopMax is how many script navigations are allowed within
+	// navLoopWindow before the guard trips.
+	navLoopMax    = 5
+	navLoopWindow = 10 * time.Second
+	// navLoopCooldown is how long script navigations are suppressed once
+	// the guard has tripped.
+	navLoopCooldown = 5 * time.Second
+)
+
+// navLoopGuard stops a page script from navigating in a tight loop (for
+// example a reload on every load): more than navLoopMax script navigations
+// within navLoopWindow suppress further ones for navLoopCooldown. It is used
+// only from the frame loop, so it needs no locking. The zero value is ready.
+type navLoopGuard struct {
+	times           []time.Time
+	suppressedUntil time.Time
+}
+
+// reset clears the recorded navigations and any suppression. User-initiated
+// navigations call it so a tripped guard does not outlive the user's action.
+func (g *navLoopGuard) reset() {
+	g.times = nil
+	g.suppressedUntil = time.Time{}
+}
+
+// allow reports whether a script navigation at now may proceed, and records
+// it if so.
+func (g *navLoopGuard) allow(now time.Time) bool {
+	if now.Before(g.suppressedUntil) {
+		return false
+	}
+	kept := g.times[:0]
+	for _, t := range g.times {
+		if now.Sub(t) < navLoopWindow {
+			kept = append(kept, t)
+		}
+	}
+	g.times = kept
+	if len(g.times) >= navLoopMax {
+		g.times = nil
+		g.suppressedUntil = now.Add(navLoopCooldown)
+		return false
+	}
+	g.times = append(g.times, now)
+	return true
+}
+
+// browserState is the mutable display state: the current page plus
+// navigation history.
+type browserState struct {
+	page        loadedPage
+	byPage      map[int][]*linkClick
+	hist        *nav.History
+	loading     bool
+	widgets     []*controlWidget
+	checks      *form.State
+	checkables  []*checkClick
+	submits     []*submitClick
+	buttons     []*btnClick
+	summaries   []*summaryClick
+	ranges      []*rangeWidget
+	rangeDrags  map[*dom.Node]*rangeDrag // ドラッグ状態。再レイアウトをまたいで残す
+	labels      []*labelClick
+	jobsLaidOut int64
+	selects     []*selectWidget
+	open        *selectWidget // ドロップダウンが開いている select。無ければ nil
+	rows        []*optionRow  // 開いているドロップダウンの行
+	dismiss     *gesture.Click
+	toolbar     *toolbarState
+	scriptNavMu sync.Mutex
+	// scriptNavReq is the latest navigation requested by a page script.
+	// A newer request supersedes an older one that has not run yet, as
+	// in a browser; it is consumed by the frame loop when no load is in
+	// flight.
+	scriptNavReq *scriptNavReq
+	// navGen is the generation of the current page, incremented on every
+	// apply; requests tagged with an older generation are stale and
+	// discarded.
+	navGen uint64
+	docSeq int
+	curDoc int
+
+	sameDocMu    sync.Mutex
+	sameDocQueue []sameDocReq
+
+	fragScroll    string
+	hasFragScroll bool
+	displayURL    string
+
+	// navGuard limits script-initiated navigations (frame loop only).
+	navGuard navLoopGuard
+}
+
+// beginNavGeneration starts a new page generation: it drops any pending
+// script navigation request (it came from the page being replaced) and
+// returns the generation the new page's session must tag its requests with.
+func (st *browserState) beginNavGeneration() uint64 {
+	st.scriptNavMu.Lock()
+	defer st.scriptNavMu.Unlock()
+	st.navGen++
+	st.scriptNavReq = nil
+	return st.navGen
+}
+
+// offerScriptNav stores req as the pending script navigation; the latest
+// request wins. A request from a replaced page (an older generation) is
+// rejected here, not just when taken, so it cannot overwrite a valid
+// request the current page already stored.
+func (st *browserState) offerScriptNav(req scriptNavReq) {
+	st.scriptNavMu.Lock()
+	defer st.scriptNavMu.Unlock()
+	if req.gen != st.navGen {
+		return
+	}
+	st.scriptNavReq = &req
+}
+
+// takeScriptNav removes and returns the pending script navigation request,
+// or nil if there is none or it was made by a replaced page.
+func (st *browserState) takeScriptNav() *scriptNavReq {
+	st.scriptNavMu.Lock()
+	defer st.scriptNavMu.Unlock()
+	req := st.scriptNavReq
+	st.scriptNavReq = nil
+	if req == nil || req.gen != st.navGen {
+		return nil
+	}
+	return req
+}
+
+func splitFragLoc(raw string) (loc, frag string) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw, ""
+	}
+	switch u.Scheme {
+	case "file":
+		return u.Path, u.Fragment
+	case "http", "https":
+		frag = u.Fragment
+		u.Fragment = ""
+		return u.String(), frag
+	default:
+		return raw, ""
+	}
+}
+
+func displayLoc(loc, frag string) string {
+	if frag != "" {
+		return loc + "#" + frag
+	}
+	return loc
+}
+
+func (st *browserState) offerSameDoc(req sameDocReq) {
+	st.sameDocMu.Lock()
+	st.sameDocQueue = append(st.sameDocQueue, req)
+	st.sameDocMu.Unlock()
+}
+
+func (st *browserState) drainSameDoc() []sameDocReq {
+	st.sameDocMu.Lock()
+	defer st.sameDocMu.Unlock()
+	q := st.sameDocQueue
+	st.sameDocQueue = nil
+	return q
+}
+
+// pageTitle is the window title for a loaded page: the document's
+// <title> when it has one, else the location itself.
+func pageTitle(lp loadedPage) string {
+	if lp.doc != nil && lp.doc.DOM != nil {
+		if t := strings.TrimSpace(lp.doc.DOM.Title); t != "" {
+			return t
+		}
+	}
+	return lp.loc
+}
+
+func (st *browserState) apply(lp loadedPage) {
+	// Leaving a page discards its session: pending timers never fire.
+	if st.page.parsed != nil && st.page.parsed != lp.parsed {
+		st.page.parsed.Session.Close()
+	}
+	if st.page.cleanup != nil {
+		st.page.cleanup()
+	}
+	st.page = lp
+	gen := st.beginNavGeneration()
+	st.docSeq++
+	seq := st.docSeq
+	st.curDoc = seq
+	if lp.parsed != nil {
+		p := lp.parsed
+		p.Session.SetOnJobDone(func() {
+			select {
+			case jsCh <- p:
+			default:
+			}
+			if winRef != nil {
+				winRef.Invalidate()
+			}
+		})
+		p.Session.SetOnNavigate(func(u string, replace, reload bool) {
+			st.offerScriptNav(scriptNavReq{url: u, replace: replace, reload: reload, gen: gen})
+			if winRef != nil {
+				winRef.Invalidate()
+			}
+		})
+		p.Session.SetOnSameDocNavigate(func(ev scripting.SameDocNavigation) {
+			st.offerSameDoc(sameDocReq{ev: ev, gen: gen, doc: seq})
+			if winRef != nil {
+				winRef.Invalidate()
+			}
+		})
+	}
+	st.jobsLaidOut = lp.jobsAtLoad
+	st.rebuild()
+	st.checks = form.NewState(lp.doc.DOM)
+	// 履歴は、読み込みが成功したここで初めて確定する。
+	// 失敗したら表示中のページとインデックスはそのまま残る。
+	st.displayURL = displayLoc(lp.loc, lp.frag)
+	if lp.replace {
+		st.hist.CommitReplace(nav.Entry{URL: lp.loc, Frag: lp.frag, Doc: seq})
+	} else if lp.goIndex >= 0 {
+		st.hist.Commit(nav.Entry{}, lp.goIndex)
+		st.hist.Retag(lp.goIndex, seq)
+	} else {
+		st.hist.Commit(nav.Entry{URL: lp.loc, Frag: lp.frag, Doc: seq}, -1)
+	}
+	if st.toolbar != nil && st.toolbar.urlEd.Text() != st.displayURL {
+		st.toolbar.urlEd.SetText(st.displayURL)
+	}
+	if winRef != nil {
+		winRef.Option(app.Title(pageTitle(lp)))
+	}
+	fmt.Printf("LOADED %q pages=%d\n", lp.loc, len(lp.doc.Pages))
+}
+
+func (st *browserState) applySameDoc(req sameDocReq) {
+	if req.gen != st.navGen || req.doc != st.curDoc {
+		return
+	}
+	loc, frag := splitFragLoc(req.ev.URL)
+	switch {
+	case req.ev.Delta != 0:
+		target := st.hist.Index() + req.ev.Delta
+		if _, ok := st.hist.At(target); ok {
+			st.hist.Commit(nav.Entry{}, target)
+		} else {
+			return
+		}
+	case req.ev.Replace:
+		st.hist.CommitReplace(nav.Entry{URL: loc, Frag: frag, Doc: st.curDoc})
+	default:
+		st.hist.Commit(nav.Entry{URL: loc, Frag: frag, Doc: st.curDoc}, -1)
+	}
+	st.displayURL = displayLoc(loc, frag)
+	if st.toolbar != nil && st.toolbar.urlEd.Text() != st.displayURL {
+		st.toolbar.urlEd.SetText(st.displayURL)
+	}
+	if frag != "" {
+		st.fragScroll = frag
+		st.hasFragScroll = true
+	}
+}
+
+// reloadTarget returns the location to reload: the current history
+// entry (which pushState may have moved to a different path than the
+// loaded page) and its index.
+func (st *browserState) reloadTarget() (loc, frag string, idx int, ok bool) {
+	e, ok := st.hist.Current()
+	if !ok {
+		return "", "", -1, false
+	}
+	return e.URL, e.Frag, st.hist.Index(), true
+}
+
+// rebuild recreates the per-document click targets and widgets from the
+// current document. Form state (st.checks) is keyed by DOM node and is
+// not touched, so it survives a re-layout.
+func (st *browserState) rebuild() {
+	st.byPage = map[int][]*linkClick{}
+	for _, c := range st.page.clicks {
+		st.byPage[c.page] = append(st.byPage[c.page], c)
+	}
+	st.widgets = buildControlWidgets(st.page.doc)
+	st.checkables = buildCheckClicks(st.page.doc)
+	st.submits = buildSubmitClicks(st.page.doc)
+	st.buttons = buildButtonClicks(st.page.doc)
+	st.summaries = buildSummaryClicks(st.page.doc)
+	if st.rangeDrags == nil {
+		st.rangeDrags = map[*dom.Node]*rangeDrag{}
+	}
+	st.ranges = buildRangeWidgets(st.page.doc, st.rangeDrags)
+	st.labels = buildLabelClicks(st.page.doc)
+	st.selects = buildSelectWidgets(st.page.doc)
+	st.closeSelect()
+}
+
+// relayout re-lays the current parsed document after its scripts changed
+// the DOM, keeping the scroll position, the form state and the text in
+// the editors.
+func (st *browserState) relayout() {
+	if st.page.parsed == nil {
+		return
+	}
+	texts := map[*dom.Node]string{}
+	for _, cw := range st.widgets {
+		texts[cw.ctrl.Node] = cw.ed.Text()
+	}
+	var doc *giobackend.Document
+	var err error
+	st.page.parsed.Session.Sync(func() { doc, err = renderer.Layout(st.page.parsed) })
+	st.jobsLaidOut = st.page.parsed.Session.JobsDone()
+	if err != nil {
+		fmt.Printf("RELAYOUT FAILED: %v\n", err)
+		return
+	}
+	st.page.doc = doc
+	st.page.clicks = buildLinkClicks(doc)
+	st.rebuild()
+	for _, cw := range st.widgets {
+		if t, ok := texts[cw.ctrl.Node]; ok && t != cw.init {
+			cw.ed.SetText(t)
+			cw.logged = t
+		}
+	}
+	fmt.Printf("RELAYOUT (JS)\n")
+}
+
+func run(w *app.Window, first loadedPage) error {
+	winRef = w
+	st := &browserState{hist: nav.NewHistory(), toolbar: newToolbar()}
+	st.apply(first)
+	navCh := make(chan loadedPage, 1)
+	defer func() {
+		if st.page.parsed != nil {
+			st.page.parsed.Session.Close()
+		}
+		// 終了直前に受け取ったクッキーも保存する（保存のデバウンス待ちをしない）。
+		netload.FlushPending(loader.Client)
+		// localStorage の未保存分も書き出す。
+		giobackend.FlushStorage()
+		// 終了時に一時フォルダを残さない（表示中＋読み込み完了済みの分）。
+		if st.page.cleanup != nil {
+			st.page.cleanup()
+		}
+		select {
+		case lp := <-navCh:
+			if lp.parsed != nil {
+				lp.parsed.Session.Close()
+			}
+			if lp.cleanup != nil {
+				lp.cleanup()
+			}
+		default:
+		}
+	}()
+	navigateReq := func(loc string, req *netload.Request, mode netload.CacheMode, frag string, goIndex int) {
+		if st.loading {
+			fmt.Printf("NAVIGATE IGNORED (loading) %q\n", loc)
+			return
+		}
+		st.loading = true
+		fmt.Printf("NAVIGATE %q\n", loc)
+		go func() {
+			navCh <- loadRequest(loc, req, mode, frag, goIndex)
+			// 静止したウィンドウでは FrameEvent が来ないため、
+			// 読み込み完了をフレーム側へ知らせる。
+			w.Invalidate()
+		}()
+	}
+	navigateScript := func(req scriptNavReq) {
+		u, err := url.Parse(req.url)
+		if err != nil {
+			fmt.Printf("SCRIPT NAVIGATE BAD URL %q: %v\n", req.url, err)
+			return
+		}
+		frag := u.Fragment
+		u.Fragment = ""
+		loc := u.String()
+		if u.Scheme == "file" {
+			loc = u.Path
+		}
+		if st.loading {
+			fmt.Printf("NAVIGATE IGNORED (loading) %q\n", loc)
+			return
+		}
+		st.loading = true
+		mode := netload.CacheDefault
+		if req.reload {
+			mode = netload.CacheReload
+		}
+		fmt.Printf("NAVIGATE (script) %q replace=%v reload=%v\n", loc, req.replace, req.reload)
+		go func() {
+			lp := loadRequest(loc, nil, mode, frag, -1)
+			lp.replace = req.replace
+			navCh <- lp
+			w.Invalidate()
+		}()
+	}
+	navigate := func(loc, frag string, goIndex int) {
+		st.navGuard.reset() // user-initiated: start the loop guard afresh
+		navigateReq(loc, nil, netload.CacheDefault, frag, goIndex)
+	}
+	reloadCurrent := func() {
+		if st.loading {
+			return
+		}
+		loc, frag, idx, ok := st.reloadTarget()
+		if !ok {
+			return
+		}
+		st.navGuard.reset()
+		navigateReq(loc, nil, netload.CacheReload, frag, idx)
+	}
+	goHistory := func(delta int) {
+		if st.loading {
+			return
+		}
+		st.navGuard.reset()
+		var e nav.Entry
+		var idx int
+		var ok bool
+		if delta < 0 {
+			e, idx, ok = st.hist.Back()
+		} else {
+			e, idx, ok = st.hist.Forward()
+		}
+		if !ok {
+			return
+		}
+		if e.Doc == st.curDoc && st.page.parsed != nil && st.page.parsed.Session.TraverseHistory(delta) {
+			st.hist.Commit(nav.Entry{}, idx)
+			st.displayURL = displayLoc(e.URL, e.Frag)
+			if st.toolbar.urlEd.Text() != st.displayURL {
+				st.toolbar.urlEd.SetText(st.displayURL)
+			}
+			if e.Frag != "" {
+				st.fragScroll = e.Frag
+				st.hasFragScroll = true
+			}
+			return
+		}
+		navigateReq(e.URL, nil, netload.CacheHistory, e.Frag, idx)
+	}
+	var list widget.List
+	list.Axis = layout.Vertical
+	var ops op.Ops
+	shaper := text.NewShaper()
+	var pending *giobackend.Target
+	lastK := float32(1)
+	var keyTag int
+	for {
+		switch e := w.Event().(type) {
+		case app.DestroyEvent:
+			return e.Err
+		case app.FrameEvent:
+			gtx := app.NewContext(&ops, e)
+			// JS のジョブで DOM が変わっていたら再レイアウトする。
+			// 通知は合体して失われることがあるため、終わったジョブの
+			// 数で判定する（通知は起床のきっかけにすぎない）。
+			select {
+			case <-jsCh:
+			default:
+			}
+			if st.page.parsed != nil && st.page.parsed.Session.JobsDone() != st.jobsLaidOut {
+				st.relayout()
+			}
+			// スクリプトからの遷移要求を実行する。読み込み中は
+			// 要求を保持し、終わってから実行する。
+			if !st.loading {
+				if sreq := st.takeScriptNav(); sreq != nil {
+					if st.navGuard.allow(time.Now()) {
+						navigateScript(*sreq)
+					} else {
+						fmt.Printf("NAVIGATE (script) SUPPRESSED (loop guard) %q\n", sreq.url)
+					}
+				}
+			}
+			for _, req := range st.drainSameDoc() {
+				st.applySameDoc(req)
+			}
+			// 届いた遷移結果を反映する
+			select {
+			case lp := <-navCh:
+				st.loading = false
+				if lp.err != nil {
+					fmt.Printf("LOAD ERROR %v\n", lp.err)
+				} else {
+					st.apply(lp)
+					list.Position.First = 0
+					list.Position.Offset = 0
+					pending = nil
+					w.Option(app.Title(pageTitle(lp)))
+					if lp.frag != "" {
+						id := lp.frag
+						if u, err := url.PathUnescape(id); err == nil {
+							id = u
+						}
+						if t, ok := lp.doc.Targets[id]; ok {
+							tt := t
+							pending = &tt
+						}
+					}
+				}
+			default:
+			}
+			// Alt+Left で履歴を戻る
+			event.Op(gtx.Ops, &keyTag)
+			for {
+				ev, ok := gtx.Event(key.Filter{Name: key.NameLeftArrow, Required: key.ModAlt})
+				if !ok {
+					break
+				}
+				if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+					goHistory(-1)
+				}
+			}
+			// Alt+Right で履歴を進む
+			for {
+				ev, ok := gtx.Event(key.Filter{Name: key.NameRightArrow, Required: key.ModAlt})
+				if !ok {
+					break
+				}
+				if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+					goHistory(1)
+				}
+			}
+			// Command+R / Ctrl+R / F5 で現在のページを読み直す（キャッシュを再検証し、履歴の位置は維持）
+			for _, f := range []key.Filter{
+				{Name: "R", Required: key.ModCtrl},
+				{Name: "R", Required: key.ModCommand},
+				{Name: key.NameF5},
+			} {
+				for {
+					ev, ok := gtx.Event(f)
+					if !ok {
+						break
+					}
+					if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+						reloadCurrent()
+					}
+				}
+			}
+			// Esc でドロップダウンを閉じる
+			for {
+				ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+				if !ok {
+					break
+				}
+				if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+					st.closeSelect()
+				}
+			}
+			// リンククリック処理
+			for _, c := range st.page.clicks {
+				for {
+					ev, ok := c.click.Update(gtx.Source)
+					if !ok {
+						break
+					}
+					if ev.Kind != gesture.KindClick {
+						continue
+					}
+					if st.page.parsed != nil {
+						if _, prevented := st.page.parsed.Session.DispatchClick(c.link.Node); prevented {
+							fmt.Printf("JS: click on %q prevented\n", c.link.Href)
+							continue
+						}
+					}
+					href := strings.TrimSpace(c.link.Href)
+					if strings.HasPrefix(href, "#") {
+						if id, err := url.PathUnescape(href[1:]); err == nil {
+							if t, ok := st.page.doc.Targets[id]; ok {
+								tt := t
+								pending = &tt
+							}
+						}
+						continue
+					}
+					if loc, frag, ok := nav.ResolveLink(st.page.base, st.page.fileDir, href); ok {
+						navigate(loc, frag, -1)
+					}
+				}
+			}
+			// checkbox / radio のクリック処理
+			st.pollChecks(gtx)
+			st.pollButtons(gtx)
+			if req, ok := st.pollSubmits(gtx); ok {
+				navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
+			}
+			if req, ok := st.pollLabels(gtx); ok {
+				navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
+			}
+			st.pollSummaries(gtx)
+			st.pollRanges(gtx)
+			// ツールバーの操作（戻る・再読み込み・URL 入力で移動）
+			if it, ok := st.toolbar.poll(gtx); ok {
+				switch it.kind {
+				case intentBack:
+					goHistory(-1)
+				case intentForward:
+					goHistory(1)
+				case intentReload:
+					reloadCurrent()
+				case intentGo:
+					if !st.loading {
+						navigate(it.loc, "", -1)
+					}
+				case intentSavePDF, intentSavePNG:
+					format := "pdf"
+					if it.kind == intentSavePNG {
+						format = "png"
+					}
+					dir, err := savePage(st.page.parsed, format)
+					if err != nil {
+						fmt.Printf("SAVE ERROR %v\n", err)
+						w.Option(app.Title(uiText.SaveFailed + " — " + err.Error()))
+					} else {
+						fmt.Printf("SAVED %s\n", dir)
+						w.Option(app.Title(uiText.Saved + " — " + dir))
+					}
+				case intentCopy:
+					// Copy the displayed page's location, not the text
+					// currently being edited in the URL field.
+					loc := st.displayURL
+					if loc == "" {
+						loc = st.page.loc
+					}
+					gtx.Execute(clipboard.WriteCmd{Data: io.NopCloser(strings.NewReader(loc))})
+				}
+			}
+			st.pollSelects(gtx)
+			st.pollEdits(gtx)
+			for _, sw := range st.selects {
+				sw.vis = false
+			}
+			textM, selectM := editorMaterials(gtx.Ops)
+			// 背景（ページの外側の余白）はページの背景色で塗り、余白が
+			// ページの一部に見えるようにする。文書が無い間だけグレー。
+			bg := color.NRGBA{R: 0x66, G: 0x66, B: 0x66, A: 0xff}
+			if st.page.doc != nil {
+				bg = st.page.doc.Background
+			}
+			paint.FillShape(gtx.Ops, bg, clip.Rect{Max: gtx.Constraints.Max}.Op())
+			if st.hasFragScroll {
+				st.hasFragScroll = false
+				id := st.fragScroll
+				if u, err := url.PathUnescape(id); err == nil {
+					id = u
+				}
+				if t, ok := st.page.doc.Targets[id]; ok {
+					tt := t
+					pending = &tt
+				}
+			}
+			if pending != nil {
+				list.Position.First = pending.Page
+				list.Position.Offset = max(int(pending.Y*float64(lastK))-10, 0)
+				pending = nil
+			}
+			// 上部にツールバー、その下にページ一覧をずらして描く。
+			// ページ領域の四方には windowPadding の余白を空け、内容が
+			// ウィンドウの端にくっつかないようにする (Issue #58)。
+			st.toolbar.layout(gtx, shaper, textM, selectM, st.hist.Index() > 0)
+			barPx := gtx.Dp(unit.Dp(toolbarHeight))
+			padPx := gtx.Dp(unit.Dp(windowPadding))
+			off := op.Offset(image.Pt(padPx, barPx+padPx)).Push(gtx.Ops)
+			gtx.Constraints.Max.X -= 2 * padPx
+			gtx.Constraints.Max.Y -= barPx + padPx
+			doc := st.page.doc
+			controls := op.Record(gtx.Ops)
+			dims := list.Layout(gtx, len(doc.Pages), func(gtx layout.Context, i int) layout.Dimensions {
+				page := doc.Pages[i]
+				winW := gtx.Constraints.Max.X
+				k := float32(winW) / float32(page.Width)
+				lastK = k
+				pageH := int(page.Height * float64(k))
+				gtx.Constraints = layout.Exact(image.Pt(winW, pageH+pageGap))
+				s := op.Affine(f32.Affine2D{}.Scale(f32.Pt(0, 0), f32.Pt(k, k))).Push(gtx.Ops)
+				listOriginY := pageOriginY(doc, list.Position.First, list.Position.Offset, i, winW)
+				for _, c := range st.byPage[i] {
+					l := c.link
+					r := clip.Rect{
+						Min: image.Pt(int(l.X), int(l.Y)),
+						Max: image.Pt(int(l.X+l.W+0.5), int(l.Y+l.H+0.5)),
+					}
+					cs := r.Push(gtx.Ops)
+					c.click.Add(gtx.Ops)
+					pointer.CursorPointer.Add(gtx.Ops)
+					cs.Pop()
+				}
+				st.layoutLabels(gtx, i)
+				st.layoutSummaries(gtx, i)
+				st.layoutRanges(gtx, i)
+				st.layoutChecks(gtx, i)
+				st.layoutButtons(gtx, i)
+				st.layoutSubmits(gtx, i)
+				st.layoutControls(gtx, shaper, i, textM, selectM)
+				originY := listOriginY + barPx + padPx
+				st.layoutSelects(gtx, shaper, i, k, padPx, originY, textM)
+				s.Pop()
+				return layout.Dimensions{Size: image.Pt(winW, pageH+pageGap)}
+			})
+			controlOps := controls.Stop()
+			drawVisiblePages(gtx.Ops, doc, list.Position, dims.Size)
+			controlOps.Add(gtx.Ops)
+			off.Pop()
+			st.layoutDropdown(gtx, shaper, lastK)
+			st.toolbar.layoutMenu(gtx, shaper)
+			e.Frame(gtx.Ops)
+		}
+	}
+}
+
+// Draw the page content beneath the interactive controls, using the final
+// position after Gio has clamped scrolling and determined the visible pages.
+func drawVisiblePages(ops *op.Ops, doc *giobackend.Document, pos layout.Position, viewport image.Point) {
+	if viewport.X <= 0 || viewport.Y <= 0 {
+		return
+	}
+	defer clip.Rect{Max: viewport}.Push(ops).Pop()
+	originY := -pos.Offset
+	for _, page := range doc.Pages[pos.First : pos.First+pos.Count] {
+		k := float32(viewport.X) / float32(page.Width)
+		offset := op.Offset(image.Pt(0, originY)).Push(ops)
+		scale := op.Affine(f32.Affine2D{}.Scale(f32.Pt(0, 0), f32.Pt(k, k))).Push(ops)
+		minY, maxY := visibleYRange(originY, viewport.Y, k)
+		page.Draw(ops, minY, maxY)
+		scale.Pop()
+		offset.Pop()
+		originY += int(page.Height*float64(k)) + pageGap
+	}
+}
+
+// visibleYRange は、リスト領域の上端を 0 としたページの開始位置 originY（px）、
+// リスト領域の高さ viewH（px）、拡大率 k（px/pt）から、ページ座標（pt）での
+// 表示範囲 [minY, maxY] を返します。
+func visibleYRange(originY, viewH int, k float32) (minY, maxY float64) {
+	if k <= 0 || viewH <= 0 {
+		return 0, 0
+	}
+	return float64(-originY) / float64(k), float64(-originY+viewH) / float64(k)
+}

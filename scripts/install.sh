@@ -114,7 +114,7 @@ tar -xzf "$tmp/$archive" -C "$tmp/extract" || err "failed to extract $archive"
 dir="${HTML2PDF_INSTALL_DIR:-$HOME/.local/bin}"
 mkdir -p "$dir" || err "cannot create $dir"
 
-for bin in html2pdf md2pdf; do
+for bin in asagao; do
 	src=$(find "$tmp/extract" -type f -name "$bin" | head -n 1)
 	[ -n "$src" ] || err "$bin not found in $archive"
 	cp "$src" "$dir/$bin" || err "cannot write $dir/$bin"
@@ -124,8 +124,8 @@ for bin in html2pdf md2pdf; do
 	fi
 done
 
-echo "install.sh: installed html2pdf and md2pdf to $dir"
-"$dir/html2pdf" -version 2>/dev/null || echo "install.sh: installed $tag"
+echo "install.sh: installed asagao to $dir"
+"$dir/asagao" version 2>/dev/null || echo "install.sh: installed $tag"
 
 case ":$PATH:" in
 *":$dir:"*) ;;
