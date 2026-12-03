@@ -99,6 +99,7 @@ type jsRequestData struct {
 	body        []byte
 	hasBody     bool
 	contentType string
+	credentials string
 	signal      *abortSignalState
 	// used is the shared bodyUsed flag: consuming the body through the
 	// Request object, fetch(), or new Request() all observe it.
@@ -106,6 +107,21 @@ type jsRequestData struct {
 	// err is set when the body could not be taken from an input
 	// Request because it was already used.
 	err error
+}
+
+// credentialsMode returns the request's credentials mode, defaulting to
+// "same-origin" as in the Fetch spec.
+func (rd *jsRequestData) credentialsMode() string {
+	if rd.credentials == "" {
+		return "same-origin"
+	}
+	return rd.credentials
+}
+
+// credentialed reports whether the request is credentialed for CORS
+// purposes (credentials: "include").
+func (rd *jsRequestData) credentialed() bool {
+	return rd.credentialsMode() == "include"
 }
 
 func (s *gojaSession) installFetchTypes() {
@@ -742,8 +758,9 @@ func (s *gojaSession) extractBodyBytes(v goja.Value) ([]byte, string) {
 func (s *gojaSession) parseRequestArgs(args []goja.Value) *jsRequestData {
 	vm := s.vm
 	rd := &jsRequestData{
-		method:  http.MethodGet,
-		headers: http.Header{},
+		method:      http.MethodGet,
+		headers:     http.Header{},
+		credentials: "same-origin",
 	}
 	var input goja.Value = goja.Undefined()
 	if len(args) > 0 {
@@ -756,6 +773,7 @@ func (s *gojaSession) parseRequestArgs(args []goja.Value) *jsRequestData {
 			rd.url = prev.url
 			rd.method = prev.method
 			rd.headers = prev.headers.Clone()
+			rd.credentials = prev.credentials
 			if prev.hasBody {
 				// Taking the body consumes the input Request (its
 				// bodyUsed becomes true), unless an init body
@@ -816,6 +834,11 @@ func (s *gojaSession) applyRequestInit(rd *jsRequestData, o *goja.Object) {
 		rd.hasBody = true
 		rd.contentType = ct
 	}
+	if v := o.Get("credentials"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
+		if credentials := v.String(); credentials != "" {
+			rd.credentials = credentials
+		}
+	}
 	if v := o.Get("signal"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
 		if so, ok := v.(*goja.Object); ok {
 			if st, exists := s.signals[so]; exists {
@@ -833,6 +856,7 @@ func (s *gojaSession) initRequestObject(o *goja.Object, rd *jsRequestData) *goja
 	_ = o.Set("url", rd.url)
 	_ = o.Set("method", rd.method)
 	_ = o.Set("headers", s.newHeadersObject(rd.headers, false))
+	_ = o.Set("credentials", rd.credentialsMode())
 	if rd.signal != nil {
 		_ = o.Set("signal", rd.signal.obj)
 	} else {
@@ -903,6 +927,7 @@ func (s *gojaSession) initRequestObject(o *goja.Object, rd *jsRequestData) *goja
 			body:        append([]byte(nil), rd.body...),
 			hasBody:     rd.hasBody,
 			contentType: rd.contentType,
+			credentials: rd.credentials,
 			signal:      rd.signal,
 		}
 		no := vm.NewObject()
