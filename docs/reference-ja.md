@@ -634,6 +634,10 @@ asagao query [flags] -i input selector
 - **フラグ。** `-i` 入力（位置引数の代わり）、`-o` 出力（`-` は標準出力）、`-js` / `-nojs`、`-timeout` と `-settle`（`asagao render` と同じ落ち着き判定）。
 - **終了コード。** セレクタが 1 件以上に一致すれば `0`、一致がなければ `1`（JSON レポートは出力されます）、引数エラー（入力なし、不正なセレクタ、読めない入力）は `2`。
 
+### スクリプト: WebSocket（任意のビルドタグ）
+
+スクリプトエンジン（`asagao_js`）は `WebSocket` API の中核（テキスト・`Blob`・`ArrayBuffer`・型付き配列の `send`、`close`、`binaryType`、`onopen` / `onmessage` / `onerror` / `onclose`、`addEventListener`）も備えますが、`asagao_websocket` タグを加えたビルド（`just build_websocket`）でのみ有効です。このタグがなければ `WebSocket` は定義されません。受け付けるのは `ws:` と `wss:` の URL だけで、`https:` 文書からの平文 `ws:` 接続は拒否し、自動再接続はせず、圧縮拡張には対応しません。
+
 ### ライブラリ（`html2pdf.Options`）
 
 | フィールド | 型 | 意味 |

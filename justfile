@@ -14,6 +14,11 @@ build:
     # asagao コマンド（browser / render / lint を 1 本に統合）
     go build -tags 'novulkan browser asagao_js' -o bin/asagao ./cmd/asagao
 
+# アサガオブラウザ本体を全部入り + WebSocket（asagao_websocket タグ）でビルド
+build_websocket:
+    mkdir -p bin
+    go build -tags 'novulkan browser asagao_js asagao_websocket' -o bin/asagao ./cmd/asagao
+
 # アサガオブラウザ本体を JavaScript なしでビルド
 build_nojs:
     mkdir -p bin
@@ -31,9 +36,14 @@ vet:
 fmt:
     gofmt -w .
 
-# goja がタグなしビルドの依存に入っていないことを確認
+# goja がタグなしビルドの依存に入っておらず、coder/websocket がタグなし・JavaScript のみのビルドに入っていないことを確認
 check-deps:
     sh scripts/check-no-goja.sh
+    sh scripts/check-no-websocket.sh
+
+# WebSocket 有効ビルドのテスト（asagao_js + asagao_websocket）
+test-websocket:
+    go test -tags 'asagao_js asagao_websocket' ./internal/scripting
 
 # vet + test + 依存確認をまとめて実行
 check: vet test check-deps

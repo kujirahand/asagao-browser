@@ -243,6 +243,11 @@ func coalescable(req *http.Request) bool {
 	if isEventStream(req) {
 		return false
 	}
+	// A WebSocket handshake hands over the connection itself, so its
+	// response can never be buffered and shared.
+	if req.Header.Get("Upgrade") != "" {
+		return false
+	}
 	for _, h := range uncoalescableHeaders {
 		if req.Header.Get(h) != "" {
 			return false
@@ -357,6 +362,14 @@ func (t *Transport) network(req *http.Request) (*http.Response, error) {
 			h.cooldownUntil = until
 		}
 		t.mu.Unlock()
+	}
+	if resp.StatusCode == http.StatusSwitchingProtocols && req.Header.Get("Upgrade") != "" {
+		// A protocol upgrade (WebSocket) hands the raw connection to
+		// the caller: the body is an io.ReadWriteCloser, and wrapping
+		// it would hide that. The connection is long-lived, so release
+		// the host slot now instead of when the body closes.
+		release()
+		return resp, nil
 	}
 	resp.Body = &slotBody{ReadCloser: resp.Body, release: release}
 	return resp, nil

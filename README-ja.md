@@ -97,6 +97,10 @@ GUI のプラットフォームライブラリなしで実行できます。
 エンジンだけで約13MB増えるため、既定ではなくビルド時に選ぶ
 任意タグのままにしています。
 
+`WebSocket` はさらに別の任意機能です。`asagao_websocket` タグも加えてください
+（`just build_websocket`、または `-tags 'novulkan browser asagao_js
+asagao_websocket'`）。既定のビルドでは公開されません。
+
 ## 実行
 
 ```sh

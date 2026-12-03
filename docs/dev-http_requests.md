@@ -148,14 +148,29 @@ The viewer builds its client with `newLoader`
   10 redirects). XHR/fetch additionally pin redirects for
   credentialed requests via `sameOriginHTTPClient`.
 
+### 8. `WebSocket` (only with the `asagao_websocket` build tag)
+
+- `installWebSocket` (`internal/scripting/websocket_goja.go`, built
+  only with `asagao_js` and `asagao_websocket`) calls
+  `websocket.Dial` from `github.com/coder/websocket`. The handshake
+  goes through `getHTTPClient()` passed as `DialOptions.HTTPClient`, so
+  it carries cookies and the guard's transport. It is not wrapped in
+  `sameOriginHTTPClient`; like EventSource, the target may be
+  cross-origin. The `Origin` header is the document origin and
+  `User-Agent` is `DefaultUserAgent`.
+- The connection is long-lived and is never retried. The guard does not
+  coalesce the handshake (an `Upgrade` request is not coalescable); its
+  per-host concurrency limit and 429 cooldown still apply to it.
+- A plaintext `ws:` target from an `https:` document is refused before
+  any request is made. Session teardown closes the connection.
+
 ### Not request paths
 
 - Layout and rendering read local files only, through
   `internal/filex` — the engine itself never touches the network.
-- WebSocket and WebRTC are not implemented
-  ([Issue #119](https://github.com/kujirahand/asagao-browser/issues/119),
-  [Issue #120](https://github.com/kujirahand/asagao-browser/issues/120));
-  when they are added, they join this inventory.
+- WebRTC is not implemented
+  ([Issue #120](https://github.com/kujirahand/asagao-browser/issues/120));
+  when it is added, it joins this inventory.
 - No favicon fetching.
 
 ## The guard: `internal/reqguard`

@@ -146,13 +146,27 @@ Asagao の中で HTTP リクエストを発行しうるコード経路をすべ�
   10回）。XHR/fetch では加えて、資格情報つきリクエストの
   リダイレクトを `sameOriginHTTPClient` が固定します。
 
+### 8. `WebSocket`（`asagao_websocket` ビルドタグのときだけ）
+
+- `installWebSocket`（`internal/scripting/websocket_goja.go`。
+  `asagao_js` と `asagao_websocket` の両方があるときだけビルドされる）が
+  `github.com/coder/websocket` の `websocket.Dial` を呼ぶ。ハンドシェイクは
+  `getHTTPClient()` を `DialOptions.HTTPClient` に渡して行うので、Cookie と
+  ガードのトランスポートを通る。`sameOriginHTTPClient` では包まない。
+  EventSource と同じく、接続先はクロスオリジンでもよい。`Origin` ヘッダーは
+  文書のオリジン、`User-Agent` は `DefaultUserAgent`。
+- 接続は長寿命で、再接続はしない。ガードはハンドシェイクを合体しない
+  （`Upgrade` を持つリクエストは合体対象外）。ホスト単位の同時実行上限と
+  429 クールダウンは引き続き適用される。
+- `https:` 文書からの平文 `ws:` 接続は、リクエストを出す前に拒否する。
+  セッションを閉じると接続も閉じる。
+
 ### リクエスト経路ではないもの
 
 - レイアウトと描画は `internal/filex` 経由でローカルファイルだけを
   読みます。エンジン自体はネットワークに触れません。
-- WebSocket と WebRTC は未実装です
-  （[Issue #119](https://github.com/kujirahand/asagao-browser/issues/119)、
-  [Issue #120](https://github.com/kujirahand/asagao-browser/issues/120)）。
+- WebRTC は未実装です
+  （[Issue #120](https://github.com/kujirahand/asagao-browser/issues/120)）。
   実装するときはこの一覧に加わります。
 - favicon の取得はしません。
 
