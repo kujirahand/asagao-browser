@@ -92,6 +92,7 @@ func (s *gojaSession) installFetch() {
 				Headers:      hdrs,
 				Body:         bodyBytes,
 				Credentialed: rd.credentialed(),
+				Credentials:  rd.credentialsModeValue(),
 			})
 			s.submit(func() {
 				s.runJob(func() {

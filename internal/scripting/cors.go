@@ -26,6 +26,33 @@ func corsSerializedOrigin(doc *url.URL) string {
 	return newLocationParts(doc).Origin
 }
 
+// credentialsMode is a request's Fetch credentials mode. Boolean APIs
+// (XMLHttpRequest and EventSource withCredentials) map onto it as
+// same-origin (false) or include (true); only fetch has omit.
+type credentialsMode int
+
+const (
+	credentialsSameOrigin credentialsMode = iota
+	credentialsOmit
+	credentialsInclude
+)
+
+// allowsCookies reports whether a request to target may carry cookies
+// under this mode, given the document URL. The answer also governs
+// Set-Cookie storage for the response: a request made with a jar-less
+// client neither sends nor stores, which is exactly what the mode
+// requires of a non-credentialed hop.
+func (m credentialsMode) allowsCookies(doc, target *url.URL) bool {
+	switch m {
+	case credentialsInclude:
+		return true
+	case credentialsOmit:
+		return false
+	default:
+		return corsSameOrigin(doc, target)
+	}
+}
+
 // corsIsSimpleRequest reports whether the request is a CORS "simple
 // request" (safelisted method and headers) that needs no preflight.
 func corsIsSimpleRequest(method string, h http.Header) bool {

@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+
+	"github.com/kujirahand/asagao-browser/internal/reqguard"
 )
 
 // corsFetchRequest describes one fetch/XHR request to run under the
@@ -26,6 +28,18 @@ type corsFetchRequest struct {
 	Pass         string
 	HasAuth      bool
 	Credentialed bool
+	// Credentials is the request's credentials mode; it decides, per
+	// hop, whether the cookie jar is used at all (Issue #245).
+	Credentials credentialsMode
+}
+
+// credentialsModeForFlag maps the boolean withCredentials flag of XHR
+// and EventSource onto a credentials mode.
+func credentialsModeForFlag(credentialed bool) credentialsMode {
+	if credentialed {
+		return credentialsInclude
+	}
+	return credentialsSameOrigin
 }
 
 // executeCORSRequest performs r like executeXHR, but enforces CORS:
@@ -49,6 +63,11 @@ func executeCORSRequest(ctx context.Context, client *http.Client, r corsFetchReq
 	// redirect drops the body, Content-Type goes with it.
 	hdrs := r.Headers
 	noRedirectClient := corsNoRedirectClient(client)
+	// noJarClient is used for hops the credentials mode does not cover:
+	// without a jar the hop neither sends cookies nor stores the
+	// response's Set-Cookie headers (Issue #245).
+	noJarClient := corsNoRedirectClient(client)
+	noJarClient.Jar = nil
 	// preflighted records the origins already cleared by a preflight,
 	// so each new cross-origin destination is checked exactly once.
 	preflighted := map[string]bool{}
@@ -69,7 +88,15 @@ func executeCORSRequest(ctx context.Context, client *http.Client, r corsFetchReq
 		if len(body) > 0 {
 			bodyReader = bytes.NewReader(body)
 		}
-		req, err := http.NewRequestWithContext(ctx, method, currentURL.String(), bodyReader)
+		useJar := r.Credentials.allowsCookies(r.Doc, currentURL)
+		reqCtx := ctx
+		if !useJar {
+			// The persistence transport records Set-Cookie headers
+			// independently of the jar; a hop without the jar must
+			// not persist them either (Issue #245).
+			reqCtx = reqguard.SuppressCookieStore(ctx)
+		}
+		req, err := http.NewRequestWithContext(reqCtx, method, currentURL.String(), bodyReader)
 		if err != nil {
 			return corsErrorResult(ctx, err)
 		}
@@ -82,7 +109,11 @@ func executeCORSRequest(ctx context.Context, client *http.Client, r corsFetchReq
 			req.SetBasicAuth(r.User, r.Pass)
 		}
 
-		resp, err := noRedirectClient.Do(req)
+		hopClient := noRedirectClient
+		if !useJar {
+			hopClient = noJarClient
+		}
+		resp, err := hopClient.Do(req)
 		if err != nil {
 			return corsErrorResult(ctx, err)
 		}
@@ -186,7 +217,9 @@ func corsRunPreflight(ctx context.Context, client *http.Client, docOrigin string
 			sort.Strings(reqHeaders)
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodOptions, target.String(), nil)
+	// A preflight never carries credentials, so its response's
+	// Set-Cookie headers must not reach the persistent store either.
+	req, err := http.NewRequestWithContext(reqguard.SuppressCookieStore(ctx), http.MethodOptions, target.String(), nil)
 	if err != nil {
 		res := corsErrorResult(ctx, err)
 		return &res
