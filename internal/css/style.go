@@ -403,6 +403,8 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 			}
 		}
 		s.FontSize = Length{Value: l.Resolve(parentFontSize, RootFontSize, parentFontSize), Unit: UnitPT}
+	case "font":
+		s.applyFont(val, parentFontSize)
 	case "font-weight":
 		switch lv {
 		case "bold", "bolder":
@@ -791,6 +793,8 @@ func expandProp(prop string) []string {
 		return []string{"background-color", "background-image", "background-repeat", "background-position", "background-size"}
 	case "flex":
 		return []string{"flex-grow", "flex-shrink", "flex-basis"}
+	case "font":
+		return []string{"font-style", "font-weight", "font-size", "line-height", "font-family"}
 	case "gap":
 		return []string{"row-gap", "column-gap"}
 	case "text-decoration-line":

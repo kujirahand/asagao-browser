@@ -1,0 +1,112 @@
+package css
+
+import (
+	"math"
+	"reflect"
+	"testing"
+)
+
+func fontStyleOf(t *testing.T, html, tag string) *Style {
+	t.Helper()
+	doc, cs := compute(t, html)
+	return cs.Style(find(doc.Body, tag))
+}
+
+func fnear(a, b float64) bool { return math.Abs(a-b) < 0.01 }
+
+func TestFontShorthandFull(t *testing.T) {
+	s := fontStyleOf(t, `<p style='font: italic bold 14px/1.5 "Helvetica Neue", sans-serif'>x</p>`, "p")
+	if s.FontStyle != "italic" || s.FontWeight != 700 {
+		t.Errorf("style/weight = %q/%d", s.FontStyle, s.FontWeight)
+	}
+	if !fnear(s.FontSize.Value, 10.5) {
+		t.Errorf("size = %v pt, want 10.5", s.FontSize.Value)
+	}
+	if !fnear(s.LineHeight, 1.5) {
+		t.Errorf("line-height = %v, want 1.5", s.LineHeight)
+	}
+	if want := []string{"Helvetica Neue", "sans-serif"}; !reflect.DeepEqual(s.FontFamily, want) {
+		t.Errorf("family = %v, want %v", s.FontFamily, want)
+	}
+}
+
+func TestFontShorthandMinimalAndReset(t *testing.T) {
+	s := fontStyleOf(t, `<p style="font: 12px serif">x</p>`, "p")
+	if !fnear(s.FontSize.Value, 9) || s.FontWeight != 400 || s.FontStyle != "normal" ||
+		!reflect.DeepEqual(s.FontFamily, []string{"serif"}) {
+		t.Errorf("minimal: %+v", s)
+	}
+	// font resets an earlier weight, style and line-height.
+	s = fontStyleOf(t, `<p style="font-weight: bold; font-style: italic; line-height: 2; font: 12px serif">x</p>`, "p")
+	if s.FontWeight != 400 || s.FontStyle != "normal" || s.LineHeight != 0 {
+		t.Errorf("reset: weight %d style %q lh %v", s.FontWeight, s.FontStyle, s.LineHeight)
+	}
+	// A later longhand wins over the shorthand.
+	s = fontStyleOf(t, `<p style="font: 12px serif; font-weight: bold">x</p>`, "p")
+	if s.FontWeight != 700 {
+		t.Errorf("later font-weight: %d", s.FontWeight)
+	}
+	// The shorthand does not reset an unrelated inherited value from the parent
+	// when it is itself valid, but it overrides inherited weight.
+	s = fontStyleOf(t, `<div style="font-weight: bold"><p style="font: 12px serif">x</p></div>`, "p")
+	if s.FontWeight != 400 {
+		t.Errorf("inherited weight not reset: %d", s.FontWeight)
+	}
+}
+
+func TestFontShorthandRelativeSize(t *testing.T) {
+	s := fontStyleOf(t, `<div style="font-size: 20px"><p style="font: 0.5em monospace">x</p></div>`, "p")
+	if !fnear(s.FontSize.Value, 7.5) {
+		t.Errorf("size = %v pt, want 7.5 (10px)", s.FontSize.Value)
+	}
+}
+
+func TestFontShorthandKeywordSize(t *testing.T) {
+	s := fontStyleOf(t, `<p style="font: small-caps medium/1.2 serif">x</p>`, "p")
+	if !fnear(s.FontSize.Value, 12) || !fnear(s.LineHeight, 1.2) {
+		t.Errorf("size %v lh %v", s.FontSize.Value, s.LineHeight)
+	}
+}
+
+func TestFontShorthandNumericWeight(t *testing.T) {
+	s := fontStyleOf(t, `<p style="font: 300 16px sans-serif">x</p>`, "p")
+	if s.FontWeight != 300 || !fnear(s.FontSize.Value, 12) {
+		t.Errorf("weight %d size %v", s.FontWeight, s.FontSize.Value)
+	}
+}
+
+func TestFontShorthandSpacedLineHeight(t *testing.T) {
+	s := fontStyleOf(t, `<p style="font: 12px / 1.5 serif">x</p>`, "p")
+	if !fnear(s.LineHeight, 1.5) || !reflect.DeepEqual(s.FontFamily, []string{"serif"}) {
+		t.Errorf("lh %v family %v", s.LineHeight, s.FontFamily)
+	}
+}
+
+func TestFontShorthandLengthLineHeight(t *testing.T) {
+	s := fontStyleOf(t, `<p style="font: 12px/18px serif">x</p>`, "p")
+	if s.LineHeight != 0 || !fnear(s.LineHeightPt, 13.5) {
+		t.Errorf("lh %v pt %v, want 0 / 13.5", s.LineHeight, s.LineHeightPt)
+	}
+}
+
+func TestFontShorthandInvalid(t *testing.T) {
+	base := fontStyleOf(t, `<p style="font-weight: bold; font-size: 20px; font-family: Foo">x</p>`, "p")
+	for _, v := range []string{"serif", "12px", "menu", "caption", "bogus 12px serif", "12px/ serif"} {
+		s := fontStyleOf(t, `<p style="font-weight: bold; font-size: 20px; font-family: Foo; font: `+v+`">x</p>`, "p")
+		if s.FontWeight != base.FontWeight || s.FontSize != base.FontSize ||
+			!reflect.DeepEqual(s.FontFamily, base.FontFamily) || s.FontStyle != base.FontStyle {
+			t.Errorf("font: %s changed the style: %+v", v, s)
+		}
+	}
+}
+
+func TestFontValueCheck(t *testing.T) {
+	for v, want := range map[string]bool{
+		`12px serif`: true, `italic bold 14px/1.5 "A B", serif`: true,
+		`serif`: false, `12px`: false, `menu`: false,
+	} {
+		if got := supported["font"](v); got != want {
+			t.Errorf("supported font(%q) = %v, want %v", v, got, want)
+		}
+	}
+}

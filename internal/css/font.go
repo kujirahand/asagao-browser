@@ -1,0 +1,189 @@
+package css
+
+import "strings"
+
+// fontDecl is the result of parsing a `font` shorthand value.
+type fontDecl struct {
+	style      string
+	weight     int
+	size       Length // unresolved (as written)
+	lineHeight *Length
+	lhNormal   bool
+	lhNumber   bool // lineHeight is a unitless multiplier
+	family     []string
+}
+
+// fontStretchWords and fontVariantWords are accepted before the size and
+// ignored: Style has no fields for them.
+var fontStretchWords = map[string]bool{
+	"ultra-condensed": true, "extra-condensed": true, "condensed": true, "semi-condensed": true,
+	"semi-expanded": true, "expanded": true, "extra-expanded": true, "ultra-expanded": true,
+}
+
+var fontVariantWords = map[string]bool{
+	"small-caps": true, "all-small-caps": true, "petite-caps": true, "all-petite-caps": true,
+	"unicase": true, "titling-caps": true,
+}
+
+// fontTokens splits v on whitespace outside quotes and parentheses.
+func fontTokens(v string) []string {
+	var out []string
+	var quote byte
+	depth, start := 0, -1
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '(':
+			depth++
+		case c == ')':
+			if depth > 0 {
+				depth--
+			}
+		}
+		space := quote == 0 && depth == 0 && (c == ' ' || c == '\t' || c == '\n' || c == '\r')
+		if space {
+			if start >= 0 {
+				out = append(out, v[start:i])
+				start = -1
+			}
+		} else if start < 0 {
+			start = i
+		}
+	}
+	if start >= 0 {
+		out = append(out, v[start:])
+	}
+	return out
+}
+
+// fontSizeValue parses a font-size the same way the font-size property does.
+func fontSizeValue(t string) (Length, bool) {
+	if l, ok := fontSizeKeywords[strings.ToLower(t)]; ok {
+		return l, true
+	}
+	l, ok := ParseLength(t)
+	if !ok || l.Unit == UnitNone || l.DefinitelyNegative() {
+		return Length{}, false
+	}
+	return l, true
+}
+
+// parseFont parses `font: [style|weight|variant|stretch]* size[/line-height] family`.
+// It reports false for an invalid declaration (including system font names).
+func parseFont(val string) (fontDecl, bool) {
+	d := fontDecl{style: "normal", weight: 400, lhNormal: true}
+	toks := fontTokens(strings.TrimSpace(val))
+	i := 0
+	var sizeTok, lhTok string
+	hasLH := false
+	for ; i < len(toks); i++ {
+		t := toks[i]
+		lt := strings.ToLower(t)
+		switch {
+		case lt == "normal" || fontVariantWords[lt] || fontStretchWords[lt]:
+			continue
+		case lt == "italic" || lt == "oblique":
+			d.style = lt
+			continue
+		case lt == "bold" || lt == "bolder":
+			d.weight = 700
+			continue
+		case lt == "lighter":
+			d.weight = 400
+			continue
+		}
+		if l, ok := ParseLength(t); ok && l.Unit == UnitNone && !strings.Contains(t, "/") {
+			// Bare number before the size: a numeric font-weight.
+			if l.Value < 1 || l.Value > 1000 {
+				return fontDecl{}, false
+			}
+			d.weight = int(l.Value)
+			continue
+		}
+		// This token must be the size, optionally with /line-height attached.
+		sizeTok = t
+		if k := strings.Index(t, "/"); k >= 0 {
+			sizeTok, lhTok, hasLH = t[:k], t[k+1:], true
+		}
+		i++
+		break
+	}
+	if sizeTok == "" {
+		return fontDecl{}, false
+	}
+	if p := strings.ToLower(sizeTok); p == "caption" || p == "icon" || p == "menu" ||
+		p == "message-box" || p == "small-caption" || p == "status-bar" {
+		return fontDecl{}, false
+	}
+	size, ok := fontSizeValue(sizeTok)
+	if !ok {
+		return fontDecl{}, false
+	}
+	d.size = size
+	// Line-height: attached ("12px/1.5"), or a "/" token, or "/1.5" token.
+	if !hasLH && i < len(toks) && strings.HasPrefix(toks[i], "/") {
+		hasLH = true
+		lhTok = toks[i][1:]
+		i++
+	}
+	if hasLH && lhTok == "" {
+		if i >= len(toks) {
+			return fontDecl{}, false
+		}
+		lhTok = toks[i]
+		i++
+	}
+	if hasLH {
+		if strings.ToLower(lhTok) != "normal" {
+			l, ok := ParseLength(lhTok)
+			if !ok || l.DefinitelyNegative() {
+				return fontDecl{}, false
+			}
+			d.lhNormal = false
+			d.lhNumber = l.Unit == UnitNone
+			d.lineHeight = &l
+		}
+	}
+	if i >= len(toks) {
+		return fontDecl{}, false
+	}
+	d.family = parseFontFamily(strings.Join(toks[i:], " "))
+	if len(d.family) == 0 {
+		return fontDecl{}, false
+	}
+	return d, true
+}
+
+// applyFont applies a valid `font` shorthand, resetting omitted
+// sub-properties to their initial values. Invalid values change nothing.
+func (s *Style) applyFont(val string, parentFontSize float64) {
+	d, ok := parseFont(val)
+	if !ok {
+		return
+	}
+	s.FontStyle = d.style
+	s.FontWeight = d.weight
+	s.FontSize = Length{Value: d.size.Resolve(parentFontSize, RootFontSize, parentFontSize), Unit: UnitPT}
+	s.FontFamily = d.family
+	s.LineHeight, s.LineHeightPt, s.lhLen = 0, 0, nil
+	if d.lineHeight != nil {
+		if d.lhNumber {
+			s.LineHeight = d.lineHeight.Value
+		} else {
+			l := *d.lineHeight
+			s.lhLen = &l
+		}
+	}
+}
+
+// fontValue reports whether v is a valid `font` shorthand value.
+func fontValue(v string) bool {
+	_, ok := parseFont(v)
+	return ok
+}

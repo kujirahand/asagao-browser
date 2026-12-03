@@ -102,6 +102,7 @@ var supported = func() map[string]valueCheck {
 			l, ok := ParseLength(v)
 			return ok && l.Unit == UnitNone
 		},
+		"font":        fontValue,
 		"font-family": func(v string) bool { return len(parseFontFamily(v)) > 0 }, "font-style": oneOf("normal", "italic", "oblique"), "color": color,
 		"background-color":    func(v string) bool { return color(v) || v == "transparent" || v == "none" },
 		"background":          backgroundValue,
