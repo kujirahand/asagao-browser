@@ -530,7 +530,7 @@ PDF のリンク矩形は行ごとに作られます。ブロックの ID はボ
 asagao lint [-format text|json] [-strict] [-config file] input...
 ```
 
-`asagao lint` は、ページ・スタイルシート・SVG 画像がアサガオブラウザで正しく表示できるかを調べます。上で説明した警告の収集をそのまま使います。HTML の入力はビューアと同じパース・カスケード・レイアウトの経路（screen メディア、A4 幅、連続レイアウト）を通り、出た警告がすべて指摘（finding）になります。単一の `asagao` コマンドの一部です（`just build` で `bin/asagao` としてビルド）。lint はビルドタグの有無にかかわらず使えます。
+`asagao lint` は、ページ・スタイルシート・SVG 画像がアサガオブラウザで正しく表示できるかを調べます。上で説明した警告の収集をそのまま使います。HTML の入力はビューアと同じパース・カスケード・レイアウトの経路（screen メディア、A4 幅、連続レイアウト）を通り、出た警告がすべて指摘（finding）になります。単一の `asagao` コマンドの一部です（`just build` で `bin/asagao`、Windows では `bin/asagao.exe` としてビルド）。lint はビルドタグの有無にかかわらず使えます。
 
 - **入力。** ローカルファイルまたは `http`/`https` の URL を、いくつでも指定できます。種別は拡張子で決まります。`.html` / `.htm` は HTML、`.css` は CSS、`.svg` は SVG です。拡張子が無い・不明な場合は内容で判定します。SVG 文書なら SVG、`<` で始まり `html` か `doctype` を含むテキストなら HTML、それ以外は CSS です。URL は `asagao render` と同じローダー（クッキーと HTTP キャッシュ）で読み込み、ローカライズされたコピーを調べます。HTML ファイルの相対パスのスタイルシートと画像は、そのファイルのあるディレクトリを基準に解決します。
 - **指摘。** 各指摘は `file`、`line`、`col`、`severity`（`error` または `warning`）、`code`、`message`、`count` を持ちます。HTML と CSS の警告は、上に挙げた警告の種類（`css-property`、`css-value`、`css-at-rule`、`html-attribute`、`remote-resource`、`image-decode`、`image-decode-budget`、`missing-glyph`）を `code` とし、常に warning で、種類とキーの順に並びます。error は `html-parse`（HTML をパースできない）、`layout`（レイアウトに失敗）、`svg-parse`（SVG ではない、または XML が壊れている）、`svg-render`（SVG をラスタライズできない）、`load`（入力を読み込めない。残りの入力は引き続き調べます）です。SVG の warning は `svg-viewbox`（ルートの `viewBox` が、正の幅・高さを持つ 4 つの数値になっていない）、`svg-script`（`<script>` は実行されない）、`svg-text`（SVG ラスタライザは `<text>` を描かない）、`svg-size`（幅・高さも有効な viewBox も無いためサイズが決まらない）です。
