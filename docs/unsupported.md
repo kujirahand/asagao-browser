@@ -36,7 +36,6 @@ Elements that have no special handling in the built-in (UA) stylesheet (`interna
 
 | Tag | Current status / missing behavior |
 |---|---|
-| `<small>` | Smaller font size is not applied. |
 | `<sub>`, `<sup>` | Supported with fixed offsets; the `vertical-align` property itself is not supported. |
 | `<q>` | Automatic quotation marks are not inserted. |
 | `<abbr>`, `<time>`, `<data>` | No special styling, tooltips, or dedicated behavior. |

@@ -172,6 +172,7 @@ An `iframe` that appears as a block-level child is drawn as an embedded document
 | `b`, `strong` | bold | |
 | `u`, `ins` | underline | |
 | `s`, `del`, `strike` | line-through | |
+| `small` | smaller text (0.83em) | Nested elements are reduced relative to their parent. |
 | `sub`, `sup` | smaller text (0.83em), baseline lowered / raised | The `vertical-align` property itself is not supported. |
 | `mark` | yellow highlight background | |
 | `ruby`, `rt`, `rp` | annotation above the base text | The annotation is set at half the base size, centered over the whole ruby run; the line grows to fit it. `rp` fallback parentheses are not rendered. Per-base annotation distribution (several `rt` for several base segments) is not supported: all `rt` text joins into one annotation. |
