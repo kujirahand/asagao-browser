@@ -222,6 +222,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | 要素 | 描画方法 | 備考 |
 |---|---|---|
 | `img` | インライン画像 | `src` を使用。PNG・JPEG・GIF・SVG（ラスタライズ）。9 章を参照。 |
+| `canvas` | インライン画像 | サイズは `width` / `height`（既定 300 × 150 px）と CSS で決まる。スクリプトが Canvas 2D API で描いた内容を表示し、描かなければ空白。「スクリプト: Canvas 2D」を参照。 |
 
 ### 非表示要素
 
@@ -640,6 +641,22 @@ asagao query [flags] -i input selector
 - **box。** `box` はレイアウトがその要素に与えた矩形で、その要素または子孫に辿れる描画アイテムの和集合です。`{"page":0, "x":..., "y":..., "width":..., "height":...}`（単位はポイント）。レイアウトがアイテムを生まなかった要素（`display:none` など）では `null` になります。テキストアイテムの幅は文字列の送り幅なので、テキストだけで決まる box は近似です。
 - **フラグ。** `-i` 入力（位置引数の代わり）、`-o` 出力（`-` は標準出力）、`-js` / `-nojs`、`-timeout` と `-settle`（`asagao render` と同じ落ち着き判定）。
 - **終了コード。** セレクタが 1 件以上に一致すれば `0`、一致がなければ `1`（JSON レポートは出力されます）、引数エラー（入力なし、不正なセレクタ、読めない入力）は `2`。
+
+### スクリプト: Canvas 2D
+
+`asagao_js` ビルドタグ付きでは、`<canvas>` と Canvas 2D API は次のように動作します（段階 1）。スクリプトが無効（タグなし、または `-nojs`）のときの canvas は空白の領域です。
+
+- **領域。** canvas は `img` と同じ置換要素です。サイズは `width` と `height` 属性（ピクセル）で決まり（既定は 300 × 150。属性がない、負数、整数でない値は既定値に戻ります）、CSS の `width` / `height` は `img` と同じく属性より優先されます（片方だけ指定したときはビットマップの縦横比を保ちます）。幅または高さが 0 の canvas は領域を持ちません。`display: block` と `float` も使えます。
+- **出力。** スクリプトはビットマップへ描きます。スクリプトのジョブが終わるたびに、ビットマップは要素の内部属性へ PNG の `data:` URI として保存され、画像としてレイアウトされます。そのためビューア、PNG、SVG、PDF のすべての出力に表示され、再レイアウト（ウィンドウのリサイズなど）でも絵は消えません。この属性は `innerHTML` には現れません。何も描いていない canvas は透明です。
+- **要素。** `width` と `height` は属性を反映します。どちらかを代入した（同じ値でも）とき、または属性を変更したときは、ビットマップがクリアされ、コンテキストの状態も初期化されます。`getContext("2d")` は毎回同じコンテキストオブジェクトを返し、ほかの種別（`"webgl"` など）は `null` を返します。`toDataURL()` は要求された種別にかかわらず常に PNG を返し、幅または高さが 0 の canvas では `data:,` を返します。`toBlob` は未実装です。
+- **状態。** `fillStyle`、`strokeStyle`（CSS の色文字列。不正な値は無視され、`currentColor` は黒）、`lineWidth`、`lineCap`、`lineJoin`、`miterLimit`、`globalAlpha`、`font`、`textAlign`、`textBaseline`、`save` / `restore`、`reset`。不正な値はブラウザと同じく無視されます。
+- **変換。** `translate`、`scale`、`rotate`、`transform`、`setTransform`（6 つの数値）、`resetTransform`。
+- **描画。** `fillRect`、`strokeRect`、`clearRect`。パスは `beginPath`、`moveTo`、`lineTo`、`quadraticCurveTo`、`bezierCurveTo`、`arc`、`arcTo`、`ellipse`、`rect`、`closePath`、`fill`、`stroke`。塗りつぶしの規則は常に nonzero です（`fill` / `stroke` の引数は無視されます）。線の太さには変換の平均拡大率を使うため、縦横で拡大率が違っても線が一方向だけ太くなることはありません。
+- **テキスト。** `fillText`、`strokeText`（`maxWidth` 対応）、`measureText`。テキストにはページと同じフォントを使います。`font` は `[style] [weight] size family[, family...]` の形で、サイズは `px`、`pt`、`em`、`rem` を受け付けます（解釈できない値は無視され、既定は `10px sans-serif`）。`textAlign` は `start` / `left`、`center`、`right` / `end`（左から右の文字方向のみ）、`textBaseline` は `alphabetic`（既定）、`top`、`hanging`、`middle`、`ideographic`、`bottom` に対応し、フォントのアセントとディセントから位置を決めます。`measureText` のバウンディングボックスの値はグリフではなくフォントの箱から求めます。カラー絵文字はカラーでは描かれません。
+- **画像。** `drawImage` は引数 3・5・9 個の形式に対応し、元は `img` 要素（`new Image()` を含む）または `<canvas>` です。`img` は呼び出し時点の `src` から読みます。`data:` URI か、ページのフォルダー内のローカルファイルが対象です（フォルダーの外へ出るパスとリモート URL は読み込まれず、何も描かれません）。画像をバックグラウンドで読み込むことはないので `onload` は発火しません。`src` を設定したらすぐに描いてください。拡大縮小は双線形補間です。
+- **ピクセル。** `createImageData`、`getImageData`、`putImageData`（dirty 矩形の有無どちらも）、`ImageData`（`new ImageData(w, h)` または `new ImageData(data, w[, h])`。`width`、`height`、`data`、`colorSpace` を持つ）。
+- **上限。** ビットマップは 16,777,216 ピクセルまでです。それより大きい canvas は空のビットマップになり、描画は何も行われません。
+- **未実装（段階 2）。** `createLinearGradient`、`createRadialGradient`、`createConicGradient`、`createPattern`、`roundRect`、`getTransform` は `NotSupportedError` を投げます。`clip`、`setLineDash`、`isPointInPath`、`isPointInStroke` はコンソールに警告を 1 回ずつ出すだけで何もしません（`getLineDash` は `[]` を返します）。`globalCompositeOperation`、`shadow*`、`imageSmoothing*`、`lineDashOffset` は効果のない普通のプロパティです。`Path2D`、`ImageBitmap`、`OffscreenCanvas`、WebGL は使えません。
 
 ### スクリプト: WebSocket（任意のビルドタグ）
 

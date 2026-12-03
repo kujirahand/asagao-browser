@@ -28,6 +28,9 @@ type docBinding struct {
 	root *dom.Node
 	// wrap maps a node to its (cached) JS object.
 	wrap func(n *dom.Node) goja.Value
+	// nodeOf maps a JS value back to its node, or nil when v is not a
+	// node wrapper.
+	nodeOf func(v goja.Value) *dom.Node
 	// doc is the JS document object.
 	doc *goja.Object
 	// scriptHook, when set by the session, is called from appendChild
@@ -204,6 +207,13 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 				vm.ToValue(func(v string) { setAttr(n, "type", v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 			o.DefineAccessorProperty("text", vm.ToValue(func() string { return textContent(n) }),
 				vm.ToValue(func(v string) { setTextContent(n, v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
+		}
+		if n.Tag == "img" {
+			// img.src is backed by the attribute, so a script can
+			// point an image at a data: URI and draw it on a canvas
+			// (drawImage reads the attribute). Nothing is loaded.
+			o.DefineAccessorProperty("src", vm.ToValue(func() string { return n.Attr["src"] }),
+				vm.ToValue(func(v string) { setAttr(n, "src", v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 		}
 		o.Set("appendChild", func(child goja.Value) goja.Value {
 			insertChild(n, unwrap(child), nil)
@@ -390,6 +400,12 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 	g.Set("innerHeight", 768)
 	g.Set("devicePixelRatio", 1)
 	b.root, b.wrap, b.doc = root, wrap, d
+	b.nodeOf = func(v goja.Value) *dom.Node {
+		if o, ok := v.(*goja.Object); ok {
+			return nodes[o]
+		}
+		return nil
+	}
 	b.document = doc
 	return b
 }

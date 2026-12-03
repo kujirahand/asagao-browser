@@ -222,6 +222,7 @@ Text or non-row elements placed directly inside `table`, a row group or `tr` are
 | Element | Rendering | Notes |
 |---|---|---|
 | `img` | inline image | Uses `src`. PNG, JPEG, GIF and SVG (rasterized). See section 9. |
+| `canvas` | inline image | Size from `width` / `height` (default 300 × 150 px) and CSS; shows what scripts draw with the Canvas 2D API, otherwise blank. See "Scripting: Canvas 2D". |
 
 ### Hidden elements
 
@@ -640,6 +641,22 @@ asagao query [flags] -i input selector
 - **Box.** `box` is the rectangle the layout gave the element — the union of the drawing items traced back to it or its descendants — as `{"page":0, "x":..., "y":..., "width":..., "height":...}` in points. It is `null` when the layout produced no item for the element (for example `display:none`). A text item's width is the advance of its runes, so a box built only from text is approximate.
 - **Flags.** `-i` input (alternative to the positional input), `-o` output (`-` is standard output), `-js` / `-nojs`, `-timeout` and `-settle` (the same settle rule as `asagao render`).
 - **Exit codes.** `0` when the selector matched at least one element; `1` when it matched nothing (the JSON report is still written); `2` for a usage error (missing input, invalid selector, unreadable input).
+
+### Scripting: Canvas 2D
+
+With the `asagao_js` build tag, `<canvas>` and the Canvas 2D API work as follows (stage 1). Without scripting (no tag, or `-nojs`) a canvas is a blank box.
+
+- **Box.** A canvas is a replaced element like `img`. Its size comes from the `width` and `height` attributes in pixels (default 300 × 150; a missing, negative or non-integer value falls back to the default), and a CSS `width` / `height` overrides it the way it does for `img` (one side alone keeps the bitmap's aspect ratio). A canvas with a zero dimension has no box. `display: block` and `float` work.
+- **Output.** Scripts draw into a bitmap. When a script job ends, the bitmap is stored as a PNG `data:` URI in an internal attribute of the element and laid out as an image, so the viewer, PNG, SVG and PDF output all show it and a re-layout (a window resize, say) never loses the picture. The attribute is not visible through `innerHTML`. A canvas nothing was drawn on is transparent.
+- **Element.** `width` and `height` reflect the attributes; setting either (even to the same value), or changing the attribute, clears the bitmap and resets the context state. `getContext("2d")` returns the same context object each time; any other type (`"webgl"`, ...) returns `null`. `toDataURL()` always returns a PNG, whatever the requested type, and `data:,` for a zero-sized canvas. `toBlob` is not implemented.
+- **State.** `fillStyle`, `strokeStyle` (CSS color strings; an invalid value is ignored, `currentColor` is black), `lineWidth`, `lineCap`, `lineJoin`, `miterLimit`, `globalAlpha`, `font`, `textAlign`, `textBaseline`, `save` / `restore`, `reset`. Invalid values are ignored, as in browsers.
+- **Transforms.** `translate`, `scale`, `rotate`, `transform`, `setTransform` (six numbers), `resetTransform`.
+- **Drawing.** `fillRect`, `strokeRect`, `clearRect`; paths with `beginPath`, `moveTo`, `lineTo`, `quadraticCurveTo`, `bezierCurveTo`, `arc`, `arcTo`, `ellipse`, `rect`, `closePath`, `fill`, `stroke`. The fill rule is always nonzero (arguments to `fill` / `stroke` are ignored). A stroke uses the transform's mean scale for its width, so a non-uniform scale does not make the line thicker in one direction.
+- **Text.** `fillText`, `strokeText` (with `maxWidth`) and `measureText`. Text uses the same fonts as the page. `font` accepts `[style] [weight] size family[, family...]` with the size in `px`, `pt`, `em` or `rem` (an unparsable value is ignored; the default is `10px sans-serif`). `textAlign` supports `start` / `left`, `center`, `right` / `end` (left-to-right only); `textBaseline` supports `alphabetic` (default), `top`, `hanging`, `middle`, `ideographic`, `bottom`, placed from the font's ascent and descent. The bounding-box values of `measureText` come from the font box, not from the glyphs. Color emoji are not drawn in color.
+- **Images.** `drawImage` with 3, 5 or 9 arguments, from an `img` element (including `new Image()`) or a `<canvas>`. An `img` is read from its `src` at the moment of the call: a `data:` URI, or a local file under the page's folder (a path that leaves the folder, and remote URLs, are not loaded and draw nothing). Images are never loaded in the background, so `onload` does not fire; set `src` and draw straight away. Scaling is bilinear.
+- **Pixels.** `createImageData`, `getImageData`, `putImageData` (with or without a dirty rectangle) and `ImageData` (`new ImageData(w, h)` or `new ImageData(data, w[, h])`, with `width`, `height`, `data`, `colorSpace`).
+- **Limits.** A bitmap is limited to 16,777,216 pixels; a larger canvas gets an empty bitmap and drawing does nothing.
+- **Not implemented (stage 2).** `createLinearGradient`, `createRadialGradient`, `createConicGradient`, `createPattern`, `roundRect` and `getTransform` throw a `NotSupportedError`. `clip`, `setLineDash`, `isPointInPath` and `isPointInStroke` do nothing apart from one console warning each (`getLineDash` returns `[]`). `globalCompositeOperation`, `shadow*`, `imageSmoothing*` and `lineDashOffset` are plain properties with no effect. `Path2D`, `ImageBitmap`, `OffscreenCanvas` and WebGL are not available.
 
 ### Scripting: WebSocket (optional build tag)
 

@@ -54,7 +54,7 @@
 |---|---|
 | `<svg>` | インライン `<svg>` 要素は UA で `display: none` となり描画されない（`<img>` や `background-image` 経由の SVG のみラスタライズ対応）。 |
 | `<math>` | MathML の数式レイアウトは未対応。 |
-| `<canvas>` | 2D / WebGL 描画コンテキストおよび描画領域は未対応。 |
+| `<canvas>` | 領域を確保し、スクリプトが Canvas 2D API で描いた内容を表示する（段階 1。リファレンス参照）。WebGL などほかのコンテキストは未対応で、`getContext` は `null` を返す。 |
 | `<picture>`, `<source>` | レスポンシブ画像・メディアソースの選択は未対応。 |
 | `<video>`, `<audio>`, `<track>` | 動画・音声の再生、コントロール描画、字幕トラックは未対応。 |
 | `<map>`, `<area>` | イメージマップのクリッカブル領域は未対応。 |
@@ -230,7 +230,8 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 
 | オブジェクト / API | 現状・未対応内容 |
 |---|---|
-| `CanvasRenderingContext2D`, `Path2D`, `ImageData`, `ImageBitmap`, `OffscreenCanvas` | Canvas 2D API は未実装。 |
+| `CanvasRenderingContext2D`, `ImageData` | 段階 1 のみ対応: 状態、変換、矩形、パス（nonzero 塗り）、線端・接合つきの線描画、テキスト、`drawImage`、ピクセル操作。グラデーション、パターン、影、合成モード、`clip`、破線、`roundRect`、`getTransform`、`canvas.toBlob` は未実装。 |
+| `Path2D`, `ImageBitmap`, `OffscreenCanvas` | 未実装。 |
 | `WebGLRenderingContext`, `WebGL2RenderingContext`, `GPU` | WebGL / WebGPU は未実装。 |
 | `Image`, `Audio` | `new Image()` / `new Audio()` コンストラクタは未実装。 |
 | `AudioContext`, `OfflineAudioContext`, `AudioNode` | Web Audio API は未実装。 |

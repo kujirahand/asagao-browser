@@ -66,6 +66,9 @@ func serializeHTML(n *dom.Node, sb *strings.Builder) {
 	sb.WriteByte('<')
 	sb.WriteString(n.Tag)
 	for name, val := range n.Attr {
+		if name == dom.CanvasBitmapAttr {
+			continue
+		}
 		sb.WriteByte(' ')
 		sb.WriteString(name)
 		sb.WriteString("=\"")
