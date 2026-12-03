@@ -674,9 +674,18 @@ func ParseColor(s string) (Color, bool) {
 		if open < 0 {
 			return Color{}, false
 		}
-		compStr, alphaStr, hasAlpha, ok := colorArgs(s[open+1 : len(s)-1])
+		inner := s[open+1 : len(s)-1]
+		compStr, alphaStr, hasAlpha, ok := colorArgs(inner, true)
 		if !ok {
 			return Color{}, false
+		}
+		if strings.Contains(inner, ",") {
+			// The legacy rgb() syntax does not mix numbers and
+			// percentages across the three components.
+			pct := strings.HasSuffix(compStr[0], "%")
+			if strings.HasSuffix(compStr[1], "%") != pct || strings.HasSuffix(compStr[2], "%") != pct {
+				return Color{}, false
+			}
 		}
 		var comp [3]float64
 		for i := 0; i < 3; i++ {

@@ -67,7 +67,13 @@ func TestSyntax2HSLAndHWB(t *testing.T) {
 		// The legacy comma syntax and the modern space syntax must not be
 		// mixed, and the modern alpha needs its "/".
 		"hsl(0, 50% 50%)", "hsl(0 50% 50% 0.5)", "hsl(0, 50%, 50% / 0.5)",
-		"rgb(255, 0 0)", "rgb(255 0 0 0.5)", "rgb(255, 0, 0 / 0.5)", "rgb(255 0, 0)"} {
+		"rgb(255, 0 0)", "rgb(255 0 0 0.5)", "rgb(255, 0, 0 / 0.5)", "rgb(255 0, 0)",
+		// Only rgb()/hsl() have a legacy comma syntax at all, the legacy
+		// syntax has no "none", and legacy rgb() does not mix numbers
+		// and percentages.
+		"lab(50, 20, 30)", "lch(50, 20, 30)", "oklab(0.5, 0.1, 0.1)", "oklch(0.5, 0.1, 30)",
+		"hwb(0, 10%, 10%)", "hsl(none, 50%, 50%)", "hsl(0, none, 50%)", "rgba(255, 0, 0, none)",
+		"rgb(255, 50%, 0)", "rgb(255, 0%, 0)"} {
 		if _, ok := ParseColor(bad); ok {
 			t.Errorf("ParseColor(%q) should fail", bad)
 		}
@@ -77,6 +83,8 @@ func TestSyntax2HSLAndHWB(t *testing.T) {
 	checkColor(t, "hsl(0 50% 50%/0.5)", 0.75, 0.25, 0.25, 0.5, 1e-9)
 	checkColor(t, "rgb(255 0 0 / 50%)", 1, 0, 0, 0.5, 1e-9)
 	checkColor(t, "rgba(255, 0, 0, 0.5)", 1, 0, 0, 0.5, 1e-9)
+	// The modern rgb() syntax does mix numbers and percentages.
+	checkColor(t, "rgb(255 50% 0)", 1, 0.5, 0, 1, 1e-9)
 }
 
 func TestSyntax2LabLikeColors(t *testing.T) {
@@ -99,6 +107,9 @@ func TestSyntax2LabLikeColors(t *testing.T) {
 		{"oklab(1.2 0.1 0.1)", "oklab(1 0.1 0.1)"},
 		{"oklab(-0.2 0.1 0.1)", "oklab(0 0.1 0.1)"},
 		{"oklch(120% 0.1 30)", "oklch(100% 0.1 30)"},
+		// A negative chroma clamps to 0 instead of flipping the hue.
+		{"lch(50 -40 30)", "lch(50 0 30)"},
+		{"oklch(0.5 -0.1 30)", "oklch(0.5 0 30)"},
 	} {
 		a, okA := ParseColor(pair[0])
 		b, okB := ParseColor(pair[1])

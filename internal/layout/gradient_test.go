@@ -281,15 +281,23 @@ func TestRepeatingGradient(t *testing.T) {
 
 func TestRepeatingGradientZeroPeriod(t *testing.T) {
 	// Both stops sit at 10pt of a 100pt line: the repeat period is zero,
-	// so the whole area is the last stop's color at every fraction.
+	// so CSS Images renders the gradient as a solid image of its average
+	// color — for two stops, the plain mean (purple for red and blue).
 	g := oneGradient(t, "width:100pt;padding-top:10pt;background:repeating-linear-gradient(to right, red 10pt, blue 10pt)")
 	if !g.Repeat {
 		t.Fatal("Repeat not set")
 	}
 	for _, f := range []float64{-1, 0, 0.05, 0.1, 0.5, 2} {
-		if c := g.ColorAt(f); c.B != 255 || c.R != 0 {
-			t.Errorf("zero-period ColorAt(%v) = %+v, want solid blue", f, c)
+		if c := g.ColorAt(f); c.R != 128 || c.G != 0 || c.B != 128 || c.A != 255 {
+			t.Errorf("zero-period ColorAt(%v) = %+v, want solid (128, 0, 128)", f, c)
 		}
+	}
+	// Three stops re-space equally, so the middle stop weighs twice the
+	// end stops: red/white/blue averages to (0.75, 0.5, 0.75), the
+	// example worked in CSS Images.
+	g = oneGradient(t, "width:100pt;padding-top:10pt;background:repeating-linear-gradient(to right, red 10pt, white 10pt, blue 10pt)")
+	if c := g.ColorAt(0.3); c.R != 191 || c.G != 128 || c.B != 191 {
+		t.Errorf("zero-period three-stop ColorAt = %+v, want (191, 128, 191)", c)
 	}
 }
 

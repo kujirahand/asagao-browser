@@ -232,9 +232,10 @@ func (it GradientItem) ColorAt(t float64) color.NRGBA {
 		span := s[len(s)-1].Pos - first
 		if span == 0 {
 			// A repeating gradient whose first and last stops share a
-			// position has a zero period: CSS Images makes it a solid
-			// image of the last stop's color, not a split at that point.
-			return stopNRGBA(s[len(s)-1].Color)
+			// position has a zero period: CSS Images renders it as a
+			// solid image of the gradient's average color (the stops
+			// re-spaced equally), not as a split at that point.
+			return averageStopColor(s)
 		}
 		if span > 0 {
 			t = first + math.Mod(t-first, span)
@@ -260,6 +261,31 @@ func (it GradientItem) ColorAt(t float64) color.NRGBA {
 		return stopNRGBA(css.Color{R: lerp(a.R, b.R), G: lerp(a.G, b.G), B: lerp(a.B, b.B), A: lerp(a.Alpha(), b.Alpha()), HasAlpha: true})
 	}
 	return stopNRGBA(s[len(s)-1].Color)
+}
+
+// averageStopColor returns the average color of the stops as CSS Images
+// defines it for a gradient whose stops are re-spaced equally over an
+// arbitrary non-zero length: each adjacent pair contributes its two
+// premultiplied colors weighted by half the pair's share of the total
+// length, so the end stops weigh 1/(2(n-1)) and the inner stops 1/(n-1).
+func averageStopColor(s []GradientStopF) color.NRGBA {
+	n := len(s)
+	var pr, pg, pb, pa float64
+	for i, st := range s {
+		w := 1 / float64(n-1)
+		if i == 0 || i == n-1 {
+			w /= 2
+		}
+		a := st.Color.Alpha()
+		pr += st.Color.R * a * w
+		pg += st.Color.G * a * w
+		pb += st.Color.B * a * w
+		pa += a * w
+	}
+	if pa <= 0 {
+		return color.NRGBA{}
+	}
+	return stopNRGBA(css.Color{R: pr / pa, G: pg / pa, B: pb / pa, A: pa, HasAlpha: true})
 }
 
 func stopNRGBA(c css.Color) color.NRGBA {
