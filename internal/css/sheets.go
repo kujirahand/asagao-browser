@@ -21,11 +21,39 @@ func IsURL(ref string) bool {
 	return strings.HasPrefix(ref, "//") || urlScheme.MatchString(ref)
 }
 
-// Sheet is one resolved stylesheet: its text and the media attribute of
-// the element that referenced it (empty means all media).
+// Sheet is one resolved stylesheet: its text and the media query
+// lists that restrict it. A sheet pulled in by @import carries its
+// own list plus the lists of every sheet that imported it, and all
+// of them must match (the CSS AND of nested conditions); an empty
+// chain matches everything.
 type Sheet struct {
 	Text  string
-	Media string
+	Media []string
+}
+
+// MatchesMedia reports whether every media list attached to the
+// sheet matches the environment.
+func (s Sheet) MatchesMedia(m Media) bool {
+	for _, list := range s.Media {
+		if !m.MatchesAttr(list) {
+			return false
+		}
+	}
+	return true
+}
+
+// mediaChain returns the restriction chain for an imported sheet:
+// the importing sheet's chain plus the import's own media list, if
+// it has one. The parent chain is copied, never shared, so sibling
+// imports cannot overwrite each other's last element.
+func mediaChain(parent []string, own string) []string {
+	if own == "" {
+		return parent
+	}
+	out := make([]string, len(parent)+1)
+	copy(out, parent)
+	out[len(parent)] = own
+	return out
 }
 
 // SheetsOf wraps plain stylesheet texts as Sheets with no media
@@ -49,8 +77,12 @@ func ResolveSheets(doc *dom.Document, baseDir, rootDir string, allowExternal boo
 	var out []Sheet
 	budget := maxImports
 	for _, s := range doc.Sheets {
+		var chain []string
+		if s.Media != "" {
+			chain = []string{s.Media}
+		}
 		if s.Href == "" {
-			out = append(out, expandImports(s.Text, s.Media, baseDir, rootDir, allowExternal, 0, &budget)...)
+			out = append(out, expandImports(s.Text, chain, baseDir, rootDir, allowExternal, 0, &budget)...)
 			continue
 		}
 		if IsURL(s.Href) || filex.IsNetworkPath(s.Href) {
@@ -64,7 +96,7 @@ func ResolveSheets(doc *dom.Document, baseDir, rootDir string, allowExternal boo
 		if err != nil {
 			return nil, fmt.Errorf("css: read stylesheet: %w", err)
 		}
-		out = append(out, expandImports(string(data), s.Media, filepath.Dir(p), rootDir, allowExternal, 0, &budget)...)
+		out = append(out, expandImports(string(data), chain, filepath.Dir(p), rootDir, allowExternal, 0, &budget)...)
 	}
 	return out, nil
 }
@@ -85,10 +117,11 @@ type importStmt struct {
 
 // expandImports returns the sheets for text: the sheets its local @import
 // statements load (in order, recursively, relative to dir), followed by
-// text itself with the @import statements removed. media is the media
-// attribute that applies to text; an import with its own media list uses
-// that instead. Remote imports and unreadable files are skipped.
-func expandImports(text, media, dir, rootDir string, allowExternal bool, depth int, budget *int) []Sheet {
+// text itself with the @import statements removed. media is the chain of
+// media lists that applies to text; an imported sheet's chain extends it
+// with the import's own list, so every level's condition must hold.
+// Remote imports and unreadable files are skipped.
+func expandImports(text string, media []string, dir, rootDir string, allowExternal bool, depth int, budget *int) []Sheet {
 	if !strings.Contains(strings.ToLower(text), "@import") {
 		return []Sheet{{Text: text, Media: media}}
 	}
@@ -108,10 +141,7 @@ func expandImports(text, media, dir, rootDir string, allowExternal bool, depth i
 			if err != nil {
 				continue
 			}
-			m := im.media
-			if m == "" {
-				m = media
-			}
+			m := mediaChain(media, im.media)
 			out = append(out, expandImports(string(data), m, filepath.Dir(p), rootDir, allowExternal, depth+1, budget)...)
 		}
 	}
