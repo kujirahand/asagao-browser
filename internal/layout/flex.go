@@ -376,10 +376,12 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, x, y, cw float64) []*fl
 		}
 		if cs.Position == "absolute" || cs.Position == "fixed" {
 			// Out-of-flow children of a flex container are not flex
-			// items. Their static position is approximated by the
-			// container's content-box origin; explicit insets are
-			// exact.
-			l.deferAbsolute(c, cs, x, y, cs.Position == "fixed")
+			// items. Their static position is where the child would
+			// have been placed as the container's sole flex item
+			// (the CSS Flexbox static-position rule); explicit
+			// insets are exact regardless.
+			sx, sy := l.flexStaticPosition(c, cs, st, x, y, cw)
+			l.deferAbsolute(c, cs, sx, sy, cs.Position == "fixed")
 			continue
 		}
 		flush()
@@ -409,6 +411,77 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, x, y, cw float64) []*fl
 	}
 	flush()
 	return items
+}
+
+// flexStaticPosition computes the static position of an out-of-flow
+// child of a flex container: the margin-box origin the child would
+// have had as the container's sole flex item, with justify-content
+// distributing the main-axis free space around that one item and
+// align-items / align-self placing it on the cross axis. A
+// container whose cross (row) or main (column) size is indefinite
+// sizes to the item, so the offset on that axis is 0.
+func (l *layouter) flexStaticPosition(c *dom.Node, cs, contSt *css.Style, x, y, cw float64) (float64, float64) {
+	it := &flexItem{node: c, st: cs, shrink: 1}
+	it.bm = l.boxMetrics(cs, cw)
+	_, mx := l.contentWidths(c, cs, cw)
+	it.basis = mx
+	if cs.Width != nil {
+		it.basis = cs.Width.ResolveVP(l.vp, cs.FontSize.Value, css.RootFontSize, cw)
+	}
+	it.basis = max(it.basis, 0)
+	it.w = min(it.basis, max(cw-it.bm.hExtra()-it.bm.m[css.Left]-it.bm.m[css.Right], 0))
+	outerW := it.outerW(it.w)
+	it.h = l.flexMeasure(it, cw) // margin-box height at w
+	outerH := it.h
+
+	align := contSt.AlignItems
+	if cs.AlignSelf != "auto" {
+		align = cs.AlignSelf
+	}
+	contH, hasContH := 0.0, false
+	if contSt.Height != nil && !contSt.Height.HasPercent() {
+		contH, hasContH = max(contSt.Height.ResolveVP(l.vp, contSt.FontSize.Value, css.RootFontSize, 0), 0), true
+	}
+	justify := func(free float64) float64 {
+		switch contSt.JustifyContent {
+		case "center", "space-around", "space-evenly":
+			return max(free, 0) / 2
+		case "flex-end":
+			return max(free, 0)
+		}
+		return 0
+	}
+	cross := func(align string, free float64) float64 {
+		switch align {
+		case "center":
+			return max(free, 0) / 2
+		case "flex-end":
+			return max(free, 0)
+		}
+		return 0
+	}
+	if contSt.FlexDirection == "column" || contSt.FlexDirection == "column-reverse" {
+		sx := x + cross(align, cw-outerW)
+		sy := y
+		if hasContH {
+			off := justify(contH - outerH)
+			if contSt.FlexDirection == "column-reverse" {
+				sy = y + contH - outerH - off
+			} else {
+				sy = y + off
+			}
+		}
+		return sx, sy
+	}
+	sx := x + justify(cw-outerW)
+	if contSt.FlexDirection == "row-reverse" {
+		sx = x + cw - outerW - justify(cw-outerW)
+	}
+	sy := y
+	if hasContH {
+		sy = y + cross(align, contH-outerH)
+	}
+	return sx, sy
 }
 
 // flexResolve distributes one line's width over its items: positive free
@@ -518,6 +591,7 @@ func (l *layouter) flexLayout(it *flexItem, x, y, cw float64, heightOverride *fl
 	if it.node == nil {
 		var segs []seg
 		for _, c := range it.run {
+			l.extractInlineAbsolutes(c, x, y)
 			l.collect(c, &segs)
 		}
 		h = l.inline(segs, it.st, x+it.extraL, y, it.w) - y

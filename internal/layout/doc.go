@@ -271,7 +271,14 @@ func Layout(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, opt Op
 		l := &layouter{styles: styles, fonts: fonts, opt: opt, imgs: map[string]*imgInfo{}, vp: styles.Viewport()}
 		cw := opt.PageWidth - opt.MarginLeft - opt.MarginRight
 		l.rootPosCtx() // the initial containing block for positioned elements
+		// The initial containing block has a definite height (the
+		// page's content box), so a percentage relative offset on
+		// the body itself can resolve against it.
+		rootCb := l.pushCbCtx()
+		rootCb.h, rootCb.definite = opt.PageHeight-opt.MarginTop-opt.MarginBottom, true
 		bottom := l.block(doc.Body, styles.Style(doc.Body), opt.MarginLeft, 0, cw)
+		l.popCbCtx()
+		l.applyRelPending(rootCb)
 		if l.err != nil {
 			return nil, l.err
 		}
@@ -299,6 +306,7 @@ func Layout(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, opt Op
 			return nil, nil
 		}
 		bottom = max(bottom, l.absExtent())
+		l.sortPrimsByPaintOrder()
 		pages = l.paginate(bottom)
 		addHidden(doc.Body, pages)
 	}

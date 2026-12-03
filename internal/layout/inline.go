@@ -229,6 +229,10 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string
 	if st.Display == "none" || isFloated(n, st) {
 		return // a floated box is laid out by placeFloat, not in the line
 	}
+	if st.Position == "absolute" || st.Position == "fixed" {
+		return // out of flow: extractInlineAbsolutes defers it to its
+		// containing block; it takes no space in the line
+	}
 	if !isBlockLevel(st.Display) {
 		anchor := n.Attr["id"]
 		if anchor == "" && n.Tag == "a" {
