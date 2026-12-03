@@ -12,6 +12,9 @@ const (
 // maxHang is how many line-start-prohibited characters may overflow a line.
 const maxHang = 2
 
+// ZeroWidthBreak marks a zero-width line-break opportunity.
+const ZeroWidthBreak = '\u200b'
+
 func noStart(r rune) bool { return strings.ContainsRune(noStartChars, r) }
 
 func noEnd(r rune) bool { return strings.ContainsRune(noEndChars, r) }
@@ -33,6 +36,12 @@ func isWide(r rune) bool {
 // canBreak reports whether a line may break between rs[i-1] and rs[i].
 func canBreak(rs []rune, i int) bool {
 	prev, next := rs[i-1], rs[i]
+	if next == ZeroWidthBreak {
+		return false
+	}
+	if prev == ZeroWidthBreak {
+		return true
+	}
 	if next == ' ' {
 		return false
 	}

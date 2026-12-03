@@ -187,6 +187,7 @@ An `iframe` that appears as a block-level child is drawn as an embedded document
 | `code`, `kbd`, `samp`, `tt` | inline, monospace, background `#f0f0f0` | |
 | `i`, `em`, `cite`, `dfn`, `var` | italic | |
 | `br` | forced line break | |
+| `wbr` | optional line break | Zero width and not drawn. |
 | `b`, `strong` | bold | |
 | `u`, `ins` | underline | |
 | `s`, `del`, `strike` | line-through | |

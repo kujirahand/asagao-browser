@@ -33,7 +33,6 @@ Elements that have no special handling in the built-in (UA) stylesheet (`interna
 | `<q>` | Automatic quotation marks are not inserted. |
 | `<abbr>`, `<time>`, `<data>` | No special styling, tooltips, or dedicated behavior. |
 | `<bdi>`, `<bdo>` | Bidirectional text (BiDi) isolation and override are not supported. |
-| `<wbr>` | Line-break opportunity hints are not supported. |
 | `<ruby>`, `<rt>`, `<rp>` | Ruby is supported as one group: the annotation is centered over the whole base run. Per-base distribution of several `<rt>` elements, ruby in vertical writing, `<rb>` segmentation, and nested ruby (a nested ruby flattens to its base text) are not supported. |
 
 ### Auxiliary table elements
