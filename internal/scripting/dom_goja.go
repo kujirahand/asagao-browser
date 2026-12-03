@@ -187,7 +187,9 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 					if len(n.Children) > 0 {
 						ref = n.Children[0]
 					}
-					insertChild(n, c, ref)
+					if c != ref { // already the first child: no-op, as in insertBefore
+						insertChild(n, c, ref)
+					}
 					return el
 				case "beforeend":
 					insertChild(n, c, nil)
@@ -202,7 +204,9 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 						if i := childIndex(p, n); i+1 < len(p.Children) {
 							ref = p.Children[i+1]
 						}
-						insertChild(p, c, ref)
+						if c != ref { // already right after n: no-op, as in insertBefore
+							insertChild(p, c, ref)
+						}
 					}
 					return el
 				}

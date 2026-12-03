@@ -111,6 +111,10 @@ func TestInsertAdjacentElement(t *testing.T) {
 		 console.log("moved", ret === b, host.textContent);
 		 ret = document.documentElement.insertAdjacentElement("beforebegin", m);
 		 console.log("parentless", ret === null);
+		 var x = document.getElementById("a");
+		 x.insertAdjacentElement("afterend", document.getElementById("b"));
+		 host.insertAdjacentElement("afterbegin", x);
+		 console.log("selfref noop", host.textContent);
 		 try { host.insertAdjacentElement("beforeend", host); console.log("no throw cycle"); }
 		 catch (e) { console.log("caught cycle"); }
 		 try { host.insertAdjacentElement("up", m); console.log("no throw pos"); }
@@ -119,6 +123,7 @@ func TestInsertAdjacentElement(t *testing.T) {
 		 catch (e) { console.log("caught arg"); }`)
 	for _, frag := range []string{
 		"log: ret true AMB", "log: moved true ABM", "log: parentless true",
+		"log: selfref noop ABM",
 		"log: caught cycle", "log: caught pos", "log: caught arg",
 	} {
 		if !strings.Contains(got, frag) {
