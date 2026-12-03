@@ -27,7 +27,7 @@ func TestRubyAnnotationAboveBase(t *testing.T) {
 	if !(anno.Y < base.Y) {
 		t.Errorf("annotation baseline %.1f should be above base baseline %.1f", anno.Y, base.Y)
 	}
-	baseCenter := base.X + base.Size   // 漢字: two full-width glyphs
+	baseCenter := base.X + base.Size     // 漢字: two full-width glyphs
 	annoCenter := anno.X + anno.Size*1.5 // かんじ: three glyphs
 	if math.Abs(baseCenter-annoCenter) > 3 {
 		t.Errorf("annotation not centered: base center %.1f, anno center %.1f", baseCenter, annoCenter)
@@ -52,6 +52,159 @@ func TestRubyRpHidden(t *testing.T) {
 		}
 	}
 	findItemText(t, textItems(pages), "かんじ")
+}
+
+// checkRubyPairing checks the Issue #185 segment pairing on a
+// two-segment ruby whose annotations are かんじ (over 漢) and じ
+// (over 字). The annotations are deliberately asymmetric: with a
+// group annotation over the whole 漢字 base, かんじ would sit half a
+// segment off 漢, so these checks separate per-segment distribution
+// from the old one-group behavior. The font size is raised so that
+// separation is larger than the tolerance.
+func checkRubyPairing(t *testing.T, src string) {
+	t.Helper()
+	items := textItems(layoutTable(t, src, Options{}))
+	kan := findItemText(t, items, "漢")
+	ji := findItemText(t, items, "字")
+	kanji := findItemText(t, items, "かんじ")
+	jiA := findItemText(t, items, "じ")
+	if math.Abs((kan.X+kan.Size/2)-(kanji.X+kanji.Size*1.5)) > 2 {
+		t.Errorf("かんじ should be centered over 漢: base center %.1f, anno center %.1f", kan.X+kan.Size/2, kanji.X+kanji.Size*1.5)
+	}
+	if math.Abs((ji.X+ji.Size/2)-(jiA.X+jiA.Size/2)) > 2 {
+		t.Errorf("じ should be centered over 字: base center %.1f, anno center %.1f", ji.X+ji.Size/2, jiA.X+jiA.Size/2)
+	}
+	if math.Abs(kanji.Y-jiA.Y) > 0.6 {
+		t.Errorf("segment annotations should share one baseline: かんじ %.1f, じ %.1f", kanji.Y, jiA.Y)
+	}
+}
+
+func TestRubySegmentsRbRt(t *testing.T) {
+	checkRubyPairing(t, `<p style="font-size: 20pt"><ruby><rb>漢</rb><rb>字</rb><rt>かんじ</rt><rt>じ</rt></ruby></p>`)
+}
+
+func TestRubySegmentsInterleaved(t *testing.T) {
+	checkRubyPairing(t, `<p style="font-size: 20pt"><ruby>漢<rt>かんじ</rt>字<rt>じ</rt></ruby></p>`)
+}
+
+func TestRubySegmentsRbcRtc(t *testing.T) {
+	checkRubyPairing(t, `<p style="font-size: 20pt"><ruby><rbc><rb>漢</rb><rb>字</rb></rbc><rtc><rt>かんじ</rt><rt>じ</rt></rtc></ruby></p>`)
+}
+
+func TestRubySegmentsFormattedWhitespace(t *testing.T) {
+	items := textItems(layoutTable(t, "<p><ruby>\n<rb>漢</rb>\n<rt>かん</rt>\n</ruby></p>", Options{}))
+	kan := findItemText(t, items, "漢")
+	kanji := findItemText(t, items, "かん")
+	if math.Abs((kan.X+kan.Size/2)-(kanji.X+kanji.Size)) > 3 {
+		t.Errorf("かん should be centered over 漢 despite formatting whitespace: base center %.1f, anno center %.1f", kan.X+kan.Size/2, kanji.X+kanji.Size)
+	}
+}
+
+func TestRubyGroupAnnotationSplitRt(t *testing.T) {
+	// One base segment with two <rt> elements: the annotations join
+	// into one group annotation over the whole base, drawn as two
+	// adjacent runs (one per <rt>).
+	items := textItems(layoutTable(t, `<p><ruby>漢字<rt>かん</rt><rt>じ</rt></ruby></p>`, Options{}))
+	base := findItemText(t, items, "漢字")
+	first := findItemText(t, items, "かん")
+	second := findItemText(t, items, "じ")
+	if !(second.X > first.X) || math.Abs(first.Y-second.Y) > 0.6 {
+		t.Errorf("joined annotation runs should sit side by side on one baseline: かん (%.1f, %.1f), じ (%.1f, %.1f)", first.X, first.Y, second.X, second.Y)
+	}
+	annoCenter := (first.X + second.X + second.Size) / 2
+	if math.Abs((base.X+base.Size)-annoCenter) > 3 {
+		t.Errorf("joined annotation should be centered over the whole base: base center %.1f, anno center %.1f", base.X+base.Size, annoCenter)
+	}
+}
+
+func TestRubySegmentAnnoWiderThanBase(t *testing.T) {
+	items := textItems(layoutTable(t, `<p><ruby><rb>漢</rb><rt>かんじ</rt><rb>字</rb><rt>じ</rt></ruby></p>`, Options{}))
+	kan := findItemText(t, items, "漢")
+	anno := findItemText(t, items, "かんじ")
+	// The first segment is as wide as its annotation (three
+	// half-size glyphs); both are centered on the segment.
+	if math.Abs((kan.X+kan.Size/2)-(anno.X+anno.Size*1.5)) > 3 {
+		t.Errorf("wide annotation and its base should share the segment center: base center %.1f, anno center %.1f", kan.X+kan.Size/2, anno.X+anno.Size*1.5)
+	}
+	ji := findItemText(t, items, "字")
+	if ji.X < anno.X+anno.Size*2 {
+		t.Errorf("second segment should start after the wide first segment: 字 X %.1f, anno left %.1f", ji.X, anno.X)
+	}
+}
+
+func TestRubySegmentBaseWithoutAnno(t *testing.T) {
+	items := textItems(layoutTable(t, `<p><ruby><rb>漢</rb><rt>かん</rt><rb>字</rb></ruby></p>`, Options{}))
+	findItemText(t, items, "字")
+	kanji := findItemText(t, items, "かん")
+	kan := findItemText(t, items, "漢")
+	if math.Abs((kan.X+kan.Size/2)-(kanji.X+kanji.Size)) > 3 {
+		t.Errorf("かん should stay over 漢 when a later segment has no annotation")
+	}
+}
+
+func TestRubyEmptyRtConsumesSlot(t *testing.T) {
+	// An empty <rt> still pairs with its base segment, so じ belongs
+	// to 字, not to 漢.
+	items := textItems(layoutTable(t, `<p style="font-size: 20pt"><ruby><rb>漢</rb><rb>字</rb><rt></rt><rt>じ</rt></ruby></p>`, Options{}))
+	ji := findItemText(t, items, "字")
+	jiA := findItemText(t, items, "じ")
+	if math.Abs((ji.X+ji.Size/2)-(jiA.X+jiA.Size/2)) > 2 {
+		t.Errorf("じ should be centered over 字 when the first rt is empty: base center %.1f, anno center %.1f", ji.X+ji.Size/2, jiA.X+jiA.Size/2)
+	}
+}
+
+func TestRubyEmptyRbConsumesSlot(t *testing.T) {
+	// An empty <rb> still forms a segment, so the second annotation
+	// じ pairs with the empty segment and 字 gets none: じ sits
+	// entirely before 字.
+	items := textItems(layoutTable(t, `<p style="font-size: 20pt"><ruby><rb>漢</rb><rb></rb><rb>字</rb><rt>かん</rt><rt>じ</rt></ruby></p>`, Options{}))
+	ji := findItemText(t, items, "字")
+	jiA := findItemText(t, items, "じ")
+	if jiA.X+jiA.Size/2 >= ji.X {
+		t.Errorf("じ should be centered before 字 starts when it pairs with the empty rb segment: じ center %.1f, 字 X %.1f", jiA.X+jiA.Size/2, ji.X)
+	}
+}
+
+func TestRubyExtraAnnotationOwnSegment(t *testing.T) {
+	// More annotations than base segments (with several segments):
+	// the extra annotation forms its own segment after the last base.
+	items := textItems(layoutTable(t, `<p style="font-size: 20pt"><ruby><rb>漢</rb><rb>字</rb><rt>かん</rt><rt>じ</rt><rt>おまけ</rt></ruby></p>`, Options{}))
+	ji := findItemText(t, items, "字")
+	extra := findItemText(t, items, "おまけ")
+	if extra.X < ji.X {
+		t.Errorf("extra annotation should start after the last base segment: おまけ X %.1f, 字 X %.1f", extra.X, ji.X)
+	}
+}
+
+func TestRubyEmptyRuby(t *testing.T) {
+	items := textItems(layoutTable(t, `<p><ruby></ruby>通常</p>`, Options{}))
+	findItemText(t, items, "通常")
+}
+
+func TestRubyRtcIgnoresNonRt(t *testing.T) {
+	pages := layoutTable(t, `<p><ruby>漢字<rtc>無視<rt>かんじ</rt></rtc></ruby></p>`, Options{})
+	for _, it := range textItems(pages) {
+		if strings.Contains(it.Text, "無視") {
+			t.Errorf("non-rt content inside rtc should be ignored: %q", it.Text)
+		}
+	}
+	findItemText(t, textItems(pages), "かんじ")
+}
+
+func TestRubyNested(t *testing.T) {
+	items := textItems(layoutTable(t, `<p><ruby><ruby>漢字<rt>かんじ</rt></ruby><rt>グループ</rt></ruby></p>`, Options{}))
+	base := findItemText(t, items, "漢字")
+	inner := findItemText(t, items, "かんじ")
+	outer := findItemText(t, items, "グループ")
+	if !(inner.Y < base.Y) {
+		t.Errorf("inner annotation baseline %.1f should be above the base baseline %.1f", inner.Y, base.Y)
+	}
+	if !(outer.Y < inner.Y) {
+		t.Errorf("outer annotation baseline %.1f should be above the inner annotation baseline %.1f", outer.Y, inner.Y)
+	}
+	if math.Abs((base.X+base.Size)-(inner.X+inner.Size*1.5)) > 3 {
+		t.Errorf("inner annotation should be centered over the inner base: base center %.1f, anno center %.1f", base.X+base.Size, inner.X+inner.Size*1.5)
+	}
 }
 
 func TestRubyRtc(t *testing.T) {
