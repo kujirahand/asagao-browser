@@ -56,7 +56,7 @@ func (s *Style) applyBackground(val string) {
 			pos = append(pos, t)
 		default:
 			if isGradientToken(t) {
-				if g, ok := parseLinearGradient(t); ok && s.BackgroundImage == "" && s.BackgroundGradient == nil {
+				if g, ok := parseGradient(t); ok && s.BackgroundImage == "" && s.BackgroundGradient == nil {
 					s.BackgroundGradient = g
 				}
 				continue
@@ -96,7 +96,7 @@ func (s *Style) setBackgroundImage(val string) {
 		s.BackgroundGradient = nil
 		return
 	}
-	if g, ok := parseLinearGradient(tokens[0]); ok {
+	if g, ok := parseGradient(tokens[0]); ok {
 		s.BackgroundGradient = g
 		s.BackgroundImage = ""
 		return
@@ -450,7 +450,7 @@ func backgroundValue(v string) bool {
 		case func() bool { _, ok := parseCSSURL(t); return ok }():
 			urls++
 		case isGradientToken(t):
-			if _, ok := parseLinearGradient(t); !ok {
+			if _, ok := parseGradient(t); !ok {
 				return false
 			}
 			urls++
@@ -514,7 +514,7 @@ func backgroundImageValue(v string) bool {
 		return true
 	}
 	if isGradientToken(ts[0]) {
-		_, ok := parseLinearGradient(ts[0])
+		_, ok := parseGradient(ts[0])
 		return ok
 	}
 	_, ok := parseCSSURL(ts[0])

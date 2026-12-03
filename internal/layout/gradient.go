@@ -23,18 +23,89 @@ func gradPrim(st *css.Style, boxX, boxY, boxW, boxH float64, bm boxm, rx, ry [4]
 	if !(padW > 0) || !(padH > 0) {
 		return prim{}, false
 	}
-	vx, vy, lineLen := gradientGeometry(g, padW, padH)
-	if !(lineLen > 0) {
-		return prim{}, false
-	}
-	return prim{
+	fs := st.FontSize.Value
+	p := prim{
 		kind: pGradient,
 		x:    boxX, y: boxY, w: boxW, h: boxH,
 		rx: rx, ry: ry,
 		gx: padX, gy: padY, gw: padW, gh: padH,
-		vx: vx, vy: vy, lineLen: lineLen,
-		stops: resolveGradientStops(g.Stops, st.FontSize.Value, lineLen),
-	}, true
+		gkind: g.Kind, grepeat: g.Repeating,
+	}
+	switch g.Kind {
+	case css.GradRadial:
+		p.gcx = g.PosX.Resolve(fs, css.RootFontSize, padW)
+		p.gcy = g.PosY.Resolve(fs, css.RootFontSize, padH)
+		p.grx, p.gry = radialRadii(g, fs, p.gcx, p.gcy, padW, padH)
+		if !(p.grx > 0) || !(p.gry > 0) {
+			return prim{}, false
+		}
+		p.lineLen = p.grx
+		p.stops = resolveGradientStops(g.Stops, fs, p.lineLen)
+	case css.GradConic:
+		p.gcx = g.PosX.Resolve(fs, css.RootFontSize, padW)
+		p.gcy = g.PosY.Resolve(fs, css.RootFontSize, padH)
+		p.gfrom = g.From * math.Pi / 180
+		// Stop positions are percentages of the turn: line length 1.
+		p.lineLen = 1
+		p.stops = resolveGradientStops(g.Stops, fs, p.lineLen)
+	default:
+		vx, vy, lineLen := gradientGeometry(g, padW, padH)
+		if !(lineLen > 0) {
+			return prim{}, false
+		}
+		p.vx, p.vy, p.lineLen = vx, vy, lineLen
+		p.stops = resolveGradientStops(g.Stops, fs, lineLen)
+	}
+	return p, true
+}
+
+// radialRadii returns the horizontal and vertical radii of a radial
+// gradient centered at (cx, cy) in a w × h area (CSS Images 3 §3.2). A
+// circle has equal radii. Degenerate (zero) radii become a tiny positive
+// value, so the area is painted with the last stop color.
+func radialRadii(g *css.Gradient, fs, cx, cy, w, h float64) (rx, ry float64) {
+	const tiny = 1e-3
+	defer func() {
+		rx, ry = max(rx, tiny), max(ry, tiny)
+	}()
+	if g.HasSize {
+		rx = g.SizeX.Resolve(fs, css.RootFontSize, w)
+		if g.Circle {
+			return rx, rx
+		}
+		return rx, g.SizeY.Resolve(fs, css.RootFontSize, h)
+	}
+	dl, dr := math.Abs(cx), math.Abs(w-cx)
+	dt, db := math.Abs(cy), math.Abs(h-cy)
+	switch g.Extent {
+	case css.RadialClosestSide:
+		rx, ry = min(dl, dr), min(dt, db)
+		if g.Circle {
+			r := min(rx, ry)
+			return r, r
+		}
+	case css.RadialFarthestSide:
+		rx, ry = max(dl, dr), max(dt, db)
+		if g.Circle {
+			r := max(rx, ry)
+			return r, r
+		}
+	case css.RadialClosestCorner:
+		rx, ry = min(dl, dr), min(dt, db)
+		if g.Circle {
+			r := math.Hypot(rx, ry)
+			return r, r
+		}
+		return rx * math.Sqrt2, ry * math.Sqrt2
+	default: // farthest-corner
+		rx, ry = max(dl, dr), max(dt, db)
+		if g.Circle {
+			r := math.Hypot(rx, ry)
+			return r, r
+		}
+		return rx * math.Sqrt2, ry * math.Sqrt2
+	}
+	return rx, ry
 }
 
 // gradientGeometry returns the unit direction (screen coordinates, y down)
@@ -127,6 +198,20 @@ func resolveGradientStops(stops []css.GradientStop, fs, lineLen float64) []Gradi
 // Frac returns the position along the gradient line (0 at the first stop's
 // origin, 1 at the end) of the point (x, y) in page coordinates.
 func (it GradientItem) Frac(x, y float64) float64 {
+	switch it.Kind {
+	case css.GradRadial:
+		if !(it.RX > 0) || !(it.RY > 0) {
+			return 0
+		}
+		dx := (x - (it.GradX + it.CX)) / it.RX
+		dy := (y - (it.GradY + it.CY)) / it.RY
+		return math.Hypot(dx, dy)
+	case css.GradConic:
+		// Clockwise angle from the top, as a fraction of the turn.
+		dx, dy := x-(it.GradX+it.CX), y-(it.GradY+it.CY)
+		f := (math.Atan2(dx, -dy) - it.From) / (2 * math.Pi)
+		return f - math.Floor(f)
+	}
 	if !(it.LineLen > 0) {
 		return 0
 	}
@@ -140,6 +225,16 @@ func (it GradientItem) ColorAt(t float64) color.NRGBA {
 	s := it.Stops
 	if len(s) == 0 {
 		return color.NRGBA{}
+	}
+	if it.Repeat && len(s) >= 2 {
+		// Repeat the stops over their own span.
+		first := s[0].Pos
+		if span := s[len(s)-1].Pos - first; span > 0 {
+			t = first + math.Mod(t-first, span)
+			if t < first {
+				t += span
+			}
+		}
 	}
 	if t <= s[0].Pos {
 		return stopNRGBA(s[0].Color)

@@ -4,6 +4,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Unit is a CSS length unit.
@@ -20,6 +21,14 @@ const (
 	UnitCM
 	UnitIN
 	UnitCalc // calc() expression; the terms are in Length.Calc
+	UnitPC   // pica, 12pt
+	UnitCH   // approximated as 0.5em
+	UnitEX   // approximated as 0.5em
+	UnitVW   // 1% of the viewport width (see SetViewport)
+	UnitVH   // 1% of the viewport height
+	UnitVMin // 1% of the smaller viewport dimension
+	UnitVMax // 1% of the larger viewport dimension
+	UnitMath // min(), max() or clamp(); the arguments are in Length.Fn
 )
 
 // Length is a CSS length with its unit.
@@ -27,17 +36,60 @@ type Length struct {
 	Value float64
 	Unit  Unit
 	Calc  *CalcTerms // non-nil only when Unit == UnitCalc
+	Fn    *MathFunc  // non-nil only when Unit == UnitMath
+}
+
+// MathFunc is a min(), max() or clamp() length: Kind is "min", "max" or
+// "clamp" (Args are then the lower bound, the value and the upper bound).
+type MathFunc struct {
+	Kind string
+	Args []Length
 }
 
 // CalcTerms is a calc() expression folded into a linear form:
-// length = Pt + Em*fontSize + Rem*rootFontSize + Pct*percentBase/100.
+// length = Pt + Em*fontSize + Rem*rootFontSize + Pct*percentBase/100 +
+// Vw*viewportWidth/100 + Vh*viewportHeight/100.
 type CalcTerms struct {
 	Pt, Em, Rem, Pct float64
+	Vw, Vh           float64
 }
 
 var unitNames = map[string]Unit{
 	"": UnitNone, "px": UnitPX, "em": UnitEM, "rem": UnitREM, "%": UnitPercent,
-	"pt": UnitPT, "mm": UnitMM, "cm": UnitCM, "in": UnitIN,
+	"pt": UnitPT, "mm": UnitMM, "cm": UnitCM, "in": UnitIN, "pc": UnitPC,
+	"ch": UnitCH, "ex": UnitEX,
+	"vw": UnitVW, "svw": UnitVW, "dvw": UnitVW, "lvw": UnitVW, "cqw": UnitVW,
+	"vh": UnitVH, "svh": UnitVH, "dvh": UnitVH, "lvh": UnitVH, "cqh": UnitVH,
+	"vmin": UnitVMin, "svmin": UnitVMin, "dvmin": UnitVMin, "lvmin": UnitVMin, "cqmin": UnitVMin,
+	"vmax": UnitVMax, "svmax": UnitVMax, "dvmax": UnitVMax, "lvmax": UnitVMax, "cqmax": UnitVMax,
+}
+
+// The viewport that vw, vh, vmin and vmax resolve against, in points. It is
+// set by ComputeStylesOpts from ComputeOptions.Media; the library conversion
+// path therefore uses DefaultMedia (or the page size its caller passes). A
+// package-level value keeps Length.Resolve's signature unchanged.
+var viewportMu sync.RWMutex
+var viewportW, viewportH = DefaultMedia().Width * 0.75, DefaultMedia().Height * 0.75
+
+// SetViewport sets the viewport size, in CSS pixels, used by viewport
+// units. A non-positive dimension keeps the default.
+func SetViewport(widthPx, heightPx float64) {
+	d := DefaultMedia()
+	if !(widthPx > 0) {
+		widthPx = d.Width
+	}
+	if !(heightPx > 0) {
+		heightPx = d.Height
+	}
+	viewportMu.Lock()
+	viewportW, viewportH = widthPx*0.75, heightPx*0.75
+	viewportMu.Unlock()
+}
+
+func viewportSize() (w, h float64) {
+	viewportMu.RLock()
+	defer viewportMu.RUnlock()
+	return viewportW, viewportH
 }
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
@@ -48,6 +100,11 @@ func ParseLength(s string) (Length, bool) {
 	s = strings.ToLower(strings.TrimSpace(s))
 	if strings.HasPrefix(s, "calc(") {
 		return parseCalc(s)
+	}
+	for _, kind := range [...]string{"min", "max", "clamp"} {
+		if strings.HasPrefix(s, kind+"(") {
+			return parseMathFunc(kind, s)
+		}
 	}
 	i := 0
 	if i < len(s) && (s[i] == '+' || s[i] == '-') {
@@ -89,12 +146,30 @@ func ParseLength(s string) (Length, bool) {
 // reject negative lengths (width, height, font-size, ...) use this so
 // calc() cannot slip a negative past them through the zero Value.
 func (l Length) DefinitelyNegative() bool {
+	if l.Unit == UnitMath && l.Fn != nil {
+		switch l.Fn.Kind {
+		case "min": // negative when any argument is
+			for _, a := range l.Fn.Args {
+				if a.DefinitelyNegative() {
+					return true
+				}
+			}
+		case "max": // negative only when every argument is
+			for _, a := range l.Fn.Args {
+				if !a.DefinitelyNegative() {
+					return false
+				}
+			}
+			return len(l.Fn.Args) > 0
+		}
+		return false
+	}
 	if l.Unit != UnitCalc || l.Calc == nil {
 		return l.Value < 0
 	}
 	c := l.Calc
-	return c.Pt <= 0 && c.Em <= 0 && c.Rem <= 0 && c.Pct <= 0 &&
-		(c.Pt < 0 || c.Em < 0 || c.Rem < 0 || c.Pct < 0)
+	return c.Pt <= 0 && c.Em <= 0 && c.Rem <= 0 && c.Pct <= 0 && c.Vw <= 0 && c.Vh <= 0 &&
+		(c.Pt < 0 || c.Em < 0 || c.Rem < 0 || c.Pct < 0 || c.Vw < 0 || c.Vh < 0)
 }
 
 func (l Length) Resolve(fontSize, rootFontSize, percentBase float64) float64 {
@@ -104,7 +179,54 @@ func (l Length) Resolve(fontSize, rootFontSize, percentBase float64) float64 {
 			return 0
 		}
 		c := l.Calc
-		return c.Pt + c.Em*fontSize + c.Rem*rootFontSize + c.Pct*percentBase/100
+		vw, vh := 0.0, 0.0
+		if c.Vw != 0 || c.Vh != 0 {
+			vw, vh = viewportSize()
+		}
+		return c.Pt + c.Em*fontSize + c.Rem*rootFontSize + c.Pct*percentBase/100 + c.Vw*vw/100 + c.Vh*vh/100
+	case UnitMath:
+		if l.Fn == nil || len(l.Fn.Args) == 0 {
+			return 0
+		}
+		args := make([]float64, len(l.Fn.Args))
+		for i, a := range l.Fn.Args {
+			args[i] = a.Resolve(fontSize, rootFontSize, percentBase)
+		}
+		switch l.Fn.Kind {
+		case "min":
+			v := args[0]
+			for _, a := range args[1:] {
+				v = math.Min(v, a)
+			}
+			return v
+		case "max":
+			v := args[0]
+			for _, a := range args[1:] {
+				v = math.Max(v, a)
+			}
+			return v
+		default: // clamp(lo, val, hi) = max(lo, min(val, hi))
+			if len(args) != 3 {
+				return 0
+			}
+			return math.Max(args[0], math.Min(args[1], args[2]))
+		}
+	case UnitPC:
+		return l.Value * 12
+	case UnitCH, UnitEX:
+		return l.Value * fontSize * 0.5
+	case UnitVW:
+		w, _ := viewportSize()
+		return l.Value * w / 100
+	case UnitVH:
+		_, h := viewportSize()
+		return l.Value * h / 100
+	case UnitVMin:
+		w, h := viewportSize()
+		return l.Value * math.Min(w, h) / 100
+	case UnitVMax:
+		w, h := viewportSize()
+		return l.Value * math.Max(w, h) / 100
 	case UnitEM:
 		return l.Value * fontSize
 	case UnitREM:
@@ -126,12 +248,67 @@ func (l Length) Resolve(fontSize, rootFontSize, percentBase float64) float64 {
 // HasPercent reports whether the resolved value depends on the percentage
 // base: a plain percentage, or a calc() with a nonzero percentage term.
 func (l Length) HasPercent() bool {
+	if l.Unit == UnitMath && l.Fn != nil {
+		for _, a := range l.Fn.Args {
+			if a.HasPercent() {
+				return true
+			}
+		}
+		return false
+	}
 	return l.Unit == UnitPercent || (l.Unit == UnitCalc && l.Calc != nil && l.Calc.Pct != 0)
 }
 
-// isCalcValue reports whether s is written as a calc() expression.
+// isCalcValue reports whether s is written as a calc(), min(), max() or
+// clamp() expression.
 func isCalcValue(s string) bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(s)), "calc(")
+	s = strings.ToLower(strings.TrimSpace(s))
+	return strings.HasPrefix(s, "calc(") || strings.HasPrefix(s, "min(") ||
+		strings.HasPrefix(s, "max(") || strings.HasPrefix(s, "clamp(")
+}
+
+// parseMathFunc parses a complete min(), max() or clamp() value (already
+// lower-cased and trimmed). Each argument is a length, a calc() or a bare
+// calc expression such as "100% - 20px". When every argument is a bare
+// number the result is folded into a number.
+func parseMathFunc(kind, s string) (Length, bool) {
+	open := len(kind)
+	if len(s) < open+2 || s[open] != '(' || matchClose(s, open, '(', ')') != len(s)-1 {
+		return Length{}, false
+	}
+	parts := splitTopLevel(s[open+1:len(s)-1], ',')
+	if len(parts) == 0 || (kind == "clamp" && len(parts) != 3) {
+		return Length{}, false
+	}
+	args := make([]Length, 0, len(parts))
+	allNum := true
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return Length{}, false
+		}
+		l, ok := ParseLength(p)
+		if !ok {
+			l, ok = parseCalc("calc(" + p + ")")
+		}
+		if !ok {
+			return Length{}, false
+		}
+		if l.Unit != UnitNone {
+			allNum = false
+		}
+		args = append(args, l)
+	}
+	if allNum {
+		f := Length{Unit: UnitMath, Fn: &MathFunc{Kind: kind, Args: args}}
+		return Length{Value: f.Resolve(0, 0, 0) / 0.75, Unit: UnitNone}, true
+	}
+	for _, a := range args {
+		if a.Unit == UnitNone {
+			return Length{}, false // a number cannot mix with lengths
+		}
+	}
+	return Length{Unit: UnitMath, Fn: &MathFunc{Kind: kind, Args: args}}, true
 }
 
 // calcVal is a value during calc() evaluation: a pure number (isNum) or a
@@ -143,7 +320,10 @@ type calcVal struct {
 }
 
 func (a calcVal) scale(k float64) calcVal {
-	return calcVal{isNum: a.isNum, n: a.n * k, t: CalcTerms{a.t.Pt * k, a.t.Em * k, a.t.Rem * k, a.t.Pct * k}}
+	return calcVal{isNum: a.isNum, n: a.n * k, t: CalcTerms{
+		Pt: a.t.Pt * k, Em: a.t.Em * k, Rem: a.t.Rem * k, Pct: a.t.Pct * k,
+		Vw: a.t.Vw * k, Vh: a.t.Vh * k,
+	}}
 }
 
 type calcParser struct {
@@ -169,7 +349,7 @@ func parseCalc(s string) (Length, bool) {
 		}
 		return Length{Value: v.n, Unit: UnitNone}, true
 	}
-	for _, f := range [...]float64{v.t.Pt, v.t.Em, v.t.Rem, v.t.Pct} {
+	for _, f := range [...]float64{v.t.Pt, v.t.Em, v.t.Rem, v.t.Pct, v.t.Vw, v.t.Vh} {
 		if math.IsNaN(f) || math.IsInf(f, 0) {
 			return Length{}, false
 		}
@@ -209,6 +389,8 @@ func (p *calcParser) expr() (calcVal, bool) {
 		a.t.Em += b.t.Em
 		a.t.Rem += b.t.Rem
 		a.t.Pct += b.t.Pct
+		a.t.Vw += b.t.Vw
+		a.t.Vh += b.t.Vh
 	}
 }
 
@@ -330,12 +512,38 @@ func (p *calcParser) number() (calcVal, bool) {
 		return calcVal{t: CalcTerms{Pt: v * 720 / 25.4}}, true
 	case "in":
 		return calcVal{t: CalcTerms{Pt: v * 72}}, true
-	case "em":
+	case "em", "ch", "ex":
+		if unit != "em" {
+			v *= 0.5 // ch and ex are approximated as half an em
+		}
 		return calcVal{t: CalcTerms{Em: v}}, true
 	case "rem":
 		return calcVal{t: CalcTerms{Rem: v}}, true
 	case "%":
 		return calcVal{t: CalcTerms{Pct: v}}, true
+	case "pc":
+		return calcVal{t: CalcTerms{Pt: v * 12}}, true
+	}
+	// Viewport units. vmin and vmax are not linear in the viewport, so they
+	// are picked at parse time from the current viewport shape.
+	if u, ok := unitNames[unit]; ok {
+		w, h := viewportSize()
+		switch u {
+		case UnitVW:
+			return calcVal{t: CalcTerms{Vw: v}}, true
+		case UnitVH:
+			return calcVal{t: CalcTerms{Vh: v}}, true
+		case UnitVMin:
+			if w <= h {
+				return calcVal{t: CalcTerms{Vw: v}}, true
+			}
+			return calcVal{t: CalcTerms{Vh: v}}, true
+		case UnitVMax:
+			if w <= h {
+				return calcVal{t: CalcTerms{Vh: v}}, true
+			}
+			return calcVal{t: CalcTerms{Vw: v}}, true
+		}
 	}
 	return calcVal{}, false
 }
@@ -363,28 +571,91 @@ func rgb8(r, g, b int) Color {
 	return Color{float64(r) / 255, float64(g) / 255, float64(b) / 255, 1, true}
 }
 
-var namedColors = map[string]Color{
-	"black": rgb8(0, 0, 0), "white": rgb8(255, 255, 255), "navy": rgb8(0, 0, 128),
-	"red": rgb8(255, 0, 0), "blue": rgb8(0, 0, 255), "green": rgb8(0, 128, 0),
-	"gray": rgb8(128, 128, 128), "grey": rgb8(128, 128, 128), "silver": rgb8(192, 192, 192),
-	"maroon": rgb8(128, 0, 0), "purple": rgb8(128, 0, 128), "yellow": rgb8(255, 255, 0),
-	"orange": rgb8(255, 165, 0), "lime": rgb8(0, 255, 0), "aqua": rgb8(0, 255, 255),
-	"cyan": rgb8(0, 255, 255), "fuchsia": rgb8(255, 0, 255), "magenta": rgb8(255, 0, 255),
-	"teal": rgb8(0, 128, 128), "olive": rgb8(128, 128, 0), "brown": rgb8(165, 42, 42),
-	"pink": rgb8(255, 192, 203), "lightgray": rgb8(211, 211, 211), "lightgrey": rgb8(211, 211, 211),
-	"darkgray": rgb8(169, 169, 169), "darkgrey": rgb8(169, 169, 169),
+// currentColorAlpha marks the currentColor keyword: a Color whose A is this
+// value with HasAlpha set. It is resolved by the cascade (see
+// Style.resolveCurrentColor) once the element's own color is known, so it
+// never reaches layout. Using a sentinel keeps Color's fields unchanged.
+const currentColorAlpha = -1.0
+
+// CurrentColor is the unresolved currentColor keyword.
+var CurrentColor = Color{A: currentColorAlpha, HasAlpha: true}
+
+// IsCurrentColor reports whether c is the unresolved currentColor keyword.
+func (c Color) IsCurrentColor() bool { return c.HasAlpha && c.A == currentColorAlpha }
+
+// namedColorHex lists the CSS named colors (CSS Color 4) as 0xRRGGBB.
+var namedColorHex = map[string]uint32{
+	"aliceblue": 0xf0f8ff, "antiquewhite": 0xfaebd7, "aqua": 0x00ffff, "aquamarine": 0x7fffd4,
+	"azure": 0xf0ffff, "beige": 0xf5f5dc, "bisque": 0xffe4c4, "black": 0x000000,
+	"blanchedalmond": 0xffebcd, "blue": 0x0000ff, "blueviolet": 0x8a2be2, "brown": 0xa52a2a,
+	"burlywood": 0xdeb887, "cadetblue": 0x5f9ea0, "chartreuse": 0x7fff00, "chocolate": 0xd2691e,
+	"coral": 0xff7f50, "cornflowerblue": 0x6495ed, "cornsilk": 0xfff8dc, "crimson": 0xdc143c,
+	"cyan": 0x00ffff, "darkblue": 0x00008b, "darkcyan": 0x008b8b, "darkgoldenrod": 0xb8860b,
+	"darkgray": 0xa9a9a9, "darkgreen": 0x006400, "darkgrey": 0xa9a9a9, "darkkhaki": 0xbdb76b,
+	"darkmagenta": 0x8b008b, "darkolivegreen": 0x556b2f, "darkorange": 0xff8c00, "darkorchid": 0x9932cc,
+	"darkred": 0x8b0000, "darksalmon": 0xe9967a, "darkseagreen": 0x8fbc8f, "darkslateblue": 0x483d8b,
+	"darkslategray": 0x2f4f4f, "darkslategrey": 0x2f4f4f, "darkturquoise": 0x00ced1, "darkviolet": 0x9400d3,
+	"deeppink": 0xff1493, "deepskyblue": 0x00bfff, "dimgray": 0x696969, "dimgrey": 0x696969,
+	"dodgerblue": 0x1e90ff, "firebrick": 0xb22222, "floralwhite": 0xfffaf0, "forestgreen": 0x228b22,
+	"fuchsia": 0xff00ff, "gainsboro": 0xdcdcdc, "ghostwhite": 0xf8f8ff, "gold": 0xffd700,
+	"goldenrod": 0xdaa520, "gray": 0x808080, "green": 0x008000, "greenyellow": 0xadff2f,
+	"grey": 0x808080, "honeydew": 0xf0fff0, "hotpink": 0xff69b4, "indianred": 0xcd5c5c,
+	"indigo": 0x4b0082, "ivory": 0xfffff0, "khaki": 0xf0e68c, "lavender": 0xe6e6fa,
+	"lavenderblush": 0xfff0f5, "lawngreen": 0x7cfc00, "lemonchiffon": 0xfffacd, "lightblue": 0xadd8e6,
+	"lightcoral": 0xf08080, "lightcyan": 0xe0ffff, "lightgoldenrodyellow": 0xfafad2, "lightgray": 0xd3d3d3,
+	"lightgreen": 0x90ee90, "lightgrey": 0xd3d3d3, "lightpink": 0xffb6c1, "lightsalmon": 0xffa07a,
+	"lightseagreen": 0x20b2aa, "lightskyblue": 0x87cefa, "lightslategray": 0x778899, "lightslategrey": 0x778899,
+	"lightsteelblue": 0xb0c4de, "lightyellow": 0xffffe0, "lime": 0x00ff00, "limegreen": 0x32cd32,
+	"linen": 0xfaf0e6, "magenta": 0xff00ff, "maroon": 0x800000, "mediumaquamarine": 0x66cdaa,
+	"mediumblue": 0x0000cd, "mediumorchid": 0xba55d3, "mediumpurple": 0x9370db, "mediumseagreen": 0x3cb371,
+	"mediumslateblue": 0x7b68ee, "mediumspringgreen": 0x00fa9a, "mediumturquoise": 0x48d1cc, "mediumvioletred": 0xc71585,
+	"midnightblue": 0x191970, "mintcream": 0xf5fffa, "mistyrose": 0xffe4e1, "moccasin": 0xffe4b5,
+	"navajowhite": 0xffdead, "navy": 0x000080, "oldlace": 0xfdf5e6, "olive": 0x808000,
+	"olivedrab": 0x6b8e23, "orange": 0xffa500, "orangered": 0xff4500, "orchid": 0xda70d6,
+	"palegoldenrod": 0xeee8aa, "palegreen": 0x98fb98, "paleturquoise": 0xafeeee, "palevioletred": 0xdb7093,
+	"papayawhip": 0xffefd5, "peachpuff": 0xffdab9, "peru": 0xcd853f, "pink": 0xffc0cb,
+	"plum": 0xdda0dd, "powderblue": 0xb0e0e6, "purple": 0x800080, "rebeccapurple": 0x663399,
+	"red": 0xff0000, "rosybrown": 0xbc8f8f, "royalblue": 0x4169e1, "saddlebrown": 0x8b4513,
+	"salmon": 0xfa8072, "sandybrown": 0xf4a460, "seagreen": 0x2e8b57, "seashell": 0xfff5ee,
+	"sienna": 0xa0522d, "silver": 0xc0c0c0, "skyblue": 0x87ceeb, "slateblue": 0x6a5acd,
+	"slategray": 0x708090, "slategrey": 0x708090, "snow": 0xfffafa, "springgreen": 0x00ff7f,
+	"steelblue": 0x4682b4, "tan": 0xd2b48c, "teal": 0x008080, "thistle": 0xd8bfd8,
+	"tomato": 0xff6347, "turquoise": 0x40e0d0, "violet": 0xee82ee, "wheat": 0xf5deb3,
+	"white": 0xffffff, "whitesmoke": 0xf5f5f5, "yellow": 0xffff00, "yellowgreen": 0x9acd32,
 }
 
-// ParseColor parses a named color, #rgb/#rgba/#rrggbb/#rrggbbaa, or rgb()/rgba().
-// An omitted alpha is opaque. In rgb()/rgba() the alpha is a 0..1 number or a
-// percentage; RGB components are 0..255 or percentages.
+var namedColors = func() map[string]Color {
+	m := make(map[string]Color, len(namedColorHex))
+	for name, v := range namedColorHex {
+		m[name] = rgb8(int(v>>16), int(v>>8&0xff), int(v&0xff))
+	}
+	return m
+}()
+
+// ParseColor parses a named color, currentColor, #rgb/#rgba/#rrggbb/#rrggbbaa,
+// rgb()/rgba(), hsl()/hsla(), hwb(), lab(), lch(), oklab(), oklch() and
+// color-mix(in srgb, ...). An omitted alpha is opaque. In rgb()/rgba() the
+// alpha is a 0..1 number or a percentage; RGB components are 0..255 or
+// percentages. Wide-gamut results are clipped to sRGB.
 func ParseColor(s string) (Color, bool) {
 	s = strings.ToLower(strings.TrimSpace(s))
 	if c, ok := namedColors[s]; ok {
 		return c, true
 	}
+	if s == "currentcolor" {
+		return CurrentColor, true
+	}
 	if strings.HasPrefix(s, "#") {
 		return parseHexColor(s[1:])
+	}
+	if strings.HasPrefix(s, "color-mix(") && strings.HasSuffix(s, ")") {
+		return parseColorMix(s[len("color-mix(") : len(s)-1])
+	}
+	if i := strings.IndexByte(s, '('); i > 0 && strings.HasSuffix(s, ")") {
+		switch s[:i] {
+		case "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch":
+			return parseColorFunc(s[:i], s[i+1:len(s)-1])
+		}
 	}
 	if strings.HasPrefix(s, "rgb") && strings.HasSuffix(s, ")") {
 		open := strings.IndexByte(s, '(')

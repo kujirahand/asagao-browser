@@ -25,6 +25,13 @@ const (
 // resolveCustoms computes a node's custom property map from its
 // parent's resolved map and its own --* declarations in cascade order.
 func resolveCustoms(inherited map[string]string, own []decl) map[string]string {
+	return resolveCustomsReg(inherited, own, nil)
+}
+
+// resolveCustomsReg is resolveCustoms with @property registrations: a var()
+// that names an unset custom property without a fallback takes the
+// registered initial-value.
+func resolveCustomsReg(inherited map[string]string, own []decl, props map[string]propRegistration) map[string]string {
 	if len(own) == 0 {
 		return inherited
 	}
@@ -53,6 +60,9 @@ func resolveCustoms(inherited map[string]string, own []decl) map[string]string {
 		}
 		v, ok := raw[name]
 		if !ok {
+			if reg, found := props[name]; found && reg.HasInitial {
+				return reg.Initial, true
+			}
 			return "", false
 		}
 		state[name] = 1

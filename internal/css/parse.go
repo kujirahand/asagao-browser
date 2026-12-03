@@ -1,13 +1,17 @@
 package css
 
 import (
+	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/kujirahand/html2pdf-go/internal/warn"
 )
 
-type decl struct{ prop, val string }
+type decl struct {
+	prop, val string
+	important bool // written with !important (stripped from val)
+}
 
 type rule struct {
 	sels     []extSelector
@@ -16,7 +20,13 @@ type rule struct {
 	line     int
 	sheet    int
 	ua       bool
+	// layer is the cascade layer rank: 1 for the first declared @layer, and
+	// unlayeredRank for rules outside any layer (which beat every layer).
+	layer int
 }
+
+// unlayeredRank is the layer rank of rules that are not inside @layer.
+const unlayeredRank = 1 << 30
 
 func stripComments(s string) string {
 	var sb strings.Builder
@@ -84,11 +94,16 @@ func parseDecls(s string) []decl {
 			prop = strings.ToLower(prop)
 		}
 		val := strings.TrimSpace(part[i+1:])
-		if k := strings.Index(strings.ToLower(val), "!important"); k >= 0 {
-			val = strings.TrimSpace(val[:k])
+		important := false
+		if lv := strings.ToLower(val); strings.Contains(lv, "!") {
+			if k := strings.LastIndexByte(lv, '!'); strings.TrimSpace(lv[k+1:]) == "important" {
+				val, important = strings.TrimSpace(val[:k]), true
+			} else if k := strings.Index(lv, "!important"); k >= 0 {
+				val, important = strings.TrimSpace(val[:k]), true
+			}
 		}
 		if prop != "" && val != "" {
-			out = append(out, decl{prop, val})
+			out = append(out, decl{prop: prop, val: val, important: important})
 		}
 	}
 	return out
@@ -113,6 +128,20 @@ func parseSheetEnv(src string, w *warn.Collector, env *Media) ([]rule, Page) {
 }
 
 func parseSheetEnvAt(s string, w *warn.Collector, env *Media, baseLine int) ([]rule, Page) {
+	return parseSheetState(s, w, env, baseLine, newSheetState(), parseCtx{})
+}
+
+// parseCtx is the nesting context of a block of rules: the enclosing
+// @layer path ("" when unlayered) and the @scope root selector.
+type parseCtx struct {
+	layer string
+	scope string
+}
+
+// parseSheetState parses rules at one nesting level. st collects the
+// layer order, @property registrations and @font-face rules, and is shared
+// by every sheet of a document so layer order spans sheets.
+func parseSheetState(s string, w *warn.Collector, env *Media, baseLine int, st *sheetState, ctx parseCtx) ([]rule, Page) {
 	var rules []rule
 	var page Page
 	line := baseLine
@@ -130,7 +159,16 @@ func parseSheetEnvAt(s string, w *warn.Collector, env *Media, baseLine int) ([]r
 			key := atKeyword(s)
 			semi := strings.IndexByte(s, ';')
 			if semi >= 0 && (open < 0 || semi < open) {
-				warnAtRule(w, key)
+				if key == "@layer" {
+					// A layer statement only declares the order.
+					for _, name := range strings.Split(s[len("@layer"):semi], ",") {
+						if name = strings.TrimSpace(name); name != "" {
+							st.layerRank(ctx.qualify(name))
+						}
+					}
+				} else {
+					warnAtRule(w, key)
+				}
 				line += strings.Count(s[:semi+1], "\n")
 				s = s[semi+1:]
 				continue
@@ -165,32 +203,72 @@ func parseSheetEnvAt(s string, w *warn.Collector, env *Media, baseLine int) ([]r
 			// An unnamed @page rule contributes its size and margin.
 			// Named pages and selectors such as :left are ignored.
 			// Nested margin boxes are skipped inside parsePageBody.
-			if isPlainPage(prelude) {
+			kw := atKeyword(prelude)
+			rest := ""
+			if len(prelude) >= len(kw) {
+				rest = strings.TrimSpace(prelude[len(kw):])
+			}
+			nested := func(c parseCtx) {
+				inner, _ := parseSheetState(body, w, env, bodyLine, st, c)
+				rules = append(rules, inner...)
+			}
+			switch {
+			case isPlainPage(prelude):
 				page.merge(parsePageBody(body))
-			} else if env != nil && atKeyword(prelude) == "@media" {
-				if env.matches(parseMediaQueryList(prelude[len("@media"):])) {
-					inner, _ := parseSheetEnvAt(body, w, env, bodyLine)
-					rules = append(rules, inner...)
+			case env != nil && kw == "@media":
+				if env.matches(parseMediaQueryList(rest)) {
+					nested(ctx)
 				}
-			} else {
-				warnAtRule(w, atKeyword(prelude))
+			case kw == "@supports":
+				if evalSupports(rest) {
+					nested(ctx)
+				}
+			case env != nil && kw == "@container":
+				// Evaluated against the viewport/page size, not a real
+				// container: the optional container name is ignored.
+				if env.matches(parseMediaQueryList(containerCondition(rest))) {
+					nested(ctx)
+				}
+			case kw == "@layer":
+				c := ctx
+				if rest == "" {
+					st.anon++
+					rest = "\x00anon" + strconv.Itoa(st.anon)
+				}
+				c.layer = ctx.qualify(rest)
+				st.layerRank(c.layer)
+				nested(c)
+			case kw == "@scope":
+				c := ctx
+				if root, ok := scopeRoot(rest); ok {
+					c.scope = root
+				}
+				nested(c)
+			case kw == "@property":
+				st.recordProperty(rest, body)
+			case kw == "@font-face":
+				st.recordFontFace(body)
+			case kw == "@keyframes", kw == "@-webkit-keyframes", kw == "@counter-style":
+				// Parsed (the block is skipped whole) but not applied:
+				// the engine has no animations or custom counters.
+			default:
+				warnAtRule(w, kw)
 			}
 			continue
 		}
-		r := rule{decls: parseDecls(body), line: ruleLine}
-		if w != nil {
-			for _, d := range r.decls {
-				checkDecl(d, w)
-			}
+		r := rule{decls: parseDecls(body), line: ruleLine, layer: unlayeredRank}
+		if ctx.layer != "" {
+			r.layer = st.layerRank(ctx.layer)
 		}
+		pseudo := false
 		for _, part := range splitTop(prelude, ',') {
-			sel, ok := parseExtSelector(part)
+			sel, ok := parseExtSelector(scopedSelector(ctx.scope, part))
 			if !ok && strings.Contains(part, ",") {
 				// An unclosed bracket or quote hid the commas from
 				// splitTop; retry with a plain split so a valid
 				// selector later in the list still applies.
 				for _, piece := range strings.Split(part, ",") {
-					s2, ok2 := parseExtSelector(piece)
+					s2, ok2 := parseExtSelector(scopedSelector(ctx.scope, piece))
 					if !ok2 {
 						s2 = extSelector{never: true}
 					}
@@ -204,8 +282,19 @@ func parseSheetEnvAt(s string, w *warn.Collector, env *Media, baseLine int) ([]r
 				// matches so the rest of the list still applies.
 				sel = extSelector{never: true}
 			}
+			if sel.pseudoElem != "" {
+				pseudo = true
+				if w != nil {
+					w.Add("css-pseudo-element", sel.pseudoElem, "pseudo-element is parsed but not rendered: "+strings.TrimSpace(part))
+				}
+			}
 			r.sels = append(r.sels, sel)
 			r.selTexts = append(r.selTexts, strings.TrimSpace(part))
+		}
+		if w != nil && !pseudo {
+			for _, d := range r.decls {
+				checkDecl(d, w)
+			}
 		}
 		rules = append(rules, r)
 	}

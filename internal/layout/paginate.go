@@ -169,6 +169,8 @@ func (l *layouter) paginate(bottom float64) []*Page {
 						GradX: p.gx, GradY: p.gy + off(k), GradW: p.gw, GradH: p.gh,
 						VX: p.vx, VY: p.vy, LineLen: p.lineLen,
 						Stops: p.stops, Source: src,
+						Kind: p.gkind, CX: p.gcx, CY: p.gcy, RX: p.grx, RY: p.gry,
+						From: p.gfrom, Repeat: p.grepeat,
 					})
 				}
 			}

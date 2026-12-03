@@ -129,7 +129,7 @@
 |---|---|
 | 透明度・可視性 | `opacity`, `visibility` |
 | 影・アウトライン | `box-shadow`, `outline`, `outline-width`, `outline-style`, `outline-color`, `outline-offset` |
-| 背景詳細 | `background-attachment`, `background-clip`, `background-origin`, `background-blend-mode`（複数レイヤー、`radial-gradient` / `conic-gradient` / `repeating-*-gradient`、`linear-gradient` への `background-size` / `background-position` / `background-repeat` の適用、`background-repeat` の `space` / `round`、`background-position` の端オフセット形式も未対応） |
+| 背景詳細 | `background-attachment`, `background-clip`, `background-origin`, `background-blend-mode`（複数レイヤー、グラデーションへの `background-size` / `background-position` / `background-repeat` の適用、グラデーションのカラーヒント、`background-repeat` の `space` / `round`、`background-position` の端オフセット形式も未対応） |
 | 枠線画像 | `border-image`, `border-image-source`, `border-image-slice`, `border-image-width`, `border-image-outset`, `border-image-repeat` |
 | ブレンド・フィルタ・マスク | `mix-blend-mode`, `isolation`, `filter`, `backdrop-filter`, `mask`, `mask-image`, `mask-mode`, `mask-repeat`, `mask-position`, `mask-size`, `mask-origin`, `mask-clip`, `mask-composite` |
 | UI 色 | `accent-color`, `color-scheme`, `caret-color` |
@@ -161,11 +161,11 @@
 
 ### 関連する未対応の CSS 構文・機能
 
-- **カスタムプロパティ・関数**: `--*`、`var()`、`min()`、`max()`、`clamp()`、`attr()`、`env()`、`radial-gradient()`、`conic-gradient()`
-- **カスケード・キーワード**: `!important`（値から除去されるが優先度に影響しない）、`inherit`、`initial`、`unset`、`revert`、`all`
-- **セレクタ**: 動的擬似クラス（`:hover`, `:focus` 等。一致しない）、その他の未対応の擬似クラス（`:is()`, `:where()`, `:has()` 等）、擬似要素（`::before`, `::after`, `::placeholder`, `::backdrop` 等）。属性セレクタ、結合子（`>`, `+`, `~`）、および[リファレンス](reference-ja.md#4-css-セレクタ)に記載した構造擬似クラスに対応しています。`:nth-child(an+b of S)` と `:nth-last-child(an+b of S)` は未対応です。
-- **アットルール**: `@media`, `@supports`, `@import`, `@font-face`, `@keyframes`, `@layer`, `@container`, `@property`, `@scope`, `@counter-style`、名前付き `@page` とマージンボックス（`@top-center` 等）
-- **色・単位**: `hsl()` / `hsla()` / `hwb()` / `lab()` / `lch()` / `oklab()` / `oklch()` / `color-mix()`、`currentColor`、CSS 名前付き色（実装済みの 27 名以外）、ビューポート単位（`vw`, `vh`, `vmin`, `vmax`, `svh`, `dvh`, `lvh` 等）、`ch`, `ex`, `pc`, `fr`, `cqw`, `cqh`
+- **カスタムプロパティ・関数**: `var()`、`calc()`、`min()`、`max()`、`clamp()`、`attr()`、`env()`、および線形・放射状・円錐グラデーション（と `repeating-` 系）に対応しています（[リファレンス](reference-ja.md)を参照）。未対応: `calc()` の中の `min()`・`max()`・`clamp()`、その他の数学関数（`round()`、`mod()`、`sin()` 等）、`attr()` の `type()` 形式、`safe-area-inset-*` と `keyboard-inset-*` 以外の `env()` 名、グラデーションのカラーヒント。
+- **カスケード・キーワード**: `!important`、`inherit`、`initial`、`unset`、`revert`、`all` に対応しています。未対応: `revert-layer`、および `@layer` のレイヤー間での `!important` 宣言の逆転（important 宣言も通常のレイヤー順に従います）。
+- **セレクタ**: 動的擬似クラス（`:hover`, `:focus` 等。一致しない）、その他の未対応の擬似クラス（`:link`, `:checked`, `:lang()`, `:host` 等。一致しない）、擬似要素（`::before`, `::after`, `::placeholder`, `::backdrop` 等）。擬似要素は解釈されるが描画されません: 擬似要素で終わるルールは記録されて無視され（`content` は描かれません）、`-warn` が報告します。属性セレクタ、結合子（`>`, `+`, `~`）、`:is()`、`:where()`、`:has()`、`:nth-child(an+b of S)` と `:nth-last-child(an+b of S)`、および[リファレンス](reference-ja.md#4-css-セレクタ)に記載した構造擬似クラスに対応しています。CSS ネスト（`&`）と、複合でないセレクタを引数に取る `:not()` は未対応です。
+- **アットルール**: `@media`, `@supports`, `@layer`, `@container`, `@scope`, `@property`、ローカルファイルの `@import`、名前のない `@page` に対応しています（近似については[リファレンス](reference-ja.md#アットルール)を参照: `@container` は実際のコンテナではなくビューポートまたはページに対して評価され、スタイルクエリは一致せず、`@scope` の limit は無視され、ネストしたレイヤーは平坦化されます）。解釈はされるが効果がないもの: `@font-face`（記録されるがフォントファイルは読み込まれない）、`@keyframes` と `@counter-style`（アニメーションも独自カウンタもない）、`@property` の `syntax` と `inherits`。未対応: リモートの `@import`、名前付き `@page` とマージンボックス（`@top-center` 等）、`@namespace`。
+- **色・単位**: CSS の名前付き色すべて、`hsl()` / `hsla()` / `hwb()` / `lab()` / `lch()` / `oklab()` / `oklch()` / `color-mix()`（`srgb` と `srgb-linear`）、`currentColor`、`pc`、`ch`、`ex`、ビューポート単位（`vw`, `vh`, `vmin`, `vmax` とその `s`/`d`/`l` 版）、`cqw` / `cqh` に対応しています。`ch` と `ex` は 0.5em で近似し、`s`/`d`/`l` のビューポート版は通常のものと同じで、`cqw` / `cqh` は `vw` / `vh` に代替されます。未対応: `fr`（長さではない）、`vi`, `vb`, `lh`, `rlh`, `cap`, `ic`, `Q`、`color()`、`light-dark()`、相対色構文、システムカラー、他の色空間での `color-mix()`。
 
 ---
 
