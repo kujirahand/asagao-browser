@@ -1,6 +1,8 @@
 package layout
 
 import (
+	"strings"
+
 	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 )
@@ -374,6 +376,12 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, x, y, cw float64) []*fl
 		if cs.Display == "none" {
 			continue
 		}
+		if c.Tag == "input" && strings.EqualFold(strings.TrimSpace(c.Attr["type"]), "hidden") {
+			// A hidden input generates no box (it is still registered
+			// as a hidden Control by the document walk), so it is not
+			// a flex item and takes no part in the distribution.
+			continue
+		}
 		if cs.Position == "absolute" || cs.Position == "fixed" {
 			// Out-of-flow children of a flex container are not flex
 			// items. Their static position is where the child would
@@ -599,6 +607,8 @@ func (l *layouter) flexLayout(it *flexItem, x, y, cw float64, heightOverride *fl
 		h = l.iframeW(it.node, it.st, x+it.extraL, y, cw, &it.w) - y
 	} else if it.st.Display == "table" {
 		h = l.tableW(it.node, it.st, x+it.extraL, y, cw, &it.w) - y
+	} else if isReplacedItem(it.node.Tag) {
+		h = l.flexReplaced(it, x+it.extraL, y, cw, heightOverride)
 	} else {
 		h = l.blockWH(it.node, it.st, x+it.extraL, y, cw, &it.w, heightOverride) - y
 	}
@@ -606,6 +616,132 @@ func (l *layouter) flexLayout(it *flexItem, x, y, cw float64, heightOverride *fl
 	l.floats = savedFloats
 	l.lastMB = savedMB
 	return h
+}
+
+// isReplacedItem reports whether tag is a replaced element or a form
+// control: an element whose box is its own intrinsic content (a control
+// drawn by controlBox, an image or canvas drawn as a picture), not a
+// container whose children flow inside it.
+func isReplacedItem(tag string) bool {
+	switch tag {
+	case "input", "select", "textarea", "button", "progress", "meter", "img", "canvas":
+		return true
+	}
+	return false
+}
+
+// replacedSize returns the intrinsic size of a replaced element or form
+// control n. ok is false when the element draws nothing: a hidden input
+// or an image that cannot be loaded.
+func (l *layouter) replacedSize(n *dom.Node, st *css.Style, cw float64) (w, h float64, ok bool) {
+	switch n.Tag {
+	case "input", "select", "textarea", "button", "progress", "meter":
+		c := l.controlBox(n, st, cw)
+		if c == nil {
+			return 0, 0, false
+		}
+		return c.w, c.h, true
+	case "img", "canvas":
+		img := l.nodeImageBox(st, n, n.Attr["src"], cw)
+		if img == nil {
+			return 0, 0, false
+		}
+		return img.w, img.h, true
+	}
+	return 0, 0, false
+}
+
+// flexReplaced lays out one flex item that is a replaced element or a
+// form control (Issue #288). Unlike blockWH, its children are not
+// flowed — a button's label, a select's options and a textarea's text
+// are the control's own content, drawn by emitControl — and the
+// control itself is drawn and registered at the flex-resolved width.
+// Margins, padding, border and background work as for a block box.
+// It returns the item's margin-box height.
+func (l *layouter) flexReplaced(it *flexItem, x, y, cw float64, heightOverride *float64) float64 {
+	n, st := it.node, it.st
+	primStart := len(l.prims)
+	bm := l.boxMetrics(st, cw)
+	boxX := x + bm.m[css.Left]
+	top := y + bm.m[css.Top]
+	contentW := max(it.w, 0)
+	boxW := contentW + bm.hExtra()
+
+	var contentH float64
+	var control *ctrlBox
+	var image *imgBox
+	switch n.Tag {
+	case "input", "select", "textarea", "button", "progress", "meter":
+		control = l.controlBox(n, st, cw)
+		if control == nil {
+			return bm.m[css.Top] + bm.m[css.Bottom]
+		}
+		contentH = control.h
+	case "img", "canvas":
+		image = l.nodeImageBox(st, n, n.Attr["src"], cw)
+		if image == nil {
+			return bm.m[css.Top] + bm.m[css.Bottom]
+		}
+		contentH = image.h
+		// A flex-resolved width replaces the intrinsic width. Keep
+		// the aspect ratio unless a CSS height pins the other side
+		// (sizeImage has already applied a CSS height to image.h).
+		if st.Height == nil && image.w > 0 {
+			contentH = image.h * contentW / image.w
+		}
+		image.w, image.h = contentW, contentH
+	}
+	boxH := contentH + bm.p[css.Top] + bm.p[css.Bottom] + bm.b[css.Top] + bm.b[css.Bottom]
+	if heightOverride != nil && *heightOverride > boxH {
+		boxH = *heightOverride
+	}
+
+	l.breakBefore(st)
+	colorSlot, imageSlot := l.reserveBackground(st)
+	before := len(l.units)
+	contentX := boxX + bm.b[css.Left] + bm.p[css.Left]
+	contentY := top + bm.b[css.Top] + bm.p[css.Top]
+	if control != nil {
+		// A control is drawn over its whole border box, as in the
+		// inline layout: its frame is the element's box, so the
+		// element's padding and border are part of the control's own
+		// size, not an offset inside it.
+		control.w, control.h = boxW, boxH
+		if control.kind == ctrlText {
+			// The text baseline sits in the middle of the field;
+			// keep it there when the box is stretched.
+			face := l.face(control.st)
+			fs := control.st.FontSize.Value
+			control.base = boxH/2 + (face.LineAscent(fs)-face.LineDescent(fs))/2
+		}
+		l.emitControl(control, boxX, top)
+		l.emit(prim{kind: pControl, node: n, text: control.kindName,
+			x: boxX, y: top, w: control.w, h: control.h,
+			fs: st.FontSize.Value, base: control.base})
+	} else {
+		image.h = contentH
+		l.emit(prim{kind: pImage, x: contentX, y: contentY, w: image.w, h: image.h,
+			src: image.path, dir: image.dir, from: n})
+	}
+	rx, ry := boxRadii(l.vp, st, boxW, boxH)
+	l.finishBackground(n, st, colorSlot, imageSlot, boxX, top, boxW, boxH, bm, rx, ry)
+	l.drawBorders(st, bm, boxX, top, boxW, boxH, rx, ry)
+	if l.opt.Boxes != nil {
+		l.emit(prim{kind: pBox, node: n, x: boxX, y: top, w: boxW, h: boxH,
+			lw: bm.b[css.Left] + bm.b[css.Right], base: bm.b[css.Top] + bm.b[css.Bottom]})
+	}
+	l.applyInlineRelative(primStart, n, cw, 0)
+	if st.Position == "relative" {
+		if dx, dy := l.relativeShift(st, cw, 0); dx != 0 || dy != 0 {
+			l.shiftPrims(primStart, dx, dy)
+		}
+	}
+	if boxH > 0 {
+		l.addUnit(top, top+boxH)
+	}
+	l.finishBreakAfter(st, before)
+	l.lastMB = bm.m[css.Bottom]
+	return boxH + bm.m[css.Top] + bm.m[css.Bottom]
 }
 
 // flexPlaceLine positions one resolved, measured line: auto margins
