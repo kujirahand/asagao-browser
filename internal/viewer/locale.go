@@ -24,18 +24,21 @@ type uiStrings struct {
 	SavePNG    string
 	Saved      string
 	SaveFailed string
+	Bookmarks  string
 }
 
 var uiStringsJA = uiStrings{
 	Back: "戻る", Forward: "進む", Reload: "再読み込み", CopyURL: "URLをコピー",
 	SavePDF: "ページをPDFで保存", SavePNG: "ページをPNGで保存",
 	Saved: "保存しました", SaveFailed: "保存に失敗しました",
+	Bookmarks: "ブックマーク管理",
 }
 
 var uiStringsEN = uiStrings{
 	Back: "Back", Forward: "Forward", Reload: "Reload", CopyURL: "Copy URL",
 	SavePDF: "Save Page as PDF", SavePNG: "Save Page as PNG",
 	Saved: "Saved", SaveFailed: "Failed to save",
+	Bookmarks: "Manage Bookmarks",
 }
 
 // uiText is the UI text for this run, chosen once at startup.

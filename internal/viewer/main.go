@@ -138,7 +138,18 @@ func loadRequest(loc string, req *netload.Request, mode netload.CacheMode, frag 
 		}
 	}
 	var path string
-	if strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://") {
+	var internalPageURL *url.URL
+	if isBookmarksLoc(loc) {
+		p, pageURL, cleanup, err := prepareBookmarksPage(loc, req != nil)
+		if err != nil {
+			lp.err = err
+			return lp
+		}
+		path = p
+		internalPageURL = pageURL
+		lp.loc = bookmarksPageLoc
+		lp.cleanup = cleanup
+	} else if strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://") {
 		r := netload.Request{URL: loc}
 		if req != nil {
 			r = *req
@@ -170,7 +181,7 @@ func loadRequest(loc string, req *netload.Request, mode netload.CacheMode, frag 
 	// Scripts see the page's real URL (with the fragment) as location,
 	// not the local file netload rewrote it to. Local files get nil,
 	// which ParseFileAt turns into the file: URL.
-	var pageURL *url.URL
+	pageURL := internalPageURL
 	if lp.base != nil {
 		u := *lp.base
 		u.Fragment, u.RawFragment = lp.frag, ""
@@ -940,6 +951,12 @@ func run(w *app.Window, first loadedPage) error {
 						loc = st.page.loc
 					}
 					gtx.Execute(clipboard.WriteCmd{Data: io.NopCloser(strings.NewReader(loc))})
+				case intentToggleBookmark:
+					st.toggleBookmark()
+				case intentBookmarks:
+					if !st.loading {
+						navigate(bookmarksPageLoc, "", -1)
+					}
 				}
 			}
 			st.pollSelects(gtx)
@@ -974,7 +991,7 @@ func run(w *app.Window, first loadedPage) error {
 			// 上部にツールバー、その下にページ一覧をずらして描く。
 			// ページ領域の四方には windowPadding の余白を空け、内容が
 			// ウィンドウの端にくっつかないようにする (Issue #58)。
-			st.toolbar.layout(gtx, shaper, textM, selectM, st.hist.Index() > 0)
+			st.toolbar.layout(gtx, shaper, textM, selectM, st.hist.Index() > 0, st.bookmarked())
 			fullSize := gtx.Constraints.Max
 			barPx := gtx.Dp(unit.Dp(toolbarHeight))
 			padPx := gtx.Dp(unit.Dp(windowPadding))

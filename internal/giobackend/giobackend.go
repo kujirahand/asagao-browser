@@ -35,6 +35,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 
+	"github.com/kujirahand/asagao-browser/internal/bookmarks"
 	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/datauri"
 	"github.com/kujirahand/asagao-browser/internal/dom"
@@ -155,6 +156,42 @@ func DefaultStorage() *webstorage.Store {
 	return storage
 }
 
+var (
+	bookmarksMu    sync.Mutex
+	bookmarksStore *bookmarks.Store
+)
+
+// DefaultBookmarks returns the process-wide bookmark store behind the
+// viewer's star button and the window.asagao.bookmarks API. It persists
+// to bookmarks.DefaultPath() (os.UserConfigDir()/asagao-browser/
+// bookmarks.json, overridable with ASAGAO_BOOKMARKS_FILE); if the file
+// cannot be used, the store silently falls back to memory only.
+func DefaultBookmarks() *bookmarks.Store {
+	bookmarksMu.Lock()
+	defer bookmarksMu.Unlock()
+	if bookmarksStore != nil {
+		return bookmarksStore
+	}
+	path, err := bookmarks.DefaultPath()
+	if err != nil {
+		path = ""
+	}
+	s, err := bookmarks.Open(path)
+	if err != nil {
+		log.Printf("bookmarks: %v (using memory only)", err)
+		s, _ = bookmarks.Open("")
+	}
+	bookmarksStore = s
+	return bookmarksStore
+}
+
+// IsBookmarksPage reports whether pageURL is the internal bookmarks
+// page (asagao:bookmarks). Only its session receives the privileged
+// window.asagao API.
+func IsBookmarksPage(pageURL *url.URL) bool {
+	return pageURL != nil && pageURL.Scheme == "asagao" && pageURL.Opaque == "bookmarks"
+}
+
 // FlushStorage writes any pending localStorage data to disk. The
 // viewer calls it on exit; the store also saves on its own debounce.
 func FlushStorage() {
@@ -220,9 +257,15 @@ func ParseFileAtJS(path string, pageURL *url.URL, runJS bool) (*Parsed, error) {
 	if err != nil {
 		return nil, err
 	}
-	session := scripting.NewSession(doc, pageURL, DefaultStorage(), func(level, text string) {
+	jsLog := func(level, text string) {
 		log.Printf("JS %s: %s", level, text)
-	})
+	}
+	var session *scripting.Session
+	if IsBookmarksPage(pageURL) {
+		session = scripting.NewSessionWithBookmarks(doc, pageURL, DefaultStorage(), jsLog, DefaultBookmarks())
+	} else {
+		session = scripting.NewSession(doc, pageURL, DefaultStorage(), jsLog)
+	}
 	if c := defaultHTTPClient(); c != nil {
 		session.SetHTTPClient(c)
 	}

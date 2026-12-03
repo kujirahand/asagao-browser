@@ -49,6 +49,8 @@ const (
 	intentCopy // copy the displayed page's location (the caller knows it)
 	intentSavePDF
 	intentSavePNG
+	intentToggleBookmark // star button: bookmark or unbookmark the displayed page
+	intentBookmarks      // menu: open the bookmarks management page
 )
 
 // menuItem is one row of the popup menu.
@@ -64,6 +66,7 @@ type toolbarState struct {
 	urlEd   *widget.Editor
 	back    *gesture.Click
 	reload  *gesture.Click
+	star    *gesture.Click
 	menu    *gesture.Click
 	dismiss *gesture.Click
 	open    bool
@@ -78,11 +81,13 @@ func newToolbar() *toolbarState {
 		urlEd:  ed,
 		back:   new(gesture.Click),
 		reload: new(gesture.Click),
+		star:   new(gesture.Click),
 		menu:   new(gesture.Click),
 		items: []*menuItem{
 			{click: new(gesture.Click), label: uiText.Back, act: intentBack},
 			{click: new(gesture.Click), label: uiText.Forward, act: intentForward},
 			{click: new(gesture.Click), label: uiText.Reload, act: intentReload},
+			{click: new(gesture.Click), label: uiText.Bookmarks, act: intentBookmarks},
 			{click: new(gesture.Click), label: uiText.CopyURL, act: intentCopy},
 			{click: new(gesture.Click), label: uiText.SavePDF, act: intentSavePDF},
 			{click: new(gesture.Click), label: uiText.SavePNG, act: intentSavePNG},
@@ -170,6 +175,15 @@ func (tb *toolbarState) poll(gtx layout.Context) (toolbarIntent, bool) {
 		}
 	}
 	for {
+		ev, ok := tb.star.Update(gtx.Source)
+		if !ok {
+			break
+		}
+		if ev.Kind == gesture.KindClick {
+			return toolbarIntent{kind: intentToggleBookmark}, true
+		}
+	}
+	for {
 		ev, ok := tb.menu.Update(gtx.Source)
 		if !ok {
 			break
@@ -200,7 +214,7 @@ func (tb *toolbarState) poll(gtx layout.Context) (toolbarIntent, bool) {
 }
 
 // layout draws the bar in the top toolbarHeight dp of the window.
-func (tb *toolbarState) layout(gtx layout.Context, sh *text.Shaper, textM, selectM op.CallOp, canBack bool) layout.Dimensions {
+func (tb *toolbarState) layout(gtx layout.Context, sh *text.Shaper, textM, selectM op.CallOp, canBack, starred bool) layout.Dimensions {
 	winW := gtx.Constraints.Max.X
 	h := gtx.Dp(unit.Dp(toolbarHeight))
 	bar := image.Rect(0, 0, winW, h)
@@ -233,10 +247,18 @@ func (tb *toolbarState) layout(gtx layout.Context, sh *text.Shaper, textM, selec
 	}
 	drawButton(image.Rect(pad, 0, pad+btn, h), "←", tb.back, backMat)
 	drawButton(image.Rect(pad+btn, 0, pad+2*btn, h), "↻", tb.reload, black)
+	// The star sits at the right end of the address bar, just left of
+	// the menu button: a filled star for a bookmarked page, an outline
+	// star (dimmed) otherwise.
+	starMat, starLabel := dim, "☆"
+	if starred {
+		starMat, starLabel = black, "★"
+	}
+	drawButton(image.Rect(winW-pad-2*btn, 0, winW-pad-btn, h), starLabel, tb.star, starMat)
 	drawButton(image.Rect(winW-pad-btn, 0, winW-pad, h), "≡", tb.menu, black)
 
 	// URL field: a white box with the editor inside.
-	field := image.Rect(pad+2*btn+pad, pad, winW-pad-btn-pad, h-pad)
+	field := image.Rect(pad+2*btn+pad, pad, winW-pad-2*btn-pad, h-pad)
 	paint.FillShape(gtx.Ops, barBorder, clip.Rect(field).Op())
 	paint.FillShape(gtx.Ops, barField, clip.Rect(field.Inset(1)).Op())
 	{

@@ -1,0 +1,101 @@
+//go:build browser && asagao_js
+
+package viewer
+
+import (
+	"image"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/form"
+)
+
+// The bookmarks page's rename form is built by a click handler
+// (Issue #238). After the click and a relayout, the viewer must
+// still find its submit button and build the submission.
+func TestClickBuiltFormSubmit(t *testing.T) {
+	dir := t.TempDir()
+	page := filepath.Join(dir, "dyn2.html")
+	src := `<!DOCTYPE html><html><head><meta charset="utf-8"><title>dyn2</title></head>
+<body><div id="row"><button id="ren">Rename</button></div>
+<script>
+document.getElementById("ren").addEventListener("click", function () {
+  var row = document.getElementById("row");
+  var f = document.createElement("form");
+  f.setAttribute("method", "get");
+  f.setAttribute("action", "asagao:bookmarks");
+  var t = document.createElement("input");
+  t.setAttribute("type", "text");
+  t.setAttribute("name", "title");
+  t.setAttribute("value", "NewName");
+  var save = document.createElement("input");
+  save.setAttribute("type", "submit");
+  save.setAttribute("value", "Save");
+  f.appendChild(t);
+  f.appendChild(save);
+  row.appendChild(f);
+});
+</script></body></html>`
+	if err := os.WriteFile(page, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lp := loadLocation(page, "", -1)
+	if lp.err != nil {
+		t.Fatal(lp.err)
+	}
+	if lp.cleanup != nil {
+		defer lp.cleanup()
+	}
+
+	// Find the Rename button and click it through the session.
+	var ren *dom.Node
+	var walk func(n *dom.Node)
+	walk = func(n *dom.Node) {
+		if n.Attr["id"] == "ren" {
+			ren = n
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(lp.doc.DOM.Body)
+	if ren == nil {
+		t.Fatal("rename button not found")
+	}
+	lp.parsed.Session.DispatchClick(ren)
+
+	st := &browserState{}
+	st.page = lp
+	st.checks = form.NewState(lp.doc.DOM)
+	st.relayout()
+	if len(st.submits) != 2 {
+		t.Fatalf("submits = %d, want 2 (the Rename button is one too)", len(st.submits))
+	}
+	var btn *dom.Node
+	for _, s := range st.submits {
+		t.Logf("submit candidate: tag=%q type=%q rect=%v", s.ctrl.Node.Tag, s.ctrl.Node.Attr["type"], s.ctrl)
+		if s.ctrl.Node.Tag == "input" {
+			btn = s.ctrl.Node
+		}
+	}
+	if btn == nil {
+		t.Fatal("no input submit candidate")
+	}
+	owner := form.Owner(lp.doc.DOM, btn)
+	t.Logf("owner = %v, parent chain:", owner != nil)
+	for p := btn; p != nil; p = p.Parent {
+		t.Logf("  %q", p.Tag)
+	}
+	// Pretend we are the bookmarks page so the internal guard passes.
+	st.page.loc = bookmarksPageLoc
+	req, err := st.submitRequest(btn, image.Point{})
+	if err != nil {
+		t.Fatalf("submitRequest: %v", err)
+	}
+	t.Logf("req = %+v", req)
+	if req.URL == "" {
+		t.Fatalf("empty request URL")
+	}
+}
