@@ -65,7 +65,7 @@ b, strong { font-weight: bold }
 i, em, cite, dfn, var, address { font-style: italic }
 u, ins { text-decoration: underline }
 s, del, strike { text-decoration: line-through }
-sub, sup { font-size: 0.83em }
+small, sub, sup { font-size: 0.83em }
 rt { font-size: 0.5em }
 rp { display: none }
 mark { background-color: #ffff00; color: #000000 }
