@@ -344,26 +344,30 @@ func (g *navLoopGuard) allow(now time.Time) bool {
 // browserState is the mutable display state: the current page plus
 // navigation history.
 type browserState struct {
-	page        loadedPage
-	byPage      map[int][]*linkClick
-	hist        *nav.History
-	loading     bool
-	widgets     []*controlWidget
-	checks      *form.State
-	checkables  []*checkClick
-	submits     []*submitClick
-	buttons     []*btnClick
-	summaries   []*summaryClick
-	ranges      []*rangeWidget
-	rangeDrags  map[*dom.Node]*rangeDrag // ドラッグ状態。再レイアウトをまたいで残す
-	labels      []*labelClick
-	jobsLaidOut int64
-	selects     []*selectWidget
-	open        *selectWidget // ドロップダウンが開いている select。無ければ nil
-	rows        []*optionRow  // 開いているドロップダウンの行
-	dismiss     *gesture.Click
-	toolbar     *toolbarState
-	scriptNavMu sync.Mutex
+	page       loadedPage
+	byPage     map[int][]*linkClick
+	hist       *nav.History
+	loading    bool
+	widgets    []*controlWidget
+	checks     *form.State
+	checkables []*checkClick
+	submits    []*submitClick
+	buttons    []*btnClick
+	summaries  []*summaryClick
+	// frameActivated holds the elements a click already acted on in
+	// the current frame (links, labels, controls), reset before the
+	// click polls of every frame.
+	frameActivated map[*dom.Node]bool
+	ranges         []*rangeWidget
+	rangeDrags     map[*dom.Node]*rangeDrag // ドラッグ状態。再レイアウトをまたいで残す
+	labels         []*labelClick
+	jobsLaidOut    int64
+	selects        []*selectWidget
+	open           *selectWidget // ドロップダウンが開いている select。無ければ nil
+	rows           []*optionRow  // 開いているドロップダウンの行
+	dismiss        *gesture.Click
+	toolbar        *toolbarState
+	scriptNavMu    sync.Mutex
 	// scriptNavReq is the latest navigation requested by a page script.
 	// A newer request supersedes an older one that has not run yet, as
 	// in a browser; it is consumed by the frame loop when no load is in
@@ -851,6 +855,7 @@ func run(w *app.Window, first loadedPage) error {
 				}
 			}
 			// リンククリック処理
+			st.frameActivated = map[*dom.Node]bool{}
 			for _, c := range st.page.clicks {
 				for {
 					ev, ok := c.click.Update(gtx.Source)
@@ -860,6 +865,10 @@ func run(w *app.Window, first loadedPage) error {
 					if ev.Kind != gesture.KindClick {
 						continue
 					}
+					// preventDefault されてもリンクへのクリック自体は
+					// 起きているので、先に記録する（summary 内のリンクで
+					// 開閉してしまわないように）。
+					st.markActivated(c.link.Node)
 					if st.page.parsed != nil {
 						if _, prevented := st.page.parsed.Session.DispatchClick(c.link.Node); prevented {
 							fmt.Printf("JS: click on %q prevented\n", c.link.Href)
@@ -885,10 +894,12 @@ func run(w *app.Window, first loadedPage) error {
 			// checkbox / radio のクリック処理
 			st.pollChecks(gtx)
 			st.pollButtons(gtx)
+			// 送信で遷移するのは1フレームに1回まで。label が submit
+			// ボタンを包んでいる場合など、両方が同じクリックに
+			// 反応しても二重に遷移しない。
 			if req, ok := st.pollSubmits(gtx); ok {
 				navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
-			}
-			if req, ok := st.pollLabels(gtx); ok {
+			} else if req, ok := st.pollLabels(gtx); ok {
 				navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
 			}
 			st.pollSummaries(gtx)

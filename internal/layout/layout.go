@@ -104,6 +104,10 @@ type layouter struct {
 	// the current flow, for sibling margin collapsing. flow() saves and
 	// restores it so nested flows start with a clean state.
 	lastMB float64
+	// skip is a child flow() must not lay out in place: a fieldset's
+	// legend, which blockWH positions on the fieldset's top border
+	// itself. blockWH saves and restores it around the flow.
+	skip *dom.Node
 	// err is the first error from an iframe's document or a tripped limit.
 	err error
 	// floats are the floated boxes of the current block formatting context,
@@ -433,6 +437,59 @@ func (l *layouter) drawBorders(st *css.Style, bm boxm, x, y, w, h float64, rx, r
 	}
 }
 
+// firstLegendChild returns a fieldset's first legend element child, the
+// one the HTML rendering rules place on the fieldset's top border. Any
+// later legend is an ordinary block.
+func firstLegendChild(fieldset *dom.Node) *dom.Node {
+	for _, c := range fieldset.Children {
+		if !c.IsText() && c.Tag == "legend" {
+			return c
+		}
+	}
+	return nil
+}
+
+// measureLegend lays the legend out in a scratch pass at the fieldset's
+// content width to learn its height, and measures its text to learn how
+// much of the top border it interrupts: the gap starts at the legend's
+// left margin edge (x is the fieldset's content x) and spans the text
+// plus the legend's own padding and border.
+func (l *layouter) measureLegend(legend *dom.Node, st *css.Style, x, cw float64) (h, gapX, gapW float64) {
+	savedMB := l.lastMB
+	l.lastMB = 0
+	l.scratch(func() {
+		h = l.block(legend, st, x, 0, cw)
+	})
+	l.lastMB = savedMB
+	lbm := l.boxMetrics(st, cw)
+	gapX = x + lbm.m[css.Left]
+	gapW = lbm.hExtra()
+	face := l.face(st)
+	for _, r := range nodeText(legend) {
+		gapW += face.Advance(r, st.FontSize.Value)
+	}
+	return h, gapX, gapW
+}
+
+// drawFieldsetBorders draws a fieldset's borders with a gap in the top
+// border behind the legend: the other three sides (and the vertical
+// extents) come from drawBorders with the top width zeroed, then the top
+// border is emitted as the two segments outside [gapX, gapX+gapW].
+func (l *layouter) drawFieldsetBorders(st *css.Style, bm boxm, x, y, w, h, gapX, gapW float64) {
+	noTop := bm
+	noTop.b[css.Top] = 0
+	l.drawBorders(st, noTop, x, y, w, h, [4]float64{}, [4]float64{})
+	lw := bm.b[css.Top]
+	ly := y + lw/2
+	color, style := st.BorderColor[css.Top], st.BorderStyle[css.Top]
+	if gapX > x {
+		l.emitBorderLine(pHLine, x, ly, gapX-x, lw, color, style)
+	}
+	if end := gapX + gapW; end < x+w {
+		l.emitBorderLine(pHLine, end, ly, x+w-end, lw, color, style)
+	}
+}
+
 // emitBorderLine emits one border side centered on (x, y) with length n
 // along its axis (width for pHLine, height for pVLine). A double border of
 // width lw becomes two solid lines of lw/3, offset by lw/3 either side of the
@@ -511,9 +568,33 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	if st.Display == "list-item" {
 		l.marker = l.newMarker(n, st, cx)
 	}
+	// A fieldset's first legend child straddles the top border instead
+	// of taking an in-flow line inside it (the HTML rendering rules):
+	// the visible box starts halfway down the legend, the content
+	// starts below the legend, and the legend itself is laid out at the
+	// box's top after the flow. legendH is 0 when there is no legend.
+	var legend *dom.Node
+	var legendSt *css.Style
+	var legendH, legendGapX, legendGapW float64
+	boxTop := top
+	if n.Tag == "fieldset" && !isFlexDisplay(st.Display) {
+		if lg := firstLegendChild(n); lg != nil {
+			if lst := l.styles.Style(lg); lst.Display != "none" {
+				legend, legendSt = lg, lst
+				legendH, legendGapX, legendGapW = l.measureLegend(legend, legendSt, cx, contentW)
+				boxTop = top + legendH/2
+			}
+		}
+	}
 	var end float64
 	if isFlexDisplay(st.Display) {
 		end = l.flexContent(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW)
+	} else if legend != nil {
+		contentY := max(boxTop+bm.b[css.Top], top+legendH) + bm.p[css.Top]
+		prevSkip := l.skip
+		l.skip = legend
+		end = l.flow(n, st, cx, contentY, contentW)
+		l.skip = prevSkip
 	} else {
 		end = l.flow(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW)
 	}
@@ -534,9 +615,21 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 		bottom = top + *heightOverride
 	}
 
-	rx, ry := boxRadii(st, boxW, bottom-top)
-	l.finishBackground(n, st, colorSlot, imageSlot, boxX, top, boxW, bottom-top, bm, rx, ry)
-	l.drawBorders(st, bm, boxX, top, boxW, bottom-top, rx, ry)
+	rx, ry := boxRadii(st, boxW, bottom-boxTop)
+	l.finishBackground(n, st, colorSlot, imageSlot, boxX, boxTop, boxW, bottom-boxTop, bm, rx, ry)
+	if legend != nil && bm.b[css.Top] > 0 && !isRounded(rx, ry) {
+		l.drawFieldsetBorders(st, bm, boxX, boxTop, boxW, bottom-boxTop, legendGapX, legendGapW)
+	} else {
+		l.drawBorders(st, bm, boxX, boxTop, boxW, bottom-boxTop, rx, ry)
+	}
+	if legend != nil {
+		// The legend paints over the top border line; only its text
+		// width interrupts the border (see drawFieldsetBorders), even
+		// though the legend box itself spans the content width.
+		savedMB := l.lastMB
+		l.block(legend, legendSt, cx, top, contentW)
+		l.lastMB = savedMB
+	}
 	if n.Tag == "a" && n.Attr["href"] != "" && boxW > 0 && bottom-top > 0 {
 		l.emit(prim{kind: pLink, x: boxX, y: top, w: boxW, h: bottom - top, text: n.Attr["href"], node: n})
 	}
@@ -700,6 +793,9 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 	for _, c := range n.Children {
 		if c.IsText() {
 			run = append(run, c)
+			continue
+		}
+		if c == l.skip {
 			continue
 		}
 		cs := l.styles.Style(c)

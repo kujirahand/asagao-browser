@@ -157,6 +157,10 @@ func (st *browserState) pollChecks(gtx layout.Context) {
 			if ev.Kind != gesture.KindClick {
 				continue
 			}
+			// preventDefault されても部品へのクリック自体は起きて
+			// いるので、先に記録する（summary 内の部品で開閉して
+			// しまわないように）。
+			st.markActivated(c.ctrl.Node)
 			// JS の click を先に配送する。preventDefault されたら
 			// 既定動作（状態の切り替え）をしない。
 			if st.page.parsed != nil {
@@ -276,6 +280,7 @@ func (st *browserState) pollButtons(gtx layout.Context) {
 					fmt.Printf("JS CLICK button name=%q\n", c.ctrl.Node.Attr["name"])
 				}
 			}
+			st.markActivated(c.ctrl.Node)
 		}
 	}
 }
@@ -351,6 +356,32 @@ func toggleDetailsOpen(summary *dom.Node) (details *dom.Node, open bool) {
 	return details, true
 }
 
+// markActivated はこのフレームでクリック操作を受けた要素を記録します。
+// summary のような大きなクリック対象が、内側の要素へのクリックに
+// 反応してしまうのを防ぐために使います。
+func (st *browserState) markActivated(n *dom.Node) {
+	if n == nil {
+		return
+	}
+	if st.frameActivated == nil {
+		st.frameActivated = map[*dom.Node]bool{}
+	}
+	st.frameActivated[n] = true
+}
+
+// activatedInside は、このフレームで操作を受けた要素が n の内側に
+// あるかを返します。
+func (st *browserState) activatedInside(n *dom.Node) bool {
+	for a := range st.frameActivated {
+		for p := a; p != nil; p = p.Parent {
+			if p == n {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // pollSummaries はクリックされた summary の details を開閉し、再レイアウトします。
 func (st *browserState) pollSummaries(gtx layout.Context) {
 	for _, c := range st.summaries {
@@ -368,8 +399,16 @@ func (st *browserState) pollSummaries(gtx layout.Context) {
 					continue
 				}
 			}
+			// summary の中にある label やリンク、部品そのものが
+			// クリックされた場合は、そちらの操作が優先し開閉しない。
+			if st.activatedInside(c.ctrl.Node) {
+				continue
+			}
 			if d, open := toggleDetailsOpen(c.ctrl.Node); d != nil {
 				fmt.Printf("DETAILS open=%v\n", open)
+				if st.page.parsed != nil {
+					st.page.parsed.Session.DispatchToggle(d, !open)
+				}
 				st.relayout()
 				return // 再レイアウトでクリック対象が作り直された
 			}
@@ -431,11 +470,12 @@ func labelable(n *dom.Node) bool {
 	return false
 }
 
-// labelTarget は label が操作する部品を返します。for 属性があれば root の下で id が
-// 一致する要素（操作できる要素でなければ nil）、無ければ label の子孫で文書順に
-// 最初の操作できる要素です。無ければ nil を返します。
+// labelTarget は label が操作する部品を返します。for 属性があれば（空でも）
+// root の下で id が一致する要素だけが対象で、内包方式には切り替わりません
+// （HTML の仕様どおり）。for 属性が無ければ label の子孫で文書順に最初の
+// 操作できる要素です。無ければ nil を返します。
 func labelTarget(root, label *dom.Node) *dom.Node {
-	if id := label.Attr["for"]; id != "" {
+	if id, hasFor := label.Attr["for"]; hasFor {
 		var found *dom.Node
 		var walk func(n *dom.Node)
 		walk = func(n *dom.Node) {
@@ -446,7 +486,7 @@ func labelTarget(root, label *dom.Node) *dom.Node {
 				if c.IsText() {
 					continue
 				}
-				if c.Attr["id"] == id {
+				if v, ok := c.Attr["id"]; ok && v == id && id != "" {
 					found = c
 					return
 				}
@@ -494,6 +534,10 @@ func (st *browserState) pollLabels(gtx layout.Context) (netload.Request, bool) {
 			if ev.Kind != gesture.KindClick || found {
 				continue
 			}
+			// 対象がない・disabled な label でも、クリック自体は
+			// label へのものなので先に記録する（summary 内の label で
+			// 開閉してしまわないように）。
+			st.markActivated(c.label)
 			target := labelTarget(st.page.doc.DOM.Body, c.label)
 			if target == nil || form.Disabled(target) {
 				continue

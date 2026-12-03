@@ -63,6 +63,7 @@ type sessionImpl interface {
 	dispatchClick(n *dom.Node) (ran, prevented bool)
 	dispatchSubmit(n *dom.Node) bool
 	dispatchEvent(typ string, n *dom.Node) (ran, prevented bool)
+	dispatchToggle(n *dom.Node, wasOpen bool)
 	close()
 	setOnJobDone(f func())
 	setOnNavigate(f func(url string, replace, reload bool))
@@ -151,6 +152,15 @@ func (s *Session) DispatchSubmit(n *dom.Node) bool { return s.impl.dispatchSubmi
 // called preventDefault.
 func (s *Session) DispatchEvent(typ string, n *dom.Node) (ran, prevented bool) {
 	return s.impl.dispatchEvent(typ, n)
+}
+
+// DispatchToggle fires a toggle event at n, a details or dialog the host
+// itself toggled (for example a summary click in the viewer), carrying
+// oldState and newState derived from wasOpen, the state before the
+// change. Unlike the Dispatch methods above it does not wait: the host
+// has already applied the change.
+func (s *Session) DispatchToggle(n *dom.Node, wasOpen bool) {
+	s.impl.dispatchToggle(n, wasOpen)
 }
 
 // Close stops the loop and discards all timers; a timer that has not yet
