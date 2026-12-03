@@ -14,8 +14,8 @@ Development tasks use the [just](https://github.com/casey/just) task runner. Run
 just test             # runs go test ./...
 just check            # runs vet, test, and the dependency check
 just make             # downloads IPAex fonts if needed, then builds the asagao command
-just build            # builds the JavaScript-enabled asagao command as bin/asagao
-just build_nojs       # builds the asagao command without JavaScript as bin/asagao
+just build            # builds the JavaScript-enabled asagao command as bin/asagao (bin/asagao.exe on Windows)
+just build_nojs       # builds the asagao command without JavaScript as bin/asagao (bin/asagao.exe on Windows)
 just test-html5lib    # runs the html5lib-tests conformance suites (not part of test or check)
 just vet-browser      # vets the browser build (requires GUI platform libraries)
 just fonts            # downloads IPAex fonts into fonts/ if they are not already present

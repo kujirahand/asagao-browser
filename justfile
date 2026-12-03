@@ -16,17 +16,17 @@ test-html5lib:
 build:
     mkdir -p bin
     # asagao コマンド（browser / render / lint を 1 本に統合）
-    go build -tags 'novulkan browser asagao_js' -o bin/asagao ./cmd/asagao
+    go build -tags 'novulkan browser asagao_js' -o bin/ ./cmd/asagao
 
 # アサガオブラウザ本体を全部入り + WebSocket（asagao_websocket タグ）でビルド
 build_websocket:
     mkdir -p bin
-    go build -tags 'novulkan browser asagao_js asagao_websocket' -o bin/asagao ./cmd/asagao
+    go build -tags 'novulkan browser asagao_js asagao_websocket' -o bin/ ./cmd/asagao
 
 # アサガオブラウザ本体を JavaScript なしでビルド
 build_nojs:
     mkdir -p bin
-    go build -tags 'novulkan browser' -o bin/asagao ./cmd/asagao
+    go build -tags 'novulkan browser' -o bin/ ./cmd/asagao
 
 # ブラウザ本体の vet（通常の check ではタグの外にあるため、GUI のプラットフォームライブラリがある環境で別途確認する）
 vet-browser:
