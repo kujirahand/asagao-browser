@@ -132,6 +132,12 @@ func effectiveFormat(format, output string) string {
 }
 
 func isMarkdown(input string) bool {
+	if isURL(input) {
+		// netload already converts a Markdown URL to HTML (with the
+		// default Markdown stylesheet), so a URL is never a Markdown
+		// input here; treating it as one would convert it twice.
+		return false
+	}
 	switch strings.ToLower(path.Ext(filepath.ToSlash(input))) {
 	case ".md", ".markdown":
 		return true
@@ -144,7 +150,8 @@ func isMarkdown(input string) bool {
 //
 //   - text, dom and json always go to the headless renderer.
 //   - pdf (by -format or by a .pdf output name) goes to the paged converter:
-//     mdcmd for Markdown inputs, htmlcmd otherwise.
+//     mdcmd for Markdown inputs, htmlcmd otherwise. A URL input always
+//     goes to htmlcmd, even when its path ends in .md (see isMarkdown).
 //   - png and svg go to the headless renderer, unless -paged asks for one
 //     picture per page; then they go to the paged converter.
 //   - With neither -format nor a recognised -o, the headless renderer decides.
@@ -181,9 +188,6 @@ func renderPipeline(args []string) (renderPlan, error) {
 	}
 	md := 0
 	for _, in := range inputs {
-		if isURL(in) {
-			return renderPlan{}, fmt.Errorf("%s: URL input is only supported for png, svg, text, dom and json output (without -paged)", in)
-		}
 		if isMarkdown(in) {
 			md++
 		}

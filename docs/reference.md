@@ -676,16 +676,18 @@ Functions: `Convert(src []byte, w io.Writer, opts *Options) error` and `ConvertF
 asagao render [flags] [input.html ... | -]
 asagao render [flags] -e '<html>'
 asagao render [flags] [input.md ... | -]
+asagao render [flags] [https://... ]
 ```
 
 The paged conversion of `asagao render` (PDF output, or PNG/SVG with
 `-paged`) takes the flags below; the input kind is chosen by extension
-(`.md` / `.markdown` for Markdown, anything else for HTML).
+(`.md` / `.markdown` for Markdown, anything else for HTML). An input may
+also be an `http`/`https` URL (see "URL inputs" below).
 
 | Flag | Default | Meaning |
 |---|---|---|
 | `-e` | none | Inline HTML. Cannot be combined with stdin or input files. |
-| `-o` | input name with `.pdf` (`output.pdf` for stdin and `-e`) | Output path, existing directory, or `-` for stdout. |
+| `-o` | input name with `.pdf` (`output.pdf` for stdin and `-e`; for a URL, its last path segment with `.pdf`, or `index.pdf`) | Output path, existing directory, or `-` for stdout. |
 | `-page-size` | `A4` | Named size from the table under "Page box (`@page`)": `A3`, `A4`, `A5`, `A6`, `B4`, `B5`, `B6` (JIS), `Letter`, `Legal`, `Tabloid`, `Executive`. The default is not explicit. Omitting the flag lets an `@page` `size` apply; passing the flag, including `-page-size A4`, overrides `@page`. |
 | `-repeat-thead` | `true` | Repeat table headings on continuation pages; set to `false` to disable. |
 | `-page-width` | `0` | Page width in millimetres (`Options.PageWidth`). Overrides the width of `-page-size` and of `@page`; `0` keeps the named size. Must be positive. |
@@ -714,3 +716,5 @@ The paged conversion of `asagao render` (PDF output, or PNG/SVG with
 `asagao render` collects the font directories and passes them as `Options.FontDirs`, in this order: `-font-dirs`, then the environment variable `HTML2PDF_FONT_DIRS` (the OS path list format: `:` on Unix, `;` on Windows), then the operating system's font directories. Directories collected earlier take priority, and a repeated directory keeps its first position. `-font-dirs` no longer replaces the standard directories; it adds directories that are searched first. With `-verbose`, each directory is printed before conversion as `font dir [flag|env|os]: <path>`, and each resolved font after conversion as `font: <family or (default)> (bold) -> <path>`.
 
 `asagao render` sets `BaseDir` to the input file's directory, or the current directory for stdin and `-e`. `PageWidth` and `PageHeight` are set from `-page-width` and `-page-height`, converted from millimetres to points. Flags may appear before or after the input file.
+
+**URL inputs.** An `http`/`https` URL can be given wherever a file input can, for PDF output and for paged PNG/SVG alike: `asagao render -format pdf https://example.com/page.html` and `asagao render -o out.pdf https://example.com/page.html` both work. The page is fetched with the same loader as the headless renderer (persistent cookies and HTTP cache included), redirects are followed, and the page and its subresources are localized to temporary files first, so relative stylesheets and images resolve exactly as they do for the headless renderer; a subresource that cannot be fetched is reported on standard error as `RESOURCE FAILED <url>` and renders as missing. The conversion itself is the paged one, so JavaScript is not run. A URL whose path ends in `.md` / `.markdown`, or that is served as `text/markdown`, is converted from Markdown to HTML (with the default Markdown stylesheet) by the loader and then converted as HTML; the Markdown-only `-css` flag does not apply to URL inputs, and a local Markdown file and a URL cannot be mixed in one command. A URL that does not return an HTML document (for example a standalone image) is an error in the paged conversion. Several URLs, or URLs mixed with local HTML files, follow the same batch rules as files.
