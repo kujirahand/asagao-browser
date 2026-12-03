@@ -103,10 +103,10 @@
 | カテゴリ | 未実装プロパティ・値 |
 |---|---|
 | ポジショニング | `position`（`relative` / `absolute` / `fixed` / `sticky`）, `top`, `right`, `bottom`, `left`, `z-index` |
-| `display` の未対応値 | `inline-block`, `flex`, `inline-flex`, `grid`, `inline-grid`, `contents`, `flow-root`, `table-column`, `table-column-group`, `table-header-group`, `table-footer-group`（いずれもインライン扱い） |
-| Flexbox | `flex`, `flex-direction`, `flex-wrap`, `flex-flow`, `flex-grow`, `flex-shrink`, `flex-basis`, `order` |
+| `display` の未対応値 | `inline-block`, `inline-table`, `grid`, `inline-grid`, `contents`, `flow-root`, `table-column`, `table-column-group`, `table-header-group`, `table-footer-group`（いずれもインライン扱い。`flex` と `inline-flex` は対応済み） |
+| Flexbox | `flex-flow`, `order`（`flex` ショートハンドを含む他の flex プロパティは対応済み） |
 | CSS Grid | `grid`, `grid-template`, `grid-template-columns`, `grid-template-rows`, `grid-template-areas`, `grid-auto-columns`, `grid-auto-rows`, `grid-auto-flow`, `grid-column`, `grid-column-start`, `grid-column-end`, `grid-row`, `grid-row-start`, `grid-row-end`, `grid-area` |
-| ボックス整列・間隔 | `justify-content`, `justify-items`, `justify-self`, `align-content`, `align-items`, `align-self`, `place-content`, `place-items`, `place-self`, `gap`, `row-gap`, `column-gap` |
+| ボックス整列・間隔 | `justify-items`, `justify-self`, `align-content`, `place-content`, `place-items`, `place-self`（`justify-content`, `align-items`, `align-self`, `gap`, `row-gap`, `column-gap` は対応済み） |
 | マルチカラム | `columns`, `column-count`, `column-width`, `column-rule`, `column-rule-width`, `column-rule-style`, `column-rule-color`, `column-span`, `column-fill` |
 
 ### フォント・テキスト・書字方向

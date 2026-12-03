@@ -103,10 +103,10 @@ The authoritative list of supported properties is in `internal/css/supported.go`
 | Category | Unsupported properties / values |
 |---|---|
 | Positioning | `position` (`relative`, `absolute`, `fixed`, `sticky`), `top`, `right`, `bottom`, `left`, `z-index` |
-| Unsupported `display` values | `inline-block`, `flex`, `inline-flex`, `grid`, `inline-grid`, `contents`, `flow-root`, `table-column`, `table-column-group`, `table-header-group`, `table-footer-group` (all treated as inline) |
-| Flexbox | `flex`, `flex-direction`, `flex-wrap`, `flex-flow`, `flex-grow`, `flex-shrink`, `flex-basis`, `order` |
+| Unsupported `display` values | `inline-block`, `inline-table`, `grid`, `inline-grid`, `contents`, `flow-root`, `table-column`, `table-column-group`, `table-header-group`, `table-footer-group` (all treated as inline; `flex` and `inline-flex` are supported) |
+| Flexbox | `flex-flow`, `order` (the other flex properties, including the `flex` shorthand, are supported) |
 | CSS Grid | `grid`, `grid-template`, `grid-template-columns`, `grid-template-rows`, `grid-template-areas`, `grid-auto-columns`, `grid-auto-rows`, `grid-auto-flow`, `grid-column`, `grid-column-start`, `grid-column-end`, `grid-row`, `grid-row-start`, `grid-row-end`, `grid-area` |
-| Box alignment and gaps | `justify-content`, `justify-items`, `justify-self`, `align-content`, `align-items`, `align-self`, `place-content`, `place-items`, `place-self`, `gap`, `row-gap`, `column-gap` |
+| Box alignment and gaps | `justify-items`, `justify-self`, `align-content`, `place-content`, `place-items`, `place-self` (`justify-content`, `align-items`, `align-self`, `gap`, `row-gap` and `column-gap` are supported) |
 | Multi-column | `columns`, `column-count`, `column-width`, `column-rule`, `column-rule-width`, `column-rule-style`, `column-rule-color`, `column-span`, `column-fill` |
 
 ### Fonts, text, and writing modes
