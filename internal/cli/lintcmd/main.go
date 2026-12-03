@@ -2,7 +2,9 @@
 // stylesheets and SVG images can be shown correctly by asagao. Inputs are
 // local files or http/https URLs. It prints the findings as text or JSON and
 // returns exit code 1 when there is an error (or, with -strict, a warning), so
-// it can gate a CI job.
+// it can gate a CI job. A rule configuration file (-config, or
+// .asagaolint.json in the current directory) can turn rules off or change
+// their severity.
 package lintcmd
 
 import (
@@ -47,9 +49,10 @@ func Run(args []string, stdout, stderr io.Writer) int {
 
 // config is the parsed command line.
 type config struct {
-	format string
-	strict bool
-	inputs []string
+	format  string
+	strict  bool
+	cfgPath string
+	inputs  []string
 }
 
 // reorderArgs moves flags (and their values) in front of the positional
@@ -69,7 +72,7 @@ func reorderArgs(args []string) []string {
 		}
 		flags = append(flags, a)
 		name := strings.TrimLeft(a, "-")
-		if !strings.Contains(name, "=") && name == "format" && i+1 < len(args) {
+		if !strings.Contains(name, "=") && (name == "format" || name == "config") && i+1 < len(args) {
 			i++
 			flags = append(flags, args[i])
 		}
@@ -84,6 +87,7 @@ func parseArgs(args []string, stderr io.Writer) (*config, error) {
 	c := &config{}
 	fs.StringVar(&c.format, "format", "text", "output format: text or json")
 	fs.BoolVar(&c.strict, "strict", false, "exit 1 on warnings too, not only on errors")
+	fs.StringVar(&c.cfgPath, "config", "", "rule configuration file (default: .asagaolint.json in the current directory, when present)")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: asagao lint [flags] input...")
 		fmt.Fprintln(stderr, "input is a local .html, .css or .svg file or an http/https URL.")
@@ -244,6 +248,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "asagao lint: %v\n", err)
 		return exitUsage
 	}
+	cfg, cfgName, err := loadRuleConfig(c.cfgPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "asagao lint: %v\n", err)
+		return exitUsage
+	}
+	if cfgName != "" {
+		fmt.Fprintf(stderr, "asagao lint: config %s\n", cfgName)
+	}
 	var loader *netload.Loader
 	getLoader := func() *netload.Loader {
 		if loader == nil {
@@ -258,6 +270,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if loader != nil {
 		netload.FlushPending(loader.Client)
 	}
+	all = cfg.Apply(all)
 	errs, warns := count(all)
 	if c.format == "json" {
 		if err := writeJSON(stdout, all, errs, warns); err != nil {
@@ -268,5 +281,26 @@ func run(args []string, stdout, stderr io.Writer) int {
 		writeText(stdout, all)
 		fmt.Fprintf(stderr, "asagao lint: %d errors, %d warnings\n", errs, warns)
 	}
-	return exitCode(errs, warns, c.strict)
+	return exitCode(errs, warns, c.strict || cfg.Strict)
+}
+
+// loadRuleConfig reads the -config file, or .asagaolint.json in the
+// current directory when one exists and no file was named. A named
+// file that cannot be read or parsed is an error; a missing default
+// file is not. The second result is the file used, "" for none.
+func loadRuleConfig(path string) (lint.Config, string, error) {
+	if path == "" {
+		if _, err := os.Stat(".asagaolint.json"); err != nil {
+			if os.IsNotExist(err) {
+				return lint.Config{}, "", nil
+			}
+			return lint.Config{}, "", err
+		}
+		path = ".asagaolint.json"
+	}
+	cfg, err := lint.LoadConfig(path)
+	if err != nil {
+		return lint.Config{}, "", err
+	}
+	return cfg, path, nil
 }

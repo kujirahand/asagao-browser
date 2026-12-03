@@ -143,3 +143,42 @@ func TestRun(t *testing.T) {
 		t.Fatalf("empty json: %s", out)
 	}
 }
+
+func TestRunConfig(t *testing.T) {
+	dir := t.TempDir()
+	warnCSS := write(t, dir, "warn.css", "p { letter-spacing: 2px }")
+	writeCfg := func(text string) string {
+		p := filepath.Join(dir, "cfg.json")
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	run1 := func(args ...string) (int, string, string) {
+		var out, errb bytes.Buffer
+		code := run(args, &out, &errb)
+		return code, out.String(), errb.String()
+	}
+	// A rule upgraded to error fails the run without -strict.
+	if code, out, _ := run1("-config", writeCfg(`{"rules": {"css-property": "error"}}`), warnCSS); code != 1 || !strings.Contains(out, ": error css-property ") {
+		t.Fatalf("upgrade: %d %q", code, out)
+	}
+	// A rule turned off leaves no findings.
+	if code, out, errs := run1("-config", writeCfg(`{"rules": {"css-property": "off"}}`), warnCSS); code != 0 || out != "" || !strings.Contains(errs, "0 errors, 0 warnings") {
+		t.Fatalf("off: %d %q %q", code, out, errs)
+	}
+	// strict in the config fails on warnings.
+	if code, _, _ := run1("-config", writeCfg(`{"strict": true}`), warnCSS); code != 1 {
+		t.Fatalf("config strict: %d", code)
+	}
+	// A named config that cannot be read is a usage error.
+	if code, _, _ := run1("-config", filepath.Join(dir, "missing.json"), warnCSS); code != 2 {
+		t.Fatalf("missing config: %d", code)
+	}
+	// Discovery: .asagaolint.json in the working directory applies.
+	write(t, dir, ".asagaolint.json", `{"rules": {"css-property": "off"}}`)
+	t.Chdir(dir)
+	if code, out, _ := run1(warnCSS); code != 0 || out != "" {
+		t.Fatalf("discovery: %d %q", code, out)
+	}
+}

@@ -476,7 +476,7 @@ PDF links use one rectangle per line. Block IDs target the top of the box; inlin
 ### Linting (`asagao lint`)
 
 ```
-asagao lint [-format text|json] [-strict] input...
+asagao lint [-format text|json] [-strict] [-config file] input...
 ```
 
 `asagao lint` checks whether pages, stylesheets and SVG images can be shown correctly by asagao-browser. It reuses the warning collection described above: an HTML input goes through the same parse, cascade and layout path as the viewer (screen media, A4 width, continuous layout), and every warning becomes a finding. It is part of the single `asagao` command (`just build` builds it as `bin/asagao`); lint works in every build, with or without build tags.
@@ -486,8 +486,9 @@ asagao lint [-format text|json] [-strict] input...
 - **Text output (default).** One line per finding, `file[:line]: severity code message`, with ` (xN)` appended when `count` is 2 or more. The summary goes to standard error, for example `asagao lint: 2 errors, 3 warnings`.
 - **JSON output.** `{"findings":[...],"errors":E,"warnings":W}` on standard output.
 - **Exit codes.** `0` when there is no error; `1` when there is at least one error, or at least one warning with `-strict`; `2` for a usage error (no input, unknown flag, invalid `-format`).
+- **Configuration.** A JSON rule configuration can turn rules off or change their severity: `{"strict": false, "rules": {"css-property": "error", "svg-text": "off"}}`. Each rule is named by its finding code and set to `off`, `warning` or `error`; `strict` behaves like the flag. The file is named with `-config`, or read from `.asagaolint.json` in the current directory when one is present (the file used is reported on standard error). A named file that cannot be read or parsed is a usage error (exit 2), and so is a configuration naming an unknown field or rule code.
 - **Source positions.** `line` is the source line of a finding's first occurrence where it can be recovered: SVG findings point at their element, `html-attribute` and image findings at the element they concern, and CSS findings at the first declaration of the property (in a `<style>` block, an inline style, or the stylesheet itself for a CSS input). Warnings that cannot be tied to a place (for example from linked stylesheets or the UA sheet, and `image-decode-budget`, which concerns the document as a whole) keep `line` 0, meaning unknown. `col` is always 0 (unknown).
-- **Out of scope.** JavaScript is not run (the page is checked as written, not after its scripts ran), and SARIF output is not supported. Configuration files and structural checks such as duplicate IDs are not implemented either.
+- **Out of scope.** JavaScript is not run (the page is checked as written, not after its scripts ran), and SARIF output is not supported. Structural checks such as duplicate IDs are not implemented either.
 
 ### Querying elements (`asagao query`)
 
