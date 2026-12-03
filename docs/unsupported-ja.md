@@ -93,7 +93,7 @@
 | カテゴリ | 未実装プロパティ |
 |---|---|
 | ボックス計算・サイズ制約 | `box-sizing`, `min-width`, `max-width`, `min-height`, `max-height`, `aspect-ratio` |
-| 高さ（制限付き） | `height`（`img`、`iframe`、表セルの最小行高では有効だが、通常ブロックでは無視される） |
+| 高さ（制限付き） | `height`（通常ブロックでは内容ボックスの最小の高さとして、`img`、`iframe`、表セルの最小行高では有効。パーセント指定は包含ブロックの高さを追跡していないため auto 扱いになり、内容が height より高くても切り取られない） |
 | はみ出し・クリップ | `overflow`, `overflow-x`, `overflow-y`, `overflow-clip-margin`, `clip`, `clip-path`, `resize` |
 | 封じ込め | `contain`, `content-visibility` |
 | 論理プロパティ | `inline-size`, `block-size`, `min-inline-size`, `max-inline-size`, `min-block-size`, `max-block-size`, `margin-inline`, `margin-inline-start`, `margin-inline-end`, `margin-block`, `margin-block-start`, `margin-block-end`, `padding-inline`, `padding-inline-start`, `padding-inline-end`, `padding-block`, `padding-block-start`, `padding-block-end`, `inset-inline`, `inset-block`, `border-inline-*`, `border-block-*`, `border-start-start-radius` 等 |
