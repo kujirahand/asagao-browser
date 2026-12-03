@@ -73,5 +73,6 @@ The layout engine collapses all whitespace (including newlines) and has no white
 - PDF links support `http`, `https`, `mailto`, and same-document fragments; other schemes are ignored.
 - Long code lines wrap like normal text.
 - Raw HTML in the source is passed through (goldmark runs with unsafe rendering enabled). Only convert Markdown you trust.
+- One exception to the raw-HTML passthrough: a `<title>` tag in the body text is escaped and shown as literal text. A title element is never displayed, and its content is read as raw text up to `</title>`, so a bare `<title>` mentioned in prose (without backticks) would otherwise swallow the whole rest of the document and nothing after it would be rendered (Issue #260).
 
 PDF bookmarks are enabled by default (`-bookmarks=false` disables them). `-title`, `-author`, and `-subject` override metadata. If no title is specified and the generated HTML has no `<title>`, the first nonempty `h1` supplies the title. PNG output ignores these PDF features.
