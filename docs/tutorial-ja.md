@@ -2,11 +2,11 @@
 
 [English](tutorial.md)
 
-まずは CLI で、HTML ファイルを 1 つ PDF に変換してみます。
+`asagao` コマンドは、小さな Web ブラウザと、HTML から PDF への変換器と、ページのスクレイピング道具が 1 つになったものです。このチュートリアルでは、よく使う 4 つのこと（ブラウザでページを開く、ページを PDF で保存する、画面キャプチャを取る、ページからデータを取り出す）を順に試します。
 
-## 1. インストールする
+## 1. インストール
 
-Linux・macOS・Windows 向けのビルド済みバイナリは [GitHub Releases ページ](https://github.com/kujirahand/asagao-browser/releases)にあります。コマンドラインから最新リリースをインストールするには、次のとおりです。
+Linux / macOS / Windows 向けのビルド済みバイナリが [GitHub Releases ページ](https://github.com/kujirahand/asagao-browser/releases) にあります。コマンドラインから最新リリースをインストールするには:
 
 ```sh
 # Linux / macOS
@@ -18,21 +18,47 @@ curl -fsSL https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scri
 irm https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.ps1 | iex
 ```
 
-バイナリは署名されていないため、ブラウザでダウンロードすると OS にブロックされます（Gatekeeper / SmartScreen）。これらのスクリプトでインストールすればブロックを避けられ、インストール前に SHA-256 チェックサムも検証します。ソースからビルドする場合は次のとおりです（Go と [just](https://github.com/casey/just) が必要です）。
+バイナリは署名されていないため、ブラウザでダウンロードすると OS にブロックされます（Gatekeeper / SmartScreen）。このスクリプトで入れるとそれを避けられ、インストール前に SHA-256 チェックサムも検証します。
+
+知っておくべきことが 1 つあります。ビルドには 2 種類あります。上のインストーラで入るのは **CLI ビルド**（`render`、`lint`、`query`。このチュートリアルの大半はこちら）です。ブラウザのウィンドウ（2 節）と JavaScript には **ブラウザビルド** が要ります。同じ Releases ページから自分の環境向けの `asagao-browser_...` アーカイブをダウンロードするか、ソースからビルドしてください。
+
+ソースからビルドするには Go と [just](https://github.com/casey/just) が必要です（GUI 部分には環境ごとのライブラリが要ります。[開発ガイド](development-ja.md) をご覧ください）:
 
 ```sh
 git clone https://github.com/kujirahand/asagao-browser.git
 cd asagao-browser
-just build   # bin/asagao ができます
+just build   # フルビルドが bin/asagao にできます
 ```
 
-## 2. HTML ファイルを作る
+ソースビルドは `PATH` に入らないので、ソースからビルドした場合は、このチュートリアル後半の `asagao` を `./bin/asagao` と読み替えてください。どちらの場合も、入ったかどうか確認しましょう:
 
-`hello.html` という名前で、次の内容のファイルを作ります。見出し・段落・箇条書き・表と、`<style>` での見た目の指定を含む、最小の例です。
+```sh
+asagao version
+```
+
+## 2. ブラウザでページを開く
+
+この節にはブラウザビルドが必要です（1 節をご覧ください）。`asagao browser` に URL を渡すと、ブラウザのウィンドウでページが開きます:
+
+```sh
+asagao browser https://example.com
+```
+
+ローカルの HTML ファイルも開けます。URL の代わりにパスを渡してください。たとえば、次の節で作る `hello.html` も同じように開けます:
+
+```sh
+asagao browser hello.html
+```
+
+リンクはクリックでき、Alt+Left で戻れます。普通のブラウザと同じです。変換やスクレイピングの前に、アサガオ自身ではどう表示されるかを確かめる一番手早い方法でもあります。
+
+## 3. HTML を PDF で保存する
+
+まず、次の内容で `hello.html` というファイルを作ります。見出し、段落、リスト、表と、`<style>` 要素によるスタイルを含む最小の例です。
 
 ```html
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <style>
@@ -43,63 +69,123 @@ just build   # bin/asagao ができます
 </style>
 </head>
 <body>
-<h1>はじめての PDF</h1>
-<p>これは asagao で作った PDF です。日本語もそのまま表示できます。</p>
+<h1>My first PDF</h1>
+<p>This PDF was made with asagao. Japanese text such as こんにちは works as-is, too.</p>
 <ul>
-  <li>見出しと段落</li>
-  <li>箇条書き</li>
-  <li>表</li>
+  <li>Headings and paragraphs</li>
+  <li>Lists</li>
+  <li>Tables</li>
 </ul>
 <table>
-  <tr><th>項目</th><th>内容</th></tr>
-  <tr><td>ページサイズ</td><td>A4</td></tr>
-  <tr><td>フォント</td><td>自動で選ばれます</td></tr>
+  <tr><th>Item</th><th>Value</th></tr>
+  <tr><td>Page size</td><td>A4</td></tr>
+  <tr><td>Font</td><td>Chosen automatically</td></tr>
 </table>
 </body>
 </html>
 ```
 
-## 3. PDF に変換する
+変換します:
 
 ```sh
 asagao render -format pdf hello.html
 ```
 
-同じフォルダに `hello.pdf` ができます。開いてみると、見出しが青く大きくなり、表に罫線が引かれた PDF になっているはずです。
+同じフォルダに `hello.pdf` ができます。開くと、大きな青い見出しと罫線つきの表のある PDF になっているはずです。
 
-出力先やページ設定を変えたいときは、オプションを指定します。
+出力ファイルやページ設定を変えるにはオプションを渡します:
 
 ```sh
-asagao render -o out.pdf -page-size A4 -margin 48 hello.html   # 出力先と余白を指定
-asagao render -format pdf -scale 0.95 hello.html                            # 全体を 95% に縮小
-asagao render -format pdf -footer "{page} / {pages}" hello.html             # フッターにページ番号
+asagao render -o out.pdf -page-size A4 -margin 48 hello.html   # 出力ファイルと余白（余白の単位はポイント）
+asagao render -format pdf -scale 0.95 hello.html                # 全体を 95% に縮小
+asagao render -format pdf -footer "{page} / {pages}" hello.html # フッターにページ番号
 ```
 
-パイプを使って標準出力に PDF を書き出すこともできます。
+Linux と macOS では、標準入力から読み、PDF を標準出力へ書くこともできます:
 
 ```sh
 cat hello.html | asagao render -format pdf -o - > hello.pdf
 ```
 
-## 4. 次のステップ
+（Windows ではパイプではなく `-o hello.pdf` でファイルに書いてください。）
 
-- 見た目を変える: `<style>` の中身を変えます。使える HTML 要素と CSS は [reference-ja.md](reference-ja.md) に一覧があります
-- 改ページする: 次のページを始めたい位置に `<page-break></page-break>` を置きます（例: `<p>Page 1</p><page-break></page-break><p>Page 2</p>`）。先頭・末尾・連続した `<page-break>` で空白ページはできません
-- Go のプログラムから使う: [ライブラリガイド](library-ja.md)を見てください
-- [examples/](../examples/) に日本語と英語の HTML・Markdown サンプルがあります。
+知っておくとよいことが 2 つあります。Markdown ファイルも同じように変換できます（`asagao render -format pdf notes.md`）。そして PDF 変換の入力はローカルファイルだけです。Web ページを保存したい場合は、画面キャプチャを取る（次の節）か、先にページをファイルへ保存してください。
 
-## ブラウザで Web ページを開く
+## 4. 画面キャプチャを取る
 
-リポジトリのルートで `just build` を実行してブラウザをビルドします。実行ファイルの最初の引数に URL を渡すと、そのページがブラウザのウィンドウで開きます。
+`-format pdf` を付けない `asagao render` は、ウィンドウを開かずにページを描画します（ヘッドレス）。`-format png` で、ページの見た目をそのまま保存できます。入力は URL でも構いません:
 
 ```sh
-just build
-./bin/asagao browser https://example.com
+asagao render -format png https://api.aoikujira.com/ip/ -o ip.png
 ```
 
-ローカルの HTML ファイルを開くには、URL の代わりにファイルのパスを渡します。
+クジラ Web API の IP 情報ページの PNG が保存されます。ローカルファイルでも同じです。便利なオプションが 2 つあります:
 
 ```sh
-# Show local HTML file
-./bin/asagao browser sample/sample.html
+asagao render -format png -scale 1 hello.html   # scale 1 は画面解像度、既定の 2 の方が鮮明です
+asagao render -format text https://example.com   # 画像ではなく、ページをプレーンテキストで example.txt へ
 ```
+
+他の形式には `svg`（描画命令としてのベクター）、`dom`（パースした文書ツリー）、`json`（描画アイテムすべてと位置）があります。詳しくは[リファレンス](reference-ja.md)をご覧ください。
+
+## 5. ページからデータを取り出す（スクレイピング）
+
+`asagao query` は、CSS セレクタに一致する要素を取り出して JSON で出力します。各一致について、タグ、属性、テキスト、位置が得られます。つまりスクレイピングの道具になります。ページを指定し、欲しいものを `querySelector` で使うセレクタの書き方で指定すれば（対応範囲は[リファレンス](reference-ja.md#要素の抽出asagao-query)に一覧があります）、あとは JSON を好きな道具で処理するだけです。
+
+### 表を取り出す
+
+3 節の `hello.html` にある表を使います。行を選ぶセレクタ 1 つで取り出せます:
+
+```sh
+asagao query "table tr" hello.html
+```
+
+```json
+{
+  "selector": "table tr",
+  "input": "hello.html",
+  "count": 3,
+  "matches": [
+    {"index": 0, "tag": "tr", "text": "Item Value", "html": "<tr><th>Item</th><th>Value</th></tr>", "line": 16, "path": "/html/body/table[1]/tbody[1]/tr[1]", "box": {"page": 0, "x": 55.58, "y": 111.3, "width": 130.58, "height": 12}},
+    {"index": 1, "tag": "tr", "text": "Page size A4", "html": "<tr><td>Page size</td><td>A4</td></tr>", "line": 17, "path": "/html/body/table[1]/tbody[1]/tr[2]", "box": {"page": 0, "x": 43.5, "y": 130.8, "width": 79.18, "height": 12}}
+  ]
+}
+```
+
+（ここでは一致を 1 件省いています。各一致には `id`、`class`、すべての `attributes` も含まれます。）`text` フィールドは空白を畳んだ行のテキストなので、表が行のリストになって、そのまま分割して使えます。結果は `-o` でファイルに保存できます。終了コードにも注目してください。一致があれば `0`、無ければ `1` で、スクリプトから判定できます。
+
+### 実在のページからリンクを取り出す: クジラ Web API
+
+同じコマンドは URL でも使えます。[クジラ Web API](https://api.aoikujira.com/) は小さな公開 API の集まりで、その [IP 情報ページ](https://api.aoikujira.com/ip/) では、接続元の IP アドレスやホスト名、ブラウザを返す API が説明されています。エンドポイントの URL はページ内にリンクとして書かれているので、リンクを全部取り出してみます:
+
+```sh
+asagao query "a" https://api.aoikujira.com/ip/
+```
+
+一致の中に、エンドポイントへのリンクが 3 つ見つかります（それぞれ `attributes` に `href` が入っています）:
+
+```
+http://api.aoikujira.com/ip/xml
+http://api.aoikujira.com/ip/json
+http://api.aoikujira.com/ip/ini
+```
+
+JSON の方を呼ぶと、API が接続情報を JSON で返します。値は接続元自身のものなので、手元で実行するとこの例とは異なる値が返ります（形式の例として見てください）:
+
+```sh
+curl https://api.aoikujira.com/ip/json
+```
+
+```json
+{"REMOTE_ADDR": "203.0.113.10", "REMOTE_HOST": "…", "HTTP_USER_AGENT": "curl/8.5.0", "FORMAT": "json"}
+```
+
+覚えておきたいパターンはこれです。ページに何が含まれているか（リンク、表、見出し）を調べたり取り出したりするには `asagao query` を使い、この API のように本物の API が用意されているサイトでは、データそのものは API で取得します。ブラウザビルドとソースビルドでは、取り出しの前にページのスクリプトが実行されるので、JavaScript が組み立てる内容も取り出せます（インストーラの CLI ビルドに JavaScript は含まれません。スクリプトのあるビルドでは `-nojs` で切れます）。
+
+## 6. 次のステップ
+
+- 公開前にページをチェックする: `asagao lint` はアサガオで正しく表示できない点を報告し、ルール設定ファイルで CI を落とす指摘を調整できます。リファレンスの [Lint](reference-ja.md#lintasagao-lint) をご覧ください。
+- 見た目を変える: `<style>` 要素の中身を編集します。使える HTML 要素と CSS は [reference-ja.md](reference-ja.md) に一覧があります。
+- PDF で改ページする: 次のページを始めたい場所に `<page-break></page-break>` を置きます（例: `<p>Page 1</p><page-break></page-break><p>Page 2</p>`）。先頭・末尾・連続した `<page-break>` は空白ページを作りません。
+- Go のプログラムから使う: [ライブラリガイド](library-ja.md) をご覧ください。
+- [examples/](../examples/) には日本語と英語の HTML / Markdown サンプルがあります。
