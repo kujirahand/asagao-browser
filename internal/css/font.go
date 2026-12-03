@@ -34,7 +34,9 @@ func fontTokens(v string) []string {
 		c := v[i]
 		switch {
 		case quote != 0:
-			if c == quote {
+			if c == '\\' && i+1 < len(v) {
+				i++ // an escaped character cannot close the quote
+			} else if c == quote {
 				quote = 0
 			}
 		case c == '"' || c == '\'':
@@ -62,6 +64,42 @@ func fontTokens(v string) []string {
 	return out
 }
 
+// unescapeString resolves backslash escapes inside a quoted string:
+// an escaped character stands for itself (\" is a literal quote).
+func unescapeString(s string) string {
+	if !strings.Contains(s, "\\") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			i++
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// quotesBalanced reports whether every quote in s is closed, honoring
+// backslash escapes. An unterminated string makes a declaration invalid.
+func quotesBalanced(s string) bool {
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quote != 0:
+			if c == '\\' && i+1 < len(s) {
+				i++
+			} else if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		}
+	}
+	return quote == 0
+}
+
 // splitFamilyList splits a font-family list on commas outside quotes, so
 // a quoted family name may itself contain a comma ("A,B").
 func splitFamilyList(v string) []string {
@@ -72,7 +110,9 @@ func splitFamilyList(v string) []string {
 		c := v[i]
 		switch {
 		case quote != 0:
-			if c == quote {
+			if c == '\\' && i+1 < len(v) {
+				i++ // an escaped character cannot close the quote
+			} else if c == quote {
 				quote = 0
 			}
 		case c == '"' || c == '\'':
@@ -210,7 +250,11 @@ func parseFont(val string) (fontDecl, bool) {
 	if i >= len(toks) {
 		return fontDecl{}, false
 	}
-	d.family = parseFontFamily(strings.Join(toks[i:], " "))
+	fam := strings.Join(toks[i:], " ")
+	if !quotesBalanced(fam) {
+		return fontDecl{}, false
+	}
+	d.family = parseFontFamily(fam)
 	if len(d.family) == 0 {
 		return fontDecl{}, false
 	}

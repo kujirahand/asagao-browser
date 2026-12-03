@@ -125,6 +125,20 @@ func TestFontShorthandQuotedCommaFamily(t *testing.T) {
 	}
 }
 
+func TestFontShorthandEscapedQuoteFamily(t *testing.T) {
+	s := fontStyleOf(t, `<p style='font: 12px "A\"B", serif'>x</p>`, "p")
+	if want := []string{`A"B`, "serif"}; !reflect.DeepEqual(s.FontFamily, want) {
+		t.Errorf("family = %q, want %q", s.FontFamily, want)
+	}
+}
+
+func TestFontShorthandUnterminatedFamily(t *testing.T) {
+	s := fontStyleOf(t, `<p style="font-weight: bold; font: 12px 'Helvetica Neue">x</p>`, "p")
+	if len(s.FontFamily) != 0 || s.FontWeight != 700 {
+		t.Errorf("unterminated string was applied: family=%q weight=%d", s.FontFamily, s.FontWeight)
+	}
+}
+
 func TestFontValueCheck(t *testing.T) {
 	for v, want := range map[string]bool{
 		`12px serif`: true, `italic bold 14px/1.5 "A B", serif`: true,

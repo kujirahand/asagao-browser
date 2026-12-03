@@ -171,7 +171,7 @@ func parseFontFamily(v string) []string {
 	for _, f := range splitFamilyList(v) {
 		f = strings.TrimSpace(f)
 		if len(f) >= 2 && (f[0] == '"' || f[0] == '\'') && f[len(f)-1] == f[0] {
-			f = strings.TrimSpace(f[1 : len(f)-1])
+			f = strings.TrimSpace(unescapeString(f[1 : len(f)-1]))
 		}
 		if f != "" {
 			out = append(out, f)
