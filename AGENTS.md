@@ -39,7 +39,7 @@
 | `cmd/md2pdf/` | Markdown 用 CLI（`main.go`）。`html2pdf` と同じフラグに `-css` を加えたもの |
 | `cmd/asagao-render/` | ヘッドレス描画コマンド（browser タグなし。JavaScript は `asagao_js` タグで有効）。ページ（ファイルまたは URL）を読み込み、スクリプトを実行して落ち着くまで待ち、png / svg / text / dom / json で出力する。URL の読み込みはビューアと同じ netload を使う。`dump.go` はアイテム一覧の text / JSON ダンプ |
 | `cmd/asagao-lint/` | 互換性 linter（browser タグ・JavaScript タグなし）。ファイルまたは URL（複数可）を読み、アサガオで正しく表示できない点を text / json で出力する。入力種別は拡張子（なければ内容）で HTML / CSS / SVG を判定。error が 1 件でもあれば終了コード 1、`-strict` では warning も対象、引数エラーは 2。URL の読み込みは asagao-render と同じ netload |
-| `internal/lint/` | 互換性チェック本体。`CheckHTML`（ビューアと同じ dom→css→layout 経路を warn.Collector 付きで実行）、`CheckCSS`（最小文書に対するスタイル計算）、`CheckSVG`（XML 走査と svgimg による寸法・ラスタライズ確認）が、警告を `Finding`（file / line / col / severity / code / message / count）に変換する。位置情報（行・列）は未対応で 0 = 不明。JavaScript は実行しない |
+| `internal/lint/` | 互換性チェック本体。`CheckHTML`（ビューアと同じ dom→css→layout 経路を warn.Collector 付きで実行）、`CheckCSS`（最小文書に対するスタイル計算）、`CheckSVG`（XML 走査と svgimg による寸法・ラスタライズ確認）が、警告を `Finding`（file / line / col / severity / code / message / count）に変換する。行は復元できる場合に最初の出現箇所を指す（SVG は要素位置、html-attribute・画像は対象要素、CSS は最初の宣言。`position.go` の resolver が doc.Sheets とソース照合で復元し、結び付かない警告は 0 = 不明）。列は未対応で常に 0。JavaScript は実行しない |
 | `cmd/gio-viewer/` | アサガオブラウザ本体（`browser` タグ付きでのみビルド）。Gio ウィンドウでページを表示し、リンク遷移と履歴を持つ |
 | `internal/giobackend/` | レイアウト結果を Gio のベクター描画オペレーションへ変換するバックエンド |
 | `internal/netload/` | http/https のページとサブリソース（CSS・画像）を取得し、ローカルファイルへ書き換えてエンジンで読める形にする |
