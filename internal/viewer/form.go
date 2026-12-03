@@ -54,19 +54,37 @@ func buildControlWidgets(doc *giobackend.Document) []*controlWidget {
 			if c.Kind == "password" {
 				ed.Mask = '•'
 			}
-			var init string
-			if c.Kind == "textarea" {
-				// 開始タグ直後の改行1つは HTML パーサーが取り除き済み
-				// （internal/form の送信側と同じ値になる）。
-				init = nodeText(c.Node)
-			} else {
-				init = c.Node.Attr["value"]
-			}
+			init := controlNodeValue(c)
 			ed.SetText(init)
 			out = append(out, &controlWidget{page: pi, ctrl: c, ed: ed, init: init, logged: init})
 		}
 	}
 	return out
+}
+
+func controlNodeValue(c hlayout.Control) string {
+	if c.Kind == "textarea" {
+		// 開始タグ直後の改行1つは HTML パーサーが取り除き済み
+		// （internal/form の送信側と同じ値になる）。
+		return nodeText(c.Node)
+	}
+	return c.Node.Attr["value"]
+}
+
+func setControlNodeValue(c hlayout.Control, v string) {
+	n := c.Node
+	if c.Kind == "textarea" {
+		if v == "" {
+			n.Children = nil
+		} else {
+			n.Children = []*dom.Node{{Text: v, Parent: n}}
+		}
+		return
+	}
+	if n.Attr == nil {
+		n.Attr = map[string]string{}
+	}
+	n.Attr["value"] = v
 }
 
 func nodeText(n *dom.Node) string {
@@ -85,7 +103,8 @@ func nodeText(n *dom.Node) string {
 	return sb.String()
 }
 
-// pollEdits は各 Editor のイベントを処理し、内容が変わったら1行出力します。
+// pollEdits は各 Editor のイベントを処理し、内容が変わったら DOM へ反映して
+// input イベントを配送します。
 func (st *browserState) pollEdits(gtx layout.Context) {
 	for _, w := range st.widgets {
 		for {
@@ -97,10 +116,22 @@ func (st *browserState) pollEdits(gtx layout.Context) {
 				if v := w.ed.Text(); v != w.logged {
 					w.logged = v
 					fmt.Printf("EDIT name=%q value=%q\n", w.ctrl.Node.Attr["name"], v)
+					st.syncControlValue(w, v)
 				}
 			}
 		}
 	}
+}
+
+func (st *browserState) syncControlValue(w *controlWidget, v string) {
+	if st.page.parsed != nil {
+		st.page.parsed.Session.Sync(func() {
+			setControlNodeValue(w.ctrl, v)
+		})
+		st.page.parsed.Session.DispatchEvent("input", w.ctrl.Node)
+		return
+	}
+	setControlNodeValue(w.ctrl, v)
 }
 
 // layoutControls は page 番号のページの入力部品を描きます。ページ座標系（pt）に

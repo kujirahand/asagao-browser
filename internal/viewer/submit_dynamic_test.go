@@ -137,3 +137,92 @@ document.getElementById("ren").addEventListener("click", function () {
 		t.Fatalf("empty request URL")
 	}
 }
+
+func TestInputValueSyncAndRelayout(t *testing.T) {
+	dir := t.TempDir()
+	page := filepath.Join(dir, "input.html")
+	src := `
+		<input id="nums" type="text" value="4649" oninput="update()">
+		<button id="preset" type="button" onclick="setPreset('1122')">1122</button>
+		<p id="out"></p>
+		<script>
+			function update() {
+				document.getElementById("out").textContent = "val:" + document.getElementById("nums").value;
+			}
+			function setPreset(v) {
+				document.getElementById("nums").value = v;
+				update();
+			}
+			update();
+		</script>
+	`
+	if err := os.WriteFile(page, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lp := loadLocation(page, "", -1)
+	if lp.err != nil {
+		t.Fatal(lp.err)
+	}
+	if lp.cleanup != nil {
+		defer lp.cleanup()
+	}
+	st := &browserState{page: lp}
+	st.rebuild()
+
+	if len(st.widgets) != 1 {
+		t.Fatalf("widgets = %d, want 1", len(st.widgets))
+	}
+	origEd := st.widgets[0].ed
+	if got := origEd.Text(); got != "4649" {
+		t.Fatalf("initial editor text = %q, want 4649", got)
+	}
+
+	// Simulate user typing into the editor: syncControlValue writes to DOM and
+	// fires oninput, and relayout preserves the Editor instance.
+	st.widgets[0].ed.SetText("5963")
+	st.widgets[0].logged = "5963"
+	st.syncControlValue(st.widgets[0], "5963")
+	st.relayout()
+
+	if st.widgets[0].ed != origEd {
+		t.Fatal("relayout replaced widget.Editor instance")
+	}
+	if got := st.widgets[0].ed.Text(); got != "5963" {
+		t.Fatalf("after user edit + relayout, editor text = %q, want 5963", got)
+	}
+	findOut := func() string {
+		var out *dom.Node
+		var walk func(*dom.Node)
+		walk = func(n *dom.Node) {
+			if n.Attr["id"] == "out" {
+				out = n
+			}
+			for _, c := range n.Children {
+				walk(c)
+			}
+		}
+		walk(st.page.doc.DOM.Body)
+		if out == nil {
+			return ""
+		}
+		return nodeText(out)
+	}
+	if got := findOut(); got != "val:5963" {
+		t.Fatalf("after oninput, out = %q, want val:5963", got)
+	}
+
+	// Clicking the preset button mutates input.value from JS; relayout must
+	// update the editor text to match the new DOM value.
+	if len(st.buttons) != 1 {
+		t.Fatalf("buttons = %d, want 1", len(st.buttons))
+	}
+	st.page.parsed.Session.DispatchClick(st.buttons[0].ctrl.Node)
+	st.relayout()
+
+	if got := st.widgets[0].ed.Text(); got != "1122" {
+		t.Fatalf("after JS setPreset + relayout, editor text = %q, want 1122", got)
+	}
+	if got := findOut(); got != "val:1122" {
+		t.Fatalf("after JS setPreset, out = %q, want val:1122", got)
+	}
+}

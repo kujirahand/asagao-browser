@@ -156,6 +156,8 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 		o.DefineAccessorProperty("textContent", vm.ToValue(func() string { return textContent(n) }),
 			vm.ToValue(func(v string) { setTextContent(n, v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 		if !n.IsText() {
+			o.DefineAccessorProperty("innerText", vm.ToValue(func() string { return textContent(n) }),
+				vm.ToValue(func(v string) { setTextContent(n, v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 			o.DefineAccessorProperty("innerHTML", vm.ToValue(func() string { return innerHTMLOf(n) }),
 				vm.ToValue(func(v string) { setInnerHTML(b, n, v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 			o.Set("insertAdjacentHTML", func(position, text string) {
@@ -280,6 +282,7 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			o.DefineAccessorProperty("src", vm.ToValue(func() string { return n.Attr["src"] }),
 				vm.ToValue(func(v string) { setAttr(n, "src", v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 		}
+		defineFormControlMembers(vm, o, n)
 		o.Set("appendChild", func(child goja.Value) goja.Value {
 			insertChild(n, unwrap(child), nil)
 			return child
@@ -438,6 +441,9 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 	d.Set("createTextNode", func(text string) goja.Value {
 		return wrap(&dom.Node{Text: text})
 	})
+	d.Set("elementFromPoint", func(call goja.FunctionCall) goja.Value {
+		return goja.Null()
+	})
 
 	// new Image() makes a detached <img>. Nothing is ever loaded from it,
 	// so tracking pixels set up by analytics scripts stay inert.
@@ -460,6 +466,9 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 	d.Set("defaultView", g)
 	for _, k := range []string{"pageXOffset", "pageYOffset", "scrollX", "scrollY", "screenX", "screenY"} {
 		g.Set(k, 0)
+	}
+	for _, k := range []string{"scrollTo", "scroll", "scrollBy"} {
+		g.Set(k, func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
 	}
 	// window.name is an empty string by default; Matomo splits it.
 	g.Set("name", "")

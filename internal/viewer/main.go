@@ -619,9 +619,9 @@ func (st *browserState) relayout() {
 	if st.page.parsed == nil {
 		return
 	}
-	texts := map[*dom.Node]string{}
+	prev := map[*dom.Node]*controlWidget{}
 	for _, cw := range st.widgets {
-		texts[cw.ctrl.Node] = cw.ed.Text()
+		prev[cw.ctrl.Node] = cw
 	}
 	var doc *giobackend.Document
 	var err error
@@ -635,9 +635,18 @@ func (st *browserState) relayout() {
 	st.page.clicks = buildLinkClicks(doc)
 	st.rebuild()
 	for _, cw := range st.widgets {
-		if t, ok := texts[cw.ctrl.Node]; ok && t != cw.init {
-			cw.ed.SetText(t)
-			cw.logged = t
+		old, ok := prev[cw.ctrl.Node]
+		if !ok || old.ctrl.Kind != cw.ctrl.Kind {
+			continue
+		}
+		domVal := controlNodeValue(cw.ctrl)
+		cw.ed = old.ed
+		cw.init = old.init
+		if domVal != old.logged {
+			cw.ed.SetText(domVal)
+			cw.logged = domVal
+		} else {
+			cw.logged = old.logged
 		}
 	}
 	fmt.Printf("RELAYOUT (JS)\n")
