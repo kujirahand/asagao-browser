@@ -211,6 +211,11 @@ func (s *gojaSession) installEventSource() {
 					return true
 				}
 				if resp.StatusCode == http.StatusTooManyRequests {
+					// Deliberate exception to the spec's
+					// fail-the-connection rule for non-200 statuses:
+					// 429 is transient throttling, and the server
+					// explicitly asks the client to come back later
+					// (Issue #258).
 					if d, ok := reqguard.RetryDelay(resp.Header, time.Now()); ok {
 						throttleDelay = d
 					}
@@ -218,7 +223,12 @@ func (s *gojaSession) installEventSource() {
 				}
 				ct := strings.ToLower(resp.Header.Get("Content-Type"))
 				if resp.StatusCode != http.StatusOK || !strings.Contains(ct, "text/event-stream") {
-					return false
+					// Per the EventSource processResponse steps, a
+					// non-200 status or a non-event-stream
+					// Content-Type fails the connection permanently
+					// (Issue #258).
+					announceClosed()
+					return true
 				}
 
 				s.submit(func() {
