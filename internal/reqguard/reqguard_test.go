@@ -675,6 +675,62 @@ func TestCooldownWaitDoesNotHoldSlot(t *testing.T) {
 	}
 }
 
+// rwBody is an upgraded connection's body: readable and writable.
+type rwBody struct{ io.Reader }
+
+func (rwBody) Write(p []byte) (int, error) { return len(p), nil }
+func (rwBody) Close() error                { return nil }
+
+func TestUpgradeResponseBodyNotWrapped(t *testing.T) {
+	raw := rwBody{Reader: strings.NewReader("")}
+	tr := NewTransport(rtFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusSwitchingProtocols,
+			Status:     http.StatusText(http.StatusSwitchingProtocols),
+			Header:     http.Header{},
+			Body:       raw,
+			Request:    r,
+		}, nil
+	}))
+	req, err := http.NewRequest(http.MethodGet, "http://example.com/socket", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Upgrade", "websocket")
+	req.Header.Set("Connection", "Upgrade")
+	res, err := tr.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	// A WebSocket client needs the body as an io.ReadWriteCloser; the
+	// slot wrapper would hide the Write method.
+	if _, ok := res.Body.(io.ReadWriteCloser); !ok {
+		t.Fatalf("101 body wrapped as %T, want the raw ReadWriteCloser", res.Body)
+	}
+}
+
+func TestFailedUpgradeResponseBodyWrapped(t *testing.T) {
+	// An upgrade request answered with an ordinary status is a normal
+	// response and keeps the slot-releasing wrapper.
+	tr := NewTransport(rtFunc(func(r *http.Request) (*http.Response, error) {
+		return resp(r, http.StatusUpgradeRequired, "nope", nil), nil
+	}))
+	req, err := http.NewRequest(http.MethodGet, "http://example.com/socket", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Upgrade", "websocket")
+	res, err := tr.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if _, ok := res.Body.(*slotBody); !ok {
+		t.Fatalf("426 body is %T, want *slotBody", res.Body)
+	}
+}
+
 func TestNilBaseAndNewClient(t *testing.T) {
 	if NewTransport(nil).base != http.DefaultTransport {
 		t.Fatal("nil base should be http.DefaultTransport")

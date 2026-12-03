@@ -234,6 +234,7 @@ func (s *gojaSession) install() {
 	s.installFetch()
 	s.installCaches()
 	s.installEventSource()
+	s.installWebSocket()
 	s.installCrypto()
 	s.installURL()
 	s.installScheduling()

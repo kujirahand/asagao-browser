@@ -180,7 +180,7 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 
 | オブジェクト / API | 現状・未対応内容 |
 |---|---|
-| `WebSocket` | 双方向 WebSocket 通信は未実装。 |
+| `WebSocket` | `asagao_js` と `asagao_websocket` の両方のタグを付けたビルドでのみ利用可能で、既定のビルドでは公開されない。圧縮拡張（permessage-deflate）は未対応で、`https:` 文書からの平文 `ws:` 接続は拒否する。 |
 | `WebTransport` | HTTP/3 ベースの双方向通信は未実装。 |
 | `RTCPeerConnection`, `RTCDataChannel`, `RTCSessionDescription` | WebRTC は未実装。 |
 

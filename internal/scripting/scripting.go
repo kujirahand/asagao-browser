@@ -103,7 +103,8 @@ type sessionImpl interface {
 // XMLHttpRequest, fetch (with Headers / Request / Response /
 // FormData / AbortController / AbortSignal, text / json /
 // arrayBuffer / blob / formData / body ReadableStream / clone),
-// EventSource (SSE), TextEncoder / TextDecoder, Blob / File / FileReader,
+// EventSource (SSE), WebSocket (only in builds with the asagao_websocket
+// tag; no compression), TextEncoder / TextDecoder, Blob / File / FileReader,
 // Streams API (ReadableStream / WritableStream / TransformStream),
 // atob / btoa / structuredClone, setTimeout / setInterval,
 // queueMicrotask / requestAnimationFrame / requestIdleCallback, and the
