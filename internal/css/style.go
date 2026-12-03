@@ -168,7 +168,7 @@ func inheritFrom(p *Style) *Style {
 // and surrounding quotes from each name.
 func parseFontFamily(v string) []string {
 	var out []string
-	for _, f := range strings.Split(v, ",") {
+	for _, f := range splitFamilyList(v) {
 		f = strings.TrimSpace(f)
 		if len(f) >= 2 && (f[0] == '"' || f[0] == '\'') && f[len(f)-1] == f[0] {
 			f = strings.TrimSpace(f[1 : len(f)-1])

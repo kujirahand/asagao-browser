@@ -62,6 +62,50 @@ func fontTokens(v string) []string {
 	return out
 }
 
+// splitFamilyList splits a font-family list on commas outside quotes, so
+// a quoted family name may itself contain a comma ("A,B").
+func splitFamilyList(v string) []string {
+	var out []string
+	var quote byte
+	start := 0
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == ',':
+			out = append(out, v[start:i])
+			start = i + 1
+		}
+	}
+	return append(out, v[start:])
+}
+
+// topSlash returns the index of the first "/" outside parentheses in t,
+// or -1: a slash inside calc() is division, not the line-height separator.
+func topSlash(t string) int {
+	depth := 0
+	for i := 0; i < len(t); i++ {
+		switch t[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case '/':
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
 // fontSizeValue parses a font-size the same way the font-size property does.
 func fontSizeValue(t string) (Length, bool) {
 	if l, ok := fontSizeKeywords[strings.ToLower(t)]; ok {
@@ -121,7 +165,7 @@ func parseFont(val string) (fontDecl, bool) {
 		}
 		// This token must be the size, optionally with /line-height attached.
 		sizeTok = t
-		if k := strings.Index(t, "/"); k >= 0 {
+		if k := topSlash(t); k >= 0 {
 			sizeTok, lhTok, hasLH = t[:k], t[k+1:], true
 		}
 		i++

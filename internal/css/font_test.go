@@ -101,6 +101,30 @@ func TestFontShorthandInvalid(t *testing.T) {
 	}
 }
 
+func TestFontShorthandCalcSize(t *testing.T) {
+	// A slash inside calc() is division, not the line-height separator.
+	s := fontStyleOf(t, `<p style="font: calc(32px / 2) serif">x</p>`, "p")
+	if !fnear(s.FontSize.Value, 12) || len(s.FontFamily) != 1 || s.FontFamily[0] != "serif" {
+		t.Errorf("calc size = %v family = %v, want 12pt [serif]", s.FontSize.Value, s.FontFamily)
+	}
+	s = fontStyleOf(t, `<p style="font: calc(32px / 2)/1.5 serif">x</p>`, "p")
+	if !fnear(s.FontSize.Value, 12) || !fnear(s.LineHeight, 1.5) {
+		t.Errorf("calc size/lh = %v/%v, want 12pt/1.5", s.FontSize.Value, s.LineHeight)
+	}
+}
+
+func TestFontShorthandQuotedCommaFamily(t *testing.T) {
+	s := fontStyleOf(t, `<p style='font: 12px "A,B", serif'>x</p>`, "p")
+	if want := []string{"A,B", "serif"}; !reflect.DeepEqual(s.FontFamily, want) {
+		t.Errorf("family = %q, want %q", s.FontFamily, want)
+	}
+	// The longhand shares parseFontFamily, so it is fixed with it.
+	s = fontStyleOf(t, `<p style='font-family: "A,B", serif'>x</p>`, "p")
+	if want := []string{"A,B", "serif"}; !reflect.DeepEqual(s.FontFamily, want) {
+		t.Errorf("longhand family = %q, want %q", s.FontFamily, want)
+	}
+}
+
 func TestFontValueCheck(t *testing.T) {
 	for v, want := range map[string]bool{
 		`12px serif`: true, `italic bold 14px/1.5 "A B", serif`: true,
