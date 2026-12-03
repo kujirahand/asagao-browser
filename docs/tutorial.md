@@ -2,7 +2,7 @@
 
 [日本語版](tutorial-ja.md)
 
-First, let's convert one HTML file into a PDF with the CLI.
+The `asagao` command is a small web browser, an HTML-to-PDF converter and a page scraper in one. This tutorial walks through the four things you will do most: open a page in the browser, save a page as PDF, take a screenshot, and pull data out of a page.
 
 ## 1. Install it
 
@@ -18,7 +18,13 @@ curl -fsSL https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scri
 irm https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.ps1 | iex
 ```
 
-The binaries are unsigned, so downloading them in a browser makes the OS block them (Gatekeeper / SmartScreen); installing with these scripts avoids that, and they verify the SHA-256 checksum before installing. Or build it from source (Go and [just](https://github.com/casey/just)):
+The binaries are unsigned, so downloading them in a browser makes the OS block them (Gatekeeper / SmartScreen); installing with these scripts avoids that, and they verify the SHA-256 checksum before installing. Check that it worked:
+
+```sh
+asagao version
+```
+
+Or build it from source (Go and [just](https://github.com/casey/just)):
 
 ```sh
 git clone https://github.com/kujirahand/asagao-browser.git
@@ -26,9 +32,25 @@ cd asagao-browser
 just build   # writes bin/asagao
 ```
 
-## 2. Create an HTML file
+## 2. Open a page in the browser
 
-Create a file named `hello.html` with the following content. It is a minimal example with a heading, a paragraph, a list, a table, and styling in a `<style>` element.
+Give `asagao browser` a URL, and the page opens in a browser window:
+
+```sh
+asagao browser https://example.com
+```
+
+A local HTML file works too — pass its path instead of a URL:
+
+```sh
+asagao browser hello.html
+```
+
+Links are clickable, and Alt+Left goes back, like in any browser. This is also the quickest way to check how asagao itself renders a page before you convert or scrape it.
+
+## 3. Save HTML as PDF
+
+First create a file named `hello.html` with the following content. It is a minimal example with a heading, a paragraph, a list, a table, and styling in a `<style>` element.
 
 ```html
 <!DOCTYPE html>
@@ -59,7 +81,7 @@ Create a file named `hello.html` with the following content. It is a minimal exa
 </html>
 ```
 
-## 3. Convert it to PDF
+Convert it:
 
 ```sh
 asagao render -format pdf hello.html
@@ -71,8 +93,8 @@ To change the output file or the page settings, pass options:
 
 ```sh
 asagao render -o out.pdf -page-size A4 -margin 48 hello.html   # output file and margins
-asagao render -format pdf -scale 0.95 hello.html                            # shrink everything to 95%
-asagao render -format pdf -footer "{page} / {pages}" hello.html             # page numbers in the footer
+asagao render -format pdf -scale 0.95 hello.html                # shrink everything to 95%
+asagao render -format pdf -footer "{page} / {pages}" hello.html # page numbers in the footer
 ```
 
 You can also pipe input and write the PDF to stdout:
@@ -81,25 +103,83 @@ You can also pipe input and write the PDF to stdout:
 cat hello.html | asagao render -format pdf -o - > hello.pdf
 ```
 
-## 4. Next steps
+Two things worth knowing: Markdown files convert the same way (`asagao render -format pdf notes.md`), and PDF conversion takes local files — to archive a web page, take a screenshot of it (next section) or save the page to a file first.
 
-- Change the appearance: edit the contents of the `<style>` element. The available HTML elements and CSS are listed in [reference.md](reference.md)
-- Start a new page: put `<page-break></page-break>` where the next page should begin, for example `<p>Page 1</p><page-break></page-break><p>Page 2</p>`. Leading, trailing, and repeated `<page-break>` elements do not create blank pages
-- Use it from a Go program: see the [library guide](library.md)
+## 4. Take a screenshot
+
+`asagao render` without `-format pdf` renders a page headlessly — no window opens — and `-format png` saves what the page looks like. The input can be a URL:
+
+```sh
+asagao render -format png https://api.aoikujira.com/ip/ -o ip.png
+```
+
+This saves a PNG of the Kujira Web API's IP page. Local files work the same way, and two options are handy:
+
+```sh
+asagao render -format png -scale 1 hello.html   # scale 1 is screen resolution; the default 2 is sharper
+asagao render -format text https://example.com   # the page as plain text, written to example.txt
+```
+
+Other formats are `svg` (the page as vector drawing commands), `dom` (the parsed document tree) and `json` (every drawn item with its position) — see the [reference](reference.md).
+
+## 5. Pull data out of a page (scraping)
+
+`asagao query` extracts the elements a CSS selector matches and prints them as JSON: the tag, attributes, text and position of each match. That makes it a scraping tool — point it at a page, name what you want with the same selector syntax as `querySelector`, and process the JSON with whatever tool you like.
+
+### Extract a table
+
+Take the table in `hello.html` from section 3. One selector for the rows is all it takes:
+
+```sh
+asagao query "table tr" hello.html
+```
+
+```json
+{
+  "selector": "table tr",
+  "input": "hello.html",
+  "count": 3,
+  "matches": [
+    {"index": 0, "tag": "tr", "text": "Item Value", "html": "<tr><th>Item</th><th>Value</th></tr>", "line": 16, "path": "/html/body/table[1]/tbody[1]/tr[1]", "box": {"page": 0, "x": 55.58, "y": 111.3, "width": 130.58, "height": 12}},
+    {"index": 1, "tag": "tr", "text": "Page size A4", "html": "<tr><td>Page size</td><td>A4</td></tr>", "line": 17, "path": "/html/body/table[1]/tbody[1]/tr[2]", "box": {"page": 0, "x": 43.5, "y": 130.8, "width": 79.18, "height": 12}}
+  ]
+}
+```
+
+(One match is left out here, and each match also carries `id`, `class` and all `attributes`.) The `text` field is the row's text with whitespace collapsed, so a table becomes a list of rows you can split and use directly. Save the result with `-o`, and note the exit code: `0` when something matched, `1` when nothing did — scripts can test for that.
+
+### Extract links from a live page: the Kujira Web API
+
+The same command works on URLs. The [Kujira Web API](https://api.aoikujira.com/) is a collection of small public APIs; its [IP information page](https://api.aoikujira.com/ip/) explains an API that reports your connection's IP address, host name and browser. The endpoint URLs are written in the page as links, so pull every link out of it:
+
+```sh
+asagao query "a" https://api.aoikujira.com/ip/
+```
+
+Among the matches you will find the three endpoint links, each with its `href` in `attributes`:
+
+```
+http://api.aoikujira.com/ip/xml
+http://api.aoikujira.com/ip/json
+http://api.aoikujira.com/ip/ini
+```
+
+Call the JSON one, and the API answers with your connection information as JSON:
+
+```sh
+curl https://api.aoikujira.com/ip/json
+```
+
+```json
+{"REMOTE_ADDR": "203.0.113.10", "REMOTE_HOST": "…", "HTTP_USER_AGENT": "curl/8.5.0", "FORMAT": "json"}
+```
+
+That is the pattern to remember: use `asagao query` to discover and extract what a page contains — links, tables, headings — and when a site offers a real API like this one, call the API for the data itself. In builds with JavaScript enabled, the page's scripts run before extraction, so content the page builds with JavaScript can be extracted too.
+
+## 6. Next steps
+
+- Check a page before publishing it: `asagao lint` reports what asagao cannot display correctly, and a rule file can tune which findings fail your CI — see [Linting](reference.md#linting-asagao-lint) in the reference.
+- Change the appearance: edit the contents of the `<style>` element. The available HTML elements and CSS are listed in [reference.md](reference.md).
+- Start a new page in a PDF: put `<page-break></page-break>` where the next page should begin, for example `<p>Page 1</p><page-break></page-break><p>Page 2</p>`. Leading, trailing, and repeated `<page-break>` elements do not create blank pages.
+- Use it from a Go program: see the [library guide](library.md).
 - [examples/](../examples/) contains HTML and Markdown samples in Japanese and English.
-
-## Open a web page in the browser
-
-Run `just build` from the repository root to build the browser. Pass a URL as the first argument to open that page in the browser window.
-
-```sh
-just build
-./bin/asagao browser https://example.com
-```
-
-To open a local HTML file, pass its path instead of a URL.
-
-```sh
-# Show local HTML file
-./bin/asagao browser sample/sample.html
-```
