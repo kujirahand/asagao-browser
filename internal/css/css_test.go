@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kujirahand/html2pdf-go/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/dom"
 )
 
 func near(a, b float64) bool { return math.Abs(a-b) < 1e-6 }

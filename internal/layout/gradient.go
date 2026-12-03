@@ -5,7 +5,7 @@ import (
 	"image/color"
 	"math"
 
-	"github.com/kujirahand/html2pdf-go/internal/css"
+	"github.com/kujirahand/asagao-browser/internal/css"
 )
 
 // gradPrim builds a linear-gradient primitive. v1 paints the gradient over

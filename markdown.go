@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/kujirahand/html2pdf-go/internal/dom"
-	"github.com/kujirahand/html2pdf-go/internal/mdhtml"
+	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/mdhtml"
 )
 
 // DefaultMarkdownCSS is the stylesheet embedded in documents produced by

@@ -22,6 +22,13 @@ irm https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/ins
 
 知っておくべきことが 1 つあります。ビルドには 2 種類あり、上のインストーラで入るのは **ブラウザビルド**（`asagao` コマンド）です。ブラウザのウィンドウ、JavaScript、`render`、`lint`、`query` を全部含むフルビルドで、このチュートリアル全体がそのまま試せます。もう 1 つ、小さなコマンドライン専用ビルド（`gao` コマンド、同じ Releases ページの `gao_...` アーカイブ）もあり、こちらは `render`、`lint`、`query` と JavaScript を含みますがブラウザのウィンドウはなく、ヘッドレスのサーバーやスクリプト向けです。
 
+Go がインストールされている環境なら、コマンドライン版は `go install` でも入れられます（ブラウザのウィンドウは付きません。JavaScript も使うなら `-tags asagao_js` を付けます。バイナリ名を `gao` に変えると、その名前で名乗ります）:
+
+```sh
+go install github.com/kujirahand/asagao-browser/cmd/asagao@latest
+go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@latest
+```
+
 ソースからビルドするには Go と [just](https://github.com/casey/just) が必要です（GUI 部分には環境ごとのライブラリが要ります。[開発ガイド](development-ja.md) をご覧ください）:
 
 ```sh

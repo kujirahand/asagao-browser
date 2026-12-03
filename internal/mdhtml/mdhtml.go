@@ -7,7 +7,7 @@ import (
 	"bytes"
 	"strings"
 
-	"github.com/kujirahand/html2pdf-go/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/renderer/html"

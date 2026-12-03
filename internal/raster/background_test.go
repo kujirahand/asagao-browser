@@ -8,7 +8,7 @@ import (
 	"image/png"
 	"testing"
 
-	"github.com/kujirahand/html2pdf-go/internal/layout"
+	"github.com/kujirahand/asagao-browser/internal/layout"
 )
 
 func solidURI(t *testing.T, w, h int, c color.NRGBA) string {

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kujirahand/html2pdf-go/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/dom"
 )
 
 func runHTML(t *testing.T, docHTML, src string) (*dom.Document, string) {

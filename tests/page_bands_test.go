@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	html2pdf "github.com/kujirahand/html2pdf-go"
-	"github.com/kujirahand/html2pdf-go/internal/css"
-	"github.com/kujirahand/html2pdf-go/internal/dom"
-	"github.com/kujirahand/html2pdf-go/internal/layout"
-	"github.com/kujirahand/html2pdf-go/internal/mdhtml"
-	"github.com/kujirahand/html2pdf-go/internal/pagesetup"
-	"github.com/kujirahand/html2pdf-go/internal/text"
+	html2pdf "github.com/kujirahand/asagao-browser"
+	"github.com/kujirahand/asagao-browser/internal/css"
+	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/layout"
+	"github.com/kujirahand/asagao-browser/internal/mdhtml"
+	"github.com/kujirahand/asagao-browser/internal/pagesetup"
+	"github.com/kujirahand/asagao-browser/internal/text"
 )
 
 func TestPageBands(t *testing.T) {

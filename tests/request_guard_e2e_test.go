@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kujirahand/html2pdf-go/internal/giobackend"
-	"github.com/kujirahand/html2pdf-go/internal/netload"
+	"github.com/kujirahand/asagao-browser/internal/giobackend"
+	"github.com/kujirahand/asagao-browser/internal/netload"
 )
 
 // TestRequestGuardAgainstDummyServer is the Issue #142 end-to-end

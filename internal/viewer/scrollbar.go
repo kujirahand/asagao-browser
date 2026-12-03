@@ -15,7 +15,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 
-	"github.com/kujirahand/html2pdf-go/internal/giobackend"
+	"github.com/kujirahand/asagao-browser/internal/giobackend"
 )
 
 const (

@@ -21,11 +21,11 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
-	"github.com/kujirahand/html2pdf-go/internal/dom"
-	"github.com/kujirahand/html2pdf-go/internal/form"
-	"github.com/kujirahand/html2pdf-go/internal/giobackend"
-	hlayout "github.com/kujirahand/html2pdf-go/internal/layout"
-	"github.com/kujirahand/html2pdf-go/internal/netload"
+	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/form"
+	"github.com/kujirahand/asagao-browser/internal/giobackend"
+	hlayout "github.com/kujirahand/asagao-browser/internal/layout"
+	"github.com/kujirahand/asagao-browser/internal/netload"
 )
 
 // controlWidget は、エンジンの静的描画の代わりに Gio の Editor で置き換える

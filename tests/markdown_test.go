@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	html2pdf "github.com/kujirahand/html2pdf-go"
-	"github.com/kujirahand/html2pdf-go/internal/mdhtml"
+	html2pdf "github.com/kujirahand/asagao-browser"
+	"github.com/kujirahand/asagao-browser/internal/mdhtml"
 )
 
 const testMarkdown = "# Title\n\n" +

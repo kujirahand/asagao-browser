@@ -23,9 +23,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/kujirahand/html2pdf-go/internal/cli/lintcmd"
-	"github.com/kujirahand/html2pdf-go/internal/cli/querycmd"
-	"github.com/kujirahand/html2pdf-go/internal/viewer"
+	"github.com/kujirahand/asagao-browser/internal/cli/lintcmd"
+	"github.com/kujirahand/asagao-browser/internal/cli/querycmd"
+	"github.com/kujirahand/asagao-browser/internal/viewer"
 )
 
 // version is stamped at build time with -ldflags "-X main.version=...".

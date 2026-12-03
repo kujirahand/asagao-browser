@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	html2pdf "github.com/kujirahand/html2pdf-go"
+	html2pdf "github.com/kujirahand/asagao-browser"
 )
 
 var pngSignature = []byte("\x89PNG\r\n\x1a\n")

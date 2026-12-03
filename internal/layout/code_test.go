@@ -3,7 +3,7 @@ package layout
 import (
 	"testing"
 
-	"github.com/kujirahand/html2pdf-go/internal/text"
+	"github.com/kujirahand/asagao-browser/internal/text"
 )
 
 // textItems returns every TextItem on the pages.

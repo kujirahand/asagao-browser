@@ -7,7 +7,7 @@ import (
 
 	"github.com/dop251/goja"
 
-	"github.com/kujirahand/html2pdf-go/internal/webstorage"
+	"github.com/kujirahand/asagao-browser/internal/webstorage"
 )
 
 // installStorage defines localStorage and sessionStorage for the

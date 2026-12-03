@@ -9,9 +9,9 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/paint"
 
-	"github.com/kujirahand/html2pdf-go/internal/dom"
-	"github.com/kujirahand/html2pdf-go/internal/layout"
-	"github.com/kujirahand/html2pdf-go/internal/text"
+	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/layout"
+	"github.com/kujirahand/asagao-browser/internal/text"
 )
 
 func TestReplacedByEditor(t *testing.T) {

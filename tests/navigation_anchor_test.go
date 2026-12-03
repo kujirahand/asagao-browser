@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	html2pdf "github.com/kujirahand/html2pdf-go"
+	html2pdf "github.com/kujirahand/asagao-browser"
 )
 
 // TestInternalLinkTargetsOnLaterPage checks that a link on page 1 jumps to

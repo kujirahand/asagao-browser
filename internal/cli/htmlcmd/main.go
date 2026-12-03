@@ -19,14 +19,14 @@ import (
 	"path/filepath"
 	"strings"
 
-	html2pdf "github.com/kujirahand/html2pdf-go"
-	"github.com/kujirahand/html2pdf-go/internal/cliio"
-	"github.com/kujirahand/html2pdf-go/internal/fontcfg"
-	"github.com/kujirahand/html2pdf-go/internal/netload"
+	html2pdf "github.com/kujirahand/asagao-browser"
+	"github.com/kujirahand/asagao-browser/internal/cliio"
+	"github.com/kujirahand/asagao-browser/internal/fontcfg"
+	"github.com/kujirahand/asagao-browser/internal/netload"
 )
 
 // version is stamped at build time with
-// -ldflags "-X github.com/kujirahand/html2pdf-go/internal/cli/htmlcmd.version=...".
+// -ldflags "-X github.com/kujirahand/asagao-browser/internal/cli/htmlcmd.version=...".
 var version = "dev"
 
 // newLoader builds the loader the other commands use: a persistent cookie

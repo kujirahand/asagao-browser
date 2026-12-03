@@ -1,8 +1,8 @@
 package layout
 
 import (
-	"github.com/kujirahand/html2pdf-go/internal/css"
-	"github.com/kujirahand/html2pdf-go/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/css"
+	"github.com/kujirahand/asagao-browser/internal/dom"
 )
 
 // reserveBackground reserves primitive slots that sit behind an element's

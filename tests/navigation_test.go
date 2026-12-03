@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	html2pdf "github.com/kujirahand/html2pdf-go"
+	html2pdf "github.com/kujirahand/asagao-browser"
 )
 
 func TestPDFNavigationMetadata(t *testing.T) {

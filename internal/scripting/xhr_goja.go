@@ -15,7 +15,7 @@ import (
 
 	"github.com/dop251/goja"
 
-	"github.com/kujirahand/html2pdf-go/internal/reqguard"
+	"github.com/kujirahand/asagao-browser/internal/reqguard"
 )
 
 const (

@@ -3,7 +3,7 @@ package css
 import (
 	"fmt"
 
-	"github.com/kujirahand/html2pdf-go/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/dom"
 )
 
 // DeclOrigin identifies where a winning CSS declaration came from.

@@ -39,13 +39,13 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
-	"github.com/kujirahand/html2pdf-go/internal/dom"
-	"github.com/kujirahand/html2pdf-go/internal/form"
-	"github.com/kujirahand/html2pdf-go/internal/giobackend"
-	hlayout "github.com/kujirahand/html2pdf-go/internal/layout"
-	"github.com/kujirahand/html2pdf-go/internal/nav"
-	"github.com/kujirahand/html2pdf-go/internal/netload"
-	"github.com/kujirahand/html2pdf-go/internal/scripting"
+	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/form"
+	"github.com/kujirahand/asagao-browser/internal/giobackend"
+	hlayout "github.com/kujirahand/asagao-browser/internal/layout"
+	"github.com/kujirahand/asagao-browser/internal/nav"
+	"github.com/kujirahand/asagao-browser/internal/netload"
+	"github.com/kujirahand/asagao-browser/internal/scripting"
 )
 
 // loader は全ページ読み込みで共有する Loader です。クッキーの永続化と HTTP
