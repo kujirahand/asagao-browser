@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -162,6 +163,49 @@ func TestSelPseudoClasses(t *testing.T) {
 	}
 }
 
+func TestSelStructuralPseudoClasses(t *testing.T) {
+	const page = `<main id="items">
+		<p id="a"></p>text<!-- ignored --><em id="b"> </em><p id="c">text</p>
+		<span id="d"><b></b></span><p id="e"><!-- also ignored --></p><i id="f">&nbsp;</i>
+	</main>`
+	for suffix, want := range map[string][]string{
+		":nth-child(odd)":       {"a", "c", "e"},
+		":nth-child(EVEN)":      {"b", "d", "f"},
+		":nth-child( +3 )":      {"c"},
+		":nth-child(2N + 1)":    {"a", "c", "e"},
+		":nth-child(-n+3)":      {"a", "b", "c"},
+		":nth-child(n - 2)":     {"a", "b", "c", "d", "e", "f"},
+		":nth-child(0n+2)":      {"b"},
+		":nth-child(0)":         nil,
+		":nth-child(-1)":        nil,
+		":nth-last-child(2n)":   {"a", "c", "e"},
+		"p:nth-of-type(2)":      {"c"},
+		"p:nth-last-of-type(1)": {"e"},
+		"p:first-of-type":       {"a"},
+		"p:last-of-type":        {"e"},
+		":only-of-type":         {"b", "d", "f"},
+		":not(:nth-child(odd))": {"b", "d", "f"},
+		// Unlike stable Chromium, Asagao follows Selectors Level 4
+		// for whitespace-only text nodes (but not for a nonbreaking space).
+		":empty": {"a", "b", "e"},
+	} {
+		t.Run(suffix, func(t *testing.T) {
+			rep, code := q(t, page, "#items > "+suffix)
+			wantCode := exitOK
+			if len(want) == 0 {
+				wantCode = exitNoMatch
+			}
+			var ids []string
+			for _, m := range rep.Matches {
+				ids = append(ids, m.ID)
+			}
+			if code != wantCode || !slices.Equal(ids, want) {
+				t.Errorf("exit = %d, IDs = %v; want %d, %v", code, ids, wantCode, want)
+			}
+		})
+	}
+}
+
 func TestSelDocumentOrder(t *testing.T) {
 	// Matches come back in document order, not selector order.
 	rep, _ := q(t, selPage, "em, div")
@@ -179,7 +223,10 @@ func TestSelUnsupported(t *testing.T) {
 	page := writePage(t)
 	for _, sel := range []string{
 		"div >> p", "[", "div,", ",div", "a:hover", "div::before",
-		":nth-child(2)", "p:empty", "div >", "#", ".",
+		"div >", "#", ".", ":empty()", ":only-of-type()", ":nth-last-of-type",
+		":nth-child(foo)", ":nth-child()", ":nth-child(2 n+1)", ":nth-child(n 1)",
+		":nth-child(n+-2)", ":nth-child(n + +2)", ":nth-child(1.5n)",
+		":nth-child(2 of .x)", ":nth-of-type(n+)", ":nth-last-child(--n)",
 	} {
 		var out, errb bytes.Buffer
 		if code := Run([]string{sel, page}, &out, &errb); code != exitUsage {

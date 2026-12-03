@@ -53,7 +53,6 @@ table breaks. A `height` on a cell acts as a *minimum* row height.
 
 - `width` on the table sets its overall width; `width` on cells of
   the first row guides the column widths.
-- There is no `:nth-child`, so for zebra striping put a class on
-  alternate rows yourself (`<tr class="alt">`).
+- For zebra striping, use `tbody > tr:nth-child(even) { background: #f5f5f5 }`.
 
 See also: [Support reference](reference.md), sections 5–7.

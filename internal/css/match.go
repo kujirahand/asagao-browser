@@ -12,9 +12,9 @@ type Matcher struct {
 
 // CompileSelector parses a comma-separated selector list. It accepts tag,
 // .class, #id, attribute selectors, the descendant, child and sibling
-// combinators, and :first-child, :last-child, :only-child, :root and
-// :not(). ok is false when any selector is empty or uses unsupported
-// syntax.
+// combinators, structural pseudo-classes (including the nth family and
+// :empty), and :not(). ok is false when any selector is empty or uses
+// unsupported syntax.
 func CompileSelector(s string) (m *Matcher, ok bool) {
 	sels, ok := parseSelectorList(s)
 	if !ok {

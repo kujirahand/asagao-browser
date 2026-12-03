@@ -52,7 +52,6 @@
 
 - `table` への `width` が表全体の幅を決め、最初の行のセルへの
   `width` が列幅の目安になります。
-- `:nth-child` はないため、縞模様にしたい場合は自分で交互の行に
-  クラスを付けてください（`<tr class="alt">`）。
+- 行を縞模様にするには、`tbody > tr:nth-child(even) { background: #f5f5f5 }` のように指定します。
 
 関連: [対応リファレンス](reference-ja.md) の5〜7章。

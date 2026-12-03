@@ -101,6 +101,27 @@ func TestSheetCombinators(t *testing.T) {
 	}
 }
 
+func TestSheetStructuralPseudoClasses(t *testing.T) {
+	const body = `<section><p id="a"> </p><span id="b"></span><p id="c">C</p><p id="d"></p></section>`
+	for _, tc := range []struct {
+		selector string
+		want     []string
+	}{
+		{"section > p:nth-child(2n + 1)", []string{"a", "c"}},
+		{"p:nth-last-child(-n+2)", []string{"c", "d"}},
+		{"p:nth-of-type(2), p:nth-last-of-type(1)", []string{"c", "d"}},
+		{"p:first-of-type, span:only-of-type", []string{"a", "b"}},
+		{"p:last-of-type:empty, p:first-of-type:empty", []string{"a", "d"}},
+	} {
+		t.Run(tc.selector, func(t *testing.T) {
+			// The later type selector has lower specificity.
+			src := "<style>" + tc.selector + " { background-color: #ff0000 }" +
+				"p, span { background-color: #0000ff }</style>" + body
+			wantRed(t, redIDs(t, src, "a", "b", "c", "d"), tc.want...)
+		})
+	}
+}
+
 func TestSheetAttributeSpecificity(t *testing.T) {
 	const body = `<input id="i" type="text">`
 	// [type=text] beats the element selector, even when the element rule is later.
@@ -119,7 +140,7 @@ func TestSheetUnmatchableSelectorKeepsList(t *testing.T) {
 		`a:hover, .x`,
 		`.x, a:hover`,
 		`a::before, .x`,
-		`a:nth-child(2), .x`,
+		`a:nth-child(foo), .x`,
 		`a:unknown-pseudo, .x`,
 		`a:not(:hover), .x`,
 		`[unclosed, .x`,

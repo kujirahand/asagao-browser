@@ -164,7 +164,7 @@
 
 - **カスタムプロパティ・関数**: `--*`、`var()`、`min()`、`max()`、`clamp()`、`attr()`、`env()`、`radial-gradient()`、`conic-gradient()`
 - **カスケード・キーワード**: `!important`（値から除去されるが優先度に影響しない）、`inherit`、`initial`、`unset`、`revert`、`all`
-- **セレクタ**: 動的擬似クラス（`:hover`, `:focus` 等。一致しない）、`:root`・`:first-child`・`:last-child`・`:only-child`・`:not()` 以外の擬似クラス（`:nth-child()`, `:is()`, `:where()`, `:has()` 等）、擬似要素（`::before`, `::after`, `::placeholder`, `::backdrop` 等）。属性セレクタと結合子（`>`, `+`, `~`）は対応済みです。
+- **セレクタ**: 動的擬似クラス（`:hover`, `:focus` 等。一致しない）、その他の未対応の擬似クラス（`:is()`, `:where()`, `:has()` 等）、擬似要素（`::before`, `::after`, `::placeholder`, `::backdrop` 等）。属性セレクタ、結合子（`>`, `+`, `~`）、および[リファレンス](reference-ja.md#4-css-セレクタ)に記載した構造擬似クラスに対応しています。`:nth-child(an+b of S)` と `:nth-last-child(an+b of S)` は未対応です。
 - **アットルール**: `@media`, `@supports`, `@import`, `@font-face`, `@keyframes`, `@layer`, `@container`, `@property`, `@scope`, `@counter-style`、名前付き `@page` とマージンボックス（`@top-center` 等）
 - **色・単位**: `hsl()` / `hsla()` / `hwb()` / `lab()` / `lch()` / `oklab()` / `oklch()` / `color-mix()`、`currentColor`、CSS 名前付き色（実装済みの 27 名以外）、ビューポート単位（`vw`, `vh`, `vmin`, `vmax`, `svh`, `dvh`, `lvh` 等）、`ch`, `ex`, `pc`, `fr`, `cqw`, `cqh`
 

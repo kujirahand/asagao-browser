@@ -42,3 +42,27 @@ func TestElementQuerySelector(t *testing.T) {
 		t.Errorf("logs:\n got %s\nwant %s", got, want)
 	}
 }
+
+func TestStructuralQuerySelectors(t *testing.T) {
+	logs := &syncLog{}
+	s := startSession(parseDoc(t,
+		`<div id="group"><p id="a">A</p><span id="b"> </span><p id="c">C</p><p id="d"></p></div>`),
+		nil, nil, logs.add, newFakeClock(), 5*time.Second, defaultMemLimit)
+	defer s.close()
+	s.run([]Script{{Name: "inline", Source: `
+		var group = document.querySelector("#group");
+		console.log(document.querySelector("#group > :nth-child(even)").id);
+		console.log(group.querySelector("p:nth-last-of-type(2)").id);
+		console.log(group.querySelectorAll(":empty").map(function (e) { return e.id; }).join(","));
+		console.log(document.querySelectorAll("#group > p:nth-child(odd)").length);
+		try {
+			document.querySelectorAll("p:nth-child(foo)");
+		} catch (e) {
+			console.log("invalid selector");
+		}
+	`}})
+	s.sync(func() {})
+	if got, want := logs.String(), "log: b|log: c|log: b,d|log: 2|log: invalid selector"; got != want {
+		t.Errorf("logs:\n got %s\nwant %s", got, want)
+	}
+}
