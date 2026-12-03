@@ -16,6 +16,31 @@ func TestCheckHTMLFindings(t *testing.T) {
 		expected []expectedFinding
 	}{
 		{
+			name:     "stray end tags",
+			html:     `</div></span>`,
+			expected: []expectedFinding{{code: "html-unmatched-end-tag", severity: SeverityWarning}},
+		},
+		{
+			name:     "mismatched nesting",
+			html:     `<b><i>text</b></i>`,
+			expected: []expectedFinding{{code: "html-unmatched-end-tag", severity: SeverityWarning}},
+		},
+		{
+			name:     "nested paragraphs",
+			html:     `<p>outer<p>inner</p></p>`,
+			expected: []expectedFinding{{code: "html-unmatched-end-tag", severity: SeverityWarning}},
+		},
+		{
+			name:     "nested anchors",
+			html:     `<a href="#"><a href="#">text</a></a>`,
+			expected: []expectedFinding{{code: "html-unmatched-end-tag", severity: SeverityWarning}},
+		},
+		{
+			name:     "nested forms",
+			html:     `<form><form><input></form></form>`,
+			expected: []expectedFinding{{code: "html-unmatched-end-tag", severity: SeverityWarning}},
+		},
+		{
 			name:     "unclosed tags",
 			html:     `<div><p>text`,
 			expected: []expectedFinding{{code: "html-unclosed", severity: SeverityWarning}},
@@ -143,15 +168,10 @@ func TestCheckHTMLInvalidButSilent(t *testing.T) {
 		name string
 		data []byte
 	}{
-		{name: "stray end tags", data: []byte(`</div></span>`)},
-		{name: "mismatched nesting", data: []byte(`<b><i>text</b></i>`)},
 		{name: "unknown elements", data: []byte(`<foo>one</foo><blink>two</blink>`)},
 		{name: "unknown attribute", data: []byte(`<p bogusattr="1">text</p>`)},
 		{name: "duplicate id", data: []byte(`<p id="a">one</p><p id="a">two</p>`)},
 		{name: "duplicate attribute", data: []byte(`<p id="a" id="b">text</p>`)},
-		{name: "nested paragraphs", data: []byte(`<p>outer<p>inner</p></p>`)},
-		{name: "nested anchors", data: []byte(`<a href="#"><a href="#">text</a></a>`)},
-		{name: "nested forms", data: []byte(`<form><form><input></form></form>`)},
 		{name: "bad entity", data: []byte(`<p>&nosuchentity;</p>`)},
 		{name: "unclosed comment", data: []byte(`<!-- oops`)},
 		{name: "obsolete elements", data: []byte(`<center>text</center><marquee>text</marquee>`)},

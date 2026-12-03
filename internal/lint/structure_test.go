@@ -78,6 +78,53 @@ func TestCheckStructure(t *testing.T) {
 			input: "<button>a<button>b</button>",
 		},
 		{
+			name:  "unmatched end tag",
+			input: "</div>",
+			want: []Finding{
+				{
+					File:     "test.html",
+					Severity: SeverityWarning,
+					Code:     "html-unmatched-end-tag",
+					Message:  "end tag without a matching start tag: </div>",
+					Count:    1,
+				},
+			},
+		},
+		{
+			name:  "unmatched end tag within element",
+			input: "<div></span></div>",
+			want: []Finding{
+				{
+					File:     "test.html",
+					Severity: SeverityWarning,
+					Code:     "html-unmatched-end-tag",
+					Message:  "end tag without a matching start tag: </span>",
+					Count:    1,
+				},
+			},
+		},
+		{
+			name:  "repeated unmatched end tag is aggregated",
+			input: "</p></p>",
+			want: []Finding{
+				{
+					File:     "test.html",
+					Severity: SeverityWarning,
+					Code:     "html-unmatched-end-tag",
+					Message:  "end tag without a matching start tag: </p>",
+					Count:    2,
+				},
+			},
+		},
+		{
+			name:  "fragment document end tags are ignored",
+			input: "</body></html>",
+		},
+		{
+			name:  "implicitly closed nested element is not unmatched",
+			input: "<div><span></div>",
+		},
+		{
 			name:  "aggregate repeated unclosed tag",
 			input: "<div><div>",
 			want: []Finding{
