@@ -100,6 +100,36 @@ func quotesBalanced(s string) bool {
 	return quote == 0
 }
 
+// hasBareSlash reports whether s contains a "/" outside quotes and
+// parentheses: in a family list that is never valid (a quoted family
+// name may contain one).
+func hasBareSlash(s string) bool {
+	var quote byte
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quote != 0:
+			if c == '\\' && i+1 < len(s) {
+				i++
+			} else if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '(':
+			depth++
+		case c == ')':
+			if depth > 0 {
+				depth--
+			}
+		case c == '/' && depth == 0:
+			return true
+		}
+	}
+	return false
+}
+
 // splitFamilyList splits a font-family list on commas outside quotes, so
 // a quoted family name may itself contain a comma ("A,B").
 func splitFamilyList(v string) []string {
@@ -251,8 +281,15 @@ func parseFont(val string) (fontDecl, bool) {
 		return fontDecl{}, false
 	}
 	fam := strings.Join(toks[i:], " ")
-	if !quotesBalanced(fam) {
+	if !quotesBalanced(fam) || hasBareSlash(fam) {
+		// An unterminated string, or a "/" outside the size/line-height
+		// separator (a quoted family name may contain one), is invalid.
 		return fontDecl{}, false
+	}
+	for _, item := range splitFamilyList(fam) {
+		if strings.TrimSpace(item) == "" {
+			return fontDecl{}, false // empty item: leading, trailing or doubled comma
+		}
 	}
 	d.family = parseFontFamily(fam)
 	if len(d.family) == 0 {

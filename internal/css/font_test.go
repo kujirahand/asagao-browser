@@ -132,6 +132,18 @@ func TestFontShorthandEscapedQuoteFamily(t *testing.T) {
 	}
 }
 
+func TestFontShorthandMalformedFamilyTail(t *testing.T) {
+	for _, v := range []string{"12px serif / bogus", "12px serif,", "12px , serif", "12px serif,, sans-serif"} {
+		if _, ok := parseFont(v); ok {
+			t.Errorf("font: %s accepted, want invalid", v)
+		}
+	}
+	// A slash inside a quoted family name is part of the name.
+	if _, ok := parseFont(`12px "A/B"`); !ok {
+		t.Error(`font: 12px "A/B" rejected, want valid`)
+	}
+}
+
 func TestFontShorthandUnterminatedFamily(t *testing.T) {
 	s := fontStyleOf(t, `<p style="font-weight: bold; font: 12px 'Helvetica Neue">x</p>`, "p")
 	if len(s.FontFamily) != 0 || s.FontWeight != 700 {
