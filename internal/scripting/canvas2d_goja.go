@@ -16,10 +16,10 @@ import (
 
 	"golang.org/x/image/vector"
 
-	"github.com/kujirahand/html2pdf-go/internal/css"
-	"github.com/kujirahand/html2pdf-go/internal/dom"
-	"github.com/kujirahand/html2pdf-go/internal/fontcfg"
-	"github.com/kujirahand/html2pdf-go/internal/text"
+	"github.com/kujirahand/asagao-browser/internal/css"
+	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/fontcfg"
+	"github.com/kujirahand/asagao-browser/internal/text"
 )
 
 // This file is the bitmap side of Canvas 2D (Issue #224, stage 1): state,

@@ -12,10 +12,10 @@ import (
 
 	"github.com/dop251/goja"
 
-	"github.com/kujirahand/html2pdf-go/internal/datauri"
-	"github.com/kujirahand/html2pdf-go/internal/dom"
-	"github.com/kujirahand/html2pdf-go/internal/filex"
-	"github.com/kujirahand/html2pdf-go/internal/svgimg"
+	"github.com/kujirahand/asagao-browser/internal/datauri"
+	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/filex"
+	"github.com/kujirahand/asagao-browser/internal/svgimg"
 )
 
 // This file binds the Canvas 2D bitmap engine (canvas2d_goja.go) to

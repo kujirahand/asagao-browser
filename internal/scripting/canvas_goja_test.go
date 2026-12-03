@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kujirahand/html2pdf-go/internal/datauri"
-	"github.com/kujirahand/html2pdf-go/internal/dom"
-	"github.com/kujirahand/html2pdf-go/internal/webstorage"
+	"github.com/kujirahand/asagao-browser/internal/datauri"
+	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/webstorage"
 )
 
 // runCanvas runs src against html and returns the session and its log.
