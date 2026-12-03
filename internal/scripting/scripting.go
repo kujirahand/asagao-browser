@@ -84,6 +84,7 @@ type sessionImpl interface {
 	setGeometry(func(*dom.Node) Geometry)
 	sync(fn func())
 	jobsDone() int64
+	dirtyJobs() int64
 }
 
 // Geometry holds element dimensions in CSS pixels.
@@ -225,7 +226,12 @@ func (s *Session) DispatchEvent(typ string, n *dom.Node) (ran, prevented bool) {
 // 2 = secondary; -1 for a plain move), the buttons currently held,
 // the modifier keys, and the click count for click / dblclick.
 type MouseData struct {
-	ClientX, ClientY       float64
+	ClientX, ClientY float64
+	// OffsetX / OffsetY are the coordinates relative to the
+	// target element's top-left corner, as MouseEvent.offsetX /
+	// offsetY report them. A host that hit-tests (the viewer)
+	// fills them in; other hosts leave them zero.
+	OffsetX, OffsetY       float64
 	ScreenX, ScreenY       float64
 	Button                 int
 	Buttons                int
@@ -390,6 +396,13 @@ func (s *Session) Sync(fn func()) { s.impl.sync(fn) }
 // so the host can notice jobs it has not yet reacted to (for example a
 // redraw it coalesced away) by comparing against a value it remembered.
 func (s *Session) JobsDone() int64 { return s.impl.jobsDone() }
+
+// DirtyJobs returns how many finished jobs did something that can
+// change the rendering: script jobs in general, and host event
+// dispatches in which a listener actually ran. A host dispatch no
+// script listened to finishes as a job (JobsDone moves) but is not
+// dirty, so a viewer watching DirtyJobs does not relayout for it.
+func (s *Session) DirtyJobs() int64 { return s.impl.dirtyJobs() }
 
 // New returns the Engine selected by the build tags.
 func New() Engine {

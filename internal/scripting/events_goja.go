@@ -22,11 +22,30 @@ import (
 //
 // Event objects are plain goja objects whose mutable dispatch state
 // (defaultPrevented, the stop flags, whether a dispatch is running)
-// lives in eventState, keyed by the object in s.eventStates. Host
-// events are created with newEvent; script events with the
-// constructors installed by installEvents. Both go through
-// dispatchEventInternal, which runs the capture, target and bubble
-// phases over the listener table.
+// lives in eventState, stored on the object itself under a private
+// symbol so the state is collected with the object (a session map
+// would retain every event ever created). Host events are created
+// with newEvent; script events with the constructors installed by
+// installEvents. Both go through dispatchEventInternal, which runs
+// the capture, target and bubble phases over the listener table.
+
+// eventStateSym keys the eventState of an event object. The symbol
+// is never exposed to scripts, so the state stays private.
+var eventStateSym = goja.NewSymbol("asagao.eventState")
+
+// eventStateOf returns the dispatch state stored on an event
+// object, or nil when o is not an event created here.
+func eventStateOf(o *goja.Object) *eventState {
+	if o == nil {
+		return nil
+	}
+	if v := o.GetSymbol(eventStateSym); v != nil {
+		if st, ok := v.Export().(*eventState); ok {
+			return st
+		}
+	}
+	return nil
+}
 
 type eventState struct {
 	typ         string
@@ -54,21 +73,25 @@ type eventProtos struct {
 }
 
 // newEvent builds one event object of type typ with the given
-// prototype (nil for a plain Event) and extra own properties.
-func (s *gojaSession) newEvent(typ string, bubbles, cancelable bool, proto *goja.Object, props map[string]goja.Value) (*goja.Object, *eventState) {
+// prototype (nil for a plain Event) and extra own properties. When
+// base is non-nil (a constructor call's this), the event is built
+// on it and its prototype is left alone, so a subclass instance
+// keeps the subclass prototype.
+func (s *gojaSession) newEvent(base *goja.Object, typ string, bubbles, cancelable bool, proto *goja.Object, props map[string]goja.Value) (*goja.Object, *eventState) {
 	vm := s.vm
-	ev := vm.NewObject()
-	if proto != nil {
-		_ = ev.SetPrototype(proto)
-	} else if s.evProtos != nil {
-		_ = ev.SetPrototype(s.evProtos.event)
+	ev := base
+	if ev == nil {
+		ev = vm.NewObject()
+		if proto != nil {
+			_ = ev.SetPrototype(proto)
+		} else if s.evProtos != nil {
+			_ = ev.SetPrototype(s.evProtos.event)
+		}
 	}
 	st := &eventState{typ: typ, bubbles: bubbles, cancelable: cancelable,
 		target: goja.Null(), current: goja.Null()}
-	if s.eventStates == nil {
-		s.eventStates = map[*goja.Object]*eventState{}
-	}
-	s.eventStates[ev] = st
+	_ = ev.DefineDataPropertySymbol(eventStateSym, vm.ToValue(st),
+		goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE)
 	// The Event interface members are read-only accessors backed
 	// by the event state, as in browsers: a script cannot rewrite
 	// an event's type or pretend a dispatch is at another target.
@@ -199,7 +222,7 @@ func (s *gojaSession) installEvents() {
 	p.event = mkProto("Event", nil)
 	mkCtor("Event", p.event, func(call goja.ConstructorCall, typ string, dict *goja.Object) (*goja.Object, *eventState) {
 		b, c := base(dict)
-		return s.newEvent(typ, b, c, p.event, nil)
+		return s.newEvent(call.This, typ, b, c, p.event, nil)
 	})
 
 	p.custom = mkProto("CustomEvent", p.event)
@@ -209,7 +232,7 @@ func (s *gojaSession) installEvents() {
 		if detail == nil {
 			detail = goja.Null()
 		}
-		return s.newEvent(typ, b, c, p.custom, map[string]goja.Value{"detail": detail})
+		return s.newEvent(call.This, typ, b, c, p.custom, map[string]goja.Value{"detail": detail})
 	})
 
 	uiProps := func(dict *goja.Object) map[string]goja.Value {
@@ -225,27 +248,15 @@ func (s *gojaSession) installEvents() {
 	p.ui = mkProto("UIEvent", p.event)
 	mkCtor("UIEvent", p.ui, func(call goja.ConstructorCall, typ string, dict *goja.Object) (*goja.Object, *eventState) {
 		b, c := base(dict)
-		return s.newEvent(typ, b, c, p.ui, uiProps(dict))
+		return s.newEvent(call.This, typ, b, c, p.ui, uiProps(dict))
 	})
 
 	mods := func(props map[string]goja.Value, dict *goja.Object) {
-		for _, k := range []string{"ctrlKey", "altKey", "shiftKey", "metaKey"} {
-			props[k] = vm.ToValue(dictBool(dict, k))
-		}
-		props["getModifierState"] = vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			// The modifier state of the event itself is all we know.
-			switch call.Argument(0).String() {
-			case "Control":
-				return vm.ToValue(dictBool(dict, "ctrlKey"))
-			case "Alt":
-				return vm.ToValue(dictBool(dict, "altKey"))
-			case "Shift":
-				return vm.ToValue(dictBool(dict, "shiftKey"))
-			case "Meta":
-				return vm.ToValue(dictBool(dict, "metaKey"))
-			}
-			return vm.ToValue(false)
-		})
+		ctrl, alt := dictBool(dict, "ctrlKey"), dictBool(dict, "altKey")
+		shift, meta := dictBool(dict, "shiftKey"), dictBool(dict, "metaKey")
+		props["ctrlKey"], props["altKey"] = vm.ToValue(ctrl), vm.ToValue(alt)
+		props["shiftKey"], props["metaKey"] = vm.ToValue(shift), vm.ToValue(meta)
+		props["getModifierState"] = modifierStateValue(vm, ctrl, alt, shift, meta)
 	}
 
 	p.mouse = mkProto("MouseEvent", p.ui)
@@ -266,7 +277,7 @@ func (s *gojaSession) installEvents() {
 		}
 		props["relatedTarget"] = rt
 		mods(props, dict)
-		return s.newEvent(typ, b, c, p.mouse, props)
+		return s.newEvent(call.This, typ, b, c, p.mouse, props)
 	})
 
 	p.keyboard = mkProto("KeyboardEvent", p.ui)
@@ -279,12 +290,21 @@ func (s *gojaSession) installEvents() {
 		props["location"] = vm.ToValue(dictInt(dict, "location"))
 		props["repeat"] = vm.ToValue(dictBool(dict, "repeat"))
 		props["isComposing"] = vm.ToValue(dictBool(dict, "isComposing"))
+		// An explicit keyCode / which / charCode in the init
+		// dictionary wins over the value derived from the key.
 		code := keyCodeOf(key)
+		if dictValue(dict, "keyCode") != nil {
+			code = int(dictInt(dict, "keyCode"))
+		}
+		which := code
+		if dictValue(dict, "which") != nil {
+			which = int(dictInt(dict, "which"))
+		}
 		props["keyCode"] = vm.ToValue(code)
-		props["which"] = vm.ToValue(code)
-		props["charCode"] = vm.ToValue(0)
+		props["which"] = vm.ToValue(which)
+		props["charCode"] = vm.ToValue(dictInt(dict, "charCode"))
 		mods(props, dict)
-		return s.newEvent(typ, b, c, p.keyboard, props)
+		return s.newEvent(call.This, typ, b, c, p.keyboard, props)
 	})
 
 	p.focus = mkProto("FocusEvent", p.ui)
@@ -296,7 +316,7 @@ func (s *gojaSession) installEvents() {
 			rt = goja.Null()
 		}
 		props["relatedTarget"] = rt
-		return s.newEvent(typ, b, c, p.focus, props)
+		return s.newEvent(call.This, typ, b, c, p.focus, props)
 	})
 
 	p.input = mkProto("InputEvent", p.ui)
@@ -311,14 +331,36 @@ func (s *gojaSession) installEvents() {
 		props["inputType"] = vm.ToValue(dictStr(dict, "inputType"))
 		props["isComposing"] = vm.ToValue(dictBool(dict, "isComposing"))
 		props["dataTransfer"] = goja.Null()
-		return s.newEvent(typ, b, c, p.input, props)
+		return s.newEvent(call.This, typ, b, c, p.input, props)
+	})
+}
+
+// modifierStateValue builds the getModifierState method of one
+// mouse or keyboard event from the modifier flags the event
+// itself carries.
+func modifierStateValue(vm *goja.Runtime, ctrl, alt, shift, meta bool) goja.Value {
+	return vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		switch call.Argument(0).String() {
+		case "Control":
+			return vm.ToValue(ctrl)
+		case "Alt":
+			return vm.ToValue(alt)
+		case "Shift":
+			return vm.ToValue(shift)
+		case "Meta":
+			return vm.ToValue(meta)
+		}
+		return vm.ToValue(false)
 	})
 }
 
 // keyCodeOf maps a key value to the legacy keyCode / which numbers
 // scripts still read: Enter 13, Escape 27, space 32, arrows 37-40,
-// and the ASCII code of a single printable character (upper-cased
-// for letters, as keyCode reports the character code of the key).
+// the ASCII code for letters and digits (upper-cased for letters,
+// as keyCode reports the character code of the key), and the US
+// layout codes 186-222 for punctuation. A raw ASCII fallback for
+// punctuation would collide with real keys ('.' is 46, which is
+// Delete), so unmapped characters report 0.
 func keyCodeOf(key string) int {
 	switch key {
 	case "Enter":
@@ -359,9 +401,28 @@ func keyCodeOf(key string) int {
 		return 91
 	}
 	if len(key) == 1 {
-		return int(strings.ToUpper(key)[0])
+		if code, ok := punctKeyCodes[key]; ok {
+			return code
+		}
+		c := strings.ToUpper(key)[0]
+		if (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			return int(c)
+		}
+		return 0
 	}
 	return 0
+}
+
+// punctKeyCodes holds the legacy keyCode of the punctuation keys
+// of a US layout, including the shifted characters of the digit
+// and punctuation keys (Shift+1 reports the digit's code, 49).
+var punctKeyCodes = map[string]int{
+	";": 186, "=": 187, ",": 188, "-": 189, ".": 190, "/": 191,
+	"`": 192, "[": 219, "\\": 220, "]": 221, "'": 222,
+	"!": 49, "@": 50, "#": 51, "$": 52, "%": 53, "^": 54, "&": 55,
+	"*": 56, "(": 57, ")": 48, "_": 189, "+": 187, "{": 219,
+	"}": 221, "|": 220, ":": 186, "\"": 222, "<": 188, ">": 190,
+	"?": 191, "~": 192,
 }
 
 // targetOf maps a node on a dispatch path to its JS object.
@@ -414,16 +475,24 @@ func (s *gojaSession) dispatchEventInternal(ev *goja.Object, st *eventState, tar
 	typ := st.typ
 	path := s.eventPath(target)
 	st.target = s.targetOf(target)
-	// A fresh dispatch starts with the stop flags unset, even
-	// when the same event object is dispatched again (browser
-	// behavior); the canceled flag is kept.
-	st.stop, st.stopImm = false, false
+	// The stop flags are honored as the dispatch finds them (a
+	// script may call stopPropagation before dispatching) and are
+	// cleared when the dispatch ends, so the same event object can
+	// be dispatched again (the DOM rule); the canceled flag is
+	// kept across dispatches.
 	st.dispatching = true
 	defer func() {
 		st.dispatching = false
+		st.stop, st.stopImm = false, false
 		st.current = goja.Null()
 		st.phase = 0
 		*prevented = *prevented || st.prevented
+		if *ran {
+			// A listener ran: it may have changed the document,
+			// so the enclosing job counts as dirty (finishJob
+			// folds this into DirtyJobs).
+			s.jobDirty = true
+		}
 	}()
 
 	// invoke runs the listeners of one path node for one phase.
@@ -446,6 +515,12 @@ func (s *gojaSession) dispatchEventInternal(ev *goja.Object, st *eventState, tar
 		st.current = cur
 		st.phase = phase
 		for _, l := range ls {
+			if l.removed {
+				// Removed by an earlier listener of this same
+				// dispatch: the snapshot still names it, but it
+				// must not run (the DOM rule).
+				continue
+			}
 			*ran = true
 			if l.once {
 				s.removeListener(node, l)
@@ -494,7 +569,12 @@ func (s *gojaSession) dispatchEventInternal(ev *goja.Object, st *eventState, tar
 			}
 		}
 	}
-	// Target phase.
+	// Target phase. A stop flag set before the dispatch (or by a
+	// capture listener, which already ended the loop above) keeps
+	// the target's listeners from running, as in browsers.
+	if st.stop {
+		return
+	}
 	if !invoke(target, 2, nil) {
 		return
 	}
@@ -509,8 +589,11 @@ func (s *gojaSession) dispatchEventInternal(ev *goja.Object, st *eventState, tar
 	}
 }
 
-// removeListener drops one listener from node's table (once support).
+// removeListener drops one listener from node's table (once
+// support, removeEventListener). The listener is flagged removed
+// first, so a dispatch that already snapshotted it skips it.
 func (s *gojaSession) removeListener(node *dom.Node, target *listener) {
+	target.removed = true
 	ls := s.listeners[node]
 	for i, l := range ls {
 		if l == target {
@@ -527,14 +610,15 @@ func (s *gojaSession) removeListener(node *dom.Node, target *listener) {
 // goroutine (the VM is loop-only). Host events are trusted.
 func (s *gojaSession) dispatchProps(typ string, bubbles bool, build func() (*dom.Node, *goja.Object, map[string]goja.Value)) (ran, prevented bool) {
 	s.submit(func() {
-		s.runJob(func() {
+		s.runJobMaybe(func() bool {
 			n, proto, props := build()
 			if n == nil {
-				return
+				return false
 			}
-			ev, st := s.newEvent(typ, bubbles, true, proto, props)
+			ev, st := s.newEvent(nil, typ, bubbles, true, proto, props)
 			st.trusted = true
 			s.dispatchEventInternal(ev, st, n, &ran, &prevented)
+			return ran || prevented
 		})
 	})
 	return ran, prevented
@@ -546,25 +630,26 @@ func (s *gojaSession) dispatchMouse(typ string, n *dom.Node, d MouseData) (ran, 
 	return s.dispatchProps(typ, bubbles, func() (*dom.Node, *goja.Object, map[string]goja.Value) {
 		vm := s.vm
 		props := map[string]goja.Value{
-			"view":          vm.GlobalObject(),
-			"detail":        vm.ToValue(d.Detail),
-			"clientX":       vm.ToValue(d.ClientX),
-			"clientY":       vm.ToValue(d.ClientY),
-			"pageX":         vm.ToValue(d.ClientX),
-			"pageY":         vm.ToValue(d.ClientY),
-			"offsetX":       vm.ToValue(d.ClientX),
-			"offsetY":       vm.ToValue(d.ClientY),
-			"screenX":       vm.ToValue(d.ScreenX),
-			"screenY":       vm.ToValue(d.ScreenY),
-			"movementX":     vm.ToValue(0),
-			"movementY":     vm.ToValue(0),
-			"button":        vm.ToValue(d.Button),
-			"buttons":       vm.ToValue(d.Buttons),
-			"ctrlKey":       vm.ToValue(d.Ctrl),
-			"altKey":        vm.ToValue(d.Alt),
-			"shiftKey":      vm.ToValue(d.Shift),
-			"metaKey":       vm.ToValue(d.Meta),
-			"relatedTarget": goja.Null(),
+			"view":             vm.GlobalObject(),
+			"detail":           vm.ToValue(d.Detail),
+			"clientX":          vm.ToValue(d.ClientX),
+			"clientY":          vm.ToValue(d.ClientY),
+			"pageX":            vm.ToValue(d.ClientX),
+			"pageY":            vm.ToValue(d.ClientY),
+			"offsetX":          vm.ToValue(d.OffsetX),
+			"offsetY":          vm.ToValue(d.OffsetY),
+			"screenX":          vm.ToValue(d.ScreenX),
+			"screenY":          vm.ToValue(d.ScreenY),
+			"movementX":        vm.ToValue(0),
+			"movementY":        vm.ToValue(0),
+			"button":           vm.ToValue(d.Button),
+			"buttons":          vm.ToValue(d.Buttons),
+			"ctrlKey":          vm.ToValue(d.Ctrl),
+			"altKey":           vm.ToValue(d.Alt),
+			"shiftKey":         vm.ToValue(d.Shift),
+			"metaKey":          vm.ToValue(d.Meta),
+			"getModifierState": modifierStateValue(vm, d.Ctrl, d.Alt, d.Shift, d.Meta),
+			"relatedTarget":    goja.Null(),
 		}
 		var proto *goja.Object
 		if s.evProtos != nil {
@@ -580,28 +665,35 @@ func (s *gojaSession) dispatchKey(typ string, n *dom.Node, d KeyData) (ran, prev
 		vm := s.vm
 		code := keyCodeOf(d.Key)
 		props := map[string]goja.Value{
-			"view":        vm.GlobalObject(),
-			"detail":      vm.ToValue(0),
-			"key":         vm.ToValue(d.Key),
-			"code":        vm.ToValue(d.Code),
-			"location":    vm.ToValue(0),
-			"repeat":      vm.ToValue(d.Repeat),
-			"isComposing": vm.ToValue(false),
-			"keyCode":     vm.ToValue(code),
-			"which":       vm.ToValue(code),
-			"charCode":    vm.ToValue(0),
-			"ctrlKey":     vm.ToValue(d.Ctrl),
-			"altKey":      vm.ToValue(d.Alt),
-			"shiftKey":    vm.ToValue(d.Shift),
-			"metaKey":     vm.ToValue(d.Meta),
+			"view":             vm.GlobalObject(),
+			"detail":           vm.ToValue(0),
+			"key":              vm.ToValue(d.Key),
+			"code":             vm.ToValue(d.Code),
+			"location":         vm.ToValue(0),
+			"repeat":           vm.ToValue(d.Repeat),
+			"isComposing":      vm.ToValue(false),
+			"keyCode":          vm.ToValue(code),
+			"which":            vm.ToValue(code),
+			"charCode":         vm.ToValue(0),
+			"ctrlKey":          vm.ToValue(d.Ctrl),
+			"altKey":           vm.ToValue(d.Alt),
+			"shiftKey":         vm.ToValue(d.Shift),
+			"metaKey":          vm.ToValue(d.Meta),
+			"getModifierState": modifierStateValue(vm, d.Ctrl, d.Alt, d.Shift, d.Meta),
 		}
 		var proto *goja.Object
 		if s.evProtos != nil {
 			proto = s.evProtos.keyboard
 		}
 		// Keys go to the focused element; with none, the target
-		// the host named (normally body) receives them. Read on
-		// the loop: s.focused is loop state.
+		// the host named (normally body) receives them. A focused
+		// element that has left the document no longer counts:
+		// focus falls back instead of delivering keys into a
+		// detached subtree, where document shortcuts would never
+		// see them. Read on the loop: s.focused is loop state.
+		if s.focused != nil && !connectedTo(s.focused, s.b.root) {
+			s.focused = nil
+		}
 		target := n
 		if s.focused != nil {
 			target = s.focused
@@ -619,8 +711,8 @@ func (s *gojaSession) addDispatchMethods(o *goja.Object, n *dom.Node) {
 		if !ok || evObj == nil {
 			panic(vm.NewTypeError("dispatchEvent: argument is not an Event"))
 		}
-		st, ok := s.eventStates[evObj]
-		if !ok {
+		st := eventStateOf(evObj)
+		if st == nil {
 			panic(vm.NewTypeError("dispatchEvent: argument is not an Event"))
 		}
 		if st.dispatching {
@@ -638,20 +730,82 @@ func (s *gojaSession) addDispatchMethods(o *goja.Object, n *dom.Node) {
 	o.Set("blur", func() { s.doBlur(n, true) })
 }
 
+// formControlTag reports whether n is one of the form controls
+// the disabled attribute (or a disabled fieldset ancestor) can
+// disable. Other elements ignore disabled entirely: a div inside
+// a disabled fieldset still receives click().
+func formControlTag(n *dom.Node) bool {
+	switch n.Tag {
+	case "button", "fieldset", "input", "object", "output", "select", "textarea":
+		return true
+	}
+	return false
+}
+
+// fireSyntheticClick dispatches the untrusted click event that
+// HTMLElement.click() generates, at n, with zeroed coordinates and
+// no modifiers, and reports whether the dispatch was canceled.
+func (s *gojaSession) fireSyntheticClick(n *dom.Node) (prevented bool) {
+	vm := s.vm
+	props := map[string]goja.Value{
+		"view":             vm.GlobalObject(),
+		"detail":           vm.ToValue(1),
+		"clientX":          vm.ToValue(0),
+		"clientY":          vm.ToValue(0),
+		"pageX":            vm.ToValue(0),
+		"pageY":            vm.ToValue(0),
+		"offsetX":          vm.ToValue(0),
+		"offsetY":          vm.ToValue(0),
+		"screenX":          vm.ToValue(0),
+		"screenY":          vm.ToValue(0),
+		"movementX":        vm.ToValue(0),
+		"movementY":        vm.ToValue(0),
+		"button":           vm.ToValue(0),
+		"buttons":          vm.ToValue(0),
+		"ctrlKey":          vm.ToValue(false),
+		"altKey":           vm.ToValue(false),
+		"shiftKey":         vm.ToValue(false),
+		"metaKey":          vm.ToValue(false),
+		"getModifierState": modifierStateValue(vm, false, false, false, false),
+		"relatedTarget":    goja.Null(),
+	}
+	var proto *goja.Object
+	if s.evProtos != nil {
+		proto = s.evProtos.mouse
+	}
+	ev, st := s.newEvent(nil, "click", true, true, proto, props)
+	ran := false
+	s.dispatchEventInternal(ev, st, n, &ran, &prevented)
+	return prevented || st.prevented
+}
+
 // elementClick implements HTMLElement.click(): it fires a click at
 // n with the activation behavior of checkable inputs (the state
 // flips before dispatch and is restored when the click is
 // canceled; input and change follow a non-canceled state change)
-// and of labels (forward to the labeled control).
+// and of labels (a click at the label itself first, then a
+// forwarded click at the labeled control unless the label's click
+// was canceled). A click() call for an element whose click is
+// already running does nothing (the spec's click-in-progress
+// flag), so a listener that clicks its own element cannot recurse
+// forever.
 func (s *gojaSession) elementClick(n *dom.Node) {
-	if form.Disabled(n) {
+	if s.clicking[n] {
 		return
 	}
+	if formControlTag(n) && form.Disabled(n) {
+		return
+	}
+	s.clicking[n] = true
+	defer delete(s.clicking, n)
 	if n.Tag == "label" {
-		if t := labelTargetNode(s.b.root, n); t != nil && t != n {
-			s.elementClick(t)
+		if s.fireSyntheticClick(n) {
 			return
 		}
+		if t := labelTargetNode(s.b.root, n); t != nil && t != n {
+			s.elementClick(t)
+		}
+		return
 	}
 	// Pre-click activation (browser behavior): a checkable input's
 	// state flips before the click is dispatched, so listeners
@@ -666,20 +820,7 @@ func (s *gojaSession) elementClick(n *dom.Node) {
 	if checkable {
 		changed, restore = preClickToggle(s.doc, n, typ)
 	}
-	props := map[string]goja.Value{
-		"view":    s.vm.GlobalObject(),
-		"detail":  s.vm.ToValue(1),
-		"button":  s.vm.ToValue(0),
-		"buttons": s.vm.ToValue(0),
-	}
-	var proto *goja.Object
-	if s.evProtos != nil {
-		proto = s.evProtos.mouse
-	}
-	ev, st := s.newEvent("click", true, true, proto, props)
-	ran, prevented := false, false
-	s.dispatchEventInternal(ev, st, n, &ran, &prevented)
-	if st.prevented {
+	if s.fireSyntheticClick(n) {
 		restore()
 		return
 	}
@@ -802,33 +943,42 @@ func labelTargetNode(root, label *dom.Node) *dom.Node {
 
 // doFocus moves script focus to n, firing blur / focusout on the
 // previously focused element and focus / focusin on n, each with
-// relatedTarget naming the other side. hostCall is true when the
-// call comes from Session.FocusElement (already on the loop through
-// submit in focusElement); script calls run inline in their job.
-func (s *gojaSession) doFocus(n *dom.Node, _ any, _ bool) {
+// relatedTarget naming the other side. It reports whether any of
+// the focus listeners ran, for the host's no-op detection. An
+// element that is not connected to the document cannot take
+// focus, as in browsers.
+func (s *gojaSession) doFocus(n *dom.Node, _ any, _ bool) (ranAny bool) {
 	if n == nil || s.focused == n || !IsFocusable(n) {
-		return
+		return false
+	}
+	if s.b.root != nil && !connectedTo(n, s.b.root) {
+		return false
 	}
 	old := s.focused
 	if old != nil {
-		s.fireFocusPair("blur", "focusout", old, n)
+		ranAny = s.fireFocusPair("blur", "focusout", old, n) || ranAny
 	}
 	s.focused = n
-	s.fireFocusPair("focus", "focusin", n, old)
+	ranAny = s.fireFocusPair("focus", "focusin", n, old) || ranAny
+	return ranAny
 }
 
-// doBlur removes focus from n when n holds it.
-func (s *gojaSession) doBlur(n *dom.Node, _ bool) {
+// doBlur removes focus from n when n holds it, reporting whether
+// any of the blur listeners ran.
+func (s *gojaSession) doBlur(n *dom.Node, _ bool) (ranAny bool) {
 	if n == nil || s.focused != n {
-		return
+		return false
 	}
 	s.focused = nil
-	s.fireFocusPair("blur", "focusout", n, nil)
+	return s.fireFocusPair("blur", "focusout", n, nil)
 }
 
 // fireFocusPair fires one non-bubbling focus-family event and its
-// bubbling counterpart at target, with relatedTarget set.
-func (s *gojaSession) fireFocusPair(single, bubbling string, target, related *dom.Node) {
+// bubbling counterpart at target, with relatedTarget set, and
+// reports whether any listener ran. Focus events are generated by
+// the user agent — for a real focus change and for a script's
+// focus() / blur() call alike — so they are trusted.
+func (s *gojaSession) fireFocusPair(single, bubbling string, target, related *dom.Node) (ranAny bool) {
 	for _, spec := range []struct {
 		typ     string
 		bubbles bool
@@ -846,19 +996,27 @@ func (s *gojaSession) fireFocusPair(single, bubbling string, target, related *do
 		if s.evProtos != nil {
 			proto = s.evProtos.focus
 		}
-		ev, st := s.newEvent(spec.typ, spec.bubbles, false, proto, props)
-		s.dispatchEventInternal(ev, st, target, new(bool), new(bool))
+		ev, st := s.newEvent(nil, spec.typ, spec.bubbles, false, proto, props)
+		st.trusted = true
+		ran := false
+		s.dispatchEventInternal(ev, st, target, &ran, new(bool))
+		ranAny = ranAny || ran
 	}
+	return ranAny
 }
 
 // focusElement is the sessionImpl entry for Session.FocusElement.
 func (s *gojaSession) focusElement(n *dom.Node) bool {
 	moved := false
 	s.submit(func() {
-		s.runJob(func() {
+		s.runJobMaybe(func() bool {
 			before := s.focused
-			s.doFocus(n, nil, false)
+			ran := s.doFocus(n, nil, false)
 			moved = s.focused != before && s.focused == n
+			// A focus change with no listener cannot change the
+			// rendering (state pseudo-classes such as :focus never
+			// match in this engine), so it needs no finishJob.
+			return ran
 		})
 	})
 	return moved
@@ -867,7 +1025,7 @@ func (s *gojaSession) focusElement(n *dom.Node) bool {
 // blurElement is the sessionImpl entry for Session.BlurElement.
 func (s *gojaSession) blurElement(n *dom.Node) {
 	s.submit(func() {
-		s.runJob(func() { s.doBlur(n, false) })
+		s.runJobMaybe(func() bool { return s.doBlur(n, false) })
 	})
 }
 
@@ -900,9 +1058,10 @@ func (s *gojaSession) setControlValue(n *dom.Node, value string, fireInput, fire
 }
 
 // installActiveElement exposes document.activeElement and
-// document.hasFocus(). The window is treated as focused whenever
-// an element holds script focus or the document is the browser's
-// active page, so hasFocus reports whether an element is focused.
+// document.hasFocus(). The session does not track the browser
+// window's own focus, so hasFocus reports the approximation this
+// engine can give: whether an element of the document currently
+// holds script focus.
 func (s *gojaSession) installActiveElement() {
 	vm := s.vm
 	s.b.doc.DefineAccessorProperty("activeElement", vm.ToValue(func() goja.Value {

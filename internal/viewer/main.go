@@ -208,7 +208,7 @@ func loadRequest(loc string, req *netload.Request, mode netload.CacheMode, frag 
 		return lp
 	}
 	lp.parsed = parsed
-	lp.jobsAtLoad = parsed.Session.JobsDone()
+	lp.jobsAtLoad = parsed.Session.DirtyJobs()
 	lp.doc = doc
 	lp.clicks = buildLinkClicks(doc)
 	lp.applyLocalBase(parsed.Doc)
@@ -658,7 +658,7 @@ func (st *browserState) relayout() {
 				}
 			}
 		}
-		st.jobsLaidOut = st.page.parsed.Session.JobsDone()
+		st.jobsLaidOut = st.page.parsed.Session.DirtyJobs()
 	})
 	if err != nil {
 		fmt.Printf("RELAYOUT FAILED: %v\n", err)
@@ -699,7 +699,7 @@ func (st *browserState) updatePage(gtx layout.Context) {
 	if st.press != nil {
 		return
 	}
-	if st.page.parsed != nil && st.page.parsed.Session.JobsDone() != st.jobsLaidOut {
+	if st.page.parsed != nil && st.page.parsed.Session.DirtyJobs() != st.jobsLaidOut {
 		st.relayout()
 	}
 }

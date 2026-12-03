@@ -10,6 +10,7 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/layout"
 
+	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/scripting"
 )
 
@@ -55,8 +56,12 @@ func init() {
 	}
 }
 
-// domKey maps a Gio key name to the DOM key value and code.
-func domKey(n key.Name) (string, string) {
+// domKey maps a Gio key name to the DOM key value and code. Gio
+// reports letter keys by their upper-case name regardless of
+// Shift, so the key value of a letter is lower-cased unless Shift
+// is held (a browser reports "a" for a plain press of the A key);
+// the code always names the physical key ("KeyA").
+func domKey(n key.Name, shift bool) (string, string) {
 	switch n {
 	case key.NameReturn, key.NameEnter:
 		return "Enter", "Enter"
@@ -90,9 +95,15 @@ func domKey(n key.Name) (string, string) {
 		r := rune(s[0])
 		switch {
 		case r >= 'A' && r <= 'Z':
-			return s, "Key" + s
+			if !shift {
+				s = strings.ToLower(s)
+			}
+			return s, "Key" + string(r)
 		case r >= '0' && r <= '9':
 			return s, "Digit" + s
+		}
+		if code, ok := punctKeyCodes[s]; ok {
+			return s, code
 		}
 		return s, ""
 	}
@@ -100,6 +111,21 @@ func domKey(n key.Name) (string, string) {
 		return s, s // F1 .. F12
 	}
 	return s, ""
+}
+
+// punctKeyCodes maps a punctuation character to the DOM code of
+// its physical key on a US layout; the shifted characters share
+// the code of the key that produces them.
+var punctKeyCodes = map[string]string{
+	"-": "Minus", "=": "Equal", "[": "BracketLeft", "]": "BracketRight",
+	"\\": "Backslash", ";": "Semicolon", "'": "Quote", ",": "Comma",
+	".": "Period", "/": "Slash", "`": "Backquote",
+	"!": "Digit1", "@": "Digit2", "#": "Digit3", "$": "Digit4",
+	"%": "Digit5", "^": "Digit6", "&": "Digit7", "*": "Digit8",
+	"(": "Digit9", ")": "Digit0", "_": "Minus", "+": "Equal",
+	"{": "BracketLeft", "}": "BracketRight", "|": "Backslash",
+	":": "Semicolon", "\"": "Quote", "<": "Comma", ">": "Period",
+	"?": "Slash", "~": "Backquote",
 }
 
 // editorFocused reports whether a text editor (a page control or
@@ -122,6 +148,19 @@ func (st *browserState) pollKeys(gtx layout.Context) {
 		return
 	}
 	event.Op(gtx.Ops, &st.keyTag)
+	// The session is the authority on script focus: a script may
+	// have moved or dropped it (blur(), removing the element)
+	// since the viewer's last own focus change, so st.focusNode
+	// alone can be stale. Ask once per frame.
+	var target *dom.Node
+	if f := st.page.parsed.Session.FocusedElement(); f != nil {
+		target = f
+	} else if st.page.doc != nil && st.page.doc.DOM != nil {
+		target = st.page.doc.DOM.Body
+	}
+	if target == nil {
+		return
+	}
 	const optional = key.ModCtrl | key.ModShift | key.ModAlt | key.ModCommand | key.ModSuper
 	for _, name := range forwardKeyNames {
 		for {
@@ -133,31 +172,30 @@ func (st *browserState) pollKeys(gtx layout.Context) {
 			if !ok {
 				continue
 			}
+			// Modifier tests are bitmask tests: Gio's
+			// Modifiers.Contain reports whether *all* the given
+			// bits are set, which would make a Ctrl-only or
+			// Cmd-only press slip through the checks below.
+			ctrlOrCmd := ke.Modifiers&(key.ModCtrl|key.ModCommand) != 0
 			// Browser shortcuts with modifiers stay with the browser.
 			if ke.Modifiers.Contain(key.ModAlt) {
 				continue
 			}
-			if ke.Modifiers.Contain(key.ModCtrl|key.ModCommand) && (name == "R" || name == key.NameF5) {
+			if ctrlOrCmd && (name == "R" || name == key.NameF5) {
 				continue
 			}
 			typ := "keydown"
 			if ke.State == key.Release {
 				typ = "keyup"
 			}
-			keyVal, code := domKey(name)
-			target := st.focusNode
-			if target == nil && st.page.doc != nil && st.page.doc.DOM != nil {
-				target = st.page.doc.DOM.Body
-			}
-			if target == nil {
-				continue
-			}
+			shift := ke.Modifiers&key.ModShift != 0
+			keyVal, code := domKey(name, shift)
 			data := scripting.KeyData{
 				Key: keyVal, Code: code,
 				Ctrl:  ke.Modifiers.Contain(key.ModCtrl),
 				Alt:   ke.Modifiers.Contain(key.ModAlt),
-				Shift: ke.Modifiers.Contain(key.ModShift),
-				Meta:  ke.Modifiers.Contain(key.ModCommand | key.ModSuper),
+				Shift: shift,
+				Meta:  ke.Modifiers&(key.ModCommand|key.ModSuper) != 0,
 			}
 			if ran, _ := st.page.parsed.Session.DispatchKey(typ, target, data); ran {
 				fmt.Printf("JS %s key=%q\n", strings.ToUpper(typ), keyVal)

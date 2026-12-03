@@ -42,8 +42,10 @@ func TestDispatchEventPhases(t *testing.T) {
 	ts := newTestSession(t, `<div id="outer"><button id="inner">x</button></div>`)
 	ts.run([]Script{{Name: "t", Source: `
 var order = [];
-function rec(label) { return function(e) { order.push(label + ":" + e.eventPhase + ":" + e.currentTarget.id); }; }
+function rec(label) { return function(e) { order.push(label + ":" + e.eventPhase); }; }
 var inner = document.getElementById("inner"), outer = document.getElementById("outer");
+window.addEventListener("ping", rec("win-cap"), true);
+window.addEventListener("ping", rec("win-bub"));
 outer.addEventListener("ping", rec("outer-cap"), true);
 outer.addEventListener("ping", rec("outer-bub"));
 inner.addEventListener("ping", rec("inner"));
@@ -51,10 +53,10 @@ document.addEventListener("ping", rec("doc-bub"));
 var ev = new Event("ping", {bubbles: true, cancelable: true});
 console.log("ret", inner.dispatchEvent(ev), order.join(","), ev.target.id, ev.currentTarget, ev.eventPhase);
 `}})
-	want := "log: ret true outer-cap:1:outer,inner:2:inner,outer-bub:3:outer,doc-bub:3: inner null 0"
-	_ = want
-	if got := ts.logs.String(); !strings.Contains(got, "outer-cap:1:outer,inner:2:inner,outer-bub:3:outer") || !strings.HasSuffix(got, " inner null 0") {
-		t.Errorf("logs: %s", got)
+	// The whole propagation path, window included, in order.
+	want := "log: ret true win-cap:1,outer-cap:1,inner:2,outer-bub:3,doc-bub:3,win-bub:3 inner null 0"
+	if got := ts.logs.String(); got != want {
+		t.Errorf("logs:\n got %s\nwant %s", got, want)
 	}
 }
 
@@ -339,5 +341,252 @@ console.log("after-normal", document.activeElement.id);
 	want := "log: after-fieldset BODY|log: after-normal b"
 	if got := ts.logs.String(); got != want {
 		t.Errorf("logs:\n got %s\nwant %s", got, want)
+	}
+}
+
+// --- Opus review follow-ups for Issue #286 ---
+
+// click() on an element whose click is already being dispatched
+// does nothing (the spec's click-in-progress flag): a listener
+// that clicks its own checkbox must not recurse or toggle twice.
+func TestClickReentrancyGuard(t *testing.T) {
+	ts := newTestSession(t, `<input type="checkbox" id="c">`)
+	ts.run([]Script{{Name: "t", Source: `
+var c = document.getElementById("c");
+var n = 0;
+c.addEventListener("click", function() { n++; if (n < 5) { c.click(); } });
+c.click();
+console.log("clicks", n, "checked", c.checked);
+`}})
+	if got := ts.logs.String(); got != "log: clicks 1 checked true" {
+		t.Errorf("logs: %s", got)
+	}
+}
+
+// label.click() dispatches a click at the label itself first; only
+// a non-canceled label click forwards to the labeled control.
+func TestLabelClickDispatchesAtLabelFirst(t *testing.T) {
+	ts := newTestSession(t, `<input type="checkbox" id="c"><label id="l" for="c">L</label>`)
+	ts.run([]Script{{Name: "t", Source: `
+var c = document.getElementById("c"), l = document.getElementById("l");
+var log = [];
+l.addEventListener("click", function(e) { log.push("label:" + (e.target === l)); });
+l.click();
+console.log("forwarded", c.checked, log.join(","));
+var stop = true;
+l.addEventListener("click", function(e) { if (stop) { e.preventDefault(); } });
+l.click();
+console.log("canceled", c.checked);
+stop = false;
+l.click();
+console.log("again", c.checked);
+`}})
+	want := "log: forwarded true label:true|log: canceled true|log: again false"
+	if got := ts.logs.String(); got != want {
+		t.Errorf("logs:\n got %s\nwant %s", got, want)
+	}
+}
+
+// A listener removed by an earlier listener of the same dispatch
+// does not run; removeEventListener with a mismatched capture flag
+// removes nothing.
+func TestListenerRemovedDuringDispatch(t *testing.T) {
+	ts := newTestSession(t, `<button id="b">x</button>`)
+	ts.run([]Script{{Name: "t", Source: `
+var b = document.getElementById("b");
+var seen = [];
+function f2() { seen.push("f2"); }
+function f1() { seen.push("f1"); b.removeEventListener("ping", f2); }
+b.addEventListener("ping", f1);
+b.addEventListener("ping", f2);
+b.dispatchEvent(new Event("ping"));
+console.log("removed", seen.join(","));
+var seen2 = [];
+function g() { seen2.push("g"); }
+b.addEventListener("pong", g);
+b.removeEventListener("pong", g, true);
+b.dispatchEvent(new Event("pong"));
+console.log("capture-mismatch", seen2.join(","));
+`}})
+	want := "log: removed f1|log: capture-mismatch g"
+	if got := ts.logs.String(); got != want {
+		t.Errorf("logs:\n got %s\nwant %s", got, want)
+	}
+}
+
+// stopPropagation called before dispatch keeps every listener
+// from running; the flags are cleared when that dispatch ends, so
+// a second dispatch of the same object behaves normally.
+func TestStopPropagationBeforeDispatch(t *testing.T) {
+	ts := newTestSession(t, `<div id="outer"><button id="inner">x</button></div>`)
+	ts.run([]Script{{Name: "t", Source: `
+var inner = document.getElementById("inner"), outer = document.getElementById("outer");
+var seen = [];
+inner.addEventListener("ping", function() { seen.push("inner"); });
+outer.addEventListener("ping", function() { seen.push("outer"); });
+var ev = new Event("ping", {bubbles: true});
+ev.stopPropagation();
+inner.dispatchEvent(ev);
+console.log("prestopped", seen.join(","));
+inner.dispatchEvent(ev);
+console.log("redispatched", seen.join(","));
+`}})
+	want := "log: prestopped |log: redispatched inner,outer"
+	if got := ts.logs.String(); got != want {
+		t.Errorf("logs:\n got %s\nwant %s", got, want)
+	}
+}
+
+// Punctuation keys report the US-layout legacy keyCodes, not ASCII
+// ('.' must not collide with Delete's 46), and a KeyboardEvent
+// init dictionary may carry an explicit keyCode.
+func TestKeyCodePunctuationAndInitOverride(t *testing.T) {
+	doc := parseDoc(t, `<button id="b">x</button>`)
+	log, logs := collectLog()
+	s := NewSession(doc, nil, nil, log)
+	defer s.Close()
+	s.Run([]Script{{Name: "t", Source: `
+var b = document.getElementById("b");
+b.addEventListener("keydown", function(e) { console.log("key", e.key, e.keyCode, e.getModifierState("Control")); });
+console.log("init", new KeyboardEvent("keydown", {keyCode: 27}).keyCode, new KeyboardEvent("keydown", {key: "'"}).keyCode);
+`}})
+	b := byID(doc, "b")
+	for _, k := range []string{".", "'", "!"} {
+		if ran, _ := s.DispatchKey("keydown", b, KeyData{Key: k, Ctrl: k == "!"}); !ran {
+			t.Fatalf("DispatchKey %q ran = false", k)
+		}
+	}
+	got := strings.Join(*logs, "|")
+	want := "log: init 27 222|log: key . 190 false|log: key ' 222 false|log: key ! 49 true"
+	if got != want {
+		t.Errorf("logs:\n got %s\nwant %s", got, want)
+	}
+}
+
+// Host focus and host value edits fire trusted events, and the
+// host mouse event carries the target-relative offsets it was
+// given instead of copies of the client coordinates.
+func TestHostEventsTrustedAndOffsets(t *testing.T) {
+	doc := parseDoc(t, `<input id="a" value="x">`)
+	log, logs := collectLog()
+	s := NewSession(doc, nil, nil, log)
+	defer s.Close()
+	s.Run([]Script{{Name: "t", Source: `
+var a = document.getElementById("a");
+a.addEventListener("focus", function(e) { console.log("focus", e.isTrusted); });
+a.addEventListener("input", function(e) { console.log("input", e.isTrusted); });
+a.addEventListener("mousedown", function(e) { console.log("mouse", e.offsetX, e.offsetY, e.clientX, e.getModifierState("Shift")); });
+`}})
+	a := byID(doc, "a")
+	if !s.FocusElement(a) {
+		t.Fatal("FocusElement = false")
+	}
+	s.SetControlValue(a, "y", true, false)
+	if ran, _ := s.DispatchMouse("mousedown", a, MouseData{ClientX: 105, ClientY: 57, OffsetX: 5, OffsetY: 7, Shift: true}); !ran {
+		t.Fatal("DispatchMouse ran = false")
+	}
+	got := strings.Join(*logs, "|")
+	want := "log: focus true|log: input true|log: mouse 5 7 105 true"
+	if got != want {
+		t.Errorf("logs:\n got %s\nwant %s", got, want)
+	}
+}
+
+// When the focused element leaves the document, host keys fall
+// back to the host's target (body) instead of being delivered
+// into the detached subtree, and focus() on a detached element
+// does nothing.
+func TestKeysAfterFocusedElementRemoved(t *testing.T) {
+	doc := parseDoc(t, `<div id="m"><div id="d" tabindex="0">x</div></div>`)
+	log, logs := collectLog()
+	s := NewSession(doc, nil, nil, log)
+	defer s.Close()
+	s.Run([]Script{{Name: "t", Source: `
+document.addEventListener("keydown", function(e) { console.log("doc-key", e.target.tagName); });
+`}})
+	d := byID(doc, "d")
+	if !s.FocusElement(d) {
+		t.Fatal("FocusElement = false")
+	}
+	if _, _, err := s.Eval(`document.getElementById("m").remove(); "removed"`, "t"); err != nil {
+		t.Fatal(err)
+	}
+	body := doc.Body
+	if body == nil {
+		t.Fatal("no body")
+	}
+	if ran, _ := s.DispatchKey("keydown", body, KeyData{Key: "Escape", Code: "Escape"}); !ran {
+		t.Error("DispatchKey ran = false, want the document listener to run via body")
+	}
+	if got := s.FocusedElement(); got != nil {
+		t.Errorf("FocusedElement = %v, want nil after removal", got)
+	}
+	got := strings.Join(*logs, "|")
+	if !strings.Contains(got, "log: doc-key BODY") {
+		t.Errorf("logs: %s", got)
+	}
+	if _, _, err := s.Eval(`document.createElement("button").focus(); document.activeElement.tagName`, "t"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// click() on a non-control element inside a disabled fieldset
+// still fires; click() on a disabled control does not.
+func TestClickDisabledOnlyForControls(t *testing.T) {
+	ts := newTestSession(t, `<fieldset disabled><div id="d">x</div><button id="b">B</button></fieldset>`)
+	ts.run([]Script{{Name: "t", Source: `
+var seen = [];
+document.getElementById("d").addEventListener("click", function() { seen.push("div"); });
+document.getElementById("b").addEventListener("click", function() { seen.push("button"); });
+document.getElementById("d").click();
+document.getElementById("b").click();
+console.log("seen", seen.join(","));
+`}})
+	if got := ts.logs.String(); got != "log: seen div" {
+		t.Errorf("logs: %s", got)
+	}
+}
+
+// A host dispatch no script listens to finishes as a job but does
+// not count as dirty; one with a listener does.
+func TestHostDispatchDirtyTracking(t *testing.T) {
+	doc := parseDoc(t, `<button id="b">x</button><button id="c">y</button>`)
+	log, _ := collectLog()
+	s := NewSession(doc, nil, nil, log)
+	defer s.Close()
+	s.Run([]Script{{Name: "t", Source: `
+document.getElementById("c").addEventListener("mousedown", function() {});
+`}})
+	b, c := byID(doc, "b"), byID(doc, "c")
+	jobs0, dirty0 := s.JobsDone(), s.DirtyJobs()
+	if ran, _ := s.DispatchMouse("mousedown", b, MouseData{}); ran {
+		t.Fatal("unlistened DispatchMouse ran = true")
+	}
+	if s.JobsDone() != jobs0+1 {
+		t.Errorf("JobsDone = %d, want %d (the job still finishes)", s.JobsDone(), jobs0+1)
+	}
+	if s.DirtyJobs() != dirty0 {
+		t.Errorf("DirtyJobs = %d, want %d (nothing ran)", s.DirtyJobs(), dirty0)
+	}
+	if ran, _ := s.DispatchMouse("mousedown", c, MouseData{}); !ran {
+		t.Fatal("listened DispatchMouse ran = false")
+	}
+	if s.DirtyJobs() != dirty0+1 {
+		t.Errorf("DirtyJobs = %d, want %d", s.DirtyJobs(), dirty0+1)
+	}
+}
+
+// Event subclasses keep their prototype: an instance of a class
+// extending CustomEvent has the subclass's methods and passes
+// instanceof for both the subclass and CustomEvent.
+func TestEventSubclassKeepsPrototype(t *testing.T) {
+	ts := newTestSession(t, `<p>x</p>`)
+	ts.run([]Script{{Name: "t", Source: `
+class MyEv extends CustomEvent { foo() { return 7; } }
+var e = new MyEv("ping", {detail: 3});
+console.log("sub", e.foo(), e.detail, e instanceof MyEv, e instanceof CustomEvent, e instanceof Event);
+`}})
+	if got := ts.logs.String(); got != "log: sub 7 3 true true true" {
+		t.Errorf("logs: %s", got)
 	}
 }

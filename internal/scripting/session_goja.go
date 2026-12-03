@@ -46,6 +46,7 @@ type gojaSession struct {
 	cancelCtx  context.CancelFunc
 	loopID     atomic.Int64
 	jobsDoneN  atomic.Int64
+	dirtyJobsN atomic.Int64
 	geometryMu sync.Mutex
 
 	cbMu           sync.Mutex
@@ -59,7 +60,10 @@ type gojaSession struct {
 	httpClient     *http.Client
 
 	// loop-owned
-	vm           *goja.Runtime
+	vm *goja.Runtime
+	// jobDirty records whether the job currently finishing did
+	// something renderable; finishJob folds it into dirtyJobsN.
+	jobDirty     bool
 	curURL       *url.URL
 	hashNav      func(u *url.URL) // set by installHistory: push a history entry for a fragment change
 	hashReplace  func(u *url.URL) // set by installHistory: replace the current history entry's URL
@@ -105,13 +109,14 @@ type gojaSession struct {
 	nextID         int
 	nextSeq        int
 	listeners      map[*dom.Node][]*listener
-	// Events (events_goja.go, Issue #286): the states of the event
-	// objects scripts created or the host dispatched, the event
-	// interface prototypes, and the element that currently holds
-	// script focus (nil means no element; activeElement is body).
-	eventStates map[*goja.Object]*eventState
-	evProtos    *eventProtos
-	focused     *dom.Node
+	// Events (events_goja.go, Issue #286): the event interface
+	// prototypes, the set of elements whose click() is currently
+	// running, and the element that currently holds script focus
+	// (nil means no element; activeElement is body). Event states
+	// live on the event objects themselves (eventStateSym).
+	evProtos *eventProtos
+	clicking map[*dom.Node]bool
+	focused  *dom.Node
 	// started holds the script elements that have already run (the
 	// parser's scripts, run by the host, plus dynamically inserted
 	// ones), so re-inserting a node never runs it twice.
@@ -145,6 +150,9 @@ type listener struct {
 	fn      goja.Callable
 	capture bool
 	once    bool
+	// removed is set when the listener leaves the table, so a
+	// dispatch iterating a snapshot of the table can skip it.
+	removed bool
 }
 
 // startSession builds the runtime and starts the loop.
@@ -159,13 +167,13 @@ func startSession(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, 
 		timeLimit:  timeLimit, memLimit: memLimit,
 		jobs: make(chan func()), quit: make(chan struct{}), done: make(chan struct{}),
 		ctx: ctx, cancelCtx: cancel,
-		vm:          goja.New(),
-		docNode:     &dom.Node{},
-		winNode:     &dom.Node{},
-		timers:      map[int]*jsTimer{},
-		listeners:   map[*dom.Node][]*listener{},
-		started:     map[*dom.Node]bool{},
-		eventStates: map[*goja.Object]*eventState{},
+		vm:        goja.New(),
+		docNode:   &dom.Node{},
+		winNode:   &dom.Node{},
+		timers:    map[int]*jsTimer{},
+		listeners: map[*dom.Node][]*listener{},
+		started:   map[*dom.Node]bool{},
+		clicking:  map[*dom.Node]bool{},
 	}
 	s.install()
 	go s.loop()
@@ -411,10 +419,9 @@ func (s *gojaSession) addEventMethods(o *goja.Object, n *dom.Node) {
 	o.Set("removeEventListener", func(call goja.FunctionCall) goja.Value {
 		typ := call.Argument(0).String()
 		capture, _ := listenerOptions(call.Argument(2))
-		ls := s.listeners[n]
-		for i, l := range ls {
+		for _, l := range s.listeners[n] {
 			if l.typ == typ && l.capture == capture && l.val.StrictEquals(call.Argument(1)) {
-				s.listeners[n] = append(ls[:i:i], ls[i+1:]...)
+				s.removeListener(n, l)
 				break
 			}
 		}
@@ -522,9 +529,28 @@ func (s *gojaSession) fireDue() {
 }
 
 // runJob runs fn under the time and memory limits, then resyncs the
-// document and notifies the host.
+// document and notifies the host. A runJob job always counts as
+// document-dirty: it ran script code the session cannot audit.
 func (s *gojaSession) runJob(fn func()) {
 	s.runGuarded(s.timeLimit, fn)
+	s.jobDirty = true
+	s.finishJob()
+}
+
+// runJobMaybe is runJob for host dispatches that may turn out to
+// be no-ops: fn reports whether anything renderable happened (a
+// listener ran or prevented the default). The job still finishes
+// normally — JobsDone moves and the job-done callback fires, as
+// hosts wait on both — but it does not count toward DirtyJobs
+// when nothing ran, so the viewer does not relayout the whole
+// page for a key press or click no script listened to (Issue
+// #286 review follow-up).
+func (s *gojaSession) runJobMaybe(fn func() bool) {
+	dirty := false
+	s.runGuarded(s.timeLimit, func() { dirty = fn() })
+	if dirty {
+		s.jobDirty = true
+	}
 	s.finishJob()
 }
 
@@ -539,6 +565,10 @@ func (s *gojaSession) finishJob() {
 	s.publishCanvases()
 	resyncDocument(s.doc, s.b.root)
 	s.jobsDoneN.Add(1)
+	if s.jobDirty {
+		s.dirtyJobsN.Add(1)
+		s.jobDirty = false
+	}
 	s.cbMu.Lock()
 	f := s.onJobDone
 	s.cbMu.Unlock()
@@ -667,6 +697,8 @@ func (s *gojaSession) setGeometry(f func(*dom.Node) Geometry) {
 func (s *gojaSession) sync(fn func()) { s.submit(fn) }
 
 func (s *gojaSession) jobsDone() int64 { return s.jobsDoneN.Load() }
+
+func (s *gojaSession) dirtyJobs() int64 { return s.dirtyJobsN.Load() }
 
 func (s *gojaSession) run(scripts []Script) {
 	s.submit(func() {
@@ -814,7 +846,10 @@ func (s *gojaSession) dispatch(typ string, n *dom.Node, ran, prevented *bool) {
 		return
 	}
 	s.submit(func() {
-		s.runJob(func() { s.fire(typ, n, ran, prevented) })
+		s.runJobMaybe(func() bool {
+			s.fire(typ, n, ran, prevented)
+			return *ran || *prevented
+		})
 	})
 }
 
@@ -840,7 +875,11 @@ func (s *gojaSession) fireProps(typ string, n *dom.Node, ran, prevented *bool, b
 			extra[k] = s.vm.ToValue(v)
 		}
 	}
-	ev, st := s.newEvent(typ, bubbles, true, nil, extra)
+	ev, st := s.newEvent(nil, typ, bubbles, true, nil, extra)
+	// Events fired through fire are generated by the user agent
+	// (host actions and activation behavior), never synthesized
+	// by a script's dispatchEvent, so they are trusted.
+	st.trusted = true
 	s.dispatchEventInternal(ev, st, n, ran, prevented)
 	*prevented = *prevented || st.prevented
 }
