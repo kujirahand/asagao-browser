@@ -509,3 +509,39 @@ func TestMultipartContentTypeInjection(t *testing.T) {
 		t.Errorf("parts = %+v, want the file part downgraded to application/octet-stream", parts)
 	}
 }
+
+func TestBuildResolvesActionAgainstBaseElement(t *testing.T) {
+	src := `<html><head><base href="http://cdn.example.com/app/"></head><body>` +
+		`<form action="submit"><input name="a" value="1"></form></body></html>`
+	s, err := build(t, src, "http://example.com/dir/page", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "http://cdn.example.com/app/submit?a=1"; s.URL != want {
+		t.Errorf("got %s, want %s", s.URL, want)
+	}
+	// Without an action, the submission goes to the base URL itself.
+	src = `<html><head><base href="http://cdn.example.com/app/"></head><body>` +
+		`<form><input name="a" value="1"></form></body></html>`
+	s, err = build(t, src, "http://example.com/dir/page", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "http://cdn.example.com/app/?a=1"; s.URL != want {
+		t.Errorf("no action: got %s, want %s", s.URL, want)
+	}
+}
+
+func TestBuildIgnoresDangerousBaseHref(t *testing.T) {
+	for _, href := range []string{"javascript:alert(1)", "data:text/html,x", "file:///etc/passwd"} {
+		src := `<html><head><base href="` + href + `"></head><body>` +
+			`<form action="go"><input name="a" value="1"></form></body></html>`
+		s, err := build(t, src, "http://example.com/dir/page", "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "http://example.com/dir/go?a=1"; s.URL != want {
+			t.Errorf("base %q: got %s, want %s", href, s.URL, want)
+		}
+	}
+}

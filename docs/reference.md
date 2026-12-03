@@ -190,7 +190,7 @@ An `iframe` that appears as a block-level child is drawn as an embedded document
 | `td` | table cell, padding 1px | |
 | `th` | table cell, padding 1px, bold, centered | |
 | `caption` | — | Drawn above the table. |
-| `colgroup`, `col` | — | Ignored. |
+| `colgroup`, `col` | — | Column widths are honored: the `width` attribute and CSS `width`, with `span`, seed the column sizing (a wider cell width wins). Other column-level styles are not applied. |
 
 Text or non-row elements placed directly inside `table`, a row group or `tr` are not drawn.
 
@@ -457,7 +457,7 @@ The initial font size is 16px (12pt). The UA stylesheet lays out `main`, `nav`, 
 - Fonts and text: `font` shorthand, `letter-spacing`, `word-spacing`, `text-indent`, `text-transform`, `white-space`, `vertical-align`, `text-shadow`, `line-through` / `overline`, `justify` alignment, `widows`, `orphans`.
 - Box: `height` (except on `iframe`, on `img`, and as a minimum row height on a table cell), `min-width`, `max-width`, `min-height`, `max-height`, `box-sizing`, `overflow`, `outline`, `box-shadow`, `opacity`, `visibility`, `margin: auto` centering.
 - Layout: `position` (`absolute`, `fixed`, `relative`, `sticky`), `z-index`, grid, multi-column, `inline-block` behavior. Flexbox is supported (see the property table) except `order`, `align-content`, wrapping in the column direction, and true baseline alignment.
-- Tables: `border-collapse`, `border-spacing`, `cellspacing`/`cellpadding`, `colgroup`/`col`, `vertical-align` in cells, `table-layout`, `border-radius` on cells.
+- Tables: `border-collapse`, `border-spacing`, `cellspacing`/`cellpadding`, `vertical-align` in cells, `table-layout`, `border-radius` on cells.
 - Lists: `list-style`, `list-style-type`, `ol start`, custom markers.
 - Backgrounds: `radial-gradient`, `conic-gradient` and the `repeating-` gradient forms, `background-size` / `background-position` / `background-repeat` applied to a `linear-gradient`, more than one background layer, `background-attachment`, `background-clip`, `background-origin`, `background-repeat` of `space` and `round`, the edge-offset form of `background-position` (`right 10px bottom 20px`), and background images on inline elements.
 - Selectors and rules: dynamic pseudo-classes (`:hover` and the like never match), pseudo-classes other than `:root`, `:first-child`, `:last-child`, `:only-child` and `:not()`, pseudo-elements, `@import`, `@page` selectors and margin boxes (`:left`, `:right`, `:first`, `@top-center`, ...), `@font-face`, `!important` priority, `inherit`/`initial`. Media features other than width and orientation, and height features, never match.

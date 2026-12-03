@@ -108,7 +108,9 @@ type loadedPage struct {
 	jobsAtLoad int64
 	clicks     []*linkClick
 	base       *url.URL // page URL for web pages, nil for local files
+	docBase    *url.URL // <base href> document base URL, nil when the page has none
 	fileDir    string   // directory of the file for local pages
+	linkDir    string   // directory a local page's <base href> points at, "" for fileDir
 	cleanup    func()
 	loc        string // canonical location (URL or absolute file path)
 	frag       string // fragment to jump to after loading, "" for none
@@ -149,6 +151,7 @@ func loadRequest(loc string, req *netload.Request, mode netload.CacheMode, frag 
 		}
 		path = nd.Path
 		lp.base = nd.Base
+		lp.docBase = nd.DocBase
 		lp.loc = nd.Base.String()
 		lp.cleanup = nd.Cleanup
 		for _, f := range nd.Failed {
@@ -197,7 +200,52 @@ func loadRequest(loc string, req *netload.Request, mode netload.CacheMode, frag 
 	lp.jobsAtLoad = parsed.Session.JobsDone()
 	lp.doc = doc
 	lp.clicks = buildLinkClicks(doc)
+	lp.applyLocalBase(parsed.Doc)
 	return lp
+}
+
+// applyLocalBase records what a local file's <base href> points at:
+// an http(s) URL becomes the document base URL, a file path becomes
+// the directory relative links resolve against. Web pages get their
+// document base from netload instead.
+func (lp *loadedPage) applyLocalBase(doc *dom.Document) {
+	if lp.base != nil || lp.docBase != nil || doc == nil {
+		return
+	}
+	href := doc.BaseHref()
+	if href == "" {
+		return
+	}
+	if u, err := url.Parse(href); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+		lp.docBase = u
+		return
+	}
+	p := href
+	if u, err := url.Parse(href); err == nil && u.Scheme == "file" {
+		p = u.Path
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(lp.fileDir, p)
+	}
+	if !strings.HasSuffix(href, "/") {
+		p = filepath.Dir(p)
+	}
+	lp.linkDir = filepath.Clean(p)
+}
+
+// linkTarget returns the base URL and directory that relative links
+// on this page resolve against, honoring a <base href>.
+func (lp *loadedPage) linkTarget() (*url.URL, string) {
+	if lp.docBase != nil {
+		return lp.docBase, ""
+	}
+	if lp.base != nil {
+		return lp.base, ""
+	}
+	if lp.linkDir != "" {
+		return nil, lp.linkDir
+	}
+	return nil, lp.fileDir
 }
 
 // Run opens the browser window on the first element of args (a file or an
@@ -828,7 +876,8 @@ func run(w *app.Window, first loadedPage) error {
 						}
 						continue
 					}
-					if loc, frag, ok := nav.ResolveLink(st.page.base, st.page.fileDir, href); ok {
+					linkBase, linkDir := st.page.linkTarget()
+					if loc, frag, ok := nav.ResolveLink(linkBase, linkDir, href); ok {
 						navigate(loc, frag, -1)
 					}
 				}

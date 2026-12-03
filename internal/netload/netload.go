@@ -53,6 +53,11 @@ type Document struct {
 	// Base is the final page URL after redirects; relative links in
 	// the page resolve against it.
 	Base *url.URL
+	// DocBase is the document base URL set by the page's first
+	// <base href>, resolved against Base; nil when the page has no
+	// usable <base>. Subresources were localized against it, and
+	// relative links and form actions resolve against it too.
+	DocBase *url.URL
 	// Charset is the main document's character encoding name as
 	// determined by charset.DetermineEncoding (e.g. "shift-jis").
 	Charset string
@@ -249,6 +254,7 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 		return nil, err
 	}
 	l := &localizer{client: c, ctx: ctx, mode: req.Cache, base: base, dir: dir, names: map[string]string{}}
+	l.docBase = findDocBase(root, base)
 	l.collect(root)
 	l.downloadAll()
 	l.rewrite(root)
@@ -271,6 +277,7 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 	return &Document{
 		Path:    index,
 		Base:    base,
+		DocBase: l.docBase,
 		Charset: charsetName,
 		Failed:  l.failed,
 		Cleanup: func() { os.RemoveAll(dir) },
@@ -284,9 +291,11 @@ type localizer struct {
 	ctx    context.Context
 	mode   CacheMode // applied to every subresource request
 	base   *url.URL
-	dir    string
-	names  map[string]string // absolute URL -> local file name
-	failed []string
+	// docBase is the <base href> document base URL, or nil.
+	docBase *url.URL
+	dir     string
+	names   map[string]string // absolute URL -> local file name
+	failed  []string
 
 	cssNodes []*html.Node // <style> elements whose text needs url() rewriting
 	cssLinks []*html.Node // <link rel=stylesheet> elements to inline
@@ -303,13 +312,54 @@ type fetchedCSS struct {
 	base *url.URL
 }
 
+// effBase is the base URL relative references in the document
+// resolve against: the <base href> URL when the page sets one, else
+// the page URL.
+func (l *localizer) effBase() *url.URL {
+	if l.docBase != nil {
+		return l.docBase
+	}
+	return l.base
+}
+
+// findDocBase returns the document base URL set by the first
+// <base href> in the tree, resolved against the page URL, or nil
+// when there is none or it does not resolve to http/https.
+func findDocBase(root *html.Node, page *url.URL) *url.URL {
+	var href string
+	var walk func(*html.Node) bool
+	walk = func(n *html.Node) bool {
+		if n.Type == html.ElementNode && n.Data == "base" {
+			if v, ok := attr(n, "href"); ok && strings.TrimSpace(v) != "" {
+				href = v
+				return false
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if !walk(c) {
+				return false
+			}
+		}
+		return true
+	}
+	walk(root)
+	if href == "" {
+		return nil
+	}
+	u, err := page.Parse(strings.TrimSpace(href))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return nil
+	}
+	return u
+}
+
 func (l *localizer) resolve(ref string) (string, bool) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" || strings.HasPrefix(ref, "data:") || strings.HasPrefix(ref, "blob:") ||
 		strings.HasPrefix(ref, "javascript:") || strings.HasPrefix(ref, "#") {
 		return "", false
 	}
-	u, err := l.base.Parse(ref)
+	u, err := l.effBase().Parse(ref)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 		return "", false
 	}
@@ -373,7 +423,7 @@ func (l *localizer) collect(root *html.Node) {
 			case "style":
 				if n.FirstChild != nil && n.FirstChild.Type == html.TextNode {
 					l.cssNodes = append(l.cssNodes, n)
-					l.registerCSSURLs(n.FirstChild.Data, l.base)
+					l.registerCSSURLs(n.FirstChild.Data, l.effBase())
 				}
 			}
 		}
@@ -570,7 +620,7 @@ func (l *localizer) rewrite(root *html.Node) {
 	}
 	for _, n := range l.cssNodes {
 		if n.FirstChild != nil {
-			n.FirstChild.Data = l.rewriteCSSURLs(n.FirstChild.Data, l.base)
+			n.FirstChild.Data = l.rewriteCSSURLs(n.FirstChild.Data, l.effBase())
 		}
 	}
 }

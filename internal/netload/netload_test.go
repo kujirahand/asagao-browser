@@ -634,3 +634,43 @@ func TestLoadMarkdown(t *testing.T) {
 		t.Fatalf("Markdown was not rendered: %s", b)
 	}
 }
+
+func TestLoadBaseHref(t *testing.T) {
+	var hits []string
+	var mu sync.Mutex
+	record := func(p string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			hits = append(hits, p)
+			mu.Unlock()
+			w.Write([]byte{0x89, 'P', 'N', 'G'})
+		}
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/dir/page", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		io.WriteString(w, `<!doctype html><html><head><base href="/static/"></head>`+
+			`<body><img src="pic.png"></body></html>`)
+	})
+	mux.HandleFunc("/static/pic.png", record("/static/pic.png"))
+	mux.HandleFunc("/dir/pic.png", record("/dir/pic.png"))
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	doc, err := Load(srv.URL + "/dir/page")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Cleanup()
+	if doc.DocBase == nil || doc.DocBase.String() != srv.URL+"/static/" {
+		t.Fatalf("DocBase: %v", doc.DocBase)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(hits) != 1 || hits[0] != "/static/pic.png" {
+		t.Fatalf("image fetched from %v, want /static/pic.png only", hits)
+	}
+	if len(doc.Failed) != 0 {
+		t.Fatalf("Failed: %v", doc.Failed)
+	}
+}
