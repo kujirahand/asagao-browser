@@ -102,6 +102,7 @@ var supported = func() map[string]valueCheck {
 			l, ok := ParseLength(v)
 			return ok && l.Unit == UnitNone
 		},
+		"font":        fontValue,
 		"font-family": func(v string) bool { return len(parseFontFamily(v)) > 0 }, "font-style": oneOf("normal", "italic", "oblique"), "color": color,
 		"background-color":    func(v string) bool { return color(v) || v == "transparent" || v == "none" },
 		"background":          backgroundValue,
@@ -110,6 +111,13 @@ var supported = func() map[string]valueCheck {
 		"background-position": backgroundPositionValue,
 		"background-size":     backgroundSizeValue,
 		"text-align":          oneOf("left", "right", "center", "start", "end"), "text-decoration": decorationValue, "text-decoration-line": decorationValue,
+		"vertical-align": func(v string) bool {
+			if oneOf("baseline", "sub", "super", "text-top", "text-bottom", "middle", "top", "bottom")(v) {
+				return true
+			}
+			l, ok := ParseLength(v)
+			return ok && (l.Unit != UnitNone || l.Value == 0)
+		},
 		"line-height": func(v string) bool { return v == "normal" || nonnegative(v) }, "margin": box, "padding": box,
 		"width": func(v string) bool { return v == "auto" || nonnegative(v) }, "height": func(v string) bool {
 			if v == "auto" {

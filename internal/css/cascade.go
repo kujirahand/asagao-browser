@@ -70,6 +70,8 @@ i, em, cite, dfn, var, address { font-style: italic }
 u, ins { text-decoration: underline }
 s, del, strike { text-decoration: line-through }
 small, sub, sup { font-size: 0.83em }
+sub { vertical-align: sub }
+sup { vertical-align: super }
 rt { font-size: 0.5em }
 rp { display: none }
 mark { background-color: #ffff00; color: #000000 }

@@ -50,6 +50,8 @@ func TestSupportedSamples(t *testing.T) {
 			sample = "italic"
 		case prop == "font-family":
 			sample = "serif"
+		case prop == "font":
+			sample = "12px serif"
 		case prop == "text-align":
 			sample = "left"
 		case strings.HasPrefix(prop, "text-decoration"):

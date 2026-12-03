@@ -91,6 +91,12 @@ type Style struct {
 	BorderRadiusX [4]Length
 	BorderRadiusY [4]Length
 
+	// VerticalAlign is the vertical-align keyword (sub, super, text-top,
+	// text-bottom, middle, top or bottom). It is empty for baseline and
+	// when a length or percentage is set (VerticalAlignLen). Not inherited.
+	VerticalAlign    string
+	VerticalAlignLen *Length
+
 	borderColorSet [4]bool
 	lhLen          *Length
 	// customs holds the node's resolved custom properties (--name),
@@ -168,10 +174,10 @@ func inheritFrom(p *Style) *Style {
 // and surrounding quotes from each name.
 func parseFontFamily(v string) []string {
 	var out []string
-	for _, f := range strings.Split(v, ",") {
+	for _, f := range splitFamilyList(v) {
 		f = strings.TrimSpace(f)
 		if len(f) >= 2 && (f[0] == '"' || f[0] == '\'') && f[len(f)-1] == f[0] {
-			f = strings.TrimSpace(f[1 : len(f)-1])
+			f = strings.TrimSpace(unescapeString(f[1 : len(f)-1]))
 		}
 		if f != "" {
 			out = append(out, f)
@@ -403,6 +409,8 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 			}
 		}
 		s.FontSize = Length{Value: l.Resolve(parentFontSize, RootFontSize, parentFontSize), Unit: UnitPT}
+	case "font":
+		s.applyFont(val, parentFontSize)
 	case "font-weight":
 		switch lv {
 		case "bold", "bolder":
@@ -455,6 +463,19 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 			s.TextDecoration = "underline"
 		case strings.Contains(lv, "line-through"):
 			s.TextDecoration = "line-through"
+		}
+	case "vertical-align":
+		switch lv {
+		case "baseline":
+			s.VerticalAlign, s.VerticalAlignLen = "", nil
+		case "sub", "super", "text-top", "text-bottom", "middle", "top", "bottom":
+			s.VerticalAlign, s.VerticalAlignLen = lv, nil
+		default:
+			l, ok := ParseLength(val)
+			if !ok || (l.Unit == UnitNone && l.Value != 0) {
+				return
+			}
+			s.VerticalAlign, s.VerticalAlignLen = "", &l
 		}
 	case "line-height":
 		if lv == "normal" {
@@ -795,6 +816,8 @@ func expandProp(prop string) []string {
 		return []string{"background-color", "background-image", "background-repeat", "background-position", "background-size"}
 	case "flex":
 		return []string{"flex-grow", "flex-shrink", "flex-basis"}
+	case "font":
+		return []string{"font-style", "font-weight", "font-size", "line-height", "font-family"}
 	case "gap":
 		return []string{"row-gap", "column-gap"}
 	case "text-decoration-line":
@@ -859,6 +882,8 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.TextDecoration = src.TextDecoration
 	case "line-height":
 		s.LineHeight, s.LineHeightPt, s.lhLen = src.LineHeight, src.LineHeightPt, src.lhLen
+	case "vertical-align":
+		s.VerticalAlign, s.VerticalAlignLen = src.VerticalAlign, src.VerticalAlignLen
 	case "width":
 		s.Width = src.Width
 	case "height":
