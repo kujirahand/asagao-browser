@@ -98,9 +98,9 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 	}
 
 	// The width follows the block rules, except that left+right with an
-	// auto width stretches the box between the two insets. An auto width
-	// otherwise fills the containing block past the given insets instead
-	// of shrinking to fit the content.
+	// auto width stretches the box between the two insets, and an auto
+	// width with at most one inset shrinks to fit the content (the
+	// CSS shrink-to-fit formula over the engine's content widths).
 	var contentW float64
 	switch {
 	case p.st.Width != nil:
@@ -108,13 +108,15 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 	case hasLeft && hasRight:
 		contentW = ctx.w - left - right - bm.m[css.Left] - bm.m[css.Right] - bm.hExtra()
 	default:
-		contentW = ctx.w - bm.m[css.Left] - bm.m[css.Right] - bm.hExtra()
+		avail := ctx.w - bm.m[css.Left] - bm.m[css.Right] - bm.hExtra()
 		if hasLeft {
-			contentW -= left
+			avail -= left
 		}
 		if hasRight {
-			contentW -= right
+			avail -= right
 		}
+		mn, mx := l.contentWidths(p.n, p.st, ctx.w)
+		contentW = min(max(mn, avail), mx)
 	}
 	contentW = max(contentW, 0)
 	boxW := contentW + bm.hExtra()

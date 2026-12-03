@@ -13,7 +13,7 @@ func TestWarnFlag(t *testing.T) {
 	dir := t.TempDir()
 	bin := selfCLI(t)
 	src := filepath.Join(dir, "input.md")
-	if err := os.WriteFile(src, []byte(`<p style="position: absolute">hello</p>`), 0600); err != nil {
+	if err := os.WriteFile(src, []byte(`<p style="transform: rotate(3deg)">hello</p>`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	for _, verbose := range []bool{false, true} {
@@ -28,7 +28,7 @@ func TestWarnFlag(t *testing.T) {
 		if err := cmd.Run(); err != nil {
 			t.Fatal(err, stderr.String())
 		}
-		if !strings.Contains(stderr.String(), "asagao render: warning: unsupported CSS property: position") {
+		if !strings.Contains(stderr.String(), "asagao render: warning: unsupported CSS property: transform") {
 			t.Fatal(stderr.String())
 		}
 		if verbose && !strings.Contains(stderr.String(), "font dir [") {

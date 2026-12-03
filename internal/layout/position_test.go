@@ -121,6 +121,18 @@ func TestAbsoluteStretchAndHeight(t *testing.T) {
 	posNear(t, "explicit height", r.H, 75)
 }
 
+// With only one inset set, an auto width shrinks to fit the content:
+// a badge anchored to the top right of a card is as wide as its label,
+// not as wide as the card.
+func TestAbsoluteShrinkToFit(t *testing.T) {
+	pages := run(t, `<div style="position:relative;width:200px"><div style="position:absolute;top:0;right:0;background:#ff0000;padding:2px">B</div></div>`)
+	r := fillRect(t, pages)
+	posNear(t, "badge right edge", r.X+r.W, 6+150) // body margin + parent width
+	if r.W > 40 {
+		t.Errorf("badge width = %.2f, want shrink-to-fit (well under 40)", r.W)
+	}
+}
+
 // With no insets at all, an absolutely positioned box takes its static
 // position: where it would have been laid out in flow.
 func TestAbsoluteStaticPositionFallback(t *testing.T) {

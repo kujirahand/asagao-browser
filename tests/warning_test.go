@@ -19,7 +19,7 @@ func TestConversionWarnings(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "bad.png"), []byte("bad"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	src := []byte(`<style>@media print { p { ignored: yes } } p { position: absolute; display: flex } .none { position: fixed }</style><link rel="stylesheet" href="https://example.test/a.css"><table><tr><td align="right"><img src="https://example.test/a.png"><img src="bad.png">&#x10ffff;</td></tr></table>`)
+	src := []byte(`<style>@media print { p { ignored: yes } } p { transform: rotate(1deg); display: flex } .none { transform: scale(2) }</style><link rel="stylesheet" href="https://example.test/a.css"><table><tr><td align="right"><img src="https://example.test/a.png"><img src="bad.png">&#x10ffff;</td></tr></table>`)
 	var got []html2pdf.Warning
 	opts := &html2pdf.Options{BaseDir: dir, OnWarning: func(w html2pdf.Warning) { got = append(got, w) }}
 	var with, without bytes.Buffer
@@ -32,11 +32,11 @@ func TestConversionWarnings(t *testing.T) {
 	if !bytes.Equal(with.Bytes(), without.Bytes()) {
 		t.Fatal("warnings changed PDF")
 	}
-	// display:flex and @media are supported now, so they no longer warn.
-	want := map[string]int{"css-property:position": 2, "html-attribute:td[align]": 1, "remote-resource:https://example.test/a.css": 1, "remote-resource:https://example.test/a.png": 1, "image-decode:bad.png": 1, "missing-glyph:U+10FFFF": 1}
+	// display:flex, @media and position are supported now, so they no longer warn.
+	want := map[string]int{"css-property:transform": 2, "html-attribute:td[align]": 1, "remote-resource:https://example.test/a.css": 1, "remote-resource:https://example.test/a.png": 1, "image-decode:bad.png": 1, "missing-glyph:U+10FFFF": 1}
 	for _, w := range got {
 		delete(want, w.Kind+":"+w.Key)
-		if w.Key == "position" && w.Count != 2 {
+		if w.Key == "transform" && w.Count != 2 {
 			t.Fatal(w)
 		}
 	}
@@ -52,8 +52,8 @@ func TestConversionWarnings(t *testing.T) {
 		t.Fatalf("PNG: %v %+v", err, got)
 	}
 	got = nil
-	opts.MarkdownCSS = "p { position: absolute }"
-	if err := html2pdf.ConvertMarkdown([]byte("hello"), &bytes.Buffer{}, opts); err != nil || len(got) != 1 || got[0].Key != "position" {
+	opts.MarkdownCSS = "p { transform: rotate(1deg) }"
+	if err := html2pdf.ConvertMarkdown([]byte("hello"), &bytes.Buffer{}, opts); err != nil || len(got) != 1 || got[0].Key != "transform" {
 		t.Fatalf("Markdown: %v %+v", err, got)
 	}
 	got = nil
