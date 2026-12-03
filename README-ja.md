@@ -149,6 +149,8 @@ asagao render page.html -format text -o -       # アイテム一覧を標準出
 asagao render page.html -format json -debug     # 詳細付きの page.json
 asagao render page.html -format dom -o -        # スクリプト実行後の DOM
 asagao render page.html -nojs -o out.png        # スクリプトを実行しない
+asagao render -script 'document.title = "x"' page.html   # 自分のJSをページで実行
+asagao render -script-file setup.js page.html   # ファイルからも指定できる
 ```
 
 - 入力はローカルファイルか http/https の URL です。URL はビューアと同じ
@@ -168,6 +170,15 @@ asagao render page.html -nojs -o out.png        # スクリプトを実行しな
   `-timeout`（既定 10 秒）を過ぎてもスクリプトが動き続けていれば、警告を
   出してその時点の状態で描画します。そのため、`-settle` より遅く発火する
   タイマーは取りこぼします。そういうページでは `-settle` を長くしてください。
+- `-script <code>` と `-script-file <path>` は、ページが落ち着いた後・
+  描画の前に、自分の JavaScript をページの文脈で実行します。出力には
+  その変更が反映されます。どちらも繰り返し指定でき、指定順に実行します。
+  最後のスクリプトの戻り値は標準エラーに `SCRIPT RESULT <値>` と出します。
+  スクリプトエラーでは終了コード 1 で止まり、対象スクリプト名も出します。
+  注入コードは利用者自身のもので、ページのスクリプトと同じ権限
+  （DOM・fetch 等。goja にはファイルアクセスはありません）で動きます。
+  どちらのフラグも JavaScript が必要で、`-nojs` や `asagao_js` タグなし
+  ビルドではエラーになります。
 - `-scale` は PNG のスケールです（既定 2、つまり 144 dpi）。`-svg-text` は
   `text`（既定。`<text>` 要素で、選択できますがフォントに依存します）か
   `outline`（どこでも同じ見た目になるグリフのパス）です。SVG ではカラー
