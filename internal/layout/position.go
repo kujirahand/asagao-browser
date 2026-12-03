@@ -1,0 +1,305 @@
+package layout
+
+import (
+	"github.com/kujirahand/asagao-browser/internal/css"
+	"github.com/kujirahand/asagao-browser/internal/dom"
+)
+
+// posCtx is the containing block for absolutely positioned descendants:
+// the padding box of the nearest positioned ancestor, or the initial
+// containing block (the page's content box) at the bottom of the stack.
+// h is set when the owning block closes, because an auto-height ancestor
+// knows its height only after its in-flow content is laid out.
+type posCtx struct {
+	x, y, w, h float64
+	pending    []posPending
+}
+
+// posPending is an absolutely positioned element waiting for its
+// containing block to close. staticX/staticY record where the element
+// would have started in flow, for when both insets of an axis are auto.
+type posPending struct {
+	n                *dom.Node
+	st               *css.Style
+	staticX, staticY float64
+}
+
+// rootPosCtx returns the initial containing block, creating it on first
+// use. It is also the registration target of position:fixed elements.
+func (l *layouter) rootPosCtx() *posCtx {
+	if len(l.posStack) == 0 {
+		l.posStack = append(l.posStack, &posCtx{
+			x: l.opt.MarginLeft,
+			y: 0,
+			w: l.opt.PageWidth - l.opt.MarginLeft - l.opt.MarginRight,
+			h: l.opt.PageHeight - l.opt.MarginTop - l.opt.MarginBottom,
+		})
+	}
+	return l.posStack[0]
+}
+
+func (l *layouter) pushPosCtx(x, y, w float64) *posCtx {
+	ctx := &posCtx{x: x, y: y, w: w}
+	l.posStack = append(l.posStack, ctx)
+	return ctx
+}
+
+func (l *layouter) popPosCtx() {
+	l.posStack = l.posStack[:len(l.posStack)-1]
+}
+
+// deferAbsolute registers an out-of-flow element with its containing
+// block: the root context for position:fixed, the nearest positioned
+// ancestor otherwise. The element is laid out when that block closes.
+func (l *layouter) deferAbsolute(n *dom.Node, st *css.Style, staticX, staticY float64, fixed bool) {
+	ctx := l.rootPosCtx()
+	if !fixed {
+		ctx = l.posStack[len(l.posStack)-1]
+	}
+	ctx.pending = append(ctx.pending, posPending{
+		n: n, st: st, staticX: staticX, staticY: staticY,
+	})
+}
+
+// flushPosCtx lays out every element deferred to ctx. The caller
+// guarantees ctx.h is final. It drains in batches: laying out a
+// root-level element can defer a position:fixed descendant back into
+// the root context, and that element belongs to this same flush.
+func (l *layouter) flushPosCtx(ctx *posCtx) {
+	for len(ctx.pending) > 0 {
+		pending := ctx.pending
+		ctx.pending = nil
+		start := len(l.prims)
+		for _, p := range pending {
+			l.layoutAbsolute(p, ctx)
+		}
+		l.recordAbsRange(start)
+	}
+}
+
+// recordAbsRange notes the primitive range an out-of-flow flush
+// emitted. The ranges are only measured at the end of Layout, from
+// the primitives' final positions, so a relative ancestor shifting
+// them afterwards (up or down) is accounted for exactly — and
+// ordinary in-flow content never extends the page this way.
+func (l *layouter) recordAbsRange(start int) {
+	if len(l.prims) > start {
+		l.absRanges = append(l.absRanges, [2]int{start, len(l.prims)})
+	}
+}
+
+// absExtent returns the lowest bottom edge over all recorded
+// out-of-flow ranges, reading the primitives as they now stand.
+func (l *layouter) absExtent() float64 {
+	bottom := 0.0
+	for _, r := range l.absRanges {
+		for i := r[0]; i < r[1] && i < len(l.prims); i++ {
+			p := &l.prims[i]
+			b := p.y + p.h
+			if p.kind == pText {
+				b = p.y + p.size // text prims carry no height; the baseline plus a font size is a safe bound
+			}
+			bottom = max(bottom, b)
+		}
+	}
+	return bottom
+}
+
+// applyInlineRelative shifts the primitives in [start, len(prims))
+// that belong to inline-level boxes with position:relative inside
+// the block box n. Block boxes apply their own shift in blockWH;
+// this pass covers the inline content in between. A primitive is
+// owned by n when the walk from its source node reaches n through
+// inline-level boxes only, accumulating their relative shifts; a
+// different block-level ancestor owns it instead (and has applied
+// its own pass already), so every blockWH running this pass over a
+// range that contains its descendants' primitives is safe.
+func (l *layouter) applyInlineRelative(start int, n *dom.Node, cw float64) {
+	for i := start; i < len(l.prims); i++ {
+		p := &l.prims[i]
+		if p.from == nil {
+			continue
+		}
+		dx, dy := 0.0, 0.0
+		owned := false
+		for m := p.from; m != nil; m = m.Parent {
+			if m == n {
+				owned = true
+				break
+			}
+			st := l.styles.Style(m)
+			if isBlockLevel(st.Display) {
+				break
+			}
+			if st.Position == "relative" {
+				sx, sy := l.relativeShift(st, cw)
+				dx += sx
+				dy += sy
+			}
+		}
+		if !owned {
+			continue
+		}
+		if dx != 0 || dy != 0 {
+			p.x += dx
+			p.y += dy
+			if p.kind == pBgImage {
+				p.ox += dx
+				p.oy += dy
+			}
+			if p.kind == pGradient {
+				p.gx += dx
+				p.gy += dy
+			}
+		}
+	}
+}
+
+// layoutAbsolute lays out one out-of-flow element against its containing
+// block. The element takes no space in flow: like a float, it is laid
+// out with units suppressed and the float list cleared, and its extent
+// is recorded as a primitive range so continuous pages can grow to cover it.
+func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
+	fs := p.st.FontSize.Value
+	bm := l.boxMetrics(p.st, ctx.w)
+
+	var left, right, top, bottom float64
+	hasLeft := p.st.Inset[css.Left] != nil
+	hasRight := p.st.Inset[css.Right] != nil
+	hasTop := p.st.Inset[css.Top] != nil
+	hasBottom := p.st.Inset[css.Bottom] != nil
+	if hasLeft {
+		left = p.st.Inset[css.Left].Resolve(fs, css.RootFontSize, ctx.w)
+	}
+	if hasRight {
+		right = p.st.Inset[css.Right].Resolve(fs, css.RootFontSize, ctx.w)
+	}
+	if hasTop {
+		top = p.st.Inset[css.Top].Resolve(fs, css.RootFontSize, ctx.h)
+	}
+	if hasBottom {
+		bottom = p.st.Inset[css.Bottom].Resolve(fs, css.RootFontSize, ctx.h)
+	}
+
+	// The width follows the block rules, except that left+right with an
+	// auto width stretches the box between the two insets, and an auto
+	// width with at most one inset shrinks to fit the content (the
+	// CSS shrink-to-fit formula over the engine's content widths).
+	var contentW float64
+	switch {
+	case p.st.Width != nil:
+		contentW = p.st.Width.Resolve(fs, css.RootFontSize, ctx.w)
+	case hasLeft && hasRight:
+		contentW = ctx.w - left - right - bm.m[css.Left] - bm.m[css.Right] - bm.hExtra()
+	default:
+		avail := ctx.w - bm.m[css.Left] - bm.m[css.Right] - bm.hExtra()
+		if hasLeft {
+			avail -= left
+		}
+		if hasRight {
+			avail -= right
+		}
+		mn, mx := l.contentWidths(p.n, p.st, ctx.w)
+		contentW = min(max(mn, avail), mx)
+	}
+	contentW = max(contentW, 0)
+	boxW := contentW + bm.hExtra()
+
+	// An explicit height applies to positioned boxes even though plain
+	// blocks ignore it (Issue #170); blockWH's override only grows the
+	// box, so taller content still wins.
+	var heightOverride *float64
+	if p.st.Height != nil {
+		h := p.st.Height.Resolve(fs, css.RootFontSize, ctx.h) +
+			bm.p[css.Top] + bm.p[css.Bottom] +
+			bm.b[css.Top] + bm.b[css.Bottom]
+		heightOverride = &h
+	}
+
+	// A bottom-anchored box must know its own height before it can be
+	// placed, so measure it in a scratch pass at the origin.
+	var boxH float64
+	if hasBottom && !hasTop {
+		var ret float64
+		savedMB := l.lastMB
+		l.lastMB = 0
+		l.scratch(func() {
+			ret = l.blockWH(p.n, p.st, 0, 0, ctx.w, &contentW, heightOverride)
+		})
+		l.lastMB = savedMB
+		boxH = ret - bm.m[css.Top] - bm.m[css.Bottom]
+		if heightOverride != nil && boxH < *heightOverride {
+			boxH = *heightOverride
+		}
+	}
+
+	var boxLeft float64
+	switch {
+	case hasLeft:
+		boxLeft = ctx.x + left + bm.m[css.Left]
+	case hasRight:
+		boxLeft = ctx.x + ctx.w - right - bm.m[css.Right] - boxW
+	default:
+		boxLeft = p.staticX + bm.m[css.Left]
+	}
+	var boxTop float64
+	switch {
+	case hasTop:
+		boxTop = ctx.y + top + bm.m[css.Top]
+	case hasBottom:
+		boxTop = ctx.y + ctx.h - bottom - bm.m[css.Bottom] - boxH
+	default:
+		boxTop = p.staticY + bm.m[css.Top]
+	}
+
+	savedMB, savedFloats := l.lastMB, l.floats
+	l.lastMB, l.floats = 0, nil
+	l.noUnits++
+	l.blockWH(p.n, p.st,
+		boxLeft-bm.m[css.Left], boxTop-bm.m[css.Top], ctx.w,
+		&contentW, heightOverride)
+	l.noUnits--
+	l.lastMB, l.floats = savedMB, savedFloats
+}
+
+// shiftPrims moves every primitive emitted since index start by
+// (dx, dy). It implements position:relative: the box keeps its flow
+// position (and its pagination units), only the drawing moves. A
+// pFrame's child items are relative to the frame's origin and need no
+// shift; background tile and gradient origins are absolute and do.
+func (l *layouter) shiftPrims(start int, dx, dy float64) {
+	for i := start; i < len(l.prims); i++ {
+		p := &l.prims[i]
+		p.x += dx
+		p.y += dy
+		if p.kind == pBgImage {
+			p.ox += dx
+			p.oy += dy
+		}
+		if p.kind == pGradient {
+			p.gx += dx
+			p.gy += dy
+		}
+	}
+}
+
+// relativeShift resolves the visual offset of a position:relative box.
+// left wins over right and top over bottom. Percentage vertical insets
+// resolve against a zero base: the containing block's height is
+// indefinite while the box is being laid out, so they contribute 0.
+func (l *layouter) relativeShift(st *css.Style, cw float64) (dx, dy float64) {
+	fs := st.FontSize.Value
+	switch {
+	case st.Inset[css.Left] != nil:
+		dx = st.Inset[css.Left].Resolve(fs, css.RootFontSize, cw)
+	case st.Inset[css.Right] != nil:
+		dx = -st.Inset[css.Right].Resolve(fs, css.RootFontSize, cw)
+	}
+	switch {
+	case st.Inset[css.Top] != nil:
+		dy = st.Inset[css.Top].Resolve(fs, css.RootFontSize, 0)
+	case st.Inset[css.Bottom] != nil:
+		dy = -st.Inset[css.Bottom].Resolve(fs, css.RootFontSize, 0)
+	}
+	return dx, dy
+}

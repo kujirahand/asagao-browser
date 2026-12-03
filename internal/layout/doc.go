@@ -253,11 +253,17 @@ func Layout(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, opt Op
 	} else {
 		l := &layouter{styles: styles, fonts: fonts, opt: opt, imgs: map[string]*imgInfo{}}
 		cw := opt.PageWidth - opt.MarginLeft - opt.MarginRight
+		l.rootPosCtx() // the initial containing block for positioned elements
 		bottom := l.block(doc.Body, styles.Style(doc.Body), opt.MarginLeft, 0, cw)
 		if l.err != nil {
 			return nil, l.err
 		}
 		bottom = max(bottom, l.floatsBottom())
+		// Elements positioned against the initial containing block
+		// (and all fixed elements) are laid out last, once the flow
+		// height is known.
+		l.flushPosCtx(l.rootPosCtx())
+		bottom = max(bottom, l.absExtent())
 		pages = l.paginate(bottom)
 		addHidden(doc.Body, pages)
 	}

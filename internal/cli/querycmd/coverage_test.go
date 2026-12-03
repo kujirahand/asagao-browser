@@ -607,15 +607,15 @@ func TestBoxEmptySizedElement(t *testing.T) {
 	near(t, "height", b.Height, 50*0.75, 1)
 }
 
-// TestBoxAbsolutePosition documents the current state: position:absolute
-// is not applied, the element is laid out in flow (but keeps its size).
+// TestBoxAbsolutePosition checks Issue #171: position:absolute takes
+// the element out of flow and places it at the specified insets
+// (300px = 225pt, 200px = 150pt), regardless of preceding content.
 func TestBoxAbsolutePosition(t *testing.T) {
 	page := `<html><body><p>before</p><div id="abs" style="position:absolute;left:300px;top:200px;width:40px;background:#00f">A</div></body></html>`
 	b := mustBox(t, one(t, page, "#abs"))
-	if b.X > 100 { // would be 300px*0.75=225 if absolute positioning worked
-		t.Errorf("absolute positioning unexpectedly applied: %+v", b)
-	}
-	near(t, "in-flow width", b.Width, 40*0.75, 1)
+	near(t, "absolute x", b.X, 300*0.75, 1)
+	near(t, "absolute y", b.Y, 200*0.75, 1)
+	near(t, "width", b.Width, 40*0.75, 1)
 }
 
 // --- forms and structure ---------------------------------------------------
