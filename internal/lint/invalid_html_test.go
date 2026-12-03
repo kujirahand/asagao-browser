@@ -16,6 +16,11 @@ func TestCheckHTMLFindings(t *testing.T) {
 		expected []expectedFinding
 	}{
 		{
+			name:     "broken inline SVG",
+			html:     `<svg><rect></svg>`,
+			expected: []expectedFinding{{code: "html-unclosed", severity: SeverityWarning}},
+		},
+		{
 			name:     "missing doctype",
 			html:     `<html><body><p>text</p></body></html>`,
 			expected: []expectedFinding{{code: "html-doctype", severity: SeverityWarning}},
@@ -192,7 +197,6 @@ func TestCheckHTMLInvalidButSilent(t *testing.T) {
 		{name: "bogus charset", data: []byte(`<meta charset="bogus-charset">`)},
 		{name: "undefined CSS variable", data: []byte(`<style>p { color: var(--nope) }</style><p>text</p>`)},
 		{name: "unclosed CSS block", data: []byte(`<style>p { color: red; </style><p>text</p>`)},
-		{name: "broken inline SVG", data: []byte(`<svg><rect></svg>`)},
 	}
 
 	for _, tt := range tests {

@@ -121,8 +121,125 @@ func TestCheckStructure(t *testing.T) {
 			input: "</body></html>",
 		},
 		{
-			name:  "implicitly closed nested element is not unmatched",
+			name:  "element discarded by an ancestor end tag is unclosed, not unmatched",
 			input: "<div><span></div>",
+			want: []Finding{
+				{
+					File:     "test.html",
+					Severity: SeverityWarning,
+					Code:     "html-unclosed",
+					Message:  "unclosed element: <span> is never closed",
+					Count:    1,
+				},
+			},
+		},
+		{
+			name:  "self-closing non-void element stays open",
+			input: "<div/>",
+			want: []Finding{
+				{
+					File:     "test.html",
+					Severity: SeverityWarning,
+					Code:     "html-unclosed",
+					Message:  "unclosed element: <div> is never closed",
+					Count:    1,
+				},
+			},
+		},
+		{
+			name:  "block start discards the inline elements of an open p",
+			input: "<p><span><div></div>",
+			want: []Finding{
+				{
+					File:     "test.html",
+					Severity: SeverityWarning,
+					Code:     "html-unclosed",
+					Message:  "unclosed element: <span> is never closed",
+					Count:    1,
+				},
+			},
+		},
+		{
+			name:  "end tag discards a div inside an li",
+			input: "<ul><li><div></li></ul>",
+			want: []Finding{
+				{
+					File:     "test.html",
+					Severity: SeverityWarning,
+					Code:     "html-unclosed",
+					Message:  "unclosed element: <div> is never closed",
+					Count:    1,
+				},
+			},
+		},
+		{
+			name:  "self-closing svg root is closed",
+			input: "<svg/><p>x</p>",
+		},
+		{
+			name:  "text before the doctype makes it late",
+			input: "x<!DOCTYPE html><html><body>x</body></html>",
+			want: []Finding{
+				{
+					File:     "test.html",
+					Severity: SeverityWarning,
+					Code:     "html-doctype",
+					Message:  "the doctype is not the first thing in the document and is ignored",
+					Count:    1,
+				},
+			},
+		},
+		{
+			name:  "a second doctype is late",
+			input: "<!DOCTYPE html><!DOCTYPE html><html><body>x</body></html>",
+			want: []Finding{
+				{
+					File:     "test.html",
+					Severity: SeverityWarning,
+					Code:     "html-doctype",
+					Message:  "the doctype is not the first thing in the document and is ignored",
+					Count:    1,
+				},
+			},
+		},
+		{
+			name:  "hidden input in a table is kept there",
+			input: "<table><input type=hidden><tr><td>a</td></tr></table>",
+			want: []Finding{
+				{
+					File:     "test.html",
+					Severity: SeverityWarning,
+					Code:     "html-table-structure",
+					Message:  "a hidden input directly inside <table> is not moved out of the table; the parser keeps it there, which is rarely intended",
+					Count:    1,
+				},
+			},
+		},
+		{
+			name:  "input in a table is fostered",
+			input: "<table><input><tr><td>a</td></tr></table>",
+			want: []Finding{
+				{
+					File:     "test.html",
+					Severity: SeverityWarning,
+					Code:     "html-table-structure",
+					Message:  "element <input> is not allowed directly inside <table>; the parser moves it out of the table",
+					Count:    1,
+				},
+			},
+		},
+		{
+			name:  "form in a table is inserted empty",
+			input: "<table><form><tr><td>a</td></tr></table>",
+			want: []Finding{
+				{
+					File:     "test.html",
+					Severity: SeverityWarning,
+					Code:     "html-table-structure",
+					Message:  "a form element directly inside <table> is inserted empty and closed at once by the parser, so controls after it end up outside the form",
+					Count:    1,
+				},
+			},
 		},
 		{
 			name:  "table fostered element",
