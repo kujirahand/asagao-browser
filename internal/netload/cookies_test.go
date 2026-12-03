@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kujirahand/asagao-browser/internal/reqguard"
 )
 
 // cookieServer sets the Set-Cookie header given in the "sc" query of
@@ -317,4 +319,34 @@ func TestFlushPendingWritesImmediately(t *testing.T) {
 	// A client without persistence is ignored without panicking.
 	FlushPending(NewClient())
 	FlushPending(nil)
+}
+
+func TestPersistentClientSuppressedSkipsRecord(t *testing.T) {
+	srv := cookieServer(t)
+	path := filepath.Join(t.TempDir(), "cookies.json")
+	c := newClient(t, path)
+
+	// A request whose context suppresses the cookie store (a
+	// credentials-forbidden request, Issue #245) must not persist
+	// its response's Set-Cookie, even a persistent one.
+	req, err := http.NewRequestWithContext(
+		reqguard.SuppressCookieStore(context.Background()),
+		"GET", srv.URL+"/set?sc="+url.QueryEscape("sid=abc; Max-Age=3600; Path=/"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	FlushPending(c)
+	if recs, ok := readRecords(path); ok && len(recs) > 0 {
+		t.Fatalf("suppressed request persisted %v", recs)
+	}
+
+	// Control: the same response without suppression is recorded.
+	setCookie(t, c, srv, "keep=2; Max-Age=3600; Path=/")
+	waitRecords(t, path, 1)
 }

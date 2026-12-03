@@ -426,6 +426,7 @@ func (x *xhrState) send(call goja.FunctionCall) goja.Value {
 		Pass:         pass,
 		HasAuth:      hasAuth,
 		Credentialed: x.withCredentials,
+		Credentials:  credentialsModeForFlag(x.withCredentials),
 	}
 
 	if !x.async {

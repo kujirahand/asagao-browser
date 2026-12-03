@@ -6,8 +6,8 @@
 #   browser. The two builds install different command names:
 #     asagao_<version>_<os>_<arch>  the browser build, command `asagao`
 #     gao_<version>_<os>_<arch>     the command-line build, command `gao`
-#                                   (render / lint / query, JavaScript
-#                                   included, no browser window)
+#                                   (render / lint / query, with JavaScript
+#                                   and WebSocket, no browser window)
 #   The release workflow runs the gao mode once and the browser mode once
 #   per platform on native runners, because the browser build is a CGO
 #   GUI binary and cannot be cross-compiled.
@@ -62,10 +62,10 @@ for target in $targets; do
 	for c in $cmds; do
 		echo "build $c ($os/$arch)"
 		# The gao build is cmd/asagao without the browser tag (so the
-		# browser window is a stub) but with JavaScript, packaged under
-		# the command name gao.
+		# browser window is a stub), with JavaScript and WebSocket.
+		# Package it under the command name gao.
 		CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath \
-			-tags asagao_js \
+			-tags 'asagao_js asagao_websocket' \
 			-ldflags "-s -w -X main.version=$version" \
 			-o "$stage/$c$ext" ./cmd/asagao
 	done
@@ -92,7 +92,7 @@ bext=""
 stage=$(mktemp -d)
 echo "build asagao with browser ($hostos/$hostarch)"
 CGO_ENABLED=1 go build -trimpath \
-	-tags 'novulkan browser asagao_js' \
+	-tags 'novulkan browser asagao_js asagao_websocket' \
 	-ldflags "-s -w -X main.version=$version" \
 	-o "$stage/asagao$bext" ./cmd/asagao
 cp README.md README-ja.md LICENSE "$stage/"

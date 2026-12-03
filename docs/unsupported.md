@@ -180,7 +180,7 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 
 | Object / API | Current status / missing behavior |
 |---|---|
-| `WebSocket` | Available only in builds with both the `asagao_js` and `asagao_websocket` tags; the default build does not expose it. Compression extensions (permessage-deflate) are not supported, and a plaintext `ws:` connection from an `https:` document is refused. |
+| `WebSocket` | Available only in builds with both the `asagao_js` and `asagao_websocket` tags, included by `just build` and both release binaries. Compression extensions (permessage-deflate) are not supported, and a plaintext `ws:` connection from an `https:` document is refused. |
 | `WebTransport` | HTTP/3 bidirectional transport is not implemented. |
 | `RTCPeerConnection`, `RTCDataChannel`, `RTCSessionDescription` | WebRTC is not implemented. |
 

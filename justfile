@@ -12,16 +12,14 @@ test:
 test-html5lib:
     go test -tags html5lib ./internal/html5libtest/
 
-# アサガオブラウザ本体を全部入り（JavaScript 有効）でビルド
+# アサガオブラウザ本体を全部入り（JavaScript・WebSocket 有効）でビルド
 build:
     mkdir -p bin
     # asagao コマンド（browser / render / lint を 1 本に統合）
-    go build -tags 'novulkan browser asagao_js' -o bin/ ./cmd/asagao
-
-# アサガオブラウザ本体を全部入り + WebSocket（asagao_websocket タグ）でビルド
-build_websocket:
-    mkdir -p bin
     go build -tags 'novulkan browser asagao_js asagao_websocket' -o bin/ ./cmd/asagao
+
+# WebSocket 有効ビルドの従来のタスク名
+build_websocket: build
 
 # アサガオブラウザ本体を JavaScript なしでビルド
 build_nojs:

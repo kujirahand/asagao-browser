@@ -104,9 +104,9 @@ goja engine linked in). Measured on linux/amd64 with Go 1.27.3 on
 The engine costs roughly 13 MB of binary, which is why it stays an
 opt-in build tag rather than a default.
 
-`WebSocket` is a further opt-in: add the `asagao_websocket` tag as well
-(`just build_websocket`, or `-tags 'novulkan browser asagao_js
-asagao_websocket'`). The default build does not expose it.
+`just build` and both release binaries (`asagao` and `gao`) enable
+`WebSocket`. When building with `go build` directly, add both
+`asagao_js` and `asagao_websocket` to your build tags.
 
 ## Run
 

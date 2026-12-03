@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -195,4 +196,71 @@ func TestEventSourceRedirectOffOriginFails(t *testing.T) {
 		// (it will retry until closed), never silently CLOSED.
 		return strings.Contains(logs.String(), "log: redirect-err 0")
 	})
+}
+
+// TestEventSourceErrorStatusCloses pins the spec's fail-the-connection
+// rule (Issue #258): a non-200 status ends the source with readyState
+// CLOSED and no reconnect, as WPT request-status-error.htm requires
+// for 205/210/299/404/410/503 (204 has its own test path).
+func TestEventSourceErrorStatusCloses(t *testing.T) {
+	for _, status := range []int{205, 404, 503} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var count atomic.Int32
+			client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				count.Add(1)
+				return &http.Response{
+					StatusCode: status,
+					Status:     http.StatusText(status),
+					Header:     http.Header{"Content-Type": {"text/event-stream"}},
+					Body:       http.NoBody,
+					Request:    req,
+				}, nil
+			})}
+			s, logs := fetchSession(t, client, "<html></html>")
+			s.run([]Script{{Name: "inline", Source: `
+				const es = new EventSource("/events");
+				es.onopen = () => console.log("open", es.readyState);
+				es.onerror = () => console.log("err", es.readyState);
+			`}})
+			waitUntil(t, 2*time.Second, func() bool {
+				return strings.Contains(logs.String(), "log: err 2")
+			})
+			if strings.Contains(logs.String(), "log: open") {
+				t.Errorf("status %d: source opened on an error response", status)
+			}
+			if got := count.Load(); got != 1 {
+				t.Errorf("status %d: %d requests, want 1 (no reconnect after failing the connection)", status, got)
+			}
+		})
+	}
+}
+
+// TestEventSourceWrongContentTypeCloses pins the other half of the
+// rule (Issue #258): a 200 response that is not text/event-stream
+// fails the connection instead of reconnecting, as WPT
+// format-mime-valid-bogus.htm requires.
+func TestEventSourceWrongContentTypeCloses(t *testing.T) {
+	var count atomic.Int32
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		count.Add(1)
+		return &http.Response{
+			StatusCode: 200,
+			Status:     "200 OK",
+			Header:     http.Header{"Content-Type": {"text/plain"}},
+			Body:       http.NoBody,
+			Request:    req,
+		}, nil
+	})}
+	s, logs := fetchSession(t, client, "<html></html>")
+	s.run([]Script{{Name: "inline", Source: `
+		const es = new EventSource("/events");
+		es.onopen = () => console.log("open", es.readyState);
+		es.onerror = () => console.log("err", es.readyState);
+	`}})
+	waitUntil(t, 2*time.Second, func() bool {
+		return strings.Contains(logs.String(), "log: err 2")
+	})
+	if got := count.Load(); got != 1 {
+		t.Errorf("%d requests, want 1 (no reconnect after failing the connection)", got)
+	}
 }
