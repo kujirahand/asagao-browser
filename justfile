@@ -73,6 +73,10 @@ fonts:
 release-binaries version='dev':
     sh scripts/build-release.sh {{version}}
 
+# Windows でブラウザ版をネイティブビルド（CGO 環境が必要）して、指定バージョンの GitHub Release へアップロード（例: just release-windows v0.0.1）
+release-windows version:
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release-windows.ps1 {{version}}
+
 # ネイティブ CLI バイナリを bin/ に生成
 make: fonts build
     echo "ok."

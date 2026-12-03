@@ -100,6 +100,9 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # This job has no checkout, so gh cannot infer the repository from
+      # a git working tree ("failed to run git: not a git repository").
+      GH_REPO: ${{ github.repository }}
     steps:
       - name: Collect all archives
         uses: actions/download-artifact@v4

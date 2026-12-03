@@ -78,7 +78,7 @@
 | `fonts/` | `just fonts` で取得する IPAex フォントの置き場。`README.md` 以外は git 管理対象外 |
 | `out/` | 生成したサンプル PDF の出力先。git 管理対象外 |
 | `bin/` | `just make` で生成する CLI バイナリの出力先。git 管理対象外 |
-| `scripts/` | 開発・リリース用のシェルスクリプト。`build-release.sh [version] [all|cli|browser]` は、cli モードでは asagao（CLI ビルド）を 6 ターゲット（linux/darwin/windows × amd64/arm64）向けにクロスコンパイルし、browser モードではブラウザ同梱版の asagao を CGO の GUI バイナリのためクロスコンパイルせずホストプラットフォーム向けにネイティブビルドして、いずれもアーカイブと `checksums.txt` を `dist/` に出力する（all が既定で両方）。`install.sh`（Linux/macOS）と `install.ps1`（Windows）は、curl／irm 経由で最新リリースのブラウザビルド（`asagao-browser_*` アーカイブ）を取得・SHA-256 検証・インストールする利用者向けインストーラ |
+| `scripts/` | 開発・リリース用のシェルスクリプト。`build-release.sh [version] [all|cli|browser]` は、cli モードでは asagao（CLI ビルド）を 6 ターゲット（linux/darwin/windows × amd64/arm64）向けにクロスコンパイルし、browser モードではブラウザ同梱版の asagao を CGO の GUI バイナリのためクロスコンパイルせずホストプラットフォーム向けにネイティブビルドして、いずれもアーカイブと `checksums.txt` を `dist/` に出力する（all が既定で両方）。`install.sh`（Linux/macOS）と `install.ps1`（Windows）は、curl／irm 経由で最新リリースのブラウザビルド（`asagao-browser_*` アーカイブ）を取得・SHA-256 検証・インストールする利用者向けインストーラ。`release-windows.ps1` は Windows ネイティブ（CGO）でブラウザ版をビルドして指定バージョンの GitHub Release へアップロードし checksums.txt の該当行も更新する開発者向けスクリプトで、`just release-windows <version>` から呼ぶ |
 | `.github/workflows/` | CI／リリース自動化。`test.yml` は PR と main への push で `just test` を実行する（フォント依存テストが空回りしないよう、Noto CJK・DejaVu・Liberation を入れてから実行）。`release.yml` は `v*` タグの push（または手動実行）で、CLI 成果物を ubuntu-latest でクロスコンパイルし、ブラウザ成果物を各プラットフォームのネイティブランナー（linux/darwin/windows × amd64/arm64 のマトリクス）でビルドして、publish ジョブが全アーカイブと `checksums.txt` を GitHub Release に添付する |
 | `dist/` | リリース用アーカイブの出力先。git 管理対象外 |
 | `justfile` | 開発用タスクランナーの定義（`test` / `check` / `build` / `build_nojs` / `vet-browser` / `fonts` など） |
