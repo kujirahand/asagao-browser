@@ -279,6 +279,20 @@ func TestRepeatingGradient(t *testing.T) {
 	}
 }
 
+func TestRepeatingGradientZeroPeriod(t *testing.T) {
+	// Both stops sit at 10pt of a 100pt line: the repeat period is zero,
+	// so the whole area is the last stop's color at every fraction.
+	g := oneGradient(t, "width:100pt;padding-top:10pt;background:repeating-linear-gradient(to right, red 10pt, blue 10pt)")
+	if !g.Repeat {
+		t.Fatal("Repeat not set")
+	}
+	for _, f := range []float64{-1, 0, 0.05, 0.1, 0.5, 2} {
+		if c := g.ColorAt(f); c.B != 255 || c.R != 0 {
+			t.Errorf("zero-period ColorAt(%v) = %+v, want solid blue", f, c)
+		}
+	}
+}
+
 func TestGradientColorAt(t *testing.T) {
 	g := oneGradient(t, "width:100pt;padding-top:10pt;background:linear-gradient(to right, red, blue 50%, lime)")
 	mid := g.ColorAt(0.25)

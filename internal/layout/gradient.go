@@ -229,7 +229,14 @@ func (it GradientItem) ColorAt(t float64) color.NRGBA {
 	if it.Repeat && len(s) >= 2 {
 		// Repeat the stops over their own span.
 		first := s[0].Pos
-		if span := s[len(s)-1].Pos - first; span > 0 {
+		span := s[len(s)-1].Pos - first
+		if span == 0 {
+			// A repeating gradient whose first and last stops share a
+			// position has a zero period: CSS Images makes it a solid
+			// image of the last stop's color, not a split at that point.
+			return stopNRGBA(s[len(s)-1].Color)
+		}
+		if span > 0 {
 			t = first + math.Mod(t-first, span)
 			if t < first {
 				t += span

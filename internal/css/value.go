@@ -163,6 +163,17 @@ func (l Length) DefinitelyNegative() bool {
 				}
 			}
 			return len(l.Fn.Args) > 0
+		case "clamp":
+			// clamp(lo, val, hi) = max(lo, min(val, hi)): the result is
+			// negative under every resolution exactly when lo is negative
+			// and min(val, hi) is, and min() is negative when either of
+			// its arguments is.
+			if len(l.Fn.Args) != 3 {
+				return false
+			}
+			lo, val, hi := l.Fn.Args[0], l.Fn.Args[1], l.Fn.Args[2]
+			return lo.DefinitelyNegative() &&
+				(val.DefinitelyNegative() || hi.DefinitelyNegative())
 		}
 		return false
 	}
@@ -663,21 +674,21 @@ func ParseColor(s string) (Color, bool) {
 		if open < 0 {
 			return Color{}, false
 		}
-		args := strings.FieldsFunc(s[open+1:len(s)-1], func(r rune) bool { return r == ',' || r == ' ' || r == '/' })
-		if len(args) < 3 || len(args) > 4 {
+		compStr, alphaStr, hasAlpha, ok := colorArgs(s[open+1 : len(s)-1])
+		if !ok {
 			return Color{}, false
 		}
 		var comp [3]float64
 		for i := 0; i < 3; i++ {
-			v, ok := parseRGBComponent(args[i])
+			v, ok := parseRGBComponent(compStr[i])
 			if !ok {
 				return Color{}, false
 			}
 			comp[i] = v
 		}
 		alpha := 1.0
-		if len(args) == 4 {
-			v, ok := parseAlpha(args[3])
+		if hasAlpha {
+			v, ok := parseAlpha(alphaStr)
 			if !ok {
 				return Color{}, false
 			}

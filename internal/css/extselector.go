@@ -597,10 +597,52 @@ func parseRelSel(arg string) (relSel, bool) {
 		arg = strings.TrimSpace(arg[1:])
 	}
 	sel, ok := parseExtSelector(arg)
-	if !ok || sel.pseudoElem != "" {
+	if !ok || sel.pseudoElem != "" || selectorContainsHas(sel) {
 		return relSel{}, false
 	}
 	return relSel{comb: comb, sel: sel}, true
+}
+
+// selectorContainsHas reports whether sel contains a :has() at any
+// nesting depth, including inside :is(), :where(), :not() and the "of"
+// list of :nth-child(). Selectors Level 4 forbids :has() inside :has(),
+// so a relative selector containing one is invalid.
+func selectorContainsHas(sel extSelector) bool {
+	for _, part := range sel.parts {
+		if compoundContainsHas(part) {
+			return true
+		}
+	}
+	return false
+}
+
+func compoundContainsHas(c extCompound) bool {
+	for _, p := range c.pseudos {
+		if p.name == "has" {
+			return true
+		}
+		for _, sel := range p.sels {
+			if selectorContainsHas(sel) {
+				return true
+			}
+		}
+		for _, sel := range p.of {
+			if selectorContainsHas(sel) {
+				return true
+			}
+		}
+		for _, rel := range p.rel {
+			if selectorContainsHas(rel.sel) {
+				return true
+			}
+		}
+		for _, nc := range p.not {
+			if compoundContainsHas(nc) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // splitNthOf splits the argument of :nth-child() into the An+B part and
