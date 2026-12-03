@@ -269,7 +269,7 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 ### 既存オブジェクト内の主な未実装メンバー
 
 - **`document`**: `referrer`, `readyState`, `visibilityState`, `hidden`, `activeElement`, `forms`, `images`, `links`, `scripts`, `styleSheets`, `getElementsByClassName()`, `getElementsByName()`, `createDocumentFragment()`, `createComment()`, `createElementNS()`, `write()`, `writeln()`, `hasFocus()`
-- **`Element` / `Node`**: `outerHTML`, `innerText`, `children`, `childNodes`, `firstChild`, `lastChild`, `firstElementChild`, `lastElementChild`, `nextSibling`, `previousSibling`, `nextElementSibling`, `previousElementSibling`, `matches()`, `closest()`, `contains()`, `cloneNode()`, `replaceChild()`, `replaceWith()`, `append()`, `prepend()`, `before()`, `after()`, `insertAdjacentHTML()`, `insertAdjacentElement()`, `getElementsByClassName()`, `attributes`, `getAttributeNames()`, `dataset`, `focus()`, `blur()`, `click()`, `dispatchEvent()`
+- **`Element` / `Node`**: `outerHTML`, `innerText`, `children`, `childNodes`, `firstChild`, `lastChild`, `firstElementChild`, `lastElementChild`, `nextSibling`, `previousSibling`, `nextElementSibling`, `previousElementSibling`, `matches()`, `closest()`, `contains()`, `cloneNode()`, `replaceChild()`, `replaceWith()`, `append()`, `prepend()`, `before()`, `after()`, `getElementsByClassName()`, `attributes`, `getAttributeNames()`, `dataset`, `focus()`, `blur()`, `click()`, `dispatchEvent()`
 - **`navigator`**: `sendBeacon()`（警告ログのみで `false` を返す）
 - **`URLSearchParams`**: `sort()`（`append()` / `delete()` / `set()` / `entries()` / `keys()` / `values()` / `forEach()` / `[Symbol.iterator]` は実装済み）
 - **`XMLHttpRequest`**: `responseType` の `"arraybuffer"` / `"blob"` / `"document"`、`responseXML`（常に `null`）、`upload`
