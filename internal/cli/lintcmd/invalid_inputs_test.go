@@ -69,16 +69,16 @@ func TestRunJSONReportsErrors(t *testing.T) {
 	}
 }
 
-func TestRunStructurallyInvalidButSilent(t *testing.T) {
+func TestRunUnclosedIsAWarning(t *testing.T) {
 	dir := t.TempDir()
-	path := write(t, dir, "silent.html", `<div><p>text`)
+	path := write(t, dir, "unclosed.html", `<div><p>text`)
 
 	var stdout, stderr bytes.Buffer
 	code := run([]string{path}, &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0; stderr=%q", code, stderr.String())
 	}
-	if stdout.Len() != 0 {
-		t.Errorf("output = %q, want no findings output", stdout.String())
+	if !strings.Contains(stdout.String(), "html-unclosed") {
+		t.Errorf("output = %q, want an html-unclosed warning", stdout.String())
 	}
 }
