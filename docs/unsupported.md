@@ -96,13 +96,13 @@ The authoritative list of supported properties is in `internal/css/supported.go`
 | Height (partial) | `height` (works on `img`, `iframe`, and as a minimum row height on table cells, but is ignored on regular blocks) |
 | Overflow and clipping | `overflow`, `overflow-x`, `overflow-y`, `overflow-clip-margin`, `clip`, `clip-path`, `resize` |
 | Containment | `contain`, `content-visibility` |
-| Logical properties | `inline-size`, `block-size`, `min-inline-size`, `max-inline-size`, `min-block-size`, `max-block-size`, `margin-inline`, `margin-inline-start`, `margin-inline-end`, `margin-block`, `margin-block-start`, `margin-block-end`, `padding-inline`, `padding-inline-start`, `padding-inline-end`, `padding-block`, `padding-block-start`, `padding-block-end`, `inset`, `inset-inline`, `inset-block`, `border-inline-*`, `border-block-*`, `border-start-start-radius`, etc. |
+| Logical properties | `inline-size`, `block-size`, `min-inline-size`, `max-inline-size`, `min-block-size`, `max-block-size`, `margin-inline`, `margin-inline-start`, `margin-inline-end`, `margin-block`, `margin-block-start`, `margin-block-end`, `padding-inline`, `padding-inline-start`, `padding-inline-end`, `padding-block`, `padding-block-start`, `padding-block-end`, `inset-inline`, `inset-block`, `border-inline-*`, `border-block-*`, `border-start-start-radius`, etc. |
 
 ### Layout and positioning
 
 | Category | Unsupported properties / values |
 |---|---|
-| Positioning | `position` (`relative`, `absolute`, `fixed`, `sticky`), `top`, `right`, `bottom`, `left`, `z-index` |
+| Positioning | `position: sticky`, `z-index` (`relative`, `absolute` and `fixed` are supported) |
 | Unsupported `display` values | `inline-block`, `inline-table`, `grid`, `inline-grid`, `contents`, `flow-root`, `table-column`, `table-column-group`, `table-header-group`, `table-footer-group` (all treated as inline; `flex` and `inline-flex` are supported) |
 | Flexbox | `flex-flow`, `order` (the other flex properties, including the `flex` shorthand, are supported) |
 | CSS Grid | `grid`, `grid-template`, `grid-template-columns`, `grid-template-rows`, `grid-template-areas`, `grid-auto-columns`, `grid-auto-rows`, `grid-auto-flow`, `grid-column`, `grid-column-start`, `grid-column-end`, `grid-row`, `grid-row-start`, `grid-row-end`, `grid-area` |

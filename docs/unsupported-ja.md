@@ -96,13 +96,13 @@
 | 高さ（制限付き） | `height`（`img`、`iframe`、表セルの最小行高では有効だが、通常ブロックでは無視される） |
 | はみ出し・クリップ | `overflow`, `overflow-x`, `overflow-y`, `overflow-clip-margin`, `clip`, `clip-path`, `resize` |
 | 封じ込め | `contain`, `content-visibility` |
-| 論理プロパティ | `inline-size`, `block-size`, `min-inline-size`, `max-inline-size`, `min-block-size`, `max-block-size`, `margin-inline`, `margin-inline-start`, `margin-inline-end`, `margin-block`, `margin-block-start`, `margin-block-end`, `padding-inline`, `padding-inline-start`, `padding-inline-end`, `padding-block`, `padding-block-start`, `padding-block-end`, `inset`, `inset-inline`, `inset-block`, `border-inline-*`, `border-block-*`, `border-start-start-radius` 等 |
+| 論理プロパティ | `inline-size`, `block-size`, `min-inline-size`, `max-inline-size`, `min-block-size`, `max-block-size`, `margin-inline`, `margin-inline-start`, `margin-inline-end`, `margin-block`, `margin-block-start`, `margin-block-end`, `padding-inline`, `padding-inline-start`, `padding-inline-end`, `padding-block`, `padding-block-start`, `padding-block-end`, `inset-inline`, `inset-block`, `border-inline-*`, `border-block-*`, `border-start-start-radius` 等 |
 
 ### レイアウト・配置
 
 | カテゴリ | 未実装プロパティ・値 |
 |---|---|
-| ポジショニング | `position`（`relative` / `absolute` / `fixed` / `sticky`）, `top`, `right`, `bottom`, `left`, `z-index` |
+| ポジショニング | `position: sticky`, `z-index`（`relative` / `absolute` / `fixed` は対応済み） |
 | `display` の未対応値 | `inline-block`, `inline-table`, `grid`, `inline-grid`, `contents`, `flow-root`, `table-column`, `table-column-group`, `table-header-group`, `table-footer-group`（いずれもインライン扱い。`flex` と `inline-flex` は対応済み） |
 | Flexbox | `flex-flow`, `order`（`flex` ショートハンドを含む他の flex プロパティは対応済み） |
 | CSS Grid | `grid`, `grid-template`, `grid-template-columns`, `grid-template-rows`, `grid-template-areas`, `grid-auto-columns`, `grid-auto-rows`, `grid-auto-flow`, `grid-column`, `grid-column-start`, `grid-column-end`, `grid-row`, `grid-row-start`, `grid-row-end`, `grid-area` |
