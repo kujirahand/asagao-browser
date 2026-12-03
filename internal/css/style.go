@@ -174,10 +174,10 @@ func inheritFrom(p *Style) *Style {
 // and surrounding quotes from each name.
 func parseFontFamily(v string) []string {
 	var out []string
-	for _, f := range strings.Split(v, ",") {
+	for _, f := range splitFamilyList(v) {
 		f = strings.TrimSpace(f)
 		if len(f) >= 2 && (f[0] == '"' || f[0] == '\'') && f[len(f)-1] == f[0] {
-			f = strings.TrimSpace(f[1 : len(f)-1])
+			f = strings.TrimSpace(unescapeString(f[1 : len(f)-1]))
 		}
 		if f != "" {
 			out = append(out, f)
@@ -409,6 +409,8 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 			}
 		}
 		s.FontSize = Length{Value: l.Resolve(parentFontSize, RootFontSize, parentFontSize), Unit: UnitPT}
+	case "font":
+		s.applyFont(val, parentFontSize)
 	case "font-weight":
 		switch lv {
 		case "bold", "bolder":
@@ -810,6 +812,8 @@ func expandProp(prop string) []string {
 		return []string{"background-color", "background-image", "background-repeat", "background-position", "background-size"}
 	case "flex":
 		return []string{"flex-grow", "flex-shrink", "flex-basis"}
+	case "font":
+		return []string{"font-style", "font-weight", "font-size", "line-height", "font-family"}
 	case "gap":
 		return []string{"row-gap", "column-gap"}
 	case "text-decoration-line":

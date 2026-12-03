@@ -113,7 +113,7 @@ The authoritative list of supported properties is in `internal/css/supported.go`
 
 | Category | Unsupported properties |
 |---|---|
-| Font details | `font` (shorthand), `font-variant`, `font-variant-*`, `font-stretch`, `font-feature-settings`, `font-variation-settings`, `font-kerning`, `font-optical-sizing`, `font-size-adjust`, `font-synthesis` |
+| Font details | `font-variant`, `font-variant-*`, `font-stretch`, `font-feature-settings`, `font-variation-settings`, `font-kerning`, `font-optical-sizing`, `font-size-adjust`, `font-synthesis` |
 | Spacing | `letter-spacing`, `word-spacing`, `tab-size` |
 | Text formatting | `text-indent`, `text-transform`, `text-overflow`, `text-shadow`, `text-align-last`, `text-justify`, `text-wrap` |
 | Text decoration details | `text-decoration-color`, `text-decoration-style`, `text-decoration-thickness`, `text-decoration-skip-ink`, `text-underline-offset`, `text-underline-position`, `text-emphasis`, `text-emphasis-*` (also `line-through` and `overline` on `text-decoration`) |

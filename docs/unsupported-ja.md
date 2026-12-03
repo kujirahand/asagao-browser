@@ -113,7 +113,7 @@
 
 | カテゴリ | 未実装プロパティ |
 |---|---|
-| フォント詳細 | `font`（ショートハンド）, `font-variant`, `font-variant-*`, `font-stretch`, `font-feature-settings`, `font-variation-settings`, `font-kerning`, `font-optical-sizing`, `font-size-adjust`, `font-synthesis` |
+| フォント詳細 | `font-variant`, `font-variant-*`, `font-stretch`, `font-feature-settings`, `font-variation-settings`, `font-kerning`, `font-optical-sizing`, `font-size-adjust`, `font-synthesis` |
 | 文字・単語間隔 | `letter-spacing`, `word-spacing`, `tab-size` |
 | テキスト整形 | `text-indent`, `text-transform`, `text-overflow`, `text-shadow`, `text-align-last`, `text-justify`, `text-wrap` |
 | テキスト装飾詳細 | `text-decoration-color`, `text-decoration-style`, `text-decoration-thickness`, `text-decoration-skip-ink`, `text-underline-offset`, `text-underline-position`, `text-emphasis`, `text-emphasis-*`（また `text-decoration` の `line-through` / `overline`） |
