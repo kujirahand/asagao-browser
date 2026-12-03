@@ -54,7 +54,7 @@ Elements that have no special handling in the built-in (UA) stylesheet (`interna
 |---|---|
 | `<svg>` | Inline `<svg>` elements have `display: none` in the UA stylesheet and are not drawn (only SVG referenced via `<img>` or `background-image` is rasterized). |
 | `<math>` | MathML layout is not supported. |
-| `<canvas>` | 2D / WebGL drawing contexts and canvas surfaces are not supported. |
+| `<canvas>` | Reserves its box and shows what scripts draw with the Canvas 2D API (stage 1; see the reference). WebGL and other contexts are not supported: `getContext` returns `null`. |
 | `<picture>`, `<source>` | Responsive image and media source selection is not supported. |
 | `<video>`, `<audio>`, `<track>` | Video/audio playback, media controls, and caption tracks are not supported. |
 | `<map>`, `<area>` | Image maps and clickable areas are not supported. |
@@ -230,7 +230,8 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 
 | Object / API | Current status / missing behavior |
 |---|---|
-| `CanvasRenderingContext2D`, `Path2D`, `ImageData`, `ImageBitmap`, `OffscreenCanvas` | Canvas 2D API is not implemented. |
+| `CanvasRenderingContext2D`, `ImageData` | Stage 1 only: state, transforms, rectangles, paths (nonzero fill), strokes with caps and joins, text, `drawImage` and pixel access. Not implemented: gradients, patterns, shadows, compositing modes, `clip`, line dashes, `roundRect`, `getTransform` and `canvas.toBlob`. |
+| `Path2D`, `ImageBitmap`, `OffscreenCanvas` | Not implemented. |
 | `WebGLRenderingContext`, `WebGL2RenderingContext`, `GPU` | WebGL and WebGPU are not implemented. |
 | `Image`, `Audio` | `new Image()` and `new Audio()` constructors are not implemented. |
 | `AudioContext`, `OfflineAudioContext`, `AudioNode` | Web Audio API is not implemented. |

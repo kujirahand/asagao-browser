@@ -70,6 +70,7 @@ type sessionImpl interface {
 	setOnSameDocNavigate(f func(SameDocNavigation))
 	traverseHistory(delta int) bool
 	setHTTPClient(c *http.Client)
+	setBaseDir(dir string)
 	sync(fn func())
 	jobsDone() int64
 }
@@ -110,7 +111,9 @@ type sessionImpl interface {
 // queueMicrotask / requestAnimationFrame / requestIdleCallback, and the
 // basic Web Crypto surface (crypto with getRandomValues,
 // randomUUID and subtle.digest; the rest of SubtleCrypto is
-// not implemented).
+// not implemented), and Canvas 2D stage 1 (canvas.getContext("2d"),
+// toDataURL, ImageData; the bitmap is drawn by layout as an image, see
+// dom.CanvasBitmapAttr).
 //
 // The loop mutates the DOM from its own goroutine, so a host must not read
 // the tree (to lay it out, say) while a job may be running; SetOnJobDone
@@ -210,6 +213,11 @@ func (s *Session) TraverseHistory(delta int) bool { return s.impl.traverseHistor
 // SetHTTPClient sets the HTTP client used by XMLHttpRequest in this session.
 // A nil client falls back to a default client with a 30s timeout.
 func (s *Session) SetHTTPClient(c *http.Client) { s.impl.setHTTPClient(c) }
+
+// SetBaseDir sets the directory that local image files are read from when
+// a script draws an <img> element onto a canvas (drawImage). Files outside
+// it are refused. With no directory set only data: URIs can be drawn.
+func (s *Session) SetBaseDir(dir string) { s.impl.setBaseDir(dir) }
 
 // Sync runs fn on the event-loop goroutine and waits for it, so host code
 // that reads the DOM (layout, above all) never races a job mutating it.

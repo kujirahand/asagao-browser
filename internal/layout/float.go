@@ -144,8 +144,8 @@ func (l *layouter) placeFloatHref(n *dom.Node, st *css.Style, x, y, cw float64, 
 		resolved.Padding[i] = css.Length{Value: bm.p[i], Unit: css.UnitPT}
 	}
 	switch {
-	case n.Tag == "img":
-		img = l.imageBox(st, n.Attr["src"], cw)
+	case n.Tag == "img" || n.Tag == "canvas":
+		img = l.nodeImageBox(st, n, n.Attr["src"], cw)
 		if img == nil {
 			return
 		}

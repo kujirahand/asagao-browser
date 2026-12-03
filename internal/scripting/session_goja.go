@@ -5,6 +5,7 @@ package scripting
 import (
 	"context"
 	"fmt"
+	"image"
 	"net/http"
 	"net/url"
 	"runtime"
@@ -79,6 +80,17 @@ type gojaSession struct {
 	reqProto     *goja.Object
 	respProto    *goja.Object
 	abHelper     goja.Callable // lazily built ArrayBuffer constructor (crypto)
+	// Canvas 2D (canvas_goja.go): bitmaps and context objects by element,
+	// features already warned about, drawImage sources decoded by src (nil
+	// when it failed), the interface prototypes, and the directory local
+	// <img> files are read from.
+	canvases     map[*dom.Node]*canvas2d
+	canvasCtx    map[*dom.Node]*goja.Object
+	canvasWarned map[string]bool
+	canvasImgs   map[string]*image.RGBA
+	ctxProto     *goja.Object
+	imgDataProto *goja.Object
+	baseDir      string
 	b            *docBinding
 	docNode      *dom.Node // stands for document in the listener table
 	winNode      *dom.Node // stands for window in the listener table
@@ -164,7 +176,9 @@ func (s *gojaSession) install() {
 		s.addEventMethods(o, n)
 		s.addDisclosureMembers(o, n)
 		s.addRangeMembers(o, n)
+		s.addCanvasMembers(o, n)
 	})
+	s.installCanvas()
 	s.addEventMethods(s.b.doc, s.docNode)
 	s.addEventMethods(vm.GlobalObject(), s.winNode)
 	s.b.scriptHook = s.onScriptInserted
@@ -429,6 +443,7 @@ func (s *gojaSession) runJob(fn func()) {
 	fn()
 	stop()
 	s.vm.ClearInterrupt()
+	s.publishCanvases()
 	resyncDocument(s.doc, s.b.root)
 	s.jobsDoneN.Add(1)
 	s.cbMu.Lock()

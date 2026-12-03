@@ -236,7 +236,7 @@ func isWhitespaceRun(run []*dom.Node) bool {
 		if n.Tag == "input" && strings.ToLower(strings.TrimSpace(n.Attr["type"])) == "hidden" {
 			return true // draws no box
 		}
-		if n.Tag == "br" || n.Tag == "img" || n.Tag == "input" || n.Tag == "select" || n.Tag == "textarea" || n.Tag == "button" || n.Tag == "progress" || n.Tag == "meter" {
+		if n.Tag == "br" || n.Tag == "img" || n.Tag == "canvas" || n.Tag == "input" || n.Tag == "select" || n.Tag == "textarea" || n.Tag == "button" || n.Tag == "progress" || n.Tag == "meter" {
 			return false
 		}
 		for _, c := range n.Children {
@@ -818,6 +818,12 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 			flushRun()
 			y = l.clearBlock(cs, y)
 			y = l.table(c, cs, x, y, cw)
+		case c.Tag == "canvas" && isBlockLevel(cs.Display):
+			// A block-level canvas is still a replaced element: it is
+			// drawn as an image, on a line of its own.
+			flushRun()
+			run = append(run, c)
+			flushRun()
 		case isBlockLevel(cs.Display):
 			flushRun()
 			y = l.clearBlock(cs, y)
