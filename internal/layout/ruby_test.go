@@ -142,6 +142,55 @@ func TestRubySegmentBaseWithoutAnno(t *testing.T) {
 	}
 }
 
+func TestRubyEmptyRtConsumesSlot(t *testing.T) {
+	// An empty <rt> still pairs with its base segment, so じ belongs
+	// to 字, not to 漢.
+	items := textItems(layoutTable(t, `<p style="font-size: 20pt"><ruby><rb>漢</rb><rb>字</rb><rt></rt><rt>じ</rt></ruby></p>`, Options{}))
+	ji := findItemText(t, items, "字")
+	jiA := findItemText(t, items, "じ")
+	if math.Abs((ji.X+ji.Size/2)-(jiA.X+jiA.Size/2)) > 2 {
+		t.Errorf("じ should be centered over 字 when the first rt is empty: base center %.1f, anno center %.1f", ji.X+ji.Size/2, jiA.X+jiA.Size/2)
+	}
+}
+
+func TestRubyEmptyRbConsumesSlot(t *testing.T) {
+	// An empty <rb> still forms a segment, so the second annotation
+	// じ pairs with the empty segment and 字 gets none: じ sits
+	// entirely before 字.
+	items := textItems(layoutTable(t, `<p style="font-size: 20pt"><ruby><rb>漢</rb><rb></rb><rb>字</rb><rt>かん</rt><rt>じ</rt></ruby></p>`, Options{}))
+	ji := findItemText(t, items, "字")
+	jiA := findItemText(t, items, "じ")
+	if jiA.X+jiA.Size/2 >= ji.X {
+		t.Errorf("じ should be centered before 字 starts when it pairs with the empty rb segment: じ center %.1f, 字 X %.1f", jiA.X+jiA.Size/2, ji.X)
+	}
+}
+
+func TestRubyExtraAnnotationOwnSegment(t *testing.T) {
+	// More annotations than base segments (with several segments):
+	// the extra annotation forms its own segment after the last base.
+	items := textItems(layoutTable(t, `<p style="font-size: 20pt"><ruby><rb>漢</rb><rb>字</rb><rt>かん</rt><rt>じ</rt><rt>おまけ</rt></ruby></p>`, Options{}))
+	ji := findItemText(t, items, "字")
+	extra := findItemText(t, items, "おまけ")
+	if extra.X < ji.X {
+		t.Errorf("extra annotation should start after the last base segment: おまけ X %.1f, 字 X %.1f", extra.X, ji.X)
+	}
+}
+
+func TestRubyEmptyRuby(t *testing.T) {
+	items := textItems(layoutTable(t, `<p><ruby></ruby>通常</p>`, Options{}))
+	findItemText(t, items, "通常")
+}
+
+func TestRubyRtcIgnoresNonRt(t *testing.T) {
+	pages := layoutTable(t, `<p><ruby>漢字<rtc>無視<rt>かんじ</rt></rtc></ruby></p>`, Options{})
+	for _, it := range textItems(pages) {
+		if strings.Contains(it.Text, "無視") {
+			t.Errorf("non-rt content inside rtc should be ignored: %q", it.Text)
+		}
+	}
+	findItemText(t, textItems(pages), "かんじ")
+}
+
 func TestRubyNested(t *testing.T) {
 	items := textItems(layoutTable(t, `<p><ruby><ruby>漢字<rt>かんじ</rt></ruby><rt>グループ</rt></ruby></p>`, Options{}))
 	base := findItemText(t, items, "漢字")

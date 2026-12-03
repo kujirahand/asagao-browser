@@ -335,10 +335,14 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string
 }
 
 // rubyChunk is one ordered run of base or annotation segments found
-// while scanning a <ruby> element's children, before pairing.
+// while scanning a <ruby> element's children, before pairing. A chunk
+// that came from an explicit <rb> or <rt> element is explicit: it
+// takes part in pairing even when the element is empty, so an empty
+// <rt> still consumes its base segment's annotation slot.
 type rubyChunk struct {
-	anno bool
-	segs []seg
+	anno     bool
+	explicit bool
+	segs     []seg
 }
 
 // collectRuby gathers the base and annotation segments of a <ruby>
@@ -359,15 +363,17 @@ type rubyChunk struct {
 // base.
 func (l *layouter) collectRuby(n *dom.Node, st *css.Style, bg *css.Color, href string, linkNode *dom.Node, id string, shift float64) *rubyParts {
 	var chunks []rubyChunk
-	baseChunk := func(newSeg bool) *[]seg {
+	baseChunk := func(newSeg, explicit bool) *[]seg {
 		if !newSeg && len(chunks) > 0 && !chunks[len(chunks)-1].anno {
 			return &chunks[len(chunks)-1].segs
 		}
-		chunks = append(chunks, rubyChunk{})
+		chunks = append(chunks, rubyChunk{explicit: explicit})
 		return &chunks[len(chunks)-1].segs
 	}
 	annoChunk := func() *[]seg {
-		chunks = append(chunks, rubyChunk{anno: true})
+		// The segment list starts non-nil so that an empty <rt> still
+		// marks its pair's annotation slot as taken when paired.
+		chunks = append(chunks, rubyChunk{anno: true, explicit: true, segs: []seg{}})
 		return &chunks[len(chunks)-1].segs
 	}
 	// top/bottom alignment is not carried into ruby parts (valign "").
@@ -389,15 +395,15 @@ func (l *layouter) collectRuby(n *dom.Node, st *css.Style, bg *css.Color, href s
 		case "rbc":
 			for _, g := range c.Children {
 				if g.Tag == "rb" {
-					collect(g, baseChunk(true))
+					collect(g, baseChunk(true, true))
 				} else {
-					collect(g, baseChunk(false))
+					collect(g, baseChunk(false, false))
 				}
 			}
 		case "rb":
-			collect(c, baseChunk(true))
+			collect(c, baseChunk(true, true))
 		default:
-			collect(c, baseChunk(false))
+			collect(c, baseChunk(false, false))
 		}
 	}
 	parts := &rubyParts{}
@@ -405,8 +411,9 @@ func (l *layouter) collectRuby(n *dom.Node, st *css.Style, bg *css.Color, href s
 		// Whitespace-only runs (the formatting between elements) do
 		// not form a segment of their own; rubyCells trims them away,
 		// and keeping one would steal the pairing of the next
-		// annotation.
-		if !rubySegsHaveContent(ch.segs) {
+		// annotation. An explicit <rb>/<rt> element is exempt: even
+		// empty, it consumes a pairing slot.
+		if !ch.explicit && !rubySegsHaveContent(ch.segs) {
 			continue
 		}
 		if !ch.anno {
