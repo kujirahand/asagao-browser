@@ -2,7 +2,6 @@ package layout
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/kujirahand/asagao-browser/internal/css"
@@ -89,20 +88,15 @@ type unit struct {
 	keepWithNext bool
 }
 
-type marker struct {
-	text string
-	st   *css.Style
-	x, w float64
-}
-
 type layouter struct {
-	styles  *css.Computed
-	fonts   *text.FontSet
-	opt     Options
-	prims   []prim
-	units   []unit
-	noUnits int // >0 while laying out table cell content
-	marker  *marker
+	styles       *css.Computed
+	fonts        *text.FontSet
+	opt          Options
+	prims        []prim
+	units        []unit
+	noUnits      int // >0 while laying out table cell content
+	markers      []*marker
+	insideMarker *marker
 	// pendingID is the id of an empty inline element, waiting for the next
 	// text to attach to.
 	pendingID string
@@ -317,7 +311,9 @@ func (l *layouter) extendUnits(before int, top, bottom float64) {
 
 // scratch runs f and discards everything it emitted; used for measuring.
 func (l *layouter) scratch(f func()) {
-	np, nu, mk, nf := len(l.prims), len(l.units), l.marker, len(l.floats)
+	np, nu, nf := len(l.prims), len(l.units), len(l.floats)
+	mk := append([]*marker(nil), l.markers...)
+	imk := l.insideMarker
 	savedAbsRanges := len(l.absRanges)
 	defer func() { l.absRanges = l.absRanges[:savedAbsRanges] }()
 	// Absolutely positioned elements a measuring pass defers must not
@@ -329,7 +325,7 @@ func (l *layouter) scratch(f func()) {
 		pending[i] = len(ctx.pending)
 	}
 	f()
-	l.prims, l.units, l.marker = l.prims[:np], l.units[:nu], mk
+	l.prims, l.units, l.markers, l.insideMarker = l.prims[:np], l.units[:nu], mk, imk
 	if len(l.floats) >= nf {
 		l.floats = l.floats[:nf]
 	}
@@ -601,8 +597,18 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	before := len(l.units)
 
 	cx := boxX + bm.b[css.Left] + bm.p[css.Left]
+	var ownOutside, savedInside *marker
+	var hasInside bool
 	if st.Display == "list-item" {
-		l.marker = l.newMarker(n, st, cx)
+		if m := l.newMarker(n, st, cx); m != nil {
+			if st.ListStylePosition == "inside" {
+				savedInside, hasInside = l.insideMarker, true
+				l.insideMarker = m
+			} else {
+				ownOutside = m
+				l.markers = append(l.markers, m)
+			}
+		}
 	}
 	// A fieldset's first legend child straddles the top border instead
 	// of taking an in-flow line inside it (the HTML rendering rules):
@@ -642,7 +648,26 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	} else {
 		end = l.flow(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW)
 	}
-	l.marker = nil
+	if hasInside {
+		l.insideMarker = savedInside
+	}
+	if ownOutside != nil {
+		// If the list item had no inline line to attach its outside marker to
+		// (e.g. an empty <li> or one containing only empty blocks), emit the
+		// marker at the first line position of the box.
+		for i, m := range l.markers {
+			if m == ownOutside {
+				l.markers = append(l.markers[:i], l.markers[i+1:]...)
+				contentTop := top + bm.b[css.Top] + bm.p[css.Top]
+				asc, desc := l.metrics(st)
+				l.emitOutsideMarker(ownOutside, contentTop+asc)
+				if end <= contentTop {
+					end = contentTop + asc + desc
+				}
+				break
+			}
+		}
+	}
 	if n.Attr["id"] != "" || len(n.Tag) == 2 && n.Tag[0] == 'h' && n.Tag[1] >= '1' && n.Tag[1] <= '6' {
 		level := 0
 		if len(n.Tag) == 2 && n.Tag[0] == 'h' && n.Tag[1] >= '1' && n.Tag[1] <= '6' {
@@ -804,26 +829,6 @@ func (l *layouter) iframeW(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	return bottom + bm.m[css.Bottom]
 }
 
-func (l *layouter) newMarker(n *dom.Node, st *css.Style, x float64) *marker {
-	s := "• "
-	if p := n.Parent; p != nil && p.Tag == "ol" {
-		idx := 0
-		for _, c := range p.Children {
-			if c.IsText() {
-				continue
-			}
-			if l.styles.Style(c).Display == "list-item" {
-				idx++
-			}
-			if c == n {
-				break
-			}
-		}
-		s = strconv.Itoa(idx) + ". "
-	}
-	return &marker{text: s, st: st, x: x, w: l.face(st).Measure(s, st.FontSize.Value)}
-}
-
 // flow lays out the children of n inside a content box and returns the end y.
 // Consecutive inline-level children form anonymous inline runs.
 func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
@@ -836,10 +841,14 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 	defer func() { l.lastMB = savedMB }()
 	var run []*dom.Node
 	flush := func() {
-		if len(run) == 0 {
+		if len(run) == 0 && l.insideMarker == nil {
 			return
 		}
 		var segs []seg
+		if l.insideMarker != nil {
+			segs = append(segs, insideMarkerSegs(l.insideMarker)...)
+			l.insideMarker = nil
+		}
 		l.pendingID = "" // an empty element's id never crosses into another run
 		for _, c := range run {
 			l.placeInlineFloats(c, x, y, cw)
@@ -859,6 +868,9 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 	flushRun := func() {
 		if isWhitespaceRun(run) {
 			run = run[:0]
+			if l.insideMarker != nil {
+				flush()
+			}
 			return
 		}
 		flush()

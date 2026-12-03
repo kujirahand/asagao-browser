@@ -27,6 +27,7 @@ var allLonghands = func() []string {
 		"justify-content", "align-items", "align-self", "flex-grow", "flex-shrink",
 		"flex-basis", "row-gap", "column-gap", "page-break-before", "page-break-after",
 		"page-break-inside", "border-radius",
+		"list-style-type", "list-style-position", "list-style-image",
 	}
 	for _, sd := range []string{"top", "right", "bottom", "left"} {
 		out = append(out, "margin-"+sd, "padding-"+sd,

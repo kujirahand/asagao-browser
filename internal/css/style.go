@@ -106,6 +106,16 @@ type Style struct {
 	VerticalAlign    string
 	VerticalAlignLen *Length
 
+	// List styling properties (all inherited). ListStyleType is a CSS
+	// keyword ("disc", "decimal", "none", etc.) unless ListStyleString is
+	// true, in which case it is a literal marker string. ListStylePosition
+	// is "outside" or "inside". ListStyleImage is a url() path or data:
+	// URI, or empty for none.
+	ListStyleType     string
+	ListStyleString   bool
+	ListStylePosition string
+	ListStyleImage    string
+
 	borderColorSet [4]bool
 	lhLen          *Length
 	// customs holds the node's resolved custom properties (--name),
@@ -129,12 +139,14 @@ func defaultStyle() *Style {
 		FontStyle:      "normal",
 		TextAlign:      "left",
 		TextDecoration: "none",
-		FlexDirection:  "row",
-		FlexWrap:       "nowrap",
-		JustifyContent: "flex-start",
-		AlignItems:     "stretch",
-		AlignSelf:      "auto",
-		FlexShrink:     1,
+		FlexDirection:     "row",
+		FlexWrap:          "nowrap",
+		JustifyContent:    "flex-start",
+		AlignItems:        "stretch",
+		AlignSelf:         "auto",
+		FlexShrink:        1,
+		ListStyleType:     "disc",
+		ListStylePosition: "outside",
 	}
 	s.resetBoxes()
 	s.resetBackground()
@@ -176,6 +188,10 @@ func inheritFrom(p *Style) *Style {
 	s.TextDecoration = p.TextDecoration
 	s.LineHeight = p.LineHeight
 	s.LineHeightPt = p.LineHeightPt
+	s.ListStyleType = p.ListStyleType
+	s.ListStyleString = p.ListStyleString
+	s.ListStylePosition = p.ListStylePosition
+	s.ListStyleImage = p.ListStyleImage
 	s.customs = p.customs
 	s.vp = p.vp
 	return s
@@ -690,6 +706,14 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 			s.BorderColor = b
 			s.borderColorSet = [4]bool{true, true, true, true}
 		}
+	case "list-style-type":
+		s.setListStyleType(val)
+	case "list-style-position":
+		s.setListStylePosition(lv)
+	case "list-style-image":
+		s.setListStyleImage(val)
+	case "list-style":
+		s.setListStyle(val)
 	default:
 		if i, ok := cornerProps[prop]; ok {
 			s.setCornerRadius(i, val)
@@ -875,6 +899,8 @@ func expandProp(prop string) []string {
 		return []string{"page-break-after"}
 	case "break-inside":
 		return []string{"page-break-inside"}
+	case "list-style":
+		return []string{"list-style-type", "list-style-position", "list-style-image"}
 	}
 	return []string{prop}
 }
@@ -884,7 +910,8 @@ func expandProp(prop string) []string {
 func inheritedProp(prop string) bool {
 	switch prop {
 	case "font-size", "font-weight", "font-style", "font-family",
-		"color", "text-align", "text-decoration", "line-height":
+		"color", "text-align", "text-decoration", "line-height",
+		"list-style-type", "list-style-position", "list-style-image":
 		return true
 	}
 	return false
@@ -967,6 +994,12 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.PageBreakInsideAvoid = src.PageBreakInsideAvoid
 	case "border-radius":
 		s.BorderRadiusX, s.BorderRadiusY = src.BorderRadiusX, src.BorderRadiusY
+	case "list-style-type":
+		s.ListStyleType, s.ListStyleString = src.ListStyleType, src.ListStyleString
+	case "list-style-position":
+		s.ListStylePosition = src.ListStylePosition
+	case "list-style-image":
+		s.ListStyleImage = src.ListStyleImage
 	default:
 		if i, ok := cornerProps[prop]; ok {
 			s.BorderRadiusX[i], s.BorderRadiusY[i] = src.BorderRadiusX[i], src.BorderRadiusY[i]

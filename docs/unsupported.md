@@ -26,12 +26,6 @@ Elements that have no special handling in the built-in (UA) stylesheet (`interna
 |---|---|
 | `<hgroup>` | Block layout only. Heading grouping is unsupported. |
 
-### Grouping, lists, and description lists
-
-| Tag | Current status / missing behavior |
-|---|---|
-| `<menu>` | Not laid out as a list with markers (treated as inline). |
-
 ### Text semantics, ruby, and bidi
 
 | Tag | Current status / missing behavior |
@@ -142,14 +136,13 @@ The authoritative list of supported properties is in `internal/css/supported.go`
 | Animations | `animation`, `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-iteration-count`, `animation-direction`, `animation-fill-mode`, `animation-play-state`, `animation-composition` |
 | Optimization hints | `will-change` |
 
-### Tables, lists, replaced elements, and generated content
+### Tables, replaced elements, and generated content
 
 | Category | Unsupported properties |
 |---|---|
 | Tables | `border-collapse`, `border-spacing`, `table-layout`, `caption-side`, `empty-cells` |
-| Lists | `list-style`, `list-style-type`, `list-style-position`, `list-style-image` |
 | Replaced elements | `object-fit`, `object-position`, `image-rendering` |
-| Generated content and counters | `content`, `quotes`, `counter-reset`, `counter-increment`, `counter-set` |
+| Generated content and counters | `content`, `quotes`, `counter-reset`, `counter-increment`, `counter-set`, `@counter-style` |
 
 ### User interaction and scrolling
 

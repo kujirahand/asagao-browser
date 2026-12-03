@@ -68,8 +68,9 @@ const (
 	segBr           // forced line break
 	segSoft         // end of paragraph only if one is open (block inside inline)
 	segImg
-	segCtrl // form control drawn as an inline replaced element (seg.node)
-	segRuby // a <ruby> element (seg.ruby holds its base and annotation)
+	segCtrl   // form control drawn as an inline replaced element (seg.node)
+	segRuby   // a <ruby> element (seg.ruby holds its base and annotation)
+	segMarker // an inside list marker (shape or image)
 )
 
 // seg is a piece of inline content.
@@ -100,7 +101,8 @@ type seg struct {
 	vaDesc float64
 	vaFs   float64
 	// ruby holds the base and annotation segments of a segRuby.
-	ruby *rubyParts
+	ruby   *rubyParts
+	marker *marker
 }
 
 // rubyParts is the collected content of one <ruby> element: the base
@@ -141,6 +143,7 @@ type cellr struct {
 	img      *imgBox
 	ctrl     *ctrlBox
 	ruby     *rubyBox
+	marker   *marker
 	bg       *css.Color // inline background from seg, nil for none
 	href     string
 	linkNode *dom.Node
@@ -598,6 +601,10 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 			if box := l.nodeImageBox(s.st, s.src, s.text, cw); box != nil {
 				cur = append(cur, cellr{r: objChar, st: s.st, img: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 			}
+		case segMarker:
+			if s.marker != nil {
+				cur = append(cur, cellr{r: objChar, st: s.st, marker: s.marker})
+			}
 		case segCtrl:
 			if box := l.controlBox(s.node, s.st, cw); box != nil {
 				cur = append(cur, cellr{r: objChar, st: s.st, ctrl: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
@@ -699,6 +706,9 @@ func (l *layouter) advance(c cellr) float64 {
 	if c.ctrl != nil {
 		return c.ctrl.w
 	}
+	if c.marker != nil {
+		return c.marker.w
+	}
 	r := runeOf(c.r)
 	face := l.faceForRune(c.st, r)
 	if l.opt.ColorEmoji {
@@ -794,6 +804,11 @@ func (l *layouter) cellExtent(c *cellr) (asc, desc float64) {
 		return c.img.h, 0
 	case c.ctrl != nil:
 		return c.ctrl.h, 0
+	case c.marker != nil:
+		if c.marker.img != nil {
+			return c.marker.img.h, 0
+		}
+		return l.metrics(c.st)
 	}
 	return l.metrics(c.st)
 }
@@ -965,10 +980,12 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 		i = j
 	}
 
-	if m := l.marker; m != nil {
-		l.marker = nil
-		l.emit(prim{kind: pText, x: m.x - m.w, y: baseline, text: m.text, size: m.st.FontSize.Value,
-			bold: m.st.Bold(), italic: m.st.Italic(), face: l.face(m.st), color: m.st.Color})
+	if len(l.markers) > 0 {
+		ms := l.markers
+		l.markers = nil
+		for _, m := range ms {
+			l.emitOutsideMarker(m, baseline)
+		}
 	}
 
 	cx := x0
@@ -1001,11 +1018,17 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 			i++
 			continue
 		}
+		if c.marker != nil {
+			l.emitInsideMarker(c.marker, cx, baseline-c.shift)
+			cx += adv[i]
+			i++
+			continue
+		}
 		var sb strings.Builder
 		var w float64
 		j := i
 		face := l.faceForRune(c.st, runeOf(c.r))
-		for j < len(cells) && cells[j].img == nil && cells[j].ctrl == nil && cells[j].ruby == nil && cells[j].st == c.st {
+		for j < len(cells) && cells[j].img == nil && cells[j].ctrl == nil && cells[j].ruby == nil && cells[j].marker == nil && cells[j].st == c.st {
 			r := runeOf(cells[j].r)
 			if j > i && l.faceForRune(c.st, r) != face {
 				break

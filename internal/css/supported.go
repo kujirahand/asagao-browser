@@ -175,6 +175,7 @@ var supported = func() map[string]valueCheck {
 		"page-break-after": oneOf("always", "page", "left", "right", "auto", "avoid"), "break-after": oneOf("always", "page", "left", "right", "auto", "avoid"),
 		"page-break-inside": oneOf("auto", "avoid"), "break-inside": oneOf("auto", "avoid"),
 		"border-radius": radius, "border": border, "border-width": tokens(borderWidth, 4), "border-style": tokens(borderStyle, 4), "border-color": tokens(color, 4),
+		"list-style": listStyleValue, "list-style-type": listStyleTypeValue, "list-style-position": listStylePositionValue, "list-style-image": listStyleImageValue,
 	}
 	for _, s := range []string{"top", "right", "bottom", "left"} {
 		m["margin-"+s] = func(v string) bool { return v == "auto" || length(v) }

@@ -404,6 +404,10 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 | `page-break-before`, `break-before` | `always`, `page`, `left`, `right`, `auto`, `avoid` | 最初の 4 つは要素の前で強制改ページします。`left` と `right` は `always` と同じです（左右のページは選びません）。`auto` と `avoid` は取り消し。それ以外の値は無視。継承されません。9 章を参照。 |
 | `page-break-after`, `break-after` | `always`, `page`, `left`, `right`, `auto`, `avoid` | 最初の 4 つは要素の後ろで強制改ページします。`left` と `right` は `always` と同じです。`avoid` は、要素の末尾と直後の内容が 1 ページに収まるとき、それらを同じページに保ちます。`auto` は強制改ページとその保持の両方を取り消します。それ以外の値は無視。継承されません。9 章を参照。 |
 | `page-break-inside`, `break-inside` | `auto`, `avoid` | `avoid` は、ボックスが 1 ページの使用可能高さには収まるが現在のページの残りには収まらないとき、次のページへまとめて移します。それより高いボックスは分割されることがあります。`auto` は取り消し。それ以外の値は無視。継承されません。9 章を参照。 |
+| `list-style-type` | `none`, `disc`, `circle`, `square`, `decimal`, `decimal-leading-zero`, `lower-alpha`, `lower-latin`, `upper-alpha`, `upper-latin`, `lower-roman`, `upper-roman`, `lower-greek`, `cjk-decimal`, `hiragana`, `katakana`, `hiragana-iroha`, `katakana-iroha`, `japanese-informal`, `japanese-formal`、または `<string>` | 継承されます。初期値は `disc`。9 章を参照。 |
+| `list-style-position` | `outside`, `inside` | 継承されます。初期値は `outside`。 |
+| `list-style-image` | `none`, `url(...)` | 継承されます。初期値は `none`。画像をマーカーとして描画し、読み込めない場合は `list-style-type` にフォールバックします。 |
+| `list-style` | `none`、または `list-style-type`・`list-style-position`・`list-style-image` の組み合わせ | ショートハンド。省略したロングハンドは初期値に戻ります。1 つでも不正なトークンがあれば宣言全体が無視されます。 |
 
 **ショートハンドとロングハンド。** 1〜4 個の値を取るショートハンド（`margin`、`padding`、`border-width`、`border-style`、`border-color`）は、上・右・下・左の順に展開されます。1 個なら全辺、2 個なら上下 / 左右、3 個なら 上 / 左右 / 下です。`border` は全辺の太さ・スタイル・色を設定し、それ以前のロングハンドを上書きします。後から書いたロングハンドは、1 辺の 1 要素だけを上書きします。`border-radius` も同様に、左上・右上・右下・左下の順に展開されます。
 
@@ -417,7 +421,7 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 | `dialog`（`open` なし） | `display: none` |
 | `dialog`（`open` あり） | `display: block` |
 | `iframe` | `display: block` |
-| `body`, `div`, `p`, `h1`–`h6`, `blockquote`, `pre`, `center`, `section`, `article`, `header`, `footer`, `address`, `page-break`, `ul`, `ol` | `display: block` |
+| `body`, `div`, `p`, `h1`–`h6`, `blockquote`, `pre`, `center`, `section`, `article`, `header`, `footer`, `address`, `page-break`, `ul`, `ol`, `menu` | `display: block` |
 | `li` | `display: list-item` |
 | `table` | `display: table` |
 | `thead`, `tbody`, `tfoot` | `display: table-row-group` |
@@ -434,8 +438,12 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 | `h5` | `font-size: 0.83em`、太字、`margin: 1.67em 0` |
 | `h6` | `font-size: 0.67em`、太字、`margin: 2.33em 0` |
 | `h1`–`h6` | `page-break-after: avoid`、`page-break-inside: avoid` |
-| `ul`, `ol` | `margin: 1em 0`、`padding-left: 40px` |
-| `ul ul`, `ul ol`, `ol ul`, `ol ol` | `margin: 0` |
+| `ul`, `ol`, `menu` | `margin: 1em 0`、`padding-left: 40px` |
+| `:is(ul, ol, menu) :is(ul, ol, menu)` | `margin: 0` |
+| `ul`, `menu` | `list-style-type: disc` |
+| `ol` | `list-style-type: decimal` |
+| `:is(ul, ol, menu) :is(ul, menu)` | `list-style-type: circle` |
+| `:is(ul, ol, menu) :is(ul, ol, menu) :is(ul, menu)` | `list-style-type: square` |
 | `b`, `strong` | 太字 |
 | `u`, `ins` | 下線 |
 | `a` | `color: blue`、下線 |
@@ -462,7 +470,7 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 - 行末禁則文字: `（〔［｛「『【〈《` と `( [ {`。
 - `word-break`、`overflow-wrap`、`white-space`、ハイフネーションは未対応です。
 
-**リスト。** `ul` の項目は入れ子の深さに関係なく `• ` のマーカーが付きます（`list-style` は未対応）。`ol` の項目は、その項目までの `ol` の `display: list-item` の子を数えて `1. `、`2. `、… と番号が付きます（`start` と `reversed` は未対応）。親が `ol` でない `li` には黒丸が付きます。マーカーは項目の最初の行に 1 回だけ、項目の content ボックスの左側（リストの padding 部分）に、項目のフォントサイズ・太さ・色で描かれます。インライン内容のない項目にはマーカーが付きません。
+**リスト。** `ul` と `menu` の既定は `list-style-type: disc` で、2 階層目で `circle`、3 階層目以降で `square` に切り替わります。`ol` の既定は `decimal` です。`list-style`、`list-style-type`、`list-style-position`（`outside` / `inside`）、`list-style-image` に対応し継承されます。また HTML 属性の `ol[start]`、`ol[reversed]`、`ol[type]`、`ul[type]`、`li[value]`、`li[type]` にも対応します（`type` はプレゼンテーションヒントとして働き、作者 CSS で上書きされます）。`disc`・`circle`・`square` はフォントサイズに応じた幾何図形として描かれ、カウンタ形式と文字列マーカーは項目のフォントサイズ・太さ・斜体・色でテキストとして描かれます。`list-style-image` は読み込んだ画像をマーカーとして描き、読み込めない場合は `list-style-type` にフォールバックします。`outside` のマーカーは項目の content ボックスの左側に最初の行へ揃えて配置され、`inside` のマーカーは項目内容の先頭にインラインとして配置されます。空の `<li>` 項目にもマーカーが描かれ、1 行分の高さが確保されます。
 
 **画像。** `img` はインラインで、下端がテキストのベースラインに揃います。既定のサイズは、画像（ファイル、またはデコードした `data:` URI）のピクセルサイズ × 0.75 です。CSS または属性の `width` または `height` でその辺を指定でき、もう一方は縦横比から決まります。両方を指定すると両方を使い、その寸法に引き伸ばします（`object-fit` は未対応）。長さは他の長さと同じ単位（`px`、`em`、`rem`、`pt`、`mm`、`cm`、`in`。`width` のパーセントは包含ブロックの幅が基準）です。`height` のパーセントと、正でない長さは無視されます。CSS は属性より優先されます。1 辺が 8192 ピクセルを超える、または 3300 万ピクセルを超える画像、読み込めない・不正な・非対応（SVG を含む）の画像は黙ってスキップされます（代替表示も `alt` テキストもありません）。
 
