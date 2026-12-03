@@ -93,7 +93,7 @@ The authoritative list of supported properties is in `internal/css/supported.go`
 | Category | Unsupported properties |
 |---|---|
 | Box sizing and size constraints | `box-sizing`, `min-width`, `max-width`, `min-height`, `max-height`, `aspect-ratio` |
-| Height (partial) | `height` (works on `img`, `iframe`, and as a minimum row height on table cells, but is ignored on regular blocks) |
+| Height (partial) | `height` (works on regular blocks as a minimum content height, on `img` and `iframe`, and as a minimum row height on table cells; a percentage height is treated as auto because the containing block's height is not tracked, and content taller than the height is not clipped) |
 | Overflow and clipping | `overflow`, `overflow-x`, `overflow-y`, `overflow-clip-margin`, `clip`, `clip-path`, `resize` |
 | Containment | `contain`, `content-visibility` |
 | Logical properties | `inline-size`, `block-size`, `min-inline-size`, `max-inline-size`, `min-block-size`, `max-block-size`, `margin-inline`, `margin-inline-start`, `margin-inline-end`, `margin-block`, `margin-block-start`, `margin-block-end`, `padding-inline`, `padding-inline-start`, `padding-inline-end`, `padding-block`, `padding-block-start`, `padding-block-end`, `inset-inline`, `inset-block`, `border-inline-*`, `border-block-*`, `border-start-start-radius`, etc. |

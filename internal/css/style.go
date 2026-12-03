@@ -70,7 +70,7 @@ type Style struct {
 	BorderColor [4]Color
 	BorderStyle [4]string // "none", "solid", "dashed", "dotted" or "double"
 	Width       *Length   // nil means auto
-	Height      *Length   // nil means auto; used by iframe, table cells, and images
+	Height      *Length   // nil means auto; used by blocks, iframe, table cells, and images
 	// Flex container and item properties. None are inherited. FlexBasis is
 	// nil for auto (the item's width or content decides) and for content
 	// (FlexBasisContent set: the content decides, ignoring width).
