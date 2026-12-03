@@ -1,3 +1,5 @@
+//go:build html5lib
+
 // Package html5libtest runs the html5lib-tests conformance suites
 // (testdata/html5lib) against the HTML parser asagao relies on and against
 // asagao's own HTML lint. Everything lives behind the "html5lib" build tag
@@ -16,7 +18,9 @@
 //     x/net tree measures the conformance of the parser asagao stands on.
 //   - Lint (verification test): each tree case's #data goes through
 //     lint.CheckHTML, and "the case lists parse errors" must agree with
-//     "lint reported at least one finding".
+//     "lint reported at least one finding". The check does not reproduce
+//     #document-fragment or #script-on: every #data is fed to CheckHTML as a
+//     whole document.
 //   - Tokenizer: tokenizer/*.test is run through html.NewTokenizer and the
 //     tokens are normalised to html5lib's JSON form. x/net does not expose
 //     tokenizer parse errors, so the "errors" field is not compared.

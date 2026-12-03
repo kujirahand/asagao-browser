@@ -61,6 +61,10 @@ func TestTreeConstruction(t *testing.T) {
 	finish(t, "tree", len(cases), 0, fails)
 }
 
+// TestLint compares "the case lists parse errors" with "lint reported a
+// finding". It deliberately does not reproduce the #document-fragment context
+// or the #script-on condition of a case: every #data is passed to CheckHTML as
+// a whole document.
 func TestLint(t *testing.T) {
 	cases, err := loadTreeCases()
 	if err != nil {

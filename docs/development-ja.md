@@ -25,7 +25,7 @@ just clean                 # out/ と dist/ の生成物を削除
 
 ## html5lib-tests
 
-`just test-html5lib` は、`testdata/html5lib` に取り込んだ [html5lib-tests](https://github.com/html5lib/html5lib-tests)（tree construction と tokenizer）を実行します。`html5lib` ビルドタグで切り離してあるため、`go test ./...` と `just check` では走りません。テストは 3 つあります。tree construction（`internal/dom` がパースに使う x/net/html のツリーを html5lib 形式でダンプして比較）、lint（ケースがパースエラーを列挙しているときに限って `lint.CheckHTML` が指摘を返すか）、tokenizer（x/net の `Tokenizer`。`errors` フィールドは比較しない）です。
+`just test-html5lib` は、`testdata/html5lib` に取り込んだ [html5lib-tests](https://github.com/html5lib/html5lib-tests)（tree construction と tokenizer）を実行します。`html5lib` ビルドタグで切り離してあるため、`go test ./...` と `just check` では走りません。テストは 3 つあります。tree construction（`internal/dom` がパースに使う x/net/html のツリーを html5lib 形式でダンプして比較）、lint（ケースがパースエラーを列挙しているときに限って `lint.CheckHTML` が指摘を返すか。`#document-fragment` や `#script-on` の条件は再現せず、入力は常に文書全体として `CheckHTML` に渡します）、tokenizer（x/net の `Tokenizer`。`errors` フィールドは比較しない）です。
 
 既知の失敗は `internal/html5libtest/baseline.txt` に 1 行 1 件、`<種別>:<ファイル>#<番号> <分類>` の形で記録します。実績の失敗がベースラインと完全に一致したときだけ成功するので、新しい失敗も、直ったのに残っているケースも失敗になります。意図した変更のあとは、ベースラインを再生成して差分を確認してください。
 

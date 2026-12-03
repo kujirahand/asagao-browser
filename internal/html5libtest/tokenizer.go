@@ -64,12 +64,13 @@ func loadTokCases() ([]tokCase, error) {
 	return all, nil
 }
 
-// unescapeDouble resolves the literal \uXXXX sequences of doubleEscaped
-// tests (html5lib harness convention: applied to the input and to every
-// string of the expected output). Lone surrogates become U+FFFD, since Go
-// strings cannot hold them.
+// unescapeDouble interprets s once more as the body of a JSON string, as the
+// doubleEscaped convention requires (applied to the input and to every string
+// of the expected output): \uXXXX, \\, \", \/, \n, \r, \t, \b and \f are
+// resolved; a backslash followed by anything else is kept as is. Lone
+// surrogates become U+FFFD, since Go strings cannot hold them.
 func unescapeDouble(s string) string {
-	if !strings.Contains(s, `\u`) {
+	if !strings.Contains(s, `\`) {
 		return s
 	}
 	hex4 := func(i int) (rune, bool) {
@@ -79,10 +80,21 @@ func unescapeDouble(s string) string {
 		v, err := strconv.ParseUint(s[i+2:i+6], 16, 32)
 		return rune(v), err == nil
 	}
+	simple := map[byte]byte{
+		'\\': '\\', '"': '"', '/': '/',
+		'n': '\n', 'r': '\r', 't': '\t', 'b': '\b', 'f': '\f',
+	}
 	var sb strings.Builder
 	for i := 0; i < len(s); {
 		r, ok := hex4(i)
 		if !ok {
+			if s[i] == '\\' && i+1 < len(s) {
+				if c, ok := simple[s[i+1]]; ok {
+					sb.WriteByte(c)
+					i += 2
+					continue
+				}
+			}
 			_, n := utf8.DecodeRuneInString(s[i:])
 			sb.WriteString(s[i : i+n])
 			i += n

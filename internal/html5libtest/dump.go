@@ -79,8 +79,9 @@ func dumpNode(sb *strings.Builder, n *html.Node, depth int) {
 			emit(sb, depth+1, a.name+`="`+a.val+`"`)
 		}
 		// x/net keeps a template's contents as ordinary children; html5lib
-		// hangs them under a "content" pseudo-node.
-		if n.Namespace == "" && n.Data == "template" && n.FirstChild != nil {
+		// hangs them under a "content" pseudo-node, which is present even
+		// when the template is empty.
+		if n.Namespace == "" && n.Data == "template" {
 			emit(sb, depth+1, "content")
 			depth++
 		}

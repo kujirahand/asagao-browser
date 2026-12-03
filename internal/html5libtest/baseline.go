@@ -3,6 +3,7 @@
 package html5libtest
 
 import (
+	"fmt"
 	"os"
 	"sort"
 	"strings"
@@ -21,8 +22,14 @@ func readBaseline() ([]string, error) {
 		return nil, err
 	}
 	var out []string
+	seen := map[string]bool{}
 	for _, l := range strings.Split(string(b), "\n") {
 		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+			key, _, _ := strings.Cut(l, " ")
+			if seen[key] {
+				return nil, fmt.Errorf("%s: duplicate key %q", baselineFile, key)
+			}
+			seen[key] = true
 			out = append(out, l)
 		}
 	}
