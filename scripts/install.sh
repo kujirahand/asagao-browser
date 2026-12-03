@@ -1,5 +1,7 @@
 #!/bin/sh
 # Install the latest (or a given) asagao release for Linux / macOS.
+# This installs the browser build (asagao-browser_* archives): the binary
+# includes the Gio browser and JavaScript, so `asagao browser` works.
 #
 #   curl -fsSL https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.sh | sh
 #   curl -fsSL .../install.sh | sh -s -- v0.1.0
@@ -84,7 +86,7 @@ fi
 # A tag may contain '/' (e.g. release/v1.0.0); build-release.sh replaces
 # it with '-' in archive names, while the download URL keeps the raw tag.
 filetag=$(printf '%s' "$tag" | tr '/' '-')
-archive="asagao_${filetag}_${os}_${arch}.tar.gz"
+archive="asagao-browser_${filetag}_${os}_${arch}.tar.gz"
 base="https://github.com/$REPO/releases/download/$tag"
 
 tmp=$(mktemp -d) || err "failed to create a temporary directory"
