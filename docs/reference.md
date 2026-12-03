@@ -265,7 +265,7 @@ Only these attributes are read by the implementation. All other attributes (`alt
 | Structural pseudo-classes | `:root`, `:first-child`, `:last-child`, `:only-child`, `:nth-child()`, `:nth-last-child()`, `:nth-of-type()`, `:nth-last-of-type()`, `:first-of-type`, `:last-of-type`, `:only-of-type`, `:empty` |
 | Negation | `:not(.a)`, `:not(.a, #b)` (compound selectors only) |
 | Matches-any | `:is(.a, .b)`, `:where(.a, .b)`: the arguments are a selector list; each may be a complex selector with combinators (`:is(div > p, section p)`). The list is forgiving: an argument that cannot be parsed is dropped and the rest still match (the pseudo-class is invalid only when no argument parses) |
-| Relational | `:has(b)`, `:has(> img)`, `:has(+ p)`, `:has(~ p)`, `:has(> p > b, em)`: relative selectors, each starting with an optional combinator (`>`, `+`, `~`; none means descendant). Forgiving like `:is()`: unparseable arguments are dropped |
+| Relational | `:has(b)`, `:has(> img)`, `:has(+ p)`, `:has(~ p)`, `:has(> p > b, em)`: relative selectors, each starting with an optional combinator (`>`, `+`, `~`; none means descendant). Forgiving like `:is()`: unparseable arguments are dropped. A `:has()` nested inside a `:has()` (at any depth) is invalid and its branch is dropped |
 | `an+b of S` | `:nth-child(2 of .x)`, `:nth-last-child(odd of li:not(.hidden))`: the siblings are filtered by `S` first, and `an+b` counts within that list |
 
 | Not supported | Example |
