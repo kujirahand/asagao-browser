@@ -90,10 +90,12 @@ type gojaSession struct {
 	canvasCtx    map[*dom.Node]*goja.Object
 	canvasWarned map[string]bool
 	canvasImgs   map[string]*image.RGBA
-	ctxProto     *goja.Object
-	imgDataProto *goja.Object
-	gradProto    *goja.Object
-	patProto     *goja.Object
+	ctxProto       *goja.Object
+	imgDataProto   *goja.Object
+	gradProto      *goja.Object
+	patProto       *goja.Object
+	imgBitmapProto *goja.Object
+	domMatrixProto *goja.Object
 	baseDir      string
 	b            *docBinding
 	docNode      *dom.Node // stands for document in the listener table

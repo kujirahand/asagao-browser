@@ -28,13 +28,16 @@ import (
 //
 // Simplifications: paths are flattened to polylines in device space as they
 // are built (the current transform applies at construction time, as in the
-// specification), strokes use the transform's mean scale for the line width
-// (a non-uniform scale does not make the line anisotropic), fills and clips
-// always use the nonzero rule, and line dashes are not implemented.
+// specification), and strokes use the transform's mean scale for the line
+// width and dash lengths (a non-uniform scale does not make the line
+// anisotropic).
 
 // maxCanvasPixels bounds the bitmap of one canvas (and one ImageData). A
 // canvas larger than this gets an empty bitmap: drawing does nothing.
 const maxCanvasPixels = 1 << 24
+
+// Bound dash expansion independently of bitmap size, including hit testing.
+const maxCanvasDashSteps = 1 << 16
 
 // pt is a point in device (bitmap pixel) space unless noted.
 type pt struct{ x, y float64 }
@@ -76,19 +79,23 @@ func (m matrix) invert() (matrix, bool) {
 
 // canvasState is what save and restore keep.
 type canvasState struct {
-	fill, stroke paintStyle
-	lineWidth    float64
-	lineCap      string
-	lineJoin     string
-	miterLimit   float64
-	alpha        float64
-	font         string // as set, whitespace-normalized
-	fontSize     float64
-	fontFamilies []string
-	bold, italic bool
-	textAlign    string
-	textBase     string
-	tf           matrix
+	fill, stroke          paintStyle
+	lineWidth             float64
+	lineCap               string
+	lineJoin              string
+	miterLimit            float64
+	lineDash              []float64
+	lineDashOffset        float64
+	imageSmoothingEnabled bool
+	imageSmoothingQuality string
+	alpha                 float64
+	font                  string // as set, whitespace-normalized
+	fontSize              float64
+	fontFamilies          []string
+	bold, italic          bool
+	textAlign             string
+	textBase              string
+	tf                    matrix
 	// comp is globalCompositeOperation as set; a value that is not
 	// implemented is drawn as source-over (see compositeFunc).
 	comp        string
@@ -103,20 +110,22 @@ type canvasState struct {
 
 func defaultCanvasState() canvasState {
 	return canvasState{
-		fill:         paintStyle{col: color.NRGBA{A: 255}},
-		stroke:       paintStyle{col: color.NRGBA{A: 255}},
-		lineWidth:    1,
-		lineCap:      "butt",
-		lineJoin:     "miter",
-		miterLimit:   10,
-		alpha:        1,
-		font:         "10px sans-serif",
-		fontSize:     10,
-		fontFamilies: []string{"sans-serif"},
-		textAlign:    "start",
-		textBase:     "alphabetic",
-		tf:           identityMatrix,
-		comp:         "source-over",
+		fill:                  paintStyle{col: color.NRGBA{A: 255}},
+		stroke:                paintStyle{col: color.NRGBA{A: 255}},
+		lineWidth:             1,
+		lineCap:               "butt",
+		lineJoin:              "miter",
+		miterLimit:            10,
+		imageSmoothingEnabled: true,
+		imageSmoothingQuality: "low",
+		alpha:                 1,
+		font:                  "10px sans-serif",
+		fontSize:              10,
+		fontFamilies:          []string{"sans-serif"},
+		textAlign:             "start",
+		textBase:              "alphabetic",
+		tf:                    identityMatrix,
+		comp:                  "source-over",
 	}
 }
 
@@ -546,7 +555,7 @@ func (c *canvas2d) fillRect(x, y, w, h float64) {
 	if w == 0 || h == 0 {
 		return
 	}
-	c.paint(c.styleSource(c.st.fill), [][]pt{c.rectPoly(x, y, w, h)})
+	c.paint(c.styleSource(c.st.fill), [][]pt{c.rectPoly(x, y, w, h)}, false)
 }
 
 func (c *canvas2d) clearRect(x, y, w, h float64) {
@@ -563,28 +572,150 @@ func (c *canvas2d) strokeRect(x, y, w, h float64) {
 }
 
 // fillSubs fills the subpaths (device space) with the fill style.
-func (c *canvas2d) fillSubs(subs []subpath) {
+func (c *canvas2d) fillSubs(subs []subpath, evenOdd bool) {
 	c.ensure()
 	polys := make([][]pt, 0, len(subs))
 	for _, s := range subs {
 		polys = append(polys, s.pts)
 	}
-	c.paint(c.styleSource(c.st.fill), polys)
+	c.paint(c.styleSource(c.st.fill), polys, evenOdd)
 }
 
-// strokeSubs strokes the subpaths (device space) with the stroke style and
-// the current line settings.
-func (c *canvas2d) strokeSubs(paths []subpath) {
+// strokePolys builds the device-space polygons that make up the stroke of
+// paths under the current line, dash and transform settings.
+func (c *canvas2d) strokePolys(paths []subpath) [][]pt {
 	c.ensure()
-	hw := c.st.lineWidth * math.Sqrt(math.Abs(c.st.tf.det())) / 2
-	if !(hw > 0) {
-		return
+	scale := math.Sqrt(math.Abs(c.st.tf.det()))
+	hw := c.st.lineWidth * scale / 2
+	if !(hw > 0) || math.IsInf(hw, 0) {
+		return nil
+	}
+	if len(c.st.lineDash) > 0 {
+		dash := make([]float64, len(c.st.lineDash))
+		var total float64
+		for i, d := range c.st.lineDash {
+			dash[i] = d * scale
+			total += dash[i]
+		}
+		if total > 0 && !math.IsInf(total, 0) {
+			budget := maxCanvasDashSteps
+			var dashed []subpath
+			off := c.st.lineDashOffset * scale
+			for _, s := range paths {
+				dashed = append(dashed, dashSubpath(s, dash, total, off, &budget)...)
+				if budget == 0 {
+					return nil
+				}
+			}
+			paths = dashed
+		}
 	}
 	var polys [][]pt
 	for _, s := range paths {
 		polys = appendStroke(polys, s, hw, c.st.lineCap, c.st.lineJoin, c.st.miterLimit)
 	}
-	c.paint(c.styleSource(c.st.stroke), polys)
+	return polys
+}
+
+// strokeSubs strokes the subpaths (device space) with the stroke style and
+// the current line settings.
+func (c *canvas2d) strokeSubs(paths []subpath) {
+	if polys := c.strokePolys(paths); len(polys) > 0 {
+		c.paint(c.styleSource(c.st.stroke), polys, false)
+	}
+}
+
+// dashSubpath splits s into open (or full-loop closed) subpaths according to
+// dash (device-space lengths, total > 0) and offset.
+func dashSubpath(s subpath, dash []float64, total, offset float64, budget *int) []subpath {
+	pts := make([]pt, 0, len(s.pts))
+	for _, p := range s.pts {
+		if len(pts) == 0 || p != pts[len(pts)-1] {
+			pts = append(pts, p)
+		}
+	}
+	if s.closed && len(pts) > 1 && pts[len(pts)-1] != pts[0] {
+		pts = append(pts, pts[0])
+	}
+	if len(pts) < 2 {
+		return nil
+	}
+	off := math.Mod(offset, total)
+	if math.IsNaN(off) {
+		off = 0
+	}
+	if off < 0 {
+		off += total
+	}
+	idx := 0
+	for range dash {
+		if off <= 0 || off < dash[idx] {
+			break
+		}
+		off -= dash[idx]
+		idx = (idx + 1) % len(dash)
+	}
+	rem := dash[idx] - off
+
+	var out []subpath
+	var cur *subpath
+	for i := 0; i < len(pts)-1; i++ {
+		a, b := pts[i], pts[i+1]
+		segLen := dist(a, b)
+		if segLen == 0 || math.IsInf(segLen, 0) {
+			continue
+		}
+		pos := 0.0
+		for pos < segLen {
+			*budget -= 1
+			if *budget == 0 {
+				return nil
+			}
+			if rem <= 0 {
+				idx = (idx + 1) % len(dash)
+				rem = dash[idx]
+				if idx%2 == 1 && cur != nil {
+					out = append(out, *cur)
+					cur = nil
+				}
+				continue
+			}
+			step := math.Min(rem, segLen-pos)
+			t0, t1 := pos/segLen, (pos+step)/segLen
+			p0 := pt{a.x + (b.x-a.x)*t0, a.y + (b.y-a.y)*t0}
+			p1 := pt{a.x + (b.x-a.x)*t1, a.y + (b.y-a.y)*t1}
+			if idx%2 == 0 {
+				if cur == nil {
+					cur = &subpath{pts: []pt{p0, p1}}
+				} else {
+					cur.pts = append(cur.pts, p1)
+				}
+			}
+			pos += step
+			rem -= step
+			if rem <= 1e-9 {
+				rem = 0
+				if idx%2 == 0 && cur != nil {
+					out = append(out, *cur)
+					cur = nil
+				}
+				idx = (idx + 1) % len(dash)
+				rem = dash[idx]
+			}
+		}
+	}
+	if cur != nil {
+		out = append(out, *cur)
+	}
+	if s.closed && len(out) > 0 {
+		if len(out) == 1 && out[0].pts[0] == pts[0] && out[0].pts[len(out[0].pts)-1] == pts[0] {
+			out[0].closed = true
+		} else if len(out) >= 2 && out[0].pts[0] == pts[0] && out[len(out)-1].pts[len(out[len(out)-1].pts)-1] == pts[0] {
+			out[len(out)-1].pts = append(out[len(out)-1].pts, out[0].pts[1:]...)
+			out = out[1:]
+		}
+	}
+	return out
 }
 
 // orient returns poly wound with positive signed area, so that overlapping
@@ -925,7 +1056,7 @@ func (c *canvas2d) textPaths(s string, x, y, maxWidth float64) []subpath {
 
 func (c *canvas2d) fillText(s string, x, y, maxWidth float64) {
 	c.ensure()
-	c.fillSubs(c.textPaths(s, x, y, maxWidth))
+	c.fillSubs(c.textPaths(s, x, y, maxWidth), false)
 }
 
 func (c *canvas2d) strokeText(s string, x, y, maxWidth float64) {
@@ -940,6 +1071,52 @@ func toRGBA(img image.Image) *image.RGBA {
 	b := img.Bounds()
 	out := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
 	draw.Draw(out, out.Bounds(), img, b.Min, draw.Src)
+	return out
+}
+
+// sampleNearest returns the nearest-neighbor premultiplied color of src at
+// (x, y) in pixel coordinates.
+func sampleNearest(src *image.RGBA, x, y float64) [4]float64 {
+	b := src.Bounds()
+	px := max(b.Min.X, min(b.Max.X-1, int(math.Floor(x))))
+	py := max(b.Min.Y, min(b.Max.Y-1, int(math.Floor(y))))
+	i := src.PixOffset(px, py)
+	return [4]float64{float64(src.Pix[i]), float64(src.Pix[i+1]), float64(src.Pix[i+2]), float64(src.Pix[i+3])}
+}
+
+// sampleBicubic returns the Catmull-Rom bicubic interpolated premultiplied
+// color of src at (x, y) in pixel coordinates.
+func sampleBicubic(src *image.RGBA, x, y float64) [4]float64 {
+	b := src.Bounds()
+	gx, gy := x-0.5, y-0.5
+	x0, y0 := int(math.Floor(gx)), int(math.Floor(gy))
+	fx, fy := gx-float64(x0), gy-float64(y0)
+	weight := func(t float64) [4]float64 {
+		t2, t3 := t*t, t*t*t
+		return [4]float64{
+			0.5 * (-t + 2*t2 - t3),
+			0.5 * (2 - 5*t2 + 3*t3),
+			0.5 * (t + 4*t2 - 3*t3),
+			0.5 * (-t2 + t3),
+		}
+	}
+	wx, wy := weight(fx), weight(fy)
+	var out [4]float64
+	for j := -1; j <= 2; j++ {
+		py := max(b.Min.Y, min(b.Max.Y-1, y0+j))
+		wj := wy[j+1]
+		for k := -1; k <= 2; k++ {
+			px := max(b.Min.X, min(b.Max.X-1, x0+k))
+			w := wj * wx[k+1]
+			i := src.PixOffset(px, py)
+			for c := 0; c < 4; c++ {
+				out[c] += float64(src.Pix[i+c]) * w
+			}
+		}
+	}
+	for c := 0; c < 4; c++ {
+		out[c] = math.Max(0, math.Min(255, out[c]))
+	}
 	return out
 }
 
@@ -1007,7 +1184,15 @@ func (c *canvas2d) drawImage(src *image.RGBA, sx, sy, sw, sh, dx, dy, dw, dh flo
 			if tx < 0 || ty < 0 || tx >= float64(sb.Dx()) || ty >= float64(sb.Dy()) {
 				continue
 			}
-			s := sample(src, tx, ty)
+			var s [4]float64
+			switch {
+			case !c.st.imageSmoothingEnabled:
+				s = sampleNearest(src, tx, ty)
+			case c.st.imageSmoothingQuality == "high":
+				s = sampleBicubic(src, tx, ty)
+			default:
+				s = sample(src, tx, ty)
+			}
 			i := layer.PixOffset(px, py)
 			for k := 0; k < 4; k++ {
 				layer.Pix[i+k] = uint8(math.Max(0, math.Min(255, s[k]*c.st.alpha+0.5)))

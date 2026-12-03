@@ -194,7 +194,7 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 | `Range`, `Selection`, `TreeWalker`, `NodeIterator`, `XPathEvaluator` | Selection, tree traversal, and XPath APIs are not implemented. |
 | `MutationObserver`, `IntersectionObserver`, `ResizeObserver`, `PerformanceObserver`, `ReportingObserver` | Observer APIs are not implemented. |
 | `ShadowRoot`, `CustomElementRegistry` (`customElements`) | Web Components (Shadow DOM and Custom Elements) are not implemented. |
-| `DOMException`, `DOMRect`, `DOMRectReadOnly`, `DOMPoint`, `DOMMatrix` | Constructors are not implemented (`getBoundingClientRect()` returns a stub object with all fields set to `0`). |
+| `DOMException`, `DOMRect`, `DOMRectReadOnly`, `DOMPoint` | Constructors are not implemented (`getBoundingClientRect()` returns a stub object with all fields set to `0`). |
 | `CSS`, `CSSStyleSheet`, `CSSRule`, `CSSStyleRule`, `CSSStyleDeclaration`, `MediaQueryList` | CSSOM constructors as well as `window.getComputedStyle()` and `window.matchMedia()` are not implemented. |
 
 ### Navigation, history, window, and scheduling
@@ -222,8 +222,7 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 
 | Object / API | Current status / missing behavior |
 |---|---|
-| `CanvasRenderingContext2D`, `ImageData`, `CanvasGradient`, `CanvasPattern`, `Path2D`, `OffscreenCanvas` | Implemented: state, transforms (`getTransform`), rectangles, paths (`roundRect`, `Path2D`), fills and strokes with caps and joins, gradients and patterns, shadows, compositing (Porter-Duff modes and the separable blend modes), `clip`, text, `drawImage`, pixel access, `canvas.toBlob`, `OffscreenCanvas.convertToBlob`. Not implemented: the `evenodd` fill rule when drawing or clipping (drawn as nonzero, with a console warning; `isPointInPath` does honor it), the `hue`, `saturation`, `color` and `luminosity` blend modes (drawn as `source-over`, with a console warning), line dashes (`setLineDash` warns), `isPointInStroke`, `CanvasPattern.setTransform`, `imageSmoothing*`. |
-| `ImageBitmap`, `DOMMatrix`, `OffscreenCanvas.transferToImageBitmap` | Not implemented. |
+| `CanvasRenderingContext2D`, `ImageData`, `CanvasGradient`, `CanvasPattern`, `Path2D`, `OffscreenCanvas`, `ImageBitmap`, `DOMMatrix` | Implemented: state, transforms (`DOMMatrix`, `getTransform`), rectangles, paths (`roundRect`, `Path2D`), fills and strokes with caps, joins and dashes (`setLineDash` / `getLineDash` / `lineDashOffset`), `evenodd` fill and clip rules, `isPointInPath` / `isPointInStroke`, gradients and patterns (including `CanvasPattern.setTransform`), shadows, compositing (Porter-Duff modes and all separable and non-separable blend modes), `clip`, text, `drawImage` with `imageSmoothing*`, pixel access, `canvas.toBlob`, `OffscreenCanvas.convertToBlob`, `OffscreenCanvas.transferToImageBitmap`, `createImageBitmap`. |
 | `WebGLRenderingContext`, `WebGL2RenderingContext`, `GPU` | WebGL and WebGPU are not implemented. |
 | `Image`, `Audio` | `new Image()` and `new Audio()` constructors are not implemented. |
 | `AudioContext`, `OfflineAudioContext`, `AudioNode` | Web Audio API is not implemented. |

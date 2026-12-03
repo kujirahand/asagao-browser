@@ -191,9 +191,13 @@ func viewBytes(v goja.Value) (buf []byte, offset, length int64, ok bool) {
 		return nil, 0, 0, false
 	}
 	b := ab.Bytes()
-	offset = o.Get("byteOffset").ToInteger()
-	length = o.Get("byteLength").ToInteger()
-	if offset < 0 || length < 0 || offset+length > int64(len(b)) {
+	offsetVal, lengthVal := o.Get("byteOffset"), o.Get("byteLength")
+	if offsetVal == nil || lengthVal == nil {
+		return nil, 0, 0, false
+	}
+	offset = offsetVal.ToInteger()
+	length = lengthVal.ToInteger()
+	if offset < 0 || length < 0 || offset > int64(len(b)) || length > int64(len(b))-offset {
 		return nil, 0, 0, false
 	}
 	return b, offset, length, true

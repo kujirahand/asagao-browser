@@ -441,15 +441,11 @@ func TestCanvasUnsupportedFeatures(t *testing.T) {
 		ctx.fill("evenodd");
 	`)
 	expectLog(t, got,
-		"warn: canvas: setLineDash is not supported (ignored)",
-		"warn: canvas: isPointInStroke is not supported (ignored)",
-		"log: 0 false",
+		"log: 2 false",
 		"log: function function function function",
 		"log: #0000ff source-over",
-		"warn: canvas: the hue, saturation, color and luminosity blend modes (drawn as source-over) is not supported (ignored)",
 		"log: luminosity",
-		"log: luminosity",
-		"warn: canvas: evenodd fill rule is not supported (ignored)")
+		"log: luminosity")
 }
 
 func TestCanvasGradients(t *testing.T) {
@@ -964,4 +960,250 @@ func TestOffscreenCanvas(t *testing.T) {
 	if got != want {
 		t.Errorf("logs:\n got %s\nwant %s", got, want)
 	}
+}
+
+func TestCanvasEvenOddFillAndClip(t *testing.T) {
+	_, got := runCanvas(t, `<canvas id="c" width="20" height="20"></canvas>`, pixelJS+`
+		var ctx = document.getElementById("c").getContext("2d");
+		ctx.fillStyle = "#ff0000";
+		// Nested same-direction rectangles: outer [0,0,20,20], inner [5,5,10,10].
+		ctx.beginPath();
+		ctx.rect(0, 0, 20, 20);
+		ctx.rect(5, 5, 10, 10);
+		ctx.fill("evenodd");
+		console.log(px(ctx, 2, 2), px(ctx, 10, 10));
+
+		// Clip with evenodd.
+		ctx.clearRect(0, 0, 20, 20);
+		var p = new Path2D();
+		p.rect(0, 0, 20, 20);
+		p.rect(5, 5, 10, 10);
+		ctx.save();
+		ctx.clip(p, "evenodd");
+		ctx.fillStyle = "#00ff00";
+		ctx.fillRect(0, 0, 20, 20);
+		ctx.restore();
+		console.log(px(ctx, 2, 2), px(ctx, 10, 10));
+	`)
+	expectLog(t, got,
+		"log: 255,0,0,255 0,0,0,0",
+		"log: 0,255,0,255 0,0,0,0")
+}
+
+func TestCanvasNonSeparableBlendModes(t *testing.T) {
+	_, got := runCanvas(t, `<canvas id="c" width="4" height="4"></canvas>`, pixelJS+`
+		var ctx = document.getElementById("c").getContext("2d");
+		// Backdrop: mid-gray (128, 128, 128). Source: pure red (255, 0, 0).
+		// With "hue" or "saturation", gray backdrop has sat=0 so result stays gray!
+		ctx.fillStyle = "rgb(128, 128, 128)";
+		ctx.fillRect(0, 0, 4, 4);
+		ctx.globalCompositeOperation = "hue";
+		ctx.fillStyle = "rgb(255, 0, 0)";
+		ctx.fillRect(0, 0, 1, 1);
+		var h = ctx.getImageData(0, 0, 1, 1).data;
+		console.log(h[0] === h[1] && h[1] === h[2]);
+
+		// With "color", red hue+sat on gray lum (~128) produces reddish color (R > G, R > B).
+		ctx.globalCompositeOperation = "color";
+		ctx.fillRect(1, 0, 1, 1);
+		var col = ctx.getImageData(1, 0, 1, 1).data;
+		console.log(col[0] > col[1] && col[0] > col[2]);
+
+		// With "luminosity", red lum (~0.3*255=77) on gray produces darker gray (~77,77,77).
+		ctx.globalCompositeOperation = "luminosity";
+		ctx.fillRect(2, 0, 1, 1);
+		var lum = ctx.getImageData(2, 0, 1, 1).data;
+		console.log(lum[0] === lum[1] && lum[1] === lum[2] && lum[0] < 100);
+	`)
+	expectLog(t, got,
+		"log: true",
+		"log: true",
+		"log: true")
+}
+
+func TestCanvasLineDashAndPointInStroke(t *testing.T) {
+	_, got := runCanvas(t, `<canvas id="c" width="30" height="10"></canvas>`, pixelJS+`
+		var ctx = document.getElementById("c").getContext("2d");
+		ctx.strokeStyle = "#ff0000";
+		ctx.lineWidth = 2;
+		ctx.setLineDash([4, 4]);
+		var d = ctx.getLineDash();
+		d[0] = 99;
+		console.log(ctx.getLineDash().join(","));
+
+		ctx.beginPath();
+		ctx.moveTo(0, 5);
+		ctx.lineTo(20, 5);
+		ctx.stroke();
+		console.log(px(ctx, 2, 5), px(ctx, 6, 5), px(ctx, 10, 5));
+		console.log(ctx.isPointInStroke(2, 5), ctx.isPointInStroke(6, 5), ctx.isPointInStroke(2, 9));
+
+		// Offset shifts the dash pattern.
+		ctx.clearRect(0, 0, 30, 10);
+		ctx.lineDashOffset = 4;
+		ctx.stroke();
+		console.log(px(ctx, 2, 5), px(ctx, 6, 5));
+
+		// Negative or NaN dash is ignored; odd length doubles.
+		ctx.setLineDash([3]);
+		ctx.setLineDash([-1, 2]);
+		console.log(ctx.getLineDash().join(","));
+
+		// Path2D with isPointInStroke.
+		var p = new Path2D();
+		p.moveTo(0, 2);
+		p.lineTo(10, 2);
+		ctx.setLineDash([]);
+		console.log(ctx.isPointInStroke(p, 5, 2), ctx.isPointInStroke(p, 5, 8));
+	`)
+	expectLog(t, got,
+		"log: 4,4",
+		"log: 255,0,0,255 0,0,0,0 255,0,0,255",
+		"log: true false false",
+		"log: 0,0,0,0 255,0,0,255",
+		"log: 3,3",
+		"log: true false")
+}
+
+func TestCanvasPatternSetTransformAndSnapshot(t *testing.T) {
+	_, got := runCanvas(t, `<canvas id="src" width="2" height="2"></canvas><canvas id="c" width="10" height="10"></canvas>`, pixelJS+`
+		var sctx = document.getElementById("src").getContext("2d");
+		sctx.fillStyle = "#ff0000"; sctx.fillRect(0, 0, 1, 2);
+		sctx.fillStyle = "#0000ff"; sctx.fillRect(1, 0, 1, 2);
+
+		var ctx = document.getElementById("c").getContext("2d");
+		var pat = ctx.createPattern(document.getElementById("src"), "repeat");
+		// Mutating source canvas after createPattern does not change pattern (snapshot).
+		sctx.fillStyle = "#00ff00"; sctx.fillRect(0, 0, 2, 2);
+
+		pat.setTransform(new DOMMatrix().scale(2, 2));
+		ctx.fillStyle = pat;
+		ctx.fillRect(0, 0, 10, 10);
+		console.log(px(ctx, 0, 0), px(ctx, 1, 0), px(ctx, 2, 0), px(ctx, 3, 0));
+
+		// Reset transform.
+		pat.setTransform();
+		ctx.fillRect(0, 0, 10, 10);
+		console.log(px(ctx, 0, 0), px(ctx, 1, 0));
+	`)
+	expectLog(t, got,
+		"log: 255,0,0,255 255,0,0,255 0,0,255,255 0,0,255,255",
+		"log: 255,0,0,255 0,0,255,255")
+}
+
+func TestCanvasImageSmoothing(t *testing.T) {
+	_, got := runCanvas(t, `<canvas id="src" width="2" height="2"></canvas><canvas id="c" width="10" height="10"></canvas>`, `
+		var sctx = document.getElementById("src").getContext("2d");
+		sctx.fillStyle = "#ff0000"; sctx.fillRect(0, 0, 1, 2);
+		sctx.fillStyle = "#0000ff"; sctx.fillRect(1, 0, 1, 2);
+
+		var ctx = document.getElementById("c").getContext("2d");
+		ctx.imageSmoothingEnabled = false;
+		ctx.drawImage(document.getElementById("src"), 0, 0, 10, 10);
+		var sharp = ctx.getImageData(4, 5, 1, 1).data;
+		console.log(sharp[0] === 255 && sharp[2] === 0);
+
+		ctx.clearRect(0, 0, 10, 10);
+		ctx.imageSmoothingEnabled = true;
+		ctx.imageSmoothingQuality = "high";
+		ctx.imageSmoothingQuality = "invalid";
+		console.log(ctx.imageSmoothingQuality);
+		ctx.drawImage(document.getElementById("src"), 0, 0, 10, 10);
+		var smooth = ctx.getImageData(4, 5, 1, 1).data;
+		console.log(smooth[0] > 0 && smooth[2] > 0);
+	`)
+	expectLog(t, got,
+		"log: true",
+		"log: high",
+		"log: true")
+}
+
+func TestCanvasDOMMatrix(t *testing.T) {
+	_, got := runCanvas(t, `<canvas id="c" width="10" height="10"></canvas>`, `
+		var ctx = document.getElementById("c").getContext("2d");
+		ctx.translate(10, 20);
+		ctx.scale(2, 3);
+		var m = ctx.getTransform();
+		console.log(m instanceof DOMMatrix, m.a, m.d, m.e, m.f, m.is2D, m.isIdentity);
+
+		var m2 = new DOMMatrix("translate(5px, 10px) scale(2)");
+		console.log(m2.a, m2.d, m2.e, m2.f);
+		var pt = m2.transformPoint({ x: 3, y: 4 });
+		console.log(pt.x, pt.y);
+
+		var inv = m2.inverse();
+		var orig = inv.transformPoint(pt);
+		console.log(Math.round(orig.x), Math.round(orig.y));
+
+		var rot = new DOMMatrix().rotate(90);
+		var rp = rot.transformPoint({ x: 1, y: 0 });
+		console.log(Math.round(rp.x), Math.round(rp.y));
+
+		var fromArr = new DOMMatrix([1, 0, 0, 1, 7, 8]);
+		ctx.setTransform(fromArr);
+		console.log(ctx.getTransform().e, ctx.getTransform().f);
+	`)
+	expectLog(t, got,
+		"log: true 2 3 10 20 true false",
+		"log: 2 2 5 10",
+		"log: 11 18",
+		"log: 3 4",
+		"log: 0 1",
+		"log: 7 8")
+}
+
+func TestCanvasImageBitmapAndTransfer(t *testing.T) {
+	ts := newTestSession(t, `<canvas id="c" width="6" height="6"></canvas>`)
+	ts.run([]Script{{Name: "inline", Source: pixelJS + `
+		var off = new OffscreenCanvas(4, 4);
+		var octx = off.getContext("2d");
+		octx.fillStyle = "#ff0000";
+		octx.fillRect(0, 0, 4, 4);
+
+		var bm = off.transferToImageBitmap();
+		console.log(bm instanceof ImageBitmap, bm.width, bm.height);
+		// OffscreenCanvas bitmap is cleared, but fillStyle is preserved.
+		console.log(px(octx, 1, 1), octx.fillStyle);
+
+		var ctx = document.getElementById("c").getContext("2d");
+		ctx.drawImage(bm, 1, 1);
+		console.log(px(ctx, 2, 2), px(ctx, 0, 0));
+
+		bm.close();
+		console.log(bm.width, bm.height);
+		try { ctx.drawImage(bm, 0, 0); } catch (e) { console.log(e.name); }
+		try { new OffscreenCanvas(0, 0).transferToImageBitmap(); } catch (e) { console.log(e.name); }
+
+		createImageBitmap(document.getElementById("c")).then(function (bm2) {
+			console.log("created", bm2 instanceof ImageBitmap, bm2.width, bm2.height);
+		});
+	`}})
+	ts.waitJob(t)
+	expectLog(t, ts.logs.String(),
+		"log: true 4 4",
+		"log: 0,0,0,0 #ff0000",
+		"log: 255,0,0,255 0,0,0,0",
+		"log: 0 0",
+		"log: InvalidStateError",
+		"log: InvalidStateError",
+		"log: created true 6 6")
+}
+
+func TestCanvasBitmapAndDashLimits(t *testing.T) {
+	ts := newTestSession(t, `<canvas id="c" width="6" height="6"></canvas>`)
+	ts.run([]Script{{Name: "inline", Source: `
+		var canvas = document.getElementById("c");
+		var ctx = canvas.getContext("2d");
+		createImageBitmap(canvas, 0, 0, 8192, 8192).catch(e => console.log(e.name));
+		createImageBitmap({data: new Uint8ClampedArray(4)}).catch(e => console.log(e.name));
+		createImageBitmap(canvas, 2, 2, -2, -2).then(bm => console.log(bm.width, bm.height));
+		try { ctx.setLineDash({length: 65537}); } catch (e) { console.log(e.name); }
+		ctx.setLineDash([1e-12, 1e-12]);
+		ctx.moveTo(0, 1);
+		ctx.lineTo(5, 1);
+		console.log(ctx.isPointInStroke(2, 1));
+		console.log(Number.isNaN(new DOMMatrix(Array(6)).a));
+	`}})
+	ts.waitJob(t)
+	expectLog(t, ts.logs.String(), "log: RangeError", "log: false", "log: true", "log: RangeError", "log: TypeError", "log: 2 2")
 }
