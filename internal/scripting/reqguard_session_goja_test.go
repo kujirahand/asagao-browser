@@ -18,6 +18,9 @@ func TestSessionConcurrentFetchCoalesced(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		count.Add(1)
 		time.Sleep(300 * time.Millisecond)
+		// The page origin is example.com, so the fetch is cross-origin
+		// and needs a CORS opt-in to be readable (Issue #118).
+		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Content-Type", "text/plain")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write([]byte("hello"))
@@ -47,6 +50,9 @@ func TestSessionEventSource429Counted(t *testing.T) {
 	var count atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		count.Add(1)
+		// CORS opt-in so the 429 path (not a CORS failure, which is
+		// fatal for EventSource) is what stops the reconnects.
+		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Retry-After", "30")
 		w.WriteHeader(http.StatusTooManyRequests)
 	}))
@@ -68,6 +74,7 @@ func TestSessionFetchRetryLoopThrottled(t *testing.T) {
 	var count atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		count.Add(1)
+		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Retry-After", "2")
 		w.WriteHeader(http.StatusTooManyRequests)
 	}))

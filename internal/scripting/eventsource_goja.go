@@ -116,11 +116,14 @@ func (s *gojaSession) installEventSource() {
 			return goja.Undefined()
 		})
 
-		// Like fetch and XMLHttpRequest in this engine, the connection
-		// itself may be cross-origin (no CORS implementation); only
-		// redirects are pinned to the document origin.
+		// CORS is enforced for cross-origin streams (Issue #118): the
+		// Origin header is sent and the response's
+		// Access-Control-Allow-Origin is validated before any event is
+		// delivered. Redirects remain pinned to the document origin by
+		// sameOriginHTTPClient.
 		docOrigin := newLocationParts(s.currentURL()).Origin
 		streamOrigin := newLocationParts(target).Origin
+		crossOrigin := !corsSameOrigin(s.currentURL(), target)
 		client := sameOriginHTTPClient(s.getHTTPClient(), docOrigin)
 		targetStr := target.String()
 
@@ -169,6 +172,9 @@ func (s *gojaSession) installEventSource() {
 				req.Header.Set("Accept", "text/event-stream")
 				req.Header.Set("Cache-Control", "no-cache")
 				req.Header.Set("User-Agent", DefaultUserAgent)
+				if crossOrigin {
+					req.Header.Set("Origin", docOrigin)
+				}
 				if lastID != "" {
 					req.Header.Set("Last-Event-ID", lastID)
 				}
@@ -178,6 +184,15 @@ func (s *gojaSession) installEventSource() {
 					return false
 				}
 				defer resp.Body.Close()
+
+				if crossOrigin {
+					if err := corsCheckResponse(docOrigin, withCreds, resp.Header); err != nil {
+						// A CORS failure is fatal, like a 204: the
+						// connection is closed without reconnecting.
+						announceClosed()
+						return true
+					}
+				}
 
 				if resp.StatusCode == http.StatusNoContent {
 					// 204: the server asks the client to stop.
