@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/kujirahand/asagao-browser/internal/reqguard"
 )
 
 // cookieSaveDelay is the debounce interval: records arriving within it
@@ -284,8 +286,13 @@ func (t *cookieTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return resp, err
 	}
-	for _, h := range resp.Header.Values("Set-Cookie") {
-		t.store.record(req.URL, h)
+	// A request whose credentials mode forbids cookies must not have
+	// its response's cookies persisted either (Issue #245); the
+	// caller marks such requests through reqguard.SuppressCookieStore.
+	if !reqguard.CookieStoreSuppressed(req.Context()) {
+		for _, h := range resp.Header.Values("Set-Cookie") {
+			t.store.record(req.URL, h)
+		}
 	}
 	return resp, nil
 }

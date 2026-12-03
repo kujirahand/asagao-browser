@@ -128,11 +128,13 @@ func (s *gojaSession) installEventSource() {
 		if !credentialsModeForFlag(withCreds).allowsCookies(s.currentURL(), target) {
 			// EventSource has no omit mode: withCredentials=false
 			// still sends cookies same-origin, but never cross-origin
-			// (Issue #245). A jar-less clone also keeps the stream's
-			// Set-Cookie headers out of the store.
+			// (Issue #245). A jar-less clone keeps the stream's
+			// cookies unsent, and suppressing the cookie store keeps
+			// its Set-Cookie headers from being persisted either.
 			noJar := *client
 			noJar.Jar = nil
 			client = &noJar
+			ctx = reqguard.SuppressCookieStore(ctx)
 		}
 		targetStr := target.String()
 
