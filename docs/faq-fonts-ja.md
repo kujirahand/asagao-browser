@@ -15,7 +15,7 @@ body { font-family: "Noto Sans CJK JP", sans-serif; }
 ## フォントのフォルダを指定する
 
 ```sh
-html2pdf -font-dirs /path/to/fonts,/another/dir in.html
+asagao render -format pdf -font-dirs /path/to/fonts,/another/dir in.html
 ```
 
 `-font-dirs` のフォルダが最初に検索され、次に環境変数
@@ -27,7 +27,7 @@ html2pdf -font-dirs /path/to/fonts,/another/dir in.html
 ## フォントファイルを直接固定する
 
 ```sh
-html2pdf -font MyFont-Regular.ttf -font-bold MyFont-Bold.ttf \
+asagao render -format pdf -font MyFont-Regular.ttf -font-bold MyFont-Bold.ttf \
   -font-italic MyFont-Italic.ttf \
   -font-bold-italic MyFont-BoldItalic.ttf in.html
 ```
@@ -40,7 +40,7 @@ html2pdf -font MyFont-Regular.ttf -font-bold MyFont-Bold.ttf \
 ## 実際に使われたフォントを確認する
 
 ```sh
-html2pdf -verbose in.html
+asagao render -format pdf -verbose in.html
 ```
 
 検索したディレクトリと、各スタイルに選ばれたフォントが標準

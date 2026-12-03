@@ -33,7 +33,7 @@ supported HTML, CSS and options, see the
 ## Using the tools
 
 - [How do I convert many files, use stdin/stdout, or output PNG?](faq-cli.md)
-  — batch conversion, pipes, `md2pdf`, PNG pages.
+  — batch conversion, pipes, Markdown input, PNG pages.
 - [My CSS is ignored, or characters render as boxes. Why?](faq-troubleshooting.md)
   — check what was skipped with `-warn`, and what `-verbose` says
   about fonts.

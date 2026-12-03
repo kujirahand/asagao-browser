@@ -1,5 +1,5 @@
 #!/bin/sh
-# Cross-compile both CLIs, build the browser for the host platform, and package them into dist/.
+# Cross-compile the asagao CLI, build the asagao browser for the host platform, and package them into dist/.
 # Usage: scripts/build-release.sh [version]   (version defaults to "dev")
 set -eu
 
@@ -12,7 +12,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
 targets="linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64"
-cmds="html2pdf md2pdf"
+cmds="asagao"
 
 rm -rf dist
 mkdir -p dist
@@ -42,20 +42,20 @@ for target in $targets; do
 	rm -rf "$stage"
 done
 
-# The browser (cmd/gio-viewer) is a CGO GUI binary, so unlike the CLIs
-# it cannot be cross-compiled here; build it for the host platform
-# only and package it next to the CLI archives.
+# The browser build of asagao (cmd/asagao with the browser tag) is a CGO GUI
+# binary, so unlike the CLI build it cannot be cross-compiled here; build it
+# for the host platform only and package it next to the CLI archives.
 hostos=$(go env GOOS)
 hostarch=$(go env GOARCH)
 bname="asagao-browser_${filever}_${hostos}_${hostarch}"
 bext=""
 [ "$hostos" = windows ] && bext=".exe"
 stage=$(mktemp -d)
-echo "build asagao-browser ($hostos/$hostarch)"
+echo "build asagao with browser ($hostos/$hostarch)"
 CGO_ENABLED=1 go build -trimpath \
 	-tags 'novulkan browser asagao_js' \
-	-ldflags "-s -w" \
-	-o "$stage/asagao-browser$bext" ./cmd/gio-viewer
+	-ldflags "-s -w -X main.version=$version" \
+	-o "$stage/asagao$bext" ./cmd/asagao
 cp README.md README-ja.md LICENSE "$stage/"
 if [ "$hostos" = windows ]; then
 	(cd "$stage" && zip -q -r "$dist/$bname.zip" .)

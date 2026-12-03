@@ -180,6 +180,12 @@ func ParseFile(path string) (*Parsed, error) {
 // 書き換えて読むときに、元の URL を渡すために使います。nil ならファイルの
 // file: URL を使います。
 func ParseFileAt(path string, pageURL *url.URL) (*Parsed, error) {
+	return ParseFileAtJS(path, pageURL, true)
+}
+
+// ParseFileAtJS は ParseFileAt と同じですが、runJS が false のときはスクリプトを
+// 実行しません（<noscript> もそのまま残ります）。
+func ParseFileAtJS(path string, pageURL *url.URL, runJS bool) (*Parsed, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -220,7 +226,7 @@ func ParseFileAt(path string, pageURL *url.URL) (*Parsed, error) {
 	if c := defaultHTTPClient(); c != nil {
 		session.SetHTTPClient(c)
 	}
-	if scripting.New().Enabled() {
+	if runJS && scripting.New().Enabled() {
 		session.Run(scripting.Collect(doc, localScript(baseDir)))
 		// With scripts on, <noscript> fallback content is not rendered.
 		// Remove the elements outright: a CSS rule could be overridden

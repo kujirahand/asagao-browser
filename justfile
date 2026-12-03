@@ -11,22 +11,17 @@ test:
 # アサガオブラウザ本体を全部入り（JavaScript 有効）でビルド
 build:
     mkdir -p bin
-    # HTML→PDF変換エンジン
-    go build -o bin/html2pdf ./cmd/html2pdf
-    # ブラウザ
-    go build -tags 'novulkan browser asagao_js' -o bin/asagao-browser ./cmd/gio-viewer
-    # ヘッドレス描画コマンド（GUI なし、JavaScript 有効）
-    go build -tags asagao_js -o bin/asagao-render ./cmd/asagao-render
-    # 互換性 linter（JavaScript は実行しないのでタグなし）
-    go build -o bin/asagao-lint ./cmd/asagao-lint
+    # asagao コマンド（browser / render / lint を 1 本に統合）
+    go build -tags 'novulkan browser asagao_js' -o bin/asagao ./cmd/asagao
 
 # アサガオブラウザ本体を JavaScript なしでビルド
 build_nojs:
-    go build -tags 'novulkan browser' -o asagao-browser ./cmd/gio-viewer
+    mkdir -p bin
+    go build -tags 'novulkan browser' -o bin/asagao ./cmd/asagao
 
 # ブラウザ本体の vet（通常の check ではタグの外にあるため、GUI のプラットフォームライブラリがある環境で別途確認する）
 vet-browser:
-    go vet -tags 'novulkan browser' ./cmd/gio-viewer
+    go vet -tags 'novulkan browser' ./internal/viewer ./cmd/asagao
 
 # go vet
 vet:

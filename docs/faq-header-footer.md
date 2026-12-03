@@ -6,8 +6,8 @@ Use a template string. It is drawn centered, on one line, on every
 page — in PDF and in PNG output alike.
 
 ```sh
-html2pdf -footer "{page} / {pages}" in.html
-html2pdf -header "{title}" -footer "{page}" in.html
+asagao render -format pdf -footer "{page} / {pages}" in.html
+asagao render -format pdf -header "{title}" -footer "{page}" in.html
 ```
 
 | Placeholder | Replaced with |
@@ -27,7 +27,7 @@ margins. With the default margin of 0 they sit at the very edge of
 the paper and can touch the content, so set a margin:
 
 ```sh
-html2pdf -margin 36 -margin-top 54 -margin-bottom 54 \
+asagao render -format pdf -margin 36 -margin-top 54 -margin-bottom 54 \
   -header "{title}" -footer "{page} / {pages}" in.html
 ```
 

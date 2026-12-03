@@ -80,14 +80,14 @@ try {
     if (-not $dir) { $dir = Join-Path $env:LOCALAPPDATA 'Programs\html2pdf-go' }
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
 
-    foreach ($name in 'html2pdf.exe', 'md2pdf.exe') {
+    foreach ($name in 'asagao.exe') {
         $src = Get-ChildItem -Path $extract -Recurse -Filter $name | Select-Object -First 1
         if (-not $src) { throw "install.ps1: $name not found in $archive" }
         Copy-Item -Path $src.FullName -Destination (Join-Path $dir $name) -Force
     }
 
-    Write-Host "install.ps1: installed html2pdf.exe and md2pdf.exe to $dir"
-    & (Join-Path $dir 'html2pdf.exe') -version
+    Write-Host "install.ps1: installed asagao.exe to $dir"
+    & (Join-Path $dir 'asagao.exe') version
 
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
     $entries = @()

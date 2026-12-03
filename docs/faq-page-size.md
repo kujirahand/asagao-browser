@@ -5,9 +5,9 @@
 ## With the CLI
 
 ```sh
-html2pdf -page-size B5 in.html            # named size
-html2pdf -page-width 100 -page-height 148 in.html   # millimetres
-html2pdf -page-size A5 -landscape in.html # swap width and height
+asagao render -format pdf -page-size B5 in.html            # named size
+asagao render -format pdf -page-width 100 -page-height 148 in.html   # millimetres
+asagao render -format pdf -page-size A5 -landscape in.html # swap width and height
 ```
 
 Named sizes: `A4`, `A5`, `A3`, `A6`, `B4`, `B5`, `B6` (JIS),

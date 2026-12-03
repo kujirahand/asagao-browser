@@ -21,7 +21,7 @@ irm https://raw.githubusercontent.com/kujirahand/html2pdf-go/main/scripts/instal
 The binaries are unsigned, so downloading them in a browser makes the OS block them (Gatekeeper / SmartScreen); installing with these scripts avoids that, and they verify the SHA-256 checksum before installing. Or, with Go:
 
 ```sh
-go install github.com/kujirahand/html2pdf-go/cmd/html2pdf@latest
+go install github.com/kujirahand/html2pdf-go/cmd/asagao@latest
 ```
 
 ## 2. Create an HTML file
@@ -60,7 +60,7 @@ Create a file named `hello.html` with the following content. It is a minimal exa
 ## 3. Convert it to PDF
 
 ```sh
-html2pdf hello.html
+asagao render -format pdf hello.html
 ```
 
 This creates `hello.pdf` in the same folder. Open it and you should see a PDF with a large blue heading and a table with borders.
@@ -68,15 +68,15 @@ This creates `hello.pdf` in the same folder. Open it and you should see a PDF wi
 To change the output file or the page settings, pass options:
 
 ```sh
-html2pdf -o out.pdf -page-size A4 -margin 48 hello.html   # output file and margins
-html2pdf -scale 0.95 hello.html                            # shrink everything to 95%
-html2pdf -footer "{page} / {pages}" hello.html             # page numbers in the footer
+asagao render -o out.pdf -page-size A4 -margin 48 hello.html   # output file and margins
+asagao render -format pdf -scale 0.95 hello.html                            # shrink everything to 95%
+asagao render -format pdf -footer "{page} / {pages}" hello.html             # page numbers in the footer
 ```
 
 You can also pipe input and write the PDF to stdout:
 
 ```sh
-cat hello.html | html2pdf -o - > hello.pdf
+cat hello.html | asagao render -format pdf -o - > hello.pdf
 ```
 
 ## 4. Next steps
@@ -92,12 +92,12 @@ Run `just build` from the repository root to build the browser. Pass a URL as th
 
 ```sh
 just build
-./bin/asagao-browser https://example.com
+./bin/asagao browser https://example.com
 ```
 
 To open a local HTML file, pass its path instead of a URL.
 
 ```sh
 # Show local HTML file
-./bin/asagao-browser sample/sample.html
+./bin/asagao browser sample/sample.html
 ```
