@@ -4,7 +4,7 @@
 
 ## Debian setup
 
-On Debian (amd64 or arm64), run `scripts/dev-install-debian.sh` as your normal user. It uses `sudo apt-get` to install the compiler, GUI development libraries and test fonts, then installs the Go version from `go.mod` and a pinned version of `just` under `~/.local`. It verifies the downloaded release checksums. The script refuses to overwrite regular files named `go`, `gofmt`, or `just` in `~/.local/bin`. Add `~/.local/bin` to your `PATH`, for example with `export PATH="$HOME/.local/bin:$PATH"`, then run `just check`.
+On Debian (amd64 or arm64), including 64-bit Raspberry Pi OS, run `scripts/dev-install-debian.sh` as your normal user. A 32-bit OS is not supported. It uses `sudo apt-get` to install the compiler, GUI development libraries and test fonts, then installs the Go version from `go.mod` and a pinned version of `just` under `~/.local`. It verifies the downloaded release checksums. The script refuses to overwrite regular files named `go`, `gofmt`, or `just` in `~/.local/bin`. Add `~/.local/bin` to your `PATH`, for example with `export PATH="$HOME/.local/bin:$PATH"`, then run `just check`.
 
 ## Development tasks
 

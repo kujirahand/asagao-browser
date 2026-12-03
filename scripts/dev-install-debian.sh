@@ -6,10 +6,12 @@ repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 go_version=$(awk '$1 == "go" { print $2; exit }' "$repo_dir/go.mod")
 just_version=1.59.0
 
-case $(uname -m) in
-    x86_64) go_arch=amd64; just_arch=x86_64 ;;
-    aarch64) go_arch=arm64; just_arch=aarch64 ;;
-    *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+# Use the userland architecture: a 64-bit Pi kernel may run a 32-bit OS.
+arch=$(dpkg --print-architecture)
+case $arch in
+    amd64) go_arch=amd64; just_arch=x86_64 ;;
+    arm64) go_arch=arm64; just_arch=aarch64 ;;
+    *) echo "Unsupported Debian architecture: $arch (a 64-bit OS is required)" >&2; exit 1 ;;
 esac
 [ -n "$go_version" ] || { echo "Cannot determine Go version from go.mod" >&2; exit 1; }
 
@@ -48,7 +50,7 @@ print(next((f["sha256"] for r in releases for f in r.get("files", []) if f["file
 go_actual=$(sha256sum "$tmp_dir/$go_archive" | awk '{print $1}')
 [ -n "$go_expected" ] && [ "$go_expected" = "$go_actual" ] || { echo "Go checksum mismatch" >&2; exit 1; }
 
-go_dir="$HOME/.local/opt/go-$go_version"
+go_dir="$HOME/.local/opt/go-$go_version-$arch"
 if [ ! -x "$go_dir/bin/go" ]; then
     if [ -e "$go_dir" ]; then
         echo "Incomplete Go installation exists at $go_dir; remove it before retrying." >&2
@@ -65,7 +67,7 @@ curl -fsSL --retry 3 -o "$tmp_dir/SHA256SUMS" "$just_url/SHA256SUMS"
 just_expected=$(awk -v f="$just_archive" '$2 == f { print $1; exit }' "$tmp_dir/SHA256SUMS")
 just_actual=$(sha256sum "$tmp_dir/$just_archive" | awk '{print $1}')
 [ -n "$just_expected" ] && [ "$just_expected" = "$just_actual" ] || { echo "just checksum mismatch" >&2; exit 1; }
-just_dir="$HOME/.local/opt/just-$just_version"
+just_dir="$HOME/.local/opt/just-$just_version-$arch"
 mkdir -p "$just_dir"
 tar -xzf "$tmp_dir/$just_archive" -C "$just_dir" just
 ln -sfn "$go_dir/bin/go" "$bin_dir/go"
