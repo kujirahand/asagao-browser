@@ -134,8 +134,11 @@ func (s *gojaSession) installURL() {
 		}
 		sp.Set("keys", func() *goja.Object { return iterator("keys") })
 		sp.Set("values", func() *goja.Object { return iterator("values") })
-		sp.Set("entries", func() *goja.Object { return iterator("entries") })
-		sp.SetSymbol(goja.SymIterator, func() *goja.Object { return iterator("entries") })
+		// [Symbol.iterator] must be the same function object as
+		// entries (Web IDL iterable), so convert once and share it.
+		entriesFn := vm.ToValue(func() *goja.Object { return iterator("entries") })
+		sp.Set("entries", entriesFn)
+		sp.SetSymbol(goja.SymIterator, entriesFn)
 		sp.Set("forEach", func(call goja.FunctionCall) goja.Value {
 			fn, ok := goja.AssertFunction(call.Argument(0))
 			if !ok {

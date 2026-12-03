@@ -165,6 +165,20 @@ func newStyleObject(vm *goja.Runtime, n *dom.Node) goja.Value {
 		}
 		return vm.ToValue("")
 	})
+	// CSSStyleDeclaration is iterable over its property names, in the
+	// same order item() reports them (Issue #266). The Proxy get trap
+	// forwards symbol lookups to the target, so SetSymbol is enough.
+	target.SetSymbol(goja.SymIterator, func() *goja.Object {
+		return newLiveIterator(vm, func() []goja.Value {
+			var out []goja.Value
+			for _, d := range parseStyle(n.Attr["style"]) {
+				if d.name != "" {
+					out = append(out, vm.ToValue(d.name))
+				}
+			}
+			return out
+		})
+	})
 	if err := target.DefineAccessorProperty("length",
 		vm.ToValue(func(goja.FunctionCall) goja.Value {
 			c := 0
@@ -378,6 +392,59 @@ func newClassListObject(vm *goja.Runtime, n *dom.Node) goja.Value {
 			return vm.ToValue(toks[i])
 		}
 		return goja.Null()
+	})
+	// DOMTokenList is iterable and has the usual collection views
+	// (Issue #266): keys are indices, values are the tokens, entries
+	// are [index, token] pairs, and [Symbol.iterator] is values.
+	keys := func() *goja.Object {
+		return newLiveIterator(vm, func() []goja.Value {
+			toks := classTokens(n)
+			out := make([]goja.Value, len(toks))
+			for i := range toks {
+				out[i] = vm.ToValue(i)
+			}
+			return out
+		})
+	}
+	values := func() *goja.Object {
+		return newLiveIterator(vm, func() []goja.Value {
+			toks := classTokens(n)
+			out := make([]goja.Value, len(toks))
+			for i, tok := range toks {
+				out[i] = vm.ToValue(tok)
+			}
+			return out
+		})
+	}
+	entries := func() *goja.Object {
+		return newLiveIterator(vm, func() []goja.Value {
+			toks := classTokens(n)
+			out := make([]goja.Value, len(toks))
+			for i, tok := range toks {
+				out[i] = vm.NewArray(i, tok)
+			}
+			return out
+		})
+	}
+	o.Set("keys", keys)
+	// [Symbol.iterator] must be the same function object as values
+	// (Web IDL iterable), so convert once and share it.
+	valuesFn := vm.ToValue(values)
+	o.Set("values", valuesFn)
+	o.Set("entries", entries)
+	o.SetSymbol(goja.SymIterator, valuesFn)
+	o.Set("forEach", func(call goja.FunctionCall) goja.Value {
+		fn, ok := goja.AssertFunction(call.Argument(0))
+		if !ok {
+			panic(vm.NewTypeError("classList.forEach: callback is not a function"))
+		}
+		thisArg := call.Argument(1)
+		for i, tok := range classTokens(n) {
+			if _, err := fn(thisArg, vm.ToValue(tok), vm.ToValue(i), o); err != nil {
+				panic(err)
+			}
+		}
+		return goja.Undefined()
 	})
 	o.Set("toString", func() string { return n.Attr["class"] })
 	if err := o.DefineAccessorProperty("length",

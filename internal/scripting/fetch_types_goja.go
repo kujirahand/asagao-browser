@@ -424,27 +424,40 @@ func (s *gojaSession) installFetchTypes() {
 			st.entries = kept
 			return goja.Undefined()
 		})
-		_ = o.Set("keys", func(goja.FunctionCall) goja.Value {
-			vals := make([]any, len(st.entries))
-			for i, e := range st.entries {
-				vals[i] = e.name
-			}
-			return vm.NewArray(vals...)
-		})
-		_ = o.Set("values", func(goja.FunctionCall) goja.Value {
-			vals := make([]any, len(st.entries))
-			for i, e := range st.entries {
-				vals[i] = entryValue(e)
-			}
-			return vm.NewArray(vals...)
-		})
-		_ = o.Set("entries", func(goja.FunctionCall) goja.Value {
-			vals := make([]any, len(st.entries))
-			for i, e := range st.entries {
-				vals[i] = vm.NewArray(e.name, entryValue(e))
-			}
-			return vm.NewArray(vals...)
-		})
+		keys := func() *goja.Object {
+			return newLiveIterator(vm, func() []goja.Value {
+				out := make([]goja.Value, len(st.entries))
+				for i, e := range st.entries {
+					out[i] = vm.ToValue(e.name)
+				}
+				return out
+			})
+		}
+		values := func() *goja.Object {
+			return newLiveIterator(vm, func() []goja.Value {
+				out := make([]goja.Value, len(st.entries))
+				for i, e := range st.entries {
+					out[i] = entryValue(e)
+				}
+				return out
+			})
+		}
+		entries := func() *goja.Object {
+			return newLiveIterator(vm, func() []goja.Value {
+				out := make([]goja.Value, len(st.entries))
+				for i, e := range st.entries {
+					out[i] = vm.NewArray(e.name, entryValue(e))
+				}
+				return out
+			})
+		}
+		_ = o.Set("keys", keys)
+		_ = o.Set("values", values)
+		// [Symbol.iterator] must be the same function object as
+		// entries (Web IDL iterable), so convert once and share it.
+		entriesFn := vm.ToValue(entries)
+		_ = o.Set("entries", entriesFn)
+		_ = o.SetSymbol(goja.SymIterator, entriesFn)
 		_ = o.Set("forEach", func(c goja.FunctionCall) goja.Value {
 			fn, ok := goja.AssertFunction(c.Argument(0))
 			if !ok {
@@ -707,32 +720,45 @@ func (s *gojaSession) initHeadersObject(o *goja.Object, h http.Header, hideSetCo
 		_, ok := getJoined(name)
 		return ok
 	})
-	_ = o.Set("keys", func() goja.Value {
-		names := sortedNames()
-		out := make([]any, len(names))
-		for i, n := range names {
-			out[i] = n
-		}
-		return vm.NewArray(out...)
-	})
-	_ = o.Set("values", func() goja.Value {
-		names := sortedNames()
-		out := make([]any, len(names))
-		for i, n := range names {
-			v, _ := getJoined(n)
-			out[i] = v
-		}
-		return vm.NewArray(out...)
-	})
-	_ = o.Set("entries", func() goja.Value {
-		names := sortedNames()
-		out := make([]any, len(names))
-		for i, n := range names {
-			v, _ := getJoined(n)
-			out[i] = vm.NewArray(n, v)
-		}
-		return vm.NewArray(out...)
-	})
+	keys := func() *goja.Object {
+		return newLiveIterator(vm, func() []goja.Value {
+			names := sortedNames()
+			out := make([]goja.Value, len(names))
+			for i, n := range names {
+				out[i] = vm.ToValue(n)
+			}
+			return out
+		})
+	}
+	values := func() *goja.Object {
+		return newLiveIterator(vm, func() []goja.Value {
+			names := sortedNames()
+			out := make([]goja.Value, len(names))
+			for i, n := range names {
+				v, _ := getJoined(n)
+				out[i] = vm.ToValue(v)
+			}
+			return out
+		})
+	}
+	entries := func() *goja.Object {
+		return newLiveIterator(vm, func() []goja.Value {
+			names := sortedNames()
+			out := make([]goja.Value, len(names))
+			for i, n := range names {
+				v, _ := getJoined(n)
+				out[i] = vm.NewArray(n, v)
+			}
+			return out
+		})
+	}
+	_ = o.Set("keys", keys)
+	_ = o.Set("values", values)
+	// [Symbol.iterator] must be the same function object as entries
+	// (Web IDL iterable), so convert once and share it.
+	entriesFn := vm.ToValue(entries)
+	_ = o.Set("entries", entriesFn)
+	_ = o.SetSymbol(goja.SymIterator, entriesFn)
 	_ = o.Set("forEach", func(call goja.FunctionCall) goja.Value {
 		fn, ok := goja.AssertFunction(call.Argument(0))
 		if !ok {

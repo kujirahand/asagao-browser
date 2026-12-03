@@ -17,7 +17,7 @@ func TestHeadersRequestResponseAndFormData(t *testing.T) {
 		var h = new Headers({ "X-One": "1" });
 		h.append("x-one", "2");
 		h.set("X-Two", "two");
-		console.log("hdr", h instanceof Headers, h.get("X-ONE"), h.has("x-two"), h.keys().join(","));
+		console.log("hdr", h instanceof Headers, h.get("X-ONE"), h.has("x-two"), [...h.keys()].join(","));
 		h.delete("x-two");
 		console.log("hdr-del", h.has("x-two"));
 
