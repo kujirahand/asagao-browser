@@ -5,8 +5,11 @@ package viewer
 import (
 	"image"
 	"image/color"
+	"math"
 	"strings"
+	"time"
 
+	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/gesture"
 	"gioui.org/io/pointer"
@@ -26,11 +29,21 @@ const toolbarHeight = 44
 // area, in dp (Issue #58).
 const windowPadding = 8
 
+const (
+	// loadingSpinPeriod is the duration of one full rotation of the reload
+	// icon while a page is loading.
+	loadingSpinPeriod = time.Second
+	// loadingFrameInterval paces redraws (~30fps) while the reload icon spins.
+	loadingFrameInterval = 33 * time.Millisecond
+)
+
 var (
-	barBG     = color.NRGBA{R: 0xe8, G: 0xe8, B: 0xe8, A: 0xff}
-	barBorder = color.NRGBA{R: 0xb8, G: 0xb8, B: 0xb8, A: 0xff}
-	barField  = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
-	barDim    = color.NRGBA{R: 0x99, G: 0x99, B: 0x99, A: 0xff}
+	barBG           = color.NRGBA{R: 0xe8, G: 0xe8, B: 0xe8, A: 0xff}
+	barBorder       = color.NRGBA{R: 0xb8, G: 0xb8, B: 0xb8, A: 0xff}
+	barField        = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
+	barFieldLoading = color.NRGBA{R: 0xd8, G: 0xd8, B: 0xd8, A: 0xff}
+	barDim          = color.NRGBA{R: 0x99, G: 0x99, B: 0x99, A: 0xff}
+	barLoadingText  = color.NRGBA{R: 0x55, G: 0x55, B: 0x55, A: 0xff}
 )
 
 // toolbarIntent is one action the toolbar asks the frame loop to run.
@@ -63,14 +76,15 @@ type menuItem struct {
 // toolbarState is the address bar: a back button, a URL editor and a
 // popup menu button, drawn in a strip above the pages.
 type toolbarState struct {
-	urlEd   *widget.Editor
-	back    *gesture.Click
-	reload  *gesture.Click
-	star    *gesture.Click
-	menu    *gesture.Click
-	dismiss *gesture.Click
-	open    bool
-	items   []*menuItem
+	urlEd     *widget.Editor
+	back      *gesture.Click
+	reload    *gesture.Click
+	star      *gesture.Click
+	menu      *gesture.Click
+	dismiss   *gesture.Click
+	open      bool
+	items     []*menuItem
+	loadStart time.Time
 }
 
 func newToolbar() *toolbarState {
@@ -213,13 +227,35 @@ func (tb *toolbarState) poll(gtx layout.Context) (toolbarIntent, bool) {
 	return toolbarIntent{}, false
 }
 
+// loadingSpinAngle returns the clockwise rotation angle (in radians) for the
+// reload icon given the time loading began and the current frame timestamp.
+func loadingSpinAngle(start, now time.Time) float32 {
+	if start.IsZero() || !now.After(start) {
+		return 0
+	}
+	period := loadingSpinPeriod.Seconds()
+	phase := math.Mod(now.Sub(start).Seconds(), period) / period
+	return float32(phase * 2 * math.Pi)
+}
+
 // layout draws the bar in the top toolbarHeight dp of the window.
-func (tb *toolbarState) layout(gtx layout.Context, sh *text.Shaper, textM, selectM op.CallOp, canBack, starred bool) layout.Dimensions {
+func (tb *toolbarState) layout(gtx layout.Context, sh *text.Shaper, textM, selectM op.CallOp, canBack, starred, loading bool) layout.Dimensions {
 	winW := gtx.Constraints.Max.X
 	h := gtx.Dp(unit.Dp(toolbarHeight))
 	bar := image.Rect(0, 0, winW, h)
 	paint.FillShape(gtx.Ops, barBG, clip.Rect(bar).Op())
 	paint.FillShape(gtx.Ops, barBorder, clip.Rect(image.Rect(0, h-1, winW, h)).Op())
+
+	var reloadAngle float32
+	if loading {
+		if tb.loadStart.IsZero() {
+			tb.loadStart = gtx.Now
+		}
+		reloadAngle = loadingSpinAngle(tb.loadStart, gtx.Now)
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(loadingFrameInterval)})
+	} else {
+		tb.loadStart = time.Time{}
+	}
 
 	black := colorMaterial(gtx.Ops, color.NRGBA{A: 0xff})
 	dim := colorMaterial(gtx.Ops, barDim)
@@ -227,7 +263,7 @@ func (tb *toolbarState) layout(gtx layout.Context, sh *text.Shaper, textM, selec
 	pad := gtx.Dp(unit.Dp(6))
 	fs := unit.Sp(18)
 
-	drawButton := func(r image.Rectangle, label string, click *gesture.Click, mat op.CallOp) {
+	drawButton := func(r image.Rectangle, label string, click *gesture.Click, mat op.CallOp, angle float32) {
 		cs := clip.Rect(r).Push(gtx.Ops)
 		click.Add(gtx.Ops)
 		pointer.CursorPointer.Add(gtx.Ops)
@@ -235,9 +271,17 @@ func (tb *toolbarState) layout(gtx layout.Context, sh *text.Shaper, textM, selec
 		g := gtx
 		g.Constraints = layout.Exact(r.Size())
 		off := op.Offset(r.Min).Push(gtx.Ops)
+		var rot op.TransformStack
+		if angle != 0 {
+			center := f32.Pt(float32(r.Dx())/2, float32(r.Dy())/2)
+			rot = op.Affine(f32.Affine2D{}.Rotate(center, angle)).Push(gtx.Ops)
+		}
 		layout.Center.Layout(g, func(g layout.Context) layout.Dimensions {
 			return widget.Label{MaxLines: 1}.Layout(g, sh, font.Font{}, fs, label, mat)
 		})
+		if angle != 0 {
+			rot.Pop()
+		}
 		off.Pop()
 	}
 
@@ -245,8 +289,8 @@ func (tb *toolbarState) layout(gtx layout.Context, sh *text.Shaper, textM, selec
 	if !canBack {
 		backMat = dim
 	}
-	drawButton(image.Rect(pad, 0, pad+btn, h), "←", tb.back, backMat)
-	drawButton(image.Rect(pad+btn, 0, pad+2*btn, h), "↻", tb.reload, black)
+	drawButton(image.Rect(pad, 0, pad+btn, h), "←", tb.back, backMat, 0)
+	drawButton(image.Rect(pad+btn, 0, pad+2*btn, h), "↻", tb.reload, black, reloadAngle)
 	// The star sits at the right end of the address bar, just left of
 	// the menu button: a filled star for a bookmarked page, an outline
 	// star (dimmed) otherwise.
@@ -254,20 +298,26 @@ func (tb *toolbarState) layout(gtx layout.Context, sh *text.Shaper, textM, selec
 	if starred {
 		starMat, starLabel = black, "★"
 	}
-	drawButton(image.Rect(winW-pad-2*btn, 0, winW-pad-btn, h), starLabel, tb.star, starMat)
-	drawButton(image.Rect(winW-pad-btn, 0, winW-pad, h), "≡", tb.menu, black)
+	drawButton(image.Rect(winW-pad-2*btn, 0, winW-pad-btn, h), starLabel, tb.star, starMat, 0)
+	drawButton(image.Rect(winW-pad-btn, 0, winW-pad, h), "≡", tb.menu, black, 0)
 
-	// URL field: a white box with the editor inside.
+	// URL field: a white box (gray while loading) with the editor inside.
+	fieldBG := barField
+	urlTextM := textM
+	if loading {
+		fieldBG = barFieldLoading
+		urlTextM = colorMaterial(gtx.Ops, barLoadingText)
+	}
 	field := image.Rect(pad+2*btn+pad, pad, winW-pad-2*btn-pad, h-pad)
 	paint.FillShape(gtx.Ops, barBorder, clip.Rect(field).Op())
-	paint.FillShape(gtx.Ops, barField, clip.Rect(field.Inset(1)).Op())
+	paint.FillShape(gtx.Ops, fieldBG, clip.Rect(field.Inset(1)).Op())
 	{
 		inner := field.Inset(gtx.Dp(unit.Dp(6)))
 		cs := clip.Rect(inner).Push(gtx.Ops)
 		off := op.Offset(inner.Min).Push(gtx.Ops)
 		g := gtx
 		g.Constraints = layout.Exact(inner.Size())
-		tb.urlEd.Layout(g, sh, font.Font{}, unit.Sp(14), textM, selectM)
+		tb.urlEd.Layout(g, sh, font.Font{}, unit.Sp(14), urlTextM, selectM)
 		off.Pop()
 		cs.Pop()
 	}
