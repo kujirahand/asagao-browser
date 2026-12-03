@@ -142,7 +142,7 @@ func (l *layouter) paginate(bottom float64) []*Page {
 		case pText:
 			k := pageOf(p.y)
 			pages[k].Items = append(pages[k].Items, TextItem{Text: p.text, X: p.x, Y: p.y + off(k), Size: p.size,
-				Bold: p.bold, Italic: p.italic, Face: p.face, Color: p.color, Underline: p.underline, Control: p.node, Source: src})
+				Bold: p.bold, Italic: p.italic, Face: p.face, Color: p.color, Underline: p.underline, LineThrough: p.strike, Control: p.node, Source: src})
 		case pImage:
 			k := pageOf(p.y)
 			pages[k].Items = append(pages[k].Items, ImageItem{Src: p.src, Dir: p.dir, X: p.x, Y: p.y + off(k), W: p.w, H: p.h, Source: src})

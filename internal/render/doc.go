@@ -121,6 +121,13 @@ func (r *renderer) item(pg *pdf.Page, it layout.Item) error {
 			pg.SetStrokeColorAlpha(it.Color.R, it.Color.G, it.Color.B, it.Color.Alpha())
 			pg.DrawLine(it.X, y, it.X+width, y, thickness)
 		}
+		if it.LineThrough {
+			width := face.Measure(it.Text, it.Size)
+			thickness := max(it.Size/18, 0.5)
+			y := it.Y - it.Size*0.35
+			pg.SetStrokeColorAlpha(it.Color.R, it.Color.G, it.Color.B, it.Color.Alpha())
+			pg.DrawLine(it.X, y, it.X+width, y, thickness)
+		}
 	case layout.RectItem:
 		if it.Fill != nil {
 			pg.SetFillColorAlpha(it.Fill.R, it.Fill.G, it.Fill.B, it.Fill.Alpha())

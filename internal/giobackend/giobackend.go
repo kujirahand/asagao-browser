@@ -875,6 +875,11 @@ func (b *builder) textItem(ops *op.Ops, it layout.TextItem) {
 		th := max(it.Size/18, 0.5)
 		b.fillRect(ops, it.X, it.Y+it.Size*0.12, w, th, col)
 	}
+	if it.LineThrough {
+		w := penX - it.X
+		th := max(it.Size/18, 0.5)
+		b.fillRect(ops, it.X, it.Y-it.Size*0.35, w, th, col)
+	}
 }
 
 // emojiGlyph draws a color emoji bitmap with its pen position at (x, baseline)

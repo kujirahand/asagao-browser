@@ -300,6 +300,12 @@ func (r *renderer) text(it layout.TextItem) {
 		y := it.Y + it.Size*0.12
 		r.line(layout.LineItem{X1: it.X, Y1: y, X2: it.X + width, Y2: y, LineWidth: thickness, Color: it.Color})
 	}
+	if it.LineThrough {
+		width := face.Measure(it.Text, it.Size)
+		thickness := max(it.Size/18, 0.5)
+		y := it.Y - it.Size*0.35
+		r.line(layout.LineItem{X1: it.X, Y1: y, X2: it.X + width, Y2: y, LineWidth: thickness, Color: it.Color})
+	}
 }
 
 // sane maps NaN to 0 and clamps v so it converts to int safely.

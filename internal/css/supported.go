@@ -26,6 +26,27 @@ func oneOf(values ...string) valueCheck {
 		return false
 	}
 }
+
+// decorationValue accepts the text-decoration values the engine
+// honors: none on its own, or any combination of underline and
+// line-through.
+func decorationValue(v string) bool {
+	parts := strings.Fields(v)
+	if len(parts) == 0 {
+		return false
+	}
+	for _, p := range parts {
+		switch p {
+		case "none":
+			return len(parts) == 1
+		case "underline", "line-through":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func length(v string) bool      { _, ok := ParseLength(v); return ok }
 func color(v string) bool       { _, ok := ParseColor(v); return ok }
 func box(v string) bool         { _, ok := parseBoxLengths(v); return ok }
@@ -88,7 +109,7 @@ var supported = func() map[string]valueCheck {
 		"background-repeat":   backgroundRepeatValue,
 		"background-position": backgroundPositionValue,
 		"background-size":     backgroundSizeValue,
-		"text-align":          oneOf("left", "right", "center", "start", "end"), "text-decoration": oneOf("none", "underline"), "text-decoration-line": oneOf("none", "underline"),
+		"text-align":          oneOf("left", "right", "center", "start", "end"), "text-decoration": decorationValue, "text-decoration-line": decorationValue,
 		"line-height": func(v string) bool { return v == "normal" || nonnegative(v) }, "margin": box, "padding": box,
 		"width": func(v string) bool { return v == "auto" || nonnegative(v) }, "height": func(v string) bool {
 			if v == "auto" {
