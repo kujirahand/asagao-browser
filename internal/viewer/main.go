@@ -984,8 +984,7 @@ func run(w *app.Window, first loadedPage) error {
 			// スクロールバーのドラッグ・クリックを list.Layout より先に反映する (Issue #139)。
 			sb.poll(gtx, doc, &list.Position, winW, viewH, barPx, fullSize)
 			off := op.Offset(image.Pt(padPx, barPx+padPx)).Push(gtx.Ops)
-			gtx.Constraints.Max.X = winW
-			gtx.Constraints.Max.Y = viewH
+			gtx.Constraints = pageAreaConstraints(winW, viewH)
 			controls := op.Record(gtx.Ops)
 			dims := list.Layout(gtx, len(doc.Pages), func(gtx layout.Context, i int) layout.Dimensions {
 				page := doc.Pages[i]
@@ -1033,6 +1032,14 @@ func run(w *app.Window, first loadedPage) error {
 
 // Draw the page content beneath the interactive controls, using the final
 // position after Gio has clamped scrolling and determined the visible pages.
+// pageAreaConstraints はページ一覧の制約を返します。Min も余白を引いた
+// 大きさにする必要があります。Min がウィンドウ全体のままだと list.Layout の
+// 返す寸法がそこまで広げられ、ページ本体（drawVisiblePages）と入力部品が
+// 別の倍率になって、下へ行くほど部品がずれます (Issue #256)。
+func pageAreaConstraints(winW, viewH int) layout.Constraints {
+	return layout.Exact(image.Pt(max(winW, 0), max(viewH, 0)))
+}
+
 func drawVisiblePages(ops *op.Ops, doc *giobackend.Document, pos layout.Position, viewport image.Point) {
 	if viewport.X <= 0 || viewport.Y <= 0 {
 		return
