@@ -26,6 +26,18 @@ type corsFetchRequest struct {
 	Pass         string
 	HasAuth      bool
 	Credentialed bool
+	// Credentials is the request's credentials mode; it decides, per
+	// hop, whether the cookie jar is used at all (Issue #245).
+	Credentials credentialsMode
+}
+
+// credentialsModeForFlag maps the boolean withCredentials flag of XHR
+// and EventSource onto a credentials mode.
+func credentialsModeForFlag(credentialed bool) credentialsMode {
+	if credentialed {
+		return credentialsInclude
+	}
+	return credentialsSameOrigin
 }
 
 // executeCORSRequest performs r like executeXHR, but enforces CORS:
@@ -49,6 +61,11 @@ func executeCORSRequest(ctx context.Context, client *http.Client, r corsFetchReq
 	// redirect drops the body, Content-Type goes with it.
 	hdrs := r.Headers
 	noRedirectClient := corsNoRedirectClient(client)
+	// noJarClient is used for hops the credentials mode does not cover:
+	// without a jar the hop neither sends cookies nor stores the
+	// response's Set-Cookie headers (Issue #245).
+	noJarClient := corsNoRedirectClient(client)
+	noJarClient.Jar = nil
 	// preflighted records the origins already cleared by a preflight,
 	// so each new cross-origin destination is checked exactly once.
 	preflighted := map[string]bool{}
@@ -82,7 +99,11 @@ func executeCORSRequest(ctx context.Context, client *http.Client, r corsFetchReq
 			req.SetBasicAuth(r.User, r.Pass)
 		}
 
-		resp, err := noRedirectClient.Do(req)
+		hopClient := noRedirectClient
+		if !r.Credentials.allowsCookies(r.Doc, currentURL) {
+			hopClient = noJarClient
+		}
+		resp, err := hopClient.Do(req)
 		if err != nil {
 			return corsErrorResult(ctx, err)
 		}

@@ -124,6 +124,19 @@ func (rd *jsRequestData) credentialed() bool {
 	return rd.credentialsMode() == "include"
 }
 
+// credentialsModeValue maps the credentials mode string onto the
+// credentialsMode used by the CORS request runner.
+func (rd *jsRequestData) credentialsModeValue() credentialsMode {
+	switch rd.credentialsMode() {
+	case "omit":
+		return credentialsOmit
+	case "include":
+		return credentialsInclude
+	default:
+		return credentialsSameOrigin
+	}
+}
+
 func (s *gojaSession) installFetchTypes() {
 	vm := s.vm
 	if s.signals == nil {

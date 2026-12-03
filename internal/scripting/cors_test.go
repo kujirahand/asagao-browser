@@ -200,3 +200,25 @@ func TestCORSCheckPreflightMethodCaseSensitive(t *testing.T) {
 		t.Error("lowercase Access-Control-Allow-Methods entry matched PUT")
 	}
 }
+
+func TestCredentialsModeAllowsCookies(t *testing.T) {
+	doc, _ := url.Parse("https://example.com/page")
+	same, _ := url.Parse("https://example.com/data")
+	cross, _ := url.Parse("https://other.example/data")
+	for _, tc := range []struct {
+		mode   credentialsMode
+		target *url.URL
+		want   bool
+	}{
+		{credentialsInclude, same, true},
+		{credentialsInclude, cross, true},
+		{credentialsOmit, same, false},
+		{credentialsOmit, cross, false},
+		{credentialsSameOrigin, same, true},
+		{credentialsSameOrigin, cross, false},
+	} {
+		if got := tc.mode.allowsCookies(doc, tc.target); got != tc.want {
+			t.Errorf("mode %d allowsCookies(%s) = %v, want %v", tc.mode, tc.target, got, tc.want)
+		}
+	}
+}
