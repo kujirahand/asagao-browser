@@ -16,6 +16,10 @@ const (
 // Style is the computed style of a node. FontSize is always in points
 // (UnitPT); other lengths are kept unresolved so layout can resolve them.
 type Style struct {
+	// vp is the viewport this style's document was computed against;
+	// the cascade-internal resolutions (font-size, line-height) use
+	// it. The zero value means DefaultViewport.
+	vp      Viewport
 	Display string
 	// Position is "static", "relative", "absolute" or "fixed". Inset
 	// holds the top/right/bottom/left offsets indexed by the Side
@@ -173,6 +177,7 @@ func inheritFrom(p *Style) *Style {
 	s.LineHeight = p.LineHeight
 	s.LineHeightPt = p.LineHeightPt
 	s.customs = p.customs
+	s.vp = p.vp
 	return s
 }
 
@@ -448,7 +453,7 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 				return
 			}
 		}
-		s.FontSize = Length{Value: l.Resolve(parentFontSize, RootFontSize, parentFontSize), Unit: UnitPT}
+		s.FontSize = Length{Value: l.ResolveVP(s.viewport(), parentFontSize, RootFontSize, parentFontSize), Unit: UnitPT}
 	case "font":
 		s.applyFont(val, parentFontSize)
 	case "font-weight":
@@ -1045,10 +1050,19 @@ func (s *Style) applySide(prop, val string) {
 }
 
 // finish resolves values that depend on the final font size or color.
+// viewport returns the viewport this style resolves against,
+// defaulting to DefaultViewport for styles built outside a cascade.
+func (s *Style) viewport() Viewport {
+	if s.vp == (Viewport{}) {
+		return DefaultViewport()
+	}
+	return s.vp
+}
+
 func (s *Style) finish() {
 	if s.lhLen != nil {
 		fs := s.FontSize.Value
-		s.LineHeightPt = s.lhLen.Resolve(fs, RootFontSize, fs)
+		s.LineHeightPt = s.lhLen.ResolveVP(s.viewport(), fs, RootFontSize, fs)
 		s.LineHeight = 0
 		s.lhLen = nil
 	}

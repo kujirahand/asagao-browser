@@ -12,12 +12,24 @@ import (
 type Computed struct {
 	styles  map[*dom.Node]*Style
 	origins map[*dom.Node]map[string]DeclOrigin
+	// viewport is the size viewport units resolve against for this
+	// document, derived from ComputeOptions.Media.
+	viewport Viewport
 	// Page is the merged unnamed @page rule from the author stylesheets.
 	Page Page
 	// FontFaces are the @font-face rules of the author stylesheets. They
 	// are recorded but not loaded: the engine keeps using its normal font
 	// selection for the family names.
 	FontFaces []FontFace
+}
+
+// Viewport returns the viewport this document's styles were
+// computed against; layout resolves viewport units with it.
+func (c *Computed) Viewport() Viewport {
+	if c == nil || (c.viewport == Viewport{}) {
+		return DefaultViewport()
+	}
+	return c.viewport
 }
 
 // Style returns the computed style of n. Nodes outside the computed tree get
@@ -174,13 +186,10 @@ type ComputeOptions struct {
 // @media blocks are evaluated against it.
 func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opts ComputeOptions) *Computed {
 	c := &Computed{
-		styles:  map[*dom.Node]*Style{},
-		origins: map[*dom.Node]map[string]DeclOrigin{},
+		styles:   map[*dom.Node]*Style{},
+		origins:  map[*dom.Node]map[string]DeclOrigin{},
+		viewport: ViewportFromMedia(opts.Media),
 	}
-	// Viewport units resolve against the media environment. This is a
-	// package-level setting, so the library conversion path uses whatever
-	// Media its caller passes (DefaultMedia for ComputeStylesW).
-	SetViewport(opts.Media.Width, opts.Media.Height)
 	var author []rule
 	st := newSheetState()
 	for i, sh := range sheets {
@@ -196,6 +205,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 	}
 	c.FontFaces = st.fontFaces
 	root := defaultStyle()
+	root.vp = c.viewport
 	root.finish()
 	var walk func(n *dom.Node, parent *Style)
 	walk = func(n *dom.Node, parent *Style) {

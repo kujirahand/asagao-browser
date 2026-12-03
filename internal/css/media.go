@@ -120,7 +120,9 @@ func parseMediaQuery(s string) mediaQuery {
 
 // mediaPx converts a media query length to CSS pixels. em and rem use
 // the initial font size, 16px (12pt); Resolve returns points, so the
-// result is converted back.
+// result is converted back. Conditions are parsed before they are
+// matched against an environment, so viewport units here resolve
+// against the default viewport.
 func mediaPx(l Length) float64 {
 	return l.Resolve(12, 12, 0) / 0.75
 }

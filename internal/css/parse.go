@@ -211,7 +211,7 @@ func parseSheetState(s string, w *warn.Collector, env *Media, baseLine int, st *
 			}
 			switch {
 			case isPlainPage(prelude):
-				page.merge(parsePageBody(body))
+				page.merge(parsePageBody(body, env))
 			case env != nil && kw == "@media":
 				if env.matches(parseMediaQueryList(rest)) {
 					nested(ctx)

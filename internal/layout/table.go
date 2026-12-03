@@ -85,7 +85,7 @@ func (l *layouter) collectRows(n *dom.Node, out *[]*trow, cw float64) {
 						if w.Unit == css.UnitPercent {
 							tc.pct = w.Value
 						} else {
-							tc.fixed = w.Resolve(ccs.FontSize.Value, css.RootFontSize, cw) + extra
+							tc.fixed = w.ResolveVP(l.vp, ccs.FontSize.Value, css.RootFontSize, cw) + extra
 						}
 					}
 					r.cells = append(r.cells, tc)
@@ -173,7 +173,7 @@ func (l *layouter) tableColWidths(n *dom.Node, fs, cw float64) (fixed, pct []flo
 			if w.Unit == css.UnitPercent {
 				p = w.Value
 			} else {
-				f = w.Resolve(st.FontSize.Value, css.RootFontSize, cw)
+				f = w.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, cw)
 			}
 		}
 		for i, span := 0, spanOf(node); i < span; i++ {
@@ -356,7 +356,7 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 	} else if widthOverride != nil {
 		tableW = max(*widthOverride+extras, extras)
 	} else {
-		tableW = max(st.Width.Resolve(fs, css.RootFontSize, cw), extras)
+		tableW = max(st.Width.ResolveVP(l.vp, fs, css.RootFontSize, cw), extras)
 	}
 	contentW := tableW - extras
 
@@ -469,7 +469,7 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 			// taller content still wins.
 			c.need = c.height
 			if h := c.st.Height; h != nil && !h.HasPercent() {
-				c.need = max(c.need, h.Resolve(c.st.FontSize.Value, css.RootFontSize, 0))
+				c.need = max(c.need, h.ResolveVP(l.vp, c.st.FontSize.Value, css.RootFontSize, 0))
 			}
 			if c.rowspan == 1 {
 				heights[i] = max(heights[i], c.need)
@@ -615,7 +615,7 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 		}
 	}
 	bottom := yy + bm.p[css.Bottom] + bm.b[css.Bottom]
-	rx, ry := boxRadii(st, tableW, bottom-top)
+	rx, ry := boxRadii(l.vp, st, tableW, bottom-top)
 	l.finishBackground(n, st, colorSlot, imageSlot, left, top, tableW, bottom-top, bm, rx, ry)
 	l.drawBorders(st, bm, left, top, tableW, bottom-top, rx, ry)
 	// page-break-inside: avoid keeps the table whole when it fits on one

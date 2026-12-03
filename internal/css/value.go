@@ -4,7 +4,6 @@ import (
 	"math"
 	"strconv"
 	"strings"
-	"sync"
 )
 
 // Unit is a CSS length unit.
@@ -24,7 +23,7 @@ const (
 	UnitPC   // pica, 12pt
 	UnitCH   // approximated as 0.5em
 	UnitEX   // approximated as 0.5em
-	UnitVW   // 1% of the viewport width (see SetViewport)
+	UnitVW   // 1% of the viewport width (see Viewport)
 	UnitVH   // 1% of the viewport height
 	UnitVMin // 1% of the smaller viewport dimension
 	UnitVMax // 1% of the larger viewport dimension
@@ -48,10 +47,14 @@ type MathFunc struct {
 
 // CalcTerms is a calc() expression folded into a linear form:
 // length = Pt + Em*fontSize + Rem*rootFontSize + Pct*percentBase/100 +
-// Vw*viewportWidth/100 + Vh*viewportHeight/100.
+// Vw*viewportWidth/100 + Vh*viewportHeight/100 +
+// VMin*min(viewportWidth, viewportHeight)/100 +
+// VMax*max(viewportWidth, viewportHeight)/100.
+// The viewport terms stay symbolic until resolution, so a parsed
+// calc() resolves correctly under any viewport shape.
 type CalcTerms struct {
-	Pt, Em, Rem, Pct float64
-	Vw, Vh           float64
+	Pt, Em, Rem, Pct   float64
+	Vw, Vh, VMin, VMax float64
 }
 
 var unitNames = map[string]Unit{
@@ -64,32 +67,31 @@ var unitNames = map[string]Unit{
 	"vmax": UnitVMax, "svmax": UnitVMax, "dvmax": UnitVMax, "lvmax": UnitVMax, "cqmax": UnitVMax,
 }
 
-// The viewport that vw, vh, vmin and vmax resolve against, in points. It is
-// set by ComputeStylesOpts from ComputeOptions.Media; the library conversion
-// path therefore uses DefaultMedia (or the page size its caller passes). A
-// package-level value keeps Length.Resolve's signature unchanged.
-var viewportMu sync.RWMutex
-var viewportW, viewportH = DefaultMedia().Width * 0.75, DefaultMedia().Height * 0.75
-
-// SetViewport sets the viewport size, in CSS pixels, used by viewport
-// units. A non-positive dimension keeps the default.
-func SetViewport(widthPx, heightPx float64) {
-	d := DefaultMedia()
-	if !(widthPx > 0) {
-		widthPx = d.Width
-	}
-	if !(heightPx > 0) {
-		heightPx = d.Height
-	}
-	viewportMu.Lock()
-	viewportW, viewportH = widthPx*0.75, heightPx*0.75
-	viewportMu.Unlock()
+// Viewport is the size that vw, vh, vmin and vmax resolve against,
+// in points. It travels with the computation — ComputeStylesOpts
+// derives it from ComputeOptions.Media and the resulting Computed
+// carries it to layout — so parallel conversions of differently
+// sized documents never see each other's viewport.
+type Viewport struct {
+	W, H float64
 }
 
-func viewportSize() (w, h float64) {
-	viewportMu.RLock()
-	defer viewportMu.RUnlock()
-	return viewportW, viewportH
+// ViewportFromMedia converts a Media (CSS pixels) to a Viewport
+// (points). A non-positive dimension falls back to DefaultMedia's.
+func ViewportFromMedia(m Media) Viewport {
+	d := DefaultMedia()
+	if !(m.Width > 0) {
+		m.Width = d.Width
+	}
+	if !(m.Height > 0) {
+		m.Height = d.Height
+	}
+	return Viewport{W: m.Width * 0.75, H: m.Height * 0.75}
+}
+
+// DefaultViewport returns the viewport of DefaultMedia.
+func DefaultViewport() Viewport {
+	return ViewportFromMedia(DefaultMedia())
 }
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
@@ -168,29 +170,36 @@ func (l Length) DefinitelyNegative() bool {
 		return l.Value < 0
 	}
 	c := l.Calc
-	return c.Pt <= 0 && c.Em <= 0 && c.Rem <= 0 && c.Pct <= 0 && c.Vw <= 0 && c.Vh <= 0 &&
-		(c.Pt < 0 || c.Em < 0 || c.Rem < 0 || c.Pct < 0 || c.Vw < 0 || c.Vh < 0)
+	return c.Pt <= 0 && c.Em <= 0 && c.Rem <= 0 && c.Pct <= 0 && c.Vw <= 0 && c.Vh <= 0 && c.VMin <= 0 && c.VMax <= 0 &&
+		(c.Pt < 0 || c.Em < 0 || c.Rem < 0 || c.Pct < 0 || c.Vw < 0 || c.Vh < 0 || c.VMin < 0 || c.VMax < 0)
 }
 
+// Resolve converts l to points against DefaultViewport; see
+// ResolveVP for the general form.
 func (l Length) Resolve(fontSize, rootFontSize, percentBase float64) float64 {
+	return l.ResolveVP(DefaultViewport(), fontSize, rootFontSize, percentBase)
+}
+
+// ResolveVP converts l to points. fontSize and rootFontSize are in
+// points; percentBase is the reference size for percentages; vp is
+// the viewport the viewport units resolve against.
+func (l Length) ResolveVP(vp Viewport, fontSize, rootFontSize, percentBase float64) float64 {
 	switch l.Unit {
 	case UnitCalc:
 		if l.Calc == nil {
 			return 0
 		}
 		c := l.Calc
-		vw, vh := 0.0, 0.0
-		if c.Vw != 0 || c.Vh != 0 {
-			vw, vh = viewportSize()
-		}
-		return c.Pt + c.Em*fontSize + c.Rem*rootFontSize + c.Pct*percentBase/100 + c.Vw*vw/100 + c.Vh*vh/100
+		return c.Pt + c.Em*fontSize + c.Rem*rootFontSize + c.Pct*percentBase/100 +
+			c.Vw*vp.W/100 + c.Vh*vp.H/100 +
+			c.VMin*math.Min(vp.W, vp.H)/100 + c.VMax*math.Max(vp.W, vp.H)/100
 	case UnitMath:
 		if l.Fn == nil || len(l.Fn.Args) == 0 {
 			return 0
 		}
 		args := make([]float64, len(l.Fn.Args))
 		for i, a := range l.Fn.Args {
-			args[i] = a.Resolve(fontSize, rootFontSize, percentBase)
+			args[i] = a.ResolveVP(vp, fontSize, rootFontSize, percentBase)
 		}
 		switch l.Fn.Kind {
 		case "min":
@@ -216,17 +225,13 @@ func (l Length) Resolve(fontSize, rootFontSize, percentBase float64) float64 {
 	case UnitCH, UnitEX:
 		return l.Value * fontSize * 0.5
 	case UnitVW:
-		w, _ := viewportSize()
-		return l.Value * w / 100
+		return l.Value * vp.W / 100
 	case UnitVH:
-		_, h := viewportSize()
-		return l.Value * h / 100
+		return l.Value * vp.H / 100
 	case UnitVMin:
-		w, h := viewportSize()
-		return l.Value * math.Min(w, h) / 100
+		return l.Value * math.Min(vp.W, vp.H) / 100
 	case UnitVMax:
-		w, h := viewportSize()
-		return l.Value * math.Max(w, h) / 100
+		return l.Value * math.Max(vp.W, vp.H) / 100
 	case UnitEM:
 		return l.Value * fontSize
 	case UnitREM:
@@ -322,7 +327,7 @@ type calcVal struct {
 func (a calcVal) scale(k float64) calcVal {
 	return calcVal{isNum: a.isNum, n: a.n * k, t: CalcTerms{
 		Pt: a.t.Pt * k, Em: a.t.Em * k, Rem: a.t.Rem * k, Pct: a.t.Pct * k,
-		Vw: a.t.Vw * k, Vh: a.t.Vh * k,
+		Vw: a.t.Vw * k, Vh: a.t.Vh * k, VMin: a.t.VMin * k, VMax: a.t.VMax * k,
 	}}
 }
 
@@ -391,6 +396,8 @@ func (p *calcParser) expr() (calcVal, bool) {
 		a.t.Pct += b.t.Pct
 		a.t.Vw += b.t.Vw
 		a.t.Vh += b.t.Vh
+		a.t.VMin += b.t.VMin
+		a.t.VMax += b.t.VMax
 	}
 }
 
@@ -524,25 +531,19 @@ func (p *calcParser) number() (calcVal, bool) {
 	case "pc":
 		return calcVal{t: CalcTerms{Pt: v * 12}}, true
 	}
-	// Viewport units. vmin and vmax are not linear in the viewport, so they
-	// are picked at parse time from the current viewport shape.
+	// Viewport units stay symbolic terms; vmin and vmax pick their
+	// dimension at resolution time, not from the viewport shape that
+	// happens to be current while parsing.
 	if u, ok := unitNames[unit]; ok {
-		w, h := viewportSize()
 		switch u {
 		case UnitVW:
 			return calcVal{t: CalcTerms{Vw: v}}, true
 		case UnitVH:
 			return calcVal{t: CalcTerms{Vh: v}}, true
 		case UnitVMin:
-			if w <= h {
-				return calcVal{t: CalcTerms{Vw: v}}, true
-			}
-			return calcVal{t: CalcTerms{Vh: v}}, true
+			return calcVal{t: CalcTerms{VMin: v}}, true
 		case UnitVMax:
-			if w <= h {
-				return calcVal{t: CalcTerms{Vh: v}}, true
-			}
-			return calcVal{t: CalcTerms{Vw: v}}, true
+			return calcVal{t: CalcTerms{VMax: v}}, true
 		}
 	}
 	return calcVal{}, false

@@ -509,8 +509,8 @@ func (l *layouter) nodeImageBox(st *css.Style, n *dom.Node, src string, cw float
 func (l *layouter) sizeImage(st *css.Style, path string, iw, ih int, cw float64) *imgBox {
 	w, h := float64(iw)*0.75, float64(ih)*0.75
 	fs := st.FontSize.Value
-	nw, haveW := usedLength(st.Width, fs, cw, true)
-	nh, haveH := usedLength(st.Height, fs, 0, false)
+	nw, haveW := usedLength(l.vp, st.Width, fs, cw, true)
+	nh, haveH := usedLength(l.vp, st.Height, fs, 0, false)
 	switch {
 	case haveW && haveH:
 		w, h = nw, nh
@@ -527,11 +527,11 @@ func (l *layouter) sizeImage(st *css.Style, path string, iw, ih int, cw float64)
 // usedLength resolves l when it is a usable size. Percentages are usable
 // only when allowPercent is set: width refers to the containing block, and
 // height does not.
-func usedLength(l *css.Length, fontSize, percentBase float64, allowPercent bool) (float64, bool) {
+func usedLength(vp css.Viewport, l *css.Length, fontSize, percentBase float64, allowPercent bool) (float64, bool) {
 	if l == nil || (l.HasPercent() && !allowPercent) {
 		return 0, false
 	}
-	v := l.Resolve(fontSize, css.RootFontSize, percentBase)
+	v := l.ResolveVP(vp, fontSize, css.RootFontSize, percentBase)
 	if v <= 0 {
 		return 0, false
 	}
@@ -808,7 +808,7 @@ func (l *layouter) verticalAlign(st, pst *css.Style) (float64, string) {
 	if st.VerticalAlignLen != nil {
 		a, d := l.metrics(st)
 		// A percentage is relative to the element's own line-height.
-		return st.VerticalAlignLen.Resolve(fs, css.RootFontSize, a+d), ""
+		return st.VerticalAlignLen.ResolveVP(l.vp, fs, css.RootFontSize, a+d), ""
 	}
 	switch st.VerticalAlign {
 	case "sub":
@@ -1219,10 +1219,10 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 		bm := l.boxMetrics(cs, cw)
 		if c.Tag == "iframe" {
 			// The box is as wide as it is drawn (see iframe).
-			w, _ := iframeSize(cs, cw)
+			w, _ := iframeSize(l.vp, cs, cw)
 			a, b = w, w
 		} else if cs.Width != nil && !cs.Width.HasPercent() {
-			w := cs.Width.Resolve(cs.FontSize.Value, css.RootFontSize, cw)
+			w := cs.Width.ResolveVP(l.vp, cs.FontSize.Value, css.RootFontSize, cw)
 			a, b = w, w
 		}
 		e := bm.hExtra() + bm.m[css.Left] + bm.m[css.Right]

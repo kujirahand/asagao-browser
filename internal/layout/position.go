@@ -169,16 +169,16 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 	hasTop := p.st.Inset[css.Top] != nil
 	hasBottom := p.st.Inset[css.Bottom] != nil
 	if hasLeft {
-		left = p.st.Inset[css.Left].Resolve(fs, css.RootFontSize, ctx.w)
+		left = p.st.Inset[css.Left].ResolveVP(l.vp, fs, css.RootFontSize, ctx.w)
 	}
 	if hasRight {
-		right = p.st.Inset[css.Right].Resolve(fs, css.RootFontSize, ctx.w)
+		right = p.st.Inset[css.Right].ResolveVP(l.vp, fs, css.RootFontSize, ctx.w)
 	}
 	if hasTop {
-		top = p.st.Inset[css.Top].Resolve(fs, css.RootFontSize, ctx.h)
+		top = p.st.Inset[css.Top].ResolveVP(l.vp, fs, css.RootFontSize, ctx.h)
 	}
 	if hasBottom {
-		bottom = p.st.Inset[css.Bottom].Resolve(fs, css.RootFontSize, ctx.h)
+		bottom = p.st.Inset[css.Bottom].ResolveVP(l.vp, fs, css.RootFontSize, ctx.h)
 	}
 
 	// The width follows the block rules, except that left+right with an
@@ -188,7 +188,7 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 	var contentW float64
 	switch {
 	case p.st.Width != nil:
-		contentW = p.st.Width.Resolve(fs, css.RootFontSize, ctx.w)
+		contentW = p.st.Width.ResolveVP(l.vp, fs, css.RootFontSize, ctx.w)
 	case hasLeft && hasRight:
 		contentW = ctx.w - left - right - bm.m[css.Left] - bm.m[css.Right] - bm.hExtra()
 	default:
@@ -210,7 +210,7 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 	// box, so taller content still wins.
 	var heightOverride *float64
 	if p.st.Height != nil {
-		h := p.st.Height.Resolve(fs, css.RootFontSize, ctx.h) +
+		h := p.st.Height.ResolveVP(l.vp, fs, css.RootFontSize, ctx.h) +
 			bm.p[css.Top] + bm.p[css.Bottom] +
 			bm.b[css.Top] + bm.b[css.Bottom]
 		heightOverride = &h
@@ -291,15 +291,15 @@ func (l *layouter) relativeShift(st *css.Style, cw float64) (dx, dy float64) {
 	fs := st.FontSize.Value
 	switch {
 	case st.Inset[css.Left] != nil:
-		dx = st.Inset[css.Left].Resolve(fs, css.RootFontSize, cw)
+		dx = st.Inset[css.Left].ResolveVP(l.vp, fs, css.RootFontSize, cw)
 	case st.Inset[css.Right] != nil:
-		dx = -st.Inset[css.Right].Resolve(fs, css.RootFontSize, cw)
+		dx = -st.Inset[css.Right].ResolveVP(l.vp, fs, css.RootFontSize, cw)
 	}
 	switch {
 	case st.Inset[css.Top] != nil:
-		dy = st.Inset[css.Top].Resolve(fs, css.RootFontSize, 0)
+		dy = st.Inset[css.Top].ResolveVP(l.vp, fs, css.RootFontSize, 0)
 	case st.Inset[css.Bottom] != nil:
-		dy = -st.Inset[css.Bottom].Resolve(fs, css.RootFontSize, 0)
+		dy = -st.Inset[css.Bottom].ResolveVP(l.vp, fs, css.RootFontSize, 0)
 	}
 	return dx, dy
 }

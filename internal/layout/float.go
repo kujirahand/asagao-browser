@@ -153,7 +153,7 @@ func (l *layouter) placeFloatHref(n *dom.Node, st *css.Style, x, y, cw float64, 
 		outerW = contentW + margins
 	case st.Display == "table":
 		if st.Width != nil {
-			tw := max(st.Width.Resolve(fs, css.RootFontSize, cw), bm.hExtra())
+			tw := max(st.Width.ResolveVP(l.vp, fs, css.RootFontSize, cw), bm.hExtra())
 			w := css.Length{Value: tw, Unit: css.UnitPT}
 			resolved.Width = &w
 			outerW = tw + margins
@@ -164,7 +164,7 @@ func (l *layouter) placeFloatHref(n *dom.Node, st *css.Style, x, y, cw float64, 
 			outerW = contentW + bm.hExtra() + margins
 		}
 	case st.Width != nil:
-		contentW = max(st.Width.Resolve(fs, css.RootFontSize, cw), 0)
+		contentW = max(st.Width.ResolveVP(l.vp, fs, css.RootFontSize, cw), 0)
 		w := css.Length{Value: contentW, Unit: css.UnitPT}
 		resolved.Width = &w
 		outerW = contentW + bm.hExtra() + margins

@@ -251,7 +251,7 @@ func Layout(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, opt Op
 		}
 		pages = []*Page{page}
 	} else {
-		l := &layouter{styles: styles, fonts: fonts, opt: opt, imgs: map[string]*imgInfo{}}
+		l := &layouter{styles: styles, fonts: fonts, opt: opt, imgs: map[string]*imgInfo{}, vp: styles.Viewport()}
 		cw := opt.PageWidth - opt.MarginLeft - opt.MarginRight
 		l.rootPosCtx() // the initial containing block for positioned elements
 		bottom := l.block(doc.Body, styles.Style(doc.Body), opt.MarginLeft, 0, cw)
