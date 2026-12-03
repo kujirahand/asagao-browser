@@ -106,25 +106,42 @@ type seg struct {
 	marker *marker
 }
 
-// rubyParts is the collected content of one <ruby> element: the base
-// text and the annotation (<rt>) text, as inline segments. <rp>
-// fallback parentheses are dropped (this engine renders ruby).
+// rubyParts is the collected content of one <ruby> element: a list of
+// base/annotation segment pairs (Issue #185). A plain
+// <ruby>base<rt>anno</ruby> yields one pair; <rb> segmentation,
+// interleaved base/<rt> runs, and an <rbc>/<rtc> pair yield one pair
+// per segment, each annotation centered over its own base segment.
+// <rp> fallback parentheses are dropped (this engine renders ruby).
 type rubyParts struct {
+	pairs []rubyPair
+}
+
+// rubyPair is one base segment and the annotation belonging to it.
+// Either side may be empty (a base without an annotation, or an
+// annotation whose base segment is missing).
+type rubyPair struct {
 	base, anno []seg
 }
 
 // rubyBox is a measured ruby unit, laid out as one unbreakable cell:
-// the annotation sits above the base text, both centered on the
-// wider of the two.
+// each segment's annotation sits above its base segment, both
+// centered on the wider of the two, and the segments sit side by
+// side sharing one annotation baseline.
 type rubyBox struct {
+	segs     []rubySegBox
+	w        float64 // sum of the segment widths
+	asc      float64 // base ascent + the annotation's line height
+	desc     float64 // base descent
+	baseAsc  float64 // ascent of the base text alone (max over segments)
+	annoDesc float64 // descent of the annotation text alone (max over segments)
+}
+
+// rubySegBox is one measured base/annotation segment of a rubyBox.
+type rubySegBox struct {
 	base, anno []cellr
 	baseW      float64
 	annoW      float64
 	w          float64 // max(baseW, annoW)
-	asc        float64 // base ascent + the annotation's line height
-	desc       float64 // base descent
-	baseAsc    float64 // ascent of the base text alone
-	annoDesc   float64 // descent of the annotation text alone
 }
 
 type imgBox struct {
@@ -317,34 +334,125 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string
 	}
 }
 
+// rubyChunk is one ordered run of base or annotation segments found
+// while scanning a <ruby> element's children, before pairing.
+type rubyChunk struct {
+	anno bool
+	segs []seg
+}
+
 // collectRuby gathers the base and annotation segments of a <ruby>
-// element. Direct <rt> children (and <rt> inside <rtc>) form the
-// annotation; <rp> fallback content is dropped; everything else,
-// including <rbc> content, is base text.
+// element and pairs them into segments (Issue #185). Scanning rules:
+//   - <rp> fallback content is dropped (this engine renders ruby).
+//   - Each <rb> starts a new base segment; other base content
+//     (including <rbc> content) continues the current base segment,
+//     and base content after an annotation starts a new segment.
+//   - Each <rt> starts a new annotation segment; <rt> inside <rtc>
+//     does the same.
+//
+// Pairing rules: an annotation goes to the earliest segment that has
+// a base and no annotation yet, so interleaved base/<rt> runs and an
+// <rbc> followed by an <rtc> both pair in order. When there is only
+// one segment, extra annotations join it (a group annotation split
+// over several <rt> elements); with several segments, an annotation
+// beyond the last base segment forms its own segment with an empty
+// base.
 func (l *layouter) collectRuby(n *dom.Node, st *css.Style, bg *css.Color, href string, linkNode *dom.Node, id string, shift float64) *rubyParts {
-	parts := &rubyParts{}
+	var chunks []rubyChunk
+	baseChunk := func(newSeg bool) *[]seg {
+		if !newSeg && len(chunks) > 0 && !chunks[len(chunks)-1].anno {
+			return &chunks[len(chunks)-1].segs
+		}
+		chunks = append(chunks, rubyChunk{})
+		return &chunks[len(chunks)-1].segs
+	}
+	annoChunk := func() *[]seg {
+		chunks = append(chunks, rubyChunk{anno: true})
+		return &chunks[len(chunks)-1].segs
+	}
 	// top/bottom alignment is not carried into ruby parts (valign "").
+	collect := func(node *dom.Node, out *[]seg) {
+		l.collectBg(node, out, bg, href, linkNode, id, shift, "", 0, 0, 0, st)
+	}
 	for _, c := range n.Children {
 		switch c.Tag {
 		case "rp":
 			// Fallback parentheses: not rendered when ruby is supported.
 		case "rt":
-			l.collectBg(c, &parts.anno, bg, href, linkNode, id, shift, "", 0, 0, 0, st)
+			collect(c, annoChunk())
 		case "rtc":
 			for _, g := range c.Children {
 				if g.Tag == "rt" {
-					l.collectBg(g, &parts.anno, bg, href, linkNode, id, shift, "", 0, 0, 0, st)
+					collect(g, annoChunk())
 				}
 			}
 		case "rbc":
 			for _, g := range c.Children {
-				l.collectBg(g, &parts.base, bg, href, linkNode, id, shift, "", 0, 0, 0, st)
+				if g.Tag == "rb" {
+					collect(g, baseChunk(true))
+				} else {
+					collect(g, baseChunk(false))
+				}
 			}
+		case "rb":
+			collect(c, baseChunk(true))
 		default:
-			l.collectBg(c, &parts.base, bg, href, linkNode, id, shift, "", 0, 0, 0, st)
+			collect(c, baseChunk(false))
 		}
 	}
+	parts := &rubyParts{}
+	for _, ch := range chunks {
+		// Whitespace-only runs (the formatting between elements) do
+		// not form a segment of their own; rubyCells trims them away,
+		// and keeping one would steal the pairing of the next
+		// annotation.
+		if !rubySegsHaveContent(ch.segs) {
+			continue
+		}
+		if !ch.anno {
+			parts.pairs = append(parts.pairs, rubyPair{base: ch.segs})
+			continue
+		}
+		placed := false
+		for i := range parts.pairs {
+			if parts.pairs[i].anno == nil {
+				parts.pairs[i].anno = ch.segs
+				placed = true
+				break
+			}
+		}
+		if placed {
+			continue
+		}
+		if len(parts.pairs) == 1 {
+			parts.pairs[0].anno = append(parts.pairs[0].anno, ch.segs...)
+		} else {
+			parts.pairs = append(parts.pairs, rubyPair{anno: ch.segs})
+		}
+	}
+	if len(parts.pairs) == 0 {
+		parts.pairs = []rubyPair{{}}
+	}
 	return parts
+}
+
+// rubySegsHaveContent reports whether a ruby segment's segments
+// produce anything visible: a non-space rune, an image, a nested
+// ruby, or a form control.
+func rubySegsHaveContent(segs []seg) bool {
+	for _, s := range segs {
+		switch s.kind {
+		case segText:
+			for _, r := range s.text {
+				if !isSpace(r) {
+					return true
+				}
+			}
+		case segImg, segRuby, segCtrl:
+			return true
+		}
+	}
+	return false
 }
 
 // imageReadCount counts loadImage load attempts on a cache miss: a data
@@ -670,7 +778,8 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 // rubyCells converts ruby base or annotation segments to cells.
 // Whitespace is collapsed and trimmed: a ruby unit is measured and
 // drawn as one piece, so edge spaces would only offset the centering.
-// A nested ruby flattens to its base text; form controls are dropped.
+// A nested ruby becomes a cell holding its own rubyBox, so its
+// annotation is drawn too (Issue #185); form controls are dropped.
 func (l *layouter) rubyCells(segs []seg) []cellr {
 	var out []cellr
 	for _, s := range segs {
@@ -686,7 +795,9 @@ func (l *layouter) rubyCells(segs []seg) []cellr {
 				out = append(out, cellr{r: r, st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, label: s.label, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 			}
 		case segRuby:
-			out = append(out, l.rubyCells(s.ruby.base)...)
+			if box := l.rubyBoxOf(s.ruby); box != nil {
+				out = append(out, cellr{r: objChar, st: s.st, ruby: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
+			}
 		case segBr, segSoft:
 			// A ruby unit cannot break; a forced break degrades to a space.
 			if len(out) > 0 && out[len(out)-1].r != ' ' {
@@ -704,36 +815,42 @@ func (l *layouter) rubyCells(segs []seg) []cellr {
 	return out
 }
 
-// rubyBoxOf measures the base and annotation cells of one ruby unit.
+// rubyBoxOf measures the base and annotation cells of one ruby unit,
+// segment by segment. The unit's ascent reserves room for the tallest
+// base and annotation across all segments, so every segment's
+// annotation shares one baseline.
 func (l *layouter) rubyBoxOf(p *rubyParts) *rubyBox {
 	if p == nil {
 		return nil
 	}
-	base := l.rubyCells(p.base)
-	anno := l.rubyCells(p.anno)
-	if len(base) == 0 && len(anno) == 0 {
-		return nil
-	}
-	box := &rubyBox{base: base, anno: anno}
-	for _, c := range base {
-		box.baseW += l.advance(c)
-		if c.img != nil {
-			box.baseAsc = max(box.baseAsc, c.img.h+c.shift)
-			box.desc = max(box.desc, max(0, -c.shift))
+	box := &rubyBox{}
+	var annoAsc float64
+	any := false
+	for _, pair := range p.pairs {
+		sg := rubySegBox{base: l.rubyCells(pair.base), anno: l.rubyCells(pair.anno)}
+		if len(sg.base) == 0 && len(sg.anno) == 0 {
 			continue
 		}
-		a, d := l.metrics(c.st)
-		box.baseAsc = max(box.baseAsc, a+max(0, c.shift))
-		box.desc = max(box.desc, d+max(0, -c.shift))
+		any = true
+		for _, c := range sg.base {
+			sg.baseW += l.advance(c)
+			a, d := l.cellExtent(&c)
+			box.baseAsc = max(box.baseAsc, a+max(0, c.shift))
+			box.desc = max(box.desc, d+max(0, -c.shift))
+		}
+		for _, c := range sg.anno {
+			sg.annoW += l.advance(c)
+			a, d := l.cellExtent(&c)
+			annoAsc = max(annoAsc, a+max(0, c.shift))
+			box.annoDesc = max(box.annoDesc, d+max(0, -c.shift))
+		}
+		sg.w = max(sg.baseW, sg.annoW)
+		box.w += sg.w
+		box.segs = append(box.segs, sg)
 	}
-	var annoAsc float64
-	for _, c := range anno {
-		box.annoW += l.advance(c)
-		a, d := l.metrics(c.st)
-		annoAsc = max(annoAsc, a+max(0, c.shift))
-		box.annoDesc = max(box.annoDesc, d+max(0, -c.shift))
+	if !any {
+		return nil
 	}
-	box.w = max(box.baseW, box.annoW)
 	box.asc = box.baseAsc + annoAsc + box.annoDesc
 	return box
 }
@@ -1056,14 +1173,8 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 		c := cells[i]
 		if c.ruby != nil {
 			rb := c.ruby
-			baseX := cx + (rb.w-rb.baseW)/2
-			l.emitTextRun(rb.base, baseX, baseline-c.shift)
-			l.emitCellMeta(rb.base, baseX, y, asc+desc)
-			if len(rb.anno) > 0 {
-				annoX := cx + (rb.w-rb.annoW)/2
-				l.emitTextRun(rb.anno, annoX, baseline-c.shift-rb.baseAsc-rb.annoDesc)
-				l.emitCellMeta(rb.anno, annoX, y, asc+desc)
-			}
+			l.emitRubyBox(rb, cx, baseline-c.shift)
+			l.emitRubyMeta(rb, cx, y, asc+desc)
 			cx += adv[i]
 			i++
 			continue
@@ -1154,6 +1265,43 @@ func (l *layouter) emitCellMeta(cells []cellr, x, y, h float64) {
 		lx += width
 		i = j
 	}
+	// A nested ruby cell's own segments carry their links, labels,
+	// and targets one level down.
+	nx := x
+	for _, c := range cells {
+		if c.ruby != nil {
+			l.emitRubyMeta(c.ruby, nx, y, h)
+		}
+		nx += l.advance(c)
+	}
+}
+
+// emitRubyBox draws every segment of a ruby unit whose base baseline
+// is baseline: each segment's base on the baseline and its annotation
+// centered above its own base segment, all annotations sharing the
+// unit's annotation baseline.
+func (l *layouter) emitRubyBox(rb *rubyBox, x, baseline float64) {
+	sx := x
+	for _, sg := range rb.segs {
+		l.emitTextRun(sg.base, sx+(sg.w-sg.baseW)/2, baseline)
+		if len(sg.anno) > 0 {
+			l.emitTextRun(sg.anno, sx+(sg.w-sg.annoW)/2, baseline-rb.baseAsc-rb.annoDesc)
+		}
+		sx += sg.w
+	}
+}
+
+// emitRubyMeta emits the link, label, and fragment-target prims of
+// every segment of a ruby unit starting at x. y and h are the line box.
+func (l *layouter) emitRubyMeta(rb *rubyBox, x, y, h float64) {
+	sx := x
+	for _, sg := range rb.segs {
+		l.emitCellMeta(sg.base, sx+(sg.w-sg.baseW)/2, y, h)
+		if len(sg.anno) > 0 {
+			l.emitCellMeta(sg.anno, sx+(sg.w-sg.annoW)/2, y, h)
+		}
+		sx += sg.w
+	}
 }
 
 // paintRunBg paints the inline backgrounds of a run of cells (a
@@ -1176,6 +1324,9 @@ func (l *layouter) paintRunBg(cells []cellr, x, baseline float64) {
 			if cells[j].img != nil {
 				rAsc = max(rAsc, cells[j].img.h+sh)
 				rDesc = max(rDesc, max(0, -sh))
+			} else if cells[j].ruby != nil {
+				rAsc = max(rAsc, cells[j].ruby.asc+max(0, sh))
+				rDesc = max(rDesc, cells[j].ruby.desc+max(0, -sh))
 			} else {
 				a, d := l.metrics(cells[j].st)
 				rAsc, rDesc = max(rAsc, a+max(0, sh)), max(rDesc, d+max(0, -sh))
@@ -1196,6 +1347,12 @@ func (l *layouter) emitTextRun(cells []cellr, x, baseline float64) {
 	cx := x
 	for i := 0; i < len(cells); {
 		c := cells[i]
+		if c.ruby != nil {
+			l.emitRubyBox(c.ruby, cx, baseline-c.shift)
+			cx += l.advance(c)
+			i++
+			continue
+		}
 		if c.img != nil {
 			l.emit(prim{kind: pImage, x: cx, y: baseline - c.shift - c.img.h, w: c.img.w, h: c.img.h, src: c.img.path, dir: c.img.dir, from: c.src})
 			cx += l.advance(c)
@@ -1206,7 +1363,7 @@ func (l *layouter) emitTextRun(cells []cellr, x, baseline float64) {
 		var w float64
 		j := i
 		face := l.faceForRune(c.st, runeOf(c.r))
-		for j < len(cells) && cells[j].img == nil && cells[j].st == c.st {
+		for j < len(cells) && cells[j].img == nil && cells[j].ruby == nil && cells[j].st == c.st {
 			r := runeOf(cells[j].r)
 			if j > i && l.faceForRune(c.st, r) != face {
 				break

@@ -195,7 +195,7 @@ An `iframe` that appears as a block-level child is drawn as an embedded document
 | `sub`, `sup` | smaller text (0.83em), baseline lowered / raised | Implemented with the user-agent rules `sub { vertical-align: sub }` and `sup { vertical-align: super }`; author CSS can override them (for example `sup { vertical-align: baseline }`). |
 | `mark` | yellow highlight background | |
 | `q` | inline quotation enclosed in quotation marks | Automatically adds `“…”` around the content (`‘…’` when nested). Language-specific quotes via `lang` and the CSS `quotes` property are not supported. |
-| `ruby`, `rt`, `rp` | annotation above the base text | The annotation is set at half the base size, centered over the whole ruby run; the line grows to fit it. `rp` fallback parentheses are not rendered. Per-base annotation distribution (several `rt` for several base segments) is not supported: all `rt` text joins into one annotation. |
+| `ruby`, `rt`, `rp` | annotation above the base text | The annotation is set at half the base size; the line grows to fit it. `rp` fallback parentheses are not rendered. Annotations are distributed per base segment: each `rb` (or each base run between `rt` elements) forms a segment, each `rt` is centered over its own segment, and an `rbc`/`rtc` pair pairs in order. With a single base segment, several `rt` elements join into one group annotation. A nested `ruby` renders its own annotation inside the outer base. Ruby in vertical writing is not supported. |
 | `a` | blue, underlined | Clickable `http`, `https`, `mailto`, and same-document fragment links in PDF. Other schemes are ignored; URLs are never fetched. |
 
 ### Lists

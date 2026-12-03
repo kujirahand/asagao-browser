@@ -33,7 +33,7 @@ Elements that have no special handling in the built-in (UA) stylesheet (`interna
 | `<q>` | Automatic quotation marks (`“…”`, nested `‘…’`) are supported. Language-specific quotation marks via `lang` (such as Japanese `「…」`) and the CSS `quotes` property are not supported. |
 | `<abbr>`, `<time>`, `<data>` | No special styling, tooltips, or dedicated behavior. |
 | `<bdi>`, `<bdo>` | Bidirectional text (BiDi) isolation and override are not supported. |
-| `<ruby>`, `<rt>`, `<rp>` | Ruby is supported as one group: the annotation is centered over the whole base run. Per-base distribution of several `<rt>` elements, ruby in vertical writing, `<rb>` segmentation, and nested ruby (a nested ruby flattens to its base text) are not supported. |
+| `<ruby>`, `<rt>`, `<rp>` | Ruby is supported with per-segment annotation distribution (`<rb>` segmentation, interleaved base/`<rt>` runs, `<rbc>`/`<rtc>` pairing, and nested ruby). Ruby in vertical writing is not supported (vertical writing itself is not supported). |
 
 ### Auxiliary table elements
 
