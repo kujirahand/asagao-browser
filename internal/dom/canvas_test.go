@@ -15,6 +15,11 @@ func TestCanvasSize(t *testing.T) {
 		{map[string]string{"width": " 20 "}, 20, 150},
 		{map[string]string{"width": "-1", "height": "x"}, 300, 150},
 		{map[string]string{"width": "0"}, 0, 150},
+		// The HTML non-negative-integer rules: trailing junk is
+		// ignored and a leading '+' is allowed.
+		{map[string]string{"width": "300px", "height": "100.5"}, 300, 100},
+		{map[string]string{"width": "+42", "height": "7em"}, 42, 7},
+		{map[string]string{"width": "99999999999999999999"}, 9999999999, 150},
 	}
 	for _, c := range cases {
 		w, h := CanvasSize(&Node{Tag: "canvas", Attr: c.attrs})

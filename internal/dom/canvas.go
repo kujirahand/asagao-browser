@@ -1,7 +1,6 @@
 package dom
 
 import (
-	"strconv"
 	"strings"
 )
 
@@ -20,15 +19,32 @@ const (
 )
 
 // CanvasSize returns the bitmap size of a <canvas> in pixels from its
-// width and height attributes. A missing, negative or non-integer value
-// falls back to the default (300 x 150), as the HTML standard specifies.
+// width and height attributes, parsed with the HTML standard's rules for
+// non-negative integers: leading whitespace and a '+' sign are skipped,
+// the leading run of digits is the value, and trailing characters are
+// ignored ("300px" is 300, "100.5" is 100). A missing value, a negative
+// value or one with no digits falls back to the default (300 x 150).
 func CanvasSize(n *Node) (w, h int) {
 	return canvasDim(n.Attr["width"], DefaultCanvasWidth), canvasDim(n.Attr["height"], DefaultCanvasHeight)
 }
 
 func canvasDim(s string, def int) int {
-	v, err := strconv.Atoi(strings.Trim(s, " \t\n\r\f"))
-	if err != nil || v < 0 {
+	s = strings.TrimLeft(s, " \t\n\r\f")
+	s = strings.TrimPrefix(s, "+")
+	if strings.HasPrefix(s, "-") {
+		return def
+	}
+	v, digits := 0, 0
+	for ; digits < len(s); digits++ {
+		c := s[digits]
+		if c < '0' || c > '9' {
+			break
+		}
+		if v < 1<<31 {
+			v = v*10 + int(c-'0')
+		}
+	}
+	if digits == 0 {
 		return def
 	}
 	return v
