@@ -109,7 +109,15 @@ cat hello.html | asagao render -format pdf -o - > hello.pdf
 
 （Windows ではパイプではなく `-o hello.pdf` でファイルに書いてください。）
 
-知っておくとよいことが 2 つあります。Markdown ファイルも同じように変換できます（`asagao render -format pdf notes.md`）。そして PDF 変換の入力はローカルファイルだけです。Web ページを保存したい場合は、画面キャプチャを取る（次の節）か、先にページをファイルへ保存してください。
+Web ページは、ファイルへ保存しなくても、URL から直接 PDF に変換できます:
+
+```sh
+asagao render -format pdf https://api.aoikujira.com/ip/
+```
+
+クジラ Web API の IP 情報ページの PDF として `ip.pdf` ができます。相対パスのスタイルシートや画像も一緒に取得されるため、ページの見た目のまま PDF になります。出力ファイル名は、ローカルファイルの場合と同じく `-o` で指定できます。
+
+もう 1 つ知っておくとよいことがあります。Markdown ファイルも同じように変換できます（`asagao render -format pdf notes.md`）。
 
 ## 4. 画面キャプチャを取る
 

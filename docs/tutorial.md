@@ -109,7 +109,15 @@ cat hello.html | asagao render -format pdf -o - > hello.pdf
 
 (On Windows, write to a file with `-o hello.pdf` instead of piping.)
 
-Two things worth knowing: Markdown files convert the same way (`asagao render -format pdf notes.md`), and PDF conversion takes local files — to archive a web page, take a screenshot of it (next section) or save the page to a file first.
+A web page can also be converted directly from its URL — there is no need to save the page to a file first:
+
+```sh
+asagao render -format pdf https://api.aoikujira.com/ip/
+```
+
+This creates `ip.pdf`, a PDF of the Kujira Web API's IP page. The page's relative stylesheets and images are fetched along with it, so the PDF looks like the page. Use `-o` to choose the output file name, as with a local file.
+
+One more thing worth knowing: Markdown files convert the same way (`asagao render -format pdf notes.md`).
 
 ## 4. Take a screenshot
 
