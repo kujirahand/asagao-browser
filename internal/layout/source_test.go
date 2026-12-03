@@ -1,6 +1,9 @@
 package layout
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 const sourceFixture = `<!DOCTYPE html>
 <html>
@@ -45,5 +48,49 @@ func TestItemSource(t *testing.T) {
 	}
 	if !gotText || !gotRect || !gotPlain {
 		t.Fatalf("text=%v rect=%v plain=%v; items = %+v", gotText, gotRect, gotPlain, pages[0].Items)
+	}
+}
+
+const sourceCSSFixture = `<!DOCTYPE html>
+<html>
+<head>
+<style>
+.card { background-color: #eeeeee; padding: 4pt }
+.card p.msg { color: #112233 }
+</style>
+</head>
+<body>
+<div class="card">
+<p class="msg">colored</p>
+</div>
+</body>
+</html>
+`
+
+func TestItemSourceCSS(t *testing.T) {
+	pages := run(t, sourceCSSFixture)
+	var gotText, gotRect bool
+	for _, it := range pages[0].Items {
+		switch it := it.(type) {
+		case TextItem:
+			if it.Text == "colored" {
+				gotText = true
+				css := it.Source.CSS
+				if !strings.Contains(css, "color") || !strings.Contains(css, ".card p.msg") {
+					t.Errorf("colored TextItem Source.CSS = %q, want color from .card p.msg", css)
+				}
+			}
+		case RectItem:
+			if it.Fill != nil {
+				gotRect = true
+				css := it.Source.CSS
+				if !strings.Contains(css, "background-color") || !strings.Contains(css, ".card") {
+					t.Errorf("card RectItem Source.CSS = %q, want background-color from .card", css)
+				}
+			}
+		}
+	}
+	if !gotText || !gotRect {
+		t.Fatalf("text=%v rect=%v; items = %+v", gotText, gotRect, pages[0].Items)
 	}
 }

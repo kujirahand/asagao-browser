@@ -84,6 +84,22 @@ func (l *layouter) paginate(bottom float64) []*Page {
 		case pFill, pRoundStroke, pHLine, pVLine, pText, pImage, pBgImage, pGradient:
 			if s := l.srcOf(from); s != nil {
 				src = *s
+				if l.styles != nil {
+					switch p.kind {
+					case pText:
+						if orig, prop, ok := l.styles.Origin(from, "color"); ok {
+							src.CSS = orig.Describe(prop)
+						}
+					case pFill:
+						if orig, prop, ok := l.styles.Origin(from, "background-color", "background"); ok {
+							src.CSS = orig.Describe(prop)
+						}
+					case pGradient:
+						if orig, prop, ok := l.styles.Origin(from, "background-image", "background"); ok {
+							src.CSS = orig.Describe(prop)
+						}
+					}
+				}
 			}
 		}
 		switch p.kind {

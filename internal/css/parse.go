@@ -2,6 +2,7 @@ package css
 
 import (
 	"strings"
+	"unicode"
 
 	"github.com/kujirahand/html2pdf-go/internal/warn"
 )
@@ -9,8 +10,12 @@ import (
 type decl struct{ prop, val string }
 
 type rule struct {
-	sels  []extSelector
-	decls []decl
+	sels     []extSelector
+	selTexts []string
+	decls    []decl
+	line     int
+	sheet    int
+	ua       bool
 }
 
 func stripComments(s string) string {
@@ -104,11 +109,19 @@ func parseSheetW(src string, w *warn.Collector) ([]rule, Page) {
 // documented); with a nil env, @media is skipped with a warning, as
 // before.
 func parseSheetEnv(src string, w *warn.Collector, env *Media) ([]rule, Page) {
-	s := stripComments(src)
+	return parseSheetEnvAt(stripComments(src), w, env, 1)
+}
+
+func parseSheetEnvAt(s string, w *warn.Collector, env *Media, baseLine int) ([]rule, Page) {
 	var rules []rule
 	var page Page
+	line := baseLine
 	for {
-		s = strings.TrimSpace(s)
+		ws := len(s) - len(strings.TrimLeftFunc(s, unicode.IsSpace))
+		if ws > 0 {
+			line += strings.Count(s[:ws], "\n")
+			s = s[ws:]
+		}
 		if s == "" {
 			return rules, page
 		}
@@ -118,6 +131,7 @@ func parseSheetEnv(src string, w *warn.Collector, env *Media) ([]rule, Page) {
 			semi := strings.IndexByte(s, ';')
 			if semi >= 0 && (open < 0 || semi < open) {
 				warnAtRule(w, key)
+				line += strings.Count(s[:semi+1], "\n")
 				s = s[semi+1:]
 				continue
 			}
@@ -133,14 +147,18 @@ func parseSheetEnv(src string, w *warn.Collector, env *Media) ([]rule, Page) {
 		if end < 0 {
 			end = len(s)
 		}
+		ruleLine := line
+		bodyLine := line + strings.Count(s[:open+1], "\n")
 		prelude := strings.TrimSpace(s[:open])
 		body := ""
 		if end > open {
 			body = s[open+1 : end]
 		}
 		if end < len(s) {
+			line += strings.Count(s[:end+1], "\n")
 			s = s[end+1:]
 		} else {
+			line += strings.Count(s, "\n")
 			s = ""
 		}
 		if strings.HasPrefix(prelude, "@") {
@@ -151,7 +169,7 @@ func parseSheetEnv(src string, w *warn.Collector, env *Media) ([]rule, Page) {
 				page.merge(parsePageBody(body))
 			} else if env != nil && atKeyword(prelude) == "@media" {
 				if env.matches(parseMediaQueryList(prelude[len("@media"):])) {
-					inner, _ := parseSheetEnv(body, w, env)
+					inner, _ := parseSheetEnvAt(body, w, env, bodyLine)
 					rules = append(rules, inner...)
 				}
 			} else {
@@ -159,7 +177,7 @@ func parseSheetEnv(src string, w *warn.Collector, env *Media) ([]rule, Page) {
 			}
 			continue
 		}
-		r := rule{decls: parseDecls(body)}
+		r := rule{decls: parseDecls(body), line: ruleLine}
 		if w != nil {
 			for _, d := range r.decls {
 				checkDecl(d, w)
@@ -177,6 +195,7 @@ func parseSheetEnv(src string, w *warn.Collector, env *Media) ([]rule, Page) {
 						s2 = extSelector{never: true}
 					}
 					r.sels = append(r.sels, s2)
+					r.selTexts = append(r.selTexts, strings.TrimSpace(piece))
 				}
 				continue
 			}
@@ -186,6 +205,7 @@ func parseSheetEnv(src string, w *warn.Collector, env *Media) ([]rule, Page) {
 				sel = extSelector{never: true}
 			}
 			r.sels = append(r.sels, sel)
+			r.selTexts = append(r.selTexts, strings.TrimSpace(part))
 		}
 		rules = append(rules, r)
 	}

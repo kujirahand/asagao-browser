@@ -78,7 +78,7 @@ func hasRadius(rx, ry [4]float64) bool { return rx != [4]float64{} && ry != [4]f
 // With several pages each list starts with a "# page N WxH" line. debug adds
 // the form control an item belongs to and, for items with a known origin,
 // the source line and element path as " @L<line> <path>" (@L- if the line is
-// unknown).
+// unknown), followed by " (css: ...)" when a winning CSS declaration is known.
 func dumpText(pages []*layout.Page, debug bool) string {
 	var sb strings.Builder
 	for pi, p := range pages {
@@ -92,6 +92,9 @@ func dumpText(pages []*layout.Page, debug bool) string {
 					line += fmt.Sprintf(" @L%d %s", s.Line, s.Path)
 				} else {
 					line += " @L- " + s.Path
+				}
+				if s.CSS != "" {
+					line += " (css: " + s.CSS + ")"
 				}
 			}
 			fmt.Fprintf(&sb, "[item %d] %s\n", i, line)
@@ -202,6 +205,7 @@ type jsonSource struct {
 	Tag  string `json:"tag"`
 	ID   string `json:"id,omitempty"`
 	Path string `json:"path"`
+	CSS  string `json:"css,omitempty"`
 }
 
 // jsonControl identifies the form control an item belongs to (debug only).
@@ -314,7 +318,7 @@ func jsonOf(i int, it layout.Item, debug bool) jsonItem {
 		j.Type = "unknown"
 	}
 	if s := sourceOf(it); s.Tag != "" {
-		j.Source = &jsonSource{Line: s.Line, Tag: s.Tag, ID: s.ID, Path: s.Path}
+		j.Source = &jsonSource{Line: s.Line, Tag: s.Tag, ID: s.ID, Path: s.Path, CSS: s.CSS}
 	}
 	return j
 }
