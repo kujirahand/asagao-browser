@@ -114,7 +114,7 @@ F-3 is a pure package, internal/form, that builds what a browser would send when
 - Form-owner resolution (the form attribute, then the nearest ancestor form)
 - Collecting the successful controls: disabled controls, descendants of a disabled fieldset (except inside its first legend), unchecked checkboxes and radios, submit buttons that were not pressed, and controls inside a datalist are excluded. A select contributes its selected options; an image submitter contributes name.x / name.y. Finer points of the algorithm, such as the extra dirname entry and the hidden _charset_ field, are covered too
 - Encodings: GET (the query is replaced, the fragment kept), application/x-www-form-urlencoded, and text/plain. Newlines are normalized to CRLF
-- multipart/form-data was deferred at this stage and returned a dedicated error; it was implemented later, in F-8 (section 13)
+- multipart/form-data was deferred at this stage and returned a dedicated error; it was implemented later, in F-8 (section 14)
 - An Edits value (overrides for values and checked states) is provided so F-4 onward can plug the viewer's edited state in
 
 ## 9. How the work runs — implementation vs. verification, mutation testing
@@ -155,7 +155,20 @@ The layout side was the same. However "simple" a page looks, today's pages are w
 
 Only after implementing Flexbox (Issue #98) and `@media` / `var()` (Issue #99) did real pages start to look roughly right. A missing engine feature does not show up as one missing piece; it shows up as the whole page falling apart. There is no such thing as a "simple page" anymore: modern pages assume flex, media queries and custom properties. Layout priorities, too, should be set by what real pages actually use.
 
-## 13. Where things stand, and what remains
+## 13. Web apps did not run — displaying a page is not the same as being able to use it
+
+A page of articles or documents is mostly done once its HTML and CSS arrive. A web app is different. The HTML that arrives first is only a shell for booting; the app itself is built afterwards by JavaScript. When we tried opening modern web apps, most of them stopped with errors and did not run.
+
+- **They did not even boot**: the initial HTML contains almost no content, and the screen only appears once a script builds the DOM. Stepping on one unsupported API on the way up threw an exception and left a white screen, or a loading indicator that never went away. A document page can still be read as plain content; a web app has no such fallback
+- **The data never arrived**: lists and content are often fetched after display with `fetch` / `XMLHttpRequest`. While `fetch` was still unsupported (J-4), only the frame of the screen appeared and its contents never showed up
+- **Operating it went nowhere**: navigation in a web app does not follow links; it advances through `history.pushState` and `location` operations plus DOM rewrites. Reactions to input, saving, and keeping state also assume APIs such as `localStorage`, and if any one of them throws, every operation after it stops
+- **They fell at the startup feature check**: apps and libraries check for a batch of browser APIs when they boot. Having no `crypto`, which produced `ReferenceError: crypto is not defined`, was one example (Issue #80). An API for a feature the app may not even use can still fail the whole boot just by being absent
+
+In other words, a web app never ended up "partly working": it either ran or it did not. Until the pieces of runtime it assumes are all in place, the score is zero, and each missing piece stopped a different app in a different place. Most web apps erroring out and not running was not so much a collection of individual bugs as a sign that this threshold had not been crossed yet.
+
+The lesson: measure web-app support not by whether a page displays, but by whether an app boots, shows its data, and reaches a state where it can actually be operated. That is why the pieces apps assume — `fetch` and `innerHTML` (Issue #92), Web Storage (Issue #62), the basic Web Crypto set (Issue #80) — were added one by one (the pieces now in place are listed in the next section, 14). Even so, the distance to everyday web apps simply working as they are is much longer than the distance to document pages becoming readable.
+
+## 14. Where things stand, and what remains
 
 Working:
 
@@ -202,7 +215,7 @@ The Issue #2 plan (P0 through J-5) is complete.
 
 The binary size, measured when networking landed, was 17.4MB (12.4MB stripped, 5.1MB gzipped).
 
-## 14. Which model did what — the delegation record
+## 15. Which model did what — the delegation record
 
 This project itself is an experiment in delegating work to AI models, so who did what is part of the record. Token counts were not logged for every run, so the table records, for each step, which model implemented it and which reviewed it. One figure that is at hand: the Codex Sol review of PR #31 used 13,353 tokens, and the joint Sol review of PRs #32, #35 and #34 used 30,013.
 
