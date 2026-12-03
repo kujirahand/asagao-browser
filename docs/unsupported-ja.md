@@ -95,7 +95,7 @@
 
 | カテゴリ | 未実装プロパティ・値 |
 |---|---|
-| ポジショニング | `position: sticky`, `z-index`（`relative` / `absolute` / `fixed` は対応済み） |
+| ポジショニング | ビューアでの `position: sticky` と `position: fixed` のスクロールピン留め（どちらも配置はされます: `fixed` はページ分割出力で各ページに繰り返され、`sticky` はフロー位置を保ち包含ブロックになります） |
 | `display` の未対応値 | `inline-block`, `inline-table`, `grid`, `inline-grid`, `contents`, `flow-root`, `table-column`, `table-column-group`, `table-header-group`, `table-footer-group`（いずれもインライン扱い。`flex` と `inline-flex` は対応済み） |
 | Flexbox | `flex-flow`, `order`（`flex` ショートハンドを含む他の flex プロパティは対応済み） |
 | CSS Grid | `grid`, `grid-template`, `grid-template-columns`, `grid-template-rows`, `grid-template-areas`, `grid-auto-columns`, `grid-auto-rows`, `grid-auto-flow`, `grid-column`, `grid-column-start`, `grid-column-end`, `grid-row`, `grid-row-start`, `grid-row-end`, `grid-area` |

@@ -52,11 +52,28 @@ func TestPositionDefaultsAndSticky(t *testing.T) {
 		t.Errorf("default Position = %q, want static", st.Position)
 	}
 	sp := styleOf(t, doc, comp, "span")
-	if sp.Position != "static" {
-		t.Errorf("sticky Position = %q, want static (unsupported)", sp.Position)
+	if sp.Position != "sticky" {
+		t.Errorf("sticky Position = %q, want sticky", sp.Position)
 	}
 	if sp.Inset[Top] == nil {
-		t.Error("top should still parse next to an unsupported position value")
+		t.Error("top should still parse next to a position value")
+	}
+}
+
+func TestZIndexParsing(t *testing.T) {
+	doc, comp := compute(t, `<div style="position:absolute; z-index:-3">x</div>`)
+	st := styleOf(t, doc, comp, "div")
+	if st.ZIndexAuto || st.ZIndex != -3 {
+		t.Errorf("z-index:-3 = %d (auto %v), want -3, not auto", st.ZIndex, st.ZIndexAuto)
+	}
+	doc2, comp2 := compute(t, `<div style="z-index:auto">x</div><span style="z-index:1px">y</span>`)
+	st2 := styleOf(t, doc2, comp2, "div")
+	if !st2.ZIndexAuto {
+		t.Error("z-index:auto should set ZIndexAuto")
+	}
+	sp := styleOf(t, doc2, comp2, "span")
+	if !sp.ZIndexAuto {
+		t.Error("z-index:1px is invalid and should leave the value auto")
 	}
 }
 
