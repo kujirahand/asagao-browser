@@ -19,22 +19,29 @@ import (
 )
 
 const (
-	// scrollbarHitWidth is the width of the right-edge hover/hit strip in dp.
+	// scrollbarHitWidth is the width of the right-edge hover-detection strip in dp.
+	// It uses pointer.PassOp so it never steals clicks from right-aligned page content.
 	scrollbarHitWidth = 16
-	// scrollbarTrackWidth is the width of the translucent track background in dp.
-	scrollbarTrackWidth = 10
+	// scrollbarTrackWidth is the width of the visible, clickable scrollbar track in dp.
+	// It matches windowPadding (8dp) so the clickable track sits in the right window
+	// margin and does not overlap page content.
+	scrollbarTrackWidth = windowPadding
 	// scrollbarThumbWidth is the width of the draggable thumb in dp.
 	scrollbarThumbWidth = 6
-	// scrollbarTrackPad is the inset from the window edge and toolbar in dp.
+	// scrollbarTrackPad is the vertical inset from the toolbar and bottom window edge in dp.
 	scrollbarTrackPad = 2
 	// scrollbarThumbMinLen is the minimum height of the thumb in dp.
 	scrollbarThumbMinLen = 32
 )
 
 // smartScrollbar implements a vertical overlay scrollbar that stays hidden
-// until the pointer hovers over the right-edge scrollbar zone or drags the
-// thumb. It overlays the viewport without consuming layout width.
+// until the pointer hovers over the right-edge hover strip or drags the thumb.
+// Hover detection (hoverTag, pass-through) is separated from click/drag
+// handling (dragTag, active only over the visible track) so right-aligned page
+// links and buttons remain clickable.
 type smartScrollbar struct {
+	hoverTag   int // event tag for the pass-through hover zone
+	dragTag    int // event tag for the visible clickable/draggable track
 	hovered    bool
 	dragging   bool
 	dragID     pointer.ID
@@ -199,6 +206,7 @@ func (sb *smartScrollbar) resetDrag() {
 func (sb *smartScrollbar) poll(gtx layout.Context, doc *giobackend.Document, pos *layout.Position, winW, viewH, barPx int, fullSize image.Point) {
 	pad := gtx.Dp(unit.Dp(scrollbarTrackPad))
 	hitW := gtx.Dp(unit.Dp(scrollbarHitWidth))
+	trackW := gtx.Dp(unit.Dp(scrollbarTrackWidth))
 	trackLen := fullSize.Y - barPx - 2*pad
 	totalH := totalContentHeight(doc, winW)
 	if totalH <= viewH || viewH <= 0 || trackLen <= 0 {
@@ -206,14 +214,12 @@ func (sb *smartScrollbar) poll(gtx layout.Context, doc *giobackend.Document, pos
 		sb.dragging = false
 		return
 	}
-	minThumb := gtx.Dp(unit.Dp(scrollbarThumbMinLen))
+
+	// 1. Poll the pass-through hover zone.
 	for {
 		ev, ok := gtx.Event(pointer.Filter{
-			Target: sb,
-			Kinds: pointer.Enter | pointer.Leave | pointer.Move |
-				pointer.Press | pointer.Drag | pointer.Release |
-				pointer.Cancel | pointer.Scroll,
-			ScrollY: pointer.ScrollRange{Min: -1e6, Max: 1e6},
+			Target: &sb.hoverTag,
+			Kinds:  pointer.Enter | pointer.Leave | pointer.Move | pointer.Cancel,
 		})
 		if !ok {
 			break
@@ -225,8 +231,27 @@ func (sb *smartScrollbar) poll(gtx layout.Context, doc *giobackend.Document, pos
 		switch pe.Kind {
 		case pointer.Enter, pointer.Move:
 			sb.hovered = true
-		case pointer.Leave:
+		case pointer.Leave, pointer.Cancel:
 			sb.hovered = false
+		}
+	}
+
+	// 2. Poll the visible clickable/draggable track.
+	minThumb := gtx.Dp(unit.Dp(scrollbarThumbMinLen))
+	for {
+		ev, ok := gtx.Event(pointer.Filter{
+			Target: &sb.dragTag,
+			Kinds:  pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel | pointer.Scroll,
+			ScrollY: pointer.ScrollRange{Min: -1e6, Max: 1e6},
+		})
+		if !ok {
+			break
+		}
+		pe, ok := ev.(pointer.Event)
+		if !ok {
+			continue
+		}
+		switch pe.Kind {
 		case pointer.Press:
 			if pe.Source == pointer.Mouse && !pe.Buttons.Contain(pointer.ButtonPrimary) {
 				continue
@@ -237,7 +262,7 @@ func (sb *smartScrollbar) poll(gtx layout.Context, doc *giobackend.Document, pos
 			sb.hovered = true
 			sb.dragging = true
 			sb.dragID = pe.PointerID
-			gtx.Execute(pointer.GrabCmd{Tag: sb, ID: pe.PointerID})
+			gtx.Execute(pointer.GrabCmd{Tag: &sb.dragTag, ID: pe.PointerID})
 			scrollY := scrollOffsetPx(doc, *pos, winW)
 			thumbY, thumbH := scrollbarThumb(trackLen, totalH, viewH, scrollY, minThumb)
 			y := float64(pe.Position.Y)
@@ -265,8 +290,10 @@ func (sb *smartScrollbar) poll(gtx layout.Context, doc *giobackend.Document, pos
 				continue
 			}
 			sb.dragging = false
-			// If released outside the scrollbar strip, hide it immediately.
-			if pe.Position.X < 0 || pe.Position.X > float32(hitW) ||
+			// Position is relative to trackX = fullSize.X - trackW; the hover
+			// strip extends (hitW - trackW) pixels to the left of trackX.
+			minHoverX := -float32(max(hitW-trackW, 0))
+			if pe.Position.X < minHoverX || pe.Position.X > float32(trackW) ||
 				pe.Position.Y < 0 || pe.Position.Y > float32(trackLen) {
 				sb.hovered = false
 			}
@@ -285,8 +312,8 @@ func (sb *smartScrollbar) poll(gtx layout.Context, doc *giobackend.Document, pos
 	}
 }
 
-// layout registers the right-edge hover/drag hit area and, when visible,
-// draws the smart overlay scrollbar on top of the viewport.
+// layout registers the pass-through right-edge hover strip and, when visible,
+// draws the scrollbar and registers click/drag handling only over the drawn track.
 func (sb *smartScrollbar) layout(gtx layout.Context, doc *giobackend.Document, pos layout.Position, winW, viewH, barPx int, fullSize image.Point, bg color.NRGBA) {
 	pad := gtx.Dp(unit.Dp(scrollbarTrackPad))
 	trackLen := fullSize.Y - barPx - 2*pad
@@ -294,47 +321,46 @@ func (sb *smartScrollbar) layout(gtx layout.Context, doc *giobackend.Document, p
 	if totalH <= viewH || viewH <= 0 || trackLen <= 0 || fullSize.X <= 0 {
 		return
 	}
-	hitW := gtx.Dp(unit.Dp(scrollbarHitWidth))
-	if hitW > fullSize.X {
-		hitW = fullSize.X
-	}
-	hitX := fullSize.X - hitW
+	hitW := min(gtx.Dp(unit.Dp(scrollbarHitWidth)), fullSize.X)
+	trackW := min(gtx.Dp(unit.Dp(scrollbarTrackWidth)), fullSize.X)
 	trackTop := barPx + pad
 
-	off := op.Offset(image.Pt(hitX, trackTop)).Push(gtx.Ops)
-	defer off.Pop()
-
-	hitRect := image.Rect(0, 0, hitW, trackLen)
-	cs := clip.Rect(hitRect).Push(gtx.Ops)
-	event.Op(gtx.Ops, sb)
+	// When visible, draw the track/thumb and accept clicks/drags only on the
+	// drawn track (which sits inside the right window padding).
 	if sb.visible() {
-		pointer.CursorDefault.Add(gtx.Ops)
+		minThumb := gtx.Dp(unit.Dp(scrollbarThumbMinLen))
+		scrollY := scrollOffsetPx(doc, pos, winW)
+		thumbY, thumbH := scrollbarThumb(trackLen, totalH, viewH, scrollY, minThumb)
+		if thumbH > 0 {
+			trackX := fullSize.X - trackW
+			off := op.Offset(image.Pt(trackX, trackTop)).Push(gtx.Ops)
+
+			trackRect := image.Rect(0, 0, trackW, trackLen)
+			cs := clip.Rect(trackRect).Push(gtx.Ops)
+			event.Op(gtx.Ops, &sb.dragTag)
+			pointer.CursorDefault.Add(gtx.Ops)
+			cs.Pop()
+
+			thumbW := min(gtx.Dp(unit.Dp(scrollbarThumbWidth)), trackW)
+			thumbX := (trackW - thumbW) / 2
+			trackCol, thumbCol := scrollbarColors(bg, sb.dragging)
+			paint.FillShape(gtx.Ops, trackCol, clip.UniformRRect(trackRect, trackW/2).Op(gtx.Ops))
+			thumbRect := image.Rect(thumbX, thumbY, thumbX+thumbW, thumbY+thumbH)
+			paint.FillShape(gtx.Ops, thumbCol, clip.UniformRRect(thumbRect, thumbW/2).Op(gtx.Ops))
+
+			off.Pop()
+		}
 	}
+
+	// Register the pass-through hover zone on top so hover stays continuous
+	// across both the page-edge margin and the track, while clicks/scrolls
+	// outside the drawn track always pass through to the page underneath.
+	hitX := fullSize.X - hitW
+	off := op.Offset(image.Pt(hitX, trackTop)).Push(gtx.Ops)
+	pass := pointer.PassOp{}.Push(gtx.Ops)
+	cs := clip.Rect(image.Rect(0, 0, hitW, trackLen)).Push(gtx.Ops)
+	event.Op(gtx.Ops, &sb.hoverTag)
 	cs.Pop()
-
-	if !sb.visible() {
-		return
-	}
-
-	minThumb := gtx.Dp(unit.Dp(scrollbarThumbMinLen))
-	scrollY := scrollOffsetPx(doc, pos, winW)
-	thumbY, thumbH := scrollbarThumb(trackLen, totalH, viewH, scrollY, minThumb)
-	if thumbH <= 0 {
-		return
-	}
-
-	trackW := gtx.Dp(unit.Dp(scrollbarTrackWidth))
-	thumbW := gtx.Dp(unit.Dp(scrollbarThumbWidth))
-	trackX := hitW - pad - trackW
-	if trackX < 0 {
-		trackX = 0
-	}
-	thumbX := trackX + (trackW-thumbW)/2
-
-	trackCol, thumbCol := scrollbarColors(bg, sb.dragging)
-	trackRect := image.Rect(trackX, 0, trackX+trackW, trackLen)
-	paint.FillShape(gtx.Ops, trackCol, clip.UniformRRect(trackRect, trackW/2).Op(gtx.Ops))
-
-	thumbRect := image.Rect(thumbX, thumbY, thumbX+thumbW, thumbY+thumbH)
-	paint.FillShape(gtx.Ops, thumbCol, clip.UniformRRect(thumbRect, thumbW/2).Op(gtx.Ops))
+	pass.Pop()
+	off.Pop()
 }

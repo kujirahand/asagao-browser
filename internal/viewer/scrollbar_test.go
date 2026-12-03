@@ -8,10 +8,12 @@ import (
 	"testing"
 
 	"gioui.org/f32"
+	"gioui.org/gesture"
 	"gioui.org/io/input"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
 	"gioui.org/unit"
 
 	"github.com/kujirahand/html2pdf-go/internal/giobackend"
@@ -118,8 +120,8 @@ func TestSmartScrollbarHoverAndDrag(t *testing.T) {
 
 	fullSize := image.Pt(520, 600)
 	barPx := 44
-	winW := 500
-	viewH := fullSize.Y - barPx - 8
+	winW := fullSize.X - 2*windowPadding
+	viewH := fullSize.Y - barPx - windowPadding
 	bg := color.NRGBA{R: 255, G: 255, B: 255, A: 255}
 
 	runFrame := func(events ...pointer.Event) {
@@ -138,17 +140,17 @@ func TestSmartScrollbarHoverAndDrag(t *testing.T) {
 		}
 	}
 
-	// Initial frame registers the hit area; scrollbar starts hidden.
+	// Initial frame registers the hover zone; scrollbar starts hidden.
 	runFrame()
 	if sb.visible() {
 		t.Fatal("scrollbar should be hidden initially")
 	}
 
-	// Move pointer into the right-edge hit zone (x = 515 in [504, 520], y = 100).
+	// Move pointer into the right-edge hover zone (x = 516 in [504, 520], y = 100).
 	runFrame(pointer.Event{
 		Kind:     pointer.Move,
 		Source:   pointer.Mouse,
-		Position: f32.Pt(515, 100),
+		Position: f32.Pt(516, 100),
 	})
 	runFrame()
 	if !sb.visible() {
@@ -166,13 +168,23 @@ func TestSmartScrollbarHoverAndDrag(t *testing.T) {
 		t.Fatal("scrollbar should hide when cursor leaves the scrollbar zone")
 	}
 
-	// Press on the track below the thumb -> jumps scroll position immediately.
+	// Hover over the track first so it becomes visible and active, then press below the thumb.
+	runFrame(pointer.Event{
+		Kind:     pointer.Move,
+		Source:   pointer.Mouse,
+		Position: f32.Pt(516, 450),
+	})
+	runFrame()
+	if !sb.visible() {
+		t.Fatal("scrollbar should be visible after hovering track")
+	}
+
 	runFrame(pointer.Event{
 		Kind:      pointer.Press,
 		Source:    pointer.Mouse,
 		Buttons:   pointer.ButtonPrimary,
 		PointerID: 1,
-		Position:  f32.Pt(515, 450),
+		Position:  f32.Pt(516, 450),
 	})
 	runFrame()
 	if !sb.visible() || !sb.dragging {
@@ -223,8 +235,8 @@ func TestSmartScrollbarWheelScrollAndShortDoc(t *testing.T) {
 
 	fullSize := image.Pt(520, 600)
 	barPx := 44
-	winW := 500
-	viewH := fullSize.Y - barPx - 8
+	winW := fullSize.X - 2*windowPadding
+	viewH := fullSize.Y - barPx - windowPadding
 	bg := color.NRGBA{R: 255, G: 255, B: 255, A: 255}
 
 	runFrame := func(d *giobackend.Document, events ...pointer.Event) {
@@ -243,12 +255,18 @@ func TestSmartScrollbarWheelScrollAndShortDoc(t *testing.T) {
 		}
 	}
 
-	// Register hit area, then scroll wheel while hovering the scrollbar strip.
+	// Hover the track so it becomes visible, then scroll wheel over the track.
+	runFrame(doc)
+	runFrame(doc, pointer.Event{
+		Kind:     pointer.Move,
+		Source:   pointer.Mouse,
+		Position: f32.Pt(516, 200),
+	})
 	runFrame(doc)
 	runFrame(doc, pointer.Event{
 		Kind:     pointer.Scroll,
 		Source:   pointer.Mouse,
-		Position: f32.Pt(515, 200),
+		Position: f32.Pt(516, 200),
 		Scroll:   f32.Pt(0, 120),
 	})
 	runFrame(doc)
@@ -262,5 +280,82 @@ func TestSmartScrollbarWheelScrollAndShortDoc(t *testing.T) {
 	runFrame(shortDoc)
 	if sb.visible() {
 		t.Error("scrollbar should be hidden for a non-scrollable document")
+	}
+}
+
+func TestSmartScrollbarDoesNotStealRightEdgeClicks(t *testing.T) {
+	fullSize := image.Pt(520, 600)
+	barPx := 44
+	winW := fullSize.X - 2*windowPadding // 504; page content X is [8, 512]
+	viewH := fullSize.Y - barPx - windowPadding
+	bg := color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+
+	// Right-aligned button at the very right edge of the page content: X in [472, 512], Y in [100, 140].
+	// Point (510, 120) is 2dp inside the page content AND inside the 16dp hover strip [504, 520].
+	btnRect := image.Rect(fullSize.X-windowPadding-40, 100, fullSize.X-windowPadding, 140)
+	clickPt := f32.Pt(float32(fullSize.X-windowPadding-2), 120) // x = 510
+
+	runClickScenario := func(t *testing.T, doc *giobackend.Document, hoverFirst bool) (clicked bool, sbVisible bool, sbDragging bool) {
+		t.Helper()
+		sb := new(smartScrollbar)
+		var pos layout.Position
+		var btn gesture.Click
+		var router input.Router
+		var ops op.Ops
+
+		step := func(events ...pointer.Event) {
+			ops.Reset()
+			gtx := layout.Context{
+				Ops:         &ops,
+				Source:      router.Source(),
+				Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+				Constraints: layout.Exact(fullSize),
+			}
+			for {
+				ev, ok := btn.Update(gtx.Source)
+				if !ok {
+					break
+				}
+				if ev.Kind == gesture.KindClick {
+					clicked = true
+				}
+			}
+			sb.poll(gtx, doc, &pos, winW, viewH, barPx, fullSize)
+
+			// Draw page button underneath, then scrollbar overlay on top (matching main.go order).
+			cs := clip.Rect(btnRect).Push(gtx.Ops)
+			btn.Add(gtx.Ops)
+			cs.Pop()
+
+			sb.layout(gtx, doc, pos, winW, viewH, barPx, fullSize, bg)
+			router.Frame(&ops)
+			for _, ev := range events {
+				router.Queue(ev)
+			}
+		}
+
+		// Initial layout frame.
+		step()
+		if hoverFirst {
+			step(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: clickPt})
+			step()
+		}
+		step(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, PointerID: 1, Position: clickPt})
+		step(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, PointerID: 1, Position: clickPt})
+		step()
+		return clicked, sb.visible(), sb.dragging
+	}
+
+	shortDoc := makeTestDoc(300)
+	longDoc := makeTestDoc(2000)
+
+	if clicked, _, _ := runClickScenario(t, shortDoc, false); !clicked {
+		t.Fatal("baseline: click on right-aligned button in short page did not fire")
+	}
+	if clicked, _, dragging := runClickScenario(t, longDoc, false); !clicked || dragging {
+		t.Fatalf("long page (hidden scrollbar): clicked=%v dragging=%v, want clicked=true dragging=false", clicked, dragging)
+	}
+	if clicked, vis, dragging := runClickScenario(t, longDoc, true); !clicked || !vis || dragging {
+		t.Fatalf("long page (hovered scrollbar): clicked=%v visible=%v dragging=%v, want clicked=true visible=true dragging=false", clicked, vis, dragging)
 	}
 }
