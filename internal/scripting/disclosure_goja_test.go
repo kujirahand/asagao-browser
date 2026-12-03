@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kujirahand/html2pdf-go/internal/dom"
 )
 
 func runDisclosure(t *testing.T, html, src string) string {
@@ -97,5 +99,98 @@ func TestDialogAPI(t *testing.T) {
 	}
 	if !strings.Contains(got, "log: closed x false") {
 		t.Errorf("missing close event with returnValue: %s", got)
+	}
+}
+
+// The toggle event carries oldState / newState, for changes through
+// the property and through setAttribute alike.
+func TestToggleEventStates(t *testing.T) {
+	got := runDisclosure(t, `<details id="d"><summary>S</summary>body</details>`, `
+		var d = document.getElementById("d");
+		d.addEventListener("toggle", function (e) { console.log("toggle", e.oldState, "->", e.newState); });
+		d.open = true;
+		d.setAttribute("open", ""); // no change, no event
+		d.removeAttribute("open");
+		d.open = false; // no change, no event
+	`)
+	for _, frag := range []string{"log: toggle closed -> open", "log: toggle open -> closed"} {
+		if !strings.Contains(got, frag) {
+			t.Errorf("missing %q in logs: %s", frag, got)
+		}
+	}
+	if n := strings.Count(got, "log: toggle"); n != 2 {
+		t.Errorf("toggle fired %d times, want 2: %s", n, got)
+	}
+}
+
+// The dialog state machine follows the spec: showModal on an open
+// dialog and show on a modal dialog throw InvalidStateError, while
+// show on an open non-modal dialog is a no-op.
+func TestDialogModalStateErrors(t *testing.T) {
+	got := runDisclosure(t, `<dialog id="m"><p>hi</p></dialog>`, `
+		var m = document.getElementById("m");
+		function attempt(label, fn) {
+			try { fn(); console.log(label, "ok", m.open); }
+			catch (e) { console.log(label, "threw", e.name); }
+		}
+		m.show();
+		attempt("show-open", function () { m.show(); });
+		attempt("modal-open", function () { m.showModal(); });
+		m.close();
+		m.showModal();
+		attempt("modal-again", function () { m.showModal(); });
+		attempt("show-modal", function () { m.show(); });
+		m.close();
+		attempt("modal-after-close", function () { m.showModal(); });
+		m.close();
+	`)
+	for _, frag := range []string{
+		"log: show-open ok true",
+		"log: modal-open threw InvalidStateError",
+		"log: modal-again threw InvalidStateError",
+		"log: show-modal threw InvalidStateError",
+		"log: modal-after-close ok true",
+	} {
+		if !strings.Contains(got, frag) {
+			t.Errorf("missing %q in logs: %s", frag, got)
+		}
+	}
+}
+
+// DispatchToggle (the host path used for viewer summary clicks) fires
+// a toggle event with the states derived from the pre-change state.
+func TestDispatchToggleFromHost(t *testing.T) {
+	logs := &syncLog{}
+	doc := parseDoc(t, `<details id="d"><summary>S</summary>body</details>`)
+	s := startSession(doc, nil, nil, logs.add, newFakeClock(), 5*time.Second, defaultMemLimit)
+	defer s.close()
+	s.run([]Script{{Name: "inline", Source: `
+		var d = document.getElementById("d");
+		d.addEventListener("toggle", function (e) { console.log("host-toggle", e.oldState, "->", e.newState); });
+	`}})
+	s.sync(func() {})
+	// Find the details node in the document the session wraps.
+	var target *dom.Node
+	var walk func(n *dom.Node)
+	walk = func(n *dom.Node) {
+		if n == nil || target != nil {
+			return
+		}
+		if !n.IsText() && n.Tag == "details" {
+			target = n
+			return
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(doc.Body)
+	if target == nil {
+		t.Fatal("details node not found")
+	}
+	s.dispatchToggle(target, false)
+	s.sync(func() {})
+	if got := logs.String(); !strings.Contains(got, "log: host-toggle closed -> open") {
+		t.Errorf("logs = %s", got)
 	}
 }

@@ -592,6 +592,29 @@ func (s *gojaSession) dispatchEvent(typ string, n *dom.Node) (ran, prevented boo
 	return ran, prevented
 }
 
+// dispatchToggle queues a toggle event for a details or dialog whose
+// open state the host changed outside of script (a summary click).
+func (s *gojaSession) dispatchToggle(n *dom.Node, wasOpen bool) {
+	if n == nil {
+		return
+	}
+	s.submit(func() {
+		s.runJob(func() { s.fireToggle(n, wasOpen) })
+	})
+}
+
+// fireToggle fires a toggle event at n with the ToggleEvent state
+// strings: oldState is the state before the change (wasOpen), newState
+// the state after it. The event does not bubble.
+func (s *gojaSession) fireToggle(n *dom.Node, wasOpen bool) {
+	oldState, newState := "closed", "open"
+	if wasOpen {
+		oldState, newState = newState, oldState
+	}
+	s.fireProps("toggle", n, new(bool), new(bool), false,
+		map[string]string{"oldState": oldState, "newState": newState})
+}
+
 // dispatch fires an event of type typ at n and sets *ran if any listener
 // ran, *prevented if one called preventDefault.
 func (s *gojaSession) dispatch(typ string, n *dom.Node, ran, prevented *bool) {
@@ -612,10 +635,19 @@ func (s *gojaSession) fire(typ string, n *dom.Node, ran, prevented *bool) {
 
 // fireOpts is fire; without bubbles only the listeners on n itself run.
 func (s *gojaSession) fireOpts(typ string, n *dom.Node, ran, prevented *bool, bubbles bool) {
+	s.fireProps(typ, n, ran, prevented, bubbles, nil)
+}
+
+// fireProps is fireOpts with extra own properties set on the event
+// object before dispatch (a toggle event's oldState / newState).
+func (s *gojaSession) fireProps(typ string, n *dom.Node, ran, prevented *bool, bubbles bool, props map[string]string) {
 	vm := s.vm
 	stopped := false
 	ev := vm.NewObject()
 	ev.Set("type", typ)
+	for k, v := range props {
+		ev.Set(k, v)
+	}
 	targetOf := func(t *dom.Node) goja.Value {
 		switch t {
 		case s.winNode:

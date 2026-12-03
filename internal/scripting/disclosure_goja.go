@@ -46,35 +46,55 @@ func (s *gojaSession) addDisclosureMembers(o *goja.Object, n *dom.Node) {
 				was := isOpen()
 				_, _ = orig(goja.Undefined(), call.Arguments...)
 				if isOpen() != was {
-					s.fireOpts("toggle", n, new(bool), new(bool), false)
+					s.fireToggle(n, was)
 				}
 				return goja.Undefined()
 			})
 		}
 		o.DefineAccessorProperty("open", vm.ToValue(isOpen), vm.ToValue(func(v bool) {
+			was := isOpen()
 			if setOpen(v) {
 				// The spec queues the toggle event as a task; firing it
 				// synchronously keeps the observed state at the change,
 				// which is what listeners here can rely on.
-				s.fireOpts("toggle", n, new(bool), new(bool), false)
+				s.fireToggle(n, was)
 			}
 		}), goja.FLAG_FALSE, goja.FLAG_TRUE)
 		return
 	}
 	returnValue := ""
-	o.DefineAccessorProperty("open", vm.ToValue(isOpen), vm.ToValue(func(v bool) { setOpen(v) }),
-		goja.FLAG_FALSE, goja.FLAG_TRUE)
+	// modal records an open-as-modal state: modal rendering (backdrop,
+	// top layer) is not supported, but the state machine follows the
+	// spec, so showModal on an open dialog and show on a modal dialog
+	// throw InvalidStateError, as in a browser.
+	modal := false
+	o.DefineAccessorProperty("open", vm.ToValue(isOpen), vm.ToValue(func(v bool) {
+		setOpen(v)
+		if !v {
+			modal = false
+		}
+	}), goja.FLAG_FALSE, goja.FLAG_TRUE)
 	o.DefineAccessorProperty("returnValue", vm.ToValue(func() string { return returnValue }),
 		vm.ToValue(func(v string) { returnValue = v }), goja.FLAG_FALSE, goja.FLAG_TRUE)
-	// Modal rendering (backdrop, top layer) is not supported: showModal is
-	// show.
-	o.Set("show", func() { setOpen(true) })
-	o.Set("showModal", func() { setOpen(true) })
+	o.Set("show", func() {
+		if modal && isOpen() {
+			panic(s.namedError("InvalidStateError", "show: the dialog is already open as a modal dialog"))
+		}
+		setOpen(true)
+	})
+	o.Set("showModal", func() {
+		if isOpen() {
+			panic(s.namedError("InvalidStateError", "showModal: the dialog is already open"))
+		}
+		setOpen(true)
+		modal = true
+	})
 	o.Set("close", func(call goja.FunctionCall) goja.Value {
 		if !isOpen() {
 			return goja.Undefined()
 		}
 		setOpen(false)
+		modal = false
 		if a := call.Argument(0); !goja.IsUndefined(a) {
 			returnValue = a.String()
 		}

@@ -69,7 +69,7 @@ Elements that have no special handling in the built-in (UA) stylesheet (`interna
 
 | Tag | Current status / missing behavior |
 |---|---|
-| `<fieldset>`, `<legend>` | Border and block layout are supported. The legend does not cut a gap in the border. |
+| `<fieldset>`, `<legend>` | Supported, including the legend straddling the top border. With a rounded border the top line is drawn unbroken behind the legend. |
 | `<optgroup>` | Group headings inside dropdowns are not rendered (only `disabled` handling in `internal/form` is implemented). |
 | `<datalist>` | Autocomplete suggestion UI is not supported (only submission exclusion in `internal/form` is implemented). |
 | `<output>` | Dedicated calculation-output behavior is not supported. |
@@ -82,7 +82,7 @@ Elements that have no special handling in the built-in (UA) stylesheet (`interna
 | Tag | Current status / missing behavior |
 |---|---|
 | `<slot>` | Shadow DOM projection is not supported; the element's fallback children are rendered in place. |
-| `<dialog>` (modal features) | `show()` / `showModal()` / `close()` and the `open` property are supported; modal positioning and `::backdrop` are not supported, and an open dialog is laid out as a normal block box. |
+| `<dialog>` (modal features) | `show()` / `showModal()` / `close()` and the `open` property are supported, including the state errors (`showModal()` on an open dialog and `show()` on a modal dialog throw `InvalidStateError`); modal positioning and `::backdrop` are not supported, and an open dialog is laid out as a normal block box. |
 | `<template>` (JS API) | Hidden via `display: none` in the UA stylesheet, but `template.content` (`DocumentFragment`) is not implemented. |
 | `<script type="module">` | ES module loading and `import` / `export` are not supported. |
 

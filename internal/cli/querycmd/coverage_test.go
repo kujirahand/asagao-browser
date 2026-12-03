@@ -658,3 +658,19 @@ func TestQueryHTTP404(t *testing.T) {
 		t.Errorf("404 page queried successfully: %s", out.String())
 	}
 }
+
+// A fieldset's legend sits on the top border, above the fieldset's
+// body content (Issue #110).
+func TestBoxFieldsetLegend(t *testing.T) {
+	page := `<fieldset><legend>Title</legend><p>Body</p></fieldset>`
+	leg := mustBox(t, one(t, page, "legend"))
+	bod := mustBox(t, one(t, page, "fieldset p"))
+	if !(leg.Y < bod.Y) {
+		t.Errorf("legend y=%v, body y=%v: legend must sit above the body", leg.Y, bod.Y)
+	}
+	// The legend overlaps the border, so the body starts within about
+	// one legend height of the legend, not a full in-flow line lower.
+	if bod.Y-leg.Y > leg.Height+30 {
+		t.Errorf("body starts %v below the legend (legend h=%v): legend took a full in-flow line", bod.Y-leg.Y, leg.Height)
+	}
+}

@@ -31,6 +31,7 @@ func (stubSession) run([]Script)                                 {}
 func (stubSession) dispatchClick(*dom.Node) (bool, bool)         { return false, false }
 func (stubSession) dispatchSubmit(*dom.Node) bool                { return false }
 func (stubSession) dispatchEvent(string, *dom.Node) (bool, bool) { return false, false }
+func (stubSession) dispatchToggle(*dom.Node, bool)               {}
 func (stubSession) close()                                       {}
 func (stubSession) setOnJobDone(func())                          {}
 func (stubSession) setOnNavigate(func(string, bool, bool))       {}

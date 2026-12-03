@@ -69,7 +69,7 @@
 
 | タグ | 現状・未対応内容 |
 |---|---|
-| `<fieldset>`, `<legend>` | 枠線とブロック配置には対応。見出しで枠線を途切れさせる描画は未対応。 |
+| `<fieldset>`, `<legend>` | 対応。legend が上の枠線にまたがる描画も含む。角丸の枠線では上の線は legend の後ろでも途切れない。 |
 | `<optgroup>` | ドロップダウン内のグループ見出し表示は未対応（`internal/form` の `disabled` 判定のみ実装）。 |
 | `<datalist>` | 入力補完候補 UI は未対応（`internal/form` の送信除外のみ実装）。 |
 | `<output>` | 計算結果出力要素の専用処理は未対応。 |
@@ -82,7 +82,7 @@
 | タグ | 現状・未対応内容 |
 |---|---|
 | `<slot>` | Shadow DOM の投影は未対応。要素のフォールバックの子要素はその場で描画される。 |
-| `<dialog>`（モーダル機能） | `show()` / `showModal()` / `close()` と `open` プロパティは対応。モーダル配置と `::backdrop` は未対応で、開いた dialog は通常のブロックボックスとして配置される。 |
+| `<dialog>`（モーダル機能） | `show()` / `showModal()` / `close()` と `open` プロパティは対応。状態エラー（開いている dialog への `showModal()` と、モーダルな dialog への `show()` は `InvalidStateError`）も含む。モーダル配置と `::backdrop` は未対応で、開いた dialog は通常のブロックボックスとして配置される。 |
 | `<template>`（JS API） | UA で `display: none` になるが、`template.content`（`DocumentFragment`）は未実装。 |
 | `<script type="module">` | ES Modules の読み込みおよび `import` / `export` は未対応。 |
 

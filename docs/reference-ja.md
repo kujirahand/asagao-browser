@@ -394,7 +394,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | `i`, `em`, `cite`, `dfn`, `var`, `address` | `font-style: italic` |
 | `pre` | `font-family: monospace` |
 
-初期フォントサイズは 16px（12pt）です。`main`、`nav`、`aside`、`search`、`hgroup`、`dl`、`dt`、`dd`、`figure`、`figcaption`、`form`、`fieldset`、`legend` はブロックとして配置します。`dd` は左に 40px インデントし、`dl` と `figure` には既定の余白があります。`fieldset` は枠線付きで、`legend` は枠の内側に配置します。`details` と `summary` もブロックです。`details` の子のうち最初の `summary` 以外は、`open` 属性がなければ非表示になります（`summary` 子要素のない `details` は、既定ラベルを合成せず展開して描画します）。`summary` は左に 1em のパディングを持ち、そこに開閉マーカー（閉じているときは右向き、開いているときは下向きの矢印）が描かれます。ブラウザでは `summary` をクリックすると `open` が切り替わります。`slot` は子要素をその場で描画し（Shadow DOM の投影は行いません）、`dialog` は `open` があるときだけ枠線付きのブロックとして表示されます。
+初期フォントサイズは 16px（12pt）です。`main`、`nav`、`aside`、`search`、`hgroup`、`dl`、`dt`、`dd`、`figure`、`figcaption`、`form`、`fieldset`、`legend` はブロックとして配置します。`dd` は左に 40px インデントし、`dl` と `figure` には既定の余白があります。`fieldset` は枠線付きで、最初の `legend` 子要素は上の枠線にまたがって配置されます（枠線は legend の文字の後ろで途切れ、残りの内容は legend の下から始まります。角丸の枠線では legend の後ろでも線は途切れません）。`details` と `summary` もブロックです。`details` の子のうち最初の `summary` 以外は、`open` 属性がなければ非表示になります（`summary` 子要素のない `details` は、既定ラベルを合成せず展開して描画します）。`summary` は左に 1em のパディングを持ち、そこに開閉マーカー（閉じているときは右向き、開いているときは下向きの矢印）が描かれます。ブラウザでは `summary` をクリックすると `open` が切り替わり `toggle` イベントが発火しますが、`summary` の中にある label やリンク、部品へのクリックはそちらが優先され、開閉しません。`label` は対応する部品を操作します。対象は `for` 属性で指定した要素（`for` 属性があれば、空でも内包した部品には切り替わりません）で、`for` が無ければ最初に内包した操作可能な要素です。`slot` は子要素をその場で描画し（Shadow DOM の投影は行いません）、`dialog` は `open` があるときだけ枠線付きのブロックとして表示されます。
 
 ## 9. レイアウトの挙動
 
