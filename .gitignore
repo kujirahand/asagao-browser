@@ -11,6 +11,9 @@
 # Test binary, built with `go test -c`
 *.test
 
+# But the vendored html5lib tokenizer corpus uses .test as a data suffix
+!testdata/html5lib/tokenizer/*.test
+
 # Code coverage profiles and other test artifacts
 *.out
 coverage.html
