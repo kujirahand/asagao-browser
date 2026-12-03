@@ -1267,6 +1267,17 @@ func TestSyntax2AttrEnv(t *testing.T) {
 	if s.Width != nil {
 		t.Errorf("attr fallback var(--missing) kept %+v, want unset (auto)", s.Width)
 	}
+	// A var() that only appears once attr() has run — the attribute text
+	// itself, or a fallback taken from another attr() — is expanded by a
+	// later pass. A single var-then-attr pass left it unresolved.
+	s = varStyle(t, `<p data-w="var(--fb)" style="--fb: 23pt; width: attr(data-w)">x</p>`)
+	if s.Width == nil || *s.Width != (Length{Value: 23, Unit: UnitPT}) {
+		t.Errorf("attr text var(--fb) = %+v, want 23pt", s.Width)
+	}
+	s = varStyle(t, `<p data-a="var(--fb)" style="--fb: 19pt; width: attr(data-w, attr(data-a))">x</p>`)
+	if s.Width == nil || *s.Width != (Length{Value: 19, Unit: UnitPT}) {
+		t.Errorf("attr fallback from another attr with var() = %+v, want 19pt", s.Width)
+	}
 
 	// The substitution function itself.
 	attr := func(name string) (string, bool) {
