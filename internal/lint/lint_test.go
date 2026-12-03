@@ -35,7 +35,7 @@ func TestCheckHTML(t *testing.T) {
 	if !ok {
 		t.Fatalf("no css-property finding: %+v", got)
 	}
-	if f.Severity != SeverityWarning || f.File != "bad.html" || f.Line != 0 || f.Count < 1 {
+	if f.Severity != SeverityWarning || f.File != "bad.html" || f.Line != 1 || f.Count < 1 {
 		t.Fatalf("finding = %+v", f)
 	}
 	if hasError(got) {
@@ -93,5 +93,94 @@ func TestCheckSVG(t *testing.T) {
 				t.Fatalf("want %s %s, got %+v", tt.sev, tt.code, got)
 			}
 		})
+	}
+}
+
+func TestCheckHTMLPositions(t *testing.T) {
+	// Line numbers below are the point of the test; keep the layout.
+	page := "<!doctype html>\n" + // 1
+		"<style>\n" + // 2
+		"p { letter-spacing: 2px; }\n" + // 3
+		"</style>\n" + // 4
+		"<p style=\"position: absolute\">x</p>\n" + // 5
+		"<table><tr><td align=\"left\">y</td></tr></table>\n" // 6
+	got := CheckHTML("pos.html", []byte(page), t.TempDir())
+	byKey := map[string]Finding{}
+	for _, f := range got {
+		byKey[f.Code+"/"+f.Message] = f
+	}
+	for _, want := range []struct {
+		key  string
+		line int
+	}{
+		{"css-property/unsupported CSS property: letter-spacing", 3},
+		{"css-property/unsupported CSS property: position", 5},
+		{"html-attribute/ignored HTML attribute: td[align]", 6},
+	} {
+		f, ok := byKey[want.key]
+		if !ok {
+			t.Fatalf("missing finding %s in %+v", want.key, got)
+		}
+		if f.Line != want.line {
+			t.Errorf("%s: line = %d, want %d", want.key, f.Line, want.line)
+		}
+	}
+}
+
+func TestCheckCSSPositions(t *testing.T) {
+	sheet := "p { color: red; }\ndiv { letter-spacing: 1px; }\nspan { display: grid; }\n"
+	got := CheckCSS("pos.css", sheet)
+	lines := map[string]int{}
+	for _, f := range got {
+		lines[f.Message] = f.Line
+	}
+	if l := lines["unsupported CSS property: letter-spacing"]; l != 2 {
+		t.Errorf("letter-spacing line = %d, want 2 (%+v)", l, got)
+	}
+	if l := lines["unsupported CSS value: display: grid"]; l != 3 {
+		t.Errorf("display:grid line = %d, want 3 (%+v)", l, got)
+	}
+}
+
+func TestCheckSVGPositions(t *testing.T) {
+	svg := "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 x y\">\n" + // 1
+		"<script>alert(1)</script>\n" + // 2
+		"<text x=\"10\" y=\"20\">label</text>\n" + // 3
+		"<rect width=\"100\" height=\"50\"/>\n</svg>\n"
+	got := CheckSVG("pos.svg", []byte(svg))
+	lines := map[string]int{}
+	for _, f := range got {
+		lines[f.Code] = f.Line
+	}
+	for code, want := range map[string]int{"svg-viewbox": 1, "svg-script": 2, "svg-text": 3, "svg-size": 1} {
+		if lines[code] != want {
+			t.Errorf("%s line = %d, want %d (%+v)", code, lines[code], want, got)
+		}
+	}
+}
+
+func TestCheckHTMLPositionOrderAndComments(t *testing.T) {
+	// The inline style on line 2 precedes the <style> block on line 5,
+	// so the position finding must point at line 2. The comment inside
+	// the style block mentions letter-spacing a line before the real
+	// declaration, which is on line 7.
+	page := "<!doctype html>\n" + // 1
+		"<p style=\"position: absolute\">x</p>\n" + // 2
+		"<pre>p { color: red; }</pre>\n" + // 3: same text as the sheet below, earlier in the body
+		"<style>\n" + // 4
+		"p { color: red; }\n" + // 5
+		"/* letter-spacing: 9px */\n" + // 6
+		"p { letter-spacing: 2px; position: fixed; }\n" + // 7
+		"</style>\n" // 8
+	got := CheckHTML("ord.html", []byte(page), t.TempDir())
+	lines := map[string]int{}
+	for _, f := range got {
+		lines[f.Message] = f.Line
+	}
+	if l := lines["unsupported CSS property: position"]; l != 2 {
+		t.Errorf("position line = %d, want 2 (inline style precedes the style block): %+v", l, got)
+	}
+	if l := lines["unsupported CSS property: letter-spacing"]; l != 7 {
+		t.Errorf("letter-spacing line = %d, want 7 (comment mention must not win): %+v", l, got)
 	}
 }

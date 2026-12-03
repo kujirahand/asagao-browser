@@ -206,11 +206,15 @@ func exitCode(errs, warns int, strict bool) int {
 	return exitOK
 }
 
-// writeText prints one line per finding: "file: severity code message",
+// writeText prints one line per finding: "file[:line]: severity code message",
 // with " (xN)" when the finding occurred more than once.
 func writeText(w io.Writer, fs []lint.Finding) {
 	for _, f := range fs {
-		fmt.Fprintf(w, "%s: %s %s %s", f.File, f.Severity, f.Code, f.Message)
+		loc := f.File
+		if f.Line > 0 {
+			loc = fmt.Sprintf("%s:%d", f.File, f.Line)
+		}
+		fmt.Fprintf(w, "%s: %s %s %s", loc, f.Severity, f.Code, f.Message)
 		if f.Count >= 2 {
 			fmt.Fprintf(w, " (x%d)", f.Count)
 		}

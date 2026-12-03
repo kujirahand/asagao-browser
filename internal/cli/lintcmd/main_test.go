@@ -104,7 +104,7 @@ func TestRun(t *testing.T) {
 		t.Fatalf("clean: %d %q %q", code, out, errs)
 	}
 	code, out, errs := run1(warnCSS)
-	if code != 0 || !strings.Contains(out, warnCSS+": warning css-property ") || !strings.Contains(errs, "0 errors, 1 warnings") {
+	if code != 0 || !strings.Contains(out, warnCSS+":1: warning css-property ") || !strings.Contains(errs, "0 errors, 1 warnings") {
 		t.Fatalf("warning: %d %q %q", code, out, errs)
 	}
 	if code, _, _ := run1("-strict", warnCSS); code != 1 {
