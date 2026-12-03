@@ -204,6 +204,53 @@ The paged converter can also write SVG with `-paged -format svg` (one
 file per page, `out-1.svg`, `out-2.svg`, ...; a single page is
 `out.svg`), and the library has `html2pdf.ConvertSVG`.
 
+## Driving the browser from JavaScript (gao run)
+
+`gao run script.js [args...]` runs your own JavaScript program and
+lets it drive a headless tab through a Selenium-style API, with no
+Node.js and no external browser (Issue #287). The script runs in its
+own JavaScript runtime, separate from the page's: page scripts never
+see the driver globals.
+
+```sh
+gao run examples/drive/login.js https://example.test/login
+```
+
+```js
+const url = asagao.args[0];              // arguments after the script name
+driver.get(url);                         // load + wait for scripts to settle
+driver.findElement(By.name("user")).sendKeys("alice");
+driver.findElement(By.css("button[type=submit]")).click();  // follows the navigation it causes
+driver.wait(until.urlContains("/home"), 5000);
+const el = driver.wait(until.elementLocated(By.css(".welcome")), 5000);
+console.log(el.getText());
+driver.saveScreenshot("home.png");
+driver.quit();
+```
+
+- Methods are synchronous; errors are thrown as JavaScript errors
+  whose `name` is the Selenium kind (`NoSuchElementError`,
+  `StaleElementReferenceError`, `TimeoutError`,
+  `ElementNotInteractableError`, `JavascriptError`,
+  `UnsupportedOperationError`). An uncaught error exits with code 1
+  and prints the stack to stderr.
+- Locators: `By.css`, `By.id`, `By.name`, `By.className`,
+  `By.tagName`, `By.linkText`, `By.partialLinkText` (no XPath).
+  Waits: `driver.wait(condition, timeoutMs, message?)` with the
+  `until.*` conditions or your own function. Element handles go
+  stale after a full page load, as in Selenium.
+- `driver.executeScript(src, ...args)` runs code in the page and
+  returns its JSON-round-tripped result. `driver.navigate()` gives
+  `back()` / `forward()` / `refresh()`, and
+  `driver.manage().setTimeouts({implicit, pageLoad, script})` sets
+  the waits (the implicit wait defaults to 0).
+- By default the run uses a throwaway profile: cookies, the HTTP
+  cache and Web Storage live in a temporary directory that is
+  deleted at the end, so your own profile is never touched.
+  `-profile dir` keeps them in a directory instead.
+- The full API list is in [docs/driver.md](docs/driver.md).
+  Runnable samples are in `examples/drive/`.
+
 ## How it works
 
 - The HTML/CSS layout engine is html2pdf-go, included as the base of

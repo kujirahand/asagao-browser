@@ -197,6 +197,32 @@ asagao render -script-file setup.js page.html   # ファイルからも指定で
 （1 ページ 1 ファイルで `out-1.svg`、`out-2.svg`、…。1 ページだけなら
 `out.svg`）。ライブラリには `html2pdf.ConvertSVG` があります。
 
+## JavaScriptからブラウザを操作する（gao run）
+
+`gao run script.js [引数...]` は、自分の JavaScript プログラムを実行し、Selenium 風の API でヘッドレスタブを操作できる機能です。Node.js も外部ブラウザも要りません（Issue #287）。スクリプトはページ用とは別の専用 JavaScript ランタイムで動き、ページ側のスクリプトからドライバのグローバルが見えることはありません。
+
+```sh
+gao run examples/drive/login.js https://example.test/login
+```
+
+```js
+const url = asagao.args[0];              // スクリプト名の後の引数
+driver.get(url);                         // 読み込み＋スクリプトの落ち着き待ち
+driver.findElement(By.name("user")).sendKeys("alice");
+driver.findElement(By.css("button[type=submit]")).click();  // 起きた遷移を追って完了まで待つ
+driver.wait(until.urlContains("/home"), 5000);
+const el = driver.wait(until.elementLocated(By.css(".welcome")), 5000);
+console.log(el.getText());
+driver.saveScreenshot("home.png");
+driver.quit();
+```
+
+- メソッドは同期です。エラーは JavaScript のエラーとして投げられ、`name` は Selenium と同じ種類名（`NoSuchElementError`、`StaleElementReferenceError`、`TimeoutError`、`ElementNotInteractableError`、`JavascriptError`、`UnsupportedOperationError`）になります。未捕捉のエラーは終了コード 1 で、スタックを標準エラーに出します。
+- ロケータは `By.css`、`By.id`、`By.name`、`By.className`、`By.tagName`、`By.linkText`、`By.partialLinkText`（XPath は対象外）。待ちは `driver.wait(条件, timeoutMs, メッセージ?)` で、`until.*` の条件か自作の関数を渡せます。要素ハンドルは Selenium と同じく、ページ全体の読み込みが起きると古くなります。
+- `driver.executeScript(src, ...args)` はページ内でコードを実行し、JSON 往復した結果を返します。`driver.navigate()` で `back()` / `forward()` / `refresh()`、`driver.manage().setTimeouts({implicit, pageLoad, script})` で待ち時間の設定（暗黙の待ちは既定 0）ができます。
+- 既定では使い捨てプロファイルを使います。Cookie・HTTP キャッシュ・Web Storage は一時ディレクトリに置かれ、終了時に削除されるため、普段のプロファイルには触れません。`-profile dir` を指定するとそのディレクトリに保持します。
+- API の全一覧は [docs/driver-ja.md](docs/driver-ja.md) にあります。実行できるサンプルは `examples/drive/` にあります。
+
 ## 仕組み
 
 - HTML/CSS のレイアウトエンジンは html2pdf-go で、このリポジトリの

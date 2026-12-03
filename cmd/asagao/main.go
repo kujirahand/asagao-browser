@@ -26,6 +26,7 @@ import (
 
 	"github.com/kujirahand/asagao-browser/internal/cli/lintcmd"
 	"github.com/kujirahand/asagao-browser/internal/cli/querycmd"
+	"github.com/kujirahand/asagao-browser/internal/cli/runcmd"
 	"github.com/kujirahand/asagao-browser/internal/viewer"
 )
 
@@ -71,6 +72,7 @@ const (
 	actVersion               // print the version
 	actLint                  // asagao lint ...
 	actQuery                 // asagao query ...
+	actRun                   // asagao run script.js ...
 	actRender                // asagao render ...
 	actBrowser               // asagao browser ... (or the shortcut)
 	actUnknown               // unknown subcommand: usage on stderr, exit 2
@@ -89,13 +91,14 @@ commands:
   render [flags] input     render a page headlessly (png, svg, text, dom, json) or convert it (pdf)
   lint [flags] input...    check whether pages, stylesheets and SVG images display correctly
   query [flags] selector input   print the elements a CSS selector matches, as JSON
+  run [flags] script.js [args...]   drive the browser from a JavaScript program (Selenium-style API)
   version                  print the version
   help                     print this help
 
 shortcut:
   asagao URL|file          same as: asagao browser URL|file
 
-run "asagao render -h", "asagao lint -h" or "asagao query -h" for the flags of a command.
+run "asagao render -h", "asagao lint -h", "asagao query -h" or "asagao run -h" for the flags of a command.
 `
 
 // usageText is the usage template with the command name of this binary.
@@ -136,6 +139,8 @@ func route(args []string) routed {
 		return routed{act: actLint, args: args[1:]}
 	case "query":
 		return routed{act: actQuery, args: args[1:]}
+	case "run":
+		return routed{act: actRun, args: args[1:]}
 	case "render":
 		return routed{act: actRender, args: args[1:]}
 	case "browser":
@@ -187,6 +192,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return lintcmd.Run(r.args, stdout, stderr)
 	case actQuery:
 		return querycmd.Run(r.args, stdout, stderr)
+	case actRun:
+		return runcmd.Run(r.args, stdout, stderr)
 	case actRender:
 		return runRender(r.args, stdout, stderr)
 	case actBrowser:
