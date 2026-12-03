@@ -1,0 +1,675 @@
+package browser
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"image"
+	"image/png"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/form"
+	"github.com/kujirahand/asagao-browser/internal/giobackend"
+	"github.com/kujirahand/asagao-browser/internal/nav"
+	"github.com/kujirahand/asagao-browser/internal/netload"
+	"github.com/kujirahand/asagao-browser/internal/raster"
+	"github.com/kujirahand/asagao-browser/internal/scripting"
+)
+
+// DefaultTimeout and DefaultSettle mirror the render command's
+// -timeout / -settle defaults.
+const (
+	DefaultTimeout = 10 * time.Second
+	DefaultSettle  = 300 * time.Millisecond
+)
+
+// navRequest is a full-document navigation a page script asked for
+// through location (assign / replace / href / reload).
+type navRequest struct {
+	url     string
+	replace bool
+	reload  bool
+}
+
+// Tab is one headless browser tab: the current document, its script
+// session, and the navigation history. It is the shared machinery the
+// Selenium-style driver (internal/driver) operates; the GUI viewer has
+// its own equivalent state and does not use Tab.
+//
+// Form values have a single source of truth: the DOM nodes themselves.
+// Page scripts write input values to the node's live form value, the
+// driver writes there too, and form.Build reads it back through
+// form.ControlValue when no Edits override is given (Issue #287, the
+// PR2 investigation: the GUI's widget-held values do not exist here).
+type Tab struct {
+	// Loader loads web pages. A nil Loader uses netload's default.
+	Loader *netload.Loader
+	// Timeout and Settle bound the script settle wait after each load.
+	Timeout time.Duration
+	Settle  time.Duration
+	// Warn receives settle timeout warnings; nil drops them.
+	Warn func(string)
+
+	parsed  *giobackend.Parsed
+	loc     string // canonical location: final URL, or absolute file path
+	base    *url.URL
+	docBase *url.URL
+	fileDir string
+	cleanup func()
+	hist    *nav.History
+	gen     uint64
+	docSeq  int
+	curURL  string // current URL including fragment and same-document changes
+	lastReq netload.Request
+	navCh   chan navRequest
+	closed  bool
+}
+
+// NewTab returns an empty tab (no page loaded).
+func NewTab(loader *netload.Loader) *Tab {
+	return &Tab{
+		Loader:  loader,
+		Timeout: DefaultTimeout,
+		Settle:  DefaultSettle,
+		hist:    nav.NewHistory(),
+		navCh:   make(chan navRequest, 1),
+	}
+}
+
+func (t *Tab) timeout() time.Duration {
+	if t.Timeout > 0 {
+		return t.Timeout
+	}
+	return DefaultTimeout
+}
+
+func (t *Tab) settle() time.Duration {
+	if t.Settle > 0 {
+		return t.Settle
+	}
+	return DefaultSettle
+}
+
+func (t *Tab) loader() *netload.Loader {
+	if t.Loader != nil {
+		return t.Loader
+	}
+	return &netload.Loader{}
+}
+
+// Gen returns the document generation: it increases on every full
+// document load (including reloads and history traversals that reload)
+// and stays put for same-document changes (pushState, fragment jumps).
+// Element handles capture it to detect staleness.
+func (t *Tab) Gen() uint64 { return t.gen }
+
+// Parsed returns the current parsed page, or nil before the first load.
+func (t *Tab) Parsed() *giobackend.Parsed { return t.parsed }
+
+// Session returns the current page's script session, or nil.
+func (t *Tab) Session() *scripting.Session {
+	if t.parsed == nil {
+		return nil
+	}
+	return t.parsed.Session
+}
+
+// Doc returns the current document, or nil.
+func (t *Tab) Doc() *dom.Document {
+	if t.parsed == nil {
+		return nil
+	}
+	return t.parsed.Doc
+}
+
+// Location returns the canonical location of the current page.
+func (t *Tab) Location() string { return t.loc }
+
+// CurrentURL returns the current URL as the page sees it, including
+// the fragment and same-document history changes.
+func (t *Tab) CurrentURL() string {
+	if t.curURL != "" {
+		return t.curURL
+	}
+	return t.loc
+}
+
+// Title returns the current document title.
+func (t *Tab) Title() string {
+	if t.parsed == nil {
+		return ""
+	}
+	var title string
+	t.parsed.Session.Sync(func() { title = t.parsed.Doc.Title })
+	return title
+}
+
+// PageSource returns the current DOM serialized as HTML, the same
+// dump the render command's -format dom produces.
+func (t *Tab) PageSource() string {
+	if t.parsed == nil {
+		return ""
+	}
+	var out string
+	t.parsed.Session.Sync(func() {
+		out = "<!DOCTYPE html>\n" + dom.Serialize(dom.RootOf(t.parsed.Doc.Body)) + "\n"
+	})
+	return out
+}
+
+// History returns the tab's history model.
+func (t *Tab) History() *nav.History { return t.hist }
+
+// Get loads rawurl: an http(s) URL, a file: URL, or a local file path.
+func (t *Tab) Get(rawurl string) error {
+	l := strings.ToLower(rawurl)
+	switch {
+	case strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://"):
+		return t.Navigate(netload.Request{URL: rawurl})
+	case strings.HasPrefix(l, "file://"):
+		u, err := url.Parse(rawurl)
+		if err != nil {
+			return err
+		}
+		return t.Navigate(netload.Request{URL: "file://" + u.Path})
+	default:
+		abs, err := filepath.Abs(rawurl)
+		if err != nil {
+			return err
+		}
+		return t.Navigate(netload.Request{URL: "file://" + filepath.ToSlash(abs)})
+	}
+}
+
+// Navigate loads req (a GET of a web page, a form submission, or a
+// file: URL) as a new history entry.
+func (t *Tab) Navigate(req netload.Request) error {
+	return t.navigate(req, histPush, -1)
+}
+
+type histMode int
+
+const (
+	histPush histMode = iota
+	histReplace
+	histAdopt
+)
+
+// navigate is the one load path. On success the history is committed
+// according to mode and the generation increases.
+func (t *Tab) navigate(req netload.Request, mode histMode, adopt int) error {
+	if t.closed {
+		return fmt.Errorf("browser: tab is closed")
+	}
+	raw := req.URL
+	frag := ""
+	if req.Method == "" || strings.EqualFold(req.Method, "GET") {
+		if i := strings.Index(raw, "#"); i >= 0 {
+			frag, raw = raw[i+1:], raw[:i]
+			req.URL = raw
+		}
+	}
+	var (
+		path    string
+		pageURL *url.URL
+		base    *url.URL
+		docBase *url.URL
+		fileDir string
+		cleanup func()
+		loc     string
+	)
+	l := strings.ToLower(raw)
+	switch {
+	case strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://"):
+		nd, err := t.loader().Load(context.Background(), req)
+		if err != nil {
+			return err
+		}
+		path = nd.Path
+		base = nd.Base
+		docBase = nd.DocBase
+		cleanup = nd.Cleanup
+		loc = nd.Base.String()
+		pageURL = nd.Base
+		if frag != "" {
+			u := *nd.Base
+			u.Fragment = frag
+			pageURL = &u
+		}
+	case strings.HasPrefix(l, "file://"):
+		u, err := url.Parse(raw)
+		if err != nil {
+			return err
+		}
+		abs := filepath.FromSlash(u.Path)
+		if _, err := os.Stat(abs); err != nil {
+			return err
+		}
+		path, loc = abs, abs
+		fileDir = filepath.Dir(abs)
+	default:
+		return fmt.Errorf("browser: unsupported URL %q", raw)
+	}
+	parsed, err := giobackend.ParseFileAt(path, pageURL)
+	if err != nil {
+		if cleanup != nil {
+			cleanup()
+		}
+		return err
+	}
+	// Swap in the new page, then close the old one.
+	oldParsed, oldCleanup := t.parsed, t.cleanup
+	t.parsed, t.loc, t.base, t.docBase, t.fileDir, t.cleanup = parsed, loc, base, docBase, fileDir, cleanup
+	t.lastReq = req
+	t.docSeq++
+	t.gen++
+	if frag != "" {
+		t.curURL = loc + "#" + frag
+	} else {
+		t.curURL = loc
+	}
+	t.hookSession()
+	if oldParsed != nil {
+		oldParsed.Session.Close()
+	}
+	if oldCleanup != nil {
+		oldCleanup()
+	}
+	// Record history.
+	entry := nav.Entry{URL: t.curURL, Method: req.Method, Body: req.Body, Doc: t.docSeq}
+	switch mode {
+	case histReplace:
+		t.hist.CommitReplace(entry)
+	case histAdopt:
+		t.hist.Commit(entry, adopt)
+	default:
+		t.hist.Commit(entry, -1)
+	}
+	WaitSettle(parsed.Session.JobsDone, t.timeout(), t.settle(), t.Warn)
+	return nil
+}
+
+// hookSession registers the navigation callbacks on the current
+// session. Script-requested full navigations are queued (the latest
+// one wins) for AfterAction; same-document changes only update the
+// current URL.
+func (t *Tab) hookSession() {
+	sess := t.parsed.Session
+	sess.SetOnNavigate(func(u string, replace, reload bool) {
+		select {
+		case t.navCh <- navRequest{url: u, replace: replace, reload: reload}:
+		default:
+			// A request is already queued; replace it with the latest.
+			select {
+			case <-t.navCh:
+			default:
+			}
+			select {
+			case t.navCh <- navRequest{url: u, replace: replace, reload: reload}:
+			default:
+			}
+		}
+	})
+	sess.SetOnSameDocNavigate(func(sd scripting.SameDocNavigation) {
+		t.curURL = sd.URL
+		// Keep the tab's history model in step with the page's own
+		// history changes, so Back/Forward see the same entries.
+		switch {
+		case sd.Delta != 0:
+			// The page itself traversed (history.back/forward/go):
+			// only the index moves.
+			if idx := t.hist.Index() + sd.Delta; idx >= 0 && idx < t.hist.Len() {
+				if e, ok := t.hist.At(idx); ok {
+					t.hist.Commit(e, idx)
+				}
+			}
+		case sd.Replace:
+			t.hist.CommitReplace(nav.Entry{URL: sd.URL, Doc: t.docSeq})
+		default:
+			t.hist.Commit(nav.Entry{URL: sd.URL, Doc: t.docSeq}, -1)
+		}
+	})
+}
+
+// AfterAction waits for the page to settle and follows any
+// script-requested navigation (location.href and friends) that the
+// settle produced, repeating until the page is quiet and no
+// navigation is pending. Driver actions call it after dispatching
+// events.
+func (t *Tab) AfterAction() error {
+	if t.parsed == nil {
+		return nil
+	}
+	for i := 0; i < 16; i++ {
+		WaitSettle(t.parsed.Session.JobsDone, t.timeout(), t.settle(), t.Warn)
+		select {
+		case nr := <-t.navCh:
+			req := netload.Request{URL: nr.url}
+			if nr.reload {
+				req.Cache = netload.CacheReload
+			}
+			mode := histPush
+			if nr.replace || nr.reload {
+				mode = histReplace
+			}
+			if err := t.navigate(req, mode, -1); err != nil {
+				return err
+			}
+		default:
+			return nil
+		}
+	}
+	return nil
+}
+
+// DrainNav discards a queued script navigation without following it.
+func (t *Tab) DrainNav() {
+	select {
+	case <-t.navCh:
+	default:
+	}
+}
+
+// Back goes to the previous history entry.
+func (t *Tab) Back() error { return t.traverse(-1) }
+
+// Forward goes to the next history entry.
+func (t *Tab) Forward() error { return t.traverse(1) }
+
+func (t *Tab) traverse(delta int) error {
+	var (
+		e   nav.Entry
+		idx int
+		ok  bool
+	)
+	if delta < 0 {
+		e, idx, ok = t.hist.Back()
+	} else {
+		e, idx, ok = t.hist.Forward()
+	}
+	if !ok {
+		return fmt.Errorf("browser: no history entry to traverse to")
+	}
+	// A fragment-only move within the same document needs no reload:
+	// the script session traverses its own history and the generation
+	// stays put.
+	if stripFrag(e.URL) == stripFrag(t.curURL) && e.URL != t.curURL {
+		if t.parsed != nil && t.parsed.Session.TraverseHistory(delta) {
+			t.hist.Commit(e, idx)
+			t.curURL = e.URL
+			WaitSettle(t.parsed.Session.JobsDone, t.timeout(), t.settle(), t.Warn)
+			return nil
+		}
+	}
+	req := netload.Request{Method: e.Method, URL: e.URL, Body: e.Body, Cache: netload.CacheHistory}
+	return t.navigate(req, histAdopt, idx)
+}
+
+func stripFrag(u string) string {
+	if i := strings.Index(u, "#"); i >= 0 {
+		return u[:i]
+	}
+	return u
+}
+
+// Refresh reloads the current page, bypassing the HTTP cache.
+func (t *Tab) Refresh() error {
+	if t.parsed == nil {
+		return fmt.Errorf("browser: no page loaded")
+	}
+	req := t.lastReq
+	if req.URL == "" {
+		req = netload.Request{URL: t.loc}
+	}
+	req.Cache = netload.CacheReload
+	return t.navigate(req, histReplace, -1)
+}
+
+// ElementBox returns n's layout rectangle; ok is false when n is not
+// rendered. It runs the layout inside the session's Sync.
+func (t *Tab) ElementBox(n *dom.Node) (Rect, bool) {
+	if t.parsed == nil {
+		return Rect{}, false
+	}
+	var (
+		r  Rect
+		ok bool
+	)
+	t.parsed.Session.Sync(func() { r, ok = elementBox(t.parsed, n) })
+	return r, ok
+}
+
+// ScreenshotPNG renders the current page the way the render command's
+// PNG output does (continuous layout, scale 2) and returns the first
+// page's PNG bytes.
+func (t *Tab) ScreenshotPNG() ([]byte, error) {
+	if t.parsed == nil {
+		return nil, fmt.Errorf("browser: no page loaded")
+	}
+	r := giobackend.NewRenderer()
+	var pagesErr error
+	var buf []byte
+	var renderErr error
+	t.parsed.Session.Sync(func() {
+		ps, err := r.LayoutPages(t.parsed)
+		if err != nil {
+			pagesErr = err
+			return
+		}
+		fonts, err := r.Fonts()
+		if err != nil {
+			pagesErr = err
+			return
+		}
+		renderErr = raster.RenderEach(ps, fonts, t.parsed.BaseDir, false, 2, func(img *image.NRGBA) error {
+			if buf != nil {
+				return nil // first page only
+			}
+			var b bytes.Buffer
+			if err := png.Encode(&b, img); err != nil {
+				return err
+			}
+			buf = b.Bytes()
+			return nil
+		})
+	})
+	if pagesErr != nil {
+		return nil, pagesErr
+	}
+	if renderErr != nil {
+		return nil, renderErr
+	}
+	if buf == nil {
+		return nil, fmt.Errorf("browser: page produced no image")
+	}
+	return buf, nil
+}
+
+// Activate performs the default action of clicking n, after the click
+// event itself has been dispatched by the caller: a submit button
+// submits its form, a link navigates, a reset button resets its form.
+// It reports whether a navigation (or submission attempt) happened.
+// A submission that cannot be sent returns an error wrapping
+// ErrUnsupportedSubmit.
+func (t *Tab) Activate(n *dom.Node) (bool, error) {
+	if t.parsed == nil {
+		return false, fmt.Errorf("browser: no page loaded")
+	}
+	doc := t.parsed.Doc
+	sess := t.parsed.Session
+	// Classify the node inside Sync: the tree must not be read while
+	// a script job may be running.
+	var (
+		isSubmit bool
+		isReset  bool
+		owner    *dom.Node
+	)
+	sess.Sync(func() {
+		isSubmit = form.IsSubmitButton(n) && !form.Disabled(n)
+		if isSubmit {
+			owner = form.Owner(doc, n)
+		}
+		isReset = isResetButton(n)
+		if isReset {
+			owner = form.Owner(doc, n)
+		}
+	})
+	// Submit button. A submit button without a form owner (a bare
+	// <button> defaults to type=submit) has no submission to make:
+	// browsers do nothing for it, and neither do we.
+	if isSubmit {
+		if owner == nil {
+			return false, nil
+		}
+		if sess.DispatchSubmit(owner) {
+			return false, nil // prevented by a submit handler
+		}
+		var req netload.Request
+		var err error
+		sess.Sync(func() {
+			req, err = SubmitRequest(doc, t.loc, n, nil, image.Point{})
+		})
+		if err != nil {
+			return false, err
+		}
+		return true, t.Navigate(req)
+	}
+	// Reset button: restore the form's controls to their defaults.
+	if isReset {
+		if owner != nil {
+			sess.Sync(func() { resetForm(owner) })
+		}
+		return false, nil
+	}
+	// Link (the node itself or an ancestor anchor).
+	var href string
+	var isLink bool
+	sess.Sync(func() {
+		if a := LinkTarget(n); a != nil {
+			href, isLink = a.Attr["href"], true
+		}
+	})
+	if isLink {
+		return t.followLink(href)
+	}
+	return false, nil
+}
+
+func isResetButton(n *dom.Node) bool {
+	switch n.Tag {
+	case "input":
+		return strings.EqualFold(strings.TrimSpace(n.Attr["type"]), "reset")
+	case "button":
+		return strings.EqualFold(strings.TrimSpace(n.Attr["type"]), "reset")
+	}
+	return false
+}
+
+// resetForm clears the live values of every control under f, back to
+// the markup defaults.
+func resetForm(f *dom.Node) {
+	var walk func(n *dom.Node)
+	walk = func(n *dom.Node) {
+		n.FormValue = nil
+		n.FormChecked = nil
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(f)
+}
+
+// LinkTarget returns the nearest anchor element at or above n, or nil.
+func LinkTarget(n *dom.Node) *dom.Node {
+	for p := n; p != nil; p = p.Parent {
+		if p.Tag == "a" {
+			if _, ok := p.Attr["href"]; ok {
+				return p
+			}
+		}
+	}
+	return nil
+}
+
+// followLink navigates to href resolved against the current page.
+func (t *Tab) followLink(href string) (bool, error) {
+	href = strings.TrimSpace(href)
+	if href == "" {
+		return false, nil
+	}
+	if strings.HasPrefix(href, "#") {
+		// Same-document fragment jump: URL and history change, the
+		// document (and its generation) does not.
+		newURL := stripFrag(t.curURL) + href
+		t.hist.Commit(nav.Entry{URL: newURL, Doc: t.docSeq}, -1)
+		t.curURL = newURL
+		return false, nil
+	}
+	base := t.docBase
+	if base == nil {
+		base = t.base
+	}
+	if base != nil {
+		u, err := base.Parse(href)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+			return false, nil
+		}
+		return true, t.Navigate(netload.Request{URL: u.String()})
+	}
+	// Local file page.
+	loc, frag, ok := nav.ResolveLink(nil, t.fileDir, href)
+	if !ok {
+		return false, nil
+	}
+	req := netload.Request{URL: "file://" + filepath.ToSlash(loc)}
+	if frag != "" {
+		req.URL += "#" + frag
+	}
+	return true, t.Navigate(req)
+}
+
+// Close closes the tab: the script session stops, pending cookie
+// writes flush, and the loaded page's temporary files are removed.
+func (t *Tab) Close() {
+	if t.closed {
+		return
+	}
+	t.closed = true
+	if t.parsed != nil {
+		t.parsed.Session.Close()
+	}
+	if t.Loader != nil {
+		netload.FlushPending(t.Loader.Client)
+	}
+	giobackend.FlushStorage()
+	if t.cleanup != nil {
+		t.cleanup()
+	}
+}
+
+// SubmitForm submits the form f with no submitter, dispatching the
+// submit event first. A prevented submit does nothing and reports
+// false. It is the shared path of element.submit() and implicit
+// submission (Enter in a text field with no default button).
+func (t *Tab) SubmitForm(f *dom.Node) (bool, error) {
+	if t.parsed == nil {
+		return false, fmt.Errorf("browser: no page loaded")
+	}
+	if t.parsed.Session.DispatchSubmit(f) {
+		return false, nil
+	}
+	var req netload.Request
+	var err error
+	t.parsed.Session.Sync(func() {
+		req, err = SubmitForm(t.parsed.Doc, t.loc, f)
+	})
+	if err != nil {
+		return false, err
+	}
+	return true, t.Navigate(req)
+}

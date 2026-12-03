@@ -1,0 +1,412 @@
+package driver
+
+import (
+	"strings"
+
+	"github.com/kujirahand/asagao-browser/internal/browser"
+	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/form"
+)
+
+// Element is a handle to one DOM node of one document generation.
+// Using it after a full document load, or after the node was removed
+// from the document, fails with StaleElementReferenceError — the
+// Selenium semantics. Same-document changes (pushState, fragment
+// jumps) do not stale a handle.
+type Element struct {
+	d    *Driver
+	node *dom.Node
+	gen  uint64
+}
+
+// Node returns the underlying DOM node (for tests and other Go
+// callers; JavaScript scripts never see it).
+func (e *Element) Node() *dom.Node { return e.node }
+
+// checkStale verifies the handle is still usable.
+func (e *Element) checkStale() error {
+	if e.gen != e.d.tab.Gen() {
+		return staleElement()
+	}
+	doc := e.d.tab.Doc()
+	if doc == nil || doc.Body == nil {
+		return staleElement()
+	}
+	var attached bool
+	e.d.tab.Session().Sync(func() {
+		top := e.node
+		for top.Parent != nil {
+			top = top.Parent
+		}
+		attached = top == dom.RootOf(doc.Body)
+	})
+	if !attached {
+		return staleElement()
+	}
+	return nil
+}
+
+// sync runs fn against the element's node inside the session's Sync.
+func (e *Element) sync(fn func(n *dom.Node)) {
+	e.d.tab.Session().Sync(func() { fn(e.node) })
+}
+
+// describe returns the short element description used in error
+// messages, read inside a Sync.
+func (e *Element) describe() string {
+	var s string
+	e.sync(func(n *dom.Node) { s = describe(n) })
+	return s
+}
+
+// TagName returns the element's tag name.
+func (e *Element) TagName() (string, error) {
+	if err := e.checkStale(); err != nil {
+		return "", err
+	}
+	var tag string
+	e.sync(func(n *dom.Node) { tag = n.Tag })
+	return tag, nil
+}
+
+// Text returns the element's normalized text.
+func (e *Element) Text() (string, error) {
+	if err := e.checkStale(); err != nil {
+		return "", err
+	}
+	var text string
+	e.sync(func(n *dom.Node) { text = NodeText(n) })
+	return text, nil
+}
+
+// Attribute returns the element's attribute value; ok is false when
+// the attribute is absent.
+func (e *Element) Attribute(name string) (string, bool, error) {
+	if err := e.checkStale(); err != nil {
+		return "", false, err
+	}
+	var (
+		v  string
+		ok bool
+	)
+	e.sync(func(n *dom.Node) { v, ok = n.Attr[name] })
+	return v, ok, nil
+}
+
+// Property returns a live property: "value" and "checked" are
+// supported in stage 1.
+func (e *Element) Property(name string) (any, error) {
+	if err := e.checkStale(); err != nil {
+		return nil, err
+	}
+	var out any
+	var supported bool
+	e.sync(func(n *dom.Node) {
+		switch name {
+		case "value":
+			out, supported = form.ControlValue(n), true
+		case "checked":
+			out, supported = form.Checked(n), true
+		}
+	})
+	if !supported {
+		return nil, newError(UnsupportedOperationError, "property %q is not supported in stage 1", name)
+	}
+	return out, nil
+}
+
+// IsEnabled reports whether the element is not disabled.
+func (e *Element) IsEnabled() (bool, error) {
+	if err := e.checkStale(); err != nil {
+		return false, err
+	}
+	var dis bool
+	e.sync(func(n *dom.Node) { dis = form.Disabled(n) })
+	return !dis, nil
+}
+
+// IsSelected reports the checkedness of a checkbox/radio, or the
+// selectedness of an option.
+func (e *Element) IsSelected() (bool, error) {
+	if err := e.checkStale(); err != nil {
+		return false, err
+	}
+	var sel bool
+	e.sync(func(n *dom.Node) {
+		switch n.Tag {
+		case "option":
+			sel = form.OptionSelected(n)
+		default:
+			sel = form.Checked(n)
+		}
+	})
+	return sel, nil
+}
+
+// IsDisplayed reports whether the layout produced a box for the
+// element. Hidden inputs and non-rendered elements are not displayed.
+func (e *Element) IsDisplayed() (bool, error) {
+	if err := e.checkStale(); err != nil {
+		return false, err
+	}
+	var tag, typ string
+	e.sync(func(n *dom.Node) { tag, typ = n.Tag, n.Attr["type"] })
+	if tag == "input" && strings.EqualFold(typ, "hidden") {
+		return false, nil
+	}
+	switch tag {
+	case "head", "script", "style", "title", "meta", "link", "template":
+		return false, nil
+	}
+	_, ok := e.d.tab.ElementBox(e.node)
+	return ok, nil
+}
+
+// Rect returns the element's layout rectangle.
+func (e *Element) Rect() (browser.Rect, error) {
+	if err := e.checkStale(); err != nil {
+		return browser.Rect{}, err
+	}
+	r, _ := e.d.tab.ElementBox(e.node)
+	return r, nil
+}
+
+// Click clicks the element: the click event is dispatched (with the
+// checkbox/radio pre-activation toggle), then the default action
+// runs — a submit button submits, a link navigates — and any
+// script-requested navigation is followed before Click returns.
+func (e *Element) Click() error {
+	if err := e.checkStale(); err != nil {
+		return err
+	}
+	displayed, err := e.IsDisplayed()
+	if err != nil {
+		return err
+	}
+	if !displayed {
+		return notInteractable(e.describe())
+	}
+	enabled, err := e.IsEnabled()
+	if err != nil {
+		return err
+	}
+	if !enabled {
+		return nil // a disabled control does not even fire events
+	}
+	// Pre-activation: toggle checkboxes, select radios. The whole
+	// group's prior state is snapshotted first, because a prevented
+	// click must restore it exactly — for a radio that includes the
+	// group member that was selected before (Codex Sol review).
+	var kind string
+	e.sync(func(n *dom.Node) {
+		if n.Tag == "input" {
+			kind = strings.ToLower(strings.TrimSpace(n.Attr["type"]))
+		}
+	})
+	var snapshot map[*dom.Node]bool
+	if kind == "checkbox" || kind == "radio" {
+		e.sync(func(n *dom.Node) {
+			snapshot = snapshotChecked(e.d.tab.Doc(), n, kind)
+			form.NewState(e.d.tab.Doc()).Click(n)
+		})
+	}
+	_, prevented := e.d.tab.Session().DispatchClick(e.node)
+	if prevented {
+		if snapshot != nil {
+			e.sync(func(n *dom.Node) {
+				for node, checked := range snapshot {
+					v := checked
+					node.FormChecked = &v
+				}
+			})
+		}
+		return e.d.tab.AfterAction()
+	}
+	if _, err := e.d.tab.Activate(e.node); err != nil {
+		return wrapActivationError(err)
+	}
+	return e.d.tab.AfterAction()
+}
+
+// SendKeys appends text to a text input or textarea and dispatches
+// input and change events. The EnterKey sentinel triggers implicit
+// submission of the enclosing form.
+func (e *Element) SendKeys(text string) error {
+	if err := e.checkStale(); err != nil {
+		return err
+	}
+	var tag, typ string
+	e.sync(func(n *dom.Node) { tag, typ = n.Tag, strings.ToLower(strings.TrimSpace(n.Attr["type"])) })
+	editable := tag == "textarea" || (tag == "input" && isTextType(typ))
+	if !editable {
+		return notInteractable(e.describe())
+	}
+	enabled, err := e.IsEnabled()
+	if err != nil {
+		return err
+	}
+	if !enabled {
+		return notInteractable(e.describe())
+	}
+	parts := strings.Split(text, EnterKey)
+	for i, part := range parts {
+		if part != "" {
+			e.sync(func(n *dom.Node) {
+				v := form.ControlValue(n) + part
+				n.FormValue = &v
+			})
+			e.d.tab.Session().DispatchEvent("input", e.node)
+			e.d.tab.Session().DispatchEvent("change", e.node)
+		}
+		if i < len(parts)-1 {
+			if err := e.implicitSubmit(); err != nil {
+				return err
+			}
+		}
+	}
+	return e.d.tab.AfterAction()
+}
+
+// snapshotChecked records the effective checkedness of n and, for
+// a radio, of every member of its group (same name and form owner),
+// so a prevented click can restore the exact prior state. Called
+// inside a Sync.
+func snapshotChecked(doc *dom.Document, n *dom.Node, kind string) map[*dom.Node]bool {
+	out := map[*dom.Node]bool{n: form.Checked(n)}
+	if kind != "radio" || doc == nil || doc.Body == nil {
+		return out
+	}
+	name := n.Attr["name"]
+	owner := form.Owner(doc, n)
+	var walk func(x *dom.Node)
+	walk = func(x *dom.Node) {
+		if x.Tag == "input" && strings.EqualFold(strings.TrimSpace(x.Attr["type"]), "radio") &&
+			x.Attr["name"] == name && form.Owner(doc, x) == owner {
+			out[x] = form.Checked(x)
+		}
+		for _, c := range x.Children {
+			walk(c)
+		}
+	}
+	walk(doc.Body)
+	return out
+}
+
+// isTextType reports whether an input type accepts typed text in
+// stage 1.
+func isTextType(typ string) bool {
+	switch typ {
+	case "", "text", "password", "email", "search", "tel", "url", "number", "date", "time", "datetime-local", "month", "week":
+		return true
+	}
+	return false
+}
+
+// implicitSubmit submits the element's form the way pressing Enter
+// does: through the default button when there is one (a full click),
+// otherwise submitter-less.
+func (e *Element) implicitSubmit() error {
+	doc := e.d.tab.Doc()
+	var formNode, defBtn *dom.Node
+	e.sync(func(n *dom.Node) {
+		formNode = form.Owner(doc, n)
+		if formNode == nil {
+			return
+		}
+		defBtn = findDefaultButton(doc, formNode)
+	})
+	if formNode == nil {
+		return nil
+	}
+	if defBtn != nil {
+		btn := &Element{d: e.d, node: defBtn, gen: e.gen}
+		return btn.Click()
+	}
+	if _, err := e.d.tab.SubmitForm(formNode); err != nil {
+		return wrapActivationError(err)
+	}
+	return e.d.tab.AfterAction()
+}
+
+// findDefaultButton returns the first submit button of f in document
+// order. Called inside a Sync.
+func findDefaultButton(doc *dom.Document, f *dom.Node) *dom.Node {
+	var out *dom.Node
+	var walk func(n *dom.Node)
+	walk = func(n *dom.Node) {
+		if out != nil {
+			return
+		}
+		if form.IsSubmitButton(n) && !form.Disabled(n) && form.Owner(doc, n) == f {
+			out = n
+			return
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(doc.Body)
+	return out
+}
+
+// Clear empties a text input or textarea and dispatches input and
+// change events.
+func (e *Element) Clear() error {
+	if err := e.checkStale(); err != nil {
+		return err
+	}
+	e.sync(func(n *dom.Node) {
+		v := ""
+		n.FormValue = &v
+	})
+	e.d.tab.Session().DispatchEvent("input", e.node)
+	e.d.tab.Session().DispatchEvent("change", e.node)
+	return e.d.tab.AfterAction()
+}
+
+// Submit submits the element's form (or the element itself when it is
+// a form), with no submitter.
+func (e *Element) Submit() error {
+	if err := e.checkStale(); err != nil {
+		return err
+	}
+	doc := e.d.tab.Doc()
+	var f *dom.Node
+	e.sync(func(n *dom.Node) {
+		if n.Tag == "form" {
+			f = n
+		} else {
+			f = form.Owner(doc, n)
+		}
+	})
+	if f == nil {
+		return newError(UnsupportedOperationError, "element has no form to submit")
+	}
+	if _, err := e.d.tab.SubmitForm(f); err != nil {
+		return wrapActivationError(err)
+	}
+	return e.d.tab.AfterAction()
+}
+
+// FindElement returns the first matching descendant.
+func (e *Element) FindElement(loc Locator) (*Element, error) {
+	if err := e.checkStale(); err != nil {
+		return nil, err
+	}
+	els, err := e.d.find(loc, e, true)
+	if err != nil {
+		return nil, err
+	}
+	if len(els) == 0 {
+		return nil, noSuchElement(loc)
+	}
+	return els[0], nil
+}
+
+// FindElements returns every matching descendant.
+func (e *Element) FindElements(loc Locator) ([]*Element, error) {
+	if err := e.checkStale(); err != nil {
+		return nil, err
+	}
+	return e.d.find(loc, e, false)
+}

@@ -19,7 +19,6 @@ import (
 	"image"
 	"image/png"
 	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"path"
@@ -27,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kujirahand/asagao-browser/internal/browser"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/giobackend"
 	"github.com/kujirahand/asagao-browser/internal/layout"
@@ -257,51 +257,16 @@ func defaultOutput(input, format string) string {
 	return strings.TrimSuffix(input, filepath.Ext(input)) + ext
 }
 
-// newLoader builds the loader the viewer uses: a persistent cookie jar and an
-// HTTP cache, each dropped (with a notice) if its storage is unavailable.
+// newLoader builds the loader the viewer uses. The implementation is
+// shared in internal/browser (Issue #287).
 func newLoader(stderr io.Writer) *netload.Loader {
-	var c *http.Client
-	p, err := netload.DefaultCookiePath()
-	if err == nil {
-		c, err = netload.NewPersistentClient(p)
-	}
-	if err != nil {
-		fmt.Fprintf(stderr, "cookie persistence disabled: %v\n", err)
-		c = netload.NewClient()
-	}
-	dir, err := netload.DefaultCacheDir()
-	if err == nil {
-		err = netload.WithCache(c, dir)
-	}
-	if err != nil {
-		fmt.Fprintf(stderr, "http cache disabled: %v\n", err)
-	}
-	giobackend.SetHTTPClient(c)
-	return &netload.Loader{Client: c}
+	return browser.NewLoader(stderr)
 }
 
-// waitSettle blocks until the page is done running scripts. jobsDone is the
-// session's finished-job counter; the page is done when it has not changed
-// for settle. If that has not happened after timeout, warn is called and
-// waitSettle returns anyway.
+// waitSettle blocks until the page is done running scripts. The
+// implementation is shared in internal/browser (Issue #287).
 func waitSettle(jobsDone func() int64, timeout, settle time.Duration, warn func(string)) {
-	start := time.Now()
-	last := jobsDone()
-	lastChange := start
-	for {
-		time.Sleep(pollInterval)
-		now := time.Now()
-		if cur := jobsDone(); cur != last {
-			last, lastChange = cur, now
-		}
-		if now.Sub(lastChange) >= settle {
-			return
-		}
-		if now.Sub(start) >= timeout {
-			warn(fmt.Sprintf("scripts were still running after %v; rendering the page as it is", timeout))
-			return
-		}
-	}
+	browser.WaitSettle(jobsDone, timeout, settle, warn)
 }
 
 func run(args []string, stdout, stderr io.Writer) error {
