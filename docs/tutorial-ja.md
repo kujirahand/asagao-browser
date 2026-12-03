@@ -185,16 +185,6 @@ http://api.aoikujira.com/ip/json
 http://api.aoikujira.com/ip/ini
 ```
 
-JSON の方を呼ぶと、API が接続情報を JSON で返します。値は接続元自身のものなので、手元で実行するとこの例とは異なる値が返ります（形式の例として見てください）:
-
-```sh
-curl https://api.aoikujira.com/ip/json
-```
-
-```json
-{"REMOTE_ADDR": "203.0.113.10", "REMOTE_HOST": "…", "HTTP_USER_AGENT": "curl/8.5.0", "FORMAT": "json"}
-```
-
 覚えておきたいパターンはこれです。ページに何が含まれているか（リンク、表、見出し）を調べたり取り出したりするには `asagao query` を使い、この API のように本物の API が用意されているサイトでは、データそのものは API で取得します。ブラウザビルドとソースビルドでは、取り出しの前にページのスクリプトが実行されるので、JavaScript が組み立てる内容も取り出せます（`gao` ビルドでもスクリプトは同じように実行されます。`-nojs` で切れます）。
 
 ### JSON を `jq` で加工する

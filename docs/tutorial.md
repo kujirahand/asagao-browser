@@ -185,16 +185,6 @@ http://api.aoikujira.com/ip/json
 http://api.aoikujira.com/ip/ini
 ```
 
-Call the JSON one, and the API answers with your connection information as JSON. The values are your own connection's, so yours will differ from this example of the format:
-
-```sh
-curl https://api.aoikujira.com/ip/json
-```
-
-```json
-{"REMOTE_ADDR": "203.0.113.10", "REMOTE_HOST": "…", "HTTP_USER_AGENT": "curl/8.5.0", "FORMAT": "json"}
-```
-
 That is the pattern to remember: use `asagao query` to discover and extract what a page contains — links, tables, headings — and when a site offers a real API like this one, call the API for the data itself. In the browser build and in source builds, the page's scripts run before extraction, so content the page builds with JavaScript can be extracted too (in the `gao` build the scripts run the same way; `-nojs` turns scripts off).
 
 ### Process the JSON with `jq`
