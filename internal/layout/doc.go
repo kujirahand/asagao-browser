@@ -88,6 +88,9 @@ type ItemSource struct {
 	Tag, ID string
 	// Path is the element path, such as /html/body/div[1]/p[2].
 	Path string
+	// CSS describes the winning CSS declaration for the item's primary
+	// appearance property (e.g. "color from p.note (sheet 1 line 3)"), or "".
+	CSS string
 }
 
 // TextItem draws Text with its baseline starting at (X, Y).

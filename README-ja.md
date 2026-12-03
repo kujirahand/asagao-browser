@@ -153,6 +153,9 @@ asagao-render page.html -format dom -o -        # スクリプト実行後の DO
   にはアイテムのフォームコントロールなどの詳細を加えます。アイテムの
   元のソース行と要素パスは、SVG では `data-src-line` と `data-node-path`、
   text 一覧では `@L<行> <パス>`、JSON では `source`（常に出力）として出ます。
+  アイテムの主なプロパティ（`color` や `background-color` など）を決めた
+  CSS 宣言が分かる場合は、その由来（セレクタ・シート・行）も JSON の
+  `source.css` と `-debug` 時の text 一覧の `(css: ...)` に出ます。
 - ページはビューアと同じく、1 枚の連続したページとしてレイアウトします。
 
 `html2pdf` も `-format svg` で SVG を書き出せます（1 ページ 1 ファイルで

@@ -157,6 +157,10 @@ asagao-render page.html -format dom -o -        # DOM after the scripts ran
   an item to the text and JSON lists. The source line and element path of
   an item go to the SVG as `data-src-line` and `data-node-path`, to the
   text list as `@L<line> <path>`, and to the JSON as `source` (always).
+  When a CSS declaration determined the item's primary property (such as
+  `color` or `background-color`), its origin (selector, stylesheet and
+  line) is also included as `source.css` in JSON and as `(css: ...)` in
+  `-debug` text dumps.
 - The page is laid out as one continuous page, as in the viewer.
 
 `html2pdf` can also write SVG with `-format svg` (one file per page,
