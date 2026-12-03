@@ -8,7 +8,7 @@
 # GitHub CLI (gh) signed in with access to kujirahand/asagao-browser.
 #
 # The script builds only the browser archive for this machine's
-# architecture (asagao-browser_<version>_windows_<arch>.zip), uploads it
+# architecture (asagao_<version>_windows_<arch>.zip), uploads it
 # with `gh release upload --clobber` (creating the release first when it
 # does not exist yet), and refreshes the release's checksums.txt entry
 # for that archive so the SHA-256 stays correct.
@@ -63,7 +63,7 @@ if ($dirty) {
     Write-Host 'release-windows.ps1: warning: working tree has uncommitted changes; they are not part of the build inputs check'
 }
 
-$archive = "asagao-browser_${fileTag}_windows_${arch}.zip"
+$archive = "asagao_${fileTag}_windows_${arch}.zip"
 $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Path $dist -Force | Out-Null
 $zipPath = Join-Path $dist $archive

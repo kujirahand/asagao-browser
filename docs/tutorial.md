@@ -20,7 +20,7 @@ irm https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/ins
 
 The binaries are unsigned, so downloading them in a browser makes the OS block them (Gatekeeper / SmartScreen); installing with these scripts avoids that, and they verify the SHA-256 checksum before installing.
 
-One thing to know: there are two builds, and the installer above gives you the **browser build** — the full build with the browser window, JavaScript, and `render`, `lint` and `query`, so it covers this whole tutorial. A smaller **CLI build** (the `asagao_...` archives on the same Releases page, no GUI and no JavaScript) is also available for headless servers and scripts.
+One thing to know: there are two builds. The installer above gives you the **browser build**, the `asagao` command — the full build with the browser window, JavaScript, and `render`, `lint` and `query`, so it covers this whole tutorial. There is also a smaller command-line build, the `gao` command (the `gao_...` archives on the same Releases page): it has `render`, `lint` and `query` with JavaScript, but no browser window, for headless servers and scripts.
 
 To build from source (Go and [just](https://github.com/casey/just); the GUI part needs your platform's libraries, see the [development guide](development.md)):
 
@@ -188,7 +188,7 @@ curl https://api.aoikujira.com/ip/json
 {"REMOTE_ADDR": "203.0.113.10", "REMOTE_HOST": "…", "HTTP_USER_AGENT": "curl/8.5.0", "FORMAT": "json"}
 ```
 
-That is the pattern to remember: use `asagao query` to discover and extract what a page contains — links, tables, headings — and when a site offers a real API like this one, call the API for the data itself. In the browser build and in source builds, the page's scripts run before extraction, so content the page builds with JavaScript can be extracted too (the CLI build has no JavaScript; `-nojs` turns scripts off where they exist).
+That is the pattern to remember: use `asagao query` to discover and extract what a page contains — links, tables, headings — and when a site offers a real API like this one, call the API for the data itself. In the browser build and in source builds, the page's scripts run before extraction, so content the page builds with JavaScript can be extracted too (in the `gao` build the scripts run the same way; `-nojs` turns scripts off).
 
 ## 6. Next steps
 

@@ -35,7 +35,7 @@
 | `html2pdf.go` | 公開 API。`Convert` / `ConvertFile` / `Options` の定義と、変換パイプラインの入口 |
 | `markdown.go` | Markdown 変換の公開 API。`MarkdownToHTML` / `ConvertMarkdown` / `ConvertMarkdownFile` / `DefaultMarkdownCSS` |
 | `tests/` | ルートパッケージ `html2pdf` のテスト一式（公開 API および `internal/pagesetup` / `internal/mdhtml` のテスト） |
-| `cmd/asagao/` | 統合 CLI の入口（タグなし）。サブコマンド `browser` / `render` / `lint` / `version` / `help` へ振り分け、`asagao URL|file` は browser の短縮形。`render.go` の renderPipeline が render の出力形式と入力種別から担当パッケージ（rendercmd / htmlcmd / mdcmd）を決める。旧コマンド（html2pdf / md2pdf / asagao-render / asagao-lint / asagao-browser）は Issue #158 で廃止 |
+| `cmd/asagao/` | 統合コマンドの入口。ブラウザ版はコマンド名 `asagao`、コマンドライン専用ビルドは同じソースを browser タグなし（JavaScript は含む）でビルドしてコマンド名 `gao` とする。usage・version・エラー接頭辞のコマンド名は argv[0] から決まる。サブコマンド `browser` / `render` / `lint` / `version` / `help` へ振り分け、`asagao URL|file` は browser の短縮形。`render.go` の renderPipeline が render の出力形式と入力種別から担当パッケージ（rendercmd / htmlcmd / mdcmd）を決める。旧コマンド（html2pdf / md2pdf / asagao-render / asagao-lint / asagao-browser）は Issue #158 で廃止 |
 | `internal/cli/htmlcmd/` | `asagao render` のページ分割変換（HTML 入力、`Run(args, stdout, stderr) int`）。フラグはライブラリの `Options` に対応させる |
 | `internal/cli/mdcmd/` | `asagao render` のページ分割変換（Markdown 入力）。htmlcmd と同じフラグに `-css` を加えたもの |
 | `internal/cli/rendercmd/` | `asagao render` のヘッドレス描画（browser タグなし。JavaScript は `asagao_js` タグで有効、`-nojs` / `-js=false` で実行時にも切れる）。ページ（ファイルまたは URL）を読み込み、スクリプトを実行して落ち着くまで待ち、png / svg / text / dom / json で出力する。`-i` で入力指定も可。URL の読み込みはビューアと同じ netload を使う。`dump.go` はアイテム一覧の text / JSON ダンプ |
@@ -78,7 +78,7 @@
 | `fonts/` | `just fonts` で取得する IPAex フォントの置き場。`README.md` 以外は git 管理対象外 |
 | `out/` | 生成したサンプル PDF の出力先。git 管理対象外 |
 | `bin/` | `just make` で生成する CLI バイナリの出力先。git 管理対象外 |
-| `scripts/` | 開発・リリース用のシェルスクリプト。`build-release.sh [version] [all|cli|browser]` は、cli モードでは asagao（CLI ビルド）を 6 ターゲット（linux/darwin/windows × amd64/arm64）向けにクロスコンパイルし、browser モードではブラウザ同梱版の asagao を CGO の GUI バイナリのためクロスコンパイルせずホストプラットフォーム向けにネイティブビルドして、いずれもアーカイブと `checksums.txt` を `dist/` に出力する（all が既定で両方）。`install.sh`（Linux/macOS）と `install.ps1`（Windows）は、curl／irm 経由で最新リリースのブラウザビルド（`asagao-browser_*` アーカイブ）を取得・SHA-256 検証・インストールする利用者向けインストーラ。`release-windows.ps1` は Windows ネイティブ（CGO）でブラウザ版をビルドして指定バージョンの GitHub Release へアップロードし checksums.txt の該当行も更新する開発者向けスクリプトで、`just release-windows <version>` から呼ぶ |
+| `scripts/` | 開発・リリース用のシェルスクリプト。`build-release.sh [version] [all|gao|browser]` は、gao モードではコマンドライン専用ビルド（コマンド名 `gao`、JavaScript 含む・ブラウザなし）を 6 ターゲット（linux/darwin/windows × amd64/arm64）向けにクロスコンパイルし、browser モードではブラウザ版の asagao（コマンド名 `asagao`）を CGO の GUI バイナリのためクロスコンパイルせずホストプラットフォーム向けにネイティブビルドして、いずれもアーカイブ（`gao_*` / `asagao_*`）と `checksums.txt` を `dist/` に出力する（all が既定で両方）。`install.sh`（Linux/macOS）と `install.ps1`（Windows）は、curl／irm 経由で最新リリースのブラウザビルド（`asagao_*` アーカイブ）を取得・SHA-256 検証・インストールする利用者向けインストーラ。`release-windows.ps1` は Windows ネイティブ（CGO）でブラウザ版をビルドして指定バージョンの GitHub Release へアップロードし checksums.txt の該当行も更新する開発者向けスクリプトで、`just release-windows <version>` から呼ぶ |
 | `.github/workflows/` | CI／リリース自動化。`test.yml` は PR と main への push で `just test` を実行する（フォント依存テストが空回りしないよう、Noto CJK・DejaVu・Liberation を入れてから実行）。`release.yml` は `v*` タグの push（または手動実行）で、CLI 成果物を ubuntu-latest でクロスコンパイルし、ブラウザ成果物を各プラットフォームのネイティブランナー（linux/darwin/windows × amd64/arm64 のマトリクス）でビルドして、publish ジョブが全アーカイブと `checksums.txt` を GitHub Release に添付する |
 | `dist/` | リリース用アーカイブの出力先。git 管理対象外 |
 | `justfile` | 開発用タスクランナーの定義（`test` / `check` / `build` / `build_nojs` / `vet-browser` / `fonts` など） |

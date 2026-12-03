@@ -10,7 +10,9 @@
 //
 // Build with -tags 'novulkan browser asagao_js' for the full command. Without
 // the browser tag "asagao browser" reports that it is not included; without
-// asagao_js pages are rendered without running their scripts.
+// asagao_js pages are rendered without running their scripts. The release
+// packages this source twice: with the browser tag as the `asagao` command
+// and without it (JavaScript still included) as the `gao` command.
 package main
 
 import (
@@ -28,6 +30,21 @@ import (
 
 // version is stamped at build time with -ldflags "-X main.version=...".
 var version = "dev"
+
+// prog is the command name shown in the usage, the version output and
+// error prefixes. main sets it from os.Args[0]: the same source builds
+// the browser command `asagao` and the command-line command `gao`
+// (the gao build is this package without the browser tag), and each
+// should speak under its own name.
+var prog = "asagao"
+
+func setProg(argv0 string) {
+	base := filepath.Base(argv0)
+	base = strings.TrimSuffix(base, ".exe")
+	if base == "gao" || base == "asagao" {
+		prog = base
+	}
+}
 
 // Exit codes.
 const (
@@ -55,7 +72,7 @@ type routed struct {
 	args []string
 }
 
-const usageText = `usage: asagao <command> [arguments]
+const usageTemplate = `usage: asagao <command> [arguments]
 
 commands:
   browser [URL|file]       open the browser window
@@ -71,13 +88,22 @@ shortcut:
 run "asagao render -h", "asagao lint -h" or "asagao query -h" for the flags of a command.
 `
 
+// usageText is the usage template with the command name of this binary.
+func usageText() string {
+	if prog == "asagao" {
+		return usageTemplate
+	}
+	return strings.ReplaceAll(usageTemplate, "asagao", prog)
+}
+
 func main() {
+	setProg(os.Args[0])
 	args := os.Args[1:]
 	// The browser needs the main goroutine (Gio's app.Main) and ends the
 	// process itself, so it is started here rather than inside run.
 	if r := route(args); r.act == actBrowser {
 		if err := viewer.Run(r.args); err != nil {
-			fmt.Fprintf(os.Stderr, "asagao: %v\n", err)
+			fmt.Fprintf(os.Stderr, "%s: %v\n", prog, err)
 			os.Exit(1)
 		}
 		return
@@ -139,13 +165,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 	r := route(args)
 	switch r.act {
 	case actHelp:
-		fmt.Fprint(stdout, usageText)
+		fmt.Fprint(stdout, usageText())
 		return exitOK
 	case actNoArgs:
-		fmt.Fprint(stderr, usageText)
+		fmt.Fprint(stderr, usageText())
 		return exitUsage
 	case actVersion:
-		fmt.Fprintln(stdout, "asagao "+version)
+		fmt.Fprintln(stdout, prog+" "+version)
 		return exitOK
 	case actLint:
 		return lintcmd.Run(r.args, stdout, stderr)
@@ -155,12 +181,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runRender(r.args, stdout, stderr)
 	case actBrowser:
 		if err := viewer.Run(r.args); err != nil {
-			fmt.Fprintf(stderr, "asagao: %v\n", err)
+			fmt.Fprintf(stderr, "%s: %v\n", prog, err)
 			return 1
 		}
 		return exitOK
 	}
-	fmt.Fprintf(stderr, "asagao: unknown command %q\n\n", args[0])
-	fmt.Fprint(stderr, usageText)
+	fmt.Fprintf(stderr, "%s: unknown command %q\n\n", prog, args[0])
+	fmt.Fprint(stderr, usageText())
 	return exitUsage
 }
