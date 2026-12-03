@@ -672,14 +672,15 @@ asagao query [flags] -i input selector
 asagao render [flags] [input.html ... | -]
 asagao render [flags] -e '<html>'
 asagao render [flags] [input.md ... | -]
+asagao render [flags] [https://... ]
 ```
 
-`asagao render` のページ分割変換（PDF 出力、または `-paged` 付きの PNG/SVG）では以下のフラグが使えます。入力の種別は拡張子で決まります（Markdown は `.md` / `.markdown`、それ以外は HTML）。
+`asagao render` のページ分割変換（PDF 出力、または `-paged` 付きの PNG/SVG）では以下のフラグが使えます。入力の種別は拡張子で決まります（Markdown は `.md` / `.markdown`、それ以外は HTML）。入力には `http`/`https` URL も使えます（下記の「URL 入力」を参照）。
 
 | フラグ | 既定値 | 意味 |
 |---|---|---|
 | `-e` | なし | 直接指定する HTML。標準入力や入力ファイルとは同時に指定できません。 |
-| `-o` | 入力名の拡張子を `.pdf` にしたもの（標準入力と `-e` は `output.pdf`） | 出力パス、既存ディレクトリ、または標準出力を表す `-`。 |
+| `-o` | 入力名の拡張子を `.pdf` にしたもの（標準入力と `-e` は `output.pdf`、URL は最後のパス要素に `.pdf` を付けたもの、無ければ `index.pdf`） | 出力パス、既存ディレクトリ、または標準出力を表す `-`。 |
 | `-page-size` | `A4` | 「ページボックス（`@page`）」の表にある名前付きサイズ。`A3`、`A4`、`A5`、`A6`、`B4`、`B5`、`B6`（JIS）、`Letter`、`Legal`、`Tabloid`、`Executive`。既定値は明示した指定ではありません。フラグを省略すると `@page` の `size` が使え、`-page-size A4` を含むフラグの指定は `@page` より優先します。 |
 | `-repeat-thead` | `true` | 継続ページに表の見出しを繰り返します。`false` で無効にします。 |
 | `-page-width` | `0` | ページ幅（mm、`Options.PageWidth`）。`-page-size` と `@page` の幅を上書きします。`0` なら名前付きサイズのままです。正の値のみ指定できます。 |
@@ -708,3 +709,5 @@ asagao render [flags] [input.md ... | -]
 `asagao render` はフォントディレクトリを集め、次の順で `Options.FontDirs` に渡します。`-font-dirs`、環境変数 `HTML2PDF_FONT_DIRS`（OS のパスリスト形式。Unix は `:`、Windows は `;` 区切り）、OS のフォントディレクトリの順です。先に集めたものが優先され、重複したディレクトリは最初の位置だけが残ります。`-font-dirs` は標準のディレクトリを置き換えるのではなく、先に探すディレクトリを追加します。`-verbose` を付けると、変換前に各ディレクトリを `font dir [flag|env|os]: <path>` の形で、変換後に解決された各フォントを `font: <family or (default)> (bold) -> <path>` の形で表示します。
 
 `asagao render` は `BaseDir` に入力ファイルのあるディレクトリを、標準入力と `-e` にはカレントディレクトリを設定します。`PageWidth`、`PageHeight` には `-page-width`、`-page-height` の値をミリメートルからポイントに換算して設定します。フラグは入力ファイルの前後どちらにも置けます。
+
+**URL 入力。** `http`/`https` URL は、PDF 出力でも `-paged` 付きの PNG/SVG でも、ファイル入力と同じ場所に指定できます。`asagao render -format pdf https://example.com/page.html` と `asagao render -o out.pdf https://example.com/page.html` のどちらも動作します。ページはヘッドレス描画と同じローダー（永続 Cookie と HTTP キャッシュを含む）で取得され、リダイレクトを追い、ページとサブリソースを先に一時ファイルへローカライズするため、相対パスのスタイルシートや画像はヘッドレス描画とまったく同じように解決されます。取得できなかったサブリソースは標準エラーに `RESOURCE FAILED <url>` と報告され、欠けたものとして描画されます。変換自体はページ分割変換なので、JavaScript は実行されません。パスの末尾が `.md` / `.markdown` の URL、または `text/markdown` で配信される URL は、ローダーが Markdown から HTML へ変換（既定の Markdown スタイルシート付き）してから HTML として変換します。Markdown 専用の `-css` フラグは URL 入力には適用されず、ローカルの Markdown ファイルと URL を 1 コマンドに混ぜることはできません。HTML 文書を返さない URL（単体の画像など）は、ページ分割変換ではエラーになります。複数の URL や、URL とローカル HTML ファイルの混在は、ファイルの場合と同じバッチ規則に従います。
