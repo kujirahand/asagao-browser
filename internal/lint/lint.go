@@ -112,6 +112,7 @@ func CheckHTML(name string, data []byte, baseDir string) []Finding {
 		}
 	}
 	out := fromWarnings(name, wc, docResolver(doc, data))
+	out = append(out, checkStructure(name, data)...)
 	if err != nil {
 		out = append(out, newFinding(name, SeverityError, "layout", err.Error()))
 	}

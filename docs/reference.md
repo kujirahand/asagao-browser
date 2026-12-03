@@ -584,6 +584,7 @@ Without `-config`, a file named `.asagaolint.json` in the current directory is u
 | `css-value` | warning | Unsupported value for a CSS property |
 | `css-at-rule` | warning | Unsupported at-rule |
 | `html-attribute` | warning | HTML attribute the engine ignores |
+| `html-unclosed` | warning | Element whose end tag is required but missing |
 | `remote-resource` | warning | Remote image that is not loaded by the static check |
 | `image-decode` | warning | Image that cannot be decoded or used |
 | `image-decode-budget` | warning | The total image decoding budget was exceeded |

@@ -16,6 +16,16 @@ func TestCheckHTMLFindings(t *testing.T) {
 		expected []expectedFinding
 	}{
 		{
+			name:     "unclosed tags",
+			html:     `<div><p>text`,
+			expected: []expectedFinding{{code: "html-unclosed", severity: SeverityWarning}},
+		},
+		{
+			name:     "unclosed script",
+			html:     `<html><body><script>var x = 1;</body></html>`,
+			expected: []expectedFinding{{code: "html-unclosed", severity: SeverityWarning}},
+		},
+		{
 			name:     "unknown CSS property",
 			html:     `<html><head><style>p { nosuchprop: 1px }</style></head><body><p>text</p></body></html>`,
 			expected: []expectedFinding{{code: "css-property", severity: SeverityWarning}},
@@ -133,7 +143,6 @@ func TestCheckHTMLInvalidButSilent(t *testing.T) {
 		name string
 		data []byte
 	}{
-		{name: "unclosed tags", data: []byte(`<div><p>text`)},
 		{name: "stray end tags", data: []byte(`</div></span>`)},
 		{name: "mismatched nesting", data: []byte(`<b><i>text</b></i>`)},
 		{name: "unknown elements", data: []byte(`<foo>one</foo><blink>two</blink>`)},
@@ -145,7 +154,6 @@ func TestCheckHTMLInvalidButSilent(t *testing.T) {
 		{name: "nested forms", data: []byte(`<form><form><input></form></form>`)},
 		{name: "bad entity", data: []byte(`<p>&nosuchentity;</p>`)},
 		{name: "unclosed comment", data: []byte(`<!-- oops`)},
-		{name: "unclosed script", data: []byte(`<html><body><script>var x = 1;</body></html>`)},
 		{name: "obsolete elements", data: []byte(`<center>text</center><marquee>text</marquee>`)},
 		{name: "missing doctype", data: []byte(`<html><body><p>text</p></body></html>`)},
 		{name: "empty input", data: []byte(``)},
