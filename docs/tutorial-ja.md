@@ -18,29 +18,33 @@ curl -fsSL https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scri
 irm https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.ps1 | iex
 ```
 
-バイナリは署名されていないため、ブラウザでダウンロードすると OS にブロックされます（Gatekeeper / SmartScreen）。このスクリプトで入れるとそれを避けられ、インストール前に SHA-256 チェックサムも検証します。入ったかどうか確認しましょう:
+バイナリは署名されていないため、ブラウザでダウンロードすると OS にブロックされます（Gatekeeper / SmartScreen）。このスクリプトで入れるとそれを避けられ、インストール前に SHA-256 チェックサムも検証します。
+
+知っておくべきことが 1 つあります。ビルドには 2 種類あります。上のインストーラで入るのは **CLI ビルド**（`render`、`lint`、`query`。このチュートリアルの大半はこちら）です。ブラウザのウィンドウ（2 節）と JavaScript には **ブラウザビルド** が要ります。同じ Releases ページから自分の環境向けの `asagao-browser_...` アーカイブをダウンロードするか、ソースからビルドしてください。
+
+ソースからビルドするには Go と [just](https://github.com/casey/just) が必要です（GUI 部分には環境ごとのライブラリが要ります。[開発ガイド](development-ja.md) をご覧ください）:
+
+```sh
+git clone https://github.com/kujirahand/asagao-browser.git
+cd asagao-browser
+just build   # フルビルドが bin/asagao にできます
+```
+
+ソースビルドは `PATH` に入らないので、ソースからビルドした場合は、このチュートリアル後半の `asagao` を `./bin/asagao` と読み替えてください。どちらの場合も、入ったかどうか確認しましょう:
 
 ```sh
 asagao version
 ```
 
-ソースからビルドもできます（Go と [just](https://github.com/casey/just) が必要です）:
-
-```sh
-git clone https://github.com/kujirahand/asagao-browser.git
-cd asagao-browser
-just build   # bin/asagao ができます
-```
-
 ## 2. ブラウザでページを開く
 
-`asagao browser` に URL を渡すと、ブラウザのウィンドウでページが開きます:
+この節にはブラウザビルドが必要です（1 節をご覧ください）。`asagao browser` に URL を渡すと、ブラウザのウィンドウでページが開きます:
 
 ```sh
 asagao browser https://example.com
 ```
 
-ローカルの HTML ファイルも開けます。URL の代わりにパスを渡してください:
+ローカルの HTML ファイルも開けます。URL の代わりにパスを渡してください。たとえば、次の節で作る `hello.html` も同じように開けます:
 
 ```sh
 asagao browser hello.html
@@ -92,16 +96,18 @@ asagao render -format pdf hello.html
 出力ファイルやページ設定を変えるにはオプションを渡します:
 
 ```sh
-asagao render -o out.pdf -page-size A4 -margin 48 hello.html   # 出力ファイルと余白
+asagao render -o out.pdf -page-size A4 -margin 48 hello.html   # 出力ファイルと余白（余白の単位はポイント）
 asagao render -format pdf -scale 0.95 hello.html                # 全体を 95% に縮小
 asagao render -format pdf -footer "{page} / {pages}" hello.html # フッターにページ番号
 ```
 
-標準入力から読み、PDF を標準出力へ書くこともできます:
+Linux と macOS では、標準入力から読み、PDF を標準出力へ書くこともできます:
 
 ```sh
 cat hello.html | asagao render -format pdf -o - > hello.pdf
 ```
+
+（Windows ではパイプではなく `-o hello.pdf` でファイルに書いてください。）
 
 知っておくとよいことが 2 つあります。Markdown ファイルも同じように変換できます（`asagao render -format pdf notes.md`）。そして PDF 変換の入力はローカルファイルだけです。Web ページを保存したい場合は、画面キャプチャを取る（次の節）か、先にページをファイルへ保存してください。
 
@@ -124,7 +130,7 @@ asagao render -format text https://example.com   # 画像ではなく、ペー�
 
 ## 5. ページからデータを取り出す（スクレイピング）
 
-`asagao query` は、CSS セレクタに一致する要素を取り出して JSON で出力します。各一致について、タグ、属性、テキスト、位置が得られます。つまりスクレイピングの道具になります。ページを指定し、欲しいものを `querySelector` と同じセレクタの書き方で指定すれば、あとは JSON を好きな道具で処理するだけです。
+`asagao query` は、CSS セレクタに一致する要素を取り出して JSON で出力します。各一致について、タグ、属性、テキスト、位置が得られます。つまりスクレイピングの道具になります。ページを指定し、欲しいものを `querySelector` で使うセレクタの書き方で指定すれば（対応範囲は[リファレンス](reference-ja.md#要素の抽出asagao-query)に一覧があります）、あとは JSON を好きな道具で処理するだけです。
 
 ### 表を取り出す
 
@@ -164,7 +170,7 @@ http://api.aoikujira.com/ip/json
 http://api.aoikujira.com/ip/ini
 ```
 
-JSON の方を呼ぶと、API が接続情報を JSON で返します:
+JSON の方を呼ぶと、API が接続情報を JSON で返します。値は接続元自身のものなので、手元で実行するとこの例とは異なる値が返ります（形式の例として見てください）:
 
 ```sh
 curl https://api.aoikujira.com/ip/json
@@ -174,7 +180,7 @@ curl https://api.aoikujira.com/ip/json
 {"REMOTE_ADDR": "203.0.113.10", "REMOTE_HOST": "…", "HTTP_USER_AGENT": "curl/8.5.0", "FORMAT": "json"}
 ```
 
-覚えておきたいパターンはこれです。ページに何が含まれているか（リンク、表、見出し）を調べたり取り出したりするには `asagao query` を使い、この API のように本物の API が用意されているサイトでは、データそのものは API で取得します。JavaScript が有効なビルドでは、取り出しの前にページのスクリプトが実行されるので、JavaScript が組み立てる内容も取り出せます。
+覚えておきたいパターンはこれです。ページに何が含まれているか（リンク、表、見出し）を調べたり取り出したりするには `asagao query` を使い、この API のように本物の API が用意されているサイトでは、データそのものは API で取得します。ブラウザビルドとソースビルドでは、取り出しの前にページのスクリプトが実行されるので、JavaScript が組み立てる内容も取り出せます（インストーラの CLI ビルドに JavaScript は含まれません。スクリプトのあるビルドでは `-nojs` で切れます）。
 
 ## 6. 次のステップ
 

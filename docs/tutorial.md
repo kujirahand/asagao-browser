@@ -18,29 +18,33 @@ curl -fsSL https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scri
 irm https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.ps1 | iex
 ```
 
-The binaries are unsigned, so downloading them in a browser makes the OS block them (Gatekeeper / SmartScreen); installing with these scripts avoids that, and they verify the SHA-256 checksum before installing. Check that it worked:
+The binaries are unsigned, so downloading them in a browser makes the OS block them (Gatekeeper / SmartScreen); installing with these scripts avoids that, and they verify the SHA-256 checksum before installing.
+
+One thing to know: there are two builds. The installer above gives you the **CLI build** — `render`, `lint` and `query`, which is most of this tutorial. The browser window (section 2) and JavaScript need the **browser build**: download the `asagao-browser_...` archive for your platform from the same Releases page, or build from source.
+
+To build from source (Go and [just](https://github.com/casey/just); the GUI part needs your platform's libraries, see the [development guide](development.md)):
+
+```sh
+git clone https://github.com/kujirahand/asagao-browser.git
+cd asagao-browser
+just build   # writes the full build to bin/asagao
+```
+
+The source build is not on your `PATH`, so in the rest of this tutorial read `asagao` as `./bin/asagao` if you built it yourself. Either way, check that it worked:
 
 ```sh
 asagao version
 ```
 
-Or build it from source (Go and [just](https://github.com/casey/just)):
-
-```sh
-git clone https://github.com/kujirahand/asagao-browser.git
-cd asagao-browser
-just build   # writes bin/asagao
-```
-
 ## 2. Open a page in the browser
 
-Give `asagao browser` a URL, and the page opens in a browser window:
+This section needs the browser build (see section 1). Give `asagao browser` a URL, and the page opens in a browser window:
 
 ```sh
 asagao browser https://example.com
 ```
 
-A local HTML file works too — pass its path instead of a URL:
+A local HTML file works too — pass its path instead of a URL. For example, the `hello.html` you will create in the next section opens the same way:
 
 ```sh
 asagao browser hello.html
@@ -92,16 +96,18 @@ This creates `hello.pdf` in the same folder. Open it and you should see a PDF wi
 To change the output file or the page settings, pass options:
 
 ```sh
-asagao render -o out.pdf -page-size A4 -margin 48 hello.html   # output file and margins
+asagao render -o out.pdf -page-size A4 -margin 48 hello.html   # output file and margins (the margin is in points)
 asagao render -format pdf -scale 0.95 hello.html                # shrink everything to 95%
 asagao render -format pdf -footer "{page} / {pages}" hello.html # page numbers in the footer
 ```
 
-You can also pipe input and write the PDF to stdout:
+On Linux and macOS you can also pipe input and write the PDF to stdout:
 
 ```sh
 cat hello.html | asagao render -format pdf -o - > hello.pdf
 ```
+
+(On Windows, write to a file with `-o hello.pdf` instead of piping.)
 
 Two things worth knowing: Markdown files convert the same way (`asagao render -format pdf notes.md`), and PDF conversion takes local files — to archive a web page, take a screenshot of it (next section) or save the page to a file first.
 
@@ -124,7 +130,7 @@ Other formats are `svg` (the page as vector drawing commands), `dom` (the parsed
 
 ## 5. Pull data out of a page (scraping)
 
-`asagao query` extracts the elements a CSS selector matches and prints them as JSON: the tag, attributes, text and position of each match. That makes it a scraping tool — point it at a page, name what you want with the same selector syntax as `querySelector`, and process the JSON with whatever tool you like.
+`asagao query` extracts the elements a CSS selector matches and prints them as JSON: the tag, attributes, text and position of each match. That makes it a scraping tool — point it at a page, name what you want with a selector in the syntax `querySelector` uses (the [reference](reference.md#querying-elements-asagao-query) lists the supported set), and process the JSON with whatever tool you like.
 
 ### Extract a table
 
@@ -164,7 +170,7 @@ http://api.aoikujira.com/ip/json
 http://api.aoikujira.com/ip/ini
 ```
 
-Call the JSON one, and the API answers with your connection information as JSON:
+Call the JSON one, and the API answers with your connection information as JSON. The values are your own connection's, so yours will differ from this example of the format:
 
 ```sh
 curl https://api.aoikujira.com/ip/json
@@ -174,7 +180,7 @@ curl https://api.aoikujira.com/ip/json
 {"REMOTE_ADDR": "203.0.113.10", "REMOTE_HOST": "…", "HTTP_USER_AGENT": "curl/8.5.0", "FORMAT": "json"}
 ```
 
-That is the pattern to remember: use `asagao query` to discover and extract what a page contains — links, tables, headings — and when a site offers a real API like this one, call the API for the data itself. In builds with JavaScript enabled, the page's scripts run before extraction, so content the page builds with JavaScript can be extracted too.
+That is the pattern to remember: use `asagao query` to discover and extract what a page contains — links, tables, headings — and when a site offers a real API like this one, call the API for the data itself. In the browser build and in source builds, the page's scripts run before extraction, so content the page builds with JavaScript can be extracted too (the CLI build from the installer has no JavaScript; `-nojs` turns scripts off where they exist).
 
 ## 6. Next steps
 
