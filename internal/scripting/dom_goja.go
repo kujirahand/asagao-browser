@@ -282,7 +282,7 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			o.DefineAccessorProperty("src", vm.ToValue(func() string { return n.Attr["src"] }),
 				vm.ToValue(func(v string) { setAttr(n, "src", v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 		}
-		defineFormControlMembers(vm, o, n)
+		defineFormControlMembers(vm, o, doc, n)
 		o.Set("appendChild", func(child goja.Value) goja.Value {
 			insertChild(n, unwrap(child), nil)
 			return child

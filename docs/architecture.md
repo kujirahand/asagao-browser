@@ -53,6 +53,8 @@ The Gio browser records and caches page drawing operations in 256 pt bands. Each
 
 Layout maps link rectangles and ID and heading positions to pages. Rendering resolves internal links, and the PDF writer emits annotations, bookmarks, and document information. These use the same scale and Y-axis inversion as drawing.
 
+Live values for editable text controls, checkboxes, radio buttons and options are stored on DOM nodes separately from their HTML defaults. Scripting, layout and form submission share that state. The viewer syncs edits before dispatching input events and reuses text editors across layout passes.
+
 ## Scale (shrink / enlarge factor)
 
 With `Options.Scale` (`-scale` in the CLI) you can shrink or enlarge the whole content. It is the equivalent of wkhtmltopdf's zoom / smart shrinking and Chrome printToPDF's `scale`. Values of 0 or less are treated as 1.0.

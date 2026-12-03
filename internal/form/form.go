@@ -169,7 +169,7 @@ func radioWinners(doc *dom.Document, form *dom.Node, edits *Edits) map[*dom.Node
 			if name := n.Attr["name"]; name != "" {
 				checked, ok := edits.checked(n)
 				if !ok {
-					_, checked = n.Attr["checked"]
+					checked = Checked(n)
 				}
 				if checked {
 					last[name] = n
@@ -209,7 +209,7 @@ func appendControl(out []Entry, files map[int]*dom.Node, n, submitter *dom.Node,
 		}
 		v, ok := edits.value(n)
 		if !ok {
-			v = textareaValue(n)
+			v = ControlValue(n)
 		}
 		out = append(out, Entry{name, v})
 		return appendDirname(out, n)
@@ -257,7 +257,7 @@ func appendControl(out []Entry, files map[int]*dom.Node, n, submitter *dom.Node,
 		}
 		checked, ok := edits.checked(n)
 		if !ok {
-			_, checked = n.Attr["checked"]
+			checked = Checked(n)
 		}
 		if !checked {
 			return out
@@ -277,12 +277,12 @@ func appendControl(out []Entry, files map[int]*dom.Node, n, submitter *dom.Node,
 	}
 	v, ok := edits.value(n)
 	if !ok {
-		v = n.Attr["value"]
+		v = ControlValue(n)
 	}
 	if typ == "hidden" && name == "_charset_" {
 		// The value is the submission's encoding name; this package always
 		// encodes as UTF-8. An explicit value attribute or edit wins.
-		if _, has := n.Attr["value"]; !has && !ok {
+		if _, has := n.Attr["value"]; !has && !ok && n.FormValue == nil {
 			v = "UTF-8"
 		}
 	}
@@ -377,10 +377,17 @@ func inDisabledFieldset(n *dom.Node) bool {
 	return false
 }
 
-// textareaValue returns the textarea's child text. The HTML parser already
-// drops the single newline that may follow the start tag, so it is not
-// stripped a second time here.
-func textareaValue(n *dom.Node) string {
+// ControlValue returns the live input or textarea value, falling back to its
+// markup default until the control is edited.
+func ControlValue(n *dom.Node) string {
+	if n.FormValue != nil {
+		return *n.FormValue
+	}
+	if n.Tag != "textarea" {
+		return n.Attr["value"]
+	}
+	// The parser has already dropped the first newline after the start tag.
+
 	var sb strings.Builder
 	collectText(n, &sb)
 	return sb.String()
@@ -396,24 +403,100 @@ func collectText(n *dom.Node, sb *strings.Builder) {
 	}
 }
 
-// selectedValues returns the values of the selected, enabled options of a
-// select element.
-func selectedValues(sel *dom.Node, edits *Edits) []string {
-	_, multiple := sel.Attr["multiple"]
-	opts := selectOptions(sel)
+// Checked reports the current checkedness of a checkbox or radio.
+func Checked(n *dom.Node) bool {
+	if n.FormChecked != nil {
+		return *n.FormChecked
+	}
+	_, checked := n.Attr["checked"]
+	return checked
+}
 
-	overridden := false
-	for _, o := range opts {
-		if _, ok := edits.selected(o); ok {
-			overridden = true
-			break
+// OptionValue returns the value used for an option in scripts and submissions.
+func OptionValue(o *dom.Node) string {
+	if v, ok := o.Attr["value"]; ok {
+		return v
+	}
+	var sb strings.Builder
+	collectText(o, &sb)
+	return strings.Join(strings.Fields(sb.String()), " ")
+}
+
+// SelectedOptions returns the current selected options in document order.
+func SelectedOptions(sel *dom.Node) []*dom.Node {
+	return selectedOptions(sel, selectOptions(sel), nil)
+}
+
+// OptionSelected returns an option's current selectedness.
+func OptionSelected(o *dom.Node) bool {
+	if sel := optionSelect(o); sel != nil {
+		for _, selected := range SelectedOptions(sel) {
+			if selected == o {
+				return true
+			}
 		}
+		return false
+	}
+	if o.FormSelected != nil {
+		return *o.FormSelected
+	}
+	_, selected := o.Attr["selected"]
+	return selected
+}
+
+// SetOptionSelected updates the live selection without changing the markup.
+func SetOptionSelected(o *dom.Node, selected bool) {
+	sel := optionSelect(o)
+	if sel != nil {
+		_, multiple := sel.Attr["multiple"]
+		if selected && !multiple {
+			for _, opt := range selectOptions(sel) {
+				on := opt == o
+				opt.FormSelected = &on
+			}
+		}
+	}
+	o.FormSelected = &selected
+}
+
+func optionSelect(o *dom.Node) *dom.Node {
+	parent := o.Parent
+	if parent != nil && parent.Tag == "optgroup" {
+		parent = parent.Parent
+	}
+	if parent != nil && parent.Tag == "select" {
+		return parent
+	}
+	return nil
+}
+
+// SetSelectValue selects the first option with the given value and clears the
+// selection when none matches, including for multiple selects.
+func SetSelectValue(sel *dom.Node, value string) {
+	var matched bool
+	for _, o := range selectOptions(sel) {
+		on := !matched && OptionValue(o) == value
+		o.FormSelected = &on
+		matched = matched || on
+	}
+}
+
+func selectedOptions(sel *dom.Node, opts []*dom.Node, edits *Edits) []*dom.Node {
+	_, multiple := sel.Attr["multiple"]
+	overridden := false
+	explicit := false
+	for _, o := range opts {
+		_, edited := edits.selected(o)
+		overridden = overridden || edited
+		explicit = explicit || o.FormSelected != nil
 	}
 	var selected []*dom.Node
 	for _, o := range opts {
 		var on bool
 		if overridden {
 			on, _ = edits.selected(o)
+		} else if o.FormSelected != nil {
+			on = *o.FormSelected
 		} else {
 			_, on = o.Attr["selected"]
 		}
@@ -421,32 +504,29 @@ func selectedValues(sel *dom.Node, edits *Edits) []string {
 			selected = append(selected, o)
 		}
 	}
-	if !multiple {
-		if len(selected) > 1 {
-			selected = selected[len(selected)-1:]
-		} else if len(selected) == 0 {
-			// A single-choice select with nothing marked shows its first
-			// non-disabled option.
-			for _, o := range opts {
-				if !optionDisabled(o) {
-					selected = []*dom.Node{o}
-					break
-				}
+	if multiple {
+		return selected
+	}
+	if len(selected) > 1 {
+		return selected[len(selected)-1:]
+	}
+	if len(selected) == 0 && (!explicit || overridden) {
+		for _, o := range opts {
+			if !optionDisabled(o) {
+				return []*dom.Node{o}
 			}
 		}
 	}
+	return selected
+}
+
+// selectedValues returns the values of selected, enabled options.
+func selectedValues(sel *dom.Node, edits *Edits) []string {
 	var vals []string
-	for _, o := range selected {
-		if optionDisabled(o) {
-			continue
+	for _, o := range selectedOptions(sel, selectOptions(sel), edits) {
+		if !optionDisabled(o) {
+			vals = append(vals, OptionValue(o))
 		}
-		v, ok := o.Attr["value"]
-		if !ok {
-			var sb strings.Builder
-			collectText(o, &sb)
-			v = strings.Join(strings.Fields(sb.String()), " ")
-		}
-		vals = append(vals, v)
 	}
 	return vals
 }

@@ -142,8 +142,13 @@ func TestInputValueSyncAndRelayout(t *testing.T) {
 	dir := t.TempDir()
 	page := filepath.Join(dir, "input.html")
 	src := `
-		<input id="nums" type="text" value="4649" oninput="update()">
+		<form action="https://example.test/result" onsubmit="this.querySelector('#nums').value = 'submitted'; this.querySelector('[name=flag]').checked = false; this.querySelector('select').value = 'missing'">
+		<input name="nums" id="nums" type="text" value="4649" oninput="update()">
 		<button id="preset" type="button" onclick="setPreset('1122')">1122</button>
+		<input type="checkbox" name="flag" checked>
+		<select name="choice"><option value="initial">Initial</option></select>
+		<input type="submit" value="Go">
+		</form>
 		<p id="out"></p>
 		<script>
 			function update() {
@@ -224,5 +229,13 @@ func TestInputValueSyncAndRelayout(t *testing.T) {
 	}
 	if got := findOut(); got != "val:1122" {
 		t.Fatalf("after JS setPreset, out = %q, want val:1122", got)
+	}
+
+	if got := st.widgets[0].ctrl.Node.Attr["value"]; got != "4649" {
+		t.Fatalf("markup value = %q, want 4649", got)
+	}
+	req, ok := st.trySubmit(st.submits[0].ctrl.Node, image.Point{})
+	if !ok || req.URL != "https://example.test/result?nums=submitted" {
+		t.Fatalf("submit = %v, %v; want only the value set by the submit handler", req.URL, ok)
 	}
 }

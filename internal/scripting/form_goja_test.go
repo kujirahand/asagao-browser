@@ -24,7 +24,7 @@ func TestFormControlValueAccessors(t *testing.T) {
 		var nums = document.getElementById("nums");
 		console.log("init", nums.value, nums.type, nums.name, nums.placeholder);
 		nums.value = 1122;
-		console.log("set", nums.value, nums.getAttribute("value"));
+		console.log("set", nums.value, nums.getAttribute("value"), nums.defaultValue);
 		nums.value = null;
 		console.log("null", JSON.stringify(nums.value));
 
@@ -40,12 +40,14 @@ func TestFormControlValueAccessors(t *testing.T) {
 		var ta = document.getElementById("ta");
 		console.log("ta1", ta.value);
 		ta.value = "world";
-		console.log("ta2", ta.value, ta.textContent);
+		console.log("ta2", ta.value, ta.textContent, ta.defaultValue);
 
 		var sel = document.getElementById("sel");
 		console.log("sel1", sel.value);
 		sel.value = "Gamma";
 		console.log("sel2", sel.value);
+		sel.value = "missing";
+		console.log("unmatched", JSON.stringify(sel.value));
 
 		var btn = document.getElementById("btn");
 		console.log("btn", btn.value, btn.type);
@@ -61,15 +63,16 @@ func TestFormControlValueAccessors(t *testing.T) {
 	`)
 	for _, frag := range []string{
 		"log: init 4649 text n hint",
-		"log: set 1122 1122",
+		"log: set 1122 4649 4649",
 		`log: null ""`,
 		`log: empty "" text`,
 		"log: cb1 true false",
-		"log: cb2 false true false true",
+		"log: cb2 false true true true",
 		"log: ta1 hello",
-		"log: ta2 world world",
+		"log: ta2 world hello hello",
 		"log: sel1 b",
 		"log: sel2 Gamma",
+		`log: unmatched ""`,
 		"log: btn ok submit",
 		"log: toast copied copied",
 		"log: efp null",

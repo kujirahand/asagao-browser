@@ -8,12 +8,13 @@ import (
 	"github.com/dop251/goja"
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/form"
 )
 
 // defineFormControlMembers exposes standard DOM properties (value, checked,
 // disabled, name, type, placeholder, selected) on form controls. Range inputs
 // get their specialized snapping value accessor from addRangeMembers instead.
-func defineFormControlMembers(vm *goja.Runtime, o *goja.Object, n *dom.Node) {
+func defineFormControlMembers(vm *goja.Runtime, o *goja.Object, doc *dom.Document, n *dom.Node) {
 	strAttr := func(prop, attr string) {
 		o.DefineAccessorProperty(prop,
 			vm.ToValue(func() string { return n.Attr[attr] }),
@@ -36,11 +37,39 @@ func defineFormControlMembers(vm *goja.Runtime, o *goja.Object, n *dom.Node) {
 			goja.FLAG_TRUE, goja.FLAG_TRUE)
 	}
 
+	liveValue := func() {
+		o.DefineAccessorProperty("value",
+			vm.ToValue(func() string { return form.ControlValue(n) }),
+			vm.ToValue(func(v goja.Value) {
+				value := legacyNullToEmpty(v)
+				n.FormValue = &value
+			}),
+			goja.FLAG_TRUE, goja.FLAG_TRUE)
+	}
 	switch n.Tag {
 	case "input":
-		if strings.ToLower(strings.TrimSpace(n.Attr["type"])) != "range" {
+		strAttr("defaultValue", "value")
+		switch strings.ToLower(strings.TrimSpace(n.Attr["type"])) {
+		case "range":
+			// Defined by addRangeMembers.
+		case "checkbox", "radio":
+			o.DefineAccessorProperty("value",
+				vm.ToValue(func() string {
+					if v, ok := n.Attr["value"]; ok {
+						return v
+					}
+					return "on"
+				}),
+				vm.ToValue(func(v goja.Value) { setAttr(n, "value", legacyNullToEmpty(v)) }),
+				goja.FLAG_TRUE, goja.FLAG_TRUE)
+		case "button", "submit", "reset", "image", "hidden":
 			strAttr("value", "value")
-			strAttr("defaultValue", "value")
+		case "file":
+			// File selection is unavailable to scripts.
+			o.DefineAccessorProperty("value", vm.ToValue(func() string { return "" }),
+				nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+		default:
+			liveValue()
 		}
 		o.DefineAccessorProperty("type",
 			vm.ToValue(func() string {
@@ -54,13 +83,24 @@ func defineFormControlMembers(vm *goja.Runtime, o *goja.Object, n *dom.Node) {
 		strAttr("name", "name")
 		strAttr("placeholder", "placeholder")
 		boolAttr("disabled", "disabled")
-		boolAttr("checked", "checked")
+		o.DefineAccessorProperty("checked",
+			vm.ToValue(func() bool {
+				if strings.EqualFold(n.Attr["type"], "radio") {
+					return form.NewState(doc).Checked(n) || (n.Parent == nil && form.Checked(n))
+				}
+				return form.Checked(n)
+			}),
+			vm.ToValue(func(v bool) {
+				if strings.EqualFold(n.Attr["type"], "radio") {
+					form.NewState(doc).SetChecked(n, v)
+				} else {
+					n.FormChecked = &v
+				}
+			}),
+			goja.FLAG_TRUE, goja.FLAG_TRUE)
 
 	case "textarea":
-		o.DefineAccessorProperty("value",
-			vm.ToValue(func() string { return textContent(n) }),
-			vm.ToValue(func(v goja.Value) { setTextContent(n, legacyNullToEmpty(v)) }),
-			goja.FLAG_TRUE, goja.FLAG_TRUE)
+		liveValue()
 		o.DefineAccessorProperty("defaultValue",
 			vm.ToValue(func() string { return textContent(n) }),
 			vm.ToValue(func(v goja.Value) { setTextContent(n, legacyNullToEmpty(v)) }),
@@ -85,39 +125,24 @@ func defineFormControlMembers(vm *goja.Runtime, o *goja.Object, n *dom.Node) {
 
 	case "option":
 		o.DefineAccessorProperty("value",
-			vm.ToValue(func() string { return optionElementValue(n) }),
+			vm.ToValue(func() string { return form.OptionValue(n) }),
 			vm.ToValue(func(v goja.Value) { setAttr(n, "value", legacyNullToEmpty(v)) }),
 			goja.FLAG_TRUE, goja.FLAG_TRUE)
-		boolAttr("selected", "selected")
+		o.DefineAccessorProperty("selected",
+			vm.ToValue(func() bool { return form.OptionSelected(n) }),
+			vm.ToValue(func(v bool) { form.SetOptionSelected(n, v) }),
+			goja.FLAG_TRUE, goja.FLAG_TRUE)
 		boolAttr("disabled", "disabled")
 
 	case "select":
 		o.DefineAccessorProperty("value",
 			vm.ToValue(func() string {
-				opts := collectOptions(n)
-				for _, opt := range opts {
-					if _, ok := opt.Attr["selected"]; ok {
-						return optionElementValue(opt)
-					}
-				}
-				if len(opts) > 0 {
-					return optionElementValue(opts[0])
+				if opts := form.SelectedOptions(n); len(opts) > 0 {
+					return form.OptionValue(opts[0])
 				}
 				return ""
 			}),
-			vm.ToValue(func(v goja.Value) {
-				target := legacyNullToEmpty(v)
-				opts := collectOptions(n)
-				matched := false
-				for _, opt := range opts {
-					if !matched && optionElementValue(opt) == target {
-						setAttr(opt, "selected", "")
-						matched = true
-					} else {
-						delete(opt.Attr, "selected")
-					}
-				}
-			}),
+			vm.ToValue(func(v goja.Value) { form.SetSelectValue(n, v.String()) }),
 			goja.FLAG_TRUE, goja.FLAG_TRUE)
 		strAttr("name", "name")
 		boolAttr("disabled", "disabled")
@@ -129,27 +154,4 @@ func legacyNullToEmpty(v goja.Value) string {
 		return ""
 	}
 	return v.String()
-}
-
-func optionElementValue(opt *dom.Node) string {
-	if v, ok := opt.Attr["value"]; ok {
-		return v
-	}
-	return textContent(opt)
-}
-
-func collectOptions(n *dom.Node) []*dom.Node {
-	var out []*dom.Node
-	var walk func(x *dom.Node)
-	walk = func(x *dom.Node) {
-		for _, c := range x.Children {
-			if c.Tag == "option" {
-				out = append(out, c)
-			} else if !c.IsText() {
-				walk(c)
-			}
-		}
-	}
-	walk(n)
-	return out
 }

@@ -54,7 +54,7 @@ func NewState(doc *dom.Document) *State {
 			if typ != "checkbox" && typ != "radio" {
 				break
 			}
-			_, checked := n.Attr["checked"]
+			checked := Checked(n)
 			s.order = append(s.order, n)
 			if typ == "radio" {
 				if name := n.Attr["name"]; name != "" {
@@ -95,29 +95,8 @@ func (s *State) addSelect(sel *dom.Node) {
 	opts := selectOptions(sel)
 	s.selects[sel] = opts
 	s.selOrd = append(s.selOrd, sel)
-	_, multiple := sel.Attr["multiple"]
-	var pick *dom.Node
-	for _, o := range opts {
-		if _, ok := o.Attr["selected"]; ok {
-			if multiple {
-				s.selCur[o] = true
-			} else {
-				pick = o
-			}
-		}
-	}
-	if !multiple {
-		if pick == nil {
-			for _, o := range opts {
-				if !optionDisabled(o) {
-					pick = o
-					break
-				}
-			}
-		}
-		if pick != nil {
-			s.selCur[pick] = true
-		}
+	for _, o := range selectedOptions(sel, opts, nil) {
+		s.selCur[o] = true
 	}
 	for _, o := range opts {
 		s.selInit[o] = s.selCur[o]
@@ -144,12 +123,14 @@ func (s *State) Choose(sel, opt *dom.Node) {
 	}
 	if _, multiple := sel.Attr["multiple"]; multiple {
 		s.selCur[opt] = !s.selCur[opt]
+		SetOptionSelected(opt, s.selCur[opt])
 		return
 	}
 	for _, o := range s.selects[sel] {
 		s.selCur[o] = false
 	}
 	s.selCur[opt] = true
+	SetOptionSelected(opt, true)
 }
 
 // Options returns the options of sel in document order, including those inside
@@ -182,13 +163,23 @@ func (s *State) Click(n *dom.Node) {
 		return
 	}
 	if inputType(n) == "checkbox" {
-		s.cur[n] = !s.cur[n]
+		s.SetChecked(n, !s.cur[n])
 		return
 	}
-	for _, o := range s.members[n] {
-		s.cur[o] = false
+	s.SetChecked(n, true)
+}
+
+// SetChecked sets a control's live checkedness, applying radio exclusivity.
+func (s *State) SetChecked(n *dom.Node, checked bool) {
+	if checked {
+		for _, o := range s.members[n] {
+			s.cur[o] = false
+			unchecked := false
+			o.FormChecked = &unchecked
+		}
 	}
-	s.cur[n] = true
+	s.cur[n] = checked
+	n.FormChecked = &checked
 }
 
 // Edits returns the controls whose state differs from the initial one, with

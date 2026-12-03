@@ -87,7 +87,23 @@ func (st *browserState) chooseOption(opt *dom.Node) {
 		return
 	}
 	sel := st.open.ctrl.Node
-	st.checks.Choose(sel, opt)
+	update := func() {
+		st.checks.Choose(sel, opt)
+	}
+	if st.page.parsed == nil {
+		update()
+	} else {
+		sess := st.page.parsed.Session
+		sess.Sync(func() {
+			before := form.OptionSelected(opt)
+			st.checks = form.NewState(st.page.doc.DOM)
+			update()
+			if form.OptionSelected(opt) != before {
+				sess.DispatchEvent("input", sel)
+				sess.DispatchEvent("change", sel)
+			}
+		})
+	}
 	fmt.Printf("SELECT name=%q selected=%q\n", sel.Attr["name"], selectedValues(st.checks.Selected(sel)))
 	if _, multiple := sel.Attr["multiple"]; !multiple {
 		st.closeSelect()
@@ -98,16 +114,9 @@ func (st *browserState) chooseOption(opt *dom.Node) {
 func selectedValues(opts []*dom.Node) []string {
 	vals := make([]string, 0, len(opts))
 	for _, o := range opts {
-		vals = append(vals, optionValue(o))
+		vals = append(vals, form.OptionValue(o))
 	}
 	return vals
-}
-
-func optionValue(o *dom.Node) string {
-	if v, ok := o.Attr["value"]; ok {
-		return v
-	}
-	return optionText(o)
 }
 
 // optionText は option の表示テキストです（空白は詰めます）。
