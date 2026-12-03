@@ -486,11 +486,13 @@ func (t *Tab) Activate(n *dom.Node) (bool, error) {
 	}
 	doc := t.parsed.Doc
 	sess := t.parsed.Session
-	// Submit button.
+	// Submit button. A submit button without a form owner (a bare
+	// <button> defaults to type=submit) has no submission to make:
+	// browsers do nothing for it, and neither do we.
 	if form.IsSubmitButton(n) && !form.Disabled(n) {
 		f := form.Owner(doc, n)
 		if f == nil {
-			return false, fmt.Errorf("%w: button has no form", ErrUnsupportedSubmit)
+			return false, nil
 		}
 		if sess.DispatchSubmit(f) {
 			return false, nil // prevented by a submit handler
