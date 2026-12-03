@@ -87,9 +87,18 @@ type seg struct {
 	node     *dom.Node // the control for segCtrl
 	label    *dom.Node // the <label> a segText sits in, or nil
 	src      *dom.Node // the text node of a segText, or the element of a segImg
-	// shift is the baseline shift from <sub>/<sup> ancestors, in
-	// points: positive raises the text.
+	// shift is the baseline shift from vertical-align on the element and
+	// its ancestors, in points: positive raises the content.
 	shift float64
+	// valign is a vertical-align keyword that line() resolves
+	// (top, bottom, middle, text-top or text-bottom) when the content
+	// sits in such an inline box. Empty otherwise. vaAsc, vaDesc and
+	// vaFs are the parent font's metrics at the element that set
+	// valign, the reference for middle, text-top and text-bottom.
+	valign string
+	vaAsc  float64
+	vaDesc float64
+	vaFs   float64
 	// ruby holds the base and annotation segments of a segRuby.
 	ruby *rubyParts
 }
@@ -138,7 +147,11 @@ type cellr struct {
 	id       string
 	label    *dom.Node // the <label> a text cell sits in, or nil
 	src      *dom.Node // text node or image element the cell came from
-	shift    float64  // baseline shift from <sub>/<sup>; positive raises
+	shift    float64   // baseline shift from vertical-align; positive raises
+	valign   string    // keyword line() resolves (top, bottom, middle, text-top, text-bottom)
+	vaAsc    float64   // parent ascent at the vertical-align element
+	vaDesc   float64   // parent descent at the vertical-align element
+	vaFs     float64   // parent font size at the vertical-align element
 }
 
 // labelOf returns the nearest <label> ancestor of n, or nil.
@@ -157,15 +170,23 @@ type para struct {
 }
 
 // collect appends the inline content of n to out.
-func (l *layouter) collect(n *dom.Node, out *[]seg) { l.collectBg(n, out, nil, "", nil, "", 0) }
+func (l *layouter) collect(n *dom.Node, out *[]seg) {
+	var pst *css.Style
+	if n.Parent != nil {
+		pst = l.styles.Style(n.Parent)
+	}
+	l.collectBg(n, out, nil, "", nil, "", 0, "", 0, 0, 0, pst)
+}
 
 // collectBg is collect with the inline context in effect at n: the
 // background color of the nearest inline ancestor that sets one, the
-// link being built, and the baseline shift from <sub>/<sup>
-// ancestors. A block-level element's own background is painted by
+// link being built, the baseline shift from vertical-align on the
+// element and its ancestors, the top/bottom alignment in effect, and
+// the style of n's parent (the reference for middle, text-top and
+// text-bottom). A block-level element's own background is painted by
 // the block code, so it does not become the inline background of its
 // children.
-func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string, linkNode *dom.Node, id string, shift float64) {
+func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string, linkNode *dom.Node, id string, shift float64, valign string, vaAsc, vaDesc, vaFs float64, pst *css.Style) {
 	if n.IsText() {
 		if l.pendingID != "" && strings.TrimSpace(n.Text) != "" {
 			// An empty anchor such as <a id="x"></a> has no glyphs of its
@@ -175,7 +196,7 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string
 			}
 			l.pendingID = ""
 		}
-		*out = append(*out, seg{kind: segText, text: n.Text, st: l.styles.Style(n), bg: bg, href: href, linkNode: linkNode, id: id, label: labelOf(n), src: n, shift: shift})
+		*out = append(*out, seg{kind: segText, text: n.Text, st: l.styles.Style(n), bg: bg, href: href, linkNode: linkNode, id: id, label: labelOf(n), src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs})
 		return
 	}
 	st := l.styles.Style(n)
@@ -198,6 +219,23 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string
 		href = n.Attr["href"]
 		linkNode = n
 	}
+	if !isBlockLevel(st.Display) {
+		d, va := l.verticalAlign(st, pst)
+		shift += d
+		if va != "" {
+			valign = va
+			// Snapshot the parent font: middle, text-top and
+			// text-bottom are resolved by line() against it, using
+			// each cell's own box extent (so images and controls
+			// align by their height, not by text metrics).
+			ref := pst
+			if ref == nil {
+				ref = st
+			}
+			vaAsc, vaDesc = l.metrics(ref)
+			vaFs = ref.FontSize.Value
+		}
+	}
 	switch n.Tag {
 	case "br":
 		*out = append(*out, seg{kind: segBr, st: st})
@@ -206,18 +244,14 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string
 		if st.BackgroundColor != nil {
 			bg = st.BackgroundColor
 		}
-		*out = append(*out, seg{kind: segRuby, st: st, bg: bg, href: href, linkNode: linkNode, id: id, src: n, shift: shift,
-			ruby: l.collectRuby(n, bg, href, linkNode, id, shift)})
+		*out = append(*out, seg{kind: segRuby, st: st, bg: bg, href: href, linkNode: linkNode, id: id, src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs,
+			ruby: l.collectRuby(n, st, bg, href, linkNode, id, 0)})
 		return
-	case "sub":
-		shift -= 0.2 * st.FontSize.Value
-	case "sup":
-		shift += 0.35 * st.FontSize.Value
 	case "img":
-		*out = append(*out, seg{kind: segImg, text: n.Attr["src"], st: st, bg: bg, href: href, linkNode: linkNode, id: id, src: n, shift: shift})
+		*out = append(*out, seg{kind: segImg, text: n.Attr["src"], st: st, bg: bg, href: href, linkNode: linkNode, id: id, src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs})
 		return
 	case "input", "select", "textarea", "button", "progress", "meter":
-		*out = append(*out, seg{kind: segCtrl, node: n, st: st, bg: bg, href: href, linkNode: linkNode, id: id, shift: shift})
+		*out = append(*out, seg{kind: segCtrl, node: n, st: st, bg: bg, href: href, linkNode: linkNode, id: id, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs})
 		return
 	case "iframe":
 		// Only a block-level iframe is drawn (see flow); its fallback
@@ -231,7 +265,7 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string
 		bg = st.BackgroundColor
 	}
 	for _, c := range n.Children {
-		l.collectBg(c, out, bg, href, linkNode, id, shift)
+		l.collectBg(c, out, bg, href, linkNode, id, shift, valign, vaAsc, vaDesc, vaFs, st)
 	}
 	if block {
 		*out = append(*out, seg{kind: segSoft, st: st})
@@ -242,26 +276,27 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string
 // element. Direct <rt> children (and <rt> inside <rtc>) form the
 // annotation; <rp> fallback content is dropped; everything else,
 // including <rbc> content, is base text.
-func (l *layouter) collectRuby(n *dom.Node, bg *css.Color, href string, linkNode *dom.Node, id string, shift float64) *rubyParts {
+func (l *layouter) collectRuby(n *dom.Node, st *css.Style, bg *css.Color, href string, linkNode *dom.Node, id string, shift float64) *rubyParts {
 	parts := &rubyParts{}
+	// top/bottom alignment is not carried into ruby parts (valign "").
 	for _, c := range n.Children {
 		switch c.Tag {
 		case "rp":
 			// Fallback parentheses: not rendered when ruby is supported.
 		case "rt":
-			l.collectBg(c, &parts.anno, bg, href, linkNode, id, shift)
+			l.collectBg(c, &parts.anno, bg, href, linkNode, id, shift, "", 0, 0, 0, st)
 		case "rtc":
 			for _, g := range c.Children {
 				if g.Tag == "rt" {
-					l.collectBg(g, &parts.anno, bg, href, linkNode, id, shift)
+					l.collectBg(g, &parts.anno, bg, href, linkNode, id, shift, "", 0, 0, 0, st)
 				}
 			}
 		case "rbc":
 			for _, g := range c.Children {
-				l.collectBg(g, &parts.base, bg, href, linkNode, id, shift)
+				l.collectBg(g, &parts.base, bg, href, linkNode, id, shift, "", 0, 0, 0, st)
 			}
 		default:
-			l.collectBg(c, &parts.base, bg, href, linkNode, id, shift)
+			l.collectBg(c, &parts.base, bg, href, linkNode, id, shift, "", 0, 0, 0, st)
 		}
 	}
 	return parts
@@ -513,15 +548,15 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 			for _, r := range s.text {
 				if isSpace(r) {
 					if len(cur) > 0 && cur[len(cur)-1].r != ' ' {
-						cur = append(cur, cellr{r: ' ', st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, label: s.label, src: s.src, shift: s.shift})
+						cur = append(cur, cellr{r: ' ', st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, label: s.label, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 					}
 					continue
 				}
-				cur = append(cur, cellr{r: r, st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, label: s.label, src: s.src, shift: s.shift})
+				cur = append(cur, cellr{r: r, st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, label: s.label, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 			}
 		case segRuby:
 			if box := l.rubyBoxOf(s.ruby); box != nil {
-				cur = append(cur, cellr{r: objChar, st: s.st, ruby: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift})
+				cur = append(cur, cellr{r: objChar, st: s.st, ruby: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 			}
 		case segBr:
 			out = append(out, para{cells: cur, endSt: s.st})
@@ -533,11 +568,11 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 			cur = nil
 		case segImg:
 			if box := l.imageBox(s.st, s.text, cw); box != nil {
-				cur = append(cur, cellr{r: objChar, st: s.st, img: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift})
+				cur = append(cur, cellr{r: objChar, st: s.st, img: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 			}
 		case segCtrl:
 			if box := l.controlBox(s.node, s.st, cw); box != nil {
-				cur = append(cur, cellr{r: objChar, st: s.st, ctrl: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, shift: s.shift})
+				cur = append(cur, cellr{r: objChar, st: s.st, ctrl: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 			}
 		}
 	}
@@ -559,11 +594,11 @@ func (l *layouter) rubyCells(segs []seg) []cellr {
 			for _, r := range s.text {
 				if isSpace(r) {
 					if len(out) > 0 && out[len(out)-1].r != ' ' {
-						out = append(out, cellr{r: ' ', st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, label: s.label, src: s.src, shift: s.shift})
+						out = append(out, cellr{r: ' ', st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, label: s.label, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 					}
 					continue
 				}
-				out = append(out, cellr{r: r, st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, label: s.label, src: s.src, shift: s.shift})
+				out = append(out, cellr{r: r, st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, label: s.label, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 			}
 		case segRuby:
 			out = append(out, l.rubyCells(s.ruby.base)...)
@@ -574,7 +609,7 @@ func (l *layouter) rubyCells(segs []seg) []cellr {
 			}
 		case segImg:
 			if box := l.imageBox(s.st, s.text, 0); box != nil {
-				out = append(out, cellr{r: objChar, st: s.st, img: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift})
+				out = append(out, cellr{r: objChar, st: s.st, img: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 			}
 		}
 	}
@@ -721,6 +756,45 @@ func (l *layouter) inline(segs []seg, bst *css.Style, x, y, cw float64) float64 
 	return y
 }
 
+// cellExtent returns the ascent and descent of c's own box measured from
+// its baseline, before any baseline shift.
+func (l *layouter) cellExtent(c *cellr) (asc, desc float64) {
+	switch {
+	case c.ruby != nil:
+		return c.ruby.asc, c.ruby.desc
+	case c.img != nil:
+		return c.img.h, 0
+	case c.ctrl != nil:
+		return c.ctrl.h, 0
+	}
+	return l.metrics(c.st)
+}
+
+// verticalAlign returns the baseline shift (points, positive raises)
+// that the element's vertical-align adds relative to its parent, and
+// "top" or "bottom" when the element is aligned to the line box instead
+// (resolved later by line()). pst is the parent's style, the reference
+// for middle, text-top and text-bottom; it may be nil.
+func (l *layouter) verticalAlign(st, pst *css.Style) (float64, string) {
+	fs := st.FontSize.Value
+	if st.VerticalAlignLen != nil {
+		a, d := l.metrics(st)
+		// A percentage is relative to the element's own line-height.
+		return st.VerticalAlignLen.Resolve(fs, css.RootFontSize, a+d), ""
+	}
+	switch st.VerticalAlign {
+	case "sub":
+		return -0.2 * fs, ""
+	case "super":
+		return 0.35 * fs, ""
+	case "middle", "text-top", "text-bottom", "top", "bottom":
+		// Resolved by line() from the cell's own box extent and the
+		// parent snapshot taken in collectBg.
+		return 0, st.VerticalAlign
+	}
+	return 0, ""
+}
+
 // line emits one line box at y and returns the y below it.
 func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x, y, cw float64) float64 {
 	asc, desc := l.metrics(bst)
@@ -728,26 +802,50 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 		a, d := l.metrics(emptySt)
 		asc, desc = max(asc, a), max(desc, d)
 	}
+	// vertical-align: middle, text-top and text-bottom are resolved
+	// now, from each cell's own box extent and the parent font snapshot
+	// taken at collect time: an image or control aligns by its height,
+	// a text cell by its font metrics, a ruby cell by its whole box.
+	for i := range cells {
+		c := &cells[i]
+		ca, cd := l.cellExtent(c)
+		switch c.valign {
+		case "middle":
+			// The box's midpoint goes half an x-height above the
+			// parent's baseline. The font API has no x-height, so it
+			// is approximated as half the parent's font size.
+			c.shift += 0.25*c.vaFs - (ca-cd)/2
+		case "text-top":
+			c.shift += c.vaAsc - ca
+		case "text-bottom":
+			c.shift += cd - c.vaDesc
+		}
+	}
 	var width float64
-	for i, c := range cells {
+	for i := range cells {
+		c := &cells[i]
 		width += adv[i]
-		if c.ruby != nil {
-			asc = max(asc, c.ruby.asc+max(0, c.shift))
-			desc = max(desc, c.ruby.desc+max(0, -c.shift))
-			continue
+		// A top/bottom cell is first counted as an ordinary cell on the
+		// baseline; the line box is then used to place it (below). This
+		// is an approximation of the CSS line box algorithm.
+		if c.valign == "top" || c.valign == "bottom" {
+			c.shift = 0
 		}
-		if c.img != nil {
-			asc = max(asc, c.img.h+c.shift)
-			desc = max(desc, max(0, -c.shift))
-			continue
+		ca, cd := l.cellExtent(c)
+		asc, desc = max(asc, ca+max(0, c.shift)), max(desc, cd+max(0, -c.shift))
+	}
+	// vertical-align: top/bottom: move the box's top (bottom) edge to the
+	// top (bottom) of the line box.
+	for i := range cells {
+		c := &cells[i]
+		switch c.valign {
+		case "top":
+			ca, _ := l.cellExtent(c)
+			c.shift = asc - ca
+		case "bottom":
+			_, cd := l.cellExtent(c)
+			c.shift = cd - desc
 		}
-		if c.ctrl != nil {
-			asc = max(asc, c.ctrl.h+c.shift)
-			desc = max(desc, max(0, -c.shift))
-			continue
-		}
-		a, d := l.metrics(c.st)
-		asc, desc = max(asc, a+max(0, c.shift)), max(desc, d+max(0, -c.shift))
 	}
 	baseline := y + asc
 	x0 := x

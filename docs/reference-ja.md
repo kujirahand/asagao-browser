@@ -173,7 +173,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | `u`, `ins` | 下線 | |
 | `s`, `del`, `strike` | 取り消し線 | |
 | `small` | 小さい文字（0.83em） | 入れ子にすると親要素に対して縮小されます。 |
-| `sub`, `sup` | 小さい文字（0.83em）でベースラインを下げる／上げる | `vertical-align` プロパティ自体は未対応です。 |
+| `sub`, `sup` | 小さい文字（0.83em）でベースラインを下げる／上げる | UA スタイルの `sub { vertical-align: sub }` と `sup { vertical-align: super }` で実現しています。作者 CSS で上書きできます（例: `sup { vertical-align: baseline }`）。 |
 | `mark` | 黄色のハイライト背景 | |
 | `ruby`, `rt`, `rp` | ベーステキストの上に注釈 | 注釈はベースの半分のサイズで、ルビ全体の中央に配置されます。行の高さは注釈に合わせて広がります。`rp` のフォールバック括弧は描画されません。ベース区間ごとの注釈の割り当て（複数の `rt` を複数のベースに対応させる形）は未対応で、すべての `rt` のテキストは1つの注釈にまとまります。 |
 | `a` | 青色・下線 | PDF では `http`、`https`、`mailto`、同一文書のフラグメントがクリック可能です。他のスキームは無視し、URL は取得しません。 |
@@ -339,6 +339,7 @@ nth 系の擬似クラスは要素を 1 から数え、テキストとコメン�
 | `text-align` | `left`, `right`, `center` | `justify` と `start` は `left`、`end` は `right` になります。継承されます。親より狭い表の中央寄せにも使われます。 |
 | `text-decoration`, `text-decoration-line` | `none`、または `underline` と `line-through` の組み合わせ | `overline` は無視されます。継承されます。 |
 | `line-height` | `normal`, 数値, 長さ | 数値はフォントサイズの倍率、長さ（`%` を含む）は絶対値。継承されます。 |
+| `vertical-align` | `baseline`, `sub`, `super`, `text-top`, `text-bottom`, `middle`, `top`, `bottom`, 長さ, `%` | インライン要素・画像・コントロールに効きます。長さは正で持ち上げ（負で下げ）、`%` は要素自身の `line-height` が基準です。`sub` / `super` はフォントサイズの 0.2 / 0.35 倍ずらします。`middle`・`text-top`・`text-bottom` は親のフォントが基準です（`middle` は x-height を親フォントサイズの半分で近似）。`top` / `bottom` はボックスを行ボックスの上端／下端に揃えます（近似: 行の高さの計算では通常のボックスとして先に数えます）。継承されません。表のセルには適用されません。 |
 | `margin` | 1〜4 個の長さ、`auto` | `auto` は 0 として扱われます（自動中央寄せはありません）が、flex レイアウトでは auto マージンが余りを吸収します。負の値も可。 |
 | `margin-top`, `margin-right`, `margin-bottom`, `margin-left` | 長さ、`auto` | `margin` の各辺のロングハンド。 |
 | `padding` | 1〜4 個の長さ | 負の値は 0 として扱われます。 |
@@ -461,7 +462,7 @@ nth 系の擬似クラスは要素を 1 から数え、テキストとコメン�
 
 ## 10. 未対応
 
-- フォントとテキスト: `font` ショートハンド、`letter-spacing`、`word-spacing`、`text-indent`、`text-transform`、`white-space`、`vertical-align`、`text-shadow`、`overline`、`justify`（両端揃え）、`widows`、`orphans`。
+- フォントとテキスト: `font` ショートハンド、`letter-spacing`、`word-spacing`、`text-indent`、`text-transform`、`white-space`、`text-shadow`、`overline`、`justify`（両端揃え）、`widows`、`orphans`。
 - ボックス: `height`（`iframe`、`img`、および表セルの行高さの最小値を除く）、`min-width`、`max-width`、`min-height`、`max-height`、`box-sizing`、`overflow`、`outline`、`box-shadow`、`opacity`、`visibility`、`margin: auto` による中央寄せ。
 - レイアウト: `position`（`absolute`、`fixed`、`relative`、`sticky`）、`z-index`、grid、マルチカラム、`inline-block` の挙動。Flexbox は対応しています（プロパティ表を参照）が、`order`、`align-content`、column 方向の折り返し、正確な baseline 揃えは除きます。
 - 表: `border-collapse`、`border-spacing`、`cellspacing` / `cellpadding`、セルの `vertical-align`、`table-layout`、セルの `border-radius`。

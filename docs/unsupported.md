@@ -36,7 +36,6 @@ Elements that have no special handling in the built-in (UA) stylesheet (`interna
 
 | Tag | Current status / missing behavior |
 |---|---|
-| `<sub>`, `<sup>` | Supported with fixed offsets; the `vertical-align` property itself is not supported. |
 | `<q>` | Automatic quotation marks are not inserted. |
 | `<abbr>`, `<time>`, `<data>` | No special styling, tooltips, or dedicated behavior. |
 | `<bdi>`, `<bdo>` | Bidirectional text (BiDi) isolation and override are not supported. |
@@ -119,7 +118,7 @@ The authoritative list of supported properties is in `internal/css/supported.go`
 | Text formatting | `text-indent`, `text-transform`, `text-overflow`, `text-shadow`, `text-align-last`, `text-justify`, `text-wrap` |
 | Text decoration details | `text-decoration-color`, `text-decoration-style`, `text-decoration-thickness`, `text-decoration-skip-ink`, `text-underline-offset`, `text-underline-position`, `text-emphasis`, `text-emphasis-*` (also `line-through` and `overline` on `text-decoration`) |
 | Whitespace and wrapping | `white-space`, `word-break`, `overflow-wrap` (`word-wrap`), `line-break`, `hyphens` |
-| Vertical alignment | `vertical-align` |
+| Vertical alignment | `vertical-align` in table cells (supported on inline elements) |
 | Writing modes and direction | `direction`, `unicode-bidi`, `writing-mode`, `text-orientation`, `text-combine-upright` |
 | Pagination (lines) | `widows`, `orphans` |
 
