@@ -865,13 +865,16 @@ func run(w *app.Window, first loadedPage) error {
 					if ev.Kind != gesture.KindClick {
 						continue
 					}
+					// preventDefault されてもリンクへのクリック自体は
+					// 起きているので、先に記録する（summary 内のリンクで
+					// 開閉してしまわないように）。
+					st.markActivated(c.link.Node)
 					if st.page.parsed != nil {
 						if _, prevented := st.page.parsed.Session.DispatchClick(c.link.Node); prevented {
 							fmt.Printf("JS: click on %q prevented\n", c.link.Href)
 							continue
 						}
 					}
-					st.markActivated(c.link.Node)
 					href := strings.TrimSpace(c.link.Href)
 					if strings.HasPrefix(href, "#") {
 						if id, err := url.PathUnescape(href[1:]); err == nil {

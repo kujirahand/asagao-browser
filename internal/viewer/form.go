@@ -157,6 +157,10 @@ func (st *browserState) pollChecks(gtx layout.Context) {
 			if ev.Kind != gesture.KindClick {
 				continue
 			}
+			// preventDefault されても部品へのクリック自体は起きて
+			// いるので、先に記録する（summary 内の部品で開閉して
+			// しまわないように）。
+			st.markActivated(c.ctrl.Node)
 			// JS の click を先に配送する。preventDefault されたら
 			// 既定動作（状態の切り替え）をしない。
 			if st.page.parsed != nil {
@@ -165,7 +169,6 @@ func (st *browserState) pollChecks(gtx layout.Context) {
 					continue
 				}
 			}
-			st.markActivated(c.ctrl.Node)
 			st.checks.Click(c.ctrl.Node)
 			fmt.Printf("CHECK name=%q value=%q checked=%v\n", c.ctrl.Node.Attr["name"], c.ctrl.Node.Attr["value"], st.checks.Checked(c.ctrl.Node))
 		}
@@ -531,11 +534,14 @@ func (st *browserState) pollLabels(gtx layout.Context) (netload.Request, bool) {
 			if ev.Kind != gesture.KindClick || found {
 				continue
 			}
+			// 対象がない・disabled な label でも、クリック自体は
+			// label へのものなので先に記録する（summary 内の label で
+			// 開閉してしまわないように）。
+			st.markActivated(c.label)
 			target := labelTarget(st.page.doc.DOM.Body, c.label)
 			if target == nil || form.Disabled(target) {
 				continue
 			}
-			st.markActivated(c.label)
 			if req, ok := st.activateLabeled(gtx, target); ok {
 				out, found = req, true
 			}
