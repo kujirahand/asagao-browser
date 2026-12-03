@@ -125,6 +125,53 @@ func TestCheckStructure(t *testing.T) {
 			input: "<div><span></div>",
 		},
 		{
+			name:  "table fostered element",
+			input: "<table><div>x</div></table>",
+			want: []Finding{
+				{
+					File:     "test.html",
+					Severity: SeverityWarning,
+					Code:     "html-table-structure",
+					Message:  "element <div> is not allowed directly inside <table>; the parser moves it out of the table",
+					Count:    1,
+				},
+			},
+		},
+		{
+			name:  "table fostered text",
+			input: "<table>hello<tr><td>a</td></tr></table>",
+			want: []Finding{
+				{
+					File:     "test.html",
+					Severity: SeverityWarning,
+					Code:     "html-table-structure",
+					Message:  "text is not allowed directly inside <table>; the parser moves it out of the table",
+					Count:    1,
+				},
+			},
+		},
+		{
+			name:  "table cell outside row",
+			input: "<table><td>a</td></table>",
+			want: []Finding{
+				{
+					File:     "test.html",
+					Severity: SeverityWarning,
+					Code:     "html-table-structure",
+					Message:  "table cell <td> is not inside a row (tr)",
+					Count:    1,
+				},
+			},
+		},
+		{
+			name:  "table cell contents are allowed",
+			input: "<table><tr><td><div>x</div></td></tr></table>",
+		},
+		{
+			name:  "table caption contents are allowed",
+			input: "<table><caption><div>x</div></caption><tr><td>a</td></tr></table>",
+		},
+		{
 			name:  "aggregate repeated unclosed tag",
 			input: "<div><div>",
 			want: []Finding{

@@ -16,6 +16,11 @@ func TestCheckHTMLFindings(t *testing.T) {
 		expected []expectedFinding
 	}{
 		{
+			name:     "foster parenting",
+			html:     `<table><p>stray</p><tr><td>c</td></tr></table>`,
+			expected: []expectedFinding{{code: "html-table-structure", severity: SeverityWarning}},
+		},
+		{
 			name:     "stray end tags",
 			html:     `</div></span>`,
 			expected: []expectedFinding{{code: "html-unmatched-end-tag", severity: SeverityWarning}},
@@ -179,7 +184,6 @@ func TestCheckHTMLInvalidButSilent(t *testing.T) {
 		{name: "empty input", data: []byte(``)},
 		{name: "plain text", data: []byte(`plain text with no tags`)},
 		{name: "invalid UTF-8", data: []byte{'<', 'p', '>', 0xff, '<', '/', 'p', '>'}},
-		{name: "foster parenting", data: []byte(`<table><p>stray</p><tr><td>c</td></tr></table>`)},
 		{name: "title in body", data: []byte(`<html><body><title>Title</title></body></html>`)},
 		{name: "bogus charset", data: []byte(`<meta charset="bogus-charset">`)},
 		{name: "undefined CSS variable", data: []byte(`<style>p { color: var(--nope) }</style><p>text</p>`)},
