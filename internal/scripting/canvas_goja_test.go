@@ -325,7 +325,7 @@ func TestCanvasDrawImage(t *testing.T) {
 		console.log(px(b, 3, 3), px(b, 4, 4));
 		b.clearRect(0, 0, 8, 8);
 		var img = new Image();
-		img.src = "` + uri + `";
+		img.src = "`+uri+`";
 		b.globalAlpha = 0.5;
 		b.drawImage(img, 0, 0, 2, 2);
 		var al = b.getImageData(0, 0, 1, 1).data[3];
@@ -428,23 +428,540 @@ func TestCanvasText(t *testing.T) {
 func TestCanvasUnsupportedFeatures(t *testing.T) {
 	_, got := runCanvas(t, `<canvas id="c" width="4" height="4"></canvas>`, `
 		var ctx = document.getElementById("c").getContext("2d");
-		ctx.clip(); ctx.clip();
-		ctx.setLineDash([2, 2]);
-		console.log(ctx.getLineDash().length, ctx.isPointInPath(1, 1));
-		["createLinearGradient", "createRadialGradient", "createPattern", "roundRect"].forEach(function (m) {
-			try { ctx[m](0, 0, 1, 1); } catch (e) { console.log(m, e.name); }
-		});
-		ctx.fillStyle = ctx.createLinearGradient ? "#00f" : "#f00";
+		ctx.setLineDash([2, 2]); ctx.setLineDash([1]);
+		console.log(ctx.getLineDash().length, ctx.isPointInStroke(1, 1));
+		console.log(typeof ctx.createLinearGradient, typeof ctx.createPattern, typeof ctx.roundRect, typeof ctx.getTransform);
+		ctx.fillStyle = "#00f";
 		console.log(ctx.fillStyle, ctx.globalCompositeOperation);
+		ctx.globalCompositeOperation = "hue";
+		ctx.globalCompositeOperation = "luminosity";
+		console.log(ctx.globalCompositeOperation);
+		ctx.globalCompositeOperation = "bogus";
+		console.log(ctx.globalCompositeOperation);
+		ctx.fill("evenodd");
 	`)
 	expectLog(t, got,
-		"warn: canvas: clip is not supported (ignored)",
 		"warn: canvas: setLineDash is not supported (ignored)",
-		"warn: canvas: isPointInPath is not supported (ignored)",
+		"warn: canvas: isPointInStroke is not supported (ignored)",
 		"log: 0 false",
-		"log: createLinearGradient NotSupportedError",
-		"log: createRadialGradient NotSupportedError",
-		"log: createPattern NotSupportedError",
-		"log: roundRect NotSupportedError",
-		"log: #0000ff source-over")
+		"log: function function function function",
+		"log: #0000ff source-over",
+		"warn: canvas: the hue, saturation, color and luminosity blend modes (drawn as source-over) is not supported (ignored)",
+		"log: luminosity",
+		"log: luminosity",
+		"warn: canvas: evenodd fill rule is not supported (ignored)")
+}
+
+func TestCanvasGradients(t *testing.T) {
+	_, got := runCanvas(t, `<canvas id="c" width="20" height="4"></canvas>`, pixelJS+`
+		var ctx = document.getElementById("c").getContext("2d");
+		var g = ctx.createLinearGradient(0, 0, 20, 0);
+		g.addColorStop(0, "#ff0000");
+		g.addColorStop(1, "#0000ff");
+		ctx.fillStyle = g;
+		console.log(ctx.fillStyle === g, g instanceof CanvasGradient);
+		ctx.fillRect(0, 0, 20, 4);
+		var l = ctx.getImageData(0, 1, 1, 1).data, r = ctx.getImageData(19, 1, 1, 1).data;
+		console.log(l[0] > 230 && l[2] < 25, r[0] < 25 && r[2] > 230, l[3], r[3]);
+		try { g.addColorStop(2, "red"); } catch (e) { console.log(e.name); }
+		try { g.addColorStop(0.5, "not a color"); } catch (e) { console.log(e.name); }
+		// A transform moves the gradient with the drawing.
+		ctx.clearRect(0, 0, 20, 4);
+		ctx.translate(10, 0);
+		ctx.fillRect(-10, 0, 20, 4);
+		var l2 = ctx.getImageData(0, 1, 1, 1).data, r2 = ctx.getImageData(19, 1, 1, 1).data;
+		console.log(l2[0] > 230, r2[0] > 100 && r2[0] < 160);
+		// Strokes use gradients too; a gradient without stops paints nothing.
+		ctx.setTransform(1, 0, 0, 1, 0, 0);
+		ctx.clearRect(0, 0, 20, 4);
+		ctx.strokeStyle = g;
+		ctx.lineWidth = 4;
+		ctx.beginPath(); ctx.moveTo(0, 2); ctx.lineTo(20, 2); ctx.stroke();
+		console.log(ctx.getImageData(1, 2, 1, 1).data[0] > ctx.getImageData(18, 2, 1, 1).data[0]);
+		ctx.clearRect(0, 0, 20, 4);
+		ctx.fillStyle = ctx.createLinearGradient(0, 0, 20, 0);
+		ctx.fillRect(0, 0, 20, 4);
+		console.log(px(ctx, 5, 1));
+	`)
+	expectLog(t, got,
+		"log: true true",
+		"log: true true 255 255",
+		"log: IndexSizeError",
+		"log: SyntaxError",
+		"log: true true",
+		"log: true",
+		"log: 0,0,0,0")
+}
+
+func TestCanvasRadialAndConicGradients(t *testing.T) {
+	_, got := runCanvas(t, `<canvas id="c" width="21" height="21"></canvas>`, `
+		var ctx = document.getElementById("c").getContext("2d");
+		var g = ctx.createRadialGradient(10, 10, 0, 10, 10, 10);
+		g.addColorStop(0, "#ffffff");
+		g.addColorStop(1, "#000000");
+		ctx.fillStyle = g;
+		ctx.fillRect(0, 0, 21, 21);
+		var c0 = ctx.getImageData(10, 10, 1, 1).data[0], c1 = ctx.getImageData(10, 1, 1, 1).data[0];
+		console.log(c0 > 220, c1 < 60, c0 > c1);
+		try { ctx.createRadialGradient(0, 0, -1, 0, 0, 1); } catch (e) { console.log(e.name); }
+		var k = ctx.createConicGradient(0, 10, 10);
+		k.addColorStop(0, "#ff0000");
+		k.addColorStop(0.5, "#00ff00");
+		k.addColorStop(1, "#0000ff");
+		ctx.fillStyle = k;
+		ctx.fillRect(0, 0, 21, 21);
+		// Angle 0 points right; just below it the color is still red-ish,
+		// on the left side (half a turn) it is green.
+		var a = ctx.getImageData(20, 11, 1, 1).data, b = ctx.getImageData(0, 10, 1, 1).data;
+		console.log(a[0] > 200 && a[1] < 50, b[1] > 200 && b[0] < 60);
+	`)
+	expectLog(t, got, "log: true true true", "log: IndexSizeError", "log: true true")
+}
+
+func TestCanvasPatterns(t *testing.T) {
+	_, got := runCanvas(t, `<canvas id="c" width="8" height="4"></canvas><canvas id="t" width="2" height="1"></canvas>`, pixelJS+`
+		var ctx = document.getElementById("c").getContext("2d");
+		var tile = document.getElementById("t");
+		var tctx = tile.getContext("2d");
+		tctx.fillStyle = "#ff0000"; tctx.fillRect(0, 0, 1, 1);
+		tctx.fillStyle = "#0000ff"; tctx.fillRect(1, 0, 1, 1);
+		var p = ctx.createPattern(tile, "repeat");
+		console.log(p instanceof CanvasPattern);
+		ctx.fillStyle = p;
+		ctx.fillRect(0, 0, 8, 4);
+		console.log(px(ctx, 0, 0), px(ctx, 1, 0), px(ctx, 2, 0), px(ctx, 3, 3), px(ctx, 7, 2));
+		ctx.clearRect(0, 0, 8, 4);
+		ctx.fillStyle = ctx.createPattern(tile, "no-repeat");
+		ctx.fillRect(0, 0, 8, 4);
+		console.log(px(ctx, 1, 0), px(ctx, 2, 0), px(ctx, 0, 1));
+		ctx.clearRect(0, 0, 8, 4);
+		ctx.fillStyle = ctx.createPattern(tile, "repeat-x");
+		ctx.fillRect(0, 0, 8, 4);
+		console.log(px(ctx, 4, 0), px(ctx, 4, 1));
+		ctx.clearRect(0, 0, 8, 4);
+		ctx.fillStyle = ctx.createPattern(tile, "repeat-y");
+		ctx.fillRect(0, 0, 8, 4);
+		console.log(px(ctx, 0, 3), px(ctx, 1, 3), px(ctx, 2, 3));
+		ctx.clearRect(0, 0, 8, 4);
+		ctx.strokeStyle = ctx.createPattern(tile, "repeat");
+		ctx.lineWidth = 4;
+		ctx.beginPath(); ctx.moveTo(0, 2); ctx.lineTo(8, 2); ctx.stroke();
+		console.log(px(ctx, 0, 2), px(ctx, 3, 2));
+		try { ctx.createPattern(tile, "bogus"); } catch (e) { console.log(e.name); }
+		console.log(ctx.createPattern(null, "repeat"));
+		var off = new OffscreenCanvas(1, 1);
+		console.log(ctx.createPattern(off, "repeat") instanceof CanvasPattern);
+	`)
+	expectLog(t, got,
+		"log: true",
+		"log: 255,0,0,255 0,0,255,255 255,0,0,255 0,0,255,255 0,0,255,255",
+		"log: 0,0,255,255 0,0,0,0 0,0,0,0",
+		"log: 255,0,0,255 0,0,0,0",
+		"log: 255,0,0,255 0,0,255,255 0,0,0,0",
+		"log: 255,0,0,255 0,0,255,255",
+		"log: TypeError",
+		"log: null",
+		"log: true")
+}
+
+// A huge blur on a thin, wide canvas must not allocate a shadow plane
+// wildly larger than the canvas itself: the blur radius shrinks until
+// the plane fits its budget, and drawing still completes.
+func TestCanvasShadowBlurBudget(t *testing.T) {
+	_, got := runCanvas(t, `<canvas id="c" width="200000" height="1"></canvas>`, `
+		var ctx = document.getElementById("c").getContext("2d");
+		ctx.shadowColor = "#ff0000";
+		ctx.shadowBlur = 500;
+		ctx.shadowOffsetY = 0;
+		ctx.fillStyle = "#000000";
+		ctx.fillRect(10, 0, 5, 1);
+		var d = ctx.getImageData(12, 0, 1, 1).data;
+		console.log(d[0], d[1], d[2], d[3]);
+	`)
+	expectLog(t, got, "log: 0 0 0 255")
+}
+
+func TestCanvasShadows(t *testing.T) {
+	_, got := runCanvas(t, `<canvas id="c" width="30" height="30"></canvas>`, pixelJS+`
+		var ctx = document.getElementById("c").getContext("2d");
+		console.log(ctx.shadowColor, ctx.shadowBlur, ctx.shadowOffsetX, ctx.shadowOffsetY);
+		ctx.shadowColor = "#ff0000";
+		ctx.shadowOffsetX = 10;
+		ctx.shadowOffsetY = 10;
+		ctx.fillStyle = "#000000";
+		ctx.fillRect(2, 2, 6, 6);
+		console.log(px(ctx, 4, 4), px(ctx, 14, 14), px(ctx, 9, 9), px(ctx, 20, 20));
+		// A blur spreads the shadow past the silhouette and softens it.
+		ctx.clearRect(0, 0, 30, 30);
+		ctx.shadowBlur = 8;
+		ctx.fillRect(2, 2, 6, 6);
+		var inside = ctx.getImageData(15, 15, 1, 1).data[3];
+		var edge = ctx.getImageData(18, 15, 1, 1).data[3];
+		var far = ctx.getImageData(29, 29, 1, 1).data[3];
+		console.log(inside > 0 && inside < 255, edge > 0, edge < inside, far < 5);
+		// Strokes cast shadows too, and the offset ignores the transform.
+		ctx.clearRect(0, 0, 30, 30);
+		ctx.shadowBlur = 0;
+		ctx.scale(2, 2);
+		ctx.strokeStyle = "#000000";
+		ctx.lineWidth = 1;
+		ctx.strokeRect(1, 1, 3, 3);
+		console.log(px(ctx, 2, 2), px(ctx, 12, 12));
+		// Transparent shadow color: no shadow.
+		ctx.setTransform(1, 0, 0, 1, 0, 0);
+		ctx.clearRect(0, 0, 30, 30);
+		ctx.shadowColor = "rgba(0, 0, 0, 0)";
+		ctx.fillRect(2, 2, 6, 6);
+		console.log(px(ctx, 14, 14));
+	`)
+	expectLog(t, got,
+		"log: rgba(0, 0, 0, 0) 0 0 0",
+		"log: 0,0,0,255 255,0,0,255 0,0,0,0 0,0,0,0",
+		"log: true true true true",
+		"log: 0,0,0,255 255,0,0,255",
+		"log: 0,0,0,0")
+}
+
+func TestCanvasCompositing(t *testing.T) {
+	_, got := runCanvas(t, `<canvas id="c" width="12" height="4"></canvas>`, pixelJS+`
+		var ctx = document.getElementById("c").getContext("2d");
+		function base() {
+			ctx.globalCompositeOperation = "source-over";
+			ctx.clearRect(0, 0, 12, 4);
+			ctx.fillStyle = "#ff0000";
+			ctx.fillRect(0, 0, 8, 4);          // destination: red, x 0..7
+		}
+		function over(op) {
+			base();
+			ctx.globalCompositeOperation = op;
+			ctx.fillStyle = "#0000ff";
+			ctx.fillRect(4, 0, 8, 4);          // source: blue, x 4..11
+			return [px(ctx, 2, 1), px(ctx, 6, 1), px(ctx, 10, 1)].join(" ");
+		}
+		["source-over", "source-in", "source-out", "source-atop", "destination-over",
+		 "destination-in", "destination-out", "destination-atop", "copy", "xor", "lighter"].forEach(function (op) {
+			console.log(op, over(op));
+		});
+		var bad = ctx.globalCompositeOperation;
+		ctx.globalCompositeOperation = "nonsense";
+		console.log(bad === ctx.globalCompositeOperation);
+	`)
+	expectLog(t, got,
+		"log: source-over 255,0,0,255 0,0,255,255 0,0,255,255",
+		"log: source-in 0,0,0,0 0,0,255,255 0,0,0,0",
+		"log: source-out 0,0,0,0 0,0,0,0 0,0,255,255",
+		"log: source-atop 255,0,0,255 0,0,255,255 0,0,0,0",
+		"log: destination-over 255,0,0,255 255,0,0,255 0,0,255,255",
+		"log: destination-in 0,0,0,0 255,0,0,255 0,0,0,0",
+		"log: destination-out 255,0,0,255 0,0,0,0 0,0,0,0",
+		"log: destination-atop 0,0,0,0 255,0,0,255 0,0,255,255",
+		"log: copy 0,0,0,0 0,0,255,255 0,0,255,255",
+		"log: xor 255,0,0,255 0,0,0,0 0,0,255,255",
+		"log: lighter 255,0,0,255 255,0,255,255 0,0,255,255",
+		"log: true")
+}
+
+func TestCanvasBlendModes(t *testing.T) {
+	_, got := runCanvas(t, `<canvas id="c" width="2" height="2"></canvas>`, pixelJS+`
+		var ctx = document.getElementById("c").getContext("2d");
+		function blend(op, dst, src) {
+			ctx.globalCompositeOperation = "source-over";
+			ctx.clearRect(0, 0, 2, 2);
+			ctx.fillStyle = dst; ctx.fillRect(0, 0, 2, 2);
+			ctx.globalCompositeOperation = op;
+			ctx.fillStyle = src; ctx.fillRect(0, 0, 2, 2);
+			return px(ctx, 0, 0);
+		}
+		console.log(blend("multiply", "#ff8000", "#808080"));
+		console.log(blend("screen", "#000000", "#336699"));
+		console.log(blend("darken", "#ff0000", "#00ff00"));
+		console.log(blend("lighten", "#ff0000", "#00ff00"));
+		console.log(blend("difference", "#ffffff", "#336699"));
+		console.log(blend("multiply", "rgba(0, 0, 0, 0)", "#336699"));
+	`)
+	expectLog(t, got,
+		"log: 128,64,0,255",
+		"log: 51,102,153,255",
+		"log: 0,0,0,255",
+		"log: 255,255,0,255",
+		"log: 204,153,102,255",
+		"log: 51,102,153,255")
+}
+
+func TestCanvasClip(t *testing.T) {
+	_, got := runCanvas(t, `<canvas id="c" width="20" height="20"></canvas>`, pixelJS+`
+		var ctx = document.getElementById("c").getContext("2d");
+		ctx.beginPath();
+		ctx.rect(5, 5, 10, 10);
+		ctx.clip();
+		ctx.fillStyle = "#ff0000";
+		ctx.fillRect(0, 0, 20, 20);
+		console.log(px(ctx, 2, 2), px(ctx, 10, 10), px(ctx, 17, 17));
+		// save/restore brings the old clip back.
+		ctx.clearRect(0, 0, 20, 20);
+		ctx.save();
+		ctx.beginPath();
+		ctx.rect(0, 0, 8, 8);
+		ctx.clip();            // intersects with the first clip: 5..8
+		ctx.fillRect(0, 0, 20, 20);
+		console.log(px(ctx, 6, 6), px(ctx, 10, 10), px(ctx, 3, 3));
+		ctx.restore();
+		ctx.fillRect(0, 0, 20, 20);
+		console.log(px(ctx, 10, 10), px(ctx, 2, 2));
+		// The clip follows the transform at the time of clip().
+		ctx.resetTransform();
+		ctx.reset();
+		ctx.fillStyle = "#00ff00";
+		ctx.translate(10, 10);
+		ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.clip();
+		ctx.resetTransform();
+		ctx.fillRect(0, 0, 20, 20);
+		console.log(px(ctx, 10, 10), px(ctx, 10, 17), px(ctx, 2, 2));
+		// An empty path clips everything.
+		ctx.reset();
+		ctx.beginPath();
+		ctx.clip();
+		ctx.fillRect(0, 0, 20, 20);
+		console.log(px(ctx, 10, 10));
+		// clearRect obeys the clip; clip(path2d) and clip(path2d, rule) work.
+		ctx.reset();
+		ctx.fillStyle = "#0000ff";
+		ctx.fillRect(0, 0, 20, 20);
+		ctx.clip(new Path2D("M0 0 H10 V20 H0 Z"));
+		ctx.clearRect(0, 0, 20, 20);
+		console.log(px(ctx, 5, 5), px(ctx, 15, 5));
+		ctx.reset();
+		ctx.fillStyle = "#0000ff";
+		ctx.rect(0, 0, 10, 20);
+		ctx.clip("nonzero");
+		ctx.clip(new Path2D("M0 0 H20 V10 H0 Z"), "nonzero");
+		ctx.fillRect(0, 0, 20, 20);
+		console.log(px(ctx, 5, 5), px(ctx, 5, 15), px(ctx, 15, 5));
+	`)
+	expectLog(t, got,
+		"log: 0,0,0,0 255,0,0,255 0,0,0,0",
+		"log: 255,0,0,255 0,0,0,0 0,0,0,0",
+		"log: 255,0,0,255 0,0,0,0",
+		"log: 0,255,0,255 0,0,0,0 0,0,0,0",
+		"log: 0,0,0,0",
+		"log: 0,0,0,0 0,0,255,255",
+		"log: 0,0,255,255 0,0,0,0 0,0,0,0")
+}
+
+func TestCanvasPath2D(t *testing.T) {
+	_, got := runCanvas(t, `<canvas id="c" width="30" height="30"></canvas>`, pixelJS+`
+		var ctx = document.getElementById("c").getContext("2d");
+		ctx.fillStyle = "#ff0000";
+		// An SVG path string: absolute and relative commands.
+		var sq = new Path2D("M2 2 L12 2 h0 V12 l-10 0 Z");
+		ctx.fill(sq);
+		console.log(px(ctx, 5, 5), px(ctx, 20, 20));
+		console.log(ctx.isPointInPath(sq, 5, 5), ctx.isPointInPath(sq, 20, 20), ctx.isPointInPath(5, 5));
+		// The current path version, and the transform not applying to the point.
+		ctx.beginPath(); ctx.rect(20, 20, 5, 5);
+		console.log(ctx.isPointInPath(22, 22), ctx.isPointInPath(5, 5), ctx.isPointInPath(22, 22, "evenodd"));
+		ctx.translate(100, 0);
+		console.log(ctx.isPointInPath(22, 22), ctx.isPointInPath(sq, 5, 5));
+		ctx.resetTransform();
+		// nonzero and evenodd on nested squares of the same direction.
+		var nest = new Path2D("M0 0 H10 V10 H0 Z M2 2 H8 V8 H2 Z");
+		console.log(ctx.isPointInPath(nest, 5, 5), ctx.isPointInPath(nest, 5, 5, "evenodd"), ctx.isPointInPath(nest, 1, 1, "evenodd"));
+		// Copy, addPath (with a transform) and the path methods.
+		ctx.clearRect(0, 0, 30, 30);
+		var copy = new Path2D(sq);
+		var both = new Path2D();
+		both.addPath(copy);
+		both.addPath(copy, { a: 1, b: 0, c: 0, d: 1, e: 15, f: 15 });
+		ctx.fill(both);
+		console.log(px(ctx, 5, 5), px(ctx, 20, 20), px(ctx, 14, 14));
+		var p = new Path2D();
+		p.moveTo(0, 0); p.lineTo(10, 0); p.quadraticCurveTo(10, 10, 0, 10); p.closePath();
+		p.rect(20, 20, 4, 4);
+		p.moveTo(18, 15); p.arc(15, 15, 3, 0, Math.PI * 2); p.closePath();
+		p.moveTo(8, 25); p.ellipse(5, 25, 3, 2, 0, 0, Math.PI * 2); p.closePath();
+		p.moveTo(0, 0); p.bezierCurveTo(0, 0, 1, 1, 2, 2); p.arcTo(10, 10, 20, 10, 3);
+		console.log(ctx.isPointInPath(p, 2, 5), ctx.isPointInPath(p, 22, 22), ctx.isPointInPath(p, 15, 15), ctx.isPointInPath(p, 5, 25));
+		// Arcs in a path string; an error keeps what came before it.
+		var arcs = new Path2D("M5 15 A 5 5 0 0 1 15 15 A 5 5 0 0 1 5 15 Z");
+		console.log(ctx.isPointInPath(arcs, 10, 15), ctx.isPointInPath(arcs, 10, 5));
+		var broken = new Path2D("M0 0 L10 0 L10 10 L0 10 Z X 50 50");
+		var empty = new Path2D("bogus");
+		console.log(ctx.isPointInPath(broken, 5, 5), ctx.isPointInPath(empty, 5, 5));
+		// stroke(path) and use at a scale.
+		ctx.clearRect(0, 0, 30, 30);
+		ctx.strokeStyle = "#0000ff";
+		ctx.lineWidth = 2;
+		ctx.stroke(new Path2D("M0 10 H30"));
+		console.log(px(ctx, 15, 10), px(ctx, 15, 15));
+		ctx.clearRect(0, 0, 30, 30);
+		ctx.scale(2, 2);
+		ctx.fill(new Path2D("M0 0 H5 V5 H0 Z"));
+		console.log(px(ctx, 8, 8), px(ctx, 12, 12));
+		// Bad arguments throw.
+		try { ctx.fill({}, "nonzero"); } catch (e) { console.log(e.name); }
+		try { ctx.fill("bogus"); } catch (e) { console.log(e.name); }
+		try { both.addPath({}); } catch (e) { console.log(e.name); }
+		try { Path2D(); } catch (e) { console.log(e.name); }
+	`)
+	expectLog(t, got,
+		"log: 255,0,0,255 0,0,0,0",
+		"log: true false false",
+		"log: true false true",
+		"log: true false",
+		"log: true false true",
+		"log: 255,0,0,255 255,0,0,255 0,0,0,0",
+		"log: true true true true",
+		"log: true false",
+		"log: true false",
+		"log: 0,0,255,255 0,0,0,0",
+		"log: 255,0,0,255 0,0,0,0",
+		"log: TypeError",
+		"log: TypeError",
+		"log: TypeError",
+		"log: TypeError")
+}
+
+func TestCanvasRoundRect(t *testing.T) {
+	_, got := runCanvas(t, `<canvas id="c" width="30" height="30"></canvas>`, pixelJS+`
+		var ctx = document.getElementById("c").getContext("2d");
+		ctx.fillStyle = "#ff0000";
+		ctx.beginPath();
+		ctx.roundRect(2, 2, 20, 20, 8);
+		ctx.fill();
+		// The corner pixel is outside the rounding, the middle and the straight edges are in.
+		console.log(px(ctx, 2, 2), px(ctx, 12, 12), px(ctx, 12, 2), px(ctx, 2, 12));
+		ctx.clearRect(0, 0, 30, 30);
+		ctx.beginPath();
+		ctx.roundRect(2, 2, 20, 20, [8, 0]);   // upper-left and lower-right rounded
+		ctx.fill();
+		console.log(px(ctx, 2, 2), px(ctx, 21, 2), px(ctx, 21, 21), px(ctx, 2, 21));
+		ctx.clearRect(0, 0, 30, 30);
+		ctx.beginPath();
+		ctx.roundRect(2, 2, 20, 20, { x: 10, y: 2 });
+		ctx.fill();
+		console.log(px(ctx, 2, 2) === "0,0,0,0", px(ctx, 12, 12));
+		ctx.clearRect(0, 0, 30, 30);
+		var path = new Path2D();
+		path.roundRect(2, 2, 20, 20, 100);   // too big: scaled down to a stadium/circle
+		ctx.fill(path);
+		console.log(px(ctx, 12, 12), px(ctx, 2, 2));
+		ctx.clearRect(0, 0, 30, 30);
+		ctx.beginPath();
+		ctx.roundRect(22, 22, -20, -20, 0);  // a negative size works backwards
+		ctx.fill();
+		console.log(px(ctx, 12, 12), px(ctx, 2, 2));
+		try { ctx.roundRect(0, 0, 5, 5, -1); } catch (e) { console.log(e.name); }
+		try { ctx.roundRect(0, 0, 5, 5, [1, 2, 3, 4, 5]); } catch (e) { console.log(e.name); }
+	`)
+	expectLog(t, got,
+		"log: 0,0,0,0 255,0,0,255 255,0,0,255 255,0,0,255",
+		"log: 0,0,0,0 255,0,0,255 0,0,0,0 255,0,0,255",
+		"log: true 255,0,0,255",
+		"log: 255,0,0,255 0,0,0,0",
+		"log: 255,0,0,255 255,0,0,255",
+		"log: RangeError",
+		"log: RangeError")
+}
+
+func TestCanvasTransformObject(t *testing.T) {
+	_, got := runCanvas(t, `<canvas id="c" width="10" height="10"></canvas>`, pixelJS+`
+		var ctx = document.getElementById("c").getContext("2d");
+		var m = ctx.getTransform();
+		console.log(m.a, m.b, m.c, m.d, m.e, m.f, m.isIdentity, m.is2D);
+		ctx.translate(3, 4);
+		ctx.scale(2, 3);
+		m = ctx.getTransform();
+		console.log(m.a, m.d, m.e, m.f, m.m11, m.m41, m.isIdentity);
+		var p = m.transformPoint({ x: 1, y: 1 });
+		console.log(p.x, p.y);
+		// setTransform takes the object back, and it is a copy.
+		ctx.resetTransform();
+		ctx.setTransform(m);
+		console.log(ctx.getTransform().e, ctx.getTransform().a);
+		ctx.translate(1, 1);
+		console.log(m.e);
+		ctx.setTransform({ a: 2, d: 2 });
+		console.log(ctx.getTransform().a, ctx.getTransform().e);
+		ctx.setTransform(1, 0, 0, 1, 5, 5);
+		ctx.fillStyle = "#ff0000";
+		ctx.fillRect(0, 0, 2, 2);
+		console.log(px(ctx, 5, 5), px(ctx, 4, 4));
+	`)
+	expectLog(t, got,
+		"log: 1 0 0 1 0 0 true true",
+		"log: 2 3 3 4 2 3 false",
+		"log: 5 7",
+		"log: 3 2",
+		"log: 3",
+		"log: 2 0",
+		"log: 255,0,0,255 0,0,0,0")
+}
+
+func TestCanvasToBlob(t *testing.T) {
+	ts := newTestSession(t, `<canvas id="c" width="4" height="4"></canvas><canvas id="z" width="0" height="0"></canvas>`)
+	ts.run([]Script{{Name: "inline", Source: `
+		var c = document.getElementById("c");
+		var ctx = c.getContext("2d");
+		ctx.fillStyle = "#ff0000";
+		ctx.fillRect(0, 0, 4, 4);
+		c.toBlob(function (blob) {
+			console.log("blob", blob instanceof Blob, blob.type, blob.size > 0);
+		}, "image/png", 0.5);
+		document.getElementById("z").toBlob(function (blob) { console.log("zero", blob); });
+		try { c.toBlob(); } catch (e) { console.log(e.name); }
+		console.log("sync");
+	`}})
+	ts.waitJob(t)
+	ts.clk.Advance(time.Millisecond)
+	ts.waitJob(t)
+	ts.clk.Advance(time.Millisecond)
+	ts.waitJob(t)
+	expectLog(t, ts.logs.String(),
+		"log: TypeError",
+		"log: sync",
+		"log: blob true image/png true",
+		"log: zero null")
+}
+
+func TestOffscreenCanvas(t *testing.T) {
+	ts := newTestSession(t, `<canvas id="c" width="10" height="10"></canvas>`)
+	ts.run([]Script{{Name: "inline", Source: `
+		var off = new OffscreenCanvas(4, 4);
+		var octx = off.getContext("2d");
+		console.log(off.width, off.height, octx === off.getContext("2d"), octx.canvas === off, off.getContext("webgl"));
+		octx.fillStyle = "#ff0000";
+		octx.fillRect(0, 0, 4, 4);
+		var ctx = document.getElementById("c").getContext("2d");
+		ctx.drawImage(off, 3, 3);
+		console.log(Array.prototype.join.call(ctx.getImageData(4, 4, 1, 1).data, ","),
+			Array.prototype.join.call(ctx.getImageData(2, 2, 1, 1).data, ","));
+		// Setting a size clears the bitmap.
+		off.width = 4;
+		console.log(Array.prototype.join.call(octx.getImageData(1, 1, 1, 1).data, ","));
+		off.width = 6; off.height = 2;
+		console.log(off.width, off.height);
+		try { OffscreenCanvas(1, 1); } catch (e) { console.log(e.name); }
+		try { new OffscreenCanvas(1); } catch (e) { console.log(e.name); }
+		octx.fillStyle = "#0000ff";
+		octx.fillRect(0, 0, 6, 2);
+		off.convertToBlob().then(function (blob) {
+			console.log("blob", blob instanceof Blob, blob.type, blob.size > 0);
+		});
+		new OffscreenCanvas(0, 0).convertToBlob().catch(function (e) { console.log(e.name); });
+	`}})
+	ts.waitJob(t)
+	got := ts.logs.String()
+	want := strings.Join([]string{
+		"log: 4 4 true true null",
+		"log: 255,0,0,255 0,0,0,0",
+		"log: 0,0,0,0",
+		"log: 6 2",
+		"log: TypeError",
+		"log: TypeError",
+		"log: blob true image/png true",
+		"log: InvalidStateError",
+	}, "|")
+	if got != want {
+		t.Errorf("logs:\n got %s\nwant %s", got, want)
+	}
 }

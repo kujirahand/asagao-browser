@@ -14,24 +14,23 @@ import (
 	"strings"
 	"sync"
 
-	"golang.org/x/image/vector"
-
 	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/fontcfg"
 	"github.com/kujirahand/asagao-browser/internal/text"
 )
 
-// This file is the bitmap side of Canvas 2D (Issue #224, stage 1): state,
-// path building, filling and stroking, text, image drawing and pixel access.
-// It knows nothing about goja; canvas_goja.go binds it to JavaScript.
+// This file is the bitmap side of Canvas 2D (Issue #224): state, path
+// building, filling and stroking, text, image drawing and pixel access.
+// canvas2d_paint_goja.go has the painting pipeline (gradients, patterns,
+// clipping, shadows, compositing). It knows nothing about goja;
+// canvas_goja.go binds it to JavaScript.
 //
 // Simplifications: paths are flattened to polylines in device space as they
 // are built (the current transform applies at construction time, as in the
 // specification), strokes use the transform's mean scale for the line width
-// (a non-uniform scale does not make the line anisotropic), fills always
-// use the nonzero rule, and clipping, dashes, gradients, patterns, shadows
-// and compositing modes other than source-over are not implemented.
+// (a non-uniform scale does not make the line anisotropic), fills and clips
+// always use the nonzero rule, and line dashes are not implemented.
 
 // maxCanvasPixels bounds the bitmap of one canvas (and one ImageData). A
 // canvas larger than this gets an empty bitmap: drawing does nothing.
@@ -77,7 +76,7 @@ func (m matrix) invert() (matrix, bool) {
 
 // canvasState is what save and restore keep.
 type canvasState struct {
-	fill, stroke color.NRGBA
+	fill, stroke paintStyle
 	lineWidth    float64
 	lineCap      string
 	lineJoin     string
@@ -90,12 +89,22 @@ type canvasState struct {
 	textAlign    string
 	textBase     string
 	tf           matrix
+	// comp is globalCompositeOperation as set; a value that is not
+	// implemented is drawn as source-over (see compositeFunc).
+	comp        string
+	shadowColor color.NRGBA
+	shadowBlur  float64
+	shadowX     float64
+	shadowY     float64
+	// clip is the clip mask (nil: no clip). It is replaced, never edited,
+	// so a saved state keeps its own.
+	clip *image.Alpha
 }
 
 func defaultCanvasState() canvasState {
 	return canvasState{
-		fill:         color.NRGBA{A: 255},
-		stroke:       color.NRGBA{A: 255},
+		fill:         paintStyle{col: color.NRGBA{A: 255}},
+		stroke:       paintStyle{col: color.NRGBA{A: 255}},
 		lineWidth:    1,
 		lineCap:      "butt",
 		lineJoin:     "miter",
@@ -107,6 +116,7 @@ func defaultCanvasState() canvasState {
 		textAlign:    "start",
 		textBase:     "alphabetic",
 		tf:           identityMatrix,
+		comp:         "source-over",
 	}
 }
 
@@ -125,7 +135,7 @@ type canvas2d struct {
 	reqW, reqH int
 	st         canvasState
 	stack      []canvasState
-	path       []subpath
+	pb         pathBuilder
 	// fonts returns the font set for text; nil or a nil result means no
 	// fonts are available and text draws nothing.
 	fonts func() *text.FontSet
@@ -150,7 +160,7 @@ func (c *canvas2d) reset() {
 	c.img = image.NewRGBA(image.Rect(0, 0, w, h))
 	c.st = defaultCanvasState()
 	c.stack = nil
-	c.path = nil
+	c.pb = pathBuilder{}
 	c.dirty = false
 	delete(c.node.Attr, dom.CanvasBitmapAttr)
 }
@@ -257,82 +267,132 @@ func canvasColorString(c color.NRGBA) string {
 
 // --- path building ---
 
-func (c *canvas2d) cur() *subpath {
-	if len(c.path) == 0 {
-		return nil
-	}
-	return &c.path[len(c.path)-1]
+// pathBuilder builds a path as device-space polylines: every point goes
+// through tf as it is added. The context's current path uses the current
+// transform; a Path2D is replayed into a builder with the transform that is
+// current when it is drawn.
+type pathBuilder struct {
+	tf   matrix
+	subs []subpath
+}
+
+// builder returns the context's current path, set up to add points with the
+// current transform.
+func (c *canvas2d) builder() *pathBuilder {
+	c.ensure()
+	c.pb.tf = c.st.tf
+	return &c.pb
 }
 
 func (c *canvas2d) beginPath() {
 	c.ensure()
-	c.path = nil
+	c.pb.subs = nil
 }
 
-func (c *canvas2d) moveTo(x, y float64) {
-	c.ensure()
-	c.path = append(c.path, subpath{pts: []pt{c.st.tf.apply(x, y)}})
+func (b *pathBuilder) cur() *subpath {
+	if len(b.subs) == 0 {
+		return nil
+	}
+	return &b.subs[len(b.subs)-1]
 }
 
-func (c *canvas2d) lineTo(x, y float64) {
-	c.ensure()
-	p := c.st.tf.apply(x, y)
-	if s := c.cur(); s != nil {
+func (b *pathBuilder) moveTo(x, y float64) {
+	b.subs = append(b.subs, subpath{pts: []pt{b.tf.apply(x, y)}})
+}
+
+func (b *pathBuilder) lineTo(x, y float64) {
+	p := b.tf.apply(x, y)
+	if s := b.cur(); s != nil {
 		s.pts = append(s.pts, p)
 		return
 	}
-	c.path = append(c.path, subpath{pts: []pt{p}})
+	b.subs = append(b.subs, subpath{pts: []pt{p}})
 }
 
 // begin makes sure the path has a current subpath, starting one at (x, y)
 // if not, and returns the current point (device space).
-func (c *canvas2d) begin(x, y float64) pt {
-	if c.cur() == nil {
-		c.path = append(c.path, subpath{pts: []pt{c.st.tf.apply(x, y)}})
+func (b *pathBuilder) begin(x, y float64) pt {
+	if b.cur() == nil {
+		b.subs = append(b.subs, subpath{pts: []pt{b.tf.apply(x, y)}})
 	}
-	s := c.cur()
+	s := b.cur()
 	return s.pts[len(s.pts)-1]
 }
 
-func (c *canvas2d) closePath() {
-	c.ensure()
-	s := c.cur()
+func (b *pathBuilder) closePath() {
+	s := b.cur()
 	if s == nil {
 		return
 	}
 	s.closed = true
 	start := s.pts[0]
-	c.path = append(c.path, subpath{pts: []pt{start}})
+	b.subs = append(b.subs, subpath{pts: []pt{start}})
 }
 
-func (c *canvas2d) quadraticCurveTo(cpx, cpy, x, y float64) {
-	c.ensure()
-	p0 := c.begin(cpx, cpy)
-	p1, p2 := c.st.tf.apply(cpx, cpy), c.st.tf.apply(x, y)
-	s := c.cur()
+func (b *pathBuilder) quadraticCurveTo(cpx, cpy, x, y float64) {
+	p0 := b.begin(cpx, cpy)
+	p1, p2 := b.tf.apply(cpx, cpy), b.tf.apply(x, y)
+	s := b.cur()
 	s.pts = flattenQuad(p0, p1, p2, s.pts)
 }
 
-func (c *canvas2d) bezierCurveTo(c1x, c1y, c2x, c2y, x, y float64) {
-	c.ensure()
-	p0 := c.begin(c1x, c1y)
-	p1, p2, p3 := c.st.tf.apply(c1x, c1y), c.st.tf.apply(c2x, c2y), c.st.tf.apply(x, y)
-	s := c.cur()
+func (b *pathBuilder) bezierCurveTo(c1x, c1y, c2x, c2y, x, y float64) {
+	p0 := b.begin(c1x, c1y)
+	p1, p2, p3 := b.tf.apply(c1x, c1y), b.tf.apply(c2x, c2y), b.tf.apply(x, y)
+	s := b.cur()
 	s.pts = flattenCubic(p0, p1, p2, p3, s.pts)
 }
 
-func (c *canvas2d) rect(x, y, w, h float64) {
-	c.moveTo(x, y)
-	c.lineTo(x+w, y)
-	c.lineTo(x+w, y+h)
-	c.lineTo(x, y+h)
-	c.closePath()
+func (b *pathBuilder) rect(x, y, w, h float64) {
+	b.moveTo(x, y)
+	b.lineTo(x+w, y)
+	b.lineTo(x+w, y+h)
+	b.lineTo(x, y+h)
+	b.closePath()
+}
+
+// roundRect adds a rectangle with rounded corners as a closed subpath. r
+// holds the corner radii (x and y) in the order upper-left, upper-right,
+// lower-right, lower-left; they must not be negative. A radius that does
+// not fit is scaled down, all of them by the same factor.
+func (b *pathBuilder) roundRect(x, y, w, h float64, r [4]pt) {
+	if w < 0 {
+		x, w = x+w, -w
+		r[0], r[1], r[2], r[3] = r[1], r[0], r[3], r[2]
+	}
+	if h < 0 {
+		y, h = y+h, -h
+		r[0], r[1], r[2], r[3] = r[3], r[2], r[1], r[0]
+	}
+	scale := 1.0
+	fit := func(avail, sum float64) {
+		if sum > avail && sum > 0 {
+			scale = math.Min(scale, avail/sum)
+		}
+	}
+	fit(w, r[0].x+r[1].x)
+	fit(w, r[3].x+r[2].x)
+	fit(h, r[0].y+r[3].y)
+	fit(h, r[1].y+r[2].y)
+	for i := range r {
+		r[i] = pt{r[i].x * scale, r[i].y * scale}
+	}
+	ul, ur, lr, ll := r[0], r[1], r[2], r[3]
+	b.moveTo(x+ul.x, y)
+	b.lineTo(x+w-ur.x, y)
+	b.ellipse(x+w-ur.x, y+ur.y, ur.x, ur.y, 0, -math.Pi/2, 0, false)
+	b.lineTo(x+w, y+h-lr.y)
+	b.ellipse(x+w-lr.x, y+h-lr.y, lr.x, lr.y, 0, 0, math.Pi/2, false)
+	b.lineTo(x+ll.x, y+h)
+	b.ellipse(x+ll.x, y+h-ll.y, ll.x, ll.y, 0, math.Pi/2, math.Pi, false)
+	b.lineTo(x, y+ul.y)
+	b.ellipse(x+ul.x, y+ul.y, ul.x, ul.y, 0, math.Pi, 3*math.Pi/2, false)
+	b.closePath()
 }
 
 // ellipse adds an elliptical arc centered at (x, y), user space. The
 // caller has rejected negative radii.
-func (c *canvas2d) ellipse(x, y, rx, ry, rot, a0, a1 float64, ccw bool) {
-	c.ensure()
+func (b *pathBuilder) ellipse(x, y, rx, ry, rot, a0, a1 float64, ccw bool) {
 	const twoPi = 2 * math.Pi
 	sweep := a1 - a0
 	switch {
@@ -352,16 +412,16 @@ func (c *canvas2d) ellipse(x, y, rx, ry, rot, a0, a1 float64, ccw bool) {
 	cr, sr := math.Cos(rot), math.Sin(rot)
 	at := func(th float64) pt {
 		ex, ey := rx*math.Cos(th), ry*math.Sin(th)
-		return c.st.tf.apply(x+ex*cr-ey*sr, y+ex*sr+ey*cr)
+		return b.tf.apply(x+ex*cr-ey*sr, y+ex*sr+ey*cr)
 	}
 	start := at(a0)
-	if s := c.cur(); s != nil {
+	if s := b.cur(); s != nil {
 		s.pts = append(s.pts, start)
 	} else {
-		c.path = append(c.path, subpath{pts: []pt{start}})
+		b.subs = append(b.subs, subpath{pts: []pt{start}})
 	}
-	n := arcSegments(math.Abs(sweep), math.Max(rx, ry)*math.Sqrt(math.Abs(c.st.tf.det())))
-	s := c.cur()
+	n := arcSegments(math.Abs(sweep), math.Max(rx, ry)*math.Sqrt(math.Abs(b.tf.det())))
+	s := b.cur()
 	for i := 1; i <= n; i++ {
 		s.pts = append(s.pts, at(a0+sweep*float64(i)/float64(n)))
 	}
@@ -369,12 +429,11 @@ func (c *canvas2d) ellipse(x, y, rx, ry, rot, a0, a1 float64, ccw bool) {
 
 // arcTo adds the arc of radius r tangent to the lines (current point to
 // (x1, y1)) and ((x1, y1) to (x2, y2)). The caller has rejected r < 0.
-func (c *canvas2d) arcTo(x1, y1, x2, y2, r float64) {
-	c.ensure()
-	cur := c.begin(x1, y1)
-	inv, ok := c.st.tf.invert()
+func (b *pathBuilder) arcTo(x1, y1, x2, y2, r float64) {
+	cur := b.begin(x1, y1)
+	inv, ok := b.tf.invert()
 	if !ok {
-		c.lineTo(x1, y1)
+		b.lineTo(x1, y1)
 		return
 	}
 	p0 := inv.apply(cur.x, cur.y)
@@ -383,7 +442,7 @@ func (c *canvas2d) arcTo(x1, y1, x2, y2, r float64) {
 	l0, l1 := math.Hypot(v0.x, v0.y), math.Hypot(v1.x, v1.y)
 	cross := v0.x*v1.y - v0.y*v1.x
 	if l0 == 0 || l1 == 0 || r == 0 || math.Abs(cross) < 1e-12*l0*l1 {
-		c.lineTo(x1, y1)
+		b.lineTo(x1, y1)
 		return
 	}
 	v0 = pt{v0.x / l0, v0.y / l0}
@@ -406,8 +465,8 @@ func (c *canvas2d) arcTo(x1, y1, x2, y2, r float64) {
 	for d <= -math.Pi {
 		d += 2 * math.Pi
 	}
-	c.lineTo(t0.x, t0.y)
-	c.ellipse(ctr.x, ctr.y, r, r, 0, a0, a0+d, d < 0)
+	b.lineTo(t0.x, t0.y)
+	b.ellipse(ctr.x, ctr.y, r, r, 0, a0, a0+d, d < 0)
 }
 
 // segCount picks how many line segments flatten a curve whose control
@@ -476,62 +535,6 @@ func clampCoord(v float64) float64 {
 	return math.Max(-1e7, math.Min(1e7, v))
 }
 
-// withAlpha applies globalAlpha to col.
-func (c *canvas2d) withAlpha(col color.NRGBA) image.Image {
-	col.A = uint8(float64(col.A)*c.st.alpha + 0.5)
-	return image.NewUniform(col)
-}
-
-// paint rasterizes the polygons (device space, nonzero winding) and draws
-// src through the coverage with op.
-func (c *canvas2d) paint(src image.Image, op draw.Op, polys [][]pt) {
-	b := c.img.Bounds()
-	if b.Empty() {
-		return
-	}
-	minX, minY := math.Inf(1), math.Inf(1)
-	maxX, maxY := math.Inf(-1), math.Inf(-1)
-	for _, poly := range polys {
-		for _, p := range poly {
-			x, y := clampCoord(p.x), clampCoord(p.y)
-			minX, maxX = math.Min(minX, x), math.Max(maxX, x)
-			minY, maxY = math.Min(minY, y), math.Max(maxY, y)
-		}
-	}
-	if minX > maxX {
-		return
-	}
-	box := image.Rect(int(math.Floor(minX)), int(math.Floor(minY)), int(math.Ceil(maxX)), int(math.Ceil(maxY))).Intersect(b)
-	if box.Empty() {
-		return
-	}
-	var z vector.Rasterizer
-	z.Reset(box.Dx(), box.Dy())
-	z.DrawOp = op
-	ox, oy := float64(box.Min.X), float64(box.Min.Y)
-	drew := false
-	for _, poly := range polys {
-		if len(poly) < 3 {
-			continue
-		}
-		for i, p := range poly {
-			x, y := float32(clampCoord(p.x)-ox), float32(clampCoord(p.y)-oy)
-			if i == 0 {
-				z.MoveTo(x, y)
-			} else {
-				z.LineTo(x, y)
-			}
-		}
-		z.ClosePath()
-		drew = true
-	}
-	if !drew {
-		return
-	}
-	z.Draw(c.img, box, src, image.Point{})
-	c.dirty = true
-}
-
 // rectPoly returns the transformed corners of a user-space rectangle.
 func (c *canvas2d) rectPoly(x, y, w, h float64) []pt {
 	m := c.st.tf
@@ -540,35 +543,39 @@ func (c *canvas2d) rectPoly(x, y, w, h float64) []pt {
 
 func (c *canvas2d) fillRect(x, y, w, h float64) {
 	c.ensure()
-	c.paint(c.withAlpha(c.st.fill), draw.Over, [][]pt{c.rectPoly(x, y, w, h)})
+	if w == 0 || h == 0 {
+		return
+	}
+	c.paint(c.styleSource(c.st.fill), [][]pt{c.rectPoly(x, y, w, h)})
 }
 
 func (c *canvas2d) clearRect(x, y, w, h float64) {
 	c.ensure()
-	c.paint(image.Transparent, draw.Src, [][]pt{c.rectPoly(x, y, w, h)})
+	if w == 0 || h == 0 {
+		return
+	}
+	c.clearPolys([][]pt{c.rectPoly(x, y, w, h)})
 }
 
 func (c *canvas2d) strokeRect(x, y, w, h float64) {
 	c.ensure()
-	c.strokePaths([]subpath{{pts: c.rectPoly(x, y, w, h), closed: true}}, c.st.stroke)
+	c.strokeSubs([]subpath{{pts: c.rectPoly(x, y, w, h), closed: true}})
 }
 
-func (c *canvas2d) fill() {
+// fillSubs fills the subpaths (device space) with the fill style.
+func (c *canvas2d) fillSubs(subs []subpath) {
 	c.ensure()
-	polys := make([][]pt, 0, len(c.path))
-	for _, s := range c.path {
+	polys := make([][]pt, 0, len(subs))
+	for _, s := range subs {
 		polys = append(polys, s.pts)
 	}
-	c.paint(c.withAlpha(c.st.fill), draw.Over, polys)
+	c.paint(c.styleSource(c.st.fill), polys)
 }
 
-func (c *canvas2d) stroke() {
+// strokeSubs strokes the subpaths (device space) with the stroke style and
+// the current line settings.
+func (c *canvas2d) strokeSubs(paths []subpath) {
 	c.ensure()
-	c.strokePaths(c.path, c.st.stroke)
-}
-
-// strokePaths strokes the subpaths in col with the current line settings.
-func (c *canvas2d) strokePaths(paths []subpath, col color.NRGBA) {
 	hw := c.st.lineWidth * math.Sqrt(math.Abs(c.st.tf.det())) / 2
 	if !(hw > 0) {
 		return
@@ -577,7 +584,7 @@ func (c *canvas2d) strokePaths(paths []subpath, col color.NRGBA) {
 	for _, s := range paths {
 		polys = appendStroke(polys, s, hw, c.st.lineCap, c.st.lineJoin, c.st.miterLimit)
 	}
-	c.paint(c.withAlpha(col), draw.Over, polys)
+	c.paint(c.styleSource(c.st.stroke), polys)
 }
 
 // orient returns poly wound with positive signed area, so that overlapping
@@ -918,17 +925,12 @@ func (c *canvas2d) textPaths(s string, x, y, maxWidth float64) []subpath {
 
 func (c *canvas2d) fillText(s string, x, y, maxWidth float64) {
 	c.ensure()
-	subs := c.textPaths(s, x, y, maxWidth)
-	polys := make([][]pt, 0, len(subs))
-	for _, sp := range subs {
-		polys = append(polys, sp.pts)
-	}
-	c.paint(c.withAlpha(c.st.fill), draw.Over, polys)
+	c.fillSubs(c.textPaths(s, x, y, maxWidth))
 }
 
 func (c *canvas2d) strokeText(s string, x, y, maxWidth float64) {
 	c.ensure()
-	c.strokePaths(c.textPaths(s, x, y, maxWidth), c.st.stroke)
+	c.strokeSubs(c.textPaths(s, x, y, maxWidth))
 }
 
 // --- images and pixels ---
@@ -974,9 +976,6 @@ func (c *canvas2d) drawImage(src *image.RGBA, sx, sy, sw, sh, dx, dy, dw, dh flo
 	if b.Empty() || src.Bounds().Empty() || sw == 0 || sh == 0 || dw == 0 || dh == 0 {
 		return
 	}
-	if src == c.img {
-		src = toRGBA(src)
-	}
 	inv, ok := c.st.tf.invert()
 	if !ok {
 		return
@@ -990,6 +989,12 @@ func (c *canvas2d) drawImage(src *image.RGBA, sx, sy, sw, sh, dx, dy, dw, dh flo
 		minY, maxY = math.Min(minY, y), math.Max(maxY, y)
 	}
 	box := image.Rect(int(math.Floor(minX)), int(math.Floor(minY)), int(math.Ceil(maxX)), int(math.Ceil(maxY))).Intersect(b)
+	if box.Empty() {
+		return
+	}
+	// The layer is built from src before anything is composited, so src
+	// may be the bitmap itself.
+	layer := image.NewRGBA(box)
 	sb := src.Bounds()
 	for py := box.Min.Y; py < box.Max.Y; py++ {
 		for px := box.Min.X; px < box.Max.X; px++ {
@@ -1003,17 +1008,13 @@ func (c *canvas2d) drawImage(src *image.RGBA, sx, sy, sw, sh, dx, dy, dw, dh flo
 				continue
 			}
 			s := sample(src, tx, ty)
-			a := s[3] / 255 * c.st.alpha
-			i := c.img.PixOffset(px, py)
-			for k := 0; k < 3; k++ {
-				v := s[k]*c.st.alpha + float64(c.img.Pix[i+k])*(1-a)
-				c.img.Pix[i+k] = uint8(math.Max(0, math.Min(255, v+0.5)))
+			i := layer.PixOffset(px, py)
+			for k := 0; k < 4; k++ {
+				layer.Pix[i+k] = uint8(math.Max(0, math.Min(255, s[k]*c.st.alpha+0.5)))
 			}
-			v := a*255 + float64(c.img.Pix[i+3])*(1-a)
-			c.img.Pix[i+3] = uint8(math.Max(0, math.Min(255, v+0.5)))
 		}
 	}
-	c.dirty = true
+	c.drawLayer(layer)
 }
 
 // getImageData returns the straight-alpha RGBA bytes of the sw x sh
