@@ -673,6 +673,10 @@ With the `asagao_js` build tag, `<canvas>` and the Canvas 2D API work as follows
 - **OffscreenCanvas.** `new OffscreenCanvas(width, height)` has `width` and `height` (setting either clears the bitmap and the context state), `getContext("2d")` (the same context each time; `canvas` is the `OffscreenCanvas`; other types give `null`) and `convertToBlob()`, which returns a `Promise` of a PNG `Blob` (rejected with an `InvalidStateError` for a zero size). It is a `drawImage` and `createPattern` source. It is never laid out, and `transferToImageBitmap` is not implemented.
 - **Not implemented.** `setLineDash` and `isPointInStroke` do nothing apart from one console warning each (`getLineDash` returns `[]`). `imageSmoothing*` and `lineDashOffset` are plain properties with no effect. The `evenodd` rule is not drawn (see above). `ImageBitmap`, `DOMMatrix` and WebGL are not available.
 
+### Scripting: click handlers
+
+Elements support the `onclick` attribute and property in addition to `addEventListener`. A handler receives `event` and `this` refers to the current element; returning `false` prevents the default action. At each element, listeners run before `onclick`. Assigning the property overrides the attribute.
+
 ### Scripting: WebSocket (optional build tag)
 
 The script engine (`asagao_js`) also provides the core of the `WebSocket` API (`send` of text, `Blob`, `ArrayBuffer` and typed arrays, `close`, `binaryType`, `onopen` / `onmessage` / `onerror` / `onclose` and `addEventListener`), but only in builds that add the `asagao_websocket` tag (included by `just build` and both release binaries). Without that tag `WebSocket` is not defined. Only `ws:` and `wss:` URLs are accepted, a plaintext `ws:` connection from an `https:` document is refused, there is no automatic reconnection, and compression extensions are not supported.

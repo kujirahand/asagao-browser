@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <title>ボタンクリックのサンプル</title>
+  <style>
+    body { font-family: sans-serif; margin: 2em; }
+    button { padding: 0.5em 1em; }
+  </style>
+</head>
+<body>
+  <h1>ボタンクリックのサンプル</h1>
+  <p>ボタンを押すと、それぞれの回数が増えます。</p>
+
+  <p><button onclick="countInline()">onclick 属性</button> <span id="inline-count">0 回</span></p>
+  <p><button id="property-button" type="button">onclick プロパティ</button> <span id="property-count">0 回</span></p>
+  <p><button id="listener-button" type="button">addEventListener</button> <span id="listener-count">0 回</span></p>
+
+  <script>
+    let inlineCount = 0;
+    let propertyCount = 0;
+    let listenerCount = 0;
+
+    function countInline() {
+      document.getElementById('inline-count').textContent = ++inlineCount + ' 回';
+    }
+
+    document.getElementById('property-button').onclick = function () {
+      document.getElementById('property-count').textContent = ++propertyCount + ' 回';
+    };
+
+    document.getElementById('listener-button').addEventListener('click', function () {
+      document.getElementById('listener-count').textContent = ++listenerCount + ' 回';
+    });
+  </script>
+</body>
+</html>

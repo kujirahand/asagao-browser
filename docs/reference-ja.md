@@ -673,6 +673,10 @@ asagao query [flags] -i input selector
 - **OffscreenCanvas。** `new OffscreenCanvas(width, height)` は `width` と `height`（どちらかを代入するとビットマップとコンテキストの状態がクリアされる）、`getContext("2d")`（毎回同じコンテキストを返し、`canvas` は `OffscreenCanvas` 自身。ほかの種別は `null`）、PNG の `Blob` の `Promise` を返す `convertToBlob()`（幅または高さが 0 なら `InvalidStateError` で reject）を持ちます。`drawImage` と `createPattern` の元にできます。レイアウトされることはなく、`transferToImageBitmap` は未実装です。
 - **未実装。** `setLineDash` と `isPointInStroke` はコンソールに警告を 1 回ずつ出すだけで何もしません（`getLineDash` は `[]` を返します）。`imageSmoothing*` と `lineDashOffset` は効果のない普通のプロパティです。`evenodd` 規則は描画されません（上記参照）。`ImageBitmap`、`DOMMatrix`、WebGL は使えません。
 
+### スクリプト: クリックハンドラー
+
+要素は `addEventListener` に加えて `onclick` 属性とプロパティに対応します。ハンドラーは `event` を受け取り、`this` は現在の要素を指します。`false` を返すと既定の動作を取り消します。各要素ではリスナーの後に `onclick` が実行されます。プロパティに代入すると属性より優先されます。
+
 ### スクリプト: WebSocket（任意のビルドタグ）
 
 スクリプトエンジン（`asagao_js`）は `WebSocket` API の中核（テキスト・`Blob`・`ArrayBuffer`・型付き配列の `send`、`close`、`binaryType`、`onopen` / `onmessage` / `onerror` / `onclose`、`addEventListener`）も備えますが、`asagao_websocket` タグを加えたビルド（`just build` と両方のリリースバイナリに含まれます）でのみ有効です。このタグがなければ `WebSocket` は定義されません。受け付けるのは `ws:` と `wss:` の URL だけで、`https:` 文書からの平文 `ws:` 接続は拒否し、自動再接続はせず、圧縮拡張には対応しません。

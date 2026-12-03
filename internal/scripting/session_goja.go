@@ -178,6 +178,7 @@ func (s *gojaSession) install() {
 	vm.Set("console", console)
 	s.b = installDocument(vm, s.doc, func(o *goja.Object, n *dom.Node) {
 		s.addEventMethods(o, n)
+		s.addClickHandler(o, n)
 		s.addDisclosureMembers(o, n)
 		s.addRangeMembers(o, n)
 		s.addCanvasMembers(o, n)
@@ -309,6 +310,42 @@ func (s *gojaSession) install() {
 		return goja.Undefined()
 	})
 	vm.Set("clearInterval", vm.Get("clearTimeout"))
+}
+
+// addClickHandler exposes both the onclick content attribute and property.
+func (s *gojaSession) addClickHandler(o *goja.Object, n *dom.Node) {
+	var value goja.Value = goja.Null()
+	var source string
+	var fromProperty bool
+	getter := func() goja.Value {
+		if fromProperty {
+			return value
+		}
+		text, ok := n.Attr["onclick"]
+		if !ok {
+			return goja.Null()
+		}
+		if value == nil || goja.IsNull(value) || source != text {
+			source = text
+			v, err := s.vm.RunString("(function(event){\n" + text + "\n})")
+			if err != nil {
+				s.log("error", "onclick: "+formatJSError(err))
+				value = goja.Null()
+			} else {
+				value = v
+			}
+		}
+		return value
+	}
+	setter := func(v goja.Value) {
+		fromProperty = true
+		if _, ok := goja.AssertFunction(v); ok {
+			value = v
+		} else {
+			value = goja.Null()
+		}
+	}
+	_ = o.DefineAccessorProperty("onclick", s.vm.ToValue(getter), s.vm.ToValue(setter), goja.FLAG_TRUE, goja.FLAG_TRUE)
 }
 
 // addEventMethods gives o (the JS object of n, or of document when n is
@@ -739,15 +776,26 @@ func (s *gojaSession) fireProps(typ string, n *dom.Node, ran, prevented *bool, b
 				ls = append(ls, l)
 			}
 		}
-		if len(ls) == 0 {
-			continue
-		}
 		cur := targetOf(t)
 		ev.Set("currentTarget", cur)
 		for _, l := range ls {
 			*ran = true
 			if s.call(typ+" listener", l.fn, cur, ev) {
 				return
+			}
+		}
+		if typ == "click" && t != s.winNode && t != s.docNode {
+			if fn, ok := goja.AssertFunction(cur.ToObject(vm).Get("onclick")); ok {
+				*ran = true
+				result, err := fn(cur, ev)
+				if err != nil {
+					s.log("error", "onclick: "+formatJSError(err))
+					if _, interrupted := err.(*goja.InterruptedError); interrupted {
+						return
+					}
+				} else if result != nil && result.StrictEquals(vm.ToValue(false)) {
+					*prevented = true
+				}
 			}
 		}
 		if stopped {
