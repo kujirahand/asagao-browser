@@ -115,6 +115,13 @@ func TestRenderPipeline(t *testing.T) {
 		{"pdf stdin", []string{"-o", "x.pdf", "-"}, pipeHTML, []string{"-o", "x.pdf", "-"}},
 		{"pdf inline", []string{"-o", "x.pdf", "-e", "<p>x</p>"}, pipeHTML, nil},
 		{"pdf several md", []string{"-o", "out", "-format", "pdf", "a.md", "b.md"}, pipeMarkdown, nil},
+		{"pdf of URL", []string{"-format", "pdf", "https://example.com/"}, pipeHTML, []string{"-format", "pdf", "https://example.com/"}},
+		{"pdf of URL by -o", []string{"-o", "x.pdf", "https://example.com/page.html"}, pipeHTML, nil},
+		{"pdf of URL via -i", []string{"-i", "https://example.com/page.html", "-format", "pdf"}, pipeHTML, []string{"-format", "pdf", "https://example.com/page.html"}},
+		{"paged png of URL", []string{"-format", "png", "-paged", "https://example.com/page.html"}, pipeHTML, nil},
+		{"paged svg of URL", []string{"-format", "svg", "-paged", "https://example.com/page.html"}, pipeHTML, nil},
+		{"pdf of Markdown URL is HTML", []string{"-format", "pdf", "https://example.com/notes.md"}, pipeHTML, nil},
+		{"pdf of two URLs", []string{"-format", "pdf", "https://example.com/a.html", "https://example.com/b.html"}, pipeHTML, nil},
 	} {
 		got, err := renderPipeline(tc.args)
 		if err != nil {
@@ -139,7 +146,7 @@ func TestRenderPipelineErrors(t *testing.T) {
 		{"format HTML", []string{"-format=HTML", "a.html"}},
 		{"-i and positional (pdf)", []string{"-i", "a.html", "-format", "pdf", "b.html"}},
 		{"mixed inputs", []string{"-format", "pdf", "a.md", "b.html"}},
-		{"pdf of URL", []string{"-format", "pdf", "https://example.com/"}},
+		{"mixed local Markdown and URL", []string{"-format", "pdf", "a.md", "https://example.com/"}},
 		{"bad -paged", []string{"-paged=maybe", "a.html"}},
 	} {
 		if got, err := renderPipeline(tc.args); err == nil {

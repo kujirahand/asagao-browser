@@ -1,25 +1,69 @@
 // Package htmlcmd implements "asagao render" for HTML inputs that go to PDF
-// (or paged PNG / SVG): it converts HTML files into PDF files.
+// (or paged PNG / SVG): it converts HTML files into PDF files. An input may
+// also be an http/https URL; it is fetched with netload (cookies and HTTP
+// cache, like the headless renderer) and the localized copy is converted, so
+// relative stylesheets and images resolve against the downloaded files.
 package htmlcmd
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
 	html2pdf "github.com/kujirahand/html2pdf-go"
 	"github.com/kujirahand/html2pdf-go/internal/cliio"
 	"github.com/kujirahand/html2pdf-go/internal/fontcfg"
+	"github.com/kujirahand/html2pdf-go/internal/netload"
 )
 
 // version is stamped at build time with
 // -ldflags "-X github.com/kujirahand/html2pdf-go/internal/cli/htmlcmd.version=...".
 var version = "dev"
+
+// newLoader builds the loader the other commands use: a persistent cookie
+// jar and an HTTP cache, each dropped (with a notice) if its storage is
+// unavailable.
+func newLoader(stderr io.Writer) *netload.Loader {
+	var c *http.Client
+	p, err := netload.DefaultCookiePath()
+	if err == nil {
+		c, err = netload.NewPersistentClient(p)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "cookie persistence disabled: %v\n", err)
+		c = netload.NewClient()
+	}
+	dir, err := netload.DefaultCacheDir()
+	if err == nil {
+		err = netload.WithCache(c, dir)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "http cache disabled: %v\n", err)
+	}
+	return &netload.Loader{Client: c}
+}
+
+// urlFileName returns the file name to report for a URL input (used for
+// {file}): the last path segment, or "index.html" when there is none.
+func urlFileName(rawurl string) string {
+	u, err := url.Parse(rawurl)
+	if err != nil {
+		return "index.html"
+	}
+	if name := path.Base(u.Path); name != "" && name != "." && name != "/" {
+		return name
+	}
+	return "index.html"
+}
 
 // fontUseLine formats a resolved font for -verbose output.
 func fontUseLine(u html2pdf.FontUse) string {
@@ -179,7 +223,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: asagao render [flags] [input ... | -]")
 		fmt.Fprintln(stderr, "       asagao render [flags] -e '<html>'")
-		fmt.Fprintln(stderr, "Use - for stdin, or omit input when stdin is piped; -o - writes to stdout.")
+		fmt.Fprintln(stderr, "Use - for stdin, or omit input when stdin is piped; -o - writes to stdout. An input may also be an http/https URL.")
 		fmt.Fprintln(stderr, "Multiple files are converted independently; failures are reported and remaining files continue.")
 		fmt.Fprintln(stderr, "With multiple inputs, -o must be an existing directory. Multi-page PNG or SVG cannot go to stdout.")
 		fs.PrintDefaults()
@@ -284,6 +328,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	}
 	failed := false
 	writtenPNGs := map[string]bool{}
+	var loader *netload.Loader
 	for _, job := range jobs {
 		opts.BaseDir = job.BaseDir
 		opts.FileName = ""
@@ -293,12 +338,36 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		outFormat, _ := resolveFormat(*format, job.Output)
 		var src []byte
 		var err error
-		if job.Inline {
-			src = []byte(*htmlSrc)
-		} else if job.Stdin {
-			src, err = io.ReadAll(os.Stdin)
-		} else {
-			src, err = os.ReadFile(job.Input)
+		readPath := job.Input
+		var cleanup func()
+		if !job.Inline && !job.Stdin && cliio.IsURL(job.Input) {
+			if loader == nil {
+				loader = newLoader(stderr)
+			}
+			var nd *netload.Document
+			nd, err = loader.Load(context.Background(), netload.Request{URL: job.Input})
+			if err == nil {
+				cleanup = nd.Cleanup
+				for _, f := range nd.Failed {
+					fmt.Fprintf(stderr, "RESOURCE FAILED %s\n", f)
+				}
+				if filepath.Base(nd.Path) != "index.html" {
+					err = fmt.Errorf("URL did not return an HTML document: %s", job.Input)
+				} else {
+					readPath = nd.Path
+					opts.BaseDir = filepath.Dir(nd.Path)
+					opts.FileName = urlFileName(job.Input)
+				}
+			}
+		}
+		if err == nil {
+			if job.Inline {
+				src = []byte(*htmlSrc)
+			} else if job.Stdin {
+				src, err = io.ReadAll(os.Stdin)
+			} else {
+				src, err = os.ReadFile(readPath)
+			}
 		}
 		if err == nil && (outFormat == "png" || outFormat == "svg") {
 			var pages [][]byte
@@ -340,6 +409,12 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "asagao render: %s: %v\n", label, err)
 			failed = true
 		}
+		if cleanup != nil {
+			cleanup()
+		}
+	}
+	if loader != nil {
+		netload.FlushPending(loader.Client)
 	}
 	for _, w := range warnings {
 		fmt.Fprintln(stderr, "asagao render: "+w.String())

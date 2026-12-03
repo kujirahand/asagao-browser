@@ -82,6 +82,13 @@ func TestPlan(t *testing.T) {
 		{name: "output equals own input", args: []string{"input.pdf"}, bad: true},
 		{name: "batch default outputs", args: []string{"a.html", "b.html"}, want: []Job{{Input: "a.html", BaseDir: ".", Output: "a.pdf"}, {Input: "b.html", BaseDir: ".", Output: "b.pdf"}}},
 		{name: "directory distinct names", args: []string{"x/a.html", "y/b.html"}, out: dir, want: []Job{{Input: "x/a.html", BaseDir: "x", Output: filepath.Join(dir, "a.pdf")}, {Input: "y/b.html", BaseDir: "y", Output: filepath.Join(dir, "b.pdf")}}},
+		{name: "URL page", args: []string{"https://example.com/docs/page.html"}, want: []Job{{Input: "https://example.com/docs/page.html", BaseDir: ".", Output: "page.pdf"}}},
+		{name: "URL root", args: []string{"https://example.com/"}, want: []Job{{Input: "https://example.com/", BaseDir: ".", Output: "index.pdf"}}},
+		{name: "URL no trailing slash", args: []string{"https://example.com"}, want: []Job{{Input: "https://example.com", BaseDir: ".", Output: "index.pdf"}}},
+		{name: "URL query and fragment ignored", args: []string{"https://example.com/a/report.html?x=1#top"}, want: []Job{{Input: "https://example.com/a/report.html?x=1#top", BaseDir: ".", Output: "report.pdf"}}},
+		{name: "URL explicit output", args: []string{"https://example.com/page.html"}, out: "out.pdf", want: []Job{{Input: "https://example.com/page.html", BaseDir: ".", Output: "out.pdf"}}},
+		{name: "URL directory output", args: []string{"https://example.com/page.html"}, out: dir, want: []Job{{Input: "https://example.com/page.html", BaseDir: ".", Output: filepath.Join(dir, "page.pdf")}}},
+		{name: "URL output named like URL input is not an overwrite", args: []string{"https://example.com/a.png"}, out: "a.pdf", want: []Job{{Input: "https://example.com/a.png", BaseDir: ".", Output: "a.pdf"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := Plan(tc.inline, tc.args, tc.out, tc.pipe)

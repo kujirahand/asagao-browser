@@ -4,7 +4,9 @@ package cliio
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -20,6 +22,31 @@ type Job struct {
 	Output  string // file path, or "-" for stdout
 	Stdin   bool
 	Inline  bool // html2pdf -e
+}
+
+// IsURL reports whether input is an http or https URL.
+func IsURL(input string) bool {
+	l := strings.ToLower(input)
+	return strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://")
+}
+
+// urlOutputName returns the default PDF output name for a URL input: the
+// last path segment with its extension replaced by .pdf, or "index.pdf"
+// when the URL path has no usable segment. Query and fragment are ignored.
+func urlOutputName(input string) string {
+	u, err := url.Parse(input)
+	if err != nil {
+		return "index.pdf"
+	}
+	segment := path.Base(strings.TrimSuffix(u.Path, "/"))
+	if segment == "." || segment == "/" || segment == "" {
+		return "index.pdf"
+	}
+	name := strings.TrimSuffix(segment, path.Ext(segment))
+	if name == "" {
+		return "index.pdf"
+	}
+	return name + ".pdf"
 }
 
 // StdinPipe reports whether stdin is a pipe or redirected file, not a terminal.
@@ -61,8 +88,14 @@ func Plan(inline bool, args []string, output string, pipe bool) ([]Job, error) {
 		j := Job{Input: input, Inline: inline, Stdin: !inline && (input == "" || input == "-"), BaseDir: "."}
 		name := "output.pdf"
 		if !j.Stdin && !j.Inline {
-			j.BaseDir = filepath.Dir(input)
-			name = strings.TrimSuffix(input, filepath.Ext(input)) + ".pdf"
+			if IsURL(input) {
+				// BaseDir stays "."; the caller localizes the URL and
+				// overrides BaseDir with the localized directory.
+				name = urlOutputName(input)
+			} else {
+				j.BaseDir = filepath.Dir(input)
+				name = strings.TrimSuffix(input, filepath.Ext(input)) + ".pdf"
+			}
 		}
 		switch {
 		case output == "":
@@ -94,7 +127,7 @@ func pathKey(path string) string {
 func checkOutputs(jobs []Job) error {
 	inputs := map[string]string{}
 	for _, j := range jobs {
-		if j.Input != "" && !j.Stdin && !j.Inline {
+		if j.Input != "" && !j.Stdin && !j.Inline && !IsURL(j.Input) {
 			inputs[pathKey(j.Input)] = j.Input
 		}
 	}
@@ -181,7 +214,7 @@ func CheckPageOutputs(jobs []Job, ext, label string) error {
 		}
 	}
 	for _, j := range jobs {
-		if j.Input == "" || j.Stdin || j.Inline {
+		if j.Input == "" || j.Stdin || j.Inline || IsURL(j.Input) {
 			continue
 		}
 		in := pathKey(j.Input)
