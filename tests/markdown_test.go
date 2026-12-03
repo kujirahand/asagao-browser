@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	html2pdf "github.com/kujirahand/asagao-browser"
+	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/mdhtml"
 )
 
@@ -125,6 +126,103 @@ func TestMarkdownTaskListMarkers(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Errorf("HTML does not contain %q: %s", want, s)
 		}
+	}
+}
+
+func TestMarkdownTitleTagInProseDoesNotSwallowRest(t *testing.T) {
+	// Issue #260: a bare <title> mentioned in prose (no backticks) became
+	// a real title element through the raw-HTML passthrough, and the HTML
+	// parser read everything after it as title text, so the rest of the
+	// document was never rendered.
+	src := "# Head\n\nFirst page's <title> or the result.\n\nSecond paragraph stays visible.\n\n## End\n\nFinal line.\n"
+	out, err := html2pdf.MarkdownToHTML([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	if strings.Contains(s, "<title>") || strings.Contains(s, "</title>") {
+		t.Errorf("body still contains a title tag: %s", s)
+	}
+	if !strings.Contains(s, "&lt;title&gt;") {
+		t.Errorf("title tag was not escaped to literal text: %s", s)
+	}
+	for _, want := range []string{"Second paragraph stays visible.", "Final line."} {
+		if !strings.Contains(s, want) {
+			t.Errorf("output does not contain %q: %s", want, s)
+		}
+	}
+	// The parsed body must contain the later paragraphs as body text,
+	// not swallowed into a title element.
+	parsed, err := dom.Parse(bytes.NewReader(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Title != "" {
+		t.Errorf("parsed Title = %q, want empty", parsed.Title)
+	}
+	var textOf func(*dom.Node) string
+	textOf = func(n *dom.Node) string {
+		if n.IsText() {
+			return n.Text
+		}
+		var b strings.Builder
+		for _, c := range n.Children {
+			b.WriteString(textOf(c))
+		}
+		return b.String()
+	}
+	bodyText := textOf(parsed.Body)
+	for _, want := range []string{"<title>", "Second paragraph stays visible.", "Final line."} {
+		if !strings.Contains(bodyText, want) {
+			t.Errorf("body text does not contain %q: %q", want, bodyText)
+		}
+	}
+}
+
+func TestMarkdownTitleTagVariantsEscaped(t *testing.T) {
+	src := "A <TITLE> B </TITLE> C <title lang=\"en\"> D <titlex> E\n"
+	out, err := html2pdf.MarkdownToHTML([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	for _, want := range []string{"&lt;TITLE&gt;", "&lt;/TITLE&gt;", "&lt;title lang=\"en\"&gt;"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("output does not contain %q: %s", want, s)
+		}
+	}
+	// <titlex> is a different (unknown) element, not a title tag.
+	if !strings.Contains(s, "<titlex>") {
+		t.Errorf("<titlex> should pass through unchanged: %s", s)
+	}
+}
+
+func TestMarkdownTitleEscapeLeavesScriptStyleCommentAndAttrs(t *testing.T) {
+	// A "<title" that is not a title tag token must pass through
+	// unchanged: inside a script or style block (raw text, where
+	// entities are not decoded), inside a comment, and inside a
+	// quoted attribute value.
+	src := "<script>var marker = \"<title>\";</script>\n\n" +
+		"<style>a::after { content: \"<title>\"; }</style>\n\n" +
+		"<!-- a comment with <title> in it -->\n\n" +
+		"<p data-note=\"<title>\">body</p>\n"
+	out, err := html2pdf.MarkdownToHTML([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	for _, want := range []string{
+		`var marker = "<title>";`,
+		`content: "<title>";`,
+		"<!-- a comment with <title> in it -->",
+		`data-note="<title>"`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("output does not contain %q: %s", want, s)
+		}
+	}
+	if strings.Contains(s, "&lt;title") {
+		t.Errorf("a non-tag <title was escaped: %s", s)
 	}
 }
 
