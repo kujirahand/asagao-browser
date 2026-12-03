@@ -111,3 +111,25 @@ func TestLiveIteratorIsItselfIterable(t *testing.T) {
 		}
 	}
 }
+
+func TestIterableAttributesAndChildNodes266(t *testing.T) {
+	ts := newTestSession(t, `<div id="parent">text<ins id="ad" data-slot="123"></ins></div>`)
+	ts.run([]Script{{Name: "s", Source: `
+		const ad = document.getElementById("ad");
+		const attrs = [];
+		for (const attr of ad.attributes) {
+			if (attr.name.startsWith("data-")) attrs.push(attr.value);
+		}
+		const children = ad.parentElement.childNodes;
+		console.log("ad", attrs.join(","), children.length, children[0].nodeType, children[1] === ad);
+		ad.setAttribute("data-slot", "456");
+		ad.parentElement.appendChild(document.createElement("span"));
+		console.log("updated", [...ad.attributes][0].value, [...ad.parentElement.childNodes].length);
+	`}})
+	got := ts.logs.String()
+	for _, want := range []string{"ad 123 2 3 true", "updated 456 3"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in logs:\n%s", want, got)
+		}
+	}
+}
