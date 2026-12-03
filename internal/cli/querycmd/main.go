@@ -1,0 +1,514 @@
+// Package querycmd implements "asagao query": it loads a page the same way
+// "asagao render" does (JavaScript included, unless -nojs), finds the
+// elements a CSS selector matches, and writes them as JSON for debugging:
+// tag, attributes, text, outer HTML, the source line and element path, and
+// the box the layout gave the element.
+package querycmd
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/kujirahand/html2pdf-go/internal/css"
+	"github.com/kujirahand/html2pdf-go/internal/dom"
+	"github.com/kujirahand/html2pdf-go/internal/giobackend"
+	"github.com/kujirahand/html2pdf-go/internal/layout"
+	"github.com/kujirahand/html2pdf-go/internal/netload"
+	"github.com/kujirahand/html2pdf-go/internal/scripting"
+)
+
+// Exit codes.
+const (
+	exitOK      = 0
+	exitNoMatch = 1
+	exitUsage   = 2
+)
+
+// pollInterval is how often the settle loop looks at the script job counter.
+const pollInterval = 50 * time.Millisecond
+
+// maxHTML caps the outer HTML of one match so a query for a container
+// element does not dump the whole page; maxText caps the text the same way.
+const (
+	maxHTML  = 4000
+	maxText  = 500
+	textRune = '…'
+)
+
+// config is the parsed command line.
+type config struct {
+	selector string
+	input    string
+	output   string
+	runJS    bool
+	timeout  time.Duration
+	settle   time.Duration
+}
+
+// valueFlags lists the flags that take a value, so "-o out.json" moves as a
+// pair when flags are reordered in front of the positional arguments.
+var valueFlags = map[string]bool{"o": true, "i": true, "timeout": true, "settle": true}
+
+// reorderArgs moves flags (and their values) in front of the positional
+// arguments, because the flag package stops parsing at the first one.
+// Everything after a literal "--" stays positional.
+func reorderArgs(args []string) []string {
+	var flags, pos []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			pos = append(pos, args[i+1:]...)
+			break
+		}
+		if len(a) < 2 || a[0] != '-' {
+			pos = append(pos, a)
+			continue
+		}
+		flags = append(flags, a)
+		name := strings.TrimLeft(a, "-")
+		if !strings.Contains(name, "=") && valueFlags[name] && i+1 < len(args) {
+			i++
+			flags = append(flags, args[i])
+		}
+	}
+	if len(pos) == 0 {
+		return flags
+	}
+	return append(append(flags, "--"), pos...)
+}
+
+// parseArgs parses the command line into a config and validates it.
+func parseArgs(args []string, stderr io.Writer) (*config, error) {
+	fs := flag.NewFlagSet("asagao query", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	c := &config{output: "-"}
+	var inFlag string
+	var js, nojs bool
+	fs.StringVar(&inFlag, "i", "", "input file or URL (alternative to the positional input)")
+	fs.StringVar(&c.output, "o", "-", "output path; - writes to stdout")
+	fs.BoolVar(&js, "js", true, "run the page's JavaScript before querying (needs a build with the asagao_js tag)")
+	fs.BoolVar(&nojs, "nojs", false, "do not run JavaScript; query the page as written")
+	fs.DurationVar(&c.timeout, "timeout", 10*time.Second, "longest time to wait for scripts to finish; after it a warning is printed and the query continues")
+	fs.DurationVar(&c.settle, "settle", 300*time.Millisecond, "the page counts as finished when no script job has run for this long")
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "usage: asagao query [flags] selector [input]")
+		fmt.Fprintln(stderr, "       asagao query [flags] -i input selector")
+		fmt.Fprintln(stderr, "selector is a CSS selector with the same syntax as querySelector.")
+		fmt.Fprintln(stderr, "input is a local HTML file or an http/https URL.")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(reorderArgs(args)); err != nil {
+		return nil, err
+	}
+	pos := fs.Args()
+	switch {
+	case inFlag != "" && len(pos) == 1:
+		c.selector, c.input = pos[0], inFlag
+	case inFlag == "" && len(pos) == 2:
+		c.selector, c.input = pos[0], pos[1]
+	}
+	if c.selector == "" || c.input == "" {
+		fs.Usage()
+		return nil, errors.New("a selector and exactly one input are required")
+	}
+	c.runJS = js && !nojs
+	if c.timeout <= 0 {
+		return nil, errors.New("-timeout must be positive")
+	}
+	if c.settle < 0 {
+		return nil, errors.New("-settle must not be negative")
+	}
+	return c, nil
+}
+
+// Run executes "asagao query" with the arguments after the subcommand name
+// and returns the exit code: 0 when the selector matched, 1 when it matched
+// nothing (the JSON report is still written), 2 for a usage error.
+func Run(args []string, stdout, stderr io.Writer) int {
+	c, err := parseArgs(args, stderr)
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return exitOK
+		}
+		fmt.Fprintf(stderr, "asagao query: %v\n", err)
+		return exitUsage
+	}
+	matcher, ok := css.CompileSelector(c.selector)
+	if !ok {
+		fmt.Fprintf(stderr, "asagao query: unsupported or invalid selector %q\n", c.selector)
+		return exitUsage
+	}
+	rep, err := query(c, matcher, stderr)
+	if err != nil {
+		fmt.Fprintf(stderr, "asagao query: %v\n", err)
+		return exitUsage
+	}
+	data, err := json.MarshalIndent(rep, "", "  ")
+	if err != nil {
+		fmt.Fprintf(stderr, "asagao query: %v\n", err)
+		return exitUsage
+	}
+	data = append(data, '\n')
+	if c.output == "-" {
+		if _, err := stdout.Write(data); err != nil {
+			fmt.Fprintf(stderr, "asagao query: %v\n", err)
+			return exitUsage
+		}
+	} else if err := os.WriteFile(c.output, data, 0o644); err != nil {
+		fmt.Fprintf(stderr, "asagao query: %v\n", err)
+		return exitUsage
+	}
+	fmt.Fprintf(stderr, "asagao query: %d match(es) for %q\n", rep.Count, c.selector)
+	if rep.Count == 0 {
+		return exitNoMatch
+	}
+	return exitOK
+}
+
+// box is the layout rectangle of one element, in points, on page Page.
+type box struct {
+	Page   int     `json:"page"`
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
+}
+
+// match is one element the selector matched.
+type match struct {
+	Index         int               `json:"index"`
+	Tag           string            `json:"tag"`
+	ID            string            `json:"id"`
+	Class         string            `json:"class"`
+	Attributes    map[string]string `json:"attributes"`
+	Text          string            `json:"text"`
+	HTML          string            `json:"html"`
+	HTMLTruncated bool              `json:"htmlTruncated,omitempty"`
+	Line          int               `json:"line"`
+	Path          string            `json:"path"`
+	Box           *box              `json:"box"`
+}
+
+// report is the whole query result.
+type report struct {
+	Selector string  `json:"selector"`
+	Input    string  `json:"input"`
+	Count    int     `json:"count"`
+	Matches  []match `json:"matches"`
+}
+
+// query loads the page, settles its scripts and collects the matches. The
+// DOM walk and the layout run inside Session.Sync so a script job cannot
+// change the tree meanwhile.
+func query(c *config, matcher *css.Matcher, stderr io.Writer) (*report, error) {
+	jsOn := c.runJS && scripting.New().Enabled()
+	if jsOn {
+		fmt.Fprintln(stderr, "JS: enabled")
+	} else {
+		fmt.Fprintln(stderr, "JS: disabled")
+	}
+
+	var htmlPath string
+	var pageURL *url.URL
+	if isURL(c.input) {
+		ld := newLoader(stderr)
+		defer netload.FlushPending(ld.Client)
+		nd, err := ld.Load(context.Background(), netload.Request{URL: c.input})
+		if err != nil {
+			return nil, err
+		}
+		defer nd.Cleanup()
+		for _, f := range nd.Failed {
+			fmt.Fprintf(stderr, "RESOURCE FAILED %s\n", f)
+		}
+		htmlPath = nd.Path
+		pageURL = nd.Base
+	} else {
+		htmlPath = c.input
+	}
+
+	parsed, err := giobackend.ParseFileAtJS(htmlPath, pageURL, c.runJS)
+	if err != nil {
+		return nil, err
+	}
+	defer parsed.Session.Close()
+	defer giobackend.FlushStorage()
+	if jsOn {
+		waitSettle(parsed.Session.JobsDone, c.timeout, c.settle, func(msg string) {
+			fmt.Fprintf(stderr, "warning: %s\n", msg)
+		})
+	}
+
+	rep := &report{Selector: c.selector, Input: c.input, Matches: []match{}}
+	parsed.Session.Sync(func() {
+		nodes := findMatches(dom.RootOf(parsed.Doc.Body), matcher)
+		boxes := elementBoxes(parsed, nodes)
+		for i, n := range nodes {
+			rep.Matches = append(rep.Matches, buildMatch(i, n, boxes))
+		}
+		rep.Count = len(rep.Matches)
+	})
+	parsed.Session.Close()
+	return rep, nil
+}
+
+// findMatches returns the elements at or below root that match, in document
+// order. The root itself is included, like document.querySelectorAll.
+func findMatches(root *dom.Node, matcher *css.Matcher) []*dom.Node {
+	var out []*dom.Node
+	var walk func(n *dom.Node)
+	walk = func(n *dom.Node) {
+		if n == nil {
+			return
+		}
+		if !n.IsText() && matcher.Matches(n) {
+			out = append(out, n)
+		}
+		for _, ch := range n.Children {
+			walk(ch)
+		}
+	}
+	walk(root)
+	return out
+}
+
+// buildMatch builds the JSON record for one matched element.
+func buildMatch(i int, n *dom.Node, boxes map[*dom.Node]*box) match {
+	html := dom.Serialize(n)
+	truncated := false
+	if r := []rune(html); len(r) > maxHTML {
+		html = string(r[:maxHTML]) + string(textRune)
+		truncated = true
+	}
+	attrs := make(map[string]string, len(n.Attr))
+	for k, v := range n.Attr {
+		attrs[k] = v
+	}
+	return match{
+		Index:         i,
+		Tag:           n.Tag,
+		ID:            n.Attr["id"],
+		Class:         n.Attr["class"],
+		Attributes:    attrs,
+		Text:          nodeText(n),
+		HTML:          html,
+		HTMLTruncated: truncated,
+		Line:          n.Line,
+		Path:          dom.NodePath(n),
+		Box:           boxes[n],
+	}
+}
+
+// nodeText is the element's descendant text with whitespace runs collapsed,
+// capped at maxText runes.
+func nodeText(n *dom.Node) string {
+	var sb strings.Builder
+	var walk func(x *dom.Node)
+	walk = func(x *dom.Node) {
+		if x.IsText() {
+			sb.WriteString(x.Text)
+			sb.WriteByte(' ')
+			return
+		}
+		for _, ch := range x.Children {
+			walk(ch)
+		}
+	}
+	walk(n)
+	s := strings.Join(strings.Fields(sb.String()), " ")
+	if r := []rune(s); len(r) > maxText {
+		s = string(r[:maxText]) + string(textRune)
+	}
+	return s
+}
+
+// elementBoxes lays the page out and maps each wanted element to the union
+// of the drawing items traced back to it or to one of its descendants (via
+// their source element paths), so a container's box covers its content.
+// Elements the layout produced no item for are absent from the map.
+func elementBoxes(p *giobackend.Parsed, nodes []*dom.Node) map[*dom.Node]*box {
+	want := make(map[string]*dom.Node, len(nodes))
+	for _, n := range nodes {
+		want[dom.NodePath(n)] = n
+	}
+	// owner returns the wanted element an item belongs to: the one whose
+	// path is the item's source path or its longest ancestor path.
+	owner := func(path string) *dom.Node {
+		var best *dom.Node
+		bestLen := -1
+		for wp, n := range want {
+			if path == wp || strings.HasPrefix(path, wp+"/") {
+				if len(wp) > bestLen {
+					best, bestLen = n, len(wp)
+				}
+			}
+		}
+		return best
+	}
+	out := make(map[*dom.Node]*box)
+	r := giobackend.NewRenderer()
+	pages, err := r.LayoutPages(p)
+	if err != nil {
+		return out
+	}
+	for pi, page := range pages {
+		for _, it := range page.Items {
+			src := sourceOf(it)
+			if src.Path == "" {
+				continue
+			}
+			n := owner(src.Path)
+			if n == nil {
+				continue
+			}
+			x, y, w, h, ok := itemRect(it)
+			if !ok {
+				continue
+			}
+			b := out[n]
+			if b == nil {
+				out[n] = &box{Page: pi, X: round2(x), Y: round2(y), Width: round2(w), Height: round2(h)}
+				continue
+			}
+			if b.Page != pi {
+				continue // keep the first page the element appears on
+			}
+			x2 := math.Max(b.X+b.Width, x+w)
+			y2 := math.Max(b.Y+b.Height, y+h)
+			b.X = math.Min(b.X, x)
+			b.Y = math.Min(b.Y, y)
+			b.Width = round2(x2 - b.X)
+			b.Height = round2(y2 - b.Y)
+			b.X = round2(b.X)
+			b.Y = round2(b.Y)
+		}
+	}
+	return out
+}
+
+// sourceOf returns where in the HTML an item came from; the zero value
+// (empty Path) means unknown.
+func sourceOf(it layout.Item) layout.ItemSource {
+	switch it := it.(type) {
+	case layout.TextItem:
+		return it.Source
+	case layout.RectItem:
+		return it.Source
+	case layout.LineItem:
+		return it.Source
+	case layout.ImageItem:
+		return it.Source
+	case layout.BackgroundImageItem:
+		return it.Source
+	case layout.GradientItem:
+		return it.Source
+	case layout.ClipItem:
+		return it.Source
+	}
+	return layout.ItemSource{}
+}
+
+// itemRect is the rectangle an item occupies. A text item's baseline is its
+// Y, so its box is approximated from the font size and the advance of its
+// runes when the face is known.
+func itemRect(it layout.Item) (x, y, w, h float64, ok bool) {
+	switch it := it.(type) {
+	case layout.TextItem:
+		w = 0
+		if it.Face != nil {
+			for _, r := range it.Text {
+				w += it.Face.Advance(r, it.Size)
+			}
+		}
+		// The box is one line: its height is the font size (the layout's
+		// line pitch) and its top is the baseline minus the glyph ascent.
+		// The face's own ascent includes line leading and would overshoot
+		// the line box, so a fixed fraction is used.
+		return it.X, it.Y - 0.88*it.Size, w, it.Size, true
+	case layout.RectItem:
+		return it.X, it.Y, it.W, it.H, true
+	case layout.LineItem:
+		return math.Min(it.X1, it.X2), math.Min(it.Y1, it.Y2),
+			math.Abs(it.X2-it.X1) + it.LineWidth, math.Abs(it.Y2-it.Y1) + it.LineWidth, true
+	case layout.ImageItem:
+		return it.X, it.Y, it.W, it.H, true
+	case layout.BackgroundImageItem:
+		return it.X, it.Y, it.W, it.H, true
+	case layout.GradientItem:
+		return it.X, it.Y, it.W, it.H, true
+	case layout.ClipItem:
+		if it.End {
+			return 0, 0, 0, 0, false
+		}
+		return it.X, it.Y, it.W, it.H, true
+	}
+	return 0, 0, 0, 0, false
+}
+
+func round2(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	return math.Round(v*100) / 100
+}
+
+func isURL(s string) bool {
+	l := strings.ToLower(s)
+	return strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://")
+}
+
+// newLoader builds the loader shared with the viewer: persistent cookies
+// and the HTTP cache, each disabled with a note when it cannot be set up.
+func newLoader(stderr io.Writer) *netload.Loader {
+	var c *http.Client
+	p, err := netload.DefaultCookiePath()
+	if err == nil {
+		c, err = netload.NewPersistentClient(p)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "cookie persistence disabled: %v\n", err)
+		c = netload.NewClient()
+	}
+	dir, err := netload.DefaultCacheDir()
+	if err == nil {
+		err = netload.WithCache(c, dir)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "http cache disabled: %v\n", err)
+	}
+	giobackend.SetHTTPClient(c)
+	return &netload.Loader{Client: c}
+}
+
+// waitSettle polls jobsDone until no script job has run for settle, or the
+// timeout passes (then it warns and returns anyway).
+func waitSettle(jobsDone func() int64, timeout, settle time.Duration, warn func(string)) {
+	start := time.Now()
+	last := jobsDone()
+	lastChange := start
+	for {
+		time.Sleep(pollInterval)
+		now := time.Now()
+		if n := jobsDone(); n != last {
+			last, lastChange = n, now
+			continue
+		}
+		if now.Sub(lastChange) >= settle {
+			return
+		}
+		if now.Sub(start) >= timeout {
+			warn(fmt.Sprintf("scripts were still running after %v; querying the page as it is", timeout))
+			return
+		}
+	}
+}

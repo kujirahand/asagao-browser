@@ -45,7 +45,7 @@ jobs:
         run: just test
 
   test-js:
-    # asagao_js タグ付きのビルドとテスト。対象は ./... 全体（cmd/gio-viewer は
+    # asagao_js タグ付きのビルドとテスト。対象は ./... 全体（internal/viewer は
     # browser タグの外で自動的に対象外）なので、変換系のテストが実フォントを
     # 要求する。通常の test ジョブと同じフォント導入が必要（無いと
     # "no usable font found" で落ちる。run 46786081274 で実際に発生）。

@@ -2,7 +2,7 @@
 
 [English](unsupported.md)
 
-この文書は、`asagao-browser`（レイアウトエンジン `html2pdf-go`、Gio ビューア `cmd/gio-viewer`、および `-tags asagao_js` で有効になる JavaScript ランタイム `internal/scripting`）において**現在実装されていない**主要な HTML タグ、CSS プロパティ、JavaScript オブジェクト（Web API）を一覧化したものです。
+この文書は、`asagao-browser`（レイアウトエンジン `html2pdf-go`、Gio ビューア `internal/viewer`、および `-tags asagao_js` で有効になる JavaScript ランタイム `internal/scripting`）において**現在実装されていない**主要な HTML タグ、CSS プロパティ、JavaScript オブジェクト（Web API）を一覧化したものです。
 
 実装済みの範囲については [対応範囲リファレンス](reference-ja.md) および [ブラウザの作り方](building-a-browser-ja.md) を参照してください。
 

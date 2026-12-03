@@ -1,15 +1,17 @@
 #!/bin/sh
-# Install the latest (or a given) html2pdf-go release for Linux / macOS.
+# Install the latest (or a given) asagao release for Linux / macOS.
 #
-#   curl -fsSL https://raw.githubusercontent.com/kujirahand/html2pdf-go/main/scripts/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.sh | sh
 #   curl -fsSL .../install.sh | sh -s -- v0.1.0
 #
 # Environment:
-#   HTML2PDF_VERSION      version tag to install (default: latest)
-#   HTML2PDF_INSTALL_DIR  install directory (default: $HOME/.local/bin)
+#   ASAGAO_VERSION      version tag to install (default: latest)
+#   ASAGAO_INSTALL_DIR  install directory (default: $HOME/.local/bin)
+# The old HTML2PDF_VERSION / HTML2PDF_INSTALL_DIR names are still
+# accepted as a fallback when the ASAGAO_* ones are not set.
 set -eu
 
-REPO="kujirahand/html2pdf-go"
+REPO="kujirahand/asagao-browser"
 
 err() {
 	echo "install.sh: $*" >&2
@@ -41,7 +43,7 @@ fetch() {
 
 have tar || err "tar is required"
 
-version="${1:-${HTML2PDF_VERSION:-latest}}"
+version="${1:-${ASAGAO_VERSION:-${HTML2PDF_VERSION:-latest}}}"
 
 case "$(uname -s)" in
 Linux) os=linux ;;
@@ -82,7 +84,7 @@ fi
 # A tag may contain '/' (e.g. release/v1.0.0); build-release.sh replaces
 # it with '-' in archive names, while the download URL keeps the raw tag.
 filetag=$(printf '%s' "$tag" | tr '/' '-')
-archive="html2pdf-go_${filetag}_${os}_${arch}.tar.gz"
+archive="asagao_${filetag}_${os}_${arch}.tar.gz"
 base="https://github.com/$REPO/releases/download/$tag"
 
 tmp=$(mktemp -d) || err "failed to create a temporary directory"
@@ -111,10 +113,10 @@ echo "install.sh: checksum OK"
 mkdir -p "$tmp/extract"
 tar -xzf "$tmp/$archive" -C "$tmp/extract" || err "failed to extract $archive"
 
-dir="${HTML2PDF_INSTALL_DIR:-$HOME/.local/bin}"
+dir="${ASAGAO_INSTALL_DIR:-${HTML2PDF_INSTALL_DIR:-$HOME/.local/bin}}"
 mkdir -p "$dir" || err "cannot create $dir"
 
-for bin in html2pdf md2pdf; do
+for bin in asagao; do
 	src=$(find "$tmp/extract" -type f -name "$bin" | head -n 1)
 	[ -n "$src" ] || err "$bin not found in $archive"
 	cp "$src" "$dir/$bin" || err "cannot write $dir/$bin"
@@ -124,8 +126,8 @@ for bin in html2pdf md2pdf; do
 	fi
 done
 
-echo "install.sh: installed html2pdf and md2pdf to $dir"
-"$dir/html2pdf" -version 2>/dev/null || echo "install.sh: installed $tag"
+echo "install.sh: installed asagao to $dir"
+"$dir/asagao" version 2>/dev/null || echo "install.sh: installed $tag"
 
 case ":$PATH:" in
 *":$dir:"*) ;;

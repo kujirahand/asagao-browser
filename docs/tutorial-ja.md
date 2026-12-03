@@ -6,22 +6,24 @@
 
 ## 1. インストールする
 
-Linux・macOS・Windows 向けのビルド済みバイナリは [GitHub Releases ページ](https://github.com/kujirahand/html2pdf-go/releases)にあります。コマンドラインから最新リリースをインストールするには、次のとおりです。
+Linux・macOS・Windows 向けのビルド済みバイナリは [GitHub Releases ページ](https://github.com/kujirahand/asagao-browser/releases)にあります。コマンドラインから最新リリースをインストールするには、次のとおりです。
 
 ```sh
 # Linux / macOS
-curl -fsSL https://raw.githubusercontent.com/kujirahand/html2pdf-go/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.sh | sh
 ```
 
 ```powershell
 # Windows (PowerShell)
-irm https://raw.githubusercontent.com/kujirahand/html2pdf-go/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.ps1 | iex
 ```
 
-バイナリは署名されていないため、ブラウザでダウンロードすると OS にブロックされます（Gatekeeper / SmartScreen）。これらのスクリプトでインストールすればブロックを避けられ、インストール前に SHA-256 チェックサムも検証します。Go を使う場合は次のとおりです。
+バイナリは署名されていないため、ブラウザでダウンロードすると OS にブロックされます（Gatekeeper / SmartScreen）。これらのスクリプトでインストールすればブロックを避けられ、インストール前に SHA-256 チェックサムも検証します。ソースからビルドする場合は次のとおりです（Go と [just](https://github.com/casey/just) が必要です）。
 
 ```sh
-go install github.com/kujirahand/html2pdf-go/cmd/html2pdf@latest
+git clone https://github.com/kujirahand/asagao-browser.git
+cd asagao-browser
+just build   # bin/asagao ができます
 ```
 
 ## 2. HTML ファイルを作る
@@ -42,7 +44,7 @@ go install github.com/kujirahand/html2pdf-go/cmd/html2pdf@latest
 </head>
 <body>
 <h1>はじめての PDF</h1>
-<p>これは html2pdf-go で作った PDF です。日本語もそのまま表示できます。</p>
+<p>これは asagao で作った PDF です。日本語もそのまま表示できます。</p>
 <ul>
   <li>見出しと段落</li>
   <li>箇条書き</li>
@@ -60,7 +62,7 @@ go install github.com/kujirahand/html2pdf-go/cmd/html2pdf@latest
 ## 3. PDF に変換する
 
 ```sh
-html2pdf hello.html
+asagao render -format pdf hello.html
 ```
 
 同じフォルダに `hello.pdf` ができます。開いてみると、見出しが青く大きくなり、表に罫線が引かれた PDF になっているはずです。
@@ -68,15 +70,15 @@ html2pdf hello.html
 出力先やページ設定を変えたいときは、オプションを指定します。
 
 ```sh
-html2pdf -o out.pdf -page-size A4 -margin 48 hello.html   # 出力先と余白を指定
-html2pdf -scale 0.95 hello.html                            # 全体を 95% に縮小
-html2pdf -footer "{page} / {pages}" hello.html             # フッターにページ番号
+asagao render -o out.pdf -page-size A4 -margin 48 hello.html   # 出力先と余白を指定
+asagao render -format pdf -scale 0.95 hello.html                            # 全体を 95% に縮小
+asagao render -format pdf -footer "{page} / {pages}" hello.html             # フッターにページ番号
 ```
 
 パイプを使って標準出力に PDF を書き出すこともできます。
 
 ```sh
-cat hello.html | html2pdf -o - > hello.pdf
+cat hello.html | asagao render -format pdf -o - > hello.pdf
 ```
 
 ## 4. 次のステップ
@@ -92,12 +94,12 @@ cat hello.html | html2pdf -o - > hello.pdf
 
 ```sh
 just build
-./bin/asagao-browser https://example.com
+./bin/asagao browser https://example.com
 ```
 
 ローカルの HTML ファイルを開くには、URL の代わりにファイルのパスを渡します。
 
 ```sh
 # Show local HTML file
-./bin/asagao-browser sample/sample.html
+./bin/asagao browser sample/sample.html
 ```

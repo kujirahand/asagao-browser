@@ -2,7 +2,7 @@
 
 [日本語版 / Japanese](unsupported-ja.md)
 
-This document lists the major HTML tags, CSS properties, and JavaScript objects (Web APIs) that are **not currently implemented** in `asagao-browser` (the `html2pdf-go` layout engine, the Gio viewer in `cmd/gio-viewer`, and the JavaScript runtime in `internal/scripting` enabled with `-tags asagao_js`).
+This document lists the major HTML tags, CSS properties, and JavaScript objects (Web APIs) that are **not currently implemented** in `asagao-browser` (the `html2pdf-go` layout engine, the Gio viewer in `internal/viewer`, and the JavaScript runtime in `internal/scripting` enabled with `-tags asagao_js`).
 
 For what is already supported, see the [Support Reference](reference.md) and [Building a Browser](building-a-browser.md).
 

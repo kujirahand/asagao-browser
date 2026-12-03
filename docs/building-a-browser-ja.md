@@ -42,7 +42,7 @@
 
 ## 2. 最初の表示 ― 描画命令を Gio のベクター描画へ
 
-エンジンの出力（layout.Page のアイテム列）を Gio の描画命令に翻訳する internal/giobackend を作り、cmd/gio-viewer が窓に表示します。当初はエンジンの PNG 出力を画像として貼ってスクロールする実験から入り、次にベクター描画版（グリフのアウトラインを直接描く）に置き換えました。
+エンジンの出力（layout.Page のアイテム列）を Gio の描画命令に翻訳する internal/giobackend を作り、internal/viewer が窓に表示します。当初はエンジンの PNG 出力を画像として貼ってスクロールする実験から入り、次にベクター描画版（グリフのアウトラインを直接描く）に置き換えました。
 
 リンクは、エンジンがもともと `Page.Links`（リンク矩形の一覧）を出力していたおかげで、クリック判定を足すだけで遷移できるようになりました。
 
@@ -194,7 +194,7 @@ Flexbox（Issue #98）と `@media` / `var()`（Issue #99）を実装して、よ
 - Web Crypto の基本セット（Issue #80）: `crypto.getRandomValues`（整数型の型付き配列のみ、65,536 バイト超は QuotaExceededError）、`crypto.randomUUID`、`crypto.subtle.digest`（SHA-1/256/384/512、Promise で ArrayBuffer を返す。データは手元にあるため計算は同期だが、Promise の reaction は通常どおり現在のスクリプトの後に流れる）。subtle の残り（暗号化・署名・鍵管理）は未実装
 - SVG 画像（Issue #88）: `<img>` と背景画像の SVG を、width/height/viewBox からサイズを決めて oksvg/rasterx でラスタライズし（`internal/svgimg`）、ビューア・PNG 出力・PDF 出力とも既存のラスタ画像と同じ経路で描く（ビューアは表示サイズの2倍でラスタライズし、拡大してもぼやけないようにする）。また、ビューアに SVG や PNG/JPEG/GIF のファイル・URL を直接指定したときも、最小限の HTML に包んで同じ経路で画像として表示する。HTML に直接書く `<svg>` 要素、フィルタ・マスク・アニメーション、`<text>`（ラスタライザへフォントを渡していないため）は未対応
 - innerHTML と fetch（Issue #92）: `innerHTML` の取得と設定に対応した。設定は要素の文脈でフラグメントとしてパースし（`dom.ParseFragment`、table なら tbody が補われる）、接続済み要素では挿入されたスクリプトを実行し、挿入された `<style>` は文書のシートとして登録する（再設定しても登録済みシートは取り消されない）。`fetch` はセッションの HTTP スタックでリクエストし、Response（status、ok、Set-Cookie を除くヘッダ、1回だけ読める text / json / arrayBuffer）で Promise を解決する。Issue が挙げていた `setInterval` と `XMLHttpRequest` は実装済みだった。scripting.go のコメントに setInterval が未対応と残っていたのもあわせて直した
-- UI の言語がロケールに追随する: ビューア自身の文言（ポップアップメニューの項目と、保存結果のウィンドウタイトル）は、ja ロケールなら日本語、それ以外のロケールが設定されていれば英語になる。起動時に LANGUAGE / LC_ALL / LC_MESSAGES / LANG から決める（`cmd/gio-viewer/locale.go`）。ロケール未設定時は日本語。en_US と ja_JP の両方でビューア実機確認済み
+- UI の言語がロケールに追随する: ビューア自身の文言（ポップアップメニューの項目と、保存結果のウィンドウタイトル）は、ja ロケールなら日本語、それ以外のロケールが設定されていれば英語になる。起動時に LANGUAGE / LC_ALL / LC_MESSAGES / LANG から決める（`internal/viewer/locale.go`）。ロケール未設定時は日本語。en_US と ja_JP の両方でビューア実機確認済み
 - Flexbox（Issue #98）: `display: flex` / `inline-flex` はブロックレベルの flex コンテナとしてレイアウトされる（`internal/layout/flex.go`）。row・row-reverse・column・column-reverse 方向、wrap（row 方向）、gap、flex-grow/shrink/basis（どのアイテムも min-content サイズを下回らない。column ではコンテナの高さが確定している場合に高さへ作用する）、justify-content、align-items/align-self（stretch 含む）、余りを吸収する auto マージンに対応。アイテムは block 化され（float は仕様どおり無効）、それぞれが独立した BFC になり、flex ラインは表の行と同じくページ分割の1単位。Issue #83 の「flex コンテナ内で float が落ちる」問題も解消し、kujirahand.com/wiki でフロートしたクジラの SVG の横にテキストが回り込む（重ならない）ことを確認した。未対応: `order`、`align-content`、column 方向の折り返し、正確な baseline 揃え、`inline-flex` の atomic なインラインボックス扱い
 - `@media` と `var()`（Issue #99）: メディアクエリはパース時に評価される（`internal/css/media.go`）。環境は PDF/PNG が print＋ページ内容幅、ビューアが screen、フレーム文書はレイアウト種別による。`width` 系と `orientation`、範囲構文 `(400px <= width <= 800px)` に対応し、不明な特徴は決して一致しない。`media` 属性も評価する。カスタムプロパティ（`internal/css/vars.go`）は継承され、参照同士も解決でき、循環は無効化される。`var()` は宣言の適用前に置換され、置換に失敗した宣言は捨てられる。`:root` に対応し、カスケードは文書要素（html）から始まるようになった
 

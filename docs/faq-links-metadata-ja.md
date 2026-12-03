@@ -31,7 +31,7 @@ PDF の文書情報は文書自体から埋められ、フラグがそれを上�
 します。
 
 ```sh
-html2pdf -title "Monthly Report" -author "A. Example" \
+asagao render -format pdf -title "Monthly Report" -author "A. Example" \
   -subject "Sales" in.html
 ```
 
