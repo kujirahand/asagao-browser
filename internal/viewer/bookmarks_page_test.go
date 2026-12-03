@@ -3,10 +3,26 @@
 package viewer
 
 import (
+	"path/filepath"
 	"testing"
 
-	"github.com/kujirahand/asagao-browser/internal/giobackend"
+	"github.com/kujirahand/asagao-browser/internal/bookmarks"
+	"github.com/kujirahand/asagao-browser/internal/netload"
 )
+
+// useTempBookmarks swaps the viewer's bookmark store for a temporary
+// one, so tests never touch the user's real bookmarks file.
+func useTempBookmarks(t *testing.T) *bookmarks.Store {
+	t.Helper()
+	store, err := bookmarks.Open(filepath.Join(t.TempDir(), "bookmarks.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := bookmarkStore
+	bookmarkStore = func() *bookmarks.Store { return store }
+	t.Cleanup(func() { bookmarkStore = old })
+	return store
+}
 
 // Issue #238: the internal bookmarks page loads through the normal
 // navigation path and keeps its special location.
@@ -27,43 +43,54 @@ func TestBookmarksPageLoads(t *testing.T) {
 	}
 }
 
-// The rename form submits back to asagao:bookmarks with a query; the
-// load applies it to the shared store before rendering.
+// The rename form submits back to asagao:bookmarks with a query; a
+// form submission (loadRequest with a request) applies it to the
+// store before rendering.
 func TestBookmarksRenameQuery(t *testing.T) {
-	store := giobackend.DefaultBookmarks()
+	store := useTempBookmarks(t)
 	const target = "https://example.com/bookmarks-rename-test"
 	if _, err := store.Add("Before", target); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _, _ = store.Remove(target) }()
 
-	lp := loadLocation(bookmarksPageLoc+"?op=rename&url="+target+"&title=After", "", -1)
+	loc := bookmarksPageLoc + "?op=rename&url=" + target + "&title=After"
+	lp := loadRequest(loc, &netload.Request{URL: loc}, netload.CacheDefault, "", -1)
 	if lp.err != nil {
 		t.Fatalf("load bookmarks page with rename query: %v", lp.err)
 	}
 	defer lp.cleanup()
 	entries := store.List()
-	found := false
-	for _, e := range entries {
-		if e.URL == target {
-			found = true
-			if e.Title != "After" {
-				t.Errorf("title after rename = %q, want After", e.Title)
-			}
-		}
+	if len(entries) != 1 || entries[0].Title != "After" {
+		t.Errorf("store after rename submission: %+v", entries)
 	}
-	if !found {
-		t.Errorf("bookmark %q missing after rename load", target)
+}
+
+// A plain navigation carrying a rename query must NOT rename
+// anything: any web page could otherwise alter a bookmark by linking
+// to asagao:bookmarks?op=rename&… (Terra review finding, Issue #238).
+func TestBookmarksRenameQueryIgnoredOnPlainNavigation(t *testing.T) {
+	store := useTempBookmarks(t)
+	const target = "https://example.com/bookmarks-rename-nav-test"
+	if _, err := store.Add("Before", target); err != nil {
+		t.Fatal(err)
+	}
+
+	lp := loadLocation(bookmarksPageLoc+"?op=rename&url="+target+"&title=Hacked", "", -1)
+	if lp.err != nil {
+		t.Fatalf("load bookmarks page: %v", lp.err)
+	}
+	defer lp.cleanup()
+	entries := store.List()
+	if len(entries) != 1 || entries[0].Title != "Before" {
+		t.Errorf("plain navigation changed the store: %+v", entries)
 	}
 }
 
 // Starring uses the page location; the management page itself is
 // never starred.
 func TestToggleBookmark(t *testing.T) {
-	store := giobackend.DefaultBookmarks()
+	store := useTempBookmarks(t)
 	const target = "https://example.com/bookmarks-toggle-test"
-	_, _ = store.Remove(target)
-	defer func() { _, _ = store.Remove(target) }()
 
 	st := &browserState{}
 	st.page.loc = target

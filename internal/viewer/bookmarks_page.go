@@ -30,7 +30,7 @@ func (st *browserState) bookmarked() bool {
 	if st.page.loc == "" || st.page.loc == bookmarksPageLoc {
 		return false
 	}
-	return giobackend.DefaultBookmarks().Contains(st.page.loc)
+	return bookmarkStore().Contains(st.page.loc)
 }
 
 // toggleBookmark implements the address bar's star button: add the
@@ -41,7 +41,7 @@ func (st *browserState) toggleBookmark() {
 	if loc == "" || loc == bookmarksPageLoc {
 		return
 	}
-	store := giobackend.DefaultBookmarks()
+	store := bookmarkStore()
 	if store.Contains(loc) {
 		if _, err := store.Remove(loc); err != nil {
 			fmt.Printf("BOOKMARK REMOVE FAILED %q: %v\n", loc, err)
@@ -57,12 +57,25 @@ func (st *browserState) toggleBookmark() {
 	}
 }
 
-// prepareBookmarksPage applies any management operation carried in
-// loc's query (the rename form submits back here), writes the
-// management page to a fresh temporary file, and returns the file
-// path, the page URL scripts should see, and a cleanup func.
-func prepareBookmarksPage(loc string) (string, *url.URL, func(), error) {
-	applyBookmarksQuery(loc)
+// bookmarkStore is the store the viewer's star button, star display
+// and rename handling share with the management page's session (which
+// giobackend injects from the same DefaultBookmarks). It is a var so
+// tests can swap in a temporary store instead of touching the real
+// bookmarks file.
+var bookmarkStore = giobackend.DefaultBookmarks
+
+// prepareBookmarksPage writes the management page to a fresh
+// temporary file and returns the file path, the page URL scripts
+// should see, and a cleanup func. When applyQuery is true (a form
+// submission from the management page itself), it first performs any
+// management operation carried in loc's query. A plain navigation —
+// a link, a typed URL, a script navigation — must never apply one:
+// any web page could otherwise rename a bookmark by linking here
+// with a crafted query.
+func prepareBookmarksPage(loc string, applyQuery bool) (string, *url.URL, func(), error) {
+	if applyQuery {
+		applyBookmarksQuery(loc)
+	}
 	dir, err := os.MkdirTemp("", "asagao-bookmarks-")
 	if err != nil {
 		return "", nil, nil, err
@@ -95,7 +108,7 @@ func applyBookmarksQuery(loc string) {
 	case "rename":
 		target, title := q.Get("url"), strings.TrimSpace(q.Get("title"))
 		if target != "" && title != "" {
-			if _, err := giobackend.DefaultBookmarks().Update(target, title); err != nil {
+			if _, err := bookmarkStore().Update(target, title); err != nil {
 				fmt.Printf("BOOKMARK RENAME FAILED %q: %v\n", target, err)
 			}
 		}
@@ -187,6 +200,10 @@ input[type="text"] { width: 320px; }
     form.appendChild(op);
     form.appendChild(target);
     form.appendChild(title);
+    // The save button goes on its own line: a button placed right
+    // after a text field can sit inside the field editor's hit area
+    // and never receive the click.
+    form.appendChild(document.createElement("br"));
     form.appendChild(save);
     row.appendChild(form);
   }

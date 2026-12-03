@@ -140,7 +140,7 @@ func loadRequest(loc string, req *netload.Request, mode netload.CacheMode, frag 
 	var path string
 	var internalPageURL *url.URL
 	if isBookmarksLoc(loc) {
-		p, pageURL, cleanup, err := prepareBookmarksPage(loc)
+		p, pageURL, cleanup, err := prepareBookmarksPage(loc, req != nil)
 		if err != nil {
 			lp.err = err
 			return lp
