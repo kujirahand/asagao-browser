@@ -66,6 +66,7 @@ type segKind int
 const (
 	segText segKind = iota
 	segBr           // forced line break
+	segWbr          // zero-width optional line break
 	segSoft         // end of paragraph only if one is open (block inside inline)
 	segImg
 	segCtrl   // form control drawn as an inline replaced element (seg.node)
@@ -264,6 +265,9 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string
 	switch n.Tag {
 	case "br":
 		*out = append(*out, seg{kind: segBr, st: st})
+		return
+	case "wbr":
+		*out = append(*out, seg{kind: segWbr, st: st})
 		return
 	case "ruby":
 		if st.BackgroundColor != nil {
@@ -583,7 +587,7 @@ func isSpace(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\
 
 func hasContent(cells []cellr) bool {
 	for _, c := range cells {
-		if c.r != ' ' {
+		if c.r != ' ' && c.r != text.ZeroWidthBreak {
 			return true
 		}
 	}
@@ -616,7 +620,11 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 		case segText:
 			for _, r := range s.text {
 				if isSpace(r) {
-					if len(cur) > 0 && cur[len(cur)-1].r != ' ' {
+					prev := len(cur) - 1
+					for prev >= 0 && cur[prev].r == text.ZeroWidthBreak {
+						prev--
+					}
+					if prev >= 0 && cur[prev].r != ' ' {
 						cur = append(cur, cellr{r: ' ', st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, label: s.label, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 					}
 					continue
@@ -626,6 +634,10 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 		case segRuby:
 			if box := l.rubyBoxOf(s.ruby); box != nil {
 				cur = append(cur, cellr{r: objChar, st: s.st, ruby: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
+			}
+		case segWbr:
+			if len(cur) > 0 && cur[len(cur)-1].r != text.ZeroWidthBreak && cur[len(cur)-1].r != ' ' {
+				cur = append(cur, cellr{r: text.ZeroWidthBreak, st: s.st})
 			}
 		case segBr:
 			out = append(out, para{cells: cur, endSt: s.st})
@@ -735,6 +747,9 @@ func runeOf(r rune) rune {
 }
 
 func (l *layouter) advance(c cellr) float64 {
+	if c.r == text.ZeroWidthBreak {
+		return 0
+	}
 	if c.ruby != nil {
 		return c.ruby.w
 	}
@@ -878,6 +893,16 @@ func (l *layouter) verticalAlign(st, pst *css.Style) (float64, string) {
 
 // line emits one line box at y and returns the y below it.
 func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x, y, cw float64) float64 {
+	// Break hints affect wrapping only, never metrics, drawing, or hit testing.
+	filtered := make([]cellr, 0, len(cells))
+	widths := make([]float64, 0, len(adv))
+	for i, c := range cells {
+		if c.r != text.ZeroWidthBreak {
+			filtered = append(filtered, c)
+			widths = append(widths, adv[i])
+		}
+	}
+	cells, adv = filtered, widths
 	asc, desc := l.metrics(bst)
 	if len(cells) == 0 && emptySt != nil {
 		a, d := l.metrics(emptySt)
@@ -1214,7 +1239,7 @@ func (l *layouter) inlineWidths(segs []seg, cw float64) (mn, mx float64) {
 			a := l.advance(c)
 			total += a
 			switch {
-			case c.r == ' ':
+			case c.r == ' ' || c.r == text.ZeroWidthBreak:
 				mn, word = max(mn, word), 0
 			case wide(c.r) && c.img == nil && c.ctrl == nil:
 				mn, word = max(mn, word, a), 0
