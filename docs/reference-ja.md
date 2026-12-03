@@ -669,6 +669,10 @@ asagao query [flags] -i input selector
 
 スクリプトエンジン（`asagao_js`）は `WebSocket` API の中核（テキスト・`Blob`・`ArrayBuffer`・型付き配列の `send`、`close`、`binaryType`、`onopen` / `onmessage` / `onerror` / `onclose`、`addEventListener`）も備えますが、`asagao_websocket` タグを加えたビルド（`just build_websocket`）でのみ有効です。このタグがなければ `WebSocket` は定義されません。受け付けるのは `ws:` と `wss:` の URL だけで、`https:` 文書からの平文 `ws:` 接続は拒否し、自動再接続はせず、圧縮拡張には対応しません。
 
+### スクリプト: `window.asagao`（アサガオ拡張・内部ページ限定）
+
+`window.asagao` はアサガオ独自の拡張APIで、Web標準ではありません。ブラウザ内部のブックマーク管理ページ（`asagao:bookmarks`、≡メニューの「ブックマーク管理」から開く）**でのみ**定義され、通常のWebページでは `window.asagao` は `undefined` です。そのため、任意のサイトがユーザーのブックマークを読んだり書き換えたりすることはできません。現在ある名前空間は bookmarks だけで、`window.asagao.bookmarks.list()` は `[{title, url, addedAt}, …]` で解決する Promise を返し、`add({title, url})`、`update(url, {title})`、`remove(url)`、`contains(url)` もすべて Promise を返します。ブックマークはクッキーと同じフォルダの `bookmarks.json` に保存され、アドレスバー右端の ☆/★ ボタンでも表示中ページの追加・削除ができます。
+
 ### ライブラリ（`html2pdf.Options`）
 
 | フィールド | 型 | 意味 |

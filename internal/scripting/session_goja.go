@@ -30,6 +30,7 @@ type gojaSession struct {
 	doc        *dom.Document
 	pageURL    *url.URL
 	store      *webstorage.Store
+	bookmarks  BookmarksProvider // nil except on the internal bookmarks page (Issue #238)
 	log        func(level, text string)
 	clk        clock
 	perfOrigin time.Time

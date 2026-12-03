@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/kujirahand/asagao-browser/internal/bookmarks"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/webstorage"
 )
@@ -131,6 +132,26 @@ type Session struct {
 // "error". The caller must call Close when the page goes away.
 func NewSession(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, log func(level, text string)) *Session {
 	return &Session{impl: newSession(doc, pageURL, store, log)}
+}
+
+// BookmarksProvider is the host-supplied backing store behind the
+// privileged window.asagao.bookmarks API (Issue #238). The method set
+// matches internal/bookmarks.Store. A provider is only ever handed to
+// the session of the browser's internal bookmarks page: ordinary web
+// pages get a plain NewSession and never see window.asagao.
+type BookmarksProvider interface {
+	List() []bookmarks.Entry
+	Add(title, url string) (bool, error)
+	Remove(url string) (bool, error)
+	Update(url, title string) (bool, error)
+	Contains(url string) bool
+}
+
+// NewSessionWithBookmarks is NewSession for the internal bookmarks
+// page: its scripts can use window.asagao.bookmarks, backed by bm.
+// A nil bm behaves exactly like NewSession.
+func NewSessionWithBookmarks(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, log func(level, text string), bm BookmarksProvider) *Session {
+	return &Session{impl: newSessionBookmarks(doc, pageURL, store, log, bm)}
 }
 
 // Run executes scripts in order as one job and waits for it to finish. An

@@ -43,3 +43,12 @@ func (e *gojaEngine) Run(doc *dom.Document, scripts []Script, log func(level, te
 func newSession(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, log func(level, text string)) sessionImpl {
 	return startSession(doc, pageURL, store, log, realClock{}, defaultTimeLimit, defaultMemLimit)
 }
+
+func newSessionBookmarks(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, log func(level, text string), bm BookmarksProvider) sessionImpl {
+	s := startSession(doc, pageURL, store, log, realClock{}, defaultTimeLimit, defaultMemLimit)
+	if bm != nil {
+		s.bookmarks = bm
+		s.installAsagao()
+	}
+	return s
+}

@@ -68,11 +68,17 @@ func (st *browserState) submitRequest(btn *dom.Node, click image.Point) (netload
 		}
 		return netload.Request{}, err
 	}
-	if !strings.HasPrefix(sub.URL, "http://") && !strings.HasPrefix(sub.URL, "https://") {
+	// The internal bookmarks page may submit its rename form back to
+	// itself (Issue #238); every other non-http(s) target is refused.
+	internal := st.page.loc == bookmarksPageLoc && strings.HasPrefix(sub.URL, bookmarksPageLoc)
+	if !internal && !strings.HasPrefix(sub.URL, "http://") && !strings.HasPrefix(sub.URL, "https://") {
 		return netload.Request{}, fmt.Errorf("%w: %s", errUnsupportedSubmit, sub.URL)
 	}
 	if sub.Method == "GET" {
 		return netload.Request{URL: sub.URL}, nil
+	}
+	if internal {
+		return netload.Request{}, fmt.Errorf("%w: %s", errUnsupportedSubmit, sub.URL)
 	}
 	return netload.Request{Method: sub.Method, URL: sub.URL, Body: sub.Body, ContentType: sub.ContentType}, nil
 }

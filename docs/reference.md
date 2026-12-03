@@ -669,6 +669,10 @@ With the `asagao_js` build tag, `<canvas>` and the Canvas 2D API work as follows
 
 The script engine (`asagao_js`) also provides the core of the `WebSocket` API (`send` of text, `Blob`, `ArrayBuffer` and typed arrays, `close`, `binaryType`, `onopen` / `onmessage` / `onerror` / `onclose` and `addEventListener`), but only in builds that add the `asagao_websocket` tag (`just build_websocket`). Without that tag `WebSocket` is not defined. Only `ws:` and `wss:` URLs are accepted, a plaintext `ws:` connection from an `https:` document is refused, there is no automatic reconnection, and compression extensions are not supported.
 
+### Scripting: `window.asagao` (Asagao extension, internal pages only)
+
+`window.asagao` is Asagao's own extension API — not a web standard. It is defined **only** on the browser's internal bookmarks page (`asagao:bookmarks`, opened from the ≡ menu's "Manage Bookmarks"); on ordinary web pages `window.asagao` is `undefined`, so no site can read or change the user's bookmarks. Its one namespace today is bookmarks: `window.asagao.bookmarks.list()` resolves to `[{title, url, addedAt}, …]`, and `add({title, url})`, `update(url, {title})`, `remove(url)` and `contains(url)` all return Promises. Bookmarks are stored in `bookmarks.json` next to the cookies file (see the cookie section), and the ☆/★ button at the right end of the address bar adds or removes the displayed page.
+
 ### Library (`html2pdf.Options`)
 
 | Field | Type | Meaning |

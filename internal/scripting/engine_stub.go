@@ -27,6 +27,10 @@ func newSession(*dom.Document, *url.URL, *webstorage.Store, func(level, text str
 	return stubSession{}
 }
 
+func newSessionBookmarks(*dom.Document, *url.URL, *webstorage.Store, func(level, text string), BookmarksProvider) sessionImpl {
+	return stubSession{}
+}
+
 func (stubSession) run([]Script)                                 {}
 func (stubSession) dispatchClick(*dom.Node) (bool, bool)         { return false, false }
 func (stubSession) dispatchSubmit(*dom.Node) bool                { return false }
