@@ -26,12 +26,6 @@
 |---|---|
 | `<hgroup>` | ブロック配置のみ。見出しグループ化は未対応。 |
 
-### グループ化・リスト・定義リスト
-
-| タグ | 現状・未対応内容 |
-|---|---|
-| `<menu>` | リストとしての描画・マーカーは未対応（インライン扱い）。 |
-
 ### テキスト意味づけ・ルビ・双方向
 
 | タグ | 現状・未対応内容 |
@@ -142,14 +136,13 @@
 | アニメーション | `animation`, `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-iteration-count`, `animation-direction`, `animation-fill-mode`, `animation-play-state`, `animation-composition` |
 | 最適化ヒント | `will-change` |
 
-### 表・リスト・置換要素・生成コンテンツ
+### 表・置換要素・生成コンテンツ
 
 | カテゴリ | 未実装プロパティ |
 |---|---|
 | 表 | `border-collapse`, `border-spacing`, `table-layout`, `caption-side`, `empty-cells` |
-| リスト | `list-style`, `list-style-type`, `list-style-position`, `list-style-image` |
 | 置換要素 | `object-fit`, `object-position`, `image-rendering` |
-| 生成コンテンツ・カウンタ | `content`, `quotes`, `counter-reset`, `counter-increment`, `counter-set` |
+| 生成コンテンツ・カウンタ | `content`, `quotes`, `counter-reset`, `counter-increment`, `counter-set`, `@counter-style` |
 
 ### ユーザー操作・スクロール
 

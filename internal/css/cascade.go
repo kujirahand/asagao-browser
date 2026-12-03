@@ -50,7 +50,7 @@ const uaSheet = `
 head, style, script, title, meta, link, template, object, embed, svg, colgroup, col { display: none }
 body, div, p, h1, h2, h3, h4, h5, h6, blockquote, pre, center, section, article, header, footer, address, page-break { display: block }
 main, nav, aside, search, hgroup, dl, dt, dd, figure, figcaption, fieldset, legend, form, details, summary { display: block }
-ul, ol { display: block }
+ul, ol, menu { display: block }
 iframe { display: block }
 li { display: list-item }
 table { display: table }
@@ -75,8 +75,12 @@ h4 { font-weight: bold; margin: 1.33em 0 }
 h5 { font-size: 0.83em; font-weight: bold; margin: 1.67em 0 }
 h6 { font-size: 0.67em; font-weight: bold; margin: 2.33em 0 }
 h1, h2, h3, h4, h5, h6 { page-break-after: avoid; page-break-inside: avoid }
-ul, ol { margin: 1em 0; padding-left: 40px }
-ul ul, ul ol, ol ul, ol ol { margin: 0 }
+ul, ol, menu { margin: 1em 0; padding-left: 40px }
+:is(ul, ol, menu) :is(ul, ol, menu) { margin: 0 }
+ul, menu { list-style-type: disc }
+ol { list-style-type: decimal }
+:is(ul, ol, menu) :is(ul, menu) { list-style-type: circle }
+:is(ul, ol, menu) :is(ul, ol, menu) :is(ul, menu) { list-style-type: square }
 b, strong { font-weight: bold }
 i, em, cite, dfn, var, address { font-style: italic }
 u, ins { text-decoration: underline }
@@ -388,6 +392,13 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		}
 		snap := *s
 		uaSnap = &snap
+		// HTML presentational hint: type attribute on <ol>, <ul>, <li>.
+		if t, ok := n.Attr["type"]; ok {
+			if kw, ok := htmlListTypeHint(n.Tag, t); ok {
+				s.ListStyleType = kw
+				s.ListStyleString = false
+			}
+		}
 		applyDecls(authorDecls, authorOrigins, false)
 		applyDecls(inlineDecls, inlineOrigins, false)
 		applyDecls(authorDecls, authorOrigins, true)

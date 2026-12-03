@@ -404,6 +404,10 @@ Any property not listed here is ignored.
 | `page-break-before`, `break-before` | `always`, `page`, `left`, `right`, `auto`, `avoid` | The first four force a page break before the element. `left` and `right` are the same as `always` (they do not select a left or right page). `auto` and `avoid` cancel it. Other values are ignored. Not inherited. See section 9. |
 | `page-break-after`, `break-after` | `always`, `page`, `left`, `right`, `auto`, `avoid` | The first four force a page break after the element. `left` and `right` are the same as `always`. `avoid` keeps the end of the element with the following content when the two fit on one page. `auto` cancels a forced break and that keeping. Other values are ignored. Not inherited. See section 9. |
 | `page-break-inside`, `break-inside` | `auto`, `avoid` | `avoid` moves the box to the next page when it fits in one page's usable height but not in the space left on the current page. A taller box may split. `auto` cancels it. Other values are ignored. Not inherited. See section 9. |
+| `list-style-type` | `none`, `disc`, `circle`, `square`, `decimal`, `decimal-leading-zero`, `lower-alpha`, `lower-latin`, `upper-alpha`, `upper-latin`, `lower-roman`, `upper-roman`, `lower-greek`, `cjk-decimal`, `hiragana`, `katakana`, `hiragana-iroha`, `katakana-iroha`, `japanese-informal`, `japanese-formal`, or a `<string>` | Inherited. Initial: `disc`. See section 9. |
+| `list-style-position` | `outside`, `inside` | Inherited. Initial: `outside`. |
+| `list-style-image` | `none`, `url(...)` | Inherited. Initial: `none`. Draws the image as the marker; falls back to `list-style-type` if the image cannot be loaded. |
+| `list-style` | `none` or any combination of `list-style-type`, `list-style-position`, `list-style-image` | Shorthand; omitted longhands reset to their initial values. If any token is invalid the whole declaration is ignored. |
 
 **Shorthand and longhand.** Shorthands that take 1–4 values (`margin`, `padding`, `border-width`, `border-style`, `border-color`) expand in the order top, right, bottom, left: one value for all sides; two = top/bottom, left/right; three = top, left/right, bottom. `border` sets width, style and color of all sides, overriding earlier longhands; a later longhand overrides one aspect of one side. `border-radius` expands in the order top-left, top-right, bottom-right, bottom-left in the same way.
 
@@ -417,7 +421,7 @@ Any property not listed here is ignored.
 | `dialog` (without `open`) | `display: none` |
 | `dialog` (with `open`) | `display: block` |
 | `iframe` | `display: block` |
-| `body`, `div`, `p`, `h1`–`h6`, `blockquote`, `pre`, `center`, `section`, `article`, `header`, `footer`, `address`, `page-break`, `ul`, `ol` | `display: block` |
+| `body`, `div`, `p`, `h1`–`h6`, `blockquote`, `pre`, `center`, `section`, `article`, `header`, `footer`, `address`, `page-break`, `ul`, `ol`, `menu` | `display: block` |
 | `li` | `display: list-item` |
 | `table` | `display: table` |
 | `thead`, `tbody`, `tfoot` | `display: table-row-group` |
@@ -434,8 +438,12 @@ Any property not listed here is ignored.
 | `h5` | `font-size: 0.83em`, bold, `margin: 1.67em 0` |
 | `h6` | `font-size: 0.67em`, bold, `margin: 2.33em 0` |
 | `h1`–`h6` | `page-break-after: avoid`, `page-break-inside: avoid` |
-| `ul`, `ol` | `margin: 1em 0`, `padding-left: 40px` |
-| `ul ul`, `ul ol`, `ol ul`, `ol ol` | `margin: 0` |
+| `ul`, `ol`, `menu` | `margin: 1em 0`, `padding-left: 40px` |
+| `:is(ul, ol, menu) :is(ul, ol, menu)` | `margin: 0` |
+| `ul`, `menu` | `list-style-type: disc` |
+| `ol` | `list-style-type: decimal` |
+| `:is(ul, ol, menu) :is(ul, menu)` | `list-style-type: circle` |
+| `:is(ul, ol, menu) :is(ul, ol, menu) :is(ul, menu)` | `list-style-type: square` |
 | `b`, `strong` | bold |
 | `u`, `ins` | underline |
 | `a` | `color: blue`, underline |
@@ -462,7 +470,7 @@ The initial font size is 16px (12pt). The UA stylesheet lays out `main`, `nav`, 
 - Characters that must not end a line: `（〔［｛「『【〈《` and `( [ {`.
 - `word-break`, `overflow-wrap`, `white-space` and hyphenation are not supported.
 
-**Lists.** `ul` items get the marker `• ` regardless of nesting; `list-style` is not supported. `ol` items get `1. `, `2. `, ... numbered by counting the `display: list-item` children of the `ol` up to the item (`start` and `reversed` are not supported). A `li` whose parent is not an `ol` gets a bullet. The marker is drawn once, on the first line of the item, to the left of the item's content box (in the list's padding), using the item's font size, weight and color. An item with no inline content gets no marker.
+**Lists.** `ul` and `menu` default to `list-style-type: disc`, cycling to `circle` at the second nesting level and `square` at the third and deeper levels; `ol` defaults to `decimal`. `list-style`, `list-style-type`, `list-style-position` (`outside` / `inside`), and `list-style-image` are supported and inherited, as are the HTML attributes `ol[start]`, `ol[reversed]`, `ol[type]`, `ul[type]`, `li[value]`, and `li[type]` (`type` acts as a presentational hint overridden by author CSS). `disc`, `circle`, and `square` are drawn as geometric shapes sized to the font; counter styles and string markers are drawn as text using the item's font size, weight, style, and color; `list-style-image` draws the loaded image and falls back to `list-style-type` if unreadable. `outside` markers sit to the left of the item's content box aligned with the first line; `inside` markers sit inline at the start of the item's content. Empty `<li>` items still draw their marker and reserve one line of height.
 
 **Images.** `img` is inline, with its bottom on the text baseline. The default size is the image's pixel size (the file's, or the decoded `data:` URI's) × 0.75. A CSS or attribute `width` or `height` sets that side, and the other side follows the aspect ratio. When both are set, both are used and the image is stretched to that size (`object-fit` is not supported). Lengths use the same units as other lengths (`px`, `em`, `rem`, `pt`, `mm`, `cm`, `in`; a percentage `width` is relative to the containing block). A percentage `height`, and a non-positive length, are ignored. CSS overrides the attribute. Images over 8192 pixels on a side or 33 million pixels, and unreadable, invalid or unsupported images (including SVG), are skipped silently (no placeholder, no `alt` text).
 

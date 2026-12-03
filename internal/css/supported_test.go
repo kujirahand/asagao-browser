@@ -68,6 +68,12 @@ func TestSupportedSamples(t *testing.T) {
 			sample = "auto"
 		case strings.Contains(prop, "color") || prop == "background":
 			sample = "red"
+		case prop == "list-style" || prop == "list-style-type":
+			sample = "disc"
+		case prop == "list-style-position":
+			sample = "inside"
+		case prop == "list-style-image":
+			sample = "none"
 		case strings.HasSuffix(prop, "style"):
 			sample = "solid"
 		case prop == "page-break-inside" || prop == "break-inside":
