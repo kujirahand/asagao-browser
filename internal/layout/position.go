@@ -1,9 +1,87 @@
 package layout
 
 import (
+	"sort"
+
 	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 )
+
+// primPaintKey classifies a primitive into a paint layer from the
+// nearest positioned ancestor-or-self of its source node, following
+// the CSS stacking order simplified to four layers: positioned
+// boxes with a negative z-index (0, ordered by z-index), in-flow
+// non-positioned content (1), positioned boxes with z-index auto
+// or 0 (2, in tree order), and positioned boxes with a positive
+// z-index (3, ordered by z-index). A positioned ancestor with an
+// integer z-index governs its whole subtree; one with auto does
+// not stop the search, but the primitive still counts as
+// positioned content.
+func (l *layouter) primPaintKey(p *prim) (layer, z int) {
+	n := p.from
+	if n == nil {
+		n = p.node
+	}
+	positioned := false
+	for m := n; m != nil; m = m.Parent {
+		if m.IsText() {
+			continue
+		}
+		st := l.styles.Style(m)
+		if st == nil || st.Position == "static" {
+			continue
+		}
+		positioned = true
+		if !st.ZIndexAuto {
+			switch {
+			case st.ZIndex < 0:
+				return 0, st.ZIndex
+			case st.ZIndex > 0:
+				return 3, st.ZIndex
+			default:
+				return 2, 0
+			}
+		}
+	}
+	if positioned {
+		return 2, 0
+	}
+	return 1, 0
+}
+
+// sortPrimsByPaintOrder stable-sorts the primitives into z-index
+// paint order. It runs after every measurement that indexes into
+// the primitive list (absRanges, box geometry) and before
+// pagination, which emits page items in primitive order.
+func (l *layouter) sortPrimsByPaintOrder() {
+	sort.SliceStable(l.prims, func(i, j int) bool {
+		li, zi := l.primPaintKey(&l.prims[i])
+		lj, zj := l.primPaintKey(&l.prims[j])
+		if li != lj {
+			return li < lj
+		}
+		return zi < zj
+	})
+}
+
+// primIsFixed reports whether the primitive belongs to a
+// position:fixed subtree: any fixed ancestor-or-self makes the
+// whole subtree repeat on every page of paged output.
+func (l *layouter) primIsFixed(p *prim) bool {
+	n := p.from
+	if n == nil {
+		n = p.node
+	}
+	for m := n; m != nil; m = m.Parent {
+		if m.IsText() {
+			continue
+		}
+		if st := l.styles.Style(m); st != nil && st.Position == "fixed" {
+			return true
+		}
+	}
+	return false
+}
 
 // posCtx is the containing block for absolutely positioned descendants:
 // the padding box of the nearest positioned ancestor, or the initial
@@ -114,7 +192,7 @@ func (l *layouter) absExtent() float64 {
 // different block-level ancestor owns it instead (and has applied
 // its own pass already), so every blockWH running this pass over a
 // range that contains its descendants' primitives is safe.
-func (l *layouter) applyInlineRelative(start int, n *dom.Node, cw float64) {
+func (l *layouter) applyInlineRelative(start int, n *dom.Node, cw, hb float64) {
 	for i := start; i < len(l.prims); i++ {
 		p := &l.prims[i]
 		if p.from == nil {
@@ -132,7 +210,7 @@ func (l *layouter) applyInlineRelative(start int, n *dom.Node, cw float64) {
 				break
 			}
 			if st.Position == "relative" {
-				sx, sy := l.relativeShift(st, cw)
+				sx, sy := l.relativeShift(st, cw, hb)
 				dx += sx
 				dy += sy
 			}
@@ -152,6 +230,34 @@ func (l *layouter) applyInlineRelative(start int, n *dom.Node, cw float64) {
 				p.gy += dy
 			}
 		}
+	}
+}
+
+// extractInlineAbsolutes walks one member of an inline run and
+// defers every absolutely positioned descendant it finds through
+// inline-level boxes (a block-level box handles its own subtree
+// through flow). collectBg skips such subtrees, so without this
+// pass an abspos box nested inside a <span> would vanish instead
+// of being taken out of flow. The static position is approximated
+// by the run's origin (x, y): the exact line position is not known
+// while the run is being collected, and explicit insets are exact.
+func (l *layouter) extractInlineAbsolutes(n *dom.Node, x, y float64) {
+	if n.IsText() {
+		return
+	}
+	st := l.styles.Style(n)
+	if st == nil || st.Display == "none" {
+		return
+	}
+	if st.Position == "absolute" || st.Position == "fixed" {
+		l.deferAbsolute(n, st, x, y, st.Position == "fixed")
+		return
+	}
+	if isBlockLevel(st.Display) {
+		return
+	}
+	for _, c := range n.Children {
+		l.extractInlineAbsolutes(c, x, y)
 	}
 }
 
@@ -215,6 +321,12 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 			bm.b[css.Top] + bm.b[css.Bottom]
 		heightOverride = &h
 	}
+	if heightOverride == nil && hasTop && hasBottom {
+		// Both vertical insets set with an auto height: the box
+		// stretches between them, as it does horizontally.
+		h := max(ctx.h-top-bottom-bm.m[css.Top]-bm.m[css.Bottom], 0)
+		heightOverride = &h
+	}
 
 	// A bottom-anchored box must know its own height before it can be
 	// placed, so measure it in a scratch pass at the origin.
@@ -268,7 +380,12 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 // pFrame's child items are relative to the frame's origin and need no
 // shift; background tile and gradient origins are absolute and do.
 func (l *layouter) shiftPrims(start int, dx, dy float64) {
-	for i := start; i < len(l.prims); i++ {
+	l.shiftPrimRange(start, len(l.prims), dx, dy)
+}
+
+// shiftPrimRange is shiftPrims over the primitive range [start, end).
+func (l *layouter) shiftPrimRange(start, end int, dx, dy float64) {
+	for i := start; i < end && i < len(l.prims); i++ {
 		p := &l.prims[i]
 		p.x += dx
 		p.y += dy
@@ -283,11 +400,100 @@ func (l *layouter) shiftPrims(start int, dx, dy float64) {
 	}
 }
 
+// cbCtx is a containing block for the purpose of relative offsets:
+// the deferred percentage resolution of position:relative boxes.
+// A relative box cannot resolve a percentage top/bottom while it is
+// being laid out (its containing block's height is not final), so
+// blockWH defers every relative shift to the containing block's
+// cbCtx, which is finalized when that block closes. h is the content
+// height and definite says whether it was determined independently
+// of the content (an explicit height, a flex stretch, the initial
+// containing block); a percentage against an indefinite height
+// resolves to 0, as in CSS 2.1.
+type cbCtx struct {
+	h       float64
+	definite bool
+	pending []relPending
+}
+
+// relPending is one deferred relative shift. A block entry (node
+// nil) shifts the primitive range [start, end) by its style's
+// insets. An inline entry (node set) instead rescans the primitives
+// from start for inline-level relative boxes owned by node, as
+// applyInlineRelative does.
+type relPending struct {
+	start, end int
+	st         *css.Style
+	cw         float64
+	node       *dom.Node
+}
+
+func (l *layouter) pushCbCtx() *cbCtx {
+	ctx := &cbCtx{}
+	l.relStack = append(l.relStack, ctx)
+	return ctx
+}
+
+func (l *layouter) popCbCtx() {
+	l.relStack = l.relStack[:len(l.relStack)-1]
+}
+
+// cbHeight reports the content height a block presents to its
+// children's percentage offsets, and whether that height is
+// definite. heightOverride is a border-box height imposed by flex
+// stretch or by positioned layout; an explicit non-percentage
+// height property is definite as well.
+func (l *layouter) cbHeight(st *css.Style, bm boxm, heightOverride *float64) (float64, bool) {
+	if heightOverride != nil {
+		h := *heightOverride - bm.p[css.Top] - bm.p[css.Bottom] - bm.b[css.Top] - bm.b[css.Bottom]
+		return max(h, 0), true
+	}
+	if st.Height != nil && !st.Height.HasPercent() {
+		return max(st.Height.Resolve(st.FontSize.Value, css.RootFontSize, 0), 0), true
+	}
+	return 0, false
+}
+
+// applyRelPending resolves every shift deferred to ctx, in the
+// order the boxes closed. ctx.h is the percentage base for vertical
+// insets; it counts only when ctx.definite is set.
+func (l *layouter) applyRelPending(ctx *cbCtx) {
+	base := 0.0
+	if ctx.definite {
+		base = ctx.h
+	}
+	for _, p := range ctx.pending {
+		if p.node != nil {
+			l.applyInlineRelative(p.start, p.node, p.cw, base)
+			continue
+		}
+		if dx, dy := l.relativeShift(p.st, p.cw, base); dx != 0 || dy != 0 {
+			l.shiftPrimRange(p.start, p.end, dx, dy)
+		}
+	}
+	ctx.pending = nil
+}
+
+// deferRelative registers a closed relative box's shift with its
+// containing block (the context now on top of the stack). With no
+// containing context — which Layout never produces, but a direct
+// block call could — the shift applies at once against a zero base.
+func (l *layouter) deferRelative(start int, st *css.Style, cw float64) {
+	if len(l.relStack) == 0 {
+		if dx, dy := l.relativeShift(st, cw, 0); dx != 0 || dy != 0 {
+			l.shiftPrims(start, dx, dy)
+		}
+		return
+	}
+	ctx := l.relStack[len(l.relStack)-1]
+	ctx.pending = append(ctx.pending, relPending{start: start, end: len(l.prims), st: st, cw: cw})
+}
+
 // relativeShift resolves the visual offset of a position:relative box.
-// left wins over right and top over bottom. Percentage vertical insets
-// resolve against a zero base: the containing block's height is
-// indefinite while the box is being laid out, so they contribute 0.
-func (l *layouter) relativeShift(st *css.Style, cw float64) (dx, dy float64) {
+// left wins over right and top over bottom. Percentage vertical
+// insets resolve against hb, the containing block's height, which
+// the caller passes as 0 while that height is indefinite.
+func (l *layouter) relativeShift(st *css.Style, cw, hb float64) (dx, dy float64) {
 	fs := st.FontSize.Value
 	switch {
 	case st.Inset[css.Left] != nil:
@@ -297,9 +503,9 @@ func (l *layouter) relativeShift(st *css.Style, cw float64) (dx, dy float64) {
 	}
 	switch {
 	case st.Inset[css.Top] != nil:
-		dy = st.Inset[css.Top].ResolveVP(l.vp, fs, css.RootFontSize, 0)
+		dy = st.Inset[css.Top].ResolveVP(l.vp, fs, css.RootFontSize, hb)
 	case st.Inset[css.Bottom] != nil:
-		dy = -st.Inset[css.Bottom].ResolveVP(l.vp, fs, css.RootFontSize, 0)
+		dy = -st.Inset[css.Bottom].ResolveVP(l.vp, fs, css.RootFontSize, hb)
 	}
 	return dx, dy
 }

@@ -251,6 +251,135 @@ func TestRelativeShiftDoesNotExtendContinuousPage(t *testing.T) {
 	}
 }
 
+// A percentage top on a relative box resolves against the
+// containing block's height when that height is definite (an
+// explicit height here): 50% of 200px is 100px = 75pt.
+func TestRelativePercentTopDefiniteHeight(t *testing.T) {
+	ctrl := run(t, `<div style="height:200px"><div>R</div></div>`)
+	test := run(t, `<div style="height:200px"><div style="position:relative;top:50%">R</div></div>`)
+	cr := findItemText(t, textItems(ctrl), "R")
+	tr := findItemText(t, textItems(test), "R")
+	posNear(t, "R.y percent shift", tr.Y-cr.Y, 75)
+	posNear(t, "R.x unchanged", tr.X, cr.X)
+}
+
+// With an indefinite (auto) containing-block height, a percentage
+// top still resolves to 0, as in CSS 2.1.
+func TestRelativePercentTopIndefiniteHeight(t *testing.T) {
+	ctrl := run(t, `<div><div>R</div><div>S</div></div>`)
+	test := run(t, `<div><div style="position:relative;top:50%">R</div><div>S</div></div>`)
+	cr := findItemText(t, textItems(ctrl), "R")
+	tr := findItemText(t, textItems(test), "R")
+	posNear(t, "R.y unshifted", tr.Y, cr.Y)
+}
+
+// rectIndex returns the index of the first filled RectItem with
+// the given color in a page's items, or -1.
+func rectIndex(items []Item, r, g, b float64) int {
+	for i, it := range items {
+		if ri, ok := it.(RectItem); ok && ri.Fill != nil &&
+			ri.Fill.R == r && ri.Fill.G == g && ri.Fill.B == b {
+			return i
+		}
+	}
+	return -1
+}
+
+// z-index orders the painting of overlapping positioned boxes:
+// the higher z-index paints later (on top) regardless of document
+// order, and a negative z-index paints behind in-flow content.
+func TestZIndexPaintOrder(t *testing.T) {
+	pages := run(t, `<div style="position:absolute;left:0;top:0;width:50px;height:50px;background:#0000ff;z-index:2"></div>`+
+		`<div style="position:absolute;left:0;top:0;width:50px;height:50px;background:#ff0000;z-index:1"></div>`)
+	items := pages[0].Items
+	red, blue := rectIndex(items, 1, 0, 0), rectIndex(items, 0, 0, 1)
+	if red < 0 || blue < 0 {
+		t.Fatalf("rects not found: red %d blue %d in %v", red, blue, items)
+	}
+	if red > blue {
+		t.Errorf("paint order: z-index 1 (item %d) should paint before z-index 2 (item %d)", red, blue)
+	}
+
+	pages = run(t, `<div style="background:#00ff00">flow</div>`+
+		`<div style="position:absolute;left:0;top:0;width:50px;height:50px;background:#ff0000;z-index:-1"></div>`)
+	items = pages[0].Items
+	red, green := rectIndex(items, 1, 0, 0), rectIndex(items, 0, 1, 0)
+	if red < 0 || green < 0 {
+		t.Fatalf("rects not found: red %d green %d", red, green)
+	}
+	if red > green {
+		t.Errorf("paint order: negative z-index (item %d) should paint behind in-flow content (item %d)", red, green)
+	}
+}
+
+// A sticky box stays in flow (its siblings do not close up) and is
+// a containing block for its positioned descendants.
+func TestStickyInFlowContainingBlock(t *testing.T) {
+	pages := run(t, `<div style="position:sticky;top:0">S<div style="position:absolute;left:10px;top:10px">C</div></div><div>T</div>`)
+	items := textItems(pages)
+	ctrl := textItems(run(t, `<div>S</div><div>T</div>`))
+	ct := findItemText(t, ctrl, "T")
+	tt := findItemText(t, items, "T")
+	posNear(t, "T.y after sticky", tt.Y, ct.Y)
+	c := findItemText(t, items, "C")
+	posNear(t, "C.x inside sticky", c.X, 6+7.5) // body margin + left inset against the sticky box
+}
+
+// An absolutely positioned box nested inside inline elements is
+// taken out of flow and placed against its containing block; the
+// text around it stays in the line.
+func TestAbsoluteNestedInsideInline(t *testing.T) {
+	pages := run(t, `<p>AA <span><b style="position:absolute;left:100px;top:50px">X</b></span> BB</p>`)
+	items := textItems(pages)
+	x := findItemText(t, items, "X")
+	posNear(t, "X.x", x.X, 75)
+	found := false
+	for _, it := range items {
+		if strings.Contains(it.Text, "BB") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("following inline text BB missing: %v", items)
+	}
+}
+
+// The static position of an abspos flex child follows the flex
+// container's justify-content: with flex-end, the sole-item
+// position is at the container's main-end edge, not its origin.
+func TestFlexStaticPositionJustifyEnd(t *testing.T) {
+	pages := run(t, `<div style="display:flex;justify-content:flex-end;position:relative;width:300px"><div style="position:absolute;width:40px;background:#ff0000">F</div></div>`)
+	r := fillRect(t, pages)
+	posNear(t, "abs flex child right edge", r.X+r.W, 6+225) // body margin + 300px container
+}
+
+// A fixed box repeats on every page of paged output, at the same
+// page-relative position.
+func TestFixedRepeatsOnEveryPage(t *testing.T) {
+	pages := run(t, `<div style="position:fixed;left:0;top:0;width:40px;height:40px;background:#ff0000"></div>`+
+		`<p style="page-break-after:always">one</p><p>two</p>`)
+	if len(pages) < 2 {
+		t.Fatalf("pages = %d, want at least 2", len(pages))
+	}
+	for i, pg := range pages[:2] {
+		idx := rectIndex(pg.Items, 1, 0, 0)
+		if idx < 0 {
+			t.Errorf("page %d: fixed rect not painted", i)
+			continue
+		}
+		ri := pg.Items[idx].(RectItem)
+		posNear(t, "fixed rect y", ri.Y, pages[0].Items[rectIndex(pages[0].Items, 1, 0, 0)].(RectItem).Y)
+	}
+}
+
+// With both top and bottom set and an auto height, an abspos box
+// stretches between the insets, as it does horizontally.
+func TestAbsoluteVerticalStretch(t *testing.T) {
+	pages := run(t, `<div style="position:relative;width:200px;height:200px"><div style="position:absolute;top:10px;bottom:10px;left:0;width:40px;background:#00ff00">S</div></div>`)
+	r := fillRect(t, pages)
+	posNear(t, "stretch height", r.H, 150-15) // 200px parent - 2*10px insets
+}
+
 // A positioned ancestor that comes from a class rule (not an inline
 // style) works the same, and the deferred box does not leak into the
 // following page content in paged output.
