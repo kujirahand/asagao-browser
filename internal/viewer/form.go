@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"math"
 	"strings"
+	"time"
 
 	"gioui.org/font"
 	"gioui.org/gesture"
@@ -265,6 +266,26 @@ func (st *browserState) layoutChecks(gtx layout.Context, page int) {
 	}
 }
 
+// drawButtonFeedback darkens a pressed button, then fades the feedback after release.
+func (st *browserState) drawButtonFeedback(gtx layout.Context, n *dom.Node, r clip.Rect, pressed bool) {
+	const duration = 220 * time.Millisecond
+	alpha := uint8(0)
+	if pressed {
+		alpha = 64
+	} else if st.buttonFlashNode == n {
+		elapsed := gtx.Now.Sub(st.buttonFlashAt)
+		if elapsed >= 0 && elapsed < duration {
+			alpha = uint8(64 * (duration - elapsed) / duration)
+			gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(16 * time.Millisecond)})
+		} else {
+			st.buttonFlashNode = nil
+		}
+	}
+	if alpha != 0 {
+		paint.FillShape(gtx.Ops, color.NRGBA{A: alpha}, r.Op())
+	}
+}
+
 func round(v float64) int { return int(math.Round(v)) }
 
 // editorMaterials は Editor の文字色（黒）と選択範囲の色（半透明の青）を作ります。
@@ -327,6 +348,7 @@ func (st *browserState) pollButtons(gtx layout.Context) {
 			if ev.Kind != gesture.KindClick {
 				continue
 			}
+			st.buttonFlashNode, st.buttonFlashAt = c.ctrl.Node, gtx.Now
 			if st.page.parsed != nil {
 				if ran, _ := st.page.parsed.Session.DispatchClick(c.ctrl.Node); ran {
 					fmt.Printf("JS CLICK button name=%q\n", c.ctrl.Node.Attr["name"])
@@ -352,6 +374,7 @@ func (st *browserState) layoutButtons(gtx layout.Context, page int) {
 		c.click.Add(gtx.Ops)
 		pointer.CursorPointer.Add(gtx.Ops)
 		cs.Pop()
+		st.drawButtonFeedback(gtx, c.ctrl.Node, r, c.click.Pressed())
 	}
 }
 

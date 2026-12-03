@@ -142,6 +142,27 @@ func byID(doc *dom.Document, id string) *dom.Node {
 	return found
 }
 
+func TestClickEventHandlers(t *testing.T) {
+	ts := newTestSession(t, `<div id="parent" onclick="console.log('parent')"><button id="b" onclick="hoge(); return false">Click</button></div>`)
+	ts.run([]Script{{Name: "test", Source: `function hoge() { console.log('inline') }`}})
+	if ran, prevented := ts.dispatchClick(byID(ts.doc, "b")); !ran || !prevented {
+		t.Fatalf("inline click: ran=%v prevented=%v", ran, prevented)
+	}
+	if got := ts.logs.String(); got != "log: inline|log: parent" {
+		t.Fatalf("inline log: %s", got)
+	}
+	_, _, err := ts.eval(`document.getElementById('b').onclick = function(e) { console.log(this.id, e.type); }`, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ran, prevented := ts.dispatchClick(byID(ts.doc, "b")); !ran || prevented {
+		t.Fatalf("property click: ran=%v prevented=%v", ran, prevented)
+	}
+	if got := ts.logs.String(); got != "log: inline|log: parent|log: b click|log: parent" {
+		t.Fatalf("property log: %s", got)
+	}
+}
+
 func TestSessionTimerFiresOnlyAfterDeadline(t *testing.T) {
 	ts := newTestSession(t, `<p>x</p>`)
 	ts.run([]Script{{Name: "s", Source: `var id = setTimeout(function (a) { console.log("fired", a) }, 100, "arg"); console.log(typeof id)`}})

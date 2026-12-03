@@ -12,6 +12,44 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/form"
 )
 
+func TestFormlessButtonInlineClick(t *testing.T) {
+	dir := t.TempDir()
+	page := filepath.Join(dir, "click.html")
+	src := `<button id="b" onclick="hoge()">Click</button><p id="result">before</p><script>function hoge() { document.getElementById('result').textContent = 'after'; }</script>`
+	if err := os.WriteFile(page, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lp := loadLocation(page, "", -1)
+	if lp.err != nil {
+		t.Fatal(lp.err)
+	}
+	if lp.cleanup != nil {
+		defer lp.cleanup()
+	}
+	st := &browserState{page: lp}
+	st.relayout()
+	if len(st.submits) != 1 {
+		t.Fatalf("submit buttons: %d", len(st.submits))
+	}
+	if _, ok := st.trySubmit(st.submits[0].ctrl.Node, image.Point{}); ok {
+		t.Fatal("formless button submitted")
+	}
+	var result *dom.Node
+	var walk func(*dom.Node)
+	walk = func(n *dom.Node) {
+		if n.Attr["id"] == "result" {
+			result = n
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(lp.doc.DOM.Body)
+	if result == nil || len(result.Children) == 0 || result.Children[0].Text != "after" {
+		t.Fatalf("handler did not update result: %+v", result)
+	}
+}
+
 // The bookmarks page's rename form is built by a click handler
 // (Issue #238). After the click and a relayout, the viewer must
 // still find its submit button and build the submission.

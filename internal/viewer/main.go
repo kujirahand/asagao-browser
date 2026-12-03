@@ -355,16 +355,18 @@ func (g *navLoopGuard) allow(now time.Time) bool {
 // browserState is the mutable display state: the current page plus
 // navigation history.
 type browserState struct {
-	page       loadedPage
-	byPage     map[int][]*linkClick
-	hist       *nav.History
-	loading    bool
-	widgets    []*controlWidget
-	checks     *form.State
-	checkables []*checkClick
-	submits    []*submitClick
-	buttons    []*btnClick
-	summaries  []*summaryClick
+	page            loadedPage
+	byPage          map[int][]*linkClick
+	hist            *nav.History
+	loading         bool
+	widgets         []*controlWidget
+	checks          *form.State
+	checkables      []*checkClick
+	submits         []*submitClick
+	buttons         []*btnClick
+	buttonFlashNode *dom.Node
+	buttonFlashAt   time.Time
+	summaries       []*summaryClick
 	// frameActivated holds the elements a click already acted on in
 	// the current frame (links, labels, controls), reset before the
 	// click polls of every frame.
@@ -497,6 +499,7 @@ func (st *browserState) apply(lp loadedPage) {
 		st.page.cleanup()
 	}
 	st.page = lp
+	st.buttonFlashNode = nil
 	gen := st.beginNavGeneration()
 	st.docSeq++
 	seq := st.docSeq

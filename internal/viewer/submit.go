@@ -105,6 +105,7 @@ func (st *browserState) pollSubmits(gtx layout.Context) (netload.Request, bool) 
 			if ev.Kind != gesture.KindClick || found {
 				continue
 			}
+			st.buttonFlashNode, st.buttonFlashAt = c.ctrl.Node, gtx.Now
 			// ev.Position はページ座標（pt）。部品の左上を原点にそろえる。
 			pos := image.Pt(ev.Position.X-round(c.ctrl.X), ev.Position.Y-round(c.ctrl.Y))
 			if req, ok := st.trySubmit(c.ctrl.Node, pos); ok {
@@ -129,6 +130,9 @@ func (st *browserState) trySubmit(btn *dom.Node, pos image.Point) (netload.Reque
 			fmt.Printf("SUBMIT PREVENTED BY JS name=%q\n", btn.Attr["name"])
 			return netload.Request{}, false
 		}
+	}
+	if form.Owner(st.page.doc.DOM, btn) == nil {
+		return netload.Request{}, false
 	}
 	req, err := st.submitRequest(btn, pos)
 	if err != nil {
@@ -156,5 +160,6 @@ func (st *browserState) layoutSubmits(gtx layout.Context, page int) {
 		c.click.Add(gtx.Ops)
 		pointer.CursorPointer.Add(gtx.Ops)
 		cs.Pop()
+		st.drawButtonFeedback(gtx, ct.Node, clip.Rect(r), c.click.Pressed())
 	}
 }
