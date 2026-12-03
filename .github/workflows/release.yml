@@ -16,9 +16,9 @@ env:
   TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
 
 jobs:
-  cli:
-    # The CLI build is CGO-free and cross-compiles for every target from
-    # a single Linux runner.
+  gao:
+    # The gao build (command line only, JavaScript included) is CGO-free
+    # and cross-compiles for every target from a single Linux runner.
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -38,12 +38,12 @@ jobs:
           sudo apt-get install -y --no-install-recommends fonts-noto-cjk fonts-dejavu-core fonts-liberation
       - name: Test
         run: go test ./...
-      - name: Build CLI archives
-        run: sh scripts/build-release.sh "$TAG" cli
-      - name: Upload CLI archives
+      - name: Build gao archives
+        run: sh scripts/build-release.sh "$TAG" gao
+      - name: Upload gao archives
         uses: actions/upload-artifact@v4
         with:
-          name: release-cli
+          name: release-gao
           path: |
             dist/*.tar.gz
             dist/*.zip
@@ -53,7 +53,7 @@ jobs:
     # The browser build is a CGO GUI binary and cannot be cross-compiled,
     # so each platform is built on a native runner of that OS/arch.
     # The installers (scripts/install.sh / install.ps1) download these
-    # asagao-browser_* archives.
+    # asagao_* archives; the gao_* archives hold the command-line build.
     strategy:
       fail-fast: false
       matrix:
@@ -96,7 +96,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [cli, browser]
+    needs: [gao, browser]
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

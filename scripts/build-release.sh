@@ -1,8 +1,14 @@
 #!/bin/sh
-# Cross-compile the asagao CLI, build the asagao browser for the host platform, and package them into dist/.
+# Cross-compile gao (the command-line build), build asagao (the browser
+# build) for the host platform, and package them into dist/.
 # Usage: scripts/build-release.sh [version] [mode]
-#   version defaults to "dev"; mode is all (default), cli or browser.
-#   The release workflow runs the cli mode once and the browser mode once
+#   version defaults to "dev"; mode is all (default), gao (alias: cli) or
+#   browser. The two builds install different command names:
+#     asagao_<version>_<os>_<arch>  the browser build, command `asagao`
+#     gao_<version>_<os>_<arch>     the command-line build, command `gao`
+#                                   (render / lint / query, JavaScript
+#                                   included, no browser window)
+#   The release workflow runs the gao mode once and the browser mode once
 #   per platform on native runners, because the browser build is a CGO
 #   GUI binary and cannot be cross-compiled.
 set -eu
@@ -10,8 +16,9 @@ set -eu
 version="${1:-dev}"
 mode="${2:-all}"
 case "$mode" in
-all | cli | browser) ;;
-*) echo "unknown mode: $mode (expected all, cli or browser)" >&2; exit 2 ;;
+all | gao | browser) ;;
+cli) mode=gao ;;
+*) echo "unknown mode: $mode (expected all, gao or browser)" >&2; exit 2 ;;
 esac
 # A tag may contain '/' (e.g. release/v1.0.0) and still match the
 # workflow's v* trigger. Keep the original string for the embedded
@@ -21,7 +28,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
 targets="linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64"
-cmds="asagao"
+cmds="gao"
 
 rm -rf dist
 mkdir -p dist
@@ -47,16 +54,20 @@ if [ "$mode" != browser ]; then
 for target in $targets; do
 	os=${target%/*}
 	arch=${target#*/}
-	name="asagao_${filever}_${os}_${arch}"
+	name="gao_${filever}_${os}_${arch}"
 	ext=""
 	[ "$os" = windows ] && ext=".exe"
 
 	stage=$(mktemp -d)
 	for c in $cmds; do
 		echo "build $c ($os/$arch)"
+		# The gao build is cmd/asagao without the browser tag (so the
+		# browser window is a stub) but with JavaScript, packaged under
+		# the command name gao.
 		CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath \
+			-tags asagao_js \
 			-ldflags "-s -w -X main.version=$version" \
-			-o "$stage/$c$ext" "./cmd/$c"
+			-o "$stage/$c$ext" ./cmd/asagao
 	done
 	cp README.md README-ja.md LICENSE "$stage/"
 
@@ -70,12 +81,12 @@ done
 fi
 
 # The browser build of asagao (cmd/asagao with the browser tag) is a CGO GUI
-# binary, so unlike the CLI build it cannot be cross-compiled here; build it
-# for the host platform only and package it next to the CLI archives.
-if [ "$mode" != cli ]; then
+# binary, so unlike the gao build it cannot be cross-compiled here; build it
+# for the host platform only and package it next to the gao archives.
+if [ "$mode" != gao ]; then
 hostos=$(go env GOOS)
 hostarch=$(go env GOARCH)
-bname="asagao-browser_${filever}_${hostos}_${hostarch}"
+bname="asagao_${filever}_${hostos}_${hostarch}"
 bext=""
 [ "$hostos" = windows ] && bext=".exe"
 stage=$(mktemp -d)

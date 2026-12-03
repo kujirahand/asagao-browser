@@ -83,6 +83,32 @@ func TestRunUsageAndVersion(t *testing.T) {
 	}
 }
 
+func TestProgNameForGao(t *testing.T) {
+	old := prog
+	defer func() { prog = old }()
+	setProg("/usr/local/bin/gao")
+	if prog != "gao" {
+		t.Fatalf("setProg(gao) = %q", prog)
+	}
+	var out, errb bytes.Buffer
+	if code := run([]string{"version"}, &out, &errb); code != 0 || out.String() != "gao "+version+"\n" {
+		t.Errorf("gao version: code=%d out=%q", code, out.String())
+	}
+	out.Reset()
+	errb.Reset()
+	if code := run([]string{"help"}, &out, &errb); code != 0 || !strings.Contains(out.String(), "usage: gao") {
+		t.Errorf("gao help: code=%d out=%q", code, out.String())
+	}
+	setProg("C:\\tools\\gao.exe")
+	if prog != "gao" {
+		t.Errorf("setProg(gao.exe) = %q", prog)
+	}
+	setProg("/usr/bin/something-else")
+	if prog != "gao" {
+		t.Errorf("setProg(unknown) must keep the previous name, got %q", prog)
+	}
+}
+
 func TestRenderPipeline(t *testing.T) {
 	for _, tc := range []struct {
 		name string
