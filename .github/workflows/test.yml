@@ -63,3 +63,16 @@ jobs:
         run: go build -tags asagao_js ./...
       - name: Test with asagao_js
         run: go test -tags asagao_js ./...
+
+  debian-installer-arm64:
+    # Exercise the same 64-bit userland used by Raspberry Pi OS.
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install development dependencies
+        run: scripts/dev-install-debian.sh
+      - name: Check and build
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          just check
+          just build
