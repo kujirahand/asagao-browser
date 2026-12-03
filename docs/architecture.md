@@ -36,6 +36,8 @@ After layout, headers and footers are added to each page using the final count a
 
 The Gio browser records and caches page drawing operations in 256 pt bands. Each frame draws only bands intersecting the viewport at the final scroll position, then draws interactive controls over the page content.
 
+The textarea’s live value lives on the DOM node. The viewer writes edits on the script event loop, and layout snapshots the value when it builds the controls used by the viewer.
+
 ## Package responsibilities
 
 | Package | Responsibility |

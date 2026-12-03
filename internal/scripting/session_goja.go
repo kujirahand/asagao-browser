@@ -181,6 +181,10 @@ func (s *gojaSession) install() {
 		s.addClickHandler(o, n)
 		s.addDisclosureMembers(o, n)
 		s.addRangeMembers(o, n)
+		if n.Tag == "textarea" {
+			o.DefineAccessorProperty("value", vm.ToValue(n.TextareaValue), vm.ToValue(n.SetTextareaValue),
+				goja.FLAG_TRUE, goja.FLAG_TRUE)
+		}
 		s.addCanvasMembers(o, n)
 	})
 	s.installCanvas()

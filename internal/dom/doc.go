@@ -22,7 +22,32 @@ type Node struct {
 	// Line is the source line (1-based) of the element's start tag; a text
 	// node has the line of its parent. 0 means unknown, as for nodes the
 	// parser added or a script created.
-	Line int
+	Line          int
+	textareaValue *string
+}
+
+// TextareaValue returns the current value, defaulting to the textarea's child text.
+func (n *Node) TextareaValue() string {
+	if n.textareaValue != nil {
+		return *n.textareaValue
+	}
+	var value strings.Builder
+	for _, child := range n.Children {
+		if child.IsText() {
+			value.WriteString(child.Text)
+		}
+	}
+	return normalizeTextareaValue(value.String())
+}
+
+// SetTextareaValue updates the live value while preserving the default child text.
+func (n *Node) SetTextareaValue(value string) {
+	value = normalizeTextareaValue(value)
+	n.textareaValue = &value
+}
+
+func normalizeTextareaValue(value string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(value, "\r\n", "\n"), "\r", "\n")
 }
 
 // IsText reports whether n is a text node.

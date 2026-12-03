@@ -621,12 +621,16 @@ func (st *browserState) relayout() {
 	}
 	texts := map[*dom.Node]string{}
 	for _, cw := range st.widgets {
-		texts[cw.ctrl.Node] = cw.ed.Text()
+		if cw.ctrl.Kind != "textarea" {
+			texts[cw.ctrl.Node] = cw.ed.Text()
+		}
 	}
 	var doc *giobackend.Document
 	var err error
-	st.page.parsed.Session.Sync(func() { doc, err = renderer.Layout(st.page.parsed) })
-	st.jobsLaidOut = st.page.parsed.Session.JobsDone()
+	st.page.parsed.Session.Sync(func() {
+		doc, err = renderer.Layout(st.page.parsed)
+		st.jobsLaidOut = st.page.parsed.Session.JobsDone()
+	})
 	if err != nil {
 		fmt.Printf("RELAYOUT FAILED: %v\n", err)
 		return
@@ -907,6 +911,7 @@ func run(w *app.Window, first loadedPage) error {
 					}
 				}
 			}
+			st.pollEdits(gtx)
 			// checkbox / radio のクリック処理
 			st.pollChecks(gtx)
 			st.pollButtons(gtx)
@@ -963,7 +968,6 @@ func run(w *app.Window, first loadedPage) error {
 				}
 			}
 			st.pollSelects(gtx)
-			st.pollEdits(gtx)
 			for _, sw := range st.selects {
 				sw.vis = false
 			}

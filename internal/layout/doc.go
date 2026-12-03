@@ -339,6 +339,8 @@ type Control struct {
 	// Zero for controls that draw no text (and for hidden controls). The
 	// viewer aligns its live editors to this baseline.
 	Baseline float64
+	// TextareaValue is the full live value at layout time for a textarea.
+	TextareaValue string
 }
 
 // Target identifies an element or heading in page coordinates.

@@ -56,9 +56,8 @@ func buildControlWidgets(doc *giobackend.Document) []*controlWidget {
 			}
 			var init string
 			if c.Kind == "textarea" {
-				// 開始タグ直後の改行1つは HTML パーサーが取り除き済み
-				// （internal/form の送信側と同じ値になる）。
-				init = nodeText(c.Node)
+				init = c.TextareaValue
+				_, ed.ReadOnly = c.Node.Attr["readonly"]
 			} else {
 				init = c.Node.Attr["value"]
 			}
@@ -96,11 +95,24 @@ func (st *browserState) pollEdits(gtx layout.Context) {
 			if _, ok := ev.(widget.ChangeEvent); ok {
 				if v := w.ed.Text(); v != w.logged {
 					w.logged = v
+					if w.ctrl.Kind == "textarea" {
+						st.setTextareaValue(w.ctrl.Node, v)
+					}
 					fmt.Printf("EDIT name=%q value=%q\n", w.ctrl.Node.Attr["name"], v)
 				}
 			}
 		}
 	}
+}
+
+// setTextareaValue publishes a native edit on the script event loop.
+func (st *browserState) setTextareaValue(n *dom.Node, value string) {
+	set := func() { n.SetTextareaValue(value) }
+	if st.page.parsed != nil {
+		st.page.parsed.Session.Sync(set)
+		return
+	}
+	set()
 }
 
 // layoutControls は page 番号のページの入力部品を描きます。ページ座標系（pt）に
@@ -304,7 +316,7 @@ func editorMaterials(ops *op.Ops) (textM, selectM op.CallOp) {
 func (st *browserState) collectEdits() *form.Edits {
 	e := &form.Edits{Value: map[*dom.Node]string{}}
 	for _, w := range st.widgets {
-		if v := w.ed.Text(); v != w.init {
+		if v := w.ed.Text(); w.ctrl.Kind != "textarea" && v != w.init {
 			e.Value[w.ctrl.Node] = v
 		}
 	}

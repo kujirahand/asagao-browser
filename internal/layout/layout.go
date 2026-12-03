@@ -912,9 +912,8 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 			flushRun()
 			y = l.clearBlock(cs, y)
 			y = l.table(c, cs, x, y, cw)
-		case c.Tag == "canvas" && isBlockLevel(cs.Display):
-			// A block-level canvas is still a replaced element: it is
-			// drawn as an image, on a line of its own.
+		case (c.Tag == "canvas" || c.Tag == "textarea") && isBlockLevel(cs.Display):
+			// Keep the replaced element on a line of its own.
 			flushRun()
 			run = append(run, c)
 			flushRun()

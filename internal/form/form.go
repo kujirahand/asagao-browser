@@ -209,7 +209,7 @@ func appendControl(out []Entry, files map[int]*dom.Node, n, submitter *dom.Node,
 		}
 		v, ok := edits.value(n)
 		if !ok {
-			v = textareaValue(n)
+			v = n.TextareaValue()
 		}
 		out = append(out, Entry{name, v})
 		return appendDirname(out, n)
@@ -375,15 +375,6 @@ func inDisabledFieldset(n *dom.Node) bool {
 		}
 	}
 	return false
-}
-
-// textareaValue returns the textarea's child text. The HTML parser already
-// drops the single newline that may follow the start tag, so it is not
-// stripped a second time here.
-func textareaValue(n *dom.Node) string {
-	var sb strings.Builder
-	collectText(n, &sb)
-	return sb.String()
 }
 
 func collectText(n *dom.Node, sb *strings.Builder) {

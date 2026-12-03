@@ -1271,6 +1271,12 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 			}
 			continue
 		}
+		if c.Tag == "textarea" && isBlockLevel(cs.Display) {
+			flush()
+			run = append(run, c)
+			flush()
+			continue
+		}
 		if (!isBlockLevel(cs.Display) || c.Tag == "canvas") && !isFloated(c, cs) {
 			run = append(run, c)
 			continue

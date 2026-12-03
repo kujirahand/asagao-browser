@@ -137,3 +137,50 @@ document.getElementById("ren").addEventListener("click", function () {
 		t.Fatalf("empty request URL")
 	}
 }
+
+func TestTextareaClickReadsNativeEditAndDisplaysScriptResult(t *testing.T) {
+	page := filepath.Join(t.TempDir(), "textarea.html")
+	src := `<textarea id="code">initial</textarea>
+<button onclick="run()">Run</button>
+<textarea id="result" readonly style="display:none">default</textarea>
+<script>
+function run() {
+	const code = document.getElementById('code');
+	const result = document.getElementById('result');
+	result.value = code.value + '!';
+	result.style.display = 'block';
+}
+</script>`
+	if err := os.WriteFile(page, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lp := loadLocation(page, "", -1)
+	if lp.err != nil {
+		t.Fatal(lp.err)
+	}
+	defer lp.parsed.Session.Close()
+	if lp.cleanup != nil {
+		defer lp.cleanup()
+	}
+	st := &browserState{page: lp}
+	st.relayout()
+	code := widgetByKind(t, st, "textarea")
+	code.ed.SetText("edited")
+	st.setTextareaValue(code.ctrl.Node, code.ed.Text())
+	st.trySubmit(st.submits[0].ctrl.Node, image.Point{})
+	st.relayout()
+
+	if len(st.widgets) != 2 {
+		t.Fatalf("got %d textarea widgets after click, want 2", len(st.widgets))
+	}
+	if got := st.widgets[0].ed.Text(); got != "edited" {
+		t.Errorf("source editor = %q, want edited", got)
+	}
+	result := st.widgets[1]
+	if got := result.ed.Text(); got != "edited!" || !result.ed.ReadOnly {
+		t.Errorf("result editor = %q, readonly = %v, want edited!/true", got, result.ed.ReadOnly)
+	}
+	if got := nodeText(result.ctrl.Node); got != "default" {
+		t.Errorf("result child text = %q, want default", got)
+	}
+}

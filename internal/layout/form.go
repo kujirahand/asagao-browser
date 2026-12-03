@@ -121,17 +121,6 @@ func meterLevel(value, low, high, optimum float64) int {
 	return 1
 }
 
-// rawText is the direct text of n with line structure kept (textarea).
-func rawText(n *dom.Node) string {
-	var sb strings.Builder
-	for _, c := range n.Children {
-		if c.IsText() {
-			sb.WriteString(c.Text)
-		}
-	}
-	return strings.ReplaceAll(strings.ReplaceAll(sb.String(), "\r\n", "\n"), "\r", "\n")
-}
-
 // controlBox sizes the form control n, or returns nil for one that is not
 // drawn (input type=hidden). A CSS width or height overrides the default.
 func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
@@ -237,8 +226,9 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 	case "textarea":
 		c.kindName = "textarea"
 		c.kind = ctrlTextarea
-		c.lines = strings.Split(strings.TrimPrefix(rawText(n), "\n"), "\n")
-		if ph := n.Attr["placeholder"]; ph != "" && strings.TrimSpace(rawText(n)) == "" {
+		value := n.TextareaValue()
+		c.lines = strings.Split(value, "\n")
+		if ph := n.Attr["placeholder"]; ph != "" && strings.TrimSpace(value) == "" {
 			c.lines, c.hint = []string{ph}, true
 		}
 		rows := attrInt(n, "rows", 2)

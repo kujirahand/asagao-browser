@@ -62,7 +62,14 @@ func (st *browserState) submitRequest(btn *dom.Node, click image.Point) (netload
 	if btn.Tag == "input" && strings.EqualFold(strings.TrimSpace(btn.Attr["type"]), "image") {
 		edits.Click = map[*dom.Node]form.Point{btn: {X: click.X, Y: click.Y}}
 	}
-	sub, err := form.Build(doc, st.page.loc, f, btn, edits)
+	var sub form.Submission
+	var err error
+	build := func() { sub, err = form.Build(doc, st.page.loc, f, btn, edits) }
+	if st.page.parsed != nil {
+		st.page.parsed.Session.Sync(build)
+	} else {
+		build()
+	}
 	if err != nil {
 		if errors.Is(err, form.ErrDialog) {
 			return netload.Request{}, fmt.Errorf("%w: %v", errUnsupportedSubmit, err)
