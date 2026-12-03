@@ -89,6 +89,10 @@ func checkStructure(name string, data []byte) []Finding {
 	unmatchedCounts := make(map[string]int)
 	var unmatchedOrder []string
 
+	var doctypeFindings []Finding
+	seenDoctype, seenElementStart, seenHTMLStart := false, false, false
+	reportedBadName, reportedLate := false, false
+
 	var tableFindings []Finding
 	tableIndex := make(map[string]int)
 	recordTable := func(kind, subject, message string) {
@@ -113,9 +117,27 @@ func checkStructure(name string, data []byte) []Finding {
 		case html.ErrorToken:
 			goto done
 
+		case html.DoctypeToken:
+			doctypeName := z.Token().Data
+			seenDoctype = true
+			if doctypeName != "html" && !reportedBadName {
+				doctypeFindings = append(doctypeFindings, newFinding(name, SeverityWarning, "html-doctype",
+					fmt.Sprintf("the doctype name is %q, not \"html\"; browsers use quirks mode", doctypeName)))
+				reportedBadName = true
+			}
+			if seenElementStart && !reportedLate {
+				doctypeFindings = append(doctypeFindings, newFinding(name, SeverityWarning, "html-doctype",
+					"the doctype is not the first thing in the document and is ignored"))
+				reportedLate = true
+			}
+
 		case html.StartTagToken:
 			tag, _ := z.TagName()
 			name := string(tag)
+			seenElementStart = true
+			if name == "html" {
+				seenHTMLStart = true
+			}
 
 			// A second <form> while one is open is ignored by the
 			// parser, and a start tag for a, button or a heading
@@ -239,6 +261,7 @@ func checkStructure(name string, data []byte) []Finding {
 			}
 
 		case html.SelfClosingTagToken:
+			seenElementStart = true
 			continue
 
 		case html.EndTagToken:
@@ -304,5 +327,10 @@ done:
 		out = append(out, finding)
 	}
 	out = append(out, tableFindings...)
+	if !seenDoctype && seenHTMLStart {
+		out = append(out, newFinding(name, SeverityWarning, "html-doctype",
+			"the document has no doctype; without one, browsers use quirks mode"))
+	}
+	out = append(out, doctypeFindings...)
 	return out
 }
