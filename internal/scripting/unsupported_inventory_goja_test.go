@@ -26,9 +26,9 @@ var el = document.getElementById("a");
 var missing = [];
 function absent(label, v){ if (v !== undefined) missing.push(label + "=" + typeof v); }
 // document: every listed member is absent.
-["referrer","readyState","visibilityState","hidden","activeElement","forms","images","links","scripts","styleSheets","getElementsByClassName","getElementsByName","createDocumentFragment","createComment","createElementNS","write","writeln","hasFocus"].forEach(function(k){ absent("document."+k, document[k]); });
+["referrer","readyState","visibilityState","hidden","forms","images","links","scripts","styleSheets","getElementsByClassName","getElementsByName","createDocumentFragment","createComment","createElementNS","write","writeln"].forEach(function(k){ absent("document."+k, document[k]); });
 // Element / Node: every listed member is absent.
-["outerHTML","children","firstChild","lastChild","firstElementChild","lastElementChild","nextSibling","previousSibling","nextElementSibling","previousElementSibling","matches","closest","contains","cloneNode","replaceChild","replaceWith","append","prepend","before","after","getElementsByClassName","getAttributeNames","focus","blur","click","dispatchEvent"].forEach(function(k){ absent("el."+k, el[k]); });
+["outerHTML","children","firstChild","lastChild","firstElementChild","lastElementChild","nextSibling","previousSibling","nextElementSibling","previousElementSibling","matches","closest","contains","cloneNode","replaceChild","replaceWith","append","prepend","before","after","getElementsByClassName","getAttributeNames"].forEach(function(k){ absent("el."+k, el[k]); });
 // URLSearchParams.sort and XMLHttpRequest.upload are absent.
 absent("URLSearchParams.sort", new URLSearchParams().sort);
 absent("xhr.upload", new XMLHttpRequest().upload);

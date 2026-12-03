@@ -198,7 +198,7 @@ func loadRequest(loc string, req *netload.Request, mode netload.CacheMode, frag 
 	// Lay out on the session's loop goroutine, so a timer callback
 	// cannot mutate the DOM in the middle of the layout.
 	var doc *giobackend.Document
-	parsed.Session.Sync(func() { doc, err = renderer.Layout(parsed) })
+	parsed.Session.Sync(func() { doc, err = renderer.LayoutRecordingBoxes(parsed) })
 	if err != nil {
 		parsed.Session.Close()
 		if lp.cleanup != nil {
@@ -374,13 +374,21 @@ type browserState struct {
 	ranges         []*rangeWidget
 	rangeDrags     map[*dom.Node]*rangeDrag // ドラッグ状態。再レイアウトをまたいで残す
 	labels         []*labelClick
-	jobsLaidOut    int64
-	selects        []*selectWidget
-	open           *selectWidget // ドロップダウンが開いている select。無ければ nil
-	rows           []*optionRow  // 開いているドロップダウンの行
-	dismiss        *gesture.Click
-	toolbar        *toolbarState
-	scriptNavMu    sync.Mutex
+	// Generic element pointer input (Issue #286): one pass-through
+	// pointer area per page, the element boxes to hit-test against,
+	// the press in progress, and the element keyboard input goes to.
+	elemAreas   []*elemArea
+	elemBoxes   []giobackend.ElementBox
+	press       *pressState
+	focusNode   *dom.Node
+	keyTag      int
+	jobsLaidOut int64
+	selects     []*selectWidget
+	open        *selectWidget // ドロップダウンが開いている select。無ければ nil
+	rows        []*optionRow  // 開いているドロップダウンの行
+	dismiss     *gesture.Click
+	toolbar     *toolbarState
+	scriptNavMu sync.Mutex
 	// scriptNavReq is the latest navigation requested by a page script.
 	// A newer request supersedes an older one that has not run yet, as
 	// in a browser; it is consumed by the frame loop when no load is in
@@ -500,6 +508,7 @@ func (st *browserState) apply(lp loadedPage) {
 	}
 	st.page = lp
 	st.buttonFlashNode = nil
+	st.press = nil // a press never carries over to another document
 	gen := st.beginNavGeneration()
 	st.docSeq++
 	seq := st.docSeq
@@ -609,6 +618,12 @@ func (st *browserState) rebuild() {
 	st.ranges = buildRangeWidgets(st.page.doc, st.rangeDrags)
 	st.labels = buildLabelClicks(st.page.doc)
 	st.selects = buildSelectWidgets(st.page.doc)
+	st.elemAreas = st.buildElemAreas(st.page.doc)
+	st.elemBoxes = st.page.doc.ElementBoxes()
+	// st.press survives a rebuild on purpose: a press / release
+	// pair can straddle the relayout a mousedown handler causes,
+	// and the release still belongs to the press's element. It is
+	// cleared on navigation (apply) instead.
 	st.closeSelect()
 }
 
@@ -630,7 +645,7 @@ func (st *browserState) relayout() {
 	var doc *giobackend.Document
 	var err error
 	st.page.parsed.Session.Sync(func() {
-		doc, err = renderer.Layout(st.page.parsed)
+		doc, err = renderer.LayoutRecordingBoxes(st.page.parsed)
 		if err == nil {
 			st.page.doc = doc
 			st.page.clicks = buildLinkClicks(doc)
@@ -657,6 +672,8 @@ func (st *browserState) relayout() {
 		domVal := cw.logged
 		old.ed.ReadOnly = cw.ed.ReadOnly
 		cw.ed = old.ed
+		cw.wasFocused = old.wasFocused
+		cw.focusValue = old.focusValue
 		if domVal != old.logged {
 			cw.ed.SetText(domVal)
 			cw.logged = domVal
@@ -671,6 +688,17 @@ func (st *browserState) relayout() {
 // replace the values shown in those editors.
 func (st *browserState) updatePage(gtx layout.Context) {
 	st.pollEdits(gtx)
+	// While a pointer press is in flight, defer the relayout: a
+	// rebuild replaces the click widgets, and a gesture that loses
+	// its widget between press and release never reports the
+	// click. A generic mousedown dispatch (Issue #286) is itself a
+	// session job, so without this guard every press on a link or
+	// control would rebuild the page mid-gesture and eat the
+	// click. The relayout happens on the first frame after the
+	// release instead.
+	if st.press != nil {
+		return
+	}
 	if st.page.parsed != nil && st.page.parsed.Session.JobsDone() != st.jobsLaidOut {
 		st.relayout()
 	}
@@ -901,8 +929,16 @@ func run(w *app.Window, first loadedPage) error {
 					st.closeSelect()
 				}
 			}
-			// リンククリック処理
+			// 通常要素へのマウス配送と、スクリプトへのキー配送
+			// (Issue #286)。専用クリック経路（リンク・部品）より
+			// 先に処理する: mouseup が click より先に届くブラウザ
+			// の順序を保つため。frameActivated のリセットもここで
+			// 行い、汎用経路の記録が summary の判定に間に合うように
+			// する。
 			st.frameActivated = map[*dom.Node]bool{}
+			st.pollElements(gtx)
+			st.pollKeys(gtx)
+			// リンククリック処理
 			for _, c := range st.page.clicks {
 				for {
 					ev, ok := c.click.Update(gtx.Source)
@@ -1065,6 +1101,9 @@ func run(w *app.Window, first loadedPage) error {
 				st.layoutControls(gtx, shaper, i, textM, selectM)
 				originY := listOriginY + barPx + padPx
 				st.layoutSelects(gtx, shaper, i, k, padPx, originY, textM)
+				// 汎用要素エリアは最後に登録する（最前面）。PassOp で
+				// 下の専用ターゲットにもイベントが届く。
+				st.layoutElemAreas(gtx, i)
 				s.Pop()
 				return layout.Dimensions{Size: image.Pt(winW, pageH+pageGap)}
 			})

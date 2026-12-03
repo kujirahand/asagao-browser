@@ -687,9 +687,15 @@ asagao query [flags] -i input selector
 - **上限。** ビットマップの切り出しは 16,777,216 ピクセルまでです。空または上限を超える切り出しは `RangeError` で reject されます。破線の配列が 65,536 要素を超えると `RangeError` を投げます。破線の展開が 65,536 ステップに達した場合、ストロークの描画とヒット判定は行われません。
 - **未実装。** WebGL と WebGPU は使えません。
 
-### スクリプト: クリックハンドラー
+### スクリプト: イベント
 
-要素は `addEventListener` に加えて `onclick` 属性とプロパティに対応します。ハンドラーは `event` を受け取り、`this` は現在の要素を指します。`false` を返すと既定の動作を取り消します。各要素ではリスナーの後に `onclick` が実行されます。プロパティに代入すると属性より優先されます。
+`Event`、`CustomEvent`（`detail` 付き）、`UIEvent`、`MouseEvent`（`clientX` / `clientY`、`screenX` / `screenY`、`button`、`buttons`、修飾キー、`detail`）、`KeyboardEvent`（`key`、`code`、`keyCode` / `which`、`repeat`、修飾キー）、`FocusEvent`（`relatedTarget`）、`InputEvent`（`data`、`inputType`）のコンストラクタが実装されており、`instanceof` と位相定数（`NONE`、`CAPTURING_PHASE`、`AT_TARGET`、`BUBBLING_PHASE`）が動作します。`PointerEvent`、`TouchEvent`、`WheelEvent` は未実装です。
+
+`addEventListener` の第3引数には真偽値、または `capture` と `once` を持つオプションオブジェクトを指定できます。配送はキャプチャ→ターゲット→バブルの順に進み、`eventPhase` と `currentTarget` が設定され、`stopPropagation()`、`stopImmediatePropagation()`、`preventDefault()` がブラウザと同様に動作します。`element.dispatchEvent(event)`（`document` と `window` でも可）は、イベントがキャンセルされた場合に `false` を返し、`Event` でない引数や配送中のイベントに対しては `TypeError` を投げます。インラインハンドラー（`onclick`、`oninput`、`onchange`、`onsubmit` の属性とプロパティ）はバブルフェーズで、同じノードの `addEventListener` リスナーの後に実行されます。ハンドラーは `event` を受け取り、`this` は現在の要素を指し、`false` を返すと既定の動作を取り消し、プロパティへの代入は属性より優先されます。
+
+`element.click()` は、無効化された部品では何もせず、`label` ではラベル対象の部品へ転送し、チェックボックスやラジオボタンでは（クリックがキャンセルされなければ）チェック状態を反転させてから `input` と `change` を発火します。`element.focus()` と `element.blur()` はスクリプト側のフォーカスを移動します。旧要素には `blur` と `focusout`、新要素には `focus` と `focusin` が発火し、それぞれ `relatedTarget` に相手の要素が入ります。`document.activeElement` はフォーカス中の要素（何もフォーカスされていない場合や、フォーカス中の要素がツリーから外れた場合は `body`）で、`document.hasFocus()` は要素がフォーカスされているかどうかを返します。
+
+ビューアでは、任意の要素上でポインタを押して離すと `mousedown`、`mouseup` が配送され、押した要素と離した要素が同じ場合は `click` も配送されます（`clientX` / `clientY` はページ座標）。フォーカスは `mousedown` のときに最も近いフォーカス可能な祖先へ移動しますが、リスナーがキャンセルした場合は移動しません。独自のクリック処理を持つ要素（リンク、フォーム部品、`label`、`summary`、`select`、range スライダー、テキストエディタ）は従来どおりの専用動作を保ちます。キーはフォーカス中の要素へ `keydown` / `keyup` として `key`、`code`、修飾キーの状態とともに配送されます。テキストエディタ（ページ内の部品やアドレスバー）がフォーカス中は、キーはテキスト編集に使われ転送されません。ページ内のテキスト部品がエディタのフォーカスを得たり失ったりすると `focus` / `blur` が発火し、フォーカス中に値が編集されていた場合はフォーカスを失うときに `change` も発火します。ブラウザ側のショートカット（Alt+矢印、Ctrl/Cmd+R、F5、Esc）はビューアが処理し、ページへは転送されません。
 
 ### スクリプト: WebSocket（任意のビルドタグ）
 

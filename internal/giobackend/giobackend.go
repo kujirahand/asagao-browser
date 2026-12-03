@@ -94,6 +94,9 @@ type Document struct {
 	// Session は文書のスクリプト環境です（Parsed.Session と同じもの）。
 	// ページの生存期間だけ生きるので、遷移で破棄するときに Close します。
 	Session *scripting.Session
+	// boxes は LayoutRecordingBoxes が記録した要素のボーダー
+	// ボックス（連続レイアウト座標）です。ElementBoxes が使います。
+	boxes map[*dom.Node]layout.BoxGeometry
 }
 
 // Parsed はパースとスクリプト実行を終えた文書です。Layout は DOM を変えないので、
@@ -401,6 +404,29 @@ func (r *Renderer) Layout(p *Parsed) (*Document, error) {
 			}
 		}
 	}
+	return out, nil
+}
+
+// LayoutRecordingBoxes is Layout plus one extra layout pass that
+// records every element's border box into the returned Document
+// (see ElementBoxes). The viewer's hit testing needs real border
+// boxes — including padding and border areas, which no drawing
+// item traces back to the element — while the conversion paths do
+// not, so the extra pass is opt-in here rather than in Layout.
+func (r *Renderer) LayoutRecordingBoxes(p *Parsed) (*Document, error) {
+	out, err := r.Layout(p)
+	if err != nil {
+		return nil, err
+	}
+	fonts, err := r.fontSet()
+	if err != nil {
+		return nil, err
+	}
+	boxes := make(map[*dom.Node]layout.BoxGeometry)
+	if _, _, err := layoutPageWithBoxes(p.Doc, p.BaseDir, fonts, true, boxes); err != nil {
+		return nil, err
+	}
+	out.boxes = boxes
 	return out, nil
 }
 
