@@ -1422,6 +1422,15 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 	if l.err != nil {
 		return 0, 0
 	}
+	// A replaced element or form control sizes by its own intrinsic
+	// box, not by its children: a button's label or a select's options
+	// are the control's content, not separate content (Issue #288).
+	if isReplacedItem(n.Tag) {
+		if w, _, ok := l.replacedSize(n, st, cw); ok {
+			return w, w
+		}
+		return 0, 0
+	}
 	sum := st.Display == "table-row" || isFlexDisplay(st.Display)
 	var run []*dom.Node
 	add := func(a, b float64) {
