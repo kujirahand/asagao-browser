@@ -488,6 +488,20 @@ asagao lint [-format text|json] [-strict] input...
 - **終了コード。** error が無ければ `0`、error が 1 件でもあれば `1`、`-strict` のときは warning が 1 件でもあれば `1` です。引数エラー（入力なし、未知のフラグ、不正な `-format`）は `2` です。
 - **MVP の範囲。** 位置情報は付きません（`line` と `col` は常に 0 で、不明を表します）。JavaScript は実行しません（スクリプト実行後ではなく、書かれたままのページを調べます）。SARIF 出力は未対応です。設定ファイルや、ID の重複のような構造チェックも未実装です。
 
+### 要素の抽出（`asagao query`）
+
+```
+asagao query [flags] selector [input]
+asagao query [flags] -i input selector
+```
+
+`asagao query "#id" -i a.html -o a.json` は、CSS セレクタに一致する要素を JSON で出力します。ページのレイアウトをデバッグするための機能です。ページの読み込みは `asagao render` とまったく同じ（ローカルファイルまたは `http`/`https` URL、クッキーと HTTP キャッシュを含む）で、JavaScript を実行して落ち着いてから（`-nojs` または `-js=false` で無効化。JavaScript には `asagao_js` ビルドタグが必要）レイアウトも行うため、結果は表示される状態のページを反映します。セレクタは `querySelector` と同じ文法（タグ、`.class`、`#id`、属性セレクタ、コンビネータ、`:first-child` など、`:not()`、カンマ区切りのリスト）で、対応していない・不正なセレクタは引数エラーになります。
+
+- **出力。** `{"selector":..., "input":..., "count":N, "matches":[...]}` を標準出力、または `-o` のファイルへ。各 match は `index`、`tag`、`id`、`class`、`attributes`（全属性）、`text`（子孫テキスト。空白は圧縮し 500 文字で切り捨て）、`html`（outer HTML。4000 文字で切り捨て、その際は `htmlTruncated` が付く）、`line`（開始タグの元の行番号。スクリプトが作った要素は 0）、`path`（要素パス。例: `/html/body/div[1]/p[2]`）を持ちます。
+- **box。** `box` はレイアウトがその要素に与えた矩形で、その要素または子孫に辿れる描画アイテムの和集合です。`{"page":0, "x":..., "y":..., "width":..., "height":...}`（単位はポイント）。レイアウトがアイテムを生まなかった要素（`display:none` など）では `null` になります。テキストアイテムの幅は文字列の送り幅なので、テキストだけで決まる box は近似です。
+- **フラグ。** `-i` 入力（位置引数の代わり）、`-o` 出力（`-` は標準出力）、`-js` / `-nojs`、`-timeout` と `-settle`（`asagao render` と同じ落ち着き判定）。
+- **終了コード。** セレクタが 1 件以上に一致すれば `0`、一致がなければ `1`（JSON レポートは出力されます）、引数エラー（入力なし、不正なセレクタ、読めない入力）は `2`。
+
 ### ライブラリ（`html2pdf.Options`）
 
 | フィールド | 型 | 意味 |

@@ -76,7 +76,8 @@ go build -tags 'novulkan browser' -o asagao ./cmd/asagao
 
 これで単一の `asagao` コマンドができます。サブコマンドは
 `asagao browser`（ビューアのウィンドウ）、`asagao render`（ヘッドレス
-描画と PDF 変換）、`asagao lint`（互換性チェック）の3つです。
+描画と PDF 変換）、`asagao lint`（互換性チェック）、`asagao query`
+（CSS セレクタに一致する要素を JSON で抽出）の4つです。
 
 `novulkan` タグを付けると Vulkan ヘッダーなしでビルドでき、
 代わりに OpenGL で描画します。`browser` タグは GUI 本体の印です。

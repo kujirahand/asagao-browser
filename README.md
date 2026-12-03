@@ -77,9 +77,10 @@ Requirements:
 go build -tags 'novulkan browser' -o asagao ./cmd/asagao
 ```
 
-This builds the single `asagao` command, which has three subcommands:
+This builds the single `asagao` command, which has four subcommands:
 `asagao browser` (the viewer window), `asagao render` (headless
-rendering and PDF conversion) and `asagao lint` (compatibility check).
+rendering and PDF conversion), `asagao lint` (compatibility check)
+and `asagao query` (extract elements matching a CSS selector, as JSON).
 
 The `novulkan` tag builds without the Vulkan headers and uses the
 OpenGL renderer instead. The `browser` tag selects the GUI code: it is

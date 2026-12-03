@@ -28,6 +28,7 @@ func TestRoute(t *testing.T) {
 		{[]string{"-version"}, actVersion, nil},
 		{[]string{"--version"}, actVersion, nil},
 		{[]string{"lint", "-strict", "a.html"}, actLint, []string{"-strict", "a.html"}},
+		{[]string{"query", "#id", "-i", "a.html"}, actQuery, []string{"#id", "-i", "a.html"}},
 		{[]string{"render", "-o", "x.png", "a.html"}, actRender, []string{"-o", "x.png", "a.html"}},
 		{[]string{"browser"}, actBrowser, []string{}},
 		{[]string{"browser", "a.html"}, actBrowser, []string{"a.html"}},
