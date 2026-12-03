@@ -16,8 +16,19 @@ just check            # runs vet, test, and the dependency check
 just make             # downloads IPAex fonts if needed, then builds the asagao command
 just build            # builds the JavaScript-enabled asagao command as bin/asagao
 just build_nojs       # builds the asagao command without JavaScript as bin/asagao
+just test-html5lib    # runs the html5lib-tests conformance suites (not part of test or check)
 just vet-browser      # vets the browser build (requires GUI platform libraries)
 just fonts            # downloads IPAex fonts into fonts/ if they are not already present
 just release-binaries v0.1.0 # builds release archives for the specified version
 just clean            # removes generated files from out/ and dist/
+```
+
+## html5lib-tests
+
+`just test-html5lib` runs the [html5lib-tests](https://github.com/html5lib/html5lib-tests) suites vendored in `testdata/html5lib` (tree construction and tokenizer). It is guarded by the `html5lib` build tag, so `go test ./...` and `just check` never run it. It runs three tests: tree construction (the x/net/html tree that `internal/dom` parses with, dumped in the html5lib format), lint (whether `lint.CheckHTML` reports findings exactly when a case lists parse errors; it does not reproduce `#document-fragment` or `#script-on`, and always passes the input to `CheckHTML` as a whole document), and the tokenizer (x/net's `Tokenizer`; the `errors` field is not compared).
+
+Known failures are listed in `internal/html5libtest/baseline.txt`, one `<kind>:<file>#<index> <class>` per line. A run passes only when the actual failures match the baseline exactly, so both new failures and fixed-but-still-listed cases fail the test. After an intended change, regenerate the baseline and review the diff:
+
+```sh
+UPDATE_BASELINE=1 just test-html5lib
 ```
