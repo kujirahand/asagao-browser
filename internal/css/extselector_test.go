@@ -51,7 +51,7 @@ func TestCompileSelectorExtended(t *testing.T) {
 			t.Errorf("%q: got %d, want %d", sel, got, want)
 		}
 	}
-	for _, bad := range []string{"", "a >", "> a", "a::before", "a:hover", "a[", "p:nth-child(2)"} {
+	for _, bad := range []string{"", "a >", "> a", "a::before", "a:hover", "a[", "p:nth-child(foo)"} {
 		if _, ok := CompileSelector(bad); ok {
 			t.Errorf("%q accepted", bad)
 		}

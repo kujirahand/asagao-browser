@@ -1,6 +1,7 @@
 package css
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/kujirahand/html2pdf-go/internal/dom"
@@ -23,6 +24,7 @@ type attrSel struct {
 type pseudoSel struct {
 	name string
 	not  []extCompound // arguments of :not()
+	a, b int64         // coefficients for the :nth-*() family
 }
 
 type extCompound struct {
@@ -216,20 +218,33 @@ func parseExtCompound(s string) (extCompound, bool) {
 			p := pseudoSel{name: name}
 			if j < len(s) && s[j] == '(' {
 				end := matchClose(s, j, '(', ')')
-				if end < 0 || name != "not" {
+				if end < 0 {
 					return c, false
 				}
-				for _, arg := range splitTop(s[j+1:end], ',') {
-					ac, ok := parseExtCompound(strings.TrimSpace(arg))
+				args := s[j+1 : end]
+				switch name {
+				case "not":
+					for _, arg := range splitTop(args, ',') {
+						ac, ok := parseExtCompound(strings.TrimSpace(arg))
+						if !ok {
+							return c, false
+						}
+						p.not = append(p.not, ac)
+					}
+				case "nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type":
+					var ok bool
+					p.a, p.b, ok = parseAnPlusB(args)
 					if !ok {
 						return c, false
 					}
-					p.not = append(p.not, ac)
+				default:
+					return c, false
 				}
 				j = end + 1
 			} else {
 				switch name {
-				case "first-child", "last-child", "only-child", "root":
+				case "first-child", "last-child", "only-child", "root",
+					"first-of-type", "last-of-type", "only-of-type", "empty":
 				default:
 					return c, false
 				}
@@ -359,14 +374,77 @@ func (a attrSel) matches(n *dom.Node) bool {
 	return false
 }
 
-// elementIndex returns n's index among its parent's element children, and their count.
-func elementIndex(n *dom.Node) (idx, count int) {
+// parseAnPlusB parses the CSS <An+B> microsyntax, without the optional
+// "of <selector-list>" clause. Inside the coefficient, whitespace is invalid.
+func parseAnPlusB(s string) (a, b int64, ok bool) {
+	const whitespace = " \t\n\r\f"
+	s = strings.ToLower(strings.Trim(s, whitespace))
+	switch s {
+	case "odd":
+		return 2, 1, true
+	case "even":
+		return 2, 0, true
+	}
+	i := strings.IndexByte(s, 'n')
+	if i < 0 {
+		b, err := strconv.ParseInt(s, 10, 64)
+		return 0, b, err == nil
+	}
+	switch coef := s[:i]; coef {
+	case "", "+":
+		a = 1
+	case "-":
+		a = -1
+	default:
+		var err error
+		a, err = strconv.ParseInt(coef, 10, 64)
+		if err != nil {
+			return 0, 0, false
+		}
+	}
+	rest := strings.TrimLeft(s[i+1:], whitespace)
+	if rest == "" {
+		return a, 0, true
+	}
+	sign := rest[0]
+	if sign != '+' && sign != '-' {
+		return 0, 0, false
+	}
+	digits := strings.TrimLeft(rest[1:], whitespace)
+	if digits == "" || digits[0] < '0' || digits[0] > '9' {
+		return 0, 0, false
+	}
+	b, err := strconv.ParseInt(string(sign)+digits, 10, 64)
+	return a, b, err == nil
+}
+
+// matchesNth reports whether the 1-based index is a*n+b for an integer n >= 0.
+func matchesNth(index int, a, b int64) bool {
+	i := int64(index)
+	if i <= 0 {
+		return false
+	}
+	switch {
+	case a == 0:
+		return i == b
+	case a > 0:
+		// Subtract as unsigned after checking order: the difference can
+		// exceed MaxInt64 even though both operands fit in int64.
+		return i >= b && (uint64(i)-uint64(b))%uint64(a) == 0
+	default:
+		return i <= b && (uint64(b)-uint64(i))%(0-uint64(a)) == 0
+	}
+}
+
+// elementIndex returns n's zero-based sibling index and count, optionally
+// considering only elements with the same tag.
+func elementIndex(n *dom.Node, ofType bool) (idx, count int) {
 	if n.Parent == nil {
 		return 0, 1
 	}
 	idx = -1
 	for _, c := range n.Parent.Children {
-		if c.IsText() {
+		if c.IsText() || ofType && c.Tag != n.Tag {
 			continue
 		}
 		if c == n {
@@ -381,15 +459,28 @@ func (p pseudoSel) matches(n *dom.Node) bool {
 	switch p.name {
 	case "root":
 		return n.Parent == nil
-	case "first-child":
-		i, _ := elementIndex(n)
+	case "first-child", "first-of-type":
+		i, _ := elementIndex(n, p.name == "first-of-type")
 		return i == 0
-	case "last-child":
-		i, c := elementIndex(n)
-		return i == c-1
-	case "only-child":
-		_, c := elementIndex(n)
-		return c == 1
+	case "last-child", "last-of-type":
+		i, count := elementIndex(n, p.name == "last-of-type")
+		return i >= 0 && i == count-1
+	case "only-child", "only-of-type":
+		i, count := elementIndex(n, p.name == "only-of-type")
+		return i == 0 && count == 1
+	case "nth-child", "nth-of-type":
+		i, _ := elementIndex(n, p.name == "nth-of-type")
+		return matchesNth(i+1, p.a, p.b)
+	case "nth-last-child", "nth-last-of-type":
+		i, count := elementIndex(n, p.name == "nth-last-of-type")
+		return i >= 0 && matchesNth(count-i, p.a, p.b)
+	case "empty":
+		for _, c := range n.Children {
+			if !c.IsText() || strings.Trim(c.Text, " \t\n\r\f") != "" {
+				return false
+			}
+		}
+		return true
 	case "not":
 		for _, a := range p.not {
 			if a.matches(n) {

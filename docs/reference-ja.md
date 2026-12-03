@@ -242,16 +242,18 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | セレクタリスト（カンマ） | `h1, h2, .title` |
 | 属性セレクタ: 存在、`=`、`~=`、`\|=`、`^=`、`$=`、`*=`（任意の `i` / `s` フラグ付き） | `[type]`, `[type=text]`, `[title~="a b"]`, `[lang\|=en]`, `[href$=".pdf" i]` |
 | 子・隣接兄弟・一般兄弟コンビネータ | `ul > li`, `h1 + p`, `h1 ~ p` |
-| 構造擬似クラス | `:root`, `:first-child`, `:last-child`, `:only-child` |
+| 構造擬似クラス | `:root`, `:first-child`, `:last-child`, `:only-child`, `:nth-child()`, `:nth-last-child()`, `:nth-of-type()`, `:nth-last-of-type()`, `:first-of-type`, `:last-of-type`, `:only-of-type`, `:empty` |
 | 否定 | `:not(.a)`, `:not(.a, #b)`（複合セレクタのみ） |
 
 | 対応しないもの | 例 |
 |---|---|
 | 動的擬似クラス（解釈はするが一致しない） | `:hover`, `:focus`, `:active`, `:visited` |
-| その他の擬似クラス | `:nth-child()`, `:last-of-type`, `:is()`, `:where()`, `:has()` |
+| その他の擬似クラス | `:is()`, `:where()`, `:has()` |
 | 擬似要素 | `::before`, `::after`, `::placeholder` |
 
 未対応の構文を使うセレクタ、空の断片（`#`、`div#`、`a..b`）を含むセレクタ、不正な形（閉じていない `[`、先頭や末尾の結合子）のセレクタは**無効**となり、どの要素にもマッチしません。無効なセレクタはエラーにならず、カンマ区切りの他のセレクタやルールの残りは有効なままです。スタイルシートと `querySelector` は同じセレクタエンジンを使います。
+
+nth 系の擬似クラスは要素を 1 から数え、テキストとコメントは数えません。`-of-type` 系は同じタグ名の兄弟要素のみを数えます。`an+b`（例: `2n+1`、`-n+3`）、整数、`odd`、`even` に対応します。オプションの `of <selector-list>` 句には対応していません。`:empty` は Selectors Level 4 に従い、コメントと空白文字（スペース、タブ、LF、CR、フォームフィード）だけのテキストを無視します。空白だけのテキストも内容として扱うブラウザがあります。
 
 ## 5. カスケード
 
@@ -464,7 +466,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 - 表: `border-collapse`、`border-spacing`、`cellspacing` / `cellpadding`、セルの `vertical-align`、`table-layout`、セルの `border-radius`。
 - リスト: `list-style`、`list-style-type`、`ol` の `start`、独自マーカー。
 - 背景: `radial-gradient`、`conic-gradient`、および repeating 系のグラデーション、`linear-gradient` への `background-size` / `background-position` / `background-repeat` の適用、背景レイヤーの複数指定、`background-attachment`、`background-clip`、`background-origin`、`background-repeat` の `space` と `round`、`background-position` の端からのオフセット形式（`right 10px bottom 20px`）、インライン要素の背景画像。
-- セレクタとルール: 動的擬似クラス（`:hover` などは一致しません）、`:root`・`:first-child`・`:last-child`・`:only-child`・`:not()` 以外の擬似クラス、擬似要素、`@import`、`@page` のセレクタとマージンボックス（`:left`、`:right`、`:first`、`@top-center` など）、`@font-face`、`!important` による優先、`inherit` / `initial`。width と orientation 以外のメディア特徴と height 系の特徴は一致しません。
+- セレクタとルール: 動的擬似クラス（`:hover` などは一致しません）、未対応の擬似クラス（「4. CSS セレクタ」を参照）、擬似要素、`@import`、`@page` のセレクタとマージンボックス（`:left`、`:right`、`:first`、`@top-center` など）、`@font-face`、`!important` による優先、`inherit` / `initial`。width と orientation 以外のメディア特徴と height 系の特徴は一致しません。
 - その他: リモート CSS、リモートのフレーム、リモート画像、SVG、フォーム、JavaScript。
 
 ## 11. 変換オプション
