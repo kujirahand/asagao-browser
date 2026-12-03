@@ -81,3 +81,38 @@ func TestVerticalAlignTopBottom(t *testing.T) {
 		t.Errorf("bottom rise = %v, want < 0", bottom)
 	}
 }
+
+func TestRubyVerticalAlignSingleShift(t *testing.T) {
+	// The ruby's own shift must apply once, not once on the ruby cell
+	// and again on its base cells: super at 20pt raises the base by 7pt.
+	items := textItems(layoutTable(t, `<p style="font-size: 20pt">Plain<ruby style="vertical-align: super">漢字<rt>かんじ</rt></ruby></p>`, Options{}))
+	plain := findItemText(t, items, "Plain")
+	base := findItemText(t, items, "漢字")
+	if got := plain.Y - base.Y; math.Abs(got-7) > 0.6 {
+		t.Errorf("ruby base rise = %v, want about 7 (single super shift)", got)
+	}
+}
+
+func TestImageVerticalAlignMiddle(t *testing.T) {
+	// A 40x40px image is a 30pt box. middle puts its midpoint half an
+	// x-height (0.25 * 20pt parent font) above the baseline, so the
+	// image sits 0.25*20 - 30/2 = -10pt relative to a baseline image:
+	// its top edge is 10pt lower.
+	uri := testPNGDataURI(t, 40, 40)
+	yOf := func(style string) float64 {
+		items := imageItems(run(t, `<body><p style="font-size: 20pt">x <img src="`+uri+`" style="`+style+`"></p></body>`))
+		if len(items) != 1 {
+			t.Fatalf("got %d image items, want 1", len(items))
+		}
+		return items[0].Y
+	}
+	if got := yOf("vertical-align: middle") - yOf(""); math.Abs(got-10) > 0.01 {
+		t.Errorf("middle image top moved by %v, want +10 (lowered)", got)
+	}
+	// text-top aligns the image top with the parent font's top. The
+	// image (30pt) is taller than the parent ascent, so its top edge
+	// moves down from the baseline placement.
+	if got := yOf("vertical-align: text-top") - yOf(""); got <= 0.1 {
+		t.Errorf("text-top image top moved by %v, want > 0 (lowered to the parent top)", got)
+	}
+}
