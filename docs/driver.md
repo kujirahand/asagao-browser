@@ -106,7 +106,8 @@ Errors thrown to the script are JavaScript `Error` objects whose
   page's own scripts write to `input.value` are exactly what a later
   submission sends, and `sendKeys` writes to the same place.
 - `alert` / `confirm` / `prompt` keep the page engine's fixed
-  behaviour; there is no `switchTo().alert()`. Frames, multiple
+  behaviour (alerts are only logged, `confirm` returns `false`,
+  `prompt` returns `null`); there is no `switchTo().alert()`. Frames, multiple
   windows and tabs are not supported; `target=_blank` links are
   followed in the same tab when they navigate at all.
 - One process hosts one profile at a time: the script HTTP client
