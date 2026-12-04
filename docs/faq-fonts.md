@@ -12,6 +12,29 @@ Families are resolved against the fonts installed on the machine.
 With no specification at all, a Japanese font is auto-detected, so
 plain Japanese documents work out of the box.
 
+## Configure browser fonts
+
+The browser reads `~/.config/asagao-browser/config.toml` at startup.
+Create the file with installed family names:
+
+```toml
+[fonts]
+default = "Hiragino Sans"
+sans-serif = "Hiragino Sans"
+monospace = "Osaka-Mono"
+```
+
+`default` applies when a page does not specify a family. The other keys map
+CSS generic families. Supported keys are `serif`, `sans-serif`, `monospace`,
+`cursive`, `fantasy`, `system-ui`, `ui-serif`, `ui-sans-serif`,
+`ui-monospace`, and `ui-rounded`. CSS family lists are resolved in order, so
+an installed explicitly named family takes precedence over a later generic.
+Missing or empty mappings use automatic selection. Unavailable font names and
+invalid configuration are reported on standard error and use automatic
+selection. Restart the browser after editing the file. Browser page display
+and PDF/PNG saving use these settings. Command-line rendering and the Go
+library do not read this browser configuration.
+
 ## Point at a folder of fonts
 
 ```sh

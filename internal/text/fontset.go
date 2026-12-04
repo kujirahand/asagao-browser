@@ -19,6 +19,7 @@ var genericFamilies = map[string]bool{
 // FontSet resolves CSS font-family lists to faces, falling back to the base slots.
 type FontSet struct {
 	Regular, Bold, Italic, BoldItalic *Face
+	generic                           map[string]string
 
 	dirs []string // directories searched by name; empty means the defaults
 
@@ -48,6 +49,27 @@ type FontSet struct {
 	monoMu   sync.Mutex
 	monoDone [4]bool // cached per weight and slant
 	mono     [4]*Face
+}
+
+// SetGenericFamilies assigns installed font families to CSS generic families.
+// It must be called before the FontSet is used. Unavailable names are returned.
+func (s *FontSet) SetGenericFamilies(families map[string]string) []string {
+	s.generic = make(map[string]string, len(families))
+	var missing []string
+	for generic, name := range families {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		fam := s.lookup(strings.ToLower(name))
+		if fam == nil || s.load(fam.path(false, false)) == nil {
+			missing = append(missing, name)
+			continue
+		}
+		s.generic[generic] = name
+	}
+	sort.Strings(missing)
+	return missing
 }
 
 type useKey struct {
@@ -212,8 +234,14 @@ func (s *FontSet) FallbackFor(face *Face, r rune, bold bool) *Face {
 // such as serif are skipped. If none match it returns the base face for
 // the requested style.
 func (s *FontSet) FaceFor(families []string, bold, italic bool) *Face {
+	if len(families) == 0 && s.generic["default"] != "" {
+		families = []string{s.generic["default"]}
+	}
 	for _, name := range families {
 		key := strings.ToLower(strings.TrimSpace(name))
+		if configured := s.generic[key]; configured != "" {
+			key = strings.ToLower(configured)
+		}
 		if key == "monospace" {
 			if f := s.monospace(bold, italic); f != nil {
 				return s.report(key, bold, italic, f)

@@ -8,7 +8,6 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/form"
-	"github.com/kujirahand/asagao-browser/internal/text"
 )
 
 // ctrlKind classifies a form control for sizing and drawing.
@@ -158,7 +157,7 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 			if v, ok := n.Attr["value"]; ok && typ != "image" {
 				c.label = v
 			}
-			c.w, c.h = face.Measure(c.label, fs)+16, fieldH
+			c.w, c.h = l.measureString(st, c.label)+16, fieldH
 		case "range":
 			c.kind = ctrlRange
 			sp := form.RangeSpecOf(n)
@@ -181,12 +180,12 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 		c.kindName = "button"
 		c.kind = ctrlButton
 		c.label = nodeText(n)
-		c.w, c.h = face.Measure(c.label, fs)+16, fieldH
+		c.w, c.h = l.measureString(st, c.label)+16, fieldH
 	case "select":
 		c.kindName = "select"
 		c.kind = ctrlSelect
 		c.label = selectedOption(n)
-		c.w, c.h = face.Measure(c.label, fs)+24, fieldH
+		c.w, c.h = l.measureString(st, c.label)+24, fieldH
 	case "progress":
 		c.kindName = "progress"
 		c.kind = ctrlProgress
@@ -268,18 +267,6 @@ func selectedOption(n *dom.Node) string {
 	return ""
 }
 
-// clipText cuts s so that it fits in maxW.
-func clipText(face *text.Face, size float64, s string, maxW float64) string {
-	var w float64
-	for i, r := range s {
-		w += face.Advance(r, size)
-		if w > maxW {
-			return s[:i]
-		}
-	}
-	return s
-}
-
 // emitDisclosureMarker draws the <summary> marker of details in the left
 // padding zone: a downward arrow when it is open, a right-pointing one when
 // closed. (cx, cy) is the left edge and vertical center of the first line.
@@ -315,12 +302,32 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 		textColor = ctrlHintColor
 	}
 	label := func(s string, tx, baseline, maxW float64) {
-		s = clipText(face, fs, s, maxW)
-		if strings.TrimSpace(s) == "" {
-			return
+		var runes []rune
+		var width float64
+		for _, r := range s {
+			advance := l.faceForRune(st, r).Measure(string(r), fs)
+			if width+advance > maxW {
+				break
+			}
+			runes = append(runes, r)
+			width += advance
 		}
-		l.emit(prim{kind: pText, x: tx, y: baseline, text: s, size: fs, bold: st.Bold(), italic: st.Italic(),
-			face: face, color: textColor, node: c.node})
+		for i := 0; i < len(runes); {
+			runFace := l.faceForRune(st, runes[i])
+			j := i
+			var runWidth float64
+			for j < len(runes) && l.faceForRune(st, runes[j]) == runFace {
+				runWidth += runFace.Measure(string(runes[j]), fs)
+				j++
+			}
+			run := string(runes[i:j])
+			if strings.TrimSpace(run) != "" {
+				l.emit(prim{kind: pText, x: tx, y: baseline, text: run, size: fs, bold: st.Bold(), italic: st.Italic(),
+					face: runFace, color: textColor, node: c.node})
+			}
+			tx += runWidth
+			i = j
+		}
 	}
 	asc, desc := face.LineAscent(fs), face.LineDescent(fs)
 	middle := y + h/2 + (asc-desc)/2
@@ -379,7 +386,7 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 		}
 	case ctrlButton:
 		frame(st.BackgroundColor)
-		tw := face.Measure(c.label, fs)
+		tw := l.measureString(st, c.label)
 		maxW := max(0, w-2*ctrlPadX)
 		if tw > maxW {
 			label(c.label, x+ctrlPadX, middle, maxW)
