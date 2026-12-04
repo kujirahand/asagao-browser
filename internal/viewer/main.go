@@ -113,6 +113,8 @@ type loadedPage struct {
 	linkDir    string   // directory a local page's <base href> points at, "" for fileDir
 	cleanup    func()
 	loc        string // canonical location (URL or absolute file path)
+	source     string // raw text source of the page (empty for binary responses)
+	hasSource  bool   // whether source holds text for this page
 	frag       string // fragment to jump to after loading, "" for none
 	goIndex    int    // history index to adopt on success; -1 pushes a new entry
 	replace    bool   // script-driven replace navigation (location.replace / reload): swap the current entry
@@ -129,6 +131,10 @@ func loadLocation(loc, frag string, goIndex int) loadedPage {
 // (a form submission). A nil req means a plain GET of loc. mode applies to
 // every request of the load, the page and its subresources.
 func loadRequest(loc string, req *netload.Request, mode netload.CacheMode, frag string, goIndex int) loadedPage {
+	return loadRequestWithSource(loc, req, mode, frag, goIndex, nil)
+}
+
+func loadRequestWithSource(loc string, req *netload.Request, mode netload.CacheMode, frag string, goIndex int, preloadedSource *string) loadedPage {
 	lp := loadedPage{loc: loc, frag: frag, goIndex: goIndex}
 	if frag == "" && (strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://")) {
 		if i := strings.Index(loc, "#"); i >= 0 {
@@ -139,7 +145,20 @@ func loadRequest(loc string, req *netload.Request, mode netload.CacheMode, frag 
 	}
 	var path string
 	var internalPageURL *url.URL
-	if isBookmarksLoc(loc) {
+	runJS := true
+	if isViewSourceLoc(loc) {
+		target := viewSourceTarget(loc)
+		p, pageURL, cleanup, err := prepareSourcePage(target, preloadedSource, mode)
+		if err != nil {
+			lp.err = err
+			return lp
+		}
+		path = p
+		internalPageURL = pageURL
+		lp.loc = viewSourcePrefix + target
+		lp.cleanup = cleanup
+		runJS = false
+	} else if isBookmarksLoc(loc) {
 		p, pageURL, cleanup, err := prepareBookmarksPage(loc, req != nil)
 		if err != nil {
 			lp.err = err
@@ -149,6 +168,10 @@ func loadRequest(loc string, req *netload.Request, mode netload.CacheMode, frag 
 		internalPageURL = pageURL
 		lp.loc = bookmarksPageLoc
 		lp.cleanup = cleanup
+		if src, ok, err := readLocalSource(p); err == nil && ok {
+			lp.source = src
+			lp.hasSource = true
+		}
 	} else if strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://") {
 		r := netload.Request{URL: loc}
 		if req != nil {
@@ -164,6 +187,8 @@ func loadRequest(loc string, req *netload.Request, mode netload.CacheMode, frag 
 		lp.base = nd.Base
 		lp.docBase = nd.DocBase
 		lp.loc = nd.Base.String()
+		lp.source = nd.Source
+		lp.hasSource = nd.Source != ""
 		lp.cleanup = nd.Cleanup
 		for _, f := range nd.Failed {
 			fmt.Printf("RESOURCE FAILED %s\n", f)
@@ -177,6 +202,10 @@ func loadRequest(loc string, req *netload.Request, mode netload.CacheMode, frag 
 		path = abs
 		lp.loc = abs
 		lp.fileDir = filepath.Dir(abs)
+		if src, ok, err := readLocalSource(abs); err == nil && ok {
+			lp.source = src
+			lp.hasSource = true
+		}
 	}
 	// Scripts see the page's real URL (with the fragment) as location,
 	// not the local file netload rewrote it to. Local files get nil,
@@ -187,7 +216,7 @@ func loadRequest(loc string, req *netload.Request, mode netload.CacheMode, frag 
 		u.Fragment, u.RawFragment = lp.frag, ""
 		pageURL = &u
 	}
-	parsed, err := giobackend.ParseFileAt(path, pageURL)
+	parsed, err := giobackend.ParseFileAtJS(path, pageURL, runJS)
 	if err != nil {
 		if lp.cleanup != nil {
 			lp.cleanup()
@@ -793,6 +822,19 @@ func run(w *app.Window, first loadedPage) error {
 		st.navGuard.reset() // user-initiated: start the loop guard afresh
 		navigateReq(loc, nil, netload.CacheDefault, frag, goIndex)
 	}
+	navigateSource := func(loc string, preloaded *string) {
+		if st.loading {
+			fmt.Printf("NAVIGATE IGNORED (loading) %q\n", loc)
+			return
+		}
+		st.navGuard.reset()
+		st.loading = true
+		fmt.Printf("NAVIGATE %q\n", loc)
+		go func() {
+			navCh <- loadRequestWithSource(loc, nil, netload.CacheDefault, "", -1, preloaded)
+			w.Invalidate()
+		}()
+	}
 	reloadCurrent := func() {
 		if st.loading {
 			return
@@ -933,7 +975,7 @@ func run(w *app.Window, first loadedPage) error {
 					}
 				}
 			}
-			// Esc でドロップダウンを閉じる
+			// Esc でドロップダウン・メニューを閉じる
 			for {
 				ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
 				if !ok {
@@ -941,6 +983,7 @@ func run(w *app.Window, first loadedPage) error {
 				}
 				if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
 					st.closeSelect()
+					st.toolbar.closeMenu()
 				}
 			}
 			// 通常要素へのマウス配送と、スクリプトへのキー配送
@@ -1040,6 +1083,14 @@ func run(w *app.Window, first loadedPage) error {
 				case intentBookmarks:
 					if !st.loading {
 						navigate(bookmarksPageLoc, "", -1)
+					}
+				case intentViewSource:
+					if !st.loading && st.page.loc != "" && !isViewSourceLoc(st.page.loc) {
+						src := ""
+						if st.page.hasSource {
+							src = st.page.source
+						}
+						navigateSource(viewSourcePrefix+st.page.loc, &src)
 					}
 				}
 			}

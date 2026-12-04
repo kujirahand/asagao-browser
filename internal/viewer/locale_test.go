@@ -49,7 +49,8 @@ func TestUIStringsForLocale(t *testing.T) {
 	// Every field is translated (guards a forgotten field).
 	if uiStringsEN.Back == "" || uiStringsEN.Forward == "" || uiStringsEN.Reload == "" || uiStringsEN.CopyURL == "" ||
 		uiStringsEN.SavePDF == "" || uiStringsEN.SavePNG == "" ||
-		uiStringsEN.Saved == "" || uiStringsEN.SaveFailed == "" || uiStringsEN.Bookmarks == "" {
+		uiStringsEN.Saved == "" || uiStringsEN.SaveFailed == "" || uiStringsEN.Bookmarks == "" ||
+		uiStringsEN.Debug == "" || uiStringsEN.ViewSource == "" {
 		t.Errorf("English strings have an empty field: %+v", uiStringsEN)
 	}
 }
@@ -57,13 +58,17 @@ func TestUIStringsForLocale(t *testing.T) {
 // The toolbar is built from the selected strings.
 func TestToolbarUsesUIStrings(t *testing.T) {
 	tb := newToolbar()
-	if len(tb.items) != 7 {
-		t.Fatalf("menu items = %d, want 7", len(tb.items))
+	if len(tb.items) != 8 {
+		t.Fatalf("menu items = %d, want 8", len(tb.items))
 	}
-	want := []string{uiText.Back, uiText.Forward, uiText.Reload, uiText.Bookmarks, uiText.CopyURL, uiText.SavePDF, uiText.SavePNG}
+	want := []string{uiText.Back, uiText.Forward, uiText.Reload, uiText.Bookmarks, uiText.CopyURL, uiText.SavePDF, uiText.SavePNG, uiText.Debug}
 	for i, w := range want {
 		if tb.items[i].label != w {
 			t.Errorf("item %d label = %q, want %q", i, tb.items[i].label, w)
 		}
+	}
+	debugItem := tb.items[len(tb.items)-1]
+	if len(debugItem.children) != 1 || debugItem.children[0].label != uiText.ViewSource {
+		t.Errorf("debug submenu children = %+v, want [%q]", debugItem.children, uiText.ViewSource)
 	}
 }
