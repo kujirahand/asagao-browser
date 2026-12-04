@@ -83,7 +83,7 @@ Named pages and page selectors (`@page :left`, `:right`, `:first`, `:blank`, or 
 - The GUI viewer: type `screen`, the window's page area in CSS px (1 CSS px per dp, at least 320px wide). The page is laid out again when the window size changes (Issue #347).
 - A frame document: type `screen` in continuous layout, otherwise `print`, sized by the frame's cell.
 
-Supported query syntax: media types (`screen`, `print`, `all`, and unknown types, which never match except under `not`), `only` and `not` prefixes, `and` chains, comma-separated lists, and the features `width`, `min-width`, `max-width`, `height`, `min-height`, `max-height` and `orientation`, including the Media Queries 4 range forms `(width >= 600px)` and `(400px <= width <= 800px)` (the range form is width only; a height feature matches only when the height is known). Lengths in `em` and `rem` use the initial font size of 16px. Any other feature (including the range form of height) makes its query never match, as CSS prescribes for unknown features.
+Supported query syntax: media types (`screen`, `print`, `all`, and unknown types, which never match except under `not`), `only` and `not` prefixes, `and` chains, comma-separated lists, and the features `width`, `min-width`, `max-width`, `height`, `min-height`, `max-height` and `orientation`, including the Media Queries 4 range forms `(width >= 600px)` and `(400px <= width <= 800px)` (the range form is width only; a height feature matches only when the height is known). Lengths in `em` and `rem` use the initial font size of 16px. A length may also be a `calc()`, `min()`, `max()` or `clamp()` expression, as long as it contains no percentage term (a media feature has no percentage base); MediaWiki's breakpoints, written as `calc(1120px - 1px)`, evaluate this way. Any other feature (including the range form of height) makes its query never match, as CSS prescribes for unknown features.
 
 ## At-rules
 
@@ -124,7 +124,7 @@ Points for the A sizes and the JIS B sizes are millimetres × 72 / 25.4, rounded
 - An expression that reduces to a bare number is treated like that number.
 - A `calc()` containing a `%` term is treated like a percentage where a percentage is indefinite: it is ignored in an in-flow `height` (the parent height is indefinite), and a `%`-dependent `flex-basis` resolves only when the container height is definite. On a positioned box (`absolute` / `fixed`), a percentage `height` — including one inside `calc()` — instead resolves against the containing block's height.
 - An invalid expression makes the whole declaration invalid, like any other invalid value.
-- `calc()` is not accepted in media queries, `@page`, or HTML attributes.
+- `calc()` is not accepted in `@page` or HTML attributes (media queries accept it; see "Media queries" above).
 - `min()`, `max()` and `clamp()` are not accepted inside `calc()`; they work on their own (see below).
 - Viewport units, `ch`, `ex` and `pc` can be used inside `calc()` (see "Lengths" in section 6).
 

@@ -55,6 +55,66 @@ func TestMediaMatches(t *testing.T) {
 	}
 }
 
+// Issue #353: MediaWiki writes its breakpoints with calc()
+// (max-width: calc(1120px - 1px)). A calc() with no percentage term
+// must evaluate; one with a percentage has no base and stays invalid.
+func TestMediaCalcLengths(t *testing.T) {
+	screen800 := Media{Type: "screen", Width: 800, Height: 1000}
+	screen1200 := Media{Type: "screen", Width: 1200, Height: 1000}
+	tests := []struct {
+		q    string
+		env  Media
+		want bool
+	}{
+		{"screen and (max-width: calc(1120px - 1px))", screen800, true},
+		{"screen and (max-width: calc(1120px - 1px))", screen1200, false},
+		{"screen and (min-width: calc(640px - 1px))", screen800, true},
+		{"screen and (min-width: calc(640px - 1px))", Media{Type: "screen", Width: 600}, false},
+		{"screen and (min-width: calc(1120px))", screen1200, true},
+		{"(width <= calc(1120px - 1px))", screen800, true},
+		{"(width <= calc(1120px - 1px))", screen1200, false},
+		{"(max-width: calc(100% - 10px))", screen800, false}, // percentage: no base
+		{"(max-width: calc(0% + 600px))", screen800, false},  // a % term, even with a zero coefficient
+		{"(max-width: calc(100% - 100% + 600px))", screen800, false},
+		{"(max-width: min(600px, calc(700px - 10px)))", screen800, false},
+		{"(max-width: min(600px, calc(700px - 10px)))", Media{Type: "screen", Width: 500}, true},
+	}
+	for _, tt := range tests {
+		if got := tt.env.matches(parseMediaQueryList(tt.q)); got != tt.want {
+			t.Errorf("matches(%q, %+v) = %v, want %v", tt.q, tt.env, got, tt.want)
+		}
+	}
+}
+
+// The Wikipedia search container pair: hidden by default, shown at
+// min-width:1120px. With the calc() breakpoints around it evaluating
+// as in a browser, the container follows the viewport width.
+func TestMediaBlocksApplyCalc(t *testing.T) {
+	src := `<style>
+.box { display: none }
+@media screen and (min-width: 1120px) { .box { display: block } }
+@media screen and (max-width: calc(1120px - 1px)) { .box { color: red } }
+</style><div class="box"></div>`
+	styleWith := func(env Media) *Style {
+		doc, err := dom.Parse(strings.NewReader(src))
+		if err != nil {
+			t.Fatal(err)
+		}
+		styles := ComputeStylesOpts(doc, SheetsOf(doc.StylesheetText), nil, ComputeOptions{Media: env})
+		return styles.Style(find(doc.Body, "div"))
+	}
+	if got := styleWith(Media{Type: "screen", Width: 1200, Height: 1000}).Display; got != "block" {
+		t.Errorf("wide display = %q, want block", got)
+	}
+	st := styleWith(Media{Type: "screen", Width: 800, Height: 1000})
+	if st.Display != "none" {
+		t.Errorf("narrow display = %q, want none", st.Display)
+	}
+	if st.Color != mustColor(t, "red") {
+		t.Errorf("narrow color = %v, want red (calc max-width block applied)", st.Color)
+	}
+}
+
 func TestMediaBlocksApply(t *testing.T) {
 	src := `<style>
 		p { color: #111111 }
@@ -117,9 +177,9 @@ func TestMediaRangeSyntax(t *testing.T) {
 		{"(400px <= width <= 800px)", true},
 		{"(400px <= width < 800px)", false},
 		{"(400px < width <= 900px)", true},
-		{"(width >= 40em)", true}, // 640px
-		{"(WIDTH >= 600px)", true},  // feature names are case-insensitive
-		{"(600px <= Width)", true},  // in every position
+		{"(width >= 40em)", true},  // 640px
+		{"(WIDTH >= 600px)", true}, // feature names are case-insensitive
+		{"(600px <= Width)", true}, // in every position
 		{"(400px <= WIDTH <= 800px)", true},
 		{"(height >= 600px)", false}, // height features unsupported: not all
 	}
