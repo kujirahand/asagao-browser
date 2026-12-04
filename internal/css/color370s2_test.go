@@ -117,8 +117,8 @@ func TestColorMixOtherSpaces(t *testing.T) {
 	// Oklch midpoint with the shorter hue arc.
 	checkColor(t, "color-mix(in oklch, red, blue)", 0.729906, 0, 0.760083, 1, 2e-3)
 	// Hue methods: red is 0deg, blue is 240deg.
-	checkColor(t, "color-mix(in hsl, red, blue)", 1, 0, 1, 1, 1e-9)               // shorter: midpoint 300deg
-	checkColor(t, "color-mix(in hsl longer hue, red, blue)", 0, 1, 0, 1, 1e-9)    // longer: midpoint 120deg
+	checkColor(t, "color-mix(in hsl, red, blue)", 1, 0, 1, 1, 1e-9)            // shorter: midpoint 300deg
+	checkColor(t, "color-mix(in hsl longer hue, red, blue)", 0, 1, 0, 1, 1e-9) // longer: midpoint 120deg
 	checkColor(t, "color-mix(in hsl increasing hue, red, blue)", 0, 1, 0, 1, 1e-9)
 	checkColor(t, "color-mix(in hsl decreasing hue, red, blue)", 1, 0, 1, 1, 1e-9)
 	// HWB follows the same hue rules.
