@@ -51,7 +51,7 @@ colors used by the overlay.
 |---|---|
 | `internal/dom` | Parses HTML and builds the styled document tree (will use `x/net/html` in the future) |
 | `internal/css` | CSS parsing, selector matching, the cascade, and computed-style generation |
-| `internal/text` | Font loading and measurement, and text shaping (line breaking and line-break rules / kinsoku). Also reads sbix color emoji fonts (Apple Color Emoji) as bitmaps; only the browser's on-screen backend (`giobackend`) draws them, and PDF/PNG output still shows a missing glyph |
+| `internal/text` | Font loading and measurement, and text shaping (line breaking and line-break rules / kinsoku). Reads sbix bitmaps (Apple Color Emoji) and rasterizes COLR/CPAL v0 layers (Segoe UI Emoji on Windows) for the browser's on-screen backend (`giobackend`). PDF/PNG output uses outline glyphs. |
 | `internal/warn` | Optional warning aggregation; `internal/css/supported.go` lists supported CSS and ineffective attributes |
 | `internal/layout` | Box tree generation, block/table layout, and pagination |
 | `internal/pagesetup` | Resolves page dimensions and margins and adds headers and footers after layout |

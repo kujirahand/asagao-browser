@@ -1,15 +1,46 @@
 package text
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
 
-func TestEmojiFontSbix(t *testing.T) {
+func TestSegoeUIEmojiColors(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Segoe UI Emoji is a Windows system font")
+	}
+	path := filepath.Join(os.Getenv("SystemRoot"), "Fonts", "seguiemj.ttf")
+	e, err := OpenEmojiFont(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	g := e.Glyph('\U0001F600')
+	if g == nil {
+		t.Fatal("no bitmap for grinning face")
+	}
+	bounds := g.Image.Bounds()
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			r, _, b, a := g.Image.At(x, y).RGBA()
+			if a > 0 && r > b+0x4000 {
+				return
+			}
+		}
+	}
+	t.Fatal("grinning face bitmap has no yellow or orange pixels")
+}
+
+func TestColorEmojiFont(t *testing.T) {
 	fs, err := LoadFontSet(nil, "", "", "", "")
 	if err != nil {
 		t.Skip("no fonts:", err)
 	}
 	e := fs.Emoji()
 	if e == nil {
-		t.Skip("no sbix emoji font installed")
+		t.Skip("no supported color emoji font installed")
 	}
 	for _, r := range []rune{'🔗', '🔍', '😀', '🌙', '❤'} {
 		g := e.Glyph(r)

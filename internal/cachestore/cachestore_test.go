@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -194,6 +195,9 @@ func TestOpenEvictsExisting(t *testing.T) {
 }
 
 func TestPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows file modes do not report ACLs")
+	}
 	dir := t.TempDir()
 	s, err := Open(filepath.Join(dir, "cache"), 0)
 	if err != nil {

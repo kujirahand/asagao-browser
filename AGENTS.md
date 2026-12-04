@@ -64,7 +64,7 @@
 | `internal/warn/` | 警告の集計とソート |
 | `warn.go` | 警告の公開 API と収集処理 |
 | `internal/layout/warn.go` | 最終レイアウトのグリフ欠落検査 |
-| `internal/text/` | フォントの読み込み・選択・計測、文字列の折り返しと禁則処理。`emoji.go` は sbix カラー絵文字フォント（Apple Color Emoji）をファイルから `ReadAt` で部分的に読み、PNG ビットマップを返す（画面表示のみで使用） |
+| `internal/text/` | フォントの読み込み・選択・計測、文字列の折り返しと禁則処理。`emoji.go` は sbix のビットマップ（Apple Color Emoji）を読み、`emoji_colr.go` は COLR/CPAL v0 のレイヤー（Windows の Segoe UI Emoji）をラスタライズする（画面表示のみで使用） |
 | `internal/layout/` | ボックス生成、ブロック／テーブルレイアウト、ページ分割（ページネーション） |
 | `internal/cliio/` | CLI 用の標準入力判定と入出力ジョブの計画 |
 | `internal/fontcfg/` | CLI 用のフォントフォルダ収集（`-font-dirs` → 環境変数 `HTML2PDF_FONT_DIRS` → OS 既定）。ライブラリは使わない |

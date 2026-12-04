@@ -14,7 +14,7 @@ import (
 	"sync"
 )
 
-// Color emoji support for Apple's sbix fonts ("Apple Color Emoji").
+// Color emoji support for sbix bitmaps and COLR/CPAL layered outlines.
 //
 // Such a font stores each emoji as a PNG bitmap, not as outlines, so it
 // cannot be drawn through Face. EmojiFont reads just what is needed from the
@@ -37,7 +37,7 @@ type EmojiGlyph struct {
 	PPEM             float64
 }
 
-// EmojiFont is a color emoji font with an sbix table.
+// EmojiFont is a color emoji font.
 type EmojiFont struct {
 	f    *os.File
 	upem float64
@@ -49,14 +49,14 @@ type EmojiFont struct {
 	numHMetric int
 	strikeOff  int64    // file offset of the chosen strike
 	glyphOff   []uint32 // glyph data offsets, relative to the strike
+	layers     *emojiLayers
 
 	mu    sync.Mutex
 	cache map[uint16]*EmojiGlyph
 	miss  map[uint16]bool
 }
 
-// OpenEmojiFont opens the sbix font at path. It returns an error when the
-// file has no usable sbix table or cmap.
+// OpenEmojiFont opens a font with usable sbix or COLR/CPAL emoji glyphs.
 func OpenEmojiFont(path string) (*EmojiFont, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -70,7 +70,7 @@ func OpenEmojiFont(path string) (*EmojiFont, error) {
 	return e, nil
 }
 
-var errNotEmoji = errors.New("text: not an sbix emoji font")
+var errNotEmoji = errors.New("text: not a supported color emoji font")
 
 func parseEmojiFont(f *os.File) (*EmojiFont, error) {
 	var hdr [12]byte
@@ -139,9 +139,24 @@ func parseEmojiFont(f *os.File) (*EmojiFont, error) {
 	if e.cmap = pickCmap12(cm); e.cmap == nil {
 		return nil, errNotEmoji
 	}
-	st, ok := tabs["sbix"]
-	if !ok || e.upem <= 0 || e.numGlyphs <= 0 || e.numGlyphs > maxSbixNumGlyph {
+	if e.upem <= 0 || e.numGlyphs <= 0 || e.numGlyphs > maxSbixNumGlyph {
 		return nil, errNotEmoji
+	}
+	st, ok := tabs["sbix"]
+	if !ok {
+		colr, err := read("COLR", 16<<20)
+		if err != nil {
+			return nil, err
+		}
+		cpal, err := read("CPAL", 1<<20)
+		if err != nil {
+			return nil, err
+		}
+		e.layers, err = parseEmojiLayers(f, colr, cpal)
+		if err != nil {
+			return nil, err
+		}
+		return e, nil
 	}
 	var sh [8]byte
 	if _, err := f.ReadAt(sh[:], st.off); err != nil {
@@ -241,6 +256,9 @@ func (e *EmojiFont) Has(r rune) bool {
 }
 
 func (e *EmojiFont) hasData(gid uint16) bool {
+	if e.layers != nil {
+		return len(e.layers.glyphs[gid]) > 0
+	}
 	return e.glyphOff[int(gid)+1] > e.glyphOff[gid]+8
 }
 
@@ -293,6 +311,9 @@ func (e *EmojiFont) load(gid uint16, depth int) *EmojiGlyph {
 	if depth > 2 || int(gid) >= e.numGlyphs || !e.hasData(gid) {
 		return nil
 	}
+	if e.layers != nil {
+		return e.layers.rasterize(gid)
+	}
 	start, end := e.glyphOff[gid], e.glyphOff[int(gid)+1]
 	n := int64(end) - int64(start)
 	if n <= 8 || n > maxEmojiPNG+8 {
@@ -326,11 +347,12 @@ func (e *EmojiFont) load(gid uint16, depth int) *EmojiGlyph {
 // Close releases the font file.
 func (e *EmojiFont) Close() error { return e.f.Close() }
 
-// findEmojiFont searches dirs for an sbix emoji font.
+// findEmojiFont searches dirs for a supported color emoji font.
 func findEmojiFont(dirs []string) *EmojiFont {
 	for _, d := range dirs {
 		for _, p := range listFontFiles(d) {
-			if !strings.Contains(strings.ToLower(filepath.Base(p)), "emoji") {
+			name := strings.ToLower(filepath.Base(p))
+			if !strings.Contains(name, "emoji") && name != "seguiemj.ttf" {
 				continue
 			}
 			if e, err := OpenEmojiFont(p); err == nil {

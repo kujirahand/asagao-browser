@@ -66,6 +66,8 @@ type metadata struct {
 type Store struct {
 	root     string
 	maxBytes int64
+	// fileMu keeps reads and timestamp updates from blocking replacement on Windows.
+	fileMu sync.Mutex
 
 	// mu guards total, evicting, gen and inflight only. It is never held
 	// during file I/O.
@@ -116,6 +118,8 @@ func (s *Store) path(url string) string {
 // modification time, which is the recency used for eviction.
 func (s *Store) Get(url string) (*Entry, bool) {
 	p := s.path(url)
+	s.fileMu.Lock()
+	defer s.fileMu.Unlock()
 	data, err := os.ReadFile(p)
 	if err != nil {
 		return nil, false
@@ -159,10 +163,6 @@ func (s *Store) Put(url string, e *Entry) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	var oldSize int64
-	if fi, err := os.Stat(p); err == nil {
-		oldSize = fi.Size()
-	}
 	tmp, err := os.CreateTemp(dir, tmpPrefix+"*")
 	if err != nil {
 		return err
@@ -173,7 +173,13 @@ func (s *Store) Put(url string, e *Entry) error {
 		os.Remove(tmp.Name())
 		return err
 	}
+	s.fileMu.Lock()
+	var oldSize int64
+	if fi, err := os.Stat(p); err == nil {
+		oldSize = fi.Size()
+	}
 	if err := os.Rename(tmp.Name(), p); err != nil {
+		s.fileMu.Unlock()
 		os.Remove(tmp.Name())
 		return err
 	}
@@ -183,6 +189,7 @@ func (s *Store) Put(url string, e *Entry) error {
 	s.gen++
 	over := s.total > s.maxBytes
 	s.mu.Unlock()
+	s.fileMu.Unlock()
 	if over {
 		s.evict()
 	}
@@ -191,9 +198,12 @@ func (s *Store) Put(url string, e *Entry) error {
 
 // Delete removes the entry for url, if any.
 func (s *Store) Delete(url string) {
+	s.fileMu.Lock()
+	defer s.fileMu.Unlock()
 	s.removeFile(s.path(url))
 }
 
+// removeFile removes p with fileMu held.
 func (s *Store) removeFile(p string) {
 	s.mu.Lock()
 	s.inflight++
@@ -269,9 +279,14 @@ func (s *Store) evict() {
 			if total <= target {
 				break
 			}
-			if os.Remove(f.path) == nil {
+			s.fileMu.Lock()
+			// The scan is a snapshot. A hit or replacement since then
+			// may have made this entry recent.
+			fi, err := os.Stat(f.path)
+			if err == nil && fi.Size() == f.size && fi.ModTime().Equal(f.mtime) && os.Remove(f.path) == nil {
 				total -= f.size
 			}
+			s.fileMu.Unlock()
 		}
 	}
 	s.mu.Lock()
