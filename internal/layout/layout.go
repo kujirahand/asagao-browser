@@ -941,9 +941,10 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 			flushRun()
 			y = l.clearBlock(cs, y)
 			y = l.table(c, cs, x, y, cw)
-		case (c.Tag == "canvas" || c.Tag == "textarea") && isBlockLevel(cs.Display):
-			// Keep the replaced element on a line of its own.
+		case isReplacedItem(c.Tag) && isBlockLevel(cs.Display):
+			// Keep the replaced element or form control on a line of its own.
 			flushRun()
+			y = l.clearBlock(cs, y)
 			run = append(run, c)
 			flushRun()
 		case isBlockLevel(cs.Display):
