@@ -83,10 +83,27 @@ type sessionImpl interface {
 	setHTTPClient(c *http.Client)
 	setBaseDir(dir string)
 	setGeometry(func(*dom.Node) Geometry)
+	setClipboard(func(ClipboardRequest) bool)
 	sync(fn func())
 	jobsDone() int64
 	dirtyJobs() int64
 }
+
+// ClipboardTextLimit bounds clipboard text transferred to or from page scripts.
+const ClipboardTextLimit = 1 << 20
+
+// ClipboardRequest is a clipboard operation queued by an active page.
+// Complete must be called from outside the script job. It is safe to call
+// once the session has been closed; no JavaScript will run in that case.
+type ClipboardRequest struct {
+	Read     bool
+	Text     string
+	Complete func(text string, err error)
+}
+
+// SetClipboard lets a native viewer queue clipboard requests for this page.
+// The handler must not block or access the clipboard itself on the JS loop.
+func (s *Session) SetClipboard(f func(ClipboardRequest) bool) { s.impl.setClipboard(f) }
 
 // Geometry holds element dimensions in CSS pixels.
 type Geometry struct {

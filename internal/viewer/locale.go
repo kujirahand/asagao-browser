@@ -16,23 +16,24 @@ import (
 // the process was launched with.
 
 type uiStrings struct {
-	Bookmarks   string
-	History     string
-	HistoryList string
-	Back        string
-	Forward     string
-	Reload      string
-	Settings    string
-	Save        string
-	SavePDF     string
-	SavePNG     string
-	SaveText    string
-	Saved       string
-	SaveFailed  string
-	Debug       string
-	ViewSource  string
-	OK          string
-	Cancel      string
+	Bookmarks                                                    string
+	History                                                      string
+	HistoryList                                                  string
+	Back                                                         string
+	Forward                                                      string
+	Reload                                                       string
+	Settings                                                     string
+	Save                                                         string
+	SavePDF                                                      string
+	SavePNG                                                      string
+	SaveText                                                     string
+	Saved                                                        string
+	SaveFailed                                                   string
+	Debug                                                        string
+	ViewSource                                                   string
+	OK                                                           string
+	Cancel                                                       string
+	ClipboardRead, ClipboardAllow, ClipboardDeny, ClipboardLocal string
 }
 
 var uiStringsJA = uiStrings{
@@ -44,6 +45,7 @@ var uiStringsJA = uiStrings{
 	Saved: "保存しました", SaveFailed: "保存に失敗しました",
 	Debug: "デバッグ", ViewSource: "ソースコードを表示",
 	OK: "OK", Cancel: "キャンセル",
+	ClipboardRead: "クリップボードの読み取り", ClipboardAllow: "許可", ClipboardDeny: "拒否", ClipboardLocal: "ローカルファイル",
 }
 
 var uiStringsEN = uiStrings{
@@ -55,6 +57,7 @@ var uiStringsEN = uiStrings{
 	Saved: "Saved", SaveFailed: "Failed to save",
 	Debug: "Debug", ViewSource: "View Page Source",
 	OK: "OK", Cancel: "Cancel",
+	ClipboardRead: "Read clipboard", ClipboardAllow: "Allow", ClipboardDeny: "Deny", ClipboardLocal: "Local file",
 }
 
 // uiText is the UI text for this run, chosen once at startup.

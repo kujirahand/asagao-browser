@@ -608,13 +608,16 @@ func (s *gojaSession) removeListener(node *dom.Node, target *listener) {
 // dispatch target, the event prototype and the detail properties:
 // every goja value is created there, never on the caller's
 // goroutine (the VM is loop-only). Host events are trusted.
-func (s *gojaSession) dispatchProps(typ string, bubbles bool, build func() (*dom.Node, *goja.Object, map[string]goja.Value)) (ran, prevented bool) {
+func (s *gojaSession) dispatchProps(typ string, bubbles, activate bool, build func() (*dom.Node, *goja.Object, map[string]goja.Value)) (ran, prevented bool) {
 	s.submit(func() {
 		s.runJobMaybe(func() bool {
 			n, proto, props := build()
 			if n == nil {
 				return false
 			}
+			previous := s.clipboardActive
+			s.clipboardActive = activate
+			defer func() { s.clipboardActive = previous }()
 			ev, st := s.newEvent(nil, typ, bubbles, true, proto, props)
 			st.trusted = true
 			s.dispatchEventInternal(ev, st, n, &ran, &prevented)
@@ -627,7 +630,7 @@ func (s *gojaSession) dispatchProps(typ string, bubbles bool, build func() (*dom
 // dispatchMouse is the sessionImpl entry for Session.DispatchMouse.
 func (s *gojaSession) dispatchMouse(typ string, n *dom.Node, d MouseData) (ran, prevented bool) {
 	bubbles := typ != "mouseenter" && typ != "mouseleave"
-	return s.dispatchProps(typ, bubbles, func() (*dom.Node, *goja.Object, map[string]goja.Value) {
+	return s.dispatchProps(typ, bubbles, typ == "click" && d.Button == 0, func() (*dom.Node, *goja.Object, map[string]goja.Value) {
 		vm := s.vm
 		props := map[string]goja.Value{
 			"view":             vm.GlobalObject(),
@@ -661,7 +664,7 @@ func (s *gojaSession) dispatchMouse(typ string, n *dom.Node, d MouseData) (ran, 
 
 // dispatchKey is the sessionImpl entry for Session.DispatchKey.
 func (s *gojaSession) dispatchKey(typ string, n *dom.Node, d KeyData) (ran, prevented bool) {
-	return s.dispatchProps(typ, true, func() (*dom.Node, *goja.Object, map[string]goja.Value) {
+	return s.dispatchProps(typ, true, typ == "keydown" && !d.Repeat && d.Key != "Escape", func() (*dom.Node, *goja.Object, map[string]goja.Value) {
 		vm := s.vm
 		code := keyCodeOf(d.Key)
 		props := map[string]goja.Value{

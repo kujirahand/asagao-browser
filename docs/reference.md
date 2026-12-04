@@ -669,7 +669,9 @@ With the `asagao_js` build tag, JavaScript can read and write the current values
 
 Element attributes and properties support inline `onclick`, `oninput`, `onchange`, and `onsubmit` handlers. Viewer text edits deliver `input`, and changes to checkbox, radio, or select state deliver `input` and `change`. Form submission uses the control state after the submit handler runs.
 
-`innerText` reads and writes DOM text. The scroll methods are compatibility stubs, `elementFromPoint` returns `null`, and `navigator.clipboard` stores text in the current JavaScript session only.
+`innerText` reads and writes DOM text. The scroll methods are compatibility stubs, and `elementFromPoint` returns `null`.
+
+In the GUI browser, `navigator.clipboard.writeText()` and `readText()` use the OS clipboard for plain text. They require a direct click or key press on an HTTPS page, a loopback HTTP page, or a local file. Reading also requires explicit approval in the browser toolbar each time. These operations are unavailable to headless scripts.
 
 ### Scripting: Canvas 2D
 

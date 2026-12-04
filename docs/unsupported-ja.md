@@ -234,7 +234,7 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 
 | オブジェクト / API | 現状・未対応内容 |
 |---|---|
-| `Clipboard`（`navigator.clipboard`） | クリップボード読み書き API は未実装。 |
+| `Clipboard`（`navigator.clipboard`） | GUI でテキストの `readText()` と `writeText()` のみに対応。ClipboardItem、テキスト以外の形式、ヘッドレスでのアクセスは未対応。 |
 | `Geolocation`（`navigator.geolocation`） | 位置情報 API は未実装。 |
 | `Permissions`（`navigator.permissions`） | 権限状態照会 API は未実装。 |
 | `MediaDevices`（`navigator.mediaDevices`） | カメラ・マイク列挙／取得は未実装。 |
