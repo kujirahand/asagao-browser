@@ -51,6 +51,7 @@ type Face struct {
 	bold      bool   // subfamily says Bold, or OS/2 fsSelection has the bold bit
 	subfamily string // lower-cased subfamily name, e.g. "regular", "bold oblique"
 	path      string // file the face was loaded from, "" if parsed from memory
+	index     int    // face number within a collection, 0 for single-face fonts
 }
 
 // newFace wraps sf. data and off locate the face's table directory (off is

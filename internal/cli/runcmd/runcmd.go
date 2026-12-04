@@ -1,6 +1,10 @@
 // Package runcmd implements "gao run script.js [args...]": it runs a
 // user JavaScript program that drives a headless asagao tab through
 // the Selenium-style API of internal/driver (Issue #287, stage 1).
+// With -e (Issue #319) the program comes from the command line
+// instead of a file: "gao run -e 'console.log(3+5)'" prints 8, and
+// any positional arguments are passed to the program as script
+// arguments (asagao.args), not treated as a script file.
 //
 // The control script runs in its own JavaScript runtime (see
 // internal/driver/jsbind), strictly separate from the page's
@@ -27,6 +31,23 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/driver/jsbind"
 )
 
+// stringValues collects a repeatable string flag. Registering the
+// same value under two names (-e and -eval) makes them aliases that
+// append to one list, in command-line order.
+type stringValues []string
+
+func (v *stringValues) String() string {
+	if v == nil || len(*v) == 0 {
+		return ""
+	}
+	return (*v)[len(*v)-1]
+}
+
+func (v *stringValues) Set(s string) error {
+	*v = append(*v, s)
+	return nil
+}
+
 // Run executes the run command and returns the process exit code:
 // 0 on success, 1 on a script or navigation failure, 2 on usage
 // errors.
@@ -36,19 +57,31 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	timeout := fs.Duration("timeout", browser.DefaultTimeout, "longest time to wait for scripts to settle after a load")
 	settle := fs.Duration("settle", browser.DefaultSettle, "the page counts as settled when no script job has run for this long")
 	profile := fs.String("profile", "", "profile directory for cookies, cache and Web Storage (default: a temporary directory, deleted at the end)")
+	var evals stringValues
+	fs.Var(&evals, "e", "run the given JavaScript code in the control runtime (repeatable; positional arguments become asagao.args)")
+	fs.Var(&evals, "eval", "alias for -e")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: run [flags] script.js [args...]")
+		fmt.Fprintln(stderr, "       run [flags] -e code [args...]")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	rest := fs.Args()
-	if len(rest) == 0 {
-		fs.Usage()
-		return 2
+	var script string
+	var scriptArgs []string
+	if len(evals) > 0 {
+		// Eval mode: every positional argument is a script
+		// argument, never a script file name.
+		scriptArgs = rest
+	} else {
+		if len(rest) == 0 {
+			fs.Usage()
+			return 2
+		}
+		script, scriptArgs = rest[0], rest[1:]
 	}
-	script, scriptArgs := rest[0], rest[1:]
 
 	if !jsbind.Enabled() {
 		fmt.Fprintln(stderr, "run: this build has no JavaScript (build with -tags asagao_js)")
@@ -111,6 +144,15 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		drivers = append(drivers, nd)
 		return nd, nil
 	})
+	if len(evals) > 0 {
+		for i, source := range evals {
+			if err := b.RunScript(fmt.Sprintf("<eval %d>", i+1), source); err != nil {
+				fmt.Fprintf(stderr, "%v\n", err)
+				return 1
+			}
+		}
+		return 0
+	}
 	if err := b.RunFile(script); err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
 		return 1

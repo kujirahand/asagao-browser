@@ -51,7 +51,7 @@ colors used by the overlay.
 |---|---|
 | `internal/dom` | Parses HTML and builds the styled document tree (will use `x/net/html` in the future) |
 | `internal/css` | CSS parsing, selector matching, the cascade, and computed-style generation |
-| `internal/text` | Font loading and measurement, and text shaping (line breaking and line-break rules / kinsoku). Also reads sbix color emoji fonts (Apple Color Emoji) as bitmaps; only the browser's on-screen backend (`giobackend`) draws them, and PDF/PNG output still shows a missing glyph |
+| `internal/text` | Font loading and measurement, and text shaping (line breaking and line-break rules / kinsoku). Reads sbix bitmaps (Apple Color Emoji) and rasterizes COLR/CPAL v0 layers (Segoe UI Emoji on Windows) for the browser's on-screen backend (`giobackend`). PDF/PNG output uses outline glyphs. |
 | `internal/warn` | Optional warning aggregation; `internal/css/supported.go` lists supported CSS and ineffective attributes |
 | `internal/layout` | Box tree generation, block/table layout, and pagination |
 | `internal/pagesetup` | Resolves page dimensions and margins and adds headers and footers after layout |
@@ -63,6 +63,8 @@ colors used by the overlay.
 Layout maps link rectangles and ID and heading positions to pages. Rendering resolves internal links, and the PDF writer emits annotations, bookmarks, and document information. These use the same scale and Y-axis inversion as drawing.
 
 Live values for editable text controls, checkboxes, radio buttons and options are stored on DOM nodes separately from their HTML defaults. Scripting, layout and form submission share that state. The viewer syncs edits before dispatching input events and reuses text editors across layout passes.
+
+Installed font families are indexed by face, including every readable face in a TrueType collection (TTC). Faces loaded from the same collection share the file data. Base-font selection still prefers a collection face whose name contains ` JP` and otherwise uses the first readable face.
 
 ## Scale (shrink / enlarge factor)
 
@@ -102,7 +104,7 @@ The browser uses the same flow layout with continuous mode enabled. This mode ma
 
 - JavaScript
 - flex
-- grid
+- grid with equal-width columns and row-major placement
 - float
 - position
 

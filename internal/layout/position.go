@@ -237,6 +237,9 @@ func (l *layouter) popPosCtx() {
 // block: the root context for position:fixed, the nearest positioned
 // ancestor otherwise. The element is laid out when that block closes.
 func (l *layouter) deferAbsolute(n *dom.Node, st *css.Style, staticX, staticY float64, fixed bool) {
+	if st.EmptyClip {
+		return
+	}
 	ctx := l.rootPosCtx()
 	if !fixed {
 		ctx = l.posStack[len(l.posStack)-1]
@@ -530,9 +533,9 @@ func (l *layouter) shiftPrimRange(start, end int, dx, dy float64) {
 // containing block); a percentage against an indefinite height
 // resolves to 0, as in CSS 2.1.
 type cbCtx struct {
-	h       float64
+	h        float64
 	definite bool
-	pending []relPending
+	pending  []relPending
 }
 
 // relPending is one deferred relative shift. A block entry (node
@@ -568,7 +571,7 @@ func (l *layouter) cbHeight(st *css.Style, bm boxm, heightOverride *float64) (fl
 		return max(h, 0), true
 	}
 	if st.Height != nil && !st.Height.HasPercent() {
-		return max(st.Height.Resolve(st.FontSize.Value, css.RootFontSize, 0), 0), true
+		return max(st.Height.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, 0), 0), true
 	}
 	return 0, false
 }

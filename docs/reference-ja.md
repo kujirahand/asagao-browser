@@ -87,7 +87,7 @@
 
 ## アットルール
 
-- **`@supports`**: 条件は、括弧内の宣言 `(property: value)`、`selector(...)` のテスト、またはそれらを `not`・`and`・`or` で組み合わせたものです（`and` と `or` の混在には、CSS と同様に括弧が必要です）。宣言は、エンジンがそのプロパティと値に対応しているときに成り立ちます。判定には `-warn` と同じチェッカーを使います（そのため `@supports (display: grid)` は偽です）。カスタムプロパティは常に成り立ちます。ブロックのルールは条件が成り立つときだけ適用され、ブロックは入れ子にできます。
+- **`@supports`**: 条件は、括弧内の宣言 `(property: value)`、`selector(...)` のテスト、またはそれらを `not`・`and`・`or` で組み合わせたものです（`and` と `or` の混在には、CSS と同様に括弧が必要です）。宣言は、エンジンがそのプロパティと値に対応しているときに成り立ちます。判定には `-warn` と同じチェッカーを使います（そのため `@supports (display: grid)` は真です）。カスタムプロパティは常に成り立ちます。ブロックのルールは条件が成り立つときだけ適用され、ブロックは入れ子にできます。
 - **`@layer`**: `@layer a, b;` は順序を宣言し、`@layer name { ... }` と無名の `@layer { ... }` がルールを持ちます。レイヤーはすべてのスタイルシートを通じて最初の宣言順に並び、後のレイヤーは詳細度に関係なく前のレイヤーに勝ち、レイヤーの外のルールはすべてのレイヤーに勝ちます（通常の宣言の場合）。レイヤー内では詳細度と出現順が通常どおり働き、レイヤーは後から再度開けます。未実装: レイヤー間での `!important` 宣言の逆転（CSS では前のレイヤーの important が後のレイヤーの important に勝ち、レイヤー内の important がレイヤー外の important に勝ちますが、ここでは important も通常のレイヤー順に従うため、後のレイヤーとレイヤー外のルールが勝ちます）、およびネストしたレイヤーは平坦化されます（`outer.inner` は親の内側ではなく、他の名前と同じく最初の出現順で順位が決まります）。
 - **`@container`**: サイズクエリ（`min-width`・`max-width`・`width`・`height`・`min-height`・`max-height`・`inline-size`・`block-size` とその `min-` / `max-` 形式、width の `(width >= 400px)` 範囲形式、`and`、`not`）は、実際のコンテナではなくメディア環境（ビューポートまたはページの内容ボックス）に対して評価されます。そのため封じ込めはなく、すべてのコンテナクエリが同じサイズを見ます。コンテナ名は省略可能で無視されます。`style()` と `scroll-state()` のクエリは決して一致しません。
 - **`@scope`**: `@scope (root) { ... }` と `@scope (root) to (limit) { ... }` は、各セレクタの前にルートセレクタを祖先（子孫結合子）として付けたものとしてルールを適用します。`:scope` はルート自身を指します。limit は無視され、ルートがリストの場合は最初のセレクタだけを使います。
@@ -362,9 +362,11 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 
 | プロパティ | 値 | 備考 |
 |---|---|---|
-| `display` | 任意のキーワード | レイアウトが認識するのは `none`、`block`、`list-item`、`table`、`table-row-group`、`table-row`、`table-cell`、`table-caption`、`flex`、`inline-flex`（ブロックレベルの flex コンテナとしてレイアウト。エンジンには atomic なインラインボックスがありません）。それ以外の値（`inline`、`inline-block`、`grid` など）はすべてインライン扱い。値の検証はありません。 |
+| `display` | 任意のキーワード | レイアウトが認識するのは `none`、`block`、`list-item`、`table`、`table-row-group`、`table-row`、`table-cell`、`table-caption`、`grid`、`flex`、`inline-flex`（ブロックレベルの flex コンテナとしてレイアウト。エンジンには atomic なインラインボックスがありません）。それ以外の値（`inline`、`inline-block` など）はすべてインライン扱い。値の検証はありません。 |
+| `grid-template-columns` | `none`、`1fr`、`repeat(auto-fill, minmax(<length>, 1fr))`、`repeat(auto-fit, minmax(<length>, 1fr))` | 等幅の列に文書順で配置し、行の高さは内容に合わせます。`auto-fit` は空の列を折りたたみます。最小幅には非負の単純な長さまたはパーセントを指定できます。 |
 | `float` | `none`, `left`, `right` | 継承されません。float した要素はブロックとしてレイアウトされ（`img` はその大きさのボックス、`width` が無いほかの要素は内容に合わせて縮みます）、コンテナの左端または右端に寄ります。前の float で場所が足りなければその下に置かれます。後続のテキストやインライン内容は float の脇で幅が狭まり、先頭の単語が収まらない行は float の下へ送られます。float は親の高さを増やしませんが、ページの長さには含まれます。テーブルセル内の float はそのセルの中に収まります。未対応: `input`・`select`・`textarea`・`button`・`iframe` の float（インライン扱い）、float の脇に置かれたブロックボックス・テーブル・`iframe`（float と重なり、テキストだけが回り込みます）。 |
 | `clear` | `none`, `left`, `right`, `both` | 継承されません。ブロックレベルの要素を、指定した側の float の下へ送ります。インライン要素では無視されます。 |
+| `clip` | `auto`、空の `rect(top, right, bottom, left)` | 矩形の左右または上下が同じ位置の場合、absolute または fixed のボックスとその子孫を描画しません。テキストは文書ツリーに残ります。 |
 | `position` | `static`, `relative`, `absolute`, `fixed`, `sticky` | 継承されません。`static` は通常フローです。`relative` はボックスをフローに残したまま、描画だけを inset の分ずらします（`left` が `right` より優先、`top` が `bottom` より優先。`top` / `bottom` のパーセンテージは、包含ブロックの高さが確定している場合（明示的な `height`、flex の stretch、初期包含ブロック）はその高さに対して解決し、不定の間は 0 として解決します）。`absolute` はボックスをフローから外し（後続の内容が詰まります）、最も近い位置指定祖先のパディングボックス、無ければページのコンテンツボックスを基準に配置します。`fixed` はページのコンテンツボックス基準で同じように配置し、ページ分割出力では各ページに同じページ内位置で繰り返し描き、ビューアではスクロールしてもビューポートにピン留めされます。`sticky` はボックスをフロー内の自然な位置に残し、他の位置指定値と同様に、その子孫の位置指定要素の包含ブロックになります。ビューアでは、包含ブロックがスクロールして過ぎる間、`top`（または `bottom`）の inset の端に貼り付き、そのブロックの範囲内にクランプされます。ピン留めはブロックレベルのボックスが対象で、ピン留めされたサブツリー内のリンクやフォームコントロールも、当たり判定ごと追従します。ピン留めされた要素の中に入れ子になったピン留め要素は単独ではピン留めされず、サブツリー全体が最も外側のピン留めと一体で動きます。横方向の貼り付き（`left` / `right`）は適用されません（ビューアは縦スクロールのみで、ページをウィンドウ幅に合わせるため）。位置指定されたボックスは、その子孫の位置指定要素の包含ブロックになります。描画順は `z-index` に従います（`z-index` の行を参照）。 |
 | `z-index` | 整数、`auto` | 継承されません。位置指定ボックスに適用されます。描画は4つの層の順序で行われます: 負の `z-index` の位置指定ボックス（昇順、最も負のものが最初）がフロー内コンテンツの背後に描かれ、次にフロー内の非位置指定コンテンツ、次に `z-index: auto` または `0` の位置指定ボックスがツリー順、最後に正の `z-index` の位置指定ボックスが昇順に描かれます。整数の `z-index` を持つ最も近い位置指定祖先が、その部分ツリー全体の順序を決めます（簡略化したスタッキングモデルで、他の理由によるスタッキングコンテキストは形成されません）。`static` のボックスでは値に効果はありません。 |
 | `top`, `right`, `bottom`, `left` | 長さ、パーセンテージ、`auto` | 継承されません。位置指定ボックスの inset です。`absolute` / `fixed` では `left` / `right` のパーセンテージは包含ブロックの幅、`top` / `bottom` は高さに対する割合です。`left` と `right` の両方を指定して `width` が auto の場合、ボックスはその間いっぱいに伸びます。片方だけの場合は auto の幅は内容に合わせて縮みます。軸の両 inset が auto の場合は、その軸ではフローに置かれたはずの位置を取ります（flex コンテナの子では、その子だけが flex アイテムだった場合の位置を `justify-content` と `align-items` / `align-self` に従って使います）。`top` と `bottom` の両方を指定して `height` が auto の場合、ボックスはその間いっぱいに伸びます（横方向と同じ）。明示した `height` は位置指定ボックスに適用されます（内容がそれより高ければ内容に合わせて伸びます）。インライン要素の中に入れ子になった絶対配置ボックスも同様にフローから外れます。その静的配置位置は、それを含むインラインの流れ（run）の開始位置で近似します。 |
@@ -376,7 +378,7 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 | `flex-basis` | 長さ、`auto`、`content` | 伸縮前のアイテムの基準サイズ。`auto` のときは `width` か内容で決まります。継承されません。 |
 | `justify-content` | `flex-start`、`flex-end`、`center`、`space-between`、`space-around`、`space-evenly` | `start`/`left` は `flex-start`、`end`/`right` は `flex-end` として読みます。row 方向のみ。auto マージンが余りを先に吸収します。継承されません。 |
 | `align-items`、`align-self` | `stretch`、`flex-start`、`flex-end`、`center`、`baseline` | `baseline` は `flex-start` として読みます。`align-self: auto` のときはコンテナの `align-items` を使います。継承されません。 |
-| `gap`、`row-gap`、`column-gap` | 長さ、`normal` | flex アイテム間と flex ライン間の間隔。継承されません。 |
+| `gap`、`row-gap`、`column-gap` | 長さ、`normal` | flex アイテム間と flex ライン間、または grid の行間と列間の間隔。grid の行間のパーセントは内容の高さが確定していればその高さに対して解決し、不定なら 0 になります。継承されません。 |
 | `font-size` | 長さ、または `xx-small` `x-small` `small` `medium` `large` `x-large` `xx-large` `smaller` `larger` | キーワードは 9, 10, 13, 16, 18, 24, 32px。`smaller` = 0.8333em、`larger` = 1.2em。単位なしの数値や負の値は無視。継承されます。 |
 | `font-weight` | `bold`, `bolder`, `normal`, `lighter`, 数値 | `bold`/`bolder` = 700、`normal`/`lighter` = 400。数値は 700 以上なら太字、未満なら通常。継承されます。 |
 | `font-style` | `normal`, `italic`, `oblique` | 継承されます。`oblique` は `italic` と同じフェイスを使います。 |
@@ -531,7 +533,7 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 
 - フォントとテキスト: `letter-spacing`、`word-spacing`、`text-indent`、`text-transform`、`white-space`、`text-shadow`、`overline`、`justify`（両端揃え）、`widows`、`orphans`。
 - ボックス: `height`（`iframe`、`img`、および表セルの行高さの最小値を除く）、`min-width`、`max-width`、`min-height`、`max-height`、`box-sizing`、`overflow`、`outline`、`box-shadow`、`opacity`、`visibility`、`margin: auto` による中央寄せ。
-- レイアウト: grid、マルチカラム、`inline-block` の挙動、ビューアでの `position: sticky` / `fixed` のスクロールピン留め。Flexbox は対応しています（プロパティ表を参照）が、`order`、`align-content`、column 方向の折り返し、正確な baseline 揃えは除きます。
+- レイアウト: grid の明示配置とプロパティ表の範囲外のトラック指定、マルチカラム、`inline-block` の挙動、ビューアでの `position: sticky` / `fixed` のスクロールピン留め。Flexbox は対応しています（プロパティ表を参照）が、`order`、`align-content`、column 方向の折り返し、正確な baseline 揃えは除きます。
 - 表: `border-collapse`、`border-spacing`、`cellspacing` / `cellpadding`、セルの `vertical-align`、`table-layout`、セルの `border-radius`。
 - リスト: `list-style`、`list-style-type`、`ol` の `start`、独自マーカー。
 - 背景: グラデーションへの `background-size` / `background-position` / `background-repeat` の適用、グラデーションのカラーヒント、背景レイヤーの複数指定、`background-attachment`、`background-clip`、`background-origin`、`background-repeat` の `space` と `round`、`background-position` の端からのオフセット形式（`right 10px bottom 20px`）、インライン要素の背景画像。

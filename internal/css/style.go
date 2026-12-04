@@ -30,8 +30,9 @@ type Style struct {
 	// "sticky". Inset holds the top/right/bottom/left offsets indexed
 	// by the Side constants; a nil entry means auto. Neither is
 	// inherited.
-	Position string
-	Inset    [4]*Length
+	Position  string
+	EmptyClip bool // clip: rect(...) with zero width or height
+	Inset     [4]*Length
 	// ZIndex is the z-index of a positioned box. ZIndexAuto is true
 	// when z-index computes to auto (the initial value), in which
 	// case ZIndex is meaningless. Not inherited.
@@ -86,6 +87,7 @@ type Style struct {
 	// nil for auto (the item's width or content decides) and for content
 	// (FlexBasisContent set: the content decides, ignoring width).
 	// FlexShrink defaults to 1, FlexGrow to 0.
+	GridColumns      GridColumns
 	FlexDirection    string // row, row-reverse, column or column-reverse
 	FlexWrap         string // nowrap, wrap or wrap-reverse
 	JustifyContent   string // flex-start, flex-end, center, space-between, space-around or space-evenly
@@ -438,6 +440,14 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		}
 	case "display":
 		s.Display = lv
+	case "grid-template-columns":
+		if columns, ok := parseGridColumns(lv); ok {
+			s.GridColumns = columns
+		}
+	case "clip":
+		if lv == "auto" || isEmptyClipRect(lv) {
+			s.EmptyClip = lv != "auto"
+		}
 	case "position":
 		switch lv {
 		case "static", "relative", "absolute", "fixed", "sticky":
@@ -953,6 +963,10 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.UserSelect = src.UserSelect
 	case "display":
 		s.Display = src.Display
+	case "grid-template-columns":
+		s.GridColumns = src.GridColumns
+	case "clip":
+		s.EmptyClip = src.EmptyClip
 	case "position":
 		s.Position = src.Position
 	case "z-index":

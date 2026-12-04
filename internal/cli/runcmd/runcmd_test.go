@@ -408,3 +408,92 @@ func TestRunProfileDirPermissions(t *testing.T) {
 		t.Errorf("profile dir mode = %v, want owner-only 0700", perm)
 	}
 }
+
+func TestRunEvalInlineCode(t *testing.T) {
+	// The Issue #319 example: -e runs the code immediately.
+	var out, errb bytes.Buffer
+	code := runcmd.Run([]string{"-e", "console.log(3+5)"}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, errb.String())
+	}
+	if strings.TrimSpace(out.String()) != "8" {
+		t.Errorf("stdout = %q, want %q", out.String(), "8")
+	}
+}
+
+func TestRunEvalAliasAndRepeatable(t *testing.T) {
+	// -eval is an alias for -e, and repeated flags run in
+	// command-line order sharing one runtime.
+	var out, errb bytes.Buffer
+	code := runcmd.Run([]string{
+		"-e", "globalThis.x = 40;",
+		"-eval", "console.log(x + 2);",
+	}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, errb.String())
+	}
+	if strings.TrimSpace(out.String()) != "42" {
+		t.Errorf("stdout = %q, want %q", out.String(), "42")
+	}
+}
+
+func TestRunEvalPositionalArgsAreScriptArgs(t *testing.T) {
+	// In eval mode positional arguments are asagao.args, not a
+	// script file: "script.js" here must not be opened as a file.
+	var out, errb bytes.Buffer
+	code := runcmd.Run([]string{"-e", "console.log(asagao.args.join(','));", "script.js", "hello"}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, errb.String())
+	}
+	if strings.TrimSpace(out.String()) != "script.js,hello" {
+		t.Errorf("stdout = %q, want %q", out.String(), "script.js,hello")
+	}
+}
+
+func TestRunEvalCanDrivePage(t *testing.T) {
+	srv := testServer(t)
+	var out, errb bytes.Buffer
+	code := runcmd.Run([]string{"-e", "await driver.get('" + srv.URL + "/home?user=eval'); console.log(await driver.getTitle());"}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, errb.String())
+	}
+	if !strings.Contains(out.String(), "Home") {
+		t.Errorf("stdout = %q, want the page title %q", out.String(), "Home")
+	}
+}
+
+func TestRunEvalExceptionExits1(t *testing.T) {
+	var out, errb bytes.Buffer
+	code := runcmd.Run([]string{"-e", `throw new Error("eval kaboom");`}, &out, &errb)
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1", code)
+	}
+	if !strings.Contains(errb.String(), "eval kaboom") {
+		t.Errorf("stderr = %q, want the exception message", errb.String())
+	}
+}
+
+func TestRunEvalStopsAtFirstFailure(t *testing.T) {
+	// A failing -e must not run the following ones.
+	var out, errb bytes.Buffer
+	code := runcmd.Run([]string{"-e", `throw new Error("first fails");`, "-e", "console.log('should not run');"}, &out, &errb)
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1", code)
+	}
+	if strings.Contains(out.String(), "should not run") {
+		t.Errorf("stdout = %q, the second -e ran after a failure", out.String())
+	}
+}
+
+func TestRunEvalEmptyCodeAndMissingValue(t *testing.T) {
+	// -e "" is a valid (empty) program, distinct from no -e at all.
+	var out, errb bytes.Buffer
+	if code := runcmd.Run([]string{"-e", ""}, &out, &errb); code != 0 {
+		t.Errorf("exit = %d for -e \"\", want 0 (stderr = %s)", code, errb.String())
+	}
+	// -e without a value is a usage error.
+	var out2, errb2 bytes.Buffer
+	if code := runcmd.Run([]string{"-e"}, &out2, &errb2); code != 2 {
+		t.Errorf("exit = %d for a missing -e value, want 2", code)
+	}
+}

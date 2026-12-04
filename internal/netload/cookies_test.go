@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -211,6 +212,9 @@ func TestPersistentClientCorruptFile(t *testing.T) {
 }
 
 func TestPersistentClientFilePermission(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows file modes do not report ACLs")
+	}
 	srv := cookieServer(t)
 	path := filepath.Join(t.TempDir(), "cookies.json")
 

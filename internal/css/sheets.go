@@ -18,7 +18,9 @@ var urlScheme = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
 // IsURL reports whether ref is a URL rather than a file path: it starts with
 // "//" or with a scheme such as https:, data:, about: or blob:.
 func IsURL(ref string) bool {
-	return strings.HasPrefix(ref, "//") || urlScheme.MatchString(ref)
+	// An absolute Windows drive path begins with a letter and a colon,
+	// but it must go through the same confinement as other local paths.
+	return strings.HasPrefix(ref, "//") || (!filepath.IsAbs(ref) && urlScheme.MatchString(ref))
 }
 
 // Sheet is one resolved stylesheet: its text and the media query

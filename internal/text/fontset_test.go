@@ -89,18 +89,18 @@ func TestIndexPrefersUprightRegular(t *testing.T) {
 	checked := 0
 	for _, key := range []string{"dejavu sans mono", "liberation mono", "noto sans mono"} {
 		fam := fs.index[key]
-		if fam == nil || fam.regular == "" {
+		if fam == nil || fam.regular.path == "" {
 			continue
 		}
-		f, err := loadFace(fam.regular)
-		if err != nil {
-			t.Fatal(err)
+		f := fs.load(fam.regular)
+		if f == nil {
+			t.Fatalf("cannot load %+v", fam.regular)
 		}
 		if strings.Contains(f.subfamily, "oblique") || strings.Contains(f.subfamily, "italic") {
-			t.Errorf("%s: regular slot picked the slanted face %s (subfamily %q)", key, fam.regular, f.subfamily)
+			t.Errorf("%s: regular slot picked the slanted face %s (subfamily %q)", key, fam.regular.path, f.subfamily)
 		}
 		if strings.Contains(f.subfamily, "black") {
-			t.Errorf("%s: regular slot picked a Black face %s", key, fam.regular)
+			t.Errorf("%s: regular slot picked a Black face %s", key, fam.regular.path)
 		}
 		checked++
 	}
