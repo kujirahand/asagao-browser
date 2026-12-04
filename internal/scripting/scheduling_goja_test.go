@@ -25,11 +25,94 @@ func TestQueueMicrotaskOrderAndErrors(t *testing.T) {
 	ts.waitJob(t) // setTimeout
 
 	got := ts.logs.String()
-	if !strings.Contains(got, "log: sync,promise1,micro1,promise2,micro2,timeout") {
+	// The order differs from a browser in one respect: native Promise
+	// reactions drain inside goja when the script returns, before the
+	// session drains its own queueMicrotask queue, so promise1 and
+	// promise2 both precede micro1. queueMicrotask is deliberately not
+	// implemented on top of Promise (Issue #365); within each queue the
+	// FIFO order is preserved.
+	if !strings.Contains(got, "log: sync,promise1,promise2,micro1,micro2,timeout") {
 		t.Fatalf("unexpected order in logs:\n%s", got)
 	}
 	if !strings.Contains(got, "error: queueMicrotask:") || !strings.Contains(got, "boom") {
 		t.Fatalf("expected queueMicrotask error to be logged:\n%s", got)
+	}
+}
+
+func TestQueueMicrotaskInTimerJob(t *testing.T) {
+	ts := newTestSession(t, `<html><body></body></html>`)
+	ts.run([]Script{{Name: "inline", Source: `
+		var order = [];
+		setTimeout(function() {
+			queueMicrotask(function() { order.push("micro-in-timer"); });
+			order.push("timer");
+			setTimeout(function() { console.log(order.join(",")); }, 0);
+		}, 0);
+	`}})
+	ts.waitJob(t) // initial run
+	ts.clk.Advance(time.Millisecond)
+	ts.waitJob(t) // first timer: queues the microtask
+	ts.clk.Advance(time.Millisecond)
+	ts.waitJob(t) // second timer: logs
+
+	got := ts.logs.String()
+	if !strings.Contains(got, "log: timer,micro-in-timer") {
+		t.Fatalf("expected microtask to drain at the end of the timer job:\n%s", got)
+	}
+}
+
+func TestQueueMicrotaskIgnoresSpeciesConstructor(t *testing.T) {
+	// The actual Issue #365 mechanism: a Promise polyfill (core-js)
+	// points the native prototype's "constructor" at itself, so the
+	// species constructor goja uses for Promise.prototype.then is the
+	// polyfill. With the old Promise-based queueMicrotask, the call
+	// below would construct the throwing species constructor and the
+	// microtask would never run.
+	ts := newTestSession(t, `<html><body></body></html>`)
+	ts.run([]Script{{Name: "inline", Source: `
+		var order = [];
+		var proto = Object.getPrototypeOf(Promise.resolve(0));
+		var fake = function() { throw new Error("species constructed"); };
+		fake[Symbol.species] = fake;
+		proto.constructor = fake;
+		queueMicrotask(function() { order.push("ran"); });
+		setTimeout(function() { console.log(order.join(",")); }, 0);
+	`}})
+	ts.waitJob(t) // initial run
+	ts.clk.Advance(time.Millisecond)
+	ts.waitJob(t) // setTimeout
+
+	got := ts.logs.String()
+	if !strings.Contains(got, "log: ran") {
+		t.Fatalf("expected microtask to run despite the replaced species constructor:\n%s", got)
+	}
+	if strings.Contains(got, "species constructed") {
+		t.Fatalf("queueMicrotask must not construct the species constructor:\n%s", got)
+	}
+}
+
+func TestQueueMicrotaskIgnoresReplacedPromise(t *testing.T) {
+	ts := newTestSession(t, `<html><body></body></html>`)
+	ts.run([]Script{{Name: "inline", Source: `
+		var order = [];
+		globalThis.Promise = function() { throw new Error("polyfill promise constructed"); };
+		queueMicrotask(function() {
+			order.push("a");
+			queueMicrotask(function() { order.push("c"); });
+		});
+		queueMicrotask(function() { order.push("b"); });
+		setTimeout(function() { console.log(order.join(",")); }, 0);
+	`}})
+	ts.waitJob(t)
+	ts.clk.Advance(time.Millisecond)
+	ts.waitJob(t)
+
+	got := ts.logs.String()
+	if strings.Contains(got, "polyfill promise constructed") {
+		t.Fatalf("queueMicrotask touched the page's Promise:\n%s", got)
+	}
+	if !strings.Contains(got, "log: a,b,c") {
+		t.Fatalf("unexpected microtask order:\n%s", got)
 	}
 }
 

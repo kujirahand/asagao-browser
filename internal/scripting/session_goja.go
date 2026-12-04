@@ -73,7 +73,11 @@ type gojaSession struct {
 	clipboardActive bool // scoped to one trusted host input, consumed on use
 	// jobDirty records whether the job currently finishing did
 	// something renderable; finishJob folds it into dirtyJobsN.
-	jobDirty     bool
+	jobDirty bool
+	// microtasks holds queueMicrotask callbacks waiting for the next
+	// microtask checkpoint (drainMicrotasks). It is deliberately NOT
+	// implemented on top of Promise: see installScheduling.
+	microtasks   []goja.Callable
 	curURL       *url.URL
 	// referrer is the URL of the document that navigated to this one,
 	// exposed as document.referrer; "" for a direct load (Issue #372).
@@ -557,8 +561,10 @@ func (s *gojaSession) fireDue() {
 // runJob runs fn under the time and memory limits, then resyncs the
 // document and notifies the host. A runJob job always counts as
 // document-dirty: it ran script code the session cannot audit.
+// Queued microtasks are drained at the end of the job (a microtask
+// checkpoint), inside the job's time budget.
 func (s *gojaSession) runJob(fn func()) {
-	s.runGuarded(s.timeLimit, fn)
+	s.runGuarded(s.timeLimit, func() { fn(); s.drainMicrotasks() })
 	s.jobDirty = true
 	s.finishJob()
 }
@@ -573,11 +579,33 @@ func (s *gojaSession) runJob(fn func()) {
 // #286 review follow-up).
 func (s *gojaSession) runJobMaybe(fn func() bool) {
 	dirty := false
-	s.runGuarded(s.timeLimit, func() { dirty = fn() })
+	s.runGuarded(s.timeLimit, func() { dirty = fn(); s.drainMicrotasks() })
 	if dirty {
 		s.jobDirty = true
 	}
 	s.finishJob()
+}
+
+// drainMicrotasks runs queued queueMicrotask callbacks in FIFO order
+// until the queue is empty: a microtask checkpoint. A callback that
+// throws is logged and draining continues, matching how a throwing
+// microtask does not stop the queue in a browser. It returns true
+// when a callback was interrupted by the watchdog (time or memory
+// limit), in which case draining stops and the rest stay queued;
+// callers running under a shared deadline use it to give up.
+func (s *gojaSession) drainMicrotasks() (interrupted bool) {
+	for len(s.microtasks) > 0 {
+		fn := s.microtasks[0]
+		s.microtasks = s.microtasks[1:]
+		if _, err := fn(goja.Undefined()); err != nil {
+			if _, isInt := err.(*goja.InterruptedError); isInt {
+				return true
+			}
+			s.log("error", fmt.Sprintf("queueMicrotask: %s", formatJSError(err)))
+		}
+	}
+	s.microtasks = nil
+	return false
 }
 
 // runGuarded runs fn under the guard and returns how long the guard
@@ -885,6 +913,7 @@ func (s *gojaSession) run(scripts []Script) {
 				return
 			}
 			var interrupted *goja.InterruptedError
+			microInterrupted := false
 			paused := s.runGuarded(remaining, func() {
 				if sc.ref > 0 && sc.ref <= len(s.scriptNodes) {
 					s.curScript = s.scriptNodes[sc.ref-1]
@@ -898,10 +927,20 @@ func (s *gojaSession) run(scripts []Script) {
 						s.log("error", fmt.Sprintf("%s: %s", sc.Name, formatJSError(err)))
 					}
 				}
+				if interrupted == nil {
+					microInterrupted = s.drainMicrotasks()
+				}
 			})
 			// Time spent waiting for a dialog answer does not count
 			// against the initial scripts' shared deadline.
 			deadline = deadline.Add(paused)
+			if interrupted == nil && microInterrupted {
+				// A microtask queued by this script was interrupted:
+				// the shared deadline is gone, so the remaining
+				// scripts cannot run either.
+				s.log("error", "initial script time limit exceeded (remaining scripts skipped)")
+				return
+			}
 			if interrupted == nil {
 				continue
 			}
@@ -932,7 +971,9 @@ func (s *gojaSession) run(scripts []Script) {
 			var ran, prevented bool
 			s.fire("DOMContentLoaded", s.docNode, &ran, &prevented)
 			s.initialDone = true
-			s.maybeFireLoad()
+			if !s.drainMicrotasks() {
+				s.maybeFireLoad()
+			}
 		})
 	})
 }
