@@ -511,10 +511,11 @@ func evalColorCalc(s string) (value float64, isPercent, ok bool) {
 }
 
 // calcTermsAreNumberOrPercent reports whether a folded calc() has no
-// length terms: what remains is a pure percentage (a zero result reads
-// the same as a number and as a percentage, so it passes either way).
+// length terms. The coefficients alone are not enough: a length term
+// whose coefficient cancels to zero (calc(1px - 1px)) still makes the
+// expression a length, so the HasLen provenance flag decides.
 func calcTermsAreNumberOrPercent(c *CalcTerms) bool {
-	return c.Pt == 0 && c.Em == 0 && c.Rem == 0 &&
+	return !c.HasLen && c.Pt == 0 && c.Em == 0 && c.Rem == 0 &&
 		c.Vw == 0 && c.Vh == 0 && c.VMin == 0 && c.VMax == 0
 }
 

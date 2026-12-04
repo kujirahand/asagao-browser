@@ -64,7 +64,7 @@ func TestSystemColors(t *testing.T) {
 		"highlight": 0x3390ff, "highlighttext": 0xffffff,
 		"linktext": 0x0000ee, "visitedtext": 0x551a8b, "activetext": 0xff0000,
 		"graytext": 0x6d6d6d,
-		"mark": 0xffff00, "marktext": 0x000000,
+		"mark":     0xffff00, "marktext": 0x000000,
 		"accentcolor": 0x0078d4, "accentcolortext": 0xffffff,
 		"selecteditem": 0x3390ff, "selecteditemtext": 0xffffff,
 	}
@@ -118,10 +118,13 @@ func TestCalcInColorComponents(t *testing.T) {
 		}
 	}
 	// Length terms and angle units have no meaning in a color component,
-	// and a percentage is not a hue.
+	// and a percentage is not a hue. A length term stays a length even
+	// when its coefficient cancels to zero (calc(1px - 1px), calc(0px)).
 	for _, bad := range []string{
 		"rgb(calc(1px), 0, 0)", "rgb(calc(1em), 0, 0)",
 		"rgb(255 0 0 / calc(1px))",
+		"rgb(calc(1px - 1px) 0 0)", "rgb(calc(0px) 0 0)", "rgb(calc(0 * 1px) 0 0)",
+		"rgba(0, 0, 0, calc(1px - 1px))",
 		"hsl(calc(0.5turn) 100% 50%)", "hsl(calc(50%) 100% 50%)",
 		"hsl(120 calc(1) 50%)", // a bare-number calc is not a percentage
 	} {

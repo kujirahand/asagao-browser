@@ -60,6 +60,11 @@ type CalcTerms struct {
 	// reject percentages outright (media features) test for the
 	// term's presence, not its value.
 	HasPct bool
+	// HasLen records that a length term appeared at all, even one
+	// whose coefficient later cancels to zero (calc(1px - 1px)).
+	// Color components test for it: a calc() that is typed as a
+	// length is not a number or a percentage, however it folds.
+	HasLen bool
 }
 
 var unitNames = map[string]Unit{
@@ -344,7 +349,7 @@ func (a calcVal) scale(k float64) calcVal {
 	return calcVal{isNum: a.isNum, n: a.n * k, t: CalcTerms{
 		Pt: a.t.Pt * k, Em: a.t.Em * k, Rem: a.t.Rem * k, Pct: a.t.Pct * k,
 		Vw: a.t.Vw * k, Vh: a.t.Vh * k, VMin: a.t.VMin * k, VMax: a.t.VMax * k,
-		HasPct: a.t.HasPct,
+		HasPct: a.t.HasPct, HasLen: a.t.HasLen,
 	}}
 }
 
@@ -412,6 +417,7 @@ func (p *calcParser) expr() (calcVal, bool) {
 		a.t.Rem += b.t.Rem
 		a.t.Pct += b.t.Pct
 		a.t.HasPct = a.t.HasPct || b.t.HasPct
+		a.t.HasLen = a.t.HasLen || b.t.HasLen
 		a.t.Vw += b.t.Vw
 		a.t.Vh += b.t.Vh
 		a.t.VMin += b.t.VMin
@@ -528,26 +534,26 @@ func (p *calcParser) number() (calcVal, bool) {
 	case "":
 		return calcVal{isNum: true, n: v}, true
 	case "px":
-		return calcVal{t: CalcTerms{Pt: v * 0.75}}, true
+		return calcVal{t: CalcTerms{Pt: v * 0.75, HasLen: true}}, true
 	case "pt":
-		return calcVal{t: CalcTerms{Pt: v}}, true
+		return calcVal{t: CalcTerms{Pt: v, HasLen: true}}, true
 	case "mm":
-		return calcVal{t: CalcTerms{Pt: v * 72 / 25.4}}, true
+		return calcVal{t: CalcTerms{Pt: v * 72 / 25.4, HasLen: true}}, true
 	case "cm":
-		return calcVal{t: CalcTerms{Pt: v * 720 / 25.4}}, true
+		return calcVal{t: CalcTerms{Pt: v * 720 / 25.4, HasLen: true}}, true
 	case "in":
-		return calcVal{t: CalcTerms{Pt: v * 72}}, true
+		return calcVal{t: CalcTerms{Pt: v * 72, HasLen: true}}, true
 	case "em", "ch", "ex":
 		if unit != "em" {
 			v *= 0.5 // ch and ex are approximated as half an em
 		}
-		return calcVal{t: CalcTerms{Em: v}}, true
+		return calcVal{t: CalcTerms{Em: v, HasLen: true}}, true
 	case "rem":
-		return calcVal{t: CalcTerms{Rem: v}}, true
+		return calcVal{t: CalcTerms{Rem: v, HasLen: true}}, true
 	case "%":
 		return calcVal{t: CalcTerms{Pct: v, HasPct: true}}, true
 	case "pc":
-		return calcVal{t: CalcTerms{Pt: v * 12}}, true
+		return calcVal{t: CalcTerms{Pt: v * 12, HasLen: true}}, true
 	}
 	// Viewport units stay symbolic terms; vmin and vmax pick their
 	// dimension at resolution time, not from the viewport shape that
@@ -555,13 +561,13 @@ func (p *calcParser) number() (calcVal, bool) {
 	if u, ok := unitNames[unit]; ok {
 		switch u {
 		case UnitVW:
-			return calcVal{t: CalcTerms{Vw: v}}, true
+			return calcVal{t: CalcTerms{Vw: v, HasLen: true}}, true
 		case UnitVH:
-			return calcVal{t: CalcTerms{Vh: v}}, true
+			return calcVal{t: CalcTerms{Vh: v, HasLen: true}}, true
 		case UnitVMin:
-			return calcVal{t: CalcTerms{VMin: v}}, true
+			return calcVal{t: CalcTerms{VMin: v, HasLen: true}}, true
 		case UnitVMax:
-			return calcVal{t: CalcTerms{VMax: v}}, true
+			return calcVal{t: CalcTerms{VMax: v, HasLen: true}}, true
 		}
 	}
 	return calcVal{}, false
