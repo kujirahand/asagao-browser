@@ -19,6 +19,10 @@ type Entry struct {
 	Body   []byte
 	Doc    int
 	Frag   string
+	// Referrer is the URL of the document that navigated to this
+	// entry, restored as document.referrer when the entry is
+	// traversed back to (Issue #372).
+	Referrer string
 }
 
 // History is a history model that is only settled when a load succeeds.

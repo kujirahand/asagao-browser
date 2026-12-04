@@ -78,7 +78,10 @@ type Tab struct {
 	gen     uint64
 	docSeq  int
 	curURL  string // current URL including fragment and same-document changes
-	lastReq netload.Request
+	// referrer is the current document's referrer (the URL that
+	// navigated to it), mirrored from its history entry (Issue #372).
+	referrer string
+	lastReq  netload.Request
 	navCh   chan navRequest
 	closed  bool
 	// files holds the file data chosen for file inputs through the
@@ -377,7 +380,25 @@ func (t *Tab) navigate(req netload.Request, mode histMode, adopt int) error {
 	default:
 		return fmt.Errorf("browser: unsupported URL %q", raw)
 	}
-	parsed, err := giobackend.ParseFileAt(path, pageURL)
+	// The new document's referrer (Issue #372): a traversed-to entry
+	// keeps the referrer it was created with, a replacement (refresh,
+	// location.replace) keeps the current document's, and a fresh
+	// navigation from a web page names that page. Anything else —
+	// the first load, a load from a local file — has none.
+	referrer := ""
+	switch {
+	case mode == histAdopt && adopt >= 0:
+		if e, ok := t.hist.At(adopt); ok {
+			referrer = e.Referrer
+		}
+	case mode == histReplace:
+		referrer = t.referrer
+	case t.parsed != nil:
+		if u := t.curURLValue(); strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {
+			referrer = stripFrag(u)
+		}
+	}
+	parsed, err := giobackend.ParseFileAtWithReferrer(path, pageURL, referrer)
 	if err != nil {
 		if cleanup != nil {
 			cleanup()
@@ -404,7 +425,8 @@ func (t *Tab) navigate(req netload.Request, mode histMode, adopt int) error {
 		oldCleanup()
 	}
 	// Record history.
-	entry := nav.Entry{URL: t.curURLValue(), Method: req.Method, Body: req.Body, Doc: t.docSeq}
+	t.referrer = referrer
+	entry := nav.Entry{URL: t.curURLValue(), Method: req.Method, Body: req.Body, Doc: t.docSeq, Referrer: referrer}
 	switch mode {
 	case histReplace:
 		t.hist.CommitReplace(entry)
@@ -452,9 +474,9 @@ func (t *Tab) hookSession() {
 				}
 			}
 		case sd.Replace:
-			t.hist.CommitReplace(nav.Entry{URL: sd.URL, Doc: t.docSeq})
+			t.hist.CommitReplace(nav.Entry{URL: sd.URL, Doc: t.docSeq, Referrer: t.referrer})
 		default:
-			t.hist.Commit(nav.Entry{URL: sd.URL, Doc: t.docSeq}, -1)
+			t.hist.Commit(nav.Entry{URL: sd.URL, Doc: t.docSeq, Referrer: t.referrer}, -1)
 		}
 	})
 }
@@ -767,7 +789,7 @@ func (t *Tab) followLink(href string) (bool, error) {
 		// Same-document fragment jump: URL and history change, the
 		// document (and its generation) does not.
 		newURL := stripFrag(t.curURLValue()) + href
-		t.hist.Commit(nav.Entry{URL: newURL, Doc: t.docSeq}, -1)
+		t.hist.Commit(nav.Entry{URL: newURL, Doc: t.docSeq, Referrer: t.referrer}, -1)
 		t.setCurURL(newURL)
 		return false, nil
 	}

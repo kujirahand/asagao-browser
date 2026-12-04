@@ -93,6 +93,10 @@ func (s *gojaSession) installLocation() {
 		vm.ToValue(setter), goja.FLAG_FALSE, goja.FLAG_TRUE)
 	s.b.doc.DefineAccessorProperty("URL", vm.ToValue(func() string { return parts().Href }),
 		nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+	// document.referrer is the referring document's URL and "" when
+	// there was none; it is never undefined (Issue #372).
+	s.b.doc.DefineAccessorProperty("referrer", vm.ToValue(func() string { return s.referrer }),
+		nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 }
 
 // navigateTo resolves raw against the current URL and navigates there.

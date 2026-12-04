@@ -84,6 +84,7 @@ type sessionImpl interface {
 	setBaseDir(dir string)
 	setGeometry(func(*dom.Node) Geometry)
 	setViewport(width, height float64)
+	setReferrer(u string)
 	setClipboard(func(ClipboardRequest) bool)
 	sync(fn func())
 	jobsDone() int64
@@ -121,6 +122,12 @@ func (s *Session) SetGeometry(f func(*dom.Node) Geometry) { s.impl.setGeometry(f
 // scripts were queued, a "resize" event fires on window. Sizes of zero
 // or less are ignored.
 func (s *Session) SetViewport(width, height float64) { s.impl.setViewport(width, height) }
+
+// SetReferrer sets the URL scripts see as document.referrer: the page
+// that navigated to this document, or "" when there was none (a direct
+// load). The host sets it right after creating the session, before the
+// initial scripts run (Issue #372).
+func (s *Session) SetReferrer(u string) { s.impl.setReferrer(u) }
 
 // Session is a page's script environment (J-4). With scripting enabled it
 // keeps one JS runtime alive for the life of the page, owned by a
