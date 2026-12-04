@@ -338,14 +338,39 @@ func Config(data []byte) (w, h int, ok bool) {
 	return w, h, true
 }
 
+// Raster size limits for Rasterize and Decode. They match the
+// image limits the rest of the engine applies before decoding
+// (maxImageDim / maxImagePixels in internal/layout, internal/render,
+// internal/raster and internal/svgout), and they live here so every
+// caller of this package — including ones that never check the size
+// themselves, such as the linter — is protected from an SVG whose
+// declared size would allocate gigabytes.
+const (
+	MaxDim    = 8192
+	MaxPixels = 33000000
+)
+
+// checkRasterSize reports whether a w x h raster stays within
+// MaxDim / MaxPixels. The product is computed in int64 so a hostile
+// size cannot overflow it past the check.
+func checkRasterSize(w, h int) error {
+	if w < 1 || h < 1 {
+		return errors.New("svgimg: invalid raster size")
+	}
+	if w > MaxDim || h > MaxDim || int64(w)*int64(h) > MaxPixels {
+		return fmt.Errorf("svgimg: raster size %dx%d exceeds the limit of %d px a side and %d px in total", w, h, MaxDim, MaxPixels)
+	}
+	return nil
+}
+
 // Rasterize draws the SVG into a new RGBA image of w x h px.
 // The SVG's viewBox (or its own width/height) is scaled to fill
 // the target, matching how an <img> box is filled. A panic from
 // the rasterizer on hostile input is reported as an error so one
 // bad image cannot abort a whole conversion.
 func Rasterize(data []byte, w, h int) (img *image.RGBA, err error) {
-	if w < 1 || h < 1 {
-		return nil, errors.New("svgimg: invalid raster size")
+	if err := checkRasterSize(w, h); err != nil {
+		return nil, err
 	}
 	defer func() {
 		if r := recover(); r != nil {

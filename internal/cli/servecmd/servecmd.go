@@ -109,9 +109,17 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		}
 		defer os.RemoveAll(tmp)
 		profileDir = tmp
-	} else if err := os.MkdirAll(profileDir, 0o755); err != nil {
+	} else if err := os.MkdirAll(profileDir, 0o700); err != nil {
 		fmt.Fprintf(stderr, "serve: %v\n", err)
 		return 1
+	} else {
+		// MkdirAll leaves an existing directory's mode untouched;
+		// tighten a profile an older version created looser. The
+		// directory is the explicit -profile choice, so chmod is
+		// safe here.
+		if err := os.Chmod(profileDir, 0o700); err != nil {
+			fmt.Fprintf(stderr, "serve: warning: cannot tighten permissions of profile directory %s: %v\n", profileDir, err)
+		}
 	}
 	if _, ok := os.LookupEnv("ASAGAO_STORAGE_FILE"); !ok {
 		os.Setenv("ASAGAO_STORAGE_FILE", filepath.Join(profileDir, "localstorage.json"))
@@ -134,7 +142,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	}
 	actualPort := fmt.Sprint(ln.Addr().(*net.TCPAddr).Port)
 	srv := newServer(token, *addr, actualPort, Version, factory)
-	httpSrv := &http.Server{Handler: srv}
+	httpSrv := &http.Server{Handler: srv, ReadHeaderTimeout: 10 * time.Second}
 
 	if !scripting.New().Enabled() {
 		fmt.Fprintln(stderr, "serve: note: this build has no JavaScript (pages render without running their scripts)")

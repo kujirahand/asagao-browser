@@ -1,6 +1,9 @@
 package lint
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func codes(fs []Finding) map[string]Finding {
 	m := map[string]Finding{}
@@ -182,5 +185,21 @@ func TestCheckHTMLPositionOrderAndComments(t *testing.T) {
 	}
 	if l := lines["unsupported CSS property: letter-spacing"]; l != 7 {
 		t.Errorf("letter-spacing line = %d, want 7 (comment mention must not win): %+v", l, got)
+	}
+}
+
+// An SVG that declares a huge raster size is an svg-render error,
+// not an out-of-memory crash (Issue #330): lint used to rasterize at
+// the intrinsic size with no limit.
+func TestCheckSVGOversized(t *testing.T) {
+	const ns = `xmlns="http://www.w3.org/2000/svg"`
+	svg := `<svg ` + ns + ` width="100000" height="100000"><rect width="10" height="10"/></svg>`
+	got := CheckSVG("huge.svg", []byte(svg))
+	f, ok := codes(got)["svg-render"]
+	if !ok || f.Severity != SeverityError {
+		t.Fatalf("want an svg-render error, got %+v", got)
+	}
+	if !strings.Contains(f.Message, "exceeds the limit") {
+		t.Fatalf("svg-render message = %q, want the size limit", f.Message)
 	}
 }

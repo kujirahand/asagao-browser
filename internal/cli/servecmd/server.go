@@ -23,6 +23,13 @@ import (
 // elementKey is the W3C WebDriver element identifier key.
 const elementKey = "element-6066-11e4-a52e-4f735466cecf"
 
+// maxRequestBodySize caps the JSON body of one request. WebDriver
+// command bodies are small (the largest is a sendKeys text), so a
+// few MiB is generous; the cap keeps a client — above all a remote
+// one admitted with -allow-remote — from exhausting memory with a
+// huge body. A variable so tests can lower it.
+var maxRequestBodySize int64 = 4 << 20
+
 // protocolError is an error that already knows its W3C error name
 // and HTTP status (routing, session and argument problems raised
 // by this package rather than by the driver).
@@ -219,7 +226,10 @@ func (s *server) newSession(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Capabilities json.RawMessage `json:"capabilities"`
 		}
-		_ = json.NewDecoder(r.Body).Decode(&body)
+		// The body is optional and its errors are ignored, but the
+		// read is still bounded so a huge body cannot be streamed
+		// into the decoder without limit.
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBodySize)).Decode(&body)
 	}
 	d := s.factory()
 	if d == nil {
@@ -762,7 +772,21 @@ func decodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 	if r.Body == nil {
 		return true
 	}
-	if err := json.NewDecoder(r.Body).Decode(dst); err != nil && !errors.Is(err, io.EOF) {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBodySize))
+	if err := dec.Decode(dst); err != nil && !errors.Is(err, io.EOF) {
+		writeError(w, invalidArgument("invalid JSON body: %v", err))
+		return false
+	}
+	// A command body is exactly one JSON value. Decoding a second
+	// value must hit EOF: anything else — trailing data, garbage, or
+	// a body that keeps streaming past the cap, which a lone Decode
+	// would never read — is refused, so the MaxBytesReader cap is
+	// applied to the whole body, not just its first value.
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		if err == nil {
+			err = errors.New("more than one JSON value")
+		}
 		writeError(w, invalidArgument("invalid JSON body: %v", err))
 		return false
 	}

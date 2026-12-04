@@ -1,6 +1,8 @@
 package driver
 
 import (
+	"fmt"
+	"io"
 	"mime"
 	"os"
 	"path/filepath"
@@ -396,7 +398,7 @@ func (e *Element) sendKeysFile(text string) error {
 	if len(paths) > 1 {
 		return newError(UnsupportedOperationError, "choosing multiple files is not supported: the form layer holds one file per input")
 	}
-	data, err := os.ReadFile(paths[0])
+	data, err := readUploadFile(paths[0])
 	if err != nil {
 		return newError(InvalidArgumentError, "cannot read the file to upload: %v", err)
 	}
@@ -408,6 +410,48 @@ func (e *Element) sendKeysFile(text string) error {
 	e.d.tab.Session().DispatchEvent("input", e.node)
 	e.d.tab.Session().DispatchEvent("change", e.node)
 	return e.d.tab.AfterAction()
+}
+
+// maxUploadFileSize caps the size of a file chosen through a file
+// input. A variable so tests can lower it.
+var maxUploadFileSize int64 = 32 << 20
+
+// readUploadFile reads the file a file input uploads. It mirrors
+// filex's defences: the path must name a regular file — checked with
+// os.Stat before opening and again on the open file — and the read
+// is bounded by maxUploadFileSize, so a special file or a huge file
+// cannot hang or exhaust memory. The open itself is non-blocking
+// (see openUploadFile), so a FIFO swapped in between the Stat and
+// the open cannot block the open either; the post-open Stat then
+// rejects it.
+// statUploadFile is os.Stat, replaced by tests to simulate a path
+// swapped between the pre-open check and the open.
+var statUploadFile = os.Stat
+
+func readUploadFile(path string) ([]byte, error) {
+	if fi, err := statUploadFile(path); err != nil {
+		return nil, err
+	} else if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	f, err := openUploadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil {
+		return nil, err
+	} else if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxUploadFileSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxUploadFileSize {
+		return nil, fmt.Errorf("%s is larger than %d bytes", path, maxUploadFileSize)
+	}
+	return data, nil
 }
 
 // focusNext moves script focus to the next focusable element in
