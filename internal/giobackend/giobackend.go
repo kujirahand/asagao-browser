@@ -234,6 +234,11 @@ func ParseFileAt(path string, pageURL *url.URL) (*Parsed, error) {
 // ParseFileAtJS は ParseFileAt と同じですが、runJS が false のときはスクリプトを
 // 実行しません（<noscript> もそのまま残ります）。
 func ParseFileAtJS(path string, pageURL *url.URL, runJS bool) (*Parsed, error) {
+	return ParseFileAtWithJSLog(path, pageURL, runJS, nil)
+}
+
+// ParseFileAtWithJSLog forwards JavaScript messages, including initial script errors.
+func ParseFileAtWithJSLog(path string, pageURL *url.URL, runJS bool, onLog func(level, text string)) (*Parsed, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -270,6 +275,9 @@ func ParseFileAtJS(path string, pageURL *url.URL, runJS bool) (*Parsed, error) {
 	}
 	jsLog := func(level, text string) {
 		log.Printf("JS %s: %s", level, text)
+		if onLog != nil {
+			onLog(level, text)
+		}
 	}
 	var session *scripting.Session
 	if IsBookmarksPage(pageURL) {

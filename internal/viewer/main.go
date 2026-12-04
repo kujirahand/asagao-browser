@@ -116,6 +116,8 @@ type loadedPage struct {
 	goIndex    int    // history index to adopt on success; -1 pushes a new entry
 	replace    bool   // script-driven replace navigation (location.replace / reload): swap the current entry
 	err        error
+
+	consoleLogs *consoleLog
 }
 
 // loadLocation loads loc (an http/https URL or a file path) into a
@@ -248,7 +250,12 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 		u.Fragment, u.RawFragment = lp.frag, ""
 		pageURL = &u
 	}
-	parsed, err := giobackend.ParseFileAtJS(path, pageURL, runJS)
+	var onLog func(string, string)
+	if runJS && scripting.New().Enabled() {
+		lp.consoleLogs = new(consoleLog)
+		onLog = lp.consoleLogs.add
+	}
+	parsed, err := giobackend.ParseFileAtWithJSLog(path, pageURL, runJS, onLog)
 	if err != nil {
 		if lp.cleanup != nil {
 			lp.cleanup()
@@ -806,6 +813,7 @@ func run(w *app.Window, first loadedPage) error {
 	winRef = w
 	st := &browserState{hist: nav.NewHistory(), toolbar: newToolbar()}
 	st.apply(first)
+	console := newConsole()
 	navCh := make(chan loadedPage, 1)
 	defer func() {
 		// ダイアログ表示中にウィンドウが閉じられた場合に、応答待ちの
@@ -946,12 +954,36 @@ func run(w *app.Window, first loadedPage) error {
 	shaper := text.NewShaper()
 	var pending *giobackend.Target
 	lastK := float32(1)
+	pollMetaRefresh := func(gtx layout.Context) {
+		if !st.loading && st.refresh != nil {
+			now := time.Now()
+			if req := st.takeMetaRefresh(now); req != nil {
+				if st.navGuard.allow(now) {
+					mode := netload.CacheDefault
+					if req.reload {
+						mode = netload.CacheReload
+					}
+					startNavigation(req.loc, nil, mode, req.frag, -1, true)
+				}
+			} else {
+				gtx.Execute(op.InvalidateCmd{At: st.refresh.at})
+			}
+		}
+	}
 	for {
 		switch e := w.Event().(type) {
 		case app.DestroyEvent:
 			return e.Err
 		case app.FrameEvent:
 			gtx := app.NewContext(&ops, e)
+			// Evaluation may wait for a dialog on the JavaScript loop.
+			console.pollResult()
+			if console.pending != nil || (console.open && st.currentDialog() != nil) {
+				console.layout(gtx, shaper, st, w)
+				st.layoutDialog(gtx, shaper)
+				e.Frame(gtx.Ops)
+				continue
+			}
 			// JS のジョブで DOM が変わっていたら再レイアウトする。
 			// 通知は合体して失われることがあるため、終わったジョブの
 			// 数で判定する（通知は起床のきっかけにすぎない）。
@@ -959,7 +991,9 @@ func run(w *app.Window, first loadedPage) error {
 			case <-jsCh:
 			default:
 			}
-			st.updatePage(gtx)
+			if !console.open {
+				st.updatePage(gtx)
+			}
 			// スクリプトからの遷移要求を実行する。読み込み中は
 			// 要求を保持し、終わってから実行する。
 			if !st.loading {
@@ -982,6 +1016,7 @@ func run(w *app.Window, first loadedPage) error {
 					fmt.Printf("LOAD ERROR %v\n", lp.err)
 				} else {
 					st.apply(lp)
+					console.resetPage()
 					list.Position.First = 0
 					list.Position.Offset = 0
 					sb.resetDrag()
@@ -999,6 +1034,13 @@ func run(w *app.Window, first loadedPage) error {
 					}
 				}
 			default:
+			}
+			if console.open {
+				pollMetaRefresh(gtx)
+				console.layout(gtx, shaper, st, w)
+				st.layoutDialog(gtx, shaper)
+				e.Frame(gtx.Ops)
+				continue
 			}
 			// Alt+Left で履歴を戻る
 			for {
@@ -1147,6 +1189,12 @@ func run(w *app.Window, first loadedPage) error {
 					if !st.loading {
 						navigate(bookmarksPageLoc, "", -1)
 					}
+				case intentConsole:
+					st.closeSelect()
+					st.press = nil
+					st.selection.held = false
+					console.open, console.focus = true, true
+					w.Invalidate()
 				case intentViewSource:
 					if !st.loading && st.page.loc != "" && !isViewSourceLoc(st.page.loc) {
 						src := ""
@@ -1187,20 +1235,7 @@ func run(w *app.Window, first loadedPage) error {
 				pending = nil
 			}
 			// Give user input priority over a refresh due in the same frame.
-			if !st.loading && st.refresh != nil {
-				now := time.Now()
-				if req := st.takeMetaRefresh(now); req != nil {
-					if st.navGuard.allow(now) {
-						mode := netload.CacheDefault
-						if req.reload {
-							mode = netload.CacheReload
-						}
-						startNavigation(req.loc, nil, mode, req.frag, -1, true)
-					}
-				} else {
-					gtx.Execute(op.InvalidateCmd{At: st.refresh.at})
-				}
-			}
+			pollMetaRefresh(gtx)
 			// 上部にツールバー、その下にページ一覧をずらして描く。
 			// ページ領域の四方には windowPadding の余白を空け、内容が
 			// ウィンドウの端にくっつかないようにする (Issue #58)。
