@@ -111,7 +111,7 @@ func TestToolbarLoadingState(t *testing.T) {
 	}
 }
 
-func TestToolbarDebugSubmenu(t *testing.T) {
+func TestToolbarSubmenus(t *testing.T) {
 	tb := newToolbar()
 	sh := text.NewShaper()
 	var router input.Router
@@ -140,32 +140,77 @@ func TestToolbarDebugSubmenu(t *testing.T) {
 		return render()
 	}
 
+	// Layout coordinates with PxPerDp=1, barH=44, rowH=36, sepH=9:
+	//   Bookmarks: y in [45, 81)   center=63
+	//   sep:       y in [81, 90)
+	//   History:   y in [90, 126)  center=108
+	//   sep:       y in [126, 135)
+	//   Settings:  y in [135, 171) center=153
+	//   sep:       y in [171, 180)
+	//   Save:      y in [180, 216) center=198
+	//   sep:       y in [216, 225)
+	//   Debug:     y in [225, 261) center=243
+	// Main panel Min.X = 800 - 180 - 6 = 614; submenu sits at [435, 615].
+
 	// Initial layout registers the toolbar buttons.
 	render()
 
-	// Click the hamburger menu button (rightmost 40px inside 6px pad).
+	// 1. Debug > View Page Source
 	if _, ok := click(774, 22); ok {
 		t.Fatalf("opening menu should not emit an intent")
 	}
 	if !tb.open {
 		t.Fatalf("menu should be open after clicking hamburger button")
 	}
-
-	// Click the "Debug" row (index 7: barH=44, rowH=36 -> y = 44 + 1 + 7*36 + 18 = 315).
-	if _, ok := click(700, 315); ok {
+	if _, ok := click(700, 243); ok {
 		t.Fatalf("clicking Debug parent should not emit an intent")
 	}
 	if !tb.open || tb.openSub == nil || tb.openSub.label != uiText.Debug {
 		t.Fatalf("expected Debug submenu to be open; open=%v openSub=%v", tb.open, tb.openSub)
 	}
-
-	// Click "View Page Source" in the submenu drawn to the left of the main panel.
-	// Main panel Min.X = 800 - 180 - 6 = 614; submenu sits at [435, 615], y around 315.
-	it, ok := click(520, 315)
+	it, ok := click(520, 243)
 	if !ok || it.kind != intentViewSource {
-		t.Fatalf("submenu click = (%+v, %v), want intentViewSource", it, ok)
+		t.Fatalf("Debug submenu click = (%+v, %v), want intentViewSource", it, ok)
 	}
 	if tb.open || tb.openSub != nil {
 		t.Fatalf("menu should close after selecting submenu item; open=%v openSub=%v", tb.open, tb.openSub)
+	}
+
+	// 2. History > Show History
+	click(774, 22)
+	if _, ok := click(700, 108); ok {
+		t.Fatalf("clicking History parent should not emit an intent")
+	}
+	if !tb.open || tb.openSub == nil || tb.openSub.label != uiText.History {
+		t.Fatalf("expected History submenu to be open; open=%v openSub=%v", tb.open, tb.openSub)
+	}
+	it, ok = click(520, 108)
+	if !ok || it.kind != intentHistory {
+		t.Fatalf("History > Show History click = (%+v, %v), want intentHistory", it, ok)
+	}
+
+	// 3. Settings (above Save)
+	click(774, 22)
+	it, ok = click(700, 153)
+	if !ok || it.kind != intentSettings {
+		t.Fatalf("Settings click = (%+v, %v), want intentSettings", it, ok)
+	}
+
+	// 4. Save > Save as Text (below separator inside Save submenu)
+	// Save submenu top = 179:
+	//   PDF:  [180, 216)
+	//   PNG:  [216, 252)
+	//   sep:  [252, 261)
+	//   Text: [261, 297) center=279
+	click(774, 22)
+	if _, ok := click(700, 198); ok {
+		t.Fatalf("clicking Save parent should not emit an intent")
+	}
+	if !tb.open || tb.openSub == nil || tb.openSub.label != uiText.Save {
+		t.Fatalf("expected Save submenu to be open; open=%v openSub=%v", tb.open, tb.openSub)
+	}
+	it, ok = click(520, 279)
+	if !ok || it.kind != intentSaveText {
+		t.Fatalf("Save > Save as Text click = (%+v, %v), want intentSaveText", it, ok)
 	}
 }

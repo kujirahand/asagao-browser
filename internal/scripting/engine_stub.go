@@ -51,6 +51,7 @@ func (stubSession) close()                                              {}
 func (stubSession) setOnJobDone(func())                                 {}
 func (stubSession) setOnNavigate(func(string, bool, bool))              {}
 func (stubSession) setOnSameDocNavigate(func(SameDocNavigation))        {}
+func (stubSession) setDialogHandler(DialogHandler)                      {}
 func (stubSession) traverseHistory(int) bool                            { return false }
 func (stubSession) setHTTPClient(*http.Client)                          {}
 func (stubSession) setBaseDir(string)                                   {}

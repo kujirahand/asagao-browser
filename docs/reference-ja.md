@@ -710,7 +710,7 @@ asagao query [flags] -i input selector
 
 ### スクリプト: `window.asagao`（アサガオ拡張・内部ページ限定）
 
-`window.asagao` はアサガオ独自の拡張APIで、Web標準ではありません。ブラウザ内部のブックマーク管理ページ（`asagao:bookmarks`、≡メニューの「ブックマーク管理」から開く）**でのみ**定義され、通常のWebページでは `window.asagao` は `undefined` です。そのため、任意のサイトがユーザーのブックマークを読んだり書き換えたりすることはできません。現在ある名前空間は bookmarks だけで、`window.asagao.bookmarks.list()` は `[{title, url, addedAt}, …]` で解決する Promise を返し、`add({title, url})`、`update(url, {title, url})`（タイトルとURLの変更。`url` を渡すとリンク先も書き換えます）、`remove(url)`、`contains(url)` もすべて Promise を返します。管理ページではこの API に加えて、フォームから新規ブックマークの追加と、タイトル・URLの編集ができます。ブックマークはクッキーと同じフォルダの `bookmarks.json` に保存され、アドレスバー右端の ☆/★ ボタンでも表示中ページの追加・削除ができます。
+`window.asagao` はアサガオ独自の拡張APIで、Web標準ではありません。ブラウザ内部のブックマーク管理ページ（`asagao:bookmarks`、≡メニューの「ブックマーク」から開く）**でのみ**定義され、通常のWebページでは `window.asagao` は `undefined` です。そのため、任意のサイトがユーザーのブックマークを読んだり書き換えたりすることはできません。現在ある名前空間は bookmarks だけで、`window.asagao.bookmarks.list()` は `[{title, url, addedAt}, …]` で解決する Promise を返し、`add({title, url})`、`update(url, {title, url})`（タイトルとURLの変更。`url` を渡すとリンク先も書き換えます）、`remove(url)`、`contains(url)` もすべて Promise を返します。管理ページではこの API に加えて、フォームから新規ブックマークの追加と、タイトル・URLの編集ができます。ブックマークはクッキーと同じフォルダの `bookmarks.json` に保存され、アドレスバー右端の ☆/★ ボタンでも表示中ページの追加・削除ができます。
 
 ### ライブラリ（`html2pdf.Options`）
 

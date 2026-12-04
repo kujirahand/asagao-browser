@@ -5,16 +5,27 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"strings"
+	"unicode"
 
+	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/layout"
 	"github.com/kujirahand/asagao-browser/internal/raster"
 	"github.com/kujirahand/asagao-browser/internal/render"
 	"github.com/kujirahand/asagao-browser/internal/text"
 )
 
-// Export renders the current DOM on A4 pages. PDF returns one file and
-// PNG returns one file per page, in document order.
+// Export renders the current DOM on A4 pages (or extracts plain text for
+// "txt"). PDF and txt return one file and PNG returns one file per page,
+// in document order.
 func (r *Renderer) Export(p *Parsed, format string) ([][]byte, error) {
+	if format == "txt" {
+		var files [][]byte
+		p.Session.Sync(func() {
+			files = [][]byte{[]byte(extractPlainText(p.Doc))}
+		})
+		return files, nil
+	}
 	fonts, err := r.fontSet()
 	if err != nil {
 		return nil, err
@@ -75,4 +86,125 @@ func exportPage(p *Parsed, fonts *text.FontSet, format string) ([][]byte, error)
 	default:
 		return nil, fmt.Errorf("unknown export format %q", format)
 	}
+}
+
+func isPlainTextBlock(tag string) bool {
+	switch tag {
+	case "address", "article", "aside", "blockquote", "dd", "details", "dialog",
+		"div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form",
+		"h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "hr", "li",
+		"main", "nav", "ol", "p", "pre", "section", "summary", "table",
+		"tbody", "tfoot", "thead", "tr", "ul":
+		return true
+	}
+	return false
+}
+
+// extractPlainText converts doc's body DOM into readable plain text.
+func extractPlainText(doc *dom.Document) string {
+	if doc == nil || doc.Body == nil {
+		return ""
+	}
+	var b strings.Builder
+	atLineStart := true
+	pendingSpace := false
+
+	writeNewline := func() {
+		pendingSpace = false
+		if b.Len() == 0 {
+			return
+		}
+		if !atLineStart {
+			b.WriteByte('\n')
+			atLineStart = true
+		}
+	}
+
+	var walk func(n *dom.Node, inPre bool)
+	walk = func(n *dom.Node, inPre bool) {
+		if n == nil {
+			return
+		}
+		if n.IsText() {
+			if inPre {
+				if pendingSpace && !atLineStart {
+					b.WriteByte(' ')
+					pendingSpace = false
+				}
+				b.WriteString(n.Text)
+				if n.Text != "" {
+					atLineStart = strings.HasSuffix(n.Text, "\n")
+				}
+				return
+			}
+			for _, r := range n.Text {
+				if unicode.IsSpace(r) {
+					if !atLineStart {
+						pendingSpace = true
+					}
+					continue
+				}
+				if pendingSpace {
+					b.WriteByte(' ')
+					pendingSpace = false
+				}
+				b.WriteRune(r)
+				atLineStart = false
+			}
+			return
+		}
+		if _, hidden := n.Attr["hidden"]; hidden {
+			return
+		}
+		switch n.Tag {
+		case "script", "style", "head", "title", "template":
+			return
+		case "br":
+			pendingSpace = false
+			b.WriteByte('\n')
+			atLineStart = true
+			return
+		}
+		block := isPlainTextBlock(n.Tag)
+		if block {
+			writeNewline()
+		}
+		childPre := inPre || n.Tag == "pre"
+		for _, c := range n.Children {
+			walk(c, childPre)
+		}
+		if n.Tag == "td" || n.Tag == "th" {
+			if !atLineStart {
+				pendingSpace = false
+				b.WriteByte('\t')
+			}
+		} else if block {
+			writeNewline()
+		}
+	}
+
+	walk(doc.Body, false)
+	lines := strings.Split(b.String(), "\n")
+	out := make([]string, 0, len(lines))
+	blankRun := 0
+	for _, line := range lines {
+		trimmed := strings.TrimRight(line, " \t\r")
+		if trimmed == "" {
+			if len(out) == 0 || blankRun >= 1 {
+				continue
+			}
+			blankRun++
+			out = append(out, "")
+			continue
+		}
+		blankRun = 0
+		out = append(out, trimmed)
+	}
+	for len(out) > 0 && out[len(out)-1] == "" {
+		out = out[:len(out)-1]
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	return strings.Join(out, "\n") + "\n"
 }

@@ -156,7 +156,7 @@ func focusableAncestor(n *dom.Node) *dom.Node {
 // releases become mousedown / mouseup / click dispatches.
 func (st *browserState) pollElements(gtx layout.Context) {
 	st.selectionReleases = st.selectionReleases[:0]
-	if st.page.parsed == nil || st.page.doc == nil {
+	if st.page.parsed == nil || st.page.doc == nil || st.currentDialog() != nil {
 		return
 	}
 	sess := st.page.parsed.Session

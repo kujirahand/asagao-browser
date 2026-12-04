@@ -52,12 +52,14 @@ Working:
   Storage (`localStorage` persists per origin; `sessionStorage`
   lasts for the run), plus the basic Web Crypto surface
   (`getRandomValues`, `randomUUID`, `subtle.digest`)
-- A toolbar: a "←" back button, a URL field (Enter navigates; a bare
-  host name gets https://), and a "≡" popup menu (Back, Reload, Copy
-  URL, Save Page as PDF, Save Page as PNG). The window title shows the
-  page's `<title>` or the result of a save. Each export creates a new
-  folder in `~/Downloads` and saves the current document as one PDF
-  or one PNG per A4 page.
+- A toolbar: a "←" back button, a "↻" reload button, a URL field (Enter
+  navigates; a bare host name gets https://), a "☆/★" bookmark button,
+  and a "≡" popup menu (Bookmarks, History > Show History / Back /
+  Forward / Reload Page, Settings, Save > Save as PDF / Save as PNG /
+  Save as Text, Debug > View Page Source). The window title shows the page's
+  `<title>` or the result of a save. Each export creates a new folder
+  in `~/Downloads` and saves the current document as one PDF, one PNG
+  per A4 page, or plain text (`page.txt`).
 - Japanese text rendering, and Japanese IME input verified with Gio's
   Editor widget (used by the address bar and forms)
 

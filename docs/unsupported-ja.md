@@ -202,7 +202,7 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 | オブジェクト / API | 現状・未対応内容 |
 |---|---|
 | `BroadcastChannel`, `MessageChannel`, `MessagePort` | コンテキスト間メッセージングは未実装。 |
-| ウィンドウ操作関数 | `open()`, `close()`, `postMessage()`, `alert()`, `confirm()`, `prompt()`, `print()`, `scrollTo()`, `scrollBy()`, `focus()`, `blur()` は未実装。 |
+| ウィンドウ操作関数 | `open()`, `close()`, `postMessage()`, `print()`, `scrollTo()`, `scrollBy()`, `focus()`, `blur()` は未実装。（`alert()`, `confirm()`, `prompt()` は実装済み: ブラウザ窓ではモーダルダイアログを表示し、ヘッドレスなホストでは `alert()` はログのみ、`confirm()` は `false`、`prompt()` は `null` を返す。） |
 
 ### ストレージ・キャッシュ
 

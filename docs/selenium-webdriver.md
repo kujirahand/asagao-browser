@@ -23,6 +23,10 @@ This binds `127.0.0.1:9515` (the ChromeDriver port convention, so
 client examples work with only the URL changed) and prints a line
 like this to stderr:
 
+The GUI build accepts the same subcommand as `asagao serve` — both
+binaries come from the same source — and the server is headless
+either way; no window opens.
+
 ```text
 gao serve: listening on 127.0.0.1:9515
 gao serve: access token: <token>

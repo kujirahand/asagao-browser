@@ -181,6 +181,14 @@ location.href = '/home?user=trap';
 document.getElementById('rb').addEventListener('click', function (ev) { ev.preventDefault(); });
 </script>`))
 	})
+	mux.HandleFunc("/busy.html", func(w http.ResponseWriter, r *http.Request) {
+		// Scripts never go quiet: the settle wait can only time out.
+		fmt.Fprint(w, page("Busy", `
+<p>busy</p>
+<script>
+setInterval(function () {}, 50);
+</script>`))
+	})
 	mux.HandleFunc("/enter.html", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, page("Enter", `
 <form method="post" action="/login">
