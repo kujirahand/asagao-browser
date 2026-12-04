@@ -14,15 +14,15 @@ func TestCheckRasterSize(t *testing.T) {
 		ok   bool
 	}{
 		{1, 1, true},
-		{MaxDim, 1, true},         // exactly one side at the cap
-		{MaxDim + 1, 1, false},    // one side over the cap
-		{1, MaxDim + 1, false},    // other side over the cap
-		{6000, 5500, true},        // exactly MaxPixels in total
-		{6000, 5501, false},       // one row over MaxPixels
-		{0, 10, false},            // zero is invalid
-		{10, -1, false},           // negative is invalid
-		{100000, 100000, false},   // the OOM case from Issue #330
-		{1 << 40, 1 << 40, false}, // product must not overflow int
+		{MaxDim, 1, true},               // exactly one side at the cap
+		{MaxDim + 1, 1, false},          // one side over the cap
+		{1, MaxDim + 1, false},          // other side over the cap
+		{6000, 5500, true},              // exactly MaxPixels in total
+		{6000, 5501, false},             // one row over MaxPixels
+		{0, 10, false},                  // zero is invalid
+		{10, -1, false},                 // negative is invalid
+		{100000, 100000, false},         // the OOM case from Issue #330
+		{1073741824, 1073741824, false}, // huge even on a 32-bit int; the product is int64
 	}
 	for _, tt := range tests {
 		if err := checkRasterSize(tt.w, tt.h); (err == nil) != tt.ok {

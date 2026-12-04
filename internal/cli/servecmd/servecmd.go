@@ -117,7 +117,9 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		// tighten a profile an older version created looser. The
 		// directory is the explicit -profile choice, so chmod is
 		// safe here.
-		_ = os.Chmod(profileDir, 0o700)
+		if err := os.Chmod(profileDir, 0o700); err != nil {
+			fmt.Fprintf(stderr, "serve: warning: cannot tighten permissions of profile directory %s: %v\n", profileDir, err)
+		}
 	}
 	if _, ok := os.LookupEnv("ASAGAO_STORAGE_FILE"); !ok {
 		os.Setenv("ASAGAO_STORAGE_FILE", filepath.Join(profileDir, "localstorage.json"))

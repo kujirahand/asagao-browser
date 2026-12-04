@@ -25,23 +25,34 @@ func NewLoader(stderr io.Writer) *netload.Loader {
 }
 
 // mkdirPrivate creates dir with owner-only permissions and tightens
-// a pre-existing directory that an older version created looser
-// (MkdirAll alone leaves an existing directory's mode untouched;
-// cachestore.Open does the same tightening for its store). The
-// current directory and the user's home directory are never
-// tightened: a store path pointed at a bare filename by an
-// environment override must not chmod the directory it happens to
-// sit in.
-func mkdirPrivate(dir string) {
+// a pre-existing directory whose mode is not exactly 0o700 (MkdirAll
+// alone leaves an existing directory's mode untouched; cachestore.Open
+// does the same tightening for its store). The filesystem root, the
+// working directory and the user's home directory are never
+// tightened, however the path is spelled: a store path pointed at a
+// bare filename by an environment override must not chmod the
+// directory it happens to sit in. A tightening failure is reported
+// on stderr rather than silently ignored, but does not disable the
+// store — the same best-effort stance as cachestore's tightening.
+func mkdirPrivate(dir string, stderr io.Writer) {
 	_ = os.MkdirAll(dir, 0o700)
-	if dir == "." {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
 		return
 	}
-	if home, err := os.UserHomeDir(); err == nil && dir == home {
+	if abs == filepath.Dir(abs) {
+		return // the filesystem root
+	}
+	if home, err := os.UserHomeDir(); err == nil && abs == home {
 		return
 	}
-	if fi, err := os.Stat(dir); err == nil && fi.Mode().Perm()&0o077 != 0 {
-		_ = os.Chmod(dir, 0o700)
+	if cwd, err := os.Getwd(); err == nil && abs == cwd {
+		return
+	}
+	if fi, err := os.Stat(abs); err == nil && fi.Mode().Perm() != 0o700 {
+		if err := os.Chmod(abs, 0o700); err != nil {
+			fmt.Fprintf(stderr, "cannot tighten permissions of %s: %v\n", abs, err)
+		}
 	}
 }
 
@@ -62,7 +73,7 @@ func NewLoaderAt(stderr io.Writer, cookiePath, cacheDir string) *netload.Loader 
 	}
 	if p != "" {
 		if dir := filepath.Dir(p); dir != "" {
-			mkdirPrivate(dir)
+			mkdirPrivate(dir, stderr)
 		}
 		var err error
 		c, err = netload.NewPersistentClient(p)
@@ -83,7 +94,7 @@ func NewLoaderAt(stderr io.Writer, cookiePath, cacheDir string) *netload.Loader 
 		}
 	}
 	if dir != "" {
-		mkdirPrivate(dir)
+		mkdirPrivate(dir, stderr)
 		if err := netload.WithCache(c, dir); err != nil {
 			fmt.Fprintf(stderr, "http cache disabled: %v\n", err)
 		}
