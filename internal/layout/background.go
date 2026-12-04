@@ -24,7 +24,18 @@ func (l *layouter) reserveBackground(st *css.Style) (colorSlot, imageSlot int) {
 // background belongs to, recorded as the source of the primitives.
 func (l *layouter) finishBackground(n *dom.Node, st *css.Style, colorSlot, imageSlot int, boxX, boxY, boxW, boxH float64, bm boxm, rx, ry [4]float64) {
 	if st.BackgroundColor != nil && boxH > 0 && boxW > 0 {
-		l.prims[colorSlot] = prim{kind: pFill, x: boxX, y: boxY, w: boxW, h: boxH, color: *st.BackgroundColor, rx: rx, ry: ry, from: n}
+		if maskApplies(st) {
+			// A masked background color paints only through the mask
+			// image; if the mask cannot be produced the color slot
+			// stays empty rather than falling back to a solid fill
+			// (the solid fill is the black-square bug of Issue #352).
+			if p, ok := l.maskPrim(st, boxX, boxY, boxW, boxH, rx, ry); ok {
+				p.from = n
+				l.prims[colorSlot] = p
+			}
+		} else {
+			l.prims[colorSlot] = prim{kind: pFill, x: boxX, y: boxY, w: boxW, h: boxH, color: *st.BackgroundColor, rx: rx, ry: ry, from: n}
+		}
 	}
 	if imageSlot >= 0 && l.opt.Boxes == nil {
 		if p, ok := l.imagePrim(st, boxX, boxY, boxW, boxH, bm, rx, ry); ok {
@@ -38,7 +49,14 @@ func (l *layouter) finishBackground(n *dom.Node, st *css.Style, colorSlot, image
 // emitted immediately before the element's own content (table cells).
 func (l *layouter) emitBackground(n *dom.Node, st *css.Style, boxX, boxY, boxW, boxH float64, bm boxm, rx, ry [4]float64) {
 	if st.BackgroundColor != nil && boxH > 0 && boxW > 0 {
-		l.emit(prim{kind: pFill, x: boxX, y: boxY, w: boxW, h: boxH, color: *st.BackgroundColor, rx: rx, ry: ry, from: n})
+		if maskApplies(st) {
+			if p, ok := l.maskPrim(st, boxX, boxY, boxW, boxH, rx, ry); ok {
+				p.from = n
+				l.emit(p)
+			}
+		} else {
+			l.emit(prim{kind: pFill, x: boxX, y: boxY, w: boxW, h: boxH, color: *st.BackgroundColor, rx: rx, ry: ry, from: n})
+		}
 	}
 	if l.opt.Boxes == nil && (st.BackgroundImage != "" || st.BackgroundGradient != nil) {
 		if p, ok := l.imagePrim(st, boxX, boxY, boxW, boxH, bm, rx, ry); ok {
@@ -96,11 +114,18 @@ func (l *layouter) bgPrim(st *css.Style, boxX, boxY, boxW, boxH float64, bm boxm
 // bgTileSize resolves background-size against the padding box. auto uses the
 // intrinsic size in points (pixels × 0.75), the same scale as <img>.
 func bgTileSize(vp css.Viewport, st *css.Style, imgW, imgH, areaW, areaH float64) (float64, float64) {
+	return tileSize(vp, st.BackgroundSize, st.BackgroundSizeW, st.BackgroundSizeH,
+		st.BackgroundSizeWAuto, st.BackgroundSizeHAuto, st.FontSize.Value, imgW, imgH, areaW, areaH)
+}
+
+// tileSize resolves a background-size / mask-size value set against an
+// area. It is bgTileSize parameterized on the size fields so mask-size
+// shares the exact sizing rules.
+func tileSize(vp css.Viewport, kind int, wLen, hLen css.Length, wAuto, hAuto bool, fs, imgW, imgH, areaW, areaH float64) (float64, float64) {
 	if !(imgW > 0) || !(imgH > 0) {
 		return 0, 0
 	}
-	fs := st.FontSize.Value
-	switch st.BackgroundSize {
+	switch kind {
 	case css.BgSizeCover:
 		if !(areaW > 0) || !(areaH > 0) {
 			return 0, 0
@@ -121,13 +146,13 @@ func bgTileSize(vp css.Viewport, st *css.Style, imgW, imgH, areaW, areaH float64
 		return imgW * s, imgH * s
 	case css.BgSizeLengths:
 		var tw, th float64
-		wSet := !st.BackgroundSizeWAuto
-		hSet := !st.BackgroundSizeHAuto
+		wSet := !wAuto
+		hSet := !hAuto
 		if wSet {
-			tw = st.BackgroundSizeW.ResolveVP(vp, fs, css.RootFontSize, areaW)
+			tw = wLen.ResolveVP(vp, fs, css.RootFontSize, areaW)
 		}
 		if hSet {
-			th = st.BackgroundSizeH.ResolveVP(vp, fs, css.RootFontSize, areaH)
+			th = hLen.ResolveVP(vp, fs, css.RootFontSize, areaH)
 		}
 		// An explicit zero on either axis paints nothing; the intrinsic
 		// fallback is only for a genuinely auto axis.

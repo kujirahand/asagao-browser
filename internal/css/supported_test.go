@@ -80,6 +80,16 @@ func TestSupportedSamples(t *testing.T) {
 			sample = "center"
 		case prop == "background-size":
 			sample = "auto"
+		case strings.HasSuffix(prop, "mask-image"):
+			sample = "none"
+		case strings.HasSuffix(prop, "mask-repeat"):
+			sample = "no-repeat"
+		case strings.HasSuffix(prop, "mask-position"):
+			sample = "center"
+		case strings.HasSuffix(prop, "mask-size"):
+			sample = "auto"
+		case prop == "mask":
+			sample = "none"
 		case strings.Contains(prop, "color") || prop == "background":
 			sample = "red"
 		case prop == "list-style" || prop == "list-style-type":

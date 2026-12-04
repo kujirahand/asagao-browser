@@ -74,8 +74,21 @@ type Style struct {
 	BackgroundSizeH     Length
 	BackgroundSizeWAuto bool
 	BackgroundSizeHAuto bool
-	TextAlign           string // left, right, center
-	TextDecoration      string // none, underline, line-through, or both
+	// MaskImage is the single url() of mask-image (Issue #352), or
+	// empty. The Mask* fields mirror the Background* ones; the mask
+	// positioning area is the border box. Not inherited.
+	MaskImage      string
+	MaskRepeatX    bool // initial true (repeat)
+	MaskRepeatY    bool
+	MaskPosX       Length
+	MaskPosY       Length
+	MaskSize       int
+	MaskSizeW      Length
+	MaskSizeH      Length
+	MaskSizeWAuto  bool
+	MaskSizeHAuto  bool
+	TextAlign      string // left, right, center
+	TextDecoration string // none, underline, line-through, or both
 	// LineHeight is a multiplier of the font size; LineHeightPt is an absolute
 	// height. Both zero means the font's default line height.
 	LineHeight   float64
@@ -184,6 +197,7 @@ func defaultStyle() *Style {
 	}
 	s.resetBoxes()
 	s.resetBackground()
+	s.resetMask()
 	return s
 }
 
@@ -595,6 +609,16 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		s.setBackgroundPosition(val)
 	case "background-size":
 		s.setBackgroundSize(val)
+	case "mask":
+		s.applyMask(val)
+	case "mask-image", "-webkit-mask-image":
+		s.setMaskImage(val)
+	case "mask-repeat", "-webkit-mask-repeat":
+		s.setMaskRepeat(val)
+	case "mask-position", "-webkit-mask-position":
+		s.setMaskPosition(val)
+	case "mask-size", "-webkit-mask-size":
+		s.setMaskSize(val)
 	case "text-align":
 		switch lv {
 		case "left", "right", "center":
@@ -994,6 +1018,8 @@ func expandProp(prop string) []string {
 		return out
 	case "background":
 		return []string{"background-color", "background-image", "background-repeat", "background-position", "background-size"}
+	case "mask":
+		return []string{"mask-image", "mask-repeat", "mask-position", "mask-size"}
 	case "flex":
 		return []string{"flex-grow", "flex-shrink", "flex-basis"}
 	case "font":
@@ -1091,6 +1117,15 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 	case "background-size":
 		s.BackgroundSize, s.BackgroundSizeW, s.BackgroundSizeH = src.BackgroundSize, src.BackgroundSizeW, src.BackgroundSizeH
 		s.BackgroundSizeWAuto, s.BackgroundSizeHAuto = src.BackgroundSizeWAuto, src.BackgroundSizeHAuto
+	case "mask-image":
+		s.MaskImage = src.MaskImage
+	case "mask-repeat":
+		s.MaskRepeatX, s.MaskRepeatY = src.MaskRepeatX, src.MaskRepeatY
+	case "mask-position":
+		s.MaskPosX, s.MaskPosY = src.MaskPosX, src.MaskPosY
+	case "mask-size":
+		s.MaskSize, s.MaskSizeW, s.MaskSizeH = src.MaskSize, src.MaskSizeW, src.MaskSizeH
+		s.MaskSizeWAuto, s.MaskSizeHAuto = src.MaskSizeWAuto, src.MaskSizeHAuto
 	case "text-align":
 		s.TextAlign = src.TextAlign
 	case "text-decoration":

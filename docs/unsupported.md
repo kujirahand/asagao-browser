@@ -123,7 +123,7 @@ The authoritative list of supported properties is in `internal/css/supported.go`
 | Shadows and outlines | `box-shadow`, `outline`, `outline-width`, `outline-style`, `outline-color`, `outline-offset` |
 | Background details | `background-attachment`, `background-clip`, `background-origin`, `background-blend-mode` (multiple layers, `background-size` / `background-position` / `background-repeat` on a gradient, gradient color hints, `background-repeat` `space` / `round`, and edge-offset `background-position` syntax are also unsupported) |
 | Border images | `border-image`, `border-image-source`, `border-image-slice`, `border-image-width`, `border-image-outset`, `border-image-repeat` |
-| Blending, filters, and masking | `mix-blend-mode`, `isolation`, `filter`, `backdrop-filter`, `mask`, `mask-image`, `mask-mode`, `mask-repeat`, `mask-position`, `mask-size`, `mask-origin`, `mask-clip`, `mask-composite` |
+| Blending, filters, and masking | `mix-blend-mode`, `isolation`, `filter`, `backdrop-filter`, `mask-mode`, `mask-origin`, `mask-clip`, `mask-composite` (for `mask-image` only the icon pattern — a `background-color` clipped by the mask's alpha — is supported; see the reference) |
 | UI colors | `accent-color`, `color-scheme`, `caret-color` |
 
 ### Transforms, animations, and transitions

@@ -123,7 +123,7 @@
 | 影・アウトライン | `box-shadow`, `outline`, `outline-width`, `outline-style`, `outline-color`, `outline-offset` |
 | 背景詳細 | `background-attachment`, `background-clip`, `background-origin`, `background-blend-mode`（複数レイヤー、グラデーションへの `background-size` / `background-position` / `background-repeat` の適用、グラデーションのカラーヒント、`background-repeat` の `space` / `round`、`background-position` の端オフセット形式も未対応） |
 | 枠線画像 | `border-image`, `border-image-source`, `border-image-slice`, `border-image-width`, `border-image-outset`, `border-image-repeat` |
-| ブレンド・フィルタ・マスク | `mix-blend-mode`, `isolation`, `filter`, `backdrop-filter`, `mask`, `mask-image`, `mask-mode`, `mask-repeat`, `mask-position`, `mask-size`, `mask-origin`, `mask-clip`, `mask-composite` |
+| ブレンド・フィルタ・マスク | `mix-blend-mode`, `isolation`, `filter`, `backdrop-filter`, `mask-mode`, `mask-origin`, `mask-clip`, `mask-composite`（`mask-image` はアイコンのパターン＝`background-color` をマスクのアルファで切り抜く形のみ対応。リファレンス参照） |
 | UI 色 | `accent-color`, `color-scheme`, `caret-color` |
 
 ### 変形・アニメーション・トランジション
