@@ -348,7 +348,9 @@ nth 系の擬似クラスは要素を 1 から数え、テキストとコメン�
 | `hwb()` | `hwb(120 20% 20% / 50%)`: 色相・白・黒。白と黒はパーセント（または `none`）で、単位のない数値は無効です。 |
 | `lab()`, `lch()` | CIE Lab / LCH（D50）を sRGB に変換します: `lab(54.29 80.8 69.89)`、`lch(54.29% 106.84 40.85 / 0.8)`。L は 0–100（またはパーセント）で、`a` / `b` のパーセントは 100% あたり 125、彩度は 100% あたり 150 です。 |
 | `oklab()`, `oklch()` | Oklab / Oklch を sRGB に変換します: `oklab(0.628 0.225 0.126)`、`oklch(62.8% 0.258 29.2)`。L は 0–1（またはパーセント）で、`a`・`b`・彩度のパーセントは 100% あたり 0.4 です。 |
-| `color-mix()` | `color-mix(in srgb, red 30%, blue)`。補間色空間は `srgb` と `srgb-linear` のみです（色相の補間方法は未対応）。各色の前または後ろに任意のパーセントを付けられます。両方省略すると 50% / 50%、片方だけ省略すると 100% の残り、両方を指定して合計が 100% でないときは合計が 100% になるよう比例して調整され、合計が 100% 未満のときはその合計をアルファに掛けます。チャンネルはアルファで事前乗算して混合します。`currentColor` は混合できません。 |
+| `color-mix()` | `color-mix(in srgb, red 30%, blue)`。補間色空間は `srgb`、`srgb-linear`、`hsl`、`hwb`、`lab`、`lch`、`oklab`、`oklch` で、極座標の色空間（`hsl`、`hwb`、`lch`、`oklch`）では色相の補間方法（`shorter hue`（既定）、`longer hue`、`increasing hue`、`decreasing hue`）も指定できます。各色の前または後ろに任意のパーセントを付けられます。両方省略すると 50% / 50%、片方だけ省略すると 100% の残り、両方を指定して合計が 100% でないときは合計が 100% になるよう比例して調整され、合計が 100% 未満のときはその合計をアルファに掛けます。チャンネルはアルファで事前乗算して混合しますが、色相だけは事前乗算せず直接補間します。無力な色相（彩度 0 の `hsl` の色相、白さと黒さの合計が 100% の `hwb` の色相、彩度 0 の `lch` / `oklch` の色相）は相手の色の色相を採用します。`none` の成分は他の場所と同様に混合前に 0 として読むため、ブラウザのように欠けた成分として相手の値を採用することはありません。`currentColor` は混合できません。 |
+| `color()` | `color(display-p3 1 0 0)`、`color(xyz-d50 0.5 0.5 0.5 / 0.8)`。定義済み色空間は `srgb`、`srgb-linear`、`display-p3`、`display-p3-linear`、`a98-rgb`、`prophoto-rgb`、`rec2020`、`xyz`、`xyz-d50`、`xyz-d65`（`xyz` は `xyz-d65`）です。成分は数値またはパーセント（100% が 1）で、`none` は 0 として読みます。CIE XYZ（D65）を経由して sRGB へ変換し、`lab()` / `oklch()` と同様にチャンネルごとにクリップします。未知の色空間名は無効です。 |
+| 相対色 | `rgb(from <color> r g b / alpha)` と、`hsl()`、`hwb()`、`lab()`、`lch()`、`oklab()`、`oklch()` の同じ `from` 形式。起点色をその関数の色空間へ変換し、各成分はチャンネルのキーワード（どの位置にもどのチャンネルでも置けます）、リテラル値、`none`、`calc()` のいずれかです。`calc()` の中ではチャンネルキーワードは自然なスケールの数値（RGB チャンネルは 0〜255、パーセントのチャンネルはパーセントの数値、色相は度数、`alpha` は 0〜1）になるため、`calc(s - 20)` や `calc(h + 90)` が使えます。角度単位の calc（`calc(h + 90deg)`）は絶対形式の色相と同様に未対応です。パーセントのチャンネルは裸の数値も受け付け、パーセントの値として読みます。アルファを省略すると起点色のアルファを引き継ぎます。`currentColor` は起点色にできません。 |
 | `currentColor` | 要素の計算済みの `color`。`color` プロパティ自身では継承された色。`color`、`background-color`、`border` の色、グラデーションのストップで有効で、要素のすべての宣言が適用された後に解決されます（宣言の順序は関係ありません）。 |
 | `light-dark()` | `light-dark(<ライト側の色>, <ダーク側の色>)`。このエンジンは常にライトのカラースキームで描くため、最初の色を使います。2 番目の色も有効な色でなければなりません。どの引数にも、入れ子の `light-dark()` を含め、任意の色を書けます。 |
 | システムカラー | CSS のシステムカラー。ライトテーマ前提の固定値です: `Canvas` `#ffffff`、`CanvasText` `#000000`、`ButtonFace` `#f0f0f0`（ボタンの既定の背景と同じ）、`ButtonText` `#000000`、`ButtonBorder` `#767676`、`Field` `#ffffff`、`FieldText` `#000000`、`Highlight` `#3390ff`、`HighlightText` `#ffffff`、`LinkText` `#0000ee`、`VisitedText` `#551a8b`、`ActiveText` `#ff0000`、`GrayText` `#6d6d6d`、`Mark` `#ffff00`、`MarkText` `#000000`、`AccentColor` `#0078d4`、`AccentColorText` `#ffffff`、`SelectedItem` `#3390ff`、`SelectedItemText` `#ffffff`。名前付き色と同じく大文字小文字は区別しません。 |
@@ -359,7 +361,7 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 
 アルファは色を受け付けるすべての箇所（`color`、`background-color`、`border-color`、および色を取るショートハンド）で有効です。PDF と PNG のどちらでも、すでに描かれたものの上に合成されます。不透明な色は、アルファを書かなかった色と同じ方法で描かれます。
 
-未対応: 色の値としての `transparent`（`transparent` は引き続き `background-color` をクリアします）、`color()`、相対色構文（`rgb(from red r g b)`）、他の色空間での `color-mix()`。文字色の既定は黒（`color` の初期値）です。
+未対応: 色の値としての `transparent`（`transparent` は引き続き `background-color` をクリアします）。文字色の既定は黒（`color` の初期値）です。
 
 ## 7. 対応 CSS プロパティ
 
