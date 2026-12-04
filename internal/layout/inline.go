@@ -82,7 +82,14 @@ type seg struct {
 	// bg is the background color of the innermost inline ancestor that has
 	// one, or nil. background-color is not inherited by the cascade, so
 	// collect tracks it separately for the inline background painting.
-	bg       *css.Color
+	bg *css.Color
+	// bgGrad is the background gradient of the same inline ancestor
+	// that provided bg (Issue #354), painted over the color by line();
+	// bgSt is that ancestor's style, which carries the gradient's
+	// geometry inputs. Both are nil when the ancestor sets no gradient.
+	bgGrad   *css.Gradient
+	bgSt     *css.Style
+	bgNode   *dom.Node
 	href     string
 	linkNode *dom.Node
 	id       string
@@ -163,6 +170,9 @@ type cellr struct {
 	ruby     *rubyBox
 	marker   *marker
 	bg       *css.Color // inline background from seg, nil for none
+	bgGrad   *css.Gradient
+	bgSt     *css.Style
+	bgNode   *dom.Node
 	href     string
 	linkNode *dom.Node
 	id       string
@@ -218,7 +228,7 @@ func (l *layouter) collect(n *dom.Node, out *[]seg) {
 	if n.Parent != nil {
 		pst = l.styles.Style(n.Parent)
 	}
-	l.collectBg(n, out, nil, "", nil, "", 0, "", 0, 0, 0, pst)
+	l.collectBg(n, out, nil, nil, nil, nil, "", nil, "", 0, "", 0, 0, 0, pst)
 }
 
 // collectBg is collect with the inline context in effect at n: the
@@ -229,7 +239,7 @@ func (l *layouter) collect(n *dom.Node, out *[]seg) {
 // text-bottom). A block-level element's own background is painted by
 // the block code, so it does not become the inline background of its
 // children.
-func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string, linkNode *dom.Node, id string, shift float64, valign string, vaAsc, vaDesc, vaFs float64, pst *css.Style) {
+func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, bgGrad *css.Gradient, bgSt *css.Style, bgNode *dom.Node, href string, linkNode *dom.Node, id string, shift float64, valign string, vaAsc, vaDesc, vaFs float64, pst *css.Style) {
 	if n.IsText() {
 		if l.pendingID != "" && strings.TrimSpace(n.Text) != "" {
 			// An empty anchor such as <a id="x"></a> has no glyphs of its
@@ -239,7 +249,7 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string
 			}
 			l.pendingID = ""
 		}
-		*out = append(*out, seg{kind: segText, text: n.Text, st: l.styles.Style(n), bg: bg, href: href, linkNode: linkNode, id: id, label: labelOf(n), src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs})
+		*out = append(*out, seg{kind: segText, text: n.Text, st: l.styles.Style(n), bg: bg, bgGrad: bgGrad, bgSt: bgSt, bgNode: bgNode, href: href, linkNode: linkNode, id: id, label: labelOf(n), src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs})
 		return
 	}
 	st := l.styles.Style(n)
@@ -291,18 +301,20 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string
 		*out = append(*out, seg{kind: segWbr, st: st})
 		return
 	case "ruby":
-		if st.BackgroundColor != nil {
-			bg = st.BackgroundColor
+		if st.BackgroundGradient != nil {
+			bg, bgGrad, bgSt, bgNode = st.BackgroundColor, st.BackgroundGradient, st, n
+		} else if st.BackgroundColor != nil {
+			bg, bgGrad, bgSt, bgNode = st.BackgroundColor, nil, nil, n
 		}
-		*out = append(*out, seg{kind: segRuby, st: st, bg: bg, href: href, linkNode: linkNode, id: id, src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs,
-			ruby: l.collectRuby(n, st, bg, href, linkNode, id, 0)})
+		*out = append(*out, seg{kind: segRuby, st: st, bg: bg, bgGrad: bgGrad, bgSt: bgSt, bgNode: bgNode, href: href, linkNode: linkNode, id: id, src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs,
+			ruby: l.collectRuby(n, st, bg, bgGrad, bgSt, bgNode, href, linkNode, id, 0)})
 		return
 	case "img", "canvas", "svg":
 		block := isBlockLevel(st.Display)
 		if block {
 			*out = append(*out, seg{kind: segSoft, st: st})
 		}
-		*out = append(*out, seg{kind: segImg, text: n.Attr["src"], st: st, bg: bg, href: href, linkNode: linkNode, id: id, src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs})
+		*out = append(*out, seg{kind: segImg, text: n.Attr["src"], st: st, bg: bg, bgGrad: bgGrad, bgSt: bgSt, bgNode: bgNode, href: href, linkNode: linkNode, id: id, src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs})
 		if block {
 			*out = append(*out, seg{kind: segSoft, st: st})
 		}
@@ -315,7 +327,7 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string
 		if block {
 			*out = append(*out, seg{kind: segSoft, st: st})
 		}
-		*out = append(*out, seg{kind: segCtrl, node: n, st: st, bg: bg, href: href, linkNode: linkNode, id: id, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs})
+		*out = append(*out, seg{kind: segCtrl, node: n, st: st, bg: bg, bgGrad: bgGrad, bgSt: bgSt, bgNode: bgNode, href: href, linkNode: linkNode, id: id, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs})
 		if block {
 			*out = append(*out, seg{kind: segSoft, st: st})
 		}
@@ -328,8 +340,12 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string
 	block := isBlockLevel(st.Display)
 	if block {
 		*out = append(*out, seg{kind: segSoft, st: st})
+	} else if st.BackgroundGradient != nil {
+		// The innermost inline background wins as a whole: a gradient
+		// replaces any inherited paint, over this element's own color.
+		bg, bgGrad, bgSt, bgNode = st.BackgroundColor, st.BackgroundGradient, st, n
 	} else if st.BackgroundColor != nil {
-		bg = st.BackgroundColor
+		bg, bgGrad, bgSt, bgNode = st.BackgroundColor, nil, nil, n
 	}
 	var closeQ string
 	if n.Tag == "q" {
@@ -342,13 +358,13 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string
 			}
 			l.pendingID = ""
 		}
-		*out = append(*out, seg{kind: segText, text: openQ, st: st, bg: bg, href: href, linkNode: linkNode, id: qid, label: labelOf(n), src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs})
+		*out = append(*out, seg{kind: segText, text: openQ, st: st, bg: bg, bgGrad: bgGrad, bgSt: bgSt, bgNode: bgNode, href: href, linkNode: linkNode, id: qid, label: labelOf(n), src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs})
 	}
 	for _, c := range n.Children {
-		l.collectBg(c, out, bg, href, linkNode, id, shift, valign, vaAsc, vaDesc, vaFs, st)
+		l.collectBg(c, out, bg, bgGrad, bgSt, bgNode, href, linkNode, id, shift, valign, vaAsc, vaDesc, vaFs, st)
 	}
 	if closeQ != "" {
-		*out = append(*out, seg{kind: segText, text: closeQ, st: st, bg: bg, href: href, linkNode: linkNode, id: id, label: labelOf(n), src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs})
+		*out = append(*out, seg{kind: segText, text: closeQ, st: st, bg: bg, bgGrad: bgGrad, bgSt: bgSt, bgNode: bgNode, href: href, linkNode: linkNode, id: id, label: labelOf(n), src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs})
 	}
 	if block {
 		*out = append(*out, seg{kind: segSoft, st: st})
@@ -382,7 +398,7 @@ type rubyChunk struct {
 // over several <rt> elements); with several segments, an annotation
 // beyond the last base segment forms its own segment with an empty
 // base.
-func (l *layouter) collectRuby(n *dom.Node, st *css.Style, bg *css.Color, href string, linkNode *dom.Node, id string, shift float64) *rubyParts {
+func (l *layouter) collectRuby(n *dom.Node, st *css.Style, bg *css.Color, bgGrad *css.Gradient, bgSt *css.Style, bgNode *dom.Node, href string, linkNode *dom.Node, id string, shift float64) *rubyParts {
 	var chunks []rubyChunk
 	baseChunk := func(newSeg, explicit bool) *[]seg {
 		if !newSeg && len(chunks) > 0 && !chunks[len(chunks)-1].anno {
@@ -399,7 +415,7 @@ func (l *layouter) collectRuby(n *dom.Node, st *css.Style, bg *css.Color, href s
 	}
 	// top/bottom alignment is not carried into ruby parts (valign "").
 	collect := func(node *dom.Node, out *[]seg) {
-		l.collectBg(node, out, bg, href, linkNode, id, shift, "", 0, 0, 0, st)
+		l.collectBg(node, out, bg, bgGrad, bgSt, bgNode, href, linkNode, id, shift, "", 0, 0, 0, st)
 	}
 	for _, c := range n.Children {
 		switch c.Tag {
@@ -764,15 +780,15 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 						prev--
 					}
 					if prev >= 0 && cur[prev].r != ' ' {
-						cur = append(cur, cellr{r: ' ', st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, label: s.label, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
+						cur = append(cur, cellr{r: ' ', st: s.st, bg: s.bg, bgGrad: s.bgGrad, bgSt: s.bgSt, bgNode: s.bgNode, href: s.href, linkNode: s.linkNode, id: s.id, label: s.label, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 					}
 					continue
 				}
-				cur = append(cur, cellr{r: r, st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, label: s.label, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
+				cur = append(cur, cellr{r: r, st: s.st, bg: s.bg, bgGrad: s.bgGrad, bgSt: s.bgSt, bgNode: s.bgNode, href: s.href, linkNode: s.linkNode, id: s.id, label: s.label, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 			}
 		case segRuby:
 			if box := l.rubyBoxOf(s.ruby); box != nil {
-				cur = append(cur, cellr{r: objChar, st: s.st, ruby: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
+				cur = append(cur, cellr{r: objChar, st: s.st, ruby: box, bg: s.bg, bgGrad: s.bgGrad, bgSt: s.bgSt, bgNode: s.bgNode, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 			}
 		case segWbr:
 			if len(cur) > 0 && cur[len(cur)-1].r != text.ZeroWidthBreak && cur[len(cur)-1].r != ' ' {
@@ -788,7 +804,7 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 			cur = nil
 		case segImg:
 			if box := l.nodeImageBox(s.st, s.src, s.text, cw); box != nil {
-				cur = append(cur, cellr{r: objChar, st: s.st, img: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
+				cur = append(cur, cellr{r: objChar, st: s.st, img: box, bg: s.bg, bgGrad: s.bgGrad, bgSt: s.bgSt, bgNode: s.bgNode, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 			}
 		case segMarker:
 			if s.marker != nil {
@@ -796,7 +812,7 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 			}
 		case segCtrl:
 			if box := l.controlBox(s.node, s.st, cw); box != nil {
-				cur = append(cur, cellr{r: objChar, st: s.st, ctrl: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
+				cur = append(cur, cellr{r: objChar, st: s.st, ctrl: box, bg: s.bg, bgGrad: s.bgGrad, bgSt: s.bgSt, bgNode: s.bgNode, href: s.href, linkNode: s.linkNode, id: s.id, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 			}
 		}
 	}
@@ -819,15 +835,15 @@ func (l *layouter) rubyCells(segs []seg) []cellr {
 			for _, r := range s.text {
 				if isSpace(r) {
 					if len(out) > 0 && out[len(out)-1].r != ' ' {
-						out = append(out, cellr{r: ' ', st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, label: s.label, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
+						out = append(out, cellr{r: ' ', st: s.st, bg: s.bg, bgGrad: s.bgGrad, bgSt: s.bgSt, bgNode: s.bgNode, href: s.href, linkNode: s.linkNode, label: s.label, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 					}
 					continue
 				}
-				out = append(out, cellr{r: r, st: s.st, bg: s.bg, href: s.href, linkNode: s.linkNode, label: s.label, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
+				out = append(out, cellr{r: r, st: s.st, bg: s.bg, bgGrad: s.bgGrad, bgSt: s.bgSt, bgNode: s.bgNode, href: s.href, linkNode: s.linkNode, label: s.label, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 			}
 		case segRuby:
 			if box := l.rubyBoxOf(s.ruby); box != nil {
-				out = append(out, cellr{r: objChar, st: s.st, ruby: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
+				out = append(out, cellr{r: objChar, st: s.st, ruby: box, bg: s.bg, bgGrad: s.bgGrad, bgSt: s.bgSt, bgNode: s.bgNode, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 			}
 		case segBr, segSoft:
 			// A ruby unit cannot break; a forced break degrades to a space.
@@ -836,7 +852,7 @@ func (l *layouter) rubyCells(segs []seg) []cellr {
 			}
 		case segImg:
 			if box := l.nodeImageBox(s.st, s.src, s.text, 0); box != nil {
-				out = append(out, cellr{r: objChar, st: s.st, img: box, bg: s.bg, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
+				out = append(out, cellr{r: objChar, st: s.st, img: box, bg: s.bg, bgGrad: s.bgGrad, bgSt: s.bgSt, bgNode: s.bgNode, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 			}
 		}
 	}
@@ -1117,7 +1133,8 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 	bx := x0
 	for i := 0; i < len(cells); {
 		bg := cells[i].bg
-		if bg == nil {
+		grad, gst, gnode := cells[i].bgGrad, cells[i].bgSt, cells[i].bgNode
+		if bg == nil && grad == nil {
 			bx += adv[i]
 			i++
 			continue
@@ -1127,7 +1144,7 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 		// beside larger text keeps a small background.
 		var w, rAsc, rDesc float64
 		j := i
-		for j < len(cells) && cells[j].bg != nil && *cells[j].bg == *bg {
+		for j < len(cells) && cells[j].bgGrad == grad && cells[j].bgNode == gnode && sameBgColor(cells[j].bg, bg) {
 			w += adv[j]
 			sh := cells[j].shift
 			if cells[j].ruby != nil {
@@ -1145,7 +1162,17 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 			}
 			j++
 		}
-		l.emit(prim{kind: pFill, x: bx, y: baseline - rAsc, w: w, h: rAsc + rDesc, color: *bg})
+		if bg != nil {
+			l.emit(prim{kind: pFill, x: bx, y: baseline - rAsc, w: w, h: rAsc + rDesc, color: *bg})
+		}
+		if grad != nil {
+			// A gradient background on an inline element paints over
+			// the run's box, the way a block's gradient paints over
+			// its padding box (Issue #354).
+			if gp, ok := gradPrim(l.vp, gst, bx, baseline-rAsc, w, rAsc+rDesc, boxm{}, [4]float64{}, [4]float64{}); ok {
+				l.emit(gp)
+			}
+		}
 		bx += w
 		i = j
 	}
@@ -1519,4 +1546,13 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 	}
 	flush()
 	return mn, mx
+}
+
+// sameBgColor reports whether two inline background colors are the
+// same paint (both unset, or equal values).
+func sameBgColor(a, b *css.Color) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
