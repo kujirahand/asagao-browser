@@ -28,7 +28,9 @@ type flexItem struct {
 	st     *css.Style
 	bm     boxm
 	basis  float64 // flex base size: content-box width before flexing
-	minW   float64 // min-content width: the shrink floor
+	minW   float64 // min-content width or min-width: the shrink floor
+	capW   float64 // max-width as a content-box width, when hasCap
+	hasCap bool
 	maxW   float64 // max-content width: the column cross-size default
 	grow   float64
 	shrink float64
@@ -39,6 +41,26 @@ type flexItem struct {
 	autoT  bool    // margin-top: auto
 	autoB  bool    // margin-bottom: auto
 	extraL float64 // free space absorbed by an auto left margin
+}
+
+// clampMain clamps a main-axis content width by the item's max-width
+// and its explicit min-width.
+func (it *flexItem) clampMain(w float64) float64 {
+	if it.hasCap {
+		w = min(w, it.capW)
+	}
+	if it.node != nil && it.st.MinWidth != nil {
+		w = max(w, it.minW)
+	}
+	return w
+}
+
+// minOrZero is the content-box min-width of st, or 0 when it is auto.
+func (l *layouter) minOrZero(st *css.Style, bm boxm, cw float64) float64 {
+	if st.MinWidth == nil {
+		return 0
+	}
+	return l.resolveBoxWidth(st, st.MinWidth, bm, cw)
 }
 
 // outerW is the item's margin-box width at content width w.
@@ -130,13 +152,19 @@ func (l *layouter) flexColumn(n *dom.Node, st *css.Style, x, y, cw, defH float64
 		avail := max(cw-it.bm.m[css.Left]-it.bm.m[css.Right]-it.bm.hExtra(), 0)
 		switch {
 		case it.node != nil && it.st.Width != nil:
-			it.w = it.st.Width.ResolveVP(l.vp, it.st.FontSize.Value, css.RootFontSize, cw)
+			it.w, _ = l.cssWidth(it.st, it.bm, cw)
 		case align == "stretch":
 			it.w = avail
+			if it.node != nil {
+				it.w = l.clampWidth(it.st, it.w, it.bm, cw)
+			}
 		default:
 			// flex-basis is the main-axis size in a column; it must
 			// not leak into the cross width.
 			it.w = min(it.maxW, avail)
+			if it.node != nil {
+				it.w = l.clampWidth(it.st, it.w, it.bm, cw)
+			}
 		}
 		it.h = l.flexMeasure(it, cw)
 	}
@@ -386,7 +414,7 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, x, y, cw float64) []*fl
 			// have been placed as the container's sole flex item
 			// (the CSS Flexbox static-position rule); explicit
 			// insets are exact regardless.
-			if cs.EmptyClip {
+			if cs.EmptyClip || cs.EmptyClipPath {
 				continue
 			}
 			sx, sy := x, y
@@ -418,11 +446,24 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, x, y, cw float64) []*fl
 			// flex-basis: content — the content size, ignoring width.
 			it.basis = mx
 		case cs.Width != nil:
-			it.basis = cs.Width.ResolveVP(l.vp, fs, css.RootFontSize, cw)
+			it.basis = l.resolveBoxWidth(cs, cs.Width, it.bm, cw)
 		default:
 			it.basis = mx
 		}
 		it.basis = max(it.basis, 0)
+		// An explicit min-width replaces the automatic minimum (the
+		// min-content width) as the shrink floor; min-width: 0 lets
+		// the item shrink below its content. The hypothetical main
+		// size is the basis clamped by min-width and max-width.
+		if cs.MinWidth != nil {
+			it.minW = l.resolveBoxWidth(cs, cs.MinWidth, it.bm, cw)
+		}
+		if cs.MaxWidth != nil {
+			it.capW = l.resolveBoxWidth(cs, cs.MaxWidth, it.bm, cw)
+			it.hasCap = true
+			it.minW = min(it.minW, max(it.capW, l.minOrZero(cs, it.bm, cw)))
+		}
+		it.basis = it.clampMain(it.basis)
 		items = append(items, it)
 	}
 	flush()
@@ -441,8 +482,8 @@ func (l *layouter) flexStaticPosition(c *dom.Node, cs, contSt *css.Style, x, y, 
 	it.bm = l.boxMetrics(cs, cw)
 	_, mx := l.contentWidths(c, cs, cw)
 	it.basis = mx
-	if cs.Width != nil {
-		it.basis = cs.Width.ResolveVP(l.vp, cs.FontSize.Value, css.RootFontSize, cw)
+	if w, ok := l.cssWidth(cs, it.bm, cw); ok {
+		it.basis = w
 	}
 	it.basis = max(it.basis, 0)
 	it.w = min(it.basis, max(cw-it.bm.hExtra()-it.bm.m[css.Left]-it.bm.m[css.Right], 0))
@@ -522,7 +563,7 @@ func (l *layouter) flexResolve(items []*flexItem, cw, colGap float64) {
 		}
 		if grow > 0 {
 			for _, it := range items {
-				it.w = it.basis + free*it.grow/grow
+				it.w = it.clampMain(it.basis + free*it.grow/grow)
 			}
 		}
 		return

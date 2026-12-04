@@ -299,12 +299,15 @@ func TestIframeEmpty(t *testing.T) {
 	}
 }
 
-func TestIframeInlineNotDrawn(t *testing.T) {
+func TestIframeInsideInlineDrawn(t *testing.T) {
+	// The block-level iframe inside an inline span is a block in an
+	// inline box: the span becomes a block container and the frame is
+	// drawn, as in a browser. The fallback content is never shown.
 	pages := layoutFrameFiles(t, map[string]string{
-		"index.html": `<body><p>before <span><iframe srcdoc="<p>HIDDENFRAME</p>">FALLBACK</iframe></span></p></body>`,
+		"index.html": `<body><p>before <span><iframe srcdoc="<p>INNERFRAME</p>">FALLBACK</iframe></span></p></body>`,
 	}, "index.html")
-	if n := len(iframeClips(pages[0])); n != 0 || findText(pages[0], "HIDDENFRAME") != nil || findText(pages[0], "FALLBACK") != nil {
-		t.Errorf("inline iframe was drawn: %d clips", n)
+	if n := len(iframeClips(pages[0])); n != 1 || findText(pages[0], "INNERFRAME") == nil || findText(pages[0], "FALLBACK") != nil {
+		t.Errorf("iframe inside an inline element: %d clips, want 1 with the frame text and no fallback", n)
 	}
 }
 

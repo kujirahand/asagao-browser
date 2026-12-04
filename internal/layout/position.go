@@ -237,7 +237,7 @@ func (l *layouter) popPosCtx() {
 // block: the root context for position:fixed, the nearest positioned
 // ancestor otherwise. The element is laid out when that block closes.
 func (l *layouter) deferAbsolute(n *dom.Node, st *css.Style, staticX, staticY float64, fixed bool) {
-	if st.EmptyClip {
+	if st.EmptyClip || st.EmptyClipPath || invisibleSubtree(n, st, l.styles) {
 		return
 	}
 	ctx := l.rootPosCtx()
@@ -404,9 +404,9 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 	var contentW float64
 	switch {
 	case p.st.Width != nil:
-		contentW = p.st.Width.ResolveVP(l.vp, fs, css.RootFontSize, ctx.w)
+		contentW, _ = l.cssWidth(p.st, bm, ctx.w)
 	case hasLeft && hasRight:
-		contentW = ctx.w - left - right - bm.m[css.Left] - bm.m[css.Right] - bm.hExtra()
+		contentW = l.clampWidth(p.st, ctx.w-left-right-bm.m[css.Left]-bm.m[css.Right]-bm.hExtra(), bm, ctx.w)
 	default:
 		avail := ctx.w - bm.m[css.Left] - bm.m[css.Right] - bm.hExtra()
 		if hasLeft {
@@ -416,7 +416,7 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 			avail -= right
 		}
 		mn, mx := l.contentWidths(p.n, p.st, ctx.w)
-		contentW = min(max(mn, avail), mx)
+		contentW = l.clampWidth(p.st, min(max(mn, avail), mx), bm, ctx.w)
 	}
 	contentW = max(contentW, 0)
 	boxW := contentW + bm.hExtra()

@@ -104,6 +104,7 @@ var supported = func() map[string]valueCheck {
 		"display":               oneOf("none", "block", "inline", "list-item", "table", "table-row", "table-cell", "table-row-group", "table-caption", "flex", "inline-flex", "grid"),
 		"grid-template-columns": func(v string) bool { _, ok := parseGridColumns(v); return ok },
 		"clip":                  func(v string) bool { return v == "auto" || isEmptyClipRect(v) },
+		"clip-path":             func(v string) bool { return v == "none" || isEmptyClipPath(v) },
 		"font-size": func(v string) bool {
 			if _, ok := fontSizeKeywords[v]; ok {
 				return true
@@ -127,6 +128,7 @@ var supported = func() map[string]valueCheck {
 		"background-position": backgroundPositionValue,
 		"background-size":     backgroundSizeValue,
 		"user-select":         oneOf("auto", "text", "none"),
+		"visibility":          oneOf("visible", "hidden", "collapse"),
 		"text-align":          oneOf("left", "right", "center", "start", "end"), "text-decoration": decorationValue, "text-decoration-line": decorationValue,
 		"vertical-align": func(v string) bool {
 			if oneOf("baseline", "sub", "super", "text-top", "text-bottom", "middle", "top", "bottom")(v) {
@@ -136,7 +138,11 @@ var supported = func() map[string]valueCheck {
 			return ok && (l.Unit != UnitNone || l.Value == 0)
 		},
 		"line-height": func(v string) bool { return v == "normal" || nonnegative(v) }, "margin": box, "padding": box,
-		"width": func(v string) bool { return v == "auto" || nonnegative(v) }, "height": func(v string) bool {
+		"width":      func(v string) bool { return v == "auto" || nonnegative(v) },
+		"min-width":  func(v string) bool { return v == "auto" || nonnegative(v) },
+		"max-width":  func(v string) bool { return v == "none" || nonnegative(v) },
+		"box-sizing": oneOf("content-box", "border-box"),
+		"height": func(v string) bool {
 			if v == "auto" {
 				return true
 			}
@@ -218,6 +224,20 @@ func checkDecl(d decl, w *warn.Collector) {
 		if !isCSSWideKeyword(d.val) {
 			key := "all: " + strings.ToLower(strings.TrimSpace(d.val))
 			w.Add("css-value", key, "unsupported CSS value: "+key)
+		}
+		return
+	}
+	if decls, ok := expandLogical(d.prop, d.val); ok {
+		v := strings.ToLower(strings.TrimSpace(d.val))
+		if strings.Contains(v, "var(") || hasAttrEnv(v) || isCSSWideKeyword(v) {
+			return
+		}
+		if len(decls) == 0 {
+			key := d.prop + ": " + v
+			w.Add("css-value", key, "unsupported CSS value: "+key)
+		}
+		for _, pd := range decls {
+			checkDecl(decl{prop: pd[0], val: pd[1]}, w)
 		}
 		return
 	}
