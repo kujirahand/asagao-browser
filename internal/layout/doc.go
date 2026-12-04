@@ -407,7 +407,7 @@ func Layout(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, opt Op
 				case pControl:
 					addReplacedBox(opt.Boxes, p.node, p)
 				case pImage:
-					if p.from != nil && p.from.Tag == "img" {
+					if p.from != nil && (p.from.Tag == "img" || p.from.Tag == "svg") {
 						addReplacedBox(opt.Boxes, p.from, p)
 					}
 				}

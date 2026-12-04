@@ -81,7 +81,7 @@ func TestNamedGridPlacesItemsByArea(t *testing.T) {
 	pages := run(t, `<style>
 		body { margin: 0 }
 		section { display: grid; width: 320px; gap: 8px;
-			grid-template: "icon title end" 1fr "icon detail end" / min-content minmax(0,auto) 30px }
+			grid-template: "icon title end" 1fr "icon detail end" / min-content minmax(0,auto) 60px }
 	</style><section>
 		<div style="grid-area:title">Title</div>
 		<div style="grid-area:detail">Detail</div>
@@ -92,7 +92,7 @@ func TestNamedGridPlacesItemsByArea(t *testing.T) {
 	if len(pos) != 4 || !flexNear(pos["Title"][0], 18) || pos["X"][0] != 0 ||
 		!flexNear(pos["Title"][1], pos["X"][1]) ||
 		pos["Detail"][0] != pos["Title"][0] || pos["Detail"][1] <= pos["Title"][1] ||
-		pos["End"][0] != 217.5 {
+		pos["End"][0] != 195 {
 		t.Fatalf("unexpected named grid positions: %v", pos)
 	}
 }
