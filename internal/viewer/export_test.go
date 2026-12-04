@@ -55,6 +55,18 @@ func TestSavePage(t *testing.T) {
 		}
 	}
 
+	txtDir, err := savePageTo(p, "txt", downloads)
+	if err != nil {
+		t.Fatal(err)
+	}
+	txt, err := os.ReadFile(filepath.Join(txtDir, "page.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(txt), "First page\nSecond page\n"; got != want {
+		t.Fatalf("page.txt = %q, want %q", got, want)
+	}
+
 	again, err := savePageTo(p, "pdf", downloads)
 	if err != nil {
 		t.Fatal(err)
