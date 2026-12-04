@@ -224,7 +224,12 @@ see the driver globals.
 
 ```sh
 gao run examples/drive/login.js https://example.test/login
+gao run -e "console.log(3+5)"   # prints 8: run code directly, no file
 ```
+
+With `-e code` (alias `-eval`, repeatable) the program comes from
+the command line instead of a file, and any positional arguments
+become `asagao.args` rather than a script file name.
 
 ```js
 const url = asagao.args[0];              // arguments after the script name

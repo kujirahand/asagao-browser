@@ -10,8 +10,22 @@ globals described here).
 
 ```sh
 gao run [-timeout 10s] [-settle 300ms] [-profile dir] script.js [args...]
+gao run [-timeout 10s] [-settle 300ms] [-profile dir] -e code [args...]
 ```
 
+- `-e code` (alias `-eval`, Issue #319) runs the given code directly
+  instead of a script file, for quick one-off programs:
+
+  ```sh
+  gao run -e "console.log(3+5)"   # prints 8
+  ```
+
+  The flag is repeatable: the pieces run in command-line order in
+  one shared runtime, and the first failure stops the rest. In eval
+  mode every positional argument is a script argument
+  (`asagao.args`), never a script file name. Flags must come before
+  the first positional argument (Go's flag parsing stops there), so
+  write `-e` before any argument meant for the script.
 - `-timeout` / `-settle` are the page-settle wait after each load
   (the same meaning as in `gao render`).
 - `-profile dir` keeps cookies, the HTTP cache and Web Storage in
