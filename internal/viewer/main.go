@@ -482,6 +482,7 @@ type browserState struct {
 	press             *pressState
 	focusNode         *dom.Node
 	jobsLaidOut       int64
+	viewport          viewportTracker // ウィンドウ幅の変化のデバウンス (Issue #347)
 	selects           []*selectWidget
 	open              *selectWidget // ドロップダウンが開いている select。無ければ nil
 	rows              []*optionRow  // 開いているドロップダウンの行
@@ -1256,9 +1257,11 @@ func run(w *app.Window, first loadedPage) error {
 			fullSize := gtx.Constraints.Max
 			barPx := gtx.Dp(unit.Dp(toolbarHeight))
 			padPx := gtx.Dp(unit.Dp(windowPadding))
-			doc := st.page.doc
 			winW := fullSize.X - 2*padPx
 			viewH := fullSize.Y - barPx - padPx
+			// ウィンドウの大きさでページを組み直す (Issue #347)。
+			st.syncViewport(gtx, viewportFor(winW, viewH, gtx.Metric.PxPerDp), &list.Position)
+			doc := st.page.doc
 			// スクロールバーのドラッグ・クリックを list.Layout より先に反映する (Issue #139)。
 			sb.poll(gtx, doc, &list.Position, winW, viewH, barPx, fullSize)
 			st.selection.followPointer(gtx, &list.Position, winW, viewH)
