@@ -5,11 +5,14 @@ package viewer
 import (
 	"image"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"gioui.org/f32"
 	"gioui.org/io/input"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -212,5 +215,80 @@ func TestToolbarSubmenus(t *testing.T) {
 	it, ok = click(520, 279)
 	if !ok || it.kind != intentSaveText {
 		t.Fatalf("Save > Save as Text click = (%+v, %v), want intentSaveText", it, ok)
+	}
+}
+
+func TestPollKeysDoesNotBlockToolbar(t *testing.T) {
+	dir := t.TempDir()
+	page := filepath.Join(dir, "page.html")
+	if err := os.WriteFile(page, []byte("<!doctype html><html><body><p>hello</p></body></html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lp := loadLocation(page, "", -1)
+	if lp.err != nil {
+		t.Fatal(lp.err)
+	}
+	if lp.cleanup != nil {
+		t.Cleanup(lp.cleanup)
+	}
+
+	st := &browserState{
+		toolbar: newToolbar(),
+		page:    lp,
+	}
+	sh := text.NewShaper()
+	var router input.Router
+
+	render := func() (toolbarIntent, bool) {
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(800, 600)),
+			Source:      router.Source(),
+		}
+		it, ok := st.toolbar.poll(gtx)
+		textM, selectM := editorMaterials(gtx.Ops)
+		st.toolbar.layout(gtx, sh, textM, selectM, true, false, false)
+		st.pollKeys(gtx)
+		st.toolbar.layoutMenu(gtx, sh)
+		router.Frame(gtx.Ops)
+		return it, ok
+	}
+
+	click := func(x, y float32) (toolbarIntent, bool) {
+		router.Queue(
+			pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(x, y)},
+			pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(x, y)},
+		)
+		return render()
+	}
+
+	// Initial frame registers both the toolbar and pollKeys.
+	render()
+
+	// Back button at x=26, y=22 must still receive clicks.
+	if it, ok := click(26, 22); !ok || it.kind != intentBack {
+		t.Fatalf("back button click = (%+v, %v), want intentBack", it, ok)
+	}
+	// Settle one frame (as the real frame loop does) so all toolbar targets re-register filters.
+	render()
+
+	// URL field at x=110, y=22 must still focus and accept input.
+	click(110, 22)
+	render()
+	router.Queue(
+		key.EditEvent{Range: key.Range{Start: -1, End: -1}, Text: "example.com"},
+		key.Event{Name: key.NameReturn, State: key.Press},
+	)
+	if it, ok := render(); !ok || it.kind != intentGo || it.loc != "https://example.com" {
+		t.Fatalf("URL editor submit = (%+v, %v), want intentGo https://example.com", it, ok)
+	}
+	render()
+
+	// Menu button at x=774, y=22 must still open the popup menu.
+	click(774, 22)
+	if !st.toolbar.open {
+		t.Fatalf("menu should open when clicking hamburger button after pollKeys")
 	}
 }
