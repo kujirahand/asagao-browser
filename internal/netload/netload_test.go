@@ -3,18 +3,23 @@ package netload
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"image"
 	imgpng "image/png"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"golang.org/x/net/html"
 )
 
 func TestLoadLocalizesResources(t *testing.T) {
@@ -860,5 +865,175 @@ func TestLoadPreservesSource(t *testing.T) {
 	defer doc.Cleanup()
 	if doc.Source != rawHTML {
 		t.Errorf("Source = %q, want %q", doc.Source, rawHTML)
+	}
+}
+
+// Issue #351: a long Wikipedia article references more subresources
+// than the old cap of 200. They must all be downloaded; the cap cut
+// must not drop them.
+func TestLoadManyResourcesOverOldCap(t *testing.T) {
+	const resourceCount = 250
+	mux := http.NewServeMux()
+	mux.HandleFunc("/page", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		var b strings.Builder
+		b.WriteString("<!doctype html><html><body>")
+		for i := 0; i < resourceCount; i++ {
+			fmt.Fprintf(&b, `<img src="/img%03d.png">`, i)
+		}
+		b.WriteString("</body></html>")
+		io.WriteString(w, b.String())
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, ".png") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write([]byte{0x89, 'P', 'N', 'G'})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	doc, err := Load(srv.URL + "/page")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Cleanup()
+	if len(doc.Failed) != 0 {
+		t.Errorf("failed = %v, want none", doc.Failed)
+	}
+	entries, err := os.ReadDir(filepath.Dir(doc.Path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != resourceCount+1 {
+		t.Errorf("files in doc dir = %d, want %d (page + resources)", len(entries), resourceCount+1)
+	}
+}
+
+// Issue #351: registration keeps document order and dedupes, so the
+// resource cap drops the last resources of the document rather than
+// an alphabetical tail.
+func TestLocalizerRegisterKeepsDocumentOrder(t *testing.T) {
+	l := &localizer{names: map[string]string{}}
+	for _, u := range []string{"https://x/z.png", "https://x/a.png", "https://x/z.png", "https://x/m.png"} {
+		l.register(u)
+	}
+	want := []string{"https://x/z.png", "https://x/a.png", "https://x/m.png"}
+	if len(l.order) != len(want) {
+		t.Fatalf("order = %v, want %v", l.order, want)
+	}
+	for i := range want {
+		if l.order[i] != want[i] {
+			t.Fatalf("order = %v, want %v", l.order, want)
+		}
+	}
+}
+
+// Issue #351: when a page exceeds maxResources, the resources cut
+// are the last ones in document order. The page below lists images
+// in reverse alphabetical order, so an alphabetical cut (the old
+// behaviour) would drop img1000..img1004 instead.
+func TestLoadResourceCapDropsDocumentTail(t *testing.T) {
+	const total = maxResources + 5
+	mux := http.NewServeMux()
+	mux.HandleFunc("/page", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		var b strings.Builder
+		b.WriteString("<!doctype html><html><body>")
+		for i := total - 1; i >= 0; i-- {
+			fmt.Fprintf(&b, `<img src="/img%04d.png">`, i)
+		}
+		b.WriteString("</body></html>")
+		io.WriteString(w, b.String())
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, ".png") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write([]byte{0x89, 'P', 'N', 'G'})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	doc, err := Load(srv.URL + "/page")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Cleanup()
+	if len(doc.Failed) != 5 {
+		t.Fatalf("failed = %d (%v), want 5", len(doc.Failed), doc.Failed)
+	}
+	for i := 0; i < 5; i++ {
+		want := fmt.Sprintf("%s/img%04d.png", srv.URL, i)
+		found := false
+		for _, f := range doc.Failed {
+			if f == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("failed %v does not contain document-tail resource %s", doc.Failed, want)
+		}
+	}
+}
+
+// Issue #351 (review follow-up): url() targets of linked stylesheets
+// are registered in stylesheet document order even when a later
+// stylesheet finishes fetching first, so the resource order never
+// depends on network timing.
+func TestDownloadAllRegistersCSSURLsInDocumentOrder(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/slow.css", func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+		io.WriteString(w, `a { background: url(/a-bg.png) }`)
+	})
+	mux.HandleFunc("/fast.css", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `b { background: url(/b-bg.png) }`)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte{0x89, 'P', 'N', 'G'})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	base, err := url.Parse(srv.URL + "/page")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := html.Parse(strings.NewReader(`<!doctype html><html><head>
+<link rel="stylesheet" href="/slow.css">
+<link rel="stylesheet" href="/fast.css">
+</head><body></body></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &localizer{
+		client: srv.Client(),
+		ctx:    context.Background(),
+		base:   base,
+		dir:    t.TempDir(),
+		names:  map[string]string{},
+	}
+	l.collect(root)
+	l.downloadAll()
+	if len(l.failed) != 0 {
+		t.Fatalf("failed = %v, want none", l.failed)
+	}
+	ia, ib := -1, -1
+	for i, u := range l.order {
+		switch u {
+		case srv.URL + "/a-bg.png":
+			ia = i
+		case srv.URL + "/b-bg.png":
+			ib = i
+		}
+	}
+	if ia < 0 || ib < 0 {
+		t.Fatalf("order = %v, want both stylesheet backgrounds registered", l.order)
+	}
+	if ia > ib {
+		t.Errorf("order = %v, want slow.css target (a-bg) before fast.css target (b-bg)", l.order)
 	}
 }
