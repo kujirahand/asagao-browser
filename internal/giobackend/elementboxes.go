@@ -2,7 +2,9 @@ package giobackend
 
 import (
 	"math"
+	"sort"
 
+	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/layout"
 )
@@ -119,7 +121,49 @@ func (d *Document) ElementBoxes() []ElementBox {
 			}
 		}
 	}
+	if d.styles != nil {
+		sort.SliceStable(out, func(i, j int) bool {
+			li, zi := elementPaintKey(d.styles, out[i].Node)
+			lj, zj := elementPaintKey(d.styles, out[j].Node)
+			if li != lj {
+				return li < lj
+			}
+			return zi < zj
+		})
+	}
 	return out
+}
+
+// elementPaintKey classifies n into the same four-layer paint order
+// used by layout.sortPrimsByPaintOrder: negative z-index positioned
+// boxes (0), in-flow non-positioned boxes (1), positioned boxes with
+// z-index auto or 0 (2), and positive z-index positioned boxes (3).
+func elementPaintKey(styles *css.Computed, n *dom.Node) (layer, z int) {
+	positioned := false
+	for m := n; m != nil; m = m.Parent {
+		if m.IsText() {
+			continue
+		}
+		st := styles.Style(m)
+		if st == nil || st.Position == "static" {
+			continue
+		}
+		positioned = true
+		if !st.ZIndexAuto {
+			switch {
+			case st.ZIndex < 0:
+				return 0, st.ZIndex
+			case st.ZIndex > 0:
+				return 3, st.ZIndex
+			default:
+				return 2, 0
+			}
+		}
+	}
+	if positioned {
+		return 2, 0
+	}
+	return 1, 0
 }
 
 // itemSource returns the source of a layout item (the same switch

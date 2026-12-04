@@ -686,7 +686,7 @@ func (l *layouter) flexReplaced(it *flexItem, x, y, cw float64, heightOverride *
 		// A flex-resolved width replaces the intrinsic width. Keep
 		// the aspect ratio unless a CSS height pins the other side
 		// (sizeImage has already applied a CSS height to image.h).
-		if st.Height == nil && image.w > 0 {
+		if (st.Height == nil || st.Height.HasPercent()) && image.w > 0 {
 			contentH = image.h * contentW / image.w
 		}
 		image.w, image.h = contentW, contentH
@@ -839,7 +839,7 @@ func (l *layouter) flexPlaceItem(it *flexItem, st *css.Style, x, y, cw, lineH fl
 	case "center":
 		off = (lineH - it.h) / 2
 	case "stretch":
-		if it.node != nil && it.st.Height == nil && it.h < lineH {
+		if it.node != nil && (it.st.Height == nil || it.st.Height.HasPercent()) && it.h < lineH {
 			h := lineH - it.bm.m[css.Top] - it.bm.m[css.Bottom]
 			hov = &h
 		}

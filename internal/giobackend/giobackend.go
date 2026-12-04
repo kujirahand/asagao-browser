@@ -98,6 +98,9 @@ type Document struct {
 	// boxes は LayoutRecordingBoxes が記録した要素のボーダー
 	// ボックス（連続レイアウト座標）です。ElementBoxes が使います。
 	boxes map[*dom.Node]layout.BoxGeometry
+	// styles は ElementBoxes が z-index / position に基づく描画順で
+	// ボックスを並べるために保持する計算済みスタイルです。
+	styles *css.Computed
 }
 
 // Parsed はパースとスクリプト実行を終えた文書です。Layout は DOM を変えないので、
@@ -405,7 +408,7 @@ func (r *Renderer) Layout(p *Parsed) (*Document, error) {
 	b := &builder{fonts: fonts, rootDir: baseDir, canvas: canvas,
 		glyphs: map[glyphKey][]text.Segment{}, images: map[string]paint.ImageOp{}, emojiOps: map[*text.EmojiGlyph]paint.ImageOp{},
 		svgSrc: map[string]svgSource{}}
-	out := &Document{Targets: map[string]Target{}, DOM: doc, Session: p.Session, Background: canvas}
+	out := &Document{Targets: map[string]Target{}, DOM: doc, Session: p.Session, Background: canvas, styles: styles}
 	for i, p := range pages {
 		gp, err := b.record(p)
 		if err != nil {
