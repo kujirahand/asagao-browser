@@ -1,6 +1,7 @@
 package text
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -269,11 +270,21 @@ const (
 	monoLocaleWestern
 )
 
-// detectMonoLocaleClass classifies the system language (see syslocale.Detect).
-// A Japanese locale receives Japanese browser-style defaults; other known
-// locales receive Western defaults; an unknown (C/POSIX/unset) one is unknown.
+// detectMonoLocaleClass classifies the locale from the environment only
+// (LC_ALL, then LC_CTYPE, then LANG; the first non-empty value wins, as it
+// always has). A Japanese locale receives Japanese browser-style defaults;
+// other known locales receive Western defaults; an unknown (C/POSIX/unset)
+// one is unknown. Unlike syslocale.Detect it never consults the OS API, so
+// the monospace defaults do not change on systems without locale variables.
 func detectMonoLocaleClass() monoLocaleClass {
-	switch syslocale.Key(syslocale.Detect("")) {
+	raw := ""
+	for _, key := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
+		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+			raw = value
+			break
+		}
+	}
+	switch syslocale.Key(syslocale.Normalize(raw)) {
 	case "":
 		return monoLocaleUnknown
 	case "ja":

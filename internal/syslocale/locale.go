@@ -11,8 +11,9 @@ import (
 // into a BCP 47 style tag ("ja-JP", "zh-Hant-TW"). The codeset (after ".") and
 // modifier (after "@") are dropped. Chinese gets a script subtag: zh-CN, zh-SG
 // and zh-MY become zh-Hans-*, zh-TW, zh-HK and zh-MO become zh-Hant-*, and a
-// bare zh becomes zh-Hans. It returns "" for empty, "C", "POSIX" and
-// unparsable input (unknown).
+// bare zh becomes zh-Hans. Long names such as "japanese" are aliased. Any
+// malformed subtag makes the whole input unparsable. It returns "" for
+// empty, "C", "POSIX" and unparsable input (unknown).
 func Normalize(locale string) string {
 	s := strings.TrimSpace(locale)
 	if i := strings.IndexAny(s, ".@"); i >= 0 {
@@ -23,11 +24,13 @@ func Normalize(locale string) string {
 		return ""
 	}
 	parts := strings.Split(s, "-")
-	lang := parts[0]
+	lang := strings.ToLower(parts[0])
+	if alias, ok := localeAliases[lang]; ok {
+		lang = alias
+	}
 	if len(lang) < 2 || len(lang) > 3 || !isAlpha(lang) {
 		return ""
 	}
-	lang = strings.ToLower(lang)
 	script, region := "", ""
 	for _, p := range parts[1:] {
 		switch {
@@ -37,6 +40,11 @@ func Normalize(locale string) string {
 			region = strings.ToUpper(p)
 		case region == "" && len(p) == 3 && isDigit(p):
 			region = p
+		case isVariant(p):
+			// A variant (e.g. "1901" in de-1901) ends the part we model;
+			// it does not change the language, script or region.
+		default:
+			return ""
 		}
 	}
 	if lang == "zh" && script == "" {
@@ -86,6 +94,34 @@ func Detect(explicit string) string {
 		}
 	}
 	return Normalize(osLocale())
+}
+
+// localeAliases maps long locale names used by some systems (glibc locale
+// names such as "japanese") to their language subtag.
+var localeAliases = map[string]string{
+	"japanese": "ja",
+	"english":  "en",
+}
+
+// isVariant reports whether p is a BCP 47 variant subtag: 5-8 alphanumeric
+// characters, or a digit followed by 3 alphanumeric characters.
+func isVariant(p string) bool {
+	if len(p) >= 5 && len(p) <= 8 {
+		return isAlnum(p)
+	}
+	if len(p) == 4 && p[0] >= '0' && p[0] <= '9' {
+		return isAlnum(p)
+	}
+	return false
+}
+
+func isAlnum(s string) bool {
+	for _, r := range s {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
+			return false
+		}
+	}
+	return len(s) > 0
 }
 
 func isAlpha(s string) bool {

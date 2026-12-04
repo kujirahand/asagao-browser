@@ -148,6 +148,17 @@ func TestDetectMonoLocaleClass(t *testing.T) {
 			lang:  "ja_JP.UTF-8",
 			want:  monoLocaleWestern,
 		},
+		{
+			name:  "C in LC_ALL wins over LANG (no fallthrough, no OS API)",
+			lcAll: "C",
+			lang:  "ja_JP.UTF-8",
+			want:  monoLocaleUnknown,
+		},
+		{
+			name: "glibc long name japanese",
+			lang: "japanese",
+			want: monoLocaleJapanese,
+		},
 	}
 
 	for _, tt := range tests {

@@ -23,6 +23,13 @@ func TestNormalizeAndKey(t *testing.T) {
 		{"", "", ""},
 		{"  ", "", ""},
 		{"1234", "", ""},
+		{"japanese", "ja", "ja"},
+		{"english", "en", "en"},
+		{"de-1901", "de", "de"},
+		{"en-!", "", ""},
+		{"en--US", "", ""},
+		{"ja-x!", "", ""},
+		{"en-US-abc", "", ""},
 	}
 	for _, tt := range tests {
 		tag := Normalize(tt.in)
