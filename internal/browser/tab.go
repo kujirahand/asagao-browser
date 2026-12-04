@@ -293,19 +293,19 @@ func (t *Tab) Get(rawurl string) error {
 	l := strings.ToLower(rawurl)
 	switch {
 	case strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://"):
-		return t.navigate(netload.Request{URL: rawurl}, histPush, -1)
+		return t.navigate(netload.Request{URL: rawurl}, histPush, -1, "")
 	case strings.HasPrefix(l, "file://"):
 		u, err := url.Parse(rawurl)
 		if err != nil {
 			return err
 		}
-		return t.navigate(netload.Request{URL: "file://" + u.Path}, histPush, -1)
+		return t.navigate(netload.Request{URL: "file://" + u.Path}, histPush, -1, "")
 	default:
 		abs, err := filepath.Abs(rawurl)
 		if err != nil {
 			return err
 		}
-		return t.navigate(netload.Request{URL: "file://" + filepath.ToSlash(abs)}, histPush, -1)
+		return t.navigate(netload.Request{URL: "file://" + filepath.ToSlash(abs)}, histPush, -1, "")
 	}
 }
 
@@ -314,7 +314,7 @@ func (t *Tab) Get(rawurl string) error {
 func (t *Tab) Navigate(req netload.Request) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.navigate(req, histPush, -1)
+	return t.navigate(req, histPush, -1, t.referrerFor(req.URL))
 }
 
 type histMode int
@@ -327,7 +327,7 @@ const (
 
 // navigate is the one load path. On success the history is committed
 // according to mode and the generation increases.
-func (t *Tab) navigate(req netload.Request, mode histMode, adopt int) error {
+func (t *Tab) navigate(req netload.Request, mode histMode, adopt int, referrer string) error {
 	if t.closed {
 		return fmt.Errorf("browser: tab is closed")
 	}
@@ -379,24 +379,6 @@ func (t *Tab) navigate(req netload.Request, mode histMode, adopt int) error {
 		fileDir = filepath.Dir(abs)
 	default:
 		return fmt.Errorf("browser: unsupported URL %q", raw)
-	}
-	// The new document's referrer (Issue #372): a traversed-to entry
-	// keeps the referrer it was created with, a replacement (refresh,
-	// location.replace) keeps the current document's, and a fresh
-	// navigation from a web page names that page. Anything else —
-	// the first load, a load from a local file — has none.
-	referrer := ""
-	switch {
-	case mode == histAdopt && adopt >= 0:
-		if e, ok := t.hist.At(adopt); ok {
-			referrer = e.Referrer
-		}
-	case mode == histReplace:
-		referrer = t.referrer
-	case t.parsed != nil:
-		if u := t.curURLValue(); strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {
-			referrer = stripFrag(u)
-		}
 	}
 	parsed, err := giobackend.ParseFileAtWithReferrer(path, pageURL, referrer)
 	if err != nil {
@@ -504,7 +486,14 @@ func (t *Tab) AfterAction() error {
 			if nr.replace || nr.reload {
 				mode = histReplace
 			}
-			if err := t.navigate(req, mode, -1); err != nil {
+			// A reload keeps the current document's referrer; a
+			// script navigation (assign, href, replace) is initiated
+			// by the current document, so it names that document.
+			ref := t.referrerFor(nr.url)
+			if nr.reload {
+				ref = t.referrer
+			}
+			if err := t.navigate(req, mode, -1, ref); err != nil {
 				return err
 			}
 		default:
@@ -565,7 +554,41 @@ func (t *Tab) traverse(delta int) error {
 		}
 	}
 	req := netload.Request{Method: e.Method, URL: e.URL, Body: e.Body, Cache: netload.CacheHistory}
-	return t.navigate(req, histAdopt, idx)
+	return t.navigate(req, histAdopt, idx, e.Referrer)
+}
+
+// referrerFor computes document.referrer for a document the current
+// page navigates to, under the default referrer policy
+// (strict-origin-when-cross-origin): a same-origin target gets the
+// current URL without its fragment or userinfo, a cross-origin
+// target gets only the origin, an HTTPS-to-HTTP downgrade gets "",
+// and a non-web current page has no referrer. The source page's own
+// referrer policy (a meta element or a Referrer-Policy header) is
+// not tracked, so the default always applies (Issue #372).
+func (t *Tab) referrerFor(target string) string {
+	if t.parsed == nil {
+		return ""
+	}
+	src, err := url.Parse(t.curURLValue())
+	if err != nil || (src.Scheme != "http" && src.Scheme != "https") {
+		return ""
+	}
+	dst, err := url.Parse(target)
+	if err != nil || (dst.Scheme != "http" && dst.Scheme != "https") {
+		return ""
+	}
+	if src.Scheme == "https" && dst.Scheme == "http" {
+		return "" // downgrade: no referrer
+	}
+	if src.Scheme == dst.Scheme && strings.EqualFold(src.Host, dst.Host) {
+		full := *src
+		full.Fragment = ""
+		full.RawFragment = ""
+		full.User = nil
+		return full.String()
+	}
+	origin := url.URL{Scheme: src.Scheme, Host: src.Host}
+	return origin.String() + "/"
 }
 
 func stripFrag(u string) string {
@@ -587,7 +610,7 @@ func (t *Tab) Refresh() error {
 		req = netload.Request{URL: t.loc}
 	}
 	req.Cache = netload.CacheReload
-	return t.navigate(req, histReplace, -1)
+	return t.navigate(req, histReplace, -1, t.referrer)
 }
 
 // ElementBox returns n's layout rectangle; ok is false when n is not
@@ -703,7 +726,7 @@ func (t *Tab) Activate(n *dom.Node) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		return true, t.navigate(req, histPush, -1)
+		return true, t.navigate(req, histPush, -1, t.referrerFor(req.URL))
 	}
 	// Reset button: restore the form's controls to their defaults.
 	if isReset {
@@ -802,7 +825,7 @@ func (t *Tab) followLink(href string) (bool, error) {
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 			return false, nil
 		}
-		return true, t.navigate(netload.Request{URL: u.String()}, histPush, -1)
+		return true, t.navigate(netload.Request{URL: u.String()}, histPush, -1, t.referrerFor(u.String()))
 	}
 	// Local file page.
 	loc, frag, ok := nav.ResolveLink(nil, t.fileDir, href)
@@ -813,7 +836,7 @@ func (t *Tab) followLink(href string) (bool, error) {
 	if frag != "" {
 		req.URL += "#" + frag
 	}
-	return true, t.navigate(req, histPush, -1)
+	return true, t.navigate(req, histPush, -1, t.referrerFor(req.URL))
 }
 
 // Close closes the tab: the script session stops, pending cookie
@@ -858,7 +881,7 @@ func (t *Tab) SubmitForm(f *dom.Node) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return true, t.navigate(req, histPush, -1)
+	return true, t.navigate(req, histPush, -1, t.referrerFor(req.URL))
 }
 
 // LayoutForDisplay lays out the current document for the visible

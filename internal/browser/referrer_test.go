@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/kujirahand/asagao-browser/internal/giobackend"
 	"github.com/kujirahand/asagao-browser/internal/netload"
 )
 
@@ -53,5 +54,28 @@ func TestTabReferrerTracking(t *testing.T) {
 	}
 	if tab.referrer != a {
 		t.Errorf("after Forward referrer = %q, want %q", tab.referrer, a)
+	}
+}
+
+// referrerFor applies the default policy (strict-origin-when-cross-
+// origin) to the current page's URL.
+func TestReferrerForPolicy(t *testing.T) {
+	tab := NewTab(nil)
+	defer func() { tab.parsed = nil; tab.Close() }()
+	tab.parsed = &giobackend.Parsed{} // only the non-nil check matters here
+	cases := []struct{ cur, target, want string }{
+		{"https://a.example/dir/page?x=1#frag", "https://a.example/other", "https://a.example/dir/page?x=1"},
+		{"https://a.example/dir/page", "https://b.example/", "https://a.example/"},
+		{"https://a.example/dir/page", "http://a.example/other", ""},
+		{"http://a.example/p", "https://a.example/q", "http://a.example/"},
+		{"https://user:pass@a.example/p", "https://a.example/q", "https://a.example/p"},
+		{"https://a.example:8443/p", "https://a.example:8443/q", "https://a.example:8443/p"},
+		{"https://a.example/p", "file:///tmp/x.html", ""},
+	}
+	for _, c := range cases {
+		tab.setCurURL(c.cur)
+		if got := tab.referrerFor(c.target); got != c.want {
+			t.Errorf("referrerFor(cur=%q, target=%q) = %q, want %q", c.cur, c.target, got, c.want)
+		}
 	}
 }
