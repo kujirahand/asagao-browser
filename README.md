@@ -251,6 +251,46 @@ driver.quit();
 - The full API list is in [docs/driver.md](docs/driver.md).
   Runnable samples are in `examples/drive/`.
 
+## Driving the browser from Selenium (gao serve)
+
+`gao serve` runs an HTTP server speaking a subset of the W3C
+WebDriver protocol, so the stock Selenium clients can drive a
+headless asagao tab remotely — no custom client code needed
+(Issue #287, stage 2):
+
+```sh
+gao serve   # binds 127.0.0.1:9515 and prints an access token to stderr
+```
+
+```python
+# Python selenium, pointed at gao serve (the token travels in the
+# /wd/<token> path prefix, since Selenium cannot add headers)
+from selenium import webdriver
+from selenium.webdriver.common.by import By
+
+options = webdriver.ChromeOptions()
+driver = webdriver.Remote(
+    command_executor="http://127.0.0.1:9515/wd/<token>", options=options)
+driver.get("https://example.test/login")
+driver.find_element(By.NAME, "user").send_keys("alice")
+driver.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
+print(driver.title)
+driver.quit()
+```
+
+- Verified end to end with the real clients — selenium-webdriver
+  for Node.js and Python's selenium — both running a login
+  scenario (type into a form, submit, land on the next page).
+- Covered: sessions, navigation, finding and operating elements,
+  synchronous `executeScript`, screenshots, page source, timeouts
+  and cookies. Not covered: XPath, `switchTo` (alerts, frames,
+  windows) and asynchronous script execution.
+- Localhost only by default (`-allow-remote`, with a warning,
+  binds elsewhere). Every request needs the token, the session
+  count is one, and element references go stale after a page
+  load, as in Selenium. Details are in
+  [docs/driver.md](docs/driver.md).
+
 ## How it works
 
 - The HTML/CSS layout engine is html2pdf-go, included as the base of

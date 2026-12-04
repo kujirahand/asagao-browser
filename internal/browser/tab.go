@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -68,6 +69,38 @@ type Tab struct {
 	lastReq netload.Request
 	navCh   chan navRequest
 	closed  bool
+	// files holds the file data chosen for file inputs through the
+	// driver (Element.SendKeys with a path). It is passed to form
+	// submissions as form.Edits.Files and cleared on every full
+	// document load, like the rest of the document's live state.
+	files map[*dom.Node]form.FileData
+}
+
+// SetFileData records the file chosen for the file input n, to be
+// sent with the next submission of n's form.
+func (t *Tab) SetFileData(n *dom.Node, fd form.FileData) {
+	if t.files == nil {
+		t.files = map[*dom.Node]form.FileData{}
+	}
+	t.files[n] = fd
+}
+
+// edits returns the form.Edits carrying the tab's out-of-DOM control
+// state (currently only chosen files); the document's own live
+// values cover everything else.
+func (t *Tab) edits() *form.Edits {
+	return &form.Edits{Files: t.files}
+}
+
+// HTTPClient returns the HTTP client the tab's loader uses for page
+// loads, or nil when the loader falls back to netload's shared
+// default client (whose cookie jar is not reachable). Cookie
+// operations need the explicit client.
+func (t *Tab) HTTPClient() *http.Client {
+	if t.Loader != nil {
+		return t.Loader.Client
+	}
+	return nil
 }
 
 // NewTab returns an empty tab (no page loaded).
@@ -264,6 +297,7 @@ func (t *Tab) navigate(req netload.Request, mode histMode, adopt int) error {
 	}
 	// Swap in the new page, then close the old one.
 	oldParsed, oldCleanup := t.parsed, t.cleanup
+	t.files = nil // chosen files belong to the outgoing document
 	t.parsed, t.loc, t.base, t.docBase, t.fileDir, t.cleanup = parsed, loc, base, docBase, fileDir, cleanup
 	t.lastReq = req
 	t.docSeq++
@@ -532,7 +566,7 @@ func (t *Tab) Activate(n *dom.Node) (bool, error) {
 		var req netload.Request
 		var err error
 		sess.Sync(func() {
-			req, err = SubmitRequest(doc, t.loc, n, nil, image.Point{})
+			req, err = SubmitRequest(doc, t.loc, n, t.edits(), image.Point{})
 		})
 		if err != nil {
 			return false, err
@@ -542,7 +576,14 @@ func (t *Tab) Activate(n *dom.Node) (bool, error) {
 	// Reset button: restore the form's controls to their defaults.
 	if isReset {
 		if owner != nil {
-			sess.Sync(func() { resetForm(owner) })
+			sess.Sync(func() {
+				resetForm(owner)
+				for n := range t.files {
+					if isDescendantOf(n, owner) {
+						delete(t.files, n)
+					}
+				}
+			})
 		}
 		return false, nil
 	}
@@ -566,6 +607,16 @@ func isResetButton(n *dom.Node) bool {
 		return strings.EqualFold(strings.TrimSpace(n.Attr["type"]), "reset")
 	case "button":
 		return strings.EqualFold(strings.TrimSpace(n.Attr["type"]), "reset")
+	}
+	return false
+}
+
+// isDescendantOf reports whether n is f or one of its descendants.
+func isDescendantOf(n, f *dom.Node) bool {
+	for p := n; p != nil; p = p.Parent {
+		if p == f {
+			return true
+		}
 	}
 	return false
 }
@@ -666,7 +717,7 @@ func (t *Tab) SubmitForm(f *dom.Node) (bool, error) {
 	var req netload.Request
 	var err error
 	t.parsed.Session.Sync(func() {
-		req, err = SubmitForm(t.parsed.Doc, t.loc, f)
+		req, err = submitForm(t.parsed.Doc, t.loc, f, t.edits())
 	})
 	if err != nil {
 		return false, err
