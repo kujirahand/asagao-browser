@@ -529,6 +529,24 @@ func TestFlexNestedContainerGapWidthDelta(t *testing.T) {
 	}
 }
 
+// A column-direction container's gaps are vertical: they must not
+// widen its intrinsic width (Issue #367 added gaps only for rows).
+func TestFlexColumnContainerGapNotInWidth(t *testing.T) {
+	width := func(gap string) float64 {
+		pages := run(t, `<body style="margin:0"><div style="display:flex">`+
+			`<div style="display:inline-flex;flex-direction:column;background:#ff0000;gap:`+gap+`">`+
+			`<div style="width:50px">A</div><div style="width:30px">B</div></div></div></body>`)
+		fs := fills(pages)
+		if len(fs) != 1 {
+			t.Fatalf("fills = %v, want the one container background", fs)
+		}
+		return fs[0].W
+	}
+	if d := width("10px") - width("0px"); !flexNear(d, 0) {
+		t.Errorf("column container width delta for a 10px gap = %v, want 0", d)
+	}
+}
+
 func TestFlexNestedContainerInlineItemsGap(t *testing.T) {
 	pages := run(t, `<body style="margin:0"><div style="display:flex">`+
 		`<a style="display:inline-flex;gap:10px"><span>NHKトップへ</span><span>→</span></a></div></body>`)
