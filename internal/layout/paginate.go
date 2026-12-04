@@ -41,6 +41,9 @@ func (l *layouter) paginate(bottom float64) []*Page {
 	o := l.opt
 	avail := o.PageHeight - o.MarginTop - o.MarginBottom
 	starts := []float64{0}
+	// banded is the full continuous height when MaxPageHeight split
+	// the page into bands, zero otherwise.
+	var banded float64
 	if o.Continuous {
 		for _, u := range l.units {
 			bottom = max(bottom, u.bottom)
@@ -51,6 +54,19 @@ func (l *layouter) paginate(bottom float64) []*Page {
 		// (positioned boxes create no units).
 		if len(l.units) > 0 || bottom > o.PageHeight {
 			o.PageHeight = max(0, bottom+o.MarginTop+o.MarginBottom)
+		}
+		if o.MaxPageHeight > 0 && o.PageHeight > o.MaxPageHeight {
+			// Split the tall page into bands of MaxPageHeight so a
+			// raster backend can hold each band's bitmap (Issue
+			// #356). The bands reuse the paged conversion below:
+			// starts are the band tops in flow coordinates and the
+			// last band is shortened to the remainder afterwards.
+			starts = starts[:0]
+			for s := 0.0; s < o.PageHeight; s += o.MaxPageHeight {
+				starts = append(starts, s)
+			}
+			banded = o.PageHeight
+			o.PageHeight = o.MaxPageHeight
 		}
 	} else {
 		var sim pageSim
@@ -64,6 +80,10 @@ func (l *layouter) paginate(bottom float64) []*Page {
 	pages := make([]*Page, len(starts))
 	for i := range pages {
 		pages[i] = &Page{Width: o.PageWidth, Height: o.PageHeight}
+	}
+	if banded > 0 {
+		// The last band takes only the remaining height.
+		pages[len(pages)-1].Height = banded - starts[len(starts)-1]
 	}
 
 	pageOf := func(y float64) int {
@@ -262,6 +282,12 @@ func (l *layouter) paginate(bottom float64) []*Page {
 	// boundary by a fraction of a point leaves stray border fragments on
 	// the next page. Both would otherwise surface as phantom blank pages.
 	// (A deliberately blank page cannot be expressed yet.)
+	if banded > 0 {
+		// Bands are positional slices of one page: a band holding
+		// only fills still carries pixels, and dropping it would
+		// lose them and break the stack order (Issue #356).
+		return pages
+	}
 	hasContent := func(pg *Page) bool {
 		for _, it := range pg.Items {
 			switch it.(type) {

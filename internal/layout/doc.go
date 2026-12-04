@@ -24,6 +24,12 @@ type Options struct {
 	// Continuous lays out the outer document on one page sized to its flow.
 	// PageHeight remains the fallback for an empty document and for framesets.
 	Continuous bool
+	// MaxPageHeight, in continuous output only, splits the page into
+	// horizontal bands of at most this height (points) instead of one
+	// page of the full flow height. Zero means a single page. The
+	// raster PNG paths set it so each band's bitmap stays within the
+	// raster size limits (Issue #356); the viewer leaves it zero.
+	MaxPageHeight float64
 	// ColorEmoji enables bitmap emoji metrics for the screen renderer.
 	ColorEmoji bool
 	// NoRepeatThead disables repeated table headings on continuation pages.

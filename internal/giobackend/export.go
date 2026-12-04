@@ -52,6 +52,19 @@ func (r *Renderer) LayoutPages(p *Parsed) ([]*layout.Page, error) {
 	return pages, err
 }
 
+// LayoutPagesBanded is LayoutPages with the continuous page split
+// into bands of at most maxHeight points (see layoutPageBanded), for
+// raster output whose per-page bitmap is size-limited (Issue #356).
+// Like LayoutPages, call it inside p.Session.Sync.
+func (r *Renderer) LayoutPagesBanded(p *Parsed, maxHeight float64) ([]*layout.Page, error) {
+	fonts, err := r.fontSet()
+	if err != nil {
+		return nil, err
+	}
+	pages, _, err := layoutPageBanded(p.Doc, p.BaseDir, fonts, true, Viewport{}, nil, maxHeight)
+	return pages, err
+}
+
 // Fonts returns the renderer's font set, loading it on first use. Callers
 // that draw the pages from LayoutPages (png, svg) need the same set.
 func (r *Renderer) Fonts() (*text.FontSet, error) { return r.fontSet() }

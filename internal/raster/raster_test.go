@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -337,5 +338,27 @@ func TestRenderClipBudget(t *testing.T) {
 	}}
 	if _, err := Render([]*layout.Page{page}, fonts, "", false, 1); err == nil {
 		t.Fatal("clip over the layer budget was accepted")
+	}
+}
+
+// BandHeight stays within the per-page bitmap limits for the widths
+// and scales the PNG paths use, and reports zero when the width alone
+// is out of range (Issue #356).
+func TestBandHeight(t *testing.T) {
+	for _, tc := range []struct{ w, scale float64 }{
+		{595.28, 2}, {595.28, 1}, {595.28, 4}, {200, 2}, {2000, 2},
+	} {
+		h := BandHeight(tc.w, tc.scale)
+		if h <= 0 {
+			t.Errorf("BandHeight(%v, %v) = %v, want > 0", tc.w, tc.scale, h)
+			continue
+		}
+		wpx, hpx := math.Round(tc.w*tc.scale), math.Round(h*tc.scale)
+		if hpx > maxPageSide || wpx*hpx > maxPagePixels {
+			t.Errorf("BandHeight(%v, %v) = %v: bitmap %vx%v exceeds the limits", tc.w, tc.scale, h, wpx, hpx)
+		}
+	}
+	if got := BandHeight(20000, 2); got != 0 {
+		t.Errorf("BandHeight(20000, 2) = %v, want 0 (width out of range)", got)
 	}
 }
