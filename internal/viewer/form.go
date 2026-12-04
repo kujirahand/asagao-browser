@@ -154,6 +154,7 @@ func (st *browserState) syncControlValue(w *controlWidget, v string) {
 func (st *browserState) layoutControls(gtx layout.Context, sh *text.Shaper, page int, textM, selectM op.CallOp) {
 	// 拡大はアフィン変換が行うので、Editor にはページ座標の 1pt = 1px として測らせる。
 	gtx.Metric = unit.Metric{PxPerDp: 1, PxPerSp: 1}
+	hintM := colorMaterial(gtx.Ops, editorHintColor)
 	for _, w := range st.widgets {
 		if w.page != page {
 			continue
@@ -162,13 +163,19 @@ func (st *browserState) layoutControls(gtx layout.Context, sh *text.Shaper, page
 		r := image.Rect(round(c.X), round(c.Y), round(c.X+c.W), round(c.Y+c.H))
 		// エンジンが描画に使ったフォントサイズをそのまま使う。
 		size := unit.Sp(c.FontSize)
+		val := w.ed.Text()
+		ph := controlPlaceholder(c.Node, w.ed.SingleLine)
+		sample := val
+		if sample == "" {
+			sample = ph
+		}
 		// 静的描画とベースラインが一致するよう、Editor を縦にずらす。
 		// Gio の行メトリクス（hhea 系）はエンジンの typo メトリクスと
 		// 一致しないため、無補正だとフォントサイズに比例してずれる
 		// （Issue #256）。横は静的描画の左パディングに合わせる。
 		dy := 0
 		if c.Baseline != 0 && c.FontSize > 0 {
-			baseline, _ := gioLineMetrics(sh, gtx, size, editorSample(w.ed.Text()))
+			baseline, _ := gioLineMetrics(sh, gtx, size, editorSample(sample))
 			dy = round(c.Baseline - baseline)
 		}
 		// Editor の領域自体は枠と同じ大きさにしてずらす。はみ出しは
@@ -178,10 +185,57 @@ func (st *browserState) layoutControls(gtx layout.Context, sh *text.Shaper, page
 		tr := op.Offset(r.Min.Add(image.Pt(editorPadX, dy))).Push(gtx.Ops)
 		g := gtx
 		g.Constraints = layout.Exact(r.Size())
+		if val == "" && ph != "" {
+			layoutPlaceholder(g, sh, size, ph, w.ed.SingleLine, hintM)
+		}
 		w.ed.Layout(g, sh, font.Font{}, size, textM, selectM)
 		tr.Pop()
 		cs.Pop()
 	}
+}
+
+// editorHintColor は空のテキスト欄・textarea に表示する placeholder の文字色です。
+// 静的描画（internal/layout の ctrlHintColor: RGB 0.55）と同じ明るさに揃えます。
+var editorHintColor = color.NRGBA{R: 0x8c, G: 0x8c, B: 0x8c, A: 0xff}
+
+// controlPlaceholder は部品 n に表示すべき placeholder 文字列を返します。
+// 1行入力（singleLine）では HTML 仕様に合わせて改行を除きます。
+func controlPlaceholder(n *dom.Node, singleLine bool) string {
+	if n == nil {
+		return ""
+	}
+	ph := n.Attr["placeholder"]
+	if ph == "" {
+		return ""
+	}
+	if singleLine {
+		ph = strings.NewReplacer("\r", "", "\n", "").Replace(ph)
+	}
+	return ph
+}
+
+// layoutPlaceholder は空の Editor の背面に placeholder を灰色で描きます。
+// 呼び出し側でクリップと原点オフセット（editorPadX, dy）を積んだ gtx を渡します。
+func layoutPlaceholder(gtx layout.Context, sh *text.Shaper, size unit.Sp, ph string, singleLine bool, hintM op.CallOp) layout.Dimensions {
+	if size <= 0 || ph == "" {
+		return layout.Dimensions{}
+	}
+	lg := gtx
+	lg.Constraints.Min = image.Point{}
+	lbl := widget.Label{}
+	if singleLine {
+		lbl.MaxLines = 1
+		// 1行入力は折り返さず、外側の clip.Rect(r) で右端を切り捨てる。
+		lg.Constraints.Max.X = 1 << 20
+	} else {
+		// textarea は左右パディングを除いた幅で折り返す。
+		w := gtx.Constraints.Max.X - 2*editorPadX
+		if w <= 0 {
+			return layout.Dimensions{}
+		}
+		lg.Constraints.Max.X = w
+	}
+	return lbl.Layout(lg, sh, font.Font{}, size, ph, hintM)
 }
 
 // editorPadX は、静的描画がテキスト部品のラベルに付ける左パディング
