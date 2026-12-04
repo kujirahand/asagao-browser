@@ -1,0 +1,53 @@
+package viewer
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+
+	"github.com/BurntSushi/toml"
+)
+
+// readFontConfig reads browser font mappings. A missing file means defaults.
+func readFontConfig(path string) (map[string]string, error) {
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var config struct {
+		Fonts map[string]string `toml:"fonts"`
+	}
+	if _, err := toml.Decode(string(data), &config); err != nil {
+		return nil, err
+	}
+	for key := range config.Fonts {
+		switch key {
+		case "default", "serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded":
+		default:
+			return nil, fmt.Errorf("unknown font mapping %q", key)
+		}
+	}
+	return config.Fonts, nil
+}
+
+// defaultFontConfigPath returns the per-OS personal data folder for the
+// browser: %APPDATA%\asagao-browser\config.toml on Windows (os.UserConfigDir),
+// and ~/.config/asagao-browser/config.toml on macOS and Linux.
+func defaultFontConfigPath() (string, error) {
+	if runtime.GOOS == "windows" {
+		dir, err := os.UserConfigDir()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(dir, "asagao-browser", "config.toml"), nil
+	}
+	dir, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, ".config", "asagao-browser", "config.toml"), nil
+}

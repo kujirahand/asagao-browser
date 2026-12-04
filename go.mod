@@ -3,6 +3,7 @@ module github.com/kujirahand/asagao-browser
 go 1.26.0
 
 require (
+	github.com/BurntSushi/toml v1.6.0
 	github.com/yuin/goldmark v1.8.7
 	golang.org/x/image v0.48.0
 	golang.org/x/net v0.62.0

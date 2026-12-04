@@ -12,6 +12,31 @@ body { font-family: "Noto Sans CJK JP", sans-serif; }
 解決されます。何も指定しなければ日本語フォントが自動検出される
 ため、日本語の文書はそのまま変換できます。
 
+## ブラウザのフォントを設定する
+
+ブラウザは起動時に設定ファイルを読みます。設定ファイルの場所は OS ごとの
+個人データフォルダで、Windows では `%APPDATA%\asagao-browser\config.toml`、
+macOS と Linux では `~/.config/asagao-browser/config.toml` です。
+インストール済みのフォントのファミリー名を指定します。
+
+```toml
+[fonts]
+default = "Hiragino Sans"
+sans-serif = "Hiragino Sans"
+monospace = "Osaka-Mono"
+```
+
+`default` はページがファミリーを指定していない場合に使います。
+ほかのキーは CSS の汎用ファミリーに対応します。指定できるキーは
+`serif`、`sans-serif`、`monospace`、`cursive`、`fantasy`、
+`system-ui`、`ui-serif`、`ui-sans-serif`、`ui-monospace`、
+`ui-rounded` です。CSS のファミリーリストは先頭から解決するため、
+インストール済みの明示的なファミリー名は後続の汎用名より優先されます。
+省略または空の割当は自動選択されます。利用できないフォント名や
+不正な設定は標準エラーに報告し、自動選択を使います。編集後は
+ブラウザを再起動してください。ページ表示と PDF・PNG 保存に適用します。
+コマンドライン変換と Go ライブラリはこのブラウザ設定を読みません。
+
 ## フォントのフォルダを指定する
 
 ```sh

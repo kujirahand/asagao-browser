@@ -292,6 +292,18 @@ func (lp *loadedPage) linkTarget() (*url.URL, string) {
 // http/https URL; default sample/sample.html). It must be called on the main
 // goroutine (Gio's app.Main), and the process exits when the window closes.
 func Run(args []string) error {
+	configPath, err := defaultFontConfigPath()
+	if err == nil {
+		var families map[string]string
+		families, err = readFontConfig(configPath)
+		if err == nil {
+			renderer.SetFontFamilies(families)
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "font configuration: %v\n", err)
+	}
+
 	if scripting.New().Enabled() {
 		fmt.Fprintln(os.Stderr, "JS: enabled")
 	} else {
