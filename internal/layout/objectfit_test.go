@@ -87,3 +87,25 @@ func TestObjectPosition(t *testing.T) {
 	checkFit(t, wide, "object-fit:contain;object-position:right bottom", 150, 75, 150, 0, false)
 	checkFit(t, wide, "object-fit:contain;object-position:10px", 150, 75, 7.5, 0, false)
 }
+
+func TestObjectPositionCover(t *testing.T) {
+	// Box 75x150 pt: cover gives 300x150, so the free width is -225 pt
+	// and percentages resolve against that negative space.
+	box := "display:block;width:100px;height:200px"
+	checkFit(t, box, "object-fit:cover;object-position:right bottom", 300, 150, -225, 0, true)
+	checkFit(t, box, "object-fit:cover;object-position:25% 50%", 300, 150, -56.25, 0, true)
+	checkFit(t, box, "object-fit:cover;object-position:-10px 0px", 300, 150, -7.5, 0, true)
+}
+
+// TestImageItemTranslateClip: an iframe's content moves as a whole, so
+// translate must shift an ImageItem's clip together with its rect.
+func TestImageItemTranslateClip(t *testing.T) {
+	it := translate(ImageItem{X: 1, Y: 2, W: 30, H: 40, ClipX: 3, ClipY: 4, ClipW: 50, ClipH: 60}, 10, 20)
+	im, ok := it.(ImageItem)
+	if !ok {
+		t.Fatalf("translate returned %T, want ImageItem", it)
+	}
+	if im.X != 11 || im.Y != 22 || im.ClipX != 13 || im.ClipY != 24 {
+		t.Errorf("translated = %+v", im)
+	}
+}
