@@ -81,8 +81,22 @@ func TestViewSourceLocalFile(t *testing.T) {
 }
 
 func TestViewSourceNotBookmarkable(t *testing.T) {
-	st := &browserState{page: loadedPage{loc: viewSourcePrefix + "https://example.com/"}}
+	store := useTempBookmarks(t)
+	loc := viewSourcePrefix + "https://example.com/"
+	// Even if the view-source location somehow ends up in the store,
+	// the page must not report as bookmarked.
+	if _, err := store.Add("source", loc); err != nil {
+		t.Fatal(err)
+	}
+	st := &browserState{page: loadedPage{loc: loc}}
 	if st.bookmarked() {
 		t.Fatalf("view-source page should not report as bookmarked")
+	}
+	// Toggling must not add it either: use a fresh store so the toggle
+	// guard itself is what keeps the entry out.
+	store2 := useTempBookmarks(t)
+	st.toggleBookmark()
+	if store2.Contains(loc) {
+		t.Fatalf("toggleBookmark added a view-source page to the store")
 	}
 }
