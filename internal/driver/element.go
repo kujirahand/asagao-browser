@@ -1,11 +1,15 @@
 package driver
 
 import (
+	"mime"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/kujirahand/asagao-browser/internal/browser"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/form"
+	"github.com/kujirahand/asagao-browser/internal/scripting"
 )
 
 // Element is a handle to one DOM node of one document generation.
@@ -229,14 +233,21 @@ func (e *Element) Click() error {
 }
 
 // SendKeys appends text to a text input or textarea and dispatches
-// input and change events. The EnterKey sentinel triggers implicit
-// submission of the enclosing form.
+// input and change events. WebDriver key codes in the text (the
+// private-use code points of keys.go) act as special keys: the
+// EnterKey sentinel triggers implicit submission of the enclosing
+// form, Backspace deletes, Tab moves focus, modifiers are held
+// until released, and the rest fire key events. On a file input the
+// text is instead the path of the file to choose (see sendKeysFile).
 func (e *Element) SendKeys(text string) error {
 	if err := e.checkStale(); err != nil {
 		return err
 	}
 	var tag, typ string
 	e.sync(func(n *dom.Node) { tag, typ = n.Tag, strings.ToLower(strings.TrimSpace(n.Attr["type"])) })
+	if tag == "input" && typ == "file" {
+		return e.sendKeysFile(text)
+	}
 	editable := tag == "textarea" || (tag == "input" && isTextType(typ))
 	if !editable {
 		return notInteractable(e.describe())
@@ -248,23 +259,191 @@ func (e *Element) SendKeys(text string) error {
 	if !enabled {
 		return notInteractable(e.describe())
 	}
-	parts := strings.Split(text, EnterKey)
-	for i, part := range parts {
-		if part != "" {
-			e.sync(func(n *dom.Node) {
-				v := form.ControlValue(n) + part
-				n.FormValue = &v
-			})
-			e.d.tab.Session().DispatchEvent("input", e.node)
-			e.d.tab.Session().DispatchEvent("change", e.node)
+
+	var mods scripting.KeyData
+	var held []keyInfo // modifiers currently held, for keyup
+	releaseMods := func() {
+		for i := len(held) - 1; i >= 0; i-- {
+			e.dispatchKeyPhase("keyup", held[i], mods)
+			setMod(&mods, held[i].mod, false)
 		}
-		if i < len(parts)-1 {
+		held = nil
+	}
+	// buf accumulates ordinary text; it is appended to the value
+	// (with input/change events) before the next special key acts,
+	// so the value a key handler reads is up to date.
+	var buf []rune
+	flush := func() {
+		if len(buf) == 0 {
+			return
+		}
+		s := string(buf)
+		buf = buf[:0]
+		e.sync(func(n *dom.Node) {
+			v := form.ControlValue(n) + s
+			n.FormValue = &v
+		})
+		e.d.tab.Session().DispatchEvent("input", e.node)
+		e.d.tab.Session().DispatchEvent("change", e.node)
+	}
+	setValue := func(v string) {
+		e.sync(func(n *dom.Node) { n.FormValue = &v })
+		e.d.tab.Session().DispatchEvent("input", e.node)
+		e.d.tab.Session().DispatchEvent("change", e.node)
+	}
+
+	for _, r := range text {
+		info, ok := keyTable[r]
+		if !ok {
+			buf = append(buf, r)
+			continue
+		}
+		switch info.kind {
+		case keyText:
+			buf = append(buf, []rune(info.text)...)
+		case keyEnter:
+			flush()
+			releaseMods()
 			if err := e.implicitSubmit(); err != nil {
 				return err
 			}
+		case keyBackspace:
+			flush()
+			e.dispatchKey(info, mods)
+			var changed bool
+			e.sync(func(n *dom.Node) {
+				v := []rune(form.ControlValue(n))
+				if len(v) > 0 {
+					nv := string(v[:len(v)-1])
+					n.FormValue = &nv
+					changed = true
+				}
+			})
+			if changed {
+				e.d.tab.Session().DispatchEvent("input", e.node)
+				e.d.tab.Session().DispatchEvent("change", e.node)
+			}
+		case keyDelete:
+			flush()
+			e.dispatchKey(info, mods) // caret is at the end: nothing to delete
+		case keyClear:
+			flush()
+			e.dispatchKey(info, mods)
+			setValue("")
+		case keyTab:
+			flush()
+			e.dispatchKey(info, mods)
+			e.focusNext()
+		case keyModifier:
+			flush()
+			setMod(&mods, info.mod, true)
+			held = append(held, info)
+			e.dispatchKeyPhase("keydown", info, mods)
+		case keyRelease:
+			flush()
+			releaseMods()
+		default: // keyDispatch
+			flush()
+			e.dispatchKey(info, mods)
 		}
 	}
+	flush()
+	releaseMods()
 	return e.d.tab.AfterAction()
+}
+
+// sendKeysFile chooses a file for a file input: text is the path of
+// a local file, whose contents are sent with the next submission of
+// the input's form (through form.Edits.Files, held by the tab).
+// WebDriver allows several newline-separated paths for multiple
+// file inputs; the form layer holds one file per input, so more
+// than one path is refused rather than silently dropped.
+func (e *Element) sendKeysFile(text string) error {
+	enabled, err := e.IsEnabled()
+	if err != nil {
+		return err
+	}
+	if !enabled {
+		return notInteractable(e.describe())
+	}
+	var paths []string
+	for _, ln := range strings.Split(text, "\n") {
+		if ln = strings.TrimSpace(ln); ln != "" {
+			paths = append(paths, ln)
+		}
+	}
+	if len(paths) == 0 {
+		return newError(InvalidArgumentError, "sendKeys on a file input needs a file path")
+	}
+	if len(paths) > 1 {
+		return newError(UnsupportedOperationError, "choosing multiple files is not supported: the form layer holds one file per input")
+	}
+	data, err := os.ReadFile(paths[0])
+	if err != nil {
+		return newError(InvalidArgumentError, "cannot read the file to upload: %v", err)
+	}
+	e.d.tab.SetFileData(e.node, form.FileData{
+		Filename:    filepath.Base(paths[0]),
+		ContentType: mime.TypeByExtension(filepath.Ext(paths[0])),
+		Data:        data,
+	})
+	e.d.tab.Session().DispatchEvent("input", e.node)
+	e.d.tab.Session().DispatchEvent("change", e.node)
+	return e.d.tab.AfterAction()
+}
+
+// focusNext moves script focus to the next focusable element in
+// document order after this one (the Tab key's default action).
+// Focusability itself is decided by the session's FocusElement.
+func (e *Element) focusNext() {
+	doc := e.d.tab.Doc()
+	if doc == nil || doc.Body == nil {
+		return
+	}
+	var candidates []*dom.Node
+	e.d.tab.Session().Sync(func() {
+		seen := false
+		var walk func(n *dom.Node)
+		walk = func(n *dom.Node) {
+			if n == e.node {
+				seen = true
+			} else if seen && focusableCandidate(n) {
+				candidates = append(candidates, n)
+			}
+			for _, c := range n.Children {
+				walk(c)
+			}
+		}
+		walk(doc.Body)
+	})
+	sess := e.d.tab.Session()
+	for _, c := range candidates {
+		if sess.FocusElement(c) {
+			return
+		}
+	}
+}
+
+// focusableCandidate is a generous pre-filter for focusNext: the
+// naturally focusable elements plus anything carrying a tabindex.
+// The session's FocusElement makes the final decision.
+func focusableCandidate(n *dom.Node) bool {
+	if n.IsText() {
+		return false
+	}
+	if _, ok := n.Attr["tabindex"]; ok {
+		return true
+	}
+	switch n.Tag {
+	case "button", "select", "textarea":
+		return !form.Disabled(n)
+	case "input":
+		return !form.Disabled(n) && !strings.EqualFold(strings.TrimSpace(n.Attr["type"]), "hidden")
+	case "a":
+		_, ok := n.Attr["href"]
+		return ok
+	}
+	return false
 }
 
 // snapshotChecked records the effective checkedness of n and, for

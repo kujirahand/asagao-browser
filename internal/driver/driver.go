@@ -195,33 +195,38 @@ func (d *Driver) findOnce(loc Locator, scope *Element) ([]*Element, error) {
 }
 
 // ExecuteScript runs src in the page (it may use return) with the
-// given JSON-round-trippable arguments and returns the result as a
-// Go value (nil, bool, float64, string, []any or map[string]any).
-// A page exception becomes a JavascriptError. A script-requested
-// navigation is followed before returning.
+// given arguments and returns the result as a Go value (nil, bool,
+// float64, string, []any or map[string]any). Arguments are
+// JSON-round-trippable values; an *Element among them (also nested
+// in slices and maps) is passed as the page's own element object,
+// and a script that returns an element (or an array containing
+// elements) yields *Element values back — see scriptargs.go for the
+// marker bridging. A page exception becomes a JavascriptError. A
+// script-requested navigation is followed before returning.
 func (d *Driver) ExecuteScript(src string, args ...any) (any, error) {
 	sess := d.tab.Session()
 	if sess == nil {
 		return nil, newError(NoSuchWindowError, "no page is loaded")
 	}
-	argsJSON, err := json.Marshal(args)
+	prep := &scriptPrep{d: d}
+	argsExpr, err := prep.argsExpr(args)
 	if err != nil {
-		return nil, newError(JavascriptError, "arguments are not JSON values: %v", err)
+		return nil, err
 	}
-	wrapped := "JSON.stringify((function(){\n" + src + "\n}).apply(null, " + string(argsJSON) + "))"
-	v, has, err := sess.Eval(wrapped, "executeScript")
+	defer prep.unmark()
+	v, has, err := sess.Eval(wrapScript(src, argsExpr), "executeScript")
 	if err != nil {
 		return nil, newError(JavascriptError, "%v", err)
 	}
+	var out any
+	if has && v != "" && v != "undefined" {
+		if err := json.Unmarshal([]byte(v), &out); err != nil {
+			return nil, newError(JavascriptError, "script result is not JSON: %q", v)
+		}
+		out = prep.resolveValue(out)
+	}
 	if navErr := d.tab.AfterAction(); navErr != nil {
 		return nil, navErr
-	}
-	if !has || v == "" || v == "undefined" {
-		return nil, nil
-	}
-	var out any
-	if err := json.Unmarshal([]byte(v), &out); err != nil {
-		return nil, newError(JavascriptError, "script result is not JSON: %q", v)
 	}
 	return out, nil
 }
