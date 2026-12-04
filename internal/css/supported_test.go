@@ -84,6 +84,10 @@ func TestSupportedSamples(t *testing.T) {
 			sample = "center"
 		case prop == "background-size":
 			sample = "auto"
+		case prop == "background-clip":
+			sample = "border-box"
+		case prop == "background-origin":
+			sample = "padding-box"
 		case strings.HasSuffix(prop, "mask-image"):
 			sample = "none"
 		case strings.HasSuffix(prop, "mask-repeat"):

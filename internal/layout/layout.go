@@ -750,16 +750,17 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 		l.emit(prim{kind: pTarget, x: boxX, y: top, w: targetY, id: n.Attr["id"], level: level, text: nodeText(n)})
 	}
 	bottom := end + bm.p[css.Bottom] + bm.b[css.Bottom]
-	// A specified height sets the content-box height (Issue #155):
-	// the box is at least that tall, so an empty element with a
-	// height and a background still paints. Content taller than the
-	// height wins (nothing clips it). A percentage height resolves
-	// against 0 — the containing block's height is not tracked — so
-	// it falls back to auto.
+	// A specified height sets the content-box height (Issues #155
+	// and #380): the box is exactly that tall, so an empty element
+	// with a height and a background still paints, and content
+	// taller than the height overflows without growing the box
+	// (nothing clips it yet). height:0 counts: image-replacement
+	// headings pair it with padding-top and a background sprite.
+	// A percentage height resolves against 0 — the containing
+	// block's height is not tracked — so it falls back to auto.
 	if st.Height != nil && !st.Height.HasPercent() {
-		if h := st.Height.Resolve(fs, css.RootFontSize, 0); h > 0 {
-			bottom = max(bottom, top+bm.b[css.Top]+bm.p[css.Top]+h+bm.p[css.Bottom]+bm.b[css.Bottom])
-		}
+		h := max(st.Height.Resolve(fs, css.RootFontSize, 0), 0)
+		bottom = top + bm.b[css.Top] + bm.p[css.Top] + h + bm.p[css.Bottom] + bm.b[css.Bottom]
 	}
 	if heightOverride != nil && *heightOverride > bottom-top {
 		bottom = top + *heightOverride
