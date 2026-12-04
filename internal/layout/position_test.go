@@ -415,4 +415,19 @@ func TestAbsolutePercentHeight(t *testing.T) {
 	if idx := rectIndex(inFlow[0].Items, 1, 0, 0); idx >= 0 {
 		t.Errorf("in-flow empty percentage-height block painted rect %+v, want auto (0 height)", inFlow[0].Items[idx])
 	}
+
+	// A calc() mixing a percentage with an absolute term is likewise
+	// indefinite in flow: the percentage part must not leak the
+	// absolute part into the used height.
+	inFlowCalc := run(t, `<div style="height:200px"><div style="height:calc(50% + 20px);background:#ff0000"></div></div>`)
+	if idx := rectIndex(inFlowCalc[0].Items, 1, 0, 0); idx >= 0 {
+		t.Errorf("in-flow empty calc-percentage-height block painted rect %+v, want auto (0 height)", inFlowCalc[0].Items[idx])
+	}
+
+	// An absolutely positioned box is the CSS 2.1 §10.5 exception: its
+	// percentage height resolves against the containing block's final
+	// height even when that height is content-determined (auto).
+	autoCB := run(t, `<div style="position:relative"><div style="height:200px"></div><div style="position:absolute;left:0;top:0;width:40px;height:50%;background:#00ff00"></div></div>`)
+	r2 := fillRect(t, autoCB)
+	posNear(t, "abs 50% of auto-height CB", r2.H, 75)
 }

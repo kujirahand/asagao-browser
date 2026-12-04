@@ -122,7 +122,7 @@ Points for the A sizes and the JIS B sizes are millimetres × 72 / 25.4, rounded
 - `+` and `-` need operands of the same kind: length with length, or number with number. A length plus a bare number is invalid.
 - In `*`, at least one side must be a bare number (length × length is invalid). In `/`, the right side must be a non-zero bare number.
 - An expression that reduces to a bare number is treated like that number.
-- A `calc()` containing a `%` term is treated like a percentage where a percentage is indefinite: it is ignored in `height` (the parent height is indefinite), and a `%`-dependent `flex-basis` resolves only when the container height is definite.
+- A `calc()` containing a `%` term is treated like a percentage where a percentage is indefinite: it is ignored in an in-flow `height` (the parent height is indefinite), and a `%`-dependent `flex-basis` resolves only when the container height is definite. On a positioned box (`absolute` / `fixed`), a percentage `height` — including one inside `calc()` — instead resolves against the containing block's height.
 - An invalid expression makes the whole declaration invalid, like any other invalid value.
 - `calc()` is not accepted in media queries, `@page`, or HTML attributes.
 - `min()`, `max()` and `clamp()` are not accepted inside `calc()`; they work on their own (see below).
@@ -398,7 +398,7 @@ Any property not listed here is ignored.
 | `padding` | 1–4 lengths | Negative values are treated as 0. |
 | `padding-top`, `padding-right`, `padding-bottom`, `padding-left` | length | Longhands of `padding`. |
 | `width` | length, `auto` | The content width of a block; for a table it includes the table's padding and border. Percentages refer to the containing block width. |
-| `height` | length, `auto` | On `img`, the image height (see Images): alone, the width follows the aspect ratio; with `width`, both are used. On `iframe`, the box height. On a table cell, a minimum row height (border box). A percentage is ignored. Ignored on other elements. |
+| `height` | length, `auto` | On `img`, the image height (see Images): alone, the width follows the aspect ratio; with `width`, both are used. On `iframe`, the box height. On a table cell, a minimum row height (border box). On a positioned box (`absolute` / `fixed`), the box height, and a percentage resolves against the containing block's height. A percentage is ignored elsewhere. Ignored on other elements. |
 | `border` | width, style and color in any order | Sets all four sides. Missing width = `medium` (3px); missing color = the element's `color`; missing style = `none`, so **`border: 1px red` draws nothing**. |
 | `border-top`, `border-right`, `border-bottom`, `border-left` | same as `border` | One side. |
 | `border-width` | 1–4 of `thin` (1px), `medium` (3px), `thick` (5px), length | |
