@@ -201,6 +201,7 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 
 | Object / API | Current status / missing behavior |
 |---|---|
+| `queueMicrotask` | Implemented with a session-owned queue drained at the end of each job and each initial script. Unlike in browsers, its callbacks are not interleaved with native `Promise` reactions in enqueue order: the reactions a script queued run first (inside goja), then the queued microtasks run, and a reaction queued by a microtask runs when that microtask returns, before the next queued microtask; each queue is FIFO. The queue deliberately does not build on `Promise`, whose species constructor a page can replace with a polyfill (Issue #365). |
 | `BroadcastChannel`, `MessageChannel`, `MessagePort` | Cross-context messaging is not implemented. |
 | Window manipulation functions | `open()`, `close()`, `postMessage()`, `print()`, `scrollTo()`, `scrollBy()`, `focus()`, `blur()` are not implemented. (`alert()`, `confirm()` and `prompt()` are implemented: the browser window shows a modal dialog; headless hosts log `alert()` and answer `confirm()` with `false` and `prompt()` with `null`.) |
 
