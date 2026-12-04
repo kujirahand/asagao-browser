@@ -207,3 +207,82 @@ func TestControlBaselineMatchesStaticText(t *testing.T) {
 		t.Errorf("checkbox Baseline = %v, want 0", got)
 	}
 }
+
+func TestBlockLevelFormControls(t *testing.T) {
+	// Stacked form layout (e.g. PureCSS .pure-form-stacked): both label
+	// and input have display:block. The inputs must stay form controls
+	// with their intrinsic field height rather than collapsing to empty
+	// block boxes.
+	html := `<style>
+		label, input[type=text], input[type=password], select, button { display: block; }
+	</style>
+	<form>
+		<input type="hidden" name="tok" value="x" style="display:block">
+		<label>Email:<input type="text" name="email" value="a@b"></label>
+		<label>Pass:<input type="password" name="pw"></label>
+		<select name="s"><option>opt</option></select>
+		<button type="submit">Go</button>
+	</form>`
+	pages := run(t, html)
+	cs := allControls(pages)
+	var kinds []string
+	var byName = map[string]Control{}
+	for _, c := range cs {
+		kinds = append(kinds, c.Kind)
+		if name := c.Node.Attr["name"]; name != "" {
+			byName[name] = c
+		}
+	}
+	if got := strings.Join(kinds, ","); got != "hidden,text,password,select,button" {
+		t.Fatalf("Kinds = %s, want hidden,text,password,select,button", got)
+	}
+	inlinePages := run(t, `<input type="text">`)
+	wantH := inlinePages[0].Controls[0].H
+	for _, name := range []string{"email", "pw"} {
+		c := byName[name]
+		if !nearF(c.H, wantH) {
+			t.Errorf("%s H = %v, want %v", name, c.H, wantH)
+		}
+		if c.W <= 0 {
+			t.Errorf("%s W = %v, want > 0", name, c.W)
+		}
+	}
+	// Each stacked input sits below its label text, and password below email.
+	var emailLabelY float64
+	for _, ti := range textItems(pages) {
+		if ti.Text == "Email:" {
+			emailLabelY = ti.Y
+		}
+	}
+	if emailLabelY == 0 {
+		t.Fatal("Email: label text not found")
+	}
+	if byName["email"].Y < emailLabelY {
+		t.Errorf("email Y = %v, want >= Email: baseline %v", byName["email"].Y, emailLabelY)
+	}
+	if byName["pw"].Y <= byName["email"].Y+byName["email"].H {
+		t.Errorf("pw Y = %v, want below email bottom %v", byName["pw"].Y, byName["email"].Y+byName["email"].H)
+	}
+}
+
+func TestBlockLevelInputInsideInlineLabel(t *testing.T) {
+	// Even when the wrapping <label> stays inline, a display:block input
+	// inside it must break onto its own line and register as a Control.
+	pages := run(t, `<label>Name:<input type="text" name="n" style="display:block"></label>`)
+	cs := allControls(pages)
+	if len(cs) != 1 || cs[0].Kind != "text" {
+		t.Fatalf("Controls = %+v, want 1 text control", cs)
+	}
+	var labelY float64
+	for _, ti := range textItems(pages) {
+		if ti.Text == "Name:" {
+			labelY = ti.Y
+		}
+	}
+	if labelY == 0 {
+		t.Fatal("Name: label text not found")
+	}
+	if cs[0].Y < labelY {
+		t.Errorf("input Y = %v, want >= Name: baseline %v", cs[0].Y, labelY)
+	}
+}

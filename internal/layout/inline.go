@@ -298,10 +298,27 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string
 			ruby: l.collectRuby(n, st, bg, href, linkNode, id, 0)})
 		return
 	case "img", "canvas":
+		block := isBlockLevel(st.Display)
+		if block {
+			*out = append(*out, seg{kind: segSoft, st: st})
+		}
 		*out = append(*out, seg{kind: segImg, text: n.Attr["src"], st: st, bg: bg, href: href, linkNode: linkNode, id: id, src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs})
+		if block {
+			*out = append(*out, seg{kind: segSoft, st: st})
+		}
 		return
 	case "input", "select", "textarea", "button", "progress", "meter":
+		if n.Tag == "input" && strings.ToLower(strings.TrimSpace(n.Attr["type"])) == "hidden" {
+			return
+		}
+		block := isBlockLevel(st.Display)
+		if block {
+			*out = append(*out, seg{kind: segSoft, st: st})
+		}
 		*out = append(*out, seg{kind: segCtrl, node: n, st: st, bg: bg, href: href, linkNode: linkNode, id: id, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs})
+		if block {
+			*out = append(*out, seg{kind: segSoft, st: st})
+		}
 		return
 	case "iframe":
 		// Only a block-level iframe is drawn (see flow); its fallback
@@ -1473,13 +1490,13 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 			}
 			continue
 		}
-		if c.Tag == "textarea" && isBlockLevel(cs.Display) && !isFloated(c, cs) {
+		if isReplacedItem(c.Tag) && isBlockLevel(cs.Display) && !isFloated(c, cs) {
 			flush()
 			run = append(run, c)
 			flush()
 			continue
 		}
-		if (!isBlockLevel(cs.Display) || c.Tag == "canvas") && !isFloated(c, cs) {
+		if !isBlockLevel(cs.Display) && !isFloated(c, cs) {
 			run = append(run, c)
 			continue
 		}
