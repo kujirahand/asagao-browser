@@ -181,7 +181,7 @@ returned in the W3C form (`{"value": {"error": ..., "message":
 ..., "stacktrace": ...}}`) with the matching HTTP status; the
 driver's error names map to `no such element`,
 `stale element reference`, `element not interactable`,
-`invalid selector`, `invalid argument`, `javascript error`,
+`invalid selector`, `invalid argument`, `invalid cookie domain`, `javascript error`,
 `timeout`, `unsupported operation`, `no such window`,
 `invalid session id`, `session not created` and
 `unknown command` / `unknown error`.
@@ -236,7 +236,10 @@ dropped on every document change, so old references report
   a path on the machine running `gao serve`, since there is no
   file-upload endpoint — and the file is sent with the next form
   submission. One file per input; several newline-separated
-  paths are refused.
+  paths are refused. Treat this as a real capability of the
+  token: its holder can make the server read any file the
+  `gao serve` process can read and submit it to a page's form
+  endpoint, so only share the token with trusted operators.
 - Cookies read back through the endpoints carry only name and
   value: the standard library's cookie jar does not expose the
   path, domain or expiry of stored cookies. Cookies added

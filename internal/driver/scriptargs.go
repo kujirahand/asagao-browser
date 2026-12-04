@@ -18,10 +18,11 @@ import (
 //     level, or nested in slices and maps) is marked in the DOM,
 //     and the generated argument expression resolves the marker
 //     back to the page's own element object with __find.
-//   - Results: the wrapper's __conv turns a returned element (or
-//     the elements of a returned array) into a {"__asagaoElement":
-//     id} marker object, which resolveValue turns back into an
-//     *Element.
+//   - Results: the wrapper's __conv turns returned elements —
+//     the result itself, or elements nested in returned arrays
+//     and plain objects — into {"__asagaoElement": id} marker
+//     objects, which resolveValue turns back into *Element
+//     values. The same element returned twice shares one marker.
 //
 // The markers are removed again before ExecuteScript returns, so
 // the page never observes them outside the call.
@@ -30,14 +31,30 @@ const refAttr = "data-asagao-wdref"
 const findJS = `function __find(m){var all=document.getElementsByTagName('*');for(var i=0;i<all.length;i++){if(all[i].getAttribute('` + refAttr + `')===m)return all[i];}return null;}`
 
 const convJS = `function __conv(r){
-if(r && typeof r === 'object'){
-  if(r.nodeType === 1){var m='r0'; r.setAttribute('` + refAttr + `', m); return {'__asagaoElement': m};}
-  if(Array.isArray(r)){var out=[];for(var i=0;i<r.length;i++){var v=r[i];
-    if(v && typeof v === 'object' && v.nodeType === 1){var mm='r'+(i+1); v.setAttribute('` + refAttr + `', mm); out.push({'__asagaoElement': mm});}
-    else{out.push(v);}}
-    return out;}
+var seen=[];
+function mark(el){
+  for(var i=0;i<seen.length;i++){if(seen[i]===el)return 'r'+i;}
+  var m='r'+seen.length; seen.push(el); el.setAttribute('` + refAttr + `', m); return m;
 }
-return r;}`
+function conv(v, depth, anc){
+  if(v && typeof v === 'object'){
+    if(v.nodeType === 1) return {'__asagaoElement': mark(v)};
+    var isArr = Array.isArray(v);
+    if(!isArr){
+      var proto = Object.getPrototypeOf(v);
+      if(proto !== Object.prototype && proto !== null) return v;
+    }
+    if(depth <= 0 || anc.indexOf(v) >= 0) return v;
+    anc.push(v);
+    var out, i, k;
+    if(isArr){ out=[]; for(i=0;i<v.length;i++) out.push(conv(v[i], depth-1, anc)); }
+    else{ out={}; for(k in v){ if(Object.prototype.hasOwnProperty.call(v, k)) out[k]=conv(v[k], depth-1, anc); } }
+    anc.pop();
+    return out;
+  }
+  return v;
+}
+return conv(r, 10, []);}`
 
 // scriptPrep carries the per-call state of the argument/result
 // element bridging.
@@ -129,8 +146,7 @@ func (p *scriptPrep) argsExpr(args []any) (string, error) {
 
 // unmark removes the marker attribute from every node this call
 // marked, argument elements and result elements alike (result
-// nodes are found by their marker during resolveValue and unmarked
-// there; this covers the argument side).
+// nodes are collected by findMarked during resolveValue).
 func (p *scriptPrep) unmark() {
 	if len(p.marked) == 0 {
 		return
@@ -173,7 +189,9 @@ func (p *scriptPrep) resolveValue(v any) any {
 }
 
 // findMarked locates the node carrying marker id in the current
-// document, removes the marker, and returns it as an element.
+// document and returns it as an element. The marker is left in
+// place — the same element may be referenced more than once in
+// one result — and removed by unmark once resolution is done.
 func (p *scriptPrep) findMarked(id string) *Element {
 	doc := p.d.tab.Doc()
 	if doc == nil || doc.Body == nil {
@@ -188,7 +206,6 @@ func (p *scriptPrep) findMarked(id string) *Element {
 			}
 			if n.Attr[refAttr] == id {
 				found = n
-				delete(n.Attr, refAttr)
 				return
 			}
 			for _, c := range n.Children {
@@ -200,6 +217,7 @@ func (p *scriptPrep) findMarked(id string) *Element {
 	if found == nil {
 		return nil
 	}
+	p.marked = append(p.marked, found)
 	return &Element{d: p.d, node: found, gen: p.d.tab.Gen()}
 }
 

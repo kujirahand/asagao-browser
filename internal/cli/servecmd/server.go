@@ -66,6 +66,13 @@ func (ss *session) refreshGeneration() {
 }
 
 func (ss *session) reference(el *driver.Element) map[string]string {
+	// The same node always gets the same reference within one
+	// document generation, as in other WebDriver servers.
+	for id, known := range ss.elements {
+		if known.Node() == el.Node() {
+			return map[string]string{elementKey: id}
+		}
+	}
 	id := randomID()
 	ss.elements[id] = el
 	return map[string]string{elementKey: id}
@@ -602,6 +609,12 @@ func (ss *session) wrapValue(v any) any {
 			out[i] = ss.wrapValue(el)
 		}
 		return out
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, el := range t {
+			out[k] = ss.wrapValue(el)
+		}
+		return out
 	default:
 		return v
 	}
@@ -810,6 +823,8 @@ func webdriverError(name string) (string, int) {
 		return "invalid selector", http.StatusBadRequest
 	case driver.InvalidArgumentError:
 		return "invalid argument", http.StatusBadRequest
+	case driver.InvalidCookieDomainError:
+		return "invalid cookie domain", http.StatusBadRequest
 	case driver.JavascriptError:
 		return "javascript error", http.StatusInternalServerError
 	case driver.TimeoutError:

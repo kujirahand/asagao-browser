@@ -260,18 +260,31 @@ func (e *Element) SendKeys(text string) error {
 		return notInteractable(e.describe())
 	}
 
+	// cur is the element the rest of the sequence acts on: it
+	// starts as e and follows focus when Tab moves it, so text
+	// typed after a Tab lands in the newly focused control, as in
+	// a real browser.
+	cur := e
+	editableCur := func() bool {
+		var tag, typ string
+		cur.sync(func(n *dom.Node) { tag, typ = n.Tag, strings.ToLower(strings.TrimSpace(n.Attr["type"])) })
+		return tag == "textarea" || (tag == "input" && isTextType(typ))
+	}
+
 	var mods scripting.KeyData
 	var held []keyInfo // modifiers currently held, for keyup
 	releaseMods := func() {
 		for i := len(held) - 1; i >= 0; i-- {
-			e.dispatchKeyPhase("keyup", held[i], mods)
+			cur.dispatchKeyPhase("keyup", held[i], mods)
 			setMod(&mods, held[i].mod, false)
 		}
 		held = nil
 	}
 	// buf accumulates ordinary text; it is appended to the value
 	// (with input/change events) before the next special key acts,
-	// so the value a key handler reads is up to date.
+	// so the value a key handler reads is up to date. Text that
+	// reaches a non-editable target (after a Tab onto a button,
+	// say) goes nowhere, as in a browser.
 	var buf []rune
 	flush := func() {
 		if len(buf) == 0 {
@@ -279,17 +292,20 @@ func (e *Element) SendKeys(text string) error {
 		}
 		s := string(buf)
 		buf = buf[:0]
-		e.sync(func(n *dom.Node) {
+		if !editableCur() {
+			return
+		}
+		cur.sync(func(n *dom.Node) {
 			v := form.ControlValue(n) + s
 			n.FormValue = &v
 		})
-		e.d.tab.Session().DispatchEvent("input", e.node)
-		e.d.tab.Session().DispatchEvent("change", e.node)
+		cur.d.tab.Session().DispatchEvent("input", cur.node)
+		cur.d.tab.Session().DispatchEvent("change", cur.node)
 	}
 	setValue := func(v string) {
-		e.sync(func(n *dom.Node) { n.FormValue = &v })
-		e.d.tab.Session().DispatchEvent("input", e.node)
-		e.d.tab.Session().DispatchEvent("change", e.node)
+		cur.sync(func(n *dom.Node) { n.FormValue = &v })
+		cur.d.tab.Session().DispatchEvent("input", cur.node)
+		cur.d.tab.Session().DispatchEvent("change", cur.node)
 	}
 
 	for _, r := range text {
@@ -304,14 +320,14 @@ func (e *Element) SendKeys(text string) error {
 		case keyEnter:
 			flush()
 			releaseMods()
-			if err := e.implicitSubmit(); err != nil {
+			if err := cur.implicitSubmit(); err != nil {
 				return err
 			}
 		case keyBackspace:
 			flush()
-			e.dispatchKey(info, mods)
+			cur.dispatchKey(info, mods)
 			var changed bool
-			e.sync(func(n *dom.Node) {
+			cur.sync(func(n *dom.Node) {
 				v := []rune(form.ControlValue(n))
 				if len(v) > 0 {
 					nv := string(v[:len(v)-1])
@@ -320,31 +336,33 @@ func (e *Element) SendKeys(text string) error {
 				}
 			})
 			if changed {
-				e.d.tab.Session().DispatchEvent("input", e.node)
-				e.d.tab.Session().DispatchEvent("change", e.node)
+				cur.d.tab.Session().DispatchEvent("input", cur.node)
+				cur.d.tab.Session().DispatchEvent("change", cur.node)
 			}
 		case keyDelete:
 			flush()
-			e.dispatchKey(info, mods) // caret is at the end: nothing to delete
+			cur.dispatchKey(info, mods) // caret is at the end: nothing to delete
 		case keyClear:
 			flush()
-			e.dispatchKey(info, mods)
+			cur.dispatchKey(info, mods)
 			setValue("")
 		case keyTab:
 			flush()
-			e.dispatchKey(info, mods)
-			e.focusNext()
+			cur.dispatchKey(info, mods)
+			if node := cur.focusNext(); node != nil {
+				cur = &Element{d: e.d, node: node, gen: e.gen}
+			}
 		case keyModifier:
 			flush()
 			setMod(&mods, info.mod, true)
 			held = append(held, info)
-			e.dispatchKeyPhase("keydown", info, mods)
+			cur.dispatchKeyPhase("keydown", info, mods)
 		case keyRelease:
 			flush()
 			releaseMods()
 		default: // keyDispatch
 			flush()
-			e.dispatchKey(info, mods)
+			cur.dispatchKey(info, mods)
 		}
 	}
 	flush()
@@ -393,12 +411,13 @@ func (e *Element) sendKeysFile(text string) error {
 }
 
 // focusNext moves script focus to the next focusable element in
-// document order after this one (the Tab key's default action).
+// document order after this one (the Tab key's default action)
+// and returns the element that took focus (nil when none did).
 // Focusability itself is decided by the session's FocusElement.
-func (e *Element) focusNext() {
+func (e *Element) focusNext() *dom.Node {
 	doc := e.d.tab.Doc()
 	if doc == nil || doc.Body == nil {
-		return
+		return nil
 	}
 	var candidates []*dom.Node
 	e.d.tab.Session().Sync(func() {
@@ -419,9 +438,10 @@ func (e *Element) focusNext() {
 	sess := e.d.tab.Session()
 	for _, c := range candidates {
 		if sess.FocusElement(c) {
-			return
+			return c
 		}
 	}
+	return nil
 }
 
 // focusableCandidate is a generous pre-filter for focusNext: the

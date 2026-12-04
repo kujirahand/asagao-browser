@@ -69,6 +69,16 @@ func (d *Driver) AddCookie(c Cookie) error {
 	if c.Name == "" {
 		return newError(InvalidArgumentError, "cookie name is required")
 	}
+	if c.Domain != "" {
+		// The W3C "invalid cookie domain" rule: a remote end may
+		// only set cookies for the current page's host or one of
+		// its parent domains.
+		dom := strings.TrimPrefix(strings.ToLower(c.Domain), ".")
+		host := strings.ToLower(u.Hostname())
+		if host != dom && !strings.HasSuffix(host, "."+dom) {
+			return newError(InvalidCookieDomainError, "cookie domain %q does not match the current page host %q", c.Domain, host)
+		}
+	}
 	target := u
 	if c.Domain != "" {
 		target = &url.URL{Scheme: u.Scheme, Host: c.Domain, Path: "/"}
@@ -102,19 +112,32 @@ func (d *Driver) AddCookie(c Cookie) error {
 // DeleteCookie removes the cookie called name from the jar, at
 // every path it may have been set with for the current host: the
 // jar keys cookies by (name, domain, path) and does not reveal the
-// path, so both "/" and the current URL's default path are expired.
+// path, so every ancestor path of the current URL is expired —
+// exactly the set of paths whose cookies are visible here.
 func (d *Driver) DeleteCookie(name string) error {
 	jar, u, err := d.cookieJar()
 	if err != nil {
 		return err
 	}
-	for _, p := range []string{"/", defaultPath(u.Path)} {
+	seen := map[string]bool{}
+	expire := func(p string) {
+		if p == "" || seen[p] {
+			return
+		}
+		seen[p] = true
 		jar.SetCookies(u, []*http.Cookie{{
 			Name:    name,
 			Path:    p,
 			Expires: time.Unix(0, 0),
 			MaxAge:  -1,
 		}})
+	}
+	expire(u.Path)
+	for p := defaultPath(u.Path); ; p = defaultPath(p) {
+		expire(p)
+		if p == "/" {
+			break
+		}
 	}
 	return nil
 }

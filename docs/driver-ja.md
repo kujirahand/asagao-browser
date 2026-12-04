@@ -123,7 +123,7 @@ gao serve [-addr 127.0.0.1] [-port 9515] [-allow-remote] [-token TOKEN] \
 
 ### エンドポイント
 
-下記の W3C サブセットのコマンドをすべて実装しています。エラーは W3C 形式（`{"value": {"error": ..., "message": ..., "stacktrace": ...}}`）と対応する HTTP ステータスで返します。ドライバのエラー名は `no such element`、`stale element reference`、`element not interactable`、`invalid selector`、`invalid argument`、`javascript error`、`timeout`、`unsupported operation`、`no such window`、`invalid session id`、`session not created`、`unknown command` / `unknown error` に対応します。
+下記の W3C サブセットのコマンドをすべて実装しています。エラーは W3C 形式（`{"value": {"error": ..., "message": ..., "stacktrace": ...}}`）と対応する HTTP ステータスで返します。ドライバのエラー名は `no such element`、`stale element reference`、`element not interactable`、`invalid selector`、`invalid argument`、`invalid cookie domain`、`javascript error`、`timeout`、`unsupported operation`、`no such window`、`invalid session id`、`session not created`、`unknown command` / `unknown error` に対応します。
 
 | コマンド | エンドポイント |
 | --- | --- |
@@ -153,7 +153,7 @@ gao serve [-addr 127.0.0.1] [-port 9515] [-allow-remote] [-token TOKEN] \
 
 - Execute Script の引数と戻り値には要素参照を渡せます（同じ表で変換します）。要素を返すスクリプト、要素を含む配列を返すスクリプトは、参照として返ります。同期の Execute Script のみ対応で、`execute/async` は `unsupported operation` を返します。
 - Element Send Keys は WebDriver のキーコード（U+E000 のプライベート使用領域）を理解します: Enter は暗黙送信、Backspace は最後の文字を削除、Tab は次のフォーカス可能要素へフォーカスを移動、Shift/Control/Alt/Meta は Null コードかテキストの終わりまで押したままになり、それ以外は `keydown`/`keyup` イベントを配送します（Delete はイベントのみです。キャレットモデルが「常に末尾」のため）。この扱いは `gao run` の `sendKeys` にも同じように適用されます。
-- ファイル入力への Element Send Keys はローカルファイルのパスを受け取ります。ファイルアップロード用のエンドポイントはないため、`gao serve` を動かしているマシン上のパスです。ファイルは次のフォーム送信で送られます。1入力につき1ファイルで、改行区切りの複数パスは拒否します。
+- ファイル入力への Element Send Keys はローカルファイルのパスを受け取ります。ファイルアップロード用のエンドポイントはないため、`gao serve` を動かしているマシン上のパスです。ファイルは次のフォーム送信で送られます。1入力につき1ファイルで、改行区切りの複数パスは拒否します。これはトークンの実質的な権限として扱ってください。トークンを持つ者は、`gao serve` プロセスが読める任意のファイルをサーバーに読ませてページのフォーム送信先へ送ることができるため、トークンは信頼できる運用者にだけ渡してください。
 - エンドポイント経由で読み戻す Cookie は名前と値だけです。標準ライブラリの Cookie jar は、保存済み Cookie のパス・ドメイン・有効期限を公開しません。Add Cookie で追加した Cookie は jar の中だけで生き、永続 Cookie ファイルには書かれません（ページ読み込み時にサーバーが Set-Cookie したものは通常どおり永続化されます）。
 - `gao serve` のセッションでは `file:` のページ読み込みは拒否します（Navigate To は http(s) の URL のみ）。`gao run` とは異なる点です。
 - alert・フレーム・ウィンドウの `switchTo()` はありません。ウィンドウは1つ、セッションも1つです。Actions（座標入力）は未実装です。

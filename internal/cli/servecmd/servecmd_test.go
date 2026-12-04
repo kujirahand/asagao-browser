@@ -75,6 +75,7 @@ func newTestSite(t *testing.T) *testSite {
 	mux.HandleFunc("/keys.html", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, page("Keys", `
 <input type="text" id="k" name="k">
+<input type="text" id="k2" name="k2">
 <div id="log"></div>
 <script>
 window.__keys = [];
@@ -84,6 +85,13 @@ k.addEventListener('keydown', function (ev) {
   document.getElementById('log').textContent = window.__keys.join(',');
 });
 </script>`))
+	})
+	mux.HandleFunc("/deep/set", func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "deep", Value: "1", Path: "/deep"})
+		fmt.Fprint(w, page("Set", `<p>set</p>`))
+	})
+	mux.HandleFunc("/deep/sub/page", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, page("Deep", `<p>deep page</p>`))
 	})
 	mux.HandleFunc("/upload.html", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, page("Upload", `
@@ -350,6 +358,29 @@ func TestWebDriverExecuteScriptElements(t *testing.T) {
 		t.Fatalf("returned element text = %v", txt)
 	}
 
+	// The same element returned twice resolves both entries, and
+	// elements nested in returned objects convert too.
+	_, v = wd(t, http.MethodPost, sessURL(base, sid, "/execute/sync"), testToken, map[string]any{
+		"script": "var e = document.querySelector('.welcome'); return [e, e];", "args": []any{},
+	})
+	arr, _ := v.([]any)
+	if len(arr) != 2 {
+		t.Fatalf("duplicate element result = %v", v)
+	}
+	id0, _ := arr[0].(map[string]any)[elementKey].(string)
+	id1, _ := arr[1].(map[string]any)[elementKey].(string)
+	if id0 == "" || id0 != id1 {
+		t.Fatalf("duplicate element ids = %q, %q", id0, id1)
+	}
+	_, v = wd(t, http.MethodPost, sessURL(base, sid, "/execute/sync"), testToken, map[string]any{
+		"script": "return {el: document.querySelector('.welcome')};", "args": []any{},
+	})
+	obj, _ := v.(map[string]any)
+	nested, _ := obj["el"].(map[string]any)
+	if nested[elementKey] != id0 {
+		t.Fatalf("nested element result = %v, want the same reference", v)
+	}
+
 	// A throwing script is a javascript error.
 	status, v := wd(t, http.MethodPost, sessURL(base, sid, "/execute/sync"), testToken, map[string]any{
 		"script": "throw new Error('boom');", "args": []any{},
@@ -518,11 +549,29 @@ func TestWebDriverCookies(t *testing.T) {
 	if status != http.StatusBadRequest || errName(v) != "invalid argument" {
 		t.Fatalf("deleted cookie read: status %d value %v", status, v)
 	}
+	// A cookie for a foreign domain is refused.
+	status, v = wd(t, http.MethodPost, sessURL(base, sid, "/cookie"), testToken, map[string]any{
+		"cookie": map[string]any{"name": "bad", "value": "x", "domain": "other.test"},
+	})
+	if status != http.StatusBadRequest || errName(v) != "invalid cookie domain" {
+		t.Fatalf("foreign-domain cookie: status %d value %v", status, v)
+	}
 	// Delete all.
 	wd(t, http.MethodDelete, sessURL(base, sid, "/cookie"), testToken, nil)
 	_, v = wd(t, http.MethodGet, sessURL(base, sid, "/cookie"), testToken, nil)
 	if list, _ := v.([]any); len(list) != 0 {
 		t.Fatalf("cookies after delete all = %v", v)
+	}
+
+	// A cookie set with Path=/deep is deleted while the current
+	// page is deeper (/deep/sub/page): every ancestor path of the
+	// URL is expired, not just "/" and the default path.
+	wd(t, http.MethodPost, sessURL(base, sid, "/url"), testToken, map[string]any{"url": site.url("/deep/set")})
+	wd(t, http.MethodPost, sessURL(base, sid, "/url"), testToken, map[string]any{"url": site.url("/deep/sub/page")})
+	wd(t, http.MethodDelete, sessURL(base, sid, "/cookie/deep"), testToken, nil)
+	status, v = wd(t, http.MethodGet, sessURL(base, sid, "/cookie/deep"), testToken, nil)
+	if status != http.StatusBadRequest || errName(v) != "invalid argument" {
+		t.Fatalf("deep cookie after delete: status %d value %v", status, v)
 	}
 }
 
@@ -564,6 +613,16 @@ func TestWebDriverKeys(t *testing.T) {
 	}
 	if got := value(); got != "ab" {
 		t.Fatalf("after ArrowLeft value = %q, want ab", got)
+	}
+	// Tab moves focus: text after a Tab lands in the next field.
+	send("\uE004xy")
+	k2 := findOne(t, base, sid, "css selector", "#k2")
+	_, v = wd(t, http.MethodGet, sessURL(base, sid, "/element/"+k2+"/property/value"), testToken, nil)
+	if v != "xy" {
+		t.Fatalf("second field after Tab+type = %v, want xy", v)
+	}
+	if got := value(); got != "ab" {
+		t.Fatalf("first field after Tab+type = %q, want ab (unchanged)", got)
 	}
 }
 
