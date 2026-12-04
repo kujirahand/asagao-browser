@@ -297,7 +297,7 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, href string
 		*out = append(*out, seg{kind: segRuby, st: st, bg: bg, href: href, linkNode: linkNode, id: id, src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs,
 			ruby: l.collectRuby(n, st, bg, href, linkNode, id, 0)})
 		return
-	case "img", "canvas":
+	case "img", "canvas", "svg":
 		block := isBlockLevel(st.Display)
 		if block {
 			*out = append(*out, seg{kind: segSoft, st: st})
@@ -668,6 +668,9 @@ func (l *layouter) imageBox(st *css.Style, src string, cw float64) *imgBox {
 // and height attributes (default 300 x 150 pixels) and shows the bitmap
 // that scripts published in dom.CanvasBitmapAttr, if any.
 func (l *layouter) nodeImageBox(st *css.Style, n *dom.Node, src string, cw float64) *imgBox {
+	if n != nil && n.Tag == "svg" {
+		src = l.inlineSVGSource(n)
+	}
 	if n == nil || n.Tag != "canvas" {
 		return l.imageBox(st, src, cw)
 	}
@@ -1215,7 +1218,7 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 		}
 		if c.ctrl != nil {
 			l.emitControl(c.ctrl, cx, baseline-c.shift-c.ctrl.h)
-			l.emit(prim{kind: pControl, node: c.ctrl.node, text: c.ctrl.kindName, x: cx, y: baseline - c.shift - c.ctrl.h, w: c.ctrl.w, h: c.ctrl.h, fs: c.ctrl.st.FontSize.Value, base: c.ctrl.base})
+			l.emit(prim{kind: pControl, node: c.ctrl.node, text: c.ctrl.kindName, x: cx, y: baseline - c.shift - c.ctrl.h, w: c.ctrl.w, h: c.ctrl.h, fs: c.ctrl.st.FontSize.Value, base: c.ctrl.base, color: c.ctrl.st.Color})
 			cx += adv[i]
 			i++
 			continue
@@ -1481,7 +1484,7 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 		if cs.Display == "none" {
 			continue
 		}
-		if isFloated(c, cs) && (c.Tag == "img" || c.Tag == "canvas") {
+		if isFloated(c, cs) && (c.Tag == "img" || c.Tag == "canvas" || c.Tag == "svg") {
 			flush()
 			if img := l.nodeImageBox(cs, c, c.Attr["src"], cw); img != nil {
 				bm := l.boxMetrics(cs, cw)

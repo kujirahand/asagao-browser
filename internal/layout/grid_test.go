@@ -76,3 +76,43 @@ func TestGridAbsoluteChildIgnoresFlexDirection(t *testing.T) {
 		t.Fatalf("absolute child should start at the grid origin: %v", pos)
 	}
 }
+
+func TestNamedGridPlacesItemsByArea(t *testing.T) {
+	pages := run(t, `<style>
+		body { margin: 0 }
+		section { display: grid; width: 320px; gap: 8px;
+			grid-template: "icon title end" 1fr "icon detail end" / min-content minmax(0,auto) 60px }
+	</style><section>
+		<div style="grid-area:title">Title</div>
+		<div style="grid-area:detail">Detail</div>
+		<div style="grid-area:end">End</div>
+		<div style="grid-area:icon;width:16px">X</div>
+	</section>`)
+	pos := textPos(pages[0])
+	if len(pos) != 4 || !flexNear(pos["Title"][0], 18) || pos["X"][0] != 0 ||
+		!flexNear(pos["Title"][1], pos["X"][1]) ||
+		pos["Detail"][0] != pos["Title"][0] || pos["Detail"][1] <= pos["Title"][1] ||
+		pos["End"][0] != 195 {
+		t.Fatalf("unexpected named grid positions: %v", pos)
+	}
+}
+
+func TestNamedGridAreasAndColumnsLonghands(t *testing.T) {
+	pages := run(t, `<style>
+		body { margin: 0 }
+		section { display: grid; width: 320px;
+			grid-template-areas: "status title info" "status detail info";
+			grid-template-columns: min-content minmax(30%, 1fr) minmax(0, max-content) }
+	</style><section>
+		<div style="grid-area:title">Title</div>
+		<div style="grid-area:detail">Detail</div>
+		<div style="grid-area:info">Info</div>
+		<div style="grid-area:status;width:16px">X</div>
+	</section>`)
+	pos := textPos(pages[0])
+	if len(pos) != 4 || !flexNear(pos["Title"][0], 12) || pos["X"][0] != 0 ||
+		!flexNear(pos["Title"][1], pos["X"][1]) ||
+		pos["Info"][0] <= pos["Title"][0] || pos["Detail"][1] <= pos["Title"][1] {
+		t.Fatalf("unexpected named grid positions: %v", pos)
+	}
+}

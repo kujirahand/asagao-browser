@@ -25,7 +25,7 @@ var allLonghands = func() []string {
 		"background-position", "background-size", "text-align", "text-decoration",
 		"line-height", "width", "min-width", "max-width", "box-sizing", "height", "flex-direction", "flex-wrap",
 		"justify-content", "align-items", "align-self", "flex-grow", "flex-shrink",
-		"flex-basis", "row-gap", "column-gap", "grid-template-columns", "page-break-before", "page-break-after",
+		"flex-basis", "row-gap", "column-gap", "grid-template-columns", "grid-template-areas", "grid-area", "page-break-before", "page-break-after",
 		"page-break-inside", "border-radius",
 		"list-style-type", "list-style-position", "list-style-image",
 	}

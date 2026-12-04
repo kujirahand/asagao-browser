@@ -151,7 +151,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | `frameset` | フレームのグリッド | 下の「フレーム」を参照。 |
 | `frame` | グリッドの 1 セル | 下の「フレーム」を参照。`noframes` の中身は描画されません。 |
 | `iframe` | ブロックレベルの埋め込み文書 | 下の「インラインフレーム」を参照。 |
-| `head`, `style`, `script`, `title`, `meta`, `link`, `noscript`, `template`, `object`, `embed`, `svg` | 非表示（`display: none`） | 子要素を含めて一切描画されません。 |
+| `head`, `style`, `script`, `title`, `meta`, `link`, `noscript`, `template`, `object`, `embed` | 非表示（`display: none`） | 子要素を含めて一切描画されません。 |
 | `dialog` | `open` なしのときは非表示（`display: none`）、`open` ありのときはブロック | 作者 CSS の `display` で上書きできます。 |
 
 ### フレーム
@@ -224,6 +224,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 
 | 要素 | 描画方法 | 備考 |
 |---|---|---|
+| `svg` | インライン画像 | 埋め込みのベクター図形を SVG 画像レンダラーでラスタライズします。プレゼンテーション属性の `currentColor` は計算済みの文字色を使います。SVG の CSS 全般とテキスト描画はこの対応範囲に含みません。 |
 | `img` | インライン画像 | `src` を使用。PNG・JPEG・GIF・SVG（ラスタライズ）。9 章を参照。 |
 | `canvas` | インライン画像 | サイズは `width` / `height`（既定 300 × 150 px）と CSS で決まる。スクリプトが Canvas 2D API で描いた内容を表示し、描かなければ空白。「スクリプト: Canvas 2D」を参照。 |
 
@@ -363,7 +364,8 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 | プロパティ | 値 | 備考 |
 |---|---|---|
 | `display` | 任意のキーワード | レイアウトが認識するのは `none`、`block`、`list-item`、`table`、`table-row-group`、`table-row`、`table-cell`、`table-caption`、`grid`、`flex`、`inline-flex`（ブロックレベルの flex コンテナとしてレイアウト。エンジンには atomic なインラインボックスがありません）。それ以外の値（`inline`、`inline-block` など）はすべてインライン扱い。`display: inline`（未知の要素や `<react-app>` のようなカスタム要素の既定値）または `display: contents` の要素で、フロー内の内容にブロックレベルのボックスを含むものは、ブロックコンテナとしてレイアウトされ、そのブロックは自分のボックスを保ちます（CSS 2.2 §9.2.1.1「インラインボックス内のブロックレベルボックス」の近似。インライン要素自身の装飾はブロックとして扱われます）。値の検証はありません。 |
-| `grid-template-columns` | `none`、`1fr`、`repeat(auto-fill, minmax(<length>, 1fr))`、`repeat(auto-fit, minmax(<length>, 1fr))` | 等幅の列に文書順で配置し、行の高さは内容に合わせます。`auto-fit` は空の列を折りたたみます。最小幅には非負の単純な長さまたはパーセントを指定できます。 |
+| `grid-template`, `grid-template-areas`, `grid-area` | 引用符で囲まれた長方形の領域と明示列、およびアイテム上の単一の領域名 | 名前で配置し、複数の行や列にまたがる領域を扱います。列には単純な長さ、`auto`、`min-content`、`max-content`、`1fr`、`minmax(0, auto)`、`minmax(0, max-content)`、`minmax(<length>, 1fr)` を指定できます。列は `grid-template-columns` でも指定できます。行の高さは内容に合わせます。 |
+| `grid-template-columns` | `none`、`1fr`、`repeat(auto-fill, minmax(<length>, 1fr))`、`repeat(auto-fit, minmax(<length>, 1fr))`、または明示的なトラックの並び | 等幅の列に文書順で配置し、行の高さは内容に合わせます。`auto-fit` は空の列を折りたたみます。最小幅には非負の単純な長さまたはパーセントを指定できます。明示的なトラックの並び（`grid-template` に挙げた種類のトラックを 32 個まで）では列ごとに幅を決め、名前付き領域を持たないアイテムは空いているセルに文書順で配置します。 |
 | `float` | `none`, `left`, `right` | 継承されません。float した要素はブロックとしてレイアウトされ（`img` はその大きさのボックス、`width` が無いほかの要素は内容に合わせて縮みます）、コンテナの左端または右端に寄ります。前の float で場所が足りなければその下に置かれます。後続のテキストやインライン内容は float の脇で幅が狭まり、先頭の単語が収まらない行は float の下へ送られます。float は親の高さを増やしませんが、ページの長さには含まれます。テーブルセル内の float はそのセルの中に収まります。未対応: `input`・`select`・`textarea`・`button`・`iframe` の float（インライン扱い）、float の脇に置かれたブロックボックス・テーブル・`iframe`（float と重なり、テキストだけが回り込みます）。 |
 | `clear` | `none`, `left`, `right`, `both` | 継承されません。ブロックレベルの要素を、指定した側の float の下へ送ります。インライン要素では無視されます。 |
 | `clip` | `auto`、空の `rect(top, right, bottom, left)` | 矩形の左右または上下が同じ位置の場合、absolute または fixed のボックスとその子孫を描画しません。テキストは文書ツリーに残ります。 |
@@ -435,7 +437,7 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 
 | セレクタ | 既定値 |
 |---|---|
-| `head`, `style`, `script`, `title`, `meta`, `link`, `noscript`, `template`, `object`, `embed`, `svg` | `display: none` |
+| `head`, `style`, `script`, `title`, `meta`, `link`, `noscript`, `template`, `object`, `embed` | `display: none` |
 | `dialog`（`open` なし） | `display: none` |
 | `dialog`（`open` あり） | `display: block` |
 | `iframe` | `display: block` |

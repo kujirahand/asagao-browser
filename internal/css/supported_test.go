@@ -104,6 +104,12 @@ func TestSupportedSamples(t *testing.T) {
 			sample = "auto"
 		case prop == "flex-grow" || prop == "flex-shrink" || prop == "flex":
 			sample = "1"
+		case prop == "grid-template":
+			sample = `"icon label" / min-content 1fr`
+		case prop == "grid-template-areas":
+			sample = `"icon label"`
+		case prop == "grid-area":
+			sample = "label"
 		case prop == "flex-basis":
 			sample = "auto"
 		case strings.HasPrefix(prop, "break-") || strings.HasPrefix(prop, "page-break-"):

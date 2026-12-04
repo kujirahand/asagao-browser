@@ -45,7 +45,7 @@
 
 | タグ | 現状・未対応内容 |
 |---|---|
-| `<svg>` | インライン `<svg>` 要素は UA で `display: none` となり描画されない（`<img>` や `background-image` 経由の SVG のみラスタライズ対応）。 |
+| `<svg>` | インライン `<svg>` は SVG 画像のラスタライザでインライン画像として描画する（プレゼンテーション属性の `currentColor` は計算済みの文字色を使う）。SVG の CSS（`<style>` や図形の `style` 属性）、`<text>`、フィルタ、マスク、アニメーションは未対応。 |
 | `<math>` | MathML の数式レイアウトは未対応。 |
 | `<canvas>` | 領域を確保し、スクリプトが Canvas 2D API で描いた内容を表示する（段階 1・2。リファレンス参照）。WebGL などほかのコンテキストは未対応で、`getContext` は `null` を返す。 |
 | `<picture>`, `<source>` | レスポンシブ画像・メディアソースの選択は未対応。 |
@@ -98,7 +98,7 @@
 | ポジショニング | `position: sticky` の横方向のスクロールピン留め（`left` / `right` の inset。縦方向のピン留めと `fixed` のビューアでのピン留めは対応済みで、ピン留めはブロックレベルのボックスが対象です） |
 | `display` の未対応値 | `inline-block`, `inline-table`, `inline-grid`, `contents`, `flow-root`, `table-column`, `table-column-group`, `table-header-group`, `table-footer-group`（いずれもインライン扱い。`flex`、`inline-flex`、`grid` は対応済み） |
 | Flexbox | `flex-flow`, `order`（`flex` ショートハンドを含む他の flex プロパティは対応済み） |
-| CSS Grid | `grid`, `grid-template`, `grid-template-columns` の[対応範囲](reference-ja.md#7-対応-css-プロパティ)外の値, `grid-template-rows`, `grid-template-areas`, `grid-auto-columns`, `grid-auto-rows`, `grid-auto-flow`, `grid-column`, `grid-column-start`, `grid-column-end`, `grid-row`, `grid-row-start`, `grid-row-end`, `grid-area` |
+| CSS Grid | `inline-grid`、`grid-template`・`grid-template-areas`・`grid-template-columns`・`grid-area` の[対応範囲](reference-ja.md#7-対応-css-プロパティ)外の値（内容に合わせる以外の行サイズ、`grid-area` の線番号と `span`）, `grid-template-rows`, `grid-auto-columns`, `grid-auto-rows`, `grid-auto-flow`, `grid-column`, `grid-column-start`, `grid-column-end`, `grid-row`, `grid-row-start`, `grid-row-end` |
 | ボックス整列・間隔 | `justify-items`, `justify-self`, `align-content`, `place-content`, `place-items`, `place-self`（`justify-content`, `align-items`, `align-self`, `gap`, `row-gap`, `column-gap` は対応済み） |
 | マルチカラム | `columns`, `column-count`, `column-width`, `column-rule`, `column-rule-width`, `column-rule-style`, `column-rule-color`, `column-span`, `column-fill` |
 

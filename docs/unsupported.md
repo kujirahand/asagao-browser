@@ -45,7 +45,7 @@ Elements that have no special handling in the built-in (UA) stylesheet (`interna
 
 | Tag | Current status / missing behavior |
 |---|---|
-| `<svg>` | Inline `<svg>` elements have `display: none` in the UA stylesheet and are not drawn (only SVG referenced via `<img>` or `background-image` is rasterized). |
+| `<svg>` | Inline `<svg>` is drawn as an inline image through the SVG image rasterizer (`currentColor` in presentation attributes uses the computed text color). SVG CSS (`<style>` and `style` attributes on shapes), `<text>`, filters, masks and animation are not supported. |
 | `<math>` | MathML layout is not supported. |
 | `<canvas>` | Reserves its box and shows what scripts draw with the Canvas 2D API (stages 1 and 2; see the reference). WebGL and other contexts are not supported: `getContext` returns `null`. |
 | `<picture>`, `<source>` | Responsive image and media source selection is not supported. |
@@ -98,7 +98,7 @@ The authoritative list of supported properties is in `internal/css/supported.go`
 | Positioning | Horizontal scroll pinning for `position: sticky` (`left` / `right` insets; vertical pinning for `sticky` and `fixed` in the viewer is supported, and pinning applies to block-level boxes) |
 | Unsupported `display` values | `inline-block`, `inline-table`, `inline-grid`, `contents`, `flow-root`, `table-column`, `table-column-group`, `table-header-group`, `table-footer-group` (all treated as inline; `flex`, `inline-flex` and `grid` are supported) |
 | Flexbox | `flex-flow`, `order` (the other flex properties, including the `flex` shorthand, are supported) |
-| CSS Grid | `grid`, `grid-template`, values of `grid-template-columns` outside the [supported subset](reference.md#7-supported-css-properties), `grid-template-rows`, `grid-template-areas`, `grid-auto-columns`, `grid-auto-rows`, `grid-auto-flow`, `grid-column`, `grid-column-start`, `grid-column-end`, `grid-row`, `grid-row-start`, `grid-row-end`, `grid-area` |
+| CSS Grid | `inline-grid`, values of `grid-template`, `grid-template-areas`, `grid-template-columns` and `grid-area` outside the [supported subset](reference.md#7-supported-css-properties) (row sizes other than content-sized rows, line numbers and `span` in `grid-area`), `grid-template-rows`, `grid-auto-columns`, `grid-auto-rows`, `grid-auto-flow`, `grid-column`, `grid-column-start`, `grid-column-end`, `grid-row`, `grid-row-start`, `grid-row-end` |
 | Box alignment and gaps | `justify-items`, `justify-self`, `align-content`, `place-content`, `place-items`, `place-self` (`justify-content`, `align-items`, `align-self`, `gap`, `row-gap` and `column-gap` are supported) |
 | Multi-column | `columns`, `column-count`, `column-width`, `column-rule`, `column-rule-width`, `column-rule-style`, `column-rule-color`, `column-span`, `column-fill` |
 

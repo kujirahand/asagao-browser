@@ -188,7 +188,16 @@ func (st *browserState) layoutControls(gtx layout.Context, sh *text.Shaper, page
 		if val == "" && ph != "" {
 			layoutPlaceholder(g, sh, size, ph, w.ed.SingleLine, hintM)
 		}
-		w.ed.Layout(g, sh, font.Font{}, size, textM, selectM)
+		foreground := textM
+		if c.TextColor.R != 0 || c.TextColor.G != 0 || c.TextColor.B != 0 || c.TextColor.Alpha() != 1 {
+			foreground = colorMaterial(gtx.Ops, color.NRGBA{
+				R: uint8(c.TextColor.R*255 + 0.5),
+				G: uint8(c.TextColor.G*255 + 0.5),
+				B: uint8(c.TextColor.B*255 + 0.5),
+				A: uint8(c.TextColor.Alpha()*255 + 0.5),
+			})
+		}
+		w.ed.Layout(g, sh, font.Font{}, size, foreground, selectM)
 		tr.Pop()
 		cs.Pop()
 	}

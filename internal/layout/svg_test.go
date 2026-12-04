@@ -10,6 +10,7 @@ import (
 
 	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/svgimg"
 	"github.com/kujirahand/asagao-browser/internal/text"
 )
 
@@ -137,5 +138,31 @@ func TestSVGFloatedImage(t *testing.T) {
 	}
 	if math.Abs(items[0].W-75) > 0.01 {
 		t.Errorf("floated svg width = %v, want 75", items[0].W)
+	}
+}
+
+func TestInlineSVGIcons(t *testing.T) {
+	const icon = `<svg width="16" height="16" viewBox="0 0 8 8" fill="currentColor"><path d="M0 0H8V8H0Z"/></svg>`
+	items := imageItems(run(t, `<body style="color:#123456"><p>Inline `+icon+` icon</p><div style="display:flex">`+icon+`</div><button type="button" style="color:inherit">`+icon+`</button><div style="display:none">`+icon+`</div></body>`))
+	if len(items) != 3 {
+		t.Fatalf("got %d visible icons, want 3", len(items))
+	}
+	for _, item := range items {
+		if item.W != 12 || item.H != 12 {
+			t.Fatalf("icon size = %v x %v, want 12 x 12 points", item.W, item.H)
+		}
+		payload := strings.TrimPrefix(item.Src, "data:image/svg+xml;base64,")
+		data, err := base64.StdEncoding.DecodeString(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bitmap, err := svgimg.DecodeOf(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, g, b, a := bitmap.At(12, 12).RGBA()
+		if r>>8 != 0x12 || g>>8 != 0x34 || b>>8 != 0x56 || a != 0xffff {
+			t.Errorf("pixel at (12, 12) = %v, want opaque #123456", bitmap.At(12, 12))
+		}
 	}
 }

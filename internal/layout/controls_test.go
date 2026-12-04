@@ -286,3 +286,16 @@ func TestBlockLevelInputInsideInlineLabel(t *testing.T) {
 		t.Errorf("input Y = %v, want >= Name: baseline %v", cs[0].Y, labelY)
 	}
 }
+
+func TestControlPreservesTransparentTextColor(t *testing.T) {
+	pages := run(t, `<input value="overlay" style="color:#0000"><div style="display:flex"><input value="overlay" style="color:#0000"></div>`)
+	controls := allControls(pages)
+	if len(controls) != 2 {
+		t.Fatalf("got %d controls, want 2", len(controls))
+	}
+	for _, control := range controls {
+		if control.TextColor.Alpha() != 0 {
+			t.Errorf("control text alpha = %v, want 0", control.TextColor.Alpha())
+		}
+	}
+}

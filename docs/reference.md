@@ -151,7 +151,7 @@ Elements that are not listed here, and unknown elements, have `display: inline` 
 | `frameset` | frame grid | See "Frames" below. |
 | `frame` | one grid cell | See "Frames" below. `noframes` content is not drawn. |
 | `iframe` | block-level embedded document | See "Inline frames" below. |
-| `head`, `style`, `script`, `title`, `meta`, `link`, `noscript`, `template`, `object`, `embed`, `svg` | hidden (`display: none`) | Not drawn at all, including children. |
+| `head`, `style`, `script`, `title`, `meta`, `link`, `noscript`, `template`, `object`, `embed` | hidden (`display: none`) | Not drawn at all, including children. |
 | `dialog` | hidden (`display: none`) without `open`; block with `open` | Author CSS can override `display`. |
 
 ### Frames
@@ -224,6 +224,7 @@ Text or non-row elements placed directly inside `table`, a row group or `tr` are
 
 | Element | Rendering | Notes |
 |---|---|---|
+| `svg` | inline image | Rasterizes embedded vector shapes using the SVG image renderer. Presentation attributes with `currentColor` use the computed text color. Full SVG CSS and text rendering are outside this subset. |
 | `img` | inline image | Uses `src`. PNG, JPEG, GIF and SVG (rasterized). See section 9. |
 | `canvas` | inline image | Size from `width` / `height` (default 300 × 150 px) and CSS; shows what scripts draw with the Canvas 2D API, otherwise blank. See "Scripting: Canvas 2D". |
 
@@ -363,7 +364,8 @@ Any property not listed here is ignored.
 | Property | Values | Notes |
 |---|---|---|
 | `display` | any keyword | Layout recognizes `none`, `block`, `list-item`, `table`, `table-row-group`, `table-row`, `table-cell`, `table-caption`, `grid`, `flex` and `inline-flex` (laid out as a block-level flex container; the engine has no atomic inline boxes). Every other value (`inline`, `inline-block`, ...) is treated as inline. An element with `display: inline` (the default of unknown and custom elements such as `<react-app>`) or `display: contents` whose in-flow content contains a block-level box is laid out as a block container, so the block keeps its own box (an approximation of CSS 2.2 §9.2.1.1 "block-level boxes inside inline boxes"; the inline element's own decorations are those of a block). Not validated. |
-| `grid-template-columns` | `none`, `1fr`, `repeat(auto-fill, minmax(<length>, 1fr))`, `repeat(auto-fit, minmax(<length>, 1fr))` | Equal-width columns filled in document order, with content-sized rows. `auto-fit` collapses unused columns. The minimum accepts a nonnegative plain length or percentage. |
+| `grid-template`, `grid-template-areas`, `grid-area` | Quoted rectangular areas with explicit columns, and a single area name on the item | Named placement and spans. Columns accept simple lengths, `auto`, `min-content`, `max-content`, `1fr`, `minmax(0, auto)`, `minmax(0, max-content)` and `minmax(<length>, 1fr)`. The columns may also be set with `grid-template-columns`. Row heights follow their content. |
+| `grid-template-columns` | `none`, `1fr`, `repeat(auto-fill, minmax(<length>, 1fr))`, `repeat(auto-fit, minmax(<length>, 1fr))`, or an explicit track list | Equal-width columns filled in document order, with content-sized rows. `auto-fit` collapses unused columns. The minimum accepts a nonnegative plain length or percentage. An explicit track list (up to 32 tracks of the kinds listed under `grid-template`) sizes each column separately; items without a named area fill the free cells in document order. |
 | `float` | `none`, `left`, `right` | Not inherited. A floated element is laid out as a block (an `img` as a box of its size; with no `width`, other elements shrink to fit their content) and moves to the left or right edge of its container, below earlier floats that leave it no room. Lines of following text and inline content narrow beside it; a line whose first word does not fit moves below the float. A float does not add to its parent's height, but it extends the page. Floats inside a table cell stay in that cell. Not supported: a floated `input`, `select`, `textarea`, `button` or `iframe` (laid out inline), and block boxes, tables and `iframe`s beside a float (they overlap it; only their text wraps). |
 | `clear` | `none`, `left`, `right`, `both` | Not inherited. On a block-level element, moves it below the floats on the named side(s). Ignored on inline elements. |
 | `clip` | `auto`, empty `rect(top, right, bottom, left)` | Hides an absolute or fixed box and its descendants when the rectangle has equal horizontal or vertical edges. The document tree retains the text. |
@@ -435,7 +437,7 @@ Browser font family assignments can be configured in a user settings file. See [
 
 | Selector | Default |
 |---|---|
-| `head`, `style`, `script`, `title`, `meta`, `link`, `noscript`, `template`, `object`, `embed`, `svg` | `display: none` |
+| `head`, `style`, `script`, `title`, `meta`, `link`, `noscript`, `template`, `object`, `embed` | `display: none` |
 | `dialog` (without `open`) | `display: none` |
 | `dialog` (with `open`) | `display: block` |
 | `iframe` | `display: block` |

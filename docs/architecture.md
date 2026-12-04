@@ -45,6 +45,12 @@ the highlight outside the band cache, and rebuilding the layout clears
 the selection. Layout items carry the computed selection eligibility and
 colors used by the overlay.
 
+Inline SVG keeps its DOM node for CSS matching and hit testing. Layout adapts its vector markup to a data URI and uses the same bounded image pipeline as external SVG images.
+
+Named grid layout resolves area positions before measuring items. Column widths come from the declared tracks and intrinsic item widths. Rows are sized to fit the items and their spans.
+
+The viewer receives each text control's computed foreground color from layout, including transparency, and uses it for the live editor.
+
 ## Package responsibilities
 
 | Package | Responsibility |

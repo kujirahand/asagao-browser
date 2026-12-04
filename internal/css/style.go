@@ -103,6 +103,10 @@ type Style struct {
 	// (FlexBasisContent set: the content decides, ignoring width).
 	// FlexShrink defaults to 1, FlexGrow to 0.
 	GridColumns      GridColumns
+	NamedGrid        *NamedGrid
+	gridAreas        *NamedGrid
+	gridTracks       []GridTrack
+	GridArea         string
 	FlexDirection    string // row, row-reverse, column or column-reverse
 	FlexWrap         string // nowrap, wrap or wrap-reverse
 	JustifyContent   string // flex-start, flex-end, center, space-between, space-around or space-evenly
@@ -468,9 +472,30 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		case "visible", "hidden", "collapse":
 			s.Visibility = lv
 		}
+	case "grid-template":
+		if grid, ok := parseNamedGrid(val); ok {
+			s.gridAreas = grid
+			s.gridTracks = nil
+			if grid != nil {
+				s.gridTracks = grid.Columns
+			}
+			s.GridColumns = GridColumns{}
+		}
+	case "grid-template-areas":
+		if grid, ok := parseGridAreas(val); ok {
+			s.gridAreas = grid
+		}
+	case "grid-area":
+		if validGridArea(val) {
+			s.GridArea = strings.TrimSpace(val)
+		}
 	case "grid-template-columns":
 		if columns, ok := parseGridColumns(lv); ok {
 			s.GridColumns = columns
+			s.gridTracks = nil
+		} else if tracks := parseGridTracks(lv); len(tracks) > 0 {
+			s.gridTracks = tracks
+			s.GridColumns = GridColumns{}
 		}
 	case "clip":
 		if lv == "auto" || isEmptyClipRect(lv) {
@@ -975,6 +1000,8 @@ func expandProp(prop string) []string {
 		return []string{"font-style", "font-weight", "font-size", "line-height", "font-family"}
 	case "gap":
 		return []string{"row-gap", "column-gap"}
+	case "grid-template":
+		return []string{"grid-template-columns", "grid-template-areas"}
 	case "inset":
 		return []string{"top", "right", "bottom", "left"}
 	case "text-decoration-line":
@@ -1023,6 +1050,11 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.Visibility = src.Visibility
 	case "grid-template-columns":
 		s.GridColumns = src.GridColumns
+		s.gridTracks = src.gridTracks
+	case "grid-template-areas":
+		s.gridAreas = src.gridAreas
+	case "grid-area":
+		s.GridArea = src.GridArea
 	case "clip":
 		s.EmptyClip = src.EmptyClip
 	case "clip-path":
@@ -1204,6 +1236,16 @@ func (s *Style) viewport() Viewport {
 }
 
 func (s *Style) finish() {
+	s.NamedGrid = nil
+	if s.gridAreas != nil && (len(s.gridTracks) == 0 || len(s.gridTracks) == len(s.gridAreas.Columns)) {
+		grid := *s.gridAreas
+		if len(s.gridTracks) > 0 {
+			grid.Columns = s.gridTracks
+		}
+		s.NamedGrid = &grid
+	} else if s.gridAreas == nil && len(s.gridTracks) > 0 {
+		s.NamedGrid = &NamedGrid{Columns: s.gridTracks}
+	}
 	if s.lhLen != nil {
 		fs := s.FontSize.Value
 		s.LineHeightPt = s.lhLen.ResolveVP(s.viewport(), fs, RootFontSize, fs)

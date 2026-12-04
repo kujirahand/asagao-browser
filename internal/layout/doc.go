@@ -407,7 +407,7 @@ func Layout(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, opt Op
 				case pControl:
 					addReplacedBox(opt.Boxes, p.node, p)
 				case pImage:
-					if p.from != nil && p.from.Tag == "img" {
+					if p.from != nil && (p.from.Tag == "img" || p.from.Tag == "svg") {
 						addReplacedBox(opt.Boxes, p.from, p)
 					}
 				}
@@ -490,6 +490,8 @@ type Control struct {
 	// FontSize is the control's font size in points, as used to draw it.
 	// Zero for hidden controls, which are not drawn.
 	FontSize float64
+	// TextColor is the computed foreground color used by live editors.
+	TextColor css.Color
 	// Baseline is the offset in points from the control's top edge to the
 	// baseline of its first line of text, as drawn by the static renderer.
 	// Zero for controls that draw no text (and for hidden controls). The
