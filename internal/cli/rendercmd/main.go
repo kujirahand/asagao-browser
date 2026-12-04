@@ -358,7 +358,21 @@ func render(p *giobackend.Parsed, c *config) ([][]byte, error) {
 	r := giobackend.NewRenderer()
 	var pages []*layout.Page
 	var err error
-	p.Session.Sync(func() { pages, err = r.LayoutPages(p) })
+	p.Session.Sync(func() {
+		pages, err = r.LayoutPages(p)
+		if err != nil || c.format != "png" {
+			return
+		}
+		// A continuous page taller than the raster bitmap limits is
+		// re-laid out in bands, so a long page still renders as a
+		// stack of PNG files instead of failing (Issue #356).
+		for _, pg := range pages {
+			if band := raster.BandHeight(pg.Width, c.scale); band > 0 && pg.Height > band {
+				pages, err = r.LayoutPagesBanded(p, band)
+				return
+			}
+		}
+	})
 	if err != nil {
 		return nil, err
 	}

@@ -109,6 +109,33 @@ type renderer struct {
 	failed map[string]error
 }
 
+// BandHeight returns the largest page height in points whose bitmap
+// at the given scale and page width stays within the per-page bitmap
+// limits, or zero when the width alone already exceeds them. Callers
+// that lay out continuous pages for PNG output use it as the layout
+// band height (layout.Options.MaxPageHeight), so a page of any length
+// renders as a stack of in-limit bands (Issue #356).
+func BandHeight(widthPt, scale float64) float64 {
+	if scale <= 0 {
+		scale = defaultScale
+	}
+	w := math.Round(widthPt * scale)
+	if w < 1 || w > maxPageSide {
+		return 0
+	}
+	h := float64(maxPageSide)
+	if byArea := float64(maxPagePixels) / w; byArea < h {
+		h = byArea
+	}
+	// Stay one pixel under the limit: RenderEach rounds the height
+	// back up to whole pixels.
+	h = math.Floor(h) - 1
+	if h < 1 {
+		return 0
+	}
+	return h / scale
+}
+
 // Render draws pages into bitmaps, one per page, sized Width x Height points
 // times scale pixels (scale <= 0 means 2, i.e. 144 dpi). Image files are
 // resolved against the directory each ImageItem names and confined to

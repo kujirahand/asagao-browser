@@ -1419,6 +1419,14 @@ func layoutPage(doc *dom.Document, baseDir string, fonts *text.FontSet, continuo
 
 // layoutPageWithBoxes lays doc out for vp (the zero Viewport: A4).
 func layoutPageWithBoxes(doc *dom.Document, baseDir string, fonts *text.FontSet, continuous bool, vp Viewport, boxes map[*dom.Node]layout.BoxGeometry) ([]*layout.Page, *css.Computed, error) {
+	return layoutPageBanded(doc, baseDir, fonts, continuous, vp, boxes, 0)
+}
+
+// layoutPageBanded is layoutPageWithBoxes with a continuous band
+// height (maxHeight points, zero for a single page): the layout is
+// split into bands so a raster backend can hold each band's bitmap
+// (Issue #356).
+func layoutPageBanded(doc *dom.Document, baseDir string, fonts *text.FontSet, continuous bool, vp Viewport, boxes map[*dom.Node]layout.BoxGeometry, maxHeight float64) ([]*layout.Page, *css.Computed, error) {
 	pw, ph := vp.points()
 	sheets, err := css.ResolveSheets(doc, baseDir, baseDir, false)
 	if err != nil {
@@ -1437,6 +1445,7 @@ func layoutPageWithBoxes(doc *dom.Document, baseDir string, fonts *text.FontSet,
 		PageWidth:  pw, // A4, or the browser viewport
 		PageHeight: ph, // fallback for empty documents and framesets
 		Continuous: continuous,
+		MaxPageHeight: maxHeight,
 		ColorEmoji: true,
 		BaseDir:    baseDir,
 		RootDir:    baseDir,
