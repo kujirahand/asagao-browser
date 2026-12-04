@@ -212,7 +212,10 @@ asagao render -script-file setup.js page.html   # ファイルからも指定で
 
 ```sh
 gao run examples/drive/login.js https://example.test/login
+gao run -e "console.log(3+5)"   # 8 と表示: ファイルなしでコードを直接実行
 ```
+
+`-e コード`（別名 `-eval`、繰り返し指定可）を使うと、プログラムはファイルではなくコマンドラインから渡されます。その場合、位置引数はスクリプトファイル名ではなく `asagao.args` になります。
 
 ```js
 const url = asagao.args[0];              // スクリプト名の後の引数
