@@ -376,6 +376,7 @@ func Layout(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, opt Op
 		}
 		pages = []*Page{page}
 	} else {
+		promoteBlockInInline(doc.Body, styles)
 		l := &layouter{styles: styles, fonts: fonts, opt: opt, imgs: map[string]*imgInfo{}, vp: styles.Viewport(), docRoot: doc.Body}
 		cw := opt.PageWidth - opt.MarginLeft - opt.MarginRight
 		l.rootPosCtx() // the initial containing block for positioned elements
@@ -414,6 +415,7 @@ func Layout(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, opt Op
 			return nil, nil
 		}
 		bottom = max(bottom, l.absExtent())
+		l.dropInvisible()
 		l.sortPrimsByPaintOrder()
 		pages = l.paginate(bottom)
 		addHidden(doc.Body, pages)

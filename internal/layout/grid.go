@@ -40,8 +40,10 @@ func (l *layouter) gridContent(n *dom.Node, st *css.Style, x, y, cw, height floa
 				it.bm = l.boxMetrics(it.st, track)
 			}
 			it.w = max(track-it.outerW(0), 0)
-			if it.node != nil && it.st.Width != nil {
-				it.w = max(it.st.Width.ResolveVP(l.vp, it.st.FontSize.Value, css.RootFontSize, track), 0)
+			if it.node != nil {
+				if w, ok := l.cssWidth(it.st, it.bm, track); ok {
+					it.w = w
+				}
 			}
 			it.h = l.flexMeasure(it, track)
 			height = max(height, it.h)

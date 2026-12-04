@@ -616,14 +616,27 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	var contentW float64
 	if widthOverride != nil {
 		contentW = *widthOverride
-	} else if st.Width != nil {
-		contentW = st.Width.ResolveVP(l.vp, fs, css.RootFontSize, cw)
+	} else if w, ok := l.cssWidth(st, bm, cw); ok {
+		contentW = w
 	} else {
-		contentW = cw - bm.m[css.Left] - bm.m[css.Right] - bm.hExtra()
+		contentW = l.clampWidth(st, cw-bm.m[css.Left]-bm.m[css.Right]-bm.hExtra(), bm, cw)
 	}
 	contentW = max(contentW, 0)
 	boxX := x + bm.m[css.Left]
 	boxW := contentW + bm.hExtra()
+	if widthOverride == nil {
+		// Auto horizontal margins share the space a narrower box
+		// leaves (CSS 2.2 §10.3.3): both auto centers the box, a lone
+		// auto left margin pushes it to the right.
+		free := cw - bm.m[css.Left] - bm.m[css.Right] - boxW
+		switch {
+		case free <= 0:
+		case st.MarginAuto[css.Left] && st.MarginAuto[css.Right]:
+			boxX += free / 2
+		case st.MarginAuto[css.Left]:
+			boxX += free
+		}
+	}
 	// Sibling margin collapsing (CSS 2.1 §8.3.1, simplified): the gap
 	// between two block siblings is max(prev bottom margin, this top
 	// margin), not their sum. y already includes the previous margin, so

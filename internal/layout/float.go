@@ -139,6 +139,8 @@ func (l *layouter) placeFloatHref(n *dom.Node, st *css.Style, x, y, cw float64, 
 	var outerW float64
 	var img *imgBox
 	resolved := *st
+	// The width below is a resolved content-box width.
+	resolved.BorderBox, resolved.MinWidth, resolved.MaxWidth = false, nil, nil
 	for i := 0; i < 4; i++ {
 		resolved.Margin[i] = css.Length{Value: bm.m[i], Unit: css.UnitPT}
 		resolved.Padding[i] = css.Length{Value: bm.p[i], Unit: css.UnitPT}
@@ -164,14 +166,14 @@ func (l *layouter) placeFloatHref(n *dom.Node, st *css.Style, x, y, cw float64, 
 			outerW = contentW + bm.hExtra() + margins
 		}
 	case st.Width != nil:
-		contentW = max(st.Width.ResolveVP(l.vp, fs, css.RootFontSize, cw), 0)
+		contentW, _ = l.cssWidth(st, bm, cw)
 		w := css.Length{Value: contentW, Unit: css.UnitPT}
 		resolved.Width = &w
 		outerW = contentW + bm.hExtra() + margins
 	default:
 		avail := max(cw-margins-bm.hExtra(), 0)
 		mn, mx := l.contentWidths(n, st, avail)
-		contentW = max(min(max(mn, min(mx, avail)), avail), 0)
+		contentW = l.clampWidth(st, max(min(max(mn, min(mx, avail)), avail), 0), bm, cw)
 		w := css.Length{Value: contentW, Unit: css.UnitPT}
 		resolved.Width = &w
 		outerW = contentW + bm.hExtra() + margins

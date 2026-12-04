@@ -46,6 +46,12 @@ func TestSupportedSamples(t *testing.T) {
 			sample = "repeat(auto-fill, minmax(280px, 1fr))"
 		case prop == "clip":
 			sample = "rect(0, 0, 0, 0)"
+		case prop == "clip-path":
+			sample = "inset(50%)"
+		case prop == "visibility":
+			sample = "hidden"
+		case prop == "box-sizing":
+			sample = "border-box"
 		case prop == "float" || prop == "clear":
 			sample = "left"
 		case prop == "position":

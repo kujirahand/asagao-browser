@@ -30,9 +30,16 @@ type Style struct {
 	// "sticky". Inset holds the top/right/bottom/left offsets indexed
 	// by the Side constants; a nil entry means auto. Neither is
 	// inherited.
-	Position  string
-	EmptyClip bool // clip: rect(...) with zero width or height
-	Inset     [4]*Length
+	Position string
+	// Visibility is "visible", "hidden" or "collapse". Inherited. A
+	// hidden box keeps its place in the layout but is not painted.
+	Visibility string
+	EmptyClip  bool // clip: rect(...) with zero width or height
+	// EmptyClipPath is set by a clip-path basic shape with no area
+	// (rect(0 0 0 0), inset(50%), circle(0)): nothing of the box or
+	// its descendants is painted. Not inherited.
+	EmptyClipPath bool
+	Inset         [4]*Length
 	// ZIndex is the z-index of a positioned box. ZIndexAuto is true
 	// when z-index computes to auto (the initial value), in which
 	// case ZIndex is meaningless. Not inherited.
@@ -82,7 +89,15 @@ type Style struct {
 	BorderColor [4]Color
 	BorderStyle [4]string // "none", "solid", "dashed", "dotted" or "double"
 	Width       *Length   // nil means auto
-	Height      *Length   // nil means auto; used by blocks, iframe, table cells, and images
+	// MinWidth and MaxWidth constrain the used width; nil means auto
+	// (min-width) or none (max-width). Not inherited.
+	MinWidth *Length
+	MaxWidth *Length
+	// BorderBox is box-sizing: border-box: width, min-width and
+	// max-width give the border-box width instead of the content-box
+	// width. Not inherited.
+	BorderBox bool
+	Height    *Length // nil means auto; used by blocks, iframe, table cells, and images
 	// Flex container and item properties. None are inherited. FlexBasis is
 	// nil for auto (the item's width or content decides) and for content
 	// (FlexBasisContent set: the content decides, ignoring width).
@@ -154,6 +169,7 @@ func defaultStyle() *Style {
 		TextAlign:         "left",
 		TextDecoration:    "none",
 		FlexDirection:     "row",
+		Visibility:        "visible",
 		FlexWrap:          "nowrap",
 		JustifyContent:    "flex-start",
 		AlignItems:        "stretch",
@@ -200,6 +216,7 @@ func inheritFrom(p *Style) *Style {
 	s.Color = p.Color
 	s.TextAlign = p.TextAlign
 	s.TextDecoration = p.TextDecoration
+	s.Visibility = p.Visibility
 	s.Selection = p.Selection
 	if p.UserSelect == "none" {
 		s.UserSelect = p.UserSelect
@@ -431,6 +448,12 @@ var cornerProps = map[string]int{
 
 // apply applies one declaration. parentFontSize is in points.
 func (s *Style) apply(prop, val string, parentFontSize float64) {
+	if decls, ok := expandLogical(prop, val); ok {
+		for _, d := range decls {
+			s.apply(d[0], d[1], parentFontSize)
+		}
+		return
+	}
 	lv := strings.ToLower(val)
 	switch prop {
 	case "user-select":
@@ -440,6 +463,11 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		}
 	case "display":
 		s.Display = lv
+	case "visibility":
+		switch lv {
+		case "visible", "hidden", "collapse":
+			s.Visibility = lv
+		}
 	case "grid-template-columns":
 		if columns, ok := parseGridColumns(lv); ok {
 			s.GridColumns = columns
@@ -448,6 +476,8 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		if lv == "auto" || isEmptyClipRect(lv) {
 			s.EmptyClip = lv != "auto"
 		}
+	case "clip-path":
+		s.EmptyClipPath = isEmptyClipPath(lv)
 	case "position":
 		switch lv {
 		case "static", "relative", "absolute", "fixed", "sticky":
@@ -601,6 +631,25 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 			s.Width = nil
 		} else if l, ok := ParseLength(val); ok && !l.DefinitelyNegative() {
 			s.Width = &l
+		}
+	case "min-width":
+		if lv == "auto" {
+			s.MinWidth = nil
+		} else if l, ok := ParseLength(val); ok && !l.DefinitelyNegative() {
+			s.MinWidth = &l
+		}
+	case "max-width":
+		if lv == "none" {
+			s.MaxWidth = nil
+		} else if l, ok := ParseLength(val); ok && !l.DefinitelyNegative() {
+			s.MaxWidth = &l
+		}
+	case "box-sizing":
+		switch lv {
+		case "content-box":
+			s.BorderBox = false
+		case "border-box":
+			s.BorderBox = true
 		}
 	case "height":
 		// Percentage heights (and calc() with a percentage) are kept on
@@ -939,6 +988,13 @@ func expandProp(prop string) []string {
 	case "list-style":
 		return []string{"list-style-type", "list-style-position", "list-style-image"}
 	}
+	if names, ok := logicalProps(prop); ok {
+		var out []string
+		for _, n := range names {
+			out = append(out, expandProp(n)...)
+		}
+		return out
+	}
 	return []string{prop}
 }
 
@@ -947,7 +1003,7 @@ func expandProp(prop string) []string {
 func inheritedProp(prop string) bool {
 	switch prop {
 	case "font-size", "font-weight", "font-style", "font-family",
-		"color", "text-align", "text-decoration", "line-height",
+		"color", "text-align", "text-decoration", "line-height", "visibility",
 		"list-style-type", "list-style-position", "list-style-image":
 		return true
 	}
@@ -963,10 +1019,14 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.UserSelect = src.UserSelect
 	case "display":
 		s.Display = src.Display
+	case "visibility":
+		s.Visibility = src.Visibility
 	case "grid-template-columns":
 		s.GridColumns = src.GridColumns
 	case "clip":
 		s.EmptyClip = src.EmptyClip
+	case "clip-path":
+		s.EmptyClipPath = src.EmptyClipPath
 	case "position":
 		s.Position = src.Position
 	case "z-index":
@@ -1009,6 +1069,12 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.VerticalAlign, s.VerticalAlignLen = src.VerticalAlign, src.VerticalAlignLen
 	case "width":
 		s.Width = src.Width
+	case "min-width":
+		s.MinWidth = src.MinWidth
+	case "max-width":
+		s.MaxWidth = src.MaxWidth
+	case "box-sizing":
+		s.BorderBox = src.BorderBox
 	case "height":
 		s.Height = src.Height
 	case "flex-direction":

@@ -264,6 +264,14 @@ func parseExtCompound(s string) (extCompound, bool) {
 				switch name {
 				case "not":
 					for _, arg := range splitTop(args, ',') {
+						if isStatePseudo(strings.TrimSpace(arg)) {
+							// A user-interaction state never holds on
+							// the static page, so the argument never
+							// matches and excludes nothing: a
+							// visually-hidden rule written with
+							// :not(:focus) still applies.
+							continue
+						}
 						ac, ok := parseExtCompound(strings.TrimSpace(arg))
 						if !ok || ac.pseudoElem != "" {
 							return c, false
@@ -938,4 +946,16 @@ func (s extSelector) matchAt(i int, n *dom.Node) bool {
 		}
 		return false
 	}
+}
+
+// isStatePseudo reports whether arg is a lone user-interaction
+// pseudo-class such as :focus or :hover.
+func isStatePseudo(arg string) bool {
+	switch strings.ToLower(arg) {
+	case ":hover", ":focus", ":focus-within", ":focus-visible", ":active",
+		":visited", ":target", ":target-within", ":autofill", ":-webkit-autofill",
+		":user-invalid", ":user-valid", ":popover-open", ":modal", ":fullscreen":
+		return true
+	}
+	return false
 }

@@ -91,6 +91,8 @@ It is based on measurements of invoice HTML.
 
 Rows connected by `rowspan` form one pagination unit. The table layout simulates pagination with `pageSim` and redraws the first `thead` in flow coordinates on continuation pages when it fits with the next block. A background image on that heading comes from the same per-URL cache as `<img>`, so repeating the heading does not read the file again.
 
+Before the flow layout starts, a pass over the tree turns every `display: inline` (or `contents`) element whose in-flow content holds a block-level box into a block container, so blocks inside inline wrappers (custom elements, `<a>` around a card) keep their own boxes instead of being flattened into inline text. After layout, the primitives of in-flow boxes hidden by `visibility` or by an empty `clip-path` are dropped, so the hidden boxes keep their space but draw nothing; hidden out-of-flow boxes are skipped before layout.
+
 The browser uses the same flow layout with continuous mode enabled. This mode maps the flow to a single page, sizes it from the flow extent, and disables page breaks and repeated table headings. PDF and PNG keep paginated layout.
 
 ## Limitations
