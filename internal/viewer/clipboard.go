@@ -69,6 +69,15 @@ func (c *pageClipboard) bind(s *scripting.Session) {
 
 func (c *pageClipboard) resetPage() {
 	c.cancelRead()
+	// A request accepted into the queue but not yet polled must still
+	// be completed, or its promise never settles.
+	if c.queue != nil {
+		select {
+		case req := <-c.queue:
+			req.Complete("", errClipboardCanceled)
+		default:
+		}
+	}
 	c.queue = nil
 }
 
@@ -85,6 +94,13 @@ func (c *pageClipboard) poll(gtx layout.Context, loading bool) {
 	now := gtx.Now
 	if r := c.read; r != nil && (loading || !now.Before(r.expires)) {
 		c.cancelRead()
+	}
+	if r := c.inFlight; r != nil && c.read == nil && !now.Before(r.expires.Add(clipboardPromptTimeout)) {
+		// The native read was abandoned (timeout or navigation) and
+		// the platform never answered within a generous grace period.
+		// Stop waiting for it so later pages can read again; a
+		// response arriving after this is no longer polled for.
+		c.inFlight = nil
 	}
 	if r := c.inFlight; r != nil {
 		for {
