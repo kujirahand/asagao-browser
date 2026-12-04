@@ -20,8 +20,42 @@ func isHistoryLoc(loc string) bool {
 	return loc == historyPageLoc
 }
 
-func isNavigableHistoryURL(loc string) bool {
-	return strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://") || filepath.IsAbs(loc)
+func historyFileURL(path, frag string) string {
+	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path), Fragment: frag}
+	volume := filepath.ToSlash(filepath.VolumeName(path))
+	switch {
+	case strings.HasPrefix(volume, "//?/"), strings.HasPrefix(volume, "//./"):
+		// Keep the device namespace in the escaped path.
+	case strings.HasPrefix(volume, "//"):
+		host, tail, _ := strings.Cut(u.Path[2:], "/")
+		u.Host, u.Path = host, "/"+tail
+	case volume != "":
+		u.Path = "/" + u.Path
+	}
+	return u.String()
+}
+
+// resolveLink decodes file URLs on the generated history page before navigation.
+func (lp *loadedPage) resolveLink(href string) (loc, frag string, ok bool) {
+	if isHistoryLoc(lp.loc) && strings.HasPrefix(href, "file://") {
+		u, err := url.Parse(href)
+		if err != nil {
+			return "", "", false
+		}
+		path := filepath.FromSlash(u.Path)
+		if filepath.Separator == '\\' {
+			if u.Host != "" {
+				path = "\\\\" + u.Host + path
+			} else if strings.HasPrefix(path, "\\") && filepath.VolumeName(path[1:]) != "" {
+				path = path[1:]
+			}
+		} else if u.Host != "" {
+			return "", "", false
+		}
+		return path, u.Fragment, filepath.IsAbs(path)
+	}
+	base, dir := lp.linkTarget()
+	return nav.ResolveLink(base, dir, href)
 }
 
 // prepareHistoryPage writes the history list page to a fresh temporary file
@@ -74,6 +108,11 @@ func historyPageHTML(entries []nav.Entry, currentIdx int) string {
 		}
 		count++
 		loc := displayLoc(e.URL, e.Frag)
+		navigable := strings.HasPrefix(e.URL, "http://") || strings.HasPrefix(e.URL, "https://")
+		if filepath.IsAbs(e.URL) {
+			loc = historyFileURL(e.URL, e.Frag)
+			navigable = true
+		}
 		title := strings.TrimSpace(e.Title)
 		if title == "" {
 			title = loc
@@ -81,7 +120,7 @@ func historyPageHTML(entries []nav.Entry, currentIdx int) string {
 		escapedLoc := html.EscapeString(loc)
 		escapedTitle := html.EscapeString(title)
 		list.WriteString(`<div class="item">`)
-		if isNavigableHistoryURL(e.URL) {
+		if navigable {
 			fmt.Fprintf(&list, `<a href="%s">%s</a>`, escapedLoc, escapedTitle)
 		} else {
 			fmt.Fprintf(&list, `<span class="title">%s</span>`, escapedTitle)

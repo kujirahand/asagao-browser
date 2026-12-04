@@ -1080,8 +1080,7 @@ func run(w *app.Window, first loadedPage) error {
 						}
 						continue
 					}
-					linkBase, linkDir := st.page.linkTarget()
-					if loc, frag, ok := nav.ResolveLink(linkBase, linkDir, href); ok {
+					if loc, frag, ok := st.page.resolveLink(href); ok {
 						navigate(loc, frag, -1)
 					}
 				}
