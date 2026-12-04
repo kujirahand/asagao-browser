@@ -65,12 +65,36 @@ func (d *Driver) Timeouts() (time.Duration, time.Duration, time.Duration) {
 }
 
 // Get loads url (an http(s) URL, a file: URL, or a local file path)
-// and waits for its scripts to settle.
+// and waits for its scripts to settle. When the page's scripts are
+// still running after the page load timeout, Get returns a
+// TimeoutError (Issue #305; earlier versions warned and continued).
 func (d *Driver) Get(url string) error {
+	d.tab.ResetSettleTimedOut()
 	if err := d.tab.Get(url); err != nil {
 		return err
 	}
-	return d.tab.AfterAction()
+	if d.tab.SettleTimedOut() {
+		// The load itself already spent the whole page load
+		// timeout in its settle wait; AfterAction would only wait
+		// the same timeout again (Codex Sol review).
+		return d.navResult(nil)
+	}
+	return d.navResult(d.tab.AfterAction())
+}
+
+// navResult converts the tab's settle-timeout record into a
+// TimeoutError for the navigation methods (Get, Back, Forward,
+// Refresh), matching Selenium's page load timeout behaviour. Other
+// actions (clicks, script execution) keep the warn-and-continue
+// behaviour, so they do not call this.
+func (d *Driver) navResult(err error) error {
+	if err != nil {
+		return err
+	}
+	if d.tab.SettleTimedOut() {
+		return newError(TimeoutError, "page load timed out after %v", d.pageLoad)
+	}
+	return nil
 }
 
 // CurrentURL returns the current URL.
@@ -85,28 +109,49 @@ func (d *Driver) PageSource() string { return d.tab.PageSource() }
 // Back goes back one history entry, then follows any navigation
 // the landed page's scripts request, like Get does.
 func (d *Driver) Back() error {
+	d.tab.ResetSettleTimedOut()
 	if err := d.tab.Back(); err != nil {
 		return err
 	}
-	return d.tab.AfterAction()
+	if d.tab.SettleTimedOut() {
+		// The load itself already spent the whole page load
+		// timeout in its settle wait; AfterAction would only wait
+		// the same timeout again (Codex Sol review).
+		return d.navResult(nil)
+	}
+	return d.navResult(d.tab.AfterAction())
 }
 
 // Forward goes forward one history entry, then follows any
 // script-requested navigation, like Back.
 func (d *Driver) Forward() error {
+	d.tab.ResetSettleTimedOut()
 	if err := d.tab.Forward(); err != nil {
 		return err
 	}
-	return d.tab.AfterAction()
+	if d.tab.SettleTimedOut() {
+		// The load itself already spent the whole page load
+		// timeout in its settle wait; AfterAction would only wait
+		// the same timeout again (Codex Sol review).
+		return d.navResult(nil)
+	}
+	return d.navResult(d.tab.AfterAction())
 }
 
 // Refresh reloads the current page, then follows any
 // script-requested navigation, like Back.
 func (d *Driver) Refresh() error {
+	d.tab.ResetSettleTimedOut()
 	if err := d.tab.Refresh(); err != nil {
 		return err
 	}
-	return d.tab.AfterAction()
+	if d.tab.SettleTimedOut() {
+		// The load itself already spent the whole page load
+		// timeout in its settle wait; AfterAction would only wait
+		// the same timeout again (Codex Sol review).
+		return d.navResult(nil)
+	}
+	return d.navResult(d.tab.AfterAction())
 }
 
 // Quit closes the tab.
