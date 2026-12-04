@@ -3,6 +3,7 @@
 package viewer
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -22,7 +23,7 @@ func TestLinkTargetLocalBaseHrefDir(t *testing.T) {
 	lp := &loadedPage{fileDir: "/site/pages"}
 	lp.applyLocalBase(parseDoc(t, `<html><head><base href="sub/"></head><body></body></html>`))
 	base, dir := lp.linkTarget()
-	if base != nil || dir != "/site/pages/sub" {
+	if base != nil || dir != filepath.Clean("/site/pages/sub") {
 		t.Errorf("got base=%v dir=%q", base, dir)
 	}
 }
@@ -32,7 +33,7 @@ func TestLinkTargetLocalBaseHrefFile(t *testing.T) {
 	lp := &loadedPage{fileDir: "/site/pages"}
 	lp.applyLocalBase(parseDoc(t, `<html><head><base href="../root.html"></head><body></body></html>`))
 	_, dir := lp.linkTarget()
-	if dir != "/site" {
+	if dir != filepath.Clean("/site") {
 		t.Errorf("dir: %q", dir)
 	}
 }

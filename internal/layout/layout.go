@@ -408,7 +408,7 @@ func (l *layouter) metrics(st *css.Style) (asc, desc float64) {
 
 func isBlockLevel(display string) bool {
 	switch display {
-	case "block", "list-item", "table", "table-row", "table-cell", "table-row-group", "table-caption", "flex", "inline-flex":
+	case "block", "list-item", "table", "table-row", "table-cell", "table-row-group", "table-caption", "flex", "inline-flex", "grid":
 		return true
 	}
 	return false
@@ -661,7 +661,7 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	var legendSt *css.Style
 	var legendH, legendGapX, legendGapW float64
 	boxTop := top
-	if n.Tag == "fieldset" && !isFlexDisplay(st.Display) {
+	if n.Tag == "fieldset" && st.Display != "grid" && !isFlexDisplay(st.Display) {
 		if lg := firstLegendChild(n); lg != nil {
 			if lst := l.styles.Style(lg); lst.Display != "none" {
 				legend, legendSt = lg, lst
@@ -679,8 +679,11 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 			contentW+bm.p[css.Left]+bm.p[css.Right])
 	}
 	var end float64
-	if isFlexDisplay(st.Display) {
-		end = l.flexContent(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW)
+	if st.Display == "grid" {
+		height, _ := l.cbHeight(st, bm, heightOverride)
+		end = l.gridContent(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW, height)
+	} else if isFlexDisplay(st.Display) {
+		end = l.flexContent(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW, bm, heightOverride)
 	} else if legend != nil {
 		contentY := max(boxTop+bm.b[css.Top], top+legendH) + bm.p[css.Top]
 		prevSkip := l.skip

@@ -100,8 +100,10 @@ var supported = func() map[string]valueCheck {
 			return err == nil
 		},
 		"top": autoOrLength, "right": autoOrLength, "bottom": autoOrLength, "left": autoOrLength,
-		"inset":   tokens(autoOrLength, 4),
-		"display": oneOf("none", "block", "inline", "list-item", "table", "table-row", "table-cell", "table-row-group", "table-caption", "flex", "inline-flex"),
+		"inset":                 tokens(autoOrLength, 4),
+		"display":               oneOf("none", "block", "inline", "list-item", "table", "table-row", "table-cell", "table-row-group", "table-caption", "flex", "inline-flex", "grid"),
+		"grid-template-columns": func(v string) bool { _, ok := parseGridColumns(v); return ok },
+		"clip":                  func(v string) bool { return v == "auto" || isEmptyClipRect(v) },
 		"font-size": func(v string) bool {
 			if _, ok := fontSizeKeywords[v]; ok {
 				return true

@@ -59,13 +59,14 @@ func (it *flexItem) outerH(h float64) float64 {
 // flexContent lays out the children of a flex container whose content box
 // has x-origin x and width cw, starting at y. It returns the y below the
 // content.
-func (l *layouter) flexContent(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
+func (l *layouter) flexContent(n *dom.Node, st *css.Style, x, y, cw float64, bm boxm, heightOverride *float64) float64 {
 	l.step()
 	if l.err != nil {
 		return y
 	}
 	if st.FlexDirection == "column" || st.FlexDirection == "column-reverse" {
-		return l.flexColumn(n, st, x, y, cw)
+		defH, hasH := l.cbHeight(st, bm, heightOverride)
+		return l.flexColumn(n, st, x, y, cw, defH, hasH)
 	}
 	// Items stay in DOM order even for row-reverse: flexPlaceLine
 	// measures positions from the main-start edge (the right there),
@@ -112,17 +113,11 @@ func (l *layouter) flexContent(n *dom.Node, st *css.Style, x, y, cw float64) flo
 // the stack. column-reverse measures positions from the bottom (the
 // main-start edge). Column wrap is not supported. Item content keeps
 // its own pagination units.
-func (l *layouter) flexColumn(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
+func (l *layouter) flexColumn(n *dom.Node, st *css.Style, x, y, cw, defH float64, hasH bool) float64 {
 	items := l.flexItems(n, st, x, y, cw)
 	rev := st.FlexDirection == "column-reverse"
 	fs := st.FontSize.Value
 	rowGap := st.RowGap.ResolveVP(l.vp, fs, css.RootFontSize, cw)
-
-	// The container's content height, when definite.
-	defH, hasH := 0.0, false
-	if st.Height != nil && !st.Height.HasPercent() {
-		defH, hasH = max(st.Height.ResolveVP(l.vp, fs, css.RootFontSize, 0), 0), true
-	}
 
 	// Cross axis first (widths), then measure natural heights and
 	// resolve each item's flex base height.
@@ -350,6 +345,7 @@ func flexLines(items []*flexItem, wrap string, cw, colGap float64) [][]*flexItem
 // they do between blocks. x, y is the container's content-box origin,
 // used as the static position of out-of-flow children.
 func (l *layouter) flexItems(n *dom.Node, st *css.Style, x, y, cw float64) []*flexItem {
+	grid := st.Display == "grid"
 	var items []*flexItem
 	var run []*dom.Node
 	flush := func() {
@@ -358,11 +354,13 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, x, y, cw float64) []*fl
 		}
 		if !isWhitespaceRun(run) {
 			it := &flexItem{run: run, st: st, shrink: 1}
-			var segs []seg
-			for _, c := range run {
-				l.collect(c, &segs)
+			if !grid {
+				var segs []seg
+				for _, c := range run {
+					l.collect(c, &segs)
+				}
+				it.minW, it.basis = l.inlineWidths(segs, cw)
 			}
-			it.minW, it.basis = l.inlineWidths(segs, cw)
 			items = append(items, it)
 		}
 		run = nil
@@ -388,17 +386,27 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, x, y, cw float64) []*fl
 			// have been placed as the container's sole flex item
 			// (the CSS Flexbox static-position rule); explicit
 			// insets are exact regardless.
-			sx, sy := l.flexStaticPosition(c, cs, st, x, y, cw)
+			if cs.EmptyClip {
+				continue
+			}
+			sx, sy := x, y
+			if !grid {
+				sx, sy = l.flexStaticPosition(c, cs, st, x, y, cw)
+			}
 			l.deferAbsolute(c, cs, sx, sy, cs.Position == "fixed")
 			continue
 		}
 		flush()
 		it := &flexItem{node: c, st: cs, grow: cs.FlexGrow, shrink: cs.FlexShrink}
-		it.bm = l.boxMetrics(cs, cw)
 		it.autoL = cs.MarginAuto[css.Left]
 		it.autoR = cs.MarginAuto[css.Right]
 		it.autoT = cs.MarginAuto[css.Top]
 		it.autoB = cs.MarginAuto[css.Bottom]
+		if grid {
+			items = append(items, it)
+			continue
+		}
+		it.bm = l.boxMetrics(cs, cw)
 		fs := cs.FontSize.Value
 		mn, mx := l.contentWidths(c, cs, cw)
 		it.minW = mn

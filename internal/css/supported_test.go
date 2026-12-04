@@ -8,7 +8,7 @@ import (
 )
 
 func TestWarnings(t *testing.T) {
-	doc, err := dom.Parse(strings.NewReader(`<style>@charset "utf-8"; @media print { p { nope: 1 } } @import "x"; .no { font-style: italic; display: grid } p { font-style: italic }</style><p style="font-style: italic">a</p><table><tr><td align="right">b</td></tr></table>`))
+	doc, err := dom.Parse(strings.NewReader(`<style>@charset "utf-8"; @media print { p { nope: 1 } } @import "x"; .no { font-style: italic; display: inline-grid } p { font-style: italic }</style><p style="font-style: italic">a</p><table><tr><td align="right">b</td></tr></table>`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestWarnings(t *testing.T) {
 	// is parsed and the unknown property inside it is reported instead of
 	// the at-rule itself. @import is supported now, so it no longer
 	// produces a css-at-rule warning either (the missing file is skipped).
-	for k, n := range map[string]int{"css-property:nope": 1, "css-value:display: grid": 1, "html-attribute:td[align]": 1} {
+	for k, n := range map[string]int{"css-property:nope": 1, "css-value:display: inline-grid": 1, "html-attribute:td[align]": 1} {
 		if counts[k] != n {
 			t.Errorf("%s: %+v", k, got)
 		}
@@ -42,6 +42,10 @@ func TestSupportedSamples(t *testing.T) {
 		switch {
 		case prop == "display":
 			sample = "block"
+		case prop == "grid-template-columns":
+			sample = "repeat(auto-fill, minmax(280px, 1fr))"
+		case prop == "clip":
+			sample = "rect(0, 0, 0, 0)"
 		case prop == "float" || prop == "clear":
 			sample = "left"
 		case prop == "position":

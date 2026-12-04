@@ -87,7 +87,7 @@
 |---|---|
 | ボックス計算・サイズ制約 | `box-sizing`, `min-width`, `max-width`, `min-height`, `max-height`, `aspect-ratio` |
 | 高さ（制限付き） | `height`（通常ブロックでは内容ボックスの最小の高さとして、`img`、`iframe`、表セルの最小行高では有効。パーセント指定は包含ブロックの高さを追跡していないため auto 扱いになり、内容が height より高くても切り取られない） |
-| はみ出し・クリップ | `overflow`, `overflow-x`, `overflow-y`, `overflow-clip-margin`, `clip`, `clip-path`, `resize` |
+| はみ出し・クリップ | `overflow`, `overflow-x`, `overflow-y`, `overflow-clip-margin`, `clip-path`, `resize`。`clip` は `auto` と空の `rect()` に対応します。 |
 | 封じ込め | `contain`, `content-visibility` |
 | 論理プロパティ | `inline-size`, `block-size`, `min-inline-size`, `max-inline-size`, `min-block-size`, `max-block-size`, `margin-inline`, `margin-inline-start`, `margin-inline-end`, `margin-block`, `margin-block-start`, `margin-block-end`, `padding-inline`, `padding-inline-start`, `padding-inline-end`, `padding-block`, `padding-block-start`, `padding-block-end`, `inset-inline`, `inset-block`, `border-inline-*`, `border-block-*`, `border-start-start-radius` 等 |
 
@@ -96,9 +96,9 @@
 | カテゴリ | 未実装プロパティ・値 |
 |---|---|
 | ポジショニング | `position: sticky` の横方向のスクロールピン留め（`left` / `right` の inset。縦方向のピン留めと `fixed` のビューアでのピン留めは対応済みで、ピン留めはブロックレベルのボックスが対象です） |
-| `display` の未対応値 | `inline-block`, `inline-table`, `grid`, `inline-grid`, `contents`, `flow-root`, `table-column`, `table-column-group`, `table-header-group`, `table-footer-group`（いずれもインライン扱い。`flex` と `inline-flex` は対応済み） |
+| `display` の未対応値 | `inline-block`, `inline-table`, `inline-grid`, `contents`, `flow-root`, `table-column`, `table-column-group`, `table-header-group`, `table-footer-group`（いずれもインライン扱い。`flex`、`inline-flex`、`grid` は対応済み） |
 | Flexbox | `flex-flow`, `order`（`flex` ショートハンドを含む他の flex プロパティは対応済み） |
-| CSS Grid | `grid`, `grid-template`, `grid-template-columns`, `grid-template-rows`, `grid-template-areas`, `grid-auto-columns`, `grid-auto-rows`, `grid-auto-flow`, `grid-column`, `grid-column-start`, `grid-column-end`, `grid-row`, `grid-row-start`, `grid-row-end`, `grid-area` |
+| CSS Grid | `grid`, `grid-template`, `grid-template-columns` の[対応範囲](reference-ja.md#7-対応-css-プロパティ)外の値, `grid-template-rows`, `grid-template-areas`, `grid-auto-columns`, `grid-auto-rows`, `grid-auto-flow`, `grid-column`, `grid-column-start`, `grid-column-end`, `grid-row`, `grid-row-start`, `grid-row-end`, `grid-area` |
 | ボックス整列・間隔 | `justify-items`, `justify-self`, `align-content`, `place-content`, `place-items`, `place-self`（`justify-content`, `align-items`, `align-self`, `gap`, `row-gap`, `column-gap` は対応済み） |
 | マルチカラム | `columns`, `column-count`, `column-width`, `column-rule`, `column-rule-width`, `column-rule-style`, `column-rule-color`, `column-span`, `column-fill` |
 
