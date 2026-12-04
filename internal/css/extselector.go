@@ -163,6 +163,9 @@ func parseExtSelector(s string) (extSelector, bool) {
 				break
 			}
 		}
+		if quote != 0 {
+			return sel, false
+		}
 		c, ok := parseExtCompound(s[start:i])
 		if !ok {
 			return sel, false

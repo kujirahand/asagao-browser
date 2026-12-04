@@ -57,3 +57,11 @@ func TestCompileSelectorExtended(t *testing.T) {
 		}
 	}
 }
+
+func TestCompileSelectorRejectsDanglingQuotedEscape(t *testing.T) {
+	for _, selector := range []string{`[data-value="unfinished\`, `[data-value='unfinished\`} {
+		if _, ok := CompileSelector(selector); ok {
+			t.Errorf("%q accepted", selector)
+		}
+	}
+}
