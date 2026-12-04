@@ -62,9 +62,10 @@ type Page struct {
 	// テストや検索のためで、描画には使いません。
 	Text string
 
-	items   []layout.Item
-	builder *builder
-	bands   map[int]*pageBand
+	items     []layout.Item
+	builder   *builder
+	bands     map[int]*pageBand
+	selection *PageText
 }
 
 const bandHeight = 256.0 // pt
@@ -909,11 +910,15 @@ func (b *builder) lineItem(ops *op.Ops, it layout.LineItem, bandTop, bandBottom 
 	}
 }
 
-func (b *builder) textItem(ops *op.Ops, it layout.TextItem) {
-	face := it.Face
-	if face == nil {
-		face = b.fonts.BaseFace(it.Bold, it.Italic)
+func (b *builder) textFace(it layout.TextItem) *text.Face {
+	if it.Face != nil {
+		return it.Face
 	}
+	return b.fonts.BaseFace(it.Bold, it.Italic)
+}
+
+func (b *builder) textItem(ops *op.Ops, it layout.TextItem) {
+	face := b.textFace(it)
 	if face == nil || !(it.Size > 0) {
 		return
 	}

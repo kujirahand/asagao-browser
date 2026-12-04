@@ -452,18 +452,21 @@ type browserState struct {
 	// Generic element pointer input (Issue #286): one pass-through
 	// pointer area per page, the element boxes to hit-test against,
 	// the press in progress, and the element keyboard input goes to.
-	elemAreas   []*elemArea
-	elemBoxes   []giobackend.ElementBox
-	press       *pressState
-	focusNode   *dom.Node
-	keyTag      int
-	jobsLaidOut int64
-	selects     []*selectWidget
-	open        *selectWidget // ドロップダウンが開いている select。無ければ nil
-	rows        []*optionRow  // 開いているドロップダウンの行
-	dismiss     *gesture.Click
-	toolbar     *toolbarState
-	scriptNavMu sync.Mutex
+	selection         textSelection
+	selectionReleases []selectionRelease
+	selectionClick    selectionClick
+	elemAreas         []*elemArea
+	elemBoxes         []giobackend.ElementBox
+	press             *pressState
+	focusNode         *dom.Node
+	keyTag            int
+	jobsLaidOut       int64
+	selects           []*selectWidget
+	open              *selectWidget // ドロップダウンが開いている select。無ければ nil
+	rows              []*optionRow  // 開いているドロップダウンの行
+	dismiss           *gesture.Click
+	toolbar           *toolbarState
+	scriptNavMu       sync.Mutex
 	// scriptNavReq is the latest navigation requested by a page script.
 	// A newer request supersedes an older one that has not run yet, as
 	// in a browser; it is consumed by the frame loop when no load is in
@@ -695,6 +698,8 @@ func (st *browserState) reloadTarget() (loc, frag string, idx int, ok bool) {
 // current document. Form state (st.checks) is keyed by DOM node and is
 // not touched, so it survives a re-layout.
 func (st *browserState) rebuild() {
+	st.selectionClick = selectionClick{}
+	st.selection = textSelection{}
 	st.byPage = map[int][]*linkClick{}
 	for _, c := range st.page.clicks {
 		st.byPage[c.page] = append(st.byPage[c.page], c)
@@ -788,7 +793,7 @@ func (st *browserState) updatePage(gtx layout.Context) {
 	// control would rebuild the page mid-gesture and eat the
 	// click. The relayout happens on the first frame after the
 	// release instead.
-	if st.press != nil {
+	if st.press != nil || st.selection.held {
 		return
 	}
 	if st.page.parsed != nil && st.page.parsed.Session.DirtyJobs() != st.jobsLaidOut {
@@ -1045,6 +1050,7 @@ func run(w *app.Window, first loadedPage) error {
 					st.closeSelect()
 					st.clipboard.cancelRead()
 					st.toolbar.closeMenu()
+					st.selection = textSelection{}
 				}
 			}
 			// 通常要素へのマウス配送と、スクリプトへのキー配送
@@ -1055,17 +1061,9 @@ func run(w *app.Window, first loadedPage) error {
 			// する。
 			st.frameActivated = map[*dom.Node]bool{}
 			st.pollElements(gtx)
-			st.pollKeys(gtx)
 			// リンククリック処理
 			for _, c := range st.page.clicks {
-				for {
-					ev, ok := c.click.Update(gtx.Source)
-					if !ok {
-						break
-					}
-					if ev.Kind != gesture.KindClick {
-						continue
-					}
+				for st.nextLinkClick(gtx, c) {
 					// preventDefault されてもリンクへのクリック自体は
 					// 起きているので、先に記録する（summary 内のリンクで
 					// 開閉してしまわないように）。
@@ -1217,6 +1215,9 @@ func run(w *app.Window, first loadedPage) error {
 			viewH := fullSize.Y - barPx - padPx
 			// スクロールバーのドラッグ・クリックを list.Layout より先に反映する (Issue #139)。
 			sb.poll(gtx, doc, &list.Position, winW, viewH, barPx, fullSize)
+			st.selection.followPointer(gtx, &list.Position, winW, viewH)
+			st.pollSelectionKeys(gtx)
+			st.pollKeys(gtx)
 			off := op.Offset(image.Pt(padPx, barPx+padPx)).Push(gtx.Ops)
 			gtx.Constraints = pageAreaConstraints(winW, viewH)
 			controls := op.Record(gtx.Ops)
@@ -1251,13 +1252,17 @@ func run(w *app.Window, first loadedPage) error {
 				st.layoutSelects(gtx, shaper, i, k, padPx, originY, textM)
 				// 汎用要素エリアは最後に登録する（最前面）。PassOp で
 				// 下の専用ターゲットにもイベントが届く。
-				st.layoutElemAreas(gtx, i)
+				st.layoutElemAreas(gtx, i, k)
 				s.Pop()
 				return layout.Dimensions{Size: image.Pt(winW, pageH+pageGap)}
 			})
 			controlOps := controls.Stop()
-			drawVisiblePages(gtx.Ops, doc, list.Position, dims.Size)
+			for i := list.Position.First; i < list.Position.First+list.Position.Count; i++ {
+				st.elemAreas[i].origin = pageOriginY(doc, list.Position.First, list.Position.Offset, i, winW)
+			}
+			drawVisiblePages(gtx.Ops, doc, list.Position, dims.Size, st.selection)
 			controlOps.Add(gtx.Ops)
+			st.keepSelectionTarget(gtx, list.Position, winW)
 			off.Pop()
 			sb.layout(gtx, doc, list.Position, winW, viewH, barPx, fullSize, bg)
 			st.layoutDropdown(gtx, shaper, lastK)
@@ -1279,18 +1284,20 @@ func pageAreaConstraints(winW, viewH int) layout.Constraints {
 	return layout.Exact(image.Pt(max(winW, 0), max(viewH, 0)))
 }
 
-func drawVisiblePages(ops *op.Ops, doc *giobackend.Document, pos layout.Position, viewport image.Point) {
+func drawVisiblePages(ops *op.Ops, doc *giobackend.Document, pos layout.Position, viewport image.Point, selection textSelection) {
 	if viewport.X <= 0 || viewport.Y <= 0 {
 		return
 	}
 	defer clip.Rect{Max: viewport}.Push(ops).Pop()
 	originY := -pos.Offset
-	for _, page := range doc.Pages[pos.First : pos.First+pos.Count] {
+	for i := pos.First; i < pos.First+pos.Count; i++ {
+		page := doc.Pages[i]
 		k := float32(viewport.X) / float32(page.Width)
 		offset := op.Offset(image.Pt(0, originY)).Push(ops)
 		scale := op.Affine(f32.Affine2D{}.Scale(f32.Pt(0, 0), f32.Pt(k, k))).Push(ops)
 		minY, maxY := visibleYRange(originY, viewport.Y, k)
 		page.Draw(ops, minY, maxY)
+		selection.draw(ops, i, minY, maxY)
 		scale.Pop()
 		offset.Pop()
 		originY += int(page.Height*float64(k)) + pageGap
