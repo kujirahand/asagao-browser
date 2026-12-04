@@ -109,7 +109,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		}
 		defer os.RemoveAll(tmp)
 		profileDir = tmp
-	} else if err := os.MkdirAll(profileDir, 0o755); err != nil {
+	} else if err := os.MkdirAll(profileDir, 0o700); err != nil {
 		fmt.Fprintf(stderr, "serve: %v\n", err)
 		return 1
 	}
@@ -134,7 +134,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	}
 	actualPort := fmt.Sprint(ln.Addr().(*net.TCPAddr).Port)
 	srv := newServer(token, *addr, actualPort, Version, factory)
-	httpSrv := &http.Server{Handler: srv}
+	httpSrv := &http.Server{Handler: srv, ReadHeaderTimeout: 10 * time.Second}
 
 	if !scripting.New().Enabled() {
 		fmt.Fprintln(stderr, "serve: note: this build has no JavaScript (pages render without running their scripts)")

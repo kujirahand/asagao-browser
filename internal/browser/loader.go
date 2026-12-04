@@ -41,7 +41,7 @@ func NewLoaderAt(stderr io.Writer, cookiePath, cacheDir string) *netload.Loader 
 	}
 	if p != "" {
 		if dir := filepath.Dir(p); dir != "" {
-			_ = os.MkdirAll(dir, 0o755)
+			_ = os.MkdirAll(dir, 0o700)
 		}
 		var err error
 		c, err = netload.NewPersistentClient(p)
@@ -62,7 +62,7 @@ func NewLoaderAt(stderr io.Writer, cookiePath, cacheDir string) *netload.Loader 
 		}
 	}
 	if dir != "" {
-		_ = os.MkdirAll(dir, 0o755)
+		_ = os.MkdirAll(dir, 0o700)
 		if err := netload.WithCache(c, dir); err != nil {
 			fmt.Fprintf(stderr, "http cache disabled: %v\n", err)
 		}

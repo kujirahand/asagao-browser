@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -375,5 +376,27 @@ console.log("all good");
 	}
 	if !strings.Contains(out.String(), "all good") {
 		t.Errorf("stdout = %q", out.String())
+	}
+}
+
+// The -profile directory holds cookies and Web Storage, so Run
+// creates it with 0o700 permissions (Issue #330).
+func TestRunProfileDirPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permission bits are not meaningful on Windows")
+	}
+	profile := filepath.Join(t.TempDir(), "nested", "profile")
+	script := writeScript(t, `console.log("hi");`)
+	var out, errb bytes.Buffer
+	code := runcmd.Run([]string{"-profile", profile, script}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, errb.String())
+	}
+	fi, err := os.Stat(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := fi.Mode().Perm(); perm != 0o700 {
+		t.Errorf("profile dir mode = %v, want 0700", perm)
 	}
 }

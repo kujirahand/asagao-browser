@@ -64,7 +64,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		}
 		defer os.RemoveAll(tmp)
 		profileDir = tmp
-	} else if err := os.MkdirAll(profileDir, 0o755); err != nil {
+	} else if err := os.MkdirAll(profileDir, 0o700); err != nil {
 		fmt.Fprintf(stderr, "run: %v\n", err)
 		return 1
 	}

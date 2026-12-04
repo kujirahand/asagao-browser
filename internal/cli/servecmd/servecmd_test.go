@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -659,5 +660,109 @@ func TestRunRefusesRemoteBind(t *testing.T) {
 	}
 	if !strings.Contains(errb.String(), "-allow-remote") {
 		t.Fatalf("refusal should name the override flag: %s", errb.String())
+	}
+}
+
+// Request bodies are capped with http.MaxBytesReader (Issue #330):
+// a command body over the cap fails as an invalid argument instead
+// of being decoded without limit.
+func TestServeRejectsOversizedBody(t *testing.T) {
+	saved := maxRequestBodySize
+	maxRequestBodySize = 128
+	defer func() { maxRequestBodySize = saved }()
+
+	base := startServer(t)
+	sid := newSession(t, base)
+	defer wd(t, http.MethodDelete, sessURL(base, sid, ""), testToken, nil)
+	longURL := "http://example.com/" + strings.Repeat("a", 256)
+	status, v := wd(t, http.MethodPost, sessURL(base, sid, "/url"), testToken, map[string]any{"url": longURL})
+	if status != http.StatusBadRequest {
+		t.Fatalf("oversized body: status %d value %v, want 400", status, v)
+	}
+}
+
+// The session capabilities body stays optional, but its read is
+// bounded too: an over-cap body does not break session creation.
+func TestNewSessionOversizedBodyStillCreates(t *testing.T) {
+	saved := maxRequestBodySize
+	maxRequestBodySize = 128
+	defer func() { maxRequestBodySize = saved }()
+
+	base := startServer(t)
+	body := `{"capabilities":{"alwaysMatch":{"browserName":"asagao","padding":"` + strings.Repeat("x", 512) + `"}}}`
+	status, resp := wdRaw(t, http.MethodPost, base+"/session", testToken, nil, json.RawMessage(body))
+	if status != http.StatusOK {
+		t.Fatalf("new session with oversized body: status %d, resp %s", status, resp)
+	}
+	var decoded struct {
+		Value struct {
+			SessionID string `json:"sessionId"`
+		} `json:"value"`
+	}
+	if err := json.Unmarshal(resp, &decoded); err != nil || decoded.Value.SessionID == "" {
+		t.Fatalf("new session response = %s (err %v)", resp, err)
+	}
+	defer wd(t, http.MethodDelete, sessURL(base, decoded.Value.SessionID, ""), testToken, nil)
+}
+
+// The -profile directory holds cookies and Web Storage, so Run
+// creates it with 0o700 permissions (Issue #330).
+func TestRunProfileDirPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permission bits are not meaningful on Windows")
+	}
+	profile := filepath.Join(t.TempDir(), "nested", "profile")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+
+	var out, errb bytes.Buffer
+	done := make(chan int, 1)
+	go func() {
+		done <- Run([]string{"-profile", profile, "-port", fmt.Sprint(port), "-token", testToken}, &out, &errb)
+	}()
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		// Poll directly: wdRaw would t.Fatal on the connection
+		// refusals that happen before the listener is up.
+		req, _ := http.NewRequest(http.MethodGet, base+"/status", nil)
+		req.Header.Set("Authorization", "Bearer "+testToken)
+		resp, err := http.DefaultClient.Do(req)
+		if err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("server did not come up; stderr: %s", errb.String())
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	fi, err := os.Stat(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := fi.Mode().Perm(); perm != 0o700 {
+		t.Errorf("profile dir mode = %v, want 0700", perm)
+	}
+	proc, err := os.FindProcess(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := proc.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("Run exit = %d, stderr: %s", code, errb.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not shut down on SIGINT")
 	}
 }
