@@ -9,16 +9,15 @@ import (
 
 // gridContent places items in DOM order, in equal-width columns and
 // content-sized rows. Each row is a pagination unit, as with flex rows.
-func (l *layouter) gridContent(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
+func (l *layouter) gridContent(n *dom.Node, st *css.Style, x, y, cw, height float64) float64 {
 	items := l.flexItems(n, st, x, y, cw)
 	if len(items) == 0 || l.err != nil {
 		return y
 	}
 	fs := st.FontSize.Value
 	colGap := max(st.ColumnGap.ResolveVP(l.vp, fs, css.RootFontSize, cw), 0)
-	// An auto-sized grid has an indefinite block size. A percentage
-	// row gap does not contribute to its intrinsic height.
-	rowGap := max(st.RowGap.ResolveVP(l.vp, fs, css.RootFontSize, 0), 0)
+	// The height is zero when the grid has no definite block size.
+	rowGap := max(st.RowGap.ResolveVP(l.vp, fs, css.RootFontSize, height), 0)
 	columns, minimum := 1, 0.0
 	if st.GridColumns.Repeat != "" {
 		minimum = max(st.GridColumns.Min.ResolveVP(l.vp, fs, css.RootFontSize, cw), 0)

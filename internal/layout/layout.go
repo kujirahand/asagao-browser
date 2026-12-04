@@ -661,7 +661,7 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	var legendSt *css.Style
 	var legendH, legendGapX, legendGapW float64
 	boxTop := top
-	if n.Tag == "fieldset" && !isFlexDisplay(st.Display) {
+	if n.Tag == "fieldset" && st.Display != "grid" && !isFlexDisplay(st.Display) {
 		if lg := firstLegendChild(n); lg != nil {
 			if lst := l.styles.Style(lg); lst.Display != "none" {
 				legend, legendSt = lg, lst
@@ -680,7 +680,8 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	}
 	var end float64
 	if st.Display == "grid" {
-		end = l.gridContent(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW)
+		height, _ := l.cbHeight(st, bm, heightOverride)
+		end = l.gridContent(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW, height)
 	} else if isFlexDisplay(st.Display) {
 		end = l.flexContent(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW, bm, heightOverride)
 	} else if legend != nil {

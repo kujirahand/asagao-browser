@@ -237,6 +237,9 @@ func (l *layouter) popPosCtx() {
 // block: the root context for position:fixed, the nearest positioned
 // ancestor otherwise. The element is laid out when that block closes.
 func (l *layouter) deferAbsolute(n *dom.Node, st *css.Style, staticX, staticY float64, fixed bool) {
+	if st.EmptyClip {
+		return
+	}
 	ctx := l.rootPosCtx()
 	if !fixed {
 		ctx = l.posStack[len(l.posStack)-1]
@@ -373,9 +376,6 @@ func (l *layouter) extractInlineAbsolutes(n *dom.Node, x, y float64) {
 // out with units suppressed and the float list cleared, and its extent
 // is recorded as a primitive range so continuous pages can grow to cover it.
 func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
-	if p.st.EmptyClip {
-		return
-	}
 	fs := p.st.FontSize.Value
 	bm := l.boxMetrics(p.st, ctx.w)
 
@@ -571,7 +571,7 @@ func (l *layouter) cbHeight(st *css.Style, bm boxm, heightOverride *float64) (fl
 		return max(h, 0), true
 	}
 	if st.Height != nil && !st.Height.HasPercent() {
-		return max(st.Height.Resolve(st.FontSize.Value, css.RootFontSize, 0), 0), true
+		return max(st.Height.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, 0), 0), true
 	}
 	return 0, false
 }

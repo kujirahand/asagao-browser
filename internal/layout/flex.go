@@ -66,9 +66,6 @@ func (l *layouter) flexContent(n *dom.Node, st *css.Style, x, y, cw float64, bm 
 	}
 	if st.FlexDirection == "column" || st.FlexDirection == "column-reverse" {
 		defH, hasH := l.cbHeight(st, bm, heightOverride)
-		if heightOverride == nil && hasH {
-			defH = max(st.Height.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, 0), 0)
-		}
 		return l.flexColumn(n, st, x, y, cw, defH, hasH)
 	}
 	// Items stay in DOM order even for row-reverse: flexPlaceLine
@@ -348,6 +345,7 @@ func flexLines(items []*flexItem, wrap string, cw, colGap float64) [][]*flexItem
 // they do between blocks. x, y is the container's content-box origin,
 // used as the static position of out-of-flow children.
 func (l *layouter) flexItems(n *dom.Node, st *css.Style, x, y, cw float64) []*flexItem {
+	grid := st.Display == "grid"
 	var items []*flexItem
 	var run []*dom.Node
 	flush := func() {
@@ -356,11 +354,13 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, x, y, cw float64) []*fl
 		}
 		if !isWhitespaceRun(run) {
 			it := &flexItem{run: run, st: st, shrink: 1}
-			var segs []seg
-			for _, c := range run {
-				l.collect(c, &segs)
+			if !grid {
+				var segs []seg
+				for _, c := range run {
+					l.collect(c, &segs)
+				}
+				it.minW, it.basis = l.inlineWidths(segs, cw)
 			}
-			it.minW, it.basis = l.inlineWidths(segs, cw)
 			items = append(items, it)
 		}
 		run = nil
@@ -386,17 +386,27 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, x, y, cw float64) []*fl
 			// have been placed as the container's sole flex item
 			// (the CSS Flexbox static-position rule); explicit
 			// insets are exact regardless.
-			sx, sy := l.flexStaticPosition(c, cs, st, x, y, cw)
+			if cs.EmptyClip {
+				continue
+			}
+			sx, sy := x, y
+			if !grid {
+				sx, sy = l.flexStaticPosition(c, cs, st, x, y, cw)
+			}
 			l.deferAbsolute(c, cs, sx, sy, cs.Position == "fixed")
 			continue
 		}
 		flush()
 		it := &flexItem{node: c, st: cs, grow: cs.FlexGrow, shrink: cs.FlexShrink}
-		it.bm = l.boxMetrics(cs, cw)
 		it.autoL = cs.MarginAuto[css.Left]
 		it.autoR = cs.MarginAuto[css.Right]
 		it.autoT = cs.MarginAuto[css.Top]
 		it.autoB = cs.MarginAuto[css.Bottom]
+		if grid {
+			items = append(items, it)
+			continue
+		}
+		it.bm = l.boxMetrics(cs, cw)
 		fs := cs.FontSize.Value
 		mn, mx := l.contentWidths(c, cs, cw)
 		it.minW = mn

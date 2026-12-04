@@ -54,3 +54,25 @@ func TestGridStretchAlignsFlexCardFooters(t *testing.T) {
 		t.Fatalf("footers should align across the row: %v", pos)
 	}
 }
+
+func TestGridPercentageRowGapUsesDefiniteHeight(t *testing.T) {
+	pages := layoutWithFonts(t, `<body style="margin:0">
+	<section style="display:grid;height:200px;row-gap:10%">
+		<div>A</div><div>B</div>
+	</section></body>`, Options{}, invoiceFonts(t))
+	pos := textPos(pages[0])
+	if gap := pos["B"][1] - pos["A"][1]; gap <= 15 {
+		t.Fatalf("row baselines should be separated by the 15pt gap plus line height: %v", pos)
+	}
+}
+
+func TestGridAbsoluteChildIgnoresFlexDirection(t *testing.T) {
+	pages := layoutWithFonts(t, `<body style="margin:0">
+	<section style="display:grid;position:relative;width:600px;flex-direction:row-reverse">
+		<div>A</div><span style="position:absolute">B</span>
+	</section></body>`, Options{}, invoiceFonts(t))
+	pos := textPos(pages[0])
+	if !flexNear(pos["A"][0], pos["B"][0]) {
+		t.Fatalf("absolute child should start at the grid origin: %v", pos)
+	}
+}

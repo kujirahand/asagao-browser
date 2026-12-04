@@ -378,7 +378,7 @@ Any property not listed here is ignored.
 | `flex-basis` | length, `auto`, `content` | The item's base size before flexing; `auto` uses the `width` or the content. Not inherited. |
 | `justify-content` | `flex-start`, `flex-end`, `center`, `space-between`, `space-around`, `space-evenly` | `start`/`left` read as `flex-start`, `end`/`right` as `flex-end`. Row direction only; auto margins absorb free space first. Not inherited. |
 | `align-items`, `align-self` | `stretch`, `flex-start`, `flex-end`, `center`, `baseline` | `baseline` reads as `flex-start`. `align-self: auto` uses the container's `align-items`. Not inherited. |
-| `gap`, `row-gap`, `column-gap` | length, `normal` | Spacing between flex items and flex lines, or between grid rows and columns. Not inherited. |
+| `gap`, `row-gap`, `column-gap` | length, `normal` | Spacing between flex items and flex lines, or between grid rows and columns. A percentage grid row gap uses the definite content height and otherwise resolves to zero. Not inherited. |
 | `font-size` | length, or `xx-small` `x-small` `small` `medium` `large` `x-large` `xx-large` `smaller` `larger` | Keywords: 9, 10, 13, 16, 18, 24, 32px; `smaller` = 0.8333em, `larger` = 1.2em. A unitless number or negative value is ignored. Inherited. |
 | `font-weight` | `bold`, `bolder`, `normal`, `lighter`, number | `bold`/`bolder` = 700, `normal`/`lighter` = 400. A number of 700 or more is drawn bold, otherwise regular. Inherited. |
 | `font-style` | `normal`, `italic`, `oblique` | Inherited. `oblique` uses the same face as `italic`. |

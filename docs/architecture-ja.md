@@ -99,7 +99,6 @@ Gio ブラウザはページの描画命令を 256 pt の帯ごとに記録・�
 - JavaScript
 - flex
 - 等幅の列に行方向へ順に配置する grid
-- grid
 - float
 - position
 
