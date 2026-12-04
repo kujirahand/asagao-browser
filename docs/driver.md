@@ -171,6 +171,28 @@ specific places:
   within the page load timeout; earlier versions warned and
   continued.
 
+## Watching the run (`-visible`)
+
+```sh
+asagao run -visible script.js
+```
+
+`-visible` opens a window that shows the page the script is driving,
+live. It needs the browser build (`asagao`); the CGO-free `gao`
+command has no window and exits with an error.
+
+- The window is observation only: clicks and typing inside the page
+  are not forwarded, so only the script can operate the page. You can
+  scroll it with the mouse wheel or the Up / Down / PageUp / PageDown /
+  Home / End keys.
+- Only the tab of the initial driver is shown. Tabs of additional
+  drivers made with `Builder` stay headless.
+- The window refreshes about twice a second and its title follows the
+  page title and URL.
+- Closing the window stops the run and the exit code is 1. When the
+  script finishes, the window closes and the script's exit code is
+  used.
+
 ## Notes and limits (stage 1)
 
 - Form values have a single source of truth: the DOM. Values the
