@@ -64,6 +64,8 @@ Layout maps link rectangles and ID and heading positions to pages. Rendering res
 
 Live values for editable text controls, checkboxes, radio buttons and options are stored on DOM nodes separately from their HTML defaults. Scripting, layout and form submission share that state. The viewer syncs edits before dispatching input events and reuses text editors across layout passes.
 
+Installed font families are indexed by face, including every readable face in a TrueType collection (TTC). Faces loaded from the same collection share the file data. Base-font selection still prefers a collection face whose name contains ` JP` and otherwise uses the first readable face.
+
 ## Scale (shrink / enlarge factor)
 
 With `Options.Scale` (`-scale` in the CLI) you can shrink or enlarge the whole content. It is the equivalent of wkhtmltopdf's zoom / smart shrinking and Chrome printToPDF's `scale`. Values of 0 or less are treated as 1.0.

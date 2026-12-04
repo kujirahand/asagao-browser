@@ -193,8 +193,44 @@ func loadFace(path string) (*Face, error) {
 	return f, nil
 }
 
+// loadAllFaces loads every parsable face of the font file at path, each with
+// its face number in Face.index. A single-face font yields one face.
+func loadAllFaces(path string) ([]*Face, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("text: read font %s: %w", path, err)
+	}
+	if len(data) < 4 || string(data[:4]) != "ttcf" {
+		f, err := ParseFace(data)
+		if err != nil {
+			return nil, fmt.Errorf("text: font %s: %w", path, err)
+		}
+		f.path = path
+		return []*Face{f}, nil
+	}
+	c, err := sfnt.ParseCollection(data)
+	if err != nil {
+		return nil, fmt.Errorf("text: font %s: parse collection: %w", path, err)
+	}
+	var faces []*Face
+	for i := 0; i < c.NumFonts(); i++ {
+		sf, err := c.Font(i)
+		if err != nil {
+			continue
+		}
+		f := newFace(sf, data, ttcOffset(data, i))
+		f.path, f.index = path, i
+		faces = append(faces, f)
+	}
+	if len(faces) == 0 {
+		return nil, fmt.Errorf("text: font %s: no parsable face in collection", path)
+	}
+	return faces, nil
+}
+
 // ParseFace parses TTF/OTF/TTC data. For collections it prefers a face
-// whose name contains " JP", else the first face.
+// whose name contains " JP", else the first face. That choice only serves
+// base-font selection; the font index records every face (see loadAllFaces).
 func ParseFace(data []byte) (*Face, error) {
 	if len(data) >= 4 && string(data[:4]) == "ttcf" {
 		c, err := sfnt.ParseCollection(data)
@@ -216,13 +252,17 @@ func ParseFace(data []byte) (*Face, error) {
 				first, firstIdx = sf, i
 			}
 			if hasJPName(sf) {
-				return newFace(sf, data, ttcOffset(data, i)), nil
+				f := newFace(sf, data, ttcOffset(data, i))
+				f.index = i
+				return f, nil
 			}
 		}
 		if first == nil {
 			return nil, fmt.Errorf("text: no parsable face in collection")
 		}
-		return newFace(first, data, ttcOffset(data, firstIdx)), nil
+		f := newFace(first, data, ttcOffset(data, firstIdx))
+		f.index = firstIdx
+		return f, nil
 	}
 	sf, err := sfnt.Parse(data)
 	if err != nil {

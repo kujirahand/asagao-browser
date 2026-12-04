@@ -34,17 +34,17 @@ func TestItalicFamilyResolution(t *testing.T) {
 			t.Errorf("%+v: got %v", tc, f)
 		}
 	}
-	fam := &family{regular: "r", bold: "b", italic: "i"}
-	if got := fam.path(true, true); got != "b" {
-		t.Errorf("bold italic fallback: %s", got)
+	fam := &family{regular: faceRef{path: "r"}, bold: faceRef{path: "b"}, italic: faceRef{path: "i"}}
+	if got := fam.path(true, true); got.path != "b" {
+		t.Errorf("bold italic fallback: %s", got.path)
 	}
-	fam.bold = ""
-	if got := fam.path(true, true); got != "r" {
-		t.Errorf("bold italic regular fallback: %s", got)
+	fam.bold = faceRef{}
+	if got := fam.path(true, true); got.path != "r" {
+		t.Errorf("bold italic regular fallback: %s", got.path)
 	}
-	fam.italic = ""
-	if got := fam.path(false, true); got != "r" {
-		t.Errorf("italic fallback: %s", got)
+	fam.italic = faceRef{}
+	if got := fam.path(false, true); got.path != "r" {
+		t.Errorf("italic fallback: %s", got.path)
 	}
 	for _, bad := range []int{0, 1} {
 		a, b := "", ""
@@ -79,7 +79,7 @@ func TestBaseItalicAutoResolution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fs := &FontSet{dirs: []string{dir}, faces: map[string]*Face{}, Regular: reg, Bold: bold,
+	fs := &FontSet{dirs: []string{dir}, Regular: reg, Bold: bold,
 		autoItalicFamily: strings.ToLower(reg.family)}
 	if fs.Italic != nil || fs.BoldItalic != nil {
 		t.Fatal("italic slots must be resolved lazily")
@@ -92,7 +92,7 @@ func TestBaseItalicAutoResolution(t *testing.T) {
 			t.Errorf("%+v: got %v", tc, f)
 		}
 	}
-	fs = &FontSet{dirs: []string{dir}, faces: map[string]*Face{}, Regular: reg, Bold: bold,
+	fs = &FontSet{dirs: []string{dir}, Regular: reg, Bold: bold,
 		autoItalicFamily: strings.ToLower(reg.family), explicitItalic: true}
 	if fs.Italic, err = loadFace(filepath.Join(dir, "bolditalic.ttf")); err != nil {
 		t.Fatal(err)
@@ -127,7 +127,7 @@ func TestItalicOnlyFamilyKeepsRegularCandidates(t *testing.T) {
 		t.Fatalf("index = %v, want one family", fs.index)
 	}
 	for key, fam := range fs.index {
-		if fam.regular == "" {
+		if fam.regular.path == "" {
 			t.Fatalf("italic-only family %q has no regular candidate", key)
 		}
 		if f := fs.FaceFor([]string{key}, false, false); f == nil || f == fs.Regular {
