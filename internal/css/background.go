@@ -10,6 +10,46 @@ const (
 	BgSizeLengths
 )
 
+// Background box kinds for Style.BackgroundClip and
+// Style.BackgroundOrigin (Issue #370 stage 3).
+const (
+	BgBoxBorder = iota
+	BgBoxPadding
+	BgBoxContent
+)
+
+// parseBgBox parses a background-clip / background-origin keyword.
+// background-clip: text is rejected: it needs glyph-shaped clipping in
+// every backend and is not supported.
+func parseBgBox(val string) (int, bool) {
+	switch strings.ToLower(strings.TrimSpace(val)) {
+	case "border-box":
+		return BgBoxBorder, true
+	case "padding-box":
+		return BgBoxPadding, true
+	case "content-box":
+		return BgBoxContent, true
+	}
+	return 0, false
+}
+
+func (s *Style) setBackgroundClip(val string) {
+	if b, ok := parseBgBox(val); ok {
+		s.BackgroundClip = b
+	}
+}
+
+func (s *Style) setBackgroundOrigin(val string) {
+	if b, ok := parseBgBox(val); ok {
+		s.BackgroundOrigin = b
+	}
+}
+
+func isBgBoxToken(t string) bool {
+	_, ok := parseBgBox(t)
+	return ok
+}
+
 // setBackgroundColor applies background-color. The value must be exactly
 // one color: a value with anything extra (red blue, red bogus) is invalid
 // as a whole and the declaration is dropped, leaving the color set by any
@@ -35,8 +75,9 @@ func (s *Style) setBackgroundColor(val string) {
 // applyBackground applies the background shorthand. It resets every
 // background longhand, then reads one layer (color, one url(), repeat,
 // position and size). A comma-separated list uses only the first layer.
-// Attachment and box keywords are skipped; the engine always behaves as
-// scroll / border-box clip / padding-box origin.
+// The attachment keyword is skipped (painting is always scroll); the
+// box keywords set background-origin and background-clip (one keyword
+// sets both, two set origin then clip).
 func (s *Style) applyBackground(val string) {
 	// An invalid shorthand is dropped whole, leaving earlier longhands alone.
 	if !backgroundValue(strings.ToLower(strings.TrimSpace(firstBgLayer(val)))) {
@@ -48,15 +89,16 @@ func (s *Style) applyBackground(val string) {
 	if len(size) > 0 && len(size) <= 2 {
 		s.setBackgroundSize(strings.Join(size, " "))
 	}
-	var pos, rep []string
+	var pos, rep, boxes []string
 	for _, t := range pre {
 		lt := strings.ToLower(t)
 		switch {
 		case lt == "none" || lt == "transparent":
 			// color and image are already at their initial values
-		case lt == "scroll" || lt == "fixed" || lt == "local" ||
-			lt == "border-box" || lt == "padding-box" || lt == "content-box":
-			// attachment, clip and origin are not applied
+		case isBgBoxToken(lt):
+			boxes = append(boxes, lt)
+		case lt == "scroll" || lt == "fixed" || lt == "local":
+			// attachment is not applied (always scroll)
 		case isRepeatToken(lt):
 			rep = append(rep, lt)
 		case isPosKeyword(lt) || isBgLength(t):
@@ -80,6 +122,19 @@ func (s *Style) applyBackground(val string) {
 					s.BackgroundColor = &c
 				}
 			}
+		}
+	}
+	// Box keywords: one sets both origin and clip, two set origin
+	// then clip, as in CSS Backgrounds 3.
+	if len(boxes) >= 1 {
+		if b, ok := parseBgBox(boxes[0]); ok {
+			s.BackgroundOrigin = b
+			s.BackgroundClip = b
+		}
+	}
+	if len(boxes) == 2 {
+		if b, ok := parseBgBox(boxes[1]); ok {
+			s.BackgroundClip = b
 		}
 	}
 	if len(rep) > 0 && len(rep) <= 2 {
@@ -441,13 +496,14 @@ func backgroundValue(v string) bool {
 			return false
 		}
 	}
-	var colors, urls, reps, poss int
+	var colors, urls, reps, poss, boxes int
 	var repTokens, posTokens []string
 	for _, t := range pre {
 		switch {
 		case t == "none" || t == "transparent":
-		case t == "scroll" || t == "fixed" || t == "local" ||
-			t == "border-box" || t == "padding-box" || t == "content-box":
+		case isBgBoxToken(t):
+			boxes++
+		case t == "scroll" || t == "fixed" || t == "local":
 		case isRepeatToken(t):
 			reps++
 			repTokens = append(repTokens, t)
@@ -467,7 +523,7 @@ func backgroundValue(v string) bool {
 			return false
 		}
 	}
-	if colors > 1 || urls > 1 || reps > 2 || poss > 2 {
+	if colors > 1 || urls > 1 || reps > 2 || poss > 2 || boxes > 2 {
 		return false
 	}
 	s := &Style{}

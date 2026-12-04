@@ -204,6 +204,79 @@ func (l *layouter) tableColWidths(n *dom.Node, fs, cw float64) (fixed, pct []flo
 	return fixed, pct
 }
 
+// colBg holds the background styles that paint one table column:
+// the colgroup layer first, then the col layer over it (the CSS table
+// painting order, Issue #370 stage 3). Either may be nil.
+type colBg struct {
+	group, col         *css.Style
+	groupNode, colNode *dom.Node
+}
+
+// tableColBackgrounds returns the per-column background layers of the
+// table's <colgroup> and <col> elements, in column order, following
+// the same span rules as tableColWidths.
+func (l *layouter) tableColBackgrounds(n *dom.Node) []colBg {
+	spanOf := func(node *dom.Node) int {
+		if v, err := strconv.Atoi(node.Attr["span"]); err == nil && v > 1 {
+			return min(v, maxTableCols)
+		}
+		return 1
+	}
+	var out []colBg
+	for _, c := range n.Children {
+		switch c.Tag {
+		case "col":
+			st := l.styles.Style(c)
+			for i, span := 0, spanOf(c); i < span; i++ {
+				out = append(out, colBg{col: st, colNode: c})
+			}
+		case "colgroup":
+			gst := l.styles.Style(c)
+			var cols []*dom.Node
+			for _, g := range c.Children {
+				if g.Tag == "col" {
+					cols = append(cols, g)
+				}
+			}
+			if len(cols) == 0 {
+				for i, span := 0, spanOf(c); i < span; i++ {
+					out = append(out, colBg{group: gst, groupNode: c})
+				}
+			} else {
+				for _, col := range cols {
+					st := l.styles.Style(col)
+					for i, span := 0, spanOf(col); i < span; i++ {
+						out = append(out, colBg{group: gst, groupNode: c, col: st, colNode: col})
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+// emitColumnBackgrounds paints the colgroup and col background colors
+// under one row segment, in that order. Painting per row segment
+// keeps the fills correct when a block is re-emitted for a repeated
+// thead or split across pages.
+func (l *layouter) emitColumnBackgrounds(colBgs []colBg, tx, y float64, colX []float64, h float64) {
+	for j, cb := range colBgs {
+		if j+1 >= len(colX) {
+			break
+		}
+		w := colX[j+1] - colX[j]
+		if !(w > 0) || !(h > 0) {
+			continue
+		}
+		if cb.group != nil && cb.group.BackgroundColor != nil {
+			l.emit(prim{kind: pFill, x: tx + colX[j], y: y, w: w, h: h, color: *cb.group.BackgroundColor, from: cb.groupNode})
+		}
+		if cb.col != nil && cb.col.BackgroundColor != nil {
+			l.emit(prim{kind: pFill, x: tx + colX[j], y: y, w: w, h: h, color: *cb.col.BackgroundColor, from: cb.colNode})
+		}
+	}
+}
+
 // table lays out a table box. Widths follow a simple algorithm: explicit
 // cell widths first, then the remaining columns get their max-content width
 // (surplus shared equally), shrinking towards min-content when space is short.
@@ -509,9 +582,11 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 		i = end
 	}
 	// anchors is false for repeated headings, so an id is emitted once.
+	colBgs := l.tableColBackgrounds(n)
 	emitBlock := func(blk block, y float64, anchors bool) {
 		pos := y
 		for i := blk.start; i < blk.end; i++ {
+			l.emitColumnBackgrounds(colBgs, tx, pos, colX, heights[i])
 			l.emitBackground(rows[i].n, rows[i].st, tx, pos, contentW, heights[i], boxm{}, [4]float64{}, [4]float64{})
 			pos += heights[i]
 		}
