@@ -58,6 +58,10 @@ type Page struct {
 	Links         []layout.Link
 	Labels        []layout.Link // <label> のテキスト部分（Node が label）。クリックで部品を操作する
 	Controls      []layout.Control
+	// Pins はこのページのピン留めサブツリー（position:fixed / sticky）
+	// のメタデータです（Issue #284）。ピン留めされた Item は帯キャッシュ
+	// には入らず、DrawPinned がスクロール位置に応じて描きます。
+	Pins []*layout.Pin
 	// Text は、このページの文字列（TextItem の Text）を描画順に連結したものです。
 	// テストや検索のためで、描画には使いません。
 	Text string
@@ -561,6 +565,7 @@ func (b *builder) record(p *layout.Page) (*Page, error) {
 		Links:    p.Links,
 		Labels:   p.Labels,
 		Controls: p.Controls,
+		Pins:     p.Pins,
 		Text:     txt.String(),
 		items:    items,
 		builder:  b,
@@ -616,6 +621,9 @@ func (p *Page) recordBand(idx int) *pageBand {
 	p.builder.fillRect(ops, 0, bandTop, p.Width, bandBottom-bandTop, p.builder.canvas)
 	skipClipDepth := 0
 	for _, it := range p.items {
+		if itemPin(it) != nil {
+			continue // pinned items are drawn by DrawPinned, not the band cache
+		}
 		if ci, ok := it.(layout.ClipItem); ok {
 			if ci.End {
 				if skipClipDepth > 0 {

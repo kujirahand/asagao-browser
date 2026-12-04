@@ -159,7 +159,7 @@ func (st *browserState) layoutControls(gtx layout.Context, sh *text.Shaper, page
 		if w.page != page {
 			continue
 		}
-		c := w.ctrl
+		c := st.pinShiftedControl(page, w.ctrl)
 		r := image.Rect(round(c.X), round(c.Y), round(c.X+c.W), round(c.Y+c.H))
 		// エンジンが描画に使ったフォントサイズをそのまま使う。
 		size := unit.Sp(c.FontSize)
@@ -360,7 +360,7 @@ func (st *browserState) layoutChecks(gtx layout.Context, page int) {
 		if c.page != page {
 			continue
 		}
-		ct := c.ctrl
+		ct := st.pinShiftedControl(page, c.ctrl)
 		r := image.Rect(round(ct.X), round(ct.Y), round(ct.X+ct.W), round(ct.Y+ct.H))
 		if st.checks.Checked(ct.Node) {
 			if ct.Kind == "checkbox" {
@@ -486,7 +486,7 @@ func (st *browserState) layoutButtons(gtx layout.Context, page int) {
 		if c.page != page {
 			continue
 		}
-		ct := c.ctrl
+		ct := st.pinShiftedControl(page, c.ctrl)
 		r := clip.Rect{
 			Min: image.Pt(round(ct.X), round(ct.Y)),
 			Max: image.Pt(round(ct.X+ct.W), round(ct.Y+ct.H)),
@@ -619,7 +619,7 @@ func (st *browserState) layoutSummaries(gtx layout.Context, page int) {
 		if c.page != page {
 			continue
 		}
-		ct := c.ctrl
+		ct := st.pinShiftedControl(page, c.ctrl)
 		r := image.Rect(round(ct.X), round(ct.Y), round(ct.X+ct.W), round(ct.Y+ct.H))
 		cs := clip.Rect(r).Push(gtx.Ops)
 		c.click.Add(gtx.Ops)
@@ -797,7 +797,7 @@ func (st *browserState) layoutLabels(gtx layout.Context, page int) {
 		if c.page != page {
 			continue
 		}
-		a := c.area
+		a := st.pinShiftedLink(page, c.area)
 		r := image.Rect(round(a.X), round(a.Y), round(a.X+a.W), round(a.Y+a.H))
 		cs := clip.Rect(r).Push(gtx.Ops)
 		c.click.Add(gtx.Ops)

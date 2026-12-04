@@ -431,6 +431,9 @@ type browserState struct {
 	clipboard       pageClipboard
 	page            loadedPage
 	byPage          map[int][]*linkClick
+	pinViews        []pinView
+	pinDoc          *giobackend.Document
+	pinMaps         []map[*dom.Node]*hlayout.Pin
 	hist            *nav.History
 	loading         bool
 	widgets         []*controlWidget
@@ -1215,6 +1218,7 @@ func run(w *app.Window, first loadedPage) error {
 			st.pollKeys(gtx)
 			off := op.Offset(image.Pt(padPx, barPx+padPx)).Push(gtx.Ops)
 			gtx.Constraints = pageAreaConstraints(winW, viewH)
+			st.updatePinViews(doc, list.Position.First, list.Position.Offset, winW, viewH)
 			controls := op.Record(gtx.Ops)
 			dims := list.Layout(gtx, len(doc.Pages), func(gtx layout.Context, i int) layout.Dimensions {
 				page := doc.Pages[i]
@@ -1226,7 +1230,7 @@ func run(w *app.Window, first loadedPage) error {
 				s := op.Affine(f32.Affine2D{}.Scale(f32.Pt(0, 0), f32.Pt(k, k))).Push(gtx.Ops)
 				listOriginY := pageOriginY(doc, list.Position.First, list.Position.Offset, i, winW)
 				for _, c := range st.byPage[i] {
-					l := c.link
+					l := st.pinShiftedLink(i, c.link)
 					r := clip.Rect{
 						Min: image.Pt(int(l.X), int(l.Y)),
 						Max: image.Pt(int(l.X+l.W+0.5), int(l.Y+l.H+0.5)),
@@ -1291,8 +1295,14 @@ func drawVisiblePages(ops *op.Ops, doc *giobackend.Document, pos layout.Position
 		offset := op.Offset(image.Pt(0, originY)).Push(ops)
 		scale := op.Affine(f32.Affine2D{}.Scale(f32.Pt(0, 0), f32.Pt(k, k))).Push(ops)
 		minY, maxY := visibleYRange(originY, viewport.Y, k)
+		// Pinned subtrees (Issue #284): negative z-index pins paint
+		// below the band content, the rest above it. Both passes use
+		// the page transform; DrawPinned positions them from the
+		// scroll state (minY is the viewport top in page points).
+		page.DrawPinned(ops, minY, maxY-minY, true)
 		page.Draw(ops, minY, maxY)
 		selection.draw(ops, i, minY, maxY)
+		page.DrawPinned(ops, minY, maxY-minY, false)
 		scale.Pop()
 		offset.Pop()
 		originY += int(page.Height*float64(k)) + pageGap

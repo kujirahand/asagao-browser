@@ -186,7 +186,7 @@ func (st *browserState) layoutSelects(gtx layout.Context, sh *text.Shaper, page 
 		if sw.page != page {
 			continue
 		}
-		c := sw.ctrl
+		c := st.pinShiftedControl(page, sw.ctrl)
 		sw.win = image.Rect(
 			originX+round(c.X*float64(k)), originY+round(c.Y*float64(k)),
 			originX+round((c.X+c.W)*float64(k)), originY+round((c.Y+c.H)*float64(k)))

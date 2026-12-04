@@ -163,7 +163,7 @@ func (st *browserState) layoutRanges(gtx layout.Context, page int) {
 		if w.page != page {
 			continue
 		}
-		ct := w.ctrl
+		ct := st.pinShiftedControl(page, w.ctrl)
 		r := image.Rect(round(ct.X), round(ct.Y), round(ct.X+ct.W), round(ct.Y+ct.H))
 		cs := clip.Rect(r).Push(gtx.Ops)
 		event.Op(gtx.Ops, w.drag)

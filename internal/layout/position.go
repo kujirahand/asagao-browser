@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"math"
 	"sort"
 
 	"github.com/kujirahand/asagao-browser/internal/css"
@@ -81,6 +82,112 @@ func (l *layouter) primIsFixed(p *prim) bool {
 		}
 	}
 	return false
+}
+
+// buildPins builds the Pin metadata of every position:fixed and
+// position:sticky block box, in flow coordinates (Issue #284). A
+// sticky element whose containing block was never recorded (its
+// parent is not a block box) gets no pin: it cannot be clamped, so
+// it is left unpinned rather than stuck wrongly.
+func (l *layouter) buildPins() map[*dom.Node]*Pin {
+	if len(l.boxes) == 0 {
+		return nil
+	}
+	byNode := make(map[*dom.Node]*boxEntry, len(l.boxes))
+	for i := range l.boxes {
+		byNode[l.boxes[i].node] = &l.boxes[i]
+	}
+	// Document order of every element, for Pin.Seq: positioned
+	// subtrees are laid out deferred (fixed ones last), so neither
+	// box order nor primitive order reflects tree order.
+	seq := map[*dom.Node]int{}
+	if l.docRoot != nil {
+		var walk func(n *dom.Node)
+		walk = func(n *dom.Node) {
+			seq[n] = len(seq)
+			for _, c := range n.Children {
+				walk(c)
+			}
+		}
+		walk(l.docRoot)
+	}
+	pins := map[*dom.Node]*Pin{}
+	for i := range l.boxes {
+		b := &l.boxes[i]
+		st := l.styles.Style(b.node)
+		if st == nil || (st.Position != "fixed" && st.Position != "sticky") {
+			continue
+		}
+		pin := &Pin{Node: b.node, X: b.bx, Y: b.by, W: b.bw, H: b.bh,
+			ZIndex: st.ZIndex, ZAuto: st.ZIndexAuto, Seq: seq[b.node]}
+		if st.Position == "fixed" {
+			pin.Kind = PinFixed
+			// The viewport position a fixed box keeps is its
+			// natural position at scroll 0: the viewer treats the
+			// page's top as the viewport top.
+			pin.VX = b.bx
+			pin.VY = b.by
+		} else {
+			pin.Kind = PinSticky
+			var cb *boxEntry
+			for anc := b.node.Parent; anc != nil; anc = anc.Parent {
+				if e, ok := byNode[anc]; ok {
+					cb = e
+					break
+				}
+			}
+			if cb == nil {
+				continue
+			}
+			pin.CBX, pin.CBY, pin.CBW, pin.CBH = cb.cx, cb.cy, cb.cw, cb.ch
+			fs := st.FontSize.Value
+			pin.Top, pin.Right, pin.Bottom, pin.Left = math.NaN(), math.NaN(), math.NaN(), math.NaN()
+			if v := st.Inset[css.Top]; v != nil {
+				pin.Top = v.ResolveVP(l.vp, fs, css.RootFontSize, cb.ch)
+			}
+			if v := st.Inset[css.Bottom]; v != nil {
+				pin.Bottom = v.ResolveVP(l.vp, fs, css.RootFontSize, cb.ch)
+			}
+			if v := st.Inset[css.Left]; v != nil {
+				pin.Left = v.ResolveVP(l.vp, fs, css.RootFontSize, cb.cw)
+			}
+			if v := st.Inset[css.Right]; v != nil {
+				pin.Right = v.ResolveVP(l.vp, fs, css.RootFontSize, cb.cw)
+			}
+		}
+		pins[b.node] = pin
+	}
+	if len(pins) == 0 {
+		return nil
+	}
+	return pins
+}
+
+// primPin returns the Pin governing the primitive: the OUTERMOST
+// pinned ancestor-or-self of its source node, or nil. A pinned
+// element inside another pinned subtree does not pin independently
+// — the whole subtree moves rigidly with the outer pin (so a sticky
+// box inside a fixed bar rides the bar instead of sticking on its
+// own, and an inner z-index cannot escape an outer negative
+// z-index layer).
+func primPin(pins map[*dom.Node]*Pin, p *prim) *Pin {
+	if len(pins) == 0 {
+		return nil
+	}
+	n := p.from
+	if n == nil {
+		n = p.node
+	}
+	var found *Pin
+	for m := n; m != nil; m = m.Parent {
+		if m.IsText() {
+			continue
+		}
+		if pin, ok := pins[m]; ok {
+			found = pin
+		}
+	}
+	return found
 }
 
 // posCtx is the containing block for absolutely positioned descendants:
@@ -396,6 +503,18 @@ func (l *layouter) shiftPrimRange(start, end int, dx, dy float64) {
 		if p.kind == pGradient {
 			p.gx += dx
 			p.gy += dy
+		}
+	}
+	// Box entries whose box emitted into the shifted range move
+	// with their drawing, so Pin metadata built from them stays in
+	// the same coordinates as the primitives.
+	for i := range l.boxes {
+		b := &l.boxes[i]
+		if b.primStart >= start && b.primStart < end {
+			b.bx += dx
+			b.by += dy
+			b.cx += dx
+			b.cy += dy
 		}
 	}
 }
