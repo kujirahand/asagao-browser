@@ -58,7 +58,7 @@ func TestCalcTerms(t *testing.T) {
 	if !ok || l.Calc == nil {
 		t.Fatalf("parse failed: %+v %v", l, ok)
 	}
-	want := CalcTerms{Pt: 7.5, Em: 2, Rem: -1, Pct: 25}
+	want := CalcTerms{Pt: 7.5, Em: 2, Rem: -1, Pct: 25, HasPct: true}
 	if *l.Calc != want {
 		t.Errorf("terms = %+v, want %+v", *l.Calc, want)
 	}
@@ -199,11 +199,16 @@ func TestCalcNegativeGuards(t *testing.T) {
 	}
 }
 
-func TestCalcNotInMediaQueryOrAttributes(t *testing.T) {
+// Since Issue #353, calc() IS accepted in media features (without a
+// percentage term); it is still rejected in HTML attributes.
+func TestCalcNotInAttributes(t *testing.T) {
 	for _, c := range []string{"min-width: calc(100px + 1px)", "max-width: calc(100px)", "width: calc(100px)"} {
-		if !parseMediaCond(c).bad {
-			t.Errorf("calc() accepted in media feature %q", c)
+		if parseMediaCond(c).bad {
+			t.Errorf("calc() rejected in media feature %q", c)
 		}
+	}
+	if !parseMediaCond("max-width: calc(100% - 10px)").bad {
+		t.Errorf("calc() with a percentage accepted in a media feature")
 	}
 	doc, styles := compute(t, `<table width="calc(10px + 5px)"><tr><td>x</td></tr></table>`)
 	if s := styles.Style(find(doc.Body, "table")); s.Width != nil {

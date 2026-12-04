@@ -84,7 +84,23 @@ func parseMediaQuery(s string) mediaQuery {
 			break
 		}
 		if s[0] == '(' {
-			end := strings.IndexByte(s, ')')
+			// Find the matching close paren: a condition may nest
+			// parentheses, as in (max-width: calc(1120px - 1px)).
+			depth, end := 0, -1
+			for i := 0; i < len(s); i++ {
+				switch s[i] {
+				case '(':
+					depth++
+				case ')':
+					depth--
+					if depth == 0 {
+						end = i
+					}
+				}
+				if end >= 0 {
+					break
+				}
+			}
 			if end < 0 {
 				q.conds = append(q.conds, mediaCond{bad: true})
 				break
@@ -165,23 +181,23 @@ func parseMediaCond(s string) mediaCond {
 	switch c.name {
 	case "min-width", "min-height":
 		c.name = strings.TrimPrefix(c.name, "min-")
-		l, ok := ParseLength(val)
-		if !ok || l.Unit == UnitPercent || l.Unit == UnitCalc { // calc() is not accepted in media features
+		l, ok := mediaLength(val)
+		if !ok {
 			c.bad = true
 			return c
 		}
 		c.lo = mediaPx(l)
 	case "max-width", "max-height":
 		c.name = strings.TrimPrefix(c.name, "max-")
-		l, ok := ParseLength(val)
-		if !ok || l.Unit == UnitPercent || l.Unit == UnitCalc { // calc() is not accepted in media features
+		l, ok := mediaLength(val)
+		if !ok {
 			c.bad = true
 			return c
 		}
 		c.hi = mediaPx(l)
 	case "width", "height":
-		l, ok := ParseLength(val)
-		if !ok || l.Unit == UnitPercent || l.Unit == UnitCalc { // calc() is not accepted in media features
+		l, ok := mediaLength(val)
+		if !ok {
 			c.bad = true
 			return c
 		}
@@ -232,8 +248,8 @@ func parseRangeCond(s string) mediaCond {
 	// bound applies "feature op value" (flip=false) or "value op feature"
 	// (flip=true) to the interval.
 	bound := func(op, valStr string, flip bool) bool {
-		l, ok := ParseLength(valStr)
-		if !ok || l.Unit == UnitPercent || l.Unit == UnitCalc { // calc() is not accepted in media features
+		l, ok := mediaLength(valStr)
+		if !ok {
 			return false
 		}
 		v := mediaPx(l)
@@ -359,3 +375,36 @@ func (m Media) matchCond(c mediaCond) bool {
 	return false
 }
 
+// mediaLength parses a media feature length. calc() and the math
+// functions are accepted as long as they carry no percentage term:
+// a media feature has no percentage base to resolve one against.
+// (MediaWiki's standard breakpoints are written in this form, e.g.
+// max-width: calc(1120px - 1px); Issue #353.)
+func mediaLength(val string) (Length, bool) {
+	l, ok := ParseLength(val)
+	if !ok || lengthHasPercent(l) {
+		return Length{}, false
+	}
+	return l, true
+}
+
+// lengthHasPercent reports whether l depends on a percentage,
+// looking into calc() terms and math function arguments.
+func lengthHasPercent(l Length) bool {
+	switch l.Unit {
+	case UnitPercent:
+		return true
+	case UnitCalc:
+		return l.Calc != nil && (l.Calc.Pct != 0 || l.Calc.HasPct)
+	case UnitMath:
+		if l.Fn == nil {
+			return false
+		}
+		for _, a := range l.Fn.Args {
+			if lengthHasPercent(a) {
+				return true
+			}
+		}
+	}
+	return false
+}

@@ -55,6 +55,11 @@ type MathFunc struct {
 type CalcTerms struct {
 	Pt, Em, Rem, Pct   float64
 	Vw, Vh, VMin, VMax float64
+	// HasPct records that a percentage term appeared at all, even
+	// one whose coefficient later cancels to zero: contexts that
+	// reject percentages outright (media features) test for the
+	// term's presence, not its value.
+	HasPct bool
 }
 
 var unitNames = map[string]Unit{
@@ -339,6 +344,7 @@ func (a calcVal) scale(k float64) calcVal {
 	return calcVal{isNum: a.isNum, n: a.n * k, t: CalcTerms{
 		Pt: a.t.Pt * k, Em: a.t.Em * k, Rem: a.t.Rem * k, Pct: a.t.Pct * k,
 		Vw: a.t.Vw * k, Vh: a.t.Vh * k, VMin: a.t.VMin * k, VMax: a.t.VMax * k,
+		HasPct: a.t.HasPct,
 	}}
 }
 
@@ -405,6 +411,7 @@ func (p *calcParser) expr() (calcVal, bool) {
 		a.t.Em += b.t.Em
 		a.t.Rem += b.t.Rem
 		a.t.Pct += b.t.Pct
+		a.t.HasPct = a.t.HasPct || b.t.HasPct
 		a.t.Vw += b.t.Vw
 		a.t.Vh += b.t.Vh
 		a.t.VMin += b.t.VMin
@@ -538,7 +545,7 @@ func (p *calcParser) number() (calcVal, bool) {
 	case "rem":
 		return calcVal{t: CalcTerms{Rem: v}}, true
 	case "%":
-		return calcVal{t: CalcTerms{Pct: v}}, true
+		return calcVal{t: CalcTerms{Pct: v, HasPct: true}}, true
 	case "pc":
 		return calcVal{t: CalcTerms{Pt: v * 12}}, true
 	}
