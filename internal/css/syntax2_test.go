@@ -138,7 +138,8 @@ func TestSyntax2ColorMix(t *testing.T) {
 	checkColor(t, "color-mix(in srgb, rgba(255, 0, 0, 0.5), blue)", 1.0/3, 0, 2.0/3, 0.75, 1e-9)
 	checkColor(t, "color-mix(in srgb, hsl(0 100% 50%), #0000ff)", 0.5, 0, 0.5, 1, 1e-9)
 	for _, bad := range []string{
-		"color-mix(in oklab, red, blue)",
+		"color-mix(in display-p3, red, blue)",
+		"color-mix(in lab longer hue, red, blue)",
 		"color-mix(red, blue)",
 		"color-mix(in srgb, red)",
 		"color-mix(in srgb, red 0%, blue 0%)",

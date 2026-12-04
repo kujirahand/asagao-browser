@@ -196,8 +196,81 @@ func parsePctOnly(s string) (float64, bool) {
 	return parseNumPct(s, 1)
 }
 
+// parseComponent parses one component of a color function in the
+// space's native units (the units components() returns): position i of
+// space sp, written as s. It is the per-position parser the absolute
+// syntaxes use, shared with relative colors.
+func parseComponent(sp colorSpaceID, i int, s string) (float64, bool) {
+	switch sp {
+	case spaceSRGB:
+		return parseRGBComponent(s)
+	case spaceHSL, spaceHWB:
+		if i == 0 {
+			return parseHue(s)
+		}
+		return parsePctOnly(s)
+	case spaceLab:
+		if i == 0 {
+			return parseNumPct(s, 100)
+		}
+		return parseNumPct(s, 125)
+	case spaceLCH:
+		switch i {
+		case 0:
+			return parseNumPct(s, 100)
+		case 1:
+			return parseNumPct(s, 150)
+		default:
+			return parseHue(s)
+		}
+	case spaceOklab:
+		if i == 0 {
+			return parseNumPct(s, 1)
+		}
+		return parseNumPct(s, 0.4)
+	case spaceOklch:
+		switch i {
+		case 0:
+			return parseNumPct(s, 1)
+		case 1:
+			return parseNumPct(s, 0.4)
+		default:
+			return parseHue(s)
+		}
+	}
+	return 0, false
+}
+
+// spaceForFunc maps a color function name to its component space.
+func spaceForFunc(name string) (colorSpaceID, bool) {
+	switch name {
+	case "rgb", "rgba":
+		return spaceSRGB, true
+	case "hsl", "hsla":
+		return spaceHSL, true
+	case "hwb":
+		return spaceHWB, true
+	case "lab":
+		return spaceLab, true
+	case "lch":
+		return spaceLCH, true
+	case "oklab":
+		return spaceOklab, true
+	case "oklch":
+		return spaceOklch, true
+	}
+	return 0, false
+}
+
 func parseColorFunc(name, inner string) (Color, bool) {
-	comp, alphaStr, hasAlpha, ok := colorArgs(inner, name == "hsl" || name == "hsla")
+	if isRelativeInner(inner) {
+		return parseRelativeColor(name, inner)
+	}
+	sp, ok := spaceForFunc(name)
+	if !ok || sp == spaceSRGB {
+		return Color{}, false
+	}
+	compStr, alphaStr, hasAlpha, ok := colorArgs(inner, name == "hsl" || name == "hsla")
 	if !ok {
 		return Color{}, false
 	}
@@ -207,88 +280,195 @@ func parseColorFunc(name, inner string) (Color, bool) {
 			return Color{}, false
 		}
 	}
-	var r, g, b float64
-	switch name {
-	case "hsl", "hsla":
-		h, ok1 := parseHue(comp[0])
-		s, ok2 := parsePctOnly(comp[1])
-		l, ok3 := parsePctOnly(comp[2])
-		if !ok1 || !ok2 || !ok3 {
+	var comp [3]float64
+	for i := 0; i < 3; i++ {
+		v, ok := parseComponent(sp, i, compStr[i])
+		if !ok {
 			return Color{}, false
 		}
-		r, g, b = hslToRGB(h, clamp01(s), clamp01(l))
-	case "hwb":
-		h, ok1 := parseHue(comp[0])
-		w, ok2 := parsePctOnly(comp[1])
-		bl, ok3 := parsePctOnly(comp[2])
-		if !ok1 || !ok2 || !ok3 {
-			return Color{}, false
-		}
-		w, bl = clamp01(w), clamp01(bl)
-		if w+bl >= 1 {
-			gray := w / (w + bl)
-			r, g, b = gray, gray, gray
-		} else {
-			r, g, b = hslToRGB(h, 1, 0.5)
-			k := 1 - w - bl
-			r, g, b = r*k+w, g*k+w, b*k+w
-		}
-	case "lab", "lch":
-		L, ok1 := parseNumPct(comp[0], 100)
-		if !ok1 {
-			return Color{}, false
-		}
-		// The lightness is clamped to [0, 100] before conversion; with a
-		// non-zero chroma this is not equivalent to clipping the result.
-		L = min(max(L, 0), 100)
-		var a, bb float64
-		if name == "lab" {
-			var ok2, ok3 bool
-			a, ok2 = parseNumPct(comp[1], 125)
-			bb, ok3 = parseNumPct(comp[2], 125)
-			if !ok2 || !ok3 {
-				return Color{}, false
-			}
-		} else {
-			c, ok2 := parseNumPct(comp[1], 150)
-			h, ok3 := parseHue(comp[2])
-			if !ok2 || !ok3 {
-				return Color{}, false
-			}
-			// A negative chroma is clamped to 0, not treated as the
-			// opposite hue.
-			c = max(c, 0)
-			a, bb = c*math.Cos(h*math.Pi/180), c*math.Sin(h*math.Pi/180)
-		}
-		r, g, b = labToSRGB(L, a, bb)
-	case "oklab", "oklch":
-		L, ok1 := parseNumPct(comp[0], 1)
-		if !ok1 {
-			return Color{}, false
-		}
-		L = clamp01(L)
-		var a, bb float64
-		if name == "oklab" {
-			var ok2, ok3 bool
-			a, ok2 = parseNumPct(comp[1], 0.4)
-			bb, ok3 = parseNumPct(comp[2], 0.4)
-			if !ok2 || !ok3 {
-				return Color{}, false
-			}
-		} else {
-			c, ok2 := parseNumPct(comp[1], 0.4)
-			h, ok3 := parseHue(comp[2])
-			if !ok2 || !ok3 {
-				return Color{}, false
-			}
-			c = max(c, 0)
-			a, bb = c*math.Cos(h*math.Pi/180), c*math.Sin(h*math.Pi/180)
-		}
-		r, g, b = oklabToSRGB(L, a, bb)
-	default:
+		comp[i] = v
+	}
+	return colorFromComponents(sp, comp, alpha), true
+}
+
+// isRelativeInner reports whether a color function's argument list
+// uses the relative syntax ("from <color> ...").
+func isRelativeInner(inner string) bool {
+	t := strings.TrimSpace(inner)
+	return t == "from" || strings.HasPrefix(t, "from ") || strings.HasPrefix(t, "from\t")
+}
+
+// parseRelativeColor parses the relative color syntax:
+// rgb(from <color> r g b / alpha) and its hsl / hwb / lab / lch /
+// oklab / oklch counterparts. The origin color is converted to the
+// function's space; each component is then a channel keyword (that
+// channel of the origin), a number, a percentage, none, or a calc().
+// Inside a calc(), channel keywords are substituted with the origin's
+// channel values in their natural scale (RGB channels as 0..255
+// numbers, saturation-like components as percentages, hues as degree
+// numbers, alpha as a 0..1 number) and the existing numeric calc
+// machinery evaluates the result; the calc parser has no variables of
+// its own, so this substitution is the whole extension. An omitted
+// alpha keeps the origin color's alpha.
+func parseRelativeColor(name, inner string) (Color, bool) {
+	sp, ok := spaceForFunc(name)
+	if !ok {
 		return Color{}, false
 	}
-	return Color{R: clamp01(r), G: clamp01(g), B: clamp01(b), A: alpha, HasAlpha: true}, true
+	toks := splitTokens(strings.TrimSpace(inner))
+	if len(toks) < 3 || toks[0] != "from" {
+		return Color{}, false
+	}
+	origin, ok := ParseColor(toks[1])
+	if !ok || origin.IsCurrentColor() {
+		return Color{}, false
+	}
+	compStr, alphaStr, hasAlpha, ok := colorArgs(strings.Join(toks[2:], " "), false)
+	if !ok {
+		return Color{}, false
+	}
+	originComp := origin.components(sp)
+	originAlpha := origin.Alpha()
+	names := sp.channelNames()
+	var comp [3]float64
+	for i := 0; i < 3; i++ {
+		tok := compStr[i]
+		if j := indexName(names, tok); j >= 0 {
+			comp[i] = originComp[j]
+			continue
+		}
+		v, ok := parseComponent(sp, i, substituteChannels(tok, sp, originComp, originAlpha))
+		if !ok {
+			return Color{}, false
+		}
+		comp[i] = v
+	}
+	alpha := originAlpha
+	if hasAlpha {
+		if alphaStr == "alpha" {
+			alpha = originAlpha
+		} else if v, ok := parseAlpha(substituteChannels(alphaStr, sp, originComp, originAlpha)); ok {
+			alpha = v
+		} else {
+			return Color{}, false
+		}
+	}
+	return colorFromComponents(sp, comp, alpha), true
+}
+
+func indexName(names [3]string, tok string) int {
+	for j, n := range names {
+		if tok == n {
+			return j
+		}
+	}
+	return -1
+}
+
+// substituteChannels replaces the channel keywords (and "alpha") in a
+// calc() component with the origin color's values, in the scale the
+// component parsers expect inside a calc(): see parseRelativeColor.
+// Non-calc components are returned unchanged.
+func substituteChannels(s string, sp colorSpaceID, comp [3]float64, alpha float64) string {
+	if !isCalcValue(s) {
+		return s
+	}
+	names := sp.channelNames()
+	repl := func(word string) (string, bool) {
+		if word == "alpha" {
+			return strconv.FormatFloat(alpha, 'f', -1, 64), true
+		}
+		j := indexName(names, word)
+		if j < 0 {
+			return "", false
+		}
+		v := comp[j]
+		switch {
+		case sp == spaceSRGB:
+			return strconv.FormatFloat(v*255, 'f', -1, 64), true
+		case (sp == spaceHSL || sp == spaceHWB) && j > 0:
+			return strconv.FormatFloat(v*100, 'f', -1, 64) + "%", true
+		default:
+			return strconv.FormatFloat(v, 'f', -1, 64), true
+		}
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		c := s[i]
+		if c >= 'a' && c <= 'z' {
+			j := i
+			for j < len(s) && s[j] >= 'a' && s[j] <= 'z' {
+				j++
+			}
+			if r, ok := repl(s[i:j]); ok {
+				b.WriteString(r)
+			} else {
+				b.WriteString(s[i:j])
+			}
+			i = j
+			continue
+		}
+		b.WriteByte(c)
+		i++
+	}
+	return b.String()
+}
+
+// parseColorSpace parses the inside of a color() function:
+// color(<space> <components> / <alpha>?). The predefined spaces are
+// converted to sRGB through XYZ D65 and clipped per channel, the same
+// policy as lab() / oklch(). Components are numbers or percentages
+// (100% = 1), with none reading as 0.
+func parseColorSpace(inner string) (Color, bool) {
+	inner = strings.TrimSpace(inner)
+	idx := strings.IndexAny(inner, " \t\n\r\f")
+	if idx < 0 {
+		return Color{}, false
+	}
+	spaceName, rest := inner[:idx], inner[idx+1:]
+	compStr, alphaStr, hasAlpha, ok := colorArgs(rest, false)
+	if !ok {
+		return Color{}, false
+	}
+	alpha := 1.0
+	if hasAlpha {
+		if alpha, ok = parseAlpha(alphaStr); !ok {
+			return Color{}, false
+		}
+	}
+	var comp [3]float64
+	for i := 0; i < 3; i++ {
+		v, ok := parseNumPct(compStr[i], 1)
+		if !ok {
+			return Color{}, false
+		}
+		comp[i] = v
+	}
+	switch spaceName {
+	case "srgb":
+		return colorFromComponents(spaceSRGB, comp, alpha), true
+	case "srgb-linear":
+		return colorFromComponents(spaceSRGBLinear, comp, alpha), true
+	case "display-p3":
+		lin := [3]float64{gammaDecode(comp[0]), gammaDecode(comp[1]), gammaDecode(comp[2])}
+		return colorFromXYZ(linearP3ToXYZ.mul(lin), alpha), true
+	case "display-p3-linear":
+		return colorFromXYZ(linearP3ToXYZ.mul(comp), alpha), true
+	case "a98-rgb":
+		lin := [3]float64{a98Decode(comp[0]), a98Decode(comp[1]), a98Decode(comp[2])}
+		return colorFromXYZ(linearA98ToXYZ.mul(lin), alpha), true
+	case "prophoto-rgb":
+		lin := [3]float64{proPhotoDecode(comp[0]), proPhotoDecode(comp[1]), proPhotoDecode(comp[2])}
+		return colorFromXYZ(linearProPhotoToXYZ.mul(lin), alpha), true
+	case "rec2020":
+		lin := [3]float64{rec2020Decode(comp[0]), rec2020Decode(comp[1]), rec2020Decode(comp[2])}
+		return colorFromXYZ(linearRec2020ToXYZ.mul(lin), alpha), true
+	case "xyz", "xyz-d65":
+		return colorFromXYZ(comp, alpha), true
+	case "xyz-d50":
+		return colorFromXYZ(bradfordD50ToD65.mul(comp), alpha), true
+	}
+	return Color{}, false
 }
 
 // hslToRGB converts hue (degrees), saturation and lightness (0..1).
@@ -400,22 +580,107 @@ func labToSRGB(L, a, b float64) (float64, float64, float64) {
 	return gammaEncode(r), gammaEncode(g), gammaEncode(bl)
 }
 
-// parseColorMix parses the inside of color-mix(): "in srgb, <color> <pct>?,
-// <color> <pct>?". Only the srgb and srgb-linear interpolation spaces are
-// supported. Percentages are normalized as in CSS Color 5: when both are
-// omitted they are 50/50, when one is omitted it is the remainder, when
-// they do not sum to 100% they are scaled to, and a sum below 100% scales
-// the result's alpha.
+// adjustHue unwraps two hues (degrees) for interpolation by the
+// given method, following CSS Color 5: the result endpoints may lie
+// outside [0, 360); the interpolated value is normalized later.
+// Identical hues are left alone even for "longer" (the interpolated
+// hue must stay that hue).
+func adjustHue(h1, h2 float64, method string) (float64, float64) {
+	h1, h2 = normHue(h1), normHue(h2)
+	switch method {
+	case "shorter":
+		if h2-h1 > 180 {
+			h1 += 360
+		} else if h1-h2 > 180 {
+			h2 += 360
+		}
+	case "longer":
+		if d := h2 - h1; d > 0 && d < 180 {
+			h1 += 360
+		} else if d < 0 && d > -180 {
+			h2 += 360
+		}
+	case "increasing":
+		if h2 < h1 {
+			h2 += 360
+		}
+	case "decreasing":
+		if h1 < h2 {
+			h1 += 360
+		}
+	}
+	return h1, h2
+}
+
+// hueIsPowerless reports whether a polar space's hue carries no
+// information for the given components (CSS Color 5: the hue of an
+// achromatic color): hsl with zero saturation, hwb whose whiteness
+// and blackness sum to the whole, lch / oklch with zero chroma.
+func hueIsPowerless(sp colorSpaceID, comp [3]float64) bool {
+	switch sp {
+	case spaceHSL:
+		return comp[1] == 0
+	case spaceHWB:
+		return comp[1]+comp[2] >= 1
+	case spaceLCH, spaceOklch:
+		return comp[1] == 0
+	}
+	return false
+}
+
+// parseColorMix parses the inside of color-mix():
+// "in <space> [<method> hue], <color> <pct>?, <color> <pct>?".
+// Percentages are normalized as in CSS Color 5: when both are
+// omitted they are 50/50, when one is omitted it is the remainder,
+// when they do not sum to 100% they are scaled to, and a sum below
+// 100% scales the result's alpha. Non-hue components are interpolated
+// premultiplied by alpha; the hue of a polar space is interpolated
+// directly (never premultiplied), after applying the hue method and
+// the powerless-hue rules.
 func parseColorMix(inner string) (Color, bool) {
 	parts := splitTopLevel(inner, ',')
 	if len(parts) != 3 {
 		return Color{}, false
 	}
 	head := strings.Fields(parts[0])
-	if len(head) != 2 || head[0] != "in" || (head[1] != "srgb" && head[1] != "srgb-linear") {
+	if len(head) < 2 || head[0] != "in" {
 		return Color{}, false
 	}
-	linear := head[1] == "srgb-linear"
+	var sp colorSpaceID
+	switch head[1] {
+	case "srgb":
+		sp = spaceSRGB
+	case "srgb-linear":
+		sp = spaceSRGBLinear
+	case "hsl":
+		sp = spaceHSL
+	case "hwb":
+		sp = spaceHWB
+	case "lab":
+		sp = spaceLab
+	case "lch":
+		sp = spaceLCH
+	case "oklab":
+		sp = spaceOklab
+	case "oklch":
+		sp = spaceOklch
+	default:
+		return Color{}, false
+	}
+	method := "shorter"
+	if len(head) == 4 {
+		if head[3] != "hue" || sp.hueIndex() < 0 {
+			return Color{}, false
+		}
+		switch head[2] {
+		case "shorter", "longer", "increasing", "decreasing":
+			method = head[2]
+		default:
+			return Color{}, false
+		}
+	} else if len(head) != 2 {
+		return Color{}, false
+	}
 	var cols [2]Color
 	var pcts [2]float64
 	var have [2]bool
@@ -457,23 +722,29 @@ func parseColorMix(inner string) (Color, bool) {
 	}
 	a0, a1 := cols[0].Alpha(), cols[1].Alpha()
 	alpha := a0*w0 + a1*w1
-	chans := func(c Color) [3]float64 {
-		if linear {
-			return [3]float64{gammaDecode(c.R), gammaDecode(c.G), gammaDecode(c.B)}
+	c0, c1 := cols[0].components(sp), cols[1].components(sp)
+	hi := sp.hueIndex()
+	if hi >= 0 {
+		p0, p1 := hueIsPowerless(sp, c0), hueIsPowerless(sp, c1)
+		switch {
+		case p0 && p1:
+			c0[hi], c1[hi] = 0, 0
+		case p0:
+			c0[hi] = c1[hi]
+		case p1:
+			c1[hi] = c0[hi]
 		}
-		return [3]float64{c.R, c.G, c.B}
+		c0[hi], c1[hi] = adjustHue(c0[hi], c1[hi], method)
 	}
-	c0, c1 := chans(cols[0]), chans(cols[1])
 	var out [3]float64
-	if alpha > 0 {
-		for k := 0; k < 3; k++ {
+	for k := 0; k < 3; k++ {
+		if k == hi {
+			out[k] = c0[k]*w0 + c1[k]*w1
+		} else if alpha > 0 {
 			out[k] = (c0[k]*a0*w0 + c1[k]*a1*w1) / alpha
-			if linear {
-				out[k] = gammaEncode(out[k])
-			}
 		}
 	}
-	return Color{R: clamp01(out[0]), G: clamp01(out[1]), B: clamp01(out[2]), A: alpha * alphaScale, HasAlpha: true}, true
+	return colorFromComponents(sp, out, alpha*alphaScale), true
 }
 
 // evalColorCalc evaluates a calc() / min() / max() / clamp() used as a

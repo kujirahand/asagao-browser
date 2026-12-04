@@ -686,10 +686,12 @@ var namedColors = func() map[string]Color {
 
 // ParseColor parses a named color, a system color, currentColor,
 // #rgb/#rgba/#rrggbb/#rrggbbaa, rgb()/rgba(), hsl()/hsla(), hwb(), lab(),
-// lch(), oklab(), oklch(), color-mix(in srgb, ...) and light-dark().
-// An omitted alpha is opaque. In rgb()/rgba() the alpha is a 0..1 number
-// or a percentage; RGB components are 0..255 or percentages. Wide-gamut
-// results are clipped to sRGB.
+// lch(), oklab(), oklch(), color-mix(), light-dark(), color() with a
+// predefined color space, and the relative color syntax
+// (rgb(from <color> ...) and friends). An omitted alpha is opaque.
+// In rgb()/rgba() the alpha is a 0..1 number or a percentage; RGB
+// components are 0..255 or percentages. Wide-gamut results are
+// clipped to sRGB.
 func ParseColor(s string) (Color, bool) {
 	s = strings.ToLower(strings.TrimSpace(s))
 	if c, ok := namedColors[s]; ok {
@@ -710,6 +712,9 @@ func ParseColor(s string) (Color, bool) {
 	if strings.HasPrefix(s, "color-mix(") && strings.HasSuffix(s, ")") {
 		return parseColorMix(s[len("color-mix(") : len(s)-1])
 	}
+	if strings.HasPrefix(s, "color(") && strings.HasSuffix(s, ")") {
+		return parseColorSpace(s[len("color(") : len(s)-1])
+	}
 	if i := strings.IndexByte(s, '('); i > 0 && strings.HasSuffix(s, ")") {
 		switch s[:i] {
 		case "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch":
@@ -722,6 +727,9 @@ func ParseColor(s string) (Color, bool) {
 			return Color{}, false
 		}
 		inner := s[open+1 : len(s)-1]
+		if isRelativeInner(inner) {
+			return parseRelativeColor("rgb", inner)
+		}
 		compStr, alphaStr, hasAlpha, ok := colorArgs(inner, true)
 		if !ok {
 			return Color{}, false
