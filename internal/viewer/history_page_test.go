@@ -68,6 +68,27 @@ func TestHistoryLocalFileLink(t *testing.T) {
 	}
 }
 
+func TestHistoryWindowsFileURLs(t *testing.T) {
+	if filepath.Separator != '\\' {
+		t.Skip("Windows paths")
+	}
+	lp := loadedPage{loc: historyPageLoc}
+	for _, tc := range []struct{ path, href string }{
+		{"C:\\a b#%.html", "file:///C:/a%20b%23%25.html"},
+		{"\\\\server\\share\\a b.html", "file://server/share/a%20b.html"},
+		{"\\\\?\\C:\\a b.html", "file:////%3F/C:/a%20b.html"},
+	} {
+		href := historyFileURL(tc.path, "")
+		if href != tc.href {
+			t.Errorf("historyFileURL(%q) = %q, want %q", tc.path, href, tc.href)
+		}
+		loc, frag, ok := lp.resolveLink(href)
+		if !ok || loc != tc.path || frag != "" {
+			t.Errorf("resolveLink(%q) = (%q, %q, %t), want (%q, %q, true)", href, loc, frag, ok, tc.path, "")
+		}
+	}
+}
+
 func TestHistoryPageEmpty(t *testing.T) {
 	got := historyPageHTML(nil, -1)
 	if !strings.Contains(got, historyPageText().empty) {

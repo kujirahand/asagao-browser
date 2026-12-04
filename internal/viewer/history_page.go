@@ -24,6 +24,8 @@ func historyFileURL(path, frag string) string {
 	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path), Fragment: frag}
 	volume := filepath.ToSlash(filepath.VolumeName(path))
 	switch {
+	case strings.HasPrefix(volume, "//?/"), strings.HasPrefix(volume, "//./"):
+		// Keep the device namespace in the escaped path.
 	case strings.HasPrefix(volume, "//"):
 		host, tail, _ := strings.Cut(u.Path[2:], "/")
 		u.Host, u.Path = host, "/"+tail
