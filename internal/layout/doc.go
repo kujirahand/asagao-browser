@@ -112,14 +112,16 @@ type ItemSource struct {
 
 // TextItem draws Text with its baseline starting at (X, Y).
 type TextItem struct {
-	Text      string
-	X, Y      float64
-	Size      float64
-	Bold      bool
-	Italic    bool
-	Face      *text.Face // resolved font; nil means the base face chosen by Bold and Italic
-	Color     css.Color
-	Underline bool
+	Unselectable bool
+	Selection    css.SelectionStyle
+	Text         string
+	X, Y         float64
+	Size         float64
+	Bold         bool
+	Italic       bool
+	Face         *text.Face // resolved font; nil means the base face chosen by Bold and Italic
+	Color        css.Color
+	Underline    bool
 	// LineThrough draws a strikethrough line across the text.
 	LineThrough bool
 	// Control is the form control this text is the label or content of;

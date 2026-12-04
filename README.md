@@ -32,6 +32,10 @@ Working:
 - Vector rendering: text is drawn from glyph outlines, so pages stay
   crisp at any window size
 - Mouse-wheel scrolling
+- Drag to select page text and copy it as plain text with Ctrl+C or Cmd+C.
+  Double-click to select a word, triple-click to select a line, or press
+  Ctrl+A or Cmd+A to select the page text. Drag near the viewport edge to
+  scroll while selecting. Press Esc or click a blank area to clear the selection.
 - Clickable links: links navigate to the target page (local or web),
   in-page `#fragment` links jump to their target, and Alt+Left goes
   back in history

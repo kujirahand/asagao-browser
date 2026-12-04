@@ -208,6 +208,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		c.Page.merge(pg)
 	}
 	c.FontFaces = st.fontFaces
+	selection := selectionRules(author)
 	root := defaultStyle()
 	root.vp = c.viewport
 	root.finish()
@@ -430,7 +431,13 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 				}
 			}
 		}
+		if s.UserSelect == "auto" && parent.UserSelect == "none" {
+			s.UserSelect = "none"
+		}
 		s.resolveCurrentColor(parent.Color)
+		if len(selection) > 0 {
+			s.Selection = computeSelection(selection, n, s, parent.Selection)
+		}
 		s.finish()
 		c.styles[n] = s
 		if len(nodeOrigins) > 0 {

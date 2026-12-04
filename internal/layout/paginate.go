@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"github.com/kujirahand/asagao-browser/internal/css"
 	"sort"
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
@@ -179,7 +180,14 @@ func (l *layouter) paginate(bottom float64) []*Page {
 			}
 		case pText:
 			k := pageOf(p.y)
+			var unselectable bool
+			var selection css.SelectionStyle
+			if p.from != nil {
+				style := l.styles.Style(p.from)
+				unselectable, selection = style.UserSelect == "none", style.Selection
+			}
 			pages[k].Items = append(pages[k].Items, TextItem{Text: p.text, X: p.x, Y: p.y + off(k), Size: p.size,
+				Unselectable: unselectable, Selection: selection,
 				Bold: p.bold, Italic: p.italic, Face: p.face, Color: p.color, Underline: p.underline, LineThrough: p.strike, Control: p.node, Source: src})
 		case pImage:
 			k := pageOf(p.y)

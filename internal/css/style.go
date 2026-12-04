@@ -19,6 +19,8 @@ const (
 // Style is the computed style of a node. FontSize is always in points
 // (UnitPT); other lengths are kept unresolved so layout can resolve them.
 type Style struct {
+	UserSelect string // computed used value: auto, text or none
+	Selection  SelectionStyle
 	// vp is the viewport this style's document was computed against;
 	// the cascade-internal resolutions (font-size, line-height) use
 	// it. The zero value means DefaultViewport.
@@ -139,16 +141,16 @@ func (s *Style) Italic() bool { return s.FontStyle == "italic" || s.FontStyle ==
 
 func defaultStyle() *Style {
 	s := &Style{
-		Display:        "inline",
-		Position:       "static",
-		ZIndexAuto:     true,
-		Float:          "none",
-		Clear:          "none",
-		FontSize:       Length{Value: RootFontSize, Unit: UnitPT},
-		FontWeight:     400,
-		FontStyle:      "normal",
-		TextAlign:      "left",
-		TextDecoration: "none",
+		Display:           "inline",
+		Position:          "static",
+		ZIndexAuto:        true,
+		Float:             "none",
+		Clear:             "none",
+		FontSize:          Length{Value: RootFontSize, Unit: UnitPT},
+		FontWeight:        400,
+		FontStyle:         "normal",
+		TextAlign:         "left",
+		TextDecoration:    "none",
 		FlexDirection:     "row",
 		FlexWrap:          "nowrap",
 		JustifyContent:    "flex-start",
@@ -196,6 +198,10 @@ func inheritFrom(p *Style) *Style {
 	s.Color = p.Color
 	s.TextAlign = p.TextAlign
 	s.TextDecoration = p.TextDecoration
+	s.Selection = p.Selection
+	if p.UserSelect == "none" {
+		s.UserSelect = p.UserSelect
+	}
 	s.LineHeight = p.LineHeight
 	s.LineHeightPt = p.LineHeightPt
 	s.ListStyleType = p.ListStyleType
@@ -425,6 +431,11 @@ var cornerProps = map[string]int{
 func (s *Style) apply(prop, val string, parentFontSize float64) {
 	lv := strings.ToLower(val)
 	switch prop {
+	case "user-select":
+		switch lv {
+		case "auto", "none", "text":
+			s.UserSelect = lv
+		}
 	case "display":
 		s.Display = lv
 	case "position":
@@ -936,6 +947,8 @@ func inheritedProp(prop string) bool {
 // was invalid at computed-value time.
 func (s *Style) copyLonghand(src *Style, prop string) {
 	switch prop {
+	case "user-select":
+		s.UserSelect = src.UserSelect
 	case "display":
 		s.Display = src.Display
 	case "position":

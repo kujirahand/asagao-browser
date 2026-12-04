@@ -34,7 +34,16 @@ When styles are computed, `size` and `margin` from an unnamed `@page` rule are k
 
 After layout, headers and footers are added to each page using the final count after empty pages are removed, and shared by PDF and PNG rendering. Their placement and size remain in physical points regardless of `Scale`.
 
-The Gio browser records and caches page drawing operations in 256 pt bands. Each frame draws only bands intersecting the viewport at the final scroll position, then draws interactive controls over the page content.
+The Gio browser records and caches page drawing operations in 256 pt bands. Each frame draws only bands intersecting the viewport at the final scroll position, then draws the text selection highlight and interactive controls over the page content.
+
+The viewer uses the same page coordinate system for link hit testing and
+text selection. A range can span multiple layout pages, with the viewport
+scrolling when a drag approaches its edge. The selection indexes rendered text runs in
+visual line order and uses the renderer’s glyph advances for rune offsets.
+Rendered form control values have their own interaction. The viewer keeps
+the highlight outside the band cache, and rebuilding the layout clears
+the selection. Layout items carry the computed selection eligibility and
+colors used by the overlay.
 
 ## Package responsibilities
 

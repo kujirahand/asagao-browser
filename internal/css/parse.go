@@ -281,7 +281,7 @@ func parseSheetState(s string, w *warn.Collector, env *Media, baseLine int, st *
 			}
 			if sel.pseudoElem != "" {
 				pseudo = true
-				if w != nil {
+				if w != nil && sel.pseudoElem != "selection" {
 					w.Add("css-pseudo-element", sel.pseudoElem, "pseudo-element is parsed but not rendered: "+strings.TrimSpace(part))
 				}
 			}
