@@ -87,6 +87,8 @@ type gojaSession struct {
 	writeStreams map[*goja.Object]*writableStreamState
 	rsProto      *goja.Object
 	wsProto      *goja.Object
+	mqls         []*mediaQueryList
+	mqlProto     *goja.Object
 	signals      map[*goja.Object]*abortSignalState
 	sigProto     *goja.Object
 	formDatas    map[*goja.Object]*formDataState
@@ -225,6 +227,7 @@ func (s *gojaSession) install() {
 	})
 	s.installCanvas()
 	s.installEvents()
+	s.installMatchMedia()
 	s.installDialogs()
 	s.addEventMethods(s.b.doc, s.docNode)
 	s.addDispatchMethods(s.b.doc, s.docNode)
@@ -811,7 +814,12 @@ func (s *gojaSession) setViewport(w, h float64) {
 		s.viewW, s.viewH = w, h
 		s.applyViewport()
 		if s.initialRan {
-			s.runJob(func() { s.fireWindowEvent("resize", nil) })
+			s.runJob(func() {
+				s.fireWindowEvent("resize", nil)
+				s.fireMediaChanges()
+			})
+		} else {
+			s.syncMediaMatches()
 		}
 	})
 }

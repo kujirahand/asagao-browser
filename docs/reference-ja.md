@@ -83,7 +83,7 @@
 - GUI ビューア: 種別 `screen`、ウィンドウのページ領域の CSS px（1 dp を 1 CSS px とし、幅は最低 320px）。ウィンドウの大きさが変わるとページを組み直します（Issue #347）。
 - フレーム文書: 連続レイアウトでは `screen`、それ以外は `print` で、大きさはフレームのセル。
 
-対応するクエリ構文は、メディア種別（`screen`・`print`・`all` と、不明な種別＝`not` の下でだけ一致）、`only` と `not` の前置、`and` の連結、カンマ区切りのリスト、特徴 `width`・`min-width`・`max-width`・`height`・`min-height`・`max-height`・`orientation` で、Media Queries 4 の範囲形式 `(width >= 600px)` や `(400px <= width <= 800px)` も含みます（範囲形式は width のみ。height 系の特徴は高さが分かっているときだけ一致します）。`em` と `rem` の長さは初期フォントサイズ 16px で解釈します。長さには `calc()`・`min()`・`max()`・`clamp()` も使えます。ただしパーセント項を含むものは除きます（メディア特徴にはパーセントの基準がありません）。MediaWiki のブレークポイント `calc(1120px - 1px)` はこの形で評価されます。それ以外の特徴（height の範囲形式を含む）は、そのクエリを決して一致させません（不明な特徴に対する CSS の規定どおり）。
+対応するクエリ構文は、メディア種別（`screen`・`print`・`all` と、不明な種別＝`not` の下でだけ一致）、`only` と `not` の前置、`and` の連結、カンマ区切りのリスト、特徴 `width`・`min-width`・`max-width`・`height`・`min-height`・`max-height`・`orientation` で、Media Queries 4 の範囲形式 `(width >= 600px)` や `(400px <= width <= 800px)` も含みます（範囲形式は width のみ。height 系の特徴は高さが分かっているときだけ一致します）。`em` と `rem` の長さは初期フォントサイズ 16px で解釈します。長さには `calc()`・`min()`・`max()`・`clamp()` も使えます。ただしパーセント項を含むものは除きます（メディア特徴にはパーセントの基準がありません）。MediaWiki のブレークポイント `calc(1120px - 1px)` はこの形で評価されます。特徴 `prefers-color-scheme` と `prefers-reduced-motion` も解釈しますが、エンジンは常にライト配色・動きの低減なしで描画するため、`(prefers-color-scheme: dark)` と `(prefers-reduced-motion: reduce)` は決して一致しません。スクリプトからは `window.matchMedia()` でクエリを評価でき、返る `MediaQueryList` はビューポートの変化で結果が反転すると `change` イベントを発火します。それ以外の特徴（height の範囲形式を含む）は、そのクエリを決して一致させません（不明な特徴に対する CSS の規定どおり）。
 
 ## アットルール
 

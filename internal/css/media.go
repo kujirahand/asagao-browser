@@ -10,6 +10,13 @@ type Media struct {
 	Type   string // "screen" or "print"
 	Width  float64
 	Height float64
+	// ColorScheme is the user's preferred color scheme: "dark" or
+	// "light" (the only values of prefers-color-scheme in Media
+	// Queries 5). The empty string reads as "light".
+	ColorScheme string
+	// ReducedMotion is true when the user asks for reduced motion;
+	// false reads as no-preference.
+	ReducedMotion bool
 }
 
 // DefaultMedia is the environment used when the caller does not provide
@@ -29,6 +36,7 @@ type mediaCond struct {
 	loInc  bool
 	hiInc  bool
 	ori    string // portrait or landscape, for orientation
+	val    string // keyword value of prefers-*; "" for the bare form
 	bad    bool
 }
 
@@ -156,6 +164,8 @@ func parseMediaCond(s string) mediaCond {
 		if c.name == "width" || c.name == "height" {
 			c.lo = 0
 			c.loInc = false
+		} else if c.name == "prefers-color-scheme" || c.name == "prefers-reduced-motion" {
+			// Boolean context: val == "" is the sentinel.
 		} else {
 			c.bad = true
 		}
@@ -205,6 +215,19 @@ func parseMediaCond(s string) mediaCond {
 	case "orientation":
 		c.ori = strings.ToLower(val)
 		if c.ori != "portrait" && c.ori != "landscape" {
+			c.bad = true
+		}
+	case "prefers-color-scheme":
+		// Media Queries 5 defines only light and dark here;
+		// no-preference (an old draft value) is invalid and makes
+		// the condition never match, like any unknown value.
+		c.val = strings.ToLower(val)
+		if c.val != "dark" && c.val != "light" {
+			c.bad = true
+		}
+	case "prefers-reduced-motion":
+		c.val = strings.ToLower(val)
+		if c.val != "reduce" && c.val != "no-preference" {
 			c.bad = true
 		}
 	default:
@@ -371,6 +394,20 @@ func (m Media) matchCond(c mediaCond) bool {
 			return landscape
 		}
 		return !landscape
+	case "prefers-color-scheme":
+		scheme := m.ColorScheme
+		if scheme == "" {
+			scheme = "light"
+		}
+		if c.val == "" {
+			return scheme != "no-preference"
+		}
+		return scheme == c.val
+	case "prefers-reduced-motion":
+		if c.val == "" || c.val == "reduce" {
+			return m.ReducedMotion
+		}
+		return !m.ReducedMotion
 	}
 	return false
 }

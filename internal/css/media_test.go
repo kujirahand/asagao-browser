@@ -55,6 +55,36 @@ func TestMediaMatches(t *testing.T) {
 	}
 }
 
+func TestMediaPrefers(t *testing.T) {
+	def := Media{Type: "screen", Width: 1024, Height: 768}
+	dark := Media{Type: "screen", Width: 1024, Height: 768, ColorScheme: "dark"}
+	tests := []struct {
+		q    string
+		env  Media
+		want bool
+	}{
+		{"(prefers-color-scheme: dark)", def, false},
+		{"(prefers-color-scheme: light)", def, true},
+		{"(prefers-color-scheme: no-preference)", def, false},
+		{"(prefers-color-scheme)", def, true},
+		{"(prefers-color-scheme: bogus)", def, false},
+		{"(prefers-color-scheme: dark)", dark, true},
+		{"(prefers-color-scheme: light)", dark, false},
+		{"(prefers-reduced-motion: reduce)", def, false},
+		{"(prefers-reduced-motion: no-preference)", def, true},
+		{"screen and (prefers-color-scheme: light)", def, true},
+		{"screen and (prefers-color-scheme: dark)", def, false},
+		{"not screen and (prefers-color-scheme: dark)", def, true},
+		{"(prefers-color-scheme: dark), (min-width: 100px)", def, true},
+		{"(prefers-color-scheme: light) and (prefers-reduced-motion: reduce)", def, false},
+	}
+	for _, tt := range tests {
+		if got := tt.env.MatchesAttr(tt.q); got != tt.want {
+			t.Errorf("MatchesAttr(%q, %+v) = %v, want %v", tt.q, tt.env, got, tt.want)
+		}
+	}
+}
+
 // Issue #353: MediaWiki writes its breakpoints with calc()
 // (max-width: calc(1120px - 1px)). A calc() with no percentage term
 // must evaluate; one with a percentage has no base and stays invalid.
