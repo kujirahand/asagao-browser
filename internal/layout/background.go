@@ -34,21 +34,22 @@ func bgBox(kind int, boxX, boxY, boxW, boxH float64, bm boxm) (x, y, w, h float6
 	return boxX, boxY, boxW, boxH
 }
 
-// shrinkRadii reduces corner radii by an inset, for painting a
-// background into an inner box (padding / content clip).
-func shrinkRadii(rx, ry [4]float64, dx, dy float64) ([4]float64, [4]float64) {
-	var ox, oy [4]float64
-	for i := 0; i < 4; i++ {
-		ox[i] = max(rx[i]-dx, 0)
-		oy[i] = max(ry[i]-dy, 0)
-	}
-	return ox, oy
-}
-
 // clipRect returns the background clipping box of st and its radii.
+// Each corner radius shrinks by the insets on its own two sides, so
+// asymmetric borders or paddings round inner corners correctly.
 func clipRect(st *css.Style, boxX, boxY, boxW, boxH float64, bm boxm, rx, ry [4]float64) (x, y, w, h float64, crx, cry [4]float64) {
 	x, y, w, h = bgBox(st.BackgroundClip, boxX, boxY, boxW, boxH, bm)
-	crx, cry = shrinkRadii(rx, ry, x-boxX, y-boxY)
+	l, t := x-boxX, y-boxY
+	r, b := (boxX + boxW) - (x + w), (boxY + boxH) - (y + h)
+	dx := [4]float64{l, r, r, l} // TL, TR, BR, BL
+	dy := [4]float64{t, t, b, b}
+	for i := 0; i < 4; i++ {
+		crx[i] = max(rx[i]-dx[i], 0)
+		cry[i] = max(ry[i]-dy[i], 0)
+		if crx[i] == 0 || cry[i] == 0 {
+			crx[i], cry[i] = 0, 0
+		}
+	}
 	return x, y, w, h, crx, cry
 }
 
