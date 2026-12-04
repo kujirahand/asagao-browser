@@ -418,16 +418,23 @@ var maxUploadFileSize int64 = 32 << 20
 
 // readUploadFile reads the file a file input uploads. It mirrors
 // filex's defences: the path must name a regular file — checked with
-// os.Stat before opening (opening a FIFO would block) and again on
-// the open file — and the read is bounded by maxUploadFileSize, so a
-// special file or a huge file cannot hang or exhaust memory.
+// os.Stat before opening and again on the open file — and the read
+// is bounded by maxUploadFileSize, so a special file or a huge file
+// cannot hang or exhaust memory. The open itself is non-blocking
+// (see openUploadFile), so a FIFO swapped in between the Stat and
+// the open cannot block the open either; the post-open Stat then
+// rejects it.
+// statUploadFile is os.Stat, replaced by tests to simulate a path
+// swapped between the pre-open check and the open.
+var statUploadFile = os.Stat
+
 func readUploadFile(path string) ([]byte, error) {
-	if fi, err := os.Stat(path); err != nil {
+	if fi, err := statUploadFile(path); err != nil {
 		return nil, err
 	} else if !fi.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s is not a regular file", path)
 	}
-	f, err := os.Open(path)
+	f, err := openUploadFile(path)
 	if err != nil {
 		return nil, err
 	}

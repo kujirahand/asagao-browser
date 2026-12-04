@@ -386,6 +386,14 @@ func TestRunProfileDirPermissions(t *testing.T) {
 		t.Skip("directory permission bits are not meaningful on Windows")
 	}
 	profile := filepath.Join(t.TempDir(), "nested", "profile")
+	// Pre-create the profile loosely, as an older version did:
+	// Run must tighten it, not leave it at 0o755.
+	if err := os.MkdirAll(profile, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(profile, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	script := writeScript(t, `console.log("hi");`)
 	var out, errb bytes.Buffer
 	code := runcmd.Run([]string{"-profile", profile, script}, &out, &errb)
@@ -396,7 +404,7 @@ func TestRunProfileDirPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if perm := fi.Mode().Perm(); perm != 0o700 {
-		t.Errorf("profile dir mode = %v, want 0700", perm)
+	if perm := fi.Mode().Perm(); perm&0o077 != 0 || perm&0o700 != 0o700 {
+		t.Errorf("profile dir mode = %v, want owner-only 0700", perm)
 	}
 }

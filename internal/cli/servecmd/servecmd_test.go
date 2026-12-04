@@ -712,6 +712,14 @@ func TestRunProfileDirPermissions(t *testing.T) {
 		t.Skip("directory permission bits are not meaningful on Windows")
 	}
 	profile := filepath.Join(t.TempDir(), "nested", "profile")
+	// Pre-create the profile loosely, as an older version did:
+	// Run must tighten it, not leave it at 0o755.
+	if err := os.MkdirAll(profile, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(profile, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -747,8 +755,8 @@ func TestRunProfileDirPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if perm := fi.Mode().Perm(); perm != 0o700 {
-		t.Errorf("profile dir mode = %v, want 0700", perm)
+	if perm := fi.Mode().Perm(); perm&0o077 != 0 || perm&0o700 != 0o700 {
+		t.Errorf("profile dir mode = %v, want owner-only 0700", perm)
 	}
 	proc, err := os.FindProcess(os.Getpid())
 	if err != nil {
@@ -764,5 +772,35 @@ func TestRunProfileDirPermissions(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("Run did not shut down on SIGINT")
+	}
+}
+
+// The body cap covers the whole body, not just the first JSON
+// value: a small valid value followed by data streaming past the
+// cap is refused too (Issue #330, review follow-up).
+func TestServeRejectsTrailingOversizedBody(t *testing.T) {
+	saved := maxRequestBodySize
+	maxRequestBodySize = 128
+	defer func() { maxRequestBodySize = saved }()
+
+	base := startServer(t)
+	sid := newSession(t, base)
+	defer wd(t, http.MethodDelete, sessURL(base, sid, ""), testToken, nil)
+	body := `{"url":"http://example.com/"}` + strings.Repeat(" ", 512)
+	// Send the body verbatim (wdRaw would compact a json.RawMessage
+	// and strip the trailing padding this test is about).
+	req, err := http.NewRequest(http.MethodPost, sessURL(base, sid, "/url"), strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("trailing oversized body: status %d resp %s, want 400", resp.StatusCode, respBody)
 	}
 }

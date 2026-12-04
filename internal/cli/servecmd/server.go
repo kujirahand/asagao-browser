@@ -772,7 +772,21 @@ func decodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 	if r.Body == nil {
 		return true
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBodySize)).Decode(dst); err != nil && !errors.Is(err, io.EOF) {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBodySize))
+	if err := dec.Decode(dst); err != nil && !errors.Is(err, io.EOF) {
+		writeError(w, invalidArgument("invalid JSON body: %v", err))
+		return false
+	}
+	// A command body is exactly one JSON value. Decoding a second
+	// value must hit EOF: anything else — trailing data, garbage, or
+	// a body that keeps streaming past the cap, which a lone Decode
+	// would never read — is refused, so the MaxBytesReader cap is
+	// applied to the whole body, not just its first value.
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		if err == nil {
+			err = errors.New("more than one JSON value")
+		}
 		writeError(w, invalidArgument("invalid JSON body: %v", err))
 		return false
 	}

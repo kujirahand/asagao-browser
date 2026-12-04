@@ -67,6 +67,12 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	} else if err := os.MkdirAll(profileDir, 0o700); err != nil {
 		fmt.Fprintf(stderr, "run: %v\n", err)
 		return 1
+	} else {
+		// MkdirAll leaves an existing directory's mode untouched;
+		// tighten a profile an older version created looser. The
+		// directory is the explicit -profile choice, so chmod is
+		// safe here.
+		_ = os.Chmod(profileDir, 0o700)
 	}
 	// Web Storage has no per-loader setting; its store path comes
 	// from the environment. Point it into the profile unless the
