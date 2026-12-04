@@ -75,6 +75,9 @@ type gojaSession struct {
 	// something renderable; finishJob folds it into dirtyJobsN.
 	jobDirty     bool
 	curURL       *url.URL
+	// referrer is the URL of the document that navigated to this one,
+	// exposed as document.referrer; "" for a direct load (Issue #372).
+	referrer     string
 	hashNav      func(u *url.URL) // set by installHistory: push a history entry for a fragment change
 	hashReplace  func(u *url.URL) // set by installHistory: replace the current history entry's URL
 	histTraverse func(delta int, notify bool) bool
@@ -799,6 +802,14 @@ func (s *gojaSession) submit(f func()) bool {
 	}
 	<-fin
 	return true
+}
+
+// setReferrer records the referring document's URL for
+// document.referrer. It goes through the job queue like the other
+// host settings, so a value set before Run is in place before the
+// initial scripts execute.
+func (s *gojaSession) setReferrer(u string) {
+	s.submit(func() { s.referrer = u })
 }
 
 // setViewport updates the size scripts see and, once the initial

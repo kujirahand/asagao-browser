@@ -335,6 +335,17 @@ func ParseFileAtJS(path string, pageURL *url.URL, runJS bool) (*Parsed, error) {
 
 // ParseFileAtWithJSLog forwards JavaScript messages, including initial script errors.
 func ParseFileAtWithJSLog(path string, pageURL *url.URL, runJS bool, onLog func(level, text string)) (*Parsed, error) {
+	return parseFile(path, pageURL, runJS, onLog, "")
+}
+
+// ParseFileAtWithReferrer is ParseFileAt with the referring
+// document's URL, which scripts see as document.referrer (Issue
+// #372). An empty referrer means a direct load.
+func ParseFileAtWithReferrer(path string, pageURL *url.URL, referrer string) (*Parsed, error) {
+	return parseFile(path, pageURL, true, nil, referrer)
+}
+
+func parseFile(path string, pageURL *url.URL, runJS bool, onLog func(level, text string), referrer string) (*Parsed, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -380,6 +391,9 @@ func ParseFileAtWithJSLog(path string, pageURL *url.URL, runJS bool, onLog func(
 		session = scripting.NewSessionWithBookmarks(doc, pageURL, DefaultStorage(), jsLog, DefaultBookmarks())
 	} else {
 		session = scripting.NewSession(doc, pageURL, DefaultStorage(), jsLog)
+	}
+	if referrer != "" {
+		session.SetReferrer(referrer)
 	}
 	if c := defaultHTTPClient(); c != nil {
 		session.SetHTTPClient(c)
