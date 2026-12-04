@@ -195,7 +195,7 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 | `MutationObserver`, `IntersectionObserver`, `ResizeObserver`, `PerformanceObserver`, `ReportingObserver` | 各種 Observer API は未実装。 |
 | `ShadowRoot`, `CustomElementRegistry`（`customElements`） | Web Components（Shadow DOM / Custom Elements）は未実装。 |
 | `DOMException`, `DOMRect`, `DOMRectReadOnly`, `DOMPoint` | コンストラクタは未実装（`getBoundingClientRect()` は素のオブジェクトを返す。ブロック要素・フォーム部品・画像では実際の値を持ち、インライン要素・表・iframe などそのほかの要素では全フィールドが `0`）。 |
-| `CSS`, `CSSStyleSheet`, `CSSRule`, `CSSStyleRule`, `CSSStyleDeclaration`, `MediaQueryList` | CSSOM コンストラクタおよび `window.getComputedStyle()` は未実装。`window.matchMedia()` は実装済み（配色はライトのみ。ビューポートが変わると `change` イベントが発火する）。 |
+| `CSS`, `CSSStyleSheet`, `CSSRule`, `CSSStyleRule`, `CSSStyleDeclaration`, `MediaQueryList` | CSSOM コンストラクタおよび `window.getComputedStyle()` は未実装。`window.matchMedia()` は実装済み（配色はライトのみ。ビューポートが変わると `change` イベントが発火する）。ただし `MediaQueryListEvent` コンストラクタはなく、`media` は正規化されたシリアライズではなく渡されたクエリをそのまま返す。 |
 
 ### ナビゲーション・履歴・ウィンドウ・スケジューリング
 

@@ -72,6 +72,11 @@ func TestMediaPrefers(t *testing.T) {
 		{"(prefers-color-scheme: light)", dark, false},
 		{"(prefers-reduced-motion: reduce)", def, false},
 		{"(prefers-reduced-motion: no-preference)", def, true},
+		{"screen and (prefers-color-scheme: light)", def, true},
+		{"screen and (prefers-color-scheme: dark)", def, false},
+		{"not screen and (prefers-color-scheme: dark)", def, true},
+		{"(prefers-color-scheme: dark), (min-width: 100px)", def, true},
+		{"(prefers-color-scheme: light) and (prefers-reduced-motion: reduce)", def, false},
 	}
 	for _, tt := range tests {
 		if got := tt.env.MatchesAttr(tt.q); got != tt.want {

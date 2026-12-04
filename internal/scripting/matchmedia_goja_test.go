@@ -94,6 +94,53 @@ mq.onchange = function (e) { calls.on++; };
 	}
 }
 
+// TestMatchMediaListenerDetails pins the EventTarget details:
+// the change event targets the list, onchange fires in
+// registration order, capture is part of a listener's identity,
+// and dispatchEvent reports cancellation.
+func TestMatchMediaListenerDetails(t *testing.T) {
+	s := newMatchMediaSession(t, nil)
+	s.Run([]Script{{Name: "a", Source: `
+var mq = matchMedia("(min-width: 1000px)");
+var order = [], targets = [];
+mq.onchange = function (e) { order.push("on"); };
+mq.addEventListener("change", function (e) {
+  order.push("ael");
+  targets.push((e.target === mq) + "/" + (e.currentTarget === mq));
+});
+var capCalls = 0;
+function capFn() { capCalls++; }
+mq.addEventListener("change", capFn);
+mq.addEventListener("change", capFn, { capture: true });
+mq.addEventListener("change", capFn, { capture: true });
+`}})
+	s.SetViewport(800, 600)
+	if got := evalString(t, s, `order.join(",") + " " + targets.join(",") + " " + capCalls`); got != "on,ael true/true 2" {
+		t.Fatalf("first flip = %q", got)
+	}
+	// Reassigning onchange moves it behind the earlier listener,
+	// and removing the capture registration leaves the plain one.
+	s.Run([]Script{{Name: "b", Source: `
+order = [];
+mq.onchange = function (e) { order.push("on2"); };
+mq.removeEventListener("change", capFn, { capture: true });
+`}})
+	s.SetViewport(1200, 600)
+	if got := evalString(t, s, `order.join(",") + " " + capCalls`); got != "ael,on2 3" {
+		t.Fatalf("second flip = %q", got)
+	}
+	// dispatchEvent returns false only for a canceled cancelable event.
+	got := evalString(t, s, `
+var mq2 = matchMedia("(min-width: 100px)");
+var r1 = mq2.dispatchEvent(new Event("change"));
+mq2.addEventListener("change", function (e) { e.preventDefault(); });
+var r2 = mq2.dispatchEvent(new Event("change", { cancelable: true }));
+r1 + "/" + r2`)
+	if got != "true/false" {
+		t.Fatalf("dispatchEvent returns = %q", got)
+	}
+}
+
 // TestMatchMediaDarkClassPattern runs the dark-mode toggle used by
 // news sites; it must not log an error and must pick the light scheme.
 func TestMatchMediaDarkClassPattern(t *testing.T) {

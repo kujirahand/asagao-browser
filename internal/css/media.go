@@ -10,8 +10,9 @@ type Media struct {
 	Type   string // "screen" or "print"
 	Width  float64
 	Height float64
-	// ColorScheme is the user's preferred color scheme: "dark", "light"
-	// or "no-preference". The empty string reads as "light".
+	// ColorScheme is the user's preferred color scheme: "dark" or
+	// "light" (the only values of prefers-color-scheme in Media
+	// Queries 5). The empty string reads as "light".
 	ColorScheme string
 	// ReducedMotion is true when the user asks for reduced motion;
 	// false reads as no-preference.
@@ -217,8 +218,11 @@ func parseMediaCond(s string) mediaCond {
 			c.bad = true
 		}
 	case "prefers-color-scheme":
+		// Media Queries 5 defines only light and dark here;
+		// no-preference (an old draft value) is invalid and makes
+		// the condition never match, like any unknown value.
 		c.val = strings.ToLower(val)
-		if c.val != "dark" && c.val != "light" && c.val != "no-preference" {
+		if c.val != "dark" && c.val != "light" {
 			c.bad = true
 		}
 	case "prefers-reduced-motion":

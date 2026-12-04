@@ -20,15 +20,23 @@ type mqlListener struct {
 	fn      goja.Callable
 	val     goja.Value
 	once    bool
+	capture bool
+	// handler marks the onchange entry: it sits in the same
+	// ordered list as addEventListener entries, so the firing
+	// order is the registration order, as in browsers.
+	handler bool
 	removed bool
 }
 
 type mediaQueryList struct {
-	query     string
-	obj       *goja.Object
-	listeners []*mqlListener
-	onchange  goja.Value
-	last      bool
+	query string
+	obj   *goja.Object
+	// listeners holds the change listeners and the onchange
+	// entry (handler=true) in registration order.
+	listeners  []*mqlListener
+	handler    *mqlListener
+	registered bool // present in s.mqls (only while it has listeners)
+	last       bool
 }
 
 // evalMediaQuery reports whether q matches the current viewport. The
@@ -62,26 +70,71 @@ func (s *gojaSession) installMatchMedia() {
 		fn, ok := goja.AssertFunction(v)
 		return fn, ok
 	}
-	add := func(st *mediaQueryList, fnVal goja.Value, once bool) {
+	// optionsOf reads the third add/removeEventListener argument:
+	// a boolean is the capture flag, an object carries capture
+	// and once properties.
+	optionsOf := func(v goja.Value) (capture, once bool) {
+		if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
+			return false, false
+		}
+		if o, ok := v.(*goja.Object); ok {
+			if cv := o.Get("capture"); cv != nil {
+				capture = cv.ToBoolean()
+			}
+			if ov := o.Get("once"); ov != nil {
+				once = ov.ToBoolean()
+			}
+			return capture, once
+		}
+		return v.ToBoolean(), false
+	}
+	drop := func(st *mediaQueryList, target *mqlListener) {
+		target.removed = true
+		for i, l := range st.listeners {
+			if l == target {
+				st.listeners = append(st.listeners[:i:i], st.listeners[i+1:]...)
+				return
+			}
+		}
+	}
+	register := func(st *mediaQueryList) { s.registerMQL(st) }
+	unregister := func(st *mediaQueryList) { s.unregisterMQL(st) }
+	add := func(st *mediaQueryList, fnVal goja.Value, once, capture bool) {
 		fn, ok := callable(fnVal)
 		if !ok {
 			return
 		}
 		for _, l := range st.listeners {
-			if l.val.StrictEquals(fnVal) {
+			if !l.handler && l.capture == capture && l.val.StrictEquals(fnVal) {
 				return
 			}
 		}
-		st.listeners = append(st.listeners, &mqlListener{fn: fn, val: fnVal, once: once})
+		st.listeners = append(st.listeners, &mqlListener{fn: fn, val: fnVal, once: once, capture: capture})
+		register(st)
 	}
-	remove := func(st *mediaQueryList, fnVal goja.Value) {
-		for i, l := range st.listeners {
-			if l.val.StrictEquals(fnVal) {
-				l.removed = true
-				st.listeners = append(st.listeners[:i:i], st.listeners[i+1:]...)
-				return
+	remove := func(st *mediaQueryList, fnVal goja.Value, capture bool) {
+		for _, l := range st.listeners {
+			if !l.handler && l.capture == capture && l.val.StrictEquals(fnVal) {
+				drop(st, l)
+				break
 			}
 		}
+		unregister(st)
+	}
+	// setOnchange replaces the onchange entry: the new handler
+	// takes the tail position, as a fresh registration would.
+	setOnchange := func(st *mediaQueryList, v goja.Value) {
+		if st.handler != nil {
+			drop(st, st.handler)
+			st.handler = nil
+		}
+		if fn, ok := callable(v); ok {
+			st.handler = &mqlListener{fn: fn, val: v, handler: true}
+			st.listeners = append(st.listeners, st.handler)
+			register(st)
+			return
+		}
+		unregister(st)
 	}
 	method := func(name string, f func(call goja.FunctionCall, st *mediaQueryList) goja.Value) {
 		_ = proto.Set(name, func(call goja.FunctionCall) goja.Value {
@@ -92,25 +145,23 @@ func (s *gojaSession) installMatchMedia() {
 		if call.Argument(0).String() != "change" {
 			return goja.Undefined()
 		}
-		once := false
-		if opt, ok := call.Argument(2).(*goja.Object); ok && opt != nil {
-			once = opt.Get("once").ToBoolean()
-		}
-		add(st, call.Argument(1), once)
+		capture, once := optionsOf(call.Argument(2))
+		add(st, call.Argument(1), once, capture)
 		return goja.Undefined()
 	})
 	method("removeEventListener", func(call goja.FunctionCall, st *mediaQueryList) goja.Value {
 		if call.Argument(0).String() == "change" {
-			remove(st, call.Argument(1))
+			capture, _ := optionsOf(call.Argument(2))
+			remove(st, call.Argument(1), capture)
 		}
 		return goja.Undefined()
 	})
 	method("addListener", func(call goja.FunctionCall, st *mediaQueryList) goja.Value {
-		add(st, call.Argument(0), false)
+		add(st, call.Argument(0), false, false)
 		return goja.Undefined()
 	})
 	method("removeListener", func(call goja.FunctionCall, st *mediaQueryList) goja.Value {
-		remove(st, call.Argument(0))
+		remove(st, call.Argument(0), false)
 		return goja.Undefined()
 	})
 	method("dispatchEvent", func(call goja.FunctionCall, st *mediaQueryList) goja.Value {
@@ -119,13 +170,17 @@ func (s *gojaSession) installMatchMedia() {
 			panic(vm.NewTypeError("dispatchEvent: argument is not an Event"))
 		}
 		typ := ""
-		if es := eventStateOf(ev); es != nil {
+		var es *eventState
+		if es = eventStateOf(ev); es != nil {
 			typ = es.typ
 		} else if v := ev.Get("type"); v != nil {
 			typ = v.String()
 		}
 		if typ == "change" {
 			s.deliverMediaChange(st, ev)
+		}
+		if es != nil && es.cancelable && es.prevented {
+			return vm.ToValue(false)
 		}
 		return vm.ToValue(true)
 	})
@@ -144,7 +199,7 @@ func (s *gojaSession) installMatchMedia() {
 		query := call.Argument(0).String()
 		obj := vm.NewObject()
 		_ = obj.SetPrototype(proto)
-		st := &mediaQueryList{query: query, obj: obj, onchange: goja.Null(), last: s.evalMediaQuery(query)}
+		st := &mediaQueryList{query: query, obj: obj, last: s.evalMediaQuery(query)}
 		_ = obj.DefineDataPropertySymbol(mqlStateSym, vm.ToValue(st),
 			goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE)
 		_ = obj.DefineAccessorProperty("media", vm.ToValue(func() goja.Value { return vm.ToValue(st.query) }),
@@ -153,22 +208,57 @@ func (s *gojaSession) installMatchMedia() {
 			return vm.ToValue(s.evalMediaQuery(st.query))
 		}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 		_ = obj.DefineAccessorProperty("onchange",
-			vm.ToValue(func() goja.Value { return st.onchange }),
-			vm.ToValue(func(v goja.Value) {
-				if _, ok := callable(v); ok {
-					st.onchange = v
-				} else {
-					st.onchange = goja.Null()
+			vm.ToValue(func() goja.Value {
+				if st.handler != nil {
+					return st.handler.val
 				}
-			}), goja.FLAG_FALSE, goja.FLAG_TRUE)
-		s.mqls = append(s.mqls, st)
+				return goja.Null()
+			}),
+			vm.ToValue(func(v goja.Value) { setOnchange(st, v) }),
+			goja.FLAG_FALSE, goja.FLAG_TRUE)
 		return obj
 	})
 }
 
-// deliverMediaChange calls st's change listeners and then onchange
-// with ev. It reports true if a call was interrupted.
+// registerMQL puts st on the session's watch list. A list joins
+// only while it has something to notify; a list that is only
+// polled through its live matches getter is never registered, so
+// creating lists in a loop cannot grow the watch list without
+// bound.
+func (s *gojaSession) registerMQL(st *mediaQueryList) {
+	if st.registered || len(st.listeners) == 0 {
+		return
+	}
+	st.registered = true
+	st.last = s.evalMediaQuery(st.query)
+	s.mqls = append(s.mqls, st)
+}
+
+// unregisterMQL drops st from the watch list once it has no
+// listeners left.
+func (s *gojaSession) unregisterMQL(st *mediaQueryList) {
+	if !st.registered || len(st.listeners) > 0 {
+		return
+	}
+	st.registered = false
+	for i, x := range s.mqls {
+		if x == st {
+			s.mqls = append(s.mqls[:i:i], s.mqls[i+1:]...)
+			return
+		}
+	}
+}
+
+// deliverMediaChange calls st's change listeners (including the
+// onchange entry, in registration order) with ev. While they run,
+// the event's currentTarget is the list itself. It reports true if
+// a call was interrupted.
 func (s *gojaSession) deliverMediaChange(st *mediaQueryList, ev *goja.Object) (interrupted bool) {
+	es := eventStateOf(ev)
+	if es != nil {
+		es.current = st.obj
+		defer func() { es.current = goja.Null() }()
+	}
 	snap := append([]*mqlListener(nil), st.listeners...)
 	for _, l := range snap {
 		if l.removed {
@@ -182,14 +272,15 @@ func (s *gojaSession) deliverMediaChange(st *mediaQueryList, ev *goja.Object) (i
 					break
 				}
 			}
+			if l.handler {
+				st.handler = nil
+			}
 		}
 		if s.call("change listener", l.fn, st.obj, ev) {
 			return true
 		}
 	}
-	if fn, ok := goja.AssertFunction(st.onchange); ok {
-		return s.call("change listener", fn, st.obj, ev)
-	}
+	s.unregisterMQL(st)
 	return false
 }
 
@@ -202,10 +293,11 @@ func (s *gojaSession) fireMediaChanges() {
 			continue
 		}
 		st.last = now
-		ev, _ := s.newEvent(nil, "change", false, false, nil, map[string]goja.Value{
+		ev, es := s.newEvent(nil, "change", false, false, nil, map[string]goja.Value{
 			"media":   s.vm.ToValue(st.query),
 			"matches": s.vm.ToValue(now),
 		})
+		es.target = st.obj
 		if s.deliverMediaChange(st, ev) {
 			return
 		}
