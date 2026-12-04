@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/layout"
 
@@ -147,7 +146,9 @@ func (st *browserState) pollKeys(gtx layout.Context) {
 	if st.page.parsed == nil || st.editorFocused(gtx) || st.currentDialog() != nil {
 		return
 	}
-	event.Op(gtx.Ops, &st.keyTag)
+	// Global key.Filters (Focus == nil) do not need event.Op; calling
+	// event.Op here would register an opaque pointer hit area over the
+	// window and block widgets laid out earlier (such as the toolbar).
 	// The session is the authority on script focus: a script may
 	// have moved or dropped it (blur(), removing the element)
 	// since the viewer's last own focus change, so st.focusNode

@@ -26,7 +26,6 @@ import (
 	"gioui.org/app"
 	"gioui.org/f32"
 	"gioui.org/gesture"
-	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
@@ -459,7 +458,6 @@ type browserState struct {
 	elemBoxes         []giobackend.ElementBox
 	press             *pressState
 	focusNode         *dom.Node
-	keyTag            int
 	jobsLaidOut       int64
 	selects           []*selectWidget
 	open              *selectWidget // ドロップダウンが開いている select。無ければ nil
@@ -945,7 +943,6 @@ func run(w *app.Window, first loadedPage) error {
 	shaper := text.NewShaper()
 	var pending *giobackend.Target
 	lastK := float32(1)
-	var keyTag int
 	for {
 		switch e := w.Event().(type) {
 		case app.DestroyEvent:
@@ -1001,7 +998,6 @@ func run(w *app.Window, first loadedPage) error {
 			default:
 			}
 			// Alt+Left で履歴を戻る
-			event.Op(gtx.Ops, &keyTag)
 			for {
 				ev, ok := gtx.Event(key.Filter{Name: key.NameLeftArrow, Required: key.ModAlt})
 				if !ok {
