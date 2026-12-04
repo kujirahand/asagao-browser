@@ -80,7 +80,7 @@ Named pages and page selectors (`@page :left`, `:right`, `:first`, `:blank`, or 
 `@media` blocks are evaluated against the output medium and apply when they match; `@media` blocks may nest, and a stylesheet's `media` attribute is honored the same way. The environment is fixed per output path:
 
 - PDF and PNG output: type `print`, width and height of the page's content box (the page minus its margins) in CSS px.
-- The GUI viewer: type `screen`, the A4 width in CSS px.
+- The GUI viewer: type `screen`, the window's page area in CSS px (1 CSS px per dp, at least 320px wide). The page is laid out again when the window size changes (Issue #347).
 - A frame document: type `screen` in continuous layout, otherwise `print`, sized by the frame's cell.
 
 Supported query syntax: media types (`screen`, `print`, `all`, and unknown types, which never match except under `not`), `only` and `not` prefixes, `and` chains, comma-separated lists, and the features `width`, `min-width`, `max-width`, `height`, `min-height`, `max-height` and `orientation`, including the Media Queries 4 range forms `(width >= 600px)` and `(400px <= width <= 800px)` (the range form is width only; a height feature matches only when the height is known). Lengths in `em` and `rem` use the initial font size of 16px. Any other feature (including the range form of height) makes its query never match, as CSS prescribes for unknown features.
@@ -329,7 +329,7 @@ Example: `#a` = (1, 0, 0); `div#a.b` = (1, 1, 1); `td.a.b` = (0, 2, 1); `.total 
 | `rem` | The root font size (16px = 12pt) |
 | `pc` | pica, 12pt |
 | `ch`, `ex` | Approximated as half of the element's `font-size` (0.5em); the engine does not read the font's "0" width or x-height |
-| `vw`, `vh`, `vmin`, `vmax` | 1% of the viewport width, height, smaller side and larger side. The viewport is the media environment (see "Media queries"): the content box of the page for PDF and PNG output, and the A4 width for the GUI viewer. A library call that does not pass a media environment uses the default (A4 with no margins). The small, dynamic and large variants (`svw`, `dvh`, `lvmin`, ...) are the same as the plain ones. |
+| `vw`, `vh`, `vmin`, `vmax` | 1% of the viewport width, height, smaller side and larger side. The viewport is the media environment (see "Media queries"): the content box of the page for PDF and PNG output, and the window's page area for the GUI viewer. A library call that does not pass a media environment uses the default (A4 with no margins). The small, dynamic and large variants (`svw`, `dvh`, `lvmin`, ...) are the same as the plain ones. |
 | `cqw`, `cqh`, `cqmin`, `cqmax` | Container query units fall back to `vw`, `vh`, `vmin` and `vmax` (there is no real container, as for `@container`) |
 | `%` | Depends on the property: containing block width for `width`, `margin`, `padding` and border widths; parent `font-size` for `font-size`; the font size for `line-height`; the box width / height for `border-radius` (X / Y) |
 | no unit | Treated as px (e.g. `margin: 5`), except where noted: `line-height` (multiplier), `font-weight` (weight), and `font-size` (rejected) |

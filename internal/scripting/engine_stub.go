@@ -56,6 +56,7 @@ func (stubSession) traverseHistory(int) bool                            { return
 func (stubSession) setHTTPClient(*http.Client)                          {}
 func (stubSession) setBaseDir(string)                                   {}
 func (stubSession) setGeometry(func(*dom.Node) Geometry)                {}
+func (stubSession) setViewport(float64, float64)                        {}
 func (stubSession) sync(fn func())                                      { fn() }
 func (stubSession) jobsDone() int64                                     { return 0 }
 func (stubSession) dirtyJobs() int64                                    { return 0 }

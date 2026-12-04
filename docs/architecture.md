@@ -34,6 +34,8 @@ When styles are computed, `size` and `margin` from an unnamed `@page` rule are k
 
 After layout, headers and footers are added to each page using the final count after empty pages are removed, and shared by PDF and PNG rendering. Their placement and size remain in physical points regardless of `Scale`.
 
+The Gio browser lays the page out at the width of its window rather than at A4 (Issue #347). The page area in CSS px (one CSS px per dp, at least 320px wide) becomes the layout width and the screen media size; it also reaches scripts as `innerWidth` / `innerHeight` and `screen.width` / `height`. When the window size changes and stays unchanged for 150 ms, the viewer lays the page out again, keeps the scroll position as the same fraction of the page, and fires `resize` on `window`. Pages loaded later start with the current window size. The conversions (PDF / PNG / SVG), `asagao render`, `asagao lint` and the headless driver keep the A4 width.
+
 The Gio browser records and caches page drawing operations in 256 pt bands. Each frame draws only bands intersecting the viewport at the final scroll position, then draws the text selection highlight and interactive controls over the page content.
 
 The viewer uses the same page coordinate system for link hit testing and

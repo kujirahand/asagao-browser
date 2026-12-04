@@ -83,6 +83,7 @@ type sessionImpl interface {
 	setHTTPClient(c *http.Client)
 	setBaseDir(dir string)
 	setGeometry(func(*dom.Node) Geometry)
+	setViewport(width, height float64)
 	setClipboard(func(ClipboardRequest) bool)
 	sync(fn func())
 	jobsDone() int64
@@ -113,6 +114,13 @@ type Geometry struct {
 
 // SetGeometry installs a layout callback that runs on the JavaScript loop.
 func (s *Session) SetGeometry(f func(*dom.Node) Geometry) { s.impl.setGeometry(f) }
+
+// SetViewport sets the viewport size in CSS pixels that scripts see as
+// window.innerWidth / innerHeight and screen.width / height (Issue #347).
+// The default is 1024×768. When the size changes after the initial
+// scripts were queued, a "resize" event fires on window. Sizes of zero
+// or less are ignored.
+func (s *Session) SetViewport(width, height float64) { s.impl.setViewport(width, height) }
 
 // Session is a page's script environment (J-4). With scripting enabled it
 // keeps one JS runtime alive for the life of the page, owned by a

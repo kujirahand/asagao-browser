@@ -118,6 +118,89 @@ type Parsed struct {
 	// これが生きている間だけ動きます。ページを捨てるときに Close してください。
 	// スクリプトが無効なビルドでは何もしない Session が入ります。
 	Session *scripting.Session
+
+	// view is the viewport the browser lays this document out for
+	// (Issue #347). nil means the A4 page, as for the conversions.
+	view *viewState
+}
+
+// Viewport is the browser viewport size in CSS pixels. The zero value
+// means the A4 page width the conversions (PDF / PNG / SVG) use.
+type Viewport struct {
+	Width, Height float64
+}
+
+// MinViewportWidth is the narrowest viewport the browser lays out
+// for, in CSS pixels; a narrower window shows that layout scaled down.
+const MinViewportWidth = 320
+
+// points returns the layout page width and height in points: the
+// viewport converted from CSS px, or A4 for the zero viewport.
+func (v Viewport) points() (w, h float64) {
+	if v.Width <= 0 {
+		return a4Width, a4Height
+	}
+	w = math.Max(v.Width, MinViewportWidth) * 0.75
+	h = a4Height
+	if v.Height > 0 {
+		h = v.Height * 0.75
+	}
+	return w, h
+}
+
+type viewState struct {
+	mu sync.Mutex
+	v  Viewport
+}
+
+func (vs *viewState) get() Viewport {
+	if vs == nil {
+		return Viewport{}
+	}
+	vs.mu.Lock()
+	defer vs.mu.Unlock()
+	return vs.v
+}
+
+var (
+	defaultViewMu sync.Mutex
+	defaultView   Viewport
+)
+
+// SetDefaultViewport sets the viewport newly parsed documents start
+// with. The browser sets it to its window size so that a page loading
+// in the background is laid out (and its scripts see innerWidth) for
+// the window it will be shown in. The zero value restores A4.
+func SetDefaultViewport(v Viewport) {
+	defaultViewMu.Lock()
+	defaultView = v
+	defaultViewMu.Unlock()
+}
+
+func defaultViewport() Viewport {
+	defaultViewMu.Lock()
+	defer defaultViewMu.Unlock()
+	return defaultView
+}
+
+// Viewport returns the viewport p is laid out for (zero: A4).
+func (p *Parsed) Viewport() Viewport { return p.view.get() }
+
+// SetViewport changes the viewport p is laid out for and tells its
+// scripts (innerWidth, a "resize" event). It reports whether the size
+// changed, in which case the caller should lay p out again.
+func (p *Parsed) SetViewport(v Viewport) bool {
+	if p.view == nil {
+		p.view = &viewState{}
+	}
+	p.view.mu.Lock()
+	changed := p.view.v != v
+	p.view.v = v
+	p.view.mu.Unlock()
+	if changed && p.Session != nil && v.Width > 0 {
+		p.Session.SetViewport(v.Width, v.Height)
+	}
+	return changed
 }
 
 var (
@@ -291,6 +374,10 @@ func ParseFileAtWithJSLog(path string, pageURL *url.URL, runJS bool, onLog func(
 		session.SetHTTPClient(c)
 	}
 	session.SetBaseDir(baseDir)
+	view := &viewState{v: defaultViewport()}
+	if vw := view.v; vw.Width > 0 {
+		session.SetViewport(vw.Width, vw.Height)
+	}
 	if runJS && scripting.New().Enabled() {
 		session.SetGeometry(func(n *dom.Node) scripting.Geometry {
 			fonts, err := defaultRenderer.fontSet()
@@ -298,7 +385,8 @@ func ParseFileAtWithJSLog(path string, pageURL *url.URL, runJS bool, onLog func(
 				return scripting.Geometry{}
 			}
 			boxes := make(map[*dom.Node]layout.BoxGeometry)
-			if _, _, err := layoutPageWithBoxes(doc, baseDir, fonts, true, boxes); err != nil {
+			vp := view.get()
+			if _, _, err := layoutPageWithBoxes(doc, baseDir, fonts, true, vp, boxes); err != nil {
 				return scripting.Geometry{}
 			}
 			box := boxes[n]
@@ -306,9 +394,10 @@ func ParseFileAtWithJSLog(path string, pageURL *url.URL, runJS bool, onLog func(
 				// The border box follows the content; the client box is
 				// the viewport.
 				body := boxes[doc.Body]
+				pw, ph := vp.points()
 				box = layout.BoxGeometry{
-					Width: a4Width, Height: body.Y + body.Height,
-					ClientWidth: a4Width, ClientHeight: a4Height,
+					Width: pw, Height: body.Y + body.Height,
+					ClientWidth: pw, ClientHeight: ph,
 				}
 			}
 			return scripting.Geometry{
@@ -338,7 +427,7 @@ func ParseFileAtWithJSLog(path string, pageURL *url.URL, runJS bool, onLog func(
 		})
 		session.Run(scripts)
 	}
-	return &Parsed{Doc: doc, BaseDir: baseDir, Session: session}, nil
+	return &Parsed{Doc: doc, BaseDir: baseDir, Session: session, view: view}, nil
 }
 
 // Renderer はフォントセットを遅延で一度だけ構築し、レイアウトのたびに使い回します。
@@ -452,7 +541,7 @@ func (r *Renderer) Layout(p *Parsed) (*Document, error) {
 		return nil, err
 	}
 	doc, baseDir := p.Doc, p.BaseDir
-	pages, styles, err := layoutPage(doc, baseDir, fonts, true)
+	pages, styles, err := layoutPageWithBoxes(doc, baseDir, fonts, true, p.Viewport(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -495,7 +584,7 @@ func (r *Renderer) LayoutRecordingBoxes(p *Parsed) (*Document, error) {
 		return nil, err
 	}
 	boxes := make(map[*dom.Node]layout.BoxGeometry)
-	if _, _, err := layoutPageWithBoxes(p.Doc, p.BaseDir, fonts, true, boxes); err != nil {
+	if _, _, err := layoutPageWithBoxes(p.Doc, p.BaseDir, fonts, true, p.Viewport(), boxes); err != nil {
 		return nil, err
 	}
 	out.boxes = boxes
@@ -1314,10 +1403,12 @@ func localScript(baseDir string) func(src string) (string, bool) {
 }
 
 func layoutPage(doc *dom.Document, baseDir string, fonts *text.FontSet, continuous bool) ([]*layout.Page, *css.Computed, error) {
-	return layoutPageWithBoxes(doc, baseDir, fonts, continuous, nil)
+	return layoutPageWithBoxes(doc, baseDir, fonts, continuous, Viewport{}, nil)
 }
 
-func layoutPageWithBoxes(doc *dom.Document, baseDir string, fonts *text.FontSet, continuous bool, boxes map[*dom.Node]layout.BoxGeometry) ([]*layout.Page, *css.Computed, error) {
+// layoutPageWithBoxes lays doc out for vp (the zero Viewport: A4).
+func layoutPageWithBoxes(doc *dom.Document, baseDir string, fonts *text.FontSet, continuous bool, vp Viewport, boxes map[*dom.Node]layout.BoxGeometry) ([]*layout.Page, *css.Computed, error) {
+	pw, ph := vp.points()
 	sheets, err := css.ResolveSheets(doc, baseDir, baseDir, false)
 	if err != nil {
 		return nil, nil, err
@@ -1327,13 +1418,13 @@ func layoutPageWithBoxes(doc *dom.Document, baseDir string, fonts *text.FontSet,
 		wc = &warn.Collector{}
 	}
 	styles := css.ComputeStylesOpts(doc, sheets, wc, css.ComputeOptions{Media: css.Media{
-		Type: "screen", Width: a4Width / 0.75, Height: a4Height / 0.75,
+		Type: "screen", Width: pw / 0.75, Height: ph / 0.75,
 	}})
 	lay := layout.Options{
 		Boxes:      boxes,
 		Warn:       wc,
-		PageWidth:  a4Width,  // A4
-		PageHeight: a4Height, // A4 fallback for empty documents and framesets
+		PageWidth:  pw, // A4, or the browser viewport
+		PageHeight: ph, // fallback for empty documents and framesets
 		Continuous: continuous,
 		ColorEmoji: true,
 		BaseDir:    baseDir,

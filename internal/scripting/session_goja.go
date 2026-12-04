@@ -130,10 +130,15 @@ type gojaSession struct {
 	// started holds the script elements that have already run (the
 	// parser's scripts, run by the host, plus dynamically inserted
 	// ones), so re-inserting a node never runs it twice.
-	started     map[*dom.Node]bool
-	scriptNodes []*dom.Node // tree nodes of the parser's scripts, by Document.Scripts index
-	curScript   *dom.Node   // document.currentScript while a parser script runs
-	scriptDepth int         // nesting depth of dynamically inserted inline scripts
+	started map[*dom.Node]bool
+	// viewW / viewH are the viewport size in CSS px scripts see
+	// (Issue #347); initialRan is set once the initial scripts started,
+	// after which a size change fires window "resize".
+	viewW, viewH float64
+	initialRan   bool
+	scriptNodes  []*dom.Node // tree nodes of the parser's scripts, by Document.Scripts index
+	curScript    *dom.Node   // document.currentScript while a parser script runs
+	scriptDepth  int         // nesting depth of dynamically inserted inline scripts
 	// pendingDyn counts dynamically inserted external scripts still
 	// being fetched; the window load event waits for them.
 	pendingDyn  int
@@ -183,6 +188,8 @@ func startSession(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, 
 		timers:    map[int]*jsTimer{},
 		listeners: map[*dom.Node][]*listener{},
 		started:   map[*dom.Node]bool{},
+		viewW:     1024,
+		viewH:     768,
 		clicking:  map[*dom.Node]bool{},
 	}
 	s.install()
@@ -267,6 +274,7 @@ func (s *gojaSession) install() {
 		screen.Set(k, v)
 	}
 	vm.Set("screen", screen)
+	s.applyViewport()
 	var mark func(n *dom.Node)
 	mark = func(n *dom.Node) {
 		if n.Tag == "script" {
@@ -790,6 +798,40 @@ func (s *gojaSession) submit(f func()) bool {
 	return true
 }
 
+// setViewport updates the size scripts see and, once the initial
+// scripts have started, fires "resize" on window when it changed.
+func (s *gojaSession) setViewport(w, h float64) {
+	if w <= 0 || h <= 0 {
+		return
+	}
+	s.submit(func() {
+		if w == s.viewW && h == s.viewH {
+			return
+		}
+		s.viewW, s.viewH = w, h
+		s.applyViewport()
+		if s.initialRan {
+			s.runJob(func() { s.fireWindowEvent("resize", nil) })
+		}
+	})
+}
+
+// applyViewport writes the viewport size into the window and screen
+// globals. It runs on the loop goroutine.
+func (s *gojaSession) applyViewport() {
+	g := s.vm.GlobalObject()
+	w, h := s.viewW, s.viewH
+	_ = g.Set("innerWidth", w)
+	_ = g.Set("innerHeight", h)
+	_ = g.Set("outerWidth", w)
+	_ = g.Set("outerHeight", h)
+	if scr, ok := g.Get("screen").(*goja.Object); ok {
+		for k, v := range map[string]float64{"width": w, "height": h, "availWidth": w, "availHeight": h} {
+			_ = scr.Set(k, v)
+		}
+	}
+}
+
 func (s *gojaSession) setGeometry(f func(*dom.Node) Geometry) {
 	s.submit(func() {
 		if f == nil {
@@ -815,6 +857,7 @@ func (s *gojaSession) dirtyJobs() int64 { return s.dirtyJobsN.Load() }
 func (s *gojaSession) run(scripts []Script) {
 	s.submit(func() {
 		defer s.finishJob()
+		s.initialRan = true
 		deadline := time.Now().Add(s.timeLimit)
 		for _, sc := range scripts {
 			remaining := time.Until(deadline)
