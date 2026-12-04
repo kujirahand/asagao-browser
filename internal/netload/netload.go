@@ -100,6 +100,12 @@ type Request struct {
 	ContentType string
 	// Cache is the cache mode of the load; the zero value is CacheDefault.
 	Cache CacheMode
+	// ErrorBody makes a 4xx response with a non-empty body load as
+	// content instead of failing: browsers render the login forms
+	// and error pages servers send with those statuses (Issue #304).
+	// The browser-facing loaders (the viewer, asagao render) set it;
+	// converters leave it off so a missing page stays an error.
+	ErrorBody bool
 }
 
 // Loader loads pages with an injectable HTTP client.
@@ -132,18 +138,43 @@ func (ld *Loader) client() *http.Client {
 	return defaultClient
 }
 
+// StatusError reports an HTTP response whose status is not a
+// success and whose body could not be used as content: an error
+// status with an empty body, a 5xx response, or any error status on
+// a subresource load. Callers can show the status on an error page.
+type StatusError struct {
+	Status     string // e.g. "403 Forbidden"
+	StatusCode int
+	URL        string // final URL after redirects
+}
+
+func (e *StatusError) Error() string { return "http status " + e.Status }
+
+func statusError(resp *http.Response) *StatusError {
+	u := ""
+	if resp.Request != nil && resp.Request.URL != nil {
+		u = resp.Request.URL.String()
+	}
+	return &StatusError{Status: resp.Status, StatusCode: resp.StatusCode, URL: u}
+}
+
 // fetchText GETs rawurl and returns the body charset-decoded to
 // UTF-8, the final URL after redirects, and the content type.
 // fetchRaw is the same without charset decoding, for binary files.
 func fetchText(ctx context.Context, c *http.Client, rawurl string, mode CacheMode, limit int64) ([]byte, *url.URL, string, error) {
-	return fetch(ctx, c, Request{URL: rawurl, Cache: mode}, limit, true)
+	return fetch(ctx, c, Request{URL: rawurl, Cache: mode}, limit, true, false)
 }
 
 func fetchRaw(ctx context.Context, c *http.Client, rawurl string, mode CacheMode, limit int64) ([]byte, *url.URL, string, error) {
-	return fetch(ctx, c, Request{URL: rawurl, Cache: mode}, limit, false)
+	return fetch(ctx, c, Request{URL: rawurl, Cache: mode}, limit, false, false)
 }
 
-func fetch(ctx context.Context, c *http.Client, r Request, limit int64, decode bool) ([]byte, *url.URL, string, error) {
+// fetch performs r and returns the response body. When errorBody is
+// true (a browser-facing main document load, Request.ErrorBody), a
+// 4xx response with a non-empty body is returned as content —
+// servers send real pages (login forms, error pages) with those
+// statuses. Any other non-success outcome is a *StatusError.
+func fetch(ctx context.Context, c *http.Client, r Request, limit int64, decode, errorBody bool) ([]byte, *url.URL, string, error) {
 	method := r.Method
 	if method == "" {
 		method = http.MethodGet
@@ -167,16 +198,18 @@ func fetch(ctx context.Context, c *http.Client, r Request, limit int64, decode b
 		return nil, nil, "", err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, nil, "", fmt.Errorf("http status %s", resp.Status)
-	}
+	errStatus := resp.StatusCode < 200 || resp.StatusCode >= 300
 	ct := resp.Header.Get("Content-Type")
 	var br io.Reader = resp.Body
 	if decode {
 		br, err = charset.NewReader(resp.Body, ct)
 		if err == io.EOF {
 			// charset.NewReader reports an empty body as io.EOF; an empty
-			// stylesheet is valid, not a failure.
+			// stylesheet is valid, not a failure — but an empty body on
+			// an error status is an error with nothing to show.
+			if errStatus {
+				return nil, nil, "", statusError(resp)
+			}
 			return []byte{}, resp.Request.URL, ct, nil
 		}
 		if err != nil {
@@ -185,10 +218,26 @@ func fetch(ctx context.Context, c *http.Client, r Request, limit int64, decode b
 	}
 	body, err := io.ReadAll(io.LimitReader(br, limit+1))
 	if err != nil {
+		if errStatus {
+			// The body of an error response could not be read; the
+			// status is still the useful fact for an error page.
+			return nil, nil, "", statusError(resp)
+		}
 		return nil, nil, "", err
 	}
 	if int64(len(body)) > limit {
+		if errStatus {
+			return nil, nil, "", statusError(resp)
+		}
 		return nil, nil, "", fmt.Errorf("body exceeds %d bytes", limit)
+	}
+	if errStatus {
+		// With ErrorBody, a 4xx status with a body is a real page
+		// (a login form, a "not found" page): use the body. Everything
+		// else — 5xx, an empty error body, a subresource — is an error.
+		if !errorBody || resp.StatusCode < 400 || resp.StatusCode >= 500 || len(body) == 0 {
+			return nil, nil, "", statusError(resp)
+		}
 	}
 	return body, resp.Request.URL, ct, nil
 }
@@ -221,7 +270,7 @@ func Load(rawurl string) (*Document, error) {
 // always fetched with GET through the same client.
 func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 	c := ld.client()
-	raw, base, ct, err := fetch(ctx, c, req, maxHTMLBytes, false)
+	raw, base, ct, err := fetch(ctx, c, req, maxHTMLBytes, false, req.ErrorBody)
 	if err != nil {
 		return nil, err
 	}

@@ -99,6 +99,14 @@ The viewer builds its client with `newLoader`
 - Form submissions are navigations too: the viewer builds a
   `netload.Request` in `cmd/gio-viewer/submit.go` / `form.go` and
   sends it through this same path.
+- Error statuses (Issue #304): browser-facing loads (the viewer,
+  `asagao render`) set `Request.ErrorBody`, and a 4xx response with
+  a non-empty body is then loaded as content — servers send real
+  pages (login forms, error pages) with those statuses. Converter
+  loads leave it off, so a missing page stays an error. Any other
+  non-success outcome (5xx, an empty error body, any error status
+  on a subresource) fails with a `*netload.StatusError` carrying
+  the status, and the viewer shows it on an error page.
 
 ### 2. `fetch()`
 

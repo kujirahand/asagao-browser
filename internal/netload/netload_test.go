@@ -3,6 +3,7 @@ package netload
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	imgpng "image/png"
 	"io"
@@ -304,10 +305,102 @@ func TestLoaderCanceledContext(t *testing.T) {
 }
 
 func TestLoadHTTPError(t *testing.T) {
+	// An error status with an empty body has nothing to render:
+	// the load fails with a *StatusError carrying the status.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	_, err := Load(srv.URL)
+	var se *StatusError
+	if !errors.As(err, &se) {
+		t.Fatalf("err = %v, want *StatusError", err)
+	}
+	if se.StatusCode != http.StatusNotFound {
+		t.Errorf("StatusCode = %d, want 404", se.StatusCode)
+	}
+}
+
+func TestLoadErrorStatusWithBodyRenders(t *testing.T) {
+	// Issue #304: a 4xx response with a body (a login page, an error
+	// page) is real content and loads like a normal page.
+	mux := http.NewServeMux()
+	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusForbidden)
+		io.WriteString(w, `<!doctype html><html><body><h1>Please log in</h1></body></html>`)
+	})
+	mux.HandleFunc("/missing", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusNotFound)
+		io.WriteString(w, `<!doctype html><html><body><h1>Not here</h1></body></html>`)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	for _, tc := range []struct{ path, want string }{
+		{"/login", "Please log in"},
+		{"/missing", "Not here"},
+	} {
+		doc, err := (&Loader{}).Load(context.Background(),
+			Request{URL: srv.URL + tc.path, ErrorBody: true})
+		if err != nil {
+			t.Errorf("%s: %v", tc.path, err)
+			continue
+		}
+		data, err := os.ReadFile(doc.Path)
+		doc.Cleanup()
+		if err != nil {
+			t.Errorf("%s: %v", tc.path, err)
+			continue
+		}
+		if !strings.Contains(string(data), tc.want) {
+			t.Errorf("%s: rendered page lacks %q", tc.path, tc.want)
+		}
+	}
+}
+
+func TestLoadServerErrorWithBodyFails(t *testing.T) {
+	// 5xx is an error even when the server sent a body and the load
+	// accepts error bodies.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusInternalServerError)
+		io.WriteString(w, `<!doctype html><html><body><h1>Oops</h1></body></html>`)
+	}))
+	defer srv.Close()
+	_, err := (&Loader{}).Load(context.Background(), Request{URL: srv.URL, ErrorBody: true})
+	var se *StatusError
+	if !errors.As(err, &se) || se.StatusCode != http.StatusInternalServerError {
+		t.Errorf("err = %v, want *StatusError 500", err)
+	}
+}
+
+func TestFetchErrorStatusOversizeBody(t *testing.T) {
+	// An error response whose body exceeds the read limit still
+	// reports its status, so an error page can show the code.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		io.WriteString(w, "0123456789")
+	}))
+	defer srv.Close()
+	_, _, _, err := fetch(context.Background(), srv.Client(),
+		Request{URL: srv.URL}, 4, false, true)
+	var se *StatusError
+	if !errors.As(err, &se) || se.StatusCode != http.StatusNotFound {
+		t.Errorf("err = %v, want *StatusError 404", err)
+	}
+}
+
+func TestLoadErrorBodyOffByDefault(t *testing.T) {
+	// Without ErrorBody (the converter path), a 404 with a body is
+	// still an error: converting a missing page must not silently
+	// produce an error page document.
 	srv := httptest.NewServer(http.NotFoundHandler())
 	defer srv.Close()
-	if _, err := Load(srv.URL); err == nil {
-		t.Error("want error for 404")
+	_, err := Load(srv.URL)
+	var se *StatusError
+	if !errors.As(err, &se) || se.StatusCode != http.StatusNotFound {
+		t.Errorf("err = %v, want *StatusError 404", err)
 	}
 }
 

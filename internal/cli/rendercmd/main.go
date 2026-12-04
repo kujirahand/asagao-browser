@@ -327,7 +327,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if isURL(c.input) {
 		ld := newLoader(stderr)
 		defer netload.FlushPending(ld.Client)
-		nd, err := ld.Load(context.Background(), netload.Request{URL: c.input})
+		nd, err := ld.Load(context.Background(), netload.Request{URL: c.input, ErrorBody: true})
 		if err != nil {
 			return err
 		}

@@ -155,18 +155,32 @@ func loadRequest(loc string, req *netload.Request, mode netload.CacheMode, frag 
 			r = *req
 		}
 		r.Cache = mode
+		r.ErrorBody = true // render 4xx pages (login forms, error pages)
 		nd, err := loader.Load(context.Background(), r)
 		if err != nil {
-			lp.err = err
-			return lp
-		}
-		path = nd.Path
-		lp.base = nd.Base
-		lp.docBase = nd.DocBase
-		lp.loc = nd.Base.String()
-		lp.cleanup = nd.Cleanup
-		for _, f := range nd.Failed {
-			fmt.Printf("RESOURCE FAILED %s\n", f)
+			// Show an error page in the window instead of failing
+			// silently (Issue #304): it carries the HTTP status when
+			// the load produced one. The location stays the failed
+			// URL so history and the address bar show what was asked
+			// for, and reload can retry it.
+			fmt.Printf("LOAD ERROR %v\n", err)
+			p, pageURL, cleanup, perr := prepareErrorPage(loc, err)
+			if perr != nil {
+				lp.err = err
+				return lp
+			}
+			path = p
+			internalPageURL = pageURL
+			lp.cleanup = cleanup
+		} else {
+			path = nd.Path
+			lp.base = nd.Base
+			lp.docBase = nd.DocBase
+			lp.loc = nd.Base.String()
+			lp.cleanup = nd.Cleanup
+			for _, f := range nd.Failed {
+				fmt.Printf("RESOURCE FAILED %s\n", f)
+			}
 		}
 	} else {
 		abs, err := filepath.Abs(loc)
