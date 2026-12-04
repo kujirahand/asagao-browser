@@ -20,6 +20,8 @@ var (
 		"NotoSansCJK-Regular.ttc",
 		"NotoSansJP-Regular.ttf",
 		// macOS の日本語標準フォント（ファイル名が NFD で返る場合があるため NFC/NFD 両方を並べる）
+		"ヒラギノ角ゴシック W4.ttc",
+		"ヒラキ\u3099ノ角コ\u3099シック W4.ttc",
 		"ヒラギノ角ゴシック W3.ttc",
 		"ヒラキ\u3099ノ角コ\u3099シック W3.ttc",
 	}

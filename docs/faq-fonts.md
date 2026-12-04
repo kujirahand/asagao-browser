@@ -10,7 +10,9 @@ body { font-family: "Noto Sans CJK JP", sans-serif; }
 
 Families are resolved against the fonts installed on the machine.
 With no specification at all, a Japanese font is auto-detected, so
-plain Japanese documents work out of the box.
+plain Japanese documents work out of the box. When macOS selects its system
+Hiragino Sans font, it uses W4 for regular text and W6 for bold. It falls
+back to W3 for regular text if W4 is unavailable.
 
 ## Configure browser fonts
 
