@@ -3,6 +3,7 @@ package viewer
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -39,15 +40,24 @@ serif = 5`, false},
 }
 
 func TestDefaultFontConfigPath(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Fatal(err)
-	}
 	got, err := defaultFontConfigPath()
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(home, ".config", "asagao-browser", "config.toml")
+	var want string
+	if runtime.GOOS == "windows" {
+		dir, err := os.UserConfigDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = filepath.Join(dir, "asagao-browser", "config.toml")
+	} else {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = filepath.Join(home, ".config", "asagao-browser", "config.toml")
+	}
 	if got != want {
 		t.Errorf("path = %q, want %q", got, want)
 	}

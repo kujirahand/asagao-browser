@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/BurntSushi/toml"
 )
@@ -33,7 +34,17 @@ func readFontConfig(path string) (map[string]string, error) {
 	return config.Fonts, nil
 }
 
+// defaultFontConfigPath returns the per-OS personal data folder for the
+// browser: %APPDATA%\asagao-browser\config.toml on Windows (os.UserConfigDir),
+// and ~/.config/asagao-browser/config.toml on macOS and Linux.
 func defaultFontConfigPath() (string, error) {
+	if runtime.GOOS == "windows" {
+		dir, err := os.UserConfigDir()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(dir, "asagao-browser", "config.toml"), nil
+	}
 	dir, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
