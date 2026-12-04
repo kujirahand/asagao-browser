@@ -101,3 +101,35 @@ func TestOpenConfigFolderAtCreatesAndOpens(t *testing.T) {
 		t.Fatalf("config dir was not created: %v", err)
 	}
 }
+
+func TestReadLocaleLanguage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if got, err := readLocaleLanguage(path); err != nil || got != "" {
+		t.Fatalf("missing config: %q, %v", got, err)
+	}
+	for _, tc := range []struct {
+		input string
+		want  string
+		valid bool
+	}{
+		{"[locale]\nlanguage = \"ja-JP\" # UI language", "ja-JP", true},
+		{"[fonts]\nserif = \"Go\"", "", true},
+		{"[locale]\nlanguage = 5", "", false},
+		{"[locale", "", false},
+	} {
+		if err := os.WriteFile(path, []byte(tc.input), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := readLocaleLanguage(path)
+		if (err == nil) != tc.valid || got != tc.want {
+			t.Fatalf("%q: got %q, %v; want %q (valid=%v)", tc.input, got, err, tc.want, tc.valid)
+		}
+	}
+	// [locale] does not disturb the [fonts] reader.
+	if err := os.WriteFile(path, []byte("[locale]\nlanguage = \"ko\"\n[fonts]\nserif = \"Go\""), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readFontConfig(path); err != nil || got["serif"] != "Go" {
+		t.Fatalf("readFontConfig = %v, %v", got, err)
+	}
+}

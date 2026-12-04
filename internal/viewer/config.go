@@ -8,6 +8,8 @@ import (
 	"runtime"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/kujirahand/asagao-browser/internal/fontdefaults"
 )
 
 // readFontConfig reads browser font mappings. A missing file means defaults.
@@ -25,14 +27,37 @@ func readFontConfig(path string) (map[string]string, error) {
 	if _, err := toml.Decode(string(data), &config); err != nil {
 		return nil, err
 	}
+	allowed := make(map[string]bool)
+	for _, key := range fontdefaults.GenericKeys() {
+		allowed[key] = true
+	}
 	for key := range config.Fonts {
-		switch key {
-		case "default", "serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded":
-		default:
+		if !allowed[key] {
 			return nil, fmt.Errorf("unknown font mapping %q", key)
 		}
 	}
 	return config.Fonts, nil
+}
+
+// readLocaleLanguage reads [locale] language from config.toml. A missing file
+// or key means "" (detect from the environment and OS).
+func readLocaleLanguage(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var config struct {
+		Locale struct {
+			Language string `toml:"language"`
+		} `toml:"locale"`
+	}
+	if _, err := toml.Decode(string(data), &config); err != nil {
+		return "", err
+	}
+	return config.Locale.Language, nil
 }
 
 // defaultFontConfigPath returns the per-OS personal data folder for the

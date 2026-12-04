@@ -1,0 +1,208 @@
+{
+  "version": 1,
+  "profiles": {
+    "windows": {
+      "ja": {
+        "default": ["Yu Gothic", "Meiryo", "MS PGothic"],
+        "sans-serif": ["Yu Gothic", "Meiryo", "MS PGothic"],
+        "serif": ["Yu Mincho", "MS PMincho", "MS Mincho"],
+        "monospace": ["MS Gothic", "ＭＳ ゴシック", "BIZ UDGothic", "Courier New"]
+      },
+      "zh-Hans": {
+        "default": ["Microsoft YaHei", "SimSun"],
+        "sans-serif": ["Microsoft YaHei", "DengXian"],
+        "serif": ["SimSun"],
+        "monospace": ["NSimSun", "Consolas"]
+      },
+      "zh-Hant": {
+        "default": ["Microsoft JhengHei", "PMingLiU"],
+        "sans-serif": ["Microsoft JhengHei", "PMingLiU"],
+        "serif": ["PMingLiU", "MingLiU"],
+        "monospace": ["MingLiU", "Consolas"]
+      },
+      "ko": {
+        "default": ["Malgun Gothic", "Gulim"],
+        "sans-serif": ["Malgun Gothic", "Gulim"],
+        "serif": ["Batang"],
+        "monospace": ["GulimChe", "Consolas"]
+      },
+      "en": {
+        "default": ["Arial", "Segoe UI"],
+        "sans-serif": ["Arial", "Segoe UI"],
+        "serif": ["Times New Roman"],
+        "monospace": ["Courier New", "Consolas", "Lucida Console"]
+      },
+      "*": {
+        "default": ["Arial", "Segoe UI"],
+        "sans-serif": ["Arial", "Segoe UI"],
+        "serif": ["Times New Roman"],
+        "monospace": ["Courier New", "Consolas", "Lucida Console"]
+      }
+    },
+    "darwin": {
+      "ja": {
+        "default": ["Hiragino Sans", "Hiragino Kaku Gothic ProN"],
+        "sans-serif": ["Hiragino Sans", "Hiragino Kaku Gothic ProN"],
+        "serif": ["Hiragino Mincho ProN"],
+        "monospace": ["Osaka-Mono", "Osaka-等幅", "Menlo"]
+      },
+      "zh-Hans": {
+        "default": ["PingFang SC", "Heiti SC"],
+        "sans-serif": ["PingFang SC", "Heiti SC"],
+        "serif": ["Songti SC"],
+        "monospace": ["Menlo"]
+      },
+      "zh-Hant": {
+        "default": ["PingFang TC"],
+        "sans-serif": ["PingFang TC"],
+        "serif": ["Songti TC"],
+        "monospace": ["Menlo"]
+      },
+      "ko": {
+        "default": ["Apple SD Gothic Neo"],
+        "sans-serif": ["Apple SD Gothic Neo"],
+        "serif": ["AppleMyungjo"],
+        "monospace": ["Menlo"]
+      },
+      "en": {
+        "default": ["Helvetica"],
+        "sans-serif": ["Helvetica"],
+        "serif": ["Times"],
+        "monospace": ["Courier", "Menlo", "Monaco"]
+      },
+      "*": {
+        "default": ["Helvetica"],
+        "sans-serif": ["Helvetica"],
+        "serif": ["Times"],
+        "monospace": ["Courier", "Menlo", "Monaco"]
+      }
+    },
+    "linux": {
+      "ja": {
+        "default": ["Noto Sans CJK JP", "IPAexGothic", "IPAGothic", "TakaoGothic"],
+        "sans-serif": ["Noto Sans CJK JP", "IPAexGothic", "IPAGothic", "TakaoGothic"],
+        "serif": ["Noto Serif CJK JP", "IPAexMincho", "IPAMincho"],
+        "monospace": ["Noto Sans Mono CJK JP", "IPAGothic", "VL Gothic"]
+      },
+      "zh-Hans": {
+        "default": ["Noto Sans CJK SC", "WenQuanYi Zen Hei"],
+        "sans-serif": ["Noto Sans CJK SC", "WenQuanYi Zen Hei"],
+        "serif": ["Noto Serif CJK SC"],
+        "monospace": ["Noto Sans Mono CJK SC"]
+      },
+      "zh-Hant": {
+        "default": ["Noto Sans CJK TC"],
+        "sans-serif": ["Noto Sans CJK TC"],
+        "serif": ["Noto Serif CJK TC"],
+        "monospace": ["Noto Sans Mono CJK TC"]
+      },
+      "ko": {
+        "default": ["Noto Sans CJK KR", "NanumGothic"],
+        "sans-serif": ["Noto Sans CJK KR", "NanumGothic"],
+        "serif": ["Noto Serif CJK KR", "NanumMyeongjo"],
+        "monospace": ["Noto Sans Mono CJK KR", "NanumGothicCoding"]
+      },
+      "en": {
+        "default": ["DejaVu Sans", "Liberation Sans", "Noto Sans"],
+        "sans-serif": ["DejaVu Sans", "Liberation Sans", "Noto Sans"],
+        "serif": ["DejaVu Serif", "Liberation Serif", "Noto Serif"],
+        "monospace": ["DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono"]
+      },
+      "*": {
+        "default": ["DejaVu Sans", "Liberation Sans", "Noto Sans"],
+        "sans-serif": ["DejaVu Sans", "Liberation Sans", "Noto Sans"],
+        "serif": ["DejaVu Serif", "Liberation Serif", "Noto Serif"],
+        "monospace": ["DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono"]
+      }
+    },
+    "*": {
+      "ja": {
+        "default": ["Noto Sans CJK JP", "IPAexGothic", "IPAGothic", "TakaoGothic", "Arial", "Helvetica"],
+        "sans-serif": ["Noto Sans CJK JP", "IPAexGothic", "IPAGothic", "TakaoGothic", "Arial", "Helvetica"],
+        "serif": ["Noto Serif CJK JP", "IPAexMincho", "IPAMincho", "Arial", "Helvetica"],
+        "monospace": ["Noto Sans Mono CJK JP", "IPAGothic", "VL Gothic", "Arial", "Helvetica"]
+      },
+      "zh-Hans": {
+        "default": ["Noto Sans CJK SC", "WenQuanYi Zen Hei", "Arial", "Helvetica"],
+        "sans-serif": ["Noto Sans CJK SC", "WenQuanYi Zen Hei", "Arial", "Helvetica"],
+        "serif": ["Noto Serif CJK SC", "Arial", "Helvetica"],
+        "monospace": ["Noto Sans Mono CJK SC", "Arial", "Helvetica"]
+      },
+      "zh-Hant": {
+        "default": ["Noto Sans CJK TC", "Arial", "Helvetica"],
+        "sans-serif": ["Noto Sans CJK TC", "Arial", "Helvetica"],
+        "serif": ["Noto Serif CJK TC", "Arial", "Helvetica"],
+        "monospace": ["Noto Sans Mono CJK TC", "Arial", "Helvetica"]
+      },
+      "ko": {
+        "default": ["Noto Sans CJK KR", "NanumGothic", "Arial", "Helvetica"],
+        "sans-serif": ["Noto Sans CJK KR", "NanumGothic", "Arial", "Helvetica"],
+        "serif": ["Noto Serif CJK KR", "NanumMyeongjo", "Arial", "Helvetica"],
+        "monospace": ["Noto Sans Mono CJK KR", "NanumGothicCoding", "Arial", "Helvetica"]
+      },
+      "*": {
+        "default": ["DejaVu Sans", "Liberation Sans", "Noto Sans", "Arial", "Helvetica"],
+        "sans-serif": ["DejaVu Sans", "Liberation Sans", "Noto Sans", "Arial", "Helvetica"],
+        "serif": ["DejaVu Serif", "Liberation Serif", "Noto Serif", "Arial", "Helvetica"],
+        "monospace": ["DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", "Arial", "Helvetica"]
+      }
+    }
+  },
+  "fallbackFonts": {
+    "ja": ["ipaex"],
+    "en": ["dejavu"],
+    "zh-Hans": ["noto-sans-sc"],
+    "zh-Hant": ["noto-sans-tc"],
+    "ko": ["noto-sans-kr"],
+    "*": ["dejavu"]
+  },
+  "packages": {
+    "ipaex": {
+      "families": {
+        "serif": "IPAexMincho",
+        "sans-serif": "IPAexGothic",
+        "default": "IPAexGothic",
+        "monospace": "IPAexGothic"
+      },
+      "license": "IPA Font License Agreement v1.0",
+      "licenseFile": "IPA_Font_License_Agreement_v1.0.txt",
+      "homepage": "https://moji.or.jp/ipafont/",
+      "download": {
+        "url": "https://moji.or.jp/wp-content/ipafont/IPAexfont/IPAexfont00401.zip",
+        "sha256": "bcf8374ab3f9672c421120430dd19a51c99f5265cf06fc340d9a661ddfd7974b",
+        "size": 9738669,
+        "format": "zip",
+        "files": {
+          "ipaexg.ttf": {"sha256": "3b9955a5e437ffb24c41548e79296fa724822da21ee75dc1b94f6ccdb8f400dd"},
+          "ipaexm.ttf": {"sha256": "7a306386f930fee80922f71eebf4ffe0f1ff2817da8e619230953487673d71c7"},
+          "IPA_Font_License_Agreement_v1.0.txt": {"sha256": "4c84dd528ec3044638ec346fc1ee27cd1eb95dfc04cbc6a881b3ca7a7f517e54"}
+        }
+      }
+    },
+    "dejavu": {
+      "families": {
+        "default": "DejaVu Sans",
+        "sans-serif": "DejaVu Sans",
+        "serif": "DejaVu Serif",
+        "monospace": "DejaVu Sans Mono"
+      },
+      "license": "Bitstream Vera Fonts Copyright",
+      "homepage": "https://dejavu-fonts.github.io/"
+    },
+    "noto-sans-sc": {
+      "families": {"default": "Noto Sans SC", "sans-serif": "Noto Sans SC", "serif": "Noto Serif SC"},
+      "license": "SIL Open Font License 1.1",
+      "homepage": "https://fonts.google.com/noto"
+    },
+    "noto-sans-tc": {
+      "families": {"default": "Noto Sans TC", "sans-serif": "Noto Sans TC", "serif": "Noto Serif TC"},
+      "license": "SIL Open Font License 1.1",
+      "homepage": "https://fonts.google.com/noto"
+    },
+    "noto-sans-kr": {
+      "families": {"default": "Noto Sans KR", "sans-serif": "Noto Sans KR", "serif": "Noto Serif KR"},
+      "license": "SIL Open Font License 1.1",
+      "homepage": "https://fonts.google.com/noto"
+    }
+  }
+}

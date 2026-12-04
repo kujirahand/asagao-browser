@@ -37,12 +37,14 @@ import (
 	"gioui.org/widget"
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/fontdefaults"
 	"github.com/kujirahand/asagao-browser/internal/form"
 	"github.com/kujirahand/asagao-browser/internal/giobackend"
 	hlayout "github.com/kujirahand/asagao-browser/internal/layout"
 	"github.com/kujirahand/asagao-browser/internal/nav"
 	"github.com/kujirahand/asagao-browser/internal/netload"
 	"github.com/kujirahand/asagao-browser/internal/scripting"
+	"github.com/kujirahand/asagao-browser/internal/syslocale"
 )
 
 // loader は全ページ読み込みで共有する Loader です。クッキーの永続化と HTTP
@@ -334,8 +336,19 @@ func Run(args []string) error {
 	configPath, err := defaultFontConfigPath()
 	if err == nil {
 		var families map[string]string
+		var localeLanguage string
 		families, err = readFontConfig(configPath)
 		if err == nil {
+			localeLanguage, err = readLocaleLanguage(configPath)
+		}
+		if err == nil {
+			lang := syslocale.Detect(localeLanguage)
+			table, tableErr := fontdefaults.Embedded()
+			if tableErr != nil {
+				fmt.Fprintf(os.Stderr, "font configuration: %v\n", tableErr)
+			} else {
+				renderer.SetFontDefaults(table, lang, localeLanguage != "")
+			}
 			renderer.SetFontFamilies(families)
 		}
 	}

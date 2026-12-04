@@ -26,6 +26,7 @@ import (
 	"os"
 	urlpath "path"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,6 +42,7 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/filex"
 	"github.com/kujirahand/asagao-browser/internal/fontcfg"
+	"github.com/kujirahand/asagao-browser/internal/fontdefaults"
 	"github.com/kujirahand/asagao-browser/internal/layout"
 	"github.com/kujirahand/asagao-browser/internal/scripting"
 	"github.com/kujirahand/asagao-browser/internal/svgimg"
@@ -345,6 +347,10 @@ type Renderer struct {
 	mu           sync.Mutex
 	fonts        *text.FontSet
 	fontFamilies map[string]string
+
+	fontDefaults     *fontdefaults.Table
+	fontLang         string
+	fontLangExplicit bool
 }
 
 // NewRenderer は Renderer を返します。フォントは最初の Layout まで読みません。
@@ -361,6 +367,41 @@ func (r *Renderer) SetFontFamilies(families map[string]string) {
 	r.fonts = nil
 }
 
+// SetFontDefaults sets the default font table and UI language used to pick
+// generic font families before first use. A nil table keeps the plain
+// SetFontFamilies behavior.
+func (r *Renderer) SetFontDefaults(t *fontdefaults.Table, lang string, explicit bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.fontDefaults = t
+	r.fontLang = lang
+	r.fontLangExplicit = explicit
+	r.fonts = nil
+}
+
+// genericFamilies returns the generic family assignments for fonts: the
+// default table's resolution when one is set, else the configured mappings.
+func (r *Renderer) genericFamilies(fonts *text.FontSet) map[string]string {
+	if r.fontDefaults == nil {
+		return r.fontFamilies
+	}
+	families, choices, diags := r.fontDefaults.Resolve(fontdefaults.Source{
+		GOOS:         runtime.GOOS,
+		Lang:         r.fontLang,
+		ExplicitLang: r.fontLangExplicit,
+		User:         r.fontFamilies,
+	}, fonts.HasFamily)
+	for _, d := range diags {
+		log.Printf("font configuration: %s", d)
+	}
+	if os.Getenv("ASAGAO_FONT_DEBUG") == "1" {
+		for _, c := range choices {
+			log.Printf("font configuration: %s -> %s (%s)", c.Generic, c.Family, c.From)
+		}
+	}
+	return families
+}
+
 func (r *Renderer) fontSet() (*text.FontSet, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -372,7 +413,7 @@ func (r *Renderer) fontSet() (*text.FontSet, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, name := range fonts.SetGenericFamilies(r.fontFamilies) {
+	for _, name := range fonts.SetGenericFamilies(r.genericFamilies(fonts)) {
 		log.Printf("font configuration: font family %q is unavailable", name)
 	}
 	r.fonts = fonts

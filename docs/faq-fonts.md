@@ -39,6 +39,62 @@ selection. Restart the browser after editing the file. Browser page display
 and PDF/PNG saving use these settings. Command-line rendering and the Go
 library do not read this browser configuration.
 
+## Default fonts by OS and language
+
+You do not have to write `[fonts]` for the common cases. The browser picks a
+default family for every generic name from a built-in table of OS × language
+defaults (for example Yu Gothic on Windows, Hiragino Sans on macOS, and Noto
+Sans CJK JP on Linux for Japanese), using the first candidate that is
+installed. Mappings in `[fonts]` always win over the table. If no candidate is
+installed, a note is written to standard error and automatic selection is used.
+Set the environment variable `ASAGAO_FONT_DEBUG=1` to print the family chosen
+for each generic name and why.
+
+### Choose the language
+
+The language comes from, in order: `[locale] language` in `config.toml`, the
+environment variables `LC_ALL`, `LC_CTYPE` and `LANG`, and then the OS setting.
+Set it explicitly to override the others:
+
+```toml
+[locale]
+language = "ja-JP"
+```
+
+Use a BCP 47 style tag such as `ja-JP`, `en-US`, `zh-Hans-CN`, `zh-Hant-TW`, or
+`ko-KR`. This is useful on Windows when a tool such as MSYS sets `LANG`: the
+environment variable would otherwise take priority over the OS display
+language, and `[locale] language` overrides it. A language with no entry in the
+table uses the OS's general defaults and, when set in `config.toml`, is
+reported on standard error.
+
+### For developers: editing the table
+
+The table is `internal/fontdefaults/defaults.json` in the repository. It is
+embedded into the program with `go:embed`, so it is not a file to edit after
+installing; changes take effect after rebuilding. To change only your own
+machine, use `[fonts]` in `config.toml` instead.
+
+- `profiles[<os>][<lang>][<generic>]` is a list of candidate family names,
+  tried in order. `<os>` is a Go `GOOS` value (`windows`, `darwin`, `linux`) or
+  `*` for any OS. `<lang>` is a language key such as `ja`, `en`, `zh-Hans`, or
+  `zh-Hant`, or `*` for any language. `<generic>` is one of the keys listed
+  above. A candidate list must not be empty or contain duplicates.
+- Lookup order for each generic name: `[fonts]`, then `[os][lang]`,
+  `["*"][lang]`, `[os]["*"]`, and `["*"]["*"]`. A language tag drops trailing
+  subtags while looking up (`zh-Hant-HK` → `zh-Hant` → `zh`). `profiles["*"]["*"]`
+  is required.
+- To add a language, add a `<lang>` entry under each OS that needs it (and
+  under `"*"`). To add an OS, add a new `<os>` entry; unknown OS names are
+  allowed.
+- `fallbackFonts[<lang>]` lists package IDs whose families are tried after a
+  step's own candidates. `packages[<id>]` defines `families` (a name per
+  generic), `license`, `licenseFile`, `homepage`, and optionally `download`
+  (`url` over https, `sha256`, `size`, `format` of `file` or `zip`, and for zip
+  the `files` with their `sha256`).
+- After editing, run `go test ./internal/fontdefaults/`, which validates the
+  file, and rebuild the browser.
+
 ## Point at a folder of fonts
 
 ```sh

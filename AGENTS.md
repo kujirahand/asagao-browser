@@ -69,6 +69,8 @@
 | `internal/layout/` | ボックス生成、ブロック／テーブルレイアウト、ページ分割（ページネーション） |
 | `internal/cliio/` | CLI 用の標準入力判定と入出力ジョブの計画 |
 | `internal/fontcfg/` | CLI 用のフォントフォルダ収集（`-font-dirs` → 環境変数 `HTML2PDF_FONT_DIRS` → OS 既定）。ライブラリは使わない |
+| `internal/fontdefaults/` | OS × 言語の既定フォント表。`defaults.json`（`go:embed`、`profiles[os][lang][generic]` の候補リストと `fallbackFonts` / `packages`）を `Parse` で検証し、`Resolve` が `[fonts]` → os+lang → lang → os → global → fallback の順に汎用名ごとのファミリーを決める。`GenericKeys` が許可する汎用名の唯一の定義。標準ライブラリのみに依存し、`internal/text` / `internal/syslocale` は import しない。ビューアが `giobackend.Renderer.SetFontDefaults` 経由で使う |
+| `internal/syslocale/` | UI 言語の判定。`Detect`（明示指定 → `LC_ALL` / `LC_CTYPE` / `LANG` → OS API）、`Normalize`（BCP 47 風タグへの正規化）、`Key`（表引き用キー）。ビューアの `config.toml` `[locale] language` と `internal/text` の言語判定が使う |
 | `internal/filex/` | 文書が参照するローカルファイル（画像・スタイルシート・フレーム文書）を読む唯一の入口。既定では `BaseDir` の内側に閉じ込め（`os.OpenRoot`）、通常ファイルのみ・サイズ上限つきで読む。`AllowExternalFiles` で外部参照を許可する |
 | `internal/raster/` | レイアウト結果を PNG 画像にラスタライズする（`-format png` / `ConvertPNG`）。PDF 経路とは独立 |
 | `internal/svgout/` | レイアウト結果（`layout.Page` の Item 列）を SVG 文字列へ変換する（ページごとに 1 つ）。文字は `<text>` またはグリフのアウトライン（`<path>`）、画像は data URI 埋め込み（入力 SVG 画像は PNG にラスタライズ）。`Debug` で各アイテムを `data-item-index` / `data-item-type` 付きの `<g>` で包む。`internal/raster` の SVG 版で、`html2pdf.ConvertSVG` と `asagao render` が使う |

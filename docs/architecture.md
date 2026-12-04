@@ -72,6 +72,8 @@ Live values for editable text controls, checkboxes, radio buttons and options ar
 
 Installed font families are indexed by face, including every readable face in a TrueType collection (TTC). Faces loaded from the same collection share the file data. Base-font selection still prefers a collection face whose name contains ` JP` and otherwise uses the first readable face.
 
+The browser resolves its generic font families at startup of the font set. `syslocale.Detect` determines the language (`[locale] language` in `config.toml`, then `LC_ALL`/`LC_CTYPE`/`LANG`, then the OS API), `fontdefaults.Resolve` walks the embedded OS × language default table (`internal/fontdefaults/defaults.json`) with the user's `[fonts]` mappings taking priority, and the result is applied with `FontSet.SetGenericFamilies`. `FontSet.HasFamily` tells the resolver which candidate names are installed.
+
 ## Scale (shrink / enlarge factor)
 
 With `Options.Scale` (`-scale` in the CLI) you can shrink or enlarge the whole content. It is the equivalent of wkhtmltopdf's zoom / smart shrinking and Chrome printToPDF's `scale`. Values of 0 or less are treated as 1.0.
