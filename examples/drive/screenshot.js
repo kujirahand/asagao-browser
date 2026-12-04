@@ -4,8 +4,8 @@
 const url = asagao.args[0];
 const out = asagao.args[1] || "page.png";
 
-driver.get(url);
-driver.saveScreenshot(out);
-console.log("saved " + out + " (" + driver.getTitle() + ")");
+await driver.get(url);
+await driver.saveScreenshot(out);
+console.log("saved " + out + " (" + (await driver.getTitle()) + ")");
 
-driver.quit();
+await driver.quit();

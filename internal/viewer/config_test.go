@@ -62,3 +62,42 @@ func TestDefaultFontConfigPath(t *testing.T) {
 		t.Errorf("path = %q, want %q", got, want)
 	}
 }
+
+func TestOpenFolderCommand(t *testing.T) {
+	cases := []struct {
+		goos string
+		want string
+	}{
+		{"darwin", "open"},
+		{"windows", "explorer"},
+		{"linux", "xdg-open"},
+	}
+	for _, tc := range cases {
+		cmd, args := openFolderCommand(tc.goos, "/tmp/cfg")
+		if cmd != tc.want || len(args) != 1 || args[0] != "/tmp/cfg" {
+			t.Errorf("openFolderCommand(%q) = %q %v, want %q [/tmp/cfg]", tc.goos, cmd, args, tc.want)
+		}
+	}
+}
+
+func TestOpenConfigFolderAtCreatesAndOpens(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "nested", "asagao-browser")
+	var opened string
+	orig := openFolderFn
+	openFolderFn = func(d string) error {
+		opened = d
+		return nil
+	}
+	defer func() { openFolderFn = orig }()
+
+	got, err := openConfigFolderAt(dir)
+	if err != nil {
+		t.Fatalf("openConfigFolderAt: %v", err)
+	}
+	if got != dir || opened != dir {
+		t.Fatalf("got=%q opened=%q, want %q", got, opened, dir)
+	}
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		t.Fatalf("config dir was not created: %v", err)
+	}
+}

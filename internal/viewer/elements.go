@@ -153,7 +153,7 @@ func focusableAncestor(n *dom.Node) *dom.Node {
 // pollElements processes the page pointer areas: presses and
 // releases become mousedown / mouseup / click dispatches.
 func (st *browserState) pollElements(gtx layout.Context) {
-	if st.page.parsed == nil || st.page.doc == nil {
+	if st.page.parsed == nil || st.page.doc == nil || st.currentDialog() != nil {
 		return
 	}
 	sess := st.page.parsed.Session

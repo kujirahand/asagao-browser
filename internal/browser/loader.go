@@ -74,8 +74,9 @@ func NewLoaderAt(stderr io.Writer, cookiePath, cacheDir string) *netload.Loader 
 // WaitSettle blocks until the page is done running scripts. jobsDone is
 // the session's finished-job counter; the page is done when it has not
 // changed for settle. If that has not happened after timeout, warn is
-// called and WaitSettle returns anyway.
-func WaitSettle(jobsDone func() int64, timeout, settle time.Duration, warn func(string)) {
+// called and WaitSettle returns anyway. The return value reports
+// whether the wait ended by timeout (true) rather than by settling.
+func WaitSettle(jobsDone func() int64, timeout, settle time.Duration, warn func(string)) bool {
 	start := time.Now()
 	last := jobsDone()
 	lastChange := start
@@ -86,13 +87,13 @@ func WaitSettle(jobsDone func() int64, timeout, settle time.Duration, warn func(
 			last, lastChange = cur, now
 		}
 		if now.Sub(lastChange) >= settle {
-			return
+			return false
 		}
 		if now.Sub(start) >= timeout {
 			if warn != nil {
 				warn(fmt.Sprintf("scripts were still running after %v; continuing with the page as it is", timeout))
 			}
-			return
+			return true
 		}
 	}
 }

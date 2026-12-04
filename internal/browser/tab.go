@@ -74,7 +74,28 @@ type Tab struct {
 	// submissions as form.Edits.Files and cleared on every full
 	// document load, like the rest of the document's live state.
 	files map[*dom.Node]form.FileData
+	// settleTimedOut records whether the most recent settle waits
+	// (since the last ResetSettleTimedOut) hit the timeout instead
+	// of the page going quiet. The driver reads it to turn a page
+	// load timeout into a TimeoutError (Issue #305); the viewer
+	// never looks at it.
+	settleTimedOut bool
 }
+
+// waitSettle waits for the current page's scripts to settle and
+// records a timeout in settleTimedOut.
+func (t *Tab) waitSettle() {
+	if WaitSettle(t.parsed.Session.JobsDone, t.timeout(), t.settle(), t.Warn) {
+		t.settleTimedOut = true
+	}
+}
+
+// SettleTimedOut reports whether any settle wait since the last
+// ResetSettleTimedOut hit the timeout.
+func (t *Tab) SettleTimedOut() bool { return t.settleTimedOut }
+
+// ResetSettleTimedOut clears the record SettleTimedOut reports.
+func (t *Tab) ResetSettleTimedOut() { t.settleTimedOut = false }
 
 // SetFileData records the file chosen for the file input n, to be
 // sent with the next submission of n's form.
@@ -324,7 +345,7 @@ func (t *Tab) navigate(req netload.Request, mode histMode, adopt int) error {
 	default:
 		t.hist.Commit(entry, -1)
 	}
-	WaitSettle(parsed.Session.JobsDone, t.timeout(), t.settle(), t.Warn)
+	t.waitSettle()
 	return nil
 }
 
@@ -380,7 +401,7 @@ func (t *Tab) AfterAction() error {
 		return nil
 	}
 	for i := 0; i < 16; i++ {
-		WaitSettle(t.parsed.Session.JobsDone, t.timeout(), t.settle(), t.Warn)
+		t.waitSettle()
 		select {
 		case nr := <-t.navCh:
 			req := netload.Request{URL: nr.url}
@@ -436,7 +457,7 @@ func (t *Tab) traverse(delta int) error {
 		if t.parsed != nil && t.parsed.Session.TraverseHistory(delta) {
 			t.hist.Commit(e, idx)
 			t.curURL = e.URL
-			WaitSettle(t.parsed.Session.JobsDone, t.timeout(), t.settle(), t.Warn)
+			t.waitSettle()
 			return nil
 		}
 	}

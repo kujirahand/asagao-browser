@@ -16,35 +16,47 @@ import (
 // the process was launched with.
 
 type uiStrings struct {
+	Bookmarks                                                    string
+	History                                                      string
+	HistoryList                                                  string
 	Back                                                         string
 	Forward                                                      string
 	Reload                                                       string
-	CopyURL                                                      string
+	Settings                                                     string
+	Save                                                         string
 	SavePDF                                                      string
 	SavePNG                                                      string
+	SaveText                                                     string
 	Saved                                                        string
 	SaveFailed                                                   string
-	Bookmarks                                                    string
 	Debug                                                        string
 	ViewSource                                                   string
+	OK                                                           string
+	Cancel                                                       string
 	ClipboardRead, ClipboardAllow, ClipboardDeny, ClipboardLocal string
 }
 
 var uiStringsJA = uiStrings{
-	Back: "戻る", Forward: "進む", Reload: "再読み込み", CopyURL: "URLをコピー",
-	SavePDF: "ページをPDFで保存", SavePNG: "ページをPNGで保存",
+	Bookmarks: "ブックマーク",
+	History:   "履歴", HistoryList: "一覧表示",
+	Back: "戻る", Forward: "進む", Reload: "ページを更新",
+	Settings: "設定",
+	Save:     "保存", SavePDF: "PDFで保存", SavePNG: "PNGで保存", SaveText: "テキストで保存",
 	Saved: "保存しました", SaveFailed: "保存に失敗しました",
-	Bookmarks: "ブックマーク管理",
-	Debug:     "デバッグ", ViewSource: "ソースコードを表示",
+	Debug: "デバッグ", ViewSource: "ソースコードを表示",
+	OK: "OK", Cancel: "キャンセル",
 	ClipboardRead: "クリップボードの読み取り", ClipboardAllow: "許可", ClipboardDeny: "拒否", ClipboardLocal: "ローカルファイル",
 }
 
 var uiStringsEN = uiStrings{
-	Back: "Back", Forward: "Forward", Reload: "Reload", CopyURL: "Copy URL",
-	SavePDF: "Save Page as PDF", SavePNG: "Save Page as PNG",
+	Bookmarks: "Bookmarks",
+	History:   "History", HistoryList: "Show History",
+	Back: "Back", Forward: "Forward", Reload: "Reload Page",
+	Settings: "Settings",
+	Save:     "Save", SavePDF: "Save as PDF", SavePNG: "Save as PNG", SaveText: "Save as Text",
 	Saved: "Saved", SaveFailed: "Failed to save",
-	Bookmarks: "Manage Bookmarks",
-	Debug:     "Debug", ViewSource: "View Page Source",
+	Debug: "Debug", ViewSource: "View Page Source",
+	OK: "OK", Cancel: "Cancel",
 	ClipboardRead: "Read clipboard", ClipboardAllow: "Allow", ClipboardDeny: "Deny", ClipboardLocal: "Local file",
 }
 

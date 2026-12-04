@@ -78,6 +78,7 @@ type sessionImpl interface {
 	setOnJobDone(f func())
 	setOnNavigate(f func(url string, replace, reload bool))
 	setOnSameDocNavigate(f func(SameDocNavigation))
+	setDialogHandler(h DialogHandler)
 	traverseHistory(delta int) bool
 	setHTTPClient(c *http.Client)
 	setBaseDir(dir string)
@@ -376,6 +377,16 @@ func (s *Session) SetOnJobDone(f func()) { s.impl.setOnJobDone(f) }
 // Session and should hand the request to the host (for example via a
 // channel). Registering a new handler replaces the previous one.
 func (s *Session) SetOnNavigate(f func(url string, replace, reload bool)) { s.impl.setOnNavigate(f) }
+
+// SetDialogHandler registers h to handle the dialogs a script requests
+// with alert, confirm and prompt (Issue #308). h is called from the loop
+// goroutine and blocks the script until it returns, exactly like a modal
+// dialog blocks a real browser; it must therefore hand the request to the
+// host's UI and wait for the user's answer without calling back into the
+// Session. Registering nil restores the default behaviour: alert is only
+// written to the session log, confirm returns false and prompt returns
+// null. Registering a new handler replaces the previous one.
+func (s *Session) SetDialogHandler(h DialogHandler) { s.impl.setDialogHandler(h) }
 
 // SetOnSameDocNavigate registers f to be called when a script changes the
 // current document's history through a fragment navigation, pushState,

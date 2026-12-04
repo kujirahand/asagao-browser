@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kujirahand/asagao-browser/internal/browser"
 	"github.com/kujirahand/asagao-browser/internal/driver"
+	"github.com/kujirahand/asagao-browser/internal/netload"
 )
 
 func mustGet(t *testing.T, d *driver.Driver, url string) {
@@ -134,6 +136,42 @@ func TestWaitForDelayedElementAndTimeout(t *testing.T) {
 	}
 	if err != nil && !strings.Contains(err.Error(), "custom message") {
 		t.Errorf("timeout error lacks the message: %v", err)
+	}
+}
+
+func TestGetSettleTimeoutIsTimeoutError(t *testing.T) {
+	s := newTestSite(t)
+	d := s.newDriver(t)
+	d.SetTimeouts(0, 300*time.Millisecond, 0)
+	err := d.Get(s.url("/busy.html"))
+	if err == nil || driver.ErrorName(err) != driver.TimeoutError {
+		t.Fatalf("err = %v, want TimeoutError", err)
+	}
+	// The page itself did load; only the settle wait timed out.
+	if d.Title() != "Busy" {
+		t.Errorf("title = %q, want Busy (the page loaded, its scripts never settled)", d.Title())
+	}
+	// A later ordinary navigation is unaffected by the record.
+	d.SetTimeouts(0, 10*time.Second, 0)
+	mustGet(t, d, s.url("/home"))
+}
+
+func TestGetSettleTimeoutWaitsOnce(t *testing.T) {
+	s := newTestSite(t)
+	tab := browser.NewTab(&netload.Loader{Client: s.srv.Client()})
+	warns := 0
+	tab.Warn = func(string) { warns++ }
+	d := driver.New(tab)
+	t.Cleanup(d.Quit)
+	d.SetTimeouts(0, 300*time.Millisecond, 0)
+	if err := d.Get(s.url("/busy.html")); err == nil || driver.ErrorName(err) != driver.TimeoutError {
+		t.Fatalf("err = %v, want TimeoutError", err)
+	}
+	// The settle timeout warning fires once per timed-out wait:
+	// exactly one wait may consume the page load timeout (the
+	// AfterAction re-wait is skipped once the load timed out).
+	if warns != 1 {
+		t.Errorf("settle warnings = %d, want 1", warns)
 	}
 }
 

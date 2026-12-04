@@ -303,11 +303,169 @@ func TestLoaderCanceledContext(t *testing.T) {
 	}
 }
 
-func TestLoadHTTPError(t *testing.T) {
+// TestLoadHTTPErrorRendersBody: a 404 whose response carries a body
+// is rendered, not failed (Issue #304). http.NotFoundHandler answers
+// with the plain-text body "404 page not found".
+func TestLoadHTTPErrorRendersBody(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	defer srv.Close()
+	doc, err := Load(srv.URL)
+	if err != nil {
+		t.Fatalf("Load(404 with body): %v", err)
+	}
+	defer doc.Cleanup()
+	if doc.StatusCode != http.StatusNotFound {
+		t.Errorf("StatusCode = %d, want 404", doc.StatusCode)
+	}
+	if !strings.Contains(doc.Source, "404 page not found") {
+		t.Errorf("Source = %q, want the 404 body", doc.Source)
+	}
+}
+
+// TestLoadForbiddenWithBodyRenders: a login-required 403 page is
+// rendered with its own content (Issue #304).
+func TestLoadForbiddenWithBodyRenders(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusForbidden)
+		io.WriteString(w, `<html><body><h1>Please log in</h1></body></html>`)
+	}))
+	defer srv.Close()
+	doc, err := Load(srv.URL)
+	if err != nil {
+		t.Fatalf("Load(403 with body): %v", err)
+	}
+	defer doc.Cleanup()
+	if doc.StatusCode != http.StatusForbidden {
+		t.Errorf("StatusCode = %d, want 403", doc.StatusCode)
+	}
+	b, err := os.ReadFile(doc.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "Please log in") {
+		t.Errorf("rendered document = %q, want the 403 page body", b)
+	}
+}
+
+// TestLoadEmptyErrorShowsStatusPage: an error response with no body
+// becomes a generated page naming the status code (Issue #304).
+func TestLoadEmptyErrorShowsStatusPage(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusInternalServerError} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+		}))
+		doc, err := Load(srv.URL)
+		srv.Close()
+		if err != nil {
+			t.Fatalf("Load(empty %d): %v", status, err)
+		}
+		defer doc.Cleanup()
+		if doc.StatusCode != status {
+			t.Errorf("StatusCode = %d, want %d", doc.StatusCode, status)
+		}
+		b, err := os.ReadFile(doc.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), http.StatusText(status)) || !strings.Contains(doc.Source, "error") {
+			t.Errorf("status page for %d = %q (Source %q), want it to name the status and the error", status, b, doc.Source)
+		}
+	}
+}
+
+// TestLoadServerErrorWithBodyStillFails: a 5xx response with a body
+// stays a load error; only 4xx bodies are rendered (Issue #304).
+func TestLoadServerErrorWithBodyStillFails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		io.WriteString(w, `<html><body>boom</body></html>`)
+	}))
+	defer srv.Close()
 	if _, err := Load(srv.URL); err == nil {
-		t.Error("want error for 404")
+		t.Error("want error for 500 with body")
+	}
+}
+
+// TestLoadEmptyNonstandardStatusStillFails: the generated status
+// page covers 4xx/5xx only; a nonstandard empty 600 stays an error.
+func TestLoadEmptyNonstandardStatusStillFails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(600)
+	}))
+	defer srv.Close()
+	if _, err := Load(srv.URL); err == nil {
+		t.Error("want error for empty 600")
+	}
+}
+
+type trackingBody struct {
+	read *bool
+}
+
+func (b trackingBody) Read([]byte) (int, error) {
+	*b.read = true
+	return 0, io.EOF
+}
+func (b trackingBody) Close() error { return nil }
+
+// TestFetchRejectsStatusWithoutReadingBody: the strict subresource
+// fetch rejects a non-2xx status from the headers alone, so a huge
+// or slow error body cannot delay the page.
+func TestFetchRejectsStatusWithoutReadingBody(t *testing.T) {
+	read := false
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			Status:        "404 Not Found",
+			StatusCode:    http.StatusNotFound,
+			Header:        make(http.Header),
+			Body:          trackingBody{read: &read},
+			Request:       r,
+			ContentLength: -1,
+		}, nil
+	})}
+	_, _, _, err := fetch(context.Background(), client, Request{URL: "http://example.com/x.css"}, 1024, true)
+	if err == nil || !strings.Contains(err.Error(), "http status 404") {
+		t.Fatalf("fetch error = %v, want http status 404", err)
+	}
+	if read {
+		t.Error("fetch read the body of a rejected subresource response")
+	}
+}
+
+// TestLoadErrorPageSubresourceStillFails: subresources of a rendered
+// 4xx page keep the strict rule; a 404 stylesheet is recorded in
+// Failed, not rendered into the page (Issue #304).
+func TestLoadErrorPageSubresourceStillFails(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/page", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusForbidden)
+		io.WriteString(w, `<html><head><link rel="stylesheet" href="/missing.css"></head><body>login</body></html>`)
+	})
+	mux.HandleFunc("/missing.css", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		io.WriteString(w, `this is not css`)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	doc, err := Load(srv.URL + "/page")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	defer doc.Cleanup()
+	found := false
+	for _, f := range doc.Failed {
+		if strings.HasSuffix(f, "/missing.css") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("Failed = %v, want the 404 stylesheet recorded", doc.Failed)
+	}
+	b, _ := os.ReadFile(doc.Path)
+	if strings.Contains(string(b), "this is not css") {
+		t.Errorf("rendered document contains the 404 subresource body: %q", b)
 	}
 }
 

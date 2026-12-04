@@ -27,6 +27,9 @@ func New(d *driver.Driver, args []string, stdout, stderr io.Writer) *Binding {
 	return &Binding{}
 }
 
+// SetDriverFactory is a no-op in the stub binding.
+func (b *Binding) SetDriverFactory(f func() (*driver.Driver, error)) {}
+
 // RunScript always fails without a JavaScript engine.
 func (b *Binding) RunScript(name, source string) error { return ErrDisabled }
 

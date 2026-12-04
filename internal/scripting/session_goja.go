@@ -49,9 +49,16 @@ type gojaSession struct {
 	dirtyJobsN atomic.Int64
 	geometryMu sync.Mutex
 
-	cbMu           sync.Mutex
-	onJobDone      func()
-	onNavigate     func(string, bool, bool)
+	cbMu          sync.Mutex
+	onJobDone     func()
+	onNavigate    func(string, bool, bool)
+	dialogHandler DialogHandler
+	// curGuard is the time/memory guard of the job currently running
+	// on the loop goroutine, or nil between jobs. A modal dialog
+	// (Issue #308) pauses it while the user answers: waiting for a
+	// human must not eat the script's execution budget.
+	guardMu        sync.Mutex
+	curGuard       *guardState
 	pendingNav     *pendingNavigation
 	onSameDoc      func(SameDocNavigation)
 	pendingSameDoc []SameDocNavigation
@@ -209,6 +216,7 @@ func (s *gojaSession) install() {
 	})
 	s.installCanvas()
 	s.installEvents()
+	s.installDialogs()
 	s.addEventMethods(s.b.doc, s.docNode)
 	s.addDispatchMethods(s.b.doc, s.docNode)
 	s.addEventMethods(vm.GlobalObject(), s.winNode)
@@ -556,11 +564,45 @@ func (s *gojaSession) runJobMaybe(fn func() bool) {
 	s.finishJob()
 }
 
-func (s *gojaSession) runGuarded(limit time.Duration, fn func()) {
-	stop := s.guard(limit)
+// runGuarded runs fn under the guard and returns how long the guard
+// spent paused (a modal dialog waiting for the user), so callers that
+// keep their own deadline across several guarded runs can extend it.
+func (s *gojaSession) runGuarded(limit time.Duration, fn func()) time.Duration {
+	g := s.guard(limit)
+	s.guardMu.Lock()
+	s.curGuard = g
+	s.guardMu.Unlock()
 	fn()
-	stop()
+	g.stop()
+	s.guardMu.Lock()
+	if s.curGuard == g {
+		s.curGuard = nil
+	}
+	s.guardMu.Unlock()
 	s.vm.ClearInterrupt()
+	return g.pausedTotal()
+}
+
+// pauseGuard suspends the current job's watchdog while a modal dialog
+// waits for the user (Issue #308). It is a no-op between jobs.
+func (s *gojaSession) pauseGuard() {
+	s.guardMu.Lock()
+	g := s.curGuard
+	s.guardMu.Unlock()
+	if g != nil {
+		g.pause()
+	}
+}
+
+// resumeGuard restarts the watchdog paused by pauseGuard, with the
+// time that was left when it paused.
+func (s *gojaSession) resumeGuard() {
+	s.guardMu.Lock()
+	g := s.curGuard
+	s.guardMu.Unlock()
+	if g != nil {
+		g.resume()
+	}
 }
 
 func (s *gojaSession) finishJob() {
@@ -579,23 +621,94 @@ func (s *gojaSession) finishJob() {
 	}
 }
 
-// guard arms the time limit and memory watchdog for one job and returns
-// the function that disarms them. After it returns, no late interrupt can
+// guardState is one job's time and memory watchdog. A modal dialog
+// pauses it (Issue #308): the time a human spends reading and answering
+// a dialog is not script execution time, so it must not consume the
+// job's budget — otherwise every script that waits for an answer
+// longer than the limit would be interrupted the moment the dialog
+// closes.
+type guardState struct {
+	mu        sync.Mutex
+	timer     *time.Timer
+	deadline  time.Time
+	remaining time.Duration
+	paused    bool
+	pausedAt  time.Time
+	pausedFor time.Duration
+	finished  bool
+	interrupt func(string)
+	done      chan struct{}
+}
+
+// pause stops the time limit clock and suspends memory sampling,
+// remembering how much time was left.
+func (g *guardState) pause() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.finished || g.paused {
+		return
+	}
+	g.paused = true
+	g.pausedAt = time.Now()
+	g.remaining = time.Until(g.deadline)
+	if g.remaining < 0 {
+		g.remaining = 0
+	}
+	g.timer.Stop()
+}
+
+// resume restarts the clock with the time pause remembered.
+func (g *guardState) resume() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.finished || !g.paused {
+		return
+	}
+	g.paused = false
+	g.pausedFor += time.Since(g.pausedAt)
+	g.deadline = time.Now().Add(g.remaining)
+	g.timer.Reset(g.remaining)
+}
+
+func (g *guardState) isPaused() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.paused
+}
+
+// pausedTotal reports the total time the guard spent paused.
+func (g *guardState) pausedTotal() time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.pausedFor
+}
+
+// stop disarms the watchdog. After it returns, no late interrupt can
 // reach the runtime.
-func (s *gojaSession) guard(limit time.Duration) (stop func()) {
-	var mu sync.Mutex
-	finished := false
-	interrupt := func(msg string) {
-		mu.Lock()
-		defer mu.Unlock()
-		if !finished {
+func (g *guardState) stop() {
+	g.timer.Stop()
+	if g.done != nil {
+		close(g.done)
+	}
+	g.mu.Lock()
+	g.finished = true
+	g.mu.Unlock()
+}
+
+// guard arms the time limit and memory watchdog for one job.
+func (s *gojaSession) guard(limit time.Duration) *guardState {
+	g := &guardState{deadline: time.Now().Add(limit)}
+	g.interrupt = func(msg string) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if !g.finished && !g.paused {
 			s.vm.Interrupt(msg)
 		}
 	}
-	timer := time.AfterFunc(limit, func() { interrupt("time limit exceeded") })
-	var done chan struct{}
+	g.timer = time.AfterFunc(limit, func() { g.interrupt("time limit exceeded") })
 	if s.memLimit > 0 {
-		done = make(chan struct{})
+		g.done = make(chan struct{})
+		done := g.done
 		go func() {
 			tick := time.NewTicker(25 * time.Millisecond)
 			defer tick.Stop()
@@ -604,6 +717,9 @@ func (s *gojaSession) guard(limit time.Duration) (stop func()) {
 				case <-done:
 					return
 				case <-tick.C:
+					if g.isPaused() {
+						continue
+					}
 					s.geometryMu.Lock()
 					var m runtime.MemStats
 					runtime.ReadMemStats(&m)
@@ -616,22 +732,14 @@ func (s *gojaSession) guard(limit time.Duration) (stop func()) {
 					}
 					s.geometryMu.Unlock()
 					if m.HeapAlloc > s.memLimit {
-						interrupt("memory limit exceeded")
+						g.interrupt("memory limit exceeded")
 						return
 					}
 				}
 			}
 		}()
 	}
-	return func() {
-		timer.Stop()
-		if done != nil {
-			close(done)
-		}
-		mu.Lock()
-		finished = true
-		mu.Unlock()
-	}
+	return g
 }
 
 // formatJSError formats a goja error for the console. For a JS exception,
@@ -713,7 +821,7 @@ func (s *gojaSession) run(scripts []Script) {
 				return
 			}
 			var interrupted *goja.InterruptedError
-			s.runGuarded(remaining, func() {
+			paused := s.runGuarded(remaining, func() {
 				if sc.ref > 0 && sc.ref <= len(s.scriptNodes) {
 					s.curScript = s.scriptNodes[sc.ref-1]
 				}
@@ -727,6 +835,9 @@ func (s *gojaSession) run(scripts []Script) {
 					}
 				}
 			})
+			// Time spent waiting for a dialog answer does not count
+			// against the initial scripts' shared deadline.
+			deadline = deadline.Add(paused)
 			if interrupted == nil {
 				continue
 			}
