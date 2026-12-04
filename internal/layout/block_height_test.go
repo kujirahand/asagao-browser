@@ -22,9 +22,10 @@ func TestBlockHeightEmptyElementBackground(t *testing.T) {
 	}
 }
 
-// The height is a floor, not a fixed size: taller content wins, and
-// padding and border add on top of the content-box height.
-func TestBlockHeightIsAFloor(t *testing.T) {
+// The height sets the box height exactly: padding and border add on
+// top of the content-box height, and content taller than the height
+// overflows without growing the box (Issue #380).
+func TestBlockHeightCapsBox(t *testing.T) {
 	// Content (one line) is shorter than 80px: the box is 80px plus
 	// padding and border.
 	pages := run(t, `<body style="margin:0"><div style="background:#f00;height:80px;padding:10px;border:5px solid #000">x</div></body>`)
@@ -36,7 +37,9 @@ func TestBlockHeightIsAFloor(t *testing.T) {
 	if math.Abs(fill.H-want) > 0.01 {
 		t.Errorf("box height = %v pt, want %v (height + padding + border)", fill.H, want)
 	}
-	// A height below the content height changes nothing.
+	// A height below the content height caps the box at the height:
+	// the background rect is 1px tall while the auto box wraps the
+	// whole line.
 	small := run(t, `<body style="margin:0"><div style="background:#f00;height:1px">x</div></body>`)
 	auto := run(t, `<body style="margin:0"><div style="background:#f00">x</div></body>`)
 	fs, _ := rectItems(small[0])
@@ -44,9 +47,41 @@ func TestBlockHeightIsAFloor(t *testing.T) {
 	if fs == nil || fa == nil {
 		t.Fatal("no background rect")
 	}
-	if math.Abs(fs.H-fa.H) > 0.01 {
-		t.Errorf("height:1px box = %v pt, auto box = %v pt, want equal", fs.H, fa.H)
+	if math.Abs(fs.H-1*0.75) > 0.01 {
+		t.Errorf("height:1px box = %v pt, want %v (1px)", fs.H, 1*0.75)
 	}
+	if fa.H <= fs.H {
+		t.Errorf("auto box = %v pt, want taller than the capped box %v pt", fa.H, fs.H)
+	}
+}
+
+// Issue #380: height:0 counts. The image-replacement shape —
+// height:0 plus padding-top plus a background over tall content —
+// gives a box of just the padding, and following content starts
+// right below it instead of below the hidden content.
+func TestBlockHeightZeroImageReplacement(t *testing.T) {
+	src := `<body style="margin:0"><div style="background:#f00;height:0;padding-top:16px">one<br>two<br>three<br>four<br>five</div><p>para</p></body>`
+	pages := run(t, src)
+	fill, _ := rectItems(pages[0])
+	if fill == nil {
+		t.Fatal("no background rect")
+	}
+	if math.Abs(fill.H-16*0.75) > 0.01 {
+		t.Errorf("box height = %v pt, want %v (padding-top only)", fill.H, 16*0.75)
+	}
+	for _, it := range pages[0].Items {
+		if ti, ok := it.(TextItem); ok && ti.Text == "para" {
+			// The box is 12pt; the paragraph's own top margin and
+			// line ascent add to that, but it must sit far above
+			// where the five hidden lines would have pushed it
+			// (about 90pt if the box had grown to the content).
+			if ti.Y > 40 {
+				t.Errorf("para at y=%v pt, want right below the 16px box", ti.Y)
+			}
+			return
+		}
+	}
+	t.Fatal("para text not found")
 }
 
 // The space the height reserves also pushes following content down,
