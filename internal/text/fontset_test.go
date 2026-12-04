@@ -92,9 +92,9 @@ func TestIndexPrefersUprightRegular(t *testing.T) {
 		if fam == nil || fam.regular.path == "" {
 			continue
 		}
-		f, err := loadFaceAt(fam.regular.path, fam.regular.idx)
-		if err != nil {
-			t.Fatal(err)
+		f := fs.load(fam.regular)
+		if f == nil {
+			t.Fatalf("cannot load %+v", fam.regular)
 		}
 		if strings.Contains(f.subfamily, "oblique") || strings.Contains(f.subfamily, "italic") {
 			t.Errorf("%s: regular slot picked the slanted face %s (subfamily %q)", key, fam.regular.path, f.subfamily)

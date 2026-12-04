@@ -33,7 +33,7 @@ type FontSet struct {
 	index map[string]*family // lower-cased family name -> faces on disk
 
 	mu    sync.Mutex
-	faces map[faceRef]*Face // loaded faces by file and face number
+	faces map[string]map[int]*Face // loaded faces by file and face number
 
 	// OnUse, if set, is called once for each distinct (family, bold, italic, path)
 	// that FaceFor returns. family is the matched index family name, or ""
@@ -119,7 +119,7 @@ type family struct {
 // Explicit italic paths override those slots. Families are indexed in dirs
 // (or the default directories if dirs is empty).
 func LoadFontSet(dirs []string, regularFile, boldFile, italicFile, boldItalicFile string) (*FontSet, error) {
-	fs := &FontSet{dirs: dirs, faces: map[faceRef]*Face{}}
+	fs := &FontSet{dirs: dirs}
 	if regularFile == "" {
 		base, err := LoadFonts(dirs)
 		if err != nil {
@@ -468,15 +468,19 @@ func (s *FontSet) load(ref faceRef) *Face {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if f, ok := s.faces[ref]; ok {
-		return f
+	if faces, ok := s.faces[ref.path]; ok {
+		return faces[ref.idx]
 	}
-	f, err := loadFaceAt(ref.path, ref.idx)
-	if err != nil {
-		f = nil
+	loaded, _ := loadAllFaces(ref.path)
+	faces := make(map[int]*Face, len(loaded))
+	for _, f := range loaded {
+		faces[f.index] = f
 	}
-	s.faces[ref] = f
-	return f
+	if s.faces == nil {
+		s.faces = make(map[string]map[int]*Face)
+	}
+	s.faces[ref.path] = faces
+	return faces[ref.idx]
 }
 
 // buildIndex scans the font directories and records the family name and

@@ -193,21 +193,6 @@ func loadFace(path string) (*Face, error) {
 	return f, nil
 }
 
-// loadFaceAt loads face idx of the font file at path. A single-face font has
-// only face 0.
-func loadFaceAt(path string, idx int) (*Face, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("text: read font %s: %w", path, err)
-	}
-	f, err := parseFaceAt(data, idx)
-	if err != nil {
-		return nil, fmt.Errorf("text: font %s: %w", path, err)
-	}
-	f.path = path
-	return f, nil
-}
-
 // loadAllFaces loads every parsable face of the font file at path, each with
 // its face number in Face.index. A single-face font yields one face.
 func loadAllFaces(path string) ([]*Face, error) {
@@ -216,7 +201,7 @@ func loadAllFaces(path string) ([]*Face, error) {
 		return nil, fmt.Errorf("text: read font %s: %w", path, err)
 	}
 	if len(data) < 4 || string(data[:4]) != "ttcf" {
-		f, err := parseFaceAt(data, 0)
+		f, err := ParseFace(data)
 		if err != nil {
 			return nil, fmt.Errorf("text: font %s: %w", path, err)
 		}
@@ -241,34 +226,6 @@ func loadAllFaces(path string) ([]*Face, error) {
 		return nil, fmt.Errorf("text: font %s: no parsable face in collection", path)
 	}
 	return faces, nil
-}
-
-// parseFaceAt parses face idx of TTF/OTF/TTC data.
-func parseFaceAt(data []byte, idx int) (*Face, error) {
-	if len(data) >= 4 && string(data[:4]) == "ttcf" {
-		c, err := sfnt.ParseCollection(data)
-		if err != nil {
-			return nil, fmt.Errorf("text: parse collection: %w", err)
-		}
-		if idx < 0 || idx >= c.NumFonts() {
-			return nil, fmt.Errorf("text: face %d out of range in collection of %d", idx, c.NumFonts())
-		}
-		sf, err := c.Font(idx)
-		if err != nil {
-			return nil, fmt.Errorf("text: collection face %d: %w", idx, err)
-		}
-		f := newFace(sf, data, ttcOffset(data, idx))
-		f.index = idx
-		return f, nil
-	}
-	if idx != 0 {
-		return nil, fmt.Errorf("text: face %d out of range in single-face font", idx)
-	}
-	sf, err := sfnt.Parse(data)
-	if err != nil {
-		return nil, fmt.Errorf("text: parse font: %w", err)
-	}
-	return newFace(sf, data, 0), nil
 }
 
 // ParseFace parses TTF/OTF/TTC data. For collections it prefers a face

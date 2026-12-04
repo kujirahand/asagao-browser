@@ -79,7 +79,7 @@ func TestBaseItalicAutoResolution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fs := &FontSet{dirs: []string{dir}, faces: map[faceRef]*Face{}, Regular: reg, Bold: bold,
+	fs := &FontSet{dirs: []string{dir}, Regular: reg, Bold: bold,
 		autoItalicFamily: strings.ToLower(reg.family)}
 	if fs.Italic != nil || fs.BoldItalic != nil {
 		t.Fatal("italic slots must be resolved lazily")
@@ -92,7 +92,7 @@ func TestBaseItalicAutoResolution(t *testing.T) {
 			t.Errorf("%+v: got %v", tc, f)
 		}
 	}
-	fs = &FontSet{dirs: []string{dir}, faces: map[faceRef]*Face{}, Regular: reg, Bold: bold,
+	fs = &FontSet{dirs: []string{dir}, Regular: reg, Bold: bold,
 		autoItalicFamily: strings.ToLower(reg.family), explicitItalic: true}
 	if fs.Italic, err = loadFace(filepath.Join(dir, "bolditalic.ttf")); err != nil {
 		t.Fatal(err)

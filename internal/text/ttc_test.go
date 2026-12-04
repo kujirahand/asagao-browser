@@ -1,6 +1,7 @@
 package text
 
 import (
+	"bytes"
 	"encoding/binary"
 	"os"
 	"path/filepath"
@@ -47,7 +48,7 @@ func writeTTC(t *testing.T, fonts ...[]byte) (dir string) {
 
 func TestIndexIncludesEveryFaceOfCollection(t *testing.T) {
 	dir := writeTTC(t, goregular.TTF, gomono.TTF)
-	fs := &FontSet{dirs: []string{dir}, faces: map[faceRef]*Face{}}
+	fs := &FontSet{dirs: []string{dir}}
 
 	reg := fs.FaceFor([]string{"Go"}, false, false)
 	mono := fs.FaceFor([]string{"Go Mono"}, false, false)
@@ -82,16 +83,19 @@ func TestParseFaceStillPicksOneBaseFace(t *testing.T) {
 	if f.FamilyName() != "Go Mono" || f.index != 0 {
 		t.Errorf("ParseFace picked %q index %d, want Go Mono index 0", f.FamilyName(), f.index)
 	}
-	// loadFaceAt reaches the other face by number.
+	// The indexed loader reaches the other face by number.
 	dir := writeTTC(t, gomono.TTF, goregular.TTF)
-	g, err := loadFaceAt(filepath.Join(dir, "pair.ttc"), 1)
-	if err != nil {
-		t.Fatal(err)
+	fs := &FontSet{}
+	ref := faceRef{path: filepath.Join(dir, "pair.ttc"), idx: 1}
+	g := fs.load(ref)
+	if g == nil {
+		t.Fatal("could not load face 1")
 	}
 	if g.FamilyName() != "Go" || g.index != 1 {
-		t.Errorf("loadFaceAt(1) = %q index %d", g.FamilyName(), g.index)
+		t.Errorf("load face 1 = %q index %d", g.FamilyName(), g.index)
 	}
-	if _, err := loadFaceAt(filepath.Join(dir, "pair.ttc"), 2); err == nil {
+	ref.idx = 2
+	if fs.load(ref) != nil {
 		t.Errorf("out-of-range face number must fail")
 	}
 	// The base-font path (loadFace) still goes through ParseFace.
@@ -101,5 +105,37 @@ func TestParseFaceStillPicksOneBaseFace(t *testing.T) {
 	}
 	if b.FamilyName() != "Go Mono" {
 		t.Errorf("loadFace base = %q", b.FamilyName())
+	}
+}
+
+func TestCollectionFacesShareLoadedFile(t *testing.T) {
+	dir := writeTTC(t, goregular.TTF, gomono.TTF)
+	fs := &FontSet{dirs: []string{dir}}
+	if fs.FaceFor([]string{"Go"}, false, false) == nil {
+		t.Fatal("first face was not loaded")
+	}
+	// A loaded collection is a snapshot. Looking up another member does
+	// not reread the file or allocate another copy of its backing bytes.
+	if err := os.Remove(filepath.Join(dir, "pair.ttc")); err != nil {
+		t.Fatal(err)
+	}
+	if f := fs.FaceFor([]string{"Go Mono"}, false, false); f == nil || f.FamilyName() != "Go Mono" {
+		t.Fatalf("second face was not available from the loaded collection: %v", f)
+	}
+}
+
+func TestParseFacePrefersJapaneseCollectionMember(t *testing.T) {
+	// Replace the family with a same-length name so the name table
+	// offsets stay valid.
+	japanese := bytes.ReplaceAll(gomono.TTF,
+		[]byte("\x00G\x00o\x00 \x00M\x00o\x00n\x00o"),
+		[]byte("\x00T\x00e\x00s\x00t\x00 \x00J\x00P"))
+	japanese = bytes.ReplaceAll(japanese, []byte("Go Mono"), []byte("Test JP"))
+	f, err := ParseFace(buildTTC(goregular.TTF, japanese))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.FamilyName() != "Test JP" || f.index != 1 {
+		t.Errorf("ParseFace picked %q index %d, want Test JP index 1", f.FamilyName(), f.index)
 	}
 }

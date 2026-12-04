@@ -22,7 +22,7 @@ func TestMonospacePrefersBrowserDefaultOverGenericScan(t *testing.T) {
 	t.Setenv("LC_CTYPE", "")
 	t.Setenv("LANG", "en_US.UTF-8")
 
-	fs := &FontSet{faces: map[faceRef]*Face{}}
+	fs := &FontSet{}
 	fs.once.Do(func() {}) // keep buildIndex from replacing the manual index
 	fs.index = map[string]*family{
 		"courier new": {regular: faceRef{path: dejavuMono}},
