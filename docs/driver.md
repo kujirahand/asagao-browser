@@ -19,33 +19,62 @@ gao run [-timeout 10s] [-settle 300ms] [-profile dir] script.js [args...]
   run ends; your own profile is never read or written.
 - Exit codes: 0 on success, 1 on a script or navigation failure (an
   uncaught exception prints its stack to stderr), 2 on usage errors.
+- The GUI build accepts the same subcommand as `asagao run
+  script.js`: both binaries come from the same source. The run is
+  headless either way — no window opens. (Driving a visible window
+  is not supported; see Issue #305.)
+
+## Promises
+
+Since Issue #305 every driver and element method is
+promise-returning, like selenium-webdriver: the operation runs when
+the method is called, and the returned promise is already resolved
+with the result (or rejected with the error). Write scripts with
+`await` throughout; top-level `await` works because the script runs
+wrapped in an async function. A method call without `await` still
+performs its operation, but a failure then surfaces only as an
+unhandled rejection — the script keeps running — so always `await`
+(or attach `.catch(...)`).
 
 ## Globals
 
 | Global | Meaning |
 | --- | --- |
-| `driver` | the Driver object below |
+| `driver` | the prebuilt Driver object below |
+| `Builder` | `new Builder().build()` creates another Driver, over its own new tab (same profile) |
 | `By` | locator constructors |
 | `until` | wait-condition constructors |
 | `Key` | special keys (`Key.ENTER` in stage 1) |
 | `asagao.args` | the arguments after the script name, as an array of strings |
+| `asagao.readFile(path)` | promise of the file's contents as a UTF-8 string |
+| `asagao.writeFile(path, text)` | promise that writes `text` to the file as UTF-8 |
 | `console.log/info/warn/error` | print to stdout (`log`, `info`) or stderr |
 
-There is no `require`, no file access (except
-`driver.saveScreenshot(path)`) and no process execution.
+There is no `require` and no process execution. File paths in
+`asagao.readFile` / `asagao.writeFile` (and
+`driver.saveScreenshot(path)`) are relative to the working
+directory of the `gao run` process. A control script runs with the
+full privileges of the user who started it: only run scripts you
+trust.
 
 ## Driver
 
+All methods below return promises; the tables show the resolved
+value's meaning. A `Builder`-built driver has the same methods over
+its own tab; quit each driver you build (the prebuilt `driver` and
+any un-quit built drivers are also closed automatically at the
+end).
+
 | Method | Meaning |
 | --- | --- |
-| `driver.get(url)` | load an http(s) URL, a `file:` URL or a local file path, then wait for the page's scripts to settle (and follow a script-requested navigation) |
+| `driver.get(url)` | load an http(s) URL, a `file:` URL or a local file path, then wait for the page's scripts to settle (and follow a script-requested navigation). If the scripts are still running after the page load timeout, the promise rejects with `TimeoutError` |
 | `driver.getCurrentUrl()` | the current URL, fragment and same-document changes included |
 | `driver.getTitle()` | the document title |
 | `driver.getPageSource()` | the current DOM serialized as HTML |
 | `driver.navigate()` | an object with `back()`, `forward()`, `refresh()` |
-| `driver.findElement(by)` | the first matching element; throws `NoSuchElementError` |
+| `driver.findElement(by)` | the first matching element; rejects with `NoSuchElementError` |
 | `driver.findElements(by)` | all matching elements (possibly an empty array) |
-| `driver.wait(cond, timeoutMs, message?)` | poll a condition (an `until.*` value or a function called with `driver`) until it returns a truthy value, which becomes the result; throws `TimeoutError` |
+| `driver.wait(cond, timeoutMs, message?)` | poll a condition (an `until.*` value or a function called with `driver`; the function may be `async`) until it returns a truthy value, which becomes the result; rejects with `TimeoutError` on timeout |
 | `driver.executeScript(src, ...args)` | run `src` in the page (it may use `return`); arguments and the result cross as JSON, so functions and DOM nodes come back as `null` |
 | `driver.takeScreenshot()` | the page as a base64 PNG string |
 | `driver.saveScreenshot(path)` | write the page as a PNG file |
@@ -61,6 +90,8 @@ There is no `require`, no file access (except
 There is no `By.xpath` in stage 1; use `By.css` or `executeScript`.
 
 ## Elements
+
+All methods below return promises, like the driver's.
 
 | Method | Meaning |
 | --- | --- |
@@ -79,7 +110,7 @@ There is no `By.xpath` in stage 1; use `By.css` or `executeScript`.
 
 Element handles refer to a node of one document generation. After a
 full document load (a navigation, a reload) or when the node was
-removed, using a handle throws `StaleElementReferenceError`;
+removed, using a handle rejects with `StaleElementReferenceError`;
 same-document changes (`history.pushState`, fragment jumps) do not
 stale a handle.
 
@@ -94,11 +125,37 @@ condition mean "not yet", as in Selenium.
 
 ## Errors
 
-Errors thrown to the script are JavaScript `Error` objects whose
-`name` is one of: `NoSuchElementError`,
+Errors reach the script as rejected promises whose reason is a
+JavaScript `Error` object with `name` one of: `NoSuchElementError`,
 `StaleElementReferenceError`, `TimeoutError`,
 `ElementNotInteractableError`, `JavascriptError`,
-`UnsupportedOperationError`, `InvalidSelectorError`.
+`UnsupportedOperationError`, `InvalidSelectorError`. An unhandled
+rejection at the top level ends the run with exit code 1, like an
+uncaught exception.
+
+## Migration notes (scripts written before Issue #305)
+
+The stage-1 API was synchronous; the promise API breaks it in
+specific places:
+
+- Add `await` (or `.then(...)`) wherever a result is used:
+  `const el = await driver.findElement(By.id("x")); await
+  el.sendKeys("...")`. Chained calls such as
+  `driver.findElement(...).sendKeys(...)` no longer work — the
+  promise has no element methods.
+- `try`/`catch` around `await`ed calls works as before, and
+  `.catch(e => ...)` is also available.
+- Without `await`, operations still run, but their results are
+  promises (so `driver.getTitle()` prints as a promise, not the
+  title) and their failures do not stop the script.
+- Function conditions passed to `driver.wait` may now be `async`
+  and `await` driver calls inside; synchronous conditions keep
+  working but receive the promise-returning driver, so they can
+  only test values they already hold.
+- `driver.get` (and `navigate().back()/forward()/refresh()`) now
+  reject with `TimeoutError` when the page's scripts do not settle
+  within the page load timeout; earlier versions warned and
+  continued.
 
 ## Notes and limits (stage 1)
 
@@ -134,6 +191,9 @@ gao serve [-addr 127.0.0.1] [-port 9515] [-allow-remote] [-token TOKEN] \
 
 - The default port 9515 is the ChromeDriver convention, so client
   examples work with only the URL changed.
+- The GUI build accepts the same subcommand as `asagao serve`
+  (both binaries come from the same source); the server is
+  headless either way.
 - `-profile`, `-timeout` and `-settle` mean the same as in
   `gao run`. The server runs until SIGINT or SIGTERM.
 - Startup prints the access token to stderr. Every request must

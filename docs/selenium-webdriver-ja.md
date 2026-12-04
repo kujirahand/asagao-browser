@@ -12,6 +12,8 @@ gao serve
 
 `127.0.0.1:9515`（ChromeDriver の慣例ポート。クライアントのサンプルの URL を変えるだけで使えます）で待ち受け、標準エラーに次のような行を表示します。
 
+GUI ビルドでも同じサブコマンドを `asagao serve` として使えます（両バイナリは同じソースからビルドされます）。どちらでもサーバーはヘッドレスで、窓は開きません。
+
 ```text
 gao serve: listening on 127.0.0.1:9515
 gao serve: access token: <token>

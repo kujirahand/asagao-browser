@@ -40,6 +40,11 @@ func testServer(t *testing.T) *httptest.Server {
 <p class="welcome">ようこそ `+r.URL.Query().Get("user")+` さん</p>
 <ul><li>one</li><li>two</li></ul></body></html>`)
 	})
+	mux.HandleFunc("/busy.html", func(w http.ResponseWriter, r *http.Request) {
+		// Scripts never go quiet: the settle wait can only time out.
+		fmt.Fprint(w, `<!DOCTYPE html><html><head><title>Busy</title></head><body>
+<p>busy</p><script>setInterval(function () {}, 50);</script></body></html>`)
+	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv
@@ -112,9 +117,9 @@ func TestRunUncaughtExceptionExits1(t *testing.T) {
 func TestRunErrorNameIsSeleniumStyle(t *testing.T) {
 	srv := testServer(t)
 	script := writeScript(t, `
-driver.get("`+srv.URL+`/login.html");
+await driver.get("`+srv.URL+`/login.html");
 try {
-  driver.findElement(By.id("missing"));
+  await driver.findElement(By.id("missing"));
   console.log("no error");
 } catch (e) {
   console.log("caught " + e.name);
@@ -138,10 +143,10 @@ func TestRunDefaultProfileLeavesUserStoresAlone(t *testing.T) {
 	t.Setenv("ASAGAO_COOKIE_FILE", cookieFile)
 	t.Setenv("ASAGAO_STORAGE_FILE", storageFile)
 	script := writeScript(t, `
-driver.get("`+srv.URL+`/login.html");
-driver.findElement(By.name("user")).sendKeys("alice");
-driver.findElement(By.css("button[type=submit]")).click();
-driver.wait(until.urlContains("/home"), 5000);
+await driver.get("`+srv.URL+`/login.html");
+await (await driver.findElement(By.name("user"))).sendKeys("alice");
+await (await driver.findElement(By.css("button[type=submit]"))).click();
+await driver.wait(until.urlContains("/home"), 5000);
 console.log("landed");
 `)
 	var out, errb bytes.Buffer
@@ -159,6 +164,188 @@ console.log("landed");
 	}
 }
 
+func TestRunUncaughtNamedErrorExits1(t *testing.T) {
+	srv := testServer(t)
+	script := writeScript(t, `
+await driver.get("`+srv.URL+`/login.html");
+await driver.findElement(By.id("missing"));
+console.log("unreached");
+`)
+	var out, errb bytes.Buffer
+	code := runcmd.Run([]string{script}, &out, &errb)
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1 (stdout = %s)", code, out.String())
+	}
+	if !strings.Contains(errb.String(), "NoSuchElementError") {
+		t.Errorf("stderr = %q, want the NoSuchElementError name", errb.String())
+	}
+	if strings.Contains(out.String(), "unreached") {
+		t.Errorf("script continued past the rejected await: %q", out.String())
+	}
+}
+
+func TestRunPromiseCatch(t *testing.T) {
+	srv := testServer(t)
+	script := writeScript(t, `
+await driver.get("`+srv.URL+`/login.html");
+await driver.findElement(By.id("missing")).catch(function (e) {
+  console.log("caught " + e.name);
+});
+`)
+	var out, errb bytes.Buffer
+	code := runcmd.Run([]string{script}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, errb.String())
+	}
+	if !strings.Contains(out.String(), "caught NoSuchElementError") {
+		t.Errorf("stdout = %q, want 'caught NoSuchElementError'", out.String())
+	}
+}
+
+func TestRunFunctionConditionSyncAndTimeout(t *testing.T) {
+	srv := testServer(t)
+	script := writeScript(t, `
+await driver.get("`+srv.URL+`/home?user=cond");
+const v = await driver.wait(function (d) { return "sync-ok"; }, 1000);
+console.log("sync: " + v);
+try {
+  await driver.wait(async function (d) { return false; }, 200);
+  console.log("no error");
+} catch (e) {
+  console.log("caught " + e.name);
+}
+`)
+	var out, errb bytes.Buffer
+	code := runcmd.Run([]string{script}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, errb.String())
+	}
+	if !strings.Contains(out.String(), "sync: sync-ok") {
+		t.Errorf("stdout = %q, want the sync condition result", out.String())
+	}
+	if !strings.Contains(out.String(), "caught TimeoutError") {
+		t.Errorf("stdout = %q, want 'caught TimeoutError'", out.String())
+	}
+}
+
+func TestRunBuilderCreatesIndependentDriver(t *testing.T) {
+	srv := testServer(t)
+	script := writeScript(t, `
+await driver.get("`+srv.URL+`/login.html");
+const second = new Builder().build();
+await second.get("`+srv.URL+`/home?user=second");
+console.log("first: " + (await driver.getTitle()));
+console.log("second: " + (await second.getTitle()));
+console.log("second url: " + (await second.getCurrentUrl()));
+await second.quit();
+`)
+	var out, errb bytes.Buffer
+	code := runcmd.Run([]string{script}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, errb.String())
+	}
+	if !strings.Contains(out.String(), "first: Login") {
+		t.Errorf("stdout = %q, want the global driver still on Login", out.String())
+	}
+	if !strings.Contains(out.String(), "second: Home") {
+		t.Errorf("stdout = %q, want the Builder driver on Home", out.String())
+	}
+}
+
+func TestRunGetTimeoutError(t *testing.T) {
+	srv := testServer(t)
+	script := writeScript(t, `
+try {
+  await driver.get("`+srv.URL+`/busy.html");
+  console.log("no error");
+} catch (e) {
+  console.log("caught " + e.name);
+}
+`)
+	var out, errb bytes.Buffer
+	code := runcmd.Run([]string{"-timeout", "300ms", script}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, errb.String())
+	}
+	if !strings.Contains(out.String(), "caught TimeoutError") {
+		t.Errorf("stdout = %q, want 'caught TimeoutError'", out.String())
+	}
+}
+
+func TestRunGetTimeoutErrorUncaught(t *testing.T) {
+	srv := testServer(t)
+	script := writeScript(t, `
+await driver.get("`+srv.URL+`/busy.html");
+console.log("unreached");
+`)
+	var out, errb bytes.Buffer
+	code := runcmd.Run([]string{"-timeout", "300ms", script}, &out, &errb)
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1 (stdout = %s)", code, out.String())
+	}
+	if !strings.Contains(errb.String(), "TimeoutError") {
+		t.Errorf("stderr = %q, want the TimeoutError name", errb.String())
+	}
+}
+
+func TestRunFileAPI(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "note.txt")
+	script := writeScript(t, `
+await asagao.writeFile(asagao.args[0], "hello file");
+const text = await asagao.readFile(asagao.args[0]);
+console.log("read: " + text);
+`)
+	var out, errb bytes.Buffer
+	code := runcmd.Run([]string{script, path}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, errb.String())
+	}
+	if !strings.Contains(out.String(), "read: hello file") {
+		t.Errorf("stdout = %q, want the round-tripped text", out.String())
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != "hello file" {
+		t.Errorf("file content = %q, want %q", b, "hello file")
+	}
+}
+
+func TestRunShebangScript(t *testing.T) {
+	script := writeScript(t, "#!/usr/bin/env gao\nconsole.log(\"shebang ok\");\n")
+	var out, errb bytes.Buffer
+	code := runcmd.Run([]string{script}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, errb.String())
+	}
+	if !strings.Contains(out.String(), "shebang ok") {
+		t.Errorf("stdout = %q, want the script output", out.String())
+	}
+}
+
+func TestRunNeverSettlingConditionTimesOut(t *testing.T) {
+	srv := testServer(t)
+	script := writeScript(t, `
+await driver.get("`+srv.URL+`/home?user=cond");
+try {
+  await driver.wait(function (d) { return new Promise(function () {}); }, 200);
+  console.log("no error");
+} catch (e) {
+  console.log("caught " + e.name);
+}
+`)
+	var out, errb bytes.Buffer
+	code := runcmd.Run([]string{script}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, errb.String())
+	}
+	if !strings.Contains(out.String(), "caught TimeoutError") {
+		t.Errorf("stdout = %q, want 'caught TimeoutError'", out.String())
+	}
+}
+
 func TestRunUsageError(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := runcmd.Run(nil, &out, &errb); code != 2 {
@@ -169,15 +356,15 @@ func TestRunUsageError(t *testing.T) {
 func TestRunJSFunctionWaitAndTimeouts(t *testing.T) {
 	srv := testServer(t)
 	script := writeScript(t, `
-driver.manage().setTimeouts({implicit: 250});
-const t = driver.manage().getTimeouts();
+await driver.manage().setTimeouts({implicit: 250});
+const t = await driver.manage().getTimeouts();
 if (t.implicit !== 250) { throw new Error("implicit timeout not kept: " + t.implicit); }
-driver.get("`+srv.URL+`/home?user=wait");
-const v = driver.wait(function (d) { return d.getTitle() === "Home" ? "yes" : false; }, 3000);
+await driver.get("`+srv.URL+`/home?user=wait");
+const v = await driver.wait(async function (d) { return (await d.getTitle()) === "Home" ? "yes" : false; }, 3000);
 if (v !== "yes") { throw new Error("wait returned " + v); }
-const shot = driver.takeScreenshot();
+const shot = await driver.takeScreenshot();
 if (shot.indexOf("iVBOR") !== 0) { throw new Error("takeScreenshot is not base64 PNG"); }
-const n = driver.executeScript("return 1 + 2");
+const n = await driver.executeScript("return 1 + 2");
 if (n !== 3) { throw new Error("executeScript returned " + n); }
 console.log("all good");
 `)
