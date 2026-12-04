@@ -3,6 +3,8 @@
 package viewer
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -26,6 +28,43 @@ func TestHistoryPageHTMLOrderAndEscaping(t *testing.T) {
 	}
 	if !strings.Contains(got, "First &lt;Page&gt;") {
 		t.Fatalf("expected HTML-escaped title in %s", got)
+	}
+}
+
+func TestHistoryLocalFileLink(t *testing.T) {
+	dir := t.TempDir()
+	name := "a b#100%.html"
+	escapedName := "a%20b%23100%25.html"
+	if filepath.Separator == '/' {
+		name = "a b#100%?.html"
+		escapedName = "a%20b%23100%25%3F.html"
+	}
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte("<h1 id='part #1'>Local page</h1>"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const fragment = "part #1"
+	lp := loadWithOptions(historyPageLoc, loadOptions{
+		historyEntries: []nav.Entry{{URL: path, Frag: fragment, Title: "Local page"}},
+		goIndex:        -1,
+	})
+	if lp.err != nil {
+		t.Fatal(lp.err)
+	}
+	defer lp.cleanup()
+	defer lp.parsed.Session.Close()
+
+	if len(lp.clicks) != 1 {
+		t.Fatalf("got %d clickable links, want 1", len(lp.clicks))
+	}
+	href := lp.clicks[0].link.Href
+	if !strings.HasPrefix(href, "file:///") || !strings.HasSuffix(href, "/"+escapedName+"#part%20%231") ||
+		!strings.Contains(lp.source, `<div class="meta">`+href+`</div>`) {
+		t.Fatalf("unexpected history link %q or missing URL in the visible metadata", href)
+	}
+	loc, frag, ok := lp.resolveLink(href)
+	if !ok || loc != path || frag != fragment {
+		t.Fatalf("resolveLink(%q) = (%q, %q, %t), want (%q, %q, true)", href, loc, frag, ok, path, fragment)
 	}
 }
 
