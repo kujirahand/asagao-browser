@@ -557,6 +557,25 @@ func (t *Tab) traverse(delta int) error {
 	return t.navigate(req, histAdopt, idx, e.Referrer)
 }
 
+// sameOrigin reports whether two URLs share an origin: scheme, host
+// and effective port, where an omitted port means the scheme's
+// default (so https://a.example and https://a.example:443 match).
+func sameOrigin(a, b *url.URL) bool {
+	if a.Scheme != b.Scheme || !strings.EqualFold(a.Hostname(), b.Hostname()) {
+		return false
+	}
+	effectivePort := func(u *url.URL) string {
+		if p := u.Port(); p != "" {
+			return p
+		}
+		if u.Scheme == "https" {
+			return "443"
+		}
+		return "80"
+	}
+	return effectivePort(a) == effectivePort(b)
+}
+
 // referrerFor computes document.referrer for a document the current
 // page navigates to, under the default referrer policy
 // (strict-origin-when-cross-origin): a same-origin target gets the
@@ -580,7 +599,7 @@ func (t *Tab) referrerFor(target string) string {
 	if src.Scheme == "https" && dst.Scheme == "http" {
 		return "" // downgrade: no referrer
 	}
-	if src.Scheme == dst.Scheme && strings.EqualFold(src.Host, dst.Host) {
+	if sameOrigin(src, dst) {
 		full := *src
 		full.Fragment = ""
 		full.RawFragment = ""

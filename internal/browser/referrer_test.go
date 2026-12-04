@@ -70,6 +70,9 @@ func TestReferrerForPolicy(t *testing.T) {
 		{"http://a.example/p", "https://a.example/q", "http://a.example/"},
 		{"https://user:pass@a.example/p", "https://a.example/q", "https://a.example/p"},
 		{"https://a.example:8443/p", "https://a.example:8443/q", "https://a.example:8443/p"},
+		{"https://a.example/p", "https://a.example:443/q", "https://a.example/p"},
+		{"http://a.example/p", "http://a.example:80/q", "http://a.example/p"},
+		{"https://a.example/p", "https://a.example:8443/q", "https://a.example/"},
 		{"https://a.example/p", "file:///tmp/x.html", ""},
 	}
 	for _, c := range cases {
