@@ -1,12 +1,13 @@
 package text
 
 import (
-	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/kujirahand/asagao-browser/internal/syslocale"
 )
 
 // genericFamilies are the CSS generic family names. They never match a font
@@ -268,25 +269,14 @@ const (
 	monoLocaleWestern
 )
 
-// detectMonoLocaleClass classifies the process locale from LC_ALL, LC_CTYPE,
-// then LANG. An explicitly configured Japanese locale receives Japanese
-// browser-style defaults; other non-C/POSIX locales receive Western defaults.
+// detectMonoLocaleClass classifies the system language (see syslocale.Detect).
+// A Japanese locale receives Japanese browser-style defaults; other known
+// locales receive Western defaults; an unknown (C/POSIX/unset) one is unknown.
 func detectMonoLocaleClass() monoLocaleClass {
-	locale := ""
-	for _, key := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
-		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
-			locale = strings.ToLower(value)
-			break
-		}
-	}
-	if locale == "" ||
-		locale == "c" ||
-		locale == "posix" ||
-		strings.HasPrefix(locale, "c.") ||
-		strings.HasPrefix(locale, "posix") {
+	switch syslocale.Key(syslocale.Detect("")) {
+	case "":
 		return monoLocaleUnknown
-	}
-	if strings.HasPrefix(locale, "ja") {
+	case "ja":
 		return monoLocaleJapanese
 	}
 	return monoLocaleWestern
