@@ -339,6 +339,8 @@ func translate(it Item, dx, dy float64) Item {
 		it.Pin = nil
 		it.X += dx
 		it.Y += dy
+		it.ClipX += dx
+		it.ClipY += dy
 		return it
 	case BackgroundImageItem:
 		it.Pin = nil

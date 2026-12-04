@@ -78,6 +78,10 @@ func TestSupportedSamples(t *testing.T) {
 			sample = "repeat"
 		case prop == "background-position":
 			sample = "center"
+		case prop == "object-fit":
+			sample = "contain"
+		case prop == "object-position":
+			sample = "center"
 		case prop == "background-size":
 			sample = "auto"
 		case prop == "background-clip":

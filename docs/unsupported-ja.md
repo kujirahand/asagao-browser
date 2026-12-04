@@ -140,7 +140,7 @@
 | カテゴリ | 未実装プロパティ |
 |---|---|
 | 表 | `border-collapse`, `border-spacing`, `table-layout`, `caption-side`, `empty-cells` |
-| 置換要素 | `object-fit`, `object-position`, `image-rendering` |
+| 置換要素 | `image-rendering` |
 | 生成コンテンツ・カウンタ | `content`, `quotes`, `counter-reset`, `counter-increment`, `counter-set`, `@counter-style` |
 
 ### ユーザー操作・スクロール

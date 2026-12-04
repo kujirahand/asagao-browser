@@ -911,7 +911,14 @@ func (b *builder) itemInBand(ops *op.Ops, it layout.Item, bandTop, bandBottom fl
 	case layout.LineItem:
 		b.lineItem(ops, it, bandTop, bandBottom)
 	case layout.ImageItem:
-		b.imageItem(ops, it.Src, it.Dir, it.X, it.Y, it.W, it.H)
+		if it.ClipW > 0 && it.ClipH > 0 {
+			cr := clip.Rect{Min: image.Pt(int(it.ClipX), int(it.ClipY)), Max: image.Pt(int(it.ClipX+it.ClipW+0.5), int(it.ClipY+it.ClipH+0.5))}
+			st := cr.Push(ops)
+			b.imageItem(ops, it.Src, it.Dir, it.X, it.Y, it.W, it.H)
+			st.Pop()
+		} else {
+			b.imageItem(ops, it.Src, it.Dir, it.X, it.Y, it.W, it.H)
+		}
 	case layout.BackgroundImageItem:
 		b.backgroundItem(ops, it, bandTop, bandBottom)
 	case layout.GradientItem:

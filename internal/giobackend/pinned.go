@@ -57,6 +57,8 @@ func shiftItem(it layout.Item, dx, dy float64) layout.Item {
 	case layout.ImageItem:
 		it.X += dx
 		it.Y += dy
+		it.ClipX += dx
+		it.ClipY += dy
 		return it
 	case layout.BackgroundImageItem:
 		it.X += dx

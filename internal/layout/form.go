@@ -405,8 +405,7 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 	case ctrlButton:
 		frame(st.BackgroundColor)
 		if icon := c.icon; icon != nil {
-			l.emit(prim{kind: pImage, x: x + (w-icon.w)/2, y: y + (h-icon.h)/2,
-				w: icon.w, h: icon.h, src: icon.path, dir: icon.dir, from: c.iconNode})
+			l.emit(icon.primAt(x+(w-icon.w)/2, y+(h-icon.h)/2, c.iconNode))
 			break
 		}
 		tw := l.measureString(st, c.label)

@@ -140,7 +140,7 @@ The authoritative list of supported properties is in `internal/css/supported.go`
 | Category | Unsupported properties |
 |---|---|
 | Tables | `border-collapse`, `border-spacing`, `table-layout`, `caption-side`, `empty-cells` |
-| Replaced elements | `object-fit`, `object-position`, `image-rendering` |
+| Replaced elements | `image-rendering` |
 | Generated content and counters | `content`, `quotes`, `counter-reset`, `counter-increment`, `counter-set`, `@counter-style` |
 
 ### User interaction and scrolling

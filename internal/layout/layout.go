@@ -53,6 +53,15 @@ type prim struct {
 	base float64 // baseline offset from the top, in points, for a pControl
 	src  string
 	dir  string // directory a pImage or pBgImage src resolves against
+	// ofit, oposX, oposY, oiw, oih and ofs carry the object-fit data of
+	// a pImage: the keyword, the object-position, the intrinsic size in
+	// points and the font size for resolving position lengths. paginate
+	// turns them into the concrete rect (and clip) of the ImageItem.
+	ofit     string
+	oposX    css.Length
+	oposY    css.Length
+	oiw, oih float64
+	ofs      float64
 	// rx and ry are corner radii for pFill, pRoundStroke and pBgImage
 	// (top-left, top-right, bottom-right, bottom-left); all zero means square.
 	rx, ry [4]float64

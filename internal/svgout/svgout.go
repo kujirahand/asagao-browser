@@ -490,6 +490,13 @@ func (r *renderer) image(it layout.ImageItem) {
 	if uri == "" {
 		return
 	}
+	if it.ClipW > 0 && it.ClipH > 0 {
+		id := r.id("fitclip")
+		r.printf(`<clipPath id="%s"><rect x="%s" y="%s" width="%s" height="%s"/></clipPath>`+"\n",
+			id, num(it.ClipX), num(it.ClipY), num(it.ClipW), num(it.ClipH))
+		r.printf(`<g clip-path="url(#%s)">`+"\n", id)
+		defer r.printf("</g>\n")
+	}
 	r.printf(`<image x="%s" y="%s" width="%s" height="%s" preserveAspectRatio="none" xlink:href="%s"/>`+"\n", num(it.X), num(it.Y), num(it.W), num(it.H), uri)
 }
 

@@ -100,7 +100,7 @@ func (l *layouter) emitOutsideMarker(m *marker, baseline float64) {
 	case markerShape:
 		l.emitMarkerShape(m, m.x-m.w, baseline)
 	case markerImage:
-		l.emit(prim{kind: pImage, x: m.x - m.w, y: baseline - m.img.h, w: m.img.w, h: m.img.h, src: m.img.path, dir: m.img.dir})
+		l.emit(m.img.primAt(m.x-m.w, baseline-m.img.h, nil))
 	case markerText:
 		l.emitMarkerText(m, m.x-m.w, baseline)
 	}
@@ -112,7 +112,7 @@ func (l *layouter) emitInsideMarker(m *marker, x, baseline float64) {
 	case markerShape:
 		l.emitMarkerShape(m, x, baseline)
 	case markerImage:
-		l.emit(prim{kind: pImage, x: x, y: baseline - m.img.h, w: m.img.w, h: m.img.h, src: m.img.path, dir: m.img.dir})
+		l.emit(m.img.primAt(x, baseline-m.img.h, nil))
 	}
 }
 
