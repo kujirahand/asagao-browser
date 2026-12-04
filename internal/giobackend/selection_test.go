@@ -122,3 +122,27 @@ func TestSelectionStylesAndClickRange(t *testing.T) {
 		t.Error("bold run did not inherit the selected foreground and override the background")
 	}
 }
+
+func TestUserSelectAutoUnderNoneStaysExcluded(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "selection-auto.html")
+	if err := os.WriteFile(path, []byte(`<!doctype html>
+	<style>
+	div { user-select: none }
+	div b { user-select: auto }
+	</style>
+	<p>kept</p><div>hidden <b>also hidden</b></div>`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := LoadHTML(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := doc.Pages[0].SelectableText()
+	first, last, ok := model.Bounds()
+	if !ok {
+		t.Fatal("no selectable text")
+	}
+	if got := model.Copy(first, last); got != "kept" {
+		t.Fatalf("user-select: auto under a none parent must stay excluded, copy = %q", got)
+	}
+}
