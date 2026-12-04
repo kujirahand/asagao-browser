@@ -113,10 +113,137 @@ Errors thrown to the script are JavaScript `Error` objects whose
   and the Web Storage store path are process-wide in the engine
   (the same arrangement the viewer and `gao render` already use), so
   concurrent runs need separate processes.
-- A WebDriver-compatible server (`gao serve`) is stage 2 of
-  Issue #287 and is not part of this implementation; the Go API
-  underneath (`internal/driver`) is protocol-independent so the
-  server can be a second thin skin over it.
+- A WebDriver-compatible server (`gao serve`, stage 2 of
+  Issue #287) is described in the next section; it is a second
+  thin skin over the same Go API (`internal/driver`).
 
 Runnable samples: `examples/drive/login.js` and
 `examples/drive/screenshot.js`.
+
+## WebDriver server (`gao serve`)
+
+Stage 2 of Issue #287. `gao serve` runs an HTTP server speaking a
+subset of the W3C WebDriver protocol, so the stock Selenium
+clients (selenium-webdriver for Node.js, Python's selenium, and
+others) can drive a headless asagao tab remotely:
+
+```sh
+gao serve [-addr 127.0.0.1] [-port 9515] [-allow-remote] [-token TOKEN] \
+          [-profile dir] [-timeout 10s] [-settle 300ms]
+```
+
+- The default port 9515 is the ChromeDriver convention, so client
+  examples work with only the URL changed.
+- `-profile`, `-timeout` and `-settle` mean the same as in
+  `gao run`. The server runs until SIGINT or SIGTERM.
+- Startup prints the access token to stderr. Every request must
+  carry it, either as an `Authorization: Bearer <token>` header or
+  as a `/wd/<token>` URL path prefix:
+
+  ```js
+  // selenium-webdriver (Node.js) cannot add headers, so it uses
+  // the path prefix form:
+  const driver = await new Builder()
+    .usingServer('http://127.0.0.1:9515/wd/<token>')
+    .withCapabilities({ browserName: 'asagao' })
+    .build();
+  ```
+
+  ```python
+  # Python selenium, same idea:
+  driver = webdriver.Remote(
+      command_executor='http://127.0.0.1:9515/wd/<token>',
+      options=options)
+  ```
+
+- `-token` fixes the token instead of generating one; treat it
+  like a password.
+
+### Security model
+
+The server hands full control of a browser to whoever can reach
+it, so it is locked down by default:
+
+- It binds to 127.0.0.1 only. Binding another address requires
+  `-allow-remote` and prints a warning; the token is then the
+  only protection.
+- Requests with an `Origin` header are refused, the `Host` header
+  must name the loopback interface (or the bind host) and the
+  listen port (the DNS-rebinding defence), and no CORS headers
+  are ever emitted.
+- One session at a time: a second New Session is refused with a
+  `session not created` error until the first is deleted.
+
+### Endpoints
+
+All commands of the W3C subset below are implemented. Errors are
+returned in the W3C form (`{"value": {"error": ..., "message":
+..., "stacktrace": ...}}`) with the matching HTTP status; the
+driver's error names map to `no such element`,
+`stale element reference`, `element not interactable`,
+`invalid selector`, `invalid argument`, `javascript error`,
+`timeout`, `unsupported operation`, `no such window`,
+`invalid session id`, `session not created` and
+`unknown command` / `unknown error`.
+
+| Command | Endpoint |
+| --- | --- |
+| New Session / Delete Session | `POST /session`, `DELETE /session/{id}` |
+| Status | `GET /status` |
+| Navigate To / Get Current URL | `POST` / `GET /session/{id}/url` |
+| Get Title | `GET /session/{id}/title` |
+| Back / Forward / Refresh | `POST /session/{id}/back`, `/forward`, `/refresh` |
+| Find Element / Find Elements | `POST /session/{id}/element`, `/elements` |
+| Find Element(s) From Element | `POST /session/{id}/element/{eid}/element`, `/elements` |
+| Element Click / Clear / Send Keys | `POST /session/{id}/element/{eid}/click`, `/clear`, `/value` |
+| Get Element Text / Tag Name | `GET /session/{id}/element/{eid}/text`, `/name` |
+| Get Element Attribute / Property | `GET /session/{id}/element/{eid}/attribute/{name}`, `/property/{name}` |
+| Get Element Rect | `GET /session/{id}/element/{eid}/rect` |
+| Is Element Displayed / Enabled / Selected | `GET /session/{id}/element/{eid}/displayed`, `/enabled`, `/selected` |
+| Execute Script (sync) | `POST /session/{id}/execute/sync` |
+| Take Screenshot | `GET /session/{id}/screenshot` |
+| Get Page Source | `GET /session/{id}/source` |
+| Get / Set Timeouts | `GET` / `POST /session/{id}/timeouts` |
+| Get All Cookies / Get Named Cookie | `GET /session/{id}/cookie`, `/cookie/{name}` |
+| Add Cookie | `POST /session/{id}/cookie` |
+| Delete Cookie / Delete All Cookies | `DELETE /session/{id}/cookie/{name}`, `/cookie` |
+
+Locator strategies: `css selector`, `link text`,
+`partial link text`, `tag name`, `class name`, `id`, `name`.
+`xpath` is refused with `invalid argument` (there is no XPath
+engine). Element references use the W3C identifier key
+(`element-6066-11e4-a52e-4f735466cecf`); the reference table is
+dropped on every document change, so old references report
+`stale element reference`.
+
+### Stage 2 notes and limits
+
+- Execute Script arguments and results may carry element
+  references (converted through the same table); a script
+  returning an element, or an array containing elements, yields
+  references back. Only the synchronous Execute Script is
+  supported; `execute/sync`'s sibling `execute/async` answers
+  `unsupported operation`.
+- Element Send Keys understands the WebDriver key codes
+  (the U+E000 private-use range): Enter submits implicitly,
+  Backspace deletes the last character, Tab moves focus to the
+  next focusable element, Shift/Control/Alt/Meta are held until
+  the Null code or the end of the text, and the remaining codes
+  fire `keydown`/`keyup` events (Delete is events-only: the
+  caret model is "always at the end"). The same handling applies
+  to `sendKeys` in `gao run`.
+- Element Send Keys on a file input takes a local file path —
+  a path on the machine running `gao serve`, since there is no
+  file-upload endpoint — and the file is sent with the next form
+  submission. One file per input; several newline-separated
+  paths are refused.
+- Cookies read back through the endpoints carry only name and
+  value: the standard library's cookie jar does not expose the
+  path, domain or expiry of stored cookies. Cookies added
+  through Add Cookie live in the jar only and are not written
+  to the persistent cookie file (cookies a server sets during
+  page loads are persisted as usual).
+- `file:` page loads are refused in `gao serve` sessions
+  (Navigate To accepts http(s) URLs only), unlike `gao run`.
+- No `switchTo()` for alerts, frames or windows; one window,
+  one session. Actions (coordinate input) are not implemented.

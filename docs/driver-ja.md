@@ -78,6 +78,82 @@ gao run [-timeout 10s] [-settle 300ms] [-profile dir] script.js [引数...]
 - フォームの値の正は DOM です。ページ自身のスクリプトが `input.value` に書いた値が、そのまま送信内容になり、`sendKeys` も同じ場所に書きます。
 - `alert` / `confirm` / `prompt` はページエンジンの固定の挙動のままで、`switchTo().alert()` はありません。フレーム、複数ウィンドウ・タブには対応しません。`target=_blank` のリンクは、遷移する場合に同じタブで開きます。
 - 1プロセスで扱えるプロファイルは1つです。スクリプト用 HTTP クライアントと Web Storage の保存先はエンジン全体でプロセス共有です（ビューアや `gao render` と同じ既存の構成）。並行実行はプロセスを分けてください。
-- WebDriver 互換サーバー（`gao serve`）は Issue #287 の段階2であり、本実装には含まれません。土台の Go API（`internal/driver`）はプロトコル非依存に作ってあるため、サーバーはその上に被せる薄い層として追加できます。
+- WebDriver 互換サーバー（`gao serve`、Issue #287 の段階2）は次の節で説明します。同じ Go API（`internal/driver`）の上に被せる2つ目の薄い層です。
 
 実行できるサンプル: `examples/drive/login.js` と `examples/drive/screenshot.js`。
+
+## WebDriverサーバー（`gao serve`）
+
+Issue #287 の段階2です。`gao serve` は W3C WebDriver プロトコルのサブセットを話す HTTP サーバーで、標準の Selenium クライアント（Node.js の selenium-webdriver、Python の selenium など）からヘッドレスのアサガオのタブをリモート操作できます:
+
+```sh
+gao serve [-addr 127.0.0.1] [-port 9515] [-allow-remote] [-token TOKEN] \
+          [-profile dir] [-timeout 10s] [-settle 300ms]
+```
+
+- 既定ポート 9515 は ChromeDriver の慣例で、クライアントのサンプルは URL を変えるだけで動きます。
+- `-profile`、`-timeout`、`-settle` の意味は `gao run` と同じです。サーバーは SIGINT か SIGTERM まで動き続けます。
+- 起動時にアクセストークンを標準エラーへ表示します。すべてのリクエストに、`Authorization: Bearer <token>` ヘッダーか、`/wd/<token>` という URL パスプレフィックスのどちらかでトークンを付ける必要があります:
+
+  ```js
+  // selenium-webdriver（Node.js）はヘッダーを付けられないため、
+  // パスプレフィックス形式を使います:
+  const driver = await new Builder()
+    .usingServer('http://127.0.0.1:9515/wd/<token>')
+    .withCapabilities({ browserName: 'asagao' })
+    .build();
+  ```
+
+  ```python
+  # Python selenium も同じ考え方です:
+  driver = webdriver.Remote(
+      command_executor='http://127.0.0.1:9515/wd/<token>',
+      options=options)
+  ```
+
+- `-token` でトークンを固定できます（生成されません）。パスワードとして扱ってください。
+
+### セキュリティモデル
+
+このサーバーは、到達できる相手にブラウザの完全な操作権を渡すため、既定で厳しく締めています:
+
+- バインドは 127.0.0.1 のみです。他のアドレスへのバインドには `-allow-remote` が必要で、警告を表示します。その場合の防御はトークンだけです。
+- `Origin` ヘッダー付きのリクエストは拒否し、`Host` ヘッダーはループバック（またはバインドホスト）と待ち受けポートを指すものだけを受け付け（DNS リバインディング対策）、CORS ヘッダーは一切出しません。
+- セッションは同時に1つだけです。2つ目の New Session は、最初のセッションを削除するまで `session not created` エラーで拒否します。
+
+### エンドポイント
+
+下記の W3C サブセットのコマンドをすべて実装しています。エラーは W3C 形式（`{"value": {"error": ..., "message": ..., "stacktrace": ...}}`）と対応する HTTP ステータスで返します。ドライバのエラー名は `no such element`、`stale element reference`、`element not interactable`、`invalid selector`、`invalid argument`、`javascript error`、`timeout`、`unsupported operation`、`no such window`、`invalid session id`、`session not created`、`unknown command` / `unknown error` に対応します。
+
+| コマンド | エンドポイント |
+| --- | --- |
+| New Session / Delete Session | `POST /session`、`DELETE /session/{id}` |
+| Status | `GET /status` |
+| Navigate To / Get Current URL | `POST` / `GET /session/{id}/url` |
+| Get Title | `GET /session/{id}/title` |
+| Back / Forward / Refresh | `POST /session/{id}/back`、`/forward`、`/refresh` |
+| Find Element / Find Elements | `POST /session/{id}/element`、`/elements` |
+| Find Element(s) From Element | `POST /session/{id}/element/{eid}/element`、`/elements` |
+| Element Click / Clear / Send Keys | `POST /session/{id}/element/{eid}/click`、`/clear`、`/value` |
+| Get Element Text / Tag Name | `GET /session/{id}/element/{eid}/text`、`/name` |
+| Get Element Attribute / Property | `GET /session/{id}/element/{eid}/attribute/{name}`、`/property/{name}` |
+| Get Element Rect | `GET /session/{id}/element/{eid}/rect` |
+| Is Element Displayed / Enabled / Selected | `GET /session/{id}/element/{eid}/displayed`、`/enabled`、`/selected` |
+| Execute Script（同期） | `POST /session/{id}/execute/sync` |
+| Take Screenshot | `GET /session/{id}/screenshot` |
+| Get Page Source | `GET /session/{id}/source` |
+| Get / Set Timeouts | `GET` / `POST /session/{id}/timeouts` |
+| Get All Cookies / Get Named Cookie | `GET /session/{id}/cookie`、`/cookie/{name}` |
+| Add Cookie | `POST /session/{id}/cookie` |
+| Delete Cookie / Delete All Cookies | `DELETE /session/{id}/cookie/{name}`、`/cookie` |
+
+ロケータ戦略は `css selector`、`link text`、`partial link text`、`tag name`、`class name`、`id`、`name` です。`xpath` は `invalid argument` で拒否します（XPath エンジンがありません）。要素参照は W3C の識別子キー（`element-6066-11e4-a52e-4f735466cecf`）を使い、参照表は文書が変わるたびに破棄されるため、古い参照は `stale element reference` になります。
+
+### 段階2の注意と制限
+
+- Execute Script の引数と戻り値には要素参照を渡せます（同じ表で変換します）。要素を返すスクリプト、要素を含む配列を返すスクリプトは、参照として返ります。同期の Execute Script のみ対応で、`execute/async` は `unsupported operation` を返します。
+- Element Send Keys は WebDriver のキーコード（U+E000 のプライベート使用領域）を理解します: Enter は暗黙送信、Backspace は最後の文字を削除、Tab は次のフォーカス可能要素へフォーカスを移動、Shift/Control/Alt/Meta は Null コードかテキストの終わりまで押したままになり、それ以外は `keydown`/`keyup` イベントを配送します（Delete はイベントのみです。キャレットモデルが「常に末尾」のため）。この扱いは `gao run` の `sendKeys` にも同じように適用されます。
+- ファイル入力への Element Send Keys はローカルファイルのパスを受け取ります。ファイルアップロード用のエンドポイントはないため、`gao serve` を動かしているマシン上のパスです。ファイルは次のフォーム送信で送られます。1入力につき1ファイルで、改行区切りの複数パスは拒否します。
+- エンドポイント経由で読み戻す Cookie は名前と値だけです。標準ライブラリの Cookie jar は、保存済み Cookie のパス・ドメイン・有効期限を公開しません。Add Cookie で追加した Cookie は jar の中だけで生き、永続 Cookie ファイルには書かれません（ページ読み込み時にサーバーが Set-Cookie したものは通常どおり永続化されます）。
+- `gao serve` のセッションでは `file:` のページ読み込みは拒否します（Navigate To は http(s) の URL のみ）。`gao run` とは異なる点です。
+- alert・フレーム・ウィンドウの `switchTo()` はありません。ウィンドウは1つ、セッションも1つです。Actions（座標入力）は未実装です。
