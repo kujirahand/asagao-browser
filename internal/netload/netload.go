@@ -24,7 +24,6 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -42,7 +41,7 @@ const (
 	userAgent      = scripting.DefaultUserAgent
 	maxHTMLBytes   = 16 << 20
 	maxResBytes    = 32 << 20
-	maxResources   = 200
+	maxResources   = 1000
 	maxStylesheets = 64
 )
 
@@ -388,6 +387,7 @@ type localizer struct {
 	docBase *url.URL
 	dir     string
 	names   map[string]string // absolute URL -> local file name
+	order   []string          // registered URLs in document order
 	failed  []string
 
 	cssNodes []*html.Node // <style> elements whose text needs url() rewriting
@@ -487,7 +487,7 @@ func (l *localizer) collect(root *html.Node) {
 			case "img":
 				if src, ok := attr(n, "src"); ok {
 					if abs, ok := l.resolve(src); ok {
-						l.names[abs] = ""
+						l.register(abs)
 						l.imgNodes = append(l.imgNodes, n)
 					}
 				}
@@ -501,7 +501,7 @@ func (l *localizer) collect(root *html.Node) {
 				}
 				if src, ok := attr(n, "src"); ok {
 					if abs, ok := l.resolve(src); ok {
-						l.names[abs] = ""
+						l.register(abs)
 						l.jsNodes = append(l.jsNodes, n)
 					}
 				}
@@ -553,8 +553,21 @@ func (l *localizer) registerCSSURLs(css string, base *url.URL) {
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 			continue
 		}
-		l.names[u.String()] = ""
+		l.register(u.String())
 	}
+}
+
+// register records abs as a downloadable subresource, keeping the
+// order it was first seen in so downloadAll can prefer resources
+// that appear earlier in the document. All callers run on a single
+// goroutine at a time (collect, and downloadAll after its fetch
+// pool has finished), so register takes no lock.
+func (l *localizer) register(abs string) {
+	if _, ok := l.names[abs]; ok {
+		return
+	}
+	l.names[abs] = ""
+	l.order = append(l.order, abs)
 }
 
 // rewriteCSSURLs replaces url() targets that were downloaded with
@@ -616,9 +629,14 @@ func (l *localizer) downloadAll() {
 		}
 		jobs = jobs[:maxStylesheets]
 	}
-	for _, job := range jobs {
+	// Fetches run in parallel, but their url() targets are
+	// registered afterwards in stylesheet (document) order, so the
+	// resource order does not depend on fetch completion timing.
+	fetched := make([]fetchedCSS, len(jobs))
+	fetchOK := make([]bool, len(jobs))
+	for i, job := range jobs {
 		wg.Add(1)
-		go func(job cssJob) {
+		go func(i int, job cssJob) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
@@ -629,20 +647,29 @@ func (l *localizer) downloadAll() {
 				mu.Unlock()
 				return
 			}
-			css := string(body)
-			mu.Lock()
-			l.cssText[job.node] = fetchedCSS{text: css, base: final}
-			l.registerCSSURLs(css, final)
-			mu.Unlock()
-		}(job)
+			fetched[i] = fetchedCSS{text: string(body), base: final}
+			fetchOK[i] = true
+		}(i, job)
 	}
 	wg.Wait()
-
-	urls := make([]string, 0, len(l.names))
-	for abs := range l.names {
-		urls = append(urls, abs)
+	for i, job := range jobs {
+		if !fetchOK[i] {
+			continue
+		}
+		l.cssText[job.node] = fetched[i]
+		l.registerCSSURLs(fetched[i].text, fetched[i].base)
 	}
-	sort.Strings(urls)
+
+	// Fetch in document order: when the cap cuts the list, the
+	// resources dropped are the last ones in the document, not an
+	// alphabetical tail (which dropped most thumbnails of long
+	// Wikipedia articles, Issue #351).
+	urls := make([]string, 0, len(l.order))
+	for _, abs := range l.order {
+		if _, ok := l.names[abs]; ok {
+			urls = append(urls, abs)
+		}
+	}
 	if len(urls) > maxResources {
 		l.failed = append(l.failed, urls[maxResources:]...)
 		urls = urls[:maxResources]
