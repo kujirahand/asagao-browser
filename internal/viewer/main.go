@@ -478,6 +478,12 @@ type browserState struct {
 	sameDocMu    sync.Mutex
 	sameDocQueue []sameDocReq
 
+	// 表示中の JavaScript ダイアログ (Issue #308)。JS スレッドが
+	// showDialog で登録し、フレーム側が layoutDialog で応答する。
+	dialogMu       sync.Mutex
+	dialog         *dialogState
+	dialogAnswered bool // 直近のフレームでダイアログに応答したか
+
 	fragScroll    string
 	hasFragScroll bool
 	displayURL    string
@@ -575,6 +581,9 @@ func pageTitle(lp loadedPage) string {
 
 func (st *browserState) apply(lp loadedPage) {
 	// Leaving a page discards its session: pending timers never fire.
+	// A dialog still open on the old page is dismissed first, so the
+	// script thread blocked in it can finish and let Close proceed.
+	st.cancelDialog()
 	if st.page.parsed != nil && st.page.parsed != lp.parsed {
 		st.page.parsed.Session.Close()
 	}
@@ -606,6 +615,9 @@ func (st *browserState) apply(lp loadedPage) {
 				winRef.Invalidate()
 			}
 		})
+		p.Session.SetDialogHandler(scripting.DialogHandlerFunc(func(req scripting.DialogRequest) (string, bool) {
+			return st.showDialog(req, gen)
+		}))
 		p.Session.SetOnSameDocNavigate(func(ev scripting.SameDocNavigation) {
 			st.offerSameDoc(sameDocReq{ev: ev, gen: gen, doc: seq})
 			if winRef != nil {
@@ -787,6 +799,9 @@ func run(w *app.Window, first loadedPage) error {
 	st.apply(first)
 	navCh := make(chan loadedPage, 1)
 	defer func() {
+		// ダイアログ表示中にウィンドウが閉じられた場合に、応答待ちの
+		// JS スレッドを先に解放する (Session.Close が完了を待つため)。
+		st.cancelDialog()
 		if st.page.parsed != nil {
 			st.page.parsed.Session.Close()
 		}
@@ -1021,6 +1036,9 @@ func run(w *app.Window, first loadedPage) error {
 					break
 				}
 				if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+					if st.dialogEscape() {
+						continue
+					}
 					st.closeSelect()
 					st.toolbar.closeMenu()
 				}
@@ -1239,6 +1257,7 @@ func run(w *app.Window, first loadedPage) error {
 			sb.layout(gtx, doc, list.Position, winW, viewH, barPx, fullSize, bg)
 			st.layoutDropdown(gtx, shaper, lastK)
 			st.toolbar.layoutMenu(gtx, shaper)
+			st.layoutDialog(gtx, shaper)
 			e.Frame(gtx.Ops)
 		}
 	}

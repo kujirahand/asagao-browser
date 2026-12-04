@@ -202,7 +202,7 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 | Object / API | Current status / missing behavior |
 |---|---|
 | `BroadcastChannel`, `MessageChannel`, `MessagePort` | Cross-context messaging is not implemented. |
-| Window manipulation functions | `open()`, `close()`, `postMessage()`, `alert()`, `confirm()`, `prompt()`, `print()`, `scrollTo()`, `scrollBy()`, `focus()`, `blur()` are not implemented. |
+| Window manipulation functions | `open()`, `close()`, `postMessage()`, `print()`, `scrollTo()`, `scrollBy()`, `focus()`, `blur()` are not implemented. (`alert()`, `confirm()` and `prompt()` are implemented: the browser window shows a modal dialog; headless hosts log `alert()` and answer `confirm()` with `false` and `prompt()` with `null`.) |
 
 ### Storage and caching
 

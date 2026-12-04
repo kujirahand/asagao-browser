@@ -144,7 +144,7 @@ func (st *browserState) editorFocused(gtx layout.Context) bool {
 
 // pollKeys forwards this frame's key events to the page session.
 func (st *browserState) pollKeys(gtx layout.Context) {
-	if st.page.parsed == nil || st.editorFocused(gtx) {
+	if st.page.parsed == nil || st.editorFocused(gtx) || st.currentDialog() != nil {
 		return
 	}
 	event.Op(gtx.Ops, &st.keyTag)
