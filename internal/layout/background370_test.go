@@ -54,16 +54,18 @@ func TestBgClipContentBoxWithContent(t *testing.T) {
 }
 
 func TestBgClipRadiiAsymmetric(t *testing.T) {
-	// Asymmetric borders: left 4pt, right 20pt. With a uniform 30pt
-	// radius and a padding-box clip, the left corners shrink by 4
-	// and the right corners by 20 (Sol review of stage 3).
+	// Asymmetric borders: left 4pt, right 20pt. The border box is
+	// 124x30, so boxRadii first scales the uniform 30pt radius to
+	// 15 (the height fit). A padding-box clip then shrinks the left
+	// corners by 4 (to 11) and the right corners by 20 (to 0):
+	// per-corner insets, not one inset for all (Sol review, stage 3).
 	pages := run(t, `<body style="margin:0"><div style="width:100pt;padding-top:30pt;border:solid #000;border-width:0 20pt 0 4pt;border-radius:30pt;background-color:#ff0000;background-clip:padding-box"></div></body>`)
 	fs := fills(pages)
 	if len(fs) != 1 {
 		t.Fatalf("%d fills, want 1", len(fs))
 	}
 	f := fs[0]
-	wantX := [4]float64{26, 10, 10, 26} // TL, TR, BR, BL
+	wantX := [4]float64{11, 0, 0, 11} // TL, TR, BR, BL
 	for i := 0; i < 4; i++ {
 		if !bgNear(f.RadiusX[i], wantX[i]) {
 			t.Errorf("RadiusX[%d] = %v, want %v (all: %v)", i, f.RadiusX[i], wantX[i], f.RadiusX)
