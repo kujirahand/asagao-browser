@@ -102,6 +102,7 @@ The browser uses the same flow layout with continuous mode enabled. This mode ma
 
 - JavaScript
 - flex
+- grid with equal-width columns and row-major placement
 - grid
 - float
 - position

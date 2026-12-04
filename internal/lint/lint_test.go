@@ -128,7 +128,7 @@ func TestCheckHTMLPositions(t *testing.T) {
 }
 
 func TestCheckCSSPositions(t *testing.T) {
-	sheet := "p { color: red; }\ndiv { letter-spacing: 1px; }\nspan { display: grid; }\n"
+	sheet := "p { color: red; }\ndiv { letter-spacing: 1px; }\nspan { display: inline-grid; }\n"
 	got := CheckCSS("pos.css", sheet)
 	lines := map[string]int{}
 	for _, f := range got {
@@ -137,8 +137,8 @@ func TestCheckCSSPositions(t *testing.T) {
 	if l := lines["unsupported CSS property: letter-spacing"]; l != 2 {
 		t.Errorf("letter-spacing line = %d, want 2 (%+v)", l, got)
 	}
-	if l := lines["unsupported CSS value: display: grid"]; l != 3 {
-		t.Errorf("display:grid line = %d, want 3 (%+v)", l, got)
+	if l := lines["unsupported CSS value: display: inline-grid"]; l != 3 {
+		t.Errorf("display:inline-grid line = %d, want 3 (%+v)", l, got)
 	}
 }
 

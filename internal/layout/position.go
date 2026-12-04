@@ -373,6 +373,9 @@ func (l *layouter) extractInlineAbsolutes(n *dom.Node, x, y float64) {
 // out with units suppressed and the float list cleared, and its extent
 // is recorded as a primitive range so continuous pages can grow to cover it.
 func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
+	if p.st.EmptyClip {
+		return
+	}
 	fs := p.st.FontSize.Value
 	bm := l.boxMetrics(p.st, ctx.w)
 
@@ -530,9 +533,9 @@ func (l *layouter) shiftPrimRange(start, end int, dx, dy float64) {
 // containing block); a percentage against an indefinite height
 // resolves to 0, as in CSS 2.1.
 type cbCtx struct {
-	h       float64
+	h        float64
 	definite bool
-	pending []relPending
+	pending  []relPending
 }
 
 // relPending is one deferred relative shift. A block entry (node

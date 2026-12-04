@@ -59,13 +59,17 @@ func (it *flexItem) outerH(h float64) float64 {
 // flexContent lays out the children of a flex container whose content box
 // has x-origin x and width cw, starting at y. It returns the y below the
 // content.
-func (l *layouter) flexContent(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
+func (l *layouter) flexContent(n *dom.Node, st *css.Style, x, y, cw float64, bm boxm, heightOverride *float64) float64 {
 	l.step()
 	if l.err != nil {
 		return y
 	}
 	if st.FlexDirection == "column" || st.FlexDirection == "column-reverse" {
-		return l.flexColumn(n, st, x, y, cw)
+		defH, hasH := l.cbHeight(st, bm, heightOverride)
+		if heightOverride == nil && hasH {
+			defH = max(st.Height.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, 0), 0)
+		}
+		return l.flexColumn(n, st, x, y, cw, defH, hasH)
 	}
 	// Items stay in DOM order even for row-reverse: flexPlaceLine
 	// measures positions from the main-start edge (the right there),
@@ -112,17 +116,11 @@ func (l *layouter) flexContent(n *dom.Node, st *css.Style, x, y, cw float64) flo
 // the stack. column-reverse measures positions from the bottom (the
 // main-start edge). Column wrap is not supported. Item content keeps
 // its own pagination units.
-func (l *layouter) flexColumn(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
+func (l *layouter) flexColumn(n *dom.Node, st *css.Style, x, y, cw, defH float64, hasH bool) float64 {
 	items := l.flexItems(n, st, x, y, cw)
 	rev := st.FlexDirection == "column-reverse"
 	fs := st.FontSize.Value
 	rowGap := st.RowGap.ResolveVP(l.vp, fs, css.RootFontSize, cw)
-
-	// The container's content height, when definite.
-	defH, hasH := 0.0, false
-	if st.Height != nil && !st.Height.HasPercent() {
-		defH, hasH = max(st.Height.ResolveVP(l.vp, fs, css.RootFontSize, 0), 0), true
-	}
 
 	// Cross axis first (widths), then measure natural heights and
 	// resolve each item's flex base height.

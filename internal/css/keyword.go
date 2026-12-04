@@ -20,12 +20,12 @@ func isCSSWideKeyword(v string) bool {
 // `all`, as in CSS.
 var allLonghands = func() []string {
 	out := []string{
-		"display", "float", "clear", "font-size", "font-weight", "font-style", "font-family",
+		"display", "clip", "float", "clear", "font-size", "font-weight", "font-style", "font-family",
 		"color", "background-color", "background-image", "background-repeat",
 		"background-position", "background-size", "text-align", "text-decoration",
 		"line-height", "width", "height", "flex-direction", "flex-wrap",
 		"justify-content", "align-items", "align-self", "flex-grow", "flex-shrink",
-		"flex-basis", "row-gap", "column-gap", "page-break-before", "page-break-after",
+		"flex-basis", "row-gap", "column-gap", "grid-template-columns", "page-break-before", "page-break-after",
 		"page-break-inside", "border-radius",
 		"list-style-type", "list-style-position", "list-style-image",
 	}

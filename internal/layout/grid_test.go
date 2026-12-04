@@ -1,0 +1,56 @@
+package layout
+
+import "testing"
+
+func TestResponsiveGridColumns(t *testing.T) {
+	for _, tc := range []struct {
+		name, columns, width string
+		secondX              float64
+		thirdWraps           bool
+	}{
+		{"desktop", "repeat(auto-fill, minmax(280px, 1fr))", "960px", 242.5, false},
+		{"tablet", "repeat(auto-fill, minmax(280px, 1fr))", "600px", 228.75, true},
+		{"mobile", "1fr", "400px", 0, true},
+		{"collapse empty tracks", "repeat(auto-fit, minmax(180px, 1fr))", "960px", 242.5, false},
+		{"keep empty tracks", "repeat(auto-fill, minmax(180px, 1fr))", "960px", 145.5, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pages := run(t, `<body style="margin:0"><section style="display:grid;gap:10px;width:`+tc.width+
+				`;grid-template-columns:`+tc.columns+`"><div>A</div><div>B</div><div>C</div></section></body>`)
+			pos := textPos(pages[0])
+			if !flexNear(pos["B"][0], tc.secondX) || (pos["C"][1] > pos["A"][1]) != tc.thirdWraps {
+				t.Fatalf("unexpected grid positions: %v", pos)
+			}
+		})
+	}
+}
+
+func TestEmptyClipHidesPositionedCardLabel(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="display:flex;position:relative">Visible
+		<span style="position:absolute;width:1px;height:1px;clip:rect(0, 0, 0, 0)">Hidden</span>
+		<span style="position:absolute;top:20px;clip:rect(0 0 0 0);clip:auto">Reset</span>
+	</div></body>`)
+	pos := textPos(pages[0])
+	if len(pos) != 2 {
+		t.Fatalf("expected only visible text and reset label, got %v", pos)
+	}
+	for _, label := range []string{"Visible", "Reset"} {
+		if _, ok := pos[label]; !ok {
+			t.Errorf("missing %q in %v", label, pos)
+		}
+	}
+}
+
+func TestGridStretchAlignsFlexCardFooters(t *testing.T) {
+	pages := run(t, `<style>
+		body { margin:0 }
+		section { display:grid; width:600px; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)) }
+		article { display:flex; flex-direction:column; padding:12px }
+		div { flex:1 }
+	</style><section><article><div>Short</div><footer>A</footer></article>
+	<article><div>Longer<br>description</div><footer>B</footer></article></section>`)
+	pos := textPos(pages[0])
+	if pos["B"][0] <= pos["A"][0] || !flexNear(pos["A"][1], pos["B"][1]) {
+		t.Fatalf("footers should align across the row: %v", pos)
+	}
+}
