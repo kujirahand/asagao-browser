@@ -45,6 +45,7 @@ var (
 	barDim          = color.NRGBA{R: 0x99, G: 0x99, B: 0x99, A: 0xff}
 	barLoadingText  = color.NRGBA{R: 0x55, G: 0x55, B: 0x55, A: 0xff}
 	menuActiveBG    = color.NRGBA{R: 0xec, G: 0xf0, B: 0xf6, A: 0xff}
+	menuSepColor    = color.NRGBA{R: 0xd8, G: 0xd8, B: 0xd8, A: 0xff}
 )
 
 // toolbarIntent is one action the toolbar asks the frame loop to run.
@@ -60,21 +61,25 @@ const (
 	intentForward
 	intentReload
 	intentGo
-	intentCopy // copy the displayed page's location (the caller knows it)
+	intentHistory  // menu (History > Show History): open the browsing history page
+	intentSettings // menu: open the configuration folder
 	intentSavePDF
 	intentSavePNG
+	intentSaveText
 	intentToggleBookmark // star button: bookmark or unbookmark the displayed page
 	intentBookmarks      // menu: open the bookmarks management page
 	intentViewSource     // menu (Debug > View Page Source): show the page's HTML source
 )
 
-// menuItem is one row of the popup menu. An item with children opens
-// a submenu instead of firing an intent directly.
+// menuItem is one row of the popup menu. An item with separator set renders
+// as a horizontal divider; an item with children opens a submenu instead of
+// firing an intent directly.
 type menuItem struct {
-	click    *gesture.Click
-	label    string
-	act      toolbarIntentKind
-	children []*menuItem
+	click     *gesture.Click
+	label     string
+	act       toolbarIntentKind
+	children  []*menuItem
+	separator bool
 }
 
 // toolbarState is the address bar: a back button, a URL editor and a
@@ -103,13 +108,32 @@ func newToolbar() *toolbarState {
 		star:   new(gesture.Click),
 		menu:   new(gesture.Click),
 		items: []*menuItem{
-			{click: new(gesture.Click), label: uiText.Back, act: intentBack},
-			{click: new(gesture.Click), label: uiText.Forward, act: intentForward},
-			{click: new(gesture.Click), label: uiText.Reload, act: intentReload},
 			{click: new(gesture.Click), label: uiText.Bookmarks, act: intentBookmarks},
-			{click: new(gesture.Click), label: uiText.CopyURL, act: intentCopy},
-			{click: new(gesture.Click), label: uiText.SavePDF, act: intentSavePDF},
-			{click: new(gesture.Click), label: uiText.SavePNG, act: intentSavePNG},
+			{separator: true},
+			{
+				click: new(gesture.Click),
+				label: uiText.History,
+				children: []*menuItem{
+					{click: new(gesture.Click), label: uiText.HistoryList, act: intentHistory},
+					{click: new(gesture.Click), label: uiText.Back, act: intentBack},
+					{click: new(gesture.Click), label: uiText.Forward, act: intentForward},
+					{click: new(gesture.Click), label: uiText.Reload, act: intentReload},
+				},
+			},
+			{separator: true},
+			{click: new(gesture.Click), label: uiText.Settings, act: intentSettings},
+			{separator: true},
+			{
+				click: new(gesture.Click),
+				label: uiText.Save,
+				children: []*menuItem{
+					{click: new(gesture.Click), label: uiText.SavePDF, act: intentSavePDF},
+					{click: new(gesture.Click), label: uiText.SavePNG, act: intentSavePNG},
+					{separator: true},
+					{click: new(gesture.Click), label: uiText.SaveText, act: intentSaveText},
+				},
+			},
+			{separator: true},
 			{
 				click: new(gesture.Click),
 				label: uiText.Debug,
@@ -232,6 +256,9 @@ func (tb *toolbarState) poll(gtx layout.Context) (toolbarIntent, bool) {
 	}
 	if tb.open {
 		for _, it := range tb.items {
+			if it.separator || it.click == nil {
+				continue
+			}
 			for {
 				ev, ok := it.click.Update(gtx.Source)
 				if !ok {
@@ -254,6 +281,9 @@ func (tb *toolbarState) poll(gtx layout.Context) (toolbarIntent, bool) {
 		}
 		if tb.openSub != nil {
 			for _, sub := range tb.openSub.children {
+				if sub.separator || sub.click == nil {
+					continue
+				}
 				for {
 					ev, ok := sub.click.Update(gtx.Source)
 					if !ok {
@@ -372,6 +402,18 @@ func (tb *toolbarState) layout(gtx layout.Context, sh *text.Shaper, textM, selec
 	return layout.Dimensions{Size: image.Pt(winW, h)}
 }
 
+func menuItemsHeight(items []*menuItem, rowH, sepH int) int {
+	h := 0
+	for _, it := range items {
+		if it.separator {
+			h += sepH
+		} else {
+			h += rowH
+		}
+	}
+	return h
+}
+
 // layoutMenu draws the popup menu under the menu button while it is open.
 func (tb *toolbarState) layoutMenu(gtx layout.Context, sh *text.Shaper) {
 	if !tb.open {
@@ -386,14 +428,19 @@ func (tb *toolbarState) layoutMenu(gtx layout.Context, sh *text.Shaper) {
 
 	barH := gtx.Dp(unit.Dp(toolbarHeight))
 	rowH := gtx.Dp(unit.Dp(36))
+	sepH := gtx.Dp(unit.Dp(9))
 	pad := gtx.Dp(unit.Dp(6))
 	w := gtx.Dp(unit.Dp(180))
 	textH := gtx.Dp(unit.Dp(20))
 	padX := gtx.Dp(unit.Dp(10))
-	panel := image.Rect(win.X-w-pad, barH, win.X-pad, barH+rowH*len(tb.items)+2)
+	panel := image.Rect(win.X-w-pad, barH, win.X-pad, barH+menuItemsHeight(tb.items, rowH, sepH)+2)
 	paint.FillShape(gtx.Ops, dropBorder, clip.Rect(panel).Op())
 	paint.FillShape(gtx.Ops, dropBG, clip.Rect(panel.Inset(1)).Op())
 	black := colorMaterial(gtx.Ops, color.NRGBA{A: 0xff})
+	drawSep := func(x0, x1, y int) {
+		lineY := y + sepH/2
+		paint.FillShape(gtx.Ops, menuSepColor, clip.Rect(image.Rect(x0+padX, lineY, x1-padX, lineY+1)).Op())
+	}
 	drawRow := func(row image.Rectangle, it *menuItem, active bool) {
 		if active {
 			paint.FillShape(gtx.Ops, menuActiveBG, clip.Rect(row).Op())
@@ -415,18 +462,25 @@ func (tb *toolbarState) layoutMenu(gtx layout.Context, sh *text.Shaper) {
 			aoff.Pop()
 		}
 	}
-	openSubIdx := -1
-	for i, it := range tb.items {
-		row := image.Rect(panel.Min.X+1, panel.Min.Y+1+i*rowH, panel.Max.X-1, panel.Min.Y+1+(i+1)*rowH)
+	openSubY := -1
+	y := panel.Min.Y + 1
+	for _, it := range tb.items {
+		if it.separator {
+			drawSep(panel.Min.X+1, panel.Max.X-1, y)
+			y += sepH
+			continue
+		}
+		row := image.Rect(panel.Min.X+1, y, panel.Max.X-1, y+rowH)
 		active := tb.openSub == it
 		if active {
-			openSubIdx = i
+			openSubY = y - 1
 		}
 		drawRow(row, it, active)
+		y += rowH
 	}
-	if tb.openSub != nil && openSubIdx >= 0 && len(tb.openSub.children) > 0 {
-		subH := rowH*len(tb.openSub.children) + 2
-		subY := panel.Min.Y + openSubIdx*rowH
+	if tb.openSub != nil && openSubY >= 0 && len(tb.openSub.children) > 0 {
+		subH := menuItemsHeight(tb.openSub.children, rowH, sepH) + 2
+		subY := openSubY
 		if subY+subH > win.Y-pad {
 			subY = max(barH, win.Y-pad-subH)
 		}
@@ -435,9 +489,16 @@ func (tb *toolbarState) layoutMenu(gtx layout.Context, sh *text.Shaper) {
 		subPanel := image.Rect(subMinX, subY, subMinX+w, subY+subH)
 		paint.FillShape(gtx.Ops, dropBorder, clip.Rect(subPanel).Op())
 		paint.FillShape(gtx.Ops, dropBG, clip.Rect(subPanel.Inset(1)).Op())
-		for i, sub := range tb.openSub.children {
-			row := image.Rect(subPanel.Min.X+1, subPanel.Min.Y+1+i*rowH, subPanel.Max.X-1, subPanel.Min.Y+1+(i+1)*rowH)
+		sy := subPanel.Min.Y + 1
+		for _, sub := range tb.openSub.children {
+			if sub.separator {
+				drawSep(subPanel.Min.X+1, subPanel.Max.X-1, sy)
+				sy += sepH
+				continue
+			}
+			row := image.Rect(subPanel.Min.X+1, sy, subPanel.Max.X-1, sy+rowH)
 			drawRow(row, sub, false)
+			sy += rowH
 		}
 	}
 }
