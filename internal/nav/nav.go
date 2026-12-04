@@ -14,6 +14,7 @@ import (
 // currently only stored).
 type Entry struct {
 	URL    string
+	Title  string
 	Method string
 	Body   []byte
 	Doc    int
@@ -63,6 +64,13 @@ func (h *History) Forward() (Entry, int, bool) {
 		return Entry{}, 0, false
 	}
 	return h.entries[h.index+1], h.index + 1, true
+}
+
+// Entries returns a copy of all history entries in navigation order.
+func (h *History) Entries() []Entry {
+	out := make([]Entry, len(h.entries))
+	copy(out, h.entries)
+	return out
 }
 
 // At returns the entry at i.

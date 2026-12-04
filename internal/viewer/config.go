@@ -3,6 +3,7 @@ package viewer
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 
@@ -50,4 +51,51 @@ func defaultFontConfigPath() (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, ".config", "asagao-browser", "config.toml"), nil
+}
+
+// defaultConfigDir returns the directory holding the browser's config.toml.
+func defaultConfigDir() (string, error) {
+	p, err := defaultFontConfigPath()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Dir(p), nil
+}
+
+// openFolderCommand returns the OS command and arguments to open dir in the
+// system file manager.
+func openFolderCommand(goos, dir string) (string, []string) {
+	switch goos {
+	case "darwin":
+		return "open", []string{dir}
+	case "windows":
+		return "explorer", []string{dir}
+	default:
+		return "xdg-open", []string{dir}
+	}
+}
+
+var openFolderFn = func(dir string) error {
+	name, args := openFolderCommand(runtime.GOOS, dir)
+	return exec.Command(name, args...).Start()
+}
+
+// openConfigFolder ensures the browser's config directory exists and opens it
+// in the system file manager.
+func openConfigFolder() (string, error) {
+	dir, err := defaultConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return openConfigFolderAt(dir)
+}
+
+func openConfigFolderAt(dir string) (string, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	if err := openFolderFn(dir); err != nil {
+		return "", err
+	}
+	return dir, nil
 }

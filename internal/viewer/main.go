@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -27,7 +26,6 @@ import (
 	"gioui.org/app"
 	"gioui.org/f32"
 	"gioui.org/gesture"
-	"gioui.org/io/clipboard"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -127,16 +125,30 @@ func loadLocation(loc, frag string, goIndex int) loadedPage {
 	return loadRequest(loc, nil, netload.CacheDefault, frag, goIndex)
 }
 
+type loadOptions struct {
+	req             *netload.Request
+	mode            netload.CacheMode
+	frag            string
+	goIndex         int
+	preloadedSource *string
+	historyEntries  []nav.Entry
+	historyIndex    int
+}
+
 // loadRequest is loadLocation with an optional request for http(s) pages
 // (a form submission). A nil req means a plain GET of loc. mode applies to
 // every request of the load, the page and its subresources.
 func loadRequest(loc string, req *netload.Request, mode netload.CacheMode, frag string, goIndex int) loadedPage {
-	return loadRequestWithSource(loc, req, mode, frag, goIndex, nil)
+	return loadWithOptions(loc, loadOptions{req: req, mode: mode, frag: frag, goIndex: goIndex, historyIndex: -1})
 }
 
 func loadRequestWithSource(loc string, req *netload.Request, mode netload.CacheMode, frag string, goIndex int, preloadedSource *string) loadedPage {
-	lp := loadedPage{loc: loc, frag: frag, goIndex: goIndex}
-	if frag == "" && (strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://")) {
+	return loadWithOptions(loc, loadOptions{req: req, mode: mode, frag: frag, goIndex: goIndex, preloadedSource: preloadedSource, historyIndex: -1})
+}
+
+func loadWithOptions(loc string, opt loadOptions) loadedPage {
+	lp := loadedPage{loc: loc, frag: opt.frag, goIndex: opt.goIndex}
+	if lp.frag == "" && (strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://")) {
 		if i := strings.Index(loc, "#"); i >= 0 {
 			lp.frag = loc[i+1:]
 			loc = loc[:i]
@@ -148,7 +160,7 @@ func loadRequestWithSource(loc string, req *netload.Request, mode netload.CacheM
 	runJS := true
 	if isViewSourceLoc(loc) {
 		target := viewSourceTarget(loc)
-		p, pageURL, cleanup, err := prepareSourcePage(target, preloadedSource, mode)
+		p, pageURL, cleanup, err := prepareSourcePage(target, opt.preloadedSource, opt.mode)
 		if err != nil {
 			lp.err = err
 			return lp
@@ -158,8 +170,23 @@ func loadRequestWithSource(loc string, req *netload.Request, mode netload.CacheM
 		lp.loc = viewSourcePrefix + target
 		lp.cleanup = cleanup
 		runJS = false
+	} else if isHistoryLoc(loc) {
+		p, pageURL, cleanup, err := prepareHistoryPage(opt.historyEntries, opt.historyIndex)
+		if err != nil {
+			lp.err = err
+			return lp
+		}
+		path = p
+		internalPageURL = pageURL
+		lp.loc = historyPageLoc
+		lp.cleanup = cleanup
+		runJS = false
+		if src, ok, err := readLocalSource(p); err == nil && ok {
+			lp.source = src
+			lp.hasSource = true
+		}
 	} else if isBookmarksLoc(loc) {
-		p, pageURL, cleanup, err := prepareBookmarksPage(loc, req != nil)
+		p, pageURL, cleanup, err := prepareBookmarksPage(loc, opt.req != nil)
 		if err != nil {
 			lp.err = err
 			return lp
@@ -174,10 +201,10 @@ func loadRequestWithSource(loc string, req *netload.Request, mode netload.CacheM
 		}
 	} else if strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://") {
 		r := netload.Request{URL: loc}
-		if req != nil {
-			r = *req
+		if opt.req != nil {
+			r = *opt.req
 		}
-		r.Cache = mode
+		r.Cache = opt.mode
 		nd, err := loader.Load(context.Background(), r)
 		if err != nil {
 			lp.err = err
@@ -586,13 +613,14 @@ func (st *browserState) apply(lp loadedPage) {
 	// 履歴は、読み込みが成功したここで初めて確定する。
 	// 失敗したら表示中のページとインデックスはそのまま残る。
 	st.displayURL = displayLoc(lp.loc, lp.frag)
+	title := pageTitle(lp)
 	if lp.replace {
-		st.hist.CommitReplace(nav.Entry{URL: lp.loc, Frag: lp.frag, Doc: seq})
+		st.hist.CommitReplace(nav.Entry{URL: lp.loc, Title: title, Frag: lp.frag, Doc: seq})
 	} else if lp.goIndex >= 0 {
 		st.hist.Commit(nav.Entry{}, lp.goIndex)
 		st.hist.Retag(lp.goIndex, seq)
 	} else {
-		st.hist.Commit(nav.Entry{URL: lp.loc, Frag: lp.frag, Doc: seq}, -1)
+		st.hist.Commit(nav.Entry{URL: lp.loc, Title: title, Frag: lp.frag, Doc: seq}, -1)
 	}
 	if st.toolbar != nil && st.toolbar.urlEd.Text() != st.displayURL {
 		st.toolbar.urlEd.SetText(st.displayURL)
@@ -617,9 +645,9 @@ func (st *browserState) applySameDoc(req sameDocReq) {
 			return
 		}
 	case req.ev.Replace:
-		st.hist.CommitReplace(nav.Entry{URL: loc, Frag: frag, Doc: st.curDoc})
+		st.hist.CommitReplace(nav.Entry{URL: loc, Title: pageTitle(st.page), Frag: frag, Doc: st.curDoc})
 	default:
-		st.hist.Commit(nav.Entry{URL: loc, Frag: frag, Doc: st.curDoc}, -1)
+		st.hist.Commit(nav.Entry{URL: loc, Title: pageTitle(st.page), Frag: frag, Doc: st.curDoc}, -1)
 	}
 	st.displayURL = displayLoc(loc, frag)
 	if st.toolbar != nil && st.toolbar.urlEd.Text() != st.displayURL {
@@ -783,8 +811,13 @@ func run(w *app.Window, first loadedPage) error {
 		st.loading = true
 		st.refresh = nil
 		fmt.Printf("NAVIGATE %q\n", loc)
+		opt := loadOptions{req: req, mode: mode, frag: frag, goIndex: goIndex, historyIndex: -1}
+		if isHistoryLoc(loc) {
+			opt.historyEntries = st.hist.Entries()
+			opt.historyIndex = st.hist.Index()
+		}
 		go func() {
-			lp := loadRequest(loc, req, mode, frag, goIndex)
+			lp := loadWithOptions(loc, opt)
 			lp.replace = replace
 			navCh <- lp
 			// 静止したウィンドウでは FrameEvent が来ないため、
@@ -1057,10 +1090,24 @@ func run(w *app.Window, first loadedPage) error {
 					if !st.loading {
 						navigate(it.loc, "", -1)
 					}
-				case intentSavePDF, intentSavePNG:
+				case intentHistory:
+					if !st.loading {
+						navigate(historyPageLoc, "", -1)
+					}
+				case intentSettings:
+					dir, err := openConfigFolder()
+					if err != nil {
+						fmt.Printf("OPEN CONFIG DIR ERROR %v\n", err)
+					} else {
+						fmt.Printf("OPEN CONFIG DIR %s\n", dir)
+					}
+				case intentSavePDF, intentSavePNG, intentSaveText:
 					format := "pdf"
-					if it.kind == intentSavePNG {
+					switch it.kind {
+					case intentSavePNG:
 						format = "png"
+					case intentSaveText:
+						format = "txt"
 					}
 					dir, err := savePage(st.page.parsed, format)
 					if err != nil {
@@ -1070,14 +1117,6 @@ func run(w *app.Window, first loadedPage) error {
 						fmt.Printf("SAVED %s\n", dir)
 						w.Option(app.Title(uiText.Saved + " — " + dir))
 					}
-				case intentCopy:
-					// Copy the displayed page's location, not the text
-					// currently being edited in the URL field.
-					loc := st.displayURL
-					if loc == "" {
-						loc = st.page.loc
-					}
-					gtx.Execute(clipboard.WriteCmd{Data: io.NopCloser(strings.NewReader(loc))})
 				case intentToggleBookmark:
 					st.toggleBookmark()
 				case intentBookmarks:
