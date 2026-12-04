@@ -60,7 +60,9 @@ type gojaSession struct {
 	httpClient     *http.Client
 
 	// loop-owned
-	vm *goja.Runtime
+	vm              *goja.Runtime
+	clipboard       func(ClipboardRequest) bool
+	clipboardActive bool // scoped to one trusted host input, consumed on use
 	// jobDirty records whether the job currently finishing did
 	// something renderable; finishJob folds it into dirtyJobsN.
 	jobDirty     bool

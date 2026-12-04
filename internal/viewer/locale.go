@@ -16,17 +16,18 @@ import (
 // the process was launched with.
 
 type uiStrings struct {
-	Back       string
-	Forward    string
-	Reload     string
-	CopyURL    string
-	SavePDF    string
-	SavePNG    string
-	Saved      string
-	SaveFailed string
-	Bookmarks  string
-	Debug      string
-	ViewSource string
+	Back                                                         string
+	Forward                                                      string
+	Reload                                                       string
+	CopyURL                                                      string
+	SavePDF                                                      string
+	SavePNG                                                      string
+	Saved                                                        string
+	SaveFailed                                                   string
+	Bookmarks                                                    string
+	Debug                                                        string
+	ViewSource                                                   string
+	ClipboardRead, ClipboardAllow, ClipboardDeny, ClipboardLocal string
 }
 
 var uiStringsJA = uiStrings{
@@ -35,6 +36,7 @@ var uiStringsJA = uiStrings{
 	Saved: "保存しました", SaveFailed: "保存に失敗しました",
 	Bookmarks: "ブックマーク管理",
 	Debug:     "デバッグ", ViewSource: "ソースコードを表示",
+	ClipboardRead: "クリップボードの読み取り", ClipboardAllow: "許可", ClipboardDeny: "拒否", ClipboardLocal: "ローカルファイル",
 }
 
 var uiStringsEN = uiStrings{
@@ -43,6 +45,7 @@ var uiStringsEN = uiStrings{
 	Saved: "Saved", SaveFailed: "Failed to save",
 	Bookmarks: "Manage Bookmarks",
 	Debug:     "Debug", ViewSource: "View Page Source",
+	ClipboardRead: "Read clipboard", ClipboardAllow: "Allow", ClipboardDeny: "Deny", ClipboardLocal: "Local file",
 }
 
 // uiText is the UI text for this run, chosen once at startup.

@@ -116,23 +116,6 @@ func TestInlineFormEventHandlers(t *testing.T) {
 	}
 }
 
-func TestNavigatorClipboard(t *testing.T) {
-	ts := newTestSession(t, `<div id="out"></div>`)
-	if _, _, err := ts.eval(`
-		navigator.clipboard.writeText("よろしく").then(function() {
-			return navigator.clipboard.readText();
-		}).then(function(txt) {
-			document.getElementById("out").innerText = txt;
-		});
-	`, "clipboard"); err != nil {
-		t.Fatal(err)
-	}
-	out := findByID(ts.doc.Body, "out")
-	if got := textContent(out); got != "よろしく" {
-		t.Fatalf("out = %q, want よろしく (logs: %s)", got, ts.logs.String())
-	}
-}
-
 func TestNamedFormControlsInChangeHandler(t *testing.T) {
 	ts := newTestSession(t, `<form id="convert">
 		<select id="era" name="selectWareki" onchange="document.title = this.parentElement.selectWareki.value + ':' + this.parentElement.textNen.value">
