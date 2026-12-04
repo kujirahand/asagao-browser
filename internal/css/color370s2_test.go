@@ -54,6 +54,14 @@ func TestRelativeColors(t *testing.T) {
 	checkColor(t, "rgb(from red r g b / 0.5)", 1, 0, 0, 0.5, 1e-9)
 	checkColor(t, "rgb(from rgba(255, 0, 0, 0.4) r g b / alpha)", 1, 0, 0, 0.4, 1e-9)
 	checkColor(t, "rgb(from rgba(255, 0, 0, 0.4) r g b / calc(alpha * 0.5))", 1, 0, 0, 0.2, 1e-9)
+	// Percentage channels of a relative color also accept bare
+	// numbers, read as the percentage value (CSS Color 5), and
+	// channel keywords inside calc() are numbers in that scale.
+	checkColor(t, "hsl(from red h 50 50)", 0.75, 0.25, 0.25, 1, 1e-9)
+	checkColor(t, "hsl(from red h calc(s - 20) l)", 0.9, 0.1, 0.1, 1, 1e-9)
+	checkColor(t, "hwb(from red h 50 0)", 1, 0.5, 0.5, 1, 1e-9)
+	// Any CSS whitespace may follow "from".
+	checkColor(t, "rgb(from\nred r g b)", 1, 0, 0, 1, 1e-9)
 	// The origin is converted to the function's space first.
 	checkColor(t, "hsl(from red h s l)", 1, 0, 0, 1, 1e-9)
 	checkColor(t, "hsl(from hsl(120 100% 25%) h s calc(l * 0.5))", 0, 0.25, 0, 1, 1e-9)

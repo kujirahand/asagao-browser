@@ -295,7 +295,42 @@ func parseColorFunc(name, inner string) (Color, bool) {
 // uses the relative syntax ("from <color> ...").
 func isRelativeInner(inner string) bool {
 	t := strings.TrimSpace(inner)
-	return t == "from" || strings.HasPrefix(t, "from ") || strings.HasPrefix(t, "from\t")
+	if t == "from" {
+		return true
+	}
+	return strings.HasPrefix(t, "from") && len(t) > 4 && strings.IndexByte(" \t\n\r\f", t[4]) >= 0
+}
+
+// parseRelativePct parses a percentage channel of a relative color
+// (hsl saturation / lightness, hwb whiteness / blackness). Unlike the
+// absolute syntax, the relative syntax also allows a bare number or a
+// number-valued calc(), read as the percentage value (50 means 50%):
+// inside a calc() the channel keywords are numbers in this scale, so
+// calc(s - 20) must work as well as calc(s - 20%) would in the
+// absolute form (the latter is a calc type error here, as in CSS).
+func parseRelativePct(s string) (float64, bool) {
+	if s == "none" {
+		return 0, true
+	}
+	if isCalcValue(s) {
+		v, _, ok := evalColorCalc(s)
+		if !ok {
+			return 0, false
+		}
+		return v / 100, true
+	}
+	if strings.HasSuffix(s, "%") {
+		v, err := strconv.ParseFloat(s[:len(s)-1], 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			return 0, false
+		}
+		return v / 100, true
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, false
+	}
+	return v / 100, true
 }
 
 // parseRelativeColor parses the relative color syntax:
@@ -305,11 +340,11 @@ func isRelativeInner(inner string) bool {
 // channel of the origin), a number, a percentage, none, or a calc().
 // Inside a calc(), channel keywords are substituted with the origin's
 // channel values in their natural scale (RGB channels as 0..255
-// numbers, saturation-like components as percentages, hues as degree
-// numbers, alpha as a 0..1 number) and the existing numeric calc
-// machinery evaluates the result; the calc parser has no variables of
-// its own, so this substitution is the whole extension. An omitted
-// alpha keeps the origin color's alpha.
+// numbers, saturation-like components as percentage numbers such as
+// 100 for 100%, hues as degree numbers, alpha as a 0..1 number) and
+// the existing numeric calc machinery evaluates the result; the calc
+// parser has no variables of its own, so this substitution is the
+// whole extension. An omitted alpha keeps the origin color's alpha.
 func parseRelativeColor(name, inner string) (Color, bool) {
 	sp, ok := spaceForFunc(name)
 	if !ok {
@@ -337,7 +372,14 @@ func parseRelativeColor(name, inner string) (Color, bool) {
 			comp[i] = originComp[j]
 			continue
 		}
-		v, ok := parseComponent(sp, i, substituteChannels(tok, sp, originComp, originAlpha))
+		sub := substituteChannels(tok, sp, originComp, originAlpha)
+		var v float64
+		var ok bool
+		if (sp == spaceHSL || sp == spaceHWB) && i > 0 {
+			v, ok = parseRelativePct(sub)
+		} else {
+			v, ok = parseComponent(sp, i, sub)
+		}
 		if !ok {
 			return Color{}, false
 		}
@@ -387,7 +429,10 @@ func substituteChannels(s string, sp colorSpaceID, comp [3]float64, alpha float6
 		case sp == spaceSRGB:
 			return strconv.FormatFloat(v*255, 'f', -1, 64), true
 		case (sp == spaceHSL || sp == spaceHWB) && j > 0:
-			return strconv.FormatFloat(v*100, 'f', -1, 64) + "%", true
+			// Percentage channels are numbers in calc() (100 for
+			// 100%), as in CSS Color 5; parseRelativePct reads the
+			// result back in that scale.
+			return strconv.FormatFloat(v*100, 'f', -1, 64), true
 		default:
 			return strconv.FormatFloat(v, 'f', -1, 64), true
 		}
