@@ -231,7 +231,15 @@ func (l *layouter) paginate(bottom float64) []*Page {
 				Bold: p.bold, Italic: p.italic, Face: p.face, Color: p.color, Underline: p.underline, LineThrough: p.strike, Control: p.node, Pin: pin, Source: src})
 		case pImage:
 			k := pageOf(p.y)
-			pages[k].Items = append(pages[k].Items, ImageItem{Src: p.src, Dir: p.dir, X: p.x, Y: p.y + off(k), W: p.w, H: p.h, Pin: pin, Source: src})
+			it := ImageItem{Src: p.src, Dir: p.dir, X: p.x, Y: p.y + off(k), W: p.w, H: p.h, Pin: pin, Source: src}
+			if p.ofit != "" && p.ofit != "fill" && p.oiw > 0 && p.oih > 0 && p.w > 0 && p.h > 0 {
+				dx, dy, cw, ch := l.objectFitRect(&p)
+				it.X, it.Y, it.W, it.H = p.x+dx, p.y+off(k)+dy, cw, ch
+				if dx < 0 || dy < 0 || dx+cw > p.w || dy+ch > p.h {
+					it.ClipX, it.ClipY, it.ClipW, it.ClipH = p.x, p.y+off(k), p.w, p.h
+				}
+			}
+			pages[k].Items = append(pages[k].Items, it)
 		case pBgImage:
 			for k := pageOf(p.y); k <= pageOf(p.y+p.h-pageEps); k++ {
 				if top, bot := span(k, p.y, p.h); bot-top > pageEps {
@@ -307,4 +315,30 @@ func (l *layouter) paginate(bottom float64) []*Page {
 		kept = pages[:1]
 	}
 	return kept
+}
+
+// objectFitRect resolves object-fit for an image whose content box is
+// (w, h) and whose intrinsic size is (iw, ih) in points. It returns the
+// concrete rect's offset from the box's top-left and its size. The
+// caller clips to the box when the rect extends outside it.
+func (l *layouter) objectFitRect(p *prim) (dx, dy, w, h float64) {
+	iw, ih := p.oiw, p.oih
+	switch p.ofit {
+	case "contain":
+		s := min(p.w/iw, p.h/ih)
+		w, h = iw*s, ih*s
+	case "cover":
+		s := max(p.w/iw, p.h/ih)
+		w, h = iw*s, ih*s
+	case "none":
+		w, h = iw, ih
+	case "scale-down":
+		s := min(1.0, min(p.w/iw, p.h/ih))
+		w, h = iw*s, ih*s
+	default: // fill and anything unknown
+		return 0, 0, p.w, p.h
+	}
+	dx = bgOffset(l.vp, p.oposX, p.w, w, p.ofs)
+	dy = bgOffset(l.vp, p.oposY, p.h, h, p.ofs)
+	return dx, dy, w, h
 }

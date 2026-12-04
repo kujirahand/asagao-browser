@@ -130,6 +130,8 @@ var supported = func() map[string]valueCheck {
 		"background-repeat":     backgroundRepeatValue,
 		"background-position":   backgroundPositionValue,
 		"background-size":       backgroundSizeValue,
+		"object-fit":            oneOf("fill", "contain", "cover", "none", "scale-down"),
+		"object-position":       backgroundPositionValue,
 		"mask":                  maskValue,
 		"mask-image":            maskImageValue,
 		"mask-repeat":           maskRepeatValue,

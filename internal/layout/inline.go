@@ -155,6 +155,18 @@ type imgBox struct {
 	path string
 	dir  string // directory path resolves against (the layouter's BaseDir)
 	w, h float64
+
+	fit    string     // object-fit keyword; "" or "fill" stretches to the box
+	posX   css.Length // object-position
+	posY   css.Length
+	iw, ih float64 // intrinsic size in points; zero means unknown (treated as fill)
+	fs     float64 // font size in points, for resolving posX/posY lengths
+}
+
+// primAt builds the pImage prim for b with its top-left at (x, y).
+func (b *imgBox) primAt(x, y float64, from *dom.Node) prim {
+	return prim{kind: pImage, x: x, y: y, w: b.w, h: b.h, src: b.path, dir: b.dir, from: from,
+		ofit: b.fit, oposX: b.posX, oposY: b.posY, oiw: b.iw, oih: b.ih, ofs: b.fs}
 }
 
 type imgInfo struct {
@@ -668,7 +680,8 @@ func (l *layouter) loadImage(src string) (string, *imgInfo) {
 // imageBox sizes an <img>; it returns nil if the image cannot be used.
 // The intrinsic size is the pixel size × 0.75. A positive width, height, or
 // both overrides that: one side keeps the aspect ratio, and both sides are
-// used as given (the image is stretched; object-fit is not applied). A
+// used as given (the image is stretched unless object-fit says otherwise;
+// paginate resolves object-fit and object-position). A
 // percentage height is ignored because the parent height is indefinite, and
 // a non-positive length is treated as unspecified.
 func (l *layouter) imageBox(st *css.Style, src string, cw float64) *imgBox {
@@ -721,7 +734,9 @@ func (l *layouter) sizeImage(st *css.Style, path string, iw, ih int, cw float64)
 		h = nh
 		w = nh * float64(iw) / float64(ih)
 	}
-	return &imgBox{path: path, dir: l.opt.BaseDir, w: w, h: h}
+	return &imgBox{path: path, dir: l.opt.BaseDir, w: w, h: h,
+		fit: st.ObjectFit, posX: st.ObjectPosX, posY: st.ObjectPosY,
+		iw: float64(iw) * 0.75, ih: float64(ih) * 0.75, fs: fs}
 }
 
 // usedLength resolves l when it is a usable size. Percentages are usable
@@ -1238,7 +1253,7 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 			continue
 		}
 		if c.img != nil {
-			l.emit(prim{kind: pImage, x: cx, y: baseline - c.shift - c.img.h, w: c.img.w, h: c.img.h, src: c.img.path, dir: c.img.dir, from: c.src})
+			l.emit(c.img.primAt(cx, baseline-c.shift-c.img.h, c.src))
 			cx += adv[i]
 			i++
 			continue
@@ -1412,7 +1427,7 @@ func (l *layouter) emitTextRun(cells []cellr, x, baseline float64) {
 			continue
 		}
 		if c.img != nil {
-			l.emit(prim{kind: pImage, x: cx, y: baseline - c.shift - c.img.h, w: c.img.w, h: c.img.h, src: c.img.path, dir: c.img.dir, from: c.src})
+			l.emit(c.img.primAt(cx, baseline-c.shift-c.img.h, c.src))
 			cx += l.advance(c)
 			i++
 			continue

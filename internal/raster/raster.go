@@ -668,6 +668,13 @@ func (r *renderer) image(it layout.ImageItem) {
 	if err != nil {
 		return
 	}
+	if it.ClipW > 0 && it.ClipH > 0 {
+		r.pushClip(layout.ClipItem{X: it.ClipX, Y: it.ClipY, W: it.ClipW, H: it.ClipH})
+		if r.err != nil {
+			return
+		}
+		defer r.popClip()
+	}
 	x0, y0 := sane(it.X*r.k), sane(it.Y*r.k)
 	x1, y1 := sane((it.X+it.W)*r.k), sane((it.Y+it.H)*r.k)
 	dr := image.Rect(int(math.Round(x0)), int(math.Round(y0)), int(math.Round(x1)), int(math.Round(y1)))

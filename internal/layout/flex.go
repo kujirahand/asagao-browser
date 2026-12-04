@@ -769,8 +769,7 @@ func (l *layouter) flexReplaced(it *flexItem, x, y, cw float64, heightOverride *
 			fs: st.FontSize.Value, base: control.base, color: st.Color})
 	} else {
 		image.h = contentH
-		l.emit(prim{kind: pImage, x: contentX, y: contentY, w: image.w, h: image.h,
-			src: image.path, dir: image.dir, from: n})
+		l.emit(image.primAt(contentX, contentY, n))
 	}
 	rx, ry := boxRadii(l.vp, st, boxW, boxH)
 	l.finishBackground(n, st, colorSlot, imageSlot, boxX, top, boxW, boxH, bm, rx, ry)

@@ -74,6 +74,14 @@ type Style struct {
 	BackgroundSizeH     Length
 	BackgroundSizeWAuto bool
 	BackgroundSizeHAuto bool
+	// ObjectFit is the object-fit keyword: "fill" (initial), "contain",
+	// "cover", "none" or "scale-down". Not inherited.
+	ObjectFit string
+	// ObjectPosX and ObjectPosY are the object-position, resolved like
+	// BackgroundPosX/Y: a percentage aligns that fraction of the image
+	// with the same fraction of the box. The initial value is 50%.
+	ObjectPosX Length
+	ObjectPosY Length
 	// MaskImage is the single url() of mask-image (Issue #352), or
 	// empty. The Mask* fields mirror the Background* ones; the mask
 	// positioning area is the border box. Not inherited.
@@ -194,9 +202,12 @@ func defaultStyle() *Style {
 		FlexShrink:        1,
 		ListStyleType:     "disc",
 		ListStylePosition: "outside",
+		ObjectFit:         "fill",
 	}
 	s.resetBoxes()
 	s.resetBackground()
+	s.ObjectPosX = Length{Value: 50, Unit: UnitPercent}
+	s.ObjectPosY = Length{Value: 50, Unit: UnitPercent}
 	s.resetMask()
 	return s
 }
@@ -609,6 +620,13 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		s.setBackgroundPosition(val)
 	case "background-size":
 		s.setBackgroundSize(val)
+	case "object-fit":
+		switch lv {
+		case "fill", "contain", "cover", "none", "scale-down":
+			s.ObjectFit = lv
+		}
+	case "object-position":
+		s.setObjectPosition(val)
 	case "mask":
 		s.applyMask(val)
 	case "mask-image", "-webkit-mask-image":
@@ -1117,6 +1135,10 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 	case "background-size":
 		s.BackgroundSize, s.BackgroundSizeW, s.BackgroundSizeH = src.BackgroundSize, src.BackgroundSizeW, src.BackgroundSizeH
 		s.BackgroundSizeWAuto, s.BackgroundSizeHAuto = src.BackgroundSizeWAuto, src.BackgroundSizeHAuto
+	case "object-fit":
+		s.ObjectFit = src.ObjectFit
+	case "object-position":
+		s.ObjectPosX, s.ObjectPosY = src.ObjectPosX, src.ObjectPosY
 	case "mask-image":
 		s.MaskImage = src.MaskImage
 	case "mask-repeat":

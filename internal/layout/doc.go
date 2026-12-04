@@ -262,6 +262,13 @@ type LineItem struct {
 type ImageItem struct {
 	Src, Dir   string
 	X, Y, W, H float64
+	// ClipX, ClipY, ClipW and ClipH give the element's content box when
+	// the drawn rect (X, Y, W, H) must be clipped to it: object-fit
+	// computed a concrete size larger than the box (cover, or none with
+	// a larger image), or positioned it partly outside. ClipW <= 0 means
+	// no clipping. The clip rect moves with the item (translate and
+	// shiftItem shift it too).
+	ClipX, ClipY, ClipW, ClipH float64
 	// Pin is the pinned subtree this item belongs to (continuous
 	// output only); nil for ordinary items.
 	Pin    *Pin

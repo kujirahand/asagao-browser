@@ -157,9 +157,32 @@ func (s *Style) setBackgroundRepeat(val string) bool {
 // setBackgroundPosition applies a one- or two-value background-position.
 // The three- and four-value forms are rejected.
 func (s *Style) setBackgroundPosition(val string) bool {
+	x, y, ok := parsePositionValue(val)
+	if !ok {
+		return false
+	}
+	s.BackgroundPosX, s.BackgroundPosY = x, y
+	return true
+}
+
+// setObjectPosition applies a one- or two-value object-position. The
+// grammar matches background-position; the three- and four-value forms
+// are rejected, as for background-position.
+func (s *Style) setObjectPosition(val string) bool {
+	x, y, ok := parsePositionValue(val)
+	if !ok {
+		return false
+	}
+	s.ObjectPosX, s.ObjectPosY = x, y
+	return true
+}
+
+// parsePositionValue parses a one- or two-value position. The three- and
+// four-value forms are rejected.
+func parsePositionValue(val string) (x, y Length, ok bool) {
 	ts := splitTokens(val)
 	if len(ts) == 0 || len(ts) > 2 {
-		return false
+		return Length{}, Length{}, false
 	}
 	center := Length{Value: 50, Unit: UnitPercent}
 	if len(ts) == 1 {
@@ -168,31 +191,27 @@ func (s *Style) setBackgroundPosition(val string) bool {
 		case "left", "right", "center":
 			l, ok := posKeyword(t, true)
 			if !ok {
-				return false
+				return Length{}, Length{}, false
 			}
-			s.BackgroundPosX, s.BackgroundPosY = l, center
-			return true
+			return l, center, true
 		case "top", "bottom":
 			l, ok := posKeyword(t, false)
 			if !ok {
-				return false
+				return Length{}, Length{}, false
 			}
-			s.BackgroundPosX, s.BackgroundPosY = center, l
-			return true
+			return center, l, true
 		}
 		l, ok := ParseLength(ts[0])
 		if !ok {
-			return false
+			return Length{}, Length{}, false
 		}
-		s.BackgroundPosX, s.BackgroundPosY = l, center
-		return true
+		return l, center, true
 	}
-	x, y, ok := pairPosition(ts[0], ts[1])
+	x, y, ok = pairPosition(ts[0], ts[1])
 	if !ok {
-		return false
+		return Length{}, Length{}, false
 	}
-	s.BackgroundPosX, s.BackgroundPosY = x, y
-	return true
+	return x, y, true
 }
 
 // setBackgroundSize applies background-size.
