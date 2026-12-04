@@ -259,7 +259,7 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 
 ### Notable unimplemented members on existing objects
 
-- **`document`**: `referrer`, `readyState`, `visibilityState`, `hidden`, `forms`, `images`, `links`, `scripts`, `styleSheets`, `getElementsByClassName()`, `getElementsByName()`, `createDocumentFragment()`, `createComment()`, `createElementNS()`, `write()`, `writeln()`
+- **`document`**: `readyState`, `visibilityState`, `hidden`, `forms`, `images`, `links`, `scripts`, `styleSheets`, `getElementsByClassName()`, `getElementsByName()`, `createDocumentFragment()`, `createComment()`, `createElementNS()`, `write()`, `writeln()`
 - **`Element` / `Node`**: `outerHTML`, `children`, `firstChild`, `lastChild`, `firstElementChild`, `lastElementChild`, `nextSibling`, `previousSibling`, `nextElementSibling`, `previousElementSibling`, `matches()`, `closest()`, `contains()`, `cloneNode()`, `replaceChild()`, `replaceWith()`, `append()`, `prepend()`, `before()`, `after()`, `getElementsByClassName()`, `getAttributeNames()`
 - **`navigator`**: `sendBeacon()` (logs a warning only and returns `false`)
 - **`URLSearchParams`**: `sort()` (`append()`, `delete()`, `set()`, `entries()`, `keys()`, `values()`, `forEach()` and `[Symbol.iterator]` are implemented)
