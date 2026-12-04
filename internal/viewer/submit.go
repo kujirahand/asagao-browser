@@ -120,7 +120,7 @@ func (st *browserState) layoutSubmits(gtx layout.Context, page int) {
 		if c.page != page {
 			continue
 		}
-		ct := c.ctrl
+		ct := st.pinShiftedControl(page, c.ctrl)
 		r := image.Rect(round(ct.X), round(ct.Y), round(ct.X+ct.W), round(ct.Y+ct.H))
 		cs := clip.Rect(r).Push(gtx.Ops)
 		c.click.Add(gtx.Ops)

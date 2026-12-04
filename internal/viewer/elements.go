@@ -180,7 +180,7 @@ func (st *browserState) pollElements(gtx layout.Context) {
 					continue
 				}
 				st.selection = textSelection{}
-				box := hitBox(st.elemBoxes, a.page, x, y)
+				box := st.hitBoxPinned(a.page, x, y)
 				if box == nil {
 					if pe.Source == pointer.Mouse {
 						st.startTextSelection(a, pe)
@@ -231,7 +231,7 @@ func (st *browserState) pollElements(gtx layout.Context) {
 				}
 				press := st.press
 				st.press = nil
-				box := hitBox(st.elemBoxes, a.page, x, y)
+				box := st.hitBoxPinned(a.page, x, y)
 				if box == nil {
 					// Released where no element is laid out:
 					// no mouseup and no click (a browser would

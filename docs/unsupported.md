@@ -95,7 +95,7 @@ The authoritative list of supported properties is in `internal/css/supported.go`
 
 | Category | Unsupported properties / values |
 |---|---|
-| Positioning | Scroll pinning in the viewer for `position: sticky` and `position: fixed` (both are laid out: `fixed` repeats on every page of paged output, `sticky` keeps its flow position and acts as a containing block) |
+| Positioning | Horizontal scroll pinning for `position: sticky` (`left` / `right` insets; vertical pinning for `sticky` and `fixed` in the viewer is supported, and pinning applies to block-level boxes) |
 | Unsupported `display` values | `inline-block`, `inline-table`, `grid`, `inline-grid`, `contents`, `flow-root`, `table-column`, `table-column-group`, `table-header-group`, `table-footer-group` (all treated as inline; `flex` and `inline-flex` are supported) |
 | Flexbox | `flex-flow`, `order` (the other flex properties, including the `flex` shorthand, are supported) |
 | CSS Grid | `grid`, `grid-template`, `grid-template-columns`, `grid-template-rows`, `grid-template-areas`, `grid-auto-columns`, `grid-auto-rows`, `grid-auto-flow`, `grid-column`, `grid-column-start`, `grid-column-end`, `grid-row`, `grid-row-start`, `grid-row-end`, `grid-area` |

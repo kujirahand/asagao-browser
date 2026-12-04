@@ -7,6 +7,7 @@
 package layout
 
 import (
+	"math"
 	"sort"
 	"strings"
 
@@ -75,6 +76,87 @@ func addReplacedBox(boxes map[*dom.Node]BoxGeometry, n *dom.Node, p prim) {
 	}
 }
 
+// PinKind selects how a pinned subtree follows the scroll position
+// in a continuous (viewer) rendering.
+type PinKind int
+
+const (
+	// PinFixed pins to the viewport: the subtree stays where the
+	// initial containing block put it relative to the viewport.
+	PinFixed PinKind = iota
+	// PinSticky pins within its containing block: the subtree sticks
+	// to an inset edge of the viewport while its containing block
+	// scrolls past, clamped to that block.
+	PinSticky
+)
+
+// Pin describes one pinned subtree (a position:fixed element, or a
+// position:sticky element) of a continuous page, for renderers that
+// scroll (Issue #284). Items, Links and Controls of the subtree
+// carry the same *Pin in their Pin field; paginated output leaves
+// every Pin nil (fixed content already repeats per page there).
+// All coordinates are page coordinates in points.
+//
+// Only the outermost pinned ancestor governs a subtree: a pinned
+// element nested inside another pinned subtree is listed in
+// Page.Pins but its items carry the outer pin, so the subtree moves
+// rigidly with it.
+type Pin struct {
+	Kind PinKind
+	// Node is the pinned element.
+	Node *dom.Node
+	// X, Y, W, H is the pinned element's border box at its natural
+	// (unscrolled) position.
+	X, Y, W, H float64
+	// VX, VY is the viewport position the subtree keeps while
+	// scrolling (PinFixed only): its natural position at scroll 0,
+	// in page coordinates.
+	VX, VY float64
+	// Top, Right, Bottom, Left are the sticky insets in points;
+	// NaN means auto (PinSticky only).
+	Top, Right, Bottom, Left float64
+	// CBX, CBY, CBW, CBH is the containing block (the parent's
+	// content box) a sticky element is clamped to (PinSticky only).
+	CBX, CBY, CBW, CBH float64
+	// ZIndex is the element's z-index; ZAuto says it was auto.
+	ZIndex int
+	ZAuto  bool
+	// Seq is the pinned element's document order, for painting
+	// pinned subtrees among themselves (positioned elements with
+	// the same z-index paint in tree order).
+	Seq int
+}
+
+// Offset returns the displacement (in points) that moves the pinned
+// subtree from its natural position to its position when the
+// viewport's top is at scrollY (page coordinates) and the viewport
+// is viewH tall. Horizontal scrolling does not exist in the viewer,
+// so dx is the fixed offset only.
+func (p *Pin) Offset(scrollY, viewH float64) (dx, dy float64) {
+	if p == nil {
+		return 0, 0
+	}
+	switch p.Kind {
+	case PinFixed:
+		// The natural position sits at (scrollY + VY) in page
+		// coordinates when the viewport top is scrollY.
+		return p.VX - p.X, scrollY + p.VY - p.Y
+	case PinSticky:
+		// Only vertical sticking is computed: the viewer scrolls
+		// vertically and fits the page to the window width, so the
+		// Left/Right insets are recorded but not applied.
+		if !math.IsNaN(p.Top) {
+			dy = scrollY + p.Top - p.Y
+			dy = min(max(dy, 0), max(p.CBY+p.CBH-(p.Y+p.H), 0))
+		} else if !math.IsNaN(p.Bottom) {
+			dy = scrollY + viewH - p.Bottom - (p.Y + p.H)
+			dy = max(min(dy, 0), p.CBY-p.Y)
+		}
+		return 0, dy
+	}
+	return 0, 0
+}
+
 // Page is one laid-out page.
 type Page struct {
 	Width, Height float64
@@ -82,6 +164,9 @@ type Page struct {
 	Scale float64
 	Items []Item
 	Links []Link
+	// Pins lists the pinned subtrees of a continuous page (see Pin);
+	// empty in paginated output.
+	Pins []*Pin
 	// Labels are the text runs of <label> elements, each with the label as
 	// Node and an empty Href. A viewer uses them to activate the labeled
 	// control; they are not drawn.
@@ -127,6 +212,9 @@ type TextItem struct {
 	// Control is the form control this text is the label or content of;
 	// nil for ordinary text. It is not used when drawing.
 	Control *dom.Node
+	// Pin is the pinned subtree this item belongs to (continuous
+	// output only); nil for ordinary items. Not used when drawing.
+	Pin *Pin
 	// Source is the element the text came from; the zero value when unknown. It
 	// is not used when drawing (likewise on every other item type).
 	Source ItemSource
@@ -145,7 +233,10 @@ type RectItem struct {
 	// nil for ordinary rectangles and for the control's frame. It is not
 	// used when drawing.
 	Control *dom.Node
-	Source  ItemSource
+	// Pin is the pinned subtree this item belongs to (continuous
+	// output only); nil for ordinary items.
+	Pin    *Pin
+	Source ItemSource
 }
 
 // LineItem draws a straight line. Style is "" or "solid" for a solid line,
@@ -154,7 +245,10 @@ type LineItem struct {
 	X1, Y1, X2, Y2, LineWidth float64
 	Color                     css.Color
 	Style                     string
-	Source                    ItemSource
+	// Pin is the pinned subtree this item belongs to (continuous
+	// output only); nil for ordinary items.
+	Pin    *Pin
+	Source ItemSource
 }
 
 // ImageItem draws the image at Src, a file path resolved against Dir or a
@@ -162,7 +256,10 @@ type LineItem struct {
 type ImageItem struct {
 	Src, Dir   string
 	X, Y, W, H float64
-	Source     ItemSource
+	// Pin is the pinned subtree this item belongs to (continuous
+	// output only); nil for ordinary items.
+	Pin    *Pin
+	Source ItemSource
 }
 
 // BackgroundImageItem paints Src (a file path resolved against Dir, or a
@@ -178,7 +275,10 @@ type BackgroundImageItem struct {
 	OriginX, OriginY float64
 	TileW, TileH     float64
 	RepeatX, RepeatY bool
-	Source           ItemSource
+	// Pin is the pinned subtree this item belongs to (continuous
+	// output only); nil for ordinary items.
+	Pin    *Pin
+	Source ItemSource
 }
 
 // GradientStopF is a resolved color stop: Pos is the fraction (0..1, not
@@ -216,6 +316,9 @@ type GradientItem struct {
 	RX, RY           float64
 	From             float64
 	Repeat           bool
+	// Pin is the pinned subtree this item belongs to (continuous
+	// output only); nil for ordinary items.
+	Pin *Pin
 }
 
 // ClipItem starts a clip to the rectangle (X, Y, W, H), or with End set ends
@@ -224,7 +327,10 @@ type GradientItem struct {
 type ClipItem struct {
 	X, Y, W, H float64
 	End        bool
-	Source     ItemSource
+	// Pin is the pinned subtree this item belongs to (continuous
+	// output only); nil for ordinary items.
+	Pin    *Pin
+	Source ItemSource
 }
 
 func (ClipItem) isItem()            {}
@@ -270,7 +376,7 @@ func Layout(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, opt Op
 		}
 		pages = []*Page{page}
 	} else {
-		l := &layouter{styles: styles, fonts: fonts, opt: opt, imgs: map[string]*imgInfo{}, vp: styles.Viewport()}
+		l := &layouter{styles: styles, fonts: fonts, opt: opt, imgs: map[string]*imgInfo{}, vp: styles.Viewport(), docRoot: doc.Body}
 		cw := opt.PageWidth - opt.MarginLeft - opt.MarginRight
 		l.rootPosCtx() // the initial containing block for positioned elements
 		// The initial containing block has a definite height (the
@@ -360,6 +466,9 @@ type Link struct {
 	X, Y, W, H float64
 	// Node is the element that carries the link (an <a> element).
 	Node *dom.Node
+	// Pin is the pinned subtree this link belongs to (continuous
+	// output only); nil for ordinary links.
+	Pin *Pin
 }
 
 // Control is one form control drawn on a page. Coordinates are in points
@@ -384,6 +493,9 @@ type Control struct {
 	// Zero for controls that draw no text (and for hidden controls). The
 	// viewer aligns its live editors to this baseline.
 	Baseline float64
+	// Pin is the pinned subtree this control belongs to (continuous
+	// output only); nil for ordinary controls.
+	Pin *Pin
 }
 
 // Target identifies an element or heading in page coordinates.
