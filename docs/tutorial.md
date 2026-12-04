@@ -221,5 +221,6 @@ asagao query "a" -format html -o links.html https://api.aoikujira.com/ip/
 - Check a page before publishing it: `asagao lint` reports what asagao cannot display correctly, and a rule file can tune which findings fail your CI — see [Linting](reference.md#linting-asagao-lint) in the reference.
 - Change the appearance: edit the contents of the `<style>` element. The available HTML elements and CSS are listed in [reference.md](reference.md).
 - Start a new page in a PDF: put `<page-break></page-break>` where the next page should begin, for example `<p>Page 1</p><page-break></page-break><p>Page 2</p>`. Leading, trailing, and repeated `<page-break>` elements do not create blank pages.
+- Drive the browser from a program: run your own JavaScript with [`gao run`](driver.md), or control asagao from Python or Node.js with a stock Selenium client through [`gao serve`](selenium-webdriver.md).
 - Use it from a Go program: see the [library guide](library.md).
 - [examples/](../examples/) contains HTML and Markdown samples in Japanese and English.
