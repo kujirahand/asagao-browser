@@ -61,6 +61,10 @@ type Document struct {
 	// Charset is the main document's character encoding name as
 	// determined by charset.DetermineEncoding (e.g. "shift-jis").
 	Charset string
+	// Source is the charset-decoded text source of the main document
+	// before localization or Markdown conversion. Empty for binary
+	// responses such as raster images.
+	Source string
 	// Failed lists subresource URLs that could not be downloaded.
 	// Their references are left as-is, so they render as missing.
 	Failed []string
@@ -193,7 +197,7 @@ func fetch(ctx context.Context, c *http.Client, r Request, limit int64, decode b
 	return body, resp.Request.URL, ct, nil
 }
 
-func saveStandaloneImage(body []byte, base *url.URL, format, charsetName string) (*Document, error) {
+func saveStandaloneImage(body []byte, base *url.URL, format, charsetName, source string) (*Document, error) {
 	dir, err := os.MkdirTemp("", "asagao-netload-")
 	if err != nil {
 		return nil, err
@@ -207,6 +211,7 @@ func saveStandaloneImage(body []byte, base *url.URL, format, charsetName string)
 		Path:    out,
 		Base:    base,
 		Charset: charsetName,
+		Source:  source,
 		Cleanup: func() { os.RemoveAll(dir) },
 	}, nil
 }
@@ -226,10 +231,10 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 		return nil, err
 	}
 	if cfg, format, err := image.DecodeConfig(bytes.NewReader(raw)); err == nil && cfg.Width > 0 && cfg.Height > 0 {
-		return saveStandaloneImage(raw, base, format, "")
+		return saveStandaloneImage(raw, base, format, "", "")
 	}
 	if svgimg.IsSVG(raw) && utf8.Valid(raw) {
-		return saveStandaloneImage(raw, base, "svg", "utf-8")
+		return saveStandaloneImage(raw, base, "svg", "utf-8", string(raw))
 	}
 	enc, charsetName, _ := charset.DetermineEncoding(raw, ct)
 	body, err := enc.NewDecoder().Bytes(raw)
@@ -237,8 +242,9 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 		return nil, err
 	}
 	if svgimg.IsSVG(body) {
-		return saveStandaloneImage(body, base, "svg", charsetName)
+		return saveStandaloneImage(body, base, "svg", charsetName, string(body))
 	}
+	rawSource := string(body)
 	if strings.EqualFold(path.Ext(base.Path), ".md") || strings.EqualFold(path.Ext(base.Path), ".markdown") || strings.HasPrefix(strings.ToLower(ct), "text/markdown") {
 		body, err = html2pdf.MarkdownToHTML(body)
 		if err != nil {
@@ -279,6 +285,7 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 		Base:    base,
 		DocBase: l.docBase,
 		Charset: charsetName,
+		Source:  rawSource,
 		Failed:  l.failed,
 		Cleanup: func() { os.RemoveAll(dir) },
 	}, nil

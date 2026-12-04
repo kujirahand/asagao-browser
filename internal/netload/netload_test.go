@@ -674,3 +674,33 @@ func TestLoadBaseHref(t *testing.T) {
 		t.Fatalf("Failed: %v", doc.Failed)
 	}
 }
+
+func TestLoadPreservesSource(t *testing.T) {
+	rawHTML := `<!doctype html><html><body><img src="pic.png"><p>Hello</p></body></html>`
+	ld := &Loader{Client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path == "/pic.png" {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Status:     "200 OK",
+				Header:     http.Header{"Content-Type": []string{"image/png"}},
+				Body:       io.NopCloser(bytes.NewReader([]byte{0x89, 'P', 'N', 'G'})),
+				Request:    req,
+			}, nil
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Status:     "200 OK",
+			Header:     http.Header{"Content-Type": []string{"text/html; charset=utf-8"}},
+			Body:       io.NopCloser(strings.NewReader(rawHTML)),
+			Request:    req,
+		}, nil
+	})}}
+	doc, err := ld.Load(context.Background(), Request{URL: "https://example.com/"})
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	defer doc.Cleanup()
+	if doc.Source != rawHTML {
+		t.Errorf("Source = %q, want %q", doc.Source, rawHTML)
+	}
+}

@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/io/input"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/text"
@@ -106,5 +108,64 @@ func TestToolbarLoadingState(t *testing.T) {
 	frame(t2.Add(time.Second), false)
 	if !tb.loadStart.IsZero() {
 		t.Fatalf("loadStart after loading finished = %v, want zero", tb.loadStart)
+	}
+}
+
+func TestToolbarDebugSubmenu(t *testing.T) {
+	tb := newToolbar()
+	sh := text.NewShaper()
+	var router input.Router
+
+	render := func() (toolbarIntent, bool) {
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(800, 600)),
+			Source:      router.Source(),
+		}
+		it, ok := tb.poll(gtx)
+		textM, selectM := editorMaterials(gtx.Ops)
+		tb.layout(gtx, sh, textM, selectM, true, false, false)
+		tb.layoutMenu(gtx, sh)
+		router.Frame(gtx.Ops)
+		return it, ok
+	}
+
+	click := func(x, y float32) (toolbarIntent, bool) {
+		router.Queue(
+			pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(x, y)},
+			pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(x, y)},
+		)
+		return render()
+	}
+
+	// Initial layout registers the toolbar buttons.
+	render()
+
+	// Click the hamburger menu button (rightmost 40px inside 6px pad).
+	if _, ok := click(774, 22); ok {
+		t.Fatalf("opening menu should not emit an intent")
+	}
+	if !tb.open {
+		t.Fatalf("menu should be open after clicking hamburger button")
+	}
+
+	// Click the "Debug" row (index 7: barH=44, rowH=36 -> y = 44 + 1 + 7*36 + 18 = 315).
+	if _, ok := click(700, 315); ok {
+		t.Fatalf("clicking Debug parent should not emit an intent")
+	}
+	if !tb.open || tb.openSub == nil || tb.openSub.label != uiText.Debug {
+		t.Fatalf("expected Debug submenu to be open; open=%v openSub=%v", tb.open, tb.openSub)
+	}
+
+	// Click "View Page Source" in the submenu drawn to the left of the main panel.
+	// Main panel Min.X = 800 - 180 - 6 = 614; submenu sits at [435, 615], y around 315.
+	it, ok := click(520, 315)
+	if !ok || it.kind != intentViewSource {
+		t.Fatalf("submenu click = (%+v, %v), want intentViewSource", it, ok)
+	}
+	if tb.open || tb.openSub != nil {
+		t.Fatalf("menu should close after selecting submenu item; open=%v openSub=%v", tb.open, tb.openSub)
 	}
 }

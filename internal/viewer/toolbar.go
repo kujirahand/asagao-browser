@@ -44,6 +44,7 @@ var (
 	barFieldLoading = color.NRGBA{R: 0xd8, G: 0xd8, B: 0xd8, A: 0xff}
 	barDim          = color.NRGBA{R: 0x99, G: 0x99, B: 0x99, A: 0xff}
 	barLoadingText  = color.NRGBA{R: 0x55, G: 0x55, B: 0x55, A: 0xff}
+	menuActiveBG    = color.NRGBA{R: 0xec, G: 0xf0, B: 0xf6, A: 0xff}
 )
 
 // toolbarIntent is one action the toolbar asks the frame loop to run.
@@ -64,13 +65,16 @@ const (
 	intentSavePNG
 	intentToggleBookmark // star button: bookmark or unbookmark the displayed page
 	intentBookmarks      // menu: open the bookmarks management page
+	intentViewSource     // menu (Debug > View Page Source): show the page's HTML source
 )
 
-// menuItem is one row of the popup menu.
+// menuItem is one row of the popup menu. An item with children opens
+// a submenu instead of firing an intent directly.
 type menuItem struct {
-	click *gesture.Click
-	label string
-	act   toolbarIntentKind
+	click    *gesture.Click
+	label    string
+	act      toolbarIntentKind
+	children []*menuItem
 }
 
 // toolbarState is the address bar: a back button, a URL editor and a
@@ -83,6 +87,7 @@ type toolbarState struct {
 	menu      *gesture.Click
 	dismiss   *gesture.Click
 	open      bool
+	openSub   *menuItem // currently expanded submenu parent, or nil
 	items     []*menuItem
 	loadStart time.Time
 }
@@ -105,8 +110,21 @@ func newToolbar() *toolbarState {
 			{click: new(gesture.Click), label: uiText.CopyURL, act: intentCopy},
 			{click: new(gesture.Click), label: uiText.SavePDF, act: intentSavePDF},
 			{click: new(gesture.Click), label: uiText.SavePNG, act: intentSavePNG},
+			{
+				click: new(gesture.Click),
+				label: uiText.Debug,
+				children: []*menuItem{
+					{click: new(gesture.Click), label: uiText.ViewSource, act: intentViewSource},
+				},
+			},
 		},
 	}
+}
+
+// closeMenu closes the popup menu and any expanded submenu.
+func (tb *toolbarState) closeMenu() {
+	tb.open = false
+	tb.openSub = nil
 }
 
 // normalizeLocation turns address-bar text into a location the loader
@@ -154,7 +172,7 @@ func (tb *toolbarState) poll(gtx layout.Context) (toolbarIntent, bool) {
 		}
 		if _, ok := ev.(widget.SubmitEvent); ok {
 			if loc, ok := normalizeLocation(tb.urlEd.Text()); ok {
-				tb.open = false
+				tb.closeMenu()
 				return toolbarIntent{kind: intentGo, loc: loc}, true
 			}
 		}
@@ -166,7 +184,7 @@ func (tb *toolbarState) poll(gtx layout.Context) (toolbarIntent, bool) {
 				break
 			}
 			if ev.Kind == gesture.KindClick {
-				tb.open = false
+				tb.closeMenu()
 			}
 		}
 	}
@@ -203,8 +221,11 @@ func (tb *toolbarState) poll(gtx layout.Context) (toolbarIntent, bool) {
 			break
 		}
 		if ev.Kind == gesture.KindClick {
-			tb.open = !tb.open
 			if tb.open {
+				tb.closeMenu()
+			} else {
+				tb.open = true
+				tb.openSub = nil
 				tb.dismiss = new(gesture.Click)
 			}
 		}
@@ -219,8 +240,31 @@ func (tb *toolbarState) poll(gtx layout.Context) (toolbarIntent, bool) {
 				if ev.Kind != gesture.KindClick {
 					continue
 				}
-				tb.open = false
+				if len(it.children) > 0 {
+					if tb.openSub == it {
+						tb.openSub = nil
+					} else {
+						tb.openSub = it
+					}
+					continue
+				}
+				tb.closeMenu()
 				return toolbarIntent{kind: it.act}, true
+			}
+		}
+		if tb.openSub != nil {
+			for _, sub := range tb.openSub.children {
+				for {
+					ev, ok := sub.click.Update(gtx.Source)
+					if !ok {
+						break
+					}
+					if ev.Kind != gesture.KindClick {
+						continue
+					}
+					tb.closeMenu()
+					return toolbarIntent{kind: sub.act}, true
+				}
 			}
 		}
 	}
@@ -342,23 +386,58 @@ func (tb *toolbarState) layoutMenu(gtx layout.Context, sh *text.Shaper) {
 
 	barH := gtx.Dp(unit.Dp(toolbarHeight))
 	rowH := gtx.Dp(unit.Dp(36))
+	pad := gtx.Dp(unit.Dp(6))
 	w := gtx.Dp(unit.Dp(180))
-	panel := image.Rect(win.X-w-gtx.Dp(unit.Dp(6)), barH, win.X-gtx.Dp(unit.Dp(6)), barH+rowH*len(tb.items)+2)
+	textH := gtx.Dp(unit.Dp(20))
+	padX := gtx.Dp(unit.Dp(10))
+	panel := image.Rect(win.X-w-pad, barH, win.X-pad, barH+rowH*len(tb.items)+2)
 	paint.FillShape(gtx.Ops, dropBorder, clip.Rect(panel).Op())
 	paint.FillShape(gtx.Ops, dropBG, clip.Rect(panel.Inset(1)).Op())
 	black := colorMaterial(gtx.Ops, color.NRGBA{A: 0xff})
-	for i, it := range tb.items {
-		row := image.Rect(panel.Min.X+1, panel.Min.Y+1+i*rowH, panel.Max.X-1, panel.Min.Y+1+(i+1)*rowH)
+	drawRow := func(row image.Rectangle, it *menuItem, active bool) {
+		if active {
+			paint.FillShape(gtx.Ops, menuActiveBG, clip.Rect(row).Op())
+		}
 		rc := clip.Rect(row).Push(gtx.Ops)
 		it.click.Add(gtx.Ops)
 		pointer.CursorPointer.Add(gtx.Ops)
 		rc.Pop()
 		g := gtx
 		g.Constraints = layout.Exact(row.Size())
-		textH := gtx.Dp(unit.Dp(20))
-		off := op.Offset(image.Pt(row.Min.X+gtx.Dp(unit.Dp(10)), row.Min.Y+(rowH-textH)/2)).Push(gtx.Ops)
 		g.Constraints.Min = image.Point{}
+		off := op.Offset(image.Pt(row.Min.X+padX, row.Min.Y+(rowH-textH)/2)).Push(gtx.Ops)
 		widget.Label{MaxLines: 1}.Layout(g, sh, font.Font{}, unit.Sp(14), it.label, black)
 		off.Pop()
+		if len(it.children) > 0 {
+			arrowW := gtx.Dp(unit.Dp(16))
+			aoff := op.Offset(image.Pt(row.Max.X-arrowW, row.Min.Y+(rowH-textH)/2)).Push(gtx.Ops)
+			widget.Label{MaxLines: 1}.Layout(g, sh, font.Font{}, unit.Sp(14), "▸", black)
+			aoff.Pop()
+		}
+	}
+	openSubIdx := -1
+	for i, it := range tb.items {
+		row := image.Rect(panel.Min.X+1, panel.Min.Y+1+i*rowH, panel.Max.X-1, panel.Min.Y+1+(i+1)*rowH)
+		active := tb.openSub == it
+		if active {
+			openSubIdx = i
+		}
+		drawRow(row, it, active)
+	}
+	if tb.openSub != nil && openSubIdx >= 0 && len(tb.openSub.children) > 0 {
+		subH := rowH*len(tb.openSub.children) + 2
+		subY := panel.Min.Y + openSubIdx*rowH
+		if subY+subH > win.Y-pad {
+			subY = max(barH, win.Y-pad-subH)
+		}
+		subMaxX := panel.Min.X + 1
+		subMinX := max(subMaxX-w, pad)
+		subPanel := image.Rect(subMinX, subY, subMinX+w, subY+subH)
+		paint.FillShape(gtx.Ops, dropBorder, clip.Rect(subPanel).Op())
+		paint.FillShape(gtx.Ops, dropBG, clip.Rect(subPanel.Inset(1)).Op())
+		for i, sub := range tb.openSub.children {
+			row := image.Rect(subPanel.Min.X+1, subPanel.Min.Y+1+i*rowH, subPanel.Max.X-1, subPanel.Min.Y+1+(i+1)*rowH)
+			drawRow(row, sub, false)
+		}
 	}
 }
