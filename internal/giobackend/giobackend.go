@@ -134,6 +134,16 @@ type Viewport struct {
 // for, in CSS pixels; a narrower window shows that layout scaled down.
 const MinViewportWidth = 320
 
+// normalized returns v with its width raised to MinViewportWidth, so
+// the layout, the media size and the size scripts see (innerWidth)
+// always agree below the minimum.
+func (v Viewport) normalized() Viewport {
+	if v.Width > 0 && v.Width < MinViewportWidth {
+		v.Width = MinViewportWidth
+	}
+	return v
+}
+
 // points returns the layout page width and height in points: the
 // viewport converted from CSS px, or A4 for the zero viewport.
 func (v Viewport) points() (w, h float64) {
@@ -173,7 +183,7 @@ var (
 // the window it will be shown in. The zero value restores A4.
 func SetDefaultViewport(v Viewport) {
 	defaultViewMu.Lock()
-	defaultView = v
+	defaultView = v.normalized()
 	defaultViewMu.Unlock()
 }
 
@@ -190,6 +200,7 @@ func (p *Parsed) Viewport() Viewport { return p.view.get() }
 // scripts (innerWidth, a "resize" event). It reports whether the size
 // changed, in which case the caller should lay p out again.
 func (p *Parsed) SetViewport(v Viewport) bool {
+	v = v.normalized()
 	if p.view == nil {
 		p.view = &viewState{}
 	}

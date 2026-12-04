@@ -38,6 +38,21 @@ func TestLayoutViewportWidth(t *testing.T) {
 	}
 }
 
+// Below MinViewportWidth the effective viewport is clamped once, so
+// the layout width and the size scripts see (innerWidth) agree.
+func TestViewportClampIsEffective(t *testing.T) {
+	p := &Parsed{}
+	p.SetViewport(Viewport{Width: 200, Height: 600})
+	if got := p.Viewport(); got.Width != MinViewportWidth {
+		t.Errorf("SetViewport(200) stored %+v, want width %v", got, MinViewportWidth)
+	}
+	SetDefaultViewport(Viewport{Width: 100, Height: 600})
+	defer SetDefaultViewport(Viewport{})
+	if got := defaultViewport(); got.Width != MinViewportWidth {
+		t.Errorf("SetDefaultViewport(100) stored %+v, want width %v", got, MinViewportWidth)
+	}
+}
+
 func TestParsedSetViewportChanged(t *testing.T) {
 	p := &Parsed{}
 	if !p.SetViewport(Viewport{Width: 800, Height: 600}) {
