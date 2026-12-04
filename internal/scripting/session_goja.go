@@ -68,6 +68,7 @@ type gojaSession struct {
 
 	// loop-owned
 	vm              *goja.Runtime
+	stringify       goja.Callable
 	clipboard       func(ClipboardRequest) bool
 	clipboardActive bool // scoped to one trusted host input, consumed on use
 	// jobDirty records whether the job currently finishing did
@@ -193,6 +194,7 @@ func startSession(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, 
 // the only code that touches loop-owned state from the caller's goroutine.
 func (s *gojaSession) install() {
 	vm := s.vm
+	s.stringify, _ = goja.AssertFunction(vm.Get("String"))
 	console := vm.NewObject()
 	for _, level := range []string{"log", "info", "warn", "error"} {
 		level := level
@@ -891,6 +893,15 @@ func (s *gojaSession) eval(source, name string) (string, bool, error) {
 				return
 			}
 			if v != nil && !goja.IsUndefined(v) {
+				if _, object := v.(*goja.Object); object {
+					// Object conversion can run page code. Use a VM call so
+					// exceptions and watchdog interrupts are returned as errors.
+					v, rerr = s.stringify(goja.Undefined(), v)
+					if rerr != nil {
+						err = fmt.Errorf("%s", formatJSError(rerr))
+						return
+					}
+				}
 				result, has = v.String(), true
 			}
 		})

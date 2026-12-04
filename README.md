@@ -56,10 +56,14 @@ Working:
   navigates; a bare host name gets https://), a "☆/★" bookmark button,
   and a "≡" popup menu (Bookmarks, History > Show History / Back /
   Forward / Reload Page, Settings, Save > Save as PDF / Save as PNG /
-  Save as Text, Debug > View Page Source). The window title shows the page's
+  Save as Text, Debug > View Page Source / Console). The window title shows the page's
   `<title>` or the result of a save. Each export creates a new folder
   in `~/Downloads` and saves the current document as one PDF, one PNG
   per A4 page, or plain text (`page.txt`).
+- Debug > Console shows recent JavaScript messages and errors from the current
+  page, including those produced before the console opened. Enter JavaScript
+  and press Enter or click Run to execute it in the current page and see its
+  result.
 - Japanese text rendering, and Japanese IME input verified with Gio's
   Editor widget (used by the address bar and forms)
 

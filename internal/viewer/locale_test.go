@@ -52,7 +52,9 @@ func TestUIStringsForLocale(t *testing.T) {
 		uiStringsEN.Settings == "" ||
 		uiStringsEN.Save == "" || uiStringsEN.SavePDF == "" || uiStringsEN.SavePNG == "" || uiStringsEN.SaveText == "" ||
 		uiStringsEN.Saved == "" || uiStringsEN.SaveFailed == "" ||
-		uiStringsEN.Debug == "" || uiStringsEN.ViewSource == "" {
+		uiStringsEN.Debug == "" || uiStringsEN.ViewSource == "" || uiStringsEN.Console == "" ||
+		uiStringsEN.ConsoleInput == "" || uiStringsEN.ConsoleDisabled == "" || uiStringsEN.ConsoleBusy == "" ||
+		uiStringsEN.Run == "" || uiStringsEN.Close == "" {
 		t.Errorf("English strings have an empty field: %+v", uiStringsEN)
 	}
 }
@@ -94,6 +96,7 @@ func TestToolbarUsesUIStrings(t *testing.T) {
 			label: uiText.Debug,
 			children: []itemSpec{
 				{label: uiText.ViewSource},
+				{label: uiText.Console},
 			},
 		},
 	}

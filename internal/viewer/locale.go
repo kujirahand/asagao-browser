@@ -16,24 +16,25 @@ import (
 // the process was launched with.
 
 type uiStrings struct {
-	Bookmarks                                                    string
-	History                                                      string
-	HistoryList                                                  string
-	Back                                                         string
-	Forward                                                      string
-	Reload                                                       string
-	Settings                                                     string
-	Save                                                         string
-	SavePDF                                                      string
-	SavePNG                                                      string
-	SaveText                                                     string
-	Saved                                                        string
-	SaveFailed                                                   string
-	Debug                                                        string
-	ViewSource                                                   string
-	OK                                                           string
-	Cancel                                                       string
-	ClipboardRead, ClipboardAllow, ClipboardDeny, ClipboardLocal string
+	Bookmarks                                                       string
+	History                                                         string
+	HistoryList                                                     string
+	Back                                                            string
+	Forward                                                         string
+	Reload                                                          string
+	Settings                                                        string
+	Save                                                            string
+	SavePDF                                                         string
+	SavePNG                                                         string
+	SaveText                                                        string
+	Saved                                                           string
+	SaveFailed                                                      string
+	Debug                                                           string
+	Console, ConsoleInput, ConsoleDisabled, ConsoleBusy, Run, Close string
+	ViewSource                                                      string
+	OK                                                              string
+	Cancel                                                          string
+	ClipboardRead, ClipboardAllow, ClipboardDeny, ClipboardLocal    string
 }
 
 var uiStringsJA = uiStrings{
@@ -44,6 +45,8 @@ var uiStringsJA = uiStrings{
 	Save:     "保存", SavePDF: "PDFで保存", SavePNG: "PNGで保存", SaveText: "テキストで保存",
 	Saved: "保存しました", SaveFailed: "保存に失敗しました",
 	Debug: "デバッグ", ViewSource: "ソースコードを表示",
+	Console: "コンソール", ConsoleInput: "JavaScript を入力", ConsoleDisabled: "このページでは JavaScript を実行できません。",
+	ConsoleBusy: "実行中…", Run: "実行", Close: "閉じる",
 	OK: "OK", Cancel: "キャンセル",
 	ClipboardRead: "クリップボードの読み取り", ClipboardAllow: "許可", ClipboardDeny: "拒否", ClipboardLocal: "ローカルファイル",
 }
@@ -56,6 +59,8 @@ var uiStringsEN = uiStrings{
 	Save:     "Save", SavePDF: "Save as PDF", SavePNG: "Save as PNG", SaveText: "Save as Text",
 	Saved: "Saved", SaveFailed: "Failed to save",
 	Debug: "Debug", ViewSource: "View Page Source",
+	Console: "Console", ConsoleInput: "Enter JavaScript", ConsoleDisabled: "JavaScript is unavailable on this page.",
+	ConsoleBusy: "Running…", Run: "Run", Close: "Close",
 	OK: "OK", Cancel: "Cancel",
 	ClipboardRead: "Read clipboard", ClipboardAllow: "Allow", ClipboardDeny: "Deny", ClipboardLocal: "Local file",
 }

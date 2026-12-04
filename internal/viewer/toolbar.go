@@ -68,7 +68,8 @@ const (
 	intentSaveText
 	intentToggleBookmark // star button: bookmark or unbookmark the displayed page
 	intentBookmarks      // menu: open the bookmarks management page
-	intentViewSource     // menu (Debug > View Page Source): show the page's HTML source
+	intentConsole
+	intentViewSource // menu (Debug > View Page Source): show the page's HTML source
 )
 
 // menuItem is one row of the popup menu. An item with separator set renders
@@ -139,6 +140,7 @@ func newToolbar() *toolbarState {
 				label: uiText.Debug,
 				children: []*menuItem{
 					{click: new(gesture.Click), label: uiText.ViewSource, act: intentViewSource},
+					{click: new(gesture.Click), label: uiText.Console, act: intentConsole},
 				},
 			},
 		},
