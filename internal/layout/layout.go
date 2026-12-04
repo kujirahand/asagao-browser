@@ -704,7 +704,7 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	// height wins (nothing clips it). A percentage height resolves
 	// against 0 — the containing block's height is not tracked — so
 	// it falls back to auto.
-	if st.Height != nil {
+	if st.Height != nil && !st.Height.HasPercent() {
 		if h := st.Height.Resolve(fs, css.RootFontSize, 0); h > 0 {
 			bottom = max(bottom, top+bm.b[css.Top]+bm.p[css.Top]+h+bm.p[css.Bottom]+bm.b[css.Bottom])
 		}
@@ -790,7 +790,7 @@ func iframeSize(vp css.Viewport, st *css.Style, cw float64) (w, h float64) {
 	if st.Width != nil {
 		w = st.Width.ResolveVP(vp, fs, css.RootFontSize, cw)
 	}
-	if st.Height != nil {
+	if st.Height != nil && !st.Height.HasPercent() {
 		h = st.Height.ResolveVP(vp, fs, css.RootFontSize, 0)
 	}
 	return max(w, 0), max(h, 0)

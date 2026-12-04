@@ -111,17 +111,13 @@ func (st *browserState) dedicatedClick(n *dom.Node) bool {
 }
 
 // hitBox returns the element box on page that a point (x, y)
-// hits. ElementBoxes lists boxes in document order, and document
-// order is the base of the CSS painting order: a descendant
-// paints above its ancestors and a later sibling above an earlier
-// one, so the *last* box containing the point is the topmost
-// element there. (The earlier smallest-area rule picked the
-// elements *under* a full-size overlay, because the overlay's box
-// is the largest.) Stacking contexts, z-index and positioned
-// elements can deviate from document order; the boxes carry no
-// style information to resolve those, and visibility:hidden /
-// pointer-events:none elements are not excluded for the same
-// reason.
+// hits. ElementBoxes lists boxes in paint order (z-index layers,
+// then document order within each layer), so the *last* box
+// containing the point is the topmost element there. (The earlier
+// smallest-area rule picked the elements *under* a full-size
+// overlay, because the overlay's box is the largest.)
+// visibility:hidden and pointer-events:none elements are not
+// excluded because ElementBox carries no style information.
 func hitBox(boxes []giobackend.ElementBox, page int, x, y float64) *giobackend.ElementBox {
 	var best *giobackend.ElementBox
 	for i := range boxes {

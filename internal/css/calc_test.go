@@ -158,16 +158,17 @@ func TestCalcWithVar(t *testing.T) {
 	}
 }
 
-func TestCalcHeightPercentRejected(t *testing.T) {
+func TestCalcHeightPercentPreserved(t *testing.T) {
 	for _, v := range []string{"50%", "calc(50%)", "calc(100% - 10px)"} {
 		doc, styles := compute(t, `<style>p { height: `+v+` }</style><p>x</p>`)
-		if s := styles.Style(find(doc.Body, "p")); s.Height != nil {
-			t.Errorf("height: %s accepted as %+v, want indefinite (nil)", v, s.Height)
+		s := styles.Style(find(doc.Body, "p"))
+		if s.Height == nil || !s.Height.HasPercent() {
+			t.Errorf("height: %s = %+v, want non-nil with HasPercent()", v, s.Height)
 		}
 	}
 	doc, styles := compute(t, `<style>p { height: calc(10px + 2em) }</style><p>x</p>`)
-	if s := styles.Style(find(doc.Body, "p")); s.Height == nil || s.Height.Unit != UnitCalc {
-		t.Errorf("height with a percentage-free calc = %+v, want accepted", s.Height)
+	if s := styles.Style(find(doc.Body, "p")); s.Height == nil || s.Height.Unit != UnitCalc || s.Height.HasPercent() {
+		t.Errorf("height with a percentage-free calc = %+v, want accepted without percent", s.Height)
 	}
 }
 

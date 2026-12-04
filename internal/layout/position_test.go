@@ -391,3 +391,28 @@ func TestAbsoluteDoesNotCreatePages(t *testing.T) {
 	a := findItemText(t, textItems(pages), "A")
 	posNear(t, "A.x", a.X, 7.5)
 }
+
+// A fixed overlay with height:100% and width:100% resolves its
+// percentage height against the initial containing block even when
+// the element is empty (e.g. a drawer backdrop).
+func TestFixedPercentHeightOverlay(t *testing.T) {
+	pages := runContinuous(t, `<div style="position:fixed;left:0;top:0;width:100%;height:100%;background:#102a43"></div>`)
+	r := fillRect(t, pages)
+	posNear(t, "overlay width", r.W, 595.28)
+	posNear(t, "overlay height", r.H, 841.89)
+}
+
+// An absolutely positioned child with a percentage height resolves
+// against its positioned ancestor's height, while an in-flow block's
+// percentage height stays indefinite (auto).
+func TestAbsolutePercentHeight(t *testing.T) {
+	pages := run(t, `<div style="position:relative;width:200px;height:200px"><div style="position:absolute;left:0;top:0;width:40px;height:50%;background:#00ff00"></div></div>`)
+	r := fillRect(t, pages)
+	posNear(t, "abs 50% height", r.H, 75) // 50% of 200px (150pt)
+
+	// In-flow percentage height remains auto (empty block paints nothing).
+	inFlow := run(t, `<div style="height:200px"><div style="height:50%;background:#ff0000"></div></div>`)
+	if idx := rectIndex(inFlow[0].Items, 1, 0, 0); idx >= 0 {
+		t.Errorf("in-flow empty percentage-height block painted rect %+v, want auto (0 height)", inFlow[0].Items[idx])
+	}
+}

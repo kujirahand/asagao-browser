@@ -593,11 +593,13 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 			s.Width = &l
 		}
 	case "height":
-		// Percentages (and calc() terms with a percentage) are rejected:
-		// the parent height is indefinite.
+		// Percentage heights (and calc() with a percentage) are kept on
+		// the style so positioned boxes with a definite containing block
+		// height can resolve them; in-flow contexts where the parent
+		// height is indefinite ignore HasPercent() lengths.
 		if lv == "auto" {
 			s.Height = nil
-		} else if l, ok := ParseLength(val); ok && !l.DefinitelyNegative() && !l.HasPercent() {
+		} else if l, ok := ParseLength(val); ok && !l.DefinitelyNegative() {
 			s.Height = &l
 		}
 	case "flex-direction":
