@@ -326,12 +326,24 @@ func ParseFileAtJS(path string, pageURL *url.URL, runJS bool) (*Parsed, error) {
 // Renderer はフォントセットを遅延で一度だけ構築し、レイアウトのたびに使い回します。
 // 構築に失敗した場合は固定せず、次の呼び出しで再試行します。
 type Renderer struct {
-	mu    sync.Mutex
-	fonts *text.FontSet
+	mu           sync.Mutex
+	fonts        *text.FontSet
+	fontFamilies map[string]string
 }
 
 // NewRenderer は Renderer を返します。フォントは最初の Layout まで読みません。
 func NewRenderer() *Renderer { return &Renderer{} }
+
+// SetFontFamilies sets the viewer's generic font mappings before first use.
+func (r *Renderer) SetFontFamilies(families map[string]string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.fontFamilies = make(map[string]string, len(families))
+	for key, value := range families {
+		r.fontFamilies[key] = value
+	}
+	r.fonts = nil
+}
 
 func (r *Renderer) fontSet() (*text.FontSet, error) {
 	r.mu.Lock()
@@ -343,6 +355,9 @@ func (r *Renderer) fontSet() (*text.FontSet, error) {
 	fonts, err := text.LoadFontSet(fontcfg.Paths(dirs), "", "", "", "")
 	if err != nil {
 		return nil, err
+	}
+	for _, name := range fonts.SetGenericFamilies(r.fontFamilies) {
+		log.Printf("font configuration: font family %q is unavailable", name)
 	}
 	r.fonts = fonts
 	return fonts, nil

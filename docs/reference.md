@@ -417,6 +417,8 @@ Any property not listed here is ignored.
 
 **Border and radius drawing.** Each side is drawn as a line, centered in its border width. With a radius, a uniform border (same width and color on all four sides, all `solid`) is drawn as one rounded outline. If widths, colors or styles differ, or any side is `dashed`, `dotted` or `double`, the four straight lines are drawn and the radii only shape the background. `double` is drawn as two lines of one third of the width. Radii are scaled down when they do not fit the box. The background image is clipped to that same rounded border box, on top of the color. A box that is split across pages clips each fragment the same way the color fill does. Table cells do not support `border-radius`, so a cell image is clipped to the cell rectangle.
 
+Browser font family assignments can be configured in a user settings file. See [browser font configuration](faq-fonts.md#configure-browser-fonts).
+
 ## 8. Built-in (UA) defaults
 
 | Selector | Default |
