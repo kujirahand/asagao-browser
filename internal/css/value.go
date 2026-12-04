@@ -643,6 +643,33 @@ var namedColorHex = map[string]uint32{
 	"white": 0xffffff, "whitesmoke": 0xf5f5f5, "yellow": 0xffff00, "yellowgreen": 0x9acd32,
 }
 
+// systemColorHex lists the CSS system colors (CSS Color 4) with the
+// light-theme values this engine paints. They are kept apart from the
+// named colors because their values come from the (fixed, light) user
+// agent theme, not from the color keyword table: Canvas is the page
+// background, ButtonFace matches the UA default button background
+// (#f0f0f0 in cascade.go), Highlight / SelectedItem use the common
+// light-theme selection blue and AccentColor the common UA accent blue.
+var systemColorHex = map[string]uint32{
+	"canvas": 0xffffff, "canvastext": 0x000000,
+	"buttonface": 0xf0f0f0, "buttontext": 0x000000, "buttonborder": 0x767676,
+	"field": 0xffffff, "fieldtext": 0x000000,
+	"highlight": 0x3390ff, "highlighttext": 0xffffff,
+	"linktext": 0x0000ee, "visitedtext": 0x551a8b, "activetext": 0xff0000,
+	"graytext": 0x6d6d6d,
+	"mark":     0xffff00, "marktext": 0x000000,
+	"accentcolor": 0x0078d4, "accentcolortext": 0xffffff,
+	"selecteditem": 0x3390ff, "selecteditemtext": 0xffffff,
+}
+
+var systemColors = func() map[string]Color {
+	m := make(map[string]Color, len(systemColorHex))
+	for name, v := range systemColorHex {
+		m[name] = rgb8(int(v>>16), int(v>>8&0xff), int(v&0xff))
+	}
+	return m
+}()
+
 var namedColors = func() map[string]Color {
 	m := make(map[string]Color, len(namedColorHex))
 	for name, v := range namedColorHex {
@@ -651,14 +678,18 @@ var namedColors = func() map[string]Color {
 	return m
 }()
 
-// ParseColor parses a named color, currentColor, #rgb/#rgba/#rrggbb/#rrggbbaa,
-// rgb()/rgba(), hsl()/hsla(), hwb(), lab(), lch(), oklab(), oklch() and
-// color-mix(in srgb, ...). An omitted alpha is opaque. In rgb()/rgba() the
-// alpha is a 0..1 number or a percentage; RGB components are 0..255 or
-// percentages. Wide-gamut results are clipped to sRGB.
+// ParseColor parses a named color, a system color, currentColor,
+// #rgb/#rgba/#rrggbb/#rrggbbaa, rgb()/rgba(), hsl()/hsla(), hwb(), lab(),
+// lch(), oklab(), oklch(), color-mix(in srgb, ...) and light-dark().
+// An omitted alpha is opaque. In rgb()/rgba() the alpha is a 0..1 number
+// or a percentage; RGB components are 0..255 or percentages. Wide-gamut
+// results are clipped to sRGB.
 func ParseColor(s string) (Color, bool) {
 	s = strings.ToLower(strings.TrimSpace(s))
 	if c, ok := namedColors[s]; ok {
+		return c, true
+	}
+	if c, ok := systemColors[s]; ok {
 		return c, true
 	}
 	if s == "currentcolor" {
@@ -666,6 +697,9 @@ func ParseColor(s string) (Color, bool) {
 	}
 	if strings.HasPrefix(s, "#") {
 		return parseHexColor(s[1:])
+	}
+	if strings.HasPrefix(s, "light-dark(") && strings.HasSuffix(s, ")") {
+		return parseLightDark(s[len("light-dark(") : len(s)-1])
 	}
 	if strings.HasPrefix(s, "color-mix(") && strings.HasSuffix(s, ")") {
 		return parseColorMix(s[len("color-mix(") : len(s)-1])
@@ -686,11 +720,12 @@ func ParseColor(s string) (Color, bool) {
 		if !ok {
 			return Color{}, false
 		}
-		if strings.Contains(inner, ",") {
+		if hasTopLevelChar(inner, ',') {
 			// The legacy rgb() syntax does not mix numbers and
-			// percentages across the three components.
-			pct := strings.HasSuffix(compStr[0], "%")
-			if strings.HasSuffix(compStr[1], "%") != pct || strings.HasSuffix(compStr[2], "%") != pct {
+			// percentages across the three components. A calc()
+			// component counts by the kind of value it evaluates to.
+			pct := colorComponentIsPercent(compStr[0])
+			if colorComponentIsPercent(compStr[1]) != pct || colorComponentIsPercent(compStr[2]) != pct {
 				return Color{}, false
 			}
 		}
@@ -747,6 +782,16 @@ func parseHexColor(h string) (Color, bool) {
 }
 
 func parseRGBComponent(s string) (float64, bool) {
+	if isCalcValue(s) {
+		v, pct, ok := evalColorCalc(s)
+		if !ok {
+			return 0, false
+		}
+		if pct {
+			return clamp01(v / 100), true
+		}
+		return clamp01(v / 255), true
+	}
 	if strings.HasSuffix(s, "%") {
 		v, err := strconv.ParseFloat(s[:len(s)-1], 64)
 		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
@@ -763,6 +808,16 @@ func parseRGBComponent(s string) (float64, bool) {
 
 // parseAlpha parses a CSS alpha value: a number in 0..1, or a percentage.
 func parseAlpha(s string) (float64, bool) {
+	if isCalcValue(s) {
+		v, pct, ok := evalColorCalc(s)
+		if !ok {
+			return 0, false
+		}
+		if pct {
+			return clamp01(v / 100), true
+		}
+		return clamp01(v), true
+	}
 	if strings.HasSuffix(s, "%") {
 		v, err := strconv.ParseFloat(s[:len(s)-1], 64)
 		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
