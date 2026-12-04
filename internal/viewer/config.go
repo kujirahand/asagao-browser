@@ -77,7 +77,14 @@ func openFolderCommand(goos, dir string) (string, []string) {
 
 var openFolderFn = func(dir string) error {
 	name, args := openFolderCommand(runtime.GOOS, dir)
-	return exec.Command(name, args...).Start()
+	cmd := exec.Command(name, args...)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	// Reap the child (open / explorer / xdg-open exits quickly) so repeated
+	// use of the Settings menu does not accumulate zombie processes.
+	go func() { _ = cmd.Wait() }()
+	return nil
 }
 
 // openConfigFolder ensures the browser's config directory exists and opens it
