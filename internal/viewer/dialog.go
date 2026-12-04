@@ -253,8 +253,18 @@ func (st *browserState) layoutDialog(gtx layout.Context, sh *text.Shaper) {
 	if d.req.Kind == scripting.DialogPrompt {
 		panelH += editorGap + editorH
 	}
+	if avail := win.Y - 2*margin; panelH > avail {
+		// A window shorter than the panel would push the buttons
+		// off-screen and leave the dialog undismissable. Shrink the
+		// message area (the label clips to it) so the panel fits.
+		msgH = max(gtx.Dp(unit.Dp(20)), msgH-(panelH-avail))
+		panelH = pad + msgH + buttonGap + buttonH + pad
+		if d.req.Kind == scripting.DialogPrompt {
+			panelH += editorGap + editorH
+		}
+	}
 	panelX := (win.X - panelW) / 2
-	panelY := (win.Y - panelH) / 2
+	panelY := max(0, (win.Y-panelH)/2)
 	panel := image.Rect(panelX, panelY, panelX+panelW, panelY+panelH)
 
 	panelRadius := gtx.Dp(unit.Dp(14))
@@ -294,7 +304,7 @@ func (st *browserState) layoutDialog(gtx layout.Context, sh *text.Shaper) {
 		buttonCount = 2
 	}
 	buttonGapX := min(gtx.Dp(unit.Dp(8)), innerW/4)
-	buttonW := min(gtx.Dp(unit.Dp(96)), (innerW-(buttonCount-1)*buttonGapX)/buttonCount)
+	buttonW := max(1, min(gtx.Dp(unit.Dp(96)), (innerW-(buttonCount-1)*buttonGapX)/buttonCount))
 	buttonsW := buttonCount*buttonW + (buttonCount-1)*buttonGapX
 	buttonY := panel.Max.Y - pad - buttonH
 	buttonX := panel.Max.X - pad - buttonsW
