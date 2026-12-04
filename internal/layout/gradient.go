@@ -16,18 +16,21 @@ func gradPrim(vp css.Viewport, st *css.Style, boxX, boxY, boxW, boxH float64, bm
 	if g == nil || len(g.Stops) < 2 || !(boxW > 0) || !(boxH > 0) {
 		return prim{}, false
 	}
-	padX := boxX + bm.b[css.Left]
-	padY := boxY + bm.b[css.Top]
-	padW := boxW - bm.b[css.Left] - bm.b[css.Right]
-	padH := boxH - bm.b[css.Top] - bm.b[css.Bottom]
+	// The gradient spans the background-origin box and is clipped to
+	// the background-clip box (Issue #370 stage 3).
+	padX, padY, padW, padH := bgBox(st.BackgroundOrigin, boxX, boxY, boxW, boxH, bm)
 	if !(padW > 0) || !(padH > 0) {
+		return prim{}, false
+	}
+	cx, cy, cw, ch, crx, cry := clipRect(st, boxX, boxY, boxW, boxH, bm, rx, ry)
+	if !(cw > 0) || !(ch > 0) {
 		return prim{}, false
 	}
 	fs := st.FontSize.Value
 	p := prim{
 		kind: pGradient,
-		x:    boxX, y: boxY, w: boxW, h: boxH,
-		rx: rx, ry: ry,
+		x:    cx, y: cy, w: cw, h: ch,
+		rx: crx, ry: cry,
 		gx: padX, gy: padY, gw: padW, gh: padH,
 		gkind: g.Kind, grepeat: g.Repeating,
 	}

@@ -74,6 +74,11 @@ type Style struct {
 	BackgroundSizeH     Length
 	BackgroundSizeWAuto bool
 	BackgroundSizeHAuto bool
+	// BackgroundClip and BackgroundOrigin are BgBoxBorder (the clip
+	// initial), BgBoxPadding (the origin initial) or BgBoxContent.
+	// background-clip: text is not stored: it is rejected as invalid.
+	BackgroundClip   int
+	BackgroundOrigin int
 	// MaskImage is the single url() of mask-image (Issue #352), or
 	// empty. The Mask* fields mirror the Background* ones; the mask
 	// positioning area is the border box. Not inherited.
@@ -215,6 +220,8 @@ func (s *Style) resetBackground() {
 	s.BackgroundSizeH = Length{}
 	s.BackgroundSizeWAuto = true
 	s.BackgroundSizeHAuto = true
+	s.BackgroundClip = BgBoxBorder
+	s.BackgroundOrigin = BgBoxPadding
 }
 
 func (s *Style) resetBoxes() {
@@ -609,6 +616,10 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		s.setBackgroundPosition(val)
 	case "background-size":
 		s.setBackgroundSize(val)
+	case "background-clip":
+		s.setBackgroundClip(val)
+	case "background-origin":
+		s.setBackgroundOrigin(val)
 	case "mask":
 		s.applyMask(val)
 	case "mask-image", "-webkit-mask-image":
@@ -1017,7 +1028,7 @@ func expandProp(prop string) []string {
 		}
 		return out
 	case "background":
-		return []string{"background-color", "background-image", "background-repeat", "background-position", "background-size"}
+		return []string{"background-color", "background-image", "background-repeat", "background-position", "background-size", "background-clip", "background-origin"}
 	case "mask":
 		return []string{"mask-image", "mask-repeat", "mask-position", "mask-size"}
 	case "flex":
@@ -1117,6 +1128,10 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 	case "background-size":
 		s.BackgroundSize, s.BackgroundSizeW, s.BackgroundSizeH = src.BackgroundSize, src.BackgroundSizeW, src.BackgroundSizeH
 		s.BackgroundSizeWAuto, s.BackgroundSizeHAuto = src.BackgroundSizeWAuto, src.BackgroundSizeHAuto
+	case "background-clip":
+		s.BackgroundClip = src.BackgroundClip
+	case "background-origin":
+		s.BackgroundOrigin = src.BackgroundOrigin
 	case "mask-image":
 		s.MaskImage = src.MaskImage
 	case "mask-repeat":

@@ -39,7 +39,7 @@
 
 | タグ | 現状・未対応内容 |
 |---|---|
-| `<colgroup>`, `<col>` | 列幅（`width` 属性と CSS の `width`、`span` 対応）は有効。その他の列単位のスタイル（背景・罫線・`visibility`）は無視される。 |
+| `<colgroup>`, `<col>` | 列幅（`width` 属性と CSS の `width`、`span` 対応）は有効で、背景色は行とセルの下に描かれる。その他の列単位のスタイル（罫線・`visibility`・背景画像）は無視される。 |
 
 ### 埋め込み・メディア・グラフィックス
 
@@ -121,7 +121,7 @@
 |---|---|
 | 透明度・可視性 | `opacity`, `visibility` |
 | 影・アウトライン | `box-shadow`, `outline`, `outline-width`, `outline-style`, `outline-color`, `outline-offset` |
-| 背景詳細 | `background-attachment`, `background-clip`, `background-origin`, `background-blend-mode`（複数レイヤー、グラデーションへの `background-size` / `background-position` / `background-repeat` の適用、グラデーションのカラーヒント、`background-repeat` の `space` / `round`、`background-position` の端オフセット形式も未対応） |
+| 背景詳細 | `background-attachment`, `background-clip: text`, `background-blend-mode`（複数レイヤー、グラデーションへの `background-size` / `background-position` / `background-repeat` の適用、グラデーションのカラーヒント、`background-repeat` の `space` / `round`、`background-position` の端オフセット形式も未対応） |
 | 枠線画像 | `border-image`, `border-image-source`, `border-image-slice`, `border-image-width`, `border-image-outset`, `border-image-repeat` |
 | ブレンド・フィルタ・マスク | `mix-blend-mode`, `isolation`, `filter`, `backdrop-filter`, `mask-mode`, `mask-origin`, `mask-clip`, `mask-composite`（`mask-image` はアイコンのパターン＝`background-color` をマスクのアルファで切り抜く形のみ対応。リファレンス参照） |
 | UI 色 | `accent-color`, `color-scheme`, `caret-color` |

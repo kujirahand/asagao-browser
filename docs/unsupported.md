@@ -39,7 +39,7 @@ Elements that have no special handling in the built-in (UA) stylesheet (`interna
 
 | Tag | Current status / missing behavior |
 |---|---|
-| `<colgroup>`, `<col>` | Column widths (the `width` attribute and CSS `width`, with `span`) are honored. Other column-level styles (background, borders, `visibility`) are ignored. |
+| `<colgroup>`, `<col>` | Column widths (the `width` attribute and CSS `width`, with `span`) are honored, and background colors are painted under the rows and cells. Other column-level styles (borders, `visibility`, background images) are ignored. |
 
 ### Embedded content, media, and graphics
 
@@ -121,7 +121,7 @@ The authoritative list of supported properties is in `internal/css/supported.go`
 |---|---|
 | Opacity and visibility | `opacity`, `visibility` |
 | Shadows and outlines | `box-shadow`, `outline`, `outline-width`, `outline-style`, `outline-color`, `outline-offset` |
-| Background details | `background-attachment`, `background-clip`, `background-origin`, `background-blend-mode` (multiple layers, `background-size` / `background-position` / `background-repeat` on a gradient, gradient color hints, `background-repeat` `space` / `round`, and edge-offset `background-position` syntax are also unsupported) |
+| Background details | `background-attachment`, `background-clip: text`, `background-blend-mode` (multiple layers, `background-size` / `background-position` / `background-repeat` on a gradient, gradient color hints, `background-repeat` `space` / `round`, and edge-offset `background-position` syntax are also unsupported) |
 | Border images | `border-image`, `border-image-source`, `border-image-slice`, `border-image-width`, `border-image-outset`, `border-image-repeat` |
 | Blending, filters, and masking | `mix-blend-mode`, `isolation`, `filter`, `backdrop-filter`, `mask-mode`, `mask-origin`, `mask-clip`, `mask-composite` (for `mask-image` only the icon pattern — a `background-color` clipped by the mask's alpha — is supported; see the reference) |
 | UI colors | `accent-color`, `color-scheme`, `caret-color` |

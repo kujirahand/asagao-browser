@@ -18,6 +18,41 @@ func (l *layouter) reserveBackground(st *css.Style) (colorSlot, imageSlot int) {
 	return colorSlot, imageSlot
 }
 
+// bgBox resolves one background box kind (border / padding / content)
+// against an element's border box and its border/padding widths
+// (Issue #370 stage 3). Sizes are clamped at zero.
+func bgBox(kind int, boxX, boxY, boxW, boxH float64, bm boxm) (x, y, w, h float64) {
+	switch kind {
+	case css.BgBoxPadding:
+		return boxX + bm.b[css.Left], boxY + bm.b[css.Top],
+			max(boxW-bm.b[css.Left]-bm.b[css.Right], 0), max(boxH-bm.b[css.Top]-bm.b[css.Bottom], 0)
+	case css.BgBoxContent:
+		l, t := bm.b[css.Left]+bm.p[css.Left], bm.b[css.Top]+bm.p[css.Top]
+		r, b := bm.b[css.Right]+bm.p[css.Right], bm.b[css.Bottom]+bm.p[css.Bottom]
+		return boxX + l, boxY + t, max(boxW-l-r, 0), max(boxH-t-b, 0)
+	}
+	return boxX, boxY, boxW, boxH
+}
+
+// clipRect returns the background clipping box of st and its radii.
+// Each corner radius shrinks by the insets on its own two sides, so
+// asymmetric borders or paddings round inner corners correctly.
+func clipRect(st *css.Style, boxX, boxY, boxW, boxH float64, bm boxm, rx, ry [4]float64) (x, y, w, h float64, crx, cry [4]float64) {
+	x, y, w, h = bgBox(st.BackgroundClip, boxX, boxY, boxW, boxH, bm)
+	l, t := x-boxX, y-boxY
+	r, b := (boxX + boxW) - (x + w), (boxY + boxH) - (y + h)
+	dx := [4]float64{l, r, r, l} // TL, TR, BR, BL
+	dy := [4]float64{t, t, b, b}
+	for i := 0; i < 4; i++ {
+		crx[i] = max(rx[i]-dx[i], 0)
+		cry[i] = max(ry[i]-dy[i], 0)
+		if crx[i] == 0 || cry[i] == 0 {
+			crx[i], cry[i] = 0, 0
+		}
+	}
+	return x, y, w, h, crx, cry
+}
+
 // finishBackground writes the background color and image into slots reserved
 // by reserveBackground. box is the border box; bm supplies the border widths
 // that inset the padding box (the positioning area). n is the element the
@@ -33,8 +68,8 @@ func (l *layouter) finishBackground(n *dom.Node, st *css.Style, colorSlot, image
 				p.from = n
 				l.prims[colorSlot] = p
 			}
-		} else {
-			l.prims[colorSlot] = prim{kind: pFill, x: boxX, y: boxY, w: boxW, h: boxH, color: *st.BackgroundColor, rx: rx, ry: ry, from: n}
+		} else if cx, cy, cw, ch, crx, cry := clipRect(st, boxX, boxY, boxW, boxH, bm, rx, ry); cw > 0 && ch > 0 {
+			l.prims[colorSlot] = prim{kind: pFill, x: cx, y: cy, w: cw, h: ch, color: *st.BackgroundColor, rx: crx, ry: cry, from: n}
 		}
 	}
 	if imageSlot >= 0 && l.opt.Boxes == nil {
@@ -54,8 +89,8 @@ func (l *layouter) emitBackground(n *dom.Node, st *css.Style, boxX, boxY, boxW, 
 				p.from = n
 				l.emit(p)
 			}
-		} else {
-			l.emit(prim{kind: pFill, x: boxX, y: boxY, w: boxW, h: boxH, color: *st.BackgroundColor, rx: rx, ry: ry, from: n})
+		} else if cx, cy, cw, ch, crx, cry := clipRect(st, boxX, boxY, boxW, boxH, bm, rx, ry); cw > 0 && ch > 0 {
+			l.emit(prim{kind: pFill, x: cx, y: cy, w: cw, h: ch, color: *st.BackgroundColor, rx: crx, ry: cry, from: n})
 		}
 	}
 	if l.opt.Boxes == nil && (st.BackgroundImage != "" || st.BackgroundGradient != nil) {
@@ -79,8 +114,8 @@ func (l *layouter) imagePrim(st *css.Style, boxX, boxY, boxW, boxH float64, bm b
 // bgPrim builds a background-image primitive. The image is loaded with the
 // same rules and the same per-source cache as <img> (see loadImage), so
 // repeating a thead background on later pages does not read it again. The
-// tile is sized against the padding box and positioned from its top-left;
-// the clip is the border box.
+// tile is sized against the background-origin box and positioned from
+// its top-left; the clip is the background-clip box.
 func (l *layouter) bgPrim(st *css.Style, boxX, boxY, boxW, boxH float64, bm boxm, rx, ry [4]float64) (prim, bool) {
 	if st.BackgroundImage == "" || !(boxW > 0) || !(boxH > 0) {
 		return prim{}, false
@@ -90,19 +125,22 @@ func (l *layouter) bgPrim(st *css.Style, boxX, boxY, boxW, boxH float64, bm boxm
 		return prim{}, false
 	}
 	imgW, imgH := float64(info.w)*0.75, float64(info.h)*0.75
-	padX := boxX + bm.b[css.Left]
-	padY := boxY + bm.b[css.Top]
-	padW := max(boxW-bm.b[css.Left]-bm.b[css.Right], 0)
-	padH := max(boxH-bm.b[css.Top]-bm.b[css.Bottom], 0)
+	// The positioning area is the background-origin box; the clip is
+	// the background-clip box (Issue #370 stage 3).
+	padX, padY, padW, padH := bgBox(st.BackgroundOrigin, boxX, boxY, boxW, boxH, bm)
 	tw, th := bgTileSize(l.vp, st, imgW, imgH, padW, padH)
 	if !(tw > 0) || !(th > 0) {
+		return prim{}, false
+	}
+	cx, cy, cw, ch, crx, cry := clipRect(st, boxX, boxY, boxW, boxH, bm, rx, ry)
+	if !(cw > 0) || !(ch > 0) {
 		return prim{}, false
 	}
 	fs := st.FontSize.Value
 	return prim{
 		kind: pBgImage,
-		x:    boxX, y: boxY, w: boxW, h: boxH,
-		rx: rx, ry: ry,
+		x:    cx, y: cy, w: cw, h: ch,
+		rx: crx, ry: cry,
 		src: path, dir: l.opt.BaseDir,
 		ox: padX + bgOffset(l.vp, st.BackgroundPosX, padW, tw, fs),
 		oy: padY + bgOffset(l.vp, st.BackgroundPosY, padH, th, fs),
