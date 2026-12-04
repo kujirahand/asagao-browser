@@ -144,6 +144,7 @@ func TestSheetUnmatchableSelectorKeepsList(t *testing.T) {
 		`a:unknown-pseudo, .x`,
 		`a:not(:hover), .x`,
 		`[unclosed, .x`,
+		`.x, [data-value="unfinished\`,
 		`> .x, .x`,
 		`, .x`,
 	} {
