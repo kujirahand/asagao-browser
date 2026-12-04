@@ -28,7 +28,8 @@ asagao render -script-file setup.js page.html   # the same, from a file
   `-o` the output is named after the input (`page.png`, `page.svg`,
   `page.txt`, `page.json`, `page.dom.html`); `-o -` writes to stdout.
   Several pages (png, svg) are written as `name-1.png`, `name-2.png`, ...
-  and cannot go to stdout.
+  and cannot go to stdout. A png page too tall for one bitmap is split
+  into horizontal bands, written as several files the same way.
 - After the page is parsed, the command polls the script engine every
   50 ms and treats the page as finished when no script job (timer, event,
   fetch callback) has run for `-settle` (default 300ms). If scripts are
