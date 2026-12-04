@@ -221,7 +221,7 @@ func (st *browserState) layoutDialog(gtx layout.Context, sh *text.Shaper) {
 	}
 
 	win := gtx.Constraints.Max
-	paint.FillShape(gtx.Ops, color.NRGBA{A: 0x66}, clip.Rect{Max: win}.Op())
+	paint.FillShape(gtx.Ops, color.NRGBA{R: 15, G: 23, B: 42, A: 0x66}, clip.Rect{Max: win}.Op())
 
 	block := clip.Rect{Max: win}.Push(gtx.Ops)
 	d.blocker.Add(gtx.Ops)
@@ -234,18 +234,9 @@ func (st *browserState) layoutDialog(gtx layout.Context, sh *text.Shaper) {
 	}
 
 	margin := gtx.Dp(unit.Dp(16))
-	pad := gtx.Dp(unit.Dp(16))
-	panelW := gtx.Dp(unit.Dp(420))
-	if avail := win.X - 2*margin; panelW > avail {
-		panelW = avail
-	}
-	if panelW < 1 {
-		panelW = 1
-	}
+	panelW := max(1, min(gtx.Dp(unit.Dp(420)), win.X-2*margin))
+	pad := min(gtx.Dp(unit.Dp(20)), (panelW-1)/4)
 	innerW := panelW - 2*pad
-	if innerW < 1 {
-		innerW = 1
-	}
 
 	lines := 1 + strings.Count(d.req.Message, "\n")
 	lines += len([]rune(d.req.Message)) / 48
@@ -253,10 +244,10 @@ func (st *browserState) layoutDialog(gtx layout.Context, sh *text.Shaper) {
 		lines = 6
 	}
 	msgH := lines * gtx.Dp(unit.Dp(20))
-	buttonH := gtx.Dp(unit.Dp(34))
+	buttonH := gtx.Dp(unit.Dp(36))
 	buttonGap := gtx.Dp(unit.Dp(16))
 	editorGap := gtx.Dp(unit.Dp(10))
-	editorH := gtx.Dp(unit.Dp(30))
+	editorH := gtx.Dp(unit.Dp(34))
 
 	panelH := pad + msgH + buttonGap + buttonH + pad
 	if d.req.Kind == scripting.DialogPrompt {
@@ -266,17 +257,18 @@ func (st *browserState) layoutDialog(gtx layout.Context, sh *text.Shaper) {
 	panelY := (win.Y - panelH) / 2
 	panel := image.Rect(panelX, panelY, panelX+panelW, panelY+panelH)
 
-	paint.FillShape(gtx.Ops, dropBorder, clip.Rect{Min: panel.Min, Max: panel.Max}.Op())
-	inside := image.Rect(panel.Min.X+1, panel.Min.Y+1, panel.Max.X-1, panel.Max.Y-1)
-	paint.FillShape(gtx.Ops, dropBG, clip.Rect{Min: inside.Min, Max: inside.Max}.Op())
+	panelRadius := gtx.Dp(unit.Dp(14))
+	shadow := panel.Add(image.Pt(0, gtx.Dp(unit.Dp(4))))
+	fillDialogRoundedRect(gtx, shadow, panelRadius, color.NRGBA{A: 0x30})
+	fillDialogRoundedRect(gtx, panel, panelRadius, color.NRGBA{R: 255, G: 255, B: 255, A: 255})
 
-	black := colorMaterial(gtx.Ops, color.NRGBA{A: 0xff})
+	messageColor := colorMaterial(gtx.Ops, color.NRGBA{R: 15, G: 23, B: 42, A: 255})
 	msgPos := image.Pt(panel.Min.X+pad, panel.Min.Y+pad)
 	msgStack := op.Offset(msgPos).Push(gtx.Ops)
 	msgClip := clip.Rect{Max: image.Pt(innerW, msgH)}.Push(gtx.Ops)
 	msgGtx := gtx
 	msgGtx.Constraints = layout.Constraints{Max: image.Pt(innerW, msgH)}
-	widget.Label{MaxLines: 6}.Layout(msgGtx, sh, font.Font{}, unit.Sp(14), d.req.Message, black)
+	widget.Label{MaxLines: 6}.Layout(msgGtx, sh, font.Font{}, unit.Sp(14), d.req.Message, messageColor)
 	msgClip.Pop()
 	msgStack.Pop()
 
@@ -284,50 +276,82 @@ func (st *browserState) layoutDialog(gtx layout.Context, sh *text.Shaper) {
 	if d.req.Kind == scripting.DialogPrompt {
 		nextY += editorGap
 		editorRect := image.Rect(panel.Min.X+pad, nextY, panel.Max.X-pad, nextY+editorH)
-		paint.FillShape(gtx.Ops, dropBorder, clip.Rect{Min: editorRect.Min, Max: editorRect.Max}.Op())
-		editorBG := image.Rect(editorRect.Min.X+1, editorRect.Min.Y+1, editorRect.Max.X-1, editorRect.Max.Y-1)
-		paint.FillShape(gtx.Ops, dropBG, clip.Rect{Min: editorBG.Min, Max: editorBG.Max}.Op())
+		editorRadius := gtx.Dp(unit.Dp(7))
+		fillDialogRoundedRect(gtx, editorRect, editorRadius, color.NRGBA{R: 148, G: 163, B: 184, A: 255})
+		fillDialogRoundedRect(gtx, editorRect.Inset(1), editorRadius-1, color.NRGBA{R: 248, G: 250, B: 252, A: 255})
 
 		textM, selectM := editorMaterials(gtx.Ops)
-		editorStack := op.Offset(editorRect.Min.Add(image.Pt(4, 4))).Push(gtx.Ops)
+		inset := image.Pt(min(gtx.Dp(unit.Dp(8)), editorRect.Dx()/2), gtx.Dp(unit.Dp(6)))
+		editorStack := op.Offset(editorRect.Min.Add(inset)).Push(gtx.Ops)
 		editorGtx := gtx
-		editorGtx.Constraints = layout.Exact(image.Pt(editorRect.Dx()-8, editorRect.Dy()-8))
+		editorGtx.Constraints = layout.Exact(editorRect.Size().Sub(inset.Mul(2)))
 		d.ed.Layout(editorGtx, sh, font.Font{}, unit.Sp(14), textM, selectM)
 		editorStack.Pop()
 	}
 
-	buttonW := gtx.Dp(unit.Dp(84))
-	buttonGapX := gtx.Dp(unit.Dp(8))
 	buttonCount := 1
 	if d.req.Kind != scripting.DialogAlert {
 		buttonCount = 2
 	}
+	buttonGapX := min(gtx.Dp(unit.Dp(8)), innerW/4)
+	buttonW := min(gtx.Dp(unit.Dp(96)), (innerW-(buttonCount-1)*buttonGapX)/buttonCount)
 	buttonsW := buttonCount*buttonW + (buttonCount-1)*buttonGapX
 	buttonY := panel.Max.Y - pad - buttonH
 	buttonX := panel.Max.X - pad - buttonsW
 
 	if d.req.Kind != scripting.DialogAlert {
 		cancelRect := image.Rect(buttonX, buttonY, buttonX+buttonW, buttonY+buttonH)
-		layoutDialogButton(gtx, sh, cancelRect, uiText.Cancel, d.cancelClick, black)
+		layoutDialogButton(gtx, sh, cancelRect, uiText.Cancel, d.cancelClick, false)
 		buttonX += buttonW + buttonGapX
 	}
 	okRect := image.Rect(buttonX, buttonY, buttonX+buttonW, buttonY+buttonH)
-	layoutDialogButton(gtx, sh, okRect, uiText.OK, d.okClick, black)
+	layoutDialogButton(gtx, sh, okRect, uiText.OK, d.okClick, true)
 }
 
-func layoutDialogButton(gtx layout.Context, sh *text.Shaper, rect image.Rectangle, label string, click *gesture.Click, black op.CallOp) {
-	paint.FillShape(gtx.Ops, dropBorder, clip.Rect{Min: rect.Min, Max: rect.Max}.Op())
-	inside := image.Rect(rect.Min.X+1, rect.Min.Y+1, rect.Max.X-1, rect.Max.Y-1)
-	paint.FillShape(gtx.Ops, menuActiveBG, clip.Rect{Min: inside.Min, Max: inside.Max}.Op())
+func fillDialogRoundedRect(gtx layout.Context, rect image.Rectangle, radius int, col color.NRGBA) {
+	if rect.Empty() {
+		return
+	}
+	radius = max(0, min(radius, rect.Dx()/2, rect.Dy()/2))
+	paint.FillShape(gtx.Ops, col, clip.UniformRRect(rect, radius).Op(gtx.Ops))
+}
 
+func layoutDialogButton(gtx layout.Context, sh *text.Shaper, rect image.Rectangle, label string, click *gesture.Click, primary bool) {
+	bg := color.NRGBA{R: 241, G: 245, B: 249, A: 255}
+	fg := color.NRGBA{R: 30, G: 41, B: 59, A: 255}
+	weight := font.Medium
+	if primary {
+		bg = color.NRGBA{R: 37, G: 99, B: 235, A: 255}
+		fg = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+		weight = font.SemiBold
+	}
+	switch {
+	case click.Pressed():
+		bg = darkenDialogButton(bg, 87)
+	case click.Hovered():
+		bg = darkenDialogButton(bg, 96)
+	}
+	fillDialogRoundedRect(gtx, rect, gtx.Dp(unit.Dp(8)), bg)
 	stack := op.Offset(rect.Min).Push(gtx.Ops)
 	hit := clip.Rect{Max: rect.Size()}.Push(gtx.Ops)
 	click.Add(gtx.Ops)
 	pointer.CursorPointer.Add(gtx.Ops)
 	hit.Pop()
 
-	labelGtx := gtx
-	labelGtx.Constraints = layout.Exact(rect.Size())
-	widget.Label{MaxLines: 1, Alignment: text.Middle}.Layout(labelGtx, sh, font.Font{}, unit.Sp(14), label, black)
+	gtx.Constraints = layout.Exact(rect.Size())
+	labelMaterial := colorMaterial(gtx.Ops, fg)
+	// Center the visible letters, accounting for the descent in the line box.
+	layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return widget.Label{MaxLines: 1}.Layout(gtx, sh, font.Font{Weight: weight}, unit.Sp(14), label, labelMaterial)
+		})
+	})
 	stack.Pop()
+}
+
+func darkenDialogButton(col color.NRGBA, percent int) color.NRGBA {
+	col.R = uint8(int(col.R) * percent / 100)
+	col.G = uint8(int(col.G) * percent / 100)
+	col.B = uint8(int(col.B) * percent / 100)
+	return col
 }
