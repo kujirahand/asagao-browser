@@ -280,7 +280,7 @@ func splitTokens(v string) []string {
 				depth--
 			}
 		}
-		space := depth == 0 && (c == ' ' || c == '\t' || c == '\n' || c == '\r')
+		space := depth == 0 && (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f')
 		if space {
 			if start >= 0 {
 				out = append(out, v[start:i])

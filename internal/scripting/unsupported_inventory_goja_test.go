@@ -26,7 +26,7 @@ var el = document.getElementById("a");
 var missing = [];
 function absent(label, v){ if (v !== undefined) missing.push(label + "=" + typeof v); }
 // document: every listed member is absent.
-["referrer","readyState","visibilityState","hidden","forms","images","links","scripts","styleSheets","getElementsByClassName","getElementsByName","createDocumentFragment","createComment","createElementNS","write","writeln"].forEach(function(k){ absent("document."+k, document[k]); });
+["readyState","visibilityState","hidden","forms","images","links","scripts","styleSheets","getElementsByClassName","getElementsByName","createDocumentFragment","createComment","createElementNS","write","writeln"].forEach(function(k){ absent("document."+k, document[k]); });
 // Element / Node: every listed member is absent.
 ["outerHTML","children","firstChild","lastChild","firstElementChild","lastElementChild","nextSibling","previousSibling","nextElementSibling","previousElementSibling","matches","closest","contains","cloneNode","replaceChild","replaceWith","append","prepend","before","after","getElementsByClassName","getAttributeNames"].forEach(function(k){ absent("el."+k, el[k]); });
 // URLSearchParams.sort and XMLHttpRequest.upload are absent.
@@ -39,6 +39,8 @@ if (new XMLHttpRequest().responseXML !== null) missing.push("xhr.responseXML not
 });
 // Members removed from the list in #248 must work.
 var works = [];
+// document.referrer was implemented in #372: it must be a string.
+if (typeof document.referrer !== "string") works.push("referrer");
 if (el.dataset.fooBar !== "baz") works.push("dataset");
 // dataset is a live view: attribute changes show through, and
 // dataset writes land back in the attributes.
