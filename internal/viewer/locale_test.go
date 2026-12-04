@@ -32,6 +32,22 @@ func TestPickLocalePriority(t *testing.T) {
 	}
 }
 
+func TestResolveUILocale(t *testing.T) {
+	for _, tc := range []struct {
+		env, native, want string
+	}{
+		{"", "en-US", "en-US"},
+		{"C.UTF-8", "ja-JP", "ja-JP"},
+		{"en_US.UTF-8", "ja-JP", "en_US.UTF-8"},
+		{"C.UTF-8", "", "C.UTF-8"},
+	} {
+		got := resolveUILocale(envOf(map[string]string{"LANG": tc.env}), func() string { return tc.native })
+		if got != tc.want {
+			t.Errorf("LANG=%q, display language %q: got %q, want %q", tc.env, tc.native, got, tc.want)
+		}
+	}
+}
+
 func TestUIStringsForLocale(t *testing.T) {
 	for _, loc := range []string{"ja", "ja_JP", "ja_JP.UTF-8", "JA-jp"} {
 		if got := uiStringsForLocale(loc); got != uiStringsJA {

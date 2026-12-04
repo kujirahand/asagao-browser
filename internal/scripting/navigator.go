@@ -4,6 +4,8 @@ import (
 	"os"
 	"runtime"
 	"strings"
+
+	"github.com/kujirahand/asagao-browser/internal/locale"
 )
 
 // DefaultUserAgent is the User-Agent string shared by HTTP requests and
@@ -32,7 +34,7 @@ type navigatorInfo struct {
 }
 
 func newNavigatorInfo() navigatorInfo {
-	langs := detectLanguages(os.Getenv)
+	langs := detectLanguages(os.Getenv, locale.DisplayLanguage)
 	cpus := runtime.NumCPU()
 	if cpus < 1 {
 		cpus = 1
@@ -83,9 +85,9 @@ func navigatorPlatform(goos, goarch string) string {
 }
 
 // detectLanguages converts POSIX locale variables (LC_ALL, LC_MESSAGES,
-// LANG) into a BCP 47 language list such as ["ja-JP", "ja"]. Falls back to
-// ["en-US", "en"].
-func detectLanguages(getenv func(string) string) []string {
+// LANG) into a BCP 47 language list such as ["ja-JP", "ja"]. It falls back
+// to the native display language if available, then to ["en-US", "en"].
+func detectLanguages(getenv func(string) string, displayLanguage func() string) []string {
 	var raw string
 	for _, key := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
 		if v := strings.TrimSpace(getenv(key)); v != "" {
@@ -94,6 +96,9 @@ func detectLanguages(getenv func(string) string) []string {
 		}
 	}
 	tag := parseLocaleTag(raw)
+	if tag == "" {
+		tag = displayLanguage()
+	}
 	if tag == "" {
 		return []string{"en-US", "en"}
 	}

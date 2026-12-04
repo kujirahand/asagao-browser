@@ -5,6 +5,8 @@ package viewer
 import (
 	"os"
 	"strings"
+
+	"github.com/kujirahand/asagao-browser/internal/locale"
 )
 
 // The viewer's own UI text (the popup menu and the save-result
@@ -12,8 +14,8 @@ import (
 // ja locale, English for any other set locale. With no locale
 // set at all it defaults to Japanese. Detection reads the
 // usual environment variables — LANGUAGE (first entry), then
-// LC_ALL, LC_MESSAGES and LANG — so it follows the environment
-// the process was launched with.
+// LC_ALL, LC_MESSAGES and LANG — and falls back to the user's
+// display language on Windows if no language is specified.
 
 type uiStrings struct {
 	Bookmarks                                                       string
@@ -69,7 +71,18 @@ var uiStringsEN = uiStrings{
 var uiText = currentUIStrings()
 
 func currentUIStrings() uiStrings {
-	return uiStringsForLocale(pickLocale(os.Getenv))
+	return uiStringsForLocale(resolveUILocale(os.Getenv, locale.DisplayLanguage))
+}
+
+func resolveUILocale(getenv func(string) string, displayLanguage func() string) string {
+	loc := pickLocale(getenv)
+	switch strings.ToUpper(strings.SplitN(loc, ".", 2)[0]) {
+	case "", "C", "POSIX":
+		if native := displayLanguage(); native != "" {
+			return native
+		}
+	}
+	return loc
 }
 
 // pickLocale returns the first set locale variable, in the
