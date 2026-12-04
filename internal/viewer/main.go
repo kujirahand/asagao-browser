@@ -184,6 +184,12 @@ func loadRequestWithSource(loc string, req *netload.Request, mode netload.CacheM
 			return lp
 		}
 		path = nd.Path
+		if nd.StatusCode >= 400 {
+			// An error page rendered anyway (Issue #304): say so in
+			// the log, the page itself is shown as delivered (or as
+			// the generated status page for an empty body).
+			fmt.Printf("HTTP STATUS %d %s\n", nd.StatusCode, nd.Base)
+		}
 		lp.base = nd.Base
 		lp.docBase = nd.DocBase
 		lp.loc = nd.Base.String()
