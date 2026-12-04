@@ -32,6 +32,10 @@ Working:
 - Vector rendering: text is drawn from glyph outlines, so pages stay
   crisp at any window size
 - Mouse-wheel scrolling
+- Drag to select page text and copy it as plain text with Ctrl+C or Cmd+C.
+  Double-click to select a word, triple-click to select a line, or press
+  Ctrl+A or Cmd+A to select the page text. Drag near the viewport edge to
+  scroll while selecting. Press Esc or click a blank area to clear the selection.
 - Clickable links: links navigate to the target page (local or web),
   in-page `#fragment` links jump to their target, and Alt+Left goes
   back in history
@@ -48,12 +52,18 @@ Working:
   Storage (`localStorage` persists per origin; `sessionStorage`
   lasts for the run), plus the basic Web Crypto surface
   (`getRandomValues`, `randomUUID`, `subtle.digest`)
-- A toolbar: a "←" back button, a URL field (Enter navigates; a bare
-  host name gets https://), and a "≡" popup menu (Back, Reload, Copy
-  URL, Save Page as PDF, Save Page as PNG). The window title shows the
-  page's `<title>` or the result of a save. Each export creates a new
-  folder in `~/Downloads` and saves the current document as one PDF
-  or one PNG per A4 page.
+- A toolbar: a "←" back button, a "↻" reload button, a URL field (Enter
+  navigates; a bare host name gets https://), a "☆/★" bookmark button,
+  and a "≡" popup menu (Bookmarks, History > Show History / Back /
+  Forward / Reload Page, Settings, Save > Save as PDF / Save as PNG /
+  Save as Text, Debug > View Page Source / Console). The window title shows the page's
+  `<title>` or the result of a save. Each export creates a new folder
+  in `~/Downloads` and saves the current document as one PDF, one PNG
+  per A4 page, or plain text (`page.txt`).
+- Debug > Console shows recent JavaScript messages and errors from the current
+  page, including those produced before the console opened. Enter JavaScript
+  and press Enter or click Run to execute it in the current page and see its
+  result.
 - Japanese text rendering, and Japanese IME input verified with Gio's
   Editor widget (used by the address bar and forms)
 
@@ -250,6 +260,46 @@ driver.quit();
   `-profile dir` keeps them in a directory instead.
 - The full API list is in [docs/driver.md](docs/driver.md).
   Runnable samples are in `examples/drive/`.
+
+## Driving the browser from Selenium (gao serve)
+
+`gao serve` runs an HTTP server speaking a subset of the W3C
+WebDriver protocol, so the stock Selenium clients can drive a
+headless asagao tab remotely — no custom client code needed
+(Issue #287, stage 2):
+
+```sh
+gao serve   # binds 127.0.0.1:9515 and prints an access token to stderr
+```
+
+```python
+# Python selenium, pointed at gao serve (the token travels in the
+# /wd/<token> path prefix, since Selenium cannot add headers)
+from selenium import webdriver
+from selenium.webdriver.common.by import By
+
+options = webdriver.ChromeOptions()
+driver = webdriver.Remote(
+    command_executor="http://127.0.0.1:9515/wd/<token>", options=options)
+driver.get("https://example.test/login")
+driver.find_element(By.NAME, "user").send_keys("alice")
+driver.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
+print(driver.title)
+driver.quit()
+```
+
+- Verified end to end with the real clients — selenium-webdriver
+  for Node.js and Python's selenium — both running a login
+  scenario (type into a form, submit, land on the next page).
+- Covered: sessions, navigation, finding and operating elements,
+  synchronous `executeScript`, screenshots, page source, timeouts
+  and cookies. Not covered: XPath, `switchTo` (alerts, frames,
+  windows) and asynchronous script execution.
+- Localhost only by default (`-allow-remote`, with a warning,
+  binds elsewhere). Every request needs the token, the session
+  count is one, and element references go stale after a page
+  load, as in Selenium. Details are in
+  [docs/driver.md](docs/driver.md).
 
 ## How it works
 

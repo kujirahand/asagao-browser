@@ -221,5 +221,6 @@ asagao query "a" -format html -o links.html https://api.aoikujira.com/ip/
 - 公開前にページをチェックする: `asagao lint` はアサガオで正しく表示できない点を報告し、ルール設定ファイルで CI を落とす指摘を調整できます。リファレンスの [Lint](reference-ja.md#lintasagao-lint) をご覧ください。
 - 見た目を変える: `<style>` 要素の中身を編集します。使える HTML 要素と CSS は [reference-ja.md](reference-ja.md) に一覧があります。
 - PDF で改ページする: 次のページを始めたい場所に `<page-break></page-break>` を置きます（例: `<p>Page 1</p><page-break></page-break><p>Page 2</p>`）。先頭・末尾・連続した `<page-break>` は空白ページを作りません。
+- プログラムからブラウザを操作する: 自分の JavaScript を実行する [`gao run`](driver-ja.md) か、既存の Selenium クライアント（Python / Node.js）から [`gao serve`](selenium-webdriver-ja.md) でアサガオを操作できます。
 - Go のプログラムから使う: [ライブラリガイド](library-ja.md) をご覧ください。
 - [examples/](../examples/) には日本語と英語の HTML / Markdown サンプルがあります。

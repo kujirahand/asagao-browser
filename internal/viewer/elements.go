@@ -36,8 +36,10 @@ import (
 // elemArea is the pointer target of one page. tag is its own
 // address, used as the Gio event tag.
 type elemArea struct {
-	page int
-	tag  int
+	page   int
+	tag    int
+	scale  float32
+	origin int
 }
 
 // pressState remembers where the current press started, so the
@@ -63,7 +65,7 @@ func (st *browserState) buildElemAreas(doc *giobackend.Document) []*elemArea {
 	}
 	out := make([]*elemArea, len(doc.Pages))
 	for i := range doc.Pages {
-		out[i] = &elemArea{page: i}
+		out[i] = &elemArea{page: i, scale: 1}
 	}
 	return out
 }
@@ -109,17 +111,13 @@ func (st *browserState) dedicatedClick(n *dom.Node) bool {
 }
 
 // hitBox returns the element box on page that a point (x, y)
-// hits. ElementBoxes lists boxes in document order, and document
-// order is the base of the CSS painting order: a descendant
-// paints above its ancestors and a later sibling above an earlier
-// one, so the *last* box containing the point is the topmost
-// element there. (The earlier smallest-area rule picked the
-// elements *under* a full-size overlay, because the overlay's box
-// is the largest.) Stacking contexts, z-index and positioned
-// elements can deviate from document order; the boxes carry no
-// style information to resolve those, and visibility:hidden /
-// pointer-events:none elements are not excluded for the same
-// reason.
+// hits. ElementBoxes lists boxes in paint order (z-index layers,
+// then document order within each layer), so the *last* box
+// containing the point is the topmost element there. (The earlier
+// smallest-area rule picked the elements *under* a full-size
+// overlay, because the overlay's box is the largest.)
+// visibility:hidden and pointer-events:none elements are not
+// excluded because ElementBox carries no style information.
 func hitBox(boxes []giobackend.ElementBox, page int, x, y float64) *giobackend.ElementBox {
 	var best *giobackend.ElementBox
 	for i := range boxes {
@@ -153,7 +151,8 @@ func focusableAncestor(n *dom.Node) *dom.Node {
 // pollElements processes the page pointer areas: presses and
 // releases become mousedown / mouseup / click dispatches.
 func (st *browserState) pollElements(gtx layout.Context) {
-	if st.page.parsed == nil || st.page.doc == nil {
+	st.selectionReleases = st.selectionReleases[:0]
+	if st.page.parsed == nil || st.page.doc == nil || st.currentDialog() != nil {
 		return
 	}
 	sess := st.page.parsed.Session
@@ -161,7 +160,7 @@ func (st *browserState) pollElements(gtx layout.Context) {
 		for {
 			ev, ok := gtx.Event(pointer.Filter{
 				Target: &a.tag,
-				Kinds:  pointer.Press | pointer.Release | pointer.Cancel,
+				Kinds:  pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel,
 			})
 			if !ok {
 				break
@@ -176,8 +175,12 @@ func (st *browserState) pollElements(gtx layout.Context) {
 				if pe.Source == pointer.Mouse && pe.Buttons != 0 && !pe.Buttons.Contain(pointer.ButtonPrimary) {
 					continue
 				}
-				box := hitBox(st.elemBoxes, a.page, x, y)
+				st.selection = textSelection{}
+				box := st.hitBoxPinned(a.page, x, y)
 				if box == nil {
+					if pe.Source == pointer.Mouse {
+						st.startTextSelection(a, pe)
+					}
 					continue
 				}
 				target := box.Node
@@ -197,19 +200,34 @@ func (st *browserState) pollElements(gtx layout.Context) {
 				}
 				if !prevented {
 					st.moveScriptFocus(focusableAncestor(target))
+					if pe.Source == pointer.Mouse {
+						st.startTextSelection(a, pe)
+					}
 				}
+			case pointer.Drag:
+				st.extendTextSelection(gtx, a, pe)
 			case pointer.Cancel:
+				if st.selection.held && st.selection.page == a.page {
+					st.selection.held = false
+				}
 				// A canceled pointer fires no mouseup (browsers
 				// fire pointercancel instead, which is not
 				// implemented); the press is simply dropped.
 				st.press = nil
 			case pointer.Release:
+				selected := st.extendTextSelection(gtx, a, pe)
+				if !selected && pe.Source == pointer.Mouse {
+					selected = st.finishSelectionClick(gtx, a, pe)
+				}
+				if st.selection.page == a.page && st.selection.id == pe.PointerID {
+					st.selection.held = false
+				}
 				if st.press == nil {
 					continue
 				}
 				press := st.press
 				st.press = nil
-				box := hitBox(st.elemBoxes, a.page, x, y)
+				box := st.hitBoxPinned(a.page, x, y)
 				if box == nil {
 					// Released where no element is laid out:
 					// no mouseup and no click (a browser would
@@ -224,7 +242,7 @@ func (st *browserState) pollElements(gtx layout.Context) {
 				}); ran {
 					fmt.Printf("JS MOUSEUP %s\n", target.Tag)
 				}
-				if target != press.node {
+				if selected || target != press.node {
 					continue
 				}
 				st.markActivated(target)
@@ -268,16 +286,13 @@ func (st *browserState) moveScriptFocus(n *dom.Node) {
 // registered area down, and a non-pass area blocks everything below
 // it, so the page area goes on top and PassOp lets the events fall
 // through to the dedicated targets underneath as well.
-func (st *browserState) layoutElemAreas(gtx layout.Context, page int) {
-	for _, a := range st.elemAreas {
-		if a.page != page {
-			continue
-		}
-		p := st.page.doc.Pages[page]
-		r := clip.Rect{Max: image.Pt(round(p.Width), round(p.Height))}.Push(gtx.Ops)
-		pass := pointer.PassOp{}.Push(gtx.Ops)
-		event.Op(gtx.Ops, &a.tag)
-		pass.Pop()
-		r.Pop()
-	}
+func (st *browserState) layoutElemAreas(gtx layout.Context, page int, scale float32) {
+	a := st.elemAreas[page]
+	a.scale = scale
+	p := st.page.doc.Pages[page]
+	r := clip.Rect{Max: image.Pt(round(p.Width), round(p.Height))}.Push(gtx.Ops)
+	pass := pointer.PassOp{}.Push(gtx.Ops)
+	event.Op(gtx.Ops, &a.tag)
+	pass.Pop()
+	r.Pop()
 }

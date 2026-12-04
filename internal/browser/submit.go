@@ -67,10 +67,19 @@ func SubmitRequest(doc *dom.Document, loc string, btn *dom.Node, edits *form.Edi
 // submitter (element.submit(), implicit submission with no default
 // button). The same refusals as SubmitRequest apply.
 func SubmitForm(doc *dom.Document, loc string, f *dom.Node) (netload.Request, error) {
+	return submitForm(doc, loc, f, &form.Edits{})
+}
+
+// submitForm is SubmitForm with explicit edits (the Tab passes the
+// file data chosen through the driver for file inputs).
+func submitForm(doc *dom.Document, loc string, f *dom.Node, edits *form.Edits) (netload.Request, error) {
 	if f == nil || f.Tag != "form" {
 		return netload.Request{}, fmt.Errorf("%w: not a form", ErrUnsupportedSubmit)
 	}
-	return submitBuild(doc, loc, f, nil, &form.Edits{})
+	if edits == nil {
+		edits = &form.Edits{}
+	}
+	return submitBuild(doc, loc, f, nil, edits)
 }
 
 // submitBuild is the shared tail of SubmitRequest and SubmitForm:

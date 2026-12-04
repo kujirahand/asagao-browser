@@ -134,12 +134,34 @@ func TestURLInputNotHTMLFails(t *testing.T) {
 	}
 }
 
-func TestURLInputMissingPageFails(t *testing.T) {
+// TestURLInputMissingPageRenders: a 404 page that carries a body is
+// a real document (a custom not-found page), so it converts like a
+// browser renders it (Issue #304). http.NotFoundHandler answers
+// with a plain-text body.
+func TestURLInputMissingPageRenders(t *testing.T) {
 	bin := buildCLI(t)
 	srv := httptest.NewServer(http.NotFoundHandler())
 	defer srv.Close()
 	out := filepath.Join(t.TempDir(), "out.pdf")
+	if b, err := exec.Command(bin, "-format", "pdf", "-o", out, srv.URL+"/nope.html").CombinedOutput(); err != nil {
+		t.Fatalf("expected success for a 404 page with a body: %v\n%s", err, b)
+	}
+	if _, err := os.Stat(out); err != nil {
+		t.Fatalf("output PDF not created: %v", err)
+	}
+}
+
+// TestURLInputServerErrorFails: a 5xx response is not rendered, so
+// the conversion still fails (Issue #304).
+func TestURLInputServerErrorFails(t *testing.T) {
+	bin := buildCLI(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte("<html><body>boom</body></html>"))
+	}))
+	defer srv.Close()
+	out := filepath.Join(t.TempDir(), "out.pdf")
 	if b, err := exec.Command(bin, "-format", "pdf", "-o", out, srv.URL+"/nope.html").CombinedOutput(); err == nil {
-		t.Fatalf("expected failure for a 404 page\n%s", b)
+		t.Fatalf("expected failure for a 500 page\n%s", b)
 	}
 }

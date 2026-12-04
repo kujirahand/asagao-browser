@@ -27,7 +27,7 @@ func isBookmarksLoc(loc string) bool {
 // bookmarked reports whether the displayed page is in the bookmark
 // store; the toolbar draws the star filled when it is.
 func (st *browserState) bookmarked() bool {
-	if st.page.loc == "" || st.page.loc == bookmarksPageLoc || isViewSourceLoc(st.page.loc) {
+	if st.page.loc == "" || st.page.loc == bookmarksPageLoc || isHistoryLoc(st.page.loc) || isViewSourceLoc(st.page.loc) {
 		return false
 	}
 	return bookmarkStore().Contains(st.page.loc)
@@ -38,7 +38,7 @@ func (st *browserState) bookmarked() bool {
 // management page itself cannot be bookmarked.
 func (st *browserState) toggleBookmark() {
 	loc := st.page.loc
-	if loc == "" || loc == bookmarksPageLoc || isViewSourceLoc(loc) {
+	if loc == "" || loc == bookmarksPageLoc || isHistoryLoc(loc) || isViewSourceLoc(loc) {
 		return
 	}
 	store := bookmarkStore()

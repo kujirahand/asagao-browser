@@ -5,6 +5,8 @@
 //	asagao render [flags] input   render to png / svg / text / dom / json / pdf
 //	asagao lint [flags] input...  check compatibility of HTML / CSS / SVG
 //	asagao query [flags] selector input   extract elements as JSON
+//	asagao run [flags] script.js       drive the browser from a script
+//	asagao serve [flags]               serve the WebDriver protocol
 //
 // "asagao URL|file" is a shortcut for "asagao browser URL|file".
 //
@@ -27,6 +29,7 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/cli/lintcmd"
 	"github.com/kujirahand/asagao-browser/internal/cli/querycmd"
 	"github.com/kujirahand/asagao-browser/internal/cli/runcmd"
+	"github.com/kujirahand/asagao-browser/internal/cli/servecmd"
 	"github.com/kujirahand/asagao-browser/internal/viewer"
 )
 
@@ -73,6 +76,7 @@ const (
 	actLint                  // asagao lint ...
 	actQuery                 // asagao query ...
 	actRun                   // asagao run script.js ...
+	actServe                 // asagao serve ...
 	actRender                // asagao render ...
 	actBrowser               // asagao browser ... (or the shortcut)
 	actUnknown               // unknown subcommand: usage on stderr, exit 2
@@ -92,13 +96,14 @@ commands:
   lint [flags] input...    check whether pages, stylesheets and SVG images display correctly
   query [flags] selector input   print the elements a CSS selector matches, as JSON
   run [flags] script.js [args...]   drive the browser from a JavaScript program (Selenium-style API)
+  serve [flags]              serve the W3C WebDriver protocol (remote control over HTTP)
   version                  print the version
   help                     print this help
 
 shortcut:
   asagao URL|file          same as: asagao browser URL|file
 
-run "asagao render -h", "asagao lint -h", "asagao query -h" or "asagao run -h" for the flags of a command.
+run "asagao render -h", "asagao lint -h", "asagao query -h", "asagao run -h" or "asagao serve -h" for the flags of a command.
 `
 
 // usageText is the usage template with the command name of this binary.
@@ -141,6 +146,8 @@ func route(args []string) routed {
 		return routed{act: actQuery, args: args[1:]}
 	case "run":
 		return routed{act: actRun, args: args[1:]}
+	case "serve":
+		return routed{act: actServe, args: args[1:]}
 	case "render":
 		return routed{act: actRender, args: args[1:]}
 	case "browser":
@@ -194,6 +201,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return querycmd.Run(r.args, stdout, stderr)
 	case actRun:
 		return runcmd.Run(r.args, stdout, stderr)
+	case actServe:
+		servecmd.Version = version
+		return servecmd.Run(r.args, stdout, stderr)
 	case actRender:
 		return runRender(r.args, stdout, stderr)
 	case actBrowser:

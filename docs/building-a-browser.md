@@ -114,7 +114,7 @@ F-3 is a pure package, internal/form, that builds what a browser would send when
 - Form-owner resolution (the form attribute, then the nearest ancestor form)
 - Collecting the successful controls: disabled controls, descendants of a disabled fieldset (except inside its first legend), unchecked checkboxes and radios, submit buttons that were not pressed, and controls inside a datalist are excluded. A select contributes its selected options; an image submitter contributes name.x / name.y. Finer points of the algorithm, such as the extra dirname entry and the hidden _charset_ field, are covered too
 - Encodings: GET (the query is replaced, the fragment kept), application/x-www-form-urlencoded, and text/plain. Newlines are normalized to CRLF
-- multipart/form-data was deferred at this stage and returned a dedicated error; it was implemented later, in F-8 (section 14)
+- multipart/form-data was deferred at this stage and returned a dedicated error; it was implemented later, in F-8 (section 15)
 - An Edits value (overrides for values and checked states) is provided so F-4 onward can plug the viewer's edited state in
 
 ## 9. How the work runs — implementation vs. verification, mutation testing
@@ -166,9 +166,19 @@ A page of articles or documents is mostly done once its HTML and CSS arrive. A w
 
 In other words, a web app never ended up "partly working": it either ran or it did not. Until the pieces of runtime it assumes are all in place, the score is zero, and each missing piece stopped a different app in a different place. Most web apps erroring out and not running was not so much a collection of individual bugs as a sign that this threshold had not been crossed yet.
 
-The lesson: measure web-app support not by whether a page displays, but by whether an app boots, shows its data, and reaches a state where it can actually be operated. That is why the pieces apps assume — `fetch` and `innerHTML` (Issue #92), Web Storage (Issue #62), the basic Web Crypto set (Issue #80) — were added one by one (the pieces now in place are listed in the next section, 14). Even so, the distance to everyday web apps simply working as they are is much longer than the distance to document pages becoming readable.
+The lesson: measure web-app support not by whether a page displays, but by whether an app boots, shows its data, and reaches a state where it can actually be operated. That is why the pieces apps assume — `fetch` and `innerHTML` (Issue #92), Web Storage (Issue #62), the basic Web Crypto set (Issue #80) — were added one by one (the pieces now in place are listed in section 15). Even so, the distance to everyday web apps simply working as they are is much longer than the distance to document pages becoming readable.
 
-## 14. Where things stand, and what remains
+## 14. Building the Selenium mechanism — a browser can only be tested once it can be driven automatically
+
+We built the Selenium mechanism (Issue #287). Stage 1 is `gao run script.js`, which lets a user's JavaScript drive Asagao through Selenium-style APIs such as `driver.get` / `findElement` / `click` / `sendKeys` / `wait`. Stage 2 is `gao serve`, which runs Asagao as a server speaking a subset of the W3C WebDriver protocol (`127.0.0.1:9515`, a token generated at startup is required, and only one session at a time), so the real Selenium clients for Python and Node.js can drive it. The centrepiece of the verification is that end-to-end tests with those real clients pass (PR #300). The [Selenium/WebDriver guide](selenium-webdriver.md) covers the details.
+
+With this, testing web apps can be automated. Opening a page, filling in a form, pressing a button, reading the text on the page it navigates to, and taking a screenshot can now be written as a script and repeated in exactly the same steps, as many times as needed. As the previous section said, a web app is not done when it merely displays: it has to boot, show its data, and be operable. Checking that finishing point by eye alone would mean more to check with every feature added, and a regression introduced by another change would go unnoticed.
+
+We came to understand that automation is an indispensable mechanism for building a browser. A browser is something a person looks at and operates, but for the people building one, being drivable from a program is itself part of completeness. If it can be driven, it can be tested, and if it can be tested, it can move forward without breaking.
+
+Now we can raise the level of completeness.
+
+## 15. Where things stand, and what remains
 
 Working:
 
@@ -207,15 +217,17 @@ Working:
 - Basic Web Crypto (Issue #80): `crypto.getRandomValues` (integer typed arrays only; over 65,536 bytes throws QuotaExceededError), `crypto.randomUUID`, and `crypto.subtle.digest` (SHA-1/256/384/512, returning a promise for an ArrayBuffer; the hash is computed synchronously since the data is already in memory, but promise reactions run after the current script as usual). The rest of SubtleCrypto (encryption, signing, key management) is not implemented
 - SVG images (Issue #88): `<img>` and background SVGs are sized from the SVG width/height/viewBox and rasterized with oksvg/rasterx (`internal/svgimg`), then drawn through the same path as raster images in the viewer, PNG output and PDF output (the viewer rasterizes at twice the display size so enlargements stay sharp). Opening a standalone SVG, PNG, JPEG, or GIF file or URL directly in the viewer also wraps it in a minimal HTML page and displays it as an image through the same path. Inline `<svg>` elements, filters/masks/animation and `<text>` (no fonts are given to the rasterizer) are not supported
 - innerHTML and fetch (Issue #92): `innerHTML` gets and sets — the setter parses the value as a fragment in the element's context (`dom.ParseFragment`, so a table gains its tbody wrapper), runs inserted scripts when the element is connected, and registers inserted `<style>` texts as document sheets (registered sheets are not withdrawn when innerHTML is set again). `fetch` performs the request with the session's HTTP stack and settles a Promise with a Response (status, ok, headers without Set-Cookie, and text / json / arrayBuffer bodies that can be consumed once). `setInterval` and `XMLHttpRequest`, also named by the issue, were already implemented; the package comment in scripting.go that still listed setInterval as unsupported was corrected
-- UI language follows the locale: the viewer's own text (the popup menu items and the save-result window titles) is Japanese for a ja locale and English for any other set locale, chosen at startup from LANGUAGE / LC_ALL / LC_MESSAGES / LANG (`internal/viewer/locale.go`); with no locale set it defaults to Japanese. Verified in the viewer under both en_US and ja_JP
+- UI language follows the locale: the viewer's own text (the popup menu items and the save-result window titles) is Japanese for a ja locale and English for any other set locale, chosen at startup from LANGUAGE / LC_ALL / LC_MESSAGES / LANG (`internal/viewer/locale.go`). On Windows, when no locale variable is set or the selected locale is C or POSIX, the viewer uses the Windows display language if available. With no locale set and no display language available, the viewer defaults to Japanese. The same Windows fallback applies to `navigator.language` and `navigator.languages`, which normally read LC_ALL / LC_MESSAGES / LANG
 - Flexbox (Issue #98): `display: flex` / `inline-flex` lay out as block-level flex containers (`internal/layout/flex.go`): row, row-reverse, column and column-reverse directions, wrap (row direction), gap, flex-grow/shrink/basis (no item shrinks below its min-content size; in columns these size the height when the container height is definite), justify-content, align-items/align-self with stretch, and auto margins absorbing free space. Items are blockified (their float is ignored, as the spec requires) and each is its own block formatting context, and a flex line is one pagination unit like a table row. This also fixes the float-dropping inside flex containers from Issue #83: on kujirahand.com/wiki the floated whale SVG now has text wrapping beside it instead of overwritten text. Not supported: `order`, `align-content`, wrapping in the column direction, true baseline alignment, and `inline-flex` as an atomic inline box
 - `@media` and `var()` (Issue #99): media queries are evaluated at parse time (`internal/css/media.go`); the environment is print with the page content size for PDF/PNG, screen for the viewer, and the layout kind for frame documents. Width features, `orientation`, and the range syntax `(400px <= width <= 800px)` are supported, unknown features never match, and `media` attributes are honored. Custom properties (`internal/css/vars.go`) inherit, may reference each other, and lose their value in a reference cycle; `var()` is substituted before a declaration applies, and a declaration whose substitution fails is dropped. `:root` is supported, and the cascade now starts at the document element (html)
+
+- Automation through Selenium (Issue #287, section 14): the Selenium-style driver API of `gao run` and the W3C WebDriver subset of `gao serve` (drivable from the Python and Node.js Selenium clients) make web-app testing automatable
 
 The Issue #2 plan (P0 through J-5) is complete.
 
 The binary size, measured when networking landed, was 17.4MB (12.4MB stripped, 5.1MB gzipped).
 
-## 15. Which model did what — the delegation record
+## 16. Which model did what — the delegation record
 
 This project itself is an experiment in delegating work to AI models, so who did what is part of the record. Token counts were not logged for every run, so the table records, for each step, which model implemented it and which reviewed it. One figure that is at hand: the Codex Sol review of PR #31 used 13,353 tokens, and the joint Sol review of PRs #32, #35 and #34 used 30,013.
 

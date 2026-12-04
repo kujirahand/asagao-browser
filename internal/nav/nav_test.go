@@ -117,6 +117,20 @@ func TestHistoryBackAtStart(t *testing.T) {
 	}
 }
 
+func TestHistoryEntriesCopy(t *testing.T) {
+	h := NewHistory()
+	h.Commit(Entry{URL: "https://a.example/", Title: "A"}, -1)
+	h.Commit(Entry{URL: "https://b.example/", Title: "B"}, -1)
+	got := h.Entries()
+	if len(got) != 2 || got[0].Title != "A" || got[1].Title != "B" {
+		t.Fatalf("Entries() = %+v", got)
+	}
+	got[0].Title = "mutated"
+	if orig, _ := h.At(0); orig.Title != "A" {
+		t.Fatalf("mutating Entries() slice affected history: %+v", orig)
+	}
+}
+
 func TestResolveLinkWeb(t *testing.T) {
 	base, _ := url.Parse("https://example.com/dir/page")
 	tests := []struct {

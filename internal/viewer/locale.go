@@ -5,6 +5,8 @@ package viewer
 import (
 	"os"
 	"strings"
+
+	"github.com/kujirahand/asagao-browser/internal/locale"
 )
 
 // The viewer's own UI text (the popup menu and the save-result
@@ -12,44 +14,75 @@ import (
 // ja locale, English for any other set locale. With no locale
 // set at all it defaults to Japanese. Detection reads the
 // usual environment variables — LANGUAGE (first entry), then
-// LC_ALL, LC_MESSAGES and LANG — so it follows the environment
-// the process was launched with.
+// LC_ALL, LC_MESSAGES and LANG — and falls back to the user's
+// display language on Windows if no language is specified.
 
 type uiStrings struct {
-	Back       string
-	Forward    string
-	Reload     string
-	CopyURL    string
-	SavePDF    string
-	SavePNG    string
-	Saved      string
-	SaveFailed string
-	Bookmarks  string
-	Debug      string
-	ViewSource string
+	Bookmarks                                                       string
+	History                                                         string
+	HistoryList                                                     string
+	Back                                                            string
+	Forward                                                         string
+	Reload                                                          string
+	Settings                                                        string
+	Save                                                            string
+	SavePDF                                                         string
+	SavePNG                                                         string
+	SaveText                                                        string
+	Saved                                                           string
+	SaveFailed                                                      string
+	Debug                                                           string
+	Console, ConsoleInput, ConsoleDisabled, ConsoleBusy, Run, Close string
+	ViewSource                                                      string
+	OK                                                              string
+	Cancel                                                          string
+	ClipboardRead, ClipboardAllow, ClipboardDeny, ClipboardLocal    string
 }
 
 var uiStringsJA = uiStrings{
-	Back: "戻る", Forward: "進む", Reload: "再読み込み", CopyURL: "URLをコピー",
-	SavePDF: "ページをPDFで保存", SavePNG: "ページをPNGで保存",
+	Bookmarks: "ブックマーク",
+	History:   "履歴", HistoryList: "一覧表示",
+	Back: "戻る", Forward: "進む", Reload: "ページを更新",
+	Settings: "設定",
+	Save:     "保存", SavePDF: "PDFで保存", SavePNG: "PNGで保存", SaveText: "テキストで保存",
 	Saved: "保存しました", SaveFailed: "保存に失敗しました",
-	Bookmarks: "ブックマーク管理",
-	Debug:     "デバッグ", ViewSource: "ソースコードを表示",
+	Debug: "デバッグ", ViewSource: "ソースコードを表示",
+	Console: "コンソール", ConsoleInput: "JavaScript を入力", ConsoleDisabled: "このページでは JavaScript を実行できません。",
+	ConsoleBusy: "実行中…", Run: "実行", Close: "閉じる",
+	OK: "OK", Cancel: "キャンセル",
+	ClipboardRead: "クリップボードの読み取り", ClipboardAllow: "許可", ClipboardDeny: "拒否", ClipboardLocal: "ローカルファイル",
 }
 
 var uiStringsEN = uiStrings{
-	Back: "Back", Forward: "Forward", Reload: "Reload", CopyURL: "Copy URL",
-	SavePDF: "Save Page as PDF", SavePNG: "Save Page as PNG",
+	Bookmarks: "Bookmarks",
+	History:   "History", HistoryList: "Show History",
+	Back: "Back", Forward: "Forward", Reload: "Reload Page",
+	Settings: "Settings",
+	Save:     "Save", SavePDF: "Save as PDF", SavePNG: "Save as PNG", SaveText: "Save as Text",
 	Saved: "Saved", SaveFailed: "Failed to save",
-	Bookmarks: "Manage Bookmarks",
-	Debug:     "Debug", ViewSource: "View Page Source",
+	Debug: "Debug", ViewSource: "View Page Source",
+	Console: "Console", ConsoleInput: "Enter JavaScript", ConsoleDisabled: "JavaScript is unavailable on this page.",
+	ConsoleBusy: "Running…", Run: "Run", Close: "Close",
+	OK: "OK", Cancel: "Cancel",
+	ClipboardRead: "Read clipboard", ClipboardAllow: "Allow", ClipboardDeny: "Deny", ClipboardLocal: "Local file",
 }
 
 // uiText is the UI text for this run, chosen once at startup.
 var uiText = currentUIStrings()
 
 func currentUIStrings() uiStrings {
-	return uiStringsForLocale(pickLocale(os.Getenv))
+	return uiStringsForLocale(resolveUILocale(os.Getenv, locale.DisplayLanguage))
+}
+
+func resolveUILocale(getenv func(string) string, displayLanguage func() string) string {
+	loc := pickLocale(getenv)
+	switch strings.ToUpper(strings.SplitN(loc, ".", 2)[0]) {
+	case "", "C", "POSIX":
+		if native := displayLanguage(); native != "" {
+			return native
+		}
+	}
+	return loc
 }
 
 // pickLocale returns the first set locale variable, in the

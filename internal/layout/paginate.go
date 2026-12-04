@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"github.com/kujirahand/asagao-browser/internal/css"
 	"sort"
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
@@ -64,6 +65,7 @@ func (l *layouter) paginate(bottom float64) []*Page {
 	for i := range pages {
 		pages[i] = &Page{Width: o.PageWidth, Height: o.PageHeight}
 	}
+
 	pageOf := func(y float64) int {
 		k := sort.Search(len(starts), func(i int) bool { return starts[i] > y+pageEps }) - 1
 		return max(k, 0)
@@ -77,6 +79,24 @@ func (l *layouter) paginate(bottom float64) []*Page {
 		return top, bot
 	}
 	off := func(k int) float64 { return o.MarginTop - starts[k] }
+	// Pin metadata (Issue #284) is stamped only in continuous
+	// output: paginated output already repeats fixed content per
+	// page and has no scrolling viewport to pin to. The pins are
+	// converted to page coordinates (flow + the page offset).
+	var pagePins map[*dom.Node]*Pin
+	if o.Continuous {
+		if pins := l.buildPins(); len(pins) > 0 {
+			pagePins = make(map[*dom.Node]*Pin, len(pins))
+			for n, pin := range pins {
+				cp := *pin
+				cp.Y += off(0)
+				cp.VY += off(0)
+				cp.CBY += off(0)
+				pagePins[n] = &cp
+				pages[0].Pins = append(pages[0].Pins, &cp)
+			}
+		}
+	}
 
 	// position:fixed content repeats on every page: duplicate its
 	// primitives once per extra page, shifted to that page's start.
@@ -117,6 +137,7 @@ func (l *layouter) paginate(bottom float64) []*Page {
 		if from == nil {
 			from = p.node
 		}
+		pin := primPin(pagePins, &p)
 		var src ItemSource
 		switch p.kind {
 		case pFill, pRoundStroke, pHLine, pVLine, pText, pImage, pBgImage, pGradient:
@@ -143,13 +164,13 @@ func (l *layouter) paginate(bottom float64) []*Page {
 		switch p.kind {
 		case pLink:
 			k := pageOf(p.y)
-			pages[k].Links = append(pages[k].Links, Link{Href: p.text, X: p.x, Y: p.y + off(k), W: p.w, H: p.h, Node: p.node})
+			pages[k].Links = append(pages[k].Links, Link{Href: p.text, X: p.x, Y: p.y + off(k), W: p.w, H: p.h, Node: p.node, Pin: pin})
 		case pLabel:
 			k := pageOf(p.y)
-			pages[k].Labels = append(pages[k].Labels, Link{X: p.x, Y: p.y + off(k), W: p.w, H: p.h, Node: p.node})
+			pages[k].Labels = append(pages[k].Labels, Link{X: p.x, Y: p.y + off(k), W: p.w, H: p.h, Node: p.node, Pin: pin})
 		case pControl:
 			k := pageOf(p.y)
-			pages[k].Controls = append(pages[k].Controls, Control{Node: p.node, Kind: p.text, X: p.x, Y: p.y + off(k), W: p.w, H: p.h, FontSize: p.fs, Baseline: p.base})
+			pages[k].Controls = append(pages[k].Controls, Control{Node: p.node, Kind: p.text, X: p.x, Y: p.y + off(k), W: p.w, H: p.h, FontSize: p.fs, Baseline: p.base, Pin: pin})
 		case pTarget:
 			k := pageOf(p.w)
 			pages[k].Targets = append(pages[k].Targets, Target{ID: p.id, Title: p.text, Level: p.level, X: p.x, Y: max(p.y, starts[k]) + off(k)})
@@ -157,33 +178,40 @@ func (l *layouter) paginate(bottom float64) []*Page {
 			for k := pageOf(p.y); k <= pageOf(p.y+p.h-pageEps); k++ {
 				if top, bot := span(k, p.y, p.h); bot-top > pageEps {
 					c := p.color
-					pages[k].Items = append(pages[k].Items, RectItem{X: p.x, Y: top + off(k), W: p.w, H: bot - top, Fill: &c, RadiusX: p.rx, RadiusY: p.ry, Control: p.node, Source: src})
+					pages[k].Items = append(pages[k].Items, RectItem{X: p.x, Y: top + off(k), W: p.w, H: bot - top, Fill: &c, RadiusX: p.rx, RadiusY: p.ry, Control: p.node, Pin: pin, Source: src})
 				}
 			}
 		case pRoundStroke:
 			for k := pageOf(p.y); k <= pageOf(p.y+p.h-pageEps); k++ {
 				if top, bot := span(k, p.y, p.h); bot-top > pageEps {
 					c := p.color
-					pages[k].Items = append(pages[k].Items, RectItem{X: p.x, Y: top + off(k), W: p.w, H: bot - top, Stroke: &c, LineWidth: p.lw, RadiusX: p.rx, RadiusY: p.ry, Source: src})
+					pages[k].Items = append(pages[k].Items, RectItem{X: p.x, Y: top + off(k), W: p.w, H: bot - top, Stroke: &c, LineWidth: p.lw, RadiusX: p.rx, RadiusY: p.ry, Pin: pin, Source: src})
 				}
 			}
 		case pHLine:
 			k := pageOf(p.y)
 			y := p.y + off(k)
-			pages[k].Items = append(pages[k].Items, LineItem{X1: p.x, Y1: y, X2: p.x + p.w, Y2: y, LineWidth: p.lw, Color: p.color, Style: p.style, Source: src})
+			pages[k].Items = append(pages[k].Items, LineItem{X1: p.x, Y1: y, X2: p.x + p.w, Y2: y, LineWidth: p.lw, Color: p.color, Style: p.style, Pin: pin, Source: src})
 		case pVLine:
 			for k := pageOf(p.y); k <= pageOf(p.y+p.h-pageEps); k++ {
 				if top, bot := span(k, p.y, p.h); bot-top > pageEps {
-					pages[k].Items = append(pages[k].Items, LineItem{X1: p.x, Y1: top + off(k), X2: p.x, Y2: bot + off(k), LineWidth: p.lw, Color: p.color, Style: p.style, Source: src})
+					pages[k].Items = append(pages[k].Items, LineItem{X1: p.x, Y1: top + off(k), X2: p.x, Y2: bot + off(k), LineWidth: p.lw, Color: p.color, Style: p.style, Pin: pin, Source: src})
 				}
 			}
 		case pText:
 			k := pageOf(p.y)
+			var unselectable bool
+			var selection css.SelectionStyle
+			if p.from != nil {
+				style := l.styles.Style(p.from)
+				unselectable, selection = style.UserSelect == "none", style.Selection
+			}
 			pages[k].Items = append(pages[k].Items, TextItem{Text: p.text, X: p.x, Y: p.y + off(k), Size: p.size,
-				Bold: p.bold, Italic: p.italic, Face: p.face, Color: p.color, Underline: p.underline, LineThrough: p.strike, Control: p.node, Source: src})
+				Unselectable: unselectable, Selection: selection,
+				Bold: p.bold, Italic: p.italic, Face: p.face, Color: p.color, Underline: p.underline, LineThrough: p.strike, Control: p.node, Pin: pin, Source: src})
 		case pImage:
 			k := pageOf(p.y)
-			pages[k].Items = append(pages[k].Items, ImageItem{Src: p.src, Dir: p.dir, X: p.x, Y: p.y + off(k), W: p.w, H: p.h, Source: src})
+			pages[k].Items = append(pages[k].Items, ImageItem{Src: p.src, Dir: p.dir, X: p.x, Y: p.y + off(k), W: p.w, H: p.h, Pin: pin, Source: src})
 		case pBgImage:
 			for k := pageOf(p.y); k <= pageOf(p.y+p.h-pageEps); k++ {
 				if top, bot := span(k, p.y, p.h); bot-top > pageEps {
@@ -194,7 +222,7 @@ func (l *layouter) paginate(bottom float64) []*Page {
 						OriginX: p.ox, OriginY: p.oy + off(k),
 						TileW: p.tw, TileH: p.th,
 						RepeatX: p.repX, RepeatY: p.repY,
-						Source: src,
+						Pin: pin, Source: src,
 					})
 				}
 			}
@@ -209,6 +237,7 @@ func (l *layouter) paginate(bottom float64) []*Page {
 						Stops: p.stops, Source: src,
 						Kind: p.gkind, CX: p.gcx, CY: p.gcy, RX: p.grx, RY: p.gry,
 						From: p.gfrom, Repeat: p.grepeat,
+						Pin: pin,
 					})
 				}
 			}
@@ -216,11 +245,15 @@ func (l *layouter) paginate(bottom float64) []*Page {
 			// The frame is never split: it goes whole on the page of its top.
 			k := pageOf(p.y)
 			y := p.y + off(k)
-			pages[k].Items = append(pages[k].Items, ClipItem{X: p.x, Y: y, W: p.w, H: p.h})
+			pages[k].Items = append(pages[k].Items, ClipItem{X: p.x, Y: y, W: p.w, H: p.h, Pin: pin})
 			for _, it := range p.items {
-				pages[k].Items = append(pages[k].Items, translate(it, p.x, y))
+				// The frame's content moves with the frame: when
+				// the frame element itself is pinned, its content
+				// takes the frame's pin (translate dropped any
+				// pin of the frame document itself).
+				pages[k].Items = append(pages[k].Items, setItemPin(translate(it, p.x, y), pin))
 			}
-			pages[k].Items = append(pages[k].Items, ClipItem{End: true})
+			pages[k].Items = append(pages[k].Items, ClipItem{End: true, Pin: pin})
 		}
 	}
 	// Drop pages that carry no content of their own. An empty page-break

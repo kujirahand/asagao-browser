@@ -285,40 +285,77 @@ func parseNumber(s string) (float64, bool) {
 	return v, true
 }
 
-// translate moves an item by (dx, dy).
+// setItemPin returns the item with its Pin replaced. Frame content
+// takes the frame element's own pin (see translate).
+func setItemPin(it Item, pin *Pin) Item {
+	switch it := it.(type) {
+	case TextItem:
+		it.Pin = pin
+		return it
+	case RectItem:
+		it.Pin = pin
+		return it
+	case LineItem:
+		it.Pin = pin
+		return it
+	case ImageItem:
+		it.Pin = pin
+		return it
+	case BackgroundImageItem:
+		it.Pin = pin
+		return it
+	case GradientItem:
+		it.Pin = pin
+		return it
+	case ClipItem:
+		it.Pin = pin
+		return it
+	}
+	return it
+}
+
+// translate moves an item by (dx, dy). A frame's content scrolls
+// with the frame, so any Pin of the frame document is dropped.
 func translate(it Item, dx, dy float64) Item {
 	switch it := it.(type) {
 	case TextItem:
+		it.Pin = nil
 		it.X += dx
 		it.Y += dy
 		return it
 	case RectItem:
+		it.Pin = nil
 		it.X += dx
 		it.Y += dy
 		return it
 	case LineItem:
+		it.Pin = nil
 		it.X1 += dx
 		it.X2 += dx
 		it.Y1 += dy
 		it.Y2 += dy
 		return it
 	case ImageItem:
+		it.Pin = nil
 		it.X += dx
 		it.Y += dy
 		return it
 	case BackgroundImageItem:
+		it.Pin = nil
 		it.X += dx
 		it.Y += dy
 		it.OriginX += dx
 		it.OriginY += dy
 		return it
 	case GradientItem:
+		it.Pin = nil
 		it.X += dx
 		it.Y += dy
 		it.GradX += dx
 		it.GradY += dy
 		return it
 	case ClipItem:
+		it.Pin = nil
 		it.X += dx
 		it.Y += dy
 		return it

@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -27,8 +26,6 @@ import (
 	"gioui.org/app"
 	"gioui.org/f32"
 	"gioui.org/gesture"
-	"gioui.org/io/clipboard"
-	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
@@ -119,6 +116,8 @@ type loadedPage struct {
 	goIndex    int    // history index to adopt on success; -1 pushes a new entry
 	replace    bool   // script-driven replace navigation (location.replace / reload): swap the current entry
 	err        error
+
+	consoleLogs *consoleLog
 }
 
 // loadLocation loads loc (an http/https URL or a file path) into a
@@ -127,16 +126,30 @@ func loadLocation(loc, frag string, goIndex int) loadedPage {
 	return loadRequest(loc, nil, netload.CacheDefault, frag, goIndex)
 }
 
+type loadOptions struct {
+	req             *netload.Request
+	mode            netload.CacheMode
+	frag            string
+	goIndex         int
+	preloadedSource *string
+	historyEntries  []nav.Entry
+	historyIndex    int
+}
+
 // loadRequest is loadLocation with an optional request for http(s) pages
 // (a form submission). A nil req means a plain GET of loc. mode applies to
 // every request of the load, the page and its subresources.
 func loadRequest(loc string, req *netload.Request, mode netload.CacheMode, frag string, goIndex int) loadedPage {
-	return loadRequestWithSource(loc, req, mode, frag, goIndex, nil)
+	return loadWithOptions(loc, loadOptions{req: req, mode: mode, frag: frag, goIndex: goIndex, historyIndex: -1})
 }
 
 func loadRequestWithSource(loc string, req *netload.Request, mode netload.CacheMode, frag string, goIndex int, preloadedSource *string) loadedPage {
-	lp := loadedPage{loc: loc, frag: frag, goIndex: goIndex}
-	if frag == "" && (strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://")) {
+	return loadWithOptions(loc, loadOptions{req: req, mode: mode, frag: frag, goIndex: goIndex, preloadedSource: preloadedSource, historyIndex: -1})
+}
+
+func loadWithOptions(loc string, opt loadOptions) loadedPage {
+	lp := loadedPage{loc: loc, frag: opt.frag, goIndex: opt.goIndex}
+	if lp.frag == "" && (strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://")) {
 		if i := strings.Index(loc, "#"); i >= 0 {
 			lp.frag = loc[i+1:]
 			loc = loc[:i]
@@ -148,7 +161,7 @@ func loadRequestWithSource(loc string, req *netload.Request, mode netload.CacheM
 	runJS := true
 	if isViewSourceLoc(loc) {
 		target := viewSourceTarget(loc)
-		p, pageURL, cleanup, err := prepareSourcePage(target, preloadedSource, mode)
+		p, pageURL, cleanup, err := prepareSourcePage(target, opt.preloadedSource, opt.mode)
 		if err != nil {
 			lp.err = err
 			return lp
@@ -158,8 +171,23 @@ func loadRequestWithSource(loc string, req *netload.Request, mode netload.CacheM
 		lp.loc = viewSourcePrefix + target
 		lp.cleanup = cleanup
 		runJS = false
+	} else if isHistoryLoc(loc) {
+		p, pageURL, cleanup, err := prepareHistoryPage(opt.historyEntries, opt.historyIndex)
+		if err != nil {
+			lp.err = err
+			return lp
+		}
+		path = p
+		internalPageURL = pageURL
+		lp.loc = historyPageLoc
+		lp.cleanup = cleanup
+		runJS = false
+		if src, ok, err := readLocalSource(p); err == nil && ok {
+			lp.source = src
+			lp.hasSource = true
+		}
 	} else if isBookmarksLoc(loc) {
-		p, pageURL, cleanup, err := prepareBookmarksPage(loc, req != nil)
+		p, pageURL, cleanup, err := prepareBookmarksPage(loc, opt.req != nil)
 		if err != nil {
 			lp.err = err
 			return lp
@@ -174,16 +202,22 @@ func loadRequestWithSource(loc string, req *netload.Request, mode netload.CacheM
 		}
 	} else if strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://") {
 		r := netload.Request{URL: loc}
-		if req != nil {
-			r = *req
+		if opt.req != nil {
+			r = *opt.req
 		}
-		r.Cache = mode
+		r.Cache = opt.mode
 		nd, err := loader.Load(context.Background(), r)
 		if err != nil {
 			lp.err = err
 			return lp
 		}
 		path = nd.Path
+		if nd.StatusCode >= 400 {
+			// An error page rendered anyway (Issue #304): say so in
+			// the log, the page itself is shown as delivered (or as
+			// the generated status page for an empty body).
+			fmt.Printf("HTTP STATUS %d %s\n", nd.StatusCode, nd.Base)
+		}
 		lp.base = nd.Base
 		lp.docBase = nd.DocBase
 		lp.loc = nd.Base.String()
@@ -216,7 +250,12 @@ func loadRequestWithSource(loc string, req *netload.Request, mode netload.CacheM
 		u.Fragment, u.RawFragment = lp.frag, ""
 		pageURL = &u
 	}
-	parsed, err := giobackend.ParseFileAtJS(path, pageURL, runJS)
+	var onLog func(string, string)
+	if runJS && scripting.New().Enabled() {
+		lp.consoleLogs = new(consoleLog)
+		onLog = lp.consoleLogs.add
+	}
+	parsed, err := giobackend.ParseFileAtWithJSLog(path, pageURL, runJS, onLog)
 	if err != nil {
 		if lp.cleanup != nil {
 			lp.cleanup()
@@ -396,8 +435,12 @@ func (g *navLoopGuard) allow(now time.Time) bool {
 // browserState is the mutable display state: the current page plus
 // navigation history.
 type browserState struct {
+	clipboard       pageClipboard
 	page            loadedPage
 	byPage          map[int][]*linkClick
+	pinViews        []pinView
+	pinDoc          *giobackend.Document
+	pinMaps         []map[*dom.Node]*hlayout.Pin
 	hist            *nav.History
 	loading         bool
 	widgets         []*controlWidget
@@ -418,18 +461,20 @@ type browserState struct {
 	// Generic element pointer input (Issue #286): one pass-through
 	// pointer area per page, the element boxes to hit-test against,
 	// the press in progress, and the element keyboard input goes to.
-	elemAreas   []*elemArea
-	elemBoxes   []giobackend.ElementBox
-	press       *pressState
-	focusNode   *dom.Node
-	keyTag      int
-	jobsLaidOut int64
-	selects     []*selectWidget
-	open        *selectWidget // ドロップダウンが開いている select。無ければ nil
-	rows        []*optionRow  // 開いているドロップダウンの行
-	dismiss     *gesture.Click
-	toolbar     *toolbarState
-	scriptNavMu sync.Mutex
+	selection         textSelection
+	selectionReleases []selectionRelease
+	selectionClick    selectionClick
+	elemAreas         []*elemArea
+	elemBoxes         []giobackend.ElementBox
+	press             *pressState
+	focusNode         *dom.Node
+	jobsLaidOut       int64
+	selects           []*selectWidget
+	open              *selectWidget // ドロップダウンが開いている select。無ければ nil
+	rows              []*optionRow  // 開いているドロップダウンの行
+	dismiss           *gesture.Click
+	toolbar           *toolbarState
+	scriptNavMu       sync.Mutex
 	// scriptNavReq is the latest navigation requested by a page script.
 	// A newer request supersedes an older one that has not run yet, as
 	// in a browser; it is consumed by the frame loop when no load is in
@@ -444,6 +489,12 @@ type browserState struct {
 
 	sameDocMu    sync.Mutex
 	sameDocQueue []sameDocReq
+
+	// 表示中の JavaScript ダイアログ (Issue #308)。JS スレッドが
+	// showDialog で登録し、フレーム側が layoutDialog で応答する。
+	dialogMu       sync.Mutex
+	dialog         *dialogState
+	dialogAnswered bool // 直近のフレームでダイアログに応答したか
 
 	fragScroll    string
 	hasFragScroll bool
@@ -541,7 +592,11 @@ func pageTitle(lp loadedPage) string {
 }
 
 func (st *browserState) apply(lp loadedPage) {
+	st.clipboard.resetPage()
 	// Leaving a page discards its session: pending timers never fire.
+	// A dialog still open on the old page is dismissed first, so the
+	// script thread blocked in it can finish and let Close proceed.
+	st.cancelDialog()
 	if st.page.parsed != nil && st.page.parsed != lp.parsed {
 		st.page.parsed.Session.Close()
 	}
@@ -558,6 +613,7 @@ func (st *browserState) apply(lp loadedPage) {
 	st.curDoc = seq
 	if lp.parsed != nil {
 		p := lp.parsed
+		st.clipboard.bind(p.Session)
 		p.Session.SetOnJobDone(func() {
 			select {
 			case jsCh <- p:
@@ -573,6 +629,9 @@ func (st *browserState) apply(lp loadedPage) {
 				winRef.Invalidate()
 			}
 		})
+		p.Session.SetDialogHandler(scripting.DialogHandlerFunc(func(req scripting.DialogRequest) (string, bool) {
+			return st.showDialog(req, gen)
+		}))
 		p.Session.SetOnSameDocNavigate(func(ev scripting.SameDocNavigation) {
 			st.offerSameDoc(sameDocReq{ev: ev, gen: gen, doc: seq})
 			if winRef != nil {
@@ -586,13 +645,14 @@ func (st *browserState) apply(lp loadedPage) {
 	// 履歴は、読み込みが成功したここで初めて確定する。
 	// 失敗したら表示中のページとインデックスはそのまま残る。
 	st.displayURL = displayLoc(lp.loc, lp.frag)
+	title := pageTitle(lp)
 	if lp.replace {
-		st.hist.CommitReplace(nav.Entry{URL: lp.loc, Frag: lp.frag, Doc: seq})
+		st.hist.CommitReplace(nav.Entry{URL: lp.loc, Title: title, Frag: lp.frag, Doc: seq})
 	} else if lp.goIndex >= 0 {
 		st.hist.Commit(nav.Entry{}, lp.goIndex)
 		st.hist.Retag(lp.goIndex, seq)
 	} else {
-		st.hist.Commit(nav.Entry{URL: lp.loc, Frag: lp.frag, Doc: seq}, -1)
+		st.hist.Commit(nav.Entry{URL: lp.loc, Title: title, Frag: lp.frag, Doc: seq}, -1)
 	}
 	if st.toolbar != nil && st.toolbar.urlEd.Text() != st.displayURL {
 		st.toolbar.urlEd.SetText(st.displayURL)
@@ -617,9 +677,9 @@ func (st *browserState) applySameDoc(req sameDocReq) {
 			return
 		}
 	case req.ev.Replace:
-		st.hist.CommitReplace(nav.Entry{URL: loc, Frag: frag, Doc: st.curDoc})
+		st.hist.CommitReplace(nav.Entry{URL: loc, Title: pageTitle(st.page), Frag: frag, Doc: st.curDoc})
 	default:
-		st.hist.Commit(nav.Entry{URL: loc, Frag: frag, Doc: st.curDoc}, -1)
+		st.hist.Commit(nav.Entry{URL: loc, Title: pageTitle(st.page), Frag: frag, Doc: st.curDoc}, -1)
 	}
 	st.displayURL = displayLoc(loc, frag)
 	if st.toolbar != nil && st.toolbar.urlEd.Text() != st.displayURL {
@@ -646,6 +706,8 @@ func (st *browserState) reloadTarget() (loc, frag string, idx int, ok bool) {
 // current document. Form state (st.checks) is keyed by DOM node and is
 // not touched, so it survives a re-layout.
 func (st *browserState) rebuild() {
+	st.selectionClick = selectionClick{}
+	st.selection = textSelection{}
 	st.byPage = map[int][]*linkClick{}
 	for _, c := range st.page.clicks {
 		st.byPage[c.page] = append(st.byPage[c.page], c)
@@ -739,7 +801,7 @@ func (st *browserState) updatePage(gtx layout.Context) {
 	// control would rebuild the page mid-gesture and eat the
 	// click. The relayout happens on the first frame after the
 	// release instead.
-	if st.press != nil {
+	if st.press != nil || st.selection.held {
 		return
 	}
 	if st.page.parsed != nil && st.page.parsed.Session.DirtyJobs() != st.jobsLaidOut {
@@ -751,8 +813,12 @@ func run(w *app.Window, first loadedPage) error {
 	winRef = w
 	st := &browserState{hist: nav.NewHistory(), toolbar: newToolbar()}
 	st.apply(first)
+	console := newConsole()
 	navCh := make(chan loadedPage, 1)
 	defer func() {
+		// ダイアログ表示中にウィンドウが閉じられた場合に、応答待ちの
+		// JS スレッドを先に解放する (Session.Close が完了を待つため)。
+		st.cancelDialog()
 		if st.page.parsed != nil {
 			st.page.parsed.Session.Close()
 		}
@@ -783,8 +849,13 @@ func run(w *app.Window, first loadedPage) error {
 		st.loading = true
 		st.refresh = nil
 		fmt.Printf("NAVIGATE %q\n", loc)
+		opt := loadOptions{req: req, mode: mode, frag: frag, goIndex: goIndex, historyIndex: -1}
+		if isHistoryLoc(loc) {
+			opt.historyEntries = st.hist.Entries()
+			opt.historyIndex = st.hist.Index()
+		}
 		go func() {
-			lp := loadRequest(loc, req, mode, frag, goIndex)
+			lp := loadWithOptions(loc, opt)
 			lp.replace = replace
 			navCh <- lp
 			// 静止したウィンドウでは FrameEvent が来ないため、
@@ -883,13 +954,36 @@ func run(w *app.Window, first loadedPage) error {
 	shaper := text.NewShaper()
 	var pending *giobackend.Target
 	lastK := float32(1)
-	var keyTag int
+	pollMetaRefresh := func(gtx layout.Context) {
+		if !st.loading && st.refresh != nil {
+			now := time.Now()
+			if req := st.takeMetaRefresh(now); req != nil {
+				if st.navGuard.allow(now) {
+					mode := netload.CacheDefault
+					if req.reload {
+						mode = netload.CacheReload
+					}
+					startNavigation(req.loc, nil, mode, req.frag, -1, true)
+				}
+			} else {
+				gtx.Execute(op.InvalidateCmd{At: st.refresh.at})
+			}
+		}
+	}
 	for {
 		switch e := w.Event().(type) {
 		case app.DestroyEvent:
 			return e.Err
 		case app.FrameEvent:
 			gtx := app.NewContext(&ops, e)
+			// Evaluation may wait for a dialog on the JavaScript loop.
+			console.pollResult()
+			if console.pending != nil || (console.open && st.currentDialog() != nil) {
+				console.layout(gtx, shaper, st, w)
+				st.layoutDialog(gtx, shaper)
+				e.Frame(gtx.Ops)
+				continue
+			}
 			// JS のジョブで DOM が変わっていたら再レイアウトする。
 			// 通知は合体して失われることがあるため、終わったジョブの
 			// 数で判定する（通知は起床のきっかけにすぎない）。
@@ -897,7 +991,9 @@ func run(w *app.Window, first loadedPage) error {
 			case <-jsCh:
 			default:
 			}
-			st.updatePage(gtx)
+			if !console.open {
+				st.updatePage(gtx)
+			}
 			// スクリプトからの遷移要求を実行する。読み込み中は
 			// 要求を保持し、終わってから実行する。
 			if !st.loading {
@@ -920,6 +1016,7 @@ func run(w *app.Window, first loadedPage) error {
 					fmt.Printf("LOAD ERROR %v\n", lp.err)
 				} else {
 					st.apply(lp)
+					console.resetPage()
 					list.Position.First = 0
 					list.Position.Offset = 0
 					sb.resetDrag()
@@ -938,8 +1035,14 @@ func run(w *app.Window, first loadedPage) error {
 				}
 			default:
 			}
+			if console.open {
+				pollMetaRefresh(gtx)
+				console.layout(gtx, shaper, st, w)
+				st.layoutDialog(gtx, shaper)
+				e.Frame(gtx.Ops)
+				continue
+			}
 			// Alt+Left で履歴を戻る
-			event.Op(gtx.Ops, &keyTag)
 			for {
 				ev, ok := gtx.Event(key.Filter{Name: key.NameLeftArrow, Required: key.ModAlt})
 				if !ok {
@@ -982,8 +1085,13 @@ func run(w *app.Window, first loadedPage) error {
 					break
 				}
 				if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
+					if st.dialogEscape() {
+						continue
+					}
 					st.closeSelect()
+					st.clipboard.cancelRead()
 					st.toolbar.closeMenu()
+					st.selection = textSelection{}
 				}
 			}
 			// 通常要素へのマウス配送と、スクリプトへのキー配送
@@ -994,17 +1102,9 @@ func run(w *app.Window, first loadedPage) error {
 			// する。
 			st.frameActivated = map[*dom.Node]bool{}
 			st.pollElements(gtx)
-			st.pollKeys(gtx)
 			// リンククリック処理
 			for _, c := range st.page.clicks {
-				for {
-					ev, ok := c.click.Update(gtx.Source)
-					if !ok {
-						break
-					}
-					if ev.Kind != gesture.KindClick {
-						continue
-					}
+				for st.nextLinkClick(gtx, c) {
 					// preventDefault されてもリンクへのクリック自体は
 					// 起きているので、先に記録する（summary 内のリンクで
 					// 開閉してしまわないように）。
@@ -1025,8 +1125,7 @@ func run(w *app.Window, first loadedPage) error {
 						}
 						continue
 					}
-					linkBase, linkDir := st.page.linkTarget()
-					if loc, frag, ok := nav.ResolveLink(linkBase, linkDir, href); ok {
+					if loc, frag, ok := st.page.resolveLink(href); ok {
 						navigate(loc, frag, -1)
 					}
 				}
@@ -1057,10 +1156,24 @@ func run(w *app.Window, first loadedPage) error {
 					if !st.loading {
 						navigate(it.loc, "", -1)
 					}
-				case intentSavePDF, intentSavePNG:
+				case intentHistory:
+					if !st.loading {
+						navigate(historyPageLoc, "", -1)
+					}
+				case intentSettings:
+					dir, err := openConfigFolder()
+					if err != nil {
+						fmt.Printf("OPEN CONFIG DIR ERROR %v\n", err)
+					} else {
+						fmt.Printf("OPEN CONFIG DIR %s\n", dir)
+					}
+				case intentSavePDF, intentSavePNG, intentSaveText:
 					format := "pdf"
-					if it.kind == intentSavePNG {
+					switch it.kind {
+					case intentSavePNG:
 						format = "png"
+					case intentSaveText:
+						format = "txt"
 					}
 					dir, err := savePage(st.page.parsed, format)
 					if err != nil {
@@ -1070,20 +1183,18 @@ func run(w *app.Window, first loadedPage) error {
 						fmt.Printf("SAVED %s\n", dir)
 						w.Option(app.Title(uiText.Saved + " — " + dir))
 					}
-				case intentCopy:
-					// Copy the displayed page's location, not the text
-					// currently being edited in the URL field.
-					loc := st.displayURL
-					if loc == "" {
-						loc = st.page.loc
-					}
-					gtx.Execute(clipboard.WriteCmd{Data: io.NopCloser(strings.NewReader(loc))})
 				case intentToggleBookmark:
 					st.toggleBookmark()
 				case intentBookmarks:
 					if !st.loading {
 						navigate(bookmarksPageLoc, "", -1)
 					}
+				case intentConsole:
+					st.closeSelect()
+					st.press = nil
+					st.selection.held = false
+					console.open, console.focus = true, true
+					w.Invalidate()
 				case intentViewSource:
 					if !st.loading && st.page.loc != "" && !isViewSourceLoc(st.page.loc) {
 						src := ""
@@ -1095,6 +1206,7 @@ func run(w *app.Window, first loadedPage) error {
 				}
 			}
 			st.pollSelects(gtx)
+			st.clipboard.poll(gtx, st.loading)
 			for _, sw := range st.selects {
 				sw.vis = false
 			}
@@ -1123,20 +1235,7 @@ func run(w *app.Window, first loadedPage) error {
 				pending = nil
 			}
 			// Give user input priority over a refresh due in the same frame.
-			if !st.loading && st.refresh != nil {
-				now := time.Now()
-				if req := st.takeMetaRefresh(now); req != nil {
-					if st.navGuard.allow(now) {
-						mode := netload.CacheDefault
-						if req.reload {
-							mode = netload.CacheReload
-						}
-						startNavigation(req.loc, nil, mode, req.frag, -1, true)
-					}
-				} else {
-					gtx.Execute(op.InvalidateCmd{At: st.refresh.at})
-				}
-			}
+			pollMetaRefresh(gtx)
 			// 上部にツールバー、その下にページ一覧をずらして描く。
 			// ページ領域の四方には windowPadding の余白を空け、内容が
 			// ウィンドウの端にくっつかないようにする (Issue #58)。
@@ -1149,8 +1248,12 @@ func run(w *app.Window, first loadedPage) error {
 			viewH := fullSize.Y - barPx - padPx
 			// スクロールバーのドラッグ・クリックを list.Layout より先に反映する (Issue #139)。
 			sb.poll(gtx, doc, &list.Position, winW, viewH, barPx, fullSize)
+			st.selection.followPointer(gtx, &list.Position, winW, viewH)
+			st.pollSelectionKeys(gtx)
+			st.pollKeys(gtx)
 			off := op.Offset(image.Pt(padPx, barPx+padPx)).Push(gtx.Ops)
 			gtx.Constraints = pageAreaConstraints(winW, viewH)
+			st.updatePinViews(doc, list.Position.First, list.Position.Offset, winW, viewH)
 			controls := op.Record(gtx.Ops)
 			dims := list.Layout(gtx, len(doc.Pages), func(gtx layout.Context, i int) layout.Dimensions {
 				page := doc.Pages[i]
@@ -1162,7 +1265,7 @@ func run(w *app.Window, first loadedPage) error {
 				s := op.Affine(f32.Affine2D{}.Scale(f32.Pt(0, 0), f32.Pt(k, k))).Push(gtx.Ops)
 				listOriginY := pageOriginY(doc, list.Position.First, list.Position.Offset, i, winW)
 				for _, c := range st.byPage[i] {
-					l := c.link
+					l := st.pinShiftedLink(i, c.link)
 					r := clip.Rect{
 						Min: image.Pt(int(l.X), int(l.Y)),
 						Max: image.Pt(int(l.X+l.W+0.5), int(l.Y+l.H+0.5)),
@@ -1183,17 +1286,23 @@ func run(w *app.Window, first loadedPage) error {
 				st.layoutSelects(gtx, shaper, i, k, padPx, originY, textM)
 				// 汎用要素エリアは最後に登録する（最前面）。PassOp で
 				// 下の専用ターゲットにもイベントが届く。
-				st.layoutElemAreas(gtx, i)
+				st.layoutElemAreas(gtx, i, k)
 				s.Pop()
 				return layout.Dimensions{Size: image.Pt(winW, pageH+pageGap)}
 			})
 			controlOps := controls.Stop()
-			drawVisiblePages(gtx.Ops, doc, list.Position, dims.Size)
+			for i := list.Position.First; i < list.Position.First+list.Position.Count; i++ {
+				st.elemAreas[i].origin = pageOriginY(doc, list.Position.First, list.Position.Offset, i, winW)
+			}
+			drawVisiblePages(gtx.Ops, doc, list.Position, dims.Size, st.selection)
 			controlOps.Add(gtx.Ops)
+			st.keepSelectionTarget(gtx, list.Position, winW)
 			off.Pop()
 			sb.layout(gtx, doc, list.Position, winW, viewH, barPx, fullSize, bg)
 			st.layoutDropdown(gtx, shaper, lastK)
 			st.toolbar.layoutMenu(gtx, shaper)
+			st.clipboard.layout(gtx, fullSize, shaper, st.page.clipboardOrigin())
+			st.layoutDialog(gtx, shaper)
 			e.Frame(gtx.Ops)
 		}
 	}
@@ -1209,18 +1318,26 @@ func pageAreaConstraints(winW, viewH int) layout.Constraints {
 	return layout.Exact(image.Pt(max(winW, 0), max(viewH, 0)))
 }
 
-func drawVisiblePages(ops *op.Ops, doc *giobackend.Document, pos layout.Position, viewport image.Point) {
+func drawVisiblePages(ops *op.Ops, doc *giobackend.Document, pos layout.Position, viewport image.Point, selection textSelection) {
 	if viewport.X <= 0 || viewport.Y <= 0 {
 		return
 	}
 	defer clip.Rect{Max: viewport}.Push(ops).Pop()
 	originY := -pos.Offset
-	for _, page := range doc.Pages[pos.First : pos.First+pos.Count] {
+	for i := pos.First; i < pos.First+pos.Count; i++ {
+		page := doc.Pages[i]
 		k := float32(viewport.X) / float32(page.Width)
 		offset := op.Offset(image.Pt(0, originY)).Push(ops)
 		scale := op.Affine(f32.Affine2D{}.Scale(f32.Pt(0, 0), f32.Pt(k, k))).Push(ops)
 		minY, maxY := visibleYRange(originY, viewport.Y, k)
+		// Pinned subtrees (Issue #284): negative z-index pins paint
+		// below the band content, the rest above it. Both passes use
+		// the page transform; DrawPinned positions them from the
+		// scroll state (minY is the viewport top in page points).
+		page.DrawPinned(ops, minY, maxY-minY, true)
 		page.Draw(ops, minY, maxY)
+		selection.draw(ops, i, minY, maxY)
+		page.DrawPinned(ops, minY, maxY-minY, false)
 		scale.Pop()
 		offset.Pop()
 		originY += int(page.Height*float64(k)) + pageGap

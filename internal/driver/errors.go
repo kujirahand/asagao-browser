@@ -18,6 +18,8 @@ const (
 	JavascriptError             = "JavascriptError"
 	UnsupportedOperationError   = "UnsupportedOperationError"
 	InvalidSelectorError        = "InvalidSelectorError"
+	InvalidArgumentError        = "InvalidArgumentError"
+	InvalidCookieDomainError    = "InvalidCookieDomainError"
 	NoSuchWindowError           = "NoSuchWindowError"
 	UnknownError                = "UnknownError"
 )

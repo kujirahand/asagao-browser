@@ -27,9 +27,10 @@ func TestNavigatorPlatform(t *testing.T) {
 
 func TestDetectLanguages(t *testing.T) {
 	cases := []struct {
-		name string
-		env  map[string]string
-		want []string
+		name   string
+		env    map[string]string
+		native string
+		want   []string
 	}{
 		{
 			name: "ja_JP.UTF-8",
@@ -57,14 +58,26 @@ func TestDetectLanguages(t *testing.T) {
 			want: []string{"en-US", "en"},
 		},
 		{
-			name: "language only",
-			env:  map[string]string{"LANG": "ja"},
-			want: []string{"ja"},
+			name:   "language only",
+			env:    map[string]string{"LANG": "ja"},
+			native: "en-US",
+			want:   []string{"ja"},
+		},
+		{
+			name:   "Windows display language without environment",
+			native: "ja-JP",
+			want:   []string{"ja-JP", "ja"},
+		},
+		{
+			name:   "C locale uses Windows display language",
+			env:    map[string]string{"LANG": "C.UTF-8"},
+			native: "ja-JP",
+			want:   []string{"ja-JP", "ja"},
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := detectLanguages(func(k string) string { return tc.env[k] })
+			got := detectLanguages(func(k string) string { return tc.env[k] }, func() string { return tc.native })
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("detectLanguages() = %v, want %v", got, tc.want)
 			}

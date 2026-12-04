@@ -121,8 +121,16 @@ type layouter struct {
 	// block. absRanges records the primitive ranges the out-of-flow
 	// flushes emitted; Layout measures them at the end so continuous
 	// pages grow to cover positioned content.
+	// docRoot is the document body, for document-order numbering
+	// in buildPins.
+	docRoot   *dom.Node
 	posStack  []*posCtx
 	absRanges [][2]int
+	// boxes records the final border and content boxes of every
+	// block-level box (see boxEntry), for building the Pin metadata
+	// of position:fixed / sticky subtrees (Issue #284). Entries are
+	// appended when a box closes and shifted with its primitives.
+	boxes []boxEntry
 	// relStack holds the containing-block heights used to resolve
 	// percentage relative offsets (see position.go); every blockWH
 	// pushes one context for its children and finalizes it on close.
@@ -315,8 +323,24 @@ func (l *layouter) extendUnits(before int, top, bottom float64) {
 }
 
 // scratch runs f and discards everything it emitted; used for measuring.
+// boxEntry is one block-level box's final geometry in flow
+// coordinates: the border box (bx, by, bw, bh) and the content box
+// (cx, cy, cw, ch). primStart is the index of the first primitive
+// the box emitted, so relative shifts of a range containing it can
+// move the entry with its drawing.
+type boxEntry struct {
+	node      *dom.Node
+	primStart int
+	bx, by    float64
+	bw, bh    float64
+	cx, cy    float64
+	cw, ch    float64
+}
+
 func (l *layouter) scratch(f func()) {
 	np, nu, nf := len(l.prims), len(l.units), len(l.floats)
+	nb := len(l.boxes)
+	defer func() { l.boxes = l.boxes[:nb] }()
 	mk := append([]*marker(nil), l.markers...)
 	imk := l.insideMarker
 	savedAbsRanges := len(l.absRanges)
@@ -704,13 +728,30 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	// height wins (nothing clips it). A percentage height resolves
 	// against 0 — the containing block's height is not tracked — so
 	// it falls back to auto.
-	if st.Height != nil {
+	if st.Height != nil && !st.Height.HasPercent() {
 		if h := st.Height.Resolve(fs, css.RootFontSize, 0); h > 0 {
 			bottom = max(bottom, top+bm.b[css.Top]+bm.p[css.Top]+h+bm.p[css.Bottom]+bm.b[css.Bottom])
 		}
 	}
 	if heightOverride != nil && *heightOverride > bottom-top {
 		bottom = top + *heightOverride
+	}
+	// Record the final box for Pin metadata (Issue #284). The
+	// content box is what a sticky child's containing block clamps
+	// to. Relative shifts applied later move the entry with the
+	// box's primitives (see shiftPrimRange).
+	{
+		contentTop := top + bm.b[css.Top] + bm.p[css.Top]
+		if legend != nil {
+			contentTop = max(boxTop+bm.b[css.Top], top+legendH) + bm.p[css.Top]
+		}
+		contentBottom := bottom - bm.b[css.Bottom] - bm.p[css.Bottom]
+		l.boxes = append(l.boxes, boxEntry{
+			node: n, primStart: primStart,
+			bx: boxX, by: boxTop, bw: boxW, bh: bottom - boxTop,
+			cx: cx, cy: contentTop, cw: contentW,
+			ch: max(contentBottom-contentTop, 0),
+		})
 	}
 
 	rx, ry := boxRadii(l.vp, st, boxW, bottom-boxTop)
@@ -790,7 +831,7 @@ func iframeSize(vp css.Viewport, st *css.Style, cw float64) (w, h float64) {
 	if st.Width != nil {
 		w = st.Width.ResolveVP(vp, fs, css.RootFontSize, cw)
 	}
-	if st.Height != nil {
+	if st.Height != nil && !st.Height.HasPercent() {
 		h = st.Height.ResolveVP(vp, fs, css.RootFontSize, 0)
 	}
 	return max(w, 0), max(h, 0)
@@ -941,9 +982,10 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 			flushRun()
 			y = l.clearBlock(cs, y)
 			y = l.table(c, cs, x, y, cw)
-		case (c.Tag == "canvas" || c.Tag == "textarea") && isBlockLevel(cs.Display):
-			// Keep the replaced element on a line of its own.
+		case isReplacedItem(c.Tag) && isBlockLevel(cs.Display):
+			// Keep the replaced element or form control on a line of its own.
 			flushRun()
+			y = l.clearBlock(cs, y)
 			run = append(run, c)
 			flushRun()
 		case isBlockLevel(cs.Display):

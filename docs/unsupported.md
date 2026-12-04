@@ -95,7 +95,7 @@ The authoritative list of supported properties is in `internal/css/supported.go`
 
 | Category | Unsupported properties / values |
 |---|---|
-| Positioning | Scroll pinning in the viewer for `position: sticky` and `position: fixed` (both are laid out: `fixed` repeats on every page of paged output, `sticky` keeps its flow position and acts as a containing block) |
+| Positioning | Horizontal scroll pinning for `position: sticky` (`left` / `right` insets; vertical pinning for `sticky` and `fixed` in the viewer is supported, and pinning applies to block-level boxes) |
 | Unsupported `display` values | `inline-block`, `inline-table`, `grid`, `inline-grid`, `contents`, `flow-root`, `table-column`, `table-column-group`, `table-header-group`, `table-footer-group` (all treated as inline; `flex` and `inline-flex` are supported) |
 | Flexbox | `flex-flow`, `order` (the other flex properties, including the `flex` shorthand, are supported) |
 | CSS Grid | `grid`, `grid-template`, `grid-template-columns`, `grid-template-rows`, `grid-template-areas`, `grid-auto-columns`, `grid-auto-rows`, `grid-auto-flow`, `grid-column`, `grid-column-start`, `grid-column-end`, `grid-row`, `grid-row-start`, `grid-row-end`, `grid-area` |
@@ -147,14 +147,14 @@ The authoritative list of supported properties is in `internal/css/supported.go`
 
 | Category | Unsupported properties |
 |---|---|
-| Pointer, selection, and appearance | `cursor`, `pointer-events`, `user-select`, `appearance`, `touch-action` |
+| Pointer and appearance | `cursor`, `pointer-events`, `appearance`, `touch-action` |
 | Scrolling | `scroll-behavior`, `scroll-margin`, `scroll-margin-*`, `scroll-padding`, `scroll-padding-*`, `scroll-snap-type`, `scroll-snap-align`, `scroll-snap-stop`, `overscroll-behavior`, `overscroll-behavior-*`, `scrollbar-width`, `scrollbar-color`, `scrollbar-gutter` |
 
 ### Related unsupported CSS syntax and features
 
 - **Custom properties and functions**: `var()`, `calc()`, `min()`, `max()`, `clamp()`, `attr()`, `env()` and the linear, radial and conic gradients (and their `repeating-` forms) are supported; see the [reference](reference.md). Not supported: `min()`, `max()` and `clamp()` inside `calc()`, the other math functions (`round()`, `mod()`, `sin()`, ...), the `attr()` `type()` form, `env()` names other than `safe-area-inset-*` and `keyboard-inset-*`, and gradient color hints.
 - **Cascade and keywords**: `!important`, `inherit`, `initial`, `unset`, `revert` and `all` are supported. Not supported: `revert-layer`, and the reversal of `!important` declarations between `@layer` layers (important declarations follow the normal layer order).
-- **Selectors**: dynamic pseudo-classes (`:hover`, `:focus`, etc.; they never match), other unsupported pseudo-classes (`:link`, `:checked`, `:lang()`, `:host`, etc.; they never match), and pseudo-elements (`::before`, `::after`, `::placeholder`, `::backdrop`, etc.), which are parsed but never rendered: a rule that ends in one is recorded and ignored (`content` is not drawn), and `-warn` reports it. Attribute selectors, the `>`, `+`, `~` combinators, `:is()`, `:where()`, `:has()`, `:nth-child(an+b of S)` and `:nth-last-child(an+b of S)`, and the structural pseudo-classes listed in the [reference](reference.md#4-css-selectors) are supported. CSS nesting (`&`) and `:not()` with complex selectors are not.
+- **Selectors**: dynamic pseudo-classes (`:hover`, `:focus`, etc.; they never match), other unsupported pseudo-classes (`:link`, `:checked`, `:lang()`, `:host`, etc.; they never match), and other pseudo-elements (`::before`, `::after`, `::placeholder`, `::backdrop`, etc.), which are parsed but never rendered: a rule that ends in one is recorded and ignored (`content` is not drawn), and `-warn` reports it. Attribute selectors, the `>`, `+`, `~` combinators, `:is()`, `:where()`, `:has()`, `:nth-child(an+b of S)` and `:nth-last-child(an+b of S)`, and the structural pseudo-classes listed in the [reference](reference.md#4-css-selectors) are supported. CSS nesting (`&`) and `:not()` with complex selectors are not.
 - **At-rules**: `@media`, `@supports`, `@layer`, `@container`, `@scope`, `@property`, local-file `@import` and an unnamed `@page` are supported (see the [reference](reference.md#at-rules) for the approximations: `@container` is evaluated against the viewport or page, not a real container, and style queries never match; the `@scope` limit is ignored; nested layers are flattened). Parsed but without effect: `@font-face` (recorded, the font files are not loaded), `@keyframes` and `@counter-style` (no animations or custom counters), the `syntax` and `inherits` of `@property`. Not supported: remote `@import`, named `@page` rules and margin boxes (`@top-center`, etc.), `@namespace`.
 - **Colors and units**: all CSS named colors, `hsl()`, `hsla()`, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `color-mix()` (in `srgb` and `srgb-linear`), `currentColor`, `pc`, `ch`, `ex`, the viewport units (`vw`, `vh`, `vmin`, `vmax` and their `s`/`d`/`l` variants) and `cqw`/`cqh` are supported; `ch` and `ex` are approximated as 0.5em, the `s`/`d`/`l` viewport variants are identical to the plain ones, and `cqw`/`cqh` fall back to `vw`/`vh`. Not supported: `fr` (it is not a length), `vi`, `vb`, `lh`, `rlh`, `cap`, `ic`, `Q`, `color()`, `light-dark()`, relative color syntax, system colors, and `color-mix()` in other color spaces.
 
@@ -202,7 +202,7 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 | Object / API | Current status / missing behavior |
 |---|---|
 | `BroadcastChannel`, `MessageChannel`, `MessagePort` | Cross-context messaging is not implemented. |
-| Window manipulation functions | `open()`, `close()`, `postMessage()`, `alert()`, `confirm()`, `prompt()`, `print()`, `scrollTo()`, `scrollBy()`, `focus()`, `blur()` are not implemented. |
+| Window manipulation functions | `open()`, `close()`, `postMessage()`, `print()`, `scrollTo()`, `scrollBy()`, `focus()`, `blur()` are not implemented. (`alert()`, `confirm()` and `prompt()` are implemented: the browser window shows a modal dialog; headless hosts log `alert()` and answer `confirm()` with `false` and `prompt()` with `null`.) |
 
 ### Storage and caching
 
@@ -234,7 +234,7 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 
 | Object / API | Current status / missing behavior |
 |---|---|
-| `Clipboard` (`navigator.clipboard`) | Clipboard read/write API is not implemented. |
+| `Clipboard` (`navigator.clipboard`) | The GUI supports plain-text `readText()` and `writeText()` only. Clipboard items, non-text types and headless access are not supported. |
 | `Geolocation` (`navigator.geolocation`) | Geolocation API is not implemented. |
 | `Permissions` (`navigator.permissions`) | Permissions API is not implemented. |
 | `MediaDevices` (`navigator.mediaDevices`) | Camera and microphone enumeration/capture is not implemented. |

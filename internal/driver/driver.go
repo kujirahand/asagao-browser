@@ -65,12 +65,36 @@ func (d *Driver) Timeouts() (time.Duration, time.Duration, time.Duration) {
 }
 
 // Get loads url (an http(s) URL, a file: URL, or a local file path)
-// and waits for its scripts to settle.
+// and waits for its scripts to settle. When the page's scripts are
+// still running after the page load timeout, Get returns a
+// TimeoutError (Issue #305; earlier versions warned and continued).
 func (d *Driver) Get(url string) error {
+	d.tab.ResetSettleTimedOut()
 	if err := d.tab.Get(url); err != nil {
 		return err
 	}
-	return d.tab.AfterAction()
+	if d.tab.SettleTimedOut() {
+		// The load itself already spent the whole page load
+		// timeout in its settle wait; AfterAction would only wait
+		// the same timeout again (Codex Sol review).
+		return d.navResult(nil)
+	}
+	return d.navResult(d.tab.AfterAction())
+}
+
+// navResult converts the tab's settle-timeout record into a
+// TimeoutError for the navigation methods (Get, Back, Forward,
+// Refresh), matching Selenium's page load timeout behaviour. Other
+// actions (clicks, script execution) keep the warn-and-continue
+// behaviour, so they do not call this.
+func (d *Driver) navResult(err error) error {
+	if err != nil {
+		return err
+	}
+	if d.tab.SettleTimedOut() {
+		return newError(TimeoutError, "page load timed out after %v", d.pageLoad)
+	}
+	return nil
 }
 
 // CurrentURL returns the current URL.
@@ -85,28 +109,49 @@ func (d *Driver) PageSource() string { return d.tab.PageSource() }
 // Back goes back one history entry, then follows any navigation
 // the landed page's scripts request, like Get does.
 func (d *Driver) Back() error {
+	d.tab.ResetSettleTimedOut()
 	if err := d.tab.Back(); err != nil {
 		return err
 	}
-	return d.tab.AfterAction()
+	if d.tab.SettleTimedOut() {
+		// The load itself already spent the whole page load
+		// timeout in its settle wait; AfterAction would only wait
+		// the same timeout again (Codex Sol review).
+		return d.navResult(nil)
+	}
+	return d.navResult(d.tab.AfterAction())
 }
 
 // Forward goes forward one history entry, then follows any
 // script-requested navigation, like Back.
 func (d *Driver) Forward() error {
+	d.tab.ResetSettleTimedOut()
 	if err := d.tab.Forward(); err != nil {
 		return err
 	}
-	return d.tab.AfterAction()
+	if d.tab.SettleTimedOut() {
+		// The load itself already spent the whole page load
+		// timeout in its settle wait; AfterAction would only wait
+		// the same timeout again (Codex Sol review).
+		return d.navResult(nil)
+	}
+	return d.navResult(d.tab.AfterAction())
 }
 
 // Refresh reloads the current page, then follows any
 // script-requested navigation, like Back.
 func (d *Driver) Refresh() error {
+	d.tab.ResetSettleTimedOut()
 	if err := d.tab.Refresh(); err != nil {
 		return err
 	}
-	return d.tab.AfterAction()
+	if d.tab.SettleTimedOut() {
+		// The load itself already spent the whole page load
+		// timeout in its settle wait; AfterAction would only wait
+		// the same timeout again (Codex Sol review).
+		return d.navResult(nil)
+	}
+	return d.navResult(d.tab.AfterAction())
 }
 
 // Quit closes the tab.
@@ -195,33 +240,38 @@ func (d *Driver) findOnce(loc Locator, scope *Element) ([]*Element, error) {
 }
 
 // ExecuteScript runs src in the page (it may use return) with the
-// given JSON-round-trippable arguments and returns the result as a
-// Go value (nil, bool, float64, string, []any or map[string]any).
-// A page exception becomes a JavascriptError. A script-requested
-// navigation is followed before returning.
+// given arguments and returns the result as a Go value (nil, bool,
+// float64, string, []any or map[string]any). Arguments are
+// JSON-round-trippable values; an *Element among them (also nested
+// in slices and maps) is passed as the page's own element object,
+// and a script that returns an element (or an array containing
+// elements) yields *Element values back — see scriptargs.go for the
+// marker bridging. A page exception becomes a JavascriptError. A
+// script-requested navigation is followed before returning.
 func (d *Driver) ExecuteScript(src string, args ...any) (any, error) {
 	sess := d.tab.Session()
 	if sess == nil {
 		return nil, newError(NoSuchWindowError, "no page is loaded")
 	}
-	argsJSON, err := json.Marshal(args)
+	prep := &scriptPrep{d: d}
+	argsExpr, err := prep.argsExpr(args)
 	if err != nil {
-		return nil, newError(JavascriptError, "arguments are not JSON values: %v", err)
+		return nil, err
 	}
-	wrapped := "JSON.stringify((function(){\n" + src + "\n}).apply(null, " + string(argsJSON) + "))"
-	v, has, err := sess.Eval(wrapped, "executeScript")
+	defer prep.unmark()
+	v, has, err := sess.Eval(wrapScript(src, argsExpr), "executeScript")
 	if err != nil {
 		return nil, newError(JavascriptError, "%v", err)
 	}
+	var out any
+	if has && v != "" && v != "undefined" {
+		if err := json.Unmarshal([]byte(v), &out); err != nil {
+			return nil, newError(JavascriptError, "script result is not JSON: %q", v)
+		}
+		out = prep.resolveValue(out)
+	}
 	if navErr := d.tab.AfterAction(); navErr != nil {
 		return nil, navErr
-	}
-	if !has || v == "" || v == "undefined" {
-		return nil, nil
-	}
-	var out any
-	if err := json.Unmarshal([]byte(v), &out); err != nil {
-		return nil, newError(JavascriptError, "script result is not JSON: %q", v)
 	}
 	return out, nil
 }

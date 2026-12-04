@@ -68,6 +68,10 @@ type Document struct {
 	// Failed lists subresource URLs that could not be downloaded.
 	// Their references are left as-is, so they render as missing.
 	Failed []string
+	// StatusCode is the HTTP status code of the main document
+	// response (200 for a normal load, 4xx for an error page that was
+	// rendered anyway; see Load). It is 0 for non-HTTP loads.
+	StatusCode int
 	// Cleanup removes the temporary directory.
 	Cleanup func()
 }
@@ -139,6 +143,7 @@ func (ld *Loader) client() *http.Client {
 // fetchText GETs rawurl and returns the body charset-decoded to
 // UTF-8, the final URL after redirects, and the content type.
 // fetchRaw is the same without charset decoding, for binary files.
+// Both are for subresources and reject any non-2xx status.
 func fetchText(ctx context.Context, c *http.Client, rawurl string, mode CacheMode, limit int64) ([]byte, *url.URL, string, error) {
 	return fetch(ctx, c, Request{URL: rawurl, Cache: mode}, limit, true)
 }
@@ -147,7 +152,38 @@ func fetchRaw(ctx context.Context, c *http.Client, rawurl string, mode CacheMode
 	return fetch(ctx, c, Request{URL: rawurl, Cache: mode}, limit, false)
 }
 
+// fetch is the strict form used for subresources: a status outside
+// 2xx is an error, rejected before the body is read.
 func fetch(ctx context.Context, c *http.Client, r Request, limit int64, decode bool) ([]byte, *url.URL, string, error) {
+	body, final, ct, _, err := fetchStatus(ctx, c, r, limit, decode, true)
+	return body, final, ct, err
+}
+
+// fetchMain is the main-document form: it returns the body and the
+// status without judging the status, so Load can render an error
+// response that carries a body (Issue #304).
+func fetchMain(ctx context.Context, c *http.Client, r Request, limit int64) ([]byte, *url.URL, string, int, error) {
+	return fetchStatus(ctx, c, r, limit, false, false)
+}
+
+// statusText renders a status code the way http.Response.Status
+// does, e.g. "403 Forbidden".
+func statusText(status int) string {
+	if text := http.StatusText(status); text != "" {
+		return fmt.Sprintf("%d %s", status, text)
+	}
+	return fmt.Sprintf("%d", status)
+}
+
+// fetchStatus performs the request and reads the body (charset
+// decoded when decode is set), returning the status code alongside.
+// Only transport, decoding and size failures are errors here; the
+// caller decides which statuses are acceptable. With rejectEarly a
+// non-2xx status is an error before the body is read at all, which
+// keeps a huge or slow error body for a subresource from delaying
+// the page (the main document passes rejectEarly=false because it
+// may need to render that body).
+func fetchStatus(ctx context.Context, c *http.Client, r Request, limit int64, decode bool, rejectEarly bool) ([]byte, *url.URL, string, int, error) {
 	method := r.Method
 	if method == "" {
 		method = http.MethodGet
@@ -158,7 +194,7 @@ func fetch(ctx context.Context, c *http.Client, r Request, limit int64, decode b
 	}
 	req, err := http.NewRequestWithContext(ctx, method, r.URL, bodyReader)
 	if err != nil {
-		return nil, nil, "", err
+		return nil, nil, "", 0, err
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,text/css,image/*,*/*;q=0.8")
@@ -168,11 +204,11 @@ func fetch(ctx context.Context, c *http.Client, r Request, limit int64, decode b
 	r.Cache.setHeader(req.Header)
 	resp, err := c.Do(req)
 	if err != nil {
-		return nil, nil, "", err
+		return nil, nil, "", 0, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, nil, "", fmt.Errorf("http status %s", resp.Status)
+	if rejectEarly && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
+		return nil, nil, "", resp.StatusCode, fmt.Errorf("http status %s", statusText(resp.StatusCode))
 	}
 	ct := resp.Header.Get("Content-Type")
 	var br io.Reader = resp.Body
@@ -181,20 +217,41 @@ func fetch(ctx context.Context, c *http.Client, r Request, limit int64, decode b
 		if err == io.EOF {
 			// charset.NewReader reports an empty body as io.EOF; an empty
 			// stylesheet is valid, not a failure.
-			return []byte{}, resp.Request.URL, ct, nil
+			return []byte{}, resp.Request.URL, ct, resp.StatusCode, nil
 		}
 		if err != nil {
-			return nil, nil, "", err
+			return nil, nil, "", resp.StatusCode, err
 		}
 	}
 	body, err := io.ReadAll(io.LimitReader(br, limit+1))
 	if err != nil {
-		return nil, nil, "", err
+		return nil, nil, "", resp.StatusCode, err
 	}
 	if int64(len(body)) > limit {
-		return nil, nil, "", fmt.Errorf("body exceeds %d bytes", limit)
+		return nil, nil, "", resp.StatusCode, fmt.Errorf("body exceeds %d bytes", limit)
 	}
-	return body, resp.Request.URL, ct, nil
+	return body, resp.Request.URL, ct, resp.StatusCode, nil
+}
+
+// errorPageHTML builds the document shown when an error response
+// (4xx/5xx) carries no body at all: it names the status code and
+// says an error occurred, so the user sees what happened instead of
+// a blank page or a bare load failure (Issue #304).
+func errorPageHTML(status int, pageURL string) []byte {
+	st := statusText(status)
+	var b strings.Builder
+	b.WriteString("<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>")
+	b.WriteString(html.EscapeString(st))
+	b.WriteString("</title></head><body><h1>")
+	b.WriteString(html.EscapeString(st))
+	b.WriteString("</h1><p>The server returned an error. (サーバーがエラーを返しました)</p>")
+	if pageURL != "" {
+		b.WriteString("<p>")
+		b.WriteString(html.EscapeString(pageURL))
+		b.WriteString("</p>")
+	}
+	b.WriteString("</body></html>\n")
+	return []byte(b.String())
 }
 
 func saveStandaloneImage(body []byte, base *url.URL, format, charsetName, source string) (*Document, error) {
@@ -224,17 +281,45 @@ func Load(rawurl string) (*Document, error) {
 
 // Load performs req and localizes the response. Subresources are
 // always fetched with GET through the same client.
+//
+// Error statuses follow the browser rule (Issue #304): a 4xx
+// response that carries a body (a login-required page, a custom
+// not-found page) is rendered like a normal page, and a 4xx/5xx
+// response with an empty body is replaced by a generated page that
+// shows the status code. A 5xx response with a body and any other
+// non-2xx status (such as a final 3xx) remain load errors.
 func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 	c := ld.client()
-	raw, base, ct, err := fetch(ctx, c, req, maxHTMLBytes, false)
+	raw, base, ct, status, err := fetchMain(ctx, c, req, maxHTMLBytes)
 	if err != nil {
 		return nil, err
 	}
+	switch {
+	case status >= 200 && status < 300:
+		// Normal response.
+	case status >= 400 && status < 500 && len(bytes.TrimSpace(raw)) > 0:
+		// Error page with content: render the body as delivered.
+	case status >= 400 && status < 600 && len(bytes.TrimSpace(raw)) == 0:
+		// Error response without content: show a generated page
+		// naming the status instead of failing the load.
+		raw = errorPageHTML(status, base.String())
+		ct = "text/html; charset=utf-8"
+	default:
+		return nil, fmt.Errorf("http status %s", statusText(status))
+	}
 	if cfg, format, err := image.DecodeConfig(bytes.NewReader(raw)); err == nil && cfg.Width > 0 && cfg.Height > 0 {
-		return saveStandaloneImage(raw, base, format, "", "")
+		doc, err := saveStandaloneImage(raw, base, format, "", "")
+		if doc != nil {
+			doc.StatusCode = status
+		}
+		return doc, err
 	}
 	if svgimg.IsSVG(raw) && utf8.Valid(raw) {
-		return saveStandaloneImage(raw, base, "svg", "utf-8", string(raw))
+		doc, err := saveStandaloneImage(raw, base, "svg", "utf-8", string(raw))
+		if doc != nil {
+			doc.StatusCode = status
+		}
+		return doc, err
 	}
 	enc, charsetName, _ := charset.DetermineEncoding(raw, ct)
 	body, err := enc.NewDecoder().Bytes(raw)
@@ -281,13 +366,14 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 		return nil, err
 	}
 	return &Document{
-		Path:    index,
-		Base:    base,
-		DocBase: l.docBase,
-		Charset: charsetName,
-		Source:  rawSource,
-		Failed:  l.failed,
-		Cleanup: func() { os.RemoveAll(dir) },
+		Path:       index,
+		Base:       base,
+		DocBase:    l.docBase,
+		Charset:    charsetName,
+		Source:     rawSource,
+		Failed:     l.failed,
+		StatusCode: status,
+		Cleanup:    func() { os.RemoveAll(dir) },
 	}, nil
 }
 

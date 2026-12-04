@@ -77,16 +77,32 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	loader := browser.NewLoaderAt(stderr, filepath.Join(profileDir, "cookies.json"), filepath.Join(profileDir, "cache"))
-	tab := browser.NewTab(loader)
-	tab.Timeout = *timeout
-	tab.Settle = *settle
-	tab.Warn = func(msg string) { fmt.Fprintf(stderr, "warning: %s\n", msg) }
-	d := driver.New(tab)
-	defer d.Quit()
+	newTabDriver := func() *driver.Driver {
+		tab := browser.NewTab(loader)
+		tab.Timeout = *timeout
+		tab.Settle = *settle
+		tab.Warn = func(msg string) { fmt.Fprintf(stderr, "warning: %s\n", msg) }
+		return driver.New(tab)
+	}
+	d := newTabDriver()
+	// Every driver created during the run (the initial one plus any
+	// Builder-built ones) is closed at the end; scripts may quit
+	// theirs earlier — Quit is idempotent.
+	drivers := []*driver.Driver{d}
+	defer func() {
+		for _, drv := range drivers {
+			drv.Quit()
+		}
+	}()
 
 	start := time.Now()
 	_ = start
 	b := jsbind.New(d, scriptArgs, stdout, stderr)
+	b.SetDriverFactory(func() (*driver.Driver, error) {
+		nd := newTabDriver()
+		drivers = append(drivers, nd)
+		return nd, nil
+	})
 	if err := b.RunFile(script); err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
 		return 1

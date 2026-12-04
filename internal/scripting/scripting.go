@@ -78,14 +78,32 @@ type sessionImpl interface {
 	setOnJobDone(f func())
 	setOnNavigate(f func(url string, replace, reload bool))
 	setOnSameDocNavigate(f func(SameDocNavigation))
+	setDialogHandler(h DialogHandler)
 	traverseHistory(delta int) bool
 	setHTTPClient(c *http.Client)
 	setBaseDir(dir string)
 	setGeometry(func(*dom.Node) Geometry)
+	setClipboard(func(ClipboardRequest) bool)
 	sync(fn func())
 	jobsDone() int64
 	dirtyJobs() int64
 }
+
+// ClipboardTextLimit bounds clipboard text transferred to or from page scripts.
+const ClipboardTextLimit = 1 << 20
+
+// ClipboardRequest is a clipboard operation queued by an active page.
+// Complete must be called from outside the script job. It is safe to call
+// once the session has been closed; no JavaScript will run in that case.
+type ClipboardRequest struct {
+	Read     bool
+	Text     string
+	Complete func(text string, err error)
+}
+
+// SetClipboard lets a native viewer queue clipboard requests for this page.
+// The handler must not block or access the clipboard itself on the JS loop.
+func (s *Session) SetClipboard(f func(ClipboardRequest) bool) { s.impl.setClipboard(f) }
 
 // Geometry holds element dimensions in CSS pixels.
 type Geometry struct {
@@ -359,6 +377,16 @@ func (s *Session) SetOnJobDone(f func()) { s.impl.setOnJobDone(f) }
 // Session and should hand the request to the host (for example via a
 // channel). Registering a new handler replaces the previous one.
 func (s *Session) SetOnNavigate(f func(url string, replace, reload bool)) { s.impl.setOnNavigate(f) }
+
+// SetDialogHandler registers h to handle the dialogs a script requests
+// with alert, confirm and prompt (Issue #308). h is called from the loop
+// goroutine and blocks the script until it returns, exactly like a modal
+// dialog blocks a real browser; it must therefore hand the request to the
+// host's UI and wait for the user's answer without calling back into the
+// Session. Registering nil restores the default behaviour: alert is only
+// written to the session log, confirm returns false and prompt returns
+// null. Registering a new handler replaces the previous one.
+func (s *Session) SetDialogHandler(h DialogHandler) { s.impl.setDialogHandler(h) }
 
 // SetOnSameDocNavigate registers f to be called when a script changes the
 // current document's history through a fragment navigation, pushState,

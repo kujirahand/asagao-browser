@@ -32,6 +32,22 @@ func TestPickLocalePriority(t *testing.T) {
 	}
 }
 
+func TestResolveUILocale(t *testing.T) {
+	for _, tc := range []struct {
+		env, native, want string
+	}{
+		{"", "en-US", "en-US"},
+		{"C.UTF-8", "ja-JP", "ja-JP"},
+		{"en_US.UTF-8", "ja-JP", "en_US.UTF-8"},
+		{"C.UTF-8", "", "C.UTF-8"},
+	} {
+		got := resolveUILocale(envOf(map[string]string{"LANG": tc.env}), func() string { return tc.native })
+		if got != tc.want {
+			t.Errorf("LANG=%q, display language %q: got %q, want %q", tc.env, tc.native, got, tc.want)
+		}
+	}
+}
+
 func TestUIStringsForLocale(t *testing.T) {
 	for _, loc := range []string{"ja", "ja_JP", "ja_JP.UTF-8", "JA-jp"} {
 		if got := uiStringsForLocale(loc); got != uiStringsJA {
@@ -47,10 +63,14 @@ func TestUIStringsForLocale(t *testing.T) {
 		t.Errorf("no locale: got %+v, want Japanese (default)", got)
 	}
 	// Every field is translated (guards a forgotten field).
-	if uiStringsEN.Back == "" || uiStringsEN.Forward == "" || uiStringsEN.Reload == "" || uiStringsEN.CopyURL == "" ||
-		uiStringsEN.SavePDF == "" || uiStringsEN.SavePNG == "" ||
-		uiStringsEN.Saved == "" || uiStringsEN.SaveFailed == "" || uiStringsEN.Bookmarks == "" ||
-		uiStringsEN.Debug == "" || uiStringsEN.ViewSource == "" {
+	if uiStringsEN.Bookmarks == "" || uiStringsEN.History == "" || uiStringsEN.HistoryList == "" ||
+		uiStringsEN.Back == "" || uiStringsEN.Forward == "" || uiStringsEN.Reload == "" ||
+		uiStringsEN.Settings == "" ||
+		uiStringsEN.Save == "" || uiStringsEN.SavePDF == "" || uiStringsEN.SavePNG == "" || uiStringsEN.SaveText == "" ||
+		uiStringsEN.Saved == "" || uiStringsEN.SaveFailed == "" ||
+		uiStringsEN.Debug == "" || uiStringsEN.ViewSource == "" || uiStringsEN.Console == "" ||
+		uiStringsEN.ConsoleInput == "" || uiStringsEN.ConsoleDisabled == "" || uiStringsEN.ConsoleBusy == "" ||
+		uiStringsEN.Run == "" || uiStringsEN.Close == "" {
 		t.Errorf("English strings have an empty field: %+v", uiStringsEN)
 	}
 }
@@ -58,17 +78,61 @@ func TestUIStringsForLocale(t *testing.T) {
 // The toolbar is built from the selected strings.
 func TestToolbarUsesUIStrings(t *testing.T) {
 	tb := newToolbar()
-	if len(tb.items) != 8 {
-		t.Fatalf("menu items = %d, want 8", len(tb.items))
+	type itemSpec struct {
+		sep      bool
+		label    string
+		children []itemSpec
 	}
-	want := []string{uiText.Back, uiText.Forward, uiText.Reload, uiText.Bookmarks, uiText.CopyURL, uiText.SavePDF, uiText.SavePNG, uiText.Debug}
-	for i, w := range want {
-		if tb.items[i].label != w {
-			t.Errorf("item %d label = %q, want %q", i, tb.items[i].label, w)
+	want := []itemSpec{
+		{label: uiText.Bookmarks},
+		{sep: true},
+		{
+			label: uiText.History,
+			children: []itemSpec{
+				{label: uiText.HistoryList},
+				{label: uiText.Back},
+				{label: uiText.Forward},
+				{label: uiText.Reload},
+			},
+		},
+		{sep: true},
+		{label: uiText.Settings},
+		{sep: true},
+		{
+			label: uiText.Save,
+			children: []itemSpec{
+				{label: uiText.SavePDF},
+				{label: uiText.SavePNG},
+				{sep: true},
+				{label: uiText.SaveText},
+			},
+		},
+		{sep: true},
+		{
+			label: uiText.Debug,
+			children: []itemSpec{
+				{label: uiText.ViewSource},
+				{label: uiText.Console},
+			},
+		},
+	}
+	var check func(prefix string, got []*menuItem, exp []itemSpec)
+	check = func(prefix string, got []*menuItem, exp []itemSpec) {
+		if len(got) != len(exp) {
+			t.Fatalf("%s: got %d items, want %d", prefix, len(got), len(exp))
+		}
+		for i, w := range exp {
+			it := got[i]
+			if it.separator != w.sep {
+				t.Errorf("%s[%d]: separator = %v, want %v", prefix, i, it.separator, w.sep)
+			}
+			if it.label != w.label {
+				t.Errorf("%s[%d]: label = %q, want %q", prefix, i, it.label, w.label)
+			}
+			if len(w.children) > 0 || len(it.children) > 0 {
+				check(prefix+"."+w.label, it.children, w.children)
+			}
 		}
 	}
-	debugItem := tb.items[len(tb.items)-1]
-	if len(debugItem.children) != 1 || debugItem.children[0].label != uiText.ViewSource {
-		t.Errorf("debug submenu children = %+v, want [%q]", debugItem.children, uiText.ViewSource)
-	}
+	check("menu", tb.items, want)
 }

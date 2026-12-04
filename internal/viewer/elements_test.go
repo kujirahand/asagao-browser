@@ -112,7 +112,7 @@ d.addEventListener("focus", function() { seq.push("focus"); });
 			Constraints: layout.Exact(image.Pt(int(box.X+box.W)+50, int(box.Y+box.H)+50))}
 		st.pollElements(gtx)
 		area := clip.Rect{Max: image.Pt(int(box.X+box.W)+50, int(box.Y+box.H)+50)}.Push(gtx.Ops)
-		st.layoutElemAreas(gtx, 0)
+		st.layoutElemAreas(gtx, 0, 1)
 		area.Pop()
 		router.Frame(&ops)
 	}
@@ -238,7 +238,7 @@ var out = document.getElementById("out"), seq = [];
 		gtx := layout.Context{Ops: &ops, Source: router.Source(), Constraints: layout.Exact(maxPt)}
 		st.pollElements(gtx)
 		area := clip.Rect{Max: maxPt}.Push(gtx.Ops)
-		st.layoutElemAreas(gtx, 0)
+		st.layoutElemAreas(gtx, 0, 1)
 		area.Pop()
 		router.Frame(&ops)
 	}
@@ -275,7 +275,7 @@ d.addEventListener("click", function() { seq.push("click"); document.getElementB
 		gtx := layout.Context{Ops: &ops, Source: router.Source(), Constraints: layout.Exact(maxPt)}
 		st.pollElements(gtx)
 		area := clip.Rect{Max: maxPt}.Push(gtx.Ops)
-		st.layoutElemAreas(gtx, 0)
+		st.layoutElemAreas(gtx, 0, 1)
 		area.Pop()
 		router.Frame(&ops)
 	}
@@ -322,7 +322,7 @@ c.addEventListener("click", function() { seq.push("click"); document.getElementB
 		st.pollChecks(gtx)
 		area := clip.Rect{Max: maxPt}.Push(gtx.Ops)
 		st.layoutChecks(gtx, 0)
-		st.layoutElemAreas(gtx, 0)
+		st.layoutElemAreas(gtx, 0, 1)
 		area.Pop()
 		router.Frame(&ops)
 	}
@@ -366,7 +366,7 @@ d.addEventListener("click", function() { seq.push("click"); out.textContent = se
 		gtx := layout.Context{Ops: &ops, Source: router.Source(), Constraints: layout.Exact(maxPt)}
 		st.pollElements(gtx)
 		area := clip.Rect{Max: maxPt}.Push(gtx.Ops)
-		st.layoutElemAreas(gtx, 0)
+		st.layoutElemAreas(gtx, 0, 1)
 		area.Pop()
 		router.Frame(&ops)
 	}

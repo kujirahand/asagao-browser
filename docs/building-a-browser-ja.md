@@ -114,7 +114,7 @@ F-3 では、送信ボタンが押されたときに「ブラウザが何を送�
 - フォームオーナーの解決（form 属性 → 祖先の form）
 - successful controls の収集: disabled、disabled な fieldset の子孫（最初の legend の中は例外）、未チェックの checkbox / radio、押されていない送信ボタン、datalist の中の部品を除く。select は選択中の option、image の送信ボタンは name.x / name.y。dirname の追加エントリや、hidden の _charset_ のような仕様の細部にも合わせた
 - 符号化: GET（クエリは置き換え、フラグメントは保持）、application/x-www-form-urlencoded、text/plain。改行は CRLF に正規化
-- multipart/form-data はこの段階では専用のエラーを返し、実装は後の F-8 に送った（14節）
+- multipart/form-data はこの段階では専用のエラーを返し、実装は後の F-8 に送った（15節）
 - ビューア側の編集値を差し替えるための Edits（値と checked の上書き）も用意し、F-4 以降が使えるようにした
 
 ## 9. 進め方 ― 実装と検証の分担、ミューテーションテスト
@@ -166,9 +166,19 @@ Flexbox（Issue #98）と `@media` / `var()`（Issue #99）を実装して、よ
 
 つまり Webアプリは「一部が動かない」にはならず、動くか動かないかのどちらかだった。前提にしている実行環境の部品が一通りそろうまでは 0 点で、1つ欠けるごとに別のアプリが別の場所で止まる。ほとんどの Webアプリでエラーが出て動かなかったのは、個別のバグの集まりというより、その敷居をまだ越えていなかったということである。
 
-教訓は、Webアプリの対応は「ページが表示できるか」ではなく「アプリが起動して、データが表示され、操作できる状態まで届くか」で測るべきだということである。`fetch` と `innerHTML`（Issue #92）、Web Storage（Issue #62）、Web Crypto の基本セット（Issue #80）のように、アプリの前提になる部品を1つずつ足していったのはこのためである（そろってきた部品は次の14節）。それでも、日常的に使う Webアプリがそのまま使えるまでの距離は、文書ページが読めるようになるまでの距離よりずっと長い。
+教訓は、Webアプリの対応は「ページが表示できるか」ではなく「アプリが起動して、データが表示され、操作できる状態まで届くか」で測るべきだということである。`fetch` と `innerHTML`（Issue #92）、Web Storage（Issue #62）、Web Crypto の基本セット（Issue #80）のように、アプリの前提になる部品を1つずつ足していったのはこのためである（そろってきた部品は15節）。それでも、日常的に使う Webアプリがそのまま使えるまでの距離は、文書ページが読めるようになるまでの距離よりずっと長い。
 
-## 14. 現在地と残り
+## 14. Seleniumの仕組みを作った ― 自動で操作できて初めて、テストできる
+
+Seleniumの仕組みを作りました（Issue #287）。段階1は `gao run script.js` で、利用者の JavaScript から `driver.get` / `findElement` / `click` / `sendKeys` / `wait` といった Selenium 風の API でアサガオを操作できるようにしたものです。段階2は `gao serve` で、W3C WebDriver プロトコルのサブセットを話すサーバー（`127.0.0.1:9515`、起動時に生成するトークン必須、セッションは1つ）として立て、Python と Node.js の本物の Selenium クライアントから操作できるようにしました。検証の柱は、その実クライアントでのエンドツーエンドテストが通ることです（PR #300）。詳しい使い方は [Selenium/WebDriver ガイド](selenium-webdriver-ja.md) にあります。
+
+これで、Webアプリのテストが自動化できるようになります。ページを開く、フォームに入力する、ボタンを押す、遷移先の文言を読む、スクリーンショットを撮る、といった確認を、スクリプトに書いて何度でも同じ手順で繰り返せるからです。前節のとおり Webアプリは「表示できる」だけでは足りず、起動して、データが表示され、操作できることまでが勝負でした。その到達点を人手の目視だけで確かめていたのでは、機能を足すたびに確認箇所が増え、直したはずのものが別の変更で壊れても気づけません。
+
+自動処理はブラウザの仕組みを作る上で欠かせない機構だと理解できた。ブラウザは人が眺めて操作するものですが、作る側にとっては「プログラムから操作できること」自体が完成度の一部なのです。操作できればテストでき、テストできれば壊さずに前に進めます。
+
+これで、完成度をアップさせるぞー。
+
+## 15. 現在地と残り
 
 できていること:
 
@@ -207,15 +217,17 @@ Flexbox（Issue #98）と `@media` / `var()`（Issue #99）を実装して、よ
 - Web Crypto の基本セット（Issue #80）: `crypto.getRandomValues`（整数型の型付き配列のみ、65,536 バイト超は QuotaExceededError）、`crypto.randomUUID`、`crypto.subtle.digest`（SHA-1/256/384/512、Promise で ArrayBuffer を返す。データは手元にあるため計算は同期だが、Promise の reaction は通常どおり現在のスクリプトの後に流れる）。subtle の残り（暗号化・署名・鍵管理）は未実装
 - SVG 画像（Issue #88）: `<img>` と背景画像の SVG を、width/height/viewBox からサイズを決めて oksvg/rasterx でラスタライズし（`internal/svgimg`）、ビューア・PNG 出力・PDF 出力とも既存のラスタ画像と同じ経路で描く（ビューアは表示サイズの2倍でラスタライズし、拡大してもぼやけないようにする）。また、ビューアに SVG や PNG/JPEG/GIF のファイル・URL を直接指定したときも、最小限の HTML に包んで同じ経路で画像として表示する。HTML に直接書く `<svg>` 要素、フィルタ・マスク・アニメーション、`<text>`（ラスタライザへフォントを渡していないため）は未対応
 - innerHTML と fetch（Issue #92）: `innerHTML` の取得と設定に対応した。設定は要素の文脈でフラグメントとしてパースし（`dom.ParseFragment`、table なら tbody が補われる）、接続済み要素では挿入されたスクリプトを実行し、挿入された `<style>` は文書のシートとして登録する（再設定しても登録済みシートは取り消されない）。`fetch` はセッションの HTTP スタックでリクエストし、Response（status、ok、Set-Cookie を除くヘッダ、1回だけ読める text / json / arrayBuffer）で Promise を解決する。Issue が挙げていた `setInterval` と `XMLHttpRequest` は実装済みだった。scripting.go のコメントに setInterval が未対応と残っていたのもあわせて直した
-- UI の言語がロケールに追随する: ビューア自身の文言（ポップアップメニューの項目と、保存結果のウィンドウタイトル）は、ja ロケールなら日本語、それ以外のロケールが設定されていれば英語になる。起動時に LANGUAGE / LC_ALL / LC_MESSAGES / LANG から決める（`internal/viewer/locale.go`）。ロケール未設定時は日本語。en_US と ja_JP の両方でビューア実機確認済み
+- UI の言語がロケールに追随する: ビューア自身の文言（ポップアップメニューの項目と、保存結果のウィンドウタイトル）は、ja ロケールなら日本語、それ以外のロケールが設定されていれば英語になる。起動時に LANGUAGE / LC_ALL / LC_MESSAGES / LANG から決める（`internal/viewer/locale.go`）。Windows では環境変数が未設定か、選択されたロケールが C または POSIX の場合、取得できれば Windows の表示言語を使う。環境変数が未設定で表示言語も取得できない場合、ビューアは日本語を使う。通常は LC_ALL / LC_MESSAGES / LANG を参照する `navigator.language` と `navigator.languages` にも、同じ Windows のフォールバックを適用する
 - Flexbox（Issue #98）: `display: flex` / `inline-flex` はブロックレベルの flex コンテナとしてレイアウトされる（`internal/layout/flex.go`）。row・row-reverse・column・column-reverse 方向、wrap（row 方向）、gap、flex-grow/shrink/basis（どのアイテムも min-content サイズを下回らない。column ではコンテナの高さが確定している場合に高さへ作用する）、justify-content、align-items/align-self（stretch 含む）、余りを吸収する auto マージンに対応。アイテムは block 化され（float は仕様どおり無効）、それぞれが独立した BFC になり、flex ラインは表の行と同じくページ分割の1単位。Issue #83 の「flex コンテナ内で float が落ちる」問題も解消し、kujirahand.com/wiki でフロートしたクジラの SVG の横にテキストが回り込む（重ならない）ことを確認した。未対応: `order`、`align-content`、column 方向の折り返し、正確な baseline 揃え、`inline-flex` の atomic なインラインボックス扱い
 - `@media` と `var()`（Issue #99）: メディアクエリはパース時に評価される（`internal/css/media.go`）。環境は PDF/PNG が print＋ページ内容幅、ビューアが screen、フレーム文書はレイアウト種別による。`width` 系と `orientation`、範囲構文 `(400px <= width <= 800px)` に対応し、不明な特徴は決して一致しない。`media` 属性も評価する。カスタムプロパティ（`internal/css/vars.go`）は継承され、参照同士も解決でき、循環は無効化される。`var()` は宣言の適用前に置換され、置換に失敗した宣言は捨てられる。`:root` に対応し、カスケードは文書要素（html）から始まるようになった
+
+- Seleniumによる自動操作（Issue #287、14節）: `gao run` の Selenium 風ドライバ API と、`gao serve` の W3C WebDriver サブセット（Python / Node.js の Selenium クライアントから操作可能）で、Webアプリのテストを自動化できる
 
 Issue #2 の計画（P0〜J-5）は完了しました。
 
 バイナリの大きさは、ネットワーク対応の時点で 17.4MB（strip 後 12.4MB、gzip 後 5.1MB）でした。
 
-## 15. どのモデルが何をしたか ― 委任の記録
+## 16. どのモデルが何をしたか ― 委任の記録
 
 このプロジェクト自体が「AI モデルへ仕事を委任する実験」でもあるので、誰が何をしたかも記録の一部です。実行ごとのトークン数は残していないため、表には作業ごとに実装とレビューを担ったモデルを書きます。手元にある数値として、PR #31 の Codex Sol レビューは 13,353 トークン、PR #32・#35・#34 の合同 Sol レビューは 30,013 トークンでした。
 

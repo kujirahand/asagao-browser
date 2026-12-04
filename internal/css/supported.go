@@ -99,7 +99,7 @@ var supported = func() map[string]valueCheck {
 			_, err := strconv.Atoi(v)
 			return err == nil
 		},
-		"top":      autoOrLength, "right": autoOrLength, "bottom": autoOrLength, "left": autoOrLength,
+		"top": autoOrLength, "right": autoOrLength, "bottom": autoOrLength, "left": autoOrLength,
 		"inset":   tokens(autoOrLength, 4),
 		"display": oneOf("none", "block", "inline", "list-item", "table", "table-row", "table-cell", "table-row-group", "table-caption", "flex", "inline-flex"),
 		"font-size": func(v string) bool {
@@ -124,6 +124,7 @@ var supported = func() map[string]valueCheck {
 		"background-repeat":   backgroundRepeatValue,
 		"background-position": backgroundPositionValue,
 		"background-size":     backgroundSizeValue,
+		"user-select":         oneOf("auto", "text", "none"),
 		"text-align":          oneOf("left", "right", "center", "start", "end"), "text-decoration": decorationValue, "text-decoration-line": decorationValue,
 		"vertical-align": func(v string) bool {
 			if oneOf("baseline", "sub", "super", "text-top", "text-bottom", "middle", "top", "bottom")(v) {

@@ -58,13 +58,18 @@ type Page struct {
 	Links         []layout.Link
 	Labels        []layout.Link // <label> のテキスト部分（Node が label）。クリックで部品を操作する
 	Controls      []layout.Control
+	// Pins はこのページのピン留めサブツリー（position:fixed / sticky）
+	// のメタデータです（Issue #284）。ピン留めされた Item は帯キャッシュ
+	// には入らず、DrawPinned がスクロール位置に応じて描きます。
+	Pins []*layout.Pin
 	// Text は、このページの文字列（TextItem の Text）を描画順に連結したものです。
 	// テストや検索のためで、描画には使いません。
 	Text string
 
-	items   []layout.Item
-	builder *builder
-	bands   map[int]*pageBand
+	items     []layout.Item
+	builder   *builder
+	bands     map[int]*pageBand
+	selection *PageText
 }
 
 const bandHeight = 256.0 // pt
@@ -97,6 +102,9 @@ type Document struct {
 	// boxes は LayoutRecordingBoxes が記録した要素のボーダー
 	// ボックス（連続レイアウト座標）です。ElementBoxes が使います。
 	boxes map[*dom.Node]layout.BoxGeometry
+	// styles は ElementBoxes が z-index / position に基づく描画順で
+	// ボックスを並べるために保持する計算済みスタイルです。
+	styles *css.Computed
 }
 
 // Parsed はパースとスクリプト実行を終えた文書です。Layout は DOM を変えないので、
@@ -226,6 +234,11 @@ func ParseFileAt(path string, pageURL *url.URL) (*Parsed, error) {
 // ParseFileAtJS は ParseFileAt と同じですが、runJS が false のときはスクリプトを
 // 実行しません（<noscript> もそのまま残ります）。
 func ParseFileAtJS(path string, pageURL *url.URL, runJS bool) (*Parsed, error) {
+	return ParseFileAtWithJSLog(path, pageURL, runJS, nil)
+}
+
+// ParseFileAtWithJSLog forwards JavaScript messages, including initial script errors.
+func ParseFileAtWithJSLog(path string, pageURL *url.URL, runJS bool, onLog func(level, text string)) (*Parsed, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -262,6 +275,9 @@ func ParseFileAtJS(path string, pageURL *url.URL, runJS bool) (*Parsed, error) {
 	}
 	jsLog := func(level, text string) {
 		log.Printf("JS %s: %s", level, text)
+		if onLog != nil {
+			onLog(level, text)
+		}
 	}
 	var session *scripting.Session
 	if IsBookmarksPage(pageURL) {
@@ -404,7 +420,7 @@ func (r *Renderer) Layout(p *Parsed) (*Document, error) {
 	b := &builder{fonts: fonts, rootDir: baseDir, canvas: canvas,
 		glyphs: map[glyphKey][]text.Segment{}, images: map[string]paint.ImageOp{}, emojiOps: map[*text.EmojiGlyph]paint.ImageOp{},
 		svgSrc: map[string]svgSource{}}
-	out := &Document{Targets: map[string]Target{}, DOM: doc, Session: p.Session, Background: canvas}
+	out := &Document{Targets: map[string]Target{}, DOM: doc, Session: p.Session, Background: canvas, styles: styles}
 	for i, p := range pages {
 		gp, err := b.record(p)
 		if err != nil {
@@ -557,6 +573,7 @@ func (b *builder) record(p *layout.Page) (*Page, error) {
 		Links:    p.Links,
 		Labels:   p.Labels,
 		Controls: p.Controls,
+		Pins:     p.Pins,
 		Text:     txt.String(),
 		items:    items,
 		builder:  b,
@@ -612,6 +629,9 @@ func (p *Page) recordBand(idx int) *pageBand {
 	p.builder.fillRect(ops, 0, bandTop, p.Width, bandBottom-bandTop, p.builder.canvas)
 	skipClipDepth := 0
 	for _, it := range p.items {
+		if itemPin(it) != nil {
+			continue // pinned items are drawn by DrawPinned, not the band cache
+		}
 		if ci, ok := it.(layout.ClipItem); ok {
 			if ci.End {
 				if skipClipDepth > 0 {
@@ -909,11 +929,15 @@ func (b *builder) lineItem(ops *op.Ops, it layout.LineItem, bandTop, bandBottom 
 	}
 }
 
-func (b *builder) textItem(ops *op.Ops, it layout.TextItem) {
-	face := it.Face
-	if face == nil {
-		face = b.fonts.BaseFace(it.Bold, it.Italic)
+func (b *builder) textFace(it layout.TextItem) *text.Face {
+	if it.Face != nil {
+		return it.Face
 	}
+	return b.fonts.BaseFace(it.Bold, it.Italic)
+}
+
+func (b *builder) textItem(ops *op.Ops, it layout.TextItem) {
+	face := b.textFace(it)
 	if face == nil || !(it.Size > 0) {
 		return
 	}

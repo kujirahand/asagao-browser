@@ -30,6 +30,10 @@ pure Goだから、Chromium も WebView も使いません。 JSエンジン自�
 - フォームからGET/POSTの投稿。
 - ベクター描画: 文字はグリフのアウトラインで描くので、ウィンドウの大きさによらずくっきり表示されます
 - マウスホイールでのスクロール
+- 本文をドラッグで選択し、Ctrl+C または Cmd+C でプレーンテキストとしてコピーできます。
+  ダブルクリックで単語、トリプルクリックで表示行、Ctrl+A または Cmd+A で本文全体を選択できます。
+  表示領域の端までドラッグすると選択を続けながらスクロールします。
+  Esc キーを押すか、空白部分をクリックすると選択を解除します。
 - クリックできるリンク: リンク先のページへ実際に遷移し
   （ローカル・Web どちらも）、ページ内 `#フラグメント` リンクは
     対象位置へジャンプ、Alt+Left で履歴を戻ります
@@ -45,12 +49,17 @@ pure Goだから、Chromium も WebView も使いません。 JSエンジン自�
   （`localStorage` はオリジンごとに永続化、`sessionStorage` は
   起動中のみ）、Web Crypto の基本部分（`getRandomValues`、
   `randomUUID`、`subtle.digest`）
-- ツールバー: 「←」戻るボタン、URL 入力欄（Enter で移動。ホスト名
-  だけなら https:// を補います）、「≡」メニュー（戻る・再読み込み・
-  URL をコピー・ページをPDFで保存・ページをPNGで保存）。
-  ウィンドウのタイトルにはページの `<title>` または保存結果を表示します。
-  保存するたびに `~/Downloads` に新しいフォルダを作成し、表示中の文書を
-  1つの PDF、または A4 の各ページにつき1枚の PNG として保存します。
+- ツールバー: 「←」戻るボタン、「↻」更新ボタン、URL 入力欄（Enter
+  で移動。ホスト名だけなら https:// を補います）、「☆/★」ブックマーク
+  ボタン、「≡」メニュー（ブックマーク、履歴 > 一覧表示・戻る・進む・
+  ページを更新、設定、保存 > PDFで保存・PNGで保存・テキストで保存、
+  デバッグ > ソースコードを表示・コンソール）。ウィンドウのタイトルにはページの
+  `<title>` または保存結果を表示します。保存するたびに `~/Downloads`
+  に新しいフォルダを作成し、表示中の文書を1つの PDF、A4 の各ページに
+  つき1枚の PNG、またはプレーンテキスト（`page.txt`）として保存します。
+- デバッグ > コンソールには、開く前に出たものも含め、現在のページの直近の
+  JavaScript メッセージとエラーが表示されます。JavaScript を入力して Enter キーを
+  押すか「実行」をクリックすると、現在のページ内で実行され、結果が表示されます。
 - 日本語の表示。日本語入力（IME）は Gio の Editor ウィジェットで
   変換・確定まで確認済みです（アドレスバーとフォームで使用）
 
@@ -222,6 +231,34 @@ driver.quit();
 - `driver.executeScript(src, ...args)` はページ内でコードを実行し、JSON 往復した結果を返します。`driver.navigate()` で `back()` / `forward()` / `refresh()`、`driver.manage().setTimeouts({implicit, pageLoad, script})` で待ち時間の設定（暗黙の待ちは既定 0）ができます。
 - 既定では使い捨てプロファイルを使います。Cookie・HTTP キャッシュ・Web Storage は一時ディレクトリに置かれ、終了時に削除されるため、普段のプロファイルには触れません。`-profile dir` を指定するとそのディレクトリに保持します。
 - API の全一覧は [docs/driver-ja.md](docs/driver-ja.md) にあります。実行できるサンプルは `examples/drive/` にあります。
+
+## Seleniumからブラウザを操作する（gao serve）
+
+`gao serve` は W3C WebDriver プロトコルのサブセットを話す HTTP サーバーで、既存の Selenium クライアントからヘッドレスのアサガオタブをリモート操作できます。専用クライアントを書く必要はありません（Issue #287 段階2）。
+
+```sh
+gao serve   # 127.0.0.1:9515 で待ち受け、アクセストークンを標準エラーに表示
+```
+
+```python
+# Python selenium を gao serve に向ける（Seleniumはヘッダーを付けられないため、
+# トークンは /wd/<token> のパスプレフィックスで渡す）
+from selenium import webdriver
+from selenium.webdriver.common.by import By
+
+options = webdriver.ChromeOptions()
+driver = webdriver.Remote(
+    command_executor="http://127.0.0.1:9515/wd/<token>", options=options)
+driver.get("https://example.test/login")
+driver.find_element(By.NAME, "user").send_keys("alice")
+driver.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
+print(driver.title)
+driver.quit()
+```
+
+- 実クライアントでエンドツーエンドに検証済みです。Node.js の selenium-webdriver と Python の selenium の両方で、ログインシナリオ（フォーム入力→送信→遷移先ページ到達）を通しました。
+- 対応範囲: セッション、遷移、要素の検索と操作、同期 `executeScript`、スクリーンショット、ページソース、タイムアウト、Cookie。未対応: XPath、`switchTo`（アラート・フレーム・ウィンドウ）、非同期スクリプト実行。
+- 既定は localhost のみ（それ以外へは `-allow-remote`＋警告が必要）。すべての要求にトークンが必要で、同時セッションは1つだけ。要素参照は Selenium と同じくページ読み込みで古くなります。詳細は [docs/driver-ja.md](docs/driver-ja.md) にあります。
 
 ## 仕組み
 

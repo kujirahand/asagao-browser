@@ -87,3 +87,39 @@ func TestElementBoxesRecordedBorderBox(t *testing.T) {
 		t.Error("pad box does not contain its bottom-right padding area")
 	}
 }
+
+// ElementBoxes orders overlapping positioned boxes by paint order
+// (z-index) so hit-testing picks the topmost element rather than a
+// lower-z-index backdrop that comes later in the DOM.
+func TestElementBoxesZIndexOrder(t *testing.T) {
+	doc, err := dom.Parse(strings.NewReader(`<html><body>
+		<div id="btn" style="position:fixed;top:10px;right:10px;width:30px;height:24px;z-index:99">
+			<nav id="menu" style="position:fixed;top:0;right:0;width:200px;height:100%;z-index:98">item</nav>
+		</div>
+		<div id="backdrop" style="position:fixed;left:0;top:0;width:100%;height:100%;z-index:97"></div>
+	</body></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := NewRenderer()
+	d, err := r.LayoutRecordingBoxes(&Parsed{Doc: doc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	boxes := d.ElementBoxes()
+	pos := map[string]int{}
+	for i, b := range boxes {
+		if id := b.Node.Attr["id"]; id != "" {
+			pos[id] = i
+		}
+	}
+	for _, id := range []string{"backdrop", "menu", "btn"} {
+		if _, ok := pos[id]; !ok {
+			t.Fatalf("missing box for #%s in %+v", id, pos)
+		}
+	}
+	if !(pos["backdrop"] < pos["menu"] && pos["menu"] < pos["btn"]) {
+		t.Errorf("paint order = backdrop:%d menu:%d btn:%d, want backdrop < menu < btn",
+			pos["backdrop"], pos["menu"], pos["btn"])
+	}
+}

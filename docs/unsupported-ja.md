@@ -95,7 +95,7 @@
 
 | カテゴリ | 未実装プロパティ・値 |
 |---|---|
-| ポジショニング | ビューアでの `position: sticky` と `position: fixed` のスクロールピン留め（どちらも配置はされます: `fixed` はページ分割出力で各ページに繰り返され、`sticky` はフロー位置を保ち包含ブロックになります） |
+| ポジショニング | `position: sticky` の横方向のスクロールピン留め（`left` / `right` の inset。縦方向のピン留めと `fixed` のビューアでのピン留めは対応済みで、ピン留めはブロックレベルのボックスが対象です） |
 | `display` の未対応値 | `inline-block`, `inline-table`, `grid`, `inline-grid`, `contents`, `flow-root`, `table-column`, `table-column-group`, `table-header-group`, `table-footer-group`（いずれもインライン扱い。`flex` と `inline-flex` は対応済み） |
 | Flexbox | `flex-flow`, `order`（`flex` ショートハンドを含む他の flex プロパティは対応済み） |
 | CSS Grid | `grid`, `grid-template`, `grid-template-columns`, `grid-template-rows`, `grid-template-areas`, `grid-auto-columns`, `grid-auto-rows`, `grid-auto-flow`, `grid-column`, `grid-column-start`, `grid-column-end`, `grid-row`, `grid-row-start`, `grid-row-end`, `grid-area` |
@@ -147,14 +147,14 @@
 
 | カテゴリ | 未実装プロパティ |
 |---|---|
-| ポインタ・選択・外観 | `cursor`, `pointer-events`, `user-select`, `appearance`, `touch-action` |
+| ポインタ・外観 | `cursor`, `pointer-events`, `appearance`, `touch-action` |
 | スクロール | `scroll-behavior`, `scroll-margin`, `scroll-margin-*`, `scroll-padding`, `scroll-padding-*`, `scroll-snap-type`, `scroll-snap-align`, `scroll-snap-stop`, `overscroll-behavior`, `overscroll-behavior-*`, `scrollbar-width`, `scrollbar-color`, `scrollbar-gutter` |
 
 ### 関連する未対応の CSS 構文・機能
 
 - **カスタムプロパティ・関数**: `var()`、`calc()`、`min()`、`max()`、`clamp()`、`attr()`、`env()`、および線形・放射状・円錐グラデーション（と `repeating-` 系）に対応しています（[リファレンス](reference-ja.md)を参照）。未対応: `calc()` の中の `min()`・`max()`・`clamp()`、その他の数学関数（`round()`、`mod()`、`sin()` 等）、`attr()` の `type()` 形式、`safe-area-inset-*` と `keyboard-inset-*` 以外の `env()` 名、グラデーションのカラーヒント。
 - **カスケード・キーワード**: `!important`、`inherit`、`initial`、`unset`、`revert`、`all` に対応しています。未対応: `revert-layer`、および `@layer` のレイヤー間での `!important` 宣言の逆転（important 宣言も通常のレイヤー順に従います）。
-- **セレクタ**: 動的擬似クラス（`:hover`, `:focus` 等。一致しない）、その他の未対応の擬似クラス（`:link`, `:checked`, `:lang()`, `:host` 等。一致しない）、擬似要素（`::before`, `::after`, `::placeholder`, `::backdrop` 等）。擬似要素は解釈されるが描画されません: 擬似要素で終わるルールは記録されて無視され（`content` は描かれません）、`-warn` が報告します。属性セレクタ、結合子（`>`, `+`, `~`）、`:is()`、`:where()`、`:has()`、`:nth-child(an+b of S)` と `:nth-last-child(an+b of S)`、および[リファレンス](reference-ja.md#4-css-セレクタ)に記載した構造擬似クラスに対応しています。CSS ネスト（`&`）と、複合でないセレクタを引数に取る `:not()` は未対応です。
+- **セレクタ**: 動的擬似クラス（`:hover`, `:focus` 等。一致しない）、その他の未対応の擬似クラス（`:link`, `:checked`, `:lang()`, `:host` 等。一致しない）、その他の擬似要素（`::before`, `::after`, `::placeholder`, `::backdrop` 等）。擬似要素は解釈されるが描画されません: 擬似要素で終わるルールは記録されて無視され（`content` は描かれません）、`-warn` が報告します。属性セレクタ、結合子（`>`, `+`, `~`）、`:is()`、`:where()`、`:has()`、`:nth-child(an+b of S)` と `:nth-last-child(an+b of S)`、および[リファレンス](reference-ja.md#4-css-セレクタ)に記載した構造擬似クラスに対応しています。CSS ネスト（`&`）と、複合でないセレクタを引数に取る `:not()` は未対応です。
 - **アットルール**: `@media`, `@supports`, `@layer`, `@container`, `@scope`, `@property`、ローカルファイルの `@import`、名前のない `@page` に対応しています（近似については[リファレンス](reference-ja.md#アットルール)を参照: `@container` は実際のコンテナではなくビューポートまたはページに対して評価され、スタイルクエリは一致せず、`@scope` の limit は無視され、ネストしたレイヤーは平坦化されます）。解釈はされるが効果がないもの: `@font-face`（記録されるがフォントファイルは読み込まれない）、`@keyframes` と `@counter-style`（アニメーションも独自カウンタもない）、`@property` の `syntax` と `inherits`。未対応: リモートの `@import`、名前付き `@page` とマージンボックス（`@top-center` 等）、`@namespace`。
 - **色・単位**: CSS の名前付き色すべて、`hsl()` / `hsla()` / `hwb()` / `lab()` / `lch()` / `oklab()` / `oklch()` / `color-mix()`（`srgb` と `srgb-linear`）、`currentColor`、`pc`、`ch`、`ex`、ビューポート単位（`vw`, `vh`, `vmin`, `vmax` とその `s`/`d`/`l` 版）、`cqw` / `cqh` に対応しています。`ch` と `ex` は 0.5em で近似し、`s`/`d`/`l` のビューポート版は通常のものと同じで、`cqw` / `cqh` は `vw` / `vh` に代替されます。未対応: `fr`（長さではない）、`vi`, `vb`, `lh`, `rlh`, `cap`, `ic`, `Q`、`color()`、`light-dark()`、相対色構文、システムカラー、他の色空間での `color-mix()`。
 
@@ -202,7 +202,7 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 | オブジェクト / API | 現状・未対応内容 |
 |---|---|
 | `BroadcastChannel`, `MessageChannel`, `MessagePort` | コンテキスト間メッセージングは未実装。 |
-| ウィンドウ操作関数 | `open()`, `close()`, `postMessage()`, `alert()`, `confirm()`, `prompt()`, `print()`, `scrollTo()`, `scrollBy()`, `focus()`, `blur()` は未実装。 |
+| ウィンドウ操作関数 | `open()`, `close()`, `postMessage()`, `print()`, `scrollTo()`, `scrollBy()`, `focus()`, `blur()` は未実装。（`alert()`, `confirm()`, `prompt()` は実装済み: ブラウザ窓ではモーダルダイアログを表示し、ヘッドレスなホストでは `alert()` はログのみ、`confirm()` は `false`、`prompt()` は `null` を返す。） |
 
 ### ストレージ・キャッシュ
 
@@ -234,7 +234,7 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 
 | オブジェクト / API | 現状・未対応内容 |
 |---|---|
-| `Clipboard`（`navigator.clipboard`） | クリップボード読み書き API は未実装。 |
+| `Clipboard`（`navigator.clipboard`） | GUI でテキストの `readText()` と `writeText()` のみに対応。ClipboardItem、テキスト以外の形式、ヘッドレスでのアクセスは未対応。 |
 | `Geolocation`（`navigator.geolocation`） | 位置情報 API は未実装。 |
 | `Permissions`（`navigator.permissions`） | 権限状態照会 API は未実装。 |
 | `MediaDevices`（`navigator.mediaDevices`） | カメラ・マイク列挙／取得は未実装。 |
