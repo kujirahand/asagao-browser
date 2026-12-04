@@ -195,7 +195,7 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 | `MutationObserver`, `IntersectionObserver`, `ResizeObserver`, `PerformanceObserver`, `ReportingObserver` | Observer APIs are not implemented. |
 | `ShadowRoot`, `CustomElementRegistry` (`customElements`) | Web Components (Shadow DOM and Custom Elements) are not implemented. |
 | `DOMException`, `DOMRect`, `DOMRectReadOnly`, `DOMPoint` | Constructors are not implemented (`getBoundingClientRect()` returns a plain object; it has real values for block elements, form controls and images, and all fields are `0` for other elements such as inline elements, tables and iframes). |
-| `CSS`, `CSSStyleSheet`, `CSSRule`, `CSSStyleRule`, `CSSStyleDeclaration`, `MediaQueryList` | CSSOM constructors as well as `window.getComputedStyle()` and `window.matchMedia()` are not implemented. |
+| `CSS`, `CSSStyleSheet`, `CSSRule`, `CSSStyleRule`, `CSSStyleDeclaration`, `MediaQueryList` | CSSOM constructors and `window.getComputedStyle()` are not implemented. `window.matchMedia()` is implemented (light color scheme only; `change` events fire when the viewport changes). |
 
 ### Navigation, history, window, and scheduling
 
