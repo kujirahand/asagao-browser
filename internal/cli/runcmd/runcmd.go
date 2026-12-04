@@ -24,7 +24,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"time"
+	"sync"
 
 	"github.com/kujirahand/asagao-browser/internal/browser"
 	"github.com/kujirahand/asagao-browser/internal/driver"
@@ -58,6 +58,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	settle := fs.Duration("settle", browser.DefaultSettle, "the page counts as settled when no script job has run for this long")
 	profile := fs.String("profile", "", "profile directory for cookies, cache and Web Storage (default: a temporary directory, deleted at the end)")
 	var evals stringValues
+	visible := fs.Bool("visible", false, "show the driven page in a window (browser build only)")
 	fs.Var(&evals, "e", "run the given JavaScript code in the control runtime (repeatable; positional arguments become asagao.args)")
 	fs.Var(&evals, "eval", "alias for -e")
 	fs.Usage = func() {
@@ -88,6 +89,17 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	// cleanup undoes the setup below in reverse order. It runs when
+	// Run returns; with -visible the window may end the process
+	// before that, so the window code calls it too (it is idempotent).
+	var cleanups []func()
+	cleanup := sync.OnceFunc(func() {
+		for i := len(cleanups) - 1; i >= 0; i-- {
+			cleanups[i]()
+		}
+	})
+	defer cleanup()
+
 	profileDir := *profile
 	if profileDir == "" {
 		tmp, err := os.MkdirTemp("", "asagao-run-profile-")
@@ -95,7 +107,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "run: %v\n", err)
 			return 1
 		}
-		defer os.RemoveAll(tmp)
+		cleanups = append(cleanups, func() { os.RemoveAll(tmp) })
 		profileDir = tmp
 	} else if err := os.MkdirAll(profileDir, 0o700); err != nil {
 		fmt.Fprintf(stderr, "run: %v\n", err)
@@ -114,7 +126,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	// user already chose a location.
 	if _, ok := os.LookupEnv("ASAGAO_STORAGE_FILE"); !ok {
 		os.Setenv("ASAGAO_STORAGE_FILE", filepath.Join(profileDir, "localstorage.json"))
-		defer os.Unsetenv("ASAGAO_STORAGE_FILE")
+		cleanups = append(cleanups, func() { os.Unsetenv("ASAGAO_STORAGE_FILE") })
 	}
 
 	loader := browser.NewLoaderAt(stderr, filepath.Join(profileDir, "cookies.json"), filepath.Join(profileDir, "cache"))
@@ -129,33 +141,47 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	// Every driver created during the run (the initial one plus any
 	// Builder-built ones) is closed at the end; scripts may quit
 	// theirs earlier — Quit is idempotent.
+	var driversMu sync.Mutex
 	drivers := []*driver.Driver{d}
-	defer func() {
+	cleanups = append(cleanups, func() {
+		driversMu.Lock()
+		defer driversMu.Unlock()
 		for _, drv := range drivers {
 			drv.Quit()
 		}
-	}()
-
-	start := time.Now()
-	_ = start
-	b := jsbind.New(d, scriptArgs, stdout, stderr)
-	b.SetDriverFactory(func() (*driver.Driver, error) {
-		nd := newTabDriver()
-		drivers = append(drivers, nd)
-		return nd, nil
 	})
-	if len(evals) > 0 {
-		for i, source := range evals {
-			if err := b.RunScript(fmt.Sprintf("<eval %d>", i+1), source); err != nil {
-				fmt.Fprintf(stderr, "%v\n", err)
-				return 1
+
+	// runScript runs the control program and returns the exit code.
+	// With -visible it runs on its own goroutine while the window
+	// owns the main one.
+	runScript := func() int {
+		b := jsbind.New(d, scriptArgs, stdout, stderr)
+		b.SetDriverFactory(func() (*driver.Driver, error) {
+			nd := newTabDriver()
+			driversMu.Lock()
+			drivers = append(drivers, nd)
+			driversMu.Unlock()
+			return nd, nil
+		})
+		if len(evals) > 0 {
+			for i, source := range evals {
+				if err := b.RunScript(fmt.Sprintf("<eval %d>", i+1), source); err != nil {
+					fmt.Fprintf(stderr, "%v\n", err)
+					return 1
+				}
 			}
+			return 0
+		}
+		if err := b.RunFile(script); err != nil {
+			fmt.Fprintf(stderr, "%v\n", err)
+			return 1
 		}
 		return 0
 	}
-	if err := b.RunFile(script); err != nil {
-		fmt.Fprintf(stderr, "%v\n", err)
-		return 1
+	if *visible {
+		// Only the initial driver's tab is shown; Builder-built
+		// drivers stay headless.
+		return runVisible(runScript, d.Tab(), stderr, cleanup)
 	}
-	return 0
+	return runScript()
 }

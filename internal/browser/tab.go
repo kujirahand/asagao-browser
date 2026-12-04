@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
@@ -56,6 +57,17 @@ type Tab struct {
 	// Warn receives settle timeout warnings; nil drops them.
 	Warn func(string)
 
+	// mu serializes the public methods: the visible automation
+	// window (Issue #305) reads the tab from the UI goroutine while
+	// the driver's script goroutine navigates and acts. Public
+	// methods lock and then call unexported ones; a public method
+	// must never call another public method.
+	mu sync.Mutex
+	// curMu guards curURL on its own: the session's same-document
+	// navigation callback writes it from the session goroutine while
+	// a settle wait holds mu, so the callback must never take mu.
+	curMu sync.RWMutex
+
 	parsed  *giobackend.Parsed
 	loc     string // canonical location: final URL, or absolute file path
 	base    *url.URL
@@ -92,14 +104,24 @@ func (t *Tab) waitSettle() {
 
 // SettleTimedOut reports whether any settle wait since the last
 // ResetSettleTimedOut hit the timeout.
-func (t *Tab) SettleTimedOut() bool { return t.settleTimedOut }
+func (t *Tab) SettleTimedOut() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.settleTimedOut
+}
 
 // ResetSettleTimedOut clears the record SettleTimedOut reports.
-func (t *Tab) ResetSettleTimedOut() { t.settleTimedOut = false }
+func (t *Tab) ResetSettleTimedOut() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.settleTimedOut = false
+}
 
 // SetFileData records the file chosen for the file input n, to be
 // sent with the next submission of n's form.
 func (t *Tab) SetFileData(n *dom.Node, fd form.FileData) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if t.files == nil {
 		t.files = map[*dom.Node]form.FileData{}
 	}
@@ -118,6 +140,8 @@ func (t *Tab) edits() *form.Edits {
 // default client (whose cookie jar is not reachable). Cookie
 // operations need the explicit client.
 func (t *Tab) HTTPClient() *http.Client {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if t.Loader != nil {
 		return t.Loader.Client
 	}
@@ -160,13 +184,23 @@ func (t *Tab) loader() *netload.Loader {
 // document load (including reloads and history traversals that reload)
 // and stays put for same-document changes (pushState, fragment jumps).
 // Element handles capture it to detect staleness.
-func (t *Tab) Gen() uint64 { return t.gen }
+func (t *Tab) Gen() uint64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.gen
+}
 
 // Parsed returns the current parsed page, or nil before the first load.
-func (t *Tab) Parsed() *giobackend.Parsed { return t.parsed }
+func (t *Tab) Parsed() *giobackend.Parsed {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.parsed
+}
 
 // Session returns the current page's script session, or nil.
 func (t *Tab) Session() *scripting.Session {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if t.parsed == nil {
 		return nil
 	}
@@ -175,6 +209,8 @@ func (t *Tab) Session() *scripting.Session {
 
 // Doc returns the current document, or nil.
 func (t *Tab) Doc() *dom.Document {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if t.parsed == nil {
 		return nil
 	}
@@ -182,19 +218,41 @@ func (t *Tab) Doc() *dom.Document {
 }
 
 // Location returns the canonical location of the current page.
-func (t *Tab) Location() string { return t.loc }
+func (t *Tab) Location() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.loc
+}
 
 // CurrentURL returns the current URL as the page sees it, including
 // the fragment and same-document history changes.
 func (t *Tab) CurrentURL() string {
-	if t.curURL != "" {
-		return t.curURL
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if u := t.curURLValue(); u != "" {
+		return u
 	}
 	return t.loc
 }
 
+// curURLValue reads curURL under curMu.
+func (t *Tab) curURLValue() string {
+	t.curMu.RLock()
+	defer t.curMu.RUnlock()
+	return t.curURL
+}
+
+// setCurURL writes curURL under curMu.
+func (t *Tab) setCurURL(u string) {
+	t.curMu.Lock()
+	t.curURL = u
+	t.curMu.Unlock()
+}
+
 // Title returns the current document title.
 func (t *Tab) Title() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if t.parsed == nil {
 		return ""
 	}
@@ -206,6 +264,8 @@ func (t *Tab) Title() string {
 // PageSource returns the current DOM serialized as HTML, the same
 // dump the render command's -format dom produces.
 func (t *Tab) PageSource() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if t.parsed == nil {
 		return ""
 	}
@@ -217,32 +277,40 @@ func (t *Tab) PageSource() string {
 }
 
 // History returns the tab's history model.
-func (t *Tab) History() *nav.History { return t.hist }
+func (t *Tab) History() *nav.History {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.hist
+}
 
 // Get loads rawurl: an http(s) URL, a file: URL, or a local file path.
 func (t *Tab) Get(rawurl string) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	l := strings.ToLower(rawurl)
 	switch {
 	case strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://"):
-		return t.Navigate(netload.Request{URL: rawurl})
+		return t.navigate(netload.Request{URL: rawurl}, histPush, -1)
 	case strings.HasPrefix(l, "file://"):
 		u, err := url.Parse(rawurl)
 		if err != nil {
 			return err
 		}
-		return t.Navigate(netload.Request{URL: "file://" + u.Path})
+		return t.navigate(netload.Request{URL: "file://" + u.Path}, histPush, -1)
 	default:
 		abs, err := filepath.Abs(rawurl)
 		if err != nil {
 			return err
 		}
-		return t.Navigate(netload.Request{URL: "file://" + filepath.ToSlash(abs)})
+		return t.navigate(netload.Request{URL: "file://" + filepath.ToSlash(abs)}, histPush, -1)
 	}
 }
 
 // Navigate loads req (a GET of a web page, a form submission, or a
 // file: URL) as a new history entry.
 func (t *Tab) Navigate(req netload.Request) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	return t.navigate(req, histPush, -1)
 }
 
@@ -324,9 +392,9 @@ func (t *Tab) navigate(req netload.Request, mode histMode, adopt int) error {
 	t.docSeq++
 	t.gen++
 	if frag != "" {
-		t.curURL = loc + "#" + frag
+		t.setCurURL(loc + "#" + frag)
 	} else {
-		t.curURL = loc
+		t.setCurURL(loc)
 	}
 	t.hookSession()
 	if oldParsed != nil {
@@ -336,7 +404,7 @@ func (t *Tab) navigate(req netload.Request, mode histMode, adopt int) error {
 		oldCleanup()
 	}
 	// Record history.
-	entry := nav.Entry{URL: t.curURL, Method: req.Method, Body: req.Body, Doc: t.docSeq}
+	entry := nav.Entry{URL: t.curURLValue(), Method: req.Method, Body: req.Body, Doc: t.docSeq}
 	switch mode {
 	case histReplace:
 		t.hist.CommitReplace(entry)
@@ -371,7 +439,7 @@ func (t *Tab) hookSession() {
 		}
 	})
 	sess.SetOnSameDocNavigate(func(sd scripting.SameDocNavigation) {
-		t.curURL = sd.URL
+		t.setCurURL(sd.URL)
 		// Keep the tab's history model in step with the page's own
 		// history changes, so Back/Forward see the same entries.
 		switch {
@@ -397,6 +465,8 @@ func (t *Tab) hookSession() {
 // navigation is pending. Driver actions call it after dispatching
 // events.
 func (t *Tab) AfterAction() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if t.parsed == nil {
 		return nil
 	}
@@ -424,6 +494,8 @@ func (t *Tab) AfterAction() error {
 
 // DrainNav discards a queued script navigation without following it.
 func (t *Tab) DrainNav() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	select {
 	case <-t.navCh:
 	default:
@@ -431,10 +503,18 @@ func (t *Tab) DrainNav() {
 }
 
 // Back goes to the previous history entry.
-func (t *Tab) Back() error { return t.traverse(-1) }
+func (t *Tab) Back() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.traverse(-1)
+}
 
 // Forward goes to the next history entry.
-func (t *Tab) Forward() error { return t.traverse(1) }
+func (t *Tab) Forward() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.traverse(1)
+}
 
 func (t *Tab) traverse(delta int) error {
 	var (
@@ -453,10 +533,11 @@ func (t *Tab) traverse(delta int) error {
 	// A fragment-only move within the same document needs no reload:
 	// the script session traverses its own history and the generation
 	// stays put.
-	if stripFrag(e.URL) == stripFrag(t.curURL) && e.URL != t.curURL {
+	cur := t.curURLValue()
+	if stripFrag(e.URL) == stripFrag(cur) && e.URL != cur {
 		if t.parsed != nil && t.parsed.Session.TraverseHistory(delta) {
 			t.hist.Commit(e, idx)
-			t.curURL = e.URL
+			t.setCurURL(e.URL)
 			t.waitSettle()
 			return nil
 		}
@@ -474,6 +555,8 @@ func stripFrag(u string) string {
 
 // Refresh reloads the current page, bypassing the HTTP cache.
 func (t *Tab) Refresh() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if t.parsed == nil {
 		return fmt.Errorf("browser: no page loaded")
 	}
@@ -488,6 +571,8 @@ func (t *Tab) Refresh() error {
 // ElementBox returns n's layout rectangle; ok is false when n is not
 // rendered. It runs the layout inside the session's Sync.
 func (t *Tab) ElementBox(n *dom.Node) (Rect, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if t.parsed == nil {
 		return Rect{}, false
 	}
@@ -503,6 +588,8 @@ func (t *Tab) ElementBox(n *dom.Node) (Rect, bool) {
 // PNG output does (continuous layout, scale 2) and returns the first
 // page's PNG bytes.
 func (t *Tab) ScreenshotPNG() ([]byte, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if t.parsed == nil {
 		return nil, fmt.Errorf("browser: no page loaded")
 	}
@@ -552,6 +639,8 @@ func (t *Tab) ScreenshotPNG() ([]byte, error) {
 // A submission that cannot be sent returns an error wrapping
 // ErrUnsupportedSubmit.
 func (t *Tab) Activate(n *dom.Node) (bool, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if t.parsed == nil {
 		return false, fmt.Errorf("browser: no page loaded")
 	}
@@ -592,7 +681,7 @@ func (t *Tab) Activate(n *dom.Node) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		return true, t.Navigate(req)
+		return true, t.navigate(req, histPush, -1)
 	}
 	// Reset button: restore the form's controls to their defaults.
 	if isReset {
@@ -677,9 +766,9 @@ func (t *Tab) followLink(href string) (bool, error) {
 	if strings.HasPrefix(href, "#") {
 		// Same-document fragment jump: URL and history change, the
 		// document (and its generation) does not.
-		newURL := stripFrag(t.curURL) + href
+		newURL := stripFrag(t.curURLValue()) + href
 		t.hist.Commit(nav.Entry{URL: newURL, Doc: t.docSeq}, -1)
-		t.curURL = newURL
+		t.setCurURL(newURL)
 		return false, nil
 	}
 	base := t.docBase
@@ -691,7 +780,7 @@ func (t *Tab) followLink(href string) (bool, error) {
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 			return false, nil
 		}
-		return true, t.Navigate(netload.Request{URL: u.String()})
+		return true, t.navigate(netload.Request{URL: u.String()}, histPush, -1)
 	}
 	// Local file page.
 	loc, frag, ok := nav.ResolveLink(nil, t.fileDir, href)
@@ -702,12 +791,14 @@ func (t *Tab) followLink(href string) (bool, error) {
 	if frag != "" {
 		req.URL += "#" + frag
 	}
-	return true, t.Navigate(req)
+	return true, t.navigate(req, histPush, -1)
 }
 
 // Close closes the tab: the script session stops, pending cookie
 // writes flush, and the loaded page's temporary files are removed.
 func (t *Tab) Close() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if t.closed {
 		return
 	}
@@ -729,6 +820,8 @@ func (t *Tab) Close() {
 // false. It is the shared path of element.submit() and implicit
 // submission (Enter in a text field with no default button).
 func (t *Tab) SubmitForm(f *dom.Node) (bool, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if t.parsed == nil {
 		return false, fmt.Errorf("browser: no page loaded")
 	}
@@ -743,5 +836,26 @@ func (t *Tab) SubmitForm(f *dom.Node) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return true, t.Navigate(req)
+	return true, t.navigate(req, histPush, -1)
+}
+
+// LayoutForDisplay lays out the current document for the visible
+// automation window. It runs the layout inside the page session's
+// Sync so it cannot race page scripts, and reports false when no
+// page is loaded (or the layout fails).
+func (t *Tab) LayoutForDisplay(r *giobackend.Renderer) (*giobackend.Document, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.parsed == nil {
+		return nil, false
+	}
+	var (
+		doc *giobackend.Document
+		err error
+	)
+	t.parsed.Session.Sync(func() { doc, err = r.Layout(t.parsed) })
+	if err != nil || doc == nil {
+		return nil, false
+	}
+	return doc, true
 }
