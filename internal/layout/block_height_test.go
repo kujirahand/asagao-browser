@@ -69,19 +69,23 @@ func TestBlockHeightZeroImageReplacement(t *testing.T) {
 	if math.Abs(fill.H-16*0.75) > 0.01 {
 		t.Errorf("box height = %v pt, want %v (padding-top only)", fill.H, 16*0.75)
 	}
-	for _, it := range pages[0].Items {
-		if ti, ok := it.(TextItem); ok && ti.Text == "para" {
-			// The box is 12pt; the paragraph's own top margin and
-			// line ascent add to that, but it must sit far above
-			// where the five hidden lines would have pushed it
-			// (about 90pt if the box had grown to the content).
-			if ti.Y > 40 {
-				t.Errorf("para at y=%v pt, want right below the 16px box", ti.Y)
+	// The paragraph must sit exactly where it sits after an EMPTY
+	// box of the same shape: the five overflowing lines inside the
+	// capped box do not push it down at all.
+	paraY := func(src string) float64 {
+		for _, it := range run(t, src)[0].Items {
+			if ti, ok := it.(TextItem); ok && ti.Text == "para" {
+				return ti.Y
 			}
-			return
 		}
+		t.Fatal("para text not found")
+		return 0
 	}
-	t.Fatal("para text not found")
+	got := paraY(src)
+	empty := paraY(`<body style="margin:0"><div style="background:#f00;height:0;padding-top:16px"></div><p>para</p></body>`)
+	if math.Abs(got-empty) > 0.01 {
+		t.Errorf("para at y=%v pt, want %v (same as after the empty box)", got, empty)
+	}
 }
 
 // The space the height reserves also pushes following content down,
