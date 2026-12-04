@@ -14,7 +14,9 @@ plain Japanese documents work out of the box.
 
 ## Configure browser fonts
 
-The browser reads `~/.config/asagao-browser/config.toml` at startup.
+The browser reads its configuration file at startup. The file lives in the
+per-OS personal data folder: `%APPDATA%\asagao-browser\config.toml` on
+Windows, and `~/.config/asagao-browser/config.toml` on macOS and Linux.
 Create the file with installed family names:
 
 ```toml

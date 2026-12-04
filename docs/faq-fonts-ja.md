@@ -14,7 +14,9 @@ body { font-family: "Noto Sans CJK JP", sans-serif; }
 
 ## ブラウザのフォントを設定する
 
-ブラウザは起動時に `~/.config/asagao-browser/config.toml` を読みます。
+ブラウザは起動時に設定ファイルを読みます。設定ファイルの場所は OS ごとの
+個人データフォルダで、Windows では `%APPDATA%\asagao-browser\config.toml`、
+macOS と Linux では `~/.config/asagao-browser/config.toml` です。
 インストール済みのフォントのファミリー名を指定します。
 
 ```toml
