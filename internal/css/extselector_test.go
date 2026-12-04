@@ -8,7 +8,7 @@ import (
 )
 
 func TestCompileSelectorExtended(t *testing.T) {
-	doc, err := dom.Parse(strings.NewReader(`<div id="r"><a href="x" data-k>1</a><p class="a b">2</p><dialog closedby="any"></dialog></div>`))
+	doc, err := dom.Parse(strings.NewReader(`<div id="r"><a href="x" data-k>1</a><p class="a b">2</p><dialog closedby="any"></dialog><i data-q='x"y'></i></div>`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,6 +46,8 @@ func TestCompileSelectorExtended(t *testing.T) {
 		"a, p":                   2,
 		"[class~=b]":             1,
 		"[HREF=X i]":             1,
+		`[data-q="x\"y"]`:        1,
+		`i[data-q='x"y']`:        1,
 	} {
 		if got := count(sel); got != want {
 			t.Errorf("%q: got %d, want %d", sel, got, want)

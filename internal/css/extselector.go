@@ -393,12 +393,22 @@ func parseAttrSel(s string) (attrSel, bool) {
 		return a, false
 	}
 	if q := rest[0]; q == '"' || q == '\'' {
-		end := strings.IndexByte(rest[1:], q)
+		// Find the closing quote; a backslash escapes the next byte, so
+		// [a="x\"y"] holds the value x"y.
+		end := -1
+		for j := 1; j < len(rest); j++ {
+			if rest[j] == '\\' {
+				j++
+			} else if rest[j] == q {
+				end = j
+				break
+			}
+		}
 		if end < 0 {
 			return a, false
 		}
-		a.val = rest[1 : 1+end]
-		rest = strings.TrimSpace(rest[end+2:])
+		a.val = unescapeString(rest[1:end])
+		rest = strings.TrimSpace(rest[end+1:])
 	} else {
 		v, j := readIdent(rest, 0)
 		if v == "" {
