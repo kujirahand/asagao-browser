@@ -48,10 +48,17 @@ func computeSelection(rules []rule, n *dom.Node, s *Style, parent SelectionStyle
 				}, 0)
 				var resolved *Color
 				switch strings.ToLower(strings.TrimSpace(value)) {
-				case "inherit", "unset":
+				case "inherit":
 					resolved = parent.Foreground
 					if d.prop == "background-color" {
 						resolved = parent.Background
+					}
+				case "unset":
+					// color is inherited, so unset inherits it;
+					// background-color is not, so unset is its
+					// initial value (transparent, kept as nil).
+					if d.prop == "color" {
+						resolved = parent.Foreground
 					}
 				case "initial", "revert":
 				case "currentcolor":

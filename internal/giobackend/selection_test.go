@@ -146,3 +146,27 @@ func TestUserSelectAutoUnderNoneStaysExcluded(t *testing.T) {
 		t.Fatalf("user-select: auto under a none parent must stay excluded, copy = %q", got)
 	}
 }
+
+func TestSuperscriptStaysOnTheSameLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "selection-sup.html")
+	if err := os.WriteFile(path, []byte(`<!doctype html>
+	<p>area is x<sup>2</sup> plus y<sub>1</sub> end</p><p>next line</p>`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := LoadHTML(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := doc.Pages[0].SelectableText()
+	first, last, ok := model.Bounds()
+	if !ok {
+		t.Fatal("no selectable text")
+	}
+	got := model.Copy(first, last)
+	if strings.Contains(got, "x\n") || strings.Contains(got, "2\nplus") || strings.Contains(got, "y\n") {
+		t.Fatalf("super/sub runs split the line: %q", got)
+	}
+	if !strings.Contains(got, "x2 plus y1 end\nnext line") {
+		t.Fatalf("copy = %q, want the first line intact and a line break before the second", got)
+	}
+}

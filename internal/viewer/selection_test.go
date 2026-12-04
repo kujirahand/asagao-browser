@@ -89,7 +89,7 @@ func TestTextSelectionPointerAndCopy(t *testing.T) {
 		router.Queue(key.Event{Name: "C", Modifiers: mod, State: key.Press})
 		frame()
 		mime, copied, ok := router.WriteClipboard()
-		if !ok || mime != "text/plain" || string(copied) != "Text to select" {
+		if !ok || mime != clipboardMIME || string(copied) != "Text to select" {
 			t.Errorf("copy with %v = %q (%q, %v)", mod, copied, mime, ok)
 		}
 	}

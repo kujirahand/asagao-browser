@@ -135,7 +135,7 @@ func (st *browserState) pollSelectionKeys(gtx layout.Context) {
 			if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
 				value := st.selection.copy()
 				if value != "" {
-					gtx.Execute(clipboard.WriteCmd{Type: "text/plain", Data: io.NopCloser(strings.NewReader(value))})
+					gtx.Execute(clipboard.WriteCmd{Type: clipboardMIME, Data: io.NopCloser(strings.NewReader(value))})
 				}
 			}
 		}

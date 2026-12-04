@@ -119,10 +119,23 @@ func (p *Page) buildSelectableText() *PageText {
 
 func (p *PageText) sortRuns() {
 	slices.SortStableFunc(p.runs, func(a, b textRun) int { return cmp.Compare(a.baseline, b.baseline) })
-	// Group baselines within one point before sorting each line by X.
+	// Group runs into visual lines before sorting each line by X.
+	// Runs on one line share a baseline within one point, but a run
+	// shifted by vertical-align (super, sub, a length) has its own
+	// baseline while its glyph box still overlaps the line's box by
+	// most of its height; the overlap rule keeps such runs on the
+	// line. Adjacent lines overlap by little or nothing, because
+	// their line boxes are a line height apart.
 	for start, line := 0, 0; start < len(p.runs); line++ {
+		top, bottom := p.runs[start].bounds.Top, p.runs[start].bounds.Bottom
 		end := start + 1
-		for end < len(p.runs) && p.runs[end].baseline-p.runs[start].baseline <= 1 {
+		for end < len(p.runs) {
+			r := p.runs[end]
+			overlap := min(bottom, r.bounds.Bottom) - max(top, r.bounds.Top)
+			if r.baseline-p.runs[start].baseline > 1 && overlap <= 0.5*(r.bounds.Bottom-r.bounds.Top) {
+				break
+			}
+			top, bottom = min(top, r.bounds.Top), max(bottom, r.bounds.Bottom)
 			end++
 		}
 		row := p.runs[start:end]
