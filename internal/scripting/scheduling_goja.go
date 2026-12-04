@@ -3,7 +3,6 @@
 package scripting
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/dop251/goja"
@@ -26,28 +25,21 @@ const (
 func (s *gojaSession) installScheduling() {
 	vm := s.vm
 
+	// queueMicrotask is a plain FIFO queue drained by the session at
+	// the end of each job and each initial script (drainMicrotasks).
+	// It must not be built on Promise: pages that replace the global
+	// Promise with a polyfill (core-js, bundled by Next.js sites)
+	// turn Promise.prototype.then into a species-constructor call on
+	// the polyfill, and the polyfill schedules its reaction flushes
+	// through queueMicrotask — each call then constructs more
+	// polyfill promises and the initial scripts never finish
+	// (Issue #365).
 	_ = vm.Set("queueMicrotask", func(call goja.FunctionCall) goja.Value {
 		fn, ok := goja.AssertFunction(call.Argument(0))
 		if !ok {
 			panic(vm.NewTypeError("queueMicrotask: first argument is not a function"))
 		}
-		p, resolve, _ := vm.NewPromise()
-		_ = resolve(goja.Undefined())
-		pObj := vm.ToValue(p).ToObject(vm)
-		thenFn, ok := goja.AssertFunction(pObj.Get("then"))
-		if !ok {
-			panic(vm.NewTypeError("queueMicrotask: Promise.prototype.then is not available"))
-		}
-		wrapper := vm.ToValue(func(goja.FunctionCall) goja.Value {
-			if _, err := fn(goja.Undefined()); err != nil {
-				if _, isInt := err.(*goja.InterruptedError); isInt {
-					panic(err)
-				}
-				s.log("error", fmt.Sprintf("queueMicrotask: %s", formatJSError(err)))
-			}
-			return goja.Undefined()
-		})
-		_, _ = thenFn(pObj, wrapper)
+		s.microtasks = append(s.microtasks, fn)
 		return goja.Undefined()
 	})
 
