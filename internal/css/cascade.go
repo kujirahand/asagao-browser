@@ -47,7 +47,7 @@ func (c *Computed) Style(n *dom.Node) *Style {
 
 // uaSheet is the user-agent stylesheet.
 const uaSheet = `
-head, style, script, title, meta, link, template, object, embed, svg, colgroup, col { display: none }
+head, style, script, title, meta, link, template, object, embed, colgroup, col { display: none }
 body, div, p, h1, h2, h3, h4, h5, h6, blockquote, pre, center, section, article, header, footer, address, page-break { display: block }
 main, nav, aside, search, hgroup, dl, dt, dd, figure, figcaption, fieldset, legend, form, details, summary { display: block }
 ul, ol, menu { display: block }

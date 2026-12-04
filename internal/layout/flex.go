@@ -673,7 +673,7 @@ func (l *layouter) flexLayout(it *flexItem, x, y, cw float64, heightOverride *fl
 // container whose children flow inside it.
 func isReplacedItem(tag string) bool {
 	switch tag {
-	case "input", "select", "textarea", "button", "progress", "meter", "img", "canvas":
+	case "input", "select", "textarea", "button", "progress", "meter", "img", "canvas", "svg":
 		return true
 	}
 	return false
@@ -690,7 +690,7 @@ func (l *layouter) replacedSize(n *dom.Node, st *css.Style, cw float64) (w, h fl
 			return 0, 0, false
 		}
 		return c.w, c.h, true
-	case "img", "canvas":
+	case "img", "canvas", "svg":
 		img := l.nodeImageBox(st, n, n.Attr["src"], cw)
 		if img == nil {
 			return 0, 0, false
@@ -726,7 +726,7 @@ func (l *layouter) flexReplaced(it *flexItem, x, y, cw float64, heightOverride *
 			return bm.m[css.Top] + bm.m[css.Bottom]
 		}
 		contentH = control.h
-	case "img", "canvas":
+	case "img", "canvas", "svg":
 		image = l.nodeImageBox(st, n, n.Attr["src"], cw)
 		if image == nil {
 			return bm.m[css.Top] + bm.m[css.Bottom]
@@ -766,7 +766,7 @@ func (l *layouter) flexReplaced(it *flexItem, x, y, cw float64, heightOverride *
 		l.emitControl(control, boxX, top)
 		l.emit(prim{kind: pControl, node: n, text: control.kindName,
 			x: boxX, y: top, w: control.w, h: control.h,
-			fs: st.FontSize.Value, base: control.base})
+			fs: st.FontSize.Value, base: control.base, color: st.Color})
 	} else {
 		image.h = contentH
 		l.emit(prim{kind: pImage, x: contentX, y: contentY, w: image.w, h: image.h,

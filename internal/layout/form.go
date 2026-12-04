@@ -28,18 +28,20 @@ const (
 // ctrlBox is a form control laid out as an inline replaced element. It is
 // drawn statically from existing primitives; it cannot be operated.
 type ctrlBox struct {
-	kind    ctrlKind
-	st      *css.Style
-	w, h    float64
-	base    float64  // baseline offset from the box top, for text-bearing kinds
-	label   string   // text shown in a text field, button or select
-	lines   []string // textarea content lines
-	checked bool
-	hint    bool // label or lines hold a placeholder, drawn in gray
-	node    *dom.Node
-	frac    float64 // progress/meter: filled fraction, 0..1
-	determ  bool    // progress: has a value (determinate)
-	level   int     // meter: 0 optimal, 1 suboptimal, 2 sub-suboptimal
+	kind     ctrlKind
+	st       *css.Style
+	w, h     float64
+	base     float64 // baseline offset from the box top, for text-bearing kinds
+	icon     *imgBox
+	iconNode *dom.Node
+	label    string   // text shown in a text field, button or select
+	lines    []string // textarea content lines
+	checked  bool
+	hint     bool // label or lines hold a placeholder, drawn in gray
+	node     *dom.Node
+	frac     float64 // progress/meter: filled fraction, 0..1
+	determ   bool    // progress: has a value (determinate)
+	level    int     // meter: 0 optimal, 1 suboptimal, 2 sub-suboptimal
 	// kindName is the Control.Kind reported for the control.
 	kindName string
 }
@@ -181,6 +183,22 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 		c.kind = ctrlButton
 		c.label = nodeText(n)
 		c.w, c.h = l.measureString(st, c.label)+16, fieldH
+		if strings.TrimSpace(c.label) == "" {
+			for _, child := range n.Children {
+				if child.Tag != "svg" {
+					continue
+				}
+				iconStyle := l.styles.Style(child)
+				if iconStyle.Display == "none" {
+					continue
+				}
+				if icon := l.nodeImageBox(iconStyle, child, "", cw); icon != nil {
+					c.icon, c.iconNode = icon, child
+					c.w, c.h = icon.w+16, max(fieldH, icon.h)
+					break
+				}
+			}
+		}
 	case "select":
 		c.kindName = "select"
 		c.kind = ctrlSelect
@@ -386,6 +404,11 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 		}
 	case ctrlButton:
 		frame(st.BackgroundColor)
+		if icon := c.icon; icon != nil {
+			l.emit(prim{kind: pImage, x: x + (w-icon.w)/2, y: y + (h-icon.h)/2,
+				w: icon.w, h: icon.h, src: icon.path, dir: icon.dir, from: c.iconNode})
+			break
+		}
 		tw := l.measureString(st, c.label)
 		maxW := max(0, w-2*ctrlPadX)
 		if tw > maxW {
