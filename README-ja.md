@@ -223,6 +223,34 @@ driver.quit();
 - 既定では使い捨てプロファイルを使います。Cookie・HTTP キャッシュ・Web Storage は一時ディレクトリに置かれ、終了時に削除されるため、普段のプロファイルには触れません。`-profile dir` を指定するとそのディレクトリに保持します。
 - API の全一覧は [docs/driver-ja.md](docs/driver-ja.md) にあります。実行できるサンプルは `examples/drive/` にあります。
 
+## Seleniumからブラウザを操作する（gao serve）
+
+`gao serve` は W3C WebDriver プロトコルのサブセットを話す HTTP サーバーで、既存の Selenium クライアントからヘッドレスのアサガオタブをリモート操作できます。専用クライアントを書く必要はありません（Issue #287 段階2）。
+
+```sh
+gao serve   # 127.0.0.1:9515 で待ち受け、アクセストークンを標準エラーに表示
+```
+
+```python
+# Python selenium を gao serve に向ける（Seleniumはヘッダーを付けられないため、
+# トークンは /wd/<token> のパスプレフィックスで渡す）
+from selenium import webdriver
+from selenium.webdriver.common.by import By
+
+options = webdriver.ChromeOptions()
+driver = webdriver.Remote(
+    command_executor="http://127.0.0.1:9515/wd/<token>", options=options)
+driver.get("https://example.test/login")
+driver.find_element(By.NAME, "user").send_keys("alice")
+driver.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
+print(driver.title)
+driver.quit()
+```
+
+- 実クライアントでエンドツーエンドに検証済みです。Node.js の selenium-webdriver と Python の selenium の両方で、ログインシナリオ（フォーム入力→送信→遷移先ページ到達）を通しました。
+- 対応範囲: セッション、遷移、要素の検索と操作、同期 `executeScript`、スクリーンショット、ページソース、タイムアウト、Cookie。未対応: XPath、`switchTo`（アラート・フレーム・ウィンドウ）、非同期スクリプト実行。
+- 既定は localhost のみ（それ以外へは `-allow-remote`＋警告が必要）。すべての要求にトークンが必要で、同時セッションは1つだけ。要素参照は Selenium と同じくページ読み込みで古くなります。詳細は [docs/driver-ja.md](docs/driver-ja.md) にあります。
+
 ## 仕組み
 
 - HTML/CSS のレイアウトエンジンは html2pdf-go で、このリポジトリの
