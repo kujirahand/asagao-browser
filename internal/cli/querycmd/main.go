@@ -481,6 +481,11 @@ func nodeText(n *dom.Node) string {
 	return s
 }
 
+// renderer is shared across Run calls so the font set (and its system font
+// index) is built once and reused, rather than rescanning font directories
+// on every query.
+var renderer = giobackend.NewRenderer()
+
 // elementBoxes lays the page out and maps each wanted element to the union
 // of the drawing items traced back to it or to one of its descendants (via
 // their source element paths), so a container's box covers its content.
@@ -505,8 +510,7 @@ func elementBoxes(p *giobackend.Parsed, nodes []*dom.Node) map[*dom.Node]*box {
 		return best
 	}
 	out := make(map[*dom.Node]*box)
-	r := giobackend.NewRenderer()
-	pages, err := r.LayoutPages(p)
+	pages, err := renderer.LayoutPages(p)
 	if err != nil {
 		return out
 	}
