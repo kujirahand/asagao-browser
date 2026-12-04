@@ -22,11 +22,11 @@ func TestMonospacePrefersBrowserDefaultOverGenericScan(t *testing.T) {
 	t.Setenv("LC_CTYPE", "")
 	t.Setenv("LANG", "en_US.UTF-8")
 
-	fs := &FontSet{faces: map[string]*Face{}}
+	fs := &FontSet{faces: map[faceRef]*Face{}}
 	fs.once.Do(func() {}) // keep buildIndex from replacing the manual index
 	fs.index = map[string]*family{
-		"courier new": {regular: dejavuMono},
-		"zz mono":     {regular: liberationMono},
+		"courier new": {regular: faceRef{path: dejavuMono}},
+		"zz mono":     {regular: faceRef{path: liberationMono}},
 	}
 	got := fs.FaceFor([]string{"monospace"}, false, false)
 	if got == nil {
