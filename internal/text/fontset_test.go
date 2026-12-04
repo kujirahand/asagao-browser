@@ -130,3 +130,30 @@ func TestLoadFontSetRegularOnlyUsesItForBold(t *testing.T) {
 		t.Error("with only a regular file, bold should reuse the regular face")
 	}
 }
+
+func TestHasFamily(t *testing.T) {
+	fs, err := LoadFontSet(nil, "", "", "", "")
+	if err != nil {
+		t.Skipf("no usable base font: %v", err)
+	}
+	fs.once.Do(fs.buildIndex)
+	installed := ""
+	for key := range fs.index {
+		if fs.HasFamily(key) {
+			installed = key
+			break
+		}
+	}
+	if installed == "" {
+		t.Skip("no loadable font family installed")
+	}
+	if !fs.HasFamily("  " + strings.ToUpper(installed) + " ") {
+		t.Errorf("HasFamily(%q) with different case and spaces = false, want true", installed)
+	}
+	if fs.HasFamily("No Such Family 12345") {
+		t.Error("HasFamily(unknown) = true, want false")
+	}
+	if fs.HasFamily("") {
+		t.Error("HasFamily(empty) = true, want false")
+	}
+}

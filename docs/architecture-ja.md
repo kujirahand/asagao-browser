@@ -62,6 +62,8 @@ Gio ブラウザはページの描画命令を 256 pt の帯ごとに記録・�
 
 インストール済みフォントはフェイス単位で索引され、TrueType コレクション（TTC）の読み取れる全フェイスが対象です。同じコレクションから読み込んだフェイスはファイルデータを共有します。ベースフォントの選択では、従来どおり名前に ` JP` を含むフェイスを優先し、該当するものがなければ最初に読み取れたフェイスを使います。
 
+ブラウザは、フォントセットの構築時に汎用フォントファミリーを解決します。`syslocale.Detect` が言語を判定し（`config.toml` の `[locale] language`、次に `LC_ALL`/`LC_CTYPE`/`LANG`、最後に OS API）、`fontdefaults.Resolve` が組み込みの OS × 言語の既定表（`internal/fontdefaults/defaults.json`）をたどります。このときユーザーの `[fonts]` の割当が優先されます。結果は `FontSet.SetGenericFamilies` で適用します。どの候補名がインストール済みかは `FontSet.HasFamily` が解決処理に伝えます。
+
 ## Scale（縮小・拡大率）
 
 `Options.Scale`（CLI では `-scale`）で内容全体を縮小・拡大できます。wkhtmltopdf の zoom / smart shrinking や、Chrome の printToPDF の `scale` に相当する調整機能です。0 以下は 1.0 として扱います。

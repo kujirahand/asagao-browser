@@ -74,6 +74,13 @@ func (s *FontSet) SetGenericFamilies(families map[string]string) []string {
 	return missing
 }
 
+// HasFamily reports whether name is indexed and its regular face loads.
+// It uses the same check as SetGenericFamilies.
+func (s *FontSet) HasFamily(name string) bool {
+	fam := s.lookup(strings.ToLower(strings.TrimSpace(name)))
+	return fam != nil && s.load(fam.path(false, false)) != nil
+}
+
 type useKey struct {
 	family string
 	bold   bool

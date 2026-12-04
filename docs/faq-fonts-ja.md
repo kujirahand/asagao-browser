@@ -37,6 +37,59 @@ monospace = "Osaka-Mono"
 ブラウザを再起動してください。ページ表示と PDF・PNG 保存に適用します。
 コマンドライン変換と Go ライブラリはこのブラウザ設定を読みません。
 
+## OS と言語ごとの既定フォント
+
+よくある場合は `[fonts]` を書かなくても構いません。ブラウザは、OS × 言語の
+既定値を持つ組み込みの表から、汎用名ごとに既定のファミリーを選びます
+（たとえば日本語では Windows は Yu Gothic、macOS は Hiragino Sans、Linux は
+Noto Sans CJK JP）。候補のうち、最初にインストールされているものを使います。
+`[fonts]` の割当は常に表より優先されます。候補がどれもインストールされて
+いなければ、標準エラーに通知して自動選択を使います。環境変数
+`ASAGAO_FONT_DEBUG=1` を設定すると、汎用名ごとに選ばれたファミリーとその
+理由を出力します。
+
+### 言語を指定する
+
+言語は、次の順で決まります。`config.toml` の `[locale] language`、環境変数
+`LC_ALL`・`LC_CTYPE`・`LANG`、OS の設定です。明示的に指定すると、ほかより
+優先されます。
+
+```toml
+[locale]
+language = "ja-JP"
+```
+
+`ja-JP`、`en-US`、`zh-Hans-CN`、`zh-Hant-TW`、`ko-KR` のような BCP 47 形式の
+タグを使います。Windows で MSYS などが `LANG` を設定していると、環境変数が
+OS の表示言語より優先されてしまいます。そのようなときに
+`[locale] language` で上書きできます。表にない言語は OS の汎用の既定値を使い、
+`config.toml` で指定した場合は標準エラーに報告します。
+
+### 開発者向け: 表の編集
+
+表はリポジトリの `internal/fontdefaults/defaults.json` です。`go:embed` で
+プログラムに埋め込まれるため、インストール後に書き換えるファイルでは
+ありません。変更は再ビルドで反映されます。自分の環境だけ変えたい場合は、
+代わりに `config.toml` の `[fonts]` を使ってください。
+
+- `profiles[<os>][<lang>][<generic>]` は候補のファミリー名のリストで、先頭から
+  試します。`<os>` は Go の `GOOS` の値（`windows`・`darwin`・`linux`）、または
+  任意の OS を表す `*` です。`<lang>` は `ja`・`en`・`zh-Hans`・`zh-Hant` などの
+  言語キー、または任意の言語を表す `*` です。`<generic>` は上に挙げたキーの
+  いずれかです。候補リストは空にできず、重複も不可です。
+- 汎用名ごとの検索順は、`[fonts]`、`[os][lang]`、`["*"][lang]`、`[os]["*"]`、
+  `["*"]["*"]` です。言語タグは末尾のサブタグを落としながら探します
+  （`zh-Hant-HK` → `zh-Hant` → `zh`）。`profiles["*"]["*"]` は必須です。
+- 言語を追加するには、必要な OS（と `"*"`）の下に `<lang>` を追加します。OS を
+  追加するには新しい `<os>` を追加します。未知の OS 名も許可されます。
+- `fallbackFonts[<lang>]` は、各段の候補が見つからなかったときに続けて試す
+  パッケージ ID のリストです。`packages[<id>]` は `families`（汎用名ごとの名前）、
+  `license`、`licenseFile`、`homepage`、必要なら `download`（https の `url`、
+  `sha256`、`size`、`file` または `zip` の `format`、zip では各ファイルの
+  `sha256` を持つ `files`）を定義します。
+- 編集したら `go test ./internal/fontdefaults/` で検証し、ブラウザを再ビルド
+  してください。
+
 ## フォントのフォルダを指定する
 
 ```sh
