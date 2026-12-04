@@ -234,7 +234,7 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 
 | Object / API | Current status / missing behavior |
 |---|---|
-| `Clipboard` (`navigator.clipboard`) | Clipboard read/write API is not implemented. |
+| `Clipboard` (`navigator.clipboard`) | The GUI supports plain-text `readText()` and `writeText()` only. Clipboard items, non-text types and headless access are not supported. |
 | `Geolocation` (`navigator.geolocation`) | Geolocation API is not implemented. |
 | `Permissions` (`navigator.permissions`) | Permissions API is not implemented. |
 | `MediaDevices` (`navigator.mediaDevices`) | Camera and microphone enumeration/capture is not implemented. |

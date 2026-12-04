@@ -429,6 +429,7 @@ func (g *navLoopGuard) allow(now time.Time) bool {
 // browserState is the mutable display state: the current page plus
 // navigation history.
 type browserState struct {
+	clipboard       pageClipboard
 	page            loadedPage
 	byPage          map[int][]*linkClick
 	hist            *nav.History
@@ -580,6 +581,7 @@ func pageTitle(lp loadedPage) string {
 }
 
 func (st *browserState) apply(lp loadedPage) {
+	st.clipboard.resetPage()
 	// Leaving a page discards its session: pending timers never fire.
 	// A dialog still open on the old page is dismissed first, so the
 	// script thread blocked in it can finish and let Close proceed.
@@ -600,6 +602,7 @@ func (st *browserState) apply(lp loadedPage) {
 	st.curDoc = seq
 	if lp.parsed != nil {
 		p := lp.parsed
+		st.clipboard.bind(p.Session)
 		p.Session.SetOnJobDone(func() {
 			select {
 			case jsCh <- p:
@@ -1040,6 +1043,7 @@ func run(w *app.Window, first loadedPage) error {
 						continue
 					}
 					st.closeSelect()
+					st.clipboard.cancelRead()
 					st.toolbar.closeMenu()
 				}
 			}
@@ -1158,6 +1162,7 @@ func run(w *app.Window, first loadedPage) error {
 				}
 			}
 			st.pollSelects(gtx)
+			st.clipboard.poll(gtx, st.loading)
 			for _, sw := range st.selects {
 				sw.vis = false
 			}
@@ -1257,6 +1262,7 @@ func run(w *app.Window, first loadedPage) error {
 			sb.layout(gtx, doc, list.Position, winW, viewH, barPx, fullSize, bg)
 			st.layoutDropdown(gtx, shaper, lastK)
 			st.toolbar.layoutMenu(gtx, shaper)
+			st.clipboard.layout(gtx, fullSize, shaper, st.page.clipboardOrigin())
 			st.layoutDialog(gtx, shaper)
 			e.Frame(gtx.Ops)
 		}

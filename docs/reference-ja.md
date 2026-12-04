@@ -665,7 +665,9 @@ asagao query [flags] -i input selector
 
 要素の属性とプロパティでインラインハンドラー `onclick`、`oninput`、`onchange`、`onsubmit` を指定できます。ビューアでテキストを編集すると `input`、チェックボックス・ラジオボタン・select の状態を変更すると `input` と `change` が発生します。フォーム送信には submit ハンドラー実行後の状態を使います。
 
-`innerText` は DOM のテキストを読み書きします。スクロールメソッドは互換用のスタブで、`elementFromPoint` は `null` を返し、`navigator.clipboard` は現在の JavaScript セッション内だけにテキストを保存します。
+`innerText` は DOM のテキストを読み書きします。スクロールメソッドは互換用のスタブで、`elementFromPoint` は `null` を返します。
+
+GUI ブラウザの `navigator.clipboard.writeText()` と `readText()` は OS のクリップボードにプレーンテキストを読み書きします。HTTPS、ループバックの HTTP、ローカルファイルで、ページ上での直接のクリックまたはキー入力が必要です。読み取りは、さらに毎回ブラウザのツールバーで許可が必要です。ヘッドレス実行では読み書きできません。
 
 ### スクリプト: Canvas 2D
 
