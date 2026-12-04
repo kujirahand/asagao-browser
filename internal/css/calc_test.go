@@ -58,7 +58,7 @@ func TestCalcTerms(t *testing.T) {
 	if !ok || l.Calc == nil {
 		t.Fatalf("parse failed: %+v %v", l, ok)
 	}
-	want := CalcTerms{Pt: 7.5, Em: 2, Rem: -1, Pct: 25, HasPct: true}
+	want := CalcTerms{Pt: 7.5, Em: 2, Rem: -1, Pct: 25, HasPct: true, HasLen: true}
 	if *l.Calc != want {
 		t.Errorf("terms = %+v, want %+v", *l.Calc, want)
 	}

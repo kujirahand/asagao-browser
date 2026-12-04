@@ -10,18 +10,25 @@ const (
 	BgSizeLengths
 )
 
-// setBackgroundColor applies background-color. transparent and none clear it.
+// setBackgroundColor applies background-color. The value must be exactly
+// one color: a value with anything extra (red blue, red bogus) is invalid
+// as a whole and the declaration is dropped, leaving the color set by any
+// earlier declaration untouched — the same verdict the lint check in
+// supported.go gives. transparent and none clear it (none is an engine
+// extension kept for compatibility; see docs/reference).
 func (s *Style) setBackgroundColor(val string) {
-	for _, t := range splitTokens(val) {
-		if c, ok := ParseColor(t); ok {
-			c := c
-			s.BackgroundColor = &c
-			return
-		}
+	tokens := splitTokens(val)
+	if len(tokens) != 1 {
+		return
 	}
-	lv := strings.ToLower(strings.TrimSpace(val))
+	lv := strings.ToLower(tokens[0])
 	if lv == "transparent" || lv == "none" {
 		s.BackgroundColor = nil
+		return
+	}
+	if c, ok := ParseColor(tokens[0]); ok {
+		c := c
+		s.BackgroundColor = &c
 	}
 }
 
