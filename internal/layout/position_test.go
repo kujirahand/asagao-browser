@@ -410,18 +410,23 @@ func TestAbsolutePercentHeight(t *testing.T) {
 	r := fillRect(t, pages)
 	posNear(t, "abs 50% height", r.H, 75) // 50% of 200px (150pt)
 
-	// In-flow percentage height remains auto (empty block paints nothing).
+	// In-flow percentage heights resolve against a definite
+	// containing block height (Issue #390): 50% of 200px.
 	inFlow := run(t, `<div style="height:200px"><div style="height:50%;background:#ff0000"></div></div>`)
-	if idx := rectIndex(inFlow[0].Items, 1, 0, 0); idx >= 0 {
-		t.Errorf("in-flow empty percentage-height block painted rect %+v, want auto (0 height)", inFlow[0].Items[idx])
-	}
+	ir := fillRect(t, inFlow)
+	posNear(t, "in-flow 50% height", ir.H, 75)
 
-	// A calc() mixing a percentage with an absolute term is likewise
-	// indefinite in flow: the percentage part must not leak the
-	// absolute part into the used height.
+	// A calc() mixing a percentage with an absolute term resolves
+	// the same way: 50% of 200px + 20px = 120px.
 	inFlowCalc := run(t, `<div style="height:200px"><div style="height:calc(50% + 20px);background:#ff0000"></div></div>`)
-	if idx := rectIndex(inFlowCalc[0].Items, 1, 0, 0); idx >= 0 {
-		t.Errorf("in-flow empty calc-percentage-height block painted rect %+v, want auto (0 height)", inFlowCalc[0].Items[idx])
+	cr := fillRect(t, inFlowCalc)
+	posNear(t, "in-flow calc(50% + 20px) height", cr.H, 90)
+
+	// With an auto-height parent the percentage stays indefinite:
+	// the empty block paints nothing.
+	inFlowAuto := run(t, `<div><div style="height:50%;background:#ff0000"></div></div>`)
+	if idx := rectIndex(inFlowAuto[0].Items, 1, 0, 0); idx >= 0 {
+		t.Errorf("in-flow percentage-height block under an auto parent painted rect %+v, want auto (0 height)", inFlowAuto[0].Items[idx])
 	}
 
 	// An absolutely positioned box is the CSS 2.1 §10.5 exception: its

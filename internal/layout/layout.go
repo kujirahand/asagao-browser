@@ -151,6 +151,9 @@ type layouter struct {
 	// percentage relative offsets (see position.go); every blockWH
 	// pushes one context for its children and finalizes it on close.
 	relStack []*cbCtx
+	// cbDefStack is the definite-height stack (Issue #390): one
+	// entry per block whose children are being laid out.
+	cbDefStack []cbDef
 	// vp is the viewport of the document being laid out, taken from
 	// the Computed; viewport units resolve against it.
 	vp css.Viewport
@@ -625,12 +628,20 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	// primStart marks where this box's drawing begins, so a relative
 	// box can shift everything it emitted once its size is known.
 	primStart := len(l.prims)
+	// The definite height of this box's containing block: the
+	// percentage base for this box's own height (Issue #390).
+	parentH, parentOK := l.cbDefHeight()
 	// This box is the containing block of its children: their
 	// percentage relative offsets resolve against its height, which
 	// is known only when the box closes (see finalizeCbCtx).
 	ownCb := l.pushCbCtx()
 	fs := st.FontSize.Value
 	bm := l.boxMetrics(st, cw)
+	// This box's own definite content height, resolved top-down so
+	// its children can resolve percentage heights against it while
+	// they flow (Issue #390).
+	ownH, ownOK := l.resolveHeightPct(st, bm, heightOverride, parentH, parentOK)
+	l.pushCbDef(ownH, ownOK)
 	var contentW float64
 	if widthOverride != nil {
 		contentW = *widthOverride
@@ -711,8 +722,7 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	}
 	var end float64
 	if st.Display == "grid" {
-		height, _ := l.cbHeight(st, bm, heightOverride)
-		end = l.gridContent(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW, height)
+		end = l.gridContent(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW, ownH)
 	} else if isFlexDisplay(st.Display) {
 		end = l.flexContent(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW, bm, heightOverride)
 	} else if legend != nil {
@@ -772,10 +782,14 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	// taller than the height overflows without growing the box
 	// (nothing clips it yet). height:0 counts: image-replacement
 	// headings pair it with padding-top and a background sprite.
-	// A percentage height resolves against 0 — the containing
-	// block's height is not tracked — so it falls back to auto.
+	// A percentage height resolves against the containing block's
+	// definite height when there is one (Issue #390); without one
+	// it falls back to auto.
 	if st.Height != nil && !st.Height.HasPercent() {
 		h := max(st.Height.Resolve(fs, css.RootFontSize, 0), 0)
+		bottom = top + bm.b[css.Top] + bm.p[css.Top] + h + bm.p[css.Bottom] + bm.b[css.Bottom]
+	} else if st.Height != nil && parentOK {
+		h := max(st.Height.ResolveVP(l.vp, fs, css.RootFontSize, parentH), 0)
 		bottom = top + bm.b[css.Top] + bm.p[css.Top] + h + bm.p[css.Bottom] + bm.b[css.Bottom]
 	}
 	if heightOverride != nil && *heightOverride > bottom-top {
@@ -844,7 +858,9 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	// relative shift to its containing block, whose height may not
 	// be known yet either.
 	l.popCbCtx()
-	ownCb.h, ownCb.definite = l.cbHeight(st, bm, heightOverride)
+	// A height resolved from a percentage is definite too, so it
+	// also serves as the base for relative percentage offsets.
+	ownCb.h, ownCb.definite = ownH, ownOK
 	l.applyRelPending(ownCb)
 	if st.Position == "relative" {
 		l.deferRelative(primStart, st, cw)
@@ -864,6 +880,7 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	}
 	l.finishBreakAfter(st, before)
 	l.lastMB = bm.m[css.Bottom]
+	l.popCbDef()
 	return bottom + bm.m[css.Bottom]
 }
 

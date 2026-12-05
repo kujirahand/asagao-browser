@@ -471,7 +471,9 @@ func layoutFlow(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, op
 	// the body itself can resolve against it.
 	rootCb := l.pushCbCtx()
 	rootCb.h, rootCb.definite = opt.PageHeight-opt.MarginTop-opt.MarginBottom, true
+	l.pushCbDef(rootCb.h, true)
 	bottom := l.block(doc.Body, styles.Style(doc.Body), opt.MarginLeft, 0, cw)
+	l.popCbDef()
 	l.popCbCtx()
 	l.applyRelPending(rootCb)
 	if l.err != nil {

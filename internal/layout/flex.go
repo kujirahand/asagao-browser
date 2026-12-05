@@ -87,7 +87,7 @@ func (l *layouter) flexContent(n *dom.Node, st *css.Style, x, y, cw float64, bm 
 		return y
 	}
 	if st.FlexDirection == "column" || st.FlexDirection == "column-reverse" {
-		defH, hasH := l.cbHeight(st, bm, heightOverride)
+		defH, hasH := l.cbDefHeight() // this container's own resolved height (Issue #390)
 		return l.flexColumn(n, st, x, y, cw, defH, hasH)
 	}
 	// Items stay in DOM order even for row-reverse: flexPlaceLine
