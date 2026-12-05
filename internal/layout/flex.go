@@ -380,7 +380,7 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, x, y, cw float64) []*fl
 		if len(run) == 0 {
 			return
 		}
-		if !isWhitespaceRun(run) {
+		if !l.isWhitespaceRun(run) {
 			it := &flexItem{run: run, st: st, shrink: 1}
 			if !grid {
 				var segs []seg
@@ -393,7 +393,7 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, x, y, cw float64) []*fl
 		}
 		run = nil
 	}
-	for _, c := range n.Children {
+	for _, c := range l.styles.LayoutChildren(n) {
 		if c.IsText() {
 			run = append(run, c)
 			continue

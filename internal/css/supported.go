@@ -90,7 +90,8 @@ func autoOrLength(v string) bool { return v == "auto" || length(v) }
 
 var supported = func() map[string]valueCheck {
 	m := map[string]valueCheck{
-		"float": oneOf("none", "left", "right"), "clear": oneOf("none", "left", "right", "both"),
+		"content": validGeneratedContent,
+		"float":   oneOf("none", "left", "right"), "clear": oneOf("none", "left", "right", "both"),
 		"position": oneOf("static", "relative", "absolute", "fixed", "sticky"),
 		"z-index": func(v string) bool {
 			if v == "auto" {

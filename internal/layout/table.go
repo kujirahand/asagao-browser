@@ -40,7 +40,7 @@ func (l *layouter) collectRows(n *dom.Node, out *[]*trow, cw float64) {
 	seenHead := false
 	var collect func(*dom.Node, int, bool)
 	collect = func(parent *dom.Node, groupID int, head bool) {
-		for _, c := range parent.Children {
+		for _, c := range l.styles.LayoutChildren(parent) {
 			if c.IsText() {
 				continue
 			}
@@ -57,7 +57,7 @@ func (l *layouter) collectRows(n *dom.Node, out *[]*trow, cw float64) {
 				groupID = group
 			case "table-row":
 				r := &trow{n: c, st: cs, group: groupID, head: head}
-				for _, cc := range c.Children {
+				for _, cc := range l.styles.LayoutChildren(c) {
 					if cc.IsText() {
 						continue
 					}

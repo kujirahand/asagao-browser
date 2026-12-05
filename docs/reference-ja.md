@@ -278,7 +278,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 |---|---|
 | 動的擬似クラス（解釈はするが一致しない） | `:hover`, `:focus`, `:active`, `:visited`。セレクタ単体としては無効ですが、`:not()` の引数では、利用者操作の状態（`:hover`、`:focus`、`:focus-within`、`:focus-visible`、`:active`、`:visited`、`:target` など）は決して一致せず何も除外しないため、`.x:not(:focus)` はすべての `.x` に一致します |
 | その他の擬似クラス（一致しない） | `:link`, `:checked`, `:disabled`, `:target`, `:lang()`, `:host` など |
-| 擬似要素（解釈はするが一致しない。下記を参照） | `::before`, `::after`, `::placeholder`, `::backdrop`, `::marker` |
+| その他の擬似要素（解釈はするが描画しない） | `::placeholder`, `::backdrop`, `::marker` |
 
 未対応の構文を使うセレクタ、空の断片（`#`、`div#`、`a..b`）を含むセレクタ、不正な形（閉じていない `[`、先頭や末尾の結合子）のセレクタは**無効**となり、どの要素にもマッチしません。無効なセレクタはエラーにならず、カンマ区切りの他のセレクタやルールの残りは有効なままです。スタイルシートと `querySelector` は同じセレクタエンジンを使います（`querySelector` は擬似要素を拒否します）。
 
@@ -286,7 +286,9 @@ GUI ビューアは `::selection` の `color` と `background-color` に対応�
 `user-select: none` を指定すると、その要素と子孫のテキストが選択範囲から除外されます。
 子孫に `user-select: text` を指定すると、そのテキストを選択できます。
 
-セレクタがそれ以外の擬似要素（`p::before`、`input::placeholder`、`::backdrop`、および旧来のコロン 1 つの `:before` / `:after`）で終わるスタイルシートのルールは、解釈され（擬似要素は詳細度の要素数に加算されます）ますが、どの要素にも一致しないため、その宣言は何も行いません。`content` は描画されず、その他の擬似要素にもスタイルは適用されません。`-warn` は宣言ごとではなく擬似要素そのもの（`css-pseudo-element`）を報告し、シートの残りは影響を受けません。
+**生成テキスト。** `::before` と `::after`（旧来の `:before` と `:after` を含む）は、元の要素の内容の直前・直後にレイアウト専用の子を生成します。CSS の引用符付き文字列、`attr(name)`、`attr(name, "fallback")` とそれらの連結に対応します。たとえば `a::after { content: " (" attr(href) ")" }` のように使えます。属性がなく代替値も省略された場合は空文字列になります。引用符付きの空文字列でもボックスが作られ、`content: none`、`content: normal`、`display: none` のいずれかでは作られません。生成ボックスは元の要素から継承し、通常のカスケードが適用されます。DOM には含まれず、構造セレクタの一致にも影響しません。文書のルート、置換要素、ネイティブのフォーム部品ではボックスを生成しません。`content` のカウンタ、引用符キーワード、画像、代替テキストには対応していません。
+
+その他の擬似要素は解釈され（擬似要素は詳細度の要素数に加算されます）ますが、描画されません。`-warn` はそれらの擬似要素を `css-pseudo-element` として報告します。
 
 nth 系の擬似クラスは要素を 1 から数え、テキストとコメントは数えません。`-of-type` 系は同じタグ名の兄弟要素のみを数えます。`an+b`（例: `2n+1`、`-n+3`）、整数、`odd`、`even` に対応します。`:nth-child()` と `:nth-last-child()` は `of <selector-list>` 句にも対応します（`-of-type` 系は対応しません）。`:empty` は Selectors Level 4 に従い、コメントと空白文字（スペース、タブ、LF、CR、フォームフィード）だけのテキストを無視します。空白だけのテキストも内容として扱うブラウザがあります。
 
@@ -561,7 +563,7 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 - リスト: `list-style`、`list-style-type`、`ol` の `start`、独自マーカー。
 - 背景: グラデーションへの `background-size` / `background-position` / `background-repeat` の適用、グラデーションのカラーヒント、背景レイヤーの複数指定、`background-attachment`、`background-clip: text`、`background-repeat` の `space` と `round`、`background-position` の端からのオフセット形式（`right 10px bottom 20px`）、インライン要素の背景画像。
 - マスク: `mask-image` の行に書いたアイコンのパターンを超えるもの。要素の内容へのマスク適用、複数層、グラデーションのマスク、`mask-mode`、`mask-origin`、`mask-clip`、`mask-composite`、輝度マスク。
-- セレクタとルール: 動的擬似クラス（`:hover` などは一致しません）、未対応の擬似クラス（「4. CSS セレクタ」を参照）、擬似要素の描画（`::before` / `::after` の `content`: ルールは解釈されますが描かれません）、リモートの `@import`、`@page` のセレクタとマージンボックス（`:left`、`:right`、`:first`、`@top-center` など）、`@font-face` の WOFF / WOFF2 と追加ディスクリプター（上記参照）、アニメーション（`@keyframes` は無視されます）。width・height・orientation 以外のメディア特徴は一致しません。
+- セレクタとルール: 動的擬似クラス（`:hover` などは一致しません）、未対応の擬似クラス（「4. CSS セレクタ」を参照）、その他の擬似要素（「4. CSS セレクタ」を参照）、リモートの `@import`、`@page` のセレクタとマージンボックス（`:left`、`:right`、`:first`、`@top-center` など）、`@font-face` の WOFF / WOFF2 と追加ディスクリプター（上記参照）、アニメーション（`@keyframes` は無視されます）。width・height・orientation 以外のメディア特徴は一致しません。
 - その他: リモート CSS、リモートのフレーム、リモート画像、SVG、フォーム、JavaScript。
 
 ## 11. 変換オプション

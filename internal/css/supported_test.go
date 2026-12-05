@@ -40,6 +40,8 @@ func TestSupportedSamples(t *testing.T) {
 	for prop, check := range supported {
 		sample := "1px"
 		switch {
+		case prop == "content":
+			sample = `"generated text"`
 		case prop == "display":
 			sample = "block"
 		case prop == "grid-template-columns":

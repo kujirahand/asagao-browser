@@ -279,7 +279,7 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, bgGrad *css
 		}
 		if anchor != "" {
 			id = anchor
-			if len(n.Children) == 0 && l.pendingID == "" {
+			if len(l.styles.LayoutChildren(n)) == 0 && l.pendingID == "" {
 				l.pendingID = anchor
 			}
 		}
@@ -372,7 +372,7 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, bgGrad *css
 		}
 		*out = append(*out, seg{kind: segText, text: openQ, st: st, bg: bg, bgGrad: bgGrad, bgSt: bgSt, bgNode: bgNode, href: href, linkNode: linkNode, id: qid, label: labelOf(n), src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs})
 	}
-	for _, c := range n.Children {
+	for _, c := range l.styles.LayoutChildren(n) {
 		l.collectBg(c, out, bg, bgGrad, bgSt, bgNode, href, linkNode, id, shift, valign, vaAsc, vaDesc, vaFs, st)
 	}
 	if closeQ != "" {
@@ -429,20 +429,20 @@ func (l *layouter) collectRuby(n *dom.Node, st *css.Style, bg *css.Color, bgGrad
 	collect := func(node *dom.Node, out *[]seg) {
 		l.collectBg(node, out, bg, bgGrad, bgSt, bgNode, href, linkNode, id, shift, "", 0, 0, 0, st)
 	}
-	for _, c := range n.Children {
+	for _, c := range l.styles.LayoutChildren(n) {
 		switch c.Tag {
 		case "rp":
 			// Fallback parentheses: not rendered when ruby is supported.
 		case "rt":
 			collect(c, annoChunk())
 		case "rtc":
-			for _, g := range c.Children {
+			for _, g := range l.styles.LayoutChildren(c) {
 				if g.Tag == "rt" {
 					collect(g, annoChunk())
 				}
 			}
 		case "rbc":
-			for _, g := range c.Children {
+			for _, g := range l.styles.LayoutChildren(c) {
 				if g.Tag == "rb" {
 					collect(g, baseChunk(true, true))
 				} else {
@@ -1517,7 +1517,7 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 		run = run[:0]
 		add(l.inlineWidths(segs, cw))
 	}
-	for _, c := range n.Children {
+	for _, c := range l.styles.LayoutChildren(n) {
 		if c.IsText() {
 			run = append(run, c)
 			continue
@@ -1581,12 +1581,12 @@ func (l *layouter) flexItemCount(n *dom.Node) int {
 	count := 0
 	var run []*dom.Node
 	flush := func() {
-		if len(run) > 0 && !isWhitespaceRun(run) {
+		if len(run) > 0 && !l.isWhitespaceRun(run) {
 			count++
 		}
 		run = nil
 	}
-	for _, c := range n.Children {
+	for _, c := range l.styles.LayoutChildren(n) {
 		if c.IsText() {
 			run = append(run, c)
 			continue

@@ -259,7 +259,7 @@ func parseSheetState(s string, w *warn.Collector, env *Media, baseLine int, st *
 		if ctx.layer != "" {
 			r.layer = st.layerID(ctx.layer)
 		}
-		pseudo := false
+		hasSupportedSelector := false
 		for _, part := range splitTop(prelude, ',') {
 			sel, ok := parseExtSelector(scopedSelector(ctx.scope, part))
 			if !ok && strings.Contains(part, ",") {
@@ -281,16 +281,16 @@ func parseSheetState(s string, w *warn.Collector, env *Media, baseLine int, st *
 				// matches so the rest of the list still applies.
 				sel = extSelector{never: true}
 			}
-			if sel.pseudoElem != "" {
-				pseudo = true
-				if w != nil && sel.pseudoElem != "selection" {
-					w.Add("css-pseudo-element", sel.pseudoElem, "pseudo-element is parsed but not rendered: "+strings.TrimSpace(part))
-				}
+			switch {
+			case sel.pseudoElem == "", isGeneratedPseudo(sel.pseudoElem):
+				hasSupportedSelector = true
+			case w != nil && sel.pseudoElem != "selection":
+				w.Add("css-pseudo-element", sel.pseudoElem, "pseudo-element is parsed but not rendered: "+strings.TrimSpace(part))
 			}
 			r.sels = append(r.sels, sel)
 			r.selTexts = append(r.selTexts, strings.TrimSpace(part))
 		}
-		if w != nil && !pseudo {
+		if w != nil && hasSupportedSelector {
 			for _, d := range r.decls {
 				checkDecl(d, w)
 			}

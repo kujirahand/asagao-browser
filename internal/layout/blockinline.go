@@ -40,7 +40,7 @@ func promoteBlockInInline(root *dom.Node, styles *css.Computed) {
 			return isBlockLevel(st.Display) && !outOfFlow(n, st)
 		}
 		hasBlock := false
-		for _, c := range n.Children {
+		for _, c := range styles.LayoutChildren(n) {
 			if visit(c) {
 				hasBlock = true
 			}

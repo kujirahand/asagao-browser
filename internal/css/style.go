@@ -19,6 +19,8 @@ const (
 // Style is the computed style of a node. FontSize is always in points
 // (UnitPT); other lengths are kept unresolved so layout can resolve them.
 type Style struct {
+	// Content is generated text; nil is the initial (no generated box) value.
+	Content    *string
 	UserSelect string // computed used value: auto, text or none
 	Selection  SelectionStyle
 	// vp is the viewport this style's document was computed against;
@@ -1097,6 +1099,8 @@ func inheritedProp(prop string) bool {
 // was invalid at computed-value time.
 func (s *Style) copyLonghand(src *Style, prop string) {
 	switch prop {
+	case "content":
+		s.Content = src.Content
 	case "user-select":
 		s.UserSelect = src.UserSelect
 	case "display":

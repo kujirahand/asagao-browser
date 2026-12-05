@@ -61,6 +61,10 @@ var attrUnits = map[string]bool{
 // substituteAttrEnv replaces every attr() and env() call in val. attr
 // reports the attribute value of the element being styled.
 func substituteAttrEnv(val string, attr func(name string) (string, bool), depth int) (string, bool) {
+	return substituteAttrEnvMode(val, attr, depth, false)
+}
+
+func substituteAttrEnvMode(val string, attr func(name string) (string, bool), depth int, content bool) (string, bool) {
 	if depth > maxVarDepth {
 		return "", false
 	}
@@ -90,7 +94,14 @@ func substituteAttrEnv(val string, attr func(name string) (string, bool), depth 
 			return "", false
 		}
 		res, found := "", false
-		if fn == "attr(" {
+		if fn == "attr(" && content {
+			if len(first) > 2 || len(first) == 2 && !strings.EqualFold(first[1], "raw-string") && !strings.EqualFold(first[1], "string") {
+				return "", false
+			}
+			if v, ok := attr(strings.ToLower(first[0])); ok || !hasFallback {
+				res, found = quoteContentAttr(v), true
+			}
+		} else if fn == "attr(" {
 			if v, ok := attr(strings.ToLower(first[0])); ok {
 				res, found = v, true
 				if len(first) > 1 {
@@ -112,7 +123,7 @@ func substituteAttrEnv(val string, attr func(name string) (string, bool), depth 
 			if !hasFallback {
 				return "", false
 			}
-			fv, ok := substituteAttrEnv(fallback, attr, depth+1)
+			fv, ok := substituteAttrEnvMode(fallback, attr, depth+1, content)
 			if !ok {
 				return "", false
 			}

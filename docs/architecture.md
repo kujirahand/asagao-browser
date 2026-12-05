@@ -76,6 +76,8 @@ The viewer overlays a native editor on the measured box of a plaintext editing h
 | `internal/render` | Renders laid-out pages via the `pdf` package |
 | `internal/pdf` | PDF file writing (objects, content streams, and font/image embedding) |
 
+The cascade creates layout-only children for the supported `::before` and `::after` rules. Layout walks these children together with DOM children in drawing order. Generated items retain the originating element as their source, without inserting anything into the DOM.
+
 Layout maps link rectangles and ID and heading positions to pages. Rendering resolves internal links, and the PDF writer emits annotations, bookmarks, and document information. These use the same scale and Y-axis inversion as drawing.
 
 Live values for editable text controls, checkboxes, radio buttons and options are stored on DOM nodes separately from their HTML defaults. Scripting, layout and form submission share that state. The viewer syncs edits before dispatching input events and reuses text editors across layout passes.

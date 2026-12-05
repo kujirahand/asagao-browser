@@ -98,7 +98,7 @@ func (l *layouter) placeInlineFloatsHref(n *dom.Node, x, y, cw float64, href str
 		href = n.Attr["href"]
 		linkNode = n
 	}
-	for _, c := range n.Children {
+	for _, c := range l.styles.LayoutChildren(n) {
 		if c.IsText() {
 			continue
 		}

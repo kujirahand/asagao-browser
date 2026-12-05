@@ -15,7 +15,7 @@ func invisibleSubtree(n *dom.Node, st *css.Style, styles *css.Computed) bool {
 	}
 	var visible func(n *dom.Node) bool
 	visible = func(n *dom.Node) bool {
-		for _, c := range n.Children {
+		for _, c := range styles.LayoutChildren(n) {
 			if c.IsText() {
 				continue
 			}

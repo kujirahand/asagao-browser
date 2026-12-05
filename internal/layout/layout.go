@@ -257,7 +257,7 @@ func (l *layouter) markKeepWithNext(before int) {
 
 // isWhitespaceRun reports whether a pending inline run contains nothing
 // but whitespace text (no <br>, no <img>, no visible characters).
-func isWhitespaceRun(run []*dom.Node) bool {
+func (l *layouter) isWhitespaceRun(run []*dom.Node) bool {
 	var check func(n *dom.Node) bool
 	check = func(n *dom.Node) bool {
 		if n.IsText() {
@@ -270,7 +270,7 @@ func isWhitespaceRun(run []*dom.Node) bool {
 		if n.Tag == "br" || n.Tag == "q" || n.Tag == "img" || n.Tag == "canvas" || n.Tag == "svg" || n.Tag == "input" || n.Tag == "select" || n.Tag == "textarea" || n.Tag == "button" || n.Tag == "progress" || n.Tag == "meter" {
 			return false
 		}
-		for _, c := range n.Children {
+		for _, c := range l.styles.LayoutChildren(n) {
 			if !check(c) {
 				return false
 			}
@@ -994,7 +994,7 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 	// adjacency, matching how browsers treat whitespace-only text
 	// between blocks.
 	flushRun := func() {
-		if isWhitespaceRun(run) {
+		if l.isWhitespaceRun(run) {
 			run = run[:0]
 			if l.insideMarker != nil || openQ != "" {
 				flush(false)
@@ -1003,7 +1003,7 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 		}
 		flush(false)
 	}
-	for _, c := range n.Children {
+	for _, c := range l.styles.LayoutChildren(n) {
 		if c.IsText() {
 			run = append(run, c)
 			continue

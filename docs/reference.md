@@ -278,7 +278,7 @@ Only these attributes are read by the implementation. All other attributes (`alt
 |---|---|
 | Dynamic pseudo-classes (parsed but never match) | `:hover`, `:focus`, `:active`, `:visited`. As a whole selector they are invalid, but as an argument of `:not()` the user-interaction states (`:hover`, `:focus`, `:focus-within`, `:focus-visible`, `:active`, `:visited`, `:target`, ...) never match and exclude nothing, so `.x:not(:focus)` matches every `.x` |
 | Other pseudo-classes (never match) | `:link`, `:checked`, `:disabled`, `:target`, `:lang()`, `:host`, ... |
-| Pseudo-elements (parsed, never match: see below) | `::before`, `::after`, `::placeholder`, `::backdrop`, `::marker` |
+| Other pseudo-elements (parsed, not drawn) | `::placeholder`, `::backdrop`, `::marker` |
 
 A selector that uses unsupported syntax, is empty (`#`, `div#`, `a..b`), or is malformed (an unclosed `[`, a leading or trailing combinator) is **invalid** and never matches. Invalid selectors are not an error: in a comma list, the other selectors still work, and the rest of the rule is unaffected. The same selector engine serves stylesheets and `querySelector` (which rejects pseudo-elements).
 
@@ -286,7 +286,9 @@ The GUI viewer supports `::selection` with `color` and `background-color`.
 `user-select: none` excludes text and its descendants from viewer selection.
 Use `user-select: text` on a descendant to make its text selectable again.
 
-A stylesheet rule whose selector ends in another pseudo-element (`p::before`, `input::placeholder`, `::backdrop`, and the legacy single-colon `:before` / `:after`) is parsed and counted (a pseudo-element adds to the element count of the specificity) but never matches an element, so its declarations do nothing: `content` is not rendered and the other pseudo-elements are not styled. `-warn` reports the pseudo-element (`css-pseudo-element`) instead of reporting each declaration, and the rest of the sheet is unaffected.
+**Generated text.** `::before` and `::after` (including the legacy `:before` and `:after`) generate layout-only children immediately before or after the originating element's contents. Quoted CSS strings, `attr(name)`, `attr(name, "fallback")` and their concatenation are supported, for example `a::after { content: " (" attr(href) ")" }`. An absent attribute without a fallback contributes an empty string. An empty quoted string still creates a box; `content: none`, `content: normal` or `display: none` suppresses it. Generated boxes inherit from the originating element and use the normal cascade. They are not part of the DOM and do not change structural selector matches. The document root, replaced elements and native controls do not generate these boxes. Counters, quote keywords, images and alternative text in `content` are not supported.
+
+Other pseudo-elements are parsed and counted (a pseudo-element adds to the element count of specificity) but are not drawn. `-warn` reports those pseudo-elements as `css-pseudo-element`.
 
 The nth pseudo-classes count elements from 1, ignoring text and comments. The `-of-type` variants count siblings with the same tag. They accept `an+b` (for example `2n+1` or `-n+3`), integers, `odd` and `even`; `:nth-child()` and `:nth-last-child()` also accept `of <selector-list>` (the `-of-type` variants do not). `:empty` ignores comments and whitespace-only text (space, tab, LF, CR and form feed), following Selectors Level 4. Some browsers still treat whitespace-only text as content.
 
@@ -561,7 +563,7 @@ A textarea with `display: block` appears on its own line. In the viewer, `readon
 - Lists: `list-style`, `list-style-type`, `ol start`, custom markers.
 - Backgrounds: `background-size` / `background-position` / `background-repeat` applied to a gradient, gradient color hints, more than one background layer, `background-attachment`, `background-clip: text`, `background-repeat` of `space` and `round`, the edge-offset form of `background-position` (`right 10px bottom 20px`), and background images on inline elements.
 - Masking: everything beyond the icon pattern of the `mask-image` row — masking of element content, multiple mask layers, gradient masks, `mask-mode`, `mask-origin`, `mask-clip`, `mask-composite`, and luminance masks.
-- Selectors and rules: dynamic pseudo-classes (`:hover` and the like never match), unsupported pseudo-classes (see section 4), rendering of pseudo-elements (`::before` / `::after` `content`: the rules are parsed but not drawn), remote `@import`, `@page` selectors and margin boxes (`:left`, `:right`, `:first`, `@top-center`, ...), `@font-face` WOFF / WOFF2 and extra descriptors (see above), animations (`@keyframes` is ignored). Media features other than width, height and orientation never match.
+- Selectors and rules: dynamic pseudo-classes (`:hover` and the like never match), unsupported pseudo-classes (see section 4), other pseudo-elements (see section 4), remote `@import`, `@page` selectors and margin boxes (`:left`, `:right`, `:first`, `@top-center`, ...), `@font-face` WOFF / WOFF2 and extra descriptors (see above), animations (`@keyframes` is ignored). Media features other than width, height and orientation never match.
 - Other: remote CSS, remote frames, remote images, SVG, forms, JavaScript.
 
 ## 11. Conversion options
