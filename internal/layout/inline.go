@@ -723,7 +723,8 @@ func (l *layouter) sizeImage(st *css.Style, path string, iw, ih int, cw float64)
 	w, h := float64(iw)*0.75, float64(ih)*0.75
 	fs := st.FontSize.Value
 	nw, haveW := usedLength(l.vp, st.Width, fs, cw, true)
-	nh, haveH := usedLength(l.vp, st.Height, fs, 0, false)
+	cbH, cbOK := l.cbDefHeight()
+	nh, haveH := usedLength(l.vp, st.Height, fs, cbH, cbOK)
 	switch {
 	case haveW && haveH:
 		w, h = nw, nh

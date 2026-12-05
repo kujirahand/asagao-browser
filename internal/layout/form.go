@@ -259,7 +259,8 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 	if w, ok := usedLength(l.vp, st.Width, fs, cw, true); ok {
 		c.w = w
 	}
-	if h, ok := usedLength(l.vp, st.Height, fs, 0, false); ok {
+	cbH, cbOK := l.cbDefHeight()
+	if h, ok := usedLength(l.vp, st.Height, fs, cbH, cbOK); ok {
 		c.h = h
 	}
 	// Record where the static drawing puts the first line's baseline, so

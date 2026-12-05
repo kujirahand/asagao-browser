@@ -576,6 +576,53 @@ func (l *layouter) cbHeight(st *css.Style, bm boxm, heightOverride *float64) (fl
 	return 0, false
 }
 
+// cbDef is one entry of the layouter's definite-height stack: the
+// content height a block presents to its children while they are
+// laid out (Issue #390). Unlike cbCtx, which is finalized when a
+// box closes for the sake of deferred relative offsets, this stack
+// is resolved top-down before the children flow: a height counts
+// as definite only when it comes from a specified height, from a
+// percentage resolved against a definite containing block, or from
+// an imposed height (flex stretch, positioned layout) — never from
+// the content itself.
+type cbDef struct {
+	h  float64
+	ok bool
+}
+
+func (l *layouter) pushCbDef(h float64, ok bool) {
+	l.cbDefStack = append(l.cbDefStack, cbDef{h: h, ok: ok})
+}
+
+func (l *layouter) popCbDef() {
+	l.cbDefStack = l.cbDefStack[:len(l.cbDefStack)-1]
+}
+
+// cbDefHeight reports the definite content height of the block
+// whose children are being laid out now: the percentage base for
+// the heights of those children.
+func (l *layouter) cbDefHeight() (float64, bool) {
+	if len(l.cbDefStack) == 0 {
+		return 0, false
+	}
+	top := l.cbDefStack[len(l.cbDefStack)-1]
+	return top.h, top.ok
+}
+
+// resolveHeightPct is cbHeight plus percentage resolution: a
+// percentage height (including a calc() containing one) resolves
+// against base when the containing block's height is definite,
+// and the result is itself definite for the box's children.
+func (l *layouter) resolveHeightPct(st *css.Style, bm boxm, heightOverride *float64, base float64, baseOK bool) (float64, bool) {
+	if h, ok := l.cbHeight(st, bm, heightOverride); ok {
+		return h, true
+	}
+	if st.Height != nil && st.Height.HasPercent() && baseOK {
+		return max(st.Height.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, base), 0), true
+	}
+	return 0, false
+}
+
 // applyRelPending resolves every shift deferred to ctx, in the
 // order the boxes closed. ctx.h is the percentage base for vertical
 // insets; it counts only when ctx.definite is set.

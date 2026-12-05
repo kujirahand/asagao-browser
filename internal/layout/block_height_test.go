@@ -112,3 +112,82 @@ func TestBlockHeightPushesFollowingContent(t *testing.T) {
 		t.Errorf("height:50%% para at %v, auto at %v, want equal (percent = auto)", pct, auto)
 	}
 }
+
+// Issue #390: a percentage height resolves against the containing
+// block's content height when that height is definite.
+func TestBlockHeightPercentOfDefiniteParent390(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="height:200px"><div style="height:50%;background:#ff0000"></div></div></body>`)
+	fill, _ := rectItems(pages[0])
+	if fill == nil {
+		t.Fatal("percentage-height child painted no rect")
+	}
+	if math.Abs(fill.H-75) > 0.01 {
+		t.Errorf("child height = %v pt, want 75 (50%% of 200px)", fill.H)
+	}
+}
+
+// The definiteness propagates: 200px -> 50% -> 100% is 100px at
+// both levels.
+func TestBlockHeightPercentChain390(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="height:200px"><div style="height:50%;background:#00ff00"><div style="height:100%;background:#ff0000"></div></div></div></body>`)
+	var hs []float64
+	for _, it := range pages[0].Items {
+		if r, ok := it.(RectItem); ok && r.Fill != nil {
+			hs = append(hs, r.H)
+		}
+	}
+	if len(hs) != 2 {
+		t.Fatalf("painted %d rects, want 2", len(hs))
+	}
+	for _, h := range hs {
+		if math.Abs(h-75) > 0.01 {
+			t.Errorf("chained height = %v pt, want 75 (100px)", h)
+		}
+	}
+}
+
+// An auto-height ancestor breaks the chain: the percentage falls
+// back to auto and the empty child paints nothing.
+func TestBlockHeightPercentBrokenChain390(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="height:200px"><div><div style="height:100%;background:#ff0000"></div></div></div></body>`)
+	for _, it := range pages[0].Items {
+		if r, ok := it.(RectItem); ok && r.Fill != nil {
+			t.Errorf("child under an auto-height parent painted rect H=%v, want none (auto)", r.H)
+		}
+	}
+}
+
+// The Cookpad shape (Issue #390): an h-full image inside a
+// fixed-height wrapper takes the wrapper's height, through an
+// intermediate height:100% box as well.
+func TestImageHeightPercent390(t *testing.T) {
+	src := testPNGDataURI(t, 280, 96)
+	pages := run(t, `<body style="margin:0"><div style="height:96px"><img src="`+src+`" style="height:100%"></div></body>`)
+	imgs := imageItems(pages)
+	if len(imgs) != 1 {
+		t.Fatalf("images = %d, want 1", len(imgs))
+	}
+	if math.Abs(imgs[0].H-72) > 0.01 {
+		t.Errorf("img height = %v pt, want 72 (96px)", imgs[0].H)
+	}
+	pages = run(t, `<body style="margin:0"><div style="height:96px"><div style="height:100%"><img src="`+src+`" style="height:100%"></div></div></body>`)
+	imgs = imageItems(pages)
+	if len(imgs) != 1 || math.Abs(imgs[0].H-72) > 0.01 {
+		t.Errorf("img through an intermediate 100%% box = %v, want one image of height 72", imgs)
+	}
+}
+
+// Under an auto-height parent an image's percentage height is
+// ignored, as before: the intrinsic ratio rules.
+func TestImageHeightPercentAutoParent390(t *testing.T) {
+	src := testPNGDataURI(t, 280, 96)
+	pages := run(t, `<body style="margin:0"><div><img src="`+src+`" style="width:140px;height:100%"></div></body>`)
+	imgs := imageItems(pages)
+	if len(imgs) != 1 {
+		t.Fatalf("images = %d, want 1", len(imgs))
+	}
+	want := 140.0 * 96.0 / 280.0 * 0.75
+	if math.Abs(imgs[0].H-want) > 0.01 {
+		t.Errorf("img height = %v pt, want %v (intrinsic ratio)", imgs[0].H, want)
+	}
+}
