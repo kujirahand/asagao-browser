@@ -103,6 +103,8 @@ type gojaSession struct {
 	wsProto      *goja.Object
 	mqls         []*mediaQueryList
 	mqlProto     *goja.Object
+	mutObservers []*mutationObserver
+	mutProto     *goja.Object
 	signals      map[*goja.Object]*abortSignalState
 	sigProto     *goja.Object
 	formDatas    map[*goja.Object]*formDataState
@@ -249,6 +251,7 @@ func (s *gojaSession) install() {
 	s.addDispatchMethods(vm.GlobalObject(), s.winNode)
 	s.installActiveElement()
 	s.b.scriptHook = s.onScriptInserted
+	s.b.onMutate = s.recordMutation
 	// The parser's script elements are run by the host through Run;
 	// mark them so inserting one again does not run it a second time.
 	// The parser keeps script elements out of the tree. Put a node for
@@ -320,6 +323,7 @@ func (s *gojaSession) install() {
 	s.installCrypto()
 	s.installURL()
 	s.installScheduling()
+	s.installMutationObserver()
 
 	vm.Set("setTimeout", func(call goja.FunctionCall) goja.Value {
 		fn, ok := goja.AssertFunction(call.Argument(0))

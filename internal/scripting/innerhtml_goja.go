@@ -99,6 +99,7 @@ func setInnerHTML(b *docBinding, n *dom.Node, s string) {
 	if err != nil {
 		nodes, sheets = nil, nil
 	}
+	oldChildren := append([]*dom.Node(nil), n.Children...)
 	for _, c := range n.Children {
 		c.Parent = nil
 	}
@@ -107,6 +108,9 @@ func setInnerHTML(b *docBinding, n *dom.Node, s string) {
 		c.Parent = n
 		n.Children = append(n.Children, c)
 	}
+	// The whole replacement is one childList record: the old
+	// children removed, the parsed children added (Issue #391).
+	b.childListMutating(n, append([]*dom.Node(nil), n.Children...), oldChildren, nil, nil)
 	connected := connectedTo(n, b.root)
 	if b.document != nil && connected {
 		// Styles take effect only in a connected tree: a

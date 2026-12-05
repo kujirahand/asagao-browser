@@ -43,6 +43,12 @@ type docBinding struct {
 	// can run. Scripts in detached subtrees are not called until the
 	// subtree is connected.
 	scriptHook func(n *dom.Node)
+	// onMutate, when set by the session, is called for every DOM
+	// mutation the binding performs (childList, attributes and
+	// characterData), so MutationObserver records can be queued
+	// (mutation_goja.go). It is the MutationObserver counterpart
+	// of scriptHook.
+	onMutate func(ev *mutationEvent)
 }
 
 // installDocument exposes doc to vm. decorate, if non-nil, is called once
@@ -91,15 +97,50 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 		}
 	}
 	var insertChild func(n, c, before *dom.Node)
-	insertChild = func(n, c, before *dom.Node) {
+	// insertChildMode is insertChild; with emit=false the childList
+	// record for the insertion is suppressed, so a fragment's
+	// children can be inserted one by one and reported as a single
+	// record by the fragment branch (as browsers do).
+	var insertChildMode func(n, c, before *dom.Node, emit bool)
+	insertChild = func(n, c, before *dom.Node) { insertChildMode(n, c, before, true) }
+	insertChildMode = func(n, c, before *dom.Node, emit bool) {
 		checkChild(n, c)
 		if c.Tag == fragmentTag {
-			for _, child := range slices.Clone(c.Children) {
-				insertChild(n, child, before)
+			// Flatten (nested fragments contribute their leaves)
+			// and insert every leaf, then report one record whose
+			// addedNodes are all the leaves.
+			var leaves []*dom.Node
+			var gather func(f *dom.Node)
+			gather = func(f *dom.Node) {
+				for _, child := range slices.Clone(f.Children) {
+					if child.Tag == fragmentTag {
+						gather(child)
+					} else {
+						leaves = append(leaves, child)
+					}
+				}
+			}
+			gather(c)
+			at := len(n.Children)
+			for i, x := range n.Children {
+				if x == before {
+					at = i
+					break
+				}
+			}
+			var prevSib *dom.Node
+			if at > 0 {
+				prevSib = n.Children[at-1]
+			}
+			for _, leaf := range leaves {
+				insertChildMode(n, leaf, before, false)
+			}
+			if emit {
+				b.childListMutating(n, leaves, nil, prevSib, before)
 			}
 			return
 		}
-		detach(c)
+		detach(b, c)
 		c.Parent = n
 		at := len(n.Children)
 		for i, x := range n.Children {
@@ -111,6 +152,16 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 		n.Children = append(n.Children, nil)
 		copy(n.Children[at+1:], n.Children[at:])
 		n.Children[at] = c
+		var prevSib, nextSib *dom.Node
+		if at > 0 {
+			prevSib = n.Children[at-1]
+		}
+		if at+1 < len(n.Children) {
+			nextSib = n.Children[at+1]
+		}
+		if emit {
+			b.childListMutating(n, []*dom.Node{c}, nil, prevSib, nextSib)
+		}
 		if b.scriptHook != nil && connectedTo(n, b.root) {
 			// Collect the subtree's scripts first, in document
 			// order: a running inline script may mutate the
@@ -171,12 +222,12 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			o.Set("nodeType", 1)
 		}
 		o.DefineAccessorProperty("id", vm.ToValue(func() string { return n.Attr["id"] }),
-			vm.ToValue(func(v string) { setAttr(n, "id", v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
+			vm.ToValue(func(v string) { b.setAttrMutating(n, "id", v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 		o.DefineAccessorProperty("textContent", vm.ToValue(func() string { return textContent(n) }),
-			vm.ToValue(func(v string) { dom.SetTextContent(n, v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
+			vm.ToValue(func(v string) { b.setTextContentMutating(n, v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 		if !n.IsText() {
 			o.DefineAccessorProperty("innerText", vm.ToValue(func() string { return textContent(n) }),
-				vm.ToValue(func(v string) { dom.SetTextContent(n, v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
+				vm.ToValue(func(v string) { b.setTextContentMutating(n, v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 			o.DefineAccessorProperty("innerHTML", vm.ToValue(func() string { return innerHTMLOf(n) }),
 				vm.ToValue(func(v string) { setInnerHTML(b, n, v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 			o.Set("insertAdjacentHTML", func(position, text string) {
@@ -243,8 +294,8 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			_, ok := n.Attr[strings.ToLower(name)]
 			return ok
 		})
-		o.Set("setAttribute", func(name, value string) { setAttr(n, strings.ToLower(name), value) })
-		o.Set("removeAttribute", func(name string) { delete(n.Attr, strings.ToLower(name)) })
+		o.Set("setAttribute", func(name, value string) { b.setAttrMutating(n, strings.ToLower(name), value) })
+		o.Set("removeAttribute", func(name string) { b.deleteAttrMutating(n, strings.ToLower(name)) })
 		if n.Tag != "" {
 			// Like the query methods, attributes returns an iterable snapshot.
 			// The tree stores attributes in a map, so use deterministic name order.
@@ -261,17 +312,17 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 			// Elements get style and classList (Issue #66), both
 			// backed by the style / class attributes.
-			o.Set("style", newStyleObject(vm, n))
-			o.Set("classList", newClassListObject(vm, n))
-			o.Set("dataset", newDatasetObject(vm, n))
+			o.Set("style", newStyleObject(vm, b, n))
+			o.Set("classList", newClassListObject(vm, b, n))
+			o.Set("dataset", newDatasetObject(vm, b, n))
 			o.DefineAccessorProperty("hidden", vm.ToValue(func() bool {
 				_, hidden := n.Attr["hidden"]
 				return hidden
 			}), vm.ToValue(func(v bool) {
 				if v {
-					setAttr(n, "hidden", "")
+					b.setAttrMutating(n, "hidden", "")
 				} else {
-					delete(n.Attr, "hidden")
+					b.deleteAttrMutating(n, "hidden")
 				}
 			}), goja.FLAG_FALSE, goja.FLAG_TRUE)
 			insert := func(args []goja.Value, replace, prepend bool) {
@@ -290,7 +341,7 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 					checkChild(n, child)
 				}
 				if replace {
-					dom.SetTextContent(n, "")
+					b.setTextContentMutating(n, "")
 				}
 				var before *dom.Node
 				if prepend {
@@ -309,7 +360,7 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			o.Set("replaceChildren", func(args ...goja.Value) { insert(args, true, false) })
 			o.Set("prepend", func(args ...goja.Value) { insert(args, false, true) })
 			o.DefineAccessorProperty("className", vm.ToValue(func() string { return n.Attr["class"] }),
-				vm.ToValue(func(v string) { setClassTokens(n, classTokensOf(v)) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
+				vm.ToValue(func(v string) { setClassTokens(b, n, classTokensOf(v)) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 			o.Set("getElementsByTagName", func(tag string) goja.Value {
 				return wrapAll(all(n, byTag(tag)))
 			})
@@ -341,20 +392,20 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			// properties; back them by the attributes, and .text by
 			// the element's text.
 			o.DefineAccessorProperty("src", vm.ToValue(func() string { return n.Attr["src"] }),
-				vm.ToValue(func(v string) { setAttr(n, "src", v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
+				vm.ToValue(func(v string) { b.setAttrMutating(n, "src", v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 			o.DefineAccessorProperty("type", vm.ToValue(func() string { return n.Attr["type"] }),
-				vm.ToValue(func(v string) { setAttr(n, "type", v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
+				vm.ToValue(func(v string) { b.setAttrMutating(n, "type", v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 			o.DefineAccessorProperty("text", vm.ToValue(func() string { return textContent(n) }),
-				vm.ToValue(func(v string) { dom.SetTextContent(n, v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
+				vm.ToValue(func(v string) { b.setTextContentMutating(n, v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 		}
 		if n.Tag == "img" {
 			// img.src is backed by the attribute, so a script can
 			// point an image at a data: URI and draw it on a canvas
 			// (drawImage reads the attribute). Nothing is loaded.
 			o.DefineAccessorProperty("src", vm.ToValue(func() string { return n.Attr["src"] }),
-				vm.ToValue(func(v string) { setAttr(n, "src", v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
+				vm.ToValue(func(v string) { b.setAttrMutating(n, "src", v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 		}
-		defineFormControlMembers(vm, o, doc, n)
+		defineFormControlMembers(vm, o, doc, n, b)
 		o.Set("appendChild", func(child goja.Value) goja.Value {
 			insertChild(n, unwrap(child), nil)
 			return child
@@ -389,10 +440,10 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			if c.Parent != n {
 				panic(vm.NewTypeError("the node is not a child of this node"))
 			}
-			detach(c)
+			detach(b, c)
 			return child
 		})
-		o.Set("remove", func() { detach(n) })
+		o.Set("remove", func() { detach(b, n) })
 		o.Set("contains", func(value goja.Value) bool {
 			obj, _ := value.(*goja.Object)
 			return connectedTo(nodes[obj], n)
@@ -738,18 +789,28 @@ func setAttr(n *dom.Node, name, value string) {
 }
 
 // detach removes n from its parent, if any, and clears n.Parent.
-func detach(n *dom.Node) {
+// The removal is reported through b as a childList mutation on
+// the old parent, with the siblings n had just before it.
+func detach(b *docBinding, n *dom.Node) {
 	p := n.Parent
 	if p == nil {
 		return
 	}
+	var prevSib, nextSib *dom.Node
 	for i, c := range p.Children {
 		if c == n {
+			if i > 0 {
+				prevSib = p.Children[i-1]
+			}
+			if i+1 < len(p.Children) {
+				nextSib = p.Children[i+1]
+			}
 			p.Children = append(p.Children[:i:i], p.Children[i+1:]...)
 			break
 		}
 	}
 	n.Parent = nil
+	b.childListMutating(p, nil, []*dom.Node{n}, prevSib, nextSib)
 }
 
 // textContent concatenates the text of n's descendants (the data of a text node).

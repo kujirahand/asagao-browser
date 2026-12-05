@@ -1066,7 +1066,7 @@ func (s *gojaSession) setEditableText(n *dom.Node, value string) {
 			return
 		}
 		s.runJob(func() {
-			dom.SetTextContent(n, value)
+			s.b.setTextContentMutating(n, value)
 			event, state := s.newEvent(nil, "input", true, false, s.evProtos.input, nil)
 			state.trusted = true
 			s.dispatchEventInternal(event, state, n, new(bool), new(bool))

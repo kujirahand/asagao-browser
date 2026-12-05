@@ -61,11 +61,19 @@ func insertAdjacentHTML(vm *goja.Runtime, b *docBinding, n *dom.Node, position, 
 	for _, child := range nodes {
 		child.Parent = parent
 	}
+	var prevSib, nextSib *dom.Node
+	if index > 0 {
+		prevSib = parent.Children[index-1]
+	}
+	if index < len(parent.Children) {
+		nextSib = parent.Children[index]
+	}
 	merged := make([]*dom.Node, 0, len(parent.Children)+len(nodes))
 	merged = append(merged, parent.Children[:index]...)
 	merged = append(merged, nodes...)
 	merged = append(merged, parent.Children[index:]...)
 	parent.Children = merged
+	b.childListMutating(parent, nodes, nil, prevSib, nextSib)
 	if b.document != nil && connectedTo(parent, b.root) {
 		for _, t := range sheets {
 			b.document.Sheets = append(b.document.Sheets, dom.SheetRef{Text: t})
