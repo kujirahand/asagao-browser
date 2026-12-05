@@ -36,7 +36,10 @@ type Style struct {
 	// Visibility is "visible", "hidden" or "collapse". Inherited. A
 	// hidden box keeps its place in the layout but is not painted.
 	Visibility string
-	EmptyClip  bool // clip: rect(...) with zero width or height
+	// OverflowX and OverflowY are "visible", "hidden", "clip",
+	// "scroll" or "auto". Not inherited.
+	OverflowX, OverflowY string
+	EmptyClip            bool // clip: rect(...) with zero width or height
 	// EmptyClipPath is set by a clip-path basic shape with no area
 	// (rect(0 0 0 0), inset(50%), circle(0)): nothing of the box or
 	// its descendants is painted. Not inherited.
@@ -204,6 +207,8 @@ func defaultStyle() *Style {
 		TextDecoration:    "none",
 		FlexDirection:     "row",
 		Visibility:        "visible",
+		OverflowX:         "visible",
+		OverflowY:         "visible",
 		FlexWrap:          "nowrap",
 		JustifyContent:    "flex-start",
 		AlignItems:        "stretch",
@@ -441,6 +446,38 @@ func parseRadiusList(v string) ([]Length, bool) {
 	return ls, len(ls) > 0
 }
 
+// OverflowClips reports which axes this box clips, applying the
+// computed-value adjustment of CSS Overflow 3: a visible axis
+// computes to auto when the other axis is neither visible nor
+// clip, and a clip axis computes to hidden when the other axis is
+// neither visible nor clip. After the adjustment, any axis whose
+// value is not visible clips.
+func (s *Style) OverflowClips() (clipX, clipY bool) {
+	ox, oy := s.OverflowX, s.OverflowY
+	if ox == "visible" && oy != "visible" && oy != "clip" {
+		ox = "auto"
+	}
+	if oy == "visible" && ox != "visible" && ox != "clip" {
+		oy = "auto"
+	}
+	if ox == "clip" && oy != "visible" && oy != "clip" {
+		ox = "hidden"
+	}
+	if oy == "clip" && ox != "visible" && ox != "clip" {
+		oy = "hidden"
+	}
+	return ox != "visible", oy != "visible"
+}
+
+// isOverflowValue reports whether v is a valid overflow keyword.
+func isOverflowValue(v string) bool {
+	switch v {
+	case "visible", "hidden", "clip", "scroll", "auto":
+		return true
+	}
+	return false
+}
+
 // setBorderRadius applies the border-radius shorthand: X radii, optionally
 // followed by "/" and Y radii (which default to the X radii).
 func (s *Style) setBorderRadius(val string) {
@@ -507,6 +544,22 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		switch lv {
 		case "visible", "hidden", "collapse":
 			s.Visibility = lv
+		}
+	case "overflow":
+		parts := strings.Fields(lv)
+		switch {
+		case len(parts) == 1 && isOverflowValue(parts[0]):
+			s.OverflowX, s.OverflowY = parts[0], parts[0]
+		case len(parts) == 2 && isOverflowValue(parts[0]) && isOverflowValue(parts[1]):
+			s.OverflowX, s.OverflowY = parts[0], parts[1]
+		}
+	case "overflow-x":
+		if isOverflowValue(lv) {
+			s.OverflowX = lv
+		}
+	case "overflow-y":
+		if isOverflowValue(lv) {
+			s.OverflowY = lv
 		}
 	case "grid-template":
 		if grid, ok := parseNamedGrid(val); ok {
@@ -1115,6 +1168,10 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.Display = src.Display
 	case "visibility":
 		s.Visibility = src.Visibility
+	case "overflow-x":
+		s.OverflowX = src.OverflowX
+	case "overflow-y":
+		s.OverflowY = src.OverflowY
 	case "grid-template-columns":
 		s.GridColumns = src.GridColumns
 		s.gridTracks = src.gridTracks

@@ -202,7 +202,7 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 | オブジェクト / API | 現状・未対応内容 |
 |---|---|
 | `queueMicrotask` | セッション内部のキューで実装し、各ジョブと初期スクリプトの終わりに排出する。ブラウザと違い、ネイティブ `Promise` の反応とは投入順に交互実行されず、スクリプトが投入した Promise 反応が先に（goja 内で）走り、その後キューのマイクロタスクが走る。マイクロタスクが投入した Promise 反応は、そのマイクロタスクの復帰時に次のマイクロタスクより先に走る（各キュー内は FIFO）。キューが `Promise` を土台にしないのは意図的で、ページが species constructor を polyfill に差し替えられるため（Issue #365）。 |
-| `BroadcastChannel`, `MessageChannel`, `MessagePort` | コンテキスト間メッセージングは未実装。 |
+| `BroadcastChannel` | コンテキスト間メッセージングは未実装。 |
 | ウィンドウ操作関数 | `open()`, `close()`, `postMessage()`, `print()`, `scrollTo()`, `scrollBy()`, `focus()`, `blur()` は未実装。（`alert()`, `confirm()`, `prompt()` は実装済み: ブラウザ窓ではモーダルダイアログを表示し、ヘッドレスなホストでは `alert()` はログのみ、`confirm()` は `false`、`prompt()` は `null` を返す。） |
 
 ### ストレージ・キャッシュ
@@ -262,8 +262,9 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 
 - **`document`**: `readyState`, `visibilityState`, `hidden`, `forms`, `images`, `links`, `scripts`, `styleSheets`
 - **違いのある実装**: `document.write()` / `writeln()` は、パースした断片を body の末尾へ追加します（スクリプトはパース後に実行されるため、パーサーの挿入位置はありません）。文書のクリアは行わず、書き込まれたマークアップ内のスクリプトは実行されません。
-- **`Element` / `Node`**: `outerHTML`, `children`, `firstElementChild`, `lastElementChild`, `nextElementSibling`, `previousElementSibling`, `matches()`, `replaceChild()`, `replaceWith()`, `before()`, `after()`, `getAttributeNames()`
-- **`navigator`**: `sendBeacon()`（警告ログのみで `false` を返す）
+- **違いのある実装**: `MessageChannel` / `MessagePort` は同一スクリプトコンテキスト内でのみ動作します。データは参照のまま渡され（structured clone なし）、transfer 指定は無視され、イベントの `ports` は常に空です。ポートは `start()`、`onmessage` への代入、`message` リスナーの登録のいずれかで配送を開始し、配送はマイクロタスクキューから行われます。
+- **`Element` / `Node`**: `outerHTML`, `children`, `firstElementChild`, `lastElementChild`, `nextElementSibling`, `previousElementSibling`, `matches()`, `replaceChild()`, `getAttributeNames()`
+- **`navigator`**: `sendBeacon()` は応答を待たない POST として実装済み（http/https のみ、本文は 64 KiB まで、credentials mode は Beacon 仕様どおり `include`）。リクエストを受理した時点で `true` を返し、結果はスクリプトに通知しません
 - **`URLSearchParams`**: `sort()`（`append()` / `delete()` / `set()` / `entries()` / `keys()` / `values()` / `forEach()` / `[Symbol.iterator]` は実装済み）
 - **`XMLHttpRequest`**: `responseType` の `"arraybuffer"` / `"blob"` / `"document"`、`responseXML`（常に `null`）、`upload`
 

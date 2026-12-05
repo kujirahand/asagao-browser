@@ -30,7 +30,6 @@ func TestNavigatorGlobal(t *testing.T) {
 		"log: true true false null",
 		"log: string true true",
 		"log: true 0 false",
-		"warn: navigator.sendBeacon is not supported: /beacon",
 		"log: false",
 	}
 	if got := logs.String(); got != strings.Join(want, "|") {

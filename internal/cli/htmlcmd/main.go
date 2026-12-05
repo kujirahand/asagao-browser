@@ -355,11 +355,19 @@ func Run(args []string, stdout, stderr io.Writer) int {
 				loader = newLoader(stderr)
 			}
 			var nd *netload.Document
-			nd, err = loader.Load(context.Background(), netload.Request{URL: job.Input})
+			nd, err = loader.Load(context.Background(), netload.Request{
+				URL: job.Input,
+				// Fetch every subresource for output completeness (Issue #386).
+				MaxResources:   -1,
+				MaxStylesheets: -1,
+			})
 			if err == nil {
 				cleanup = nd.Cleanup
 				for _, f := range nd.Failed {
 					fmt.Fprintf(stderr, "RESOURCE FAILED %s\n", f)
+				}
+				for _, s := range nd.Skipped {
+					fmt.Fprintf(stderr, "RESOURCE SKIPPED %s\n", s)
 				}
 				if filepath.Base(nd.Path) != "index.html" {
 					err = fmt.Errorf("URL did not return an HTML document: %s", job.Input)
