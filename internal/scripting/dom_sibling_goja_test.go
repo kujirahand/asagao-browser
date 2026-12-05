@@ -153,6 +153,13 @@ if (el.attributes["onsubmit"].expando !== undefined) bad.push("expando read");
 if (el.attributes.length !== 3) bad.push("length=" + el.attributes.length);
 if (el.attributes[0].name !== "class" || el.attributes[1].name !== "id" || el.attributes[2].name !== "onsubmit") bad.push("index order");
 if (el.attributes["missing"] !== undefined) bad.push("missing not undefined");
+// A numeric attribute name must not corrupt the indexed view.
+var n = document.createElement("div");
+n.setAttribute("10", "z");
+n.setAttribute("class", "y");
+if (n.attributes.length !== 2) bad.push("numeric length=" + n.attributes.length);
+if (n.attributes[0].name !== "10" || n.attributes[1].name !== "class") bad.push("numeric index order");
+if (n.attributes["class"].value !== "y") bad.push("numeric named class");
 bad.join(",");
 `, "attrs404")
 	if err != nil {

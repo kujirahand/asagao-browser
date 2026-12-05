@@ -6,6 +6,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/dop251/goja"
@@ -262,12 +263,18 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 				arr := vm.NewArray(values...)
 				// A NamedNodeMap also answers to named access
 				// (attributes["onsubmit"]); jQuery's event support
-				// probe reads it that way (Issue #404). "length" is
-				// the array's own property and is left alone.
+				// probe reads it that way (Issue #404). The array's
+				// own properties are left alone: "length", and any
+				// name that parses as an array index would corrupt
+				// the indexed view or the length.
 				for name, attr := range byName {
-					if name != "length" {
-						arr.Set(name, attr)
+					if name == "length" {
+						continue
 					}
+					if i, err := strconv.Atoi(name); err == nil && i >= 0 && strconv.Itoa(i) == name {
+						continue
+					}
+					arr.Set(name, attr)
 				}
 				return arr
 			}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
