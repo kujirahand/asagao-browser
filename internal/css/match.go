@@ -25,8 +25,13 @@ func CompileSelector(s string) (m *Matcher, ok bool) {
 
 // Matches reports whether n matches any selector in the list.
 func (m *Matcher) Matches(n *dom.Node) bool {
+	return m.MatchesScoped(n, nil)
+}
+
+// MatchesScoped evaluates :scope against scope. A nil scope uses the root.
+func (m *Matcher) MatchesScoped(n, scope *dom.Node) bool {
 	for _, s := range m.sels {
-		if s.matches(n) {
+		if s.matchesScoped(n, scope) {
 			return true
 		}
 	}

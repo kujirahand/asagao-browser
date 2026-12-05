@@ -58,6 +58,7 @@ thead, tbody, tfoot { display: table-row-group }
 tr { display: table-row }
 td, th { display: table-cell }
 caption { display: table-caption }
+[hidden] { display: none }
 
 body { margin: 8px }
 hr { display: block; margin: 0.5em auto; border: 1px inset #808080 }

@@ -73,7 +73,7 @@
 | `<slot>` | Shadow DOM の投影は未対応。要素のフォールバックの子要素はその場で描画される。 |
 | `<dialog>`（モーダル機能） | `show()` / `showModal()` / `close()` と `open` プロパティは対応。状態エラー（開いている dialog への `showModal()` と、モーダルな dialog への `show()` は `InvalidStateError`）も含む。モーダル配置と `::backdrop` は未対応で、開いた dialog は通常のブロックボックスとして配置される。 |
 | `<template>`（JS API） | UA で `display: none` になるが、`template.content`（`DocumentFragment`）は未実装。 |
-| `<script type="module">` | ES Modules の読み込みおよび `import` / `export` は未対応。 |
+| `<script type="module">` | 依存先のないモジュールスクリプトは通常のスクリプトの後に実行されます。静的 import、export、トップレベル await は未対応です。動的 `import()` はモジュールを読み込まずに拒否されます。 |
 
 ---
 
@@ -191,7 +191,7 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 | `EventTarget` | コンストラクタは未実装。 |
 | `DocumentFragment`, `Text`, `Comment`, `Attr`, `NamedNodeMap`, `NodeList`, `HTMLCollection`, `DOMTokenList`, `DOMStringMap` | コンストラクタや専用コレクションは未実装（`querySelectorAll` 等は静的配列を返す。`element.dataset` は `data-*` 属性の生きたビューとして実装済み）。 |
 | `DOMParser`, `XMLSerializer` | HTML / XML 文字列のパース・シリアライズ API は未実装。 |
-| `Range`, `Selection`, `TreeWalker`, `NodeIterator`, `XPathEvaluator` | 選択範囲・ツリー走査・XPath は未実装。 |
+| `Range`, `Selection`, `TreeWalker`, `NodeIterator`, `XPathEvaluator` | `document.createRange()` は `selectNodeContents()` と `collapse()` に対応します。`getSelection()` はスクリプトで作った範囲を一件保持し、ポインターによる選択とは独立しています。範囲の座標取得・DOM 変更への追従、ツリー走査、XPath は未対応です。 |
 | `MutationObserver`, `IntersectionObserver`, `ResizeObserver`, `PerformanceObserver`, `ReportingObserver` | 各種 Observer API は未実装。 |
 | `ShadowRoot`, `CustomElementRegistry`（`customElements`） | Web Components（Shadow DOM / Custom Elements）は未実装。 |
 | `DOMException`, `DOMRect`, `DOMRectReadOnly`, `DOMPoint` | コンストラクタは未実装（`getBoundingClientRect()` は素のオブジェクトを返す。ブロック要素・フォーム部品・画像では実際の値を持ち、インライン要素・表・iframe などそのほかの要素では全フィールドが `0`）。 |
@@ -260,8 +260,8 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 
 ### 既存オブジェクト内の主な未実装メンバー
 
-- **`document`**: `readyState`, `visibilityState`, `hidden`, `forms`, `images`, `links`, `scripts`, `styleSheets`, `getElementsByClassName()`, `getElementsByName()`, `createDocumentFragment()`, `createComment()`, `createElementNS()`, `write()`, `writeln()`
-- **`Element` / `Node`**: `outerHTML`, `children`, `firstChild`, `lastChild`, `firstElementChild`, `lastElementChild`, `nextSibling`, `previousSibling`, `nextElementSibling`, `previousElementSibling`, `matches()`, `closest()`, `contains()`, `cloneNode()`, `replaceChild()`, `replaceWith()`, `append()`, `prepend()`, `before()`, `after()`, `getElementsByClassName()`, `getAttributeNames()`
+- **`document`**: `readyState`, `visibilityState`, `hidden`, `forms`, `images`, `links`, `scripts`, `styleSheets`, `getElementsByClassName()`, `getElementsByName()`, `createComment()`, `write()`, `writeln()`
+- **`Element` / `Node`**: `outerHTML`, `children`, `firstChild`, `lastChild`, `firstElementChild`, `lastElementChild`, `nextSibling`, `previousSibling`, `nextElementSibling`, `previousElementSibling`, `matches()`, `cloneNode()`, `replaceChild()`, `replaceWith()`, `before()`, `after()`, `getElementsByClassName()`, `getAttributeNames()`
 - **`navigator`**: `sendBeacon()`（警告ログのみで `false` を返す）
 - **`URLSearchParams`**: `sort()`（`append()` / `delete()` / `set()` / `entries()` / `keys()` / `values()` / `forEach()` / `[Symbol.iterator]` は実装済み）
 - **`XMLHttpRequest`**: `responseType` の `"arraybuffer"` / `"blob"` / `"document"`、`responseXML`（常に `null`）、`upload`

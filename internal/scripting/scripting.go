@@ -37,7 +37,8 @@ type Script struct {
 	Name string
 	// ref is 1 + the index in dom.Document.Scripts, or 0 when unknown.
 	// It lets the engine set document.currentScript.
-	ref int
+	ref    int
+	module bool
 }
 
 // SameDocNavigation describes a same-document history change. Delta == 0
@@ -456,33 +457,38 @@ func New() Engine {
 // maps a src value to the script's code; a script whose code cannot be
 // obtained is skipped. It works with or without the build tag.
 //
-// With a type attribute, only JavaScript MIME types (and the empty string)
-// are run. type="module" is not supported at this stage and is skipped.
+// Data blocks are skipped. Module scripts run after classic scripts.
 func Collect(doc *dom.Document, resolve func(src string) (string, bool)) []Script {
-	var out []Script
+	var out, modules []Script
 	for idx, s := range doc.Scripts {
-		if s.HasType && !isJavaScriptType(s.Type) {
+		_, fallback := s.Attr["nomodule"]
+		if !IsPageScript(s.Type, fallback) {
 			continue
 		}
+		sc := Script{Source: s.Text, Name: "inline", ref: idx + 1, module: isModuleType(s.Type)}
 		if s.Src != "" {
 			code, ok := resolve(s.Src)
 			if !ok {
 				continue
 			}
-			out = append(out, Script{Source: code, Name: s.Src, ref: idx + 1})
-			continue
+			sc.Source, sc.Name = code, s.Src
 		}
-		out = append(out, Script{Source: s.Text, Name: "inline", ref: idx + 1})
+		if sc.module {
+			modules = append(modules, sc)
+		} else {
+			out = append(out, sc)
+		}
 	}
-	return out
+	return append(out, modules...)
 }
 
-// IsJavaScriptType reports whether a script type attribute names a
-// JavaScript MIME type (or is empty). Other types, including "module",
-// are not run. Fetchers use the same predicate so they never download a
-// script that would not run.
-func IsJavaScriptType(t string) bool {
-	return isJavaScriptType(t)
+// IsPageScript reports whether a document script should be loaded and run.
+func IsPageScript(t string, noModule bool) bool {
+	return isModuleType(t) || (!noModule && isJavaScriptType(t))
+}
+
+func isModuleType(t string) bool {
+	return strings.EqualFold(strings.TrimSpace(t), "module")
 }
 
 func isJavaScriptType(t string) bool {

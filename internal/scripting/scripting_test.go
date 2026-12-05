@@ -11,7 +11,7 @@ func TestCollect(t *testing.T) {
 	doc, err := dom.Parse(strings.NewReader(`<html><head>
 <script>one()</script>
 <script type="text/javascript">two()</script>
-<script type="module">skipped()</script>
+<script type="module">moduleCode()</script>
 <script type="application/json">{}</script>
 <script src="a.js"></script>
 <script src="missing.js"></script>
@@ -27,13 +27,13 @@ func TestCollect(t *testing.T) {
 	}
 	got := Collect(doc, resolve)
 	want := []Script{
-		{Source: "one()", Name: "inline"}, {Source: "two()", Name: "inline"}, {Source: "fromA()", Name: "a.js"}, {Source: "three()", Name: "inline"},
+		{Source: "one()", Name: "inline"}, {Source: "two()", Name: "inline"}, {Source: "fromA()", Name: "a.js"}, {Source: "three()", Name: "inline"}, {Source: "moduleCode()", Name: "inline", module: true},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("Collect = %v, want %v", got, want)
 	}
 	for i := range want {
-		if got[i].Source != want[i].Source || got[i].Name != want[i].Name || got[i].ref == 0 {
+		if got[i].Source != want[i].Source || got[i].Name != want[i].Name || got[i].ref == 0 || got[i].module != want[i].module {
 			t.Errorf("Collect[%d] = %v, want %v", i, got[i], want[i])
 		}
 	}
