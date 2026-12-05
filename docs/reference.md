@@ -152,6 +152,7 @@ Elements that are not listed here, and unknown elements, have `display: inline` 
 | `frame` | one grid cell | See "Frames" below. `noframes` content is not drawn. |
 | `iframe` | block-level embedded document | See "Inline frames" below. |
 | `head`, `style`, `script`, `title`, `meta`, `link`, `noscript`, `template`, `object`, `embed` | hidden (`display: none`) | Not drawn at all, including children. |
+| Any element with `hidden` | hidden (`display: none`) | Author CSS can override `display`. |
 | `dialog` | hidden (`display: none`) without `open`; block with `open` | Author CSS can override `display`. |
 
 ### Frames
@@ -266,6 +267,7 @@ Only these attributes are read by the implementation. All other attributes (`alt
 | Selector list (comma) | `h1, h2, .title` |
 | Attribute selector: presence, `=`, `~=`, `\|=`, `^=`, `$=`, `*=`, with an optional `i` / `s` flag | `[type]`, `[type=text]`, `[title~="a b"]`, `[lang\|=en]`, `[href$=".pdf" i]` |
 | Child, adjacent-sibling and general-sibling combinators | `ul > li`, `h1 + p`, `h1 ~ p` |
+| Scope pseudo-class | `:scope` matches the element used for a DOM query, or the document root in a stylesheet. |
 | Structural pseudo-classes | `:root`, `:first-child`, `:last-child`, `:only-child`, `:nth-child()`, `:nth-last-child()`, `:nth-of-type()`, `:nth-last-of-type()`, `:first-of-type`, `:last-of-type`, `:only-of-type`, `:empty` |
 | Negation | `:not(.a)`, `:not(.a, #b)` (compound selectors only) |
 | Matches-any | `:is(.a, .b)`, `:where(.a, .b)`: the arguments are a selector list; each may be a complex selector with combinators (`:is(div > p, section p)`). The list is forgiving: an argument that cannot be parsed is dropped and the rest still match (the pseudo-class is invalid only when no argument parses) |

@@ -492,11 +492,8 @@ func (l *localizer) collect(root *html.Node) {
 					}
 				}
 			case "script":
-				// Fetch only scripts that would run: a non-JavaScript
-				// type (data blocks, modules) is never executed, so
-				// downloading it would waste traffic and could record
-				// a spurious failure.
-				if typ, has := attr(n, "type"); has && !scripting.IsJavaScriptType(typ) {
+				typ, _ := attr(n, "type")
+				if _, fallback := attr(n, "nomodule"); !scripting.IsPageScript(typ, fallback) {
 					break
 				}
 				if src, ok := attr(n, "src"); ok {

@@ -640,8 +640,8 @@ func TestLoadSkipsNonJavaScriptScripts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer doc.Cleanup()
-	if dataHits != 0 || moduleHits != 0 {
-		t.Errorf("fetched non-JavaScript scripts: data=%d module=%d, want 0", dataHits, moduleHits)
+	if dataHits != 0 || moduleHits != 1 {
+		t.Errorf("script requests: data=%d module=%d, want 0 and 1", dataHits, moduleHits)
 	}
 	if len(doc.Failed) != 0 {
 		t.Errorf("failed = %v, want none (skipped scripts are not failures)", doc.Failed)

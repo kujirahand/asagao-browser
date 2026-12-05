@@ -73,7 +73,7 @@ Elements that have no special handling in the built-in (UA) stylesheet (`interna
 | `<slot>` | Shadow DOM projection is not supported; the element's fallback children are rendered in place. |
 | `<dialog>` (modal features) | `show()` / `showModal()` / `close()` and the `open` property are supported, including the state errors (`showModal()` on an open dialog and `show()` on a modal dialog throw `InvalidStateError`); modal positioning and `::backdrop` are not supported, and an open dialog is laid out as a normal block box. |
 | `<template>` (JS API) | Hidden via `display: none` in the UA stylesheet, but `template.content` (`DocumentFragment`) is not implemented. |
-| `<script type="module">` | ES module loading and `import` / `export` are not supported. |
+| `<script type="module">` | Self-contained module scripts run after classic scripts. Static imports, exports, and top-level await are unsupported. Dynamic `import()` rejects without loading a module. |
 
 ---
 
@@ -191,7 +191,7 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 | `EventTarget` | Constructor is not implemented. |
 | `DocumentFragment`, `Text`, `Comment`, `Attr`, `NamedNodeMap`, `NodeList`, `HTMLCollection`, `DOMTokenList`, `DOMStringMap` | Constructors and dedicated collection types are not implemented (`querySelectorAll`, etc. return static arrays; `element.dataset` is a live view over the `data-*` attributes). |
 | `DOMParser`, `XMLSerializer` | Parsing and serializing HTML/XML strings from JS is not implemented. |
-| `Range`, `Selection`, `TreeWalker`, `NodeIterator`, `XPathEvaluator` | Selection, tree traversal, and XPath APIs are not implemented. |
+| `Range`, `Selection`, `TreeWalker`, `NodeIterator`, `XPathEvaluator` | `document.createRange()` supports `selectNodeContents()` and `collapse()`. `getSelection()` manages one script-created range, independently of pointer selection. Range geometry, live range updates, traversal, and XPath are unsupported. |
 | `MutationObserver`, `IntersectionObserver`, `ResizeObserver`, `PerformanceObserver`, `ReportingObserver` | Observer APIs are not implemented. |
 | `ShadowRoot`, `CustomElementRegistry` (`customElements`) | Web Components (Shadow DOM and Custom Elements) are not implemented. |
 | `DOMException`, `DOMRect`, `DOMRectReadOnly`, `DOMPoint` | Constructors are not implemented (`getBoundingClientRect()` returns a plain object; it has real values for block elements, form controls and images, and all fields are `0` for other elements such as inline elements, tables and iframes). |
@@ -260,8 +260,8 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 
 ### Notable unimplemented members on existing objects
 
-- **`document`**: `readyState`, `visibilityState`, `hidden`, `forms`, `images`, `links`, `scripts`, `styleSheets`, `getElementsByClassName()`, `getElementsByName()`, `createDocumentFragment()`, `createComment()`, `createElementNS()`, `write()`, `writeln()`
-- **`Element` / `Node`**: `outerHTML`, `children`, `firstChild`, `lastChild`, `firstElementChild`, `lastElementChild`, `nextSibling`, `previousSibling`, `nextElementSibling`, `previousElementSibling`, `matches()`, `closest()`, `contains()`, `cloneNode()`, `replaceChild()`, `replaceWith()`, `append()`, `prepend()`, `before()`, `after()`, `getElementsByClassName()`, `getAttributeNames()`
+- **`document`**: `readyState`, `visibilityState`, `hidden`, `forms`, `images`, `links`, `scripts`, `styleSheets`, `getElementsByClassName()`, `getElementsByName()`, `createComment()`, `write()`, `writeln()`
+- **`Element` / `Node`**: `outerHTML`, `children`, `firstChild`, `lastChild`, `firstElementChild`, `lastElementChild`, `nextSibling`, `previousSibling`, `nextElementSibling`, `previousElementSibling`, `matches()`, `cloneNode()`, `replaceChild()`, `replaceWith()`, `before()`, `after()`, `getElementsByClassName()`, `getAttributeNames()`
 - **`navigator`**: `sendBeacon()` (logs a warning only and returns `false`)
 - **`URLSearchParams`**: `sort()` (`append()`, `delete()`, `set()`, `entries()`, `keys()`, `values()`, `forEach()` and `[Symbol.iterator]` are implemented)
 - **`XMLHttpRequest`**: `"arraybuffer"`, `"blob"`, and `"document"` for `responseType`, `responseXML` (always `null`), `upload`

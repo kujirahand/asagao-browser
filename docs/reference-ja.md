@@ -152,6 +152,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | `frame` | グリッドの 1 セル | 下の「フレーム」を参照。`noframes` の中身は描画されません。 |
 | `iframe` | ブロックレベルの埋め込み文書 | 下の「インラインフレーム」を参照。 |
 | `head`, `style`, `script`, `title`, `meta`, `link`, `noscript`, `template`, `object`, `embed` | 非表示（`display: none`） | 子要素を含めて一切描画されません。 |
+| `hidden` 属性のある任意の要素 | 非表示（`display: none`） | 作者 CSS で `display` を上書きできます。 |
 | `dialog` | `open` なしのときは非表示（`display: none`）、`open` ありのときはブロック | 作者 CSS の `display` で上書きできます。 |
 
 ### フレーム
@@ -266,6 +267,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | セレクタリスト（カンマ） | `h1, h2, .title` |
 | 属性セレクタ: 存在、`=`、`~=`、`\|=`、`^=`、`$=`、`*=`（任意の `i` / `s` フラグ付き） | `[type]`, `[type=text]`, `[title~="a b"]`, `[lang\|=en]`, `[href$=".pdf" i]` |
 | 子・隣接兄弟・一般兄弟コンビネータ | `ul > li`, `h1 + p`, `h1 ~ p` |
+| スコープ擬似クラス | `:scope` は DOM 検索の起点要素に、スタイルシートでは文書のルート要素に一致します。 |
 | 構造擬似クラス | `:root`, `:first-child`, `:last-child`, `:only-child`, `:nth-child()`, `:nth-last-child()`, `:nth-of-type()`, `:nth-last-of-type()`, `:first-of-type`, `:last-of-type`, `:only-of-type`, `:empty` |
 | 否定 | `:not(.a)`, `:not(.a, #b)`（複合セレクタのみ） |
 | いずれかに一致 | `:is(.a, .b)`, `:where(.a, .b)`: 引数はセレクタリストで、各引数は結合子を含む複合セレクタでもよい（`:is(div > p, section p)`）。寛容なリストで、解釈できない引数は捨てられ、残りで照合します（すべて解釈できないときだけ無効） |

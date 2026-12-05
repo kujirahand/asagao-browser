@@ -15,6 +15,8 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/form"
 )
 
+const fragmentTag = "#document-fragment"
+
 // installDocument exposes doc to vm as document, and makes window an alias
 // of the global object. Scripts can read and mutate the tree (J-3),
 // including innerHTML (Issue #92).
@@ -57,7 +59,7 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 	var all func(root *dom.Node, match func(*dom.Node) bool) []*dom.Node
 	// matches compiles a selector for the query methods; assigned
 	// below, before any script can call it.
-	var matches func(sel string) func(*dom.Node) bool
+	var matches func(sel string, scope *dom.Node) func(*dom.Node) bool
 	wrapAll := func(found []*dom.Node) goja.Value {
 		vals := make([]interface{}, len(found))
 		for i, n := range found {
@@ -78,7 +80,7 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 		}
 		panic(vm.NewTypeError("argument is not a node"))
 	}
-	insertChild := func(n, c, before *dom.Node) {
+	checkChild := func(n, c *dom.Node) {
 		if n.IsText() {
 			panic(vm.NewTypeError("cannot append to a text node"))
 		}
@@ -86,6 +88,16 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			if a == c {
 				panic(vm.NewTypeError("cannot append a node to itself or its descendant"))
 			}
+		}
+	}
+	var insertChild func(n, c, before *dom.Node)
+	insertChild = func(n, c, before *dom.Node) {
+		checkChild(n, c)
+		if c.Tag == fragmentTag {
+			for _, child := range slices.Clone(c.Children) {
+				insertChild(n, child, before)
+			}
+			return
 		}
 		detach(c)
 		c.Parent = n
@@ -147,7 +159,11 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 		wrapped[n] = o
 		nodes[o] = n
 		o.Set("tagName", strings.ToUpper(n.Tag))
-		if n.IsText() {
+		if n.Tag == fragmentTag {
+			o.SetPrototype(ifaces.node)
+			o.Set("nodeName", fragmentTag)
+			o.Set("nodeType", 11)
+		} else if n.IsText() {
 			o.Set("nodeName", "#text")
 			o.Set("nodeType", 3)
 		} else {
@@ -248,6 +264,50 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			o.Set("style", newStyleObject(vm, n))
 			o.Set("classList", newClassListObject(vm, n))
 			o.Set("dataset", newDatasetObject(vm, n))
+			o.DefineAccessorProperty("hidden", vm.ToValue(func() bool {
+				_, hidden := n.Attr["hidden"]
+				return hidden
+			}), vm.ToValue(func(v bool) {
+				if v {
+					setAttr(n, "hidden", "")
+				} else {
+					delete(n.Attr, "hidden")
+				}
+			}), goja.FLAG_FALSE, goja.FLAG_TRUE)
+			insert := func(args []goja.Value, replace, prepend bool) {
+				children := make([]*dom.Node, 0, len(args))
+				for _, arg := range args {
+					var child *dom.Node
+					if obj, ok := arg.(*goja.Object); ok {
+						child = nodes[obj]
+					}
+					if child == nil {
+						child = &dom.Node{Text: arg.String()}
+					}
+					children = append(children, child)
+				}
+				for _, child := range children {
+					checkChild(n, child)
+				}
+				if replace {
+					setTextContent(n, "")
+				}
+				var before *dom.Node
+				if prepend {
+					for _, existing := range n.Children {
+						if !slices.Contains(children, existing) {
+							before = existing
+							break
+						}
+					}
+				}
+				for _, child := range children {
+					insertChild(n, child, before)
+				}
+			}
+			o.Set("append", func(args ...goja.Value) { insert(args, false, false) })
+			o.Set("replaceChildren", func(args ...goja.Value) { insert(args, true, false) })
+			o.Set("prepend", func(args ...goja.Value) { insert(args, false, true) })
 			o.DefineAccessorProperty("className", vm.ToValue(func() string { return n.Attr["class"] }),
 				vm.ToValue(func(v string) { setClassTokens(n, classTokensOf(v)) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 			o.Set("getElementsByTagName", func(tag string) goja.Value {
@@ -257,14 +317,23 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			// against the whole tree (as in browsers) and the
 			// results are filtered to this element's descendants.
 			o.Set("querySelector", func(sel string) goja.Value {
-				found := all(n, matches(sel))
+				found := all(n, matches(sel, n))
 				if len(found) == 0 {
 					return goja.Null()
 				}
 				return wrap(found[0])
 			})
 			o.Set("querySelectorAll", func(sel string) goja.Value {
-				return wrapAll(all(n, matches(sel)))
+				return wrapAll(all(n, matches(sel, n)))
+			})
+			o.Set("closest", func(sel string) goja.Value {
+				match := matches(sel, n)
+				for ancestor := n; ancestor != nil; ancestor = ancestor.Parent {
+					if match(ancestor) {
+						return wrap(ancestor)
+					}
+				}
+				return goja.Null()
 			})
 		}
 		if n.Tag == "script" {
@@ -308,7 +377,12 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 		o.DefineAccessorProperty("parentNode", vm.ToValue(func() goja.Value { return wrap(n.Parent) }),
 			nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
-		o.DefineAccessorProperty("parentElement", vm.ToValue(func() goja.Value { return wrap(n.Parent) }),
+		o.DefineAccessorProperty("parentElement", vm.ToValue(func() goja.Value {
+			if n.Parent != nil && n.Parent.Tag == fragmentTag {
+				return goja.Null()
+			}
+			return wrap(n.Parent)
+		}),
 			nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 		o.Set("removeChild", func(child goja.Value) goja.Value {
 			c := unwrap(child)
@@ -319,6 +393,10 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			return child
 		})
 		o.Set("remove", func() { detach(n) })
+		o.Set("contains", func(value goja.Value) bool {
+			obj, _ := value.(*goja.Object)
+			return connectedTo(nodes[obj], n)
+		})
 		// Scripts such as UAL reach window through node.ownerDocument.defaultView.
 		o.DefineAccessorProperty("ownerDocument", vm.ToValue(func() goja.Value { return b.doc }), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 		if n.Tag != "" {
@@ -459,12 +537,12 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 		return wrap(top[0])
 	})
 	// matches compiles sel; an unsupported selector throws a SyntaxError.
-	matches = func(sel string) func(*dom.Node) bool {
+	matches = func(sel string, scope *dom.Node) func(*dom.Node) bool {
 		m, ok := css.CompileSelector(sel)
 		if !ok {
 			panic(vm.NewGoError(&selectorError{sel}))
 		}
-		return m.Matches
+		return func(n *dom.Node) bool { return m.MatchesScoped(n, scope) }
 	}
 	// Unlike the element versions, the document's queries also match the
 	// root element itself: document.querySelector("html") finds <html>.
@@ -476,14 +554,14 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 		return found
 	}
 	d.Set("querySelector", func(sel string) goja.Value {
-		found := docAll(matches(sel))
+		found := docAll(matches(sel, root))
 		if len(found) == 0 {
 			return goja.Null()
 		}
 		return wrap(found[0])
 	})
 	d.Set("querySelectorAll", func(sel string) goja.Value {
-		return wrapAll(docAll(matches(sel)))
+		return wrapAll(docAll(matches(sel, root)))
 	})
 	// Unlike a browser's live HTMLCollection, the result is a static
 	// array snapshot, as with querySelectorAll above. The document
@@ -500,8 +578,23 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 	d.Set("createElement", func(tag string) goja.Value {
 		return wrap(&dom.Node{Tag: strings.ToLower(tag), Attr: map[string]string{}})
 	})
+	d.Set("createElementNS", func(namespace, name goja.Value) goja.Value {
+		tag := name.String()
+		if _, local, ok := strings.Cut(tag, ":"); ok {
+			tag = local
+		}
+		o := wrap(&dom.Node{Tag: tag, Attr: map[string]string{}}).(*goja.Object)
+		if namespace.String() == "" {
+			namespace = goja.Null()
+		}
+		o.DefineDataProperty("namespaceURI", namespace, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE)
+		return o
+	})
 	d.Set("createTextNode", func(text string) goja.Value {
 		return wrap(&dom.Node{Text: text})
+	})
+	d.Set("createDocumentFragment", func() goja.Value {
+		return wrap(&dom.Node{Tag: fragmentTag, Attr: map[string]string{}})
 	})
 	d.Set("elementFromPoint", func(call goja.FunctionCall) goja.Value {
 		return goja.Null()
@@ -526,6 +619,7 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 		g.Set(k, g)
 	}
 	d.Set("defaultView", g)
+	installDOMSelection(vm, d, g)
 	for _, k := range []string{"pageXOffset", "pageYOffset", "scrollX", "scrollY", "screenX", "screenY"} {
 		g.Set(k, 0)
 	}

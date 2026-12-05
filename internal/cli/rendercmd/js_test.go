@@ -73,6 +73,36 @@ func TestExternalScriptRewritesText(t *testing.T) {
 	}
 }
 
+func TestExternalModuleInitializesPage(t *testing.T) {
+	files := map[string]string{
+		"page.html": `<p id="status" hidden></p><script type="module" src="app.js"></script>
+<script nomodule>window.fallback = true;</script><script>window.ready = true;</script>`,
+		"app.js": `var privateModuleValue = 1;
+if (window.ready && !window.fallback && this === undefined && document.currentScript === null) {
+  const status = document.getElementById("status");
+  status.hidden = false;
+  const fragment = document.createDocumentFragment();
+  fragment.append("READY", document.createElement("b"));
+  status.replaceChildren(fragment);
+  const marker = status.querySelector(":scope > b");
+  if (!marker || marker.closest("#status") !== status ||
+      !status.contains(marker) || fragment.childNodes.length !== 0 ||
+      !matchMedia("(min-width: 800px)").matches) throw Error("initialization failed");
+  const range = document.createRange();
+  range.selectNodeContents(status);
+  range.collapse(false);
+  getSelection().addRange(range);
+  if (getSelection().getRangeAt(0).startOffset !== 2) throw Error("wrong range");
+  import("./optional.js").catch(() => status.append("OPTIONAL UNAVAILABLE"));
+}`,
+	}
+	got := renderWith(t, "dom", files, "page.html", "-script",
+		`if ("privateModuleValue" in window) throw Error("module binding leaked");`)
+	if !strings.Contains(got, `<p id="status">READY<b></b>OPTIONAL UNAVAILABLE</p>`) {
+		t.Errorf("module did not initialize the page:\n%s", got)
+	}
+}
+
 // A timer that fires within the settle window must be waited for.
 func TestTimerRewritesTextWithinSettle(t *testing.T) {
 	page := `<html><body><p id="t">` + originalText + `</p>

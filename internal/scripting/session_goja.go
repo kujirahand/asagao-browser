@@ -915,10 +915,10 @@ func (s *gojaSession) run(scripts []Script) {
 			var interrupted *goja.InterruptedError
 			microInterrupted := false
 			paused := s.runGuarded(remaining, func() {
-				if sc.ref > 0 && sc.ref <= len(s.scriptNodes) {
+				if !sc.module && sc.ref > 0 && sc.ref <= len(s.scriptNodes) {
 					s.curScript = s.scriptNodes[sc.ref-1]
 				}
-				_, err := s.vm.RunScript(sc.Name, sc.Source)
+				err := s.runPageScript(sc)
 				s.curScript = nil
 				if err != nil {
 					if e, ok := err.(*goja.InterruptedError); ok {
