@@ -161,7 +161,9 @@ func TestBlockHeightPercentBrokenChain390(t *testing.T) {
 // fixed-height wrapper takes the wrapper's height, through an
 // intermediate height:100% box as well.
 func TestImageHeightPercent390(t *testing.T) {
-	src := testPNGDataURI(t, 280, 96)
+	// The intrinsic height (192px) differs from the wrapper's 96px,
+	// so a percentage that falls back to the intrinsic size fails.
+	src := testPNGDataURI(t, 280, 192)
 	pages := run(t, `<body style="margin:0"><div style="height:96px"><img src="`+src+`" style="height:100%"></div></body>`)
 	imgs := imageItems(pages)
 	if len(imgs) != 1 {
