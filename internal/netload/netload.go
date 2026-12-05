@@ -17,6 +17,7 @@ import (
 	_ "image/jpeg"
 	"image/png"
 	"io"
+	"mime"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -35,6 +36,7 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/svgimg"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
+	"golang.org/x/text/encoding/unicode"
 	"golang.org/x/net/publicsuffix"
 )
 
@@ -292,6 +294,58 @@ func fetchStatus(ctx context.Context, c *http.Client, r Request, limit int64, de
 	return body, resp.Request.URL, ct, resp.StatusCode, nil
 }
 
+// transcodeScriptBody converts a classic script's bytes to UTF-8
+// when they are not valid UTF-8 (Issue #381). A script carries no
+// encoding of its own in the common legacy case — no BOM and no
+// charset on its Content-Type — and browsers then decode it with
+// the document's encoding. The JS engine accepts only UTF-8, so a
+// Shift_JIS script on a Shift_JIS page (kakaku.com's own scripts)
+// failed to parse at the first non-ASCII byte and never ran. The
+// script's own charset, when present, wins over the document's;
+// valid UTF-8 bodies pass through untouched, so UTF-8 scripts on
+// legacy pages keep their strings intact. Bodies that fail to
+// decode are left as they are.
+func transcodeScriptBody(body []byte, contentType, docCharset string) []byte {
+	// A byte-order mark is the script's own encoding signal and
+	// outranks both charsets below. (A UTF-8 BOM is valid UTF-8
+	// and passes through untouched.)
+	if len(body) >= 2 {
+		switch {
+		case body[0] == 0xFF && body[1] == 0xFE:
+			return decodeUTF16Body(body, unicode.LittleEndian)
+		case body[0] == 0xFE && body[1] == 0xFF:
+			return decodeUTF16Body(body, unicode.BigEndian)
+		}
+	}
+	if utf8.Valid(body) {
+		return body
+	}
+	label := docCharset
+	if _, params, err := mime.ParseMediaType(contentType); err == nil && params["charset"] != "" {
+		label = params["charset"]
+	}
+	if label == "" {
+		return body
+	}
+	enc, _ := charset.Lookup(label)
+	if enc == nil {
+		return body
+	}
+	out, err := enc.NewDecoder().Bytes(body)
+	if err != nil {
+		return body
+	}
+	return out
+}
+
+func decodeUTF16Body(body []byte, endian unicode.Endianness) []byte {
+	out, err := unicode.UTF16(endian, unicode.UseBOM).NewDecoder().Bytes(body)
+	if err != nil {
+		return body
+	}
+	return out
+}
+
 // errorPageHTML builds the document shown when an error response
 // (4xx/5xx) carries no body at all: it names the status code and
 // says an error occurred, so the user sees what happened instead of
@@ -406,7 +460,7 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &localizer{client: c, ctx: ctx, mode: req.Cache, userAgent: req.UserAgent, base: base, dir: dir, names: map[string]string{}, lazy: req.LazyImages, deferredSet: map[string]bool{}}
+	l := &localizer{client: c, ctx: ctx, mode: req.Cache, userAgent: req.UserAgent, base: base, dir: dir, names: map[string]string{}, lazy: req.LazyImages, deferredSet: map[string]bool{}, docCharset: charsetName}
 	l.docBase = findDocBase(root, base)
 	l.collect(root)
 	l.downloadAll()
@@ -523,6 +577,11 @@ type localizer struct {
 	lazy        bool // defer <img loading=lazy> instead of downloading (Issue #358)
 	deferred    []string
 	deferredSet map[string]bool
+
+	// docCharset is the main document's encoding label (e.g.
+	// "shift-jis"), inherited by classic scripts that carry no
+	// encoding of their own (Issue #381).
+	docCharset string
 }
 
 // fetchedCSS is a downloaded stylesheet plus the final URL it came
@@ -804,6 +863,35 @@ func (l *localizer) downloadAll() {
 		l.registerCSSURLs(fetched[i].text, fetched[i].base)
 	}
 
+	// Scripts are transcoded to UTF-8 at download time (see
+	// transcodeScriptBody), so remember which URLs are classic
+	// scripts. Module scripts are always UTF-8 and stay raw.
+	scriptSet := map[string]bool{}
+	for _, n := range l.jsNodes {
+		if typ, _ := attr(n, "type"); strings.EqualFold(strings.TrimSpace(typ), "module") {
+			continue
+		}
+		src, _ := attr(n, "src")
+		if abs, ok := l.resolve(src); ok {
+			scriptSet[abs] = true
+		}
+	}
+	// One file serves every reference to a URL, so a URL shared
+	// with a non-script resource keeps its raw bytes: transcoding
+	// would corrupt the image (or other binary) sharing it, and a
+	// legacy script is the lesser loss.
+	for _, nodes := range [][]*html.Node{l.imgNodes, l.cssLinks, l.lazyNodes} {
+		for _, n := range nodes {
+			for _, key := range []string{"src", "href"} {
+				if ref, ok := attr(n, key); ok {
+					if abs, ok := l.resolve(ref); ok {
+						delete(scriptSet, abs)
+					}
+				}
+			}
+		}
+	}
+
 	// Fetch in document order: when the cap cuts the list, the
 	// resources dropped are the last ones in the document, not an
 	// alphabetical tail (which dropped most thumbnails of long
@@ -824,12 +912,15 @@ func (l *localizer) downloadAll() {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			body, _, _, err := fetchRaw(l.ctx, l.client, abs, l.mode, l.userAgent, maxResBytes)
+			body, _, ct, err := fetchRaw(l.ctx, l.client, abs, l.mode, l.userAgent, maxResBytes)
 			if err != nil {
 				mu.Lock()
 				l.failed = append(l.failed, abs)
 				mu.Unlock()
 				return
+			}
+			if scriptSet[abs] {
+				body = transcodeScriptBody(body, ct, l.docCharset)
 			}
 			name := fileName(abs)
 			if err := os.WriteFile(filepath.Join(l.dir, name), body, 0o644); err != nil {
