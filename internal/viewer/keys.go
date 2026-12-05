@@ -204,3 +204,15 @@ func (st *browserState) pollKeys(gtx layout.Context) {
 		}
 	}
 }
+
+func kioskEscape(gtx layout.Context) bool {
+	for {
+		ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+		if !ok {
+			return false
+		}
+		if k, ok := ev.(key.Event); ok && k.State == key.Press {
+			return true
+		}
+	}
+}

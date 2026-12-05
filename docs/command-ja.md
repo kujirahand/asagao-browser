@@ -17,6 +17,15 @@ asagao browser page.html    # 明示的な形式
 - `gao` ビルドはコマンドライン専用です。引数なしでは使い方を表示
   して終了コード 2 で終わります。
 
+## KIOSK モード
+
+`asagao browser-kiosk [URL|file]` でウィンドウを最大化し、タブバー・ツールバー・ブラウザのスクロールバーを隠します。URL やファイルを省略するとスタートページが開きます。Esc キーを押すとブラウザが終了します。通常の起動でもこのモードを使うには、ブラウザの `config.toml` に次の設定を追加します。
+
+```toml
+[browser]
+mode = "kiosk"
+```
+
 ## ヘッドレス描画（asagao render）
 
 ```sh

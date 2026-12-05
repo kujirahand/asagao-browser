@@ -17,6 +17,15 @@ asagao browser page.html    # the explicit form
 - The `gao` build is command-line only: with no arguments it prints
   the usage and exits with code 2.
 
+## Kiosk mode
+
+Run `asagao browser-kiosk [URL|file]` to open a maximized window with the tab bar, toolbar and browser scrollbar hidden. Omit the target to open the start page. Press Esc to close the browser. To use this mode for ordinary browser launches, add the following to your browser’s `config.toml`.
+
+```toml
+[browser]
+mode = "kiosk"
+```
+
 ## Headless rendering (asagao render)
 
 ```sh
