@@ -177,7 +177,17 @@ func (l *layouter) paginate(bottom float64) []*Page {
 			openClips[k] = nil
 		}
 		if c != nil {
-			pages[k].Items = append(pages[k].Items, ClipItem{X: c.x, Y: c.y + off(k), W: c.w, H: c.h, Pin: pin})
+			// An axis that does not clip gets an extent far
+			// beyond any page, so only the clipping axes bound
+			// the item.
+			x, w, y, h := c.x, c.w, c.y, c.h
+			if !c.cx {
+				x, w = -1e6, 2e6
+			}
+			if !c.cy {
+				y, h = -1e6, 2e6
+			}
+			pages[k].Items = append(pages[k].Items, ClipItem{X: x, Y: y + off(k), W: w, H: h, Pin: pin})
 			openClips[k] = &openClip{c: *c, pin: pin}
 		}
 	}

@@ -446,6 +446,29 @@ func parseRadiusList(v string) ([]Length, bool) {
 	return ls, len(ls) > 0
 }
 
+// OverflowClips reports which axes this box clips, applying the
+// computed-value adjustment of CSS Overflow 3: a visible axis
+// computes to auto when the other axis is neither visible nor
+// clip, and a clip axis computes to hidden when the other axis is
+// neither visible nor clip. After the adjustment, any axis whose
+// value is not visible clips.
+func (s *Style) OverflowClips() (clipX, clipY bool) {
+	ox, oy := s.OverflowX, s.OverflowY
+	if ox == "visible" && oy != "visible" && oy != "clip" {
+		ox = "auto"
+	}
+	if oy == "visible" && ox != "visible" && ox != "clip" {
+		oy = "auto"
+	}
+	if ox == "clip" && oy != "visible" && oy != "clip" {
+		ox = "hidden"
+	}
+	if oy == "clip" && ox != "visible" && ox != "clip" {
+		oy = "hidden"
+	}
+	return ox != "visible", oy != "visible"
+}
+
 // isOverflowValue reports whether v is a valid overflow keyword.
 func isOverflowValue(v string) bool {
 	switch v {

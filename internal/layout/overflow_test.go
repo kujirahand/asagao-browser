@@ -219,3 +219,44 @@ func TestOverflowPageSplitBalanced384(t *testing.T) {
 		t.Errorf("page 2 has no clip pair: %.80v", seq)
 	}
 }
+
+// A clip axis next to a visible axis stays one-axis (CSS Overflow
+// 3 computed values): overflow-x:clip clips only horizontally, so
+// the emitted clip's vertical extent is unbounded.
+func TestOverflowClipAxisOnly384(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="height:40px;overflow-x:clip"><p>one</p></div></body>`)
+	clips := clipRects(pages[0])
+	if len(clips) != 1 {
+		t.Fatalf("clips = %v, want 1", clips)
+	}
+	if clips[0].H < 1e5 {
+		t.Errorf("clip height = %v, want an unbounded extent (no vertical clip)", clips[0].H)
+	}
+	if math.Abs(clips[0].W-595.28) > 1 {
+		t.Errorf("clip width = %v, want the padding box width (about 595)", clips[0].W)
+	}
+	// And the reverse pairing, via the two-value shorthand.
+	pages = run(t, `<body style="margin:0"><div style="height:40px;overflow:visible clip"><p>one</p></div></body>`)
+	clips = clipRects(pages[0])
+	if len(clips) != 1 || clips[0].W < 1e5 || math.Abs(clips[0].H-30) > 0.01 {
+		t.Errorf("clips = %v, want one clip with unbounded width and height 30", clips)
+	}
+}
+
+// A sticky subtree rooted inside the box moves in a different
+// frame, so it is not stamped with the box's clip; ordinary content
+// next to it still is.
+func TestOverflowStickyInsideNotClipped384(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="height:40px;overflow:hidden"><p>plain</p><div style="position:sticky;top:0"><p>sticky</p></div></div></body>`)
+	seq := itemSeq(pages[0])
+	start, end := clipSpan(seq)
+	if start < 0 {
+		t.Fatalf("no clip pair in %v", seq)
+	}
+	if i := textIndex(seq, "plain"); i < start || i > end {
+		t.Errorf("plain text not inside the clip: %v", seq)
+	}
+	if i := textIndex(seq, "sticky"); i > start && i < end {
+		t.Errorf("sticky text inside the clip: %v", seq)
+	}
+}

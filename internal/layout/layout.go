@@ -725,11 +725,12 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 			contentW+bm.p[css.Left]+bm.p[css.Right])
 	}
 	// A non-visible overflow clips the box's content to its
-	// padding box (Issue #384). When only one axis is non-visible
-	// the other computes to auto, so the clip is always the full
-	// padding box. contentStart marks where the content's
-	// primitives begin; they are stamped once the height is final.
-	clipsContent := st.OverflowX != "visible" || st.OverflowY != "visible"
+	// padding box (Issue #384); Style.OverflowClips applies the
+	// computed-value adjustment between the axes. contentStart
+	// marks where the content's primitives begin; they are
+	// stamped once the height is final.
+	clipX, clipY := st.OverflowClips()
+	clipsContent := clipX || clipY
 	contentStart := len(l.prims)
 	var end float64
 	if st.Display == "grid" {
@@ -810,8 +811,9 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	if clipsContent {
 		clip = &primClip{
 			x: boxX + bm.b[css.Left], y: boxTop + bm.b[css.Top],
-			w: contentW + bm.p[css.Left] + bm.p[css.Right],
-			h: (bottom - bm.b[css.Bottom]) - (boxTop + bm.b[css.Top]),
+			w:  contentW + bm.p[css.Left] + bm.p[css.Right],
+			h:  (bottom - bm.b[css.Bottom]) - (boxTop + bm.b[css.Top]),
+			cx: clipX, cy: clipY,
 		}
 		l.stampClip(contentStart, len(l.prims), clip, n)
 	}

@@ -495,30 +495,70 @@ func (l *layouter) shiftPrims(start int, dx, dy float64) {
 
 // shiftPrimRange is shiftPrims over the primitive range [start, end).
 // primClip is a clip rectangle in flow coordinates, stamped on
-// the primitives an overflow box clips (Issue #384).
-type primClip struct{ x, y, w, h float64 }
+// the primitives an overflow box clips (Issue #384). cx and cy say
+// which axes clip: an axis that does not clip (a visible axis next
+// to a clip axis) leaves the rectangle's extent on that axis
+// unused.
+type primClip struct {
+	x, y, w, h float64
+	cx, cy     bool
+}
 
-// intersectPrimClip returns the overlap of two clip rectangles
-// (possibly empty).
+// intersectPrimClip combines two clips: an axis clips when either
+// side clips it, and its extent is the overlap of the extents of
+// the sides that clip it.
 func intersectPrimClip(a, b *primClip) *primClip {
-	x := max(a.x, b.x)
-	y := max(a.y, b.y)
-	return &primClip{x: x, y: y,
-		w: max(min(a.x+a.w, b.x+b.w)-x, 0),
-		h: max(min(a.y+a.h, b.y+b.h)-y, 0)}
+	axis := func(av, aw float64, ac bool, bv, bw float64, bc bool) (float64, float64) {
+		switch {
+		case ac && bc:
+			lo := max(av, bv)
+			return lo, max(min(av+aw, bv+bw)-lo, 0)
+		case ac:
+			return av, aw
+		case bc:
+			return bv, bw
+		}
+		return av, aw
+	}
+	out := &primClip{cx: a.cx || b.cx, cy: a.cy || b.cy}
+	out.x, out.w = axis(a.x, a.w, a.cx, b.x, b.w, b.cx)
+	out.y, out.h = axis(a.y, a.h, a.cy, b.y, b.h, b.cy)
+	return out
+}
+
+// escapesBox reports whether a primitive belongs to a fixed or
+// sticky subtree rooted strictly inside box. Such a subtree moves
+// in a different frame than the box (a fixed box against the
+// viewport, a sticky box against the scroll position), so the
+// box's clip must not be stamped on it. A fixed or sticky box
+// itself shares its frame with its content and does not count.
+func (l *layouter) escapesBox(p *prim, box *dom.Node) bool {
+	n := p.from
+	if n == nil {
+		n = p.node
+	}
+	for m := n; m != nil && m != box; m = m.Parent {
+		if m.IsText() {
+			continue
+		}
+		if st := l.styles.Style(m); st != nil && (st.Position == "fixed" || st.Position == "sticky") {
+			return true
+		}
+	}
+	return false
 }
 
 // stampClip assigns clip c to the primitives in [start, end),
 // intersecting with any clip already present (nested overflow
-// boxes). Primitives of fixed-position subtrees are skipped: their
-// containing block lies outside the box, so the box does not clip
-// them. Primitives positioned against an outside containing block
-// never fall in the range: they are flushed when that block closes.
+// boxes). Primitives positioned against an outside containing
+// block never fall in the range: they are flushed when that block
+// closes.
 func (l *layouter) stampClip(start, end int, c *primClip, box *dom.Node) {
 	for i := start; i < end && i < len(l.prims); i++ {
 		p := &l.prims[i]
-		if l.primIsFixed(p) || p.from == box {
-			// Fixed subtrees escape the box; the box's own
+		if l.escapesBox(p, box) || p.from == box {
+			// Fixed and sticky subtrees rooted inside the box
+			// move in a different frame; the box's own
 			// primitives (its list marker, say) are not content.
 			continue
 		}
