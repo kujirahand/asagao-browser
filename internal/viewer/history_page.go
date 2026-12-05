@@ -37,6 +37,15 @@ func historyFileURL(path, frag string) string {
 
 // resolveLink decodes file URLs on the generated history page before navigation.
 func (lp *loadedPage) resolveLink(href string) (loc, frag string, ok bool) {
+	// Internal pages are locations of their own, neither web pages
+	// nor files, so nav.ResolveLink rejects their scheme and the
+	// click would do nothing. The start page links to the bookmarks
+	// and history pages this way (Issue #405). A plain navigation
+	// never applies a bookmarks query; prepareBookmarksPage only
+	// honours one on form submissions.
+	if isBookmarksLoc(href) || isHistoryLoc(href) || isStartLoc(href) || isBlankLoc(href) {
+		return href, "", true
+	}
 	if isHistoryLoc(lp.loc) && strings.HasPrefix(href, "file://") {
 		u, err := url.Parse(href)
 		if err != nil {
