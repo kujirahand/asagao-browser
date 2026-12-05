@@ -18,6 +18,10 @@ import (
 
 const fragmentTag = "#document-fragment"
 
+// commentTag marks a comment node created by document.createComment.
+// The parser drops comments, so only script-created nodes carry it.
+const commentTag = "#comment"
+
 // installDocument exposes doc to vm as document, and makes window an alias
 // of the global object. Scripts can read and mutate the tree (J-3),
 // including innerHTML (Issue #92).
@@ -77,6 +81,24 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 	byTag := func(tag string) func(*dom.Node) bool {
 		want := strings.ToLower(tag)
 		return func(n *dom.Node) bool { return want == "*" || n.Tag == want }
+	}
+	// byClass matches elements whose class attribute contains every
+	// token in names, as getElementsByClassName requires. An empty
+	// query matches nothing.
+	byClass := func(names string) func(*dom.Node) bool {
+		want := strings.Fields(names)
+		return func(n *dom.Node) bool {
+			if len(want) == 0 {
+				return false
+			}
+			have := strings.Fields(n.Attr["class"])
+			for _, w := range want {
+				if !slices.Contains(have, w) {
+					return false
+				}
+			}
+			return true
+		}
 	}
 	// unwrap maps a JS value back to its node; anything else throws TypeError.
 	unwrap := func(v goja.Value) *dom.Node {
@@ -218,9 +240,17 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 		} else if n.IsText() {
 			o.Set("nodeName", "#text")
 			o.Set("nodeType", 3)
+		} else if n.Tag == commentTag {
+			o.SetPrototype(ifaces.node)
+			o.Set("nodeName", "#comment")
+			o.Set("nodeType", 8)
 		} else {
 			o.Set("nodeName", strings.ToUpper(n.Tag))
 			o.Set("nodeType", 1)
+		}
+		if n.Tag == commentTag {
+			o.DefineAccessorProperty("data", vm.ToValue(func() string { return n.Text }),
+				vm.ToValue(func(v string) { n.Text = v }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 		}
 		o.DefineAccessorProperty("id", vm.ToValue(func() string { return n.Attr["id"] }),
 			vm.ToValue(func(v string) { b.setAttrMutating(n, "id", v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
@@ -382,6 +412,9 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 				vm.ToValue(func(v string) { setClassTokens(b, n, classTokensOf(v)) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 			o.Set("getElementsByTagName", func(tag string) goja.Value {
 				return wrapAll(all(n, byTag(tag)))
+			})
+			o.Set("getElementsByClassName", func(names string) goja.Value {
+				return wrapAll(all(n, byClass(names)))
 			})
 			// Element-scoped queries: the selector is matched
 			// against the whole tree (as in browsers) and the
@@ -708,8 +741,64 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 	d.Set("createTextNode", func(text string) goja.Value {
 		return wrap(&dom.Node{Text: text})
 	})
+	d.Set("createComment", func(data string) goja.Value {
+		return wrap(&dom.Node{Tag: commentTag, Text: data, Attr: map[string]string{}})
+	})
 	d.Set("createDocumentFragment", func() goja.Value {
 		return wrap(&dom.Node{Tag: fragmentTag, Attr: map[string]string{}})
+	})
+	d.Set("getElementsByName", func(name string) goja.Value {
+		m := func(n *dom.Node) bool {
+			v, ok := n.Attr["name"]
+			return ok && v == name
+		}
+		found := all(root, m)
+		if m(root) {
+			found = append([]*dom.Node{root}, found...)
+		}
+		return wrapAll(found)
+	})
+	d.Set("getElementsByClassName", func(names string) goja.Value {
+		m := byClass(names)
+		found := all(root, m)
+		if m(root) {
+			found = append([]*dom.Node{root}, found...)
+		}
+		return wrapAll(found)
+	})
+	// document.write: asagao runs scripts after parsing, so there is
+	// no parser insertion point; the parsed fragment is appended to
+	// the body instead. Unlike a browser, write does not clear the
+	// document (no document.open), and scripts inside the written
+	// markup do not run. Legacy ad and analytics snippets mostly
+	// write small markup or beacons, which this covers.
+	writeHTML := func(s string) {
+		body := doc.Body
+		if body == nil || s == "" {
+			return
+		}
+		nodes, _, err := dom.ParseFragment("body", s)
+		if err != nil {
+			return
+		}
+		for _, c := range nodes {
+			insertChild(body, c, nil)
+		}
+	}
+	d.Set("write", func(args ...goja.Value) {
+		var sb strings.Builder
+		for _, a := range args {
+			sb.WriteString(a.String())
+		}
+		writeHTML(sb.String())
+	})
+	d.Set("writeln", func(args ...goja.Value) {
+		var sb strings.Builder
+		for _, a := range args {
+			sb.WriteString(a.String())
+		}
+		sb.WriteString("\n")
+		writeHTML(sb.String())
 	})
 	d.Set("elementFromPoint", func(call goja.FunctionCall) goja.Value {
 		return goja.Null()
@@ -913,7 +1002,7 @@ func detach(b *docBinding, n *dom.Node) {
 
 // textContent concatenates the text of n's descendants (the data of a text node).
 func textContent(n *dom.Node) string {
-	if n.IsText() {
+	if n.IsText() || n.Tag == commentTag {
 		return n.Text
 	}
 	var sb strings.Builder

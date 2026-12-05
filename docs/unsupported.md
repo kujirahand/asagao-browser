@@ -260,8 +260,9 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 
 ### Notable unimplemented members on existing objects
 
-- **`document`**: `readyState`, `visibilityState`, `hidden`, `forms`, `images`, `links`, `scripts`, `styleSheets`, `getElementsByClassName()`, `getElementsByName()`, `createComment()`, `write()`, `writeln()`
-- **`Element` / `Node`**: `outerHTML`, `children`, `firstElementChild`, `lastElementChild`, `nextElementSibling`, `previousElementSibling`, `matches()`, `replaceChild()`, `replaceWith()`, `before()`, `after()`, `getElementsByClassName()`, `getAttributeNames()`
+- **`document`**: `readyState`, `visibilityState`, `hidden`, `forms`, `images`, `links`, `scripts`, `styleSheets`
+- **Implemented with differences**: `document.write()` / `writeln()` append the parsed markup to the end of the body (scripts run after parsing, so there is no parser insertion point); the document is not cleared and scripts inside the written markup do not run.
+- **`Element` / `Node`**: `outerHTML`, `children`, `firstElementChild`, `lastElementChild`, `nextElementSibling`, `previousElementSibling`, `matches()`, `replaceChild()`, `replaceWith()`, `before()`, `after()`, `getAttributeNames()`
 - **`navigator`**: `sendBeacon()` (logs a warning only and returns `false`)
 - **`URLSearchParams`**: `sort()` (`append()`, `delete()`, `set()`, `entries()`, `keys()`, `values()`, `forEach()` and `[Symbol.iterator]` are implemented)
 - **`XMLHttpRequest`**: `"arraybuffer"`, `"blob"`, and `"document"` for `responseType`, `responseXML` (always `null`), `upload`
