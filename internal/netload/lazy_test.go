@@ -2,6 +2,7 @@ package netload
 
 import (
 	"context"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -81,8 +82,17 @@ func TestLazyImagesDeferredNotFetched(t *testing.T) {
 	if !strings.Contains(got, `data-asagao-lazy-src="`+lazyAbs+`"`) {
 		t.Fatalf("localized HTML does not contain deferred URL: %s", got)
 	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(doc.Path), lazyPlaceholderName)); err != nil {
+	ph, err := os.Open(filepath.Join(filepath.Dir(doc.Path), lazyPlaceholderName))
+	if err != nil {
 		t.Fatalf("lazy placeholder missing: %v", err)
+	}
+	defer ph.Close()
+	cfg, err := png.DecodeConfig(ph)
+	if err != nil {
+		t.Fatalf("lazy placeholder is not a PNG: %v", err)
+	}
+	if cfg.Width != 300 || cfg.Height != 150 {
+		t.Fatalf("lazy placeholder size = %dx%d, want 300x150 (default replaced-element size)", cfg.Width, cfg.Height)
 	}
 }
 
@@ -206,5 +216,51 @@ func TestFetchDeferredAfterLoadContextCancel(t *testing.T) {
 	}
 	if got := atomic.LoadInt32(lazyHits); got != 1 {
 		t.Fatalf("lazy image hits = %d, want 1", got)
+	}
+}
+
+func TestLazyImageAlsoEagerElsewhere(t *testing.T) {
+	// The same URL used by an eager <img> and a lazy <img>: the
+	// eager copy is downloaded once, and the lazy element points
+	// at that file instead of being deferred.
+	var hits int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<!doctype html><img src="/shared.png"><img loading="lazy" src="/shared.png">`))
+	})
+	mux.HandleFunc("/shared.png", func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(lazyTestPNG)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	doc, err := (&Loader{}).Load(context.Background(), Request{
+		URL:        srv.URL + "/",
+		LazyImages: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Cleanup()
+
+	if got := atomic.LoadInt32(&hits); got != 1 {
+		t.Fatalf("shared image hits = %d, want 1", got)
+	}
+	if len(doc.Deferred) != 0 {
+		t.Fatalf("Deferred = %v, want empty", doc.Deferred)
+	}
+	index, err := os.ReadFile(doc.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(index)
+	if strings.Contains(got, "data-asagao-lazy-src") {
+		t.Fatalf("localized HTML defers an eagerly downloaded image: %s", got)
+	}
+	if strings.Contains(got, `src="asagao-lazy.png"`) {
+		t.Fatalf("localized HTML uses the placeholder for a downloaded image: %s", got)
 	}
 }

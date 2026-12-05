@@ -4,11 +4,13 @@ package viewer
 
 import (
 	"fmt"
+	"sync"
 
 	"gioui.org/layout"
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/giobackend"
+	"github.com/kujirahand/asagao-browser/internal/netload"
 )
 
 // lazyPreloadScreens is how many viewport heights beyond the visible
@@ -28,6 +30,11 @@ type lazyTracker struct {
 	inFlight map[string]bool
 	failed   map[string]bool
 	ch       chan lazyResult
+	// notify, when set, runs after a fetch goroutine delivers its
+	// result, so the owner can request a redraw: without it a
+	// finished download only becomes visible at the next unrelated
+	// frame.
+	notify func()
 }
 
 // newLazyTracker scans doc for <img data-asagao-lazy-src="...">
@@ -141,6 +148,9 @@ func (t *lazyTracker) start(urls []string) {
 		go func(url string) {
 			name, err := t.fetch(url)
 			t.ch <- lazyResult{url: url, name: name, err: err}
+			if t.notify != nil {
+				t.notify()
+			}
 		}(url)
 	}
 }
@@ -160,12 +170,15 @@ func (t *lazyTracker) poll() []lazyResult {
 
 // applyResult settles one finished download: on success it removes
 // and returns the pending nodes for the URL (the caller points them
-// at r.name); on failure it marks the URL failed and drops its
-// pending nodes, returning nil. Either way the URL leaves inFlight.
+// at r.name); on failure it marks the URL failed and keeps its
+// nodes pending, returning nil — due and remainingURLs skip failed
+// URLs, so scrolling never retries, but an export can retry once
+// through retryURLs. Either way the URL leaves inFlight.
 func (t *lazyTracker) applyResult(r lazyResult) []*dom.Node {
 	delete(t.inFlight, r.url)
 	if r.err != nil {
 		t.failed[r.url] = true
+		return nil
 	}
 
 	var nodes []*dom.Node
@@ -176,16 +189,31 @@ func (t *lazyTracker) applyResult(r lazyResult) []*dom.Node {
 			continue
 		}
 		delete(t.pending, node)
-		if r.err == nil {
-			nodes = append(nodes, node)
-		}
+		nodes = append(nodes, node)
 	}
 	t.order = order
-
-	if r.err != nil {
-		return nil
-	}
 	return nodes
+}
+
+// retryURLs lists the pending URLs whose earlier fetch failed and
+// clears their failed marks, allowing exactly one more attempt.
+// fetchAllLazy uses it so an export can still complete a page
+// whose scroll-time download hit a transient error.
+func (t *lazyTracker) retryURLs() []string {
+	seen := make(map[string]bool)
+	var urls []string
+	for _, node := range t.order {
+		url, ok := t.pending[node]
+		if !ok || !t.failed[url] || seen[url] {
+			continue
+		}
+		seen[url] = true
+		urls = append(urls, url)
+	}
+	for _, url := range urls {
+		delete(t.failed, url)
+	}
+	return urls
 }
 
 // remainingURLs lists the unique URLs still pending (not failed,
@@ -254,24 +282,38 @@ func (st *browserState) pollLazyResults() {
 	st.applyLazyNodes(pairs)
 }
 
-// fetchAllLazy synchronously downloads every remaining lazy image
-// and applies it, for exports (PDF/PNG) that must show all images.
-// It ends with one relayout if anything changed.
+// fetchAllLazy downloads every remaining lazy image and applies
+// it, for exports (PDF/PNG) that must show all images. Downloads
+// run in parallel and results are applied in page order; a URL
+// whose scroll-time fetch failed gets one retry. It ends with one
+// relayout if anything changed.
 func (st *browserState) fetchAllLazy() {
 	if st.lazy == nil || st.lazy.fetch == nil || st.page.parsed == nil {
 		return
 	}
 
+	urls := append(st.lazy.remainingURLs(), st.lazy.retryURLs()...)
+	results := make([]lazyResult, len(urls))
+	var wg sync.WaitGroup
+	for i, url := range urls {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			name, err := st.lazy.fetch(url)
+			results[i] = lazyResult{url: url, name: name, err: err}
+		}()
+	}
+	wg.Wait()
+
 	var pairs []lazyNodeFile
-	for _, url := range st.lazy.remainingURLs() {
-		name, err := st.lazy.fetch(url)
-		nodes := st.lazy.applyResult(lazyResult{url: url, name: name, err: err})
-		if err != nil {
-			fmt.Printf("LAZY FAILED %s: %v\n", url, err)
+	for _, result := range results {
+		nodes := st.lazy.applyResult(result)
+		if result.err != nil {
+			fmt.Printf("LAZY FAILED %s: %v\n", result.url, result.err)
 			continue
 		}
 		for _, node := range nodes {
-			pairs = append(pairs, lazyNodeFile{node: node, name: name})
+			pairs = append(pairs, lazyNodeFile{node: node, name: result.name})
 		}
 	}
 	st.applyLazyNodes(pairs)
@@ -284,7 +326,12 @@ func (st *browserState) applyLazyNodes(pairs []lazyNodeFile) {
 
 	st.page.parsed.Session.Sync(func() {
 		for _, pair := range pairs {
-			pair.node.Attr["src"] = pair.name
+			// A script may have replaced the src while the
+			// download was in flight; only a node still
+			// pointing at the placeholder is ours to update.
+			if pair.node.Attr["src"] == netload.PlaceholderName {
+				pair.node.Attr["src"] = pair.name
+			}
 			delete(pair.node.Attr, "data-asagao-lazy-src")
 		}
 	})

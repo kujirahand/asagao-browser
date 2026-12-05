@@ -15,7 +15,7 @@ import (
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
-	_ "image/png"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -96,23 +96,30 @@ func (d *Document) FetchDeferred(abs string) (string, error) {
 }
 
 // lazyPlaceholderName is the local file a deferred image's src points
-// at until the viewer fetches the real image. The file is a 1x1
-// transparent PNG; an <img> with width/height attributes still gets
-// its reserved box from those attributes, and an image without them
-// is re-laid out at its real size once fetched (Issue #358).
+// at until the viewer fetches the real image. The file is a
+// transparent PNG at the default replaced-element size (300x150),
+// so an image without width/height attributes still reserves a
+// browser-like box instead of collapsing: with a 1x1 placeholder
+// every image on the page would fall inside the viewer's preload
+// margin at once and nothing would stay deferred. An <img> with
+// width/height attributes gets its reserved box from those
+// attributes, and any image is re-laid out at its real size once
+// fetched (Issue #358).
 const lazyPlaceholderName = "asagao-lazy.png"
 
-var lazyPlaceholderPNG = []byte{
-	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-	0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-	0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
-	0x08, 0x04, 0x00, 0x00, 0x00, 0xb5, 0x1c, 0x0c,
-	0x02, 0x00, 0x00, 0x00, 0x0b, 0x49, 0x44, 0x41,
-	0x54, 0x78, 0xda, 0x63, 0x64, 0x60, 0x60, 0x00,
-	0x00, 0x00, 0x06, 0x00, 0x02, 0x30, 0x81, 0xd0,
-	0x2f, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
-	0x44, 0xae, 0x42, 0x60, 0x82,
-}
+// PlaceholderName is the local file name deferred images point at
+// until they are fetched. The viewer compares an <img> src against
+// it before overwriting the src with a fetched image, so a src a
+// script replaced meanwhile is left alone.
+const PlaceholderName = lazyPlaceholderName
+
+var lazyPlaceholderPNG = func() []byte {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 300, 150))); err != nil {
+		return nil
+	}
+	return buf.Bytes()
+}()
 
 // CacheMode says how a load treats the HTTP cache. It applies to every
 // request the load issues, the page and its subresources alike.
@@ -403,7 +410,16 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 	l.docBase = findDocBase(root, base)
 	l.collect(root)
 	l.downloadAll()
-	if len(l.deferred) > 0 {
+	// A deferred URL that another element already downloaded
+	// eagerly needs no on-demand fetch: rewrite points those
+	// <img> elements at the downloaded file instead.
+	deferred := make([]string, 0, len(l.deferred))
+	for _, u := range l.deferred {
+		if l.names[u] == "" {
+			deferred = append(deferred, u)
+		}
+	}
+	if len(deferred) > 0 {
 		if err := os.WriteFile(filepath.Join(dir, lazyPlaceholderName), lazyPlaceholderPNG, 0o644); err != nil {
 			os.RemoveAll(dir)
 			return nil, err
@@ -434,10 +450,10 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 		Source:     rawSource,
 		Failed:     l.failed,
 		StatusCode: status,
-		Deferred:   l.deferred,
+		Deferred:   deferred,
 		Cleanup:    func() { os.RemoveAll(dir) },
 	}
-	if len(l.deferred) > 0 {
+	if len(deferred) > 0 {
 		// Deferred downloads happen long after Load returns, so they
 		// must not die with the load's context; keep its values but
 		// drop its cancellation. A per-URL lock keeps downloads of
@@ -838,6 +854,10 @@ func (l *localizer) rewrite(root *html.Node) {
 		src, _ := attr(n, "src")
 		abs, ok := l.resolve(src)
 		if !ok || !l.deferredSet[abs] {
+			continue
+		}
+		if name := l.names[abs]; name != "" {
+			setAttr(n, "src", name)
 			continue
 		}
 		setAttr(n, "src", lazyPlaceholderName)

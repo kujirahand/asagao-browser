@@ -108,14 +108,22 @@ func TestLazyTrackerFailure(t *testing.T) {
 	if got := tracker.applyResult(result); got != nil {
 		t.Fatalf("applyResult() = %v, want nil", got)
 	}
-	if got := tracker.pendingCount(); got != 0 {
-		t.Fatalf("pendingCount() = %d, want 0", got)
+	// A failed URL keeps its nodes pending but is excluded from
+	// due and remainingURLs; an export can still retry it once.
+	if got := tracker.pendingCount(); got != 1 {
+		t.Fatalf("pendingCount() = %d, want 1", got)
 	}
 	if got := tracker.due(boxes, 0, 100); len(got) != 0 {
 		t.Fatalf("due() = %v, want no URLs", got)
 	}
 	if got := tracker.remainingURLs(); len(got) != 0 {
 		t.Fatalf("remainingURLs() = %v, want no URLs", got)
+	}
+	if got := tracker.retryURLs(); len(got) != 1 || got[0] != "https://example.com/a.png" {
+		t.Fatalf("retryURLs() = %v, want [https://example.com/a.png]", got)
+	}
+	if got := tracker.due(boxes, 0, 100); len(got) != 1 {
+		t.Fatalf("due() after retryURLs = %v, want the retried URL", got)
 	}
 }
 
@@ -191,5 +199,66 @@ func TestLazyTrackerIgnoresAuthorAttribute(t *testing.T) {
 	want := []string{"https://example.com/real.png"}
 	if got := tracker.remainingURLs(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("remainingURLs() = %v, want %v", got, want)
+	}
+}
+
+func TestLazyTrackerDueExcludesInFlight(t *testing.T) {
+	doc := parseDoc(t, `<body>
+		<img src="asagao-lazy.png" data-asagao-lazy-src="https://example.com/a.png">
+		<img src="asagao-lazy.png" data-asagao-lazy-src="https://example.com/b.png">
+	</body>`)
+	release := make(chan struct{})
+	tracker := newLazyTracker(doc, []string{"https://example.com/a.png", "https://example.com/b.png"}, func(url string) (string, error) {
+		if url == "https://example.com/a.png" {
+			<-release // hold a.png in flight
+		}
+		return "file-" + url[len("https://example.com/"):], nil
+	})
+	nodes := lazyTestNodes(doc)
+	boxes := []giobackend.ElementBox{
+		{Node: nodes[0], Y: 0, H: 100},
+		{Node: nodes[1], Y: 100, H: 100},
+	}
+
+	tracker.start(tracker.due(boxes, 0, 100))
+	// Both URLs are now in flight, so a second due call must
+	// return nothing.
+	if got := tracker.due(boxes, 0, 100); len(got) != 0 {
+		t.Fatalf("due() while in flight = %v, want no URLs", got)
+	}
+	close(release)
+	// poll drains every arrived result at once, so count them
+	// instead of expecting one per call.
+	got := 0
+	deadline := time.Now().Add(5 * time.Second)
+	for got < 2 && time.Now().Before(deadline) {
+		got += len(tracker.poll())
+		time.Sleep(time.Millisecond)
+	}
+	if got != 2 {
+		t.Fatalf("polled %d results, want 2", got)
+	}
+}
+
+func TestLazyTrackerNotifyOnResult(t *testing.T) {
+	doc := parseDoc(t, `<body>
+		<img src="asagao-lazy.png" data-asagao-lazy-src="https://example.com/a.png">
+	</body>`)
+	notified := make(chan struct{}, 1)
+	tracker := newLazyTracker(doc, []string{"https://example.com/a.png"}, func(string) (string, error) {
+		return "a.png", nil
+	})
+	tracker.notify = func() {
+		select {
+		case notified <- struct{}{}:
+		default:
+		}
+	}
+	tracker.start([]string{"https://example.com/a.png"})
+	_ = lazyTestResult(t, tracker)
+	select {
+	case <-notified:
+	default:
+		t.Fatal("notify was not called after the fetch delivered its result")
 	}
 }
