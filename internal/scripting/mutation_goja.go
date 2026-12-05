@@ -352,6 +352,10 @@ func (s *gojaSession) queueMutationDelivery(ob *mutationObserver) {
 		ob.pending = nil
 		s.call("MutationObserver callback", ob.callback, ob.obj,
 			s.mutationRecordArray(records), ob.obj)
+		// DOM changes can move elements across the intersection
+		// thresholds; re-evaluate IntersectionObservers at the
+		// same checkpoint (Issue #374).
+		s.evaluateIntersectionObservers()
 		// Transient registrations end with this delivery: records
 		// queued by the callback itself stay queued, but no new
 		// changes to the removed nodes are observed.

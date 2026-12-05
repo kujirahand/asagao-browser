@@ -105,6 +105,8 @@ type gojaSession struct {
 	mqlProto     *goja.Object
 	mutObservers []*mutationObserver
 	mutProto     *goja.Object
+	ioObservers  []*intersectionObserver
+	ioProto      *goja.Object
 	signals      map[*goja.Object]*abortSignalState
 	sigProto     *goja.Object
 	formDatas    map[*goja.Object]*formDataState
@@ -324,6 +326,7 @@ func (s *gojaSession) install() {
 	s.installURL()
 	s.installScheduling()
 	s.installMutationObserver()
+	s.installIntersectionObserver()
 
 	vm.Set("setTimeout", func(call goja.FunctionCall) goja.Value {
 		fn, ok := goja.AssertFunction(call.Argument(0))
@@ -883,6 +886,7 @@ func (s *gojaSession) setViewport(w, h float64) {
 		}
 		s.viewW, s.viewH = w, h
 		s.applyViewport()
+		s.evaluateIntersectionObservers()
 		if s.initialRan {
 			s.runJob(func() {
 				s.fireWindowEvent("resize", nil)
