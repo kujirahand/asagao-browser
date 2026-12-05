@@ -76,13 +76,70 @@ func TestRunTimeLimit(t *testing.T) {
 	start := time.Now()
 	e.Run(emptyDoc(t), []Script{
 		{Name: "loop", Source: `while (true) {}`},
-		{Name: "never", Source: `console.log("ran")`},
+		{Name: "next", Source: `console.log("ran")`},
 	}, log)
 	if time.Since(start) > 3*time.Second {
 		t.Errorf("Run took %v", time.Since(start))
 	}
-	if len(*out) != 1 || !strings.HasPrefix((*out)[0], "error: loop: ") {
-		t.Errorf("log = %v, want a single timeout error", *out)
+	if len(*out) != 2 || !strings.HasPrefix((*out)[0], "error: loop: ") || (*out)[1] != "log: ran" {
+		t.Errorf("log = %v, want a timeout error then the next script's output", *out)
+	}
+}
+
+func TestRunTimeLimitPerScript(t *testing.T) {
+	log, out := collectLog()
+	e := &gojaEngine{timeLimit: 250 * time.Millisecond}
+	busy := `{ const t = Date.now(); while (Date.now() - t < 150) {} }`
+	e.Run(emptyDoc(t), []Script{
+		{Name: "slow1", Source: busy},
+		{Name: "slow2", Source: busy},
+		{Name: "last", Source: `console.log("done")`},
+	}, log)
+	if len(*out) != 1 || (*out)[0] != "log: done" {
+		t.Errorf("log = %v, want only the done log", *out)
+	}
+}
+
+func TestRunTimeLimitStillFiresDOMContentLoaded(t *testing.T) {
+	log, out := collectLog()
+	e := &gojaEngine{timeLimit: 50 * time.Millisecond}
+	e.Run(emptyDoc(t), []Script{
+		{Name: "loop", Source: `while (true) {}`},
+		{Name: "listener", Source: `document.addEventListener("DOMContentLoaded", function() { console.log("dcl"); });`},
+	}, log)
+	if len(*out) != 2 || !strings.HasPrefix((*out)[0], "error: loop: ") || (*out)[1] != "log: dcl" {
+		t.Errorf("log = %v, want a timeout error then dcl", *out)
+	}
+}
+
+func TestRunMicrotaskTimeLimitContinues(t *testing.T) {
+	log, out := collectLog()
+	e := &gojaEngine{timeLimit: 50 * time.Millisecond}
+	e.Run(emptyDoc(t), []Script{
+		{Name: "mtloop", Source: `queueMicrotask(function() { while (true) {} });`},
+		{Name: "listener", Source: `document.addEventListener("DOMContentLoaded", function() { console.log("dcl"); });`},
+	}, log)
+	joined := strings.Join(*out, "\n")
+	if !strings.Contains(joined, "mtloop: script interrupted while draining microtasks") ||
+		!strings.Contains(joined, "log: dcl") {
+		t.Errorf("log = %v, want a microtask interrupt report then dcl", *out)
+	}
+}
+
+func TestRunMicrotaskMemoryLimitStops(t *testing.T) {
+	log, out := collectLog()
+	e := &gojaEngine{timeLimit: 30 * time.Second, memLimit: 8 << 20}
+	e.Run(emptyDoc(t), []Script{
+		{Name: "mtalloc", Source: `globalThis.keep = []; queueMicrotask(function() { for (;;) { globalThis.keep.push("x".repeat(100000)); } });`},
+		{Name: "never", Source: `console.log("ran")`},
+	}, log)
+	joined := strings.Join(*out, "\n")
+	if !strings.Contains(joined, "memory limit exceeded") ||
+		!strings.Contains(joined, "(remaining scripts skipped)") {
+		t.Errorf("log = %v, want a memory limit report that stops the load", *out)
+	}
+	if strings.Contains(joined, "log: ran") {
+		t.Errorf("log = %v, the later script must not run", *out)
 	}
 }
 

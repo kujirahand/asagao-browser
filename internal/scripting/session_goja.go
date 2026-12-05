@@ -604,23 +604,44 @@ func (s *gojaSession) runJobMaybe(fn func() bool) {
 // drainMicrotasks runs queued queueMicrotask callbacks in FIFO order
 // until the queue is empty: a microtask checkpoint. A callback that
 // throws is logged and draining continues, matching how a throwing
-// microtask does not stop the queue in a browser. It returns true
-// when a callback was interrupted by the watchdog (time or memory
-// limit), in which case draining stops and the rest stay queued;
-// callers running under a shared deadline use it to give up.
-func (s *gojaSession) drainMicrotasks() (interrupted bool) {
+// microtask does not stop the queue in a browser. It returns the
+// watchdog interrupt when a callback was interrupted (time or
+// memory limit), in which case draining stops and the rest stay
+// queued; it returns nil when the queue drained normally. Callers
+// that only care about completion ignore the result.
+func (s *gojaSession) drainMicrotasks() (interrupt *goja.InterruptedError) {
 	for len(s.microtasks) > 0 {
 		fn := s.microtasks[0]
 		s.microtasks = s.microtasks[1:]
 		if _, err := fn(goja.Undefined()); err != nil {
-			if _, isInt := err.(*goja.InterruptedError); isInt {
-				return true
+			if ie, isInt := err.(*goja.InterruptedError); isInt {
+				return ie
 			}
 			s.log("error", fmt.Sprintf("queueMicrotask: %s", formatJSError(err)))
 		}
 	}
 	s.microtasks = nil
-	return false
+	return nil
+}
+
+// memoryLimitStopsLoad applies the memory-limit policy after a
+// script (or its microtask drain) was stopped by the memory
+// watchdog: the watchdog samples the process heap, which includes
+// unreachable allocations left by the interrupted script, so the
+// heap is re-measured after a collection. It logs the outcome and
+// reports whether the page load must stop: later scripts run only
+// when the heap fell back below the limit, because the pressure is
+// process-wide and would otherwise interrupt every later script.
+func (s *gojaSession) memoryLimitStopsLoad(name string, interrupted *goja.InterruptedError) bool {
+	runtime.GC()
+	var mem runtime.MemStats
+	runtime.ReadMemStats(&mem)
+	if mem.HeapAlloc < s.memLimit {
+		s.log("error", fmt.Sprintf("%s: %v (script stopped; continuing page load)", name, interrupted))
+		return false
+	}
+	s.log("error", fmt.Sprintf("%s: %v (remaining scripts skipped)", name, interrupted))
+	return true
 }
 
 // runGuarded runs fn under the guard and returns how long the guard
@@ -941,16 +962,18 @@ func (s *gojaSession) run(scripts []Script) {
 	s.submit(func() {
 		defer s.finishJob()
 		s.initialRan = true
-		deadline := time.Now().Add(s.timeLimit)
+		// Each initial script runs under the same per-job budget as
+		// every other job (the engine's timeLimit). A script that
+		// exceeds it is stopped and the remaining scripts still run:
+		// compile time can dominate a large bundle, and one slow
+		// script must not blank the whole page. The memory limit is
+		// the exception: when the heap stays over the limit after GC,
+		// later scripts are skipped because the pressure is
+		// process-wide.
 		for _, sc := range scripts {
-			remaining := time.Until(deadline)
-			if remaining <= 0 {
-				s.log("error", "initial script time limit exceeded (remaining scripts skipped)")
-				return
-			}
 			var interrupted *goja.InterruptedError
-			microInterrupted := false
-			paused := s.runGuarded(remaining, func() {
+			var microInterrupt *goja.InterruptedError
+			s.runGuarded(s.timeLimit, func() {
 				if !sc.module && sc.ref > 0 && sc.ref <= len(s.scriptNodes) {
 					s.curScript = s.scriptNodes[sc.ref-1]
 				}
@@ -964,42 +987,35 @@ func (s *gojaSession) run(scripts []Script) {
 					}
 				}
 				if interrupted == nil {
-					microInterrupted = s.drainMicrotasks()
+					microInterrupt = s.drainMicrotasks()
 				}
 			})
-			// Time spent waiting for a dialog answer does not count
-			// against the initial scripts' shared deadline.
-			deadline = deadline.Add(paused)
-			if interrupted == nil && microInterrupted {
-				// A microtask queued by this script was interrupted:
-				// the shared deadline is gone, so the remaining
-				// scripts cannot run either.
-				s.log("error", "initial script time limit exceeded (remaining scripts skipped)")
-				return
+			if interrupted == nil && microInterrupt != nil {
+				// A microtask queued by this script was interrupted.
+				// A memory interrupt follows the same policy as one in
+				// the script itself; a time interrupt only stops this
+				// script's drain.
+				if microInterrupt.Value() == "memory limit exceeded" {
+					if s.memoryLimitStopsLoad(sc.Name, microInterrupt) {
+						return
+					}
+					continue
+				}
+				s.log("error", fmt.Sprintf("%s: script interrupted while draining microtasks (script stopped; continuing page load)", sc.Name))
+				continue
 			}
 			if interrupted == nil {
 				continue
 			}
 			if interrupted.Value() == "memory limit exceeded" {
-				// The watchdog samples the process heap, which includes
-				// unreachable allocations left by the interrupted script.
-				runtime.GC()
-				var mem runtime.MemStats
-				runtime.ReadMemStats(&mem)
-				if mem.HeapAlloc < s.memLimit {
-					s.log("error", fmt.Sprintf("%s: %v (script stopped; continuing page load)", sc.Name, interrupted))
-					continue
+				if s.memoryLimitStopsLoad(sc.Name, interrupted) {
+					return
 				}
+				continue
 			}
-			s.log("error", fmt.Sprintf("%s: %v (remaining scripts skipped)", sc.Name, interrupted))
-			return
+			s.log("error", fmt.Sprintf("%s: %v (script stopped; continuing page load)", sc.Name, interrupted))
 		}
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			s.log("error", "initial script time limit exceeded")
-			return
-		}
-		s.runGuarded(remaining, func() {
+		s.runGuarded(s.timeLimit, func() {
 			// The document is parsed and its scripts have run: fire
 			// DOMContentLoaded at the document. The window load
 			// event additionally waits for any dynamically inserted
@@ -1007,7 +1023,7 @@ func (s *gojaSession) run(scripts []Script) {
 			var ran, prevented bool
 			s.fire("DOMContentLoaded", s.docNode, &ran, &prevented)
 			s.initialDone = true
-			if !s.drainMicrotasks() {
+			if s.drainMicrotasks() == nil {
 				s.maybeFireLoad()
 			}
 		})
