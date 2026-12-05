@@ -27,6 +27,18 @@ go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@v0.0.
 
 See the [tutorial](https://github.com/kujirahand/asagao-browser/blob/main/docs/tutorial.md) for usage details.
 
+## Using the app
+
+The installer above also installs the app version, so you can browse without a terminal:
+
+- **macOS**: `Asagao.app` in `~/Applications` — open it from Launchpad or the Applications folder.
+- **Linux**: an "Asagao" entry with the app icon is added to your application launcher.
+- **Windows**: double-click `asagao.exe` (with the app icon) in `%LOCALAPPDATA%\Programs\asagao`.
+
+Launching the app opens the start page. From there, type a URL into the address bar and browse as with an ordinary browser — tabs, bookmarks and history are all there.
+
+Note: asagao renders pages with its own mini engine, so there are limits to what sites it can show. Pages that depend on heavy JavaScript, or sites with strict server-side bot checks, may not display correctly. See [docs/unsupported.md](docs/unsupported.md) for the details.
+
 ## Current status
 
 - It renders a reasonable range of HTML, CSS and JavaScript.
