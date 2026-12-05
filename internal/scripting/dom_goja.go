@@ -6,6 +6,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/dop251/goja"
@@ -16,6 +17,10 @@ import (
 )
 
 const fragmentTag = "#document-fragment"
+
+// commentTag marks a comment node created by document.createComment.
+// The parser drops comments, so only script-created nodes carry it.
+const commentTag = "#comment"
 
 // installDocument exposes doc to vm as document, and makes window an alias
 // of the global object. Scripts can read and mutate the tree (J-3),
@@ -76,6 +81,24 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 	byTag := func(tag string) func(*dom.Node) bool {
 		want := strings.ToLower(tag)
 		return func(n *dom.Node) bool { return want == "*" || n.Tag == want }
+	}
+	// byClass matches elements whose class attribute contains every
+	// token in names, as getElementsByClassName requires. An empty
+	// query matches nothing.
+	byClass := func(names string) func(*dom.Node) bool {
+		want := strings.Fields(names)
+		return func(n *dom.Node) bool {
+			if len(want) == 0 {
+				return false
+			}
+			have := strings.Fields(n.Attr["class"])
+			for _, w := range want {
+				if !slices.Contains(have, w) {
+					return false
+				}
+			}
+			return true
+		}
 	}
 	// unwrap maps a JS value back to its node; anything else throws TypeError.
 	unwrap := func(v goja.Value) *dom.Node {
@@ -217,9 +240,17 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 		} else if n.IsText() {
 			o.Set("nodeName", "#text")
 			o.Set("nodeType", 3)
+		} else if n.Tag == commentTag {
+			o.SetPrototype(ifaces.node)
+			o.Set("nodeName", "#comment")
+			o.Set("nodeType", 8)
 		} else {
 			o.Set("nodeName", strings.ToUpper(n.Tag))
 			o.Set("nodeType", 1)
+		}
+		if n.Tag == commentTag {
+			o.DefineAccessorProperty("data", vm.ToValue(func() string { return n.Text }),
+				vm.ToValue(func(v string) { n.Text = v }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 		}
 		o.DefineAccessorProperty("id", vm.ToValue(func() string { return n.Attr["id"] }),
 			vm.ToValue(func(v string) { b.setAttrMutating(n, "id", v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
@@ -302,13 +333,31 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			o.DefineAccessorProperty("attributes", vm.ToValue(func() goja.Value {
 				names := slices.Sorted(maps.Keys(n.Attr))
 				values := make([]interface{}, 0, len(names))
+				byName := make(map[string]*goja.Object, len(names))
 				for _, name := range names {
 					attr := vm.NewObject()
 					attr.Set("name", name)
 					attr.Set("value", n.Attr[name])
 					values = append(values, attr)
+					byName[name] = attr
 				}
-				return vm.NewArray(values...)
+				arr := vm.NewArray(values...)
+				// A NamedNodeMap also answers to named access
+				// (attributes["onsubmit"]); jQuery's event support
+				// probe reads it that way (Issue #404). The array's
+				// own properties are left alone: "length", and any
+				// name that parses as an array index would corrupt
+				// the indexed view or the length.
+				for name, attr := range byName {
+					if name == "length" {
+						continue
+					}
+					if i, err := strconv.Atoi(name); err == nil && i >= 0 && strconv.Itoa(i) == name {
+						continue
+					}
+					arr.Set(name, attr)
+				}
+				return arr
 			}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 			// Elements get style and classList (Issue #66), both
 			// backed by the style / class attributes.
@@ -363,6 +412,9 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 				vm.ToValue(func(v string) { setClassTokens(b, n, classTokensOf(v)) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 			o.Set("getElementsByTagName", func(tag string) goja.Value {
 				return wrapAll(all(n, byTag(tag)))
+			})
+			o.Set("getElementsByClassName", func(names string) goja.Value {
+				return wrapAll(all(n, byClass(names)))
 			})
 			// Element-scoped queries: the selector is matched
 			// against the whole tree (as in browsers) and the
@@ -435,6 +487,51 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			return wrap(n.Parent)
 		}),
 			nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+		o.DefineAccessorProperty("firstChild", vm.ToValue(func() goja.Value {
+			if len(n.Children) == 0 {
+				return goja.Null()
+			}
+			return wrap(n.Children[0])
+		}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+		o.DefineAccessorProperty("lastChild", vm.ToValue(func() goja.Value {
+			if len(n.Children) == 0 {
+				return goja.Null()
+			}
+			return wrap(n.Children[len(n.Children)-1])
+		}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+		o.DefineAccessorProperty("nextSibling", vm.ToValue(func() goja.Value {
+			if n.Parent == nil {
+				return goja.Null()
+			}
+			sibs := n.Parent.Children
+			for i, c := range sibs {
+				if c == n {
+					if i+1 < len(sibs) {
+						return wrap(sibs[i+1])
+					}
+					break
+				}
+			}
+			return goja.Null()
+		}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+		o.DefineAccessorProperty("previousSibling", vm.ToValue(func() goja.Value {
+			if n.Parent == nil {
+				return goja.Null()
+			}
+			sibs := n.Parent.Children
+			for i, c := range sibs {
+				if c == n {
+					if i > 0 {
+						return wrap(sibs[i-1])
+					}
+					break
+				}
+			}
+			return goja.Null()
+		}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+		o.Set("cloneNode", func(deep goja.Value) goja.Value {
+			return wrap(cloneNode(n, deep != nil && !goja.IsUndefined(deep) && deep.ToBoolean()))
+		})
 		o.Set("removeChild", func(child goja.Value) goja.Value {
 			c := unwrap(child)
 			if c.Parent != n {
@@ -644,8 +741,64 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 	d.Set("createTextNode", func(text string) goja.Value {
 		return wrap(&dom.Node{Text: text})
 	})
+	d.Set("createComment", func(data string) goja.Value {
+		return wrap(&dom.Node{Tag: commentTag, Text: data, Attr: map[string]string{}})
+	})
 	d.Set("createDocumentFragment", func() goja.Value {
 		return wrap(&dom.Node{Tag: fragmentTag, Attr: map[string]string{}})
+	})
+	d.Set("getElementsByName", func(name string) goja.Value {
+		m := func(n *dom.Node) bool {
+			v, ok := n.Attr["name"]
+			return ok && v == name
+		}
+		found := all(root, m)
+		if m(root) {
+			found = append([]*dom.Node{root}, found...)
+		}
+		return wrapAll(found)
+	})
+	d.Set("getElementsByClassName", func(names string) goja.Value {
+		m := byClass(names)
+		found := all(root, m)
+		if m(root) {
+			found = append([]*dom.Node{root}, found...)
+		}
+		return wrapAll(found)
+	})
+	// document.write: asagao runs scripts after parsing, so there is
+	// no parser insertion point; the parsed fragment is appended to
+	// the body instead. Unlike a browser, write does not clear the
+	// document (no document.open), and scripts inside the written
+	// markup do not run. Legacy ad and analytics snippets mostly
+	// write small markup or beacons, which this covers.
+	writeHTML := func(s string) {
+		body := doc.Body
+		if body == nil || s == "" {
+			return
+		}
+		nodes, _, err := dom.ParseFragment("body", s)
+		if err != nil {
+			return
+		}
+		for _, c := range nodes {
+			insertChild(body, c, nil)
+		}
+	}
+	d.Set("write", func(args ...goja.Value) {
+		var sb strings.Builder
+		for _, a := range args {
+			sb.WriteString(a.String())
+		}
+		writeHTML(sb.String())
+	})
+	d.Set("writeln", func(args ...goja.Value) {
+		var sb strings.Builder
+		for _, a := range args {
+			sb.WriteString(a.String())
+		}
+		sb.WriteString("\n")
+		writeHTML(sb.String())
 	})
 	d.Set("elementFromPoint", func(call goja.FunctionCall) goja.Value {
 		return goja.Null()
@@ -789,6 +942,40 @@ func setAttr(n *dom.Node, name, value string) {
 }
 
 // detach removes n from its parent, if any, and clears n.Parent.
+// cloneNode returns a copy of n that shares no mutable state with the
+// original: the attribute map and form-state overrides are copied, and
+// children are cloned recursively when deep is true. The clone itself
+// has no parent; cloned children point at their cloned parent.
+func cloneNode(n *dom.Node, deep bool) *dom.Node {
+	c := &dom.Node{Tag: n.Tag, Text: n.Text, Line: n.Line}
+	if n.Attr != nil {
+		c.Attr = make(map[string]string, len(n.Attr))
+		for k, v := range n.Attr {
+			c.Attr[k] = v
+		}
+	}
+	if n.FormValue != nil {
+		v := *n.FormValue
+		c.FormValue = &v
+	}
+	if n.FormSelected != nil {
+		v := *n.FormSelected
+		c.FormSelected = &v
+	}
+	if n.FormChecked != nil {
+		v := *n.FormChecked
+		c.FormChecked = &v
+	}
+	if deep {
+		for _, ch := range n.Children {
+			cc := cloneNode(ch, true)
+			cc.Parent = c
+			c.Children = append(c.Children, cc)
+		}
+	}
+	return c
+}
+
 // The removal is reported through b as a childList mutation on
 // the old parent, with the siblings n had just before it.
 func detach(b *docBinding, n *dom.Node) {
@@ -815,7 +1002,7 @@ func detach(b *docBinding, n *dom.Node) {
 
 // textContent concatenates the text of n's descendants (the data of a text node).
 func textContent(n *dom.Node) string {
-	if n.IsText() {
+	if n.IsText() || n.Tag == commentTag {
 		return n.Text
 	}
 	var sb strings.Builder
