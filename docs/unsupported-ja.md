@@ -261,7 +261,7 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 ### 既存オブジェクト内の主な未実装メンバー
 
 - **`document`**: `readyState`, `visibilityState`, `hidden`, `forms`, `images`, `links`, `scripts`, `styleSheets`, `getElementsByClassName()`, `getElementsByName()`, `createComment()`, `write()`, `writeln()`
-- **`Element` / `Node`**: `outerHTML`, `children`, `firstChild`, `lastChild`, `firstElementChild`, `lastElementChild`, `nextSibling`, `previousSibling`, `nextElementSibling`, `previousElementSibling`, `matches()`, `cloneNode()`, `replaceChild()`, `replaceWith()`, `before()`, `after()`, `getElementsByClassName()`, `getAttributeNames()`
+- **`Element` / `Node`**: `outerHTML`, `children`, `firstElementChild`, `lastElementChild`, `nextElementSibling`, `previousElementSibling`, `matches()`, `replaceChild()`, `replaceWith()`, `before()`, `after()`, `getElementsByClassName()`, `getAttributeNames()`
 - **`navigator`**: `sendBeacon()`（警告ログのみで `false` を返す）
 - **`URLSearchParams`**: `sort()`（`append()` / `delete()` / `set()` / `entries()` / `keys()` / `values()` / `forEach()` / `[Symbol.iterator]` は実装済み）
 - **`XMLHttpRequest`**: `responseType` の `"arraybuffer"` / `"blob"` / `"document"`、`responseXML`（常に `null`）、`upload`

@@ -28,7 +28,7 @@ function absent(label, v){ if (v !== undefined) missing.push(label + "=" + typeo
 // document: every listed member is absent.
 ["readyState","visibilityState","hidden","forms","images","links","scripts","styleSheets","getElementsByClassName","getElementsByName","createComment","write","writeln"].forEach(function(k){ absent("document."+k, document[k]); });
 // Element / Node: every listed member is absent.
-["outerHTML","children","firstChild","lastChild","firstElementChild","lastElementChild","nextSibling","previousSibling","nextElementSibling","previousElementSibling","matches","cloneNode","replaceChild","replaceWith","before","after","getElementsByClassName","getAttributeNames"].forEach(function(k){ absent("el."+k, el[k]); });
+["outerHTML","children","firstElementChild","lastElementChild","nextElementSibling","previousElementSibling","matches","replaceChild","replaceWith","before","after","getElementsByClassName","getAttributeNames"].forEach(function(k){ absent("el."+k, el[k]); });
 // URLSearchParams.sort and XMLHttpRequest.upload are absent.
 absent("URLSearchParams.sort", new URLSearchParams().sort);
 absent("xhr.upload", new XMLHttpRequest().upload);
