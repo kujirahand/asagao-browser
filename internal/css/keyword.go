@@ -3,13 +3,13 @@ package css
 import "strings"
 
 // CSS-wide keywords as a whole declaration value: inherit, initial, unset
-// and revert, and the `all` shorthand that applies one of them to every
+// revert and revert-layer, and the `all` shorthand that applies one of them to every
 // supported property.
 
 // isCSSWideKeyword reports whether v is one of the CSS-wide keywords.
 func isCSSWideKeyword(v string) bool {
 	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "inherit", "initial", "unset", "revert":
+	case "inherit", "initial", "unset", "revert", "revert-layer":
 		return true
 	}
 	return false

@@ -208,6 +208,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		author = append(author, rules...)
 		c.Page.merge(pg)
 	}
+	st.rankLayers(author)
 	c.FontFaces = st.fontFaces
 	selection := selectionRules(author)
 	root := defaultStyle()
@@ -244,48 +245,22 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 				s.Height = &l
 			}
 		}
-		var uaDecls, authorDecls, inlineDecls []decl
-		var uaOrigins, authorOrigins, inlineOrigins []DeclOrigin
-		for _, m := range matchRules(uaRules, n) {
-			orig := DeclOrigin{Selector: m.selText, Line: m.line, UA: m.ua}
-			for _, d := range m.decls {
-				uaDecls = append(uaDecls, d)
-				uaOrigins = append(uaOrigins, orig)
-			}
-		}
-		for _, m := range matchRules(author, n) {
-			orig := DeclOrigin{Selector: m.selText, Sheet: m.sheet, Line: m.line}
-			for _, d := range m.decls {
-				authorDecls = append(authorDecls, d)
-				authorOrigins = append(authorOrigins, orig)
-			}
-		}
+		uaMatches, authorMatches := matchRules(uaRules, n), matchRules(author, n)
+		var inlineDecls []decl
 		if inline, ok := n.Attr["style"]; ok {
 			inlineDecls = parseDecls(strings.TrimSpace(inline))
-			inlineOrig := DeclOrigin{Inline: true}
-			inlineOrigins = make([]DeclOrigin, len(inlineDecls))
-			for i, d := range inlineDecls {
+			for _, d := range inlineDecls {
 				checkDecl(d, w)
-				inlineOrigins[i] = inlineOrig
 			}
 		}
-		// Custom properties resolve first, against the node's full map,
-		// so ordinary declarations can substitute var() against the
-		// final values regardless of declaration order.
-		// Cascade order, lowest to highest: UA normal, author normal,
-		// inline normal, author important, inline important, UA important.
-		var own []decl
-		for _, g := range [...]struct {
-			ds  []decl
-			imp bool
-		}{{uaDecls, false}, {authorDecls, false}, {inlineDecls, false}, {authorDecls, true}, {inlineDecls, true}, {uaDecls, true}} {
-			for _, d := range g.ds {
-				if d.important == g.imp && strings.HasPrefix(d.prop, "--") {
-					own = append(own, d)
-				}
-			}
-		}
-		s.customs = resolveCustomsReg(parent.customs, own, st.props)
+		ds := cascadeBlock(nil, uaMatches, cascadeUA, false)
+		uaNormal := len(ds)
+		ds = cascadeBlock(ds, authorMatches, cascadeAuthor, false)
+		ds = inlineBlock(ds, inlineDecls, false)
+		ds = cascadeBlock(ds, authorMatches, cascadeAuthor, true)
+		ds = inlineBlock(ds, inlineDecls, true)
+		ds = cascadeBlock(ds, uaMatches, cascadeUA, true)
+		s.customs = resolveCustomsReg(parent.customs, layerCustoms(ds), st.props)
 		// invalid tracks longhands whose current winning declaration
 		// failed var() substitution: such a declaration is "invalid at
 		// computed-value time", so the property falls to its unset
@@ -296,82 +271,113 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		// uaSnap is the style after the user-agent origin; `revert` in
 		// the author and inline origins returns to it.
 		var uaSnap *Style
-		markInvalid := func(prop string) {
-			for _, lh := range expandProp(prop) {
-				invalid[lh] = true
-				delete(nodeOrigins, lh)
-			}
-			delete(nodeOrigins, prop)
+		type resolvedValue struct {
+			value string
+			valid bool
 		}
-		applyDecls := func(ds []decl, os []DeclOrigin, imp bool) {
-			for i, d := range ds {
-				if d.important != imp || strings.HasPrefix(d.prop, "--") {
-					continue
-				}
-				v := d.val
-				// Substitute var() and attr()/env() in turns until neither
-				// remains: an attr() fallback can itself contain a var()
-				// (attr(data-w px, var(--fb))), which only appears once the
-				// attr() substitution has run, and a var() value can in
-				// turn hold an attr(). The passes are bounded like nested
-				// substitution itself.
-				valid := true
-				for pass := 0; pass < maxVarDepth; pass++ {
-					if indexVarFunc(v) >= 0 {
-						nv, ok := substituteVars(v, func(name string) (string, bool) {
-							val, ok := s.customs[name]
-							if !ok {
-								if reg, found := st.props[name]; found && reg.HasInitial {
-									return reg.Initial, true
-								}
+		vals := make([]resolvedValue, len(ds))
+		for i, d := range ds {
+			if strings.HasPrefix(d.prop, "--") {
+				continue
+			}
+			v := d.val
+			// Substitute var() and attr()/env() in turns until neither
+			// remains: an attr() fallback can itself contain a var()
+			// (attr(data-w px, var(--fb))), which only appears once the
+			// attr() substitution has run, and a var() value can in
+			// turn hold an attr(). The passes are bounded like nested
+			// substitution itself.
+			valid := true
+			for pass := 0; pass < maxVarDepth; pass++ {
+				if indexVarFunc(v) >= 0 {
+					nv, ok := substituteVars(v, func(name string) (string, bool) {
+						val, ok := s.customs[name]
+						if !ok {
+							if reg, found := st.props[name]; found && reg.HasInitial {
+								return reg.Initial, true
 							}
-							return val, ok
-						}, 0)
-						if !ok {
-							valid = false
-							break
 						}
-						v = nv
-					}
-					if hasAttrEnv(v) {
-						nv, ok := substituteAttrEnv(v, func(name string) (string, bool) {
-							val, ok := n.Attr[name]
-							return val, ok
-						}, 0)
-						if !ok {
-							valid = false
-							break
-						}
-						v = nv
-					}
-					if indexVarFunc(v) < 0 && !hasAttrEnv(v) {
+						return val, ok
+					}, 0)
+					if !ok {
+						valid = false
 						break
 					}
-					if pass == maxVarDepth-1 {
-						valid = false
-					}
+					v = nv
 				}
-				if !valid {
-					markInvalid(d.prop)
+				if hasAttrEnv(v) {
+					nv, ok := substituteAttrEnv(v, func(name string) (string, bool) {
+						val, ok := n.Attr[name]
+						return val, ok
+					}, 0)
+					if !ok {
+						valid = false
+						break
+					}
+					v = nv
+				}
+				if indexVarFunc(v) < 0 && !hasAttrEnv(v) {
+					break
+				}
+				if pass == maxVarDepth-1 {
+					valid = false
+				}
+			}
+			vals[i] = resolvedValue{v, valid}
+		}
+		excluded := layerExclusions(ds, func(i int) bool {
+			return vals[i].valid && isLayerRollback(vals[i].value)
+		})
+		applyDecls := func(start, stop int) {
+			for i := start; i < stop; i++ {
+				d, value := ds[i], vals[i]
+				if strings.HasPrefix(d.prop, "--") {
 					continue
 				}
-				if nodeOrigins == nil {
+				longhands := expandProp(d.prop)
+				skip := excluded[i]
+				if len(skip) == len(longhands) {
+					continue
+				}
+				if nodeOrigins == nil && value.valid {
 					nodeOrigins = map[string]DeclOrigin{}
 				}
-				orig := os[i]
-				for _, lh := range expandProp(d.prop) {
-					invalid[lh] = false
-					nodeOrigins[lh] = orig
+				for _, lh := range longhands {
+					if skip[lh] {
+						continue
+					}
+					invalid[lh] = !value.valid
+					if value.valid {
+						nodeOrigins[lh] = d.origin
+					} else {
+						delete(nodeOrigins, lh)
+					}
 				}
-				nodeOrigins[d.prop] = orig
-				if isCSSWideKeyword(v) {
-					s.applyKeyword(strings.ToLower(strings.TrimSpace(v)), d.prop, parent, uaSnap)
+				if !value.valid {
+					delete(nodeOrigins, d.prop)
 					continue
 				}
-				s.apply(d.prop, v, pfs)
+				nodeOrigins[d.prop] = d.origin
+				target := s
+				if len(skip) != 0 {
+					copy := *s
+					target = &copy
+				}
+				if isCSSWideKeyword(value.value) {
+					target.applyKeyword(strings.ToLower(strings.TrimSpace(value.value)), d.prop, parent, uaSnap)
+				} else {
+					target.apply(d.prop, value.value, pfs)
+				}
+				if target != s {
+					for _, lh := range longhands {
+						if !skip[lh] {
+							s.copyLonghand(target, lh)
+						}
+					}
+				}
 			}
 		}
-		applyDecls(uaDecls, uaOrigins, false)
+		applyDecls(0, uaNormal)
 		// HTML UA rule: dialog:not([open]) { display: none }, dialog[open] { display: block }.
 		if n.Tag == "dialog" {
 			if _, open := n.Attr["open"]; open {
@@ -401,11 +407,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 				s.ListStyleString = false
 			}
 		}
-		applyDecls(authorDecls, authorOrigins, false)
-		applyDecls(inlineDecls, inlineOrigins, false)
-		applyDecls(authorDecls, authorOrigins, true)
-		applyDecls(inlineDecls, inlineOrigins, true)
-		applyDecls(uaDecls, uaOrigins, true)
+		applyDecls(uaNormal, len(ds))
 		// Restore the unset value of every property whose winning
 		// declaration was invalid at computed-value time.
 		unset := false

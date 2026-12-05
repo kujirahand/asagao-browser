@@ -38,17 +38,50 @@ func newSheetState() *sheetState {
 	return &sheetState{props: map[string]propRegistration{}}
 }
 
-// layerRank returns the rank (1-based, in order of first declaration) of
-// the layer with the given fully qualified name, registering it if new.
-// Nested layers are flattened: "a.b" ranks by its own first appearance.
-func (st *sheetState) layerRank(name string) int {
+// layerID registers the full layer path, including any implicit parents.
+func (st *sheetState) layerID(name string) int {
 	for i, n := range st.layers {
 		if n == name {
 			return i + 1
 		}
 	}
+	if i := strings.LastIndexByte(name, '.'); i >= 0 {
+		st.layerID(name[:i])
+	}
 	st.layers = append(st.layers, name)
 	return len(st.layers)
+}
+
+// rankLayers orders each sibling list by first declaration. Rules written
+// directly in a layer are in its implicit final sublayer.
+func (st *sheetState) rankLayers(rules []rule) {
+	if len(st.layers) == 0 {
+		return
+	}
+	children := make(map[string][]int)
+	for i, name := range st.layers {
+		parent := ""
+		if j := strings.LastIndexByte(name, '.'); j >= 0 {
+			parent = name[:j]
+		}
+		children[parent] = append(children[parent], i+1)
+	}
+	ranks := make([]int, len(st.layers)+1)
+	rank := 0
+	var visit func(string)
+	visit = func(parent string) {
+		for _, id := range children[parent] {
+			visit(st.layers[id-1])
+			rank++
+			ranks[id] = rank
+		}
+	}
+	visit("")
+	for i := range rules {
+		if id := rules[i].layer; id != unlayeredRank {
+			rules[i].layer = ranks[id]
+		}
+	}
 }
 
 // qualify prefixes name with the enclosing layer path.
