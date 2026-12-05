@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -288,6 +289,58 @@ func (st *idbStoreData) snapshot() idbStoreSnapshot {
 func (st *idbStoreData) restore(snap idbStoreSnapshot) {
 	st.keyGen = snap.keyGen
 	st.records = snap.records
+}
+
+// mergeIDBStoreDelta applies the records work changed relative to base on
+// top of cur, the store committed by a transaction that finished after
+// work's transaction started. Overlapping readwrite transactions in one
+// connection are serialized by the IndexedDB specification, so a later
+// transaction must not lose its writes just because an earlier one
+// committed first. Only a unique-index collision between the two still
+// fails the merge, as it would have failed the later transaction's own
+// request under serialization.
+func mergeIDBStoreDelta(base idbStoreSnapshot, work, cur *idbStoreData) (*idbStoreData, error) {
+	find := func(recs []idbRecord, key any) (int, bool) {
+		i := sort.Search(len(recs), func(i int) bool {
+			return idbCompareKeys(recs[i].key, key) >= 0
+		})
+		if i < len(recs) && idbCompareKeys(recs[i].key, key) == 0 {
+			return i, true
+		}
+		return i, false
+	}
+	merged := *cur
+	merged.restore(cur.snapshot())
+	for _, b := range base.records {
+		if _, ok := find(work.records, b.key); ok {
+			continue
+		}
+		if pos, ok := find(merged.records, b.key); ok {
+			merged.records = append(merged.records[:pos], merged.records[pos+1:]...)
+		}
+	}
+	for _, w := range work.records {
+		if pos, ok := find(base.records, w.key); ok && reflect.DeepEqual(base.records[pos].val, w.val) {
+			continue
+		}
+		rec := idbRecord{key: cloneIDBValue(w.key), val: cloneIDBValue(w.val)}
+		if pos, ok := find(merged.records, w.key); ok {
+			merged.records[pos] = rec
+		} else {
+			merged.records = append(merged.records, idbRecord{})
+			copy(merged.records[pos+1:], merged.records[pos:])
+			merged.records[pos] = rec
+		}
+	}
+	if work.keyGen > merged.keyGen {
+		merged.keyGen = work.keyGen
+	}
+	for _, rec := range merged.records {
+		if err := merged.checkUniqueIndexes(rec.key, rec.val); err != nil {
+			return nil, err
+		}
+	}
+	return &merged, nil
 }
 
 func (st *idbStoreData) findIndex(key any) (int, bool) {
@@ -738,10 +791,21 @@ func (s *gojaSession) installIndexedDB() {
 		if diskDir != "" && tx.mode != "readonly" {
 			if current := tx.committed; current != nil && current.revision != tx.db.revision {
 				for name, before := range tx.baseStores {
-					if current.stores[name] != before {
+					cur := current.stores[name]
+					if cur == before {
+						continue
+					}
+					work := tx.db.stores[name]
+					if cur == nil || work == nil {
 						abortTx(tx, s.namedError("AbortError", "The object store changed in another transaction"))
 						return
 					}
+					merged, err := mergeIDBStoreDelta(tx.snapshots[name], work, cur)
+					if err != nil {
+						abortTx(tx, s.namedError("ConstraintError", err.Error()))
+						return
+					}
+					tx.db.stores[name] = merged
 				}
 				for name, store := range current.stores {
 					if !tx.scope[name] {

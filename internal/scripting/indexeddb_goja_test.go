@@ -62,6 +62,69 @@ indexedDB.databases().then(dbs => console.log("result", dbs.length));
 `, "0")
 }
 
+// Overlapping readwrite transactions on one store in a single connection
+// are serialized by the IndexedDB specification: both must commit, in
+// creation order, even though disk persistence keeps each transaction's
+// writes private until it commits.
+func TestIndexedDBOverlappingReadWriteTransactionsBothCommit(t *testing.T) {
+	if !idbDiskSupported {
+		t.Skip("IndexedDB disk storage is unavailable")
+	}
+	path := filepath.Join(t.TempDir(), "localstorage.json")
+	run := func(src, want string) {
+		t.Helper()
+		store, err := webstorage.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := url.Parse("https://example.com/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		logs := &syncLog{}
+		session := startSession(parseDoc(t, "<p>Test</p>"), u, store, logs.add, newFakeClock(), 5*time.Second, defaultMemLimit)
+		defer session.close()
+		session.run([]Script{{Name: "test", Source: src}})
+		waitUntil(t, 3*time.Second, func() bool { return strings.Contains(logs.String(), "log: result ") })
+		if !strings.Contains(logs.String(), "log: result "+want) {
+			t.Fatalf("got %q, want %q", logs.String(), want)
+		}
+	}
+	run(`
+const req = indexedDB.open("notes");
+req.onupgradeneeded = () => req.result.createObjectStore("notes");
+req.onsuccess = () => {
+  const db = req.result;
+  const tx1 = db.transaction("notes", "readwrite");
+  tx1.objectStore("notes").put("from1", 1);
+  const tx2 = db.transaction("notes", "readwrite");
+  tx2.objectStore("notes").put("from2", 2);
+  let finished = 0;
+  const done = () => {
+    if (++finished < 2) return;
+    const st = db.transaction("notes").objectStore("notes");
+    st.get(1).onsuccess = e => {
+      st.get(2).onsuccess = e2 => console.log("result", e.target.result, e2.target.result);
+    };
+  };
+  tx1.oncomplete = done;
+  tx1.onabort = () => console.log("result tx1 aborted");
+  tx2.oncomplete = done;
+  tx2.onabort = () => console.log("result tx2 aborted");
+};
+`, "from1 from2")
+	// Both writes survive a restart as well.
+	run(`
+const req = indexedDB.open("notes");
+req.onsuccess = () => {
+  const st = req.result.transaction("notes").objectStore("notes");
+  st.get(1).onsuccess = e => {
+    st.get(2).onsuccess = e2 => console.log("result", e.target.result, e2.target.result);
+  };
+};
+`, "from1 from2")
+}
+
 func TestIndexedDBRejectsStaleDiskCommit(t *testing.T) {
 	if !idbDiskSupported {
 		t.Skip("IndexedDB disk storage is unavailable")
