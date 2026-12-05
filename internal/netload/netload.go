@@ -38,7 +38,6 @@ import (
 )
 
 const (
-	userAgent      = scripting.DefaultUserAgent
 	maxHTMLBytes   = 16 << 20
 	maxResBytes    = 32 << 20
 	maxResources   = 1000
@@ -107,6 +106,11 @@ type Request struct {
 	ContentType string
 	// Cache is the cache mode of the load; the zero value is CacheDefault.
 	Cache CacheMode
+	// UserAgent is sent as the User-Agent header of the main document
+	// request and of every subresource request of the load. An empty
+	// string means the Loader's UserAgent, which itself falls back to
+	// scripting.DefaultUserAgent (Issue #393).
+	UserAgent string
 }
 
 // Loader loads pages with an injectable HTTP client.
@@ -115,6 +119,10 @@ type Loader struct {
 	// means the shared default client (see NewClient): a 30s timeout and
 	// an in-memory cookie jar, so cookies persist across loads.
 	Client *http.Client
+	// UserAgent is the default User-Agent of every load (see
+	// Request.UserAgent). An empty string means
+	// scripting.DefaultUserAgent.
+	UserAgent string
 }
 
 // NewClient returns an http.Client with a 30s timeout and a cookie
@@ -143,12 +151,12 @@ func (ld *Loader) client() *http.Client {
 // UTF-8, the final URL after redirects, and the content type.
 // fetchRaw is the same without charset decoding, for binary files.
 // Both are for subresources and reject any non-2xx status.
-func fetchText(ctx context.Context, c *http.Client, rawurl string, mode CacheMode, limit int64) ([]byte, *url.URL, string, error) {
-	return fetch(ctx, c, Request{URL: rawurl, Cache: mode}, limit, true)
+func fetchText(ctx context.Context, c *http.Client, rawurl string, mode CacheMode, userAgent string, limit int64) ([]byte, *url.URL, string, error) {
+	return fetch(ctx, c, Request{URL: rawurl, Cache: mode, UserAgent: userAgent}, limit, true)
 }
 
-func fetchRaw(ctx context.Context, c *http.Client, rawurl string, mode CacheMode, limit int64) ([]byte, *url.URL, string, error) {
-	return fetch(ctx, c, Request{URL: rawurl, Cache: mode}, limit, false)
+func fetchRaw(ctx context.Context, c *http.Client, rawurl string, mode CacheMode, userAgent string, limit int64) ([]byte, *url.URL, string, error) {
+	return fetch(ctx, c, Request{URL: rawurl, Cache: mode, UserAgent: userAgent}, limit, false)
 }
 
 // fetch is the strict form used for subresources: a status outside
@@ -195,7 +203,7 @@ func fetchStatus(ctx context.Context, c *http.Client, r Request, limit int64, de
 	if err != nil {
 		return nil, nil, "", 0, err
 	}
-	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("User-Agent", scripting.ResolveUserAgent(r.UserAgent))
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,text/css,image/*,*/*;q=0.8")
 	if r.ContentType != "" {
 		req.Header.Set("Content-Type", r.ContentType)
@@ -288,6 +296,9 @@ func Load(rawurl string) (*Document, error) {
 // shows the status code. A 5xx response with a body and any other
 // non-2xx status (such as a final 3xx) remain load errors.
 func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
+	if req.UserAgent == "" && ld != nil {
+		req.UserAgent = ld.UserAgent
+	}
 	c := ld.client()
 	raw, base, ct, status, err := fetchMain(ctx, c, req, maxHTMLBytes)
 	if err != nil {
@@ -343,7 +354,7 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &localizer{client: c, ctx: ctx, mode: req.Cache, base: base, dir: dir, names: map[string]string{}}
+	l := &localizer{client: c, ctx: ctx, mode: req.Cache, userAgent: req.UserAgent, base: base, dir: dir, names: map[string]string{}}
 	l.docBase = findDocBase(root, base)
 	l.collect(root)
 	l.downloadAll()
@@ -382,7 +393,10 @@ type localizer struct {
 	client *http.Client
 	ctx    context.Context
 	mode   CacheMode // applied to every subresource request
-	base   *url.URL
+	// userAgent is sent with every subresource request; "" resolves
+	// to scripting.DefaultUserAgent at send time (Issue #393).
+	userAgent string
+	base      *url.URL
 	// docBase is the <base href> document base URL, or nil.
 	docBase *url.URL
 	dir     string
@@ -637,7 +651,7 @@ func (l *localizer) downloadAll() {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			body, final, _, err := fetchText(l.ctx, l.client, job.abs, l.mode, maxResBytes)
+			body, final, _, err := fetchText(l.ctx, l.client, job.abs, l.mode, l.userAgent, maxResBytes)
 			if err != nil {
 				mu.Lock()
 				l.failed = append(l.failed, job.abs)
@@ -677,7 +691,7 @@ func (l *localizer) downloadAll() {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			body, _, _, err := fetchRaw(l.ctx, l.client, abs, l.mode, maxResBytes)
+			body, _, _, err := fetchRaw(l.ctx, l.client, abs, l.mode, l.userAgent, maxResBytes)
 			if err != nil {
 				mu.Lock()
 				l.failed = append(l.failed, abs)

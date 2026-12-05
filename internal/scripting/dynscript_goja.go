@@ -64,7 +64,7 @@ func (s *gojaSession) onScriptInserted(n *dom.Node) {
 		var body []byte
 		status := 0
 		if err == nil {
-			req.Header.Set("User-Agent", DefaultUserAgent)
+			req.Header.Set("User-Agent", s.ua())
 			var resp *http.Response
 			resp, err = client.Do(req)
 			if err == nil {

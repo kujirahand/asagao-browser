@@ -20,8 +20,10 @@ import (
 	"strings"
 
 	html2pdf "github.com/kujirahand/asagao-browser"
+	"github.com/kujirahand/asagao-browser/internal/appconfig"
 	"github.com/kujirahand/asagao-browser/internal/cliio"
 	"github.com/kujirahand/asagao-browser/internal/fontcfg"
+	"github.com/kujirahand/asagao-browser/internal/giobackend"
 	"github.com/kujirahand/asagao-browser/internal/netload"
 )
 
@@ -49,7 +51,15 @@ func newLoader(stderr io.Writer) *netload.Loader {
 	if err != nil {
 		fmt.Fprintf(stderr, "http cache disabled: %v\n", err)
 	}
-	return &netload.Loader{Client: c}
+	ua, err := appconfig.ResolveUserAgent()
+	if err != nil {
+		fmt.Fprintf(stderr, "user agent configuration: %v\n", err)
+		ua = ""
+	}
+	// Set the global even when ua is "" so a previous loader in the
+	// same process cannot leak its User-Agent into this one.
+	giobackend.SetUserAgent(ua)
+	return &netload.Loader{Client: c, UserAgent: ua}
 }
 
 // urlFileName returns the file name to report for a URL input (used for

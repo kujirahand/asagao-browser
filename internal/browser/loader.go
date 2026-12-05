@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/kujirahand/asagao-browser/internal/appconfig"
 	"github.com/kujirahand/asagao-browser/internal/giobackend"
 	"github.com/kujirahand/asagao-browser/internal/netload"
 )
@@ -100,7 +101,20 @@ func NewLoaderAt(stderr io.Writer, cookiePath, cacheDir string) *netload.Loader 
 		}
 	}
 	giobackend.SetHTTPClient(c)
-	return &netload.Loader{Client: c}
+	// The configured User-Agent (Issue #393) applies to the loader's
+	// requests and to script sessions alike. A broken configuration is
+	// reported and the default User-Agent is used, the same best-effort
+	// stance as the stores above.
+	ua, err := appconfig.ResolveUserAgent()
+	if err != nil {
+		fmt.Fprintf(stderr, "user agent configuration: %v\n", err)
+		ua = ""
+	}
+	// Set the global even when ua is "": a loader created after a
+	// configuration change (or an invalid value) in the same process
+	// must not inherit a previous loader's User-Agent.
+	giobackend.SetUserAgent(ua)
+	return &netload.Loader{Client: c, UserAgent: ua}
 }
 
 // WaitSettle blocks until the page is done running scripts. jobsDone is

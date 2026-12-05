@@ -60,7 +60,7 @@ func (s *gojaSession) installFetch() {
 			hdrs[k] = append([]string(nil), vals...)
 		}
 		if hdrs.Get("User-Agent") == "" {
-			hdrs.Set("User-Agent", DefaultUserAgent)
+			hdrs.Set("User-Agent", s.ua())
 		}
 		var bodyBytes []byte
 		if rd.hasBody {

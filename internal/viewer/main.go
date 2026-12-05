@@ -36,6 +36,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/kujirahand/asagao-browser/internal/appconfig"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/fontdefaults"
 	"github.com/kujirahand/asagao-browser/internal/form"
@@ -354,6 +355,26 @@ func Run(args []string) error {
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "font configuration: %v\n", err)
+	}
+
+	// The configured User-Agent (Issue #393) applies to page loads and
+	// to script sessions. A broken configuration is reported and the
+	// default User-Agent is used. Both targets are set even when the
+	// resolved value is "" so no earlier value can survive.
+	{
+		var ua string
+		var uaErr error
+		if configPath != "" {
+			ua, uaErr = appconfig.ResolveUserAgentAt(configPath)
+		} else {
+			ua, uaErr = appconfig.ResolveUserAgent()
+		}
+		if uaErr != nil {
+			fmt.Fprintf(os.Stderr, "user agent configuration: %v\n", uaErr)
+			ua = ""
+		}
+		loader.UserAgent = ua
+		giobackend.SetUserAgent(ua)
 	}
 
 	if scripting.New().Enabled() {

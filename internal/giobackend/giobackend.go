@@ -236,6 +236,33 @@ func defaultHTTPClient() *http.Client {
 	return c
 }
 
+var (
+	userAgentMu sync.Mutex
+	userAgent   string
+)
+
+// SetUserAgent sets the User-Agent applied to script sessions of
+// pages parsed via ParseFile / ParseFileAt (Issue #393), following
+// the SetHTTPClient pattern. It applies to sessions created after the
+// call; sessions that already exist keep their value. An empty string
+// restores the scripting default. The value is process-wide by
+// design: hosts resolve it from the single per-user configuration, so
+// every loader in a process shares it. (A per-request
+// netload.Request.UserAgent, in contrast, affects only that load's
+// HTTP requests and never the script side.)
+func SetUserAgent(ua string) {
+	userAgentMu.Lock()
+	userAgent = ua
+	userAgentMu.Unlock()
+}
+
+func defaultUserAgent() string {
+	userAgentMu.Lock()
+	ua := userAgent
+	userAgentMu.Unlock()
+	return ua
+}
+
 // DefaultStorage returns the process-wide store behind
 // localStorage and sessionStorage. The local areas persist to
 // os.UserConfigDir()/asagao-browser/localstorage.json; the
@@ -394,6 +421,9 @@ func parseFile(path string, pageURL *url.URL, runJS bool, onLog func(level, text
 	}
 	if referrer != "" {
 		session.SetReferrer(referrer)
+	}
+	if ua := defaultUserAgent(); ua != "" {
+		session.SetUserAgent(ua)
 	}
 	if c := defaultHTTPClient(); c != nil {
 		session.SetHTTPClient(c)

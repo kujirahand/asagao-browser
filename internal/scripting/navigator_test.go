@@ -97,3 +97,42 @@ func TestNewNavigatorInfo(t *testing.T) {
 		t.Errorf("HardwareConcurrency = %d, want >= 1", info.HardwareConcurrency)
 	}
 }
+
+func TestValidateUserAgent(t *testing.T) {
+	valid := []string{
+		"",
+		DefaultUserAgent,
+		"Mozilla/5.0 (X11; Linux x86_64) CustomBrowser/1.0",
+		strings.Repeat("a", MaxUserAgentBytes),
+	}
+	for _, ua := range valid {
+		if err := ValidateUserAgent(ua); err != nil {
+			t.Errorf("ValidateUserAgent(%q) = %v, want nil", ua, err)
+		}
+	}
+	invalid := []string{
+		"Custom\r\nInjected: yes",
+		"Custom\nBrowser",
+		"Custom\tBrowser",
+		"Custom\x00Browser",
+		"Custom\x7fBrowser",
+		"Mozilla/5.0 （全角）",
+		"   ",
+		strings.Repeat("a", MaxUserAgentBytes+1),
+	}
+	for _, ua := range invalid {
+		if err := ValidateUserAgent(ua); err == nil {
+			t.Errorf("ValidateUserAgent(%q) = nil, want error", ua)
+		}
+	}
+}
+
+func TestResolveUserAgent(t *testing.T) {
+	if got := ResolveUserAgent(""); got != DefaultUserAgent {
+		t.Errorf("ResolveUserAgent(\"\") = %q, want %q", got, DefaultUserAgent)
+	}
+	const custom = "CustomBrowser/1.0"
+	if got := ResolveUserAgent(custom); got != custom {
+		t.Errorf("ResolveUserAgent(%q) = %q, want %q", custom, got, custom)
+	}
+}

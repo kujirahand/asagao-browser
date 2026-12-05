@@ -394,7 +394,7 @@ func (x *xhrState) send(call goja.FunctionCall) goja.Value {
 
 	hdrs := x.reqHdrs.Clone()
 	if hdrs.Get("User-Agent") == "" {
-		hdrs.Set("User-Agent", DefaultUserAgent)
+		hdrs.Set("User-Agent", x.session.ua())
 	}
 	if len(bodyBytes) > 0 && hdrs.Get("Content-Type") == "" {
 		hdrs.Set("Content-Type", "text/plain;charset=UTF-8")

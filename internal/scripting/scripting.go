@@ -86,6 +86,7 @@ type sessionImpl interface {
 	setGeometry(func(*dom.Node) Geometry)
 	setViewport(width, height float64)
 	setReferrer(u string)
+	setUserAgent(u string)
 	setClipboard(func(ClipboardRequest) bool)
 	sync(fn func())
 	jobsDone() int64
@@ -129,6 +130,16 @@ func (s *Session) SetViewport(width, height float64) { s.impl.setViewport(width,
 // load). The host sets it right after creating the session, before the
 // initial scripts run (Issue #372).
 func (s *Session) SetReferrer(u string) { s.impl.setReferrer(u) }
+
+// SetUserAgent sets the User-Agent scripts see as navigator.userAgent
+// and the value the session's own requests (fetch, XMLHttpRequest,
+// dynamically loaded scripts, EventSource, WebSocket) send in their
+// User-Agent header (Issue #393). The host sets it right after creating
+// the session, before the initial scripts run. An empty string restores
+// DefaultUserAgent. The value is assumed to have passed
+// ValidateUserAgent; the host validates user configuration before
+// calling this.
+func (s *Session) SetUserAgent(u string) { s.impl.setUserAgent(u) }
 
 // Session is a page's script environment (J-4). With scripting enabled it
 // keeps one JS runtime alive for the life of the page, owned by a

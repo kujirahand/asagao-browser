@@ -51,3 +51,42 @@ func TestNavigatorReadOnly(t *testing.T) {
 		t.Errorf("logs = %q, want %q", got, want)
 	}
 }
+
+// TestNavigatorCustomUserAgent checks that a host-configured User-Agent
+// (Issue #393) is what scripts see, in navigator.userAgent and in the
+// derived navigator.appVersion, and that it stays read-only.
+func TestNavigatorCustomUserAgent(t *testing.T) {
+	const custom = "Mozilla/5.0 (X11; Linux x86_64) CustomBrowser/1.0"
+	logs := &syncLog{}
+	s := startSession(parseDoc(t, `<p>x</p>`), nil, nil, logs.add, newFakeClock(), 5*time.Second, defaultMemLimit)
+	defer s.close()
+	s.setUserAgent(custom)
+	s.run([]Script{{Name: "inline", Source: `
+		console.log(navigator.userAgent);
+		console.log(navigator.appVersion);
+		navigator.userAgent = "spoofed";
+		console.log(navigator.userAgent === "Mozilla/5.0 (X11; Linux x86_64) CustomBrowser/1.0");
+	`}})
+	want := []string{
+		"log: " + custom,
+		"log: 5.0 (X11; Linux x86_64) CustomBrowser/1.0",
+		"log: true",
+	}
+	if got := logs.String(); got != strings.Join(want, "|") {
+		t.Errorf("logs:\n got %s\nwant %s", got, strings.Join(want, "|"))
+	}
+}
+
+// TestNavigatorUserAgentReset checks that setting an empty User-Agent
+// restores the default.
+func TestNavigatorUserAgentReset(t *testing.T) {
+	logs := &syncLog{}
+	s := startSession(parseDoc(t, `<p>x</p>`), nil, nil, logs.add, newFakeClock(), 5*time.Second, defaultMemLimit)
+	defer s.close()
+	s.setUserAgent("CustomBrowser/1.0")
+	s.setUserAgent("")
+	s.run([]Script{{Name: "inline", Source: `console.log(navigator.userAgent);`}})
+	if got, want := logs.String(), "log: "+DefaultUserAgent; got != want {
+		t.Errorf("logs = %q, want %q", got, want)
+	}
+}

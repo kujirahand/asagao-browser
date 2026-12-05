@@ -77,11 +77,18 @@ type gojaSession struct {
 	// microtasks holds queueMicrotask callbacks waiting for the next
 	// microtask checkpoint (drainMicrotasks). It is deliberately NOT
 	// implemented on top of Promise: see installScheduling.
-	microtasks   []goja.Callable
-	curURL       *url.URL
+	microtasks []goja.Callable
+	curURL     *url.URL
 	// referrer is the URL of the document that navigated to this one,
 	// exposed as document.referrer; "" for a direct load (Issue #372).
-	referrer     string
+	referrer string
+	// userAgent is the session's User-Agent as set by the host with
+	// SetUserAgent; "" means DefaultUserAgent (Issue #393). The host
+	// sets it once, right after the session is created. It is guarded
+	// by uaMu rather than owned by the loop because some requests are
+	// sent from helper goroutines (dynamic scripts, EventSource).
+	uaMu         sync.Mutex
+	userAgent    string
 	hashNav      func(u *url.URL) // set by installHistory: push a history entry for a fragment change
 	hashReplace  func(u *url.URL) // set by installHistory: replace the current history entry's URL
 	histTraverse func(delta int, notify bool) bool
@@ -838,6 +845,26 @@ func (s *gojaSession) submit(f func()) bool {
 // initial scripts execute.
 func (s *gojaSession) setReferrer(u string) {
 	s.submit(func() { s.referrer = u })
+}
+
+// setUserAgent records the host-configured User-Agent. Unlike the
+// loop-owned settings it is applied directly under uaMu (the same
+// pattern as setHTTPClient): requests sent from helper goroutines read
+// it too, and the host sets it before the initial scripts run, so no
+// job-queue ordering is needed.
+func (s *gojaSession) setUserAgent(u string) {
+	s.uaMu.Lock()
+	s.userAgent = u
+	s.uaMu.Unlock()
+}
+
+// ua returns the session's effective User-Agent: the host-configured
+// value, or DefaultUserAgent when none was set.
+func (s *gojaSession) ua() string {
+	s.uaMu.Lock()
+	u := s.userAgent
+	s.uaMu.Unlock()
+	return ResolveUserAgent(u)
 }
 
 // setViewport updates the size scripts see and, once the initial
