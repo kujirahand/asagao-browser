@@ -169,7 +169,7 @@ func TestInnerHTMLEmptyClears(t *testing.T) {
 // on — came back as "&lt;div&gt;..." and died in jQuery's Sizzle.
 func TestInnerHTMLRawTextElement421(t *testing.T) {
 	_, got := runHTML(t,
-		`<html><body><script type="text/html" id="tpl"><div class="x">a &amp; b</div></script></body></html>`,
+		`<html><body><script type="text/html" id="tpl"><div class="x">a & b</div></script></body></html>`,
 		`var t = document.getElementById("tpl");
 		 console.log(t.innerHTML);
 		 console.log(t.innerHTML === t.textContent);
@@ -208,7 +208,7 @@ func TestInnerHTMLRawTextNested421(t *testing.T) {
 		 d.innerHTML = "1 &lt; 2<script type='text/html'><b>x &amp; y</b></scr" + "ipt>";
 		 console.log(d.innerHTML);
 		 console.log(d.querySelector("script").innerHTML);`)
-	want := `log: 1 &lt; 2<script type="text/html"><b>x & y</b></script>|log: <b>x & y</b>`
+	want := `log: 1 &lt; 2<script type="text/html"><b>x &amp; y</b></script>|log: <b>x &amp; y</b>`
 	if got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
