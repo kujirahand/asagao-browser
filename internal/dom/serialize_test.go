@@ -79,3 +79,13 @@ func TestSerializeRawTextAndNil(t *testing.T) {
 		t.Errorf("style = %q", got)
 	}
 }
+
+// Issue #421: comment nodes serialize as <!--data-->.
+func TestSerializeComment421(t *testing.T) {
+	n := &Node{Tag: "div", Attr: map[string]string{}}
+	c := &Node{Tag: "#comment", Text: "note", Parent: n}
+	n.Children = []*Node{c}
+	if got := Serialize(n); got != "<div><!--note--></div>" {
+		t.Errorf("got %q", got)
+	}
+}

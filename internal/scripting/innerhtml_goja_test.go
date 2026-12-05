@@ -160,3 +160,70 @@ func TestInnerHTMLEmptyClears(t *testing.T) {
 		t.Errorf("children = %+v, want none", d.Children)
 	}
 }
+
+// Issue #421: a raw text element's own innerHTML must not escape
+// its text (the fragment serializing algorithm decides rawness by
+// the text's parent, which for the innerHTML getter is the element
+// itself). Templates stored in <script type="text/html"> blocks and
+// read back through innerHTML — the pattern Rakuten's R.ui relies
+// on — came back as "&lt;div&gt;..." and died in jQuery's Sizzle.
+func TestInnerHTMLRawTextElement421(t *testing.T) {
+	_, got := runHTML(t,
+		`<html><body><script type="text/html" id="tpl"><div class="x">a & b</div></script></body></html>`,
+		`var t = document.getElementById("tpl");
+		 console.log(t.innerHTML);
+		 console.log(t.innerHTML === t.textContent);
+		 t.innerHTML = t.innerHTML;
+		 console.log(t.innerHTML);`)
+	want := `log: <div class="x">a & b</div>|log: true|log: <div class="x">a & b</div>`
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// Issue #421: raw text elements built with createElement behave
+// the same (a parsed <style> is not restored into the tree, so the
+// created-element path is the reachable one for style).
+func TestInnerHTMLRawTextCreated421(t *testing.T) {
+	_, got := runHTML(t,
+		`<html><body></body></html>`,
+		`["style","xmp","iframe","noembed","noframes"].forEach(function(tag){
+		   var e = document.createElement(tag);
+		   e.textContent = "x < y & z";
+		   console.log(tag + "=" + e.innerHTML);
+		 });`)
+	want := `log: style=x < y & z|log: xmp=x < y & z|log: iframe=x < y & z|log: noembed=x < y & z|log: noframes=x < y & z`
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// Issue #421: nesting — text directly under a normal element still
+// escapes, a script child's content stays raw, and that script's
+// own innerHTML is raw too.
+func TestInnerHTMLRawTextNested421(t *testing.T) {
+	_, got := runHTML(t,
+		`<html><body><div id="d"></div></body></html>`,
+		`var d = document.getElementById("d");
+		 d.innerHTML = "1 &lt; 2<script type='text/html'><b>x &amp; y</b></scr" + "ipt>";
+		 console.log(d.innerHTML);
+		 console.log(d.querySelector("script").innerHTML);`)
+	want := `log: 1 &lt; 2<script type="text/html"><b>x &amp; y</b></script>|log: <b>x &amp; y</b>`
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// Issue #421: a comment node created with createComment serializes
+// as <!--data--> inside a parent's innerHTML, not as a bogus
+// <#comment> element.
+func TestInnerHTMLCommentChild421(t *testing.T) {
+	_, got := runHTML(t,
+		`<html><body><div id="d"><span>x</span></div></body></html>`,
+		`var d = document.getElementById("d");
+		 d.appendChild(document.createComment("note"));
+		 console.log(d.innerHTML);`)
+	if want := `log: <span>x</span><!--note-->`; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

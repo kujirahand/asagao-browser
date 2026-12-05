@@ -49,6 +49,14 @@ func Serialize(n *Node) string {
 }
 
 func serialize(n *Node, sb *strings.Builder) {
+	if n.Tag == "#comment" {
+		// Comment nodes (created via document.createComment in
+		// the scripting layer) serialize as <!--data-->.
+		sb.WriteString("<!--")
+		sb.WriteString(n.Text)
+		sb.WriteString("-->")
+		return
+	}
 	if n.IsText() {
 		sb.WriteString(textEscaper.Replace(n.Text))
 		return
