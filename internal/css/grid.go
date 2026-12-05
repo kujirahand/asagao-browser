@@ -134,11 +134,13 @@ func parseRepeatArgs(token string) (int, string, bool) {
 			}
 		case ',':
 			if depth == 0 {
+				if comma >= 0 {
+					// A second top-level comma: tracks are
+					// space-separated, so this is malformed.
+					return 0, "", false
+				}
 				comma = i
 			}
-		}
-		if comma >= 0 {
-			break
 		}
 	}
 	if depth != 0 || comma < 0 {
