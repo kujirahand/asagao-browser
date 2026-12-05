@@ -24,6 +24,9 @@ func (l *layouter) srcOf(n *dom.Node) *ItemSource {
 	if n.IsText() {
 		el = n.Parent
 	}
+	if origin := l.styles.GeneratedOrigin(el); origin != nil {
+		el = origin
+	}
 	var s *ItemSource
 	if el != nil {
 		s = &ItemSource{Line: n.Line, Tag: el.Tag, ID: el.Attr["id"], Path: dom.NodePath(el)}

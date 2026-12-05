@@ -10,8 +10,10 @@ import (
 
 // Computed maps document nodes to their computed styles.
 type Computed struct {
-	styles  map[*dom.Node]*Style
-	origins map[*dom.Node]map[string]DeclOrigin
+	styles           map[*dom.Node]*Style
+	origins          map[*dom.Node]map[string]DeclOrigin
+	generated        map[*dom.Node][]*dom.Node
+	generatedOrigins map[*dom.Node]*dom.Node
 	// viewport is the size viewport units resolve against for this
 	// document, derived from ComputeOptions.Media.
 	viewport Viewport
@@ -128,6 +130,9 @@ func matchRules(rules []rule, n *dom.Node) []matched {
 		for j, sel := range r.sels {
 			if sel.matches(n) {
 				a, b, c := sel.specificity()
+				if isGeneratedPseudo(sel.pseudoElem) && sel.parts[len(sel.parts)-1].pseudoElem == "" {
+					c++ // matching compounds omit the pseudo-element
+				}
 				selText := ""
 				if j < len(r.selTexts) {
 					selText = r.selTexts[j]
@@ -213,18 +218,27 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 	st.rankLayers(author)
 	c.FontFaces = st.fontFaces
 	selection := selectionRules(author)
+	beforeRules, afterRules := generatedRules(author, "before"), generatedRules(author, "after")
 	root := defaultStyle()
 	root.vp = c.viewport
 	root.finish()
-	var walk func(n *dom.Node, parent *Style)
-	walk = func(n *dom.Node, parent *Style) {
+	// Decode repeated literal content once, without retaining attribute or
+	// variable expansions. Even a long literal can share one backing string.
+	type contentValue struct {
+		value *string
+		valid bool
+	}
+	contentCache := map[string]contentValue{}
+	styleNode := func(n, owner *dom.Node, parent *Style, authorMatches []matched) *Style {
 		s := inheritFrom(parent)
 		if n.IsText() {
 			s.finish()
 			c.styles[n] = s
-			return
+			return s
 		}
-		checkAttrs(n, w)
+		if owner == nil {
+			checkAttrs(n, w)
+		}
 		pfs := parent.FontSize.Value
 		// A <canvas> takes its size from its bitmap dimensions in the
 		// layout's replaced-element sizing, which scales one CSS side by
@@ -247,7 +261,10 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 				s.Height = &l
 			}
 		}
-		uaMatches, authorMatches := matchRules(uaRules, n), matchRules(author, n)
+		var uaMatches []matched
+		if owner == nil {
+			uaMatches = matchRules(uaRules, n)
+		}
 		var inlineDecls []decl
 		if inline, ok := n.Attr["style"]; ok {
 			inlineDecls = parseDecls(strings.TrimSpace(inline))
@@ -279,7 +296,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		}
 		vals := make([]resolvedValue, len(ds))
 		for i, d := range ds {
-			if strings.HasPrefix(d.prop, "--") {
+			if strings.HasPrefix(d.prop, "--") || owner == nil && d.prop == "content" {
 				continue
 			}
 			v := d.val
@@ -308,10 +325,14 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 					v = nv
 				}
 				if hasAttrEnv(v) {
-					nv, ok := substituteAttrEnv(v, func(name string) (string, bool) {
-						val, ok := n.Attr[name]
+					attrNode := n
+					if owner != nil {
+						attrNode = owner
+					}
+					nv, ok := substituteAttrEnvMode(v, func(name string) (string, bool) {
+						val, ok := attrNode.Attr[name]
 						return val, ok
-					}, 0)
+					}, 0, d.prop == "content")
 					if !ok {
 						valid = false
 						break
@@ -333,13 +354,28 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		applyDecls := func(start, stop int) {
 			for i := start; i < stop; i++ {
 				d, value := ds[i], vals[i]
-				if strings.HasPrefix(d.prop, "--") {
+				if strings.HasPrefix(d.prop, "--") || owner == nil && d.prop == "content" {
 					continue
 				}
 				longhands := expandProp(d.prop)
 				skip := excluded[i]
 				if len(skip) == len(longhands) {
 					continue
+				}
+				keyword := isCSSWideKeyword(value.value)
+				var content *string
+				if d.prop == "content" && value.valid && !keyword {
+					entry, cached := contentCache[value.value]
+					if !cached {
+						entry.value, entry.valid = parseGeneratedContent(value.value)
+						if value.value == d.val {
+							contentCache[value.value] = entry
+						}
+					}
+					if !entry.valid && value.value == d.val {
+						continue // unsupported before substitution
+					}
+					content, value.valid = entry.value, entry.valid
 				}
 				if nodeOrigins == nil && value.valid {
 					nodeOrigins = map[string]DeclOrigin{}
@@ -365,9 +401,12 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 					copy := *s
 					target = &copy
 				}
-				if isCSSWideKeyword(value.value) {
+				switch {
+				case keyword:
 					target.applyKeyword(strings.ToLower(strings.TrimSpace(value.value)), d.prop, parent, uaSnap)
-				} else {
+				case d.prop == "content":
+					target.Content = content
+				default:
 					target.apply(d.prop, value.value, pfs)
 				}
 				if target != s {
@@ -440,13 +479,62 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 			s.UserSelect = "none"
 		}
 		s.resolveCurrentColor(parent.Color)
-		if len(selection) > 0 {
+		if len(selection) > 0 && owner == nil {
 			s.Selection = computeSelection(selection, n, s, parent.Selection)
 		}
 		s.finish()
 		c.styles[n] = s
 		if len(nodeOrigins) > 0 {
 			c.origins[n] = nodeOrigins
+		}
+		return s
+	}
+	makePseudo := func(n *dom.Node, parent *Style, name string, rules []rule) *dom.Node {
+		matches := matchRules(rules, n)
+		if len(matches) == 0 {
+			return nil
+		}
+		pseudo := &dom.Node{Tag: "::" + name, Parent: n, Line: n.Line}
+		st := styleNode(pseudo, n, parent, matches)
+		if st.Content == nil || st.Display == "none" {
+			delete(c.styles, pseudo)
+			delete(c.origins, pseudo)
+			return nil
+		}
+		if *st.Content != "" {
+			t := &dom.Node{Text: *st.Content, Parent: pseudo, Line: n.Line}
+			pseudo.Children = []*dom.Node{t}
+			styleNode(t, nil, st, nil)
+		}
+		if c.generatedOrigins == nil {
+			c.generatedOrigins = map[*dom.Node]*dom.Node{}
+		}
+		c.generatedOrigins[pseudo] = n
+		return pseudo
+	}
+	var walk func(n *dom.Node, parent *Style)
+	walk = func(n *dom.Node, parent *Style) {
+		if n.IsText() {
+			styleNode(n, nil, parent, nil)
+			return
+		}
+		s := styleNode(n, nil, parent, matchRules(author, n))
+		if s.Display != "none" && allowsGeneratedChildren(n) {
+			before, after := makePseudo(n, s, "before", beforeRules), makePseudo(n, s, "after", afterRules)
+			if before != nil || after != nil {
+				children := make([]*dom.Node, 0, len(n.Children)+2)
+				if before != nil {
+					children = append(children, before)
+				}
+				children = append(children, n.Children...)
+				if after != nil {
+					children = append(children, after)
+				}
+				if c.generated == nil {
+					c.generated = map[*dom.Node][]*dom.Node{}
+				}
+				c.generated[n] = children
+			}
 		}
 		for _, ch := range n.Children {
 			walk(ch, s)

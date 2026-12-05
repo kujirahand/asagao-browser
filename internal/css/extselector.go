@@ -11,8 +11,8 @@ import (
 // CompileSelector (querySelector and friends): tag, class and id selectors,
 // attribute selectors, the descendant, child and sibling combinators, and a
 // few structural pseudo-classes. A stylesheet selector that fails to parse
-// (dynamic pseudo-classes such as :hover, pseudo-elements, and so on) becomes
-// a selector that never matches.
+// (for example, dynamic pseudo-classes such as :hover) becomes a selector
+// that never matches. Pseudo-elements are kept separately from DOM matching.
 
 type attrSel struct {
 	name string
@@ -49,7 +49,7 @@ type extCompound struct {
 	pseudos []pseudoSel
 	// pseudoElem is a trailing ::before, ::after, ::placeholder and so
 	// on. A compound with a pseudo-element never matches an element: the
-	// engine parses these rules but does not render them.
+	// cascade can separately match its originating element for layout.
 	pseudoElem string
 }
 

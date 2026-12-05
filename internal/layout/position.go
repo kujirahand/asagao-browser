@@ -105,7 +105,7 @@ func (l *layouter) buildPins() map[*dom.Node]*Pin {
 		var walk func(n *dom.Node)
 		walk = func(n *dom.Node) {
 			seq[n] = len(seq)
-			for _, c := range n.Children {
+			for _, c := range l.styles.LayoutChildren(n) {
 				walk(c)
 			}
 		}
@@ -366,7 +366,7 @@ func (l *layouter) extractInlineAbsolutes(n *dom.Node, x, y float64) {
 	if isBlockLevel(st.Display) {
 		return
 	}
-	for _, c := range n.Children {
+	for _, c := range l.styles.LayoutChildren(n) {
 		l.extractInlineAbsolutes(c, x, y)
 	}
 }
