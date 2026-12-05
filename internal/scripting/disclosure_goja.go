@@ -27,9 +27,9 @@ func (s *gojaSession) addDisclosureMembers(o *goja.Object, n *dom.Node) {
 			return false
 		}
 		if open {
-			setAttr(n, "open", "")
+			s.b.setAttrMutating(n, "open", "")
 		} else {
-			delete(n.Attr, "open")
+			s.b.deleteAttrMutating(n, "open")
 		}
 		return true
 	}
