@@ -6,6 +6,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/dop251/goja"
@@ -302,13 +303,31 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			o.DefineAccessorProperty("attributes", vm.ToValue(func() goja.Value {
 				names := slices.Sorted(maps.Keys(n.Attr))
 				values := make([]interface{}, 0, len(names))
+				byName := make(map[string]*goja.Object, len(names))
 				for _, name := range names {
 					attr := vm.NewObject()
 					attr.Set("name", name)
 					attr.Set("value", n.Attr[name])
 					values = append(values, attr)
+					byName[name] = attr
 				}
-				return vm.NewArray(values...)
+				arr := vm.NewArray(values...)
+				// A NamedNodeMap also answers to named access
+				// (attributes["onsubmit"]); jQuery's event support
+				// probe reads it that way (Issue #404). The array's
+				// own properties are left alone: "length", and any
+				// name that parses as an array index would corrupt
+				// the indexed view or the length.
+				for name, attr := range byName {
+					if name == "length" {
+						continue
+					}
+					if i, err := strconv.Atoi(name); err == nil && i >= 0 && strconv.Itoa(i) == name {
+						continue
+					}
+					arr.Set(name, attr)
+				}
+				return arr
 			}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 			// Elements get style and classList (Issue #66), both
 			// backed by the style / class attributes.
@@ -435,6 +454,51 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			return wrap(n.Parent)
 		}),
 			nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+		o.DefineAccessorProperty("firstChild", vm.ToValue(func() goja.Value {
+			if len(n.Children) == 0 {
+				return goja.Null()
+			}
+			return wrap(n.Children[0])
+		}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+		o.DefineAccessorProperty("lastChild", vm.ToValue(func() goja.Value {
+			if len(n.Children) == 0 {
+				return goja.Null()
+			}
+			return wrap(n.Children[len(n.Children)-1])
+		}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+		o.DefineAccessorProperty("nextSibling", vm.ToValue(func() goja.Value {
+			if n.Parent == nil {
+				return goja.Null()
+			}
+			sibs := n.Parent.Children
+			for i, c := range sibs {
+				if c == n {
+					if i+1 < len(sibs) {
+						return wrap(sibs[i+1])
+					}
+					break
+				}
+			}
+			return goja.Null()
+		}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+		o.DefineAccessorProperty("previousSibling", vm.ToValue(func() goja.Value {
+			if n.Parent == nil {
+				return goja.Null()
+			}
+			sibs := n.Parent.Children
+			for i, c := range sibs {
+				if c == n {
+					if i > 0 {
+						return wrap(sibs[i-1])
+					}
+					break
+				}
+			}
+			return goja.Null()
+		}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+		o.Set("cloneNode", func(deep goja.Value) goja.Value {
+			return wrap(cloneNode(n, deep != nil && !goja.IsUndefined(deep) && deep.ToBoolean()))
+		})
 		o.Set("removeChild", func(child goja.Value) goja.Value {
 			c := unwrap(child)
 			if c.Parent != n {
@@ -789,6 +853,40 @@ func setAttr(n *dom.Node, name, value string) {
 }
 
 // detach removes n from its parent, if any, and clears n.Parent.
+// cloneNode returns a copy of n that shares no mutable state with the
+// original: the attribute map and form-state overrides are copied, and
+// children are cloned recursively when deep is true. The clone itself
+// has no parent; cloned children point at their cloned parent.
+func cloneNode(n *dom.Node, deep bool) *dom.Node {
+	c := &dom.Node{Tag: n.Tag, Text: n.Text, Line: n.Line}
+	if n.Attr != nil {
+		c.Attr = make(map[string]string, len(n.Attr))
+		for k, v := range n.Attr {
+			c.Attr[k] = v
+		}
+	}
+	if n.FormValue != nil {
+		v := *n.FormValue
+		c.FormValue = &v
+	}
+	if n.FormSelected != nil {
+		v := *n.FormSelected
+		c.FormSelected = &v
+	}
+	if n.FormChecked != nil {
+		v := *n.FormChecked
+		c.FormChecked = &v
+	}
+	if deep {
+		for _, ch := range n.Children {
+			cc := cloneNode(ch, true)
+			cc.Parent = c
+			c.Children = append(c.Children, cc)
+		}
+	}
+	return c
+}
+
 // The removal is reported through b as a childList mutation on
 // the old parent, with the siblings n had just before it.
 func detach(b *docBinding, n *dom.Node) {

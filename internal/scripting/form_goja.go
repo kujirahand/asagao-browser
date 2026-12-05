@@ -86,7 +86,17 @@ func defineFormControlMembers(vm *goja.Runtime, o *goja.Object, doc *dom.Documen
 		o.DefineAccessorProperty("checked",
 			vm.ToValue(func() bool {
 				if strings.EqualFold(n.Attr["type"], "radio") {
-					return form.NewState(doc).Checked(n) || (n.Parent == nil && form.Checked(n))
+					if form.NewState(doc).Checked(n) {
+						return true
+					}
+					// A radio outside the document tree (a detached
+					// subtree or a clone) has no entry in the
+					// document's form state; answer from the node
+					// itself, as for a parentless node before.
+					if doc == nil || doc.Body == nil || !connectedTo(n, doc.Body) {
+						return form.Checked(n)
+					}
+					return false
 				}
 				return form.Checked(n)
 			}),
