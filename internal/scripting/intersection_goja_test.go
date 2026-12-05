@@ -176,31 +176,106 @@ ob.observe(document.getElementById("far"));
 	}
 }
 
-// rootMargin expands the root bounds: a target 50px below a
-// 200px-tall root is outside it, but inside with rootMargin 100px.
+// rootMargin expands the root bounds: a target just below the
+// viewport is outside it, but inside with rootMargin. Percentages
+// resolve against the root width on all four sides (CSS margin
+// semantics), so 10% of the 1024px-wide viewport adds 102.4px at
+// the bottom, not 76.8px (10% of the height).
 func TestIntersectionObserverRootMargin374(t *testing.T) {
 	ts := newTestSession(t, intersectionDoc)
-	box := findByID(ts.doc.Body, "box")
 	far := findByID(ts.doc.Body, "far")
 	rects := map[*dom.Node]Geometry{
-		box: {X: 0, Y: 0, Width: 200, Height: 200},
-		far: {X: 0, Y: 250, Width: 50, Height: 50},
+		far: {X: 0, Y: 850, Width: 50, Height: 10},
 	}
 	ts.setGeometry(func(n *dom.Node) Geometry { return rects[n] })
 	ts.run([]Script{{Name: "s", Source: `
 var seen = [];
 var plain = new IntersectionObserver(function(entries) {
   entries.forEach(function(e) { seen.push("plain:" + e.isIntersecting); });
-}, { root: document.getElementById("box") });
+});
 plain.observe(document.getElementById("far"));
 var margined = new IntersectionObserver(function(entries) {
-  entries.forEach(function(e) { seen.push("margined:" + e.isIntersecting + ":" + e.rootBounds.height); });
-}, { root: document.getElementById("box"), rootMargin: "100px" });
+  entries.forEach(function(e) {
+    seen.push("pct:" + e.isIntersecting + ":" + (Math.abs(e.rootBounds.height - 972.8) < 0.01));
+  });
+}, { rootMargin: "10%" });
 margined.observe(document.getElementById("far"));
 `}})
 	ts.waitJob(t)
 	got := evalIntersection(t, ts, `seen.join("|")`)
-	if want := "plain:false|margined:true:400"; got != want {
+	if want := "plain:false|pct:true:true"; got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// Edge contact counts as intersecting with ratio 0: a target whose
+// top edge sits exactly on the viewport's bottom edge intersects;
+// one 1px lower does not.
+func TestIntersectionObserverEdgeTouch374(t *testing.T) {
+	ts := newTestSession(t, intersectionDoc)
+	kid := findByID(ts.doc.Body, "kid")
+	far := findByID(ts.doc.Body, "far")
+	rects := map[*dom.Node]Geometry{
+		kid: {X: 0, Y: 768, Width: 100, Height: 100},
+		far: {X: 0, Y: 769, Width: 100, Height: 100},
+	}
+	ts.setGeometry(func(n *dom.Node) Geometry { return rects[n] })
+	ts.run([]Script{{Name: "s", Source: `
+var seen = [];
+var ob = new IntersectionObserver(function(entries) {
+  entries.forEach(function(e) { seen.push(e.target.id + ":" + e.isIntersecting + ":" + e.intersectionRatio); });
+});
+ob.observe(document.getElementById("kid"));
+ob.observe(document.getElementById("far"));
+`}})
+	ts.waitJob(t)
+	got := evalIntersection(t, ts, `seen.join("|")`)
+	if want := "kid:true:0|far:false:0"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// With an element root, a target outside the root's subtree never
+// intersects it, even when the rects overlap.
+func TestIntersectionObserverRootContainment374(t *testing.T) {
+	ts := newTestSession(t, intersectionDoc)
+	box := findByID(ts.doc.Body, "box")
+	far := findByID(ts.doc.Body, "far")
+	rects := map[*dom.Node]Geometry{
+		box: {X: 0, Y: 0, Width: 200, Height: 200},
+		far: {X: 10, Y: 10, Width: 50, Height: 50},
+	}
+	ts.setGeometry(func(n *dom.Node) Geometry { return rects[n] })
+	ts.run([]Script{{Name: "s", Source: `
+var seen = [];
+var ob = new IntersectionObserver(function(entries) {
+  entries.forEach(function(e) { seen.push(e.target.id + ":" + e.isIntersecting); });
+}, { root: document.getElementById("box") });
+ob.observe(document.getElementById("far"));
+`}})
+	ts.waitJob(t)
+	got := evalIntersection(t, ts, `seen.join("|")`)
+	if want := "far:false"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// Unobserving the last target drops the session registration, so
+// the observer is not retained for the rest of the page's life.
+func TestIntersectionObserverUnobserveUnregisters374(t *testing.T) {
+	ts := newTestSession(t, intersectionDoc)
+	ts.run([]Script{{Name: "s", Source: `
+var ob = new IntersectionObserver(function() {});
+ob.observe(document.getElementById("kid"));
+ob.observe(document.getElementById("far"));
+ob.unobserve(document.getElementById("kid"));
+`}})
+	ts.waitJob(t)
+	if n := len(ts.ioObservers); n != 1 {
+		t.Fatalf("after partial unobserve: %d observers registered, want 1", n)
+	}
+	evalIntersection(t, ts, `ob.unobserve(document.getElementById("far")); "done"`)
+	if n := len(ts.ioObservers); n != 0 {
+		t.Errorf("after last unobserve: %d observers registered, want 0", n)
 	}
 }

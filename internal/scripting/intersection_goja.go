@@ -130,17 +130,18 @@ func (s *gojaSession) installIntersectionObserver() {
 			panic(vm.NewTypeError("IntersectionObserver.unobserve: target is not an Element"))
 		}
 		delete(ob.targets, target)
+		if len(ob.targets) == 0 {
+			// Nothing left to evaluate: drop the session
+			// registration so the observer (and its callback
+			// closure) is not retained for the page's life.
+			s.unregisterIntersectionObserver(ob)
+		}
 		return goja.Undefined()
 	})
 	method("disconnect", func(call goja.FunctionCall, ob *intersectionObserver) goja.Value {
 		ob.targets = make(map[*dom.Node]intersectionState)
 		ob.pending = nil
-		for i, x := range s.ioObservers {
-			if x == ob {
-				s.ioObservers = append(s.ioObservers[:i:i], s.ioObservers[i+1:]...)
-				break
-			}
-		}
+		s.unregisterIntersectionObserver(ob)
 		return goja.Undefined()
 	})
 	method("takeRecords", func(call goja.FunctionCall, ob *intersectionObserver) goja.Value {
@@ -300,6 +301,15 @@ func (s *gojaSession) thresholdArray(thresholds []float64) goja.Value {
 	return s.vm.NewArray(values...)
 }
 
+func (s *gojaSession) unregisterIntersectionObserver(ob *intersectionObserver) {
+	for i, x := range s.ioObservers {
+		if x == ob {
+			s.ioObservers = append(s.ioObservers[:i:i], s.ioObservers[i+1:]...)
+			return
+		}
+	}
+}
+
 func (ob *intersectionObserver) registeredIn(s *gojaSession) bool {
 	for _, x := range s.ioObservers {
 		if x == ob {
@@ -358,10 +368,16 @@ func (s *gojaSession) evaluateIntersectionObserver(ob *intersectionObserver) {
 			}
 		} else {
 			entry.boundingClientRect = s.geometryRect(target)
-			if connected {
+			// With an element root, only the root itself and
+			// its descendants can intersect it (the spec's
+			// clipping chain, reduced to the subtree test;
+			// intermediate clipping ancestors are not
+			// modeled).
+			inRoot := ob.root == nil || target == ob.root || connectedTo(target, ob.root)
+			if connected && inRoot {
 				entry.intersectionRect = intersectIntersectionRects(entry.boundingClientRect, rootBounds)
 				entry.isIntersecting, entry.intersectionRatio = intersectionResult(
-					entry.boundingClientRect, entry.intersectionRect)
+					entry.boundingClientRect, rootBounds)
 			}
 		}
 		index := intersectionThresholdIndex(ob.thresholds, entry.intersectionRatio, entry.isIntersecting)
@@ -400,9 +416,11 @@ func (s *gojaSession) applyIntersectionMargin(rect intersectionRect, margins [4]
 		}
 		return margin.value
 	}
-	top := resolve(margins[0], rect.height)
+	// Percentages resolve against the root's width on all four
+	// sides, as CSS margins do — not against its height.
+	top := resolve(margins[0], rect.width)
 	right := resolve(margins[1], rect.width)
-	bottom := resolve(margins[2], rect.height)
+	bottom := resolve(margins[2], rect.width)
 	left := resolve(margins[3], rect.width)
 	return intersectionRect{
 		x:      rect.x - left,
@@ -424,23 +442,19 @@ func intersectIntersectionRects(a, b intersectionRect) intersectionRect {
 }
 
 func intersectionResult(target, root intersectionRect) (bool, float64) {
-	inter := intersectIntersectionRects(target, root)
+	// Closed-rect contact: edges that merely touch still count
+	// as intersecting (with ratio 0), per spec.
+	touching := target.right() >= root.x && target.x <= root.right() &&
+		target.bottom() >= root.y && target.y <= root.bottom()
+	if !touching {
+		return false, 0
+	}
 	targetArea := target.width * target.height
 	if targetArea == 0 {
-		// A zero-area target is intersecting when its rect
-		// touches or lies inside the root bounds (spec).
-		touching := target.right() >= root.x && target.x <= root.right() &&
-			target.bottom() >= root.y && target.y <= root.bottom()
-		if touching {
-			return true, 1
-		}
-		return false, 0
+		return true, 1
 	}
-	area := inter.width * inter.height
-	if area <= 0 {
-		return false, 0
-	}
-	return true, area / targetArea
+	inter := intersectIntersectionRects(target, root)
+	return true, inter.width * inter.height / targetArea
 }
 
 func intersectionThresholdIndex(thresholds []float64, ratio float64, intersecting bool) int {
