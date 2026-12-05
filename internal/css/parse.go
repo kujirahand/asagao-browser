@@ -20,8 +20,7 @@ type rule struct {
 	line     int
 	sheet    int
 	ua       bool
-	// layer is the cascade layer rank: 1 for the first declared @layer, and
-	// unlayeredRank for rules outside any layer (which beat every layer).
+	// layer holds the parser layer ID until rankLayers assigns priority.
 	layer int
 }
 
@@ -125,7 +124,10 @@ func parseSheetEnv(src string, w *warn.Collector, env *Media) ([]rule, Page) {
 }
 
 func parseSheetEnvAt(s string, w *warn.Collector, env *Media, baseLine int) ([]rule, Page) {
-	return parseSheetState(s, w, env, baseLine, newSheetState(), parseCtx{})
+	st := newSheetState()
+	rules, page := parseSheetState(s, w, env, baseLine, st, parseCtx{})
+	st.rankLayers(rules)
+	return rules, page
 }
 
 // parseCtx is the nesting context of a block of rules: the enclosing
@@ -160,7 +162,7 @@ func parseSheetState(s string, w *warn.Collector, env *Media, baseLine int, st *
 					// A layer statement only declares the order.
 					for _, name := range strings.Split(s[len("@layer"):semi], ",") {
 						if name = strings.TrimSpace(name); name != "" {
-							st.layerRank(ctx.qualify(name))
+							st.layerID(ctx.qualify(name))
 						}
 					}
 				} else {
@@ -233,7 +235,7 @@ func parseSheetState(s string, w *warn.Collector, env *Media, baseLine int, st *
 					rest = "\x00anon" + strconv.Itoa(st.anon)
 				}
 				c.layer = ctx.qualify(rest)
-				st.layerRank(c.layer)
+				st.layerID(c.layer)
 				nested(c)
 			case kw == "@scope":
 				c := ctx
@@ -255,7 +257,7 @@ func parseSheetState(s string, w *warn.Collector, env *Media, baseLine int, st *
 		}
 		r := rule{decls: parseDecls(body), line: ruleLine, layer: unlayeredRank}
 		if ctx.layer != "" {
-			r.layer = st.layerRank(ctx.layer)
+			r.layer = st.layerID(ctx.layer)
 		}
 		pseudo := false
 		for _, part := range splitTop(prelude, ',') {
