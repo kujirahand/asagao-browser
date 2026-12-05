@@ -25,7 +25,10 @@ The page shown when the browser opens with no page to show
 binary does not depend on a sample file next to it. It is static —
 no scripts and no external resources — and links to
 `asagao:bookmarks`, `asagao:history` and a sample page
-(`https://example.com/`). Its text follows the UI language
+(`https://example.com/`). It also has a "Sites that work in Asagao"
+section linking to sites confirmed to display well: Wikipedia in
+Japanese and English, and the developer's sites kujirahand.com, its
+rhyme-search tool and nadesi.com (Issue #410). Its text follows the UI language
 (Japanese or English).
 
 ### `asagao:bookmarks`

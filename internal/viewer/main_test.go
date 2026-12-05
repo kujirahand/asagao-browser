@@ -3,11 +3,48 @@
 package viewer
 
 import (
+	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/kujirahand/asagao-browser/internal/nav"
 	"github.com/kujirahand/asagao-browser/internal/scripting"
 )
+
+func TestDisplayLoc(t *testing.T) {
+	for _, tc := range []struct{ loc, frag, want string }{
+		{"https://example.com/", "", "https://example.com/"},
+		{"https://example.com/", "x", "https://example.com/#x"},
+		{"asagao:start", "", "asagao:start"},
+		{"about:blank", "", "about:blank"},
+	} {
+		if got := displayLoc(tc.loc, tc.frag); got != tc.want {
+			t.Errorf("displayLoc(%q, %q) = %q, want %q", tc.loc, tc.frag, got, tc.want)
+		}
+	}
+
+	// A local file is shown as a file:// URL on every platform; the
+	// expected form comes from the same helper the history page uses.
+	abs := filepath.Join(t.TempDir(), "p.html")
+	for _, frag := range []string{"", "x"} {
+		if got, want := displayLoc(abs, frag), historyFileURL(abs, frag); got != want {
+			t.Errorf("displayLoc(%q, %q) = %q, want %q", abs, frag, got, want)
+		}
+	}
+
+	if runtime.GOOS == "windows" {
+		return // The literal cases below are POSIX paths.
+	}
+	for _, tc := range []struct{ loc, frag, want string }{
+		{"/tmp/p.html", "", "file:///tmp/p.html"},
+		{"/tmp/p.html", "x", "file:///tmp/p.html#x"},
+		{"/tmp/a b.html", "", "file:///tmp/a%20b.html"},
+	} {
+		if got := displayLoc(tc.loc, tc.frag); got != tc.want {
+			t.Errorf("displayLoc(%q, %q) = %q, want %q", tc.loc, tc.frag, got, tc.want)
+		}
+	}
+}
 
 func TestScriptNavGenerationDiscardsStale(t *testing.T) {
 	st := &browserState{}

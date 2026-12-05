@@ -701,7 +701,13 @@ func splitFragLoc(raw string) (loc, frag string) {
 	}
 }
 
+// displayLoc is the address-bar form of a location. A local file is
+// kept as an absolute path internally; it is shown as a file:// URL so
+// the bar says it is a local file (Issue #406). Display only.
 func displayLoc(loc, frag string) string {
+	if filepath.IsAbs(loc) {
+		return historyFileURL(loc, frag)
+	}
 	if frag != "" {
 		return loc + "#" + frag
 	}

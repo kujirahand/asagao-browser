@@ -42,6 +42,13 @@ type startPageStrings struct {
 	welcome string
 	hint    string
 	sample  string
+
+	sitesHeading string
+	wikiJA       string
+	wikiEN       string
+	kujirahand   string
+	rhymeSearch  string
+	nadesiko     string
 }
 
 // startPageText returns the start page's text in the UI language.
@@ -54,6 +61,13 @@ func startPageText() startPageStrings {
 				"ページを開けます。",
 			hint:   "よく使うページは、開いたあとアドレスバーの ☆ でブックマークに追加できます。",
 			sample: "サンプルページ（example.com）",
+
+			sitesHeading: "表示できるサイト",
+			wikiJA:       "Wikipedia（日本語版）",
+			wikiEN:       "Wikipedia（英語版）",
+			kujirahand:   "くじらはんど",
+			rhymeSearch:  "作詞ツール「韻検索」",
+			nadesiko:     "日本語プログラミング言語「なでしこ」",
 		}
 	}
 	return startPageStrings{
@@ -63,6 +77,13 @@ func startPageText() startPageStrings {
 			"address bar above to open a page.",
 		hint:   "Once a page is open, the ☆ in the address bar adds it to your bookmarks.",
 		sample: "Sample page (example.com)",
+
+		sitesHeading: "Sites that work in Asagao",
+		wikiJA:       "Wikipedia (Japanese)",
+		wikiEN:       "Wikipedia (English)",
+		kujirahand:   "Kujirahand",
+		rhymeSearch:  "Rhyme Search (songwriting tool)",
+		nadesiko:     "Nadesiko (Japanese programming language)",
 	}
 }
 
@@ -90,8 +111,17 @@ a { color: #1a5fb4; }
 <li><a href="asagao:history">%s</a></li>
 <li><a href="https://example.com/">%s</a></li>
 </ul>
+<h2>%s</h2>
+<ul>
+<li><a href="https://ja.wikipedia.org/">%s</a></li>
+<li><a href="https://en.wikipedia.org/">%s</a></li>
+<li><a href="https://kujirahand.com">%s</a></li>
+<li><a href="https://kujirahand.com/rhyme-search/">%s</a></li>
+<li><a href="https://nadesi.com">%s</a></li>
+</ul>
 <p>%s</p>
 </body>
 </html>
-`, s.lang, s.title, s.welcome, uiText.Bookmarks, uiText.History, s.sample, s.hint)
+`, s.lang, s.title, s.welcome, uiText.Bookmarks, uiText.History, s.sample,
+		s.sitesHeading, s.wikiJA, s.wikiEN, s.kujirahand, s.rhymeSearch, s.nadesiko, s.hint)
 }

@@ -32,6 +32,11 @@ func TestStartPage(t *testing.T) {
 		`href="asagao:bookmarks"`,
 		`href="asagao:history"`,
 		`href="https://example.com/"`,
+		`href="https://ja.wikipedia.org/"`,
+		`href="https://en.wikipedia.org/"`,
+		`href="https://kujirahand.com"`,
+		`href="https://kujirahand.com/rhyme-search/"`,
+		`href="https://nadesi.com"`,
 	} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("start page does not contain %q", want)
@@ -68,10 +73,15 @@ func TestStartPageLinksResolve(t *testing.T) {
 	}
 	t.Cleanup(func() { discardLoad(lp) })
 
-	if len(lp.clicks) != 3 {
-		t.Fatalf("got %d clickable links, want 3", len(lp.clicks))
+	want := []string{
+		bookmarksPageLoc, historyPageLoc, "https://example.com/",
+		"https://ja.wikipedia.org/", "https://en.wikipedia.org/",
+		"https://kujirahand.com", "https://kujirahand.com/rhyme-search/",
+		"https://nadesi.com",
 	}
-	want := []string{bookmarksPageLoc, historyPageLoc, "https://example.com/"}
+	if len(lp.clicks) != len(want) {
+		t.Fatalf("got %d clickable links, want %d", len(lp.clicks), len(want))
+	}
 	for i, c := range lp.clicks {
 		loc, frag, ok := lp.resolveLink(c.link.Href)
 		if !ok || loc != want[i] || frag != "" {

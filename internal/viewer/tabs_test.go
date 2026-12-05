@@ -183,8 +183,10 @@ func TestBackgroundTabLoad(t *testing.T) {
 	if got := pageTitle(ft.page); got != "Front" {
 		t.Fatalf("front tab title = %q, want Front", got)
 	}
-	if tb.urlEd.Text() != front {
-		t.Fatalf("URL field = %q, want the front tab %q", tb.urlEd.Text(), front)
+	// The front tab is a local file, so the bar shows its file://
+	// URL form, not the raw path (Issue #406).
+	if want := historyFileURL(front, ""); tb.urlEd.Text() != want {
+		t.Fatalf("URL field = %q, want the front tab %q", tb.urlEd.Text(), want)
 	}
 	if bt.hist.Len() != 1 || ft.hist.Len() != 1 {
 		t.Fatalf("history lengths: front=%d back=%d, want 1 each", ft.hist.Len(), bt.hist.Len())
