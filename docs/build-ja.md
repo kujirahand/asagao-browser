@@ -55,3 +55,10 @@ go build -tags 'novulkan browser' -o asagao ./cmd/asagao
 アイコンのデザインの原稿は `assets/icon/asagao.svg` です。
 `scripts/make-icons.py`（Pillow）が同じデザインを描き直して
 PNG・ICO・ICNS の各ファイルを書き出します。
+
+リリース一式ではなく手元でアプリの形にビルドしたいときは
+`just build-app`（バージョン指定も可：`just build-app v0.1.0`）が
+同じアプリらしい形で `bin/` へ出力します。macOS では
+`bin/Asagao.app`、Linux では `bin/asagao` とアイコン・desktop
+ファイル、Windows ではアイコン埋め込み済みの `bin/asagao.exe`
+になります。
