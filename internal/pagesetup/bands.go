@@ -34,12 +34,17 @@ func BandMargin(m float64, value string) float64 {
 // AddBands draws the header and footer on every page and clips the body
 // to the area between them. It does nothing when both are empty.
 func AddBands(pages []*layout.Page, fonts *text.FontSet, opts *Spec, title string) {
+	addBands(pages, fonts, opts, title, func(*layout.Page) *Spec { return opts })
+}
+
+func addBands(pages []*layout.Page, fonts *text.FontSet, opts *Spec, title string, pageSpec func(*layout.Page) *Spec) {
 	if opts.Header == "" && opts.Footer == "" {
 		return
 	}
 	date := Now().Local().Format("2006-01-02")
 	face := fonts.FaceFor(nil, false, false)
 	for i, page := range pages {
+		opts := pageSpec(page)
 		scale := page.Scale
 		if scale <= 0 {
 			scale = 1

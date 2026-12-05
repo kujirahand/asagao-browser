@@ -205,6 +205,7 @@ var supported = func() map[string]valueCheck {
 		},
 		"row-gap":           func(v string) bool { return v == "normal" || nonnegative(v) },
 		"column-gap":        func(v string) bool { return v == "normal" || nonnegative(v) },
+		"page":              func(v string) bool { return strings.EqualFold(v, "auto") || pageIdentifier(v) },
 		"page-break-before": oneOf("always", "page", "left", "right", "auto", "avoid"), "break-before": oneOf("always", "page", "left", "right", "auto", "avoid"),
 		"page-break-after": oneOf("always", "page", "left", "right", "auto", "avoid"), "break-after": oneOf("always", "page", "left", "right", "auto", "avoid"),
 		"page-break-inside": oneOf("auto", "avoid"), "break-inside": oneOf("auto", "avoid"),

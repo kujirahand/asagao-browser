@@ -14,7 +14,7 @@ This manual lists what html2pdf-go supports. Everything here is taken from the s
 - A top-level `@import "file.css"` or `@import url(file.css)` of a local file is loaded, in `<style>` elements and in external CSS files alike, relative to the file that contains it (at most 8 levels deep and 64 imported files per document, with the same directory confinement as `<link>`). Imported rules come before the importing sheet's own rules, and a media query list after the URL restricts them further: it is combined with the importing sheet's own media condition with AND (`layer(...)` and `supports(...)` conditions are dropped). A remote import (a URL) and an import that cannot be read are skipped, and `-warn` reports a remote one like a remote `<link>`. An `@import` that reaches the engine unresolved (for example, stylesheet text passed to the library without file resolution) is reported as an unsupported at-rule.
 - `<script>` is dropped, and no JavaScript runs.
 - CSS comments (`/* ... */`) are stripped. Unknown properties and invalid values are silently ignored.
-- At-rule blocks are skipped entirely, including the rules nested inside them, except: `@media`, `@supports`, `@layer`, `@container` and `@scope` apply their rules when their condition holds (see "Media queries (`@media`)" and "At-rules" below), and so does an unnamed `@page` rule: its `size` and `margin` (including `margin-top`, `margin-right`, `margin-bottom`, and `margin-left`) are applied, and margin boxes nested inside it are skipped. See "Page box (`@page`)" below. `@font-face` loads fonts as described below; `@property` is parsed and recorded; `@keyframes` and `@counter-style` are parsed and have no effect (none of these four is warned about); any other at-rule is reported as unsupported.
+- At-rule blocks are skipped entirely, including the rules nested inside them, except: `@media`, `@supports`, `@layer`, `@container` and `@scope` apply their rules when their condition holds (see "Media queries (`@media`)" and "At-rules" below). Top-level `@page` rules set print page dimensions, margins and margin boxes. See "Page box (`@page`)" below. `@font-face` loads fonts as described below; `@property` is parsed and recorded; `@keyframes` and `@counter-style` are parsed and have no effect (none of these four is warned about); any other at-rule is reported as unsupported.
 - `!important` raises the priority of a declaration, and the keywords `inherit`, `initial`, `unset` and `revert` (as a whole declaration value) and the `all` shorthand are supported; see "Cascade" (section 5). Custom properties (`--name`), `var()`, `calc()`, `min()`, `max()`, `clamp()`, `attr()` and `env()` are supported; see "Custom properties (`var()`)", "`calc()`" and "`min()`, `max()`, `clamp()`, `attr()` and `env()`" below.
 - In the GUI browser, `<meta http-equiv="refresh" content="0;URL=index.php">` navigates to a URL resolved against the document base. The leading number is a delay in seconds; specifying only the delay reloads the current page. JavaScript is not required. Headless commands do not follow these refresh directives.
 
@@ -73,13 +73,29 @@ An empty `PageSize` and a margin of 0 are unspecified, not an explicit A4 or an 
 
 `Options.Landscape` / `-landscape` swaps the page once and wins over an `@page` `portrait` or `landscape` keyword. When it is left false, an `@page` `landscape` keyword still applies. Setting both `PageWidth` and `PageHeight` uses those dimensions as given and ignores `Landscape` and an `@page` `size`.
 
-Named pages and page selectors (`@page :left`, `:right`, `:first`, `:blank`, or a named page) are ignored. Nested margin boxes (`@top-center`, `@bottom-left`, and the others) are skipped; they do not draw headers or footers and do not stop conversion. An `@page` rule nested inside another at-rule, such as `@media`, is not read. A frame document is still laid out in its cell with no page margin; its own `@page` rule is not applied.
+Named `@page` rules override the unnamed rule. Select a page type with a declaration such as `page: cover` on `html`, `body`, or an in-flow block (including nested normal-flow blocks). Names are case-sensitive. A change in page name starts a new page and reflows the content at the new page width. It does not insert a blank first page. If a name has no rule, it uses the unnamed settings. A block that crosses a page-type boundary keeps its top and bottom edges on its first and last fragments. Flex/grid items, the contents of tables and fieldsets, and descendants of definite-height blocks cannot switch page types independently. Print media queries are evaluated against the unnamed page's content area.
+
+```css
+@page {
+  margin: 20mm;
+  @bottom-center { content: counter(page) " / " counter(pages); }
+}
+@page cover {
+  size: A5;
+  @top-center { content: "Report"; color: navy; }
+}
+section.cover { page: cover; }
+```
+
+Margin boxes such as `@top-center` and `@bottom-left` accept `content` containing strings and the `counter(page)` and `counter(pages)` counters. Use `content: none` to suppress a box. Boxes on all four edges and at the corners draw one line with optional `color`, `font-family`, `font-size`, `font-style`, `font-weight` and `text-align`. Adjacent boxes share the strip equally, and text that does not fit is clipped. An explicit header or footer (`-header` / `-footer`) takes precedence over the CSS boxes on the same top or bottom edge.
+
+Page pseudo-classes (`:left`, `:right`, `:first`, and `:blank`) and `@page` rules nested in at-rules such as `@media` do not apply. Custom counters, images and multiline layout in margin boxes are not supported. Frame documents and continuous screen layout do not use print page settings.
 
 ## Media queries (`@media`)
 
 `@media` blocks are evaluated against the output medium and apply when they match; `@media` blocks may nest, and a stylesheet's `media` attribute is honored the same way. The environment is fixed per output path:
 
-- PDF and PNG output: type `print`, width and height of the page's content box (the page minus its margins) in CSS px.
+- PDF and paginated PNG / SVG output: type `print`, width and height of the page's content box (the page minus its margins) in CSS px.
 - The GUI viewer: type `screen`, the window's page area in CSS px (1 CSS px per dp, at least 320px wide). The page is laid out again when the window size changes (Issue #347).
 - A frame document: type `screen` in continuous layout, otherwise `print`, sized by the frame's cell.
 
@@ -436,6 +452,7 @@ Any property not listed here is ignored.
 | `border-top-color`, ... `border-left-color` | color | Per-side longhands of `border-color`. |
 | `border-radius` | 1–4 lengths, optionally `/` and 1–4 more | Horizontal radii, then vertical radii after `/` (default: same as horizontal). Order: top-left, top-right, bottom-right, bottom-left. Negative values are ignored. Percentages refer to the box width (X) and height (Y). |
 | `border-top-left-radius`, `border-top-right-radius`, `border-bottom-right-radius`, `border-bottom-left-radius` | length [length] | Per-corner longhands of `border-radius`. |
+| `page` | `auto` or a page name | Selects the print page type. See "Page box (`@page`)". |
 | `page-break-before`, `break-before` | `always`, `page`, `left`, `right`, `auto`, `avoid` | The first four force a page break before the element. `left` and `right` are the same as `always` (they do not select a left or right page). `auto` and `avoid` cancel it. Other values are ignored. Not inherited. See section 9. |
 | `page-break-after`, `break-after` | `always`, `page`, `left`, `right`, `auto`, `avoid` | The first four force a page break after the element. `left` and `right` are the same as `always`. `avoid` keeps the end of the element with the following content when the two fit on one page. `auto` cancels a forced break and that keeping. Other values are ignored. Not inherited. See section 9. |
 | `page-break-inside`, `break-inside` | `auto`, `avoid` | `avoid` moves the box to the next page when it fits in one page's usable height but not in the space left on the current page. A taller box may split. `auto` cancels it. Other values are ignored. Not inherited. See section 9. |
@@ -563,7 +580,7 @@ A textarea with `display: block` appears on its own line. In the viewer, `readon
 - Lists: `list-style`, `list-style-type`, `ol start`, custom markers.
 - Backgrounds: `background-size` / `background-position` / `background-repeat` applied to a gradient, gradient color hints, more than one background layer, `background-attachment`, `background-clip: text`, `background-repeat` of `space` and `round`, the edge-offset form of `background-position` (`right 10px bottom 20px`), and background images on inline elements.
 - Masking: everything beyond the icon pattern of the `mask-image` row — masking of element content, multiple mask layers, gradient masks, `mask-mode`, `mask-origin`, `mask-clip`, `mask-composite`, and luminance masks.
-- Selectors and rules: dynamic pseudo-classes (`:hover` and the like never match), unsupported pseudo-classes (see section 4), other pseudo-elements (see section 4), remote `@import`, `@page` selectors and margin boxes (`:left`, `:right`, `:first`, `@top-center`, ...), `@font-face` WOFF / WOFF2 and extra descriptors (see above), animations (`@keyframes` is ignored). Media features other than width, height and orientation never match.
+- Selectors and rules: dynamic pseudo-classes (`:hover` and the like never match), unsupported pseudo-classes (see section 4), other pseudo-elements (see section 4), remote `@import`, `@page` pseudo-classes (`:left`, `:right`, `:first`, `:blank`), `@font-face` WOFF / WOFF2 and extra descriptors (see above), animations (`@keyframes` is ignored). Media features other than width, height and orientation never match.
 - Other: remote CSS, remote frames, remote images, SVG, forms, JavaScript.
 
 ## 11. Conversion options

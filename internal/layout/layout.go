@@ -99,6 +99,9 @@ type unit struct {
 }
 
 type layouter struct {
+	// printRun restricts the flowed children of wrappers that fragment
+	// at named page boundaries. Its zero value leaves layout unchanged.
+	printRun      printRun
 	styles        *css.Computed
 	fonts         *text.FontSet
 	documentFonts *documentFonts
@@ -389,12 +392,7 @@ func (l *layouter) scratch(f func()) {
 
 // face returns the face for st's font-family list and weight.
 func (l *layouter) face(st *css.Style) *text.Face {
-	if l.documentFonts != nil {
-		return l.fonts.FaceForWith(st.FontFamily, st.Bold(), st.Italic(), func(name string) *text.Face {
-			return l.documentFonts.lookup(name, st.FontWeight, st.FontStyle)
-		})
-	}
-	return l.fonts.FaceFor(st.FontFamily, st.Bold(), st.Italic())
+	return l.documentFonts.face(l.fonts, st)
 }
 
 // faceForRune returns the face that draws r in st: the style's face, or the
@@ -622,6 +620,8 @@ func (l *layouter) blockW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 // flex stretch: the box grows to the height, its background and borders
 // cover it, and content keeps its natural layout at the top.
 func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOverride, heightOverride *float64) float64 {
+	edges := l.printRun.edges[n]
+	st = fragmentStyle(st, edges)
 	// primStart marks where this box's drawing begins, so a relative
 	// box can shift everything it emitted once its size is known.
 	primStart := len(l.prims)
@@ -744,7 +744,7 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 			}
 		}
 	}
-	if n.Attr["id"] != "" || len(n.Tag) == 2 && n.Tag[0] == 'h' && n.Tag[1] >= '1' && n.Tag[1] <= '6' {
+	if edges&continuation == 0 && (n.Attr["id"] != "" || len(n.Tag) == 2 && n.Tag[0] == 'h' && n.Tag[1] >= '1' && n.Tag[1] <= '6') {
 		level := 0
 		if len(n.Tag) == 2 && n.Tag[0] == 'h' && n.Tag[1] >= '1' && n.Tag[1] <= '6' {
 			level = int(n.Tag[1] - '0')
@@ -1003,7 +1003,11 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 		}
 		flush(false)
 	}
-	for _, c := range l.styles.LayoutChildren(n) {
+	children := l.styles.LayoutChildren(n)
+	if subset, ok := l.printRun.children[n]; ok {
+		children = subset
+	}
+	for _, c := range children {
 		if c.IsText() {
 			run = append(run, c)
 			continue

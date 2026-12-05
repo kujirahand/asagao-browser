@@ -133,8 +133,9 @@ func parseSheetEnvAt(s string, w *warn.Collector, env *Media, baseLine int) ([]r
 // parseCtx is the nesting context of a block of rules: the enclosing
 // @layer path ("" when unlayered) and the @scope root selector.
 type parseCtx struct {
-	layer string
-	scope string
+	layer  string
+	scope  string
+	nested bool
 }
 
 // parseSheetState parses rules at one nesting level. st collects the
@@ -199,21 +200,45 @@ func parseSheetState(s string, w *warn.Collector, env *Media, baseLine int, st *
 			s = ""
 		}
 		if strings.HasPrefix(prelude, "@") {
-			// An unnamed @page rule contributes its size and margin.
-			// Named pages and selectors such as :left are ignored.
-			// Nested margin boxes are skipped inside parsePageBody.
 			kw := atKeyword(prelude)
 			rest := ""
 			if len(prelude) >= len(kw) {
 				rest = strings.TrimSpace(prelude[len(kw):])
 			}
 			nested := func(c parseCtx) {
+				c.nested = true
 				inner, _ := parseSheetState(body, w, env, bodyLine, st, c)
 				rules = append(rules, inner...)
 			}
 			switch {
-			case isPlainPage(prelude):
-				page.merge(parsePageBody(body, env))
+			case kw == "@page" && !ctx.nested:
+				if rest == "" {
+					page.merge(parsePageBody(body, env))
+				} else {
+					names := strings.Split(rest, ",")
+					for i, name := range names {
+						names[i] = strings.TrimSpace(name)
+						if !pageIdentifier(names[i]) {
+							names = nil
+							break
+						}
+					}
+					if names == nil {
+						warnAtRule(w, kw)
+						break
+					}
+					if st.namedPages == nil {
+						st.namedPages = map[string]Page{}
+					}
+					pg := parsePageBody(body, env)
+					for _, name := range names {
+						p := st.namedPages[name]
+						p.merge(pg)
+						st.namedPages[name] = p
+					}
+				}
+			case kw == "@page" && rest == "":
+				// Nested @page rules do not contribute to print setup.
 			case env != nil && kw == "@media":
 				if env.matches(parseMediaQueryList(rest)) {
 					nested(ctx)
@@ -315,9 +340,4 @@ func warnAtRule(w *warn.Collector, key string) {
 		return
 	}
 	w.Add("css-at-rule", key, "unsupported CSS at-rule: "+key)
-}
-
-// isPlainPage reports an unnamed @page prelude with no page selector.
-func isPlainPage(prelude string) bool {
-	return strings.EqualFold(strings.TrimSpace(prelude), "@page")
 }

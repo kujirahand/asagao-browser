@@ -19,6 +19,8 @@ type Computed struct {
 	viewport Viewport
 	// Page is the merged unnamed @page rule from the author stylesheets.
 	Page Page
+	// NamedPages contains top-level page rules keyed by CSS page name.
+	NamedPages map[string]Page
 	// FontFaces are the applicable @font-face rules of the author stylesheets.
 	FontFaces []FontFace
 }
@@ -217,6 +219,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 	}
 	st.rankLayers(author)
 	c.FontFaces = st.fontFaces
+	c.NamedPages = st.namedPages
 	selection := selectionRules(author)
 	beforeRules, afterRules := generatedRules(author, "before"), generatedRules(author, "after")
 	root := defaultStyle()

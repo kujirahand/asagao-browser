@@ -19,6 +19,10 @@ import (
 
 // Options configures page geometry. All values are in points.
 type Options struct {
+	// NamedPage enables print page names and resolves their physical
+	// dimensions and margins. An unrecognized name uses default geometry.
+	NamedPage func(name string) (PageGeometry, error)
+
 	// Boxes requests element geometry instead of paginated drawing output.
 	Boxes map[*dom.Node]BoxGeometry
 	// Continuous lays out the outer document on one page sized to its flow.
@@ -67,6 +71,12 @@ type Options struct {
 	imgDecode *int
 	// fontFiles bounds document font loading across one layout and its frames.
 	fontFiles *documentFontFiles
+}
+
+// PageGeometry is the print page size and its four margins, in points.
+type PageGeometry struct {
+	Width, Height float64
+	Margins       [4]float64
 }
 
 // BoxGeometry records continuous layout coordinates in points.
@@ -168,6 +178,9 @@ func (p *Pin) Offset(scrollY, viewH float64) (dx, dy float64) {
 // Page is one laid-out page.
 type Page struct {
 	Width, Height float64
+	// Name is the CSS print page name; empty means the unnamed page.
+	Name          string
+	documentFonts *documentFonts
 	// Scale is the factor the renderer applies to all Items coordinates.
 	Scale float64
 	Items []Item
@@ -184,6 +197,12 @@ type Page struct {
 	// the first page.
 	Controls []Control
 	Targets  []Target
+}
+
+// MarginFace resolves a print margin box through the same document-local
+// font registrations and file limits as the page's body text.
+func (p *Page) MarginFace(fonts *text.FontSet, st *css.Style) *text.Face {
+	return p.documentFonts.face(fonts, st)
 }
 
 // Item is a drawing command.
@@ -377,6 +396,60 @@ func Layout(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, opt Op
 	if opt.RootDir == "" {
 		opt.RootDir = opt.BaseDir
 	}
+
+	var pages []*Page
+	if doc.Frameset != nil {
+		page, err := layoutFrameset(doc.Frameset, fonts, scaleOptions(opt, scale), scale)
+		if err != nil {
+			return nil, err
+		}
+		pages = []*Page{page}
+	} else {
+		promoteBlockInInline(doc.Body, styles)
+		runs, fixed, err := printRuns(doc.Body, styles, opt)
+		if err != nil {
+			return nil, err
+		}
+		geometry := make(map[string]PageGeometry)
+		documentFaces := newDocumentFonts(styles.FontFaces, opt)
+		imgs := make(map[string]*imgInfo)
+		for _, run := range runs {
+			runOpt := opt
+			if run.name != "" {
+				g, ok := geometry[run.name]
+				if !ok {
+					var err error
+					g, err = opt.NamedPage(run.name)
+					if err != nil {
+						return nil, err
+					}
+					geometry[run.name] = g
+				}
+				runOpt.PageWidth, runOpt.PageHeight = g.Width, g.Height
+				runOpt.MarginTop, runOpt.MarginRight, runOpt.MarginBottom, runOpt.MarginLeft = g.Margins[css.Top], g.Margins[css.Right], g.Margins[css.Bottom], g.Margins[css.Left]
+			}
+			run.addFixedChildren(doc.Body, styles, fixed)
+			result, err := layoutFlow(doc, styles, fonts, scaleOptions(runOpt, scale), run, imgs, documentFaces)
+			if err != nil {
+				return nil, err
+			}
+			for _, page := range result {
+				page.Name = run.name
+				page.documentFonts = documentFaces
+			}
+			pages = append(pages, result...)
+		}
+		addHidden(doc.Body, pages)
+	}
+	for _, p := range pages {
+		p.Width *= scale
+		p.Height *= scale
+		p.Scale = scale
+	}
+	return pages, nil
+}
+
+func scaleOptions(opt Options, scale float64) Options {
 	if scale != 1 {
 		// Lay out on a virtual page so that scaling it back gives the real page.
 		opt.PageWidth /= scale
@@ -386,64 +459,51 @@ func Layout(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, opt Op
 		opt.MarginBottom /= scale
 		opt.MarginLeft /= scale
 	}
-	var pages []*Page
-	if doc.Frameset != nil {
-		page, err := layoutFrameset(doc.Frameset, fonts, opt, scale)
-		if err != nil {
-			return nil, err
-		}
-		pages = []*Page{page}
-	} else {
-		promoteBlockInInline(doc.Body, styles)
-		l := &layouter{styles: styles, fonts: fonts, documentFonts: newDocumentFonts(styles.FontFaces, opt), opt: opt, imgs: map[string]*imgInfo{}, vp: styles.Viewport(), docRoot: doc.Body}
-		cw := opt.PageWidth - opt.MarginLeft - opt.MarginRight
-		l.rootPosCtx() // the initial containing block for positioned elements
-		// The initial containing block has a definite height (the
-		// page's content box), so a percentage relative offset on
-		// the body itself can resolve against it.
-		rootCb := l.pushCbCtx()
-		rootCb.h, rootCb.definite = opt.PageHeight-opt.MarginTop-opt.MarginBottom, true
-		bottom := l.block(doc.Body, styles.Style(doc.Body), opt.MarginLeft, 0, cw)
-		l.popCbCtx()
-		l.applyRelPending(rootCb)
-		if l.err != nil {
-			return nil, l.err
-		}
-		bottom = max(bottom, l.floatsBottom())
-		// Elements positioned against the initial containing block
-		// (and all fixed elements) are laid out last, once the flow
-		// height is known.
-		l.flushPosCtx(l.rootPosCtx())
-		if l.err != nil {
-			return nil, l.err
-		}
-		if opt.Boxes != nil {
-			for _, p := range l.prims {
-				switch p.kind {
-				case pBox:
-					opt.Boxes[p.node] = BoxGeometry{p.x, p.y, p.w, p.h, max(0, p.w-p.lw), max(0, p.h-p.base)}
-				case pControl:
-					addReplacedBox(opt.Boxes, p.node, p)
-				case pImage:
-					if p.from != nil && (p.from.Tag == "img" || p.from.Tag == "svg") {
-						addReplacedBox(opt.Boxes, p.from, p)
-					}
+	return opt
+}
+
+func layoutFlow(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, opt Options, run printRun, imgs map[string]*imgInfo, documentFaces *documentFonts) ([]*Page, error) {
+	l := &layouter{styles: styles, fonts: fonts, opt: opt, printRun: run, documentFonts: documentFaces, imgs: imgs, vp: styles.Viewport(), docRoot: doc.Body}
+	cw := opt.PageWidth - opt.MarginLeft - opt.MarginRight
+	l.rootPosCtx() // the initial containing block for positioned elements
+	// The initial containing block has a definite height (the
+	// page's content box), so a percentage relative offset on
+	// the body itself can resolve against it.
+	rootCb := l.pushCbCtx()
+	rootCb.h, rootCb.definite = opt.PageHeight-opt.MarginTop-opt.MarginBottom, true
+	bottom := l.block(doc.Body, styles.Style(doc.Body), opt.MarginLeft, 0, cw)
+	l.popCbCtx()
+	l.applyRelPending(rootCb)
+	if l.err != nil {
+		return nil, l.err
+	}
+	bottom = max(bottom, l.floatsBottom())
+	// Elements positioned against the initial containing block
+	// (and all fixed elements) are laid out last, once the flow
+	// height is known.
+	l.flushPosCtx(l.rootPosCtx())
+	if l.err != nil {
+		return nil, l.err
+	}
+	if opt.Boxes != nil {
+		for _, p := range l.prims {
+			switch p.kind {
+			case pBox:
+				opt.Boxes[p.node] = BoxGeometry{p.x, p.y, p.w, p.h, max(0, p.w-p.lw), max(0, p.h-p.base)}
+			case pControl:
+				addReplacedBox(opt.Boxes, p.node, p)
+			case pImage:
+				if p.from != nil && (p.from.Tag == "img" || p.from.Tag == "svg") {
+					addReplacedBox(opt.Boxes, p.from, p)
 				}
 			}
-			return nil, nil
 		}
-		bottom = max(bottom, l.absExtent())
-		l.dropInvisible()
-		l.sortPrimsByPaintOrder()
-		pages = l.paginate(bottom)
-		addHidden(doc.Body, pages)
+		return nil, nil
 	}
-	for _, p := range pages {
-		p.Width *= scale
-		p.Height *= scale
-		p.Scale = scale
-	}
-	return pages, nil
+	bottom = max(bottom, l.absExtent())
+	l.dropInvisible()
+	l.sortPrimsByPaintOrder()
+	return l.paginate(bottom), nil
 }
 
 // addHidden adds the input type=hidden elements under root to pages[0].Controls

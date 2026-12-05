@@ -189,8 +189,10 @@ func Convert(src []byte, w io.Writer, opts *Options) error {
 	if err != nil {
 		return err
 	}
+	if err := pagesetup.AddPrintBands(pages, fonts, opts.pageSetup(), margins, styles, doc.Title); err != nil {
+		return err
+	}
 	layout.WarnMissingGlyphs(pages, fonts, wc)
-	pagesetup.AddBands(pages, fonts, opts.pageSetup().WithMargins(margins), doc.Title)
 	return render.RenderDocument(pages, fonts, opts.BaseDir, opts.AllowExternalFiles, w, render.Options{Title: firstNonempty(opts.Title, doc.Title), Author: firstNonempty(opts.Author, doc.Author), Subject: firstNonempty(opts.Subject, doc.Subject), Keywords: doc.Keywords, NoBookmarks: opts.NoBookmarks})
 }
 
@@ -223,7 +225,8 @@ func computePrintStyles(doc *dom.Document, sheets []css.Sheet, opts *Options, wc
 			texts = append(texts, sh.Text)
 		}
 	}
-	lay, margins, err := preparedLayout(opts, css.ParsePage(texts), wc)
+	page, namedPages := css.ParsePages(texts)
+	lay, margins, err := preparedLayout(opts, page, wc)
 	if err != nil {
 		return nil, layout.Options{}, margins, err
 	}
@@ -233,6 +236,24 @@ func computePrintStyles(doc *dom.Document, sheets []css.Sheet, opts *Options, wc
 		Height: (lay.PageHeight - margins[css.Top] - margins[css.Bottom]) / 0.75 / scale,
 	}
 	styles := css.ComputeStylesOpts(doc, sheets, wc, css.ComputeOptions{Media: media})
+	// Page rule sheet media tests use the provisional print viewport,
+	// even though normal stylesheet rules use the resolved unnamed page.
+	styles.Page, styles.NamedPages = page, namedPages
+	lay.NamedPage = func(name string) (layout.PageGeometry, error) {
+		resolved := lay
+		if _, ok := namedPages[name]; ok {
+			var err error
+			resolved, _, err = preparedLayout(opts, styles.PageRule(name), wc)
+			if err != nil {
+				return layout.PageGeometry{}, err
+			}
+		}
+		return layout.PageGeometry{
+			Width: resolved.PageWidth, Height: resolved.PageHeight,
+			Margins: [4]float64{resolved.MarginTop, resolved.MarginRight, resolved.MarginBottom, resolved.MarginLeft},
+		}, nil
+	}
+
 	return styles, lay, margins, nil
 }
 
@@ -350,8 +371,10 @@ func layoutPages(src []byte, opts *Options, wc *warn.Collector) ([]*layout.Page,
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := pagesetup.AddPrintBands(pages, fonts, opts.pageSetup(), margins, styles, doc.Title); err != nil {
+		return nil, nil, err
+	}
 	layout.WarnMissingGlyphs(pages, fonts, wc)
-	pagesetup.AddBands(pages, fonts, opts.pageSetup().WithMargins(margins), doc.Title)
 	return pages, fonts, nil
 }
 
