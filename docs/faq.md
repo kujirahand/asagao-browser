@@ -40,6 +40,9 @@ supported HTML, CSS and options, see the
 - [How do I use a proxy server?](faq-proxy.md)
   — the `[proxy] url` setting in config.toml and the
   `ASAGAO_PROXY` environment variable.
+- [A page cannot fetch my localhost server. Why?](faq-private-network.md)
+  — the Private Network Access guard (Issue #251) and the
+  `[security] allow_private_network` setting in config.toml.
 - [My CSS is ignored, or characters render as boxes. Why?](faq-troubleshooting.md)
   — check what was skipped with `-warn`, and what `-verbose` says
   about fonts.

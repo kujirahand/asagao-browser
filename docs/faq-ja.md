@@ -39,6 +39,9 @@ HTML・CSS・オプションの全一覧は
 - [プロキシサーバーを使うには？](faq-proxy-ja.md)
   — config.toml の `[proxy] url` 設定と
   `ASAGAO_PROXY` 環境変数。
+- [ページから localhost のサーバーへ fetch できません。なぜ？](faq-private-network-ja.md)
+  — Private Network Access ガード（Issue #251）と
+  config.toml の `[security] allow_private_network` 設定。
 - [CSS が効かない、文字が豆腐になるときは？](faq-troubleshooting-ja.md)
   — `-warn` で無視された指定を確認し、`-verbose` でフォントの
   解決を見る。
