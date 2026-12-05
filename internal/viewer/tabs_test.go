@@ -3,10 +3,21 @@
 package viewer
 
 import (
+	"errors"
+	"image"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"gioui.org/f32"
+	"gioui.org/io/input"
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/text"
+	"gioui.org/unit"
 )
 
 func newTestTabs(n int) (*tabSet, []*browserState) {
@@ -191,5 +202,90 @@ func TestCloseTabWhileLoading(t *testing.T) {
 	case <-cleaned:
 	case <-time.After(5 * time.Second):
 		t.Fatal("late load result was not cleaned up")
+	}
+}
+
+// A tab without a page yet (loading, or its first load failed) shows its
+// state in the page area instead of dereferencing a nil document.
+func TestTabWithoutPage(t *testing.T) {
+	st := newTabState(newToolbar())
+	st.loading = true
+	if got := tabStatusText(st); got != uiText.Loading {
+		t.Fatalf("loading status = %q", got)
+	}
+	st.loading = false
+	st.loadErr = errors.New("boom")
+	if got := tabStatusText(st); !strings.Contains(got, uiText.LoadFailed) || !strings.Contains(got, "boom") {
+		t.Fatalf("error status = %q", got)
+	}
+	var ops op.Ops
+	gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(400, 300))}
+	layoutTabStatus(gtx, text.NewShaper(), st, image.Rect(8, 84, 392, 292))
+	if tabTitle(st) != uiText.Loading {
+		t.Fatalf("tab title of a tab without a page = %q", tabTitle(st))
+	}
+}
+
+// Each tab has its own sessionStorage; localStorage is shared.
+func TestTabsHaveOwnSessionStorage(t *testing.T) {
+	a, b := newTabState(nil), newTabState(nil)
+	if a.storage == nil || a.storage == b.storage {
+		t.Fatal("tabs share one storage scope")
+	}
+	if err := a.storage.Session("http://127.0.0.1").Set("k", "a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := b.storage.Session("http://127.0.0.1").Get("k"); ok {
+		t.Fatal("sessionStorage leaked to another tab")
+	}
+	if a.storage.Local("http://127.0.0.1") != b.storage.Local("http://127.0.0.1") {
+		t.Fatal("localStorage not shared between tabs")
+	}
+}
+
+func TestShowTabClose(t *testing.T) {
+	if showTabClose(21, 22, 64, false) || showTabClose(21, 22, 64, true) {
+		t.Fatal("close button shown on a tab narrower than the button")
+	}
+	if !showTabClose(40, 22, 64, true) || showTabClose(40, 22, 64, false) {
+		t.Fatal("only the front tab keeps its button on a 40px tab")
+	}
+	if !showTabClose(100, 22, 64, false) {
+		t.Fatal("wide tab lost its close button")
+	}
+}
+
+// With many tabs in a narrow window, a click on a tab activates that
+// tab and never closes its neighbor.
+func TestNarrowTabBarClicksStayInTab(t *testing.T) {
+	ts, _ := newTestTabs(13)
+	sh := text.NewShaper()
+	var router input.Router
+	frame := func() []tabIntent {
+		var ops op.Ops
+		gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(320, 200)), Source: router.Source()}
+		out := ts.poll(gtx)
+		ts.layout(gtx, sh)
+		router.Frame(gtx.Ops)
+		return out
+	}
+	frame()
+	w := tabWidth(320-tabPlusWidthDp-6, 13, tabMaxWidthDp)
+	for i := 0; i < 13; i++ {
+		// The right edge of tab i, where the next tab's close button
+		// used to spill over.
+		x := float32(6 + (i+1)*w - 2)
+		router.Queue(
+			pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(x, 18)},
+			pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(x, 18)},
+		)
+		for _, it := range frame() {
+			if it.kind == tabIntentClose {
+				t.Fatalf("click on tab %d closed tab %d", i, it.index)
+			}
+			if it.kind == tabIntentActivate && it.index != i {
+				t.Fatalf("click on tab %d activated tab %d", i, it.index)
+			}
+		}
 	}
 }

@@ -47,6 +47,7 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/netload"
 	"github.com/kujirahand/asagao-browser/internal/scripting"
 	"github.com/kujirahand/asagao-browser/internal/syslocale"
+	"github.com/kujirahand/asagao-browser/internal/webstorage"
 )
 
 // loader は全ページ読み込みで共有する Loader です。クッキーの永続化と HTTP
@@ -140,6 +141,10 @@ type loadOptions struct {
 	preloadedSource *string
 	historyEntries  []nav.Entry
 	historyIndex    int
+	// storage is the Web Storage of the tab the page loads in (Issue
+	// #399): local areas are shared, session areas belong to the tab.
+	// nil means the shared default store.
+	storage *webstorage.Store
 }
 
 // loadRequest is loadLocation with an optional request for http(s) pages
@@ -272,7 +277,7 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 		lp.consoleLogs = new(consoleLog)
 		onLog = lp.consoleLogs.add
 	}
-	parsed, err := giobackend.ParseFileAtWithJSLog(path, pageURL, runJS, onLog)
+	parsed, err := giobackend.ParseFileAtWithStorage(path, pageURL, runJS, onLog, opt.storage)
 	if err != nil {
 		if lp.cleanup != nil {
 			lp.cleanup()
@@ -400,7 +405,8 @@ func Run(args []string) error {
 	if len(args) > 0 {
 		loc = args[0]
 	}
-	first := loadLocation(loc, "", -1)
+	storage := giobackend.DefaultStorage().SessionScope()
+	first := loadWithOptions(loc, loadOptions{mode: netload.CacheDefault, goIndex: -1, historyIndex: -1, storage: storage})
 	if first.err != nil {
 		fmt.Fprintln(os.Stderr, "load:", first.err)
 		os.Exit(1)
@@ -408,7 +414,7 @@ func Run(args []string) error {
 	go func() {
 		w := new(app.Window)
 		w.Option(app.Title(first.loc), app.Size(unit.Dp(900), unit.Dp(700)))
-		if err := run(w, first); err != nil {
+		if err := run(w, first, storage); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -554,6 +560,12 @@ type browserState struct {
 	refresh  *scheduledRefresh
 
 	// タブ単位の表示状態 (Issue #399)。
+	// storage は、このタブのページが使う Web Storage。sessionStorage は
+	// タブごと、localStorage はオリジンごとに共有する。
+	storage *webstorage.Store
+	// loadErr は、最初のページの読み込みに失敗したときのエラー。
+	// ページが無いタブのページ領域に表示する。
+	loadErr error
 	// navCh は、このタブの読み込み結果を受け取る。
 	navCh chan loadedPage
 	// scroll はページ一覧のスクロール位置、sb はそのスクロールバー。
@@ -574,6 +586,7 @@ func newTabState(toolbar *toolbarState) *browserState {
 	st := &browserState{
 		hist:    nav.NewHistory(),
 		toolbar: toolbar,
+		storage: giobackend.DefaultStorage().SessionScope(),
 		navCh:   make(chan loadedPage, 1),
 		sb:      new(smartScrollbar),
 		lastK:   1,
@@ -882,12 +895,14 @@ func (st *browserState) updatePage(gtx layout.Context) {
 	}
 }
 
-func run(w *app.Window, first loadedPage) error {
+func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store) error {
 	winRef = w
 	toolbar := newToolbar()
 	tabs := &tabSet{}
-	tabs.add(newTabState(toolbar))
-	tabs.cur().apply(first)
+	firstTab := newTabState(toolbar)
+	firstTab.storage = firstStorage
+	tabs.add(firstTab)
+	firstTab.apply(first)
 	console := newConsole()
 	defer func() {
 		// ダイアログ表示中にウィンドウが閉じられた場合に、応答待ちの
@@ -1147,6 +1162,9 @@ func run(w *app.Window, first loadedPage) error {
 					case intentSaveText:
 						format = "txt"
 					}
+					if st.page.parsed == nil {
+						break
+					}
 					dir, err := savePage(st.page.parsed, format)
 					if err != nil {
 						fmt.Printf("SAVE ERROR %v\n", err)
@@ -1194,7 +1212,7 @@ func run(w *app.Window, first loadedPage) error {
 				bg = st.page.doc.Background
 			}
 			paint.FillShape(gtx.Ops, bg, clip.Rect{Max: gtx.Constraints.Max}.Op())
-			if st.hasFragScroll {
+			if st.hasFragScroll && st.page.doc != nil {
 				st.hasFragScroll = false
 				id := st.fragScroll
 				if u, err := url.PathUnescape(id); err == nil {
@@ -1228,6 +1246,16 @@ func run(w *app.Window, first loadedPage) error {
 			// ウィンドウの大きさでページを組み直す (Issue #347)。
 			st.syncViewport(gtx, viewportFor(winW, viewH, gtx.Metric.PxPerDp), &st.scroll.Position)
 			doc := st.page.doc
+			if doc == nil {
+				// 最初のページがまだ無いタブ（読み込み中か、読み込みに
+				// 失敗した）。タブバーとツールバーは操作でき、ページ領域
+				// には状態だけを表示する (Issue #399)。
+				layoutTabStatus(gtx, shaper, st, image.Rect(padPx, barPx+padPx, fullSize.X-padPx, fullSize.Y-padPx))
+				st.toolbar.layoutMenu(gtx, shaper)
+				st.layoutDialog(gtx, shaper)
+				e.Frame(gtx.Ops)
+				continue
+			}
 			// スクロールバーのドラッグ・クリックを list.Layout より先に反映する (Issue #139)。
 			st.sb.poll(gtx, doc, &st.scroll.Position, winW, viewH, barPx, fullSize)
 			st.selection.followPointer(gtx, &st.scroll.Position, winW, viewH)

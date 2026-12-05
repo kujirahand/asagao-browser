@@ -52,7 +52,20 @@ var (
 	tabMaxWidthDp  = 220
 	tabCloseSizeDp = 22
 	tabPlusWidthDp = 36
+	// tabMinCloseWidthDp is the narrowest tab that still shows its close
+	// button; the front tab keeps it while the button itself fits.
+	tabMinCloseWidthDp = 64
 )
+
+// showTabClose reports whether a tab w pixels wide shows its close
+// button of closeW pixels. Narrow tabs drop it so it never covers the
+// neighboring tab; the front tab keeps it while the button fits.
+func showTabClose(w, closeW, minW int, front bool) bool {
+	if front {
+		return w >= closeW+closeW/2
+	}
+	return w >= minW
+}
 
 func isBlankLoc(loc string) bool {
 	return loc == blankPageLoc
@@ -253,20 +266,31 @@ func (ts *tabSet) layout(gtx layout.Context, sh *text.Shaper) {
 		if i != ts.active && i+1 != ts.active {
 			paint.FillShape(gtx.Ops, tabSeparator, clip.Rect(image.Rect(r.Max.X-1, r.Min.Y+pad, r.Max.X, r.Max.Y-pad)).Op())
 		}
+		// タブの中身（見出しのクリック領域・タイトル・×）は、すべてこの
+		// タブの矩形に収める。狭すぎるタブでは × を省く。
+		tabClip := clip.Rect(r).Push(gtx.Ops)
 		cs := clip.Rect(r).Push(gtx.Ops)
 		t.tabClick.Add(gtx.Ops)
 		cs.Pop()
-		closeR := image.Rect(r.Max.X-closeW-pad/2, r.Min.Y+(r.Dy()-closeW)/2, r.Max.X-pad/2, r.Min.Y+(r.Dy()+closeW)/2)
+		textEnd := r.Max.X - pad/2
+		if showTabClose(r.Dx(), closeW, gtx.Dp(unit.Dp(tabMinCloseWidthDp)), i == ts.active) {
+			closeR := image.Rect(r.Max.X-closeW-pad/2, r.Min.Y+(r.Dy()-closeW)/2, r.Max.X-pad/2, r.Min.Y+(r.Dy()+closeW)/2).Intersect(r)
+			ccs := clip.Rect(closeR).Push(gtx.Ops)
+			t.tabClose.Add(gtx.Ops)
+			pointer.CursorPointer.Add(gtx.Ops)
+			ccs.Pop()
+			label(closeR, "×", unit.Sp(14), black, true)
+			textEnd = closeR.Min.X - pad/2
+		}
 		titleMat := black
 		if t.loading {
 			titleMat = dim
 		}
-		label(image.Rect(r.Min.X+textPad, r.Min.Y, closeR.Min.X-pad/2, r.Max.Y), tabTitle(t), unit.Sp(13), titleMat, false)
-		ccs := clip.Rect(closeR).Push(gtx.Ops)
-		t.tabClose.Add(gtx.Ops)
-		pointer.CursorPointer.Add(gtx.Ops)
-		ccs.Pop()
-		label(closeR, "×", unit.Sp(14), black, true)
+		textStart := r.Min.X + min(textPad, r.Dx()/4)
+		if textEnd > textStart {
+			label(image.Rect(textStart, r.Min.Y, textEnd, r.Max.Y), tabTitle(t), unit.Sp(13), titleMat, false)
+		}
+		tabClip.Pop()
 		x += w
 	}
 	plusR := image.Rect(x, top, x+plusW, h)
@@ -288,7 +312,7 @@ func (st *browserState) startNavigation(loc string, req *netload.Request, mode n
 	st.loading = true
 	st.refresh = nil
 	fmt.Printf("NAVIGATE %q\n", loc)
-	opt := loadOptions{req: req, mode: mode, frag: frag, goIndex: goIndex, historyIndex: -1}
+	opt := loadOptions{req: req, mode: mode, frag: frag, goIndex: goIndex, historyIndex: -1, storage: st.storage}
 	if isHistoryLoc(loc) {
 		opt.historyEntries = st.hist.Entries()
 		opt.historyIndex = st.hist.Index()
@@ -436,8 +460,10 @@ func (st *browserState) pollNavigation() bool {
 		st.loading = false
 		if lp.err != nil {
 			fmt.Printf("LOAD ERROR %v\n", lp.err)
+			st.loadErr = lp.err
 			return false
 		}
+		st.loadErr = nil
 		st.apply(lp)
 		st.scroll.Position = layout.Position{}
 		st.sb.resetDrag()
@@ -611,4 +637,35 @@ func prepareBlankPage() (string, func(), error) {
 		return "", nil, err
 	}
 	return path, cleanup, nil
+}
+
+// tabStatusText is what the page area of a tab without a page shows:
+// that it is loading, or why its first load failed.
+func tabStatusText(st *browserState) string {
+	if st.loading || st.loadErr == nil {
+		return uiText.Loading
+	}
+	return uiText.LoadFailed + ": " + st.loadErr.Error()
+}
+
+// layoutTabStatus draws tabStatusText in area.
+func layoutTabStatus(gtx layout.Context, sh *text.Shaper, st *browserState, area image.Rectangle) {
+	if area.Empty() {
+		return
+	}
+	paint.FillShape(gtx.Ops, color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}, clip.Rect(area).Op())
+	g := gtx
+	g.Constraints = layout.Exact(area.Size())
+	off := op.Offset(area.Min).Push(gtx.Ops)
+	cs := clip.Rect{Max: area.Size()}.Push(gtx.Ops)
+	layout.Center.Layout(g, func(g layout.Context) layout.Dimensions {
+		g.Constraints.Min = image.Point{}
+		mat := colorMaterial(gtx.Ops, barLoadingText)
+		return widget.Label{MaxLines: 3, Truncator: "…"}.Layout(g, sh, font.Font{}, unit.Sp(14), tabStatusText(st), mat)
+	})
+	cs.Pop()
+	off.Pop()
+	if st.loading {
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(loadingFrameInterval)})
+	}
 }
