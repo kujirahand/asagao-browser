@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/kujirahand/asagao-browser/internal/privnet"
 	"github.com/kujirahand/asagao-browser/internal/reqguard"
 )
 
@@ -73,6 +74,14 @@ func executeCORSRequest(ctx context.Context, client *http.Client, r corsFetchReq
 	preflighted := map[string]bool{}
 
 	for hop := 0; ; hop++ {
+		// Private Network Access guard (Issue #251): a public page
+		// must not reach private/loopback destinations. The check
+		// runs per hop so a redirect from a public host into the LAN
+		// is blocked as well, and it runs before any preflight so a
+		// blocked destination is never contacted at all.
+		if err := privnet.Check(r.Doc, currentURL); err != nil {
+			return xhrResult{err: err}
+		}
 		currentCrossOrigin := !corsSameOrigin(r.Doc, currentURL)
 		effectiveAuth := r.HasAuth && newLocationParts(currentURL).Origin == originalOrigin
 		if currentCrossOrigin && !preflighted[newLocationParts(currentURL).Origin] {

@@ -204,6 +204,35 @@ viewer: `navLoopGuard.allow` / `reset`
 user-initiated navigation (link click, history, manual reload)
 resets the guard.
 
+## The private-network guard: `internal/privnet`
+
+Issue #251 adds a second, independent guard on top of reqguard:
+`internal/privnet` implements Private Network Access. A page from
+a public origin must not reach private, loopback or link-local
+destinations (classified by the IPs the hostname resolves to, so
+DNS rebinding is covered). Local pages keep access, and the
+`[security] allow_private_network` list in config.toml permits
+individual destinations. Coverage by path:
+
+- `fetch()` and `XMLHttpRequest` (path 2/3): checked in
+  `executeCORSRequest` on every hop, so a redirect from a public
+  host into the LAN is blocked before that hop is sent (and before
+  any preflight to it).
+- `EventSource` (path 4): checked before each (re)connect.
+  Redirects are already pinned to the document origin, so the
+  initial target is the only hop that can change networks.
+- Dynamic script insertion (path 5): checked before the fetch and
+  on every redirect hop.
+- `WebSocket` (path 8): checked before the dial; the handshake
+  does not follow redirects.
+- Cache API (path 6): requests are pinned to the document origin,
+  so a private destination implies a private (allowed) document.
+- Page and subresource loading (path 1): **not covered**. The
+  loader's client is shared with top-level navigation, which is
+  the user's own intent and must stay unguarded, and the loader's
+  fetch API does not carry the document origin. See the
+  [FAQ](faq-private-network.md).
+
 ## Rules for adding a new request path
 
 - Use the shared clients: `netload.NewClient` /

@@ -3,6 +3,7 @@
 package scripting
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/dop251/goja"
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/privnet"
 )
 
 // maxDynamicScriptBytes caps a dynamically inserted external script.
@@ -56,7 +58,29 @@ func (s *gojaSession) onScriptInserted(n *dom.Node) {
 		s.log("warn", "dynamic script "+src+": "+err.Error())
 		return
 	}
+	// Private Network Access guard (Issue #251): a script element a
+	// page inserts is a page-initiated subresource load, so the same
+	// guard as fetch applies, including on redirect hops.
+	if err := privnet.Check(s.pageURL, target); err != nil {
+		s.log("warn", "dynamic script "+src+": "+err.Error())
+		return
+	}
 	client := s.getHTTPClient()
+	guarded := *client
+	prevRedirect := guarded.CheckRedirect
+	guarded.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := privnet.Check(s.pageURL, req.URL); err != nil {
+			return err
+		}
+		if prevRedirect != nil {
+			return prevRedirect(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	client = &guarded
 	url := target.String()
 	s.pendingDyn++
 	go func() {

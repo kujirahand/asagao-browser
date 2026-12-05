@@ -13,6 +13,7 @@ import (
 
 	"github.com/dop251/goja"
 
+	"github.com/kujirahand/asagao-browser/internal/privnet"
 	"github.com/kujirahand/asagao-browser/internal/reqguard"
 )
 
@@ -121,7 +122,8 @@ func (s *gojaSession) installEventSource() {
 		// Access-Control-Allow-Origin is validated before any event is
 		// delivered. Redirects remain pinned to the document origin by
 		// sameOriginHTTPClient.
-		docOrigin := newLocationParts(s.currentURL()).Origin
+		docURL := s.currentURL()
+		docOrigin := newLocationParts(docURL).Origin
 		streamOrigin := newLocationParts(target).Origin
 		crossOrigin := !corsSameOrigin(s.currentURL(), target)
 		client := sameOriginHTTPClient(s.getHTTPClient(), docOrigin)
@@ -176,6 +178,14 @@ func (s *gojaSession) installEventSource() {
 			// reports whether the source is permanently done
 			// (closed by script, session over, or a 204 response).
 			connectOnce := func() bool {
+				// Private Network Access guard (Issue #251).
+				// Redirects are pinned to the document origin by
+				// sameOriginHTTPClient, so checking the initial
+				// target on every (re)connect covers every hop.
+				if err := privnet.Check(docURL, target); err != nil {
+					announceClosed()
+					return true
+				}
 				req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetStr, nil)
 				if err != nil {
 					return true

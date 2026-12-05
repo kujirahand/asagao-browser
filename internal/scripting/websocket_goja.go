@@ -16,6 +16,8 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/dop251/goja"
+
+	"github.com/kujirahand/asagao-browser/internal/privnet"
 )
 
 // WebSocket implementation (Issue #119).
@@ -340,6 +342,17 @@ func (s *gojaSession) installWebSocket() {
 		// close() above are already in place, so script can still call
 		// them (both are no-ops once CLOSED).
 		if strings.EqualFold(s.currentURL().Scheme, "https") && target.Scheme == "ws" {
+			cancel()
+			post(func() { finish(1006, "", false, true) })
+			return nil
+		}
+
+		// Private Network Access guard (Issue #251): a public page
+		// must not open a WebSocket to a private/loopback destination.
+		// Reported asynchronously like the mixed-content refusal
+		// above. The handshake does not follow redirects, so checking
+		// the dial target is sufficient.
+		if err := privnet.Check(s.currentURL(), target); err != nil {
 			cancel()
 			post(func() { finish(1006, "", false, true) })
 			return nil
