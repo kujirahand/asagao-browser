@@ -158,8 +158,8 @@ func (s *gojaSession) installCookies() {
 				if perr != nil {
 					return "", false, nil, perr
 				}
-				if targetURL != nil {
-					parsed = targetURL.ResolveReference(parsed)
+				if base := s.resolveBaseURL(); base != nil {
+					parsed = base.ResolveReference(parsed)
 					// The url option must stay on the document's origin;
 					// otherwise one origin could read another's cookies.
 					if newLocationParts(parsed).Origin != newLocationParts(targetURL).Origin {

@@ -594,7 +594,7 @@ func (s *gojaSession) installFetchTypes() {
 		if err != nil {
 			panic(vm.NewTypeError("Response.redirect: invalid URL"))
 		}
-		if base := s.currentURL(); base != nil {
+		if base := s.resolveBaseURL(); base != nil {
 			u = base.ResolveReference(u)
 		}
 		status := 302
@@ -851,7 +851,7 @@ func (s *gojaSession) parseRequestArgs(args []goja.Value) *jsRequestData {
 	}
 	// Resolve relative URL against current page URL
 	if parsed, err := url.Parse(rd.url); err == nil {
-		if base := s.currentURL(); base != nil {
+		if base := s.resolveBaseURL(); base != nil {
 			rd.url = base.ResolveReference(parsed).String()
 		}
 	}

@@ -105,6 +105,7 @@ func (st *browserState) trySubmit(btn *dom.Node, pos image.Point) (netload.Reque
 		fmt.Printf("SUBMIT SKIPPED name=%q: %v\n", btn.Attr["name"], err)
 		return netload.Request{}, false
 	}
+	st.pendingSubmitTarget = st.submitTargetName(btn)
 	method := req.Method
 	if method == "" {
 		method = "GET"

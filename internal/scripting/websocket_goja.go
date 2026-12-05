@@ -98,7 +98,7 @@ func (s *gojaSession) installWebSocket() {
 		if len(call.Arguments) < 1 {
 			panic(vm.NewTypeError("WebSocket: 1 argument required"))
 		}
-		target, err := parseWebSocketURL(s.currentURL(), call.Argument(0).String())
+		target, err := parseWebSocketURL(s.resolveBaseURL(), call.Argument(0).String())
 		if err != nil {
 			panic(s.namedError("SyntaxError", "WebSocket: "+err.Error()))
 		}

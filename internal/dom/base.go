@@ -2,11 +2,13 @@ package dom
 
 import "strings"
 
-// BaseHref returns the href of the first <base> element with a
-// non-empty href, in document order, or "" when the document has
-// none. Per the HTML standard only that first element counts; later
-// <base> elements are ignored. The value is returned as written: the
-// caller resolves it against the document URL.
+// BaseHref returns the href of the first <base> element that has
+// an href attribute, in document order, or "" when the document
+// has none. Per the HTML standard only that first element counts,
+// even when its href is empty (which resolves to the document URL
+// itself); later <base> elements are ignored. The value is
+// returned as written: the caller resolves it against the
+// document URL.
 func (d *Document) BaseHref() string {
 	if b := d.baseElement(); b != nil {
 		return strings.TrimSpace(b.Attr["href"])
@@ -14,15 +16,20 @@ func (d *Document) BaseHref() string {
 	return ""
 }
 
-// BaseTarget returns the target of the first <base> element with a
-// non-empty target, in document order, or "" when there is none.
+// BaseTarget returns the target of the first <base> element that
+// has a target attribute, in document order, or "" when there is
+// none. An explicitly empty target on that first element counts
+// (it means _self) and blocks later <base> elements, as in the
+// HTML standard.
 func (d *Document) BaseTarget() string {
 	root := d.root()
 	var found string
 	walkElements(root, func(n *Node) bool {
-		if n.Tag == "base" && strings.TrimSpace(n.Attr["target"]) != "" {
-			found = strings.TrimSpace(n.Attr["target"])
-			return false
+		if n.Tag == "base" {
+			if v, ok := n.Attr["target"]; ok {
+				found = strings.TrimSpace(v)
+				return false
+			}
 		}
 		return true
 	})
@@ -32,9 +39,11 @@ func (d *Document) BaseTarget() string {
 func (d *Document) baseElement() *Node {
 	var found *Node
 	walkElements(d.root(), func(n *Node) bool {
-		if n.Tag == "base" && strings.TrimSpace(n.Attr["href"]) != "" {
-			found = n
-			return false
+		if n.Tag == "base" {
+			if _, ok := n.Attr["href"]; ok {
+				found = n
+				return false
+			}
 		}
 		return true
 	})

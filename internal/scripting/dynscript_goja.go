@@ -51,7 +51,7 @@ func (s *gojaSession) onScriptInserted(n *dom.Node) {
 		s.logScriptError("dynamic-inline", err)
 		return
 	}
-	target, err := resolveXHRURL(s.pageURL, src)
+	target, err := resolveXHRURL(s.resolveBaseURL(), src)
 	if err != nil {
 		s.log("warn", "dynamic script "+src+": "+err.Error())
 		return

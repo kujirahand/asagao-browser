@@ -519,8 +519,12 @@ type browserState struct {
 	submits         []*submitClick
 	buttons         []*btnClick
 	buttonFlashNode *dom.Node
-	buttonFlashAt   time.Time
-	summaries       []*summaryClick
+	// pendingSubmitTarget is the effective target of the submission
+	// trySubmit last built (Issue #176); the frame loop reads it
+	// right after pollSubmits / pollLabels returns the request.
+	pendingSubmitTarget string
+	buttonFlashAt       time.Time
+	summaries           []*summaryClick
 	// frameActivated holds the elements a click already acted on in
 	// the current frame (links, labels, controls), reset before the
 	// click polls of every frame.
@@ -964,6 +968,24 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store) error 
 		t.navigate(loc, frag, -1)
 		w.Invalidate()
 	}
+	// openNewTab opens loc in a new tab and brings it to the front
+	// (a link or form with target=_blank or a named target, Issue
+	// #176).
+	openNewTab := func(loc, frag string) {
+		prev := tabs.cur()
+		t := newTabState(toolbar)
+		tabs.activate(tabs.add(t))
+		t.navigate(loc, frag, -1)
+		showTab(prev)
+	}
+	// openNewTabReq is openNewTab for a form submission request.
+	openNewTabReq := func(req netload.Request) {
+		prev := tabs.cur()
+		t := newTabState(toolbar)
+		tabs.activate(tabs.add(t))
+		t.navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
+		showTab(prev)
+	}
 	closeTab := func(i int) {
 		wasFront := i == tabs.active
 		t := tabs.remove(i)
@@ -1115,7 +1137,8 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store) error 
 						}
 					}
 					href := strings.TrimSpace(c.link.Href)
-					if strings.HasPrefix(href, "#") {
+					newTab := targetOpensNewTab(st.linkTargetName(c.link.Node))
+					if strings.HasPrefix(href, "#") && !newTab && st.page.docBase == nil {
 						if id, err := url.PathUnescape(href[1:]); err == nil {
 							if t, ok := st.page.doc.Targets[id]; ok {
 								tt := t
@@ -1124,8 +1147,19 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store) error 
 						}
 						continue
 					}
+					if strings.HasPrefix(href, "#") && newTab && st.page.docBase == nil {
+						// A fragment link with a new-tab target opens
+						// this page itself in a new tab (a web page
+						// with a <base href> goes through resolveLink
+						// below instead: its fragment resolves
+						// against the base URL).
+						openNewTab(st.page.loc, strings.TrimPrefix(href, "#"))
+						continue
+					}
 					if loc, frag, ok := st.page.resolveLink(href); ok {
-						if c.mods.Contain(key.ModShortcut) || c.mods.Contain(key.ModCommand) {
+						if newTab {
+							openNewTab(loc, frag)
+						} else if c.mods.Contain(key.ModShortcut) || c.mods.Contain(key.ModCommand) {
 							openInBackground(loc, frag)
 						} else {
 							st.navigate(loc, frag, -1)
@@ -1140,9 +1174,17 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store) error 
 			// ボタンを包んでいる場合など、両方が同じクリックに
 			// 反応しても二重に遷移しない。
 			if req, ok := st.pollSubmits(gtx); ok {
-				st.navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
+				if targetOpensNewTab(st.pendingSubmitTarget) {
+					openNewTabReq(req)
+				} else {
+					st.navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
+				}
 			} else if req, ok := st.pollLabels(gtx); ok {
-				st.navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
+				if targetOpensNewTab(st.pendingSubmitTarget) {
+					openNewTabReq(req)
+				} else {
+					st.navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
+				}
 			}
 			st.pollSummaries(gtx)
 			st.pollRanges(gtx)

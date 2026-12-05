@@ -109,8 +109,8 @@ func (s *gojaSession) navigateTo(raw string, replace bool) {
 		s.log("warn", "location: invalid URL "+raw+": "+err.Error())
 		return
 	}
-	if s.curURL != nil {
-		u = s.curURL.ResolveReference(u)
+	if base := s.resolveBaseURL(); base != nil {
+		u = base.ResolveReference(u)
 	}
 	switch u.Scheme {
 	case "http", "https":

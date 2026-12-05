@@ -32,7 +32,7 @@ func (s *gojaSession) installEventSource() {
 			panic(vm.NewTypeError("EventSource: 1 argument required"))
 		}
 		rawURL := call.Argument(0).String()
-		target, err := resolveXHRURL(s.currentURL(), rawURL)
+		target, err := resolveXHRURL(s.resolveBaseURL(), rawURL)
 		if err != nil {
 			panic(s.namedError("SyntaxError", "EventSource: "+err.Error()))
 		}

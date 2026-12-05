@@ -80,7 +80,7 @@ func (s *gojaSession) installCaches() {
 		if perr != nil {
 			return "", "", nil, perr
 		}
-		if base := s.currentURL(); base != nil {
+		if base := s.resolveBaseURL(); base != nil {
 			parsed = base.ResolveReference(parsed)
 		}
 		return parsed.String(), method, hdrs, nil
@@ -379,7 +379,7 @@ func (s *gojaSession) installCaches() {
 				onDone(nil, vm.NewTypeError("Cache.add: Request method '"+method+"' is unsupported"))
 				return
 			}
-			target, err := resolveXHRURL(s.currentURL(), reqURL)
+			target, err := resolveXHRURL(s.resolveBaseURL(), reqURL)
 			if err != nil {
 				onDone(nil, vm.NewTypeError(err.Error()))
 				return

@@ -276,7 +276,7 @@ func (x *xhrState) open(call goja.FunctionCall) goja.Value {
 	if err != nil {
 		panic(vm.NewTypeError("SyntaxError: " + err.Error()))
 	}
-	target, err := resolveXHRURL(x.session.pageURL, call.Argument(1).String())
+	target, err := resolveXHRURL(x.session.resolveBaseURL(), call.Argument(1).String())
 	if err != nil {
 		panic(vm.NewTypeError("SyntaxError: " + err.Error()))
 	}
