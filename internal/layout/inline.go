@@ -1560,7 +1560,52 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 		add(a+e, b+e)
 	}
 	flush()
+	// A flex container's intrinsic size includes the gaps between its
+	// items; without them a nested flex container measures short and
+	// its content wraps (Issue #367). A percentage gap contributes
+	// nothing to an intrinsic size, like a percentage width above.
+	if isFlexDisplay(st.Display) && (st.FlexDirection == "row" || st.FlexDirection == "row-reverse") && !st.ColumnGap.HasPercent() {
+		if count := l.flexItemCount(n); count > 1 {
+			g := st.ColumnGap.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, cw)
+			mn, mx = mn+g*float64(count-1), mx+g*float64(count-1)
+		}
+	}
 	return mn, mx
+}
+
+// flexItemCount returns how many flex items n's children form, with
+// the same segmentation flexItems uses: every element child is one
+// item, and a run of text between elements is one anonymous item
+// unless it is whitespace only.
+func (l *layouter) flexItemCount(n *dom.Node) int {
+	count := 0
+	var run []*dom.Node
+	flush := func() {
+		if len(run) > 0 && !isWhitespaceRun(run) {
+			count++
+		}
+		run = nil
+	}
+	for _, c := range n.Children {
+		if c.IsText() {
+			run = append(run, c)
+			continue
+		}
+		cs := l.styles.Style(c)
+		if cs.Display == "none" {
+			continue
+		}
+		if c.Tag == "input" && strings.EqualFold(strings.TrimSpace(c.Attr["type"]), "hidden") {
+			continue
+		}
+		if cs.Position == "absolute" || cs.Position == "fixed" {
+			continue
+		}
+		flush()
+		count++
+	}
+	flush()
+	return count
 }
 
 // sameBgColor reports whether two inline background colors are the

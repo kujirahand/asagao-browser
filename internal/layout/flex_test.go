@@ -481,3 +481,118 @@ func TestFlexContainerLink(t *testing.T) {
 		t.Errorf("link size = (%v, %v), want positive", lk.W, lk.H)
 	}
 }
+
+const flexGapIcon = `<span style="display:flex;font-size:20px"><svg width="1em" height="1em" viewBox="0 0 20 20"><path d="M0 0L20 10L0 20Z"/></svg></span>`
+
+func checkFlexGapSingleText(t *testing.T, gap string, icons int) {
+	t.Helper()
+	pages := run(t, `<body style="margin:0"><div style="display:flex">`+
+		`<div style="display:inline-flex;gap:`+gap+`"><span>NHKトップへ</span>`+
+		strings.Repeat(flexGapIcon, icons)+`</div></div></body>`)
+	pos := textPos(pages[0])
+	if _, ok := pos["NHKトップへ"]; !ok {
+		t.Errorf("text items = %v, want \"NHKトップへ\" as one item (dropping the gap from the intrinsic width splits it into \"NHKトップ\" and \"へ\")", pos)
+	}
+}
+
+func TestFlexNestedContainerGapWidth(t *testing.T) {
+	checkFlexGapSingleText(t, "10px", 1)
+}
+
+func TestFlexNestedContainerGapThreeItems(t *testing.T) {
+	checkFlexGapSingleText(t, "10px", 2)
+}
+
+func TestFlexNestedContainerNoGap(t *testing.T) {
+	checkFlexGapSingleText(t, "0px", 1)
+}
+
+// The nested container's width must grow by exactly the gaps: comparing
+// gap:0 with gap:10px cancels the font-dependent text width, so the
+// delta is 7.5pt per gap regardless of the test font.
+func TestFlexNestedContainerGapWidthDelta(t *testing.T) {
+	width := func(gap string, icons int) float64 {
+		pages := run(t, `<body style="margin:0"><div style="display:flex">`+
+			`<div style="display:inline-flex;background:#ff0000;gap:`+gap+`"><span>NHKトップへ</span>`+
+			strings.Repeat(flexGapIcon, icons)+`</div></div></body>`)
+		fs := fills(pages)
+		if len(fs) != 1 {
+			t.Fatalf("fills = %v, want the one container background", fs)
+		}
+		return fs[0].W
+	}
+	if d := width("10px", 1) - width("0px", 1); !flexNear(d, 7.5) {
+		t.Errorf("width delta for one 10px gap = %v, want 7.5", d)
+	}
+	if d := width("10px", 2) - width("0px", 2); !flexNear(d, 15) {
+		t.Errorf("width delta for two 10px gaps = %v, want 15", d)
+	}
+}
+
+// A column-direction container's gaps are vertical: they must not
+// widen its intrinsic width (Issue #367 added gaps only for rows).
+func TestFlexColumnContainerGapNotInWidth(t *testing.T) {
+	width := func(gap string) float64 {
+		pages := run(t, `<body style="margin:0"><div style="display:flex">`+
+			`<div style="display:inline-flex;flex-direction:column;background:#ff0000;gap:`+gap+`">`+
+			`<div style="width:50px">A</div><div style="width:30px">B</div></div></div></body>`)
+		fs := fills(pages)
+		if len(fs) != 1 {
+			t.Fatalf("fills = %v, want the one container background", fs)
+		}
+		return fs[0].W
+	}
+	if d := width("10px") - width("0px"); !flexNear(d, 0) {
+		t.Errorf("column container width delta for a 10px gap = %v, want 0", d)
+	}
+}
+
+// nestedFlexWidth returns the background width of an inline-flex
+// container (as a flex item) with the given gap and children.
+func nestedFlexWidth(t *testing.T, gap, children string) float64 {
+	t.Helper()
+	pages := run(t, `<body style="margin:0"><div style="display:flex">`+
+		`<div style="display:inline-flex;background:#ff0000;gap:`+gap+`">`+children+`</div></div></body>`)
+	fs := fills(pages)
+	if len(fs) != 1 {
+		t.Fatalf("fills = %v, want the one container background", fs)
+	}
+	return fs[0].W
+}
+
+// flexItemCount's segmentation, locked through width deltas against
+// gap:0 (which cancel the font-dependent content widths).
+func TestFlexItemCountSegmentation(t *testing.T) {
+	// Text, element, text: two anonymous items around the element,
+	// so three items and two gaps.
+	seg := `abc<span style="width:50px"></span>def`
+	if d := nestedFlexWidth(t, "10px", seg) - nestedFlexWidth(t, "0px", seg); !flexNear(d, 15) {
+		t.Errorf("text/element/text width delta = %v, want 15 (two gaps)", d)
+	}
+	// A whitespace-only run between elements is not an item: one gap.
+	ws := `<span style="width:50px">A</span>   <span style="width:50px">B</span>`
+	if d := nestedFlexWidth(t, "10px", ws) - nestedFlexWidth(t, "0px", ws); !flexNear(d, 7.5) {
+		t.Errorf("whitespace-run width delta = %v, want 7.5 (one gap)", d)
+	}
+	// A display:none element neither counts nor splits the text run:
+	// abc and def stay one anonymous item, so no gap at all.
+	none := `abc<span style="display:none"></span>def`
+	if d := nestedFlexWidth(t, "10px", none) - nestedFlexWidth(t, "0px", none); !flexNear(d, 0) {
+		t.Errorf("display:none width delta = %v, want 0 (one item, no gap)", d)
+	}
+	// A percentage gap is cyclic in intrinsic sizing and contributes
+	// nothing, like a percentage width.
+	pct := `<span style="width:50px">A</span><span style="width:50px">B</span>`
+	if d := nestedFlexWidth(t, "10%", pct) - nestedFlexWidth(t, "0%", pct); !flexNear(d, 0) {
+		t.Errorf("percentage gap width delta = %v, want 0", d)
+	}
+}
+
+func TestFlexNestedContainerInlineItemsGap(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="display:flex">`+
+		`<a style="display:inline-flex;gap:10px"><span>NHKトップへ</span><span>→</span></a></div></body>`)
+	pos := textPos(pages[0])
+	if _, ok := pos["NHKトップへ"]; !ok {
+		t.Errorf("text items = %v, want \"NHKトップへ\" as one item (the gap between the two inline flex items must be counted in the intrinsic width)", pos)
+	}
+}
