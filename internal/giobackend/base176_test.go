@@ -36,6 +36,7 @@ func TestLocalBaseDir(t *testing.T) {
 		{"dot", `<html><head><base href="./"></head></html>`, dir},
 		{"query ignored", `<html><head><base href="assets/?v=1"></head></html>`, filepath.Join(dir, "assets")},
 		{"escaped", `<html><head><base href="assets%20v2/"></head></html>`, filepath.Join(dir, "assets v2")},
+		{"escaped parent ignored", `<html><head><base href="%2e%2e/outside/"></head></html>`, dir},
 	}
 	for _, c := range cases {
 		if got := localBaseDir(parseBaseDoc(t, c.html), dir); got != c.want {
@@ -61,6 +62,37 @@ func TestParseFileLocalBaseDir(t *testing.T) {
 	defer parsed.Session.Close()
 	if parsed.BaseDir != filepath.Join(root, "assets") {
 		t.Errorf("BaseDir = %q, want %q", parsed.BaseDir, filepath.Join(root, "assets"))
+	}
+}
+
+func TestLocalBaseDirSymlinkEscapeIgnored(t *testing.T) {
+	// A base naming a symlink inside the page tree that points
+	// outside it must not move the subresource root outside:
+	// the lexical path is inside, the resolved path is not.
+	pageDir := t.TempDir()
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(pageDir, "link")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	doc := parseBaseDoc(t, `<html><head><base href="link/"></head></html>`)
+	if got := localBaseDir(doc, pageDir); got != pageDir {
+		t.Errorf("localBaseDir = %q, want the file's directory %q", got, pageDir)
+	}
+}
+
+func TestLocalBaseDirSymlinkInsideAdopted(t *testing.T) {
+	// A symlink whose target stays inside the page tree is fine:
+	// the base moves to the link path as written.
+	pageDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(pageDir, "real"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(pageDir, "real"), filepath.Join(pageDir, "alias")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	doc := parseBaseDoc(t, `<html><head><base href="alias/"></head></html>`)
+	if got := localBaseDir(doc, pageDir); got != filepath.Join(pageDir, "alias") {
+		t.Errorf("localBaseDir = %q, want %q", got, filepath.Join(pageDir, "alias"))
 	}
 }
 

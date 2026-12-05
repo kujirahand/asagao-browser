@@ -332,18 +332,29 @@ func (lp *loadedPage) applyLocalBase(doc *dom.Document) {
 	if href == "" {
 		return
 	}
-	if u, err := url.Parse(href); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+	u, err := url.Parse(href)
+	if err != nil {
+		return
+	}
+	if u.Scheme == "http" || u.Scheme == "https" {
 		lp.docBase = u
 		return
 	}
-	p := href
-	if u, err := url.Parse(href); err == nil && u.Scheme == "file" {
-		p = u.Path
+	if u.Scheme != "" && u.Scheme != "file" {
+		return
 	}
+	// Interpret the path exactly as localBaseDir in giobackend
+	// does for subresources: the parsed path, so a query or
+	// fragment is not mistaken for file name characters and
+	// percent-escapes are decoded; a value not ending in "/"
+	// names a file, and its directory is the base.
+	p := u.Path
+	// Decide before joining: Join cleans the trailing slash away.
+	isDir := strings.HasSuffix(p, "/")
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(lp.fileDir, p)
 	}
-	if !strings.HasSuffix(href, "/") {
+	if !isDir {
 		p = filepath.Dir(p)
 	}
 	lp.linkDir = filepath.Clean(p)
@@ -797,6 +808,17 @@ func (st *browserState) applySameDoc(req sameDocReq) {
 	}
 }
 
+// thisPageLoc returns the location a new tab for the current page
+// itself should open: the current history entry, which pushState
+// may have moved to a different URL than the loaded page's
+// original location (page.loc), falling back to page.loc.
+func (st *browserState) thisPageLoc() string {
+	if loc, _, _, ok := st.reloadTarget(); ok && loc != "" {
+		return loc
+	}
+	return st.page.loc
+}
+
 // reloadTarget returns the location to reload: the current history
 // entry (which pushState may have moved to a different path than the
 // loaded page) and its index.
@@ -1153,7 +1175,7 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store) error 
 						// with a <base href> goes through resolveLink
 						// below instead: its fragment resolves
 						// against the base URL).
-						openNewTab(st.page.loc, strings.TrimPrefix(href, "#"))
+						openNewTab(st.thisPageLoc(), strings.TrimPrefix(href, "#"))
 						continue
 					}
 					if loc, frag, ok := st.page.resolveLink(href); ok {

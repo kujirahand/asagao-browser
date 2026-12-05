@@ -53,6 +53,20 @@ func TestResolveBaseURLRelativeAndDynamic(t *testing.T) {
 	}
 }
 
+func TestResolveBaseURLIgnoresUnusableScheme(t *testing.T) {
+	// A data: or javascript: <base href> can never be a document
+	// base; resolution falls back to the document URL.
+	for _, href := range []string{"data:text/plain,x", "javascript:alert(1)"} {
+		ts := newTestSessionURL(t, "https://example.com/dir/page.html",
+			`<html><head><base href="`+href+`"></head><body></body></html>`)
+		var got string
+		ts.sync(func() { got = ts.resolveBaseURL().String() })
+		if got != "https://example.com/dir/page.html" {
+			t.Errorf("base %q: resolveBaseURL = %q, want the document URL", href, got)
+		}
+	}
+}
+
 func TestResolveBaseURLNoBase(t *testing.T) {
 	ts := newTestSessionURL(t, "https://example.com/dir/page.html",
 		`<html><body></body></html>`)

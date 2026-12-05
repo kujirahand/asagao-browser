@@ -427,7 +427,40 @@ func localBaseDir(doc *dom.Document, fileDir string) string {
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return fileDir
 	}
+	// The lexical check does not see symlinks: a base naming a link
+	// inside the tree that points outside it would move the filex
+	// root to the link target, widening the read scope the lexical
+	// check just confined. Compare symlink-resolved paths as well.
+	rp := resolveExistingPath(p)
+	rfd := resolveExistingPath(fileDir)
+	if rrel, err := filepath.Rel(rfd, rp); err != nil || rrel == ".." || strings.HasPrefix(rrel, ".."+string(filepath.Separator)) {
+		return fileDir
+	}
 	return p
+}
+
+// resolveExistingPath returns p with symlinks resolved in its
+// longest existing prefix. A tail that does not exist is kept as
+// is: nothing can be read through it yet, and every component
+// that does exist — including any link — is judged by its target.
+func resolveExistingPath(p string) string {
+	cur := p
+	var tail []string
+	for {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			out := resolved
+			for i := len(tail) - 1; i >= 0; i-- {
+				out = filepath.Join(out, tail[i])
+			}
+			return out
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
 }
 
 func parseFile(path string, pageURL *url.URL, runJS bool, onLog func(level, text string), referrer string, store *webstorage.Store) (*Parsed, error) {

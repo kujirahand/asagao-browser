@@ -5,6 +5,7 @@ package scripting
 import (
 	"encoding/json"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/dop251/goja"
@@ -353,6 +354,13 @@ func (s *gojaSession) resolveBaseURL() *url.URL {
 	}
 	ref, err := url.Parse(href)
 	if err != nil {
+		return fallback
+	}
+	// A data: or javascript: URL can never serve as a document
+	// base; ignore such a <base href> rather than resolving
+	// relative URLs against it (every consumer would reject the
+	// results anyway, one by one).
+	if strings.EqualFold(ref.Scheme, "data") || strings.EqualFold(ref.Scheme, "javascript") {
 		return fallback
 	}
 	return fallback.ResolveReference(ref)
