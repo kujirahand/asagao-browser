@@ -36,6 +36,7 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/svgimg"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
+	"golang.org/x/text/encoding/unicode"
 	"golang.org/x/net/publicsuffix"
 )
 
@@ -305,6 +306,17 @@ func fetchStatus(ctx context.Context, c *http.Client, r Request, limit int64, de
 // legacy pages keep their strings intact. Bodies that fail to
 // decode are left as they are.
 func transcodeScriptBody(body []byte, contentType, docCharset string) []byte {
+	// A byte-order mark is the script's own encoding signal and
+	// outranks both charsets below. (A UTF-8 BOM is valid UTF-8
+	// and passes through untouched.)
+	if len(body) >= 2 {
+		switch {
+		case body[0] == 0xFF && body[1] == 0xFE:
+			return decodeUTF16Body(body, unicode.LittleEndian)
+		case body[0] == 0xFE && body[1] == 0xFF:
+			return decodeUTF16Body(body, unicode.BigEndian)
+		}
+	}
 	if utf8.Valid(body) {
 		return body
 	}
@@ -320,6 +332,14 @@ func transcodeScriptBody(body []byte, contentType, docCharset string) []byte {
 		return body
 	}
 	out, err := enc.NewDecoder().Bytes(body)
+	if err != nil {
+		return body
+	}
+	return out
+}
+
+func decodeUTF16Body(body []byte, endian unicode.Endianness) []byte {
+	out, err := unicode.UTF16(endian, unicode.UseBOM).NewDecoder().Bytes(body)
 	if err != nil {
 		return body
 	}
@@ -844,12 +864,31 @@ func (l *localizer) downloadAll() {
 	}
 
 	// Scripts are transcoded to UTF-8 at download time (see
-	// transcodeScriptBody), so remember which URLs are scripts.
+	// transcodeScriptBody), so remember which URLs are classic
+	// scripts. Module scripts are always UTF-8 and stay raw.
 	scriptSet := map[string]bool{}
 	for _, n := range l.jsNodes {
+		if typ, _ := attr(n, "type"); strings.EqualFold(strings.TrimSpace(typ), "module") {
+			continue
+		}
 		src, _ := attr(n, "src")
 		if abs, ok := l.resolve(src); ok {
 			scriptSet[abs] = true
+		}
+	}
+	// One file serves every reference to a URL, so a URL shared
+	// with a non-script resource keeps its raw bytes: transcoding
+	// would corrupt the image (or other binary) sharing it, and a
+	// legacy script is the lesser loss.
+	for _, nodes := range [][]*html.Node{l.imgNodes, l.cssLinks, l.lazyNodes} {
+		for _, n := range nodes {
+			for _, key := range []string{"src", "href"} {
+				if ref, ok := attr(n, key); ok {
+					if abs, ok := l.resolve(ref); ok {
+						delete(scriptSet, abs)
+					}
+				}
+			}
 		}
 	}
 

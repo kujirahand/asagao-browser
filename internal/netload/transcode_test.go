@@ -2,6 +2,7 @@ package netload
 
 import (
 	"testing"
+	"unicode/utf16"
 
 	"golang.org/x/text/encoding/japanese"
 )
@@ -30,5 +31,16 @@ func TestTranscodeScriptBody381(t *testing.T) {
 	}
 	if got := transcodeScriptBody(sjis, "application/javascript", ""); string(got) != string(sjis) {
 		t.Errorf("no charset known: body should pass through, got %q", got)
+	}
+	// A UTF-16LE BOM outranks the document charset.
+	src := "var s = '生産情報';"
+	u16 := utf16.Encode([]rune(src))
+	u16bytes := make([]byte, 2, 2+2*len(u16))
+	u16bytes[0], u16bytes[1] = 0xFF, 0xFE
+	for _, u := range u16 {
+		u16bytes = append(u16bytes, byte(u), byte(u>>8))
+	}
+	if got := transcodeScriptBody(u16bytes, "application/javascript", "shift-jis"); string(got) != src {
+		t.Errorf("UTF-16LE BOM: got %q, want %q", got, src)
 	}
 }
