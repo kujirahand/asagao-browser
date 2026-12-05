@@ -95,10 +95,29 @@ bext=""
 [ "$hostos" = windows ] && bext=".exe"
 stage=$(mktemp -d)
 echo "build asagao with browser ($hostos/$hostarch)"
+# Issue #433: keep the Linux amd64 browser binary runnable on any
+# x86-64 CPU. The C side of the CGO build must not be compiled for a
+# higher ISA level than the baseline, whatever the host compiler's
+# default is, so pin -march=x86-64 for the C objects and GOAMD64=v1
+# for the Go objects (an ambient GOAMD64 from the environment or
+# `go env -w` must not leak in: the gate below only sees the ELF
+# note, not the instructions actually emitted). The ELF "x86 ISA
+# needed" note also inherits the level marked on the toolchain's own
+# startup objects, which compiler flags cannot change;
+# check-isa-level.sh below gates the packaged binary on that note
+# staying at the baseline.
+if [ "$hostos" = linux ] && [ "$hostarch" = amd64 ]; then
+	CGO_CFLAGS="${CGO_CFLAGS:-} -march=x86-64"
+	GOAMD64=v1
+	export CGO_CFLAGS GOAMD64
+fi
 CGO_ENABLED=1 go build -trimpath \
 	-tags 'novulkan browser asagao_js asagao_websocket' \
 	-ldflags "-s -w -X main.version=$version" \
 	-o "$stage/asagao$bext" ./cmd/asagao
+if [ "$hostos" = linux ] && [ "$hostarch" = amd64 ]; then
+	sh scripts/check-isa-level.sh "$stage/asagao$bext"
+fi
 cp README.md README-ja.md LICENSE "$stage/"
 # App-like packaging (Issue #405). The Windows binary needs nothing
 # extra: its icon is embedded at build time from the .syso resources

@@ -62,3 +62,19 @@ PNG・ICO・ICNS の各ファイルを書き出します。
 `bin/Asagao.app`、Linux では `bin/asagao` とアイコン・desktop
 ファイル、Windows ではアイコン埋め込み済みの `bin/asagao.exe`
 になります。
+
+### Linux amd64: x86-64 ベースライン
+
+Linux amd64 のブラウザバイナリは、すべての x86-64 CPU で動く
+（`x86-64` ベースライン）ようにビルドします。CGO バイナリの ELF の
+「x86 ISA needed」注記は、ビルド環境のツールチェインのスタートアップ
+オブジェクトに付けられた ISA レベルを引き継ぎます。そのため
+x86-64-v3 向けにビルドされたディストリビューションのバリアント
+（amd64v3 バリアントが既定の Ubuntu 26.04 クラウドイメージ等）で
+ビルドすると、バイナリが x86-64-v3 必須とマークされ、古い CPU では
+glibc ローダが起動を拒否します（Issue #433）。これを防ぐため、
+リリースワークフローでは Linux amd64 のブラウザを Ubuntu 24.04 で
+ビルドし、`scripts/build-release.sh` が C オブジェクトを
+`-march=x86-64` でコンパイルし（Go 側は `GOAMD64=v1` に固定）、出来上がったバイナリの ISA needed が
+ベースラインを超えていたら `scripts/check-isa-level.sh` が
+リリースビルドを失敗させます。
