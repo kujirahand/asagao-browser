@@ -30,6 +30,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"gioui.org/f32"
 	"gioui.org/op"
@@ -593,6 +594,11 @@ type Renderer struct {
 	fonts        *text.FontSet
 	fontFamilies map[string]string
 
+	// missingGlyphs is set once any laid-out page contains a character
+	// the fonts have no glyph for (drawn as tofu). The viewer reports
+	// it when the window closes (Issue #434).
+	missingGlyphs atomic.Bool
+
 	fontDefaults     *fontdefaults.Table
 	fontLang         string
 	fontLangExplicit bool
@@ -721,7 +727,29 @@ func (r *Renderer) Layout(p *Parsed) (*Document, error) {
 			}
 		}
 	}
+	// Only a fully built Document counts: a page whose recording
+	// failed above was never shown, so it must not set the flag.
+	r.noteMissingGlyphs(pages, fonts)
 	return out, nil
+}
+
+// MissingGlyphs reports whether any page laid out by this Renderer so
+// far contained a character the fonts have no glyph for (drawn as
+// tofu). The viewer reads it when the window closes (Issue #434).
+func (r *Renderer) MissingGlyphs() bool { return r.missingGlyphs.Load() }
+
+// noteMissingGlyphs records in the Renderer when the final drawing
+// items of pages contain a character no face can draw, reusing the
+// same check the conversion paths report as missing-glyph warnings.
+func (r *Renderer) noteMissingGlyphs(pages []*layout.Page, fonts *text.FontSet) {
+	if r.missingGlyphs.Load() {
+		return
+	}
+	wc := &warn.Collector{}
+	layout.WarnMissingGlyphs(pages, fonts, wc)
+	if wc.Has("missing-glyph") {
+		r.missingGlyphs.Store(true)
+	}
 }
 
 // LayoutRecordingBoxes is Layout plus one extra layout pass that

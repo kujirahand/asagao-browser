@@ -14,6 +14,14 @@ plain Japanese documents work out of the box. When macOS selects its system
 Hiragino Sans font, it uses W4 for regular text and W6 for bold. It falls
 back to W3 for regular text if W4 is unavailable.
 
+If no Japanese font is installed, Asagao falls back to a Latin font and still
+starts, so English pages display, but Japanese text is drawn as missing glyphs
+(tofu). To display Japanese, install a Japanese font such as Noto Sans CJK or
+IPAex. The user font folders `~/.local/share/fonts` and `~/.fonts` are searched
+too. When any page shown in the browser contained a character the font could
+not draw, the browser prints a notice to standard error after the window
+closes.
+
 ## Configure browser fonts
 
 The browser reads its configuration file at startup. The file lives in the

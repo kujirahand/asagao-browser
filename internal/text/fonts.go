@@ -11,7 +11,12 @@ import (
 )
 
 // Fonts holds the faces used for rendering.
-type Fonts struct{ Regular, Bold *Face }
+type Fonts struct {
+	Regular, Bold *Face
+	// Japanese reports whether Regular has Japanese glyphs. When false,
+	// Japanese text is drawn as missing glyphs (tofu).
+	Japanese bool
+}
 
 const maxScanDepth = 4
 
@@ -44,7 +49,11 @@ func DefaultFontDirs() []string {
 		"/Library/Fonts",
 	}
 	if home, err := os.UserHomeDir(); err == nil {
-		dirs = append(dirs, filepath.Join(home, "Library", "Fonts"))
+		dirs = append(dirs,
+			filepath.Join(home, "Library", "Fonts"),
+			filepath.Join(home, ".local", "share", "fonts"),
+			filepath.Join(home, ".fonts"),
+		)
 	}
 	return append(dirs, `C:\Windows\Fonts`)
 }
@@ -54,6 +63,13 @@ func DefaultFontDirs() []string {
 // the first directory with a usable face, and Bold is looked up in that
 // directory first, then in the remaining ones. If no bold face is found,
 // Bold falls back to Regular.
+//
+// The search has two passes. The first requires Japanese glyphs in every
+// directory, so a Japanese font in a later directory wins over a Latin-only
+// font in an earlier one. Only if no directory has a Japanese font does the
+// second pass accept any font with ASCII glyphs, so that English pages can
+// still be displayed. In that case Fonts.Japanese is false and Japanese text
+// is drawn as missing glyphs (tofu).
 func LoadFonts(dirs []string) (*Fonts, error) {
 	search := dirs
 	if len(search) == 0 {
@@ -63,28 +79,44 @@ func LoadFonts(dirs []string) (*Fonts, error) {
 	for i, d := range search {
 		files[i] = listFontFiles(d)
 	}
+	if f := loadFontsPass(files, pickRegular, hasJapaneseGlyphs, false); f != nil {
+		f.Japanese = true
+		return f, nil
+	}
+	if f := loadFontsPass(files, pickRegularFallback, hasASCIIGlyphs, true); f != nil {
+		return f, nil
+	}
+	return nil, fmt.Errorf("text: no usable font found in %v", search)
+}
+
+// loadFontsPass picks Regular with pick from the first directory that has one,
+// then Bold (accepting faces that satisfy ok) from that directory first and
+// the remaining ones next. It returns nil if no directory has a Regular face.
+// genericBold additionally lets pickBold accept any bold-named face; it is
+// used by the Latin fallback pass, where no CJK-named bold face may exist.
+func loadFontsPass(files [][]string, pick func([]string) (*Face, string), ok func(*Face) bool, genericBold bool) *Fonts {
 	var reg *Face
 	var regPath string
 	regDir := -1
 	for i, fl := range files {
-		if reg, regPath = pickRegular(fl); reg != nil {
+		if reg, regPath = pick(fl); reg != nil {
 			regDir = i
 			break
 		}
 	}
 	if reg == nil {
-		return nil, fmt.Errorf("text: no usable font found in %v", search)
+		return nil
 	}
-	bold := pickBold(files[regDir], regPath)
+	bold := pickBold(files[regDir], regPath, ok, genericBold)
 	for i := 0; bold == nil && i < len(files); i++ {
 		if i != regDir {
-			bold = pickBold(files[i], regPath)
+			bold = pickBold(files[i], regPath, ok, genericBold)
 		}
 	}
 	if bold == nil {
 		bold = reg
 	}
-	return &Fonts{Regular: reg, Bold: bold}, nil
+	return &Fonts{Regular: reg, Bold: bold}
 }
 
 // listFontFiles returns font files under dir in lexical order, scanning a few levels deep.
@@ -134,6 +166,20 @@ func hasJapaneseGlyphs(f *Face) bool {
 	return true
 }
 
+// hasASCIIGlyphs reports whether f can render basic Latin text, checked via
+// 'A', 'a' and '0' having non-empty outlines. Requiring more than 'A' alone
+// keeps symbol/icon fonts that happen to map something onto 'A' from being
+// accepted as a text face.
+func hasASCIIGlyphs(f *Face) bool {
+	for _, r := range []rune{'A', 'a', '0'} {
+		gid := f.GlyphID(r)
+		if gid == 0 || len(f.GlyphOutline(gid)) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // firstLoadable loads the first file whose base name satisfies match and
 // whose face satisfies ok (nil accepts any face).
 func firstLoadable(files []string, match func(base string) bool, ok func(*Face) bool) (*Face, string) {
@@ -165,21 +211,44 @@ func pickRegular(files []string) (*Face, string) {
 	return firstLoadable(files, func(string) bool { return true }, hasJapaneseGlyphs)
 }
 
-func pickBold(files []string, regPath string) *Face {
+// pickRegularFallback is pickRegular without the Japanese requirement: any
+// face with ASCII glyphs is accepted.
+func pickRegularFallback(files []string) (*Face, string) {
+	if f, p := firstLoadable(files, func(b string) bool { return !isBoldName(b) }, hasASCIIGlyphs); f != nil {
+		return f, p
+	}
+	return firstLoadable(files, func(string) bool { return true }, hasASCIIGlyphs)
+}
+
+func pickBold(files []string, regPath string, ok func(*Face) bool, genericBold bool) *Face {
+	// The well-known bold names are trusted without a glyph check on the
+	// Japanese path (the historical behaviour). On the fallback path the
+	// name-matched face must still satisfy ok, so Bold cannot end up less
+	// capable than Regular.
+	nameOK := ok
+	if !genericBold {
+		nameOK = nil
+	}
 	for _, name := range boldNames {
-		if f, _ := firstLoadable(files, func(b string) bool { return b == name }, nil); f != nil {
+		if f, _ := firstLoadable(files, func(b string) bool { return b == name }, nameOK); f != nil {
 			return f
 		}
 	}
 	// Sibling of a fallback regular face, e.g. Foo-Regular.ttf -> Foo-Bold.ttf.
 	if base := filepath.Base(regPath); strings.Contains(base, "Regular") {
 		want := filepath.Join(filepath.Dir(regPath), strings.Replace(base, "Regular", "Bold", 1))
-		if f, err := loadFace(want); err == nil && hasJapaneseGlyphs(f) {
+		if f, err := loadFace(want); err == nil && ok(f) {
 			return f
 		}
 	}
-	f, _ := firstLoadable(files, func(b string) bool { return isCJKName(b) && isBoldName(b) }, hasJapaneseGlyphs)
-	return f
+	if f, _ := firstLoadable(files, func(b string) bool { return isCJKName(b) && isBoldName(b) }, ok); f != nil {
+		return f
+	}
+	if genericBold {
+		f, _ := firstLoadable(files, isBoldName, ok)
+		return f
+	}
+	return nil
 }
 
 func loadFace(path string) (*Face, error) {
