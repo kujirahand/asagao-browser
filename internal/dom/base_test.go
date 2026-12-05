@@ -48,3 +48,21 @@ func TestBaseAbsent(t *testing.T) {
 		t.Errorf("want empty, got %q / %q", doc.BaseHref(), doc.BaseTarget())
 	}
 }
+
+func TestBaseEmptyAttrBlocksLater(t *testing.T) {
+	doc, err := Parse(strings.NewReader(`<html><head>
+<base href="" target="">
+<base href="/second/" target="_blank">
+</head><body></body></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The first <base> has both attributes (empty), so it wins for
+	// both; the second element is ignored entirely.
+	if got := doc.BaseHref(); got != "" {
+		t.Errorf("BaseHref: %q, want empty", got)
+	}
+	if got := doc.BaseTarget(); got != "" {
+		t.Errorf("BaseTarget: %q, want empty", got)
+	}
+}

@@ -41,7 +41,7 @@ func (s *gojaSession) installFetch() {
 			_ = reject(rd.signal.reason)
 			return vm.ToValue(promise)
 		}
-		target, err := resolveXHRURL(s.currentURL(), rd.url)
+		target, err := resolveXHRURL(s.resolveBaseURL(), rd.url)
 		if err != nil {
 			return fail(err)
 		}

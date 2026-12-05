@@ -343,18 +343,29 @@ func (lp *loadedPage) applyLocalBase(doc *dom.Document) {
 	if href == "" {
 		return
 	}
-	if u, err := url.Parse(href); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+	u, err := url.Parse(href)
+	if err != nil {
+		return
+	}
+	if u.Scheme == "http" || u.Scheme == "https" {
 		lp.docBase = u
 		return
 	}
-	p := href
-	if u, err := url.Parse(href); err == nil && u.Scheme == "file" {
-		p = u.Path
+	if u.Scheme != "" && u.Scheme != "file" {
+		return
 	}
+	// Interpret the path exactly as localBaseDir in giobackend
+	// does for subresources: the parsed path, so a query or
+	// fragment is not mistaken for file name characters and
+	// percent-escapes are decoded; a value not ending in "/"
+	// names a file, and its directory is the base.
+	p := u.Path
+	// Decide before joining: Join cleans the trailing slash away.
+	isDir := strings.HasSuffix(p, "/")
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(lp.fileDir, p)
 	}
-	if !strings.HasSuffix(href, "/") {
+	if !isDir {
 		p = filepath.Dir(p)
 	}
 	lp.linkDir = filepath.Clean(p)
@@ -530,8 +541,12 @@ type browserState struct {
 	submits         []*submitClick
 	buttons         []*btnClick
 	buttonFlashNode *dom.Node
-	buttonFlashAt   time.Time
-	summaries       []*summaryClick
+	// pendingSubmitTarget is the effective target of the submission
+	// trySubmit last built (Issue #176); the frame loop reads it
+	// right after pollSubmits / pollLabels returns the request.
+	pendingSubmitTarget string
+	buttonFlashAt       time.Time
+	summaries           []*summaryClick
 	// frameActivated holds the elements a click already acted on in
 	// the current frame (links, labels, controls), reset before the
 	// click polls of every frame.
@@ -817,6 +832,17 @@ func (st *browserState) applySameDoc(req sameDocReq) {
 	}
 }
 
+// thisPageLoc returns the location a new tab for the current page
+// itself should open: the current history entry, which pushState
+// may have moved to a different URL than the loaded page's
+// original location (page.loc), falling back to page.loc.
+func (st *browserState) thisPageLoc() string {
+	if loc, _, _, ok := st.reloadTarget(); ok && loc != "" {
+		return loc
+	}
+	return st.page.loc
+}
+
 // reloadTarget returns the location to reload: the current history
 // entry (which pushState may have moved to a different path than the
 // loaded page) and its index.
@@ -988,6 +1014,24 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store) error 
 		t.navigate(loc, frag, -1)
 		w.Invalidate()
 	}
+	// openNewTab opens loc in a new tab and brings it to the front
+	// (a link or form with target=_blank or a named target, Issue
+	// #176).
+	openNewTab := func(loc, frag string) {
+		prev := tabs.cur()
+		t := newTabState(toolbar)
+		tabs.activate(tabs.add(t))
+		t.navigate(loc, frag, -1)
+		showTab(prev)
+	}
+	// openNewTabReq is openNewTab for a form submission request.
+	openNewTabReq := func(req netload.Request) {
+		prev := tabs.cur()
+		t := newTabState(toolbar)
+		tabs.activate(tabs.add(t))
+		t.navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
+		showTab(prev)
+	}
 	closeTab := func(i int) {
 		wasFront := i == tabs.active
 		t := tabs.remove(i)
@@ -1139,7 +1183,8 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store) error 
 						}
 					}
 					href := strings.TrimSpace(c.link.Href)
-					if strings.HasPrefix(href, "#") {
+					newTab := targetOpensNewTab(st.linkTargetName(c.link.Node))
+					if strings.HasPrefix(href, "#") && !newTab && st.page.docBase == nil {
 						if id, err := url.PathUnescape(href[1:]); err == nil {
 							if t, ok := st.page.doc.Targets[id]; ok {
 								tt := t
@@ -1148,8 +1193,19 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store) error 
 						}
 						continue
 					}
+					if strings.HasPrefix(href, "#") && newTab && st.page.docBase == nil {
+						// A fragment link with a new-tab target opens
+						// this page itself in a new tab (a web page
+						// with a <base href> goes through resolveLink
+						// below instead: its fragment resolves
+						// against the base URL).
+						openNewTab(st.thisPageLoc(), strings.TrimPrefix(href, "#"))
+						continue
+					}
 					if loc, frag, ok := st.page.resolveLink(href); ok {
-						if c.mods.Contain(key.ModShortcut) || c.mods.Contain(key.ModCommand) {
+						if newTab {
+							openNewTab(loc, frag)
+						} else if c.mods.Contain(key.ModShortcut) || c.mods.Contain(key.ModCommand) {
 							openInBackground(loc, frag)
 						} else {
 							st.navigate(loc, frag, -1)
@@ -1164,9 +1220,17 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store) error 
 			// ボタンを包んでいる場合など、両方が同じクリックに
 			// 反応しても二重に遷移しない。
 			if req, ok := st.pollSubmits(gtx); ok {
-				st.navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
+				if targetOpensNewTab(st.pendingSubmitTarget) {
+					openNewTabReq(req)
+				} else {
+					st.navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
+				}
 			} else if req, ok := st.pollLabels(gtx); ok {
-				st.navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
+				if targetOpensNewTab(st.pendingSubmitTarget) {
+					openNewTabReq(req)
+				} else {
+					st.navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
+				}
 			}
 			st.pollSummaries(gtx)
 			st.pollRanges(gtx)

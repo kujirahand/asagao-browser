@@ -380,6 +380,89 @@ func ParseFileAtWithReferrer(path string, pageURL *url.URL, referrer string) (*P
 	return parseFile(path, pageURL, true, nil, referrer, nil)
 }
 
+// localBaseDir returns the directory a local file's subresources
+// (images, external stylesheets, CSS url() references) resolve
+// against, honoring <base href> (Issue #176). Only a base that
+// resolves to the file's own directory or a directory inside it
+// moves the base: subresource loads are automatic, and the layout
+// engine confines document reads to the base directory (internal/
+// filex), so one declaration must not widen the read scope to a
+// parent or sibling tree. An http(s) or other-scheme base never
+// moves the local base (the engine does not fetch over the network
+// while laying out); it still applies to links and to script URL
+// resolution. href is interpreted exactly as applyLocalBase in the
+// viewer interprets it for links: a value not ending in "/" names
+// a file, and its directory is the base.
+func localBaseDir(doc *dom.Document, fileDir string) string {
+	href := doc.BaseHref()
+	if href == "" {
+		return fileDir
+	}
+	p := href
+	if u, err := url.Parse(href); err == nil {
+		switch {
+		case u.Scheme == "file":
+			p = u.Path
+		case u.Scheme != "":
+			return fileDir
+		default:
+			// A relative reference: use its path, so a query or
+			// fragment in the href is not mistaken for file name
+			// characters and percent-escapes are decoded.
+			p = u.Path
+		}
+	}
+	// A path ending in "/" names a directory; anything else names
+	// a file, and its directory is the base. Decide before joining:
+	// Join cleans the trailing slash away.
+	isDir := strings.HasSuffix(p, "/")
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(fileDir, p)
+	}
+	if !isDir {
+		p = filepath.Dir(p)
+	}
+	p = filepath.Clean(p)
+	rel, err := filepath.Rel(fileDir, p)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fileDir
+	}
+	// The lexical check does not see symlinks: a base naming a link
+	// inside the tree that points outside it would move the filex
+	// root to the link target, widening the read scope the lexical
+	// check just confined. Compare symlink-resolved paths as well.
+	rp := resolveExistingPath(p)
+	rfd := resolveExistingPath(fileDir)
+	if rrel, err := filepath.Rel(rfd, rp); err != nil || rrel == ".." || strings.HasPrefix(rrel, ".."+string(filepath.Separator)) {
+		return fileDir
+	}
+	return p
+}
+
+// resolveExistingPath returns p with symlinks resolved in its
+// longest existing prefix. A tail that does not exist is kept as
+// is: nothing can be read through it yet, and every component
+// that does exist — including any link — is judged by its target.
+func resolveExistingPath(p string) string {
+	cur := p
+	var tail []string
+	for {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			out := resolved
+			for i := len(tail) - 1; i >= 0; i-- {
+				out = filepath.Join(out, tail[i])
+			}
+			return out
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+}
+
 func parseFile(path string, pageURL *url.URL, runJS bool, onLog func(level, text string), referrer string, store *webstorage.Store) (*Parsed, error) {
 	if store == nil {
 		store = DefaultStorage()
@@ -417,6 +500,12 @@ func parseFile(path string, pageURL *url.URL, runJS bool, onLog func(level, text
 	doc, err := dom.Parse(bytes.NewReader(src))
 	if err != nil {
 		return nil, err
+	}
+	if pageURL.Scheme == "file" {
+		// A local file's subresources resolve against its <base
+		// href> when it points at the file's own directory tree
+		// (Issue #176).
+		baseDir = localBaseDir(doc, baseDir)
 	}
 	jsLog := func(level, text string) {
 		log.Printf("JS %s: %s", level, text)

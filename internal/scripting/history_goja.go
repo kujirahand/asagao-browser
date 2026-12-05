@@ -5,6 +5,7 @@ package scripting
 import (
 	"encoding/json"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/dop251/goja"
@@ -57,9 +58,11 @@ func cloneHistoryStateValue(v goja.Value) (any, bool) {
 	return out, true
 }
 
-// resolveHistoryURL resolves rawURL against base and verifies that the result
-// stays on the same origin as base (HTML Living Standard §7.2.7.5).
-func resolveHistoryURL(base *url.URL, rawURL string) (*url.URL, error) {
+// resolveHistoryURL resolves rawURL against base (the document's
+// base URL) and verifies that the result stays on the same origin
+// as docURL, the document's own URL (HTML Living Standard §7.2.7.5;
+// Issue #176: with a <base href> the two can differ).
+func resolveHistoryURL(docURL, base *url.URL, rawURL string) (*url.URL, error) {
 	ref, err := url.Parse(rawURL)
 	if err != nil {
 		return nil, err
@@ -67,8 +70,11 @@ func resolveHistoryURL(base *url.URL, rawURL string) (*url.URL, error) {
 	if base == nil {
 		base = &url.URL{Scheme: "about", Opaque: "blank"}
 	}
+	if docURL == nil {
+		docURL = base
+	}
 	resolved := base.ResolveReference(ref)
-	baseParts := newLocationParts(base)
+	baseParts := newLocationParts(docURL)
 	resParts := newLocationParts(resolved)
 	if baseParts.Origin != resParts.Origin {
 		return nil, errSecurityOrigin
@@ -175,7 +181,7 @@ func (s *gojaSession) installHistory() {
 			if !goja.IsUndefined(arg) && !goja.IsNull(arg) {
 				raw := arg.String()
 				if raw != "" {
-					resolved, err := resolveHistoryURL(s.curURL, raw)
+					resolved, err := resolveHistoryURL(s.curURL, s.resolveBaseURL(), raw)
 					if err != nil {
 						if err == errSecurityOrigin {
 							panic(s.namedError("SecurityError", err.Error()))
@@ -327,6 +333,37 @@ func (s *gojaSession) fireWindowEvent(typ string, props map[string]goja.Value) {
 // history.pushState / replaceState / traversal and location.hash).
 func (s *gojaSession) currentURL() *url.URL {
 	return s.curURL
+}
+
+// resolveBaseURL returns the URL relative script URLs resolve
+// against: the document's base URL — its <base href> resolved
+// against the current document URL — or, with no usable <base href>,
+// the current document URL itself (Issue #176). It is computed on
+// each call, so a <base> element a script inserts or edits takes
+// effect for later resolutions, as document.baseURI does. Origin,
+// referrer and cookie decisions keep using currentURL; only
+// resolution moves to the base.
+func (s *gojaSession) resolveBaseURL() *url.URL {
+	fallback := s.curURL
+	if s.doc == nil || fallback == nil {
+		return fallback
+	}
+	href := s.doc.BaseHref()
+	if href == "" {
+		return fallback
+	}
+	ref, err := url.Parse(href)
+	if err != nil {
+		return fallback
+	}
+	// A data: or javascript: URL can never serve as a document
+	// base; ignore such a <base href> rather than resolving
+	// relative URLs against it (every consumer would reject the
+	// results anyway, one by one).
+	if strings.EqualFold(ref.Scheme, "data") || strings.EqualFold(ref.Scheme, "javascript") {
+		return fallback
+	}
+	return fallback.ResolveReference(ref)
 }
 
 // Ensure time import is used if needed.
