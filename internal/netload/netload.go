@@ -17,6 +17,7 @@ import (
 	_ "image/jpeg"
 	"image/png"
 	"io"
+	"math"
 	"mime"
 	"net/http"
 	"net/http/cookiejar"
@@ -69,6 +70,12 @@ type Document struct {
 	// Failed lists subresource URLs that could not be downloaded.
 	// Their references are left as-is, so they render as missing.
 	Failed []string
+	// Skipped lists subresource URLs that were not fetched because the
+	// load reached its resource or stylesheet limit (Issue #386).
+	// Stylesheet-limit cuts come first, then resource-limit cuts, each
+	// in document order. A download that was attempted and failed is
+	// in Failed instead.
+	Skipped []string
 	// StatusCode is the HTTP status code of the main document
 	// response (200 for a normal load, 4xx for an error page that was
 	// rendered anyway; see Load). It is 0 for non-HTTP loads.
@@ -165,6 +172,26 @@ type Request struct {
 	// demand through Document.FetchDeferred. The zero value keeps the
 	// eager behaviour the render/PDF paths rely on.
 	LazyImages bool
+	// MaxResources caps the number of subresources fetched by the load
+	// (Issue #386). 0 means the default (maxResources), a positive value
+	// is the cap itself, and a negative value means no limit.
+	MaxResources int
+	// MaxStylesheets caps the number of linked stylesheets fetched by
+	// the load (Issue #386), with the same 0 / positive / negative
+	// meaning as MaxResources.
+	MaxStylesheets int
+}
+
+// resolveLimit turns a Request limit into an effective cap: 0 selects
+// def, a positive value is used as is, and a negative value is unlimited.
+func resolveLimit(v, def int) int {
+	switch {
+	case v == 0:
+		return def
+	case v < 0:
+		return math.MaxInt
+	}
+	return v
 }
 
 // Loader loads pages with an injectable HTTP client.
@@ -460,7 +487,7 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &localizer{client: c, ctx: ctx, mode: req.Cache, userAgent: req.UserAgent, base: base, dir: dir, names: map[string]string{}, lazy: req.LazyImages, deferredSet: map[string]bool{}, docCharset: charsetName}
+	l := &localizer{client: c, ctx: ctx, mode: req.Cache, userAgent: req.UserAgent, base: base, dir: dir, names: map[string]string{}, lazy: req.LazyImages, deferredSet: map[string]bool{}, docCharset: charsetName, maxResources: resolveLimit(req.MaxResources, maxResources), maxStylesheets: resolveLimit(req.MaxStylesheets, maxStylesheets)}
 	l.docBase = findDocBase(root, base)
 	l.collect(root)
 	l.downloadAll()
@@ -503,6 +530,7 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 		Charset:    charsetName,
 		Source:     rawSource,
 		Failed:     l.failed,
+		Skipped:    l.skipped,
 		StatusCode: status,
 		Deferred:   deferred,
 		Cleanup:    func() { os.RemoveAll(dir) },
@@ -566,6 +594,12 @@ type localizer struct {
 	names   map[string]string // absolute URL -> local file name
 	order   []string          // registered URLs in document order
 	failed  []string
+	// skipped holds subresource URLs not fetched because a limit was
+	// reached (Issue #386); maxResources and maxStylesheets are the
+	// resolved limits (see resolveLimit).
+	skipped        []string
+	maxResources   int
+	maxStylesheets int
 
 	cssNodes  []*html.Node // <style> elements whose text needs url() rewriting
 	cssLinks  []*html.Node // <link rel=stylesheet> elements to inline
@@ -826,11 +860,17 @@ func (l *localizer) downloadAll() {
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 8)
-	if len(jobs) > maxStylesheets {
-		for _, job := range jobs[maxStylesheets:] {
-			l.failed = append(l.failed, job.abs)
+	// A zero limit means the localizer was built without resolved
+	// limits (Load always resolves them); fall back to the defaults.
+	maxCSS := l.maxStylesheets
+	if maxCSS <= 0 {
+		maxCSS = maxStylesheets
+	}
+	if len(jobs) > maxCSS {
+		for _, job := range jobs[maxCSS:] {
+			l.skipped = append(l.skipped, job.abs)
 		}
-		jobs = jobs[:maxStylesheets]
+		jobs = jobs[:maxCSS]
 	}
 	// Fetches run in parallel, but their url() targets are
 	// registered afterwards in stylesheet (document) order, so the
@@ -902,9 +942,13 @@ func (l *localizer) downloadAll() {
 			urls = append(urls, abs)
 		}
 	}
-	if len(urls) > maxResources {
-		l.failed = append(l.failed, urls[maxResources:]...)
-		urls = urls[:maxResources]
+	maxRes := l.maxResources
+	if maxRes <= 0 {
+		maxRes = maxResources
+	}
+	if len(urls) > maxRes {
+		l.skipped = append(l.skipped, urls[maxRes:]...)
+		urls = urls[:maxRes]
 	}
 	for _, abs := range urls {
 		wg.Add(1)

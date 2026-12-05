@@ -275,6 +275,9 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 		for _, f := range nd.Failed {
 			fmt.Printf("RESOURCE FAILED %s\n", f)
 		}
+		for _, s := range nd.Skipped {
+			fmt.Printf("RESOURCE SKIPPED %s\n", s)
+		}
 	} else {
 		abs, err := filepath.Abs(loc)
 		if err != nil {

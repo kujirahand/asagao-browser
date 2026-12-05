@@ -933,8 +933,9 @@ func TestLocalizerRegisterKeepsDocumentOrder(t *testing.T) {
 // Issue #351: when a page exceeds maxResources, the resources cut
 // are the last ones in document order. The page below lists images
 // in reverse alphabetical order, so an alphabetical cut (the old
-// behaviour) would drop img1000..img1004 instead.
-func TestLoadResourceCapDropsDocumentTail(t *testing.T) {
+// behaviour) would drop img1000..img1004 instead. Since Issue #386 the
+// resources cut are reported in Skipped, not Failed.
+func TestLoadResourceCapSkipsDocumentTail(t *testing.T) {
 	const total = maxResources + 5
 	mux := http.NewServeMux()
 	mux.HandleFunc("/page", func(w http.ResponseWriter, r *http.Request) {
@@ -962,19 +963,22 @@ func TestLoadResourceCapDropsDocumentTail(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer doc.Cleanup()
-	if len(doc.Failed) != 5 {
-		t.Fatalf("failed = %d (%v), want 5", len(doc.Failed), doc.Failed)
+	if len(doc.Failed) != 0 {
+		t.Fatalf("failed = %d (%v), want 0", len(doc.Failed), doc.Failed)
+	}
+	if len(doc.Skipped) != 5 {
+		t.Fatalf("skipped = %d (%v), want 5", len(doc.Skipped), doc.Skipped)
 	}
 	for i := 0; i < 5; i++ {
 		want := fmt.Sprintf("%s/img%04d.png", srv.URL, i)
 		found := false
-		for _, f := range doc.Failed {
+		for _, f := range doc.Skipped {
 			if f == want {
 				found = true
 			}
 		}
 		if !found {
-			t.Errorf("failed %v does not contain document-tail resource %s", doc.Failed, want)
+			t.Errorf("skipped %v does not contain document-tail resource %s", doc.Skipped, want)
 		}
 	}
 }

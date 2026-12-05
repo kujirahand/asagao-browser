@@ -47,7 +47,8 @@ asagao render -script-file setup.js page.html   # ファイルからも指定で
 
 - 入力はローカルファイルか http/https の URL です。URL はビューアと同じ
   ローダー（永続クッキーと HTTP キャッシュ）で読み込み、ダウンロードに
-  失敗したサブリソースは標準エラーに `RESOURCE FAILED <url>` と出します。
+  失敗したサブリソースは標準エラーに `RESOURCE FAILED <url>` と出します。取得数の上限のため取得しなかった
+  サブリソースは、別に `RESOURCE SKIPPED <url>` として報告します。
   クッキー、キャッシュ、Web Storage はビューアと共有で、ページからは
   ビューアと同じプロファイルに読み書きすることになります。
 - `-format` は `png`（既定）、`svg`、`text`、`dom`、`json` です。省略時は
