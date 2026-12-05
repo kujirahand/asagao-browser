@@ -525,6 +525,15 @@ func (l *localizer) collect(root *html.Node) {
 						l.cssLinks = append(l.cssLinks, n)
 					}
 				}
+			case "iframe", "frame":
+				// Frame documents are not fetched; make the reference
+				// absolute so layout treats it as a remote URL (an empty
+				// frame) instead of a local file next to the saved page.
+				if src, ok := attr(n, "src"); ok && strings.TrimSpace(src) != "" {
+					if abs, ok := l.resolve(src); ok {
+						setAttr(n, "src", abs)
+					}
+				}
 			case "style":
 				if n.FirstChild != nil && n.FirstChild.Type == html.TextNode {
 					l.cssNodes = append(l.cssNodes, n)

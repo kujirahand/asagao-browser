@@ -106,7 +106,10 @@ func layoutFrame(frame *dom.Node, fonts *text.FontSet, opt Options, scale, w, h 
 	}
 	data, err := filex.ReadUnder(root, p, maxFrameFileSize, opt.AllowExternalFiles)
 	if err != nil {
-		return nil, fmt.Errorf("layout: read frame: %w", err)
+		// A missing or unreadable frame document leaves that frame
+		// empty; it must not fail the whole page.
+		opt.Warn.Add("frame", src, "unreadable frame document: "+src)
+		return nil, nil
 	}
 	return layoutFrameDoc(string(data), filepath.Dir(p), fonts, opt, scale, w, h)
 }
