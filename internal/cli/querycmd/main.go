@@ -372,13 +372,21 @@ func query(c *config, matcher *css.Matcher, stderr io.Writer) (*report, error) {
 	if isURL(c.input) {
 		ld := newLoader(stderr)
 		defer netload.FlushPending(ld.Client)
-		nd, err := ld.Load(context.Background(), netload.Request{URL: c.input})
+		nd, err := ld.Load(context.Background(), netload.Request{
+			URL: c.input,
+			// Fetch every subresource for output completeness (Issue #386).
+			MaxResources:   -1,
+			MaxStylesheets: -1,
+		})
 		if err != nil {
 			return nil, err
 		}
 		defer nd.Cleanup()
 		for _, f := range nd.Failed {
 			fmt.Fprintf(stderr, "RESOURCE FAILED %s\n", f)
+		}
+		for _, s := range nd.Skipped {
+			fmt.Fprintf(stderr, "RESOURCE SKIPPED %s\n", s)
 		}
 		htmlPath = nd.Path
 		pageURL = nd.Base
