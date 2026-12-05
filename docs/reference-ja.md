@@ -14,7 +14,7 @@
 - スタイルシートの最上位にあるローカルファイルの `@import "file.css"` / `@import url(file.css)` は読み込まれます（`<style>` 要素の中でも外部 CSS ファイルの中でも同じで、それを含むファイルが基準の相対パスです。入れ子は最大 8 段、1 文書あたり最大 64 ファイルで、`<link>` と同じディレクトリの制限があります）。インポートされたルールは、インポートしたシートのルールより前に置かれ、URL の後ろのメディアクエリリストでそのルールをさらに制限できます（インポートする側のシート自身のメディア条件と AND で組み合わされます。`layer(...)` と `supports(...)` の条件は無視されます）。リモートのインポート（URL）と読み込めないインポートはスキップされ、リモートのものはリモートの `<link>` と同様に `-warn` で報告されます。未解決のまま届いた `@import`（例: ファイル解決をせずにライブラリへスタイルシートのテキストだけを渡した場合）は、未対応のアットルールとして報告されます。
 - `<script>` は破棄され、JavaScript は実行されません。
 - CSS コメント（`/* ... */`）は除去されます。未知のプロパティや不正な値は黙って無視されます。
-- アットルールのブロックは、中に入れ子になったルールも含めて丸ごと読み飛ばされます。例外は次のとおりです。`@media`・`@supports`・`@layer`・`@container`・`@scope` は条件が成り立つときにルールが適用されます（下記の「メディアクエリ（`@media`）」と「アットルール」を参照）。名前のない `@page` 規則も例外で、その `size` と `margin`（`margin-top`、`margin-right`、`margin-bottom`、`margin-left` を含む）は適用され、中のマージンボックスは読み飛ばされます。下記の「ページボックス（`@page`）」を参照してください。`@font-face` は下記の条件でフォントを読み込み、`@property` は解釈されて記録されます。`@keyframes` と `@counter-style` は解釈されますが効果はありません（この 4 つは警告されません）。それ以外のアットルールは未対応として報告されます。
+- アットルールのブロックは、中に入れ子になったルールも含めて丸ごと読み飛ばされます。例外は次のとおりです。`@media`・`@supports`・`@layer`・`@container`・`@scope` は条件が成り立つときにルールが適用されます（下記の「メディアクエリ（`@media`）」と「アットルール」を参照）。トップレベルの `@page` 規則も例外です。印刷向けのページサイズ、余白、マージンボックスを設定できます。下記の「ページボックス（`@page`）」を参照してください。`@font-face` は下記の条件でフォントを読み込み、`@property` は解釈されて記録されます。`@keyframes` と `@counter-style` は解釈されますが効果はありません（この 4 つは警告されません）。それ以外のアットルールは未対応として報告されます。
 - `!important` は宣言の優先順位を上げます。宣言全体の値としてのキーワード `inherit`・`initial`・`unset`・`revert` と、ショートハンド `all` に対応しています（5 章「カスケード」を参照）。カスタムプロパティ（`--name`）、`var()`、`calc()`、`min()`、`max()`、`clamp()`、`attr()`、`env()` に対応しています（下記の「カスタムプロパティ（`var()`）」「`calc()`」「`min()`・`max()`・`clamp()`・`attr()`・`env()`」を参照）。
 - GUI ブラウザでは、`<meta http-equiv="refresh" content="0;URL=index.php">` で文書の基準 URL から解決した URL に移動します。先頭の数値は待ち時間（秒）で、数値だけを指定すると現在のページを再読み込みします。JavaScript は不要です。ヘッドレスコマンドはこの指定による遷移を行いません。
 
@@ -73,13 +73,29 @@
 
 `Options.Landscape` / `-landscape` はページを一度だけ入れ替え、`@page` の `portrait` または `landscape` より優先します。false のままなら、`@page` の `landscape` は適用されます。`PageWidth` と `PageHeight` を両方指定すると、その寸法をそのまま使い、`Landscape` と `@page` の `size` は無視します。
 
-名前付きページとページセレクタ（`@page :left`、`:right`、`:first`、`:blank`、名前付きページ）は無視します。入れ子のマージンボックス（`@top-center`、`@bottom-left` など）は読み飛ばします。ヘッダーやフッターは描かず、変換も止めません。`@media` など別のアットルールの中にある `@page` は読みません。フレーム文書はこれまでどおりセルの大きさ・余白 0 でレイアウトされ、その文書自身の `@page` は適用しません。
+名前付きの `@page` は、名前のない規則の設定を上書きします。`html`、`body`、または 通常フローのブロック（入れ子も可）に `page: cover` のように指定して選びます。ページ名は大文字小文字を区別します。ページ名の切り替わりで改ページし、切り替わったページの幅で内容を折り返します。先頭に空白ページは挿入しません。名前が未定義なら、名前のない規則の設定を使います。ページ名の境界をまたぐブロックの上端・下端は、最初・最後の断片にだけ配置します。flex・grid アイテム、表や fieldset の内部、高さ指定のあるブロックの子孫では個別のページ名に切り替えられません。印刷のメディアクエリは名前のないページの内容領域を基準にします。
+
+```css
+@page {
+  margin: 20mm;
+  @bottom-center { content: counter(page) " / " counter(pages); }
+}
+@page cover {
+  size: A5;
+  @top-center { content: "Report"; color: navy; }
+}
+section.cover { page: cover; }
+```
+
+`@top-center` や `@bottom-left` などのマージンボックスには、文字列と `counter(page)`・`counter(pages)` を組み合わせた `content` を指定できます。`content: none` は非表示にします。上下左右と四隅のボックスで、1 行の文字列に `color`、`font-family`、`font-size`、`font-style`、`font-weight`、`text-align` を指定できます。隣り合うボックスは余白を等分し、領域からはみ出した文字はクリップされます。明示的なヘッダー・フッター（`-header` / `-footer`）は、同じ側の上端・下端の CSS ボックスより優先されます。
+
+ページセレクタの擬似クラス（`:left`、`:right`、`:first`、`:blank`）や、`@media` など別のアットルールの中にある `@page` は反映されません。マージンボックス内の任意のカウンタ、画像、複数行の組版には未対応です。フレームの文書や連続画面表示には印刷のページ設定を適用しません。
 
 ## メディアクエリ（`@media`）
 
 `@media` ブロックは出力メディアに対して評価され、一致したものが適用されます。`@media` は入れ子にでき、スタイルシートの `media` 属性も同じように扱います。環境は出力経路ごとに固定です。
 
-- PDF・PNG 出力: 種別 `print`、幅と高さはページの内容ボックス（ページから余白を除いた部分）の CSS px。
+- PDF とページ分割 PNG / SVG 出力: 種別 `print`、幅と高さはページの内容ボックス（ページから余白を除いた部分）の CSS px。
 - GUI ビューア: 種別 `screen`、ウィンドウのページ領域の CSS px（1 dp を 1 CSS px とし、幅は最低 320px）。ウィンドウの大きさが変わるとページを組み直します（Issue #347）。
 - フレーム文書: 連続レイアウトでは `screen`、それ以外は `print` で、大きさはフレームのセル。
 
@@ -436,6 +452,7 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 | `border-top-color`, ... `border-left-color` | 色 | `border-color` の各辺のロングハンド。 |
 | `border-radius` | 長さ 1〜4 個、必要なら `/` に続けてさらに 1〜4 個 | 水平半径、`/` の後に垂直半径（省略時は水平と同じ）。順序は左上・右上・右下・左下。負の値は無視。パーセントはボックスの幅（X）・高さ（Y）が基準。 |
 | `border-top-left-radius`, `border-top-right-radius`, `border-bottom-right-radius`, `border-bottom-left-radius` | 長さ [長さ] | `border-radius` の各隅のロングハンド。 |
+| `page` | `auto` またはページ名 | 印刷ページの種類を切り替えます。「ページボックス（`@page`）」を参照。 |
 | `page-break-before`, `break-before` | `always`, `page`, `left`, `right`, `auto`, `avoid` | 最初の 4 つは要素の前で強制改ページします。`left` と `right` は `always` と同じです（左右のページは選びません）。`auto` と `avoid` は取り消し。それ以外の値は無視。継承されません。9 章を参照。 |
 | `page-break-after`, `break-after` | `always`, `page`, `left`, `right`, `auto`, `avoid` | 最初の 4 つは要素の後ろで強制改ページします。`left` と `right` は `always` と同じです。`avoid` は、要素の末尾と直後の内容が 1 ページに収まるとき、それらを同じページに保ちます。`auto` は強制改ページとその保持の両方を取り消します。それ以外の値は無視。継承されません。9 章を参照。 |
 | `page-break-inside`, `break-inside` | `auto`, `avoid` | `avoid` は、ボックスが 1 ページの使用可能高さには収まるが現在のページの残りには収まらないとき、次のページへまとめて移します。それより高いボックスは分割されることがあります。`auto` は取り消し。それ以外の値は無視。継承されません。9 章を参照。 |
@@ -563,7 +580,7 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 - リスト: `list-style`、`list-style-type`、`ol` の `start`、独自マーカー。
 - 背景: グラデーションへの `background-size` / `background-position` / `background-repeat` の適用、グラデーションのカラーヒント、背景レイヤーの複数指定、`background-attachment`、`background-clip: text`、`background-repeat` の `space` と `round`、`background-position` の端からのオフセット形式（`right 10px bottom 20px`）、インライン要素の背景画像。
 - マスク: `mask-image` の行に書いたアイコンのパターンを超えるもの。要素の内容へのマスク適用、複数層、グラデーションのマスク、`mask-mode`、`mask-origin`、`mask-clip`、`mask-composite`、輝度マスク。
-- セレクタとルール: 動的擬似クラス（`:hover` などは一致しません）、未対応の擬似クラス（「4. CSS セレクタ」を参照）、その他の擬似要素（「4. CSS セレクタ」を参照）、リモートの `@import`、`@page` のセレクタとマージンボックス（`:left`、`:right`、`:first`、`@top-center` など）、`@font-face` の WOFF / WOFF2 と追加ディスクリプター（上記参照）、アニメーション（`@keyframes` は無視されます）。width・height・orientation 以外のメディア特徴は一致しません。
+- セレクタとルール: 動的擬似クラス（`:hover` などは一致しません）、未対応の擬似クラス（「4. CSS セレクタ」を参照）、その他の擬似要素（「4. CSS セレクタ」を参照）、リモートの `@import`、`@page` の擬似クラス（`:left`、`:right`、`:first`、`:blank`）、`@font-face` の WOFF / WOFF2 と追加ディスクリプター（上記参照）、アニメーション（`@keyframes` は無視されます）。width・height・orientation 以外のメディア特徴は一致しません。
 - その他: リモート CSS、リモートのフレーム、リモート画像、SVG、フォーム、JavaScript。
 
 ## 11. 変換オプション

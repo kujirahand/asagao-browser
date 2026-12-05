@@ -30,11 +30,11 @@ PDF
 
 `text` パッケージは、フォントの計測と折り返しのために `layout` と `render` から利用されます。
 
-スタイルを計算するとき、名前のない `@page` 規則の `size` と `margin` をページボックスとして残します。明示した `Options` と CLI の値が優先します。どちらも無ければページは A4、ページ余白は 0 です。
+印刷の準備で、名前なし・名前付きの `@page` 規則からページサイズと余白を解決します。明示した `Options` と CLI の値が優先し、名前のないページの既定値は A4、余白 0 です。通常のブロックフローで `page` が切り替わると、レイアウトは子の走査を区間に分け、元のノードとリソース予算を共有したまま、それぞれのページ幅で組み直します。
 
-レイアウト後、空ページ除去後の総数を使ってヘッダー・フッターを各ページに追加し、PDF と PNG の描画で共有します。文字は `Scale` によらず実寸で配置します。
+レイアウト後、`pagesetup` が最終的な総ページ数を使って、明示ヘッダー・フッターと CSS マージンボックスを追加します。PDF とページ分割 PNG / SVG はその結果を共有します。明示ヘッダー・フッターは `Scale` によらず実寸で配置します。
 
-Gio ブラウザはページを A4 ではなくウィンドウの幅でレイアウトします（Issue #347）。ページ領域の CSS px（1 dp を 1 CSS px とし、幅は最低 320px）をレイアウト幅と screen メディアの大きさに使い、スクリプトにも `innerWidth` / `innerHeight` と `screen.width` / `height` として渡します。ウィンドウの大きさが変わって 150 ms 変化しなければページを組み直し、スクロール位置をページ内の同じ割合に保ち、`window` に `resize` を発火します。後から読み込むページも現在のウィンドウの大きさから始めます。変換（PDF / PNG / SVG）、`asagao render`、`asagao lint`、ヘッドレスのドライバは A4 幅のままです。
+Gio ブラウザはページを A4 ではなくウィンドウの幅でレイアウトします（Issue #347）。ページ領域の CSS px（1 dp を 1 CSS px とし、幅は最低 320px）をレイアウト幅と screen メディアの大きさに使い、スクリプトにも `innerWidth` / `innerHeight` と `screen.width` / `height` として渡します。ウィンドウの大きさが変わって 150 ms 変化しなければページを組み直し、スクロール位置をページ内の同じ割合に保ち、`window` に `resize` を発火します。後から読み込むページも現在のウィンドウの大きさから始めます。連続ヘッドレス描画、lint、ヘッドレスのドライバは A4 幅のままです。
 
 Gio ブラウザはタブを持ちます（Issue #399）。各タブはそれぞれ独立した `browserState`（ページ・履歴・スクロール位置・フォーム状態・スクリプトのセッション・読み込み結果のチャネル）で、ウィンドウはタブの一覧（`internal/viewer/tabs.go` の `tabSet`）と共有のツールバー、コンソールを持ちます。URL 欄とウィンドウタイトルを書き換え、利用者の入力を受けるのは前面のタブだけです。裏のタブもスクリプトのセッションは動き続け、読み込み結果・スクリプトからの遷移・meta refresh も処理します。スクリプトによる再レイアウトはそのタブが前面に来たときに行い、開いた JavaScript ダイアログもそのときに表示します。`sessionStorage` はタブごとに持ち（`webstorage.Store.SessionScope`。そのタブ内の遷移や再読み込みでは保たれる）、`localStorage` はオリジンごとに共有します。まだページの無いタブ（最初の読み込み中か、読み込みに失敗した）はページ領域にその状態を表示し、タブバーとツールバーは操作できます。狭いタブバーに多くのタブが並ぶときは、裏のタブの × を省き、各タブの描画とクリック領域を自身の矩形に収めます。新しいタブは `about:blank`（スクリプトのない空の文書）を開きます。`target="_blank"` と `window.open` はまだ対応していません。
 
@@ -99,7 +99,7 @@ JavaScript 有効ビルドでは、ページローダーが既存のリソース
 - **タグ**: `h1`, `p`, `div`, `br`, `table`, `tr`, `th`, `td`, `img`, `center`, `ul`, `li`, `ol`（`ul`, `li`, `ol` は請求書では未使用だが、一般的な文書で必須のため初期対応範囲に含める）
 - **セレクタ**: `*`、要素、`.class`、`#id`、それらの複合（`要素.class`、`要素#id`、`.class#id` など）、子孫（`.total td` など）。specificity は（ID 数, クラス数, 要素数）の 3 つ組
 - **プロパティ**: `font-size`, `font-weight`, `font-style`, `font-family`（`FontFile` / `FontFileBold` / `FontFileItalic` / `FontFileBoldItalic` や、インストール済みフォントのファミリー名で指定）, `color`, `background-color`, `background-image`, `background-repeat`, `background-position`, `background-size`（`url(...)` を含む `background` ショートハンドも）, `text-align`, `text-decoration`, `line-height`, `margin`（および各辺）, `padding`（および各辺）, `border`（および各辺。スタイルは solid / dashed / dotted / double、角丸は `border-radius` と各隅のロングハンド）, `width`, `height`（画像の寸法、`iframe` のボックス、表セルの行高さの最小値）, `page-break-before`, `page-break-after`, `page-break-inside`
-- **ページボックス**: 名前のない `@page` 規則の `size` と `margin`（ショートハンドと四辺）。名前付きページ、`:left` / `:right` / `:first`、`@top-center` などのマージンボックスは無視します。[reference-ja.md](reference-ja.md) を参照してください。
+- **ページボックス**: 名前なし・名前付きの `@page` のサイズ、余白、1 行のマージンボックス。ページの擬似クラスは無視します。[reference-ja.md](reference-ja.md) を参照してください。
 - **単位**: 長さ系プロパティ（`width`, `height`, `margin`, `padding`, `font-size` など）でサポートする単位は `px`, `em`, `rem`, `%`, `pt`, `mm`, `cm`, `in`、および単位なしの `0`
   - 換算基準: 1px = 0.75pt（96dpi → 72pt）、1in = 25.4mm = 72pt
   - `em` は当該要素の `font-size` 基準（ただし `font-size` 自身の指定では親要素の `font-size` 基準）、`rem` はルート要素の `font-size` 基準

@@ -27,10 +27,11 @@ type propRegistration struct {
 // the layer order (shared by all sheets), @property registrations and
 // @font-face rules.
 type sheetState struct {
-	layers    []string
-	anon      int
-	props     map[string]propRegistration
-	fontFaces []FontFace
+	layers     []string
+	anon       int
+	props      map[string]propRegistration
+	fontFaces  []FontFace
+	namedPages map[string]Page
 }
 
 func newSheetState() *sheetState {

@@ -132,6 +132,8 @@ func TestSupportedSamples(t *testing.T) {
 			sample = "label"
 		case prop == "flex-basis":
 			sample = "auto"
+		case prop == "page":
+			sample = "chapter"
 		case strings.HasPrefix(prop, "break-") || strings.HasPrefix(prop, "page-break-"):
 			sample = "always"
 		}

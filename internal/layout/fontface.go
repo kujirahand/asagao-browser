@@ -83,6 +83,15 @@ func newDocumentFonts(rules []css.FontFace, opt Options) *documentFonts {
 	return f
 }
 
+func (f *documentFonts) face(fonts *text.FontSet, st *css.Style) *text.Face {
+	if f != nil {
+		return fonts.FaceForWith(st.FontFamily, st.Bold(), st.Italic(), func(name string) *text.Face {
+			return f.lookup(name, st.FontWeight, st.FontStyle)
+		})
+	}
+	return fonts.FaceFor(st.FontFamily, st.Bold(), st.Italic())
+}
+
 // lookup selects slant first, then searches the prescribed CSS weight
 // order among fixed-weight faces. The last rule wins in case of a tie.
 func (f *documentFonts) lookup(name string, weight int, style string) *text.Face {

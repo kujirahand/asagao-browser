@@ -118,3 +118,34 @@ func TestPageRuleBracesInStrings(t *testing.T) {
 		t.Fatalf("string brace in @media leaked: rules=%+v page=%+v", rules, page)
 	}
 }
+
+func TestPrintPageNamedCascade(t *testing.T) {
+	doc, err := dom.Parse(strings.NewReader(`<style>
+  @page Appendix, Reports { size: 160pt 120pt; margin-left: 17pt; @top-center { content: "selected" } }
+  @page { size: A4; margin: 13pt; @top-center { content: "base; " counter(page) "/" counter(pages); color: red } }
+  @page Appendix { @top-center { content: "not valid" unknown(); color: blue } }
+  @page Reports { @top-center { content: none } }
+ </style><section style="page: Appendix"><p style="page: inherit">one</p></section><aside style="page: Reports; page: 14px">two</aside>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := ComputeStyles(doc, doc.StylesheetText)
+	a, b := doc.Body.Children[0], doc.Body.Children[1]
+	if c.Style(a).PageName != "Appendix" || c.Style(a.Children[0]).PageName != "Appendix" || c.Style(b).PageName != "Reports" {
+		t.Fatalf("page declarations lost")
+	}
+	p := c.PageRule("Appendix")
+	if p.SizeW != 160 || p.SizeH != 120 || p.Margin != [4]float64{13, 13, 13, 17} {
+		t.Fatalf("named page = %+v", p)
+	}
+	boxes := p.MarginBoxes(2, 3)
+	if len(boxes) != 1 || boxes[0].Text != "selected" || boxes[0].Style.Color.B != 1 {
+		t.Fatalf("named boxes = %+v", boxes)
+	}
+	if b := c.PageRule("Reports").MarginBoxes(3, 3); len(b) != 0 {
+		t.Fatalf("content:none failed: %+v", b)
+	}
+	if b := c.PageRule("appendix").MarginBoxes(1, 3); len(b) != 1 || b[0].Text != "base; 1/3" {
+		t.Fatalf("unnamed boxes = %+v", b)
+	}
+}

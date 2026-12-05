@@ -151,6 +151,8 @@ type Style struct {
 	// end of the box with the following content when the two fit on one page.
 	// PageBreakInsideAvoid keeps the box whole when it fits in one page's
 	// usable height; a taller box may still split.
+	// PageName names the print page type (empty is auto).
+	PageName             string
 	PageBreakBefore      bool
 	PageBreakAfter       bool
 	PageBreakAfterAvoid  bool
@@ -804,6 +806,12 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		if l, ok := gapLength(lv, val); ok {
 			s.ColumnGap = l
 		}
+	case "page":
+		if strings.EqualFold(val, "auto") {
+			s.PageName = ""
+		} else if pageIdentifier(val) {
+			s.PageName = val
+		}
 	case "page-break-before", "break-before":
 		// left and right force a break, same as always; they do not select a
 		// left or right page. auto and avoid cancel a break.
@@ -1205,6 +1213,8 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.RowGap = src.RowGap
 	case "column-gap":
 		s.ColumnGap = src.ColumnGap
+	case "page":
+		s.PageName = src.PageName
 	case "page-break-before":
 		s.PageBreakBefore = src.PageBreakBefore
 	case "page-break-after":
