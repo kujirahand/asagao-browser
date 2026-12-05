@@ -21,6 +21,29 @@ build:
 # WebSocket 有効ビルドの従来のタスク名
 build_websocket: build
 
+# アプリとして使える形にビルド（Issue #405）: macOS は bin/Asagao.app、Linux は bin/asagao ＋アイコンと desktop ファイル、Windows はアイコン埋め込み済みの bin/asagao.exe（例: just build-app v0.1.0）
+build-app version='dev':
+    #!/usr/bin/env sh
+    set -eu
+    mkdir -p bin
+    go build -tags 'novulkan browser asagao_js asagao_websocket' -o bin/ ./cmd/asagao
+    case "$(go env GOOS)" in
+    darwin)
+        sh scripts/make-app-bundle.sh bin/asagao assets/icon/asagao.icns {{version}} bin/Asagao.app
+        echo "built bin/Asagao.app"
+        ;;
+    linux)
+        cp assets/icon/asagao.png assets/linux/asagao.desktop bin/
+        echo "built bin/asagao (with asagao.png / asagao.desktop)"
+        ;;
+    windows)
+        echo "built bin/asagao.exe (icon embedded)"
+        ;;
+    *)
+        echo "built bin/asagao"
+        ;;
+    esac
+
 # アサガオブラウザ本体を JavaScript なしでビルド
 build_nojs:
     mkdir -p bin

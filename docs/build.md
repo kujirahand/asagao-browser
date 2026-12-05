@@ -59,3 +59,9 @@ the page to settle. `-js` (the default) does the opposite.
 The icon design source is `assets/icon/asagao.svg`;
 `scripts/make-icons.py` (Pillow) redraws the same design and writes
 the PNG, ICO and ICNS files.
+
+For a local app build without a full release, `just build-app`
+(optionally with a version, `just build-app v0.1.0`) builds the
+browser into `bin/` in the same app-like shape: `bin/Asagao.app` on
+macOS, `bin/asagao` with the icon and desktop file on Linux, and the
+icon-carrying `bin/asagao.exe` on Windows.
