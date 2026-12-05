@@ -31,6 +31,8 @@ func IsURL(ref string) bool {
 type Sheet struct {
 	Text  string
 	Media []string
+	// BaseDir is the directory of the stylesheet (the document directory for inline sheets).
+	BaseDir string
 }
 
 // MatchesMedia reports whether every media list attached to the
@@ -125,7 +127,7 @@ type importStmt struct {
 // Remote imports and unreadable files are skipped.
 func expandImports(text string, media []string, dir, rootDir string, allowExternal bool, depth int, budget *int) []Sheet {
 	if !strings.Contains(strings.ToLower(text), "@import") {
-		return []Sheet{{Text: text, Media: media}}
+		return []Sheet{{Text: text, Media: media, BaseDir: dir}}
 	}
 	rest, imps := splitImports(text)
 	var out []Sheet
@@ -147,7 +149,7 @@ func expandImports(text string, media []string, dir, rootDir string, allowExtern
 			out = append(out, expandImports(string(data), m, filepath.Dir(p), rootDir, allowExternal, depth+1, budget)...)
 		}
 	}
-	return append(out, Sheet{Text: rest, Media: media})
+	return append(out, Sheet{Text: rest, Media: media, BaseDir: dir})
 }
 
 // splitImports removes the top-level @import statements from text (keeping

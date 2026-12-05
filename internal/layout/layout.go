@@ -99,14 +99,15 @@ type unit struct {
 }
 
 type layouter struct {
-	styles       *css.Computed
-	fonts        *text.FontSet
-	opt          Options
-	prims        []prim
-	units        []unit
-	noUnits      int // >0 while laying out table cell content
-	markers      []*marker
-	insideMarker *marker
+	styles        *css.Computed
+	fonts         *text.FontSet
+	documentFonts *documentFonts
+	opt           Options
+	prims         []prim
+	units         []unit
+	noUnits       int // >0 while laying out table cell content
+	markers       []*marker
+	insideMarker  *marker
 	// pendingID is the id of an empty inline element, waiting for the next
 	// text to attach to.
 	pendingID string
@@ -388,6 +389,11 @@ func (l *layouter) scratch(f func()) {
 
 // face returns the face for st's font-family list and weight.
 func (l *layouter) face(st *css.Style) *text.Face {
+	if l.documentFonts != nil {
+		return l.fonts.FaceForWith(st.FontFamily, st.Bold(), st.Italic(), func(name string) *text.Face {
+			return l.documentFonts.lookup(name, st.FontWeight, st.FontStyle)
+		})
+	}
 	return l.fonts.FaceFor(st.FontFamily, st.Bold(), st.Italic())
 }
 

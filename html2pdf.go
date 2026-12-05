@@ -65,12 +65,12 @@ type Options struct {
 	BaseDir string
 	// AllowExternalFiles permits documents to reference files outside
 	// BaseDir, by absolute path or with "..". By default (false), images,
-	// stylesheets and frame documents can only be read from inside BaseDir.
+	// stylesheets, frame documents and font sources can only be read from inside BaseDir.
 	// Only enable it for documents you trust.
 	AllowExternalFiles bool
-	// FontDirs lists the directories to search for fonts. Only these are
-	// searched; if empty, the operating system's standard font directories
-	// are used.
+	// FontDirs lists the directories to search for installed fonts. If empty,
+	// the operating system's standard font directories are used. Document
+	// @font-face sources are instead resolved against their stylesheet.
 	FontDirs []string
 	// OnFontUse, if non-nil, is called once for each distinct font face
 	// that is resolved during conversion.

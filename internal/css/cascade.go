@@ -17,9 +17,7 @@ type Computed struct {
 	viewport Viewport
 	// Page is the merged unnamed @page rule from the author stylesheets.
 	Page Page
-	// FontFaces are the @font-face rules of the author stylesheets. They
-	// are recorded but not loaded: the engine keeps using its normal font
-	// selection for the family names.
+	// FontFaces are the applicable @font-face rules of the author stylesheets.
 	FontFaces []FontFace
 }
 
@@ -201,7 +199,11 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		if !sh.MatchesMedia(opts.Media) {
 			continue
 		}
+		firstFace := len(st.fontFaces)
 		rules, pg := parseSheetState(stripComments(sh.Text), w, &opts.Media, 1, st, parseCtx{})
+		for j := firstFace; j < len(st.fontFaces); j++ {
+			st.fontFaces[j].BaseDir = sh.BaseDir
+		}
 		for j := range rules {
 			rules[j].sheet = i + 1
 		}

@@ -230,6 +230,17 @@ func loadAllFaces(path string) ([]*Face, error) {
 	return faces, nil
 }
 
+// ParseFileFace parses font bytes that the caller has already read. The path
+// is for font-use reporting only; ParseFileFace does not access the filesystem.
+func ParseFileFace(data []byte, path string) (*Face, error) {
+	f, err := ParseFace(data)
+	if err != nil {
+		return nil, err
+	}
+	f.path = path
+	return f, nil
+}
+
 // ParseFace parses TTF/OTF/TTC data. For collections it prefers a face
 // whose name contains " JP", else the first face. That choice only serves
 // base-font selection; the font index records every face (see loadAllFaces).
