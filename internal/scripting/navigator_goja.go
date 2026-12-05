@@ -3,7 +3,10 @@
 package scripting
 
 import (
+	"context"
+	"net/http"
 	"strings"
+	"time"
 
 	"github.com/dop251/goja"
 )
@@ -61,13 +64,49 @@ func (s *gojaSession) installNavigator() {
 		nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 
 	nav.Set("javaEnabled", func() bool { return false })
+	// sendBeacon queues a fire-and-forget POST (Issue #397). The result
+	// never reaches the script: true only means the request was accepted.
 	nav.Set("sendBeacon", func(call goja.FunctionCall) goja.Value {
-		msg := "navigator.sendBeacon is not supported"
-		if len(call.Arguments) > 0 {
-			msg += ": " + call.Argument(0).String()
+		raw := ""
+		if a := call.Argument(0); !goja.IsUndefined(a) && !goja.IsNull(a) {
+			raw = a.String()
 		}
-		s.log("warn", msg)
-		return vm.ToValue(false)
+		if raw == "" {
+			return vm.ToValue(false)
+		}
+		target, err := resolveXHRURL(s.resolveBaseURL(), raw)
+		if err != nil {
+			return vm.ToValue(false)
+		}
+		body, contentType := s.extractBodyBytes(call.Argument(1))
+		if len(body) > 64*1024 {
+			return vm.ToValue(false)
+		}
+		hdrs := http.Header{}
+		hdrs.Set("User-Agent", s.ua())
+		if contentType != "" {
+			hdrs.Set("Content-Type", contentType)
+		}
+		client := s.getHTTPClient()
+		docURL := s.currentURL()
+		go func() {
+			// Deliberately not tied to s.ctx: a beacon is meant to
+			// outlive the page that queued it.
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			executeCORSRequest(ctx, client, corsFetchRequest{
+				Doc:     docURL,
+				Method:  http.MethodPost,
+				Target:  target,
+				Headers: hdrs,
+				Body:    body,
+				// The Beacon specification sets the request's
+				// credentials mode to "include" (Sol review, #397).
+				Credentialed: true,
+				Credentials:  credentialsModeForFlag(true),
+			})
+		}()
+		return vm.ToValue(true)
 	})
 
 	if clipboardOriginAllowed(s.pageURL) {

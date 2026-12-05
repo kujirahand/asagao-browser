@@ -28,7 +28,7 @@ function absent(label, v){ if (v !== undefined) missing.push(label + "=" + typeo
 // document: every listed member is absent.
 ["readyState","visibilityState","hidden","forms","images","links","scripts","styleSheets"].forEach(function(k){ absent("document."+k, document[k]); });
 // Element / Node: every listed member is absent.
-["outerHTML","children","firstElementChild","lastElementChild","nextElementSibling","previousElementSibling","matches","replaceChild","replaceWith","before","after","getAttributeNames"].forEach(function(k){ absent("el."+k, el[k]); });
+["outerHTML","children","firstElementChild","lastElementChild","nextElementSibling","previousElementSibling","matches","replaceChild","getAttributeNames"].forEach(function(k){ absent("el."+k, el[k]); });
 // URLSearchParams.sort and XMLHttpRequest.upload are absent.
 absent("URLSearchParams.sort", new URLSearchParams().sort);
 absent("xhr.upload", new XMLHttpRequest().upload);
@@ -48,6 +48,17 @@ el.setAttribute("data-foo-bar", "qux");
 if (el.dataset.fooBar !== "qux") works.push("dataset-live-get");
 el.dataset.newProp = "v";
 if (el.getAttribute("data-new-prop") !== "v") works.push("dataset-live-set");
+// ChildNode.before / after / replaceWith were implemented in #397:
+// check them on a detached host so el's children stay untouched.
+var host = document.createElement("div");
+var h1 = document.createElement("i"); var h2 = document.createElement("u");
+host.append(h1, h2);
+h1.after("mid");
+if (host.childNodes.length !== 3 || host.childNodes[1].textContent !== "mid") works.push("after");
+h2.before("pre");
+if (host.childNodes.length !== 4 || host.childNodes[2].textContent !== "pre") works.push("before");
+host.childNodes[2].replaceWith("post");
+if (host.childNodes.length !== 4 || host.childNodes[2].textContent !== "post") works.push("replaceWith");
 if (!el.childNodes || el.childNodes.length !== 2) works.push("childNodes");
 // childNodes / attributes are snapshots: a previously returned
 // array does not change when the element does, a fresh read does.
@@ -57,7 +68,7 @@ el.setAttribute("title", "t");
 if (cn.length !== 2 || el.childNodes.length !== 3) works.push("childNodes-snapshot");
 if (at.length !== 4 || el.attributes.length !== 5) works.push("attributes-snapshot");
 if (el.innerText !== "onetwo") works.push("innerText=" + el.innerText);
-if (navigator.sendBeacon("https://example.com/", "x") !== false) works.push("sendBeacon");
+if (navigator.sendBeacon("https://example.com/", "x") !== true) works.push("sendBeacon");
 missing.join(",") + "|" + works.join(",");
 `, "inventory248")
 	if err != nil {
