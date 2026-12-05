@@ -152,9 +152,8 @@ func TestFramesetMissingFrame(t *testing.T) {
 		t.Skipf("no system font available: %v", err)
 	}
 	doc, _ := dom.Parse(strings.NewReader(`<frameset><frame src="nope.html"></frameset>`))
-	_, err = Layout(doc, css.ComputeStyles(doc, nil), fonts, Options{PageWidth: 400, PageHeight: 300, BaseDir: t.TempDir()})
-	if err == nil {
-		t.Fatal("expected error for unreadable frame")
+	if _, err = Layout(doc, css.ComputeStyles(doc, nil), fonts, Options{PageWidth: 400, PageHeight: 300, BaseDir: t.TempDir()}); err != nil {
+		t.Fatalf("missing frame document should leave the frame empty, got %v", err)
 	}
 }
 
@@ -317,9 +316,8 @@ func TestIframeMissingSrc(t *testing.T) {
 		t.Skipf("no system font available: %v", err)
 	}
 	doc, _ := dom.Parse(strings.NewReader(`<body><iframe src="nope.html"></iframe></body>`))
-	_, err = Layout(doc, css.ComputeStyles(doc, nil), fonts, Options{PageWidth: 400, PageHeight: 300, BaseDir: t.TempDir()})
-	if err == nil {
-		t.Fatal("expected error for unreadable iframe src")
+	if _, err = Layout(doc, css.ComputeStyles(doc, nil), fonts, Options{PageWidth: 400, PageHeight: 300, BaseDir: t.TempDir()}); err != nil {
+		t.Fatalf("missing frame document should leave the frame empty, got %v", err)
 	}
 }
 
@@ -453,5 +451,15 @@ func TestFrameMediaUsesScaledViewport(t *testing.T) {
 	}
 	if got := colorAt(2); got == red {
 		t.Errorf("scale 2 frame text = red, want unstyled (media must not match the scaled viewport)")
+	}
+}
+
+// A frame whose document is missing leaves that frame empty instead of
+// failing the page.
+func TestMissingFrameDocumentIsEmpty(t *testing.T) {
+	n := &dom.Node{Tag: "iframe", Attr: map[string]string{"src": "nope.html?x=1"}}
+	p, err := layoutFrame(n, nil, Options{BaseDir: t.TempDir()}, 1, 100, 100)
+	if err != nil || p != nil {
+		t.Fatalf("layoutFrame = %v, %v; want nil, nil", p, err)
 	}
 }

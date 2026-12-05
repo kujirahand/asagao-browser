@@ -1037,3 +1037,25 @@ func TestDownloadAllRegistersCSSURLsInDocumentOrder(t *testing.T) {
 		t.Errorf("order = %v, want slow.css target (a-bg) before fast.css target (b-bg)", l.order)
 	}
 }
+
+// A relative iframe src must resolve against the page URL, not stay a
+// relative path that layout would open next to the saved local file.
+func TestLoadResolvesRelativeIframe(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/bbs/post.php", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `<p>hello</p><iframe src="play.php?id=1"></iframe>`)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	doc, err := Load(srv.URL + "/bbs/post.php?id=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Cleanup()
+	b, _ := os.ReadFile(doc.Path)
+	want := srv.URL + "/bbs/play.php?id=1"
+	if !strings.Contains(string(b), want) {
+		t.Errorf("iframe src not resolved to %s: %s", want, b)
+	}
+}

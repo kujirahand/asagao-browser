@@ -11,6 +11,7 @@ import (
 
 	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/warn"
 )
 
 // layoutErr lays out src and returns the pages and error.
@@ -85,11 +86,18 @@ func TestFrameConfinement(t *testing.T) {
 	base, frame, _ := outsideFixture(t)
 	for _, src := range []string{frame, "../secret.html"} {
 		doc := fmt.Sprintf(`<iframe src="%s" width="200" height="100"></iframe>`, src)
-		if _, err := layoutErr(t, doc, Options{BaseDir: base}); err == nil {
-			t.Errorf("iframe src %q outside BaseDir was read by default", src)
+		// A refused frame is left empty (with a warning), not an error.
+		w := &warn.Collector{}
+		pages, err := layoutErr(t, doc, Options{BaseDir: base, Warn: w})
+		if err != nil || hasText(pages, "secret") {
+			t.Errorf("iframe src %q outside BaseDir was read by default (err=%v)", src, err)
 		}
-		if _, err := layoutErr(t, doc, Options{BaseDir: base, AllowExternalFiles: true}); err != nil {
-			t.Errorf("iframe src %q with AllowExternalFiles: %v", src, err)
+		if len(w.Sorted()) == 0 {
+			t.Errorf("iframe src %q: no warning for the refused frame", src)
+		}
+		pages, err = layoutErr(t, doc, Options{BaseDir: base, AllowExternalFiles: true})
+		if err != nil || !hasText(pages, "secret") {
+			t.Errorf("iframe src %q with AllowExternalFiles: err=%v", src, err)
 		}
 	}
 }
