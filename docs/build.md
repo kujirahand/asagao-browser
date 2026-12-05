@@ -35,3 +35,27 @@ tag. Without it, the command still works but renders the HTML as it is
 (`JS: disabled` is printed to stderr, or `JS: enabled` when enabled).
 With `-nojs`, even a build with JavaScript skips scripts and the wait for
 the page to settle. `-js` (the default) does the opposite.
+
+## Release packaging: icon and app bundle
+
+`scripts/build-release.sh` packages the browser build app-like:
+
+- Windows: the icon is embedded in the executable. The resources are
+  the `.syso` files in `cmd/asagao`, generated from
+  `assets/icon/asagao.ico` with the `rsrc` tool
+  (`rsrc -ico assets/icon/asagao.ico -o cmd/asagao/resource_windows_amd64.syso -arch amd64`,
+  and the same with `-arch arm64` for the arm64 file). Regenerate them
+  whenever the icon changes.
+- macOS: the archive also contains `Asagao.app`, assembled by
+  `scripts/make-app-bundle.sh` (the binary, `assets/icon/asagao.icns`
+  and a generated `Info.plist`). `scripts/install.sh` installs it into
+  `~/Applications` in addition to the command-line binary.
+- Linux: the archive contains `assets/icon/asagao.png` and
+  `assets/linux/asagao.desktop`; `scripts/install.sh` installs them
+  under `~/.local/share` (the icon in `icons/hicolor/512x512/apps`,
+  the entry in `applications`, with `Exec` pointing at the installed
+  binary).
+
+The icon design source is `assets/icon/asagao.svg`;
+`scripts/make-icons.py` (Pillow) redraws the same design and writes
+the PNG, ICO and ICNS files.

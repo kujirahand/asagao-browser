@@ -20,7 +20,6 @@ func TestRoute(t *testing.T) {
 		act  action
 		rest []string
 	}{
-		{nil, actNoArgs, nil},
 		{[]string{"help"}, actHelp, nil},
 		{[]string{"-h"}, actHelp, nil},
 		{[]string{"--help"}, actHelp, nil},
@@ -55,6 +54,46 @@ func TestRoute(t *testing.T) {
 	}
 }
 
+func TestRouteNoArgs(t *testing.T) {
+	old := prog
+	defer func() { prog = old }()
+
+	// The browser command opens the window on the start page.
+	prog = "asagao"
+	got := route(nil)
+	if got.act != actBrowser {
+		t.Fatalf("asagao route(nil).act = %v, want %v", got.act, actBrowser)
+	}
+	if got.args == nil || len(got.args) != 0 {
+		t.Fatalf("asagao route(nil).args = %q, want an empty slice", got.args)
+	}
+
+	// The command-line-only gao build keeps the usage message.
+	prog = "gao"
+	got = route(nil)
+	if got.act != actNoArgs {
+		t.Fatalf("gao route(nil).act = %v, want %v", got.act, actNoArgs)
+	}
+}
+
+func TestUsageTextNoArgsLine(t *testing.T) {
+	old := prog
+	defer func() { prog = old }()
+
+	prog = "asagao"
+	if text := usageText(); !strings.Contains(text, "asagao (no arguments)") {
+		t.Errorf("asagao usage lacks the no-arguments line:\n%s", text)
+	}
+	prog = "gao"
+	text := usageText()
+	if strings.Contains(text, "(no arguments)") {
+		t.Errorf("gao usage must not promise a window:\n%s", text)
+	}
+	if !strings.Contains(text, "usage: gao") {
+		t.Errorf("gao usage lacks its own name:\n%s", text)
+	}
+}
+
 func TestRunUsageAndVersion(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := run([]string{"help"}, &out, &errb); code != 0 || !strings.Contains(out.String(), "usage: asagao") || errb.Len() != 0 {
@@ -62,9 +101,17 @@ func TestRunUsageAndVersion(t *testing.T) {
 	}
 	out.Reset()
 	errb.Reset()
-	if code := run(nil, &out, &errb); code != 2 || !strings.Contains(errb.String(), "usage: asagao") || out.Len() != 0 {
-		t.Errorf("no args: code=%d out=%q err=%q", code, out.String(), errb.String())
-	}
+	// No arguments print the usage only for the gao build; the asagao
+	// build opens the browser window instead (see TestRouteNoArgs),
+	// which run() cannot do in a test.
+	func() {
+		old := prog
+		defer func() { prog = old }()
+		prog = "gao"
+		if code := run(nil, &out, &errb); code != 2 || !strings.Contains(errb.String(), "usage: gao") || out.Len() != 0 {
+			t.Errorf("gao no args: code=%d out=%q err=%q", code, out.String(), errb.String())
+		}
+	}()
 	out.Reset()
 	errb.Reset()
 	if code := run([]string{"bogus"}, &out, &errb); code != 2 || !strings.Contains(errb.String(), "unknown command") {

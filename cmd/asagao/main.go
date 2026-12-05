@@ -8,7 +8,10 @@
 //	asagao run [flags] script.js       drive the browser from a script
 //	asagao serve [flags]               serve the WebDriver protocol
 //
-// "asagao URL|file" is a shortcut for "asagao browser URL|file".
+// "asagao URL|file" is a shortcut for "asagao browser URL|file", and
+// plain "asagao" with no arguments opens the browser window on the start
+// page. The `gao` build has no window to open, so it prints the usage
+// and exits with code 2 when called without arguments.
 //
 // Build with -tags 'novulkan browser asagao_js' for the full command. Without
 // the browser tag "asagao browser" reports that it is not included; without
@@ -71,7 +74,7 @@ type action int
 
 const (
 	actHelp    action = iota // explicit help: usage on stdout, exit 0
-	actNoArgs                // no arguments: usage on stderr, exit 2
+	actNoArgs                // no arguments to the gao build: usage on stderr, exit 2
 	actVersion               // print the version
 	actLint                  // asagao lint ...
 	actQuery                 // asagao query ...
@@ -102,16 +105,23 @@ commands:
 
 shortcut:
   asagao URL|file          same as: asagao browser URL|file
+  asagao (no arguments)    open the browser window with the start page
 
 run "asagao render -h", "asagao lint -h", "asagao query -h", "asagao run -h" or "asagao serve -h" for the flags of a command.
 `
+
+// noArgsUsageLine is the usage line that only applies to the browser
+// command: the gao build prints the usage instead of opening a window
+// when called without arguments, so usageText removes the line for it.
+const noArgsUsageLine = "  asagao (no arguments)    open the browser window with the start page\n"
 
 // usageText is the usage template with the command name of this binary.
 func usageText() string {
 	if prog == "asagao" {
 		return usageTemplate
 	}
-	return strings.ReplaceAll(usageTemplate, "asagao", prog)
+	text := strings.Replace(usageTemplate, noArgsUsageLine, "", 1)
+	return strings.ReplaceAll(text, "asagao", prog)
 }
 
 func main() {
@@ -133,6 +143,12 @@ func main() {
 // only to recognise the shortcut "asagao file".
 func route(args []string) routed {
 	if len(args) == 0 {
+		// Plain "asagao" opens the browser window on the start page
+		// (Issue #405). The gao build is command-line only, so it
+		// keeps the usage message.
+		if prog == "asagao" {
+			return routed{act: actBrowser, args: []string{}}
+		}
 		return routed{act: actNoArgs}
 	}
 	switch first := args[0]; first {

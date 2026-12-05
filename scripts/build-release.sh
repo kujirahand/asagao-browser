@@ -11,6 +11,10 @@
 #   The release workflow runs the gao mode once and the browser mode once
 #   per platform on native runners, because the browser build is a CGO
 #   GUI binary and cannot be cross-compiled.
+#   Browser archives are packaged app-like (Issue #405): the Windows
+#   binary carries an embedded icon (the .syso resources in cmd/asagao),
+#   the macOS archive also contains Asagao.app, and the Linux archive
+#   contains the icon and asagao.desktop.
 set -eu
 
 version="${1:-dev}"
@@ -96,6 +100,19 @@ CGO_ENABLED=1 go build -trimpath \
 	-ldflags "-s -w -X main.version=$version" \
 	-o "$stage/asagao$bext" ./cmd/asagao
 cp README.md README-ja.md LICENSE "$stage/"
+# App-like packaging (Issue #405). The Windows binary needs nothing
+# extra: its icon is embedded at build time from the .syso resources
+# in cmd/asagao. macOS gets an Asagao.app bundle next to the plain
+# binary, and Linux gets the icon and a desktop entry that
+# install.sh places under ~/.local/share.
+case "$hostos" in
+darwin)
+	sh scripts/make-app-bundle.sh "$stage/asagao" assets/icon/asagao.icns "$version" "$stage/Asagao.app"
+	;;
+linux)
+	cp assets/icon/asagao.png assets/linux/asagao.desktop "$stage/"
+	;;
+esac
 if [ "$hostos" = windows ]; then
 	pack_zip "$stage" "$dist/$bname.zip"
 else
