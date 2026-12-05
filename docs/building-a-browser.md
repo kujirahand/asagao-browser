@@ -278,3 +278,32 @@ Throughout, Muse (the coordinating agent) wrote the delegation briefs, verified 
 | Menu locale switching (ja/en) | Muse itself | Implementation, tests (mutations checked), both locales verified in the viewer |
 | Flexbox layout (Issue #98) | Muse itself (plan by Claude Opus) | CSS properties, row/wrap/justify/align, column, pagination units, tests (mutations checked), the wiki page verified |
 | `@media` and `var()` (Issue #99) | Muse itself (plan by Claude Opus) | Query evaluation and environment wiring, custom properties and substitution, the range syntax, `:root` and the html-rooted cascade, tests (mutations checked) |
+
+## 17. The wall of the ten famous sites — an AI browser was not easy to build (recorded 2026-12-05)
+
+With the Issue #2 plan finished and Selenium in place, we reset the goal to "being able to access famous Japanese websites without problems" (Issue #346). The criteria were five: the page displays (no blank page, no crash), the layout is not badly broken, it scrolls, links can be clicked to navigate, and images display. But when we actually opened the ten sites one by one, the results were harsh.
+
+The developer's (kujirahand's) words, kept as they were (translated from Japanese):
+
+> After all this effort, most of Japan's famous sites are either unusable or need fixing! This is bad! Just learning that you cannot easily build a browser with AI is something, though.
+
+Exactly so: at this point the tally was only one site rated displayable, with the other nine needing fixes or unusable. Famous sites stand on years of accumulated browser compatibility, enormous amounts of JavaScript, and bot countermeasures. Coming at them with a home-grown layout engine and a home-grown JavaScript runtime, what is missing shows up in a different shape on every site. On Rakuten Ichiba we had to fill in one missing DOM API after another that jQuery needs before even reaching the starting line; on NHK News the pages could not even be fetched, returning 403 before any content; on Amazon.co.jp bot countermeasures returned an empty response. The clearest finding of this experiment was that the assumption "have an AI build it and a browser is easy" collapsed. A browser is not easy to build. That said, each reason a page fails now has a concrete name, and that is where the next improvements begin.
+
+### Snapshot of Issue #346 (as of 2026-12-05)
+
+The reference-site list from the body of Issue #346, copied here as the record of this point in time (statuses exactly as the issue's table states them; tally: 1 displayable / 5 needs fixing / 4 unusable).
+
+| # | Site | URL | Status (as of 2026-12-05) |
+|---:|---|---|---|
+| 1 | Wikipedia (Japanese) | https://ja.wikipedia.org/ | Displayable (#351–#354 and #356 resolved, #355 was not a bug, #358 continues as an improvement) |
+| 2 | NHK News | https://www3.nhk.or.jp/news/ | Needs fixing (displayable via the home IP) |
+| 3 | Yahoo! JAPAN | https://www.yahoo.co.jp/ | Needs fixing (#372–#374) |
+| 4 | Rakuten Ichiba | https://www.rakuten.co.jp/ | Unusable (#404) |
+| 5 | Kakaku.com | https://kakaku.com/ | Needs fixing (#380, #381) |
+| 6 | Tabelog | https://tabelog.com/ | Needs fixing (#386, #387) |
+| 7 | Cookpad | https://cookpad.com/jp | Needs fixing (#389–#391) |
+| 8 | Amazon.co.jp | https://www.amazon.co.jp/ | Unusable (empty 202 response due to bot countermeasures) |
+| 9 | Mercari | https://jp.mercari.com/ | Unusable (#396) |
+| 10 | pixiv | https://www.pixiv.net/ | Unusable (#397) |
+
+The approach, as set out in Issue #346, is to open and check one site at a time, split each problem into its own issue by cause, and link it from that issue. The goal is met when all ten sites are rated displayable.
