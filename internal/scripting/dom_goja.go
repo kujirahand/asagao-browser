@@ -541,6 +541,98 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			return child
 		})
 		o.Set("remove", func() { detach(b, n) })
+		// ChildNode.before / after / replaceWith (Issue #397): arguments
+		// are nodes or strings (turned into text nodes). The node
+		// itself is skipped if passed.
+		childNodeArgs := func(args []goja.Value, includeSelf bool) []*dom.Node {
+			out := make([]*dom.Node, 0, len(args))
+			for _, arg := range args {
+				var child *dom.Node
+				if obj, ok := arg.(*goja.Object); ok {
+					child = nodes[obj]
+				}
+				if child == nil {
+					child = &dom.Node{Text: arg.String()}
+				}
+				if includeSelf || child != n {
+					out = append(out, child)
+				}
+			}
+			return out
+		}
+		o.Set("before", func(args ...goja.Value) {
+			parent := n.Parent
+			if parent == nil {
+				return
+			}
+			for _, child := range childNodeArgs(args, false) {
+				insertChild(parent, child, n)
+			}
+		})
+		o.Set("after", func(args ...goja.Value) {
+			parent := n.Parent
+			if parent == nil {
+				return
+			}
+			list := childNodeArgs(args, false)
+			// The reference is the first following sibling that is not
+			// itself being moved, so the inserted nodes keep their order.
+			var ref *dom.Node
+			seen := false
+			for _, c := range parent.Children {
+				if c == n {
+					seen = true
+					continue
+				}
+				if seen && !slices.Contains(list, c) {
+					ref = c
+					break
+				}
+			}
+			for _, child := range list {
+				insertChild(parent, child, ref)
+			}
+		})
+		o.Set("replaceWith", func(args ...goja.Value) {
+			parent := n.Parent
+			if parent == nil {
+				return
+			}
+			// Unlike before/after, replaceWith keeps the node itself
+			// when it appears among the arguments: nodes listed before
+			// it go before it, nodes listed after it go after it, and
+			// the node is only detached when it is not listed at all
+			// (Sol review, Issue #397).
+			list := childNodeArgs(args, true)
+			containsSelf := slices.Contains(list, n)
+			var ref *dom.Node
+			seen := false
+			for _, c := range parent.Children {
+				if c == n {
+					seen = true
+					continue
+				}
+				if seen && !slices.Contains(list, c) {
+					ref = c
+					break
+				}
+			}
+			afterSelf := false
+			for _, child := range list {
+				if child == n {
+					afterSelf = true
+					continue
+				}
+				if afterSelf {
+					insertChild(parent, child, ref)
+				} else {
+					insertChild(parent, child, n)
+				}
+			}
+			if !containsSelf {
+				detach(b, n)
+			}
+		})
 		o.Set("contains", func(value goja.Value) bool {
 			obj, _ := value.(*goja.Object)
 			return connectedTo(nodes[obj], n)

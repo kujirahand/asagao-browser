@@ -202,7 +202,7 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 | Object / API | Current status / missing behavior |
 |---|---|
 | `queueMicrotask` | Implemented with a session-owned queue drained at the end of each job and each initial script. Unlike in browsers, its callbacks are not interleaved with native `Promise` reactions in enqueue order: the reactions a script queued run first (inside goja), then the queued microtasks run, and a reaction queued by a microtask runs when that microtask returns, before the next queued microtask; each queue is FIFO. The queue deliberately does not build on `Promise`, whose species constructor a page can replace with a polyfill (Issue #365). |
-| `BroadcastChannel`, `MessageChannel`, `MessagePort` | Cross-context messaging is not implemented. |
+| `BroadcastChannel` | Cross-context messaging is not implemented. |
 | Window manipulation functions | `open()`, `close()`, `postMessage()`, `print()`, `scrollTo()`, `scrollBy()`, `focus()`, `blur()` are not implemented. (`alert()`, `confirm()` and `prompt()` are implemented: the browser window shows a modal dialog; headless hosts log `alert()` and answer `confirm()` with `false` and `prompt()` with `null`.) |
 
 ### Storage and caching
@@ -262,8 +262,9 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 
 - **`document`**: `readyState`, `visibilityState`, `hidden`, `forms`, `images`, `links`, `scripts`, `styleSheets`
 - **Implemented with differences**: `document.write()` / `writeln()` append the parsed markup to the end of the body (scripts run after parsing, so there is no parser insertion point); the document is not cleared and scripts inside the written markup do not run.
-- **`Element` / `Node`**: `outerHTML`, `children`, `firstElementChild`, `lastElementChild`, `nextElementSibling`, `previousElementSibling`, `matches()`, `replaceChild()`, `replaceWith()`, `before()`, `after()`, `getAttributeNames()`
-- **`navigator`**: `sendBeacon()` (logs a warning only and returns `false`)
+- **Implemented with differences**: `MessageChannel` / `MessagePort` work only within the same script context: data is passed by reference (no structured clone), the transfer list is ignored, and `ports` on the event is always empty. A port starts delivering on `start()`, an `onmessage` assignment, or a `message` listener; delivery runs from the microtask queue.
+- **`Element` / `Node`**: `outerHTML`, `children`, `firstElementChild`, `lastElementChild`, `nextElementSibling`, `previousElementSibling`, `matches()`, `replaceChild()`, `getAttributeNames()`
+- **`navigator`**: `sendBeacon()` is implemented as a fire-and-forget POST (http/https only, body up to 64 KiB, credentials mode `include` as in the Beacon specification); it returns `true` once the request is accepted, and the outcome is never reported to the script
 - **`URLSearchParams`**: `sort()` (`append()`, `delete()`, `set()`, `entries()`, `keys()`, `values()`, `forEach()` and `[Symbol.iterator]` are implemented)
 - **`XMLHttpRequest`**: `"arraybuffer"`, `"blob"`, and `"document"` for `responseType`, `responseXML` (always `null`), `upload`
 

@@ -325,6 +325,7 @@ func (s *gojaSession) install() {
 	s.installCrypto()
 	s.installURL()
 	s.installScheduling()
+	s.installMessageChannel()
 	s.installMutationObserver()
 	s.installIntersectionObserver()
 

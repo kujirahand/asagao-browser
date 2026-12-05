@@ -90,6 +90,37 @@ bad.join(",");
 	}
 }
 
+// TestReplaceWithSelf checks the ChildNode.replaceWith corner cases
+// found in the Sol review of Issue #397: passing the node itself must
+// keep it in place, with the other arguments arranged around it.
+func TestReplaceWithSelf(t *testing.T) {
+	log, _ := collectLog()
+	doc := parseDoc(t, `<div id="host"><p id="x">X</p><p id="tail">T</p></div>`)
+	s := NewSession(doc, nil, nil, log)
+	defer s.Close()
+	s.Run(nil)
+	got, _, err := s.Eval(`
+var bad = [];
+var host = document.getElementById("host");
+var x = document.getElementById("x");
+x.replaceWith(x);
+if (x.parentNode !== host || host.childNodes.length !== 2) bad.push("self only");
+var a = document.createElement("a"); a.textContent = "A";
+var b = document.createElement("b"); b.textContent = "B";
+x.replaceWith(a, x, b);
+if (host.textContent !== "AXBT") bad.push("around self: " + host.textContent);
+x.replaceWith("gone");
+if (host.textContent !== "AgoneBT" || x.parentNode !== null) bad.push("plain replace: " + host.textContent);
+bad.join(",");
+`, "replacewithself")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "" {
+		t.Errorf("replaceWith failures: %s", got)
+	}
+}
+
 func TestDocumentWrite(t *testing.T) {
 	log, _ := collectLog()
 	doc := parseDoc(t, `<p>orig</p>`)
