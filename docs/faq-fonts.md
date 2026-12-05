@@ -18,7 +18,9 @@ If no Japanese font is installed, Asagao falls back to a Latin font and still
 starts, so English pages display, but Japanese text is drawn as missing glyphs
 (tofu). To display Japanese, install a Japanese font such as Noto Sans CJK or
 IPAex. The user font folders `~/.local/share/fonts` and `~/.fonts` are searched
-too.
+too. When any page shown in the browser contained a character the font could
+not draw, the browser prints a notice to standard error after the window
+closes.
 
 ## Configure browser fonts
 

@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -462,14 +463,27 @@ func Run(args []string, kiosk bool) error {
 	go func() {
 		w := new(app.Window)
 		w.Option(app.Title(first.loc), app.Size(unit.Dp(900), unit.Dp(700)))
-		if err := run(w, first, storage, kiosk); err != nil {
-			fmt.Fprintln(os.Stderr, err)
+		runErr := run(w, first, storage, kiosk)
+		reportMissingGlyphs(os.Stderr, renderer.MissingGlyphs())
+		if runErr != nil {
+			fmt.Fprintln(os.Stderr, runErr)
 			os.Exit(1)
 		}
 		os.Exit(0)
 	}()
 	app.Main()
 	return nil
+}
+
+// reportMissingGlyphs prints one notice to w when the session showed
+// characters the fonts could not draw (missing glyphs, shown as
+// tofu). It runs once, after the window has closed, so it never
+// disturbs browsing, and it does not change the exit code (Issue #434).
+func reportMissingGlyphs(w io.Writer, missing bool) {
+	if !missing {
+		return
+	}
+	fmt.Fprintln(w, "asagao: some characters could not be displayed and were shown as tofu (the font has no glyph for them)")
 }
 
 // scriptNavReq is a navigation requested by a page script.

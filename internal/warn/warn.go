@@ -32,6 +32,22 @@ func (c *Collector) Add(kind, key, message string) {
 	v.Count++
 	c.entries[k] = v
 }
+
+// Has reports whether any warning of the given kind was added.
+func (c *Collector) Has(kind string) bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k := range c.entries {
+		if k[0] == kind {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *Collector) Sorted() []Warning {
 	if c == nil {
 		return nil
