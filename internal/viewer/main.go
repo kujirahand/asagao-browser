@@ -125,6 +125,11 @@ type loadedPage struct {
 	err        error
 
 	consoleLogs *consoleLog
+
+	// Deferred images (Issue #358): fetchDeferred downloads one
+	// deferred <img loading=lazy> on demand; nil for non-web pages.
+	deferred      []string
+	fetchDeferred func(string) (string, error)
 }
 
 // loadLocation loads loc (an http/https URL or a file path) into a
@@ -243,6 +248,10 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 			r = *opt.req
 		}
 		r.Cache = opt.mode
+		// The viewer defers <img loading=lazy> and fetches each one
+		// when scrolling nears it (Issue #358). The render/PDF paths
+		// keep the eager default, so their output is unchanged.
+		r.LazyImages = true
 		nd, err := loader.Load(context.Background(), r)
 		if err != nil {
 			lp.err = err
@@ -261,6 +270,8 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 		lp.source = nd.Source
 		lp.hasSource = nd.Source != ""
 		lp.cleanup = nd.Cleanup
+		lp.deferred = nd.Deferred
+		lp.fetchDeferred = nd.FetchDeferred
 		for _, f := range nd.Failed {
 			fmt.Printf("RESOURCE FAILED %s\n", f)
 		}
@@ -575,6 +586,9 @@ type browserState struct {
 	navGuard navLoopGuard
 	refresh  *scheduledRefresh
 
+	// lazy は、このページの遅延画像の追跡状態 (Issue #358)。
+	lazy *lazyTracker
+
 	// タブ単位の表示状態 (Issue #399)。
 	// storage は、このタブのページが使う Web Storage。sessionStorage は
 	// タブごと、localStorage はオリジンごとに共有する。
@@ -710,6 +724,11 @@ func (st *browserState) apply(lp loadedPage) {
 		st.page.cleanup()
 	}
 	st.page = lp
+	if lp.parsed != nil {
+		st.lazy = newLazyTracker(lp.parsed.Doc, lp.fetchDeferred)
+	} else {
+		st.lazy = nil
+	}
 	st.armMetaRefresh(time.Now())
 	st.buttonFlashNode = nil
 	st.press = nil // a press never carries over to another document
@@ -1181,6 +1200,11 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store) error 
 					if st.page.parsed == nil {
 						break
 					}
+					// Exports show the whole page, so fetch every
+					// deferred image first (Issue #358).
+					if format != "txt" {
+						st.fetchAllLazy()
+					}
 					dir, err := savePage(st.page.parsed, format)
 					if err != nil {
 						fmt.Printf("SAVE ERROR %v\n", err)
@@ -1261,6 +1285,9 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store) error 
 			viewH := fullSize.Y - barPx - padPx
 			// ウィンドウの大きさでページを組み直す (Issue #347)。
 			st.syncViewport(gtx, viewportFor(winW, viewH, gtx.Metric.PxPerDp), &st.scroll.Position)
+			// 遅延画像: 着いた分を反映し、表示範囲に近づいた分を取得する (Issue #358)。
+			st.pollLazyResults()
+			st.startDueLazy(st.scroll.Position, winW, viewH)
 			doc := st.page.doc
 			if doc == nil {
 				// 最初のページがまだ無いタブ（読み込み中か、読み込みに

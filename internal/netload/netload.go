@@ -71,8 +71,45 @@ type Document struct {
 	// response (200 for a normal load, 4xx for an error page that was
 	// rendered anyway; see Load). It is 0 for non-HTTP loads.
 	StatusCode int
+	// Deferred lists the absolute URLs of the images whose download
+	// was deferred because the load used Request.LazyImages, in
+	// document order, without duplicates.
+	Deferred []string
+	// fetchDeferred performs an on-demand deferred download; set by
+	// Load for loads that deferred at least one image.
+	fetchDeferred func(abs string) (string, error)
 	// Cleanup removes the temporary directory.
 	Cleanup func()
+}
+
+// FetchDeferred downloads one deferred image (an absolute URL from
+// Deferred) into the document's directory and returns its local file
+// name. It is safe for concurrent use and idempotent: a URL already
+// downloaded returns its name without another request.
+func (d *Document) FetchDeferred(abs string) (string, error) {
+	if d.fetchDeferred == nil {
+		return "", fmt.Errorf("netload: deferred image fetching is unavailable")
+	}
+	return d.fetchDeferred(abs)
+}
+
+// lazyPlaceholderName is the local file a deferred image's src points
+// at until the viewer fetches the real image. The file is a 1x1
+// transparent PNG; an <img> with width/height attributes still gets
+// its reserved box from those attributes, and an image without them
+// is re-laid out at its real size once fetched (Issue #358).
+const lazyPlaceholderName = "asagao-lazy.png"
+
+var lazyPlaceholderPNG = []byte{
+	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+	0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+	0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+	0x08, 0x04, 0x00, 0x00, 0x00, 0xb5, 0x1c, 0x0c,
+	0x02, 0x00, 0x00, 0x00, 0x0b, 0x49, 0x44, 0x41,
+	0x54, 0x78, 0xda, 0x63, 0x64, 0x60, 0x60, 0x00,
+	0x00, 0x00, 0x06, 0x00, 0x02, 0x30, 0x81, 0xd0,
+	0x2f, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
+	0x44, 0xae, 0x42, 0x60, 0x82,
 }
 
 // CacheMode says how a load treats the HTTP cache. It applies to every
@@ -112,6 +149,11 @@ type Request struct {
 	// string means the Loader's UserAgent, which itself falls back to
 	// scripting.DefaultUserAgent (Issue #393).
 	UserAgent string
+	// LazyImages defers <img loading="lazy"> downloads (Issue #358):
+	// they are not fetched during Load; the viewer fetches them on
+	// demand through Document.FetchDeferred. The zero value keeps the
+	// eager behaviour the render/PDF paths rely on.
+	LazyImages bool
 }
 
 // Loader loads pages with an injectable HTTP client.
@@ -355,10 +397,16 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &localizer{client: c, ctx: ctx, mode: req.Cache, userAgent: req.UserAgent, base: base, dir: dir, names: map[string]string{}}
+	l := &localizer{client: c, ctx: ctx, mode: req.Cache, userAgent: req.UserAgent, base: base, dir: dir, names: map[string]string{}, lazy: req.LazyImages, deferredSet: map[string]bool{}}
 	l.docBase = findDocBase(root, base)
 	l.collect(root)
 	l.downloadAll()
+	if len(l.deferred) > 0 {
+		if err := os.WriteFile(filepath.Join(dir, lazyPlaceholderName), lazyPlaceholderPNG, 0o644); err != nil {
+			os.RemoveAll(dir)
+			return nil, err
+		}
+	}
 	l.rewrite(root)
 
 	index := filepath.Join(dir, "index.html")
@@ -376,7 +424,7 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 		os.RemoveAll(dir)
 		return nil, err
 	}
-	return &Document{
+	doc := &Document{
 		Path:       index,
 		Base:       base,
 		DocBase:    l.docBase,
@@ -384,8 +432,31 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 		Source:     rawSource,
 		Failed:     l.failed,
 		StatusCode: status,
+		Deferred:   l.deferred,
 		Cleanup:    func() { os.RemoveAll(dir) },
-	}, nil
+	}
+	if len(l.deferred) > 0 {
+		var mu sync.Mutex
+		done := map[string]string{}
+		doc.fetchDeferred = func(abs string) (string, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if name := done[abs]; name != "" {
+				return name, nil
+			}
+			body, _, _, err := fetchRaw(ctx, c, abs, req.Cache, req.UserAgent, maxResBytes)
+			if err != nil {
+				return "", err
+			}
+			name := fileName(abs)
+			if err := os.WriteFile(filepath.Join(dir, name), body, 0o644); err != nil {
+				return "", err
+			}
+			done[abs] = name
+			return name, nil
+		}
+	}
+	return doc, nil
 }
 
 // localizer gathers subresource URLs, downloads them in parallel and
@@ -405,11 +476,16 @@ type localizer struct {
 	order   []string          // registered URLs in document order
 	failed  []string
 
-	cssNodes []*html.Node // <style> elements whose text needs url() rewriting
-	cssLinks []*html.Node // <link rel=stylesheet> elements to inline
-	imgNodes []*html.Node // <img> elements with a remote src
-	jsNodes  []*html.Node // <script src> elements with a remote src
-	cssText  map[*html.Node]fetchedCSS
+	cssNodes  []*html.Node // <style> elements whose text needs url() rewriting
+	cssLinks  []*html.Node // <link rel=stylesheet> elements to inline
+	imgNodes  []*html.Node // <img> elements with a remote src
+	lazyNodes []*html.Node // <img loading=lazy> elements deferred (lazy mode only)
+	jsNodes   []*html.Node // <script src> elements with a remote src
+	cssText   map[*html.Node]fetchedCSS
+
+	lazy        bool // defer <img loading=lazy> instead of downloading (Issue #358)
+	deferred    []string
+	deferredSet map[string]bool
 }
 
 // fetchedCSS is a downloaded stylesheet plus the final URL it came
@@ -501,6 +577,16 @@ func (l *localizer) collect(root *html.Node) {
 			switch n.Data {
 			case "img":
 				if src, ok := attr(n, "src"); ok {
+					if loading, _ := attr(n, "loading"); l.lazy && strings.EqualFold(strings.TrimSpace(loading), "lazy") {
+						if abs, ok := l.resolve(src); ok {
+							l.lazyNodes = append(l.lazyNodes, n)
+							if !l.deferredSet[abs] {
+								l.deferredSet[abs] = true
+								l.deferred = append(l.deferred, abs)
+							}
+						}
+						break
+					}
 					if abs, ok := l.resolve(src); ok {
 						l.register(abs)
 						l.imgNodes = append(l.imgNodes, n)
@@ -727,6 +813,15 @@ func (l *localizer) downloadAll() {
 // attributes point at local files, linked stylesheets become inline <style>
 // elements, and CSS url() targets are rewritten.
 func (l *localizer) rewrite(root *html.Node) {
+	for _, n := range l.lazyNodes {
+		src, _ := attr(n, "src")
+		abs, ok := l.resolve(src)
+		if !ok || !l.deferredSet[abs] {
+			continue
+		}
+		setAttr(n, "src", lazyPlaceholderName)
+		setAttr(n, "data-asagao-lazy-src", abs)
+	}
 	for _, n := range append(append([]*html.Node{}, l.imgNodes...), l.jsNodes...) {
 		src, _ := attr(n, "src")
 		abs, ok := l.resolve(src)
