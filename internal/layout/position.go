@@ -494,6 +494,42 @@ func (l *layouter) shiftPrims(start int, dx, dy float64) {
 }
 
 // shiftPrimRange is shiftPrims over the primitive range [start, end).
+// primClip is a clip rectangle in flow coordinates, stamped on
+// the primitives an overflow box clips (Issue #384).
+type primClip struct{ x, y, w, h float64 }
+
+// intersectPrimClip returns the overlap of two clip rectangles
+// (possibly empty).
+func intersectPrimClip(a, b *primClip) *primClip {
+	x := max(a.x, b.x)
+	y := max(a.y, b.y)
+	return &primClip{x: x, y: y,
+		w: max(min(a.x+a.w, b.x+b.w)-x, 0),
+		h: max(min(a.y+a.h, b.y+b.h)-y, 0)}
+}
+
+// stampClip assigns clip c to the primitives in [start, end),
+// intersecting with any clip already present (nested overflow
+// boxes). Primitives of fixed-position subtrees are skipped: their
+// containing block lies outside the box, so the box does not clip
+// them. Primitives positioned against an outside containing block
+// never fall in the range: they are flushed when that block closes.
+func (l *layouter) stampClip(start, end int, c *primClip, box *dom.Node) {
+	for i := start; i < end && i < len(l.prims); i++ {
+		p := &l.prims[i]
+		if l.primIsFixed(p) || p.from == box {
+			// Fixed subtrees escape the box; the box's own
+			// primitives (its list marker, say) are not content.
+			continue
+		}
+		if p.clip == nil {
+			p.clip = c
+		} else {
+			p.clip = intersectPrimClip(p.clip, c)
+		}
+	}
+}
+
 func (l *layouter) shiftPrimRange(start, end int, dx, dy float64) {
 	for i := start; i < end && i < len(l.prims); i++ {
 		p := &l.prims[i]
@@ -506,6 +542,14 @@ func (l *layouter) shiftPrimRange(start, end int, dx, dy float64) {
 		if p.kind == pGradient {
 			p.gx += dx
 			p.gy += dy
+		}
+		if p.clip != nil {
+			// The clip is shared with primitives outside the
+			// shifted range: copy it before moving (Issue #384).
+			c := *p.clip
+			c.x += dx
+			c.y += dy
+			p.clip = &c
 		}
 	}
 	// Box entries whose box emitted into the shifted range move

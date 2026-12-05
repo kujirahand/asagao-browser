@@ -155,6 +155,33 @@ func (l *layouter) paginate(bottom float64) []*Page {
 		prims = expanded
 	}
 
+	// openClips tracks the overflow clip currently open in each
+	// page's item list (Issue #384), in flow coordinates. syncClip
+	// reconciles page k's open clip with the clip a primitive
+	// carries, emitting the ClipItem transitions paint order needs.
+	type openClip struct {
+		c   primClip
+		pin *Pin
+	}
+	openClips := make([]*openClip, len(pages))
+	syncClip := func(k int, c *primClip, pin *Pin) {
+		cur := openClips[k]
+		if c == nil && cur == nil {
+			return
+		}
+		if c != nil && cur != nil && cur.c == *c && cur.pin == pin {
+			return
+		}
+		if cur != nil {
+			pages[k].Items = append(pages[k].Items, ClipItem{End: true, Pin: cur.pin})
+			openClips[k] = nil
+		}
+		if c != nil {
+			pages[k].Items = append(pages[k].Items, ClipItem{X: c.x, Y: c.y + off(k), W: c.w, H: c.h, Pin: pin})
+			openClips[k] = &openClip{c: *c, pin: pin}
+		}
+	}
+
 	for _, p := range prims {
 		from := p.from
 		if from == nil {
@@ -200,6 +227,7 @@ func (l *layouter) paginate(bottom float64) []*Page {
 		case pFill:
 			for k := pageOf(p.y); k <= pageOf(p.y+p.h-pageEps); k++ {
 				if top, bot := span(k, p.y, p.h); bot-top > pageEps {
+					syncClip(k, p.clip, pin)
 					c := p.color
 					pages[k].Items = append(pages[k].Items, RectItem{X: p.x, Y: top + off(k), W: p.w, H: bot - top, Fill: &c, RadiusX: p.rx, RadiusY: p.ry, Control: p.node, Pin: pin, Source: src})
 				}
@@ -207,6 +235,7 @@ func (l *layouter) paginate(bottom float64) []*Page {
 		case pRoundStroke:
 			for k := pageOf(p.y); k <= pageOf(p.y+p.h-pageEps); k++ {
 				if top, bot := span(k, p.y, p.h); bot-top > pageEps {
+					syncClip(k, p.clip, pin)
 					c := p.color
 					pages[k].Items = append(pages[k].Items, RectItem{X: p.x, Y: top + off(k), W: p.w, H: bot - top, Stroke: &c, LineWidth: p.lw, RadiusX: p.rx, RadiusY: p.ry, Pin: pin, Source: src})
 				}
@@ -214,15 +243,18 @@ func (l *layouter) paginate(bottom float64) []*Page {
 		case pHLine:
 			k := pageOf(p.y)
 			y := p.y + off(k)
+			syncClip(k, p.clip, pin)
 			pages[k].Items = append(pages[k].Items, LineItem{X1: p.x, Y1: y, X2: p.x + p.w, Y2: y, LineWidth: p.lw, Color: p.color, Style: p.style, Pin: pin, Source: src})
 		case pVLine:
 			for k := pageOf(p.y); k <= pageOf(p.y+p.h-pageEps); k++ {
 				if top, bot := span(k, p.y, p.h); bot-top > pageEps {
+					syncClip(k, p.clip, pin)
 					pages[k].Items = append(pages[k].Items, LineItem{X1: p.x, Y1: top + off(k), X2: p.x, Y2: bot + off(k), LineWidth: p.lw, Color: p.color, Style: p.style, Pin: pin, Source: src})
 				}
 			}
 		case pText:
 			k := pageOf(p.y)
+			syncClip(k, p.clip, pin)
 			var unselectable bool
 			var selection css.SelectionStyle
 			if p.from != nil {
@@ -242,10 +274,12 @@ func (l *layouter) paginate(bottom float64) []*Page {
 					it.ClipX, it.ClipY, it.ClipW, it.ClipH = p.x, p.y+off(k), p.w, p.h
 				}
 			}
+			syncClip(k, p.clip, pin)
 			pages[k].Items = append(pages[k].Items, it)
 		case pBgImage:
 			for k := pageOf(p.y); k <= pageOf(p.y+p.h-pageEps); k++ {
 				if top, bot := span(k, p.y, p.h); bot-top > pageEps {
+					syncClip(k, p.clip, pin)
 					pages[k].Items = append(pages[k].Items, BackgroundImageItem{
 						Src: p.src, Dir: p.dir,
 						X: p.x, Y: top + off(k), W: p.w, H: bot - top,
@@ -260,6 +294,7 @@ func (l *layouter) paginate(bottom float64) []*Page {
 		case pGradient:
 			for k := pageOf(p.y); k <= pageOf(p.y+p.h-pageEps); k++ {
 				if top, bot := span(k, p.y, p.h); bot-top > pageEps {
+					syncClip(k, p.clip, pin)
 					pages[k].Items = append(pages[k].Items, GradientItem{
 						X: p.x, Y: top + off(k), W: p.w, H: bot - top,
 						RadiusX: p.rx, RadiusY: p.ry,
@@ -276,6 +311,9 @@ func (l *layouter) paginate(bottom float64) []*Page {
 			// The frame is never split: it goes whole on the page of its top.
 			k := pageOf(p.y)
 			y := p.y + off(k)
+			// An overflow clip around the frame stays open across
+			// the frame's own clip pair, which nests inside it.
+			syncClip(k, p.clip, pin)
 			pages[k].Items = append(pages[k].Items, ClipItem{X: p.x, Y: y, W: p.w, H: p.h, Pin: pin})
 			for _, it := range p.items {
 				// The frame's content moves with the frame: when
@@ -285,6 +323,11 @@ func (l *layouter) paginate(bottom float64) []*Page {
 				pages[k].Items = append(pages[k].Items, setItemPin(translate(it, p.x, y), pin))
 			}
 			pages[k].Items = append(pages[k].Items, ClipItem{End: true, Pin: pin})
+		}
+	}
+	for k := range pages {
+		if oc := openClips[k]; oc != nil {
+			pages[k].Items = append(pages[k].Items, ClipItem{End: true, Pin: oc.pin})
 		}
 	}
 	// Drop pages that carry no content of their own. An empty page-break

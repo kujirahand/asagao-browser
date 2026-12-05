@@ -45,6 +45,10 @@ type prim struct {
 	level      int
 	id         string
 	node       *dom.Node // the form control of a pControl, or of the pText that labels it
+	// clip, when set, clips this primitive to a rectangle in flow
+	// coordinates: the padding box of an ancestor with a non-visible
+	// overflow (Issue #384).
+	clip *primClip
 	// from is the node the primitive was generated from (a text node, an
 	// element), for Item.Source; nil when unknown. Unlike node it carries no
 	// control semantics.
@@ -720,6 +724,13 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 		pctx = l.pushPosCtx(boxX+bm.b[css.Left], boxTop+bm.b[css.Top],
 			contentW+bm.p[css.Left]+bm.p[css.Right])
 	}
+	// A non-visible overflow clips the box's content to its
+	// padding box (Issue #384). When only one axis is non-visible
+	// the other computes to auto, so the clip is always the full
+	// padding box. contentStart marks where the content's
+	// primitives begin; they are stamped once the height is final.
+	clipsContent := st.OverflowX != "visible" || st.OverflowY != "visible"
+	contentStart := len(l.prims)
 	var end float64
 	if st.Display == "grid" {
 		end = l.gridContent(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW, ownH)
@@ -795,6 +806,15 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	if heightOverride != nil && *heightOverride > bottom-top {
 		bottom = top + *heightOverride
 	}
+	var clip *primClip
+	if clipsContent {
+		clip = &primClip{
+			x: boxX + bm.b[css.Left], y: boxTop + bm.b[css.Top],
+			w: contentW + bm.p[css.Left] + bm.p[css.Right],
+			h: (bottom - bm.b[css.Bottom]) - (boxTop + bm.b[css.Top]),
+		}
+		l.stampClip(contentStart, len(l.prims), clip, n)
+	}
 	// Record the final box for Pin metadata (Issue #284). The
 	// content box is what a sticky child's containing block clamps
 	// to. Relative shifts applied later move the entry with the
@@ -846,7 +866,13 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 		// before the relative shift below so their primitives fall
 		// inside the shifted range and move with the box.
 		pctx.h = (bottom - bm.b[css.Bottom]) - pctx.y
+		absStart := len(l.prims)
 		l.flushPosCtx(pctx)
+		if clip != nil {
+			// Descendants positioned against this box are its
+			// content for clipping purposes (Issue #384).
+			l.stampClip(absStart, len(l.prims), clip, n)
+		}
 		l.popPosCtx()
 	}
 	if l.opt.Boxes != nil {
