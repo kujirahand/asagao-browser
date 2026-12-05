@@ -12,6 +12,7 @@ import (
 	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/gesture"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -70,6 +71,8 @@ const (
 	intentBookmarks      // menu: open the bookmarks management page
 	intentConsole
 	intentViewSource // menu (Debug > View Page Source): show the page's HTML source
+	intentNewTab     // menu: open a new tab (Issue #399)
+	intentCloseTab   // menu: close the front tab
 )
 
 // menuItem is one row of the popup menu. An item with separator set renders
@@ -96,6 +99,9 @@ type toolbarState struct {
 	openSub   *menuItem // currently expanded submenu parent, or nil
 	items     []*menuItem
 	loadStart time.Time
+	// focusURL asks the next layout to focus the URL field and select
+	// its text (a new tab, Issue #399).
+	focusURL bool
 }
 
 func newToolbar() *toolbarState {
@@ -109,6 +115,9 @@ func newToolbar() *toolbarState {
 		star:   new(gesture.Click),
 		menu:   new(gesture.Click),
 		items: []*menuItem{
+			{click: new(gesture.Click), label: uiText.NewTab, act: intentNewTab},
+			{click: new(gesture.Click), label: uiText.CloseTab, act: intentCloseTab},
+			{separator: true},
 			{click: new(gesture.Click), label: uiText.Bookmarks, act: intentBookmarks},
 			{separator: true},
 			{
@@ -160,6 +169,9 @@ func normalizeLocation(s string) (string, bool) {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return "", false
+	}
+	if isBlankLoc(s) {
+		return s, true
 	}
 	if strings.Contains(s, "://") || strings.HasPrefix(s, "/") ||
 		strings.HasPrefix(s, "./") || strings.HasPrefix(s, "../") || strings.HasPrefix(s, "~/") {
@@ -397,6 +409,11 @@ func (tb *toolbarState) layout(gtx layout.Context, sh *text.Shaper, textM, selec
 		off := op.Offset(inner.Min.Add(image.Pt(0, dy))).Push(gtx.Ops)
 		g := gtx
 		g.Constraints = layout.Exact(inner.Size())
+		if tb.focusURL {
+			tb.focusURL = false
+			gtx.Execute(key.FocusCmd{Tag: tb.urlEd})
+			tb.urlEd.SetCaret(tb.urlEd.Len(), 0)
+		}
 		tb.urlEd.Layout(g, sh, font.Font{}, unit.Sp(14), urlTextM, selectM)
 		off.Pop()
 		cs.Pop()
@@ -428,7 +445,7 @@ func (tb *toolbarState) layoutMenu(gtx layout.Context, sh *text.Shaper) {
 	}
 	cs.Pop()
 
-	barH := gtx.Dp(unit.Dp(toolbarHeight))
+	barH := gtx.Dp(unit.Dp(chromeHeight))
 	rowH := gtx.Dp(unit.Dp(36))
 	sepH := gtx.Dp(unit.Dp(9))
 	pad := gtx.Dp(unit.Dp(6))

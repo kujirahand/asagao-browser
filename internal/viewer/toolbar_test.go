@@ -129,7 +129,10 @@ func TestToolbarSubmenus(t *testing.T) {
 		}
 		it, ok := tb.poll(gtx)
 		textM, selectM := editorMaterials(gtx.Ops)
+		// The toolbar sits under the tab bar, as in the frame loop.
+		off := op.Offset(image.Pt(0, tabBarHeight)).Push(gtx.Ops)
 		tb.layout(gtx, sh, textM, selectM, true, false, false)
+		off.Pop()
 		tb.layoutMenu(gtx, sh)
 		router.Frame(gtx.Ops)
 		return it, ok
@@ -143,7 +146,10 @@ func TestToolbarSubmenus(t *testing.T) {
 		return render()
 	}
 
-	// Layout coordinates with PxPerDp=1, barH=44, rowH=36, sepH=9:
+	// Layout coordinates with PxPerDp=1, tab bar 32, toolbar 44, rowH=36,
+	// sepH=9; the menu panel starts at y=76 and its first rows are
+	// New Tab [77, 113), Close Tab [113, 149) and a separator [149, 158).
+	// Every row below is 113 lower than these offsets:
 	//   Bookmarks: y in [45, 81)   center=63
 	//   sep:       y in [81, 90)
 	//   History:   y in [90, 126)  center=108
@@ -159,19 +165,19 @@ func TestToolbarSubmenus(t *testing.T) {
 	render()
 
 	// 1. Debug > View Page Source
-	if _, ok := click(774, 22); ok {
+	if _, ok := click(774, 54); ok {
 		t.Fatalf("opening menu should not emit an intent")
 	}
 	if !tb.open {
 		t.Fatalf("menu should be open after clicking hamburger button")
 	}
-	if _, ok := click(700, 243); ok {
+	if _, ok := click(700, 356); ok {
 		t.Fatalf("clicking Debug parent should not emit an intent")
 	}
 	if !tb.open || tb.openSub == nil || tb.openSub.label != uiText.Debug {
 		t.Fatalf("expected Debug submenu to be open; open=%v openSub=%v", tb.open, tb.openSub)
 	}
-	it, ok := click(520, 243)
+	it, ok := click(520, 356)
 	if !ok || it.kind != intentViewSource {
 		t.Fatalf("Debug submenu click = (%+v, %v), want intentViewSource", it, ok)
 	}
@@ -180,39 +186,39 @@ func TestToolbarSubmenus(t *testing.T) {
 	}
 
 	// 2. History > Show History
-	click(774, 22)
-	if _, ok := click(700, 108); ok {
+	click(774, 54)
+	if _, ok := click(700, 221); ok {
 		t.Fatalf("clicking History parent should not emit an intent")
 	}
 	if !tb.open || tb.openSub == nil || tb.openSub.label != uiText.History {
 		t.Fatalf("expected History submenu to be open; open=%v openSub=%v", tb.open, tb.openSub)
 	}
-	it, ok = click(520, 108)
+	it, ok = click(520, 221)
 	if !ok || it.kind != intentHistory {
 		t.Fatalf("History > Show History click = (%+v, %v), want intentHistory", it, ok)
 	}
 
 	// 3. Settings (above Save)
-	click(774, 22)
-	it, ok = click(700, 153)
+	click(774, 54)
+	it, ok = click(700, 266)
 	if !ok || it.kind != intentSettings {
 		t.Fatalf("Settings click = (%+v, %v), want intentSettings", it, ok)
 	}
 
 	// 4. Save > Save as Text (below separator inside Save submenu)
-	// Save submenu top = 179:
+	// Save submenu top = 179 (+113):
 	//   PDF:  [180, 216)
 	//   PNG:  [216, 252)
 	//   sep:  [252, 261)
 	//   Text: [261, 297) center=279
-	click(774, 22)
-	if _, ok := click(700, 198); ok {
+	click(774, 54)
+	if _, ok := click(700, 311); ok {
 		t.Fatalf("clicking Save parent should not emit an intent")
 	}
 	if !tb.open || tb.openSub == nil || tb.openSub.label != uiText.Save {
 		t.Fatalf("expected Save submenu to be open; open=%v openSub=%v", tb.open, tb.openSub)
 	}
-	it, ok = click(520, 279)
+	it, ok = click(520, 392)
 	if !ok || it.kind != intentSaveText {
 		t.Fatalf("Save > Save as Text click = (%+v, %v), want intentSaveText", it, ok)
 	}

@@ -84,6 +84,9 @@ func TestToolbarUsesUIStrings(t *testing.T) {
 		children []itemSpec
 	}
 	want := []itemSpec{
+		{label: uiText.NewTab},
+		{label: uiText.CloseTab},
+		{sep: true},
 		{label: uiText.Bookmarks},
 		{sep: true},
 		{

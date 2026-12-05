@@ -57,7 +57,7 @@ Instead of teaching the engine about the network, fetching completes on the load
 3. Writes the fetched resources to a temporary folder as files, and rewrites the references in the HTML to those local files
 4. Hands the result to the existing local-file pipeline, unchanged
 
-The viewer navigates for real on link clicks and keeps a history with Back (Alt+Left). Problems hit here:
+The viewer navigates for real on link clicks and keeps a history with Back (Alt+Left). Each tab keeps its own history (Issue #399). Problems hit here:
 
 - **A loaded page never appears**: a stationary Gio window gets no FrameEvent, so a finished asynchronous load is never drawn. Calling `w.Invalidate()` on completion is required
 - **When history commits**: a page that failed to load must not enter the history, so the history index only advances once a load has succeeded and been applied to the screen

@@ -28,6 +28,7 @@ import (
 	"gioui.org/gesture"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"gioui.org/io/system"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -99,6 +100,8 @@ type linkClick struct {
 	click *gesture.Click
 	page  int
 	link  hlayout.Link
+	// mods は直近のクリックの修飾キー。Cmd/Ctrl 付きなら新しいタブで開く。
+	mods key.Modifiers
 }
 
 // loadedPage is one fully loaded document, ready to display.
@@ -172,6 +175,17 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 		path = p
 		internalPageURL = pageURL
 		lp.loc = viewSourcePrefix + target
+		lp.cleanup = cleanup
+		runJS = false
+	} else if isBlankLoc(loc) {
+		p, cleanup, err := prepareBlankPage()
+		if err != nil {
+			lp.err = err
+			return lp
+		}
+		path = p
+		internalPageURL = &url.URL{Scheme: "about", Opaque: "blank"}
+		lp.loc = blankPageLoc
 		lp.cleanup = cleanup
 		runJS = false
 	} else if isHistoryLoc(loc) {
@@ -538,6 +552,34 @@ type browserState struct {
 	// Automatic navigation is owned by the frame loop.
 	navGuard navLoopGuard
 	refresh  *scheduledRefresh
+
+	// タブ単位の表示状態 (Issue #399)。
+	// navCh は、このタブの読み込み結果を受け取る。
+	navCh chan loadedPage
+	// scroll はページ一覧のスクロール位置、sb はそのスクロールバー。
+	scroll widget.List
+	sb     *smartScrollbar
+	// pending は次のフレームでスクロールする文書内の位置。
+	pending *giobackend.Target
+	lastK   float32
+	// active は、このタブが前面のタブかどうか。ツールバーの URL 欄と
+	// ウィンドウタイトルは前面のタブだけが書き換える。
+	active bool
+	// tabClick / tabClose はタブバー上のこのタブの見出しと × ボタン。
+	tabClick, tabClose gesture.Click
+}
+
+// newTabState returns the state of a new, empty tab sharing toolbar.
+func newTabState(toolbar *toolbarState) *browserState {
+	st := &browserState{
+		hist:    nav.NewHistory(),
+		toolbar: toolbar,
+		navCh:   make(chan loadedPage, 1),
+		sb:      new(smartScrollbar),
+		lastK:   1,
+	}
+	st.scroll.Axis = layout.Vertical
+	return st
 }
 
 // beginNavGeneration starts a new page generation: it drops any pending
@@ -689,10 +731,8 @@ func (st *browserState) apply(lp loadedPage) {
 	} else {
 		st.hist.Commit(nav.Entry{URL: lp.loc, Title: title, Frag: lp.frag, Doc: seq}, -1)
 	}
-	if st.toolbar != nil && st.toolbar.urlEd.Text() != st.displayURL {
-		st.toolbar.urlEd.SetText(st.displayURL)
-	}
-	if winRef != nil {
+	st.syncURLBar()
+	if st.active && winRef != nil {
 		winRef.Option(app.Title(pageTitle(lp)))
 	}
 	fmt.Printf("LOADED %q pages=%d\n", lp.loc, len(lp.doc.Pages))
@@ -717,9 +757,7 @@ func (st *browserState) applySameDoc(req sameDocReq) {
 		st.hist.Commit(nav.Entry{URL: loc, Title: pageTitle(st.page), Frag: frag, Doc: st.curDoc}, -1)
 	}
 	st.displayURL = displayLoc(loc, frag)
-	if st.toolbar != nil && st.toolbar.urlEd.Text() != st.displayURL {
-		st.toolbar.urlEd.SetText(st.displayURL)
-	}
+	st.syncURLBar()
 	if frag != "" {
 		st.fragScroll = frag
 		st.hasFragScroll = true
@@ -846,163 +884,77 @@ func (st *browserState) updatePage(gtx layout.Context) {
 
 func run(w *app.Window, first loadedPage) error {
 	winRef = w
-	st := &browserState{hist: nav.NewHistory(), toolbar: newToolbar()}
-	st.apply(first)
+	toolbar := newToolbar()
+	tabs := &tabSet{}
+	tabs.add(newTabState(toolbar))
+	tabs.cur().apply(first)
 	console := newConsole()
-	navCh := make(chan loadedPage, 1)
 	defer func() {
 		// ダイアログ表示中にウィンドウが閉じられた場合に、応答待ちの
 		// JS スレッドを先に解放する (Session.Close が完了を待つため)。
-		st.cancelDialog()
-		if st.page.parsed != nil {
-			st.page.parsed.Session.Close()
+		// 終了時に一時フォルダを残さない（表示中＋読み込み完了済みの分）。
+		for _, t := range tabs.tabs {
+			t.closeNow()
 		}
 		// 終了直前に受け取ったクッキーも保存する（保存のデバウンス待ちをしない）。
 		netload.FlushPending(loader.Client)
 		// localStorage の未保存分も書き出す。
 		giobackend.FlushStorage()
-		// 終了時に一時フォルダを残さない（表示中＋読み込み完了済みの分）。
-		if st.page.cleanup != nil {
-			st.page.cleanup()
-		}
-		select {
-		case lp := <-navCh:
-			if lp.parsed != nil {
-				lp.parsed.Session.Close()
-			}
-			if lp.cleanup != nil {
-				lp.cleanup()
-			}
-		default:
-		}
 	}()
-	startNavigation := func(loc string, req *netload.Request, mode netload.CacheMode, frag string, goIndex int, replace bool) {
-		if st.loading {
-			fmt.Printf("NAVIGATE IGNORED (loading) %q\n", loc)
-			return
-		}
-		st.loading = true
-		st.refresh = nil
-		fmt.Printf("NAVIGATE %q\n", loc)
-		opt := loadOptions{req: req, mode: mode, frag: frag, goIndex: goIndex, historyIndex: -1}
-		if isHistoryLoc(loc) {
-			opt.historyEntries = st.hist.Entries()
-			opt.historyIndex = st.hist.Index()
-		}
-		go func() {
-			lp := loadWithOptions(loc, opt)
-			lp.replace = replace
-			navCh <- lp
-			// 静止したウィンドウでは FrameEvent が来ないため、
-			// 読み込み完了をフレーム側へ知らせる。
-			w.Invalidate()
-		}()
-	}
-	navigateReq := func(loc string, req *netload.Request, mode netload.CacheMode, frag string, goIndex int) {
-		startNavigation(loc, req, mode, frag, goIndex, false)
-	}
-	navigateScript := func(req scriptNavReq) {
-		u, err := url.Parse(req.url)
-		if err != nil {
-			fmt.Printf("SCRIPT NAVIGATE BAD URL %q: %v\n", req.url, err)
-			return
-		}
-		frag := u.Fragment
-		u.Fragment = ""
-		loc := u.String()
-		if u.Scheme == "file" {
-			loc = u.Path
-		}
-		if st.loading {
-			fmt.Printf("NAVIGATE IGNORED (loading) %q\n", loc)
-			return
-		}
-		mode := netload.CacheDefault
-		if req.reload {
-			mode = netload.CacheReload
-		}
-		fmt.Printf("NAVIGATE (script) %q replace=%v reload=%v\n", loc, req.replace, req.reload)
-		startNavigation(loc, nil, mode, frag, -1, req.replace)
-	}
-	navigate := func(loc, frag string, goIndex int) {
-		st.navGuard.reset() // user-initiated: start the loop guard afresh
-		navigateReq(loc, nil, netload.CacheDefault, frag, goIndex)
-	}
-	navigateSource := func(loc string, preloaded *string) {
-		if st.loading {
-			fmt.Printf("NAVIGATE IGNORED (loading) %q\n", loc)
-			return
-		}
-		st.navGuard.reset()
-		st.loading = true
-		fmt.Printf("NAVIGATE %q\n", loc)
-		go func() {
-			navCh <- loadRequestWithSource(loc, nil, netload.CacheDefault, "", -1, preloaded)
-			w.Invalidate()
-		}()
-	}
-	reloadCurrent := func() {
-		if st.loading {
-			return
-		}
-		loc, frag, idx, ok := st.reloadTarget()
-		if !ok {
-			return
-		}
-		st.navGuard.reset()
-		navigateReq(loc, nil, netload.CacheReload, frag, idx)
-	}
-	goHistory := func(delta int) {
-		if st.loading {
-			return
-		}
-		st.navGuard.reset()
-		var e nav.Entry
-		var idx int
-		var ok bool
-		if delta < 0 {
-			e, idx, ok = st.hist.Back()
-		} else {
-			e, idx, ok = st.hist.Forward()
-		}
-		if !ok {
-			return
-		}
-		if e.Doc == st.curDoc && st.page.parsed != nil && st.page.parsed.Session.TraverseHistory(delta) {
-			st.hist.Commit(nav.Entry{}, idx)
-			st.displayURL = displayLoc(e.URL, e.Frag)
-			if st.toolbar.urlEd.Text() != st.displayURL {
-				st.toolbar.urlEd.SetText(st.displayURL)
-			}
-			if e.Frag != "" {
-				st.fragScroll = e.Frag
-				st.hasFragScroll = true
-			}
-			return
-		}
-		navigateReq(e.URL, nil, netload.CacheHistory, e.Frag, idx)
-	}
-	var list widget.List
-	list.Axis = layout.Vertical
-	sb := new(smartScrollbar)
 	var ops op.Ops
 	shaper := text.NewShaper()
-	var pending *giobackend.Target
-	lastK := float32(1)
-	pollMetaRefresh := func(gtx layout.Context) {
-		if !st.loading && st.refresh != nil {
-			now := time.Now()
-			if req := st.takeMetaRefresh(now); req != nil {
-				if st.navGuard.allow(now) {
-					mode := netload.CacheDefault
-					if req.reload {
-						mode = netload.CacheReload
-					}
-					startNavigation(req.loc, nil, mode, req.frag, -1, true)
-				}
-			} else {
-				gtx.Execute(op.InvalidateCmd{At: st.refresh.at})
-			}
+	// showTab brings the tab now in front onto the toolbar, the window
+	// title and the console.
+	showTab := func(prev *browserState) {
+		if prev != nil {
+			prev.deactivate()
+		}
+		st := tabs.cur()
+		toolbar.closeMenu()
+		st.syncURLBar()
+		if st.page.doc != nil {
+			w.Option(app.Title(pageTitle(st.page)))
+		}
+		console.resetPage()
+		w.Invalidate()
+	}
+	newTab := func() {
+		prev := tabs.cur()
+		t := newTabState(toolbar)
+		tabs.activate(tabs.add(t))
+		t.navigate(blankPageLoc, "", -1)
+		toolbar.focusURL = true
+		showTab(prev)
+	}
+	// openInBackground opens loc in a new tab behind the front one.
+	openInBackground := func(loc, frag string) {
+		t := newTabState(toolbar)
+		tabs.add(t)
+		t.navigate(loc, frag, -1)
+		w.Invalidate()
+	}
+	closeTab := func(i int) {
+		wasFront := i == tabs.active
+		t := tabs.remove(i)
+		if t == nil {
+			return
+		}
+		t.deactivate()
+		t.close()
+		if len(tabs.tabs) == 0 {
+			// 最後のタブを閉じたらウィンドウも閉じる。
+			w.Perform(system.ActionClose)
+			return
+		}
+		if wasFront {
+			showTab(nil)
+		}
+		w.Invalidate()
+	}
+	switchTab := func(i int) {
+		prev := tabs.cur()
+		if tabs.activate(i) {
+			showTab(prev)
 		}
 	}
 	for {
@@ -1011,6 +963,12 @@ func run(w *app.Window, first loadedPage) error {
 			return e.Err
 		case app.FrameEvent:
 			gtx := app.NewContext(&ops, e)
+			if len(tabs.tabs) == 0 {
+				// 最後のタブを閉じ、ウィンドウが閉じるのを待っている。
+				e.Frame(gtx.Ops)
+				continue
+			}
+			st := tabs.cur()
 			// Evaluation may wait for a dialog on the JavaScript loop.
 			console.pollResult()
 			if console.pending != nil || (console.open && st.currentDialog() != nil) {
@@ -1022,6 +980,7 @@ func run(w *app.Window, first loadedPage) error {
 			// JS のジョブで DOM が変わっていたら再レイアウトする。
 			// 通知は合体して失われることがあるため、終わったジョブの
 			// 数で判定する（通知は起床のきっかけにすぎない）。
+			// 裏のタブは前面に来たときに組み直す。
 			select {
 			case <-jsCh:
 			default:
@@ -1029,51 +988,25 @@ func run(w *app.Window, first loadedPage) error {
 			if !console.open {
 				st.updatePage(gtx)
 			}
-			// スクリプトからの遷移要求を実行する。読み込み中は
-			// 要求を保持し、終わってから実行する。
-			if !st.loading {
-				if sreq := st.takeScriptNav(); sreq != nil {
-					if st.navGuard.allow(time.Now()) {
-						navigateScript(*sreq)
-					} else {
-						fmt.Printf("NAVIGATE (script) SUPPRESSED (loop guard) %q\n", sreq.url)
-					}
-				}
-			}
-			for _, req := range st.drainSameDoc() {
-				st.applySameDoc(req)
-			}
-			// 届いた遷移結果を反映する
-			select {
-			case lp := <-navCh:
-				st.loading = false
-				if lp.err != nil {
-					fmt.Printf("LOAD ERROR %v\n", lp.err)
-				} else {
-					st.apply(lp)
+			// 遷移要求と読み込み結果は、裏のタブの分も処理する。
+			for _, t := range tabs.tabs {
+				if t.pollNavigation() && t == st {
 					console.resetPage()
-					list.Position.First = 0
-					list.Position.Offset = 0
-					sb.resetDrag()
-					pending = nil
-					w.Option(app.Title(pageTitle(lp)))
-					if lp.frag != "" {
-						id := lp.frag
-						if u, err := url.PathUnescape(id); err == nil {
-							id = u
-						}
-						if t, ok := lp.doc.Targets[id]; ok {
-							tt := t
-							pending = &tt
-						}
-					}
 				}
-			default:
+				if t != st {
+					t.pollMetaRefresh(gtx)
+				}
 			}
 			if console.open {
-				pollMetaRefresh(gtx)
+				st.pollMetaRefresh(gtx)
 				console.layout(gtx, shaper, st, w)
 				st.layoutDialog(gtx, shaper)
+				e.Frame(gtx.Ops)
+				continue
+			}
+			// タブの操作（Issue #399）。切り替えたら次のフレームで描き直す。
+			if handleTabInput(gtx, tabs, newTab, closeTab, switchTab) {
+				w.Invalidate()
 				e.Frame(gtx.Ops)
 				continue
 			}
@@ -1084,7 +1017,7 @@ func run(w *app.Window, first loadedPage) error {
 					break
 				}
 				if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
-					goHistory(-1)
+					st.goHistory(-1)
 				}
 			}
 			// Alt+Right で履歴を進む
@@ -1094,7 +1027,7 @@ func run(w *app.Window, first loadedPage) error {
 					break
 				}
 				if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
-					goHistory(1)
+					st.goHistory(1)
 				}
 			}
 			// Command+R / Ctrl+R / F5 で現在のページを読み直す（キャッシュを再検証し、履歴の位置は維持）
@@ -1109,7 +1042,7 @@ func run(w *app.Window, first loadedPage) error {
 						break
 					}
 					if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
-						reloadCurrent()
+						st.reloadCurrent()
 					}
 				}
 			}
@@ -1155,13 +1088,17 @@ func run(w *app.Window, first loadedPage) error {
 						if id, err := url.PathUnescape(href[1:]); err == nil {
 							if t, ok := st.page.doc.Targets[id]; ok {
 								tt := t
-								pending = &tt
+								st.pending = &tt
 							}
 						}
 						continue
 					}
 					if loc, frag, ok := st.page.resolveLink(href); ok {
-						navigate(loc, frag, -1)
+						if c.mods.Contain(key.ModShortcut) || c.mods.Contain(key.ModCommand) {
+							openInBackground(loc, frag)
+						} else {
+							st.navigate(loc, frag, -1)
+						}
 					}
 				}
 			}
@@ -1172,9 +1109,9 @@ func run(w *app.Window, first loadedPage) error {
 			// ボタンを包んでいる場合など、両方が同じクリックに
 			// 反応しても二重に遷移しない。
 			if req, ok := st.pollSubmits(gtx); ok {
-				navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
+				st.navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
 			} else if req, ok := st.pollLabels(gtx); ok {
-				navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
+				st.navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
 			}
 			st.pollSummaries(gtx)
 			st.pollRanges(gtx)
@@ -1182,18 +1119,18 @@ func run(w *app.Window, first loadedPage) error {
 			if it, ok := st.toolbar.poll(gtx); ok {
 				switch it.kind {
 				case intentBack:
-					goHistory(-1)
+					st.goHistory(-1)
 				case intentForward:
-					goHistory(1)
+					st.goHistory(1)
 				case intentReload:
-					reloadCurrent()
+					st.reloadCurrent()
 				case intentGo:
 					if !st.loading {
-						navigate(it.loc, "", -1)
+						st.navigate(it.loc, "", -1)
 					}
 				case intentHistory:
 					if !st.loading {
-						navigate(historyPageLoc, "", -1)
+						st.navigate(historyPageLoc, "", -1)
 					}
 				case intentSettings:
 					dir, err := openConfigFolder()
@@ -1222,8 +1159,12 @@ func run(w *app.Window, first loadedPage) error {
 					st.toggleBookmark()
 				case intentBookmarks:
 					if !st.loading {
-						navigate(bookmarksPageLoc, "", -1)
+						st.navigate(bookmarksPageLoc, "", -1)
 					}
+				case intentNewTab:
+					newTab()
+				case intentCloseTab:
+					closeTab(tabs.active)
 				case intentConsole:
 					st.closeSelect()
 					st.press = nil
@@ -1236,7 +1177,7 @@ func run(w *app.Window, first loadedPage) error {
 						if st.page.hasSource {
 							src = st.page.source
 						}
-						navigateSource(viewSourcePrefix+st.page.loc, &src)
+						st.navigateSource(viewSourcePrefix+st.page.loc, &src)
 					}
 				}
 			}
@@ -1261,46 +1202,50 @@ func run(w *app.Window, first loadedPage) error {
 				}
 				if t, ok := st.page.doc.Targets[id]; ok {
 					tt := t
-					pending = &tt
+					st.pending = &tt
 				}
 			}
-			if pending != nil {
-				list.Position.First = pending.Page
-				list.Position.Offset = max(int(pending.Y*float64(lastK))-10, 0)
-				pending = nil
+			if st.pending != nil {
+				st.scroll.Position.First = st.pending.Page
+				st.scroll.Position.Offset = max(int(st.pending.Y*float64(st.lastK))-10, 0)
+				st.pending = nil
 			}
 			// Give user input priority over a refresh due in the same frame.
-			pollMetaRefresh(gtx)
+			st.pollMetaRefresh(gtx)
 			// 上部にツールバー、その下にページ一覧をずらして描く。
 			// ページ領域の四方には windowPadding の余白を空け、内容が
 			// ウィンドウの端にくっつかないようにする (Issue #58)。
+			// タブバーを最上段に、その下にツールバーを描く (Issue #399)。
+			tabs.layout(gtx, shaper)
+			tbOff := op.Offset(image.Pt(0, gtx.Dp(unit.Dp(tabBarHeight)))).Push(gtx.Ops)
 			st.toolbar.layout(gtx, shaper, textM, selectM, st.hist.Index() > 0, st.bookmarked(), st.loading)
+			tbOff.Pop()
 			fullSize := gtx.Constraints.Max
-			barPx := gtx.Dp(unit.Dp(toolbarHeight))
+			barPx := gtx.Dp(unit.Dp(chromeHeight))
 			padPx := gtx.Dp(unit.Dp(windowPadding))
 			winW := fullSize.X - 2*padPx
 			viewH := fullSize.Y - barPx - padPx
 			// ウィンドウの大きさでページを組み直す (Issue #347)。
-			st.syncViewport(gtx, viewportFor(winW, viewH, gtx.Metric.PxPerDp), &list.Position)
+			st.syncViewport(gtx, viewportFor(winW, viewH, gtx.Metric.PxPerDp), &st.scroll.Position)
 			doc := st.page.doc
 			// スクロールバーのドラッグ・クリックを list.Layout より先に反映する (Issue #139)。
-			sb.poll(gtx, doc, &list.Position, winW, viewH, barPx, fullSize)
-			st.selection.followPointer(gtx, &list.Position, winW, viewH)
+			st.sb.poll(gtx, doc, &st.scroll.Position, winW, viewH, barPx, fullSize)
+			st.selection.followPointer(gtx, &st.scroll.Position, winW, viewH)
 			st.pollSelectionKeys(gtx)
 			st.pollKeys(gtx)
 			off := op.Offset(image.Pt(padPx, barPx+padPx)).Push(gtx.Ops)
 			gtx.Constraints = pageAreaConstraints(winW, viewH)
-			st.updatePinViews(doc, list.Position.First, list.Position.Offset, winW, viewH)
+			st.updatePinViews(doc, st.scroll.Position.First, st.scroll.Position.Offset, winW, viewH)
 			controls := op.Record(gtx.Ops)
-			dims := list.Layout(gtx, len(doc.Pages), func(gtx layout.Context, i int) layout.Dimensions {
+			dims := st.scroll.Layout(gtx, len(doc.Pages), func(gtx layout.Context, i int) layout.Dimensions {
 				page := doc.Pages[i]
 				winW := gtx.Constraints.Max.X
 				k := float32(winW) / float32(page.Width)
-				lastK = k
+				st.lastK = k
 				pageH := int(page.Height * float64(k))
 				gtx.Constraints = layout.Exact(image.Pt(winW, pageH+pageGap))
 				s := op.Affine(f32.Affine2D{}.Scale(f32.Pt(0, 0), f32.Pt(k, k))).Push(gtx.Ops)
-				listOriginY := pageOriginY(doc, list.Position.First, list.Position.Offset, i, winW)
+				listOriginY := pageOriginY(doc, st.scroll.Position.First, st.scroll.Position.Offset, i, winW)
 				for _, c := range st.byPage[i] {
 					l := st.pinShiftedLink(i, c.link)
 					r := clip.Rect{
@@ -1328,15 +1273,15 @@ func run(w *app.Window, first loadedPage) error {
 				return layout.Dimensions{Size: image.Pt(winW, pageH+pageGap)}
 			})
 			controlOps := controls.Stop()
-			for i := list.Position.First; i < list.Position.First+list.Position.Count; i++ {
-				st.elemAreas[i].origin = pageOriginY(doc, list.Position.First, list.Position.Offset, i, winW)
+			for i := st.scroll.Position.First; i < st.scroll.Position.First+st.scroll.Position.Count; i++ {
+				st.elemAreas[i].origin = pageOriginY(doc, st.scroll.Position.First, st.scroll.Position.Offset, i, winW)
 			}
-			drawVisiblePages(gtx.Ops, doc, list.Position, dims.Size, st.selection)
+			drawVisiblePages(gtx.Ops, doc, st.scroll.Position, dims.Size, st.selection)
 			controlOps.Add(gtx.Ops)
-			st.keepSelectionTarget(gtx, list.Position, winW)
+			st.keepSelectionTarget(gtx, st.scroll.Position, winW)
 			off.Pop()
-			sb.layout(gtx, doc, list.Position, winW, viewH, barPx, fullSize, bg)
-			st.layoutDropdown(gtx, shaper, lastK)
+			st.sb.layout(gtx, doc, st.scroll.Position, winW, viewH, barPx, fullSize, bg)
+			st.layoutDropdown(gtx, shaper, st.lastK)
 			st.toolbar.layoutMenu(gtx, shaper)
 			st.clipboard.layout(gtx, fullSize, shaper, st.page.clipboardOrigin())
 			st.layoutDialog(gtx, shaper)

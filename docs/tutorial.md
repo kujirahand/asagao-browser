@@ -57,7 +57,7 @@ A local HTML file works too — pass its path instead of a URL. For example, the
 asagao browser hello.html
 ```
 
-Links are clickable, and Alt+Left goes back, like in any browser. This is also the quickest way to check how asagao itself renders a page before you convert or scrape it.
+Links are clickable, and Alt+Left goes back, like in any browser. Pages open in tabs: Cmd/Ctrl+T opens a new tab (it starts at `about:blank`), Cmd/Ctrl+W closes the front tab (closing the last one closes the window), Ctrl+Tab / Ctrl+Shift+Tab switch tabs, Cmd/Ctrl+1–9 pick a tab, and Cmd/Ctrl+click on a link opens it in a new background tab. This is also the quickest way to check how asagao itself renders a page before you convert or scrape it.
 
 ## 3. Save HTML as PDF
 
