@@ -250,11 +250,24 @@ func (s *FontSet) FallbackFor(face *Face, r rune, bold bool) *Face {
 // such as serif are skipped. If none match it returns the base face for
 // the requested style.
 func (s *FontSet) FaceFor(families []string, bold, italic bool) *Face {
+	return s.FaceForWith(families, bold, italic, nil)
+}
+
+// FaceForWith optionally resolves a requested family in the current
+// document before trying installed fonts. The callback, unlike FontSet,
+// is not shared by pages or documents.
+func (s *FontSet) FaceForWith(families []string, bold, italic bool, documentFace func(string) *Face) *Face {
 	if len(families) == 0 && s.generic["default"] != "" {
+		documentFace = nil // a configured default names an installed font
 		families = []string{s.generic["default"]}
 	}
 	for _, name := range families {
 		key := strings.ToLower(strings.TrimSpace(name))
+		if documentFace != nil && key != "" && !genericFamilies[key] {
+			if f := documentFace(key); f != nil {
+				return s.report(key, bold, italic, f)
+			}
+		}
 		if configured := s.generic[key]; configured != "" {
 			key = strings.ToLower(configured)
 		}

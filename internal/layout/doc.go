@@ -37,14 +37,14 @@ type Options struct {
 	Warn                                             *warn.Collector
 	PageWidth, PageHeight                            float64
 	MarginTop, MarginRight, MarginBottom, MarginLeft float64
-	// BaseDir resolves relative image paths.
+	// BaseDir resolves relative image paths and inline stylesheet font sources.
 	BaseDir string
 	// RootDir confines every file a document reads during one conversion.
 	// It stays the outermost document's BaseDir while nested frame
 	// documents resolve their references against their own directory.
 	// Empty means BaseDir; Layout fills it in.
 	RootDir string
-	// AllowExternalFiles lets images and frame documents lie outside
+	// AllowExternalFiles lets document resources lie outside
 	// RootDir; see filex.ReadUnder.
 	AllowExternalFiles bool
 	// Scale shrinks (<1) or enlarges (>1) the content; 0 or less means 1.
@@ -65,6 +65,8 @@ type Options struct {
 	// conversion like work, so frame documents cannot each spend a full
 	// budget. Layout creates it when nil.
 	imgDecode *int
+	// fontFiles bounds document font loading across one layout and its frames.
+	fontFiles *documentFontFiles
 }
 
 // BoxGeometry records continuous layout coordinates in points.
@@ -369,6 +371,9 @@ func Layout(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, opt Op
 	if opt.imgDecode == nil {
 		opt.imgDecode = new(int)
 	}
+	if opt.fontFiles == nil {
+		opt.fontFiles = &documentFontFiles{}
+	}
 	if opt.RootDir == "" {
 		opt.RootDir = opt.BaseDir
 	}
@@ -390,7 +395,7 @@ func Layout(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, opt Op
 		pages = []*Page{page}
 	} else {
 		promoteBlockInInline(doc.Body, styles)
-		l := &layouter{styles: styles, fonts: fonts, opt: opt, imgs: map[string]*imgInfo{}, vp: styles.Viewport(), docRoot: doc.Body}
+		l := &layouter{styles: styles, fonts: fonts, documentFonts: newDocumentFonts(styles.FontFaces, opt), opt: opt, imgs: map[string]*imgInfo{}, vp: styles.Viewport(), docRoot: doc.Body}
 		cw := opt.PageWidth - opt.MarginLeft - opt.MarginRight
 		l.rootPosCtx() // the initial containing block for positioned elements
 		// The initial containing block has a definite height (the

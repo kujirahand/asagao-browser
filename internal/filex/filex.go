@@ -1,5 +1,5 @@
 // Package filex is the only way documents read local files (images,
-// stylesheets, frame documents). It confines references to a root directory
+// stylesheets, frame documents, fonts). It confines references to a root directory
 // unless the caller explicitly allows external files, and refuses anything
 // but regular files so a document cannot point the converter at a device or
 // pipe.

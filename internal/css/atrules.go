@@ -6,14 +6,13 @@ import "strings"
 // @scope, @property and @font-face. See parseSheetState for how they are
 // dispatched.
 
-// FontFace is a parsed @font-face rule. It is recorded only: the engine
-// does not load the font files, so text keeps using its normal font
-// selection.
+// FontFace is an applicable @font-face rule.
 type FontFace struct {
-	Family string
-	Src    []string // url() values (paths or data: URIs), in order
-	Weight string
-	Style  string
+	Family  string
+	Src     []string // url() values, in order
+	BaseDir string   // directory against which relative sources resolve
+	Weight  string
+	Style   string
 }
 
 // propRegistration is an @property registration.
