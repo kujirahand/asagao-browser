@@ -1,6 +1,9 @@
 package css
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 // GridColumns describes a single column or auto-repeated equal columns.
 type GridColumns struct {
@@ -73,45 +76,37 @@ func parseNamedGrid(value string) (*NamedGrid, bool) {
 }
 
 func parseGridTracks(value string) []GridTrack {
+	return parseGridTrackList(value, true)
+}
+
+// parseGridTrackList parses a track list. allowRepeat is false for the
+// body of a repeat(), where a nested repeat() is invalid.
+func parseGridTrackList(value string, allowRepeat bool) []GridTrack {
 	var tracks []GridTrack
 	for _, token := range splitTokens(strings.ToLower(value)) {
-		var track GridTrack
-		switch token {
-		case "min-content":
-			track.MinContent = true
-		case "auto":
-			track.Auto = true
-		case "max-content":
-			track.MaxContent = true
-		case "1fr":
-			track.Flex = true
-		default:
-			if inner, ok := strings.CutPrefix(token, "minmax("); ok && strings.HasSuffix(inner, ")") {
-				lo, hi, ok := strings.Cut(inner[:len(inner)-1], ",")
-				if !ok {
-					return nil
-				}
-				token = strings.TrimSpace(lo)
-				switch strings.TrimSpace(hi) {
-				case "1fr":
-					track.Flex = true
-				case "auto":
-					track.Flex = token == "0"
-				case "max-content":
-					track.MaxContent = true
-					track.ZeroMin = token == "0"
-				default:
-					return nil
-				}
-				if !track.Flex && !track.ZeroMin {
-					return nil
-				}
-			}
-			size, ok := ParseLength(token)
-			if !ok || size.Value < 0 || (size.Unit == UnitNone && size.Value != 0) {
+		if strings.HasPrefix(token, "repeat(") {
+			if !allowRepeat || !strings.HasSuffix(token, ")") {
 				return nil
 			}
-			track.Size = size
+			n, inner, ok := parseRepeatArgs(token)
+			if !ok {
+				return nil
+			}
+			sub := parseGridTrackList(inner, false)
+			if len(sub) == 0 {
+				return nil
+			}
+			for i := 0; i < n; i++ {
+				tracks = append(tracks, sub...)
+				if len(tracks) > 32 {
+					return nil
+				}
+			}
+			continue
+		}
+		track, ok := parseGridTrack(token)
+		if !ok {
+			return nil
 		}
 		tracks = append(tracks, track)
 		if len(tracks) > 32 {
@@ -119,6 +114,90 @@ func parseGridTracks(value string) []GridTrack {
 		}
 	}
 	return tracks
+}
+
+// parseRepeatArgs splits a repeat() token into its count and its inner
+// track list. The count must be a positive integer, so the auto-fill
+// and auto-fit forms are rejected here (parseGridColumns handles the
+// one supported auto form before this parser runs).
+func parseRepeatArgs(token string) (int, string, bool) {
+	inside := token[len("repeat(") : len(token)-1]
+	depth, comma := 0, -1
+	for i := 0; i < len(inside); i++ {
+		switch inside[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth < 0 {
+				return 0, "", false
+			}
+		case ',':
+			if depth == 0 {
+				if comma >= 0 {
+					// A second top-level comma: tracks are
+					// space-separated, so this is malformed.
+					return 0, "", false
+				}
+				comma = i
+			}
+		}
+	}
+	if depth != 0 || comma < 0 {
+		return 0, "", false
+	}
+	inner := strings.TrimSpace(inside[comma+1:])
+	if inner == "" {
+		return 0, "", false
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(inside[:comma]))
+	if err != nil || n <= 0 {
+		return 0, "", false
+	}
+	return n, inner, true
+}
+
+// parseGridTrack parses one track sizing token.
+func parseGridTrack(token string) (GridTrack, bool) {
+	var track GridTrack
+	switch token {
+	case "min-content":
+		track.MinContent = true
+	case "auto":
+		track.Auto = true
+	case "max-content":
+		track.MaxContent = true
+	case "1fr":
+		track.Flex = true
+	default:
+		if inner, ok := strings.CutPrefix(token, "minmax("); ok && strings.HasSuffix(inner, ")") {
+			lo, hi, ok := strings.Cut(inner[:len(inner)-1], ",")
+			if !ok {
+				return GridTrack{}, false
+			}
+			token = strings.TrimSpace(lo)
+			switch strings.TrimSpace(hi) {
+			case "1fr":
+				track.Flex = true
+			case "auto":
+				track.Flex = token == "0"
+			case "max-content":
+				track.MaxContent = true
+				track.ZeroMin = token == "0"
+			default:
+				return GridTrack{}, false
+			}
+			if !track.Flex && !track.ZeroMin {
+				return GridTrack{}, false
+			}
+		}
+		size, ok := ParseLength(token)
+		if !ok || size.Value < 0 || (size.Unit == UnitNone && size.Value != 0) {
+			return GridTrack{}, false
+		}
+		track.Size = size
+	}
+	return track, true
 }
 
 func parseGridAreas(value string) (*NamedGrid, bool) {
