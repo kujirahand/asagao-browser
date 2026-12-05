@@ -193,6 +193,21 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 		lp.loc = blankPageLoc
 		lp.cleanup = cleanup
 		runJS = false
+	} else if isStartLoc(loc) {
+		p, cleanup, err := prepareStartPage()
+		if err != nil {
+			lp.err = err
+			return lp
+		}
+		path = p
+		internalPageURL = &url.URL{Scheme: "asagao", Opaque: "start"}
+		lp.loc = startPageLoc
+		lp.cleanup = cleanup
+		runJS = false
+		if src, ok, err := readLocalSource(p); err == nil && ok {
+			lp.source = src
+			lp.hasSource = true
+		}
 	} else if isHistoryLoc(loc) {
 		p, pageURL, cleanup, err := prepareHistoryPage(opt.historyEntries, opt.historyIndex)
 		if err != nil {
@@ -350,8 +365,9 @@ func (lp *loadedPage) linkTarget() (*url.URL, string) {
 }
 
 // Run opens the browser window on the first element of args (a file or an
-// http/https URL; default sample/sample.html). It must be called on the main
-// goroutine (Gio's app.Main), and the process exits when the window closes.
+// http/https URL; with no argument it opens the start page, Issue #405).
+// It must be called on the main goroutine (Gio's app.Main), and the
+// process exits when the window closes.
 func Run(args []string) error {
 	configPath, err := defaultFontConfigPath()
 	if err == nil {
@@ -401,7 +417,7 @@ func Run(args []string) error {
 	} else {
 		fmt.Fprintln(os.Stderr, "JS: disabled (build with -tags 'novulkan browser asagao_js' to enable)")
 	}
-	loc := "sample/sample.html"
+	loc := startPageLoc
 	if len(args) > 0 {
 		loc = args[0]
 	}

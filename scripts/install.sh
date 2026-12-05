@@ -9,6 +9,7 @@
 # Environment:
 #   ASAGAO_VERSION      version tag to install (default: latest)
 #   ASAGAO_INSTALL_DIR  install directory (default: $HOME/.local/bin)
+#   ASAGAO_APP_DIR      where Asagao.app goes on macOS (default: ~/Applications)
 # The old HTML2PDF_VERSION / HTML2PDF_INSTALL_DIR names are still
 # accepted as a fallback when the ASAGAO_* ones are not set.
 set -eu
@@ -119,14 +120,58 @@ dir="${ASAGAO_INSTALL_DIR:-${HTML2PDF_INSTALL_DIR:-$HOME/.local/bin}}"
 mkdir -p "$dir" || err "cannot create $dir"
 
 for bin in asagao; do
-	src=$(find "$tmp/extract" -type f -name "$bin" | head -n 1)
-	[ -n "$src" ] || err "$bin not found in $archive"
+	# Prefer the plain binary at the archive root: the macOS archive
+	# also carries a copy inside Asagao.app (Issue #405), and find
+	# could return that one first.
+	src="$tmp/extract/$bin"
+	if [ ! -f "$src" ]; then
+		src=$(find "$tmp/extract" -type f -name "$bin" -not -path "*.app/*" | head -n 1)
+	fi
+	[ -n "$src" ] && [ -f "$src" ] || err "$bin not found in $archive"
 	cp "$src" "$dir/$bin" || err "cannot write $dir/$bin"
 	chmod +x "$dir/$bin"
 	if [ "$os" = darwin ]; then
 		xattr -d com.apple.quarantine "$dir/$bin" >/dev/null 2>&1 || true
 	fi
 done
+
+# App-like extras from the browser archive (Issue #405), best effort:
+# on macOS install Asagao.app into ~/Applications, on Linux install
+# the icon and the desktop entry under ~/.local/share.
+if [ "$os" = darwin ] && [ -d "$tmp/extract/Asagao.app" ]; then
+	appdir="${ASAGAO_APP_DIR:-$HOME/Applications}"
+	# Copy to a temporary bundle first and swap it in only on success,
+	# so a failed copy keeps the previously installed app and never
+	# aborts the installer (this extra is best effort).
+	newapp="$appdir/.Asagao.app.new.$$"
+	if mkdir -p "$appdir" && rm -rf "$newapp" &&
+		cp -R "$tmp/extract/Asagao.app" "$newapp" &&
+		rm -rf "$appdir/Asagao.app" &&
+		mv "$newapp" "$appdir/Asagao.app"; then
+		xattr -dr com.apple.quarantine "$appdir/Asagao.app" >/dev/null 2>&1 || true
+		echo "install.sh: installed Asagao.app to $appdir"
+	else
+		rm -rf "$newapp" 2>/dev/null || true
+		echo "install.sh: could not install Asagao.app to $appdir (skipped)" >&2
+	fi
+fi
+if [ "$os" = linux ] && [ -f "$tmp/extract/asagao.desktop" ] && [ -f "$tmp/extract/asagao.png" ]; then
+	datahome="${XDG_DATA_HOME:-$HOME/.local/share}"
+	icondir="$datahome/icons/hicolor/512x512/apps"
+	appentrydir="$datahome/applications"
+	# The Exec line quotes the binary path (Desktop Entry spec), so an
+	# install directory with spaces still launches. awk replaces the
+	# line wholesale, which keeps sed metacharacters in the path
+	# (such as & or |) from corrupting the entry.
+	escaped_dir=$(printf '%s' "$dir" | sed 's/\\/\\\\/g; s/"/\\"/g; s/\$/\\$/g; s/`/\\`/g')
+	execline="Exec=\"$escaped_dir/asagao\" %u"
+	if mkdir -p "$icondir" "$appentrydir" &&
+		cp "$tmp/extract/asagao.png" "$icondir/asagao.png" &&
+		EXEC_LINE="$execline" awk 'BEGIN { e = ENVIRON["EXEC_LINE"] } /^Exec=/ { print e; next } { print }' \
+			"$tmp/extract/asagao.desktop" >"$appentrydir/asagao.desktop"; then
+		echo "install.sh: installed the desktop entry to $appentrydir"
+	fi
+fi
 
 echo "install.sh: installed asagao to $dir"
 "$dir/asagao" version 2>/dev/null || echo "install.sh: installed $tag"
