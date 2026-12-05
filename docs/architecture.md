@@ -141,6 +141,6 @@ The browser uses the same flow layout with continuous mode enabled. This mode ma
 
 When JavaScript reads a block element’s geometry, continuous layout runs against the current DOM on the script loop and converts the result to CSS pixels.
 
-When an initial script exceeds the memory limit, the engine stops it and checks heap usage after garbage collection. It continues with later scripts only if heap usage falls below the limit and the page still has time left in its initial script budget. The memory watchdog samples the process heap outside the synchronous layout call so it does not count temporary layout allocations while that call is running.
+When an initial script exceeds the memory limit, the engine stops it and checks heap usage after garbage collection. It continues with later scripts only if heap usage falls below the limit. Each initial script runs under the same per-job time budget as other jobs; a script stopped by the time limit does not prevent later scripts from running or `DOMContentLoaded` from firing. The memory watchdog samples the process heap outside the synchronous layout call so it does not count temporary layout allocations while that call is running.
 
 JavaScript can read a form control through a property of its owning form using the control’s name or ID. The lookup uses the current DOM and form ownership.
