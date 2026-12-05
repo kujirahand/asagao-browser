@@ -31,9 +31,16 @@ type lazyTracker struct {
 }
 
 // newLazyTracker scans doc for <img data-asagao-lazy-src="...">
-// elements and returns a tracker for them. fetch may be nil, in
-// which case the tracker never starts a download.
-func newLazyTracker(doc *dom.Document, fetch func(string) (string, error)) *lazyTracker {
+// elements and returns a tracker for them. Only URLs listed in
+// deferred (the ones netload actually deferred for this page) are
+// tracked: a page can carry the attribute in its own markup, and
+// such an image was not deferred. fetch may be nil, in which case
+// the tracker never starts a download.
+func newLazyTracker(doc *dom.Document, deferred []string, fetch func(string) (string, error)) *lazyTracker {
+	allowed := make(map[string]bool, len(deferred))
+	for _, u := range deferred {
+		allowed[u] = true
+	}
 	t := &lazyTracker{
 		fetch:    fetch,
 		pending:  make(map[*dom.Node]string),
@@ -63,7 +70,7 @@ func newLazyTracker(doc *dom.Document, fetch func(string) (string, error)) *lazy
 			return
 		}
 		if node.Tag == "img" {
-			if url := node.Attr["data-asagao-lazy-src"]; url != "" {
+			if url := node.Attr["data-asagao-lazy-src"]; url != "" && allowed[url] {
 				t.pending[node] = url
 				t.order = append(t.order, node)
 			}

@@ -20,7 +20,7 @@ func TestLazyTrackerScan(t *testing.T) {
 		<img src="local.png">
 	</body>`)
 
-	tracker := newLazyTracker(doc, func(string) (string, error) {
+	tracker := newLazyTracker(doc, []string{"https://example.com/a.png", "https://example.com/b.png"}, func(string) (string, error) {
 		return "", nil
 	})
 
@@ -40,7 +40,7 @@ func TestLazyTrackerDue(t *testing.T) {
 		<img data-asagao-lazy-src="https://example.com/c.png">
 		<img data-asagao-lazy-src="https://example.com/d.png">
 	</body>`)
-	tracker := newLazyTracker(doc, nil)
+	tracker := newLazyTracker(doc, []string{"https://example.com/a.png", "https://example.com/b.png", "https://example.com/c.png", "https://example.com/d.png"}, nil)
 	nodes := lazyTestNodes(doc)
 
 	boxes := []giobackend.ElementBox{
@@ -67,7 +67,7 @@ func TestLazyTrackerStartPollApply(t *testing.T) {
 		<img data-asagao-lazy-src="https://example.com/a.png">
 		<img data-asagao-lazy-src="https://example.com/b.png">
 	</body>`)
-	tracker := newLazyTracker(doc, func(url string) (string, error) {
+	tracker := newLazyTracker(doc, []string{"https://example.com/a.png", "https://example.com/b.png"}, func(url string) (string, error) {
 		return "file-" + url[len("https://example.com/"):], nil
 	})
 
@@ -97,7 +97,7 @@ func TestLazyTrackerFailure(t *testing.T) {
 	doc := parseDoc(t, `<body>
 		<img data-asagao-lazy-src="https://example.com/a.png">
 	</body>`)
-	tracker := newLazyTracker(doc, func(string) (string, error) {
+	tracker := newLazyTracker(doc, []string{"https://example.com/a.png"}, func(string) (string, error) {
 		return "", errors.New("download failed")
 	})
 	nodes := lazyTestNodes(doc)
@@ -123,7 +123,7 @@ func TestLazyTrackerNilFetch(t *testing.T) {
 	doc := parseDoc(t, `<body>
 		<img data-asagao-lazy-src="https://example.com/a.png">
 	</body>`)
-	tracker := newLazyTracker(doc, nil)
+	tracker := newLazyTracker(doc, []string{"https://example.com/a.png", "https://example.com/b.png", "https://example.com/c.png", "https://example.com/d.png"}, nil)
 	nodes := lazyTestNodes(doc)
 	boxes := []giobackend.ElementBox{{Node: nodes[0], Y: 0, H: 100}}
 
@@ -174,4 +174,22 @@ func lazyTestResult(t *testing.T, tracker *lazyTracker) lazyResult {
 	}
 	t.Fatal("timed out waiting for lazy download")
 	return lazyResult{}
+}
+
+func TestLazyTrackerIgnoresAuthorAttribute(t *testing.T) {
+	// An img whose data-asagao-lazy-src was written by the page
+	// itself (not by netload) is not in the deferred list and must
+	// not be tracked.
+	doc := parseDoc(t, `<body>
+		<img src="local.png" data-asagao-lazy-src="https://example.com/author.png">
+		<img src="asagao-lazy.png" data-asagao-lazy-src="https://example.com/real.png">
+	</body>`)
+	tracker := newLazyTracker(doc, []string{"https://example.com/real.png"}, nil)
+	if got := tracker.pendingCount(); got != 1 {
+		t.Fatalf("pendingCount() = %d, want 1", got)
+	}
+	want := []string{"https://example.com/real.png"}
+	if got := tracker.remainingURLs(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("remainingURLs() = %v, want %v", got, want)
+	}
 }

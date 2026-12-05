@@ -725,7 +725,7 @@ func (st *browserState) apply(lp loadedPage) {
 	}
 	st.page = lp
 	if lp.parsed != nil {
-		st.lazy = newLazyTracker(lp.parsed.Doc, lp.fetchDeferred)
+		st.lazy = newLazyTracker(lp.parsed.Doc, lp.deferred, lp.fetchDeferred)
 	} else {
 		st.lazy = nil
 	}

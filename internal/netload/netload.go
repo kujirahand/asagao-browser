@@ -85,7 +85,9 @@ type Document struct {
 // FetchDeferred downloads one deferred image (an absolute URL from
 // Deferred) into the document's directory and returns its local file
 // name. It is safe for concurrent use and idempotent: a URL already
-// downloaded returns its name without another request.
+// downloaded returns its name without another request. Downloads of
+// different URLs proceed in parallel. A fetch after the document's
+// Cleanup has run fails, because the directory is gone.
 func (d *Document) FetchDeferred(abs string) (string, error) {
 	if d.fetchDeferred == nil {
 		return "", fmt.Errorf("netload: deferred image fetching is unavailable")
@@ -436,23 +438,42 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 		Cleanup:    func() { os.RemoveAll(dir) },
 	}
 	if len(l.deferred) > 0 {
+		// Deferred downloads happen long after Load returns, so they
+		// must not die with the load's context; keep its values but
+		// drop its cancellation. A per-URL lock keeps downloads of
+		// different images parallel while a repeated fetch of the
+		// same URL still downloads only once.
+		fetchCtx := context.WithoutCancel(ctx)
 		var mu sync.Mutex
 		done := map[string]string{}
+		locks := map[string]*sync.Mutex{}
 		doc.fetchDeferred = func(abs string) (string, error) {
 			mu.Lock()
-			defer mu.Unlock()
-			if name := done[abs]; name != "" {
+			ul, ok := locks[abs]
+			if !ok {
+				ul = &sync.Mutex{}
+				locks[abs] = ul
+			}
+			mu.Unlock()
+			ul.Lock()
+			defer ul.Unlock()
+			mu.Lock()
+			name := done[abs]
+			mu.Unlock()
+			if name != "" {
 				return name, nil
 			}
-			body, _, _, err := fetchRaw(ctx, c, abs, req.Cache, req.UserAgent, maxResBytes)
+			body, _, _, err := fetchRaw(fetchCtx, c, abs, req.Cache, req.UserAgent, maxResBytes)
 			if err != nil {
 				return "", err
 			}
-			name := fileName(abs)
+			name = fileName(abs)
 			if err := os.WriteFile(filepath.Join(dir, name), body, 0o644); err != nil {
 				return "", err
 			}
+			mu.Lock()
 			done[abs] = name
+			mu.Unlock()
 			return name, nil
 		}
 	}

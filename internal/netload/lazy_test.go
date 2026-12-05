@@ -183,3 +183,28 @@ func TestFetchDeferredUnavailable(t *testing.T) {
 		t.Fatal("FetchDeferred returned nil error without a deferred fetcher")
 	}
 }
+
+func TestFetchDeferredAfterLoadContextCancel(t *testing.T) {
+	srv, _, lazyHits := lazyTestServer(t)
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	doc, err := (&Loader{}).Load(ctx, Request{
+		URL:        srv.URL + "/",
+		LazyImages: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Cleanup()
+	cancel()
+
+	// The load's context is gone, but a deferred fetch is a new
+	// request on the document's lifetime and must still work.
+	if _, err := doc.FetchDeferred(srv.URL + "/lazy.png"); err != nil {
+		t.Fatalf("FetchDeferred after cancel: %v", err)
+	}
+	if got := atomic.LoadInt32(lazyHits); got != 1 {
+		t.Fatalf("lazy image hits = %d, want 1", got)
+	}
+}
