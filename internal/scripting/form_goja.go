@@ -14,11 +14,11 @@ import (
 // defineFormControlMembers exposes standard DOM properties (value, checked,
 // disabled, name, type, placeholder, selected) on form controls. Range inputs
 // get their specialized snapping value accessor from addRangeMembers instead.
-func defineFormControlMembers(vm *goja.Runtime, o *goja.Object, doc *dom.Document, n *dom.Node) {
+func defineFormControlMembers(vm *goja.Runtime, o *goja.Object, doc *dom.Document, n *dom.Node, b *docBinding) {
 	strAttr := func(prop, attr string) {
 		o.DefineAccessorProperty(prop,
 			vm.ToValue(func() string { return n.Attr[attr] }),
-			vm.ToValue(func(v goja.Value) { setAttr(n, attr, legacyNullToEmpty(v)) }),
+			vm.ToValue(func(v goja.Value) { b.setAttrMutating(n, attr, legacyNullToEmpty(v)) }),
 			goja.FLAG_TRUE, goja.FLAG_TRUE)
 	}
 	boolAttr := func(prop, attr string) {
@@ -29,9 +29,9 @@ func defineFormControlMembers(vm *goja.Runtime, o *goja.Object, doc *dom.Documen
 			}),
 			vm.ToValue(func(v bool) {
 				if v {
-					setAttr(n, attr, "")
+					b.setAttrMutating(n, attr, "")
 				} else {
-					delete(n.Attr, attr)
+					b.deleteAttrMutating(n, attr)
 				}
 			}),
 			goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -60,7 +60,7 @@ func defineFormControlMembers(vm *goja.Runtime, o *goja.Object, doc *dom.Documen
 					}
 					return "on"
 				}),
-				vm.ToValue(func(v goja.Value) { setAttr(n, "value", legacyNullToEmpty(v)) }),
+				vm.ToValue(func(v goja.Value) { b.setAttrMutating(n, "value", legacyNullToEmpty(v)) }),
 				goja.FLAG_TRUE, goja.FLAG_TRUE)
 		case "button", "submit", "reset", "image", "hidden":
 			strAttr("value", "value")
@@ -78,7 +78,7 @@ func defineFormControlMembers(vm *goja.Runtime, o *goja.Object, doc *dom.Documen
 				}
 				return "text"
 			}),
-			vm.ToValue(func(v goja.Value) { setAttr(n, "type", legacyNullToEmpty(v)) }),
+			vm.ToValue(func(v goja.Value) { b.setAttrMutating(n, "type", legacyNullToEmpty(v)) }),
 			goja.FLAG_TRUE, goja.FLAG_TRUE)
 		strAttr("name", "name")
 		strAttr("placeholder", "placeholder")
@@ -113,7 +113,7 @@ func defineFormControlMembers(vm *goja.Runtime, o *goja.Object, doc *dom.Documen
 		liveValue()
 		o.DefineAccessorProperty("defaultValue",
 			vm.ToValue(func() string { return textContent(n) }),
-			vm.ToValue(func(v goja.Value) { dom.SetTextContent(n, legacyNullToEmpty(v)) }),
+			vm.ToValue(func(v goja.Value) { b.setTextContentMutating(n, legacyNullToEmpty(v)) }),
 			goja.FLAG_TRUE, goja.FLAG_TRUE)
 		strAttr("name", "name")
 		strAttr("placeholder", "placeholder")
@@ -128,7 +128,7 @@ func defineFormControlMembers(vm *goja.Runtime, o *goja.Object, doc *dom.Documen
 				}
 				return "submit"
 			}),
-			vm.ToValue(func(v goja.Value) { setAttr(n, "type", legacyNullToEmpty(v)) }),
+			vm.ToValue(func(v goja.Value) { b.setAttrMutating(n, "type", legacyNullToEmpty(v)) }),
 			goja.FLAG_TRUE, goja.FLAG_TRUE)
 		strAttr("name", "name")
 		boolAttr("disabled", "disabled")
@@ -136,7 +136,7 @@ func defineFormControlMembers(vm *goja.Runtime, o *goja.Object, doc *dom.Documen
 	case "option":
 		o.DefineAccessorProperty("value",
 			vm.ToValue(func() string { return form.OptionValue(n) }),
-			vm.ToValue(func(v goja.Value) { setAttr(n, "value", legacyNullToEmpty(v)) }),
+			vm.ToValue(func(v goja.Value) { b.setAttrMutating(n, "value", legacyNullToEmpty(v)) }),
 			goja.FLAG_TRUE, goja.FLAG_TRUE)
 		o.DefineAccessorProperty("selected",
 			vm.ToValue(func() bool { return form.OptionSelected(n) }),

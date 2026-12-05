@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Asagao
+Comment=Experimental browser written in Go
+Comment[ja]=Go で書かれた実験的なブラウザ
+Exec=asagao %u
+Icon=asagao
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
+StartupWMClass=asagao

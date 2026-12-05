@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8ec9f8"/>
+      <stop offset="1" stop-color="#2f6fd0"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="1024" height="1024" rx="180" fill="url(#sky)"/>
+  <!-- vine and leaf -->
+  <path d="M620 640 L700 730 L742 800" fill="none" stroke="#2e7d46" stroke-width="36" stroke-linejoin="round"/>
+  <path d="M742 806 L636 726 L520 736 L452 838 L566 898 L690 884 Z" fill="#3da35d"/>
+  <!-- morning glory flower: five rounded petals around (512,450) -->
+  <g fill="#fdfdff">
+    <ellipse cx="512" cy="316" rx="148" ry="224"/>
+    <ellipse cx="512" cy="316" rx="148" ry="224" transform="rotate(72 512 450)"/>
+    <ellipse cx="512" cy="316" rx="148" ry="224" transform="rotate(144 512 450)"/>
+    <ellipse cx="512" cy="316" rx="148" ry="224" transform="rotate(216 512 450)"/>
+    <ellipse cx="512" cy="316" rx="148" ry="224" transform="rotate(288 512 450)"/>
+  </g>
+  <g fill="#6a5fe0" opacity="0.92">
+    <ellipse cx="512" cy="330" rx="122" ry="192"/>
+    <ellipse cx="512" cy="330" rx="122" ry="192" transform="rotate(72 512 450)"/>
+    <ellipse cx="512" cy="330" rx="122" ry="192" transform="rotate(144 512 450)"/>
+    <ellipse cx="512" cy="330" rx="122" ry="192" transform="rotate(216 512 450)"/>
+    <ellipse cx="512" cy="330" rx="122" ry="192" transform="rotate(288 512 450)"/>
+  </g>
+  <!-- throat and centre -->
+  <circle cx="512" cy="450" r="118" fill="#fdfdff"/>
+  <circle cx="512" cy="450" r="62" fill="#ffd94d"/>
+</svg>

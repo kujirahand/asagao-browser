@@ -30,3 +30,28 @@ go build -tags 'novulkan browser' -o asagao ./cmd/asagao
 
 なお、`just build` でも一緒にビルドされます。JavaScript の実行には `asagao_js`タグが必要です。タグなしでも動きますが、HTML そのままの状態で描画します
 （標準エラーに `JS: disabled`、有効なら `JS: enabled` と出ます）。`-nojs`を付けると、JavaScript 入りのビルドでもスクリプトを実行せず、落ち着くまでの待ちもしません。`-js`（既定）はその反対です。
+
+## リリースのパッケージング：アイコンとアプリバンドル
+
+`scripts/build-release.sh` はブラウザ版をアプリらしくパッケージします。
+
+- Windows：アイコンは実行ファイルに埋め込まれます。リソースは
+  `cmd/asagao` の `.syso` ファイルで、`assets/icon/asagao.ico` から
+  `rsrc` ツールで生成したものです
+  （`rsrc -ico assets/icon/asagao.ico -o cmd/asagao/resource_windows_amd64.syso -arch amd64`、
+  arm64 用は同じコマンドで `-arch arm64`）。アイコンを変えたら
+  再生成してください。
+- macOS：アーカイブには `Asagao.app` も入ります。
+  `scripts/make-app-bundle.sh` が組み立てます（バイナリ、
+  `assets/icon/asagao.icns`、生成する `Info.plist`）。
+  `scripts/install.sh` はコマンドラインバイナリに加えて
+  `~/Applications` へも配置します。
+- Linux：アーカイブには `assets/icon/asagao.png` と
+  `assets/linux/asagao.desktop` が入ります。`scripts/install.sh` は
+  それらを `~/.local/share` の下へ配置します（アイコンは
+  `icons/hicolor/512x512/apps`、エントリは `applications` で、
+  `Exec` はインストール先のバイナリを指します）。
+
+アイコンのデザインの原稿は `assets/icon/asagao.svg` です。
+`scripts/make-icons.py`（Pillow）が同じデザインを描き直して
+PNG・ICO・ICNS の各ファイルを書き出します。

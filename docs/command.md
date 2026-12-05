@@ -2,6 +2,21 @@
 
 [日本語](command-ja.md)
 
+## Opening the browser window (asagao)
+
+```sh
+asagao                      # open the browser window on the start page
+asagao https://example.com/ # open a page directly
+asagao browser page.html    # the explicit form
+```
+
+- Running `asagao` with no arguments opens the browser window on the
+  built-in start page (`asagao:start`), which links to the bookmarks
+  and history pages. The viewer generates the start page itself, so
+  it opens from any working directory.
+- The `gao` build is command-line only: with no arguments it prints
+  the usage and exits with code 2.
+
 ## Headless rendering (asagao render)
 
 ```sh

@@ -52,11 +52,12 @@ func datasetProp(attr string) (string, bool) {
 
 type datasetObject struct {
 	vm *goja.Runtime
+	b  *docBinding
 	n  *dom.Node
 }
 
-func newDatasetObject(vm *goja.Runtime, n *dom.Node) goja.Value {
-	return vm.NewDynamicObject(&datasetObject{vm, n})
+func newDatasetObject(vm *goja.Runtime, b *docBinding, n *dom.Node) goja.Value {
+	return vm.NewDynamicObject(&datasetObject{vm, b, n})
 }
 
 func (d *datasetObject) Get(key string) goja.Value {
@@ -73,7 +74,7 @@ func (d *datasetObject) Set(key string, val goja.Value) bool {
 	if !ok {
 		return false
 	}
-	setAttr(d.n, a, val.String())
+	d.b.setAttrMutating(d.n, a, val.String())
 	return true
 }
 
@@ -88,7 +89,7 @@ func (d *datasetObject) Has(key string) bool {
 
 func (d *datasetObject) Delete(key string) bool {
 	if a, ok := datasetAttr(key); ok {
-		delete(d.n.Attr, a)
+		d.b.deleteAttrMutating(d.n, a)
 	}
 	return true
 }
