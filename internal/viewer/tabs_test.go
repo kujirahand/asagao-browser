@@ -221,8 +221,28 @@ func TestTabWithoutPage(t *testing.T) {
 	var ops op.Ops
 	gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(400, 300))}
 	layoutTabStatus(gtx, text.NewShaper(), st, image.Rect(8, 84, 392, 292))
-	if tabTitle(st) != uiText.Loading {
-		t.Fatalf("tab title of a tab without a page = %q", tabTitle(st))
+	if tabTitle(st) != uiText.LoadFailed {
+		t.Fatalf("tab title of a tab whose load failed = %q", tabTitle(st))
+	}
+}
+
+// A failed load that arrives on the tab's channel is kept as loadErr, so
+// the page area and the tab title can show why the tab has no page.
+func TestFailedLoadSetsLoadErr(t *testing.T) {
+	st := newTabState(newToolbar())
+	st.loading = true
+	st.navCh <- loadedPage{err: errors.New("boom")}
+	if st.pollNavigation() {
+		t.Fatal("pollNavigation reported a page for a failed load")
+	}
+	if st.loading {
+		t.Fatal("tab still loading after a failed load")
+	}
+	if st.loadErr == nil || !strings.Contains(st.loadErr.Error(), "boom") {
+		t.Fatalf("loadErr = %v", st.loadErr)
+	}
+	if got := tabStatusText(st); !strings.Contains(got, "boom") {
+		t.Fatalf("status after failed load = %q", got)
 	}
 }
 

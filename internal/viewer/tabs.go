@@ -208,6 +208,9 @@ func (ts *tabSet) poll(gtx layout.Context) []tabIntent {
 // a blank page and for a tab that is still loading its first page.
 func tabTitle(t *browserState) string {
 	if t.page.doc == nil {
+		if t.loadErr != nil && !t.loading {
+			return uiText.LoadFailed
+		}
 		return uiText.Loading
 	}
 	if isBlankLoc(t.page.loc) {
