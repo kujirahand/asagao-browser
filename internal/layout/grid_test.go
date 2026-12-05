@@ -25,6 +25,42 @@ func TestResponsiveGridColumns(t *testing.T) {
 	}
 }
 
+// Issue #389: an integer repeat() expands at parse time, so the
+// Tailwind form repeat(4, minmax(0, 1fr)) lays out four columns.
+func TestGridRepeatColumns(t *testing.T) {
+	for _, tc := range []struct {
+		name, columns string
+		fourAcross    bool
+	}{
+		{"tailwind minmax", "repeat(4, minmax(0, 1fr))", true},
+		{"fr", "repeat(4, 1fr)", true},
+		{"fixed", "repeat(2, 100px)", false},
+		{"mixed", "repeat(2, 50px 1fr)", true},
+		{"nested is invalid", "repeat(2, repeat(2, 1fr))", false},
+		{"zero is invalid", "repeat(0, 1fr)", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pages := run(t, `<body style="margin:0"><section style="display:grid;gap:10px;width:800px;grid-template-columns:`+tc.columns+`"><div>A</div><div>B</div><div>C</div><div>D</div></section></body>`)
+			pos := textPos(pages[0])
+			sameRow := pos["B"][1] == pos["A"][1] && pos["B"][0] > pos["A"][0]
+			if tc.fourAcross {
+				if !sameRow || pos["D"][1] != pos["A"][1] || pos["D"][0] <= pos["C"][0] {
+					t.Fatalf("want A B C D across one row, got %v", pos)
+				}
+			} else if tc.columns == "repeat(2, 100px)" {
+				if !sameRow || pos["C"][1] <= pos["A"][1] {
+					t.Fatalf("want A B across, C wrapped, got %v", pos)
+				}
+			} else {
+				// An invalid track list leaves a single column.
+				if sameRow {
+					t.Fatalf("want stacked items for %s, got %v", tc.columns, pos)
+				}
+			}
+		})
+	}
+}
+
 func TestEmptyClipHidesPositionedCardLabel(t *testing.T) {
 	pages := run(t, `<body style="margin:0"><div style="display:flex;position:relative">Visible
 		<span style="position:absolute;width:1px;height:1px;clip:rect(0, 0, 0, 0)">Hidden</span>
