@@ -251,13 +251,25 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			o.DefineAccessorProperty("attributes", vm.ToValue(func() goja.Value {
 				names := slices.Sorted(maps.Keys(n.Attr))
 				values := make([]interface{}, 0, len(names))
+				byName := make(map[string]*goja.Object, len(names))
 				for _, name := range names {
 					attr := vm.NewObject()
 					attr.Set("name", name)
 					attr.Set("value", n.Attr[name])
 					values = append(values, attr)
+					byName[name] = attr
 				}
-				return vm.NewArray(values...)
+				arr := vm.NewArray(values...)
+				// A NamedNodeMap also answers to named access
+				// (attributes["onsubmit"]); jQuery's event support
+				// probe reads it that way (Issue #404). "length" is
+				// the array's own property and is left alone.
+				for name, attr := range byName {
+					if name != "length" {
+						arr.Set(name, attr)
+					}
+				}
+				return arr
 			}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 			// Elements get style and classList (Issue #66), both
 			// backed by the style / class attributes.

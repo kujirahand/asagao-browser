@@ -133,3 +133,32 @@ bad.join(",");
 		t.Errorf("jQuery support sequence failures: %s", got)
 	}
 }
+
+// jQuery's event support probe (same initialization pass) reads
+// div.attributes["onsubmit"] after setting the attribute: named
+// access on the attributes map must answer, not undefined.
+func TestAttributesNamedAccess404(t *testing.T) {
+	log, _ := collectLog()
+	doc := parseDoc(t, `<div id="a" class="x"></div>`)
+	s := NewSession(doc, nil, nil, log)
+	defer s.Close()
+	s.Run(nil)
+	got, _, err := s.Eval(`
+var bad = [];
+var el = document.getElementById("a");
+if (!el.attributes["class"] || el.attributes["class"].value !== "x") bad.push("named class");
+el.setAttribute("onsubmit", "t");
+if (!el.attributes["onsubmit"] || el.attributes["onsubmit"].value !== "t") bad.push("named onsubmit");
+if (el.attributes["onsubmit"].expando !== undefined) bad.push("expando read");
+if (el.attributes.length !== 3) bad.push("length=" + el.attributes.length);
+if (el.attributes[0].name !== "class" || el.attributes[1].name !== "id" || el.attributes[2].name !== "onsubmit") bad.push("index order");
+if (el.attributes["missing"] !== undefined) bad.push("missing not undefined");
+bad.join(",");
+`, "attrs404")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "" {
+		t.Errorf("attributes named access failures: %s", got)
+	}
+}
