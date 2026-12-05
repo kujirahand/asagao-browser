@@ -106,6 +106,7 @@ func (st *browserState) nextLinkClick(gtx layout.Context, c *linkClick) bool {
 				continue
 			}
 		}
+		c.mods = ev.Modifiers
 		return true
 	}
 }

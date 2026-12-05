@@ -165,6 +165,21 @@ type Store struct {
 	unsaved bool
 	saveTmr *time.Timer
 	saveErr error
+	// parent is the store whose local areas this one shares; nil for a
+	// root store. A scope made by SessionScope has its own session areas
+	// (one browser tab, Issue #399) and delegates everything else.
+	parent *Store
+}
+
+// SessionScope returns a store that shares s's local areas but has its
+// own, initially empty session areas: the storage of one top-level
+// browsing context (a browser tab).
+func (s *Store) SessionScope() *Store {
+	root := s
+	if s.parent != nil {
+		root = s.parent
+	}
+	return &Store{parent: root, session: map[string]*Area{}}
 }
 
 // Open loads the local areas from the JSON file at path (a missing
@@ -209,6 +224,9 @@ func (s *Store) localArea(origin string) *Area {
 
 // Local returns origin's persistent area.
 func (s *Store) Local(origin string) *Area {
+	if s.parent != nil {
+		return s.parent.Local(origin)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.localArea(origin)
@@ -242,6 +260,9 @@ func (s *Store) markDirty() {
 // Flush writes the local areas to disk now, if any changed. Safe to
 // call repeatedly and from any goroutine.
 func (s *Store) Flush() error {
+	if s.parent != nil {
+		return s.parent.Flush()
+	}
 	s.flushMu.Lock()
 	defer s.flushMu.Unlock()
 

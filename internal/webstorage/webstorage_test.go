@@ -139,3 +139,31 @@ func TestConcurrentSetAndFlush(t *testing.T) {
 		}
 	}
 }
+
+// A session scope (one browser tab, Issue #399) shares the local areas
+// but has session areas of its own.
+func TestSessionScope(t *testing.T) {
+	root := Memory()
+	a, b := root.SessionScope(), root.SessionScope()
+	if err := a.Session("http://x").Set("k", "a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := b.Session("http://x").Get("k"); ok {
+		t.Fatal("session area shared between scopes")
+	}
+	if v, ok := a.Session("http://x").Get("k"); !ok || v != "a" {
+		t.Fatalf("scope lost its own session value: %q %v", v, ok)
+	}
+	if err := a.Local("http://x").Set("k", "l"); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := b.Local("http://x").Get("k"); !ok || v != "l" {
+		t.Fatalf("local area not shared: %q %v", v, ok)
+	}
+	if v, ok := root.Local("http://x").Get("k"); !ok || v != "l" {
+		t.Fatalf("local area not shared with root: %q %v", v, ok)
+	}
+	if a.SessionScope().parent != root {
+		t.Fatal("nested scope does not share the root's local areas")
+	}
+}

@@ -362,17 +362,28 @@ func ParseFileAtJS(path string, pageURL *url.URL, runJS bool) (*Parsed, error) {
 
 // ParseFileAtWithJSLog forwards JavaScript messages, including initial script errors.
 func ParseFileAtWithJSLog(path string, pageURL *url.URL, runJS bool, onLog func(level, text string)) (*Parsed, error) {
-	return parseFile(path, pageURL, runJS, onLog, "")
+	return parseFile(path, pageURL, runJS, onLog, "", nil)
+}
+
+// ParseFileAtWithStorage is ParseFileAtWithJSLog with the Web Storage
+// the page's scripts use; nil means DefaultStorage. The viewer passes
+// one session scope per tab so sessionStorage is not shared between
+// tabs (Issue #399).
+func ParseFileAtWithStorage(path string, pageURL *url.URL, runJS bool, onLog func(level, text string), store *webstorage.Store) (*Parsed, error) {
+	return parseFile(path, pageURL, runJS, onLog, "", store)
 }
 
 // ParseFileAtWithReferrer is ParseFileAt with the referring
 // document's URL, which scripts see as document.referrer (Issue
 // #372). An empty referrer means a direct load.
 func ParseFileAtWithReferrer(path string, pageURL *url.URL, referrer string) (*Parsed, error) {
-	return parseFile(path, pageURL, true, nil, referrer)
+	return parseFile(path, pageURL, true, nil, referrer, nil)
 }
 
-func parseFile(path string, pageURL *url.URL, runJS bool, onLog func(level, text string), referrer string) (*Parsed, error) {
+func parseFile(path string, pageURL *url.URL, runJS bool, onLog func(level, text string), referrer string, store *webstorage.Store) (*Parsed, error) {
+	if store == nil {
+		store = DefaultStorage()
+	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -415,9 +426,9 @@ func parseFile(path string, pageURL *url.URL, runJS bool, onLog func(level, text
 	}
 	var session *scripting.Session
 	if IsBookmarksPage(pageURL) {
-		session = scripting.NewSessionWithBookmarks(doc, pageURL, DefaultStorage(), jsLog, DefaultBookmarks())
+		session = scripting.NewSessionWithBookmarks(doc, pageURL, store, jsLog, DefaultBookmarks())
 	} else {
-		session = scripting.NewSession(doc, pageURL, DefaultStorage(), jsLog)
+		session = scripting.NewSession(doc, pageURL, store, jsLog)
 	}
 	if referrer != "" {
 		session.SetReferrer(referrer)
