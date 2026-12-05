@@ -58,7 +58,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os_name: linux, arch: amd64, runner: ubuntu-latest }
+          # Issue #433: the Linux amd64 browser build must stay on the
+          # baseline (non-variant) Ubuntu 24.04 image. ubuntu-latest is
+          # Ubuntu 26.04, whose cloud images ship the amd64v3 variant
+          # packages by default; a CGO binary linked there inherits
+          # "x86 ISA needed: x86-64-v3" from the toolchain's startup
+          # objects and is refused by the glibc loader on x86-64-v2
+          # CPUs. build-release.sh also gates the result with
+          # scripts/check-isa-level.sh, so a future runner change that
+          # raises the level fails the release instead of shipping.
+          - { os_name: linux, arch: amd64, runner: ubuntu-24.04 }
           - { os_name: linux, arch: arm64, runner: ubuntu-24.04-arm }
           - { os_name: darwin, arch: amd64, runner: macos-15-intel }
           - { os_name: darwin, arch: arm64, runner: macos-latest }

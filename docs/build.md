@@ -65,3 +65,19 @@ For a local app build without a full release, `just build-app`
 browser into `bin/` in the same app-like shape: `bin/Asagao.app` on
 macOS, `bin/asagao` with the icon and desktop file on Linux, and the
 icon-carrying `bin/asagao.exe` on Windows.
+
+### Linux amd64: x86-64 baseline
+
+The Linux amd64 browser binary is built to run on any x86-64 CPU
+(the `x86-64` baseline). A CGO binary's ELF "x86 ISA needed" note
+inherits the ISA level marked on the build environment's toolchain
+startup objects, so building on a distribution variant compiled for
+x86-64-v3 (such as the Ubuntu 26.04 cloud images, which ship the
+amd64v3 variant by default) marks the binary as requiring x86-64-v3,
+and the glibc loader refuses to start it on older CPUs
+(Issue #433). To prevent that, the release workflow builds the
+Linux amd64 browser on Ubuntu 24.04, `scripts/build-release.sh`
+compiles the C objects with `-march=x86-64` (and pins
+`GOAMD64=v1` for the Go objects), and
+`scripts/check-isa-level.sh` fails the release build if the
+resulting binary's ISA needed exceeds the baseline.
