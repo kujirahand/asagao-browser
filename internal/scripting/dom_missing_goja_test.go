@@ -41,7 +41,7 @@ bad.join(",");
 
 func TestGetElementsByName(t *testing.T) {
 	log, _ := collectLog()
-	doc := parseDoc(t, `<form><input name="a"><input name="a"><input name="b"></form>`)
+	doc := parseDoc(t, `<form><input name="a"><input name="a"><input name="b"><input name=""></form>`)
 	s := NewSession(doc, nil, nil, log)
 	defer s.Close()
 	s.Run(nil)
@@ -50,7 +50,9 @@ var bad = [];
 if (document.getElementsByName("a").length !== 2) bad.push("a=" + document.getElementsByName("a").length);
 if (document.getElementsByName("b").length !== 1) bad.push("b");
 if (document.getElementsByName("zzz").length !== 0) bad.push("zzz");
-if (document.getElementsByName("").length !== 0) bad.push("empty");
+// An explicit name="" attribute matches an empty query; a missing
+// attribute does not.
+if (document.getElementsByName("").length !== 1) bad.push("empty=" + document.getElementsByName("").length);
 bad.join(",");
 `, "byname")
 	if err != nil {

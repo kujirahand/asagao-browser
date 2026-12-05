@@ -633,7 +633,10 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 		return wrap(&dom.Node{Tag: fragmentTag, Attr: map[string]string{}})
 	})
 	d.Set("getElementsByName", func(name string) goja.Value {
-		m := func(n *dom.Node) bool { return name != "" && n.Attr["name"] == name }
+		m := func(n *dom.Node) bool {
+			v, ok := n.Attr["name"]
+			return ok && v == name
+		}
 		found := all(root, m)
 		if m(root) {
 			found = append([]*dom.Node{root}, found...)
