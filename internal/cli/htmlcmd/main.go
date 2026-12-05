@@ -56,9 +56,9 @@ func newLoader(stderr io.Writer) *netload.Loader {
 		fmt.Fprintf(stderr, "user agent configuration: %v\n", err)
 		ua = ""
 	}
-	if ua != "" {
-		giobackend.SetUserAgent(ua)
-	}
+	// Set the global even when ua is "" so a previous loader in the
+	// same process cannot leak its User-Agent into this one.
+	giobackend.SetUserAgent(ua)
 	return &netload.Loader{Client: c, UserAgent: ua}
 }
 

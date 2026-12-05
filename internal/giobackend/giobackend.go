@@ -245,7 +245,11 @@ var (
 // pages parsed via ParseFile / ParseFileAt (Issue #393), following
 // the SetHTTPClient pattern. It applies to sessions created after the
 // call; sessions that already exist keep their value. An empty string
-// restores the scripting default.
+// restores the scripting default. The value is process-wide by
+// design: hosts resolve it from the single per-user configuration, so
+// every loader in a process shares it. (A per-request
+// netload.Request.UserAgent, in contrast, affects only that load's
+// HTTP requests and never the script side.)
 func SetUserAgent(ua string) {
 	userAgentMu.Lock()
 	userAgent = ua

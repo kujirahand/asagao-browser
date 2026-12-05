@@ -84,3 +84,31 @@ func TestLoadUserAgent(t *testing.T) {
 		t.Errorf("User-Agent for /page = %q, want %q", got, scripting.DefaultUserAgent)
 	}
 }
+
+// TestLoadUserAgentRedirect checks that the configured User-Agent
+// survives a redirect of the main document.
+func TestLoadUserAgentRedirect(t *testing.T) {
+	var gotUA string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/redir", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/page", http.StatusFound)
+	})
+	mux.HandleFunc("/page", func(w http.ResponseWriter, r *http.Request) {
+		gotUA = r.UserAgent()
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		io.WriteString(w, `<!doctype html><p>landed</p>`)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	const custom = "RedirectBrowser/1.0"
+	ld := &Loader{UserAgent: custom}
+	doc, err := ld.Load(context.Background(), Request{URL: srv.URL + "/redir"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer doc.Cleanup()
+	if gotUA != custom {
+		t.Errorf("User-Agent after redirect = %q, want %q", gotUA, custom)
+	}
+}

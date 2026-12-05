@@ -110,9 +110,10 @@ func NewLoaderAt(stderr io.Writer, cookiePath, cacheDir string) *netload.Loader 
 		fmt.Fprintf(stderr, "user agent configuration: %v\n", err)
 		ua = ""
 	}
-	if ua != "" {
-		giobackend.SetUserAgent(ua)
-	}
+	// Set the global even when ua is "": a loader created after a
+	// configuration change (or an invalid value) in the same process
+	// must not inherit a previous loader's User-Agent.
+	giobackend.SetUserAgent(ua)
 	return &netload.Loader{Client: c, UserAgent: ua}
 }
 

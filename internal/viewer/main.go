@@ -359,14 +359,22 @@ func Run(args []string) error {
 
 	// The configured User-Agent (Issue #393) applies to page loads and
 	// to script sessions. A broken configuration is reported and the
-	// default User-Agent is used.
-	if configPath != "" {
-		if ua, uaErr := appconfig.ResolveUserAgentAt(configPath); uaErr != nil {
-			fmt.Fprintf(os.Stderr, "user agent configuration: %v\n", uaErr)
-		} else if ua != "" {
-			loader.UserAgent = ua
-			giobackend.SetUserAgent(ua)
+	// default User-Agent is used. Both targets are set even when the
+	// resolved value is "" so no earlier value can survive.
+	{
+		var ua string
+		var uaErr error
+		if configPath != "" {
+			ua, uaErr = appconfig.ResolveUserAgentAt(configPath)
+		} else {
+			ua, uaErr = appconfig.ResolveUserAgent()
 		}
+		if uaErr != nil {
+			fmt.Fprintf(os.Stderr, "user agent configuration: %v\n", uaErr)
+			ua = ""
+		}
+		loader.UserAgent = ua
+		giobackend.SetUserAgent(ua)
 	}
 
 	if scripting.New().Enabled() {
