@@ -70,6 +70,7 @@
 | `internal/cliio/` | CLI 用の標準入力判定と入出力ジョブの計画 |
 | `internal/fontcfg/` | CLI 用のフォントフォルダ収集（`-font-dirs` → 環境変数 `HTML2PDF_FONT_DIRS` → OS 既定）。ライブラリは使わない |
 | `internal/appconfig/` | ホスト（ビューアと CLI）用の `config.toml` 読み取り。パス解決と `[browser] user_agent` の取得、`ASAGAO_USER_AGENT` 環境変数との優先順位解決（Issue #393）。ライブラリは使わない |
+| `internal/proxycfg/` | プロキシ設定の解決と Transport 生成（Issue #369）。`ASAGAO_PROXY` 環境変数 ＞ `config.toml` の `[proxy] url` / `no_proxy`。未設定時は `http.DefaultTransport` をそのまま返す。netload と scripting の両方から使われるため appconfig には依存せず、設定パス規則は appconfig.Path と同じものを複製している |
 | `internal/fontdefaults/` | OS × 言語の既定フォント表。`defaults.json`（`go:embed`、`profiles[os][lang][generic]` の候補リストと `fallbackFonts` / `packages`）を `Parse` で検証し、`Resolve` が `[fonts]` → os+lang → lang → os → global → fallback の順に汎用名ごとのファミリーを決める。`GenericKeys` が許可する汎用名の唯一の定義。標準ライブラリのみに依存し、`internal/text` / `internal/syslocale` は import しない。ビューアが `giobackend.Renderer.SetFontDefaults` 経由で使う |
 | `internal/syslocale/` | UI 言語の判定。`Detect`（明示指定 → `LC_ALL` / `LC_CTYPE` / `LANG` → OS API）、`Normalize`（BCP 47 風タグへの正規化）、`Key`（表引き用キー）。ビューアの `config.toml` `[locale] language` と `internal/text` の言語判定が使う |
 | `internal/filex/` | 文書が参照するローカルファイル（画像・スタイルシート・フレーム文書）を読む唯一の入口。既定では `BaseDir` の内側に閉じ込め（`os.OpenRoot`）、通常ファイルのみ・サイズ上限つきで読む。`AllowExternalFiles` で外部参照を許可する |

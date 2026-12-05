@@ -29,6 +29,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kujirahand/asagao-browser/internal/proxycfg"
 	"github.com/kujirahand/asagao-browser/internal/reqguard"
 	"github.com/kujirahand/asagao-browser/internal/scripting"
 	"github.com/kujirahand/asagao-browser/internal/svgimg"
@@ -130,7 +131,7 @@ type Loader struct {
 func NewClient() *http.Client {
 	c := &http.Client{
 		Timeout:   30 * time.Second,
-		Transport: reqguard.NewTransport(http.DefaultTransport),
+		Transport: reqguard.NewTransport(proxycfg.BaseTransport()),
 	}
 	if jar, err := cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List}); err == nil {
 		c.Jar = jar

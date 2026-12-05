@@ -15,6 +15,7 @@ import (
 
 	"github.com/dop251/goja"
 
+	"github.com/kujirahand/asagao-browser/internal/proxycfg"
 	"github.com/kujirahand/asagao-browser/internal/reqguard"
 )
 
@@ -34,7 +35,7 @@ const (
 // host in a cooldown.
 var defaultXHRClient = &http.Client{
 	Timeout:   30 * time.Second,
-	Transport: reqguard.NewTransport(http.DefaultTransport),
+	Transport: reqguard.NewTransport(proxycfg.BaseTransport()),
 }
 
 // installXHR exposes the XMLHttpRequest constructor on the global object.
