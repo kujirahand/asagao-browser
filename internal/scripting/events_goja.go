@@ -1060,6 +1060,20 @@ func (s *gojaSession) setControlValue(n *dom.Node, value string, fireInput, fire
 	})
 }
 
+func (s *gojaSession) setEditableText(n *dom.Node, value string) {
+	s.submit(func() {
+		if !dom.PlaintextEditor(n) || !connectedTo(n, s.b.root) {
+			return
+		}
+		s.runJob(func() {
+			dom.SetTextContent(n, value)
+			event, state := s.newEvent(nil, "input", true, false, s.evProtos.input, nil)
+			state.trusted = true
+			s.dispatchEventInternal(event, state, n, new(bool), new(bool))
+		})
+	})
+}
+
 // installActiveElement exposes document.activeElement and
 // document.hasFocus(). The session does not track the browser
 // window's own focus, so hasFocus reports the approximation this

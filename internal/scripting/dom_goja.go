@@ -173,10 +173,10 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 		o.DefineAccessorProperty("id", vm.ToValue(func() string { return n.Attr["id"] }),
 			vm.ToValue(func(v string) { setAttr(n, "id", v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 		o.DefineAccessorProperty("textContent", vm.ToValue(func() string { return textContent(n) }),
-			vm.ToValue(func(v string) { setTextContent(n, v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
+			vm.ToValue(func(v string) { dom.SetTextContent(n, v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 		if !n.IsText() {
 			o.DefineAccessorProperty("innerText", vm.ToValue(func() string { return textContent(n) }),
-				vm.ToValue(func(v string) { setTextContent(n, v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
+				vm.ToValue(func(v string) { dom.SetTextContent(n, v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 			o.DefineAccessorProperty("innerHTML", vm.ToValue(func() string { return innerHTMLOf(n) }),
 				vm.ToValue(func(v string) { setInnerHTML(b, n, v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 			o.Set("insertAdjacentHTML", func(position, text string) {
@@ -290,7 +290,7 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 					checkChild(n, child)
 				}
 				if replace {
-					setTextContent(n, "")
+					dom.SetTextContent(n, "")
 				}
 				var before *dom.Node
 				if prepend {
@@ -345,7 +345,7 @@ func installDocument(vm *goja.Runtime, doc *dom.Document, decorate func(o *goja.
 			o.DefineAccessorProperty("type", vm.ToValue(func() string { return n.Attr["type"] }),
 				vm.ToValue(func(v string) { setAttr(n, "type", v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 			o.DefineAccessorProperty("text", vm.ToValue(func() string { return textContent(n) }),
-				vm.ToValue(func(v string) { setTextContent(n, v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
+				vm.ToValue(func(v string) { dom.SetTextContent(n, v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 		}
 		if n.Tag == "img" {
 			// img.src is backed by the attribute, so a script can
@@ -750,22 +750,6 @@ func detach(n *dom.Node) {
 		}
 	}
 	n.Parent = nil
-}
-
-// setTextContent replaces all children of n with one text node (none for
-// an empty string). On a text node it sets the character data.
-func setTextContent(n *dom.Node, s string) {
-	if n.IsText() {
-		n.Text = s
-		return
-	}
-	for _, c := range n.Children {
-		c.Parent = nil
-	}
-	n.Children = nil
-	if s != "" {
-		n.Children = []*dom.Node{{Text: s, Parent: n}}
-	}
 }
 
 // textContent concatenates the text of n's descendants (the data of a text node).

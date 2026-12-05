@@ -49,7 +49,7 @@
 | `internal/lint/` | 互換性チェック本体。`CheckHTML`（ビューアと同じ dom→css→layout 経路を warn.Collector 付きで実行）、`CheckCSS`（最小文書に対するスタイル計算）、`CheckSVG`（XML 走査と svgimg による寸法・ラスタライズ確認）が、警告を `Finding`（file / line / col / severity / code / message / count）に変換する。行は復元できる場合に最初の出現箇所を指す（SVG は要素位置、html-attribute・画像は対象要素、CSS は最初の宣言。`position.go` の resolver が doc.Sheets とソース照合で復元し、結び付かない警告は 0 = 不明）。列は未対応で常に 0。JavaScript は実行しない |
 | `internal/viewer/` | アサガオブラウザ本体（`browser` タグ付きファイルが実体、`Run(args) error`。タグなしでは run_stub.go が「含まれていない」エラーを返す）。Gio ウィンドウでページを表示し、リンク遷移と履歴を持つ。`selection.go` は本文のドラッグ選択・ハイライト・クリップボードへのコピーを扱う。`source_page.go` は `view-source:` のソース表示ページを生成する |
 | `internal/viewer/console.go` | デバッグメニューから開く JavaScript コンソール。現在の文書のログとエラーを保持し、その文書のセッションで入力コードを実行する |
-| `internal/giobackend/` | レイアウト結果を Gio のベクター描画オペレーションへ変換するバックエンド。`selection.go` は選択可能な描画テキストの位置と描画行をまとめ、ヒットテスト・選択矩形・コピー文字列を提供する |
+| `internal/giobackend/` | レイアウト結果を Gio のベクター描画オペレーションへ変換するバックエンド。`editable.go` はプレーンテキスト編集部品を組み立て、`geometry_cache.go` は同一スクリプトジョブ内の座標計測を再利用する。`selection.go` は選択可能な描画テキストの位置と描画行をまとめ、ヒットテスト・選択矩形・コピー文字列を提供する |
 | `internal/netload/` | http/https のページとサブリソース（CSS・画像）を取得し、ローカルファイルへ書き換えてエンジンで読める形にする |
 | `internal/reqguard/` | HTTP リクエストの安全弁。同一GETの in-flight 合体、429 クールダウン、同一ホスト同時実行上限を担う RoundTripper ラッパー。netload と scripting の共有クライアントが使う |
 | `internal/httpcache/` | HTTP キャッシュの方針だけを担う純粋関数（RFC 9111）。保存してよいか（`Storable`）、明示的な鮮度寿命（`Lifetime`）、保存済み応答が新鮮か（`Fresh`）を判定する。保存や通信はしない |
@@ -60,7 +60,7 @@
 | `internal/dom/` | HTML のパースと文書ツリーの構築。`canvas.go` は `<canvas>` の寸法（`CanvasSize`。既定 300×150）と、scripting が公開するビットマップ属性名（`CanvasBitmapAttr`。`Serialize` は出力しない）を持つ |
 | `internal/form/` | フォーム送信の entry list 構築と符号化（urlencoded / text/plain / multipart）。送信（ネットワーク）はしない。`state.go` は checkbox / radio のチェック状態モデル（`State`。初期状態は checked 属性、`Click` で反転／グループ排他、`Edits` で変更分だけを返す）で、ビューアから独立している。`range.go` は `input[type=range]` の値ロジック（`RangeSpec` による min / max / step の解釈、`Sanitize` のクランプとスナップ、`RangeValue` の既定値）で、layout・scripting・ビューアが共有する |
 | `internal/svgimg/` | SVG 画像の検出・固有サイズ決定（width/height/viewBox）・ラスタライズ（oksvg/rasterx）。`<img>` と背景画像の読み込みで layout・render・raster・giobackend が使う |
-| `internal/webstorage/` | Web Storage（localStorage / sessionStorage）の保存領域。オリジンごとの挿入順マップ（`Area`、上限 5MiB）を持ち、local は JSON ファイルへデバウンス付きで原子的に保存（0600）、session はメモリのみ。JS との結合は `internal/scripting` 側 |
+| `internal/webstorage/` | Web Storage（localStorage / sessionStorage）の保存領域。オリジンごとの挿入順マップ（`Area`、上限 5MiB）を持ち、local は JSON ファイルへデバウンス付きで原子的に保存（0600）、session はメモリのみ。JS との結合は `internal/scripting` 側。IndexedDB のディスク保存は `internal/scripting/indexeddb_disk_goja.go` が担当する |
 | `internal/css/` | CSS のパース、セレクタ照合、カスケード、計算済みスタイルの生成。`supported.go` は警告用の対応一覧 |
 | `internal/warn/` | 警告の集計とソート |
 | `warn.go` | 警告の公開 API と収集処理 |

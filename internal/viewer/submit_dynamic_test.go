@@ -19,6 +19,41 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/form"
 )
 
+func TestPlaintextEditorUpdatesDOMThroughInput(t *testing.T) {
+	st, lp := loadTestPage(t, `<div id="note" contenteditable="plaintext-only" style="min-height:30px"></div>
+<output id="result"></output>
+<script>
+document.body.addEventListener("input", event => {
+  if (event instanceof InputEvent && event.isTrusted && !event.cancelable)
+    document.getElementById("result").textContent = event.target.textContent;
+});
+</script>`)
+	editor := widgetByKind(t, st, "contenteditable")
+	var router input.Router
+	var ops op.Ops
+	gtx := layout.Context{
+		Ops: &ops, Source: router.Source(),
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: layout.Exact(image.Pt(800, 600)),
+	}
+	textM, selectM := editorMaterials(&ops)
+	st.layoutControls(gtx, text.NewShaper(), editor.page, textM, selectM)
+	router.Frame(&ops)
+	gtx.Execute(key.FocusCmd{Tag: editor.ed})
+	st.pollEdits(gtx)
+	router.Frame(&ops)
+	const note = "検証メモ <plain text>"
+	router.Queue(key.EditEvent{Text: note})
+	st.updatePage(gtx)
+	got, _, err := lp.parsed.Session.Eval(`document.getElementById("result").textContent`, "test")
+	if err != nil || got != note {
+		t.Fatalf("input listener received %q, %v; want %q", got, err, note)
+	}
+	if rebuilt := widgetByKind(t, st, "contenteditable"); rebuilt.ed != editor.ed || rebuilt.ed.Text() != note {
+		t.Fatalf("relayout lost the live editor or its content: %q", rebuilt.ed.Text())
+	}
+}
+
 func TestFormlessButtonInlineClick(t *testing.T) {
 	dir := t.TempDir()
 	page := filepath.Join(dir, "click.html")

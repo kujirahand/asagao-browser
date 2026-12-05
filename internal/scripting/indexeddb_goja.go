@@ -5,6 +5,8 @@ package scripting
 import (
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -12,7 +14,7 @@ import (
 	"github.com/dop251/goja"
 )
 
-// In-memory IndexedDB implementation (Issue #113).
+// IndexedDB implementation (Issue #113).
 // Provides indexedDB (IDBFactory), IDBDatabase, IDBTransaction,
 // IDBObjectStore, IDBIndex, IDBRequest, IDBOpenDBRequest, IDBKeyRange,
 // IDBCursor, and IDBCursorWithValue.
@@ -47,6 +49,7 @@ type idbDatabaseData struct {
 	version    int64
 	stores     map[string]*idbStoreData
 	storeOrder []string
+	revision   [32]byte
 }
 
 type idbStoreSnapshot struct {
@@ -431,6 +434,7 @@ func (st *idbStoreData) putRecord(val any, explicitKey any, noOverwrite bool) (a
 
 // installIndexedDB installs window.indexedDB and its supporting IDB* interfaces.
 func (s *gojaSession) installIndexedDB() {
+	diskDir := s.idbDirectory()
 	vm := s.vm
 
 	makeInterface := func(name string) (*goja.Object, *goja.Object) {
@@ -680,6 +684,9 @@ func (s *gojaSession) installIndexedDB() {
 
 	type idbTxState struct {
 		db         *idbDatabaseData
+		committed  *idbDatabaseData
+		baseStores map[string]*idbStoreData
+		onFinish   func(goja.Value)
 		dbObj      *goja.Object
 		mode       string
 		scope      map[string]bool
@@ -696,14 +703,6 @@ func (s *gojaSession) installIndexedDB() {
 
 	var wrapStore func(tx *idbTxState, st *idbStoreData) *goja.Object
 
-	finishTxIfIdle := func(tx *idbTxState) {
-		if tx.finished || tx.aborted || tx.pending > 0 {
-			return
-		}
-		tx.finished = true
-		tx.fire("complete", nil)
-	}
-
 	// abortTx rolls a transaction back to its snapshots and fires the
 	// abort event. A failed request aborts its transaction (the spec's
 	// default; this engine's IDB events do not track preventDefault on
@@ -716,6 +715,8 @@ func (s *gojaSession) installIndexedDB() {
 		tx.finished = true
 		if errVal != nil {
 			tx.errVal = errVal
+		} else if tx.onFinish != nil {
+			tx.errVal = s.namedError("AbortError", "The database upgrade was aborted")
 		}
 		for name, snap := range tx.snapshots {
 			if st, ok := tx.db.stores[name]; ok {
@@ -724,7 +725,45 @@ func (s *gojaSession) installIndexedDB() {
 		}
 		s.scheduleInternalTask("IDBTransaction.abort", func() {
 			tx.fire("abort", nil)
+			if tx.onFinish != nil {
+				tx.onFinish(tx.errVal)
+			}
 		})
+	}
+
+	finishTxIfIdle := func(tx *idbTxState) {
+		if tx.finished || tx.aborted || tx.pending > 0 {
+			return
+		}
+		if diskDir != "" && tx.mode != "readonly" {
+			if current := tx.committed; current != nil && current.revision != tx.db.revision {
+				for name, before := range tx.baseStores {
+					if current.stores[name] != before {
+						abortTx(tx, s.namedError("AbortError", "The object store changed in another transaction"))
+						return
+					}
+				}
+				for name, store := range current.stores {
+					if !tx.scope[name] {
+						tx.db.stores[name] = store
+					}
+				}
+				tx.db.revision = current.revision
+			}
+			if err := commitIDB(diskDir, tx.db, false); err != nil {
+				s.log("error", "IndexedDB commit: "+err.Error())
+				abortTx(tx, s.namedError("UnknownError", "The database could not be saved"))
+				return
+			}
+			if tx.committed != nil {
+				*tx.committed = *tx.db
+			}
+		}
+		tx.finished = true
+		tx.fire("complete", nil)
+		if tx.onFinish != nil {
+			tx.onFinish(goja.Null())
+		}
 	}
 
 	scheduleTxRequest := func(tx *idbTxState, source goja.Value, work func() (goja.Value, goja.Value)) *goja.Object {
@@ -1363,6 +1402,27 @@ func (s *gojaSession) installIndexedDB() {
 	}
 
 	newTransaction := func(db *idbDatabaseData, dbObj *goja.Object, names []string, mode string, autoComplete bool) *idbTxState {
+		var committed *idbDatabaseData
+		var baseStores map[string]*idbStoreData
+		if diskDir != "" && mode == "readwrite" {
+			// Keep in-flight writes private until their snapshot is committed.
+			committed = db
+			baseStores = make(map[string]*idbStoreData, len(names))
+			working := *db
+			working.stores = make(map[string]*idbStoreData, len(db.stores))
+			for name, store := range db.stores {
+				working.stores[name] = store
+			}
+			for _, name := range names {
+				if store := db.stores[name]; store != nil {
+					baseStores[name] = store
+					copy := *store
+					copy.restore(store.snapshot())
+					working.stores[name] = &copy
+				}
+			}
+			db = &working
+		}
 		scope := map[string]bool{}
 		snaps := map[string]idbStoreSnapshot{}
 		for _, n := range names {
@@ -1376,6 +1436,8 @@ func (s *gojaSession) installIndexedDB() {
 		fire, _ := attachEvents(to)
 		tx := &idbTxState{
 			db:         db,
+			committed:  committed,
+			baseStores: baseStores,
 			dbObj:      dbObj,
 			mode:       mode,
 			scope:      scope,
@@ -1562,6 +1624,18 @@ func (s *gojaSession) installIndexedDB() {
 		req := newRequest(openReqProto, goja.Null(), goja.Null())
 		s.scheduleInternalTask("indexedDB.open", func() {
 			db, exists := dbs[name]
+			if diskDir != "" {
+				stored, err := loadIDB(idbFile(diskDir, name))
+				if err != nil {
+					s.log("error", "IndexedDB open: "+err.Error())
+					req.setState(goja.Undefined(), s.namedError("UnknownError", "The database could not be opened"), true)
+					req.fire("error", nil)
+					return
+				}
+				if stored == nil || !exists || stored.revision != db.revision {
+					db, exists = stored, stored != nil
+				}
+			}
 			oldVersion := int64(0)
 			if exists {
 				oldVersion = db.version
@@ -1585,7 +1659,24 @@ func (s *gojaSession) installIndexedDB() {
 					name:   name,
 					stores: map[string]*idbStoreData{},
 				}
-				dbs[name] = db
+			}
+			if exists && targetVersion > oldVersion && diskDir != "" {
+				// The upgrade can change the schema. Keep those changes
+				// private until the versionchange transaction commits.
+				working := *db
+				working.storeOrder = append([]string(nil), db.storeOrder...)
+				working.stores = make(map[string]*idbStoreData, len(db.stores))
+				for name, store := range db.stores {
+					copy := *store
+					copy.restore(store.snapshot())
+					copy.indexOrder = append([]string(nil), store.indexOrder...)
+					copy.indexes = make(map[string]*idbIndexData, len(store.indexes))
+					for name, index := range store.indexes {
+						copy.indexes[name] = index
+					}
+					working.stores[name] = &copy
+				}
+				db = &working
 			}
 
 			var upgradeTx *idbTxState
@@ -1594,16 +1685,30 @@ func (s *gojaSession) installIndexedDB() {
 			if targetVersion > oldVersion {
 				db.version = targetVersion
 				upgradeTx = newTransaction(db, dbObj, db.storeOrder, "versionchange", false)
+				tx := upgradeTx
+				tx.onFinish = func(errVal goja.Value) {
+					upgradeTx = nil
+					_ = req.obj.Set("transaction", goja.Null())
+					if !goja.IsNull(errVal) {
+						req.setState(goja.Undefined(), errVal, true)
+						req.fire("error", nil)
+						return
+					}
+					dbs[name] = db
+					req.setState(dbObj, goja.Null(), true)
+					req.fire("success", nil)
+				}
 				_ = req.obj.Set("transaction", upgradeTx.obj)
 				req.setState(dbObj, goja.Null(), true)
 				req.fire("upgradeneeded", map[string]goja.Value{
 					"oldVersion": vm.ToValue(oldVersion),
 					"newVersion": vm.ToValue(targetVersion),
 				})
-				upgradeTx = nil
-				_ = req.obj.Set("transaction", goja.Null())
+				s.scheduleInternalTask("IDBTransaction.complete", func() { finishTxIfIdle(tx) })
+				return
 			}
 
+			dbs[name] = db
 			req.setState(dbObj, goja.Null(), true)
 			req.fire("success", nil)
 		})
@@ -1618,10 +1723,24 @@ func (s *gojaSession) installIndexedDB() {
 		req := newRequest(openReqProto, goja.Null(), goja.Null())
 		s.scheduleInternalTask("indexedDB.deleteDatabase", func() {
 			oldVersion := int64(0)
-			if db, exists := dbs[name]; exists {
-				oldVersion = db.version
-				delete(dbs, name)
+			db := dbs[name]
+			if diskDir != "" {
+				var err error
+				db, err = loadIDB(idbFile(diskDir, name))
+				if err == nil && db != nil {
+					err = commitIDB(diskDir, db, true)
+				}
+				if err != nil {
+					s.log("error", "IndexedDB delete: "+err.Error())
+					req.setState(goja.Undefined(), s.namedError("UnknownError", "The database could not be deleted"), true)
+					req.fire("error", nil)
+					return
+				}
 			}
+			if db != nil {
+				oldVersion = db.version
+			}
+			delete(dbs, name)
 			req.setState(goja.Undefined(), goja.Null(), true)
 			req.fire("success", map[string]goja.Value{
 				"oldVersion": vm.ToValue(oldVersion),
@@ -1632,17 +1751,44 @@ func (s *gojaSession) installIndexedDB() {
 	})
 
 	_ = factory.Set("databases", func(goja.FunctionCall) goja.Value {
-		p, resolve, _ := vm.NewPromise()
-		names := make([]string, 0, len(dbs))
-		for k := range dbs {
+		p, resolve, reject := vm.NewPromise()
+		catalog := make(map[string]int64, len(dbs))
+		for name, db := range dbs {
+			catalog[name] = db.version
+		}
+		if diskDir != "" {
+			clear(catalog)
+			files, err := os.ReadDir(diskDir)
+			if err != nil && !os.IsNotExist(err) {
+				s.log("error", "IndexedDB catalog: "+err.Error())
+				_ = reject(s.namedError("UnknownError", "The database catalog could not be read"))
+				return vm.ToValue(p)
+			}
+			for _, file := range files {
+				if file.IsDir() || !strings.HasSuffix(file.Name(), ".idb") {
+					continue
+				}
+				db, err := loadIDB(filepath.Join(diskDir, file.Name()))
+				if err != nil {
+					s.log("error", "IndexedDB catalog: "+err.Error())
+					_ = reject(s.namedError("UnknownError", "The database catalog could not be read"))
+					return vm.ToValue(p)
+				}
+				if db != nil {
+					catalog[db.name] = db.version
+				}
+			}
+		}
+		names := make([]string, 0, len(catalog))
+		for k := range catalog {
 			names = append(names, k)
 		}
 		sort.Strings(names)
 		out := make([]any, len(names))
 		for i, k := range names {
 			info := vm.NewObject()
-			_ = info.Set("name", dbs[k].name)
-			_ = info.Set("version", dbs[k].version)
+			_ = info.Set("name", k)
+			_ = info.Set("version", catalog[k])
 			out[i] = info
 		}
 		_ = resolve(vm.NewArray(out...))

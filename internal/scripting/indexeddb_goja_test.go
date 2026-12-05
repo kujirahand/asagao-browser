@@ -3,10 +3,86 @@
 package scripting
 
 import (
+	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kujirahand/asagao-browser/internal/webstorage"
 )
+
+func TestIndexedDBPersistsCommittedDataByOrigin(t *testing.T) {
+	if !idbDiskSupported {
+		t.Skip("IndexedDB disk storage is unavailable")
+	}
+	path := filepath.Join(t.TempDir(), "localstorage.json")
+	run := func(rawURL, src, want string) {
+		t.Helper()
+		store, err := webstorage.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := url.Parse(rawURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		logs := &syncLog{}
+		session := startSession(parseDoc(t, "<p>Test</p>"), u, store, logs.add, newFakeClock(), 5*time.Second, defaultMemLimit)
+		defer session.close()
+		session.run([]Script{{Name: "test", Source: src}})
+		waitUntil(t, 3*time.Second, func() bool { return strings.Contains(logs.String(), "log: result ") })
+		if !strings.Contains(logs.String(), "log: result "+want) {
+			t.Fatalf("got %q, want %q", logs.String(), want)
+		}
+	}
+	run("https://example.com/write", `
+const req = indexedDB.open("notes");
+req.onupgradeneeded = () => req.result.createObjectStore("notes");
+req.onsuccess = () => {
+  const tx = req.result.transaction("notes", "readwrite");
+  tx.objectStore("notes").put({text:"検証メモ", tags:["draft"]}, 1);
+  tx.oncomplete = () => {
+    const aborted = req.result.transaction("notes", "readwrite");
+    aborted.objectStore("notes").put({text:"do not save"}, 1).onsuccess = () => aborted.abort();
+    aborted.onabort = () => console.log("result committed");
+  };
+};
+`, "committed")
+	run("https://example.com/read", `
+const req = indexedDB.open("notes");
+req.onupgradeneeded = () => console.log("result unexpected upgrade");
+req.onsuccess = () => {
+  const get = req.result.transaction("notes").objectStore("notes").get(1);
+  get.onsuccess = () => console.log("result", get.result.text, get.result.tags[0]);
+};
+`, "検証メモ draft")
+	run("https://other.example/read", `
+indexedDB.databases().then(dbs => console.log("result", dbs.length));
+`, "0")
+}
+
+func TestIndexedDBRejectsStaleDiskCommit(t *testing.T) {
+	if !idbDiskSupported {
+		t.Skip("IndexedDB disk storage is unavailable")
+	}
+	dir := t.TempDir()
+	db := &idbDatabaseData{name: "notes", version: 1}
+	if err := commitIDB(dir, db, false); err != nil {
+		t.Fatal(err)
+	}
+	stale := *db
+	db.version++
+	if err := commitIDB(dir, db, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := commitIDB(dir, &stale, true); err == nil {
+		t.Fatal("stale connection deleted a newer database")
+	}
+	if got, err := loadIDB(idbFile(dir, db.name)); err != nil || got == nil || got.version != 2 {
+		t.Fatalf("database = %+v, %v; want version 2", got, err)
+	}
+}
 
 func TestIndexedDBCRUDAndIndexes(t *testing.T) {
 	ts := newTestSessionURL(t, "https://example.com/", `<html><body></body></html>`)

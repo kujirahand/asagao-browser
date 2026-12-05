@@ -699,6 +699,8 @@ asagao query [flags] -i input selector
 
 GUI ブラウザの `navigator.clipboard.writeText()` と `readText()` は OS のクリップボードにプレーンテキストを読み書きします。HTTPS、ループバックの HTTP、ローカルファイルで、ページ上での直接のクリックまたはキー入力が必要です。読み取りは、さらに毎回ブラウザのツールバーで許可が必要です。ヘッドレス実行では読み書きできません。
 
+ネイティブビューアは、`contenteditable="plaintext-only"` が付いたテキストのみのブロックを編集できます。空欄では `data-placeholder` を案内として表示し、DOM テキストを更新してから信頼済みの `input` イベントを送ります。リッチテキストの編集と `beforeinput` は未対応です。
+
 ### スクリプト: Canvas 2D
 
 `asagao_js` ビルドタグ付きでは、`<canvas>` と Canvas 2D API は次のように動作します（段階 1・2）。スクリプトが無効（タグなし、または `-nojs`）のときの canvas は空白の領域です。

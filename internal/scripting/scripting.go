@@ -74,6 +74,7 @@ type sessionImpl interface {
 	blurElement(n *dom.Node)
 	focusedElement() *dom.Node
 	setControlValue(n *dom.Node, value string, fireInput, fireChange bool)
+	setEditableText(n *dom.Node, value string)
 	dispatchToggle(n *dom.Node, wasOpen bool)
 	close()
 	setOnJobDone(f func())
@@ -339,6 +340,12 @@ func (s *Session) SetControlValue(n *dom.Node, value string, fireInput, fireChan
 	s.impl.setControlValue(n, value, fireInput, fireChange)
 }
 
+// SetEditableText applies a native editor's edit and dispatches input after
+// updating the editable element's children.
+func (s *Session) SetEditableText(n *dom.Node, value string) {
+	s.impl.setEditableText(n, value)
+}
+
 // IsFocusable reports whether n can take script focus: a non-disabled
 // button, input (other than type=hidden), select or textarea, a link
 // with an href, or any element with a tabindex attribute. Disabled
@@ -347,6 +354,9 @@ func (s *Session) SetControlValue(n *dom.Node, value string, fireInput, fireChan
 func IsFocusable(n *dom.Node) bool {
 	if n == nil || n.IsText() {
 		return false
+	}
+	if dom.PlaintextEditingHost(n) {
+		return true
 	}
 	switch n.Tag {
 	case "input":

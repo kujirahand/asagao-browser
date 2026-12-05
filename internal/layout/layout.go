@@ -750,6 +750,16 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 		l.emit(prim{kind: pTarget, x: boxX, y: top, w: targetY, id: n.Attr["id"], level: level, text: nodeText(n)})
 	}
 	bottom := end + bm.p[css.Bottom] + bm.b[css.Bottom]
+	if l.opt.Continuous && dom.PlaintextEditor(n) {
+		// An empty editing host still has a line for the caret. Text edits
+		// can also introduce literal line breaks without adding DOM elements.
+		lines := 1
+		for _, child := range n.Children {
+			lines += strings.Count(child.Text, "\n")
+		}
+		ascent, descent := l.metrics(st)
+		bottom = max(bottom, top+bm.b[css.Top]+bm.p[css.Top]+float64(lines)*(ascent+descent)+bm.p[css.Bottom]+bm.b[css.Bottom])
+	}
 	// A specified height sets the content-box height (Issues #155
 	// and #380): the box is exactly that tall, so an empty element
 	// with a height and a background still paints, and content
