@@ -49,16 +49,31 @@ var (
 
 // innerHTMLOf serializes n's children as HTML. Attribute order
 // follows dom.Node's map, so it is not the source order (the
-// same documented limit as the other attribute APIs).
+// same documented limit as the other attribute APIs). When n is
+// itself a raw text element, its text children are written raw,
+// as the fragment serializing algorithm requires (Issue #421):
+// serializeHTML's raw handling only covers an element serialized
+// as a child of another.
 func innerHTMLOf(n *dom.Node) string {
 	var sb strings.Builder
+	raw := rawTextElements[n.Tag]
 	for _, c := range n.Children {
+		if raw && c.IsText() {
+			sb.WriteString(c.Text)
+			continue
+		}
 		serializeHTML(c, &sb)
 	}
 	return sb.String()
 }
 
 func serializeHTML(n *dom.Node, sb *strings.Builder) {
+	if n.Tag == commentTag {
+		sb.WriteString("<!--")
+		sb.WriteString(n.Text)
+		sb.WriteString("-->")
+		return
+	}
 	if n.IsText() {
 		sb.WriteString(textEscaper.Replace(n.Text))
 		return
