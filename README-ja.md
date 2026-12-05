@@ -28,6 +28,18 @@ go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@v0.0.
 
 具体的な使い方は、[チュートリアル](https://github.com/kujirahand/asagao-browser/blob/main/docs/tutorial-ja.md)をご覧ください。
 
+## アプリとして使う
+
+上のインストールではアプリ版も一緒に入るので、ターミナルなしでブラウジングできます。
+
+- **macOS**: `~/Applications` の `Asagao.app` を、Launchpad やアプリケーションフォルダから開きます。
+- **Linux**: アプリランチャーに、アイコン付きの「Asagao」が登録されます。
+- **Windows**: `%LOCALAPPDATA%\Programs\asagao` の `asagao.exe`（アイコン付き）をダブルクリックします。
+
+起動するとスタートページが開きます。あとはアドレスバーに URL を入力して、タブ・ブックマーク・履歴など、普通のブラウザと同じように使えます。
+
+ただし注意：asagao は独自のミニエンジンでページを描画するため、閲覧できるサイトには制限があります。重い JavaScript に依存するページや、サーバー側のボット対策が厳しいサイトは、正しく表示できないことがあります。詳しくは [docs/unsupported-ja.md](docs/unsupported-ja.md) を参照してください。
+
 ## 現在の状態
 
 - そこそこのHTML/CSS/JSのレンダリングが可能です。
