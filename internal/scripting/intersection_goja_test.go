@@ -175,3 +175,32 @@ ob.observe(document.getElementById("far"));
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+// rootMargin expands the root bounds: a target 50px below a
+// 200px-tall root is outside it, but inside with rootMargin 100px.
+func TestIntersectionObserverRootMargin374(t *testing.T) {
+	ts := newTestSession(t, intersectionDoc)
+	box := findByID(ts.doc.Body, "box")
+	far := findByID(ts.doc.Body, "far")
+	rects := map[*dom.Node]Geometry{
+		box: {X: 0, Y: 0, Width: 200, Height: 200},
+		far: {X: 0, Y: 250, Width: 50, Height: 50},
+	}
+	ts.setGeometry(func(n *dom.Node) Geometry { return rects[n] })
+	ts.run([]Script{{Name: "s", Source: `
+var seen = [];
+var plain = new IntersectionObserver(function(entries) {
+  entries.forEach(function(e) { seen.push("plain:" + e.isIntersecting); });
+}, { root: document.getElementById("box") });
+plain.observe(document.getElementById("far"));
+var margined = new IntersectionObserver(function(entries) {
+  entries.forEach(function(e) { seen.push("margined:" + e.isIntersecting + ":" + e.rootBounds.height); });
+}, { root: document.getElementById("box"), rootMargin: "100px" });
+margined.observe(document.getElementById("far"));
+`}})
+	ts.waitJob(t)
+	got := evalIntersection(t, ts, `seen.join("|")`)
+	if want := "plain:false|margined:true:400"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
