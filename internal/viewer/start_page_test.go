@@ -56,3 +56,32 @@ func TestStartPage(t *testing.T) {
 		t.Fatalf("normalizeLocation(asagao:start) = %q, %v", loc, ok)
 	}
 }
+
+// The start page's links to the internal pages must resolve to
+// navigable locations: nav.ResolveLink rejects every non-http(s)
+// scheme, so without the internal-page case in resolveLink the
+// clicks would silently do nothing (Issue #405).
+func TestStartPageLinksResolve(t *testing.T) {
+	lp := loadLocation(startPageLoc, "", -1)
+	if lp.err != nil {
+		t.Fatal(lp.err)
+	}
+	t.Cleanup(func() { discardLoad(lp) })
+
+	if len(lp.clicks) != 3 {
+		t.Fatalf("got %d clickable links, want 3", len(lp.clicks))
+	}
+	want := []string{bookmarksPageLoc, historyPageLoc, "https://example.com/"}
+	for i, c := range lp.clicks {
+		loc, frag, ok := lp.resolveLink(c.link.Href)
+		if !ok || loc != want[i] || frag != "" {
+			t.Errorf("link %d resolveLink(%q) = (%q, %q, %t), want (%q, \"\", true)",
+				i, c.link.Href, loc, frag, ok, want[i])
+		}
+	}
+
+	// Other schemes stay rejected, as before.
+	if _, _, ok := lp.resolveLink("mailto:nobody@example.com"); ok {
+		t.Errorf("resolveLink(mailto:) = ok, want rejected")
+	}
+}
