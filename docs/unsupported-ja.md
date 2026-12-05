@@ -192,7 +192,7 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 | `DocumentFragment`, `Text`, `Comment`, `Attr`, `NamedNodeMap`, `NodeList`, `HTMLCollection`, `DOMTokenList`, `DOMStringMap` | コンストラクタや専用コレクションは未実装（`querySelectorAll` 等は静的配列を返す。`element.dataset` は `data-*` 属性の生きたビューとして実装済み）。 |
 | `DOMParser`, `XMLSerializer` | HTML / XML 文字列のパース・シリアライズ API は未実装。 |
 | `Range`, `Selection`, `TreeWalker`, `NodeIterator`, `XPathEvaluator` | `document.createRange()` は `selectNodeContents()` と `collapse()` に対応します。`getSelection()` はスクリプトで作った範囲を一件保持し、ポインターによる選択とは独立しています。範囲の座標取得・DOM 変更への追従、ツリー走査、XPath は未対応です。 |
-| `MutationObserver`, `IntersectionObserver`, `ResizeObserver`, `PerformanceObserver`, `ReportingObserver` | 各種 Observer API は未実装。 |
+| `IntersectionObserver`, `ResizeObserver`, `PerformanceObserver`, `ReportingObserver` | これらの Observer API は未実装（`MutationObserver` は実装済み: `childList` / `attributes` / `characterData` に対する `observe` / `disconnect` / `takeRecords`、`subtree` / `attributeFilter` / `oldValue` 系オプションに対応し、マイクロタスクのチェックポイントでまとめて配送する）。 |
 | `ShadowRoot`, `CustomElementRegistry`（`customElements`） | Web Components（Shadow DOM / Custom Elements）は未実装。 |
 | `DOMException`, `DOMRect`, `DOMRectReadOnly`, `DOMPoint` | コンストラクタは未実装（`getBoundingClientRect()` は素のオブジェクトを返す。ブロック要素・フォーム部品・画像では実際の値を持ち、インライン要素・表・iframe などそのほかの要素では全フィールドが `0`）。 |
 | `CSS`, `CSSStyleSheet`, `CSSRule`, `CSSStyleRule`, `CSSStyleDeclaration`, `MediaQueryList` | CSSOM コンストラクタおよび `window.getComputedStyle()` は未実装。`window.matchMedia()` は実装済み（配色はライトのみ。ビューポートが変わると `change` イベントが発火する）。ただし `MediaQueryListEvent` コンストラクタはなく、`media` は正規化されたシリアライズではなく渡されたクエリをそのまま返す。 |
@@ -260,8 +260,9 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 
 ### 既存オブジェクト内の主な未実装メンバー
 
-- **`document`**: `readyState`, `visibilityState`, `hidden`, `forms`, `images`, `links`, `scripts`, `styleSheets`, `getElementsByClassName()`, `getElementsByName()`, `createComment()`, `write()`, `writeln()`
-- **`Element` / `Node`**: `outerHTML`, `children`, `firstChild`, `lastChild`, `firstElementChild`, `lastElementChild`, `nextSibling`, `previousSibling`, `nextElementSibling`, `previousElementSibling`, `matches()`, `cloneNode()`, `replaceChild()`, `replaceWith()`, `before()`, `after()`, `getElementsByClassName()`, `getAttributeNames()`
+- **`document`**: `readyState`, `visibilityState`, `hidden`, `forms`, `images`, `links`, `scripts`, `styleSheets`
+- **違いのある実装**: `document.write()` / `writeln()` は、パースした断片を body の末尾へ追加します（スクリプトはパース後に実行されるため、パーサーの挿入位置はありません）。文書のクリアは行わず、書き込まれたマークアップ内のスクリプトは実行されません。
+- **`Element` / `Node`**: `outerHTML`, `children`, `firstElementChild`, `lastElementChild`, `nextElementSibling`, `previousElementSibling`, `matches()`, `replaceChild()`, `replaceWith()`, `before()`, `after()`, `getAttributeNames()`
 - **`navigator`**: `sendBeacon()`（警告ログのみで `false` を返す）
 - **`URLSearchParams`**: `sort()`（`append()` / `delete()` / `set()` / `entries()` / `keys()` / `values()` / `forEach()` / `[Symbol.iterator]` は実装済み）
 - **`XMLHttpRequest`**: `responseType` の `"arraybuffer"` / `"blob"` / `"document"`、`responseXML`（常に `null`）、`upload`

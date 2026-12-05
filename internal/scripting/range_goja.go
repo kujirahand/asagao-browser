@@ -23,7 +23,7 @@ func (s *gojaSession) addRangeMembers(o *goja.Object, n *dom.Node) {
 	}
 	vm := s.vm
 	store := func(v float64) {
-		setAttr(n, "value", form.FormatRangeValue(form.RangeSpecOf(n).Sanitize(v)))
+		s.b.setAttrMutating(n, "value", form.FormatRangeValue(form.RangeSpecOf(n).Sanitize(v)))
 	}
 	o.DefineAccessorProperty("value",
 		vm.ToValue(func() string { return form.FormatRangeValue(form.RangeValue(n)) }),
@@ -48,7 +48,7 @@ func (s *gojaSession) addRangeMembers(o *goja.Object, n *dom.Node) {
 	for _, name := range []string{"min", "max", "step"} {
 		name := name
 		o.DefineAccessorProperty(name, vm.ToValue(func() string { return n.Attr[name] }),
-			vm.ToValue(func(v string) { setAttr(n, name, v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
+			vm.ToValue(func(v string) { s.b.setAttrMutating(n, name, v) }), goja.FLAG_FALSE, goja.FLAG_TRUE)
 	}
 	stepBy := func(dir float64) func(call goja.FunctionCall) goja.Value {
 		return func(call goja.FunctionCall) goja.Value {
@@ -71,7 +71,7 @@ func (s *gojaSession) addRangeMembers(o *goja.Object, n *dom.Node) {
 			if next == cur {
 				return goja.Undefined()
 			}
-			setAttr(n, "value", form.FormatRangeValue(next))
+			s.b.setAttrMutating(n, "value", form.FormatRangeValue(next))
 			s.fireOpts("input", n, new(bool), new(bool), true)
 			s.fireOpts("change", n, new(bool), new(bool), true)
 			return goja.Undefined()
