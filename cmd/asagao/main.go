@@ -82,7 +82,8 @@ const (
 	actServe                 // asagao serve ...
 	actRender                // asagao render ...
 	actBrowser               // asagao browser ... (or the shortcut)
-	actUnknown               // unknown subcommand: usage on stderr, exit 2
+	actBrowserKiosk
+	actUnknown // unknown subcommand: usage on stderr, exit 2
 )
 
 // routed is the result of route: what to do and with which arguments.
@@ -95,6 +96,7 @@ const usageTemplate = `usage: asagao <command> [arguments]
 
 commands:
   browser [URL|file]       open the browser window
+  browser-kiosk [URL|file]  open a maximized browser without tabs or toolbar (Esc to exit)
   render [flags] input     render a page headlessly (png, svg, text, dom, json) or convert it (pdf)
   lint [flags] input...    check whether pages, stylesheets and SVG images display correctly
   query [flags] selector input   print the elements a CSS selector matches, as JSON
@@ -129,8 +131,8 @@ func main() {
 	args := os.Args[1:]
 	// The browser needs the main goroutine (Gio's app.Main) and ends the
 	// process itself, so it is started here rather than inside run.
-	if r := route(args); r.act == actBrowser {
-		if err := viewer.Run(r.args); err != nil {
+	if r := route(args); r.act == actBrowser || r.act == actBrowserKiosk {
+		if err := viewer.Run(r.args, r.act == actBrowserKiosk); err != nil {
 			fmt.Fprintf(os.Stderr, "%s: %v\n", prog, err)
 			os.Exit(1)
 		}
@@ -166,6 +168,8 @@ func route(args []string) routed {
 		return routed{act: actServe, args: args[1:]}
 	case "render":
 		return routed{act: actRender, args: args[1:]}
+	case "browser-kiosk":
+		return routed{act: actBrowserKiosk, args: args[1:]}
 	case "browser":
 		return routed{act: actBrowser, args: args[1:]}
 	default:
@@ -222,8 +226,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return servecmd.Run(r.args, stdout, stderr)
 	case actRender:
 		return runRender(r.args, stdout, stderr)
-	case actBrowser:
-		if err := viewer.Run(r.args); err != nil {
+	case actBrowser, actBrowserKiosk:
+		if err := viewer.Run(r.args, r.act == actBrowserKiosk); err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n", prog, err)
 			return 1
 		}

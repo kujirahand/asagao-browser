@@ -20,6 +20,15 @@ asagao browser page.html    # 明示的な形式
   `asagao:history`）の一覧は
   [scheme-asagao-ja.md](scheme-asagao-ja.md) にあります。
 
+## KIOSK モード
+
+`asagao browser-kiosk [URL|file]` でウィンドウを最大化し、タブバー・ツールバー・ブラウザのスクロールバーを隠します。URL やファイルを省略するとスタートページが開きます。Esc キーを押すとブラウザが終了します。通常の起動でもこのモードを使うには、ブラウザの `config.toml` に次の設定を追加します。
+
+```toml
+[browser]
+mode = "kiosk"
+```
+
 ## ヘッドレス描画（asagao render）
 
 ```sh

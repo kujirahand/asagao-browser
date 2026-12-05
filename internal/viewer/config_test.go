@@ -133,3 +133,18 @@ func TestReadLocaleLanguage(t *testing.T) {
 		t.Fatalf("readFontConfig = %v, %v", got, err)
 	}
 }
+
+func TestReadKioskMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if got, err := readKioskMode(path); got || err != nil {
+		t.Fatalf("missing config: %v, %v", got, err)
+	}
+	for input, want := range map[string]bool{`browser.mode = "kiosk"`: true, "[browser]\nmode = 'kiosk'": true, "": false, `browser.mode = "normal"`: false} {
+		if err := os.WriteFile(path, []byte(input), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := readKioskMode(path); got != want || err != nil {
+			t.Errorf("%q: got %v, %v; want %v", input, got, err, want)
+		}
+	}
+}

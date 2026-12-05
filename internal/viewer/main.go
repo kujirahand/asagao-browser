@@ -390,8 +390,15 @@ func (lp *loadedPage) linkTarget() (*url.URL, string) {
 // http/https URL; with no argument it opens the start page, Issue #405).
 // It must be called on the main goroutine (Gio's app.Main), and the
 // process exits when the window closes.
-func Run(args []string) error {
+func Run(args []string, kiosk bool) error {
 	configPath, err := defaultFontConfigPath()
+	if !kiosk && err == nil {
+		configured, modeErr := readKioskMode(configPath)
+		if modeErr != nil {
+			fmt.Fprintf(os.Stderr, "browser mode configuration: %v\n", modeErr)
+		}
+		kiosk = configured
+	}
 	if err == nil {
 		var families map[string]string
 		var localeLanguage string
@@ -452,7 +459,7 @@ func Run(args []string) error {
 	go func() {
 		w := new(app.Window)
 		w.Option(app.Title(first.loc), app.Size(unit.Dp(900), unit.Dp(700)))
-		if err := run(w, first, storage); err != nil {
+		if err := run(w, first, storage, kiosk); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -961,7 +968,7 @@ func (st *browserState) updatePage(gtx layout.Context) {
 	}
 }
 
-func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store) error {
+func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk bool) error {
 	winRef = w
 	toolbar := newToolbar()
 	tabs := &tabSet{}
@@ -1056,12 +1063,20 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store) error 
 			showTab(prev)
 		}
 	}
+	maximizeOnFirstFrame := kiosk
 	for {
 		switch e := w.Event().(type) {
 		case app.DestroyEvent:
 			return e.Err
 		case app.FrameEvent:
 			gtx := app.NewContext(&ops, e)
+			if maximizeOnFirstFrame {
+				w.Option(app.Maximized.Option())
+				maximizeOnFirstFrame = false
+			}
+			if kiosk && kioskEscape(gtx) {
+				return nil
+			}
 			if len(tabs.tabs) == 0 {
 				// 最後のタブを閉じ、ウィンドウが閉じるのを待っている。
 				e.Frame(gtx.Ops)
@@ -1104,7 +1119,7 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store) error 
 				continue
 			}
 			// タブの操作（Issue #399）。切り替えたら次のフレームで描き直す。
-			if handleTabInput(gtx, tabs, newTab, closeTab, switchTab) {
+			if !kiosk && handleTabInput(gtx, tabs, newTab, closeTab, switchTab) {
 				w.Invalidate()
 				e.Frame(gtx.Ops)
 				continue
@@ -1235,76 +1250,78 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store) error 
 			st.pollSummaries(gtx)
 			st.pollRanges(gtx)
 			// ツールバーの操作（戻る・再読み込み・URL 入力で移動）
-			if it, ok := st.toolbar.poll(gtx); ok {
-				switch it.kind {
-				case intentBack:
-					st.goHistory(-1)
-				case intentForward:
-					st.goHistory(1)
-				case intentReload:
-					st.reloadCurrent()
-				case intentGo:
-					if !st.loading {
-						st.navigate(it.loc, "", -1)
-					}
-				case intentHistory:
-					if !st.loading {
-						st.navigate(historyPageLoc, "", -1)
-					}
-				case intentSettings:
-					dir, err := openConfigFolder()
-					if err != nil {
-						fmt.Printf("OPEN CONFIG DIR ERROR %v\n", err)
-					} else {
-						fmt.Printf("OPEN CONFIG DIR %s\n", dir)
-					}
-				case intentSavePDF, intentSavePNG, intentSaveText:
-					format := "pdf"
+			if !kiosk {
+				if it, ok := st.toolbar.poll(gtx); ok {
 					switch it.kind {
-					case intentSavePNG:
-						format = "png"
-					case intentSaveText:
-						format = "txt"
-					}
-					if st.page.parsed == nil {
-						break
-					}
-					// Exports show the whole page, so fetch every
-					// deferred image first (Issue #358).
-					if format != "txt" {
-						st.fetchAllLazy()
-					}
-					dir, err := savePage(st.page.parsed, format)
-					if err != nil {
-						fmt.Printf("SAVE ERROR %v\n", err)
-						w.Option(app.Title(uiText.SaveFailed + " — " + err.Error()))
-					} else {
-						fmt.Printf("SAVED %s\n", dir)
-						w.Option(app.Title(uiText.Saved + " — " + dir))
-					}
-				case intentToggleBookmark:
-					st.toggleBookmark()
-				case intentBookmarks:
-					if !st.loading {
-						st.navigate(bookmarksPageLoc, "", -1)
-					}
-				case intentNewTab:
-					newTab()
-				case intentCloseTab:
-					closeTab(tabs.active)
-				case intentConsole:
-					st.closeSelect()
-					st.press = nil
-					st.selection.held = false
-					console.open, console.focus = true, true
-					w.Invalidate()
-				case intentViewSource:
-					if !st.loading && st.page.loc != "" && !isViewSourceLoc(st.page.loc) {
-						src := ""
-						if st.page.hasSource {
-							src = st.page.source
+					case intentBack:
+						st.goHistory(-1)
+					case intentForward:
+						st.goHistory(1)
+					case intentReload:
+						st.reloadCurrent()
+					case intentGo:
+						if !st.loading {
+							st.navigate(it.loc, "", -1)
 						}
-						st.navigateSource(viewSourcePrefix+st.page.loc, &src)
+					case intentHistory:
+						if !st.loading {
+							st.navigate(historyPageLoc, "", -1)
+						}
+					case intentSettings:
+						dir, err := openConfigFolder()
+						if err != nil {
+							fmt.Printf("OPEN CONFIG DIR ERROR %v\n", err)
+						} else {
+							fmt.Printf("OPEN CONFIG DIR %s\n", dir)
+						}
+					case intentSavePDF, intentSavePNG, intentSaveText:
+						format := "pdf"
+						switch it.kind {
+						case intentSavePNG:
+							format = "png"
+						case intentSaveText:
+							format = "txt"
+						}
+						if st.page.parsed == nil {
+							break
+						}
+						// Exports show the whole page, so fetch every
+						// deferred image first (Issue #358).
+						if format != "txt" {
+							st.fetchAllLazy()
+						}
+						dir, err := savePage(st.page.parsed, format)
+						if err != nil {
+							fmt.Printf("SAVE ERROR %v\n", err)
+							w.Option(app.Title(uiText.SaveFailed + " — " + err.Error()))
+						} else {
+							fmt.Printf("SAVED %s\n", dir)
+							w.Option(app.Title(uiText.Saved + " — " + dir))
+						}
+					case intentToggleBookmark:
+						st.toggleBookmark()
+					case intentBookmarks:
+						if !st.loading {
+							st.navigate(bookmarksPageLoc, "", -1)
+						}
+					case intentNewTab:
+						newTab()
+					case intentCloseTab:
+						closeTab(tabs.active)
+					case intentConsole:
+						st.closeSelect()
+						st.press = nil
+						st.selection.held = false
+						console.open, console.focus = true, true
+						w.Invalidate()
+					case intentViewSource:
+						if !st.loading && st.page.loc != "" && !isViewSourceLoc(st.page.loc) {
+							src := ""
+							if st.page.hasSource {
+								src = st.page.source
+							}
+							st.navigateSource(viewSourcePrefix+st.page.loc, &src)
+						}
 					}
 				}
 			}
@@ -1343,13 +1360,16 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store) error 
 			// ページ領域の四方には windowPadding の余白を空け、内容が
 			// ウィンドウの端にくっつかないようにする (Issue #58)。
 			// タブバーを最上段に、その下にツールバーを描く (Issue #399)。
-			tabs.layout(gtx, shaper)
-			tbOff := op.Offset(image.Pt(0, gtx.Dp(unit.Dp(tabBarHeight)))).Push(gtx.Ops)
-			st.toolbar.layout(gtx, shaper, textM, selectM, st.hist.Index() > 0, st.bookmarked(), st.loading)
-			tbOff.Pop()
 			fullSize := gtx.Constraints.Max
-			barPx := gtx.Dp(unit.Dp(chromeHeight))
-			padPx := gtx.Dp(unit.Dp(windowPadding))
+			var barPx, padPx int
+			if !kiosk {
+				tabs.layout(gtx, shaper)
+				tbOff := op.Offset(image.Pt(0, gtx.Dp(unit.Dp(tabBarHeight)))).Push(gtx.Ops)
+				st.toolbar.layout(gtx, shaper, textM, selectM, st.hist.Index() > 0, st.bookmarked(), st.loading)
+				tbOff.Pop()
+				barPx = gtx.Dp(unit.Dp(chromeHeight))
+				padPx = gtx.Dp(unit.Dp(windowPadding))
+			}
 			winW := fullSize.X - 2*padPx
 			viewH := fullSize.Y - barPx - padPx
 			// ウィンドウの大きさでページを組み直す (Issue #347)。
@@ -1363,13 +1383,17 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store) error 
 				// 失敗した）。タブバーとツールバーは操作でき、ページ領域
 				// には状態だけを表示する (Issue #399)。
 				layoutTabStatus(gtx, shaper, st, image.Rect(padPx, barPx+padPx, fullSize.X-padPx, fullSize.Y-padPx))
-				st.toolbar.layoutMenu(gtx, shaper)
+				if !kiosk {
+					st.toolbar.layoutMenu(gtx, shaper)
+				}
 				st.layoutDialog(gtx, shaper)
 				e.Frame(gtx.Ops)
 				continue
 			}
 			// スクロールバーのドラッグ・クリックを list.Layout より先に反映する (Issue #139)。
-			st.sb.poll(gtx, doc, &st.scroll.Position, winW, viewH, barPx, fullSize)
+			if !kiosk {
+				st.sb.poll(gtx, doc, &st.scroll.Position, winW, viewH, barPx, fullSize)
+			}
 			st.selection.followPointer(gtx, &st.scroll.Position, winW, viewH)
 			st.pollSelectionKeys(gtx)
 			st.pollKeys(gtx)
@@ -1420,9 +1444,13 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store) error 
 			controlOps.Add(gtx.Ops)
 			st.keepSelectionTarget(gtx, st.scroll.Position, winW)
 			off.Pop()
-			st.sb.layout(gtx, doc, st.scroll.Position, winW, viewH, barPx, fullSize, bg)
+			if !kiosk {
+				st.sb.layout(gtx, doc, st.scroll.Position, winW, viewH, barPx, fullSize, bg)
+			}
 			st.layoutDropdown(gtx, shaper, st.lastK)
-			st.toolbar.layoutMenu(gtx, shaper)
+			if !kiosk {
+				st.toolbar.layoutMenu(gtx, shaper)
+			}
 			st.clipboard.layout(gtx, fullSize, shaper, st.page.clipboardOrigin())
 			st.layoutDialog(gtx, shaper)
 			e.Frame(gtx.Ops)

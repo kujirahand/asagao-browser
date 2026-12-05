@@ -131,3 +131,16 @@ func openConfigFolderAt(dir string) (string, error) {
 	}
 	return dir, nil
 }
+
+func readKioskMode(path string) (bool, error) {
+	var config struct {
+		Browser struct {
+			Mode string `toml:"mode"`
+		} `toml:"browser"`
+	}
+	_, err := toml.DecodeFile(path, &config)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	return err == nil && config.Browser.Mode == "kiosk", err
+}
