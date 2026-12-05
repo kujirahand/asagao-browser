@@ -103,7 +103,7 @@ func defineFormControlMembers(vm *goja.Runtime, o *goja.Object, doc *dom.Documen
 		liveValue()
 		o.DefineAccessorProperty("defaultValue",
 			vm.ToValue(func() string { return textContent(n) }),
-			vm.ToValue(func(v goja.Value) { setTextContent(n, legacyNullToEmpty(v)) }),
+			vm.ToValue(func(v goja.Value) { dom.SetTextContent(n, legacyNullToEmpty(v)) }),
 			goja.FLAG_TRUE, goja.FLAG_TRUE)
 		strAttr("name", "name")
 		strAttr("placeholder", "placeholder")

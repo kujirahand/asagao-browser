@@ -699,6 +699,8 @@ Element attributes and properties support inline `onclick`, `oninput`, `onchange
 
 In the GUI browser, `navigator.clipboard.writeText()` and `readText()` use the OS clipboard for plain text. They require a direct click or key press on an HTTPS page, a loopback HTTP page, or a local file. Reading also requires explicit approval in the browser toolbar each time. These operations are unavailable to headless scripts.
 
+The native viewer edits block boxes with `contenteditable="plaintext-only"` and text-only contents. It uses `data-placeholder` as the empty-editor hint and updates the DOM text before dispatching a trusted `input` event. Rich editing and `beforeinput` are unsupported.
+
 ### Scripting: Canvas 2D
 
 With the `asagao_js` build tag, `<canvas>` and the Canvas 2D API work as follows (stages 1 and 2). Without scripting (no tag, or `-nojs`) a canvas is a blank box.

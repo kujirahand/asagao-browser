@@ -445,14 +445,15 @@ func parseFile(path string, pageURL *url.URL, runJS bool, onLog func(level, text
 		session.SetViewport(vw.Width, vw.Height)
 	}
 	if runJS && scripting.New().Enabled() {
+		var geometry geometryCache
 		session.SetGeometry(func(n *dom.Node) scripting.Geometry {
 			fonts, err := defaultRenderer.fontSet()
 			if err != nil {
 				return scripting.Geometry{}
 			}
-			boxes := make(map[*dom.Node]layout.BoxGeometry)
 			vp := view.get()
-			if _, _, err := layoutPageWithBoxes(doc, baseDir, fonts, true, vp, boxes); err != nil {
+			boxes, err := geometry.measure(doc, baseDir, fonts, vp, session.JobsDone())
+			if err != nil {
 				return scripting.Geometry{}
 			}
 			box := boxes[n]
@@ -654,6 +655,7 @@ func (r *Renderer) LayoutRecordingBoxes(p *Parsed) (*Document, error) {
 		return nil, err
 	}
 	out.boxes = boxes
+	out.addPlaintextEditors()
 	return out, nil
 }
 
@@ -898,6 +900,9 @@ func itemYRange(it layout.Item) (minY, maxY float64, ok bool) {
 // 置き換える部品かどうかを返します。kind は layout.Control.Kind です。
 // エンジンがテキストとして描く部品（テキスト系と未知の type）と textarea が対象です。
 func EditorBacked(kind string) bool {
+	if kind == "contenteditable" {
+		return true
+	}
 	switch kind {
 	case "checkbox", "radio", "submit", "reset", "button", "image", "select", "hidden",
 		"file", "date", "month", "week", "time", "datetime-local", "range", "color",
@@ -1502,15 +1507,15 @@ func layoutPageBanded(doc *dom.Document, baseDir string, fonts *text.FontSet, co
 		Type: "screen", Width: pw / 0.75, Height: ph / 0.75,
 	}})
 	lay := layout.Options{
-		Boxes:      boxes,
-		Warn:       wc,
-		PageWidth:  pw, // A4, or the browser viewport
-		PageHeight: ph, // fallback for empty documents and framesets
-		Continuous: continuous,
+		Boxes:         boxes,
+		Warn:          wc,
+		PageWidth:     pw, // A4, or the browser viewport
+		PageHeight:    ph, // fallback for empty documents and framesets
+		Continuous:    continuous,
 		MaxPageHeight: maxHeight,
-		ColorEmoji: true,
-		BaseDir:    baseDir,
-		RootDir:    baseDir,
+		ColorEmoji:    true,
+		BaseDir:       baseDir,
+		RootDir:       baseDir,
 	}
 	pages, err := layout.Layout(doc, styles, fonts, lay)
 	if err != nil {

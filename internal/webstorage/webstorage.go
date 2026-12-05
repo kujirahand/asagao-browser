@@ -213,6 +213,9 @@ func Memory() *Store {
 	return s
 }
 
+// LocalPath is the profile's local storage file, or empty for an in-memory profile.
+func (s *Store) LocalPath() string { return s.path }
+
 func (s *Store) localArea(origin string) *Area {
 	a, ok := s.local[origin]
 	if !ok {

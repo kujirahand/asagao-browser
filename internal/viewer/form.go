@@ -55,7 +55,7 @@ func buildControlWidgets(doc *giobackend.Document) []*controlWidget {
 				continue
 			}
 			ed := new(widget.Editor)
-			ed.SingleLine = c.Kind != "textarea"
+			ed.SingleLine = c.Kind != "textarea" && c.Kind != "contenteditable"
 			if c.Kind == "textarea" {
 				_, ed.ReadOnly = c.Node.Attr["readonly"]
 			}
@@ -63,6 +63,9 @@ func buildControlWidgets(doc *giobackend.Document) []*controlWidget {
 				ed.Mask = '•'
 			}
 			init := form.ControlValue(c.Node)
+			if c.Kind == "contenteditable" {
+				init = nodeText(c.Node)
+			}
 			ed.SetText(init)
 			out = append(out, &controlWidget{page: pi, ctrl: c, ed: ed, logged: init})
 		}
@@ -133,13 +136,21 @@ func (st *browserState) syncEditorFocus(gtx layout.Context, w *controlWidget) {
 	// A text control fires change when it loses focus, before the
 	// blur itself (the order browsers use: handlers that validate
 	// on blur see the change already announced).
-	if v := w.ed.Text(); v != w.focusValue {
+	if v := w.ed.Text(); w.ctrl.Kind != "contenteditable" && v != w.focusValue {
 		sess.DispatchEvent("change", w.ctrl.Node)
 	}
 	sess.BlurElement(w.ctrl.Node)
 }
 
 func (st *browserState) syncControlValue(w *controlWidget, v string) {
+	if w.ctrl.Kind == "contenteditable" {
+		if st.page.parsed == nil {
+			dom.SetTextContent(w.ctrl.Node, v)
+			return
+		}
+		st.page.parsed.Session.SetEditableText(w.ctrl.Node, v)
+		return
+	}
 	if st.page.parsed != nil {
 		// SetControlValue records the edit on the session's loop
 		// and fires input there, in one job.
@@ -155,6 +166,10 @@ func (st *browserState) layoutControls(gtx layout.Context, sh *text.Shaper, page
 	// 拡大はアフィン変換が行うので、Editor にはページ座標の 1pt = 1px として測らせる。
 	gtx.Metric = unit.Metric{PxPerDp: 1, PxPerSp: 1}
 	hintM := colorMaterial(gtx.Ops, editorHintColor)
+	var focused *dom.Node
+	if st.page.parsed != nil {
+		focused = st.page.parsed.Session.FocusedElement()
+	}
 	for _, w := range st.widgets {
 		if w.page != page {
 			continue
@@ -165,6 +180,11 @@ func (st *browserState) layoutControls(gtx layout.Context, sh *text.Shaper, page
 		size := unit.Sp(c.FontSize)
 		val := w.ed.Text()
 		ph := controlPlaceholder(c.Node, w.ed.SingleLine)
+		padX := editorPadX
+		if c.Kind == "contenteditable" {
+			ph = c.Node.Attr["data-placeholder"]
+			padX = 0
+		}
 		sample := val
 		if sample == "" {
 			sample = ph
@@ -182,7 +202,7 @@ func (st *browserState) layoutControls(gtx layout.Context, sh *text.Shaper, page
 		// 枠のクリップで切れる。領域を補正量ぶん縮めると、textarea の
 		// スクロール範囲やキャレットの可視判定が枠とずれるため。
 		cs := clip.Rect(r).Push(gtx.Ops)
-		tr := op.Offset(r.Min.Add(image.Pt(editorPadX, dy))).Push(gtx.Ops)
+		tr := op.Offset(r.Min.Add(image.Pt(padX, dy))).Push(gtx.Ops)
 		g := gtx
 		g.Constraints = layout.Exact(r.Size())
 		if val == "" && ph != "" {
@@ -198,6 +218,9 @@ func (st *browserState) layoutControls(gtx layout.Context, sh *text.Shaper, page
 			})
 		}
 		w.ed.Layout(g, sh, font.Font{}, size, foreground, selectM)
+		if c.Kind == "contenteditable" && focused == c.Node && !w.wasFocused && !gtx.Focused(w.ed) {
+			gtx.Execute(key.FocusCmd{Tag: w.ed})
+		}
 		tr.Pop()
 		cs.Pop()
 	}
