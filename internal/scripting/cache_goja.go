@@ -395,7 +395,7 @@ func (s *gojaSession) installCaches() {
 				return
 			}
 			if hdrs.Get("User-Agent") == "" {
-				hdrs.Set("User-Agent", DefaultUserAgent)
+				hdrs.Set("User-Agent", s.ua())
 			}
 			ctx, cancel := context.WithCancel(s.ctx)
 			client := sameOriginHTTPClient(s.getHTTPClient(), origin)

@@ -3,6 +3,8 @@
 package scripting
 
 import (
+	"strings"
+
 	"github.com/dop251/goja"
 )
 
@@ -19,10 +21,20 @@ func (s *gojaSession) installNavigator() {
 			nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 	}
 
-	ro("userAgent", info.UserAgent)
+	// userAgent and appVersion are read from the session on each access:
+	// the host sets the configured User-Agent (Issue #393) after the
+	// session is created, and installNavigator runs before that, so a
+	// value captured here would always be the default. The host sets it
+	// once, before the initial scripts run, so scripts never observe a
+	// change.
+	nav.DefineAccessorProperty("userAgent", vm.ToValue(func() goja.Value {
+		return vm.ToValue(s.ua())
+	}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+	nav.DefineAccessorProperty("appVersion", vm.ToValue(func() goja.Value {
+		return vm.ToValue(strings.TrimPrefix(s.ua(), "Mozilla/"))
+	}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
 	ro("appName", info.AppName)
 	ro("appCodeName", info.AppCodeName)
-	ro("appVersion", info.AppVersion)
 	ro("product", info.Product)
 	ro("productSub", info.ProductSub)
 	ro("vendor", info.Vendor)

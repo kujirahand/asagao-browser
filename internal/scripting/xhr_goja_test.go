@@ -314,3 +314,33 @@ func TestXHRRejectsNonHTTPScheme(t *testing.T) {
 		t.Errorf("logs = %q, want %q", got, want)
 	}
 }
+
+// TestXHRCustomUserAgent checks that an XHR sent by a session with a
+// host-configured User-Agent (Issue #393) carries that value, matching
+// what navigator.userAgent reports.
+func TestXHRCustomUserAgent(t *testing.T) {
+	const custom = "CustomBrowser/1.0"
+	client := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if got := req.Header.Get("User-Agent"); got != custom {
+				t.Errorf("User-Agent = %q, want %q", got, custom)
+			}
+			return makeResponse(req, 200, "200 OK", "ok", http.Header{"Content-Type": {"text/plain"}}), nil
+		}),
+	}
+	pageURL, _ := url.Parse("https://example.com/page.html")
+	logs := &syncLog{}
+	s := startSession(parseDoc(t, `<p>x</p>`), pageURL, nil, logs.add, newFakeClock(), 5*time.Second, defaultMemLimit)
+	defer s.close()
+	s.setHTTPClient(client)
+	s.setUserAgent(custom)
+	s.run([]Script{{Name: "inline", Source: `
+		var xhr = new XMLHttpRequest();
+		xhr.addEventListener("load", function(e) { console.log("loaded", navigator.userAgent); });
+		xhr.open("get", "/api");
+		xhr.send();
+	`}})
+	waitUntil(t, 2*time.Second, func() bool {
+		return strings.Contains(logs.String(), "log: loaded "+custom)
+	})
+}

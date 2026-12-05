@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/kujirahand/asagao-browser/internal/appconfig"
 	"github.com/kujirahand/asagao-browser/internal/lint"
 	"github.com/kujirahand/asagao-browser/internal/netload"
 	"github.com/kujirahand/asagao-browser/internal/svgimg"
@@ -158,7 +159,12 @@ func newLoader(stderr io.Writer) *netload.Loader {
 	if err != nil {
 		fmt.Fprintf(stderr, "http cache disabled: %v\n", err)
 	}
-	return &netload.Loader{Client: c}
+	ua, err := appconfig.ResolveUserAgent()
+	if err != nil {
+		fmt.Fprintf(stderr, "user agent configuration: %v\n", err)
+		ua = ""
+	}
+	return &netload.Loader{Client: c, UserAgent: ua}
 }
 
 // loadFinding is the error for an input that could not be read.

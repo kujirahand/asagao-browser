@@ -34,6 +34,9 @@ supported HTML, CSS and options, see the
 
 - [How do I convert many files, use stdin/stdout, or output PNG?](faq-cli.md)
   — batch conversion, pipes, Markdown input, PNG pages.
+- [How do I change the User-Agent?](faq-user-agent.md)
+  — the `[browser] user_agent` setting in config.toml and the
+  `ASAGAO_USER_AGENT` environment variable.
 - [My CSS is ignored, or characters render as boxes. Why?](faq-troubleshooting.md)
   — check what was skipped with `-warn`, and what `-verbose` says
   about fonts.

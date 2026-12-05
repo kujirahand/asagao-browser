@@ -350,7 +350,7 @@ func (s *gojaSession) installWebSocket() {
 		// sent so servers can apply their own policy. The library only
 		// sets it by itself in browsers (wasm).
 		hdr := http.Header{}
-		hdr.Set("User-Agent", DefaultUserAgent)
+		hdr.Set("User-Agent", s.ua())
 		if origin := newLocationParts(s.currentURL()).Origin; origin != "" {
 			hdr.Set("Origin", origin)
 		}

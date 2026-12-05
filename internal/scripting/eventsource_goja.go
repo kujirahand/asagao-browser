@@ -182,7 +182,7 @@ func (s *gojaSession) installEventSource() {
 				}
 				req.Header.Set("Accept", "text/event-stream")
 				req.Header.Set("Cache-Control", "no-cache")
-				req.Header.Set("User-Agent", DefaultUserAgent)
+				req.Header.Set("User-Agent", s.ua())
 				if crossOrigin {
 					req.Header.Set("Origin", docOrigin)
 				}

@@ -1,6 +1,7 @@
 package scripting
 
 import (
+	"fmt"
 	"os"
 	"runtime"
 	"strings"
@@ -11,6 +12,54 @@ import (
 // DefaultUserAgent is the User-Agent string shared by HTTP requests and
 // navigator.userAgent.
 const DefaultUserAgent = "Mozilla/5.0 (compatible; asagao-browser/0.1; +https://github.com/kujirahand/asagao-browser)"
+
+// MaxUserAgentBytes bounds a configured User-Agent. Real browser UA
+// strings are a few hundred bytes; the bound keeps a configuration
+// mistake from turning into an oversized header on every request.
+const MaxUserAgentBytes = 1024
+
+// ValidateUserAgent checks a User-Agent configured by the user (Issue
+// #393). An empty string is valid and means "not configured" (the
+// caller resolves it to DefaultUserAgent). Control characters — CR and
+// LF above all — are rejected so a configured value can never inject
+// extra headers, non-ASCII data is rejected because a UA is an ASCII
+// token string in practice, and a value of only spaces counts as a
+// configuration mistake rather than as "unset".
+func ValidateUserAgent(ua string) error {
+	if ua == "" {
+		return nil
+	}
+	if len(ua) > MaxUserAgentBytes {
+		return fmt.Errorf("user agent exceeds %d bytes", MaxUserAgentBytes)
+	}
+	hasNonSpace := false
+	for i := 0; i < len(ua); i++ {
+		b := ua[i]
+		if b < 0x20 || b == 0x7f {
+			return fmt.Errorf("user agent contains a control character at byte %d", i)
+		}
+		if b > 0x7e {
+			return fmt.Errorf("user agent contains non-ASCII data at byte %d", i)
+		}
+		if b != ' ' {
+			hasNonSpace = true
+		}
+	}
+	if !hasNonSpace {
+		return fmt.Errorf("user agent must not consist only of spaces")
+	}
+	return nil
+}
+
+// ResolveUserAgent returns ua when it names a configured User-Agent
+// and DefaultUserAgent otherwise. It assumes ua has passed
+// ValidateUserAgent.
+func ResolveUserAgent(ua string) string {
+	if ua == "" {
+		return DefaultUserAgent
+	}
+	return ua
+}
 
 // navigatorInfo holds the static values exposed on the JS navigator object.
 // It is pure Go so its helpers can be tested without the asagao_js tag.

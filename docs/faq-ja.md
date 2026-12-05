@@ -33,6 +33,9 @@ HTML・CSS・オプションの全一覧は
 
 - [まとめて変換したい、標準入出力を使いたい、PNG で出したいときは？](faq-cli-ja.md)
   — 一括変換、パイプ、Markdown 入力、PNG 出力。
+- [User-Agent を変更するには？](faq-user-agent-ja.md)
+  — config.toml の `[browser] user_agent` 設定と
+  `ASAGAO_USER_AGENT` 環境変数。
 - [CSS が効かない、文字が豆腐になるときは？](faq-troubleshooting-ja.md)
   — `-warn` で無視された指定を確認し、`-verbose` でフォントの
   解決を見る。
