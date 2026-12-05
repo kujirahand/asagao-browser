@@ -16,6 +16,9 @@ asagao browser page.html    # the explicit form
   it opens from any working directory.
 - The `gao` build is command-line only: with no arguments it prints
   the usage and exits with code 2.
+- The viewer's internal pages (`asagao:start`, `asagao:bookmarks`
+  and `asagao:history`) are listed in
+  [scheme-asagao.md](scheme-asagao.md).
 
 ## Headless rendering (asagao render)
 

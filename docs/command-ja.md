@@ -16,6 +16,9 @@ asagao browser page.html    # 明示的な形式
   ビューア自身が生成するので、どの作業フォルダからでも開けます。
 - `gao` ビルドはコマンドライン専用です。引数なしでは使い方を表示
   して終了コード 2 で終わります。
+- ビューアの内部ページ（`asagao:start`、`asagao:bookmarks`、
+  `asagao:history`）の一覧は
+  [scheme-asagao-ja.md](scheme-asagao-ja.md) にあります。
 
 ## ヘッドレス描画（asagao render）
 

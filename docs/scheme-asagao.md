@@ -1,0 +1,90 @@
+# The `asagao:` scheme
+
+[日本語](scheme-asagao-ja.md)
+
+The viewer has its own `asagao:` scheme for the pages it generates
+itself (Issue #416). An `asagao:` location is neither a file nor a
+web page: the viewer's loader intercepts it, materializes the page
+as a temporary HTML file, and shows it with the `asagao:` location
+in the address bar. These pages exist only in the GUI viewer (a
+build with the `browser` tag); the headless commands do not open
+them.
+
+## The schemes
+
+| Location | Page | How to open it | Source |
+| --- | --- | --- | --- |
+| `asagao:start` | Start page | Run `asagao` with no arguments; type it in the address bar | `internal/viewer/start_page.go` |
+| `asagao:bookmarks` | Bookmarks management page | The ≡ menu's "Bookmarks"; a link on the start page; type it in the address bar | `internal/viewer/bookmarks_page.go` |
+| `asagao:history` | Browsing history list | The ≡ menu's History → "Show History"; a link on the start page; type it in the address bar | `internal/viewer/history_page.go` |
+
+### `asagao:start`
+
+The page shown when the browser opens with no page to show
+(Issue #405). Because the viewer generates it itself, an installed
+binary does not depend on a sample file next to it. It is static —
+no scripts and no external resources — and links to
+`asagao:bookmarks`, `asagao:history` and a sample page
+(`https://example.com/`). Its text follows the UI language
+(Japanese or English).
+
+### `asagao:bookmarks`
+
+The bookmarks management page (Issue #238). It lists the bookmarks
+stored in `bookmarks.json` (in the same folder as the cookies
+file) and can add a bookmark, edit an entry's title and URL, and
+delete an entry. The address bar's ☆/★ button adds or removes the
+displayed page instead.
+
+This is the only page whose session receives the privileged
+`window.asagao.bookmarks` API (see the "`window.asagao`" section of
+[reference.md](reference.md)); on ordinary web pages
+`window.asagao` is `undefined`, so no site can read or change the
+user's bookmarks.
+
+The page also accepts a query — `asagao:bookmarks?op=add`,
+`?op=edit` and `?op=rename` — but only from its own management
+forms (a form submission). A plain navigation — a link, a typed
+URL, or a script navigation — never applies a query, so a web page
+cannot rename or add a bookmark by linking here with a crafted
+query.
+
+### `asagao:history`
+
+The session's browsing history, listed in reverse chronological
+order (most recent first), with the current entry marked. The
+history page itself is left out of the list. Entries for
+http/https pages and local files are links; other entries are
+shown as plain titles.
+
+## Common behaviour
+
+- **Link clicks work.** Ordinary link resolution rejects schemes
+  other than http/https, so the viewer special-cases
+  `asagao:start`, `asagao:bookmarks` and `asagao:history` (and
+  `about:blank`) when a link on an internal page is clicked
+  (Issue #405).
+- **Scripts do not run on the start and history pages.** Both are
+  generated with scripting disabled. The bookmarks page is the
+  exception: its own script runs, because the list is rendered
+  through `window.asagao.bookmarks`.
+- **They cannot be bookmarked.** The ☆/★ button does nothing on
+  the start, bookmarks and history pages (nor on a `view-source:`
+  page).
+- **Only the three locations above are defined.** Any other
+  `asagao:xxx` is not special-cased: the loader treats it as a
+  local file path, which normally fails to load. Adding a new
+  internal page means adding a location here, an interception in
+  the viewer's loader (`loadWithOptions` in
+  `internal/viewer/main.go`), and an entry in this document (and
+  its Japanese counterpart).
+
+## Related internal locations (not `asagao:`)
+
+Two other viewer-generated locations use different schemes, for
+reference:
+
+| Location | Page |
+| --- | --- |
+| `about:blank` | The empty page a new tab opens (`internal/viewer/tabs.go`) |
+| `view-source:<location>` | The source view of a page (`internal/viewer/source_page.go`) |
