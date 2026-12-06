@@ -8,7 +8,7 @@
 
 単なるWebブラウザとしても使えますが、任意のページを画像やPDFとして出力するのに便利です。CSSクエリを指定することで、スクレイピングもできます。ほかにlinterとしても使えます。
 
-pure Goだから、Chromium も WebView も使いません。 JSエンジン自体にも[goja](https://github.com/dop251/goja)を採用しています。
+pure Goだから、Chromium も WebView も使いません。 JSエンジン自体にも[sobek](https://github.com/grafana/sobek)を採用しています。
 配布サイズ(gzip)は20MB以下です。 (Chromiumは170MB以上) ただし、asagaoがすべてのHTML/CSS/JSをサポートしているわけではありません。
 
 ## インストールの方法

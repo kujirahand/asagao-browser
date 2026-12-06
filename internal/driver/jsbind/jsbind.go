@@ -5,7 +5,7 @@
 // created fresh for each run and is strictly separate from any page
 // runtime: the globals installed here (driver, Builder, By, until,
 // Key, asagao.args, console) exist only in the control runtime, and
-// no goja value ever crosses between the two runtimes — only Go
+// no sobek value ever crosses between the two runtimes — only Go
 // values and JSON do. The binding is a thin skin over internal/driver.
 //
 // Since Issue #305 the API is promise-based, like
@@ -25,7 +25,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dop251/goja"
+	"github.com/grafana/sobek"
 	"github.com/kujirahand/asagao-browser/internal/browser"
 	"github.com/kujirahand/asagao-browser/internal/driver"
 )
@@ -33,14 +33,14 @@ import (
 type Binding struct {
 	driver  *driver.Driver
 	factory func() (*driver.Driver, error)
-	vm      *goja.Runtime
+	vm      *sobek.Runtime
 	args    []string
 	stdout  io.Writer
 	stderr  io.Writer
 
 	// waitPoll is the JavaScript polling loop driver.wait uses for
 	// function conditions (see installWaitPoll).
-	waitPoll goja.Callable
+	waitPoll sobek.Callable
 
 	// Registries keep Go handles on the Go side: scripts only ever
 	// see a numeric id, never the *driver.Element / driver.Condition
@@ -54,7 +54,7 @@ type Binding struct {
 func New(d *driver.Driver, args []string, stdout, stderr io.Writer) *Binding {
 	b := &Binding{
 		driver:     d,
-		vm:         goja.New(),
+		vm:         sobek.New(),
 		args:       append([]string(nil), args...),
 		stdout:     stdout,
 		stderr:     stderr,
@@ -72,7 +72,7 @@ func (b *Binding) SetDriverFactory(f func() (*driver.Driver, error)) {
 	b.factory = f
 }
 
-func (b *Binding) Runtime() *goja.Runtime {
+func (b *Binding) Runtime() *sobek.Runtime {
 	return b.vm
 }
 
@@ -106,7 +106,7 @@ const runHarness = `(() => {
 // the wrapped function's promise settles, and a rejection becomes
 // the returned error. Because every binding promise is settled by
 // the operation itself (synchronously, before the method returns),
-// goja drains the microtask queue whenever control returns to the
+// sobek drains the microtask queue whenever control returns to the
 // evaluator, so by the time the harness is read the promise has
 // settled — unless user code created a promise that never settles
 // (for example new Promise(() => {})), which is reported as such.
@@ -117,23 +117,23 @@ func (b *Binding) RunScript(name, source string) error {
 		return err
 	}
 	harness := harnessVal.ToObject(b.vm)
-	set, _ := goja.AssertFunction(harness.Get("set"))
-	get, _ := goja.AssertFunction(harness.Get("get"))
+	set, _ := sobek.AssertFunction(harness.Get("set"))
+	get, _ := sobek.AssertFunction(harness.Get("get"))
 	if set == nil || get == nil {
 		return errors.New("jsbind: run harness is broken")
 	}
 	promise, err := b.vm.RunScript(name, "(async () => {\n"+source+"\n})()")
 	if err != nil {
-		var exc *goja.Exception
+		var exc *sobek.Exception
 		if errors.As(err, &exc) {
 			return fmt.Errorf("%s", exc.String())
 		}
 		return err
 	}
-	if _, err := set(goja.Undefined(), promise); err != nil {
+	if _, err := set(sobek.Undefined(), promise); err != nil {
 		return err
 	}
-	stateVal, err := get(goja.Undefined())
+	stateVal, err := get(sobek.Undefined())
 	if err != nil {
 		return err
 	}
@@ -193,10 +193,10 @@ func (b *Binding) install() {
 // Registry (until.*) conditions stay on the Go polling loop, which
 // never awaits anything. The sleep function is captured in a
 // closure and its global removed again.
-func (b *Binding) installWaitPoll(global *goja.Object) {
-	_ = global.Set("__asagaoSleep", func(call goja.FunctionCall) goja.Value {
+func (b *Binding) installWaitPoll(global *sobek.Object) {
+	_ = global.Set("__asagaoSleep", func(call sobek.FunctionCall) sobek.Value {
 		time.Sleep(time.Duration(call.Argument(0).ToInteger()) * time.Millisecond)
-		return goja.Undefined()
+		return sobek.Undefined()
 	})
 	_, err := b.vm.RunScript("jsbind-waitpoll", `
 globalThis.__asagaoWaitPoll = (function (sleep) {
@@ -262,7 +262,7 @@ delete globalThis.__asagaoSleep;
 	if err != nil {
 		panic(err)
 	}
-	poll, ok := goja.AssertFunction(b.vm.Get("__asagaoWaitPoll"))
+	poll, ok := sobek.AssertFunction(b.vm.Get("__asagaoWaitPoll"))
 	if !ok {
 		panic("jsbind: wait poller missing")
 	}
@@ -273,8 +273,8 @@ delete globalThis.__asagaoSleep;
 // installBuilder defines the Builder class. The factory function is
 // captured in a closure and its global is removed again, so scripts
 // cannot call it directly.
-func (b *Binding) installBuilder(global *goja.Object) {
-	_ = global.Set("__asagaoNewDriver", func(goja.FunctionCall) goja.Value {
+func (b *Binding) installBuilder(global *sobek.Object) {
+	_ = global.Set("__asagaoNewDriver", func(sobek.FunctionCall) sobek.Value {
 		if b.factory == nil {
 			b.throw(fmt.Errorf("Builder: this run cannot create additional drivers"))
 		}
@@ -303,22 +303,22 @@ delete globalThis.__asagaoNewDriver;
 // the file API (Issue #305). Paths are relative to the process
 // working directory, and the file methods return promises like the
 // rest of the API.
-func (b *Binding) newAsagaoObject() *goja.Object {
+func (b *Binding) newAsagaoObject() *sobek.Object {
 	obj := b.vm.NewObject()
 	_ = obj.Set("args", b.args)
-	_ = obj.Set("readFile", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("readFile", func(call sobek.FunctionCall) sobek.Value {
 		data, err := os.ReadFile(call.Argument(0).String())
 		if err != nil {
 			return b.rejected(err)
 		}
 		return b.resolved(b.vm.ToValue(string(data)))
 	})
-	_ = obj.Set("writeFile", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("writeFile", func(call sobek.FunctionCall) sobek.Value {
 		err := os.WriteFile(call.Argument(0).String(), []byte(call.Argument(1).String()), 0o644)
 		if err != nil {
 			return b.rejected(err)
 		}
-		return b.resolved(goja.Undefined())
+		return b.resolved(sobek.Undefined())
 	})
 	return obj
 }
@@ -329,37 +329,37 @@ func (b *Binding) newAsagaoObject() *goja.Object {
 type driverHandle struct {
 	b   *Binding
 	d   *driver.Driver
-	obj *goja.Object
+	obj *sobek.Object
 }
 
-func (b *Binding) newDriverObject(d *driver.Driver) *goja.Object {
+func (b *Binding) newDriverObject(d *driver.Driver) *sobek.Object {
 	h := &driverHandle{b: b, d: d}
 	obj := b.vm.NewObject()
 	h.obj = obj
 
-	_ = obj.Set("get", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("get", func(call sobek.FunctionCall) sobek.Value {
 		return b.promiseErr(h.d.Get(call.Argument(0).String()))
 	})
-	_ = obj.Set("getCurrentUrl", func(goja.FunctionCall) goja.Value {
+	_ = obj.Set("getCurrentUrl", func(sobek.FunctionCall) sobek.Value {
 		return b.resolved(b.vm.ToValue(h.d.CurrentURL()))
 	})
-	_ = obj.Set("getTitle", func(goja.FunctionCall) goja.Value {
+	_ = obj.Set("getTitle", func(sobek.FunctionCall) sobek.Value {
 		return b.resolved(b.vm.ToValue(h.d.Title()))
 	})
-	_ = obj.Set("getPageSource", func(goja.FunctionCall) goja.Value {
+	_ = obj.Set("getPageSource", func(sobek.FunctionCall) sobek.Value {
 		return b.resolved(b.vm.ToValue(h.d.PageSource()))
 	})
-	_ = obj.Set("navigate", func(goja.FunctionCall) goja.Value {
+	_ = obj.Set("navigate", func(sobek.FunctionCall) sobek.Value {
 		return h.newNavigationObject()
 	})
-	_ = obj.Set("findElement", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("findElement", func(call sobek.FunctionCall) sobek.Value {
 		el, err := h.d.FindElement(b.unwrapLocator(call.Argument(0)))
 		if err != nil {
 			return b.rejected(err)
 		}
 		return b.resolved(b.wrapElement(el))
 	})
-	_ = obj.Set("findElements", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("findElements", func(call sobek.FunctionCall) sobek.Value {
 		elements, err := h.d.FindElements(b.unwrapLocator(call.Argument(0)))
 		if err != nil {
 			return b.rejected(err)
@@ -370,16 +370,16 @@ func (b *Binding) newDriverObject(d *driver.Driver) *goja.Object {
 		}
 		return b.resolved(b.vm.ToValue(values))
 	})
-	_ = obj.Set("wait", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("wait", func(call sobek.FunctionCall) sobek.Value {
 		// A JavaScript function condition is polled by the
 		// JavaScript loop (see installWaitPoll); until.* registry
 		// conditions go through the Go Wait.
-		if _, ok := goja.AssertFunction(call.Argument(0)); ok {
-			message := goja.Undefined()
+		if _, ok := sobek.AssertFunction(call.Argument(0)); ok {
+			message := sobek.Undefined()
 			if len(call.Arguments) > 2 {
 				message = call.Argument(2)
 			}
-			v, err := b.waitPoll(goja.Undefined(), h.obj, call.Argument(0), call.Argument(1), message)
+			v, err := b.waitPoll(sobek.Undefined(), h.obj, call.Argument(0), call.Argument(1), message)
 			if err != nil {
 				b.throw(err)
 			}
@@ -397,7 +397,7 @@ func (b *Binding) newDriverObject(d *driver.Driver) *goja.Object {
 		}
 		return b.resolved(b.wrapResult(result))
 	})
-	_ = obj.Set("executeScript", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("executeScript", func(call sobek.FunctionCall) sobek.Value {
 		args := make([]any, 0, len(call.Arguments)-1)
 		for _, arg := range call.Arguments[1:] {
 			args = append(args, arg.Export())
@@ -408,55 +408,55 @@ func (b *Binding) newDriverObject(d *driver.Driver) *goja.Object {
 		}
 		return b.resolved(b.vm.ToValue(result))
 	})
-	_ = obj.Set("takeScreenshot", func(goja.FunctionCall) goja.Value {
+	_ = obj.Set("takeScreenshot", func(sobek.FunctionCall) sobek.Value {
 		data, err := h.d.TakeScreenshot()
 		if err != nil {
 			return b.rejected(err)
 		}
 		return b.resolved(b.vm.ToValue(base64.StdEncoding.EncodeToString(data)))
 	})
-	_ = obj.Set("saveScreenshot", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("saveScreenshot", func(call sobek.FunctionCall) sobek.Value {
 		return b.promiseErr(h.d.SaveScreenshot(call.Argument(0).String()))
 	})
-	_ = obj.Set("manage", func(goja.FunctionCall) goja.Value {
+	_ = obj.Set("manage", func(sobek.FunctionCall) sobek.Value {
 		return h.newManageObject()
 	})
-	_ = obj.Set("quit", func(goja.FunctionCall) goja.Value {
+	_ = obj.Set("quit", func(sobek.FunctionCall) sobek.Value {
 		h.d.Quit()
-		return b.resolved(goja.Undefined())
+		return b.resolved(sobek.Undefined())
 	})
 
 	return obj
 }
 
-func (h *driverHandle) newNavigationObject() *goja.Object {
+func (h *driverHandle) newNavigationObject() *sobek.Object {
 	b := h.b
 	obj := b.vm.NewObject()
-	_ = obj.Set("back", func(goja.FunctionCall) goja.Value {
+	_ = obj.Set("back", func(sobek.FunctionCall) sobek.Value {
 		return b.promiseErr(h.d.Back())
 	})
-	_ = obj.Set("forward", func(goja.FunctionCall) goja.Value {
+	_ = obj.Set("forward", func(sobek.FunctionCall) sobek.Value {
 		return b.promiseErr(h.d.Forward())
 	})
-	_ = obj.Set("refresh", func(goja.FunctionCall) goja.Value {
+	_ = obj.Set("refresh", func(sobek.FunctionCall) sobek.Value {
 		return b.promiseErr(h.d.Refresh())
 	})
 	return obj
 }
 
-func (h *driverHandle) newManageObject() *goja.Object {
+func (h *driverHandle) newManageObject() *sobek.Object {
 	b := h.b
 	obj := b.vm.NewObject()
-	_ = obj.Set("setTimeouts", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("setTimeouts", func(call sobek.FunctionCall) sobek.Value {
 		timeouts := call.Argument(0).ToObject(b.vm)
 		h.d.SetTimeouts(
 			durationProperty(timeouts, "implicit"),
 			durationProperty(timeouts, "pageLoad"),
 			durationProperty(timeouts, "script"),
 		)
-		return b.resolved(goja.Undefined())
+		return b.resolved(sobek.Undefined())
 	})
-	_ = obj.Set("getTimeouts", func(goja.FunctionCall) goja.Value {
+	_ = obj.Set("getTimeouts", func(sobek.FunctionCall) sobek.Value {
 		implicit, pageLoad, script := h.d.Timeouts()
 		return b.resolved(b.vm.ToValue(map[string]int64{
 			"implicit": implicit.Milliseconds(),
@@ -467,74 +467,74 @@ func (h *driverHandle) newManageObject() *goja.Object {
 	return obj
 }
 
-func (b *Binding) newByObject() *goja.Object {
+func (b *Binding) newByObject() *sobek.Object {
 	obj := b.vm.NewObject()
-	_ = obj.Set("css", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("css", func(call sobek.FunctionCall) sobek.Value {
 		return b.vm.ToValue(driver.CSS(call.Argument(0).String()))
 	})
-	_ = obj.Set("id", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("id", func(call sobek.FunctionCall) sobek.Value {
 		return b.vm.ToValue(driver.ID(call.Argument(0).String()))
 	})
-	_ = obj.Set("name", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("name", func(call sobek.FunctionCall) sobek.Value {
 		return b.vm.ToValue(driver.Name(call.Argument(0).String()))
 	})
-	_ = obj.Set("className", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("className", func(call sobek.FunctionCall) sobek.Value {
 		return b.vm.ToValue(driver.ClassName(call.Argument(0).String()))
 	})
-	_ = obj.Set("tagName", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("tagName", func(call sobek.FunctionCall) sobek.Value {
 		return b.vm.ToValue(driver.TagName(call.Argument(0).String()))
 	})
-	_ = obj.Set("linkText", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("linkText", func(call sobek.FunctionCall) sobek.Value {
 		return b.vm.ToValue(driver.LinkText(call.Argument(0).String()))
 	})
-	_ = obj.Set("partialLinkText", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("partialLinkText", func(call sobek.FunctionCall) sobek.Value {
 		return b.vm.ToValue(driver.PartialLinkText(call.Argument(0).String()))
 	})
 	return obj
 }
 
-func (b *Binding) newUntilObject() *goja.Object {
+func (b *Binding) newUntilObject() *sobek.Object {
 	obj := b.vm.NewObject()
-	_ = obj.Set("elementLocated", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("elementLocated", func(call sobek.FunctionCall) sobek.Value {
 		return b.wrapCondition(driver.ElementLocated(b.unwrapLocator(call.Argument(0))))
 	})
-	_ = obj.Set("elementIsVisible", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("elementIsVisible", func(call sobek.FunctionCall) sobek.Value {
 		return b.wrapCondition(driver.ElementIsVisible(b.unwrapElement(call.Argument(0))))
 	})
-	_ = obj.Set("elementTextContains", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("elementTextContains", func(call sobek.FunctionCall) sobek.Value {
 		return b.wrapCondition(driver.ElementTextContains(
 			b.unwrapElement(call.Argument(0)),
 			call.Argument(1).String(),
 		))
 	})
-	_ = obj.Set("titleIs", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("titleIs", func(call sobek.FunctionCall) sobek.Value {
 		return b.wrapCondition(driver.TitleIs(call.Argument(0).String()))
 	})
-	_ = obj.Set("titleContains", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("titleContains", func(call sobek.FunctionCall) sobek.Value {
 		return b.wrapCondition(driver.TitleContains(call.Argument(0).String()))
 	})
-	_ = obj.Set("urlIs", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("urlIs", func(call sobek.FunctionCall) sobek.Value {
 		return b.wrapCondition(driver.URLIs(call.Argument(0).String()))
 	})
-	_ = obj.Set("urlContains", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("urlContains", func(call sobek.FunctionCall) sobek.Value {
 		return b.wrapCondition(driver.URLContains(call.Argument(0).String()))
 	})
-	_ = obj.Set("stalenessOf", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("stalenessOf", func(call sobek.FunctionCall) sobek.Value {
 		return b.wrapCondition(driver.StalenessOf(b.unwrapElement(call.Argument(0))))
 	})
 	return obj
 }
 
-func (b *Binding) newConsoleObject() *goja.Object {
+func (b *Binding) newConsoleObject() *sobek.Object {
 	obj := b.vm.NewObject()
-	write := func(w io.Writer) func(goja.FunctionCall) goja.Value {
-		return func(call goja.FunctionCall) goja.Value {
+	write := func(w io.Writer) func(sobek.FunctionCall) sobek.Value {
+		return func(call sobek.FunctionCall) sobek.Value {
 			parts := make([]string, len(call.Arguments))
 			for i, arg := range call.Arguments {
 				parts[i] = arg.String()
 			}
 			_, _ = fmt.Fprintln(w, strings.Join(parts, " "))
-			return goja.Undefined()
+			return sobek.Undefined()
 		}
 	}
 	_ = obj.Set("log", write(b.stdout))
@@ -544,95 +544,95 @@ func (b *Binding) newConsoleObject() *goja.Object {
 	return obj
 }
 
-func (b *Binding) wrapElement(el *driver.Element) goja.Value {
+func (b *Binding) wrapElement(el *driver.Element) sobek.Value {
 	obj := b.vm.NewObject()
 	b.nextID++
 	_ = obj.Set("_asagaoId", b.nextID)
 	b.elements[b.nextID] = el
 
-	_ = obj.Set("click", func(goja.FunctionCall) goja.Value {
+	_ = obj.Set("click", func(sobek.FunctionCall) sobek.Value {
 		return b.promiseErr(el.Click())
 	})
-	_ = obj.Set("sendKeys", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("sendKeys", func(call sobek.FunctionCall) sobek.Value {
 		text := ""
 		for _, arg := range call.Arguments {
 			text += arg.String()
 		}
 		return b.promiseErr(el.SendKeys(text))
 	})
-	_ = obj.Set("clear", func(goja.FunctionCall) goja.Value {
+	_ = obj.Set("clear", func(sobek.FunctionCall) sobek.Value {
 		return b.promiseErr(el.Clear())
 	})
-	_ = obj.Set("submit", func(goja.FunctionCall) goja.Value {
+	_ = obj.Set("submit", func(sobek.FunctionCall) sobek.Value {
 		return b.promiseErr(el.Submit())
 	})
-	_ = obj.Set("getText", func(goja.FunctionCall) goja.Value {
+	_ = obj.Set("getText", func(sobek.FunctionCall) sobek.Value {
 		text, err := el.Text()
 		if err != nil {
 			return b.rejected(err)
 		}
 		return b.resolved(b.vm.ToValue(text))
 	})
-	_ = obj.Set("getAttribute", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("getAttribute", func(call sobek.FunctionCall) sobek.Value {
 		value, ok, err := el.Attribute(call.Argument(0).String())
 		if err != nil {
 			return b.rejected(err)
 		}
 		if !ok {
-			return b.resolved(goja.Null())
+			return b.resolved(sobek.Null())
 		}
 		return b.resolved(b.vm.ToValue(value))
 	})
-	_ = obj.Set("getProperty", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("getProperty", func(call sobek.FunctionCall) sobek.Value {
 		value, err := el.Property(call.Argument(0).String())
 		if err != nil {
 			return b.rejected(err)
 		}
 		return b.resolved(b.vm.ToValue(value))
 	})
-	_ = obj.Set("isDisplayed", func(goja.FunctionCall) goja.Value {
+	_ = obj.Set("isDisplayed", func(sobek.FunctionCall) sobek.Value {
 		value, err := el.IsDisplayed()
 		if err != nil {
 			return b.rejected(err)
 		}
 		return b.resolved(b.vm.ToValue(value))
 	})
-	_ = obj.Set("isEnabled", func(goja.FunctionCall) goja.Value {
+	_ = obj.Set("isEnabled", func(sobek.FunctionCall) sobek.Value {
 		value, err := el.IsEnabled()
 		if err != nil {
 			return b.rejected(err)
 		}
 		return b.resolved(b.vm.ToValue(value))
 	})
-	_ = obj.Set("isSelected", func(goja.FunctionCall) goja.Value {
+	_ = obj.Set("isSelected", func(sobek.FunctionCall) sobek.Value {
 		value, err := el.IsSelected()
 		if err != nil {
 			return b.rejected(err)
 		}
 		return b.resolved(b.vm.ToValue(value))
 	})
-	_ = obj.Set("getTagName", func(goja.FunctionCall) goja.Value {
+	_ = obj.Set("getTagName", func(sobek.FunctionCall) sobek.Value {
 		value, err := el.TagName()
 		if err != nil {
 			return b.rejected(err)
 		}
 		return b.resolved(b.vm.ToValue(value))
 	})
-	_ = obj.Set("getRect", func(goja.FunctionCall) goja.Value {
+	_ = obj.Set("getRect", func(sobek.FunctionCall) sobek.Value {
 		rect, err := el.Rect()
 		if err != nil {
 			return b.rejected(err)
 		}
 		return b.resolved(b.rectValue(rect))
 	})
-	_ = obj.Set("findElement", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("findElement", func(call sobek.FunctionCall) sobek.Value {
 		child, err := el.FindElement(b.unwrapLocator(call.Argument(0)))
 		if err != nil {
 			return b.rejected(err)
 		}
 		return b.resolved(b.wrapElement(child))
 	})
-	_ = obj.Set("findElements", func(call goja.FunctionCall) goja.Value {
+	_ = obj.Set("findElements", func(call sobek.FunctionCall) sobek.Value {
 		children, err := el.FindElements(b.unwrapLocator(call.Argument(0)))
 		if err != nil {
 			return b.rejected(err)
@@ -647,7 +647,7 @@ func (b *Binding) wrapElement(el *driver.Element) goja.Value {
 	return obj
 }
 
-func (b *Binding) unwrapElement(value goja.Value) *driver.Element {
+func (b *Binding) unwrapElement(value sobek.Value) *driver.Element {
 	if el := b.tryUnwrapElement(value); el != nil {
 		return el
 	}
@@ -655,7 +655,7 @@ func (b *Binding) unwrapElement(value goja.Value) *driver.Element {
 	return nil
 }
 
-func (b *Binding) unwrapLocator(value goja.Value) driver.Locator {
+func (b *Binding) unwrapLocator(value sobek.Value) driver.Locator {
 	loc, ok := value.Export().(driver.Locator)
 	if !ok {
 		b.throw(fmt.Errorf("expected a locator"))
@@ -663,7 +663,7 @@ func (b *Binding) unwrapLocator(value goja.Value) driver.Locator {
 	return loc
 }
 
-func (b *Binding) wrapCondition(cond driver.Condition) goja.Value {
+func (b *Binding) wrapCondition(cond driver.Condition) sobek.Value {
 	obj := b.vm.NewObject()
 	b.nextID++
 	_ = obj.Set("_asagaoId", b.nextID)
@@ -675,9 +675,9 @@ func (b *Binding) wrapCondition(cond driver.Condition) goja.Value {
 // Only until.* registry values reach here: JavaScript function
 // conditions are intercepted by driver.wait and polled in
 // JavaScript (see installWaitPoll).
-func (h *driverHandle) unwrapCondition(value goja.Value) driver.Condition {
+func (h *driverHandle) unwrapCondition(value sobek.Value) driver.Condition {
 	b := h.b
-	obj, ok := value.(*goja.Object)
+	obj, ok := value.(*sobek.Object)
 	if !ok {
 		b.throw(fmt.Errorf("expected a condition or function"))
 	}
@@ -692,8 +692,8 @@ func (h *driverHandle) unwrapCondition(value goja.Value) driver.Condition {
 	return cond
 }
 
-func (b *Binding) tryUnwrapElement(value goja.Value) *driver.Element {
-	obj, ok := value.(*goja.Object)
+func (b *Binding) tryUnwrapElement(value sobek.Value) *driver.Element {
+	obj, ok := value.(*sobek.Object)
 	if !ok {
 		return nil
 	}
@@ -704,14 +704,14 @@ func (b *Binding) tryUnwrapElement(value goja.Value) *driver.Element {
 	return b.elements[idv.ToInteger()]
 }
 
-func (b *Binding) wrapResult(value any) goja.Value {
+func (b *Binding) wrapResult(value any) sobek.Value {
 	if el, ok := value.(*driver.Element); ok {
 		return b.wrapElement(el)
 	}
 	return b.vm.ToValue(value)
 }
 
-func (b *Binding) rectValue(rect browser.Rect) goja.Value {
+func (b *Binding) rectValue(rect browser.Rect) sobek.Value {
 	return b.vm.ToValue(map[string]float64{
 		"x":      rect.X,
 		"y":      rect.Y,
@@ -721,7 +721,7 @@ func (b *Binding) rectValue(rect browser.Rect) goja.Value {
 }
 
 // resolved returns a promise already resolved with v.
-func (b *Binding) resolved(v goja.Value) goja.Value {
+func (b *Binding) resolved(v sobek.Value) sobek.Value {
 	p, resolve, _ := b.vm.NewPromise()
 	_ = resolve(v)
 	return b.vm.ToValue(p)
@@ -729,7 +729,7 @@ func (b *Binding) resolved(v goja.Value) goja.Value {
 
 // rejected returns a promise already rejected with err as a
 // JavaScript Error carrying the Selenium-style name.
-func (b *Binding) rejected(err error) goja.Value {
+func (b *Binding) rejected(err error) sobek.Value {
 	p, _, reject := b.vm.NewPromise()
 	_ = reject(b.errorValue(err))
 	return b.vm.ToValue(p)
@@ -737,16 +737,16 @@ func (b *Binding) rejected(err error) goja.Value {
 
 // promiseErr settles a promise by err alone: rejected on failure,
 // resolved with undefined on success.
-func (b *Binding) promiseErr(err error) goja.Value {
+func (b *Binding) promiseErr(err error) sobek.Value {
 	if err != nil {
 		return b.rejected(err)
 	}
-	return b.resolved(goja.Undefined())
+	return b.resolved(sobek.Undefined())
 }
 
 // errorValue builds the JavaScript Error for err, naming it after
 // the Selenium-style driver error when err is one.
-func (b *Binding) errorValue(err error) goja.Value {
+func (b *Binding) errorValue(err error) sobek.Value {
 	obj := b.vm.NewGoError(err)
 	var derr *driver.Error
 	if errors.As(err, &derr) {
@@ -762,9 +762,9 @@ func (b *Binding) throw(err error) {
 // durationProperty reads a millisecond timeout from a setTimeouts
 // object; a missing property is -1, which SetTimeouts treats as
 // "leave it alone".
-func durationProperty(obj *goja.Object, name string) time.Duration {
+func durationProperty(obj *sobek.Object, name string) time.Duration {
 	value := obj.Get(name)
-	if value == nil || goja.IsUndefined(value) || goja.IsNull(value) {
+	if value == nil || sobek.IsUndefined(value) || sobek.IsNull(value) {
 		return -1
 	}
 	return time.Duration(value.ToInteger()) * time.Millisecond

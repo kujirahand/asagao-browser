@@ -70,7 +70,7 @@ asagao render -script-file setup.js page.html   # the same, from a file
   order given. The last script's return value is printed to stderr as
   `SCRIPT RESULT <value>`; a script error aborts with exit code 1 and
   names the script. The injected code is your own and runs with the
-  same privileges as the page's scripts (DOM, fetch and so on; goja has
+  same privileges as the page's scripts (DOM, fetch and so on; sobek has
   no file access). Both flags need JavaScript: `-nojs` or a build
   without the `asagao_js` tag makes them an error.
 - `-scale` sets the PNG scale (default 2, i.e. 144 dpi). `-svg-text` is

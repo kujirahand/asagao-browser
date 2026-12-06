@@ -1,0 +1,1099 @@
+//go:build asagao_js
+
+package scripting
+
+import (
+	"strings"
+	"time"
+
+	"github.com/grafana/sobek"
+
+	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/form"
+)
+
+// Script-visible events (Issue #286): the Event / CustomEvent /
+// UIEvent / MouseEvent / KeyboardEvent / FocusEvent / InputEvent
+// constructors, dispatchEvent on elements, document and window,
+// element.click(), and focus tracking (element.focus() / blur() and
+// document.activeElement). Before this change scripts could only
+// receive the events the host chose to fire (click, submit, ...)
+// as plain objects with no detail properties.
+//
+// Event objects are plain sobek objects whose mutable dispatch state
+// (defaultPrevented, the stop flags, whether a dispatch is running)
+// lives in eventState, stored on the object itself under a private
+// symbol so the state is collected with the object (a session map
+// would retain every event ever created). Host events are created
+// with newEvent; script events with the constructors installed by
+// installEvents. Both go through dispatchEventInternal, which runs
+// the capture, target and bubble phases over the listener table.
+
+// eventStateSym keys the eventState of an event object. The symbol
+// is never exposed to scripts, so the state stays private.
+var eventStateSym = sobek.NewSymbol("asagao.eventState")
+
+// eventStateOf returns the dispatch state stored on an event
+// object, or nil when o is not an event created here.
+func eventStateOf(o *sobek.Object) *eventState {
+	if o == nil {
+		return nil
+	}
+	if v := o.GetSymbol(eventStateSym); v != nil {
+		if st, ok := v.Export().(*eventState); ok {
+			return st
+		}
+	}
+	return nil
+}
+
+type eventState struct {
+	typ         string
+	bubbles     bool
+	cancelable  bool
+	trusted     bool
+	prevented   bool
+	stop        bool
+	stopImm     bool
+	dispatching bool
+	// target, current and phase back the read-only accessors of
+	// the same names on the event object; dispatchEventInternal
+	// updates them as dispatch proceeds.
+	target  sobek.Value
+	current sobek.Value
+	phase   int
+}
+
+// eventProtos holds the prototypes of the event interfaces, chained
+// Event <- UIEvent <- {MouseEvent, KeyboardEvent, FocusEvent,
+// InputEvent} and Event <- CustomEvent, so instanceof works across
+// the family.
+type eventProtos struct {
+	event, custom, ui, mouse, keyboard, focus, input *sobek.Object
+}
+
+// newEvent builds one event object of type typ with the given
+// prototype (nil for a plain Event) and extra own properties. When
+// base is non-nil (a constructor call's this), the event is built
+// on it and its prototype is left alone, so a subclass instance
+// keeps the subclass prototype.
+func (s *sobekSession) newEvent(base *sobek.Object, typ string, bubbles, cancelable bool, proto *sobek.Object, props map[string]sobek.Value) (*sobek.Object, *eventState) {
+	vm := s.vm
+	ev := base
+	if ev == nil {
+		ev = vm.NewObject()
+		if proto != nil {
+			_ = ev.SetPrototype(proto)
+		} else if s.evProtos != nil {
+			_ = ev.SetPrototype(s.evProtos.event)
+		}
+	}
+	st := &eventState{typ: typ, bubbles: bubbles, cancelable: cancelable,
+		target: sobek.Null(), current: sobek.Null()}
+	_ = ev.DefineDataPropertySymbol(eventStateSym, vm.ToValue(st),
+		sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_FALSE)
+	// The Event interface members are read-only accessors backed
+	// by the event state, as in browsers: a script cannot rewrite
+	// an event's type or pretend a dispatch is at another target.
+	accessor := func(name string, get func() sobek.Value) {
+		_ = ev.DefineAccessorProperty(name, vm.ToValue(get),
+			nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+	}
+	accessor("type", func() sobek.Value { return vm.ToValue(st.typ) })
+	accessor("bubbles", func() sobek.Value { return vm.ToValue(st.bubbles) })
+	accessor("cancelable", func() sobek.Value { return vm.ToValue(st.cancelable) })
+	accessor("isTrusted", func() sobek.Value { return vm.ToValue(st.trusted) })
+	accessor("target", func() sobek.Value { return st.target })
+	accessor("srcElement", func() sobek.Value { return st.target })
+	accessor("currentTarget", func() sobek.Value { return st.current })
+	accessor("eventPhase", func() sobek.Value { return vm.ToValue(st.phase) })
+	_ = ev.Set("composed", false)
+	_ = ev.Set("timeStamp", float64(time.Since(s.perfOrigin))/float64(time.Millisecond))
+	_ = ev.DefineAccessorProperty("defaultPrevented", vm.ToValue(func() bool { return st.prevented }),
+		nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+	_ = ev.Set("preventDefault", func() {
+		if st.cancelable {
+			st.prevented = true
+		}
+	})
+	_ = ev.Set("stopPropagation", func() { st.stop = true })
+	_ = ev.Set("stopImmediatePropagation", func() { st.stop = true; st.stopImm = true })
+	for k, v := range props {
+		_ = ev.Set(k, v)
+	}
+	return ev, st
+}
+
+// dictBool / dictValue read one key of an event init dictionary.
+func dictBool(o *sobek.Object, key string) bool {
+	if o == nil {
+		return false
+	}
+	if v := o.Get(key); v != nil && !sobek.IsUndefined(v) && !sobek.IsNull(v) {
+		return v.ToBoolean()
+	}
+	return false
+}
+
+func dictFloat(o *sobek.Object, key string) float64 {
+	if o == nil {
+		return 0
+	}
+	if v := o.Get(key); v != nil && !sobek.IsUndefined(v) && !sobek.IsNull(v) {
+		return v.ToFloat()
+	}
+	return 0
+}
+
+func dictInt(o *sobek.Object, key string) int64 {
+	if o == nil {
+		return 0
+	}
+	if v := o.Get(key); v != nil && !sobek.IsUndefined(v) && !sobek.IsNull(v) {
+		return v.ToInteger()
+	}
+	return 0
+}
+
+func dictStr(o *sobek.Object, key string) string {
+	if o == nil {
+		return ""
+	}
+	if v := o.Get(key); v != nil && !sobek.IsUndefined(v) && !sobek.IsNull(v) {
+		return v.String()
+	}
+	return ""
+}
+
+func dictValue(o *sobek.Object, key string) sobek.Value {
+	if o == nil {
+		return nil
+	}
+	if v := o.Get(key); v != nil && !sobek.IsUndefined(v) {
+		return v
+	}
+	return nil
+}
+
+// installEvents installs the event constructors as globals.
+func (s *sobekSession) installEvents() {
+	vm := s.vm
+	p := &eventProtos{}
+	s.evProtos = p
+
+	mkProto := func(name string, parent *sobek.Object) *sobek.Object {
+		proto := vm.NewObject()
+		if parent != nil {
+			_ = proto.SetPrototype(parent)
+		}
+		proto.DefineDataPropertySymbol(sobek.SymToStringTag, vm.ToValue(name),
+			sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		// Phase constants live on every event prototype, as in browsers.
+		for k, v := range map[string]int{"NONE": 0, "CAPTURING_PHASE": 1, "AT_TARGET": 2, "BUBBLING_PHASE": 3} {
+			_ = proto.Set(k, v)
+		}
+		return proto
+	}
+	mkCtor := func(name string, proto *sobek.Object, build func(call sobek.ConstructorCall, typ string, dict *sobek.Object) (*sobek.Object, *eventState)) {
+		ctor := vm.ToValue(func(call sobek.ConstructorCall) *sobek.Object {
+			if len(call.Arguments) < 1 || sobek.IsUndefined(call.Argument(0)) {
+				panic(vm.NewTypeError(name + ": 1 argument required"))
+			}
+			var dict *sobek.Object
+			if len(call.Arguments) > 1 {
+				if o, ok := call.Argument(1).(*sobek.Object); ok {
+					dict = o
+				}
+			}
+			ev, _ := build(call, call.Argument(0).String(), dict)
+			return ev
+		}).ToObject(vm)
+		_ = ctor.Set("prototype", proto)
+		_ = proto.Set("constructor", ctor)
+		for k, v := range map[string]int{"NONE": 0, "CAPTURING_PHASE": 1, "AT_TARGET": 2, "BUBBLING_PHASE": 3} {
+			_ = ctor.Set(k, v)
+		}
+		_ = vm.Set(name, ctor)
+	}
+	base := func(dict *sobek.Object) (bubbles, cancelable bool) {
+		return dictBool(dict, "bubbles"), dictBool(dict, "cancelable")
+	}
+
+	p.event = mkProto("Event", nil)
+	mkCtor("Event", p.event, func(call sobek.ConstructorCall, typ string, dict *sobek.Object) (*sobek.Object, *eventState) {
+		b, c := base(dict)
+		return s.newEvent(call.This, typ, b, c, p.event, nil)
+	})
+
+	p.custom = mkProto("CustomEvent", p.event)
+	mkCtor("CustomEvent", p.custom, func(call sobek.ConstructorCall, typ string, dict *sobek.Object) (*sobek.Object, *eventState) {
+		b, c := base(dict)
+		detail := dictValue(dict, "detail")
+		if detail == nil {
+			detail = sobek.Null()
+		}
+		return s.newEvent(call.This, typ, b, c, p.custom, map[string]sobek.Value{"detail": detail})
+	})
+
+	uiProps := func(dict *sobek.Object) map[string]sobek.Value {
+		view := dictValue(dict, "view")
+		if view == nil {
+			view = vm.GlobalObject()
+		}
+		return map[string]sobek.Value{
+			"view":   view,
+			"detail": vm.ToValue(dictInt(dict, "detail")),
+		}
+	}
+	p.ui = mkProto("UIEvent", p.event)
+	mkCtor("UIEvent", p.ui, func(call sobek.ConstructorCall, typ string, dict *sobek.Object) (*sobek.Object, *eventState) {
+		b, c := base(dict)
+		return s.newEvent(call.This, typ, b, c, p.ui, uiProps(dict))
+	})
+
+	mods := func(props map[string]sobek.Value, dict *sobek.Object) {
+		ctrl, alt := dictBool(dict, "ctrlKey"), dictBool(dict, "altKey")
+		shift, meta := dictBool(dict, "shiftKey"), dictBool(dict, "metaKey")
+		props["ctrlKey"], props["altKey"] = vm.ToValue(ctrl), vm.ToValue(alt)
+		props["shiftKey"], props["metaKey"] = vm.ToValue(shift), vm.ToValue(meta)
+		props["getModifierState"] = modifierStateValue(vm, ctrl, alt, shift, meta)
+	}
+
+	p.mouse = mkProto("MouseEvent", p.ui)
+	mkCtor("MouseEvent", p.mouse, func(call sobek.ConstructorCall, typ string, dict *sobek.Object) (*sobek.Object, *eventState) {
+		b, c := base(dict)
+		props := uiProps(dict)
+		cx, cy := dictFloat(dict, "clientX"), dictFloat(dict, "clientY")
+		props["clientX"], props["clientY"] = vm.ToValue(cx), vm.ToValue(cy)
+		props["pageX"], props["pageY"] = vm.ToValue(cx), vm.ToValue(cy)
+		props["offsetX"], props["offsetY"] = vm.ToValue(cx), vm.ToValue(cy)
+		props["screenX"], props["screenY"] = vm.ToValue(dictFloat(dict, "screenX")), vm.ToValue(dictFloat(dict, "screenY"))
+		props["movementX"], props["movementY"] = vm.ToValue(0), vm.ToValue(0)
+		props["button"] = vm.ToValue(dictInt(dict, "button"))
+		props["buttons"] = vm.ToValue(dictInt(dict, "buttons"))
+		rt := dictValue(dict, "relatedTarget")
+		if rt == nil {
+			rt = sobek.Null()
+		}
+		props["relatedTarget"] = rt
+		mods(props, dict)
+		return s.newEvent(call.This, typ, b, c, p.mouse, props)
+	})
+
+	p.keyboard = mkProto("KeyboardEvent", p.ui)
+	mkCtor("KeyboardEvent", p.keyboard, func(call sobek.ConstructorCall, typ string, dict *sobek.Object) (*sobek.Object, *eventState) {
+		b, c := base(dict)
+		props := uiProps(dict)
+		key := dictStr(dict, "key")
+		props["key"] = vm.ToValue(key)
+		props["code"] = vm.ToValue(dictStr(dict, "code"))
+		props["location"] = vm.ToValue(dictInt(dict, "location"))
+		props["repeat"] = vm.ToValue(dictBool(dict, "repeat"))
+		props["isComposing"] = vm.ToValue(dictBool(dict, "isComposing"))
+		// An explicit keyCode / which / charCode in the init
+		// dictionary wins over the value derived from the key.
+		code := keyCodeOf(key)
+		if dictValue(dict, "keyCode") != nil {
+			code = int(dictInt(dict, "keyCode"))
+		}
+		which := code
+		if dictValue(dict, "which") != nil {
+			which = int(dictInt(dict, "which"))
+		}
+		props["keyCode"] = vm.ToValue(code)
+		props["which"] = vm.ToValue(which)
+		props["charCode"] = vm.ToValue(dictInt(dict, "charCode"))
+		mods(props, dict)
+		return s.newEvent(call.This, typ, b, c, p.keyboard, props)
+	})
+
+	p.focus = mkProto("FocusEvent", p.ui)
+	mkCtor("FocusEvent", p.focus, func(call sobek.ConstructorCall, typ string, dict *sobek.Object) (*sobek.Object, *eventState) {
+		b, c := base(dict)
+		props := uiProps(dict)
+		rt := dictValue(dict, "relatedTarget")
+		if rt == nil {
+			rt = sobek.Null()
+		}
+		props["relatedTarget"] = rt
+		return s.newEvent(call.This, typ, b, c, p.focus, props)
+	})
+
+	p.input = mkProto("InputEvent", p.ui)
+	mkCtor("InputEvent", p.input, func(call sobek.ConstructorCall, typ string, dict *sobek.Object) (*sobek.Object, *eventState) {
+		b, c := base(dict)
+		props := uiProps(dict)
+		data := dictValue(dict, "data")
+		if data == nil {
+			data = sobek.Null()
+		}
+		props["data"] = data
+		props["inputType"] = vm.ToValue(dictStr(dict, "inputType"))
+		props["isComposing"] = vm.ToValue(dictBool(dict, "isComposing"))
+		props["dataTransfer"] = sobek.Null()
+		return s.newEvent(call.This, typ, b, c, p.input, props)
+	})
+}
+
+// modifierStateValue builds the getModifierState method of one
+// mouse or keyboard event from the modifier flags the event
+// itself carries.
+func modifierStateValue(vm *sobek.Runtime, ctrl, alt, shift, meta bool) sobek.Value {
+	return vm.ToValue(func(call sobek.FunctionCall) sobek.Value {
+		switch call.Argument(0).String() {
+		case "Control":
+			return vm.ToValue(ctrl)
+		case "Alt":
+			return vm.ToValue(alt)
+		case "Shift":
+			return vm.ToValue(shift)
+		case "Meta":
+			return vm.ToValue(meta)
+		}
+		return vm.ToValue(false)
+	})
+}
+
+// keyCodeOf maps a key value to the legacy keyCode / which numbers
+// scripts still read: Enter 13, Escape 27, space 32, arrows 37-40,
+// the ASCII code for letters and digits (upper-cased for letters,
+// as keyCode reports the character code of the key), and the US
+// layout codes 186-222 for punctuation. A raw ASCII fallback for
+// punctuation would collide with real keys ('.' is 46, which is
+// Delete), so unmapped characters report 0.
+func keyCodeOf(key string) int {
+	switch key {
+	case "Enter":
+		return 13
+	case "Escape", "Esc":
+		return 27
+	case " ":
+		return 32
+	case "Tab":
+		return 9
+	case "Backspace":
+		return 8
+	case "Delete":
+		return 46
+	case "ArrowLeft":
+		return 37
+	case "ArrowUp":
+		return 38
+	case "ArrowRight":
+		return 39
+	case "ArrowDown":
+		return 40
+	case "Home":
+		return 36
+	case "End":
+		return 35
+	case "PageUp":
+		return 33
+	case "PageDown":
+		return 34
+	case "Shift":
+		return 16
+	case "Control":
+		return 17
+	case "Alt":
+		return 18
+	case "Meta":
+		return 91
+	}
+	if len(key) == 1 {
+		if code, ok := punctKeyCodes[key]; ok {
+			return code
+		}
+		c := strings.ToUpper(key)[0]
+		if (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			return int(c)
+		}
+		return 0
+	}
+	return 0
+}
+
+// punctKeyCodes holds the legacy keyCode of the punctuation keys
+// of a US layout, including the shifted characters of the digit
+// and punctuation keys (Shift+1 reports the digit's code, 49).
+var punctKeyCodes = map[string]int{
+	";": 186, "=": 187, ",": 188, "-": 189, ".": 190, "/": 191,
+	"`": 192, "[": 219, "\\": 220, "]": 221, "'": 222,
+	"!": 49, "@": 50, "#": 51, "$": 52, "%": 53, "^": 54, "&": 55,
+	"*": 56, "(": 57, ")": 48, "_": 189, "+": 187, "{": 219,
+	"}": 221, "|": 220, ":": 186, "\"": 222, "<": 188, ">": 190,
+	"?": 191, "~": 192,
+}
+
+// targetOf maps a node on a dispatch path to its JS object.
+func (s *sobekSession) targetOf(t *dom.Node) sobek.Value {
+	switch t {
+	case s.winNode:
+		return s.vm.GlobalObject()
+	case s.docNode:
+		return s.b.doc
+	default:
+		return s.b.wrap(t)
+	}
+}
+
+// eventPath returns the propagation path of target: the target
+// itself, its ancestors, then document and window when the target is
+// attached to the document tree.
+func (s *sobekSession) eventPath(target *dom.Node) []*dom.Node {
+	switch target {
+	case s.winNode:
+		return []*dom.Node{s.winNode}
+	case s.docNode:
+		return []*dom.Node{s.docNode, s.winNode}
+	default:
+		var path []*dom.Node
+		top := target
+		for a := target; a != nil; a = a.Parent {
+			path = append(path, a)
+			top = a
+		}
+		if top == s.b.root {
+			path = append(path, s.docNode, s.winNode)
+		}
+		return path
+	}
+}
+
+// dispatchEventInternal runs one event object through the capture,
+// target and bubble phases over the listener table. It is the single
+// dispatch engine behind the host Dispatch* methods and the script
+// dispatchEvent(). *ran and *prevented may be nil.
+func (s *sobekSession) dispatchEventInternal(ev *sobek.Object, st *eventState, target *dom.Node, ran, prevented *bool) {
+	vm := s.vm
+	if ran == nil {
+		ran = new(bool)
+	}
+	if prevented == nil {
+		prevented = new(bool)
+	}
+	typ := st.typ
+	path := s.eventPath(target)
+	st.target = s.targetOf(target)
+	// The stop flags are honored as the dispatch finds them (a
+	// script may call stopPropagation before dispatching) and are
+	// cleared when the dispatch ends, so the same event object can
+	// be dispatched again (the DOM rule); the canceled flag is
+	// kept across dispatches.
+	st.dispatching = true
+	defer func() {
+		st.dispatching = false
+		st.stop, st.stopImm = false, false
+		st.current = sobek.Null()
+		st.phase = 0
+		*prevented = *prevented || st.prevented
+		if *ran {
+			// A listener ran: it may have changed the document,
+			// so the enclosing job counts as dirty (finishJob
+			// folds this into DirtyJobs).
+			s.jobDirty = true
+		}
+	}()
+
+	// invoke runs the listeners of one path node for one phase.
+	// capture is nil at the target (every listener runs, in
+	// registration order), true in the capture phase and false in
+	// the bubble phase. It reports false when dispatch must stop
+	// entirely (an interrupt, or stopImmediatePropagation).
+	invoke := func(node *dom.Node, phase int, capture *bool) bool {
+		var ls []*listener
+		for _, l := range s.listeners[node] {
+			if l.typ != typ {
+				continue
+			}
+			if capture != nil && l.capture != *capture {
+				continue
+			}
+			ls = append(ls, l)
+		}
+		cur := s.targetOf(node)
+		st.current = cur
+		st.phase = phase
+		for _, l := range ls {
+			if l.removed {
+				// Removed by an earlier listener of this same
+				// dispatch: the snapshot still names it, but it
+				// must not run (the DOM rule).
+				continue
+			}
+			*ran = true
+			if l.once {
+				s.removeListener(node, l)
+			}
+			if s.call(typ+" listener", l.fn, cur, ev) {
+				return false
+			}
+			if st.stopImm {
+				return false
+			}
+		}
+		// The on<type> handler property (click / input / change /
+		// submit) runs after the node's listeners, as before; a
+		// false return value prevents the default. It is a bubble
+		// listener, so the capture phase does not run it.
+		if phase != 1 && node != s.winNode && node != s.docNode {
+			switch typ {
+			case "click", "input", "change", "submit":
+				prop := "on" + typ
+				if fn, ok := sobek.AssertFunction(cur.ToObject(vm).Get(prop)); ok {
+					*ran = true
+					result, err := fn(cur, ev)
+					if err != nil {
+						s.log("error", prop+": "+formatJSError(err))
+						if _, interrupted := err.(*sobek.InterruptedError); interrupted {
+							return false
+						}
+					} else if result != nil && result.StrictEquals(vm.ToValue(false)) {
+						st.prevented = true
+					}
+				}
+			}
+		}
+		return !st.stop
+	}
+
+	// Capture phase: window down to the target's parent. It runs
+	// whether or not the event bubbles (the DOM rule, and what
+	// makes capture-based focus / blur delegation work); only the
+	// bubble phase below is conditional on bubbles.
+	if len(path) > 1 {
+		tr := true
+		for i := len(path) - 1; i >= 1; i-- {
+			if !invoke(path[i], 1, &tr) {
+				return
+			}
+		}
+	}
+	// Target phase. A stop flag set before the dispatch (or by a
+	// capture listener, which already ended the loop above) keeps
+	// the target's listeners from running, as in browsers.
+	if st.stop {
+		return
+	}
+	if !invoke(target, 2, nil) {
+		return
+	}
+	// Bubble phase: the target's parent up to window.
+	if st.bubbles && len(path) > 1 {
+		fa := false
+		for i := 1; i < len(path); i++ {
+			if !invoke(path[i], 3, &fa) {
+				return
+			}
+		}
+	}
+}
+
+// removeListener drops one listener from node's table (once
+// support, removeEventListener). The listener is flagged removed
+// first, so a dispatch that already snapshotted it skips it.
+func (s *sobekSession) removeListener(node *dom.Node, target *listener) {
+	target.removed = true
+	ls := s.listeners[node]
+	for i, l := range ls {
+		if l == target {
+			s.listeners[node] = append(ls[:i:i], ls[i+1:]...)
+			return
+		}
+	}
+}
+
+// dispatchProps fires a host event of type typ, as one job. The
+// build callback runs on the session's event loop and returns the
+// dispatch target, the event prototype and the detail properties:
+// every sobek value is created there, never on the caller's
+// goroutine (the VM is loop-only). Host events are trusted.
+func (s *sobekSession) dispatchProps(typ string, bubbles, activate bool, build func() (*dom.Node, *sobek.Object, map[string]sobek.Value)) (ran, prevented bool) {
+	s.submit(func() {
+		s.runJobMaybe(func() bool {
+			n, proto, props := build()
+			if n == nil {
+				return false
+			}
+			previous := s.clipboardActive
+			s.clipboardActive = activate
+			defer func() { s.clipboardActive = previous }()
+			ev, st := s.newEvent(nil, typ, bubbles, true, proto, props)
+			st.trusted = true
+			s.dispatchEventInternal(ev, st, n, &ran, &prevented)
+			return ran || prevented
+		})
+	})
+	return ran, prevented
+}
+
+// dispatchMouse is the sessionImpl entry for Session.DispatchMouse.
+func (s *sobekSession) dispatchMouse(typ string, n *dom.Node, d MouseData) (ran, prevented bool) {
+	bubbles := typ != "mouseenter" && typ != "mouseleave"
+	return s.dispatchProps(typ, bubbles, typ == "click" && d.Button == 0, func() (*dom.Node, *sobek.Object, map[string]sobek.Value) {
+		vm := s.vm
+		props := map[string]sobek.Value{
+			"view":             vm.GlobalObject(),
+			"detail":           vm.ToValue(d.Detail),
+			"clientX":          vm.ToValue(d.ClientX),
+			"clientY":          vm.ToValue(d.ClientY),
+			"pageX":            vm.ToValue(d.ClientX),
+			"pageY":            vm.ToValue(d.ClientY),
+			"offsetX":          vm.ToValue(d.OffsetX),
+			"offsetY":          vm.ToValue(d.OffsetY),
+			"screenX":          vm.ToValue(d.ScreenX),
+			"screenY":          vm.ToValue(d.ScreenY),
+			"movementX":        vm.ToValue(0),
+			"movementY":        vm.ToValue(0),
+			"button":           vm.ToValue(d.Button),
+			"buttons":          vm.ToValue(d.Buttons),
+			"ctrlKey":          vm.ToValue(d.Ctrl),
+			"altKey":           vm.ToValue(d.Alt),
+			"shiftKey":         vm.ToValue(d.Shift),
+			"metaKey":          vm.ToValue(d.Meta),
+			"getModifierState": modifierStateValue(vm, d.Ctrl, d.Alt, d.Shift, d.Meta),
+			"relatedTarget":    sobek.Null(),
+		}
+		var proto *sobek.Object
+		if s.evProtos != nil {
+			proto = s.evProtos.mouse
+		}
+		return n, proto, props
+	})
+}
+
+// dispatchKey is the sessionImpl entry for Session.DispatchKey.
+func (s *sobekSession) dispatchKey(typ string, n *dom.Node, d KeyData) (ran, prevented bool) {
+	return s.dispatchProps(typ, true, typ == "keydown" && !d.Repeat && d.Key != "Escape", func() (*dom.Node, *sobek.Object, map[string]sobek.Value) {
+		vm := s.vm
+		code := keyCodeOf(d.Key)
+		props := map[string]sobek.Value{
+			"view":             vm.GlobalObject(),
+			"detail":           vm.ToValue(0),
+			"key":              vm.ToValue(d.Key),
+			"code":             vm.ToValue(d.Code),
+			"location":         vm.ToValue(0),
+			"repeat":           vm.ToValue(d.Repeat),
+			"isComposing":      vm.ToValue(false),
+			"keyCode":          vm.ToValue(code),
+			"which":            vm.ToValue(code),
+			"charCode":         vm.ToValue(0),
+			"ctrlKey":          vm.ToValue(d.Ctrl),
+			"altKey":           vm.ToValue(d.Alt),
+			"shiftKey":         vm.ToValue(d.Shift),
+			"metaKey":          vm.ToValue(d.Meta),
+			"getModifierState": modifierStateValue(vm, d.Ctrl, d.Alt, d.Shift, d.Meta),
+		}
+		var proto *sobek.Object
+		if s.evProtos != nil {
+			proto = s.evProtos.keyboard
+		}
+		// Keys go to the focused element; with none, the target
+		// the host named (normally body) receives them. A focused
+		// element that has left the document no longer counts:
+		// focus falls back instead of delivering keys into a
+		// detached subtree, where document shortcuts would never
+		// see them. Read on the loop: s.focused is loop state.
+		if s.focused != nil && !connectedTo(s.focused, s.b.root) {
+			s.focused = nil
+		}
+		target := n
+		if s.focused != nil {
+			target = s.focused
+		}
+		return target, proto, props
+	})
+}
+
+// addDispatchMethods gives o (an element wrapper, document, or
+// window) dispatchEvent, and elements click(), focus() and blur().
+func (s *sobekSession) addDispatchMethods(o *sobek.Object, n *dom.Node) {
+	vm := s.vm
+	o.Set("dispatchEvent", func(call sobek.FunctionCall) sobek.Value {
+		evObj, ok := call.Argument(0).(*sobek.Object)
+		if !ok || evObj == nil {
+			panic(vm.NewTypeError("dispatchEvent: argument is not an Event"))
+		}
+		st := eventStateOf(evObj)
+		if st == nil {
+			panic(vm.NewTypeError("dispatchEvent: argument is not an Event"))
+		}
+		if st.dispatching {
+			panic(vm.NewTypeError("dispatchEvent: event is already being dispatched"))
+		}
+		ran, prevented := false, false
+		s.dispatchEventInternal(evObj, st, n, &ran, &prevented)
+		return vm.ToValue(!st.prevented)
+	})
+	if n == s.docNode || n == s.winNode || n.IsText() {
+		return
+	}
+	o.Set("click", func() { s.elementClick(n) })
+	o.Set("focus", func() { s.doFocus(n, nil, true) })
+	o.Set("blur", func() { s.doBlur(n, true) })
+}
+
+// formControlTag reports whether n is one of the form controls
+// the disabled attribute (or a disabled fieldset ancestor) can
+// disable. Other elements ignore disabled entirely: a div inside
+// a disabled fieldset still receives click().
+func formControlTag(n *dom.Node) bool {
+	switch n.Tag {
+	case "button", "fieldset", "input", "object", "output", "select", "textarea":
+		return true
+	}
+	return false
+}
+
+// fireSyntheticClick dispatches the untrusted click event that
+// HTMLElement.click() generates, at n, with zeroed coordinates and
+// no modifiers, and reports whether the dispatch was canceled.
+func (s *sobekSession) fireSyntheticClick(n *dom.Node) (prevented bool) {
+	vm := s.vm
+	props := map[string]sobek.Value{
+		"view":             vm.GlobalObject(),
+		"detail":           vm.ToValue(1),
+		"clientX":          vm.ToValue(0),
+		"clientY":          vm.ToValue(0),
+		"pageX":            vm.ToValue(0),
+		"pageY":            vm.ToValue(0),
+		"offsetX":          vm.ToValue(0),
+		"offsetY":          vm.ToValue(0),
+		"screenX":          vm.ToValue(0),
+		"screenY":          vm.ToValue(0),
+		"movementX":        vm.ToValue(0),
+		"movementY":        vm.ToValue(0),
+		"button":           vm.ToValue(0),
+		"buttons":          vm.ToValue(0),
+		"ctrlKey":          vm.ToValue(false),
+		"altKey":           vm.ToValue(false),
+		"shiftKey":         vm.ToValue(false),
+		"metaKey":          vm.ToValue(false),
+		"getModifierState": modifierStateValue(vm, false, false, false, false),
+		"relatedTarget":    sobek.Null(),
+	}
+	var proto *sobek.Object
+	if s.evProtos != nil {
+		proto = s.evProtos.mouse
+	}
+	ev, st := s.newEvent(nil, "click", true, true, proto, props)
+	ran := false
+	s.dispatchEventInternal(ev, st, n, &ran, &prevented)
+	return prevented || st.prevented
+}
+
+// elementClick implements HTMLElement.click(): it fires a click at
+// n with the activation behavior of checkable inputs (the state
+// flips before dispatch and is restored when the click is
+// canceled; input and change follow a non-canceled state change)
+// and of labels (a click at the label itself first, then a
+// forwarded click at the labeled control unless the label's click
+// was canceled). A click() call for an element whose click is
+// already running does nothing (the spec's click-in-progress
+// flag), so a listener that clicks its own element cannot recurse
+// forever.
+func (s *sobekSession) elementClick(n *dom.Node) {
+	if s.clicking[n] {
+		return
+	}
+	if formControlTag(n) && form.Disabled(n) {
+		return
+	}
+	s.clicking[n] = true
+	defer delete(s.clicking, n)
+	if n.Tag == "label" {
+		if s.fireSyntheticClick(n) {
+			return
+		}
+		if t := labelTargetNode(s.b.root, n); t != nil && t != n {
+			s.elementClick(t)
+		}
+		return
+	}
+	// Pre-click activation (browser behavior): a checkable input's
+	// state flips before the click is dispatched, so listeners
+	// observe the new state; when the click is canceled the old
+	// state is restored and no input / change fires.
+	typ := ""
+	if n.Tag == "input" {
+		typ = strings.ToLower(strings.TrimSpace(n.Attr["type"]))
+	}
+	checkable := typ == "checkbox" || typ == "radio"
+	changed, restore := false, func() {}
+	if checkable {
+		changed, restore = preClickToggle(s.doc, n, typ)
+	}
+	if s.fireSyntheticClick(n) {
+		restore()
+		return
+	}
+	if !checkable || !changed {
+		return
+	}
+	s.fire("input", n, new(bool), new(bool))
+	s.fire("change", n, new(bool), new(bool))
+}
+
+// preClickToggle flips the checked state of a checkbox or radio
+// input ahead of its click dispatch and reports whether anything
+// changed, with a function that restores the previous state (used
+// when the click is canceled). Clicking a checked radio changes
+// nothing. The persistent effect is the nodes' FormChecked, the
+// same state form.NewState + SetChecked would leave behind.
+func preClickToggle(doc *dom.Document, n *dom.Node, typ string) (bool, func()) {
+	set := func(m *dom.Node, v bool) { m.FormChecked = &v }
+	if typ == "checkbox" {
+		prev := form.Checked(n)
+		set(n, !prev)
+		return true, func() { set(n, prev) }
+	}
+	// radio
+	if form.Checked(n) {
+		return false, func() {}
+	}
+	// Checking this radio unchecks the group's current member;
+	// remember it so a canceled click can restore it.
+	var peer *dom.Node
+	if name := n.Attr["name"]; name != "" && doc != nil && doc.Body != nil {
+		owner := form.Owner(doc, n)
+		var walk func(m *dom.Node)
+		walk = func(m *dom.Node) {
+			for _, c := range m.Children {
+				if peer != nil {
+					return
+				}
+				if c.Tag == "input" && c != n &&
+					strings.EqualFold(strings.TrimSpace(c.Attr["type"]), "radio") &&
+					c.Attr["name"] == name && form.Owner(doc, c) == owner &&
+					form.Checked(c) {
+					peer = c
+					return
+				}
+				walk(c)
+			}
+		}
+		walk(doc.Body)
+	}
+	if peer != nil {
+		set(peer, false)
+	}
+	set(n, true)
+	return true, func() {
+		set(n, false)
+		if peer != nil {
+			set(peer, true)
+		}
+	}
+}
+
+// labelTargetNode finds the control a label activates: the element
+// named by its for attribute, or its first labelable descendant.
+// It mirrors the viewer's labelTarget for script-driven clicks.
+func labelTargetNode(root, label *dom.Node) *dom.Node {
+	labelable := func(m *dom.Node) bool {
+		switch m.Tag {
+		case "select", "textarea", "button":
+			return true
+		case "input":
+			return !strings.EqualFold(strings.TrimSpace(m.Attr["type"]), "hidden")
+		}
+		return false
+	}
+	if id, hasFor := label.Attr["for"]; hasFor {
+		if id == "" || root == nil {
+			return nil
+		}
+		var found *dom.Node
+		var walk func(m *dom.Node)
+		walk = func(m *dom.Node) {
+			for _, c := range m.Children {
+				if found != nil {
+					return
+				}
+				if !c.IsText() && c.Attr["id"] == id {
+					found = c
+					return
+				}
+				walk(c)
+			}
+		}
+		walk(root)
+		if found != nil && labelable(found) {
+			return found
+		}
+		return nil
+	}
+	var first *dom.Node
+	var walk func(m *dom.Node)
+	walk = func(m *dom.Node) {
+		for _, c := range m.Children {
+			if first != nil {
+				return
+			}
+			if c.IsText() {
+				continue
+			}
+			if labelable(c) {
+				first = c
+				return
+			}
+			walk(c)
+		}
+	}
+	walk(label)
+	return first
+}
+
+// doFocus moves script focus to n, firing blur / focusout on the
+// previously focused element and focus / focusin on n, each with
+// relatedTarget naming the other side. It reports whether any of
+// the focus listeners ran, for the host's no-op detection. An
+// element that is not connected to the document cannot take
+// focus, as in browsers.
+func (s *sobekSession) doFocus(n *dom.Node, _ any, _ bool) (ranAny bool) {
+	if n == nil || s.focused == n || !IsFocusable(n) {
+		return false
+	}
+	if s.b.root != nil && !connectedTo(n, s.b.root) {
+		return false
+	}
+	old := s.focused
+	if old != nil {
+		ranAny = s.fireFocusPair("blur", "focusout", old, n) || ranAny
+	}
+	s.focused = n
+	ranAny = s.fireFocusPair("focus", "focusin", n, old) || ranAny
+	return ranAny
+}
+
+// doBlur removes focus from n when n holds it, reporting whether
+// any of the blur listeners ran.
+func (s *sobekSession) doBlur(n *dom.Node, _ bool) (ranAny bool) {
+	if n == nil || s.focused != n {
+		return false
+	}
+	s.focused = nil
+	return s.fireFocusPair("blur", "focusout", n, nil)
+}
+
+// fireFocusPair fires one non-bubbling focus-family event and its
+// bubbling counterpart at target, with relatedTarget set, and
+// reports whether any listener ran. Focus events are generated by
+// the user agent — for a real focus change and for a script's
+// focus() / blur() call alike — so they are trusted.
+func (s *sobekSession) fireFocusPair(single, bubbling string, target, related *dom.Node) (ranAny bool) {
+	for _, spec := range []struct {
+		typ     string
+		bubbles bool
+	}{{single, false}, {bubbling, true}} {
+		props := map[string]sobek.Value{
+			"view":   s.vm.GlobalObject(),
+			"detail": s.vm.ToValue(0),
+		}
+		if related != nil {
+			props["relatedTarget"] = s.b.wrap(related)
+		} else {
+			props["relatedTarget"] = sobek.Null()
+		}
+		var proto *sobek.Object
+		if s.evProtos != nil {
+			proto = s.evProtos.focus
+		}
+		ev, st := s.newEvent(nil, spec.typ, spec.bubbles, false, proto, props)
+		st.trusted = true
+		ran := false
+		s.dispatchEventInternal(ev, st, target, &ran, new(bool))
+		ranAny = ranAny || ran
+	}
+	return ranAny
+}
+
+// focusElement is the sessionImpl entry for Session.FocusElement.
+func (s *sobekSession) focusElement(n *dom.Node) bool {
+	moved := false
+	s.submit(func() {
+		s.runJobMaybe(func() bool {
+			before := s.focused
+			ran := s.doFocus(n, nil, false)
+			moved = s.focused != before && s.focused == n
+			// A focus change with no listener cannot change the
+			// rendering (state pseudo-classes such as :focus never
+			// match in this engine), so it needs no finishJob.
+			return ran
+		})
+	})
+	return moved
+}
+
+// blurElement is the sessionImpl entry for Session.BlurElement.
+func (s *sobekSession) blurElement(n *dom.Node) {
+	s.submit(func() {
+		s.runJobMaybe(func() bool { return s.doBlur(n, false) })
+	})
+}
+
+// focusedElement is the sessionImpl entry for Session.FocusedElement.
+func (s *sobekSession) focusedElement() *dom.Node {
+	var out *dom.Node
+	s.submit(func() { out = s.focused })
+	return out
+}
+
+// setControlValue is the sessionImpl entry for
+// Session.SetControlValue: a host edit updates the live value on
+// the loop, then fires input and/or change in the same job.
+func (s *sobekSession) setControlValue(n *dom.Node, value string, fireInput, fireChange bool) {
+	if n == nil {
+		return
+	}
+	s.submit(func() {
+		s.runJob(func() {
+			v := value
+			n.FormValue = &v
+			if fireInput {
+				s.fire("input", n, new(bool), new(bool))
+			}
+			if fireChange {
+				s.fire("change", n, new(bool), new(bool))
+			}
+		})
+	})
+}
+
+func (s *sobekSession) setEditableText(n *dom.Node, value string) {
+	s.submit(func() {
+		if !dom.PlaintextEditor(n) || !connectedTo(n, s.b.root) {
+			return
+		}
+		s.runJob(func() {
+			s.b.setTextContentMutating(n, value)
+			event, state := s.newEvent(nil, "input", true, false, s.evProtos.input, nil)
+			state.trusted = true
+			s.dispatchEventInternal(event, state, n, new(bool), new(bool))
+		})
+	})
+}
+
+// installActiveElement exposes document.activeElement and
+// document.hasFocus(). The session does not track the browser
+// window's own focus, so hasFocus reports the approximation this
+// engine can give: whether an element of the document currently
+// holds script focus.
+func (s *sobekSession) installActiveElement() {
+	vm := s.vm
+	s.b.doc.DefineAccessorProperty("activeElement", vm.ToValue(func() sobek.Value {
+		if s.focused != nil {
+			// A focused element removed from the tree drops focus
+			// back to body, as in browsers.
+			if connectedTo(s.focused, s.b.root) {
+				return s.b.wrap(s.focused)
+			}
+			s.focused = nil
+		}
+		if s.doc.Body != nil {
+			return s.b.wrap(s.doc.Body)
+		}
+		return sobek.Null()
+	}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+	_ = s.b.doc.Set("hasFocus", func() bool { return s.focused != nil })
+}

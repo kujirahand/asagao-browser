@@ -74,7 +74,7 @@ Asagao の中で HTTP リクエストを発行しうるコード経路をすべ�
 - `NewPersistentClient`（`internal/netload/cookies.go`）——永続
   クッキー。`WithCache`（`internal/netload/cache.go`）がクッキー層と
   ガードの間にキャッシュを差し込む。
-- `defaultXHRClient`（`internal/scripting/xhr_goja.go`）——ホストが
+- `defaultXHRClient`（`internal/scripting/xhr_sobek.go`）——ホストが
   クライアントを注入しなかった場合の JS API 用フォールバック。
 
 ビューアは `newLoader`（`cmd/gio-viewer/main.go`）でクライアントを
@@ -102,26 +102,26 @@ Asagao の中で HTTP リクエストを発行しうるコード経路をすべ�
 
 ### 2. `fetch()`
 
-- `installFetch`（`internal/scripting/fetch_goja.go`）がリクエストを
+- `installFetch`（`internal/scripting/fetch_sobek.go`）がリクエストを
   組み立て、ゴルーチンで `executeXHR`
-  （`internal/scripting/xhr_goja.go`）を通す。これは `client.Do` を
+  （`internal/scripting/xhr_sobek.go`）を通す。これは `client.Do` を
   呼ぶ共有の送信者です。
-- クライアント: `(*gojaSession).getHTTPClient`
-  （`internal/scripting/session_goja.go`）——ホスト注入のクライアント、
+- クライアント: `(*sobekSession).getHTTPClient`
+  （`internal/scripting/session_sobek.go`）——ホスト注入のクライアント、
   無ければ `defaultXHRClient`。
 
 ### 3. `XMLHttpRequest`
 
-- `installXHR`（`internal/scripting/xhr_goja.go`）。送信は `fetch()` と
+- `installXHR`（`internal/scripting/xhr_sobek.go`）。送信は `fetch()` と
   同じ `executeXHR` を通るため、クライアント選択・リダイレクトの
   固定・ガードを共有します。
 
 ### 4. `EventSource`
 
 - `installEventSource` 内の `connectOnce`
-  （`internal/scripting/eventsource_goja.go`）が `client.Do` を直接
+  （`internal/scripting/eventsource_sobek.go`）が `client.Do` を直接
   呼ぶ。クライアントは `getHTTPClient()` に `sameOriginHTTPClient`
-  （`internal/scripting/xhr_goja.go`）を被せたもの。
+  （`internal/scripting/xhr_sobek.go`）を被せたもの。
 - 再接続ループの待ちは `retryDelay`（既定3秒、またはサーバーの
   `retry:` フィールドを100ms〜60秒にクランプ）。429 のときは応答の
   `Retry-After`（1秒〜5分にクランプ）で待ちを上書きします。
@@ -129,14 +129,14 @@ Asagao の中で HTTP リクエストを発行しうるコード経路をすべ�
 
 ### 5. 動的スクリプト挿入
 
-- `onScriptInserted`（`internal/scripting/dynscript_goja.go`）が、
+- `onScriptInserted`（`internal/scripting/dynscript_sobek.go`）が、
   ページスクリプトが追加した `<script src>` を `getHTTPClient()` の
   クライアントで `client.Do` して取得します。初期 HTML にある
   スクリプトはローダー（経路1）が取得します。
 
 ### 6. Cache API（`caches.add` / `addAll` / fetch からの `put`）
 
-- `internal/scripting/cache_goja.go` が `sameOriginHTTPClient(getHTTPClient())`
+- `internal/scripting/cache_sobek.go` が `sameOriginHTTPClient(getHTTPClient())`
   で同じ `executeXHR` を通して取得します。`addAll` は並列バッチに
   上限があります。
 
@@ -148,7 +148,7 @@ Asagao の中で HTTP リクエストを発行しうるコード経路をすべ�
 
 ### 8. `WebSocket`（`asagao_websocket` ビルドタグのときだけ）
 
-- `installWebSocket`（`internal/scripting/websocket_goja.go`。
+- `installWebSocket`（`internal/scripting/websocket_sobek.go`。
   `asagao_js` と `asagao_websocket` の両方があるときだけビルドされる）が
   `github.com/coder/websocket` の `websocket.Dial` を呼ぶ。ハンドシェイクは
   `getHTTPClient()` を `DialOptions.HTTPClient` に渡して行うので、Cookie と
@@ -240,7 +240,7 @@ IP で行うため、DNS rebinding も対象です）。ローカルのページ
   あることが前提です。ビューアはそうしています。
 - 同じ PR でこの一覧に経路を追記すること（このファイルの日英両版）。
 - サーバー到達回数を数えるテストを足すこと。
-  `internal/scripting/reqguard_session_goja_test.go` か、Python
+  `internal/scripting/reqguard_session_sobek_test.go` か、Python
   ダミーサーバーの E2E テストが手本です。
 
 ## Issue #142 の現状

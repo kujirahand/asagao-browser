@@ -23,7 +23,7 @@ for rendering instead. The `browser` tag selects the GUI code. It is
 excluded from the default build, so ordinary `go test ./...` runs without
 platform GUI libraries.
 
-Add the `asagao_js` tag to build a viewer with JavaScript (the goja engine).
+Add the `asagao_js` tag to build a viewer with JavaScript (the sobek engine).
 
 Running `asagao browser` requires a build with the `browser` tag. A build
 without it (for example, `go build ./cmd/asagao` in a plain checkout) still

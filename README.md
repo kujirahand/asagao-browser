@@ -8,7 +8,7 @@
 
 It can be used as a web browser and is useful for exporting pages as images or PDFs. It can also scrape using CSS queries and work as a linter.
 
-It is pure Go and uses neither Chromium nor WebView. Its JavaScript engine is [goja](https://github.com/dop251/goja). The distribution is under 20 MB (gzip), compared with over 170 MB for Chromium, although asagao does not support all HTML, CSS and JavaScript.
+It is pure Go and uses neither Chromium nor WebView. Its JavaScript engine is [sobek](https://github.com/grafana/sobek). The distribution is under 20 MB (gzip), compared with over 170 MB for Chromium, although asagao does not support all HTML, CSS and JavaScript.
 
 ## Installation
 

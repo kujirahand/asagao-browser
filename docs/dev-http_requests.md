@@ -73,7 +73,7 @@ Clients are constructed in exactly three places:
 - `NewPersistentClient` (`internal/netload/cookies.go`) — persistent
   cookies; `WithCache` (`internal/netload/cache.go`) layers the cache
   between the cookie layer and the guard.
-- `defaultXHRClient` (`internal/scripting/xhr_goja.go`) — the
+- `defaultXHRClient` (`internal/scripting/xhr_sobek.go`) — the
   fallback for JS APIs when the host injected no client.
 
 The viewer builds its client with `newLoader`
@@ -102,26 +102,26 @@ The viewer builds its client with `newLoader`
 
 ### 2. `fetch()`
 
-- `installFetch` (`internal/scripting/fetch_goja.go`) builds the
+- `installFetch` (`internal/scripting/fetch_sobek.go`) builds the
   request and runs it in a goroutine through `executeXHR`
-  (`internal/scripting/xhr_goja.go`), the shared sender that calls
+  (`internal/scripting/xhr_sobek.go`), the shared sender that calls
   `client.Do`.
-- Client: `(*gojaSession).getHTTPClient`
-  (`internal/scripting/session_goja.go`) — the host-injected client,
+- Client: `(*sobekSession).getHTTPClient`
+  (`internal/scripting/session_sobek.go`) — the host-injected client,
   or `defaultXHRClient` as the fallback.
 
 ### 3. `XMLHttpRequest`
 
-- `installXHR` (`internal/scripting/xhr_goja.go`); sending goes
+- `installXHR` (`internal/scripting/xhr_sobek.go`); sending goes
   through the same `executeXHR` as `fetch()`, so both share client
   selection, redirect pinning, and the guard.
 
 ### 4. `EventSource`
 
 - `connectOnce` inside `installEventSource`
-  (`internal/scripting/eventsource_goja.go`) calls `client.Do`
+  (`internal/scripting/eventsource_sobek.go`) calls `client.Do`
   directly; the client is `sameOriginHTTPClient`
-  (`internal/scripting/xhr_goja.go`) wrapped around
+  (`internal/scripting/xhr_sobek.go`) wrapped around
   `getHTTPClient()`.
 - The reconnect loop waits `retryDelay` (3s default, or the server's
   `retry:` field clamped to 100ms–60s). On a 429 it overrides the
@@ -131,14 +131,14 @@ The viewer builds its client with `newLoader`
 
 ### 5. Dynamic script insertion
 
-- `onScriptInserted` (`internal/scripting/dynscript_goja.go`)
+- `onScriptInserted` (`internal/scripting/dynscript_sobek.go`)
   fetches a `<script src>` added by page script, calling `client.Do`
   with the client from `getHTTPClient()`. Scripts present in the
   initial HTML are instead downloaded by the loader (path 1).
 
 ### 6. Cache API (`caches.add` / `addAll` / `put` from a fetch)
 
-- `internal/scripting/cache_goja.go` fetches through the same
+- `internal/scripting/cache_sobek.go` fetches through the same
   `executeXHR`, with `sameOriginHTTPClient(getHTTPClient())`.
   `addAll` caps its parallel batch.
 
@@ -150,7 +150,7 @@ The viewer builds its client with `newLoader`
 
 ### 8. `WebSocket` (only with the `asagao_websocket` build tag)
 
-- `installWebSocket` (`internal/scripting/websocket_goja.go`, built
+- `installWebSocket` (`internal/scripting/websocket_sobek.go`, built
   only with `asagao_js` and `asagao_websocket`) calls
   `websocket.Dial` from `github.com/coder/websocket`. The handshake
   goes through `getHTTPClient()` passed as `DialOptions.HTTPClient`, so
@@ -245,7 +245,7 @@ individual destinations. Coverage by path:
 - Add the path to this inventory in the same PR (both language
   versions of this file).
 - Add a counting test that asserts how many requests reach a server,
-  modeled on `internal/scripting/reqguard_session_goja_test.go` or
+  modeled on `internal/scripting/reqguard_session_sobek_test.go` or
   the Python dummy-server E2E test.
 
 ## Status of Issue #142
