@@ -78,6 +78,9 @@ type intersectionObserver struct {
 	thresholds []float64
 
 	targets map[*dom.Node]intersectionState
+	// order lists targets in observe() order; evaluation and
+	// delivery follow it so entries are deterministic.
+	order   []*dom.Node
 	pending []intersectionEntry
 
 	// scheduled is true while a delivery microtask is queued;
@@ -117,6 +120,7 @@ func (s *gojaSession) installIntersectionObserver() {
 		}
 		if _, ok := ob.targets[target]; !ok {
 			ob.targets[target] = intersectionState{}
+			ob.order = append(ob.order, target)
 		}
 		if !ob.registeredIn(s) {
 			s.ioObservers = append(s.ioObservers, ob)
@@ -130,6 +134,12 @@ func (s *gojaSession) installIntersectionObserver() {
 			panic(vm.NewTypeError("IntersectionObserver.unobserve: target is not an Element"))
 		}
 		delete(ob.targets, target)
+		for i, t := range ob.order {
+			if t == target {
+				ob.order = append(ob.order[:i], ob.order[i+1:]...)
+				break
+			}
+		}
 		if len(ob.targets) == 0 {
 			// Nothing left to evaluate: drop the session
 			// registration so the observer (and its callback
@@ -140,6 +150,7 @@ func (s *gojaSession) installIntersectionObserver() {
 	})
 	method("disconnect", func(call goja.FunctionCall, ob *intersectionObserver) goja.Value {
 		ob.targets = make(map[*dom.Node]intersectionState)
+		ob.order = nil
 		ob.pending = nil
 		s.unregisterIntersectionObserver(ob)
 		return goja.Undefined()
@@ -349,7 +360,8 @@ func (s *gojaSession) evaluateIntersectionObserver(ob *intersectionObserver) {
 		resyncDocument(s.b.document, s.b.root)
 	}
 	rootBounds := s.applyIntersectionMargin(s.intersectionRootBounds(ob), ob.rootMargin)
-	for target, previous := range ob.targets {
+	for _, target := range ob.order {
+		previous := ob.targets[target]
 		connected := connectedTo(target, s.b.root)
 		entry := intersectionEntry{
 			target:     target,
