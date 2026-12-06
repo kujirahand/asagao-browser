@@ -3,6 +3,7 @@
 package viewer
 
 import (
+	_ "embed"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -20,14 +21,30 @@ func isStartLoc(loc string) bool {
 	return loc == startPageLoc
 }
 
-// prepareStartPage writes the start page to a fresh temporary file
-// and returns the file path and a cleanup func.
+// startLogoFile is the logo's file name next to start.html in the
+// temporary directory; the page refers to it by this relative name.
+const startLogoFile = "logo.jpg"
+
+// startLogo is the page's logo (the README illustration, downscaled
+// to 560x420 and re-encoded as JPEG). It is written beside the page,
+// so showing it needs no network access.
+//
+//go:embed start_logo.jpg
+var startLogo []byte
+
+// prepareStartPage writes the start page and its logo to a fresh
+// temporary directory and returns the page's file path and a cleanup
+// func.
 func prepareStartPage() (string, func(), error) {
 	dir, err := os.MkdirTemp("", "asagao-start-")
 	if err != nil {
 		return "", nil, err
 	}
 	cleanup := func() { _ = os.RemoveAll(dir) }
+	if err := os.WriteFile(filepath.Join(dir, startLogoFile), startLogo, 0o600); err != nil {
+		cleanup()
+		return "", nil, err
+	}
 	path := filepath.Join(dir, "start.html")
 	if err := os.WriteFile(path, []byte(startPageHTML()), 0o600); err != nil {
 		cleanup()
@@ -42,6 +59,9 @@ type startPageStrings struct {
 	welcome string
 	hint    string
 	sample  string
+
+	searchPlaceholder string
+	searchButton      string
 
 	sitesHeading string
 	wikiJA       string
@@ -62,6 +82,9 @@ func startPageText() startPageStrings {
 			hint:   "よく使うページは、開いたあとアドレスバーの ☆ でブックマークに追加できます。",
 			sample: "サンプルページ（example.com）",
 
+			searchPlaceholder: "Webを検索",
+			searchButton:      "検索",
+
 			sitesHeading: "表示できるサイト",
 			wikiJA:       "Wikipedia（日本語版）",
 			wikiEN:       "Wikipedia（英語版）",
@@ -78,6 +101,9 @@ func startPageText() startPageStrings {
 		hint:   "Once a page is open, the ☆ in the address bar adds it to your bookmarks.",
 		sample: "Sample page (example.com)",
 
+		searchPlaceholder: "Search the web",
+		searchButton:      "Search",
+
 		sitesHeading: "Sites that work in Asagao",
 		wikiJA:       "Wikipedia (Japanese)",
 		wikiEN:       "Wikipedia (English)",
@@ -88,7 +114,9 @@ func startPageText() startPageStrings {
 }
 
 // startPageHTML is the page shown when the browser opens with no
-// page to show. It is static: no scripts and no external resources.
+// page to show. It is static: no scripts and no external resources
+// (the logo is a local file written beside the page). The search form
+// only leaves the page when the user submits it.
 func startPageHTML() string {
 	s := startPageText()
 	return fmt.Sprintf(`<!DOCTYPE html>
@@ -97,31 +125,43 @@ func startPageHTML() string {
 <meta charset="utf-8">
 <title>Asagao — %s</title>
 <style>
-body { font-family: sans-serif; margin: 40px; color: #222; }
-h1 { font-size: 24px; color: #1a5fb4; border-bottom: 3px solid #1a5fb4; padding-bottom: 8px; }
-li { margin: 6px 0; }
-a { color: #1a5fb4; }
+body { font-family: sans-serif; margin: 24px; color: #222; }
+.wrap { text-align: center; }
+.logo { width: 440px; margin: 0 0 8px 0; }
+h2 { font-size: 18px; color: #1a5fb4; margin: 28px 0 10px 0; }
+p { margin: 8px 0; }
+.search { margin: 16px 0 8px 0; }
+.search input { font-size: 16px; padding: 6px; }
+.links a { display: block; width: 360px; margin: 6px auto; padding: 8px; color: #1a5fb4; text-decoration: none; background-color: #eef4fc; border: 1px solid #b7cdea; }
+.hint { color: #555; font-size: 14px; margin-top: 28px; }
 </style>
 </head>
 <body>
-<h1>Asagao</h1>
+<div class="wrap">
+<img class="logo" src="`+startLogoFile+`" alt="Asagao">
 <p>%s</p>
-<ul>
-<li><a href="asagao:bookmarks">%s</a></li>
-<li><a href="asagao:history">%s</a></li>
-<li><a href="https://example.com/">%s</a></li>
-</ul>
+<form class="search" method="get" action="https://html.duckduckgo.com/html/">
+<input type="text" name="q" size="32" placeholder="%s">
+<input type="submit" value="%s">
+</form>
+<div class="links">
+<a href="asagao:bookmarks">%s</a>
+<a href="asagao:history">%s</a>
+<a href="https://example.com/">%s</a>
+</div>
 <h2>%s</h2>
-<ul>
-<li><a href="https://ja.wikipedia.org/">%s</a></li>
-<li><a href="https://en.wikipedia.org/">%s</a></li>
-<li><a href="https://kujirahand.com">%s</a></li>
-<li><a href="https://kujirahand.com/rhyme-search/">%s</a></li>
-<li><a href="https://nadesi.com">%s</a></li>
-</ul>
-<p>%s</p>
+<div class="links">
+<a href="https://ja.wikipedia.org/">%s</a>
+<a href="https://en.wikipedia.org/">%s</a>
+<a href="https://kujirahand.com">%s</a>
+<a href="https://kujirahand.com/rhyme-search/">%s</a>
+<a href="https://nadesi.com">%s</a>
+</div>
+<p class="hint">%s</p>
+</div>
 </body>
 </html>
-`, s.lang, s.title, s.welcome, uiText.Bookmarks, uiText.History, s.sample,
+`, s.lang, s.title, s.welcome, s.searchPlaceholder, s.searchButton,
+		uiText.Bookmarks, uiText.History, s.sample,
 		s.sitesHeading, s.wikiJA, s.wikiEN, s.kujirahand, s.rhymeSearch, s.nadesiko, s.hint)
 }
