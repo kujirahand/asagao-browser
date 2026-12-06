@@ -37,7 +37,7 @@ The installer above also installs the app version, so you can browse without a t
 
 Launching the app opens the start page. From there, type a URL into the address bar and browse as with an ordinary browser — tabs, bookmarks and history are all there.
 
-Note: asagao renders pages with its own mini engine, so there are limits to what sites it can show. Pages that depend on heavy JavaScript, or sites with strict server-side bot checks, may not display correctly. See [docs/unsupported.md](docs/unsupported.md) for the details.
+Note: asagao renders pages with its own mini engine, so there are limits to what sites it can show. Pages that depend on heavy JavaScript, or sites with strict server-side bot checks, may not display correctly.
 
 ## Current status
 
