@@ -260,6 +260,27 @@ ob.observe(document.getElementById("far"));
 	}
 }
 
+// Entries are delivered in observe() order, not document order:
+// observing "far" before "kid" reports far first. (Delivery used
+// to iterate a Go map, which made the order — and this package's
+// multi-target tests — nondeterministic.)
+func TestIntersectionObserverObserveOrder374(t *testing.T) {
+	ts := newTestSession(t, intersectionDoc)
+	ts.run([]Script{{Name: "s", Source: `
+var seen = [];
+var ob = new IntersectionObserver(function(entries) {
+  entries.forEach(function(e) { seen.push(e.target.id); });
+});
+ob.observe(document.getElementById("far"));
+ob.observe(document.getElementById("kid"));
+`}})
+	ts.waitJob(t)
+	got := evalIntersection(t, ts, `seen.join("|")`)
+	if want := "far|kid"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 // Unobserving the last target drops the session registration, so
 // the observer is not retained for the rest of the page's life.
 func TestIntersectionObserverUnobserveUnregisters374(t *testing.T) {
