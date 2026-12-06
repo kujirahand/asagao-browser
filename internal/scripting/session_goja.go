@@ -326,6 +326,7 @@ func (s *gojaSession) install() {
 	s.installURL()
 	s.installScheduling()
 	s.installMessageChannel()
+	s.installWindowPostMessage()
 	s.installMutationObserver()
 	s.installIntersectionObserver()
 
