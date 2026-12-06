@@ -16,13 +16,13 @@ Open a terminal (PowerShell on Windows, or a terminal on macOS/Linux) and run:
 
 ```sh
 # macOS / Linux
-curl -fsSL https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.sh | sh -s -- v0.0.2
+curl -fsSL https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.sh | sh
 
 # Windows (PowerShell)
 irm https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.ps1 | iex
 
 # If Go is installed (command line only)
-go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@v0.0.2
+go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@latest
 ```
 
 See the [tutorial](https://github.com/kujirahand/asagao-browser/blob/main/docs/tutorial.md) for usage details.

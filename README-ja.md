@@ -17,13 +17,13 @@ pure Goだから、Chromium も WebView も使いません。 JSエンジン自�
 
 ```sh
 # macOS / Linux
-curl -fsSL https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.sh | sh -s -- v0.0.2
+curl -fsSL https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.sh | sh
 
 # Windows (PowerShell)
 irm https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.ps1 | iex
 
 # Go言語がインストールしてあるなら(但しコマンドラインのみ)
-go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@v0.0.2
+go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@latest
 ```
 
 具体的な使い方は、[チュートリアル](https://github.com/kujirahand/asagao-browser/blob/main/docs/tutorial-ja.md)をご覧ください。
