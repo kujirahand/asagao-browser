@@ -28,7 +28,7 @@ go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@lates
 
 具体的な使い方は、[チュートリアル](https://github.com/kujirahand/asagao-browser/blob/main/docs/tutorial-ja.md)をご覧ください。
 
-## アプリとして使う
+## アプリ版を『簡易ブラウザ』として使う
 
 上のインストールではアプリ版も一緒に入るので、ターミナルなしでブラウジングできます。
 

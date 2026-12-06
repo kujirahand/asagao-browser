@@ -27,7 +27,7 @@ go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@lates
 
 See the [tutorial](https://github.com/kujirahand/asagao-browser/blob/main/docs/tutorial.md) for usage details.
 
-## Using the app
+## Using the app version as a "simple browser"
 
 The installer above also installs the app version, so you can browse without a terminal:
 
