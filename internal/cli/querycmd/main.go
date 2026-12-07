@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/kujirahand/asagao-browser/internal/browser"
+	"github.com/kujirahand/asagao-browser/internal/clog"
 	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/giobackend"
@@ -63,6 +64,7 @@ type config struct {
 	runJS    bool
 	timeout  time.Duration
 	settle   time.Duration
+	verbose  bool
 }
 
 // valueFlags lists the flags that take a value, so "-o out.json" moves as a
@@ -111,6 +113,7 @@ func parseArgs(args []string, stderr io.Writer) (*config, error) {
 	fs.BoolVar(&nojs, "nojs", false, "do not run JavaScript; query the page as written")
 	fs.DurationVar(&c.timeout, "timeout", 10*time.Second, "longest time to wait for scripts to finish; after it a warning is printed and the query continues")
 	fs.DurationVar(&c.settle, "settle", 300*time.Millisecond, "the page counts as finished when no script job has run for this long")
+	fs.BoolVar(&c.verbose, "verbose", false, "print debug information to stderr: fetches, every JavaScript console message and a summary")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: asagao query [flags] selector [input]")
 		fmt.Fprintln(stderr, "       asagao query [flags] -i input selector")
@@ -156,39 +159,47 @@ func parseArgs(args []string, stderr io.Writer) (*config, error) {
 // and returns the exit code: 0 when the selector matched, 1 when it matched
 // nothing (the JSON report is still written), 2 for a usage error.
 func Run(args []string, stdout, stderr io.Writer) int {
+	lg := clog.NewAuto(stderr)
 	c, err := parseArgs(args, stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return exitOK
 		}
-		fmt.Fprintf(stderr, "asagao query: %v\n", err)
+		lg.Errorf("asagao query: %v\n", err)
 		return exitUsage
 	}
 	matcher, ok := css.CompileSelector(c.selector)
 	if !ok {
-		fmt.Fprintf(stderr, "asagao query: unsupported or invalid selector %q\n", c.selector)
+		lg.Errorf("asagao query: unsupported or invalid selector %q\n", c.selector)
 		return exitUsage
+	}
+	start := time.Now()
+	if c.verbose {
+		lg.Debugf("input: %s\n", c.input)
 	}
 	rep, err := query(c, matcher, stderr)
 	if err != nil {
-		fmt.Fprintf(stderr, "asagao query: %v\n", err)
+		lg.Errorf("asagao query: %v\n", err)
 		return exitUsage
 	}
 	data, err := formatReport(rep, c.format)
 	if err != nil {
-		fmt.Fprintf(stderr, "asagao query: %v\n", err)
+		lg.Errorf("asagao query: %v\n", err)
 		return exitUsage
 	}
 	if c.output == "-" {
 		if _, err := stdout.Write(data); err != nil {
-			fmt.Fprintf(stderr, "asagao query: %v\n", err)
+			lg.Errorf("asagao query: %v\n", err)
 			return exitUsage
 		}
 	} else if err := os.WriteFile(c.output, data, 0o644); err != nil {
-		fmt.Fprintf(stderr, "asagao query: %v\n", err)
+		lg.Errorf("asagao query: %v\n", err)
 		return exitUsage
 	}
-	fmt.Fprintf(stderr, "asagao query: %d match(es) for %q\n", rep.Count, c.selector)
+	if c.verbose {
+		lg.Debugf("elapsed: %s\n", time.Since(start).Round(time.Millisecond))
+	}
+	lg.Infof("asagao query: %d match(es) for %q\n", rep.Count, c.selector)
 	if rep.Count == 0 {
 		return exitNoMatch
 	}
@@ -360,6 +371,7 @@ func formatHTML(rep *report) []byte {
 // DOM walk and the layout run inside Session.Sync so a script job cannot
 // change the tree meanwhile.
 func query(c *config, matcher *css.Matcher, stderr io.Writer) (*report, error) {
+	lg := clog.NewAuto(stderr)
 	jsOn := c.runJS && scripting.New().Enabled()
 	if jsOn {
 		fmt.Fprintln(stderr, "JS: enabled")
@@ -371,6 +383,9 @@ func query(c *config, matcher *css.Matcher, stderr io.Writer) (*report, error) {
 	var pageURL *url.URL
 	if isURL(c.input) {
 		ld := newLoader(stderr)
+		if c.verbose {
+			ld.DebugLog = func(s string) { lg.Debugf("%s\n", s) }
+		}
 		defer netload.FlushPending(ld.Client)
 		nd, err := ld.Load(context.Background(), netload.Request{
 			URL: c.input,
@@ -383,10 +398,10 @@ func query(c *config, matcher *css.Matcher, stderr io.Writer) (*report, error) {
 		}
 		defer nd.Cleanup()
 		for _, f := range nd.Failed {
-			fmt.Fprintf(stderr, "RESOURCE FAILED %s\n", f)
+			lg.Errorf("RESOURCE FAILED %s\n", f)
 		}
 		for _, s := range nd.Skipped {
-			fmt.Fprintf(stderr, "RESOURCE SKIPPED %s\n", s)
+			lg.Warnf("RESOURCE SKIPPED %s\n", s)
 		}
 		htmlPath = nd.Path
 		pageURL = nd.Base
@@ -394,7 +409,9 @@ func query(c *config, matcher *css.Matcher, stderr io.Writer) (*report, error) {
 		htmlPath = c.input
 	}
 
-	parsed, err := giobackend.ParseFileAtJS(htmlPath, pageURL, c.runJS)
+	// JavaScript console output: errors always, everything else with -verbose.
+	onLog := clog.JSConsoleHandler(lg, c.verbose)
+	parsed, err := giobackend.ParseFileAtWithJSLog(htmlPath, pageURL, c.runJS, onLog)
 	if err != nil {
 		return nil, err
 	}
@@ -402,7 +419,7 @@ func query(c *config, matcher *css.Matcher, stderr io.Writer) (*report, error) {
 	defer giobackend.FlushStorage()
 	if jsOn {
 		waitSettle(parsed.Session.JobsDone, c.timeout, c.settle, func(msg string) {
-			fmt.Fprintf(stderr, "warning: %s\n", msg)
+			lg.Warnf("warning: %s\n", msg)
 		})
 	}
 

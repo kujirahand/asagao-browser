@@ -22,6 +22,7 @@ import (
 	html2pdf "github.com/kujirahand/asagao-browser"
 	"github.com/kujirahand/asagao-browser/internal/appconfig"
 	"github.com/kujirahand/asagao-browser/internal/cliio"
+	"github.com/kujirahand/asagao-browser/internal/clog"
 	"github.com/kujirahand/asagao-browser/internal/fontcfg"
 	"github.com/kujirahand/asagao-browser/internal/giobackend"
 	"github.com/kujirahand/asagao-browser/internal/netload"
@@ -258,8 +259,9 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
+	lg := clog.NewAuto(stderr)
 	if *format != "" && *format != "pdf" && *format != "png" && *format != "svg" {
-		fmt.Fprintf(stderr, "asagao render: unknown -format %q (want pdf, png or svg)\n", *format)
+		lg.Errorf("asagao render: unknown -format %q (want pdf, png or svg)\n", *format)
 		return 2
 	}
 
@@ -278,7 +280,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	jobs, err := cliio.Plan(inline, fs.Args(), *out, cliio.StdinPipe())
 	if err != nil {
 		if !errors.Is(err, cliio.ErrNoInput) {
-			fmt.Fprintf(stderr, "asagao render: %v\n", err)
+			lg.Errorf("asagao render: %v\n", err)
 		}
 		fs.Usage()
 		return 2
@@ -286,7 +288,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	for _, job := range jobs {
 		if f, _ := resolveFormat(*format, job.Output); f == "png" || f == "svg" {
 			if err := cliio.CheckPageOutputs(jobs, "."+f, strings.ToUpper(f)); err != nil {
-				fmt.Fprintf(stderr, "asagao render: %v\n", err)
+				lg.Errorf("asagao render: %v\n", err)
 				return 2
 			}
 			break
@@ -294,7 +296,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if *pageWidth < 0 || *pageHeight < 0 {
-		fmt.Fprintln(stderr, "asagao render: -page-width and -page-height must be positive")
+		lg.Errorf("asagao render: -page-width and -page-height must be positive\n")
 		return 2
 	}
 
@@ -372,10 +374,10 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			if err == nil {
 				cleanup = nd.Cleanup
 				for _, f := range nd.Failed {
-					fmt.Fprintf(stderr, "RESOURCE FAILED %s\n", f)
+					clog.NewAuto(stderr).Errorf("RESOURCE FAILED %s\n", f)
 				}
 				for _, s := range nd.Skipped {
-					fmt.Fprintf(stderr, "RESOURCE SKIPPED %s\n", s)
+					clog.NewAuto(stderr).Warnf("RESOURCE SKIPPED %s\n", s)
 				}
 				if filepath.Base(nd.Path) != "index.html" {
 					err = fmt.Errorf("URL did not return an HTML document: %s", job.Input)
@@ -432,7 +434,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			if job.Inline {
 				label = "inline HTML"
 			}
-			fmt.Fprintf(stderr, "asagao render: %s: %v\n", label, err)
+			lg.Errorf("asagao render: %s: %v\n", label, err)
 			failed = true
 		}
 		if cleanup != nil {
@@ -443,7 +445,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		netload.FlushPending(loader.Client)
 	}
 	for _, w := range warnings {
-		fmt.Fprintln(stderr, "asagao render: "+w.String())
+		lg.Warnf("asagao render: %s\n", w.String())
 	}
 	if *verbose {
 		for _, u := range uses {

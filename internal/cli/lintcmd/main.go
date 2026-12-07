@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/kujirahand/asagao-browser/internal/appconfig"
+	"github.com/kujirahand/asagao-browser/internal/clog"
 	"github.com/kujirahand/asagao-browser/internal/lint"
 	"github.com/kujirahand/asagao-browser/internal/netload"
 	"github.com/kujirahand/asagao-browser/internal/scripting"
@@ -150,7 +151,7 @@ func newLoader(stderr io.Writer) *netload.Loader {
 		c, err = netload.NewPersistentClient(p)
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "cookie persistence disabled: %v\n", err)
+		clog.NewAuto(stderr).Warnf("cookie persistence disabled: %v\n", err)
 		c = netload.NewClient()
 	}
 	dir, err := netload.DefaultCacheDir()
@@ -158,11 +159,11 @@ func newLoader(stderr io.Writer) *netload.Loader {
 		err = netload.WithCache(c, dir)
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "http cache disabled: %v\n", err)
+		clog.NewAuto(stderr).Warnf("http cache disabled: %v\n", err)
 	}
 	ua, err := appconfig.ResolveUserAgent()
 	if err != nil {
-		fmt.Fprintf(stderr, "user agent configuration: %v\n", err)
+		clog.NewAuto(stderr).Warnf("user agent configuration: %v\n", err)
 		ua = ""
 	}
 	lang, err := appconfig.ResolveLocaleLanguage()
@@ -252,17 +253,18 @@ func writeJSON(w io.Writer, fs []lint.Finding, errs, warns int) error {
 
 // run lints the inputs and returns the process exit code.
 func run(args []string, stdout, stderr io.Writer) int {
+	lg := clog.NewAuto(stderr)
 	c, err := parseArgs(args, stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return exitOK
 		}
-		fmt.Fprintf(stderr, "asagao lint: %v\n", err)
+		lg.Errorf("asagao lint: %v\n", err)
 		return exitUsage
 	}
 	cfg, cfgName, err := loadRuleConfig(c.cfgPath)
 	if err != nil {
-		fmt.Fprintf(stderr, "asagao lint: %v\n", err)
+		lg.Errorf("asagao lint: %v\n", err)
 		return exitUsage
 	}
 	if cfgName != "" {
@@ -286,7 +288,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	errs, warns := count(all)
 	if c.format == "json" {
 		if err := writeJSON(stdout, all, errs, warns); err != nil {
-			fmt.Fprintf(stderr, "asagao lint: %v\n", err)
+			lg.Errorf("asagao lint: %v\n", err)
 			return exitFindings
 		}
 	} else {

@@ -535,10 +535,15 @@ func parseFile(path string, pageURL *url.URL, runJS bool, onLog func(level, text
 		baseDir = localBaseDir(doc, baseDir)
 	}
 	jsLog := func(level, text string) {
-		log.Printf("JS %s: %s", level, text)
+		// A caller that handles the log itself (the viewer's console,
+		// the CLI's colored output) gets the message alone; without a
+		// handler the message falls back to the standard log so it is
+		// not lost (Issue #456).
 		if onLog != nil {
 			onLog(level, text)
+			return
 		}
+		log.Printf("JS %s: %s", level, text)
 	}
 	var session *scripting.Session
 	if IsBookmarksPage(pageURL) {

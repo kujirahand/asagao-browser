@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/kujirahand/asagao-browser/internal/browser"
+	"github.com/kujirahand/asagao-browser/internal/clog"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/giobackend"
 	"github.com/kujirahand/asagao-browser/internal/layout"
@@ -84,6 +85,7 @@ type config struct {
 	svgText string
 	debug   bool
 	runJS   bool
+	verbose bool
 	scripts []userScript
 }
 
@@ -132,7 +134,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
-		fmt.Fprintf(stderr, "asagao render: %v\n", err)
+		clog.NewAuto(stderr).Errorf("asagao render: %v\n", err)
 		return 1
 	}
 	return 0
@@ -155,6 +157,7 @@ func parseArgs(args []string, stderr io.Writer) (*config, error) {
 	fs.Float64Var(&c.scale, "scale", 2, "PNG scale relative to 72-dpi points (2 = 144 dpi)")
 	fs.StringVar(&c.svgText, "svg-text", svgout.TextModeText, "how SVG writes text: text (<text> elements) or outline (glyph paths)")
 	fs.BoolVar(&c.debug, "debug", false, "svg: wrap each item in <g data-item-index data-item-type>; json/text: add details such as the form control of an item")
+	fs.BoolVar(&c.verbose, "verbose", false, "print debug information to stderr: input, format and output, fetches, every JavaScript console message, a warning summary and the elapsed time")
 	fs.Var(&scriptFlag{list: &c.scripts}, "script", "JavaScript code to run in the page after it settles, before rendering; repeatable, runs in the order given (needs JavaScript)")
 	fs.Var(&scriptFileFlag{list: &c.scripts}, "script-file", "file with JavaScript code to run in the page, like -script; repeatable, runs in the order given (needs JavaScript)")
 	fs.Usage = func() {
@@ -277,20 +280,44 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if c.output == "" {
 		c.output = defaultOutput(c.input, c.format)
 	}
+	lg := clog.NewAuto(stderr)
+	start := time.Now()
 	jsOn := c.runJS && scripting.New().Enabled()
 	if jsOn {
 		fmt.Fprintln(stderr, "JS: enabled")
 	} else {
 		fmt.Fprintln(stderr, "JS: disabled")
 	}
+	if c.verbose {
+		lg.Debugf("input: %s\nformat: %s\noutput: %s\n", c.input, c.format, c.output)
+	}
 	if len(c.scripts) > 0 && !jsOn {
 		return errors.New("-script and -script-file require a build with the asagao_js tag")
+	}
+
+	// warnings collects the settle warnings for the -verbose summary.
+	var warnings []string
+	warn := func(msg string) {
+		warnings = append(warnings, msg)
+		lg.Warnf("warning: %s\n", msg)
+	}
+	if c.verbose {
+		defer func() {
+			lg.Debugf("settle warnings: %d\n", len(warnings))
+			for _, w := range warnings {
+				lg.Debugf("  %s\n", w)
+			}
+			lg.Debugf("elapsed: %s\n", time.Since(start).Round(time.Millisecond))
+		}()
 	}
 
 	var htmlPath string
 	var pageURL *url.URL
 	if isURL(c.input) {
 		ld := newLoader(stderr)
+		if c.verbose {
+			ld.DebugLog = func(s string) { lg.Debugf("%s\n", s) }
+		}
 		defer netload.FlushPending(ld.Client)
 		nd, err := ld.Load(context.Background(), netload.Request{
 			URL: c.input,
@@ -303,10 +330,10 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		defer nd.Cleanup()
 		for _, f := range nd.Failed {
-			fmt.Fprintf(stderr, "RESOURCE FAILED %s\n", f)
+			lg.Errorf("RESOURCE FAILED %s\n", f)
 		}
 		for _, s := range nd.Skipped {
-			fmt.Fprintf(stderr, "RESOURCE SKIPPED %s\n", s)
+			lg.Warnf("RESOURCE SKIPPED %s\n", s)
 		}
 		htmlPath = nd.Path
 		pageURL = nd.Base
@@ -314,16 +341,16 @@ func run(args []string, stdout, stderr io.Writer) error {
 		htmlPath = c.input
 	}
 
-	parsed, err := giobackend.ParseFileAtJS(htmlPath, pageURL, c.runJS)
+	// JavaScript console output: errors always, everything else with -verbose.
+	onLog := clog.JSConsoleHandler(lg, c.verbose)
+	parsed, err := giobackend.ParseFileAtWithJSLog(htmlPath, pageURL, c.runJS, onLog)
 	if err != nil {
 		return err
 	}
 	defer parsed.Session.Close()
 	defer giobackend.FlushStorage()
 	if jsOn {
-		waitSettle(parsed.Session.JobsDone, c.timeout, c.settle, func(msg string) {
-			fmt.Fprintf(stderr, "warning: %s\n", msg)
-		})
+		waitSettle(parsed.Session.JobsDone, c.timeout, c.settle, warn)
 	}
 
 	if len(c.scripts) > 0 {
@@ -337,12 +364,10 @@ func run(args []string, stdout, stderr io.Writer) error {
 			last, has = v, h
 			// The injected code may have started timers or fetches:
 			// let the page settle again before rendering.
-			waitSettle(parsed.Session.JobsDone, c.timeout, c.settle, func(msg string) {
-				fmt.Fprintf(stderr, "warning: %s\n", msg)
-			})
+			waitSettle(parsed.Session.JobsDone, c.timeout, c.settle, warn)
 		}
 		if has {
-			fmt.Fprintf(stderr, "SCRIPT RESULT %s\n", last)
+			lg.Infof("SCRIPT RESULT %s\n", last)
 		}
 	}
 

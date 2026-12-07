@@ -172,6 +172,9 @@ type sobekSession struct {
 	pendingDyn  int
 	initialDone bool // the initial scripts and DOMContentLoaded are done
 	loadFired   bool
+
+	// modules is the ES module loader (module_loader_sobek.go).
+	modules *moduleLoader
 }
 
 type jsTimer struct {
@@ -337,6 +340,7 @@ func (s *sobekSession) install() {
 	s.installWindowPostMessage()
 	s.installMutationObserver()
 	s.installIntersectionObserver()
+	s.installModules()
 
 	vm.Set("setTimeout", func(call sobek.FunctionCall) sobek.Value {
 		fn, ok := sobek.AssertFunction(call.Argument(0))

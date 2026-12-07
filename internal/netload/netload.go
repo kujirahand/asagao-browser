@@ -215,6 +215,11 @@ type Loader struct {
 	// Request.AcceptLanguage). An empty string means the header
 	// resolved from the environment.
 	AcceptLanguage string
+	// DebugLog, when non-nil, is told about each fetch: the main
+	// document (URL, status, size) and every subresource that was
+	// downloaded or failed. It may be called from several goroutines
+	// at once. nil (the default) reports nothing.
+	DebugLog func(string)
 }
 
 // NewClient returns an http.Client with a 30s timeout and a cookie
@@ -454,7 +459,13 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 	c := ld.client()
 	raw, base, ct, status, err := fetchMain(ctx, c, req, maxHTMLBytes)
 	if err != nil {
+		if ld != nil && ld.DebugLog != nil {
+			ld.DebugLog(fmt.Sprintf("fetch %s failed: %v", req.URL, err))
+		}
 		return nil, err
+	}
+	if ld != nil && ld.DebugLog != nil {
+		ld.DebugLog(fmt.Sprintf("fetch %s: status %d, %d bytes", base, status, len(raw)))
 	}
 	switch {
 	case status >= 200 && status < 300:
@@ -506,7 +517,7 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &localizer{client: c, ctx: ctx, mode: req.Cache, userAgent: req.UserAgent, acceptLanguage: req.AcceptLanguage, base: base, dir: dir, names: map[string]string{}, lazy: req.LazyImages, deferredSet: map[string]bool{}, docCharset: charsetName, maxResources: resolveLimit(req.MaxResources, maxResources), maxStylesheets: resolveLimit(req.MaxStylesheets, maxStylesheets)}
+	l := &localizer{client: c, ctx: ctx, mode: req.Cache, userAgent: req.UserAgent, acceptLanguage: req.AcceptLanguage, base: base, dir: dir, names: map[string]string{}, lazy: req.LazyImages, deferredSet: map[string]bool{}, docCharset: charsetName, debug: debugHook(ld), maxResources: resolveLimit(req.MaxResources, maxResources), maxStylesheets: resolveLimit(req.MaxStylesheets, maxStylesheets)}
 	l.docBase = findDocBase(root, base)
 	l.collect(root)
 	l.downloadAll()
@@ -639,6 +650,29 @@ type localizer struct {
 	// "shift-jis"), inherited by classic scripts that carry no
 	// encoding of their own (Issue #381).
 	docCharset string
+
+	// debug reports fetch results (Loader.DebugLog); nil reports nothing.
+	debug func(string)
+}
+
+// debugHook returns the loader's DebugLog hook, or nil.
+func debugHook(ld *Loader) func(string) {
+	if ld == nil {
+		return nil
+	}
+	return ld.DebugLog
+}
+
+// logFetch reports one subresource fetch to the debug hook.
+func (l *localizer) logFetch(abs string, size int, err error) {
+	if l.debug == nil {
+		return
+	}
+	if err != nil {
+		l.debug(fmt.Sprintf("subresource %s failed: %v", abs, err))
+		return
+	}
+	l.debug(fmt.Sprintf("subresource %s: %d bytes", abs, size))
 }
 
 // fetchedCSS is a downloaded stylesheet plus the final URL it came
@@ -907,6 +941,7 @@ func (l *localizer) downloadAll() {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			body, final, _, err := fetchText(l.ctx, l.client, job.abs, l.mode, l.userAgent, l.acceptLanguage, maxResBytes)
+			l.logFetch(job.abs, len(body), err)
 			if err != nil {
 				mu.Lock()
 				l.failed = append(l.failed, job.abs)
@@ -980,6 +1015,7 @@ func (l *localizer) downloadAll() {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			body, _, ct, err := fetchRaw(l.ctx, l.client, abs, l.mode, l.userAgent, l.acceptLanguage, maxResBytes)
+			l.logFetch(abs, len(body), err)
 			if err != nil {
 				mu.Lock()
 				l.failed = append(l.failed, abs)

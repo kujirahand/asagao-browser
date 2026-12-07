@@ -33,6 +33,7 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/cli/querycmd"
 	"github.com/kujirahand/asagao-browser/internal/cli/runcmd"
 	"github.com/kujirahand/asagao-browser/internal/cli/servecmd"
+	"github.com/kujirahand/asagao-browser/internal/clog"
 	"github.com/kujirahand/asagao-browser/internal/viewer"
 )
 
@@ -133,7 +134,7 @@ func main() {
 	// process itself, so it is started here rather than inside run.
 	if r := route(args); r.act == actBrowser || r.act == actBrowserKiosk {
 		if err := viewer.Run(r.args, r.act == actBrowserKiosk); err != nil {
-			fmt.Fprintf(os.Stderr, "%s: %v\n", prog, err)
+			clog.NewAuto(os.Stderr).Errorf("%s: %v\n", prog, err)
 			os.Exit(1)
 		}
 		return
@@ -228,12 +229,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runRender(r.args, stdout, stderr)
 	case actBrowser, actBrowserKiosk:
 		if err := viewer.Run(r.args, r.act == actBrowserKiosk); err != nil {
-			fmt.Fprintf(stderr, "%s: %v\n", prog, err)
+			clog.NewAuto(stderr).Errorf("%s: %v\n", prog, err)
 			return 1
 		}
 		return exitOK
 	}
-	fmt.Fprintf(stderr, "%s: unknown command %q\n\n", prog, args[0])
+	clog.NewAuto(stderr).Errorf("%s: unknown command %q\n\n", prog, args[0])
 	fmt.Fprint(stderr, usageText())
 	return exitUsage
 }

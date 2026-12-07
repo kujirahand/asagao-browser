@@ -43,6 +43,7 @@ import (
 	"time"
 
 	"github.com/kujirahand/asagao-browser/internal/browser"
+	"github.com/kujirahand/asagao-browser/internal/clog"
 	"github.com/kujirahand/asagao-browser/internal/driver"
 	"github.com/kujirahand/asagao-browser/internal/scripting"
 )
@@ -62,6 +63,7 @@ const defaultPort = 9515
 func Run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	lg := clog.NewAuto(stderr)
 	addr := fs.String("addr", "127.0.0.1", "interface to bind (loopback unless -allow-remote is given)")
 	port := fs.Int("port", defaultPort, "port to listen on")
 	allowRemote := fs.Bool("allow-remote", false, "allow binding a non-loopback address (dangerous: anyone who reaches the port and learns the token controls the browser)")
@@ -83,18 +85,18 @@ func Run(args []string, stdout, stderr io.Writer) int {
 
 	loopback := isLoopbackHost(*addr)
 	if !loopback && !*allowRemote {
-		fmt.Fprintf(stderr, "serve: refusing to bind %q: it is not a loopback address (pass -allow-remote to override)\n", *addr)
+		lg.Errorf("serve: refusing to bind %q: it is not a loopback address (pass -allow-remote to override)\n", *addr)
 		return 2
 	}
 	if !loopback {
-		fmt.Fprintf(stderr, "serve: WARNING: binding %q exposes the WebDriver server beyond this machine; the token is the only protection\n", *addr)
+		lg.Warnf("serve: WARNING: binding %q exposes the WebDriver server beyond this machine; the token is the only protection\n", *addr)
 	}
 
 	token := *tokenFlag
 	if token == "" {
 		var b [32]byte
 		if _, err := rand.Read(b[:]); err != nil {
-			fmt.Fprintf(stderr, "serve: cannot generate a token: %v\n", err)
+			lg.Errorf("serve: cannot generate a token: %v\n", err)
 			return 1
 		}
 		token = hex.EncodeToString(b[:])
@@ -104,13 +106,13 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	if profileDir == "" {
 		tmp, err := os.MkdirTemp("", "asagao-serve-profile-")
 		if err != nil {
-			fmt.Fprintf(stderr, "serve: %v\n", err)
+			lg.Errorf("serve: %v\n", err)
 			return 1
 		}
 		defer os.RemoveAll(tmp)
 		profileDir = tmp
 	} else if err := os.MkdirAll(profileDir, 0o700); err != nil {
-		fmt.Fprintf(stderr, "serve: %v\n", err)
+		lg.Errorf("serve: %v\n", err)
 		return 1
 	} else {
 		// MkdirAll leaves an existing directory's mode untouched;
@@ -118,7 +120,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		// directory is the explicit -profile choice, so chmod is
 		// safe here.
 		if err := os.Chmod(profileDir, 0o700); err != nil {
-			fmt.Fprintf(stderr, "serve: warning: cannot tighten permissions of profile directory %s: %v\n", profileDir, err)
+			lg.Warnf("serve: warning: cannot tighten permissions of profile directory %s: %v\n", profileDir, err)
 		}
 	}
 	if _, ok := os.LookupEnv("ASAGAO_STORAGE_FILE"); !ok {
@@ -131,13 +133,13 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		tab := browser.NewTab(loader)
 		tab.Timeout = *timeout
 		tab.Settle = *settle
-		tab.Warn = func(msg string) { fmt.Fprintf(stderr, "warning: %s\n", msg) }
+		tab.Warn = func(msg string) { lg.Warnf("warning: %s\n", msg) }
 		return driver.New(tab)
 	}
 
 	ln, err := net.Listen("tcp", net.JoinHostPort(*addr, fmt.Sprint(*port)))
 	if err != nil {
-		fmt.Fprintf(stderr, "serve: listen: %v\n", err)
+		lg.Errorf("serve: listen: %v\n", err)
 		return 1
 	}
 	actualPort := fmt.Sprint(ln.Addr().(*net.TCPAddr).Port)
@@ -145,7 +147,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	httpSrv := &http.Server{Handler: srv, ReadHeaderTimeout: 10 * time.Second}
 
 	if !scripting.New().Enabled() {
-		fmt.Fprintln(stderr, "serve: note: this build has no JavaScript (pages render without running their scripts)")
+		lg.Warnf("serve: note: this build has no JavaScript (pages render without running their scripts)\n")
 	}
 	fmt.Fprintf(stderr, "serve: WebDriver server listening on http://%s\n", ln.Addr())
 	fmt.Fprintf(stderr, "serve: access token: %s\n", token)
@@ -167,7 +169,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		if errors.Is(err, http.ErrServerClosed) {
 			return 0
 		}
-		fmt.Fprintf(stderr, "serve: %v\n", err)
+		lg.Errorf("serve: %v\n", err)
 		return 1
 	}
 }
