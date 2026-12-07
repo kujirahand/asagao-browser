@@ -542,7 +542,9 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 			s.UserSelect = lv
 		}
 	case "display":
-		s.Display = lv
+		if v, ok := normalizeDisplay(lv); ok {
+			s.Display = v
+		}
 	case "visibility":
 		switch lv {
 		case "visible", "hidden", "collapse":
@@ -1436,4 +1438,78 @@ func (s *Style) finish() {
 			s.BorderColor[i] = s.Color
 		}
 	}
+}
+
+// displayAliases maps vendor-prefixed display values to standard ones.
+var displayAliases = map[string]string{
+	"-webkit-flex":        "flex",
+	"-webkit-inline-flex": "inline-flex",
+	"-ms-flexbox":         "flex",
+	"-ms-inline-flexbox":  "inline-flex",
+}
+
+// knownDisplays lists the display values that layout and dom distinguish,
+// plus the CSS-wide keywords and the ruby values (kept as-is; layout
+// treats them like inline, as it did before values were validated).
+var knownDisplays = map[string]bool{
+	"none": true, "block": true, "inline": true, "inline-block": true,
+	"flex": true, "inline-flex": true, "grid": true, "inline-grid": true,
+	"table": true, "inline-table": true, "table-row": true, "table-cell": true,
+	"table-row-group": true, "table-header-group": true, "table-footer-group": true,
+	"table-caption": true, "table-column": true, "table-column-group": true,
+	"list-item": true, "contents": true, "flow-root": true, "run-in": true,
+	"ruby": true, "ruby-base": true, "ruby-text": true,
+	"ruby-base-container": true, "ruby-text-container": true,
+	"inherit": true, "initial": true, "unset": true, "revert": true,
+	"revert-layer": true,
+}
+
+// normalizeDisplay resolves vendor aliases and reports whether the value is
+// a known display; unknown values make the declaration invalid and dropped.
+// Two-keyword values (CSS Display 3: an outer keyword such as block or
+// inline plus an inner one such as flow, flow-root, flex, grid or table)
+// are mapped to the single keyword the layout comes closest to.
+func normalizeDisplay(v string) (string, bool) {
+	if a, ok := displayAliases[v]; ok {
+		return a, true
+	}
+	if knownDisplays[v] {
+		return v, true
+	}
+	parts := strings.Fields(v)
+	// "flow" is a valid inner keyword but never a standalone value, so
+	// it is not in knownDisplays; accept it here explicitly.
+	known := func(s string) bool { return knownDisplays[s] || s == "flow" }
+	if len(parts) != 2 || !known(parts[0]) || !known(parts[1]) {
+		return v, false
+	}
+	outer, inner := parts[0], parts[1]
+	switch inner {
+	case "flex":
+		if outer == "inline" {
+			return "inline-flex", true
+		}
+		return "flex", true
+	case "grid":
+		if outer == "inline" {
+			return "inline-grid", true
+		}
+		return "grid", true
+	case "flow-root":
+		if outer == "inline" {
+			return "inline-block", true
+		}
+		return "block", true
+	case "table":
+		if outer == "inline" {
+			return "inline-table", true
+		}
+		return "table", true
+	case "flow":
+		return outer, true
+	}
+	if outer == "list-item" || inner == "list-item" {
+		return "list-item", true
+	}
+	return v, false
 }

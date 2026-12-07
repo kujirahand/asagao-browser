@@ -725,7 +725,7 @@ func TestSyntax2NthChildOf(t *testing.T) {
 }
 
 func TestSyntax2DynamicPseudoClassesNeverMatch(t *testing.T) {
-	for _, sel := range []string{"a:hover", "a:focus", "a:active", "a:visited", "a:focus-visible", "input:checked", "a:link", "p:target"} {
+	for _, sel := range []string{"a:hover", "a:focus", "a:active", "a:visited", "a:focus-visible", "a:link", "p:target"} {
 		if _, ok := CompileSelector(sel); ok {
 			t.Errorf("CompileSelector(%q) should fail: no state to match against", sel)
 		}

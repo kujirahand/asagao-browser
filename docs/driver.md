@@ -109,7 +109,7 @@ All methods below return promises, like the driver's.
 
 | Method | Meaning |
 | --- | --- |
-| `click()` | dispatch the click (checkboxes/radios toggle first), run the default action (submit buttons submit, links navigate) and wait for any resulting navigation to finish loading |
+| `click()` | dispatch the click (checkboxes/radios toggle first), run the default action (submit buttons submit, links navigate; clicking a `<label>` or anything inside it toggles its checkbox/radio or presses its submit button, unless the click landed on a link inside the label) and wait for any resulting navigation to finish loading |
 | `sendKeys(text)` | append text to a text input or textarea and fire `input`/`change`; `Key.ENTER` submits the form implicitly |
 | `clear()` | empty a text input or textarea |
 | `submit()` | submit the element's form with no submitter |

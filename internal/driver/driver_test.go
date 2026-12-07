@@ -546,3 +546,40 @@ func TestLocatorEscapingAndKinds(t *testing.T) {
 		t.Errorf("bad selector err = %v, want InvalidSelectorError", err)
 	}
 }
+
+func TestLabelClickFiresControlEvents(t *testing.T) {
+	s := newTestSite(t)
+	d := s.newDriver(t)
+	mustGet(t, d, s.url("/labelclick.html"))
+	// Clicking the label text activates the labeled checkbox: the
+	// control receives the click (and change) event and toggles.
+	if err := mustFind(t, d, driver.ID("lab")).Click(); err != nil {
+		t.Fatal(err)
+	}
+	cb := mustFind(t, d, driver.ID("cb"))
+	if sel, _ := cb.IsSelected(); !sel {
+		t.Error("checkbox not checked after label click")
+	}
+	v, err := d.ExecuteScript("return window.__log.join(',')")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v != "cb-click,cb-change" {
+		t.Errorf("event log = %v, want cb-click,cb-change", v)
+	}
+	// A prevented click on the labeled control leaves it unchecked.
+	if err := mustFind(t, d, driver.ID("lab2")).Click(); err != nil {
+		t.Fatal(err)
+	}
+	cb2 := mustFind(t, d, driver.ID("cb2"))
+	if sel, _ := cb2.IsSelected(); sel {
+		t.Error("checkbox checked although its click was prevented")
+	}
+	v, err = d.ExecuteScript("return window.__log.join(',')")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v != "cb-click,cb-change,cb2-click" {
+		t.Errorf("event log = %v, want cb-click,cb-change,cb2-click", v)
+	}
+}

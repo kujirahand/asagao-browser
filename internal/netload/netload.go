@@ -204,7 +204,7 @@ func resolveLimit(v, def int) int {
 // Loader loads pages with an injectable HTTP client.
 type Loader struct {
 	// Client is used for the page and its subresources. A nil Client
-	// means the shared default client (see NewClient): a 30s timeout and
+	// means the shared default client (see NewClient): a 150s timeout and
 	// an in-memory cookie jar, so cookies persist across loads.
 	Client *http.Client
 	// UserAgent is the default User-Agent of every load (see
@@ -222,11 +222,16 @@ type Loader struct {
 	DebugLog func(string)
 }
 
-// NewClient returns an http.Client with a 30s timeout and a cookie
-// jar that applies publicsuffix domain rules.
+// NewClient returns an http.Client with a 150s timeout and a cookie
+// jar that applies publicsuffix domain rules. The timeout is long for
+// an HTTP client because it bounds each request, including the page
+// itself: some servers answer slowly on purpose (DuckDuckGo's
+// anti-bot challenge took about 100s to accept a correct answer,
+// Issue #473), and a shorter cap made such flows impossible to
+// complete.
 func NewClient() *http.Client {
 	c := &http.Client{
-		Timeout:   30 * time.Second,
+		Timeout:   150 * time.Second,
 		Transport: reqguard.NewTransport(proxycfg.BaseTransport()),
 	}
 	if jar, err := cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List}); err == nil {

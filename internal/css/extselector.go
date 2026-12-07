@@ -322,7 +322,7 @@ func parseExtCompound(s string) (extCompound, bool) {
 			} else {
 				switch name {
 				case "first-child", "last-child", "only-child", "root", "scope",
-					"first-of-type", "last-of-type", "only-of-type", "empty":
+					"first-of-type", "last-of-type", "only-of-type", "empty", "checked":
 				case "before", "after", "first-line", "first-letter":
 					// Legacy single-colon pseudo-elements.
 					if j != len(s) {
@@ -553,6 +553,104 @@ func elementIndex(n *dom.Node, ofType bool) (idx, count int) {
 	return idx, count
 }
 
+// isChecked reports the :checked state of n: a checked checkbox or radio
+// input, or a selected option. Script-set state (FormChecked/FormSelected)
+// overrides the markup attribute, as in internal/form.
+func isChecked(n *dom.Node) bool {
+	switch n.Tag {
+	case "input":
+		t := strings.ToLower(n.Attr["type"])
+		if t != "checkbox" && t != "radio" {
+			return false
+		}
+		if n.FormChecked != nil {
+			return *n.FormChecked
+		}
+		_, has := n.Attr["checked"]
+		return has
+	case "option":
+		return optionChecked(n)
+	}
+	return false
+}
+
+// optionChecked reports an option's selectedness with the same rules as
+// internal/form (selectedOptions): a live FormSelected wins over the
+// selected attribute; in a single select the last marked option wins,
+// and when none is marked (and no option carries a live override) the
+// first non-disabled option is selected.
+func optionChecked(n *dom.Node) bool {
+	sel := n.Parent
+	if sel != nil && sel.Tag == "optgroup" {
+		sel = sel.Parent
+	}
+	if sel == nil || sel.Tag != "select" {
+		if n.FormSelected != nil {
+			return *n.FormSelected
+		}
+		_, has := n.Attr["selected"]
+		return has
+	}
+	var opts []*dom.Node
+	var find func(m *dom.Node)
+	find = func(m *dom.Node) {
+		for _, c := range m.Children {
+			switch c.Tag {
+			case "option":
+				opts = append(opts, c)
+			case "optgroup":
+				find(c)
+			}
+		}
+	}
+	find(sel)
+	on := func(o *dom.Node) bool {
+		if o.FormSelected != nil {
+			return *o.FormSelected
+		}
+		_, has := o.Attr["selected"]
+		return has
+	}
+	if _, multiple := sel.Attr["multiple"]; multiple {
+		return on(n)
+	}
+	var last *dom.Node
+	explicit := false
+	for _, o := range opts {
+		if o.FormSelected != nil {
+			explicit = true
+		}
+		if on(o) {
+			last = o
+		}
+	}
+	if last != nil {
+		return n == last
+	}
+	if explicit {
+		return false
+	}
+	for _, o := range opts {
+		if !optionDisabledCSS(o) {
+			return n == o
+		}
+	}
+	return false
+}
+
+// optionDisabledCSS mirrors form's optionDisabled: the option itself or
+// its optgroup carries a disabled attribute.
+func optionDisabledCSS(o *dom.Node) bool {
+	if _, ok := o.Attr["disabled"]; ok {
+		return true
+	}
+	if g := o.Parent; g != nil && g.Tag == "optgroup" {
+		_, ok := g.Attr["disabled"]
+		return ok
+	}
+	return false
+}
+
 func (p pseudoSel) matches(n, scope *dom.Node) bool {
 	switch p.name {
 	case "root":
@@ -589,6 +687,8 @@ func (p pseudoSel) matches(n, scope *dom.Node) bool {
 			}
 		}
 		return false
+	case "checked":
+		return isChecked(n)
 	case "empty":
 		for _, c := range n.Children {
 			if !c.IsText() || strings.Trim(c.Text, " \t\n\r\f") != "" {
