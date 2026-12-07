@@ -860,15 +860,20 @@ type builder struct {
 	fonts   *text.FontSet
 	rootDir string
 	canvas  color.NRGBA
-	glyphs  map[glyphKey][]text.Segment
-	images  map[string]paint.ImageOp
+	// mu guards the caches below: band recording runs in parallel
+	// (see Page.Draw), so every map access goes through it. Loads and
+	// rasterization happen outside the lock; only the map operations
+	// are serialized. The clip stack is NOT shared state: each
+	// recording keeps its own (recordBand, DrawPinned).
+	mu     sync.Mutex
+	glyphs map[glyphKey][]text.Segment
+	images map[string]paint.ImageOp
 	// emojiOps caches the image op of each color emoji bitmap.
 	emojiOps map[*text.EmojiGlyph]paint.ImageOp
 	svgSrc   map[string]svgSource
 	// gradOps caches each linear gradient's rasterized image op, so
 	// redraws (scrolling, invalidation) do not rasterize it again.
 	gradOps map[string]paint.ImageOp
-	clips   []clip.Stack
 }
 
 // detectStandaloneImage reports whether data is a standalone image
@@ -967,6 +972,9 @@ func (b *builder) record(p *layout.Page) (*Page, error) {
 // Draw は、ページの縦方向 [minY, maxY]（pt）に重なる帯の描画オペレーションを
 // ops に追加します。各帯は初回描画時に一度だけ記録してキャッシュするため、
 // 長い連続ページでも画面外のパスを GPU へ送らず、スクロール中もパスキャッシュが効きます。
+// Draw は同じ Page に対して並行に呼んではいけません（帯キャッシュは
+// 呼び出し側の直列化を前提にしています）。1 回の Draw の中での帯記録
+// 自体は並列化されます。
 func (p *Page) Draw(ops *op.Ops, minY, maxY float64) {
 	if p == nil || p.builder == nil || p.Height <= 0 {
 		return
@@ -989,13 +997,46 @@ func (p *Page) Draw(ops *op.Ops, minY, maxY float64) {
 	if last > maxBand {
 		last = maxBand
 	}
+	var missing []int
 	for idx := first; idx <= last; idx++ {
-		band := p.bands[idx]
-		if band == nil {
-			band = p.recordBand(idx)
-			p.bands[idx] = band
+		if p.bands[idx] == nil {
+			missing = append(missing, idx)
 		}
-		band.call.Add(ops)
+	}
+	if len(missing) >= 4 && runtime.GOMAXPROCS(0) > 1 {
+		// A full-page draw (export, first display of a long page):
+		// record the missing bands in parallel. Each band records
+		// into its own op.Ops; the shared builder caches are locked,
+		// and the band index is built before the goroutines start.
+		p.getBandIndex()
+		recorded := make([]*pageBand, len(missing))
+		workers := min(runtime.GOMAXPROCS(0), len(missing))
+		jobs := make(chan int)
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := range jobs {
+					recorded[i] = p.recordBand(missing[i])
+				}
+			}()
+		}
+		for i := range missing {
+			jobs <- i
+		}
+		close(jobs)
+		wg.Wait()
+		for i, idx := range missing {
+			p.bands[idx] = recorded[i]
+		}
+	} else {
+		for _, idx := range missing {
+			p.bands[idx] = p.recordBand(idx)
+		}
+	}
+	for idx := first; idx <= last; idx++ {
+		p.bands[idx].call.Add(ops)
 	}
 }
 
@@ -1011,6 +1052,9 @@ func (p *Page) recordBand(idx int) *pageBand {
 	// 帯のページ背景（文書の canvas 色）
 	p.builder.fillRect(ops, 0, bandTop, p.Width, bandBottom-bandTop, p.builder.canvas)
 	// ピン留めアイテムは DrawPinned が描くので索引に入らない。
+	// The clip stack is local to this recording: bands record in
+	// parallel, and the stack is balanced within one band.
+	var clips []clip.Stack
 	bi := p.getBandIndex()
 	for _, i := range p.bandEmission(idx) {
 		it := p.items[i]
@@ -1018,19 +1062,19 @@ func (p *Page) recordBand(idx int) *pageBand {
 		case bandClipStart:
 			ci := it.(layout.ClipItem)
 			r := clip.Rect{Min: image.Pt(int(ci.X), int(ci.Y)), Max: image.Pt(int(ci.X+ci.W+0.5), int(ci.Y+ci.H+0.5))}
-			p.builder.clips = append(p.builder.clips, r.Push(ops))
+			clips = append(clips, r.Push(ops))
 		case bandClipEnd:
-			if n := len(p.builder.clips); n > 0 {
-				p.builder.clips[n-1].Pop()
-				p.builder.clips = p.builder.clips[:n-1]
+			if n := len(clips); n > 0 {
+				clips[n-1].Pop()
+				clips = clips[:n-1]
 			}
 		case bandRegular:
-			p.builder.itemInBand(ops, it, bandTop, bandBottom)
+			p.builder.itemInBand(ops, it, bandTop, bandBottom, &clips)
 		}
 	}
-	for len(p.builder.clips) > 0 {
-		s := p.builder.clips[len(p.builder.clips)-1]
-		p.builder.clips = p.builder.clips[:len(p.builder.clips)-1]
+	for len(clips) > 0 {
+		s := clips[len(clips)-1]
+		clips = clips[:len(clips)-1]
 		s.Pop()
 	}
 	bandClip.Pop()
@@ -1120,7 +1164,10 @@ func isCheckMark(it layout.RectItem) bool {
 	return false
 }
 
-func (b *builder) itemInBand(ops *op.Ops, it layout.Item, bandTop, bandBottom float64) {
+// clips is the recording's own clip stack, shared with the caller's
+// band emission loop so ClipItems interleave with indexed clip
+// boundaries in the same stack.
+func (b *builder) itemInBand(ops *op.Ops, it layout.Item, bandTop, bandBottom float64, clips *[]clip.Stack) {
 	switch it := it.(type) {
 	case layout.TextItem:
 		b.textItem(ops, it)
@@ -1143,13 +1190,13 @@ func (b *builder) itemInBand(ops *op.Ops, it layout.Item, bandTop, bandBottom fl
 		b.gradientItem(ops, it, bandTop, bandBottom)
 	case layout.ClipItem:
 		if it.End {
-			if n := len(b.clips); n > 0 {
-				b.clips[n-1].Pop()
-				b.clips = b.clips[:n-1]
+			if n := len(*clips); n > 0 {
+				(*clips)[n-1].Pop()
+				*clips = (*clips)[:n-1]
 			}
 		} else {
 			r := clip.Rect{Min: image.Pt(int(it.X), int(it.Y)), Max: image.Pt(int(it.X+it.W+0.5), int(it.Y+it.H+0.5))}
-			b.clips = append(b.clips, r.Push(ops))
+			*clips = append(*clips, r.Push(ops))
 		}
 	}
 }
@@ -1348,10 +1395,14 @@ func (b *builder) textItem(ops *op.Ops, it layout.TextItem) {
 		}
 		gid := face.GlyphID(ch)
 		key := glyphKey{face, gid}
+		b.mu.Lock()
 		segs, ok := b.glyphs[key]
+		b.mu.Unlock()
 		if !ok {
 			segs = face.GlyphOutline(gid)
+			b.mu.Lock()
 			b.glyphs[key] = segs
+			b.mu.Unlock()
 		}
 		bx := penX
 		for _, s := range segs {
@@ -1404,11 +1455,15 @@ func (b *builder) emojiGlyph(ops *op.Ops, g *text.EmojiGlyph, x, baseline, size 
 	if iw == 0 || ih == 0 || g.PPEM <= 0 {
 		return
 	}
+	b.mu.Lock()
 	io, ok := b.emojiOps[g]
+	b.mu.Unlock()
 	if !ok {
 		io = paint.NewImageOp(g.Image)
 		io.Filter = paint.FilterLinear
+		b.mu.Lock()
 		b.emojiOps[g] = io
+		b.mu.Unlock()
 	}
 	sc := size / g.PPEM
 	left := x + g.OriginX*sc
@@ -1458,12 +1513,18 @@ func (b *builder) loadImageOp(src, dir string, hintW, hintH float64) (paint.Imag
 	if len(src) < 5 || !strings.EqualFold(src[:5], "data:") {
 		key = dir + "\x00" + src
 	}
-	if io, ok := b.images[key]; ok {
+	b.mu.Lock()
+	io, ok := b.images[key]
+	b.mu.Unlock()
+	if ok {
 		sz := io.Size()
 		return io, sz.X, sz.Y, true
 	}
 	var data []byte
-	if sv, ok := b.svgSrc[key]; ok {
+	b.mu.Lock()
+	sv, hasSV := b.svgSrc[key]
+	b.mu.Unlock()
+	if hasSV {
 		data = sv.data
 	} else {
 		var isData bool
@@ -1488,13 +1549,18 @@ func (b *builder) loadImageOp(src, dir string, hintW, hintH float64) (paint.Imag
 		if !ok {
 			return paint.ImageOp{}, 0, 0, false
 		}
+		b.mu.Lock()
 		if b.svgSrc == nil {
 			b.svgSrc = map[string]svgSource{}
 		}
 		b.svgSrc[key] = svgSource{data: data, w: cw, h: ch}
+		b.mu.Unlock()
 		tw, th := svgRasterSize(cw, ch, hintW, hintH)
 		skey := key + "\x00svg" + strconv.Itoa(tw) + "x" + strconv.Itoa(th)
-		if io, ok := b.images[skey]; ok {
+		b.mu.Lock()
+		io, ok = b.images[skey]
+		b.mu.Unlock()
+		if ok {
 			sz := io.Size()
 			return io, sz.X, sz.Y, true
 		}
@@ -1502,8 +1568,16 @@ func (b *builder) loadImageOp(src, dir string, hintW, hintH float64) (paint.Imag
 		if err != nil {
 			return paint.ImageOp{}, 0, 0, false
 		}
-		io := paint.NewImageOp(img)
+		io = paint.NewImageOp(img)
+		b.mu.Lock()
+		if prev, ok := b.images[skey]; ok {
+			// A parallel band stored it first; share that op.
+			b.mu.Unlock()
+			sz := prev.Size()
+			return prev, sz.X, sz.Y, true
+		}
 		b.images[skey] = io
+		b.mu.Unlock()
 		sz := io.Size()
 		return io, sz.X, sz.Y, true
 	}
@@ -1511,8 +1585,16 @@ func (b *builder) loadImageOp(src, dir string, hintW, hintH float64) (paint.Imag
 	if err != nil {
 		return paint.ImageOp{}, 0, 0, false
 	}
-	io := paint.NewImageOp(img)
+	io = paint.NewImageOp(img)
+	b.mu.Lock()
+	if prev, ok := b.images[key]; ok {
+		// A parallel band stored it first; share that op.
+		b.mu.Unlock()
+		sz := prev.Size()
+		return prev, sz.X, sz.Y, true
+	}
 	b.images[key] = io
+	b.mu.Unlock()
 	sz := io.Size()
 	return io, sz.X, sz.Y, true
 }
@@ -1577,7 +1659,9 @@ func (b *builder) gradientItem(ops *op.Ops, it layout.GradientItem, bandTop, ban
 		return
 	}
 	key := fmt.Sprintf("%v|%v|%v|%v|%v|%v", it.GradW, it.GradH, it.VX, it.VY, it.LineLen, it.Stops)
+	b.mu.Lock()
 	iop, ok := b.gradOps[key]
+	b.mu.Unlock()
 	if !ok {
 		img := it.Bitmap(2, 1024)
 		if img == nil {
@@ -1586,12 +1670,14 @@ func (b *builder) gradientItem(ops *op.Ops, it layout.GradientItem, bandTop, ban
 		iop = paint.NewImageOp(img)
 		// The cache is bounded: past the cap a gradient is simply
 		// rasterized again on each draw instead of kept.
+		b.mu.Lock()
 		if len(b.gradOps) < 32 {
 			if b.gradOps == nil {
 				b.gradOps = map[string]paint.ImageOp{}
 			}
 			b.gradOps[key] = iop
 		}
+		b.mu.Unlock()
 	}
 	var p clip.Path
 	p.Begin(ops)
