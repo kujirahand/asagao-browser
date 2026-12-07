@@ -163,14 +163,9 @@ func Convert(src []byte, w io.Writer, opts *Options) error {
 	if err := pagesetup.ExplicitSizeError(opts.pageSetup()); err != nil {
 		return err
 	}
-	fonts, err := text.LoadFontSet(opts.FontDirs, opts.FontFile, opts.FontFileBold, opts.FontFileItalic, opts.FontFileBoldItalic)
+	fonts, err := loadFontSetCached(opts)
 	if err != nil {
 		return err
-	}
-	if opts.OnFontUse != nil {
-		fonts.OnUse = func(family string, bold, italic bool, path string) {
-			opts.OnFontUse(FontUse{Family: family, Bold: bold, Italic: italic, Path: path})
-		}
 	}
 	doc, err := dom.Parse(bytes.NewReader(src))
 	if err != nil {
@@ -345,14 +340,9 @@ func layoutPages(src []byte, opts *Options, wc *warn.Collector) ([]*layout.Page,
 	if err := pagesetup.ExplicitSizeError(opts.pageSetup()); err != nil {
 		return nil, nil, err
 	}
-	fonts, err := text.LoadFontSet(opts.FontDirs, opts.FontFile, opts.FontFileBold, opts.FontFileItalic, opts.FontFileBoldItalic)
+	fonts, err := loadFontSetCached(opts)
 	if err != nil {
 		return nil, nil, err
-	}
-	if opts.OnFontUse != nil {
-		fonts.OnUse = func(family string, bold, italic bool, path string) {
-			opts.OnFontUse(FontUse{Family: family, Bold: bold, Italic: italic, Path: path})
-		}
 	}
 	doc, err := dom.Parse(bytes.NewReader(src))
 	if err != nil {
