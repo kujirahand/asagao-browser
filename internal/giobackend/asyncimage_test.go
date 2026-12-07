@@ -1,12 +1,18 @@
 package giobackend
 
 import (
+	"bytes"
 	"encoding/base64"
+	"image"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"gioui.org/op"
+	"gioui.org/op/paint"
+
+	"github.com/kujirahand/asagao-browser/internal/datauri"
 )
 
 func TestAsyncImageDecodeInvalidatesBand(t *testing.T) {
@@ -80,6 +86,18 @@ func TestAsyncImageDecodeInvalidatesBand(t *testing.T) {
 // its pending keys into its own sink: under -race this proves the
 // collection does not share builder state, and the merged
 // pendingImages must name exactly the bands that hold an image.
+//
+// All six <img> elements share one cache key, and a band only
+// registers as pending when it is recorded while that key is still
+// loading: a band recorded after the decode finished draws the
+// image straight from the cache and is (correctly) never pending.
+// The decode of the tiny test PNG takes well under a millisecond,
+// so whether it outlasts a whole Draw is a scheduling race — on a
+// fast machine only the first band used to be pending. The test
+// therefore pre-registers an in-flight decode for the key whose
+// completion it controls: while the job is blocked, every band
+// deterministically records against the loading state, and the
+// job is released only after the Draw.
 func TestAsyncImagesParallelBands(t *testing.T) {
 	pngURI := lazyTestPNG(t)
 	var body strings.Builder
@@ -104,6 +122,35 @@ func TestAsyncImagesParallelBands(t *testing.T) {
 		t.Fatalf("page has %d bands, want >= 8 for the parallel path", nBands)
 	}
 
+	cache := page.builder.imgCache()
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+	job := func() (paint.ImageOp, int, int, error) {
+		<-release
+		data, _, err := datauri.Decode(pngURI)
+		if err != nil {
+			return paint.ImageOp{}, 0, 0, err
+		}
+		img, _, err := image.Decode(bytes.NewReader(data))
+		if err != nil {
+			return paint.ImageOp{}, 0, 0, err
+		}
+		io := paint.NewImageOp(img)
+		sz := io.Size()
+		return io, sz.X, sz.Y, nil
+	}
+	if _, exists := cache.jobState(pngURI); exists {
+		t.Fatal("a decode job for the image already exists before the test registers its blocked one")
+	}
+	if _, _, _, ok := cache.ensureAsync(pngURI, job); ok {
+		t.Fatal("ensureAsync for the blocked job returned ready, want not ready")
+	}
+	if st, exists := cache.jobState(pngURI); !exists || st != imageLoading {
+		t.Fatalf("jobState = (%v, %v), want (loading, true)", st, exists)
+	}
+
 	var ops op.Ops
 	page.Draw(&ops, 0, page.Height)
 	pending := page.pendingImages[pngURI]
@@ -112,6 +159,7 @@ func TestAsyncImagesParallelBands(t *testing.T) {
 	}
 	recorded := len(page.bands)
 
+	unblock()
 	deadline := time.Now().Add(5 * time.Second)
 	invalidated := 0
 	for time.Now().Before(deadline) {
