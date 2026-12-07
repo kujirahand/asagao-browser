@@ -169,22 +169,22 @@ func TestPageDrawLazyBands(t *testing.T) {
 	}
 
 	var ops op.Ops
-	page.Draw(&ops, 0, 500)
+	page.Draw(&ops, 0, 2*bandHeight)
 	if len(page.bands) != 2 || page.bands[0] == nil || page.bands[1] == nil {
-		t.Fatalf("bands after Draw(0, 500) = %v, want only bands 0 and 1", page.bands)
+		t.Fatalf("bands after Draw(0, 2*bandHeight) = %v, want only bands 0 and 1", page.bands)
 	}
 	b0 := page.bands[0]
-	page.Draw(&ops, 0, 500)
+	page.Draw(&ops, 0, 2*bandHeight)
 	if page.bands[0] != b0 {
 		t.Fatal("band 0 was re-recorded instead of reused from cache")
 	}
 
-	page.Draw(&ops, 1000, 1200)
+	page.Draw(&ops, 3.5*bandHeight, 4.5*bandHeight)
 	if page.bands[2] != nil {
-		t.Fatal("band 2 should not be recorded when drawing [1000, 1200]")
+		t.Fatal("band 2 should not be recorded when drawing [3.5*bandHeight, 4.5*bandHeight]")
 	}
 	if page.bands[3] == nil || page.bands[4] == nil {
-		t.Fatalf("bands 3 and 4 should be recorded for [1000, 1200], got %v", page.bands)
+		t.Fatalf("bands 3 and 4 should be recorded for [3.5*bandHeight, 4.5*bandHeight], got %v", page.bands)
 	}
 
 	// Out-of-bounds ranges should be no-ops.
@@ -205,25 +205,27 @@ func TestPageDrawClipCulling(t *testing.T) {
 	}
 	page := &Page{
 		Width:   600,
-		Height:  1024,
+		Height:  4 * bandHeight,
 		builder: b,
 		bands:   map[int]*pageBand{},
 		items: []layout.Item{
-			// Clip completely above band 2 ([512, 768]) with nested clip.
+			// Clip completely above band 2 with nested clip.
 			layout.ClipItem{X: 0, Y: 10, W: 100, H: 100},
 			layout.ClipItem{X: 10, Y: 20, W: 50, H: 50},
 			layout.RectItem{X: 10, Y: 20, W: 50, H: 50},
 			layout.ClipItem{End: true},
 			layout.ClipItem{End: true},
-			// Clip overlapping band 2.
-			layout.ClipItem{X: 0, Y: 500, W: 200, H: 200},
+			// Clip overlapping band 2 (starts just above it).
+			layout.ClipItem{X: 0, Y: 2*bandHeight - 16, W: 200, H: 200},
 			layout.LineItem{X1: 10, Y1: 0, X2: 10, Y2: 1000, LineWidth: 2, Style: "dashed"},
 			layout.LineItem{X1: 20, Y1: 0, X2: 20, Y2: 1000, LineWidth: 2, Style: "dotted"},
 			layout.ClipItem{End: true},
 		},
 	}
 	var ops op.Ops
-	page.Draw(&ops, 512, 768)
+	// Draw exactly band 2's range ([2*bandHeight, 3*bandHeight]); the
+	// first clip above ends before it and the second clip overlaps it.
+	page.Draw(&ops, 2*bandHeight, 3*bandHeight)
 	if len(page.bands) != 1 || page.bands[2] == nil {
 		t.Fatalf("bands = %v, want only band 2", page.bands)
 	}
