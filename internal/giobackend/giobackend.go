@@ -75,7 +75,12 @@ type Page struct {
 	selection *PageText
 }
 
-const bandHeight = 256.0 // pt
+// bandHeight は帯の高さ（pt）です。3 の倍数にしてあるのは、表示倍率が
+// PxPerDp × 4/3（pt→px 変換）のため、一般的な PxPerDp（1 / 1.25 / 1.5 /
+// 2 / 2.5 / 3）では帯境界がデバイスピクセルの整数位置に一致するからです。
+// 境界が端数位置になると Gio のクリップが境界ピクセルで部分的な
+// カバレッジになり、帯をまたぐ画像に白っぽい横線が入ります（Issue #461）。
+const bandHeight = 258.0 // pt
 
 type pageBand struct {
 	call op.CallOp

@@ -209,7 +209,7 @@ func TestPageDrawClipCulling(t *testing.T) {
 		builder: b,
 		bands:   map[int]*pageBand{},
 		items: []layout.Item{
-			// Clip completely above band 2 ([512, 768]) with nested clip.
+			// Clip completely above band 2 with nested clip.
 			layout.ClipItem{X: 0, Y: 10, W: 100, H: 100},
 			layout.ClipItem{X: 10, Y: 20, W: 50, H: 50},
 			layout.RectItem{X: 10, Y: 20, W: 50, H: 50},
@@ -223,7 +223,9 @@ func TestPageDrawClipCulling(t *testing.T) {
 		},
 	}
 	var ops op.Ops
-	page.Draw(&ops, 512, 768)
+	// Draw exactly band 2's range ([2*bandHeight, 3*bandHeight]); the
+	// first clip above ends before it and the second clip overlaps it.
+	page.Draw(&ops, 2*bandHeight, 3*bandHeight)
 	if len(page.bands) != 1 || page.bands[2] == nil {
 		t.Fatalf("bands = %v, want only band 2", page.bands)
 	}
