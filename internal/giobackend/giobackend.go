@@ -73,6 +73,7 @@ type Page struct {
 	builder   *builder
 	bands     map[int]*pageBand
 	selection *PageText
+	bandIdx   *bandIndex // 帯ごとのアイテム索引（初回の recordBand で構築）
 }
 
 // bandHeight は帯の高さ（pt）です。3 の倍数にしてあるのは、表示倍率が
@@ -983,36 +984,23 @@ func (p *Page) recordBand(idx int) *pageBand {
 	}.Push(ops)
 	// 帯のページ背景（文書の canvas 色）
 	p.builder.fillRect(ops, 0, bandTop, p.Width, bandBottom-bandTop, p.builder.canvas)
-	skipClipDepth := 0
-	for _, it := range p.items {
-		if itemPin(it) != nil {
-			continue // pinned items are drawn by DrawPinned, not the band cache
-		}
-		if ci, ok := it.(layout.ClipItem); ok {
-			if ci.End {
-				if skipClipDepth > 0 {
-					skipClipDepth--
-				} else if n := len(p.builder.clips); n > 0 {
-					p.builder.clips[n-1].Pop()
-					p.builder.clips = p.builder.clips[:n-1]
-				}
-				continue
-			}
-			if skipClipDepth > 0 || ci.H <= 0 || ci.Y+ci.H+0.5 < bandTop || ci.Y > bandBottom {
-				skipClipDepth++
-				continue
-			}
+	// ピン留めアイテムは DrawPinned が描くので索引に入らない。
+	bi := p.getBandIndex()
+	for _, i := range p.bandEmission(idx) {
+		it := p.items[i]
+		switch bi.entries[i].kind {
+		case bandClipStart:
+			ci := it.(layout.ClipItem)
 			r := clip.Rect{Min: image.Pt(int(ci.X), int(ci.Y)), Max: image.Pt(int(ci.X+ci.W+0.5), int(ci.Y+ci.H+0.5))}
 			p.builder.clips = append(p.builder.clips, r.Push(ops))
-			continue
+		case bandClipEnd:
+			if n := len(p.builder.clips); n > 0 {
+				p.builder.clips[n-1].Pop()
+				p.builder.clips = p.builder.clips[:n-1]
+			}
+		case bandRegular:
+			p.builder.itemInBand(ops, it, bandTop, bandBottom)
 		}
-		if skipClipDepth > 0 {
-			continue
-		}
-		if yMin, yMax, ok := itemYRange(it); ok && (yMax < bandTop || yMin > bandBottom) {
-			continue
-		}
-		p.builder.itemInBand(ops, it, bandTop, bandBottom)
 	}
 	for len(p.builder.clips) > 0 {
 		s := p.builder.clips[len(p.builder.clips)-1]

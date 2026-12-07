@@ -71,4 +71,7 @@ func (d *Document) addPlaintextEditors() {
 		items = append(items, item)
 	}
 	page.items = items
+	// items を書き換えたので、帯キャッシュと帯索引は作り直す。
+	page.bands = map[int]*pageBand{}
+	page.bandIdx = nil
 }
