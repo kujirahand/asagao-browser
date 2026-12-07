@@ -231,6 +231,57 @@ func (f *family) path(bold, italic bool) faceRef {
 	return f.bold
 }
 
+// UIFont locates a face for the UI chrome: the font file and the face's
+// index inside it (0 for a single font, the member number for a TTC).
+type UIFont struct {
+	Path  string
+	Index int
+}
+
+// UIFonts returns the faces for drawing the UI chrome, best first:
+// sans-serif regular (the default face of a Gio collection), then sans-serif
+// bold, then the base regular and bold faces. The UI only uses the default
+// family's regular and bold; anything missing is covered by Gio's system
+// font fallback, so serif, monospace and italic are left out (this also
+// avoids building the italic index at startup). Faces without a file are
+// left out and each (Path, Index) appears once.
+func (s *FontSet) UIFonts() []UIFont {
+	sans := []string{"sans-serif"}
+	faces := []*Face{
+		s.FaceFor(sans, false, false),
+		s.FaceFor(sans, true, false),
+		s.BaseFace(false, false),
+		s.BaseFace(true, false),
+	}
+	var fonts []UIFont
+	seen := map[UIFont]bool{}
+	for _, f := range faces {
+		if f == nil || f.Path() == "" {
+			continue
+		}
+		u := UIFont{Path: f.Path(), Index: f.Index()}
+		if seen[u] {
+			continue
+		}
+		seen[u] = true
+		fonts = append(fonts, u)
+	}
+	return fonts
+}
+
+// UIFontFiles returns the file paths of UIFonts, each file once.
+func (s *FontSet) UIFontFiles() []string {
+	var files []string
+	seen := map[string]bool{}
+	for _, u := range s.UIFonts() {
+		if !seen[u.Path] {
+			seen[u.Path] = true
+			files = append(files, u.Path)
+		}
+	}
+	return files
+}
+
 // FallbackFor returns the set's default face (same weight) when it has a
 // glyph for r and face does not; otherwise nil.
 func (s *FontSet) FallbackFor(face *Face, r rune, bold bool) *Face {

@@ -66,6 +66,14 @@ type Face struct {
 	index     int                    // face number within a collection, 0 for single-face fonts
 }
 
+// Path returns the file the face was loaded from, or "" if it was parsed
+// from memory.
+func (f *Face) Path() string { return f.path }
+
+// Index returns the face's number inside its file (the member of a TTC;
+// 0 for a single font).
+func (f *Face) Index() int { return f.index }
+
 // newFace wraps sf. data and off locate the face's table directory (off is
 // non-zero for TTC members) so OS/2 typo metrics can be read.
 func newFace(sf *sfnt.Font, data []byte, off int) *Face {

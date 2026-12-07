@@ -82,6 +82,8 @@ JavaScript 有効ビルドでは、ページローダーが既存のリソース
 
 ブラウザは、フォントセットの構築時に汎用フォントファミリーを解決します。`syslocale.Detect` が言語を判定し（`config.toml` の `[locale] language`、次に `LC_ALL`/`LC_CTYPE`/`LANG`、最後に OS API）、`fontdefaults.Resolve` が組み込みの OS × 言語の既定表（`internal/fontdefaults/defaults.json`）をたどります。このときユーザーの `[fonts]` の割当が優先されます。結果は `FontSet.SetGenericFamilies` で適用します。どの候補名がインストール済みかは `FontSet.HasFamily` が解決処理に伝えます。
 
+ブラウザの UI クローム（タブバー・ツールバー・ダイアログ）は、本文と同じ解決済みフォントで描画します。ビューアはレンダラーのフォントセットのフォントファイル（`FontSet.UIFonts`）から Gio のテキストシェイパーを構築するため、UI テキストは Gio の暗黙のフォントフォールバックに依存しません。UI 用フォントファイルが1つも読み込めない場合は、Gio の既定シェイパーにフォールバックします。
+
 ## Scale（縮小・拡大率）
 
 `Options.Scale`（CLI では `-scale`）で内容全体を縮小・拡大できます。wkhtmltopdf の zoom / smart shrinking や、Chrome の printToPDF の `scale` に相当する調整機能です。0 以下は 1.0 として扱います。
