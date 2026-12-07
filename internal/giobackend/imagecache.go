@@ -4,6 +4,8 @@ import (
 	"container/list"
 	"image"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"gioui.org/op/paint"
 )
@@ -59,6 +61,18 @@ type cachedRaster struct {
 	elem   *list.Element
 }
 
+type imageCacheStats struct {
+	decodeStarted      atomic.Int64
+	decodeAsyncStarted atomic.Int64
+	decodeCompleted    atomic.Int64
+	decodeFailed       atomic.Int64
+	cacheHits          atomic.Int64
+	cacheMisses        atomic.Int64
+	evictions          atomic.Int64
+	evictedPixels      atomic.Int64
+	decodeNanos        atomic.Int64
+}
+
 // imageCache は Renderer 配下の全レイアウト・全タブで共有する画像デコードキャッシュです。
 // ジョブの重複実行を防ぎ、完了した paint.ImageOp をピクセル総量上限の LRU で保持します。
 type imageCache struct {
@@ -73,6 +87,7 @@ type imageCache struct {
 	queue       []queuedImageJob
 	workers     int
 	notify      func()
+	counters    imageCacheStats
 }
 
 func newImageCache(maxPixels int64) *imageCache {
@@ -113,9 +128,11 @@ func (c *imageCache) lookup(key string) (paint.ImageOp, int, int, bool) {
 	defer c.mu.Unlock()
 	r, ok := c.rasters[key]
 	if !ok {
+		c.counters.cacheMisses.Add(1)
 		return paint.ImageOp{}, 0, 0, false
 	}
 	c.lru.MoveToFront(r.elem)
+	c.counters.cacheHits.Add(1)
 	return r.op, r.w, r.h, true
 }
 
@@ -158,9 +175,12 @@ func (c *imageCache) ensureSync(key string, job func() (paint.ImageOp, int, int,
 		}
 		j := &imageJob{state: imageLoading, done: make(chan struct{})}
 		c.jobs[key] = j
+		c.counters.decodeStarted.Add(1)
 		c.mu.Unlock()
 
+		start := time.Now()
 		op, w, h, err := job()
+		c.counters.decodeNanos.Add(time.Since(start).Nanoseconds())
 		if !c.finishJob(key, j, op, w, h, err) {
 			return paint.ImageOp{}, 0, 0, false
 		}
@@ -221,7 +241,12 @@ func (c *imageCache) runWorker() {
 		}
 		c.mu.Unlock()
 
+		// 「開始」はキュー投入時ではなく実際にデコードが走るここで数える。
+		c.counters.decodeStarted.Add(1)
+		c.counters.decodeAsyncStarted.Add(1)
+		start := time.Now()
 		op, w, h, err := item.fn()
+		c.counters.decodeNanos.Add(time.Since(start).Nanoseconds())
 		c.finishJob(item.key, item.j, op, w, h, err)
 		c.fireNotify()
 	}
@@ -231,6 +256,7 @@ func (c *imageCache) finishJob(key string, j *imageJob, op paint.ImageOp, w, h i
 	c.mu.Lock()
 	if err != nil {
 		j.state = imageFailed
+		c.counters.decodeFailed.Add(1)
 		close(j.done)
 		c.mu.Unlock()
 		return false
@@ -241,6 +267,7 @@ func (c *imageCache) finishJob(key string, j *imageJob, op paint.ImageOp, w, h i
 	} else {
 		c.putRasterLocked(key, op, w, h)
 	}
+	c.counters.decodeCompleted.Add(1)
 	close(j.done)
 	c.mu.Unlock()
 	return true
@@ -282,6 +309,8 @@ func (c *imageCache) putRasterLocked(key string, op paint.ImageOp, w, h int) {
 		c.lru.Remove(oldest)
 		delete(c.rasters, ent.key)
 		c.totalPixels -= ent.pixels
+		c.counters.evictions.Add(1)
+		c.counters.evictedPixels.Add(ent.pixels)
 	}
 }
 
