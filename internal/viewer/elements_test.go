@@ -164,7 +164,7 @@ b.addEventListener("keydown", function(e) { document.getElementById("out").textC
 	frame := func() {
 		gtx := layout.Context{Ops: &ops, Source: router.Source(),
 			Constraints: layout.Exact(image.Pt(200, 100))}
-		st.pollKeys(gtx)
+		st.pollKeys(gtx, 200, 100)
 		router.Frame(&ops)
 	}
 	frame() // register the key target

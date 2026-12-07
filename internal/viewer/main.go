@@ -660,6 +660,7 @@ type browserState struct {
 	navCh chan loadedPage
 	// scroll はページ一覧のスクロール位置、sb はそのスクロールバー。
 	scroll widget.List
+	wheel  wheelScroll // ホイール1ノッチの換算 (Issue #469)
 	sb     *smartScrollbar
 	// pending は次のフレームでスクロールする文書内の位置。
 	pending *giobackend.Target
@@ -1443,7 +1444,8 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 			}
 			st.selection.followPointer(gtx, &st.scroll.Position, winW, viewH)
 			st.pollSelectionKeys(gtx)
-			st.pollKeys(gtx)
+			st.wheel.poll(gtx, doc, &st.scroll.Position, winW, viewH, st.editorFocused(gtx))
+			st.pollKeys(gtx, winW, viewH)
 			off := op.Offset(image.Pt(padPx, barPx+padPx)).Push(gtx.Ops)
 			gtx.Constraints = pageAreaConstraints(winW, viewH)
 			st.updatePinViews(doc, st.scroll.Position.First, st.scroll.Position.Offset, winW, viewH)
@@ -1490,6 +1492,8 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 			drawVisiblePages(gtx.Ops, doc, st.scroll.Position, dims.Size, st.selection)
 			controlOps.Add(gtx.Ops)
 			st.keepSelectionTarget(gtx, st.scroll.Position, winW)
+			// ホイールは List の後・スクロールバーの前に登録する (Issue #469)。
+			st.wheel.layout(gtx, dims.Size)
 			off.Pop()
 			if !kiosk {
 				st.sb.layout(gtx, doc, st.scroll.Position, winW, viewH, barPx, fullSize, bg)
