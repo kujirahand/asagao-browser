@@ -123,6 +123,7 @@ type layouter struct {
 	// keyed by source, color and pixel size; "" marks a failure.
 	maskTint map[string]string
 	srcs     map[*dom.Node]*ItemSource // memo for srcOf
+	paths    map[*dom.Node]string      // memo for nodePath
 	// lastMB is the bottom margin of the previous block-level sibling in
 	// the current flow, for sibling margin collapsing. flow() saves and
 	// restores it so nested flows start with a clean state.
