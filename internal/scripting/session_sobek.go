@@ -256,6 +256,7 @@ func (s *sobekSession) install() {
 	})
 	s.installCanvas()
 	s.installEvents()
+	s.installEventTarget()
 	s.installMatchMedia()
 	s.installDialogs()
 	s.addEventMethods(s.b.doc, s.docNode)

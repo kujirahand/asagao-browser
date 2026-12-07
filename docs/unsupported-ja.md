@@ -188,8 +188,7 @@ JavaScript は `-tags asagao_js` ビルド時に `sobek` 上で動作します�
 | オブジェクト / API | 現状・未対応内容 |
 |---|---|
 | `PointerEvent`, `TouchEvent`, `WheelEvent`, `SubmitEvent`, `ProgressEvent`, `ErrorEvent`, `MessageEvent`, `HashChangeEvent`, `PopStateEvent`, `StorageEvent` | これらのイベントコンストラクタは未実装（`Event` / `CustomEvent` / `UIEvent` / `MouseEvent` / `KeyboardEvent` / `InputEvent` / `FocusEvent` と `dispatchEvent()` は実装済み。リファレンスの「Scripting: events」参照）。ホストから配送されるイベントは `click` / `submit` / `input` / `change` / `toggle` / `focus`・`blur`・`focusin`・`focusout` / `mousedown`・`mouseup` / `keydown`・`keyup` / `DOMContentLoaded` / `load` / `popstate` / `hashchange` と XHR / cookieStore / IndexedDB のイベント。 |
-| `EventTarget` | コンストラクタは未実装。 |
-| `DocumentFragment`, `Text`, `Comment`, `Attr`, `NamedNodeMap`, `NodeList`, `HTMLCollection`, `DOMTokenList`, `DOMStringMap` | コンストラクタや専用コレクションは未実装（`querySelectorAll` 等は静的配列を返す。`element.dataset` は `data-*` 属性の生きたビューとして実装済み）。 |
+| `Text`, `Comment`, `Attr`, `NamedNodeMap`, `NodeList`, `HTMLCollection`, `DOMTokenList`, `DOMStringMap` | コンストラクタや専用コレクションは未実装（`querySelectorAll` 等は静的配列を返す。`element.dataset` は `data-*` 属性の生きたビューとして実装済み）。 |
 | `DOMParser`, `XMLSerializer` | HTML / XML 文字列のパース・シリアライズ API は未実装。 |
 | `Range`, `Selection`, `TreeWalker`, `NodeIterator`, `XPathEvaluator` | `document.createRange()` は `selectNodeContents()` と `collapse()` に対応します。`getSelection()` はスクリプトで作った範囲を一件保持し、ポインターによる選択とは独立しています。範囲の座標取得・DOM 変更への追従、ツリー走査、XPath は未対応です。 |
 | `ResizeObserver`, `PerformanceObserver`, `ReportingObserver` | これらの Observer API は未実装（`MutationObserver` は実装済み: `childList` / `attributes` / `characterData` に対する `observe` / `disconnect` / `takeRecords`、`subtree` / `attributeFilter` / `oldValue` 系オプションに対応し、マイクロタスクのチェックポイントでまとめて配送する。`IntersectionObserver` も実装済み: `root` / `rootMargin` / `threshold` 付きの `observe` / `unobserve` / `disconnect` / `takeRecords` に対応し、ビューアではレイアウト形状から計算して DOM 変更後とビューポート変更時に再評価する。形状のないヘッドレス描画では、接続された要素は完全に見えているものとして報告する）。 |
