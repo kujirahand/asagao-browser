@@ -78,3 +78,28 @@ glibc ローダが起動を拒否します（Issue #433）。これを防ぐた�
 `-march=x86-64` でコンパイルし（Go 側は `GOAMD64=v1` に固定）、出来上がったバイナリの ISA needed が
 ベースラインを超えていたら `scripts/check-isa-level.sh` が
 リリースビルドを失敗させます。
+
+## Docker で DejaVu のみの環境を検証する（Issue #434）
+
+リポジトリのルートにある `Dockerfile` は、フォントが DejaVu
+ファミリー（`fonts-dejavu-core`）だけで日本語フォントが一切ない
+Linux イメージをビルドし、ヘッドレス版コマンドをあらかじめ
+ビルドしておきます。イメージを実行すると
+`scripts/docker-test.sh` が走り、英語ページが
+`no usable font found` にならずに描画できること、日本語ページが
+エラーではなく欠落グリフ（豆腐）の警告付きで描画できること、
+DejaVu が `~/.local/share/fonts` にだけある場合でも描画できる
+ことを確認します。
+
+```sh
+just docker-test
+# 以下と等価です:
+docker build -t asagao-browser:docker-test .
+docker run --rm asagao-browser:docker-test
+```
+
+Docker が入っていない場合は代わりに Podman を使います。追加で
+URL を1つ渡すと（`just docker-test https://example.com/`）その
+ページの描画も確認しますが、ネットワーク接続が必要です。引数なし
+の既定の実行はローカルのテストページだけで完結し、オフラインで
+動作します。
