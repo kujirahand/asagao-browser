@@ -256,6 +256,29 @@ func (st *browserState) startDueLazy(pos layout.Position, winW, viewH int) {
 	st.lazy.start(st.lazy.due(st.elemBoxes, top, top+height))
 }
 
+// pollDecodedImages invalidates bands whose asynchronously decoded images
+// finished (Issue #495 stage B) and prefetches images near the visible range.
+func (st *browserState) pollDecodedImages(winW, viewH int) {
+	doc := st.page.doc
+	if doc == nil {
+		return
+	}
+	doc.RefreshDecodedImages()
+	if len(doc.Pages) == 0 || winW <= 0 || viewH <= 0 {
+		return
+	}
+	pos := st.scroll.Position
+	pageIndex := min(max(pos.First, 0), len(doc.Pages)-1)
+	page := doc.Pages[pageIndex]
+	if page.Width <= 0 {
+		return
+	}
+	top := float64(pos.Offset) * page.Width / float64(winW)
+	height := float64(viewH) * page.Width / float64(winW)
+	margin := lazyPreloadScreens * height
+	doc.PrefetchImages(top-margin, top+height+margin)
+}
+
 // pollLazyResults applies every arrived lazy download to the DOM
 // and re-lays the page out once if any image landed.
 func (st *browserState) pollLazyResults() {

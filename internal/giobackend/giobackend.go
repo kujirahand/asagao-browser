@@ -74,6 +74,9 @@ type Page struct {
 	bands     map[int]*pageBand
 	selection *PageText
 	bandIdx   *bandIndex // 帯ごとのアイテム索引（初回の recordBand で構築）
+	// pendingImages は非同期デコード待ちの画像キーから、その画像を含む
+	// 記録済み帯の番号集合への対応です（Issue #495 段階B）。
+	pendingImages map[string]map[int]bool
 }
 
 // bandHeight は帯の高さ（pt）です。3 の倍数にしてあるのは、表示倍率が
@@ -116,6 +119,12 @@ type Document struct {
 	// styles は ElementBoxes が z-index / position に基づく描画順で
 	// ボックスを並べるために保持する計算済みスタイルです。
 	styles *css.Computed
+
+	// prefetchLo / prefetchHi / prefetchSet は PrefetchImages で既に
+	// 走査した Y 範囲（pt）を記憶します（Issue #495 段階B）。
+	prefetchLo  float64
+	prefetchHi  float64
+	prefetchSet bool
 }
 
 // Parsed はパースとスクリプト実行を終えた文書です。Layout は DOM を変えないので、
@@ -651,6 +660,9 @@ type Renderer struct {
 	fontDefaults     *fontdefaults.Table
 	fontLang         string
 	fontLangExplicit bool
+
+	images      *imageCache
+	asyncImages atomic.Bool
 }
 
 // NewRenderer は Renderer を返します。フォントは最初の Layout まで読みません。
@@ -677,6 +689,30 @@ func (r *Renderer) SetFontDefaults(t *fontdefaults.Table, lang string, explicit 
 	r.fontLang = lang
 	r.fontLangExplicit = explicit
 	r.fonts = nil
+}
+
+func (r *Renderer) imageCache() *imageCache {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.images == nil {
+		r.images = newImageCache(maxCachedImagePixels)
+	}
+	return r.images
+}
+
+// SetAsyncImages controls whether Page.Draw decodes images asynchronously
+// on background goroutines instead of blocking the frame (Issue #495 stage B).
+// The default is false (synchronous decode) so headless and export paths
+// never miss images.
+func (r *Renderer) SetAsyncImages(on bool) {
+	r.asyncImages.Store(on)
+}
+
+// SetImageDecodeNotify registers a callback invoked whenever an
+// asynchronous image decode job completes (on both success and failure),
+// so the caller can request a redraw.
+func (r *Renderer) SetImageDecodeNotify(f func()) {
+	r.imageCache().setNotify(f)
 }
 
 // genericFamilies returns the generic family assignments for fonts: the
@@ -758,9 +794,15 @@ func (r *Renderer) Layout(p *Parsed) (*Document, error) {
 	}
 
 	canvas := canvasColor(doc, styles)
-	b := &builder{fonts: fonts, rootDir: baseDir, canvas: canvas,
-		glyphs: map[glyphKey][]text.Segment{}, images: map[string]paint.ImageOp{}, emojiOps: map[*text.EmojiGlyph]paint.ImageOp{},
-		svgSrc: map[string]svgSource{}}
+	b := &builder{
+		fonts:    fonts,
+		rootDir:  baseDir,
+		canvas:   canvas,
+		glyphs:   map[glyphKey][]text.Segment{},
+		emojiOps: map[*text.EmojiGlyph]paint.ImageOp{},
+		cache:    r.imageCache(),
+		async:    r.asyncImages.Load(),
+	}
 	out := &Document{Targets: map[string]Target{}, DOM: doc, Session: p.Session, Background: canvas, styles: styles}
 	for i, p := range pages {
 		gp, err := b.record(p)
@@ -849,26 +891,34 @@ type glyphKey struct {
 	gid  uint16
 }
 
-// svgSource caches an SVG's bytes and intrinsic size so repeat
-// uses at other display sizes do not re-read the file.
-type svgSource struct {
-	data []byte
-	w, h int
-}
-
 type builder struct {
 	fonts   *text.FontSet
 	rootDir string
 	canvas  color.NRGBA
 	glyphs  map[glyphKey][]text.Segment
-	images  map[string]paint.ImageOp
 	// emojiOps caches the image op of each color emoji bitmap.
 	emojiOps map[*text.EmojiGlyph]paint.ImageOp
-	svgSrc   map[string]svgSource
 	// gradOps caches each linear gradient's rasterized image op, so
 	// redraws (scrolling, invalidation) do not rasterize it again.
-	gradOps map[string]paint.ImageOp
-	clips   []clip.Stack
+	gradOps        map[string]paint.ImageOp
+	clips          []clip.Stack
+	cache          *imageCache
+	async          bool
+	collectPending bool
+	pendingKeys    []string
+}
+
+func (b *builder) imgCache() *imageCache {
+	if b.cache == nil {
+		b.cache = newImageCache(maxCachedImagePixels)
+	}
+	return b.cache
+}
+
+func (b *builder) notePending(key string) {
+	if b.async && b.collectPending {
+		b.pendingKeys = append(b.pendingKeys, key)
+	}
 }
 
 // detectStandaloneImage reports whether data is a standalone image
@@ -1004,6 +1054,10 @@ func (p *Page) recordBand(idx int) *pageBand {
 	bandBottom := min(bandTop+bandHeight, p.Height)
 	ops := new(op.Ops)
 	rec := op.Record(ops)
+	// 非同期デコード待ちの画像を収集する。ピン留め（DrawPinned）は毎フレーム
+	// 描き直すので collectPending を立てず、保留登録は行わない。
+	p.builder.collectPending = true
+	p.builder.pendingKeys = p.builder.pendingKeys[:0]
 	bandClip := clip.Rect{
 		Min: image.Pt(0, int(bandTop)),
 		Max: image.Pt(int(math.Ceil(p.Width)), int(math.Ceil(bandBottom))),
@@ -1034,6 +1088,21 @@ func (p *Page) recordBand(idx int) *pageBand {
 		s.Pop()
 	}
 	bandClip.Pop()
+	p.builder.collectPending = false
+	if len(p.builder.pendingKeys) > 0 {
+		if p.pendingImages == nil {
+			p.pendingImages = map[string]map[int]bool{}
+		}
+		for _, key := range p.builder.pendingKeys {
+			bands := p.pendingImages[key]
+			if bands == nil {
+				bands = map[int]bool{}
+				p.pendingImages[key] = bands
+			}
+			bands[idx] = true
+		}
+		p.builder.pendingKeys = p.builder.pendingKeys[:0]
+	}
 	return &pageBand{call: rec.Stop(), ops: ops}
 }
 
@@ -1453,68 +1522,139 @@ func svgRasterSize(cw, ch int, hintW, hintH float64) (int, int) {
 	return tw, th
 }
 
-func (b *builder) loadImageOp(src, dir string, hintW, hintH float64) (paint.ImageOp, int, int, bool) {
-	key := src
-	if len(src) < 5 || !strings.EqualFold(src[:5], "data:") {
-		key = dir + "\x00" + src
+func resolveImagePath(src, dir string) string {
+	if filepath.IsAbs(src) {
+		return src
 	}
-	if io, ok := b.images[key]; ok {
-		sz := io.Size()
-		return io, sz.X, sz.Y, true
+	return filepath.Join(dir, src)
+}
+
+// imageKey は画像キャッシュのキーを返します。
+// data URI は内容そのものがキーになるためスタンプを付けずに返します。
+// ファイル参照はローカルファイルの更新や初回失敗後の復旧を反映できるよう、
+// ベストエフォートで os.Stat の更新時刻（UnixNano）とサイズを末尾に付けます。
+// rootDir の制限は読み込み側（filex.ReadUnder）が担保するため、
+// Stat は通常の os.Stat で問題ありません。
+func (b *builder) imageKey(src, dir string) string {
+	if len(src) >= 5 && strings.EqualFold(src[:5], "data:") {
+		return src
 	}
-	var data []byte
-	if sv, ok := b.svgSrc[key]; ok {
-		data = sv.data
-	} else {
-		var isData bool
-		var err error
-		data, isData, err = datauri.Decode(src)
+	base := dir + "\x00" + src
+	fi, err := os.Stat(resolveImagePath(src, dir))
+	if err != nil {
+		return base
+	}
+	return base + "\x00" + strconv.FormatInt(fi.ModTime().UnixNano(), 10) + ":" + strconv.FormatInt(fi.Size(), 10)
+}
+
+func svgRasterKey(base string, tw, th int) string {
+	return base + "\x00svg" + strconv.Itoa(tw) + "x" + strconv.Itoa(th)
+}
+
+func (b *builder) readImageData(src, dir string) ([]byte, error) {
+	data, isData, err := datauri.Decode(src)
+	if err != nil {
+		return nil, err
+	}
+	if isData {
+		return data, nil
+	}
+	return filex.ReadUnder(b.rootDir, resolveImagePath(src, dir), 64<<20, false)
+}
+
+func (b *builder) loadSVGRaster(cache *imageCache, base string, sv svgSource, hintW, hintH float64) (paint.ImageOp, int, int, bool) {
+	tw, th := svgRasterSize(sv.w, sv.h, hintW, hintH)
+	skey := svgRasterKey(base, tw, th)
+	if op, w, h, ok := cache.lookup(skey); ok {
+		return op, w, h, true
+	}
+	job := func() (paint.ImageOp, int, int, error) {
+		img, err := svgimg.Rasterize(sv.data, tw, th)
 		if err != nil {
+			return paint.ImageOp{}, 0, 0, err
+		}
+		op := paint.NewImageOp(img)
+		sz := op.Size()
+		return op, sz.X, sz.Y, nil
+	}
+	if b.async {
+		op, w, h, ok := cache.ensureAsync(skey, job)
+		if !ok {
+			if st, exists := cache.jobState(skey); !exists || st != imageFailed {
+				b.notePending(skey)
+			}
 			return paint.ImageOp{}, 0, 0, false
 		}
-		if !isData {
-			p := src
-			if !filepath.IsAbs(p) {
-				p = filepath.Join(dir, p)
-			}
-			data, err = filex.ReadUnder(b.rootDir, p, 64<<20, false)
-			if err != nil {
-				return paint.ImageOp{}, 0, 0, false
-			}
-		}
+		return op, w, h, true
 	}
-	if svgimg.IsSVG(data) {
-		cw, ch, ok := svgimg.Config(data)
+	return cache.ensureSync(skey, job)
+}
+
+func (b *builder) loadImageOp(src, dir string, hintW, hintH float64) (paint.ImageOp, int, int, bool) {
+	cache := b.imgCache()
+	base := b.imageKey(src, dir)
+	if op, w, h, ok := cache.lookup(base); ok {
+		return op, w, h, true
+	}
+	if sv, ok := cache.svgSource(base); ok {
+		return b.loadSVGRaster(cache, base, sv, hintW, hintH)
+	}
+	job := func() (paint.ImageOp, int, int, error) {
+		data, err := b.readImageData(src, dir)
+		if err != nil {
+			return paint.ImageOp{}, 0, 0, err
+		}
+		if svgimg.IsSVG(data) {
+			cw, ch, ok := svgimg.Config(data)
+			if !ok {
+				return paint.ImageOp{}, 0, 0, fmt.Errorf("invalid svg")
+			}
+			cache.putSVGSource(base, svgSource{data: data, w: cw, h: ch})
+			tw, th := svgRasterSize(cw, ch, hintW, hintH)
+			img, err := svgimg.Rasterize(data, tw, th)
+			if err != nil {
+				return paint.ImageOp{}, 0, 0, err
+			}
+			op := paint.NewImageOp(img)
+			sz := op.Size()
+			if _, stored := cache.svgSource(base); stored {
+				cache.putRaster(svgRasterKey(base, tw, th), op, sz.X, sz.Y)
+				return paint.ImageOp{}, 0, 0, nil
+			}
+			return op, sz.X, sz.Y, nil
+		}
+		img, _, err := image.Decode(bytes.NewReader(data))
+		if err != nil {
+			return paint.ImageOp{}, 0, 0, err
+		}
+		op := paint.NewImageOp(img)
+		sz := op.Size()
+		return op, sz.X, sz.Y, nil
+	}
+	var op paint.ImageOp
+	var w, h int
+	var ok bool
+	if b.async {
+		op, w, h, ok = cache.ensureAsync(base, job)
+		if !ok {
+			if st, exists := cache.jobState(base); !exists || st != imageFailed {
+				b.notePending(base)
+			}
+			return paint.ImageOp{}, 0, 0, false
+		}
+	} else {
+		op, w, h, ok = cache.ensureSync(base, job)
 		if !ok {
 			return paint.ImageOp{}, 0, 0, false
 		}
-		if b.svgSrc == nil {
-			b.svgSrc = map[string]svgSource{}
-		}
-		b.svgSrc[key] = svgSource{data: data, w: cw, h: ch}
-		tw, th := svgRasterSize(cw, ch, hintW, hintH)
-		skey := key + "\x00svg" + strconv.Itoa(tw) + "x" + strconv.Itoa(th)
-		if io, ok := b.images[skey]; ok {
-			sz := io.Size()
-			return io, sz.X, sz.Y, true
-		}
-		img, err := svgimg.Rasterize(data, tw, th)
-		if err != nil {
-			return paint.ImageOp{}, 0, 0, false
-		}
-		io := paint.NewImageOp(img)
-		b.images[skey] = io
-		sz := io.Size()
-		return io, sz.X, sz.Y, true
 	}
-	img, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return paint.ImageOp{}, 0, 0, false
+	if !isZeroImageOp(op) {
+		return op, w, h, true
 	}
-	io := paint.NewImageOp(img)
-	b.images[key] = io
-	sz := io.Size()
-	return io, sz.X, sz.Y, true
+	if sv, ok := cache.svgSource(base); ok {
+		return b.loadSVGRaster(cache, base, sv, hintW, hintH)
+	}
+	return paint.ImageOp{}, 0, 0, false
 }
 
 func (b *builder) imageItem(ops *op.Ops, src, dir string, x, y, w, h float64) {
