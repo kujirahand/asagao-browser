@@ -4,6 +4,7 @@ package viewer
 
 import (
 	"fmt"
+	"sort"
 	"sync"
 
 	"gioui.org/layout"
@@ -17,6 +18,14 @@ import (
 // range a lazy image may be and still be fetched.
 const lazyPreloadScreens = 2.0
 
+// maxLazyInFlight caps how many lazy downloads run at once. The
+// initial load limits subresource fetches with a semaphore of 8;
+// lazy fetches get a tighter cap because they compete with
+// scrolling, and the stage-B image decoder pool is also 4 wide,
+// so fetch and decode stay balanced instead of flooding the
+// connection and CPU when an image-dense region scrolls in.
+const maxLazyInFlight = 4
+
 type lazyResult struct {
 	url, name string
 	err       error
@@ -28,8 +37,17 @@ type lazyTracker struct {
 	pending  map[*dom.Node]string // img node -> absolute URL
 	order    []*dom.Node
 	inFlight map[string]bool
+	queue    []string        // URLs waiting for a free slot, in start order
+	queued   map[string]bool // membership set for queue
 	failed   map[string]bool
-	ch       chan lazyResult
+	version  uint64 // bumped on every state change
+	// Memo of the last due() scan so identical frames skip scanning.
+	dueValid   bool
+	dueTop     float64
+	dueBottom  float64
+	dueVersion uint64
+	dueBoxes   int
+	ch         chan lazyResult
 	// notify, when set, runs after a fetch goroutine delivers its
 	// result, so the owner can request a redraw: without it a
 	// finished download only becomes visible at the next unrelated
@@ -52,6 +70,7 @@ func newLazyTracker(doc *dom.Document, deferred []string, fetch func(string) (st
 		fetch:    fetch,
 		pending:  make(map[*dom.Node]string),
 		inFlight: make(map[string]bool),
+		queued:   make(map[string]bool),
 		failed:   make(map[string]bool),
 		ch:       make(chan lazyResult, 1),
 	}
@@ -95,56 +114,171 @@ func (t *lazyTracker) pendingCount() int {
 	return len(t.pending)
 }
 
+// touch records a tracker state mutation so the next due() call
+// rescans instead of reusing a stale memo.
+func (t *lazyTracker) touch() {
+	t.version++
+}
+
+// invalidateDue drops the due() scan memo. The browserState calls
+// it whenever the element boxes are rebuilt (a relayout can move
+// images into the visible range without any tracker state change,
+// and the memo key only counts the boxes, not their contents).
+func (t *lazyTracker) invalidateDue() {
+	t.dueValid = false
+}
+
+// hasPending reports whether at least one pending node still
+// references url.
+func (t *lazyTracker) hasPending(url string) bool {
+	for _, pendingURL := range t.pending {
+		if pendingURL == url {
+			return true
+		}
+	}
+	return false
+}
+
+// removeFromQueue deletes url from the pending queue if present.
+func (t *lazyTracker) removeFromQueue(url string) {
+	if !t.queued[url] {
+		return
+	}
+	delete(t.queued, url)
+	kept := t.queue[:0]
+	for _, u := range t.queue {
+		if u != url {
+			kept = append(kept, u)
+		}
+	}
+	for i := len(kept); i < len(t.queue); i++ {
+		t.queue[i] = ""
+	}
+	t.queue = kept
+	if len(t.queue) == 0 {
+		t.queue = nil
+	}
+}
+
 // due returns the unique URLs that should start downloading now:
 // a URL qualifies when at least one pending node's box intersects
 // [top-margin, bottom+margin], where margin is lazyPreloadScreens
-// times the viewport height (bottom-top). URLs in flight or failed
-// are excluded. Boxes for other nodes are ignored. Order follows
-// the boxes slice order, duplicates removed.
+// times the viewport height (bottom-top). URLs in flight, queued,
+// or failed are excluded. Boxes for other nodes are ignored.
+//
+// Qualifying URLs are ordered by their smallest distance to the
+// visible range [top, bottom] (0 when intersecting); ties keep the
+// order in which the URLs first appear in the boxes slice.
+//
+// Repeated calls with the same [top, bottom], box count, and
+// tracker state return nil without rescanning. Queued URLs are
+// started by pump independently of scans, so skipping a scan
+// never strands the queue.
 func (t *lazyTracker) due(boxes []giobackend.ElementBox, top, bottom float64) []string {
+	if t.dueValid && t.dueTop == top && t.dueBottom == bottom && t.dueVersion == t.version && t.dueBoxes == len(boxes) {
+		return nil
+	}
+
 	margin := lazyPreloadScreens * (bottom - top)
 	minY := top - margin
 	maxY := bottom + margin
-	seen := make(map[string]bool)
-	var urls []string
+
+	type candidate struct {
+		url  string
+		dist float64
+	}
+	index := make(map[string]int)
+	var candidates []candidate
 
 	for _, box := range boxes {
 		url, ok := t.pending[box.Node]
-		if !ok || t.inFlight[url] || t.failed[url] || seen[url] {
+		if !ok || t.inFlight[url] || t.failed[url] || t.queued[url] {
 			continue
 		}
 		if box.Y+box.H < minY || box.Y > maxY {
 			continue
 		}
-		seen[url] = true
-		urls = append(urls, url)
+		var dist float64
+		if box.Y+box.H < top {
+			dist = top - (box.Y + box.H)
+		} else if box.Y > bottom {
+			dist = box.Y - bottom
+		}
+		if idx, exists := index[url]; exists {
+			if dist < candidates[idx].dist {
+				candidates[idx].dist = dist
+			}
+			continue
+		}
+		index[url] = len(candidates)
+		candidates = append(candidates, candidate{url: url, dist: dist})
+	}
+
+	sort.SliceStable(candidates, func(i, j int) bool {
+		return candidates[i].dist < candidates[j].dist
+	})
+
+	t.dueValid = true
+	t.dueTop = top
+	t.dueBottom = bottom
+	t.dueVersion = t.version
+	t.dueBoxes = len(boxes)
+
+	if len(candidates) == 0 {
+		return nil
+	}
+	urls := make([]string, len(candidates))
+	for i, c := range candidates {
+		urls[i] = c.url
 	}
 	return urls
 }
 
-// start marks each URL in flight and downloads it in its own
-// goroutine, delivering a lazyResult on the tracker's channel.
+// start enqueues each qualifying URL and pumps up to maxLazyInFlight
+// concurrent downloads, each running in its own goroutine and
+// delivering a lazyResult on the tracker's channel. URLs already in
+// flight, queued, failed, or without a pending node are skipped.
 // No-op when t.fetch is nil.
 func (t *lazyTracker) start(urls []string) {
 	if t.fetch == nil {
 		return
 	}
 	for _, url := range urls {
-		if t.inFlight[url] || t.failed[url] {
+		if t.inFlight[url] || t.failed[url] || t.queued[url] {
 			continue
 		}
-		hasPending := false
-		for _, pendingURL := range t.pending {
-			if pendingURL == url {
-				hasPending = true
-				break
-			}
+		if !t.hasPending(url) {
+			continue
 		}
-		if !hasPending {
+		t.queue = append(t.queue, url)
+		t.queued[url] = true
+		t.touch()
+	}
+	t.pump()
+}
+
+// pump starts queued downloads while fewer than maxLazyInFlight are
+// running. Each started fetch runs in its own goroutine and delivers
+// a lazyResult on t.ch, then invokes t.notify when set.
+func (t *lazyTracker) pump() {
+	if t.fetch == nil {
+		return
+	}
+	for len(t.inFlight) < maxLazyInFlight && len(t.queue) > 0 {
+		url := t.queue[0]
+		t.queue[0] = ""
+		t.queue = t.queue[1:]
+		if len(t.queue) == 0 {
+			t.queue = nil
+		}
+		delete(t.queued, url)
+
+		if t.inFlight[url] || t.failed[url] || !t.hasPending(url) {
 			continue
 		}
 
 		t.inFlight[url] = true
+		t.touch()
 		go func(url string) {
 			name, err := t.fetch(url)
 			t.ch <- lazyResult{url: url, name: name, err: err}
@@ -173,11 +307,17 @@ func (t *lazyTracker) poll() []lazyResult {
 // at r.name); on failure it marks the URL failed and keeps its
 // nodes pending, returning nil — due and remainingURLs skip failed
 // URLs, so scrolling never retries, but an export can retry once
-// through retryURLs. Either way the URL leaves inFlight.
+// through retryURLs. Either way the URL leaves inFlight (and queue,
+// if an export settled a queued URL directly) and pump starts the
+// next queued download.
 func (t *lazyTracker) applyResult(r lazyResult) []*dom.Node {
 	delete(t.inFlight, r.url)
+	t.removeFromQueue(r.url)
+	t.touch()
+
 	if r.err != nil {
 		t.failed[r.url] = true
+		t.pump()
 		return nil
 	}
 
@@ -192,6 +332,7 @@ func (t *lazyTracker) applyResult(r lazyResult) []*dom.Node {
 		nodes = append(nodes, node)
 	}
 	t.order = order
+	t.pump()
 	return nodes
 }
 
@@ -210,8 +351,11 @@ func (t *lazyTracker) retryURLs() []string {
 		seen[url] = true
 		urls = append(urls, url)
 	}
-	for _, url := range urls {
-		delete(t.failed, url)
+	if len(urls) > 0 {
+		for _, url := range urls {
+			delete(t.failed, url)
+		}
+		t.touch()
 	}
 	return urls
 }
@@ -310,6 +454,15 @@ func (st *browserState) pollLazyResults() {
 // run in parallel and results are applied in page order; a URL
 // whose scroll-time fetch failed gets one retry. It ends with one
 // relayout if anything changed.
+//
+// This path deliberately bypasses the tracker's queue and in-flight
+// cap: an export must not wait for scroll-time scheduling. A URL
+// that is queued or already in flight is fetched again here, which
+// is safe because the underlying FetchDeferred is idempotent (a
+// per-URL lock makes concurrent calls for one URL download once
+// and share the result); applyResult then settles the tracker
+// state, and the scroll-time goroutine's late result finds no
+// pending nodes left to apply.
 func (st *browserState) fetchAllLazy() {
 	if st.lazy == nil || st.lazy.fetch == nil || st.page.parsed == nil {
 		return
