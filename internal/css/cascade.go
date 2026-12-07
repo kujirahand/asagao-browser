@@ -123,8 +123,14 @@ type matched struct {
 	ua             bool
 }
 
-// uaIndex is the rule index of uaRules, built once.
-var uaIndex = newRuleIndex(uaRules)
+// uaIndex is the rule index of uaRules, built once and shared by all
+// conversions, including concurrent ones; it is marked shared so its
+// match allocates instead of reusing scratch buffers.
+var uaIndex = func() *ruleIndex {
+	ix := newRuleIndex(uaRules)
+	ix.shared = true
+	return ix
+}()
 
 // matchRules returns the declaration blocks of rules matching n, sorted by
 // specificity and then source order. It scans every rule; the cascade uses
