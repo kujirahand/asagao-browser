@@ -3,10 +3,19 @@
 package viewer
 
 import (
+	"image"
 	"math"
 	"testing"
 
+	"gioui.org/f32"
+	"gioui.org/io/event"
+	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/unit"
 )
 
 func TestScaleScrollDelta(t *testing.T) {
@@ -101,5 +110,83 @@ func TestScrollTarget(t *testing.T) {
 	}
 	if got := scrollTarget(scrollPageDown, 0, viewH, 0); got != 0 {
 		t.Errorf("no overflow: got %d, want 0", got)
+	}
+}
+
+// TestWheelOverlayPassesClicksButConsumesScroll is the regression test
+// for Issue #480: the wheel handler covers the whole page area on top
+// of the content, so without pass-through registration it swallows
+// every Press/Release and page links can never be clicked. With
+// PassOp, clicks reach the handler below, while scroll is still
+// absorbed by the wheel handler first (and passes through untouched
+// while a text editor has focus).
+func TestWheelOverlayPassesClicksButConsumesScroll(t *testing.T) {
+	var router input.Router
+	var ops op.Ops
+	size := image.Pt(600, 400)
+	under := new(struct{}) // stands in for a link's gesture handler
+	var w wheelScroll
+	var pos layout.Position
+	editorFocused := false
+	var gotPress, gotRelease bool
+	var gotScrollY float32
+
+	frame := func() {
+		ops.Reset()
+		gtx := layout.Context{Ops: &ops, Source: router.Source(),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(size)}
+		// Content first, wheel on top, mirroring run()'s order.
+		cs := clip.Rect(image.Rectangle{Max: size}).Push(gtx.Ops)
+		event.Op(gtx.Ops, under)
+		cs.Pop()
+		w.layout(gtx, size)
+		w.poll(gtx, nil, &pos, size.X, size.Y, editorFocused)
+		for {
+			ev, ok := gtx.Event(pointer.Filter{
+				Target:  under,
+				Kinds:   pointer.Press | pointer.Release | pointer.Scroll,
+				ScrollY: pointer.ScrollRange{Min: -1000, Max: 1000},
+			})
+			if !ok {
+				break
+			}
+			if pe, ok := ev.(pointer.Event); ok {
+				switch pe.Kind {
+				case pointer.Press:
+					gotPress = true
+				case pointer.Release:
+					gotRelease = true
+				case pointer.Scroll:
+					gotScrollY += pe.Scroll.Y
+				}
+			}
+		}
+		router.Frame(&ops)
+	}
+	at := f32.Pt(100, 100)
+
+	frame() // Register the hit areas.
+	router.Queue(
+		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: at},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: at},
+	)
+	frame()
+	if !gotPress || !gotRelease {
+		t.Errorf("click did not reach the handler below the wheel overlay: press=%v release=%v", gotPress, gotRelease)
+	}
+
+	router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: at, Scroll: f32.Pt(0, 10)})
+	frame()
+	if gotScrollY != 0 {
+		t.Errorf("wheel overlay did not absorb the scroll: handler below got %v", gotScrollY)
+	}
+
+	editorFocused = true
+	frame() // The range-0 filter takes effect from the next frame's delivery.
+	router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: at, Scroll: f32.Pt(0, 10)})
+	frame()
+	if gotScrollY != 10 {
+		t.Errorf("editor focused: scroll should pass through to the handler below, got %v", gotScrollY)
 	}
 }

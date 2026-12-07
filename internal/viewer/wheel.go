@@ -23,6 +23,18 @@ import (
 // never sees the wheel. It polls raw pointer.Scroll events rather than
 // gesture.Scroll, whose Update would also claim touch drags (with
 // fling) that the list itself must keep handling.
+//
+// The handler is registered pass-through (pointer.PassOp): Gio's hit
+// matching stops at the foremost non-pass-through area and skips the
+// sibling areas below it, so a plain full-area tag would swallow every
+// Press/Release on the page and links would never be clicked (Issue
+// #480). Pass-through lets matching continue to the handlers below,
+// which receive Press/Release as before (this filter only matches
+// Scroll). Scroll events are still consumed here first: delivery is
+// foremost-first and each handler's ScrollRange clamps what remains,
+// so this handler's ±1e6 range absorbs the whole delta before the
+// list sees it. With an editor focused the range is 0 and the delta
+// passes through untouched.
 
 const (
 	// wheelUnitDp is the size Gio reports for one wheel notch, in dp.
@@ -95,9 +107,14 @@ func (w *wheelScroll) poll(gtx layout.Context, doc *giobackend.Document, pos *la
 
 // layout registers the page area as the wheel target. Call it after
 // the list and before the scrollbar so the scrollbar strip keeps
-// priority for the events over it.
+// priority for the events over it. The PassOp is load-bearing: without
+// it this full-area tag is the foremost hit area and every click on
+// the page dies here instead of reaching the handlers below (Issue
+// #480).
 func (w *wheelScroll) layout(gtx layout.Context, size image.Point) {
 	cs := clip.Rect(image.Rectangle{Max: size}).Push(gtx.Ops)
+	pass := pointer.PassOp{}.Push(gtx.Ops)
 	event.Op(gtx.Ops, w)
+	pass.Pop()
 	cs.Pop()
 }

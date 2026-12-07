@@ -1493,6 +1493,7 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 			controlOps.Add(gtx.Ops)
 			st.keepSelectionTarget(gtx, st.scroll.Position, winW)
 			// ホイールは List の後・スクロールバーの前に登録する (Issue #469)。
+			// ハンドラ自体は pass-through なので、ページ内のクリックは妨げない (Issue #480)。
 			st.wheel.layout(gtx, dims.Size)
 			off.Pop()
 			if !kiosk {
