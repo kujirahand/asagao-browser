@@ -152,3 +152,97 @@ func TestNamedGridAreasAndColumnsLonghands(t *testing.T) {
 		t.Fatalf("unexpected named grid positions: %v", pos)
 	}
 }
+
+// Issue #441: a named grid nested in a flex item must contribute the
+// sum of its columns to the item's intrinsic width. Primer's button
+// content is a three-column grid (icon, label, trailing icon) inside
+// a flex button; measuring the grid as its widest child alone dropped
+// the icon column, the button came out too narrow, and the label
+// wrapped mid-word inside it.
+func TestNamedGridIntrinsicWidthInFlexItem(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="display:flex">`+
+		`<a style="display:flex;min-width:max-content;padding:0 12px;gap:8px">`+
+		`<span style="display:grid;flex:1 0 auto;grid-template-columns:min-content minmax(0, auto) min-content;grid-template-areas:'leading text trailing'">`+
+		`<span style="grid-area:leading;display:flex;margin-right:8px"><svg width="16" height="16"><path d="M0 0h16v16H0z"/></svg></span>`+
+		`<span style="grid-area:text;word-break:break-word">Notifications</span>`+
+		`</span></a></div></body>`)
+	pos := textPos(pages[0])
+	n, ok := pos["Notifications"]
+	if !ok {
+		t.Fatalf("label split into fragments: %v", pos)
+	}
+	if n[0] < 12+6 {
+		// The label starts after the 16px (12pt) icon and its 8px
+		// (6pt) right margin; a smaller offset means the icon column
+		// took no room in the grid's own layout.
+		t.Errorf("label x = %v, want at least 18 (icon + margin)", n[0])
+	}
+}
+
+// Issue #441: a grid item with grid-column: span N must cover all N
+// tracks. Primer's brand grid is repeat(12, minmax(0, 1fr)) with a
+// single child spanning 12; placing the child in the first track
+// alone squeezed the page hero into one twelfth of the width.
+func TestGridColumnSpanCoversAllTracks(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="display:grid;grid-template-columns:repeat(12, minmax(0, 1fr));width:480px">`+
+		`<div style="grid-column:auto/span 12"><p style="margin:0">Full width hero text</p></div>`+
+		`<div style="grid-column:span 6"><p style="margin:0">Half</p></div>`+
+		`<div><p style="margin:0">Cell</p></div></div></body>`)
+	pos := textPos(pages[0])
+	if _, ok := pos["Full width hero text"]; !ok {
+		t.Fatalf("full-width text wrapped or missing: %v", pos)
+	}
+	if got := pos["Full width hero text"][0]; got != 0 {
+		t.Errorf("span-12 text x = %v, want 0", got)
+	}
+	// The span-6 item starts a new row at the left edge, and the
+	// plain item flows into the cell right of it (track width 30pt).
+	if pos["Half"][1] <= pos["Full width hero text"][1] || pos["Half"][0] != 0 {
+		t.Errorf("span-6 item at %v, want a new row at x=0", pos["Half"])
+	}
+	if pos["Cell"][1] != pos["Half"][1] || pos["Cell"][0] != 6*30 {
+		t.Errorf("plain item at %v, want same row as Half at x=180", pos["Cell"])
+	}
+}
+
+// A definite column whose span runs past the last track is cut
+// there; the placement scan must still terminate.
+func TestGridColumnSpanPastLastTrackTerminates(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="display:grid;grid-template-columns:100px 100px 100px;width:300px">`+
+		`<div style="grid-column:2 / span 3"><p style="margin:0">Cut</p></div></div></body>`)
+	pos := textPos(pages[0])
+	if got := pos["Cut"][0]; got != 75 {
+		t.Errorf("cut item x = %v, want 75 (second track)", got)
+	}
+}
+
+// A grid measured intrinsically (here as a flex item) whose only
+// item spans every column must still take the item's width: the
+// span's deficit is shared between the columns it crosses.
+func TestNamedGridSpanningItemIntrinsicWidth(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="display:flex">`+
+		`<div style="display:grid;grid-template-columns:repeat(4, minmax(0, 1fr))">`+
+		`<div style="grid-column:1 / -1"><p style="margin:0">Spanning hero text</p></div></div>`+
+		`<div><p style="margin:0">After</p></div></div></body>`)
+	pos := textPos(pages[0])
+	span, ok := pos["Spanning hero text"]
+	if !ok {
+		t.Fatalf("spanning text wrapped: the grid measured too narrow: %v", pos)
+	}
+	if pos["After"][1] != span[1] || pos["After"][0] <= span[0] {
+		t.Errorf("After at %v, want on the same row right of the spanning text at %v", pos["After"], span)
+	}
+}
+
+// A grid-column start line beyond the explicit grid must not panic:
+// implicit columns are not created, so the item clamps to the last
+// track. (Seen on github.com, where a definite line met a smaller
+// template.)
+func TestGridColumnBeyondExplicitGridClamps(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="display:grid;grid-template-columns:100px 100px 100px;width:300px">`+
+		`<div style="grid-column:5"><p style="margin:0">Clamp</p></div></div></body>`)
+	pos := textPos(pages[0])
+	if got := pos["Clamp"][0]; got != 150 {
+		t.Errorf("clamped item x = %v, want 150 (third track)", got)
+	}
+}

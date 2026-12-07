@@ -37,6 +37,67 @@ func parseGridColumns(v string) (GridColumns, bool) {
 	return GridColumns{Repeat: mode, Min: length}, true
 }
 
+// GridLine is a parsed grid-column or grid-row value. Start and End
+// are 1-based line numbers (negative counts back from the far edge
+// of the explicit grid); 0 means that side is automatic. Span is the
+// number of tracks the item covers when the value names one, as in
+// "span 3" or "2 / span 3"; 0 means the value does not say, and the
+// layout derives it from Start and End or defaults to 1.
+type GridLine struct {
+	Start int
+	End   int
+	Span  int
+}
+
+// ParseGridLine parses a grid-column or grid-row value: "auto", "3",
+// "span 3", "2 / 5", "2 / span 3", "span 3 / 5", "auto / span 12" and
+// the like. Named lines (idents) are not supported and make the
+// value invalid, so the property is dropped and placement falls back
+// to automatic, as it did before grid-column was parsed at all.
+func ParseGridLine(value string) (GridLine, bool) {
+	var gl GridLine
+	parts := strings.Split(value, "/")
+	if len(parts) > 2 {
+		return gl, false
+	}
+	side := func(s string) (line, span int, ok bool) {
+		s = strings.TrimSpace(s)
+		if s == "auto" {
+			return 0, 0, true
+		}
+		if rest, found := strings.CutPrefix(s, "span "); found {
+			n, err := strconv.Atoi(strings.TrimSpace(rest))
+			if err != nil || n < 1 {
+				return 0, 0, false
+			}
+			return 0, n, true
+		}
+		n, err := strconv.Atoi(s)
+		if err != nil || n == 0 {
+			return 0, 0, false
+		}
+		return n, 0, true
+	}
+	line, span, ok := side(parts[0])
+	if !ok {
+		return gl, false
+	}
+	gl.Start, gl.Span = line, span
+	if len(parts) == 2 {
+		line, span, ok = side(parts[1])
+		if !ok {
+			return gl, false
+		}
+		switch {
+		case line != 0:
+			gl.End = line
+		case span > 0:
+			gl.Span = span
+		}
+	}
+	return gl, true
+}
+
 // GridArea is a rectangular region in the explicit grid, with exclusive ends.
 type GridArea struct {
 	Row, Col, RowEnd, ColEnd int

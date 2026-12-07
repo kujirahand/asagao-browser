@@ -130,6 +130,10 @@ func TestSupportedSamples(t *testing.T) {
 			sample = `"icon label"`
 		case prop == "grid-area":
 			sample = "label"
+		case prop == "grid-column":
+			sample = "span 2"
+		case prop == "grid-row":
+			sample = "2"
 		case prop == "flex-basis":
 			sample = "auto"
 		case prop == "page":

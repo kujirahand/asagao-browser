@@ -105,6 +105,8 @@ var supported = func() map[string]valueCheck {
 		"display":               oneOf("none", "block", "inline", "list-item", "table", "table-row", "table-cell", "table-row-group", "table-caption", "flex", "inline-flex", "grid"),
 		"grid-template":         func(v string) bool { _, ok := parseNamedGrid(v); return ok },
 		"grid-area":             validGridArea,
+		"grid-column":           func(v string) bool { _, ok := ParseGridLine(v); return ok },
+		"grid-row":              func(v string) bool { _, ok := ParseGridLine(v); return ok },
 		"grid-template-areas":   func(v string) bool { _, ok := parseGridAreas(v); return ok },
 		"grid-template-columns": func(v string) bool { _, ok := parseGridColumns(v); return ok || len(parseGridTracks(v)) > 0 },
 		"clip":                  func(v string) bool { return v == "auto" || isEmptyClipRect(v) },

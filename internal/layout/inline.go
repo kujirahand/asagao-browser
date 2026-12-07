@@ -1498,6 +1498,15 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 		}
 		return 0, 0
 	}
+	// A named grid's intrinsic size is the sum of its column
+	// contributions, not the widest child: the generic walk below
+	// takes the maximum over the children, which drops every column
+	// but one and measures a grid nested in a flex item too narrow
+	// (Issue #441: Primer's button content is a three-column grid,
+	// and its icon column vanished from the button's basis).
+	if st.Display == "grid" && st.NamedGrid != nil && len(st.NamedGrid.Columns) > 0 {
+		return l.namedGridWidths(n, st, cw)
+	}
 	sum := st.Display == "table-row" || isFlexDisplay(st.Display)
 	var run []*dom.Node
 	add := func(a, b float64) {
@@ -1571,6 +1580,127 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 			mn, mx = mn+g*float64(count-1), mx+g*float64(count-1)
 		}
 	}
+	return mn, mx
+}
+
+// namedGridWidths returns the min- and max-content widths of a named
+// grid container: the sum over its columns of each column's largest
+// item contribution, plus the column gaps. Track contributions follow
+// namedGridContent's sizing: a min-content track contributes the
+// item's min-content width to both sizes, an auto or max-content
+// track contributes min-content to the minimum and max-content to
+// the maximum, and a flex track (including minmax(0, ...)) has a
+// zero minimum but contributes the item's max-content width to the
+// maximum, since an intrinsic size sizes flexible tracks to their
+// content. An item spanning several columns contributes to their
+// sum, its deficit shared equally between the columns it crosses.
+// Placement is gridItemAreas, shared with the layout pass.
+func (l *layouter) namedGridWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx float64) {
+	grid := st.NamedGrid
+	columns := len(grid.Columns)
+	var items []*flexItem
+	var run []*dom.Node
+	flush := func() {
+		if len(run) == 0 {
+			return
+		}
+		if !l.isWhitespaceRun(run) {
+			var segs []seg
+			for _, c := range run {
+				l.collect(c, &segs)
+			}
+			a, b := l.inlineWidths(segs, cw)
+			items = append(items, &flexItem{st: st, minW: a, maxW: b})
+		}
+		run = nil
+	}
+	for _, c := range l.styles.LayoutChildren(n) {
+		if c.IsText() {
+			run = append(run, c)
+			continue
+		}
+		cs := l.styles.Style(c)
+		if cs.Display == "none" || cs.Position == "absolute" || cs.Position == "fixed" {
+			continue
+		}
+		flush()
+		bm := l.boxMetrics(cs, cw)
+		a, b := l.contentWidths(c, cs, cw)
+		if cs.Width != nil && !cs.Width.HasPercent() {
+			if w, ok := l.cssWidth(cs, bm, cw); ok {
+				a, b = w, w
+			}
+		}
+		items = append(items, &flexItem{node: c, st: cs, bm: bm, minW: a, maxW: b})
+	}
+	flush()
+	areas := gridItemAreas(items, grid)
+
+	minimums := make([]float64, columns)
+	widths := make([]float64, columns)
+	for i, track := range grid.Columns {
+		if !track.Size.HasPercent() {
+			w := max(track.Size.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, cw), 0)
+			minimums[i], widths[i] = w, w
+		}
+	}
+	for i, it := range items {
+		area := areas[i]
+		if area.ColEnd-area.Col != 1 || area.Col < 0 || area.Col >= columns {
+			continue
+		}
+		extra := it.bm.hExtra() + it.bm.m[css.Left] + it.bm.m[css.Right]
+		track := grid.Columns[area.Col]
+		switch {
+		case track.MinContent:
+			minimums[area.Col] = max(minimums[area.Col], it.minW+extra)
+			widths[area.Col] = max(widths[area.Col], it.minW+extra)
+		case track.Auto || track.MaxContent:
+			minimums[area.Col] = max(minimums[area.Col], it.minW+extra)
+			widths[area.Col] = max(widths[area.Col], it.maxW+extra)
+		case track.Flex || track.ZeroMin:
+			// The minimum stays the track's resolved size (zero
+			// unless a definite minimum was parsed); the maximum
+			// sizes the track to its content.
+			widths[area.Col] = max(widths[area.Col], it.maxW+extra)
+		}
+	}
+	// An item spanning several columns contributes to their sum:
+	// any deficit against the columns it crosses is shared equally
+	// between them. Without this, a grid whose only item spans the
+	// full width (the Primer brand grid's shape) measured zero.
+	var gap float64
+	if columns > 1 && !st.ColumnGap.HasPercent() {
+		gap = max(st.ColumnGap.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, cw), 0)
+	}
+	for i, it := range items {
+		area := areas[i]
+		if area.ColEnd-area.Col <= 1 || area.Col < 0 || area.Col >= columns {
+			continue
+		}
+		end := min(area.ColEnd, columns)
+		extra := it.bm.hExtra() + it.bm.m[css.Left] + it.bm.m[css.Right]
+		spread := func(dst []float64, want float64) {
+			have := gap * float64(end-area.Col-1)
+			for c := area.Col; c < end; c++ {
+				have += dst[c]
+			}
+			if want > have {
+				add := (want - have) / float64(end-area.Col)
+				for c := area.Col; c < end; c++ {
+					dst[c] += add
+				}
+			}
+		}
+		spread(widths, it.maxW+extra)
+		spread(minimums, it.minW+extra)
+	}
+	for i := range widths {
+		mn += minimums[i]
+		mx += widths[i]
+	}
+	mn += gap * float64(columns-1)
+	mx += gap * float64(columns-1)
 	return mn, mx
 }
 

@@ -138,11 +138,13 @@ type Style struct {
 	gridAreas        *NamedGrid
 	gridTracks       []GridTrack
 	GridArea         string
-	FlexDirection    string // row, row-reverse, column or column-reverse
-	FlexWrap         string // nowrap, wrap or wrap-reverse
-	JustifyContent   string // flex-start, flex-end, center, space-between, space-around or space-evenly
-	AlignItems       string // stretch, flex-start, flex-end, center or baseline
-	AlignSelf        string // auto, stretch, flex-start, flex-end, center or baseline
+	GridColumn       GridLine // grid-column placement of a grid item
+	GridRow          GridLine // grid-row placement of a grid item
+	FlexDirection    string   // row, row-reverse, column or column-reverse
+	FlexWrap         string   // nowrap, wrap or wrap-reverse
+	JustifyContent   string   // flex-start, flex-end, center, space-between, space-around or space-evenly
+	AlignItems       string   // stretch, flex-start, flex-end, center or baseline
+	AlignSelf        string   // auto, stretch, flex-start, flex-end, center or baseline
 	FlexGrow         float64
 	FlexShrink       float64
 	FlexBasis        *Length
@@ -577,6 +579,14 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 	case "grid-area":
 		if validGridArea(val) {
 			s.GridArea = strings.TrimSpace(val)
+		}
+	case "grid-column":
+		if line, ok := ParseGridLine(lv); ok {
+			s.GridColumn = line
+		}
+	case "grid-row":
+		if line, ok := ParseGridLine(lv); ok {
+			s.GridRow = line
 		}
 	case "grid-template-columns":
 		if columns, ok := parseGridColumns(lv); ok {
@@ -1179,6 +1189,10 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.gridAreas = src.gridAreas
 	case "grid-area":
 		s.GridArea = src.GridArea
+	case "grid-column":
+		s.GridColumn = src.GridColumn
+	case "grid-row":
+		s.GridRow = src.GridRow
 	case "clip":
 		s.EmptyClip = src.EmptyClip
 	case "clip-path":

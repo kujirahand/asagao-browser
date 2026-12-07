@@ -64,39 +64,165 @@ func (l *layouter) gridContent(n *dom.Node, st *css.Style, x, y, cw, height floa
 	return y
 }
 
-func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, colGap, rowGap float64) float64 {
-	grid := st.NamedGrid
+// resolveGridAxis turns a parsed grid-column or grid-row value into
+// a starting cell and a span within an explicit grid of tracks
+// tracks. definite reports whether the value names the starting
+// line; a definite end line combined with a span implies the start.
+// Implicit columns are not created, so a column start beyond the
+// explicit grid clamps to its last track (clampToGrid); rows grow
+// without bound and only resolve negative lines against tracks.
+func resolveGridAxis(gl css.GridLine, tracks int, clampToGrid bool) (start, span int, definite bool) {
+	span = gl.Span
+	line := gl.Start
+	if line == 0 && gl.End != 0 && span > 0 {
+		line = gl.End - span
+	}
+	if line != 0 {
+		cell := line - 1
+		if line < 0 {
+			cell = tracks + 1 + line
+		}
+		cell = max(cell, 0)
+		if clampToGrid {
+			cell = min(cell, max(tracks-1, 0))
+		}
+		if span == 0 && gl.End != 0 {
+			end := gl.End - 1
+			if gl.End < 0 {
+				end = tracks + 1 + gl.End
+			}
+			span = end - cell
+		}
+		if span < 1 {
+			span = 1
+		}
+		return cell, span, true
+	}
+	if span < 1 {
+		span = 1
+	}
+	return 0, span, false
+}
+
+// gridItemAreas assigns every item its cell rectangle in a named
+// grid: named grid-area items first, then items whose row is
+// definite, then the rest in row-major order from a shared cursor
+// (sparse packing). An item's grid-column / grid-row span is honored
+// (Issue #441: Primer's brand grid is repeat(12, minmax(0, 1fr)) and
+// its single column child spans all twelve tracks; placing it in
+// the first track alone squeezed the whole hero into one twelfth of
+// the page). Spans are clamped to the explicit columns; rows grow
+// without bound.
+func gridItemAreas(items []*flexItem, grid *css.NamedGrid) []css.GridArea {
 	columns := len(grid.Columns)
-	rows := grid.Rows
 	areas := make([]css.GridArea, len(items))
-	occupied := make([]bool, rows*columns)
+	if columns == 0 {
+		return areas
+	}
+	occupied := map[int]bool{}
+	mark := func(a css.GridArea) {
+		for r := a.Row; r < a.RowEnd; r++ {
+			for c := a.Col; c < a.ColEnd && c < columns; c++ {
+				occupied[r*columns+c] = true
+			}
+		}
+	}
+	fits := func(row, col, rspan, cspan int) bool {
+		if col < 0 || col+cspan > columns {
+			return false
+		}
+		for r := row; r < row+rspan; r++ {
+			for c := col; c < col+cspan; c++ {
+				if occupied[r*columns+c] {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	placed := make([]bool, len(items))
 	for i, it := range items {
 		if it.node == nil {
 			continue
 		}
-		area, ok := grid.Areas[it.st.GridArea]
-		if !ok {
-			continue
-		}
-		areas[i] = area
-		for row := area.Row; row < area.RowEnd; row++ {
-			for col := area.Col; col < area.ColEnd; col++ {
-				occupied[row*columns+col] = true
-			}
+		if area, ok := grid.Areas[it.st.GridArea]; ok {
+			areas[i], placed[i] = area, true
+			mark(area)
 		}
 	}
-	cursor := 0
-	for i, area := range areas {
-		if area.RowEnd > 0 {
+	axes := func(it *flexItem) (col, cspan int, colDef bool, row, rspan int, rowDef bool) {
+		if it.node == nil {
+			return 0, 1, false, 0, 1, false
+		}
+		col, cspan, colDef = resolveGridAxis(it.st.GridColumn, columns, true)
+		row, rspan, rowDef = resolveGridAxis(it.st.GridRow, grid.Rows, false)
+		cspan = min(cspan, columns)
+		if colDef {
+			// A span running past the last track is cut there;
+			// otherwise no row could ever fit the item and the
+			// placement scan below would not terminate.
+			cspan = min(cspan, columns-col)
+		}
+		return
+	}
+	// Items locked to a row go before the cursor pass, as in CSS.
+	for i, it := range items {
+		if placed[i] {
 			continue
 		}
-		for cursor < len(occupied) && occupied[cursor] {
-			cursor++
+		col, cspan, colDef, row, rspan, rowDef := axes(it)
+		if !rowDef {
+			continue
 		}
-		row, col := cursor/columns, cursor%columns
-		areas[i] = css.GridArea{Row: row, Col: col, RowEnd: row + 1, ColEnd: col + 1}
-		rows = max(rows, row+1)
-		cursor++
+		if !colDef {
+			col = 0
+			for !fits(row, col, rspan, cspan) && col+cspan < columns {
+				col++
+			}
+		}
+		areas[i] = css.GridArea{Row: row, Col: col, RowEnd: row + rspan, ColEnd: col + cspan}
+		placed[i] = true
+		mark(areas[i])
+	}
+	cursor := 0
+	for i, it := range items {
+		if placed[i] {
+			continue
+		}
+		col, cspan, colDef, _, rspan, _ := axes(it)
+		cell := cursor
+		for {
+			row, at := cell/columns, cell%columns
+			if colDef {
+				at = col
+				if fits(row, at, rspan, cspan) {
+					cell = row*columns + at
+					break
+				}
+				cell = (row + 1) * columns
+				continue
+			}
+			if at+cspan <= columns && fits(row, at, rspan, cspan) {
+				break
+			}
+			cell++
+		}
+		row, at := cell/columns, cell%columns
+		areas[i] = css.GridArea{Row: row, Col: at, RowEnd: row + rspan, ColEnd: at + cspan}
+		placed[i] = true
+		mark(areas[i])
+		cursor = cell + cspan
+	}
+	return areas
+}
+
+func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, colGap, rowGap float64) float64 {
+	grid := st.NamedGrid
+	columns := len(grid.Columns)
+	rows := grid.Rows
+	areas := gridItemAreas(items, grid)
+	for _, area := range areas {
+		rows = max(rows, area.RowEnd)
 	}
 
 	widths := make([]float64, columns)
