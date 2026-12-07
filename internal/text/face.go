@@ -30,15 +30,25 @@ type Segment struct {
 	Points []Point
 }
 
+// measureKey identifies one cached Measure result.
+type measureKey struct {
+	size float64
+	s    string
+}
+
+// maxMeasureCache bounds the Measure cache; it is cleared when full.
+const maxMeasureCache = 8192
+
 type advEntry struct {
 	w  float64
 	ok bool
 }
 
-// Face is a single font face. It is safe for concurrent use.
+// Face is a single font face. It is safe for concurrent use. Faces are
+// created by newFace, which initializes the caches.
 type Face struct {
 	sf        *sfnt.Font
-	mu        sync.Mutex // guards buf and adv
+	mu        sync.Mutex // guards buf, adv, gid and measure
 	buf       sfnt.Buffer
 	upem      float64
 	ppem      fixed.Int26_6 // ppem == upem, so 26.6 values are font units * 64
@@ -47,11 +57,13 @@ type Face struct {
 	lineAsc   float64       // line-box ascent in font units (OS/2 typo when usable)
 	lineDsc   float64       // line-box descent in font units, positive
 	adv       map[uint16]advEntry
-	family    string // typographic family name, "" if the font has none
-	bold      bool   // subfamily says Bold, or OS/2 fsSelection has the bold bit
-	subfamily string // lower-cased subfamily name, e.g. "regular", "bold oblique"
-	path      string // file the face was loaded from, "" if parsed from memory
-	index     int    // face number within a collection, 0 for single-face fonts
+	gid       map[rune]uint16        // rune -> glyph id cache
+	measure   map[measureKey]float64 // bounded string-width cache
+	family    string                 // typographic family name, "" if the font has none
+	bold      bool                   // subfamily says Bold, or OS/2 fsSelection has the bold bit
+	subfamily string                 // lower-cased subfamily name, e.g. "regular", "bold oblique"
+	path      string                 // file the face was loaded from, "" if parsed from memory
+	index     int                    // face number within a collection, 0 for single-face fonts
 }
 
 // newFace wraps sf. data and off locate the face's table directory (off is
@@ -66,6 +78,9 @@ func newFace(sf *sfnt.Font, data []byte, off int) *Face {
 		upem: upem,
 		ppem: fixed.Int26_6(int(upem) << 6),
 		adv:  make(map[uint16]advEntry),
+
+		gid:     make(map[rune]uint16),
+		measure: make(map[measureKey]float64),
 	}
 	if m, err := sf.Metrics(&f.buf, f.ppem, font.HintingNone); err == nil && m.Ascent > 0 {
 		f.ascent = float64(m.Ascent) / 64
@@ -184,11 +199,20 @@ func (f *Face) LineDescent(size float64) float64 { return f.lineDsc / f.upem * s
 func (f *Face) GlyphID(r rune) uint16 {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	g, err := f.sf.GlyphIndex(&f.buf, r)
-	if err != nil {
-		return 0
+	return f.glyphIDLocked(r)
+}
+
+// glyphIDLocked is GlyphID for callers holding f.mu.
+func (f *Face) glyphIDLocked(r rune) uint16 {
+	if g, ok := f.gid[r]; ok {
+		return g
 	}
-	return uint16(g)
+	var id uint16
+	if g, err := f.sf.GlyphIndex(&f.buf, r); err == nil {
+		id = uint16(g)
+	}
+	f.gid[r] = id
+	return id
 }
 
 // GlyphAdvanceUnits returns the advance of a glyph in font units.
@@ -196,6 +220,11 @@ func (f *Face) GlyphID(r rune) uint16 {
 func (f *Face) GlyphAdvanceUnits(gid uint16) (w float64, ok bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	return f.glyphAdvanceUnitsLocked(gid)
+}
+
+// glyphAdvanceUnitsLocked is GlyphAdvanceUnits for callers holding f.mu.
+func (f *Face) glyphAdvanceUnitsLocked(gid uint16) (w float64, ok bool) {
 	if e, hit := f.adv[gid]; hit {
 		return e.w, e.ok
 	}
@@ -212,7 +241,9 @@ func (f *Face) GlyphAdvanceUnits(gid uint16) (w float64, ok bool) {
 // Advance returns the advance width of r in points at the given size.
 // Missing glyphs use the .notdef width, or size*0.5 if that is unavailable.
 func (f *Face) Advance(r rune, size float64) float64 {
-	w, ok := f.GlyphAdvanceUnits(f.GlyphID(r))
+	f.mu.Lock()
+	w, ok := f.glyphAdvanceUnitsLocked(f.glyphIDLocked(r))
+	f.mu.Unlock()
 	if !ok {
 		return size * 0.5
 	}
@@ -228,12 +259,41 @@ func (f *Face) RasterFace(size, scale float64) (font.Face, error) {
 	})
 }
 
+// maxMeasureCacheString bounds the strings the Measure cache keeps: a
+// longer string is unlikely to be measured again verbatim, and keeping it
+// could retain a whole document that a short substring belongs to.
+const maxMeasureCacheString = 128
+
 // Measure returns the width of s in points at the given size.
 func (f *Face) Measure(s string, size float64) float64 {
+	cacheable := len(s) <= maxMeasureCacheString
+	key := measureKey{size: size, s: s}
+	if cacheable {
+		f.mu.Lock()
+		w, ok := f.measure[key]
+		f.mu.Unlock()
+		if ok {
+			return w
+		}
+	}
+	// Sum the advances under one lock, with the same per-rune fallback as
+	// Advance (!ok contributes size*0.5).
+	f.mu.Lock()
 	var w float64
 	for _, r := range s {
-		w += f.Advance(r, size)
+		if aw, ok := f.glyphAdvanceUnitsLocked(f.glyphIDLocked(r)); ok {
+			w += aw / f.upem * size
+		} else {
+			w += size * 0.5
+		}
 	}
+	if cacheable {
+		if len(f.measure) >= maxMeasureCache {
+			clear(f.measure)
+		}
+		f.measure[key] = w
+	}
+	f.mu.Unlock()
 	return w
 }
 
