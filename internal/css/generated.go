@@ -32,7 +32,7 @@ func (c *Computed) GeneratedOrigin(n *dom.Node) *dom.Node {
 func isGeneratedPseudo(name string) bool { return name == "before" || name == "after" }
 
 // generatedRules strips the pseudo-element only from the compounds used
-// for matching; matchRules counts it again for the cascade.
+// for matching; the rule index counts it again for the cascade.
 func generatedRules(author []rule, name string) []rule {
 	var out []rule
 	for _, r := range author {
