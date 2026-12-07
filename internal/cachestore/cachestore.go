@@ -369,3 +369,18 @@ func stripHeaders(h http.Header) http.Header {
 	}
 	return out
 }
+
+// StoredForm returns e as a later Get would return it: the same URL,
+// status, body and timestamp, with Set-Cookie and hop-by-hop headers
+// stripped. Put stores exactly this form; in-memory layers in front of
+// the store use it so a replay from memory cannot leak headers the
+// disk copy would not have kept.
+func StoredForm(e *Entry) *Entry {
+	return &Entry{
+		URL:      e.URL,
+		Status:   e.Status,
+		Header:   stripHeaders(e.Header),
+		StoredAt: e.StoredAt,
+		Body:     e.Body,
+	}
+}
