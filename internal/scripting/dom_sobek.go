@@ -54,6 +54,16 @@ type docBinding struct {
 	// (mutation_sobek.go). It is the MutationObserver counterpart
 	// of scriptHook.
 	onMutate func(ev *mutationEvent)
+	// onCreate, when set by the session, is called with the root of a
+	// subtree made by createElement or cloneNode, so defined custom
+	// elements in it can be upgraded at once (customelements_sobek.go).
+	onCreate func(n *dom.Node)
+	// setHTMLElementHook sets what super() of a custom element class
+	// returns (see interfaceSet.setHTMLElementHook).
+	setHTMLElementHook func(h func(newTarget sobek.Value) sobek.Value)
+	// protoFor returns the stock prototype for n, used to undo an
+	// upgrade whose constructor failed.
+	protoFor func(n *dom.Node) *sobek.Object
 }
 
 // installDocument exposes doc to vm. decorate, if non-nil, is called once
@@ -530,7 +540,12 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 			return sobek.Null()
 		}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 		o.Set("cloneNode", func(deep sobek.Value) sobek.Value {
-			return wrap(cloneNode(n, deep != nil && !sobek.IsUndefined(deep) && deep.ToBoolean()))
+			c := cloneNode(n, deep != nil && !sobek.IsUndefined(deep) && deep.ToBoolean())
+			v := wrap(c)
+			if b.onCreate != nil {
+				b.onCreate(c)
+			}
+			return v
 		})
 		o.Set("removeChild", func(child sobek.Value) sobek.Value {
 			c := unwrap(child)
@@ -816,7 +831,12 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 	})
 
 	d.Set("createElement", func(tag string) sobek.Value {
-		return wrap(&dom.Node{Tag: strings.ToLower(tag), Attr: map[string]string{}})
+		n := &dom.Node{Tag: strings.ToLower(tag), Attr: map[string]string{}}
+		v := wrap(n)
+		if b.onCreate != nil {
+			b.onCreate(n)
+		}
+		return v
 	})
 	d.Set("createElementNS", func(namespace, name sobek.Value) sobek.Value {
 		tag := name.String()
@@ -928,6 +948,8 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 	g.Set("innerHeight", 768)
 	g.Set("devicePixelRatio", 1)
 	b.root, b.wrap, b.doc = root, wrap, d
+	b.setHTMLElementHook = ifaces.setHTMLElementHook
+	b.protoFor = ifaces.protoFor
 	b.nodeOf = func(v sobek.Value) *dom.Node {
 		if o, ok := v.(*sobek.Object); ok {
 			return nodes[o]

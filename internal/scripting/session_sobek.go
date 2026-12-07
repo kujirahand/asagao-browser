@@ -339,6 +339,7 @@ func (s *sobekSession) install() {
 	s.installMessageChannel()
 	s.installWindowPostMessage()
 	s.installMutationObserver()
+	s.installCustomElements()
 	s.installIntersectionObserver()
 	s.installModules()
 
