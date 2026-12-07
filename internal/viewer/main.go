@@ -485,7 +485,7 @@ func Run(args []string, kiosk bool) error {
 		w := new(app.Window)
 		w.Option(app.Title(first.loc), app.Size(unit.Dp(900), unit.Dp(700)))
 		runErr := run(w, first, storage, kiosk)
-		reportMissingGlyphs(os.Stderr, renderer.MissingGlyphs())
+		reportMissingGlyphs(os.Stderr, renderer.MissingGlyphRunes())
 		if runErr != nil {
 			fmt.Fprintln(os.Stderr, runErr)
 			os.Exit(1)
@@ -498,13 +498,27 @@ func Run(args []string, kiosk bool) error {
 
 // reportMissingGlyphs prints one notice to w when the session showed
 // characters the fonts could not draw (missing glyphs, shown as
-// tofu). It runs once, after the window has closed, so it never
-// disturbs browsing, and it does not change the exit code (Issue #434).
-func reportMissingGlyphs(w io.Writer, missing bool) {
-	if !missing {
+// tofu), naming the distinct characters involved. It runs once,
+// after the window has closed, so it never disturbs browsing, and
+// it does not change the exit code (Issue #434, #491).
+func reportMissingGlyphs(w io.Writer, runes []rune) {
+	if len(runes) == 0 {
 		return
 	}
-	fmt.Fprintln(w, "asagao: some characters could not be displayed and were shown as tofu (the font has no glyph for them)")
+	const maxListed = 10
+	shown := runes
+	if len(shown) > maxListed {
+		shown = shown[:maxListed]
+	}
+	parts := make([]string, len(shown))
+	for i, r := range shown {
+		parts[i] = fmt.Sprintf("U+%04X %q", r, r)
+	}
+	notice := "asagao: some characters could not be displayed and were shown as tofu (the font has no glyph for them): " + strings.Join(parts, ", ")
+	if rest := len(runes) - len(shown); rest > 0 {
+		notice += fmt.Sprintf(", ... and %d more", rest)
+	}
+	fmt.Fprintln(w, notice)
 }
 
 // scriptNavReq is a navigation requested by a page script.
