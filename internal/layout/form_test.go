@@ -385,3 +385,33 @@ func TestButtonColors(t *testing.T) {
 		t.Errorf("submit text = %+v, want black", items)
 	}
 }
+
+// A control inside a positioned, z-indexed ancestor must paint above that
+// ancestor's background (Issue #502).
+func TestButtonFacePaintsAbovePositionedAncestorBackground(t *testing.T) {
+	pages := run(t, `<div style="position:absolute;z-index:15;left:0;top:0;width:300px;height:100px;background-color:#ff0000">
+<button style="background-color:#0000ff;color:#fff">Submit</button></div>`)
+	items := pages[0].Items
+	bg := rectIndex(items, 1, 0, 0)
+	face := rectIndex(items, 0, 0, 1)
+	if bg < 0 || face < 0 {
+		t.Fatalf("rects not found: ancestor=%d face=%d", bg, face)
+	}
+	if face < bg {
+		t.Errorf("button face (index %d) is painted before ancestor background (index %d)", face, bg)
+	}
+}
+
+func TestProgressBarPaintsAbovePositionedAncestorBackground(t *testing.T) {
+	pages := run(t, `<div style="position:absolute;z-index:15;left:0;top:0;width:300px;height:100px;background-color:#ff0000">
+<progress value="50" max="100"></progress></div>`)
+	items := pages[0].Items
+	bg := rectIndex(items, 1, 0, 0)
+	bar := rectIndex(items, progressColor.R, progressColor.G, progressColor.B)
+	if bg < 0 || bar < 0 {
+		t.Fatalf("rects not found: ancestor=%d bar=%d", bg, bar)
+	}
+	if bar < bg {
+		t.Errorf("progress bar (index %d) is painted before ancestor background (index %d)", bar, bg)
+	}
+}

@@ -308,13 +308,13 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 	w, h := c.w, c.h
 	frame := func(fill *css.Color) {
 		if fill != nil {
-			l.emit(prim{kind: pFill, x: x, y: y, w: w, h: h, color: *fill})
+			l.emit(prim{kind: pFill, x: x, y: y, w: w, h: h, color: *fill, from: c.node})
 		}
 		bw := ctrlBorderWidth
-		l.emit(prim{kind: pHLine, x: x, y: y + bw/2, w: w, lw: bw, color: ctrlBorderColor})
-		l.emit(prim{kind: pHLine, x: x, y: y + h - bw/2, w: w, lw: bw, color: ctrlBorderColor})
-		l.emit(prim{kind: pVLine, x: x + bw/2, y: y, h: h, lw: bw, color: ctrlBorderColor})
-		l.emit(prim{kind: pVLine, x: x + w - bw/2, y: y, h: h, lw: bw, color: ctrlBorderColor})
+		l.emit(prim{kind: pHLine, x: x, y: y + bw/2, w: w, lw: bw, color: ctrlBorderColor, from: c.node})
+		l.emit(prim{kind: pHLine, x: x, y: y + h - bw/2, w: w, lw: bw, color: ctrlBorderColor, from: c.node})
+		l.emit(prim{kind: pVLine, x: x + bw/2, y: y, h: h, lw: bw, color: ctrlBorderColor, from: c.node})
+		l.emit(prim{kind: pVLine, x: x + w - bw/2, y: y, h: h, lw: bw, color: ctrlBorderColor, from: c.node})
 	}
 	textColor := st.Color
 	if c.hint {
@@ -361,7 +361,7 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 			fw = (w - 2) * 0.4
 		}
 		if fw > 0 && h > 2 {
-			l.emit(prim{kind: pFill, x: x + 1, y: y + 1, w: fw, h: h - 2, color: bar})
+			l.emit(prim{kind: pFill, x: x + 1, y: y + 1, w: fw, h: h - 2, color: bar, from: c.node})
 		}
 	case ctrlRange:
 		// No frame, so the element's own background shows through.
@@ -372,15 +372,15 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 		cx := x + d/2 + c.frac*math.Max(0, w-d)
 		r := [4]float64{2, 2, 2, 2}
 		ty := y + h/2 - 2
-		l.emit(prim{kind: pFill, x: x, y: ty, w: w, h: 4, color: gaugeTrackColor, rx: r, ry: r})
+		l.emit(prim{kind: pFill, x: x, y: ty, w: w, h: 4, color: gaugeTrackColor, rx: r, ry: r, from: c.node})
 		if fw := math.Min(w, cx-x); fw > 0 {
-			l.emit(prim{kind: pFill, x: x, y: ty, w: fw, h: 4, color: progressColor, rx: r, ry: r})
+			l.emit(prim{kind: pFill, x: x, y: ty, w: fw, h: 4, color: progressColor, rx: r, ry: r, from: c.node})
 		}
 		for i, col := range []css.Color{ctrlBorderColor, ctrlWhite} {
 			dd := d - 2*float64(i)
 			rr := dd / 2
 			rad := [4]float64{rr, rr, rr, rr}
-			l.emit(prim{kind: pFill, x: cx - rr, y: y + h/2 - rr, w: dd, h: dd, color: col, rx: rad, ry: rad})
+			l.emit(prim{kind: pFill, x: cx - rr, y: y + h/2 - rr, w: dd, h: dd, color: col, rx: rad, ry: rad, from: c.node})
 		}
 	case ctrlText:
 		frame(&ctrlWhite)
@@ -394,7 +394,7 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 		if w >= arrowW && h >= 6 {
 			for i, aw := range []float64{8, 6, 4} {
 				ay := y + h/2 - 2 + float64(i)*1.5
-				l.emit(prim{kind: pHLine, x: x + w - 10 - aw/2, y: ay, w: aw, lw: 1, color: ctrlDarkColor})
+				l.emit(prim{kind: pHLine, x: x + w - 10 - aw/2, y: ay, w: aw, lw: 1, color: ctrlDarkColor, from: c.node})
 			}
 		}
 	case ctrlTextarea:
@@ -425,7 +425,7 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 		r := w / 2
 		l.emit(prim{kind: pRoundStroke, x: x + ctrlBorderWidth/2, y: y + ctrlBorderWidth/2,
 			w: max(0, w-ctrlBorderWidth), h: max(0, h-ctrlBorderWidth), lw: ctrlBorderWidth, color: ctrlBorderColor,
-			rx: [4]float64{r, r, r, r}, ry: [4]float64{r, r, r, r}})
+			rx: [4]float64{r, r, r, r}, ry: [4]float64{r, r, r, r}, from: c.node})
 		if ir := r / 2; c.checked && ir > 0 && h >= 2*ir {
 			l.emit(prim{kind: pFill, x: x + r - ir, y: y + h/2 - ir, w: 2 * ir, h: 2 * ir, color: ctrlDarkColor,
 				rx: [4]float64{ir, ir, ir, ir}, ry: [4]float64{ir, ir, ir, ir}, node: c.node})
