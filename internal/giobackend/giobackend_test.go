@@ -199,9 +199,7 @@ func TestPageDrawLazyBands(t *testing.T) {
 func TestPageDrawClipCulling(t *testing.T) {
 	b := &builder{
 		glyphs:   map[glyphKey][]text.Segment{},
-		images:   map[string]paint.ImageOp{},
 		emojiOps: map[*text.EmojiGlyph]paint.ImageOp{},
-		svgSrc:   map[string]svgSource{},
 	}
 	page := &Page{
 		Width:   600,

@@ -154,7 +154,7 @@ func (p *Page) DrawPinned(ops *op.Ops, scrollY, viewH float64, below bool) {
 		if yMin, yMax, ok := itemYRange(shifted); ok && (yMax < viewTop || yMin > viewBottom) {
 			continue
 		}
-		p.builder.itemInBand(ops, shifted, viewTop, viewBottom, &clips)
+		p.builder.itemInBand(ops, shifted, viewTop, viewBottom, &clips, nil)
 	}
 	for len(clips) > 0 && clipDepth > 0 {
 		s := clips[len(clips)-1]

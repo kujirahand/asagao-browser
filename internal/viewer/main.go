@@ -433,6 +433,16 @@ func Run(args []string, kiosk bool) error {
 		fmt.Fprintf(os.Stderr, "font configuration: %v\n", err)
 	}
 
+	// Decode images asynchronously off the frame loop (Issue #495 stage B).
+	// When a decode finishes, invalidating the window schedules a frame so
+	// pollDecodedImages / RefreshDecodedImages can re-record affected bands.
+	renderer.SetAsyncImages(true)
+	renderer.SetImageDecodeNotify(func() {
+		if winRef != nil {
+			winRef.Invalidate()
+		}
+	})
+
 	// The configured User-Agent (Issue #393) applies to page loads and
 	// to script sessions. A broken configuration is reported and the
 	// default User-Agent is used. Both targets are set even when the
@@ -1439,6 +1449,8 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 			// 遅延画像: 着いた分を反映し、表示範囲に近づいた分を取得する (Issue #358)。
 			st.pollLazyResults()
 			st.startDueLazy(st.scroll.Position, winW, viewH)
+			// 非同期デコード済み画像の反映と先読み (Issue #495 段階B)。
+			st.pollDecodedImages(winW, viewH)
 			doc := st.page.doc
 			if doc == nil {
 				// 最初のページがまだ無いタブ（読み込み中か、読み込みに
