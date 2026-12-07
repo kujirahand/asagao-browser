@@ -15,8 +15,8 @@ them.
 | Location | Page | How to open it | Source |
 | --- | --- | --- | --- |
 | `asagao:start` | Start page | Run `asagao` with no arguments; type it in the address bar | `internal/viewer/start_page.go` |
-| `asagao:bookmarks` | Bookmarks management page | The ≡ menu's "Bookmarks"; a link on the start page; type it in the address bar | `internal/viewer/bookmarks_page.go` |
-| `asagao:history` | Browsing history list | The ≡ menu's History → "Show History"; a link on the start page; type it in the address bar | `internal/viewer/history_page.go` |
+| `asagao:bookmarks` | Bookmarks management page | The ≡ menu's "Bookmarks"; type it in the address bar | `internal/viewer/bookmarks_page.go` |
+| `asagao:history` | Browsing history list | The ≡ menu's History → "Show History"; type it in the address bar | `internal/viewer/history_page.go` |
 
 ### `asagao:start`
 
@@ -28,9 +28,7 @@ Asagao Browser illustration) is embedded in the binary and written
 as a local file beside the page. Below the logo is a search box: a
 plain GET form to DuckDuckGo's HTML search
 (`https://html.duckduckgo.com/html/`), so nothing is sent anywhere
-until the user submits it. Under the search box, a list of links
-points to `asagao:bookmarks`, `asagao:history` and a sample page
-(`https://example.com/`). It also has a "Sites that work in Asagao"
+until the user submits it. It also has a "Sites that work in Asagao"
 section linking to sites confirmed to display well: Wikipedia in
 Japanese and English, and the developer's sites kujirahand.com, its
 rhyme-search tool and nadesi.com (Issue #410). Its text, including
