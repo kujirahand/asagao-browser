@@ -123,3 +123,15 @@ func TestOriginShorthandAndInvalidVar(t *testing.T) {
 		t.Errorf("invalid var() fallback origin = (%+v, %q, %v), want body line 1", orig, prop, ok)
 	}
 }
+
+// A later valid declaration clears the invalid-at-computed-value-time mark
+// left by an earlier failing one: the computed value is the valid
+// declaration's, not the unset value.
+func TestInvalidVarThenValidDeclaration(t *testing.T) {
+	doc, cs := compute(t, `<style>p { color: var(--nope); color: green }</style><body><p>x</p></body>`)
+	p := find(doc.Body, "p")
+	green, _ := ParseColor("green")
+	if got := cs.Style(p).Color; got != green {
+		t.Errorf("color = %v, want green %v", got, green)
+	}
+}

@@ -1,6 +1,8 @@
 package css
 
 import (
+	"cmp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -119,22 +121,21 @@ func (ix *ruleIndex) match(n *dom.Node) []matched {
 }
 
 func sortMatched(out []matched) {
-	sort.SliceStable(out, func(i, j int) bool {
-		x, y := out[i], out[j]
+	slices.SortStableFunc(out, func(x, y matched) int {
 		// A later layer beats an earlier one, and unlayered rules beat
 		// every layer, whatever the specificity (normal declarations).
 		if x.layer != y.layer {
-			return x.layer < y.layer
+			return cmp.Compare(x.layer, y.layer)
 		}
 		if x.a != y.a {
-			return x.a < y.a
+			return cmp.Compare(x.a, y.a)
 		}
 		if x.b != y.b {
-			return x.b < y.b
+			return cmp.Compare(x.b, y.b)
 		}
 		if x.c != y.c {
-			return x.c < y.c
+			return cmp.Compare(x.c, y.c)
 		}
-		return x.order < y.order
+		return cmp.Compare(x.order, y.order)
 	})
 }
