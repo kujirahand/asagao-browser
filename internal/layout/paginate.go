@@ -3,6 +3,7 @@ package layout
 import (
 	"github.com/kujirahand/asagao-browser/internal/css"
 	"sort"
+	"strconv"
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
 )
@@ -29,13 +30,53 @@ func (l *layouter) srcOf(n *dom.Node) *ItemSource {
 	}
 	var s *ItemSource
 	if el != nil {
-		s = &ItemSource{Line: n.Line, Tag: el.Tag, ID: el.Attr["id"], Path: dom.NodePath(el)}
+		s = &ItemSource{Line: n.Line, Tag: el.Tag, ID: el.Attr["id"], Path: l.nodePath(el)}
 	}
 	if l.srcs == nil {
 		l.srcs = map[*dom.Node]*ItemSource{}
 	}
 	l.srcs[n] = s
 	return s
+}
+
+// nodePath returns dom.NodePath(el) for an element node, memoized. A miss
+// fills the paths of all element children of el's parent in one pass, so a
+// flat parent costs O(children) in total instead of per call.
+func (l *layouter) nodePath(el *dom.Node) string {
+	if p, ok := l.paths[el]; ok {
+		return p
+	}
+	if l.paths == nil {
+		l.paths = map[*dom.Node]string{}
+	}
+	parent := el.Parent
+	if parent == nil || parent.IsText() || parent.Tag == "" {
+		p := dom.NodePath(el)
+		l.paths[el] = p
+		return p
+	}
+	parentPath := l.nodePath(parent)
+	counts := map[string]int{}
+	for _, c := range parent.Children {
+		if c.IsText() {
+			continue
+		}
+		counts[c.Tag]++
+		switch c.Tag {
+		case "html", "head", "body":
+			l.paths[c] = parentPath + "/" + c.Tag
+		default:
+			l.paths[c] = parentPath + "/" + c.Tag + "[" + strconv.Itoa(counts[c.Tag]) + "]"
+		}
+	}
+	if p, ok := l.paths[el]; ok {
+		return p
+	}
+	// el is not among its parent's children (an inconsistent tree):
+	// defer to NodePath rather than returning "" or rescanning per call.
+	p := dom.NodePath(el)
+	l.paths[el] = p
+	return p
 }
 
 // paginate chooses page start positions in flow space and maps every
