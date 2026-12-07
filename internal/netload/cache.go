@@ -33,7 +33,37 @@ const (
 type cacheTransport struct {
 	base  http.RoundTripper
 	store *cachestore.Store
+	mem   *memCache
 	now   func() time.Time
+}
+
+// getEntry reads an entry from the memory layer, falling back to the
+// disk store and admitting a disk hit into memory.
+func (t *cacheTransport) getEntry(key string) (*cachestore.Entry, bool) {
+	if e, ok := t.mem.get(key); ok {
+		return e, true
+	}
+	e, ok := t.store.Get(key)
+	if ok {
+		t.mem.put(key, e)
+	}
+	return e, ok
+}
+
+// putEntry stores an entry in both layers. The memory layer holds
+// the stored form (Set-Cookie and hop-by-hop headers stripped), so a
+// replay from memory is identical to one from disk.
+func (t *cacheTransport) putEntry(key string, e *cachestore.Entry) {
+	if err := t.store.Put(key, e); err != nil {
+		return
+	}
+	t.mem.put(key, cachestore.StoredForm(e))
+}
+
+// deleteEntry drops an entry from both layers.
+func (t *cacheTransport) deleteEntry(key string) {
+	t.store.Delete(key)
+	t.mem.delete(key)
 }
 
 // DefaultCacheDir returns the default cache directory: the value of
@@ -84,7 +114,7 @@ func newCacheTransport(base http.RoundTripper, store *cachestore.Store) *cacheTr
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	return &cacheTransport{base: base, store: store, now: time.Now}
+	return &cacheTransport{base: base, store: store, mem: newMemCache(), now: time.Now}
 }
 
 func cacheKey(u *url.URL) string {
@@ -107,7 +137,7 @@ func (t *cacheTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	key := cacheKey(req.URL)
 	ae := req.Header.Get("Accept-Encoding")
 
-	cached, ok := t.store.Get(key)
+	cached, ok := t.getEntry(key)
 	if ok && !t.varyMatches(cached, ae) {
 		cached, ok = nil, false
 	}
@@ -162,11 +192,11 @@ func (t *cacheTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		// The stored status (normally 200) is replayed, so a revalidated
 		// 301 stays a redirect.
 		if httpcache.Storable(http.MethodGet, req.Header, merged, cached.Status) && httpcache.VaryStorable(merged) {
-			_ = t.store.Put(key, &cachestore.Entry{
+			t.putEntry(key, &cachestore.Entry{
 				URL: key, Status: cached.Status, Header: merged, StoredAt: t.now(), Body: cached.Body,
 			})
 		} else {
-			t.store.Delete(key)
+			t.deleteEntry(key)
 		}
 		return replay(req, cached, cached.Status, merged), nil
 	}
@@ -199,7 +229,7 @@ func (t *cacheTransport) roundTripOther(req *http.Request) (*http.Response, erro
 	if resp.StatusCode < 200 || resp.StatusCode >= 400 {
 		return resp, nil
 	}
-	t.store.Delete(cacheKey(req.URL))
+	t.deleteEntry(cacheKey(req.URL))
 	for _, name := range []string{"Location", "Content-Location"} {
 		v := resp.Header.Get(name)
 		if v == "" {
@@ -209,7 +239,7 @@ func (t *cacheTransport) roundTripOther(req *http.Request) (*http.Response, erro
 		if err != nil || u.Scheme != req.URL.Scheme || u.Host != req.URL.Host {
 			continue
 		}
-		t.store.Delete(cacheKey(u))
+		t.deleteEntry(cacheKey(u))
 	}
 	return resp, nil
 }
@@ -249,7 +279,7 @@ func (t *cacheTransport) maybeStore(req *http.Request, resp *http.Response, key,
 		want: resp.ContentLength,
 		commit: func(body []byte) {
 			entry.Body = body
-			_ = t.store.Put(key, entry)
+			t.putEntry(key, entry)
 		},
 	}
 	return resp

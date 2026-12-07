@@ -441,3 +441,67 @@ func TestCacheMaxStaleRespectsMustRevalidate(t *testing.T) {
 	e.do("GET", "/p", "Cache-Control", "max-stale")
 	e.wantHits(2)
 }
+
+// The memory layer serves a fresh entry even after the disk copy is
+// gone, without touching the network.
+func TestCacheMemoryLayerServesAfterDiskDelete(t *testing.T) {
+	e := newCacheEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "max-age=60")
+		io.WriteString(w, "mem")
+	})
+	_, body := e.do("GET", "/p")
+	if body != "mem" {
+		t.Fatalf("body = %q, want mem", body)
+	}
+	e.wantHits(1)
+	e.store.Delete(e.srv.URL + "/p")
+	_, body = e.do("GET", "/p")
+	if body != "mem" {
+		t.Fatalf("body = %q, want mem (memory layer)", body)
+	}
+	e.wantHits(1)
+}
+
+// A POST invalidation drops the memory copy as well as the disk copy.
+func TestCacheMemoryLayerInvalidatedByPost(t *testing.T) {
+	e := newCacheEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "max-age=60")
+		io.WriteString(w, "v")
+	})
+	e.do("GET", "/p")
+	e.wantHits(1)
+	e.do("POST", "/p")
+	e.do("GET", "/p")
+	e.wantHits(3) // POST + refetch
+}
+
+// BenchmarkCacheFreshHit measures repeated GETs of a fresh cached
+// entry (the memory layer's home ground: same-session repeat loads).
+func BenchmarkCacheFreshHit(b *testing.B) {
+	e := &cacheEnv{t: &testing.T{}, clock: time.Now()}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Date", e.clock.UTC().Format(http.TimeFormat))
+		w.Header().Set("Cache-Control", "max-age=60")
+		io.WriteString(w, "bench body")
+	}))
+	b.Cleanup(srv.Close)
+	store, err := cachestore.Open(b.TempDir(), 0)
+	if err != nil {
+		b.Fatal(err)
+	}
+	ct := newCacheTransport(&http.Transport{}, store)
+	ct.now = func() time.Time { return e.clock }
+	e.srv = srv
+	e.store = store
+	e.client = &http.Client{Transport: ct}
+	if _, body := e.do("GET", "/p"); body != "bench body" {
+		b.Fatalf("warmup body = %q", body)
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		resp, body := e.do("GET", "/p")
+		if resp.StatusCode != 200 || body != "bench body" {
+			b.Fatalf("status %d body %q", resp.StatusCode, body)
+		}
+	}
+}
