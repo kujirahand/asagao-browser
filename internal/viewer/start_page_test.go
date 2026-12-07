@@ -4,6 +4,7 @@ package viewer
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -37,10 +38,21 @@ func TestStartPage(t *testing.T) {
 		`href="https://kujirahand.com"`,
 		`href="https://kujirahand.com/rhyme-search/"`,
 		`href="https://nadesi.com"`,
+		`<img class="logo" src="logo.jpg"`,
+		`method="get"`,
+		`action="https://html.duckduckgo.com/html/"`,
+		`<input type="text" name="q"`,
 	} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("start page does not contain %q", want)
 		}
+	}
+	logo, err := os.ReadFile(filepath.Join(filepath.Dir(path), startLogoFile))
+	if err != nil {
+		t.Fatalf("logo not written beside the page: %v", err)
+	}
+	if len(logo) == 0 {
+		t.Errorf("logo file is empty")
 	}
 
 	lp := loadLocation(startPageLoc, "", -1)
