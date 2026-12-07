@@ -199,7 +199,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 			continue
 		}
 		firstFace := len(st.fontFaces)
-		rules, pg := parseSheetState(stripComments(sh.Text), w, &opts.Media, 1, st, parseCtx{})
+		rules, pg := parseSheetCached(sh.Text, w, &opts.Media, st)
 		for j := firstFace; j < len(st.fontFaces); j++ {
 			st.fontFaces[j].BaseDir = sh.BaseDir
 		}
