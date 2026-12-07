@@ -70,6 +70,8 @@ The argument can be a local HTML file or an http/https URL. If the first argumen
 go build -tags asagao_js -o bin/asagao ./cmd/asagao
 ```
 
+Add `-verbose` to `asagao render` or `asagao query` to print debug information (fetches, JavaScript console messages, a summary) to stderr. Errors and warnings are colored (red / yellow) only when stderr is a terminal; `NO_COLOR` or `TERM=dumb` turns the color off, and piped output is never colored.
+
 See the [command guide](docs/command.md) for render examples, browser automation, and how the browser works.
 
 ## License

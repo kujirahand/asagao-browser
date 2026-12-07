@@ -12,6 +12,7 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/cli/htmlcmd"
 	"github.com/kujirahand/asagao-browser/internal/cli/mdcmd"
 	"github.com/kujirahand/asagao-browser/internal/cli/rendercmd"
+	"github.com/kujirahand/asagao-browser/internal/clog"
 )
 
 // pipeline is the implementation "asagao render" hands the command line to.
@@ -209,7 +210,7 @@ func renderPipeline(args []string) (renderPlan, error) {
 func runRender(args []string, stdout, stderr io.Writer) int {
 	plan, err := renderPipeline(args)
 	if err != nil {
-		fmt.Fprintf(stderr, "asagao render: %v\n", err)
+		clog.NewAuto(stderr).Errorf("asagao render: %v\n", err)
 		return exitUsage
 	}
 	switch plan.pipe {

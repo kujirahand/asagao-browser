@@ -75,6 +75,8 @@ go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@lates
 go build -tags asagao_js -o bin/asagao ./cmd/asagao
 ```
 
+`asagao render` と `asagao query` に `-verbose` を付けると、デバッグ情報（取得状況、JavaScript のコンソールメッセージ、まとめ）を標準エラーに出します。エラーと警告は、標準エラーが端末のときだけ色付き（赤／黄）になります。`NO_COLOR` や `TERM=dumb` で色を無効にでき、パイプへの出力に色は付きません。
+
 描画の使用例、ブラウザの自動操作、仕組みについては [コマンドガイド](docs/command-ja.md) を参照してください。
 
 ## ライセンス

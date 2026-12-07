@@ -22,6 +22,7 @@ import (
 	html2pdf "github.com/kujirahand/asagao-browser"
 	"github.com/kujirahand/asagao-browser/internal/appconfig"
 	"github.com/kujirahand/asagao-browser/internal/cliio"
+	"github.com/kujirahand/asagao-browser/internal/clog"
 	"github.com/kujirahand/asagao-browser/internal/fontcfg"
 	"github.com/kujirahand/asagao-browser/internal/giobackend"
 	"github.com/kujirahand/asagao-browser/internal/netload"
@@ -364,10 +365,10 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			if err == nil {
 				cleanup = nd.Cleanup
 				for _, f := range nd.Failed {
-					fmt.Fprintf(stderr, "RESOURCE FAILED %s\n", f)
+					clog.NewAuto(stderr).Errorf("RESOURCE FAILED %s\n", f)
 				}
 				for _, s := range nd.Skipped {
-					fmt.Fprintf(stderr, "RESOURCE SKIPPED %s\n", s)
+					clog.NewAuto(stderr).Warnf("RESOURCE SKIPPED %s\n", s)
 				}
 				if filepath.Base(nd.Path) != "index.html" {
 					err = fmt.Errorf("URL did not return an HTML document: %s", job.Input)
