@@ -130,6 +130,7 @@ func (p *Page) DrawPinned(ops *op.Ops, scrollY, viewH float64, below bool) {
 		return subset[i].pin.Seq < subset[j].pin.Seq
 	})
 	clipDepth := 0
+	var clips []clip.Stack // this drawing's own clip stack
 	for _, pi := range subset {
 		it, pin := pi.it, pi.pin
 		dx, dy := pin.Offset(scrollY, viewH)
@@ -138,26 +139,26 @@ func (p *Page) DrawPinned(ops *op.Ops, scrollY, viewH float64, below bool) {
 			if ci.End {
 				if clipDepth > 0 {
 					clipDepth--
-					if n := len(p.builder.clips); n > 0 {
-						p.builder.clips[n-1].Pop()
-						p.builder.clips = p.builder.clips[:n-1]
+					if n := len(clips); n > 0 {
+						clips[n-1].Pop()
+						clips = clips[:n-1]
 					}
 				}
 				continue
 			}
 			r := clip.Rect{Min: image.Pt(int(ci.X), int(ci.Y)), Max: image.Pt(int(ci.X+ci.W+0.5), int(ci.Y+ci.H+0.5))}
-			p.builder.clips = append(p.builder.clips, r.Push(ops))
+			clips = append(clips, r.Push(ops))
 			clipDepth++
 			continue
 		}
 		if yMin, yMax, ok := itemYRange(shifted); ok && (yMax < viewTop || yMin > viewBottom) {
 			continue
 		}
-		p.builder.itemInBand(ops, shifted, viewTop, viewBottom)
+		p.builder.itemInBand(ops, shifted, viewTop, viewBottom, &clips)
 	}
-	for len(p.builder.clips) > 0 && clipDepth > 0 {
-		s := p.builder.clips[len(p.builder.clips)-1]
-		p.builder.clips = p.builder.clips[:len(p.builder.clips)-1]
+	for len(clips) > 0 && clipDepth > 0 {
+		s := clips[len(clips)-1]
+		clips = clips[:len(clips)-1]
 		s.Pop()
 		clipDepth--
 	}

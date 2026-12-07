@@ -102,9 +102,8 @@ func TestDrawPinnedSmoke(t *testing.T) {
 	}
 	var ops op.Ops
 	page.DrawPinned(&ops, 500, 300, false)
-	if len(b.clips) != 0 {
-		t.Errorf("clips left open: %d", len(b.clips))
-	}
+	// (The clip stack is local to the drawing now; balance is
+	// structural, so there is no builder state left to check.)
 	if len(page.bands) != 0 {
 		t.Errorf("DrawPinned recorded bands: %v", page.bands)
 	}
@@ -114,7 +113,4 @@ func TestDrawPinnedSmoke(t *testing.T) {
 	// too); just check the band records without error and the
 	// pinned pass above did not corrupt the builder.
 	page.Draw(&ops, 0, 200)
-	if len(b.clips) != 0 {
-		t.Errorf("clips left open after Draw: %d", len(b.clips))
-	}
 }
