@@ -20,6 +20,9 @@ type interfaceSet struct {
 	element  *sobek.Object            // Element.prototype
 	htmlElem *sobek.Object            // HTMLElement.prototype (fallback)
 	document *sobek.Object            // HTMLDocument.prototype
+	// setHTMLElementHook installs what `new HTMLElement()` (via
+	// super() of a custom element class) returns.
+	setHTMLElementHook func(h func(newTarget sobek.Value) sobek.Value)
 }
 
 // tagInterfaces maps tag names to their DOM interface names. Tags
@@ -75,6 +78,33 @@ func installInterfaces(vm *sobek.Runtime) *interfaceSet {
 	set.node = mk("Node", nil)
 	set.element = mk("Element", set.node)
 	set.htmlElem = mk("HTMLElement", set.element)
+	// HTMLElement is constructible only for custom elements (Issue
+	// #462): `class X extends HTMLElement` reaches it through super().
+	// The hook, installed by installCustomElements, returns the element
+	// object under construction; without a hook, or when called without
+	// new, it throws like the other interface constructors.
+	htmlCtor, err := vm.RunString(`(function() {
+		var hook;
+		function HTMLElement() {
+			if (!hook || !new.target) throw new TypeError('Illegal constructor');
+			return hook(new.target);
+		}
+		return [HTMLElement, function(h) { hook = h; }];
+	})()`)
+	if err != nil {
+		panic(err)
+	}
+	pair := htmlCtor.(*sobek.Object)
+	ctorObj := pair.Get("0").(*sobek.Object)
+	setter, _ := sobek.AssertFunction(pair.Get("1"))
+	ctorObj.Set("prototype", set.htmlElem)
+	set.htmlElem.Set("constructor", ctorObj)
+	vm.Set("HTMLElement", ctorObj)
+	set.setHTMLElementHook = func(h func(newTarget sobek.Value) sobek.Value) {
+		_, _ = setter(sobek.Undefined(), vm.ToValue(func(call sobek.FunctionCall) sobek.Value {
+			return h(call.Argument(0))
+		}))
+	}
 	docProto := mk("Document", set.node)
 	set.document = mk("HTMLDocument", docProto)
 	seen := map[string]*sobek.Object{}
