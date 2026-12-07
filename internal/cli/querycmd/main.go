@@ -199,7 +199,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	if c.verbose {
 		lg.Debugf("elapsed: %s\n", time.Since(start).Round(time.Millisecond))
 	}
-	fmt.Fprintf(stderr, "asagao query: %d match(es) for %q\n", rep.Count, c.selector)
+	lg.Infof("asagao query: %d match(es) for %q\n", rep.Count, c.selector)
 	if rep.Count == 0 {
 		return exitNoMatch
 	}
@@ -410,17 +410,7 @@ func query(c *config, matcher *css.Matcher, stderr io.Writer) (*report, error) {
 	}
 
 	// JavaScript console output: errors always, everything else with -verbose.
-	onLog := func(level, text string) {
-		switch {
-		case level == "error":
-			lg.Errorf("console.error: %s\n", text)
-		case !c.verbose:
-		case level == "warn":
-			lg.Warnf("console.warn: %s\n", text)
-		default:
-			lg.Debugf("console.%s: %s\n", level, text)
-		}
-	}
+	onLog := clog.JSConsoleHandler(lg, c.verbose)
 	parsed, err := giobackend.ParseFileAtWithJSLog(htmlPath, pageURL, c.runJS, onLog)
 	if err != nil {
 		return nil, err

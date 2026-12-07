@@ -303,7 +303,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 	if c.verbose {
 		defer func() {
-			lg.Debugf("warnings: %d\n", len(warnings))
+			lg.Debugf("settle warnings: %d\n", len(warnings))
 			for _, w := range warnings {
 				lg.Debugf("  %s\n", w)
 			}
@@ -342,17 +342,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 
 	// JavaScript console output: errors always, everything else with -verbose.
-	onLog := func(level, text string) {
-		switch {
-		case level == "error":
-			lg.Errorf("console.error: %s\n", text)
-		case !c.verbose:
-		case level == "warn":
-			lg.Warnf("console.warn: %s\n", text)
-		default:
-			lg.Debugf("console.%s: %s\n", level, text)
-		}
-	}
+	onLog := clog.JSConsoleHandler(lg, c.verbose)
 	parsed, err := giobackend.ParseFileAtWithJSLog(htmlPath, pageURL, c.runJS, onLog)
 	if err != nil {
 		return err
@@ -377,7 +367,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 			waitSettle(parsed.Session.JobsDone, c.timeout, c.settle, warn)
 		}
 		if has {
-			fmt.Fprintf(stderr, "SCRIPT RESULT %s\n", last)
+			lg.Infof("SCRIPT RESULT %s\n", last)
 		}
 	}
 

@@ -4,7 +4,9 @@
 //
 // Color is only for people: it is on when the destination is a terminal
 // (an *os.File that is a character device) and neither NO_COLOR is set
-// nor TERM is "dumb". Written to a pipe, a file or a buffer, the output is
+// nor TERM is "dumb". On Windows the console must also accept ANSI escape
+// sequences: color is used only when virtual terminal processing is on or
+// could be switched on. Written to a pipe, a file or a buffer, the output is
 // byte-for-byte what fmt.Fprintf would have written.
 package clog
 
@@ -12,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"sync"
 )
 
@@ -41,11 +44,19 @@ func ColorEnabled(w io.Writer) bool {
 	if err != nil {
 		return false
 	}
-	return fi.Mode()&os.ModeCharDevice != 0
+	if fi.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	return terminalSupportsANSI(f)
 }
+
+// terminalSupportsANSI is the OS-specific part of ColorEnabled for a
+// character device. It is a variable so tests can replace it.
+var terminalSupportsANSI = osTerminalSupportsANSI
 
 // Logger writes leveled messages to one destination. Each message goes out
 // in a single Write call, and calls from several goroutines are serialized.
+// The zero value is not usable: create a Logger with New or NewAuto.
 type Logger struct {
 	w     io.Writer
 	color bool
@@ -87,22 +98,31 @@ func (l *Logger) write(code, format string, args []any) {
 	io.WriteString(l.w, s)
 }
 
-// paint wraps s in code and Reset. A trailing newline stays outside the
-// colored span so the terminal does not paint the line break.
+// paint wraps s in code and Reset. Trailing newlines stay outside the
+// colored span so the terminal does not paint the line breaks.
 func paint(code, s string) string {
-	body, nl := s, ""
-	if n := len(body); n > 0 && body[n-1] == '\n' {
-		body, nl = body[:n-1], "\n"
-	}
+	body := strings.TrimRight(s, "\n")
+	nl := s[len(body):]
 	if body == "" {
 		return s
 	}
 	return code + body + Reset + nl
 }
 
-// Errorf, Warnf, Infof and Debugf write to w with the color decided
-// automatically (see NewAuto), for one-off messages.
-func Errorf(w io.Writer, format string, args ...any) { NewAuto(w).Errorf(format, args...) }
-func Warnf(w io.Writer, format string, args ...any)  { NewAuto(w).Warnf(format, args...) }
-func Infof(w io.Writer, format string, args ...any)  { NewAuto(w).Infof(format, args...) }
-func Debugf(w io.Writer, format string, args ...any) { NewAuto(w).Debugf(format, args...) }
+// JSConsoleHandler returns the handler for JavaScript console messages
+// shared by the command line tools: console.error is always written in
+// red; with verbose, warn goes out in yellow and every other level in gray.
+// Each line reads "console.<level>: <text>".
+func JSConsoleHandler(lg *Logger, verbose bool) func(level, text string) {
+	return func(level, text string) {
+		switch {
+		case level == "error":
+			lg.Errorf("console.error: %s\n", text)
+		case !verbose:
+		case level == "warn":
+			lg.Warnf("console.warn: %s\n", text)
+		default:
+			lg.Debugf("console.%s: %s\n", level, text)
+		}
+	}
+}

@@ -49,7 +49,7 @@ func TestVerboseDebugOutput(t *testing.T) {
 		"output: -\n",
 		"fetch " + srv.URL + "/page.html: status 200, ",
 		"subresource " + srv.URL + "/missing.png failed: ",
-		"warnings: 0\n",
+		"settle warnings: 0\n",
 		"elapsed: ",
 	} {
 		if !strings.Contains(got, want) {

@@ -89,9 +89,13 @@ asagao render -script-file setup.js page.html   # ファイルからも指定で
 - `-verbose`（`asagao query` でも使えます）を付けると、デバッグ情報を標準
   エラーに出します。入力・形式・出力先、メイン文書（URL・ステータス・
   サイズ）と各サブリソース（成功・失敗）の取得、JavaScript のコンソール
-  メッセージすべて、警告、処理時間です（`asagao query` は入力と処理時間
-  を出します）。付けない場合は `console.error` のメッセージだけを
+  メッセージすべて、settle 警告、処理時間です。`asagao query` は入力、
+  取得ログ、JavaScript のコンソールメッセージ（全レベル）、処理時間を
+  出します。付けない場合は `console.error` のメッセージだけを
   `console.error: <テキスト>` の形で出します。
+- ページ分割の経路（PDF とページ分割の PNG/SVG）の `-verbose` はフォント
+  情報が中心で、取得のデバッグログを出すのは連続経路（`asagao render` の
+  png/svg/text/dom/json と `asagao query`）だけです。
 
 ### 色付きのコンソール出力
 
@@ -99,6 +103,8 @@ asagao render -script-file setup.js page.html   # ファイルからも指定で
 デバッグ行は灰色で表示し、端末で見分けやすくします。文言は変わりません。
 色が付くのは出力先が端末のときだけです。`NO_COLOR`（値は何でも可）や
 `TERM=dumb` で無効になり、パイプやファイルへの出力に色は付きません。
+Windows では、コンソールが ANSI エスケープシーケンスを受け付けるとき
+（仮想端末処理が有効、または有効にできたとき）だけ色が付きます。
 
 ページ分割の変換でも `-paged -format svg` で SVG を書き出せます
 （1 ページ 1 ファイルで `out-1.svg`、`out-2.svg`、…。1 ページだけなら

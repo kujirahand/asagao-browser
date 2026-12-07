@@ -306,7 +306,14 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 	var onLog func(string, string)
 	if runJS && scripting.New().Enabled() {
 		lp.consoleLogs = new(consoleLog)
-		onLog = lp.consoleLogs.add
+		add := lp.consoleLogs.add
+		lg := clog.NewAuto(os.Stderr)
+		onLog = func(level, text string) {
+			add(level, text)
+			if level == "error" {
+				lg.Errorf("console.error: %s\n", text)
+			}
+		}
 	}
 	parsed, err := giobackend.ParseFileAtWithStorage(path, pageURL, runJS, onLog, opt.storage)
 	if err != nil {

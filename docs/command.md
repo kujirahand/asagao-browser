@@ -91,9 +91,13 @@ asagao render -script-file setup.js page.html   # the same, from a file
 - `-verbose` (also accepted by `asagao query`) prints debug information to
   stderr: the input, format and output, the fetch of the main document
   (URL, status, size) and of each subresource (success or failure), every
-  JavaScript console message, the warnings and the elapsed time (`asagao
-  query` prints the input and the elapsed time). Without it only
+  JavaScript console message, the settle warnings and the elapsed time.
+  `asagao query` prints the input, the fetch log, every JavaScript console
+  message (all levels) and the elapsed time. Without it only
   `console.error` messages are shown, as `console.error: <text>`.
+- In the paged path (PDF and paged PNG/SVG), `-verbose` mainly prints font
+  information; the fetch debug log is printed only by the continuous path
+  (`asagao render` to png/svg/text/dom/json, and `asagao query`).
 
 ### Colored console output
 
@@ -101,7 +105,9 @@ Errors are printed in red, warnings (`warning:`, `RESOURCE SKIPPED`) in
 yellow and `-verbose` debug lines in gray, so they stand out in a terminal.
 The wording does not change. Color is used only when the output is a
 terminal: `NO_COLOR` (set to any value) or `TERM=dumb` turns it off, and
-output to a pipe or a file is never colored.
+output to a pipe or a file is never colored. On Windows, color is used only
+when the console accepts ANSI escape sequences (virtual terminal processing
+is on or can be switched on).
 
 The paged converter can also write SVG with `-paged -format svg` (one
 file per page, `out-1.svg`, `out-2.svg`, ...; a single page is

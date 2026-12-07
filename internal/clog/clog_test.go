@@ -96,3 +96,53 @@ func TestColorEnabledTerminal(t *testing.T) {
 		t.Error("NO_COLOR must disable color")
 	}
 }
+
+func TestPaintMultipleTrailingNewlines(t *testing.T) {
+	var buf bytes.Buffer
+	New(&buf, true).Errorf("msg\n\n")
+	if got := buf.String(); got != "\x1b[31mmsg\x1b[0m\n\n" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestColorEnabledOSSupport(t *testing.T) {
+	tty, err := os.OpenFile("/dev/null", os.O_WRONLY, 0)
+	if err != nil {
+		t.Skip("no character device available")
+	}
+	defer tty.Close()
+	orig := terminalSupportsANSI
+	defer func() { terminalSupportsANSI = orig }()
+	t.Setenv("TERM", "xterm")
+	t.Setenv("NO_COLOR", "")
+	os.Unsetenv("NO_COLOR")
+
+	terminalSupportsANSI = func(*os.File) bool { return false }
+	if ColorEnabled(tty) {
+		t.Error("a console without ANSI support must not get color")
+	}
+	terminalSupportsANSI = func(*os.File) bool { return true }
+	if !ColorEnabled(tty) {
+		t.Error("a console with ANSI support should get color")
+	}
+	t.Setenv("NO_COLOR", "1")
+	if ColorEnabled(tty) {
+		t.Error("NO_COLOR must win over OS support")
+	}
+}
+
+func TestJSConsoleHandler(t *testing.T) {
+	var quiet, loud bytes.Buffer
+	q := JSConsoleHandler(New(&quiet, false), false)
+	l := JSConsoleHandler(New(&loud, false), true)
+	for _, lv := range []string{"log", "warn", "error"} {
+		q(lv, "m-"+lv)
+		l(lv, "m-"+lv)
+	}
+	if quiet.String() != "console.error: m-error\n" {
+		t.Errorf("quiet: %q", quiet.String())
+	}
+	if loud.String() != "console.log: m-log\nconsole.warn: m-warn\nconsole.error: m-error\n" {
+		t.Errorf("loud: %q", loud.String())
+	}
+}
