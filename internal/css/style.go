@@ -3,6 +3,7 @@ package css
 import (
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // RootFontSize is the root font size in points (16px).
@@ -1090,7 +1091,28 @@ func (s *Style) setFlex(lv string) {
 // expandProp maps a written property to the longhand properties it
 // sets, for invalid-at-computed-value-time tracking: a shorthand whose
 // var() substitution fails unsets every longhand it would have set.
+//
+// The result is memoized per property name and shared between callers:
+// it must not be mutated.
 func expandProp(prop string) []string {
+	if v, ok := expandPropCache.Load(prop); ok {
+		return v.([]string)
+	}
+	out := expandPropUncached(prop)
+	// Cache only real expansions. The identity result for an ordinary
+	// longhand (or an unknown or custom property name, which a page can
+	// invent without bound) is not stored, so the cache keys stay within
+	// the fixed shorthand and logical property vocabulary.
+	if len(out) != 1 || out[0] != prop {
+		expandPropCache.Store(prop, out)
+	}
+	return out
+}
+
+// expandPropCache maps a property name to its expandProp result.
+var expandPropCache sync.Map
+
+func expandPropUncached(prop string) []string {
 	sides := []string{"top", "right", "bottom", "left"}
 	switch prop {
 	case "margin", "padding":
@@ -1146,7 +1168,7 @@ func expandProp(prop string) []string {
 	if names, ok := logicalProps(prop); ok {
 		var out []string
 		for _, n := range names {
-			out = append(out, expandProp(n)...)
+			out = append(out, expandPropUncached(n)...)
 		}
 		return out
 	}

@@ -264,7 +264,14 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 				checkDecl(d, w)
 			}
 		}
-		ds := cascadeBlock(nil, uaMatches, cascadeUA, false)
+		declTotal := len(inlineDecls)
+		for _, m := range uaMatches {
+			declTotal += len(m.decls)
+		}
+		for _, m := range authorMatches {
+			declTotal += len(m.decls)
+		}
+		ds := cascadeBlock(make([]cascadeDecl, 0, 2*declTotal), uaMatches, cascadeUA, false)
 		uaNormal := len(ds)
 		ds = cascadeBlock(ds, authorMatches, cascadeAuthor, false)
 		ds = inlineBlock(ds, inlineDecls, false)
@@ -277,7 +284,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		// computed-value time", so the property falls to its unset
 		// value (inherited or initial) instead of keeping an earlier
 		// declaration. A later successful declaration clears the mark.
-		invalid := map[string]bool{}
+		var invalid map[string]bool
 		var nodeOrigins map[string]DeclOrigin
 		// uaSnap is the style after the user-agent origin; `revert` in
 		// the author and inline origins returns to it.
@@ -376,7 +383,14 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 					if skip[lh] {
 						continue
 					}
-					invalid[lh] = !value.valid
+					if !value.valid {
+						if invalid == nil {
+							invalid = map[string]bool{}
+						}
+						invalid[lh] = true
+					} else if invalid != nil {
+						delete(invalid, lh)
+					}
 					if value.valid {
 						nodeOrigins[lh] = d.origin
 					} else {
