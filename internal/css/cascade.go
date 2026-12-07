@@ -1,7 +1,6 @@
 package css
 
 import (
-	"sort"
 	"strings"
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
@@ -124,8 +123,12 @@ type matched struct {
 	ua             bool
 }
 
+// uaIndex is the rule index of uaRules, built once.
+var uaIndex = newRuleIndex(uaRules)
+
 // matchRules returns the declaration blocks of rules matching n, sorted by
-// specificity and then source order.
+// specificity and then source order. It scans every rule; the cascade uses
+// a ruleIndex, and tests compare the two.
 func matchRules(rules []rule, n *dom.Node) []matched {
 	var out []matched
 	for i, r := range rules {
@@ -151,24 +154,7 @@ func matchRules(rules []rule, n *dom.Node) []matched {
 			}
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		x, y := out[i], out[j]
-		// A later layer beats an earlier one, and unlayered rules beat
-		// every layer, whatever the specificity (normal declarations).
-		if x.layer != y.layer {
-			return x.layer < y.layer
-		}
-		if x.a != y.a {
-			return x.a < y.a
-		}
-		if x.b != y.b {
-			return x.b < y.b
-		}
-		if x.c != y.c {
-			return x.c < y.c
-		}
-		return x.order < y.order
-	})
+	sortMatched(out)
 	return out
 }
 
@@ -221,7 +207,10 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 	c.FontFaces = st.fontFaces
 	c.NamedPages = st.namedPages
 	selection := selectionRules(author)
-	beforeRules, afterRules := generatedRules(author, "before"), generatedRules(author, "after")
+	authorIndex := newRuleIndex(author)
+	selectionIndex := newRuleIndex(selection)
+	beforeIndex := newRuleIndex(generatedRules(author, "before"))
+	afterIndex := newRuleIndex(generatedRules(author, "after"))
 	root := defaultStyle()
 	root.vp = c.viewport
 	root.finish()
@@ -266,7 +255,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		}
 		var uaMatches []matched
 		if owner == nil {
-			uaMatches = matchRules(uaRules, n)
+			uaMatches = uaIndex.match(n)
 		}
 		var inlineDecls []decl
 		if inline, ok := n.Attr["style"]; ok {
@@ -483,7 +472,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		}
 		s.resolveCurrentColor(parent.Color)
 		if len(selection) > 0 && owner == nil {
-			s.Selection = computeSelection(selection, n, s, parent.Selection)
+			s.Selection = computeSelection(selectionIndex, n, s, parent.Selection)
 		}
 		s.finish()
 		c.styles[n] = s
@@ -492,8 +481,8 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		}
 		return s
 	}
-	makePseudo := func(n *dom.Node, parent *Style, name string, rules []rule) *dom.Node {
-		matches := matchRules(rules, n)
+	makePseudo := func(n *dom.Node, parent *Style, name string, ix *ruleIndex) *dom.Node {
+		matches := ix.match(n)
 		if len(matches) == 0 {
 			return nil
 		}
@@ -521,9 +510,9 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 			styleNode(n, nil, parent, nil)
 			return
 		}
-		s := styleNode(n, nil, parent, matchRules(author, n))
+		s := styleNode(n, nil, parent, authorIndex.match(n))
 		if s.Display != "none" && allowsGeneratedChildren(n) {
-			before, after := makePseudo(n, s, "before", beforeRules), makePseudo(n, s, "after", afterRules)
+			before, after := makePseudo(n, s, "before", beforeIndex), makePseudo(n, s, "after", afterIndex)
 			if before != nil || after != nil {
 				children := make([]*dom.Node, 0, len(n.Children)+2)
 				if before != nil {
