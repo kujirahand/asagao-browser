@@ -356,6 +356,9 @@ func (s *sobekSession) queueMutationDelivery(ob *mutationObserver) {
 		// thresholds; re-evaluate IntersectionObservers at the
 		// same checkpoint (Issue #374).
 		s.evaluateIntersectionObservers()
+		// The same changes can resize elements; re-evaluate
+		// ResizeObservers too (Issue #492).
+		s.evaluateResizeObservers()
 		// Transient registrations end with this delivery: records
 		// queued by the callback itself stay queued, but no new
 		// changes to the removed nodes are observed.

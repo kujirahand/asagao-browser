@@ -115,6 +115,8 @@ type sobekSession struct {
 	mutProto     *sobek.Object
 	ioObservers  []*intersectionObserver
 	ioProto      *sobek.Object
+	roObservers  []*resizeObserver
+	roProto      *sobek.Object
 	signals      map[*sobek.Object]*abortSignalState
 	sigProto     *sobek.Object
 	formDatas    map[*sobek.Object]*formDataState
@@ -341,6 +343,7 @@ func (s *sobekSession) install() {
 	s.installMutationObserver()
 	s.installCustomElements()
 	s.installIntersectionObserver()
+	s.installResizeObserver()
 	s.installModules()
 
 	vm.Set("setTimeout", func(call sobek.FunctionCall) sobek.Value {
@@ -593,7 +596,15 @@ func (s *sobekSession) fireDue() {
 // Queued microtasks are drained at the end of the job (a microtask
 // checkpoint), inside the job's time budget.
 func (s *sobekSession) runJob(fn func()) {
-	s.runGuarded(s.timeLimit, func() { fn(); s.drainMicrotasks() })
+	s.runGuarded(s.timeLimit, func() {
+		fn()
+		// ResizeObserver re-evaluation does not depend on a
+		// MutationObserver being registered: every job end is a
+		// checkpoint, and its deliveries drain below (Issue #492,
+		// Sol review).
+		s.evaluateResizeObservers()
+		s.drainMicrotasks()
+	})
 	s.jobDirty = true
 	s.finishJob()
 }
@@ -952,6 +963,7 @@ func (s *sobekSession) setViewport(w, h float64) {
 		s.viewW, s.viewH = w, h
 		s.applyViewport()
 		s.evaluateIntersectionObservers()
+		s.evaluateResizeObservers()
 		if s.initialRan {
 			s.runJob(func() {
 				s.fireWindowEvent("resize", nil)
