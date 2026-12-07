@@ -276,24 +276,22 @@ func (f *Face) Measure(s string, size float64) float64 {
 			return w
 		}
 	}
-	// Sum the advances under one lock, with the same per-rune fallback as
-	// Advance (!ok contributes size*0.5).
-	f.mu.Lock()
+	// Sum Advance per rune, exactly as the uncached implementation did:
+	// folding the sum into one locked loop changes the floating-point
+	// result in the last ulp on arm64 (FMA fusion), which the cache
+	// consistency test rejects.
 	var w float64
 	for _, r := range s {
-		if aw, ok := f.glyphAdvanceUnitsLocked(f.glyphIDLocked(r)); ok {
-			w += aw / f.upem * size
-		} else {
-			w += size * 0.5
-		}
+		w += f.Advance(r, size)
 	}
 	if cacheable {
+		f.mu.Lock()
 		if len(f.measure) >= maxMeasureCache {
 			clear(f.measure)
 		}
 		f.measure[key] = w
+		f.mu.Unlock()
 	}
-	f.mu.Unlock()
 	return w
 }
 
