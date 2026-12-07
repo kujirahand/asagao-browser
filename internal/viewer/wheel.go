@@ -44,6 +44,12 @@ const (
 	// wheelEpsilon is how far (in px) a delta may be from a whole
 	// number of notches and still count as wheel input.
 	wheelEpsilon = 0.01
+	// wheelAccelMax is the largest multiplier applied to a continuous
+	// delta. The multiplier rises linearly from 1 (at rest) to
+	// wheelAccelMax as the delta grows to one notch unit, and stays
+	// there for larger deltas (a flick, or events coalesced over a
+	// long frame), so there is no jump at any threshold.
+	wheelAccelMax = 3
 )
 
 // scaleScrollDelta converts a scroll delta d (px) into the distance to scroll.
@@ -51,8 +57,25 @@ const (
 // pointer.Event.Scroll values reach the viewer in px (the scrollbar's
 // poll in scrollbar.go adds them to the px scroll offset as-is); one
 // notch is wheelUnitDp * pxPerDp px. A delta that is a whole number of
-// notches is treated as a wheel and rescaled to wheelNotchDp per notch;
-// any other delta (a trackpad's continuous movement) is returned as is.
+// notches is treated as a wheel and rescaled to wheelNotchDp per notch.
+//
+// Any other delta is a continuous one (a trackpad, or a high-resolution
+// wheel). The first version of this fix passed those through at 1:1,
+// which turned out to be the whole story on macOS: measured on a
+// Retina Mac (pxPerDp = 2) scrolling the Issue #469 page with the
+// built-in trackpad, 437 of 514 wheel events were not notch multiples
+// and moved the page 1:1, so after minutes of scrolling the page had
+// only covered about a third of its 127,543px height — the original
+// symptom, back again. (On X11 the same fix had verified fine, because
+// X11 only ever delivers whole notches.) Continuous deltas therefore
+// get scroll acceleration by magnitude: the multiplier rises
+// smoothly from 1 for tiny precision movements to wheelAccelMax for
+// a full notch unit or more, like the acceleration other browsers
+// apply to wheel and trackpad input. (Exact notch multiples are the
+// one deliberate exception: a discrete wheel always reports them, so
+// they keep the full wheelNotchDp step even though a continuous
+// delta of the same size would only be accelerated wheelAccelMax
+// times.)
 func scaleScrollDelta(d, pxPerDp float32) float32 {
 	unit := wheelUnitDp * pxPerDp
 	if unit <= 0 {
@@ -60,10 +83,12 @@ func scaleScrollDelta(d, pxPerDp float32) float32 {
 	}
 	notches := float64(d / unit)
 	rounded := math.Round(notches)
-	if rounded == 0 || math.Abs(float64(d)-rounded*float64(unit)) > wheelEpsilon {
-		return d
+	if rounded != 0 && math.Abs(float64(d)-rounded*float64(unit)) <= wheelEpsilon {
+		return float32(rounded) * wheelNotchDp * pxPerDp
 	}
-	return float32(rounded) * wheelNotchDp * pxPerDp
+	ad := math.Abs(float64(d))
+	f := 1 + (wheelAccelMax-1)*math.Min(ad/float64(unit), 1)
+	return float32(float64(d) * f)
 }
 
 // wheelScroll handles the wheel over the whole page area. The zero
