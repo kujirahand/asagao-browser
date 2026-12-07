@@ -12,8 +12,8 @@ require (
 
 require (
 	gioui.org/shader v1.0.9 // indirect
-	github.com/dlclark/regexp2/v2 v2.11.0 // indirect
-	github.com/go-sourcemap/sourcemap v2.1.3+incompatible // indirect
+	github.com/dlclark/regexp2/v2 v2.13.2 // indirect
+	github.com/go-sourcemap/sourcemap v2.1.4+incompatible // indirect
 	github.com/go-text/typesetting v0.3.5 // indirect
 	github.com/godbus/dbus/v5 v5.2.2 // indirect
 	github.com/google/pprof v0.0.0-20230207041349-798e818bf904 // indirect
@@ -23,8 +23,8 @@ require (
 require (
 	gioui.org v0.0.0-20261130100621-140e82ce989e
 	github.com/coder/websocket v1.8.15
-	github.com/dop251/goja v0.0.0-20261127213540-516d13cfa287
 	github.com/evanw/esbuild v0.27.0
+	github.com/grafana/sobek v0.0.0-20261125131616-0e687e3d4abf
 	github.com/srwiley/oksvg v0.0.0-20261130192221-7226c6c68bde
 	github.com/srwiley/rasterx v0.0.0-20261128041338-3ef3aeed05cd
 	golang.org/x/text v0.44.0

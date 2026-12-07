@@ -162,7 +162,7 @@
 
 ## 3. 未実装の JavaScript オブジェクト・Web API
 
-JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（通常ビルドでは JS 自体が無効）。現在、`window` / `document`（`document.cookie` を含む）/ `Node` / `Element` / `HTMLElement` / `HTML*Element`（`instanceof` 用のプロトタイプ群）/ `console` / `screen` / `location`（`assign` / `replace` / `href` 代入 / `reload` による遷移を含む。遷移はホストへ通知される）/ `history` / `navigator`（基本情報のみ）/ `performance` / `localStorage` / `sessionStorage` / `cookieStore` / `caches`（インメモリ、`add` と `addAll` は同一オリジンの HTTP(S) に限定）/ `indexedDB`（Windows、macOS、Linux、および対応する BSD では HTTP(S) のデータをプロファイル・オリジン別にディスク保存。データベースごとに最大 32 MiB。それ以外のセッションではメモリに保存）/ `XMLHttpRequest` / `fetch` / `Headers` / `Request` / `Response` / `FormData` / `AbortController` / `AbortSignal` / `EventSource`（HTTP(S)、自動再接続あり）/ `TextEncoder` / `TextDecoder` / `Blob` / `File` / `FileReader` / `ReadableStream` / `WritableStream` / `TransformStream` / `ByteLengthQueuingStrategy` / `CountQueuingStrategy` / `atob` / `btoa` / `structuredClone` / `crypto`（一部）/ `URL` / `URLSearchParams`（順序保持。`get` / `getAll` / `has` / `append` / `set` / `delete` / `keys` / `values` / `entries` / `forEach` / `toString`）/ タイマー（`setTimeout` / `setInterval`）/ スケジューリング関数（`queueMicrotask`, `requestAnimationFrame` / `cancelAnimationFrame`, `requestIdleCallback` / `cancelIdleCallback`）が実装されています。
+JavaScript は `-tags asagao_js` ビルド時に `sobek` 上で動作します（通常ビルドでは JS 自体が無効）。現在、`window` / `document`（`document.cookie` を含む）/ `Node` / `Element` / `HTMLElement` / `HTML*Element`（`instanceof` 用のプロトタイプ群）/ `console` / `screen` / `location`（`assign` / `replace` / `href` 代入 / `reload` による遷移を含む。遷移はホストへ通知される）/ `history` / `navigator`（基本情報のみ）/ `performance` / `localStorage` / `sessionStorage` / `cookieStore` / `caches`（インメモリ、`add` と `addAll` は同一オリジンの HTTP(S) に限定）/ `indexedDB`（Windows、macOS、Linux、および対応する BSD では HTTP(S) のデータをプロファイル・オリジン別にディスク保存。データベースごとに最大 32 MiB。それ以外のセッションではメモリに保存）/ `XMLHttpRequest` / `fetch` / `Headers` / `Request` / `Response` / `FormData` / `AbortController` / `AbortSignal` / `EventSource`（HTTP(S)、自動再接続あり）/ `TextEncoder` / `TextDecoder` / `Blob` / `File` / `FileReader` / `ReadableStream` / `WritableStream` / `TransformStream` / `ByteLengthQueuingStrategy` / `CountQueuingStrategy` / `atob` / `btoa` / `structuredClone` / `crypto`（一部）/ `URL` / `URLSearchParams`（順序保持。`get` / `getAll` / `has` / `append` / `set` / `delete` / `keys` / `values` / `entries` / `forEach` / `toString`）/ タイマー（`setTimeout` / `setInterval`）/ スケジューリング関数（`queueMicrotask`, `requestAnimationFrame` / `cancelAnimationFrame`, `requestIdleCallback` / `cancelIdleCallback`）が実装されています。
 
 スクリプトの Cookie API では、スクリプトから書き込んだ Cookie を参照できます。HTTP の Cookie ジャーが設定されていれば、書き込みはジャーにも反映されます。サーバーが設定した Cookie は HTTP のジャーで管理されます。
 
@@ -201,7 +201,7 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 
 | オブジェクト / API | 現状・未対応内容 |
 |---|---|
-| `queueMicrotask` | セッション内部のキューで実装し、各ジョブと初期スクリプトの終わりに排出する。ブラウザと違い、ネイティブ `Promise` の反応とは投入順に交互実行されず、スクリプトが投入した Promise 反応が先に（goja 内で）走り、その後キューのマイクロタスクが走る。マイクロタスクが投入した Promise 反応は、そのマイクロタスクの復帰時に次のマイクロタスクより先に走る（各キュー内は FIFO）。キューが `Promise` を土台にしないのは意図的で、ページが species constructor を polyfill に差し替えられるため（Issue #365）。 |
+| `queueMicrotask` | セッション内部のキューで実装し、各ジョブと初期スクリプトの終わりに排出する。ブラウザと違い、ネイティブ `Promise` の反応とは投入順に交互実行されず、スクリプトが投入した Promise 反応が先に（sobek 内で）走り、その後キューのマイクロタスクが走る。マイクロタスクが投入した Promise 反応は、そのマイクロタスクの復帰時に次のマイクロタスクより先に走る（各キュー内は FIFO）。キューが `Promise` を土台にしないのは意図的で、ページが species constructor を polyfill に差し替えられるため（Issue #365）。 |
 | `BroadcastChannel` | コンテキスト間メッセージングは未実装。 |
 | ウィンドウ操作関数 | `open()`, `close()`, `print()`, `scrollTo()`, `scrollBy()`, `focus()`, `blur()` は未実装。（`window.postMessage()` は制限つきで実装済み: 同じウィンドウ宛てにのみ配送し、メッセージは構造化複製せず参照のまま渡し（MessageChannel と同じ）、iframe の `contentWindow` には未対応。）（`alert()`, `confirm()`, `prompt()` は実装済み: ブラウザ窓ではモーダルダイアログを表示し、ヘッドレスなホストでは `alert()` はログのみ、`confirm()` は `false`、`prompt()` は `null` を返す。） |
 
@@ -250,7 +250,7 @@ JavaScript は `-tags asagao_js` ビルド時に `goja` 上で動作します（
 | `Crypto`, `SubtleCrypto`, `CryptoKey` | コンストラクタは未実装。 |
 | `crypto.subtle`（`digest` 以外） | `encrypt`, `decrypt`, `sign`, `verify`, `generateKey`, `deriveKey`, `deriveBits`, `importKey`, `exportKey`, `wrapKey`, `unwrapKey` は未実装。 |
 
-### ECMAScript 組み込みオブジェクト（goja の制約）
+### ECMAScript 組み込みオブジェクト（sobek の制約）
 
 | オブジェクト | 現状・未対応内容 |
 |---|---|

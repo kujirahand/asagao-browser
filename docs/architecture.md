@@ -57,7 +57,7 @@ Named grid layout resolves area positions before measuring items. Column widths 
 
 The viewer receives each text control's computed foreground color from layout, including transparency, and uses it for the live editor.
 
-In JavaScript-enabled builds, the page loader localizes module entry scripts through the existing resource path. The scripting session runs self-contained modules after classic scripts. It uses esbuild to lower syntax before executing each module in a private strict scope in goja.
+In JavaScript-enabled builds, the page loader localizes module entry scripts through the existing resource path. The scripting session runs self-contained modules after classic scripts. It uses esbuild to lower syntax before executing each module in a private strict scope in sobek.
 
 The viewer overlays a native editor on the measured box of a plaintext editing host. User edits update the DOM text on the script loop before dispatching `input`. Consecutive geometry queries in a script job reuse layout while the DOM and viewport remain the same. IndexedDB snapshots for persistent HTTP(S) profiles are saved at transaction completion. Atomic file replacement and a revision check under a file lock protect committed data from stale writers.
 
