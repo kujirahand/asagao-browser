@@ -363,6 +363,21 @@ func findEmojiFont(dirs []string) *EmojiFont {
 	return nil
 }
 
+// emojiFontCandidates returns every file in dirs whose name marks it as
+// an emoji font, in search order.
+func emojiFontCandidates(dirs []string) []string {
+	var paths []string
+	for _, d := range dirs {
+		for _, p := range listFontFiles(d) {
+			name := strings.ToLower(filepath.Base(p))
+			if strings.Contains(name, "emoji") || name == "seguiemj.ttf" {
+				paths = append(paths, p)
+			}
+		}
+	}
+	return paths
+}
+
 // isEmojiRune reports whether r is worth trying in the emoji font: the
 // pictographic ranges, not letters and digits that the emoji font also holds
 // for keycap sequences.
@@ -376,6 +391,26 @@ func isEmojiRune(r rune) bool {
 		return true
 	}
 	return false
+}
+
+// EmojiUIFonts returns the color emoji font files in the set's font
+// directories as UIFonts (face index 0), in search order, for hosts that
+// build their own font collection, such as the viewer's UI shaper.
+// Unlike Emoji, the candidates are not checked against the page
+// renderer's sbix/COLR reader: the host's own font machinery accepts
+// more color formats (for example CBDT), and it skips files it cannot
+// parse, so every candidate is returned and the host tries them in
+// order.
+func (s *FontSet) EmojiUIFonts() []UIFont {
+	dirs := s.dirs
+	if len(dirs) == 0 {
+		dirs = DefaultFontDirs()
+	}
+	var fonts []UIFont
+	for _, p := range emojiFontCandidates(dirs) {
+		fonts = append(fonts, UIFont{Path: p, Index: 0})
+	}
+	return fonts
 }
 
 // Emoji returns the color emoji font in the set's font directories, or nil.

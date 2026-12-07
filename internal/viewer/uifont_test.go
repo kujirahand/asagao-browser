@@ -98,3 +98,83 @@ func TestUIShaperHasJapaneseGlyphs(t *testing.T) {
 		t.Error("shaper produced no glyphs")
 	}
 }
+
+// shapeGlyphIDs shapes s through sh and returns the glyph ids (low 32
+// bits of each GlyphID).
+func shapeGlyphIDs(sh *text.Shaper, s string) []uint64 {
+	sh.LayoutString(text.Parameters{
+		Font:     font.Font{},
+		PxPerEm:  fixed.I(16),
+		MaxWidth: 1 << 20,
+	}, s)
+	var ids []uint64
+	for {
+		g, ok := sh.NextGlyph()
+		if !ok {
+			return ids
+		}
+		ids = append(ids, uint64(g.ID)&((1<<32)-1))
+	}
+}
+
+func TestUIShaperHasEmojiGlyph(t *testing.T) {
+	dir := t.TempDir()
+	for _, src := range []string{
+		"../../fonts/ipaexg.ttf",
+		"/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+	} {
+		data, err := os.ReadFile(src)
+		if err != nil {
+			t.Skipf("font %s unavailable: %v", src, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, filepath.Base(src)), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A broken emoji-named file that sorts before the real emoji font:
+	// uiFontFaces must skip it and still reach the usable emoji face.
+	if err := os.WriteFile(filepath.Join(dir, "AAA-emoji.ttf"), []byte("not a font"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fonts, err := htext.LoadFontSet([]string{dir}, "", "", "", "")
+	if err != nil {
+		t.Fatalf("LoadFontSet: %v", err)
+	}
+	// Build the shaper from uiFontFaces with system fonts disabled, so the
+	// test measures the collection itself: with Gio's system fallback left
+	// on, a system-installed emoji font could rescue the emoji even if the
+	// collection lacked one (as happens on this Linux test machine).
+	faces := uiFontFaces(fonts)
+	if len(faces) == 0 {
+		t.Fatal("no UI font faces parsed")
+	}
+	sh := text.NewShaper(text.WithCollection(faces), text.NoSystemFonts())
+	// The emoji must come out as one real glyph from the color emoji font,
+	// not as .notdef tofu (on systems whose text font lacks it, a non-BMP
+	// rune without any covering face even shapes to two .notdef glyphs).
+	ids := shapeGlyphIDs(sh, "🍯")
+	if len(ids) != 1 {
+		t.Fatalf("shaped %d glyphs for 🍯, want 1", len(ids))
+	}
+	if ids[0] == 0 {
+		t.Error("🍯 shaped to .notdef (tofu) despite the emoji font")
+	}
+	// Normal text must still shape to real glyphs (the emoji face is last
+	// in the collection and must not hijack it).
+	ids = shapeGlyphIDs(sh, "プ")
+	if len(ids) != 1 || ids[0] == 0 {
+		t.Errorf("プ shaped to %v, want one non-.notdef glyph", ids)
+	}
+	// Digits are the hijack risk: the emoji font holds digit glyphs for
+	// keycap sequences, so if it won over the text font, "5" would shape
+	// to the emoji face's glyph instead of the resolved text face's.
+	textFace := faces[0].Face.Face()
+	want5, ok := textFace.NominalGlyph('5')
+	if !ok || want5 == 0 {
+		t.Fatal("text face has no glyph for '5'")
+	}
+	ids = shapeGlyphIDs(sh, "5")
+	if len(ids) != 1 || ids[0] != uint64(want5) {
+		t.Errorf("5 shaped to %v, want [%d] from the text face (emoji face must stay last)", ids, want5)
+	}
+}

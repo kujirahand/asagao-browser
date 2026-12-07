@@ -88,7 +88,7 @@ Installed font families are indexed by face, including every readable face in a 
 
 The browser resolves its generic font families at startup of the font set. `syslocale.Detect` determines the language (`[locale] language` in `config.toml`, then `LC_ALL`/`LC_CTYPE`/`LANG`, then the OS API), `fontdefaults.Resolve` walks the embedded OS × language default table (`internal/fontdefaults/defaults.json`) with the user's `[fonts]` mappings taking priority, and the result is applied with `FontSet.SetGenericFamilies`. `FontSet.HasFamily` tells the resolver which candidate names are installed.
 
-The browser UI chrome (tab bar, toolbar, dialogs) is drawn with the same resolved fonts: the viewer builds its Gio text shaper from the font files of the renderer's font set (`FontSet.UIFonts`), so UI text does not depend on Gio's implicit font fallback. If no UI font file can be loaded, the viewer falls back to Gio's default shaper.
+The browser UI chrome (tab bar, toolbar, dialogs) is drawn with the same resolved fonts: the viewer builds its Gio text shaper from the font files of the renderer's font set (`FontSet.UIFonts`), so UI text does not depend on Gio's implicit font fallback. If no UI font file can be loaded, the viewer falls back to Gio's default shaper. The collection also includes the OS color emoji font (found the same way as the renderer's emoji font) as its last face, so emoji in tab titles and other UI text are drawn by the emoji font instead of tofu.
 
 ## Scale (shrink / enlarge factor)
 
