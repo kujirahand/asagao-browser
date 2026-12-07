@@ -43,13 +43,18 @@ func (s *sobekSession) installNavigator() {
 	ro("vendor", info.Vendor)
 	ro("vendorSub", info.VendorSub)
 	ro("platform", info.Platform)
-	ro("language", info.Language)
+	// language and languages are read from the session on each access
+	// for the same reason as userAgent (Issue #458).
+	nav.DefineAccessorProperty("language", vm.ToValue(func() sobek.Value {
+		return vm.ToValue(s.languages()[0])
+	}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 
 	// Return a fresh array on each access so scripts cannot mutate the
 	// underlying slice shared across reads.
 	nav.DefineAccessorProperty("languages", vm.ToValue(func() sobek.Value {
-		arr := make([]any, len(info.Languages))
-		for i, l := range info.Languages {
+		langs := s.languages()
+		arr := make([]any, len(langs))
+		for i, l := range langs {
 			arr[i] = l
 		}
 		return vm.NewArray(arr...)
@@ -84,6 +89,7 @@ func (s *sobekSession) installNavigator() {
 		}
 		hdrs := http.Header{}
 		hdrs.Set("User-Agent", s.ua())
+		hdrs.Set("Accept-Language", s.acceptLanguage())
 		if contentType != "" {
 			hdrs.Set("Content-Type", contentType)
 		}

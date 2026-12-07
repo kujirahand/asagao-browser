@@ -25,6 +25,7 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/appconfig"
 	"github.com/kujirahand/asagao-browser/internal/lint"
 	"github.com/kujirahand/asagao-browser/internal/netload"
+	"github.com/kujirahand/asagao-browser/internal/scripting"
 	"github.com/kujirahand/asagao-browser/internal/svgimg"
 )
 
@@ -164,7 +165,12 @@ func newLoader(stderr io.Writer) *netload.Loader {
 		fmt.Fprintf(stderr, "user agent configuration: %v\n", err)
 		ua = ""
 	}
-	return &netload.Loader{Client: c, UserAgent: ua}
+	lang, err := appconfig.ResolveLocaleLanguage()
+	if err != nil {
+		fmt.Fprintf(stderr, "locale configuration: %v\n", err)
+		lang = ""
+	}
+	return &netload.Loader{Client: c, UserAgent: ua, AcceptLanguage: scripting.AcceptLanguageHeader(scripting.ResolveLanguages(lang))}
 }
 
 // loadFinding is the error for an input that could not be read.

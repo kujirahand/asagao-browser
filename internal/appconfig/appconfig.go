@@ -93,3 +93,35 @@ func ResolveUserAgent() (string, error) {
 	}
 	return ResolveUserAgentAt(path)
 }
+
+// ReadLocaleLanguage reads the [locale] language value from the
+// config.toml at path (Issue #458). A missing file or a missing key
+// means "" (detect from the environment and OS).
+func ReadLocaleLanguage(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var config struct {
+		Locale struct {
+			Language string `toml:"language"`
+		} `toml:"locale"`
+	}
+	if _, err := toml.Decode(string(data), &config); err != nil {
+		return "", err
+	}
+	return config.Locale.Language, nil
+}
+
+// ResolveLocaleLanguage is ReadLocaleLanguage with the default config
+// path (see Path).
+func ResolveLocaleLanguage() (string, error) {
+	path, err := Path()
+	if err != nil {
+		return "", err
+	}
+	return ReadLocaleLanguage(path)
+}

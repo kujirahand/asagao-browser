@@ -397,6 +397,9 @@ func (x *xhrState) send(call sobek.FunctionCall) sobek.Value {
 	if hdrs.Get("User-Agent") == "" {
 		hdrs.Set("User-Agent", x.session.ua())
 	}
+	if hdrs.Get("Accept-Language") == "" {
+		hdrs.Set("Accept-Language", x.session.acceptLanguage())
+	}
 	if len(bodyBytes) > 0 && hdrs.Get("Content-Type") == "" {
 		hdrs.Set("Content-Type", "text/plain;charset=UTF-8")
 	}

@@ -62,6 +62,9 @@ func (s *sobekSession) installFetch() {
 		if hdrs.Get("User-Agent") == "" {
 			hdrs.Set("User-Agent", s.ua())
 		}
+		if hdrs.Get("Accept-Language") == "" {
+			hdrs.Set("Accept-Language", s.acceptLanguage())
+		}
 		var bodyBytes []byte
 		if rd.hasBody {
 			bodyBytes = rd.body

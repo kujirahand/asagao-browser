@@ -75,6 +75,12 @@ OS の表示言語より優先されてしまいます。そのようなとき�
 `[locale] language` で上書きできます。表にない言語は OS の汎用の既定値を使い、
 `config.toml` で指定した場合は標準エラーに報告します。
 
+この言語は、HTTP リクエストの `Accept-Language` ヘッダーと、JavaScript の
+`navigator.language`・`navigator.languages` の値にも使われます。`ja-JP` の
+ヘッダーは `ja-JP,ja;q=0.9,en-US;q=0.8,en;q=0.7` になります。指定した言語、
+その基礎言語、フォールバックの英語の順です（言語がすでに英語の場合は英語を
+重ねません）。
+
 ### 開発者向け: 表の編集
 
 表はリポジトリの `internal/fontdefaults/defaults.json` です。`go:embed` で

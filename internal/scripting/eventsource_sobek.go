@@ -193,6 +193,7 @@ func (s *sobekSession) installEventSource() {
 				req.Header.Set("Accept", "text/event-stream")
 				req.Header.Set("Cache-Control", "no-cache")
 				req.Header.Set("User-Agent", s.ua())
+				req.Header.Set("Accept-Language", s.acceptLanguage())
 				if crossOrigin {
 					req.Header.Set("Origin", docOrigin)
 				}

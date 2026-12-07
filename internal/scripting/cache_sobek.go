@@ -397,6 +397,9 @@ func (s *sobekSession) installCaches() {
 			if hdrs.Get("User-Agent") == "" {
 				hdrs.Set("User-Agent", s.ua())
 			}
+			if hdrs.Get("Accept-Language") == "" {
+				hdrs.Set("Accept-Language", s.acceptLanguage())
+			}
 			ctx, cancel := context.WithCancel(s.ctx)
 			client := sameOriginHTTPClient(s.getHTTPClient(), origin)
 			targetStr := target.String()

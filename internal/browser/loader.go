@@ -11,6 +11,7 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/appconfig"
 	"github.com/kujirahand/asagao-browser/internal/giobackend"
 	"github.com/kujirahand/asagao-browser/internal/netload"
+	"github.com/kujirahand/asagao-browser/internal/scripting"
 )
 
 // PollInterval is how often the settle loop looks at the script job
@@ -114,7 +115,16 @@ func NewLoaderAt(stderr io.Writer, cookiePath, cacheDir string) *netload.Loader 
 	// configuration change (or an invalid value) in the same process
 	// must not inherit a previous loader's User-Agent.
 	giobackend.SetUserAgent(ua)
-	return &netload.Loader{Client: c, UserAgent: ua}
+	// [locale] language drives Accept-Language and navigator.language(s)
+	// (Issue #458), with the same best-effort stance as the User-Agent.
+	lang, err := appconfig.ResolveLocaleLanguage()
+	if err != nil {
+		fmt.Fprintf(stderr, "locale configuration: %v\n", err)
+		lang = ""
+	}
+	langs := scripting.ResolveLanguages(lang)
+	giobackend.SetLanguages(langs)
+	return &netload.Loader{Client: c, UserAgent: ua, AcceptLanguage: scripting.AcceptLanguageHeader(langs)}
 }
 
 // WaitSettle blocks until the page is done running scripts. jobsDone is

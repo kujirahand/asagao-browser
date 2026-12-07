@@ -46,3 +46,13 @@ Changing the User-Agent does not make every restricted site work:
 some sites also check the client by other means (for example the
 source IP address or TLS fingerprint), which a User-Agent setting
 cannot change.
+
+Language works the same way: every request also carries an
+`Accept-Language` header, and scripts see the same preference as
+`navigator.language` / `navigator.languages`. The language is the
+`[locale] language` setting described in
+[the fonts FAQ](faq-fonts.md) — for example, with Japanese
+configured, Asagao sends `Accept-Language: ja,en-US;q=0.9,en;q=0.8`
+and `navigator.language` is `ja`. Without a setting, the language
+comes from the environment (`LC_ALL` / `LC_CTYPE` / `LANG`) or the
+operating system, falling back to English.

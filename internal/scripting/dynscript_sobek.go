@@ -89,6 +89,7 @@ func (s *sobekSession) onScriptInserted(n *dom.Node) {
 		status := 0
 		if err == nil {
 			req.Header.Set("User-Agent", s.ua())
+			req.Header.Set("Accept-Language", s.acceptLanguage())
 			var resp *http.Response
 			resp, err = client.Do(req)
 			if err == nil {

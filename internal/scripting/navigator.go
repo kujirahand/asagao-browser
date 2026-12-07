@@ -2,11 +2,8 @@ package scripting
 
 import (
 	"fmt"
-	"os"
 	"runtime"
 	"strings"
-
-	"github.com/kujirahand/asagao-browser/internal/locale"
 )
 
 // DefaultUserAgent is the User-Agent string shared by HTTP requests and
@@ -73,8 +70,6 @@ type navigatorInfo struct {
 	Vendor              string
 	VendorSub           string
 	Platform            string
-	Language            string
-	Languages           []string
 	OnLine              bool
 	CookieEnabled       bool
 	HardwareConcurrency int
@@ -83,7 +78,6 @@ type navigatorInfo struct {
 }
 
 func newNavigatorInfo() navigatorInfo {
-	langs := detectLanguages(os.Getenv, locale.DisplayLanguage)
 	cpus := runtime.NumCPU()
 	if cpus < 1 {
 		cpus = 1
@@ -98,8 +92,6 @@ func newNavigatorInfo() navigatorInfo {
 		Vendor:              "",
 		VendorSub:           "",
 		Platform:            navigatorPlatform(runtime.GOOS, runtime.GOARCH),
-		Language:            langs[0],
-		Languages:           langs,
 		OnLine:              true,
 		CookieEnabled:       true,
 		HardwareConcurrency: cpus,
@@ -131,51 +123,4 @@ func navigatorPlatform(goos, goarch string) string {
 		}
 		return goos + " " + goarch
 	}
-}
-
-// detectLanguages converts POSIX locale variables (LC_ALL, LC_MESSAGES,
-// LANG) into a BCP 47 language list such as ["ja-JP", "ja"]. It falls back
-// to the native display language if available, then to ["en-US", "en"].
-func detectLanguages(getenv func(string) string, displayLanguage func() string) []string {
-	var raw string
-	for _, key := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
-		if v := strings.TrimSpace(getenv(key)); v != "" {
-			raw = v
-			break
-		}
-	}
-	tag := parseLocaleTag(raw)
-	if tag == "" {
-		tag = displayLanguage()
-	}
-	if tag == "" {
-		return []string{"en-US", "en"}
-	}
-	if i := strings.IndexByte(tag, '-'); i > 0 {
-		return []string{tag, tag[:i]}
-	}
-	return []string{tag}
-}
-
-func parseLocaleTag(raw string) string {
-	if raw == "" {
-		return ""
-	}
-	if i := strings.IndexAny(raw, ".@"); i >= 0 {
-		raw = raw[:i]
-	}
-	raw = strings.TrimSpace(raw)
-	upper := strings.ToUpper(raw)
-	if raw == "" || upper == "C" || upper == "POSIX" {
-		return ""
-	}
-	parts := strings.Split(strings.ReplaceAll(raw, "_", "-"), "-")
-	if len(parts) == 0 || parts[0] == "" {
-		return ""
-	}
-	parts[0] = strings.ToLower(parts[0])
-	if len(parts) >= 2 && len(parts[1]) == 2 {
-		parts[1] = strings.ToUpper(parts[1])
-	}
-	return strings.Join(parts, "-")
 }

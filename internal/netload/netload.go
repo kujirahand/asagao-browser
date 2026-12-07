@@ -37,8 +37,8 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/svgimg"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
-	"golang.org/x/text/encoding/unicode"
 	"golang.org/x/net/publicsuffix"
+	"golang.org/x/text/encoding/unicode"
 )
 
 const (
@@ -167,6 +167,13 @@ type Request struct {
 	// string means the Loader's UserAgent, which itself falls back to
 	// scripting.DefaultUserAgent (Issue #393).
 	UserAgent string
+	// AcceptLanguage is sent as the Accept-Language header of the main
+	// document request and of every subresource request of the load. It
+	// is a formatted header value (see scripting.AcceptLanguageHeader).
+	// An empty string means the Loader's AcceptLanguage, which itself
+	// falls back to the header resolved from the environment
+	// (scripting.ResolveAcceptLanguage, Issue #458).
+	AcceptLanguage string
 	// LazyImages defers <img loading="lazy"> downloads (Issue #358):
 	// they are not fetched during Load; the viewer fetches them on
 	// demand through Document.FetchDeferred. The zero value keeps the
@@ -204,6 +211,10 @@ type Loader struct {
 	// Request.UserAgent). An empty string means
 	// scripting.DefaultUserAgent.
 	UserAgent string
+	// AcceptLanguage is the default Accept-Language of every load (see
+	// Request.AcceptLanguage). An empty string means the header
+	// resolved from the environment.
+	AcceptLanguage string
 }
 
 // NewClient returns an http.Client with a 30s timeout and a cookie
@@ -232,12 +243,12 @@ func (ld *Loader) client() *http.Client {
 // UTF-8, the final URL after redirects, and the content type.
 // fetchRaw is the same without charset decoding, for binary files.
 // Both are for subresources and reject any non-2xx status.
-func fetchText(ctx context.Context, c *http.Client, rawurl string, mode CacheMode, userAgent string, limit int64) ([]byte, *url.URL, string, error) {
-	return fetch(ctx, c, Request{URL: rawurl, Cache: mode, UserAgent: userAgent}, limit, true)
+func fetchText(ctx context.Context, c *http.Client, rawurl string, mode CacheMode, userAgent, acceptLanguage string, limit int64) ([]byte, *url.URL, string, error) {
+	return fetch(ctx, c, Request{URL: rawurl, Cache: mode, UserAgent: userAgent, AcceptLanguage: acceptLanguage}, limit, true)
 }
 
-func fetchRaw(ctx context.Context, c *http.Client, rawurl string, mode CacheMode, userAgent string, limit int64) ([]byte, *url.URL, string, error) {
-	return fetch(ctx, c, Request{URL: rawurl, Cache: mode, UserAgent: userAgent}, limit, false)
+func fetchRaw(ctx context.Context, c *http.Client, rawurl string, mode CacheMode, userAgent, acceptLanguage string, limit int64) ([]byte, *url.URL, string, error) {
+	return fetch(ctx, c, Request{URL: rawurl, Cache: mode, UserAgent: userAgent, AcceptLanguage: acceptLanguage}, limit, false)
 }
 
 // fetch is the strict form used for subresources: a status outside
@@ -285,6 +296,7 @@ func fetchStatus(ctx context.Context, c *http.Client, r Request, limit int64, de
 		return nil, nil, "", 0, err
 	}
 	req.Header.Set("User-Agent", scripting.ResolveUserAgent(r.UserAgent))
+	req.Header.Set("Accept-Language", scripting.ResolveAcceptLanguage(r.AcceptLanguage))
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,text/css,image/*,*/*;q=0.8")
 	if r.ContentType != "" {
 		req.Header.Set("Content-Type", r.ContentType)
@@ -432,6 +444,13 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 	if req.UserAgent == "" && ld != nil {
 		req.UserAgent = ld.UserAgent
 	}
+	if req.AcceptLanguage == "" && ld != nil {
+		req.AcceptLanguage = ld.AcceptLanguage
+	}
+	// Resolve the effective header once for the whole load: resolving
+	// the default can shell out to the OS on macOS, so subresources
+	// must not each redo it in fetchStatus (Issue #458).
+	req.AcceptLanguage = scripting.ResolveAcceptLanguage(req.AcceptLanguage)
 	c := ld.client()
 	raw, base, ct, status, err := fetchMain(ctx, c, req, maxHTMLBytes)
 	if err != nil {
@@ -487,7 +506,7 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &localizer{client: c, ctx: ctx, mode: req.Cache, userAgent: req.UserAgent, base: base, dir: dir, names: map[string]string{}, lazy: req.LazyImages, deferredSet: map[string]bool{}, docCharset: charsetName, maxResources: resolveLimit(req.MaxResources, maxResources), maxStylesheets: resolveLimit(req.MaxStylesheets, maxStylesheets)}
+	l := &localizer{client: c, ctx: ctx, mode: req.Cache, userAgent: req.UserAgent, acceptLanguage: req.AcceptLanguage, base: base, dir: dir, names: map[string]string{}, lazy: req.LazyImages, deferredSet: map[string]bool{}, docCharset: charsetName, maxResources: resolveLimit(req.MaxResources, maxResources), maxStylesheets: resolveLimit(req.MaxStylesheets, maxStylesheets)}
 	l.docBase = findDocBase(root, base)
 	l.collect(root)
 	l.downloadAll()
@@ -561,7 +580,7 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 			if name != "" {
 				return name, nil
 			}
-			body, _, _, err := fetchRaw(fetchCtx, c, abs, req.Cache, req.UserAgent, maxResBytes)
+			body, _, _, err := fetchRaw(fetchCtx, c, abs, req.Cache, req.UserAgent, req.AcceptLanguage, maxResBytes)
 			if err != nil {
 				return "", err
 			}
@@ -587,7 +606,11 @@ type localizer struct {
 	// userAgent is sent with every subresource request; "" resolves
 	// to scripting.DefaultUserAgent at send time (Issue #393).
 	userAgent string
-	base      *url.URL
+	// acceptLanguage is the formatted Accept-Language sent with every
+	// subresource request; "" resolves to the environment's default at
+	// send time (Issue #458).
+	acceptLanguage string
+	base           *url.URL
 	// docBase is the <base href> document base URL, or nil.
 	docBase *url.URL
 	dir     string
@@ -883,7 +906,7 @@ func (l *localizer) downloadAll() {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			body, final, _, err := fetchText(l.ctx, l.client, job.abs, l.mode, l.userAgent, maxResBytes)
+			body, final, _, err := fetchText(l.ctx, l.client, job.abs, l.mode, l.userAgent, l.acceptLanguage, maxResBytes)
 			if err != nil {
 				mu.Lock()
 				l.failed = append(l.failed, job.abs)
@@ -956,7 +979,7 @@ func (l *localizer) downloadAll() {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			body, _, ct, err := fetchRaw(l.ctx, l.client, abs, l.mode, l.userAgent, maxResBytes)
+			body, _, ct, err := fetchRaw(l.ctx, l.client, abs, l.mode, l.userAgent, l.acceptLanguage, maxResBytes)
 			if err != nil {
 				mu.Lock()
 				l.failed = append(l.failed, abs)
