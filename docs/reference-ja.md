@@ -424,6 +424,7 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 | `background-clip` | `border-box`、`padding-box`、`content-box` | 初期値は `border-box`。背景色の塗りと背景画像・グラデーションをクリップするボックスで、角丸は内側へのオフセット分だけ縮みます。`text` は未対応で拒否されます。継承されません。 |
 | `background-origin` | `border-box`、`padding-box`、`content-box` | 初期値は `padding-box`。背景画像やグラデーションの配置とサイズの基準になるボックスです。継承されません。 |
 | `background-size` | `auto`、`cover`、`contain`、または長さ / `auto` を 1 つまたは 2 つ | 初期値 `auto` は画像のピクセルサイズ × 0.75 で、`<img>` と同じ倍率です。`cover` と `contain` は padding ボックスに対して縦横比を保ちます。長さ 1 つは幅で、高さは縦横比に従います。一方の軸の `auto` も同様です。パーセントは padding ボックスが基準です。負の長さは拒否されます。 |
+| `box-shadow` | `none`、または影のカンマ区切りリスト: `[inset] <x> <y> [blur] [spread] [color]`（`inset` と色は位置自由） | ブロックレベル・flex・テーブルのボックスと、置換要素（画像。インライン配置も含む）について、要素の背景より後ろに描きます。外側の影は border box を spread 分広げてオフセットしたもので、ぼかしは半透明の3層で近似します。inset の影は border box の内側の角丸ストロークで近似し、ぼかしのフェザーはしません。非置換のインライン要素の影は描きません。 |
 | `background` | ショートハンド | 色・画像・繰り返し・位置・サイズを初期値に戻してから、1 層を適用します。`url(...)` またはグラデーション関数（`linear-gradient(...)`、`radial-gradient(...)`、`conic-gradient(...)`、`repeating-` 系）が画像です（両方は不可）。`/` は位置とサイズの区切りです（`center / cover` または `center/cover`）。`transparent` と `none` は色をクリアしたままにし、`none` は画像もクリアしたままにします。カンマ区切りの複数層は未対応で、`-warn` が値を報告します。書かれた場合は最初の層だけを使います。`scroll`、`fixed`、`local` は無視され、描画は常に `scroll` です。ボックスキーワード（`border-box`、`padding-box`、`content-box`）は `background-origin` と `background-clip` を設定します。1 つなら両方、2 つなら origin の次に clip を設定し、3 つ以上は値全体が無効になります。 |
 | `mask-image` | `url(...)`、`none` | 対応するのはアイコンのパターンだけです。背景の描画が `background-color` のみ（`background-image` もグラデーションも無い）の要素では、その色がマスク画像のアルファチャネルで切り抜かれて描かれます（色は background-color で着色）。Wikimedia Codex などのアイコン方式がこの形です。`-webkit-mask-image` の綴りも別名として受け付けます。層は 1 つだけです。カンマ区切りの複数層やグラデーションは未対応として扱い、その要素は通常の描画のままになります。サイズと位置の基準は border ボックスです。マスク画像が読み込めない場合は、その色については何も描きません（ベタ塗りへのフォールバックはしません）。要素の内容へのマスク適用、`mask-mode`、`mask-origin`、`mask-clip`、輝度マスクは未対応です。 |
 | `mask-repeat` | `repeat`、`no-repeat`、`repeat-x`、`repeat-y`、または `repeat` / `no-repeat` の 2 つ | 初期値は `repeat`。`space` と `round` は拒否されます。`-webkit-` の綴りは別名です。 |
@@ -576,7 +577,7 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 ## 10. 未対応
 
 - フォントとテキスト: `letter-spacing`、`word-spacing`、`text-indent`、`text-transform`、`white-space`、`text-shadow`、`overline`、`justify`（両端揃え）、`widows`、`orphans`。
-- ボックス: `height`（`iframe`、`img`、および表セルの行高さの最小値を除く）、`min-height`、`max-height`、`overflow`、`outline`、`box-shadow`、`opacity`、空以外の `clip-path` 図形、縦書きと右から左の論理プロパティ。
+- ボックス: `height`（`iframe`、`img`、および表セルの行高さの最小値を除く）、`min-height`、`max-height`、`overflow`、`outline`、`opacity`、空以外の `clip-path` 図形、縦書きと右から左の論理プロパティ。
 - レイアウト: grid の明示配置とプロパティ表の範囲外のトラック指定、マルチカラム、`inline-block` の挙動、ビューアでの `position: sticky` / `fixed` のスクロールピン留め。Flexbox は対応しています（プロパティ表を参照）が、`order`、`align-content`、column 方向の折り返し、正確な baseline 揃えは除きます。
 - 表: `border-collapse`、`border-spacing`、`cellspacing` / `cellpadding`、セルの `vertical-align`、`table-layout`、セルの `border-radius`。
 - リスト: `list-style`、`list-style-type`、`ol` の `start`、独自マーカー。

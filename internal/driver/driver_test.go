@@ -4,6 +4,7 @@ package driver_test
 
 import (
 	"bytes"
+	"image/png"
 	"strings"
 	"testing"
 	"time"
@@ -581,5 +582,61 @@ func TestLabelClickFiresControlEvents(t *testing.T) {
 	}
 	if v != "cb-click,cb-change,cb2-click" {
 		t.Errorf("event log = %v, want cb-click,cb-change,cb2-click", v)
+	}
+}
+
+func countBlueRingPixels(t *testing.T, pngBytes []byte) int {
+	t.Helper()
+	img, err := png.Decode(bytes.NewReader(pngBytes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	b := img.Bounds()
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			r, g, bl, _ := img.At(x, y).RGBA()
+			if r>>8 == 0x39 && g>>8 == 0x69 && bl>>8 == 0xef {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// Issue #484: the DuckDuckGo tile's selection feedback is a box-shadow
+// ring shown only while the checkbox is :checked. Clicking the label
+// must make the ring appear in a fresh screenshot, and clicking again
+// must remove it.
+func TestLabelClickShowsBoxShadowRing(t *testing.T) {
+	s := newTestSite(t)
+	d := s.newDriver(t)
+	mustGet(t, d, s.url("/shadow.html"))
+	before, err := d.TakeScreenshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := countBlueRingPixels(t, before); n != 0 {
+		t.Fatalf("ring pixels before click = %d, want 0", n)
+	}
+	if err := mustFind(t, d, driver.ID("tile")).Click(); err != nil {
+		t.Fatal(err)
+	}
+	after, err := d.TakeScreenshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := countBlueRingPixels(t, after); n == 0 {
+		t.Error("no box-shadow ring pixels after label click")
+	}
+	if err := mustFind(t, d, driver.ID("tile")).Click(); err != nil {
+		t.Fatal(err)
+	}
+	again, err := d.TakeScreenshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := countBlueRingPixels(t, again); n != 0 {
+		t.Errorf("ring pixels after second click = %d, want 0", n)
 	}
 }

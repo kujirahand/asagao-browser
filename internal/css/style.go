@@ -61,6 +61,9 @@ type Style struct {
 	FontFamily      []string // family names in order, unquoted
 	Color           Color
 	BackgroundColor *Color
+	// BoxShadows is the parsed box-shadow list; nil means none.
+	// Not inherited.
+	BoxShadows []BoxShadow
 	// BackgroundImage is the first url() of background-image (a path or a
 	// data: URI). Empty means none. Not inherited.
 	BackgroundImage string
@@ -544,6 +547,10 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 	case "display":
 		if v, ok := normalizeDisplay(lv); ok {
 			s.Display = v
+		}
+	case "box-shadow":
+		if ss, ok := parseBoxShadow(val); ok {
+			s.BoxShadows = ss
 		}
 	case "visibility":
 		switch lv {
@@ -1200,6 +1207,8 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.UserSelect = src.UserSelect
 	case "display":
 		s.Display = src.Display
+	case "box-shadow":
+		s.BoxShadows = src.BoxShadows
 	case "visibility":
 		s.Visibility = src.Visibility
 	case "overflow-x":

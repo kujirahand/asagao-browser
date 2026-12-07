@@ -6,16 +6,19 @@ import (
 )
 
 // reserveBackground reserves primitive slots that sit behind an element's
-// content: the background color, then the background image. imageSlot is -1
-// when the element has no background-image. The slots are filled once the
-// border box is known.
-func (l *layouter) reserveBackground(st *css.Style) (colorSlot, imageSlot int) {
+// content: the box shadows, then the background color, then the background
+// image. imageSlot is -1 when the element has no background-image. The
+// slots are filled once the border box is known.
+func (l *layouter) reserveBackground(st *css.Style) (shadowSlots []int, colorSlot, imageSlot int) {
+	for i := 0; i < l.shadowSlotCount(st); i++ {
+		shadowSlots = append(shadowSlots, l.reserve())
+	}
 	colorSlot = l.reserve()
 	imageSlot = -1
 	if st != nil && (st.BackgroundImage != "" || st.BackgroundGradient != nil) {
 		imageSlot = l.reserve()
 	}
-	return colorSlot, imageSlot
+	return shadowSlots, colorSlot, imageSlot
 }
 
 // bgBox resolves one background box kind (border / padding / content)
@@ -40,7 +43,7 @@ func bgBox(kind int, boxX, boxY, boxW, boxH float64, bm boxm) (x, y, w, h float6
 func clipRect(st *css.Style, boxX, boxY, boxW, boxH float64, bm boxm, rx, ry [4]float64) (x, y, w, h float64, crx, cry [4]float64) {
 	x, y, w, h = bgBox(st.BackgroundClip, boxX, boxY, boxW, boxH, bm)
 	l, t := x-boxX, y-boxY
-	r, b := (boxX + boxW) - (x + w), (boxY + boxH) - (y + h)
+	r, b := (boxX+boxW)-(x+w), (boxY+boxH)-(y+h)
 	dx := [4]float64{l, r, r, l} // TL, TR, BR, BL
 	dy := [4]float64{t, t, b, b}
 	for i := 0; i < 4; i++ {
@@ -57,7 +60,12 @@ func clipRect(st *css.Style, boxX, boxY, boxW, boxH float64, bm boxm, rx, ry [4]
 // by reserveBackground. box is the border box; bm supplies the border widths
 // that inset the padding box (the positioning area). n is the element the
 // background belongs to, recorded as the source of the primitives.
-func (l *layouter) finishBackground(n *dom.Node, st *css.Style, colorSlot, imageSlot int, boxX, boxY, boxW, boxH float64, bm boxm, rx, ry [4]float64) {
+func (l *layouter) finishBackground(n *dom.Node, st *css.Style, shadowSlots []int, colorSlot, imageSlot int, boxX, boxY, boxW, boxH float64, bm boxm, rx, ry [4]float64) {
+	for i, p := range l.shadowPrims(n, st, boxX, boxY, boxW, boxH, rx, ry) {
+		if i < len(shadowSlots) {
+			l.prims[shadowSlots[i]] = p
+		}
+	}
 	if st.BackgroundColor != nil && boxH > 0 && boxW > 0 {
 		if maskApplies(st) {
 			// A masked background color paints only through the mask
@@ -83,6 +91,9 @@ func (l *layouter) finishBackground(n *dom.Node, st *css.Style, colorSlot, image
 // emitBackground paints a background in place. Use it when the background is
 // emitted immediately before the element's own content (table cells).
 func (l *layouter) emitBackground(n *dom.Node, st *css.Style, boxX, boxY, boxW, boxH float64, bm boxm, rx, ry [4]float64) {
+	for _, p := range l.shadowPrims(n, st, boxX, boxY, boxW, boxH, rx, ry) {
+		l.emit(p)
+	}
 	if st.BackgroundColor != nil && boxH > 0 && boxW > 0 {
 		if maskApplies(st) {
 			if p, ok := l.maskPrim(st, boxX, boxY, boxW, boxH, rx, ry); ok {

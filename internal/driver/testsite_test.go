@@ -4,6 +4,8 @@ package driver_test
 
 import (
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -149,6 +151,24 @@ document.getElementById('push').addEventListener('click', function () {
   history.pushState({}, '', '/pushed');
 });
 </script>`))
+	})
+	mux.HandleFunc("/tile.png", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		img := image.NewNRGBA(image.Rect(0, 0, 20, 20))
+		for i := 0; i < len(img.Pix); i += 4 {
+			img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = 200, 200, 200, 255
+		}
+		_ = png.Encode(w, img)
+	})
+	mux.HandleFunc("/shadow.html", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, page("Shadow", `
+<style>
+.check { display: none }
+.check:checked { position: absolute; display: block }
+.check:checked + img { box-shadow: 0 0 0 3px #3969ef }
+img { width: 100px; height: 100px }
+</style>
+<div style="padding:10px"><label id="tile"><input type="checkbox" class="check" id="cb"><img src="/tile.png" alt="tile"></label></div>`))
 	})
 	mux.HandleFunc("/labelclick.html", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, page("LabelClick", `
