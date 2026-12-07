@@ -641,6 +641,13 @@ type Renderer struct {
 	// it when the window closes (Issue #434).
 	missingGlyphs atomic.Bool
 
+	// missingRunes holds the distinct missing-glyph runes in
+	// first-appearance order across all pages laid out so far, so
+	// the exit notice can name them (Issue #491).
+	missingMu    sync.Mutex
+	missingRunes []rune
+	missingSet   map[rune]struct{}
+
 	fontDefaults     *fontdefaults.Table
 	fontLang         string
 	fontLangExplicit bool
@@ -780,18 +787,37 @@ func (r *Renderer) Layout(p *Parsed) (*Document, error) {
 // tofu). The viewer reads it when the window closes (Issue #434).
 func (r *Renderer) MissingGlyphs() bool { return r.missingGlyphs.Load() }
 
-// noteMissingGlyphs records in the Renderer when the final drawing
-// items of pages contain a character no face can draw, reusing the
-// same check the conversion paths report as missing-glyph warnings.
+// MissingGlyphRunes returns a copy of the distinct characters that
+// could not be displayed, in first-appearance order across all pages
+// laid out so far (Issue #491).
+func (r *Renderer) MissingGlyphRunes() []rune {
+	r.missingMu.Lock()
+	defer r.missingMu.Unlock()
+	return append([]rune(nil), r.missingRunes...)
+}
+
+// noteMissingGlyphs records in the Renderer the characters in the
+// final drawing items of pages that no face can draw. It runs on
+// every layout (not only until the first hit), so characters first
+// seen on later pages are recorded too.
 func (r *Renderer) noteMissingGlyphs(pages []*layout.Page, fonts *text.FontSet) {
-	if r.missingGlyphs.Load() {
+	runes := layout.MissingGlyphRunes(pages, fonts)
+	if len(runes) == 0 {
 		return
 	}
-	wc := &warn.Collector{}
-	layout.WarnMissingGlyphs(pages, fonts, wc)
-	if wc.Has("missing-glyph") {
-		r.missingGlyphs.Store(true)
+	r.missingMu.Lock()
+	defer r.missingMu.Unlock()
+	if r.missingSet == nil {
+		r.missingSet = map[rune]struct{}{}
 	}
+	for _, ru := range runes {
+		if _, ok := r.missingSet[ru]; ok {
+			continue
+		}
+		r.missingSet[ru] = struct{}{}
+		r.missingRunes = append(r.missingRunes, ru)
+	}
+	r.missingGlyphs.Store(true)
 }
 
 // LayoutRecordingBoxes is Layout plus one extra layout pass that

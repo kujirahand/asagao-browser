@@ -3,6 +3,7 @@ package giobackend
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/kujirahand/asagao-browser/internal/text"
@@ -67,6 +68,43 @@ func TestRendererMissingGlyphsWithJapaneseText(t *testing.T) {
 	}
 }
 
+func TestRendererMissingGlyphRunes(t *testing.T) {
+	r := NewRenderer()
+	r.fonts = dejavuOnlyFontSet(t)
+	// Repeated characters are recorded once, in first-appearance order.
+	p, err := ParseFile(writeHTML(t, `<html><body><p>ああい</p></body></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Session.Close()
+	if _, err := r.Layout(p); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := r.MissingGlyphRunes(), []rune{'あ', 'い'}; !reflect.DeepEqual(got, want) {
+		t.Errorf("MissingGlyphRunes = %q, want %q", string(got), string(want))
+	}
+
+	// A later page appends newly seen characters and keeps earlier ones.
+	p2, err := ParseFile(writeHTML(t, `<html><body><p>うあ</p></body></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p2.Session.Close()
+	if _, err := r.Layout(p2); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := r.MissingGlyphRunes(), []rune{'あ', 'い', 'う'}; !reflect.DeepEqual(got, want) {
+		t.Errorf("MissingGlyphRunes after 2nd page = %q, want %q", string(got), string(want))
+	}
+
+	// The returned slice is a copy: mutating it must not affect the Renderer.
+	got := r.MissingGlyphRunes()
+	got[0] = 'X'
+	if r.MissingGlyphRunes()[0] != 'あ' {
+		t.Error("MissingGlyphRunes returned the internal slice, want a copy")
+	}
+}
+
 func TestRendererNoMissingGlyphsWithLatinText(t *testing.T) {
 	r := NewRenderer()
 	r.fonts = dejavuOnlyFontSet(t)
@@ -80,5 +118,8 @@ func TestRendererNoMissingGlyphsWithLatinText(t *testing.T) {
 	}
 	if r.MissingGlyphs() {
 		t.Error("MissingGlyphs = true, want false: every character is covered by DejaVu Sans")
+	}
+	if got := r.MissingGlyphRunes(); len(got) != 0 {
+		t.Errorf("MissingGlyphRunes = %q, want empty", string(got))
 	}
 }

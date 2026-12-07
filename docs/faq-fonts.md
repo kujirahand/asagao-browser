@@ -20,7 +20,10 @@ starts, so English pages display, but Japanese text is drawn as missing glyphs
 IPAex. The user font folders `~/.local/share/fonts` and `~/.fonts` are searched
 too. When any page shown in the browser contained a character the font could
 not draw, the browser prints a notice to standard error after the window
-closes.
+closes. The notice lists the distinct characters that could not be displayed,
+each as a code point and the character itself (for example `U+3042 'あ'`),
+showing at most the first 10 and counting any remaining ones as
+`... and N more`.
 
 ## Configure browser fonts
 

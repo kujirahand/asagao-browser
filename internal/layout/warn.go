@@ -8,9 +8,11 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/warn"
 )
 
-// WarnMissingGlyphs checks only final drawing items, not repeated layout measurements.
-func WarnMissingGlyphs(pages []*Page, fonts *text.FontSet, w *warn.Collector) {
-	if w == nil {
+// eachMissingGlyph calls fn for every rune occurrence in the final
+// drawing items that the resolved face has no glyph for, using the
+// same face selection and skip rules as WarnMissingGlyphs.
+func eachMissingGlyph(pages []*Page, fonts *text.FontSet, fn func(r rune)) {
+	if fonts == nil {
 		return
 	}
 	type key struct {
@@ -19,6 +21,9 @@ func WarnMissingGlyphs(pages []*Page, fonts *text.FontSet, w *warn.Collector) {
 	}
 	cache := map[key]bool{}
 	for _, p := range pages {
+		if p == nil {
+			continue
+		}
 		for _, item := range p.Items {
 			t, ok := item.(TextItem)
 			if !ok {
@@ -45,10 +50,35 @@ func WarnMissingGlyphs(pages []*Page, fonts *text.FontSet, w *warn.Collector) {
 					cache[k] = missing
 				}
 				if missing {
-					id := fmt.Sprintf("U+%04X", r)
-					w.Add("missing-glyph", id, fmt.Sprintf("missing glyph: %s (%c)", id, r))
+					fn(r)
 				}
 			}
 		}
 	}
+}
+
+// WarnMissingGlyphs checks only final drawing items, not repeated layout measurements.
+func WarnMissingGlyphs(pages []*Page, fonts *text.FontSet, w *warn.Collector) {
+	if w == nil {
+		return
+	}
+	eachMissingGlyph(pages, fonts, func(r rune) {
+		id := fmt.Sprintf("U+%04X", r)
+		w.Add("missing-glyph", id, fmt.Sprintf("missing glyph: %s (%c)", id, r))
+	})
+}
+
+// MissingGlyphRunes returns the distinct runes that the fonts have
+// no glyph for (shown as tofu), in first-appearance order.
+func MissingGlyphRunes(pages []*Page, fonts *text.FontSet) []rune {
+	var out []rune
+	seen := map[rune]bool{}
+	eachMissingGlyph(pages, fonts, func(r rune) {
+		if seen[r] {
+			return
+		}
+		seen[r] = true
+		out = append(out, r)
+	})
+	return out
 }
