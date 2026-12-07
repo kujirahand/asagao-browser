@@ -312,17 +312,35 @@ func (l *layouter) mergeUnits(before int, top, bottom float64) bool {
 	// the last inner unit; a heading followed by more content must not glue
 	// the whole box to what follows it.
 	keep := false
+	// The merged unit must still cover content that overflows the box
+	// itself: a box with a definite height (say height:100% on body)
+	// does not grow with its contents, but the contents are drawn past
+	// its bottom all the same. Merging them into the box's own extent
+	// would tell pagination the document ends at the box's bottom and
+	// strand the overflow where no page (or scroll position) reaches.
+	merged := unit{top: top, bottom: bottom}
 	for i := before; i < len(l.units); i++ {
 		if l.units[i].forced {
 			return false
 		}
 		keep = l.units[i].keepWithNext
+		merged.top = min(merged.top, l.units[i].top)
+		merged.bottom = max(merged.bottom, l.units[i].bottom)
+	}
+	merged.keepWithNext = keep
+	// A merged unit taller than one page cannot be kept together
+	// anyway, and in paginated output it would swallow the page
+	// breaks inside it. Decline then, so the caller falls back to
+	// extending the inner units over the box and they stay
+	// splittable (in continuous output they still size the page).
+	if merged.bottom-merged.top > l.avail() {
+		return false
 	}
 	if len(l.units) == before {
-		l.units = append(l.units, unit{top: top, bottom: bottom, keepWithNext: keep})
+		l.units = append(l.units, merged)
 		return true
 	}
-	l.units[before] = unit{top: top, bottom: bottom, keepWithNext: keep}
+	l.units[before] = merged
 	l.units = l.units[:before+1]
 	return true
 }
