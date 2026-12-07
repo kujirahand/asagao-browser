@@ -1,0 +1,8 @@
+.git
+bin/
+out/
+dist/
+# Locally fetched IPAex fonts (just fonts) must not enter the image:
+# the Issue #434 premise is that no Japanese font is available.
+fonts/*
+!fonts/README.md

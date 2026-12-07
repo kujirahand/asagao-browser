@@ -73,6 +73,25 @@ test-websocket:
 # vet + test + 依存確認をまとめて実行
 check: vet test check-deps
 
+# Issue #434 の検証: DejaVu Sans のみ（日本語フォントなし）の Docker 環境で、英語ページが "no usable font found" にならず表示できることを確認（Docker が無ければ Podman で代替。追加で URL を1つ渡すとそのページも描画確認する）
+docker-test url='':
+    #!/usr/bin/env sh
+    set -eu
+    if command -v docker >/dev/null 2>&1; then
+        engine=docker
+    elif command -v podman >/dev/null 2>&1; then
+        engine=podman
+    else
+        echo "docker-test: docker (または podman) が見つかりません。インストールしてから再実行してください" >&2
+        exit 127
+    fi
+    "$engine" build -t asagao-browser:docker-test .
+    if [ -n "{{url}}" ]; then
+        "$engine" run --rm asagao-browser:docker-test sh scripts/docker-test.sh "{{url}}"
+    else
+        "$engine" run --rm asagao-browser:docker-test
+    fi
+
 # IPAex フォントを fonts/ に取得（既にあれば何もしない）
 # ダウンロード元: https://moji.or.jp/wp-content/ipafont/IPAexfont/IPAexfont00401.zip
 fonts:
