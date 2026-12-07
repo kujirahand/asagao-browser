@@ -64,6 +64,21 @@ type docBinding struct {
 	// protoFor returns the stock prototype for n, used to undo an
 	// upgrade whose constructor failed.
 	protoFor func(n *dom.Node) *sobek.Object
+	// nodeSheets / refSheets cache the CSSStyleSheet objects of
+	// in-tree elements and of parsed document sheets (Issue #490,
+	// cssom_sobek.go).
+	nodeSheets map[*dom.Node]*sobek.Object
+	refSheets  map[int]*sobek.Object
+	// sheetRefOf records, for a <style> element a script inserted,
+	// the doc.Sheets entry the insertion registered, so the
+	// element's sheet and the document.styleSheets entry are the
+	// same object.
+	sheetRefOf map[*dom.Node]int
+	// linkRefOf caches the <link> element <-> doc.Sheets pairing
+	// once resolved (the resolution itself is by document order;
+	// caching keeps the pairing stable if scripts later reorder
+	// or prepend links — Sol review, Issue #490).
+	linkRefOf map[*dom.Node]int
 }
 
 // installDocument exposes doc to vm. decorate, if non-nil, is called once
@@ -221,8 +236,20 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 			var walk func(x *dom.Node)
 			walk = func(x *dom.Node) {
 				if x.Tag == "style" {
-					b.document.Sheets = append(b.document.Sheets,
-						dom.SheetRef{Text: textContent(x)})
+					if b.sheetRefOf == nil {
+						b.sheetRefOf = map[*dom.Node]int{}
+					}
+					// Re-inserting or moving an element that
+					// already registered refreshes its entry
+					// instead of duplicating the sheet (Sol
+					// review, Issue #490).
+					if idx, ok := b.sheetRefOf[x]; ok && idx < len(b.document.Sheets) {
+						b.document.Sheets[idx].Text = textContent(x)
+					} else {
+						b.sheetRefOf[x] = len(b.document.Sheets)
+						b.document.Sheets = append(b.document.Sheets,
+							dom.SheetRef{Text: textContent(x)})
+					}
 				}
 				for _, ch := range x.Children {
 					walk(ch)
@@ -373,6 +400,14 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 			// backed by the style / class attributes.
 			o.Set("style", newStyleObject(vm, b, n))
 			o.Set("classList", newClassListObject(vm, b, n))
+			if n.Tag == "style" || n.Tag == "link" {
+				// The element's own sheet (Issue #490): CSS-in-JS
+				// libraries look here before scanning
+				// document.styleSheets.
+				o.DefineAccessorProperty("sheet", vm.ToValue(func() sobek.Value {
+					return b.sheetForNode(vm, doc, n)
+				}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+			}
 			o.Set("dataset", newDatasetObject(vm, b, n))
 			o.DefineAccessorProperty("hidden", vm.ToValue(func() bool {
 				_, hidden := n.Attr["hidden"]
@@ -652,6 +687,18 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 			obj, _ := value.(*sobek.Object)
 			return connectedTo(nodes[obj], n)
 		})
+		// Node.compareDocumentPosition (Issue #490): React DOM
+		// calls it while reconciling; the bitmask follows the
+		// spec (DISCONNECTED 1, PRECEDING 2, FOLLOWING 4,
+		// CONTAINS 8, CONTAINED_BY 16, IMPLEMENTATION_SPECIFIC 32).
+		o.Set("compareDocumentPosition", func(value sobek.Value) int {
+			obj, _ := value.(*sobek.Object)
+			other := nodes[obj]
+			if other == nil {
+				panic(vm.NewTypeError("compareDocumentPosition: argument is not a Node"))
+			}
+			return compareDocumentPosition(n, other)
+		})
 		// Scripts such as UAL reach window through node.ownerDocument.defaultView.
 		o.DefineAccessorProperty("ownerDocument", vm.ToValue(func() sobek.Value { return b.doc }), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 		if n.Tag != "" {
@@ -778,6 +825,11 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 		return sobek.Null()
 	}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 	d.Set("documentElement", wrap(root))
+	// document.styleSheets (Issue #490, cssom_sobek.go): a snapshot
+	// list rebuilt on every access, like the other collections here.
+	d.DefineAccessorProperty("styleSheets", vm.ToValue(func() sobek.Value {
+		return b.styleSheetsList(vm, doc, root)
+	}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 	d.Set("getElementById", func(id string) sobek.Value {
 		if id == "" {
 			return sobek.Null()

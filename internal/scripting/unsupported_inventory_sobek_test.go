@@ -26,7 +26,7 @@ var el = document.getElementById("a");
 var missing = [];
 function absent(label, v){ if (v !== undefined) missing.push(label + "=" + typeof v); }
 // document: every listed member is absent.
-["readyState","visibilityState","hidden","forms","images","links","scripts","styleSheets"].forEach(function(k){ absent("document."+k, document[k]); });
+["readyState","visibilityState","hidden","forms","images","links","scripts"].forEach(function(k){ absent("document."+k, document[k]); });
 // Element / Node: every listed member is absent.
 ["outerHTML","children","firstElementChild","lastElementChild","nextElementSibling","previousElementSibling","matches","replaceChild","getAttributeNames"].forEach(function(k){ absent("el."+k, el[k]); });
 // URLSearchParams.sort and XMLHttpRequest.upload are absent.
@@ -67,6 +67,8 @@ el.appendChild(document.createElement("b"));
 el.setAttribute("title", "t");
 if (cn.length !== 2 || el.childNodes.length !== 3) works.push("childNodes-snapshot");
 if (at.length !== 4 || el.attributes.length !== 5) works.push("attributes-snapshot");
+// document.styleSheets was implemented in #490: it must be a list.
+if (!document.styleSheets || document.styleSheets.length !== 0) works.push("styleSheets");
 if (el.innerText !== "onetwo") works.push("innerText=" + el.innerText);
 if (navigator.sendBeacon("https://example.com/", "x") !== true) works.push("sendBeacon");
 missing.join(",") + "|" + works.join(",");
