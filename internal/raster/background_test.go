@@ -109,17 +109,16 @@ func TestBackgroundImagePixels(t *testing.T) {
 func TestBackgroundDecodedOnce(t *testing.T) {
 	uri := solidURI(t, 4, 4, color.NRGBA{R: 255, A: 255})
 	r := &renderer{
-		scale:  1,
-		k:      1,
-		dst:    image.NewNRGBA(image.Rect(0, 0, 8, 8)),
-		images: map[string]image.Image{},
-		failed: map[string]error{},
+		scale: 1,
+		k:     1,
+		dst:   image.NewNRGBA(image.Rect(0, 0, 8, 8)),
+		cache: newImageCache(),
 	}
 	it := layout.BackgroundImageItem{Src: uri, W: 8, H: 8, TileW: 4, TileH: 4, RepeatX: true, RepeatY: true}
 	for i := 0; i < 5; i++ {
 		r.background(it)
 	}
-	if r.totalPixels != 16 {
-		t.Fatalf("decoded pixels = %d, want 16", r.totalPixels)
+	if r.cache.totalPixels != 16 {
+		t.Fatalf("decoded pixels = %d, want 16", r.cache.totalPixels)
 	}
 }
