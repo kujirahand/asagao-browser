@@ -58,6 +58,11 @@ type docBinding struct {
 	// subtree made by createElement or cloneNode, so defined custom
 	// elements in it can be upgraded at once (customelements_sobek.go).
 	onCreate func(n *dom.Node)
+	// eventTargetProto is EventTarget.prototype (see interfaces_sobek.go).
+	eventTargetProto *sobek.Object
+	// setEventTargetHook sets what `new EventTarget()` (and super() of
+	// a subclass) returns (see interfaceSet.setEventTargetHook).
+	setEventTargetHook func(h func(newTarget sobek.Value) sobek.Value)
 	// setHTMLElementHook sets what super() of a custom element class
 	// returns (see interfaceSet.setHTMLElementHook).
 	setHTMLElementHook func(h func(newTarget sobek.Value) sobek.Value)
@@ -271,7 +276,7 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 		nodes[o] = n
 		o.Set("tagName", strings.ToUpper(n.Tag))
 		if n.Tag == fragmentTag {
-			o.SetPrototype(ifaces.node)
+			o.SetPrototype(ifaces.documentFragment)
 			o.Set("nodeName", fragmentTag)
 			o.Set("nodeType", 11)
 		} else if n.IsText() {
@@ -999,7 +1004,18 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 	g.Set("innerWidth", 1024)
 	g.Set("innerHeight", 768)
 	g.Set("devicePixelRatio", 1)
+	ifaces.setDocumentFragmentHook(func(newTarget sobek.Value) sobek.Value {
+		o := wrap(&dom.Node{Tag: fragmentTag, Attr: map[string]string{}}).(*sobek.Object)
+		if nt, ok := newTarget.(*sobek.Object); ok {
+			if proto, ok := nt.Get("prototype").(*sobek.Object); ok && proto != ifaces.documentFragment {
+				o.SetPrototype(proto)
+			}
+		}
+		return o
+	})
 	b.root, b.wrap, b.doc = root, wrap, d
+	b.eventTargetProto = ifaces.eventTarget
+	b.setEventTargetHook = ifaces.setEventTargetHook
 	b.setHTMLElementHook = ifaces.setHTMLElementHook
 	b.protoFor = ifaces.protoFor
 	b.nodeOf = func(v sobek.Value) *dom.Node {

@@ -15,11 +15,19 @@ import (
 // constructors themselves throw, as in browsers ("Illegal
 // constructor"); they exist for identity checks, not for calling.
 type interfaceSet struct {
-	byTag    map[string]*sobek.Object // tag name -> prototype
-	node     *sobek.Object            // Node.prototype (also text nodes)
-	element  *sobek.Object            // Element.prototype
-	htmlElem *sobek.Object            // HTMLElement.prototype (fallback)
-	document *sobek.Object            // HTMLDocument.prototype
+	byTag            map[string]*sobek.Object // tag name -> prototype
+	eventTarget      *sobek.Object            // EventTarget.prototype
+	node             *sobek.Object            // Node.prototype (also text nodes)
+	documentFragment *sobek.Object            // DocumentFragment.prototype
+	element          *sobek.Object            // Element.prototype
+	htmlElem         *sobek.Object            // HTMLElement.prototype (fallback)
+	document         *sobek.Object            // HTMLDocument.prototype
+	// setEventTargetHook installs what `new EventTarget()` (and
+	// super() of a subclass) returns.
+	setEventTargetHook func(h func(newTarget sobek.Value) sobek.Value)
+	// setDocumentFragmentHook installs what `new DocumentFragment()`
+	// returns.
+	setDocumentFragmentHook func(h func(newTarget sobek.Value) sobek.Value)
 	// setHTMLElementHook installs what `new HTMLElement()` (via
 	// super() of a custom element class) returns.
 	setHTMLElementHook func(h func(newTarget sobek.Value) sobek.Value)
@@ -74,8 +82,40 @@ func installInterfaces(vm *sobek.Runtime) *interfaceSet {
 		vm.Set(name, ctor)
 		return proto
 	}
+	// mkHooked replaces the Illegal-constructor function of name with a
+	// constructible wrapper that delegates to a Go hook (used for
+	// EventTarget, DocumentFragment, and HTMLElement). Without a hook,
+	// or when called without new, it throws TypeError like mk.
+	mkHooked := func(name string, proto *sobek.Object) func(h func(newTarget sobek.Value) sobek.Value) {
+		v, err := vm.RunString(`(function() {
+			var hook;
+			function ` + name + `() {
+				if (!hook || !new.target) throw new TypeError('Illegal constructor');
+				return hook(new.target);
+			}
+			return [` + name + `, function(h) { hook = h; }];
+		})()`)
+		if err != nil {
+			panic(err)
+		}
+		pair := v.(*sobek.Object)
+		ctorObj := pair.Get("0").(*sobek.Object)
+		setter, _ := sobek.AssertFunction(pair.Get("1"))
+		ctorObj.Set("prototype", proto)
+		proto.Set("constructor", ctorObj)
+		vm.Set(name, ctorObj)
+		return func(h func(newTarget sobek.Value) sobek.Value) {
+			_, _ = setter(sobek.Undefined(), vm.ToValue(func(call sobek.FunctionCall) sobek.Value {
+				return h(call.Argument(0))
+			}))
+		}
+	}
 	set := &interfaceSet{byTag: map[string]*sobek.Object{}}
-	set.node = mk("Node", nil)
+	set.eventTarget = mk("EventTarget", nil)
+	set.setEventTargetHook = mkHooked("EventTarget", set.eventTarget)
+	set.node = mk("Node", set.eventTarget)
+	set.documentFragment = mk("DocumentFragment", set.node)
+	set.setDocumentFragmentHook = mkHooked("DocumentFragment", set.documentFragment)
 	set.element = mk("Element", set.node)
 	set.htmlElem = mk("HTMLElement", set.element)
 	// HTMLElement is constructible only for custom elements (Issue
@@ -83,28 +123,7 @@ func installInterfaces(vm *sobek.Runtime) *interfaceSet {
 	// The hook, installed by installCustomElements, returns the element
 	// object under construction; without a hook, or when called without
 	// new, it throws like the other interface constructors.
-	htmlCtor, err := vm.RunString(`(function() {
-		var hook;
-		function HTMLElement() {
-			if (!hook || !new.target) throw new TypeError('Illegal constructor');
-			return hook(new.target);
-		}
-		return [HTMLElement, function(h) { hook = h; }];
-	})()`)
-	if err != nil {
-		panic(err)
-	}
-	pair := htmlCtor.(*sobek.Object)
-	ctorObj := pair.Get("0").(*sobek.Object)
-	setter, _ := sobek.AssertFunction(pair.Get("1"))
-	ctorObj.Set("prototype", set.htmlElem)
-	set.htmlElem.Set("constructor", ctorObj)
-	vm.Set("HTMLElement", ctorObj)
-	set.setHTMLElementHook = func(h func(newTarget sobek.Value) sobek.Value) {
-		_, _ = setter(sobek.Undefined(), vm.ToValue(func(call sobek.FunctionCall) sobek.Value {
-			return h(call.Argument(0))
-		}))
-	}
+	set.setHTMLElementHook = mkHooked("HTMLElement", set.htmlElem)
 	docProto := mk("Document", set.node)
 	set.document = mk("HTMLDocument", docProto)
 	seen := map[string]*sobek.Object{}
@@ -121,6 +140,9 @@ func installInterfaces(vm *sobek.Runtime) *interfaceSet {
 
 // protoFor returns the prototype a wrapper for n should carry.
 func (s *interfaceSet) protoFor(n *dom.Node) *sobek.Object {
+	if n.Tag == fragmentTag {
+		return s.documentFragment
+	}
 	if n.IsText() {
 		return s.node
 	}
