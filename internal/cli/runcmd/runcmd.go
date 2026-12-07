@@ -27,6 +27,7 @@ import (
 	"sync"
 
 	"github.com/kujirahand/asagao-browser/internal/browser"
+	"github.com/kujirahand/asagao-browser/internal/clog"
 	"github.com/kujirahand/asagao-browser/internal/driver"
 	"github.com/kujirahand/asagao-browser/internal/driver/jsbind"
 )
@@ -54,6 +55,7 @@ func (v *stringValues) Set(s string) error {
 func Run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	lg := clog.NewAuto(stderr)
 	timeout := fs.Duration("timeout", browser.DefaultTimeout, "longest time to wait for scripts to settle after a load")
 	settle := fs.Duration("settle", browser.DefaultSettle, "the page counts as settled when no script job has run for this long")
 	profile := fs.String("profile", "", "profile directory for cookies, cache and Web Storage (default: a temporary directory, deleted at the end)")
@@ -85,7 +87,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if !jsbind.Enabled() {
-		fmt.Fprintln(stderr, "run: this build has no JavaScript (build with -tags asagao_js)")
+		lg.Errorf("run: this build has no JavaScript (build with -tags asagao_js)\n")
 		return 1
 	}
 
@@ -104,13 +106,13 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	if profileDir == "" {
 		tmp, err := os.MkdirTemp("", "asagao-run-profile-")
 		if err != nil {
-			fmt.Fprintf(stderr, "run: %v\n", err)
+			lg.Errorf("run: %v\n", err)
 			return 1
 		}
 		cleanups = append(cleanups, func() { os.RemoveAll(tmp) })
 		profileDir = tmp
 	} else if err := os.MkdirAll(profileDir, 0o700); err != nil {
-		fmt.Fprintf(stderr, "run: %v\n", err)
+		lg.Errorf("run: %v\n", err)
 		return 1
 	} else {
 		// MkdirAll leaves an existing directory's mode untouched;
@@ -118,7 +120,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		// directory is the explicit -profile choice, so chmod is
 		// safe here.
 		if err := os.Chmod(profileDir, 0o700); err != nil {
-			fmt.Fprintf(stderr, "run: warning: cannot tighten permissions of profile directory %s: %v\n", profileDir, err)
+			lg.Warnf("run: warning: cannot tighten permissions of profile directory %s: %v\n", profileDir, err)
 		}
 	}
 	// Web Storage has no per-loader setting; its store path comes
@@ -134,7 +136,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		tab := browser.NewTab(loader)
 		tab.Timeout = *timeout
 		tab.Settle = *settle
-		tab.Warn = func(msg string) { fmt.Fprintf(stderr, "warning: %s\n", msg) }
+		tab.Warn = func(msg string) { lg.Warnf("warning: %s\n", msg) }
 		return driver.New(tab)
 	}
 	d := newTabDriver()
@@ -166,14 +168,14 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		if len(evals) > 0 {
 			for i, source := range evals {
 				if err := b.RunScript(fmt.Sprintf("<eval %d>", i+1), source); err != nil {
-					fmt.Fprintf(stderr, "%v\n", err)
+					lg.Errorf("%v\n", err)
 					return 1
 				}
 			}
 			return 0
 		}
 		if err := b.RunFile(script); err != nil {
-			fmt.Fprintf(stderr, "%v\n", err)
+			lg.Errorf("%v\n", err)
 			return 1
 		}
 		return 0

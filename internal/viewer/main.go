@@ -39,6 +39,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/kujirahand/asagao-browser/internal/appconfig"
+	"github.com/kujirahand/asagao-browser/internal/clog"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/fontdefaults"
 	"github.com/kujirahand/asagao-browser/internal/form"
@@ -84,7 +85,7 @@ func newLoader() *netload.Loader {
 		c, err = netload.NewPersistentClient(p)
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "cookie persistence disabled: %v\n", err)
+		clog.NewAuto(os.Stderr).Warnf("cookie persistence disabled: %v\n", err)
 		c = netload.NewClient()
 	}
 	dir, err := netload.DefaultCacheDir()
@@ -92,7 +93,7 @@ func newLoader() *netload.Loader {
 		err = netload.WithCache(c, dir)
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "http cache disabled: %v\n", err)
+		clog.NewAuto(os.Stderr).Warnf("http cache disabled: %v\n", err)
 	}
 	giobackend.SetHTTPClient(c)
 	return &netload.Loader{Client: c}
@@ -274,10 +275,10 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 		lp.deferred = nd.Deferred
 		lp.fetchDeferred = nd.FetchDeferred
 		for _, f := range nd.Failed {
-			fmt.Printf("RESOURCE FAILED %s\n", f)
+			clog.NewAuto(os.Stdout).Errorf("RESOURCE FAILED %s\n", f)
 		}
 		for _, s := range nd.Skipped {
-			fmt.Printf("RESOURCE SKIPPED %s\n", s)
+			clog.NewAuto(os.Stdout).Warnf("RESOURCE SKIPPED %s\n", s)
 		}
 	} else {
 		abs, err := filepath.Abs(loc)
@@ -305,7 +306,14 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 	var onLog func(string, string)
 	if runJS && scripting.New().Enabled() {
 		lp.consoleLogs = new(consoleLog)
-		onLog = lp.consoleLogs.add
+		add := lp.consoleLogs.add
+		lg := clog.NewAuto(os.Stderr)
+		onLog = func(level, text string) {
+			add(level, text)
+			if level == "error" {
+				lg.Errorf("console.error: %s\n", text)
+			}
+		}
 	}
 	parsed, err := giobackend.ParseFileAtWithStorage(path, pageURL, runJS, onLog, opt.storage)
 	if err != nil {

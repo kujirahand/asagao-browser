@@ -14,6 +14,7 @@ import (
 
 	html2pdf "github.com/kujirahand/asagao-browser"
 	"github.com/kujirahand/asagao-browser/internal/cliio"
+	"github.com/kujirahand/asagao-browser/internal/clog"
 	"github.com/kujirahand/asagao-browser/internal/fontcfg"
 )
 
@@ -183,15 +184,16 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
+	lg := clog.NewAuto(stderr)
 	if *format != "" && *format != "pdf" && *format != "png" {
-		fmt.Fprintf(stderr, "asagao render: unknown -format %q (want pdf or png)\n", *format)
+		lg.Errorf("asagao render: unknown -format %q (want pdf or png)\n", *format)
 		return 2
 	}
 
 	jobs, err := cliio.Plan(false, fs.Args(), *out, cliio.StdinPipe())
 	if err != nil {
 		if !errors.Is(err, cliio.ErrNoInput) {
-			fmt.Fprintf(stderr, "asagao render: %v\n", err)
+			lg.Errorf("asagao render: %v\n", err)
 		}
 		fs.Usage()
 		return 2
@@ -199,7 +201,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	for _, job := range jobs {
 		if f, _ := resolveFormat(*format, job.Output); f == "png" {
 			if err := cliio.CheckPNGOutputs(jobs); err != nil {
-				fmt.Fprintf(stderr, "asagao render: %v\n", err)
+				lg.Errorf("asagao render: %v\n", err)
 				return 2
 			}
 			break
@@ -207,7 +209,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if *pageWidth < 0 || *pageHeight < 0 {
-		fmt.Fprintln(stderr, "asagao render: -page-width and -page-height must be positive")
+		lg.Errorf("asagao render: -page-width and -page-height must be positive\n")
 		return 2
 	}
 
@@ -224,7 +226,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	if *cssFile != "" {
 		b, err := os.ReadFile(*cssFile)
 		if err != nil {
-			fmt.Fprintln(stderr, err)
+			lg.Errorf("%v\n", err)
 			return 1
 		}
 		extraCSS = string(b)
@@ -324,12 +326,12 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			if job.Inline {
 				label = "inline HTML"
 			}
-			fmt.Fprintf(stderr, "asagao render: %s: %v\n", label, err)
+			lg.Errorf("asagao render: %s: %v\n", label, err)
 			failed = true
 		}
 	}
 	for _, w := range warnings {
-		fmt.Fprintln(stderr, "asagao render: "+w.String())
+		lg.Warnf("asagao render: %s\n", w.String())
 	}
 	if *verbose {
 		for _, u := range uses {
