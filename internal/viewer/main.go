@@ -403,6 +403,9 @@ func (lp *loadedPage) linkTarget() (*url.URL, string) {
 // It must be called on the main goroutine (Gio's app.Main), and the
 // process exits when the window closes.
 func Run(args []string, kiosk bool) error {
+	// viewerMetrics はプロセス全体で共有されるため、セッションの開始時に
+	// 前回分の値が終了時レポートへ混ざらないようリセットする（Issue #495 段階D）。
+	resetViewerMetrics()
 	configPath, err := defaultFontConfigPath()
 	if !kiosk && err == nil {
 		configured, modeErr := readKioskMode(configPath)
@@ -496,6 +499,7 @@ func Run(args []string, kiosk bool) error {
 		w.Option(app.Title(first.loc), app.Size(unit.Dp(900), unit.Dp(700)))
 		runErr := run(w, first, storage, kiosk)
 		reportMissingGlyphs(os.Stderr, renderer.MissingGlyphRunes())
+		reportSessionMetrics(os.Stderr, renderer)
 		if runErr != nil {
 			fmt.Fprintln(os.Stderr, runErr)
 			os.Exit(1)
@@ -972,6 +976,11 @@ func (st *browserState) relayout() {
 	if st.page.parsed == nil {
 		return
 	}
+	start := time.Now()
+	defer func() {
+		viewerMetrics.relayouts.Add(1)
+		viewerMetrics.relayoutNanos.Add(time.Since(start).Nanoseconds())
+	}()
 	var openSelect *dom.Node
 	if st.open != nil {
 		openSelect = st.open.ctrl.Node

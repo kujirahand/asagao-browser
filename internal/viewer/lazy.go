@@ -533,6 +533,7 @@ func (st *browserState) applyLazyNodes(pairs []lazyNodeFile) {
 		}
 	}
 	if fast {
+		viewerMetrics.lazyFastPath.Add(1)
 		fmt.Printf("LAZY LOADED %d images (no relayout)\n", len(pairs))
 		return
 	}
@@ -548,6 +549,7 @@ func (st *browserState) applyLazyNodes(pairs []lazyNodeFile) {
 		topPt = float64(st.scroll.Position.Offset) / float64(st.lastK)
 		page = st.scroll.Position.First
 	}
+	viewerMetrics.lazyRelayout.Add(1)
 	st.relayout()
 	if anchored {
 		if delta := scrollAnchorDelta(oldBoxes, st.elemBoxes, page, topPt); delta != 0 {
