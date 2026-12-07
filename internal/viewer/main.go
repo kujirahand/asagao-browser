@@ -1036,6 +1036,9 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 	}()
 	var ops op.Ops
 	shaper := text.NewShaper()
+	if fonts, err := renderer.Fonts(); err == nil {
+		shaper = uiShaper(fonts)
+	}
 	// showTab brings the tab now in front onto the toolbar, the window
 	// title and the console.
 	showTab := func(prev *browserState) {
