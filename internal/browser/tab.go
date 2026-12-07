@@ -82,8 +82,8 @@ type Tab struct {
 	// navigated to it), mirrored from its history entry (Issue #372).
 	referrer string
 	lastReq  netload.Request
-	navCh   chan navRequest
-	closed  bool
+	navCh    chan navRequest
+	closed   bool
 	// files holds the file data chosen for file inputs through the
 	// driver (Element.SendKeys with a path). It is passed to form
 	// submissions as form.Edits.Files and cleared on every full
@@ -705,6 +705,12 @@ func (t *Tab) ScreenshotPNG() ([]byte, error) {
 func (t *Tab) Activate(n *dom.Node) (bool, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.activate(n, false)
+}
+
+// activate is Activate with t.mu held. viaLabel is set on the single
+// recursion a label activation may make, so it never re-enters label lookup.
+func (t *Tab) activate(n *dom.Node, viaLabel bool) (bool, error) {
 	if t.parsed == nil {
 		return false, fmt.Errorf("browser: no page loaded")
 	}
@@ -772,6 +778,60 @@ func (t *Tab) Activate(n *dom.Node) (bool, error) {
 	if isLink {
 		return t.followLink(href)
 	}
+	if viaLabel {
+		return false, nil
+	}
+	// Label activation. This comes after the link check on purpose: an
+	// <a href> inside a <label> is interactive content, which the HTML
+	// spec excludes from label activation, so the link wins. A labelable
+	// control clicked directly is skipped too: it has its own path, and
+	// toggling here would double-toggle.
+	var target *dom.Node
+	var kind string
+	var disabled bool
+	sess.Sync(func() {
+		if form.Labelable(n) {
+			return
+		}
+		for p := n; p != nil; p = p.Parent {
+			if p.Tag == "label" {
+				target = form.LabeledControl(doc.Body, p)
+				break
+			}
+		}
+		if target == nil {
+			return
+		}
+		disabled = form.Disabled(target)
+		if target.Tag == "input" {
+			kind = strings.ToLower(strings.TrimSpace(target.Attr["type"]))
+		}
+	})
+	if target == nil || disabled {
+		return false, nil
+	}
+	switch {
+	case kind == "checkbox" || kind == "radio":
+		// Mirror the viewer (activateLabeled in internal/viewer): the
+		// labeled control receives the click event first, and a
+		// preventDefault leaves its state unchanged. A state change
+		// then fires input and change, as a direct click does.
+		if _, prevented := sess.DispatchClick(target); prevented {
+			return false, nil
+		}
+		sess.Sync(func() {
+			before := form.Checked(target)
+			form.NewState(doc).Click(target)
+			if form.Checked(target) != before {
+				sess.DispatchEvent("input", target)
+				sess.DispatchEvent("change", target)
+			}
+		})
+		return false, nil
+	case form.IsSubmitButton(target):
+		return t.activate(target, true)
+	}
+	// Other controls need focus, which the headless tab does not have.
 	return false, nil
 }
 

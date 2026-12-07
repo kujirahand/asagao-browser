@@ -101,8 +101,10 @@ var supported = func() map[string]valueCheck {
 			return err == nil
 		},
 		"top": autoOrLength, "right": autoOrLength, "bottom": autoOrLength, "left": autoOrLength,
-		"inset":                 tokens(autoOrLength, 4),
-		"display":               oneOf("none", "block", "inline", "list-item", "table", "table-row", "table-cell", "table-row-group", "table-caption", "flex", "inline-flex", "grid"),
+		"inset": tokens(autoOrLength, 4),
+		// The display validator shares the cascade's acceptance
+		// (normalizeDisplay) so lint and layout agree on the value set.
+		"display":               func(v string) bool { _, ok := normalizeDisplay(v); return ok },
 		"grid-template":         func(v string) bool { _, ok := parseNamedGrid(v); return ok },
 		"grid-area":             validGridArea,
 		"grid-column":           func(v string) bool { _, ok := ParseGridLine(v); return ok },

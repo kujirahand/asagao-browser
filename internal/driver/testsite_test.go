@@ -150,6 +150,17 @@ document.getElementById('push').addEventListener('click', function () {
 });
 </script>`))
 	})
+	mux.HandleFunc("/labelclick.html", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, page("LabelClick", `
+<label id="lab"><input type="checkbox" id="cb"> Pick me</label>
+<label id="lab2"><input type="checkbox" id="cb2"> Prevented</label>
+<script>
+window.__log = [];
+document.getElementById('cb').addEventListener('click', function () { window.__log.push('cb-click'); });
+document.getElementById('cb').addEventListener('change', function () { window.__log.push('cb-change'); });
+document.getElementById('cb2').addEventListener('click', function (ev) { window.__log.push('cb2-click'); ev.preventDefault(); });
+</script>`))
+	})
 	mux.HandleFunc("/clickprevent.html", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, page("ClickPrevent", `
 <form method="post" action="/prevent-target">

@@ -27,12 +27,14 @@ func TestWarnings(t *testing.T) {
 	// is parsed and the unknown property inside it is reported instead of
 	// the at-rule itself. @import is supported now, so it no longer
 	// produces a css-at-rule warning either (the missing file is skipped).
-	for k, n := range map[string]int{"css-property:nope": 1, "css-value:display: inline-grid": 1, "html-attribute:td[align]": 1} {
+	// display: inline-grid is accepted by the cascade (normalizeDisplay),
+	// so the validator no longer warns about it (Issue #473).
+	for k, n := range map[string]int{"css-property:nope": 1, "html-attribute:td[align]": 1} {
 		if counts[k] != n {
 			t.Errorf("%s: %+v", k, got)
 		}
 	}
-	if len(got) != 3 {
+	if len(got) != 2 {
 		t.Fatalf("unexpected warnings: %+v", got)
 	}
 }

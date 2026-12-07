@@ -70,7 +70,7 @@ Issue #305 以降、driver と要素の全メソッドは selenium-webdriver と
 
 | メソッド | 意味 |
 | --- | --- |
-| `click()` | クリックを配送し（checkbox/radio は先に切り替え）、既定動作（送信ボタンは送信、リンクは遷移）を実行して、起きた遷移の読み込み完了まで待つ |
+| `click()` | クリックを配送し（checkbox/radio は先に切り替え）、既定動作（送信ボタンは送信、リンクは遷移。`<label>` またはその内側のクリックは、対象の checkbox/radio を切り替えるか送信ボタンを押す。ただし label 内のリンクをクリックしたときはリンクが優先）を実行して、起きた遷移の読み込み完了まで待つ |
 | `sendKeys(text)` | テキスト入力や textarea に追記し、`input`/`change` を配送する。`Key.ENTER` は暗黙送信する |
 | `clear()` | テキスト入力や textarea を空にする |
 | `submit()` | 所属フォームを送信者なしで送信する |
