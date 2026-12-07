@@ -3,11 +3,16 @@ package dom
 
 import (
 	"bytes"
+	"fmt"
 	"io"
+	"mime"
+	"net/http"
 	"strings"
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+	"golang.org/x/text/encoding"
+	"golang.org/x/text/encoding/unicode"
 )
 
 // Node is an element or text node.
@@ -116,6 +121,43 @@ func isStylesheetLink(attr map[string]string) bool {
 	return sheet && !alt
 }
 
+// checkHTMLContent sniffs the head of data and rejects content that is clearly
+// not a text document (executables, images, archives, ...), so that binary
+// input gets a clear error instead of a parser-internal one. Only text/* and
+// application/xhtml+xml pass. DetectContentType trusts a UTF-16 BOM on its
+// own, so BOM'd input is decoded and the decoded text is checked instead of
+// exempting it (Codex SOL review, Issue #503).
+func checkHTMLContent(data []byte) error {
+	if enc := utf16Encoding(data); enc != nil {
+		decoded, err := enc.NewDecoder().Bytes(data)
+		if err != nil {
+			return fmt.Errorf("not an HTML document (invalid UTF-16 content)")
+		}
+		data = decoded
+	}
+	ct := http.DetectContentType(data)
+	mt, _, err := mime.ParseMediaType(ct)
+	if err != nil {
+		mt = strings.ToLower(strings.TrimSpace(strings.SplitN(ct, ";", 2)[0]))
+	}
+	if strings.HasPrefix(mt, "text/") || mt == "application/xhtml+xml" {
+		return nil
+	}
+	return fmt.Errorf("not an HTML document (content type detected as %s)", mt)
+}
+
+// utf16Encoding returns the UTF-16 encoding indicated by a leading
+// byte order mark, or nil when there is none.
+func utf16Encoding(data []byte) encoding.Encoding {
+	switch {
+	case bytes.HasPrefix(data, []byte{0xFF, 0xFE}):
+		return unicode.UTF16(unicode.LittleEndian, unicode.UseBOM)
+	case bytes.HasPrefix(data, []byte{0xFE, 0xFF}):
+		return unicode.UTF16(unicode.BigEndian, unicode.UseBOM)
+	}
+	return nil
+}
+
 // Parse reads HTML from r and builds a Document.
 func Parse(r io.Reader) (*Document, error) {
 	// Parse as if scripting were off so that <noscript> content becomes
@@ -124,9 +166,12 @@ func Parse(r io.Reader) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := checkHTMLContent(data); err != nil {
+		return nil, err
+	}
 	root, err := html.ParseWithOptions(bytes.NewReader(data), html.ParseOptionEnableScripting(false))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("cannot parse as HTML: %w", err)
 	}
 	doc := &Document{}
 	var elems []*Node // elements in document order, for assignLines
