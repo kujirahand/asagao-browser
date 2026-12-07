@@ -25,6 +25,18 @@ type ruleIndex struct {
 	byClass   map[string][]int
 	byTag     map[string][]int
 	universal []int
+
+	// Scratch buffers reused by match. Per-call indexes serve one
+	// ComputeStyles walk at a time and every caller fully consumes
+	// the returned slice before the next match on the same index
+	// (the UA and author indexes are distinct instances, so
+	// styleNode holding both results at once is safe). The one
+	// exception is uaIndex, a package-level instance shared by
+	// concurrent conversions: it is marked shared and match
+	// allocates fresh buffers for it, as it did before the scratch.
+	shared      bool
+	candScratch []int
+	outScratch  []matched
 }
 
 func newRuleIndex(rules []rule) *ruleIndex {
@@ -70,7 +82,14 @@ func (ix *ruleIndex) match(n *dom.Node) []matched {
 	if len(ix.entries) == 0 {
 		return nil
 	}
-	cand := append([]int(nil), ix.universal...)
+	var cand []int
+	var out []matched
+	if ix.shared {
+		cand = append([]int(nil), ix.universal...)
+	} else {
+		cand = append(ix.candScratch[:0], ix.universal...)
+		out = ix.outScratch[:0]
+	}
 	if n.Tag != "" {
 		cand = append(cand, ix.byTag[n.Tag]...)
 	}
@@ -95,7 +114,6 @@ func (ix *ruleIndex) match(n *dom.Node) []matched {
 		}
 	}
 	sort.Ints(cand)
-	var out []matched
 	for _, id := range cand {
 		e := ix.entries[id]
 		r := ix.rules[e.rule]
@@ -117,6 +135,10 @@ func (ix *ruleIndex) match(n *dom.Node) []matched {
 		})
 	}
 	sortMatched(out)
+	if !ix.shared {
+		ix.candScratch = cand
+		ix.outScratch = out
+	}
 	return out
 }
 

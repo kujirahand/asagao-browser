@@ -347,7 +347,55 @@ func expand4[T any](v []T) ([4]T, bool) {
 	return o, true
 }
 
+// Box shorthands (margin/padding) repeat the same few values across a
+// whole document, so successful parses are memoized in a small
+// fixed-size table: bounded memory by construction, unlike an
+// ever-growing map keyed by page-supplied strings.
+const boxCacheSlots = 512
+
+type boxCacheEntry struct {
+	key string
+	val [4]Length
+	ok  bool
+}
+
+var (
+	boxCacheMu sync.Mutex
+	boxCache   [boxCacheSlots]boxCacheEntry
+)
+
+func boxCacheSlot(v string) uint64 {
+	// FNV-1a, written out to avoid an allocation per lookup.
+	h := uint64(14695981039346656037)
+	for i := 0; i < len(v); i++ {
+		h ^= uint64(v[i])
+		h *= 1099511628211
+	}
+	return h % boxCacheSlots
+}
+
 func parseBoxLengths(v string) ([4]Length, bool) {
+	slot := boxCacheSlot(v)
+	boxCacheMu.Lock()
+	e := boxCache[slot]
+	boxCacheMu.Unlock()
+	if e.ok && e.key == v {
+		return e.val, true
+	}
+	res, ok := parseBoxLengthsRaw(v)
+	// Only short values are cached, and the key is cloned: a value is
+	// usually a substring of the whole stylesheet, and storing it
+	// as-is would pin that entire backing string for the life of the
+	// process (the same trap as the text measurement cache, PR #470).
+	if ok && len(v) <= 64 {
+		boxCacheMu.Lock()
+		boxCache[slot] = boxCacheEntry{key: strings.Clone(v), val: res, ok: true}
+		boxCacheMu.Unlock()
+	}
+	return res, ok
+}
+
+func parseBoxLengthsRaw(v string) ([4]Length, bool) {
 	var ls []Length
 	for _, t := range splitTokens(v) {
 		if strings.EqualFold(t, "auto") {

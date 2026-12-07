@@ -782,8 +782,13 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 	if l.err != nil {
 		return nil
 	}
-	var out []para
-	var cur []cellr
+	// Pre-size both outputs: the paragraph list cannot exceed the
+	// segment count by much, and the first paragraph's cells are
+	// bounded by the block's rune count (later paragraphs reuse the
+	// previous paragraph's length as the capacity hint). Without this
+	// every paragraph pays several rounds of slice growth.
+	out := make([]para, 0, len(segs)+1)
+	cur := make([]cellr, 0, textLen)
 	var last *css.Style
 	for _, s := range segs {
 		last = s.st
@@ -812,12 +817,12 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 			}
 		case segBr:
 			out = append(out, para{cells: cur, endSt: s.st})
-			cur = nil
+			cur = make([]cellr, 0, len(cur))
 		case segSoft:
 			if hasContent(cur) {
 				out = append(out, para{cells: cur, endSt: s.st})
 			}
-			cur = nil
+			cur = make([]cellr, 0, len(cur))
 		case segImg:
 			if box := l.nodeImageBox(s.st, s.src, s.text, cw); box != nil {
 				cur = append(cur, cellr{r: objChar, st: s.st, img: box, bg: s.bg, bgGrad: s.bgGrad, bgSt: s.bgSt, bgNode: s.bgNode, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})

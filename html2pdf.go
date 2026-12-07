@@ -10,6 +10,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sync"
 
 	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
@@ -298,17 +300,47 @@ func ConvertPNG(src []byte, opts *Options, scale float64) ([][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out [][]byte
+	// Pages arrive in order but are encoded concurrently; the encoded
+	// bytes are stored by page index and the first encode error in page
+	// order is returned. Encoding settings are unchanged (png.Encode).
+	out := make([][]byte, len(pages))
+	encErrs := make([]error, len(pages))
+	sem := make(chan struct{}, max(1, runtime.GOMAXPROCS(0)))
+	var wg sync.WaitGroup
+	next := 0
 	err = raster.RenderEach(pages, fonts, opts.BaseDir, opts.AllowExternalFiles, scale, func(img *image.NRGBA) error {
-		var buf bytes.Buffer
-		if err := png.Encode(&buf, img); err != nil {
-			return err
-		}
-		out = append(out, buf.Bytes())
+		i := next
+		next++
+		sem <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			var buf bytes.Buffer
+			if err := png.Encode(&buf, img); err != nil {
+				encErrs[i] = err
+				return
+			}
+			out[i] = buf.Bytes()
+		}()
 		return nil
 	})
+	wg.Wait()
+	// A render error concerns the first page that was not delivered
+	// (index next); an encode error on any delivered page precedes it
+	// in page order and wins, matching the sequential version.
+	for i := 0; i < next && i < len(encErrs); i++ {
+		if encErrs[i] != nil {
+			return nil, encErrs[i]
+		}
+	}
 	if err != nil {
 		return nil, err
+	}
+	for _, e := range encErrs {
+		if e != nil {
+			return nil, e
+		}
 	}
 	return out, nil
 }

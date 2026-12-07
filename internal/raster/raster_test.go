@@ -362,3 +362,55 @@ func TestBandHeight(t *testing.T) {
 		t.Errorf("BandHeight(20000, 2) = %v, want 0 (width out of range)", got)
 	}
 }
+
+// TestRenderEachParallelMatchesSequential renders a multi-page document
+// with all pages at once (the parallel path) and page by page (the
+// sequential path) and requires pixel-identical bitmaps. The document
+// repeats the same image on several pages so the shared decoded-image
+// cache is exercised across concurrent page renderers.
+func TestRenderEachParallelMatchesSequential(t *testing.T) {
+	fonts := testFonts(t)
+	img := image.NewNRGBA(image.Rect(0, 0, 8, 8))
+	for i := range img.Pix {
+		img.Pix[i] = 0x80
+	}
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, img); err != nil {
+		t.Fatal(err)
+	}
+	uri := "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBuf.Bytes())
+	var sb strings.Builder
+	for i := 0; i < 12; i++ {
+		// Distinct text per paragraph so pages differ and a delivery
+		// order mix-up cannot pass unnoticed.
+		sb.WriteString(`<p>page text ` + string(rune('a'+i)) + string(rune('a'+i)) + ` with <img src="` + uri + `"> an image</p>`)
+	}
+	pages := layoutPages(t, fonts, sb.String())
+	if len(pages) < 4 {
+		t.Fatalf("pages = %d, want at least 4 for the parallel path", len(pages))
+	}
+	collect := func(ps []*layout.Page) []*image.NRGBA {
+		var out []*image.NRGBA
+		err := RenderEach(ps, fonts, "../../testdata", false, 2, func(img *image.NRGBA) error {
+			out = append(out, img)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	all := collect(pages)
+	if len(all) != len(pages) {
+		t.Fatalf("delivered %d pages, want %d", len(all), len(pages))
+	}
+	for i, p := range pages {
+		one := collect([]*layout.Page{p})
+		if len(one) != 1 {
+			t.Fatalf("page %d: delivered %d bitmaps", i, len(one))
+		}
+		if !bytes.Equal(all[i].Pix, one[0].Pix) || all[i].Stride != one[0].Stride {
+			t.Fatalf("page %d: parallel and sequential bitmaps differ", i)
+		}
+	}
+}

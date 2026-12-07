@@ -58,7 +58,6 @@ type startPageStrings struct {
 	title   string
 	welcome string
 	hint    string
-	sample  string
 
 	searchPlaceholder string
 	searchButton      string
@@ -79,8 +78,7 @@ func startPageText() startPageStrings {
 			title: "スタート",
 			welcome: "朝顔ブラウザへようこそ。上のアドレスバーに URL やファイル名を入力すると、" +
 				"ページを開けます。",
-			hint:   "よく使うページは、開いたあとアドレスバーの ☆ でブックマークに追加できます。",
-			sample: "サンプルページ（example.com）",
+			hint: "よく使うページは、開いたあとアドレスバーの ☆ でブックマークに追加できます。",
 
 			searchPlaceholder: "Webを検索",
 			searchButton:      "検索",
@@ -98,8 +96,7 @@ func startPageText() startPageStrings {
 		title: "Start",
 		welcome: "Welcome to the Asagao browser. Type a URL or a file name in the " +
 			"address bar above to open a page.",
-		hint:   "Once a page is open, the ☆ in the address bar adds it to your bookmarks.",
-		sample: "Sample page (example.com)",
+		hint: "Once a page is open, the ☆ in the address bar adds it to your bookmarks.",
 
 		searchPlaceholder: "Search the web",
 		searchButton:      "Search",
@@ -144,11 +141,6 @@ p { margin: 8px 0; }
 <input type="text" name="q" size="32" placeholder="%s">
 <input type="submit" value="%s">
 </form>
-<div class="links">
-<a href="asagao:bookmarks">%s</a>
-<a href="asagao:history">%s</a>
-<a href="https://example.com/">%s</a>
-</div>
 <h2>%s</h2>
 <div class="links">
 <a href="https://ja.wikipedia.org/">%s</a>
@@ -162,6 +154,5 @@ p { margin: 8px 0; }
 </body>
 </html>
 `, s.lang, s.title, s.welcome, s.searchPlaceholder, s.searchButton,
-		uiText.Bookmarks, uiText.History, s.sample,
 		s.sitesHeading, s.wikiJA, s.wikiEN, s.kujirahand, s.rhymeSearch, s.nadesiko, s.hint)
 }
