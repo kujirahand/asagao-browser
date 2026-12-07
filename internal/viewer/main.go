@@ -953,6 +953,11 @@ func (st *browserState) rebuild() {
 	st.selects = buildSelectWidgets(st.page.doc)
 	st.elemAreas = st.buildElemAreas(st.page.doc)
 	st.elemBoxes = st.page.doc.ElementBoxes()
+	if st.lazy != nil {
+		// The new boxes may place lazy images differently even at
+		// the same scroll range; do not let due() reuse its memo.
+		st.lazy.invalidateDue()
+	}
 	// st.press survives a rebuild on purpose: a press / release
 	// pair can straddle the relayout a mousedown handler causes,
 	// and the release still belongs to the press's element. It is
