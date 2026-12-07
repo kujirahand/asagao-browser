@@ -91,6 +91,11 @@ const bandHeight = 258.0 // pt
 type pageBand struct {
 	call op.CallOp
 	ops  *op.Ops // call の参照先を生かし続けるため保持する
+	// pending lists the image cache keys that were still decoding
+	// when this band was recorded. Draw merges them into
+	// Page.pendingImages when it stores the band: bands record in
+	// parallel, so recordBand itself must not write that map.
+	pending []string
 }
 
 // Target は文書内リンクの飛び先です。
@@ -895,17 +900,27 @@ type builder struct {
 	fonts   *text.FontSet
 	rootDir string
 	canvas  color.NRGBA
-	glyphs  map[glyphKey][]text.Segment
+	// mu guards the caches below: band recording runs in parallel
+	// (see Page.Draw), so every map access goes through it. Loads and
+	// rasterization happen outside the lock; only the map operations
+	// are serialized. The clip stack is NOT shared state: each
+	// recording keeps its own (recordBand, DrawPinned). Images and
+	// SVG sources are not kept in these maps either: they live in
+	// the shared imageCache (the cache field below), which has its
+	// own locking and deduplication.
+	mu     sync.Mutex
+	glyphs map[glyphKey][]text.Segment
 	// emojiOps caches the image op of each color emoji bitmap.
 	emojiOps map[*text.EmojiGlyph]paint.ImageOp
 	// gradOps caches each linear gradient's rasterized image op, so
 	// redraws (scrolling, invalidation) do not rasterize it again.
-	gradOps        map[string]paint.ImageOp
-	clips          []clip.Stack
-	cache          *imageCache
-	async          bool
-	collectPending bool
-	pendingKeys    []string
+	gradOps map[string]paint.ImageOp
+	// cache is the image cache shared across layouts (owned by the
+	// Renderer; a private one is created for builders built without
+	// one, e.g. in tests). async enables the stage-B asynchronous
+	// decode path for this builder's documents.
+	cache *imageCache
+	async bool
 }
 
 func (b *builder) imgCache() *imageCache {
@@ -915,9 +930,19 @@ func (b *builder) imgCache() *imageCache {
 	return b.cache
 }
 
-func (b *builder) notePending(key string) {
-	if b.async && b.collectPending {
-		b.pendingKeys = append(b.pendingKeys, key)
+// pendingSink collects the cache keys of images that were still
+// decoding during one band recording. Each recording owns its sink:
+// bands record in parallel, so — like the clip stack — this must
+// not be shared builder state. A nil sink collects nothing (pinned
+// items are redrawn every frame, and prefetching only warms the
+// cache; neither registers pending bands).
+type pendingSink struct {
+	keys []string
+}
+
+func (s *pendingSink) note(b *builder, key string) {
+	if s != nil && b.async {
+		s.keys = append(s.keys, key)
 	}
 }
 
@@ -1017,6 +1042,9 @@ func (b *builder) record(p *layout.Page) (*Page, error) {
 // Draw は、ページの縦方向 [minY, maxY]（pt）に重なる帯の描画オペレーションを
 // ops に追加します。各帯は初回描画時に一度だけ記録してキャッシュするため、
 // 長い連続ページでも画面外のパスを GPU へ送らず、スクロール中もパスキャッシュが効きます。
+// Draw は同じ Page に対して並行に呼んではいけません（帯キャッシュは
+// 呼び出し側の直列化を前提にしています）。1 回の Draw の中での帯記録
+// 自体は並列化されます。
 func (p *Page) Draw(ops *op.Ops, minY, maxY float64) {
 	if p == nil || p.builder == nil || p.Height <= 0 {
 		return
@@ -1039,13 +1067,70 @@ func (p *Page) Draw(ops *op.Ops, minY, maxY float64) {
 	if last > maxBand {
 		last = maxBand
 	}
+	var missing []int
 	for idx := first; idx <= last; idx++ {
-		band := p.bands[idx]
-		if band == nil {
-			band = p.recordBand(idx)
-			p.bands[idx] = band
+		if p.bands[idx] == nil {
+			missing = append(missing, idx)
 		}
-		band.call.Add(ops)
+	}
+	if len(missing) >= 4 && runtime.GOMAXPROCS(0) > 1 {
+		// A full-page draw (export, first display of a long page):
+		// record the missing bands in parallel. Each band records
+		// into its own op.Ops; the shared builder caches are locked,
+		// and the band index is built before the goroutines start.
+		p.getBandIndex()
+		recorded := make([]*pageBand, len(missing))
+		workers := min(runtime.GOMAXPROCS(0), len(missing))
+		jobs := make(chan int)
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := range jobs {
+					recorded[i] = p.recordBand(missing[i])
+				}
+			}()
+		}
+		for i := range missing {
+			jobs <- i
+		}
+		close(jobs)
+		wg.Wait()
+		for i, idx := range missing {
+			p.bands[idx] = recorded[i]
+			p.notePendingBand(idx, recorded[i])
+		}
+	} else {
+		for _, idx := range missing {
+			band := p.recordBand(idx)
+			p.bands[idx] = band
+			p.notePendingBand(idx, band)
+		}
+	}
+	for idx := first; idx <= last; idx++ {
+		p.bands[idx].call.Add(ops)
+	}
+}
+
+// notePendingBand merges a freshly recorded band's pending image
+// keys into Page.pendingImages. It runs on the Draw goroutine after
+// the band has been stored, never inside recordBand, so parallel
+// band recording does not race on the map.
+func (p *Page) notePendingBand(idx int, band *pageBand) {
+	if band == nil || len(band.pending) == 0 {
+		return
+	}
+	if p.pendingImages == nil {
+		p.pendingImages = map[string]map[int]bool{}
+	}
+	for _, key := range band.pending {
+		bands := p.pendingImages[key]
+		if bands == nil {
+			bands = map[int]bool{}
+			p.pendingImages[key] = bands
+		}
+		bands[idx] = true
 	}
 }
 
@@ -1054,10 +1139,11 @@ func (p *Page) recordBand(idx int) *pageBand {
 	bandBottom := min(bandTop+bandHeight, p.Height)
 	ops := new(op.Ops)
 	rec := op.Record(ops)
-	// 非同期デコード待ちの画像を収集する。ピン留め（DrawPinned）は毎フレーム
-	// 描き直すので collectPending を立てず、保留登録は行わない。
-	p.builder.collectPending = true
-	p.builder.pendingKeys = p.builder.pendingKeys[:0]
+	// 非同期デコード待ちの画像は、この記録専用の pendingSink に集める
+	// （帯は並列に記録されるため、builder 共有の収集状態は持てない）。
+	// ピン留め（DrawPinned）は毎フレーム描き直すので sink を渡さず、
+	// 保留登録は行わない。
+	pending := &pendingSink{}
 	bandClip := clip.Rect{
 		Min: image.Pt(0, int(bandTop)),
 		Max: image.Pt(int(math.Ceil(p.Width)), int(math.Ceil(bandBottom))),
@@ -1065,6 +1151,9 @@ func (p *Page) recordBand(idx int) *pageBand {
 	// 帯のページ背景（文書の canvas 色）
 	p.builder.fillRect(ops, 0, bandTop, p.Width, bandBottom-bandTop, p.builder.canvas)
 	// ピン留めアイテムは DrawPinned が描くので索引に入らない。
+	// The clip stack is local to this recording: bands record in
+	// parallel, and the stack is balanced within one band.
+	var clips []clip.Stack
 	bi := p.getBandIndex()
 	for _, i := range p.bandEmission(idx) {
 		it := p.items[i]
@@ -1072,38 +1161,23 @@ func (p *Page) recordBand(idx int) *pageBand {
 		case bandClipStart:
 			ci := it.(layout.ClipItem)
 			r := clip.Rect{Min: image.Pt(int(ci.X), int(ci.Y)), Max: image.Pt(int(ci.X+ci.W+0.5), int(ci.Y+ci.H+0.5))}
-			p.builder.clips = append(p.builder.clips, r.Push(ops))
+			clips = append(clips, r.Push(ops))
 		case bandClipEnd:
-			if n := len(p.builder.clips); n > 0 {
-				p.builder.clips[n-1].Pop()
-				p.builder.clips = p.builder.clips[:n-1]
+			if n := len(clips); n > 0 {
+				clips[n-1].Pop()
+				clips = clips[:n-1]
 			}
 		case bandRegular:
-			p.builder.itemInBand(ops, it, bandTop, bandBottom)
+			p.builder.itemInBand(ops, it, bandTop, bandBottom, &clips, pending)
 		}
 	}
-	for len(p.builder.clips) > 0 {
-		s := p.builder.clips[len(p.builder.clips)-1]
-		p.builder.clips = p.builder.clips[:len(p.builder.clips)-1]
+	for len(clips) > 0 {
+		s := clips[len(clips)-1]
+		clips = clips[:len(clips)-1]
 		s.Pop()
 	}
 	bandClip.Pop()
-	p.builder.collectPending = false
-	if len(p.builder.pendingKeys) > 0 {
-		if p.pendingImages == nil {
-			p.pendingImages = map[string]map[int]bool{}
-		}
-		for _, key := range p.builder.pendingKeys {
-			bands := p.pendingImages[key]
-			if bands == nil {
-				bands = map[int]bool{}
-				p.pendingImages[key] = bands
-			}
-			bands[idx] = true
-		}
-		p.builder.pendingKeys = p.builder.pendingKeys[:0]
-	}
-	return &pageBand{call: rec.Stop(), ops: ops}
+	return &pageBand{call: rec.Stop(), ops: ops, pending: pending.keys}
 }
 
 func itemYRange(it layout.Item) (minY, maxY float64, ok bool) {
@@ -1189,7 +1263,10 @@ func isCheckMark(it layout.RectItem) bool {
 	return false
 }
 
-func (b *builder) itemInBand(ops *op.Ops, it layout.Item, bandTop, bandBottom float64) {
+// clips is the recording's own clip stack, shared with the caller's
+// band emission loop so ClipItems interleave with indexed clip
+// boundaries in the same stack.
+func (b *builder) itemInBand(ops *op.Ops, it layout.Item, bandTop, bandBottom float64, clips *[]clip.Stack, pending *pendingSink) {
 	switch it := it.(type) {
 	case layout.TextItem:
 		b.textItem(ops, it)
@@ -1201,24 +1278,24 @@ func (b *builder) itemInBand(ops *op.Ops, it layout.Item, bandTop, bandBottom fl
 		if it.ClipW > 0 && it.ClipH > 0 {
 			cr := clip.Rect{Min: image.Pt(int(it.ClipX), int(it.ClipY)), Max: image.Pt(int(it.ClipX+it.ClipW+0.5), int(it.ClipY+it.ClipH+0.5))}
 			st := cr.Push(ops)
-			b.imageItem(ops, it.Src, it.Dir, it.X, it.Y, it.W, it.H)
+			b.imageItem(ops, it.Src, it.Dir, it.X, it.Y, it.W, it.H, pending)
 			st.Pop()
 		} else {
-			b.imageItem(ops, it.Src, it.Dir, it.X, it.Y, it.W, it.H)
+			b.imageItem(ops, it.Src, it.Dir, it.X, it.Y, it.W, it.H, pending)
 		}
 	case layout.BackgroundImageItem:
-		b.backgroundItem(ops, it, bandTop, bandBottom)
+		b.backgroundItem(ops, it, bandTop, bandBottom, pending)
 	case layout.GradientItem:
 		b.gradientItem(ops, it, bandTop, bandBottom)
 	case layout.ClipItem:
 		if it.End {
-			if n := len(b.clips); n > 0 {
-				b.clips[n-1].Pop()
-				b.clips = b.clips[:n-1]
+			if n := len(*clips); n > 0 {
+				(*clips)[n-1].Pop()
+				*clips = (*clips)[:n-1]
 			}
 		} else {
 			r := clip.Rect{Min: image.Pt(int(it.X), int(it.Y)), Max: image.Pt(int(it.X+it.W+0.5), int(it.Y+it.H+0.5))}
-			b.clips = append(b.clips, r.Push(ops))
+			*clips = append(*clips, r.Push(ops))
 		}
 	}
 }
@@ -1417,10 +1494,14 @@ func (b *builder) textItem(ops *op.Ops, it layout.TextItem) {
 		}
 		gid := face.GlyphID(ch)
 		key := glyphKey{face, gid}
+		b.mu.Lock()
 		segs, ok := b.glyphs[key]
+		b.mu.Unlock()
 		if !ok {
 			segs = face.GlyphOutline(gid)
+			b.mu.Lock()
 			b.glyphs[key] = segs
+			b.mu.Unlock()
 		}
 		bx := penX
 		for _, s := range segs {
@@ -1473,11 +1554,15 @@ func (b *builder) emojiGlyph(ops *op.Ops, g *text.EmojiGlyph, x, baseline, size 
 	if iw == 0 || ih == 0 || g.PPEM <= 0 {
 		return
 	}
+	b.mu.Lock()
 	io, ok := b.emojiOps[g]
+	b.mu.Unlock()
 	if !ok {
 		io = paint.NewImageOp(g.Image)
 		io.Filter = paint.FilterLinear
+		b.mu.Lock()
 		b.emojiOps[g] = io
+		b.mu.Unlock()
 	}
 	sc := size / g.PPEM
 	left := x + g.OriginX*sc
@@ -1562,7 +1647,7 @@ func (b *builder) readImageData(src, dir string) ([]byte, error) {
 	return filex.ReadUnder(b.rootDir, resolveImagePath(src, dir), 64<<20, false)
 }
 
-func (b *builder) loadSVGRaster(cache *imageCache, base string, sv svgSource, hintW, hintH float64) (paint.ImageOp, int, int, bool) {
+func (b *builder) loadSVGRaster(cache *imageCache, base string, sv svgSource, hintW, hintH float64, pending *pendingSink) (paint.ImageOp, int, int, bool) {
 	tw, th := svgRasterSize(sv.w, sv.h, hintW, hintH)
 	skey := svgRasterKey(base, tw, th)
 	if op, w, h, ok := cache.lookup(skey); ok {
@@ -1581,7 +1666,7 @@ func (b *builder) loadSVGRaster(cache *imageCache, base string, sv svgSource, hi
 		op, w, h, ok := cache.ensureAsync(skey, job)
 		if !ok {
 			if st, exists := cache.jobState(skey); !exists || st != imageFailed {
-				b.notePending(skey)
+				pending.note(b, skey)
 			}
 			return paint.ImageOp{}, 0, 0, false
 		}
@@ -1590,14 +1675,14 @@ func (b *builder) loadSVGRaster(cache *imageCache, base string, sv svgSource, hi
 	return cache.ensureSync(skey, job)
 }
 
-func (b *builder) loadImageOp(src, dir string, hintW, hintH float64) (paint.ImageOp, int, int, bool) {
+func (b *builder) loadImageOp(src, dir string, hintW, hintH float64, pending *pendingSink) (paint.ImageOp, int, int, bool) {
 	cache := b.imgCache()
 	base := b.imageKey(src, dir)
 	if op, w, h, ok := cache.lookup(base); ok {
 		return op, w, h, true
 	}
 	if sv, ok := cache.svgSource(base); ok {
-		return b.loadSVGRaster(cache, base, sv, hintW, hintH)
+		return b.loadSVGRaster(cache, base, sv, hintW, hintH, pending)
 	}
 	job := func() (paint.ImageOp, int, int, error) {
 		data, err := b.readImageData(src, dir)
@@ -1638,7 +1723,7 @@ func (b *builder) loadImageOp(src, dir string, hintW, hintH float64) (paint.Imag
 		op, w, h, ok = cache.ensureAsync(base, job)
 		if !ok {
 			if st, exists := cache.jobState(base); !exists || st != imageFailed {
-				b.notePending(base)
+				pending.note(b, base)
 			}
 			return paint.ImageOp{}, 0, 0, false
 		}
@@ -1652,13 +1737,13 @@ func (b *builder) loadImageOp(src, dir string, hintW, hintH float64) (paint.Imag
 		return op, w, h, true
 	}
 	if sv, ok := cache.svgSource(base); ok {
-		return b.loadSVGRaster(cache, base, sv, hintW, hintH)
+		return b.loadSVGRaster(cache, base, sv, hintW, hintH, pending)
 	}
 	return paint.ImageOp{}, 0, 0, false
 }
 
-func (b *builder) imageItem(ops *op.Ops, src, dir string, x, y, w, h float64) {
-	io, iw, ih, ok := b.loadImageOp(src, dir, w, h)
+func (b *builder) imageItem(ops *op.Ops, src, dir string, x, y, w, h float64, pending *pendingSink) {
+	io, iw, ih, ok := b.loadImageOp(src, dir, w, h, pending)
 	if !ok || iw == 0 || ih == 0 || w <= 0 || h <= 0 {
 		return
 	}
@@ -1670,7 +1755,7 @@ func (b *builder) imageItem(ops *op.Ops, src, dir string, x, y, w, h float64) {
 	off.Pop()
 }
 
-func (b *builder) backgroundItem(ops *op.Ops, it layout.BackgroundImageItem, bandTop, bandBottom float64) {
+func (b *builder) backgroundItem(ops *op.Ops, it layout.BackgroundImageItem, bandTop, bandBottom float64, pending *pendingSink) {
 	if it.W <= 0 || it.H <= 0 || it.TileW <= 0 || it.TileH <= 0 {
 		return
 	}
@@ -1693,7 +1778,7 @@ func (b *builder) backgroundItem(ops *op.Ops, it layout.BackgroundImageItem, ban
 	for tx := startX; tx < it.X+it.W; tx += it.TileW {
 		for ty := startY; ty < it.Y+it.H; ty += it.TileH {
 			if ty+it.TileH >= bandTop && ty <= bandBottom {
-				b.imageItem(ops, it.Src, it.Dir, tx, ty, it.TileW, it.TileH)
+				b.imageItem(ops, it.Src, it.Dir, tx, ty, it.TileW, it.TileH, pending)
 			}
 			if !it.RepeatY {
 				break
@@ -1717,7 +1802,9 @@ func (b *builder) gradientItem(ops *op.Ops, it layout.GradientItem, bandTop, ban
 		return
 	}
 	key := fmt.Sprintf("%v|%v|%v|%v|%v|%v", it.GradW, it.GradH, it.VX, it.VY, it.LineLen, it.Stops)
+	b.mu.Lock()
 	iop, ok := b.gradOps[key]
+	b.mu.Unlock()
 	if !ok {
 		img := it.Bitmap(2, 1024)
 		if img == nil {
@@ -1726,12 +1813,14 @@ func (b *builder) gradientItem(ops *op.Ops, it layout.GradientItem, bandTop, ban
 		iop = paint.NewImageOp(img)
 		// The cache is bounded: past the cap a gradient is simply
 		// rasterized again on each draw instead of kept.
+		b.mu.Lock()
 		if len(b.gradOps) < 32 {
 			if b.gradOps == nil {
 				b.gradOps = map[string]paint.ImageOp{}
 			}
 			b.gradOps[key] = iop
 		}
+		b.mu.Unlock()
 	}
 	var p clip.Path
 	p.Begin(ops)

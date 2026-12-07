@@ -227,7 +227,8 @@ func TestPageDrawClipCulling(t *testing.T) {
 	if len(page.bands) != 1 || page.bands[2] == nil {
 		t.Fatalf("bands = %v, want only band 2", page.bands)
 	}
-	if len(b.clips) != 0 {
-		t.Fatalf("leaked clips = %d, want 0", len(b.clips))
-	}
+	// The clip stack is local to each recording now (bands record in
+	// parallel), so a leak can no longer be observed on the builder;
+	// balance is structural: recordBand drains its stack before
+	// returning.
 }

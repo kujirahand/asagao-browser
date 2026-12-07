@@ -92,14 +92,14 @@ func (d *Document) PrefetchImages(minY, maxY float64) int {
 				if !ok || yMax < minY || yMin > maxY {
 					continue
 				}
-				b.loadImageOp(it.Src, it.Dir, it.W, it.H)
+				b.loadImageOp(it.Src, it.Dir, it.W, it.H, nil)
 				started++
 			case layout.BackgroundImageItem:
 				yMin, yMax, ok := itemYRange(it)
 				if !ok || yMax < minY || yMin > maxY {
 					continue
 				}
-				b.loadImageOp(it.Src, it.Dir, it.TileW, it.TileH)
+				b.loadImageOp(it.Src, it.Dir, it.TileW, it.TileH, nil)
 				started++
 			}
 		}
