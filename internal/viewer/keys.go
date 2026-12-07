@@ -141,8 +141,101 @@ func (st *browserState) editorFocused(gtx layout.Context) bool {
 	return false
 }
 
-// pollKeys forwards this frame's key events to the page session.
-func (st *browserState) pollKeys(gtx layout.Context) {
+// scrollAction is a scroll the viewer performs for a key press
+// (Issue #469).
+type scrollAction int
+
+const (
+	scrollNone scrollAction = iota
+	scrollLineUp
+	scrollLineDown
+	scrollPageUp
+	scrollPageDown
+	scrollHome
+	scrollEnd
+)
+
+// keyScrollLinePx is how far an arrow key scrolls, in px.
+const keyScrollLinePx = 48
+
+// scrollActionForKey decides the scroll for a key and its modifiers.
+// Ctrl, Cmd, Super and Alt are never scrolls; Shift only counts for
+// Space (page up), PageUp and PageDown.
+func scrollActionForKey(name key.Name, mods key.Modifiers) scrollAction {
+	if mods&(key.ModCtrl|key.ModCommand|key.ModSuper|key.ModAlt) != 0 {
+		return scrollNone
+	}
+	shift := mods&key.ModShift != 0
+	switch name {
+	case key.NameSpace:
+		if shift {
+			return scrollPageUp
+		}
+		return scrollPageDown
+	case key.NamePageDown:
+		return scrollPageDown
+	case key.NamePageUp:
+		return scrollPageUp
+	}
+	if shift {
+		return scrollNone
+	}
+	switch name {
+	case key.NameDownArrow:
+		return scrollLineDown
+	case key.NameUpArrow:
+		return scrollLineUp
+	case key.NameHome:
+		return scrollHome
+	case key.NameEnd:
+		return scrollEnd
+	}
+	return scrollNone
+}
+
+// scrollTarget returns the scroll offset (px) after action a, from the
+// current offset cur, clamped to [0, maxScroll]. A page is 90% of viewH.
+func scrollTarget(a scrollAction, cur, viewH, maxScroll int) int {
+	page := viewH * 9 / 10
+	y := cur
+	switch a {
+	case scrollLineUp:
+		y -= keyScrollLinePx
+	case scrollLineDown:
+		y += keyScrollLinePx
+	case scrollPageUp:
+		y -= page
+	case scrollPageDown:
+		y += page
+	case scrollHome:
+		y = 0
+	case scrollEnd:
+		y = maxScroll
+	}
+	if y > maxScroll {
+		y = maxScroll
+	}
+	if y < 0 {
+		y = 0
+	}
+	return y
+}
+
+// scrollBy scrolls the page for a key action.
+func (st *browserState) scrollBy(a scrollAction, winW, viewH int) {
+	doc := st.page.doc
+	if doc == nil {
+		return
+	}
+	maxScroll := max(totalContentHeight(doc, winW)-viewH, 0)
+	cur := scrollOffsetPx(doc, st.scroll.Position, winW)
+	setScrollOffsetPx(doc, &st.scroll.Position, winW, viewH, scrollTarget(a, cur, viewH, maxScroll))
+}
+
+// pollKeys forwards this frame's key events to the page session. Keys
+// that scroll the page (scrollActionForKey) are handled here instead and
+// are not forwarded.
+func (st *browserState) pollKeys(gtx layout.Context, winW, viewH int) {
 	if st.page.parsed == nil || st.editorFocused(gtx) || st.currentDialog() != nil {
 		return
 	}
@@ -171,6 +264,12 @@ func (st *browserState) pollKeys(gtx layout.Context) {
 			}
 			ke, ok := ev.(key.Event)
 			if !ok {
+				continue
+			}
+			if act := scrollActionForKey(name, ke.Modifiers); act != scrollNone {
+				if ke.State == key.Press {
+					st.scrollBy(act, winW, viewH)
+				}
 				continue
 			}
 			// Modifier tests are bitmask tests: Gio's

@@ -256,7 +256,7 @@ func TestPollKeysDoesNotBlockToolbar(t *testing.T) {
 		it, ok := st.toolbar.poll(gtx)
 		textM, selectM := editorMaterials(gtx.Ops)
 		st.toolbar.layout(gtx, sh, textM, selectM, true, false, false)
-		st.pollKeys(gtx)
+		st.pollKeys(gtx, 800, 600)
 		st.toolbar.layoutMenu(gtx, sh)
 		router.Frame(gtx.Ops)
 		return it, ok
