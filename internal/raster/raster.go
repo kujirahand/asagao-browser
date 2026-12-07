@@ -13,7 +13,9 @@ import (
 	_ "image/png"
 	"math"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/datauri"
@@ -103,10 +105,31 @@ type renderer struct {
 	ras   vector.Rasterizer
 	faces map[faceKey]font.Face
 
-	totalPixels int
+	// cache holds the decoded images shared by every page of one
+	// conversion; it is nil for a renderer used outside RenderEach.
+	cache *imageCache
+}
+
+// imageCache is the decoded-image store shared by the page renderers of
+// one conversion. Decoding and the total-pixel budget are serialized by
+// mu: each distinct image is decoded at most once per conversion, as
+// before, while the drawing itself proceeds in parallel. One softening
+// versus the sequential version: the budget is charged in decode order,
+// so when a conversion exceeds the budget, which images are skipped as
+// unusable (a load error never fails a conversion; see renderer.image)
+// can depend on scheduling rather than page order.
+type imageCache struct {
+	mu          sync.Mutex
 	images      map[string]image.Image
-	// failed caches image load errors by the same key as images.
-	failed map[string]error
+	failed      map[string]error
+	totalPixels int
+}
+
+func newImageCache() *imageCache {
+	return &imageCache{
+		images: map[string]image.Image{},
+		failed: map[string]error{},
+	}
 }
 
 // BandHeight returns the largest page height in points whose bitmap
@@ -152,9 +175,17 @@ func Render(pages []*layout.Page, fonts *text.FontSet, rootDir string, allowExte
 	return out, nil
 }
 
+// maxRenderWorkers bounds the pages drawn concurrently by RenderEach.
+const maxRenderWorkers = 8
+
 // RenderEach is Render delivering each page's bitmap to fn before the
 // next page is drawn, so a caller that encodes or writes pages as they
-// arrive does not hold every raw bitmap at once.
+// arrive does not hold every raw bitmap at once. Pages are drawn
+// concurrently (up to maxRenderWorkers at a time, with a bounded number
+// of bitmaps in flight) but delivered to fn strictly in page order; the
+// first error in page order — a draw error or one returned by fn —
+// stops the conversion. The size limits and the total bitmap budget are
+// all checked before any page is drawn.
 func RenderEach(pages []*layout.Page, fonts *text.FontSet, rootDir string, allowExternal bool, scale float64, fn func(*image.NRGBA) error) error {
 	if scale <= 0 {
 		scale = defaultScale
@@ -162,22 +193,6 @@ func RenderEach(pages []*layout.Page, fonts *text.FontSet, rootDir string, allow
 	if math.IsNaN(scale) || math.IsInf(scale, 0) {
 		return fmt.Errorf("raster: invalid scale %v", scale)
 	}
-	r := &renderer{
-		fonts:         fonts,
-		rootDir:       rootDir,
-		allowExternal: allowExternal,
-		scale:         scale,
-		faces:         map[faceKey]font.Face{},
-		images:        map[string]image.Image{},
-		failed:        map[string]error{},
-	}
-	defer func() {
-		for _, f := range r.faces {
-			if f != nil {
-				f.Close()
-			}
-		}
-	}()
 	total := 0
 	for _, p := range pages {
 		w, h := math.Round(p.Width*scale), math.Round(p.Height*scale)
@@ -188,36 +203,120 @@ func RenderEach(pages []*layout.Page, fonts *text.FontSet, rootDir string, allow
 		if total > maxTotalPixels {
 			return errors.New("raster: the pages exceed the total bitmap budget")
 		}
-		page := image.NewNRGBA(image.Rect(0, 0, int(w), int(h)))
-		draw.Draw(page, page.Bounds(), image.White, image.Point{}, draw.Src)
-
-		r.pageScale = p.Scale
-		if r.pageScale <= 0 {
-			r.pageScale = 1
-		}
-		r.k = scale * r.pageScale
-		r.dst = page
-		r.stack = r.stack[:0]
-		r.clipPixels = 0
-		r.err = nil
-		for _, it := range p.Items {
-			if r.err != nil {
-				break
-			}
-			r.item(it)
-		}
-		// Close clips the page left open.
-		for len(r.stack) > 0 {
-			r.popClip()
-		}
-		if r.err != nil {
-			return r.err
-		}
-		if err := fn(page); err != nil {
-			return err
-		}
 	}
-	return nil
+	cache := newImageCache()
+	workers := min(runtime.GOMAXPROCS(0), len(pages), maxRenderWorkers)
+	if workers <= 1 {
+		for _, p := range pages {
+			img, err := renderPage(p, fonts, rootDir, allowExternal, scale, cache)
+			if err != nil {
+				return err
+			}
+			if err := fn(img); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	type renderResult struct {
+		img *image.NRGBA
+		err error
+	}
+	results := make([]chan renderResult, len(pages))
+	for i := range results {
+		results[i] = make(chan renderResult, 1)
+	}
+	done := make(chan struct{})
+	// sem bounds the bitmaps rendered ahead of delivery: a worker takes
+	// a slot before drawing a page and the deliverer returns it after fn
+	// has consumed that page, so at most cap(sem) bitmaps exist at once.
+	sem := make(chan struct{}, workers*2)
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				select {
+				case sem <- struct{}{}:
+				case <-done:
+					return
+				}
+				img, err := renderPage(pages[idx], fonts, rootDir, allowExternal, scale, cache)
+				results[idx] <- renderResult{img, err}
+			}
+		}()
+	}
+	go func() {
+		defer close(jobs)
+		for i := range pages {
+			select {
+			case jobs <- i:
+			case <-done:
+				return
+			}
+		}
+	}()
+	var retErr error
+	for i := range pages {
+		res := <-results[i]
+		if res.err != nil {
+			retErr = res.err
+			break
+		}
+		if err := fn(res.img); err != nil {
+			retErr = err
+			break
+		}
+		<-sem
+	}
+	close(done)
+	wg.Wait()
+	return retErr
+}
+
+// renderPage draws one page into a fresh bitmap. Each page gets its own
+// renderer (and font faces); only the decoded-image cache is shared.
+func renderPage(p *layout.Page, fonts *text.FontSet, rootDir string, allowExternal bool, scale float64, cache *imageCache) (*image.NRGBA, error) {
+	r := &renderer{
+		fonts:         fonts,
+		rootDir:       rootDir,
+		allowExternal: allowExternal,
+		scale:         scale,
+		faces:         map[faceKey]font.Face{},
+		cache:         cache,
+	}
+	defer func() {
+		for _, f := range r.faces {
+			if f != nil {
+				f.Close()
+			}
+		}
+	}()
+	w, h := math.Round(p.Width*scale), math.Round(p.Height*scale)
+	page := image.NewNRGBA(image.Rect(0, 0, int(w), int(h)))
+	draw.Draw(page, page.Bounds(), image.White, image.Point{}, draw.Src)
+	r.pageScale = p.Scale
+	if r.pageScale <= 0 {
+		r.pageScale = 1
+	}
+	r.k = scale * r.pageScale
+	r.dst = page
+	for _, it := range p.Items {
+		if r.err != nil {
+			break
+		}
+		r.item(it)
+	}
+	// Close clips the page left open.
+	for len(r.stack) > 0 {
+		r.popClip()
+	}
+	if r.err != nil {
+		return nil, r.err
+	}
+	return page, nil
 }
 
 func (r *renderer) item(it layout.Item) {
@@ -694,18 +793,25 @@ func (r *renderer) loadImage(src, dir string) (image.Image, error) {
 	if len(src) < 5 || !strings.EqualFold(src[:5], "data:") {
 		key = dir + "\x00" + src
 	}
-	if img, ok := r.images[key]; ok {
+	if r.cache == nil {
+		// A renderer built directly (tests) gets a private cache.
+		r.cache = newImageCache()
+	}
+	c := r.cache
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if img, ok := c.images[key]; ok {
 		return img, nil
 	}
-	if err, ok := r.failed[key]; ok {
+	if err, ok := c.failed[key]; ok {
 		return nil, err
 	}
 	img, err := r.decodeImage(src, dir)
 	if err != nil {
-		r.failed[key] = err
+		c.failed[key] = err
 		return nil, err
 	}
-	r.images[key] = img
+	c.images[key] = img
 	return img, nil
 }
 
@@ -733,13 +839,13 @@ func (r *renderer) decodeImage(src, dir string) (image.Image, error) {
 		cfg.Width*cfg.Height > maxImagePixels {
 		return nil, fmt.Errorf("raster: image %s too large (%dx%d)", label, cfg.Width, cfg.Height)
 	}
-	if r.totalPixels+cfg.Width*cfg.Height > maxTotalImagePixels {
+	if r.cache.totalPixels+cfg.Width*cfg.Height > maxTotalImagePixels {
 		return nil, fmt.Errorf("raster: image %s exceeds the total image budget of %d pixels", label, maxTotalImagePixels)
 	}
 	img, err := svgimg.DecodeOf(data)
 	if err != nil {
 		return nil, fmt.Errorf("raster: decode image %s: %w", label, err)
 	}
-	r.totalPixels += cfg.Width * cfg.Height
+	r.cache.totalPixels += cfg.Width * cfg.Height
 	return img, nil
 }
