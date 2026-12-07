@@ -30,9 +30,6 @@ func TestStartPage(t *testing.T) {
 	}
 	for _, want := range []string{
 		"<title>Asagao",
-		`href="asagao:bookmarks"`,
-		`href="asagao:history"`,
-		`href="https://example.com/"`,
 		`href="https://ja.wikipedia.org/"`,
 		`href="https://en.wikipedia.org/"`,
 		`href="https://kujirahand.com"`,
@@ -45,6 +42,18 @@ func TestStartPage(t *testing.T) {
 	} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("start page does not contain %q", want)
+		}
+	}
+	// Bookmarks and history are reachable from the hamburger menu,
+	// and the sample page link was dropped, so none of them is
+	// linked from the start page anymore.
+	for _, unwanted := range []string{
+		`href="asagao:bookmarks"`,
+		`href="asagao:history"`,
+		`href="https://example.com/"`,
+	} {
+		if strings.Contains(string(body), unwanted) {
+			t.Errorf("start page contains removed link %q", unwanted)
 		}
 	}
 	logo, err := os.ReadFile(filepath.Join(filepath.Dir(path), startLogoFile))
@@ -74,10 +83,8 @@ func TestStartPage(t *testing.T) {
 	}
 }
 
-// The start page's links to the internal pages must resolve to
-// navigable locations: nav.ResolveLink rejects every non-http(s)
-// scheme, so without the internal-page case in resolveLink the
-// clicks would silently do nothing (Issue #405).
+// Every link on the start page must resolve to a navigable
+// location, in the order the links appear on the page.
 func TestStartPageLinksResolve(t *testing.T) {
 	lp := loadLocation(startPageLoc, "", -1)
 	if lp.err != nil {
@@ -86,7 +93,6 @@ func TestStartPageLinksResolve(t *testing.T) {
 	t.Cleanup(func() { discardLoad(lp) })
 
 	want := []string{
-		bookmarksPageLoc, historyPageLoc, "https://example.com/",
 		"https://ja.wikipedia.org/", "https://en.wikipedia.org/",
 		"https://kujirahand.com", "https://kujirahand.com/rhyme-search/",
 		"https://nadesi.com",
