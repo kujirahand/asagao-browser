@@ -76,6 +76,12 @@ language, and `[locale] language` overrides it. A language with no entry in the
 table uses the OS's general defaults and, when set in `config.toml`, is
 reported on standard error.
 
+The same language also drives the `Accept-Language` header sent with HTTP
+requests and the values of JavaScript's `navigator.language` and
+`navigator.languages`. For `ja-JP` the header is
+`ja-JP,ja;q=0.9,en-US;q=0.8,en;q=0.7`: the language, its base language, and
+then English as a fallback (unless the language is already English).
+
 ### For developers: editing the table
 
 The table is `internal/fontdefaults/defaults.json` in the repository. It is

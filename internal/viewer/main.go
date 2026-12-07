@@ -453,6 +453,19 @@ func Run(args []string, kiosk bool) error {
 		giobackend.SetUserAgent(ua)
 	}
 
+	// [locale] language drives Accept-Language and navigator.language(s)
+	// (Issue #458). An unreadable configuration was already reported
+	// above for the font settings; fall back to environment detection.
+	{
+		var localeLanguage string
+		if configPath != "" {
+			localeLanguage, _ = readLocaleLanguage(configPath)
+		}
+		langs := scripting.ResolveLanguages(localeLanguage)
+		loader.AcceptLanguage = scripting.AcceptLanguageHeader(langs)
+		giobackend.SetLanguages(langs)
+	}
+
 	if scripting.New().Enabled() {
 		fmt.Fprintln(os.Stderr, "JS: enabled")
 	} else {

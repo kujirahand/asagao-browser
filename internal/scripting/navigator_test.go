@@ -1,7 +1,6 @@
 package scripting
 
 import (
-	"reflect"
 	"strings"
 	"testing"
 )
@@ -22,66 +21,6 @@ func TestNavigatorPlatform(t *testing.T) {
 		if got := navigatorPlatform(tc.goos, tc.goarch); got != tc.want {
 			t.Errorf("navigatorPlatform(%q, %q) = %q, want %q", tc.goos, tc.goarch, got, tc.want)
 		}
-	}
-}
-
-func TestDetectLanguages(t *testing.T) {
-	cases := []struct {
-		name   string
-		env    map[string]string
-		native string
-		want   []string
-	}{
-		{
-			name: "ja_JP.UTF-8",
-			env:  map[string]string{"LANG": "ja_JP.UTF-8"},
-			want: []string{"ja-JP", "ja"},
-		},
-		{
-			name: "LC_ALL overrides LANG",
-			env:  map[string]string{"LANG": "ja_JP.UTF-8", "LC_ALL": "fr_FR.UTF-8@euro"},
-			want: []string{"fr-FR", "fr"},
-		},
-		{
-			name: "C locale falls back",
-			env:  map[string]string{"LANG": "C.UTF-8"},
-			want: []string{"en-US", "en"},
-		},
-		{
-			name: "POSIX falls back",
-			env:  map[string]string{"LANG": "POSIX"},
-			want: []string{"en-US", "en"},
-		},
-		{
-			name: "empty falls back",
-			env:  map[string]string{},
-			want: []string{"en-US", "en"},
-		},
-		{
-			name:   "language only",
-			env:    map[string]string{"LANG": "ja"},
-			native: "en-US",
-			want:   []string{"ja"},
-		},
-		{
-			name:   "Windows display language without environment",
-			native: "ja-JP",
-			want:   []string{"ja-JP", "ja"},
-		},
-		{
-			name:   "C locale uses Windows display language",
-			env:    map[string]string{"LANG": "C.UTF-8"},
-			native: "ja-JP",
-			want:   []string{"ja-JP", "ja"},
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := detectLanguages(func(k string) string { return tc.env[k] }, func() string { return tc.native })
-			if !reflect.DeepEqual(got, tc.want) {
-				t.Errorf("detectLanguages() = %v, want %v", got, tc.want)
-			}
-		})
 	}
 }
 

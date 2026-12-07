@@ -80,6 +80,22 @@ The viewer builds its client with `newLoader`
 (`cmd/gio-viewer/main.go`) and injects it into sessions via
 `SetHTTPClient` (`internal/giobackend/giobackend.go`).
 
+## Common headers
+
+Every path below sends two identity headers with the same rules:
+
+- `User-Agent`: the configured value, or `DefaultUserAgent`
+  (Issue #393). Scripts see it as `navigator.userAgent`.
+- `Accept-Language` (Issue #458): built from the resolved language
+  list — the `[locale] language` configuration, then the environment
+  (`LC_ALL` / `LC_CTYPE` / `LANG`), then the OS, falling back to
+  English — formatted with falling q values, e.g.
+  `ja,en-US;q=0.9,en;q=0.8`. Scripts see the same list as
+  `navigator.language` / `navigator.languages`. On the `fetch` /
+  XHR / Cache API paths an author-set `Accept-Language` wins over
+  the default, exactly like `User-Agent`; CORS preflights do not
+  carry it.
+
 ## Path inventory
 
 ### 1. Page and subresource loading (the loader)

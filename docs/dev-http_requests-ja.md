@@ -81,6 +81,13 @@ Asagao の中で HTTP リクエストを発行しうるコード経路をすべ�
 構築し、`SetHTTPClient`（`internal/giobackend/giobackend.go`）で
 セッションへ注入します。
 
+## 共通ヘッダー
+
+以下の全経路は、同じルールで2つの識別ヘッダーを送ります。
+
+- `User-Agent`: 設定値、なければ `DefaultUserAgent`（Issue #393）。スクリプトからは `navigator.userAgent` として見えます。
+- `Accept-Language`（Issue #458）: 解決した言語リストから組み立てます。解決順は `[locale] language` 設定 → 環境変数（`LC_ALL` / `LC_CTYPE` / `LANG`）→ OS で、最後は英語にフォールバックします。書式は q 値を下げていく形で、例: `ja,en-US;q=0.9,en;q=0.8`。スクリプトからは同じリストが `navigator.language` / `navigator.languages` として見えます。`fetch` / XHR / Cache API の経路では、作者が指定した `Accept-Language` が既定値より優先されます（`User-Agent` と同じ扱い）。CORS プリフライトには付けません。
+
 ## 経路の一覧
 
 ### 1. ページとサブリソースの読み込み（ローダー）

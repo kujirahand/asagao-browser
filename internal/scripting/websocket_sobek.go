@@ -364,6 +364,7 @@ func (s *sobekSession) installWebSocket() {
 		// sets it by itself in browsers (wasm).
 		hdr := http.Header{}
 		hdr.Set("User-Agent", s.ua())
+		hdr.Set("Accept-Language", s.acceptLanguage())
 		if origin := newLocationParts(s.currentURL()).Origin; origin != "" {
 			hdr.Set("Origin", origin)
 		}

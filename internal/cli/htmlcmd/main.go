@@ -26,6 +26,7 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/fontcfg"
 	"github.com/kujirahand/asagao-browser/internal/giobackend"
 	"github.com/kujirahand/asagao-browser/internal/netload"
+	"github.com/kujirahand/asagao-browser/internal/scripting"
 )
 
 // version is stamped at build time with
@@ -60,7 +61,14 @@ func newLoader(stderr io.Writer) *netload.Loader {
 	// Set the global even when ua is "" so a previous loader in the
 	// same process cannot leak its User-Agent into this one.
 	giobackend.SetUserAgent(ua)
-	return &netload.Loader{Client: c, UserAgent: ua}
+	lang, err := appconfig.ResolveLocaleLanguage()
+	if err != nil {
+		fmt.Fprintf(stderr, "locale configuration: %v\n", err)
+		lang = ""
+	}
+	langs := scripting.ResolveLanguages(lang)
+	giobackend.SetLanguages(langs)
+	return &netload.Loader{Client: c, UserAgent: ua, AcceptLanguage: scripting.AcceptLanguageHeader(langs)}
 }
 
 // urlFileName returns the file name to report for a URL input (used for

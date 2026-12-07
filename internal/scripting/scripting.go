@@ -88,6 +88,7 @@ type sessionImpl interface {
 	setViewport(width, height float64)
 	setReferrer(u string)
 	setUserAgent(u string)
+	setLanguages(langs []string)
 	setClipboard(func(ClipboardRequest) bool)
 	sync(fn func())
 	jobsDone() int64
@@ -141,6 +142,14 @@ func (s *Session) SetReferrer(u string) { s.impl.setReferrer(u) }
 // ValidateUserAgent; the host validates user configuration before
 // calling this.
 func (s *Session) SetUserAgent(u string) { s.impl.setUserAgent(u) }
+
+// SetLanguages sets the language preference list scripts see as
+// navigator.languages (its first entry is navigator.language) and the
+// Accept-Language header the session's own requests send by default
+// (Issue #458). The host sets it right after creating the session,
+// before the initial scripts run. An empty list restores the default
+// resolved from the environment (DefaultLanguages).
+func (s *Session) SetLanguages(langs []string) { s.impl.setLanguages(langs) }
 
 // Session is a page's script environment (J-4). With scripting enabled it
 // keeps one JS runtime alive for the life of the page, owned by a

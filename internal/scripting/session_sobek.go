@@ -87,8 +87,16 @@ type sobekSession struct {
 	// sets it once, right after the session is created. It is guarded
 	// by uaMu rather than owned by the loop because some requests are
 	// sent from helper goroutines (dynamic scripts, EventSource).
-	uaMu         sync.Mutex
-	userAgent    string
+	uaMu      sync.Mutex
+	userAgent string
+	// langs is the host-configured language list (SetLanguages); nil
+	// means DefaultLanguages (Issue #458). Guarded by uaMu like
+	// userAgent.
+	langs []string
+	// defLangs memoizes DefaultLanguages for this session: resolving
+	// the default can shell out to the OS on macOS, so it must not
+	// happen on every navigator read or request. Guarded by uaMu.
+	defLangs     []string
 	hashNav      func(u *url.URL) // set by installHistory: push a history entry for a fragment change
 	hashReplace  func(u *url.URL) // set by installHistory: replace the current history entry's URL
 	histTraverse func(delta int, notify bool) bool
@@ -899,6 +907,35 @@ func (s *sobekSession) ua() string {
 	u := s.userAgent
 	s.uaMu.Unlock()
 	return ResolveUserAgent(u)
+}
+
+// setLanguages records the host-configured language list, under uaMu
+// for the same reason as setUserAgent. An empty list means "not set".
+func (s *sobekSession) setLanguages(langs []string) {
+	s.uaMu.Lock()
+	s.langs = append([]string(nil), langs...)
+	s.uaMu.Unlock()
+}
+
+// languages returns a copy of the session's effective language list:
+// the host-configured one, or DefaultLanguages when none was set. The
+// default is resolved once per session and memoized (see defLangs).
+func (s *sobekSession) languages() []string {
+	s.uaMu.Lock()
+	defer s.uaMu.Unlock()
+	if len(s.langs) == 0 {
+		if s.defLangs == nil {
+			s.defLangs = DefaultLanguages()
+		}
+		return append([]string(nil), s.defLangs...)
+	}
+	return append([]string(nil), s.langs...)
+}
+
+// acceptLanguage returns the default Accept-Language header value of
+// the session's own requests.
+func (s *sobekSession) acceptLanguage() string {
+	return AcceptLanguageHeader(s.languages())
 }
 
 // setViewport updates the size scripts see and, once the initial

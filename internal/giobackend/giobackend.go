@@ -257,6 +257,32 @@ func SetUserAgent(ua string) {
 	userAgentMu.Unlock()
 }
 
+var (
+	languagesMu sync.Mutex
+	languages   []string
+)
+
+// SetLanguages sets the language list applied to script sessions of
+// pages parsed via ParseFile / ParseFileAt (Issue #458), following the
+// SetUserAgent pattern: it becomes navigator.languages and the default
+// Accept-Language of the session's own requests. It applies to sessions
+// created after the call. An empty list restores the scripting default.
+// The value is process-wide by design, resolved from the single
+// per-user configuration. (A per-request netload.Request.AcceptLanguage
+// affects only that load's HTTP requests and never the script side.)
+func SetLanguages(langs []string) {
+	languagesMu.Lock()
+	languages = append([]string(nil), langs...)
+	languagesMu.Unlock()
+}
+
+func defaultLanguages() []string {
+	languagesMu.Lock()
+	langs := append([]string(nil), languages...)
+	languagesMu.Unlock()
+	return langs
+}
+
 func defaultUserAgent() string {
 	userAgentMu.Lock()
 	ua := userAgent
@@ -530,6 +556,9 @@ func parseFile(path string, pageURL *url.URL, runJS bool, onLog func(level, text
 	}
 	if ua := defaultUserAgent(); ua != "" {
 		session.SetUserAgent(ua)
+	}
+	if langs := defaultLanguages(); len(langs) > 0 {
+		session.SetLanguages(langs)
 	}
 	if c := defaultHTTPClient(); c != nil {
 		session.SetHTTPClient(c)
