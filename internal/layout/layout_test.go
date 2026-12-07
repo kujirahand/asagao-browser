@@ -90,6 +90,33 @@ func TestOverflowPaginates(t *testing.T) {
 	}
 }
 
+// Issue #507: a keep-together box (a background makes it one) with a
+// definite height smaller than its contents. The box fits on one
+// page but the overflow does not, so the inner units must survive:
+// merging them into one unit — whether the box's own height or the
+// full overflowed height — would swallow the page breaks inside and
+// strand the trailing content on the first page.
+func TestKeepTogetherOverflowStillPaginates(t *testing.T) {
+	src := `<body><div style="height:100px;background:#f00">` +
+		strings.Repeat("<p>line</p>", 200) +
+		`</div><p>after</p></body>`
+	pages := run(t, src)
+	if len(pages) < 3 {
+		t.Fatalf("got %d pages, want >= 3", len(pages))
+	}
+	found := false
+	for _, pg := range pages {
+		for _, it := range pg.Items {
+			if tx, ok := it.(TextItem); ok && tx.Text == "after" {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Error("trailing content after the overflowing box was lost")
+	}
+}
+
 func TestInvoiceThreePages(t *testing.T) {
 	src, err := os.ReadFile("../../testdata/invoice.html")
 	if err != nil {

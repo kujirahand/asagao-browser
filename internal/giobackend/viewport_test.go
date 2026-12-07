@@ -65,3 +65,38 @@ func TestParsedSetViewportChanged(t *testing.T) {
 		t.Errorf("Viewport = %+v", got)
 	}
 }
+
+// Issue #507: a body with height:100% and a background is exactly as
+// tall as the viewport, but its contents are drawn far past that.
+// The continuous page must still cover the contents; otherwise the
+// viewer computes a maximum scroll of zero and the page looks frozen
+// (Wikipedia's article pages hit this once their wide layout switches
+// the content container to a grid, which is why the grid case is here
+// alongside the plain block one).
+func TestLayoutViewportHeightCoversOverflow(t *testing.T) {
+	const vp = 800 // CSS px; the page height this makes is 600pt.
+	cases := map[string]string{
+		"block": `<div style="height:3000px">tall</div>`,
+		"grid":  `<div style="display:grid"><div style="height:3000px">tall</div></div>`,
+	}
+	r := NewRenderer()
+	for name, inner := range cases {
+		doc, err := dom.Parse(strings.NewReader(
+			`<html><head><style>html,body{height:100%}body{background:#fff}</style></head><body>` +
+				inner + `</body></html>`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := &Parsed{Doc: doc}
+		p.SetViewport(Viewport{Width: 1200, Height: vp})
+		d, err := r.Layout(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// 3000 CSS px of content is 2250pt; the buggy height was the
+		// viewport's own 600pt.
+		if got := d.Pages[0].Height; got < 2000 {
+			t.Errorf("%s: page height = %v, want the 2250pt of content to be covered", name, got)
+		}
+	}
+}
