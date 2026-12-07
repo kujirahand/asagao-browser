@@ -290,6 +290,10 @@ type ImageItem struct {
 	// no clipping. The clip rect moves with the item (translate and
 	// shiftItem shift it too).
 	ClipX, ClipY, ClipW, ClipH float64
+	// Node is the element (<img>, <svg>, ...) the image was laid out for;
+	// nil when unknown. It is not used when drawing: the viewer uses it to
+	// find the items to update when a lazy image arrives.
+	Node *dom.Node
 	// Pin is the pinned subtree this item belongs to (continuous
 	// output only); nil for ordinary items.
 	Pin    *Pin

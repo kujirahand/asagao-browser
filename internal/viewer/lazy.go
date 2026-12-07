@@ -319,6 +319,14 @@ func (st *browserState) fetchAllLazy() {
 	st.applyLazyNodes(pairs)
 }
 
+// applyLazyNodes points the arrived images' DOM nodes at their files.
+// When every image sits in a box whose size does not depend on the
+// image (see giobackend.Document.ApplyLoadedImage), only the affected
+// bands are re-recorded; otherwise the page is laid out again, with
+// the scroll position anchored so the content at the top of the
+// viewport stays put. fetchAllLazy shares this path: for an export the
+// anchoring is harmless, since the viewer keeps showing the page
+// afterwards and keeping its position is what the user expects.
 func (st *browserState) applyLazyNodes(pairs []lazyNodeFile) {
 	if len(pairs) == 0 || st.page.parsed == nil {
 		return
@@ -335,6 +343,76 @@ func (st *browserState) applyLazyNodes(pairs []lazyNodeFile) {
 			delete(pair.node.Attr, "data-asagao-lazy-src")
 		}
 	})
+
+	// ApplyLoadedImage touches only the Document's drawing items and
+	// band cache, never the DOM, so it runs outside Sync; like the
+	// drawing code it runs on the UI goroutine.
+	fast := st.page.doc != nil
+	if fast {
+		for _, pair := range pairs {
+			if !st.page.doc.ApplyLoadedImage(pair.node, pair.name) {
+				fast = false
+				break
+			}
+		}
+	}
+	if fast {
+		fmt.Printf("LAZY LOADED %d images (no relayout)\n", len(pairs))
+		return
+	}
+
+	// A fast-path failure may leave some images already swapped; the
+	// relayout below rebuilds every item from the DOM anyway.
+	var oldBoxes []giobackend.ElementBox
+	var topPt float64
+	page := 0
+	anchored := st.lastK > 0 && st.page.doc != nil
+	if anchored {
+		oldBoxes = st.elemBoxes
+		topPt = float64(st.scroll.Position.Offset) / float64(st.lastK)
+		page = st.scroll.Position.First
+	}
 	st.relayout()
+	if anchored {
+		if delta := scrollAnchorDelta(oldBoxes, st.elemBoxes, page, topPt); delta != 0 {
+			st.scroll.Position.Offset = max(st.scroll.Position.Offset+int(delta*float64(st.lastK)), 0)
+		}
+	}
 	fmt.Printf("LAZY LOADED %d images\n", len(pairs))
+}
+
+// scrollAnchorDelta returns how far (in points) the element at the top
+// of the viewport moved between oldBoxes and newBoxes, so the caller
+// can scroll by the same amount and keep it in place. The anchor is
+// the element on page that straddles topPt or, failing that, the
+// topmost one below it. It returns 0 without an anchor or when the
+// anchor has no box in newBoxes. The slices' order is not relied on.
+func scrollAnchorDelta(oldBoxes, newBoxes []giobackend.ElementBox, page int, topPt float64) float64 {
+	var anchor *giobackend.ElementBox
+	var below *giobackend.ElementBox
+	for i := range oldBoxes {
+		b := &oldBoxes[i]
+		if b.Page != page || b.Node == nil {
+			continue
+		}
+		if b.Y <= topPt && topPt < b.Y+b.H {
+			if anchor == nil || b.Y > anchor.Y {
+				anchor = b // the innermost straddling element starts lowest
+			}
+		} else if b.Y > topPt && (below == nil || b.Y < below.Y) {
+			below = b
+		}
+	}
+	if anchor == nil {
+		anchor = below
+	}
+	if anchor == nil {
+		return 0
+	}
+	for _, b := range newBoxes {
+		if b.Node == anchor.Node && b.Page == page {
+			return b.Y - anchor.Y
+		}
+	}
+	return 0
 }
