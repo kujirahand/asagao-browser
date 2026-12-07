@@ -105,6 +105,7 @@ var supported = func() map[string]valueCheck {
 		// The display validator shares the cascade's acceptance
 		// (normalizeDisplay) so lint and layout agree on the value set.
 		"display":               func(v string) bool { _, ok := normalizeDisplay(v); return ok },
+		"box-shadow":            func(v string) bool { _, ok := parseBoxShadow(v); return ok },
 		"grid-template":         func(v string) bool { _, ok := parseNamedGrid(v); return ok },
 		"grid-area":             validGridArea,
 		"grid-column":           func(v string) bool { _, ok := ParseGridLine(v); return ok },

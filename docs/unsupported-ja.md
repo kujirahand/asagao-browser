@@ -120,7 +120,7 @@
 | カテゴリ | 未実装プロパティ |
 |---|---|
 | 透明度・可視性 | `opacity`, `visibility` |
-| 影・アウトライン | `box-shadow`, `outline`, `outline-width`, `outline-style`, `outline-color`, `outline-offset` |
+| 影・アウトライン | `text-shadow`, `outline`, `outline-width`, `outline-style`, `outline-color`, `outline-offset` |
 | 背景詳細 | `background-attachment`, `background-clip: text`, `background-blend-mode`（複数レイヤー、グラデーションへの `background-size` / `background-position` / `background-repeat` の適用、グラデーションのカラーヒント、`background-repeat` の `space` / `round`、`background-position` の端オフセット形式も未対応） |
 | 枠線画像 | `border-image`, `border-image-source`, `border-image-slice`, `border-image-width`, `border-image-outset`, `border-image-repeat` |
 | ブレンド・フィルタ・マスク | `mix-blend-mode`, `isolation`, `filter`, `backdrop-filter`, `mask-mode`, `mask-origin`, `mask-clip`, `mask-composite`（`mask-image` はアイコンのパターン＝`background-color` をマスクのアルファで切り抜く形のみ対応。リファレンス参照） |

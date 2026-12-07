@@ -682,7 +682,7 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	}
 	top := y + bm.m[css.Top] - overlap
 	l.breakBefore(st)
-	colorSlot, imageSlot := l.reserveBackground(st)
+	shadowSlots, colorSlot, imageSlot := l.reserveBackground(st)
 	before := len(l.units)
 
 	cx := boxX + bm.b[css.Left] + bm.p[css.Left]
@@ -837,7 +837,7 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	}
 
 	rx, ry := boxRadii(l.vp, st, boxW, bottom-boxTop)
-	l.finishBackground(n, st, colorSlot, imageSlot, boxX, boxTop, boxW, bottom-boxTop, bm, rx, ry)
+	l.finishBackground(n, st, shadowSlots, colorSlot, imageSlot, boxX, boxTop, boxW, bottom-boxTop, bm, rx, ry)
 	if legend != nil && bm.b[css.Top] > 0 && !isRounded(rx, ry) {
 		l.drawFieldsetBorders(st, bm, boxX, boxTop, boxW, bottom-boxTop, legendGapX, legendGapW)
 	} else {

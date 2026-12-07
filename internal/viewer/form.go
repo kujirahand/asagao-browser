@@ -361,24 +361,36 @@ func (st *browserState) pollChecks(gtx layout.Context) {
 }
 
 // toggleCheck publishes the live checkedness before notifying the script.
+// When the state changed, the page is re-laid out so that styles depending
+// on :checked (the control's own display, a box-shadow ring on a sibling,
+// and the like) take effect immediately (Issue #484).
 func (st *browserState) toggleCheck(n *dom.Node) {
 	update := func() {
 		st.checks = form.NewState(st.page.doc.DOM)
 		st.checks.Click(n)
 	}
 	if st.page.parsed == nil {
+		before := form.Checked(n)
 		update()
+		if st.checks.Checked(n) != before {
+			st.relayout()
+		}
 		return
 	}
 	sess := st.page.parsed.Session
+	changed := false
 	sess.Sync(func() {
 		before := form.Checked(n)
 		update()
 		if st.checks.Checked(n) != before {
+			changed = true
 			sess.DispatchEvent("input", n)
 			sess.DispatchEvent("change", n)
 		}
 	})
+	if changed {
+		st.relayout()
+	}
 }
 
 // ctrlDark はエンジンの ctrlDarkColor（rgb 0.25）と同じ色です。

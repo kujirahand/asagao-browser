@@ -46,6 +46,8 @@ func TestSupportedSamples(t *testing.T) {
 			sample = `"generated text"`
 		case prop == "display":
 			sample = "block"
+		case prop == "box-shadow":
+			sample = "1px 2px"
 		case prop == "grid-template-columns":
 			sample = "repeat(auto-fill, minmax(280px, 1fr))"
 		case prop == "clip":

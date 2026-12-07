@@ -512,7 +512,7 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 	}
 
 	l.breakBefore(st)
-	colorSlot, imageSlot := l.reserveBackground(st)
+	shadowSlots, colorSlot, imageSlot := l.reserveBackground(st)
 	before := len(l.units)
 	if id := n.Attr["id"]; id != "" {
 		l.emit(prim{kind: pTarget, x: left, y: top, w: top, id: id})
@@ -691,7 +691,7 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 	}
 	bottom := yy + bm.p[css.Bottom] + bm.b[css.Bottom]
 	rx, ry := boxRadii(l.vp, st, tableW, bottom-top)
-	l.finishBackground(n, st, colorSlot, imageSlot, left, top, tableW, bottom-top, bm, rx, ry)
+	l.finishBackground(n, st, shadowSlots, colorSlot, imageSlot, left, top, tableW, bottom-top, bm, rx, ry)
 	l.drawBorders(st, bm, left, top, tableW, bottom-top, rx, ry)
 	// page-break-inside: avoid keeps the table whole when it fits on one
 	// page. A taller table stays in row units so it can split.

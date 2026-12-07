@@ -1259,6 +1259,7 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 			continue
 		}
 		if c.img != nil {
+			l.emitShadows(c.src, cx, baseline-c.shift-c.img.h, c.img.w, c.img.h)
 			l.emit(c.img.primAt(cx, baseline-c.shift-c.img.h, c.src))
 			cx += adv[i]
 			i++
@@ -1433,6 +1434,7 @@ func (l *layouter) emitTextRun(cells []cellr, x, baseline float64) {
 			continue
 		}
 		if c.img != nil {
+			l.emitShadows(c.src, cx, baseline-c.shift-c.img.h, c.img.w, c.img.h)
 			l.emit(c.img.primAt(cx, baseline-c.shift-c.img.h, c.src))
 			cx += l.advance(c)
 			i++
