@@ -47,13 +47,18 @@ func loadUIFace(data []byte, index int) (text.FontFace, error) {
 
 // uiFontFaces loads the UI fonts of fonts into Gio font faces, in UIFonts()
 // order (the first is the resolved sans regular). For each file only the
-// resolved face (UIFont.Index) is read, not every face of a TTC. Files that
+// resolved face (UIFont.Index) is read, not every face of a TTC. The OS
+// color emoji font, when one is installed, is appended last so it serves
+// only the glyphs the text fonts lack (an emoji font also holds digits and
+// letters for keycap sequences, so it must not win normal text). Files that
 // cannot be read or parsed are skipped (the reason is logged when
 // ASAGAO_FONT_DEBUG=1).
 func uiFontFaces(fonts *htext.FontSet) []text.FontFace {
 	debug := os.Getenv("ASAGAO_FONT_DEBUG") == "1"
+	ufs := fonts.UIFonts()
+	ufs = append(ufs, fonts.EmojiUIFonts()...)
 	var faces []text.FontFace
-	for _, uf := range fonts.UIFonts() {
+	for _, uf := range ufs {
 		data, err := os.ReadFile(uf.Path)
 		if err == nil {
 			var face text.FontFace
