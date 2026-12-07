@@ -2,6 +2,7 @@ package giobackend
 
 import (
 	"encoding/base64"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,6 +71,69 @@ func TestAsyncImageDecodeInvalidatesBand(t *testing.T) {
 	}
 	if _, w, h, ok := page.builder.imgCache().lookup(pngURI); !ok || w != 4 || h != 2 {
 		t.Errorf("cache lookup = (%d, %d, %v), want (4, 2, true)", w, h, ok)
+	}
+}
+
+// TestAsyncImagesParallelBands draws a page whose async images sit
+// in many different bands in one full-height Draw, so the bands are
+// recorded in parallel (Issue #482 Q2). Each recording must collect
+// its pending keys into its own sink: under -race this proves the
+// collection does not share builder state, and the merged
+// pendingImages must name exactly the bands that hold an image.
+func TestAsyncImagesParallelBands(t *testing.T) {
+	pngURI := lazyTestPNG(t)
+	var body strings.Builder
+	body.WriteString(`<html><body style="margin:0">`)
+	for i := 0; i < 6; i++ {
+		body.WriteString(`<img src="` + pngURI + `" style="width:100pt;height:50pt">` +
+			`<div style="height:300pt"></div>`)
+	}
+	body.WriteString(`</body></html>`)
+	p, err := ParseFile(writeHTML(t, body.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { p.Session.Close() })
+
+	r := NewRenderer()
+	r.SetAsyncImages(true)
+	doc := layoutOrSkip(t, r, p)
+	page := doc.Pages[0]
+	nBands := int(page.Height/bandHeight) + 1
+	if nBands < 8 {
+		t.Fatalf("page has %d bands, want >= 8 for the parallel path", nBands)
+	}
+
+	var ops op.Ops
+	page.Draw(&ops, 0, page.Height)
+	pending := page.pendingImages[pngURI]
+	if len(pending) < 4 {
+		t.Fatalf("pending bands for the image = %v, want at least 4 distinct bands", pending)
+	}
+	recorded := len(page.bands)
+
+	deadline := time.Now().Add(5 * time.Second)
+	invalidated := 0
+	for time.Now().Before(deadline) {
+		if n := doc.RefreshDecodedImages(); n > 0 {
+			invalidated = n
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if invalidated != 1 {
+		t.Fatalf("RefreshDecodedImages = %d, want 1", invalidated)
+	}
+	for idx := range pending {
+		if page.bands[idx] != nil {
+			t.Errorf("band %d holds the image but was not invalidated", idx)
+		}
+	}
+	if got := len(page.bands); got != recorded-len(pending) {
+		t.Errorf("%d bands left, want %d (only pending bands dropped)", got, recorded-len(pending))
+	}
+	if len(page.pendingImages) != 0 {
+		t.Errorf("pendingImages after refresh = %v, want empty", page.pendingImages)
 	}
 }
 
