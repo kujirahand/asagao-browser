@@ -688,7 +688,8 @@ func (l *layouter) replacedSize(n *dom.Node, st *css.Style, cw float64) (w, h fl
 		if c == nil {
 			return 0, 0, false
 		}
-		return c.w, c.h, true
+		// The flex item adds the button's padding and border itself.
+		return max(0, c.w-c.extraW), max(0, c.h-c.extraH), true
 	case "img", "canvas", "svg":
 		img := l.nodeImageBox(st, n, n.Attr["src"], cw)
 		if img == nil {
@@ -724,7 +725,7 @@ func (l *layouter) flexReplaced(it *flexItem, x, y, cw float64, heightOverride *
 		if control == nil {
 			return bm.m[css.Top] + bm.m[css.Bottom]
 		}
-		contentH = control.h
+		contentH = max(0, control.h-control.extraH)
 	case "img", "canvas", "svg":
 		image = l.nodeImageBox(st, n, n.Attr["src"], cw)
 		if image == nil {

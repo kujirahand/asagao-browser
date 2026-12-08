@@ -44,6 +44,13 @@ type ctrlBox struct {
 	level    int     // meter: 0 optimal, 1 suboptimal, 2 sub-suboptimal
 	// kindName is the Control.Kind reported for the control.
 	kindName string
+	// flowKids marks a button whose block-level children are flowed
+	// inside it (Issue #593). w and h then include the padding and
+	// border (extraW, extraH); insL and insT are the offsets of the
+	// content box from the border box.
+	flowKids       bool
+	insL, insT     float64
+	extraW, extraH float64
 }
 
 var (
@@ -181,6 +188,10 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 	case "button":
 		c.kindName = "button"
 		c.kind = ctrlButton
+		if l.buttonFlows(n) {
+			l.buttonFlowBox(c, n, st, cw)
+			return c
+		}
 		c.label = nodeText(n)
 		c.w, c.h = l.measureString(st, c.label)+16, fieldH
 		if strings.TrimSpace(c.label) == "" {
@@ -405,6 +416,10 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 		}
 	case ctrlButton:
 		frame(st.BackgroundColor)
+		if c.flowKids {
+			l.flowKids(c.node, st, x+c.insL, y+c.insT, max(0, w-c.extraW))
+			break
+		}
 		if icon := c.icon; icon != nil {
 			l.emit(icon.primAt(x+(w-icon.w)/2, y+(h-icon.h)/2, c.iconNode))
 			break
@@ -431,4 +446,57 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 				rx: [4]float64{ir, ir, ir, ir}, ry: [4]float64{ir, ir, ir, ir}, node: c.node})
 		}
 	}
+}
+
+// buttonFlowBox sizes c, the control of a <button> that has in-flow
+// block-level children (buttonFlows), from the layout of those children
+// rather than from a text label (Issue #593). The width is the children's
+// intrinsic width (or the CSS width) plus the button's padding and border;
+// the height is the children's height at that width, measured by flowing
+// them in a scratch pass, plus padding and border, unless a CSS height
+// overrides it. The button stays a control: it keeps its frame and is
+// registered in Page.Controls, and emitControl flows the children inside
+// its content box. Content is not vertically centered.
+func (l *layouter) buttonFlowBox(c *ctrlBox, n *dom.Node, st *css.Style, cw float64) {
+	bm := l.boxMetrics(st, cw)
+	fs := st.FontSize.Value
+	c.flowKids = true
+	c.insL, c.insT = bm.b[css.Left]+bm.p[css.Left], bm.b[css.Top]+bm.p[css.Top]
+	c.extraW = bm.hExtra()
+	c.extraH = bm.b[css.Top] + bm.p[css.Top] + bm.p[css.Bottom] + bm.b[css.Bottom]
+	// A CSS width sizes the whole control box, as for every other
+	// control (see the overrides at the end of controlBox); without
+	// one, the box shrink-wraps the children's intrinsic width.
+	kidW, totalW := 0.0, 0.0
+	if w, ok := usedLength(l.vp, st.Width, fs, cw, true); ok {
+		totalW = w
+		kidW = max(0, w-c.extraW)
+	} else {
+		mn, mx := l.contentWidths(n, st, cw)
+		kidW = mx
+		if avail := cw - bm.m[css.Left] - bm.m[css.Right] - c.extraW; cw > 0 && kidW > avail {
+			kidW = max(mn, avail)
+		}
+		kidW = l.clampWidth(st, kidW, bm, cw)
+		totalW = kidW + c.extraW
+	}
+	c.w = totalW
+	var kidH float64
+	l.scratch(func() { kidH = l.flowKids(n, st, 0, 0, kidW) })
+	c.h = kidH + c.extraH
+	cbH, cbOK := l.cbDefHeight()
+	if h, ok := usedLength(l.vp, st.Height, fs, cbH, cbOK); ok {
+		c.h = h
+	}
+}
+
+// flowKids lays out the children of n as block content in a box whose
+// content area starts at (x, y) and is w wide, and returns the end y.
+// Floats are contained, as for a flex item.
+func (l *layouter) flowKids(n *dom.Node, st *css.Style, x, y, w float64) float64 {
+	savedFloats := l.floats
+	l.floats = nil
+	end, _ := l.flow(n, st, x, y, w)
+	l.floats = savedFloats
+	return end
 }

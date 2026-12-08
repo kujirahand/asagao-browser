@@ -1510,7 +1510,9 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 	// A replaced element or form control sizes by its own intrinsic
 	// box, not by its children: a button's label or a select's options
 	// are the control's content, not separate content (Issue #288).
-	if isReplacedItem(n.Tag) {
+	// A button whose block-level children flow is the exception: its
+	// width comes from those children (Issue #593, buttonFlowBox).
+	if isReplacedItem(n.Tag) && !l.buttonFlows(n) {
 		if w, _, ok := l.replacedSize(n, st, cw); ok {
 			return w, w
 		}
