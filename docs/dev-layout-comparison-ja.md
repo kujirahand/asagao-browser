@@ -20,6 +20,17 @@
 | スナップショット | 両エンジンで同じ凍結入力 | 後述の Frozen DOM を参照。 |
 | ネットワーク | 実ページ取得時は両者とも同じプロキシ | ネットワークによっては直接接続を拒否するサイトがあります。取得できる経路で凍結し、比較はオフラインで行います。 |
 
+## 実行方法: just レシピ
+
+以下の手順全体は、1つのレシピにまとめてあります。
+
+```sh
+just frozen-diff https://example.org/
+just frozen-diff path/to/page.html outdir
+```
+
+対象は URL でもローカル HTML ファイルでも構いません。レシピは `scripts/layout-diff/frozen_diff.sh` を実行し、凍結・両エンジンの box 採取・差分までを通して、結果を `out/frozen-diff/<名前>/`（outdir を指定すればそこ）へ書きます（`frozen.html`、`chrome.json`、`asagao.json`、`diff.txt`）。Chrome が必要です（自動検出、`CHROME_BIN` で上書き可）。プロキシが要るサイトは `ASAGAO_PROXY=http://127.0.0.1:8888` のように渡します。ビルド済みの `gao` は `GAO_BIN` で渡せます（無ければスクリプトが出力先へビルドします）。差分の調整は `THRESHOLD`、`TOP`、`ALL` で行います。
+
 ## 手順
 
 ### 1. Chrome 側の参照を採取する

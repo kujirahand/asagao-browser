@@ -35,6 +35,25 @@ Layout results only compare under identical conditions:
 | Snapshot | one frozen input for both engines | See the Frozen DOM section. |
 | Network | the same proxy for both, when fetching a live page | Some sites refuse direct connections from some networks; freeze through the route that works, then compare offline. |
 
+## Running it: the `just` recipe
+
+The whole procedure below is wrapped in one recipe:
+
+```sh
+just frozen-diff https://example.org/
+just frozen-diff path/to/page.html outdir
+```
+
+The target may be a URL or a local HTML file. The recipe runs
+`scripts/layout-diff/frozen_diff.sh`, which freezes the page,
+captures both engines' boxes and writes the diff to
+`out/frozen-diff/<name>/` (or the given outdir): `frozen.html`,
+`chrome.json`, `asagao.json` and `diff.txt`. Chrome is required
+(auto-detected; override with `CHROME_BIN`). For sites that need a
+proxy, pass `ASAGAO_PROXY=http://127.0.0.1:8888`. A prebuilt `gao`
+can be supplied with `GAO_BIN`; otherwise the script builds one
+into the outdir. `THRESHOLD`, `TOP` and `ALL` adjust the diff.
+
 ## Procedure
 
 ### 1. Capture the Chrome reference
