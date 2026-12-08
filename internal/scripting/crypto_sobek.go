@@ -17,9 +17,10 @@ import (
 
 // This file implements the basic Web Crypto surface (Issue #80):
 // crypto.getRandomValues, crypto.randomUUID and
-// crypto.subtle.digest (SHA-1/256/384/512). The rest of
-// SubtleCrypto (encryption, signing, key management) is not
-// implemented; subtle carries only digest.
+// crypto.subtle.digest (SHA-1/256/384/512). SubtleCrypto also covers
+// the DPoP range (crypto_key_sobek.go): ECDSA P-256 generateKey,
+// exportKey("jwk") and sign. The rest (encryption, importKey, verify,
+// derivation, wrapping) is not implemented; subtle does not define it.
 
 // maxRandomBytes is the getRandomValues quota from the spec.
 const maxRandomBytes = 65536
@@ -48,7 +49,17 @@ func (s *sobekSession) installCrypto() {
 	_ = subtle.Set("digest", func(call sobek.FunctionCall) sobek.Value {
 		return s.subtleDigest(call.Argument(0), call.Argument(1))
 	})
+	_ = subtle.Set("generateKey", func(call sobek.FunctionCall) sobek.Value {
+		return s.subtleGenerateKey(call.Argument(0), call.Argument(1), call.Argument(2))
+	})
+	_ = subtle.Set("exportKey", func(call sobek.FunctionCall) sobek.Value {
+		return s.subtleExportKey(call.Argument(0), call.Argument(1))
+	})
+	_ = subtle.Set("sign", func(call sobek.FunctionCall) sobek.Value {
+		return s.subtleSign(call.Argument(0), call.Argument(1), call.Argument(2))
+	})
 	_ = cryptoObj.Set("subtle", subtle)
+	s.installCryptoKey()
 
 	_ = vm.Set("crypto", cryptoObj)
 }
