@@ -38,6 +38,11 @@ type sobekSession struct {
 
 	timeLimit time.Duration
 	memLimit  uint64
+	// heapAlloc reports the process live heap size the memory guard
+	// measures against. It is a field so tests can substitute a
+	// scripted heap and exercise the memory policy deterministically
+	// (Issue #562); production sessions use readHeapAlloc.
+	heapAlloc func() uint64
 
 	jobs       chan func()
 	quit       chan struct{}
@@ -210,6 +215,14 @@ type listener struct {
 	removed bool
 }
 
+// readHeapAlloc is the production heapAlloc: the process live heap
+// from runtime.ReadMemStats.
+func readHeapAlloc() uint64 {
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return m.HeapAlloc
+}
+
 // startSession builds the runtime and starts the loop.
 func startSession(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, log func(level, text string), clk clock, timeLimit time.Duration, memLimit uint64) *sobekSession {
 	if store == nil {
@@ -220,7 +233,8 @@ func startSession(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, 
 		doc: doc, pageURL: pageURL, curURL: cloneURL(pageURL), store: store, log: log, clk: clk,
 		perfOrigin: clk.Now(),
 		timeLimit:  timeLimit, memLimit: memLimit,
-		jobs: make(chan func()), quit: make(chan struct{}), done: make(chan struct{}),
+		heapAlloc: readHeapAlloc,
+		jobs:      make(chan func()), quit: make(chan struct{}), done: make(chan struct{}),
 		ctx: ctx, cancelCtx: cancel,
 		vm:        sobek.New(),
 		docNode:   &dom.Node{},
@@ -719,9 +733,7 @@ func (s *sobekSession) drainMicrotasks() (interrupt *sobek.InterruptedError) {
 // process-wide and would otherwise interrupt every later script.
 func (s *sobekSession) memoryLimitStopsLoad(name string, interrupted *sobek.InterruptedError) bool {
 	runtime.GC()
-	var mem runtime.MemStats
-	runtime.ReadMemStats(&mem)
-	if mem.HeapAlloc < s.memLimit {
+	if s.heapAlloc() < s.memLimit {
 		s.log("error", fmt.Sprintf("%s: %v (script stopped; continuing page load)", name, interrupted))
 		return false
 	}
@@ -894,15 +906,13 @@ func (s *sobekSession) guardDelta(limit time.Duration) *guardState {
 	var threshold uint64
 	var heap uint64
 	if s.memLimit > 0 {
-		var m runtime.MemStats
-		runtime.ReadMemStats(&m)
-		if m.HeapAlloc > s.memLimit {
+		heap = s.heapAlloc()
+		if heap > s.memLimit {
 			// HeapAlloc includes garbage; collect so the baseline is
 			// the live heap exactly when it is high enough to matter.
 			runtime.GC()
-			runtime.ReadMemStats(&m)
+			heap = s.heapAlloc()
 		}
-		heap = m.HeapAlloc
 		threshold = min(heap+s.memLimit, s.memLimit*memCeilingFactor)
 	}
 	g := s.newGuard(limit, threshold)
@@ -939,17 +949,16 @@ func (s *sobekSession) newGuard(limit time.Duration, memThreshold uint64) *guard
 						continue
 					}
 					s.geometryMu.Lock()
-					var m runtime.MemStats
-					runtime.ReadMemStats(&m)
-					if m.HeapAlloc > memThreshold {
+					heapNow := s.heapAlloc()
+					if heapNow > memThreshold {
 						// HeapAlloc includes garbage, such as what a
 						// geometry layout leaves behind: count only what
 						// survives a collection.
 						runtime.GC()
-						runtime.ReadMemStats(&m)
+						heapNow = s.heapAlloc()
 					}
 					s.geometryMu.Unlock()
-					if m.HeapAlloc > memThreshold {
+					if heapNow > memThreshold {
 						g.interrupt("memory limit exceeded")
 						return
 					}
