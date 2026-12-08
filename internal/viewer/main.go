@@ -618,6 +618,10 @@ type browserState struct {
 	// trySubmit last built (Issue #176); the frame loop reads it
 	// right after pollSubmits / pollLabels returns the request.
 	pendingSubmitTarget string
+	// pendingImplicitSubmit is the text field in which Enter was pressed
+	// (Issue #522). pollEdits records it; the frame loop consumes it via
+	// pollImplicitSubmit.
+	pendingImplicitSubmit *dom.Node
 	buttonFlashAt       time.Time
 	summaries           []*summaryClick
 	// frameActivated holds the elements a click already acted on in
@@ -1321,12 +1325,23 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 			// ボタンを包んでいる場合など、両方が同じクリックに
 			// 反応しても二重に遷移しない。
 			if req, ok := st.pollSubmits(gtx); ok {
+				// A click submission wins over an Enter recorded in the
+				// same frame; drop the record so it does not fire on a
+				// later frame (Issue #522).
+				st.pendingImplicitSubmit = nil
 				if targetOpensNewTab(st.pendingSubmitTarget) {
 					openNewTabReq(req)
 				} else {
 					st.navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
 				}
 			} else if req, ok := st.pollLabels(gtx); ok {
+				st.pendingImplicitSubmit = nil
+				if targetOpensNewTab(st.pendingSubmitTarget) {
+					openNewTabReq(req)
+				} else {
+					st.navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
+				}
+			} else if req, ok := st.pollImplicitSubmit(); ok {
 				if targetOpensNewTab(st.pendingSubmitTarget) {
 					openNewTabReq(req)
 				} else {

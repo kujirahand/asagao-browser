@@ -5,6 +5,7 @@ package viewer
 import (
 	"fmt"
 	"image"
+	"strings"
 
 	"gioui.org/gesture"
 	"gioui.org/io/pointer"
@@ -17,6 +18,7 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/giobackend"
 	hlayout "github.com/kujirahand/asagao-browser/internal/layout"
 	"github.com/kujirahand/asagao-browser/internal/netload"
+	"github.com/kujirahand/asagao-browser/internal/scripting"
 )
 
 // submitClick は送信ボタン（input type=submit / image、button 要素）のクリック対象です。
@@ -111,6 +113,111 @@ func (st *browserState) trySubmit(btn *dom.Node, pos image.Point) (netload.Reque
 		method = "GET"
 	}
 	fmt.Printf("SUBMIT %s %q\n", method, req.URL)
+	return req, true
+}
+
+// pollImplicitSubmit は pollEdits が記録した Enter を取り出し、暗黙送信を試みます
+// (Issue #522)。
+func (st *browserState) pollImplicitSubmit() (netload.Request, bool) {
+	n := st.pendingImplicitSubmit
+	st.pendingImplicitSubmit = nil
+	if n == nil {
+		return netload.Request{}, false
+	}
+	return st.tryImplicitSubmit(n)
+}
+
+// blocksImplicitSubmit は、フォームに複数あると暗黙送信を止めるフィールドか
+// どうかを返します（HTML 標準の implicit submission）。不明な type は text 扱いです。
+func blocksImplicitSubmit(n *dom.Node) bool {
+	if n.Tag != "input" {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(n.Attr["type"])) {
+	case "submit", "image", "button", "reset", "checkbox", "radio", "hidden", "file", "range", "color":
+		return false
+	}
+	return true
+}
+
+// tryImplicitSubmit は、テキストフィールド n で Enter を押したときの送信です。
+// 先に JS へ keydown を配送し、preventDefault されたら送りません。keyup は
+// 送信を組み立てた後に配送します（ブラウザの順序: keydown → click/submit →
+// keyup）。デフォルトボタン（文書順で最初の送信ボタン）があればそのクリック
+// として扱いますが、そのボタンが disabled なら何もしません。デフォルト
+// ボタンが無ければ、n のフォームのブロックフィールドが1つだけのときだけ
+// submitter 無しで送信します。
+func (st *browserState) tryImplicitSubmit(n *dom.Node) (netload.Request, bool) {
+	if form.Disabled(n) {
+		return netload.Request{}, false
+	}
+	root := st.page.doc.DOM
+	f := form.Owner(root, n)
+	if f == nil {
+		return netload.Request{}, false
+	}
+	var sess *scripting.Session
+	if st.page.parsed != nil {
+		sess = st.page.parsed.Session
+	}
+	keyData := scripting.KeyData{Key: "Enter", Code: "Enter"}
+	if sess != nil {
+		if _, prevented := sess.DispatchKey("keydown", n, keyData); prevented {
+			sess.DispatchKey("keyup", n, keyData)
+			return netload.Request{}, false
+		}
+	}
+	req, ok := st.buildImplicitSubmit(root, f, sess)
+	if sess != nil {
+		sess.DispatchKey("keyup", n, keyData)
+	}
+	return req, ok
+}
+
+// buildImplicitSubmit は tryImplicitSubmit の送信組み立て部分です。
+func (st *browserState) buildImplicitSubmit(root *dom.Document, f *dom.Node, sess *scripting.Session) (netload.Request, bool) {
+	var defBtn *dom.Node
+	blockers := 0
+	var walk func(x *dom.Node)
+	walk = func(x *dom.Node) {
+		if x.IsText() {
+			return
+		}
+		if form.Owner(root, x) == f {
+			if defBtn == nil && form.IsSubmitButton(x) {
+				defBtn = x
+			}
+			if blocksImplicitSubmit(x) {
+				blockers++
+			}
+		}
+		for _, c := range x.Children {
+			walk(c)
+		}
+	}
+	walk(root.Body)
+	if defBtn != nil {
+		if form.Disabled(defBtn) {
+			return netload.Request{}, false
+		}
+		return st.trySubmit(defBtn, image.Point{})
+	}
+	if blockers != 1 {
+		return netload.Request{}, false
+	}
+	if sess != nil && sess.DispatchSubmit(f) {
+		fmt.Printf("SUBMIT PREVENTED BY JS (implicit)\n")
+		return netload.Request{}, false
+	}
+	edits := st.collectEdits()
+	edits.Checked, edits.Selected = nil, nil
+	req, err := browser.SubmitFormEdits(root, st.page.loc, f, edits)
+	if err != nil {
+		fmt.Printf("SUBMIT SKIPPED (implicit): %v\n", err)
+		return netload.Request{}, false
+	}
+	st.pendingSubmitTarget = st.formTargetName(f)
+	fmt.Printf("SUBMIT (implicit) %s %q\n", req.Method, req.URL)
 	return req, true
 }
 
