@@ -15,10 +15,28 @@ import (
 func (c *Computed) LayoutChildren(n *dom.Node) []*dom.Node {
 	if c != nil {
 		if g, ok := c.generated[n]; ok {
-			return g
+			return withoutComments(g)
 		}
 	}
-	return n.Children
+	return withoutComments(n.Children)
+}
+
+// withoutComments returns nodes without comment nodes, which build no box.
+// The slice is returned as is when it holds none.
+func withoutComments(nodes []*dom.Node) []*dom.Node {
+	for i, c := range nodes {
+		if !c.IsComment() {
+			continue
+		}
+		out := append([]*dom.Node(nil), nodes[:i]...)
+		for _, c := range nodes[i+1:] {
+			if !c.IsComment() {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	return nodes
 }
 
 // GeneratedOrigin maps a synthetic box to its originating element.
