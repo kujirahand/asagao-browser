@@ -33,7 +33,17 @@ const doctypeTag = "#doctype"
 //
 // docBinding is what installDocument hands back to the session.
 type docBinding struct {
+	// contents maps a <template> to its template contents fragment,
+	// which lives outside the tree (Issue #542).
+	contents map[*dom.Node]*dom.Node
 	geometry func(*dom.Node) Geometry
+	// ceDefined reports whether a custom element name is registered,
+	// for the :defined pseudo-class. Set by installCustomElements.
+	ceDefined func(string) bool
+	// resolveHref resolves a raw href against the document base URL
+	// for the href IDL property. Set by installLocation; nil outside
+	// a session, where the attribute value is returned as is.
+	resolveHref func(string) string
 	// document is the parsed document, used by the innerHTML
 	// setter to register inserted <style> sheets.
 	document *dom.Document
@@ -57,6 +67,12 @@ type docBinding struct {
 	// can run. Scripts in detached subtrees are not called until the
 	// subtree is connected.
 	scriptHook func(n *dom.Node)
+	// linkHook, when set by the session, is called from appendChild
+	// for every link element in a subtree inserted into the document
+	// (connected to the root), so a dynamically added stylesheet link
+	// can fire load / error. Links in detached subtrees are not called
+	// until the subtree is connected.
+	linkHook func(n *dom.Node)
 	// onMutate, when set by the session, is called for every DOM
 	// mutation the binding performs (childList, attributes and
 	// characterData), so MutationObserver records can be queued
@@ -73,6 +89,10 @@ type docBinding struct {
 	// (detached documents; the main document gets its accessor from
 	// installDOMImplementation directly).
 	implementation func() sobek.Value
+	// onFormStateChange, when set by the session, is called after a
+	// script changes a control's checked state. That is not a DOM
+	// mutation but can change which selectors (:checked) match.
+	onFormStateChange func()
 	// onCreate, when set by the session, is called with the root of a
 	// subtree made by createElement or cloneNode, so defined custom
 	// elements in it can be upgraded at once (customelements_sobek.go).
@@ -93,6 +113,13 @@ type docBinding struct {
 	// cssom_sobek.go).
 	nodeSheets map[*dom.Node]*sobek.Object
 	refSheets  map[int]*sobek.Object
+	// cssSheetProto is the CSSStyleSheet.prototype object, set by
+	// installCSSStyleSheet; every sheet object gets it as prototype
+	// so instanceof works for parsed and constructed sheets alike
+	// (Issue #570). sheetStates maps a sheet object back to its
+	// backing state for the prototype methods (replace/replaceSync).
+	cssSheetProto *sobek.Object
+	sheetStates   map[*sobek.Object]*cssSheet
 	// sheetRefOf records, for a <style> element a script inserted,
 	// the doc.Sheets entry the insertion registered, so the
 	// element's sheet and the document.styleSheets entry are the
@@ -103,6 +130,8 @@ type docBinding struct {
 	// caching keeps the pairing stable if scripts later reorder
 	// or prepend links — Sol review, Issue #490).
 	linkRefOf map[*dom.Node]int
+	// shadow is the minimal Shadow DOM state (shadow_sobek.go).
+	shadow *shadowState
 }
 
 // installDocument exposes doc to vm. decorate, if non-nil, is called once
@@ -110,7 +139,15 @@ type docBinding struct {
 // methods there).
 func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobek.Object, n *dom.Node)) *docBinding {
 	ifaces := installInterfaces(vm)
-	b := &docBinding{}
+	mkAttrErr, _ := sobek.AssertFunction(ceRun(vm, `(function(name, msg) {
+		var e = new Error(msg); e.name = name; return e;
+	})`))
+	invalidName := func(name string) *sobek.Object {
+		v, _ := mkAttrErr(sobek.Undefined(), vm.ToValue("InvalidCharacterError"),
+			vm.ToValue("The string contains invalid characters: "+name))
+		return v.(*sobek.Object)
+	}
+	b := &docBinding{contents: map[*dom.Node]*dom.Node{}}
 	wrapped := map[*dom.Node]*sobek.Object{}
 	nodes := map[*sobek.Object]*dom.Node{}
 	var wrap func(n *dom.Node) sobek.Value
@@ -234,23 +271,33 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 		if emit {
 			b.childListMutating(n, []*dom.Node{c}, nil, prevSib, nextSib)
 		}
-		if b.scriptHook != nil && connectedTo(n, b.root) {
+		if (b.scriptHook != nil || b.linkHook != nil) && connectedTo(n, b.root) {
 			// Collect the subtree's scripts first, in document
 			// order: a running inline script may mutate the
 			// subtree being inserted.
-			var scripts []*dom.Node
+			var scripts, links []*dom.Node
 			var walk func(x *dom.Node)
 			walk = func(x *dom.Node) {
 				if x.Tag == "script" {
 					scripts = append(scripts, x)
+				}
+				if x.Tag == "link" {
+					links = append(links, x)
 				}
 				for _, ch := range x.Children {
 					walk(ch)
 				}
 			}
 			walk(c)
-			for _, sc := range scripts {
-				b.scriptHook(sc)
+			if b.scriptHook != nil {
+				for _, sc := range scripts {
+					b.scriptHook(sc)
+				}
+			}
+			if b.linkHook != nil {
+				for _, l := range links {
+					b.linkHook(l)
+				}
 			}
 		}
 		if b.document != nil && connectedTo(n, b.root) {
@@ -293,11 +340,15 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 		o.SetPrototype(ifaces.protoFor(n))
 		wrapped[n] = o
 		nodes[o] = n
+		if n.Tag == "template" {
+			b.ensureContent(n)
+		}
 		o.Set("tagName", strings.ToUpper(n.Tag))
 		if n.Tag == fragmentTag {
 			o.SetPrototype(ifaces.documentFragment)
 			o.Set("nodeName", fragmentTag)
 			o.Set("nodeType", 11)
+			b.decorateShadowRoot(vm, o, n)
 		} else if n.IsText() {
 			o.Set("nodeName", "#text")
 			o.Set("nodeType", 3)
@@ -316,10 +367,27 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 			o.Set("nodeName", strings.ToUpper(n.Tag))
 			o.Set("nodeType", 1)
 		}
-		if n.Tag == commentTag {
+		// CharacterData.data (text and comment nodes) and Node.nodeValue:
+		// both read and write n.Text on character data nodes. nodeValue
+		// is null on every other node and assigning to it is a no-op.
+		// data is a plain DOMString, so null/undefined become "null" and
+		// "undefined"; nodeValue is [LegacyNullToEmptyString], so null (and
+		// undefined) become the empty string.
+		isCharData := n.IsText() || n.Tag == commentTag
+		if isCharData {
 			o.DefineAccessorProperty("data", vm.ToValue(func() string { return n.Text }),
-				vm.ToValue(func(v string) { n.Text = v }), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+				vm.ToValue(func(v sobek.Value) { b.setCharacterDataMutating(n, v.String()) }), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 		}
+		o.DefineAccessorProperty("nodeValue", vm.ToValue(func() sobek.Value {
+			if isCharData {
+				return vm.ToValue(n.Text)
+			}
+			return sobek.Null()
+		}), vm.ToValue(func(v sobek.Value) {
+			if isCharData {
+				b.setCharacterDataMutating(n, charDataString(v))
+			}
+		}), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 		o.DefineAccessorProperty("id", vm.ToValue(func() string { return n.Attr["id"] }),
 			vm.ToValue(func(v string) { b.setAttrMutating(n, "id", v) }), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 		o.DefineAccessorProperty("textContent", vm.ToValue(func() string { return textContent(n) }),
@@ -327,8 +395,25 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 		if !n.IsText() {
 			o.DefineAccessorProperty("innerText", vm.ToValue(func() string { return textContent(n) }),
 				vm.ToValue(func(v string) { b.setTextContentMutating(n, v) }), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
-			o.DefineAccessorProperty("innerHTML", vm.ToValue(func() string { return innerHTMLOf(n) }),
-				vm.ToValue(func(v string) { setInnerHTML(b, n, v) }), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+			o.DefineAccessorProperty("innerHTML", vm.ToValue(func() string {
+				// A <template>'s innerHTML is its contents fragment's
+				// (Issue #542).
+				if n.Tag == "template" {
+					return innerHTMLOf(b.ensureContent(n))
+				}
+				return innerHTMLOf(n)
+			}), vm.ToValue(func(v string) {
+				if n.Tag == "template" {
+					setInnerHTMLIn(b, b.ensureContent(n), "template", v)
+					return
+				}
+				setInnerHTML(b, n, v)
+			}), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+			if n.Tag == "template" {
+				// template.content (Issue #542): the contents fragment
+				// holding the template's content outside the tree.
+				o.DefineAccessorProperty("content", vm.ToValue(func() sobek.Value { return wrap(b.ensureContent(n)) }), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+			}
 			o.Set("insertAdjacentHTML", func(position, text string) {
 				insertAdjacentHTML(vm, b, n, position, text)
 			})
@@ -384,17 +469,53 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 			})
 		}
 		o.Set("getAttribute", func(name string) sobek.Value {
-			if v, ok := n.Attr[strings.ToLower(name)]; ok {
+			if v, ok := n.Attr[asciiLowerAttrName(name)]; ok {
 				return vm.ToValue(v)
 			}
 			return sobek.Null()
 		})
 		o.Set("hasAttribute", func(name string) bool {
-			_, ok := n.Attr[strings.ToLower(name)]
+			_, ok := n.Attr[asciiLowerAttrName(name)]
 			return ok
 		})
-		o.Set("setAttribute", func(name, value string) { b.setAttrMutating(n, strings.ToLower(name), value) })
-		o.Set("removeAttribute", func(name string) { b.deleteAttrMutating(n, strings.ToLower(name)) })
+		o.Set("setAttribute", func(call sobek.FunctionCall) sobek.Value {
+			if len(call.Arguments) < 2 {
+				panic(vm.NewTypeError("Failed to execute 'setAttribute': 2 arguments required, but only %d present.", len(call.Arguments)))
+			}
+			name := call.Argument(0).String()
+			if !validAttrName(name) {
+				panic(invalidName(name))
+			}
+			b.setAttrMutating(n, asciiLowerAttrName(name), call.Argument(1).String())
+			return sobek.Undefined()
+		})
+		o.Set("removeAttribute", func(name string) {
+			// removeAttribute does not validate (the spec only
+			// lowercases and removes), so an odd name simply misses.
+			b.deleteAttrMutating(n, asciiLowerAttrName(name))
+		})
+		o.Set("toggleAttribute", func(call sobek.FunctionCall) sobek.Value {
+			if len(call.Arguments) == 0 {
+				panic(vm.NewTypeError("Failed to execute 'toggleAttribute': 1 argument required, but only 0 present."))
+			}
+			rawName := call.Argument(0).String()
+			if !validAttrName(rawName) {
+				panic(invalidName(rawName))
+			}
+			name := asciiLowerAttrName(rawName)
+			_, has := n.Attr[name]
+			want := !has
+			if f := call.Argument(1); !sobek.IsUndefined(f) {
+				want = f.ToBoolean()
+			}
+			switch {
+			case want && !has:
+				b.setAttrMutating(n, name, "")
+			case !want && has:
+				b.deleteAttrMutating(n, name)
+			}
+			return vm.ToValue(want)
+		})
 		if n.Tag != "" {
 			// Like the query methods, attributes returns an iterable snapshot.
 			// The tree stores attributes in a map, so use deterministic name order.
@@ -492,28 +613,8 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 			o.Set("getElementsByClassName", func(names string) sobek.Value {
 				return wrapAll(all(n, byClass(names)))
 			})
-			// Element-scoped queries: the selector is matched
-			// against the whole tree (as in browsers) and the
-			// results are filtered to this element's descendants.
-			o.Set("querySelector", func(sel string) sobek.Value {
-				found := all(n, matches(sel, n))
-				if len(found) == 0 {
-					return sobek.Null()
-				}
-				return wrap(found[0])
-			})
-			o.Set("querySelectorAll", func(sel string) sobek.Value {
-				return wrapAll(all(n, matches(sel, n)))
-			})
-			o.Set("closest", func(sel string) sobek.Value {
-				match := matches(sel, n)
-				for ancestor := n; ancestor != nil; ancestor = ancestor.Parent {
-					if match(ancestor) {
-						return wrap(ancestor)
-					}
-				}
-				return sobek.Null()
-			})
+			// querySelector / querySelectorAll / closest / matches live
+			// on the prototypes (see the query methods near installShadow).
 		}
 		if n.Tag == "script" {
 			// The classic loader pattern sets script.src / .type as
@@ -525,6 +626,31 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 				vm.ToValue(func(v string) { b.setAttrMutating(n, "type", v) }), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 			o.DefineAccessorProperty("text", vm.ToValue(func() string { return textContent(n) }),
 				vm.ToValue(func(v string) { b.setTextContentMutating(n, v) }), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		}
+		if n.Tag == "a" || n.Tag == "area" || n.Tag == "link" || n.Tag == "base" {
+			// The href property reflects the attribute, resolved to an
+			// absolute URL ("" when the attribute is absent).
+			o.DefineAccessorProperty("href", vm.ToValue(func() string {
+				raw, ok := n.Attr["href"]
+				if !ok {
+					return ""
+				}
+				if b.resolveHref == nil {
+					return raw
+				}
+				return b.resolveHref(raw)
+			}), vm.ToValue(func(v string) { b.setAttrMutating(n, "href", v) }), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		}
+		if n.Tag == "link" {
+			// The IDL attributes a page sets before inserting the
+			// element (the React preinit pattern assigns rel / as
+			// as properties); back them by the attributes so the
+			// insertion hooks and the CSSOM see them.
+			for _, prop := range []string{"rel", "as", "media", "type"} {
+				prop := prop
+				o.DefineAccessorProperty(prop, vm.ToValue(func() string { return n.Attr[prop] }),
+					vm.ToValue(func(v string) { b.setAttrMutating(n, prop, v) }), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+			}
 		}
 		if n.Tag == "img" {
 			// img.src is backed by the attribute, so a script can
@@ -554,6 +680,33 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 		})
 		o.DefineAccessorProperty("childNodes", vm.ToValue(func() sobek.Value { return wrapAll(n.Children) }),
 			nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		// ParentNode.children / childElementCount / firstElementChild /
+		// lastElementChild (Issue #587): element children only.
+		elementChildren := func() []*dom.Node {
+			var els []*dom.Node
+			for _, c := range n.Children {
+				if isElementNode(c) {
+					els = append(els, c)
+				}
+			}
+			return els
+		}
+		o.DefineAccessorProperty("children", vm.ToValue(func() sobek.Value { return wrapAll(elementChildren()) }),
+			nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		o.DefineAccessorProperty("childElementCount", vm.ToValue(func() int { return len(elementChildren()) }),
+			nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		o.DefineAccessorProperty("firstElementChild", vm.ToValue(func() sobek.Value {
+			if els := elementChildren(); len(els) > 0 {
+				return wrap(els[0])
+			}
+			return sobek.Null()
+		}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		o.DefineAccessorProperty("lastElementChild", vm.ToValue(func() sobek.Value {
+			if els := elementChildren(); len(els) > 0 {
+				return wrap(els[len(els)-1])
+			}
+			return sobek.Null()
+		}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 		o.DefineAccessorProperty("parentNode", vm.ToValue(func() sobek.Value { return wrap(n.Parent) }),
 			nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 		o.DefineAccessorProperty("parentElement", vm.ToValue(func() sobek.Value {
@@ -605,8 +758,34 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 			}
 			return sobek.Null()
 		}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		// NonDocumentTypeChildNode.nextElementSibling / previousElementSibling
+		// (Issue #587): defined on element nodes only.
+		if isElementNode(n) {
+			elementSibling := func(step int) sobek.Value {
+				if n.Parent == nil {
+					return sobek.Null()
+				}
+				sibs := n.Parent.Children
+				for i, c := range sibs {
+					if c != n {
+						continue
+					}
+					for j := i + step; j >= 0 && j < len(sibs); j += step {
+						if isElementNode(sibs[j]) {
+							return wrap(sibs[j])
+						}
+					}
+					break
+				}
+				return sobek.Null()
+			}
+			o.DefineAccessorProperty("nextElementSibling", vm.ToValue(func() sobek.Value { return elementSibling(1) }),
+				nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+			o.DefineAccessorProperty("previousElementSibling", vm.ToValue(func() sobek.Value { return elementSibling(-1) }),
+				nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		}
 		o.Set("cloneNode", func(deep sobek.Value) sobek.Value {
-			c := cloneNode(n, deep != nil && !sobek.IsUndefined(deep) && deep.ToBoolean())
+			c := b.cloneWithContent(n, deep != nil && !sobek.IsUndefined(deep) && deep.ToBoolean())
 			v := wrap(c)
 			if b.onCreate != nil {
 				b.onCreate(c)
@@ -838,11 +1017,26 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 
 	// matches compiles sel; an unsupported selector throws a SyntaxError.
 	matches = func(sel string, scope *dom.Node) func(*dom.Node) bool {
-		m, ok := css.CompileSelector(sel)
+		m, ok := css.CompileSelectorWithDefined(sel, func(name string) bool {
+			// Read b.ceDefined at query time: installCustomElements sets
+			// it after installDocument.
+			return b.ceDefined != nil && b.ceDefined(name)
+		})
 		if !ok {
 			panic(vm.NewGoError(&selectorError{sel}))
 		}
 		return func(n *dom.Node) bool { return m.MatchesScoped(n, scope) }
+	}
+	// Unlike the element versions, the document's queries also match the
+	// root element itself: document.querySelector("html") finds <html>.
+	// (Used by the Document.prototype query methods below; makeDocument
+	// defines its own per-document version for detached documents.)
+	docAll := func(m func(*dom.Node) bool) []*dom.Node {
+		found := all(root, m)
+		if m(root) {
+			found = append([]*dom.Node{root}, found...)
+		}
+		return found
 	}
 
 	// makeDocument builds a document object over root. The main document
@@ -856,6 +1050,9 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 		d.Set("title", doc.Title)
 		d.Set("nodeName", "#document")
 		d.Set("nodeType", 9)
+		// nodeValue is always null on a document; assignment is a no-op.
+		d.DefineAccessorProperty("nodeValue", vm.ToValue(func() sobek.Value { return sobek.Null() }),
+			vm.ToValue(func(sobek.Value) {}), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 		// body is looked up on every access: scripts can remove or replace
 		// it, and a snapshot would go stale.
 		d.DefineAccessorProperty("body", vm.ToValue(func() sobek.Value {
@@ -889,6 +1086,22 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 			}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 		}
 		d.Set("documentElement", wrap(root))
+		// document.links / anchors / images / forms (Issue #580): static
+		// snapshots rebuilt on every access, like getElementsByTagName.
+		collection := func(name string, m func(*dom.Node) bool) {
+			d.DefineAccessorProperty(name, vm.ToValue(func() sobek.Value {
+				return wrapAll(all(root, m))
+			}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		}
+		hasAttr := func(n *dom.Node, k string) bool { _, ok := n.Attr[k]; return ok }
+		collection("links", func(n *dom.Node) bool {
+			return (n.Tag == "a" || n.Tag == "area") && hasAttr(n, "href")
+		})
+		collection("anchors", func(n *dom.Node) bool { return n.Tag == "a" && hasAttr(n, "name") })
+		collection("images", func(n *dom.Node) bool { return n.Tag == "img" })
+		collection("forms", func(n *dom.Node) bool { return n.Tag == "form" })
+		// adoptedStyleSheets (Issue #570) is stored only; layout ignores it.
+		d.Set("adoptedStyleSheets", vm.NewArray())
 		// document.styleSheets (Issue #490, cssom_sobek.go): a snapshot
 		// list rebuilt on every access, like the other collections here.
 		d.DefineAccessorProperty("styleSheets", vm.ToValue(func() sobek.Value {
@@ -1074,6 +1287,20 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 		return o
 	})
 	b.root, b.wrap, b.doc = root, wrap, d
+	// Move the parsed templates' content into their fragments.
+	var initTemplates func(x *dom.Node)
+	initTemplates = func(x *dom.Node) {
+		if x.Tag == "template" {
+			for _, c := range b.ensureContent(x).Children {
+				initTemplates(c)
+			}
+			return
+		}
+		for _, c := range x.Children {
+			initTemplates(c)
+		}
+	}
+	initTemplates(root)
 	b.eventTargetProto = ifaces.eventTarget
 	b.setEventTargetHook = ifaces.setEventTargetHook
 	b.setHTMLElementHook = ifaces.setHTMLElementHook
@@ -1083,6 +1310,78 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 			return nodes[o]
 		}
 		return nil
+	}
+	installShadow(vm, b, ifaces)
+	// Query methods live on the prototypes so that polyfills which save
+	// and wrap Element.prototype.querySelector etc. (GitHub's popover
+	// polyfill) find an original, and so that their non-writable
+	// replacements do not block per-wrapper assignment.
+	queryNode := func(this sobek.Value, method string) *dom.Node {
+		n := b.nodeOf(this)
+		if n == nil || n.IsText() || n.Tag == commentTag {
+			panic(vm.NewTypeError(method + ": illegal invocation"))
+		}
+		return n
+	}
+	// Element-scoped queries: the selector is matched against the whole
+	// tree (as in browsers) and the results are filtered to the
+	// descendants of the receiver.
+	scopedQuery := func(proto *sobek.Object) {
+		proto.Set("querySelector", func(call sobek.FunctionCall) sobek.Value {
+			n := queryNode(call.This, "querySelector")
+			found := all(n, matches(call.Argument(0).String(), n))
+			if len(found) == 0 {
+				return sobek.Null()
+			}
+			return wrap(found[0])
+		})
+		proto.Set("querySelectorAll", func(call sobek.FunctionCall) sobek.Value {
+			n := queryNode(call.This, "querySelectorAll")
+			return wrapAll(all(n, matches(call.Argument(0).String(), n)))
+		})
+	}
+	scopedQuery(ifaces.element)
+	scopedQuery(ifaces.documentFragment)
+	ifaces.element.Set("closest", func(call sobek.FunctionCall) sobek.Value {
+		n := queryNode(call.This, "closest")
+		match := matches(call.Argument(0).String(), n)
+		for ancestor := n; ancestor != nil; ancestor = ancestor.Parent {
+			if match(ancestor) {
+				return wrap(ancestor)
+			}
+		}
+		return sobek.Null()
+	})
+	ifaces.element.Set("matches", func(call sobek.FunctionCall) sobek.Value {
+		n := queryNode(call.This, "matches")
+		return vm.ToValue(matches(call.Argument(0).String(), n)(n))
+	})
+	// The document's queries also match the root element itself.
+	docThis := func(call sobek.FunctionCall, method string) {
+		if o, ok := call.This.(*sobek.Object); !ok || o != d {
+			panic(vm.NewTypeError(method + ": illegal invocation"))
+		}
+	}
+	ifaces.document.Set("querySelector", func(call sobek.FunctionCall) sobek.Value {
+		docThis(call, "querySelector")
+		found := docAll(matches(call.Argument(0).String(), root))
+		if len(found) == 0 {
+			return sobek.Null()
+		}
+		return wrap(found[0])
+	})
+	ifaces.document.Set("querySelectorAll", func(call sobek.FunctionCall) sobek.Value {
+		docThis(call, "querySelectorAll")
+		return wrapAll(docAll(matches(call.Argument(0).String(), root)))
+	})
+	// Polyfills patch Document.prototype (the parent of
+	// HTMLDocument.prototype), so the same methods must exist there
+	// for their saved originals to be callable.
+	if ctor, ok := vm.GlobalObject().Get("Document").(*sobek.Object); ok {
+		if proto, ok := ctor.Get("prototype").(*sobek.Object); ok && proto != ifaces.document {
+			proto.Set("querySelector", ifaces.document.Get("querySelector"))
+			proto.Set("querySelectorAll", ifaces.document.Get("querySelectorAll"))
+		}
 	}
 	b.document = doc
 	return b
@@ -1183,6 +1482,65 @@ func setAttr(n *dom.Node, name, value string) {
 	n.Attr[name] = value
 }
 
+// ensureContent returns the template contents fragment of t. The parser
+// keeps a template's content as ordinary children, so the first call
+// moves them into the fragment (Issue #542). Idempotent.
+func (b *docBinding) ensureContent(t *dom.Node) *dom.Node {
+	if f, ok := b.contents[t]; ok {
+		return f
+	}
+	f := &dom.Node{Tag: fragmentTag, Attr: map[string]string{}}
+	for _, c := range t.Children {
+		c.Parent = f
+	}
+	f.Children = t.Children
+	t.Children = nil
+	b.contents[t] = f
+	return f
+}
+
+// migrateTemplates moves the content of every <template> under the
+// given nodes (including nested ones) into its fragment.
+func (b *docBinding) migrateTemplates(nodes []*dom.Node) {
+	for _, x := range nodes {
+		if x.Tag == "template" {
+			b.migrateTemplates(b.ensureContent(x).Children)
+			continue
+		}
+		b.migrateTemplates(x.Children)
+	}
+}
+
+// cloneWithContent is cloneNode plus the template contents: a deep
+// clone also copies each <template>'s fragment (recursively, so nested
+// templates work); a shallow clone leaves the content empty.
+func (b *docBinding) cloneWithContent(n *dom.Node, deep bool) *dom.Node {
+	c := cloneNode(n, deep)
+	if deep {
+		b.copyContents(n, c)
+	}
+	return c
+}
+
+// copyContents walks the original and its deep clone in parallel and
+// fills each cloned template's fragment from the original's.
+func (b *docBinding) copyContents(src, dst *dom.Node) {
+	if src.Tag == "template" {
+		sf, df := b.ensureContent(src), b.ensureContent(dst)
+		for _, ch := range sf.Children {
+			cc := b.cloneWithContent(ch, true)
+			cc.Parent = df
+			df.Children = append(df.Children, cc)
+		}
+		return
+	}
+	for i, ch := range src.Children {
+		if i < len(dst.Children) {
+			b.copyContents(ch, dst.Children[i])
+		}
+	}
+}
+
 // detach removes n from its parent, if any, and clears n.Parent.
 // cloneNode returns a copy of n that shares no mutable state with the
 // original: the attribute map and form-state overrides are copied, and
@@ -1260,4 +1618,10 @@ func textContent(n *dom.Node) string {
 	}
 	walk(n)
 	return sb.String()
+}
+
+// isElementNode reports whether n is an element (nodeType 1): not a text,
+// comment or document-fragment node.
+func isElementNode(n *dom.Node) bool {
+	return n != nil && !n.IsText() && n.Tag != commentTag && n.Tag != fragmentTag
 }

@@ -511,11 +511,43 @@ func nodeText(n *dom.Node) string {
 // on every query.
 var renderer = giobackend.NewRenderer()
 
-// elementBoxes lays the page out and maps each wanted element to the union
-// of the drawing items traced back to it or to one of its descendants (via
-// their source element paths), so a container's box covers its content.
-// Elements the layout produced no item for are absent from the map.
+// elementBoxes maps each wanted element to its border box: the layout's
+// BoxGeometry (borders included), so containers, tables and html/body get a
+// box even when no drawing item traces back to them, and an element's box is
+// its own size rather than its content's. The layout is one continuous page,
+// so every such box is on page 0.
+//
+// The geometry pass records only block-level and replaced boxes. For wanted
+// elements it has no box for (inline elements such as span, and elements that
+// are not rendered), the box falls back to the union of the drawing items
+// traced to the element, which costs one more layout and is skipped when
+// every wanted element has a geometry box. Unrendered elements stay absent.
 func elementBoxes(p *giobackend.Parsed, nodes []*dom.Node) map[*dom.Node]*box {
+	out := make(map[*dom.Node]*box)
+	geo, err := renderer.LayoutBoxes(p)
+	if err != nil {
+		return out
+	}
+	var missing []*dom.Node
+	for _, n := range nodes {
+		if g, ok := geo[n]; ok {
+			out[n] = &box{Page: 0, X: round2(g.X), Y: round2(g.Y), Width: round2(g.Width), Height: round2(g.Height)}
+		} else {
+			missing = append(missing, n)
+		}
+	}
+	if len(missing) > 0 {
+		for n, b := range itemUnionBoxes(p, missing) {
+			out[n] = b
+		}
+	}
+	return out
+}
+
+// itemUnionBoxes maps each wanted element to the union of the drawing items
+// traced back to it or to one of its descendants (via their source element
+// paths). Elements the layout produced no item for are absent from the map.
+func itemUnionBoxes(p *giobackend.Parsed, nodes []*dom.Node) map[*dom.Node]*box {
 	want := make(map[string]*dom.Node, len(nodes))
 	for _, n := range nodes {
 		want[dom.NodePath(n)] = n

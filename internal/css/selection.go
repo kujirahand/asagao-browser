@@ -33,9 +33,9 @@ func selectionRules(author []rule) []rule {
 	return out
 }
 
-func computeSelection(ix *ruleIndex, n *dom.Node, s *Style, parent SelectionStyle) SelectionStyle {
+func computeSelection(ix *ruleIndex, n *dom.Node, s *Style, parent SelectionStyle, def definedFn) SelectionStyle {
 	result := parent
-	matches := ix.match(n)
+	matches := ix.match(n, def)
 	ds := cascadeBlock(nil, matches, cascadeAuthor, false)
 	ds = cascadeBlock(ds, matches, cascadeAuthor, true)
 	values := make([]string, len(ds))

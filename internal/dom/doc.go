@@ -15,9 +15,12 @@ import (
 	"golang.org/x/text/encoding/unicode"
 )
 
-// Node is an element or text node.
+// Node is an element, text, or comment node. A comment node has Tag
+// "#comment" and Text holding the comment body without the "<!--" and
+// "-->" delimiters.
 type Node struct {
-	// Tag is the lower-case element name; empty for text nodes.
+	// Tag is the lower-case element name; empty for text nodes and
+	// "#comment" for comment nodes.
 	Tag      string
 	Attr     map[string]string
 	Children []*Node
@@ -38,6 +41,9 @@ type Node struct {
 
 // IsText reports whether n is a text node.
 func (n *Node) IsText() bool { return n.Tag == "" }
+
+// IsComment reports whether n is a comment node.
+func (n *Node) IsComment() bool { return n.Tag == "#comment" }
 
 // SheetRef is one stylesheet source: a <style> element or a <link
 // rel="stylesheet">.
@@ -64,7 +70,11 @@ func inNoscript(n *Node) bool {
 }
 
 // ScriptRef is one <script> element, recorded in document order. Script
-// elements are not part of the node tree.
+// elements are not part of the node tree; Parent and Prev record where
+// the element sat, so the scripting layer can place a node for it at
+// the original position (a script's parent and siblings are observable,
+// and React hydration claims script elements where the SSR markup put
+// them — Issue #496).
 type ScriptRef struct {
 	// Type is the type attribute; HasType tells whether it was present.
 	Type    string
@@ -79,10 +89,25 @@ type ScriptRef struct {
 	// Attr holds every other attribute (lower-case names), such as id and
 	// data-*, so scripts can find their own element.
 	Attr map[string]string
+	// Parent is the element the script sat in; nil when unknown (a
+	// ScriptRef built by hand rather than by Parse).
+	Parent *Node
+	// Prev is the sibling node the parser kept in the tree immediately
+	// before the script (an element or a text node); nil when the script
+	// was the first kept child of Parent.
+	Prev *Node
 }
 
 // Document is a parsed HTML document.
 type Document struct {
+	// ScriptingEnabled is true when the document was read with scripting on.
+	// <noscript> then stays in the DOM, but it is not rendered.
+	ScriptingEnabled bool
+	// DefinedCustomElements records the custom element names a script
+	// registered with customElements.define(), so the CSS cascade can
+	// evaluate :defined against the registry (Issue #571). Nil when no
+	// script registered anything.
+	DefinedCustomElements map[string]bool
 	// Scripts lists the <script> elements in document order.
 	Scripts []ScriptRef
 	Body    *Node
@@ -158,7 +183,10 @@ func utf16Encoding(data []byte) encoding.Encoding {
 	return nil
 }
 
-// Parse reads HTML from r and builds a Document.
+// Parse reads HTML from r and builds a Document. Comments inside the
+// document are kept as #comment nodes; comments outside the root
+// element (before <html> or after </html>) are dropped, as the tree
+// starts at the root element.
 func Parse(r io.Reader) (*Document, error) {
 	// Parse as if scripting were off so that <noscript> content becomes
 	// elements; whether it shows is decided by style (see giobackend).
@@ -236,7 +264,10 @@ func Parse(r io.Reader) (*Document, error) {
 					doc.Sheets = append(doc.Sheets, ref)
 					continue
 				case "script":
-					ref := ScriptRef{Attr: map[string]string{}}
+					ref := ScriptRef{Attr: map[string]string{}, Parent: parent}
+					if parent != nil && len(parent.Children) > 0 {
+						ref.Prev = parent.Children[len(parent.Children)-1]
+					}
 					for _, a := range c.Attr {
 						ref.Attr[strings.ToLower(a.Key)] = a.Val
 						switch strings.ToLower(a.Key) {
@@ -291,8 +322,12 @@ func Parse(r io.Reader) (*Document, error) {
 				}
 				elems = append(elems, n)
 				walk(c, n)
+			case html.CommentNode:
+				if parent != nil {
+					parent.Children = append(parent.Children, &Node{Tag: "#comment", Text: c.Data, Parent: parent})
+				}
 			}
-			// Comments, doctypes, and other node types are dropped.
+			// Doctypes and other node types are dropped.
 		}
 	}
 	walk(root, nil)
@@ -351,8 +386,10 @@ func ParseFragment(contextTag, s string) ([]*Node, []string, error) {
 				sheets = append(sheets, sb.String())
 			}
 			return n
+		case html.CommentNode:
+			return &Node{Tag: "#comment", Text: h.Data, Parent: parent}
 		}
-		return nil // comments and other node types are dropped, as in Parse
+		return nil // doctypes and other node types are dropped, as in Parse
 	}
 	var out []*Node
 	for _, r := range roots {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 
@@ -92,6 +93,80 @@ func ResolveUserAgent() (string, error) {
 		return "", err
 	}
 	return ResolveUserAgentAt(path)
+}
+
+// DownloadDirEnvVar is the environment variable that overrides the
+// config file's download directory (Issue #586).
+const DownloadDirEnvVar = "ASAGAO_DOWNLOAD_DIR"
+
+// ReadDownloadDir reads the [browser] download_dir value from the
+// config.toml at path, as written. A missing file or a missing key
+// means "" (use the OS default download folder).
+func ReadDownloadDir(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var config struct {
+		Browser struct {
+			DownloadDir string `toml:"download_dir"`
+		} `toml:"browser"`
+	}
+	if _, err := toml.Decode(string(data), &config); err != nil {
+		return "", err
+	}
+	return config.Browser.DownloadDir, nil
+}
+
+// ResolveDownloadDirAt resolves the configured download directory
+// against the config.toml at path: a non-empty ASAGAO_DOWNLOAD_DIR
+// environment variable wins over the file. The value is expanded with
+// expandDownloadDir. The result is "" when nothing is configured.
+func ResolveDownloadDirAt(path string) (string, error) {
+	v := os.Getenv(DownloadDirEnvVar)
+	if v == "" {
+		var err error
+		v, err = ReadDownloadDir(path)
+		if err != nil {
+			return "", err
+		}
+	}
+	return expandDownloadDir(v)
+}
+
+// ResolveDownloadDir is ResolveDownloadDirAt with the default config
+// path (see Path).
+func ResolveDownloadDir() (string, error) {
+	path, err := Path()
+	if err != nil {
+		return "", err
+	}
+	return ResolveDownloadDirAt(path)
+}
+
+// expandDownloadDir expands a leading "~" or "~/" to the home
+// directory and makes a relative path absolute against the home
+// directory. An empty value stays empty.
+func expandDownloadDir(v string) (string, error) {
+	if v == "" {
+		return "", nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case v == "~":
+		return filepath.Clean(home), nil
+	case strings.HasPrefix(v, "~/"), strings.HasPrefix(v, `~\`):
+		v = v[2:]
+	case filepath.IsAbs(v):
+		return filepath.Clean(v), nil
+	}
+	return filepath.Clean(filepath.Join(home, v)), nil
 }
 
 // ReadLocaleLanguage reads the [locale] language value from the

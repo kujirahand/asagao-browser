@@ -13,6 +13,22 @@ func (l *layouter) resolveBoxWidth(st *css.Style, v *css.Length, bm boxm, cw flo
 	return max(w, 0)
 }
 
+// vExtra is the vertical padding and border of the box.
+func (bm boxm) vExtra() float64 {
+	return bm.p[css.Top] + bm.p[css.Bottom] + bm.b[css.Top] + bm.b[css.Bottom]
+}
+
+// resolveBoxHeight resolves a height-like length to a content-box
+// height: with box-sizing: border-box the vertical padding and border
+// are taken off, never going below 0. base is the percentage base.
+func (l *layouter) resolveBoxHeight(st *css.Style, v *css.Length, bm boxm, base float64) float64 {
+	h := v.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, base)
+	if st.BorderBox {
+		h -= bm.vExtra()
+	}
+	return max(h, 0)
+}
+
 // cssWidth returns the content-box width given by st.Width, clamped by
 // min-width and max-width. ok is false for width: auto.
 func (l *layouter) cssWidth(st *css.Style, bm boxm, cw float64) (float64, bool) {

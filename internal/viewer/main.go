@@ -58,7 +58,15 @@ var loader = newLoader()
 
 // renderer is shared by all loads and JS-triggered re-layouts, so the
 // font set is built once for the whole viewer session.
-var renderer = giobackend.NewRenderer()
+var renderer = newViewerRenderer()
+
+// newViewerRenderer opts the browser in to the embedded-font rescue
+// (Issue #339); gao and the library keep failing fast without fonts.
+func newViewerRenderer() *giobackend.Renderer {
+	r := giobackend.NewRenderer()
+	r.SetFontFallback(embeddedFontSet)
+	return r
+}
 
 // jsCh receives the Parsed whose scripts ran a job (timer or event) and
 // may have changed the DOM; the frame loop re-lays it out.
@@ -96,7 +104,12 @@ func newLoader() *netload.Loader {
 		clog.NewAuto(os.Stderr).Warnf("http cache disabled: %v\n", err)
 	}
 	giobackend.SetHTTPClient(c)
-	return &netload.Loader{Client: c}
+	dlDir, err := appconfig.ResolveDownloadDir()
+	if err != nil {
+		clog.NewAuto(os.Stderr).Warnf("download directory configuration: %v\n", err)
+		dlDir = ""
+	}
+	return &netload.Loader{Client: c, DownloadDir: dlDir, AllowDownloads: true}
 }
 
 type linkClick struct {
@@ -265,6 +278,9 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 			// the log, the page itself is shown as delivered (or as
 			// the generated status page for an empty body).
 			fmt.Printf("HTTP STATUS %d %s\n", nd.StatusCode, nd.Base)
+		}
+		if nd.Downloaded != nil {
+			fmt.Printf("DOWNLOADED %s -> %s\n", nd.Downloaded.Filename, nd.Downloaded.Path)
 		}
 		lp.base = nd.Base
 		lp.docBase = nd.DocBase
@@ -618,8 +634,12 @@ type browserState struct {
 	// trySubmit last built (Issue #176); the frame loop reads it
 	// right after pollSubmits / pollLabels returns the request.
 	pendingSubmitTarget string
-	buttonFlashAt       time.Time
-	summaries           []*summaryClick
+	// pendingImplicitSubmit is the text field in which Enter was pressed
+	// (Issue #522). pollEdits records it; the frame loop consumes it via
+	// pollImplicitSubmit.
+	pendingImplicitSubmit *dom.Node
+	buttonFlashAt         time.Time
+	summaries             []*summaryClick
 	// frameActivated holds the elements a click already acted on in
 	// the current frame (links, labels, controls), reset before the
 	// click polls of every frame.
@@ -1308,6 +1328,11 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 							openNewTab(loc, frag)
 						} else if c.mods.Contain(key.ModShortcut) || c.mods.Contain(key.ModCommand) {
 							openInBackground(loc, frag)
+						} else if dl, hasDL := c.link.Node.Attr["download"]; hasDL && (strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://")) {
+							// <a download>: save the target instead of
+							// rendering it (Issue #586).
+							req := netload.Request{URL: loc, ForceDownload: true, DownloadFilename: dl}
+							st.navigateReq(loc, &req, netload.CacheDefault, frag, -1)
 						} else {
 							st.navigate(loc, frag, -1)
 						}
@@ -1321,12 +1346,23 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 			// ボタンを包んでいる場合など、両方が同じクリックに
 			// 反応しても二重に遷移しない。
 			if req, ok := st.pollSubmits(gtx); ok {
+				// A click submission wins over an Enter recorded in the
+				// same frame; drop the record so it does not fire on a
+				// later frame (Issue #522).
+				st.pendingImplicitSubmit = nil
 				if targetOpensNewTab(st.pendingSubmitTarget) {
 					openNewTabReq(req)
 				} else {
 					st.navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
 				}
 			} else if req, ok := st.pollLabels(gtx); ok {
+				st.pendingImplicitSubmit = nil
+				if targetOpensNewTab(st.pendingSubmitTarget) {
+					openNewTabReq(req)
+				} else {
+					st.navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
+				}
+			} else if req, ok := st.pollImplicitSubmit(); ok {
 				if targetOpensNewTab(st.pendingSubmitTarget) {
 					openNewTabReq(req)
 				} else {

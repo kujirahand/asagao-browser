@@ -768,15 +768,16 @@ func (t *Tab) activate(n *dom.Node, viaLabel bool) (bool, error) {
 		return false, nil
 	}
 	// Link (the node itself or an ancestor anchor).
-	var href string
-	var isLink bool
+	var href, downloadName string
+	var isLink, hasDownload bool
 	sess.Sync(func() {
 		if a := LinkTarget(n); a != nil {
 			href, isLink = a.Attr["href"], true
+			downloadName, hasDownload = a.Attr["download"]
 		}
 	})
 	if isLink {
-		return t.followLink(href)
+		return t.followLink(href, downloadName, hasDownload)
 	}
 	if viaLabel {
 		return false, nil
@@ -882,7 +883,10 @@ func LinkTarget(n *dom.Node) *dom.Node {
 }
 
 // followLink navigates to href resolved against the current page.
-func (t *Tab) followLink(href string) (bool, error) {
+// hasDownload says the anchor carries a download attribute, whose value
+// is downloadName: an http(s) target is then saved to disk instead of
+// rendered (Issue #586).
+func (t *Tab) followLink(href, downloadName string, hasDownload bool) (bool, error) {
 	href = strings.TrimSpace(href)
 	if href == "" {
 		return false, nil
@@ -904,7 +908,12 @@ func (t *Tab) followLink(href string) (bool, error) {
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 			return false, nil
 		}
-		return true, t.navigate(netload.Request{URL: u.String()}, histPush, -1, t.referrerFor(u.String()))
+		req := netload.Request{URL: u.String()}
+		if hasDownload {
+			req.ForceDownload = true
+			req.DownloadFilename = downloadName
+		}
+		return true, t.navigate(req, histPush, -1, t.referrerFor(u.String()))
 	}
 	// Local file page.
 	loc, frag, ok := nav.ResolveLink(nil, t.fileDir, href)

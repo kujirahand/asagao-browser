@@ -9,5 +9,17 @@ func (s *sobekSession) runPageScript(sc Script) error {
 		return s.runModuleScript(sc)
 	}
 	_, err := s.vm.RunScript(sc.Name, sc.Source)
+	if isAsyncGeneratorError(err) {
+		// Issue #396: Sobek cannot compile async generators, and
+		// the compile error kills the whole script. Rewrite the
+		// definitions as empty async iterators and retry once. If
+		// the retry also fails, the original error stands (the
+		// caller logs it and the next script still runs).
+		if rw := rewriteAsyncGenerators(sc.Source); rw.Count > 0 {
+			if _, rerr := s.vm.RunScript(sc.Name, rw.Source); rerr == nil {
+				return nil
+			}
+		}
+	}
 	return err
 }

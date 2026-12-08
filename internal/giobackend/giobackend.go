@@ -389,7 +389,7 @@ func FlushStorage() {
 }
 
 // ParseFile は HTML ファイルを読み、パースし、スクリプトを実行します
-// （有効なビルドのみ）。スクリプトが有効なときは <noscript> も取り除きます。
+// （有効なビルドのみ）。スクリプトが有効なときも <noscript> は DOM に残りますが、描画されません。
 // スクリプトから見える location はそのファイルの file: URL です。
 func ParseFile(path string) (*Parsed, error) {
 	return ParseFileAt(path, nil)
@@ -619,17 +619,17 @@ func parseFile(path string, pageURL *url.URL, runJS bool, onLog func(level, text
 			}
 		})
 		scripts := scripting.Collect(doc, localScript(baseDir))
-		// With scripts on, <noscript> fallback content is not rendered.
-		// Remove the elements outright: a CSS rule could be overridden
-		// by author styles or an inline style, but a removed subtree
-		// cannot come back. Their stylesheets go too: a <link> inside
-		// <noscript> would otherwise still be fetched, and fail the whole
-		// load when it is a root-relative path that cannot be read from
-		// disk. This happens before the scripts run, so that
-		// geometry queries never measure <noscript> content. Both edits run
-		// on the session's loop goroutine, which owns the tree.
+		// With scripts on, <noscript> fallback content is not rendered. The
+		// elements stay in the tree so that scripts see them (hydration
+		// matches against them); style computation forces display:none on
+		// them when ScriptingEnabled is set, so they never reach painting
+		// or geometry measurement. Their stylesheets are dropped: a <link>
+		// inside <noscript> would otherwise still be fetched, and fail the
+		// whole load when it is a root-relative path that cannot be read
+		// from disk. The edits run on the session's loop goroutine, which
+		// owns the tree.
 		session.Sync(func() {
-			pruneNoscript(doc.Body)
+			doc.ScriptingEnabled = true
 			kept := doc.Sheets[:0]
 			for _, sh := range doc.Sheets {
 				if !sh.InNoscript {
@@ -666,6 +666,14 @@ type Renderer struct {
 	fontLang         string
 	fontLangExplicit bool
 
+	// fontFallback, if set, builds a FontSet when no system font can be
+	// loaded (Issue #339). Only the browser opts in.
+	fontFallback func(dirs []string) (*text.FontSet, error)
+
+	// loadFontSet overrides text.LoadFontSet when non-nil. Tests use it to
+	// simulate an environment without fonts.
+	loadFontSet func(paths []string, a, b, c, d string) (*text.FontSet, error)
+
 	images      *imageCache
 	asyncImages atomic.Bool
 }
@@ -681,6 +689,19 @@ func (r *Renderer) SetFontFamilies(families map[string]string) {
 	for key, value := range families {
 		r.fontFamilies[key] = value
 	}
+	r.fonts = nil
+}
+
+// SetFontFallback registers a builder used when loading system fonts fails
+// (Issue #339). Without it, a font load failure is an error, as before; the
+// browser alone registers one so that it can start without installed fonts.
+//
+// f is called while the Renderer's lock is held, so it must not call back into
+// any method of the Renderer.
+func (r *Renderer) SetFontFallback(f func(dirs []string) (*text.FontSet, error)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.fontFallback = f
 	r.fonts = nil
 }
 
@@ -750,9 +771,22 @@ func (r *Renderer) fontSet() (*text.FontSet, error) {
 		return r.fonts, nil
 	}
 	dirs := fontcfg.Gather("")
-	fonts, err := text.LoadFontSet(fontcfg.Paths(dirs), "", "", "", "")
+	paths := fontcfg.Paths(dirs)
+	load := r.loadFontSet
+	if load == nil {
+		load = text.LoadFontSet
+	}
+	fonts, err := load(paths, "", "", "", "")
 	if err != nil {
-		return nil, err
+		if r.fontFallback == nil {
+			return nil, err
+		}
+		fb, ferr := r.fontFallback(paths)
+		if ferr != nil || fb == nil {
+			return nil, err
+		}
+		log.Printf("font configuration: %v; starting with the fallback font", err)
+		fonts = fb
 	}
 	for _, name := range fonts.SetGenericFamilies(r.genericFamilies(fonts)) {
 		log.Printf("font configuration: font family %q is unavailable", name)
@@ -1839,22 +1873,6 @@ func (b *builder) gradientItem(ops *op.Ops, it layout.GradientItem, bandTop, ban
 // maxScriptFileSize bounds a script file read from disk.
 const maxScriptFileSize = 8 << 20
 
-// pruneNoscript removes every <noscript> subtree under n.
-func pruneNoscript(n *dom.Node) {
-	if n == nil {
-		return
-	}
-	kept := n.Children[:0]
-	for _, c := range n.Children {
-		if c.Tag == "noscript" {
-			continue
-		}
-		pruneNoscript(c)
-		kept = append(kept, c)
-	}
-	n.Children = kept
-}
-
 // localScript returns a resolver for script src values: files under baseDir
 // only. Absolute paths, URLs and paths that leave baseDir are refused.
 func localScript(baseDir string) func(src string) (string, bool) {
@@ -1904,7 +1922,7 @@ func layoutPageBanded(doc *dom.Document, baseDir string, fonts *text.FontSet, co
 	if boxes == nil {
 		wc = &warn.Collector{}
 	}
-	styles := css.ComputeStylesOpts(doc, sheets, wc, css.ComputeOptions{Media: css.Media{
+	styles := css.ComputeStylesOpts(doc, sheets, wc, css.ComputeOptions{Scripting: doc.ScriptingEnabled, Media: css.Media{
 		Type: "screen", Width: pw / 0.75, Height: ph / 0.75,
 	}})
 	lay := layout.Options{

@@ -85,6 +85,21 @@ type BoxGeometry struct {
 	ClientWidth, ClientHeight float64
 }
 
+// addInlineFragment unions one line fragment of an inline element into
+// boxes. The client size is the union minus the element's padding and
+// border, as for blocks.
+func addInlineFragment(boxes map[*dom.Node]BoxGeometry, p prim) {
+	g, ok := boxes[p.node]
+	if !ok {
+		boxes[p.node] = BoxGeometry{p.x, p.y, p.w, p.h, max(0, p.w-p.lw), max(0, p.h-p.base)}
+		return
+	}
+	x0, y0 := min(g.X, p.x), min(g.Y, p.y)
+	x1, y1 := max(g.X+g.Width, p.x+p.w), max(g.Y+g.Height, p.y+p.h)
+	w, h := x1-x0, y1-y0
+	boxes[p.node] = BoxGeometry{x0, y0, w, h, max(0, w-p.lw), max(0, h-p.base)}
+}
+
 // addReplacedBox records the box of a control or image. A box already
 // measured by block layout is kept, as it includes borders. Otherwise the
 // drawn rectangle stands for both the border and the client box.
@@ -492,8 +507,13 @@ func layoutFlow(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, op
 		return nil, l.err
 	}
 	if opt.Boxes != nil {
+		// Inline elements get no pBox; their line fragments are unioned
+		// here and added afterwards, never replacing a measured box.
+		inl := map[*dom.Node]BoxGeometry{}
 		for _, p := range l.prims {
 			switch p.kind {
+			case pInlineBox:
+				addInlineFragment(inl, p)
 			case pBox:
 				opt.Boxes[p.node] = BoxGeometry{p.x, p.y, p.w, p.h, max(0, p.w-p.lw), max(0, p.h-p.base)}
 			case pControl:
@@ -502,6 +522,11 @@ func layoutFlow(doc *dom.Document, styles *css.Computed, fonts *text.FontSet, op
 				if p.from != nil && (p.from.Tag == "img" || p.from.Tag == "svg") {
 					addReplacedBox(opt.Boxes, p.from, p)
 				}
+			}
+		}
+		for n, g := range inl {
+			if _, ok := opt.Boxes[n]; !ok {
+				opt.Boxes[n] = g
 			}
 		}
 		return nil, nil

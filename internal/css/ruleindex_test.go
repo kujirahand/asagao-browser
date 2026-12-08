@@ -60,8 +60,8 @@ func TestRuleIndexMatchesBruteForce(t *testing.T) {
 					return
 				}
 				checked++
-				want := matchRules(rules, n)
-				got := ix.match(n)
+				want := matchRules(rules, n, nil)
+				got := ix.match(n, nil)
 				if len(want) == 0 && len(got) == 0 {
 					return
 				}

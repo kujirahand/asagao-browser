@@ -333,6 +333,8 @@ func (s *sobekSession) installEvents() {
 		props["dataTransfer"] = sobek.Null()
 		return s.newEvent(call.This, typ, b, c, p.input, props)
 	})
+
+	s.installCreateEvent()
 }
 
 // modifierStateValue builds the getModifierState method of one
@@ -822,6 +824,7 @@ func (s *sobekSession) elementClick(n *dom.Node) {
 	changed, restore := false, func() {}
 	if checkable {
 		changed, restore = preClickToggle(s.doc, n, typ)
+		s.stylesDirty = true
 	}
 	if s.fireSyntheticClick(n) {
 		restore()

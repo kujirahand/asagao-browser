@@ -36,6 +36,9 @@ HTML・CSS・オプションの全一覧は
 - [User-Agent を変更するには？](faq-user-agent-ja.md)
   — config.toml の `[browser] user_agent` 設定と
   `ASAGAO_USER_AGENT` 環境変数。
+- [ダウンロードの仕組みと保存先は？](faq-downloads-ja.md)
+  — config.toml の `[browser] download_dir` 設定と
+  `ASAGAO_DOWNLOAD_DIR` 環境変数。
 - [プロキシサーバーを使うには？](faq-proxy-ja.md)
   — config.toml の `[proxy] url` 設定と
   `ASAGAO_PROXY` 環境変数。

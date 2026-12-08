@@ -51,6 +51,44 @@ func TestPerformanceNowAndMarks(t *testing.T) {
 	}
 }
 
+// Issue #566: performance.measure accepts the options form
+// ({start, end, duration}) and PerformanceMark objects as points.
+func TestPerformanceMeasureOptions566(t *testing.T) {
+	clk := newFakeClock()
+	logs := &syncLog{}
+	s := startSession(parseDoc(t, `<p>x</p>`), nil, nil, logs.add, clk, 5*time.Second, defaultMemLimit)
+	defer s.close()
+
+	s.run([]Script{{Name: "inline", Source: `
+		var bad = [];
+		var a = performance.mark("a", {startTime: 10});
+		performance.mark("b", {startTime: 40});
+		var m1 = performance.measure("o1", {start: "a", end: "b"});
+		if (m1.startTime !== 10 || m1.duration !== 30) bad.push("o1 " + m1.startTime + "/" + m1.duration);
+		var m2 = performance.measure("o2", {start: a, end: 70});
+		if (m2.startTime !== 10 || m2.duration !== 60) bad.push("o2 " + m2.startTime + "/" + m2.duration);
+		var m3 = performance.measure("o3", {start: 5, duration: 15});
+		if (m3.startTime !== 5 || m3.duration !== 15) bad.push("o3 " + m3.startTime + "/" + m3.duration);
+		var m4 = performance.measure("o4", {start: "a"});
+		if (m4.startTime !== 10) bad.push("o4 " + m4.startTime);
+		var m6 = performance.measure("o6", "a", "b");
+		if (m6.startTime !== 10 || m6.duration !== 30) bad.push("o6 legacy");
+		var m7 = performance.measure("o7", {end: 70, duration: 20});
+		if (m7.startTime !== 50 || m7.duration !== 20) bad.push("o7 " + m7.startTime + "/" + m7.duration);
+		var m8 = performance.measure("o8", {start: 1, detail: {x: 9}});
+		if (!m8.detail || m8.detail.x !== 9) bad.push("o8 detail");
+		function throws(fn) { try { fn(); return false; } catch (e) { return e instanceof TypeError; } }
+		if (!throws(function() { performance.measure("e1", {duration: 20}); })) bad.push("e1");
+		if (!throws(function() { performance.measure("e2", {start: 10, end: 40, duration: 30}); })) bad.push("e2");
+		if (!throws(function() { performance.measure("e3", {start: 1}, "b"); })) bad.push("e3");
+		console.log(bad.length === 0 ? "measure-options ok" : "BAD " + bad.join(";"));
+	`}})
+
+	if got := logs.String(); !strings.Contains(got, "measure-options ok") {
+		t.Fatalf("unexpected logs: %s", got)
+	}
+}
+
 func TestPerformanceTimingAndNavigation(t *testing.T) {
 	logs := &syncLog{}
 	s := startSession(parseDoc(t, `<p>x</p>`), nil, nil, logs.add, newFakeClock(), 5*time.Second, defaultMemLimit)

@@ -962,6 +962,14 @@ func (l *layouter) advance(c cellr) float64 {
 
 // inline lays out an inline run as line boxes inside the block style bst.
 func (l *layouter) inline(segs []seg, bst *css.Style, x, y, cw float64) float64 {
+	if l.opt.Boxes != nil {
+		savedSeen, savedLast := l.fragSeen, l.fragLast
+		l.fragSeen, l.fragLast = map[*dom.Node]bool{}, map[*dom.Node]fragEnd{}
+		defer func() {
+			l.closeInlineBoxes()
+			l.fragSeen, l.fragLast = savedSeen, savedLast
+		}()
+	}
 	var lastY float64
 	laid := false
 	for _, p := range l.paragraphs(segs, cw) {
@@ -1147,6 +1155,9 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 		x0 = x + (cw-width)/2
 	}
 	x0 = max(x0, x)
+	if l.fragSeen != nil {
+		l.emitInlineBoxes(cells, adv, x0, baseline, cw)
+	}
 
 	// Inline backgrounds go first so they sit behind the text. The color
 	// comes from the cell's inline ancestor (see seg.bg), not from the
@@ -1543,6 +1554,11 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 		if cs.Display == "none" {
 			continue
 		}
+		// Out-of-flow boxes do not contribute to the parent's
+		// intrinsic size (Issue #547).
+		if cs.Position == "absolute" || cs.Position == "fixed" {
+			continue
+		}
 		if isFloated(c, cs) && (c.Tag == "img" || c.Tag == "canvas" || c.Tag == "svg") {
 			flush()
 			if img := l.nodeImageBox(cs, c, c.Attr["src"], cw); img != nil {
@@ -1753,4 +1769,105 @@ func sameBgColor(a, b *css.Color) bool {
 		return a == b
 	}
 	return *a == *b
+}
+
+// fragEnd is the latest fragment of an inline element: its index in
+// l.prims and the right padding+border to add if it turns out to be the
+// element's last fragment.
+type fragEnd struct {
+	idx   int
+	right float64
+}
+
+// inlineFrag is the border-box rectangle one line contributes to an
+// inline element.
+type inlineFrag struct {
+	n              *dom.Node
+	left, right    float64
+	top, bottom    float64
+	padL, padR     float64 // left / right padding+border
+	hExtra, vExtra float64 // horizontal / vertical padding+border totals
+}
+
+// emitInlineBoxes records, for geometry queries only, the border box of
+// every inline element that has content on this line (Issue #529). A
+// fragment spans its cells horizontally; vertically it is the element's
+// own font content area (not its line-height, as in browsers) around
+// the cell's baseline, widened by the element's top/bottom padding and
+// border. The left padding+border goes on the element's first fragment
+// and the right on its last, so a wrapped element does not stick out
+// past the line edges. The engine reserves no space for inline padding
+// or border, so the box can overlap its neighbors.
+func (l *layouter) emitInlineBoxes(cells []cellr, adv []float64, x0, baseline, cw float64) {
+	var frags []inlineFrag
+	cx := x0
+	for i := 0; i < len(cells); {
+		c := &cells[i]
+		var start *dom.Node
+		switch {
+		case c.marker != nil:
+		case c.ctrl != nil:
+			if c.ctrl.node != nil {
+				start = c.ctrl.node.Parent
+			}
+		case c.src == nil:
+		case c.src.IsText() || c.img != nil || c.ruby != nil:
+			start = c.src.Parent
+		default: // the quotation marks of a <q> belong to the <q> itself
+			start = c.src
+		}
+		// A run of cells from the same source shares one ancestor walk.
+		j, w := i, 0.0
+		for j == i || (j < len(cells) && cells[j].src == c.src && cells[j].ctrl == c.ctrl && cells[j].marker == c.marker) {
+			w += adv[j]
+			j++
+		}
+		for a := start; a != nil; a = a.Parent {
+			ast := l.styles.Style(a)
+			if ast == nil || isBlockLevel(ast.Display) {
+				break
+			}
+			bm := l.boxMetrics(ast, cw)
+			face, fs := l.face(ast), ast.FontSize.Value
+			top := baseline - c.shift - face.LineAscent(fs) - bm.p[css.Top] - bm.b[css.Top]
+			bottom := baseline - c.shift + face.LineDescent(fs) + bm.p[css.Bottom] + bm.b[css.Bottom]
+			found := false
+			for k := len(frags) - 1; k >= 0; k-- {
+				if f := &frags[k]; f.n == a {
+					f.left, f.right = min(f.left, cx), max(f.right, cx+w)
+					f.top, f.bottom = min(f.top, top), max(f.bottom, bottom)
+					found = true
+					break
+				}
+			}
+			if !found {
+				frags = append(frags, inlineFrag{n: a, left: cx, right: cx + w, top: top, bottom: bottom,
+					padL:   bm.p[css.Left] + bm.b[css.Left],
+					padR:   bm.p[css.Right] + bm.b[css.Right],
+					hExtra: bm.hExtra(),
+					vExtra: bm.p[css.Top] + bm.p[css.Bottom] + bm.b[css.Top] + bm.b[css.Bottom]})
+			}
+		}
+		cx += w
+		i = j
+	}
+	for _, f := range frags {
+		left := f.left
+		if !l.fragSeen[f.n] {
+			l.fragSeen[f.n] = true
+			left -= f.padL
+		}
+		l.emit(prim{kind: pInlineBox, node: f.n, from: f.n, x: left, y: f.top, w: f.right - left, h: f.bottom - f.top, lw: f.hExtra, base: f.vExtra})
+		l.fragLast[f.n] = fragEnd{idx: len(l.prims) - 1, right: f.padR}
+	}
+}
+
+// closeInlineBoxes widens each inline element's last fragment by its
+// right padding and border once the whole inline run has been laid out.
+func (l *layouter) closeInlineBoxes() {
+	for n, e := range l.fragLast {
+		if e.idx < len(l.prims) && l.prims[e.idx].kind == pInlineBox && l.prims[e.idx].node == n {
+			l.prims[e.idx].w += e.right
+		}
+	}
 }

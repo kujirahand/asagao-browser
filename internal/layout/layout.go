@@ -27,6 +27,7 @@ const (
 	pControl     // form control: node, text is its Control.Kind; x, y, w, h its box
 	pBox         // measured border box, emitted only for geometry queries
 	pLabel       // clickable text run of a <label>: node is the label; x, y, w, h its box
+	pInlineBox   // one line fragment of an inline element's border box, emitted only for geometry queries; lw and base carry its horizontal and vertical padding+border
 )
 
 // prim is a drawing primitive in flow coordinates.
@@ -111,10 +112,16 @@ type layouter struct {
 	documentFonts *documentFonts
 	opt           Options
 	prims         []prim
-	units         []unit
-	noUnits       int // >0 while laying out table cell content
-	markers       []*marker
-	insideMarker  *marker
+	// fragSeen and fragLast track, during one inline() call in geometry
+	// mode, which inline elements already started (the left padding and
+	// border belong to the first fragment) and where each one's latest
+	// fragment sits in prims (the last fragment gets the right side).
+	fragSeen     map[*dom.Node]bool
+	fragLast     map[*dom.Node]fragEnd
+	units        []unit
+	noUnits      int // >0 while laying out table cell content
+	markers      []*marker
+	insideMarker *marker
 	// pendingID is the id of an empty inline element, waiting for the next
 	// text to attach to.
 	pendingID string
@@ -264,6 +271,20 @@ func (l *layouter) markKeepWithNext(before int) {
 			return
 		}
 	}
+}
+
+// isBareWhitespace reports whether a pending inline run consists only
+// of whitespace text nodes (no elements at all).
+func isBareWhitespace(run []*dom.Node) bool {
+	if len(run) == 0 {
+		return false
+	}
+	for _, n := range run {
+		if !n.IsText() || strings.Trim(n.Text, " \t\n\r\f\v") != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // isWhitespaceRun reports whether a pending inline run contains nothing
@@ -692,8 +713,10 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	// Sibling margin collapsing (CSS 2.1 §8.3.1, simplified): the gap
 	// between two block siblings is max(prev bottom margin, this top
 	// margin), not their sum. y already includes the previous margin, so
-	// shift up by the overlap. Parent/child collapsing is not done.
-	// Negative margins are not collapsed.
+	// shift up by the overlap. Parent/child collapsing is done only for the
+	// bottom side (a last child's bottom margin escapes an auto-height
+	// parent, see below); a first child's top margin does not collapse
+	// with its parent's yet. Negative margins are not collapsed.
 	overlap := 0.0
 	if l.lastMB >= 0 && bm.m[css.Top] >= 0 {
 		overlap = min(l.lastMB, bm.m[css.Top])
@@ -752,6 +775,7 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	clipsContent := clipX || clipY
 	contentStart := len(l.prims)
 	var end float64
+	effMB := bm.m[css.Bottom] // bottom margin after parent/child collapsing
 	if st.Display == "grid" {
 		end = l.gridContent(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW, ownH)
 	} else if isFlexDisplay(st.Display) {
@@ -760,10 +784,23 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 		contentY := max(boxTop+bm.b[css.Top], top+legendH) + bm.p[css.Top]
 		prevSkip := l.skip
 		l.skip = legend
-		end = l.flow(n, st, cx, contentY, contentW)
+		end, _ = l.flow(n, st, cx, contentY, contentW)
 		l.skip = prevSkip
 	} else {
-		end = l.flow(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW)
+		var endMB float64
+		end, endMB = l.flow(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW)
+		// Bottom parent/child collapsing (CSS 2.2 §8.3.1): the last
+		// child's bottom margin escapes an auto-height parent that has
+		// no bottom padding or border and does not clip, and merges
+		// with the parent's own bottom margin. Flex items and absolute
+		// boxes (widthOverride set), floats and fixed/absolute boxes
+		// establish their own formatting context and never collapse.
+		if endMB > 0 && bm.m[css.Bottom] >= 0 && st.Height == nil && heightOverride == nil &&
+			widthOverride == nil && !isFloated(n, st) && st.Position != "absolute" && st.Position != "fixed" &&
+			bm.p[css.Bottom] == 0 && bm.b[css.Bottom] == 0 && !clipsContent {
+			end -= endMB
+			effMB = max(bm.m[css.Bottom], endMB)
+		}
 	}
 	if hasInside {
 		l.insideMarker = savedInside
@@ -817,10 +854,10 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	// definite height when there is one (Issue #390); without one
 	// it falls back to auto.
 	if st.Height != nil && !st.Height.HasPercent() {
-		h := max(st.Height.Resolve(fs, css.RootFontSize, 0), 0)
+		h := l.resolveBoxHeight(st, st.Height, bm, 0)
 		bottom = top + bm.b[css.Top] + bm.p[css.Top] + h + bm.p[css.Bottom] + bm.b[css.Bottom]
 	} else if st.Height != nil && parentOK {
-		h := max(st.Height.ResolveVP(l.vp, fs, css.RootFontSize, parentH), 0)
+		h := l.resolveBoxHeight(st, st.Height, bm, parentH)
 		bottom = top + bm.b[css.Top] + bm.p[css.Top] + h + bm.p[css.Bottom] + bm.b[css.Bottom]
 	}
 	if heightOverride != nil && *heightOverride > bottom-top {
@@ -926,9 +963,9 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 		l.extendUnits(before, top, bottom)
 	}
 	l.finishBreakAfter(st, before)
-	l.lastMB = bm.m[css.Bottom]
+	l.lastMB = effMB
 	l.popCbDef()
-	return bottom + bm.m[css.Bottom]
+	return bottom + effMB
 }
 
 // iframeSize returns the content-box size of an <iframe>: the CSS (or
@@ -1009,10 +1046,14 @@ func (l *layouter) iframeW(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 
 // flow lays out the children of n inside a content box and returns the end y.
 // Consecutive inline-level children form anonymous inline runs.
-func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
+//
+// endMB is the bottom margin of the last in-flow block-level child when it is
+// the last thing placed (end includes it), or 0 when inline content, a float
+// or nothing follows it. Callers use it for parent/child margin collapsing.
+func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) (end float64, endMB float64) {
 	l.step()
 	if l.err != nil {
-		return 0
+		return 0, 0
 	}
 	savedMB := l.lastMB
 	l.lastMB = 0
@@ -1027,6 +1068,14 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 		if len(run) == 0 && l.insideMarker == nil && openQ == "" && !hasClose {
 			return
 		}
+		// A run of bare whitespace text generates no line box, so it
+		// must not break margin adjacency either (the same rule
+		// flushRun applies between block siblings): only real inline
+		// content clears the previous block's bottom margin. Element
+		// nodes never count as whitespace here, even when their
+		// content is: an inline-block or bordered inline still
+		// generates a box.
+		wsOnly := l.insideMarker == nil && openQ == "" && !hasClose && isBareWhitespace(run)
 		var segs []seg
 		if l.insideMarker != nil {
 			segs = append(segs, insideMarkerSegs(l.insideMarker)...)
@@ -1050,7 +1099,9 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 			closeQ = ""
 		}
 		y = l.inline(segs, st, x, y, cw)
-		l.lastMB = 0 // inline content breaks margin adjacency
+		if !wsOnly {
+			l.lastMB = 0 // inline content breaks margin adjacency
+		}
 	}
 	// flushRun flushes pending inline content before a block-level
 	// sibling. A run of pure whitespace (the newlines between elements
@@ -1110,5 +1161,5 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 		}
 	}
 	flush(true)
-	return y
+	return y, l.lastMB
 }

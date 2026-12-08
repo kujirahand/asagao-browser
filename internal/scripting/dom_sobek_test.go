@@ -95,13 +95,16 @@ console.log(w === window, window.self === window, window.window === window,
 
 // Issue #77: loader snippets use the first script's parentNode, currentScript,
 // screen, setInterval and Object.prototype.toString on window/document.
+// The script sits in <body>, so its parentNode is the body: parser scripts
+// keep their markup position since Issue #496 (they were once all placed
+// under <head>, and this test asserted that).
 func TestLoaderPatternGlobals(t *testing.T) {
 	log, out := collectLog()
 	doc := parseDoc(t, `<html><head></head><body><script>
 var f = document.getElementsByTagName("script")[0];
 var i = document.createElement("script");
 f.parentNode.insertBefore(i, f);
-console.log(f.parentNode === document.head, document.currentScript === f,
+console.log(f.parentNode === document.body, document.currentScript === f,
   screen.colorDepth, Object.prototype.toString.call(window),
   Object.prototype.toString.call(document));
 var n = 0, id = setInterval(function(){ if (++n == 3) { clearInterval(id); console.log("ticks", n); } }, 1);

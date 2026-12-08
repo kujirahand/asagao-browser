@@ -90,6 +90,52 @@ func TestResolveUserAgentAtPriority(t *testing.T) {
 	}
 }
 
+func TestResolveDownloadDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv(DownloadDirEnvVar, "")
+
+	// Not configured.
+	if got, err := ResolveDownloadDirAt(filepath.Join(t.TempDir(), "nope.toml")); err != nil || got != "" {
+		t.Errorf("missing file: got %q, %v", got, err)
+	}
+	if got, err := ReadDownloadDir(writeConfig(t, "[browser]\nuser_agent = \"x\"\n")); err != nil || got != "" {
+		t.Errorf("missing key: got %q, %v", got, err)
+	}
+
+	// The raw read keeps the value as written.
+	path := writeConfig(t, "[browser]\ndownload_dir = '~/Stuff'\n")
+	if got, err := ReadDownloadDir(path); err != nil || got != "~/Stuff" {
+		t.Errorf("ReadDownloadDir = %q, %v", got, err)
+	}
+	// Tilde expansion.
+	if got, err := ResolveDownloadDirAt(path); err != nil || got != filepath.Join(home, "Stuff") {
+		t.Errorf("tilde: got %q, %v", got, err)
+	}
+	// Relative paths are anchored at the home directory.
+	rel := writeConfig(t, "[browser]\ndownload_dir = 'files/dl'\n")
+	if got, err := ResolveDownloadDirAt(rel); err != nil || got != filepath.Join(home, "files", "dl") {
+		t.Errorf("relative: got %q, %v", got, err)
+	}
+	// Absolute paths are kept.
+	abs := filepath.Join(t.TempDir(), "dl")
+	absCfg := writeConfig(t, "[browser]\ndownload_dir = '"+abs+"'\n")
+	if got, err := ResolveDownloadDirAt(absCfg); err != nil || got != abs {
+		t.Errorf("absolute: got %q, %v", got, err)
+	}
+	// The environment variable wins over the file.
+	t.Setenv(DownloadDirEnvVar, "~")
+	if got, err := ResolveDownloadDirAt(path); err != nil || got != filepath.Clean(home) {
+		t.Errorf("env: got %q, %v", got, err)
+	}
+	// A broken file is an error.
+	t.Setenv(DownloadDirEnvVar, "")
+	if _, err := ResolveDownloadDirAt(writeConfig(t, "[browser\n")); err == nil {
+		t.Error("expected an error for broken TOML")
+	}
+}
+
 func TestPathEndsWithConfigToml(t *testing.T) {
 	path, err := Path()
 	if err != nil {

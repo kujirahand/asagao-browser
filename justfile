@@ -12,6 +12,18 @@ test:
 test-html5lib:
     go test -tags html5lib ./internal/html5libtest/
 
+# 隔離中のテスト（Issue #555 のデッドロック、Issue #562 のヒープ依存テストが安定確認できるまで通常の test / check には含まれない）
+test-quarantine:
+    go test -tags quarantine -run TestTheadBackgroundEmbeddedOnce ./tests/
+    go test -tags 'asagao_js quarantine' -run TestCallbackJobMemoryDeltaInterruptsOwnGrowthRealHeap ./internal/scripting/
+
+# Chrome とのレイアウト比較（Frozen DOM ジオメトリ差分、docs/dev-layout-comparison.md）。
+# 対象は URL でもローカル HTML ファイルでもよい。Chrome が必要（CHROME_BIN で指定可）。
+# プロキシが要るサイトは ASAGAO_PROXY=http://127.0.0.1:8888 のように渡す。
+# 出力は out/frozen-diff/<対象名>/ か、outdir を指定すればそこへ。
+frozen-diff target outdir='':
+    sh scripts/layout-diff/frozen_diff.sh "{{target}}" "{{outdir}}"
+
 # アサガオブラウザ本体を全部入り（JavaScript・WebSocket 有効）でビルド
 build:
     mkdir -p bin
@@ -85,7 +97,7 @@ docker-test url='':
         echo "docker-test: docker (または podman) が見つかりません。インストールしてから再実行してください" >&2
         exit 127
     fi
-    "$engine" build -t asagao-browser:docker-test .
+    "$engine" build -f testdata/Dockerfile -t asagao-browser:docker-test .
     if [ -n "{{url}}" ]; then
         "$engine" run --rm asagao-browser:docker-test sh scripts/docker-test.sh "{{url}}"
     else
@@ -121,6 +133,10 @@ release-windows version:
 make: fonts build
     echo "ok."
 
+# 実行
+run: build
+    bin/asagao browser
+
 # 生成物 out/ と dist/ を削除
 clean:
-    rm -rf out dist
+    rm -rf bin out dist

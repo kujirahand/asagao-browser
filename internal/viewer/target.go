@@ -52,6 +52,15 @@ func (st *browserState) linkTargetName(a *dom.Node) string {
 	return resolveTargetName(own, present, st.baseTarget())
 }
 
+// formTargetName returns the effective target of a submission of f without
+// a submitter: the form's target, then <base target>.
+func (st *browserState) formTargetName(f *dom.Node) string {
+	if own, present := f.Attr["target"]; present {
+		return resolveTargetName(own, true, "")
+	}
+	return st.baseTarget()
+}
+
 // submitTargetName returns the effective target of the submission
 // started by button btn: its formtarget, then the form's target,
 // then <base target>.

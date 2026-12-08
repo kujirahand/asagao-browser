@@ -18,6 +18,7 @@ import (
 
 	"github.com/grafana/sobek"
 
+	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/webstorage"
 )
@@ -37,6 +38,11 @@ type sobekSession struct {
 
 	timeLimit time.Duration
 	memLimit  uint64
+	// heapAlloc reports the process live heap size the memory guard
+	// measures against. It is a field so tests can substitute a
+	// scripted heap and exercise the memory policy deterministically
+	// (Issue #562); production sessions use readHeapAlloc.
+	heapAlloc func() uint64
 
 	jobs       chan func()
 	quit       chan struct{}
@@ -78,10 +84,21 @@ type sobekSession struct {
 	// microtask checkpoint (drainMicrotasks). It is deliberately NOT
 	// implemented on top of Promise: see installScheduling.
 	microtasks []sobek.Callable
-	curURL     *url.URL
+	// tasks holds queued tasks (currently MessagePort deliveries) that
+	// the event loop runs one at a time, each as its own job, so a task
+	// boundary exists between deliveries (Issue #569). Loop-owned.
+	tasks []func()
+	// togglePending maps a details element to the open state it had
+	// before the first change whose toggle event has not been delivered
+	// yet (queueToggle).
+	togglePending map[*dom.Node]bool
+	curURL        *url.URL
 	// referrer is the URL of the document that navigated to this one,
 	// exposed as document.referrer; "" for a direct load (Issue #372).
 	referrer string
+	// domain is the value document.domain was set to; "" means it is
+	// still the host name. Loop-owned.
+	domain string
 	// userAgent is the session's User-Agent as set by the host with
 	// SetUserAgent; "" means DefaultUserAgent (Issue #393). The host
 	// sets it once, right after the session is created. It is guarded
@@ -142,13 +159,19 @@ type sobekSession struct {
 	imgBitmapProto *sobek.Object
 	domMatrixProto *sobek.Object
 	baseDir        string
-	b              *docBinding
-	docNode        *dom.Node // stands for document in the listener table
-	winNode        *dom.Node // stands for window in the listener table
-	timers         map[int]*jsTimer
-	nextID         int
-	nextSeq        int
-	listeners      map[*dom.Node][]*listener
+	// getComputedStyle cascade cache (computedstyle_sobek.go),
+	// invalidated by DOM mutations and viewport changes.
+	stylesCache              *css.Computed
+	stylesDirty              bool
+	computedObjCache         map[*dom.Node]sobek.Value // one declaration object per node
+	stylesViewW, stylesViewH float64
+	b                        *docBinding
+	docNode                  *dom.Node // stands for document in the listener table
+	winNode                  *dom.Node // stands for window in the listener table
+	timers                   map[int]*jsTimer
+	nextID                   int
+	nextSeq                  int
+	listeners                map[*dom.Node][]*listener
 	// Events (events_sobek.go, Issue #286): the event interface
 	// prototypes, the set of elements whose click() is currently
 	// running, and the element that currently holds script focus
@@ -171,7 +194,17 @@ type sobekSession struct {
 	scriptDepth  int         // nesting depth of dynamically inserted inline scripts
 	// pendingDyn counts dynamically inserted external scripts still
 	// being fetched; the window load event waits for them.
-	pendingDyn  int
+	pendingDyn int
+	// pendingLink counts dynamically inserted links whose load / error
+	// is not delivered yet (fetching or queued); the window load event
+	// waits for them (linkload_sobek.go). linkNodes maps a handled
+	// node to the URL it reserved, linkLoaded holds the URLs fetched
+	// successfully, linkWaiting the in-flight URLs with their nodes.
+	pendingLink int
+	linkNodes   map[*dom.Node]string
+	linkLoaded  map[string]bool
+	linkFailed  map[string]bool // URLs whose fetch failed (error is replayed)
+	linkWaiting map[string][]*dom.Node
 	initialDone bool // the initial scripts and DOMContentLoaded are done
 	loadFired   bool
 	// readyState is document.readyState: "loading" while the initial
@@ -207,6 +240,14 @@ type listener struct {
 	removed bool
 }
 
+// readHeapAlloc is the production heapAlloc: the process live heap
+// from runtime.ReadMemStats.
+func readHeapAlloc() uint64 {
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return m.HeapAlloc
+}
+
 // startSession builds the runtime and starts the loop.
 func startSession(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, log func(level, text string), clk clock, timeLimit time.Duration, memLimit uint64) *sobekSession {
 	if store == nil {
@@ -218,17 +259,22 @@ func startSession(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, 
 		perfOrigin: clk.Now(),
 		timeLimit:  timeLimit, memLimit: memLimit,
 		readyState: "loading",
+		heapAlloc:  readHeapAlloc,
 		jobs:       make(chan func()), quit: make(chan struct{}), done: make(chan struct{}),
 		ctx: ctx, cancelCtx: cancel,
-		vm:        sobek.New(),
-		docNode:   &dom.Node{},
-		winNode:   &dom.Node{},
-		timers:    map[int]*jsTimer{},
-		listeners: map[*dom.Node][]*listener{},
-		started:   map[*dom.Node]bool{},
-		viewW:     1024,
-		viewH:     768,
-		clicking:  map[*dom.Node]bool{},
+		vm:          sobek.New(),
+		docNode:     &dom.Node{},
+		winNode:     &dom.Node{},
+		timers:      map[int]*jsTimer{},
+		listeners:   map[*dom.Node][]*listener{},
+		started:     map[*dom.Node]bool{},
+		linkNodes:   map[*dom.Node]string{},
+		linkLoaded:  map[string]bool{},
+		linkFailed:  map[string]bool{},
+		linkWaiting: map[string][]*dom.Node{},
+		viewW:       1024,
+		viewH:       768,
+		clicking:    map[*dom.Node]bool{},
 	}
 	s.install()
 	go s.loop()
@@ -241,17 +287,99 @@ func (s *sobekSession) install() {
 	vm := s.vm
 	s.stringify, _ = sobek.AssertFunction(vm.Get("String"))
 	console := vm.NewObject()
+	join := func(args []sobek.Value) string {
+		parts := make([]string, len(args))
+		for i, a := range args {
+			parts[i] = a.String()
+		}
+		return strings.Join(parts, " ")
+	}
 	for _, level := range []string{"log", "info", "warn", "error"} {
 		level := level
 		console.Set(level, func(call sobek.FunctionCall) sobek.Value {
-			parts := make([]string, len(call.Arguments))
-			for i, a := range call.Arguments {
-				parts[i] = a.String()
-			}
-			s.log(level, strings.Join(parts, " "))
+			s.log(level, join(call.Arguments))
 			return sobek.Undefined()
 		})
 	}
+	// The remaining standard methods approximate the browser: trace has no
+	// stack, dir/dirxml/table print their arguments flat, group does not
+	// indent, and clear/profile are no-ops.
+	console.Set("debug", func(call sobek.FunctionCall) sobek.Value {
+		s.log("debug", join(call.Arguments))
+		return sobek.Undefined()
+	})
+	for _, name := range []string{"trace", "dir", "dirxml", "table", "group", "groupCollapsed"} {
+		console.Set(name, func(call sobek.FunctionCall) sobek.Value {
+			s.log("log", join(call.Arguments))
+			return sobek.Undefined()
+		})
+	}
+	for _, name := range []string{"groupEnd", "clear", "profile", "profileEnd"} {
+		console.Set(name, func(call sobek.FunctionCall) sobek.Value { return sobek.Undefined() })
+	}
+	console.Set("assert", func(call sobek.FunctionCall) sobek.Value {
+		if len(call.Arguments) > 0 && call.Arguments[0].ToBoolean() {
+			return sobek.Undefined()
+		}
+		msg := "Assertion failed"
+		if len(call.Arguments) > 1 {
+			msg += ": " + join(call.Arguments[1:])
+		}
+		s.log("error", msg)
+		return sobek.Undefined()
+	})
+	label := func(call sobek.FunctionCall) string {
+		if len(call.Arguments) > 0 && !sobek.IsUndefined(call.Arguments[0]) {
+			return call.Arguments[0].String()
+		}
+		return "default"
+	}
+	counts := map[string]int{}
+	console.Set("count", func(call sobek.FunctionCall) sobek.Value {
+		l := label(call)
+		counts[l]++
+		s.log("log", fmt.Sprintf("%s: %d", l, counts[l]))
+		return sobek.Undefined()
+	})
+	console.Set("countReset", func(call sobek.FunctionCall) sobek.Value {
+		l := label(call)
+		if _, ok := counts[l]; !ok {
+			s.log("warn", fmt.Sprintf("Count for '%s' does not exist", l))
+			return sobek.Undefined()
+		}
+		counts[l] = 0
+		return sobek.Undefined()
+	})
+	timers := map[string]time.Time{}
+	console.Set("time", func(call sobek.FunctionCall) sobek.Value {
+		l := label(call)
+		if _, ok := timers[l]; ok {
+			s.log("warn", fmt.Sprintf("Timer '%s' already exists", l))
+			return sobek.Undefined()
+		}
+		timers[l] = s.clk.Now()
+		return sobek.Undefined()
+	})
+	elapsed := func(call sobek.FunctionCall, end bool) sobek.Value {
+		l := label(call)
+		start, ok := timers[l]
+		if !ok {
+			s.log("warn", fmt.Sprintf("Timer '%s' does not exist", l))
+			return sobek.Undefined()
+		}
+		ms := float64(s.clk.Now().Sub(start)) / float64(time.Millisecond)
+		text := fmt.Sprintf("%s: %gms", l, ms)
+		if !end && len(call.Arguments) > 1 {
+			text += " " + join(call.Arguments[1:])
+		}
+		s.log("log", text)
+		if end {
+			delete(timers, l)
+		}
+		return sobek.Undefined()
+	}
+	console.Set("timeLog", func(call sobek.FunctionCall) sobek.Value { return elapsed(call, false) })
+	console.Set("timeEnd", func(call sobek.FunctionCall) sobek.Value { return elapsed(call, true) })
 	vm.Set("console", console)
 	s.installFunctionFallback()
 	s.b = installDocument(vm, s.doc, func(o *sobek.Object, n *dom.Node) {
@@ -267,6 +395,7 @@ func (s *sobekSession) install() {
 	s.installEvents()
 	s.installEventTarget()
 	s.installMatchMedia()
+	s.installGetComputedStyle()
 	s.installDialogs()
 	s.addEventMethods(s.b.doc, s.docNode)
 	s.addDispatchMethods(s.b.doc, s.docNode)
@@ -274,20 +403,29 @@ func (s *sobekSession) install() {
 	s.addDispatchMethods(vm.GlobalObject(), s.winNode)
 	s.installActiveElement()
 	s.b.scriptHook = s.onScriptInserted
+	s.b.linkHook = s.onLinkInserted
 	s.b.onMutate = s.recordMutation
 	s.b.readyState = func() string { return s.readyState }
+	s.b.onFormStateChange = func() { s.stylesDirty = true }
 	// The parser's script elements are run by the host through Run;
 	// mark them so inserting one again does not run it a second time.
-	// The parser keeps script elements out of the tree. Put a node for
-	// each into <head> (never laid out) so scripts that look for
-	// "the first script" (the loader pattern) and document.currentScript
-	// find them with a parent to insert next to.
+	// The parser keeps script elements out of the tree, so put a node
+	// for each back where the markup had it (ScriptRef.Parent / Prev):
+	// a script's parent and position are observable — the loader
+	// pattern inserts next to the first script, document.currentScript
+	// points at one of these nodes, and React hydration claims script
+	// elements at their SSR positions (Issue #496). A ref without a
+	// recorded position (built by hand, or its parent left the tree)
+	// falls back to the end of <head>, the pre-#496 placement. Script
+	// elements are display:none by the UA sheet, so a node placed in
+	// the body is never laid out.
 	host := findHead(s.b.root)
 	if host == nil {
 		host = s.b.root
 	}
+	lastPlaced := map[*dom.Node]*dom.Node{} // parent -> last node placed for it
 	for _, ref := range s.doc.Scripts {
-		n := &dom.Node{Tag: "script", Attr: map[string]string{}, Parent: host}
+		n := &dom.Node{Tag: "script", Attr: map[string]string{}}
 		for k, v := range ref.Attr {
 			n.Attr[k] = v
 		}
@@ -302,7 +440,39 @@ func (s *sobekSession) install() {
 		} else if ref.Text != "" {
 			n.Children = []*dom.Node{{Text: ref.Text, Parent: n}}
 		}
-		host.Children = append(host.Children, n)
+		parent, at := host, len(host.Children)
+		if ref.Parent != nil && connectedTo(ref.Parent, s.b.root) {
+			parent = ref.Parent
+			at = 0 // the script was the first kept child
+			if ref.Prev != nil {
+				if i := indexOfNode(parent.Children, ref.Prev); i >= 0 {
+					at = i + 1
+				} else {
+					// The recorded sibling is gone (the parser's
+					// page-break hoisting moved it); keep the right
+					// parent and append.
+					at = len(parent.Children)
+				}
+			}
+			// Refs arrive in document order, so within one parent the
+			// anchors never move backwards; still, never place a node
+			// before one placed for the same parent a moment ago (two
+			// scripts can share an anchor when only a dropped <style>
+			// sat between them). Only positional placements take part:
+			// a fallback node appended to <head> must not push a later
+			// ref that really sits at the head's start behind it
+			// (Codex Terra review).
+			if last := lastPlaced[parent]; last != nil {
+				if i := indexOfNode(parent.Children, last); i >= 0 && i+1 > at {
+					at = i + 1
+				}
+			}
+			lastPlaced[parent] = n
+		}
+		n.Parent = parent
+		parent.Children = append(parent.Children, nil)
+		copy(parent.Children[at+1:], parent.Children[at:])
+		parent.Children[at] = n
 		s.scriptNodes = append(s.scriptNodes, n)
 	}
 	s.b.doc.DefineAccessorProperty("currentScript", vm.ToValue(func() sobek.Value {
@@ -347,13 +517,17 @@ func (s *sobekSession) install() {
 	s.installCrypto()
 	s.installURL()
 	s.installScheduling()
+	s.installReportError()
 	s.installMessageChannel()
 	s.installWindowPostMessage()
 	s.installMutationObserver()
 	s.installCustomElements()
+	s.installCSSStyleSheet()
 	s.installIntersectionObserver()
 	s.installResizeObserver()
 	s.installModules()
+	s.installLocaleOverrides()
+	s.installIntl()
 
 	vm.Set("setTimeout", func(call sobek.FunctionCall) sobek.Value {
 		fn, ok := sobek.AssertFunction(call.Argument(0))
@@ -407,6 +581,16 @@ func (s *sobekSession) install() {
 		return sobek.Undefined()
 	})
 	vm.Set("clearInterval", vm.Get("clearTimeout"))
+}
+
+// indexOfNode returns the index of n in list, or -1.
+func indexOfNode(list []*dom.Node, n *dom.Node) int {
+	for i, x := range list {
+		if x == n {
+			return i
+		}
+	}
+	return -1
 }
 
 // addEventHandlers exposes common inline event handler content attributes
@@ -518,7 +702,41 @@ func goid() int64 {
 func (s *sobekSession) loop() {
 	s.loopID.Store(goid())
 	defer close(s.done)
+	// servicedLast records that the previous turn serviced host work
+	// (quit / job / due timers) while tasks were pending.
+	servicedLast := false
 	for {
+		if len(s.tasks) > 0 {
+			// Alternate between waiting host work and tasks (Issue #569): a
+			// pending task runs at least every other loop turn, and waiting
+			// host work is delayed by at most one task, so neither a task
+			// stream nor a self-re-registering timer or job stream starves
+			// the other.
+			if !servicedLast {
+				select {
+				case <-s.quit:
+					return
+				case job := <-s.jobs:
+					job()
+					servicedLast = true
+					continue
+				default:
+				}
+				if t := s.earliest(); t != nil && !t.when.After(s.clk.Now()) {
+					s.fireDue()
+					servicedLast = true
+					continue
+				}
+			}
+			// Exactly one task per loop turn.
+			task := s.tasks[0]
+			s.tasks[0] = nil
+			s.tasks = s.tasks[1:]
+			s.runJob(task)
+			servicedLast = false
+			continue
+		}
+		servicedLast = false
 		var tm clockTimer
 		var fire <-chan time.Time
 		if t := s.earliest(); t != nil {
@@ -540,6 +758,14 @@ func (s *sobekSession) loop() {
 			tm.Stop()
 		}
 	}
+}
+
+// enqueueTask queues fn to run as its own job on a later loop turn
+// (Issue #569). It is only called on the loop goroutine, where all JS
+// runs, so no wakeup is needed: the loop blocks only when the queue is
+// empty.
+func (s *sobekSession) enqueueTask(fn func()) {
+	s.tasks = append(s.tasks, fn)
 }
 
 // earliest returns the next timer to fire, or nil.
@@ -599,13 +825,13 @@ func (s *sobekSession) fireDue() {
 	}
 }
 
-// runJob runs fn under the time and memory limits, then resyncs the
-// document and notifies the host. A runJob job always counts as
+// runJob runs fn under the time limit and the per-job memory growth
+// policy (runGuardedDelta), then resyncs the document and notifies the host. A runJob job always counts as
 // document-dirty: it ran script code the session cannot audit.
 // Queued microtasks are drained at the end of the job (a microtask
 // checkpoint), inside the job's time budget.
 func (s *sobekSession) runJob(fn func()) {
-	s.runGuarded(s.timeLimit, func() {
+	s.runGuardedDelta(s.timeLimit, func() {
 		fn()
 		// ResizeObserver re-evaluation does not depend on a
 		// MutationObserver being registered: every job end is a
@@ -625,10 +851,10 @@ func (s *sobekSession) runJob(fn func()) {
 // hosts wait on both — but it does not count toward DirtyJobs
 // when nothing ran, so the viewer does not relayout the whole
 // page for a key press or click no script listened to (Issue
-// #286 review follow-up).
+// #286 review follow-up). It uses the same memory policy as runJob.
 func (s *sobekSession) runJobMaybe(fn func() bool) {
 	dirty := false
-	s.runGuarded(s.timeLimit, func() { dirty = fn(); s.drainMicrotasks() })
+	s.runGuardedDelta(s.timeLimit, func() { dirty = fn(); s.drainMicrotasks() })
 	if dirty {
 		s.jobDirty = true
 	}
@@ -668,9 +894,7 @@ func (s *sobekSession) drainMicrotasks() (interrupt *sobek.InterruptedError) {
 // process-wide and would otherwise interrupt every later script.
 func (s *sobekSession) memoryLimitStopsLoad(name string, interrupted *sobek.InterruptedError) bool {
 	runtime.GC()
-	var mem runtime.MemStats
-	runtime.ReadMemStats(&mem)
-	if mem.HeapAlloc < s.memLimit {
+	if s.heapAlloc() < s.memLimit {
 		s.log("error", fmt.Sprintf("%s: %v (script stopped; continuing page load)", name, interrupted))
 		return false
 	}
@@ -678,11 +902,23 @@ func (s *sobekSession) memoryLimitStopsLoad(name string, interrupted *sobek.Inte
 	return true
 }
 
-// runGuarded runs fn under the guard and returns how long the guard
-// spent paused (a modal dialog waiting for the user), so callers that
-// keep their own deadline across several guarded runs can extend it.
+// runGuarded runs fn under the absolute memory policy (the process
+// heap must stay below memLimit) and returns how long the guard spent
+// paused (a modal dialog waiting for the user), so callers that keep
+// their own deadline across several guarded runs can extend it. It is
+// used for the initial scripts, where memoryLimitStopsLoad decides
+// whether the load goes on.
 func (s *sobekSession) runGuarded(limit time.Duration, fn func()) time.Duration {
-	g := s.guard(limit)
+	return s.runWithGuard(s.guard(limit), fn)
+}
+
+// runGuardedDelta is runGuarded under the per-job growth policy of
+// guardDelta, used for callback jobs.
+func (s *sobekSession) runGuardedDelta(limit time.Duration, fn func()) time.Duration {
+	return s.runWithGuard(s.guardDelta(limit), fn)
+}
+
+func (s *sobekSession) runWithGuard(g *guardState, fn func()) time.Duration {
 	s.guardMu.Lock()
 	s.curGuard = g
 	s.guardMu.Unlock()
@@ -752,6 +988,9 @@ type guardState struct {
 	finished  bool
 	interrupt func(string)
 	done      chan struct{}
+	// memThreshold is the process heap size (HeapAlloc) above which
+	// the watchdog interrupts the job; 0 disables the memory watchdog.
+	memThreshold uint64
 }
 
 // pause stops the time limit clock and suspends memory sampling,
@@ -809,9 +1048,45 @@ func (g *guardState) stop() {
 	g.mu.Unlock()
 }
 
-// guard arms the time limit and memory watchdog for one job.
+// guard arms the time limit and an absolute memory watchdog for one
+// job: the job is interrupted once the process heap exceeds memLimit.
 func (s *sobekSession) guard(limit time.Duration) *guardState {
-	g := &guardState{deadline: time.Now().Add(limit)}
+	return s.newGuard(limit, s.memLimit)
+}
+
+// guardDelta arms the time limit and a growth-based memory watchdog
+// (Issue #496). The threshold is the heap at the start of the job plus
+// memLimit, so a page whose live heap legitimately sits above memLimit
+// does not have every later job interrupted. The threshold is capped at
+// memCeilingFactor * memLimit, an absolute backstop against slow leaks
+// that grow the heap by just under the budget in each job. A job that
+// starts with the heap already at the ceiling is interrupted before it
+// runs: the watchdog's first sample is 25ms in, so a chain of shorter
+// jobs could otherwise cross the ceiling without ever being sampled.
+func (s *sobekSession) guardDelta(limit time.Duration) *guardState {
+	var threshold uint64
+	var heap uint64
+	if s.memLimit > 0 {
+		heap = s.heapAlloc()
+		if heap > s.memLimit {
+			// HeapAlloc includes garbage; collect so the baseline is
+			// the live heap exactly when it is high enough to matter.
+			runtime.GC()
+			heap = s.heapAlloc()
+		}
+		threshold = min(heap+s.memLimit, s.memLimit*memCeilingFactor)
+	}
+	g := s.newGuard(limit, threshold)
+	if heap >= s.memLimit*memCeilingFactor && s.memLimit > 0 {
+		g.interrupt("memory limit exceeded")
+	}
+	return g
+}
+
+// newGuard builds a guard with the time limit and, when memThreshold is
+// non-zero, a watchdog that samples the process heap against it.
+func (s *sobekSession) newGuard(limit time.Duration, memThreshold uint64) *guardState {
+	g := &guardState{deadline: time.Now().Add(limit), memThreshold: memThreshold}
 	g.interrupt = func(msg string) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
@@ -820,7 +1095,7 @@ func (s *sobekSession) guard(limit time.Duration) *guardState {
 		}
 	}
 	g.timer = time.AfterFunc(limit, func() { g.interrupt("time limit exceeded") })
-	if s.memLimit > 0 {
+	if memThreshold > 0 {
 		g.done = make(chan struct{})
 		done := g.done
 		go func() {
@@ -835,17 +1110,16 @@ func (s *sobekSession) guard(limit time.Duration) *guardState {
 						continue
 					}
 					s.geometryMu.Lock()
-					var m runtime.MemStats
-					runtime.ReadMemStats(&m)
-					if m.HeapAlloc > s.memLimit {
+					heapNow := s.heapAlloc()
+					if heapNow > memThreshold {
 						// HeapAlloc includes garbage, such as what a
 						// geometry layout leaves behind: count only what
 						// survives a collection.
 						runtime.GC()
-						runtime.ReadMemStats(&m)
+						heapNow = s.heapAlloc()
 					}
 					s.geometryMu.Unlock()
-					if m.HeapAlloc > s.memLimit {
+					if heapNow > memThreshold {
 						g.interrupt("memory limit exceeded")
 						return
 					}
@@ -1030,7 +1304,10 @@ func (s *sobekSession) run(scripts []Script) {
 		// every other job (the engine's timeLimit). A script that
 		// exceeds it is stopped and the remaining scripts still run:
 		// compile time can dominate a large bundle, and one slow
-		// script must not blank the whole page. The memory limit is
+		// script must not blank the whole page. Initial scripts use
+		// the absolute memory policy (the process heap against
+		// memLimit); callback jobs use a per-job growth policy
+		// instead (runGuardedDelta, Issue #496). The memory limit is
 		// the exception: when the heap stays over the limit after GC,
 		// later scripts are skipped because the pressure is
 		// process-wide.
@@ -1136,7 +1413,7 @@ func (s *sobekSession) eval(source, name string) (string, bool, error) {
 // maybeFireLoad fires the window load event once the initial scripts
 // are done and no dynamic external script is still loading.
 func (s *sobekSession) maybeFireLoad() {
-	if !s.initialDone || s.loadFired || s.pendingDyn > 0 {
+	if !s.initialDone || s.loadFired || s.pendingDyn > 0 || s.pendingLink > 0 {
 		return
 	}
 	s.loadFired = true
@@ -1169,19 +1446,45 @@ func (s *sobekSession) dispatchToggle(n *dom.Node, wasOpen bool) {
 	if n == nil {
 		return
 	}
-	s.submit(func() {
-		s.runJob(func() { s.fireToggle(n, wasOpen) })
+	s.submit(func() { s.queueToggle(n, wasOpen) })
+}
+
+// queueToggle queues a toggle event for n as a task, coalescing changes
+// as the HTML standard's "queue a details toggle event task" does
+// (Issue #198): while a delivery is pending, further changes add no
+// event. The pending event keeps the state before the first change as
+// its oldState, and its newState is read when it is delivered, so it
+// reports the last state. Loop goroutine only.
+func (s *sobekSession) queueToggle(n *dom.Node, wasOpen bool) {
+	if _, ok := s.togglePending[n]; ok {
+		return
+	}
+	if s.togglePending == nil {
+		s.togglePending = map[*dom.Node]bool{}
+	}
+	s.togglePending[n] = wasOpen
+	s.enqueueTask(func() {
+		first := s.togglePending[n]
+		// Clear before firing so a change made by a listener queues a
+		// new event.
+		delete(s.togglePending, n)
+		_, nowOpen := n.Attr["open"]
+		s.fireToggleStates(n, first, nowOpen)
 	})
 }
 
-// fireToggle fires a toggle event at n with the ToggleEvent state
+// fireToggleStates fires a toggle event at n with the ToggleEvent state
 // strings: oldState is the state before the change (wasOpen), newState
-// the state after it. The event does not bubble.
-func (s *sobekSession) fireToggle(n *dom.Node, wasOpen bool) {
-	oldState, newState := "closed", "open"
-	if wasOpen {
-		oldState, newState = newState, oldState
+// the state after it (nowOpen). They can be equal for a coalesced event
+// (open -> closed -> open). The event does not bubble.
+func (s *sobekSession) fireToggleStates(n *dom.Node, wasOpen, nowOpen bool) {
+	state := func(open bool) string {
+		if open {
+			return "open"
+		}
+		return "closed"
 	}
+	oldState, newState := state(wasOpen), state(nowOpen)
 	s.fireProps("toggle", n, new(bool), new(bool), false,
 		map[string]string{"oldState": oldState, "newState": newState})
 }

@@ -284,7 +284,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | 属性セレクタ: 存在、`=`、`~=`、`\|=`、`^=`、`$=`、`*=`（任意の `i` / `s` フラグ付き） | `[type]`, `[type=text]`, `[title~="a b"]`, `[lang\|=en]`, `[href$=".pdf" i]` |
 | 子・隣接兄弟・一般兄弟コンビネータ | `ul > li`, `h1 + p`, `h1 ~ p` |
 | スコープ擬似クラス | `:scope` は DOM 検索の起点要素に、スタイルシートでは文書のルート要素に一致します。 |
-| 構造擬似クラス | `:root`, `:first-child`, `:last-child`, `:only-child`, `:nth-child()`, `:nth-last-child()`, `:nth-of-type()`, `:nth-last-of-type()`, `:first-of-type`, `:last-of-type`, `:only-of-type`, `:empty` |
+| 構造擬似クラス | `:root`, `:first-child`, `:last-child`, `:only-child`, `:nth-child()`, `:nth-last-child()`, `:nth-of-type()`, `:nth-last-of-type()`, `:first-of-type`, `:last-of-type`, `:only-of-type`, `:empty`, `:defined`（通常の要素は常に一致し、カスタム要素＝ハイフンを含むタグ名は `customElements.define()` で登録済みのときだけ一致する。カスタマイズド組み込み要素や予約名は考慮しない近似） |
 | フォーム状態の擬似クラス | `:checked`（チェック済みの `checkbox` / `radio` の input、または選択済みの `option`。利用者やスクリプトが変更した状態は `checked` / `selected` 属性より優先されます） |
 | 否定 | `:not(.a)`, `:not(.a, #b)`（複合セレクタのみ） |
 | いずれかに一致 | `:is(.a, .b)`, `:where(.a, .b)`: 引数はセレクタリストで、各引数は結合子を含む複合セレクタでもよい（`:is(div > p, section p)`）。寛容なリストで、解釈できない引数は捨てられ、残りで照合します（すべて解釈できないときだけ無効） |
@@ -434,7 +434,7 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 | `text-align` | `left`, `right`, `center` | `justify` と `start` は `left`、`end` は `right` になります。継承されます。親より狭い表の中央寄せにも使われます。 |
 | `text-decoration`, `text-decoration-line` | `none`、または `underline` と `line-through` の組み合わせ | `overline` は無視されます。継承されます。 |
 | `font` | `[style] [weight] [variant] [stretch] size[/line-height] family` | `font-style`、`font-weight`、`font-size`、`line-height`、`font-family` のショートハンド。`size` と `family` は必須で、`size` と `line-height` は個別のプロパティと同じ規則で読み、ファミリー一覧には引用符付きの名前を含められます。サイズより前には `italic`/`oblique`、`bold`/`bolder`/`lighter` または数値（1〜1000）と `normal` を置けます。`font-variant` の語（`small-caps` など）と `font-stretch` の語（`condensed`、`expanded` など）は受け付けますが無視されます。省略したサブプロパティは初期値（`normal`、太さ 400、`line-height: normal`）に戻ります。不正な値やシステムフォント名（`caption`、`menu` など）は宣言全体が無視されます。 |
-| `line-height` | `normal`, 数値, 長さ | 数値はフォントサイズの倍率、長さ（`%` を含む）は絶対値。継承されます。 |
+| `line-height` | `normal`, 数値, 長さ | 数値はフォントサイズの倍率、長さ（`%` を含む）は絶対値。`normal` はブラウザと同様にフォントの行メトリクスを使う：USE_TYPO_METRICS を設定したフォントでは OS/2 typo メトリクス、それ以外では hhea の ascender・descender・lineGap（gap は上下に均等配分）。継承されます。 |
 | `vertical-align` | `baseline`, `sub`, `super`, `text-top`, `text-bottom`, `middle`, `top`, `bottom`, 長さ, `%` | インライン要素・画像・コントロールに効きます。長さは正で持ち上げ（負で下げ）、`%` は要素自身の `line-height` が基準です。`sub` / `super` はフォントサイズの 0.2 / 0.35 倍ずらします。`middle`・`text-top`・`text-bottom` は親のフォントが基準です（`middle` は x-height を親フォントサイズの半分で近似）。`top` / `bottom` はボックスを行ボックスの上端／下端に揃えます（近似: 行の高さの計算では通常のボックスとして先に数えます）。継承されません。表のセルには適用されません。 |
 | `margin` | 1〜4 個の長さ、`auto` | 通常フローのブロックでは、左右とも auto のマージンはコンテナより狭いボックス（`width` または `max-width` による）を中央寄せし、左だけ auto なら右寄せします。それ以外では `auto` は 0 として扱われます。flex レイアウトでは auto マージンが余りを吸収します。負の値も可。 |
 | `margin-top`, `margin-right`, `margin-bottom`, `margin-left` | 長さ、`auto` | `margin` の各辺のロングハンド。 |
@@ -442,7 +442,7 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 | `padding-top`, `padding-right`, `padding-bottom`, `padding-left` | 長さ | `padding` の各辺のロングハンド。 |
 | `width` | 長さ、`auto` | ブロックでは content 幅（`box-sizing: border-box` では border-box の幅）。表では表自身の padding と罫線を含む幅。パーセントは包含ブロックの幅が基準。 |
 | `min-width`、`max-width` | 長さ、パーセンテージ、`auto`（min）/ `none`（max） | 継承されません。ブロック、フロート、位置指定ボックス、grid アイテム、flex アイテムの使用幅を制限します（`min-width` が `max-width` より優先）。flex アイテムでは、明示した `min-width` が縮小の下限である min-content 幅に代わるため、`min-width: 0` で内容より小さく縮められます。表、画像、フォームコントロールには適用しません。 |
-| `box-sizing` | `content-box`、`border-box` | 継承されません。`border-box` では、ブロック、フロート、位置指定ボックス、flex / grid アイテムの `width`、`min-width`、`max-width` が border-box の幅を表します。 |
+| `box-sizing` | `content-box`、`border-box` | 継承されません。`border-box` では、ブロック、フロート、位置指定ボックス、flex / grid アイテムの `width`、`min-width`、`max-width` が border-box の幅を、`height` と `flex-basis` が border-box の高さと主軸サイズを表します。 |
 | 論理プロパティ | `margin-inline` / `-block`（`-start` / `-end`）、`padding-inline` / `-block`（同）、`inset-inline` / `-block`（同）、`border-inline` / `-block`（`-start` / `-end`、`-width`、`-style`、`-color` 形を含む）、`border-start-start-radius` など、`inline-size`、`block-size`、`min-inline-size`、`max-inline-size` | 横書き・左から右のテキストを前提に物理プロパティへ対応付けます: インライン開始 = 左、インライン終了 = 右、ブロック開始 = 上、ブロック終了 = 下。両側の形は値 1 つ（両側）または 2 つ（開始、終了）を取ります。 |
 | `height` | 長さ、パーセンテージ、`auto` | `img` では画像の高さ（「画像」を参照）。高さだけなら幅は縦横比、`width` と両方なら両方を使う。`iframe` ではボックスの高さ。表のセルでは行の高さの最小値（border-box）。位置指定ボックス（`absolute` / `fixed`）ではボックスの高さで、パーセントは包含ブロックの高さに対して解決。通常のブロックでは content-box の高さで、中身がはみ出してもボックスは伸びない。パーセントは、包含ブロックの高さが確定している場合（指定された高さ、確定した高さに対して解決されたパーセント、flex の引き伸ばしなどの課された高さ）にその高さに対して解決され、確定していない場合は無視される（包含ブロックが確定していない他の要素でも同様）。 |
 | `border` | 太さ・スタイル・色（順不同） | 4 辺すべてに設定。太さ省略 = `medium`（3px）、色省略 = 要素の `color`、スタイル省略 = `none` なので、**`border: 1px red` は何も描きません**。 |
@@ -516,7 +516,7 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 
 ## 9. レイアウトの挙動
 
-**ブロック。** `width` は content 幅で、padding と罫線はその外側に加わります。縦方向の margin は隣り合うブロック同士で相殺されます（大きい方が採用）。親子間の margin 相殺はなく、負の margin は相殺されません。`height`、`min-*`、`max-*` は存在しない（ただし `iframe` のボックスでは `height` が効き、テーブルセルでは行の高さの最小値として効き、`img` では寸法として効く）ため、ブロックの高さは常に内容で決まります。背景や罫線を持つブロックは、1 ページに収まるなら 1 ページにまとめられます。
+**ブロック。** `width` は content 幅で、padding と罫線はその外側に加わります。縦方向の margin は隣り合うブロック同士で相殺されます（大きい方が採用）。末尾の子の下 margin は、高さが自動で下 padding・罫線のない親をすり抜けて相殺されます（先頭の子の上 margin は対象外）。負の margin は相殺されません。`height`、`min-*`、`max-*` は存在しない（ただし `iframe` のボックスでは `height` が効き、テーブルセルでは行の高さの最小値として効き、`img` では寸法として効く）ため、ブロックの高さは常に内容で決まります。背景や罫線を持つブロックは、1 ページに収まるなら 1 ページにまとめられます。
 
 **インライン内容。** インライン要素が影響するのは、テキストの `color`、`font-size`、`font-weight`、`font-style`、下線、`line-height` だけです。インライン要素の margin、padding、罫線は無視されますが、`background-color` はテキストの背面に描かれます（折り返す場合は行ごとに分割されます）。グラデーションの `background-image` も同様に、色の上へ、テキストの範囲を領域として描かれます（Issue #354）。`url(...)` の背景画像はインライン要素には描かれません。空白（改行を含み、`pre` の中でも）は 1 個の空白に畳まれ、行頭の空白は捨てられます。`&nbsp;` は保持され、そこでは改行されません。インライン内容の中のブロック要素は新しい行を始めます。
 
@@ -748,13 +748,13 @@ GUI ブラウザの `navigator.clipboard.writeText()` と `readText()` は OS �
 
 ### スクリプト: イベント
 
-`Event`、`CustomEvent`（`detail` 付き）、`UIEvent`、`MouseEvent`（`clientX` / `clientY`、`screenX` / `screenY`、`button`、`buttons`、修飾キー、`detail`）、`KeyboardEvent`（`key`、`code`、`keyCode` / `which`、`repeat`、修飾キー）、`FocusEvent`（`relatedTarget`）、`InputEvent`（`data`、`inputType`）のコンストラクタが実装されており、`instanceof` と位相定数（`NONE`、`CAPTURING_PHASE`、`AT_TARGET`、`BUBBLING_PHASE`）が動作します。`PointerEvent`、`TouchEvent`、`WheelEvent` は未実装です。
+`Event`、`CustomEvent`（`detail` 付き）、`UIEvent`、`MouseEvent`（`clientX` / `clientY`、`screenX` / `screenY`、`button`、`buttons`、修飾キー、`detail`）、`KeyboardEvent`（`key`、`code`、`keyCode` / `which`、`repeat`、修飾キー）、`FocusEvent`（`relatedTarget`）、`InputEvent`（`data`、`inputType`）のコンストラクタが実装されており、`instanceof` と位相定数（`NONE`、`CAPTURING_PHASE`、`AT_TARGET`、`BUBBLING_PHASE`）が動作します。`PointerEvent`、`TouchEvent`、`WheelEvent` は未実装です。`document.createEvent()` も旧来のインタフェース名（`Event`、`HTMLEvents`、`SVGEvents`、`UIEvent(s)`、`MouseEvent(s)`、`KeyboardEvent(s)`、`CustomEvent`。大文字小文字は区別しません）に対応し、`initEvent`、`initUIEvent`、`initMouseEvent`、`initKeyboardEvent`、`initCustomEvent` が使えます。`MutationEvent(s)` など未対応の名前は `NotSupportedError` を投げます。
 
 `addEventListener` の第3引数には真偽値、または `capture` と `once` を持つオプションオブジェクトを指定できます。配送はキャプチャ→ターゲット→バブルの順に進み、`eventPhase` と `currentTarget` が設定され、`stopPropagation()`、`stopImmediatePropagation()`、`preventDefault()` がブラウザと同様に動作します。`element.dispatchEvent(event)`（`document` と `window` でも可）は、イベントがキャンセルされた場合に `false` を返し、`Event` でない引数や配送中のイベントに対しては `TypeError` を投げます。インラインハンドラー（`onclick`、`oninput`、`onchange`、`onsubmit` の属性とプロパティ）はバブルフェーズで、同じノードの `addEventListener` リスナーの後に実行されます。ハンドラーは `event` を受け取り、`this` は現在の要素を指し、`false` を返すと既定の動作を取り消し、プロパティへの代入は属性より優先されます。
 
 `element.click()` は、無効化された部品では何もせず、`label` ではラベル対象の部品へ転送し、チェックボックスやラジオボタンでは（クリックがキャンセルされなければ）チェック状態を反転させてから `input` と `change` を発火します。`element.focus()` と `element.blur()` はスクリプト側のフォーカスを移動します。旧要素には `blur` と `focusout`、新要素には `focus` と `focusin` が発火し、それぞれ `relatedTarget` に相手の要素が入ります。`document.activeElement` はフォーカス中の要素（何もフォーカスされていない場合や、フォーカス中の要素がツリーから外れた場合は `body`）で、`document.hasFocus()` は要素がフォーカスされているかどうかを返します。
 
-ビューアでは、任意の要素上でポインタを押して離すと `mousedown`、`mouseup` が配送され、押した要素と離した要素が同じ場合は `click` も配送されます（`clientX` / `clientY` はページ座標）。フォーカスは `mousedown` のときに最も近いフォーカス可能な祖先へ移動しますが、リスナーがキャンセルした場合は移動しません。独自のクリック処理を持つ要素（リンク、フォーム部品、`label`、`summary`、`select`、range スライダー、テキストエディタ）は従来どおりの専用動作を保ちます。キーはフォーカス中の要素へ `keydown` / `keyup` として `key`、`code`、修飾キーの状態とともに配送されます。テキストエディタ（ページ内の部品やアドレスバー）がフォーカス中は、キーはテキスト編集に使われ転送されません。ページ内のテキスト部品がエディタのフォーカスを得たり失ったりすると `focus` / `blur` が発火し、フォーカス中に値が編集されていた場合はフォーカスを失うときに `change` も発火します。ブラウザ側のショートカット（Alt+矢印、Ctrl/Cmd+R、F5、Esc）はビューアが処理し、ページへは転送されません。
+ビューアでは、任意の要素上でポインタを押して離すと `mousedown`、`mouseup` が配送され、押した要素と離した要素が同じ場合は `click` も配送されます（`clientX` / `clientY` はページ座標）。フォーカスは `mousedown` のときに最も近いフォーカス可能な祖先へ移動しますが、リスナーがキャンセルした場合は移動しません。独自のクリック処理を持つ要素（リンク、フォーム部品、`label`、`summary`、`select`、range スライダー、テキストエディタ）は従来どおりの専用動作を保ちます。キーはフォーカス中の要素へ `keydown` / `keyup` として `key`、`code`、修飾キーの状態とともに配送されます。テキストエディタ（ページ内の部品やアドレスバー）がフォーカス中は、キーはテキスト編集に使われ転送されません。ただし単一行のテキスト欄での Enter は例外で、`keydown` / `keyup` として配送され、他のブラウザと同じくその欄のフォームを暗黙送信します。送信はフォームのデフォルトボタン（文書順で最初の送信ボタン。disabled の場合は送信しません）経由で、送信ボタンが無いフォームでは、暗黙送信をブロックするフィールドがその欄1つだけのときだけ行われます。ページ内のテキスト部品がエディタのフォーカスを得たり失ったりすると `focus` / `blur` が発火し、フォーカス中に値が編集されていた場合はフォーカスを失うときに `change` も発火します。ブラウザ側のショートカット（Alt+矢印、Ctrl/Cmd+R、F5、Esc）はビューアが処理し、ページへは転送されません。
 
 ### スクリプト: WebSocket（任意のビルドタグ）
 

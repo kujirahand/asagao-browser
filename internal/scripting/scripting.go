@@ -171,7 +171,8 @@ func (s *Session) SetLanguages(langs []string) { s.impl.setLanguages(langs) }
 // setter parses a fragment in the element's context), the DOM
 // interface constructors (HTMLElement, HTMLScriptElement, ...)
 // for instanceof checks, dynamically inserted scripts (inline
-// ones run at once, external ones are fetched and run), location
+// ones run at once, external ones are fetched and run), load / error
+// events on dynamically inserted stylesheet links, location
 // (window.location, document.location) and document.URL
 // (dynamically updated by history and location.hash; assign / replace /
 // href assignment / reload are reported through SetOnNavigate), history

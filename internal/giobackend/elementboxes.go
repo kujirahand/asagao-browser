@@ -122,24 +122,42 @@ func (d *Document) ElementBoxes() []ElementBox {
 		}
 	}
 	if d.styles != nil {
-		sort.SliceStable(out, func(i, j int) bool {
-			li, zi := elementPaintKey(d.styles, out[i].Node)
-			lj, zj := elementPaintKey(d.styles, out[j].Node)
-			if li != lj {
-				return li < lj
+		idx := make(map[*dom.Node]int, len(order))
+		for i, n := range order {
+			idx[n] = i
+		}
+		keys := make(map[*dom.Node][]paintSeg, len(order))
+		keyOf := func(n *dom.Node) []paintSeg {
+			k, ok := keys[n]
+			if !ok {
+				k = elementPaintKey(d.styles, idx, n)
+				keys[n] = k
 			}
-			return zi < zj
+			return k
+		}
+		sort.SliceStable(out, func(i, j int) bool {
+			return paintKeyLess(keyOf(out[i].Node), keyOf(out[j].Node))
 		})
 	}
 	return out
 }
 
-// elementPaintKey classifies n into the same four-layer paint order
-// used by layout.sortPrimsByPaintOrder: negative z-index positioned
-// boxes (0), in-flow non-positioned boxes (1), positioned boxes with
-// z-index auto or 0 (2), and positive z-index positioned boxes (3).
-func elementPaintKey(styles *css.Computed, n *dom.Node) (layer, z int) {
-	positioned := false
+// paintSeg is one segment of a hierarchical paint key: a paint layer
+// (0 negative z-index, 1 in-flow, 2 positioned z-index auto/0, 3
+// positive z-index), the z-index within that layer, and the
+// document-order index of the stacking context root as a tie-breaker.
+type paintSeg struct{ layer, z, seq int }
+
+// elementPaintKey builds the hierarchical paint key of n, mirroring
+// layout.primPaintKey: each ancestor (or n itself) that is positioned
+// with an integer z-index is a stacking context and adds one segment,
+// outermost first; unless n is itself a context root, a final local
+// segment places it inside its innermost context. order maps elements
+// to document-order indices.
+func elementPaintKey(styles *css.Computed, order map[*dom.Node]int, n *dom.Node) []paintSeg {
+	var ctx []paintSeg // innermost first
+	local := paintSeg{1, 0, 0}
+	isRoot := false
 	for m := n; m != nil; m = m.Parent {
 		if m.IsText() {
 			continue
@@ -148,22 +166,49 @@ func elementPaintKey(styles *css.Computed, n *dom.Node) (layer, z int) {
 		if st == nil || st.Position == "static" {
 			continue
 		}
-		positioned = true
-		if !st.ZIndexAuto {
-			switch {
-			case st.ZIndex < 0:
-				return 0, st.ZIndex
-			case st.ZIndex > 0:
-				return 3, st.ZIndex
-			default:
-				return 2, 0
+		if st.ZIndexAuto {
+			if len(ctx) == 0 && local.layer != 2 {
+				local = paintSeg{2, 0, 0}
 			}
+			continue
+		}
+		if m == n {
+			isRoot = true
+		}
+		switch {
+		case st.ZIndex < 0:
+			ctx = append(ctx, paintSeg{0, st.ZIndex, order[m]})
+		case st.ZIndex > 0:
+			ctx = append(ctx, paintSeg{3, st.ZIndex, order[m]})
+		default:
+			ctx = append(ctx, paintSeg{2, 0, order[m]})
 		}
 	}
-	if positioned {
-		return 2, 0
+	key := make([]paintSeg, 0, len(ctx)+1)
+	for i := len(ctx) - 1; i >= 0; i-- {
+		key = append(key, ctx[i])
 	}
-	return 1, 0
+	if !isRoot {
+		key = append(key, local)
+	}
+	return key
+}
+
+// paintKeyLess orders two keys lexicographically by layer, z and seq;
+// a key that is a prefix of the other sorts first.
+func paintKeyLess(a, b []paintSeg) bool {
+	for i := 0; i < len(a) && i < len(b); i++ {
+		if a[i].layer != b[i].layer {
+			return a[i].layer < b[i].layer
+		}
+		if a[i].z != b[i].z {
+			return a[i].z < b[i].z
+		}
+		if a[i].seq != b[i].seq {
+			return a[i].seq < b[i].seq
+		}
+	}
+	return len(a) < len(b)
 }
 
 // itemSource returns the source of a layout item (the same switch

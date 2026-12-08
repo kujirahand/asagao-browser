@@ -135,11 +135,11 @@ var uaIndex = func() *ruleIndex {
 // matchRules returns the declaration blocks of rules matching n, sorted by
 // specificity and then source order. It scans every rule; the cascade uses
 // a ruleIndex, and tests compare the two.
-func matchRules(rules []rule, n *dom.Node) []matched {
+func matchRules(rules []rule, n *dom.Node, def definedFn) []matched {
 	var out []matched
 	for i, r := range rules {
 		for j, sel := range r.sels {
-			if sel.matches(n) {
+			if sel.matchesDefined(n, def) {
 				a, b, c := sel.specificity()
 				if isGeneratedPseudo(sel.pseudoElem) && sel.parts[len(sel.parts)-1].pseudoElem == "" {
 					c++ // matching compounds omit the pseudo-element
@@ -180,6 +180,9 @@ func ComputeStylesW(doc *dom.Document, stylesheetText []string, w *warn.Collecto
 // against.
 type ComputeOptions struct {
 	Media Media
+	// Scripting is true when the document runs with scripting enabled; the
+	// content of <noscript> is then not rendered.
+	Scripting bool
 }
 
 // ComputeStylesOpts is ComputeStylesW with resolved Sheets (each may
@@ -187,6 +190,12 @@ type ComputeOptions struct {
 // whose media attribute does not match the environment are skipped, and
 // @media blocks are evaluated against it.
 func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opts ComputeOptions) *Computed {
+	// The :defined checker of this cascade reads the custom element
+	// names scripts registered on the document (Issue #571).
+	var def definedFn
+	if len(doc.DefinedCustomElements) > 0 {
+		def = func(name string) bool { return doc.DefinedCustomElements[name] }
+	}
 	c := &Computed{
 		styles:   map[*dom.Node]*Style{},
 		origins:  map[*dom.Node]map[string]DeclOrigin{},
@@ -229,7 +238,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 	contentCache := map[string]contentValue{}
 	styleNode := func(n, owner *dom.Node, parent *Style, authorMatches []matched) *Style {
 		s := inheritFrom(parent)
-		if n.IsText() {
+		if n.IsText() || n.IsComment() {
 			s.finish()
 			c.styles[n] = s
 			return s
@@ -261,7 +270,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		}
 		var uaMatches []matched
 		if owner == nil {
-			uaMatches = uaIndex.match(n)
+			uaMatches = uaIndex.match(n, def)
 		}
 		var inlineDecls []decl
 		if inline, ok := n.Attr["style"]; ok {
@@ -490,9 +499,15 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		if s.UserSelect == "auto" && parent.UserSelect == "none" {
 			s.UserSelect = "none"
 		}
+		// With scripting enabled a browser does not render <noscript>. Force
+		// it after the cascade so that author styles and inline styles cannot
+		// bring it back, while the element itself stays in the DOM.
+		if opts.Scripting && n.Tag == "noscript" {
+			s.Display = "none"
+		}
 		s.resolveCurrentColor(parent.Color)
 		if len(selection) > 0 && owner == nil {
-			s.Selection = computeSelection(selectionIndex, n, s, parent.Selection)
+			s.Selection = computeSelection(selectionIndex, n, s, parent.Selection, def)
 		}
 		s.finish()
 		c.styles[n] = s
@@ -502,7 +517,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		return s
 	}
 	makePseudo := func(n *dom.Node, parent *Style, name string, ix *ruleIndex) *dom.Node {
-		matches := ix.match(n)
+		matches := ix.match(n, def)
 		if len(matches) == 0 {
 			return nil
 		}
@@ -526,11 +541,11 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 	}
 	var walk func(n *dom.Node, parent *Style)
 	walk = func(n *dom.Node, parent *Style) {
-		if n.IsText() {
+		if n.IsText() || n.IsComment() {
 			styleNode(n, nil, parent, nil)
 			return
 		}
-		s := styleNode(n, nil, parent, authorIndex.match(n))
+		s := styleNode(n, nil, parent, authorIndex.match(n, def))
 		if s.Display != "none" && allowsGeneratedChildren(n) {
 			before, after := makePseudo(n, s, "before", beforeIndex), makePseudo(n, s, "after", afterIndex)
 			if before != nil || after != nil {

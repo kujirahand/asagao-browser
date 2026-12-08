@@ -47,3 +47,38 @@ func TestLocationAboutBlank(t *testing.T) {
 		t.Errorf("logs = %q, want %q", got, want)
 	}
 }
+
+// TestDocumentDomain covers document.domain (Issue #582): the getter,
+// relaxing to a parent domain, and SecurityError cases.
+func TestDocumentDomain(t *testing.T) {
+	const try = `function try_(f) { try { f(); return "ok"; } catch (e) { return e.name; } }`
+	run := func(rawURL, src string) string {
+		var u *url.URL
+		if rawURL != "" {
+			u, _ = url.Parse(rawURL)
+		}
+		logs := &syncLog{}
+		s := startSession(parseDoc(t, `<p>x</p>`), u, nil, logs.add, newFakeClock(), 5*time.Second, defaultMemLimit)
+		defer s.close()
+		s.run([]Script{{Name: "inline", Source: try + src}})
+		return logs.String()
+	}
+	if got, want := run("https://sub.example.co.jp:8443/dir/page.html",
+		`console.log(document.domain, document.domain == null);
+		console.log(try_(function() { document.domain = "example.co.jp"; }), document.domain);
+		console.log(try_(function() { document.domain = "other.jp"; }), document.domain);
+		console.log(try_(function() { document.domain = ""; }), document.domain);`),
+		"log: sub.example.co.jp false|log: ok example.co.jp|log: SecurityError example.co.jp|log: SecurityError example.co.jp"; got != want {
+		t.Errorf("tuple origin logs:\n got %s\nwant %s", got, want)
+	}
+	if got, want := run("",
+		`console.log("[" + document.domain + "]", try_(function() { document.domain = "example.com"; }));`),
+		"log: [] SecurityError"; got != want {
+		t.Errorf("about:blank logs = %q, want %q", got, want)
+	}
+	if got, want := run("http://127.0.0.1:8080/",
+		`console.log(document.domain, try_(function() { document.domain = "127.0.0.1"; }));`),
+		"log: 127.0.0.1 SecurityError"; got != want {
+		t.Errorf("IP host logs = %q, want %q", got, want)
+	}
+}

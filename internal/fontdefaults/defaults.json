@@ -6,7 +6,7 @@
         "default": ["Yu Gothic", "Meiryo", "MS PGothic"],
         "sans-serif": ["Yu Gothic", "Meiryo", "MS PGothic"],
         "serif": ["Yu Mincho", "MS PMincho", "MS Mincho"],
-        "monospace": ["MS Gothic", "ＭＳ ゴシック", "BIZ UDGothic", "Courier New"]
+        "monospace": ["MS Gothic", "ＭＳ ゴシック", "BIZ UDGothic", "BIZ UDゴシック", "MS UI Gothic"]
       },
       "zh-Hans": {
         "default": ["Microsoft YaHei", "SimSun"],
@@ -30,13 +30,13 @@
         "default": ["Arial", "Segoe UI"],
         "sans-serif": ["Arial", "Segoe UI"],
         "serif": ["Times New Roman"],
-        "monospace": ["Courier New", "Consolas", "Lucida Console"]
+        "monospace": ["Courier New", "Consolas", "Lucida Console", "Courier"]
       },
       "*": {
         "default": ["Arial", "Segoe UI"],
         "sans-serif": ["Arial", "Segoe UI"],
         "serif": ["Times New Roman"],
-        "monospace": ["Courier New", "Consolas", "Lucida Console"]
+        "monospace": ["Courier New", "Consolas", "Lucida Console", "Courier"]
       }
     },
     "darwin": {
@@ -44,7 +44,7 @@
         "default": ["Hiragino Sans", "Hiragino Kaku Gothic ProN"],
         "sans-serif": ["Hiragino Sans", "Hiragino Kaku Gothic ProN"],
         "serif": ["Hiragino Mincho ProN"],
-        "monospace": ["Osaka-Mono", "Osaka-等幅", "Menlo"]
+        "monospace": ["Osaka-Mono", "Osaka-等幅", "Osaka－等幅", "Osaka", "Noto Sans Mono CJK JP", "Hiragino Kaku Gothic ProN", "Hiragino Kaku Gothic Pro"]
       },
       "zh-Hans": {
         "default": ["PingFang SC", "Heiti SC"],
@@ -68,13 +68,13 @@
         "default": ["Helvetica"],
         "sans-serif": ["Helvetica"],
         "serif": ["Times"],
-        "monospace": ["Courier", "Menlo", "Monaco"]
+        "monospace": ["Courier", "Menlo", "Monaco", "Courier New"]
       },
       "*": {
         "default": ["Helvetica"],
         "sans-serif": ["Helvetica"],
         "serif": ["Times"],
-        "monospace": ["Courier", "Menlo", "Monaco"]
+        "monospace": ["Courier", "Menlo", "Monaco", "Courier New"]
       }
     },
     "linux": {
@@ -82,7 +82,7 @@
         "default": ["Noto Sans CJK JP", "IPAexGothic", "IPAGothic", "TakaoGothic"],
         "sans-serif": ["Noto Sans CJK JP", "IPAexGothic", "IPAGothic", "TakaoGothic"],
         "serif": ["Noto Serif CJK JP", "IPAexMincho", "IPAMincho"],
-        "monospace": ["Noto Sans Mono CJK JP", "IPAGothic", "VL Gothic"]
+        "monospace": ["Noto Sans Mono CJK JP", "IPAMona PGothic", "IPAMona Gothic", "IPA Mona PGothic", "Takao Gothic", "VL Gothic", "BIZ UDGothic", "MS Gothic", "Osaka-Mono"]
       },
       "zh-Hans": {
         "default": ["Noto Sans CJK SC", "WenQuanYi Zen Hei"],
@@ -106,13 +106,13 @@
         "default": ["DejaVu Sans", "Liberation Sans", "Noto Sans"],
         "sans-serif": ["DejaVu Sans", "Liberation Sans", "Noto Sans"],
         "serif": ["DejaVu Serif", "Liberation Serif", "Noto Serif"],
-        "monospace": ["DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono"]
+        "monospace": ["DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", "Ubuntu Mono", "Courier New", "Courier"]
       },
       "*": {
         "default": ["DejaVu Sans", "Liberation Sans", "Noto Sans"],
         "sans-serif": ["DejaVu Sans", "Liberation Sans", "Noto Sans"],
         "serif": ["DejaVu Serif", "Liberation Serif", "Noto Serif"],
-        "monospace": ["DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono"]
+        "monospace": ["DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", "Ubuntu Mono", "Courier New", "Courier"]
       }
     },
     "*": {

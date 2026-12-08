@@ -15,6 +15,7 @@ type perfEntry struct {
 	entryType string
 	startTime float64
 	duration  float64
+	detail    sobek.Value // measure detail (nil for marks)
 }
 
 // installPerformance exposes the read-only performance object on the global
@@ -35,6 +36,13 @@ func (s *sobekSession) installPerformance() {
 		o.Set("entryType", e.entryType)
 		o.Set("startTime", e.startTime)
 		o.Set("duration", e.duration)
+		if e.entryType == "measure" {
+			if e.detail != nil {
+				o.Set("detail", e.detail)
+			} else {
+				o.Set("detail", sobek.Null())
+			}
+		}
 		o.Set("toJSON", func() *sobek.Object {
 			j := vm.NewObject()
 			j.Set("name", e.name)
@@ -108,6 +116,13 @@ func (s *sobekSession) installPerformance() {
 			if sobek.IsNumber(v) {
 				return v.ToFloat()
 			}
+			// A PerformanceMark (or any object carrying a numeric
+			// startTime) resolves to that timestamp (Issue #566).
+			if o, ok := v.(*sobek.Object); ok {
+				if st := o.Get("startTime"); st != nil && sobek.IsNumber(st) {
+					return st.ToFloat()
+				}
+			}
 			markName := v.String()
 			if t, ok := findMarkTime(markName); ok {
 				return t
@@ -115,13 +130,51 @@ func (s *sobekSession) installPerformance() {
 			panic(vm.NewTypeError(fmt.Sprintf("SyntaxError: mark %q does not exist", markName)))
 		}
 
+		// The options form measure(name, {start, end, duration,
+		// detail}): per the User Timing spec an object second
+		// argument is always the options dictionary (Issue #566).
+		optionsForm := false
+		var detailVal sobek.Value
 		if len(call.Arguments) >= 2 && !sobek.IsUndefined(call.Argument(1)) && !sobek.IsNull(call.Argument(1)) {
-			start = resolvePoint(call.Argument(1))
+			if opts, ok := call.Argument(1).(*sobek.Object); ok {
+				optionsForm = true
+				var duration float64
+				var hasStart, hasDuration, hasEnd bool
+				if d := opts.Get("duration"); d != nil && !sobek.IsUndefined(d) && !sobek.IsNull(d) {
+					duration, hasDuration = d.ToFloat(), true
+				}
+				if sv := opts.Get("start"); sv != nil && !sobek.IsUndefined(sv) && !sobek.IsNull(sv) {
+					start, hasStart = resolvePoint(sv), true
+				}
+				if ev := opts.Get("end"); ev != nil && !sobek.IsUndefined(ev) && !sobek.IsNull(ev) {
+					end, hasEnd = resolvePoint(ev), true
+				}
+				if dv := opts.Get("detail"); dv != nil && !sobek.IsUndefined(dv) {
+					detailVal = dv
+				}
+				switch {
+				case hasStart && hasEnd && hasDuration:
+					panic(vm.NewTypeError("performance.measure: start, end and duration cannot all be given"))
+				case hasEnd && hasDuration && !hasStart:
+					start = end - duration
+				case hasDuration && !hasStart && !hasEnd:
+					panic(vm.NewTypeError("performance.measure: duration requires a start or an end"))
+				case hasDuration && !hasEnd:
+					end = start + duration
+				case !hasEnd:
+					end = nowMs()
+				}
+			} else {
+				start = resolvePoint(call.Argument(1))
+			}
 		}
 		if len(call.Arguments) >= 3 && !sobek.IsUndefined(call.Argument(2)) && !sobek.IsNull(call.Argument(2)) {
+			if optionsForm {
+				panic(vm.NewTypeError("performance.measure: an end mark cannot be combined with options"))
+			}
 			end = resolvePoint(call.Argument(2))
 		}
-		e := perfEntry{name: name, entryType: "measure", startTime: start, duration: end - start}
+		e := perfEntry{name: name, entryType: "measure", startTime: start, duration: end - start, detail: detailVal}
 		entries = append(entries, e)
 		return toEntryObj(e)
 	})

@@ -365,3 +365,45 @@ p.removeChild(held);
 		t.Errorf("post-delivery transient records = %q, want only the removal %q", got, "childList")
 	}
 }
+
+// Element.toggleAttribute (Issue #500): toggle, force (including an
+// explicit undefined), lowercase names and attribute mutation records.
+func TestToggleAttribute(t *testing.T) {
+	ts := newTestSession(t, mutationDoc)
+	ts.run([]Script{{Name: "s", Source: `
+var seen = [];
+var ob = new MutationObserver(function(records) {
+  records.forEach(function(r) { seen.push(r.type + ":" + r.attributeName); });
+});
+var el = document.getElementById("kid");
+ob.observe(el, { attributes: true });
+`}})
+	ts.waitJob(t)
+	got := evalMutation(t, ts, `
+var out = [];
+out.push(el.toggleAttribute("hidden"));
+out.push(JSON.stringify(el.getAttribute("hidden")));
+out.push(el.toggleAttribute("hidden"));
+out.push(el.hasAttribute("hidden"));
+out.push(el.toggleAttribute("hidden", true));
+out.push(el.toggleAttribute("hidden", true));
+out.push(el.toggleAttribute("hidden", false));
+out.push(el.toggleAttribute("hidden", false));
+out.push(el.toggleAttribute("hidden", undefined));
+out.push(el.toggleAttribute("hidden", undefined));
+out.push(el.toggleAttribute("DATA-X"));
+out.push(el.hasAttribute("data-x"));
+out.push(el.toggleAttribute("hidden", 1));
+out.push(el.toggleAttribute("hidden", 0));
+out.push(el.toggleAttribute("hidden", null));
+out.join(",")`)
+	want := `true,"",false,false,true,true,false,false,true,false,true,true,true,false,false`
+	if got != want {
+		t.Errorf("toggleAttribute results:\n got %q\nwant %q", got, want)
+	}
+	got = evalMutation(t, ts, `seen.join(",")`)
+	want = "attributes:hidden,attributes:hidden,attributes:hidden,attributes:hidden,attributes:hidden,attributes:hidden,attributes:data-x,attributes:hidden,attributes:hidden"
+	if got != want {
+		t.Errorf("mutation records:\n got %q\nwant %q", got, want)
+	}
+}

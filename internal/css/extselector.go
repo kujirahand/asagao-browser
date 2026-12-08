@@ -322,7 +322,7 @@ func parseExtCompound(s string) (extCompound, bool) {
 			} else {
 				switch name {
 				case "first-child", "last-child", "only-child", "root", "scope",
-					"first-of-type", "last-of-type", "only-of-type", "empty", "checked":
+					"first-of-type", "last-of-type", "only-of-type", "empty", "checked", "defined":
 				case "before", "after", "first-line", "first-letter":
 					// Legacy single-colon pseudo-elements.
 					if j != len(s) {
@@ -542,7 +542,7 @@ func elementIndex(n *dom.Node, ofType bool) (idx, count int) {
 	}
 	idx = -1
 	for _, c := range n.Parent.Children {
-		if c.IsText() || ofType && c.Tag != n.Tag {
+		if notElem(c) || ofType && c.Tag != n.Tag {
 			continue
 		}
 		if c == n {
@@ -651,7 +651,7 @@ func optionDisabledCSS(o *dom.Node) bool {
 	return false
 }
 
-func (p pseudoSel) matches(n, scope *dom.Node) bool {
+func (p pseudoSel) matches(n, scope *dom.Node, def definedFn) bool {
 	switch p.name {
 	case "root":
 		return n.Parent == nil
@@ -668,29 +668,42 @@ func (p pseudoSel) matches(n, scope *dom.Node) bool {
 		return i == 0 && count == 1
 	case "nth-child", "nth-of-type":
 		if len(p.of) > 0 {
-			return p.nthOf(n, scope)
+			return p.nthOf(n, scope, def)
 		}
 		i, _ := elementIndex(n, p.name == "nth-of-type")
 		return matchesNth(i+1, p.a, p.b)
 	case "nth-last-child", "nth-last-of-type":
 		if len(p.of) > 0 {
-			return p.nthOf(n, scope)
+			return p.nthOf(n, scope, def)
 		}
 		i, count := elementIndex(n, p.name == "nth-last-of-type")
 		return i >= 0 && matchesNth(count-i, p.a, p.b)
 	case "is", "where":
-		return matchesAny(p.sels, n, scope)
+		return matchesAny(p.sels, n, scope, def)
 	case "has":
 		for _, rs := range p.rel {
-			if hasRelated(n, rs, scope) {
+			if hasRelated(n, rs, scope, def) {
 				return true
 			}
 		}
 		return false
 	case "checked":
 		return isChecked(n)
+	case "defined":
+		// Approximation: an element is defined unless its tag contains a
+		// hyphen (a custom element name) and the registry does not know
+		// it. Customized built-ins (is=) and reserved names such as
+		// annotation-xml are not considered. Without a checker, every
+		// hyphenated tag counts as undefined.
+		if !strings.Contains(n.Tag, "-") {
+			return true
+		}
+		return def != nil && def(n.Tag)
 	case "empty":
 		for _, c := range n.Children {
+			if c.IsComment() {
+				continue
+			}
 			if !c.IsText() || strings.Trim(c.Text, " \t\n\r\f") != "" {
 				return false
 			}
@@ -698,7 +711,7 @@ func (p pseudoSel) matches(n, scope *dom.Node) bool {
 		return true
 	case "not":
 		for _, a := range p.not {
-			if a.matches(n, scope) {
+			if a.matches(n, scope, def) {
 				return false
 			}
 		}
@@ -780,9 +793,9 @@ func splitNthOf(args string) (an, of string) {
 	return args, ""
 }
 
-func matchesAny(sels []extSelector, n, scope *dom.Node) bool {
+func matchesAny(sels []extSelector, n, scope *dom.Node, def definedFn) bool {
 	for _, s := range sels {
-		if s.matchesScoped(n, scope) {
+		if s.matchesScoped(n, scope, def) {
 			return true
 		}
 	}
@@ -791,8 +804,8 @@ func matchesAny(sels []extSelector, n, scope *dom.Node) bool {
 
 // nthOf matches :nth-child(an+b of S) and :nth-last-child(an+b of S): n
 // must itself match S, and is counted among the siblings that match S.
-func (p pseudoSel) nthOf(n, scope *dom.Node) bool {
-	if !matchesAny(p.of, n, scope) {
+func (p pseudoSel) nthOf(n, scope *dom.Node, def definedFn) bool {
+	if !matchesAny(p.of, n, scope, def) {
 		return false
 	}
 	if n.Parent == nil {
@@ -800,7 +813,7 @@ func (p pseudoSel) nthOf(n, scope *dom.Node) bool {
 	}
 	found, count := -1, 0
 	for _, c := range n.Parent.Children {
-		if c.IsText() || !matchesAny(p.of, c, scope) {
+		if notElem(c) || !matchesAny(p.of, c, scope, def) {
 			continue
 		}
 		if c == n {
@@ -823,7 +836,7 @@ func related(n *dom.Node, comb byte) []*dom.Node {
 	switch comb {
 	case '>':
 		for _, c := range n.Children {
-			if !c.IsText() {
+			if !notElem(c) {
 				out = append(out, c)
 			}
 		}
@@ -837,7 +850,7 @@ func related(n *dom.Node, comb byte) []*dom.Node {
 				after = true
 				continue
 			}
-			if !after || c.IsText() {
+			if !after || notElem(c) {
 				continue
 			}
 			out = append(out, c)
@@ -849,7 +862,7 @@ func related(n *dom.Node, comb byte) []*dom.Node {
 		var walk func(p *dom.Node)
 		walk = func(p *dom.Node) {
 			for _, c := range p.Children {
-				if c.IsText() {
+				if notElem(c) {
 					continue
 				}
 				out = append(out, c)
@@ -863,12 +876,12 @@ func related(n *dom.Node, comb byte) []*dom.Node {
 
 // hasRelated reports whether some element related to n by rs.comb matches
 // the relative selector, reading its compounds left to right from there.
-func hasRelated(n *dom.Node, rs relSel, scope *dom.Node) bool {
+func hasRelated(n *dom.Node, rs relSel, scope *dom.Node, def definedFn) bool {
 	if len(rs.sel.parts) == 0 {
 		return false
 	}
 	for _, cand := range related(n, rs.comb) {
-		if rs.sel.parts[0].matches(cand, scope) && matchForward(rs.sel, 0, cand, scope) {
+		if rs.sel.parts[0].matches(cand, scope, def) && matchForward(rs.sel, 0, cand, scope, def) {
 			return true
 		}
 	}
@@ -877,20 +890,20 @@ func hasRelated(n *dom.Node, rs relSel, scope *dom.Node) bool {
 
 // matchForward continues a relative selector from the element cur that
 // matched sel.parts[i].
-func matchForward(sel extSelector, i int, cur, scope *dom.Node) bool {
+func matchForward(sel extSelector, i int, cur, scope *dom.Node, def definedFn) bool {
 	if i == len(sel.parts)-1 {
 		return true
 	}
 	for _, cand := range related(cur, sel.combs[i+1]) {
-		if sel.parts[i+1].matches(cand, scope) && matchForward(sel, i+1, cand, scope) {
+		if sel.parts[i+1].matches(cand, scope, def) && matchForward(sel, i+1, cand, scope, def) {
 			return true
 		}
 	}
 	return false
 }
 
-func (c extCompound) matches(n, scope *dom.Node) bool {
-	if n.IsText() || c.pseudoElem != "" {
+func (c extCompound) matches(n, scope *dom.Node, def definedFn) bool {
+	if notElem(n) || c.pseudoElem != "" {
 		return false
 	}
 	if c.tag != "" && c.tag != "*" && c.tag != n.Tag {
@@ -920,7 +933,7 @@ func (c extCompound) matches(n, scope *dom.Node) bool {
 		}
 	}
 	for _, p := range c.pseudos {
-		if !p.matches(n, scope) {
+		if !p.matches(n, scope, def) {
 			return false
 		}
 	}
@@ -928,14 +941,22 @@ func (c extCompound) matches(n, scope *dom.Node) bool {
 }
 
 func (s extSelector) matches(n *dom.Node) bool {
-	return s.matchesScoped(n, nil)
+	return s.matchesScoped(n, nil, nil)
 }
 
-func (s extSelector) matchesScoped(n, scope *dom.Node) bool {
-	if s.never || len(s.parts) == 0 {
+// matchesDefined is matches with a :defined checker (Issue #571).
+func (s extSelector) matchesDefined(n *dom.Node, def definedFn) bool {
+	return s.matchesScoped(n, nil, def)
+}
+
+// notElem reports whether n is a text or comment node, i.e. not an element.
+func notElem(n *dom.Node) bool { return n.IsText() || n.IsComment() }
+
+func (s extSelector) matchesScoped(n, scope *dom.Node, def definedFn) bool {
+	if s.never || len(s.parts) == 0 || n.IsComment() {
 		return false
 	}
-	return s.matchAt(len(s.parts)-1, n, scope)
+	return s.matchAt(len(s.parts)-1, n, scope, def)
 }
 
 // maxSpecificity returns the most specific of the selectors, as :is() and
@@ -1012,8 +1033,8 @@ func (c extCompound) specificity() (int, int, int) {
 	return a, b, e
 }
 
-func (s extSelector) matchAt(i int, n, scope *dom.Node) bool {
-	if !s.parts[i].matches(n, scope) {
+func (s extSelector) matchAt(i int, n, scope *dom.Node, def definedFn) bool {
+	if !s.parts[i].matches(n, scope, def) {
 		return false
 	}
 	if i == 0 {
@@ -1021,7 +1042,7 @@ func (s extSelector) matchAt(i int, n, scope *dom.Node) bool {
 	}
 	switch s.combs[i] {
 	case '>':
-		return n.Parent != nil && s.matchAt(i-1, n.Parent, scope)
+		return n.Parent != nil && s.matchAt(i-1, n.Parent, scope, def)
 	case '+', '~':
 		if n.Parent == nil {
 			return false
@@ -1031,22 +1052,22 @@ func (s extSelector) matchAt(i int, n, scope *dom.Node) bool {
 			if c == n {
 				break
 			}
-			if !c.IsText() {
+			if !notElem(c) {
 				prev = append(prev, c)
 			}
 		}
 		if s.combs[i] == '+' {
-			return len(prev) > 0 && s.matchAt(i-1, prev[len(prev)-1], scope)
+			return len(prev) > 0 && s.matchAt(i-1, prev[len(prev)-1], scope, def)
 		}
 		for _, p := range prev {
-			if s.matchAt(i-1, p, scope) {
+			if s.matchAt(i-1, p, scope, def) {
 				return true
 			}
 		}
 		return false
 	default:
 		for a := n.Parent; a != nil; a = a.Parent {
-			if s.matchAt(i-1, a, scope) {
+			if s.matchAt(i-1, a, scope, def) {
 				return true
 			}
 		}

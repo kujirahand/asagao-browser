@@ -37,3 +37,23 @@ func TestLocationParts(t *testing.T) {
 		}
 	}
 }
+
+func TestValidDocumentDomain(t *testing.T) {
+	for _, c := range []struct {
+		host, value string
+		want        bool
+	}{
+		{"sub.example.co.jp", "example.co.jp", true},
+		{"sub.example.co.jp", "SUB.example.co.jp", true},
+		{"sub.example.co.jp", "other.jp", false},
+		{"sub.example.co.jp", "ample.co.jp", false},
+		{"sub.example.co.jp", "", false},
+		{"127.0.0.1", "127.0.0.1", false},
+		{"sub.127.0.0.1", "127.0.0.1", false},
+		{"::1", "::1", false},
+	} {
+		if got := validDocumentDomain(c.host, c.value); got != c.want {
+			t.Errorf("validDocumentDomain(%q, %q) = %v, want %v", c.host, c.value, got, c.want)
+		}
+	}
+}

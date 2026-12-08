@@ -17,7 +17,7 @@
 | タグ | 現状・未対応内容 |
 |---|---|
 | `<base>` | `href` はブラウザで有効（サブリソース・リンク・フォーム送信先がそれを基準に解決される。ローカルファイルでは、サブリソースはファイル自身のディレクトリかその内側のディレクトリを指す場合だけ追随する（シンボリックリンクは解決先の実体パスで判定し、自動読み込みで文書のファイル読み取り範囲を親や兄弟のツリーへ広げないため）。リンクとフォーム送信先はどこを指しても追随し、スクリプトの URL 解決も URL として追随する）。`target` は適用される: リンクの `target`、フォームの `target`／ボタンの `formtarget` が `<base target>` より優先され、`_self`・`_parent`・`_top` は現在のタブで開き（フレームはない）、`_blank` と名前付きターゲットは新規タブで開く（名前付きターゲットは再利用せず、毎回新しいタブを開く）。スクリプトの URL 解決（fetch、`XMLHttpRequest`、動的スクリプト、`EventSource`、`WebSocket`、Cache API、`location`、`history`）は文書の基準 URL を使い、`<base>` 要素への後からの編集にも追随する。ライブラリ変換では相対パスは引き続き `BaseDir` 基準。 |
-| `<link>`（`rel="stylesheet"` 以外） | `icon`、`preload`、`preconnect`、`canonical`、`alternate` 等は無視される。 |
+| `<link>`（`rel="stylesheet"` 以外） | `icon`、`preload`、`preconnect`、`canonical`、`alternate` 等は無視される（スクリプトが挿入した `<link>` については下の JavaScript API の制限を参照）。 |
 | `<meta>` | `viewport`、OGP 等は未対応。`http-equiv="refresh"` は GUI ブラウザで元の HTML にある指定にのみ対応。HTTP の `Refresh` ヘッダーと動的に追加した指定は未対応。 |
 
 ### セクション・見出しグループ
@@ -45,7 +45,7 @@
 
 | タグ | 現状・未対応内容 |
 |---|---|
-| `<svg>` | インライン `<svg>` は SVG 画像のラスタライザでインライン画像として描画する（プレゼンテーション属性の `currentColor` は計算済みの文字色を使う）。SVG の CSS（`<style>` や図形の `style` 属性）、`<text>`、フィルタ、マスク、アニメーションは未対応。 |
+| `<svg>` | インライン `<svg>` は SVG 画像のラスタライザでインライン画像として描画する（プレゼンテーション属性の `currentColor` は計算済みの文字色を使う）。SVG の CSS（`<style>` や図形の `style` 属性）、フィルタ、マスク、アニメーションは未対応。`<text>`（`<tspan>` を含む）と `data:` URI の `<image>` は重ね描きの段階で基本的なスタイル（フォントのファミリー・サイズ・太さ・スタイル、`fill`、`text-anchor`、`textLength`、下線、`preserveAspectRatio`）に限って描画する。`transform` を持つ要素と外部参照の `<image>` は描画しない。 |
 | `<math>` | MathML の数式レイアウトは未対応。 |
 | `<canvas>` | 領域を確保し、スクリプトが Canvas 2D API で描いた内容を表示する（段階 1・2。リファレンス参照）。WebGL などほかのコンテキストは未対応で、`getContext` は `null` を返す。 |
 | `<picture>`, `<source>` | レスポンシブ画像・メディアソースの選択は未対応。 |
@@ -72,7 +72,7 @@
 |---|---|
 | `<slot>` | Shadow DOM の投影は未対応。要素のフォールバックの子要素はその場で描画される。 |
 | `<dialog>`（モーダル機能） | `show()` / `showModal()` / `close()` と `open` プロパティは対応。状態エラー（開いている dialog への `showModal()` と、モーダルな dialog への `show()` は `InvalidStateError`）も含む。モーダル配置と `::backdrop` は未対応で、開いた dialog は通常のブロックボックスとして配置される。 |
-| `<template>`（JS API） | UA で `display: none` になるが、`template.content`（`DocumentFragment`）は未実装。 |
+| `<template>`（JS API） | UA で `display: none` になる。`template.content`（`DocumentFragment`）に対応しており、パースした内容はツリー外のフラグメントへ移され、`innerHTML` もそれを読み書きする。`cloneNode(true)` は内容も複製し、浅い複製の内容は空になる。 |
 | `<script type="module">` | モジュールスクリプトは通常のスクリプトの後に、本物の ES モジュールとして実行されます。静的 `import` / `export`、トップレベル await、動的 `import()` が使えます。インポートされたモジュールは http/https で取得し（1 件あたり 8 MiB まで）、インポート元モジュールの URL を基準に解決します。裸の指定子はページの `<script type="importmap">` で解決します（`imports` のみ対応。`scopes` は無視し、最初の有効なインポートマップだけを使います）。それ以外のスキーム（`file:`、`data:`）はインポートできず、インポートは並列に先読みせず同期的に取得します。 |
 
 ---
@@ -162,7 +162,7 @@
 
 ## 3. 未実装の JavaScript オブジェクト・Web API
 
-JavaScript は `-tags asagao_js` ビルド時に `sobek` 上で動作します（通常ビルドでは JS 自体が無効）。現在、`window` / `document`（`document.cookie` を含む）/ `Node` / `Element` / `HTMLElement` / `HTML*Element`（`instanceof` 用のプロトタイプ群）/ `console` / `screen` / `location`（`assign` / `replace` / `href` 代入 / `reload` による遷移を含む。遷移はホストへ通知される）/ `history` / `navigator`（基本情報のみ）/ `performance` / `localStorage` / `sessionStorage` / `cookieStore` / `caches`（インメモリ、`add` と `addAll` は同一オリジンの HTTP(S) に限定）/ `indexedDB`（Windows、macOS、Linux、および対応する BSD では HTTP(S) のデータをプロファイル・オリジン別にディスク保存。データベースごとに最大 32 MiB。それ以外のセッションではメモリに保存）/ `XMLHttpRequest` / `fetch` / `Headers` / `Request` / `Response` / `FormData` / `AbortController` / `AbortSignal` / `EventSource`（HTTP(S)、自動再接続あり）/ `TextEncoder` / `TextDecoder` / `Blob` / `File` / `FileReader` / `ReadableStream` / `WritableStream` / `TransformStream` / `ByteLengthQueuingStrategy` / `CountQueuingStrategy` / `atob` / `btoa` / `structuredClone` / `crypto`（一部）/ `URL` / `URLSearchParams`（順序保持。`get` / `getAll` / `has` / `append` / `set` / `delete` / `keys` / `values` / `entries` / `forEach` / `toString`）/ タイマー（`setTimeout` / `setInterval`）/ スケジューリング関数（`queueMicrotask`, `requestAnimationFrame` / `cancelAnimationFrame`, `requestIdleCallback` / `cancelIdleCallback`）が実装されています。
+JavaScript は `-tags asagao_js` ビルド時に `sobek` 上で動作します（通常ビルドでは JS 自体が無効）。現在、`window` / `document`（`document.cookie` を含む）/ `Node` / `Element` / `HTMLElement` / `HTML*Element`（`instanceof` 用のプロトタイプ群）/ `console`（`log` / `info` / `warn` / `error` / `debug` / `assert` / `count` / `countReset` / `time` / `timeLog` / `timeEnd` に加え、近似として `trace` はスタックを出さず、`dir` / `dirxml` / `table` は構造表示をせず引数を平坦に出力し、`group` / `groupCollapsed` はインデントせず、`groupEnd` / `clear` / `profile` / `profileEnd` は何もしない）/ `screen` / `location`（`assign` / `replace` / `href` 代入 / `reload` による遷移を含む。遷移はホストへ通知される）/ `history` / `navigator`（基本情報のみ）/ `performance` / `localStorage` / `sessionStorage` / `cookieStore` / `caches`（インメモリ、`add` と `addAll` は同一オリジンの HTTP(S) に限定）/ `indexedDB`（Windows、macOS、Linux、および対応する BSD では HTTP(S) のデータをプロファイル・オリジン別にディスク保存。データベースごとに最大 32 MiB。それ以外のセッションではメモリに保存）/ `XMLHttpRequest` / `fetch` / `Headers` / `Request` / `Response` / `FormData` / `AbortController` / `AbortSignal` / `EventSource`（HTTP(S)、自動再接続あり）/ `TextEncoder` / `TextDecoder` / `Blob` / `File` / `FileReader` / `ReadableStream` / `WritableStream` / `TransformStream` / `ByteLengthQueuingStrategy` / `CountQueuingStrategy` / `atob` / `btoa` / `structuredClone` / `crypto`（一部）/ `URL` / `URLSearchParams`（順序保持。`get` / `getAll` / `has` / `append` / `set` / `delete` / `keys` / `values` / `entries` / `forEach` / `toString`）/ タイマー（`setTimeout` / `setInterval`）/ スケジューリング関数（`queueMicrotask`, `requestAnimationFrame` / `cancelAnimationFrame`, `requestIdleCallback` / `cancelIdleCallback`）が実装されています。
 
 スクリプトの Cookie API では、スクリプトから書き込んだ Cookie を参照できます。HTTP の Cookie ジャーが設定されていれば、書き込みはジャーにも反映されます。サーバーが設定した Cookie は HTTP のジャーで管理されます。
 
@@ -192,10 +192,10 @@ JavaScript は `-tags asagao_js` ビルド時に `sobek` 上で動作します�
 | `DOMParser`, `XMLSerializer` | HTML / XML 文字列のパース・シリアライズ API は未実装。 |
 | `Range`, `Selection`, `TreeWalker`, `NodeIterator`, `XPathEvaluator` | `document.createRange()` は `selectNodeContents()` と `collapse()` に対応します。`getSelection()` はスクリプトで作った範囲を一件保持し、ポインターによる選択とは独立しています。範囲の座標取得・DOM 変更への追従、ツリー走査、XPath は未対応です。 |
 | `PerformanceObserver`, `ReportingObserver` | これらの Observer API は未実装（`MutationObserver` は実装済み: `childList` / `attributes` / `characterData` に対する `observe` / `disconnect` / `takeRecords`、`subtree` / `attributeFilter` / `oldValue` 系オプションに対応し、マイクロタスクのチェックポイントでまとめて配送する。`IntersectionObserver` も実装済み: `root` / `rootMargin` / `threshold` 付きの `observe` / `unobserve` / `disconnect` / `takeRecords` に対応し、ビューアではレイアウト形状から計算して DOM 変更後とビューポート変更時に再評価する。形状のないヘッドレス描画では、接続された要素は完全に見えているものとして報告する。`ResizeObserver` も実装済み（Issue #492）: `observe` / `unobserve` / `disconnect` / `takeRecords` に対応し、エントリはレイアウト形状から計算した `contentRect` / `borderBoxSize` / `contentBoxSize` を持ち、`observe()` の後と DOM 変更後・ビューポート変更時に再評価して配送する。形状のないヘッドレス描画では対象は 0×0 として報告する）。 |
-| `ShadowRoot` | Shadow DOM（`attachShadow()`、`shadowRoot`、`<slot>`）は未実装。 |
+| `ShadowRoot` | 最小実装のみ: `attachShadow()`（open/closed）、`shadowRoot`、`attachInternals().shadowRoot`、`ShadowRoot.host` は存在し、呼んでも落ちない。シャドウ内の内容は描画されず（light DOM は従来どおり表示）、`<slot>` の投影も未実装。最小実装のためブラウザより緩く、`attachShadow()` はどの要素でも受け付け（有効なシャドウホスト以外でも例外にしない）、`attachInternals()` もどの要素でも呼べて再呼び出しでは同じオブジェクトを返す。 |
 | `CustomElementRegistry`（`customElements`） | 自律的カスタム要素について、制限付きで実装済み: `define()` / `get()` / `getName()` / `whenDefined()` / `upgrade()`、`class X extends HTMLElement`、`connectedCallback` / `disconnectedCallback` / `attributeChangedCallback`（`static observedAttributes`）のライフサイクルに対応する。要素は、`define()`（文書内にすでにある要素）、`document.createElement()`、`cloneNode()`、文書への挿入時にアップグレードされる。制限: カスタマイズ組み込み要素（`is=`、`{extends}`）は未対応で、`options.extends` は無視する。Shadow DOM、`ElementInternals` / `formAssociated`、`adoptedCallback` は未実装。エラーは `DOMException` ではなく、名前が `SyntaxError` / `NotSupportedError` の `Error` オブジェクト。コールバックはリアクションキューではなく、きっかけとなった変更から同期的に呼ぶ。属性を現在と同じ値に設定した場合は `attributeChangedCallback` を呼ばない。切り離されたツリー内の要素は、`createElement()`、`cloneNode()`、`customElements.upgrade()` でのみアップグレードされる。要素ラッパ自身のプロパティ（`id` / `value` / `onclick` など）が、クラス側で定義した同名のアクセサやメソッドより優先され、クラス側の定義が隠れる場合がある。アップグレード時の `attributeChangedCallback` は、既存の監視属性を属性名の順（ソース順ではない）に呼ぶ。 |
-| `DOMException`, `DOMRect`, `DOMRectReadOnly`, `DOMPoint` | コンストラクタは未実装（`getBoundingClientRect()` は素のオブジェクトを返す。ブロック要素・フォーム部品・画像では実際の値を持ち、インライン要素・表・iframe などそのほかの要素では全フィールドが `0`）。 |
-| `CSS`, `CSSStyleSheet`, `CSSRule`, `CSSStyleRule`, `CSSStyleDeclaration`, `MediaQueryList` | CSSOM コンストラクタおよび `window.getComputedStyle()` は未実装。`window.matchMedia()` は実装済み（配色はライトのみ。ビューポートが変わると `change` イベントが発火する）。ただし `MediaQueryListEvent` コンストラクタはなく、`media` は正規化されたシリアライズではなく渡されたクエリをそのまま返す。 |
+| `DOMException`, `DOMRect`, `DOMRectReadOnly`, `DOMPoint` | コンストラクタは未実装（`getBoundingClientRect()` は素のオブジェクトを返す。ブロック要素・表・フォーム部品・画像・インライン要素（Issue #529）では実際の値を持ち、iframe などそのほかの要素では全フィールドが `0`。インライン要素の矩形は行ごとの断片の和集合で、内容の水平範囲に左右の padding・border を加え、垂直方向はその要素自身のフォントの content area（`line-height` ではない）に上下の padding・border を加えたもの。エンジンはインラインの padding・border の分の領域を確保しないため、これらの矩形は隣のテキストと重なることがある。空の `<span>` のように内容のないインライン要素には矩形がなく `0` を返す）。 |
+| `CSS`, `CSSStyleSheet`, `CSSRule`, `CSSStyleRule`, `CSSStyleDeclaration`, `MediaQueryList` | `CSSStyleSheet` コンストラクタは実装済み（Issue #570。`new CSSStyleSheet({ media, disabled })`、`replaceSync()` / `replace()`、`document.adoptedStyleSheets` は素の配列として保持する）。ただし adopted style sheets はレイアウトには反映されない。その他の CSSOM コンストラクタは未実装。`window.getComputedStyle()` は実装済み（Issue #525）で、エンジン自身のカスケード結果から読み取り専用の宣言オブジェクトを返す。制限は次のとおり。`pseudoElt` 引数は受け取るが無視する（`::before` / `::after` ではなく要素自身のスタイルを返す）。`width` と `height` はレイアウト済みジオメトリがある場合のみ実寸になり、なければ指定値ベース（未指定は `auto`）で、パーセントはピクセルではなく `50%` のようなパーセント表記のまま返すことがある。対応プロパティ一覧にないプロパティは `getPropertyValue()` では空文字列を返す（未知の名前を直接読むと `undefined`）。書き込み（`setProperty()`、`removeProperty()`、代入）は例外を投げず無視される。文書に接続されていない要素（未挿入・除去済み）については初期値が返る。第1引数が要素でないと `TypeError` を投げる。`window.matchMedia()` は実装済み（配色はライトのみ。ビューポートが変わると `change` イベントが発火する）。ただし `MediaQueryListEvent` コンストラクタはなく、`media` は正規化されたシリアライズではなく渡されたクエリをそのまま返す。 |
 
 ### ナビゲーション・履歴・ウィンドウ・スケジューリング
 
@@ -254,19 +254,22 @@ JavaScript は `-tags asagao_js` ビルド時に `sobek` 上で動作します�
 
 | オブジェクト | 現状・未対応内容 |
 |---|---|
-| `Intl`（`Intl.DateTimeFormat`, `Intl.NumberFormat`, `Intl.Collator`, `Intl.PluralRules`, `Intl.RelativeTimeFormat`, `Intl.Segmenter` 等） | ECMAScript 国際化 API（ECMA-402）は未実装。 |
+| `Intl`（`DateTimeFormat`, `NumberFormat`, `RelativeTimeFormat`, `PluralRules`, `ListFormat`, `DisplayNames`, `Collator`, `getCanonicalLocales`） | en/ja サブセットとして実装済み（Issue #590）。ロケールデータは英語と日本語のみで、他の妥当なロケールはセッションの既定ロケールへ倒し、`supportedLocalesOf` は対応集合のみを返す。未実装: `Intl.Segmenter`、`Intl.Locale`、`Intl.DurationFormat`、`formatRange` / `formatRangeToParts`、NumberFormat の `unit` スタイルと科学・工学表記（通常の数値として整形）、gregory 以外の暦と latn 以外の数字体系。Collator の順序は近似（コードポイント順＋大小処理＋任意の数値照合で、UCA のテーラリングなし）、DisplayNames は地域コード＋小さな言語・通貨表のみ。 |
+| `Number.prototype.toLocaleString`、`BigInt.prototype.toLocaleString` | 上書きで実装済み（Issue #548）: sobek では `toString` への別名登録になっており、ロケール引数を radix と誤解釈して RangeError を投げていた。ロケール引数は無視し（検証せず、例外も投げない）、数値は en-US 方式（3桁区切り・小数部は最大3桁）で整形する。`minimumIntegerDigits`、`minimumFractionDigits`、`maximumFractionDigits`、`useGrouping` オプションには対応する。他ロケールの区切り方や記号は再現しない。 |
 | `WeakRef`, `FinalizationRegistry` | 弱参照・ファイナライザは未実装。 |
 | `SharedArrayBuffer`, `Atomics` | 共有メモリ・アトミック操作は未実装。 |
+| 非同期ジェネレータ関数（`async function*`） | sobek では未実装。含むスクリプト（classic / module）は劣化フォールバックで書き換えられる（Issue #396）: 非同期ジェネレータ定義は、空の非同期イテレータ（`next()` / `return()` が `{value: undefined, done: true}` を解決し、`[Symbol.asyncIterator]()` が自分自身を返す）を返す通常関数に置換され、スクリプトの残りは実行されるが、ジェネレータ本体は実行されず、利用側には即終了する反復として見える。オブジェクト／クラスの shorthand 非同期ジェネレータメソッド（`async *name() {}`）は書き換え対象外で、従来どおりコンパイルに失敗する。 |
 
 ### 既存オブジェクト内の主な未実装メンバー
 
 - **`document`**: `visibilityState`, `hidden`, `forms`, `images`, `links`, `scripts`
 - **違いのある実装**: `document.styleSheets` と `<style>` / `<link>` 要素の `sheet` プロパティは最小限の CSSOM を返します（Issue #490）: `cssRules`（ルールごとの生の `cssText`）、`insertRule` / `deleteRule`（`<style>` のテキストを書き換えるため挿入したルールが描画に効きます）、`ownerNode`、`href`、`disabled`、`media`。パースされた `<style>` 要素はノードツリーに含まれないため、そのシートの `ownerNode` は `null` で、外部 `<link>` シートのルールは空から始まります。
 - **違いのある実装**: `document.write()` / `writeln()` は、パースした断片を body の末尾へ追加します（スクリプトはパース後に実行されるため、パーサーの挿入位置はありません）。文書のクリアは行わず、書き込まれたマークアップ内のスクリプトは実行されません。
-- **違いのある実装**: `MessageChannel` / `MessagePort` は同一スクリプトコンテキスト内でのみ動作します。データは参照のまま渡され（structured clone なし）、transfer 指定は無視され、イベントの `ports` は常に空です。ポートは `start()`、`onmessage` への代入、`message` リスナーの登録のいずれかで配送を開始し、配送はマイクロタスクキューから行われます。
-- **`Element` / `Node`**: `outerHTML`, `children`, `firstElementChild`, `lastElementChild`, `nextElementSibling`, `previousElementSibling`, `matches()`, `replaceChild()`, `getAttributeNames()`
+- **違いのある実装**: `MessageChannel` / `MessagePort` は同一スクリプトコンテキスト内でのみ動作します。データは参照のまま渡され（structured clone なし）、transfer 指定は無視され、イベントの `ports` は常に空です。ポートは `start()`、`onmessage` への代入、`message` リスナーの登録のいずれかで配送を開始し、配送は1メッセージにつき1タスクとして行われます（Issue #569）。
+- **違いのある実装**: スクリプトが挿入した `rel="stylesheet"`（`alternate` を除く）または `as="style"`（`as` なしも可）の `rel="preload"` の `<link>` には、セッションが `href` を取得したあと `load` / `error` イベントが届きますが、取得した CSS はレイアウトに適用されません（ページローダーがインライン化した CSS には影響しません）。挿入後の `href` の変更は追跡されません（Issue #569）。
+- **`Element` / `Node`**: `outerHTML`, `replaceChild()`, `getAttributeNames()`
 - **`navigator`**: `sendBeacon()` は応答を待たない POST として実装済み（http/https のみ、本文は 64 KiB まで、credentials mode は Beacon 仕様どおり `include`）。リクエストを受理した時点で `true` を返し、結果はスクリプトに通知しません
 - **`URLSearchParams`**: `sort()`（`append()` / `delete()` / `set()` / `entries()` / `keys()` / `values()` / `forEach()` / `[Symbol.iterator]` は実装済み）
 - **`XMLHttpRequest`**: `responseType` の `"arraybuffer"` / `"blob"` / `"document"`、`responseXML`（常に `null`）、`upload`
 
-仕様と異なる形で実装済みのもの: `innerText` は `textContent` の別名（レイアウトを考慮した改行や可視性は扱わない）、`childNodes` と `attributes` は生きた `NodeList` / `NamedNodeMap` ではなくスナップショット配列を返す、`dataset` は `data-*` 属性の生きたビュー。（棚卸しは Issue #248 でプローブにより検証済み。この一覧は `TestUnsupportedInventory248` で守られている。）
+仕様と異なる形で実装済みのもの: `innerText` は `textContent` の別名（レイアウトを考慮した改行や可視性は扱わない）、`childNodes`、`children` と `attributes` は生きた `NodeList` / `HTMLCollection` / `NamedNodeMap` ではなくスナップショット配列を返す、`dataset` は `data-*` 属性の生きたビュー。（棚卸しは Issue #248 でプローブにより検証済み。この一覧は `TestUnsupportedInventory248` で守られている。）
