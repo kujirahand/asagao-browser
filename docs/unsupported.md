@@ -96,7 +96,7 @@ The authoritative list of supported properties is in `internal/css/supported.go`
 | Category | Unsupported properties / values |
 |---|---|
 | Positioning | Horizontal scroll pinning for `position: sticky` (`left` / `right` insets; vertical pinning for `sticky` and `fixed` in the viewer is supported, and pinning applies to block-level boxes) |
-| Unsupported `display` values | `inline-block`, `inline-table`, `inline-grid`, `contents`, `flow-root`, `table-column`, `table-column-group`, `table-header-group`, `table-footer-group` (all treated as inline; `flex`, `inline-flex` and `grid` are supported) |
+| Unsupported `display` values | `inline-block`, `inline-table`, `inline-grid`, `contents`, `flow-root`, `table-column`, `table-column-group`, `table-header-group`, `table-footer-group` (all treated as inline, except that an `inline-block` holding block-level content is laid out as a block container; `flex`, `inline-flex` and `grid` are supported) |
 | Flexbox | `flex-flow`, `order` (the other flex properties, including the `flex` shorthand, are supported) |
 | CSS Grid | `inline-grid`, values of `grid-template`, `grid-template-areas`, `grid-template-columns` and `grid-area` outside the [supported subset](reference.md#7-supported-css-properties) (row sizes other than content-sized rows, line numbers and `span` in `grid-area`), `grid-template-rows`, `grid-auto-columns`, `grid-auto-rows`, `grid-auto-flow`, `grid-column`, `grid-column-start`, `grid-column-end`, `grid-row`, `grid-row-start`, `grid-row-end` |
 | Box alignment and gaps | `justify-items`, `justify-self`, `align-content`, `place-content`, `place-items`, `place-self` (`justify-content`, `align-items`, `align-self`, `gap`, `row-gap` and `column-gap` are supported) |

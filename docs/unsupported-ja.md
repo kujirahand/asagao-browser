@@ -96,7 +96,7 @@
 | カテゴリ | 未実装プロパティ・値 |
 |---|---|
 | ポジショニング | `position: sticky` の横方向のスクロールピン留め（`left` / `right` の inset。縦方向のピン留めと `fixed` のビューアでのピン留めは対応済みで、ピン留めはブロックレベルのボックスが対象です） |
-| `display` の未対応値 | `inline-block`, `inline-table`, `inline-grid`, `contents`, `flow-root`, `table-column`, `table-column-group`, `table-header-group`, `table-footer-group`（いずれもインライン扱い。`flex`、`inline-flex`、`grid` は対応済み） |
+| `display` の未対応値 | `inline-block`, `inline-table`, `inline-grid`, `contents`, `flow-root`, `table-column`, `table-column-group`, `table-header-group`, `table-footer-group`（いずれもインライン扱い。ただしブロックレベルの内容を含む `inline-block` はブロックコンテナとしてレイアウト。`flex`、`inline-flex`、`grid` は対応済み） |
 | Flexbox | `flex-flow`, `order`（`flex` ショートハンドを含む他の flex プロパティは対応済み） |
 | CSS Grid | `inline-grid`、`grid-template`・`grid-template-areas`・`grid-template-columns`・`grid-area` の[対応範囲](reference-ja.md#7-対応-css-プロパティ)外の値（内容に合わせる以外の行サイズ、`grid-area` の線番号と `span`）, `grid-template-rows`, `grid-auto-columns`, `grid-auto-rows`, `grid-auto-flow`, `grid-column`, `grid-column-start`, `grid-column-end`, `grid-row`, `grid-row-start`, `grid-row-end` |
 | ボックス整列・間隔 | `justify-items`, `justify-self`, `align-content`, `place-content`, `place-items`, `place-self`（`justify-content`, `align-items`, `align-self`, `gap`, `row-gap`, `column-gap` は対応済み） |
