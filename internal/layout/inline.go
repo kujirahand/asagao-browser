@@ -1574,7 +1574,10 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 			flush()
 			continue
 		}
-		if !isBlockLevel(cs.Display) && !isFloated(c, cs) {
+		// Every element child of a flex container is a flex item, so it is
+		// measured on its own (explicit width as its basis) rather than
+		// merged into an inline run, where an empty inline-block measures 0.
+		if !isBlockLevel(cs.Display) && !isFloated(c, cs) && !isFlexDisplay(st.Display) {
 			run = append(run, c)
 			continue
 		}
