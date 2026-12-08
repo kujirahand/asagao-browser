@@ -333,6 +333,8 @@ func (s *sobekSession) installEvents() {
 		props["dataTransfer"] = sobek.Null()
 		return s.newEvent(call.This, typ, b, c, p.input, props)
 	})
+
+	s.installCreateEvent()
 }
 
 // modifierStateValue builds the getModifierState method of one
