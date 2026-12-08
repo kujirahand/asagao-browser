@@ -180,6 +180,9 @@ func ComputeStylesW(doc *dom.Document, stylesheetText []string, w *warn.Collecto
 // against.
 type ComputeOptions struct {
 	Media Media
+	// Scripting is true when the document runs with scripting enabled; the
+	// content of <noscript> is then not rendered.
+	Scripting bool
 }
 
 // ComputeStylesOpts is ComputeStylesW with resolved Sheets (each may
@@ -489,6 +492,12 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		}
 		if s.UserSelect == "auto" && parent.UserSelect == "none" {
 			s.UserSelect = "none"
+		}
+		// With scripting enabled a browser does not render <noscript>. Force
+		// it after the cascade so that author styles and inline styles cannot
+		// bring it back, while the element itself stays in the DOM.
+		if opts.Scripting && n.Tag == "noscript" {
+			s.Display = "none"
 		}
 		s.resolveCurrentColor(parent.Color)
 		if len(selection) > 0 && owner == nil {

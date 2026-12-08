@@ -83,6 +83,9 @@ type ScriptRef struct {
 
 // Document is a parsed HTML document.
 type Document struct {
+	// ScriptingEnabled is true when the document was read with scripting on.
+	// <noscript> then stays in the DOM, but it is not rendered.
+	ScriptingEnabled bool
 	// Scripts lists the <script> elements in document order.
 	Scripts []ScriptRef
 	Body    *Node

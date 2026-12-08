@@ -457,6 +457,26 @@ func (b *docBinding) childListMutating(target *dom.Node, added, removed []*dom.N
 	})
 }
 
+// charDataString converts a value assigned to nodeValue to a string
+// ([LegacyNullToEmptyString]): null and undefined become the empty string.
+// CharacterData.data does not use it; it stringifies null as "null".
+func charDataString(v sobek.Value) string {
+	if v == nil || sobek.IsNull(v) || sobek.IsUndefined(v) {
+		return ""
+	}
+	return v.String()
+}
+
+// setCharacterDataMutating sets the data of a text or comment node and
+// reports the characterData mutation (with the old value) it implies.
+func (b *docBinding) setCharacterDataMutating(n *dom.Node, text string) {
+	old := n.Text
+	n.Text = text
+	if b != nil && b.onMutate != nil && old != text {
+		b.onMutate(&mutationEvent{Type: "characterData", Target: n, OldValue: old, HasOld: true})
+	}
+}
+
 // setTextContentMutating is dom.SetTextContent plus the mutation
 // events it implies: characterData on a text node itself, and a
 // childList replacement (old children removed, the new text node

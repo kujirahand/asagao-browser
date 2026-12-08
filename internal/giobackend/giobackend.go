@@ -389,7 +389,7 @@ func FlushStorage() {
 }
 
 // ParseFile は HTML ファイルを読み、パースし、スクリプトを実行します
-// （有効なビルドのみ）。スクリプトが有効なときは <noscript> も取り除きます。
+// （有効なビルドのみ）。スクリプトが有効なときも <noscript> は DOM に残りますが、描画されません。
 // スクリプトから見える location はそのファイルの file: URL です。
 func ParseFile(path string) (*Parsed, error) {
 	return ParseFileAt(path, nil)
@@ -619,17 +619,17 @@ func parseFile(path string, pageURL *url.URL, runJS bool, onLog func(level, text
 			}
 		})
 		scripts := scripting.Collect(doc, localScript(baseDir))
-		// With scripts on, <noscript> fallback content is not rendered.
-		// Remove the elements outright: a CSS rule could be overridden
-		// by author styles or an inline style, but a removed subtree
-		// cannot come back. Their stylesheets go too: a <link> inside
-		// <noscript> would otherwise still be fetched, and fail the whole
-		// load when it is a root-relative path that cannot be read from
-		// disk. This happens before the scripts run, so that
-		// geometry queries never measure <noscript> content. Both edits run
-		// on the session's loop goroutine, which owns the tree.
+		// With scripts on, <noscript> fallback content is not rendered. The
+		// elements stay in the tree so that scripts see them (hydration
+		// matches against them); style computation forces display:none on
+		// them when ScriptingEnabled is set, so they never reach painting
+		// or geometry measurement. Their stylesheets are dropped: a <link>
+		// inside <noscript> would otherwise still be fetched, and fail the
+		// whole load when it is a root-relative path that cannot be read
+		// from disk. The edits run on the session's loop goroutine, which
+		// owns the tree.
 		session.Sync(func() {
-			pruneNoscript(doc.Body)
+			doc.ScriptingEnabled = true
 			kept := doc.Sheets[:0]
 			for _, sh := range doc.Sheets {
 				if !sh.InNoscript {
@@ -1839,22 +1839,6 @@ func (b *builder) gradientItem(ops *op.Ops, it layout.GradientItem, bandTop, ban
 // maxScriptFileSize bounds a script file read from disk.
 const maxScriptFileSize = 8 << 20
 
-// pruneNoscript removes every <noscript> subtree under n.
-func pruneNoscript(n *dom.Node) {
-	if n == nil {
-		return
-	}
-	kept := n.Children[:0]
-	for _, c := range n.Children {
-		if c.Tag == "noscript" {
-			continue
-		}
-		pruneNoscript(c)
-		kept = append(kept, c)
-	}
-	n.Children = kept
-}
-
 // localScript returns a resolver for script src values: files under baseDir
 // only. Absolute paths, URLs and paths that leave baseDir are refused.
 func localScript(baseDir string) func(src string) (string, bool) {
@@ -1904,7 +1888,7 @@ func layoutPageBanded(doc *dom.Document, baseDir string, fonts *text.FontSet, co
 	if boxes == nil {
 		wc = &warn.Collector{}
 	}
-	styles := css.ComputeStylesOpts(doc, sheets, wc, css.ComputeOptions{Media: css.Media{
+	styles := css.ComputeStylesOpts(doc, sheets, wc, css.ComputeOptions{Scripting: doc.ScriptingEnabled, Media: css.Media{
 		Type: "screen", Width: pw / 0.75, Height: ph / 0.75,
 	}})
 	lay := layout.Options{
