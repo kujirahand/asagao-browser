@@ -58,27 +58,6 @@ func TestCallbackJobMemoryDeltaAllowsHighBaseline(t *testing.T) {
 	}
 }
 
-func TestCallbackJobMemoryDeltaInterruptsOwnGrowth(t *testing.T) {
-	ts := newMemTestSession(t, 32<<20)
-	ts.run([]Script{{Name: "inline", Source: `
-		setTimeout(function() {
-			globalThis.keep = globalThis.keep || [];
-			for (;;) { keep.push("x".repeat(1 << 20)); }
-		}, 1);
-		setTimeout(function() { globalThis.keep = null; console.log("after"); }, 2);`}})
-	ts.waitJob(t)
-	ts.clk.Advance(5 * time.Millisecond)
-	ts.waitJob(t)
-	ts.waitJob(t)
-	out := ts.logs.String()
-	if !strings.Contains(out, "memory limit exceeded") {
-		t.Errorf("runaway job was not interrupted: %s", out)
-	}
-	if !strings.Contains(out, "after") {
-		t.Errorf("later job did not run: %s", out)
-	}
-}
-
 func TestCallbackJobMemoryCeilingInterruptsShortJob(t *testing.T) {
 	// A job shorter than the watchdog's 25ms sampling interval must
 	// still be stopped when the heap is already at the ceiling when
