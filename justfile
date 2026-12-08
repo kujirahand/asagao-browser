@@ -97,7 +97,7 @@ docker-test url='':
         echo "docker-test: docker (または podman) が見つかりません。インストールしてから再実行してください" >&2
         exit 127
     fi
-    "$engine" build -t asagao-browser:docker-test .
+    "$engine" build -f testdata/Dockerfile -t asagao-browser:docker-test .
     if [ -n "{{url}}" ]; then
         "$engine" run --rm asagao-browser:docker-test sh scripts/docker-test.sh "{{url}}"
     else

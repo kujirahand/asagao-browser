@@ -81,7 +81,11 @@ glibc ローダが起動を拒否します（Issue #433）。これを防ぐた�
 
 ## Docker で DejaVu のみの環境を検証する（Issue #434）
 
-リポジトリのルートにある `Dockerfile` は、フォントが DejaVu
+リポジトリのルートにある `Dockerfile` は実用イメージで、フォントを
+同梱して `gao render` を実行します（[Docker ガイド](docker-ja.md)
+参照）。検証用イメージは `testdata/Dockerfile` に移動し、
+`just docker-test` は `-f testdata/Dockerfile` を付けてビルドします。
+これは、フォントが DejaVu
 ファミリー（`fonts-dejavu-core`）だけで日本語フォントが一切ない
 Linux イメージをビルドし、ヘッドレス版コマンドをあらかじめ
 ビルドしておきます。イメージを実行すると
@@ -94,7 +98,7 @@ DejaVu が `~/.local/share/fonts` にだけある場合でも描画できる
 ```sh
 just docker-test
 # 以下と等価です:
-docker build -t asagao-browser:docker-test .
+docker build -f testdata/Dockerfile -t asagao-browser:docker-test .
 docker run --rm asagao-browser:docker-test
 ```
 

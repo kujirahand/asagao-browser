@@ -84,9 +84,13 @@ resulting binary's ISA needed exceeds the baseline.
 
 ## Verifying the DejaVu-only environment in Docker (Issue #434)
 
-The `Dockerfile` at the repository root builds a Linux image whose
-only fonts are the DejaVu family (`fonts-dejavu-core`) — no Japanese
-font at all — and prebuilds the headless command. Running it executes
+The `Dockerfile` at the repository root is the practical image: it
+bundles fonts and runs `gao render` (see the [Docker guide](docker.md)).
+The verification image moved to `testdata/Dockerfile`, and
+`just docker-test` builds it with `-f testdata/Dockerfile`. It builds a
+Linux image whose only fonts are the DejaVu family
+(`fonts-dejavu-core`) — no Japanese font at all — and prebuilds the
+headless command. Running it executes
 `scripts/docker-test.sh`, which checks that an English page renders
 without `no usable font found`, that a Japanese page renders as tofu
 with a missing-glyph warning instead of an error, and that rendering
@@ -95,7 +99,7 @@ also works when DejaVu exists only in `~/.local/share/fonts`.
 ```sh
 just docker-test
 # equivalent to:
-docker build -t asagao-browser:docker-test .
+docker build -f testdata/Dockerfile -t asagao-browser:docker-test .
 docker run --rm asagao-browser:docker-test
 ```
 
