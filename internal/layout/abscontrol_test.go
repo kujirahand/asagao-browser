@@ -143,3 +143,98 @@ func TestAbsoluteControlVerticalStretch(t *testing.T) {
 		t.Errorf("control = (Y=%g,H=%g), want about (15,120)", c.Y, c.H)
 	}
 }
+
+const hiddenLabelSpan = `<span style="position:absolute;width:1px;height:1px;overflow:hidden">〜サブセクションを切り替えます。とても長い隠しラベルのテキスト</span>`
+
+// Issue #518: an absolute icon-only button keeps its intrinsic height
+// and ignores the out-of-flow visually-hidden label for its width.
+func TestAbsoluteIconOnlyButtonSize(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="position:relative"><button style="position:absolute;left:10px;top:10px;border:1px solid #888"><span style="display:inline-block;width:12px;height:12px"></span>`+hiddenLabelSpan+`</button></div>`)
+	c := controlByKind(t, pages, "button")
+	if c.H < 15 {
+		t.Errorf("H = %g, want >= 15", c.H)
+	}
+	if c.W > 60 {
+		t.Errorf("W = %g, want <= 60", c.W)
+	}
+}
+
+func TestAbsoluteTextButtonSize(t *testing.T) {
+	abs := controlByKind(t, run(t, `<body style="margin:0"><div style="position:relative"><button style="position:absolute;left:10px;top:10px">送信する</button></div>`), "button")
+	flow := controlByKind(t, run(t, `<body style="margin:0"><button>送信する</button>`), "button")
+	if math.Abs(abs.W-flow.W) > 0.5 || math.Abs(abs.H-flow.H) > 0.5 {
+		t.Errorf("absolute = %gx%g, in-flow = %gx%g", abs.W, abs.H, flow.W, flow.H)
+	}
+}
+
+func TestInFlowButtonIgnoresHiddenLabel(t *testing.T) {
+	c := controlByKind(t, run(t, `<body style="margin:0"><button><span style="display:inline-block;width:12px;height:12px"></span>`+hiddenLabelSpan+`<span style="display:none">表示されないはずのとても長いテキスト</span></button>`), "button")
+	if c.W > 60 {
+		t.Errorf("W = %g, want <= 60", c.W)
+	}
+	// Same with the hidden label first: order must not matter.
+	c = controlByKind(t, run(t, `<body style="margin:0"><button>`+hiddenLabelSpan+`<span style="display:inline-block;width:12px;height:12px"></span></button>`), "button")
+	if c.W > 60 {
+		t.Errorf("hidden-first W = %g, want <= 60", c.W)
+	}
+}
+
+// An out-of-flow SVG is not the button's icon either: with no visible
+// label and only an absolute SVG child, the button keeps its plain
+// label-based size instead of adopting the SVG's.
+func TestInFlowButtonIgnoresAbsoluteSvg(t *testing.T) {
+	c := controlByKind(t, run(t, `<body style="margin:0"><button><svg style="position:absolute" width="40" height="40"></svg></button>`), "button")
+	if c.W > 20 {
+		t.Errorf("W = %g, want <= 20 (absolute SVG adopted?)", c.W)
+	}
+}
+
+// The intrinsic-height floor of a positioned control is its total
+// height as drawn in flow, not that height plus the element's own
+// padding and border again (SOL review of PR #608). With empty
+// content the floor alone decides the height, which pins the
+// contract: an icon-only button with padding and border comes out
+// exactly as high as the in-flow one. (With non-empty content a
+// positioned control's height also includes the block box's own
+// padding and border, as for every positioned box; that broader
+// in-flow/absolute divergence predates this change.)
+func TestAbsoluteButtonPaddingBorderHeight(t *testing.T) {
+	style := `padding:12px;border:4px solid #888`
+	kid := `<span style="display:inline-block;width:12px;height:12px"></span>`
+	abs := controlByKind(t, run(t, `<body style="margin:0"><div style="position:relative"><button style="position:absolute;left:10px;top:10px;`+style+`">`+kid+`</button></div>`), "button")
+	flow := controlByKind(t, run(t, `<body style="margin:0"><button style="`+style+`">`+kid+`</button>`), "button")
+	// Before the fix the floor alone gave flow.H+vExtra (47.4 here);
+	// the remaining sub-point gap is the block box's own vExtra
+	// standing in for the empty content, not a second counting of
+	// the intrinsic height.
+	if abs.H < flow.H-0.5 || abs.H > flow.H+1 {
+		t.Errorf("absolute H = %g, in-flow H = %g", abs.H, flow.H)
+	}
+}
+
+// min-height grows a positioned control past its intrinsic floor, and
+// max-height behaves exactly as it does for an in-flow control (the
+// control sizing path, not the block clamp, decides both alike).
+func TestAbsoluteButtonMinMaxHeight(t *testing.T) {
+	abs := controlByKind(t, run(t, `<body style="margin:0"><div style="position:relative"><button style="position:absolute;left:10px;top:10px;min-height:60px">送信する</button></div>`), "button")
+	if math.Abs(abs.H-45) > 0.5 { // 60px at 0.75 pt/px
+		t.Errorf("min-height:60px H = %g, want about 45", abs.H)
+	}
+	absMax := controlByKind(t, run(t, `<body style="margin:0"><div style="position:relative"><button style="position:absolute;left:10px;top:10px;max-height:10px">送信する</button></div>`), "button")
+	flowMax := controlByKind(t, run(t, `<body style="margin:0"><button style="max-height:10px">送信する</button>`), "button")
+	if math.Abs(absMax.H-flowMax.H) > 0.5 {
+		t.Errorf("max-height absolute H = %g, in-flow H = %g", absMax.H, flowMax.H)
+	}
+}
+
+// A positioned button with block-level children (buttonFlowBox, Issue
+// #593) sizes from its children exactly like the in-flow one, even
+// though layoutAbsolute now calls controlBox before flowing.
+func TestAbsoluteFlowingButtonSize(t *testing.T) {
+	kid := `<div style="height:40px">中身</div>`
+	abs := controlByKind(t, run(t, `<body style="margin:0"><div style="position:relative"><button style="position:absolute;left:10px;top:10px">`+kid+`</button></div>`), "button")
+	flow := controlByKind(t, run(t, `<body style="margin:0"><button>`+kid+`</button>`), "button")
+	if math.Abs(abs.W-flow.W) > 0.5 || math.Abs(abs.H-flow.H) > 0.5 {
+		t.Errorf("absolute = %gx%g, in-flow = %gx%g", abs.W, abs.H, flow.W, flow.H)
+	}
+}

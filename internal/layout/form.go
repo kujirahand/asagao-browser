@@ -192,7 +192,7 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 			l.buttonFlowBox(c, n, st, cw)
 			return c
 		}
-		c.label = nodeText(n)
+		c.label = l.visibleButtonText(n)
 		c.w, c.h = l.measureString(st, c.label)+16, fieldH
 		if strings.TrimSpace(c.label) == "" {
 			for _, child := range n.Children {
@@ -200,7 +200,8 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 					continue
 				}
 				iconStyle := l.styles.Style(child)
-				if iconStyle.Display == "none" {
+				if iconStyle.Display == "none" ||
+					iconStyle.Position == "absolute" || iconStyle.Position == "fixed" {
 					continue
 				}
 				if icon := l.nodeImageBox(iconStyle, child, "", cw); icon != nil {
@@ -499,4 +500,30 @@ func (l *layouter) flowKids(n *dom.Node, st *css.Style, x, y, w float64) float64
 	end, _ := l.flow(n, st, x, y, w)
 	l.floats = savedFloats
 	return end
+}
+
+// visibleButtonText is nodeText for a <button> label, minus the
+// subtrees that take no part in its intrinsic size: display:none and
+// out-of-flow (absolute/fixed) descendants such as the visually-hidden
+// label next to an icon.
+func (l *layouter) visibleButtonText(n *dom.Node) string {
+	var b strings.Builder
+	var walk func(*dom.Node)
+	walk = func(n *dom.Node) {
+		if n.IsText() {
+			b.WriteString(n.Text)
+			return
+		}
+		for _, c := range n.Children {
+			if !c.IsText() {
+				if st := l.styles.Style(c); st != nil &&
+					(st.Display == "none" || st.Position == "absolute" || st.Position == "fixed") {
+					continue
+				}
+			}
+			walk(c)
+		}
+	}
+	walk(n)
+	return strings.Join(strings.Fields(b.String()), " ")
 }
