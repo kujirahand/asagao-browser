@@ -422,6 +422,14 @@ func (r *renderer) text(it layout.TextItem) {
 			if ch < 0x20 {
 				continue
 			}
+			if text.IsEmojiJoiner(ch) {
+				continue
+			}
+			if em := r.emojiFor(face, ch); em != nil {
+				r.emoji(em.Glyph(ch), x, y, it.Size*r.k)
+				x += em.Advance(ch, it.Size) * r.k
+				continue
+			}
 			d.Dot = fixed.Point26_6{X: fixed.Int26_6(math.Round(x * 64)), Y: fixed.Int26_6(math.Round(y * 64))}
 			d.DrawString(string(ch))
 			x += face.Advance(ch, it.Size) * r.k
@@ -439,6 +447,36 @@ func (r *renderer) text(it layout.TextItem) {
 		y := it.Y - it.Size*0.35
 		r.line(layout.LineItem{X1: it.X, Y1: y, X2: it.X + width, Y2: y, LineWidth: thickness, Color: it.Color})
 	}
+}
+
+// emoji draws a color emoji bitmap with its pen position at device
+// coordinates (x, baseline) for text of the given size in device pixels.
+func (r *renderer) emoji(g *text.EmojiGlyph, x, baseline, size float64) {
+	if g == nil || g.PPEM <= 0 {
+		return
+	}
+	bd := g.Image.Bounds()
+	iw, ih := bd.Dx(), bd.Dy()
+	if iw == 0 || ih == 0 {
+		return
+	}
+	sc := size / g.PPEM
+	left := x + g.OriginX*sc
+	top := baseline - (g.OriginY+float64(ih))*sc
+	dr := image.Rect(int(math.Round(left)), int(math.Round(top)),
+		int(math.Round(left+float64(iw)*sc)), int(math.Round(top+float64(ih)*sc)))
+	if dr.Empty() || dr.Intersect(r.dst.Bounds()).Empty() {
+		return
+	}
+	draw.CatmullRom.Scale(r.dst, dr, g.Image, bd, draw.Over, nil)
+}
+
+// emojiFor returns the emoji font that stands in for ch, or nil.
+func (r *renderer) emojiFor(face *text.Face, ch rune) *text.EmojiFont {
+	if r.fonts == nil {
+		return nil
+	}
+	return r.fonts.EmojiFor(face, ch)
 }
 
 // sane maps NaN to 0 and clamps v so it converts to int safely.

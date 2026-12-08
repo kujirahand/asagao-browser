@@ -14,7 +14,8 @@ import (
 	"sync"
 )
 
-// Color emoji support for sbix bitmaps and COLR/CPAL layered outlines.
+// Color emoji support for sbix bitmaps, COLR/CPAL layered outlines and
+// CBDT/CBLC bitmaps (emoji_cbdt.go).
 //
 // Such a font stores each emoji as a PNG bitmap, not as outlines, so it
 // cannot be drawn through Face. EmojiFont reads just what is needed from the
@@ -50,13 +51,15 @@ type EmojiFont struct {
 	strikeOff  int64    // file offset of the chosen strike
 	glyphOff   []uint32 // glyph data offsets, relative to the strike
 	layers     *emojiLayers
+	cbdt       []cbdtGlyph // CBDT glyph ranges by glyph ID; nil unless CBDT
+	cbdtOff    int64       // file offset of the CBDT table
 
 	mu    sync.Mutex
 	cache map[uint16]*EmojiGlyph
 	miss  map[uint16]bool
 }
 
-// OpenEmojiFont opens a font with usable sbix or COLR/CPAL emoji glyphs.
+// OpenEmojiFont opens a font with usable sbix, COLR/CPAL or CBDT/CBLC emoji glyphs.
 func OpenEmojiFont(path string) (*EmojiFont, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -145,17 +148,30 @@ func parseEmojiFont(f *os.File) (*EmojiFont, error) {
 	st, ok := tabs["sbix"]
 	if !ok {
 		colr, err := read("COLR", 16<<20)
-		if err != nil {
+		var cpal []byte
+		if err == nil {
+			cpal, err = read("CPAL", 1<<20)
+		}
+		if err == nil {
+			e.layers, err = parseEmojiLayers(f, colr, cpal)
+			if err == nil {
+				return e, nil
+			}
+		}
+		// No usable COLR/CPAL: try CBDT/CBLC (Noto Color Emoji).
+		cbdtT, ok := tabs["CBDT"]
+		if !ok {
 			return nil, err
 		}
-		cpal, err := read("CPAL", 1<<20)
-		if err != nil {
+		cblc, cerr := read("CBLC", 16<<20)
+		if cerr != nil {
 			return nil, err
 		}
-		e.layers, err = parseEmojiLayers(f, colr, cpal)
-		if err != nil {
-			return nil, err
+		glyphs, ppem, cerr := parseCBDT(cblc, cbdtT.n, e.numGlyphs)
+		if cerr != nil {
+			return nil, cerr
 		}
+		e.layers, e.cbdt, e.cbdtOff, e.ppem = nil, glyphs, cbdtT.off, ppem
 		return e, nil
 	}
 	var sh [8]byte
@@ -259,6 +275,9 @@ func (e *EmojiFont) hasData(gid uint16) bool {
 	if e.layers != nil {
 		return len(e.layers.glyphs[gid]) > 0
 	}
+	if e.cbdt != nil {
+		return e.hasCBDT(gid)
+	}
 	return e.glyphOff[int(gid)+1] > e.glyphOff[gid]+8
 }
 
@@ -313,6 +332,9 @@ func (e *EmojiFont) load(gid uint16, depth int) *EmojiGlyph {
 	}
 	if e.layers != nil {
 		return e.layers.rasterize(gid)
+	}
+	if e.cbdt != nil {
+		return e.loadCBDT(gid)
 	}
 	start, end := e.glyphOff[gid], e.glyphOff[int(gid)+1]
 	n := int64(end) - int64(start)

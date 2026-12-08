@@ -43,6 +43,7 @@ docker run --rm -v "$PWD:/work" asagao-browser render https://example.com/ -o ex
 |---|---|
 | `fonts-noto-cjk` | Japanese, Chinese, Korean (CJK) |
 | `fonts-noto-core` | Wide Unicode coverage (Latin, Greek, Cyrillic, and many other scripts) |
+| `fonts-noto-color-emoji` | Color emoji |
 | `fonts-dejavu-core` | DejaVu Sans / Serif / Mono |
 | `fonts-liberation` | Metric-compatible with Arial, Times New Roman and Courier New |
 

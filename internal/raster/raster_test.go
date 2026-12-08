@@ -160,6 +160,31 @@ func TestRenderAlpha(t *testing.T) {
 	}
 }
 
+func TestRenderColorEmoji(t *testing.T) {
+	fonts, err := text.LoadFontSet(nil, "", "", "", "")
+	if err != nil {
+		t.Skip("no fonts:", err)
+	}
+	if fonts.Emoji() == nil {
+		t.Skip("no supported color emoji font installed")
+	}
+	pages := layoutPages(t, fonts, "<p style='font-size:30pt'>\U0001F600</p>")
+	imgs, err := Render(pages, fonts, "", false, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := imgs[0].Bounds()
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			c := imgs[0].NRGBAAt(x, y)
+			if int(c.R)-int(c.B) > 64 {
+				return
+			}
+		}
+	}
+	t.Error("no colored emoji pixels were drawn")
+}
+
 func TestRenderText(t *testing.T) {
 	fonts := testFonts(t)
 	pages := layoutPages(t, fonts, "<p style='font-size:24pt'>Hello</p>")
