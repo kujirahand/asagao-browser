@@ -1,6 +1,6 @@
 #!/bin/sh
 # Verify Issue #434 inside the Docker image built from the Dockerfile
-# at the repository root (run it via `just docker-test`).
+# at testdata/Dockerfile (run it via `just docker-test`).
 #
 # Premise of the image: /usr/share/fonts holds the DejaVu family only
 # and there is no Japanese font anywhere the engine searches. In that

@@ -2,7 +2,9 @@
 bin/
 out/
 dist/
-# Locally fetched IPAex fonts (just fonts) must not enter the image:
-# the Issue #434 premise is that no Japanese font is available.
+# Locally fetched IPAex fonts (just fonts) must not enter any image.
+# For the test image (testdata/Dockerfile) this is the Issue #434
+# premise: no Japanese font is available. The practical image (root
+# Dockerfile) ships its own Noto fonts instead.
 fonts/*
 !fonts/README.md

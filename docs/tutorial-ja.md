@@ -216,7 +216,18 @@ asagao query "a" -format tsv https://api.aoikujira.com/ip/
 asagao query "a" -format html -o links.html https://api.aoikujira.com/ip/
 ```
 
-## 6. 次のステップ
+## 6. Docker
+
+ホストに何もインストールしたくない場合は、イメージを一度ビルドしてコンテナの中でレンダリングします。日本語を含むフォントが同梱されています。
+
+```sh
+docker build -t asagao-browser .
+docker run --rm -v "$PWD:/work" asagao-browser render hello.html -o hello.png
+```
+
+詳しくは [Docker ガイド](docker-ja.md) をご覧ください。
+
+## 7. 次のステップ
 
 - 公開前にページをチェックする: `asagao lint` はアサガオで正しく表示できない点を報告し、ルール設定ファイルで CI を落とす指摘を調整できます。リファレンスの [Lint](reference-ja.md#lintasagao-lint) をご覧ください。
 - 見た目を変える: `<style>` 要素の中身を編集します。使える HTML 要素と CSS は [reference-ja.md](reference-ja.md) に一覧があります。
