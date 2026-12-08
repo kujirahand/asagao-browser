@@ -84,6 +84,13 @@ type docBinding struct {
 	// cssom_sobek.go).
 	nodeSheets map[*dom.Node]*sobek.Object
 	refSheets  map[int]*sobek.Object
+	// cssSheetProto is the CSSStyleSheet.prototype object, set by
+	// installCSSStyleSheet; every sheet object gets it as prototype
+	// so instanceof works for parsed and constructed sheets alike
+	// (Issue #570). sheetStates maps a sheet object back to its
+	// backing state for the prototype methods (replace/replaceSync).
+	cssSheetProto *sobek.Object
+	sheetStates   map[*sobek.Object]*cssSheet
 	// sheetRefOf records, for a <style> element a script inserted,
 	// the doc.Sheets entry the insertion registered, so the
 	// element's sheet and the document.styleSheets entry are the
@@ -912,6 +919,8 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 	d.DefineAccessorProperty("styleSheets", vm.ToValue(func() sobek.Value {
 		return b.styleSheetsList(vm, doc, root)
 	}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+	// adoptedStyleSheets (Issue #570) is stored only; layout ignores it.
+	d.Set("adoptedStyleSheets", vm.NewArray())
 	d.Set("getElementById", func(id string) sobek.Value {
 		if id == "" {
 			return sobek.Null()

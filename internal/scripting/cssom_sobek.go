@@ -112,7 +112,8 @@ type cssSheet struct {
 	node     *dom.Node
 	refIdx   int // -1 when node-backed
 	disabled bool
-	extra    []string // rules held in memory (link sheets)
+	extra    []string // rules held in memory (link sheets, constructed sheets)
+	media    string   // mediaText of a detached (constructed) sheet
 	syncIdx  int      // doc.Sheets entry mirroring a node-backed <style>, -1 until first write
 	obj      *sobek.Object
 }
@@ -187,7 +188,7 @@ func (sh *cssSheet) mediaText() string {
 	if sh.refIdx >= 0 && sh.refIdx < len(sh.doc.Sheets) {
 		return sh.doc.Sheets[sh.refIdx].Media
 	}
-	return ""
+	return sh.media
 }
 
 // ownerNode resolves the element a sheet belongs to. Node-backed
@@ -326,6 +327,15 @@ func buildSheetObject(sh *cssSheet) *sobek.Object {
 	vm := sh.vm
 	o := vm.NewObject()
 	sh.obj = o
+	if sh.b != nil {
+		if sh.b.cssSheetProto != nil {
+			o.SetPrototype(sh.b.cssSheetProto)
+		}
+		if sh.b.sheetStates == nil {
+			sh.b.sheetStates = map[*sobek.Object]*cssSheet{}
+		}
+		sh.b.sheetStates[o] = sh
+	}
 	_ = o.DefineDataPropertySymbol(sobek.SymToStringTag, vm.ToValue("CSSStyleSheet"),
 		sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 	_ = o.DefineAccessorProperty("ownerNode",
@@ -335,6 +345,8 @@ func buildSheetObject(sh *cssSheet) *sobek.Object {
 		vm.ToValue(func() sobek.Value { return sh.href() }), nil,
 		sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 	_ = o.Set("type", "text/css")
+	// Only @import sheets have an owner rule; every other sheet answers null.
+	_ = o.DefineDataProperty("ownerRule", sobek.Null(), sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 	_ = o.DefineAccessorProperty("disabled",
 		vm.ToValue(func() bool { return sh.disabled }),
 		vm.ToValue(func(v bool) { sh.disabled = v }),
@@ -406,6 +418,67 @@ func buildSheetObject(sh *cssSheet) *sobek.Object {
 		return sobek.Undefined()
 	})
 	return o
+}
+
+// installCSSStyleSheet registers the global CSSStyleSheet constructor
+// (Issue #570). Constructed sheets are detached cssSheets whose rules
+// live in memory; replaceSync / replace swap them wholesale.
+// document.adoptedStyleSheets is only stored, not applied to layout.
+func (s *sobekSession) installCSSStyleSheet() {
+	vm := s.vm
+	resolved, _ := sobek.AssertFunction(ceRun(vm, `(function(v) { return Promise.resolve(v); })`))
+	create := func(call sobek.FunctionCall) sobek.Value {
+		sh := &cssSheet{vm: vm, b: s.b, doc: s.doc, refIdx: -1, syncIdx: -1}
+		if opts, ok := call.Argument(0).(*sobek.Object); ok {
+			if m := opts.Get("media"); m != nil && !sobek.IsUndefined(m) {
+				sh.media = m.String()
+			}
+			if d := opts.Get("disabled"); d != nil && !sobek.IsUndefined(d) {
+				sh.disabled = d.ToBoolean()
+			}
+		}
+		return buildSheetObject(sh)
+	}
+	ctor, _ := sobek.AssertFunction(ceRun(vm, `(function(create) {
+		function CSSStyleSheet(options) {
+			if (!new.target) throw new TypeError("Failed to construct 'CSSStyleSheet': Please use the 'new' operator");
+			var sheet = create(options);
+			Object.setPrototypeOf(sheet, new.target.prototype);
+			return sheet;
+		}
+		Object.defineProperty(CSSStyleSheet.prototype, Symbol.toStringTag,
+			{ value: "CSSStyleSheet", configurable: true });
+		return CSSStyleSheet;
+	})`))
+	c, err := ctor(sobek.Undefined(), vm.ToValue(create))
+	if err != nil {
+		panic(err)
+	}
+	_ = vm.GlobalObject().DefineDataProperty("CSSStyleSheet", c, sobek.FLAG_TRUE, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+	// The prototype is shared by every sheet object (parsed sheets
+	// included, via buildSheetObject), so replace / replaceSync live
+	// here and find their sheet through the binding's brand map.
+	if proto, ok := c.(*sobek.Object).Get("prototype").(*sobek.Object); ok {
+		s.b.cssSheetProto = proto
+		stateOf := func(call sobek.FunctionCall) *cssSheet {
+			if o, ok := call.This.(*sobek.Object); ok {
+				if sh := s.b.sheetStates[o]; sh != nil {
+					return sh
+				}
+			}
+			panic(vm.NewTypeError("Failed to execute on 'CSSStyleSheet': illegal invocation"))
+		}
+		_ = proto.Set("replaceSync", func(call sobek.FunctionCall) sobek.Value {
+			stateOf(call).setRules(splitCSSRules(call.Argument(0).String()))
+			return sobek.Undefined()
+		})
+		_ = proto.Set("replace", func(call sobek.FunctionCall) sobek.Value {
+			sh := stateOf(call)
+			sh.setRules(splitCSSRules(call.Argument(0).String()))
+			p, _ := resolved(sobek.Undefined(), sh.obj)
+			return p
+		})
+	}
 }
 
 // linkNodeForRef returns the tree element of the parsed <link>
