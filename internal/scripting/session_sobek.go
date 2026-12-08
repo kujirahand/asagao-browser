@@ -591,13 +591,13 @@ func (s *sobekSession) fireDue() {
 	}
 }
 
-// runJob runs fn under the time and memory limits, then resyncs the
-// document and notifies the host. A runJob job always counts as
+// runJob runs fn under the time limit and the per-job memory growth
+// policy (runGuardedDelta), then resyncs the document and notifies the host. A runJob job always counts as
 // document-dirty: it ran script code the session cannot audit.
 // Queued microtasks are drained at the end of the job (a microtask
 // checkpoint), inside the job's time budget.
 func (s *sobekSession) runJob(fn func()) {
-	s.runGuarded(s.timeLimit, func() {
+	s.runGuardedDelta(s.timeLimit, func() {
 		fn()
 		// ResizeObserver re-evaluation does not depend on a
 		// MutationObserver being registered: every job end is a
@@ -617,10 +617,10 @@ func (s *sobekSession) runJob(fn func()) {
 // hosts wait on both — but it does not count toward DirtyJobs
 // when nothing ran, so the viewer does not relayout the whole
 // page for a key press or click no script listened to (Issue
-// #286 review follow-up).
+// #286 review follow-up). It uses the same memory policy as runJob.
 func (s *sobekSession) runJobMaybe(fn func() bool) {
 	dirty := false
-	s.runGuarded(s.timeLimit, func() { dirty = fn(); s.drainMicrotasks() })
+	s.runGuardedDelta(s.timeLimit, func() { dirty = fn(); s.drainMicrotasks() })
 	if dirty {
 		s.jobDirty = true
 	}
@@ -670,11 +670,23 @@ func (s *sobekSession) memoryLimitStopsLoad(name string, interrupted *sobek.Inte
 	return true
 }
 
-// runGuarded runs fn under the guard and returns how long the guard
-// spent paused (a modal dialog waiting for the user), so callers that
-// keep their own deadline across several guarded runs can extend it.
+// runGuarded runs fn under the absolute memory policy (the process
+// heap must stay below memLimit) and returns how long the guard spent
+// paused (a modal dialog waiting for the user), so callers that keep
+// their own deadline across several guarded runs can extend it. It is
+// used for the initial scripts, where memoryLimitStopsLoad decides
+// whether the load goes on.
 func (s *sobekSession) runGuarded(limit time.Duration, fn func()) time.Duration {
-	g := s.guard(limit)
+	return s.runWithGuard(s.guard(limit), fn)
+}
+
+// runGuardedDelta is runGuarded under the per-job growth policy of
+// guardDelta, used for callback jobs.
+func (s *sobekSession) runGuardedDelta(limit time.Duration, fn func()) time.Duration {
+	return s.runWithGuard(s.guardDelta(limit), fn)
+}
+
+func (s *sobekSession) runWithGuard(g *guardState, fn func()) time.Duration {
 	s.guardMu.Lock()
 	s.curGuard = g
 	s.guardMu.Unlock()
@@ -744,6 +756,9 @@ type guardState struct {
 	finished  bool
 	interrupt func(string)
 	done      chan struct{}
+	// memThreshold is the process heap size (HeapAlloc) above which
+	// the watchdog interrupts the job; 0 disables the memory watchdog.
+	memThreshold uint64
 }
 
 // pause stops the time limit clock and suspends memory sampling,
@@ -801,9 +816,47 @@ func (g *guardState) stop() {
 	g.mu.Unlock()
 }
 
-// guard arms the time limit and memory watchdog for one job.
+// guard arms the time limit and an absolute memory watchdog for one
+// job: the job is interrupted once the process heap exceeds memLimit.
 func (s *sobekSession) guard(limit time.Duration) *guardState {
-	g := &guardState{deadline: time.Now().Add(limit)}
+	return s.newGuard(limit, s.memLimit)
+}
+
+// guardDelta arms the time limit and a growth-based memory watchdog
+// (Issue #496). The threshold is the heap at the start of the job plus
+// memLimit, so a page whose live heap legitimately sits above memLimit
+// does not have every later job interrupted. The threshold is capped at
+// memCeilingFactor * memLimit, an absolute backstop against slow leaks
+// that grow the heap by just under the budget in each job. A job that
+// starts with the heap already at the ceiling is interrupted before it
+// runs: the watchdog's first sample is 25ms in, so a chain of shorter
+// jobs could otherwise cross the ceiling without ever being sampled.
+func (s *sobekSession) guardDelta(limit time.Duration) *guardState {
+	var threshold uint64
+	var heap uint64
+	if s.memLimit > 0 {
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		if m.HeapAlloc > s.memLimit {
+			// HeapAlloc includes garbage; collect so the baseline is
+			// the live heap exactly when it is high enough to matter.
+			runtime.GC()
+			runtime.ReadMemStats(&m)
+		}
+		heap = m.HeapAlloc
+		threshold = min(heap+s.memLimit, s.memLimit*memCeilingFactor)
+	}
+	g := s.newGuard(limit, threshold)
+	if heap >= s.memLimit*memCeilingFactor && s.memLimit > 0 {
+		g.interrupt("memory limit exceeded")
+	}
+	return g
+}
+
+// newGuard builds a guard with the time limit and, when memThreshold is
+// non-zero, a watchdog that samples the process heap against it.
+func (s *sobekSession) newGuard(limit time.Duration, memThreshold uint64) *guardState {
+	g := &guardState{deadline: time.Now().Add(limit), memThreshold: memThreshold}
 	g.interrupt = func(msg string) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
@@ -812,7 +865,7 @@ func (s *sobekSession) guard(limit time.Duration) *guardState {
 		}
 	}
 	g.timer = time.AfterFunc(limit, func() { g.interrupt("time limit exceeded") })
-	if s.memLimit > 0 {
+	if memThreshold > 0 {
 		g.done = make(chan struct{})
 		done := g.done
 		go func() {
@@ -829,7 +882,7 @@ func (s *sobekSession) guard(limit time.Duration) *guardState {
 					s.geometryMu.Lock()
 					var m runtime.MemStats
 					runtime.ReadMemStats(&m)
-					if m.HeapAlloc > s.memLimit {
+					if m.HeapAlloc > memThreshold {
 						// HeapAlloc includes garbage, such as what a
 						// geometry layout leaves behind: count only what
 						// survives a collection.
@@ -837,7 +890,7 @@ func (s *sobekSession) guard(limit time.Duration) *guardState {
 						runtime.ReadMemStats(&m)
 					}
 					s.geometryMu.Unlock()
-					if m.HeapAlloc > s.memLimit {
+					if m.HeapAlloc > memThreshold {
 						g.interrupt("memory limit exceeded")
 						return
 					}
@@ -1022,7 +1075,10 @@ func (s *sobekSession) run(scripts []Script) {
 		// every other job (the engine's timeLimit). A script that
 		// exceeds it is stopped and the remaining scripts still run:
 		// compile time can dominate a large bundle, and one slow
-		// script must not blank the whole page. The memory limit is
+		// script must not blank the whole page. Initial scripts use
+		// the absolute memory policy (the process heap against
+		// memLimit); callback jobs use a per-job growth policy
+		// instead (runGuardedDelta, Issue #496). The memory limit is
 		// the exception: when the heap stays over the limit after GC,
 		// later scripts are skipped because the pressure is
 		// process-wide.
