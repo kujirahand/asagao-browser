@@ -35,6 +35,10 @@ type docBinding struct {
 	// ceDefined reports whether a custom element name is registered,
 	// for the :defined pseudo-class. Set by installCustomElements.
 	ceDefined func(string) bool
+	// resolveHref resolves a raw href against the document base URL
+	// for the href IDL property. Set by installLocation; nil outside
+	// a session, where the attribute value is returned as is.
+	resolveHref func(string) string
 	// document is the parsed document, used by the innerHTML
 	// setter to register inserted <style> sheets.
 	document *dom.Document
@@ -580,6 +584,20 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 				vm.ToValue(func(v string) { b.setAttrMutating(n, "type", v) }), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 			o.DefineAccessorProperty("text", vm.ToValue(func() string { return textContent(n) }),
 				vm.ToValue(func(v string) { b.setTextContentMutating(n, v) }), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		}
+		if n.Tag == "a" || n.Tag == "area" || n.Tag == "link" || n.Tag == "base" {
+			// The href property reflects the attribute, resolved to an
+			// absolute URL ("" when the attribute is absent).
+			o.DefineAccessorProperty("href", vm.ToValue(func() string {
+				raw, ok := n.Attr["href"]
+				if !ok {
+					return ""
+				}
+				if b.resolveHref == nil {
+					return raw
+				}
+				return b.resolveHref(raw)
+			}), vm.ToValue(func(v string) { b.setAttrMutating(n, "href", v) }), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 		}
 		if n.Tag == "img" {
 			// img.src is backed by the attribute, so a script can
