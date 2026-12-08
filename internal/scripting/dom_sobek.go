@@ -28,6 +28,9 @@ const commentTag = "#comment"
 //
 // docBinding is what installDocument hands back to the session.
 type docBinding struct {
+	// vm is the runtime this binding was installed into
+	// (MEASURE-548 instrumentation; used for JS stack capture).
+	vm       *sobek.Runtime
 	geometry func(*dom.Node) Geometry
 	// document is the parsed document, used by the innerHTML
 	// setter to register inserted <style> sheets.
@@ -91,7 +94,7 @@ type docBinding struct {
 // methods there).
 func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobek.Object, n *dom.Node)) *docBinding {
 	ifaces := installInterfaces(vm)
-	b := &docBinding{}
+	b := &docBinding{vm: vm}
 	wrapped := map[*dom.Node]*sobek.Object{}
 	nodes := map[*sobek.Object]*dom.Node{}
 	var wrap func(n *dom.Node) sobek.Value
@@ -1181,6 +1184,7 @@ func cloneNode(n *dom.Node, deep bool) *dom.Node {
 // The removal is reported through b as a childList mutation on
 // the old parent, with the siblings n had just before it.
 func detach(b *docBinding, n *dom.Node) {
+	b.measure548DetachHook(n) // MEASURE-548
 	p := n.Parent
 	if p == nil {
 		return

@@ -482,6 +482,7 @@ func (b *docBinding) setCharacterDataMutating(n *dom.Node, text string) {
 // childList replacement (old children removed, the new text node
 // added) on any other node.
 func (b *docBinding) setTextContentMutating(n *dom.Node, text string) {
+	b.measure548ReplaceHook("textContent", n, text) // MEASURE-548
 	if n.IsText() {
 		old := n.Text
 		dom.SetTextContent(n, text)

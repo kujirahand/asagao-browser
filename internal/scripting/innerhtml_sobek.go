@@ -110,6 +110,7 @@ func serializeHTML(n *dom.Node, sb *strings.Builder) {
 // setInnerHTML replaces n's children with the nodes parsed from
 // s as a fragment in n's context.
 func setInnerHTML(b *docBinding, n *dom.Node, s string) {
+	b.measure548ReplaceHook("innerHTML", n, s) // MEASURE-548
 	nodes, sheets, err := dom.ParseFragment(n.Tag, s)
 	if err != nil {
 		nodes, sheets = nil, nil
