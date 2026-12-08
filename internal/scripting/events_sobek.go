@@ -535,12 +535,15 @@ func (s *sobekSession) dispatchEventInternal(ev *sobek.Object, st *eventState, t
 			}
 		}
 		// The on<type> handler property (click / input / change /
-		// submit) runs after the node's listeners, as before; a
-		// false return value prevents the default. It is a bubble
-		// listener, so the capture phase does not run it.
+		// submit / load / error) runs after the node's listeners, as
+		// before; a false return value prevents the default. It is a
+		// bubble listener, so the capture phase does not run it. The
+		// load / error pair is what script and link loaders assign
+		// (script.onload = ..., Issue #569 / #581); those events do
+		// not bubble, so in practice only the target's handler runs.
 		if phase != 1 && node != s.winNode && node != s.docNode {
 			switch typ {
-			case "click", "input", "change", "submit":
+			case "click", "input", "change", "submit", "load", "error":
 				prop := "on" + typ
 				if fn, ok := sobek.AssertFunction(cur.ToObject(vm).Get(prop)); ok {
 					*ran = true

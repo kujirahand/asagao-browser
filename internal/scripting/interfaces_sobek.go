@@ -63,6 +63,16 @@ var tagInterfaces = map[string]string{
 	"fieldset": "HTMLFieldSetElement", "legend": "HTMLLegendElement",
 	"details": "HTMLDetailsElement", "dialog": "HTMLDialogElement",
 	"template": "HTMLTemplateElement", "picture": "HTMLPictureElement",
+	"main": "HTMLMainElement", "area": "HTMLAreaElement",
+	"base": "HTMLBaseElement", "col": "HTMLTableColElement",
+	"colgroup": "HTMLTableColElement", "data": "HTMLDataElement",
+	"datalist": "HTMLDataListElement", "del": "HTMLModElement",
+	"ins": "HTMLModElement", "embed": "HTMLEmbedElement",
+	"map": "HTMLMapElement", "menu": "HTMLMenuElement",
+	"meter": "HTMLMeterElement", "object": "HTMLObjectElement",
+	"optgroup": "HTMLOptGroupElement", "output": "HTMLOutputElement",
+	"progress": "HTMLProgressElement", "slot": "HTMLSlotElement",
+	"time": "HTMLTimeElement", "track": "HTMLTrackElement",
 }
 
 func installInterfaces(vm *sobek.Runtime) *interfaceSet {
@@ -79,6 +89,11 @@ func installInterfaces(vm *sobek.Runtime) *interfaceSet {
 			proto.SetPrototype(parent)
 		}
 		proto.Set("constructor", ctor)
+		// Object.prototype.toString must name the interface ("[object
+		// HTMLDivElement]"): libraries classify elements by that string
+		// (Issue #569). Same definition style as the other API groups.
+		proto.DefineDataPropertySymbol(sobek.SymToStringTag, vm.ToValue(name),
+			sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 		vm.Set(name, ctor)
 		return proto
 	}
