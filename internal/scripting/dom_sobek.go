@@ -290,10 +290,25 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 			o.Set("nodeName", strings.ToUpper(n.Tag))
 			o.Set("nodeType", 1)
 		}
-		if n.Tag == commentTag {
+		// CharacterData.data (text and comment nodes) and Node.nodeValue:
+		// both read and write n.Text on character data nodes. nodeValue
+		// is null on every other node and assigning to it is a no-op.
+		// Assigning null/undefined stores the empty string, as browsers do.
+		isCharData := n.IsText() || n.Tag == commentTag
+		if isCharData {
 			o.DefineAccessorProperty("data", vm.ToValue(func() string { return n.Text }),
-				vm.ToValue(func(v string) { n.Text = v }), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+				vm.ToValue(func(v sobek.Value) { b.setCharacterDataMutating(n, charDataString(v)) }), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 		}
+		o.DefineAccessorProperty("nodeValue", vm.ToValue(func() sobek.Value {
+			if isCharData {
+				return vm.ToValue(n.Text)
+			}
+			return sobek.Null()
+		}), vm.ToValue(func(v sobek.Value) {
+			if isCharData {
+				b.setCharacterDataMutating(n, charDataString(v))
+			}
+		}), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 		o.DefineAccessorProperty("id", vm.ToValue(func() string { return n.Attr["id"] }),
 			vm.ToValue(func(v string) { b.setAttrMutating(n, "id", v) }), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 		o.DefineAccessorProperty("textContent", vm.ToValue(func() string { return textContent(n) }),
@@ -815,6 +830,7 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 	d.Set("title", doc.Title)
 	d.Set("nodeName", "#document")
 	d.Set("nodeType", 9)
+	d.Set("nodeValue", sobek.Null())
 	// body is looked up on every access: scripts can remove or replace
 	// it, and a snapshot would go stale.
 	d.DefineAccessorProperty("body", vm.ToValue(func() sobek.Value {
