@@ -8,7 +8,7 @@ func (s *sobekSession) runPageScript(sc Script) error {
 	if sc.module {
 		return s.runModuleScript(sc)
 	}
-	_, err := s.vm.RunScript(sc.Name, measureMPPatchSource(sc.Name, sc.Source))
+	_, err := s.vm.RunScript(sc.Name, measure569PatchFlightSource(sc.Name, measure569PatchSource(sc.Name, measureMPPatchSource(sc.Name, sc.Source))))
 	if isAsyncGeneratorError(err) {
 		// Issue #396: Sobek cannot compile async generators, and
 		// the compile error kills the whole script. Rewrite the

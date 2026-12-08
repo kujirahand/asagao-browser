@@ -38,6 +38,7 @@ func (s *sobekSession) onScriptInserted(n *dom.Node) {
 		return
 	}
 	src := strings.TrimSpace(n.Attr["src"])
+	measure569Log("dynscript inserted src=%q", src)
 	if src == "" {
 		code := textContent(n)
 		if strings.TrimSpace(code) == "" {
@@ -51,6 +52,13 @@ func (s *sobekSession) onScriptInserted(n *dom.Node) {
 		_, err := s.vm.RunScript("dynamic-inline", code)
 		s.scriptDepth--
 		s.logScriptError("dynamic-inline", err)
+		if err == nil && measure569FireLoad {
+			// MEASURE-569 experiment: browsers fire load on script
+			// elements (inline ones included); asagao does not.
+			var ran, prevented bool
+			s.fire("load", n, &ran, &prevented)
+			measure569Log("dynscript FIRELOAD inline ran=%v", ran)
+		}
 		return
 	}
 	target, err := resolveXHRURL(s.resolveBaseURL(), src)
@@ -120,6 +128,15 @@ func (s *sobekSession) onScriptInserted(n *dom.Node) {
 				}
 				_, rerr := s.vm.RunScript(url, string(body))
 				s.logScriptError(url, rerr)
+				measure569Log("dynscript executed url=%s err=%v", url, rerr)
+				if rerr == nil && measure569FireLoad {
+					// MEASURE-569 experiment: browsers fire load on
+					// the script element once it has executed;
+					// asagao does not (Issue #569 candidate (i)).
+					var ran, prevented bool
+					s.fire("load", n, &ran, &prevented)
+					measure569Log("dynscript FIRELOAD url=%s ran=%v", url, ran)
+				}
 			})
 		})
 	}()

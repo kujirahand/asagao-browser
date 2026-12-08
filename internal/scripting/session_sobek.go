@@ -1153,6 +1153,13 @@ func (s *sobekSession) run(scripts []Script) {
 	s.submit(func() {
 		defer s.finishJob()
 		s.initialRan = true
+		if measure569Enabled {
+			// MEASURE-569: install the Fiber/API instrumentation
+			// before any page script runs.
+			if _, err := s.vm.RunScript("measure569-prelude", measure569Prelude); err != nil {
+				measure569Log("prelude failed: %v", err)
+			}
+		}
 		// Each initial script runs under the same per-job budget as
 		// every other job (the engine's timeLimit). A script that
 		// exceeds it is stopped and the remaining scripts still run:
@@ -1164,7 +1171,10 @@ func (s *sobekSession) run(scripts []Script) {
 		// the exception: when the heap stays over the limit after GC,
 		// later scripts are skipped because the pressure is
 		// process-wide.
-		for _, sc := range scripts {
+		for sci, sc := range scripts {
+			if measure569Enabled {
+				measure569Log("exec script #%d/%d %s module=%v", sci+1, len(scripts), sc.Name, sc.module)
+			}
 			var interrupted *sobek.InterruptedError
 			var microInterrupt *sobek.InterruptedError
 			s.runGuarded(s.timeLimit, func() {
