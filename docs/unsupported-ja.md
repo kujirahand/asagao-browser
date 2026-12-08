@@ -260,7 +260,7 @@ JavaScript は `-tags asagao_js` ビルド時に `sobek` 上で動作します�
 
 ### 既存オブジェクト内の主な未実装メンバー
 
-- **`document`**: `readyState`, `visibilityState`, `hidden`, `forms`, `images`, `links`, `scripts`
+- **`document`**: `visibilityState`, `hidden`, `forms`, `images`, `links`, `scripts`
 - **違いのある実装**: `document.styleSheets` と `<style>` / `<link>` 要素の `sheet` プロパティは最小限の CSSOM を返します（Issue #490）: `cssRules`（ルールごとの生の `cssText`）、`insertRule` / `deleteRule`（`<style>` のテキストを書き換えるため挿入したルールが描画に効きます）、`ownerNode`、`href`、`disabled`、`media`。パースされた `<style>` 要素はノードツリーに含まれないため、そのシートの `ownerNode` は `null` で、外部 `<link>` シートのルールは空から始まります。
 - **違いのある実装**: `document.write()` / `writeln()` は、パースした断片を body の末尾へ追加します（スクリプトはパース後に実行されるため、パーサーの挿入位置はありません）。文書のクリアは行わず、書き込まれたマークアップ内のスクリプトは実行されません。
 - **違いのある実装**: `MessageChannel` / `MessagePort` は同一スクリプトコンテキスト内でのみ動作します。データは参照のまま渡され（structured clone なし）、transfer 指定は無視され、イベントの `ports` は常に空です。ポートは `start()`、`onmessage` への代入、`message` リスナーの登録のいずれかで配送を開始し、配送はマイクロタスクキューから行われます。
