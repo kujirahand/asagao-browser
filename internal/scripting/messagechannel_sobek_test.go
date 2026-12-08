@@ -14,7 +14,63 @@ func runMessageChannel(t *testing.T, src string) string {
 	s := startSession(parseDoc(t, `<p>x</p>`), nil, nil, logs.add, newFakeClock(), 5*time.Second, defaultMemLimit)
 	defer s.close()
 	s.run([]Script{{Name: "inline", Source: src}})
+	waitQuiescent(s)
 	return logs.String()
+}
+
+// waitQuiescent waits until the session's job count stays unchanged for
+// 5 consecutive 20ms polls (message delivery is task-based, Issue #569),
+// giving up after 10 seconds; the caller's assertions show any diff.
+func waitQuiescent(s *sobekSession) {
+	deadline := time.Now().Add(10 * time.Second)
+	last := s.jobsDone()
+	stable := 0
+	for stable < 5 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+		if n := s.jobsDone(); n != last {
+			last, stable = n, 0
+		} else {
+			stable++
+		}
+	}
+}
+
+// TestMessageChannelDeliveryIsTask is the Issue #569 regression test: a
+// self-sustaining handler must not run ahead of a later script job.
+func TestMessageChannelDeliveryIsTask(t *testing.T) {
+	logs := &syncLog{}
+	s := startSession(parseDoc(t, `<p>x</p>`), nil, nil, logs.add, newFakeClock(), 5*time.Second, defaultMemLimit)
+	defer s.close()
+	s.run([]Script{
+		{Name: "one", Source: `
+			var ch = new MessageChannel();
+			ch.port2.onmessage = function(e) {
+				console.log("msg " + e.data);
+				if (e.data < 5) ch.port1.postMessage(e.data + 1);
+			};
+			ch.port1.postMessage(0);
+		`},
+		{Name: "two", Source: `console.log("script2");`},
+	})
+	waitQuiescent(s)
+	want := []string{"log: script2", "log: msg 0", "log: msg 1", "log: msg 2", "log: msg 3", "log: msg 4", "log: msg 5"}
+	if w := strings.Join(want, "|"); logs.String() != w {
+		t.Errorf("logs:\n got %s\nwant %s", logs.String(), w)
+	}
+}
+
+// TestMessageChannelDeliveryAfterMicrotasks checks that microtasks drain
+// at the end of the script job, before the delivery task runs.
+func TestMessageChannelDeliveryAfterMicrotasks(t *testing.T) {
+	got := runMessageChannel(t, `
+		var ch = new MessageChannel();
+		ch.port2.onmessage = function(e) { console.log("msg"); };
+		ch.port1.postMessage("x");
+		queueMicrotask(function() { console.log("micro"); });
+	`)
+	if want := "log: micro|log: msg"; got != want {
+		t.Errorf("logs:\n got %s\nwant %s", got, want)
+	}
 }
 
 func TestMessageChannelDelivery(t *testing.T) {
@@ -82,6 +138,7 @@ func TestMessageChannelOnmessageNullDoesNotStart(t *testing.T) {
 			ch.port2.onmessage = function(e) { console.log("got", e.data); };
 		`},
 	})
+	waitQuiescent(s)
 	if want := "log: got queued"; logs.String() != want {
 		t.Errorf("logs:\n got %s\nwant %s", logs.String(), want)
 	}

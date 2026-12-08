@@ -10,7 +10,6 @@ type messagePort struct {
 	peer      *messagePort
 	closed    bool
 	started   bool
-	scheduled bool
 	queue     []sobek.Value
 	listeners []*messagePortListener
 	onmessage sobek.Value
@@ -25,52 +24,56 @@ type messagePortListener struct {
 // installMessageChannel exposes MessageChannel / MessagePort. Both ports
 // live in the same runtime: data is handed over as-is (no structured
 // clone), and the transfer list / options argument of postMessage is
-// ignored. Messages are delivered from the microtask queue, and only
-// once the receiving port is started (start(), an onmessage assignment
-// or a "message" listener), matching the browser's port message queue
+// ignored. Messages are delivered as tasks (one task per message, queued
+// at post time or at start for the backlog; Issue #569), not microtasks,
+// and only once the
+// receiving port is started (start(), an onmessage assignment or a
+// "message" listener), matching the browser's port message queue
 // enabling rules.
 func (s *sobekSession) installMessageChannel() {
 	vm := s.vm
 
-	// schedule queues one microtask delivery for p, at most one at a time.
-	schedule := func(p *messagePort) {
-		if p.scheduled || !p.started || p.closed || len(p.queue) == 0 {
+	// deliver runs as one task per message (Issue #569). Tasks are queued
+	// at postMessage time (or at start for the backlog), so cross-port
+	// order follows posting order, like the HTML port message queue task
+	// source. Each task pops exactly one message; because every message
+	// has its own task, an interrupted handler cannot strand the rest.
+	deliver := func(p *messagePort) {
+		if p.closed || !p.started || len(p.queue) == 0 {
 			return
 		}
-		p.scheduled = true
-		s.microtasks = append(s.microtasks, func(sobek.Value, ...sobek.Value) (sobek.Value, error) {
-			p.scheduled = false
-			// Drain what is queued now; messages posted by handlers are
-			// picked up by a fresh microtask.
-			pending := p.queue
-			p.queue = nil
-			for _, data := range pending {
-				if p.closed {
-					break
-				}
-				ev := vm.NewObject()
-				_ = ev.Set("type", "message")
-				_ = ev.Set("data", data)
-				_ = ev.Set("origin", "")
-				_ = ev.Set("source", sobek.Null())
-				_ = ev.Set("ports", vm.NewArray())
-				_ = ev.Set("target", p.obj)
-				_ = ev.Set("currentTarget", p.obj)
-				if fn, ok := sobek.AssertFunction(p.onmessage); ok {
-					s.call("MessagePort message", fn, p.obj, ev)
-				}
-				for _, l := range append([]*messagePortListener(nil), p.listeners...) {
-					if l.typ == "message" {
-						s.call("MessagePort message", l.fn, p.obj, ev)
-					}
-				}
+		data := p.queue[0]
+		p.queue[0] = nil
+		p.queue = p.queue[1:]
+		ev := vm.NewObject()
+		_ = ev.Set("type", "message")
+		_ = ev.Set("data", data)
+		_ = ev.Set("origin", "")
+		_ = ev.Set("source", sobek.Null())
+		_ = ev.Set("ports", vm.NewArray())
+		_ = ev.Set("target", p.obj)
+		_ = ev.Set("currentTarget", p.obj)
+		if fn, ok := sobek.AssertFunction(p.onmessage); ok {
+			s.call("MessagePort message", fn, p.obj, ev)
+		}
+		for _, l := range append([]*messagePortListener(nil), p.listeners...) {
+			if l.typ == "message" {
+				s.call("MessagePort message", l.fn, p.obj, ev)
 			}
-			return sobek.Undefined(), nil
-		})
+		}
 	}
+	// start enables the port message queue. Only the not-started ->
+	// started transition acts: it queues one delivery task per message
+	// already waiting. Later calls (every onmessage assignment and
+	// "message" listener registration) are no-ops.
 	start := func(p *messagePort) {
+		if p.started {
+			return
+		}
 		p.started = true
-		schedule(p)
+		for range p.queue {
+			s.enqueueTask(func() { deliver(p) })
+		}
 	}
 
 	newPort := func() *messagePort {
@@ -86,7 +89,9 @@ func (s *sobekSession) installMessageChannel() {
 				return sobek.Undefined()
 			}
 			peer.queue = append(peer.queue, c.Argument(0))
-			schedule(peer)
+			if peer.started && !peer.closed {
+				s.enqueueTask(func() { deliver(peer) })
+			}
 			return sobek.Undefined()
 		})
 		_ = o.Set("start", func(sobek.FunctionCall) sobek.Value {

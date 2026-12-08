@@ -84,7 +84,11 @@ type sobekSession struct {
 	// microtask checkpoint (drainMicrotasks). It is deliberately NOT
 	// implemented on top of Promise: see installScheduling.
 	microtasks []sobek.Callable
-	curURL     *url.URL
+	// tasks holds queued tasks (currently MessagePort deliveries) that
+	// the event loop runs one at a time, each as its own job, so a task
+	// boundary exists between deliveries (Issue #569). Loop-owned.
+	tasks  []func()
+	curURL *url.URL
 	// referrer is the URL of the document that navigated to this one,
 	// exposed as document.referrer; "" for a direct load (Issue #372).
 	referrer string
@@ -585,6 +589,28 @@ func (s *sobekSession) loop() {
 	s.loopID.Store(goid())
 	defer close(s.done)
 	for {
+		if len(s.tasks) > 0 {
+			// Service host work that is already waiting first, so a long
+			// task stream cannot starve jobs or due timers (Issue #569).
+			select {
+			case <-s.quit:
+				return
+			case job := <-s.jobs:
+				job()
+				continue
+			default:
+			}
+			if t := s.earliest(); t != nil && !t.when.After(s.clk.Now()) {
+				s.fireDue()
+				continue
+			}
+			// Exactly one task per loop turn.
+			task := s.tasks[0]
+			s.tasks[0] = nil
+			s.tasks = s.tasks[1:]
+			s.runJob(task)
+			continue
+		}
 		var tm clockTimer
 		var fire <-chan time.Time
 		if t := s.earliest(); t != nil {
@@ -606,6 +632,14 @@ func (s *sobekSession) loop() {
 			tm.Stop()
 		}
 	}
+}
+
+// enqueueTask queues fn to run as its own job on a later loop turn
+// (Issue #569). It is only called on the loop goroutine, where all JS
+// runs, so no wakeup is needed: the loop blocks only when the queue is
+// empty.
+func (s *sobekSession) enqueueTask(fn func()) {
+	s.tasks = append(s.tasks, fn)
 }
 
 // earliest returns the next timer to fire, or nil.
