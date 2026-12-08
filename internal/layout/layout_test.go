@@ -126,6 +126,10 @@ func TestInvoiceThreePages(t *testing.T) {
 	// 差出人欄が低くなり、以前あった約 6pt の溢れは解消した。
 	// Fits on 3 pages at real size; putting the name and the stamp on one
 	// row made the sender box short enough to remove the old overflow.
+	// #573 で line-height: normal がブラウザ準拠の行高になった際、サンプルの
+	// CSS（.pad と h1 の余白）を詰め直して 3 ページを維持した。
+	// When #573 made line-height: normal match browsers, the sample CSS
+	// (.pad and h1 spacing) was retuned to keep the 3-page fit.
 	pages := layoutWithFonts(t, string(src), Options{}, invoiceFonts(t))
 	if len(pages) != 3 {
 		t.Errorf("invoice laid out on %d pages, want 3", len(pages))

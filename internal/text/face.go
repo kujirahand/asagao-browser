@@ -54,8 +54,9 @@ type Face struct {
 	ppem      fixed.Int26_6 // ppem == upem, so 26.6 values are font units * 64
 	ascent    float64       // font units
 	descent   float64       // font units, positive
-	lineAsc   float64       // line-box ascent in font units (OS/2 typo when usable)
+	lineAsc   float64       // line-box ascent in font units (hhea with half the line gap each side, or OS/2 typo)
 	lineDsc   float64       // line-box descent in font units, positive
+	typo      bool          // line metrics come from OS/2 typo (USE_TYPO_METRICS)
 	adv       map[uint16]advEntry
 	gid       map[rune]uint16        // rune -> glyph id cache
 	measure   map[measureKey]float64 // bounded string-width cache
@@ -93,13 +94,21 @@ func newFace(sf *sfnt.Font, data []byte, off int) *Face {
 	if m, err := sf.Metrics(&f.buf, f.ppem, font.HintingNone); err == nil && m.Ascent > 0 {
 		f.ascent = float64(m.Ascent) / 64
 		f.descent = float64(m.Descent) / 64
+		// Height = Ascent + Descent + lineGap; split the gap evenly so the
+		// total matches the browser's "normal" line height. The gap keeps
+		// its sign: a negative lineGap shrinks the line box, as in sfnt.
+		gap := float64(m.Height)/64 - f.ascent - f.descent
+		f.lineAsc, f.lineDsc = f.ascent+gap/2, f.descent+gap/2
 	} else {
 		f.ascent = 0.88 * upem
 		f.descent = 0.12 * upem
+		f.lineAsc, f.lineDsc = f.ascent, f.descent
 	}
-	f.lineAsc, f.lineDsc = f.ascent, f.descent
-	if a, d, ok := typoMetrics(data, off); ok {
-		f.lineAsc, f.lineDsc = float64(a), float64(d)
+	if a, d, g, ok := typoMetrics(data, off); ok {
+		// Split sTypoLineGap evenly, like the hhea gap above.
+		f.lineAsc = float64(a) + float64(g)/2
+		f.lineDsc = float64(d) + float64(g)/2
+		f.typo = true
 	}
 	f.family, f.bold, f.subfamily = faceNames(sf, data, off)
 	return f
@@ -161,29 +170,33 @@ func findTable(data []byte, off int, tag string) (o, l int, ok bool) {
 	return 0, 0, false
 }
 
-// typoMetrics reads sTypoAscender/sTypoDescender from the OS/2 table of the
-// face whose table directory starts at off. ok is false when there is no
-// OS/2 table or the ascender is not positive. The returned descender is
-// positive.
+// typoMetrics reads sTypoAscender/sTypoDescender/sTypoLineGap from the OS/2
+// table of the face whose table directory starts at off. ok is false when
+// there is no OS/2 table, the fsSelection USE_TYPO_METRICS bit (0x0080) is
+// not set, or the ascender is not positive. The returned descender is
+// positive; the line gap keeps its sign.
 //
-// The typo metrics are used for line layout regardless of the fsSelection
-// USE_TYPO_METRICS bit: for CJK fonts such as Noto Sans CJK the hhea/win
-// metrics span 1.448em, which makes the CSS "normal" line height far wider
-// than the values document layouts are designed for, while the typo
-// metrics (880/120 = 1.0em) match the glyph design box. This follows the
-// CSS recommendation that "normal" line height sit roughly between 1.0
-// and 1.2.
-func typoMetrics(data []byte, off int) (asc, desc int, ok bool) {
+// Following the OpenType specification and browsers, typo metrics drive the
+// line box only for fonts that set USE_TYPO_METRICS; all other fonts (Noto
+// Sans CJK, Noto Sans, DejaVu Sans, ...) use the hhea ascender, descender
+// and lineGap instead.
+func typoMetrics(data []byte, off int) (asc, desc, gap int, ok bool) {
 	o, l, found := findTable(data, off, "OS/2")
 	if !found || l < 72 || o < 0 || o+72 > len(data) {
-		return 0, 0, false
+		return 0, 0, 0, false
+	}
+	if data[o+63]&0x80 == 0 { // low byte of fsSelection at offset 62
+		return 0, 0, 0, false
 	}
 	u16 := func(p int) int { return int(data[p])<<8 | int(data[p+1]) }
 	asc, desc = int(int16(u16(o+68))), -int(int16(u16(o+70)))
 	if asc <= 0 {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
-	return asc, max(desc, 0), true
+	if l >= 74 && o+74 <= len(data) {
+		gap = int(int16(u16(o + 72)))
+	}
+	return asc, max(desc, 0), gap, true
 }
 
 // UnitsPerEm returns the font design units per em.
@@ -196,10 +209,12 @@ func (f *Face) Ascent(size float64) float64 { return f.ascent / f.upem * size }
 func (f *Face) Descent(size float64) float64 { return f.descent / f.upem * size }
 
 // LineAscent returns the line-box ascent in points: OS/2 sTypoAscender when
-// available, otherwise Ascent.
+// the font sets USE_TYPO_METRICS, otherwise hhea Ascent plus half the lineGap.
 func (f *Face) LineAscent(size float64) float64 { return f.lineAsc / f.upem * size }
 
 // LineDescent returns the (positive) line-box descent in points: OS/2
+// sTypoDescender when the font sets USE_TYPO_METRICS, otherwise hhea Descent
+// plus half the lineGap.
 // sTypoDescender when available, otherwise Descent.
 func (f *Face) LineDescent(size float64) float64 { return f.lineDsc / f.upem * size }
 
