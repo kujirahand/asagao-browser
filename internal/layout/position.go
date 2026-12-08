@@ -526,7 +526,12 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 		control = l.controlBox(p.n, p.st, ctx.w)
 	}
 	if heightOverride == nil && control != nil {
-		h := control.h + bm.vExtra()
+		// control.h is the control's total height as drawn in flow
+		// (its frame included), and heightOverride is a total box
+		// height here (see the explicit-height branch above), so the
+		// floor is control.h itself: adding bm.vExtra() would count
+		// the element's own padding and border twice.
+		h := control.h
 		heightOverride = &h
 	}
 

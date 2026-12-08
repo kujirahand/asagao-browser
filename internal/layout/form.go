@@ -200,7 +200,8 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 					continue
 				}
 				iconStyle := l.styles.Style(child)
-				if iconStyle.Display == "none" {
+				if iconStyle.Display == "none" ||
+					iconStyle.Position == "absolute" || iconStyle.Position == "fixed" {
 					continue
 				}
 				if icon := l.nodeImageBox(iconStyle, child, "", cw); icon != nil {
