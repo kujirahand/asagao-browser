@@ -124,7 +124,13 @@ func NewLoaderAt(stderr io.Writer, cookiePath, cacheDir string) *netload.Loader 
 	}
 	langs := scripting.ResolveLanguages(lang)
 	giobackend.SetLanguages(langs)
-	return &netload.Loader{Client: c, UserAgent: ua, AcceptLanguage: scripting.AcceptLanguageHeader(langs)}
+	// [browser] download_dir (Issue #586), best-effort like the above.
+	dlDir, err := appconfig.ResolveDownloadDir()
+	if err != nil {
+		fmt.Fprintf(stderr, "download directory configuration: %v\n", err)
+		dlDir = ""
+	}
+	return &netload.Loader{Client: c, UserAgent: ua, AcceptLanguage: scripting.AcceptLanguageHeader(langs), DownloadDir: dlDir}
 }
 
 // WaitSettle blocks until the page is done running scripts. jobsDone is
