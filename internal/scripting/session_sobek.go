@@ -84,7 +84,11 @@ type sobekSession struct {
 	// microtask checkpoint (drainMicrotasks). It is deliberately NOT
 	// implemented on top of Promise: see installScheduling.
 	microtasks []sobek.Callable
-	curURL     *url.URL
+	// tasks holds queued tasks (currently MessagePort deliveries) that
+	// the event loop runs one at a time, each as its own job, so a task
+	// boundary exists between deliveries (Issue #569). Loop-owned.
+	tasks  []func()
+	curURL *url.URL
 	// referrer is the URL of the document that navigated to this one,
 	// exposed as document.referrer; "" for a direct load (Issue #372).
 	referrer string
@@ -585,7 +589,41 @@ func goid() int64 {
 func (s *sobekSession) loop() {
 	s.loopID.Store(goid())
 	defer close(s.done)
+	// servicedLast records that the previous turn serviced host work
+	// (quit / job / due timers) while tasks were pending.
+	servicedLast := false
 	for {
+		if len(s.tasks) > 0 {
+			// Alternate between waiting host work and tasks (Issue #569): a
+			// pending task runs at least every other loop turn, and waiting
+			// host work is delayed by at most one task, so neither a task
+			// stream nor a self-re-registering timer or job stream starves
+			// the other.
+			if !servicedLast {
+				select {
+				case <-s.quit:
+					return
+				case job := <-s.jobs:
+					job()
+					servicedLast = true
+					continue
+				default:
+				}
+				if t := s.earliest(); t != nil && !t.when.After(s.clk.Now()) {
+					s.fireDue()
+					servicedLast = true
+					continue
+				}
+			}
+			// Exactly one task per loop turn.
+			task := s.tasks[0]
+			s.tasks[0] = nil
+			s.tasks = s.tasks[1:]
+			s.runJob(task)
+			servicedLast = false
+			continue
+		}
+		servicedLast = false
 		var tm clockTimer
 		var fire <-chan time.Time
 		if t := s.earliest(); t != nil {
@@ -607,6 +645,14 @@ func (s *sobekSession) loop() {
 			tm.Stop()
 		}
 	}
+}
+
+// enqueueTask queues fn to run as its own job on a later loop turn
+// (Issue #569). It is only called on the loop goroutine, where all JS
+// runs, so no wakeup is needed: the loop blocks only when the queue is
+// empty.
+func (s *sobekSession) enqueueTask(fn func()) {
+	s.tasks = append(s.tasks, fn)
 }
 
 // earliest returns the next timer to fire, or nil.
