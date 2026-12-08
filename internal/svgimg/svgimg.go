@@ -6,9 +6,11 @@
 // Only the <img> / background-image path is covered (an SVG file
 // referenced by URL), not inline <svg> elements. Advanced SVG
 // features (filters, masks, animation) are limited by the
-// rasterizer, and <text> is drawn only when the rasterizer has
-// fonts, which this package does not provide — text in an SVG is
-// skipped.
+// rasterizer. oksvg itself draws neither <text> nor <image>, so
+// Rasterize paints them over its output with the engine's own fonts
+// and image decoders (overlay.go): <text> / <tspan> in a basic
+// style subset, and <image> with a data: URI. Elements with a
+// transform attribute and external image references are skipped.
 package svgimg
 
 import (
@@ -369,6 +371,12 @@ func checkRasterSize(w, h int) error {
 // the rasterizer on hostile input is reported as an error so one
 // bad image cannot abort a whole conversion.
 func Rasterize(data []byte, w, h int) (img *image.RGBA, err error) {
+	return rasterize(data, w, h, 0)
+}
+
+// rasterize is Rasterize with the nesting depth of SVG <image> elements,
+// which bounds the recursion of drawOverlay.
+func rasterize(data []byte, w, h, depth int) (img *image.RGBA, err error) {
 	if err := checkRasterSize(w, h); err != nil {
 		return nil, err
 	}
@@ -387,6 +395,8 @@ func Rasterize(data []byte, w, h int) (img *image.RGBA, err error) {
 	scanner := rasterx.NewScannerGV(w, h, img, img.Bounds())
 	dasher := rasterx.NewDasher(w, h, scanner)
 	icon.Draw(dasher, 1.0)
+	// oksvg skips <text> and <image>; paint them over its output.
+	drawOverlay(img, data, depth)
 	return img, nil
 }
 

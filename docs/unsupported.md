@@ -45,7 +45,7 @@ Elements that have no special handling in the built-in (UA) stylesheet (`interna
 
 | Tag | Current status / missing behavior |
 |---|---|
-| `<svg>` | Inline `<svg>` is drawn as an inline image through the SVG image rasterizer (`currentColor` in presentation attributes uses the computed text color). SVG CSS (`<style>` and `style` attributes on shapes), `<text>`, filters, masks and animation are not supported. |
+| `<svg>` | Inline `<svg>` is drawn as an inline image through the SVG image rasterizer (`currentColor` in presentation attributes uses the computed text color). SVG CSS (`<style>` and `style` attributes on shapes), filters, masks and animation are not supported. `<text>` (with `<tspan>`) and `<image>` with a `data:` URI are drawn in an overlay pass with a basic style subset (font family/size/weight/style, `fill`, `text-anchor`, `textLength`, underline, `preserveAspectRatio`); elements with a `transform` and external `<image>` references are skipped. |
 | `<math>` | MathML layout is not supported. |
 | `<canvas>` | Reserves its box and shows what scripts draw with the Canvas 2D API (stages 1 and 2; see the reference). WebGL and other contexts are not supported: `getContext` returns `null`. |
 | `<picture>`, `<source>` | Responsive image and media source selection is not supported. |
