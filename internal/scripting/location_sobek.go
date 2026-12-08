@@ -113,6 +113,29 @@ func (s *sobekSession) installLocation() {
 	// there was none; it is never undefined (Issue #372).
 	s.b.doc.DefineAccessorProperty("referrer", vm.ToValue(func() string { return s.referrer }),
 		nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+	// document.domain is the host name until a script relaxes it to a
+	// parent domain, and "" for an opaque origin (Issue #582).
+	s.b.doc.DefineAccessorProperty("domain", vm.ToValue(func() string {
+		host, ok := originHostname(s.currentURL())
+		if !ok {
+			return ""
+		}
+		if s.domain != "" {
+			return s.domain
+		}
+		return host
+	}), vm.ToValue(func(call sobek.FunctionCall) sobek.Value {
+		host, ok := originHostname(s.currentURL())
+		if !ok {
+			panic(s.namedError("SecurityError", "document.domain cannot be set on a document with an opaque origin"))
+		}
+		value := call.Argument(0).String()
+		if !validDocumentDomain(host, value) {
+			panic(s.namedError("SecurityError", "document.domain cannot be set to "+value))
+		}
+		s.domain = strings.ToLower(value)
+		return sobek.Undefined()
+	}), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 }
 
 // navigateTo resolves raw against the current URL and navigates there.
