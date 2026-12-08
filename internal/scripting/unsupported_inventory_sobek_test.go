@@ -26,7 +26,7 @@ var el = document.getElementById("a");
 var missing = [];
 function absent(label, v){ if (v !== undefined) missing.push(label + "=" + typeof v); }
 // document: every listed member is absent.
-["readyState","visibilityState","hidden","forms","images","links","scripts"].forEach(function(k){ absent("document."+k, document[k]); });
+["readyState","visibilityState","hidden","scripts"].forEach(function(k){ absent("document."+k, document[k]); });
 // Element / Node: every listed member is absent.
 ["outerHTML","replaceChild","getAttributeNames"].forEach(function(k){ absent("el."+k, el[k]); });
 // matches() was implemented with the prototype query methods (Issue #541).

@@ -985,6 +985,20 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 		return sobek.Null()
 	}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 	d.Set("documentElement", wrap(root))
+	// document.links / anchors / images / forms (Issue #580): static
+	// snapshots rebuilt on every access, like getElementsByTagName.
+	collection := func(name string, m func(*dom.Node) bool) {
+		d.DefineAccessorProperty(name, vm.ToValue(func() sobek.Value {
+			return wrapAll(all(root, m))
+		}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+	}
+	hasAttr := func(n *dom.Node, k string) bool { _, ok := n.Attr[k]; return ok }
+	collection("links", func(n *dom.Node) bool {
+		return (n.Tag == "a" || n.Tag == "area") && hasAttr(n, "href")
+	})
+	collection("anchors", func(n *dom.Node) bool { return n.Tag == "a" && hasAttr(n, "name") })
+	collection("images", func(n *dom.Node) bool { return n.Tag == "img" })
+	collection("forms", func(n *dom.Node) bool { return n.Tag == "form" })
 	// document.styleSheets (Issue #490, cssom_sobek.go): a snapshot
 	// list rebuilt on every access, like the other collections here.
 	d.DefineAccessorProperty("styleSheets", vm.ToValue(func() sobek.Value {
