@@ -216,7 +216,18 @@ asagao query "a" -format tsv https://api.aoikujira.com/ip/
 asagao query "a" -format html -o links.html https://api.aoikujira.com/ip/
 ```
 
-## 6. Next steps
+## 6. Docker
+
+If you would rather not install anything on the host, build the image once and render inside a container. It bundles the fonts, including Japanese.
+
+```sh
+docker build -t asagao-browser .
+docker run --rm -v "$PWD:/work" asagao-browser render hello.html -o hello.png
+```
+
+See the [Docker guide](docker.md) for more.
+
+## 7. Next steps
 
 - Check a page before publishing it: `asagao lint` reports what asagao cannot display correctly, and a rule file can tune which findings fail your CI — see [Linting](reference.md#linting-asagao-lint) in the reference.
 - Change the appearance: edit the contents of the `<style>` element. The available HTML elements and CSS are listed in [reference.md](reference.md).
