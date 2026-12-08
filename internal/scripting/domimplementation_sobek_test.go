@@ -106,3 +106,17 @@ try { new DOMImplementation(); } catch (e) { console.log(e.name); }
 `)
 	wantLines(t, got, "true true", "html 10 pub sys", "ROOT A null", "TypeError")
 }
+
+// The main document must keep using the Document.prototype query
+// methods (Issue #541: no own property), while a detached document
+// gets own properties bound to its own root (the prototype versions
+// are bound to the main document and would throw for it).
+func TestQuerySelectorMainVsDetached(t *testing.T) {
+	got := runImpl(t, `
+console.log(document.hasOwnProperty('querySelector'), document.querySelector('#main').id);
+var d = document.implementation.createHTMLDocument('');
+d.body.innerHTML = '<p id="det">x</p>';
+console.log(d.hasOwnProperty('querySelector'), d.querySelector('#det').id, d.querySelector('#main'));
+`)
+	wantLines(t, got, "false main", "true det null")
+}

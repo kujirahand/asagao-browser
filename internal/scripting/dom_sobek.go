@@ -1132,16 +1132,22 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 			}
 			return found
 		}
-		d.Set("querySelector", func(sel string) sobek.Value {
-			found := docAll(matches(sel, root))
-			if len(found) == 0 {
-				return sobek.Null()
-			}
-			return wrap(found[0])
-		})
-		d.Set("querySelectorAll", func(sel string) sobek.Value {
-			return wrapAll(docAll(matches(sel, root)))
-		})
+		// The main document uses the Document.prototype query methods
+		// installed below (Issue #541); only detached documents get own
+		// properties, because the prototype versions are bound to the
+		// main document (docThis) and would throw for them.
+		if detached {
+			d.Set("querySelector", func(sel string) sobek.Value {
+				found := docAll(matches(sel, root))
+				if len(found) == 0 {
+					return sobek.Null()
+				}
+				return wrap(found[0])
+			})
+			d.Set("querySelectorAll", func(sel string) sobek.Value {
+				return wrapAll(docAll(matches(sel, root)))
+			})
+		}
 		// Unlike a browser's live HTMLCollection, the result is a static
 		// array snapshot, as with querySelectorAll above. The document
 		// version also matches the root element itself.
