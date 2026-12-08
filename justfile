@@ -133,6 +133,10 @@ release-windows version:
 make: fonts build
     echo "ok."
 
+# 実行
+run: build
+    bin/asagao browser
+
 # 生成物 out/ と dist/ を削除
 clean:
-    rm -rf out dist
+    rm -rf bin out dist
