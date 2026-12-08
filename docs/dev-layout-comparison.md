@@ -289,7 +289,13 @@ def chrome_key(box):
     """
     parts = []
     for seg in box["path"].split("/"):
-        m = re.fullmatch(r"([a-z0-9]+)\[(\d+)\]", seg)
+        m = re.fullmatch(r"([a-z0-9_-]+)\[(\d+)\]", seg)
+        if m is None:
+            # Unknown segment shape (should not happen with extract.js,
+            # which always emits tag[index]): keep it verbatim instead
+            # of crashing, so the path shows up as a DOM difference.
+            parts.append(seg)
+            continue
         tag, idx = m.group(1), int(m.group(2))
         if tag in ("html", "head", "body"):
             parts.append(tag)
