@@ -35,6 +35,8 @@ var logicalSizes = map[string]string{
 	"block-size":      "height",
 	"min-inline-size": "min-width",
 	"max-inline-size": "max-width",
+	"min-block-size":  "min-height",
+	"max-block-size":  "max-height",
 }
 
 // logicalProps returns the physical properties a logical property or

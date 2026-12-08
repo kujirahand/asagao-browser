@@ -442,8 +442,9 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 | `padding-top`, `padding-right`, `padding-bottom`, `padding-left` | 長さ | `padding` の各辺のロングハンド。 |
 | `width` | 長さ、`auto` | ブロックでは content 幅（`box-sizing: border-box` では border-box の幅）。表では表自身の padding と罫線を含む幅。パーセントは包含ブロックの幅が基準。 |
 | `min-width`、`max-width` | 長さ、パーセンテージ、`auto`（min）/ `none`（max） | 継承されません。ブロック、フロート、位置指定ボックス、grid アイテム、flex アイテムの使用幅を制限します（`min-width` が `max-width` より優先）。flex アイテムでは、明示した `min-width` が縮小の下限である min-content 幅に代わるため、`min-width: 0` で内容より小さく縮められます。表、画像、フォームコントロールには適用しません。 |
+| `min-height`、`max-height` | 長さ、パーセンテージ、`auto`（min）/ `none`（max） | 継承されません。ブロックと flex コンテナの使用高さを、高さが `height` 由来か内容由来かを問わず制限します（`min-height` が `max-height` より優先）。位置指定ボックスと flex アイテムも同じブロックレイアウト経路を通るため、そちらにも適用されます。パーセンテージは、包含ブロックの高さが確定しているときだけそれを基準に解決し、不定なら無視します。表セルとフォームコントロールには適用しません。 |
 | `box-sizing` | `content-box`、`border-box` | 継承されません。`border-box` では、ブロック、フロート、位置指定ボックス、flex / grid アイテムの `width`、`min-width`、`max-width` が border-box の幅を、`height` と `flex-basis` が border-box の高さと主軸サイズを表します。 |
-| 論理プロパティ | `margin-inline` / `-block`（`-start` / `-end`）、`padding-inline` / `-block`（同）、`inset-inline` / `-block`（同）、`border-inline` / `-block`（`-start` / `-end`、`-width`、`-style`、`-color` 形を含む）、`border-start-start-radius` など、`inline-size`、`block-size`、`min-inline-size`、`max-inline-size` | 横書き・左から右のテキストを前提に物理プロパティへ対応付けます: インライン開始 = 左、インライン終了 = 右、ブロック開始 = 上、ブロック終了 = 下。両側の形は値 1 つ（両側）または 2 つ（開始、終了）を取ります。 |
+| 論理プロパティ | `margin-inline` / `-block`（`-start` / `-end`）、`padding-inline` / `-block`（同）、`inset-inline` / `-block`（同）、`border-inline` / `-block`（`-start` / `-end`、`-width`、`-style`、`-color` 形を含む）、`border-start-start-radius` など、`inline-size`、`block-size`、`min-inline-size`、`max-inline-size`、`min-block-size`、`max-block-size` | 横書き・左から右のテキストを前提に物理プロパティへ対応付けます: インライン開始 = 左、インライン終了 = 右、ブロック開始 = 上、ブロック終了 = 下。両側の形は値 1 つ（両側）または 2 つ（開始、終了）を取ります。 |
 | `height` | 長さ、パーセンテージ、`auto` | `img` では画像の高さ（「画像」を参照）。高さだけなら幅は縦横比、`width` と両方なら両方を使う。`iframe` ではボックスの高さ。表のセルでは行の高さの最小値（border-box）。位置指定ボックス（`absolute` / `fixed`）ではボックスの高さで、パーセントは包含ブロックの高さに対して解決。通常のブロックでは content-box の高さで、中身がはみ出してもボックスは伸びない。パーセントは、包含ブロックの高さが確定している場合（指定された高さ、確定した高さに対して解決されたパーセント、flex の引き伸ばしなどの課された高さ）にその高さに対して解決され、確定していない場合は無視される（包含ブロックが確定していない他の要素でも同様）。 |
 | `border` | 太さ・スタイル・色（順不同） | 4 辺すべてに設定。太さ省略 = `medium`（3px）、色省略 = 要素の `color`、スタイル省略 = `none` なので、**`border: 1px red` は何も描きません**。 |
 | `border-top`, `border-right`, `border-bottom`, `border-left` | `border` と同じ | 1 辺だけ。 |
@@ -577,7 +578,7 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 ## 10. 未対応
 
 - フォントとテキスト: `letter-spacing`、`word-spacing`、`text-indent`、`text-transform`、`white-space`、`text-shadow`、`overline`、`justify`（両端揃え）、`widows`、`orphans`。
-- ボックス: `height`（`iframe`、`img`、および表セルの行高さの最小値を除く）、`min-height`、`max-height`、`overflow`、`outline`、`opacity`、空以外の `clip-path` 図形、縦書きと右から左の論理プロパティ。
+- ボックス: `height`（`iframe`、`img`、および表セルの行高さの最小値を除く）、`overflow`、`outline`、`opacity`、空以外の `clip-path` 図形、縦書きと右から左の論理プロパティ。
 - レイアウト: grid の明示配置とプロパティ表の範囲外のトラック指定、マルチカラム、`inline-block` の挙動、ビューアでの `position: sticky` / `fixed` のスクロールピン留め。Flexbox は対応しています（プロパティ表を参照）が、`order`、`align-content`、column 方向の折り返し、正確な baseline 揃えは除きます。
 - 表: `border-collapse`、`border-spacing`、`cellspacing` / `cellpadding`、セルの `vertical-align`、`table-layout`、セルの `border-radius`。
 - リスト: `list-style`、`list-style-type`、`ol` の `start`、独自マーカー。

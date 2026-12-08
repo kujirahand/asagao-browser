@@ -29,6 +29,23 @@ func (l *layouter) resolveBoxHeight(st *css.Style, v *css.Length, bm boxm, base 
 	return max(h, 0)
 }
 
+// clampHeight applies max-height and then min-height to a content-box
+// height h, as CSS 2.2 §10.7 does (min-height wins over max-height). A
+// percentage value is ignored while the percentage base is indefinite
+// (baseOK false), like a percentage height.
+func (l *layouter) clampHeight(st *css.Style, h float64, bm boxm, base float64, baseOK bool) float64 {
+	usable := func(v *css.Length) bool {
+		return v != nil && (baseOK || !v.HasPercent())
+	}
+	if usable(st.MaxHeight) {
+		h = min(h, l.resolveBoxHeight(st, st.MaxHeight, bm, base))
+	}
+	if usable(st.MinHeight) {
+		h = max(h, l.resolveBoxHeight(st, st.MinHeight, bm, base))
+	}
+	return h
+}
+
 // cssWidth returns the content-box width given by st.Width, clamped by
 // min-width and max-width. ok is false for width: auto.
 func (l *layouter) cssWidth(st *css.Style, bm boxm, cw float64) (float64, bool) {

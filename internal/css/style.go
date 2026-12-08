@@ -133,6 +133,10 @@ type Style struct {
 	// width. Not inherited.
 	BorderBox bool
 	Height    *Length // nil means auto; used by blocks, iframe, table cells, and images
+	// MinHeight and MaxHeight constrain the used height of blocks; nil
+	// means auto (min-height) or none (max-height). Not inherited.
+	MinHeight *Length
+	MaxHeight *Length
 	// Flex container and item properties. None are inherited. FlexBasis is
 	// nil for auto (the item's width or content decides) and for content
 	// (FlexBasisContent set: the content decides, ignoring width).
@@ -864,6 +868,20 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		} else if l, ok := ParseLength(val); ok && !l.DefinitelyNegative() {
 			s.Height = &l
 		}
+	case "min-height":
+		// Percentages are kept like height: they are ignored where the
+		// parent height is indefinite.
+		if lv == "auto" {
+			s.MinHeight = nil
+		} else if l, ok := ParseLength(val); ok && !l.DefinitelyNegative() {
+			s.MinHeight = &l
+		}
+	case "max-height":
+		if lv == "none" {
+			s.MaxHeight = nil
+		} else if l, ok := ParseLength(val); ok && !l.DefinitelyNegative() {
+			s.MaxHeight = &l
+		}
 	case "flex-direction":
 		switch lv {
 		case "row", "row-reverse", "column", "column-reverse":
@@ -1345,6 +1363,10 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.BorderBox = src.BorderBox
 	case "height":
 		s.Height = src.Height
+	case "min-height":
+		s.MinHeight = src.MinHeight
+	case "max-height":
+		s.MaxHeight = src.MaxHeight
 	case "flex-direction":
 		s.FlexDirection = src.FlexDirection
 	case "flex-wrap":
