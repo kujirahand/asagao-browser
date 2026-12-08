@@ -29,7 +29,16 @@ import (
 //     plain percentage (calc() and friends) resolve with percentBase 0.
 //   - Only the properties in computedProps are reported; any other
 //     name reads as "".
-//   - The object is read-only: writes are silently ignored.
+//   - The object is read-only: writes never take effect and never
+//     throw. setProperty() and removeProperty() do nothing, and the
+//     property accessors carry a no-op setter so that even a strict
+//     mode assignment is ignored silently.
+//   - The result is a plain object whose properties are all own
+//     accessors (no Proxy, so Object.keys / preventExtensions / freeze
+//     behave). Like a browser, an unknown camelCase name read directly
+//     is undefined; getPropertyValue() of an unknown name is "".
+//   - A node that is not connected to the document (not yet inserted,
+//     or removed) reads as the default style.
 
 // computedCtx is what a property serializer sees.
 type computedCtx struct {
@@ -343,48 +352,63 @@ var computedPropIndex = func() map[string]int {
 }()
 
 // computedStyles returns the cascade for the current document and
-// viewport, recomputing it after a DOM mutation or a viewport change.
-// A failure never reaches the script: the fallback is a computation
-// over the inline sheets only (and ultimately over none).
+// viewport, recomputing it after a DOM mutation, a form-state change or
+// a viewport change. A failure never reaches the script: candidates are
+// tried in order (resolved sheets, inline sheets only, no sheets) and
+// the first that computes wins. If all fail the result is nil, and
+// css.Computed.Style on a nil receiver still yields the default style.
 func (s *sobekSession) computedStyles() *css.Computed {
 	if s.stylesCache != nil && !s.stylesDirty && s.stylesViewW == s.viewW && s.stylesViewH == s.viewH {
 		return s.stylesCache
-	}
-	var sheets []css.Sheet
-	if s.baseDir != "" {
-		if r, err := css.ResolveSheets(s.doc, s.baseDir, s.baseDir, false); err == nil {
-			sheets = r
-		}
-	}
-	if sheets == nil {
-		for _, ref := range s.doc.Sheets {
-			if ref.Href != "" || ref.Text == "" {
-				continue
-			}
-			sh := css.Sheet{Text: ref.Text}
-			if ref.Media != "" {
-				sh.Media = []string{ref.Media}
-			}
-			sheets = append(sheets, sh)
-		}
 	}
 	opts := css.ComputeOptions{
 		Scripting: s.doc.ScriptingEnabled,
 		Media:     css.Media{Type: "screen", Width: s.viewW, Height: s.viewH},
 	}
-	s.stylesCache = safeComputeStyles(s.doc, sheets, opts)
+	var c *css.Computed
+	if s.baseDir != "" {
+		c = safeComputeStyles(s.doc, func() ([]css.Sheet, error) {
+			return css.ResolveSheets(s.doc, s.baseDir, s.baseDir, false)
+		}, opts)
+	}
+	if c == nil {
+		c = safeComputeStyles(s.doc, func() ([]css.Sheet, error) {
+			var sheets []css.Sheet
+			for _, ref := range s.doc.Sheets {
+				if ref.Href != "" || ref.Text == "" {
+					continue
+				}
+				sh := css.Sheet{Text: ref.Text}
+				if ref.Media != "" {
+					sh.Media = []string{ref.Media}
+				}
+				sheets = append(sheets, sh)
+			}
+			return sheets, nil
+		}, opts)
+	}
+	if c == nil {
+		c = safeComputeStyles(s.doc, func() ([]css.Sheet, error) { return nil, nil }, opts)
+	}
+	s.stylesCache = c
 	s.stylesDirty = false
 	s.stylesViewW, s.stylesViewH = s.viewW, s.viewH
 	return s.stylesCache
 }
 
-func safeComputeStyles(doc *dom.Document, sheets []css.Sheet, opts css.ComputeOptions) (c *css.Computed) {
+// safeComputeStyles resolves the sheets and runs the cascade, turning an
+// error or a panic into nil.
+func safeComputeStyles(doc *dom.Document, sheets func() ([]css.Sheet, error), opts css.ComputeOptions) (c *css.Computed) {
 	defer func() {
 		if recover() != nil {
 			c = nil
 		}
 	}()
-	return css.ComputeStylesOpts(doc, sheets, nil, opts)
+	sh, err := sheets()
+	if err != nil {
+		return nil
+	}
+	return css.ComputeStylesOpts(doc, sh, nil, opts)
 }
 
 func (s *sobekSession) installGetComputedStyle() {
@@ -399,10 +423,13 @@ func (s *sobekSession) installGetComputedStyle() {
 	})
 }
 
-// newComputedStyleObject builds the read-only declaration for n. Values
-// are read lazily so the object reflects later changes, like a live
-// browser object.
+// newComputedStyleObject returns the read-only declaration for n, one
+// object per node. Values are read lazily through accessors so the
+// object reflects later changes, like a live browser object.
 func (s *sobekSession) newComputedStyleObject(n *dom.Node) sobek.Value {
+	if v, ok := s.computedObjCache[n]; ok {
+		return v
+	}
 	vm := s.vm
 	value := func(i int) string {
 		c := &computedCtx{n: n, geo: s.b.geometry, vp: css.ViewportFromMedia(css.Media{Type: "screen", Width: s.viewW, Height: s.viewH})}
@@ -416,18 +443,36 @@ func (s *sobekSession) newComputedStyleObject(n *dom.Node) sobek.Value {
 		return ""
 	}
 
-	target := vm.NewObject()
-	target.Set("getPropertyValue", lookup)
-	target.Set("getPropertyPriority", func(string) string { return "" })
-	target.Set("setProperty", func(sobek.FunctionCall) sobek.Value { return sobek.Undefined() })
-	target.Set("removeProperty", func(sobek.FunctionCall) sobek.Value { return vm.ToValue("") })
-	target.Set("item", func(i int) string {
+	o := vm.NewObject()
+	// The declaration is read-only, but assignments must not throw
+	// even in strict mode (modules), so every accessor carries a
+	// no-op setter.
+	noopSetter := vm.ToValue(func(sobek.FunctionCall) sobek.Value { return sobek.Undefined() })
+	for i, p := range computedProps {
+		i := i
+		getter := vm.ToValue(func(sobek.FunctionCall) sobek.Value { return vm.ToValue(value(i)) })
+		camel := kebabToCamel(p.name)
+		if err := o.DefineAccessorProperty(camel, getter, noopSetter, sobek.FLAG_TRUE, sobek.FLAG_TRUE); err != nil {
+			panic(err)
+		}
+		if camel != p.name {
+			if err := o.DefineAccessorProperty(p.name, getter, noopSetter, sobek.FLAG_FALSE, sobek.FLAG_TRUE); err != nil {
+				panic(err)
+			}
+		}
+		o.Set(strconv.Itoa(i), p.name)
+	}
+	o.Set("getPropertyValue", lookup)
+	o.Set("getPropertyPriority", func(string) string { return "" })
+	o.Set("setProperty", func(sobek.FunctionCall) sobek.Value { return sobek.Undefined() })
+	o.Set("removeProperty", func(sobek.FunctionCall) sobek.Value { return vm.ToValue("") })
+	o.Set("item", func(i int) string {
 		if i >= 0 && i < len(computedProps) {
 			return computedProps[i].name
 		}
 		return ""
 	})
-	target.SetSymbol(sobek.SymIterator, func() *sobek.Object {
+	o.SetSymbol(sobek.SymIterator, func() *sobek.Object {
 		return newLiveIterator(vm, func() []sobek.Value {
 			out := make([]sobek.Value, len(computedProps))
 			for i, p := range computedProps {
@@ -436,85 +481,22 @@ func (s *sobekSession) newComputedStyleObject(n *dom.Node) sobek.Value {
 			return out
 		})
 	})
-	if err := target.DefineAccessorProperty("length",
+	if err := o.DefineAccessorProperty("length",
 		vm.ToValue(func(sobek.FunctionCall) sobek.Value { return vm.ToValue(len(computedProps)) }),
-		nil, sobek.FLAG_TRUE, sobek.FLAG_FALSE); err != nil {
+		nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE); err != nil {
 		panic(err)
 	}
-	target.Set("cssText", "")
-	target.Set("parentRule", sobek.Null())
+	if err := o.DefineAccessorProperty("cssText",
+		vm.ToValue(func(sobek.FunctionCall) sobek.Value { return vm.ToValue("") }),
+		vm.ToValue(func(sobek.FunctionCall) sobek.Value { return sobek.Undefined() }),
+		sobek.FLAG_FALSE, sobek.FLAG_TRUE); err != nil {
+		panic(err)
+	}
+	o.Set("parentRule", sobek.Null())
 
-	handler := vm.NewObject()
-	members := map[string]bool{
-		"getPropertyValue": true, "getPropertyPriority": true,
-		"setProperty": true, "removeProperty": true, "item": true,
-		"length": true, "cssText": true, "parentRule": true,
+	if s.computedObjCache == nil {
+		s.computedObjCache = map[*dom.Node]sobek.Value{}
 	}
-	handler.Set("get", func(call sobek.FunctionCall) sobek.Value {
-		t := call.Argument(0).ToObject(vm)
-		if sym, ok := call.Argument(1).(*sobek.Symbol); ok {
-			if v := t.GetSymbol(sym); v != nil {
-				return v
-			}
-			return sobek.Undefined()
-		}
-		prop := call.Argument(1).String()
-		if members[prop] {
-			return t.Get(prop)
-		}
-		if idx, err := strconv.Atoi(prop); err == nil && idx >= 0 && idx < len(computedProps) {
-			return vm.ToValue(computedProps[idx].name)
-		}
-		if i, ok := computedPropIndex[camelToKebab(prop)]; ok {
-			return vm.ToValue(value(i))
-		}
-		if v := t.Get(prop); v != nil {
-			return v
-		}
-		return vm.ToValue("")
-	})
-	// Writes are ignored without throwing, even in strict mode.
-	handler.Set("set", func(sobek.FunctionCall) sobek.Value { return vm.ToValue(true) })
-	handler.Set("deleteProperty", func(sobek.FunctionCall) sobek.Value { return vm.ToValue(true) })
-	handler.Set("has", func(call sobek.FunctionCall) sobek.Value {
-		t := call.Argument(0).ToObject(vm)
-		if sym, ok := call.Argument(1).(*sobek.Symbol); ok {
-			return vm.ToValue(t.GetSymbol(sym) != nil)
-		}
-		prop := call.Argument(1).String()
-		_, ok := computedPropIndex[camelToKebab(prop)]
-		return vm.ToValue(members[prop] || ok || t.Get(prop) != nil)
-	})
-	handler.Set("ownKeys", func(sobek.FunctionCall) sobek.Value {
-		keys := make([]any, len(computedProps))
-		for i, p := range computedProps {
-			keys[i] = kebabToCamel(p.name)
-		}
-		return vm.ToValue(keys)
-	})
-	handler.Set("getOwnPropertyDescriptor", func(call sobek.FunctionCall) sobek.Value {
-		if _, ok := call.Argument(1).(*sobek.Symbol); ok {
-			return sobek.Undefined()
-		}
-		prop := call.Argument(1).String()
-		if i, ok := computedPropIndex[camelToKebab(prop)]; ok {
-			d := vm.NewObject()
-			d.Set("value", value(i))
-			d.Set("writable", false)
-			d.Set("enumerable", true)
-			d.Set("configurable", true)
-			return d
-		}
-		return sobek.Undefined()
-	})
-
-	ctor, ok := sobek.AssertConstructor(vm.Get("Proxy"))
-	if !ok {
-		return target
-	}
-	proxy, err := ctor(nil, target, handler)
-	if err != nil {
-		return target
-	}
-	return proxy
+	s.computedObjCache[n] = o
+	return o
 }

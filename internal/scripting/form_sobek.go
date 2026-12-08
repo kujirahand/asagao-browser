@@ -106,6 +106,9 @@ func defineFormControlMembers(vm *sobek.Runtime, o *sobek.Object, doc *dom.Docum
 				} else {
 					n.FormChecked = &v
 				}
+				if b.onFormStateChange != nil {
+					b.onFormStateChange()
+				}
 			}),
 			sobek.FLAG_TRUE, sobek.FLAG_TRUE)
 

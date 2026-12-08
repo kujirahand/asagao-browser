@@ -147,6 +147,7 @@ type sobekSession struct {
 	// invalidated by DOM mutations and viewport changes.
 	stylesCache              *css.Computed
 	stylesDirty              bool
+	computedObjCache         map[*dom.Node]sobek.Value // one declaration object per node
 	stylesViewW, stylesViewH float64
 	b                        *docBinding
 	docNode                  *dom.Node // stands for document in the listener table
@@ -275,6 +276,7 @@ func (s *sobekSession) install() {
 	s.installActiveElement()
 	s.b.scriptHook = s.onScriptInserted
 	s.b.onMutate = s.recordMutation
+	s.b.onFormStateChange = func() { s.stylesDirty = true }
 	// The parser's script elements are run by the host through Run;
 	// mark them so inserting one again does not run it a second time.
 	// The parser keeps script elements out of the tree, so put a node

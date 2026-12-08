@@ -57,6 +57,10 @@ type docBinding struct {
 	// (mutation_sobek.go). It is the MutationObserver counterpart
 	// of scriptHook.
 	onMutate func(ev *mutationEvent)
+	// onFormStateChange, when set by the session, is called after a
+	// script changes a control's checked state. That is not a DOM
+	// mutation but can change which selectors (:checked) match.
+	onFormStateChange func()
 	// onCreate, when set by the session, is called with the root of a
 	// subtree made by createElement or cloneNode, so defined custom
 	// elements in it can be upgraded at once (customelements_sobek.go).

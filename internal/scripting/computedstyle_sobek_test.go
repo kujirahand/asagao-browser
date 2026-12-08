@@ -54,17 +54,18 @@ func TestGetComputedStyleUnknownAndEnumeration(t *testing.T) {
 		console.log(cs.item(0), cs.item(cs.length - 1) !== "", JSON.stringify(cs.item(cs.length)));
 		console.log(cs[0] === cs.item(0), cs.getPropertyValue(cs.item(0)) === cs[cs.item(0)]);
 		let n = 0; for (const name of cs) { n++; }
-		console.log(n === cs.length, Object.keys(cs).length === cs.length);
+		const keys = Object.keys(cs);
+		console.log(n === cs.length, keys.filter((k) => /^\d+$/.test(k)).length === cs.length, keys.includes("display"));
 		console.log(cs.display === cs.getPropertyValue("display"), cs.backgroundColor === cs.getPropertyValue("background-color"));
 		console.log(cs.backgroundColor, JSON.stringify(cs.cssText), cs.getPropertyPriority("display") === "", cs.parentRule);
 		cs.display = "none"; cs.setProperty("display", "none"); cs.removeProperty("display");
 		console.log(cs.display);
 	`)
 	expectLogs(t, got, []string{
-		`log: "" "" ""`,
+		`log: "" "" undefined`,
 		"log: display true \"\"",
 		"log: true true",
-		"log: true true",
+		"log: true true true",
 		"log: true true",
 		`log: rgba(0, 0, 0, 0) "" true null`,
 		"log: block",
@@ -109,5 +110,67 @@ func TestGetComputedStyleShorthands(t *testing.T) {
 	`)
 	expectLogs(t, got, []string{
 		"log: 0px auto auto 8px 2px solid rgb(0, 128, 0) 24px",
+	})
+}
+
+func TestGetComputedStyleDetachedAndRemoved(t *testing.T) {
+	got := runComputedScript(t, `<div id="m"></div>`, `
+		const d = document.createElement("div");
+		const dc = getComputedStyle(d);
+		console.log(dc.display, dc.color);
+		const el = document.getElementById("m");
+		const before = getComputedStyle(el);
+		console.log(before.display);
+		el.remove();
+		console.log(before.display, getComputedStyle(el).display);
+	`)
+	expectLogs(t, got, []string{
+		"log: inline rgb(0, 0, 0)",
+		"log: block",
+		"log: inline inline",
+	})
+}
+
+func TestGetComputedStyleNonExtensibleAndFrozen(t *testing.T) {
+	got := runComputedScript(t, `<div id="m"></div>`, `
+		const cs = getComputedStyle(document.getElementById("m"));
+		Object.preventExtensions(cs);
+		console.log(Object.keys(cs).length > 0, cs.display);
+		Object.freeze(cs);
+		console.log(Object.keys(cs).includes("display"), cs.display);
+		(() => { "use strict"; cs.display = "none"; console.log("strict write:", cs.display); })();
+	`)
+	expectLogs(t, got, []string{
+		"log: true block",
+		"log: true block",
+		"log: strict write: block",
+	})
+}
+
+func TestGetComputedStyleChecked(t *testing.T) {
+	got := runComputedScript(t, `<style>input { color: rgb(1, 1, 1) } input:checked { color: rgb(2, 2, 2) }</style><input type="checkbox" id="c">`, `
+		const el = document.getElementById("c");
+		console.log(getComputedStyle(el).color);
+		el.checked = true;
+		console.log(getComputedStyle(el).color);
+	`)
+	expectLogs(t, got, []string{
+		"log: rgb(1, 1, 1)",
+		"log: rgb(2, 2, 2)",
+	})
+}
+
+func TestGetComputedStyleDynamicStyleElement(t *testing.T) {
+	got := runComputedScript(t, `<div id="m"></div>`, `
+		const el = document.getElementById("m");
+		console.log(getComputedStyle(el).color);
+		const st = document.createElement("style");
+		st.textContent = "#m { color: rgb(9, 8, 7) }";
+		document.head.appendChild(st);
+		console.log(getComputedStyle(el).color);
+	`)
+	expectLogs(t, got, []string{
+		"log: rgb(0, 0, 0)",
+		"log: rgb(9, 8, 7)",
 	})
 }
