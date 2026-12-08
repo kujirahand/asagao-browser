@@ -2,6 +2,7 @@ package text
 
 import (
 	"os"
+	"reflect"
 	"testing"
 )
 
@@ -38,50 +39,45 @@ func TestMonospacePrefersBrowserDefaultOverGenericScan(t *testing.T) {
 }
 
 func TestPreferredMonoNames(t *testing.T) {
+	winJa := []string{"ms gothic", "ｍｓ ゴシック", "biz udgothic", "biz udゴシック", "ms ui gothic"}
+	winEn := []string{"courier new", "consolas", "lucida console", "courier"}
+	macJa := []string{"osaka-mono", "osaka-等幅", "osaka－等幅", "osaka", "noto sans mono cjk jp", "hiragino kaku gothic pron", "hiragino kaku gothic pro"}
+	macEn := []string{"courier", "menlo", "monaco", "courier new"}
+	otherJa := []string{"noto sans mono cjk jp", "ipamona pgothic", "ipamona gothic", "ipa mona pgothic", "takao gothic", "vl gothic", "biz udgothic", "ms gothic", "osaka-mono"}
+	otherEn := []string{"dejavu sans mono", "liberation mono", "noto sans mono", "ubuntu mono", "courier new", "courier"}
+	join := func(groups ...[]string) []string {
+		var out []string
+		for _, g := range groups {
+			out = append(out, g...)
+		}
+		return out
+	}
+	otherUnknown := join([]string{"noto sans mono cjk jp"}, otherEn, otherJa[1:])
+
 	tests := []struct {
-		name  string
 		goos  string
 		class monoLocaleClass
-		first string
+		want  []string
 	}{
-		{"windows japanese", "windows", monoLocaleJapanese, "ms gothic"},
-		{"darwin japanese", "darwin", monoLocaleJapanese, "osaka-mono"},
-		{"windows western", "windows", monoLocaleWestern, "courier new"},
-		{"darwin western", "darwin", monoLocaleWestern, "courier"},
-		{"linux japanese", "linux", monoLocaleJapanese, "noto sans mono cjk jp"},
-		{"windows unknown", "windows", monoLocaleUnknown, "courier new"},
-		{"darwin unknown", "darwin", monoLocaleUnknown, "osaka-mono"},
+		{"windows", monoLocaleJapanese, winJa},
+		{"windows", monoLocaleWestern, winEn},
+		{"windows", monoLocaleUnknown, join(winEn, winJa)},
+		{"darwin", monoLocaleJapanese, macJa},
+		{"darwin", monoLocaleWestern, macEn},
+		{"darwin", monoLocaleUnknown, join(macJa, macEn)},
+		{"linux", monoLocaleJapanese, otherJa},
+		{"linux", monoLocaleWestern, otherEn},
+		{"linux", monoLocaleUnknown, otherUnknown},
+		{"freebsd", monoLocaleJapanese, otherJa},
+		{"freebsd", monoLocaleWestern, otherEn},
+		{"freebsd", monoLocaleUnknown, otherUnknown},
 	}
 
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			names := preferredMonoNames(tt.goos, tt.class)
-			if len(names) == 0 || names[0] != tt.first {
-				t.Fatalf("preferredMonoNames(%q, %v) = %v, want first %q",
-					tt.goos, tt.class, names, tt.first)
-			}
-		})
-	}
-
-	windowsUnknown := preferredMonoNames("windows", monoLocaleUnknown)
-	foundMSGothic := false
-	for _, name := range windowsUnknown {
-		if name == "ms gothic" {
-			foundMSGothic = true
-			break
+		got := preferredMonoNames(tt.goos, tt.class)
+		if !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("preferredMonoNames(%q, %v) = %v, want %v", tt.goos, tt.class, got, tt.want)
 		}
-	}
-	if !foundMSGothic {
-		t.Fatalf("unknown Windows names %v do not contain ms gothic", windowsUnknown)
-	}
-
-	linuxUnknown := preferredMonoNames("linux", monoLocaleUnknown)
-	seen := make(map[string]bool)
-	for _, name := range linuxUnknown {
-		if seen[name] {
-			t.Fatalf("unknown Linux names contain duplicate %q: %v", name, linuxUnknown)
-		}
-		seen[name] = true
 	}
 }
 
