@@ -34,6 +34,15 @@ type moduleLoader struct {
 	s       *sobekSession
 	imap    *importMap
 	records map[string]*sobek.SourceTextModuleRecord
+	// sources holds the source each record was parsed from, keyed
+	// like records. The async generator fallback (Issue #396) needs
+	// it to re-parse the graph from rewritten sources after a link
+	// failure.
+	sources map[string]string
+	// entryKey / entryBase identify the last entry module, so a
+	// link retry can re-parse it under the same key.
+	entryKey  string
+	entryBase *url.URL
 	// bases holds the URL a record's relative specifiers resolve against;
 	// names its module name (import.meta.url).
 	bases   map[sobek.ModuleRecord]*url.URL
@@ -48,6 +57,7 @@ func (s *sobekSession) installModules() {
 		s:       s,
 		imap:    documentImportMap(s.doc, s.resolveBaseURL()),
 		records: map[string]*sobek.SourceTextModuleRecord{},
+		sources: map[string]string{},
 		bases:   map[sobek.ModuleRecord]*url.URL{},
 		names:   map[sobek.ModuleRecord]string{},
 	}
@@ -78,7 +88,23 @@ func (s *sobekSession) runModuleScript(sc Script) error {
 		return err
 	}
 	if err := rec.Link(); err != nil {
-		return fmt.Errorf("module link: %w", err)
+		if !isAsyncGeneratorError(err) || !l.rewriteStoredSources() {
+			return fmt.Errorf("module link: %w", err)
+		}
+		// Issue #396: a module in the graph uses an async
+		// generator, which Sobek rejects at link time. The stored
+		// sources have been rewritten (async generators become
+		// empty async iterators); re-parse the graph and link
+		// once more. If that also fails, the original error
+		// stands.
+		rec2, rerr := l.reparseEntry()
+		if rerr != nil {
+			return fmt.Errorf("module link: %w", err)
+		}
+		if lerr := rec2.Link(); lerr != nil {
+			return fmt.Errorf("module link: %w", err)
+		}
+		rec = rec2
 	}
 	p := s.vm.CyclicModuleRecordEvaluate(rec, l.resolve)
 	switch p.State() {
@@ -121,18 +147,61 @@ func (l *moduleLoader) entry(sc Script) (*sobek.SourceTextModuleRecord, error) {
 		}
 		key = fmt.Sprintf("%s#inline-module-%d", page, l.inlineN)
 	}
+	l.entryKey, l.entryBase = key, base
 	return l.parse(key, base, sc.Source)
+}
+
+// rewriteStoredSources applies the async generator fallback to
+// every stored module source. It reports whether at least one
+// definition was rewritten.
+func (l *moduleLoader) rewriteStoredSources() bool {
+	changed := false
+	for key, src := range l.sources {
+		if rw := rewriteAsyncGenerators(src); rw.Count > 0 {
+			l.sources[key] = rw.Source
+			changed = true
+		}
+	}
+	return changed
+}
+
+// reparseEntry discards all parsed records and re-parses the entry
+// module from its (possibly rewritten) stored source, under the
+// same key as the first parse. Dependencies are re-resolved from
+// the stored sources during the next Link.
+func (l *moduleLoader) reparseEntry() (*sobek.SourceTextModuleRecord, error) {
+	src, ok := l.sources[l.entryKey]
+	if !ok {
+		return nil, fmt.Errorf("module %s: no stored source to re-parse", l.entryKey)
+	}
+	l.records = map[string]*sobek.SourceTextModuleRecord{}
+	l.bases = map[sobek.ModuleRecord]*url.URL{}
+	l.names = map[sobek.ModuleRecord]string{}
+	return l.parse(l.entryKey, l.entryBase, src)
 }
 
 // parse builds and registers the record for source under key.
 func (l *moduleLoader) parse(key string, base *url.URL, source string) (*sobek.SourceTextModuleRecord, error) {
 	rec, err := sobek.ParseModule(key, source, l.resolve)
+	if err != nil && isAsyncGeneratorError(err) {
+		// Issue #396: retry once with async generators rewritten
+		// as empty async iterators. (Sobek currently parses async
+		// generators fine and only rejects them at link time —
+		// runModuleScript handles that path — but keying the same
+		// fallback here keeps parse covered if that changes.)
+		if rw := rewriteAsyncGenerators(source); rw.Count > 0 {
+			if rec2, err2 := sobek.ParseModule(key, rw.Source, l.resolve); err2 == nil {
+				rec, err, source = rec2, nil, rw.Source
+			}
+		}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("module %s: %w", key, err)
 	}
 	l.records[key] = rec
 	l.bases[rec] = base
 	l.names[rec] = key
+	l.sources[key] = source
 	return rec, nil
 }
 
@@ -153,6 +222,12 @@ func (l *moduleLoader) resolve(referrer interface{}, spec string) (sobek.ModuleR
 	key := u.String()
 	if rec, ok := l.records[key]; ok {
 		return rec, nil
+	}
+	if src, ok := l.sources[key]; ok {
+		// Already fetched once (e.g. before an async generator
+		// link retry discarded the records): parse the stored
+		// source instead of fetching again.
+		return l.parse(key, u, src)
 	}
 	src, err := l.fetch(u)
 	if err != nil {
