@@ -203,6 +203,13 @@ func Parse(r io.Reader) (*Document, error) {
 				if parent != nil {
 					parent.Children = append(parent.Children, &Node{Text: c.Data, Parent: parent})
 				}
+			case html.CommentNode:
+				// MEASURE-569C experiment (never merged): keep
+				// comment nodes as #comment children so script
+				// hydration can see Suspense boundary markers.
+				if parent != nil {
+					parent.Children = append(parent.Children, &Node{Tag: "#comment", Text: c.Data, Parent: parent})
+				}
 			case html.ElementNode:
 				switch c.Data {
 				case "title":

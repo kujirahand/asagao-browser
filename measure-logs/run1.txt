@@ -1,0 +1,110 @@
+[item 0] rect x=0 y=0 w=595.28 h=1205.4 fill=#ffffff
+[item 1] line x1=0 y1=42.38 x2=595.28 y2=42.38 width=0.75 color=#c7c7c7
+[item 2] rect x=0 y=120.75 w=595.28 h=1084.65 fill=#f0f0f0 radius=6,6,6,6
+[item 3] clip x=0 y=120.75 w=595.28 h=1084.65
+[item 4] text x=12 y=150.9 size=11.25 color=#333333 "メルカリについて"
+[item 5] text x=12 y=177.84 size=10.5 color=#333333 "会社概要（運営会社）"
+[item 6] text x=12 y=198.54 size=10.5 color=#333333 "採用情報"
+[item 7] text x=12 y=219.24 size=10.5 color=#333333 "プレスリリース"
+[item 8] text x=12 y=239.94 size=10.5 color=#333333 "公式ブログ"
+[item 9] text x=12 y=260.64 size=10.5 color=#333333 "プレスキット"
+[item 10] text x=12 y=281.34 size=10.5 color=#333333 "メルカリUS"
+[item 11] text x=12 y=302.04 size=10.5 color=#333333 "メルカリShops"
+[item 12] text x=12 y=322.74 size=10.5 color=#333333 "m department（エムデパ）"
+[item 13] text x=12 y=338.25 size=11.25 color=#333333 "ヘルプ"
+[item 14] text x=12 y=365.19 size=10.5 color=#333333 "ヘルプセンター（ガイド・お問い合わせ）"
+[item 15] text x=12 y=385.89 size=10.5 color=#333333 "メルカリShopsでショップを開設する"
+[item 16] text x=12 y=406.59 size=10.5 color=#333333 "メルカリShops ショップ管理画面にログイン"
+[item 17] text x=12 y=427.29 size=10.5 color=#333333 "メルカリShops出店者向けガイド"
+[item 18] text x=12 y=447.99 size=10.5 color=#333333 "お問い合わせ一覧"
+[item 19] text x=12 y=468.69 size=10.5 color=#333333 "フリーワードから商品をさがす"
+[item 20] text x=12 y=484.2 size=11.25 color=#333333 "プライバシーと利用規約"
+[item 21] text x=12 y=511.14 size=10.5 color=#333333 "メルカリ利用規約"
+[item 22] text x=12 y=531.84 size=10.5 color=#333333 "メルカリShops利用規約"
+[item 23] text x=12 y=552.54 size=10.5 color=#333333 "メルカリアンバサダー利用規約"
+[item 24] text x=12 y=573.24 size=10.5 color=#333333 "メルカリ My Collection 利用規約"
+[item 25] text x=12 y=593.94 size=10.5 color=#333333 "メルカリ おまかせクルマ取引利用規約"
+[item 26] text x=12 y=614.64 size=10.5 color=#333333 "特定商取引に関する表記及び古物営業法に基づ"
+[item 27] text x=12 y=629.34 size=10.5 color=#333333 "く表示"
+[item 28] text x=12 y=650.04 size=10.5 color=#333333 "特定商取引に関する表記（おまかせクルマ取引）"
+[item 29] text x=12 y=670.74 size=10.5 color=#333333 "法令順守と犯罪抑止のために"
+[item 30] text x=12 y=691.44 size=10.5 color=#333333 "メルカリあんしん・あんぜん宣言！"
+[item 31] text x=12 y=712.14 size=10.5 color=#333333 "偽ブランド品撲滅への取り組み"
+[item 32] text x=12 y=732.84 size=10.5 color=#333333 "プライバシーポリシー"
+[item 33] text x=12 y=753.54 size=10.5 color=#333333 "外部送信ポリシー"
+[item 34] text x=12 y=774.24 size=10.5 color=#333333 "個人データの安全管理に係る基本方針"
+[item 35] text x=12 y=794.94 size=10.5 color=#333333 "外国PEPs（外国の政府等において重要な地位を"
+[item 36] text x=12 y=809.64 size=10.5 color=#333333 "占める方）とは"
+[item 37] text x=12 y=830.34 size=10.5 color=#333333 "メルペイ利用規約"
+[item 38] text x=12 y=851.04 size=10.5 color=#333333 "メルペイクレジット利用規約"
+[item 39] text x=12 y=871.74 size=10.5 color=#333333 "メルペイクレジットプライバシーポリシー"
+[item 40] text x=12 y=892.44 size=10.5 color=#333333 "メルペイスマートマネー利用規約"
+[item 41] text x=12 y=913.14 size=10.5 color=#333333 "メルペイスマートマネープライバシーポリシー"
+[item 42] text x=12 y=933.84 size=10.5 color=#333333 "電磁交付規約"
+[item 43] text x=12 y=954.54 size=10.5 color=#333333 "メルカード利用規約"
+[item 44] text x=12 y=975.24 size=10.5 color=#333333 "加盟店規約（外部加盟店用）"
+[item 45] text x=12 y=995.94 size=10.5 color=#333333 "資金決済法に基づく表示"
+[item 46] text x=12 y=1016.64 size=10.5 color=#333333 "貸金業法に基づく表示"
+[item 47] text x=12 y=1037.34 size=10.5 color=#333333 "電子決済等代行業に関する表示等"
+[item 48] text x=12 y=1058.04 size=10.5 color=#333333 "反社会的勢力に対する基本方針"
+[item 49] text x=12 y=1078.74 size=10.5 color=#333333 "マネー・ローンダリングおよびテロ資金供与の"
+[item 50] text x=12 y=1093.44 size=10.5 color=#333333 "防止に関する基本方針"
+[item 51] line x1=0 y1=1115.18 x2=595.28 y2=1115.18 width=0.75 color=#c7c7c7
+[item 52] text x=12 y=1180.4 size=9 color=#666666 "© Mercari, Inc."
+[item 53] rect x=533.53 y=1166.55 w=49.75 h=17.25 fill=#ffffff
+[item 54] line x1=533.53 y1=1166.93 x2=583.28 y2=1166.93 width=0.75 color=#737373
+[item 55] line x1=533.53 y1=1183.43 x2=583.28 y2=1183.43 width=0.75 color=#737373
+[item 56] line x1=533.91 y1=1166.55 x2=533.91 y2=1183.8 width=0.75 color=#737373
+[item 57] line x1=582.91 y1=1166.55 x2=582.91 y2=1183.8 width=0.75 color=#737373
+[item 58] text x=541.53 y=1179.45 size=11.25 color=#333333 "日本語"
+[item 59] clip-end
+[item 60] rect x=0 y=0 w=595.28 h=42 fill=#ffffff
+[item 61] image x=12 y=4.5 w=136.5 h=36.75 src="data:image/svg+xml;base64,..."
+[item 62] line x1=148.5 y1=0.38 x2=9480.98 y2=0.38 width=0.75 color=#737373
+[item 63] line x1=148.5 y1=22.88 x2=9480.98 y2=22.88 width=0.75 color=#737373
+[item 64] line x1=148.88 y1=0 x2=148.88 y2=23.25 width=0.75 color=#737373
+[item 65] line x1=9480.61 y1=0 x2=9480.61 y2=23.25 width=0.75 color=#737373
+[item 66] line x1=9480.98 y1=0.38 x2=18813.46 y2=0.38 width=0.75 color=#737373
+[item 67] line x1=9480.98 y1=22.88 x2=18813.46 y2=22.88 width=0.75 color=#737373
+[item 68] line x1=9481.36 y1=0 x2=9481.36 y2=23.25 width=0.75 color=#737373
+[item 69] line x1=18813.09 y1=0 x2=18813.09 y2=23.25 width=0.75 color=#737373
+[item 70] clip x=0 y=120.75 w=595.28 h=1084.65
+[item 71] image x=16.5 y=1133.55 w=24 h=24 src="data:image/svg+xml;base64,..."
+[item 72] image x=61.5 y=1133.55 w=24 h=24 src="data:image/svg+xml;base64,..."
+[item 73] clip-end
+[item 74] rect x=0 y=42 w=595.28 h=0.75 fill=#ffffff
+[item 75] rect x=-12 y=661.89 w=619.28 h=192 fill=#000000@0.06 radius=24,24,12,12
+[item 76] rect x=-8 y=665.89 w=611.28 h=184 fill=#000000@0.11 radius=20,20,8,8
+[item 77] rect x=-4 y=669.89 w=603.28 h=176 fill=#000000@0.16 radius=16,16,4,4
+[item 78] rect x=0 y=673.89 w=595.28 h=168 fill=#ffffff radius=12,12,0,0
+[item 79] clip x=0 y=673.89 w=595.28 h=168
+[item 80] rect x=12 y=682.89 w=571.28 h=150 fill=#ffffff
+[item 81] rect x=75.64 y=682.89 w=444 h=37.5 fill=#ffffff radius=6,6,6,6
+[item 82] clip-end
+[item 83] clip x=284.14 y=704.34 w=27 h=12.6
+[item 84] text x=284.14 y=714.06 size=9 color=#333333 "ホーム"
+[item 85] clip-end
+[item 86] clip x=0 y=673.89 w=595.28 h=168
+[item 87] rect x=75.64 y=720.39 w=444 h=37.5 fill=#ffffff radius=6,6,6,6
+[item 88] clip-end
+[item 89] clip x=279.64 y=741.84 w=36 h=12.6
+[item 90] text x=279.64 y=751.56 size=9 color=#333333 "お知らせ"
+[item 91] clip-end
+[item 92] clip x=0 y=673.89 w=595.28 h=168
+[item 93] rect x=75.64 y=757.89 w=444 h=37.5 fill=#ffffff radius=6,6,6,6
+[item 94] clip-end
+[item 95] clip x=288.64 y=779.34 w=18 h=12.6
+[item 96] text x=288.64 y=789.06 size=9 color=#333333 "出品"
+[item 97] clip-end
+[item 98] clip x=0 y=673.89 w=595.28 h=168
+[item 99] rect x=75.64 y=795.39 w=444 h=37.5 fill=#ffffff radius=6,6,6,6
+[item 100] clip-end
+[item 101] clip x=275.14 y=816.84 w=45 h=12.6
+[item 102] text x=275.14 y=826.56 size=9 color=#333333 "マイページ"
+[item 103] clip-end
+[item 104] clip x=0 y=673.89 w=595.28 h=168
+[item 105] image x=288.64 y=686.34 w=18 h=18 src="data:image/svg+xml;base64,..."
+[item 106] image x=288.64 y=723.84 w=18 h=18 src="data:image/svg+xml;base64,..."
+[item 107] image x=288.64 y=761.34 w=18 h=18 src="data:image/svg+xml;base64,..."
+[item 108] image x=288.64 y=798.84 w=18 h=18 src="data:image/svg+xml;base64,..."
+[item 109] clip-end

@@ -1,0 +1,27 @@
+JS: enabled
+[measure-569c] bind guard: 1 sites in edd154c303391f5b2deb.js
+[measure-mp +0s] patched scheduler chunk in script e7a8a17539a131bd0976.js (len 390261)
+[measure-569] patched react chunk in script e7a8a17539a131bd0976.js (len 391239)
+[measure-569c] hydration hooks installed in e7a8a17539a131bd0976.js
+[measure-569c] bind guard: 43 sites in e7a8a17539a131bd0976.js
+[measure-569] patched flight chunk in script 317e7865bc88fef2aee8.js (len 160952)
+[measure-569c] bind guard: 3 sites in 317e7865bc88fef2aee8.js
+[measure-569c] bind guard: 2 sites in 024b7424f649e051f6ff.js
+[measure-569c] bind guard: 2 sites in ccaf6609f25f328d32db.js
+[measure-569c] bind guard: 1 sites in a0872d70cefb12e49b8e.js
+[measure-569c] bind guard: 1 sites in 3fbacb322ba030d8a96a.js
+[measure-569c] bind guard: 2 sites in ca91f802a1fa49b4548e.js
+[measure-569c] bind guard: 3 sites in f695025e045851ab15cf.js
+[measure-569c] bind guard: 8 sites in 8a12215896615961b722.js
+[measure-569c] bind guard: 3 sites in b4115677f6ea73f5e74c.js
+console.error: b4115677f6ea73f5e74c.js: SyntaxError: SyntaxError: Unexpected token ( at b4115677f6ea73f5e74c.js:111:22329
+[measure-569c] bind guard: 2 sites in e7c6ef3b98f5e117c980.js
+[measure-569c] bind guard: 10 sites in f73447e7d4b90065543a.js
+[measure-569c] bind guard: 10 sites in db995511bbcb194e97e6.js
+[measure-569c] bind guard: 7 sites in 35384fc94a1219667796.js
+[measure-569c] bind guard: 2 sites in 7b27dd9f335d761ea6fb.js
+[measure-569c] bind guard: 1 sites in 105ef5ed600834e81f35.js
+[measure-569c] bind guard: 7 sites in d842fc59219d10c37e66.js
+[measure-569c] bind guard: 6 sites in b42267c3ad15f1236430.js
+[measure-569c] bind guard: 1 sites in 084681c445ca6c039b3e.js
+[measure-569c] bind guard: 1 sites in ae6965f5f327cbd220e0.js

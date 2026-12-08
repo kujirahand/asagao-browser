@@ -1,0 +1,195 @@
+JS: enabled
+input: https://jp.mercari.com/
+format: text
+output: measure-logs/run3.txt
+fetch https://jp.mercari.com/: status 200, 548108 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/3cmbd6lz3j8kl.css?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 2902 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/09mrbgytnapj1.css?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 168056 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/3f3i1iljcksxv.css?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 10337 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/3cm3p1tj5dt8l.css?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 347050 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/turbopack-2alvlrh_60glr.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 11619 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/3i6dbesx3i_61.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 19022 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/1yk9nbiu31aoa.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 30708 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/0e221qysiixe8.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 28031 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/16gf3rej3-sml.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 53101 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/2o_zi3mzhj774.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 74386 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/1t66qnng8i4vx.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 44515 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/0ovfkq5jpapb8.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 321446 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/19vo7eapf4re5.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 20684 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/1x8wxttfv9ry7.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 18370 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/1g2xsdxv8emzq.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 122748 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/04sywe3tj7n-r.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 45478 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/2w2rkitkyizha.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 159332 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/3mdz3xscfzc1m.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 71022 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/2g14wxktg9jjd.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 60563 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/0_4b83dzn7ndv.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 58570 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/3m7e_ahida7p4.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 77656 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/04w_qx2y-y98s.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 133462 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/11p11jyotubwn.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 558 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/0eu-tf--1ix9v.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 39649 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/2-qokxszfk2m0.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 479297 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/2i9oznh0lk7f9.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 53209 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/13kxpvio5kv0l.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 1544 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/33cnbzjg4k6vi.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 14942 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/31lr8e1hh1xtq.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 30286 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/0dtunnf5qln2e.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 64302 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/0jl38d0u-hoqi.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 1764 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/22x8abox0f904.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 29055 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/37y1q5f1g4j82.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 37550 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/3ua15a9b4-ys6.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 47144 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/3rljw53yt5myw.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 16530 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/3s00iyubi9336.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 33015 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/1xzlio9fsolli.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 46211 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/25omsufzclnmm.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 87664 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/0wvgt1w0vetjo.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 160692 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/32uor314_lrdf.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 42569 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/10x7pvc0d5-5b.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 33361 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/0fdimzbcn6vta.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 98643 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/1j6uno3f6-t41.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 390177 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/2bxd-hpls-u9_.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 62652 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/3r1kleurs3w1s.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 39490 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/2m6blrw15z-4l.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 1266 bytes
+subresource https://web-jp-assets-v2.mercdn.net/_next/static/chunks/0z6dk99tqbsm3.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88: 3153 bytes
+[measure-569c] bind guard: 1 sites in edd154c303391f5b2deb.js
+[measure-mp +0s] patched scheduler chunk in script e7a8a17539a131bd0976.js (len 390261)
+[measure-569] patched react chunk in script e7a8a17539a131bd0976.js (len 391239)
+[measure-569c] hydration hooks installed in e7a8a17539a131bd0976.js
+[measure-569c] bind guard: 43 sites in e7a8a17539a131bd0976.js
+[measure-569] patched flight chunk in script 317e7865bc88fef2aee8.js (len 160952)
+[measure-569c] bind guard: 3 sites in 317e7865bc88fef2aee8.js
+[measure-569c] bind guard: 2 sites in 024b7424f649e051f6ff.js
+[measure-569c] bind guard: 2 sites in ccaf6609f25f328d32db.js
+[measure-569c] bind guard: 1 sites in a0872d70cefb12e49b8e.js
+[measure-569c] bind guard: 1 sites in 3fbacb322ba030d8a96a.js
+[measure-569c] bind guard: 2 sites in ca91f802a1fa49b4548e.js
+[measure-569c] bind guard: 3 sites in f695025e045851ab15cf.js
+[measure-569c] bind guard: 7 sites in 8a12215896615961b722.js
+[measure-569c] bind guard: 2 sites in b4115677f6ea73f5e74c.js
+[measure-569c] bind guard: 2 sites in e7c6ef3b98f5e117c980.js
+[measure-569c] bind guard: 10 sites in f73447e7d4b90065543a.js
+[measure-569c] bind guard: 10 sites in db995511bbcb194e97e6.js
+[measure-569c] bind guard: 7 sites in 35384fc94a1219667796.js
+[measure-569c] bind guard: 2 sites in 7b27dd9f335d761ea6fb.js
+[measure-569c] bind guard: 1 sites in 105ef5ed600834e81f35.js
+[measure-569c] bind guard: 7 sites in d842fc59219d10c37e66.js
+[measure-569c] bind guard: 6 sites in b42267c3ad15f1236430.js
+[measure-569c] bind guard: 1 sites in 084681c445ca6c039b3e.js
+[measure-569c] bind guard: 1 sites in ae6965f5f327cbd220e0.js
+console.log: M569-READ #1 done=false len=3406 totalBytes=3406
+console.log: M569-ROW #1 id=1 tag=0
+console.log: M569-ROW #2 id=12 tag=0
+console.log: M569-ROW #3 id=13 tag=0
+console.log: M569-ROW #4 id=14 tag=0
+console.log: M569-ROW #5 id=15 tag=0
+console.log: M569-ROW #6 id=16 tag=0
+console.log: M569-ROW #7 id=17 tag=0
+console.log: M569-ROW #8 id=18 tag=0
+console.log: M569-ROW #9 id=19 tag=0
+console.log: M569-ROW #10 id=20 tag=0
+console.log: M569-ROW #11 id=21 tag=0
+console.log: M569-ROW #12 id=22 tag=0
+console.log: M569-ROW #13 id=23 tag=0
+console.log: M569-ROW #14 id=24 tag=0
+console.log: M569-ROW #15 id=25 tag=0
+console.log: M569-ROW #16 id=26 tag=0
+console.log: M569-ROW #17 id=27 tag=0
+console.log: M569-ROW #18 id=28 tag=0
+console.log: M569-ROW #19 id=29 tag=0
+console.log: M569-ROW #20 id=30 tag=0
+console.log: M569-ROW #21 id=31 tag=73
+console.log: M569-ROW #22 id=0 tag=72
+console.log: M569-ROW #23 id=0 tag=72
+console.log: M569-ROW #24 id=0 tag=72
+console.log: M569-ROW #25 id=0 tag=72
+console.log: M569-ROW #26 id=9 tag=0
+console.log: M569-ROW #27 id=7 tag=0
+console.log: M569-ROW #28 id=5 tag=0
+console.log: M569-CHUNKMOD id=undefined ref=[527040,["https://web-jp-assets-v2.mercdn.net/_next/static/chunks/33cnbzjg4k6vi.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88","https://web-jp-assets-v2.mercd
+console.log: M569-READ #2 done=false len=4498 totalBytes=7904
+console.log: M569-CHUNKRES id=0 model={"P":null,"c":["",""],"q":"","i":false,"t":{"t":{"s":"","h":16,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"re
+console.log: M569-ROW #29 id=0 tag=0
+console.log: M569-SCHED #1 Error <- 	at measure569-prelude:192:50(32) <- 	at uQ (e7a8a17539a131bd0976.js:16:257211(6)) <- 	at e7a8a17539a131bd0976.js:16:310974(149) <- 	at e7a8a17539a131bd0976.js:16:90467(11) <- 	at H (edd154c303391f5b2deb.js:2:23705(22)) <- 	at j (e7a8a17539a131bd0976.js:16:90440(120)) <- 
+console.log: M569-READ #3 done=false len=3479 totalBytes=11383
+console.log: M569-ROW #30 id=36 tag=73
+console.log: M569-ROW #31 id=37 tag=0
+console.log: M569-ROW #32 id=38 tag=0
+console.log: M569-ROW #33 id=39 tag=0
+console.log: M569-ROW #34 id=40 tag=0
+console.log: M569-ROW #35 id=41 tag=0
+console.log: M569-ROW #36 id=42 tag=73
+console.log: M569-ROW #37 id=43 tag=73
+console.log: M569-ROW #38 id=45 tag=73
+console.log: M569-ROW #39 id=46 tag=0
+console.log: M569-ROW #40 id=48 tag=0
+console.log: M569-CHUNKRES id=2 model=["$","script","script-17",{"src":"https://web-jp-assets-v2.mercdn.net/_next/static/chunks/2-qokxszfk2m0.js?dpl=fe2daa9c6
+console.log: M569-CHUNKRES id=3 model=["$","script","script-18",{"src":"https://web-jp-assets-v2.mercdn.net/_next/static/chunks/0eu-tf--1ix9v.js?dpl=fe2daa9c6
+console.log: M569-CHUNKRES id=6 model=["$","$1","c",{"children":[[["$","script","script-0",{"src":"https://web-jp-assets-v2.mercdn.net/_next/static/chunks/11p
+console.log: M569-CHUNKRES id=8 model=["$","$1","c",{"children":[null,["$","$L24",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$un
+console.log: M569-CHUNKMOD id=undefined ref=[725098,["https://web-jp-assets-v2.mercdn.net/_next/static/chunks/33cnbzjg4k6vi.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88","https://web-jp-assets-v2.mercd
+console.log: M569-CHUNKMOD id=undefined ref=[427023,["https://web-jp-assets-v2.mercdn.net/_next/static/chunks/33cnbzjg4k6vi.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88","https://web-jp-assets-v2.mercd
+console.log: M569-CHUNKMOD id=undefined ref=[583049,["https://web-jp-assets-v2.mercdn.net/_next/static/chunks/33cnbzjg4k6vi.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88","https://web-jp-assets-v2.mercd
+console.log: M569-CHUNKMOD id=undefined ref=[583049,["https://web-jp-assets-v2.mercdn.net/_next/static/chunks/33cnbzjg4k6vi.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88","https://web-jp-assets-v2.mercd
+console.log: M569-CHUNKMOD id=undefined ref=[583049,["https://web-jp-assets-v2.mercdn.net/_next/static/chunks/33cnbzjg4k6vi.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88","https://web-jp-assets-v2.mercd
+console.log: M569-CHUNKMOD id=undefined ref=[720623,["https://web-jp-assets-v2.mercdn.net/_next/static/chunks/33cnbzjg4k6vi.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88","https://web-jp-assets-v2.mercd
+console.log: M569-READ #4 done=false len=2774 totalBytes=14157
+console.log: M569-CHUNKRES id=10 model=["$","$1","c",{"children":["$L2c",[["$","script","script-0",{"src":"https://web-jp-assets-v2.mercdn.net/_next/static/chu
+console.log: M569-READ #5 done=false len=1166 totalBytes=15323
+console.log: M569-CHUNKRES id=11 model=["$","$1","h",{"children":[null,["$","$L31",null,{"children":"$L32"}],["$","$L34",null,{"children":[["$","div",null,{"hi
+console.log: M569-ROW #49 id=11 tag=0
+console.log: M569-CHUNKRES id=32 model=["$","link","0",{"rel":"stylesheet","href":"https://web-jp-assets-v2.mercdn.net/_next/static/chunks/09mrbgytnapj1.css?dp
+console.log: M569-CHUNKRES id=33 model=["$","link","1",{"rel":"stylesheet","href":"https://web-jp-assets-v2.mercdn.net/_next/static/chunks/3f3i1iljcksxv.css?dp
+console.log: M569-CHUNKRES id=34 model=["$","link","2",{"rel":"stylesheet","href":"https://web-jp-assets-v2.mercdn.net/_next/static/chunks/3cm3p1tj5dt8l.css?dp
+console.log: M569-CHUNKRES id=35 model=["$","link","3",{"rel":"stylesheet","href":"https://web-jp-assets-v2.mercdn.net/_next/static/chunks/3cmbd6lz3j8kl.css?dp
+console.log: M569-READ #6 done=false len=2192 totalBytes=17515
+console.log: M569-CHUNKMOD id=undefined ref=[448431,["https://web-jp-assets-v2.mercdn.net/_next/static/chunks/33cnbzjg4k6vi.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88","https://web-jp-assets-v2.mercd
+console.log: M569-CHUNKMOD id=undefined ref=[770027,["https://web-jp-assets-v2.mercdn.net/_next/static/chunks/33cnbzjg4k6vi.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88","https://web-jp-assets-v2.mercd
+console.log: M569-CHUNKMOD id=undefined ref=[980409,["https://web-jp-assets-v2.mercdn.net/_next/static/chunks/33cnbzjg4k6vi.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88","https://web-jp-assets-v2.mercd
+console.log: M569-READ #7 done=false len=844 totalBytes=18359
+console.log: M569-READ #8 done=false len=435309 totalBytes=453668
+console.log: M569-CHUNKRES id=4 model=["$","html",null,{"lang":"ja","className":"$undefined","children":[["$","head",null,{"children":["$L44",[["$","link",nul
+console.log: M569-READ #9 done=false len=1813 totalBytes=455481
+console.log: M569-CHUNKMOD id=undefined ref=[521232,["https://web-jp-assets-v2.mercdn.net/_next/static/chunks/33cnbzjg4k6vi.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88","https://web-jp-assets-v2.mercd
+console.log: M569-CHUNKMOD id=undefined ref=[347753,["https://web-jp-assets-v2.mercdn.net/_next/static/chunks/33cnbzjg4k6vi.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88","https://web-jp-assets-v2.mercd
+console.log: M569-CHUNKMOD id=undefined ref=[163471,["https://web-jp-assets-v2.mercdn.net/_next/static/chunks/33cnbzjg4k6vi.js?dpl=fe2daa9c6e6c22dc1a594599f3ffbd5592b70d88","https://web-jp-assets-v2.mercd
+console.log: M569-READ #10 done=false len=537 totalBytes=456018
+console.log: M569-READ #11 done=false len=165 totalBytes=456183
+console.log: M569-READ #12 done=false len=144 totalBytes=456327
+console.log: M569-READ #13 done=false len=3317 totalBytes=459644
+console.log: M569-DCL fired readyState=undefined
+console.log: M569-DUMP[c400] units=0 throws=0 throwCls={} reasons=0 reasonHist={} pingAttach=0 pingFire=0 retries=0 usePend=0 lazyPend=0 thenGets=0 commits=0 sched=1 payloadCalls=0 els=371 mainKids=undefined
+console.log: M569-TOP units: 
+console.log: M569-TOP retry:  | throwFiber:  | reasonFiber: 
+console.log: M569-TOP thenGets:  | pingIds:  | pingFireIds: 
+console.log: M569-API {"IntersectionObserverCtor":1} mm={}
+console.log: M569-NET fetchTop:  | xhrTop:  | inserts=[]
+console.log: M569-CHUNKS readyState=undefined requested=59 resolved=12 unresolved=1(x1),5(x1),7(x1),9(x1),12(x22),13(x22),14(x22),15(x22),16(x22),17(x22),18(x22),19(x22),20(x22),21(x22),22(x22),23(x22),24(x22),25(x22),26(x22),27(x22),28(x22),29(x22),30(x22),31(x1),37(x4),38(x1),39(x7),40(x7),41(x7),48(x1)
+console.log: M569-ROWS reads=13 readBytes=459644 rows=91 last=80:0,81:73,82:0,83:0,84:73,85:73,76:0,68:0,50:0,86:73,47:0,53:0
+console.log: M569C-DUMP[c400] bindChecks=244 bindNull=[] hyd={} throwErr={}
+console.log: M569-READ #14 done=true len=-1 totalBytes=459644
+console.log: M569-DUMP[c1600] units=0 throws=0 throwCls={} reasons=0 reasonHist={} pingAttach=0 pingFire=0 retries=0 usePend=0 lazyPend=0 thenGets=0 commits=0 sched=1 payloadCalls=0 els=371 mainKids=undefined
+console.log: M569-TOP units: 
+console.log: M569-TOP retry:  | throwFiber:  | reasonFiber: 
+console.log: M569-TOP thenGets:  | pingIds:  | pingFireIds: 
+console.log: M569-API {"IntersectionObserverCtor":1} mm={}
+console.log: M569-NET fetchTop: https://o118814.ingest.sentry.io/api/5581146/envelope/=1 | xhrTop:  | inserts=[]
+console.log: M569-CHUNKS readyState=undefined requested=59 resolved=12 unresolved=1(x1),5(x1),7(x1),9(x1),12(x22),13(x22),14(x22),15(x22),16(x22),17(x22),18(x22),19(x22),20(x22),21(x22),22(x22),23(x22),24(x22),25(x22),26(x22),27(x22),28(x22),29(x22),30(x22),31(x1),37(x4),38(x1),39(x7),40(x7),41(x7),48(x1)
+console.log: M569-ROWS reads=14 readBytes=459644 rows=91 last=80:0,81:73,82:0,83:0,84:73,85:73,76:0,68:0,50:0,86:73,47:0,53:0
+console.log: M569C-DUMP[c1600] bindChecks=244 bindNull=[] hyd={} throwErr={}
+console.log: MT-TURN #1 tasks=0 els=371 mainKids=undefined bodyTextLen=316720
+console.log: MT-TASK #1 continuations=0 cbName=bound uJ cbSrc=function bound uJ() { [native code] }
+console.log: M569-PAYLOAD #1 typeKeys=$$typeof,_payload,_init pKeys=status,value,reason,__569id,__569resolved pStatus=undefined pResultType=undefined chunkStatus=resolved_model chunkId=11 chunkResolved=true initSrc=function O(e){switch(e.status){case"resolved_model":L(e);break;case"resolved_module":x(e)}switch(e.status){case"fulfilled":return e.value;case"pending":case"pending_weak":case"blocked":case"halted":throw e;default:throw 
+console.log: M569-PAYLOAD #2 typeKeys=$$typeof,_payload,_init pKeys=status,value,reason,__569resolved,__569id pStatus=undefined pResultType=undefined chunkStatus=resolved_module chunkId=49 chunkResolved=true initSrc=function O(e){switch(e.status){case"resolved_model":L(e);break;case"resolved_module":x(e)}switch(e.status){case"fulfilled":return e.value;case"pending":case"pending_weak":case"blocked":case"halted":throw e;default:throw 
+console.log: M569-PAYLOAD #3 typeKeys=$$typeof,_payload,_init pKeys=status,value,reason,__569id pStatus=undefined pResultType=undefined chunkStatus=resolved_model chunkId=50 chunkResolved=false initSrc=function O(e){switch(e.status){case"resolved_model":L(e);break;case"resolved_module":x(e)}switch(e.status){case"fulfilled":return e.value;case"pending":case"pending_weak":case"blocked":case"halted":throw e;default:throw 
+console.log: M569-SCHED #2 Error <- 	at measure569-prelude:192:50(32) <- 	at uQ (e7a8a17539a131bd0976.js:16:257211(6)) <- 	at us (e7a8a17539a131bd0976.js:16:233792(437)) <- 	at uJ (e7a8a17539a131bd0976.js:16:259420(64)) <- 	at bound uJ (native) <- 	at I (e7a8a17539a131bd0976.js:16:312896(92)) <- 
+console.log: M569C-BINDNULL {"site":"35384fc94a1219667796.js#0","recv":"undefined","path":"special < <body> < <html> < tag7 < __next_root_layout_boundary__ < f < p < y < b < u < special < special < special < special < special < special < special < D"}
+console.log: M569C-THROWERR msg="Cannot read property 'bind' of undefined or null" fiber=special path=special < <body> < <html> < tag7 < __next_root_layout_boundary__ < f < p < y < b < u < special < special < special < special < special < special < special < D
+console.log: M569-THROW #1 cls=error fiber=special val=Error:Cannot read property 'bind' of undefined or null
+console.log: M569-REASON #1 sD=1 fiber=special thenable=id=1 Error:Cannot read property 'bind' of undefined or null
+console.log: M569-SCHED #3 Error <- 	at measure569-prelude:192:50(32) <- 	at uQ (e7a8a17539a131bd0976.js:16:257211(6)) <- 	at us (e7a8a17539a131bd0976.js:16:233792(437)) <- 	at uJ (e7a8a17539a131bd0976.js:16:259420(64)) <- 	at bound uJ (native) <- 	at I (e7a8a17539a131bd0976.js:16:312896(92)) <- 
+console.log: M569C-THROWERR msg="Cannot read property 'bind' of undefined or null" fiber=special path=special < <body> < <html> < tag7 < __next_root_layout_boundary__ < f < p < y < b < u < special < special < special < special < special < special < special < D
+console.log: M569-THROW #2 cls=error fiber=special val=Error:Cannot read property 'bind' of undefined or null
+console.log: M569C-THROWERR msg="Cannot read property 'bind' of undefined or null" fiber=f path=f < p < y < b < u < special < special < special < special < special < special < special < D < y < b < u < A < D
+console.log: M569-THROW #3 cls=error fiber=f val=Error:Cannot read property 'bind' of undefined or null
+console.log: M569-SCHED #4 Error <- 	at measure569-prelude:192:50(32) <- 	at uQ (e7a8a17539a131bd0976.js:16:257211(6)) <- 	at us (e7a8a17539a131bd0976.js:16:233792(437)) <- 	at uJ (e7a8a17539a131bd0976.js:16:259420(64)) <- 	at bound uJ (native) <- 	at I (e7a8a17539a131bd0976.js:16:312896(92)) <- 
+settle warnings: 0
+elapsed: 10.024s

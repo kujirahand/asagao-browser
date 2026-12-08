@@ -1186,6 +1186,18 @@ func (s *sobekSession) run(scripts []Script) {
 	s.submit(func() {
 		defer s.finishJob()
 		s.initialRan = true
+		if measure569Enabled {
+			// MEASURE-569/569C: install the Fiber/API instrumentation
+			// before any page script runs.
+			if _, err := s.vm.RunScript("measure569-prelude", measure569Prelude); err != nil {
+				measure569Log("prelude failed: %v", err)
+			}
+			if measure569CEnabled {
+				if _, err := s.vm.RunScript("measure569c-prelude", measure569CPrelude); err != nil {
+					measure569Log("569c prelude failed: %v", err)
+				}
+			}
+		}
 		// Each initial script runs under the same per-job budget as
 		// every other job (the engine's timeLimit). A script that
 		// exceeds it is stopped and the remaining scripts still run:
