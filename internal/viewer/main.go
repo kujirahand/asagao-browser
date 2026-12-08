@@ -58,7 +58,15 @@ var loader = newLoader()
 
 // renderer is shared by all loads and JS-triggered re-layouts, so the
 // font set is built once for the whole viewer session.
-var renderer = giobackend.NewRenderer()
+var renderer = newViewerRenderer()
+
+// newViewerRenderer opts the browser in to the embedded-font rescue
+// (Issue #339); gao and the library keep failing fast without fonts.
+func newViewerRenderer() *giobackend.Renderer {
+	r := giobackend.NewRenderer()
+	r.SetFontFallback(embeddedFontSet)
+	return r
+}
 
 // jsCh receives the Parsed whose scripts ran a job (timer or event) and
 // may have changed the DOM; the frame loop re-lays it out.
