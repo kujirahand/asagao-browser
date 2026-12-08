@@ -233,6 +233,7 @@ func (s *sobekSession) mutationOptions(v sobek.Value) mutationObserverOptions {
 // observer with a matching registration (at most one record per
 // observer per event) and schedules its delivery microtask.
 func (s *sobekSession) recordMutation(ev *mutationEvent) {
+	s.stylesDirty = true
 	if ev == nil || ev.Target == nil {
 		return
 	}

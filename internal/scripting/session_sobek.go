@@ -18,6 +18,7 @@ import (
 
 	"github.com/grafana/sobek"
 
+	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/webstorage"
 )
@@ -142,13 +143,19 @@ type sobekSession struct {
 	imgBitmapProto *sobek.Object
 	domMatrixProto *sobek.Object
 	baseDir        string
-	b              *docBinding
-	docNode        *dom.Node // stands for document in the listener table
-	winNode        *dom.Node // stands for window in the listener table
-	timers         map[int]*jsTimer
-	nextID         int
-	nextSeq        int
-	listeners      map[*dom.Node][]*listener
+	// getComputedStyle cascade cache (computedstyle_sobek.go),
+	// invalidated by DOM mutations and viewport changes.
+	stylesCache              *css.Computed
+	stylesDirty              bool
+	computedObjCache         map[*dom.Node]sobek.Value // one declaration object per node
+	stylesViewW, stylesViewH float64
+	b                        *docBinding
+	docNode                  *dom.Node // stands for document in the listener table
+	winNode                  *dom.Node // stands for window in the listener table
+	timers                   map[int]*jsTimer
+	nextID                   int
+	nextSeq                  int
+	listeners                map[*dom.Node][]*listener
 	// Events (events_sobek.go, Issue #286): the event interface
 	// prototypes, the set of elements whose click() is currently
 	// running, and the element that currently holds script focus
@@ -260,6 +267,7 @@ func (s *sobekSession) install() {
 	s.installEvents()
 	s.installEventTarget()
 	s.installMatchMedia()
+	s.installGetComputedStyle()
 	s.installDialogs()
 	s.addEventMethods(s.b.doc, s.docNode)
 	s.addDispatchMethods(s.b.doc, s.docNode)
@@ -268,6 +276,7 @@ func (s *sobekSession) install() {
 	s.installActiveElement()
 	s.b.scriptHook = s.onScriptInserted
 	s.b.onMutate = s.recordMutation
+	s.b.onFormStateChange = func() { s.stylesDirty = true }
 	// The parser's script elements are run by the host through Run;
 	// mark them so inserting one again does not run it a second time.
 	// The parser keeps script elements out of the tree, so put a node

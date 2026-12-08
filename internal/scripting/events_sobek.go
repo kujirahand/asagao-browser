@@ -824,6 +824,7 @@ func (s *sobekSession) elementClick(n *dom.Node) {
 	changed, restore := false, func() {}
 	if checkable {
 		changed, restore = preClickToggle(s.doc, n, typ)
+		s.stylesDirty = true
 	}
 	if s.fireSyntheticClick(n) {
 		restore()
