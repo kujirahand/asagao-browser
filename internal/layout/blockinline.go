@@ -69,3 +69,25 @@ func promotable(n *dom.Node, st *css.Style) bool {
 	}
 	return st.Display == "inline" || st.Display == "contents" || st.Display == "inline-block"
 }
+
+// buttonFlows reports whether the <button> n has an in-flow block-level
+// child (a div, a flex or grid container, an inline-flex, a table, ...).
+// Such a button stays a form control, but controlBox sizes it from its
+// children's layout and emitControl flows them inside it (Issue #593)
+// instead of drawing a flattened text label. A button holding only text,
+// an SVG icon or inline elements is a plain label control.
+func (l *layouter) buttonFlows(n *dom.Node) bool {
+	if n == nil || n.Tag != "button" || l.styles == nil {
+		return false
+	}
+	for _, c := range l.styles.LayoutChildren(n) {
+		if c.IsText() {
+			continue
+		}
+		cs := l.styles.Style(c)
+		if cs != nil && cs.Display != "none" && isBlockLevel(cs.Display) && !outOfFlow(c, cs) {
+			return true
+		}
+	}
+	return false
+}
