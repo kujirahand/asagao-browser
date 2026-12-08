@@ -284,7 +284,7 @@ Only these attributes are read by the implementation. All other attributes (`alt
 | Attribute selector: presence, `=`, `~=`, `\|=`, `^=`, `$=`, `*=`, with an optional `i` / `s` flag | `[type]`, `[type=text]`, `[title~="a b"]`, `[lang\|=en]`, `[href$=".pdf" i]` |
 | Child, adjacent-sibling and general-sibling combinators | `ul > li`, `h1 + p`, `h1 ~ p` |
 | Scope pseudo-class | `:scope` matches the element used for a DOM query, or the document root in a stylesheet. |
-| Structural pseudo-classes | `:root`, `:first-child`, `:last-child`, `:only-child`, `:nth-child()`, `:nth-last-child()`, `:nth-of-type()`, `:nth-last-of-type()`, `:first-of-type`, `:last-of-type`, `:only-of-type`, `:empty` |
+| Structural pseudo-classes | `:root`, `:first-child`, `:last-child`, `:only-child`, `:nth-child()`, `:nth-last-child()`, `:nth-of-type()`, `:nth-last-of-type()`, `:first-of-type`, `:last-of-type`, `:only-of-type`, `:empty`, `:defined` (a regular element always matches; a custom element — a tag name containing a hyphen — matches only once it is registered with `customElements.define()`; an approximation that ignores customized built-ins and reserved names) |
 | Form state pseudo-classes | `:checked` (a checked `checkbox` / `radio` input or a selected `option`; a state changed by user or script wins over the `checked` / `selected` attribute) |
 | Negation | `:not(.a)`, `:not(.a, #b)` (compound selectors only) |
 | Matches-any | `:is(.a, .b)`, `:where(.a, .b)`: the arguments are a selector list; each may be a complex selector with combinators (`:is(div > p, section p)`). The list is forgiving: an argument that cannot be parsed is dropped and the rest still match (the pseudo-class is invalid only when no argument parses) |

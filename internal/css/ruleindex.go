@@ -78,7 +78,7 @@ func newRuleIndex(rules []rule) *ruleIndex {
 
 // match returns the declaration blocks of rules matching n, sorted by
 // layer, specificity and then source order.
-func (ix *ruleIndex) match(n *dom.Node) []matched {
+func (ix *ruleIndex) match(n *dom.Node, def definedFn) []matched {
 	if len(ix.entries) == 0 {
 		return nil
 	}
@@ -117,7 +117,7 @@ func (ix *ruleIndex) match(n *dom.Node) []matched {
 	for _, id := range cand {
 		e := ix.entries[id]
 		r := ix.rules[e.rule]
-		if !r.sels[e.sel].matches(n) {
+		if !r.sels[e.sel].matchesDefined(n, def) {
 			continue
 		}
 		selText := ""

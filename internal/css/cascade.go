@@ -135,11 +135,11 @@ var uaIndex = func() *ruleIndex {
 // matchRules returns the declaration blocks of rules matching n, sorted by
 // specificity and then source order. It scans every rule; the cascade uses
 // a ruleIndex, and tests compare the two.
-func matchRules(rules []rule, n *dom.Node) []matched {
+func matchRules(rules []rule, n *dom.Node, def definedFn) []matched {
 	var out []matched
 	for i, r := range rules {
 		for j, sel := range r.sels {
-			if sel.matches(n) {
+			if sel.matchesDefined(n, def) {
 				a, b, c := sel.specificity()
 				if isGeneratedPseudo(sel.pseudoElem) && sel.parts[len(sel.parts)-1].pseudoElem == "" {
 					c++ // matching compounds omit the pseudo-element
@@ -190,6 +190,12 @@ type ComputeOptions struct {
 // whose media attribute does not match the environment are skipped, and
 // @media blocks are evaluated against it.
 func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opts ComputeOptions) *Computed {
+	// The :defined checker of this cascade reads the custom element
+	// names scripts registered on the document (Issue #571).
+	var def definedFn
+	if len(doc.DefinedCustomElements) > 0 {
+		def = func(name string) bool { return doc.DefinedCustomElements[name] }
+	}
 	c := &Computed{
 		styles:   map[*dom.Node]*Style{},
 		origins:  map[*dom.Node]map[string]DeclOrigin{},
@@ -264,7 +270,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		}
 		var uaMatches []matched
 		if owner == nil {
-			uaMatches = uaIndex.match(n)
+			uaMatches = uaIndex.match(n, def)
 		}
 		var inlineDecls []decl
 		if inline, ok := n.Attr["style"]; ok {
@@ -501,7 +507,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		}
 		s.resolveCurrentColor(parent.Color)
 		if len(selection) > 0 && owner == nil {
-			s.Selection = computeSelection(selectionIndex, n, s, parent.Selection)
+			s.Selection = computeSelection(selectionIndex, n, s, parent.Selection, def)
 		}
 		s.finish()
 		c.styles[n] = s
@@ -511,7 +517,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		return s
 	}
 	makePseudo := func(n *dom.Node, parent *Style, name string, ix *ruleIndex) *dom.Node {
-		matches := ix.match(n)
+		matches := ix.match(n, def)
 		if len(matches) == 0 {
 			return nil
 		}
@@ -539,7 +545,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 			styleNode(n, nil, parent, nil)
 			return
 		}
-		s := styleNode(n, nil, parent, authorIndex.match(n))
+		s := styleNode(n, nil, parent, authorIndex.match(n, def))
 		if s.Display != "none" && allowsGeneratedChildren(n) {
 			before, after := makePseudo(n, s, "before", beforeIndex), makePseudo(n, s, "after", afterIndex)
 			if before != nil || after != nil {

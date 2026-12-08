@@ -32,6 +32,9 @@ type docBinding struct {
 	// which lives outside the tree (Issue #542).
 	contents map[*dom.Node]*dom.Node
 	geometry func(*dom.Node) Geometry
+	// ceDefined reports whether a custom element name is registered,
+	// for the :defined pseudo-class. Set by installCustomElements.
+	ceDefined func(string) bool
 	// document is the parsed document, used by the innerHTML
 	// setter to register inserted <style> sheets.
 	document *dom.Document
@@ -895,7 +898,11 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 	})
 	// matches compiles sel; an unsupported selector throws a SyntaxError.
 	matches = func(sel string, scope *dom.Node) func(*dom.Node) bool {
-		m, ok := css.CompileSelector(sel)
+		m, ok := css.CompileSelectorWithDefined(sel, func(name string) bool {
+			// Read b.ceDefined at query time: installCustomElements sets
+			// it after installDocument.
+			return b.ceDefined != nil && b.ceDefined(name)
+		})
 		if !ok {
 			panic(vm.NewGoError(&selectorError{sel}))
 		}

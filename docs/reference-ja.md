@@ -284,7 +284,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | 属性セレクタ: 存在、`=`、`~=`、`\|=`、`^=`、`$=`、`*=`（任意の `i` / `s` フラグ付き） | `[type]`, `[type=text]`, `[title~="a b"]`, `[lang\|=en]`, `[href$=".pdf" i]` |
 | 子・隣接兄弟・一般兄弟コンビネータ | `ul > li`, `h1 + p`, `h1 ~ p` |
 | スコープ擬似クラス | `:scope` は DOM 検索の起点要素に、スタイルシートでは文書のルート要素に一致します。 |
-| 構造擬似クラス | `:root`, `:first-child`, `:last-child`, `:only-child`, `:nth-child()`, `:nth-last-child()`, `:nth-of-type()`, `:nth-last-of-type()`, `:first-of-type`, `:last-of-type`, `:only-of-type`, `:empty` |
+| 構造擬似クラス | `:root`, `:first-child`, `:last-child`, `:only-child`, `:nth-child()`, `:nth-last-child()`, `:nth-of-type()`, `:nth-last-of-type()`, `:first-of-type`, `:last-of-type`, `:only-of-type`, `:empty`, `:defined`（通常の要素は常に一致し、カスタム要素＝ハイフンを含むタグ名は `customElements.define()` で登録済みのときだけ一致する。カスタマイズド組み込み要素や予約名は考慮しない近似） |
 | フォーム状態の擬似クラス | `:checked`（チェック済みの `checkbox` / `radio` の input、または選択済みの `option`。利用者やスクリプトが変更した状態は `checked` / `selected` 属性より優先されます） |
 | 否定 | `:not(.a)`, `:not(.a, #b)`（複合セレクタのみ） |
 | いずれかに一致 | `:is(.a, .b)`, `:where(.a, .b)`: 引数はセレクタリストで、各引数は結合子を含む複合セレクタでもよい（`:is(div > p, section p)`）。寛容なリストで、解釈できない引数は捨てられ、残りで照合します（すべて解釈できないときだけ無効） |
