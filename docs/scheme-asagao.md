@@ -26,11 +26,14 @@ binary does not depend on a sample file next to it. It is static —
 no scripts and no external resources: the logo at the top (the
 Asagao Browser illustration) is embedded in the binary and written
 as a local file beside the page. Below the logo is a search box: a
-plain GET form to DuckDuckGo's HTML search
-(`https://html.duckduckgo.com/html/`), so nothing is sent anywhere
-until the user submits it. It also has a "Sites that work in Asagao"
-section linking to sites confirmed to display well: Wikipedia in
-Japanese and English, and the developer's sites kujirahand.com, its
+plain GET form to Wikipedia search (the Japanese or English
+edition, `https://ja.wikipedia.org/w/index.php` or
+`https://en.wikipedia.org/w/index.php`, following the UI language),
+so nothing is sent anywhere until the user submits it. It also has
+a "Sites that work in Asagao" section linking to sites confirmed
+to display well: Wikipedia in Japanese and English, Aozora Bunko
+(shown on the Japanese page only), Project Gutenberg (shown on
+both pages), and the developer's sites kujirahand.com, its
 rhyme-search tool and nadesi.com (Issue #410). Its text, including
 the search box's placeholder and button, follows the UI language
 (Japanese or English).
