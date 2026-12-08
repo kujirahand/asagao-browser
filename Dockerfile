@@ -4,7 +4,7 @@
 #   docker build -t asagao-browser .
 #   docker run --rm -v "$PWD:/work" asagao-browser render page.html -o page.png
 #
-# Fonts are bundled (Noto CJK, Noto, color emoji, DejaVu, Liberation),
+# Fonts are bundled (Noto CJK, Noto, DejaVu, Liberation),
 # so Japanese and other scripts render properly. See docs/docker.md.
 # The Issue #434 verification image lives in testdata/Dockerfile.
 FROM golang:1.26-bookworm AS builder
@@ -25,7 +25,6 @@ RUN apt-get update \
       fontconfig \
       fonts-noto-cjk \
       fonts-noto-core \
-      fonts-noto-color-emoji \
       fonts-dejavu-core \
       fonts-liberation \
  && fc-cache -f \

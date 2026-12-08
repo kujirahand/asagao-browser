@@ -97,7 +97,7 @@
 | `.github/workflows/` | CI／リリース自動化。`test.yml` は PR と main への push で `just test` を実行する（フォント依存テストが空回りしないよう、Noto CJK・DejaVu・Liberation を入れてから実行）。`release.yml` は `v*` タグの push（または手動実行）で、CLI 成果物を ubuntu-latest でクロスコンパイルし、ブラウザ成果物を各プラットフォームのネイティブランナー（linux/darwin/windows × amd64/arm64 のマトリクス）でビルドして、publish ジョブが全アーカイブと `checksums.txt` を GitHub Release に添付する |
 | `dist/` | リリース用アーカイブの出力先。git 管理対象外 |
 | `justfile` | 開発用タスクランナーの定義（`test` / `check` / `build` / `build_nojs` / `build-app` / `vet-browser` / `fonts` / `docker-test` など） |
-| `Dockerfile` / `.dockerignore` | 実用の Docker イメージ定義（docs/docker 参照）。マルチステージで `gao`（ヘッドレス、JavaScript・WebSocket 有効）をビルドし、Noto CJK / Noto / カラー絵文字 / DejaVu / Liberation を同梱した debian:bookworm-slim に載せる。ENTRYPOINT は `gao`、作業ディレクトリは `/work`。Issue #434 検証用イメージは `testdata/Dockerfile`。`.dockerignore` はローカル取得した IPAex フォントをイメージへ入れない |
+| `Dockerfile` / `.dockerignore` | 実用の Docker イメージ定義（docs/docker 参照）。マルチステージで `gao`（ヘッドレス、JavaScript・WebSocket 有効）をビルドし、Noto CJK / Noto / DejaVu / Liberation を同梱した debian:bookworm-slim に載せる。ENTRYPOINT は `gao`、作業ディレクトリは `/work`。Issue #434 検証用イメージは `testdata/Dockerfile`。`.dockerignore` はローカル取得した IPAex フォントをイメージへ入れない |
 | `README.md` / `README-ja.md` | 利用者向けの入口ドキュメント（英語／日本語）。必ず同時に更新する |
 | `AGENTS.md` | 本ファイル。エージェント向け作業ルール |
 | `LICENSE` | MIT ライセンス |
