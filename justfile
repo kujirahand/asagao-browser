@@ -12,6 +12,10 @@ test:
 test-html5lib:
     go test -tags html5lib ./internal/html5libtest/
 
+# 隔離中のテスト（Issue #555 のデッドロックが安定確認できるまで通常の test / check には含まれない）
+test-quarantine:
+    go test -tags quarantine -run TestTheadBackgroundEmbeddedOnce ./tests/
+
 # Chrome とのレイアウト比較（Frozen DOM ジオメトリ差分、docs/dev-layout-comparison.md）。
 # 対象は URL でもローカル HTML ファイルでもよい。Chrome が必要（CHROME_BIN で指定可）。
 # プロキシが要るサイトは ASAGAO_PROXY=http://127.0.0.1:8888 のように渡す。
