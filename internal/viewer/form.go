@@ -56,6 +56,9 @@ func buildControlWidgets(doc *giobackend.Document) []*controlWidget {
 			}
 			ed := new(widget.Editor)
 			ed.SingleLine = c.Kind != "textarea" && c.Kind != "contenteditable"
+			// A single-line field reports Enter as SubmitEvent (implicit
+			// submission) instead of turning it into a space (Issue #522).
+			ed.Submit = ed.SingleLine
 			if c.Kind == "textarea" {
 				_, ed.ReadOnly = c.Node.Attr["readonly"]
 			}
@@ -99,6 +102,10 @@ func (st *browserState) pollEdits(gtx layout.Context) {
 			ev, ok := w.ed.Update(gtx)
 			if !ok {
 				break
+			}
+			if _, ok := ev.(widget.SubmitEvent); ok {
+				// Navigation happens in the frame loop, not here.
+				st.pendingImplicitSubmit = w.ctrl.Node
 			}
 			if _, ok := ev.(widget.ChangeEvent); ok {
 				if v := w.ed.Text(); v != w.logged {

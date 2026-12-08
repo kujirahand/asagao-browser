@@ -70,6 +70,12 @@ func SubmitForm(doc *dom.Document, loc string, f *dom.Node) (netload.Request, er
 	return submitForm(doc, loc, f, &form.Edits{})
 }
 
+// SubmitFormEdits is SubmitForm with the viewer's unsaved edits applied
+// (implicit submission by pressing Enter in a text field).
+func SubmitFormEdits(doc *dom.Document, loc string, f *dom.Node, edits *form.Edits) (netload.Request, error) {
+	return submitForm(doc, loc, f, edits)
+}
+
 // submitForm is SubmitForm with explicit edits (the Tab passes the
 // file data chosen through the driver for file inputs).
 func submitForm(doc *dom.Document, loc string, f *dom.Node, edits *form.Edits) (netload.Request, error) {
