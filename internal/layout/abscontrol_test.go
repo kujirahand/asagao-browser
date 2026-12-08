@@ -143,3 +143,33 @@ func TestAbsoluteControlVerticalStretch(t *testing.T) {
 		t.Errorf("control = (Y=%g,H=%g), want about (15,120)", c.Y, c.H)
 	}
 }
+
+const hiddenLabelSpan = `<span style="position:absolute;width:1px;height:1px;overflow:hidden">〜サブセクションを切り替えます。とても長い隠しラベルのテキスト</span>`
+
+// Issue #518: an absolute icon-only button keeps its intrinsic height
+// and ignores the out-of-flow visually-hidden label for its width.
+func TestAbsoluteIconOnlyButtonSize(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="position:relative"><button style="position:absolute;left:10px;top:10px;border:1px solid #888"><span style="display:inline-block;width:12px;height:12px"></span>`+hiddenLabelSpan+`</button></div>`)
+	c := controlByKind(t, pages, "button")
+	if c.H < 15 {
+		t.Errorf("H = %g, want >= 15", c.H)
+	}
+	if c.W > 60 {
+		t.Errorf("W = %g, want <= 60", c.W)
+	}
+}
+
+func TestAbsoluteTextButtonSize(t *testing.T) {
+	abs := controlByKind(t, run(t, `<body style="margin:0"><div style="position:relative"><button style="position:absolute;left:10px;top:10px">送信する</button></div>`), "button")
+	flow := controlByKind(t, run(t, `<body style="margin:0"><button>送信する</button>`), "button")
+	if math.Abs(abs.W-flow.W) > 0.5 || math.Abs(abs.H-flow.H) > 0.5 {
+		t.Errorf("absolute = %gx%g, in-flow = %gx%g", abs.W, abs.H, flow.W, flow.H)
+	}
+}
+
+func TestInFlowButtonIgnoresHiddenLabel(t *testing.T) {
+	c := controlByKind(t, run(t, `<body style="margin:0"><button><span style="display:inline-block;width:12px;height:12px"></span>`+hiddenLabelSpan+`<span style="display:none">表示されないはずのとても長いテキスト</span></button>`), "button")
+	if c.W > 60 {
+		t.Errorf("W = %g, want <= 60", c.W)
+	}
+}

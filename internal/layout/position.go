@@ -514,6 +514,21 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 		h := max(ctx.h-top-bottom-bm.m[css.Top]-bm.m[css.Bottom], 0)
 		heightOverride = &h
 	}
+	// A form control never collapses below its intrinsic height, even
+	// when its in-flow children (an empty icon span) have none. This is
+	// a floor only: an explicit height or a top+bottom stretch above
+	// still wins.
+	// controlBox answers for any tag (its switch has no default), so
+	// gate on the control tags, as replacedSize and the flex path do.
+	var control *ctrlBox
+	switch p.n.Tag {
+	case "input", "select", "textarea", "button", "progress", "meter":
+		control = l.controlBox(p.n, p.st, ctx.w)
+	}
+	if heightOverride == nil && control != nil {
+		h := control.h + bm.vExtra()
+		heightOverride = &h
+	}
 
 	// A bottom-anchored box must know its own height before it can be
 	// placed, so measure it in a scratch pass at the origin.
@@ -564,13 +579,6 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 	// viewer builds every click target from Page.Controls, and an
 	// <input> (like the gauge elements progress/meter) has no child
 	// content to draw its own frame and label.
-	// controlBox answers for any tag (its switch has no default), so
-	// gate on the control tags, as replacedSize and the flex path do.
-	var control *ctrlBox
-	switch p.n.Tag {
-	case "input", "select", "textarea", "button", "progress", "meter":
-		control = l.controlBox(p.n, p.st, ctx.w)
-	}
 	if control != nil {
 		boxH = ret - boxTop - bm.m[css.Bottom]
 		if heightOverride != nil && boxH < *heightOverride {
