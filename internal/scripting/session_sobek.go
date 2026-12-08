@@ -194,7 +194,17 @@ type sobekSession struct {
 	scriptDepth  int         // nesting depth of dynamically inserted inline scripts
 	// pendingDyn counts dynamically inserted external scripts still
 	// being fetched; the window load event waits for them.
-	pendingDyn  int
+	pendingDyn int
+	// pendingLink counts dynamically inserted links whose load / error
+	// is not delivered yet (fetching or queued); the window load event
+	// waits for them (linkload_sobek.go). linkNodes maps a handled
+	// node to the URL it reserved, linkLoaded holds the URLs fetched
+	// successfully, linkWaiting the in-flight URLs with their nodes.
+	pendingLink int
+	linkNodes   map[*dom.Node]string
+	linkLoaded  map[string]bool
+	linkFailed  map[string]bool // URLs whose fetch failed (error is replayed)
+	linkWaiting map[string][]*dom.Node
 	initialDone bool // the initial scripts and DOMContentLoaded are done
 	loadFired   bool
 
@@ -247,15 +257,19 @@ func startSession(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, 
 		heapAlloc: readHeapAlloc,
 		jobs:      make(chan func()), quit: make(chan struct{}), done: make(chan struct{}),
 		ctx: ctx, cancelCtx: cancel,
-		vm:        sobek.New(),
-		docNode:   &dom.Node{},
-		winNode:   &dom.Node{},
-		timers:    map[int]*jsTimer{},
-		listeners: map[*dom.Node][]*listener{},
-		started:   map[*dom.Node]bool{},
-		viewW:     1024,
-		viewH:     768,
-		clicking:  map[*dom.Node]bool{},
+		vm:          sobek.New(),
+		docNode:     &dom.Node{},
+		winNode:     &dom.Node{},
+		timers:      map[int]*jsTimer{},
+		listeners:   map[*dom.Node][]*listener{},
+		started:     map[*dom.Node]bool{},
+		linkNodes:   map[*dom.Node]string{},
+		linkLoaded:  map[string]bool{},
+		linkFailed:  map[string]bool{},
+		linkWaiting: map[string][]*dom.Node{},
+		viewW:       1024,
+		viewH:       768,
+		clicking:    map[*dom.Node]bool{},
 	}
 	s.install()
 	go s.loop()
@@ -382,6 +396,7 @@ func (s *sobekSession) install() {
 	s.addDispatchMethods(vm.GlobalObject(), s.winNode)
 	s.installActiveElement()
 	s.b.scriptHook = s.onScriptInserted
+	s.b.linkHook = s.onLinkInserted
 	s.b.onMutate = s.recordMutation
 	s.b.onFormStateChange = func() { s.stylesDirty = true }
 	// The parser's script elements are run by the host through Run;
@@ -1388,7 +1403,7 @@ func (s *sobekSession) eval(source, name string) (string, bool, error) {
 // maybeFireLoad fires the window load event once the initial scripts
 // are done and no dynamic external script is still loading.
 func (s *sobekSession) maybeFireLoad() {
-	if !s.initialDone || s.loadFired || s.pendingDyn > 0 {
+	if !s.initialDone || s.loadFired || s.pendingDyn > 0 || s.pendingLink > 0 {
 		return
 	}
 	s.loadFired = true

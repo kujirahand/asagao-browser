@@ -58,6 +58,12 @@ type docBinding struct {
 	// can run. Scripts in detached subtrees are not called until the
 	// subtree is connected.
 	scriptHook func(n *dom.Node)
+	// linkHook, when set by the session, is called from appendChild
+	// for every link element in a subtree inserted into the document
+	// (connected to the root), so a dynamically added stylesheet link
+	// can fire load / error. Links in detached subtrees are not called
+	// until the subtree is connected.
+	linkHook func(n *dom.Node)
 	// onMutate, when set by the session, is called for every DOM
 	// mutation the binding performs (childList, attributes and
 	// characterData), so MutationObserver records can be queued
@@ -246,23 +252,33 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 		if emit {
 			b.childListMutating(n, []*dom.Node{c}, nil, prevSib, nextSib)
 		}
-		if b.scriptHook != nil && connectedTo(n, b.root) {
+		if (b.scriptHook != nil || b.linkHook != nil) && connectedTo(n, b.root) {
 			// Collect the subtree's scripts first, in document
 			// order: a running inline script may mutate the
 			// subtree being inserted.
-			var scripts []*dom.Node
+			var scripts, links []*dom.Node
 			var walk func(x *dom.Node)
 			walk = func(x *dom.Node) {
 				if x.Tag == "script" {
 					scripts = append(scripts, x)
+				}
+				if x.Tag == "link" {
+					links = append(links, x)
 				}
 				for _, ch := range x.Children {
 					walk(ch)
 				}
 			}
 			walk(c)
-			for _, sc := range scripts {
-				b.scriptHook(sc)
+			if b.scriptHook != nil {
+				for _, sc := range scripts {
+					b.scriptHook(sc)
+				}
+			}
+			if b.linkHook != nil {
+				for _, l := range links {
+					b.linkHook(l)
+				}
 			}
 		}
 		if b.document != nil && connectedTo(n, b.root) {
@@ -362,7 +378,7 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 				return innerHTMLOf(n)
 			}), vm.ToValue(func(v string) {
 				if n.Tag == "template" {
-					setInnerHTMLIn(b, b.ensureContent(n),"template", v)
+					setInnerHTMLIn(b, b.ensureContent(n), "template", v)
 					return
 				}
 				setInnerHTML(b, n, v)
@@ -452,28 +468,28 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 			// lowercases and removes), so an odd name simply misses.
 			b.deleteAttrMutating(n, asciiLowerAttrName(name))
 		})
-			o.Set("toggleAttribute", func(call sobek.FunctionCall) sobek.Value {
-				if len(call.Arguments) == 0 {
-					panic(vm.NewTypeError("Failed to execute 'toggleAttribute': 1 argument required, but only 0 present."))
-				}
-				rawName := call.Argument(0).String()
-				if !validAttrName(rawName) {
-					panic(invalidName(rawName))
-				}
-				name := asciiLowerAttrName(rawName)
-				_, has := n.Attr[name]
-				want := !has
-				if f := call.Argument(1); !sobek.IsUndefined(f) {
-					want = f.ToBoolean()
-				}
-				switch {
-				case want && !has:
-					b.setAttrMutating(n, name, "")
-				case !want && has:
-					b.deleteAttrMutating(n, name)
-				}
-				return vm.ToValue(want)
-			})
+		o.Set("toggleAttribute", func(call sobek.FunctionCall) sobek.Value {
+			if len(call.Arguments) == 0 {
+				panic(vm.NewTypeError("Failed to execute 'toggleAttribute': 1 argument required, but only 0 present."))
+			}
+			rawName := call.Argument(0).String()
+			if !validAttrName(rawName) {
+				panic(invalidName(rawName))
+			}
+			name := asciiLowerAttrName(rawName)
+			_, has := n.Attr[name]
+			want := !has
+			if f := call.Argument(1); !sobek.IsUndefined(f) {
+				want = f.ToBoolean()
+			}
+			switch {
+			case want && !has:
+				b.setAttrMutating(n, name, "")
+			case !want && has:
+				b.deleteAttrMutating(n, name)
+			}
+			return vm.ToValue(want)
+		})
 		if n.Tag != "" {
 			// Like the query methods, attributes returns an iterable snapshot.
 			// The tree stores attributes in a map, so use deterministic name order.
@@ -598,6 +614,17 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 				}
 				return b.resolveHref(raw)
 			}), vm.ToValue(func(v string) { b.setAttrMutating(n, "href", v) }), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		}
+		if n.Tag == "link" {
+			// The IDL attributes a page sets before inserting the
+			// element (the React preinit pattern assigns rel / as
+			// as properties); back them by the attributes so the
+			// insertion hooks and the CSSOM see them.
+			for _, prop := range []string{"rel", "as", "media", "type"} {
+				prop := prop
+				o.DefineAccessorProperty(prop, vm.ToValue(func() string { return n.Attr[prop] }),
+					vm.ToValue(func(v string) { b.setAttrMutating(n, prop, v) }), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+			}
 		}
 		if n.Tag == "img" {
 			// img.src is backed by the attribute, so a script can
@@ -732,7 +759,7 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 				nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 		}
 		o.Set("cloneNode", func(deep sobek.Value) sobek.Value {
-			c := b.cloneWithContent(n, deep != nil &&!sobek.IsUndefined(deep) && deep.ToBoolean())
+			c := b.cloneWithContent(n, deep != nil && !sobek.IsUndefined(deep) && deep.ToBoolean())
 			v := wrap(c)
 			if b.onCreate != nil {
 				b.onCreate(c)
