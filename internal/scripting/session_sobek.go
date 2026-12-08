@@ -143,6 +143,11 @@ type sobekSession struct {
 	reqProto     *sobek.Object
 	respProto    *sobek.Object
 	abHelper     sobek.Callable // lazily built ArrayBuffer constructor (crypto)
+	// Web Crypto keys by their JS CryptoKey object (crypto_sobek.go).
+	cryptoKeys     map[*sobek.Object]*cryptoKeyState
+	cryptoKeyProto *sobek.Object
+	// DOMException instance factory (domexception_sobek.go).
+	domExcMake sobek.Callable
 	// Canvas 2D (canvas_sobek.go; an OffscreenCanvas has a detached node):
 	// bitmaps and context objects by element,
 	// features already warned about, drawImage sources decoded by src (nil
@@ -514,6 +519,7 @@ func (s *sobekSession) install() {
 	s.installCaches()
 	s.installEventSource()
 	s.installWebSocket()
+	s.installDOMException()
 	s.installCrypto()
 	s.installURL()
 	s.installScheduling()
