@@ -16,9 +16,10 @@ import (
 // around blocks) the result matches the split boxes of a browser.
 //
 // Only display: inline (the initial value, which unknown and custom
-// elements have) and display: contents are promoted. Inline-level
-// atomic boxes such as inline-block stay inline, and replaced elements
-// are never promoted. The promotion is written into the computed
+// elements have), display: contents and display: inline-block are
+// promoted, and only when they hold block-level content; an inline-block
+// with inline content only stays inline, as does inline-table. Replaced
+// elements are never promoted. The promotion is written into the computed
 // styles; it is idempotent, so laying out the same styles again is
 // unaffected.
 func promoteBlockInInline(root *dom.Node, styles *css.Computed) {
@@ -66,5 +67,5 @@ func promotable(n *dom.Node, st *css.Style) bool {
 	case "br", "wbr", "ruby", "rt", "rp", "iframe", "option", "optgroup":
 		return false
 	}
-	return st.Display == "inline" || st.Display == "contents"
+	return st.Display == "inline" || st.Display == "contents" || st.Display == "inline-block"
 }

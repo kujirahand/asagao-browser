@@ -8,22 +8,37 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/dom"
 )
 
-// primPaintKey classifies a primitive into a paint layer from the
-// nearest positioned ancestor-or-self of its source node, following
-// the CSS stacking order simplified to four layers: positioned
-// boxes with a negative z-index (0, ordered by z-index), in-flow
-// non-positioned content (1), positioned boxes with z-index auto
-// or 0 (2, in tree order), and positioned boxes with a positive
-// z-index (3, ordered by z-index). A positioned ancestor with an
-// integer z-index governs its whole subtree; one with auto does
-// not stop the search, but the primitive still counts as
-// positioned content.
-func (l *layouter) primPaintKey(p *prim) (layer, z int) {
+// paintSeg is one segment of a hierarchical paint key: a paint layer
+// (0 negative z-index, 1 in-flow, 2 positioned z-index auto/0, 3
+// positive z-index), the z-index ordering within that layer, and seq,
+// a document-order tie-breaker. Sibling contexts with equal layer
+// and z paint in tree order, each atomically, because seq is compared
+// before the next segment is looked at.
+type paintSeg struct{ layer, z, seq int }
+
+// primPaintKey classifies a primitive into a hierarchical paint key,
+// following the CSS stacking order. Walking from the outermost
+// ancestor to the node, every positioned element with an integer
+// z-index creates a stacking context and contributes one segment
+// (z<0 layer 0, z==0 layer 2, z>0 layer 3) whose seq is the
+// document-order index of that element. Positioned elements with
+// z-index auto create no context. When the node itself is not a
+// context root, a final local segment places it inside its innermost
+// context: (2,0) if a positioned element lies between the node and
+// that context, with seq of the nearest such z-index:auto element (so
+// a z:0 context and a z-auto sibling follow tree order), otherwise
+// (1,0,0) for plain in-flow content, which ties and keeps emission
+// order. A context root's own background ends at its context
+// segment, so it sorts before everything inside the context
+// (shorter prefix first). order maps elements to document-order
+// indices; missing elements get seq 0.
+func (l *layouter) primPaintKey(p *prim, order map[*dom.Node]int) []paintSeg {
 	n := p.from
 	if n == nil {
 		n = p.node
 	}
-	positioned := false
+	var ctx []paintSeg // innermost first
+	local := paintSeg{1, 0, 0}
 	for m := n; m != nil; m = m.Parent {
 		if m.IsText() {
 			continue
@@ -32,22 +47,79 @@ func (l *layouter) primPaintKey(p *prim) (layer, z int) {
 		if st == nil || st.Position == "static" {
 			continue
 		}
-		positioned = true
-		if !st.ZIndexAuto {
-			switch {
-			case st.ZIndex < 0:
-				return 0, st.ZIndex
-			case st.ZIndex > 0:
-				return 3, st.ZIndex
-			default:
-				return 2, 0
+		if st.ZIndexAuto {
+			if len(ctx) == 0 && local.layer != 2 {
+				local = paintSeg{2, 0, order[m]}
 			}
+			continue
+		}
+		switch {
+		case st.ZIndex < 0:
+			ctx = append(ctx, paintSeg{0, st.ZIndex, order[m]})
+		case st.ZIndex > 0:
+			ctx = append(ctx, paintSeg{3, st.ZIndex, order[m]})
+		default:
+			ctx = append(ctx, paintSeg{2, 0, order[m]})
 		}
 	}
-	if positioned {
-		return 2, 0
+	key := make([]paintSeg, 0, len(ctx)+1)
+	for i := len(ctx) - 1; i >= 0; i-- {
+		key = append(key, ctx[i])
 	}
-	return 1, 0
+	if n == nil || !l.isContextRoot(n) {
+		key = append(key, local)
+	}
+	return key
+}
+
+// isContextRoot reports whether the element creates a stacking
+// context: positioned with an integer z-index.
+func (l *layouter) isContextRoot(n *dom.Node) bool {
+	if n.IsText() {
+		return false
+	}
+	st := l.styles.Style(n)
+	return st != nil && st.Position != "static" && !st.ZIndexAuto
+}
+
+// comparePaintKeys orders two keys lexicographically by layer, z and
+// seq; a key that is a prefix of the other sorts first.
+func comparePaintKeys(a, b []paintSeg) int {
+	for i := 0; i < len(a) && i < len(b); i++ {
+		if a[i].layer != b[i].layer {
+			return a[i].layer - b[i].layer
+		}
+		if a[i].z != b[i].z {
+			if a[i].z < b[i].z {
+				return -1
+			}
+			return 1
+		}
+		if a[i].seq != b[i].seq {
+			if a[i].seq < b[i].seq {
+				return -1
+			}
+			return 1
+		}
+	}
+	return len(a) - len(b)
+}
+
+// documentOrder numbers every element under the document root in tree
+// order, walking the same way buildPins does.
+func (l *layouter) documentOrder() map[*dom.Node]int {
+	order := map[*dom.Node]int{}
+	if l.docRoot != nil {
+		var walk func(n *dom.Node)
+		walk = func(n *dom.Node) {
+			order[n] = len(order)
+			for _, c := range l.styles.LayoutChildren(n) {
+				walk(c)
+			}
+		}
+		walk(l.docRoot)
+	}
+	return order
 }
 
 // sortPrimsByPaintOrder stable-sorts the primitives into z-index
@@ -55,14 +127,21 @@ func (l *layouter) primPaintKey(p *prim) (layer, z int) {
 // the primitive list (absRanges, box geometry) and before
 // pagination, which emits page items in primitive order.
 func (l *layouter) sortPrimsByPaintOrder() {
-	sort.SliceStable(l.prims, func(i, j int) bool {
-		li, zi := l.primPaintKey(&l.prims[i])
-		lj, zj := l.primPaintKey(&l.prims[j])
-		if li != lj {
-			return li < lj
-		}
-		return zi < zj
+	order := l.documentOrder()
+	keys := make([][]paintSeg, len(l.prims))
+	idx := make([]int, len(l.prims))
+	for i := range l.prims {
+		keys[i] = l.primPaintKey(&l.prims[i], order)
+		idx[i] = i
+	}
+	sort.SliceStable(idx, func(i, j int) bool {
+		return comparePaintKeys(keys[idx[i]], keys[idx[j]]) < 0
 	})
+	sorted := make([]prim, len(l.prims))
+	for i, k := range idx {
+		sorted[i] = l.prims[k]
+	}
+	l.prims = sorted
 }
 
 // primIsFixed reports whether the primitive belongs to a

@@ -18,6 +18,39 @@ func TestBlockInsideInlineKeepsFlex(t *testing.T) {
 	}
 }
 
+func TestInlineBlockWrapperKeepsFlexRow(t *testing.T) {
+	// A flex container inside an inline-block wrapper keeps its row.
+	pages := run(t, `<body style="margin:0"><div style="display:inline-block;min-width:100%">`+
+		`<div style="display:flex"><div style="width:100px">A</div><div>B</div></div></div></body>`)
+	pos := textPos(pages[0])
+	if !flexNear(pos["B"][0], 75) || pos["A"][1] != pos["B"][1] {
+		t.Errorf("flex inside inline-block: A=%v B=%v, want one row with B at x=75", pos["A"], pos["B"])
+	}
+}
+
+func TestInlineBlockWrapperStacksBlocks(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="display:inline-block">`+
+		`<div>A</div><div>B</div></div></body>`)
+	pos := textPos(pages[0])
+	if !(pos["B"][1] > pos["A"][1]) || !flexNear(pos["B"][0], pos["A"][0]) {
+		t.Errorf("blocks inside inline-block: A=%v B=%v, want B below A", pos["A"], pos["B"])
+	}
+}
+
+func TestInlineBlockWithInlineContentStaysInline(t *testing.T) {
+	// Inline-only content is not promoted: the badges stay on the line.
+	pages := run(t, `<body style="margin:0"><p style="margin:0">X <span style="display:inline-block">A</span> `+
+		`<span style="display:inline-block">B</span></p></body>`)
+	pos := textPos(pages[0])
+	// A promoted box would start a line of its own at x=0; instead A
+	// follows X on the same line and B follows A. (The y of text inside
+	// an inline box is offset from the surrounding text's y in this
+	// engine, so the line is judged by x and by A and B sharing a y.)
+	if !(pos["A"][0] > pos["X"][0]) || !(pos["B"][0] > pos["A"][0]) || pos["A"][1] != pos["B"][1] {
+		t.Errorf("inline-block with text: X=%v A=%v B=%v, want one line", pos["X"], pos["A"], pos["B"])
+	}
+}
+
 func TestBlockInsideInlineSplitsLines(t *testing.T) {
 	// Text around a block inside a span goes on lines of its own.
 	pages := run(t, `<body style="margin:0"><span>before<div>middle</div>after</span></body>`)
