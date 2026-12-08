@@ -40,7 +40,7 @@ type sobekEngine struct {
 }
 
 func newEngine() Engine {
-	return &sobekEngine{timeLimit: defaultTimeLimit, memLimit: defaultMemLimit}
+	return &sobekEngine{timeLimit: effectiveTimeLimit(), memLimit: defaultMemLimit}
 }
 
 func (*sobekEngine) Enabled() bool { return true }
@@ -52,11 +52,11 @@ func (e *sobekEngine) Run(doc *dom.Document, scripts []Script, log func(level, t
 }
 
 func newSession(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, log func(level, text string)) sessionImpl {
-	return startSession(doc, pageURL, store, log, realClock{}, defaultTimeLimit, defaultMemLimit)
+	return startSession(doc, pageURL, store, log, realClock{}, effectiveTimeLimit(), defaultMemLimit)
 }
 
 func newSessionBookmarks(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, log func(level, text string), bm BookmarksProvider) sessionImpl {
-	s := startSession(doc, pageURL, store, log, realClock{}, defaultTimeLimit, defaultMemLimit)
+	s := startSession(doc, pageURL, store, log, realClock{}, effectiveTimeLimit(), defaultMemLimit)
 	if bm != nil {
 		s.bookmarks = bm
 		s.installAsagao()

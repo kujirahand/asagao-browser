@@ -709,9 +709,20 @@ func (s *sobekSession) runJobMaybe(fn func() bool) {
 // queued; it returns nil when the queue drained normally. Callers
 // that only care about completion ignore the result.
 func (s *sobekSession) drainMicrotasks() (interrupt *sobek.InterruptedError) {
+	drainCalls.Add(1)
+	drainStart := time.Now()
+	drainCount := 0
+	defer func() {
+		if measureMPEnabled && (drainCount >= 50 || time.Since(drainStart) >= 200*time.Millisecond || interrupt != nil) {
+			measureMPLog("drain end count=%d dur=%s interrupted=%v %s",
+				drainCount, time.Since(drainStart).Round(time.Millisecond), interrupt != nil, measureMPCounters())
+		}
+	}()
 	for len(s.microtasks) > 0 {
 		fn := s.microtasks[0]
 		s.microtasks = s.microtasks[1:]
+		drainCount++
+		mtRuns.Add(1)
 		if _, err := fn(sobek.Undefined()); err != nil {
 			if ie, isInt := err.(*sobek.InterruptedError); isInt {
 				return ie
@@ -933,7 +944,10 @@ func (s *sobekSession) newGuard(limit time.Duration, memThreshold uint64) *guard
 			s.vm.Interrupt(msg)
 		}
 	}
-	g.timer = time.AfterFunc(limit, func() { g.interrupt("time limit exceeded") })
+	g.timer = time.AfterFunc(limit, func() {
+		measureMPLog("TIME LIMIT FIRED limit=%s %s", limit, measureMPCounters())
+		g.interrupt("time limit exceeded")
+	})
 	if memThreshold > 0 {
 		g.done = make(chan struct{})
 		done := g.done

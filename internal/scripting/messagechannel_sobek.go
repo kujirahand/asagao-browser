@@ -2,7 +2,11 @@
 
 package scripting
 
-import "github.com/grafana/sobek"
+import (
+	"fmt"
+
+	"github.com/grafana/sobek"
+)
 
 // messagePort is the Go-side state of one MessagePort (Issue #397).
 type messagePort struct {
@@ -48,6 +52,9 @@ func (s *sobekSession) installMessageChannel() {
 				if p.closed {
 					break
 				}
+				if n := mpDeliveries.Add(1); measureMPEnabled && n%200 == 0 {
+					measureMPLog("deliveries=%d %s", n, measureMPCounters())
+				}
 				ev := vm.NewObject()
 				_ = ev.Set("type", "message")
 				_ = ev.Set("data", data)
@@ -86,6 +93,24 @@ func (s *sobekSession) installMessageChannel() {
 				return sobek.Undefined()
 			}
 			peer.queue = append(peer.queue, c.Argument(0))
+			if n := mpPosts.Add(1); measureMPEnabled && (n <= 5 || n%2000 == 0) {
+				data := c.Argument(0)
+				preview := data.String()
+				if len(preview) > 60 {
+					preview = preview[:60]
+				}
+				frames := vm.CaptureCallStack(8, nil)
+				stack := ""
+				for _, f := range frames {
+					stack += fmt.Sprintf(" <- %s(%s)", f.FuncName(), f.SrcName())
+				}
+				typeName := "unknown"
+				if et := data.ExportType(); et != nil {
+					typeName = et.String()
+				}
+				measureMPLog("post #%d dataType=%s data=%q stack%s", n, typeName, preview, stack)
+			}
+			measureMPStart()
 			schedule(peer)
 			return sobek.Undefined()
 		})
@@ -142,6 +167,9 @@ func (s *sobekSession) installMessageChannel() {
 	}
 
 	ctor := func(c sobek.ConstructorCall) *sobek.Object {
+		mpChannels.Add(1)
+		measureMPStart()
+		measureMPLog("MessageChannel created: %s", measureMPCounters())
 		p1, p2 := newPort(), newPort()
 		p1.peer, p2.peer = p2, p1
 		o := c.This
