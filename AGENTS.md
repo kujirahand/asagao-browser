@@ -66,7 +66,7 @@
 | `internal/warn/` | 警告の集計とソート |
 | `warn.go` | 警告の公開 API と収集処理 |
 | `internal/layout/warn.go` | 最終レイアウトのグリフ欠落検査 |
-| `internal/text/` | フォントの読み込み・選択・計測、文字列の折り返しと禁則処理。`emoji.go` は sbix のビットマップ（Apple Color Emoji）を読み、`emoji_colr.go` は COLR/CPAL v0 のレイヤー（Windows の Segoe UI Emoji）をラスタライズする（画面表示のみで使用） |
+| `internal/text/` | フォントの読み込み・選択・計測、文字列の折り返しと禁則処理。`emoji.go` は sbix のビットマップ（Apple Color Emoji）を読み、`emoji_colr.go` は COLR/CPAL v0 のレイヤー（Windows の Segoe UI Emoji）をラスタライズし、`emoji_cbdt.go` は CBDT/CBLC のビットマップ（Linux の Noto Color Emoji）を読む（画面表示と PNG 出力で使用） |
 | `internal/layout/` | ボックス生成、ブロック／テーブルレイアウト、ページ分割（ページネーション） |
 | `internal/cliio/` | CLI 用の標準入力判定と入出力ジョブの計画 |
 | `internal/clog/` | 色付きコンソールロガー（Issue #456）。Error=赤・Warn=黄・Info=無色・Debug=灰。出力先が端末（`*os.File` の ModeCharDevice）のときだけ色を付け、`NO_COLOR` と `TERM=dumb` で無効。Windows では仮想端末処理（VT）が有効、または有効化できたときだけ色を付ける（OS 依存部は `terminal_unix.go` / `terminal_windows.go`）。`JSConsoleHandler` は JS console の振り分け（error は常時、他は verbose 時）を render / query で共通化する。`New(w, color)` は色を明示、`NewAuto(w)` は自動判定。パイプやバッファへの出力は fmt.Fprintf と同一 |

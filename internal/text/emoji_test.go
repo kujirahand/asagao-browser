@@ -56,6 +56,32 @@ func TestColorEmojiFont(t *testing.T) {
 	}
 }
 
+func TestNotoColorEmojiCBDT(t *testing.T) {
+	var path string
+	for _, d := range DefaultFontDirs() {
+		for _, p := range emojiFontCandidates([]string{d}) {
+			if filepath.Base(p) == "NotoColorEmoji.ttf" {
+				path = p
+			}
+		}
+	}
+	if path == "" {
+		t.Skip("Noto Color Emoji is not installed")
+	}
+	e, err := OpenEmojiFont(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	g := e.Glyph('\U0001F600')
+	if g == nil || g.Image.Bounds().Dx() == 0 || g.PPEM <= 0 {
+		t.Fatalf("no bitmap for grinning face: %+v", g)
+	}
+	if a := e.Advance('\U0001F600', 16); a <= 0 || a > 40 {
+		t.Errorf("advance = %v", a)
+	}
+}
+
 func TestEmojiJoiner(t *testing.T) {
 	for _, r := range []rune{0xFE0F, 0x200D} {
 		if !IsEmojiJoiner(r) {
