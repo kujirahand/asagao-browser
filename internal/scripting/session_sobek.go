@@ -87,12 +87,12 @@ type sobekSession struct {
 	// tasks holds queued tasks (currently MessagePort deliveries) that
 	// the event loop runs one at a time, each as its own job, so a task
 	// boundary exists between deliveries (Issue #569). Loop-owned.
-	tasks  []func()
+	tasks []func()
 	// togglePending maps a details element to the open state it had
 	// before the first change whose toggle event has not been delivered
 	// yet (queueToggle).
 	togglePending map[*dom.Node]bool
-	curURL *url.URL
+	curURL        *url.URL
 	// referrer is the URL of the document that navigated to this one,
 	// exposed as document.referrer; "" for a direct load (Issue #372).
 	referrer string
@@ -207,6 +207,10 @@ type sobekSession struct {
 	linkWaiting map[string][]*dom.Node
 	initialDone bool // the initial scripts and DOMContentLoaded are done
 	loadFired   bool
+	// readyState is document.readyState: "loading" while the initial
+	// scripts run, "interactive" from just before DOMContentLoaded and
+	// "complete" from just before the window load event.
+	readyState string
 
 	// modules is the ES module loader (module_loader_sobek.go).
 	modules *moduleLoader
@@ -254,8 +258,9 @@ func startSession(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, 
 		doc: doc, pageURL: pageURL, curURL: cloneURL(pageURL), store: store, log: log, clk: clk,
 		perfOrigin: clk.Now(),
 		timeLimit:  timeLimit, memLimit: memLimit,
-		heapAlloc: readHeapAlloc,
-		jobs:      make(chan func()), quit: make(chan struct{}), done: make(chan struct{}),
+		readyState: "loading",
+		heapAlloc:  readHeapAlloc,
+		jobs:       make(chan func()), quit: make(chan struct{}), done: make(chan struct{}),
 		ctx: ctx, cancelCtx: cancel,
 		vm:          sobek.New(),
 		docNode:     &dom.Node{},
@@ -376,6 +381,7 @@ func (s *sobekSession) install() {
 	console.Set("timeLog", func(call sobek.FunctionCall) sobek.Value { return elapsed(call, false) })
 	console.Set("timeEnd", func(call sobek.FunctionCall) sobek.Value { return elapsed(call, true) })
 	vm.Set("console", console)
+	s.installFunctionFallback()
 	s.b = installDocument(vm, s.doc, func(o *sobek.Object, n *dom.Node) {
 		s.addEventMethods(o, n)
 		s.addEventHandlers(o, n)
@@ -385,6 +391,7 @@ func (s *sobekSession) install() {
 		s.addCanvasMembers(o, n)
 	})
 	s.installCanvas()
+	s.installDOMImplementation()
 	s.installEvents()
 	s.installEventTarget()
 	s.installMatchMedia()
@@ -398,6 +405,7 @@ func (s *sobekSession) install() {
 	s.b.scriptHook = s.onScriptInserted
 	s.b.linkHook = s.onLinkInserted
 	s.b.onMutate = s.recordMutation
+	s.b.readyState = func() string { return s.readyState }
 	s.b.onFormStateChange = func() { s.stylesDirty = true }
 	// The parser's script elements are run by the host through Run;
 	// mark them so inserting one again does not run it a second time.
@@ -1354,6 +1362,8 @@ func (s *sobekSession) run(scripts []Script) {
 			// event additionally waits for any dynamically inserted
 			// external scripts still being fetched.
 			var ran, prevented bool
+			s.readyState = "interactive"
+			s.fire("readystatechange", s.docNode, &ran, &prevented)
 			s.fire("DOMContentLoaded", s.docNode, &ran, &prevented)
 			s.initialDone = true
 			if s.drainMicrotasks() == nil {
@@ -1407,7 +1417,9 @@ func (s *sobekSession) maybeFireLoad() {
 		return
 	}
 	s.loadFired = true
+	s.readyState = "complete"
 	var ran, prevented bool
+	s.fire("readystatechange", s.docNode, &ran, &prevented)
 	s.fire("load", s.winNode, &ran, &prevented)
 }
 

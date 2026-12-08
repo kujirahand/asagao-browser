@@ -262,7 +262,7 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 
 ### Notable unimplemented members on existing objects
 
-- **`document`**: `readyState`, `visibilityState`, `hidden`, `forms`, `images`, `links`, `scripts`
+- **`document`**: `visibilityState`, `hidden`, `scripts`
 - **Implemented with differences**: `document.styleSheets` and the `sheet` property of `<style>` / `<link>` elements return a minimal CSSOM (Issue #490): `cssRules` (raw `cssText` per rule), `insertRule` / `deleteRule` (rewriting the `<style>` text so the rules take effect), `ownerNode`, `href`, `disabled` and `media`. A parsed `<style>` element is not part of the node tree, so its sheet's `ownerNode` is `null`, and the rules of an external `<link>` sheet start empty.
 - **Implemented with differences**: `document.write()` / `writeln()` append the parsed markup to the end of the body (scripts run after parsing, so there is no parser insertion point); the document is not cleared and scripts inside the written markup do not run.
 - **Implemented with differences**: `MessageChannel` / `MessagePort` work only within the same script context: data is passed by reference (no structured clone), the transfer list is ignored, and `ports` on the event is always empty. A port starts delivering on `start()`, an `onmessage` assignment, or a `message` listener; delivery runs as tasks, one message per task (Issue #569).

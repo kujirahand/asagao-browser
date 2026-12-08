@@ -22,6 +22,11 @@ const fragmentTag = "#document-fragment"
 // The parser drops comments, so only script-created nodes carry it.
 const commentTag = "#comment"
 
+// doctypeTag marks a DocumentType node made by
+// document.implementation.createDocumentType (name in Text, publicId and
+// systemId in Attr).
+const doctypeTag = "#doctype"
+
 // installDocument exposes doc to vm as document, and makes window an alias
 // of the global object. Scripts can read and mutate the tree (J-3),
 // including innerHTML (Issue #92).
@@ -52,6 +57,10 @@ type docBinding struct {
 	nodeOf func(v sobek.Value) *dom.Node
 	// doc is the JS document object.
 	doc *sobek.Object
+	// newDocument makes a detached document object over root (see
+	// domimplementation_sobek.go). It shares this binding's node registry,
+	// so nodes made in it can be adopted by the main document.
+	newDocument func(root *dom.Node, doc *dom.Document) *sobek.Object
 	// scriptHook, when set by the session, is called from appendChild
 	// for every script element in a subtree inserted into the
 	// document (connected to the root), so dynamically added scripts
@@ -70,6 +79,16 @@ type docBinding struct {
 	// (mutation_sobek.go). It is the MutationObserver counterpart
 	// of scriptHook.
 	onMutate func(ev *mutationEvent)
+	// readyState, when set by the session, reports the live
+	// document.readyState of the main document ("loading",
+	// "interactive" or "complete"). Without it the document counts as
+	// fully parsed and reports "complete".
+	readyState func() string
+	// implementation, when set by the session, returns the shared
+	// DOMImplementation object for documents made after it is set
+	// (detached documents; the main document gets its accessor from
+	// installDOMImplementation directly).
+	implementation func() sobek.Value
 	// onFormStateChange, when set by the session, is called after a
 	// script changes a control's checked state. That is not a DOM
 	// mutation but can change which selectors (:checked) match.
@@ -337,6 +356,13 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 			o.SetPrototype(ifaces.node)
 			o.Set("nodeName", "#comment")
 			o.Set("nodeType", 8)
+		} else if n.Tag == doctypeTag {
+			o.SetPrototype(ifaces.node)
+			o.Set("nodeName", n.Text)
+			o.Set("nodeType", 10)
+			o.Set("name", n.Text)
+			o.Set("publicId", n.Attr["publicId"])
+			o.Set("systemId", n.Attr["systemId"])
 		} else {
 			o.Set("nodeName", strings.ToUpper(n.Tag))
 			o.Set("nodeType", 1)
@@ -989,63 +1015,6 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 		root = root.Parent
 	}
 
-	d := vm.NewObject()
-	d.SetPrototype(ifaces.document)
-	d.Set("title", doc.Title)
-	d.Set("nodeName", "#document")
-	d.Set("nodeType", 9)
-	// nodeValue is always null on a document; assignment is a no-op.
-	d.DefineAccessorProperty("nodeValue", vm.ToValue(func() sobek.Value { return sobek.Null() }),
-		vm.ToValue(func(sobek.Value) {}), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
-	// body is looked up on every access: scripts can remove or replace
-	// it, and a snapshot would go stale.
-	d.DefineAccessorProperty("body", vm.ToValue(func() sobek.Value {
-		if b := findBody(root); b != nil {
-			return wrap(b)
-		}
-		return sobek.Null()
-	}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
-	d.DefineAccessorProperty("head", vm.ToValue(func() sobek.Value {
-		if h := findHead(root); h != nil {
-			return wrap(h)
-		}
-		return sobek.Null()
-	}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
-	d.Set("documentElement", wrap(root))
-	// document.links / anchors / images / forms (Issue #580): static
-	// snapshots rebuilt on every access, like getElementsByTagName.
-	collection := func(name string, m func(*dom.Node) bool) {
-		d.DefineAccessorProperty(name, vm.ToValue(func() sobek.Value {
-			return wrapAll(all(root, m))
-		}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
-	}
-	hasAttr := func(n *dom.Node, k string) bool { _, ok := n.Attr[k]; return ok }
-	collection("links", func(n *dom.Node) bool {
-		return (n.Tag == "a" || n.Tag == "area") && hasAttr(n, "href")
-	})
-	collection("anchors", func(n *dom.Node) bool { return n.Tag == "a" && hasAttr(n, "name") })
-	collection("images", func(n *dom.Node) bool { return n.Tag == "img" })
-	collection("forms", func(n *dom.Node) bool { return n.Tag == "form" })
-	// document.styleSheets (Issue #490, cssom_sobek.go): a snapshot
-	// list rebuilt on every access, like the other collections here.
-	d.DefineAccessorProperty("styleSheets", vm.ToValue(func() sobek.Value {
-		return b.styleSheetsList(vm, doc, root)
-	}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
-	// adoptedStyleSheets (Issue #570) is stored only; layout ignores it.
-	d.Set("adoptedStyleSheets", vm.NewArray())
-	d.Set("getElementById", func(id string) sobek.Value {
-		if id == "" {
-			return sobek.Null()
-		}
-		top := all(root, func(n *dom.Node) bool { return n.Attr["id"] == id })
-		if root.Attr["id"] == id {
-			return wrap(root)
-		}
-		if len(top) == 0 {
-			return sobek.Null()
-		}
-		return wrap(top[0])
-	})
 	// matches compiles sel; an unsupported selector throws a SyntaxError.
 	matches = func(sel string, scope *dom.Node) func(*dom.Node) bool {
 		m, ok := css.CompileSelectorWithDefined(sel, func(name string) bool {
@@ -1060,6 +1029,8 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 	}
 	// Unlike the element versions, the document's queries also match the
 	// root element itself: document.querySelector("html") finds <html>.
+	// (Used by the Document.prototype query methods below; makeDocument
+	// defines its own per-document version for detached documents.)
 	docAll := func(m func(*dom.Node) bool) []*dom.Node {
 		found := all(root, m)
 		if m(root) {
@@ -1067,104 +1038,219 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 		}
 		return found
 	}
-	// (querySelector / querySelectorAll are defined on Document.prototype.)
-	// Unlike a browser's live HTMLCollection, the result is a static
-	// array snapshot, as with querySelectorAll above. The document
-	// version also matches the root element itself.
-	d.Set("getElementsByTagName", func(tag string) sobek.Value {
-		m := byTag(tag)
-		found := all(root, m)
-		if m(root) {
-			found = append([]*dom.Node{root}, found...)
-		}
-		return wrapAll(found)
-	})
 
-	d.Set("createElement", func(tag string) sobek.Value {
-		n := &dom.Node{Tag: strings.ToLower(tag), Attr: map[string]string{}}
-		v := wrap(n)
-		if b.onCreate != nil {
-			b.onCreate(n)
+	// makeDocument builds a document object over root. The main document
+	// and detached ones (document.implementation) share wrap, nodes and
+	// insertChild, so a node made in one can be adopted by the other; the
+	// queries below search only their own root. An element's
+	// ownerDocument is always the main document (a known approximation).
+	makeDocument := func(root *dom.Node, doc *dom.Document, detached bool) *sobek.Object {
+		d := vm.NewObject()
+		d.SetPrototype(ifaces.document)
+		d.Set("title", doc.Title)
+		d.Set("nodeName", "#document")
+		d.Set("nodeType", 9)
+		// nodeValue is always null on a document; assignment is a no-op.
+		d.DefineAccessorProperty("nodeValue", vm.ToValue(func() sobek.Value { return sobek.Null() }),
+			vm.ToValue(func(sobek.Value) {}), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		// body is looked up on every access: scripts can remove or replace
+		// it, and a snapshot would go stale.
+		d.DefineAccessorProperty("body", vm.ToValue(func() sobek.Value {
+			if b := findBody(root); b != nil {
+				return wrap(b)
+			}
+			return sobek.Null()
+		}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		d.DefineAccessorProperty("head", vm.ToValue(func() sobek.Value {
+			if h := findHead(root); h != nil {
+				return wrap(h)
+			}
+			return sobek.Null()
+		}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		// document.readyState: a detached document (createHTMLDocument)
+		// is "complete"; the main document follows the session's
+		// loading -> interactive -> complete lifecycle. Read-only.
+		d.DefineAccessorProperty("readyState", vm.ToValue(func() sobek.Value {
+			if detached || b.readyState == nil {
+				return vm.ToValue("complete")
+			}
+			return vm.ToValue(b.readyState())
+		}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		// document.implementation on detached documents: the main
+		// document's accessor is defined by installDOMImplementation,
+		// which also sets this hook, so documents created afterwards
+		// (createHTMLDocument / createDocument) share the same object.
+		if b.implementation != nil {
+			d.DefineAccessorProperty("implementation", vm.ToValue(func() sobek.Value {
+				return b.implementation()
+			}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 		}
-		return v
-	})
-	d.Set("createElementNS", func(namespace, name sobek.Value) sobek.Value {
-		tag := name.String()
-		if _, local, ok := strings.Cut(tag, ":"); ok {
-			tag = local
+		d.Set("documentElement", wrap(root))
+		// document.links / anchors / images / forms (Issue #580): static
+		// snapshots rebuilt on every access, like getElementsByTagName.
+		collection := func(name string, m func(*dom.Node) bool) {
+			d.DefineAccessorProperty(name, vm.ToValue(func() sobek.Value {
+				return wrapAll(all(root, m))
+			}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 		}
-		o := wrap(&dom.Node{Tag: tag, Attr: map[string]string{}}).(*sobek.Object)
-		if namespace.String() == "" {
-			namespace = sobek.Null()
+		hasAttr := func(n *dom.Node, k string) bool { _, ok := n.Attr[k]; return ok }
+		collection("links", func(n *dom.Node) bool {
+			return (n.Tag == "a" || n.Tag == "area") && hasAttr(n, "href")
+		})
+		collection("anchors", func(n *dom.Node) bool { return n.Tag == "a" && hasAttr(n, "name") })
+		collection("images", func(n *dom.Node) bool { return n.Tag == "img" })
+		collection("forms", func(n *dom.Node) bool { return n.Tag == "form" })
+		// adoptedStyleSheets (Issue #570) is stored only; layout ignores it.
+		d.Set("adoptedStyleSheets", vm.NewArray())
+		// document.styleSheets (Issue #490, cssom_sobek.go): a snapshot
+		// list rebuilt on every access, like the other collections here.
+		d.DefineAccessorProperty("styleSheets", vm.ToValue(func() sobek.Value {
+			if detached {
+				return vm.NewArray()
+			}
+			return b.styleSheetsList(vm, doc, root)
+		}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		d.Set("getElementById", func(id string) sobek.Value {
+			if id == "" {
+				return sobek.Null()
+			}
+			top := all(root, func(n *dom.Node) bool { return n.Attr["id"] == id })
+			if root.Attr["id"] == id {
+				return wrap(root)
+			}
+			if len(top) == 0 {
+				return sobek.Null()
+			}
+			return wrap(top[0])
+		})
+		// Unlike the element versions, the document's queries also match the
+		// root element itself: document.querySelector("html") finds <html>.
+		docAll := func(m func(*dom.Node) bool) []*dom.Node {
+			found := all(root, m)
+			if m(root) {
+				found = append([]*dom.Node{root}, found...)
+			}
+			return found
 		}
-		o.DefineDataProperty("namespaceURI", namespace, sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
-		return o
-	})
-	d.Set("createTextNode", func(text string) sobek.Value {
-		return wrap(&dom.Node{Text: text})
-	})
-	d.Set("createComment", func(data string) sobek.Value {
-		return wrap(&dom.Node{Tag: commentTag, Text: data, Attr: map[string]string{}})
-	})
-	d.Set("createDocumentFragment", func() sobek.Value {
-		return wrap(&dom.Node{Tag: fragmentTag, Attr: map[string]string{}})
-	})
-	d.Set("getElementsByName", func(name string) sobek.Value {
-		m := func(n *dom.Node) bool {
-			v, ok := n.Attr["name"]
-			return ok && v == name
+		// The main document uses the Document.prototype query methods
+		// installed below (Issue #541); only detached documents get own
+		// properties, because the prototype versions are bound to the
+		// main document (docThis) and would throw for them.
+		if detached {
+			d.Set("querySelector", func(sel string) sobek.Value {
+				found := docAll(matches(sel, root))
+				if len(found) == 0 {
+					return sobek.Null()
+				}
+				return wrap(found[0])
+			})
+			d.Set("querySelectorAll", func(sel string) sobek.Value {
+				return wrapAll(docAll(matches(sel, root)))
+			})
 		}
-		found := all(root, m)
-		if m(root) {
-			found = append([]*dom.Node{root}, found...)
+		// Unlike a browser's live HTMLCollection, the result is a static
+		// array snapshot, as with querySelectorAll above. The document
+		// version also matches the root element itself.
+		d.Set("getElementsByTagName", func(tag string) sobek.Value {
+			m := byTag(tag)
+			found := all(root, m)
+			if m(root) {
+				found = append([]*dom.Node{root}, found...)
+			}
+			return wrapAll(found)
+		})
+
+		d.Set("createElement", func(tag string) sobek.Value {
+			n := &dom.Node{Tag: strings.ToLower(tag), Attr: map[string]string{}}
+			v := wrap(n)
+			if b.onCreate != nil {
+				b.onCreate(n)
+			}
+			return v
+		})
+		d.Set("createElementNS", func(namespace, name sobek.Value) sobek.Value {
+			tag := name.String()
+			if _, local, ok := strings.Cut(tag, ":"); ok {
+				tag = local
+			}
+			o := wrap(&dom.Node{Tag: tag, Attr: map[string]string{}}).(*sobek.Object)
+			if namespace.String() == "" {
+				namespace = sobek.Null()
+			}
+			o.DefineDataProperty("namespaceURI", namespace, sobek.FLAG_FALSE, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+			return o
+		})
+		d.Set("createTextNode", func(text string) sobek.Value {
+			return wrap(&dom.Node{Text: text})
+		})
+		d.Set("createComment", func(data string) sobek.Value {
+			return wrap(&dom.Node{Tag: commentTag, Text: data, Attr: map[string]string{}})
+		})
+		d.Set("createDocumentFragment", func() sobek.Value {
+			return wrap(&dom.Node{Tag: fragmentTag, Attr: map[string]string{}})
+		})
+		d.Set("getElementsByName", func(name string) sobek.Value {
+			m := func(n *dom.Node) bool {
+				v, ok := n.Attr["name"]
+				return ok && v == name
+			}
+			found := all(root, m)
+			if m(root) {
+				found = append([]*dom.Node{root}, found...)
+			}
+			return wrapAll(found)
+		})
+		d.Set("getElementsByClassName", func(names string) sobek.Value {
+			m := byClass(names)
+			found := all(root, m)
+			if m(root) {
+				found = append([]*dom.Node{root}, found...)
+			}
+			return wrapAll(found)
+		})
+		// document.write: asagao runs scripts after parsing, so there is
+		// no parser insertion point; the parsed fragment is appended to
+		// the body instead. Unlike a browser, write does not clear the
+		// document (no document.open), and scripts inside the written
+		// markup do not run. Legacy ad and analytics snippets mostly
+		// write small markup or beacons, which this covers.
+		writeHTML := func(s string) {
+			body := doc.Body
+			if body == nil || s == "" {
+				return
+			}
+			nodes, _, err := dom.ParseFragment("body", s)
+			if err != nil {
+				return
+			}
+			for _, c := range nodes {
+				insertChild(body, c, nil)
+			}
 		}
-		return wrapAll(found)
-	})
-	d.Set("getElementsByClassName", func(names string) sobek.Value {
-		m := byClass(names)
-		found := all(root, m)
-		if m(root) {
-			found = append([]*dom.Node{root}, found...)
-		}
-		return wrapAll(found)
-	})
-	// document.write: asagao runs scripts after parsing, so there is
-	// no parser insertion point; the parsed fragment is appended to
-	// the body instead. Unlike a browser, write does not clear the
-	// document (no document.open), and scripts inside the written
-	// markup do not run. Legacy ad and analytics snippets mostly
-	// write small markup or beacons, which this covers.
-	writeHTML := func(s string) {
-		body := doc.Body
-		if body == nil || s == "" {
-			return
-		}
-		nodes, _, err := dom.ParseFragment("body", s)
-		if err != nil {
-			return
-		}
-		for _, c := range nodes {
-			insertChild(body, c, nil)
-		}
+		d.Set("write", func(args ...sobek.Value) {
+			var sb strings.Builder
+			for _, a := range args {
+				sb.WriteString(a.String())
+			}
+			writeHTML(sb.String())
+		})
+		d.Set("writeln", func(args ...sobek.Value) {
+			var sb strings.Builder
+			for _, a := range args {
+				sb.WriteString(a.String())
+			}
+			sb.WriteString("\n")
+			writeHTML(sb.String())
+		})
+		d.Set("elementFromPoint", func(call sobek.FunctionCall) sobek.Value {
+			return sobek.Null()
+		})
+		return d
 	}
-	d.Set("write", func(args ...sobek.Value) {
-		var sb strings.Builder
-		for _, a := range args {
-			sb.WriteString(a.String())
-		}
-		writeHTML(sb.String())
-	})
-	d.Set("writeln", func(args ...sobek.Value) {
-		var sb strings.Builder
-		for _, a := range args {
-			sb.WriteString(a.String())
-		}
-		sb.WriteString("\n")
-		writeHTML(sb.String())
-	})
-	d.Set("elementFromPoint", func(call sobek.FunctionCall) sobek.Value {
-		return sobek.Null()
-	})
+	d := makeDocument(root, doc, false)
+	b.newDocument = func(r *dom.Node, ddoc *dom.Document) *sobek.Object {
+		return makeDocument(r, ddoc, true)
+	}
 
 	// new Image() makes a detached <img>. Nothing is ever loaded from it,
 	// so tracking pixels set up by analytics scripts stay inert.
