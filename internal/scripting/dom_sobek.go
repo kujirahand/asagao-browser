@@ -28,6 +28,9 @@ const commentTag = "#comment"
 //
 // docBinding is what installDocument hands back to the session.
 type docBinding struct {
+	// contents maps a <template> to its template contents fragment,
+	// which lives outside the tree (Issue #542).
+	contents map[*dom.Node]*dom.Node
 	geometry func(*dom.Node) Geometry
 	// document is the parsed document, used by the innerHTML
 	// setter to register inserted <style> sheets.
@@ -91,7 +94,7 @@ type docBinding struct {
 // methods there).
 func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobek.Object, n *dom.Node)) *docBinding {
 	ifaces := installInterfaces(vm)
-	b := &docBinding{}
+	b := &docBinding{contents: map[*dom.Node]*dom.Node{}}
 	wrapped := map[*dom.Node]*sobek.Object{}
 	nodes := map[*sobek.Object]*dom.Node{}
 	var wrap func(n *dom.Node) sobek.Value
@@ -274,6 +277,9 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 		o.SetPrototype(ifaces.protoFor(n))
 		wrapped[n] = o
 		nodes[o] = n
+		if n.Tag == "template" {
+			b.ensureContent(n)
+		}
 		o.Set("tagName", strings.ToUpper(n.Tag))
 		if n.Tag == fragmentTag {
 			o.SetPrototype(ifaces.documentFragment)
@@ -301,8 +307,25 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 		if !n.IsText() {
 			o.DefineAccessorProperty("innerText", vm.ToValue(func() string { return textContent(n) }),
 				vm.ToValue(func(v string) { b.setTextContentMutating(n, v) }), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
-			o.DefineAccessorProperty("innerHTML", vm.ToValue(func() string { return innerHTMLOf(n) }),
-				vm.ToValue(func(v string) { setInnerHTML(b, n, v) }), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+			o.DefineAccessorProperty("innerHTML", vm.ToValue(func() string {
+				// A <template>'s innerHTML is its contents fragment's
+				// (Issue #542).
+				if n.Tag == "template" {
+					return innerHTMLOf(b.ensureContent(n))
+				}
+				return innerHTMLOf(n)
+			}), vm.ToValue(func(v string) {
+				if n.Tag == "template" {
+					setInnerHTMLIn(b, b.ensureContent(n),"template", v)
+					return
+				}
+				setInnerHTML(b, n, v)
+			}), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+			if n.Tag == "template" {
+				// template.content (Issue #542): the contents fragment
+				// holding the template's content outside the tree.
+				o.DefineAccessorProperty("content", vm.ToValue(func() sobek.Value { return wrap(b.ensureContent(n)) }), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+			}
 			o.Set("insertAdjacentHTML", func(position, text string) {
 				insertAdjacentHTML(vm, b, n, position, text)
 			})
@@ -580,7 +603,7 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 			return sobek.Null()
 		}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 		o.Set("cloneNode", func(deep sobek.Value) sobek.Value {
-			c := cloneNode(n, deep != nil && !sobek.IsUndefined(deep) && deep.ToBoolean())
+			c := b.cloneWithContent(n, deep != nil &&!sobek.IsUndefined(deep) && deep.ToBoolean())
 			v := wrap(c)
 			if b.onCreate != nil {
 				b.onCreate(c)
@@ -1014,6 +1037,20 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 		return o
 	})
 	b.root, b.wrap, b.doc = root, wrap, d
+	// Move the parsed templates' content into their fragments.
+	var initTemplates func(x *dom.Node)
+	initTemplates = func(x *dom.Node) {
+		if x.Tag == "template" {
+			for _, c := range b.ensureContent(x).Children {
+				initTemplates(c)
+			}
+			return
+		}
+		for _, c := range x.Children {
+			initTemplates(c)
+		}
+	}
+	initTemplates(root)
 	b.eventTargetProto = ifaces.eventTarget
 	b.setEventTargetHook = ifaces.setEventTargetHook
 	b.setHTMLElementHook = ifaces.setHTMLElementHook
@@ -1121,6 +1158,65 @@ func setAttr(n *dom.Node, name, value string) {
 		n.Attr = map[string]string{}
 	}
 	n.Attr[name] = value
+}
+
+// ensureContent returns the template contents fragment of t. The parser
+// keeps a template's content as ordinary children, so the first call
+// moves them into the fragment (Issue #542). Idempotent.
+func (b *docBinding) ensureContent(t *dom.Node) *dom.Node {
+	if f, ok := b.contents[t]; ok {
+		return f
+	}
+	f := &dom.Node{Tag: fragmentTag, Attr: map[string]string{}}
+	for _, c := range t.Children {
+		c.Parent = f
+	}
+	f.Children = t.Children
+	t.Children = nil
+	b.contents[t] = f
+	return f
+}
+
+// migrateTemplates moves the content of every <template> under the
+// given nodes (including nested ones) into its fragment.
+func (b *docBinding) migrateTemplates(nodes []*dom.Node) {
+	for _, x := range nodes {
+		if x.Tag == "template" {
+			b.migrateTemplates(b.ensureContent(x).Children)
+			continue
+		}
+		b.migrateTemplates(x.Children)
+	}
+}
+
+// cloneWithContent is cloneNode plus the template contents: a deep
+// clone also copies each <template>'s fragment (recursively, so nested
+// templates work); a shallow clone leaves the content empty.
+func (b *docBinding) cloneWithContent(n *dom.Node, deep bool) *dom.Node {
+	c := cloneNode(n, deep)
+	if deep {
+		b.copyContents(n, c)
+	}
+	return c
+}
+
+// copyContents walks the original and its deep clone in parallel and
+// fills each cloned template's fragment from the original's.
+func (b *docBinding) copyContents(src, dst *dom.Node) {
+	if src.Tag == "template" {
+		sf, df := b.ensureContent(src), b.ensureContent(dst)
+		for _, ch := range sf.Children {
+			cc := b.cloneWithContent(ch, true)
+			cc.Parent = df
+			df.Children = append(df.Children, cc)
+		}
+		return
+	}
+	for i, ch := range src.Children {
+		if i < len(dst.Children) {
+			b.copyContents(ch, dst.Children[i])
+		}
+	}
 }
 
 // detach removes n from its parent, if any, and clears n.Parent.

@@ -72,7 +72,7 @@
 |---|---|
 | `<slot>` | Shadow DOM の投影は未対応。要素のフォールバックの子要素はその場で描画される。 |
 | `<dialog>`（モーダル機能） | `show()` / `showModal()` / `close()` と `open` プロパティは対応。状態エラー（開いている dialog への `showModal()` と、モーダルな dialog への `show()` は `InvalidStateError`）も含む。モーダル配置と `::backdrop` は未対応で、開いた dialog は通常のブロックボックスとして配置される。 |
-| `<template>`（JS API） | UA で `display: none` になるが、`template.content`（`DocumentFragment`）は未実装。 |
+| `<template>`（JS API） | UA で `display: none` になる。`template.content`（`DocumentFragment`）に対応しており、パースした内容はツリー外のフラグメントへ移され、`innerHTML` もそれを読み書きする。`cloneNode(true)` は内容も複製し、浅い複製の内容は空になる。 |
 | `<script type="module">` | モジュールスクリプトは通常のスクリプトの後に、本物の ES モジュールとして実行されます。静的 `import` / `export`、トップレベル await、動的 `import()` が使えます。インポートされたモジュールは http/https で取得し（1 件あたり 8 MiB まで）、インポート元モジュールの URL を基準に解決します。裸の指定子はページの `<script type="importmap">` で解決します（`imports` のみ対応。`scopes` は無視し、最初の有効なインポートマップだけを使います）。それ以外のスキーム（`file:`、`data:`）はインポートできず、インポートは並列に先読みせず同期的に取得します。 |
 
 ---
