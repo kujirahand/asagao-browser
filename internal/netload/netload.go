@@ -31,6 +31,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kujirahand/asagao-browser/internal/download"
 	"github.com/kujirahand/asagao-browser/internal/proxycfg"
 	"github.com/kujirahand/asagao-browser/internal/reqguard"
 	"github.com/kujirahand/asagao-browser/internal/scripting"
@@ -47,6 +48,18 @@ const (
 	maxResources   = 1000
 	maxStylesheets = 64
 )
+
+// DownloadedFile describes a response that Load saved to disk.
+type DownloadedFile struct {
+	// Filename is the name the file was saved under.
+	Filename string
+	// Path is the full path of the saved file.
+	Path string
+	// ContentType is the response's Content-Type header value.
+	ContentType string
+	// Size is the number of bytes written.
+	Size int64
+}
 
 // Document is a localized web page.
 type Document struct {
@@ -80,6 +93,10 @@ type Document struct {
 	// response (200 for a normal load, 4xx for an error page that was
 	// rendered anyway; see Load). It is 0 for non-HTTP loads.
 	StatusCode int
+	// Downloaded is non-nil when the response was saved to the download
+	// directory instead of rendered (Issue #586). Path then points at a
+	// generated notice page about the saved file.
+	Downloaded *DownloadedFile
 	// Deferred lists the absolute URLs of the images whose download
 	// was deferred because the load used Request.LazyImages, in
 	// document order, without duplicates.
@@ -187,6 +204,13 @@ type Request struct {
 	// the load (Issue #386), with the same 0 / positive / negative
 	// meaning as MaxResources.
 	MaxStylesheets int
+	// ForceDownload saves the response to the download directory even
+	// when its type could be rendered, as for <a download> (Issue #586).
+	// Error statuses are never downloaded.
+	ForceDownload bool
+	// DownloadFilename is the suggested file name, such as the value of
+	// an <a download> attribute. A Content-Disposition filename wins.
+	DownloadFilename string
 }
 
 // resolveLimit turns a Request limit into an effective cap: 0 selects
@@ -215,6 +239,14 @@ type Loader struct {
 	// Request.AcceptLanguage). An empty string means the header
 	// resolved from the environment.
 	AcceptLanguage string
+	// DownloadDir is the directory downloads are saved to (Issue #586).
+	// An empty string means download.DefaultDir().
+	DownloadDir string
+	// AllowDownloads enables saving download responses to DownloadDir.
+	// The zero value keeps the previous behaviour (nothing is saved),
+	// so callers that are not the browser (query, lint, htmlcmd and so
+	// on) cause no file-system side effects.
+	AllowDownloads bool
 	// DebugLog, when non-nil, is told about each fetch: the main
 	// document (URL, status, size) and every subresource that was
 	// downloaded or failed. It may be called from several goroutines
@@ -268,13 +300,6 @@ func fetch(ctx context.Context, c *http.Client, r Request, limit int64, decode b
 	return body, final, ct, err
 }
 
-// fetchMain is the main-document form: it returns the body and the
-// status without judging the status, so Load can render an error
-// response that carries a body (Issue #304).
-func fetchMain(ctx context.Context, c *http.Client, r Request, limit int64) ([]byte, *url.URL, string, int, error) {
-	return fetchStatus(ctx, c, r, limit, false, false)
-}
-
 // statusText renders a status code the way http.Response.Status
 // does, e.g. "403 Forbidden".
 func statusText(status int) string {
@@ -293,6 +318,17 @@ func statusText(status int) string {
 // the page (the main document passes rejectEarly=false because it
 // may need to render that body).
 func fetchStatus(ctx context.Context, c *http.Client, r Request, limit int64, decode bool, rejectEarly bool) ([]byte, *url.URL, string, int, error) {
+	resp, err := doRequest(ctx, c, r)
+	if err != nil {
+		return nil, nil, "", 0, err
+	}
+	defer resp.Body.Close()
+	return readResponse(resp, limit, decode, rejectEarly)
+}
+
+// doRequest builds and performs the request described by r. The caller
+// must close the returned response's Body.
+func doRequest(ctx context.Context, c *http.Client, r Request) (*http.Response, error) {
 	method := r.Method
 	if method == "" {
 		method = http.MethodGet
@@ -303,7 +339,7 @@ func fetchStatus(ctx context.Context, c *http.Client, r Request, limit int64, de
 	}
 	req, err := http.NewRequestWithContext(ctx, method, r.URL, bodyReader)
 	if err != nil {
-		return nil, nil, "", 0, err
+		return nil, err
 	}
 	req.Header.Set("User-Agent", scripting.ResolveUserAgent(r.UserAgent))
 	req.Header.Set("Accept-Language", scripting.ResolveAcceptLanguage(r.AcceptLanguage))
@@ -312,11 +348,13 @@ func fetchStatus(ctx context.Context, c *http.Client, r Request, limit int64, de
 		req.Header.Set("Content-Type", r.ContentType)
 	}
 	r.Cache.setHeader(req.Header)
-	resp, err := c.Do(req)
-	if err != nil {
-		return nil, nil, "", 0, err
-	}
-	defer resp.Body.Close()
+	return c.Do(req)
+}
+
+// readResponse reads resp's body as described for fetchStatus. It does
+// not close the body.
+func readResponse(resp *http.Response, limit int64, decode bool, rejectEarly bool) ([]byte, *url.URL, string, int, error) {
+	var err error
 	if rejectEarly && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
 		return nil, nil, "", resp.StatusCode, fmt.Errorf("http status %s", statusText(resp.StatusCode))
 	}
@@ -416,6 +454,79 @@ func errorPageHTML(status int, pageURL string) []byte {
 	return []byte(b.String())
 }
 
+// downloadNoticeHTML builds the page shown after a response was saved
+// to disk instead of rendered: it names the file, where it was saved
+// and the URL it came from (Issue #586).
+func downloadNoticeHTML(f *DownloadedFile, pageURL string) []byte {
+	var b strings.Builder
+	b.WriteString("<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>Downloaded: ")
+	b.WriteString(html.EscapeString(f.Filename))
+	b.WriteString("</title></head><body><h1>Downloaded (ダウンロードしました)</h1>")
+	b.WriteString("<p>File (ファイル): ")
+	b.WriteString(html.EscapeString(f.Filename))
+	b.WriteString("</p><p>Saved to (保存先): ")
+	b.WriteString(html.EscapeString(f.Path))
+	b.WriteString("</p>")
+	if pageURL != "" {
+		b.WriteString("<p>From (取得元): ")
+		b.WriteString(html.EscapeString(pageURL))
+		b.WriteString("</p>")
+	}
+	b.WriteString("</body></html>\n")
+	return []byte(b.String())
+}
+
+// saveDownload streams resp's body into the download directory and
+// returns a Document whose page is a generated notice about the saved
+// file. The caller closes resp.Body.
+func (ld *Loader) saveDownload(req Request, resp *http.Response) (*Document, error) {
+	base := resp.Request.URL
+	ct := resp.Header.Get("Content-Type")
+	dir := ""
+	if ld != nil {
+		dir = ld.DownloadDir
+	}
+	if dir == "" {
+		dir = download.DefaultDir()
+	}
+	name := download.Filename(resp.Header.Get("Content-Disposition"), base, req.DownloadFilename, ct)
+	if resp.ContentLength > download.MaxBytes {
+		if ld != nil && ld.DebugLog != nil {
+			ld.DebugLog(fmt.Sprintf("download %s rejected: %d bytes exceeds the limit", base, resp.ContentLength))
+		}
+		return nil, fmt.Errorf("download %s: size %d bytes exceeds the %d byte limit", name, resp.ContentLength, download.MaxBytes)
+	}
+	saved, size, err := download.Save(dir, name, resp.Body)
+	if err != nil {
+		if ld != nil && ld.DebugLog != nil {
+			ld.DebugLog(fmt.Sprintf("download %s failed: %v", base, err))
+		}
+		return nil, fmt.Errorf("download %s: %w", name, err)
+	}
+	if ld != nil && ld.DebugLog != nil {
+		ld.DebugLog(fmt.Sprintf("fetch %s: status %d, %d bytes", base, resp.StatusCode, size))
+	}
+	f := &DownloadedFile{Filename: filepath.Base(saved), Path: saved, ContentType: ct, Size: size}
+	tmp, err := os.MkdirTemp("", "asagao-netload-")
+	if err != nil {
+		return nil, fmt.Errorf("saved download to %s, but creating notice page: %w", saved, err)
+	}
+	index := filepath.Join(tmp, "index.html")
+	if err := os.WriteFile(index, downloadNoticeHTML(f, base.String()), 0o600); err != nil {
+		os.RemoveAll(tmp)
+		return nil, fmt.Errorf("saved download to %s, but writing notice page: %w", saved, err)
+	}
+	return &Document{
+		Path:       index,
+		Base:       base,
+		StatusCode: resp.StatusCode,
+		Downloaded: f,
+		// Cleanup removes only the notice page's temporary directory;
+		// the downloaded file stays in the download directory.
+		Cleanup: func() { os.RemoveAll(tmp) },
+	}, nil
+}
+
 func saveStandaloneImage(body []byte, base *url.URL, format, charsetName, source string) (*Document, error) {
 	dir, err := os.MkdirTemp("", "asagao-netload-")
 	if err != nil {
@@ -462,7 +573,21 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 	// must not each redo it in fetchStatus (Issue #458).
 	req.AcceptLanguage = scripting.ResolveAcceptLanguage(req.AcceptLanguage)
 	c := ld.client()
-	raw, base, ct, status, err := fetchMain(ctx, c, req, maxHTMLBytes)
+	resp, err := doRequest(ctx, c, req)
+	if err != nil {
+		if ld != nil && ld.DebugLog != nil {
+			ld.DebugLog(fmt.Sprintf("fetch %s failed: %v", req.URL, err))
+		}
+		return nil, err
+	}
+	defer resp.Body.Close()
+	// Only a successful response can be a download: an error status
+	// is never saved to disk.
+	if ld != nil && ld.AllowDownloads && resp.StatusCode >= 200 && resp.StatusCode < 300 &&
+		download.IsDownload(resp.Header.Get("Content-Type"), resp.Header.Get("Content-Disposition"), req.ForceDownload) {
+		return ld.saveDownload(req, resp)
+	}
+	raw, base, ct, status, err := readResponse(resp, maxHTMLBytes, false, false)
 	if err != nil {
 		if ld != nil && ld.DebugLog != nil {
 			ld.DebugLog(fmt.Sprintf("fetch %s failed: %v", req.URL, err))

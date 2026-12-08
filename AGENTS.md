@@ -52,6 +52,7 @@
 | `internal/viewer/console.go` | デバッグメニューから開く JavaScript コンソール。現在の文書のログとエラーを保持し、その文書のセッションで入力コードを実行する |
 | `internal/giobackend/` | レイアウト結果を Gio のベクター描画オペレーションへ変換するバックエンド。`editable.go` はプレーンテキスト編集部品を組み立て、`geometry_cache.go` は同一スクリプトジョブ内の座標計測を再利用する。`selection.go` は選択可能な描画テキストの位置と描画行をまとめ、ヒットテスト・選択矩形・コピー文字列を提供する |
 | `internal/netload/` | http/https のページとサブリソース（CSS・画像）を取得し、ローカルファイルへ書き換えてエンジンで読める形にする |
+| `internal/download/` | ダウンロード判定（`IsDownload`）・保存ファイル名の決定（`Filename`、サニタイズ込み）・保存先（`DefaultDir`）・ファイル保存（`Save`、同名は連番、上限 2GiB）を担う。通信はしない純粋なパッケージ（Issue #586）。netload が主文書応答の保存に使う |
 | `internal/reqguard/` | HTTP リクエストの安全弁。同一GETの in-flight 合体、429 クールダウン、同一ホスト同時実行上限を担う RoundTripper ラッパー。netload と scripting の共有クライアントが使う |
 | `internal/httpcache/` | HTTP キャッシュの方針だけを担う純粋関数（RFC 9111）。保存してよいか（`Storable`）、明示的な鮮度寿命（`Lifetime`）、保存済み応答が新鮮か（`Fresh`）を判定する。保存や通信はしない |
 | `internal/cachestore/` | HTTP キャッシュのディスクストア。URL の sha256 をキーに `v1/xx/<hash>.entry` へ 1 エントリ 1 ファイル（マジック・メタデータ JSON・本文・本文長）で保存する。書き込みは一時ファイル→rename で原子的、読み出し時に長さ・マジック・URL を検証し、壊れていればミス扱い。Set-Cookie と hop-by-hop ヘッダーは保存しない。容量上限（既定 256MiB）を超えたら mtime の古い順に 90% まで削除する。保存してよいかの判断はしない（`internal/httpcache` が担う） |

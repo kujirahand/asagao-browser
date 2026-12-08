@@ -37,6 +37,9 @@ supported HTML, CSS and options, see the
 - [How do I change the User-Agent?](faq-user-agent.md)
   — the `[browser] user_agent` setting in config.toml and the
   `ASAGAO_USER_AGENT` environment variable.
+- [How do downloads work, and where are files saved?](faq-downloads.md)
+  — the `[browser] download_dir` setting in config.toml and the
+  `ASAGAO_DOWNLOAD_DIR` environment variable.
 - [How do I use a proxy server?](faq-proxy.md)
   — the `[proxy] url` setting in config.toml and the
   `ASAGAO_PROXY` environment variable.

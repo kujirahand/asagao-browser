@@ -96,7 +96,12 @@ func newLoader() *netload.Loader {
 		clog.NewAuto(os.Stderr).Warnf("http cache disabled: %v\n", err)
 	}
 	giobackend.SetHTTPClient(c)
-	return &netload.Loader{Client: c}
+	dlDir, err := appconfig.ResolveDownloadDir()
+	if err != nil {
+		clog.NewAuto(os.Stderr).Warnf("download directory configuration: %v\n", err)
+		dlDir = ""
+	}
+	return &netload.Loader{Client: c, DownloadDir: dlDir, AllowDownloads: true}
 }
 
 type linkClick struct {
@@ -265,6 +270,9 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 			// the log, the page itself is shown as delivered (or as
 			// the generated status page for an empty body).
 			fmt.Printf("HTTP STATUS %d %s\n", nd.StatusCode, nd.Base)
+		}
+		if nd.Downloaded != nil {
+			fmt.Printf("DOWNLOADED %s -> %s\n", nd.Downloaded.Filename, nd.Downloaded.Path)
 		}
 		lp.base = nd.Base
 		lp.docBase = nd.DocBase
@@ -622,8 +630,8 @@ type browserState struct {
 	// (Issue #522). pollEdits records it; the frame loop consumes it via
 	// pollImplicitSubmit.
 	pendingImplicitSubmit *dom.Node
-	buttonFlashAt       time.Time
-	summaries           []*summaryClick
+	buttonFlashAt         time.Time
+	summaries             []*summaryClick
 	// frameActivated holds the elements a click already acted on in
 	// the current frame (links, labels, controls), reset before the
 	// click polls of every frame.
@@ -1312,6 +1320,11 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 							openNewTab(loc, frag)
 						} else if c.mods.Contain(key.ModShortcut) || c.mods.Contain(key.ModCommand) {
 							openInBackground(loc, frag)
+						} else if dl, hasDL := c.link.Node.Attr["download"]; hasDL && (strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://")) {
+							// <a download>: save the target instead of
+							// rendering it (Issue #586).
+							req := netload.Request{URL: loc, ForceDownload: true, DownloadFilename: dl}
+							st.navigateReq(loc, &req, netload.CacheDefault, frag, -1)
 						} else {
 							st.navigate(loc, frag, -1)
 						}
