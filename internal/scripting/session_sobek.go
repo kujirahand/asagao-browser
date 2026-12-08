@@ -401,6 +401,7 @@ func (s *sobekSession) install() {
 	s.installCrypto()
 	s.installURL()
 	s.installScheduling()
+	s.installReportError()
 	s.installMessageChannel()
 	s.installWindowPostMessage()
 	s.installMutationObserver()
