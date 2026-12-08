@@ -43,18 +43,18 @@ docker run --rm -v "$PWD:/work" asagao-browser render https://example.com/ -o ex
 |---|---|
 | `fonts-noto-cjk` | 日本語・中国語・韓国語（CJK） |
 | `fonts-noto-core` | 広範な Unicode（ラテン、ギリシャ、キリル、ほか多数の文字体系） |
-| `fonts-noto-color-emoji` | カラー絵文字 |
 | `fonts-dejavu-core` | DejaVu Sans / Serif / Mono |
 | `fonts-liberation` | Arial・Times New Roman・Courier New と幅互換 |
 
 ## フォントを追加する
 
-使いたいフォントファイルを `/usr/local/share/fonts` にマウントします。
+使いたいフォントファイルをマウントし、そのディレクトリを環境変数 `HTML2PDF_FONT_DIRS` で指定します（レンダラーは、そこに列挙されたディレクトリをシステムのフォントディレクトリより先に検索します）。
 
 ```sh
 docker run --rm \
   -v "$PWD:/work" \
-  -v "$PWD/myfonts:/usr/local/share/fonts:ro" \
+  -v "$PWD/myfonts:/fonts:ro" \
+  -e HTML2PDF_FONT_DIRS=/fonts \
   asagao-browser render page.html -o page.png
 ```
 

@@ -43,18 +43,18 @@ docker run --rm -v "$PWD:/work" asagao-browser render https://example.com/ -o ex
 |---|---|
 | `fonts-noto-cjk` | Japanese, Chinese, Korean (CJK) |
 | `fonts-noto-core` | Wide Unicode coverage (Latin, Greek, Cyrillic, and many other scripts) |
-| `fonts-noto-color-emoji` | Color emoji |
 | `fonts-dejavu-core` | DejaVu Sans / Serif / Mono |
 | `fonts-liberation` | Metric-compatible with Arial, Times New Roman and Courier New |
 
 ## Adding fonts
 
-Mount the font files you want to use at `/usr/local/share/fonts`:
+Mount the font files you want to use and name the directory with the `HTML2PDF_FONT_DIRS` environment variable (the renderer searches the directories it lists, in order, before the system font directories):
 
 ```sh
 docker run --rm \
   -v "$PWD:/work" \
-  -v "$PWD/myfonts:/usr/local/share/fonts:ro" \
+  -v "$PWD/myfonts:/fonts:ro" \
+  -e HTML2PDF_FONT_DIRS=/fonts \
   asagao-browser render page.html -o page.png
 ```
 
