@@ -17,7 +17,7 @@
 | タグ | 現状・未対応内容 |
 |---|---|
 | `<base>` | `href` はブラウザで有効（サブリソース・リンク・フォーム送信先がそれを基準に解決される。ローカルファイルでは、サブリソースはファイル自身のディレクトリかその内側のディレクトリを指す場合だけ追随する（シンボリックリンクは解決先の実体パスで判定し、自動読み込みで文書のファイル読み取り範囲を親や兄弟のツリーへ広げないため）。リンクとフォーム送信先はどこを指しても追随し、スクリプトの URL 解決も URL として追随する）。`target` は適用される: リンクの `target`、フォームの `target`／ボタンの `formtarget` が `<base target>` より優先され、`_self`・`_parent`・`_top` は現在のタブで開き（フレームはない）、`_blank` と名前付きターゲットは新規タブで開く（名前付きターゲットは再利用せず、毎回新しいタブを開く）。スクリプトの URL 解決（fetch、`XMLHttpRequest`、動的スクリプト、`EventSource`、`WebSocket`、Cache API、`location`、`history`）は文書の基準 URL を使い、`<base>` 要素への後からの編集にも追随する。ライブラリ変換では相対パスは引き続き `BaseDir` 基準。 |
-| `<link>`（`rel="stylesheet"` 以外） | `icon`、`preload`、`preconnect`、`canonical`、`alternate` 等は無視される。 |
+| `<link>`（`rel="stylesheet"` 以外） | `icon`、`preload`、`preconnect`、`canonical`、`alternate` 等は無視される（スクリプトが挿入した `<link>` については下の JavaScript API の制限を参照）。 |
 | `<meta>` | `viewport`、OGP 等は未対応。`http-equiv="refresh"` は GUI ブラウザで元の HTML にある指定にのみ対応。HTTP の `Refresh` ヘッダーと動的に追加した指定は未対応。 |
 
 ### セクション・見出しグループ
@@ -266,6 +266,7 @@ JavaScript は `-tags asagao_js` ビルド時に `sobek` 上で動作します�
 - **違いのある実装**: `document.styleSheets` と `<style>` / `<link>` 要素の `sheet` プロパティは最小限の CSSOM を返します（Issue #490）: `cssRules`（ルールごとの生の `cssText`）、`insertRule` / `deleteRule`（`<style>` のテキストを書き換えるため挿入したルールが描画に効きます）、`ownerNode`、`href`、`disabled`、`media`。パースされた `<style>` 要素はノードツリーに含まれないため、そのシートの `ownerNode` は `null` で、外部 `<link>` シートのルールは空から始まります。
 - **違いのある実装**: `document.write()` / `writeln()` は、パースした断片を body の末尾へ追加します（スクリプトはパース後に実行されるため、パーサーの挿入位置はありません）。文書のクリアは行わず、書き込まれたマークアップ内のスクリプトは実行されません。
 - **違いのある実装**: `MessageChannel` / `MessagePort` は同一スクリプトコンテキスト内でのみ動作します。データは参照のまま渡され（structured clone なし）、transfer 指定は無視され、イベントの `ports` は常に空です。ポートは `start()`、`onmessage` への代入、`message` リスナーの登録のいずれかで配送を開始し、配送は1メッセージにつき1タスクとして行われます（Issue #569）。
+- **違いのある実装**: スクリプトが挿入した `rel="stylesheet"`（`alternate` を除く）または `as="style"`（`as` なしも可）の `rel="preload"` の `<link>` には、セッションが `href` を取得したあと `load` / `error` イベントが届きますが、取得した CSS はレイアウトに適用されません（ページローダーがインライン化した CSS には影響しません）。挿入後の `href` の変更は追跡されません（Issue #569）。
 - **`Element` / `Node`**: `outerHTML`, `replaceChild()`, `getAttributeNames()`
 - **`navigator`**: `sendBeacon()` は応答を待たない POST として実装済み（http/https のみ、本文は 64 KiB まで、credentials mode は Beacon 仕様どおり `include`）。リクエストを受理した時点で `true` を返し、結果はスクリプトに通知しません
 - **`URLSearchParams`**: `sort()`（`append()` / `delete()` / `set()` / `entries()` / `keys()` / `values()` / `forEach()` / `[Symbol.iterator]` は実装済み）
