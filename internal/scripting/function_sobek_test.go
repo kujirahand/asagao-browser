@@ -41,6 +41,13 @@ func TestFunctionGenuineSyntaxErrorStillThrows(t *testing.T) {
 	if got != "SyntaxError" {
 		t.Errorf("Function('!!!') = %q, want SyntaxError", got)
 	}
+	// A malformed async generator is a genuine syntax error too: the
+	// fallback only covers the engine's "async generators are not
+	// supported" message for a well-formed async generator source.
+	got = evalOne(t, `try { new Function('async function* x( {}'); 'swallowed' } catch (e) { e.name }`)
+	if got != "SyntaxError" {
+		t.Errorf("malformed async generator = %q, want SyntaxError", got)
+	}
 }
 
 func TestFunctionNormalUse(t *testing.T) {

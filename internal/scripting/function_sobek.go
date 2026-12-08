@@ -12,10 +12,14 @@ package scripting
 // contents stops working).
 //
 // The wrapper delegates to the original constructor and returns what it
-// returns. Only a SyntaxError whose message says the syntax is "not
-// supported" (an engine limitation, not a mistake in the source) yields an
-// empty function instead. Every other exception, including a genuine
-// SyntaxError such as new Function('!!!'), is rethrown unchanged.
+// returns. Only the one known engine limitation — a SyntaxError whose
+// message says async generators are not supported, for a source that
+// actually contains an async generator — yields an empty function
+// instead. Every other exception, including a genuine SyntaxError such
+// as new Function('!!!') or a malformed async generator, is rethrown
+// unchanged. The fallback exists for feature-detection probes (the
+// returned function is never called by them); code that really calls
+// an async generator still does not work.
 //
 // A plain function used with new returns its explicit object result, so one
 // body serves both Function(...) and new Function(...). The wrapper shares
@@ -27,7 +31,10 @@ const functionFallbackSrc = `(function () {
     try {
       return Orig.apply(undefined, arguments);
     } catch (e) {
-      if (e && e.name === 'SyntaxError' && /not supported/i.test(String(e.message))) {
+      var src = arguments.length ? String(arguments[arguments.length - 1]) : '';
+      if (e && e.name === 'SyntaxError' &&
+          /async generators are not supported/i.test(String(e.message)) &&
+          /(^|[^\w$])async\s+(function\s*)?\*/.test(src)) {
         return Orig();
       }
       throw e;

@@ -68,6 +68,11 @@ type docBinding struct {
 	// "interactive" or "complete"). Without it the document counts as
 	// fully parsed and reports "complete".
 	readyState func() string
+	// implementation, when set by the session, returns the shared
+	// DOMImplementation object for documents made after it is set
+	// (detached documents; the main document gets its accessor from
+	// installDOMImplementation directly).
+	implementation func() sobek.Value
 	// onCreate, when set by the session, is called with the root of a
 	// subtree made by createElement or cloneNode, so defined custom
 	// elements in it can be upgraded at once (customelements_sobek.go).
@@ -874,6 +879,15 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 			}
 			return vm.ToValue(b.readyState())
 		}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		// document.implementation on detached documents: the main
+		// document's accessor is defined by installDOMImplementation,
+		// which also sets this hook, so documents created afterwards
+		// (createHTMLDocument / createDocument) share the same object.
+		if b.implementation != nil {
+			d.DefineAccessorProperty("implementation", vm.ToValue(func() sobek.Value {
+				return b.implementation()
+			}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		}
 		d.Set("documentElement", wrap(root))
 		// document.styleSheets (Issue #490, cssom_sobek.go): a snapshot
 		// list rebuilt on every access, like the other collections here.

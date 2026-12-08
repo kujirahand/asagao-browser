@@ -95,6 +95,9 @@ func (s *sobekSession) installDOMImplementation() {
 
 	impl := vm.NewObject()
 	impl.SetPrototype(proto)
+	// Detached documents made from now on pick the same object up
+	// through the binding hook (see makeDocument).
+	s.b.implementation = func() sobek.Value { return impl }
 	s.b.doc.DefineAccessorProperty("implementation", vm.ToValue(func() sobek.Value { return impl }),
 		nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 }

@@ -1086,6 +1086,7 @@ func (s *sobekSession) run(scripts []Script) {
 			// external scripts still being fetched.
 			var ran, prevented bool
 			s.readyState = "interactive"
+			s.fire("readystatechange", s.docNode, &ran, &prevented)
 			s.fire("DOMContentLoaded", s.docNode, &ran, &prevented)
 			s.initialDone = true
 			if s.drainMicrotasks() == nil {
@@ -1141,6 +1142,7 @@ func (s *sobekSession) maybeFireLoad() {
 	s.loadFired = true
 	s.readyState = "complete"
 	var ran, prevented bool
+	s.fire("readystatechange", s.docNode, &ran, &prevented)
 	s.fire("load", s.winNode, &ran, &prevented)
 }
 

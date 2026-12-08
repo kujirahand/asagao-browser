@@ -82,6 +82,18 @@ console.log(document.title);
 	wantLines(t, got, "true orig null", "other 1", "T")
 }
 
+func TestDetachedDocumentImplementation(t *testing.T) {
+	got := runImpl(t, `
+var d = document.implementation.createHTMLDocument('');
+console.log(d.implementation === document.implementation, d.implementation instanceof DOMImplementation);
+console.log(typeof d.implementation.createHTMLDocument);
+// Known approximation, pinned: an element's ownerDocument is always
+// the main document in this binding, even for detached documents.
+console.log(d.body.ownerDocument === document, d.createElement('div').ownerDocument === document);
+`)
+	wantLines(t, got, "true true", "function", "true true")
+}
+
 func TestDOMImplementationMisc(t *testing.T) {
 	got := runImpl(t, `
 var impl = document.implementation;

@@ -28,6 +28,19 @@ window.addEventListener("load", function() { console.log("load=" + document.read
 	}
 }
 
+func TestReadyStateChangeEvents(t *testing.T) {
+	log, out := collectLog()
+	e := &sobekEngine{timeLimit: time.Second}
+	e.Run(emptyDoc(t), []Script{{Name: "main", Source: `
+document.addEventListener("readystatechange", function() { console.log("rsc=" + document.readyState); });
+`}}, log)
+	got := strings.Join(*out, ",")
+	want := "log: rsc=interactive,log: rsc=complete"
+	if got != want {
+		t.Errorf("log = %q, want %q", got, want)
+	}
+}
+
 func TestReadyStateAfterRun(t *testing.T) {
 	log, _ := collectLog()
 	s := NewSession(parseDoc(t, "<p>x</p>"), nil, nil, log)
