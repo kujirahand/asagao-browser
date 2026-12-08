@@ -9,7 +9,8 @@ import "testing"
 // undefined here, so every SSR text mismatched and React dropped
 // the hydrated tree. These tests pin the DOM-spec behavior: the
 // value lives on text and comment nodes, elements and documents
-// report null, and assigning null stores the empty string.
+// report null, assigning null to nodeValue stores the empty string
+// ([LegacyNullToEmptyString]) while data stringifies it.
 
 func TestNodeValueAndData(t *testing.T) {
 	log, _ := collectLog()
@@ -32,15 +33,21 @@ text.data = "again";
 if (text.nodeValue !== "again") bad.push("data set -> nodeValue=" + text.nodeValue);
 text.nodeValue = null;
 if (text.nodeValue !== "") bad.push("nodeValue null set -> " + JSON.stringify(text.nodeValue));
+// data is a plain DOMString (no LegacyNullToEmptyString): null and
+// undefined stringify instead of becoming the empty string.
 text.data = "x";
 text.data = null;
-if (text.data !== "") bad.push("data null set -> " + JSON.stringify(text.data));
+if (text.data !== "null") bad.push("data null set -> " + JSON.stringify(text.data));
+text.data = undefined;
+if (text.data !== "undefined") bad.push("data undefined set -> " + JSON.stringify(text.data));
 // Elements, fragments and the document report null, and assigning
 // to an element's nodeValue is a no-op.
 if (p.nodeValue !== null) bad.push("element nodeValue=" + p.nodeValue);
 p.nodeValue = "nope";
 if (p.nodeValue !== null) bad.push("element nodeValue after set=" + p.nodeValue);
 if (document.nodeValue !== null) bad.push("document nodeValue=" + document.nodeValue);
+document.nodeValue = "nope";
+if (document.nodeValue !== null) bad.push("document nodeValue after set=" + document.nodeValue);
 var frag = document.createDocumentFragment();
 if (frag.nodeValue !== null) bad.push("fragment nodeValue=" + frag.nodeValue);
 // Comments carry the value too.

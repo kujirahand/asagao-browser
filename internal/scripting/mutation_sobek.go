@@ -457,8 +457,9 @@ func (b *docBinding) childListMutating(target *dom.Node, added, removed []*dom.N
 	})
 }
 
-// charDataString converts a value assigned to data/nodeValue to a string;
-// null and undefined become the empty string.
+// charDataString converts a value assigned to nodeValue to a string
+// ([LegacyNullToEmptyString]): null and undefined become the empty string.
+// CharacterData.data does not use it; it stringifies null as "null".
 func charDataString(v sobek.Value) string {
 	if v == nil || sobek.IsNull(v) || sobek.IsUndefined(v) {
 		return ""

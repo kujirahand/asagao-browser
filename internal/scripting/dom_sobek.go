@@ -293,11 +293,13 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 		// CharacterData.data (text and comment nodes) and Node.nodeValue:
 		// both read and write n.Text on character data nodes. nodeValue
 		// is null on every other node and assigning to it is a no-op.
-		// Assigning null/undefined stores the empty string, as browsers do.
+		// data is a plain DOMString, so null/undefined become "null" and
+		// "undefined"; nodeValue is [LegacyNullToEmptyString], so null (and
+		// undefined) become the empty string.
 		isCharData := n.IsText() || n.Tag == commentTag
 		if isCharData {
 			o.DefineAccessorProperty("data", vm.ToValue(func() string { return n.Text }),
-				vm.ToValue(func(v sobek.Value) { b.setCharacterDataMutating(n, charDataString(v)) }), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+				vm.ToValue(func(v sobek.Value) { b.setCharacterDataMutating(n, v.String()) }), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 		}
 		o.DefineAccessorProperty("nodeValue", vm.ToValue(func() sobek.Value {
 			if isCharData {
@@ -830,7 +832,9 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 	d.Set("title", doc.Title)
 	d.Set("nodeName", "#document")
 	d.Set("nodeType", 9)
-	d.Set("nodeValue", sobek.Null())
+	// nodeValue is always null on a document; assignment is a no-op.
+	d.DefineAccessorProperty("nodeValue", vm.ToValue(func() sobek.Value { return sobek.Null() }),
+		vm.ToValue(func(sobek.Value) {}), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 	// body is looked up on every access: scripts can remove or replace
 	// it, and a snapshot would go stale.
 	d.DefineAccessorProperty("body", vm.ToValue(func() sobek.Value {

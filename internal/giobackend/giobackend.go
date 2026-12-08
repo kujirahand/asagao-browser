@@ -626,10 +626,10 @@ func parseFile(path string, pageURL *url.URL, runJS bool, onLog func(level, text
 		// or geometry measurement. Their stylesheets are dropped: a <link>
 		// inside <noscript> would otherwise still be fetched, and fail the
 		// whole load when it is a root-relative path that cannot be read
-		// from disk. The edit runs on the session's loop goroutine, which
+		// from disk. The edits run on the session's loop goroutine, which
 		// owns the tree.
-		doc.ScriptingEnabled = true
 		session.Sync(func() {
+			doc.ScriptingEnabled = true
 			kept := doc.Sheets[:0]
 			for _, sh := range doc.Sheets {
 				if !sh.InNoscript {
