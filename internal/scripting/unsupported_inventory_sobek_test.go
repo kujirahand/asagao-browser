@@ -28,7 +28,7 @@ function absent(label, v){ if (v !== undefined) missing.push(label + "=" + typeo
 // document: every listed member is absent.
 ["readyState","visibilityState","hidden","forms","images","links","scripts"].forEach(function(k){ absent("document."+k, document[k]); });
 // Element / Node: every listed member is absent.
-["outerHTML","children","firstElementChild","lastElementChild","nextElementSibling","previousElementSibling","replaceChild","getAttributeNames"].forEach(function(k){ absent("el."+k, el[k]); });
+["outerHTML","replaceChild","getAttributeNames"].forEach(function(k){ absent("el."+k, el[k]); });
 // matches() was implemented with the prototype query methods (Issue #541).
 if (typeof el.matches !== "function" || !el.matches("div")) works.push("el.matches=function");
 // URLSearchParams.sort and XMLHttpRequest.upload are absent.
@@ -62,12 +62,20 @@ if (host.childNodes.length !== 4 || host.childNodes[2].textContent !== "pre") wo
 host.childNodes[2].replaceWith("post");
 if (host.childNodes.length !== 4 || host.childNodes[2].textContent !== "post") works.push("replaceWith");
 if (!el.childNodes || el.childNodes.length !== 2) works.push("childNodes");
+// ParentNode children / element traversal were implemented in #587.
+if (!el.children || el.children.length !== 2 || el.childElementCount !== 2) works.push("children");
+if (!el.firstElementChild || el.firstElementChild.id !== "p1") works.push("firstElementChild");
+if (!el.lastElementChild || el.lastElementChild.tagName !== "SPAN") works.push("lastElementChild");
+var p1 = document.getElementById("p1");
+if (!p1.nextElementSibling || p1.nextElementSibling.tagName !== "SPAN") works.push("nextElementSibling");
+if (!el.lastElementChild.previousElementSibling || el.lastElementChild.previousElementSibling.id !== "p1") works.push("previousElementSibling");
 // childNodes / attributes are snapshots: a previously returned
 // array does not change when the element does, a fresh read does.
-var cn = el.childNodes; var at = el.attributes;
+var cn = el.childNodes; var at = el.attributes; var ch = el.children;
 el.appendChild(document.createElement("b"));
 el.setAttribute("title", "t");
 if (cn.length !== 2 || el.childNodes.length !== 3) works.push("childNodes-snapshot");
+if (ch.length !== 2 || el.children.length !== 3) works.push("children-snapshot");
 if (at.length !== 4 || el.attributes.length !== 5) works.push("attributes-snapshot");
 // document.styleSheets was implemented in #490: it must be a list.
 if (!document.styleSheets || document.styleSheets.length !== 0) works.push("styleSheets");
