@@ -88,6 +88,10 @@ type sobekSession struct {
 	// the event loop runs one at a time, each as its own job, so a task
 	// boundary exists between deliveries (Issue #569). Loop-owned.
 	tasks  []func()
+	// togglePending maps a details element to the open state it had
+	// before the first change whose toggle event has not been delivered
+	// yet (queueToggle).
+	togglePending map[*dom.Node]bool
 	curURL *url.URL
 	// referrer is the URL of the document that navigated to this one,
 	// exposed as document.referrer; "" for a direct load (Issue #372).
@@ -1415,19 +1419,45 @@ func (s *sobekSession) dispatchToggle(n *dom.Node, wasOpen bool) {
 	if n == nil {
 		return
 	}
-	s.submit(func() {
-		s.runJob(func() { s.fireToggle(n, wasOpen) })
+	s.submit(func() { s.queueToggle(n, wasOpen) })
+}
+
+// queueToggle queues a toggle event for n as a task, coalescing changes
+// as the HTML standard's "queue a details toggle event task" does
+// (Issue #198): while a delivery is pending, further changes add no
+// event. The pending event keeps the state before the first change as
+// its oldState, and its newState is read when it is delivered, so it
+// reports the last state. Loop goroutine only.
+func (s *sobekSession) queueToggle(n *dom.Node, wasOpen bool) {
+	if _, ok := s.togglePending[n]; ok {
+		return
+	}
+	if s.togglePending == nil {
+		s.togglePending = map[*dom.Node]bool{}
+	}
+	s.togglePending[n] = wasOpen
+	s.enqueueTask(func() {
+		first := s.togglePending[n]
+		// Clear before firing so a change made by a listener queues a
+		// new event.
+		delete(s.togglePending, n)
+		_, nowOpen := n.Attr["open"]
+		s.fireToggleStates(n, first, nowOpen)
 	})
 }
 
-// fireToggle fires a toggle event at n with the ToggleEvent state
+// fireToggleStates fires a toggle event at n with the ToggleEvent state
 // strings: oldState is the state before the change (wasOpen), newState
-// the state after it. The event does not bubble.
-func (s *sobekSession) fireToggle(n *dom.Node, wasOpen bool) {
-	oldState, newState := "closed", "open"
-	if wasOpen {
-		oldState, newState = newState, oldState
+// the state after it (nowOpen). They can be equal for a coalesced event
+// (open -> closed -> open). The event does not bubble.
+func (s *sobekSession) fireToggleStates(n *dom.Node, wasOpen, nowOpen bool) {
+	state := func(open bool) string {
+		if open {
+			return "open"
+		}
+		return "closed"
 	}
+	oldState, newState := state(wasOpen), state(nowOpen)
 	s.fireProps("toggle", n, new(bool), new(bool), false,
 		map[string]string{"oldState": oldState, "newState": newState})
 }

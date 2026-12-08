@@ -46,7 +46,7 @@ func (s *sobekSession) addDisclosureMembers(o *sobek.Object, n *dom.Node) {
 				was := isOpen()
 				_, _ = orig(sobek.Undefined(), call.Arguments...)
 				if isOpen() != was {
-					s.fireToggle(n, was)
+					s.queueToggle(n, was)
 				}
 				return sobek.Undefined()
 			})
@@ -54,10 +54,9 @@ func (s *sobekSession) addDisclosureMembers(o *sobek.Object, n *dom.Node) {
 		o.DefineAccessorProperty("open", vm.ToValue(isOpen), vm.ToValue(func(v bool) {
 			was := isOpen()
 			if setOpen(v) {
-				// The spec queues the toggle event as a task; firing it
-				// synchronously keeps the observed state at the change,
-				// which is what listeners here can rely on.
-				s.fireToggle(n, was)
+				// The toggle event is a task that coalesces changes made
+				// before it runs (Issue #198), as in the HTML standard.
+				s.queueToggle(n, was)
 			}
 		}), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 		return
