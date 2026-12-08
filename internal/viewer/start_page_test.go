@@ -37,8 +37,8 @@ func TestStartPage(t *testing.T) {
 		`href="https://nadesi.com"`,
 		`<img class="logo" src="logo.jpg"`,
 		`method="get"`,
-		`action="https://html.duckduckgo.com/html/"`,
-		`<input type="text" name="q"`,
+		`action="` + startPageText().searchAction + `"`,
+		`<input type="text" name="search"`,
 	} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("start page does not contain %q", want)
@@ -51,10 +51,24 @@ func TestStartPage(t *testing.T) {
 		`href="asagao:bookmarks"`,
 		`href="asagao:history"`,
 		`href="https://example.com/"`,
+		"duckduckgo",
 	} {
 		if strings.Contains(string(body), unwanted) {
 			t.Errorf("start page contains removed link %q", unwanted)
 		}
+	}
+	if !strings.Contains(string(body), `href="https://www.gutenberg.org/"`) {
+		t.Errorf("start page does not link Project Gutenberg")
+	}
+	// Aozora Bunko is linked from the Japanese page only.
+	hasAozora := strings.Contains(string(body), `href="https://www.aozora.gr.jp/index.html"`)
+	if wantAozora := startPageText().lang == "ja"; hasAozora != wantAozora {
+		t.Errorf("Aozora Bunko link present = %v, want %v", hasAozora, wantAozora)
+	}
+	switch a := startPageText().searchAction; a {
+	case "https://ja.wikipedia.org/w/index.php", "https://en.wikipedia.org/w/index.php":
+	default:
+		t.Errorf("search action = %q, want a Wikipedia search URL", a)
 	}
 	logo, err := os.ReadFile(filepath.Join(filepath.Dir(path), startLogoFile))
 	if err != nil {
@@ -94,9 +108,15 @@ func TestStartPageLinksResolve(t *testing.T) {
 
 	want := []string{
 		"https://ja.wikipedia.org/", "https://en.wikipedia.org/",
+	}
+	if startPageText().aozora != "" {
+		want = append(want, "https://www.aozora.gr.jp/index.html")
+	}
+	want = append(want,
+		"https://www.gutenberg.org/",
 		"https://kujirahand.com", "https://kujirahand.com/rhyme-search/",
 		"https://nadesi.com",
-	}
+	)
 	if len(lp.clicks) != len(want) {
 		t.Fatalf("got %d clickable links, want %d", len(lp.clicks), len(want))
 	}
