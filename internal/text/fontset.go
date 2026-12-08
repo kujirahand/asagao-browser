@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/kujirahand/asagao-browser/internal/fontdefaults"
 	"github.com/kujirahand/asagao-browser/internal/syslocale"
 )
 
@@ -297,17 +298,38 @@ func (s *FontSet) UIFontFiles() []string {
 	return files
 }
 
-// FallbackFor returns the set's default face (same weight) when it has a
-// glyph for r and face does not; otherwise nil.
+// FallbackFor returns a substitute face (same weight) that has a glyph for r
+// when face does not; otherwise nil. Candidates are tried in order: the base
+// face, the configured default family, then the configured sans-serif family.
+// Generic families that are not configured (CLI and library use) are skipped.
 func (s *FontSet) FallbackFor(face *Face, r rune, bold bool) *Face {
-	fb := s.Regular
-	if bold {
-		fb = s.Bold
-	}
-	if fb == nil || fb == face || (face != nil && face.GlyphID(r) != 0) || fb.GlyphID(r) == 0 {
+	if face != nil && face.GlyphID(r) != 0 {
 		return nil
 	}
-	return fb
+	base := s.Regular
+	if bold {
+		base = s.Bold
+	}
+	for _, fb := range []*Face{base, s.faceForGenericName("default", bold), s.faceForGenericName("sans-serif", bold)} {
+		if fb != nil && fb != face && fb.GlyphID(r) != 0 {
+			return fb
+		}
+	}
+	return nil
+}
+
+// faceForGenericName returns the face of the family configured for the
+// generic key (see SetGenericFamilies), or nil if it is unset or unavailable.
+func (s *FontSet) faceForGenericName(key string, bold bool) *Face {
+	name := s.generic[key]
+	if name == "" {
+		return nil
+	}
+	fam := s.lookup(strings.ToLower(name))
+	if fam == nil {
+		return nil
+	}
+	return s.load(fam.path(bold, false))
 }
 
 // FaceFor returns the face for the first family in families that names an
@@ -392,6 +414,7 @@ func detectMonoLocaleClass() monoLocaleClass {
 // on Japanese macOS, Courier on English macOS, and the usual fontconfig
 // choices on Linux (Noto Sans Mono CJK JP for Japanese, DejaVu/Liberation
 // Mono for Western). The names are lower-cased index keys, tried in order.
+// The lists are owned by internal/fontdefaults/defaults.json.
 //
 // When the locale class is unknown (no locale in the environment, common
 // for GUI apps and daemons), the lists are merged in the order that is
@@ -401,39 +424,16 @@ func detectMonoLocaleClass() monoLocaleClass {
 // systems try Noto Sans Mono CJK JP first, then the Western list, then the
 // remaining Japanese candidates, without duplicates.
 func preferredMonoNames(goos string, class monoLocaleClass) []string {
-	japanese := map[string][]string{
-		"windows": {
-			"ms gothic", "ｍｓ ゴシック", "biz udgothic", "biz udゴシック",
-			"ms ui gothic",
-		},
-		"darwin": {
-			"osaka-mono", "osaka-等幅", "osaka－等幅", "osaka",
-			"noto sans mono cjk jp", "hiragino kaku gothic pron",
-			"hiragino kaku gothic pro",
-		},
-		"other": {
-			"noto sans mono cjk jp", "ipamona pgothic", "ipamona gothic",
-			"ipa mona pgothic", "takao gothic", "vl gothic", "biz udgothic",
-			"ms gothic", "osaka-mono",
-		},
-	}
-	western := map[string][]string{
-		"windows": {"courier new", "consolas", "lucida console", "courier"},
-		"darwin":  {"courier", "menlo", "monaco", "courier new"},
-		"other": {
-			"dejavu sans mono", "liberation mono", "noto sans mono",
-			"ubuntu mono", "courier new", "courier",
-		},
-	}
-
+	// The lists come from internal/fontdefaults/defaults.json, the single
+	// owner of the table. Any OS other than windows and darwin uses the
+	// linux profile (these are the fontconfig-style choices).
 	platform := goos
 	if platform != "windows" && platform != "darwin" {
-		platform = "other"
+		platform = "linux"
 	}
+	japanese := monoDefaults(platform, "ja")
+	western := monoDefaults(platform, "en")
 
-	copyNames := func(names []string) []string {
-		return append([]string(nil), names...)
-	}
 	mergeUnique := func(groups ...[]string) []string {
 		seen := make(map[string]bool)
 		var names []string
@@ -450,23 +450,37 @@ func preferredMonoNames(goos string, class monoLocaleClass) []string {
 
 	switch class {
 	case monoLocaleJapanese:
-		return copyNames(japanese[platform])
+		return japanese
 	case monoLocaleWestern:
-		return copyNames(western[platform])
-	default:
-		switch platform {
-		case "windows":
-			return mergeUnique(western["windows"], japanese["windows"])
-		case "darwin":
-			return mergeUnique(japanese["darwin"], western["darwin"])
-		default:
-			return mergeUnique(
-				[]string{"noto sans mono cjk jp"},
-				western["other"],
-				japanese["other"][1:],
-			)
-		}
+		return western
 	}
+	switch platform {
+	case "windows":
+		return mergeUnique(western, japanese)
+	case "darwin":
+		return mergeUnique(japanese, western)
+	}
+	var japaneseRest []string
+	if len(japanese) > 1 {
+		japaneseRest = japanese[1:]
+	}
+	return mergeUnique([]string{"noto sans mono cjk jp"}, western, japaneseRest)
+}
+
+// monoDefaults returns the lower-cased monospace candidates of the embedded
+// fontdefaults table for an OS key (windows, darwin or linux) and a language
+// ("ja" or "en"). On a table error it returns nil, and monospace falls back
+// to its generic scan.
+func monoDefaults(osKey, lang string) []string {
+	t, err := fontdefaults.Embedded()
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, name := range t.Profiles[osKey][lang]["monospace"] {
+		names = append(names, strings.ToLower(name))
+	}
+	return names
 }
 
 // monospace returns an installed monospace face, or nil if there is none.
