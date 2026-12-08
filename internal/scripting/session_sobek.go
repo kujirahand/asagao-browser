@@ -346,6 +346,7 @@ func (s *sobekSession) install() {
 	s.installIntersectionObserver()
 	s.installResizeObserver()
 	s.installModules()
+	s.installLocaleOverrides()
 
 	vm.Set("setTimeout", func(call sobek.FunctionCall) sobek.Value {
 		fn, ok := sobek.AssertFunction(call.Argument(0))
