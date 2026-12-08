@@ -500,6 +500,7 @@ func (s *sobekSession) install() {
 	s.installResizeObserver()
 	s.installModules()
 	s.installLocaleOverrides()
+	s.installIntl()
 
 	vm.Set("setTimeout", func(call sobek.FunctionCall) sobek.Value {
 		fn, ok := sobek.AssertFunction(call.Argument(0))

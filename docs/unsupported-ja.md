@@ -254,7 +254,7 @@ JavaScript は `-tags asagao_js` ビルド時に `sobek` 上で動作します�
 
 | オブジェクト | 現状・未対応内容 |
 |---|---|
-| `Intl`（`Intl.DateTimeFormat`, `Intl.NumberFormat`, `Intl.Collator`, `Intl.PluralRules`, `Intl.RelativeTimeFormat`, `Intl.Segmenter` 等） | ECMAScript 国際化 API（ECMA-402）は未実装。 |
+| `Intl`（`DateTimeFormat`, `NumberFormat`, `RelativeTimeFormat`, `PluralRules`, `ListFormat`, `DisplayNames`, `Collator`, `getCanonicalLocales`） | en/ja サブセットとして実装済み（Issue #590）。ロケールデータは英語と日本語のみで、他の妥当なロケールはセッションの既定ロケールへ倒し、`supportedLocalesOf` は対応集合のみを返す。未実装: `Intl.Segmenter`、`Intl.Locale`、`Intl.DurationFormat`、`formatRange` / `formatRangeToParts`、NumberFormat の `unit` スタイルと科学・工学表記（通常の数値として整形）、gregory 以外の暦と latn 以外の数字体系。Collator の順序は近似（コードポイント順＋大小処理＋任意の数値照合で、UCA のテーラリングなし）、DisplayNames は地域コード＋小さな言語・通貨表のみ。 |
 | `Number.prototype.toLocaleString`、`BigInt.prototype.toLocaleString` | 上書きで実装済み（Issue #548）: sobek では `toString` への別名登録になっており、ロケール引数を radix と誤解釈して RangeError を投げていた。ロケール引数は無視し（検証せず、例外も投げない）、数値は en-US 方式（3桁区切り・小数部は最大3桁）で整形する。`minimumIntegerDigits`、`minimumFractionDigits`、`maximumFractionDigits`、`useGrouping` オプションには対応する。他ロケールの区切り方や記号は再現しない。 |
 | `WeakRef`, `FinalizationRegistry` | 弱参照・ファイナライザは未実装。 |
 | `SharedArrayBuffer`, `Atomics` | 共有メモリ・アトミック操作は未実装。 |
