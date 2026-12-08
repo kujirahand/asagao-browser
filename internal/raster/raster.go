@@ -227,9 +227,13 @@ func RenderEach(pages []*layout.Page, fonts *text.FontSet, rootDir string, allow
 		results[i] = make(chan renderResult, 1)
 	}
 	done := make(chan struct{})
-	// sem bounds the bitmaps rendered ahead of delivery: a worker takes
-	// a slot before drawing a page and the deliverer returns it after fn
-	// has consumed that page, so at most cap(sem) bitmaps exist at once.
+	// sem bounds the bitmaps rendered ahead of delivery: the dispatcher
+	// takes a slot for each page, in page order, before handing the page to
+	// a worker, and the deliverer returns the slot after fn has consumed
+	// that page. Slots are thus taken in the same order the pages are
+	// delivered, so the page the deliverer waits for always already holds
+	// a slot and no circular wait can arise; at most cap(sem) bitmaps
+	// exist at once.
 	sem := make(chan struct{}, workers*2)
 	jobs := make(chan int)
 	var wg sync.WaitGroup
@@ -238,11 +242,6 @@ func RenderEach(pages []*layout.Page, fonts *text.FontSet, rootDir string, allow
 		go func() {
 			defer wg.Done()
 			for idx := range jobs {
-				select {
-				case sem <- struct{}{}:
-				case <-done:
-					return
-				}
 				img, err := renderPage(pages[idx], fonts, rootDir, allowExternal, scale, cache)
 				results[idx] <- renderResult{img, err}
 			}
@@ -252,8 +251,16 @@ func RenderEach(pages []*layout.Page, fonts *text.FontSet, rootDir string, allow
 		defer close(jobs)
 		for i := range pages {
 			select {
+			case sem <- struct{}{}:
+			case <-done:
+				return
+			}
+			select {
 			case jobs <- i:
 			case <-done:
+				// The slot taken for page i is never returned by the
+				// deliverer, but done is closed only when the whole
+				// conversion is ending, so nothing waits on it.
 				return
 			}
 		}
