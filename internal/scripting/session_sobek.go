@@ -92,6 +92,9 @@ type sobekSession struct {
 	// referrer is the URL of the document that navigated to this one,
 	// exposed as document.referrer; "" for a direct load (Issue #372).
 	referrer string
+	// domain is the value document.domain was set to; "" means it is
+	// still the host name. Loop-owned.
+	domain string
 	// userAgent is the session's User-Agent as set by the host with
 	// SetUserAgent; "" means DefaultUserAgent (Issue #393). The host
 	// sets it once, right after the session is created. It is guarded

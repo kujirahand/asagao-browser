@@ -1,6 +1,7 @@
 package scripting
 
 import (
+	"net/netip"
 	"net/url"
 	"strings"
 )
@@ -93,4 +94,31 @@ func storageOrigin(u *url.URL) string {
 		return u.String()
 	}
 	return "opaque:" + strings.ToLower(u.Scheme)
+}
+
+// originHostname returns the bare host name (lower case, no port, no
+// IPv6 brackets) of u and whether u has a tuple origin. An opaque
+// origin (file:, about:blank, a nil URL) reports ("", false).
+func originHostname(u *url.URL) (string, bool) {
+	if newLocationParts(u).Origin == "null" {
+		return "", false
+	}
+	return strings.ToLower(u.Hostname()), true
+}
+
+// validDocumentDomain reports whether value may be assigned to
+// document.domain on a page whose host name is host: a non-empty,
+// non-IP host that equals host or is a suffix of it on a "." boundary.
+func validDocumentDomain(host, value string) bool {
+	if value == "" {
+		return false
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return false
+	}
+	if _, err := netip.ParseAddr(value); err == nil {
+		return false
+	}
+	value = strings.ToLower(value)
+	return value == host || strings.HasSuffix(host, "."+value)
 }
