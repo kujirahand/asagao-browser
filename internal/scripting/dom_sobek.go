@@ -627,6 +627,33 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 		})
 		o.DefineAccessorProperty("childNodes", vm.ToValue(func() sobek.Value { return wrapAll(n.Children) }),
 			nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		// ParentNode.children / childElementCount / firstElementChild /
+		// lastElementChild (Issue #587): element children only.
+		elementChildren := func() []*dom.Node {
+			var els []*dom.Node
+			for _, c := range n.Children {
+				if isElementNode(c) {
+					els = append(els, c)
+				}
+			}
+			return els
+		}
+		o.DefineAccessorProperty("children", vm.ToValue(func() sobek.Value { return wrapAll(elementChildren()) }),
+			nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		o.DefineAccessorProperty("childElementCount", vm.ToValue(func() int { return len(elementChildren()) }),
+			nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		o.DefineAccessorProperty("firstElementChild", vm.ToValue(func() sobek.Value {
+			if els := elementChildren(); len(els) > 0 {
+				return wrap(els[0])
+			}
+			return sobek.Null()
+		}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		o.DefineAccessorProperty("lastElementChild", vm.ToValue(func() sobek.Value {
+			if els := elementChildren(); len(els) > 0 {
+				return wrap(els[len(els)-1])
+			}
+			return sobek.Null()
+		}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 		o.DefineAccessorProperty("parentNode", vm.ToValue(func() sobek.Value { return wrap(n.Parent) }),
 			nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 		o.DefineAccessorProperty("parentElement", vm.ToValue(func() sobek.Value {
@@ -678,6 +705,32 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 			}
 			return sobek.Null()
 		}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		// NonDocumentTypeChildNode.nextElementSibling / previousElementSibling
+		// (Issue #587): defined on element nodes only.
+		if isElementNode(n) {
+			elementSibling := func(step int) sobek.Value {
+				if n.Parent == nil {
+					return sobek.Null()
+				}
+				sibs := n.Parent.Children
+				for i, c := range sibs {
+					if c != n {
+						continue
+					}
+					for j := i + step; j >= 0 && j < len(sibs); j += step {
+						if isElementNode(sibs[j]) {
+							return wrap(sibs[j])
+						}
+					}
+					break
+				}
+				return sobek.Null()
+			}
+			o.DefineAccessorProperty("nextElementSibling", vm.ToValue(func() sobek.Value { return elementSibling(1) }),
+				nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+			o.DefineAccessorProperty("previousElementSibling", vm.ToValue(func() sobek.Value { return elementSibling(-1) }),
+				nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		}
 		o.Set("cloneNode", func(deep sobek.Value) sobek.Value {
 			c := b.cloneWithContent(n, deep != nil &&!sobek.IsUndefined(deep) && deep.ToBoolean())
 			v := wrap(c)
@@ -1444,4 +1497,10 @@ func textContent(n *dom.Node) string {
 	}
 	walk(n)
 	return sb.String()
+}
+
+// isElementNode reports whether n is an element (nodeType 1): not a text,
+// comment or document-fragment node.
+func isElementNode(n *dom.Node) bool {
+	return n != nil && !n.IsText() && n.Tag != commentTag && n.Tag != fragmentTag
 }
