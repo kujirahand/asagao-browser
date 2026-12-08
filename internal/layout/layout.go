@@ -865,6 +865,12 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	if heightOverride != nil && *heightOverride > bottom-top {
 		bottom = top + *heightOverride
 	}
+	// min-height and max-height clamp the content height whether it
+	// came from height or from the content (CSS 2.2 §10.7).
+	if st.MinHeight != nil || st.MaxHeight != nil {
+		contentH := bottom - boxTop - bm.vExtra()
+		bottom += l.clampHeight(st, contentH, bm, parentH, parentOK) - contentH
+	}
 	var clip *primClip
 	if clipsContent {
 		clip = &primClip{
