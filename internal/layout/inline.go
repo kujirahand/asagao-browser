@@ -1554,6 +1554,11 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 		if cs.Display == "none" {
 			continue
 		}
+		// Out-of-flow boxes do not contribute to the parent's
+		// intrinsic size (Issue #547).
+		if cs.Position == "absolute" || cs.Position == "fixed" {
+			continue
+		}
 		if isFloated(c, cs) && (c.Tag == "img" || c.Tag == "canvas" || c.Tag == "svg") {
 			flush()
 			if img := l.nodeImageBox(cs, c, c.Attr["src"], cw); img != nil {
