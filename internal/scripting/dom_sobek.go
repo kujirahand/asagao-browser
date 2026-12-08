@@ -369,6 +369,21 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 		})
 		o.Set("setAttribute", func(name, value string) { b.setAttrMutating(n, strings.ToLower(name), value) })
 		o.Set("removeAttribute", func(name string) { b.deleteAttrMutating(n, strings.ToLower(name)) })
+			o.Set("toggleAttribute", func(call sobek.FunctionCall) sobek.Value {
+				name := strings.ToLower(call.Argument(0).String())
+				_, has := n.Attr[name]
+				want := !has
+				if f := call.Argument(1); !sobek.IsUndefined(f) {
+					want = f.ToBoolean()
+				}
+				switch {
+				case want && !has:
+					b.setAttrMutating(n, name, "")
+				case !want && has:
+					b.deleteAttrMutating(n, name)
+				}
+				return vm.ToValue(want)
+			})
 		if n.Tag != "" {
 			// Like the query methods, attributes returns an iterable snapshot.
 			// The tree stores attributes in a map, so use deterministic name order.
