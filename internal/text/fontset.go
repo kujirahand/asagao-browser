@@ -171,6 +171,21 @@ func LoadFontSet(dirs []string, regularFile, boldFile, italicFile, boldItalicFil
 	return fs, nil
 }
 
+// NewFontSet builds a FontSet whose base faces are the given in-memory faces
+// instead of fonts found on disk (Issue #339: the browser's embedded-font
+// rescue). A nil bold uses regular for bold text. The italic slots stay empty,
+// so BaseFace falls back to regular/bold. dirs are still searched by family
+// name. It returns nil if regular is nil.
+func NewFontSet(dirs []string, regular, bold *Face) *FontSet {
+	if regular == nil {
+		return nil
+	}
+	if bold == nil {
+		bold = regular
+	}
+	return &FontSet{Regular: regular, Bold: bold, dirs: dirs}
+}
+
 // baseItalics fills the Italic and BoldItalic slots that were not given
 // explicitly from the base regular family, once, the first time an italic
 // face is requested.

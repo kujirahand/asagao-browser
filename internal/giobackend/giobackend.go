@@ -666,6 +666,14 @@ type Renderer struct {
 	fontLang         string
 	fontLangExplicit bool
 
+	// fontFallback, if set, builds a FontSet when no system font can be
+	// loaded (Issue #339). Only the browser opts in.
+	fontFallback func(dirs []string) (*text.FontSet, error)
+
+	// loadFontSet overrides text.LoadFontSet when non-nil. Tests use it to
+	// simulate an environment without fonts.
+	loadFontSet func(paths []string, a, b, c, d string) (*text.FontSet, error)
+
 	images      *imageCache
 	asyncImages atomic.Bool
 }
@@ -681,6 +689,19 @@ func (r *Renderer) SetFontFamilies(families map[string]string) {
 	for key, value := range families {
 		r.fontFamilies[key] = value
 	}
+	r.fonts = nil
+}
+
+// SetFontFallback registers a builder used when loading system fonts fails
+// (Issue #339). Without it, a font load failure is an error, as before; the
+// browser alone registers one so that it can start without installed fonts.
+//
+// f is called while the Renderer's lock is held, so it must not call back into
+// any method of the Renderer.
+func (r *Renderer) SetFontFallback(f func(dirs []string) (*text.FontSet, error)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.fontFallback = f
 	r.fonts = nil
 }
 
@@ -750,9 +771,22 @@ func (r *Renderer) fontSet() (*text.FontSet, error) {
 		return r.fonts, nil
 	}
 	dirs := fontcfg.Gather("")
-	fonts, err := text.LoadFontSet(fontcfg.Paths(dirs), "", "", "", "")
+	paths := fontcfg.Paths(dirs)
+	load := r.loadFontSet
+	if load == nil {
+		load = text.LoadFontSet
+	}
+	fonts, err := load(paths, "", "", "", "")
 	if err != nil {
-		return nil, err
+		if r.fontFallback == nil {
+			return nil, err
+		}
+		fb, ferr := r.fontFallback(paths)
+		if ferr != nil || fb == nil {
+			return nil, err
+		}
+		log.Printf("font configuration: %v; starting with the fallback font", err)
+		fonts = fb
 	}
 	for _, name := range fonts.SetGenericFamilies(r.genericFamilies(fonts)) {
 		log.Printf("font configuration: font family %q is unavailable", name)
