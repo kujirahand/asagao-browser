@@ -64,7 +64,11 @@ func inNoscript(n *Node) bool {
 }
 
 // ScriptRef is one <script> element, recorded in document order. Script
-// elements are not part of the node tree.
+// elements are not part of the node tree; Parent and Prev record where
+// the element sat, so the scripting layer can place a node for it at
+// the original position (a script's parent and siblings are observable,
+// and React hydration claims script elements where the SSR markup put
+// them — Issue #496).
 type ScriptRef struct {
 	// Type is the type attribute; HasType tells whether it was present.
 	Type    string
@@ -79,6 +83,13 @@ type ScriptRef struct {
 	// Attr holds every other attribute (lower-case names), such as id and
 	// data-*, so scripts can find their own element.
 	Attr map[string]string
+	// Parent is the element the script sat in; nil when unknown (a
+	// ScriptRef built by hand rather than by Parse).
+	Parent *Node
+	// Prev is the sibling node the parser kept in the tree immediately
+	// before the script (an element or a text node); nil when the script
+	// was the first kept child of Parent.
+	Prev *Node
 }
 
 // Document is a parsed HTML document.
@@ -239,7 +250,10 @@ func Parse(r io.Reader) (*Document, error) {
 					doc.Sheets = append(doc.Sheets, ref)
 					continue
 				case "script":
-					ref := ScriptRef{Attr: map[string]string{}}
+					ref := ScriptRef{Attr: map[string]string{}, Parent: parent}
+					if parent != nil && len(parent.Children) > 0 {
+						ref.Prev = parent.Children[len(parent.Children)-1]
+					}
 					for _, a := range c.Attr {
 						ref.Attr[strings.ToLower(a.Key)] = a.Val
 						switch strings.ToLower(a.Key) {

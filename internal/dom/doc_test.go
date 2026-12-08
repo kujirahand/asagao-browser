@@ -32,6 +32,33 @@ func TestSheetsDocumentOrder(t *testing.T) {
 	}
 }
 
+// Issue #496: ScriptRef records where each <script> sat (parent and
+// preceding kept sibling), so the scripting layer can place a node for
+// it at the original position even though scripts stay out of the tree.
+func TestScriptRefRecordsPosition(t *testing.T) {
+	doc, err := Parse(strings.NewReader(`<html><head><script>var h = 1;</script><title>T</title></head><body><div id="logger"><script>var b = 2;</script><span>after</span></div><script src="ext.js"></script></body></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Scripts) != 3 {
+		t.Fatalf("Scripts = %d, want 3", len(doc.Scripts))
+	}
+	head, body := doc.Scripts[0], doc.Scripts[1]
+	if head.Parent == nil || head.Parent.Tag != "head" || head.Prev != nil {
+		t.Errorf("head script: Parent=%v Prev=%v, want head / nil", head.Parent, head.Prev)
+	}
+	if body.Parent == nil || body.Parent.Tag != "div" || body.Parent.Attr["id"] != "logger" || body.Prev != nil {
+		t.Errorf("body script: Parent=%v Prev=%v, want div#logger / nil", body.Parent, body.Prev)
+	}
+	ext := doc.Scripts[2]
+	if ext.Parent != doc.Body {
+		t.Errorf("ext script: Parent = %v, want the body node", ext.Parent)
+	}
+	if ext.Prev == nil || ext.Prev.Tag != "div" || ext.Prev.Attr["id"] != "logger" {
+		t.Errorf("ext script: Prev = %v, want div#logger", ext.Prev)
+	}
+}
+
 func TestFrameset(t *testing.T) {
 	doc, err := Parse(strings.NewReader(`<frameset cols="50%,50%"><frame src="a.html"><frame src="b.html"></frameset>`))
 	if err != nil {

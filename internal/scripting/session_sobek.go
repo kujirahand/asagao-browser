@@ -270,16 +270,23 @@ func (s *sobekSession) install() {
 	s.b.onMutate = s.recordMutation
 	// The parser's script elements are run by the host through Run;
 	// mark them so inserting one again does not run it a second time.
-	// The parser keeps script elements out of the tree. Put a node for
-	// each into <head> (never laid out) so scripts that look for
-	// "the first script" (the loader pattern) and document.currentScript
-	// find them with a parent to insert next to.
+	// The parser keeps script elements out of the tree, so put a node
+	// for each back where the markup had it (ScriptRef.Parent / Prev):
+	// a script's parent and position are observable — the loader
+	// pattern inserts next to the first script, document.currentScript
+	// points at one of these nodes, and React hydration claims script
+	// elements at their SSR positions (Issue #496). A ref without a
+	// recorded position (built by hand, or its parent left the tree)
+	// falls back to the end of <head>, the pre-#496 placement. Script
+	// elements are display:none by the UA sheet, so a node placed in
+	// the body is never laid out.
 	host := findHead(s.b.root)
 	if host == nil {
 		host = s.b.root
 	}
+	lastPlaced := map[*dom.Node]*dom.Node{} // parent -> last node placed for it
 	for _, ref := range s.doc.Scripts {
-		n := &dom.Node{Tag: "script", Attr: map[string]string{}, Parent: host}
+		n := &dom.Node{Tag: "script", Attr: map[string]string{}}
 		for k, v := range ref.Attr {
 			n.Attr[k] = v
 		}
@@ -294,7 +301,39 @@ func (s *sobekSession) install() {
 		} else if ref.Text != "" {
 			n.Children = []*dom.Node{{Text: ref.Text, Parent: n}}
 		}
-		host.Children = append(host.Children, n)
+		parent, at := host, len(host.Children)
+		if ref.Parent != nil && connectedTo(ref.Parent, s.b.root) {
+			parent = ref.Parent
+			at = 0 // the script was the first kept child
+			if ref.Prev != nil {
+				if i := indexOfNode(parent.Children, ref.Prev); i >= 0 {
+					at = i + 1
+				} else {
+					// The recorded sibling is gone (the parser's
+					// page-break hoisting moved it); keep the right
+					// parent and append.
+					at = len(parent.Children)
+				}
+			}
+			// Refs arrive in document order, so within one parent the
+			// anchors never move backwards; still, never place a node
+			// before one placed for the same parent a moment ago (two
+			// scripts can share an anchor when only a dropped <style>
+			// sat between them). Only positional placements take part:
+			// a fallback node appended to <head> must not push a later
+			// ref that really sits at the head's start behind it
+			// (Codex Terra review).
+			if last := lastPlaced[parent]; last != nil {
+				if i := indexOfNode(parent.Children, last); i >= 0 && i+1 > at {
+					at = i + 1
+				}
+			}
+			lastPlaced[parent] = n
+		}
+		n.Parent = parent
+		parent.Children = append(parent.Children, nil)
+		copy(parent.Children[at+1:], parent.Children[at:])
+		parent.Children[at] = n
 		s.scriptNodes = append(s.scriptNodes, n)
 	}
 	s.b.doc.DefineAccessorProperty("currentScript", vm.ToValue(func() sobek.Value {
@@ -399,6 +438,16 @@ func (s *sobekSession) install() {
 		return sobek.Undefined()
 	})
 	vm.Set("clearInterval", vm.Get("clearTimeout"))
+}
+
+// indexOfNode returns the index of n in list, or -1.
+func indexOfNode(list []*dom.Node, n *dom.Node) int {
+	for i, x := range list {
+		if x == n {
+			return i
+		}
+	}
+	return -1
 }
 
 // addEventHandlers exposes common inline event handler content attributes
