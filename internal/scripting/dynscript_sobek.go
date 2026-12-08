@@ -4,6 +4,7 @@ package scripting
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -117,6 +118,12 @@ func (s *sobekSession) onScriptInserted(n *dom.Node) {
 				if len(body) > maxDynamicScriptBytes {
 					s.log("warn", "dynamic script "+url+": too large, skipped")
 					return
+				}
+				if s.memSamplerDone != nil {
+					// MEASURE-496 temporary: reveal which URL a
+					// dynamically loaded script came from (error
+					// stacks only carry the base name).
+					s.log("error", fmt.Sprintf("memmeasure: dynamic script %s (%d bytes)", url, len(body)))
 				}
 				_, rerr := s.vm.RunScript(url, string(body))
 				s.logScriptError(url, rerr)

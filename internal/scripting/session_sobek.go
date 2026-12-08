@@ -8,6 +8,7 @@ import (
 	"image"
 	"net/http"
 	"net/url"
+	"os"
 	"runtime"
 	"sort"
 	"strconv"
@@ -37,6 +38,17 @@ type sobekSession struct {
 
 	timeLimit time.Duration
 	memLimit  uint64
+
+	// MEASURE-496 (temporary instrumentation, branch
+	// measure/memlimit-496; not for permanent use): when
+	// ASAGAO_MEM_MEASURE is set, memSamplerDone is non-nil and the
+	// session logs process heap samples plus a record of every
+	// memory-limit firing, so Issue #496 can be measured instead of
+	// guessed at.
+	measureStart   time.Time
+	memSamplerDone chan struct{}
+	memFireMu      sync.Mutex
+	memFire        *memFireRecord
 
 	jobs       chan func()
 	quit       chan struct{}
@@ -225,9 +237,52 @@ func startSession(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, 
 		viewH:     768,
 		clicking:  map[*dom.Node]bool{},
 	}
+	if os.Getenv("ASAGAO_MEM_MEASURE") != "" {
+		s.measureStart = time.Now()
+		s.memSamplerDone = make(chan struct{})
+	}
 	s.install()
 	go s.loop()
+	if s.memSamplerDone != nil {
+		s.startMemSampler()
+	}
 	return s
+}
+
+// memFireRecord captures the process heap at the moment the memory
+// watchdog fired (after its confirmatory GC). MEASURE-496 temporary.
+type memFireRecord struct {
+	heapAlloc uint64
+	heapSys   uint64
+	numGC     uint32
+	at        time.Time
+}
+
+// logMemStats logs one process-heap sample in MiB. MEASURE-496 temporary.
+func (s *sobekSession) logMemStats(tag string) {
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	s.log("error", fmt.Sprintf("memmeasure: %s elapsed=%s heapAlloc=%dMiB heapSys=%dMiB heapObjects=%d numGC=%d limit=%dMiB",
+		tag, time.Since(s.measureStart).Round(time.Millisecond),
+		m.HeapAlloc>>20, m.HeapSys>>20, m.HeapObjects, m.NumGC, s.memLimit>>20))
+}
+
+// startMemSampler logs a baseline sample, then one every 100ms until
+// the session closes. MEASURE-496 temporary.
+func (s *sobekSession) startMemSampler() {
+	s.logMemStats("baseline")
+	go func() {
+		tick := time.NewTicker(100 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-s.memSamplerDone:
+				return
+			case <-tick.C:
+				s.logMemStats("sample")
+			}
+		}
+	}()
 }
 
 // install sets up the globals. It runs before the loop starts, so it is
@@ -662,6 +717,11 @@ func (s *sobekSession) memoryLimitStopsLoad(name string, interrupted *sobek.Inte
 	runtime.GC()
 	var mem runtime.MemStats
 	runtime.ReadMemStats(&mem)
+	if s.memSamplerDone != nil {
+		s.log("error", fmt.Sprintf("memmeasure: stopsLoad check for %q postGC heapAlloc=%dMiB heapSys=%dMiB heapObjects=%d numGC=%d limit=%dMiB elapsed=%s",
+			name, mem.HeapAlloc>>20, mem.HeapSys>>20, mem.HeapObjects, mem.NumGC, s.memLimit>>20,
+			time.Since(s.measureStart).Round(time.Millisecond)))
+	}
 	if mem.HeapAlloc < s.memLimit {
 		s.log("error", fmt.Sprintf("%s: %v (script stopped; continuing page load)", name, interrupted))
 		return false
@@ -838,6 +898,14 @@ func (s *sobekSession) guard(limit time.Duration) *guardState {
 					}
 					s.geometryMu.Unlock()
 					if m.HeapAlloc > s.memLimit {
+						if s.memSamplerDone != nil {
+							s.memFireMu.Lock()
+							s.memFire = &memFireRecord{heapAlloc: m.HeapAlloc, heapSys: m.HeapSys, numGC: m.NumGC, at: time.Now()}
+							s.memFireMu.Unlock()
+							s.log("error", fmt.Sprintf("memmeasure: FIRE heapAlloc=%dMiB heapSys=%dMiB heapObjects=%d numGC=%d limit=%dMiB elapsed=%s",
+								m.HeapAlloc>>20, m.HeapSys>>20, m.HeapObjects, m.NumGC, s.memLimit>>20,
+								time.Since(s.measureStart).Round(time.Millisecond)))
+						}
 						g.interrupt("memory limit exceeded")
 						return
 					}
@@ -864,8 +932,19 @@ func (s *sobekSession) call(name string, fn sobek.Callable, this sobek.Value, ar
 	if err == nil {
 		return false
 	}
-	if _, ok := err.(*sobek.InterruptedError); ok {
+	if ie, ok := err.(*sobek.InterruptedError); ok {
 		s.log("error", fmt.Sprintf("%s: %v", name, err))
+		if s.memSamplerDone != nil && ie.Value() == "memory limit exceeded" {
+			s.memFireMu.Lock()
+			fire := s.memFire
+			s.memFireMu.Unlock()
+			if fire != nil {
+				s.log("error", fmt.Sprintf("memmeasure: interrupted job %q fireHeapAlloc=%dMiB fireHeapSys=%dMiB fireNumGC=%d fireElapsed=%s",
+					name, fire.heapAlloc>>20, fire.heapSys>>20, fire.numGC,
+					fire.at.Sub(s.measureStart).Round(time.Millisecond)))
+			}
+			s.logMemStats("interrupted job " + strconv.Quote(name))
+		}
 		return true
 	}
 	s.log("error", fmt.Sprintf("%s: %s", name, formatJSError(err)))
@@ -1221,6 +1300,9 @@ func (s *sobekSession) fireProps(typ string, n *dom.Node, ran, prevented *bool, 
 
 func (s *sobekSession) close() {
 	s.closeOnce.Do(func() {
+		if s.memSamplerDone != nil {
+			close(s.memSamplerDone)
+		}
 		s.cancelCtx()
 		close(s.quit)
 	})
