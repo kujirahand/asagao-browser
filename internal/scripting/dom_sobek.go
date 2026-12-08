@@ -84,6 +84,8 @@ type docBinding struct {
 	// caching keeps the pairing stable if scripts later reorder
 	// or prepend links — Sol review, Issue #490).
 	linkRefOf map[*dom.Node]int
+	// shadow is the minimal Shadow DOM state (shadow_sobek.go).
+	shadow *shadowState
 }
 
 // installDocument exposes doc to vm. decorate, if non-nil, is called once
@@ -279,6 +281,7 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 			o.SetPrototype(ifaces.documentFragment)
 			o.Set("nodeName", fragmentTag)
 			o.Set("nodeType", 11)
+			b.decorateShadowRoot(vm, o, n)
 		} else if n.IsText() {
 			o.Set("nodeName", "#text")
 			o.Set("nodeType", 3)
@@ -466,28 +469,8 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 			o.Set("getElementsByClassName", func(names string) sobek.Value {
 				return wrapAll(all(n, byClass(names)))
 			})
-			// Element-scoped queries: the selector is matched
-			// against the whole tree (as in browsers) and the
-			// results are filtered to this element's descendants.
-			o.Set("querySelector", func(sel string) sobek.Value {
-				found := all(n, matches(sel, n))
-				if len(found) == 0 {
-					return sobek.Null()
-				}
-				return wrap(found[0])
-			})
-			o.Set("querySelectorAll", func(sel string) sobek.Value {
-				return wrapAll(all(n, matches(sel, n)))
-			})
-			o.Set("closest", func(sel string) sobek.Value {
-				match := matches(sel, n)
-				for ancestor := n; ancestor != nil; ancestor = ancestor.Parent {
-					if match(ancestor) {
-						return wrap(ancestor)
-					}
-				}
-				return sobek.Null()
-			})
+			// querySelector / querySelectorAll / closest / matches live
+			// on the prototypes (see the query methods near installShadow).
 		}
 		if n.Tag == "script" {
 			// The classic loader pattern sets script.src / .type as
@@ -865,16 +848,7 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 		}
 		return found
 	}
-	d.Set("querySelector", func(sel string) sobek.Value {
-		found := docAll(matches(sel, root))
-		if len(found) == 0 {
-			return sobek.Null()
-		}
-		return wrap(found[0])
-	})
-	d.Set("querySelectorAll", func(sel string) sobek.Value {
-		return wrapAll(docAll(matches(sel, root)))
-	})
+	// (querySelector / querySelectorAll are defined on Document.prototype.)
 	// Unlike a browser's live HTMLCollection, the result is a static
 	// array snapshot, as with querySelectorAll above. The document
 	// version also matches the root element itself.
@@ -1023,6 +997,78 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 			return nodes[o]
 		}
 		return nil
+	}
+	installShadow(vm, b, ifaces)
+	// Query methods live on the prototypes so that polyfills which save
+	// and wrap Element.prototype.querySelector etc. (GitHub's popover
+	// polyfill) find an original, and so that their non-writable
+	// replacements do not block per-wrapper assignment.
+	queryNode := func(this sobek.Value, method string) *dom.Node {
+		n := b.nodeOf(this)
+		if n == nil || n.IsText() || n.Tag == commentTag {
+			panic(vm.NewTypeError(method + ": illegal invocation"))
+		}
+		return n
+	}
+	// Element-scoped queries: the selector is matched against the whole
+	// tree (as in browsers) and the results are filtered to the
+	// descendants of the receiver.
+	scopedQuery := func(proto *sobek.Object) {
+		proto.Set("querySelector", func(call sobek.FunctionCall) sobek.Value {
+			n := queryNode(call.This, "querySelector")
+			found := all(n, matches(call.Argument(0).String(), n))
+			if len(found) == 0 {
+				return sobek.Null()
+			}
+			return wrap(found[0])
+		})
+		proto.Set("querySelectorAll", func(call sobek.FunctionCall) sobek.Value {
+			n := queryNode(call.This, "querySelectorAll")
+			return wrapAll(all(n, matches(call.Argument(0).String(), n)))
+		})
+	}
+	scopedQuery(ifaces.element)
+	scopedQuery(ifaces.documentFragment)
+	ifaces.element.Set("closest", func(call sobek.FunctionCall) sobek.Value {
+		n := queryNode(call.This, "closest")
+		match := matches(call.Argument(0).String(), n)
+		for ancestor := n; ancestor != nil; ancestor = ancestor.Parent {
+			if match(ancestor) {
+				return wrap(ancestor)
+			}
+		}
+		return sobek.Null()
+	})
+	ifaces.element.Set("matches", func(call sobek.FunctionCall) sobek.Value {
+		n := queryNode(call.This, "matches")
+		return vm.ToValue(matches(call.Argument(0).String(), n)(n))
+	})
+	// The document's queries also match the root element itself.
+	docThis := func(call sobek.FunctionCall, method string) {
+		if o, ok := call.This.(*sobek.Object); !ok || o != d {
+			panic(vm.NewTypeError(method + ": illegal invocation"))
+		}
+	}
+	ifaces.document.Set("querySelector", func(call sobek.FunctionCall) sobek.Value {
+		docThis(call, "querySelector")
+		found := docAll(matches(call.Argument(0).String(), root))
+		if len(found) == 0 {
+			return sobek.Null()
+		}
+		return wrap(found[0])
+	})
+	ifaces.document.Set("querySelectorAll", func(call sobek.FunctionCall) sobek.Value {
+		docThis(call, "querySelectorAll")
+		return wrapAll(docAll(matches(call.Argument(0).String(), root)))
+	})
+	// Polyfills patch Document.prototype (the parent of
+	// HTMLDocument.prototype), so the same methods must exist there
+	// for their saved originals to be callable.
+	if ctor, ok := vm.GlobalObject().Get("Document").(*sobek.Object); ok {
+		if proto, ok := ctor.Get("prototype").(*sobek.Object); ok && proto != ifaces.document {
+			proto.Set("querySelector", ifaces.document.Get("querySelector"))
+			proto.Set("querySelectorAll", ifaces.document.Get("querySelectorAll"))
+		}
 	}
 	b.document = doc
 	return b
