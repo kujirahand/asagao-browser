@@ -90,7 +90,10 @@ func TestElementBoxesRecordedBorderBox(t *testing.T) {
 
 // ElementBoxes orders overlapping positioned boxes by paint order
 // (z-index) so hit-testing picks the topmost element rather than a
-// lower-z-index backdrop that comes later in the DOM.
+// lower-z-index backdrop that comes later in the DOM. The menu is a
+// child of btn's stacking context (z 99), so it paints above btn's
+// own background whatever its z-index: the order is backdrop < btn <
+// menu, and an overlap hit goes to the menu.
 func TestElementBoxesZIndexOrder(t *testing.T) {
 	doc, err := dom.Parse(strings.NewReader(`<html><body>
 		<div id="btn" style="position:fixed;top:10px;right:10px;width:30px;height:24px;z-index:99">
@@ -118,8 +121,8 @@ func TestElementBoxesZIndexOrder(t *testing.T) {
 			t.Fatalf("missing box for #%s in %+v", id, pos)
 		}
 	}
-	if !(pos["backdrop"] < pos["menu"] && pos["menu"] < pos["btn"]) {
-		t.Errorf("paint order = backdrop:%d menu:%d btn:%d, want backdrop < menu < btn",
-			pos["backdrop"], pos["menu"], pos["btn"])
+	if !(pos["backdrop"] < pos["btn"] && pos["btn"] < pos["menu"]) {
+		t.Errorf("paint order = backdrop:%d btn:%d menu:%d, want backdrop < btn < menu",
+			pos["backdrop"], pos["btn"], pos["menu"])
 	}
 }

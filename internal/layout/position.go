@@ -556,11 +556,41 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 	savedMB, savedFloats := l.lastMB, l.floats
 	l.lastMB, l.floats = 0, nil
 	l.noUnits++
-	l.blockWH(p.n, p.st,
+	ret := l.blockWH(p.n, p.st,
 		boxLeft-bm.m[css.Left], boxTop-bm.m[css.Top], ctx.w,
 		&contentW, heightOverride)
 	l.noUnits--
 	l.lastMB, l.floats = savedMB, savedFloats
+
+	// A positioned form control must register like an in-flow one: the
+	// viewer builds every click target from Page.Controls, and an
+	// <input> (like the gauge elements progress/meter) has no child
+	// content to draw its own frame and label.
+	// controlBox answers for any tag (its switch has no default), so
+	// gate on the control tags, as replacedSize and the flex path do.
+	var control *ctrlBox
+	switch p.n.Tag {
+	case "input", "select", "textarea", "button", "progress", "meter":
+		control = l.controlBox(p.n, p.st, ctx.w)
+	}
+	if control != nil {
+		boxH = ret - boxTop - bm.m[css.Bottom]
+		if heightOverride != nil && boxH < *heightOverride {
+			boxH = *heightOverride
+		}
+		control.w, control.h = boxW, boxH
+		if p.n.Tag == "input" || p.n.Tag == "progress" || p.n.Tag == "meter" {
+			if control.kind == ctrlText {
+				face := l.face(control.st)
+				cfs := control.st.FontSize.Value
+				control.base = boxH/2 + (face.LineAscent(cfs)-face.LineDescent(cfs))/2
+			}
+			l.emitControl(control, boxLeft, boxTop)
+		}
+		l.emit(prim{kind: pControl, node: p.n, text: control.kindName,
+			x: boxLeft, y: boxTop, w: boxW, h: boxH,
+			fs: fs, base: control.base, color: p.st.Color})
+	}
 }
 
 // shiftPrims moves every primitive emitted since index start by
