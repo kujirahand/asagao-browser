@@ -257,7 +257,7 @@ func (l *layouter) placeFloatHref(n *dom.Node, st *css.Style, x, y, cw float64, 
 func (l *layouter) cellFlow(n *dom.Node, st *css.Style, x, y, cw float64) float64 {
 	saved := l.floats
 	l.floats = nil
-	end := l.flow(n, st, x, y, cw)
+	end, _ := l.flow(n, st, x, y, cw)
 	end = max(end, l.floatsBottom())
 	l.floats = saved
 	return end
