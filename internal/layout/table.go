@@ -29,6 +29,7 @@ type tcell struct {
 
 type trow struct {
 	n     *dom.Node
+	gn    *dom.Node // enclosing row group (thead/tbody/tfoot), or nil
 	st    *css.Style
 	cells []*tcell
 	group int
@@ -57,6 +58,9 @@ func (l *layouter) collectRows(n *dom.Node, out *[]*trow, cw float64) {
 				groupID = group
 			case "table-row":
 				r := &trow{n: c, st: cs, group: groupID, head: head}
+				if parent != n {
+					r.gn = parent
+				}
 				for _, cc := range l.styles.LayoutChildren(c) {
 					if cc.IsText() {
 						continue
@@ -583,6 +587,16 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 	}
 	// anchors is false for repeated headings, so an id is emitted once.
 	colBgs := l.tableColBackgrounds(n)
+	// rowY records the top of each row as first emitted (repeated
+	// headings are not recorded), for the row and row group geometry.
+	// It is only needed when geometry is collected, so the slices are
+	// only allocated then and the drawing path pays nothing for them.
+	var rowY []float64
+	var rowSeen []bool
+	if l.opt.Boxes != nil {
+		rowY = make([]float64, len(rows))
+		rowSeen = make([]bool, len(rows))
+	}
 	emitBlock := func(blk block, y float64, anchors bool) {
 		pos := y
 		for i := blk.start; i < blk.end; i++ {
@@ -592,6 +606,9 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 		}
 		pos = y
 		for i := blk.start; i < blk.end; i++ {
+			if anchors && l.opt.Boxes != nil {
+				rowY[i], rowSeen[i] = pos, true
+			}
 			if id := rows[i].n.Attr["id"]; anchors && id != "" {
 				l.emit(prim{kind: pTarget, x: tx, y: pos, w: pos, id: id})
 			}
@@ -615,6 +632,10 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 				l.cellFlow(c.n, c.st, cx+c.bm.b[css.Left]+c.bm.p[css.Left], cy, innerW)
 				l.noUnits--
 				l.drawBorders(c.st, c.bm, cx, pos, cellW, h, [4]float64{}, [4]float64{})
+				if anchors && l.opt.Boxes != nil {
+					l.emit(prim{kind: pBox, node: c.n, x: cx, y: pos, w: cellW, h: h,
+						lw: c.bm.b[css.Left] + c.bm.b[css.Right], base: c.bm.b[css.Top] + c.bm.b[css.Bottom]})
+				}
 			}
 			pos += heights[i]
 		}
@@ -689,7 +710,39 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 			return 0
 		}
 	}
+	if l.opt.Boxes != nil {
+		// Rows span the table's content width and carry no border of
+		// their own; a row group is the union of its rows.
+		type span struct{ top, bottom float64 }
+		groups := map[*dom.Node]*span{}
+		var order []*dom.Node
+		for i, r := range rows {
+			if !rowSeen[i] {
+				continue
+			}
+			l.emit(prim{kind: pBox, node: r.n, x: tx, y: rowY[i], w: contentW, h: heights[i]})
+			if r.gn == nil {
+				continue
+			}
+			g := groups[r.gn]
+			if g == nil {
+				g = &span{top: rowY[i], bottom: rowY[i] + heights[i]}
+				groups[r.gn] = g
+				order = append(order, r.gn)
+			}
+			g.top = min(g.top, rowY[i])
+			g.bottom = max(g.bottom, rowY[i]+heights[i])
+		}
+		for _, gn := range order {
+			g := groups[gn]
+			l.emit(prim{kind: pBox, node: gn, x: tx, y: g.top, w: contentW, h: g.bottom - g.top})
+		}
+	}
 	bottom := yy + bm.p[css.Bottom] + bm.b[css.Bottom]
+	if l.opt.Boxes != nil {
+		l.emit(prim{kind: pBox, node: n, x: left, y: top, w: tableW, h: bottom - top,
+			lw: bm.b[css.Left] + bm.b[css.Right], base: bm.b[css.Top] + bm.b[css.Bottom]})
+	}
 	rx, ry := boxRadii(l.vp, st, tableW, bottom-top)
 	l.finishBackground(n, st, shadowSlots, colorSlot, imageSlot, left, top, tableW, bottom-top, bm, rx, ry)
 	l.drawBorders(st, bm, left, top, tableW, bottom-top, rx, ry)

@@ -52,6 +52,22 @@ func (r *Renderer) LayoutPages(p *Parsed) ([]*layout.Page, error) {
 	return pages, err
 }
 
+// LayoutBoxes lays out p's current DOM as one continuous page and returns
+// every element's border box (points, page coordinates), for callers that
+// want element geometry rather than drawing items. Like LayoutPages, call it
+// inside p.Session.Sync.
+func (r *Renderer) LayoutBoxes(p *Parsed) (map[*dom.Node]layout.BoxGeometry, error) {
+	fonts, err := r.fontSet()
+	if err != nil {
+		return nil, err
+	}
+	boxes := make(map[*dom.Node]layout.BoxGeometry)
+	if _, _, err := layoutPageWithBoxes(p.Doc, p.BaseDir, fonts, true, p.Viewport(), boxes); err != nil {
+		return nil, err
+	}
+	return boxes, nil
+}
+
 // LayoutPagesBanded is LayoutPages with the continuous page split
 // into bands of at most maxHeight points (see layoutPageBanded), for
 // raster output whose per-page bitmap is size-limited (Issue #356).
