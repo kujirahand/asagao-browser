@@ -542,7 +542,7 @@ func elementIndex(n *dom.Node, ofType bool) (idx, count int) {
 	}
 	idx = -1
 	for _, c := range n.Parent.Children {
-		if c.IsText() || ofType && c.Tag != n.Tag {
+		if notElem(c) || ofType && c.Tag != n.Tag {
 			continue
 		}
 		if c == n {
@@ -701,6 +701,9 @@ func (p pseudoSel) matches(n, scope *dom.Node, def definedFn) bool {
 		return def != nil && def(n.Tag)
 	case "empty":
 		for _, c := range n.Children {
+			if c.IsComment() {
+				continue
+			}
 			if !c.IsText() || strings.Trim(c.Text, " \t\n\r\f") != "" {
 				return false
 			}
@@ -810,7 +813,7 @@ func (p pseudoSel) nthOf(n, scope *dom.Node, def definedFn) bool {
 	}
 	found, count := -1, 0
 	for _, c := range n.Parent.Children {
-		if c.IsText() || !matchesAny(p.of, c, scope, def) {
+		if notElem(c) || !matchesAny(p.of, c, scope, def) {
 			continue
 		}
 		if c == n {
@@ -833,7 +836,7 @@ func related(n *dom.Node, comb byte) []*dom.Node {
 	switch comb {
 	case '>':
 		for _, c := range n.Children {
-			if !c.IsText() {
+			if !notElem(c) {
 				out = append(out, c)
 			}
 		}
@@ -847,7 +850,7 @@ func related(n *dom.Node, comb byte) []*dom.Node {
 				after = true
 				continue
 			}
-			if !after || c.IsText() {
+			if !after || notElem(c) {
 				continue
 			}
 			out = append(out, c)
@@ -859,7 +862,7 @@ func related(n *dom.Node, comb byte) []*dom.Node {
 		var walk func(p *dom.Node)
 		walk = func(p *dom.Node) {
 			for _, c := range p.Children {
-				if c.IsText() {
+				if notElem(c) {
 					continue
 				}
 				out = append(out, c)
@@ -900,7 +903,7 @@ func matchForward(sel extSelector, i int, cur, scope *dom.Node, def definedFn) b
 }
 
 func (c extCompound) matches(n, scope *dom.Node, def definedFn) bool {
-	if n.IsText() || c.pseudoElem != "" {
+	if notElem(n) || c.pseudoElem != "" {
 		return false
 	}
 	if c.tag != "" && c.tag != "*" && c.tag != n.Tag {
@@ -946,8 +949,11 @@ func (s extSelector) matchesDefined(n *dom.Node, def definedFn) bool {
 	return s.matchesScoped(n, nil, def)
 }
 
+// notElem reports whether n is a text or comment node, i.e. not an element.
+func notElem(n *dom.Node) bool { return n.IsText() || n.IsComment() }
+
 func (s extSelector) matchesScoped(n, scope *dom.Node, def definedFn) bool {
-	if s.never || len(s.parts) == 0 {
+	if s.never || len(s.parts) == 0 || n.IsComment() {
 		return false
 	}
 	return s.matchAt(len(s.parts)-1, n, scope, def)
@@ -1046,7 +1052,7 @@ func (s extSelector) matchAt(i int, n, scope *dom.Node, def definedFn) bool {
 			if c == n {
 				break
 			}
-			if !c.IsText() {
+			if !notElem(c) {
 				prev = append(prev, c)
 			}
 		}

@@ -238,7 +238,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 	contentCache := map[string]contentValue{}
 	styleNode := func(n, owner *dom.Node, parent *Style, authorMatches []matched) *Style {
 		s := inheritFrom(parent)
-		if n.IsText() {
+		if n.IsText() || n.IsComment() {
 			s.finish()
 			c.styles[n] = s
 			return s
@@ -541,7 +541,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 	}
 	var walk func(n *dom.Node, parent *Style)
 	walk = func(n *dom.Node, parent *Style) {
-		if n.IsText() {
+		if n.IsText() || n.IsComment() {
 			styleNode(n, nil, parent, nil)
 			return
 		}

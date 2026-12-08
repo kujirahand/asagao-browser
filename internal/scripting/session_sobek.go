@@ -261,17 +261,99 @@ func (s *sobekSession) install() {
 	vm := s.vm
 	s.stringify, _ = sobek.AssertFunction(vm.Get("String"))
 	console := vm.NewObject()
+	join := func(args []sobek.Value) string {
+		parts := make([]string, len(args))
+		for i, a := range args {
+			parts[i] = a.String()
+		}
+		return strings.Join(parts, " ")
+	}
 	for _, level := range []string{"log", "info", "warn", "error"} {
 		level := level
 		console.Set(level, func(call sobek.FunctionCall) sobek.Value {
-			parts := make([]string, len(call.Arguments))
-			for i, a := range call.Arguments {
-				parts[i] = a.String()
-			}
-			s.log(level, strings.Join(parts, " "))
+			s.log(level, join(call.Arguments))
 			return sobek.Undefined()
 		})
 	}
+	// The remaining standard methods approximate the browser: trace has no
+	// stack, dir/dirxml/table print their arguments flat, group does not
+	// indent, and clear/profile are no-ops.
+	console.Set("debug", func(call sobek.FunctionCall) sobek.Value {
+		s.log("debug", join(call.Arguments))
+		return sobek.Undefined()
+	})
+	for _, name := range []string{"trace", "dir", "dirxml", "table", "group", "groupCollapsed"} {
+		console.Set(name, func(call sobek.FunctionCall) sobek.Value {
+			s.log("log", join(call.Arguments))
+			return sobek.Undefined()
+		})
+	}
+	for _, name := range []string{"groupEnd", "clear", "profile", "profileEnd"} {
+		console.Set(name, func(call sobek.FunctionCall) sobek.Value { return sobek.Undefined() })
+	}
+	console.Set("assert", func(call sobek.FunctionCall) sobek.Value {
+		if len(call.Arguments) > 0 && call.Arguments[0].ToBoolean() {
+			return sobek.Undefined()
+		}
+		msg := "Assertion failed"
+		if len(call.Arguments) > 1 {
+			msg += ": " + join(call.Arguments[1:])
+		}
+		s.log("error", msg)
+		return sobek.Undefined()
+	})
+	label := func(call sobek.FunctionCall) string {
+		if len(call.Arguments) > 0 && !sobek.IsUndefined(call.Arguments[0]) {
+			return call.Arguments[0].String()
+		}
+		return "default"
+	}
+	counts := map[string]int{}
+	console.Set("count", func(call sobek.FunctionCall) sobek.Value {
+		l := label(call)
+		counts[l]++
+		s.log("log", fmt.Sprintf("%s: %d", l, counts[l]))
+		return sobek.Undefined()
+	})
+	console.Set("countReset", func(call sobek.FunctionCall) sobek.Value {
+		l := label(call)
+		if _, ok := counts[l]; !ok {
+			s.log("warn", fmt.Sprintf("Count for '%s' does not exist", l))
+			return sobek.Undefined()
+		}
+		counts[l] = 0
+		return sobek.Undefined()
+	})
+	timers := map[string]time.Time{}
+	console.Set("time", func(call sobek.FunctionCall) sobek.Value {
+		l := label(call)
+		if _, ok := timers[l]; ok {
+			s.log("warn", fmt.Sprintf("Timer '%s' already exists", l))
+			return sobek.Undefined()
+		}
+		timers[l] = s.clk.Now()
+		return sobek.Undefined()
+	})
+	elapsed := func(call sobek.FunctionCall, end bool) sobek.Value {
+		l := label(call)
+		start, ok := timers[l]
+		if !ok {
+			s.log("warn", fmt.Sprintf("Timer '%s' does not exist", l))
+			return sobek.Undefined()
+		}
+		ms := float64(s.clk.Now().Sub(start)) / float64(time.Millisecond)
+		text := fmt.Sprintf("%s: %gms", l, ms)
+		if !end && len(call.Arguments) > 1 {
+			text += " " + join(call.Arguments[1:])
+		}
+		s.log("log", text)
+		if end {
+			delete(timers, l)
+		}
+		return sobek.Undefined()
+	}
+	console.Set("timeLog", func(call sobek.FunctionCall) sobek.Value { return elapsed(call, false) })
+	console.Set("timeEnd", func(call sobek.FunctionCall) sobek.Value { return elapsed(call, true) })
 	vm.Set("console", console)
 	s.b = installDocument(vm, s.doc, func(o *sobek.Object, n *dom.Node) {
 		s.addEventMethods(o, n)

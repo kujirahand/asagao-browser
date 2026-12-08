@@ -15,9 +15,12 @@ import (
 	"golang.org/x/text/encoding/unicode"
 )
 
-// Node is an element or text node.
+// Node is an element, text, or comment node. A comment node has Tag
+// "#comment" and Text holding the comment body without the "<!--" and
+// "-->" delimiters.
 type Node struct {
-	// Tag is the lower-case element name; empty for text nodes.
+	// Tag is the lower-case element name; empty for text nodes and
+	// "#comment" for comment nodes.
 	Tag      string
 	Attr     map[string]string
 	Children []*Node
@@ -38,6 +41,9 @@ type Node struct {
 
 // IsText reports whether n is a text node.
 func (n *Node) IsText() bool { return n.Tag == "" }
+
+// IsComment reports whether n is a comment node.
+func (n *Node) IsComment() bool { return n.Tag == "#comment" }
 
 // SheetRef is one stylesheet source: a <style> element or a <link
 // rel="stylesheet">.
@@ -177,7 +183,10 @@ func utf16Encoding(data []byte) encoding.Encoding {
 	return nil
 }
 
-// Parse reads HTML from r and builds a Document.
+// Parse reads HTML from r and builds a Document. Comments inside the
+// document are kept as #comment nodes; comments outside the root
+// element (before <html> or after </html>) are dropped, as the tree
+// starts at the root element.
 func Parse(r io.Reader) (*Document, error) {
 	// Parse as if scripting were off so that <noscript> content becomes
 	// elements; whether it shows is decided by style (see giobackend).
@@ -313,8 +322,12 @@ func Parse(r io.Reader) (*Document, error) {
 				}
 				elems = append(elems, n)
 				walk(c, n)
+			case html.CommentNode:
+				if parent != nil {
+					parent.Children = append(parent.Children, &Node{Tag: "#comment", Text: c.Data, Parent: parent})
+				}
 			}
-			// Comments, doctypes, and other node types are dropped.
+			// Doctypes and other node types are dropped.
 		}
 	}
 	walk(root, nil)
@@ -373,8 +386,10 @@ func ParseFragment(contextTag, s string) ([]*Node, []string, error) {
 				sheets = append(sheets, sb.String())
 			}
 			return n
+		case html.CommentNode:
+			return &Node{Tag: "#comment", Text: h.Data, Parent: parent}
 		}
-		return nil // comments and other node types are dropped, as in Parse
+		return nil // doctypes and other node types are dropped, as in Parse
 	}
 	var out []*Node
 	for _, r := range roots {
