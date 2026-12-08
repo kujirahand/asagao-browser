@@ -406,6 +406,7 @@ func (s *sobekSession) install() {
 	s.installWindowPostMessage()
 	s.installMutationObserver()
 	s.installCustomElements()
+	s.installCSSStyleSheet()
 	s.installIntersectionObserver()
 	s.installResizeObserver()
 	s.installModules()
