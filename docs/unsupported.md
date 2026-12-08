@@ -257,6 +257,7 @@ Below are the major JavaScript objects, constructors, and Web APIs that are not 
 | `Intl` (`Intl.DateTimeFormat`, `Intl.NumberFormat`, `Intl.Collator`, `Intl.PluralRules`, `Intl.RelativeTimeFormat`, `Intl.Segmenter`, etc.) | ECMAScript Internationalization API (ECMA-402) is not implemented. |
 | `WeakRef`, `FinalizationRegistry` | Weak references and finalization registries are not implemented. |
 | `SharedArrayBuffer`, `Atomics` | Shared memory and atomic operations are not implemented. |
+| Async generator functions (`async function*`) | Not implemented in sobek. A script (classic or module) that contains one is rewritten as a degradation fallback (Issue #396): each async generator definition is replaced by a plain function returning an empty async iterator (`next()` / `return()` resolve to `{value: undefined, done: true}` and `[Symbol.asyncIterator]()` returns the iterator itself), so the rest of the script still runs, but the generator body never executes and consumers see an immediately-finished iteration. Object/class shorthand async generator methods (`async *name() {}`) are not rewritten and still fail to compile. |
 
 ### Notable unimplemented members on existing objects
 

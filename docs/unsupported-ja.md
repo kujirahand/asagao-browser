@@ -257,6 +257,7 @@ JavaScript は `-tags asagao_js` ビルド時に `sobek` 上で動作します�
 | `Intl`（`Intl.DateTimeFormat`, `Intl.NumberFormat`, `Intl.Collator`, `Intl.PluralRules`, `Intl.RelativeTimeFormat`, `Intl.Segmenter` 等） | ECMAScript 国際化 API（ECMA-402）は未実装。 |
 | `WeakRef`, `FinalizationRegistry` | 弱参照・ファイナライザは未実装。 |
 | `SharedArrayBuffer`, `Atomics` | 共有メモリ・アトミック操作は未実装。 |
+| 非同期ジェネレータ関数（`async function*`） | sobek では未実装。含むスクリプト（classic / module）は劣化フォールバックで書き換えられる（Issue #396）: 非同期ジェネレータ定義は、空の非同期イテレータ（`next()` / `return()` が `{value: undefined, done: true}` を解決し、`[Symbol.asyncIterator]()` が自分自身を返す）を返す通常関数に置換され、スクリプトの残りは実行されるが、ジェネレータ本体は実行されず、利用側には即終了する反復として見える。オブジェクト／クラスの shorthand 非同期ジェネレータメソッド（`async *name() {}`）は書き換え対象外で、従来どおりコンパイルに失敗する。 |
 
 ### 既存オブジェクト内の主な未実装メンバー
 
