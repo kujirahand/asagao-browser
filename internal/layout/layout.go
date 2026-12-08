@@ -27,6 +27,7 @@ const (
 	pControl     // form control: node, text is its Control.Kind; x, y, w, h its box
 	pBox         // measured border box, emitted only for geometry queries
 	pLabel       // clickable text run of a <label>: node is the label; x, y, w, h its box
+	pInlineBox   // one line fragment of an inline element's border box, emitted only for geometry queries; lw and base carry its horizontal and vertical padding+border
 )
 
 // prim is a drawing primitive in flow coordinates.
@@ -111,10 +112,16 @@ type layouter struct {
 	documentFonts *documentFonts
 	opt           Options
 	prims         []prim
-	units         []unit
-	noUnits       int // >0 while laying out table cell content
-	markers       []*marker
-	insideMarker  *marker
+	// fragSeen and fragLast track, during one inline() call in geometry
+	// mode, which inline elements already started (the left padding and
+	// border belong to the first fragment) and where each one's latest
+	// fragment sits in prims (the last fragment gets the right side).
+	fragSeen     map[*dom.Node]bool
+	fragLast     map[*dom.Node]fragEnd
+	units        []unit
+	noUnits      int // >0 while laying out table cell content
+	markers      []*marker
+	insideMarker *marker
 	// pendingID is the id of an empty inline element, waiting for the next
 	// text to attach to.
 	pendingID string
