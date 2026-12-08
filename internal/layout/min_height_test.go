@@ -49,3 +49,49 @@ func TestNoMinMaxHeightKeepsContentHeight(t *testing.T) {
 func TestPercentMinHeightIgnoredWithIndefiniteParent(t *testing.T) {
 	boxNear(t, "min-height:50%", minHeightBox(t, "min-height:50%", `<div style="height:20pt"></div>`), 20)
 }
+
+// minHeightBoxIn is minHeightBox with #a nested in a parent div carrying
+// parentStyle, so percentage values have a definite base to resolve
+// against when the parent height is specified.
+func minHeightBoxIn(t *testing.T, parentStyle, style, inner string) float64 {
+	t.Helper()
+	g := tableBoxes(t, `<body style="margin:0"><div style="margin:0;`+parentStyle+`"><div id="a" style="margin:0;`+style+`">`+inner+`</div></div></body>`)
+	b, ok := g["a"]
+	if !ok {
+		t.Fatalf("no box for #a: %+v", g)
+	}
+	return b.Height
+}
+
+func TestPercentMinHeightResolvesWithDefiniteParent(t *testing.T) {
+	boxNear(t, "min-height:50% of 200", minHeightBoxIn(t, "height:200pt", "min-height:50%", ""), 100)
+}
+
+func TestPercentMaxHeightResolvesWithDefiniteParent(t *testing.T) {
+	boxNear(t, "max-height:50% of 200", minHeightBoxIn(t, "height:200pt", "max-height:50%", `<div style="height:300pt"></div>`), 100)
+}
+
+func TestPercentMinHeightBorderBoxWithDefiniteParent(t *testing.T) {
+	boxNear(t, "border-box min-height:50% of 200", minHeightBoxIn(t, "height:200pt", "box-sizing:border-box;min-height:50%;padding:10pt 0", ""), 100)
+}
+
+// Positioned boxes and flex items share the block layout path, so the
+// clamp reaches them too (CSS applies min-height there as well). Table
+// cells and form controls keep their own sizing and are not clamped.
+func TestMinHeightAppliesToPositionedBox(t *testing.T) {
+	g := tableBoxes(t, `<body style="margin:0"><div id="a" style="position:absolute;min-height:100pt;width:50pt"></div></body>`)
+	b, ok := g["a"]
+	if !ok {
+		t.Fatalf("no box for #a: %+v", g)
+	}
+	boxNear(t, "abspos min-height", b.Height, 100)
+}
+
+func TestMinHeightAppliesToFlexItem(t *testing.T) {
+	g := tableBoxes(t, `<body style="margin:0"><div style="display:flex"><div id="a" style="min-height:100pt">x</div></div></body>`)
+	b, ok := g["a"]
+	if !ok {
+		t.Fatalf("no box for #a: %+v", g)
+	}
+	boxNear(t, "flex item min-height", b.Height, 100)
+}
