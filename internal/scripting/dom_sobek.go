@@ -103,6 +103,14 @@ type docBinding struct {
 // methods there).
 func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobek.Object, n *dom.Node)) *docBinding {
 	ifaces := installInterfaces(vm)
+	mkAttrErr, _ := sobek.AssertFunction(ceRun(vm, `(function(name, msg) {
+		var e = new Error(msg); e.name = name; return e;
+	})`))
+	invalidName := func(name string) *sobek.Object {
+		v, _ := mkAttrErr(sobek.Undefined(), vm.ToValue("InvalidCharacterError"),
+			vm.ToValue("The string contains invalid characters: "+name))
+		return v.(*sobek.Object)
+	}
 	b := &docBinding{contents: map[*dom.Node]*dom.Node{}}
 	wrapped := map[*dom.Node]*sobek.Object{}
 	nodes := map[*sobek.Object]*dom.Node{}
@@ -408,19 +416,40 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 			})
 		}
 		o.Set("getAttribute", func(name string) sobek.Value {
-			if v, ok := n.Attr[strings.ToLower(name)]; ok {
+			if v, ok := n.Attr[asciiLowerAttrName(name)]; ok {
 				return vm.ToValue(v)
 			}
 			return sobek.Null()
 		})
 		o.Set("hasAttribute", func(name string) bool {
-			_, ok := n.Attr[strings.ToLower(name)]
+			_, ok := n.Attr[asciiLowerAttrName(name)]
 			return ok
 		})
-		o.Set("setAttribute", func(name, value string) { b.setAttrMutating(n, strings.ToLower(name), value) })
-		o.Set("removeAttribute", func(name string) { b.deleteAttrMutating(n, strings.ToLower(name)) })
+		o.Set("setAttribute", func(call sobek.FunctionCall) sobek.Value {
+			if len(call.Arguments) < 2 {
+				panic(vm.NewTypeError("Failed to execute 'setAttribute': 2 arguments required, but only %d present.", len(call.Arguments)))
+			}
+			name := call.Argument(0).String()
+			if !validAttrName(name) {
+				panic(invalidName(name))
+			}
+			b.setAttrMutating(n, asciiLowerAttrName(name), call.Argument(1).String())
+			return sobek.Undefined()
+		})
+		o.Set("removeAttribute", func(name string) {
+			// removeAttribute does not validate (the spec only
+			// lowercases and removes), so an odd name simply misses.
+			b.deleteAttrMutating(n, asciiLowerAttrName(name))
+		})
 			o.Set("toggleAttribute", func(call sobek.FunctionCall) sobek.Value {
-				name := strings.ToLower(call.Argument(0).String())
+				if len(call.Arguments) == 0 {
+					panic(vm.NewTypeError("Failed to execute 'toggleAttribute': 1 argument required, but only 0 present."))
+				}
+				rawName := call.Argument(0).String()
+				if !validAttrName(rawName) {
+					panic(invalidName(rawName))
+				}
+				name := asciiLowerAttrName(rawName)
 				_, has := n.Attr[name]
 				want := !has
 				if f := call.Argument(1); !sobek.IsUndefined(f) {
