@@ -505,9 +505,7 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 	// box, so taller content still wins.
 	var heightOverride *float64
 	if p.st.Height != nil {
-		h := max(p.st.Height.ResolveVP(l.vp, fs, css.RootFontSize, ctx.h), 0) +
-			bm.p[css.Top] + bm.p[css.Bottom] +
-			bm.b[css.Top] + bm.b[css.Bottom]
+		h := l.resolveBoxHeight(p.st, p.st.Height, bm, ctx.h) + bm.vExtra()
 		heightOverride = &h
 	}
 	if heightOverride == nil && hasTop && hasBottom {
@@ -764,7 +762,7 @@ func (l *layouter) cbHeight(st *css.Style, bm boxm, heightOverride *float64) (fl
 		return max(h, 0), true
 	}
 	if st.Height != nil && !st.Height.HasPercent() {
-		return max(st.Height.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, 0), 0), true
+		return l.resolveBoxHeight(st, st.Height, bm, 0), true
 	}
 	return 0, false
 }
@@ -811,7 +809,7 @@ func (l *layouter) resolveHeightPct(st *css.Style, bm boxm, heightOverride *floa
 		return h, true
 	}
 	if st.Height != nil && st.Height.HasPercent() && baseOK {
-		return max(st.Height.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, base), 0), true
+		return l.resolveBoxHeight(st, st.Height, bm, base), true
 	}
 	return 0, false
 }

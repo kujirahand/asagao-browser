@@ -177,10 +177,10 @@ func (l *layouter) flexColumn(n *dom.Node, st *css.Style, x, y, cw, defH float64
 		if b := it.st.FlexBasis; b != nil {
 			if b.HasPercent() {
 				if hasH {
-					bases[i] = max(b.ResolveVP(l.vp, it.st.FontSize.Value, css.RootFontSize, defH), 0)
+					bases[i] = l.resolveBoxHeight(it.st, b, it.bm, defH)
 				}
 			} else {
-				bases[i] = max(b.ResolveVP(l.vp, it.st.FontSize.Value, css.RootFontSize, cw), 0)
+				bases[i] = l.resolveBoxHeight(it.st, b, it.bm, cw)
 			}
 		}
 	}
@@ -435,13 +435,12 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, x, y, cw float64) []*fl
 			continue
 		}
 		it.bm = l.boxMetrics(cs, cw)
-		fs := cs.FontSize.Value
 		mn, mx := l.contentWidths(c, cs, cw)
 		it.minW = mn
 		it.maxW = mx
 		switch {
 		case cs.FlexBasis != nil:
-			it.basis = cs.FlexBasis.ResolveVP(l.vp, fs, css.RootFontSize, cw)
+			it.basis = l.resolveBoxWidth(cs, cs.FlexBasis, it.bm, cw)
 		case cs.FlexBasisContent:
 			// flex-basis: content — the content size, ignoring width.
 			it.basis = mx
