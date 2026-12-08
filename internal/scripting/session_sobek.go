@@ -319,18 +319,21 @@ func (s *sobekSession) install() {
 			// anchors never move backwards; still, never place a node
 			// before one placed for the same parent a moment ago (two
 			// scripts can share an anchor when only a dropped <style>
-			// sat between them).
+			// sat between them). Only positional placements take part:
+			// a fallback node appended to <head> must not push a later
+			// ref that really sits at the head's start behind it
+			// (Codex Terra review).
 			if last := lastPlaced[parent]; last != nil {
 				if i := indexOfNode(parent.Children, last); i >= 0 && i+1 > at {
 					at = i + 1
 				}
 			}
+			lastPlaced[parent] = n
 		}
 		n.Parent = parent
 		parent.Children = append(parent.Children, nil)
 		copy(parent.Children[at+1:], parent.Children[at:])
 		parent.Children[at] = n
-		lastPlaced[parent] = n
 		s.scriptNodes = append(s.scriptNodes, n)
 	}
 	s.b.doc.DefineAccessorProperty("currentScript", vm.ToValue(func() sobek.Value {
