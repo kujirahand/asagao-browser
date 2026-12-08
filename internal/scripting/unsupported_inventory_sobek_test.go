@@ -28,7 +28,9 @@ function absent(label, v){ if (v !== undefined) missing.push(label + "=" + typeo
 // document: every listed member is absent.
 ["readyState","visibilityState","hidden","forms","images","links","scripts"].forEach(function(k){ absent("document."+k, document[k]); });
 // Element / Node: every listed member is absent.
-["outerHTML","children","firstElementChild","lastElementChild","nextElementSibling","previousElementSibling","matches","replaceChild","getAttributeNames"].forEach(function(k){ absent("el."+k, el[k]); });
+["outerHTML","children","firstElementChild","lastElementChild","nextElementSibling","previousElementSibling","replaceChild","getAttributeNames"].forEach(function(k){ absent("el."+k, el[k]); });
+// matches() was implemented with the prototype query methods (Issue #541).
+if (typeof el.matches !== "function" || !el.matches("div")) works.push("el.matches=function");
 // URLSearchParams.sort and XMLHttpRequest.upload are absent.
 absent("URLSearchParams.sort", new URLSearchParams().sort);
 absent("xhr.upload", new XMLHttpRequest().upload);
