@@ -18,16 +18,21 @@ func runMessageChannel(t *testing.T, src string) string {
 	return logs.String()
 }
 
-// waitQuiescent waits until the session's job count stays unchanged for
-// 5 consecutive 20ms polls (message delivery is task-based, Issue #569),
-// giving up after 10 seconds; the caller's assertions show any diff.
+// waitQuiescent waits until the session's job count is unchanged and both
+// the task and microtask queues are empty for 5 consecutive 20ms polls
+// (message delivery is task-based, Issue #569), giving up after 10
+// seconds; the caller's assertions show any diff.
 func waitQuiescent(s *sobekSession) {
 	deadline := time.Now().Add(10 * time.Second)
 	last := s.jobsDone()
 	stable := 0
 	for stable < 5 && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
-		if n := s.jobsDone(); n != last {
+		// tasks and microtasks are loop-owned: read their lengths from a
+		// job on the loop, not directly.
+		pending := -1
+		s.sync(func() { pending = len(s.tasks) + len(s.microtasks) })
+		if n := s.jobsDone(); n != last || pending != 0 {
 			last, stable = n, 0
 		} else {
 			stable++
@@ -69,6 +74,24 @@ func TestMessageChannelDeliveryAfterMicrotasks(t *testing.T) {
 		queueMicrotask(function() { console.log("micro"); });
 	`)
 	if want := "log: micro|log: msg"; got != want {
+		t.Errorf("logs:\n got %s\nwant %s", got, want)
+	}
+}
+
+// TestMessageChannelMicrotaskBetweenDeliveries checks that each delivery
+// is its own job: its microtasks drain before the next delivery task.
+func TestMessageChannelMicrotaskBetweenDeliveries(t *testing.T) {
+	got := runMessageChannel(t, `
+		var ch = new MessageChannel();
+		ch.port2.onmessage = function(e) {
+			var d = e.data;
+			console.log("msg " + d);
+			queueMicrotask(function() { console.log("micro " + d); });
+		};
+		ch.port1.postMessage(0);
+		ch.port1.postMessage(1);
+	`)
+	if want := "log: msg 0|log: micro 0|log: msg 1|log: micro 1"; got != want {
 		t.Errorf("logs:\n got %s\nwant %s", got, want)
 	}
 }

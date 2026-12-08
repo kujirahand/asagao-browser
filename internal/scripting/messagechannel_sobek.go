@@ -34,9 +34,10 @@ func (s *sobekSession) installMessageChannel() {
 	vm := s.vm
 
 	// deliver runs as one task per message (Issue #569). Tasks are queued
-	// at postMessage time (or at start for the backlog), so cross-port
-	// order follows posting order, like the HTML port message queue task
-	// source. Each task pops exactly one message; because every message
+	// at postMessage time (or at start for the backlog), so for messages
+	// posted to already-started ports cross-port order follows posting
+	// order, like the HTML port message queue task source; a backlog
+	// queued before start is delivered in start order. Each task pops exactly one message; because every message
 	// has its own task, an interrupted handler cannot strand the rest.
 	deliver := func(p *messagePort) {
 		if p.closed || !p.started || len(p.queue) == 0 {
