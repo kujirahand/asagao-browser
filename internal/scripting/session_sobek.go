@@ -18,6 +18,7 @@ import (
 
 	"github.com/grafana/sobek"
 
+	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/webstorage"
 )
@@ -142,13 +143,18 @@ type sobekSession struct {
 	imgBitmapProto *sobek.Object
 	domMatrixProto *sobek.Object
 	baseDir        string
-	b              *docBinding
-	docNode        *dom.Node // stands for document in the listener table
-	winNode        *dom.Node // stands for window in the listener table
-	timers         map[int]*jsTimer
-	nextID         int
-	nextSeq        int
-	listeners      map[*dom.Node][]*listener
+	// getComputedStyle cascade cache (computedstyle_sobek.go),
+	// invalidated by DOM mutations and viewport changes.
+	stylesCache              *css.Computed
+	stylesDirty              bool
+	stylesViewW, stylesViewH float64
+	b                        *docBinding
+	docNode                  *dom.Node // stands for document in the listener table
+	winNode                  *dom.Node // stands for window in the listener table
+	timers                   map[int]*jsTimer
+	nextID                   int
+	nextSeq                  int
+	listeners                map[*dom.Node][]*listener
 	// Events (events_sobek.go, Issue #286): the event interface
 	// prototypes, the set of elements whose click() is currently
 	// running, and the element that currently holds script focus
@@ -260,6 +266,7 @@ func (s *sobekSession) install() {
 	s.installEvents()
 	s.installEventTarget()
 	s.installMatchMedia()
+	s.installGetComputedStyle()
 	s.installDialogs()
 	s.addEventMethods(s.b.doc, s.docNode)
 	s.addDispatchMethods(s.b.doc, s.docNode)
