@@ -110,10 +110,17 @@ func serializeHTML(n *dom.Node, sb *strings.Builder) {
 // setInnerHTML replaces n's children with the nodes parsed from
 // s as a fragment in n's context.
 func setInnerHTML(b *docBinding, n *dom.Node, s string) {
-	nodes, sheets, err := dom.ParseFragment(n.Tag, s)
+	setInnerHTMLIn(b, n, n.Tag, s)
+}
+
+// setInnerHTMLIn is setInnerHTML with an explicit parsing context tag,
+// for a <template>'s contents fragment (parsed as in a template).
+func setInnerHTMLIn(b *docBinding, n *dom.Node, ctx, s string) {
+	nodes, sheets, err := dom.ParseFragment(ctx, s)
 	if err != nil {
 		nodes, sheets = nil, nil
 	}
+	b.migrateTemplates(nodes)
 	oldChildren := append([]*dom.Node(nil), n.Children...)
 	for _, c := range n.Children {
 		c.Parent = nil

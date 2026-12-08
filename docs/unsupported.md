@@ -72,7 +72,7 @@ Elements that have no special handling in the built-in (UA) stylesheet (`interna
 |---|---|
 | `<slot>` | Shadow DOM projection is not supported; the element's fallback children are rendered in place. |
 | `<dialog>` (modal features) | `show()` / `showModal()` / `close()` and the `open` property are supported, including the state errors (`showModal()` on an open dialog and `show()` on a modal dialog throw `InvalidStateError`); modal positioning and `::backdrop` are not supported, and an open dialog is laid out as a normal block box. |
-| `<template>` (JS API) | Hidden via `display: none` in the UA stylesheet, but `template.content` (`DocumentFragment`) is not implemented. |
+| `<template>` (JS API) | Hidden via `display: none` in the UA stylesheet. `template.content` (`DocumentFragment`) is supported: the parsed content moves into the fragment, outside the tree, and `innerHTML` reads and writes it. `cloneNode(true)` copies the content too; a shallow clone has an empty one. |
 | `<script type="module">` | Module scripts run after classic scripts as real ES modules: static `import` / `export`, top-level await, and dynamic `import()` work. Imported modules are fetched over http/https (8 MiB each) and resolved against the importing module's URL; bare specifiers resolve through the page's `<script type="importmap">` (`imports` only — `scopes` is ignored, and only the first valid import map is used). Other schemes (`file:`, `data:`) cannot be imported, and imports are fetched synchronously rather than preloaded in parallel. |
 
 ---
