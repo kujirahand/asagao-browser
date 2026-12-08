@@ -48,7 +48,10 @@ func (s *sobekSession) onScriptInserted(n *dom.Node) {
 			return
 		}
 		s.scriptDepth++
+		prev := s.curScript
+		s.curScript = n
 		_, err := s.vm.RunScript("dynamic-inline", code)
+		s.curScript = prev
 		s.scriptDepth--
 		s.logScriptError("dynamic-inline", err)
 		return
@@ -108,21 +111,40 @@ func (s *sobekSession) onScriptInserted(n *dom.Node) {
 				}()
 				if err != nil {
 					s.log("warn", "dynamic script "+url+": "+err.Error())
+					s.fireScriptEvent(n, "error")
 					return
 				}
 				if status < 200 || status > 299 {
 					s.log("warn", "dynamic script "+url+": HTTP status "+http.StatusText(status))
+					s.fireScriptEvent(n, "error")
 					return
 				}
 				if len(body) > maxDynamicScriptBytes {
 					s.log("warn", "dynamic script "+url+": too large, skipped")
+					s.fireScriptEvent(n, "error")
 					return
 				}
+				// document.currentScript names the element while its
+				// code runs (Turbopack chunks self-register with it).
+				prev := s.curScript
+				s.curScript = n
 				_, rerr := s.vm.RunScript(url, string(body))
+				s.curScript = prev
 				s.logScriptError(url, rerr)
+				// The fetch succeeded, so load fires even when the
+				// script threw, as in browsers. Firing inside the job
+				// keeps it ahead of the window load event.
+				s.fireScriptEvent(n, "load")
 			})
 		})
 	}()
+}
+
+// fireScriptEvent delivers a load or error event to a dynamically
+// inserted script element's own handlers (it does not bubble).
+func (s *sobekSession) fireScriptEvent(n *dom.Node, typ string) {
+	var ran, prevented bool
+	s.fireOpts(typ, n, &ran, &prevented, false)
 }
 
 // logScriptError reports a script failure the way run does.
