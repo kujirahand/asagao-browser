@@ -12,6 +12,13 @@ test:
 test-html5lib:
     go test -tags html5lib ./internal/html5libtest/
 
+# Chrome とのレイアウト比較（Frozen DOM ジオメトリ差分、docs/dev-layout-comparison.md）。
+# 対象は URL でもローカル HTML ファイルでもよい。Chrome が必要（CHROME_BIN で指定可）。
+# プロキシが要るサイトは ASAGAO_PROXY=http://127.0.0.1:8888 のように渡す。
+# 出力は out/frozen-diff/<対象名>/ か、outdir を指定すればそこへ。
+frozen-diff target outdir='':
+    sh scripts/layout-diff/frozen_diff.sh "{{target}}" "{{outdir}}"
+
 # アサガオブラウザ本体を全部入り（JavaScript・WebSocket 有効）でビルド
 build:
     mkdir -p bin
