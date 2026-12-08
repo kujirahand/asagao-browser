@@ -748,7 +748,7 @@ GUI ブラウザの `navigator.clipboard.writeText()` と `readText()` は OS �
 
 ### スクリプト: イベント
 
-`Event`、`CustomEvent`（`detail` 付き）、`UIEvent`、`MouseEvent`（`clientX` / `clientY`、`screenX` / `screenY`、`button`、`buttons`、修飾キー、`detail`）、`KeyboardEvent`（`key`、`code`、`keyCode` / `which`、`repeat`、修飾キー）、`FocusEvent`（`relatedTarget`）、`InputEvent`（`data`、`inputType`）のコンストラクタが実装されており、`instanceof` と位相定数（`NONE`、`CAPTURING_PHASE`、`AT_TARGET`、`BUBBLING_PHASE`）が動作します。`PointerEvent`、`TouchEvent`、`WheelEvent` は未実装です。
+`Event`、`CustomEvent`（`detail` 付き）、`UIEvent`、`MouseEvent`（`clientX` / `clientY`、`screenX` / `screenY`、`button`、`buttons`、修飾キー、`detail`）、`KeyboardEvent`（`key`、`code`、`keyCode` / `which`、`repeat`、修飾キー）、`FocusEvent`（`relatedTarget`）、`InputEvent`（`data`、`inputType`）のコンストラクタが実装されており、`instanceof` と位相定数（`NONE`、`CAPTURING_PHASE`、`AT_TARGET`、`BUBBLING_PHASE`）が動作します。`PointerEvent`、`TouchEvent`、`WheelEvent` は未実装です。`document.createEvent()` も旧来のインタフェース名（`Event`、`HTMLEvents`、`SVGEvents`、`UIEvent(s)`、`MouseEvent(s)`、`KeyboardEvent(s)`、`CustomEvent`。大文字小文字は区別しません）に対応し、`initEvent`、`initUIEvent`、`initMouseEvent`、`initKeyboardEvent`、`initCustomEvent` が使えます。`MutationEvent(s)` など未対応の名前は `NotSupportedError` を投げます。
 
 `addEventListener` の第3引数には真偽値、または `capture` と `once` を持つオプションオブジェクトを指定できます。配送はキャプチャ→ターゲット→バブルの順に進み、`eventPhase` と `currentTarget` が設定され、`stopPropagation()`、`stopImmediatePropagation()`、`preventDefault()` がブラウザと同様に動作します。`element.dispatchEvent(event)`（`document` と `window` でも可）は、イベントがキャンセルされた場合に `false` を返し、`Event` でない引数や配送中のイベントに対しては `TypeError` を投げます。インラインハンドラー（`onclick`、`oninput`、`onchange`、`onsubmit` の属性とプロパティ）はバブルフェーズで、同じノードの `addEventListener` リスナーの後に実行されます。ハンドラーは `event` を受け取り、`this` は現在の要素を指し、`false` を返すと既定の動作を取り消し、プロパティへの代入は属性より優先されます。
 
