@@ -130,7 +130,7 @@ func NewLoaderAt(stderr io.Writer, cookiePath, cacheDir string) *netload.Loader 
 		fmt.Fprintf(stderr, "download directory configuration: %v\n", err)
 		dlDir = ""
 	}
-	return &netload.Loader{Client: c, UserAgent: ua, AcceptLanguage: scripting.AcceptLanguageHeader(langs), DownloadDir: dlDir}
+	return &netload.Loader{Client: c, UserAgent: ua, AcceptLanguage: scripting.AcceptLanguageHeader(langs), DownloadDir: dlDir, AllowDownloads: true}
 }
 
 // WaitSettle blocks until the page is done running scripts. jobsDone is

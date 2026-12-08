@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/kujirahand/asagao-browser/internal/download"
 )
 
 func TestLoadDownloadsZip(t *testing.T) {
@@ -20,7 +22,7 @@ func TestLoadDownloadsZip(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	ld := &Loader{DownloadDir: dir}
+	ld := &Loader{DownloadDir: dir, AllowDownloads: true}
 	doc, err := ld.Load(context.Background(), Request{URL: srv.URL + "/files/sample.zip"})
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +65,7 @@ func TestLoadDownloadsAttachmentHTML(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	doc, err := (&Loader{DownloadDir: dir}).Load(context.Background(), Request{URL: srv.URL})
+	doc, err := (&Loader{DownloadDir: dir, AllowDownloads: true}).Load(context.Background(), Request{URL: srv.URL})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +83,7 @@ func TestLoadHTMLIsNotDownloaded(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	doc, err := (&Loader{DownloadDir: dir}).Load(context.Background(), Request{URL: srv.URL})
+	doc, err := (&Loader{DownloadDir: dir, AllowDownloads: true}).Load(context.Background(), Request{URL: srv.URL})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +107,7 @@ func TestLoadForceDownload(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	doc, err := (&Loader{DownloadDir: dir}).Load(context.Background(), Request{URL: srv.URL + "/page", ForceDownload: true, DownloadFilename: "mine.html"})
+	doc, err := (&Loader{DownloadDir: dir, AllowDownloads: true}).Load(context.Background(), Request{URL: srv.URL + "/page", ForceDownload: true, DownloadFilename: "mine.html"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +126,7 @@ func TestLoadErrorStatusIsNotDownloaded(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	doc, err := (&Loader{DownloadDir: dir}).Load(context.Background(), Request{URL: srv.URL, ForceDownload: true})
+	doc, err := (&Loader{DownloadDir: dir, AllowDownloads: true}).Load(context.Background(), Request{URL: srv.URL, ForceDownload: true})
 	if doc != nil {
 		defer doc.Cleanup()
 		if doc.Downloaded != nil {
@@ -132,6 +134,57 @@ func TestLoadErrorStatusIsNotDownloaded(t *testing.T) {
 		}
 	}
 	_ = err
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("download dir not empty: %v", entries)
+	}
+}
+
+func TestLoadDownloadDisabledByDefault(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/zip")
+		w.Write([]byte("PK\x03\x04 dummy archive bytes"))
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	doc, _ := (&Loader{DownloadDir: dir}).Load(context.Background(), Request{URL: srv.URL + "/files/sample.zip"})
+	if doc != nil {
+		defer doc.Cleanup()
+		if doc.Downloaded != nil {
+			t.Errorf("Downloaded = %+v, want nil", doc.Downloaded)
+		}
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("download dir not empty: %v", entries)
+	}
+}
+
+func TestLoadDownloadRejectsOversizeContentLength(t *testing.T) {
+	read := false
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		h := make(http.Header)
+		h.Set("Content-Type", "application/zip")
+		return &http.Response{
+			Status:        "200 OK",
+			StatusCode:    http.StatusOK,
+			Header:        h,
+			Body:          trackingBody{read: &read},
+			Request:       r,
+			ContentLength: download.MaxBytes + 1,
+		}, nil
+	})}
+	dir := t.TempDir()
+	ld := &Loader{Client: client, DownloadDir: dir, AllowDownloads: true}
+	doc, err := ld.Load(context.Background(), Request{URL: "http://example.com/huge.zip"})
+	if doc != nil {
+		defer doc.Cleanup()
+	}
+	if err == nil {
+		t.Fatal("Load succeeded, want error for oversize download")
+	}
+	if read {
+		t.Error("body was read for a download rejected by Content-Length")
+	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 		t.Errorf("download dir not empty: %v", entries)
 	}

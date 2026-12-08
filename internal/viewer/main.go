@@ -101,7 +101,7 @@ func newLoader() *netload.Loader {
 		clog.NewAuto(os.Stderr).Warnf("download directory configuration: %v\n", err)
 		dlDir = ""
 	}
-	return &netload.Loader{Client: c, DownloadDir: dlDir}
+	return &netload.Loader{Client: c, DownloadDir: dlDir, AllowDownloads: true}
 }
 
 type linkClick struct {

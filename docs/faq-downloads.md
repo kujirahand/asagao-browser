@@ -8,6 +8,10 @@ rendering it. The page then shows a notice with the file name, the
 folder it was saved to and the source URL. The file stays in the
 download folder; only the notice page is temporary.
 
+Files are saved only when a page is displayed through the browser's
+loader. Other tools that use the same loading code without enabling
+downloads do not save files.
+
 ## What is downloaded
 
 - Responses with `Content-Disposition: attachment`.

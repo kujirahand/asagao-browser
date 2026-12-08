@@ -242,6 +242,11 @@ type Loader struct {
 	// DownloadDir is the directory downloads are saved to (Issue #586).
 	// An empty string means download.DefaultDir().
 	DownloadDir string
+	// AllowDownloads enables saving download responses to DownloadDir.
+	// The zero value keeps the previous behaviour (nothing is saved),
+	// so callers that are not the browser (query, lint, htmlcmd and so
+	// on) cause no file-system side effects.
+	AllowDownloads bool
 	// DebugLog, when non-nil, is told about each fetch: the main
 	// document (URL, status, size) and every subresource that was
 	// downloaded or failed. It may be called from several goroutines
@@ -485,6 +490,12 @@ func (ld *Loader) saveDownload(req Request, resp *http.Response) (*Document, err
 		dir = download.DefaultDir()
 	}
 	name := download.Filename(resp.Header.Get("Content-Disposition"), base, req.DownloadFilename, ct)
+	if resp.ContentLength > download.MaxBytes {
+		if ld != nil && ld.DebugLog != nil {
+			ld.DebugLog(fmt.Sprintf("download %s rejected: %d bytes exceeds the limit", base, resp.ContentLength))
+		}
+		return nil, fmt.Errorf("download %s: size %d bytes exceeds the %d byte limit", name, resp.ContentLength, download.MaxBytes)
+	}
 	saved, size, err := download.Save(dir, name, resp.Body)
 	if err != nil {
 		if ld != nil && ld.DebugLog != nil {
@@ -498,12 +509,12 @@ func (ld *Loader) saveDownload(req Request, resp *http.Response) (*Document, err
 	f := &DownloadedFile{Filename: filepath.Base(saved), Path: saved, ContentType: ct, Size: size}
 	tmp, err := os.MkdirTemp("", "asagao-netload-")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("saved download to %s, but creating notice page: %w", saved, err)
 	}
 	index := filepath.Join(tmp, "index.html")
 	if err := os.WriteFile(index, downloadNoticeHTML(f, base.String()), 0o600); err != nil {
 		os.RemoveAll(tmp)
-		return nil, err
+		return nil, fmt.Errorf("saved download to %s, but writing notice page: %w", saved, err)
 	}
 	return &Document{
 		Path:       index,
@@ -572,7 +583,7 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 	defer resp.Body.Close()
 	// Only a successful response can be a download: an error status
 	// is never saved to disk.
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 &&
+	if ld != nil && ld.AllowDownloads && resp.StatusCode >= 200 && resp.StatusCode < 300 &&
 		download.IsDownload(resp.Header.Get("Content-Type"), resp.Header.Get("Content-Disposition"), req.ForceDownload) {
 		return ld.saveDownload(req, resp)
 	}
