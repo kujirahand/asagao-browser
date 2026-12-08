@@ -5,6 +5,7 @@ package scripting
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -55,6 +56,52 @@ func TestCallbackJobMemoryDeltaAllowsHighBaseline(t *testing.T) {
 	}
 	if strings.Contains(out, "memory limit exceeded") {
 		t.Errorf("a callback job was interrupted despite a small own growth: %s", out)
+	}
+}
+
+func TestCallbackJobMemoryDeltaInterruptsOwnGrowth(t *testing.T) {
+	ts := newMemTestSession(t, 32<<20)
+	// Script the heap the guard measures: every read reports 2MiB
+	// more than the previous one, capped at 72MiB. The runaway job's
+	// watchdog crosses its threshold (job-start heap + 32MiB) after
+	// a fixed number of samples; this is guaranteed as long as the
+	// start heap is below 40MiB (i.e. fewer than 20 reads so far),
+	// since the cap is 72MiB. The later job starts below the 128MiB
+	// ceiling and its threshold lands above the 72MiB cap (it begins
+	// at a heap past the value the runaway job already crossed), so
+	// it runs to completion whatever the test process's real heap
+	// looks like (Issue #562).
+	var reads atomic.Uint64
+	ts.heapAlloc = func() uint64 {
+		v := reads.Add(1) * (2 << 20)
+		if v > 72<<20 {
+			v = 72 << 20
+		}
+		return v
+	}
+	ts.run([]Script{{Name: "inline", Source: `
+		setTimeout(function() {
+			globalThis.keep = globalThis.keep || [];
+			for (;;) {
+				keep.push("x".repeat(1 << 20));
+				const t = Date.now(); while (Date.now() - t < 20) {}
+			}
+		}, 1);
+		setTimeout(function() {
+			globalThis.keep = null;
+			const t = Date.now(); while (Date.now() - t < 150) {}
+			console.log("after");
+		}, 2);`}})
+	ts.waitJob(t)
+	ts.clk.Advance(5 * time.Millisecond)
+	ts.waitJob(t)
+	ts.waitJob(t)
+	out := ts.logs.String()
+	if !strings.Contains(out, "memory limit exceeded") {
+		t.Errorf("runaway job was not interrupted: %s", out)
+	}
+	if !strings.Contains(out, "after") {
+		t.Errorf("later job did not run: %s", out)
 	}
 }
 
