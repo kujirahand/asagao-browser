@@ -97,6 +97,11 @@ type Document struct {
 	// ScriptingEnabled is true when the document was read with scripting on.
 	// <noscript> then stays in the DOM, but it is not rendered.
 	ScriptingEnabled bool
+	// DefinedCustomElements records the custom element names a script
+	// registered with customElements.define(), so the CSS cascade can
+	// evaluate :defined against the registry (Issue #571). Nil when no
+	// script registered anything.
+	DefinedCustomElements map[string]bool
 	// Scripts lists the <script> elements in document order.
 	Scripts []ScriptRef
 	Body    *Node

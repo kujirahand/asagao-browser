@@ -73,6 +73,7 @@ func validCustomElementName(name string) bool {
 func (s *sobekSession) installCustomElements() {
 	vm := s.vm
 	defs := map[string]*ceDef{}
+	s.b.ceDefined = func(name string) bool { return defs[name] != nil }
 	byCtor := map[*sobek.Object]*ceDef{}
 	upgraded := map[*dom.Node]*ceDef{}
 	connected := map[*dom.Node]bool{}
@@ -322,6 +323,12 @@ func (s *sobekSession) installCustomElements() {
 		}
 		defs[name] = def
 		byCtor[ctor] = def
+		// Record the name on the document so the CSS cascade can
+		// evaluate :defined in style sheets too (Issue #571).
+		if s.doc.DefinedCustomElements == nil {
+			s.doc.DefinedCustomElements = map[string]bool{}
+		}
+		s.doc.DefinedCustomElements[name] = true
 		// Elements already in the document are upgraded now.
 		var found []*dom.Node
 		walk(s.b.root, func(x *dom.Node) {
