@@ -817,10 +817,10 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	// definite height when there is one (Issue #390); without one
 	// it falls back to auto.
 	if st.Height != nil && !st.Height.HasPercent() {
-		h := max(st.Height.Resolve(fs, css.RootFontSize, 0), 0)
+		h := l.resolveBoxHeight(st, st.Height, bm, 0)
 		bottom = top + bm.b[css.Top] + bm.p[css.Top] + h + bm.p[css.Bottom] + bm.b[css.Bottom]
 	} else if st.Height != nil && parentOK {
-		h := max(st.Height.ResolveVP(l.vp, fs, css.RootFontSize, parentH), 0)
+		h := l.resolveBoxHeight(st, st.Height, bm, parentH)
 		bottom = top + bm.b[css.Top] + bm.p[css.Top] + h + bm.p[css.Bottom] + bm.b[css.Bottom]
 	}
 	if heightOverride != nil && *heightOverride > bottom-top {
