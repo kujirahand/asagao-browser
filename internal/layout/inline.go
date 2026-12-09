@@ -988,7 +988,7 @@ func (l *layouter) advance(c cellr) float64 {
 		return c.img.w
 	}
 	if c.ctrl != nil {
-		return c.ctrl.w
+		return c.ctrl.ml + c.ctrl.w + c.ctrl.mr
 	}
 	if c.abox != nil {
 		return c.abox.ml + c.abox.w + c.abox.mr
@@ -1098,7 +1098,7 @@ func (l *layouter) cellExtent(c *cellr) (asc, desc float64) {
 	case c.img != nil:
 		return c.img.h, 0
 	case c.ctrl != nil:
-		return c.ctrl.h, 0
+		return c.ctrl.mt + c.ctrl.h, c.ctrl.mb
 	case c.abox != nil:
 		return c.abox.mt + c.abox.base, c.abox.mb + (c.abox.h - c.abox.base)
 	case c.marker != nil:
@@ -1237,8 +1237,8 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 				rAsc = max(rAsc, cells[j].img.h+sh)
 				rDesc = max(rDesc, max(0, -sh))
 			} else if cells[j].ctrl != nil {
-				rAsc = max(rAsc, cells[j].ctrl.h+sh)
-				rDesc = max(rDesc, max(0, -sh))
+				rAsc = max(rAsc, cells[j].ctrl.mt+cells[j].ctrl.h+sh)
+				rDesc = max(rDesc, cells[j].ctrl.mb+max(0, -sh))
 			} else if cells[j].abox != nil {
 				a, d := l.cellExtent(&cells[j])
 				rAsc, rDesc = max(rAsc, a+max(0, sh)), max(rDesc, d+max(0, -sh))
@@ -1331,8 +1331,10 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 			continue
 		}
 		if c.ctrl != nil {
-			l.emitControl(c.ctrl, cx, baseline-c.shift-c.ctrl.h)
-			l.emit(prim{kind: pControl, node: c.ctrl.node, text: c.ctrl.kindName, x: cx, y: baseline - c.shift - c.ctrl.h, w: c.ctrl.w, h: c.ctrl.h, fs: c.ctrl.st.FontSize.Value, base: c.ctrl.base, color: c.ctrl.st.Color})
+			ctrlX := cx + c.ctrl.ml
+			ctrlY := baseline - c.shift - c.ctrl.h
+			l.emitControl(c.ctrl, ctrlX, ctrlY)
+			l.emit(prim{kind: pControl, node: c.ctrl.node, text: c.ctrl.kindName, x: ctrlX, y: ctrlY, w: c.ctrl.w, h: c.ctrl.h, fs: c.ctrl.st.FontSize.Value, base: c.ctrl.base, color: c.ctrl.st.Color})
 			cx += adv[i]
 			i++
 			continue

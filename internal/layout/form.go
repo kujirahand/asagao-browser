@@ -28,20 +28,21 @@ const (
 // ctrlBox is a form control laid out as an inline replaced element. It is
 // drawn statically from existing primitives; it cannot be operated.
 type ctrlBox struct {
-	kind     ctrlKind
-	st       *css.Style
-	w, h     float64
-	base     float64 // baseline offset from the box top, for text-bearing kinds
-	icon     *imgBox
-	iconNode *dom.Node
-	label    string   // text shown in a text field, button or select
-	lines    []string // textarea content lines
-	checked  bool
-	hint     bool // label or lines hold a placeholder, drawn in gray
-	node     *dom.Node
-	frac     float64 // progress/meter: filled fraction, 0..1
-	determ   bool    // progress: has a value (determinate)
-	level    int     // meter: 0 optimal, 1 suboptimal, 2 sub-suboptimal
+	kind           ctrlKind
+	st             *css.Style
+	w, h           float64
+	ml, mr, mt, mb float64
+	base           float64 // baseline offset from the box top, for text-bearing kinds
+	icon           *imgBox
+	iconNode       *dom.Node
+	label          string   // text shown in a text field, button or select
+	lines          []string // textarea content lines
+	checked        bool
+	hint           bool // label or lines hold a placeholder, drawn in gray
+	node           *dom.Node
+	frac           float64 // progress/meter: filled fraction, 0..1
+	determ         bool    // progress: has a value (determinate)
+	level          int     // meter: 0 optimal, 1 suboptimal, 2 sub-suboptimal
 	// kindName is the Control.Kind reported for the control.
 	kindName string
 	// flowKids marks a button whose block-level children are flowed
@@ -135,7 +136,12 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 	face, fs := l.face(st), st.FontSize.Value
 	zero := face.Advance('0', fs)
 	fieldH := face.LineAscent(fs) + face.LineDescent(fs) + 6
-	c := &ctrlBox{st: st, node: n}
+	bm := l.boxMetrics(st, cw)
+	c := &ctrlBox{
+		st: st, node: n,
+		ml: bm.m[css.Left], mr: bm.m[css.Right],
+		mt: bm.m[css.Top], mb: bm.m[css.Bottom],
+	}
 	switch n.Tag {
 	case "input":
 		typ := strings.ToLower(strings.TrimSpace(n.Attr["type"]))
@@ -505,13 +511,27 @@ func (l *layouter) flowKids(n *dom.Node, st *css.Style, x, y, w float64) float64
 // visibleButtonText is nodeText for a <button> label, minus the
 // subtrees that take no part in its intrinsic size: display:none and
 // out-of-flow (absolute/fixed) descendants such as the visually-hidden
-// label next to an icon.
+// label next to an icon. Unavailable <img> elements with no definite
+// width contribute their alt text in document order (Issue #438).
 func (l *layouter) visibleButtonText(n *dom.Node) string {
 	var b strings.Builder
 	var walk func(*dom.Node)
 	walk = func(n *dom.Node) {
 		if n.IsText() {
 			b.WriteString(n.Text)
+			return
+		}
+		if n.Tag == "img" {
+			if alt := strings.TrimSpace(n.Attr["alt"]); alt != "" {
+				if st := l.styles.Style(n); st == nil || st.Width == nil {
+					src := strings.TrimSpace(n.Attr["src"])
+					if src == "" {
+						b.WriteString(alt)
+					} else if _, info := l.loadImage(src); !info.ok {
+						b.WriteString(alt)
+					}
+				}
+			}
 			return
 		}
 		for _, c := range n.Children {
