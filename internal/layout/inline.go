@@ -1566,9 +1566,32 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 			mn, mx = max(mn, a), max(mx, b)
 		}
 	}
-	flush := func() {
+	// Consecutive floats sit side by side on one line, so their widths
+	// sum (min-content: the widest one) instead of folding into the
+	// maximum like block children (Issue #613). A clear, a block child
+	// or a run of real text ends the line. A flex or table-row container
+	// sums every child already and ignores float, so it skips this.
+	var fRowMin, fRowMax float64
+	fRow := false
+	flushFloatRow := func() {
+		if fRow {
+			add(fRowMin, fRowMax)
+		}
+		fRowMin, fRowMax, fRow = 0, 0, false
+	}
+	addFloat := func(a, b float64) {
+		if sum {
+			add(a, b)
+			return
+		}
+		fRowMin, fRowMax, fRow = max(fRowMin, a), fRowMax+b, true
+	}
+	runFlush := func() {
 		if len(run) == 0 {
 			return
+		}
+		if !sum && !l.isWhitespaceRun(run) {
+			flushFloatRow()
 		}
 		var segs []seg
 		for _, c := range run {
@@ -1576,6 +1599,10 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 		}
 		run = run[:0]
 		add(l.inlineWidths(segs, cw))
+	}
+	flush := func() {
+		runFlush()
+		flushFloatRow()
 	}
 	for _, c := range l.styles.LayoutChildren(n) {
 		if c.IsText() {
@@ -1591,12 +1618,16 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 		if cs.Position == "absolute" || cs.Position == "fixed" {
 			continue
 		}
-		if isFloated(c, cs) && (c.Tag == "img" || c.Tag == "canvas" || c.Tag == "svg") {
-			flush()
+		floated := isFloated(c, cs)
+		if floated && !sum && cs.Clear != "" && cs.Clear != "none" {
+			flushFloatRow()
+		}
+		if floated && (c.Tag == "img" || c.Tag == "canvas" || c.Tag == "svg") {
+			runFlush()
 			if img := l.nodeImageBox(cs, c, c.Attr["src"], cw); img != nil {
 				bm := l.boxMetrics(cs, cw)
 				w := img.w + bm.m[css.Left] + bm.m[css.Right]
-				add(w, w)
+				addFloat(w, w)
 			}
 			continue
 		}
@@ -1613,7 +1644,11 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 			run = append(run, c)
 			continue
 		}
-		flush()
+		if floated {
+			runFlush()
+		} else {
+			flush()
+		}
 		a, b := l.contentWidths(c, cs, cw)
 		bm := l.boxMetrics(cs, cw)
 		if c.Tag == "iframe" {
@@ -1625,7 +1660,11 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 			a, b = w, w
 		}
 		e := bm.hExtra() + bm.m[css.Left] + bm.m[css.Right]
-		add(a+e, b+e)
+		if floated {
+			addFloat(a+e, b+e)
+		} else {
+			add(a+e, b+e)
+		}
 	}
 	flush()
 	// A flex container's intrinsic size includes the gaps between its
