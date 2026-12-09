@@ -82,30 +82,30 @@ func TestPreferredMonoNames(t *testing.T) {
 }
 
 func TestStyleScore(t *testing.T) {
-	regular := styleScore(&Face{subfamily: "regular"}, "regular")
-	if got := styleScore(&Face{subfamily: "roman"}, "regular"); got != regular {
+	regular := styleScore("regular", "regular")
+	if got := styleScore("roman", "regular"); got != regular {
 		t.Errorf("roman should rank as plain regular: got %d, want %d", got, regular)
 	}
-	medium := styleScore(&Face{subfamily: "medium"}, "regular")
-	black := styleScore(&Face{subfamily: "black"}, "regular")
+	medium := styleScore("medium", "regular")
+	black := styleScore("black", "regular")
 	if !(medium < black) {
 		t.Errorf("medium (%d) should rank before black (%d) for the regular slot", medium, black)
 	}
-	upright := styleScore(&Face{subfamily: "black"}, "regular")
-	oblique := styleScore(&Face{subfamily: "black oblique"}, "regular")
+	upright := styleScore("black", "regular")
+	oblique := styleScore("black oblique", "regular")
 	if !(upright < oblique) {
 		t.Errorf("upright (%d) should rank before oblique (%d)", upright, oblique)
 	}
-	if got := styleScore(&Face{subfamily: "bold"}, "bold"); got != 0 {
+	if got := styleScore("bold", "bold"); got != 0 {
 		t.Errorf("exact bold should score 0, got %d", got)
 	}
-	if got := styleScore(&Face{subfamily: "bold italic"}, "bold"); got != 4 {
+	if got := styleScore("bold italic", "bold"); got != 4 {
 		t.Errorf("bold italic for the bold slot should score 4 (italic only), got %d", got)
 	}
 	// A face that reaches the bold slot only via the OS/2 bold bit (its
 	// subfamily does not claim bold) ranks below a semibold design.
-	bitOnly := styleScore(&Face{subfamily: "regular"}, "bold")
-	semi := styleScore(&Face{subfamily: "semibold"}, "bold")
+	bitOnly := styleScore("regular", "bold")
+	semi := styleScore("semibold", "bold")
 	if !(semi < bitOnly) {
 		t.Errorf("semibold (%d) should rank before a bold-bit-only regular (%d) for the bold slot", semi, bitOnly)
 	}
