@@ -15,6 +15,9 @@ type Computed struct {
 	origins          map[*dom.Node]map[string]DeclOrigin
 	generated        map[*dom.Node][]*dom.Node
 	generatedOrigins map[*dom.Node]*dom.Node
+	// projected maps a shadow host to its shadow tree's children and a
+	// <slot> with assigned nodes to those nodes (Issue #198).
+	projected map[*dom.Node][]*dom.Node
 	// defaultSummaries holds the summary nodes synthesized for <details>
 	// elements without a summary child (not part of the DOM tree).
 	defaultSummaries map[*dom.Node]bool
@@ -621,6 +624,11 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		for _, ch := range n.Children {
 			walk(ch, s)
 		}
+		if n.ShadowRoot != nil {
+			for _, ch := range n.ShadowRoot.Children {
+				walk(ch, s)
+			}
+		}
 	}
 	if doc != nil && doc.Body != nil {
 		// Start at the document element, not at body, so :root rules and
@@ -630,6 +638,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 			start = start.Parent
 		}
 		walk(start, root)
+		c.computeProjections(start)
 	}
 	return c
 }

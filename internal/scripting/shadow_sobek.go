@@ -9,7 +9,8 @@ import (
 )
 
 // shadowState is the minimal Shadow DOM bookkeeping (Issue #541): a
-// shadow root is a detached document fragment that is never rendered.
+// shadow root is a document fragment outside the host's Children. The
+// cascade renders it in place of the host's light children (Issue #198).
 type shadowState struct {
 	roots     map[*dom.Node]*dom.Node // host element -> shadow root
 	hosts     map[*dom.Node]*dom.Node // shadow root -> host element
@@ -55,6 +56,7 @@ func installShadow(vm *sobek.Runtime, b *docBinding, ifaces *interfaceSet) {
 		}
 		root := &dom.Node{Tag: fragmentTag, Attr: map[string]string{}}
 		st.roots[n], st.hosts[root], st.modes[n] = root, n, mode
+		n.ShadowRoot, root.ShadowHost = root, n
 		return b.wrap(root)
 	})
 	ifaces.element.DefineAccessorProperty("shadowRoot", vm.ToValue(func(call sobek.FunctionCall) sobek.Value {

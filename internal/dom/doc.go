@@ -48,6 +48,14 @@ type Node struct {
 	// the top layer. Scripting assigns it from a global counter; it is
 	// 0 for a dialog that is not modal.
 	DialogModalSeq int64
+	// ShadowRoot is the shadow root attached to this element by
+	// attachShadow, or nil. It is not part of Children: the cascade
+	// renders the shadow tree in place of the element's light children,
+	// projecting light children into <slot> elements (Issue #198).
+	ShadowRoot *Node
+	// ShadowHost is set on a shadow root node and points back to its
+	// host element.
+	ShadowHost *Node
 }
 
 // IsText reports whether n is a text node.

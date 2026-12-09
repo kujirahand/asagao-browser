@@ -14,6 +14,29 @@ import (
 // generated ::before and ::after when they exist.
 func (c *Computed) LayoutChildren(n *dom.Node) []*dom.Node {
 	if c != nil {
+		if p, ok := c.projected[n]; ok {
+			// The host's own pseudo-elements sit outside its shadow tree.
+			g := c.generated[n]
+			var before, after *dom.Node
+			if len(g) > 0 && g[0].Tag == "::before" && c.generatedOrigins[g[0]] == n {
+				before = g[0]
+			}
+			if k := len(g) - 1; k >= 0 && g[k].Tag == "::after" && c.generatedOrigins[g[k]] == n {
+				after = g[k]
+			}
+			if before == nil && after == nil {
+				return withoutComments(p)
+			}
+			out := make([]*dom.Node, 0, len(p)+2)
+			if before != nil {
+				out = append(out, before)
+			}
+			out = append(out, p...)
+			if after != nil {
+				out = append(out, after)
+			}
+			return withoutComments(out)
+		}
 		if g, ok := c.generated[n]; ok {
 			return withoutComments(g)
 		}
