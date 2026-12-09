@@ -52,6 +52,7 @@ func (stubSession) setEditableText(n *dom.Node, value string) {
 	}
 }
 func (stubSession) dispatchToggle(*dom.Node, bool)               {}
+func (stubSession) requestCloseDialog(*dom.Node) bool            { return false }
 func (stubSession) close()                                       {}
 func (stubSession) setOnJobDone(func())                          {}
 func (stubSession) setOnNavigate(func(string, bool, bool))       {}

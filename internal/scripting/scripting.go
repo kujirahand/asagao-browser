@@ -76,6 +76,7 @@ type sessionImpl interface {
 	setControlValue(n *dom.Node, value string, fireInput, fireChange bool)
 	setEditableText(n *dom.Node, value string)
 	dispatchToggle(n *dom.Node, wasOpen bool)
+	requestCloseDialog(n *dom.Node) bool
 	close()
 	setOnJobDone(f func())
 	setOnNavigate(f func(url string, replace, reload bool))
@@ -398,6 +399,14 @@ func IsFocusable(n *dom.Node) bool {
 // has already applied the change.
 func (s *Session) DispatchToggle(n *dom.Node, wasOpen bool) {
 	s.impl.dispatchToggle(n, wasOpen)
+}
+
+// RequestCloseDialog asks the open dialog n to close, as the Escape key
+// does: it fires a cancelable cancel event and, unless a listener
+// prevented it, closes the dialog (clearing its modal state and firing
+// close). It waits for the event and reports whether the dialog closed.
+func (s *Session) RequestCloseDialog(n *dom.Node) bool {
+	return s.impl.requestCloseDialog(n)
 }
 
 // Close stops the loop and discards all timers; a timer that has not yet

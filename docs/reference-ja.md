@@ -169,7 +169,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | `iframe` | ブロックレベルの埋め込み文書 | 下の「インラインフレーム」を参照。 |
 | `head`, `style`, `script`, `title`, `meta`, `link`, `noscript`, `template`, `object`, `embed` | 非表示（`display: none`） | 子要素を含めて一切描画されません。 |
 | `hidden` 属性のある任意の要素 | 非表示（`display: none`） | 作者 CSS で `display` を上書きできます。 |
-| `dialog` | `open` なしのときは非表示（`display: none`）、`open` ありのときはブロック | 作者 CSS の `display` で上書きできます。 |
+| `dialog` | `open` なしのときは非表示（`display: none`）、`open` ありのときはブロック。`showModal()` で開くと `fixed` で配置されてビューポートの中央に置かれ、背後に `::backdrop` が描かれます | 作者 CSS で `display` と、モーダル dialog の position・インセットを上書きできます。 |
 
 ### フレーム
 
@@ -296,11 +296,11 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 |---|---|
 | 動的擬似クラス（解釈はするが一致しない） | `:hover`, `:focus`, `:active`, `:visited`。セレクタ単体としては無効ですが、`:not()` の引数では、利用者操作の状態（`:hover`、`:focus`、`:focus-within`、`:focus-visible`、`:active`、`:visited`、`:target` など）は決して一致せず何も除外しないため、`.x:not(:focus)` はすべての `.x` に一致します |
 | その他の擬似クラス（一致しない） | `:link`, `:checked`, `:disabled`, `:target`, `:lang()`, `:host` など |
-| その他の擬似要素（解釈はするが描画しない） | `::placeholder`, `::backdrop`, `::marker` |
+| その他の擬似要素（解釈はするが描画しない） | `::placeholder`, `::marker` |
 
 未対応の構文を使うセレクタ、空の断片（`#`、`div#`、`a..b`）を含むセレクタ、不正な形（閉じていない `[`、先頭や末尾の結合子）のセレクタは**無効**となり、どの要素にもマッチしません。無効なセレクタはエラーにならず、カンマ区切りの他のセレクタやルールの残りは有効なままです。スタイルシートと `querySelector` は同じセレクタエンジンを使います（`querySelector` は擬似要素を拒否します）。
 
-GUI ビューアは `::selection` の `color` と `background-color` に対応します。
+GUI ビューアは `::selection` の `color` と `background-color` に対応します。`::backdrop` は `showModal()` で開いた dialog に対して描画され、`background` / `background-color` に対応します（既定は `rgba(0, 0, 0, 0.1)`）。それ以外のプロパティは無視します。
 `user-select: none` を指定すると、その要素と子孫のテキストが選択範囲から除外されます。
 子孫に `user-select: text` を指定すると、そのテキストを選択できます。
 
@@ -514,7 +514,7 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 | `i`, `em`, `cite`, `dfn`, `var`, `address` | `font-style: italic` |
 | `pre` | `font-family: monospace` |
 
-初期フォントサイズは 16px（12pt）です。`main`、`nav`、`aside`、`search`、`hgroup`、`dl`、`dt`、`dd`、`figure`、`figcaption`、`form`、`fieldset`、`legend` はブロックとして配置します。`dd` は左に 40px インデントし、`dl` と `figure` には既定の余白があります。`fieldset` は枠線付きで、最初の `legend` 子要素は上の枠線にまたがって配置されます（枠線は legend の文字の後ろで途切れ、残りの内容は legend の下から始まります。角丸の枠線では legend の後ろでも線は途切れません）。`details` と `summary` もブロックです。`details` の子のうち最初の `summary` 以外は、`open` 属性がなければ非表示になります（`summary` 子要素のない `details` には、既定ラベル（日本語ロケールでは「詳細」、それ以外は "Details"）を持つ `summary` が合成され、通常の `summary` と同じくクリックで開閉できます）。`summary` は左に 1em のパディングを持ち、そこに開閉マーカー（閉じているときは右向き、開いているときは下向きの矢印）が描かれます。ブラウザでは `summary` をクリックすると `open` が切り替わり `toggle` イベントが発火しますが、`summary` の中にある label やリンク、部品へのクリックはそちらが優先され、開閉しません。`label` は対応する部品を操作します。対象は `for` 属性で指定した要素（`for` 属性があれば、空でも内包した部品には切り替わりません）で、`for` が無ければ最初に内包した操作可能な要素です。`slot` は子要素をその場で描画し（Shadow DOM の投影は行いません）、`dialog` は `open` があるときだけ枠線付きのブロックとして表示されます。
+初期フォントサイズは 16px（12pt）です。`main`、`nav`、`aside`、`search`、`hgroup`、`dl`、`dt`、`dd`、`figure`、`figcaption`、`form`、`fieldset`、`legend` はブロックとして配置します。`dd` は左に 40px インデントし、`dl` と `figure` には既定の余白があります。`fieldset` は枠線付きで、最初の `legend` 子要素は上の枠線にまたがって配置されます（枠線は legend の文字の後ろで途切れ、残りの内容は legend の下から始まります。角丸の枠線では legend の後ろでも線は途切れません）。`details` と `summary` もブロックです。`details` の子のうち最初の `summary` 以外は、`open` 属性がなければ非表示になります（`summary` 子要素のない `details` には、既定ラベル（日本語ロケールでは「詳細」、それ以外は "Details"）を持つ `summary` が合成され、通常の `summary` と同じくクリックで開閉できます）。`summary` は左に 1em のパディングを持ち、そこに開閉マーカー（閉じているときは右向き、開いているときは下向きの矢印）が描かれます。ブラウザでは `summary` をクリックすると `open` が切り替わり `toggle` イベントが発火しますが、`summary` の中にある label やリンク、部品へのクリックはそちらが優先され、開閉しません。`label` は対応する部品を操作します。対象は `for` 属性で指定した要素（`for` 属性があれば、空でも内包した部品には切り替わりません）で、`for` が無ければ最初に内包した操作可能な要素です。`slot` は子要素をその場で描画し（Shadow DOM の投影は行いません）、`dialog` は `open` があるときだけ枠線付きのブロックとして表示されます。`showModal()` で開いた dialog は `fixed` で配置され、インセットはすべて `0`、マージンは `auto` になるため、ビューポートの中央に置かれ（作者 CSS でいずれも上書きできます）、フローの領域は取りません。背後にはビューポート全体を覆う `::backdrop` が描かれます。ブラウザでは Esc で最前面のモーダル dialog を閉じます（先に `cancel` イベントが発火し、`preventDefault()` すると開いたままになります）。
 
 ## 9. レイアウトの挙動
 

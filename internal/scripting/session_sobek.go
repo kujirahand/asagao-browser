@@ -1446,6 +1446,11 @@ func (s *sobekSession) dispatchEvent(typ string, n *dom.Node) (ran, prevented bo
 	return ran, prevented
 }
 
+// requestCloseDialog implements Session.RequestCloseDialog.
+func (s *sobekSession) requestCloseDialog(n *dom.Node) bool {
+	return s.requestCloseDialogHost(n)
+}
+
 // dispatchToggle queues a toggle event for a details or dialog whose
 // open state the host changed outside of script (a summary click).
 func (s *sobekSession) dispatchToggle(n *dom.Node, wasOpen bool) {

@@ -1276,6 +1276,11 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 					if st.dialogEscape() {
 						continue
 					}
+					// ビューア自身の alert 等が優先。その次にページの
+					// モーダル dialog を閉じる。
+					if st.closeTopModalDialog() {
+						continue
+					}
 					st.closeSelect()
 					st.clipboard.cancelRead()
 					st.toolbar.closeMenu()

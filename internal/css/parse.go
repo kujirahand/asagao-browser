@@ -309,7 +309,7 @@ func parseSheetState(s string, w *warn.Collector, env *Media, baseLine int, st *
 			switch {
 			case sel.pseudoElem == "", isGeneratedPseudo(sel.pseudoElem):
 				hasSupportedSelector = true
-			case w != nil && sel.pseudoElem != "selection":
+			case w != nil && sel.pseudoElem != "selection" && sel.pseudoElem != "backdrop":
 				w.Add("css-pseudo-element", sel.pseudoElem, "pseudo-element is parsed but not rendered: "+strings.TrimSpace(part))
 			}
 			r.sels = append(r.sels, sel)

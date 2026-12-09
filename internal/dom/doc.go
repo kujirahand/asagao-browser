@@ -37,6 +37,17 @@ type Node struct {
 	// FormSelected and FormChecked override the corresponding markup defaults.
 	FormSelected *bool
 	FormChecked  *bool
+	// DialogModal reports whether a <dialog> is currently open as a modal
+	// dialog (showModal()). Scripting maintains it; the cascade and layout
+	// read it to position the dialog in the viewport and draw its
+	// ::backdrop. It is false for a closed dialog and for one opened with
+	// show().
+	DialogModal bool
+	// DialogModalSeq orders modal dialogs by when they were opened with
+	// showModal(): a larger value was opened later and sits higher in
+	// the top layer. Scripting assigns it from a global counter; it is
+	// 0 for a dialog that is not modal.
+	DialogModalSeq int64
 }
 
 // IsText reports whether n is a text node.
