@@ -2,7 +2,6 @@ package text
 
 import (
 	"os"
-	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -692,43 +691,42 @@ func (s *FontSet) load(ref faceRef) *Face {
 	return faces[ref.idx]
 }
 
-// buildIndex scans the font directories and records the family name and
-// boldness of every face of every font file; each face of a collection is
-// indexed under its own family name. Within a family and weight, the most plain
-// face wins: an upright face beats an oblique/italic one, and a face whose
-// subfamily is exactly the weight ("regular"/"book", resp. "bold") beats
-// other weights that share the slot (e.g. a Black face is not bold-flagged
-// but must not become the family's regular face).
+// buildIndex loads the family index from the disk cache when possible
+// (see fontindex_cache.go), and otherwise scans the font directories and
+// records the family name and boldness of every face of every font file;
+// each face of a collection is indexed under its own family name. Within
+// a family and weight, the most plain face wins: an upright face beats an
+// oblique/italic one, and a face whose subfamily is exactly the weight
+// ("regular"/"book", resp. "bold") beats other weights that share the
+// slot (e.g. a Black face is not bold-flagged but must not become the
+// family's regular face).
 func (s *FontSet) buildIndex() {
-	s.index = map[string]*family{}
 	dirs := s.dirs
 	if len(dirs) == 0 {
 		dirs = DefaultFontDirs()
 	}
-	seen := map[string]bool{}
+	files, fingerprint := scanFontFiles(dirs)
+	if fontIndexCacheEnabled {
+		if idx, ok := loadFontIndexCache(fingerprint, files); ok {
+			s.index = idx
+			return
+		}
+	}
+	s.index = map[string]*family{}
 	regScore := map[string]int{}
 	boldScore := map[string]int{}
 	italicScore := map[string]int{}
 	boldItalicScore := map[string]int{}
-	for _, d := range dirs {
-		for _, p := range listFontFiles(d) {
-			if abs, err := filepath.Abs(p); err == nil {
-				p = abs
-			}
-			if seen[p] {
+	for _, p := range files {
+		faces, err := loadAllFaces(p)
+		if err != nil {
+			continue
+		}
+		for _, f := range faces {
+			if f.family == "" {
 				continue
 			}
-			seen[p] = true
-			faces, err := loadAllFaces(p)
-			if err != nil {
-				continue
-			}
-			for _, f := range faces {
-				if f.family == "" {
-					continue
-				}
-				s.indexFace(f, regScore, boldScore, italicScore, boldItalicScore)
-			}
+			s.indexFace(f, regScore, boldScore, italicScore, boldItalicScore)
 		}
 	}
 	// A family whose files are all italic/oblique would otherwise resolve
@@ -737,6 +735,9 @@ func (s *FontSet) buildIndex() {
 		if fam.regular.path == "" && fam.bold.path == "" {
 			fam.regular, fam.bold = fam.italic, fam.boldItalic
 		}
+	}
+	if fontIndexCacheEnabled {
+		saveFontIndexCache(fingerprint, s.index)
 	}
 }
 
