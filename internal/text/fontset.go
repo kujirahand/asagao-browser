@@ -19,6 +19,19 @@ var genericFamilies = map[string]bool{
 	"system-ui": true, "ui-serif": true, "ui-sans-serif": true, "ui-monospace": true, "ui-rounded": true,
 }
 
+// resolveKey identifies one cached family-list resolution: the family
+// names joined with NUL (a byte CSS family names cannot contain), plus
+// the requested style.
+type resolveKey struct {
+	families string
+	bold     bool
+	italic   bool
+}
+
+// maxResolveCache bounds the FaceFor resolution cache; it is cleared
+// when full, like the Measure cache in face.go.
+const maxResolveCache = 1024
+
 // FontSet resolves CSS font-family lists to faces, falling back to the base slots.
 type FontSet struct {
 	Regular, Bold, Italic, BoldItalic *Face
@@ -37,6 +50,11 @@ type FontSet struct {
 
 	mu    sync.Mutex
 	faces map[string]map[int]*Face // loaded faces by file and face number
+
+	// resolve caches FaceFor results (family list + style -> face) for
+	// resolutions that do not consult a document's @font-face faces.
+	resolveMu sync.Mutex
+	resolve   map[resolveKey]*Face
 
 	// OnUse, if set, is called once for each distinct (family, bold, italic, path)
 	// that FaceFor returns. family is the matched index family name, or ""
@@ -57,6 +75,12 @@ type FontSet struct {
 // SetGenericFamilies assigns installed font families to CSS generic families.
 // It must be called before the FontSet is used. Unavailable names are returned.
 func (s *FontSet) SetGenericFamilies(families map[string]string) []string {
+	// The generic mapping feeds resolution, so cached results computed
+	// under a previous mapping must not survive it.
+	s.resolveMu.Lock()
+	clear(s.resolve)
+	s.resolveMu.Unlock()
+
 	s.generic = make(map[string]string, len(families))
 	var missing []string
 	for generic, name := range families {
@@ -344,7 +368,37 @@ func (s *FontSet) FaceFor(families []string, bold, italic bool) *Face {
 // FaceForWith optionally resolves a requested family in the current
 // document before trying installed fonts. The callback, unlike FontSet,
 // is not shared by pages or documents.
+//
+// Resolutions without a document callback are cached by family list and
+// style (see resolveKey): layout resolves the same few lists for every
+// text run, and an uncached call repeats the lower-casing, the generic
+// checks and, for uninstalled families, the substitute pass. Results
+// obtained through a document callback are never cached, because they
+// belong to that document alone.
 func (s *FontSet) FaceForWith(families []string, bold, italic bool, documentFace func(string) *Face) *Face {
+	if documentFace != nil {
+		return s.faceForWith(families, bold, italic, documentFace)
+	}
+	key := resolveKey{families: strings.Join(families, "\x00"), bold: bold, italic: italic}
+	s.resolveMu.Lock()
+	f, ok := s.resolve[key]
+	s.resolveMu.Unlock()
+	if ok {
+		return f
+	}
+	f = s.faceForWith(families, bold, italic, nil)
+	s.resolveMu.Lock()
+	if s.resolve == nil {
+		s.resolve = make(map[resolveKey]*Face)
+	} else if len(s.resolve) >= maxResolveCache {
+		clear(s.resolve)
+	}
+	s.resolve[key] = f
+	s.resolveMu.Unlock()
+	return f
+}
+
+func (s *FontSet) faceForWith(families []string, bold, italic bool, documentFace func(string) *Face) *Face {
 	if len(families) == 0 && s.generic["default"] != "" {
 		documentFace = nil // a configured default names an installed font
 		families = []string{s.generic["default"]}
