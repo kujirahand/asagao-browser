@@ -119,7 +119,7 @@ var supported = func() map[string]valueCheck {
 				return true
 			}
 			l, ok := ParseLength(v)
-			return ok && l.Unit != UnitNone && l.Value >= 0
+			return ok && (l.Unit != UnitNone || l.Value == 0) && l.Value >= 0
 		},
 		"font-weight": func(v string) bool {
 			if oneOf("normal", "bold", "bolder", "lighter")(v) {

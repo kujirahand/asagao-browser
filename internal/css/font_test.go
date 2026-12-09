@@ -61,6 +61,19 @@ func TestFontShorthandRelativeSize(t *testing.T) {
 	}
 }
 
+func TestFontSizeUnitlessZero(t *testing.T) {
+	// A unitless 0 is a valid length: it overrides the inherited size.
+	s := fontStyleOf(t, `<div style="font-size: 20px"><p style="font-size: 0">x</p></div>`, "p")
+	if s.FontSize.Value != 0 {
+		t.Errorf("font-size: 0 -> %v pt, want 0", s.FontSize.Value)
+	}
+	// A unitless non-zero number is invalid and leaves the inherited size.
+	s = fontStyleOf(t, `<div style="font-size: 20px"><p style="font-size: 12">x</p></div>`, "p")
+	if !fnear(s.FontSize.Value, 15) {
+		t.Errorf("font-size: 12 -> %v pt, want inherited 15", s.FontSize.Value)
+	}
+}
+
 func TestFontShorthandKeywordSize(t *testing.T) {
 	s := fontStyleOf(t, `<p style="font: small-caps medium/1.2 serif">x</p>`, "p")
 	if !fnear(s.FontSize.Value, 12) || !fnear(s.LineHeight, 1.2) {
