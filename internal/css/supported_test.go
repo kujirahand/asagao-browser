@@ -118,6 +118,8 @@ func TestSupportedSamples(t *testing.T) {
 			sample = "avoid"
 		case prop == "flex-direction":
 			sample = "row"
+		case prop == "grid-auto-flow":
+			sample = "column"
 		case prop == "flex-wrap":
 			sample = "nowrap"
 		case prop == "justify-content":

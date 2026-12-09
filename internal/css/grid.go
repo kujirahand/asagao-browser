@@ -37,6 +37,40 @@ func parseGridColumns(v string) (GridColumns, bool) {
 	return GridColumns{Repeat: mode, Min: length}, true
 }
 
+// parseGridAutoFlow parses grid-auto-flow ([row | column] || dense) and
+// returns it normalised to "row", "row dense", "column" or "column dense".
+// A missing direction means row, as in the CSS grammar.
+func parseGridAutoFlow(v string) (string, bool) {
+	fields := strings.Fields(strings.ToLower(v))
+	if len(fields) == 0 || len(fields) > 2 {
+		return "", false
+	}
+	dir, dense := "", false
+	for _, f := range fields {
+		switch f {
+		case "row", "column":
+			if dir != "" {
+				return "", false
+			}
+			dir = f
+		case "dense":
+			if dense {
+				return "", false
+			}
+			dense = true
+		default:
+			return "", false
+		}
+	}
+	if dir == "" {
+		dir = "row"
+	}
+	if dense {
+		return dir + " dense", true
+	}
+	return dir, true
+}
+
 // GridLine is a parsed grid-column or grid-row value. Start and End
 // are 1-based line numbers (negative counts back from the far edge
 // of the explicit grid); 0 means that side is automatic. Span is the

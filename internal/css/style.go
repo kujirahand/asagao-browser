@@ -124,6 +124,9 @@ type Style struct {
 	BorderColor [4]Color
 	BorderStyle [4]string // "none", "solid", "dashed", "dotted" or "double"
 	Width       *Length   // nil means auto
+	// WidthKeyword is "max-content", "min-content" or "fit-content" when
+	// width is an intrinsic sizing keyword (Width is then nil); "" otherwise.
+	WidthKeyword string
 	// MinWidth and MaxWidth constrain the used width; nil means auto
 	// (min-width) or none (max-width). Not inherited.
 	MinWidth *Length
@@ -148,6 +151,7 @@ type Style struct {
 	GridArea         string
 	GridColumn       GridLine // grid-column placement of a grid item
 	GridRow          GridLine // grid-row placement of a grid item
+	GridAutoFlow     string   // "" (row), "row dense", "column" or "column dense"
 	FlexDirection    string   // row, row-reverse, column or column-reverse
 	FlexWrap         string   // nowrap, wrap or wrap-reverse
 	JustifyContent   string   // flex-start, flex-end, center, space-between, space-around or space-evenly
@@ -650,6 +654,10 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		if line, ok := ParseGridLine(lv); ok {
 			s.GridRow = line
 		}
+	case "grid-auto-flow":
+		if flow, ok := parseGridAutoFlow(lv); ok {
+			s.GridAutoFlow = flow
+		}
 	case "grid-template-columns":
 		if columns, ok := parseGridColumns(lv); ok {
 			s.GridColumns = columns
@@ -834,10 +842,17 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 			s.Padding = b
 		}
 	case "width":
-		if lv == "auto" {
+		if lv == "max-content" || lv == "min-content" || lv == "fit-content" {
+			// Intrinsic sizing keywords: layout sizes the box from its
+			// content widths instead of filling the containing block.
 			s.Width = nil
+			s.WidthKeyword = lv
+		} else if lv == "auto" {
+			s.Width = nil
+			s.WidthKeyword = ""
 		} else if l, ok := ParseLength(val); ok && !l.DefinitelyNegative() {
 			s.Width = &l
+			s.WidthKeyword = ""
 		}
 	case "min-width":
 		if lv == "auto" {
@@ -1292,6 +1307,8 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.GridColumn = src.GridColumn
 	case "grid-row":
 		s.GridRow = src.GridRow
+	case "grid-auto-flow":
+		s.GridAutoFlow = src.GridAutoFlow
 	case "clip":
 		s.EmptyClip = src.EmptyClip
 	case "clip-path":
@@ -1354,7 +1371,7 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 	case "vertical-align":
 		s.VerticalAlign, s.VerticalAlignLen = src.VerticalAlign, src.VerticalAlignLen
 	case "width":
-		s.Width = src.Width
+		s.Width, s.WidthKeyword = src.Width, src.WidthKeyword
 	case "min-width":
 		s.MinWidth = src.MinWidth
 	case "max-width":

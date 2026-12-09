@@ -692,6 +692,21 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 		contentW = *widthOverride
 	} else if w, ok := l.cssWidth(st, bm, cw); ok {
 		contentW = w
+	} else if st.WidthKeyword != "" {
+		// An intrinsic width keyword sizes the box from its content
+		// instead of filling the containing block (Issue #438: GitHub's
+		// marquee list is width: max-content inside an overflow: hidden
+		// wrapper and must stay one wide band).
+		mn, mx := l.contentWidths(n, st, cw)
+		avail := cw - bm.m[css.Left] - bm.m[css.Right] - bm.hExtra()
+		w := mx
+		switch st.WidthKeyword {
+		case "min-content":
+			w = mn
+		case "fit-content":
+			w = min(max(mn, avail), mx)
+		}
+		contentW = l.clampWidth(st, w, bm, cw)
 	} else {
 		contentW = l.clampWidth(st, cw-bm.m[css.Left]-bm.m[css.Right]-bm.hExtra(), bm, cw)
 	}

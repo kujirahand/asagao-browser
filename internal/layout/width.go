@@ -1,6 +1,9 @@
 package layout
 
-import "github.com/kujirahand/asagao-browser/internal/css"
+import (
+	"github.com/kujirahand/asagao-browser/internal/css"
+	"github.com/kujirahand/asagao-browser/internal/dom"
+)
 
 // resolveBoxWidth resolves a width-like length (width, min-width,
 // max-width) to a content-box width: with box-sizing: border-box the
@@ -53,6 +56,29 @@ func (l *layouter) cssWidth(st *css.Style, bm boxm, cw float64) (float64, bool) 
 		return 0, false
 	}
 	return l.clampWidth(st, l.resolveBoxWidth(st, st.Width, bm, cw), bm, cw), true
+}
+
+// itemContentWidth returns the content-box width an item's own width
+// property gives it: a length via cssWidth, or an intrinsic keyword
+// (max-content / min-content / fit-content) resolved against the
+// item's content. ok is false for width: auto.
+func (l *layouter) itemContentWidth(n *dom.Node, st *css.Style, bm boxm, cw float64) (float64, bool) {
+	if w, ok := l.cssWidth(st, bm, cw); ok {
+		return w, true
+	}
+	if st.WidthKeyword == "" || n == nil {
+		return 0, false
+	}
+	mn, mx := l.contentWidths(n, st, cw)
+	w := mx
+	switch st.WidthKeyword {
+	case "min-content":
+		w = mn
+	case "fit-content":
+		avail := cw - bm.m[css.Left] - bm.m[css.Right] - bm.hExtra()
+		w = min(max(mn, avail), mx)
+	}
+	return l.clampWidth(st, w, bm, cw), true
 }
 
 // clampWidth applies max-width and then min-width to a content-box
