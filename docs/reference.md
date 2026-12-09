@@ -384,7 +384,7 @@ A color component may be a `calc()`, `min()`, `max()` or `clamp()` expression th
 
 Alpha applies wherever a color is accepted (`color`, `background-color`, `border-color`, and the shorthands that take a color). It is composited over what has already been painted, in both PDF and PNG. An opaque color is painted the same way as a color written without an alpha.
 
-Not supported: `transparent` as a color value (`transparent` still clears `background-color`). The default text color is black (the initial `color`).
+`transparent` is a color value, the same as `rgba(0, 0, 0, 0)` (so `border: 1px solid transparent` draws nothing). As `background-color` it clears the color, as before. As a gradient stop color it is still rejected (see `background-image`). The default text color is black (the initial `color`).
 
 ## 7. Supported CSS properties
 

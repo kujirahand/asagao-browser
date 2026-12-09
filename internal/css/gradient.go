@@ -385,6 +385,11 @@ func parseGradientStopKind(s string, conic bool) (GradientStop, bool) {
 	if len(ts) < 1 || len(ts) > 2 {
 		return GradientStop{}, false
 	}
+	// The transparent keyword stays rejected as a stop color: stops are
+	// interpolated non-premultiplied, so it would fade through black.
+	if strings.EqualFold(ts[0], "transparent") {
+		return GradientStop{}, false
+	}
 	c, ok := ParseColor(ts[0])
 	if !ok {
 		return GradientStop{}, false
