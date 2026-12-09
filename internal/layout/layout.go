@@ -478,10 +478,9 @@ func isBlockLevel(display string) bool {
 }
 
 // isFlexDisplay reports whether display makes the element a flex
-// container. inline-flex is laid out as a block-level container for now;
-// the engine has no atomic inline boxes (no inline-block either). In normal
-// flow flow() gives it a shrink-to-fit width instead of filling the
-// containing block (Issue #602).
+// container. In normal flow inline-flex is laid out as an atomic inline box
+// (Issue #609) and keeps its internal flex layout; a block-level flex
+// container is laid out as before.
 func isFlexDisplay(display string) bool {
 	return display == "flex" || display == "inline-flex"
 }
@@ -1160,21 +1159,12 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) (end float
 			y = l.clearBlock(cs, y)
 			run = append(run, c)
 			flushRun()
-		case cs.Display == "inline-flex" && cs.Width == nil:
-			// There are no atomic inline boxes, so an inline-flex
-			// container in normal flow is still laid out as a block
-			// (keeping its flex layout), but with a shrink-to-fit
-			// width: max-content capped by the available width and
-			// clamped by min/max-width. Filling the containing block
-			// would stretch it (Issue #602). An explicit width takes
-			// the ordinary block path below.
-			flushRun()
-			y = l.clearBlock(cs, y)
-			bm := l.boxMetrics(cs, cw)
-			avail := max(cw-bm.m[css.Left]-bm.m[css.Right]-bm.hExtra(), 0)
-			mn, mx := l.contentWidths(c, cs, avail)
-			w := l.clampWidth(cs, max(min(max(mn, min(mx, avail)), avail), 0), bm, cw)
-			y = l.blockW(c, cs, x, y, cw, &w)
+		case cs.Display == "inline-flex":
+			// An inline-flex container takes part in the line as an
+			// atomic inline box (Issue #609); its flex layout is kept
+			// inside the box. An explicit width is honoured by the
+			// atomic box itself.
+			run = append(run, c)
 		case isBlockLevel(cs.Display):
 			flushRun()
 			y = l.clearBlock(cs, y)

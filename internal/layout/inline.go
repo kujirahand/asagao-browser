@@ -274,7 +274,8 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, bgGrad *css
 		return // out of flow: extractInlineAbsolutes defers it to its
 		// containing block; it takes no space in the line
 	}
-	if !isBlockLevel(st.Display) {
+	inlineLevel := !isBlockLevel(st.Display) || st.Display == "inline-flex"
+	if inlineLevel {
 		anchor := n.Attr["id"]
 		if anchor == "" && n.Tag == "a" {
 			anchor = n.Attr["name"]
@@ -290,8 +291,8 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, bgGrad *css
 		href = n.Attr["href"]
 		linkNode = n
 	}
-	if !isBlockLevel(st.Display) {
-		d, va := l.verticalAlign(st, pst)
+	if inlineLevel {
+		d, va :=l.verticalAlign(st, pst)
 		shift += d
 		if va != "" {
 			valign = va
@@ -352,6 +353,10 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, bgGrad *css
 		return
 	}
 	if inlineBlockAtomic(n, st, l.styles) {
+		*out = append(*out, seg{kind: segBox, node: n, st: st, bg: bg, bgGrad: bgGrad, bgSt: bgSt, bgNode: bgNode, href: href, linkNode: linkNode, id: id, src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs})
+		return
+	}
+	if st.Display == "inline-flex" {
 		*out = append(*out, seg{kind: segBox, node: n, st: st, bg: bg, bgGrad: bgGrad, bgSt: bgSt, bgNode: bgNode, href: href, linkNode: linkNode, id: id, src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs})
 		return
 	}

@@ -152,3 +152,83 @@ func TestAtomicInlineBlockBoxModel(t *testing.T) {
 		t.Errorf("wrap height = %v, want at least %v", w.Height, c.Height)
 	}
 }
+
+// Inline-flex list items (the tabelog pattern) flow along the line instead
+// of stacking one per row (Issue #609).
+func TestAtomicInlineFlexListItemsFlow(t *testing.T) {
+	item := func(id string) string {
+		return `<li id="` + id + `" style="display:inline-flex;margin:9pt 9pt 0 0;border:0.75pt solid #000;font-size:9pt">` +
+			`<a href="#" style="padding:5.25pt 10.5pt">ラーメン店</a></li>`
+	}
+	g := tableBoxes(t, `<body style="margin:0"><ul id="u" style="width:450pt;margin:0;padding:0;list-style:none">`+
+		item("i1")+item("i2")+item("i3")+item("i4")+item("i5")+item("i6")+`</ul></body>`)
+	i1, i2, i3 := g["i1"], g["i2"], g["i3"]
+	boxNear(t, "i2.Y", i2.Y, i1.Y)
+	boxNear(t, "i3.Y", i3.Y, i1.Y)
+	if !(i1.X < i2.X && i2.X < i3.X) {
+		t.Errorf("X not increasing: %v %v %v", i1.X, i2.X, i3.X)
+	}
+	// Stacked, the six items would take six rows of i1's height plus margin.
+	rows := i1.Height + 9
+	if h := g["u"].Height; h <= 0 || h >= 3*rows {
+		t.Errorf("ul height = %v, want under 3 rows (%v); 6 stacked rows would be %v", h, 3*rows, 6*rows)
+	}
+}
+
+// Text-only inline-flex boxes sit on one line.
+func TestAtomicInlineFlexTextOnlySideBySide(t *testing.T) {
+	g := tableBoxes(t, `<body style="margin:0"><div style="width:450pt;font-size:10pt">`+
+		`<span id="a" style="display:inline-flex">日本語</span>`+
+		`<span id="b" style="display:inline-flex">日本語</span>`+
+		`<span id="c" style="display:inline-flex">日本語</span></div></body>`)
+	a, b, c := g["a"], g["b"], g["c"]
+	boxNear(t, "b.Y", b.Y, a.Y)
+	boxNear(t, "c.Y", c.Y, a.Y)
+	if !(a.X < b.X && b.X < c.X) {
+		t.Errorf("X not increasing: %v %v %v", a.X, b.X, c.X)
+	}
+}
+
+// An explicit height gives the inline-flex box exactly that border-box height.
+func TestAtomicInlineFlexExplicitHeight(t *testing.T) {
+	g := tableBoxes(t, `<body style="margin:0"><div style="width:450pt;font-size:10pt">`+
+		`<span id="f" style="display:inline-flex;height:40pt">日本語</span></div></body>`)
+	boxNear(t, "f.Height", g["f"].Height, 40)
+}
+
+// An inline-flex in the middle of a text line stays on that line: its Y range
+// lies within the wrapper, which keeps a single row of height.
+func TestAtomicInlineFlexInTextLine(t *testing.T) {
+	g := tableBoxes(t, `<body style="margin:0"><div id="w" style="width:450pt;font-size:10pt">`+
+		`before <span id="f" style="display:inline-flex">日本語</span> after</div></body>`)
+	w, f := g["w"], g["f"]
+	if f.Y < w.Y-0.01 || f.Y+f.Height > w.Y+w.Height+0.01 {
+		t.Errorf("inline-flex y range [%v, %v] outside the line [%v, %v]", f.Y, f.Y+f.Height, w.Y, w.Y+w.Height)
+	}
+	if f.X <= w.X {
+		t.Errorf("f.X = %v, want after the leading text (> %v)", f.X, w.X)
+	}
+	if w.Height >= 2*f.Height {
+		t.Errorf("wrapper height = %v, want a single line around box height %v", w.Height, f.Height)
+	}
+}
+
+// vertical-align:top on an inline-flex aligns its top to the line top, while
+// the baseline one next to a 100pt-tall atomic box sits well below it. If the
+// inline-flex were not resolved as an inline-level box, the top box would not
+// land on the line top.
+func TestAtomicInlineFlexVerticalAlignTop(t *testing.T) {
+	g := tableBoxes(t, `<body style="margin:0"><div id="w" style="width:450pt;font-size:10pt">`+
+		`<span id="big" style="display:inline-block;width:50pt"><div style="height:100pt"></div></span>`+
+		`<span id="t" style="display:inline-flex;height:30pt;vertical-align:top">日本語</span>`+
+		`<span id="b" style="display:inline-flex;height:30pt">日本語</span></div></body>`)
+	w, top, base := g["w"], g["t"], g["b"]
+	if top.Y < w.Y-1 || top.Y > w.Y+1 {
+		t.Errorf("vertical-align:top Y = %v, want the line top %v (within 1pt)", top.Y, w.Y)
+	}
+	boxNear(t, "t.Height", top.Height, 30)
+	boxNear(t, "b.Height", base.Height, 30)
+	if base.Y < w.Y+5 {
+		t.Errorf("baseline inline-flex Y = %v, want well below the line top %v", base.Y, w.Y)
+	}
+}
