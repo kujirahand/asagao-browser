@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // A disk cache for the font family index (Issue #627, item 4).
@@ -24,8 +25,18 @@ import (
 // (no cache directory, corrupt file, fingerprint mismatch) is a
 // silent miss and falls back to the full scan, and saving is
 // best-effort.
+//
+// Version 2 stores each family's candidate faces (see family.cands)
+// alongside the chosen slots, so an index served from the cache is
+// identical to a fresh scan, including the fallback that drops a face
+// that turns out not to load (Issue #635). Version 1 files, which lack
+// the candidates, are treated as a miss and rebuilt.
 
-const fontIndexCacheVersion = 1
+// Bump this version whenever the rules that decide what scanFaces
+// accepts or how a face is named change: the fingerprint covers only
+// file metadata, so a cached index built by older scanning rules would
+// otherwise keep being served.
+const fontIndexCacheVersion = 2
 
 type fontIndexDisk struct {
 	Version     int                            `json:"version"`
@@ -34,10 +45,21 @@ type fontIndexDisk struct {
 }
 
 type fontIndexDiskFamily struct {
-	Regular    fontIndexDiskRef `json:"regular"`
-	Bold       fontIndexDiskRef `json:"bold"`
-	Italic     fontIndexDiskRef `json:"italic"`
-	BoldItalic fontIndexDiskRef `json:"boldItalic"`
+	Regular    fontIndexDiskRef    `json:"regular"`
+	Bold       fontIndexDiskRef    `json:"bold"`
+	Italic     fontIndexDiskRef    `json:"italic"`
+	BoldItalic fontIndexDiskRef    `json:"boldItalic"`
+	Cands      []fontIndexDiskCand `json:"cands"`
+}
+
+// fontIndexDiskCand is one candidate face of a family, as scanFaces
+// reported it (see faceInfo).
+type fontIndexDiskCand struct {
+	Path      string `json:"path"`
+	Idx       int    `json:"idx"`
+	Family    string `json:"family"`
+	Subfamily string `json:"subfamily"`
+	Bold      bool   `json:"bold"`
 }
 
 type fontIndexDiskRef struct {
@@ -124,21 +146,43 @@ func loadFontIndexCache(fingerprint string, files []string) (map[string]*family,
 	validRef := func(r fontIndexDiskRef) bool {
 		return r.Idx >= 0 && (r.Path == "" || known[r.Path])
 	}
-	for _, fam := range disk.Families {
+	for name, fam := range disk.Families {
 		if !validRef(fam.Regular) || !validRef(fam.Bold) ||
 			!validRef(fam.Italic) || !validRef(fam.BoldItalic) {
 			return nil, false
+		}
+		candRefs := make(map[fontIndexDiskRef]bool, len(fam.Cands))
+		for _, c := range fam.Cands {
+			if !validRef(fontIndexDiskRef{Path: c.Path, Idx: c.Idx}) ||
+				c.Family == "" || strings.ToLower(c.Family) != name {
+				return nil, false
+			}
+			candRefs[fontIndexDiskRef{Path: c.Path, Idx: c.Idx}] = true
+		}
+		// The chosen slots come from the candidates; a slot that names
+		// no candidate cannot come from a real scan.
+		for _, r := range []fontIndexDiskRef{fam.Regular, fam.Bold, fam.Italic, fam.BoldItalic} {
+			if r.Path != "" && len(candRefs) > 0 && !candRefs[r] {
+				return nil, false
+			}
 		}
 	}
 
 	index := make(map[string]*family, len(disk.Families))
 	for name, diskFamily := range disk.Families {
-		index[name] = &family{
+		fam := &family{
 			regular:    faceRef{path: diskFamily.Regular.Path, idx: diskFamily.Regular.Idx},
 			bold:       faceRef{path: diskFamily.Bold.Path, idx: diskFamily.Bold.Idx},
 			italic:     faceRef{path: diskFamily.Italic.Path, idx: diskFamily.Italic.Idx},
 			boldItalic: faceRef{path: diskFamily.BoldItalic.Path, idx: diskFamily.BoldItalic.Idx},
 		}
+		for _, c := range diskFamily.Cands {
+			fam.cands = append(fam.cands, faceInfo{
+				path: c.Path, index: c.Idx, family: c.Family,
+				subfamily: c.Subfamily, bold: c.Bold,
+			})
+		}
+		index[name] = fam
 	}
 	return index, true
 }
@@ -155,12 +199,19 @@ func saveFontIndexCache(fingerprint string, index map[string]*family) {
 		Families:    make(map[string]fontIndexDiskFamily, len(index)),
 	}
 	for name, fam := range index {
-		disk.Families[name] = fontIndexDiskFamily{
+		diskFamily := fontIndexDiskFamily{
 			Regular:    fontIndexDiskRef{Path: fam.regular.path, Idx: fam.regular.idx},
 			Bold:       fontIndexDiskRef{Path: fam.bold.path, Idx: fam.bold.idx},
 			Italic:     fontIndexDiskRef{Path: fam.italic.path, Idx: fam.italic.idx},
 			BoldItalic: fontIndexDiskRef{Path: fam.boldItalic.path, Idx: fam.boldItalic.idx},
 		}
+		for _, c := range fam.cands {
+			diskFamily.Cands = append(diskFamily.Cands, fontIndexDiskCand{
+				Path: c.path, Idx: c.index, Family: c.family,
+				Subfamily: c.subfamily, Bold: c.bold,
+			})
+		}
+		disk.Families[name] = diskFamily
 	}
 
 	data, err := json.Marshal(disk)
