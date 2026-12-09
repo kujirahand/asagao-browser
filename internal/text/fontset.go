@@ -374,7 +374,61 @@ func (s *FontSet) FaceForWith(families []string, bold, italic bool, documentFace
 			}
 		}
 	}
+	// Second pass: no requested family is installed, so try the substitutes
+	// of well-known Latin families. Reported under the requested name.
+	for _, name := range families {
+		// CSS parsing already unquotes family names, but direct callers may
+		// pass them quoted; strip surrounding quotes as well as whitespace.
+		key := strings.ToLower(strings.Trim(strings.TrimSpace(name), `"'`))
+		if key == "" || genericFamilies[key] {
+			continue
+		}
+		for _, cand := range familyAliases[key] {
+			if fam := s.lookup(cand); fam != nil {
+				if f := s.load(fam.path(bold, italic)); f != nil {
+					return s.report(key, bold, italic, f)
+				}
+			}
+		}
+	}
 	return s.report("", bold, italic, s.BaseFace(bold, italic))
+}
+
+var (
+	aliasSans  = []string{"liberation sans", "dejavu sans", "noto sans"}
+	aliasSerif = []string{"liberation serif", "dejavu serif", "noto serif"}
+	aliasMono1 = []string{"liberation mono", "dejavu sans mono", "noto sans mono"}
+	aliasMono2 = []string{"dejavu sans mono", "liberation mono", "noto sans mono"}
+)
+
+// familyAliases maps lower-cased names of well-known Latin font families to
+// substitute family index keys, in preference order. Substitutions apply only
+// when none of the requested families is installed (an installed family
+// anywhere in the list always wins). They mirror the substitution that
+// fontconfig and browsers perform on Linux, so that e.g. "Arial" or "Verdana"
+// lays out with metric-compatible Liberation Sans instead of the base face.
+// The first installed candidate wins. CJK family names are deliberately absent.
+var familyAliases = buildFamilyAliases()
+
+func buildFamilyAliases() map[string][]string {
+	m := map[string][]string{}
+	add := func(cands []string, names ...string) {
+		for _, n := range names {
+			m[n] = cands
+		}
+	}
+	add(aliasSans, "verdana", "geneva", "tahoma", "arial", "helvetica", "helvetica neue",
+		"arial narrow", "arimo", "segoe ui", "roboto", "open sans", "source sans 3",
+		"source sans pro", "source sans", "lato", "inter", "ubuntu", "fira sans",
+		"trebuchet ms", "lucida grande", "lucida sans unicode", "lucida sans", "calibri",
+		"candara", "corbel", "comic sans ms", "comic sans", "comic neue")
+	add(aliasSerif, "times new roman", "times", "georgia", "cambria", "charter",
+		"palatino linotype", "book antiqua", "constantia", "tinos", "gelasio")
+	add(aliasMono1, "courier new", "courier", "cousine")
+	add(aliasMono2, "source code pro", "menlo", "consolas", "monaco", "roboto mono",
+		"ubuntu mono", "fira code", "fira mono", "jetbrains mono", "hack", "sf mono",
+		"andale mono", "lucida console")
+	return m
 }
 
 type monoLocaleClass int
