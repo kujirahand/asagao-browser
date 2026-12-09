@@ -1572,19 +1572,24 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 	// or a run of real text ends the line. A flex or table-row container
 	// sums every child already and ignores float, so it skips this.
 	var fRowMin, fRowMax float64
-	fRow := false
+	fRow, fLeft, fRight := false, false, false
 	flushFloatRow := func() {
 		if fRow {
 			add(fRowMin, fRowMax)
 		}
-		fRowMin, fRowMax, fRow = 0, 0, false
+		fRowMin, fRowMax, fRow, fLeft, fRight = 0, 0, false, false, false
 	}
-	addFloat := func(a, b float64) {
+	addFloat := func(a, b float64, side string) {
 		if sum {
 			add(a, b)
 			return
 		}
 		fRowMin, fRowMax, fRow = max(fRowMin, a), fRowMax+b, true
+		if side == "left" {
+			fLeft = true
+		} else {
+			fRight = true
+		}
 	}
 	runFlush := func() {
 		if len(run) == 0 {
@@ -1619,7 +1624,9 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 			continue
 		}
 		floated := isFloated(c, cs)
-		if floated && !sum && cs.Clear != "" && cs.Clear != "none" {
+		// clear only reaches the floats on its own side.
+		if floated && !sum && (cs.Clear == "both" && fRow ||
+			cs.Clear == "left" && fLeft || cs.Clear == "right" && fRight) {
 			flushFloatRow()
 		}
 		if floated && (c.Tag == "img" || c.Tag == "canvas" || c.Tag == "svg") {
@@ -1627,7 +1634,7 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 			if img := l.nodeImageBox(cs, c, c.Attr["src"], cw); img != nil {
 				bm := l.boxMetrics(cs, cw)
 				w := img.w + bm.m[css.Left] + bm.m[css.Right]
-				addFloat(w, w)
+				addFloat(w, w, cs.Float)
 			}
 			continue
 		}
@@ -1661,7 +1668,7 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 		}
 		e := bm.hExtra() + bm.m[css.Left] + bm.m[css.Right]
 		if floated {
-			addFloat(a+e, b+e)
+			addFloat(a+e, b+e, cs.Float)
 		} else {
 			add(a+e, b+e)
 		}

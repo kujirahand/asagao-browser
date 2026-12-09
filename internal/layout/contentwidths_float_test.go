@@ -88,3 +88,60 @@ func TestContentWidthsFloatRight(t *testing.T) {
 		floatUL+floatItems(4, "right", "50pt", "")+`</ul></div></body>`)
 	boxNear(t, "ib.Width (4 right floats of 50pt)", g["ib"].Width, 200)
 }
+
+// clear:left only reaches left floats: a cleared float after right floats
+// stays on the same line.
+func TestContentWidthsFloatClearLeftIgnoresRightFloats(t *testing.T) {
+	g := tableBoxes(t, `<body style="margin:0"><div id="ib" style="display:inline-block">`+
+		floatUL+floatItems(2, "right", "50pt", "")+floatItems(1, "right", "50pt", "clear:left")+`</ul></div></body>`)
+	boxNear(t, "ib.Width (right floats, clear:left)", g["ib"].Width, 150)
+}
+
+// clear:right reaches right floats and starts a new line.
+func TestContentWidthsFloatClearRightBreaksRightFloats(t *testing.T) {
+	g := tableBoxes(t, `<body style="margin:0"><div id="ib" style="display:inline-block">`+
+		floatUL+floatItems(2, "right", "50pt", "")+floatItems(1, "right", "50pt", "clear:right")+`</ul></div></body>`)
+	boxNear(t, "ib.Width (right floats, clear:right)", g["ib"].Width, 100)
+}
+
+// clear:right does not reach left floats.
+func TestContentWidthsFloatClearRightIgnoresLeftFloats(t *testing.T) {
+	g := tableBoxes(t, `<body style="margin:0"><div id="ib" style="display:inline-block">`+
+		floatUL+floatItems(2, "left", "50pt", "")+floatItems(1, "left", "50pt", "clear:right")+`</ul></div></body>`)
+	boxNear(t, "ib.Width (left floats, clear:right)", g["ib"].Width, 150)
+}
+
+// clear:both breaks the line whatever the side.
+func TestContentWidthsFloatClearBothBreaksRow(t *testing.T) {
+	g := tableBoxes(t, `<body style="margin:0"><div id="ib" style="display:inline-block">`+
+		floatUL+floatItems(2, "right", "50pt", "")+floatItems(1, "right", "50pt", "clear:both")+`</ul></div></body>`)
+	boxNear(t, "ib.Width (right floats, clear:both)", g["ib"].Width, 100)
+}
+
+// A run of real text between floats ends the float line.
+func TestContentWidthsFloatTextBreaksRow(t *testing.T) {
+	g := tableBoxes(t, `<body style="margin:0"><div id="ib" style="display:inline-block"><div>`+
+		floatItems(1, "left", "50pt", "")+`x`+floatItems(1, "left", "50pt", "")+`</div></div></body>`)
+	boxNear(t, "ib.Width (float, text, float)", g["ib"].Width, 50)
+}
+
+// A table-row container sums every child, so floats inside it are added
+// one by one rather than grouped into a float line.
+func TestContentWidthsFloatTableRowItemsNotGrouped(t *testing.T) {
+	g := tableBoxes(t, `<body style="margin:0"><table style="width:10pt;border-spacing:0">`+
+		`<tr><td id="c" style="padding:0"><div style="display:table-row">`+
+		`<div style="float:left;width:30pt;height:10pt">x</div>`+
+		`<div style="float:left;width:50pt;height:10pt">x</div>`+
+		`</div></td></tr></table></body>`)
+	boxNear(t, "c.Width (sum of table-row children)", g["c"].Width, 80)
+}
+
+// Floated replaced elements (inline svg with width/height attributes)
+// sum along a float line too.
+func TestContentWidthsFloatSVGRowSums(t *testing.T) {
+	svg := `<svg style="float:left" width="40" height="10" viewBox="0 0 40 10"><rect width="40" height="10"/></svg>`
+	g := tableBoxes(t, `<body style="margin:0"><div id="ib" style="display:inline-block"><div>`+
+		svg+svg+svg+`</div></div></body>`)
+	// Each svg is 40 CSS px = 30pt.
+	boxNear(t, "ib.Width (3 floated svgs)", g["ib"].Width, 90)
+}
