@@ -688,6 +688,11 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	// they flow (Issue #390).
 	ownH, ownOK := l.resolveHeightPct(st, bm, heightOverride, parentH, parentOK)
 	l.pushCbDef(ownH, ownOK)
+	// A percentage height that cannot resolve against an indefinite
+	// containing block behaves as auto (CSS Sizing 3), so the
+	// aspect-ratio transfers below apply to it as they do to an
+	// unspecified height.
+	heightAuto := st.Height == nil || !ownOK
 	var contentW float64
 	if widthOverride != nil {
 		contentW = *widthOverride
@@ -720,7 +725,7 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 		contentW = l.clampWidth(st, cw-bm.m[css.Left]-bm.m[css.Right]-bm.hExtra(), bm, cw)
 	}
 	contentW = max(contentW, 0)
-	if st.Height == nil && heightOverride == nil && !ownOK {
+	if heightAuto && heightOverride == nil && !ownOK {
 		if rh, ok := ratioContentHeight(st, bm, contentW); ok && rh > 0 {
 			// Clamp before publishing the height: children resolve
 			// percentage heights against the final height, so the
@@ -899,7 +904,7 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 		h := l.resolveBoxHeight(st, st.Height, bm, parentH)
 		bottom = top + bm.b[css.Top] + bm.p[css.Top] + h + bm.p[css.Bottom] + bm.b[css.Bottom]
 	}
-	if st.Height == nil && heightOverride == nil {
+	if heightAuto && heightOverride == nil {
 		if rh, ok := ratioContentHeight(st, bm, contentW); ok {
 			bottom = top + bm.b[css.Top] + bm.p[css.Top] + rh + bm.p[css.Bottom] + bm.b[css.Bottom]
 		}
