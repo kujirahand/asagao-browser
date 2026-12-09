@@ -12,8 +12,9 @@ import (
 // CompileSelector (querySelector and friends): tag, class and id selectors,
 // attribute selectors, the descendant, child and sibling combinators, and a
 // few structural pseudo-classes. A stylesheet selector that fails to parse
-// (for example, dynamic pseudo-classes such as :hover) becomes a selector
-// that never matches. Pseudo-elements are kept separately from DOM matching.
+// becomes a selector that never matches. Dynamic pseudo-classes such as
+// :hover and :target parse, and match only when a MatchEnv reports the
+// state. Pseudo-elements are kept separately from DOM matching.
 
 type attrSel struct {
 	name string
@@ -32,6 +33,9 @@ type pseudoSel struct {
 	sels []extSelector
 	of   []extSelector
 	rel  []relSel
+	// state marks a dynamic pseudo-class (statePseudoClasses), answered
+	// by MatchEnv.State.
+	state bool
 }
 
 // relSel is a relative selector of :has(): a selector matched against
@@ -381,14 +385,6 @@ func parseExtCompound(s string) (extCompound, bool) {
 				switch name {
 				case "not":
 					for _, arg := range splitTop(args, ',') {
-						if isStatePseudo(strings.TrimSpace(arg)) {
-							// A user-interaction state never holds on
-							// the static page, so the argument never
-							// matches and excludes nothing: a
-							// visually-hidden rule written with
-							// :not(:focus) still applies.
-							continue
-						}
 						ac, ok := parseExtCompound(strings.TrimSpace(arg))
 						if !ok || ac.pseudoElem != "" {
 							return c, false
@@ -448,10 +444,17 @@ func parseExtCompound(s string) (extCompound, bool) {
 					c.pseudoElem = name
 					i = j
 					continue
+				case "any-link", "link":
 				default:
-					// Dynamic and other unsupported pseudo-classes
-					// (:hover, :focus, ...) never match.
-					return c, false
+					if !statePseudoClasses[name] {
+						// Other unsupported pseudo-classes make the
+						// selector invalid.
+						return c, false
+					}
+					// Dynamic pseudo-classes (:target, :hover,
+					// :focus, ...) are valid; whether they hold is
+					// asked of the matching environment.
+					p.state = true
 				}
 			}
 			c.pseudos = append(c.pseudos, p)
@@ -771,6 +774,9 @@ func optionDisabledCSS(o *dom.Node) bool {
 }
 
 func (p pseudoSel) matches(n, scope *dom.Node, def definedFn) bool {
+	if p.state {
+		return def != nil && def.State != nil && def.State(p.name, n)
+	}
 	switch p.name {
 	case "root":
 		return n.Parent == nil
@@ -808,6 +814,9 @@ func (p pseudoSel) matches(n, scope *dom.Node, def definedFn) bool {
 		return false
 	case "checked":
 		return isChecked(n)
+	case "any-link", "link":
+		// No visited history is kept, so every link is unvisited.
+		return isLink(n)
 	case "defined":
 		// Approximation: an element is defined unless its tag contains a
 		// hyphen (a custom element name) and the registry does not know
@@ -817,7 +826,7 @@ func (p pseudoSel) matches(n, scope *dom.Node, def definedFn) bool {
 		if !strings.Contains(n.Tag, "-") {
 			return true
 		}
-		return def != nil && def(n.Tag)
+		return def != nil && def.Defined != nil && def.Defined(n.Tag)
 	case "empty":
 		for _, c := range n.Children {
 			if c.IsComment() {
@@ -1194,14 +1203,24 @@ func (s extSelector) matchAt(i int, n, scope *dom.Node, def definedFn) bool {
 	}
 }
 
-// isStatePseudo reports whether arg is a lone user-interaction
-// pseudo-class such as :focus or :hover.
-func isStatePseudo(arg string) bool {
-	switch strings.ToLower(arg) {
-	case ":hover", ":focus", ":focus-within", ":focus-visible", ":active",
-		":visited", ":target", ":target-within", ":autofill", ":-webkit-autofill",
-		":user-invalid", ":user-valid", ":popover-open", ":modal", ":fullscreen":
-		return true
+// statePseudoClasses are the user-interaction and document-state
+// pseudo-classes. They parse as valid selectors (so querySelector(":target")
+// does not throw) and match only when MatchEnv.State says the state holds.
+// The cascade has no such state, so there they never match and, inside
+// :not(), exclude nothing: a visually-hidden rule written with
+// :not(:focus) still applies.
+var statePseudoClasses = map[string]bool{
+	"hover": true, "active": true, "focus": true, "focus-visible": true,
+	"focus-within": true, "visited": true, "target": true, "target-within": true,
+	"autofill": true, "-webkit-autofill": true, "user-invalid": true,
+	"user-valid": true, "popover-open": true, "modal": true, "fullscreen": true,
+}
+
+// isLink reports whether n is an a or area element with an href (:any-link).
+func isLink(n *dom.Node) bool {
+	if n.Tag != "a" && n.Tag != "area" {
+		return false
 	}
-	return false
+	_, ok := n.Attr["href"]
+	return ok
 }

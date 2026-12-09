@@ -294,8 +294,9 @@ Only these attributes are read by the implementation. All other attributes (`alt
 
 | Not supported | Example |
 |---|---|
-| Dynamic pseudo-classes (parsed but never match) | `:hover`, `:focus`, `:active`, `:visited`. As a whole selector they are invalid, but as an argument of `:not()` the user-interaction states (`:hover`, `:focus`, `:focus-within`, `:focus-visible`, `:active`, `:visited`, `:target`, ...) never match and exclude nothing, so `.x:not(:focus)` matches every `.x` |
-| Other pseudo-classes (never match) | `:link`, `:checked`, `:disabled`, `:target`, `:lang()`, `:host`, ... |
+| Link pseudo-classes | `:any-link`, `:link` (an `a` or `area` element with `href`; no visit history is kept, so every link is unvisited) |
+| Dynamic pseudo-classes (valid selectors; match only with document state) | `:hover`, `:active`, `:visited`, `:focus`, `:focus-visible`, `:focus-within`, `:target`, `:target-within`, `:autofill`, `:user-valid`, `:user-invalid`, `:popover-open`, `:modal`, `:fullscreen`. Style sheets have no such state, so in the cascade they never match, and inside `:not()` they exclude nothing (`.x:not(:focus)` matches every `.x`). In script queries (`querySelector`, `querySelectorAll`, `matches`, `closest`) `:target` / `:target-within` follow the URL fragment (the first element with that `id`, else the first `<a name>`), and `:focus` / `:focus-visible` / `:focus-within` follow the script focus (`document.activeElement`); the others never match |
+| Other pseudo-classes (the selector is invalid) | `:disabled`, `:lang()`, `:host`, ... |
 | Other pseudo-elements (parsed, not drawn) | `::placeholder`, `::marker` |
 
 A selector that uses unsupported syntax, is empty (`#`, `div#`, `a..b`), or is malformed (an unclosed `[`, a leading or trailing combinator) is **invalid** and never matches. Invalid selectors are not an error: in a comma list, the other selectors still work, and the rest of the rule is unaffected. The same selector engine serves stylesheets and `querySelector` (which rejects pseudo-elements).

@@ -22,7 +22,7 @@ func TestParseCompoundID(t *testing.T) {
 		{in: "#a#b", invalid: true},
 		{in: "#a.", invalid: true},
 		{in: "a..b", invalid: true},
-		{in: "#a:hover", invalid: true},
+		{in: "#a:unknown-state", invalid: true},
 		{in: "#a[", invalid: true},
 	}
 	for _, tt := range tests {

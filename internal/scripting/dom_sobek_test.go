@@ -75,7 +75,7 @@ console.log(document.getElementById("main") === document.querySelector("#main"))
 }
 
 func TestDocumentBadSelectorThrows(t *testing.T) {
-	got := runJS(t, `document.querySelector("a:hover")`)
+	got := runJS(t, `document.querySelector("a:no-such-state")`)
 	if !strings.Contains(got, "error: t: ") || !strings.Contains(got, "unsupported selector") {
 		t.Errorf("log = %q", got)
 	}

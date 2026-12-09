@@ -151,7 +151,7 @@ func TestQueryUsageErrors(t *testing.T) {
 		{"#main", page, "extra"},    // too many positional arguments
 		{"#main", "-i", page, page}, // -i and a positional input
 		{"div >", page},             // invalid selector
-		{"a:hover", page},           // unsupported selector
+		{"a:no-such-state", page},   // unsupported selector
 		{"#main", "no-such.html"},   // missing input file
 	} {
 		var out, errb bytes.Buffer

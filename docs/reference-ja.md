@@ -294,8 +294,9 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 
 | 対応しないもの | 例 |
 |---|---|
-| 動的擬似クラス（解釈はするが一致しない） | `:hover`, `:focus`, `:active`, `:visited`。セレクタ単体としては無効ですが、`:not()` の引数では、利用者操作の状態（`:hover`、`:focus`、`:focus-within`、`:focus-visible`、`:active`、`:visited`、`:target` など）は決して一致せず何も除外しないため、`.x:not(:focus)` はすべての `.x` に一致します |
-| その他の擬似クラス（一致しない） | `:link`, `:checked`, `:disabled`, `:target`, `:lang()`, `:host` など |
+| リンク擬似クラス | `:any-link`, `:link`（`href` を持つ `a` または `area` 要素。訪問履歴は持たないため、すべてのリンクが未訪問扱いです） |
+| 動的擬似クラス（セレクタとして有効。文書の状態があるときだけ一致） | `:hover`, `:active`, `:visited`, `:focus`, `:focus-visible`, `:focus-within`, `:target`, `:target-within`, `:autofill`, `:user-valid`, `:user-invalid`, `:popover-open`, `:modal`, `:fullscreen`。スタイルシートにはこの状態がないため、カスケードでは一致せず、`:not()` の中では何も除外しません（`.x:not(:focus)` はすべての `.x` に一致）。スクリプトのクエリ（`querySelector`、`querySelectorAll`、`matches`、`closest`）では、`:target` / `:target-within` は URL のフラグメント（その `id` を持つ最初の要素、なければ最初の `<a name>`）に、`:focus` / `:focus-visible` / `:focus-within` はスクリプトのフォーカス（`document.activeElement`）に従います。それ以外は一致しません |
+| その他の擬似クラス（セレクタが無効になる） | `:disabled`, `:lang()`, `:host` など |
 | その他の擬似要素（解釈はするが描画しない） | `::placeholder`, `::marker` |
 
 未対応の構文を使うセレクタ、空の断片（`#`、`div#`、`a..b`）を含むセレクタ、不正な形（閉じていない `[`、先頭や末尾の結合子）のセレクタは**無効**となり、どの要素にもマッチしません。無効なセレクタはエラーにならず、カンマ区切りの他のセレクタやルールの残りは有効なままです。スタイルシートと `querySelector` は同じセレクタエンジンを使います（`querySelector` は擬似要素を拒否します）。
