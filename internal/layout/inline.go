@@ -733,9 +733,12 @@ func (l *layouter) nodeImageBox(st *css.Style, n *dom.Node, src string, cw float
 func (l *layouter) sizeImage(st *css.Style, path string, iw, ih int, cw float64) *imgBox {
 	w, h := float64(iw)*0.75, float64(ih)*0.75
 	fs := st.FontSize.Value
-	nw, haveW := usedLength(l.vp, st.Width, fs, cw, true)
+	// Percentage sizes are cyclic during intrinsic measurement and behave
+	// as auto (CSS Sizing), so percentages resolve only in real layout.
+	allowPct := l.measureDepth == 0
+	nw, haveW := usedLength(l.vp, st.Width, fs, cw, allowPct)
 	cbH, cbOK := l.cbDefHeight()
-	nh, haveH := usedLength(l.vp, st.Height, fs, cbH, cbOK)
+	nh, haveH := usedLength(l.vp, st.Height, fs, cbH, cbOK && allowPct)
 	switch {
 	case haveW && haveH:
 		w, h = nw, nh
@@ -1512,6 +1515,8 @@ func wide(r rune) bool { return r >= 0x2E80 }
 // inlineWidths returns the min-content (longest unbreakable word) and
 // max-content (longest unwrapped paragraph) widths of an inline run.
 func (l *layouter) inlineWidths(segs []seg, cw float64) (mn, mx float64) {
+	l.measureDepth++
+	defer func() { l.measureDepth-- }()
 	for _, p := range l.paragraphs(segs, cw) {
 		var total, word float64
 		for _, c := range p.cells {
@@ -1537,6 +1542,8 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 	if l.err != nil {
 		return 0, 0
 	}
+	l.measureDepth++
+	defer func() { l.measureDepth-- }()
 	// A replaced element or form control sizes by its own intrinsic
 	// box, not by its children: a button's label or a select's options
 	// are the control's content, not separate content (Issue #288).
