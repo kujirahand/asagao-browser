@@ -21,6 +21,9 @@ type Computed struct {
 	// viewport is the size viewport units resolve against for this
 	// document, derived from ComputeOptions.Media.
 	viewport Viewport
+	// backdrops holds the ::backdrop background color of each dialog open
+	// as a modal dialog.
+	backdrops map[*dom.Node]*Color
 	// Page is the merged unnamed @page rule from the author stylesheets.
 	Page Page
 	// NamedPages contains top-level page rules keyed by CSS page name.
@@ -229,6 +232,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 	selection := selectionRules(author)
 	authorIndex := newRuleIndex(author)
 	selectionIndex := newRuleIndex(selection)
+	backdropIndex := newRuleIndex(backdropRules(author))
 	beforeIndex := newRuleIndex(generatedRules(author, "before"))
 	afterIndex := newRuleIndex(generatedRules(author, "after"))
 	root := defaultStyle()
@@ -449,6 +453,19 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		if n.Tag == "dialog" {
 			if _, open := n.Attr["open"]; open {
 				s.Display = "block"
+				if n.DialogModal && owner == nil {
+					// HTML UA rule: dialog:modal { position: fixed;
+					// inset: 0; margin: auto } (the top layer). Layout
+					// centers the box where the insets are zero and the
+					// margins auto; author CSS still overrides these.
+					s.Position = "fixed"
+					zero := Length{}
+					for i := range s.Inset {
+						l := zero
+						s.Inset[i] = &l
+						s.MarginAuto[i] = true
+					}
+				}
 			} else {
 				s.Display = "none"
 			}
@@ -513,6 +530,16 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		s.resolveCurrentColor(parent.Color)
 		if len(selection) > 0 && owner == nil {
 			s.Selection = computeSelection(selectionIndex, n, s, parent.Selection, def)
+		}
+		if n.Tag == "dialog" && n.DialogModal && owner == nil {
+			if _, open := n.Attr["open"]; open {
+				if bd := computeBackdropColor(backdropIndex, n, s, def); bd != nil {
+					if c.backdrops == nil {
+						c.backdrops = map[*dom.Node]*Color{}
+					}
+					c.backdrops[n] = bd
+				}
+			}
 		}
 		s.finish()
 		c.styles[n] = s

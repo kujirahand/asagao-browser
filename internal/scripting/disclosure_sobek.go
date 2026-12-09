@@ -3,10 +3,17 @@
 package scripting
 
 import (
+	"sync/atomic"
+
 	"github.com/grafana/sobek"
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
 )
+
+// modalSeqCounter hands out the DialogModalSeq values that order modal
+// dialogs in the top layer. It is global (not per session) so values stay
+// comparable wherever they are read; only their relative order matters.
+var modalSeqCounter atomic.Int64
 
 // addDisclosureMembers gives <details> and <dialog> wrappers their open
 // property (backed by the open attribute) and, for dialogs, returnValue and
@@ -62,21 +69,22 @@ func (s *sobekSession) addDisclosureMembers(o *sobek.Object, n *dom.Node) {
 		return
 	}
 	returnValue := ""
-	// modal records an open-as-modal state: modal rendering (backdrop,
-	// top layer) is not supported, but the state machine follows the
-	// spec, so showModal on an open dialog and show on a modal dialog
-	// throw InvalidStateError, as in a browser.
-	modal := false
+	// The open-as-modal state lives on the node (dom.Node.DialogModal) so
+	// the cascade and layout can position the dialog and draw its
+	// backdrop. The state machine follows the spec: showModal on an open
+	// dialog and show on a modal dialog throw InvalidStateError, as in a
+	// browser.
 	o.DefineAccessorProperty("open", vm.ToValue(isOpen), vm.ToValue(func(v bool) {
 		setOpen(v)
 		if !v {
-			modal = false
+			n.DialogModal = false
+			n.DialogModalSeq = 0
 		}
 	}), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 	o.DefineAccessorProperty("returnValue", vm.ToValue(func() string { return returnValue }),
 		vm.ToValue(func(v string) { returnValue = v }), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 	o.Set("show", func() {
-		if modal && isOpen() {
+		if n.DialogModal && isOpen() {
 			panic(s.namedError("InvalidStateError", "show: the dialog is already open as a modal dialog"))
 		}
 		setOpen(true)
@@ -86,18 +94,81 @@ func (s *sobekSession) addDisclosureMembers(o *sobek.Object, n *dom.Node) {
 			panic(s.namedError("InvalidStateError", "showModal: the dialog is already open"))
 		}
 		setOpen(true)
-		modal = true
+		n.DialogModal = true
+		n.DialogModalSeq = modalSeqCounter.Add(1)
 	})
 	o.Set("close", func(call sobek.FunctionCall) sobek.Value {
 		if !isOpen() {
 			return sobek.Undefined()
 		}
-		setOpen(false)
-		modal = false
 		if a := call.Argument(0); !sobek.IsUndefined(a) {
 			returnValue = a.String()
 		}
-		s.fireOpts("close", n, new(bool), new(bool), false)
+		s.closeDialog(n)
 		return sobek.Undefined()
 	})
+	o.Set("requestClose", func(call sobek.FunctionCall) sobek.Value {
+		// returnValue is a closure local, so apply the argument here,
+		// just before closing; a canceled request leaves it unchanged.
+		s.requestClose(n, func() {
+			if a := call.Argument(0); !sobek.IsUndefined(a) {
+				returnValue = a.String()
+			}
+		})
+		return sobek.Undefined()
+	})
+}
+
+// closeDialog closes an open dialog: it removes the open attribute,
+// leaves the modal state and fires close. It does nothing for a closed
+// dialog. Loop goroutine only.
+func (s *sobekSession) closeDialog(n *dom.Node) {
+	if _, ok := n.Attr["open"]; !ok {
+		return
+	}
+	s.b.deleteAttrMutating(n, "open")
+	n.DialogModal = false
+	n.DialogModalSeq = 0
+	s.fireOpts("close", n, new(bool), new(bool), false)
+}
+
+// requestClose is the HTML requestClose() algorithm: a closed
+// dialog is left alone, otherwise a cancelable cancel event fires and the
+// dialog closes unless a listener prevented it. beforeClose, when non-nil,
+// runs just before closing. It reports whether the dialog closed. Loop
+// goroutine only.
+func (s *sobekSession) requestClose(n *dom.Node, beforeClose func()) bool {
+	if _, ok := n.Attr["open"]; !ok {
+		return false
+	}
+	var prevented bool
+	s.fireOpts("cancel", n, new(bool), &prevented, false)
+	if prevented {
+		return false
+	}
+	if _, ok := n.Attr["open"]; !ok {
+		// A cancel listener already closed the dialog.
+		return false
+	}
+	if beforeClose != nil {
+		beforeClose()
+	}
+	s.closeDialog(n)
+	return true
+}
+
+// requestCloseDialogHost runs requestClose as a job for a host that
+// asked to close a dialog (Escape in the viewer) and waits for it.
+func (s *sobekSession) requestCloseDialogHost(n *dom.Node) bool {
+	if n == nil {
+		return false
+	}
+	closed := false
+	s.submit(func() {
+		s.runJobMaybe(func() bool {
+			closed = s.requestClose(n, nil)
+			return closed
+		})
+	})
+	return closed
 }

@@ -169,7 +169,7 @@ Elements that are not listed here, and unknown elements, have `display: inline` 
 | `iframe` | block-level embedded document | See "Inline frames" below. |
 | `head`, `style`, `script`, `title`, `meta`, `link`, `noscript`, `template`, `object`, `embed` | hidden (`display: none`) | Not drawn at all, including children. |
 | Any element with `hidden` | hidden (`display: none`) | Author CSS can override `display`. |
-| `dialog` | hidden (`display: none`) without `open`; block with `open` | Author CSS can override `display`. |
+| `dialog` | hidden (`display: none`) without `open`; block with `open`; opened with `showModal()`, it is positioned `fixed` and centered in the viewport, with a `::backdrop` behind it | Author CSS can override `display` and, for a modal dialog, its position and insets. |
 
 ### Frames
 
@@ -296,11 +296,11 @@ Only these attributes are read by the implementation. All other attributes (`alt
 |---|---|
 | Dynamic pseudo-classes (parsed but never match) | `:hover`, `:focus`, `:active`, `:visited`. As a whole selector they are invalid, but as an argument of `:not()` the user-interaction states (`:hover`, `:focus`, `:focus-within`, `:focus-visible`, `:active`, `:visited`, `:target`, ...) never match and exclude nothing, so `.x:not(:focus)` matches every `.x` |
 | Other pseudo-classes (never match) | `:link`, `:checked`, `:disabled`, `:target`, `:lang()`, `:host`, ... |
-| Other pseudo-elements (parsed, not drawn) | `::placeholder`, `::backdrop`, `::marker` |
+| Other pseudo-elements (parsed, not drawn) | `::placeholder`, `::marker` |
 
 A selector that uses unsupported syntax, is empty (`#`, `div#`, `a..b`), or is malformed (an unclosed `[`, a leading or trailing combinator) is **invalid** and never matches. Invalid selectors are not an error: in a comma list, the other selectors still work, and the rest of the rule is unaffected. The same selector engine serves stylesheets and `querySelector` (which rejects pseudo-elements).
 
-The GUI viewer supports `::selection` with `color` and `background-color`.
+The GUI viewer supports `::selection` with `color` and `background-color`. `::backdrop` is drawn for a dialog opened with `showModal()` and supports `background` / `background-color` (the default is `rgba(0, 0, 0, 0.1)`); other properties are ignored.
 `user-select: none` excludes text and its descendants from viewer selection.
 Use `user-select: text` on a descendant to make its text selectable again.
 
@@ -514,7 +514,7 @@ Browser font family assignments can be configured in a user settings file. See [
 | `i`, `em`, `cite`, `dfn`, `var`, `address` | `font-style: italic` |
 | `pre` | `font-family: monospace` |
 
-The initial font size is 16px (12pt). The UA stylesheet lays out `main`, `nav`, `aside`, `search`, `hgroup`, `dl`, `dt`, `dd`, `figure`, `figcaption`, `form`, `fieldset`, and `legend` as blocks. The `dd` element is indented by 40px, and `dl` and `figure` have default margins. A `fieldset` has a border, and its first `legend` child straddles the top border — the border leaves a gap behind the legend's text and the remaining content starts below the legend (a rounded border keeps the line unbroken behind the legend). `details` and `summary` are blocks too: the children of a `details` other than its first `summary` are hidden unless it has the `open` attribute (a `details` without a `summary` child gets a synthesized `summary` with a default label — "Details", or "詳細" in a Japanese locale — which toggles it on click like a regular `summary`), and a `summary` has 1em of left padding holding a disclosure marker (a right-pointing arrow when closed, a down-pointing one when open); in the browser, clicking the `summary` toggles `open` and fires the `toggle` event, except when the click lands on a label, link, or control inside the `summary`, which takes precedence. A `label` activates its labeled control: the element named by its `for` attribute (a present `for`, even an empty one, never falls back to a wrapped control), or its first labelable descendant when it has no `for`. A `slot` renders its children in place (there is no shadow DOM projection), and a `dialog` is shown as a bordered block only when it has `open`.
+The initial font size is 16px (12pt). The UA stylesheet lays out `main`, `nav`, `aside`, `search`, `hgroup`, `dl`, `dt`, `dd`, `figure`, `figcaption`, `form`, `fieldset`, and `legend` as blocks. The `dd` element is indented by 40px, and `dl` and `figure` have default margins. A `fieldset` has a border, and its first `legend` child straddles the top border — the border leaves a gap behind the legend's text and the remaining content starts below the legend (a rounded border keeps the line unbroken behind the legend). `details` and `summary` are blocks too: the children of a `details` other than its first `summary` are hidden unless it has the `open` attribute (a `details` without a `summary` child gets a synthesized `summary` with a default label — "Details", or "詳細" in a Japanese locale — which toggles it on click like a regular `summary`), and a `summary` has 1em of left padding holding a disclosure marker (a right-pointing arrow when closed, a down-pointing one when open); in the browser, clicking the `summary` toggles `open` and fires the `toggle` event, except when the click lands on a label, link, or control inside the `summary`, which takes precedence. A `label` activates its labeled control: the element named by its `for` attribute (a present `for`, even an empty one, never falls back to a wrapped control), or its first labelable descendant when it has no `for`. A `slot` renders its children in place (there is no shadow DOM projection), and a `dialog` is shown as a bordered block only when it has `open`. A dialog opened with `showModal()` is positioned `fixed` with all insets `0` and `auto` margins, so it is centered in the viewport (an author can override any of these) and takes no space in the flow; a `::backdrop` covering the viewport is drawn behind it. In the browser, Esc closes the topmost modal dialog (a `cancel` event fires first, and `preventDefault()` keeps the dialog open).
 
 ## 9. Layout behavior notes
 
