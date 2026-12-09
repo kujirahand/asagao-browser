@@ -446,6 +446,18 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, x, y, cw float64) []*fl
 			it.basis = mx
 		case cs.Width != nil:
 			it.basis = l.resolveBoxWidth(cs, cs.Width, it.bm, cw)
+		case cs.WidthKeyword != "":
+			// An intrinsic width keyword resolves against the item's
+			// content, as itemContentWidth does for grid items.
+			switch cs.WidthKeyword {
+			case "min-content":
+				it.basis = mn
+			case "fit-content":
+				avail := cw - it.bm.m[css.Left] - it.bm.m[css.Right] - it.bm.hExtra()
+				it.basis = min(max(mn, avail), mx)
+			default:
+				it.basis = mx
+			}
 		default:
 			it.basis = mx
 		}

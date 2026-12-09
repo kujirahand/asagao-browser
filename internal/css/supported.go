@@ -110,6 +110,7 @@ var supported = func() map[string]valueCheck {
 		"grid-area":             validGridArea,
 		"grid-column":           func(v string) bool { _, ok := ParseGridLine(v); return ok },
 		"grid-row":              func(v string) bool { _, ok := ParseGridLine(v); return ok },
+		"grid-auto-flow":        func(v string) bool { _, ok := parseGridAutoFlow(v); return ok },
 		"grid-template-areas":   func(v string) bool { _, ok := parseGridAreas(v); return ok },
 		"grid-template-columns": func(v string) bool { _, ok := parseGridColumns(v); return ok || len(parseGridTracks(v)) > 0 },
 		"clip":                  func(v string) bool { return v == "auto" || isEmptyClipRect(v) },
@@ -160,7 +161,9 @@ var supported = func() map[string]valueCheck {
 			return ok && (l.Unit != UnitNone || l.Value == 0)
 		},
 		"line-height": func(v string) bool { return v == "normal" || nonnegative(v) }, "margin": box, "padding": box,
-		"width":      func(v string) bool { return v == "auto" || nonnegative(v) },
+		"width": func(v string) bool {
+			return oneOf("auto", "max-content", "min-content", "fit-content")(v) || nonnegative(v)
+		},
 		"min-width":  func(v string) bool { return v == "auto" || nonnegative(v) },
 		"max-width":  func(v string) bool { return v == "none" || nonnegative(v) },
 		"min-height": func(v string) bool { return v == "auto" || nonnegative(v) },

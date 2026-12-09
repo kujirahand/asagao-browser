@@ -292,7 +292,7 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, bgGrad *css
 		linkNode = n
 	}
 	if inlineLevel {
-		d, va :=l.verticalAlign(st, pst)
+		d, va := l.verticalAlign(st, pst)
 		shift += d
 		if va != "" {
 			valign = va
@@ -1557,6 +1557,11 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 	if st.Display == "grid" && st.NamedGrid != nil && len(st.NamedGrid.Columns) > 0 {
 		return l.namedGridWidths(n, st, cw)
 	}
+	// A column-flow grid lays its items out side by side, so its
+	// columns add up like a named grid's (Issue #438).
+	if st.Display == "grid" && strings.HasPrefix(st.GridAutoFlow, "column") && st.NamedGrid == nil && st.GridColumns.Repeat == "" {
+		return l.gridColumnFlowWidths(n, st, cw)
+	}
 	sum := st.Display == "table-row" || isFlexDisplay(st.Display)
 	var run []*dom.Node
 	add := func(a, b float64) {
@@ -1805,6 +1810,104 @@ func (l *layouter) namedGridWidths(n *dom.Node, st *css.Style, cw float64) (mn, 
 	}
 	mn += gap * float64(columns-1)
 	mx += gap * float64(columns-1)
+	return mn, mx
+}
+
+// gridColumnFlowWidths returns the min- and max-content widths of a
+// grid with grid-auto-flow: column and no named template. Items are
+// placed with columnFlowPlace, shared with columnFlowGridContent; each
+// column contributes its widest single-column item, an item spanning
+// several columns shares its deficit equally between them (as in
+// namedGridWidths), the minimum is the widest column (a column-flow
+// grid only lays out in one band here) and the maximum is the sum of
+// the columns plus the column gaps.
+func (l *layouter) gridColumnFlowWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx float64) {
+	var spans, starts, colSpans, colStarts []int
+	var mins, maxs []float64
+	var run []*dom.Node
+	flush := func() {
+		if len(run) == 0 {
+			return
+		}
+		if !l.isWhitespaceRun(run) {
+			var segs []seg
+			for _, c := range run {
+				l.collect(c, &segs)
+			}
+			a, b := l.inlineWidths(segs, cw)
+			spans, starts = append(spans, 1), append(starts, -1)
+			colSpans, colStarts = append(colSpans, 1), append(colStarts, -1)
+			mins, maxs = append(mins, a), append(maxs, b)
+		}
+		run = nil
+	}
+	for _, c := range l.styles.LayoutChildren(n) {
+		if c.IsText() {
+			run = append(run, c)
+			continue
+		}
+		cs := l.styles.Style(c)
+		if cs.Display == "none" || cs.Position == "absolute" || cs.Position == "fixed" {
+			continue
+		}
+		flush()
+		bm := l.boxMetrics(cs, cw)
+		a, b := l.contentWidths(c, cs, cw)
+		if cs.Width != nil && !cs.Width.HasPercent() {
+			if w, ok := l.cssWidth(cs, bm, cw); ok {
+				a, b = w, w
+			}
+		}
+		extra := bm.hExtra() + bm.m[css.Left] + bm.m[css.Right]
+		span, start := gridRowSpanStart(cs.GridRow)
+		spans, starts = append(spans, span), append(starts, start)
+		cspan, cstart := gridColSpanStart(cs.GridColumn)
+		colSpans, colStarts = append(colSpans, cspan), append(colStarts, cstart)
+		mins, maxs = append(mins, a+extra), append(maxs, b+extra)
+	}
+	flush()
+	if len(spans) == 0 {
+		return 0, 0
+	}
+	dense := strings.Contains(st.GridAutoFlow, "dense")
+	cols, _, ncols, _ := columnFlowPlace(spans, starts, colSpans, colStarts, dense)
+	var gap float64
+	if ncols > 1 && !st.ColumnGap.HasPercent() {
+		gap = max(st.ColumnGap.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, cw), 0)
+	}
+	colMn := make([]float64, ncols)
+	colMx := make([]float64, ncols)
+	for i, col := range cols {
+		if colSpans[i] == 1 {
+			colMn[col] = max(colMn[col], mins[i])
+			colMx[col] = max(colMx[col], maxs[i])
+		}
+	}
+	for i, col := range cols {
+		if colSpans[i] == 1 {
+			continue
+		}
+		end := col + colSpans[i]
+		spread := func(dst []float64, want float64) {
+			have := gap * float64(colSpans[i]-1)
+			for c := col; c < end; c++ {
+				have += dst[c]
+			}
+			if want > have {
+				add := (want - have) / float64(colSpans[i])
+				for c := col; c < end; c++ {
+					dst[c] += add
+				}
+			}
+		}
+		spread(colMx, maxs[i])
+		spread(colMn, mins[i])
+	}
+	for col := range colMx {
+		mn = max(mn, colMn[col])
+		mx += colMx[col]
+	}
+	mx += gap * float64(ncols-1)
 	return mn, mx
 }
 
