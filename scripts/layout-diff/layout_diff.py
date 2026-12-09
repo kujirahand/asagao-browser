@@ -10,6 +10,9 @@ static HTML fixture, following the design fixed in Issue #527:
   (the root causes); descendants of a reported element are suppressed.
 - DOM structure is checked first: paths present on only one side are
   listed separately (that is a DOM/JS problem, not a layout problem).
+- SVG tag names are normalized to the canonical camelCase form on both
+  sides (Chrome's extractor lowercases them), so animateMotion, clipPath,
+  linearGradient etc. do not show up as false DOM differences.
 - Units are CSS px. asagao boxes are points, converted with /0.75.
 
 Inputs:
@@ -27,6 +30,39 @@ import sys
 
 PT_TO_PX = 1.0 / 0.75
 
+# SVG elements whose names are camelCase (HTML Standard, "SVG tag name
+# adjustment"). Chrome's extractor lowercases tagName, asagao keeps the
+# canonical form, so both sides are normalized to the canonical one.
+_SVG_ADJUSTED_TAGS = """
+altGlyph altGlyphDef altGlyphItem animateColor animateMotion
+animateTransform clipPath feBlend feColorMatrix feComponentTransfer
+feComposite feConvolveMatrix feDiffuseLighting feDisplacementMap
+feDistantLight feDropShadow feFlood feFuncA feFuncB feFuncG feFuncR
+feGaussianBlur feImage feMerge feMergeNode feMorphology feOffset
+fePointLight feSpecularLighting feSpotLight feTile feTurbulence
+foreignObject glyphRef linearGradient radialGradient textPath
+""".split()
+SVG_TAG_CASE = {t.lower(): t for t in _SVG_ADJUSTED_TAGS}
+
+
+def normalize_tag(tag):
+    """Canonical SVG camelCase form if tag is one of the adjusted names
+    (case-insensitive); any other tag is returned untouched."""
+    return SVG_TAG_CASE.get(tag.lower(), tag)
+
+
+def normalize_path(path):
+    """Apply normalize_tag to every segment of an asagao-style path,
+    keeping the optional [n] index suffix."""
+    out = []
+    for seg in path.split("/"):
+        m = re.fullmatch(r"([^\[\]]+)(\[\d+\])?", seg)
+        if m is None:
+            out.append(seg)
+        else:
+            out.append(normalize_tag(m.group(1)) + (m.group(2) or ""))
+    return "/".join(out)
+
 
 def chrome_key(box):
     """Convert a Chrome extractor path to the asagao NodePath format.
@@ -43,7 +79,7 @@ def chrome_key(box):
             # of crashing, so the path shows up as a DOM difference.
             parts.append(seg)
             continue
-        tag, idx = m.group(1), int(m.group(2))
+        tag, idx = normalize_tag(m.group(1)), int(m.group(2))
         if tag in ("html", "head", "body"):
             parts.append(tag)
         else:
@@ -57,6 +93,7 @@ def load_chrome(path):
     for b in data["boxes"]:
         if b["tag"] in ("script", "style", "meta", "title", "link"):
             continue
+        b = dict(b, tag=normalize_tag(b["tag"]))
         out[chrome_key(b)] = b
     return out
 
@@ -77,7 +114,7 @@ def load_asagao(path):
     for m in data["matches"]:
         if m["tag"] in ("script", "style", "meta", "title", "link"):
             continue
-        p = m["path"].lstrip("/")
+        p = normalize_path(m["path"].lstrip("/"))
         all_paths.add(p)
         if m.get("box") is None:
             continue
@@ -85,7 +122,7 @@ def load_asagao(path):
         out[p] = {
             "path": p,
             "id": m.get("id", ""),
-            "tag": m["tag"],
+            "tag": normalize_tag(m["tag"]),
             "w": bx["width"] * PT_TO_PX,
             "h": bx["height"] * PT_TO_PX,
             "x": bx["x"] * PT_TO_PX,
