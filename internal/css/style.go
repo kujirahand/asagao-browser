@@ -716,7 +716,7 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		l, ok := fontSizeKeywords[lv]
 		if !ok {
 			l, ok = ParseLength(val)
-			if !ok || l.Unit == UnitNone || l.DefinitelyNegative() {
+			if !ok || !validFontSizeLength(l) {
 				return
 			}
 		}

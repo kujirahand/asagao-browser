@@ -16,12 +16,13 @@ import (
 // around blocks) the result matches the split boxes of a browser.
 //
 // Only display: inline (the initial value, which unknown and custom
-// elements have), display: contents and display: inline-block are
-// promoted, and only when they hold block-level content; an inline-block
-// with inline content only stays inline, as does inline-table. Replaced
-// elements are never promoted. The promotion is written into the computed
-// styles; it is idempotent, so laying out the same styles again is
-// unaffected.
+// elements have) and display: contents are promoted, and only when they
+// hold block-level content. An inline-block is not promoted: one with
+// block-level content becomes an atomic inline-level box that takes part
+// in the inline run (inlineBlockAtomic, Issue #609), and one with inline
+// content only stays inline, as does inline-table. Replaced elements are
+// never promoted. The promotion is written into the computed styles; it
+// is idempotent, so laying out the same styles again is unaffected.
 func promoteBlockInInline(root *dom.Node, styles *css.Computed) {
 	if root == nil || styles == nil {
 		return
@@ -67,7 +68,29 @@ func promotable(n *dom.Node, st *css.Style) bool {
 	case "br", "wbr", "ruby", "rt", "rp", "iframe", "option", "optgroup":
 		return false
 	}
-	return st.Display == "inline" || st.Display == "contents" || st.Display == "inline-block"
+	return st.Display == "inline" || st.Display == "contents"
+}
+
+// inlineBlockAtomic reports whether n is a display: inline-block with an
+// in-flow block-level child (a div, a flex or grid container, a table,
+// ...). Such an element is an atomic inline-level box: it is laid out as
+// a block and takes part in the inline run as one unbreakable unit
+// (Issue #609). An inline-block holding only text or inline elements
+// stays an ordinary inline.
+func inlineBlockAtomic(n *dom.Node, st *css.Style, styles *css.Computed) bool {
+	if n == nil || st == nil || st.Display != "inline-block" || styles == nil {
+		return false
+	}
+	for _, c := range styles.LayoutChildren(n) {
+		if c.IsText() {
+			continue
+		}
+		cs := styles.Style(c)
+		if cs != nil && cs.Display != "none" && isBlockLevel(cs.Display) && !outOfFlow(c, cs) {
+			return true
+		}
+	}
+	return false
 }
 
 // buttonFlows reports whether the <button> n has an in-flow block-level
