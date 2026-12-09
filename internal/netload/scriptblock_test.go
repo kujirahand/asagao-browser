@@ -96,11 +96,18 @@ func TestScriptBlockingBlocksOnlyListedScripts(t *testing.T) {
 	srv, rt := scriptBlockServer(t)
 	defer srv.Close()
 
+	// DebugLog may be called from several goroutines at once (the
+	// Loader contract), so the collected lines are mutex-guarded.
+	var logsMu sync.Mutex
 	var logs []string
 	ld := &Loader{
 		Client:        &http.Client{Transport: rt},
 		ScriptBlocker: NewScriptBlocker(true, nil),
-		DebugLog:      func(s string) { logs = append(logs, s) },
+		DebugLog: func(s string) {
+			logsMu.Lock()
+			logs = append(logs, s)
+			logsMu.Unlock()
+		},
 	}
 	doc, err := ld.Load(context.Background(), Request{URL: srv.URL + "/"})
 	if err != nil {
