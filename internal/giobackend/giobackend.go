@@ -76,6 +76,7 @@ type Page struct {
 	bands     map[int]*pageBand
 	selection *PageText
 	bandIdx   *bandIndex // 帯ごとのアイテム索引（初回の recordBand で構築）
+	pinnedIdx *pinnedIndex // ピン留めアイテムの層別索引（初回の DrawPinned で構築）
 	// pendingImages は非同期デコード待ちの画像キーから、その画像を含む
 	// 記録済み帯の番号集合への対応です（Issue #495 段階B）。
 	pendingImages map[string]map[int]bool
