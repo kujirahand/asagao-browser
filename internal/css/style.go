@@ -208,6 +208,10 @@ type Style struct {
 	customs map[string]string
 }
 
+// BorderColorSet reports whether side i's border color was given
+// explicitly, rather than defaulting to the element's color.
+func (s *Style) BorderColorSet(i int) bool { return s.borderColorSet[i] }
+
 // Bold reports whether the font weight is bold.
 func (s *Style) Bold() bool { return s.FontWeight >= 700 }
 

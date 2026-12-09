@@ -384,7 +384,7 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 
 アルファは色を受け付けるすべての箇所（`color`、`background-color`、`border-color`、および色を取るショートハンド）で有効です。PDF と PNG のどちらでも、すでに描かれたものの上に合成されます。不透明な色は、アルファを書かなかった色と同じ方法で描かれます。
 
-未対応: 色の値としての `transparent`（`transparent` は引き続き `background-color` をクリアします）。文字色の既定は黒（`color` の初期値）です。
+`transparent` は色の値で、`rgba(0, 0, 0, 0)` と同じです（そのため `border: 1px solid transparent` は何も描きません）。`background-color` では従来どおり色をクリアします。グラデーションのストップの色としては引き続き拒否されます（`background-image` を参照）。文字色の既定は黒（`color` の初期値）です。
 
 ## 7. 対応 CSS プロパティ
 
