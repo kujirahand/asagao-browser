@@ -182,7 +182,7 @@ func matchRules(rules []rule, n *dom.Node, def definedFn) []matched {
 }
 
 // ComputeStyles runs the cascade over doc.Body and its descendants. The
-// cascade order, lowest to highest, is: HTML width and height attribute hints, user-agent
+// cascade order, lowest to highest, is: HTML attribute hints (width, height, bgcolor), user-agent
 // stylesheet, author stylesheets (by specificity, then source order), and the
 // inline style attribute.
 func ComputeStyles(doc *dom.Document, stylesheetText []string) *Computed {
@@ -284,6 +284,14 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 			if l, ok := ParseLength(v); ok && l.Value >= 0 && l.Unit == UnitNone && !isCalcValue(v) {
 				l.Unit = UnitPX
 				s.Height = &l
+			}
+		}
+		// HTML presentational hint: bgcolor maps to background-color at
+		// the same lowest priority as the width/height hints above, so
+		// any UA, author or inline background-color overrides it.
+		if v, ok := n.Attr["bgcolor"]; ok && bgcolorHintTag(n.Tag) {
+			if col, ok := parseBgcolor(v); ok {
+				s.BackgroundColor = &col
 			}
 		}
 		var uaMatches []matched
@@ -701,6 +709,46 @@ func (c *Computed) firstSummaryChild(p *dom.Node) *dom.Node {
 	c.firstSummarySeen[p] = true
 	c.firstSummaryCache[p] = first
 	return first
+}
+
+// bgcolorHintTag reports whether the HTML bgcolor attribute is defined
+// for tag. col and colgroup are excluded: their background would need
+// the table column painting path, which this hint does not reach.
+func bgcolorHintTag(tag string) bool {
+	switch tag {
+	case "body", "table", "thead", "tbody", "tfoot", "tr", "td", "th":
+		return true
+	}
+	return false
+}
+
+// parseBgcolor parses a bgcolor attribute value. It accepts everything
+// ParseColor accepts (hex with '#', color names, and so on), plus the
+// common legacy form of a bare 3- or 6-digit hex string without '#'.
+// The full HTML legacy color parsing (hashing arbitrary strings into
+// colors) is deliberately not implemented.
+func parseBgcolor(v string) (Color, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return Color{}, false
+	}
+	if c, ok := ParseColor(v); ok && !c.IsCurrentColor() {
+		return c, true
+	}
+	if (len(v) == 3 || len(v) == 6) && isHexDigits(v) {
+		return ParseColor("#" + v)
+	}
+	return Color{}, false
+}
+
+func isHexDigits(v string) bool {
+	for i := 0; i < len(v); i++ {
+		b := v[i]
+		if !('0' <= b && b <= '9' || 'a' <= b && b <= 'f' || 'A' <= b && b <= 'F') {
+			return false
+		}
+	}
+	return len(v) > 0
 }
 
 // inClosedDetails reports whether n sits inside a <details> without the open

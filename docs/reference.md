@@ -251,7 +251,7 @@ See the `display: none` list under "Document structure". Any element can also be
 
 ## 3. Supported attributes
 
-Only these attributes are read by the implementation. All other attributes (`alt`, `align`, `bgcolor`, `border`, `cellpadding`, `cellspacing`, `start`, ...) have no effect. Attribute names are case-insensitive.
+Only these attributes are read by the implementation. All other attributes (`alt`, `align`, `border`, `cellpadding`, `cellspacing`, `start`, ...) have no effect. Attribute names are case-insensitive.
 
 | Attribute | Applies to | Effect |
 |---|---|---|
@@ -263,6 +263,7 @@ Only these attributes are read by the implementation. All other attributes (`alt
 | `srcdoc` | `iframe` | HTML source of the embedded document. Takes precedence over `src`. |
 | `rows`, `cols` | `frameset` | Comma-separated track sizes: pixels, a percentage, or a relative length (`*`, `2*`). Tracks of `px` and `%` that exceed the area shrink in proportion to fit it. |
 | `src` | `img` | Image file path, or a `data:` URI. Relative paths resolve against `BaseDir` and are confined to it unless `AllowExternalFiles` is set; paths starting with `//` or `\\` are never loaded. The decoded images of one PDF may total at most 100 million pixels; an image over that budget is skipped. `data:` URIs may be base64 (`data:image/png;base64,...`) or percent-encoded (`data:image/gif,...`); the media type, if given, must be `image/*`; PNG, JPEG and GIF are decoded, and SVG is rasterized at the intrinsic size taken from its width/height/viewBox. `http(s)://` URLs (anything containing `://`) are not loaded. |
+| `bgcolor` | `body`, `table`, `thead`, `tbody`, `tfoot`, `tr`, `td`, `th` | Parsed as a CSS color (a color name, `#ff6600`, or a bare 3- or 6-digit hex value without `#`). Treated as the lowest-priority `background-color` (overridden by any CSS `background-color`). Invalid values are ignored. Not applied to `col` / `colgroup`. |
 | `width` | any element (meaningful for `img`, `iframe`, `table`, `td`, `th`, block elements) | Parsed as a CSS length; a bare number means px. Treated as the lowest-priority `width` (overridden by any CSS `width`). Negative or invalid values are ignored. |
 | `height` | `iframe`, `img` | Plain pixel number only (a percentage is ignored). Treated as the lowest-priority `height` (overridden by any CSS `height`). On `img`, see Images. |
 | `rowspan` | `td`, `th` | Number of rows spanned. Values of 1 or less, or non-numeric values, mean 1. Capped at 1000 and at the remaining rows in the row group. |
