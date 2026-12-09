@@ -164,11 +164,12 @@ var supported = func() map[string]valueCheck {
 		"width": func(v string) bool {
 			return oneOf("auto", "max-content", "min-content", "fit-content")(v) || nonnegative(v)
 		},
-		"min-width":  func(v string) bool { return v == "auto" || nonnegative(v) },
-		"max-width":  func(v string) bool { return v == "none" || nonnegative(v) },
-		"min-height": func(v string) bool { return v == "auto" || nonnegative(v) },
-		"max-height": func(v string) bool { return v == "none" || nonnegative(v) },
-		"box-sizing": oneOf("content-box", "border-box"),
+		"min-width":    func(v string) bool { return v == "auto" || nonnegative(v) },
+		"max-width":    func(v string) bool { return v == "none" || nonnegative(v) },
+		"min-height":   func(v string) bool { return v == "auto" || nonnegative(v) },
+		"max-height":   func(v string) bool { return v == "none" || nonnegative(v) },
+		"box-sizing":   oneOf("content-box", "border-box"),
+		"aspect-ratio": func(v string) bool { _, _, ok := parseAspectRatio(v); return ok },
 		"height": func(v string) bool {
 			if v == "auto" {
 				return true

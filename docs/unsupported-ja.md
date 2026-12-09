@@ -85,7 +85,7 @@
 
 | カテゴリ | 未実装プロパティ |
 |---|---|
-| ボックス計算・サイズ制約 | `box-sizing`, `min-width`, `max-width`, `aspect-ratio` |
+| ボックス計算・サイズ制約 | `box-sizing`, `min-width`, `max-width` |
 | 高さ（制限付き） | `height`（通常ブロックでは内容ボックスの最小の高さとして、`img`、`iframe`、表セルの最小行高では有効。パーセント指定は包含ブロックの高さを追跡していないため auto 扱いになり、内容が height より高くても切り取られない） |
 | はみ出し・クリップ | `overflow`, `overflow-x`, `overflow-y`, `overflow-clip-margin`, `clip-path`, `resize`。`clip` は `auto` と空の `rect()` に対応します。 |
 | 封じ込め | `contain`, `content-visibility` |
