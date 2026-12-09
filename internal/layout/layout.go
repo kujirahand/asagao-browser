@@ -708,10 +708,32 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 			w = min(max(mn, avail), mx)
 		}
 		contentW = l.clampWidth(st, w, bm, cw)
+	} else if st.AspectRatio > 0 && ownOK && widthOverride == nil {
+		// The ratio transfers the final height, i.e. after the
+		// min/max-height clamp that the height itself goes through
+		// below: height:200px with max-height:100px and a 1/1 ratio
+		// makes a 100x100 box, not a 200-wide one.
+		if rw, ok := ratioContentWidth(st, bm, l.clampHeight(st, ownH, bm, parentH, parentOK)); ok {
+			contentW = l.clampWidth(st, rw, bm, cw)
+		}
 	} else {
 		contentW = l.clampWidth(st, cw-bm.m[css.Left]-bm.m[css.Right]-bm.hExtra(), bm, cw)
 	}
 	contentW = max(contentW, 0)
+	if st.Height == nil && heightOverride == nil && !ownOK {
+		if rh, ok := ratioContentHeight(st, bm, contentW); ok && rh > 0 {
+			// Clamp before publishing the height: children resolve
+			// percentage heights against the final height, so the
+			// definite height must already include min/max-height.
+			// The stack top is this box's own entry, pushed above
+			// and popped only when this box closes.
+			rh = l.clampHeight(st, rh, bm, parentH, parentOK)
+			ownH, ownOK = rh, true
+			if len(l.cbDefStack) > 0 {
+				l.cbDefStack[len(l.cbDefStack)-1] = cbDef{h: rh, ok: true}
+			}
+		}
+	}
 	boxX := x + bm.m[css.Left]
 	boxW := contentW + bm.hExtra()
 	if widthOverride == nil {
@@ -876,6 +898,11 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	} else if st.Height != nil && parentOK {
 		h := l.resolveBoxHeight(st, st.Height, bm, parentH)
 		bottom = top + bm.b[css.Top] + bm.p[css.Top] + h + bm.p[css.Bottom] + bm.b[css.Bottom]
+	}
+	if st.Height == nil && heightOverride == nil {
+		if rh, ok := ratioContentHeight(st, bm, contentW); ok {
+			bottom = top + bm.b[css.Top] + bm.p[css.Top] + rh + bm.p[css.Bottom] + bm.b[css.Bottom]
+		}
 	}
 	if heightOverride != nil && *heightOverride > bottom-top {
 		bottom = top + *heightOverride

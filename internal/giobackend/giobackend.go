@@ -52,6 +52,8 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/text"
 	"github.com/kujirahand/asagao-browser/internal/warn"
 	"github.com/kujirahand/asagao-browser/internal/webstorage"
+
+	xdraw "golang.org/x/image/draw"
 )
 
 // Page は記録済み描画オペレーションを持つ1ページです。
@@ -1701,6 +1703,77 @@ func svgRasterKey(base string, tw, th int) string {
 	return base + "\x00svg" + strconv.Itoa(tw) + "x" + strconv.Itoa(th)
 }
 
+// rasterTargetSize はラスタ画像を表示サイズ hintW x hintH pt で出すときの
+// 保持上限（px）を返します。換算は SVG の svgRasterSize と同じ
+// hint * 96 / 72 * 2（表示 px の2倍の余裕）、1辺の上限は 2048 です。
+// hint のどちらかが 0 以下なら (0, 0) を返し、呼び出し側は従来どおり
+// 原寸でデコードします。ラスタは拡大しないので、原寸との比較は
+// resizeRasterImage 側で行います。
+func rasterTargetSize(hintW, hintH float64) (int, int) {
+	if hintW <= 0 || hintH <= 0 {
+		return 0, 0
+	}
+	tw := int(hintW * 96 / 72 * 2)
+	th := int(hintH * 96 / 72 * 2)
+	if tw > 2048 {
+		tw = 2048
+	}
+	if th > 2048 {
+		th = 2048
+	}
+	if tw < 1 {
+		tw = 1
+	}
+	if th < 1 {
+		th = 1
+	}
+	return tw, th
+}
+
+// rasterImageKey は縮小済みラスタ画像のキャッシュキーです。
+// ow x oh は縮小後の出力寸法で、同じ画像が異なる表示サイズで
+// 使われたとき、小さい表示用に縮小した結果を大きい表示へ
+// 使い回さないために、base キーとは分けます（SVG の svgRasterKey と同じ）。
+func rasterImageKey(base string, ow, oh int) string {
+	return base + "\x00img" + strconv.Itoa(ow) + "x" + strconv.Itoa(oh)
+}
+
+// rasterOutSize は原寸 iw x ih を目標上限 tw x th に収める出力寸法を
+// 返します。アスペクト比は維持し、拡大はしません。目標以下なら
+// 原寸をそのまま返します。
+func rasterOutSize(iw, ih, tw, th int) (int, int) {
+	if tw <= 0 || th <= 0 || (iw <= tw && ih <= th) {
+		return iw, ih
+	}
+	scale := float64(tw) / float64(iw)
+	if s := float64(th) / float64(ih); s < scale {
+		scale = s
+	}
+	if scale >= 1 {
+		return iw, ih
+	}
+	return max(int(float64(iw)*scale+0.5), 1), max(int(float64(ih)*scale+0.5), 1)
+}
+
+// resizeRasterImage は画像が目標寸法 tw x th を超える場合だけ、
+// アスペクト比を保って縮小したコピーを返します。目標以下なら
+// （拡大になる場合を含め）src をそのまま返します。
+func resizeRasterImage(src image.Image, tw, th int) image.Image {
+	bounds := src.Bounds()
+	iw, ih := bounds.Dx(), bounds.Dy()
+	ow, oh := rasterOutSize(iw, ih, tw, th)
+	if ow == iw && oh == ih {
+		return src
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, ow, oh))
+	// 縮小率が大きいと CatmullRom はカーネルの support が広がって
+	// 極端に遅くなるため、PNG 経路（internal/raster）と同じ
+	// ApproxBiLinear を使います。保持は表示 px の2倍の寸法なので、
+	// サンプリングの粗さは表示では目立ちません。
+	xdraw.ApproxBiLinear.Scale(dst, dst.Bounds(), src, bounds, xdraw.Src, nil)
+	return dst
+}
+
 func (b *builder) readImageData(src, dir string) ([]byte, error) {
 	data, isData, err := datauri.Decode(src)
 	if err != nil {
@@ -1749,6 +1822,33 @@ func (b *builder) loadImageOp(src, dir string, hintW, hintH float64, pending *pe
 	if sv, ok := cache.svgSource(base); ok {
 		return b.loadSVGRaster(cache, base, sv, hintW, hintH, pending)
 	}
+	targetW, targetH := rasterTargetSize(hintW, hintH)
+
+	// ジョブの登録キー（Issue #627 案3）。初回は base キーを使うのが
+	// 既存の契約（ジョブ状態と pending は base キーで追う。Issue #495
+	// 段階B）で、縮小したラスタは SVG と同じくサイズ別キーへ置く。
+	// 原寸が判明していて、この表示サイズでは縮小版で足りる場合は、
+	// 最初からサイズ別キーでジョブを登録します。
+	regKey := base
+	if targetW > 0 {
+		if iw, ih, known := cache.imageInfo(base); known {
+			ow, oh := rasterOutSize(iw, ih, targetW, targetH)
+			if ow != iw || oh != ih {
+				regKey = rasterImageKey(base, ow, oh)
+			}
+		}
+	}
+	if regKey == base {
+		// 縮小版だけが保存されていて（base は noRaster 登録）、この
+		// 呼び出しでは原寸が要るときは、登録を取り消して再デコード
+		// できるようにします。hint 無しの呼び出しも原寸が要ります。
+		// SVG の noRaster 登録は、この時点で svgSource が無いことが
+		// 確定しているため、ここには来ません。
+		if _, _, known := cache.imageInfo(base); known {
+			cache.forgetNoRasterJob(base)
+		}
+	}
+
 	job := func() (paint.ImageOp, int, int, error) {
 		data, err := b.readImageData(src, dir)
 		if err != nil {
@@ -1777,23 +1877,33 @@ func (b *builder) loadImageOp(src, dir string, hintW, hintH float64, pending *pe
 		if err != nil {
 			return paint.ImageOp{}, 0, 0, err
 		}
+		sz := img.Bounds().Size()
+		cache.setImageInfo(base, sz.X, sz.Y)
+		if targetW > 0 {
+			if ow, oh := rasterOutSize(sz.X, sz.Y, targetW, targetH); ow != sz.X || oh != sz.Y {
+				// 縮小版はサイズ別キーへ置き、ジョブ自体はラスタを
+				// 保持しない完了（noRaster）として終えます。
+				op := paint.NewImageOp(resizeRasterImage(img, targetW, targetH))
+				cache.putRaster(rasterImageKey(base, ow, oh), op, ow, oh)
+				return paint.ImageOp{}, 0, 0, nil
+			}
+		}
 		op := paint.NewImageOp(img)
-		sz := op.Size()
 		return op, sz.X, sz.Y, nil
 	}
 	var op paint.ImageOp
 	var w, h int
 	var ok bool
 	if b.async {
-		op, w, h, ok = cache.ensureAsync(base, job)
+		op, w, h, ok = cache.ensureAsync(regKey, job)
 		if !ok {
-			if st, exists := cache.jobState(base); !exists || st != imageFailed {
-				pending.note(b, base)
+			if st, exists := cache.jobState(regKey); !exists || st != imageFailed {
+				pending.note(b, regKey)
 			}
 			return paint.ImageOp{}, 0, 0, false
 		}
 	} else {
-		op, w, h, ok = cache.ensureSync(base, job)
+		op, w, h, ok = cache.ensureSync(regKey, job)
 		if !ok {
 			return paint.ImageOp{}, 0, 0, false
 		}
@@ -1803,6 +1913,18 @@ func (b *builder) loadImageOp(src, dir string, hintW, hintH float64, pending *pe
 	}
 	if sv, ok := cache.svgSource(base); ok {
 		return b.loadSVGRaster(cache, base, sv, hintW, hintH, pending)
+	}
+	if targetW > 0 {
+		// ジョブが縮小版をサイズ別キーへ置いて noRaster で終えた
+		// 場合は、そこから返します。
+		if iw, ih, known := cache.imageInfo(base); known {
+			ow, oh := rasterOutSize(iw, ih, targetW, targetH)
+			if ow != iw || oh != ih {
+				if op, w, h, ok := cache.lookup(rasterImageKey(base, ow, oh)); ok {
+					return op, w, h, true
+				}
+			}
+		}
 	}
 	return paint.ImageOp{}, 0, 0, false
 }
