@@ -211,7 +211,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 	// names scripts registered on the document (Issue #571).
 	var def definedFn
 	if len(doc.DefinedCustomElements) > 0 {
-		def = func(name string) bool { return doc.DefinedCustomElements[name] }
+		def = &MatchEnv{Defined: func(name string) bool { return doc.DefinedCustomElements[name] }}
 	}
 	c := &Computed{
 		styles:   map[*dom.Node]*Style{},

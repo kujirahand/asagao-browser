@@ -40,6 +40,10 @@ type docBinding struct {
 	// ceDefined reports whether a custom element name is registered,
 	// for the :defined pseudo-class. Set by installCustomElements.
 	ceDefined func(string) bool
+	// selState returns the dynamic pseudo-class state (:target, :focus,
+	// :focus-within) for one selector query; see css.MatchEnv.State.
+	// Set by installActiveElement; nil leaves every state unset.
+	selState func() func(name string, n *dom.Node) bool
 	// resolveHref resolves a raw href against the document base URL
 	// for the href IDL property. Set by installLocation; nil outside
 	// a session, where the attribute value is returned as is.
@@ -1017,11 +1021,15 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 
 	// matches compiles sel; an unsupported selector throws a SyntaxError.
 	matches = func(sel string, scope *dom.Node) func(*dom.Node) bool {
-		m, ok := css.CompileSelectorWithDefined(sel, func(name string) bool {
+		env := &css.MatchEnv{Defined: func(name string) bool {
 			// Read b.ceDefined at query time: installCustomElements sets
 			// it after installDocument.
 			return b.ceDefined != nil && b.ceDefined(name)
-		})
+		}}
+		if b.selState != nil {
+			env.State = b.selState()
+		}
+		m, ok := css.CompileSelectorEnv(sel, env)
 		if !ok {
 			panic(vm.NewGoError(&selectorError{sel}))
 		}
