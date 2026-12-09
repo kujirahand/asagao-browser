@@ -65,7 +65,9 @@ Asagao の中で HTTP リクエストを発行しうるコード経路をすべ�
   ガードには到達しない
   → リクエストガード: `(*reqguard.Transport).RoundTrip`
   （`internal/reqguard/reqguard.go`）
-  → `http.DefaultTransport` → ネットワーク
+  → 土台の Transport（`proxycfg.BaseTransport`: `http.DefaultTransport`
+  のクローンで、ホストあたりのアイドル接続を8本保持する。プロキシ
+  設定時はそのプロキシ用 Transport） → ネットワーク
 
 クライアントが構築されるのは次の3か所だけです:
 

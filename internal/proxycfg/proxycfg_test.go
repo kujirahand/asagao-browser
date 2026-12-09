@@ -2,14 +2,17 @@ package proxycfg
 
 import (
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // writeConfig writes a config.toml with the given body and returns
@@ -90,7 +93,7 @@ func TestResolveInvalidValues(t *testing.T) {
 	t.Setenv(EnvVar, "")
 	for _, body := range []string{
 		"[proxy]\nurl = \"proxy.test:8080\"\n", // no scheme
-		"[proxy]\nurl = \"http://\"\n",        // no host
+		"[proxy]\nurl = \"http://\"\n",         // no host
 		"[proxy]\nurl = \"gopher://proxy.test\"\n",
 	} {
 		if _, err := ResolveAt(writeConfig(t, body)); err == nil {
@@ -245,8 +248,131 @@ func TestBaseTransportUnset(t *testing.T) {
 	// Point HOME at an empty directory so no real config.toml is
 	// found (the non-Windows config path derives from the home).
 	t.Setenv("HOME", t.TempDir())
-	if got := BaseTransport(); got != http.DefaultTransport {
-		t.Errorf("BaseTransport = %T, want http.DefaultTransport when unset", got)
+	got := BaseTransport()
+	tr, ok := got.(*http.Transport)
+	if !ok {
+		t.Fatalf("BaseTransport = %T, want *http.Transport when unset", got)
+	}
+	// The transport is a tuned clone, not the shared default
+	// itself: mutating it must not touch http.DefaultTransport, and
+	// the only tuning is the per-host idle connection pool.
+	if tr == http.DefaultTransport {
+		t.Error("BaseTransport returned http.DefaultTransport itself, want a clone")
+	}
+	if tr.MaxIdleConnsPerHost != maxIdleConnsPerHost {
+		t.Errorf("MaxIdleConnsPerHost = %d, want %d", tr.MaxIdleConnsPerHost, maxIdleConnsPerHost)
+	}
+	if def, ok := http.DefaultTransport.(*http.Transport); ok && def.MaxIdleConnsPerHost == maxIdleConnsPerHost {
+		t.Error("http.DefaultTransport was mutated by BaseTransport")
+	}
+	// Proxy resolution still comes from the default transport, so
+	// the environment's proxy variables keep working.
+	if tr.Proxy == nil {
+		t.Error("Proxy = nil, want the default environment resolver")
+	}
+}
+
+// TestTunedCloneAppliesToAllPaths pins that the idle-connection
+// tuning reaches every transport this package hands out, not just
+// the unset path: the explicit-proxy transport and the direct
+// fallback used for a broken setting.
+func TestTunedCloneAppliesToAllPaths(t *testing.T) {
+	clearProxyEnv(t)
+	t.Setenv("HOME", t.TempDir())
+
+	tr, err := (Settings{URL: "http://proxy.test:8080"}).Transport()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tr.MaxIdleConnsPerHost != maxIdleConnsPerHost {
+		t.Errorf("proxy Transport: MaxIdleConnsPerHost = %d, want %d", tr.MaxIdleConnsPerHost, maxIdleConnsPerHost)
+	}
+
+	t.Setenv(EnvVar, "gopher://invalid-scheme")
+	got, ok := BaseTransport().(*http.Transport)
+	if !ok {
+		t.Fatalf("BaseTransport with a broken setting = %T, want *http.Transport", BaseTransport())
+	}
+	if got.MaxIdleConnsPerHost != maxIdleConnsPerHost {
+		t.Errorf("direct fallback: MaxIdleConnsPerHost = %d, want %d", got.MaxIdleConnsPerHost, maxIdleConnsPerHost)
+	}
+	if got.Proxy != nil {
+		t.Error("direct fallback: Proxy is set, want nil (direct connection)")
+	}
+}
+
+// TestBaseTransportReusesIdleConnections pins the point of the
+// tuning in TestBaseTransportUnset: a client built on BaseTransport
+// fetches two parallel waves of subresources, and the second wave
+// must reuse the first wave's connections instead of dialing fresh
+// ones. With the standard library default of 2 idle connections
+// per host the second wave opened about 6-8 new connections here.
+func TestBaseTransportReusesIdleConnections(t *testing.T) {
+	clearProxyEnv(t)
+	t.Setenv("HOME", t.TempDir())
+
+	var newConns atomic.Int64
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(20 * time.Millisecond)
+		io.WriteString(w, "ok")
+	}))
+	srv.EnableHTTP2 = false
+	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			newConns.Add(1)
+		}
+	}
+	srv.StartTLS()
+	defer srv.Close()
+
+	tr, ok := BaseTransport().(*http.Transport)
+	if !ok {
+		t.Fatalf("BaseTransport = %T, want *http.Transport", BaseTransport())
+	}
+	serverTransport, ok := srv.Client().Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("server client transport = %T, want *http.Transport", srv.Client().Transport)
+	}
+	tr.TLSClientConfig = serverTransport.TLSClientConfig
+	client := &http.Client{Transport: tr}
+
+	fetchWave := func() {
+		t.Helper()
+		errs := make(chan error, 16)
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, 8)
+		for i := 0; i < 16; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				resp, err := client.Get(srv.URL)
+				if err != nil {
+					errs <- err
+					return
+				}
+				_, err = io.Copy(io.Discard, resp.Body)
+				if cerr := resp.Body.Close(); err == nil {
+					err = cerr
+				}
+				if err != nil {
+					errs <- err
+				}
+			}()
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Fatal(err)
+		}
+	}
+
+	fetchWave()
+	afterFirst := newConns.Load()
+	fetchWave()
+	if grew := newConns.Load() - afterFirst; grew > 2 {
+		t.Errorf("second wave opened %d new connections, want at most 2 (idle connections were not reused)", grew)
 	}
 }
 
