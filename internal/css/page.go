@@ -150,8 +150,9 @@ func pageContent(v string, number, total int) (string, bool) {
 	return b.String(), true
 }
 
-// pageIdentifier accepts the unescaped, case-sensitive CSS custom identifiers
-// supported by this parser.
+// pageIdentifier accepts the case-sensitive CSS custom identifiers supported
+// by this parser; backslash escapes are decoded before the reserved-word
+// check, so an escaped spelling of a reserved word is still rejected.
 func pageIdentifier(v string) bool {
 	if v == "" || v == "-" {
 		return false
@@ -163,10 +164,11 @@ func pageIdentifier(v string) bool {
 	if v[start] >= '0' && v[start] <= '9' {
 		return false
 	}
-	if _, end := readIdent(v, 0); end != len(v) {
+	id, end := readIdent(v, 0)
+	if end != len(v) {
 		return false
 	}
-	switch strings.ToLower(v) {
+	switch strings.ToLower(id) {
 	case "auto", "initial", "inherit", "unset", "revert", "revert-layer", "default":
 		return false
 	}

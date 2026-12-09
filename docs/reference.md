@@ -281,6 +281,7 @@ Only these attributes are read by the implementation. All other attributes (`alt
 | Element + ID, class + ID | `div#main`, `.a#b`, `div.note#main` |
 | Descendant (whitespace) | `.total td`, `div p span` |
 | Selector list (comma) | `h1, h2, .title` |
+| CSS escapes in identifiers (class, ID, tag, attribute name and attribute value; quoted values decode escapes too): a backslash plus a character, or 1-6 hex digits with an optional single terminating space | `.w-1\/2`, `.lg\:relative`, `.\31 23`, `#\31 23`, `[data-x=a\:b]` |
 | Attribute selector: presence, `=`, `~=`, `\|=`, `^=`, `$=`, `*=`, with an optional `i` / `s` flag | `[type]`, `[type=text]`, `[title~="a b"]`, `[lang\|=en]`, `[href$=".pdf" i]` |
 | Child, adjacent-sibling and general-sibling combinators | `ul > li`, `h1 + p`, `h1 ~ p` |
 | Scope pseudo-class | `:scope` matches the element used for a DOM query, or the document root in a stylesheet. |
