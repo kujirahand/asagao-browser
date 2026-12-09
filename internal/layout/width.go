@@ -92,3 +92,31 @@ func (l *layouter) clampWidth(st *css.Style, w float64, bm boxm, cw float64) flo
 	}
 	return w
 }
+
+// ratioContentHeight derives a content-box height from contentW using
+// st.AspectRatio. Per CSS Sizing 4 the ratio applies to the border box
+// when box-sizing is border-box, and to the content box otherwise.
+func ratioContentHeight(st *css.Style, bm boxm, contentW float64) (float64, bool) {
+	if st.AspectRatio <= 0 {
+		return 0, false
+	}
+	if st.BorderBox {
+		borderH := (contentW + bm.hExtra()) / st.AspectRatio
+		return max(borderH-bm.vExtra(), 0), true
+	}
+	return contentW / st.AspectRatio, true
+}
+
+// ratioContentWidth derives a content-box width from contentH using
+// st.AspectRatio. Per CSS Sizing 4 the ratio applies to the border box
+// when box-sizing is border-box, and to the content box otherwise.
+func ratioContentWidth(st *css.Style, bm boxm, contentH float64) (float64, bool) {
+	if st.AspectRatio <= 0 {
+		return 0, false
+	}
+	if st.BorderBox {
+		borderW := (contentH + bm.vExtra()) * st.AspectRatio
+		return max(borderW-bm.hExtra(), 0), true
+	}
+	return contentH * st.AspectRatio, true
+}

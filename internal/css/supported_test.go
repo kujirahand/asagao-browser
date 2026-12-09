@@ -142,6 +142,8 @@ func TestSupportedSamples(t *testing.T) {
 			sample = "2"
 		case prop == "flex-basis":
 			sample = "auto"
+		case prop == "aspect-ratio":
+			sample = "16 / 9"
 		case prop == "page":
 			sample = "chapter"
 		case strings.HasPrefix(prop, "break-") || strings.HasPrefix(prop, "page-break-"):

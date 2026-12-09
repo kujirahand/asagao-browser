@@ -85,7 +85,7 @@ The authoritative list of supported properties is in `internal/css/supported.go`
 
 | Category | Unsupported properties |
 |---|---|
-| Box sizing and size constraints | `box-sizing`, `min-width`, `max-width`, `aspect-ratio` |
+| Box sizing and size constraints | `box-sizing`, `min-width`, `max-width` |
 | Height (partial) | `height` (works on regular blocks as a minimum content height, on `img` and `iframe`, and as a minimum row height on table cells; a percentage height is treated as auto because the containing block's height is not tracked, and content taller than the height is not clipped) |
 | Overflow and clipping | `overflow`, `overflow-x`, `overflow-y`, `overflow-clip-margin`, `clip-path`, `resize`. `clip` supports `auto` and empty `rect()`. |
 | Containment | `contain`, `content-visibility` |

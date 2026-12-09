@@ -1,6 +1,7 @@
 package css
 
 import (
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -140,6 +141,11 @@ type Style struct {
 	// means auto (min-height) or none (max-height). Not inherited.
 	MinHeight *Length
 	MaxHeight *Length
+	// AspectRatio is the preferred width/height ratio from aspect-ratio;
+	// 0 means no ratio (plain auto or unset). AspectRatioAuto is true
+	// when the value carried the auto keyword. Not inherited.
+	AspectRatio     float64
+	AspectRatioAuto bool
 	// Flex container and item properties. None are inherited. FlexBasis is
 	// nil for auto (the item's width or content decides) and for content
 	// (FlexBasisContent set: the content decides, ignoring width).
@@ -897,6 +903,11 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		} else if l, ok := ParseLength(val); ok && !l.DefinitelyNegative() {
 			s.MaxHeight = &l
 		}
+	case "aspect-ratio":
+		if r, auto, ok := parseAspectRatio(val); ok {
+			s.AspectRatio = r
+			s.AspectRatioAuto = auto
+		}
 	case "flex-direction":
 		switch lv {
 		case "row", "row-reverse", "column", "column-reverse":
@@ -1384,6 +1395,8 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.MinHeight = src.MinHeight
 	case "max-height":
 		s.MaxHeight = src.MaxHeight
+	case "aspect-ratio":
+		s.AspectRatio, s.AspectRatioAuto = src.AspectRatio, src.AspectRatioAuto
 	case "flex-direction":
 		s.FlexDirection = src.FlexDirection
 	case "flex-wrap":
@@ -1608,4 +1621,55 @@ func normalizeDisplay(v string) (string, bool) {
 		return "list-item", true
 	}
 	return v, false
+}
+
+// parseAspectRatio parses the CSS aspect-ratio property value:
+// auto | <ratio> | auto <ratio> (or <ratio> auto), where <ratio> is a
+// positive number or W / H of two positive numbers.
+func parseAspectRatio(val string) (ratio float64, auto bool, ok bool) {
+	s := strings.ToLower(strings.TrimSpace(val))
+	if s == "" {
+		return 0, false, false
+	}
+	if s == "auto" {
+		return 0, true, true
+	}
+	tokens := strings.Fields(strings.ReplaceAll(s, "/", " / "))
+	if len(tokens) == 0 {
+		return 0, false, false
+	}
+	if tokens[0] == "auto" {
+		auto = true
+		tokens = tokens[1:]
+	} else if tokens[len(tokens)-1] == "auto" {
+		auto = true
+		tokens = tokens[:len(tokens)-1]
+	}
+	parsePos := func(tok string) (float64, bool) {
+		v, err := strconv.ParseFloat(tok, 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+			return 0, false
+		}
+		return v, true
+	}
+	switch len(tokens) {
+	case 1:
+		w, wok := parsePos(tokens[0])
+		if !wok {
+			return 0, false, false
+		}
+		return w, auto, true
+	case 3:
+		if tokens[1] != "/" {
+			return 0, false, false
+		}
+		w, wok := parsePos(tokens[0])
+		h, hok := parsePos(tokens[2])
+		if !wok || !hok {
+			return 0, false, false
+		}
+		return w / h, auto, true
+	default:
+		return 0, false, false
+	}
 }
