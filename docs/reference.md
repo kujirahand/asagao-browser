@@ -235,7 +235,7 @@ An `iframe` that appears as a block-level child is drawn as an embedded document
 | `caption` | — | Drawn above the table. |
 | `colgroup`, `col` | — | Column widths are honored: the `width` attribute and CSS `width`, with `span`, seed the column sizing (a wider cell width wins). Other column-level styles are not applied. |
 
-Text or non-row elements placed directly inside `table`, a row group or `tr` are not drawn.
+`table-cell` elements placed directly inside a table or a row group are wrapped in an anonymous row and drawn. Text or other non-row, non-cell elements placed directly inside `table`, a row group or `tr` are not drawn.
 
 ### Images
 
