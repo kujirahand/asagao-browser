@@ -1077,6 +1077,16 @@ func (st *browserState) updatePage(gtx layout.Context) {
 // kioskWindowMode は kiosk 時のウィンドウモードを返す。最大化ではなく本物のフルスクリーンにする。
 func kioskWindowMode() app.WindowMode { return app.Fullscreen }
 
+// safeTopInsetPx は上端のセーフエリアの高さ（dp）をピクセルに直す。
+// ウィンドウの高さを食い尽くさないよう、高さの半分を上限にする。
+func safeTopInsetPx(insetDp, pxPerDp float32, height int) int {
+	if insetDp <= 0 || pxPerDp <= 0 || height <= 0 {
+		return 0
+	}
+	px := int(insetDp*pxPerDp + 0.5)
+	return min(px, height/2)
+}
+
 func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk bool) error {
 	winRef = w
 	toolbar := newToolbar()
@@ -1176,12 +1186,29 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 		}
 	}
 	fullscreenOnFirstFrame := kiosk
+	// フルスクリーン時に上端のセーフエリア（ノッチ帯）を避けるための値。
+	var nativeView app.ViewEvent
+	var topInsetDp float32
 	for {
 		switch e := w.Event().(type) {
 		case app.DestroyEvent:
 			return e.Err
+		case app.ViewEvent:
+			nativeView = e
+		case app.ConfigEvent:
+			topInsetDp = 0
+			if e.Config.Mode == app.Fullscreen {
+				topInsetDp = topSafeInsetDp(nativeView)
+			}
 		case app.FrameEvent:
+			// ノッチ付きの Mac のフルスクリーンでは画面上端がノッチ帯に
+			// 隠れるので、その分だけ全体を下へずらして描く (Issue #316)。
+			insetPx := safeTopInsetPx(topInsetDp, e.Metric.PxPerDp, e.Size.Y)
+			e.Size.Y -= insetPx
 			gtx := app.NewContext(&ops, e)
+			if insetPx > 0 {
+				op.Offset(image.Pt(0, insetPx)).Push(gtx.Ops)
+			}
 			if fullscreenOnFirstFrame {
 				w.Option(kioskWindowMode().Option())
 				fullscreenOnFirstFrame = false
