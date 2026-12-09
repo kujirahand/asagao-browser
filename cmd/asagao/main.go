@@ -97,7 +97,7 @@ const usageTemplate = `usage: asagao <command> [arguments]
 
 commands:
   browser [URL|file]       open the browser window
-  browser-kiosk [URL|file]  open a maximized browser without tabs or toolbar (Esc to exit)
+  browser-kiosk [URL|file]  open a fullscreen browser without tabs or toolbar (Esc to exit)
   render [flags] input     render a page headlessly (png, svg, text, dom, json) or convert it (pdf)
   lint [flags] input...    check whether pages, stylesheets and SVG images display correctly
   query [flags] selector input   print the elements a CSS selector matches, as JSON
