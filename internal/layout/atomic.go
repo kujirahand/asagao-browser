@@ -57,9 +57,12 @@ func (l *layouter) atomicBoxOf(n *dom.Node, st *css.Style, cw float64) *atomicBo
 			found = true
 			ab.w, ab.h = be.bw, be.bh
 			ab.base = be.bh
+			// Only text inside the box's own vertical extent sets the
+			// baseline: out-of-flow text (e.g. an absolutely positioned
+			// descendant placed far below) must not pull it down.
 			last, hasText := 0.0, false
 			for _, p := range l.prims[primBefore:] {
-				if p.kind == pText {
+				if p.kind == pText && be.by < p.y && p.y <= be.by+be.bh {
 					last, hasText = max(last, p.y), true
 				}
 			}

@@ -232,3 +232,74 @@ func TestAtomicInlineFlexVerticalAlignTop(t *testing.T) {
 		t.Errorf("baseline inline-flex Y = %v, want well below the line top %v", base.Y, w.Y)
 	}
 }
+
+// Text of an absolutely positioned descendant placed outside the atomic box
+// must not drag the baseline down and make the line tall.
+func TestAtomicInlineBlockAbsoluteChildKeepsLineShort(t *testing.T) {
+	g := tableBoxes(t, `<body style="margin:0"><div id="w" style="width:450pt;font-size:10pt">`+
+		`前 <span style="display:inline-block;position:relative">`+
+		`<div style="position:absolute;top:200pt">絶対</div><div>通常</div></span> 後</div>`+
+		`<div id="next">次</div></body>`)
+	if h := g["w"].Height; h >= 30 {
+		t.Errorf("w.Height = %v, want < 30", h)
+	}
+	if y := g["next"].Y; y >= 30 {
+		t.Errorf("next.Y = %v, want < 30", y)
+	}
+}
+
+// Atomic boxes nest: both the inner and the outer one get a size.
+func TestAtomicInlineBlockNested(t *testing.T) {
+	// An atomic box inside a block child of another atomic box: the
+	// inner box is measured by a scratch pass nested inside the outer
+	// one's scratch pass.
+	g := tableBoxes(t, `<body style="margin:0"><div style="width:450pt;font-size:10pt">`+
+		`<div id="o" style="display:inline-block"><div><div id="i" style="display:inline-block">`+
+		`<div style="height:40pt;width:60pt"></div></div></div></div></div></body>`)
+	o, i := g["o"], g["i"]
+	if !near(i.Width, 60) || !near(i.Height, 40) {
+		t.Errorf("inner = %vx%v, want 60x40", i.Width, i.Height)
+	}
+	if o.Width < i.Width || o.Height < i.Height {
+		t.Errorf("outer %vx%v does not contain inner %vx%v", o.Width, o.Height, i.Width, i.Height)
+	}
+	// An inline-block whose content is another inline-block stays on
+	// the inline path (no block content), but the inner atomic box must
+	// still size the line it sits on.
+	g2 := tableBoxes(t, `<body style="margin:0"><div style="width:450pt;font-size:10pt">`+
+		`<div style="display:inline-block"><div id="i2" style="display:inline-block">`+
+		`<div style="height:40pt;width:60pt"></div></div></div></div><div id="next">N</div></body>`)
+	if i2 := g2["i2"]; !near(i2.Width, 60) || !near(i2.Height, 40) {
+		t.Errorf("inner (inline path) = %vx%v, want 60x40", i2.Width, i2.Height)
+	}
+	if y := g2["next"].Y; y < 40 {
+		t.Errorf("next block y = %v, want >= 40 (the line grew to fit the inner box)", y)
+	}
+}
+
+// A float child inside an atomic box stays inside it.
+func TestAtomicInlineBlockFloatChild(t *testing.T) {
+	g := tableBoxes(t, `<body style="margin:0"><div style="width:450pt;font-size:10pt">`+
+		`<div id="a" style="display:inline-block;width:200pt">`+
+		`<div style="float:left;width:50pt;height:10pt"></div><div>本文</div></div></div></body>`)
+	a := g["a"]
+	boxNear(t, "a.Width", a.Width, 200)
+	if a.Height >= 30 {
+		t.Errorf("a.Height = %v, want < 30", a.Height)
+	}
+}
+
+// The atomic box's own background is painted exactly once.
+func TestAtomicInlineBlockBackgroundPaintedOnce(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="width:450pt;font-size:10pt">`+
+		`<div style="display:inline-block;background:rgba(255,0,0,0.5)"><div>中身</div></div></div></body>`)
+	n := 0
+	for _, f := range fills(pages) {
+		if bgNear(f.Fill.R, 1) && bgNear(f.Fill.G, 0) && bgNear(f.Fill.B, 0) && bgNear(f.Fill.Alpha(), 0.5) {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("red fills = %d, want 1", n)
+	}
+}
