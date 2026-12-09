@@ -8,12 +8,26 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/css"
 )
 
+// Explicit size applied to every gauge under test, so the assertions do not
+// depend on the default progress/meter size. The fill sits inside a 1px frame
+// on each side.
+const (
+	gaugeStyle   = `style="width:200pt;height:20pt"`
+	gaugeW       = 200.0
+	gaugeH       = 20.0
+	gaugeInnerW  = gaugeW - 2
+	gaugeFillH   = gaugeH - 2
+	gaugeIndetFr = 0.4 // fill fraction of an indeterminate progress
+)
+
 // widestFill returns the widest filled RectItem that is not the track frame.
-func widestFill(pages []*Page) (RectItem, bool) {
+// The track frame is told apart from the fill by height: the fill is wantH
+// tall, while the frame is taller by its border.
+func widestFill(pages []*Page, wantH float64) (RectItem, bool) {
 	var best RectItem
 	var found bool
 	for _, r := range allRects(pages) {
-		if r.Fill == nil || *r.Fill == gaugeTrackColor || r.H != 10 {
+		if r.Fill == nil || *r.Fill == gaugeTrackColor || r.H != wantH {
 			continue
 		}
 		if !found || r.W > best.W {
@@ -24,28 +38,37 @@ func widestFill(pages []*Page) (RectItem, bool) {
 }
 
 func TestProgressFill(t *testing.T) {
-	pages := run(t, `<p><progress value="30" max="100"></progress></p>`)
-	fill, ok := widestFill(pages)
+	pages := run(t, `<p><progress value="30" max="100" `+gaugeStyle+`></progress></p>`)
+	fill, ok := widestFill(pages, gaugeFillH)
 	if !ok {
 		t.Fatal("no progress fill")
 	}
-	if want := 118 * 0.3; math.Abs(fill.W-want) > 0.01 {
+	if want := gaugeInnerW * 0.3; math.Abs(fill.W-want) > 0.01 {
 		t.Errorf("fill width = %g, want %g", fill.W, want)
+	}
+	if fill.H != gaugeFillH {
+		t.Errorf("fill height = %g, want %g", fill.H, gaugeFillH)
 	}
 	if *fill.Fill != progressColor {
 		t.Errorf("fill color = %+v", *fill.Fill)
 	}
 	cs := allControls(pages)
-	if len(cs) != 1 || cs[0].Kind != "progress" || cs[0].W != 120 || cs[0].H != 12 {
+	if len(cs) != 1 || cs[0].Kind != "progress" || cs[0].W != gaugeW || cs[0].H != gaugeH {
 		t.Errorf("controls = %+v", cs)
 	}
 }
 
 func TestProgressIndeterminate(t *testing.T) {
-	pages := run(t, `<p><progress></progress></p>`)
-	fill, ok := widestFill(pages)
+	pages := run(t, `<p><progress `+gaugeStyle+`></progress></p>`)
+	fill, ok := widestFill(pages, gaugeFillH)
 	if !ok || fill.W <= 0 {
 		t.Fatalf("indeterminate progress has no fill: %+v", fill)
+	}
+	if want := gaugeInnerW * gaugeIndetFr; math.Abs(fill.W-want) > 0.01 {
+		t.Errorf("fill width = %g, want %g", fill.W, want)
+	}
+	if fill.H != gaugeFillH {
+		t.Errorf("fill height = %g, want %g", fill.H, gaugeFillH)
 	}
 }
 
@@ -63,8 +86,8 @@ func TestMeterLevels(t *testing.T) {
 		{`max="10" value="50"`, meterColors[0], 1},
 	}
 	for _, tc := range tests {
-		pages := run(t, `<p><meter `+tc.attrs+`></meter></p>`)
-		fill, ok := widestFill(pages)
+		pages := run(t, `<p><meter `+tc.attrs+` `+gaugeStyle+`></meter></p>`)
+		fill, ok := widestFill(pages, gaugeFillH)
 		if !ok {
 			t.Errorf("%s: no fill", tc.attrs)
 			continue
@@ -72,8 +95,11 @@ func TestMeterLevels(t *testing.T) {
 		if *fill.Fill != tc.want {
 			t.Errorf("%s: fill color = %+v, want %+v", tc.attrs, *fill.Fill, tc.want)
 		}
-		if want := 118 * tc.frac; math.Abs(fill.W-want) > 0.01 {
+		if want := gaugeInnerW * tc.frac; math.Abs(fill.W-want) > 0.01 {
 			t.Errorf("%s: fill width = %g, want %g", tc.attrs, fill.W, want)
+		}
+		if fill.H != gaugeFillH {
+			t.Errorf("%s: fill height = %g, want %g", tc.attrs, fill.H, gaugeFillH)
 		}
 	}
 }
