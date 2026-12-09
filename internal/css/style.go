@@ -202,11 +202,20 @@ type Style struct {
 	ListStyleImage    string
 
 	borderColorSet [4]bool
+	borderStyleSet [4]bool
 	lhLen          *Length
 	// customs holds the node's resolved custom properties (--name),
 	// inherited from its parent and overridden by its own declarations.
 	customs map[string]string
 }
+
+// BorderColorSet reports whether side i's border color was given
+// explicitly, rather than defaulting to the element's color.
+func (s *Style) BorderColorSet(i int) bool { return s.borderColorSet[i] }
+
+// BorderStyleSet reports whether side i's border style was given
+// explicitly, rather than being the initial "none".
+func (s *Style) BorderStyleSet(i int) bool { return s.borderStyleSet[i] }
 
 // Bold reports whether the font weight is bold.
 func (s *Style) Bold() bool { return s.FontWeight >= 700 }
@@ -472,6 +481,7 @@ func (s *Style) setBorderSide(i int, v string) {
 		}
 	}
 	s.BorderWidth[i], s.BorderStyle[i] = w, st
+	s.borderStyleSet[i] = true
 	s.BorderColor[i], s.borderColorSet[i] = col, colSet
 }
 
@@ -1031,6 +1041,7 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		}
 		if b, ok := expand4(ss); ok {
 			s.BorderStyle = b
+			s.borderStyleSet = [4]bool{true, true, true, true}
 		}
 	case "border-color":
 		var cs []Color
@@ -1456,7 +1467,7 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 				case "width":
 					s.BorderWidth[i] = src.BorderWidth[i]
 				case "style":
-					s.BorderStyle[i] = src.BorderStyle[i]
+					s.BorderStyle[i], s.borderStyleSet[i] = src.BorderStyle[i], src.borderStyleSet[i]
 				case "color":
 					s.BorderColor[i], s.borderColorSet[i] = src.BorderColor[i], src.borderColorSet[i]
 				}
@@ -1506,6 +1517,7 @@ func (s *Style) applySide(prop, val string) {
 		case "style":
 			if x, ok := parseBorderStyle(val); ok {
 				s.BorderStyle[i] = x
+				s.borderStyleSet[i] = true
 			}
 		case "color":
 			if c, ok := ParseColor(val); ok {

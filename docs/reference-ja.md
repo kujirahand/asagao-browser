@@ -384,7 +384,7 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 
 アルファは色を受け付けるすべての箇所（`color`、`background-color`、`border-color`、および色を取るショートハンド）で有効です。PDF と PNG のどちらでも、すでに描かれたものの上に合成されます。不透明な色は、アルファを書かなかった色と同じ方法で描かれます。
 
-未対応: 色の値としての `transparent`（`transparent` は引き続き `background-color` をクリアします）。文字色の既定は黒（`color` の初期値）です。
+`transparent` は色の値で、`rgba(0, 0, 0, 0)` と同じです（そのため `border: 1px solid transparent` は何も描きません）。`background-color` では従来どおり色をクリアします。グラデーションのストップの色としては引き続き拒否されます（`background-image` を参照）。文字色の既定は黒（`color` の初期値）です。
 
 ## 7. 対応 CSS プロパティ
 
@@ -446,7 +446,7 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 | `min-width`、`max-width` | 長さ、パーセンテージ、`auto`（min）/ `none`（max） | 継承されません。ブロック、フロート、位置指定ボックス、grid アイテム、flex アイテムの使用幅を制限します（`min-width` が `max-width` より優先）。flex アイテムでは、明示した `min-width` が縮小の下限である min-content 幅に代わるため、`min-width: 0` で内容より小さく縮められます。表、画像、フォームコントロールには適用しません。 |
 | `min-height`、`max-height` | 長さ、パーセンテージ、`auto`（min）/ `none`（max） | 継承されません。ブロックと flex コンテナの使用高さを、高さが `height` 由来か内容由来かを問わず制限します（`min-height` が `max-height` より優先）。位置指定ボックスと flex アイテムも同じブロックレイアウト経路を通るため、そちらにも適用されます。パーセンテージは、包含ブロックの高さが確定しているときだけそれを基準に解決し、不定なら無視します。表セルとフォームコントロールには適用しません。 |
 | `box-sizing` | `content-box`、`border-box` | 継承されません。`border-box` では、ブロック、フロート、位置指定ボックス、flex / grid アイテムの `width`、`min-width`、`max-width` が border-box の幅を、`height` と `flex-basis` が border-box の高さと主軸サイズを表します。 |
-| `aspect-ratio` | `auto`、`<ratio>`、`auto <ratio>` | 継承されません。ブロックボックスに優先アスペクト比（`W / H` または単一の正の数）を設定します。`height` が `auto` のときは幅から高さを求め（子要素のパーセント高さの基準となる確定高さにもなります）、`width` が `auto` で `height` が確定しているときは高さから幅を求めます。`box-sizing: border-box` では border-box に、それ以外では content-box に適用されます。`width` と `height` の両方が指定されている場合は無視されます。 |
+| `aspect-ratio` | `auto`、`<ratio>`、`auto <ratio>` | 継承されません。ブロックボックスに優先アスペクト比（`W / H` または単一の正の数）を設定します。`height` が `auto` のとき（不定な包含ブロックに対して解決できないパーセント高さを含む）は幅から高さを求め（子要素のパーセント高さの基準となる確定高さにもなります）、`width` が `auto` で `height` が確定しているときは高さから幅を求めます。`box-sizing: border-box` では border-box に、それ以外では content-box に適用されます。`width` と `height` の両方が指定されている場合は無視されます。 |
 | 論理プロパティ | `margin-inline` / `-block`（`-start` / `-end`）、`padding-inline` / `-block`（同）、`inset-inline` / `-block`（同）、`border-inline` / `-block`（`-start` / `-end`、`-width`、`-style`、`-color` 形を含む）、`border-start-start-radius` など、`inline-size`、`block-size`、`min-inline-size`、`max-inline-size`、`min-block-size`、`max-block-size` | 横書き・左から右のテキストを前提に物理プロパティへ対応付けます: インライン開始 = 左、インライン終了 = 右、ブロック開始 = 上、ブロック終了 = 下。両側の形は値 1 つ（両側）または 2 つ（開始、終了）を取ります。 |
 | `height` | 長さ、パーセンテージ、`auto` | `img` では画像の高さ（「画像」を参照）。高さだけなら幅は縦横比、`width` と両方なら両方を使う。`iframe` ではボックスの高さ。表のセルでは行の高さの最小値（border-box）。位置指定ボックス（`absolute` / `fixed`）ではボックスの高さで、パーセントは包含ブロックの高さに対して解決。通常のブロックでは content-box の高さで、中身がはみ出してもボックスは伸びない。パーセントは、包含ブロックの高さが確定している場合（指定された高さ、確定した高さに対して解決されたパーセント、flex の引き伸ばしなどの課された高さ）にその高さに対して解決され、確定していない場合は無視される（包含ブロックが確定していない他の要素でも同様）。 |
 | `border` | 太さ・スタイル・色（順不同） | 4 辺すべてに設定。太さ省略 = `medium`（3px）、色省略 = 要素の `color`、スタイル省略 = `none` なので、**`border: 1px red` は何も描きません**。 |

@@ -703,6 +703,10 @@ func ParseColor(s string) (Color, bool) {
 	if s == "currentcolor" {
 		return CurrentColor, true
 	}
+	if s == "transparent" {
+		// transparent is the <color> keyword for rgba(0, 0, 0, 0).
+		return Color{HasAlpha: true}, true
+	}
 	if strings.HasPrefix(s, "#") {
 		return parseHexColor(s[1:])
 	}

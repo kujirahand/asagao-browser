@@ -67,3 +67,37 @@ func TestAspectRatioBorderBox(t *testing.T) {
 	boxNear(t, "border-box height", g["p"].Height, px(200))
 	boxNear(t, "content height via child", g["c"].Height, px(180))
 }
+
+func TestAspectRatioUnresolvablePercentHeight(t *testing.T) {
+	g := tableBoxes(t, `<body style="margin:0">`+
+		`<div style="width:550px">`+
+		`<div id="full" style="aspect-ratio:1000/420;height:100%;width:100%"></div>`+
+		`</div>`+
+		`<div style="width:550px">`+
+		`<div id="half" style="aspect-ratio:1000/420;height:50%;width:100%"></div>`+
+		`</div>`+
+		`</body>`)
+	boxNear(t, "height:100% width", g["full"].Width, px(550))
+	boxNear(t, "height:100% height from ratio", g["full"].Height, px(231))
+	boxNear(t, "height:50% width", g["half"].Width, px(550))
+	boxNear(t, "height:50% height from ratio", g["half"].Height, px(231))
+}
+
+func TestAspectRatioDefinitePercentHeightNotOverridden(t *testing.T) {
+	g := tableBoxes(t, `<body style="margin:0">`+
+		`<div style="width:550px;height:200px">`+
+		`<div id="c" style="width:100%;height:100%;aspect-ratio:1000/420"></div>`+
+		`</div></body>`)
+	boxNear(t, "width stays 550", g["c"].Width, px(550))
+	boxNear(t, "resolved height stays 200", g["c"].Height, px(200))
+}
+
+func TestAspectRatioUnresolvablePercentHeightPublishesDefinite(t *testing.T) {
+	g := tableBoxes(t, `<body style="margin:0">`+
+		`<div style="width:550px">`+
+		`<div id="outer" style="aspect-ratio:1000/420;height:100%">`+
+		`<div id="inner" style="height:100%"></div>`+
+		`</div></div></body>`)
+	boxNear(t, "outer height", g["outer"].Height, px(231))
+	boxNear(t, "inner height", g["inner"].Height, px(231))
+}
