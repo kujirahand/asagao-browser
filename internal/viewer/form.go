@@ -559,17 +559,29 @@ type summaryClick struct {
 }
 
 // buildSummaryClicks は全ページの Controls から details を開閉できる summary を
-// 集めます。details の最初の summary 子要素だけが対象です。
+// 集めます。details の最初の summary 子要素と、summary 子要素のない details に
+// 合成された既定の summary が対象です。
 func buildSummaryClicks(doc *giobackend.Document) []*summaryClick {
 	var out []*summaryClick
 	for pi, p := range doc.Pages {
 		for _, c := range p.Controls {
-			if c.Kind == "summary" && firstSummary(c.Node.Parent) == c.Node {
+			if c.Kind == "summary" && summaryControlToggles(c.Node) {
 				out = append(out, &summaryClick{click: new(gesture.Click), page: pi, ctrl: c})
 			}
 		}
 	}
 	return out
+}
+
+// summaryControlToggles は summary ノードのクリックで親 details を開閉できるかを
+// 返します。親 details の最初の summary か、親に実 summary が無いとき（合成された
+// 既定の summary）に true です。
+func summaryControlToggles(node *dom.Node) bool {
+	if node == nil || node.Tag != "summary" || node.Parent == nil || node.Parent.Tag != "details" {
+		return false
+	}
+	first := firstSummary(node.Parent)
+	return first == nil || first == node
 }
 
 // firstSummary は details の最初の summary 子要素を返します。無ければ nil です。
