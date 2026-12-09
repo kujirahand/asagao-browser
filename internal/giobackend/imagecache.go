@@ -80,6 +80,7 @@ type imageCache struct {
 	maxPixels   int64
 	totalPixels int64
 	jobs        map[string]*imageJob
+	infos       map[string][2]int // base キー -> デコードした画像の原寸
 	rasters     map[string]*cachedRaster
 	lru         *list.List
 	svgSrc      map[string]svgSource
@@ -97,6 +98,7 @@ func newImageCache(maxPixels int64) *imageCache {
 	return &imageCache{
 		maxPixels: maxPixels,
 		jobs:      make(map[string]*imageJob),
+		infos:     make(map[string][2]int),
 		rasters:   make(map[string]*cachedRaster),
 		lru:       list.New(),
 		svgSrc:    make(map[string]svgSource),
@@ -134,6 +136,35 @@ func (c *imageCache) lookup(key string) (paint.ImageOp, int, int, bool) {
 	c.lru.MoveToFront(r.elem)
 	c.counters.cacheHits.Add(1)
 	return r.op, r.w, r.h, true
+}
+
+// imageInfo は key でデコードした画像の原寸を返します。
+// まだデコードしていない key では ok が false になります。
+func (c *imageCache) imageInfo(key string) (int, int, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	sz, ok := c.infos[key]
+	return sz[0], sz[1], ok
+}
+
+// setImageInfo は key でデコードした画像の原寸を記録します。
+func (c *imageCache) setImageInfo(key string, w, h int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.infos[key] = [2]int{w, h}
+}
+
+// forgetNoRasterJob は、ラスタを保持しない完了（noRaster）として
+// 登録されたジョブを取り消し、次回の ensure でジョブを再実行できる
+// ようにします。縮小版だけがサイズ別キーに保存されているラスタ画像で、
+// 後から原寸が必要になったときに使います（SVG の noRaster 登録は
+// 呼び出し側が svgSource で判別してから使うこと）。
+func (c *imageCache) forgetNoRasterJob(key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if j := c.jobs[key]; j != nil && j.state == imageReady && j.noRaster {
+		delete(c.jobs, key)
+	}
 }
 
 func (c *imageCache) jobState(key string) (imageState, bool) {
