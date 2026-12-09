@@ -2,7 +2,50 @@
 
 package scripting
 
-import "testing"
+import (
+	"testing"
+	"time"
+
+	"github.com/kujirahand/asagao-browser/internal/css"
+	"github.com/kujirahand/asagao-browser/internal/dom"
+)
+
+func TestShadowRootRenderedWithSlots(t *testing.T) {
+	doc := parseDoc(t, `<x-card><span slot="t">T</span></x-card>`)
+	logs := &syncLog{}
+	s := startSession(doc, nil, nil, logs.add, newFakeClock(), 5*time.Second, defaultMemLimit)
+	defer s.close()
+	s.run([]Script{{Name: "inline", Source: `
+		class C extends HTMLElement {
+			connectedCallback() {
+				this.attachShadow({mode: "open"}).innerHTML = '<slot name="t"></slot><slot></slot>';
+			}
+		}
+		customElements.define("x-card", C);
+	`}})
+	var host *dom.Node
+	var walk func(*dom.Node)
+	walk = func(n *dom.Node) {
+		if n.Tag == "x-card" {
+			host = n
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(dom.RootOf(doc.Body))
+	if host == nil || host.ShadowRoot == nil || host.ShadowRoot.ShadowHost != host {
+		t.Fatalf("shadow root not linked to host: %+v (logs %s)", host, logs.String())
+	}
+	cs := css.ComputeStyles(doc, doc.StylesheetText)
+	kids := cs.LayoutChildren(host)
+	if len(kids) != 2 || kids[0].Tag != "slot" {
+		t.Fatalf("host layout children = %+v, want the shadow slots", kids)
+	}
+	if got := cs.LayoutChildren(kids[0]); len(got) != 1 || got[0].Tag != "span" {
+		t.Errorf("named slot children = %+v, want the light span", got)
+	}
+}
 
 func evalShadow(t *testing.T, html, script string) string {
 	t.Helper()
