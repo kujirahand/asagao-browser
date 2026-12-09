@@ -109,7 +109,12 @@ func newLoader() *netload.Loader {
 		clog.NewAuto(os.Stderr).Warnf("download directory configuration: %v\n", err)
 		dlDir = ""
 	}
-	return &netload.Loader{Client: c, DownloadDir: dlDir, AllowDownloads: true}
+	blocking, err := appconfig.ResolveScriptBlocking()
+	if err != nil {
+		clog.NewAuto(os.Stderr).Warnf("script blocking configuration: %v\n", err)
+		blocking = appconfig.ScriptBlocking{}
+	}
+	return &netload.Loader{Client: c, DownloadDir: dlDir, AllowDownloads: true, ScriptBlocker: netload.NewScriptBlocker(blocking.BlockTracking, blocking.Domains)}
 }
 
 type linkClick struct {

@@ -130,7 +130,15 @@ func NewLoaderAt(stderr io.Writer, cookiePath, cacheDir string) *netload.Loader 
 		fmt.Fprintf(stderr, "download directory configuration: %v\n", err)
 		dlDir = ""
 	}
-	return &netload.Loader{Client: c, UserAgent: ua, AcceptLanguage: scripting.AcceptLanguageHeader(langs), DownloadDir: dlDir, AllowDownloads: true}
+	// [browser] script blocking (Issue #627 item 6), best-effort
+	// like the above. The zero value builds a nil blocker, so
+	// nothing is blocked unless the user opted in.
+	blocking, err := appconfig.ResolveScriptBlocking()
+	if err != nil {
+		fmt.Fprintf(stderr, "script blocking configuration: %v\n", err)
+		blocking = appconfig.ScriptBlocking{}
+	}
+	return &netload.Loader{Client: c, UserAgent: ua, AcceptLanguage: scripting.AcceptLanguageHeader(langs), DownloadDir: dlDir, AllowDownloads: true, ScriptBlocker: netload.NewScriptBlocker(blocking.BlockTracking, blocking.Domains)}
 }
 
 // WaitSettle blocks until the page is done running scripts. jobsDone is
