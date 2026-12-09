@@ -95,6 +95,58 @@ func pinZ(pin *layout.Pin) int {
 	return pin.ZIndex
 }
 
+// pinnedItem is one item and the pin it belongs to.
+type pinnedItem struct {
+	it  layout.Item
+	pin *layout.Pin
+}
+
+// pinnedIndex is the page's pinned items split by paint layer and
+// sorted for drawing: below holds the pins that paint under the
+// in-flow content, above the rest.
+type pinnedIndex struct {
+	below, above []pinnedItem
+}
+
+// getPinnedIndex builds the page's pinned index on first use and
+// returns the cached one afterwards. A page's items and their pins
+// never change after layout (ApplyLoadedImage refuses pinned
+// images, and addPlaintextEditors drops this index when it rewrites
+// items), so the split and the sort stay valid for the page's life.
+// Like the band cache, this relies on Draw being called serially
+// for a page.
+func (p *Page) getPinnedIndex() *pinnedIndex {
+	if p.pinnedIdx != nil {
+		return p.pinnedIdx
+	}
+	idx := &pinnedIndex{}
+	for _, it := range p.items {
+		pin := itemPin(it)
+		if pin == nil {
+			continue
+		}
+		pi := pinnedItem{it, pin}
+		if pinBelow(pin) {
+			idx.below = append(idx.below, pi)
+		} else {
+			idx.above = append(idx.above, pi)
+		}
+	}
+	byZ := func(items []pinnedItem) {
+		sort.SliceStable(items, func(i, j int) bool {
+			zi, zj := pinZ(items[i].pin), pinZ(items[j].pin)
+			if zi != zj {
+				return zi < zj
+			}
+			return items[i].pin.Seq < items[j].pin.Seq
+		})
+	}
+	byZ(idx.below)
+	byZ(idx.above)
+	p.pinnedIdx = idx
+	return idx
+}
+
 // DrawPinned draws the page's pinned items for one scroll state:
 // scrollY is the viewport top in page coordinates and viewH the
 // viewport height, both in points. below selects the paint layer:
@@ -105,30 +157,24 @@ func (p *Page) DrawPinned(ops *op.Ops, scrollY, viewH float64, below bool) {
 	if p == nil || p.builder == nil {
 		return
 	}
+	if len(p.Pins) == 0 {
+		// No pinned subtree: items only carry a pin when the page
+		// has one (layout stamps pins only alongside Page.Pins), so
+		// there is nothing to draw — and no reason to scan the items
+		// on every frame.
+		return
+	}
 	viewTop, viewBottom := scrollY, scrollY+viewH
 	// Pinned subtrees paint among themselves by (z-index, document
 	// order): the item list's paint order cannot be reused, because
 	// fixed subtrees are laid out deferred and would always paint
 	// last, covering sticky subtrees that follow them in the tree.
-	type pinnedItem struct {
-		it  layout.Item
-		pin *layout.Pin
+	// The split and the sort are cached in the pinned index.
+	idx := p.getPinnedIndex()
+	subset := idx.above
+	if below {
+		subset = idx.below
 	}
-	var subset []pinnedItem
-	for _, it := range p.items {
-		pin := itemPin(it)
-		if pin == nil || pinBelow(pin) != below {
-			continue
-		}
-		subset = append(subset, pinnedItem{it, pin})
-	}
-	sort.SliceStable(subset, func(i, j int) bool {
-		zi, zj := pinZ(subset[i].pin), pinZ(subset[j].pin)
-		if zi != zj {
-			return zi < zj
-		}
-		return subset[i].pin.Seq < subset[j].pin.Seq
-	})
 	clipDepth := 0
 	var clips []clip.Stack // this drawing's own clip stack
 	for _, pi := range subset {
