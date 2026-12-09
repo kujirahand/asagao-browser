@@ -26,6 +26,8 @@ func parseGridColumns(v string) (GridColumns, bool) {
 		return GridColumns{}, false
 	}
 	minimum, fraction, ok := strings.Cut(track[len("minmax("):len(track)-1], ",")
+	// Only 1fr is accepted here: the auto-repeated tracks are laid
+	// out as equal columns, which cannot express any other factor.
 	if !ok || strings.TrimSpace(fraction) != "1fr" {
 		return GridColumns{}, false
 	}
@@ -148,6 +150,9 @@ type GridTrack struct {
 	Size       Length
 	MinContent bool
 	Flex       bool
+	// FlexFactor is the <number> of an fr track when Flex is set; the
+	// parser always sets it (1fr gives 1, an explicit 0fr gives 0).
+	FlexFactor float64
 	Auto       bool
 	MaxContent bool
 	ZeroMin    bool
@@ -262,25 +267,37 @@ func parseGridTrack(token string) (GridTrack, bool) {
 		track.Auto = true
 	case "max-content":
 		track.MaxContent = true
-	case "1fr":
-		track.Flex = true
 	default:
+		if factor, ok := parseFlexValue(token); ok {
+			track.Flex = true
+			track.FlexFactor = factor
+			break
+		}
 		if inner, ok := strings.CutPrefix(token, "minmax("); ok && strings.HasSuffix(inner, ")") {
 			lo, hi, ok := strings.Cut(inner[:len(inner)-1], ",")
 			if !ok {
 				return GridTrack{}, false
 			}
 			token = strings.TrimSpace(lo)
-			switch strings.TrimSpace(hi) {
-			case "1fr":
-				track.Flex = true
+			hi = strings.TrimSpace(hi)
+			switch hi {
 			case "auto":
-				track.Flex = token == "0"
+				// minmax(0, auto) grows like a 1fr track when the
+				// free space is shared out.
+				if token == "0" {
+					track.Flex = true
+					track.FlexFactor = 1
+				}
 			case "max-content":
 				track.MaxContent = true
 				track.ZeroMin = token == "0"
 			default:
-				return GridTrack{}, false
+				factor, ok := parseFlexValue(hi)
+				if !ok {
+					return GridTrack{}, false
+				}
+				track.Flex = true
+				track.FlexFactor = factor
 			}
 			if !track.Flex && !track.ZeroMin {
 				return GridTrack{}, false
@@ -293,6 +310,23 @@ func parseGridTrack(token string) (GridTrack, bool) {
 		track.Size = size
 	}
 	return track, true
+}
+
+// parseFlexValue parses a <flex> value such as "2fr" or "0.5fr" and
+// returns its factor. The number is a CSS <number> (exponents are
+// allowed) and must be nonnegative; "0fr" is valid.
+func parseFlexValue(token string) (float64, bool) {
+	num, ok := strings.CutSuffix(token, "fr")
+	// Keep ParseFloat away from "inf", "nan" and hex floats, which
+	// are not CSS numbers.
+	if !ok || num == "" || strings.Trim(num, "0123456789.eE+-") != "" {
+		return 0, false
+	}
+	factor, err := strconv.ParseFloat(num, 64)
+	if err != nil || factor < 0 {
+		return 0, false
+	}
+	return factor, true
 }
 
 func parseGridAreas(value string) (*NamedGrid, bool) {
@@ -336,10 +370,23 @@ func parseGridAreas(value string) (*NamedGrid, bool) {
 			cells[name]++
 		}
 		rows = strings.TrimSpace(rows[end+2:])
+		skipped := false
 		for _, size := range []string{"min-content", "auto", "1fr"} {
 			if strings.HasPrefix(rows, size) {
 				rows = strings.TrimSpace(rows[len(size):])
+				skipped = true
 				break
+			}
+		}
+		if !skipped {
+			// Any other row size that reads as a single <flex> token,
+			// such as "2fr", is skipped too.
+			end := strings.IndexAny(rows, " \t\n\r\f\"'")
+			if end < 0 {
+				end = len(rows)
+			}
+			if _, ok := parseFlexValue(rows[:end]); ok {
+				rows = strings.TrimSpace(rows[end:])
 			}
 		}
 		grid.Rows++

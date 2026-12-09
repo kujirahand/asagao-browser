@@ -1,6 +1,11 @@
 package css
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/kujirahand/asagao-browser/internal/dom"
+)
 
 // Issue #389: integer repeat() expands at parse time.
 func TestParseGridTracksRepeat(t *testing.T) {
@@ -60,5 +65,62 @@ func TestParseGridTracksRepeat(t *testing.T) {
 				t.Errorf("parseGridTracks(%q) = %v, want nil", bad, tracks)
 			}
 		})
+	}
+}
+
+// Issue #438: fr tracks take any nonnegative <number> factor, not just 1fr.
+func TestGridTemplateColumnsFlexFactors(t *testing.T) {
+	doc, err := dom.Parse(strings.NewReader(`<style>div{display:grid;grid-template-columns:2fr 5fr}</style><div>a</div>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	divs := findAll(doc.Body, "div")
+	if len(divs) != 1 {
+		t.Fatalf("found %d div, want 1", len(divs))
+	}
+	st := ComputeStyles(doc, doc.StylesheetText).Style(divs[0])
+	if st.NamedGrid == nil || len(st.NamedGrid.Columns) != 2 {
+		t.Fatalf("NamedGrid = %+v, want two tracks", st.NamedGrid)
+	}
+	for i, want := range []float64{2, 5} {
+		if tr := st.NamedGrid.Columns[i]; !tr.Flex || tr.FlexFactor != want {
+			t.Errorf("track %d = %+v, want flex factor %v", i, tr, want)
+		}
+	}
+
+	for _, tc := range []struct {
+		in      string
+		factors []float64
+	}{
+		{"0.5fr", []float64{0.5}},
+		{"0fr", []float64{0}},
+		{"minmax(100px, 2fr)", []float64{2}},
+		{"repeat(2, 1fr 2fr)", []float64{1, 2, 1, 2}},
+	} {
+		tracks := parseGridTracks(tc.in)
+		if len(tracks) != len(tc.factors) {
+			t.Errorf("parseGridTracks(%q) = %+v, want %d tracks", tc.in, tracks, len(tc.factors))
+			continue
+		}
+		for i, want := range tc.factors {
+			if !tracks[i].Flex || tracks[i].FlexFactor != want {
+				t.Errorf("parseGridTracks(%q)[%d] = %+v, want flex factor %v", tc.in, i, tracks[i], want)
+			}
+		}
+	}
+	if tracks := parseGridTracks("minmax(100px, 2fr)"); len(tracks) == 1 && tracks[0].Size.Value != 100 {
+		t.Errorf("minmax(100px, 2fr) min = %+v, want 100px", tracks[0].Size)
+	}
+	// minmax(0, auto) has long shared the free space like a 1fr
+	// track in this engine; it keeps factor 1 next to real fr tracks.
+	if tracks := parseGridTracks("minmax(0, auto)"); len(tracks) != 1 ||
+		!tracks[0].Flex || tracks[0].FlexFactor != 1 {
+		t.Errorf("minmax(0, auto) = %+v, want flex factor 1", tracks)
+	}
+
+	for _, bad := range []string{"-1fr", "2fx", "fr", "minmax(1fr, 2fr)"} {
+		if tracks := parseGridTracks(bad); len(tracks) != 0 {
+			t.Errorf("parseGridTracks(%q) = %+v, want no tracks", bad, tracks)
+		}
 	}
 }

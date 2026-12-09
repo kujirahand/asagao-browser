@@ -246,3 +246,54 @@ func TestGridColumnBeyondExplicitGridClamps(t *testing.T) {
 		t.Errorf("clamped item x = %v, want 150 (third track)", got)
 	}
 }
+
+// Issue #438: when the flex factors sum to less than 1, only that
+// fraction of the free space is distributed (CSS Grid §7.7): in a
+// 770px container, 0.25fr 0.25fr gives two 192.5px tracks and the
+// rest of the width stays empty.
+func TestGridFlexFactorsBelowOneLeaveRemainder(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="display:grid;grid-template-columns:0.25fr 0.25fr;width:770px">`+
+		`<div>L</div><div>R</div></div></body>`)
+	pos := textPos(pages[0])
+	if got := pos["R"][0]; !flexNear(got, 192.5*0.75) {
+		t.Errorf("R x = %v, want %v (a 192.5px first track)", got, 192.5*0.75)
+	}
+	if pos["R"][1] != pos["L"][1] {
+		t.Errorf("R should share L's row: %v", pos)
+	}
+}
+
+// Issue #438: fr tracks other than 1fr share the free space in
+// proportion to their factors (dev.to's two-column layout is
+// 2fr 5fr). Each item holds a 1fr 1fr grid, so the start of its
+// second half shows the item's width: 770px splits into 220px and
+// 550px, side by side.
+func TestGridFlexFactorsShareFreeSpace(t *testing.T) {
+	half := func(a, b string) string {
+		return `<div style="display:grid;grid-template-columns:1fr 1fr">` +
+			`<p style="margin:0">` + a + `</p><p style="margin:0">` + b + `</p></div>`
+	}
+	pages := run(t, `<body style="margin:0"><div style="display:grid;grid-template-columns:2fr 5fr;width:770px">`+
+		`<div>`+half("A1", "A2")+`</div><div>`+half("B1", "B2")+`</div></div></body>`)
+	pos := textPos(pages[0])
+	for _, want := range []struct {
+		text string
+		x    float64 // pt
+	}{
+		{"A1", 0},
+		{"A2", 110 * 0.75},
+		{"B1", 220 * 0.75},
+		{"B2", (220 + 275) * 0.75},
+	} {
+		got, ok := pos[want.text]
+		if !ok {
+			t.Fatalf("%s missing: %v", want.text, pos)
+		}
+		if !flexNear(got[0], want.x) {
+			t.Errorf("%s x = %v, want %v", want.text, got[0], want.x)
+		}
+		if got[1] != pos["A1"][1] {
+			t.Errorf("%s y = %v, want the same row as A1 (%v)", want.text, got[1], pos["A1"][1])
+		}
+	}
+}

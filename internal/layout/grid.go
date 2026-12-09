@@ -299,9 +299,23 @@ func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, 
 			}
 		}
 	} else {
-		for i, track := range grid.Columns {
+		// Flex tracks share the free space in proportion to their
+		// factors (the parser always sets FlexFactor for a flex
+		// track, so an explicit 0fr gets nothing). When the factors
+		// sum to less than 1, only that fraction of the free space
+		// is distributed and the rest is left over (CSS Grid §7.7).
+		var total float64
+		for _, track := range grid.Columns {
 			if track.Flex {
-				widths[i] += max(free, 0) / float64(flexTracks)
+				total += track.FlexFactor
+			}
+		}
+		if total > 0 {
+			denominator := max(total, 1)
+			for i, track := range grid.Columns {
+				if track.Flex {
+					widths[i] += max(free, 0) * track.FlexFactor / denominator
+				}
 			}
 		}
 	}
