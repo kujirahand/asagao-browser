@@ -31,6 +31,7 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/giobackend"
 	"github.com/kujirahand/asagao-browser/internal/layout"
+	"github.com/kujirahand/asagao-browser/internal/loadprofile"
 	"github.com/kujirahand/asagao-browser/internal/netload"
 	"github.com/kujirahand/asagao-browser/internal/raster"
 	"github.com/kujirahand/asagao-browser/internal/scripting"
@@ -86,7 +87,13 @@ type config struct {
 	debug   bool
 	runJS   bool
 	verbose bool
+	profile bool
 	scripts []userScript
+
+	// prof is the load-breakdown recorder, created by run when
+	// profile is set (Issue #627). Nil means profiling is off and
+	// nothing is measured or printed.
+	prof *loadprofile.Recorder
 }
 
 // userScript is one piece of code given with -script or -script-file,
@@ -158,6 +165,7 @@ func parseArgs(args []string, stderr io.Writer) (*config, error) {
 	fs.StringVar(&c.svgText, "svg-text", svgout.TextModeText, "how SVG writes text: text (<text> elements) or outline (glyph paths)")
 	fs.BoolVar(&c.debug, "debug", false, "svg: wrap each item in <g data-item-index data-item-type>; json/text: add details such as the form control of an item")
 	fs.BoolVar(&c.verbose, "verbose", false, "print debug information to stderr: input, format and output, fetches, every JavaScript console message, a warning summary and the elapsed time")
+	fs.BoolVar(&c.profile, "profile", false, "print a load-time breakdown to stderr (fetch, parse, CSS, script, layout and paint, with text-measurement and image-decode subtotals) so the slowest phase is visible (Issue #627)")
 	fs.Var(&scriptFlag{list: &c.scripts}, "script", "JavaScript code to run in the page after it settles, before rendering; repeatable, runs in the order given (needs JavaScript)")
 	fs.Var(&scriptFileFlag{list: &c.scripts}, "script-file", "file with JavaScript code to run in the page, like -script; repeatable, runs in the order given (needs JavaScript)")
 	fs.Usage = func() {
@@ -282,6 +290,15 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 	lg := clog.NewAuto(stderr)
 	start := time.Now()
+	if c.profile {
+		// Opt-in load profiling (Issue #627): install the recorder so
+		// the deep call sites (parse, layout, text, image) can report,
+		// and print the breakdown when the run ends, however it ends.
+		c.prof = loadprofile.New()
+		loadprofile.SetActive(c.prof)
+		defer loadprofile.SetActive(nil)
+		defer func() { c.prof.Report(stderr, time.Since(start)) }()
+	}
 	jsOn := c.runJS && scripting.New().Enabled()
 	if jsOn {
 		fmt.Fprintln(stderr, "JS: enabled")
@@ -319,12 +336,19 @@ func run(args []string, stdout, stderr io.Writer) error {
 			ld.DebugLog = func(s string) { lg.Debugf("%s\n", s) }
 		}
 		defer netload.FlushPending(ld.Client)
+		var fetchStart time.Time
+		if c.prof != nil {
+			fetchStart = time.Now()
+		}
 		nd, err := ld.Load(context.Background(), netload.Request{
 			URL: c.input,
 			// Fetch every subresource for output completeness (Issue #386).
 			MaxResources:   -1,
 			MaxStylesheets: -1,
 		})
+		if c.prof != nil {
+			c.prof.AddExclusive(loadprofile.PhaseFetch, time.Since(fetchStart))
+		}
 		if err != nil {
 			return err
 		}
@@ -350,24 +374,23 @@ func run(args []string, stdout, stderr io.Writer) error {
 	defer parsed.Session.Close()
 	defer giobackend.FlushStorage()
 	if jsOn {
+		// The settle wait is charged to the script phase: the time is
+		// spent waiting for script jobs (timers, fetches) to quiesce.
+		var settleStart time.Time
+		if c.prof != nil {
+			settleStart = time.Now()
+		}
 		waitSettle(parsed.Session.JobsDone, c.timeout, c.settle, warn)
+		if c.prof != nil {
+			c.prof.AddExclusive(loadprofile.PhaseScript, time.Since(settleStart))
+		}
 	}
 
 	if len(c.scripts) > 0 {
-		var last string
-		var has bool
-		for _, sc := range c.scripts {
-			v, h, err := parsed.Session.Eval(sc.source, sc.name)
-			if err != nil {
-				return fmt.Errorf("%s: %w", sc.name, err)
-			}
-			last, has = v, h
-			// The injected code may have started timers or fetches:
-			// let the page settle again before rendering.
-			waitSettle(parsed.Session.JobsDone, c.timeout, c.settle, warn)
-		}
-		if has {
-			lg.Infof("SCRIPT RESULT %s\n", last)
+		// User scripts (-script / -script-file) and the settle waits
+		// they trigger are script time too.
+		if err := c.runUserScripts(parsed, warn, lg); err != nil {
+			return err
 		}
 	}
 
@@ -376,6 +399,33 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	return writeFiles(c.output, formatExt(c.format), c.format == "png" || c.format == "svg", files, stdout)
+}
+
+// runUserScripts runs the -script / -script-file code in the page, in
+// command-line order, letting the page settle after each one, and
+// charges the whole block to the script phase when profiling.
+func (c *config) runUserScripts(parsed *giobackend.Parsed, warn func(string), lg *clog.Logger) error {
+	var start time.Time
+	if c.prof != nil {
+		start = time.Now()
+		defer func() { c.prof.AddExclusive(loadprofile.PhaseScript, time.Since(start)) }()
+	}
+	var last string
+	var has bool
+	for _, sc := range c.scripts {
+		v, h, err := parsed.Session.Eval(sc.source, sc.name)
+		if err != nil {
+			return fmt.Errorf("%s: %w", sc.name, err)
+		}
+		last, has = v, h
+		// The injected code may have started timers or fetches:
+		// let the page settle again before rendering.
+		waitSettle(parsed.Session.JobsDone, c.timeout, c.settle, warn)
+	}
+	if has {
+		lg.Infof("SCRIPT RESULT %s\n", last)
+	}
+	return nil
 }
 
 // render produces the output documents for the page: one per page for png and
@@ -414,10 +464,24 @@ func render(p *giobackend.Parsed, c *config) ([][]byte, error) {
 	// timer that fires late must not mutate them concurrently. Close is
 	// idempotent; run's defer calls it again.
 	p.Session.Close()
+	// Paint is recorded gross, like layout: the image sub phase that
+	// runs inside the encoders is its breakdown, not a deduction
+	// (Issue #627).
+	var paintStart time.Time
+	if c.prof != nil {
+		paintStart = time.Now()
+	}
+	recordPaint := func() {
+		if c.prof != nil {
+			c.prof.AddExclusive(loadprofile.PhasePaint, time.Since(paintStart))
+		}
+	}
 	switch c.format {
 	case "text":
+		defer recordPaint()
 		return [][]byte{[]byte(dumpText(pages, c.debug))}, nil
 	case "json":
+		defer recordPaint()
 		data, err := dumpJSON(pages, c.debug)
 		if err != nil {
 			return nil, err
@@ -429,8 +493,10 @@ func render(p *giobackend.Parsed, c *config) ([][]byte, error) {
 		return nil, err
 	}
 	if c.format == "svg" {
+		defer recordPaint()
 		return svgout.Render(pages, fonts, p.BaseDir, false, svgout.Options{TextMode: c.svgText, Debug: c.debug})
 	}
+	defer recordPaint()
 	var out [][]byte
 	err = raster.RenderEach(pages, fonts, p.BaseDir, false, c.scale, func(img *image.NRGBA) error {
 		var buf bytes.Buffer

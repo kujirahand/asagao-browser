@@ -98,6 +98,16 @@ asagao render -script-file setup.js page.html   # the same, from a file
 - In the paged path (PDF and paged PNG/SVG), `-verbose` mainly prints font
   information; the fetch debug log is printed only by the continuous path
   (`asagao render` to png/svg/text/dom/json, and `asagao query`).
+- `-profile` (continuous path only) prints a load-time breakdown to
+  stderr: the total time, then each phase — fetch, HTML parse, CSS,
+  script (including the settle wait), layout (including the first
+  font-set load) and paint — longest first with its share of the total,
+  the text-measurement and image-decode subtotals inside layout and
+  paint, and the remaining "other" time, so the slowest phase is
+  visible before optimising it (Issue #627). Without `-profile` nothing
+  is measured or printed. Phase times can overlap: script execution
+  that queries geometry triggers layout inside the script phase, so on
+  script-heavy pages the shares can add up to more than 100%.
 
 ### Colored console output
 

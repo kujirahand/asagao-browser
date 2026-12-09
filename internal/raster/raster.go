@@ -16,11 +16,13 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/datauri"
 	"github.com/kujirahand/asagao-browser/internal/filex"
 	"github.com/kujirahand/asagao-browser/internal/layout"
+	"github.com/kujirahand/asagao-browser/internal/loadprofile"
 	"github.com/kujirahand/asagao-browser/internal/svgimg"
 	"github.com/kujirahand/asagao-browser/internal/text"
 	"golang.org/x/image/draw"
@@ -886,6 +888,13 @@ func (r *renderer) decodeImage(src, dir string) (image.Image, error) {
 	}
 	if r.cache.totalPixels+cfg.Width*cfg.Height > maxTotalImagePixels {
 		return nil, fmt.Errorf("raster: image %s exceeds the total image budget of %d pixels", label, maxTotalImagePixels)
+	}
+	// Charge the decode to the image sub phase of load profiling
+	// (Issue #627); without an active recorder no clock is read.
+	var decodeStart time.Time
+	if rec := loadprofile.Active(); rec != nil {
+		decodeStart = time.Now()
+		defer func() { rec.AddSub(loadprofile.PhaseImage, time.Since(decodeStart)) }()
 	}
 	img, err := svgimg.DecodeOf(data)
 	if err != nil {

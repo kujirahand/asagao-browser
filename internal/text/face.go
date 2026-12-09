@@ -3,7 +3,9 @@ package text
 import (
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/kujirahand/asagao-browser/internal/loadprofile"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/font/sfnt"
@@ -263,7 +265,16 @@ func (f *Face) glyphAdvanceUnitsLocked(gid uint16) (w float64, ok bool) {
 
 // Advance returns the advance width of r in points at the given size.
 // Missing glyphs use the .notdef width, or size*0.5 if that is unavailable.
-func (f *Face) Advance(r rune, size float64) float64 {
+func (f *Face) Advance(r rune, size float64) (advance float64) {
+	// Load profiling (Issue #627): Advance is the primitive every
+	// text measurement goes through (Measure sums it, line breaking
+	// calls it per rune), so its time is charged to the text sub
+	// phase. The check is a single atomic load next to the mutex
+	// Advance already takes, so unprofiled runs are unaffected.
+	if rec := loadprofile.Active(); rec != nil {
+		start := time.Now()
+		defer func() { rec.AddSub(loadprofile.PhaseText, time.Since(start)) }()
+	}
 	f.mu.Lock()
 	w, ok := f.glyphAdvanceUnitsLocked(f.glyphIDLocked(r))
 	f.mu.Unlock()
