@@ -67,6 +67,37 @@ func TestScanFacesMatchesLoadedFaces(t *testing.T) {
 	}
 }
 
+// TestScanFacesBoldFromOS2Selection checks that a face whose subfamily
+// does not say Bold is still reported bold when the OS/2 fsSelection
+// bold bit is set, matching faceNames. No installed font in the other
+// tests isolates this path (their bold faces also say Bold in the
+// subfamily), so it is synthesized here from Go Regular.
+func TestScanFacesBoldFromOS2Selection(t *testing.T) {
+	data := append([]byte(nil), goregular.TTF...)
+	n := int(binary.BigEndian.Uint16(data[4:]))
+	found := false
+	for i := 0; i < n; i++ {
+		r := data[12+16*i:]
+		if string(r[:4]) == "OS/2" {
+			off := int(binary.BigEndian.Uint32(r[8:]))
+			data[off+63] |= 0x20 // fsSelection low byte, bold bit
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("test setup: Go Regular has no OS/2 table")
+	}
+	p := filepath.Join(t.TempDir(), "Go-FauxBold.ttf")
+	if err := os.WriteFile(p, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	checkScanMatchesLoad(t, p)
+	faces, err := scanFaces(p)
+	if err != nil || len(faces) != 1 || !faces[0].bold {
+		t.Fatalf("scanFaces = %+v, %v, want one bold face", faces, err)
+	}
+}
+
 // TestScanFacesMatchesInstalledFonts compares scanFaces with full loading
 // for the fonts installed on this machine, which cover far more name-table
 // layouts than the Go fonts. It is skipped in -short mode.
