@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // A disk cache for the font family index (Issue #627, item 4).
@@ -31,6 +32,10 @@ import (
 // that turns out not to load (Issue #635). Version 1 files, which lack
 // the candidates, are treated as a miss and rebuilt.
 
+// Bump this version whenever the rules that decide what scanFaces
+// accepts or how a face is named change: the fingerprint covers only
+// file metadata, so a cached index built by older scanning rules would
+// otherwise keep being served.
 const fontIndexCacheVersion = 2
 
 type fontIndexDisk struct {
@@ -141,13 +146,23 @@ func loadFontIndexCache(fingerprint string, files []string) (map[string]*family,
 	validRef := func(r fontIndexDiskRef) bool {
 		return r.Idx >= 0 && (r.Path == "" || known[r.Path])
 	}
-	for _, fam := range disk.Families {
+	for name, fam := range disk.Families {
 		if !validRef(fam.Regular) || !validRef(fam.Bold) ||
 			!validRef(fam.Italic) || !validRef(fam.BoldItalic) {
 			return nil, false
 		}
+		candRefs := make(map[fontIndexDiskRef]bool, len(fam.Cands))
 		for _, c := range fam.Cands {
-			if !validRef(fontIndexDiskRef{Path: c.Path, Idx: c.Idx}) {
+			if !validRef(fontIndexDiskRef{Path: c.Path, Idx: c.Idx}) ||
+				c.Family == "" || strings.ToLower(c.Family) != name {
+				return nil, false
+			}
+			candRefs[fontIndexDiskRef{Path: c.Path, Idx: c.Idx}] = true
+		}
+		// The chosen slots come from the candidates; a slot that names
+		// no candidate cannot come from a real scan.
+		for _, r := range []fontIndexDiskRef{fam.Regular, fam.Bold, fam.Italic, fam.BoldItalic} {
+			if r.Path != "" && len(candRefs) > 0 && !candRefs[r] {
 				return nil, false
 			}
 		}

@@ -161,7 +161,7 @@ func (r *fontReader) face(off int64) (faceInfo, error) {
 	fi.bold = strings.Contains(fi.subfamily, "bold")
 	if os2, ok := tables["OS/2"]; ok && os2.len >= 64 {
 		if b, err := r.read(os2.off+63, 1); err == nil {
-			fi.bold = fi.bold || b[0]&0x20 != 0 // low byte of fsSelection at offset 62
+			fi.bold = fi.bold || b[0]&0x20 != 0 // fsSelection low byte (offset 63); 0x20 is the bold bit
 		}
 	}
 	return fi, nil

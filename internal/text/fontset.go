@@ -768,7 +768,15 @@ func (s *FontSet) loadSlot(fam *family, slot func(*family) faceRef) *Face {
 		dropped := fam.drop(ref)
 		s.famMu.Unlock()
 		if !dropped {
-			return nil
+			// Another caller may already have dropped ref and chosen a
+			// different face for the slot; retry with that face instead
+			// of reporting the family as missing.
+			s.famMu.Lock()
+			cur := slot(fam)
+			s.famMu.Unlock()
+			if cur.path == "" || cur == ref {
+				return nil
+			}
 		}
 	}
 }

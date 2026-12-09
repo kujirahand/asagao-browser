@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"golang.org/x/image/font/gofont/gobold"
@@ -135,6 +136,95 @@ func TestIndexSkipsFaceThatFailsToLoad(t *testing.T) {
 	}
 	if !fs.HasFamily("Go") {
 		t.Fatal("HasFamily(Go) = false")
+	}
+}
+
+// TestIndexSkipsFaceThatFailsToLoadConcurrent is the concurrent version
+// of TestIndexSkipsFaceThatFailsToLoad: when several callers pick the
+// same broken face, the ones whose drop finds the candidate already
+// removed must retry with the replacement face, not report nil.
+func TestIndexSkipsFaceThatFailsToLoadConcurrent(t *testing.T) {
+	broken := append([]byte(nil), goregular.TTF...)
+	r0, r1 := broken[12:28], broken[28:44]
+	tmp := append([]byte(nil), r0...)
+	copy(r0, r1)
+	copy(r1, tmp)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "A-broken.ttf"), broken, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "B-Regular.ttf"), goregular.TTF, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fs := &FontSet{dirs: []string{dir}}
+	const callers = 16
+	var wg sync.WaitGroup
+	fails := make(chan string, callers)
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 25; j++ {
+				f := fs.FaceFor([]string{"Go"}, false, false)
+				if f == nil || filepath.Base(f.Path()) != "B-Regular.ttf" {
+					fails <- "FaceFor(Go) did not return B-Regular.ttf"
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(fails)
+	for msg := range fails {
+		t.Fatal(msg)
+	}
+}
+
+// TestLoadSlotRetriesAfterConcurrentDrop simulates two callers picking
+// the same broken face: the first drops it and the slot moves to the
+// next candidate, so the second caller's failed drop must retry with
+// the new slot face instead of returning nil.
+func TestLoadSlotRetriesAfterConcurrentDrop(t *testing.T) {
+	broken := append([]byte(nil), goregular.TTF...)
+	r0, r1 := broken[12:28], broken[28:44]
+	tmp := append([]byte(nil), r0...)
+	copy(r0, r1)
+	copy(r1, tmp)
+	dir := t.TempDir()
+	badPath := filepath.Join(dir, "A-broken.ttf")
+	goodPath := filepath.Join(dir, "B-Regular.ttf")
+	if err := os.WriteFile(badPath, broken, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(goodPath, goregular.TTF, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fam := &family{cands: []faceInfo{
+		{path: badPath, index: 0, family: "Go", subfamily: "regular"},
+		{path: goodPath, index: 0, family: "Go", subfamily: "regular"},
+	}}
+	fam.choose()
+	badRef := fam.regular
+	if badRef.path != badPath {
+		t.Fatalf("test setup: regular = %v, want the broken face first", badRef)
+	}
+	// The other caller drops the broken face before this caller's
+	// drop runs.
+	if !fam.drop(badRef) {
+		t.Fatal("test setup: drop of the broken face failed")
+	}
+	fs := &FontSet{dirs: []string{dir}}
+	calls := 0
+	slot := func(f *family) faceRef {
+		calls++
+		if calls == 1 {
+			return badRef // the face this caller picked before the drop
+		}
+		return f.regular
+	}
+	f := fs.loadSlot(fam, slot)
+	if f == nil || filepath.Base(f.Path()) != "B-Regular.ttf" {
+		t.Fatalf("loadSlot = %v, want the face of B-Regular.ttf", f)
 	}
 }
 
