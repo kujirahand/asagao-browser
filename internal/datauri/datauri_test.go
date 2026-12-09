@@ -61,6 +61,34 @@ func TestDecodeParameterSyntax(t *testing.T) {
 	}
 }
 
+// Issue #637: MediaWiki's CSSMin emits data URIs with a bare encoding
+// label ("data:image/svg+xml;utf8,...") instead of a charset= parameter.
+// A bare token that is a known encoding label is accepted as a charset
+// shorthand; any other bare token stays an error.
+func TestDecodeBareCharsetParameter(t *testing.T) {
+	svg := `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"></svg>`
+	got, ok, err := Decode("data:image/svg+xml;utf8," + svg)
+	if !ok || err != nil || string(got) != svg {
+		t.Errorf("bare utf8: got %q, %v, %v", got, ok, err)
+	}
+	if _, _, err := Decode("data:image/svg+xml;UTF8," + svg); err != nil {
+		t.Errorf("bare UTF8 (case-insensitive): %v", err)
+	}
+	enc := base64.StdEncoding.EncodeToString([]byte("hello"))
+	got, ok, err = Decode("data:image/png;utf8;base64," + enc)
+	if !ok || err != nil || string(got) != "hello" {
+		t.Errorf("bare utf8 before base64: got %q, %v, %v", got, ok, err)
+	}
+	for _, src := range []string{
+		"data:image/png;utf9,abc",
+		"data:image/png;garbage,abc",
+	} {
+		if _, _, err := Decode(src); err == nil {
+			t.Errorf("Decode(%q) succeeded, want invalid parameter error", src)
+		}
+	}
+}
+
 func TestDecodeTooLarge(t *testing.T) {
 	_, ok, err := Decode("data:image/png," + strings.Repeat("A", MaxBytes+1))
 	if !ok || err == nil || !strings.Contains(err.Error(), "too large") {
