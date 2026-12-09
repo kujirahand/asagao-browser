@@ -147,3 +147,51 @@ func TestControlFrameBorder(t *testing.T) {
 		}
 	}
 }
+
+// An explicit border: none (or border-style: none, or border: 0 from a
+// stylesheet) removes the frame: an explicit style is distinguishable
+// from the UA default through BorderStyleSet.
+func TestControlFrameBorderNone(t *testing.T) {
+	for _, src := range []string{
+		`<button style="border:none">Go</button>`,
+		`<button style="border-style:none">Go</button>`,
+		`<button style="border-top-style:none;border-right-style:none;border-bottom-style:none;border-left-style:none">Go</button>`,
+	} {
+		if ls := lineItemsAll(run(t, `<body style="margin:0">`+src+`</body>`)); len(ls) != 0 {
+			t.Errorf("%s: %d frame lines, want 0", src, len(ls))
+		}
+	}
+	pages := run(t, `<style>button { border: 0 }</style><body style="margin:0"><button>Go</button></body>`)
+	if ls := lineItemsAll(pages); len(ls) != 0 {
+		t.Errorf("stylesheet border: 0: %d frame lines, want 0", len(ls))
+	}
+}
+
+// A border color on its own draws nothing: in CSS a border needs a
+// style, and the initial style is none.
+func TestControlFrameBorderColorOnly(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><button style="border-color:red">Go</button></body>`)
+	if ls := lineItemsAll(pages); len(ls) != 0 {
+		t.Errorf("border-color only: %d frame lines, want 0", len(ls))
+	}
+}
+
+// A mask icon larger than the button in one dimension is shrunk by a
+// single scale factor, keeping its aspect ratio.
+func TestControlButtonMaskIconShrunkKeepsRatio(t *testing.T) {
+	wide := `<span style="display:inline-block;width:40px;height:10px;background-color:#202122;mask-image:url(` +
+		circleMaskURI() + `);mask-size:40px 10px;mask-position:center;mask-repeat:no-repeat"></span>`
+	src := `<button style="padding:0;background-color:transparent;max-width:20px">` + wide +
+		`<span style="position:absolute;width:1px;height:1px;overflow:hidden">Toggle</span></button>`
+	pages := run(t, `<body style="margin:0">`+src+`</body>`)
+	bgs := bgItems(pages)
+	if len(bgs) != 1 {
+		t.Fatalf("%d background images, want 1", len(bgs))
+	}
+	bg := bgs[0]
+	// The 30pt-wide icon is scaled to the 15pt (20px) button width, and
+	// the height follows the same 0.5 factor: 7.5pt -> 3.75pt.
+	if !ctrlNear(bg.W, 15) || !ctrlNear(bg.H, 3.75) {
+		t.Errorf("shrunk icon = %v x %v pt, want 15 x 3.75 (aspect kept)", bg.W, bg.H)
+	}
+}

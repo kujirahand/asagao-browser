@@ -481,8 +481,14 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 		}
 		if c.maskSt != nil {
 			// The mask icon is centered, or leads a text label with the
-			// pair centered; it is shrunk to fit inside the button.
-			iw, ih := min(c.maskW, w), min(c.maskH, h)
+			// pair centered; it is shrunk to fit inside the button by a
+			// single scale factor, keeping its aspect ratio.
+			iw, ih := c.maskW, c.maskH
+			if iw > 0 && ih > 0 && (iw > w || ih > h) {
+				if s := min(w/iw, h/ih); s < 1 {
+					iw, ih = iw*s, ih*s
+				}
+			}
 			contentW := iw
 			if c.label != "" {
 				contentW += ctrlIconGap + l.measureString(st, c.label)
@@ -524,20 +530,21 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 
 // ctrlFrameSides returns the widths and colors of the four edges of a
 // control's frame, indexed css.Top..css.Left; a 0 width draws no line.
-// Without an author border (every side has border-style none and no
-// explicit border color, the UA default for controls) each side is the
-// fixed frame of ctrlBorderWidth in ctrlBorderColor, as before. Once a
-// side has a border style or an explicit border color, the element's
-// border takes over (Issue #637): a side with style none (and no color)
-// or hidden, a 0 width or a fully transparent color draws nothing; a
-// side with a style uses its CSS width; a side with only a color keeps
-// ctrlBorderWidth. An unspecified color stays ctrlBorderColor rather
-// than currentColor. `border: none` alone is indistinguishable from the
-// default and keeps the fixed frame.
+// Without an author border (no side has an explicit border style or
+// border color, the UA default for controls) each side is the fixed
+// frame of ctrlBorderWidth in ctrlBorderColor, as before. Once any side
+// has an explicit border style or color, the element's border takes
+// over (Issue #637): a side draws only when its style was given
+// explicitly and is neither none nor hidden — an explicit `border:
+// none` removes the frame, and a color or width on its own draws
+// nothing, as in CSS. A drawn side uses its CSS width and, when given,
+// its CSS color; an unspecified color stays ctrlBorderColor rather
+// than currentColor. A 0 width or a fully transparent color draws
+// nothing.
 func (l *layouter) ctrlFrameSides(st *css.Style) (ws [4]float64, cols [4]css.Color) {
 	author := false
 	for i := 0; i < 4; i++ {
-		if s := st.BorderStyle[i]; (s != "" && s != "none") || st.BorderColorSet(i) {
+		if st.BorderStyleSet(i) || st.BorderColorSet(i) {
 			author = true
 		}
 	}
@@ -546,15 +553,14 @@ func (l *layouter) ctrlFrameSides(st *css.Style) (ws [4]float64, cols [4]css.Col
 		if !author {
 			continue
 		}
-		switch st.BorderStyle[i] {
-		case "hidden":
+		if !st.BorderStyleSet(i) {
 			ws[i] = 0
 			continue
-		case "", "none":
-			if !st.BorderColorSet(i) {
-				ws[i] = 0
-				continue
-			}
+		}
+		switch st.BorderStyle[i] {
+		case "", "none", "hidden":
+			ws[i] = 0
+			continue
 		default:
 			ws[i] = max(0, st.BorderWidth[i].ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, 0))
 		}

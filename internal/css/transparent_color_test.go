@@ -86,6 +86,44 @@ func TestGradientStopTransparentRejected(t *testing.T) {
 	}
 }
 
+// color: transparent is a real color with alpha 0 (not currentColor),
+// and a border that takes the element's color resolves to it.
+func TestTransparentColorProperty(t *testing.T) {
+	doc, cs := compute(t, `<style>
+.a { color: transparent }
+.b { color: transparent; border: 1px solid }
+</style><div class="a"></div><div class="b"></div>`)
+	a := cs.Style(findClass(doc.Body, "a"))
+	if a.Color.Alpha() != 0 {
+		t.Errorf(".a color = %+v, want alpha 0", a.Color)
+	}
+	if a.Color.IsCurrentColor() {
+		t.Error(".a color is currentColor, want transparent black")
+	}
+	b := cs.Style(findClass(doc.Body, "b"))
+	for i := 0; i < 4; i++ {
+		if b.BorderColor[i].Alpha() != 0 {
+			t.Errorf(".b border color side %d = %+v, want alpha 0 (resolved from color)", i, b.BorderColor[i])
+		}
+		if !b.BorderStyleSet(i) {
+			t.Errorf(".b border style side %d: BorderStyleSet = false, want true", i)
+		}
+	}
+	// An explicit border: none sets the style (to none) on every side.
+	doc2, cs2 := compute(t, `<style>.c { border: none }</style><div class="c"></div>`)
+	c := cs2.Style(findClass(doc2.Body, "c"))
+	for i := 0; i < 4; i++ {
+		if !c.BorderStyleSet(i) || c.BorderStyle[i] != "none" {
+			t.Errorf(".c side %d: style %q set=%v, want none/true", i, c.BorderStyle[i], c.BorderStyleSet(i))
+		}
+	}
+	// The default style has no explicit border style.
+	doc3, cs3 := compute(t, `<div class="d"></div>`)
+	if d := cs3.Style(findClass(doc3.Body, "d")); d.BorderStyleSet(Top) {
+		t.Error(".d: BorderStyleSet = true, want false for the default style")
+	}
+}
+
 // background-color: transparent still means no background (nil), now
 // that ParseColor accepts the keyword too.
 func TestBackgroundTransparentStillClears(t *testing.T) {
