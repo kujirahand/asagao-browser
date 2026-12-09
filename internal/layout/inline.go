@@ -72,6 +72,7 @@ const (
 	segCtrl   // form control drawn as an inline replaced element (seg.node)
 	segRuby   // a <ruby> element (seg.ruby holds its base and annotation)
 	segMarker // an inside list marker (shape or image)
+	segBox    // atomic inline-level box, seg.node holds the element
 )
 
 // seg is a piece of inline content.
@@ -180,6 +181,7 @@ type cellr struct {
 	img      *imgBox
 	ctrl     *ctrlBox
 	ruby     *rubyBox
+	abox     *atomicBox
 	marker   *marker
 	bg       *css.Color // inline background from seg, nil for none
 	bgGrad   *css.Gradient
@@ -347,6 +349,10 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, bgGrad *css
 	case "iframe":
 		// Only a block-level iframe is drawn (see flow); its fallback
 		// content is never shown.
+		return
+	}
+	if inlineBlockAtomic(n, st, l.styles) {
+		*out = append(*out, seg{kind: segBox, node: n, st: st, bg: bg, bgGrad: bgGrad, bgSt: bgSt, bgNode: bgNode, href: href, linkNode: linkNode, id: id, src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs})
 		return
 	}
 	block := isBlockLevel(st.Display)
@@ -831,6 +837,10 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 			if s.marker != nil {
 				cur = append(cur, cellr{r: objChar, st: s.st, marker: s.marker})
 			}
+		case segBox:
+			if ab := l.atomicBoxOf(s.node, s.st, cw); ab != nil {
+				cur = append(cur, cellr{r: objChar, st: s.st, abox: ab, bg: s.bg, bgGrad: s.bgGrad, bgSt: s.bgSt, bgNode: s.bgNode, href: s.href, linkNode: s.linkNode, id: s.id, src: s.node, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
+			}
 		case segCtrl:
 			if box := l.controlBox(s.node, s.st, cw); box != nil {
 				cur = append(cur, cellr{r: objChar, st: s.st, ctrl: box, bg: s.bg, bgGrad: s.bgGrad, bgSt: s.bgSt, bgNode: s.bgNode, href: s.href, linkNode: s.linkNode, id: s.id, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
@@ -944,6 +954,9 @@ func (l *layouter) advance(c cellr) float64 {
 	if c.ctrl != nil {
 		return c.ctrl.w
 	}
+	if c.abox != nil {
+		return c.abox.ml + c.abox.w + c.abox.mr
+	}
 	if c.marker != nil {
 		return c.marker.w
 	}
@@ -1050,6 +1063,8 @@ func (l *layouter) cellExtent(c *cellr) (asc, desc float64) {
 		return c.img.h, 0
 	case c.ctrl != nil:
 		return c.ctrl.h, 0
+	case c.abox != nil:
+		return c.abox.mt + c.abox.base, c.abox.mb + (c.abox.h - c.abox.base)
 	case c.marker != nil:
 		if c.marker.img != nil {
 			return c.marker.img.h, 0
@@ -1188,6 +1203,9 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 			} else if cells[j].ctrl != nil {
 				rAsc = max(rAsc, cells[j].ctrl.h+sh)
 				rDesc = max(rDesc, max(0, -sh))
+			} else if cells[j].abox != nil {
+				a, d := l.cellExtent(&cells[j])
+				rAsc, rDesc = max(rAsc, a+max(0, sh)), max(rDesc, d+max(0, -sh))
 			} else {
 				a, d := l.metrics(cells[j].st)
 				rAsc, rDesc = max(rAsc, a+max(0, sh)), max(rDesc, d+max(0, -sh))
@@ -1283,6 +1301,13 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 			i++
 			continue
 		}
+		if c.abox != nil {
+			borderTop := baseline - c.shift - c.abox.base
+			l.emitAtomic(c.abox, cx, borderTop, cw)
+			cx += adv[i]
+			i++
+			continue
+		}
 		if c.marker != nil {
 			l.emitInsideMarker(c.marker, cx, baseline-c.shift)
 			cx += adv[i]
@@ -1293,7 +1318,7 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 		var w float64
 		j := i
 		face := l.faceForRune(c.st, runeOf(c.r))
-		for j < len(cells) && cells[j].img == nil && cells[j].ctrl == nil && cells[j].ruby == nil && cells[j].marker == nil && cells[j].st == c.st {
+		for j < len(cells) && cells[j].img == nil && cells[j].ctrl == nil && cells[j].ruby == nil && cells[j].abox == nil && cells[j].marker == nil && cells[j].st == c.st {
 			r := runeOf(cells[j].r)
 			if j > i && l.faceForRune(c.st, r) != face {
 				break
