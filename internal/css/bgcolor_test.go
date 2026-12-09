@@ -92,4 +92,23 @@ func TestBgcolorHintIgnoredOnOtherElements(t *testing.T) {
 			t.Errorf("<%s bgcolor>: background = %v, want nil", tag, *got)
 		}
 	}
+	// col / colgroup are excluded on purpose: their background would
+	// need the table column painting path (see bgcolorHintTag).
+	doc, cs = compute(t, `<table><colgroup bgcolor="#ff6600"><col bgcolor="#ff6600"></colgroup><tr><td>x</td></tr></table>`)
+	for _, tag := range []string{"colgroup", "col"} {
+		if got := bgcolorOf(t, cs, find(doc.Body, tag)); got != nil {
+			t.Errorf("<%s bgcolor>: background = %v, want nil", tag, *got)
+		}
+	}
+}
+
+func TestBgcolorHintCurrentColorAndWhitespace(t *testing.T) {
+	// currentcolor is not a usable bgcolor value and is ignored.
+	doc, cs := compute(t, `<table><tr><td bgcolor="currentcolor">x</td></tr></table>`)
+	if got := bgcolorOf(t, cs, find(doc.Body, "td")); got != nil {
+		t.Errorf("bgcolor=currentcolor: background = %v, want nil", *got)
+	}
+	// Surrounding whitespace is trimmed before parsing.
+	doc, cs = compute(t, `<table><tr><td bgcolor="  #ff6600  ">x</td></tr></table>`)
+	wantBgcolor(t, cs, find(doc.Body, "td"), "#ff6600")
 }
