@@ -18,6 +18,12 @@ type Computed struct {
 	// defaultSummaries holds the summary nodes synthesized for <details>
 	// elements without a summary child (not part of the DOM tree).
 	defaultSummaries map[*dom.Node]bool
+	// closedDetailsCache memoizes inClosedDetails per node.
+	closedDetailsCache map[*dom.Node]bool
+	// firstSummaryCache memoizes the first <summary> child of each <details>
+	// (nil when it has none); firstSummarySeen marks the cached entries.
+	firstSummaryCache map[*dom.Node]*dom.Node
+	firstSummarySeen  map[*dom.Node]bool
 	// viewport is the size viewport units resolve against for this
 	// document, derived from ComputeOptions.Media.
 	viewport Viewport
@@ -665,34 +671,63 @@ func defaultSummaryLabel() string {
 	return "Details"
 }
 
-// inClosedDetails reports whether n sits inside a <details> without the open
-// attribute, other than within that details' first <summary> child (the
-// synthesized default summary when there is no real one).
-func (c *Computed) inClosedDetails(n *dom.Node) bool {
-	child := n
-	for p := n.Parent; p != nil; child, p = p, p.Parent {
-		if p.Tag != "details" {
-			continue
-		}
-		if _, open := p.Attr["open"]; open {
-			continue
-		}
-		var first *dom.Node
-		for _, c := range p.Children {
-			if !c.IsText() && c.Tag == "summary" {
-				first = c
-				break
-			}
-		}
-		if first == nil {
-			if !c.defaultSummaries[child] {
-				return true
-			}
-			continue
-		}
-		if child != first {
-			return true
+// firstSummaryChild returns the first <summary> child of p, or nil when it has
+// none. Results are memoized per node, so a <details> with many descendants
+// scans its children only once.
+func (c *Computed) firstSummaryChild(p *dom.Node) *dom.Node {
+	if c.firstSummarySeen[p] {
+		return c.firstSummaryCache[p]
+	}
+	var first *dom.Node
+	for _, ch := range p.Children {
+		if !ch.IsText() && ch.Tag == "summary" {
+			first = ch
+			break
 		}
 	}
-	return false
+	if c.firstSummarySeen == nil {
+		c.firstSummarySeen = map[*dom.Node]bool{}
+		c.firstSummaryCache = map[*dom.Node]*dom.Node{}
+	}
+	c.firstSummarySeen[p] = true
+	c.firstSummaryCache[p] = first
+	return first
+}
+
+// inClosedDetails reports whether n sits inside a <details> without the open
+// attribute, other than within that details' first <summary> child (the
+// synthesized default summary when there is no real one). It is computed as a
+// memoized recurrence on the parent, so each node costs O(1) amortized instead
+// of a walk over all its ancestors.
+func (c *Computed) inClosedDetails(n *dom.Node) bool {
+	p := n.Parent
+	if p == nil {
+		return false
+	}
+	if v, ok := c.closedDetailsCache[n]; ok {
+		return v
+	}
+	var result bool
+	closed := false
+	if p.Tag == "details" {
+		_, open := p.Attr["open"]
+		closed = !open
+	}
+	if closed {
+		if first := c.firstSummaryChild(p); first != nil {
+			result = n != first
+		} else {
+			result = !c.defaultSummaries[n]
+		}
+		if !result {
+			result = c.inClosedDetails(p)
+		}
+	} else {
+		result = c.inClosedDetails(p)
+	}
+	if c.closedDetailsCache == nil {
+		c.closedDetailsCache = map[*dom.Node]bool{}
+	}
+	c.closedDetailsCache[n] = result
+	return result
 }
