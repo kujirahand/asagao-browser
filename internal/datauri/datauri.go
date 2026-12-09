@@ -86,6 +86,11 @@ var encodingLabels = func() map[string]bool {
 		m[l] = true
 	}
 	for n := 1; n <= 16; n++ {
+		// There is no iso-8859-12: that part was never published, and
+		// the Encoding Standard has no label for it.
+		if n == 12 {
+			continue
+		}
 		m[fmt.Sprintf("iso-8859-%d", n)] = true
 	}
 	for n := 1250; n <= 1258; n++ {

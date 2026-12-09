@@ -116,6 +116,26 @@ func TestEnabledDisabledFieldset(t *testing.T) {
 	}
 }
 
+// A disabled fieldset also disables a nested select and its groups and
+// options (verified against Chrome: a select, optgroup and option inside
+// a disabled fieldset all match :disabled, as do an optgroup and option
+// whose nearest ancestor select is disabled — the current HTML "actually
+// disabled" definition includes that select propagation).
+func TestEnabledDisabledFieldsetGroups(t *testing.T) {
+	src := enabledSheet + `
+<fieldset disabled>
+  <select id="fs-sel"><optgroup id="fs-og"><option id="fs-op"></option></optgroup></select>
+</fieldset>`
+	want := map[string]float64{
+		"fs-sel": 2, "fs-og": 2, "fs-op": 2,
+	}
+	for id, r := range want {
+		if got := enabledColor(t, src, id); got.R != r/255 {
+			t.Errorf("#%s color R = %v, want %v", id, got.R, r/255)
+		}
+	}
+}
+
 // The Codex pattern from Issue #637: the transparent background of a
 // quiet button is declared only for :enabled.
 func TestEnabledCodexQuietButton(t *testing.T) {

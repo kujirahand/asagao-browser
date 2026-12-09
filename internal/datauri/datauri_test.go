@@ -82,6 +82,8 @@ func TestDecodeBareCharsetParameter(t *testing.T) {
 	for _, src := range []string{
 		"data:image/png;utf9,abc",
 		"data:image/png;garbage,abc",
+		// iso-8859-12 was never published and has no WHATWG label.
+		"data:image/png;iso-8859-12,abc",
 	} {
 		if _, _, err := Decode(src); err == nil {
 			t.Errorf("Decode(%q) succeeded, want invalid parameter error", src)
