@@ -95,6 +95,52 @@ func ResolveUserAgent() (string, error) {
 	return ResolveUserAgentAt(path)
 }
 
+// ScriptBlocking is the [browser] script blocking configuration
+// (Issue #627 item 6): whether the built-in list of measurement and
+// advertising domains is enabled, plus the user's own additional
+// domains. The zero value blocks nothing; hosts turn the values
+// into a netload.ScriptBlocker.
+type ScriptBlocking struct {
+	BlockTracking bool
+	Domains       []string
+}
+
+// ReadScriptBlocking reads the [browser] block_tracking_scripts and
+// blocked_script_domains values from the config.toml at path. A
+// missing file or missing keys mean the zero value (blocking off).
+func ReadScriptBlocking(path string) (ScriptBlocking, error) {
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return ScriptBlocking{}, nil
+	}
+	if err != nil {
+		return ScriptBlocking{}, err
+	}
+	var config struct {
+		Browser struct {
+			BlockTrackingScripts bool     `toml:"block_tracking_scripts"`
+			BlockedScriptDomains []string `toml:"blocked_script_domains"`
+		} `toml:"browser"`
+	}
+	if _, err := toml.Decode(string(data), &config); err != nil {
+		return ScriptBlocking{}, err
+	}
+	return ScriptBlocking{
+		BlockTracking: config.Browser.BlockTrackingScripts,
+		Domains:       config.Browser.BlockedScriptDomains,
+	}, nil
+}
+
+// ResolveScriptBlocking is ReadScriptBlocking with the default
+// config path (see Path).
+func ResolveScriptBlocking() (ScriptBlocking, error) {
+	path, err := Path()
+	if err != nil {
+		return ScriptBlocking{}, err
+	}
+	return ReadScriptBlocking(path)
+}
+
 // DownloadDirEnvVar is the environment variable that overrides the
 // config file's download directory (Issue #586).
 const DownloadDirEnvVar = "ASAGAO_DOWNLOAD_DIR"

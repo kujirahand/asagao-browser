@@ -89,6 +89,11 @@ type Document struct {
 	// in document order. A download that was attempted and failed is
 	// in Failed instead.
 	Skipped []string
+	// Blocked lists the absolute URLs of the scripts that were not
+	// fetched because the load's script blocker matched their host
+	// (Issue #627 item 6), in document order, without duplicates.
+	// It is empty unless the user opted in to script blocking.
+	Blocked []string
 	// StatusCode is the HTTP status code of the main document
 	// response (200 for a normal load, 4xx for an error page that was
 	// rendered anyway; see Load). It is 0 for non-HTTP loads.
@@ -211,6 +216,11 @@ type Request struct {
 	// DownloadFilename is the suggested file name, such as the value of
 	// an <a download> attribute. A Content-Disposition filename wins.
 	DownloadFilename string
+	// ScriptBlocker, when non-nil, skips the fetch of <script src>
+	// resources whose host it matches (Issue #627 item 6). A nil
+	// blocker — the default — blocks nothing. A nil field falls back
+	// to the Loader's ScriptBlocker.
+	ScriptBlocker *ScriptBlocker
 }
 
 // resolveLimit turns a Request limit into an effective cap: 0 selects
@@ -247,6 +257,9 @@ type Loader struct {
 	// so callers that are not the browser (query, lint, htmlcmd and so
 	// on) cause no file-system side effects.
 	AllowDownloads bool
+	// ScriptBlocker is the default script blocker of every load (see
+	// Request.ScriptBlocker). A nil blocker blocks nothing.
+	ScriptBlocker *ScriptBlocker
 	// DebugLog, when non-nil, is told about each fetch: the main
 	// document (URL, status, size) and every subresource that was
 	// downloaded or failed. It may be called from several goroutines
@@ -568,6 +581,9 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 	if req.AcceptLanguage == "" && ld != nil {
 		req.AcceptLanguage = ld.AcceptLanguage
 	}
+	if req.ScriptBlocker == nil && ld != nil {
+		req.ScriptBlocker = ld.ScriptBlocker
+	}
 	// Resolve the effective header once for the whole load: resolving
 	// the default can shell out to the OS on macOS, so subresources
 	// must not each redo it in fetchStatus (Issue #458).
@@ -647,7 +663,7 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &localizer{client: c, ctx: ctx, mode: req.Cache, userAgent: req.UserAgent, acceptLanguage: req.AcceptLanguage, base: base, dir: dir, names: map[string]string{}, lazy: req.LazyImages, deferredSet: map[string]bool{}, docCharset: charsetName, debug: debugHook(ld), maxResources: resolveLimit(req.MaxResources, maxResources), maxStylesheets: resolveLimit(req.MaxStylesheets, maxStylesheets)}
+	l := &localizer{client: c, ctx: ctx, mode: req.Cache, userAgent: req.UserAgent, acceptLanguage: req.AcceptLanguage, base: base, dir: dir, names: map[string]string{}, lazy: req.LazyImages, deferredSet: map[string]bool{}, docCharset: charsetName, debug: debugHook(ld), maxResources: resolveLimit(req.MaxResources, maxResources), maxStylesheets: resolveLimit(req.MaxStylesheets, maxStylesheets), blocker: req.ScriptBlocker, blockedSeen: map[string]bool{}}
 	l.docBase = findDocBase(root, base)
 	l.collect(root)
 	l.downloadAll()
@@ -691,6 +707,7 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 		Source:     rawSource,
 		Failed:     l.failed,
 		Skipped:    l.skipped,
+		Blocked:    l.blocked,
 		StatusCode: status,
 		Deferred:   deferred,
 		Cleanup:    func() { os.RemoveAll(dir) },
@@ -783,6 +800,27 @@ type localizer struct {
 
 	// debug reports fetch results (Loader.DebugLog); nil reports nothing.
 	debug func(string)
+
+	// blocker, when non-nil, skips the fetch of matched <script src>
+	// resources (Issue #627 item 6). blocked holds their absolute
+	// URLs in document order; blockedSeen deduplicates them.
+	blocker     *ScriptBlocker
+	blocked     []string
+	blockedSeen map[string]bool
+}
+
+// recordBlocked notes one script URL whose fetch the blocker
+// skipped, keeping document order and dropping repeats, and tells
+// the debug hook so the blocked set is visible in verbose logs.
+func (l *localizer) recordBlocked(abs string) {
+	if l.blockedSeen[abs] {
+		return
+	}
+	l.blockedSeen[abs] = true
+	l.blocked = append(l.blocked, abs)
+	if l.debug != nil {
+		l.debug(fmt.Sprintf("subresource %s blocked: script block list", abs))
+	}
 }
 
 // debugHook returns the loader's DebugLog hook, or nil.
@@ -916,7 +954,15 @@ func (l *localizer) collect(root *html.Node) {
 				}
 				if src, ok := attr(n, "src"); ok {
 					if abs, ok := l.resolve(src); ok {
-						l.register(abs)
+						// A blocked script is not registered, so
+						// it is never fetched; the element stays
+						// in jsNodes and its src is left as-is,
+						// exactly like a failed download.
+						if l.blocker.Blocks(abs) {
+							l.recordBlocked(abs)
+						} else {
+							l.register(abs)
+						}
 						l.jsNodes = append(l.jsNodes, n)
 					}
 				}

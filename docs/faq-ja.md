@@ -39,6 +39,9 @@ HTML・CSS・オプションの全一覧は
 - [ダウンロードの仕組みと保存先は？](faq-downloads-ja.md)
   — config.toml の `[browser] download_dir` 設定と
   `ASAGAO_DOWNLOAD_DIR` 環境変数。
+- [計測・広告系スクリプトの読み込みを止められますか？](faq-script-blocking-ja.md)
+  — config.toml の `[browser] block_tracking_scripts` と
+  `blocked_script_domains` 設定（任意有効化）。
 - [プロキシサーバーを使うには？](faq-proxy-ja.md)
   — config.toml の `[proxy] url` 設定と
   `ASAGAO_PROXY` 環境変数。
