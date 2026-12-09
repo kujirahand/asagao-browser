@@ -64,7 +64,9 @@ Every guarded request flows through the same layers:
   reach the guard
   → request guard: `(*reqguard.Transport).RoundTrip`
   (`internal/reqguard/reqguard.go`)
-  → `http.DefaultTransport` → network
+  → base transport (`proxycfg.BaseTransport`: a clone of
+  `http.DefaultTransport` that keeps 8 idle connections per host,
+  or the configured proxy transport) → network
 
 Clients are constructed in exactly three places:
 
