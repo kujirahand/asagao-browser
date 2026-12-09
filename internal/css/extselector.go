@@ -3,6 +3,7 @@ package css
 import (
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
 )
@@ -93,6 +94,8 @@ func splitTop(s string, sep byte) []string {
 			} else if c == quote {
 				quote = 0
 			}
+		case c == '\\':
+			i = skipEscape(s, i)
 		case c == '"' || c == '\'':
 			quote = c
 		case c == '[' || c == '(':
@@ -153,7 +156,9 @@ func parseExtSelector(s string) (extSelector, bool) {
 				}
 				continue
 			}
-			if c == '"' || c == '\'' {
+			if c == '\\' {
+				i = skipEscape(s, i)
+			} else if c == '"' || c == '\'' {
 				quote = c
 			} else if c == '[' || c == '(' {
 				depth++
@@ -191,12 +196,124 @@ func isIdentByte(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c >= 0x80
 }
 
+func isHexDigit(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
+}
+
+// readEscape decodes the CSS escape whose backslash is at s[i]. size is the
+// number of raw bytes consumed, including the backslash and, for a hex
+// escape, the one whitespace byte (or CRLF pair) that may terminate it. ok is
+// false for an invalid escape: a backslash at the end of the input or before
+// a newline.
+func readEscape(s string, i int) (r rune, size int, ok bool) {
+	j := i + 1
+	if j >= len(s) {
+		return 0, 0, false
+	}
+	if isHexDigit(s[j]) {
+		v, n := 0, 0
+		for j < len(s) && n < 6 && isHexDigit(s[j]) {
+			d := s[j]
+			switch {
+			case d >= 'a':
+				d = d - 'a' + 10
+			case d >= 'A':
+				d = d - 'A' + 10
+			default:
+				d -= '0'
+			}
+			v = v<<4 | int(d)
+			j++
+			n++
+		}
+		if j < len(s) {
+			if s[j] == '\r' && j+1 < len(s) && s[j+1] == '\n' {
+				j += 2
+			} else if isSpace(s[j]) {
+				j++
+			}
+		}
+		if v == 0 || v >= 0xD800 && v <= 0xDFFF || v > 0x10FFFF {
+			v = 0xFFFD
+		}
+		return rune(v), j - i, true
+	}
+	if c := s[j]; c == '\n' || c == '\r' || c == '\f' {
+		return 0, 0, false
+	}
+	r, n := utf8.DecodeRuneInString(s[j:])
+	if r == utf8.RuneError && n <= 1 {
+		// Invalid UTF-8: keep the byte as it is.
+		return rune(s[j]), 2, true
+	}
+	return r, 1 + n, true
+}
+
+// readIdent reads a CSS identifier at s[i:] and returns it with CSS escapes
+// decoded, and the raw index just after it.
 func readIdent(s string, i int) (string, int) {
 	j := i
 	for j < len(s) && isIdentByte(s[j]) {
 		j++
 	}
-	return s[i:j], j
+	if j >= len(s) || s[j] != '\\' {
+		return s[i:j], j
+	}
+	var b strings.Builder
+	b.WriteString(s[i:j])
+	for j < len(s) {
+		if isIdentByte(s[j]) {
+			b.WriteByte(s[j])
+			j++
+			continue
+		}
+		if s[j] != '\\' {
+			break
+		}
+		r, size, ok := readEscape(s, j)
+		if !ok {
+			break
+		}
+		b.WriteRune(r)
+		j += size
+	}
+	return b.String(), j
+}
+
+// decodeStringEscapes decodes the escapes inside a quoted CSS string: hex and
+// literal escapes as in an identifier, and a backslash before a newline (a
+// line continuation) or at the end is dropped.
+func decodeStringEscapes(s string) string {
+	if !strings.Contains(s, "\\") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\\' {
+			b.WriteByte(s[i])
+			continue
+		}
+		if r, size, ok := readEscape(s, i); ok {
+			b.WriteRune(r)
+			i += size - 1
+		} else if i+1 < len(s) {
+			// Line continuation: skip the newline (CRLF is one).
+			if s[i+1] == '\r' && i+2 < len(s) && s[i+2] == '\n' {
+				i++
+			}
+			i++
+		}
+	}
+	return b.String()
+}
+
+// skipEscape returns the index of the last byte of the escape starting at
+// the backslash s[i]; an invalid escape is just the backslash itself.
+func skipEscape(s string, i int) int {
+	if _, size, ok := readEscape(s, i); ok {
+		return i + size - 1
+	}
+	return i
 }
 
 func parseExtCompound(s string) (extCompound, bool) {
@@ -208,7 +325,7 @@ func parseExtCompound(s string) (extCompound, bool) {
 	if s[0] == '*' {
 		c.tag = "*"
 		i = 1
-	} else if isIdentByte(s[0]) {
+	} else if isIdentByte(s[0]) || s[0] == '\\' {
 		var id string
 		id, i = readIdent(s, 0)
 		c.tag = strings.ToLower(id)
@@ -362,6 +479,8 @@ func matchClose(s string, i int, open, closeB byte) int {
 			continue
 		}
 		switch c {
+		case '\\':
+			i = skipEscape(s, i)
 		case '"', '\'':
 			quote = c
 		case open:
@@ -415,7 +534,7 @@ func parseAttrSel(s string) (attrSel, bool) {
 		if end < 0 {
 			return a, false
 		}
-		a.val = unescapeString(rest[1:end])
+		a.val = decodeStringEscapes(rest[1:end])
 		rest = strings.TrimSpace(rest[end+1:])
 	} else {
 		v, j := readIdent(rest, 0)
