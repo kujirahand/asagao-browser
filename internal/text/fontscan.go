@@ -98,8 +98,8 @@ func (r *fontReader) read(off, n int64) ([]byte, error) {
 }
 
 // face reads the names of the face whose table directory starts at off. A
-// face is accepted only if it has the tables every sfnt font needs and an
-// outline table, like the faces sfnt can load.
+// face is accepted only if it has the tables every sfnt font needs and a
+// cmap subtable sfnt can read; it may still fail to load later.
 func (r *fontReader) face(off int64) (faceInfo, error) {
 	hdr, err := r.read(off, 12)
 	if err != nil {
@@ -128,14 +128,12 @@ func (r *fontReader) face(off int64) (faceInfo, error) {
 		}
 		tables[string(rec[:4])] = s
 	}
+	// No outline table is required: a bitmap font such as Noto Color
+	// Emoji (CBDT) has neither glyf nor CFF yet loads. Anything else sfnt
+	// rejects is caught when the face is first loaded (loadSlot).
 	for _, t := range []string{"cmap", "head", "hhea", "hmtx", "maxp", "name"} {
 		if _, ok := tables[t]; !ok {
 			return faceInfo{}, fmt.Errorf("no %s table", t)
-		}
-	}
-	if _, ok := tables["glyf"]; !ok {
-		if _, ok := tables["CFF "]; !ok {
-			return faceInfo{}, fmt.Errorf("no outline table")
 		}
 	}
 	if c := tables["cmap"]; !r.hasSupportedCmap(c.off, c.len) {

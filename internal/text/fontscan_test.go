@@ -1,6 +1,7 @@
 package text
 
 import (
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"testing"
@@ -135,4 +136,63 @@ func TestIndexSkipsFaceThatFailsToLoad(t *testing.T) {
 	if !fs.HasFamily("Go") {
 		t.Fatal("HasFamily(Go) = false")
 	}
+}
+
+// TestScanFacesAcceptsFontWithoutOutlineTable covers bitmap-only fonts such
+// as Noto Color Emoji (CBDT/CBLC), which have neither glyf nor CFF but
+// load: the scan must index them too (noOutlineFont).
+func TestScanFacesAcceptsFontWithoutOutlineTable(t *testing.T) {
+	data := noOutlineFont(t)
+	p := filepath.Join(t.TempDir(), "NoOutline.ttf")
+	if err := os.WriteFile(p, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadAllFaces(p); err != nil {
+		t.Fatalf("test setup: a CBLC font without glyf does not load: %v", err)
+	}
+	checkScanMatchesLoad(t, p)
+	if faces, err := scanFaces(p); err != nil || len(faces) != 1 || faces[0].family != "Go" {
+		t.Fatalf("scanFaces = %+v, %v", faces, err)
+	}
+}
+
+// noOutlineFont returns Go Regular with its glyf and loca entries renamed
+// away and a CBLC entry added (pointing at the post table, since sfnt only
+// checks that CBLC is present), the table layout of a CBDT color font.
+func noOutlineFont(t *testing.T) []byte {
+	t.Helper()
+	src := goregular.TTF
+	n := int(binary.BigEndian.Uint16(src[4:]))
+	type rec struct {
+		tag          string
+		sum, off, ln uint32
+	}
+	var recs []rec
+	var post rec
+	for i := 0; i < n; i++ {
+		r := src[12+16*i:]
+		e := rec{string(r[:4]), binary.BigEndian.Uint32(r[4:]), binary.BigEndian.Uint32(r[8:]) + 16, binary.BigEndian.Uint32(r[12:])}
+		switch e.tag {
+		case "glyf", "loca":
+			e.tag = e.tag[:3] + "X" // glyX / locX keep the directory sorted
+		case "post":
+			post = e
+		}
+		recs = append(recs, e)
+	}
+	if post.tag == "" {
+		t.Fatal("test setup: Go Regular has no post table")
+	}
+	recs = append([]rec{{"CBLC", post.sum, post.off, post.ln}}, recs...) // "CBLC" sorts first
+	out := make([]byte, 12+16*len(recs))
+	copy(out, src[:12])
+	binary.BigEndian.PutUint16(out[4:], uint16(len(recs)))
+	for i, e := range recs {
+		r := out[12+16*i:]
+		copy(r, e.tag)
+		binary.BigEndian.PutUint32(r[4:], e.sum)
+		binary.BigEndian.PutUint32(r[8:], e.off)
+		binary.BigEndian.PutUint32(r[12:], e.ln)
+	}
+	return append(out, src[12+16*n:]...)
 }
