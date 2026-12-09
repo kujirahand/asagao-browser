@@ -1,9 +1,11 @@
 package css
 
 import (
+	"os"
 	"strings"
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/syslocale"
 	"github.com/kujirahand/asagao-browser/internal/warn"
 )
 
@@ -13,6 +15,9 @@ type Computed struct {
 	origins          map[*dom.Node]map[string]DeclOrigin
 	generated        map[*dom.Node][]*dom.Node
 	generatedOrigins map[*dom.Node]*dom.Node
+	// defaultSummaries holds the summary nodes synthesized for <details>
+	// elements without a summary child (not part of the DOM tree).
+	defaultSummaries map[*dom.Node]bool
 	// viewport is the size viewport units resolve against for this
 	// document, derived from ComputeOptions.Media.
 	viewport Viewport
@@ -449,7 +454,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 			}
 		}
 		// HTML UA rule: the content of a closed <details> is not rendered.
-		if inClosedDetails(n) {
+		if c.inClosedDetails(n) {
 			s.Display = "none"
 		}
 		// HTML UA rule: button-like inputs default to a light gray background.
@@ -548,10 +553,27 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		s := styleNode(n, nil, parent, authorIndex.match(n, def))
 		if s.Display != "none" && allowsGeneratedChildren(n) {
 			before, after := makePseudo(n, s, "before", beforeIndex), makePseudo(n, s, "after", afterIndex)
-			if before != nil || after != nil {
-				children := make([]*dom.Node, 0, len(n.Children)+2)
+			var defSummary *dom.Node
+			if n.Tag == "details" && !hasSummaryChild(n) {
+				// Register before styling: styleNode consults
+				// inClosedDetails for the summary and its text.
+				defSummary = &dom.Node{Tag: "summary", Parent: n, Line: n.Line}
+				label := &dom.Node{Text: defaultSummaryLabel(), Parent: defSummary, Line: n.Line}
+				defSummary.Children = []*dom.Node{label}
+				if c.defaultSummaries == nil {
+					c.defaultSummaries = map[*dom.Node]bool{}
+				}
+				c.defaultSummaries[defSummary] = true
+				ss := styleNode(defSummary, nil, s, nil)
+				styleNode(label, nil, ss, nil)
+			}
+			if before != nil || after != nil || defSummary != nil {
+				children := make([]*dom.Node, 0, len(n.Children)+3)
 				if before != nil {
 					children = append(children, before)
+				}
+				if defSummary != nil {
+					children = append(children, defSummary)
 				}
 				children = append(children, n.Children...)
 				if after != nil {
@@ -579,9 +601,47 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 	return c
 }
 
+// IsDefaultSummary reports whether n is the summary synthesized for a
+// <details> without a summary child.
+func (c *Computed) IsDefaultSummary(n *dom.Node) bool {
+	return c != nil && c.defaultSummaries[n]
+}
+
+func hasSummaryChild(details *dom.Node) bool {
+	for _, c := range details.Children {
+		if !c.IsText() && c.Tag == "summary" {
+			return true
+		}
+	}
+	return false
+}
+
+// defaultSummaryLabel is the label of a synthesized summary: "詳細" for a
+// Japanese environment locale (LC_ALL, LC_CTYPE, LANG; first non-empty
+// wins), "Details" otherwise. It is evaluated on every cascade.
+// It classifies from the environment only, following the rendering layer
+// (internal/text's monospace-font and locale classification deliberately
+// avoids OS APIs). The cascade has no explicit-locale input, and
+// syslocale.Detect may hit an OS API (a subprocess on macOS), which is too
+// costly to call on every relayout.
+func defaultSummaryLabel() string {
+	raw := ""
+	for _, key := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
+		if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+			raw = v
+			break
+		}
+	}
+	if syslocale.Key(syslocale.Normalize(raw)) == "ja" {
+		return "詳細"
+	}
+	return "Details"
+}
+
 // inClosedDetails reports whether n sits inside a <details> without the open
-// attribute, other than within that details' first <summary> child.
-func inClosedDetails(n *dom.Node) bool {
+// attribute, other than within that details' first <summary> child (the
+// synthesized default summary when there is no real one).
+func (c *Computed) inClosedDetails(n *dom.Node) bool {
 	child := n
 	for p := n.Parent; p != nil; child, p = p, p.Parent {
 		if p.Tag != "details" {
@@ -598,9 +658,9 @@ func inClosedDetails(n *dom.Node) bool {
 			}
 		}
 		if first == nil {
-			// A details without a summary has nothing to disclose
-			// with; browsers synthesize a default label, this engine
-			// instead renders the contents expanded.
+			if !c.defaultSummaries[child] {
+				return true
+			}
 			continue
 		}
 		if child != first {
