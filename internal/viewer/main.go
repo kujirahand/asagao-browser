@@ -513,6 +513,9 @@ func Run(args []string, kiosk bool) error {
 	go func() {
 		w := new(app.Window)
 		w.Option(app.Title(first.loc), app.Size(unit.Dp(900), unit.Dp(700)))
+		if kiosk {
+			w.Option(kioskWindowMode().Option())
+		}
 		runErr := run(w, first, storage, kiosk)
 		reportMissingGlyphs(os.Stderr, renderer.MissingGlyphRunes())
 		reportSessionMetrics(os.Stderr, renderer)
@@ -1071,6 +1074,9 @@ func (st *browserState) updatePage(gtx layout.Context) {
 	}
 }
 
+// kioskWindowMode は kiosk 時のウィンドウモードを返す。最大化ではなく本物のフルスクリーンにする。
+func kioskWindowMode() app.WindowMode { return app.Fullscreen }
+
 func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk bool) error {
 	winRef = w
 	toolbar := newToolbar()
@@ -1169,16 +1175,16 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 			showTab(prev)
 		}
 	}
-	maximizeOnFirstFrame := kiosk
+	fullscreenOnFirstFrame := kiosk
 	for {
 		switch e := w.Event().(type) {
 		case app.DestroyEvent:
 			return e.Err
 		case app.FrameEvent:
 			gtx := app.NewContext(&ops, e)
-			if maximizeOnFirstFrame {
-				w.Option(app.Maximized.Option())
-				maximizeOnFirstFrame = false
+			if fullscreenOnFirstFrame {
+				w.Option(kioskWindowMode().Option())
+				fullscreenOnFirstFrame = false
 			}
 			if kiosk && kioskEscape(gtx) {
 				return nil
