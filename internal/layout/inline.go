@@ -9,12 +9,14 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"time"
 	"unicode/utf8"
 
 	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/datauri"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/filex"
+	"github.com/kujirahand/asagao-browser/internal/loadprofile"
 	"github.com/kujirahand/asagao-browser/internal/svgimg"
 	"github.com/kujirahand/asagao-browser/internal/text"
 )
@@ -45,6 +47,32 @@ var maxSVGFileBytes = 64 << 20
 // the image's dimensions are already known to be usable, so a skip is not
 // a decode failure (no "unusable image" warning), but the caller reports
 // the skip itself so it is not silent.
+// decodeOfProfiled is svgimg.DecodeOf with its time charged to the
+// image sub phase of load profiling (Issue #627). When no recorder is
+// active it is exactly svgimg.DecodeOf, with no clock read.
+func decodeOfProfiled(data []byte) (image.Image, error) {
+	rec := loadprofile.Active()
+	if rec == nil {
+		return svgimg.DecodeOf(data)
+	}
+	start := time.Now()
+	img, err := svgimg.DecodeOf(data)
+	rec.AddSub(loadprofile.PhaseImage, time.Since(start))
+	return img, err
+}
+
+// decodeProfiled is image.Decode with its time charged the same way.
+func decodeProfiled(r io.Reader) (image.Image, string, error) {
+	rec := loadprofile.Active()
+	if rec == nil {
+		return image.Decode(r)
+	}
+	start := time.Now()
+	img, format, err := image.Decode(r)
+	rec.AddSub(loadprofile.PhaseImage, time.Since(start))
+	return img, format, err
+}
+
 func (l *layouter) tryDecodeBudget(pixels int) bool {
 	if l.opt.imgDecode == nil {
 		l.opt.imgDecode = new(int)
@@ -557,7 +585,7 @@ func (l *layouter) loadImage(src string) (string, *imgInfo) {
 		decodeFailed := !info.ok
 		if info.ok && l.opt.Warn != nil {
 			if l.tryDecodeBudget(info.w * info.h) {
-				_, err := svgimg.DecodeOf(data)
+				_, err := decodeOfProfiled(data)
 				decodeFailed = err != nil
 			} else {
 				l.opt.Warn.Add("image-decode-budget", "budget", "image validation skipped: layout decode budget exhausted")
@@ -647,7 +675,7 @@ func (l *layouter) loadImage(src string) (string, *imgInfo) {
 			}
 			if info.ok && l.opt.Warn != nil {
 				if l.tryDecodeBudget(info.w * info.h) {
-					if _, err := svgimg.DecodeOf(data); err != nil {
+					if _, err := decodeOfProfiled(data); err != nil {
 						l.opt.Warn.Add("image-decode", src, "unusable image: "+src)
 					}
 				} else {
@@ -671,7 +699,7 @@ func (l *layouter) loadImage(src string) (string, *imgInfo) {
 				if l.tryDecodeBudget(info.w * info.h) {
 					if _, err := f.Seek(0, 0); err != nil {
 						l.opt.Warn.Add("image-decode", src, "unusable image: "+src)
-					} else if _, _, err := image.Decode(f); err != nil {
+					} else if _, _, err := decodeProfiled(f); err != nil {
 						l.opt.Warn.Add("image-decode", src, "unusable image: "+src)
 					}
 				} else {

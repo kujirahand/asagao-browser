@@ -31,6 +31,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/op"
@@ -45,6 +46,7 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/fontcfg"
 	"github.com/kujirahand/asagao-browser/internal/fontdefaults"
 	"github.com/kujirahand/asagao-browser/internal/layout"
+	"github.com/kujirahand/asagao-browser/internal/loadprofile"
 	"github.com/kujirahand/asagao-browser/internal/scripting"
 	"github.com/kujirahand/asagao-browser/internal/svgimg"
 	"github.com/kujirahand/asagao-browser/internal/text"
@@ -546,7 +548,15 @@ func parseFile(path string, pageURL *url.URL, runJS bool, onLog func(level, text
 		}
 		src = wrapImageHTML(src, mime, w, title)
 	}
+	prof := loadprofile.Active()
+	var parseStart time.Time
+	if prof != nil {
+		parseStart = time.Now()
+	}
 	doc, err := dom.Parse(bytes.NewReader(src))
+	if prof != nil {
+		prof.AddExclusive(loadprofile.PhaseParse, time.Since(parseStart))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -638,7 +648,14 @@ func parseFile(path string, pageURL *url.URL, runJS bool, onLog func(level, text
 			}
 			doc.Sheets = kept
 		})
+		var scriptStart time.Time
+		if prof != nil {
+			scriptStart = time.Now()
+		}
 		session.Run(scripts)
+		if prof != nil {
+			prof.AddExclusive(loadprofile.PhaseScript, time.Since(scriptStart))
+		}
 	}
 	return &Parsed{Doc: doc, BaseDir: baseDir, Session: session, view: view}, nil
 }
@@ -770,6 +787,19 @@ func (r *Renderer) fontSet() (*text.FontSet, error) {
 	if r.fonts != nil {
 		return r.fonts, nil
 	}
+	// Load profiling (Issue #627): the first font-set load is charged
+	// to the layout phase — layout cannot start without it, and on a
+	// cold start it is often the largest single cost.
+	prof := loadprofile.Active()
+	var loadStart time.Time
+	if prof != nil {
+		loadStart = time.Now()
+	}
+	defer func() {
+		if prof != nil {
+			prof.AddExclusive(loadprofile.PhaseLayout, time.Since(loadStart))
+		}
+	}()
 	dirs := fontcfg.Gather("")
 	paths := fontcfg.Paths(dirs)
 	load := r.loadFontSet
@@ -1914,6 +1944,11 @@ func layoutPageWithBoxes(doc *dom.Document, baseDir string, fonts *text.FontSet,
 // (Issue #356).
 func layoutPageBanded(doc *dom.Document, baseDir string, fonts *text.FontSet, continuous bool, vp Viewport, boxes map[*dom.Node]layout.BoxGeometry, maxHeight float64) ([]*layout.Page, *css.Computed, error) {
 	pw, ph := vp.points()
+	prof := loadprofile.Active()
+	var cssStart time.Time
+	if prof != nil {
+		cssStart = time.Now()
+	}
 	sheets, err := css.ResolveSheets(doc, baseDir, baseDir, false)
 	if err != nil {
 		return nil, nil, err
@@ -1925,6 +1960,9 @@ func layoutPageBanded(doc *dom.Document, baseDir string, fonts *text.FontSet, co
 	styles := css.ComputeStylesOpts(doc, sheets, wc, css.ComputeOptions{Scripting: doc.ScriptingEnabled, Media: css.Media{
 		Type: "screen", Width: pw / 0.75, Height: ph / 0.75,
 	}})
+	if prof != nil {
+		prof.AddExclusive(loadprofile.PhaseCSS, time.Since(cssStart))
+	}
 	lay := layout.Options{
 		Boxes:         boxes,
 		Warn:          wc,
@@ -1936,7 +1974,17 @@ func layoutPageBanded(doc *dom.Document, baseDir string, fonts *text.FontSet, co
 		BaseDir:       baseDir,
 		RootDir:       baseDir,
 	}
+	// The layout phase is recorded gross: the text and image sub
+	// phases that run inside it are its breakdown, not a deduction,
+	// so the exclusive phases still partition the total (Issue #627).
+	var layoutStart time.Time
+	if prof != nil {
+		layoutStart = time.Now()
+	}
 	pages, err := layout.Layout(doc, styles, fonts, lay)
+	if prof != nil {
+		prof.AddExclusive(loadprofile.PhaseLayout, time.Since(layoutStart))
+	}
 	if err != nil {
 		return nil, nil, err
 	}
