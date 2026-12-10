@@ -56,6 +56,10 @@ type FontSet struct {
 	resolveMu sync.Mutex
 	resolve   map[resolveKey]*Face
 
+	// defaultFallback makes the configured generic "default" family the last
+	// resort before the base face when no requested family resolves.
+	defaultFallback bool
+
 	// OnUse, if set, is called once for each distinct (family, bold, italic, path)
 	// that FaceFor returns. family is the matched index family name, or ""
 	// for the base faces. Calls are serialized.
@@ -97,6 +101,18 @@ func (s *FontSet) SetGenericFamilies(families map[string]string) []string {
 	}
 	sort.Strings(missing)
 	return missing
+}
+
+// SetDefaultFallback makes FaceFor fall back to the configured generic
+// "default" family, ahead of the base face, when none of the requested
+// families is installed or substituted. Like SetGenericFamilies, it must be
+// called before the FontSet is used.
+func (s *FontSet) SetDefaultFallback(on bool) {
+	// The flag feeds resolution, so cached results must not survive it.
+	s.resolveMu.Lock()
+	clear(s.resolve)
+	s.resolveMu.Unlock()
+	s.defaultFallback = on
 }
 
 // HasFamily reports whether name is indexed and its regular face loads.
@@ -365,7 +381,8 @@ func (s *FontSet) faceForGenericName(key string, bold bool) *Face {
 // installed font (case-insensitively), choosing its bold/italic face. The
 // generic name monospace resolves through monospace; other generic names
 // such as serif are skipped. If none match it returns the base face for
-// the requested style.
+// the requested style; with SetDefaultFallback enabled, the configured
+// default family is tried before the base face.
 func (s *FontSet) FaceFor(families []string, bold, italic bool) *Face {
 	return s.FaceForWith(families, bold, italic, nil)
 }
@@ -444,6 +461,16 @@ func (s *FontSet) faceForWith(families []string, bold, italic bool, documentFace
 		}
 		for _, cand := range familyAliases[key] {
 			if fam := s.lookup(cand); fam != nil {
+				if f := s.loadFamily(fam, bold, italic); f != nil {
+					return s.report(key, bold, italic, f)
+				}
+			}
+		}
+	}
+	if s.defaultFallback {
+		if name := s.generic["default"]; name != "" {
+			key := strings.ToLower(name)
+			if fam := s.lookup(key); fam != nil {
 				if f := s.loadFamily(fam, bold, italic); f != nil {
 					return s.report(key, bold, italic, f)
 				}
