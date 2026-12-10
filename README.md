@@ -15,7 +15,7 @@ JavaScript runs on [sobek](https://github.com/grafana/sobek), a pure-Go
 JS engine — the engine itself is not written by this project. The
 download is under 20 MB gzipped; a Chromium download is over 170 MB.
 
-![asagao opening a page](docs/screenshot-wikipedia-ja.png)
+![asagao opening a page](docs/asagao-preview.png)
 
 ## Quick start
 

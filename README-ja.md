@@ -15,7 +15,7 @@ JavaScript は Pure Go 製の JSエンジン [sobek](https://github.com/grafana/
 で動きます（sobek 自体は本プロジェクトの自作ではありません）。配布
 サイズは gzip で 20MB以下、Chromium のダウンロードは 170MB以上です。
 
-![asagao でページを開いたところ](docs/screenshot-wikipedia-ja.png)
+![asagao でページを開いたところ](docs/asagao-preview.png)
 
 ## クイックスタート
 
