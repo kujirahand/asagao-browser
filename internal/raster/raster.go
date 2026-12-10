@@ -563,6 +563,80 @@ func reversed(poly []point) []point {
 	return out
 }
 
+// rectFill fills the axis-aligned rectangle [x, right) x [y, bottom) in col
+// without the vector rasterizer. Fully covered pixels are drawn in one bulk
+// draw; the partially covered edge pixels are blended by their coverage.
+func (r *renderer) rectFill(col color.NRGBA, x, y, right, bottom float64) {
+	if col.A == 0 {
+		return
+	}
+	bbox := image.Rect(int(math.Floor(x)), int(math.Floor(y)), int(math.Ceil(right)), int(math.Ceil(bottom))).
+		Intersect(r.dst.Bounds())
+	if bbox.Empty() {
+		return
+	}
+	interior := image.Rect(int(math.Ceil(x)), int(math.Ceil(y)), int(math.Floor(right)), int(math.Floor(bottom))).
+		Intersect(bbox)
+	if !interior.Empty() {
+		op := draw.Over
+		if col.A == 255 {
+			op = draw.Src
+		}
+		draw.Draw(r.dst, interior, image.NewUniform(col), image.Point{}, op)
+	}
+	// overlap returns how much of pixel [p, p+1) lies in [lo, hi).
+	overlap := func(p int, lo, hi float64) float64 {
+		return max(0, min(float64(p+1), hi)-max(float64(p), lo))
+	}
+	edge := func(px, py int) {
+		cov := overlap(px, x, right) * overlap(py, y, bottom)
+		if cov <= 0 {
+			return
+		}
+		sa := float64(col.A) * cov // effective source alpha, 0..255
+		i := r.dst.PixOffset(px, py)
+		pix := r.dst.Pix[i : i+4 : i+4]
+		da := float64(pix[3])
+		oa := sa + da*(1-sa/255)
+		if oa <= 0 {
+			return
+		}
+		// Straight-alpha source-over.
+		mix := func(s, d uint8) uint8 {
+			v := (float64(s)*sa + float64(d)*da*(1-sa/255)) / oa
+			return uint8(min(max(v+0.5, 0), 255))
+		}
+		pix[0], pix[1], pix[2] = mix(col.R, pix[0]), mix(col.G, pix[1]), mix(col.B, pix[2])
+		pix[3] = uint8(min(oa+0.5, 255))
+	}
+	if interior.Empty() {
+		for py := bbox.Min.Y; py < bbox.Max.Y; py++ {
+			for px := bbox.Min.X; px < bbox.Max.X; px++ {
+				edge(px, py)
+			}
+		}
+		return
+	}
+	for py := bbox.Min.Y; py < interior.Min.Y; py++ {
+		for px := bbox.Min.X; px < bbox.Max.X; px++ {
+			edge(px, py)
+		}
+	}
+	for py := interior.Max.Y; py < bbox.Max.Y; py++ {
+		for px := bbox.Min.X; px < bbox.Max.X; px++ {
+			edge(px, py)
+		}
+	}
+	for py := interior.Min.Y; py < interior.Max.Y; py++ {
+		for px := bbox.Min.X; px < interior.Min.X; px++ {
+			edge(px, py)
+		}
+		for px := interior.Max.X; px < bbox.Max.X; px++ {
+			edge(px, py)
+		}
+	}
+}
+
 func (r *renderer) rect(it layout.RectItem) {
 	x, y, w, h := sane(it.X*r.k), sane(it.Y*r.k), sane(it.W*r.k), sane(it.H*r.k)
 	var rx, ry [4]float64
@@ -578,12 +652,8 @@ func (r *renderer) rect(it layout.RectItem) {
 	if it.Fill != nil && w > 0 && h > 0 {
 		col := toColor(*it.Fill)
 		right, bottom := x+w, y+h
-		if col.A == 255 && rx == [4]float64{} && ry == [4]float64{} &&
-			x == math.Trunc(x) && y == math.Trunc(y) &&
-			right == math.Trunc(right) && bottom == math.Trunc(bottom) &&
-			right == sane(right) && bottom == sane(bottom) {
-			box := image.Rect(int(x), int(y), int(right), int(bottom))
-			draw.Draw(r.dst, box, image.NewUniform(col), image.Point{}, draw.Src)
+		if rx == [4]float64{} && ry == [4]float64{} {
+			r.rectFill(col, x, y, sane(right), sane(bottom))
 		} else {
 			r.fill(col, roundedPoly(x, y, w, h, rx, ry))
 		}
