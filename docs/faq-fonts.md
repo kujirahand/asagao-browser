@@ -59,7 +59,9 @@ Sans CJK JP on Linux for Japanese), using the first candidate that is
 installed. Mappings in `[fonts]` always win over the table. If no candidate is
 installed, a note is written to standard error and automatic selection is used.
 Set the environment variable `ASAGAO_FONT_DEBUG=1` to print the family chosen
-for each generic name and why.
+for each generic name and why. In the browser, when none of the fonts a page
+asks for is installed, the language's default family (`default`) is used before
+the base font.
 
 ### Choose the language
 

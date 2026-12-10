@@ -870,6 +870,9 @@ func (r *Renderer) fontSet() (*text.FontSet, error) {
 	for _, name := range fonts.SetGenericFamilies(r.genericFamilies(fonts)) {
 		log.Printf("font configuration: font family %q is unavailable", name)
 	}
+	if r.fontDefaults != nil {
+		fonts.SetDefaultFallback(true)
+	}
 	r.fonts = fonts
 	return fonts, nil
 }
