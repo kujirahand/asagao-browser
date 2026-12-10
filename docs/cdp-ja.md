@@ -41,8 +41,11 @@ WebSocket の輸送には `asagao_websocket` タグ付きのビルドが必要�
 |---|---|
 | `GET /json/version` | `Browser`（`Asagao/<version>`）、`Protocol-Version`（`1.3`）、`User-Agent`、`V8-Version` と `WebKit-Version`（空）、`webSocketDebuggerUrl`（ブラウザのエンドポイント）。 |
 | `GET /json/list`、`GET /json` | ページ 1 件の配列。`id`、`type`（`page`）、`title`、`url`（最初の読み込み前は `about:blank`）、`webSocketDebuggerUrl`。 |
+| `GET /json/new`、`PUT /json/new` | ページ 1 件を単体のオブジェクトで返す（`/json/list` の要素と同じ形式で、配列ではない）。`?url=` を付けると先にその URL へ遷移する（http(s) のみ）。付けなければ遷移しない。Chrome 本家は PUT が必須だが、GET を使うクライアントが多いため GET も受ける。 |
+| `GET /json/activate/<id>` | そのページの id なら `Target activated`。未知の id はエラー。 |
+| `GET /json/close/<id>` | そのページの id なら `Target closed`。タブは終了し、ターゲットは `about:blank` に戻って再び使える。未知の id はエラー。 |
 
-`/json/new`、`/json/close`、`/json/activate`、`/json/protocol` は未実装です。
+`/json/protocol` は未実装です。
 
 ## WebSocket
 
@@ -162,7 +165,7 @@ npm 依存関係の取得にはネットワーク接続が必要です。テス�
 
 ## 未対応の範囲
 
-- **複数のターゲット／タブ**: ページのターゲットもタブも 1 つで、`Target.createTarget` はそのタブを遷移させ、`Target.closeTarget` は何もせず、ブラウザコンテキストも別になりません。レガシー（flatten なし）のセッションと `Target.sendMessageToTarget` もありません。`/json/new`、`/json/close`、`/json/activate` もありません。
+- **複数のターゲット／タブ**: ページのターゲットもタブも 1 つで、`Target.createTarget` はそのタブを遷移させ、`Target.closeTarget` は何もせず、ブラウザコンテキストも別になりません。レガシー（flatten なし）のセッションと `Target.sendMessageToTarget` もありません。
 - **ドメイン**: 上記のスタブを超える `Network` と `Input`（リクエストのイベントも入力の送出もありません）、`Fetch`、`Console`、`Log` のエントリ、`Page.printToPDF`、`Page.setLifecycleEventsEnabled` による出し分け、`Page.addScriptToEvaluateOnNewDocument` で登録したスクリプト（実行されません）、DOM のイベント（`DOM.documentUpdated` など）。そのほかの `*.enable` は成功を返すだけです。
 - **`Runtime`**: `Runtime.getProperties`、`Runtime.queryObjects`、`Runtime.consoleAPICalled` と例外イベントは未対応です。
 - **`DOM`**: ノードの変更操作と `DOM.describeNode`、`DOM.resolveNode`、shadow DOM と iframe の内容文書。
