@@ -205,27 +205,28 @@ type imgInfo struct {
 }
 
 type cellr struct {
-	r        rune
-	st       *css.Style
-	img      *imgBox
-	ctrl     *ctrlBox
-	ruby     *rubyBox
-	abox     *atomicBox
-	marker   *marker
-	bg       *css.Color // inline background from seg, nil for none
-	bgGrad   *css.Gradient
-	bgSt     *css.Style
-	bgNode   *dom.Node
-	href     string
-	linkNode *dom.Node
-	id       string
-	label    *dom.Node // the <label> a text cell sits in, or nil
-	src      *dom.Node // text node or image element the cell came from
-	shift    float64   // baseline shift from vertical-align; positive raises
-	valign   string    // keyword line() resolves (top, bottom, middle, text-top, text-bottom)
-	vaAsc    float64   // parent ascent at the vertical-align element
-	vaDesc   float64   // parent descent at the vertical-align element
-	vaFs     float64   // parent font size at the vertical-align element
+	r          rune
+	st         *css.Style
+	img        *imgBox
+	imgMetrics boxm
+	ctrl       *ctrlBox
+	ruby       *rubyBox
+	abox       *atomicBox
+	marker     *marker
+	bg         *css.Color // inline background from seg, nil for none
+	bgGrad     *css.Gradient
+	bgSt       *css.Style
+	bgNode     *dom.Node
+	href       string
+	linkNode   *dom.Node
+	id         string
+	label      *dom.Node // the <label> a text cell sits in, or nil
+	src        *dom.Node // text node or image element the cell came from
+	shift      float64   // baseline shift from vertical-align; positive raises
+	valign     string    // keyword line() resolves (top, bottom, middle, text-top, text-bottom)
+	vaAsc      float64   // parent ascent at the vertical-align element
+	vaDesc     float64   // parent descent at the vertical-align element
+	vaFs       float64   // parent font size at the vertical-align element
 }
 
 // labelOf returns the nearest <label> ancestor of n, or nil.
@@ -962,8 +963,9 @@ func (l *layouter) paragraphs(segs []seg, cw float64) (outParas []para) {
 			}
 			cur = make([]cellr, 0, len(cur))
 		case segImg:
-			if box := l.nodeImageBox(s.st, s.src, s.text, cw); box != nil {
-				cur = append(cur, cellr{r: objChar, st: s.st, img: box, bg: s.bg, bgGrad: s.bgGrad, bgSt: s.bgSt, bgNode: s.bgNode, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
+			bm := l.boxMetrics(s.st, cw)
+			if box := l.nodeImageBox(l.contentSized(s.st, bm, cw), s.src, s.text, cw); box != nil {
+				cur = append(cur, cellr{r: objChar, st: s.st, img: box, imgMetrics: bm, bg: s.bg, bgGrad: s.bgGrad, bgSt: s.bgSt, bgNode: s.bgNode, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 			}
 		case segMarker:
 			if s.marker != nil {
@@ -1014,8 +1016,9 @@ func (l *layouter) rubyCells(segs []seg) []cellr {
 				out = append(out, cellr{r: ' ', st: s.st, src: s.src})
 			}
 		case segImg:
-			if box := l.nodeImageBox(s.st, s.src, s.text, 0); box != nil {
-				out = append(out, cellr{r: objChar, st: s.st, img: box, bg: s.bg, bgGrad: s.bgGrad, bgSt: s.bgSt, bgNode: s.bgNode, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
+			bm := l.boxMetrics(s.st, 0)
+			if box := l.nodeImageBox(l.contentSized(s.st, bm, 0), s.src, s.text, 0); box != nil {
+				out = append(out, cellr{r: objChar, st: s.st, img: box, imgMetrics: bm, bg: s.bg, bgGrad: s.bgGrad, bgSt: s.bgSt, bgNode: s.bgNode, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 			}
 		}
 	}
@@ -1081,7 +1084,7 @@ func (l *layouter) advance(c cellr) float64 {
 		return c.ruby.w
 	}
 	if c.img != nil {
-		return c.img.w
+		return c.img.w + c.imgMetrics.hExtra() + c.imgMetrics.m[css.Left] + c.imgMetrics.m[css.Right]
 	}
 	if c.ctrl != nil {
 		return c.ctrl.ml + c.ctrl.w + c.ctrl.mr
@@ -1185,6 +1188,49 @@ func (l *layouter) inline(segs []seg, bst *css.Style, x, y, cw float64) float64 
 	return y
 }
 
+// contentSized returns st with its size limits converted to content-box
+// lengths, so that box-sizing: border-box keeps an inline image's padding
+// and border inside the specified size. Percentages that cannot resolve
+// yet are left alone.
+func (l *layouter) contentSized(st *css.Style, bm boxm, cw float64) *css.Style {
+	hx := bm.hExtra()
+	vx := bm.b[css.Top] + bm.p[css.Top] + bm.p[css.Bottom] + bm.b[css.Bottom]
+	if !st.BorderBox || (hx == 0 && vx == 0) {
+		return st
+	}
+	fs := st.FontSize.Value
+	cbH, cbOK := l.cbDefHeight()
+	allowPct := l.measureDepth == 0
+	content := func(v *css.Length, base float64, pctOK bool, extra float64) *css.Length {
+		if v == nil || (v.HasPercent() && !pctOK) {
+			return v
+		}
+		// A zero length means auto to sizeImage, so keep a sliver.
+		return &css.Length{Value: max(v.ResolveVP(l.vp, fs, css.RootFontSize, base)-extra, 0.01), Unit: css.UnitPT}
+	}
+	out := *st
+	out.Width = content(st.Width, cw, allowPct, hx)
+	out.MinWidth = content(st.MinWidth, cw, allowPct, hx)
+	out.MaxWidth = content(st.MaxWidth, cw, allowPct, hx)
+	out.Height = content(st.Height, cbH, cbOK && allowPct, vx)
+	out.MinHeight = content(st.MinHeight, cbH, cbOK && allowPct, vx)
+	out.MaxHeight = content(st.MaxHeight, cbH, cbOK && allowPct, vx)
+	return &out
+}
+
+// emitInlineImage paints the CSS box around the replaced content.
+func (l *layouter) emitInlineImage(c cellr, x, baseline float64) {
+	bm := c.imgMetrics
+	w := c.img.w + bm.hExtra()
+	h := c.img.h + bm.b[css.Top] + bm.p[css.Top] + bm.p[css.Bottom] + bm.b[css.Bottom]
+	x += bm.m[css.Left]
+	y := baseline - bm.m[css.Bottom] - h
+	rx, ry := boxRadii(l.vp, c.st, w, h)
+	l.emitBackground(c.src, c.st, x, y, w, h, bm, rx, ry)
+	l.emit(c.img.primAt(x+bm.b[css.Left]+bm.p[css.Left], y+bm.b[css.Top]+bm.p[css.Top], c.src))
+	l.drawBorders(c.src, c.st, bm, x, y, w, h, rx, ry)
+}
+
 // cellExtent returns the ascent and descent of c's own box measured from
 // its baseline, before any baseline shift.
 func (l *layouter) cellExtent(c *cellr) (asc, desc float64) {
@@ -1192,7 +1238,8 @@ func (l *layouter) cellExtent(c *cellr) (asc, desc float64) {
 	case c.ruby != nil:
 		return c.ruby.asc, c.ruby.desc
 	case c.img != nil:
-		return c.img.h, 0
+		bm := c.imgMetrics
+		return c.img.h + bm.b[css.Top] + bm.p[css.Top] + bm.p[css.Bottom] + bm.b[css.Bottom] + bm.m[css.Top] + bm.m[css.Bottom], 0
 	case c.ctrl != nil:
 		return c.ctrl.mt + c.ctrl.h, c.ctrl.mb
 	case c.abox != nil:
@@ -1278,7 +1325,7 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 			c.shift = 0
 		}
 		ca, cd := l.cellExtent(c)
-		asc, desc = max(asc, ca+max(0, c.shift)), max(desc, cd+max(0, -c.shift))
+		asc, desc = max(asc, ca+c.shift), max(desc, cd-c.shift)
 	}
 	// vertical-align: top/bottom: move the box's top (bottom) edge to the
 	// top (bottom) of the line box.
@@ -1330,7 +1377,8 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 				rAsc = max(rAsc, cells[j].ruby.asc+max(0, sh))
 				rDesc = max(rDesc, cells[j].ruby.desc+max(0, -sh))
 			} else if cells[j].img != nil {
-				rAsc = max(rAsc, cells[j].img.h+sh)
+				a, _ := l.cellExtent(&cells[j])
+				rAsc = max(rAsc, a+sh)
 				rDesc = max(rDesc, max(0, -sh))
 			} else if cells[j].ctrl != nil {
 				rAsc = max(rAsc, cells[j].ctrl.mt+cells[j].ctrl.h+sh)
@@ -1420,8 +1468,7 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 			continue
 		}
 		if c.img != nil {
-			l.emitShadows(c.src, cx, baseline-c.shift-c.img.h, c.img.w, c.img.h)
-			l.emit(c.img.primAt(cx, baseline-c.shift-c.img.h, c.src))
+			l.emitInlineImage(c, cx, baseline-c.shift)
 			cx += adv[i]
 			i++
 			continue
@@ -1572,7 +1619,8 @@ func (l *layouter) paintRunBg(cells []cellr, x, baseline float64) {
 			w += l.advance(cells[j])
 			sh := cells[j].shift
 			if cells[j].img != nil {
-				rAsc = max(rAsc, cells[j].img.h+sh)
+				a, _ := l.cellExtent(&cells[j])
+				rAsc = max(rAsc, a+sh)
 				rDesc = max(rDesc, max(0, -sh))
 			} else if cells[j].ruby != nil {
 				rAsc = max(rAsc, cells[j].ruby.asc+max(0, sh))
@@ -1604,8 +1652,7 @@ func (l *layouter) emitTextRun(cells []cellr, x, baseline float64) {
 			continue
 		}
 		if c.img != nil {
-			l.emitShadows(c.src, cx, baseline-c.shift-c.img.h, c.img.w, c.img.h)
-			l.emit(c.img.primAt(cx, baseline-c.shift-c.img.h, c.src))
+			l.emitInlineImage(c, cx, baseline-c.shift)
 			cx += l.advance(c)
 			i++
 			continue

@@ -152,7 +152,11 @@ var supported = func() map[string]valueCheck {
 		"-webkit-mask-size":     maskSizeValue,
 		"user-select":           oneOf("auto", "text", "none"),
 		"visibility":            oneOf("visible", "hidden", "collapse"),
-		"text-align":            oneOf("left", "right", "center", "start", "end"), "text-decoration": decorationValue, "text-decoration-line": decorationValue,
+		"opacity": func(v string) bool {
+			n, ok := parseOpacity(v)
+			return ok && (n <= 0 || n >= 1)
+		},
+		"text-align": oneOf("left", "right", "center", "start", "end"), "text-decoration": decorationValue, "text-decoration-line": decorationValue,
 		"vertical-align": func(v string) bool {
 			if oneOf("baseline", "sub", "super", "text-top", "text-bottom", "middle", "top", "bottom")(v) {
 				return true

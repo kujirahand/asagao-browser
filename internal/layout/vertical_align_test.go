@@ -100,11 +100,12 @@ func TestImageVerticalAlignMiddle(t *testing.T) {
 	// its top edge is 10pt lower.
 	uri := testPNGDataURI(t, 40, 40)
 	yOf := func(style string) float64 {
-		items := imageItems(run(t, `<body><p style="font-size: 20pt">x <img src="`+uri+`" style="`+style+`"></p></body>`))
+		page := run(t, `<body><p style="font-size: 20pt">x <img src="`+uri+`" style="`+style+`"></p></body>`)
+		items := imageItems(page)
 		if len(items) != 1 {
 			t.Fatalf("got %d image items, want 1", len(items))
 		}
-		return items[0].Y
+		return items[0].Y - textItems(page)[0].Y
 	}
 	if got := yOf("vertical-align: middle") - yOf(""); math.Abs(got-10) > 0.01 {
 		t.Errorf("middle image top moved by %v, want +10 (lowered)", got)
@@ -114,5 +115,17 @@ func TestImageVerticalAlignMiddle(t *testing.T) {
 	// moves down from the baseline placement.
 	if got := yOf("vertical-align: text-top") - yOf(""); got <= 0.1 {
 		t.Errorf("text-top image top moved by %v, want > 0 (lowered to the parent top)", got)
+	}
+}
+
+func TestMiddleAlignedTallImageDoesNotAddSpaceAbove(t *testing.T) {
+	uri := testPNGDataURI(t, 40, 160)
+	pages := run(t, `<body style="margin:0"><div style="line-height:0"><img src="`+uri+`" style="vertical-align:middle"></div></body>`)
+	images := imageItems(pages)
+	if len(images) != 1 {
+		t.Fatalf("got %d images, want 1", len(images))
+	}
+	if images[0].Y > 0.1 {
+		t.Errorf("image top = %v, want no extra space above", images[0].Y)
 	}
 }

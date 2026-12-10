@@ -39,6 +39,24 @@ func invisibleSubtree(n *dom.Node, st *css.Style, styles *css.Computed) bool {
 // record their source node (borders, form controls) are kept.
 func (l *layouter) dropInvisible() {
 	clipped := map[*dom.Node]bool{}
+	transparent := map[*dom.Node]bool{}
+	var underTransparent func(*dom.Node) bool
+	underTransparent = func(n *dom.Node) bool {
+		if n == nil {
+			return false
+		}
+		if v, ok := transparent[n]; ok {
+			return v
+		}
+		v := false
+		if st := l.styles.Style(n); !n.IsText() && st.Transparent && !st.Animated {
+			v = true
+		} else {
+			v = underTransparent(n.Parent)
+		}
+		transparent[n] = v
+		return v
+	}
 	var underEmptyClip func(n *dom.Node) bool
 	underEmptyClip = func(n *dom.Node) bool {
 		if n == nil {
@@ -58,6 +76,16 @@ func (l *layouter) dropInvisible() {
 	}
 	out := l.prims[:0]
 	for _, p := range l.prims {
+		// Invisible controls and links remain interactive.
+		if p.kind != pControl && p.kind != pLink && p.kind != pTarget && p.kind != pBox {
+			source := p.from
+			if source == nil {
+				source = p.node
+			}
+			if underTransparent(source) {
+				continue
+			}
+		}
 		if p.from != nil {
 			if st := l.styles.Style(p.from); st != nil && st.Visibility != "visible" {
 				continue

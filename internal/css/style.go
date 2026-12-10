@@ -38,6 +38,12 @@ type Style struct {
 	// Visibility is "visible", "hidden" or "collapse". Inherited. A
 	// hidden box keeps its place in the layout but is not painted.
 	Visibility string
+	// Transparent is true for opacity:0. Partial opacity is not supported.
+	Transparent bool
+	// Animated is true when the element names a CSS animation. Animations
+	// do not run, so opacity:0 on such an element is usually the first
+	// frame of a fade-in and must not hide it.
+	Animated bool
 	// OverflowX and OverflowY are "visible", "hidden", "clip",
 	// "scroll" or "auto". Not inherited.
 	OverflowX, OverflowY string
@@ -601,6 +607,19 @@ var cornerProps = map[string]int{
 	"border-bottom-left-radius":  BottomLeft,
 }
 
+// parseOpacity reads an opacity value: a number or a percentage.
+func parseOpacity(v string) (float64, bool) {
+	num, pct := strings.CutSuffix(strings.TrimSpace(v), "%")
+	n, err := strconv.ParseFloat(num, 64)
+	if err != nil || math.IsNaN(n) {
+		return 0, false
+	}
+	if pct {
+		n /= 100
+	}
+	return n, true
+}
+
 // apply applies one declaration. parentFontSize is in points.
 func (s *Style) apply(prop, val string, parentFontSize float64) {
 	if decls, ok := expandLogical(prop, val); ok {
@@ -629,6 +648,12 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		case "visible", "hidden", "collapse":
 			s.Visibility = lv
 		}
+	case "opacity":
+		if v, ok := parseOpacity(lv); ok {
+			s.Transparent = v <= 0
+		}
+	case "animation", "animation-name":
+		s.Animated = lv != "" && lv != "none"
 	case "overflow":
 		parts := strings.Fields(lv)
 		switch {
@@ -1314,6 +1339,8 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.BoxShadows = src.BoxShadows
 	case "visibility":
 		s.Visibility = src.Visibility
+	case "opacity":
+		s.Transparent = src.Transparent
 	case "overflow-x":
 		s.OverflowX = src.OverflowX
 	case "overflow-y":

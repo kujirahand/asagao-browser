@@ -56,6 +56,8 @@ func TestSupportedSamples(t *testing.T) {
 			sample = "inset(50%)"
 		case prop == "visibility":
 			sample = "hidden"
+		case prop == "opacity":
+			sample = "0"
 		case prop == "box-sizing":
 			sample = "border-box"
 		case prop == "float" || prop == "clear":

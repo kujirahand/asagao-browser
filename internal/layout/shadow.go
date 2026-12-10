@@ -138,6 +138,27 @@ func (l *layouter) shadowPrims(n *dom.Node, st *css.Style, boxX, boxY, boxW, box
 				srx[c] = max(rx[c]+expand, 0)
 				sry[c] = max(ry[c]+expand, 0)
 			}
+			// An unblurred, unspread shadow on a square box is clipped
+			// out of the border box, even when its background is transparent.
+			// A one-axis offset leaves a single outside strip.
+			if len(rs.expands) == 1 && expand == 0 && rx == [4]float64{} && ry == [4]float64{} && (rs.ox == 0 || rs.oy == 0) {
+				p := prim{kind: pFill, color: col, from: n}
+				switch {
+				case rs.ox > 0:
+					p.x, p.y, p.w, p.h = max(boxX+boxW, boxX+rs.ox), boxY, min(rs.ox, boxW), boxH
+				case rs.ox < 0:
+					p.x, p.y, p.w, p.h = boxX+rs.ox, boxY, min(-rs.ox, boxW), boxH
+				case rs.oy > 0:
+					p.x, p.y, p.w, p.h = boxX, max(boxY+boxH, boxY+rs.oy), boxW, min(rs.oy, boxH)
+				case rs.oy < 0:
+					p.x, p.y, p.w, p.h = boxX, boxY+rs.oy, boxW, min(-rs.oy, boxH)
+				}
+				// With no offset the whole shadow lies under the box.
+				if p.w > 0 && p.h > 0 {
+					out = append(out, p)
+				}
+				continue
+			}
 			out = append(out, prim{kind: pFill,
 				x: boxX + rs.ox - expand, y: boxY + rs.oy - expand,
 				w: w, h: h,
@@ -147,12 +168,7 @@ func (l *layouter) shadowPrims(n *dom.Node, st *css.Style, boxX, boxY, boxW, box
 	return out
 }
 
-// emitShadows emits an element's shadows in place, for elements
-// whose background is not painted through reserveBackground (images
-// in inline and float layout). The given box is the rect the image
-// is drawn into. The inline and float paths do not paint an image's
-// border or padding, so the shadow hugs the drawn image; block and
-// flex images go through finishBackground with the true border box.
+// emitShadows paints the shadow of a floated image around its drawn rect.
 func (l *layouter) emitShadows(n *dom.Node, x, y, w, h float64) {
 	if n == nil {
 		return

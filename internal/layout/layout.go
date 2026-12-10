@@ -577,7 +577,13 @@ func isRounded(rx, ry [4]float64) bool {
 // borders that differ per side fall back to four straight lines, which ignore
 // the radii. The rounded stroke is solid only, so a box with any dashed,
 // dotted or double side also falls back to straight lines.
-func (l *layouter) drawBorders(st *css.Style, bm boxm, x, y, w, h float64, rx, ry [4]float64) {
+func (l *layouter) drawBorders(n *dom.Node, st *css.Style, bm boxm, x, y, w, h float64, rx, ry [4]float64) {
+	start := len(l.prims)
+	defer func() {
+		for i := start; i < len(l.prims); i++ {
+			l.prims[i].from = n
+		}
+	}()
 	b := bm.b
 	allSolid := true
 	for _, s := range st.BorderStyle {
@@ -650,10 +656,16 @@ func (l *layouter) measureLegend(legend *dom.Node, st *css.Style, x, cw float64)
 // border behind the legend: the other three sides (and the vertical
 // extents) come from drawBorders with the top width zeroed, then the top
 // border is emitted as the two segments outside [gapX, gapX+gapW].
-func (l *layouter) drawFieldsetBorders(st *css.Style, bm boxm, x, y, w, h, gapX, gapW float64) {
+func (l *layouter) drawFieldsetBorders(n *dom.Node, st *css.Style, bm boxm, x, y, w, h, gapX, gapW float64) {
+	start := len(l.prims)
+	defer func() {
+		for i := start; i < len(l.prims); i++ {
+			l.prims[i].from = n
+		}
+	}()
 	noTop := bm
 	noTop.b[css.Top] = 0
-	l.drawBorders(st, noTop, x, y, w, h, [4]float64{}, [4]float64{})
+	l.drawBorders(n, st, noTop, x, y, w, h, [4]float64{}, [4]float64{})
 	lw := bm.b[css.Top]
 	ly := y + lw/2
 	color, style := st.BorderColor[css.Top], st.BorderStyle[css.Top]
@@ -992,9 +1004,9 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	rx, ry := boxRadii(l.vp, st, boxW, bottom-boxTop)
 	l.finishBackground(n, st, shadowSlots, colorSlot, imageSlot, boxX, boxTop, boxW, bottom-boxTop, bm, rx, ry)
 	if legend != nil && bm.b[css.Top] > 0 && !isRounded(rx, ry) {
-		l.drawFieldsetBorders(st, bm, boxX, boxTop, boxW, bottom-boxTop, legendGapX, legendGapW)
+		l.drawFieldsetBorders(n, st, bm, boxX, boxTop, boxW, bottom-boxTop, legendGapX, legendGapW)
 	} else {
-		l.drawBorders(st, bm, boxX, boxTop, boxW, bottom-boxTop, rx, ry)
+		l.drawBorders(n, st, bm, boxX, boxTop, boxW, bottom-boxTop, rx, ry)
 	}
 	if legend != nil {
 		// The legend paints over the top border line; only its text
@@ -1121,7 +1133,7 @@ func (l *layouter) iframeW(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	l.emitBackground(n, st, boxX, top, boxW, boxH, bm, rx, ry)
 	if fp != nil {
 		ox, oy := boxX+bm.b[css.Left]+bm.p[css.Left], top+bm.b[css.Top]+bm.p[css.Top]
-		l.emit(prim{kind: pFrame, x: ox, y: oy, w: contentW, h: contentH, items: fp.Items})
+		l.emit(prim{kind: pFrame, from: n, x: ox, y: oy, w: contentW, h: contentH, items: fp.Items})
 		links, targets := frameNav(fp, ox, oy, contentW, contentH)
 		for _, lk := range links {
 			l.emit(prim{kind: pLink, text: lk.Href, x: lk.X, y: lk.Y, w: lk.W, h: lk.H, node: lk.Node})
@@ -1132,7 +1144,7 @@ func (l *layouter) iframeW(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 			}
 		}
 	}
-	l.drawBorders(st, bm, boxX, top, boxW, boxH, rx, ry)
+	l.drawBorders(n, st, bm, boxX, top, boxW, boxH, rx, ry)
 	before := len(l.units)
 	if bottom > top {
 		l.addUnit(top, bottom)

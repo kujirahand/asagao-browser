@@ -582,7 +582,7 @@ A textarea with `display: block` appears on its own line. In the viewer, `readon
 ## 10. Not supported
 
 - Fonts and text: `letter-spacing`, `word-spacing`, `text-indent`, `text-transform`, `white-space`, `text-shadow`, `overline`, `justify` alignment, `widows`, `orphans`.
-- Box: `height` (except on `iframe`, on `img`, and as a minimum row height on a table cell), `overflow`, `outline`, `opacity`, `clip-path` shapes other than empty ones, vertical writing modes and right-to-left logical properties.
+- Box: `height` (except on `iframe`, on `img`, and as a minimum row height on a table cell), `overflow`, `outline`, partial `opacity` values between 0 and 1 (`opacity: 0` hides the box but keeps its space and controls; it is ignored on an element that has a CSS animation, which does not run), `clip-path` shapes other than empty ones, vertical writing modes and right-to-left logical properties.
 - Layout: explicit grid placement and track sizing beyond the property table, multi-column, `inline-block` behavior, and scroll pinning of `position: sticky` / `fixed` in the viewer. Flexbox is supported (see the property table) except `order`, `align-content`, wrapping in the column direction, and true baseline alignment.
 - Tables: `border-collapse`, `border-spacing`, `cellspacing`/`cellpadding`, `vertical-align` in cells, `table-layout`, `border-radius` on cells.
 - Lists: `list-style`, `list-style-type`, `ol start`, custom markers.

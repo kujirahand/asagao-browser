@@ -319,6 +319,32 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 	if l.err != nil {
 		return 0
 	}
+	var rows []*trow
+	l.collectRows(n, &rows, cw)
+	if len(rows) == 0 {
+		// A table with ordinary children needs an anonymous row and cell.
+		// Until those boxes are constructed, lay out the children as a block
+		// rather than dropping them entirely (e.g. Wikipedia thumbnails).
+		fallback := *st
+		fallback.Display = "block"
+		switch {
+		case widthOverride != nil:
+			fallback.Width = &css.Length{Value: *widthOverride, Unit: css.UnitPT}
+			fallback.BorderBox = false
+		case st.Width != nil:
+			// A table's width includes its padding and border.
+			fallback.BorderBox = true
+		case st.WidthKeyword == "":
+			// An auto-width table shrinks to fit its content.
+			bm := l.boxMetrics(st, cw)
+			avail := max(cw-bm.m[css.Left]-bm.m[css.Right]-bm.hExtra(), 0)
+			mn, mx := l.contentWidths(n, st, avail)
+			w := l.clampWidth(st, max(min(max(mn, min(mx, avail)), avail), 0), bm, cw)
+			fallback.Width = &css.Length{Value: w, Unit: css.UnitPT}
+			fallback.BorderBox, fallback.MinWidth, fallback.MaxWidth = false, nil, nil
+		}
+		return l.block(n, &fallback, x, y, cw)
+	}
 	for _, child := range n.Children {
 		if child.Tag != "caption" {
 			continue
@@ -330,8 +356,6 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 	}
 	fs := st.FontSize.Value
 	bm := l.boxMetrics(st, cw)
-	var rows []*trow
-	l.collectRows(n, &rows, cw)
 
 	ncols := 0
 	busy := make([]int, 0)
@@ -661,7 +685,7 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 				l.noUnits++
 				l.cellFlow(c.n, c.st, cx+c.bm.b[css.Left]+c.bm.p[css.Left], cy, innerW)
 				l.noUnits--
-				l.drawBorders(c.st, c.bm, cx, pos, cellW, h, [4]float64{}, [4]float64{})
+				l.drawBorders(c.n, c.st, c.bm, cx, pos, cellW, h, [4]float64{}, [4]float64{})
 				if anchors && l.opt.Boxes != nil {
 					l.emit(prim{kind: pBox, node: c.n, x: cx, y: pos, w: cellW, h: h,
 						lw: c.bm.b[css.Left] + c.bm.b[css.Right], base: c.bm.b[css.Top] + c.bm.b[css.Bottom]})
@@ -777,7 +801,7 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 	}
 	rx, ry := boxRadii(l.vp, st, tableW, bottom-top)
 	l.finishBackground(n, st, shadowSlots, colorSlot, imageSlot, left, top, tableW, bottom-top, bm, rx, ry)
-	l.drawBorders(st, bm, left, top, tableW, bottom-top, rx, ry)
+	l.drawBorders(n, st, bm, left, top, tableW, bottom-top, rx, ry)
 	// page-break-inside: avoid keeps the table whole when it fits on one
 	// page. A taller table stays in row units so it can split.
 	if !(st.PageBreakInsideAvoid && bottom-top <= l.avail() && l.mergeUnits(before, top, bottom)) {
