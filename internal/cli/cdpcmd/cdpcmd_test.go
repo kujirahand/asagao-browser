@@ -813,7 +813,7 @@ func TestDOMDescribeAndResolveNode(t *testing.T) {
 		t.Errorf("describeNode(#p) = %v", node)
 	}
 	text := node["children"].([]any)[0].(map[string]any)
-	if text["nodeType"] != float64(3) || text["nodeValue"] != "hello" || text["parentId"] != pID {
+	if text["nodeType"] != float64(3) || text["nodeValue"] != "hello" || text["parentId"] != pID || text["localName"] != "" {
 		t.Errorf("described text node = %v", text)
 	}
 	textID := text["nodeId"].(float64)
@@ -846,12 +846,21 @@ func TestDOMDescribeAndResolveNode(t *testing.T) {
 
 	// The document node describes as #document, with and without depth.
 	doc := c.result("DOM.describeNode", map[string]any{"nodeId": docID})["node"].(map[string]any)
-	if doc["nodeType"] != float64(9) || doc["nodeName"] != "#document" || doc["documentURL"] != site.URL+"/a.html" {
+	if doc["nodeType"] != float64(9) || doc["nodeName"] != "#document" || doc["localName"] != "" || doc["documentURL"] != site.URL+"/a.html" {
 		t.Errorf("describeNode(document) = %v", doc)
 	}
 	docShallow := c.result("DOM.describeNode", map[string]any{"nodeId": docID, "depth": 0})["node"].(map[string]any)
 	if _, ok := docShallow["children"]; ok {
 		t.Errorf("describeNode(document, depth 0) has children: %v", docShallow)
+	}
+
+	// An objectId for documentElement has an empty child path and must
+	// still describe the root element.
+	rootEval := c.result("Runtime.evaluate", map[string]any{"expression": "document.documentElement"})["result"].(map[string]any)
+	rootDesc := c.result("DOM.describeNode", map[string]any{"objectId": rootEval["objectId"]})["node"].(map[string]any)
+	rootChildren := root["children"].([]any)
+	if len(rootChildren) == 0 || rootDesc["nodeName"] != "HTML" || rootDesc["nodeId"] != rootChildren[0].(map[string]any)["nodeId"] {
+		t.Errorf("describeNode(documentElement objectId) = %v", rootDesc)
 	}
 
 	// Errors: no identifier at all, unknown node.
