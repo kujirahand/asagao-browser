@@ -77,7 +77,7 @@ type Page struct {
 	builder   *builder
 	bands     map[int]*pageBand
 	selection *PageText
-	bandIdx   *bandIndex // 帯ごとのアイテム索引（初回の recordBand で構築）
+	bandIdx   *bandIndex   // 帯ごとのアイテム索引（初回の recordBand で構築）
 	pinnedIdx *pinnedIndex // ピン留めアイテムの層別索引（初回の DrawPinned で構築）
 	// pendingImages は非同期デコード待ちの画像キーから、その画像を含む
 	// 記録済み帯の番号集合への対応です（Issue #495 段階B）。
@@ -1407,6 +1407,9 @@ func (b *builder) itemInBand(ops *op.Ops, it layout.Item, bandTop, bandBottom fl
 	case layout.LineItem:
 		b.lineItem(ops, it, bandTop, bandBottom)
 	case layout.ImageItem:
+		if a := it.Alpha(); a < 1 {
+			defer paint.PushOpacity(ops, float32(a)).Pop()
+		}
 		if it.ClipW > 0 && it.ClipH > 0 {
 			cr := clip.Rect{Min: image.Pt(int(it.ClipX), int(it.ClipY)), Max: image.Pt(int(it.ClipX+it.ClipW+0.5), int(it.ClipY+it.ClipH+0.5))}
 			st := cr.Push(ops)
@@ -2015,6 +2018,12 @@ func (b *builder) backgroundItem(ops *op.Ops, it layout.BackgroundImageItem, ban
 	p.Begin(ops)
 	roundedRectPath(&p, it.X, it.Y, it.W, it.H, it.RadiusX, it.RadiusY)
 	st := clip.Outline{Path: p.End()}.Op().Push(ops)
+	// The opacity stack is pushed inside the clip, so it pops first.
+	partial := it.Alpha() < 1
+	var opacity paint.OpacityStack
+	if partial {
+		opacity = paint.PushOpacity(ops, float32(it.Alpha()))
+	}
 	startX := it.OriginX
 	if it.RepeatX {
 		for startX > it.X {
@@ -2039,6 +2048,9 @@ func (b *builder) backgroundItem(ops *op.Ops, it layout.BackgroundImageItem, ban
 		if !it.RepeatX {
 			break
 		}
+	}
+	if partial {
+		opacity.Pop()
 	}
 	st.Pop()
 }

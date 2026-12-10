@@ -163,6 +163,8 @@ func (r *renderer) item(pg *pdf.Page, it layout.Item) error {
 		// An unusable image is skipped, matching layout's handling of
 		// unreadable images, rather than failing the whole render.
 		if img, err := r.image(it.Src, it.Dir); err == nil {
+			pg.SetImageOpacity(it.Alpha())
+			defer pg.SetImageOpacity(1)
 			if it.ClipW > 0 && it.ClipH > 0 {
 				pg.ClipRect(it.ClipX, it.ClipY, it.ClipW, it.ClipH)
 				pg.DrawImage(img, it.X, it.Y, it.W, it.H)
@@ -173,6 +175,8 @@ func (r *renderer) item(pg *pdf.Page, it layout.Item) error {
 		}
 	case layout.BackgroundImageItem:
 		if img, err := r.image(it.Src, it.Dir); err == nil {
+			pg.SetImageOpacity(it.Alpha())
+			defer pg.SetImageOpacity(1)
 			pg.DrawBackground(img, it.X, it.Y, it.W, it.H, it.RadiusX, it.RadiusY,
 				it.OriginX, it.OriginY, it.TileW, it.TileH, it.RepeatX, it.RepeatY)
 		}
