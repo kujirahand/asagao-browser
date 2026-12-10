@@ -8,6 +8,7 @@
 //	asagao run [flags] script.js       drive the browser from a script
 //	asagao serve [flags]               serve the WebDriver protocol
 //	asagao cdp [flags]                 serve the Chrome DevTools Protocol
+//	asagao mcp [flags]                 serve the Model Context Protocol over stdio
 //
 // "asagao URL|file" is a shortcut for "asagao browser URL|file", and
 // plain "asagao" with no arguments opens the browser window on the start
@@ -32,6 +33,7 @@ import (
 
 	"github.com/kujirahand/asagao-browser/internal/cli/cdpcmd"
 	"github.com/kujirahand/asagao-browser/internal/cli/lintcmd"
+	"github.com/kujirahand/asagao-browser/internal/cli/mcpcmd"
 	"github.com/kujirahand/asagao-browser/internal/cli/querycmd"
 	"github.com/kujirahand/asagao-browser/internal/cli/runcmd"
 	"github.com/kujirahand/asagao-browser/internal/cli/servecmd"
@@ -84,6 +86,7 @@ const (
 	actRun                   // asagao run script.js ...
 	actServe                 // asagao serve ...
 	actCDP                   // asagao cdp ...
+	actMCP                   // asagao mcp ...
 	actRender                // asagao render ...
 	actBrowser               // asagao browser ... (or the shortcut)
 	actBrowserKiosk
@@ -107,6 +110,7 @@ commands:
   run [flags] script.js [args...]   drive the browser from a JavaScript program (Selenium-style API)
   serve [flags]              serve the W3C WebDriver protocol (remote control over HTTP)
   cdp [flags]                serve a minimal Chrome DevTools Protocol endpoint (WebSocket)
+  mcp [flags]                serve the Model Context Protocol over stdio (for AI agents)
   version                  print the version
   help                     print this help
 
@@ -114,7 +118,7 @@ shortcut:
   asagao URL|file          same as: asagao browser URL|file
   asagao (no arguments)    open the browser window with the start page
 
-run "asagao render -h", "asagao lint -h", "asagao query -h", "asagao run -h", "asagao serve -h" or "asagao cdp -h" for the flags of a command.
+run "asagao render -h", "asagao lint -h", "asagao query -h", "asagao run -h", "asagao serve -h", "asagao cdp -h" or "asagao mcp -h" for the flags of a command.
 `
 
 // noArgsUsageLine is the usage line that only applies to the browser
@@ -173,6 +177,8 @@ func route(args []string) routed {
 		return routed{act: actServe, args: args[1:]}
 	case "cdp":
 		return routed{act: actCDP, args: args[1:]}
+	case "mcp":
+		return routed{act: actMCP, args: args[1:]}
 	case "render":
 		return routed{act: actRender, args: args[1:]}
 	case "browser-kiosk":
@@ -234,6 +240,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case actCDP:
 		cdpcmd.Version = version
 		return cdpcmd.Run(r.args, stdout, stderr)
+	case actMCP:
+		mcpcmd.Version = version
+		return mcpcmd.Run(r.args, os.Stdin, stdout, stderr)
 	case actRender:
 		return runRender(r.args, stdout, stderr)
 	case actBrowser, actBrowserKiosk:

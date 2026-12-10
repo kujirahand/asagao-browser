@@ -30,6 +30,7 @@ func TestRoute(t *testing.T) {
 		{[]string{"query", "#id", "-i", "a.html"}, actQuery, []string{"#id", "-i", "a.html"}},
 		{[]string{"render", "-o", "x.png", "a.html"}, actRender, []string{"-o", "x.png", "a.html"}},
 		{[]string{"cdp", "-port", "9333"}, actCDP, []string{"-port", "9333"}},
+		{[]string{"mcp", "-allow-file"}, actMCP, []string{"-allow-file"}},
 		{[]string{"browser-kiosk"}, actBrowserKiosk, []string{}},
 		{[]string{"browser-kiosk", "a.html"}, actBrowserKiosk, []string{"a.html"}},
 		{[]string{"browser"}, actBrowser, []string{}},

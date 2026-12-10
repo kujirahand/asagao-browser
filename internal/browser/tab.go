@@ -21,6 +21,7 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/netload"
 	"github.com/kujirahand/asagao-browser/internal/raster"
 	"github.com/kujirahand/asagao-browser/internal/scripting"
+	"github.com/kujirahand/asagao-browser/internal/svgout"
 )
 
 // DefaultTimeout and DefaultSettle mirror the render command's
@@ -68,16 +69,18 @@ type Tab struct {
 	// a settle wait holds mu, so the callback must never take mu.
 	curMu sync.RWMutex
 
-	parsed  *giobackend.Parsed
-	loc     string // canonical location: final URL, or absolute file path
-	base    *url.URL
-	docBase *url.URL
-	fileDir string
-	cleanup func()
-	hist    *nav.History
-	gen     uint64
-	docSeq  int
-	curURL  string // current URL including fragment and same-document changes
+	parsed   *giobackend.Parsed
+	renderer *giobackend.Renderer // lazily initialized, reused across layouts (t.mu held)
+	loc      string               // canonical location: final URL, or absolute file path
+	base     *url.URL
+	docBase  *url.URL
+	origins  map[string]string
+	fileDir  string
+	cleanup  func()
+	hist     *nav.History
+	gen      uint64
+	docSeq   int
+	curURL   string // current URL including fragment and same-document changes
 	// referrer is the current document's referrer (the URL that
 	// navigated to it), mirrored from its history entry (Issue #372).
 	referrer string
@@ -345,6 +348,7 @@ func (t *Tab) navigate(req netload.Request, mode histMode, adopt int, referrer s
 		pageURL *url.URL
 		base    *url.URL
 		docBase *url.URL
+		origins map[string]string
 		fileDir string
 		cleanup func()
 		loc     string
@@ -360,6 +364,7 @@ func (t *Tab) navigate(req netload.Request, mode histMode, adopt int, referrer s
 		dynamicMask = nd.DynamicMask
 		base = nd.Base
 		docBase = nd.DocBase
+		origins = nd.Origins
 		cleanup = nd.Cleanup
 		loc = nd.Base.String()
 		pageURL = nd.Base
@@ -393,7 +398,7 @@ func (t *Tab) navigate(req netload.Request, mode histMode, adopt int, referrer s
 	// Swap in the new page, then close the old one.
 	oldParsed, oldCleanup := t.parsed, t.cleanup
 	t.files = nil // chosen files belong to the outgoing document
-	t.parsed, t.loc, t.base, t.docBase, t.fileDir, t.cleanup = parsed, loc, base, docBase, fileDir, cleanup
+	t.parsed, t.loc, t.base, t.docBase, t.origins, t.fileDir, t.cleanup = parsed, loc, base, docBase, origins, fileDir, cleanup
 	t.lastReq = req
 	t.docSeq++
 	t.gen++
@@ -556,7 +561,11 @@ func (t *Tab) traverse(delta int) error {
 			return nil
 		}
 	}
-	req := netload.Request{Method: e.Method, URL: e.URL, Body: e.Body, Cache: netload.CacheHistory}
+	rawURL := e.URL
+	if l := strings.ToLower(rawURL); !strings.HasPrefix(l, "http://") && !strings.HasPrefix(l, "https://") && !strings.HasPrefix(l, "file://") {
+		rawURL = "file://" + filepath.ToSlash(rawURL)
+	}
+	req := netload.Request{Method: e.Method, URL: rawURL, Body: e.Body, Cache: netload.CacheHistory}
 	return t.navigate(req, histAdopt, idx, e.Referrer)
 }
 
@@ -635,6 +644,15 @@ func (t *Tab) Refresh() error {
 	return t.navigate(req, histReplace, -1, t.referrer)
 }
 
+// getRenderer returns the tab's shared renderer, creating it on first use.
+// Callers must hold t.mu.
+func (t *Tab) getRenderer() *giobackend.Renderer {
+	if t.renderer == nil {
+		t.renderer = giobackend.NewRenderer()
+	}
+	return t.renderer
+}
+
 // ElementBox returns n's layout rectangle; ok is false when n is not
 // rendered. It runs the layout inside the session's Sync.
 func (t *Tab) ElementBox(n *dom.Node) (Rect, bool) {
@@ -643,24 +661,35 @@ func (t *Tab) ElementBox(n *dom.Node) (Rect, bool) {
 	if t.parsed == nil {
 		return Rect{}, false
 	}
+	r := t.getRenderer()
 	var (
-		r  Rect
-		ok bool
+		rect Rect
+		ok   bool
 	)
-	t.parsed.Session.Sync(func() { r, ok = elementBox(t.parsed, n) })
-	return r, ok
+	t.parsed.Session.Sync(func() { rect, ok = elementBox(r, t.parsed, n) })
+	return rect, ok
 }
 
 // ScreenshotPNG renders the current page the way the render command's
 // PNG output does (continuous layout, scale 2) and returns the first
 // page's PNG bytes.
 func (t *Tab) ScreenshotPNG() ([]byte, error) {
+	return t.ScreenshotPNGScale(2)
+}
+
+// ScreenshotPNGScale renders the current page as PNG at the given scale
+// relative to 72-dpi points (scale <= 0 defaults to 2) and returns the
+// first page (or first band for very tall pages).
+func (t *Tab) ScreenshotPNGScale(scale float64) ([]byte, error) {
+	if scale <= 0 {
+		scale = 2
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.parsed == nil {
 		return nil, fmt.Errorf("browser: no page loaded")
 	}
-	r := giobackend.NewRenderer()
+	r := t.getRenderer()
 	var pagesErr error
 	var buf []byte
 	var renderErr error
@@ -670,12 +699,22 @@ func (t *Tab) ScreenshotPNG() ([]byte, error) {
 			pagesErr = err
 			return
 		}
+		for _, pg := range ps {
+			if band := raster.BandHeight(pg.Width, scale); band > 0 && pg.Height > band {
+				ps, err = r.LayoutPagesBanded(t.parsed, band)
+				if err != nil {
+					pagesErr = err
+					return
+				}
+				break
+			}
+		}
 		fonts, err := r.Fonts()
 		if err != nil {
 			pagesErr = err
 			return
 		}
-		renderErr = raster.RenderEach(ps, fonts, t.parsed.BaseDir, false, 2, func(img *image.NRGBA) error {
+		renderErr = raster.RenderEach(ps, fonts, t.parsed.BaseDir, false, scale, func(img *image.NRGBA) error {
 			if buf != nil {
 				return nil // first page only
 			}
@@ -697,6 +736,41 @@ func (t *Tab) ScreenshotPNG() ([]byte, error) {
 		return nil, fmt.Errorf("browser: page produced no image")
 	}
 	return buf, nil
+}
+
+// ScreenshotSVG renders the current page as an SVG document and returns
+// the first page's SVG bytes.
+func (t *Tab) ScreenshotSVG(opts svgout.Options) ([]byte, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.parsed == nil {
+		return nil, fmt.Errorf("browser: no page loaded")
+	}
+	r := t.getRenderer()
+	var (
+		svgs [][]byte
+		err  error
+	)
+	t.parsed.Session.Sync(func() {
+		ps, layoutErr := r.LayoutPages(t.parsed)
+		if layoutErr != nil {
+			err = layoutErr
+			return
+		}
+		fonts, fontErr := r.Fonts()
+		if fontErr != nil {
+			err = fontErr
+			return
+		}
+		svgs, err = svgout.Render(ps, fonts, t.parsed.BaseDir, false, opts)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(svgs) == 0 {
+		return nil, fmt.Errorf("browser: page produced no SVG")
+	}
+	return svgs[0], nil
 }
 
 // Activate performs the default action of clicking n, after the click

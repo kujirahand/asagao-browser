@@ -241,6 +241,19 @@ driver.quit()
 - 対応範囲: セッション、遷移、要素の検索と操作、同期 `executeScript`、スクリーンショット、ページソース、タイムアウト、Cookie。未対応: XPath、`switchTo`（アラート・フレーム・ウィンドウ）、非同期スクリプト実行。
 - 既定は localhost のみ（それ以外へは `-allow-remote`＋警告が必要）。すべての要求にトークンが必要で、同時セッションは1つだけ。要素参照は Selenium と同じくページ読み込みで古くなります。詳細は [driver-ja.md](driver-ja.md) にあります。
 
+## AI エージェントから操作する（gao mcp）
+
+`gao mcp` は、ヘッドレスのアサガオのタブ 1 枚を stdio（改行区切りの JSON-RPC 2.0）で操作できるローカルの Model Context Protocol (MCP) サーバーです（Issue #648）。
+
+```sh
+gao mcp                        # 一時プロファイルで stdio MCP サーバーを起動
+gao mcp -profile ./prof        # Cookie・キャッシュ・Web Storage を ./prof に保持
+gao mcp -allow-file            # navigate / type でのローカルファイルも許可
+```
+
+- 遷移（`navigate` / `back` / `forward` / `reload`）、操作（`click` / `type` / `evaluate`）、抽出（`BoxGeometry` のレイアウト座標付き `query` / `text` / `markdown` / `page_source` / `structured`）、描画（PNG 画像または SVG テキストの `screenshot`）のツールを提供します。
+- プロファイルの扱いは `gao run` と同じです（`-profile` 未指定時は終了時に削除される一時ディレクトリ）。既定では `http://` と `https://` の URL のみ受け付けます。ツール一覧とクライアント設定は [mcp-ja.md](mcp-ja.md) にあります。
+
 ## 仕組み
 
 - HTML/CSS のレイアウトエンジンは html2pdf-go で、このリポジトリの
