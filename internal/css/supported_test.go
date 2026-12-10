@@ -148,6 +148,10 @@ func TestSupportedSamples(t *testing.T) {
 			sample = "auto"
 		case prop == "aspect-ratio":
 			sample = "16 / 9"
+		case prop == "container-type":
+			sample = "inline-size"
+		case prop == "container":
+			sample = "sidebar / inline-size"
 		case prop == "page":
 			sample = "chapter"
 		case strings.HasPrefix(prop, "break-") || strings.HasPrefix(prop, "page-break-"):

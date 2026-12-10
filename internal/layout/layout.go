@@ -181,6 +181,35 @@ type layouter struct {
 	// vp is the viewport of the document being laid out, taken from
 	// the Computed; viewport units resolve against it.
 	vp css.Viewport
+	// containerStack holds, per query container (container-type:
+	// inline-size or size) whose subtree is being laid out, the
+	// container state to restore when it closes (Issue #662). While
+	// it is non-empty vp.ContainerW is the innermost container's content
+	// width, which cqw / cqmin / cqmax resolve against.
+	containerStack []containerState
+}
+
+// containerState is the saved container scope of a layouter: the width
+// cqw units resolve against and whether a container is in scope at all
+// (a container may be 0 wide, so the width alone is no sentinel).
+type containerState struct {
+	w   float64
+	set bool
+}
+
+// pushContainer makes w the width cqw units resolve against until the
+// matching popContainer.
+func (l *layouter) pushContainer(w float64) {
+	l.containerStack = append(l.containerStack, containerState{l.vp.ContainerW, l.vp.ContainerWSet})
+	l.vp.ContainerW, l.vp.ContainerWSet = max(w, 0), true
+}
+
+// popContainer ends the innermost pushContainer.
+func (l *layouter) popContainer() {
+	n := len(l.containerStack) - 1
+	prev := l.containerStack[n]
+	l.vp.ContainerW, l.vp.ContainerWSet = prev.w, prev.set
+	l.containerStack = l.containerStack[:n]
 }
 
 // maxLayoutWork bounds the work one document may cause. Nested tables lay
@@ -801,6 +830,14 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 			}
 		}
 	}
+	// A query container (Issue #662): its content width is final here, so
+	// cqw units in the subtree resolve against it. The box's own width,
+	// margins and padding were resolved above against the enclosing
+	// container, as in CSS. Popped just before blockWH returns.
+	establishesContainer := st.ContainerType == "inline-size" || st.ContainerType == "size"
+	if establishesContainer {
+		l.pushContainer(contentW)
+	}
 	boxX := x + bm.m[css.Left]
 	boxW := contentW + bm.hExtra()
 	if widthOverride == nil {
@@ -1086,6 +1123,9 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	l.finishBreakAfter(st, before)
 	l.lastMB = effMB
 	l.popCbDef()
+	if establishesContainer {
+		l.popContainer()
+	}
 	return bottom + effMB
 }
 

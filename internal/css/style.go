@@ -61,8 +61,13 @@ type Style struct {
 	ZIndexAuto bool
 	// Float is "none", "left" or "right"; Clear is "none", "left", "right"
 	// or "both". Neither is inherited.
-	Float           string
-	Clear           string
+	Float string
+	Clear string
+	// ContainerType is the container-type: "" (normal, the initial
+	// value), "inline-size" or "size". Not inherited. Layout makes an
+	// element with either non-empty value the query container that
+	// cqw / cqmin / cqmax resolve against (Issue #662 stage 1).
+	ContainerType   string
 	FontSize        Length
 	FontWeight      int
 	FontStyle       string
@@ -623,6 +628,93 @@ func parseOpacity(v string) (float64, bool) {
 	return n, true
 }
 
+// parseContainerType reads a container-type value and returns the
+// Style.ContainerType it computes to: "" for normal (or a value that
+// establishes no inline-size container), "inline-size" or "size". A
+// whitespace-separated list such as "inline-size block-size" is accepted;
+// it establishes the container when it contains inline-size or size.
+func parseContainerType(v string) (string, bool) {
+	toks := strings.Fields(strings.ToLower(v))
+	if len(toks) == 0 {
+		return "", false
+	}
+	if len(toks) == 1 && toks[0] == "normal" {
+		return "", true
+	}
+	typ := ""
+	for _, t := range toks {
+		switch t {
+		case "size":
+			typ = "size"
+		case "inline-size":
+			if typ == "" {
+				typ = "inline-size"
+			}
+		case "block-size":
+		default:
+			return "", false
+		}
+	}
+	return typ, true
+}
+
+// parseContainerShorthand reads the container shorthand
+// ("<name> [/ <type>]") and returns the container type it carries. The
+// container-name is not kept (Issue #662): only the type part matters.
+// The value is validated as a whole — an unknown type after the slash,
+// a second slash or a malformed name makes the declaration invalid, so
+// it cannot clear a container-type set earlier (and lint, which shares
+// this parser, agrees). A lone type keyword without a slash
+// ("container: inline-size") is accepted as the type.
+func parseContainerShorthand(v string) (string, bool) {
+	v = strings.ToLower(strings.TrimSpace(v))
+	if v == "" {
+		return "", false
+	}
+	if !strings.Contains(v, "/") {
+		if t, ok := parseContainerType(v); ok {
+			return t, true
+		}
+		// A bare name list establishes no container.
+		for _, tok := range strings.Fields(v) {
+			if !isContainerName(tok) {
+				return "", false
+			}
+		}
+		return "", true
+	}
+	parts := strings.Split(v, "/")
+	if len(parts) != 2 {
+		return "", false
+	}
+	for _, tok := range strings.Fields(parts[0]) {
+		if !isContainerName(tok) {
+			return "", false
+		}
+	}
+	return parseContainerType(strings.TrimSpace(parts[1]))
+}
+
+// isContainerName reports whether tok can be a container-name: a
+// custom identifier, or none. Type keywords are not valid names.
+func isContainerName(tok string) bool {
+	switch tok {
+	case "none":
+		return true
+	case "normal", "size", "inline-size", "block-size":
+		return false
+	}
+	if tok == "" || tok[0] >= '0' && tok[0] <= '9' {
+		return false
+	}
+	for _, r := range tok {
+		if r != '-' && r != '_' && (r < 'a' || r > 'z') && (r < '0' || r > '9') {
+			return false
+		}
+	}
+	return true
+}
+
 // apply applies one declaration. parentFontSize is in points.
 func (s *Style) apply(prop, val string, parentFontSize float64) {
 	if decls, ok := expandLogical(prop, val); ok {
@@ -633,6 +725,14 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 	}
 	lv := strings.ToLower(val)
 	switch prop {
+	case "container-type":
+		if t, ok := parseContainerType(lv); ok {
+			s.ContainerType = t
+		}
+	case "container":
+		if t, ok := parseContainerShorthand(lv); ok {
+			s.ContainerType = t
+		}
 	case "user-select":
 		switch lv {
 		case "auto", "none", "text":
@@ -1296,6 +1396,8 @@ func expandPropUncached(prop string) []string {
 		return []string{"top", "right", "bottom", "left"}
 	case "text-decoration-line":
 		return []string{"text-decoration"}
+	case "container":
+		return []string{"container-type"}
 	case "break-before":
 		return []string{"page-break-before"}
 	case "break-after":
@@ -1375,6 +1477,8 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.Float = src.Float
 	case "clear":
 		s.Clear = src.Clear
+	case "container-type":
+		s.ContainerType = src.ContainerType
 	case "font-size":
 		s.FontSize = src.FontSize
 	case "font-weight":
