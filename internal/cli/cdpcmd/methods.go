@@ -779,16 +779,21 @@ func (st *domState) build(n *dom.Node, parentID int) map[string]any {
 // depth counts down per level. Called inside a session Sync.
 func (st *domState) buildDepth(n *dom.Node, parentID, depth int) map[string]any {
 	id := st.alloc(n)
-	out := map[string]any{"nodeId": id, "backendNodeId": id, "parentId": parentID}
+	out := map[string]any{"nodeId": id, "backendNodeId": id}
+	if parentID != 0 {
+		out["parentId"] = parentID
+	}
 	switch {
 	case n.Tag == "#comment":
 		out["nodeType"] = 8
 		out["nodeName"] = "#comment"
+		out["localName"] = ""
 		out["nodeValue"] = n.Text
 		out["childNodeCount"] = 0
 	case n.IsText():
 		out["nodeType"] = 3
 		out["nodeName"] = "#text"
+		out["localName"] = ""
 		out["nodeValue"] = n.Text
 		out["childNodeCount"] = 0
 	default:
@@ -875,6 +880,7 @@ func (s *server) getDocument() (any, *rpcError) {
 		"backendNodeId":  documentNodeID,
 		"nodeType":       9,
 		"nodeName":       "#document",
+		"localName":      "",
 		"nodeValue":      "",
 		"childNodeCount": 1,
 		"children":       []any{root},
@@ -971,6 +977,7 @@ func (s *server) describeDocumentNode(root *dom.Node, pageURL string, depth int)
 		"backendNodeId":  documentNodeID,
 		"nodeType":       9,
 		"nodeName":       "#document",
+		"localName":      "",
 		"nodeValue":      "",
 		"childNodeCount": 1,
 		"documentURL":    pageURL,
@@ -993,7 +1000,7 @@ func (s *server) describeDocumentNode(root *dom.Node, pageURL string, depth int)
 const nodePathSource = `function() {
   var n = this;
   if (!n || typeof n.nodeType !== 'number') return null;
-  if (n.nodeType === 9) return [-1];
+  if (n.nodeType === 9) return n === document ? [-1] : null;
   var path = [];
   while (n && n !== n.ownerDocument.documentElement) {
     var p = n.parentNode;
@@ -1021,6 +1028,7 @@ func (s *server) describeNode(nodeID, backendNodeID int, objectID string, depth 
 	// page (bridge calls execute scripts, so this stays outside the
 	// session Sync below).
 	var objectPath []int
+	startGen := d.Tab().Gen()
 	if nodeID == 0 && backendNodeID == 0 {
 		v, rerr := s.bridgeCall(nodePathSource, map[string]any{"objectId": objectID}, nil, false, true)
 		if rerr != nil {
@@ -1048,6 +1056,10 @@ func (s *server) describeNode(nodeID, backendNodeID int, objectID string, depth 
 		doc := d.Tab().Doc()
 		if doc == nil || doc.Body == nil {
 			rerr = errNoDocument
+			return
+		}
+		if nodeID == 0 && backendNodeID == 0 && d.Tab().Gen() != startGen {
+			rerr = errNoNode()
 			return
 		}
 		s.domSync()
@@ -1106,6 +1118,7 @@ func (s *server) resolveNode(nodeID, backendNodeID int) (any, *rpcError) {
 		return nil, errNoDocument
 	}
 	var path []int
+	var pathGen uint64
 	var rerr *rpcError
 	d.Tab().Session().Sync(func() {
 		doc := d.Tab().Doc()
@@ -1114,6 +1127,7 @@ func (s *server) resolveNode(nodeID, backendNodeID int) (any, *rpcError) {
 			return
 		}
 		s.domSync()
+		pathGen = d.Tab().Gen()
 		id := nodeID
 		if id == 0 {
 			id = backendNodeID
@@ -1146,6 +1160,9 @@ func (s *server) resolveNode(nodeID, backendNodeID int) (any, *rpcError) {
 	v, rerr := s.bridgeEval(expr, false, false)
 	if rerr != nil {
 		return nil, rerr
+	}
+	if d.Tab().Gen() != pathGen {
+		return nil, errNoNode()
 	}
 	m, _ := v.(map[string]any)
 	obj, _ := m["result"].(map[string]any)
