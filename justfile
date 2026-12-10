@@ -80,7 +80,7 @@ check-deps:
 
 # WebSocket 有効ビルドのテスト（asagao_js + asagao_websocket）
 test-websocket:
-    go test -tags 'asagao_js asagao_websocket' ./internal/scripting
+    go test -tags 'asagao_js asagao_websocket' ./internal/scripting ./internal/cli/cdpcmd
 
 # vet + test + 依存確認をまとめて実行
 check: vet test check-deps

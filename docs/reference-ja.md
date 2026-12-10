@@ -141,7 +141,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 - `%` の項を含む `calc()` は、百分率が不定になる場所では百分率と同じ扱いです。通常フローの `height` では親の高さが不定のとき無視され（確定していれば解決され）、`%` に依存する `flex-basis` はコンテナの高さが確定しているときだけ解決されます。一方、位置指定ボックス（`absolute` / `fixed`）では、パーセントの `height`（`calc()` 内のパーセントを含む）は包含ブロックの高さに対して解決されます。
 - 不正な式は、他の不正な値と同様に宣言全体が無効になります。
 - `@page` と HTML 属性では `calc()` を受け付けません（メディアクエリでは使えます。上記「メディアクエリ」を参照）。
-- `min()`、`max()`、`clamp()` は `calc()` の中では受け付けません。単独では使えます（下記を参照）。
+- `min()`、`max()`、`clamp()` は `calc()` の中の因子としても受け付けます。互いに入れ子にもできます（下記を参照）。その項は式の残りと同じフォントサイズ、ビューポート、百分率の基準で解決されます。
 - ビューポート単位、`ch`、`ex`、`pc` は `calc()` の中で使えます（6 章「長さ」を参照）。
 
 ## `min()`・`max()`・`clamp()`・`attr()`・`env()`
@@ -444,10 +444,10 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 | `padding` | 1〜4 個の長さ | 負の値は 0 として扱われます。 |
 | `padding-top`, `padding-right`, `padding-bottom`, `padding-left` | 長さ | `padding` の各辺のロングハンド。 |
 | `width` | 長さ、`auto`、`max-content`、`min-content`、`fit-content` | ブロックでは content 幅（`box-sizing: border-box` では border-box の幅）。表では表自身の padding と罫線を含む幅。パーセントは包含ブロックの幅が基準。ブロックでは、`max-content` と `min-content` で内容の max-content 幅または min-content 幅に合わせ、`fit-content` で利用可能な幅をその二つの間に収めた幅にします。いずれも `min-width` と `max-width` の制限を受けます。 |
-| `min-width`、`max-width` | 長さ、パーセンテージ、`auto`（min）/ `none`（max） | 継承されません。ブロック、フロート、位置指定ボックス、grid アイテム、flex アイテムの使用幅を制限します（`min-width` が `max-width` より優先）。flex アイテムでは、明示した `min-width` が縮小の下限である min-content 幅に代わるため、`min-width: 0` で内容より小さく縮められます。表、画像、フォームコントロールには適用しません。 |
-| `min-height`、`max-height` | 長さ、パーセンテージ、`auto`（min）/ `none`（max） | 継承されません。ブロックと flex コンテナの使用高さを、高さが `height` 由来か内容由来かを問わず制限します（`min-height` が `max-height` より優先）。位置指定ボックスと flex アイテムも同じブロックレイアウト経路を通るため、そちらにも適用されます。パーセンテージは、包含ブロックの高さが確定しているときだけそれを基準に解決し、不定なら無視します。表セルとフォームコントロールには適用しません。 |
+| `min-width`、`max-width` | 長さ、パーセンテージ、`auto`（min）/ `none`（max） | 継承されません。ブロック、フロート、位置指定ボックス、grid アイテム、flex アイテムの使用幅を制限します（`min-width` が `max-width` より優先）。flex アイテムでは、明示した `min-width` が縮小の下限である min-content 幅に代わるため、`min-width: 0` で内容より小さく縮められます。画像とフォームコントロールも制限します。CSS で高さを指定していない画像は縦横比を保ちます。表には適用しません。 |
+| `min-height`、`max-height` | 長さ、パーセンテージ、`auto`（min）/ `none`（max） | 継承されません。ブロックと flex コンテナの使用高さを、高さが `height` 由来か内容由来かを問わず制限します（`min-height` が `max-height` より優先）。位置指定ボックスと flex アイテムも同じブロックレイアウト経路を通るため、そちらにも適用されます。パーセンテージは、包含ブロックの高さが確定しているときだけそれを基準に解決し、不定なら無視します。画像とフォームコントロールも制限します。CSS で幅を指定していない画像は縦横比を保ちます。表セルには適用しません。 |
 | `box-sizing` | `content-box`、`border-box` | 継承されません。`border-box` では、ブロック、フロート、位置指定ボックス、flex / grid アイテムの `width`、`min-width`、`max-width` が border-box の幅を、`height` と `flex-basis` が border-box の高さと主軸サイズを表します。 |
-| `aspect-ratio` | `auto`、`<ratio>`、`auto <ratio>` | 継承されません。ブロックボックスに優先アスペクト比（`W / H` または単一の正の数）を設定します。`height` が `auto` のとき（不定な包含ブロックに対して解決できないパーセント高さを含む）は幅から高さを求め（子要素のパーセント高さの基準となる確定高さにもなります）、`width` が `auto` で `height` が確定しているときは高さから幅を求めます。`box-sizing: border-box` では border-box に、それ以外では content-box に適用されます。`width` と `height` の両方が指定されている場合は無視されます。 |
+| `aspect-ratio` | `auto`、`<ratio>`、`auto <ratio>`。比率の各辺は、裸の数値に評価される `calc()`、`min()`、`max()` の式でもよい（例: `calc(146 * 3) / calc(96 * 4)`） | 継承されません。ブロックボックスに優先アスペクト比（`W / H` または単一の正の数）を設定します。`height` が `auto` のとき（不定な包含ブロックに対して解決できないパーセント高さを含む）は幅から高さを求め（子要素のパーセント高さの基準となる確定高さにもなります）、`width` が `auto` で `height` が確定しているときは高さから幅を求めます。`box-sizing: border-box` では border-box に、それ以外では content-box に適用されます。`width` と `height` の両方が指定されている場合は無視されます。 |
 | 論理プロパティ | `margin-inline` / `-block`（`-start` / `-end`）、`padding-inline` / `-block`（同）、`inset-inline` / `-block`（同）、`border-inline` / `-block`（`-start` / `-end`、`-width`、`-style`、`-color` 形を含む）、`border-start-start-radius` など、`inline-size`、`block-size`、`min-inline-size`、`max-inline-size`、`min-block-size`、`max-block-size` | 横書き・左から右のテキストを前提に物理プロパティへ対応付けます: インライン開始 = 左、インライン終了 = 右、ブロック開始 = 上、ブロック終了 = 下。両側の形は値 1 つ（両側）または 2 つ（開始、終了）を取ります。 |
 | `height` | 長さ、パーセンテージ、`auto` | `img` では画像の高さ（「画像」を参照）。高さだけなら幅は縦横比、`width` と両方なら両方を使う。`iframe` ではボックスの高さ。表のセルでは行の高さの最小値（border-box）。位置指定ボックス（`absolute` / `fixed`）ではボックスの高さで、パーセントは包含ブロックの高さに対して解決。通常のブロックでは content-box の高さで、中身がはみ出してもボックスは伸びない。パーセントは、包含ブロックの高さが確定している場合（指定された高さ、確定した高さに対して解決されたパーセント、flex の引き伸ばしなどの課された高さ）にその高さに対して解決され、確定していない場合は無視される（包含ブロックが確定していない他の要素でも同様）。 |
 | `border` | 太さ・スタイル・色（順不同） | 4 辺すべてに設定。太さ省略 = `medium`（3px）、色省略 = 要素の `color`、スタイル省略 = `none` なので、**`border: 1px red` は何も描きません**。 |

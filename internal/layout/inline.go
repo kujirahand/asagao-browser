@@ -7,6 +7,7 @@ import (
 	_ "image/png"
 	"io"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -740,7 +741,32 @@ func (l *layouter) nodeImageBox(st *css.Style, n *dom.Node, src string, cw float
 		src = l.inlineSVGSource(n)
 	}
 	if n == nil || n.Tag != "canvas" {
-		return l.imageBox(st, src, cw)
+		b := l.imageBox(st, src, cw)
+		if b != nil || n == nil || n.Tag != "img" {
+			return b
+		}
+		// A browser still renders the box of an image that failed to load,
+		// sized from the width and height attributes (which also carry the
+		// aspect ratio). Only the pair is enough: a single attribute gives
+		// no ratio, so the image keeps no box, as before. Two cases stay
+		// boxless: a percentage width or height sizes the image from its
+		// container instead, which an inline image cannot resolve against
+		// an inline parent; and an inline image's box would take part in
+		// line layout, where the surrounding line-height handling for a
+		// replaced-only line is not settled yet, so the fallback covers
+		// block-level images only.
+		if pct := func(l *css.Length) bool { return l != nil && l.HasPercent() }; pct(st.Width) || pct(st.Height) {
+			return nil
+		}
+		if !isBlockLevel(st.Display) {
+			return nil
+		}
+		iw, ok1 := pixelAttr(n.Attr["width"])
+		ih, ok2 := pixelAttr(n.Attr["height"])
+		if !ok1 || !ok2 {
+			return nil
+		}
+		return l.sizeImage(st, transparentPNG, iw, ih, cw)
 	}
 	iw, ih := dom.CanvasSize(n)
 	if iw <= 0 || ih <= 0 {
@@ -777,9 +803,73 @@ func (l *layouter) sizeImage(st *css.Style, path string, iw, ih int, cw float64)
 		h = nh
 		w = nh * float64(iw) / float64(ih)
 	}
+	// min-width / max-width / min-height / max-height (Issue #438), as for
+	// form controls (Issue #637): the max is applied first and the min
+	// wins. A percentage width limit is ignored during intrinsic
+	// measurement (the percentage is cyclic there), and a percentage
+	// height limit while the containing block's height is indefinite, the
+	// same conditions usedLength applies to width and height. A width
+	// limit that changes the size rescales a height not pinned by CSS so
+	// the aspect ratio is kept, and symmetrically for a height limit; when
+	// both are pinned each is clamped on its own and the image stretches.
+	limit := func(v *css.Length, base float64, pctOK bool) (float64, bool) {
+		if v == nil || (v.HasPercent() && !pctOK) {
+			return 0, false
+		}
+		return max(0, v.ResolveVP(l.vp, fs, css.RootFontSize, base)), true
+	}
+	clampW := func(v float64, isMax bool) {
+		nw := max(w, v)
+		if isMax {
+			nw = min(w, v)
+		}
+		if nw != w && !haveH && w > 0 {
+			h *= nw / w
+		}
+		w = nw
+	}
+	clampH := func(v float64, isMax bool) {
+		nh := max(h, v)
+		if isMax {
+			nh = min(h, v)
+		}
+		if nh != h && !haveW && h > 0 {
+			w *= nh / h
+		}
+		h = nh
+	}
+	if v, ok := limit(st.MaxWidth, cw, allowPct); ok {
+		clampW(v, true)
+	}
+	if v, ok := limit(st.MinWidth, cw, allowPct); ok {
+		clampW(v, false)
+	}
+	if v, ok := limit(st.MaxHeight, cbH, cbOK && allowPct); ok {
+		clampH(v, true)
+	}
+	if v, ok := limit(st.MinHeight, cbH, cbOK && allowPct); ok {
+		clampH(v, false)
+	}
 	return &imgBox{path: path, dir: l.opt.BaseDir, w: w, h: h,
 		fit: st.ObjectFit, posX: st.ObjectPosX, posY: st.ObjectPosY,
 		iw: float64(iw) * 0.75, ih: float64(ih) * 0.75, fs: fs}
+}
+
+// pixelAttr parses an HTML dimension attribute that is a plain positive
+// integer number of pixels. Percentages, fractions, signs and zero are
+// rejected.
+func pixelAttr(s string) (int, bool) {
+	s = strings.TrimSpace(s)
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return 0, false
+		}
+	}
+	v, err := strconv.Atoi(s)
+	if err != nil || v <= 0 {
+		return 0, false
+	}
+	return v, true
 }
 
 // usedLength resolves l when it is a usable size. Percentages are usable
