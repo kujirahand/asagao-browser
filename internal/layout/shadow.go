@@ -165,12 +165,7 @@ func (l *layouter) shadowPrims(n *dom.Node, st *css.Style, boxX, boxY, boxW, box
 	return out
 }
 
-// emitShadows emits an element's shadows in place, for elements
-// whose background is not painted through reserveBackground (images
-// in inline and float layout). The given box is the rect the image
-// is drawn into. The inline and float paths do not paint an image's
-// border or padding, so the shadow hugs the drawn image; block and
-// flex images go through finishBackground with the true border box.
+// emitShadows paints the shadow of a floated image around its drawn rect.
 func (l *layouter) emitShadows(n *dom.Node, x, y, w, h float64) {
 	if n == nil {
 		return

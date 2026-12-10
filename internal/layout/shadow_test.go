@@ -108,15 +108,17 @@ func TestBoxShadowFirstListedOnTop(t *testing.T) {
 	}
 }
 
-// A shadow on an inline image hugs the rect the image is drawn
-// into: the inline path does not paint an image's border or padding,
-// so they do not widen the shadow either.
+// A one-sided shadow starts outside the image's border and padding.
 func TestBoxShadowInlineImageBorderBox(t *testing.T) {
 	uri := solidDataURI(t, 20, 20, "png")
-	pages := layoutSrc(t, `<body style="margin:0"><div style="padding:20px"><img src="`+uri+`" style="width:40px;height:40px;padding:4px;border:2px solid black;box-shadow:0 0 0 0 rgb(255,0,0)"></div></body>`, Options{})
+	pages := layoutSrc(t, `<body style="margin:0"><div><img src="`+uri+`" style="width:40px;height:40px;margin-left:3px;padding:4px;border:2px solid black;box-shadow:1px 0 red"></div></body>`, Options{})
 	got := shadowFills(pages, 1, 0, 0)
-	if len(got) != 0 {
-		t.Errorf("zero-offset shadow should be clipped entirely: %+v", got)
+	if len(got) != 1 || !bgNear(got[0].X, 41.25) || !bgNear(got[0].H, 39) || !bgNear(got[0].W, 0.75) {
+		t.Fatalf("shadow = %+v, want a 1px strip beyond the image border box", got)
+	}
+	img := imageItems(pages)
+	if len(img) != 1 || !bgNear(img[0].X, 6.75) || !bgNear(img[0].W, 30) {
+		t.Fatalf("image = %+v, want the 40px bitmap inside its margin, border and padding", img)
 	}
 }
 
