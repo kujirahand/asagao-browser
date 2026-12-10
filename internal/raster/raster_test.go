@@ -348,21 +348,32 @@ func TestRenderRejectsHugeScale(t *testing.T) {
 	}
 }
 
-// Clip layers are full-page bitmaps; their total size is budgeted so
-// deeply nested frames on a huge page cannot multiply memory without
-// limit.
+// The total size of live clip layers is bounded.
 func TestRenderClipBudget(t *testing.T) {
 	saved := maxClipPixels
 	defer func() { maxClipPixels = saved }()
-	maxClipPixels = 10 // smaller than one page layer
 	fonts := testFonts(t)
 	page := &layout.Page{Width: pageW, Height: pageH, Items: []layout.Item{
-		layout.ClipItem{X: 0, Y: 0, W: 50, H: 100},
+		layout.ClipItem{X: 20, Y: 30, W: 10, H: 10},
+		layout.ClipItem{X: 25, Y: 35, W: 100, H: 100},
 		layout.RectItem{X: 0, Y: 0, W: 200, H: 100, Fill: &css.Color{G: 1}},
 		layout.ClipItem{End: true},
+		layout.ClipItem{End: true},
 	}}
+	maxClipPixels = 124 // 100 outer pixels plus 25 intersecting inner pixels
 	if _, err := Render([]*layout.Page{page}, fonts, "", false, 1); err == nil {
-		t.Fatal("clip over the layer budget was accepted")
+		t.Fatal("clips over the layer budget were accepted")
+	}
+	maxClipPixels = 125
+	imgs, err := Render([]*layout.Page{page}, fonts, "", false, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := imgs[0].NRGBAAt(27, 37); got != (color.NRGBA{G: 255, A: 255}) {
+		t.Errorf("inside both clips = %v, want green", got)
+	}
+	if got := imgs[0].NRGBAAt(21, 31); got != (color.NRGBA{R: 255, G: 255, B: 255, A: 255}) {
+		t.Errorf("outside inner clip = %v, want white", got)
 	}
 }
 
