@@ -102,6 +102,10 @@ var supported = func() map[string]valueCheck {
 		},
 		"top": autoOrLength, "right": autoOrLength, "bottom": autoOrLength, "left": autoOrLength,
 		"inset": tokens(autoOrLength, 4),
+		// container-type and the container shorthand share the cascade's
+		// parsing so lint and layout agree (Issue #662).
+		"container-type": func(v string) bool { _, ok := parseContainerType(v); return ok },
+		"container":      func(v string) bool { _, ok := parseContainerShorthand(v); return ok },
 		// The display validator shares the cascade's acceptance
 		// (normalizeDisplay) so lint and layout agree on the value set.
 		"display":               func(v string) bool { _, ok := normalizeDisplay(v); return ok },
