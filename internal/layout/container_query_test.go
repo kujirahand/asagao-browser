@@ -115,3 +115,22 @@ func TestContainerWidthIsContentWidth(t *testing.T) {
 		t.Errorf("50cqw in a padded 400px container = %v, want 150 (content width)", got)
 	}
 }
+
+// An ineligible inner container (display:table) is skipped for cqw too:
+// 50cqw resolves against the outer container (400px = 300pt), not the
+// table box's 900px.
+func TestCqwSkipsIneligibleTableContainer(t *testing.T) {
+	src := `<div style="container-type:inline-size;width:400px"><div style="display:table;container-type:inline-size;width:900px"><div style="width:50cqw;background:#f00">A</div></div></div>`
+	if got := cqFill(t, src); !posNearEq(got, 150) {
+		t.Errorf("50cqw with an ineligible table container = %v, want 150 (outer container)", got)
+	}
+}
+
+// A flex item is blockified, so an inline span flex item establishes a
+// container: 50cqw in its subtree resolves against its 300px (= 225pt).
+func TestCqwResolvesAgainstFlexItemContainer(t *testing.T) {
+	src := `<div style="display:flex"><span style="container-type:inline-size;width:300px"><div style="width:50cqw;background:#f00">A</div></span></div>`
+	if got := cqFill(t, src); !posNearEq(got, 112.5) {
+		t.Errorf("50cqw in a flex-item container = %v, want 112.5", got)
+	}
+}

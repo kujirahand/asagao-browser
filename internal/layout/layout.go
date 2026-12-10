@@ -862,7 +862,7 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	// cqw units in the subtree resolve against it. The box's own width,
 	// margins and padding were resolved above against the enclosing
 	// container, as in CSS. Popped just before blockWH returns.
-	establishesContainer := st.ContainerType == "inline-size" || st.ContainerType == "size"
+	establishesContainer := l.styles.ContainerEligible(n, st)
 	if establishesContainer {
 		l.pushContainer(contentW)
 		l.resolveContainerQueries(n, contentW, ownH, ownOK && st.ContainerType == "size")

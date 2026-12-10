@@ -688,7 +688,7 @@ func (cs *cascader) walk(n *dom.Node, parent *Style) {
 		return
 	}
 	s := cs.styleNode(n, nil, parent, cs.filterContainer(n.Parent, cs.authorIndex.match(n, cs.def)))
-	if c.cq != nil && s.ContainerType != "" {
+	if c.cq != nil && c.ContainerEligible(n, s) {
 		cs.approxFrame(n, s)
 	}
 	cs.walkChildren(n, s)

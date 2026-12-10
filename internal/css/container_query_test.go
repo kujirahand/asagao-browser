@@ -351,3 +351,144 @@ func TestContainerRulesSurviveSheetCacheAcrossMedia(t *testing.T) {
 		}
 	}
 }
+
+// Stage 2b: an ineligible ancestor (a table box, a table-internal box,
+// an in-flow inline) never becomes the query container; selection
+// continues outward, as in Blink.
+
+func TestContainerEligibilitySkipsIneligibleAncestors(t *testing.T) {
+	doc, c := cqCompute(t, `<style>
+		.outer { container-type: inline-size; width: 300px }
+		.mid { display: table; container-type: inline-size; width: 900px }
+		@container (max-width: 500px) { p { color: `+cqRed+` } }
+	</style>
+	<div class="outer"><div class="mid"><p>x</p></div></div>`)
+
+	p := find(doc.Body, "p")
+	if !isRed(t, c, p) {
+		t.Fatal("query should use the eligible outer container, not the display:table one")
+	}
+}
+
+func TestContainerEligibilityInFlowInlineIsNotContainer(t *testing.T) {
+	doc, c := cqCompute(t, `<style>
+		.c { display: inline; container-type: inline-size; width: 900px }
+		@container (max-width: 500px) { p { color: `+cqRed+` } }
+	</style>
+	<span class="c"><p>x</p></span>`)
+
+	p := find(doc.Body, "p")
+	if isRed(t, c, p) {
+		t.Fatal("an in-flow inline must not establish a query container")
+	}
+}
+
+func TestContainerEligibilityFloatedInlineIsContainer(t *testing.T) {
+	doc, c := cqCompute(t, `<style>
+		.c { display: inline; float: left; container-type: inline-size; width: 300px }
+		@container (max-width: 500px) { p { color: `+cqRed+` } }
+	</style>
+	<span class="c"><p>x</p></span>`)
+
+	p := find(doc.Body, "p")
+	if !isRed(t, c, p) {
+		t.Fatal("a floated inline must establish a query container")
+	}
+}
+
+func TestContainerEligibilityTableCellIsNotContainer(t *testing.T) {
+	doc, c := cqCompute(t, `<style>
+		.c { display: table-cell; container-type: inline-size; width: 900px }
+		@container (max-width: 500px) { p { color: `+cqRed+` } }
+	</style>
+	<div class="c"><p>x</p></div>`)
+
+	p := find(doc.Body, "p")
+	if isRed(t, c, p) {
+		t.Fatal("a table-cell must not establish a query container")
+	}
+}
+
+func TestContainerEligibilityFlexItemInlineIsContainer(t *testing.T) {
+	doc, c := cqCompute(t, `
+		<style>
+			div { display: flex }
+			span { container-type: inline-size; width: 300px }
+			@container (max-width: 500px) {
+				p { color: #ff0000 }
+			}
+		</style>
+		<div><span><p>text</p></span></div>
+	`)
+	span := find(doc.Body, "span")
+	p := find(doc.Body, "p")
+	if !c.ContainerEligible(span, c.Style(span)) {
+		t.Fatal("flex-item inline span should be container-eligible")
+	}
+	if !isRed(t, c, p) {
+		t.Fatal("p should match the flex item's container query")
+	}
+}
+
+func TestContainerEligibilityReplacedElementIsNotContainer(t *testing.T) {
+	doc, c := cqCompute(t, `
+		<style>
+			div { container-type: inline-size; width: 300px }
+			img { container-type: inline-size; width: 900px }
+		</style>
+		<div><img src="x"></div>
+	`)
+	outer := find(doc.Body, "div")
+	img := find(doc.Body, "img")
+	if c.ContainerEligible(img, c.Style(img)) {
+		t.Fatal("img should not be container-eligible")
+	}
+
+	// img cannot have descendants, so start selection at img: it must skip img
+	// and resolve to the outer container, as cqw/@container resolution does.
+	if got := c.cqContainer(img, parseContainerQuery("(min-width: 1px)")); got != outer {
+		t.Fatalf("cqContainer(img) = %v, want outer div %v", got, outer)
+	}
+}
+
+func TestContainerCqwSkipsIneligibleInnerContainer(t *testing.T) {
+	doc, c := cqCompute(t, `
+		<style>
+			.outer { container-type: inline-size; width: 300px }
+			.mid {
+				display: table;
+				container-type: inline-size;
+				width: 900px;
+			}
+		</style>
+		<div class="outer"><div class="mid"><p>text</p></div></div>
+	`)
+	outer := find(doc.Body, "div")
+	p := find(doc.Body, "p")
+
+	// blockWH pushes only ContainerEligible ancestors for cqw resolution, so
+	// cqw selects the same inline-axis container as cqContainer.
+	if got := c.cqContainer(p.Parent, parseContainerQuery("(min-width: 1px)")); got != outer {
+		t.Fatalf("cqContainer(p.Parent) = %v, want outer div %v", got, outer)
+	}
+}
+
+func TestResolveContainerIneligibleReturnsFalse(t *testing.T) {
+	doc, c := cqCompute(t, `
+		<style>
+			.outer { container-type: inline-size; width: 300px }
+			.mid { display: table; container-type: inline-size }
+			@container (max-width: 500px) {
+				p { color: #ff0000 }
+			}
+		</style>
+		<div class="outer"><div class="mid"><p>text</p></div></div>
+	`)
+	mid := findClass(doc.Body, "mid")
+	if mid == nil {
+		t.Fatal("mid div not found")
+	}
+	if c.ResolveContainer(mid, 100, 0, false) {
+		t.Fatal("ResolveContainer returned true for an ineligible table container")
+	}
+}

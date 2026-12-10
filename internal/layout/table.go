@@ -326,7 +326,11 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 		// Until those boxes are constructed, lay out the children as a block
 		// rather than dropping them entirely (e.g. Wikipedia thumbnails).
 		fallback := *st
+		// A display:table box cannot establish a container. This block-layout
+		// fallback must not gain eligibility merely by changing its display.
 		fallback.Display = "block"
+		fallback.ContainerType = ""
+		fallback.ContainerName = nil
 		switch {
 		case widthOverride != nil:
 			fallback.Width = &css.Length{Value: *widthOverride, Unit: css.UnitPT}

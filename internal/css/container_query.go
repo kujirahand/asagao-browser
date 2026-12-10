@@ -223,7 +223,7 @@ func (cq *cqState) record(node *dom.Node, q *containerQuery, r bool) {
 func (c *Computed) cqContainer(start *dom.Node, q *containerQuery) *dom.Node {
 	for a := start; a != nil; a = a.Parent {
 		st := c.styles[a]
-		if st == nil || st.ContainerType == "" {
+		if !c.ContainerEligible(a, st) {
 			continue
 		}
 		if q.name != "" && !containsString(st.ContainerName, q.name) {
@@ -235,6 +235,81 @@ func (c *Computed) cqContainer(start *dom.Node, q *containerQuery) *dom.Node {
 		return a
 	}
 	return nil
+}
+
+// ContainerEligible reports whether n can serve as a query container
+// with computed style st (Issue #662 stage 2b). It is the single
+// eligibility rule shared by the cascade (container selection, the
+// approximation frame, ResolveContainer) and by layout (whether a box
+// establishes a container at all, and inline-size containment).
+//
+// A box is ineligible when it has no principal box or cannot contain
+// others in the sense of CSS Containment: display none / contents,
+// tables and table-internal boxes, ruby, replaced elements and form
+// controls (a button is eligible only when its contents flow, i.e. it
+// has an in-flow block-level child), and in-flow inline boxes. An
+// inline box in a blockified context — floated, absolutely positioned,
+// or a flex / grid item — is eligible, matching layout, which blockifies
+// it there.
+//
+// A nil Computed is supported: eligibility that depends only on n and
+// st is still decided, while parent- and child-dependent conditions
+// read as false.
+func (c *Computed) ContainerEligible(n *dom.Node, st *Style) bool {
+	if n == nil || st == nil {
+		return false
+	}
+	if st.ContainerType != "inline-size" && st.ContainerType != "size" {
+		return false
+	}
+	switch st.Display {
+	case "none", "contents", "table", "inline-table",
+		"table-row", "table-row-group", "table-cell", "table-column",
+		"table-column-group", "table-header-group", "table-footer-group",
+		"ruby", "ruby-base", "ruby-text", "ruby-base-container",
+		"ruby-text-container":
+		return false
+	}
+	if st.Display == "inline" {
+		blockified := st.Float != "none" ||
+			st.Position == "absolute" || st.Position == "fixed"
+		if !blockified && c != nil && n.Parent != nil {
+			if parent := c.Style(n.Parent); parent != nil {
+				switch parent.Display {
+				case "flex", "inline-flex", "grid", "inline-grid":
+					blockified = true
+				}
+			}
+		}
+		if !blockified {
+			return false
+		}
+	}
+	switch n.Tag {
+	case "input", "select", "textarea", "progress", "meter", "img", "canvas", "svg":
+		return false
+	case "button":
+		if c == nil {
+			return false
+		}
+		for _, child := range c.LayoutChildren(n) {
+			if child == nil || child.IsText() {
+				continue
+			}
+			cs := c.Style(child)
+			if cs == nil || cs.Float != "none" ||
+				cs.Position == "absolute" || cs.Position == "fixed" {
+				continue
+			}
+			switch cs.Display {
+			case "block", "list-item", "table", "table-row", "table-cell",
+				"table-row-group", "table-caption", "flex", "inline-flex", "grid":
+				return true
+			}
+		}
+		return false
+	}
+	return true
 }
 
 func containsString(list []string, s string) bool {
@@ -493,7 +568,7 @@ func (c *Computed) ResolveContainer(n *dom.Node, w, h float64, hKnown bool) bool
 	}
 	dep := c.cq.deps[n]
 	st := c.styles[n]
-	if dep == nil || st == nil || st.ContainerType == "" {
+	if dep == nil || st == nil || !c.ContainerEligible(n, st) {
 		return false
 	}
 	f := &cqFrame{w: w, h: h, wKnown: true, hKnown: hKnown && st.ContainerType == "size"}

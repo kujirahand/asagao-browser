@@ -382,7 +382,8 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, bgGrad *css
 		// content is never shown.
 		return
 	}
-	if inlineBlockAtomic(n, st, l.styles) || inlineBlockMaskBox(n, st) {
+	if inlineBlockAtomic(n, st, l.styles) || inlineBlockMaskBox(n, st) ||
+		inlineBlockContainerBox(n, st) {
 		*out = append(*out, seg{kind: segBox, node: n, st: st, bg: bg, bgGrad: bgGrad, bgSt: bgSt, bgNode: bgNode, href: href, linkNode: linkNode, id: id, src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs})
 		return
 	}
@@ -1721,9 +1722,6 @@ const maxContentWidthsMemo = 65536
 // not mutated while a layouter lives — layout only reads it, and the one
 // restructuring pass (promoteBlockInInline) runs before the layouter is
 // created — so a result stays valid for the layouter's whole lifetime.
-// blockified is not part of the key because a node's parent context is
-// unique, so the same node cannot be measured both blockified and
-// non-blockified within one layouter.
 type cwKey struct {
 	n  *dom.Node
 	st *css.Style
@@ -1747,18 +1745,12 @@ type cwVal struct{ mn, mx float64 }
 // container's descendants' styles. This makes stage 2a's ResolveContainer
 // re-styling deterministic.
 func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx float64) {
-	return l.contentWidthsB(n, st, cw, false)
-}
-
-// contentWidthsB estimates content widths, treating an inline element as
-// blockified when its formatting context does so.
-func (l *layouter) contentWidthsB(n *dom.Node, st *css.Style, cw float64, blockified bool) (mn, mx float64) {
 	loadprofile.Count("layout.contentWidths")
 	l.step()
 	if l.err != nil {
 		return 0, 0
 	}
-	if l.inlineSizeContained(n, st, blockified) {
+	if l.inlineSizeContained(n, st) {
 		loadprofile.Count("layout.inlineSizeContained")
 		if w, ok := l.containedGridWidth(st, cw); ok {
 			return w, w

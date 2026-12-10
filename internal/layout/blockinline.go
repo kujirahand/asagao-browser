@@ -103,6 +103,16 @@ func inlineBlockMaskBox(n *dom.Node, st *css.Style) bool {
 	return n != nil && st != nil && st.Display == "inline-block" && maskApplies(st)
 }
 
+// inlineBlockContainerBox reports whether n is a display: inline-block
+// query container. A text-only inline-block otherwise stays an ordinary
+// inline and never establishes a container; a container must take the
+// atomic box path so blockWH pushes it and ResolveContainer can re-style
+// its subtree (Issue #662 stage 2b).
+func inlineBlockContainerBox(n *dom.Node, st *css.Style) bool {
+	return n != nil && st != nil && st.Display == "inline-block" &&
+		(st.ContainerType == "inline-size" || st.ContainerType == "size")
+}
+
 // buttonFlows reports whether the <button> n has an in-flow block-level
 // child (a div, a flex or grid container, an inline-flex, a table, ...).
 // Such a button stays a form control, but controlBox sizes it from its
