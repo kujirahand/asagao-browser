@@ -254,7 +254,7 @@ func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, 
 		}
 		minimum := width
 		if !definite {
-			minimum, width = l.contentWidths(it.node, it.st, cw)
+			minimum, width = l.contentWidthsB(it.node, it.st, cw, true)
 			if track.MinContent {
 				width = minimum
 			}
@@ -526,7 +526,7 @@ func (l *layouter) columnFlowGridContent(items []*flexItem, st *css.Style, x, y,
 			if w, ok := l.itemContentWidth(it.node, it.st, it.bm, cw); ok {
 				content = w
 			} else {
-				_, mx := l.contentWidths(it.node, it.st, cw)
+				_, mx := l.contentWidthsB(it.node, it.st, cw, true)
 				content = l.clampWidth(it.st, mx, it.bm, cw)
 			}
 		} else {

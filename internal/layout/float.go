@@ -161,7 +161,7 @@ func (l *layouter) placeFloatHref(n *dom.Node, st *css.Style, x, y, cw float64, 
 			outerW = tw + margins
 		} else {
 			avail := max(cw-margins-bm.hExtra(), 0)
-			mn, mx := l.contentWidths(n, st, avail)
+			mn, mx := l.contentWidthsB(n, st, avail, true)
 			contentW = max(min(max(mn, min(mx, avail)), avail), 0)
 			outerW = contentW + bm.hExtra() + margins
 		}
@@ -172,7 +172,7 @@ func (l *layouter) placeFloatHref(n *dom.Node, st *css.Style, x, y, cw float64, 
 		outerW = contentW + bm.hExtra() + margins
 	default:
 		avail := max(cw-margins-bm.hExtra(), 0)
-		mn, mx := l.contentWidths(n, st, avail)
+		mn, mx := l.contentWidthsB(n, st, avail, true)
 		contentW = l.clampWidth(st, max(min(max(mn, min(mx, avail)), avail), 0), bm, cw)
 		w := css.Length{Value: contentW, Unit: css.UnitPT}
 		resolved.Width = &w

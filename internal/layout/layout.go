@@ -128,7 +128,7 @@ type layouter struct {
 	fragLast     map[*dom.Node]fragEnd
 	units        []unit
 	noUnits      int                        // >0 while laying out table cell content
-	measureDepth int                        // >0 while measuring intrinsic sizes; contentWidths/inlineWidths must stay measurement-only, never size a box that is drawn as-is
+	measureDepth int                        // >0 while measuring intrinsic sizes; contentWidths is also the inline-size containment gate (see contain.go) and contentWidths/inlineWidths must stay measurement-only, never size a box that is drawn as-is
 	cwMemo       map[cwKey]cwVal            // memo for contentWidths (Issue #658)
 	svgMemo      map[*dom.Node]string       // memo for inlineSVGSource (Issue #658)
 	flexMemo     map[flexMeasureKey]float64 // memo for flexMeasure (Issue #658)
