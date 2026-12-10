@@ -453,12 +453,15 @@ type checkClick struct {
 }
 
 // buildCheckClicks は全ページの Controls から checkbox / radio の部品を集めます。
-func buildCheckClicks(doc *giobackend.Document) []*checkClick {
+// reuse は前回の対象の gesture.Click をノード引きで引き継ぐためのものです
+// （nil 可。reusedClick 参照）。
+func buildCheckClicks(doc *giobackend.Document, reuse map[*dom.Node]*gesture.Click) []*checkClick {
+	reuse = clickMemo(reuse)
 	var out []*checkClick
 	for pi, p := range doc.Pages {
 		for _, c := range p.Controls {
 			if c.Kind == "checkbox" || c.Kind == "radio" {
-				out = append(out, &checkClick{click: new(gesture.Click), page: pi, ctrl: c})
+				out = append(out, &checkClick{click: reusedClick(reuse, c.Node), page: pi, ctrl: c})
 			}
 		}
 	}
@@ -625,12 +628,15 @@ type btnClick struct {
 }
 
 // buildButtonClicks は全ページの Controls から type=button / reset の部品を集めます。
-func buildButtonClicks(doc *giobackend.Document) []*btnClick {
+// reuse は前回の対象の gesture.Click をノード引きで引き継ぐためのものです
+// （nil 可。reusedClick 参照）。
+func buildButtonClicks(doc *giobackend.Document, reuse map[*dom.Node]*gesture.Click) []*btnClick {
+	reuse = clickMemo(reuse)
 	var out []*btnClick
 	for pi, p := range doc.Pages {
 		for _, c := range p.Controls {
 			if (c.Kind == "button" || c.Kind == "reset") && !form.Disabled(c.Node) {
-				out = append(out, &btnClick{click: new(gesture.Click), page: pi, ctrl: c})
+				out = append(out, &btnClick{click: reusedClick(reuse, c.Node), page: pi, ctrl: c})
 			}
 		}
 	}
@@ -689,12 +695,15 @@ type summaryClick struct {
 // buildSummaryClicks は全ページの Controls から details を開閉できる summary を
 // 集めます。details の最初の summary 子要素と、summary 子要素のない details に
 // 合成された既定の summary が対象です。
-func buildSummaryClicks(doc *giobackend.Document) []*summaryClick {
+// reuse は前回の対象の gesture.Click をノード引きで引き継ぐためのものです
+// （nil 可。reusedClick 参照）。
+func buildSummaryClicks(doc *giobackend.Document, reuse map[*dom.Node]*gesture.Click) []*summaryClick {
+	reuse = clickMemo(reuse)
 	var out []*summaryClick
 	for pi, p := range doc.Pages {
 		for _, c := range p.Controls {
 			if c.Kind == "summary" && summaryControlToggles(c.Node) {
-				out = append(out, &summaryClick{click: new(gesture.Click), page: pi, ctrl: c})
+				out = append(out, &summaryClick{click: reusedClick(reuse, c.Node), page: pi, ctrl: c})
 			}
 		}
 	}
@@ -830,7 +839,10 @@ type labelClick struct {
 
 // buildLabelClicks は全ページの Labels から、操作できる部品を持つ label の
 // クリック対象を集めます。
-func buildLabelClicks(doc *giobackend.Document) []*labelClick {
+// reuse は前回の対象の gesture.Click をノード引きで引き継ぐためのものです
+// （nil 可。reusedClick 参照）。
+func buildLabelClicks(doc *giobackend.Document, reuse map[*dom.Node]*gesture.Click) []*labelClick {
+	reuse = clickMemo(reuse)
 	var out []*labelClick
 	if doc.DOM == nil || doc.DOM.Body == nil {
 		return nil
@@ -838,7 +850,7 @@ func buildLabelClicks(doc *giobackend.Document) []*labelClick {
 	for pi, p := range doc.Pages {
 		for _, a := range p.Labels {
 			if a.Node != nil && labelTarget(doc.DOM.Body, a.Node) != nil {
-				out = append(out, &labelClick{click: new(gesture.Click), page: pi, area: a, label: a.Node})
+				out = append(out, &labelClick{click: reusedClick(reuse, a.Node), page: pi, area: a, label: a.Node})
 			}
 		}
 	}

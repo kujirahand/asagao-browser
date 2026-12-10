@@ -31,12 +31,15 @@ type submitClick struct {
 
 // buildSubmitClicks は全ページの Controls から、フォームを送信できる部品を集めます。
 // disabled な部品と、type=button / reset のボタンは対象にしません。
-func buildSubmitClicks(doc *giobackend.Document) []*submitClick {
+// reuse は前回の対象の gesture.Click をノード引きで引き継ぐためのものです
+// （nil 可。reusedClick 参照）。
+func buildSubmitClicks(doc *giobackend.Document, reuse map[*dom.Node]*gesture.Click) []*submitClick {
+	reuse = clickMemo(reuse)
 	var out []*submitClick
 	for pi, p := range doc.Pages {
 		for _, c := range p.Controls {
 			if form.IsSubmitButton(c.Node) && !form.Disabled(c.Node) {
-				out = append(out, &submitClick{click: new(gesture.Click), page: pi, ctrl: c})
+				out = append(out, &submitClick{click: reusedClick(reuse, c.Node), page: pi, ctrl: c})
 			}
 		}
 	}
