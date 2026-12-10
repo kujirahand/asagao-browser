@@ -188,3 +188,17 @@ func TestConvertCSSHidden(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestConvertEmptyListItems(t *testing.T) {
+	for _, tc := range []struct{ html, want string }{
+		{`<ul><li aria-hidden="true" role="presentation"></li><li>a</li><li> </li></ul>`, "- a\n"},
+		{`<ul><li></li></ul>`, ""},
+		// Kept: the number of an ordered item and the state of a task item.
+		{`<ol><li>a</li><li></li><li>c</li></ol>`, "1. a\n2.\n3. c\n"},
+		{`<ul><li><input type="checkbox"></li></ul>`, "- [ ]\n"},
+	} {
+		if got := convert(t, tc.html, Options{}); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.html, got, tc.want)
+		}
+	}
+}

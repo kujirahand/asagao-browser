@@ -326,12 +326,15 @@ func (c *converter) list(n *dom.Node, indent string) string {
 			content = withoutChild(li, cb)
 		}
 		itemBlocks := c.blocks(content)
-		// An item whose content is all hidden would leave a bare marker.
-		if len(itemBlocks) == 0 && c.opt.Styles != nil && len(li.Children) > 0 && !strings.Contains(marker, "[") {
-			continue
-		}
 		if len(itemBlocks) == 0 {
-			lines = append(lines, strings.TrimRight(indent+marker, " "))
+			// An empty item is dropped (Issue #687), such as a spacer
+			// <li></li>. A task item keeps its checkbox, and an ordered
+			// item that is really empty keeps its number.
+			task := strings.Contains(marker, "[")
+			hidden := c.invisible(li) || !task && c.opt.Styles != nil && len(li.Children) > 0
+			if !hidden && (task || ordered) {
+				lines = append(lines, strings.TrimRight(indent+marker, " "))
+			}
 			continue
 		}
 		joined := itemBlocks[0]
