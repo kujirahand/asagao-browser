@@ -83,6 +83,7 @@ The viewer overlays a native editor on the measured box of a plaintext editing h
 | `internal/pagesetup` | Resolves page dimensions and margins and adds headers and footers after layout |
 | `internal/mdhtml` | Converts Markdown into HTML for rendering, preserving `<pre>` whitespace and replacing task-list checkboxes with text markers |
 | `internal/htmlmd` | Converts a parsed HTML document (the DOM after scripts ran) into GitHub-flavored Markdown, keeping headings, lists, tables, links and code blocks; the reverse of `internal/mdhtml` |
+| `internal/pagemeta` | Extracts structured metadata (title, meta tags, Open Graph, Twitter cards, links, JSON-LD) from the DOM; used by `asagao render -format structured` |
 | `internal/datauri` | Decodes `data:` URIs (base64 / percent-encoded); used by `layout` and `render` as an image source |
 | `internal/render` | Renders laid-out pages via the `pdf` package |
 | `internal/pdf` | PDF file writing (objects, content streams, and font/image embedding) |

@@ -166,6 +166,8 @@ func TestResolveFormat(t *testing.T) {
 		{"text", "", "text", false},
 		{"dom", "", "dom", false},
 		{"json", "", "json", false},
+		{"structured", "", "structured", false},
+		{"structured", "a.json", "structured", false},
 		{"pdf", "", "", true},
 	}
 	for _, c := range cases {
@@ -189,6 +191,7 @@ func TestDefaultOutput(t *testing.T) {
 		{"dir/page", "text", "dir/page.txt"},
 		{"page.html", "dom", "page.dom.html"},
 		{"page.html", "json", "page.json"},
+		{"page.html", "structured", "page.structured.json"},
 		{"https://example.com/", "png", "index.png"},
 		{"https://example.com/a/b.html?x=1", "svg", "b.svg"},
 	}

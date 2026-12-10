@@ -40,6 +40,7 @@ asagao render page.html -format svg -svg-text outline -o out.svg
 asagao render page.html -format text -o -       # アイテム一覧を標準出力へ
 asagao render page.html -format json -debug     # 詳細付きの page.json
 asagao render page.html -format dom -o -        # スクリプト実行後の DOM
+asagao render page.html -format structured -o - # title・OpenGraph・JSON-LD などを JSON で
 asagao render page.html -nojs -o out.png        # スクリプトを実行しない
 asagao render -script 'document.title = "x"' page.html   # 自分のJSをページで実行
 asagao render -script-file setup.js page.html   # ファイルからも指定できる
@@ -51,10 +52,17 @@ asagao render -script-file setup.js page.html   # ファイルからも指定で
   サブリソースは、別に `RESOURCE SKIPPED <url>` として報告します。
   クッキー、キャッシュ、Web Storage はビューアと共有で、ページからは
   ビューアと同じプロファイルに読み書きすることになります。
-- `-format` は `png`（既定）、`svg`、`text`、`dom`、`json` です。省略時は
-  `-o` の拡張子で決まります（`.svg`、`.txt`、`.html`、`.json`）。`-o` を
-  省略すると入力名から決まる名前（`page.png`、`page.svg`、`page.txt`、
-  `page.json`、`page.dom.html`）になり、`-o -` は標準出力へ書きます。
+- `-format` は `png`（既定）、`svg`、`text`、`dom`、`json`、`structured` です。
+  省略時は `-o` の拡張子で決まります（`.svg`、`.txt`、`.html`、`.json`）。
+  `-o` を省略すると入力名から決まる名前（`page.png`、`page.svg`、
+  `page.txt`、`page.json`、`page.dom.html`、`page.structured.json`）に
+  なり、`-o -` は標準出力へ書きます。
+  `-format structured` は、ページの title・lang・description・canonical URL・
+  author・keywords・Open Graph と Twitter のタグ・その他の meta タグ・
+  links（スタイルシートは除く）・JSON-LD ブロック（不正なブロックは
+  `jsonLdErrors`）を1つの JSON オブジェクトにして出力します。拡張子 `.json` は
+  従来どおり `json`（描画アイテム）を選び、`structured` にはならないので、
+  `-format structured` で指定してください。
   複数ページ（png、svg）は `name-1.png`、`name-2.png`、… に書き出し、
   標準出力には出せません。png で1枚のビットマップに収まらないほど
   背の高いページは、横帯に分割して同じ形式で複数ファイルに書き出します。
@@ -95,7 +103,7 @@ asagao render -script-file setup.js page.html   # ファイルからも指定で
   `console.error: <テキスト>` の形で出します。
 - ページ分割の経路（PDF とページ分割の PNG/SVG）の `-verbose` はフォント
   情報が中心で、取得のデバッグログを出すのは連続経路（`asagao render` の
-  png/svg/text/dom/json と `asagao query`）だけです。
+  png/svg/text/dom/json/structured と `asagao query`）だけです。
 - `-profile`（連続経路のみ）を付けると、読み込み内訳を標準エラーに出し
   ます。全体時間に続いて、取得、HTMLパース、CSS、JS実行（静止待ちを
   含む）、レイアウト（初回のフォントセット読み込みを含む）、描画の各

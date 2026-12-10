@@ -12,6 +12,10 @@ test:
 test-html5lib:
     go test -tags html5lib ./internal/html5libtest/
 
+# フォントの実ダウンロード検証（ネットワークを使う任意テスト、Issue #340）
+test-fontnet:
+    go test -tags fontnet ./internal/fontfetch/
+
 # 隔離中のテスト（Issue #555 のデッドロック、Issue #562 のヒープ依存テストが安定確認できるまで通常の test / check には含まれない）
 test-quarantine:
     go test -tags quarantine -run TestTheadBackgroundEmbeddedOnce ./tests/
