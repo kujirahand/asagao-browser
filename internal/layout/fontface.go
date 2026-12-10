@@ -4,9 +4,11 @@ import (
 	"io"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/filex"
@@ -17,6 +19,10 @@ const (
 	maxFontFaceFileSize = 32 << 20
 	maxFontFaceBytes    = 64 << 20
 	maxFontFaceFiles    = 64
+
+	// maxResolvedFaces bounds documentFonts.resolved; like FontSet's
+	// resolve cache it is cleared when full.
+	maxResolvedFaces = 1024
 )
 
 // documentFontFiles bounds and deduplicates font-file reads across a layout
@@ -30,6 +36,43 @@ type documentFonts struct {
 	rules map[string][]fontFaceRule
 	cache map[fontFaceKey]*text.Face
 	opt   Options
+
+	// resolved memoizes face() per style. The document, its styles and the
+	// FontSet do not change during a layout, so no invalidation is needed.
+	// face() is reachable from outside the layouter (Page.MarginFace), so
+	// the map is guarded by a mutex rather than assumed single-goroutine.
+	resolvedMu sync.Mutex
+	resolved   map[resolvedFaceKey]*text.Face
+
+	// resolveMu serializes cache-miss resolution. lookup's cache map is
+	// not otherwise synchronized, and face() may be called concurrently
+	// (Page.MarginFace), so misses must not run in parallel. Hits never
+	// take this lock, and misses are bounded by maxResolvedFaces.
+	resolveMu sync.Mutex
+
+	// last memoizes the most recent resolution. face() is called once per
+	// rune while measuring text, and consecutive calls almost always carry
+	// the same style values, so this avoids building the map key (a joined
+	// string) on the hot path. The style values are rechecked on every hit
+	// against a private copy, so a mutated Style cannot be served stale.
+	// Guarded by resolvedMu.
+	lastFonts    *text.FontSet
+	lastFamilies []string
+	lastWeight   int
+	lastStyle    string
+	lastFace     *text.Face
+}
+
+// resolvedFaceKey holds every input of face(): the FontSet, the family
+// list (joined with NUL, which cannot occur in a family name), and the
+// raw weight and style. Bold()/Italic() are pure functions of
+// weight/style, so they add nothing and cannot drift out of the key if
+// their rules change.
+type resolvedFaceKey struct {
+	fonts    *text.FontSet
+	families string
+	weight   int
+	style    string
 }
 
 type fontFaceRule struct {
@@ -49,9 +92,10 @@ func newDocumentFonts(rules []css.FontFace, opt Options) *documentFonts {
 		return nil
 	}
 	f := &documentFonts{
-		rules: make(map[string][]fontFaceRule),
-		cache: make(map[fontFaceKey]*text.Face),
-		opt:   opt,
+		rules:    make(map[string][]fontFaceRule),
+		cache:    make(map[fontFaceKey]*text.Face),
+		resolved: make(map[resolvedFaceKey]*text.Face),
+		opt:      opt,
 	}
 	for _, rule := range rules {
 		if len(rule.Src) == 0 {
@@ -85,9 +129,39 @@ func newDocumentFonts(rules []css.FontFace, opt Options) *documentFonts {
 
 func (f *documentFonts) face(fonts *text.FontSet, st *css.Style) *text.Face {
 	if f != nil {
-		return fonts.FaceForWith(st.FontFamily, st.Bold(), st.Italic(), func(name string) *text.Face {
-			return f.lookup(name, st.FontWeight, st.FontStyle)
-		})
+		f.resolvedMu.Lock()
+		if f.lastFace != nil && f.lastFonts == fonts && f.lastWeight == st.FontWeight &&
+			f.lastStyle == st.FontStyle && slices.Equal(f.lastFamilies, st.FontFamily) {
+			face := f.lastFace
+			f.resolvedMu.Unlock()
+			return face
+		}
+		key := resolvedFaceKey{fonts, strings.Join(st.FontFamily, "\x00"), st.FontWeight, st.FontStyle}
+		face, ok := f.resolved[key]
+		f.resolvedMu.Unlock()
+		if !ok {
+			// FaceForWith bypasses FontSet's own cache when given a
+			// document callback, so the result is cached here, per
+			// document. Resolution is serialized (see resolveMu).
+			f.resolveMu.Lock()
+			face = fonts.FaceForWith(st.FontFamily, st.Bold(), st.Italic(), func(name string) *text.Face {
+				return f.lookup(name, st.FontWeight, st.FontStyle)
+			})
+			f.resolveMu.Unlock()
+		}
+		f.resolvedMu.Lock()
+		if len(f.resolved) >= maxResolvedFaces {
+			clear(f.resolved)
+			f.lastFace = nil
+		}
+		f.resolved[key] = face
+		f.lastFonts = fonts
+		f.lastFamilies = slices.Clone(st.FontFamily)
+		f.lastWeight = st.FontWeight
+		f.lastStyle = st.FontStyle
+		f.lastFace = face
+		f.resolvedMu.Unlock()
+		return face
 	}
 	return fonts.FaceFor(st.FontFamily, st.Bold(), st.Italic())
 }
