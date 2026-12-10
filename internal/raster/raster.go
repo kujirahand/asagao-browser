@@ -197,16 +197,8 @@ func RenderEach(pages []*layout.Page, fonts *text.FontSet, rootDir string, allow
 	if math.IsNaN(scale) || math.IsInf(scale, 0) {
 		return fmt.Errorf("raster: invalid scale %v", scale)
 	}
-	total := 0
-	for _, p := range pages {
-		w, h := math.Round(p.Width*scale), math.Round(p.Height*scale)
-		if !(w >= 1 && h >= 1) || w > maxPageSide || h > maxPageSide || w*h > maxPagePixels {
-			return fmt.Errorf("raster: page of %vx%v points at scale %v is out of range", p.Width, p.Height, scale)
-		}
-		total += int(w) * int(h)
-		if total > maxTotalPixels {
-			return errors.New("raster: the pages exceed the total bitmap budget")
-		}
+	if err := CheckPages(pages, scale); err != nil {
+		return err
 	}
 	cache := newImageCache()
 	workers := min(runtime.GOMAXPROCS(0), len(pages), maxRenderWorkers)
