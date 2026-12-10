@@ -1,0 +1,69 @@
+# Benchmark: asagao vs. Chrome
+
+Our goal is to compare asagao with Chrome (headless) under the same conditions and publish memory usage, processing time and binary size. This page describes the method and holds the results. The measurement script and fixture pages are in [scripts/benchmark/](../scripts/benchmark/), so anyone can reproduce them locally.
+
+## Method
+
+### Conditions
+
+- Every page in `scripts/benchmark/fixtures/` is rendered to a PNG through `file://`. The fixtures are small, fully local pages with no external resources:
+  - `01-simple.html`: a minimal page
+  - `02-text.html`: text-heavy, with bold, italic and several font families (exercises font lookup)
+  - `03-table.html`: tables plus flex and grid layout
+  - `04-js.html`: a page whose DOM is built by JavaScript
+- asagao: `asagao render -format png -scale 1.3333 -o out.png page.html` (JavaScript enabled, the default). The scale makes the 595.28 pt page 794 px wide, the same width as the Chrome window. asagao renders the full page height (176-2210 px for these fixtures), while Chrome screenshots only its 794x1000 window, so asagao's numbers cover an equal or larger rendered area. The comparison is therefore like-for-like in width and conservative for asagao in height, not pixel-identical.
+- Chrome: `chrome --headless --disable-gpu --no-sandbox --hide-scrollbars --window-size=794,1000 --virtual-time-budget=10000 --screenshot=out.png file://page.html`.
+- Lightpanda (optional): `lightpanda fetch --dump html file://page.html`.
+- Each browser and page is run 3 times (configurable) after one unmeasured warm-up run. The median is reported. Every run is a fresh process with a fresh temporary profile (Chrome included), so no run inherits cache or state from an earlier one.
+
+### Measurements
+
+- **Time**: wall-clock time of the whole process, from launch to exit.
+- **Peak memory**: the maximum memory use, **summed over the whole process tree** and polled every 10 ms. On Linux the sum uses PSS (`Pss` in `smaps_rollup`), which splits shared pages between the sharing processes; elsewhere it falls back to RSS. Chrome uses several processes, so counting only the parent would understate it.
+- **Binary size**: the size of the asagao binary, its gzip size, and, when Chrome is `chrome-headless-shell`, the total size of its directory (`--sizes`).
+- The report header records the OS, architecture, date and each browser's version string.
+
+### Environment
+
+Results are tied to the environment in which they were measured; see the header of each result.
+
+## Results
+
+### Results (measured 2026-12-10, Linux x86_64 VM, median of 5 runs)
+
+Environment: a Linux (x86_64) virtual machine; asagao is `gao` v0.0.6-dev built from main `e9032ed` (with JavaScript); Chrome is the headless shell of Chrome for Testing 156.0.8078.4. Lightpanda was not available in this environment and is not measured.
+
+<!-- BENCHMARK-TABLE -->
+| Page | Asagao time | Asagao peak memory | Chrome time | Chrome peak memory | Chrome/Asagao |
+|---|---|---|---|---|---|
+| 01-simple.html | 381 ms | 66.7 MB | 414 ms | 217.9 MB | 1.1x time / 3.3x memory |
+| 02-text.html | 528 ms | 104.2 MB | 577 ms | 200.3 MB | 1.1x time / 1.9x memory |
+| 03-table.html | 517 ms | 79.9 MB | 574 ms | 219.0 MB | 1.1x time / 2.7x memory |
+| 04-js.html | 567 ms | 87.7 MB | 434 ms | 198.7 MB | 0.8x time / 2.3x memory |
+<!-- /BENCHMARK-TABLE -->
+
+## Binary size
+
+The binary sizes quoted in the [README](../README.md) (under 20 MB gzip for the distribution, over 170 MB for Chromium) come from this measurement and from [binary_size.md](binary_size.md), which explains how the size of asagao is kept down.
+
+| Binary | Size | gzip | Directory total |
+|---|---|---|---|
+| asagao (`gao`, with JavaScript) | 35.4 MB | 17.9 MB | - |
+| Chrome headless shell (binary only / directory total) | 197.9 MB | - | 271.9 MB |
+
+## Reproducing
+
+```sh
+just build
+python3 scripts/benchmark/benchmark.py --asagao bin/gao --sizes --json out/benchmark.json
+```
+
+Point to a specific Chrome with `--chrome /path/to/chrome-headless-shell` (or the `CHROME` environment variable) and to Lightpanda with `--lightpanda`. If Chrome is not found it is skipped and the output says so. See [scripts/benchmark/README.md](../scripts/benchmark/README.md) for all options.
+
+## Caveats
+
+- This is a comparison on small local fixtures. On real sites, results will differ, and asagao does not support all HTML, CSS and JavaScript (see [unsupported.md](unsupported.md)).
+- Chrome headless shell and regular Chrome differ in size and in memory use. State which one was measured when quoting a number.
+- On non-Linux platforms the process-tree RSS can double-count pages shared between Chrome processes, and 10 ms polling can miss short spikes anywhere.
+- Lightpanda does not lay out or paint pages, so its numbers are for reference and are not a like-for-like comparison.
+- Absolute values depend on the machine; look at relative values from the same run.
