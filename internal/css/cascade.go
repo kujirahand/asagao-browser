@@ -11,6 +11,8 @@ import (
 
 // Computed maps document nodes to their computed styles.
 type Computed struct {
+	// cascader is the state of the cascade that produced this Computed.
+	cascader         *cascader
 	styles           map[*dom.Node]*Style
 	origins          map[*dom.Node]map[string]DeclOrigin
 	generated        map[*dom.Node][]*dom.Node
@@ -247,397 +249,21 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 	root := defaultStyle()
 	root.vp = c.viewport
 	root.finish()
-	// Decode repeated literal content once, without retaining attribute or
-	// variable expansions. Even a long literal can share one backing string.
-	type contentValue struct {
-		value *string
-		valid bool
+	cs := &cascader{
+		c:              c,
+		w:              w,
+		st:             st,
+		def:            def,
+		opts:           opts,
+		selection:      selection,
+		authorIndex:    authorIndex,
+		selectionIndex: selectionIndex,
+		backdropIndex:  backdropIndex,
+		beforeIndex:    beforeIndex,
+		afterIndex:     afterIndex,
+		contentCache:   map[string]contentValue{},
 	}
-	contentCache := map[string]contentValue{}
-	styleNode := func(n, owner *dom.Node, parent *Style, authorMatches []matched) *Style {
-		s := inheritFrom(parent)
-		if n.IsText() || n.IsComment() {
-			s.finish()
-			c.styles[n] = s
-			return s
-		}
-		if owner == nil {
-			checkAttrs(n, w)
-		}
-		pfs := parent.FontSize.Value
-		// A <canvas> takes its size from its bitmap dimensions in the
-		// layout's replaced-element sizing, which scales one CSS side by
-		// the aspect ratio. Feeding the attributes in as hints here too
-		// would pin the other side to the attribute value instead.
-		if v, ok := n.Attr["width"]; ok && n.Tag != "canvas" {
-			// HTML attributes are not CSS: calc() is not accepted here.
-			if l, ok := ParseLength(v); ok && l.Value >= 0 && !isCalcValue(v) {
-				if l.Unit == UnitNone {
-					l.Unit = UnitPX
-				}
-				s.Width = &l
-			}
-		}
-		if v, ok := n.Attr["height"]; ok && n.Tag != "canvas" {
-			// A percentage has no definite parent height to refer to, so
-			// only plain pixel numbers are hints.
-			if l, ok := ParseLength(v); ok && l.Value >= 0 && l.Unit == UnitNone && !isCalcValue(v) {
-				l.Unit = UnitPX
-				s.Height = &l
-			}
-		}
-		// HTML presentational hint: bgcolor maps to background-color at
-		// the same lowest priority as the width/height hints above, so
-		// any UA, author or inline background-color overrides it.
-		if v, ok := n.Attr["bgcolor"]; ok && bgcolorHintTag(n.Tag) {
-			if col, ok := parseBgcolor(v); ok {
-				s.BackgroundColor = &col
-			}
-		}
-		var uaMatches []matched
-		if owner == nil {
-			uaMatches = uaIndex.match(n, def)
-		}
-		var inlineDecls []decl
-		if inline, ok := n.Attr["style"]; ok {
-			inlineDecls = parseDecls(strings.TrimSpace(inline))
-			for _, d := range inlineDecls {
-				checkDecl(d, w)
-			}
-		}
-		declTotal := len(inlineDecls)
-		for _, m := range uaMatches {
-			declTotal += len(m.decls)
-		}
-		for _, m := range authorMatches {
-			declTotal += len(m.decls)
-		}
-		ds := cascadeBlock(make([]cascadeDecl, 0, 2*declTotal), uaMatches, cascadeUA, false)
-		uaNormal := len(ds)
-		ds = cascadeBlock(ds, authorMatches, cascadeAuthor, false)
-		ds = inlineBlock(ds, inlineDecls, false)
-		ds = cascadeBlock(ds, authorMatches, cascadeAuthor, true)
-		ds = inlineBlock(ds, inlineDecls, true)
-		ds = cascadeBlock(ds, uaMatches, cascadeUA, true)
-		s.customs = resolveCustomsReg(parent.customs, layerCustoms(ds), st.props)
-		// invalid tracks longhands whose current winning declaration
-		// failed var() substitution: such a declaration is "invalid at
-		// computed-value time", so the property falls to its unset
-		// value (inherited or initial) instead of keeping an earlier
-		// declaration. A later successful declaration clears the mark.
-		var invalid map[string]bool
-		var nodeOrigins map[string]DeclOrigin
-		// uaSnap is the style after the user-agent origin; `revert` in
-		// the author and inline origins returns to it.
-		var uaSnap *Style
-		type resolvedValue struct {
-			value string
-			valid bool
-		}
-		vals := make([]resolvedValue, len(ds))
-		for i, d := range ds {
-			if strings.HasPrefix(d.prop, "--") || owner == nil && d.prop == "content" {
-				continue
-			}
-			v := d.val
-			// Substitute var() and attr()/env() in turns until neither
-			// remains: an attr() fallback can itself contain a var()
-			// (attr(data-w px, var(--fb))), which only appears once the
-			// attr() substitution has run, and a var() value can in
-			// turn hold an attr(). The passes are bounded like nested
-			// substitution itself.
-			valid := true
-			for pass := 0; pass < maxVarDepth; pass++ {
-				if indexVarFunc(v) >= 0 {
-					nv, ok := substituteVars(v, func(name string) (string, bool) {
-						val, ok := s.customs[name]
-						if !ok {
-							if reg, found := st.props[name]; found && reg.HasInitial {
-								return reg.Initial, true
-							}
-						}
-						return val, ok
-					}, 0)
-					if !ok {
-						valid = false
-						break
-					}
-					v = nv
-				}
-				if hasAttrEnv(v) {
-					attrNode := n
-					if owner != nil {
-						attrNode = owner
-					}
-					nv, ok := substituteAttrEnvMode(v, func(name string) (string, bool) {
-						val, ok := attrNode.Attr[name]
-						return val, ok
-					}, 0, d.prop == "content")
-					if !ok {
-						valid = false
-						break
-					}
-					v = nv
-				}
-				if indexVarFunc(v) < 0 && !hasAttrEnv(v) {
-					break
-				}
-				if pass == maxVarDepth-1 {
-					valid = false
-				}
-			}
-			vals[i] = resolvedValue{v, valid}
-		}
-		excluded := layerExclusions(ds, func(i int) bool {
-			return vals[i].valid && isLayerRollback(vals[i].value)
-		})
-		applyDecls := func(start, stop int) {
-			for i := start; i < stop; i++ {
-				d, value := ds[i], vals[i]
-				if strings.HasPrefix(d.prop, "--") || owner == nil && d.prop == "content" {
-					continue
-				}
-				longhands := expandProp(d.prop)
-				skip := excluded[i]
-				if len(skip) == len(longhands) {
-					continue
-				}
-				keyword := isCSSWideKeyword(value.value)
-				var content *string
-				if d.prop == "content" && value.valid && !keyword {
-					entry, cached := contentCache[value.value]
-					if !cached {
-						entry.value, entry.valid = parseGeneratedContent(value.value)
-						if value.value == d.val {
-							contentCache[value.value] = entry
-						}
-					}
-					if !entry.valid && value.value == d.val {
-						continue // unsupported before substitution
-					}
-					content, value.valid = entry.value, entry.valid
-				}
-				if nodeOrigins == nil && value.valid {
-					nodeOrigins = map[string]DeclOrigin{}
-				}
-				for _, lh := range longhands {
-					if skip[lh] {
-						continue
-					}
-					if !value.valid {
-						if invalid == nil {
-							invalid = map[string]bool{}
-						}
-						invalid[lh] = true
-					} else if invalid != nil {
-						delete(invalid, lh)
-					}
-					if value.valid {
-						nodeOrigins[lh] = d.origin
-					} else {
-						delete(nodeOrigins, lh)
-					}
-				}
-				if !value.valid {
-					delete(nodeOrigins, d.prop)
-					continue
-				}
-				nodeOrigins[d.prop] = d.origin
-				target := s
-				if len(skip) != 0 {
-					copy := *s
-					target = &copy
-				}
-				switch {
-				case keyword:
-					target.applyKeyword(strings.ToLower(strings.TrimSpace(value.value)), d.prop, parent, uaSnap)
-				case d.prop == "content":
-					target.Content = content
-				default:
-					target.apply(d.prop, value.value, pfs)
-				}
-				if target != s {
-					for _, lh := range longhands {
-						if !skip[lh] {
-							s.copyLonghand(target, lh)
-						}
-					}
-				}
-			}
-		}
-		applyDecls(0, uaNormal)
-		// HTML UA rule: dialog:not([open]) { display: none }, dialog[open] { display: block }.
-		if n.Tag == "dialog" {
-			if _, open := n.Attr["open"]; open {
-				s.Display = "block"
-				if n.DialogModal && owner == nil {
-					// HTML UA rule: dialog:modal { position: fixed;
-					// inset: 0; margin: auto } (the top layer). Layout
-					// centers the box where the insets are zero and the
-					// margins auto; author CSS still overrides these.
-					s.Position = "fixed"
-					zero := Length{}
-					for i := range s.Inset {
-						l := zero
-						s.Inset[i] = &l
-						s.MarginAuto[i] = true
-					}
-				}
-			} else {
-				s.Display = "none"
-			}
-		}
-		// HTML UA rule: the content of a closed <details> is not rendered.
-		if c.inClosedDetails(n) {
-			s.Display = "none"
-		}
-		// HTML UA rule: button-like inputs default to a light gray background.
-		if n.Tag == "input" {
-			switch strings.ToLower(strings.TrimSpace(n.Attr["type"])) {
-			case "submit", "reset", "button", "image":
-				c := rgb8(0xf0, 0xf0, 0xf0)
-				s.BackgroundColor = &c
-			}
-		}
-		snap := *s
-		uaSnap = &snap
-		// HTML presentational hint: type attribute on <ol>, <ul>, <li>.
-		if t, ok := n.Attr["type"]; ok {
-			if kw, ok := htmlListTypeHint(n.Tag, t); ok {
-				s.ListStyleType = kw
-				s.ListStyleString = false
-			}
-		}
-		applyDecls(uaNormal, len(ds))
-		// Restore the unset value of every property whose winning
-		// declaration was invalid at computed-value time.
-		unset := false
-		for _, bad := range invalid {
-			if bad {
-				unset = true
-				break
-			}
-		}
-		if unset {
-			inh := inheritFrom(parent)
-			var def *Style
-			for lh, bad := range invalid {
-				if !bad {
-					continue
-				}
-				if inheritedProp(lh) {
-					s.copyLonghand(inh, lh)
-				} else {
-					if def == nil {
-						def = defaultStyle()
-					}
-					s.copyLonghand(def, lh)
-				}
-			}
-		}
-		if s.UserSelect == "auto" && parent.UserSelect == "none" {
-			s.UserSelect = "none"
-		}
-		// With scripting enabled a browser does not render <noscript>. Force
-		// it after the cascade so that author styles and inline styles cannot
-		// bring it back, while the element itself stays in the DOM.
-		if opts.Scripting && n.Tag == "noscript" {
-			s.Display = "none"
-		}
-		s.resolveCurrentColor(parent.Color)
-		if len(selection) > 0 && owner == nil {
-			s.Selection = computeSelection(selectionIndex, n, s, parent.Selection, def)
-		}
-		if n.Tag == "dialog" && n.DialogModal && owner == nil {
-			if _, open := n.Attr["open"]; open {
-				if bd := computeBackdropColor(backdropIndex, n, s, def); bd != nil {
-					if c.backdrops == nil {
-						c.backdrops = map[*dom.Node]*Color{}
-					}
-					c.backdrops[n] = bd
-				}
-			}
-		}
-		s.finish()
-		c.styles[n] = s
-		if len(nodeOrigins) > 0 {
-			c.origins[n] = nodeOrigins
-		}
-		return s
-	}
-	makePseudo := func(n *dom.Node, parent *Style, name string, ix *ruleIndex) *dom.Node {
-		matches := ix.match(n, def)
-		if len(matches) == 0 {
-			return nil
-		}
-		pseudo := &dom.Node{Tag: "::" + name, Parent: n, Line: n.Line}
-		st := styleNode(pseudo, n, parent, matches)
-		if st.Content == nil || st.Display == "none" {
-			delete(c.styles, pseudo)
-			delete(c.origins, pseudo)
-			return nil
-		}
-		if *st.Content != "" {
-			t := &dom.Node{Text: *st.Content, Parent: pseudo, Line: n.Line}
-			pseudo.Children = []*dom.Node{t}
-			styleNode(t, nil, st, nil)
-		}
-		if c.generatedOrigins == nil {
-			c.generatedOrigins = map[*dom.Node]*dom.Node{}
-		}
-		c.generatedOrigins[pseudo] = n
-		return pseudo
-	}
-	var walk func(n *dom.Node, parent *Style)
-	walk = func(n *dom.Node, parent *Style) {
-		if n.IsText() || n.IsComment() {
-			styleNode(n, nil, parent, nil)
-			return
-		}
-		s := styleNode(n, nil, parent, authorIndex.match(n, def))
-		if s.Display != "none" && allowsGeneratedChildren(n) {
-			before, after := makePseudo(n, s, "before", beforeIndex), makePseudo(n, s, "after", afterIndex)
-			var defSummary *dom.Node
-			if n.Tag == "details" && !hasSummaryChild(n) {
-				// Register before styling: styleNode consults
-				// inClosedDetails for the summary and its text.
-				defSummary = &dom.Node{Tag: "summary", Parent: n, Line: n.Line}
-				label := &dom.Node{Text: defaultSummaryLabel(), Parent: defSummary, Line: n.Line}
-				defSummary.Children = []*dom.Node{label}
-				if c.defaultSummaries == nil {
-					c.defaultSummaries = map[*dom.Node]bool{}
-				}
-				c.defaultSummaries[defSummary] = true
-				ss := styleNode(defSummary, nil, s, nil)
-				styleNode(label, nil, ss, nil)
-			}
-			if before != nil || after != nil || defSummary != nil {
-				children := make([]*dom.Node, 0, len(n.Children)+3)
-				if before != nil {
-					children = append(children, before)
-				}
-				if defSummary != nil {
-					children = append(children, defSummary)
-				}
-				children = append(children, n.Children...)
-				if after != nil {
-					children = append(children, after)
-				}
-				if c.generated == nil {
-					c.generated = map[*dom.Node][]*dom.Node{}
-				}
-				c.generated[n] = children
-			}
-		}
-		for _, ch := range n.Children {
-			walk(ch, s)
-		}
-		if n.ShadowRoot != nil {
-			for _, ch := range n.ShadowRoot.Children {
-				walk(ch, s)
-			}
-		}
-	}
+	c.cascader = cs
 	if doc != nil && doc.Body != nil {
 		// Start at the document element, not at body, so :root rules and
 		// custom properties declared on html reach the whole tree.
@@ -645,10 +271,432 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		for start.Parent != nil && !start.Parent.IsText() {
 			start = start.Parent
 		}
-		walk(start, root)
+		cs.walk(start, root)
 		c.computeProjections(start)
 	}
 	return c
+}
+
+// contentValue is a decoded `content` literal. Repeated literals are
+// decoded once, without retaining attribute or variable expansions; even a
+// long literal can share one backing string.
+type contentValue struct {
+	value *string
+	valid bool
+}
+
+// cascader holds the state of one cascade so that the style of a subtree
+// can be computed from its root node and its parent's Style.
+type cascader struct {
+	c    *Computed
+	w    *warn.Collector
+	st   *sheetState
+	def  definedFn
+	opts ComputeOptions
+
+	selection      []rule
+	authorIndex    *ruleIndex
+	selectionIndex *ruleIndex
+	backdropIndex  *ruleIndex
+	beforeIndex    *ruleIndex
+	afterIndex     *ruleIndex
+
+	contentCache map[string]contentValue
+}
+
+// styleNode computes the Style of n (a pseudo-element when owner is its
+// originating element) and records it in the Computed.
+func (cs *cascader) styleNode(n, owner *dom.Node, parent *Style, authorMatches []matched) *Style {
+	c, w, st, def, opts := cs.c, cs.w, cs.st, cs.def, cs.opts
+	selection, selectionIndex, backdropIndex, contentCache := cs.selection, cs.selectionIndex, cs.backdropIndex, cs.contentCache
+	s := inheritFrom(parent)
+	if n.IsText() || n.IsComment() {
+		s.finish()
+		c.styles[n] = s
+		return s
+	}
+	if owner == nil {
+		checkAttrs(n, w)
+	}
+	pfs := parent.FontSize.Value
+	// A <canvas> takes its size from its bitmap dimensions in the
+	// layout's replaced-element sizing, which scales one CSS side by
+	// the aspect ratio. Feeding the attributes in as hints here too
+	// would pin the other side to the attribute value instead.
+	if v, ok := n.Attr["width"]; ok && n.Tag != "canvas" {
+		// HTML attributes are not CSS: calc() is not accepted here.
+		if l, ok := ParseLength(v); ok && l.Value >= 0 && !isCalcValue(v) {
+			if l.Unit == UnitNone {
+				l.Unit = UnitPX
+			}
+			s.Width = &l
+		}
+	}
+	if v, ok := n.Attr["height"]; ok && n.Tag != "canvas" {
+		// A percentage has no definite parent height to refer to, so
+		// only plain pixel numbers are hints.
+		if l, ok := ParseLength(v); ok && l.Value >= 0 && l.Unit == UnitNone && !isCalcValue(v) {
+			l.Unit = UnitPX
+			s.Height = &l
+		}
+	}
+	// HTML presentational hint: bgcolor maps to background-color at
+	// the same lowest priority as the width/height hints above, so
+	// any UA, author or inline background-color overrides it.
+	if v, ok := n.Attr["bgcolor"]; ok && bgcolorHintTag(n.Tag) {
+		if col, ok := parseBgcolor(v); ok {
+			s.BackgroundColor = &col
+		}
+	}
+	var uaMatches []matched
+	if owner == nil {
+		uaMatches = uaIndex.match(n, def)
+	}
+	var inlineDecls []decl
+	if inline, ok := n.Attr["style"]; ok {
+		inlineDecls = parseDecls(strings.TrimSpace(inline))
+		for _, d := range inlineDecls {
+			checkDecl(d, w)
+		}
+	}
+	declTotal := len(inlineDecls)
+	for _, m := range uaMatches {
+		declTotal += len(m.decls)
+	}
+	for _, m := range authorMatches {
+		declTotal += len(m.decls)
+	}
+	ds := cascadeBlock(make([]cascadeDecl, 0, 2*declTotal), uaMatches, cascadeUA, false)
+	uaNormal := len(ds)
+	ds = cascadeBlock(ds, authorMatches, cascadeAuthor, false)
+	ds = inlineBlock(ds, inlineDecls, false)
+	ds = cascadeBlock(ds, authorMatches, cascadeAuthor, true)
+	ds = inlineBlock(ds, inlineDecls, true)
+	ds = cascadeBlock(ds, uaMatches, cascadeUA, true)
+	s.customs = resolveCustomsReg(parent.customs, layerCustoms(ds), st.props)
+	// invalid tracks longhands whose current winning declaration
+	// failed var() substitution: such a declaration is "invalid at
+	// computed-value time", so the property falls to its unset
+	// value (inherited or initial) instead of keeping an earlier
+	// declaration. A later successful declaration clears the mark.
+	var invalid map[string]bool
+	var nodeOrigins map[string]DeclOrigin
+	// uaSnap is the style after the user-agent origin; `revert` in
+	// the author and inline origins returns to it.
+	var uaSnap *Style
+	type resolvedValue struct {
+		value string
+		valid bool
+	}
+	vals := make([]resolvedValue, len(ds))
+	for i, d := range ds {
+		if strings.HasPrefix(d.prop, "--") || owner == nil && d.prop == "content" {
+			continue
+		}
+		v := d.val
+		// Substitute var() and attr()/env() in turns until neither
+		// remains: an attr() fallback can itself contain a var()
+		// (attr(data-w px, var(--fb))), which only appears once the
+		// attr() substitution has run, and a var() value can in
+		// turn hold an attr(). The passes are bounded like nested
+		// substitution itself.
+		valid := true
+		for pass := 0; pass < maxVarDepth; pass++ {
+			if indexVarFunc(v) >= 0 {
+				nv, ok := substituteVars(v, func(name string) (string, bool) {
+					val, ok := s.customs[name]
+					if !ok {
+						if reg, found := st.props[name]; found && reg.HasInitial {
+							return reg.Initial, true
+						}
+					}
+					return val, ok
+				}, 0)
+				if !ok {
+					valid = false
+					break
+				}
+				v = nv
+			}
+			if hasAttrEnv(v) {
+				attrNode := n
+				if owner != nil {
+					attrNode = owner
+				}
+				nv, ok := substituteAttrEnvMode(v, func(name string) (string, bool) {
+					val, ok := attrNode.Attr[name]
+					return val, ok
+				}, 0, d.prop == "content")
+				if !ok {
+					valid = false
+					break
+				}
+				v = nv
+			}
+			if indexVarFunc(v) < 0 && !hasAttrEnv(v) {
+				break
+			}
+			if pass == maxVarDepth-1 {
+				valid = false
+			}
+		}
+		vals[i] = resolvedValue{v, valid}
+	}
+	excluded := layerExclusions(ds, func(i int) bool {
+		return vals[i].valid && isLayerRollback(vals[i].value)
+	})
+	applyDecls := func(start, stop int) {
+		for i := start; i < stop; i++ {
+			d, value := ds[i], vals[i]
+			if strings.HasPrefix(d.prop, "--") || owner == nil && d.prop == "content" {
+				continue
+			}
+			longhands := expandProp(d.prop)
+			skip := excluded[i]
+			if len(skip) == len(longhands) {
+				continue
+			}
+			keyword := isCSSWideKeyword(value.value)
+			var content *string
+			if d.prop == "content" && value.valid && !keyword {
+				entry, cached := contentCache[value.value]
+				if !cached {
+					entry.value, entry.valid = parseGeneratedContent(value.value)
+					if value.value == d.val {
+						contentCache[value.value] = entry
+					}
+				}
+				if !entry.valid && value.value == d.val {
+					continue // unsupported before substitution
+				}
+				content, value.valid = entry.value, entry.valid
+			}
+			if nodeOrigins == nil && value.valid {
+				nodeOrigins = map[string]DeclOrigin{}
+			}
+			for _, lh := range longhands {
+				if skip[lh] {
+					continue
+				}
+				if !value.valid {
+					if invalid == nil {
+						invalid = map[string]bool{}
+					}
+					invalid[lh] = true
+				} else if invalid != nil {
+					delete(invalid, lh)
+				}
+				if value.valid {
+					nodeOrigins[lh] = d.origin
+				} else {
+					delete(nodeOrigins, lh)
+				}
+			}
+			if !value.valid {
+				delete(nodeOrigins, d.prop)
+				continue
+			}
+			nodeOrigins[d.prop] = d.origin
+			target := s
+			if len(skip) != 0 {
+				copy := *s
+				target = &copy
+			}
+			switch {
+			case keyword:
+				target.applyKeyword(strings.ToLower(strings.TrimSpace(value.value)), d.prop, parent, uaSnap)
+			case d.prop == "content":
+				target.Content = content
+			default:
+				target.apply(d.prop, value.value, pfs)
+			}
+			if target != s {
+				for _, lh := range longhands {
+					if !skip[lh] {
+						s.copyLonghand(target, lh)
+					}
+				}
+			}
+		}
+	}
+	applyDecls(0, uaNormal)
+	// HTML UA rule: dialog:not([open]) { display: none }, dialog[open] { display: block }.
+	if n.Tag == "dialog" {
+		if _, open := n.Attr["open"]; open {
+			s.Display = "block"
+			if n.DialogModal && owner == nil {
+				// HTML UA rule: dialog:modal { position: fixed;
+				// inset: 0; margin: auto } (the top layer). Layout
+				// centers the box where the insets are zero and the
+				// margins auto; author CSS still overrides these.
+				s.Position = "fixed"
+				zero := Length{}
+				for i := range s.Inset {
+					l := zero
+					s.Inset[i] = &l
+					s.MarginAuto[i] = true
+				}
+			}
+		} else {
+			s.Display = "none"
+		}
+	}
+	// HTML UA rule: the content of a closed <details> is not rendered.
+	if c.inClosedDetails(n) {
+		s.Display = "none"
+	}
+	// HTML UA rule: button-like inputs default to a light gray background.
+	if n.Tag == "input" {
+		switch strings.ToLower(strings.TrimSpace(n.Attr["type"])) {
+		case "submit", "reset", "button", "image":
+			c := rgb8(0xf0, 0xf0, 0xf0)
+			s.BackgroundColor = &c
+		}
+	}
+	snap := *s
+	uaSnap = &snap
+	// HTML presentational hint: type attribute on <ol>, <ul>, <li>.
+	if t, ok := n.Attr["type"]; ok {
+		if kw, ok := htmlListTypeHint(n.Tag, t); ok {
+			s.ListStyleType = kw
+			s.ListStyleString = false
+		}
+	}
+	applyDecls(uaNormal, len(ds))
+	// Restore the unset value of every property whose winning
+	// declaration was invalid at computed-value time.
+	unset := false
+	for _, bad := range invalid {
+		if bad {
+			unset = true
+			break
+		}
+	}
+	if unset {
+		inh := inheritFrom(parent)
+		var def *Style
+		for lh, bad := range invalid {
+			if !bad {
+				continue
+			}
+			if inheritedProp(lh) {
+				s.copyLonghand(inh, lh)
+			} else {
+				if def == nil {
+					def = defaultStyle()
+				}
+				s.copyLonghand(def, lh)
+			}
+		}
+	}
+	if s.UserSelect == "auto" && parent.UserSelect == "none" {
+		s.UserSelect = "none"
+	}
+	// With scripting enabled a browser does not render <noscript>. Force
+	// it after the cascade so that author styles and inline styles cannot
+	// bring it back, while the element itself stays in the DOM.
+	if opts.Scripting && n.Tag == "noscript" {
+		s.Display = "none"
+	}
+	s.resolveCurrentColor(parent.Color)
+	if len(selection) > 0 && owner == nil {
+		s.Selection = computeSelection(selectionIndex, n, s, parent.Selection, def)
+	}
+	if n.Tag == "dialog" && n.DialogModal && owner == nil {
+		if _, open := n.Attr["open"]; open {
+			if bd := computeBackdropColor(backdropIndex, n, s, def); bd != nil {
+				if c.backdrops == nil {
+					c.backdrops = map[*dom.Node]*Color{}
+				}
+				c.backdrops[n] = bd
+			}
+		}
+	}
+	s.finish()
+	c.styles[n] = s
+	if len(nodeOrigins) > 0 {
+		c.origins[n] = nodeOrigins
+	}
+	return s
+}
+
+// makePseudo creates and styles the ::before/::after box of n, or returns
+// nil when no generated content results.
+func (cs *cascader) makePseudo(n *dom.Node, parent *Style, name string, ix *ruleIndex) *dom.Node {
+	c := cs.c
+	matches := ix.match(n, cs.def)
+	if len(matches) == 0 {
+		return nil
+	}
+	pseudo := &dom.Node{Tag: "::" + name, Parent: n, Line: n.Line}
+	st := cs.styleNode(pseudo, n, parent, matches)
+	if st.Content == nil || st.Display == "none" {
+		delete(c.styles, pseudo)
+		delete(c.origins, pseudo)
+		return nil
+	}
+	if *st.Content != "" {
+		t := &dom.Node{Text: *st.Content, Parent: pseudo, Line: n.Line}
+		pseudo.Children = []*dom.Node{t}
+		cs.styleNode(t, nil, st, nil)
+	}
+	if c.generatedOrigins == nil {
+		c.generatedOrigins = map[*dom.Node]*dom.Node{}
+	}
+	c.generatedOrigins[pseudo] = n
+	return pseudo
+}
+
+// walk styles n and its subtree given the computed style of n's parent.
+func (cs *cascader) walk(n *dom.Node, parent *Style) {
+	c := cs.c
+	if n.IsText() || n.IsComment() {
+		cs.styleNode(n, nil, parent, nil)
+		return
+	}
+	s := cs.styleNode(n, nil, parent, cs.authorIndex.match(n, cs.def))
+	if s.Display != "none" && allowsGeneratedChildren(n) {
+		before, after := cs.makePseudo(n, s, "before", cs.beforeIndex), cs.makePseudo(n, s, "after", cs.afterIndex)
+		var defSummary *dom.Node
+		if n.Tag == "details" && !hasSummaryChild(n) {
+			// Register before styling: styleNode consults
+			// inClosedDetails for the summary and its text.
+			defSummary = &dom.Node{Tag: "summary", Parent: n, Line: n.Line}
+			label := &dom.Node{Text: defaultSummaryLabel(), Parent: defSummary, Line: n.Line}
+			defSummary.Children = []*dom.Node{label}
+			if c.defaultSummaries == nil {
+				c.defaultSummaries = map[*dom.Node]bool{}
+			}
+			c.defaultSummaries[defSummary] = true
+			ss := cs.styleNode(defSummary, nil, s, nil)
+			cs.styleNode(label, nil, ss, nil)
+		}
+		if before != nil || after != nil || defSummary != nil {
+			children := make([]*dom.Node, 0, len(n.Children)+3)
+			if before != nil {
+				children = append(children, before)
+			}
+			if defSummary != nil {
+				children = append(children, defSummary)
+			}
+			children = append(children, n.Children...)
+			if after != nil {
+				children = append(children, after)
+			}
+			if c.generated == nil {
+				c.generated = map[*dom.Node][]*dom.Node{}
+			}
+			c.generated[n] = children
+		}
+	}
+	for _, ch := range n.Children {
+		cs.walk(ch, s)
+	}
+	if n.ShadowRoot != nil {
+		for _, ch := range n.ShadowRoot.Children {
+			cs.walk(ch, s)
+		}
+	}
 }
 
 // IsDefaultSummary reports whether n is the summary synthesized for a
