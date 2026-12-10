@@ -1048,7 +1048,13 @@ func TestSyntax2ContainerAndScope(t *testing.T) {
 		}
 		return doc, ComputeStylesOpts(doc, SheetsOf(doc.StylesheetText), nil, ComputeOptions{Media: env})
 	}
+	// @container conditions are evaluated against an ancestor query
+	// container, never the viewport (Issue #662), so the document needs
+	// containers: .box is an 800x600 size container named card, and .side
+	// is a 400px inline-size container named sidebar.
 	doc, styles := computeEnv(`<style>
+		.box { container: card / size; width: 800px; height: 600px }
+		.side { container: sidebar / inline-size; width: 400px }
 		@container (min-width: 500px) { p { color: #ff0000 } }
 		@container sidebar (max-width: 500px) { p { font-weight: bold } }
 		@container (min-height: 700px) { p { font-style: italic } }
@@ -1057,16 +1063,25 @@ func TestSyntax2ContainerAndScope(t *testing.T) {
 		@container not (min-width: 5000px) { p { margin-left: 4pt } }
 		@container style(--x: 1) { p { margin-right: 4pt } }
 		@container (min-inline-size: 700px) { p { margin-top: 5pt } }
-	</style><p>x</p>`)
+	</style><div class="box"><p>x</p><div class="side"><p>y</p></div></div>`)
 	s := styles.Style(find(doc.Body, "p"))
 	if s.Color != mustColor(t, "#ff0000") {
-		t.Errorf("@container min-width 500 on an 800px viewport not applied: %v", s.Color)
+		t.Errorf("@container min-width 500 on an 800px container not applied: %v", s.Color)
 	}
 	if s.FontWeight == 700 {
-		t.Error("named @container max-width 500 applied on an 800px viewport")
+		t.Error("named @container sidebar applied outside a sidebar container")
 	}
 	if s.Italic() {
-		t.Error("@container min-height 700 applied on a 600px viewport")
+		t.Error("@container min-height 700 applied on a 600px container")
+	}
+	// Inside the sidebar container (400px) the named query holds and the
+	// unnamed width query reads the nearest container, not the outer one.
+	side := styles.Style(findAll(doc.Body, "p")[1])
+	if side.FontWeight != 700 {
+		t.Error("@container sidebar (max-width: 500px) not applied inside a 400px sidebar container")
+	}
+	if side.Color == mustColor(t, "#ff0000") {
+		t.Error("@container (min-width: 500px) read the outer container instead of the 400px sidebar")
 	}
 	if s.TextAlign != "center" || s.TextDecoration != "underline" || s.Margin[Left] != (Length{Value: 4, Unit: UnitPT}) || s.Margin[Top] != (Length{Value: 5, Unit: UnitPT}) {
 		t.Errorf("@container conditions: align %q decoration %q margin-left %+v margin-top %+v", s.TextAlign, s.TextDecoration, s.Margin[Left], s.Margin[Top])

@@ -212,6 +212,34 @@ func (l *layouter) popContainer() {
 	l.containerStack = l.containerStack[:n]
 }
 
+// resolveContainerQueries gives the cascade the laid-out content box of the
+// query container n (w, h in pt) so that its @container rules are evaluated
+// against the real size. When a result changes, the subtree of n has been
+// re-styled, so block-in-inline promotion is applied to it again (the
+// re-styled nodes start from unpromoted styles). It must run before any
+// child of n is read. A document without @container rules returns at once.
+//
+// The re-styling is charged to the work budget one unit per re-styled node
+// (the delta of Computed.ContainerRewalks), the same unit step uses, so a
+// hostile document that makes every container re-style a large subtree
+// still ends in the work-limit error.
+func (l *layouter) resolveContainerQueries(n *dom.Node, w, h float64, hKnown bool) {
+	if l.styles == nil {
+		return
+	}
+	before := l.styles.ContainerRewalks()
+	changed := l.styles.ResolveContainer(n, w/0.75, h/0.75, hKnown)
+	l.charge(l.styles.ContainerRewalks() - before)
+	if !changed {
+		return
+	}
+	// n itself is a block container here and keeps its style; only its
+	// children were re-styled.
+	for _, c := range l.styles.LayoutChildren(n) {
+		promoteBlockInInline(c, l.styles)
+	}
+}
+
 // maxLayoutWork bounds the work one document may cause. Nested tables lay
 // out their cells repeatedly at every level, so cost grows exponentially
 // with depth; this turns a hostile document into an error instead of a
@@ -837,6 +865,7 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	establishesContainer := st.ContainerType == "inline-size" || st.ContainerType == "size"
 	if establishesContainer {
 		l.pushContainer(contentW)
+		l.resolveContainerQueries(n, contentW, ownH, ownOK && st.ContainerType == "size")
 	}
 	boxX := x + bm.m[css.Left]
 	boxW := contentW + bm.hExtra()

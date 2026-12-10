@@ -211,6 +211,7 @@ func (ix *ruleIndex) match(n *dom.Node, def definedFn) []matched {
 			line:    r.line,
 			sheet:   r.sheet,
 			ua:      r.ua,
+			cq:      r.cq,
 		})
 	}
 	sortMatched(out)

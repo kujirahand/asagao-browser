@@ -141,30 +141,6 @@ func (st *sheetState) recordFontFace(body string) {
 	}
 }
 
-// containerCondition turns the prelude of @container (after the keyword)
-// into a media query list: the optional container name is dropped, and
-// style() and scroll-state() queries become a condition that never holds.
-func containerCondition(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" || s[0] == '(' {
-		return s
-	}
-	i := strings.IndexAny(s, " \t\n(")
-	if i < 0 {
-		return ""
-	}
-	switch first := strings.ToLower(s[:i]); first {
-	case "not":
-		return s
-	case "style", "scroll-state":
-		return "(unsupported-container-query: 1)"
-	}
-	if s[i] == '(' {
-		return s
-	}
-	return strings.TrimSpace(s[i:])
-}
-
 // scopeRoot extracts the root selector from the prelude of @scope, such as
 // "(.card) to (.limit)". The limit is ignored; of a selector list only the
 // first selector is used.

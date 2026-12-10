@@ -67,7 +67,12 @@ type Style struct {
 	// value), "inline-size" or "size". Not inherited. Layout makes an
 	// element with either non-empty value the query container that
 	// cqw / cqmin / cqmax resolve against (Issue #662 stage 1).
-	ContainerType   string
+	ContainerType string
+	// ContainerName is the container-name list: nil for none (the
+	// initial value). Names are case-sensitive, so they are kept as
+	// written. Not inherited. @container rules with a name only query a
+	// container that carries it.
+	ContainerName   []string
 	FontSize        Length
 	FontWeight      int
 	FontStyle       string
@@ -658,57 +663,74 @@ func parseContainerType(v string) (string, bool) {
 	return typ, true
 }
 
+// parseContainerNames reads a container-name value: none (nil) or one or
+// more custom identifiers. Names are case-sensitive and kept as written;
+// only the none keyword is matched case-insensitively.
+func parseContainerNames(v string) ([]string, bool) {
+	toks := strings.Fields(v)
+	if len(toks) == 0 {
+		return nil, false
+	}
+	if len(toks) == 1 && strings.EqualFold(toks[0], "none") {
+		return nil, true
+	}
+	for _, tok := range toks {
+		if !isContainerName(tok) {
+			return nil, false
+		}
+	}
+	return toks, true
+}
+
 // parseContainerShorthand reads the container shorthand
-// ("<name> [/ <type>]") and returns the container type it carries. The
-// container-name is not kept (Issue #662): only the type part matters.
-// The value is validated as a whole — an unknown type after the slash,
-// a second slash or a malformed name makes the declaration invalid, so
-// it cannot clear a container-type set earlier (and lint, which shares
-// this parser, agrees). A lone type keyword without a slash
-// ("container: inline-size") is accepted as the type.
-func parseContainerShorthand(v string) (string, bool) {
-	v = strings.ToLower(strings.TrimSpace(v))
+// ("<name>+ [/ <type>]") and returns the container type and the
+// container-name list it carries. The value is validated as a whole — an
+// unknown type after the slash, a second slash or a malformed name makes
+// the declaration invalid, so it cannot clear a container-type set
+// earlier (and lint, which shares this parser, agrees). A lone type
+// keyword without a slash ("container: inline-size") is accepted as the
+// type. Names keep their case (container-name is case-sensitive).
+func parseContainerShorthand(v string) (typ string, names []string, ok bool) {
+	v = strings.TrimSpace(v)
 	if v == "" {
-		return "", false
+		return "", nil, false
 	}
 	if !strings.Contains(v, "/") {
 		if t, ok := parseContainerType(v); ok {
-			return t, true
+			return t, nil, true
 		}
 		// A bare name list establishes no container.
-		for _, tok := range strings.Fields(v) {
-			if !isContainerName(tok) {
-				return "", false
-			}
-		}
-		return "", true
+		names, ok := parseContainerNames(v)
+		return "", names, ok
 	}
 	parts := strings.Split(v, "/")
 	if len(parts) != 2 {
-		return "", false
+		return "", nil, false
 	}
-	for _, tok := range strings.Fields(parts[0]) {
-		if !isContainerName(tok) {
-			return "", false
+	if strings.TrimSpace(parts[0]) != "" {
+		if names, ok = parseContainerNames(parts[0]); !ok {
+			return "", nil, false
 		}
 	}
-	return parseContainerType(strings.TrimSpace(parts[1]))
+	typ, ok = parseContainerType(strings.TrimSpace(parts[1]))
+	if !ok {
+		return "", nil, false
+	}
+	return typ, names, true
 }
 
 // isContainerName reports whether tok can be a container-name: a
-// custom identifier, or none. Type keywords are not valid names.
+// custom identifier. none and the type keywords are not valid names.
 func isContainerName(tok string) bool {
-	switch tok {
-	case "none":
-		return true
-	case "normal", "size", "inline-size", "block-size":
+	switch strings.ToLower(tok) {
+	case "none", "normal", "size", "inline-size", "block-size":
 		return false
 	}
 	if tok == "" || tok[0] >= '0' && tok[0] <= '9' {
 		return false
 	}
 	for _, r := range tok {
-		if r != '-' && r != '_' && (r < 'a' || r > 'z') && (r < '0' || r > '9') {
+		if r != '-' && r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
 			return false
 		}
 	}
@@ -736,9 +758,14 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		if t, ok := parseContainerType(lv); ok {
 			s.ContainerType = t
 		}
+	case "container-name":
+		// val, not lv: container names are case-sensitive.
+		if names, ok := parseContainerNames(val); ok {
+			s.ContainerName = names
+		}
 	case "container":
-		if t, ok := parseContainerShorthand(lv); ok {
-			s.ContainerType = t
+		if t, names, ok := parseContainerShorthand(val); ok {
+			s.ContainerType, s.ContainerName = t, names
 		}
 	case "user-select":
 		switch lv {
@@ -1404,7 +1431,7 @@ func expandPropUncached(prop string) []string {
 	case "text-decoration-line":
 		return []string{"text-decoration"}
 	case "container":
-		return []string{"container-type"}
+		return []string{"container-type", "container-name"}
 	case "break-before":
 		return []string{"page-break-before"}
 	case "break-after":
@@ -1486,6 +1513,8 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.Clear = src.Clear
 	case "container-type":
 		s.ContainerType = src.ContainerType
+	case "container-name":
+		s.ContainerName = src.ContainerName
 	case "font-size":
 		s.FontSize = src.FontSize
 	case "font-weight":

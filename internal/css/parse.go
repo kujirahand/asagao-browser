@@ -22,6 +22,9 @@ type rule struct {
 	ua       bool
 	// layer holds the parser layer ID until rankLayers assigns priority.
 	layer int
+	// cq holds the enclosing @container conditions, evaluated against the
+	// element's query container by the cascade. Shared, never mutated.
+	cq []*containerQuery
 }
 
 // unlayeredRank is the layer rank of rules that are not inside @layer.
@@ -141,6 +144,8 @@ type parseCtx struct {
 	layer  string
 	scope  string
 	nested bool
+	// cq is the stack of enclosing @container conditions (all must hold).
+	cq []*containerQuery
 }
 
 // parseSheetState parses rules at one nesting level. st collects the
@@ -252,12 +257,15 @@ func parseSheetState(s string, w *warn.Collector, env *Media, baseLine int, st *
 				if evalSupports(rest) {
 					nested(ctx)
 				}
-			case env != nil && kw == "@container":
-				// Evaluated against the viewport/page size, not a real
-				// container: the optional container name is ignored.
-				if env.matches(parseMediaQueryList(containerCondition(rest))) {
-					nested(ctx)
-				}
+			case env == nil && kw == "@container":
+				warnAtRule(w, kw)
+			case kw == "@container":
+				// The condition depends on an ancestor container's size,
+				// known only at cascade/layout time: keep it unevaluated
+				// on the rules (nested blocks are ANDed).
+				c := ctx
+				c.cq = append(ctx.cq[:len(ctx.cq):len(ctx.cq)], parseContainerQuery(rest))
+				nested(c)
 			case kw == "@layer":
 				c := ctx
 				if rest == "" {
@@ -285,7 +293,7 @@ func parseSheetState(s string, w *warn.Collector, env *Media, baseLine int, st *
 			}
 			continue
 		}
-		r := rule{decls: parseDecls(body), line: ruleLine, layer: unlayeredRank}
+		r := rule{decls: parseDecls(body), line: ruleLine, layer: unlayeredRank, cq: ctx.cq}
 		if ctx.layer != "" {
 			r.layer = st.layerID(ctx.layer)
 		}

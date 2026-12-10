@@ -17,6 +17,9 @@ var defaultBackdropColor = Color{R: 0, G: 0, B: 0, A: 0.1, HasAlpha: true}
 func backdropRules(author []rule) []rule {
 	var out []rule
 	for _, r := range author {
+		if len(r.cq) > 0 {
+			continue // a container condition cannot be resolved here
+		}
 		bdRule := r
 		bdRule.sels, bdRule.selTexts = nil, nil
 		for _, sel := range r.sels {
