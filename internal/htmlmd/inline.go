@@ -17,6 +17,10 @@ func (c *converter) plainText(n *dom.Node) string {
 			b.WriteString(n.Text)
 			return
 		}
+		if n.Tag == "br" {
+			b.WriteByte('\n')
+			return
+		}
 		for _, ch := range n.Children {
 			if ch.IsComment() || c.excluded(ch) {
 				continue
@@ -71,11 +75,16 @@ func (c *converter) inline(n *dom.Node) string {
 }
 
 // wrap surrounds inner with mark, unless inner is only whitespace.
+// Whitespace at the edges stays outside the markers: "**x **" would
+// not parse as emphasis.
 func wrap(inner, mark string) string {
-	if strings.TrimSpace(inner) == "" {
+	core := strings.TrimSpace(inner)
+	if core == "" {
 		return inner
 	}
-	return mark + inner + mark
+	lead := inner[:len(inner)-len(strings.TrimLeft(inner, " \t\n\r\f"))]
+	trail := inner[len(strings.TrimRight(inner, " \t\n\r\f")):]
+	return lead + mark + core + mark + trail
 }
 
 // inlineCode renders a code span whose fence is longer than any backtick
@@ -97,6 +106,7 @@ func linkDest(url, title string) string {
 		dest = "<" + url + ">"
 	}
 	if title != "" {
+		title = strings.NewReplacer("\\", "\\\\", "\n", " ", "\r", " ").Replace(title)
 		dest += " \"" + strings.ReplaceAll(title, "\"", "\\\"") + "\""
 	}
 	return dest
@@ -114,7 +124,17 @@ func (c *converter) resolve(ref string) string {
 func (c *converter) link(n *dom.Node) string {
 	href := strings.TrimSpace(n.Attr["href"])
 	text := c.inlineChildren(n)
-	if href == "" || strings.HasPrefix(strings.ToLower(href), "javascript:") {
+	// Browsers strip tabs and newlines inside the scheme and ignore
+	// leading controls, so "java\tscript:" still runs; check the
+	// cleaned form.
+	cleaned := strings.Map(func(r rune) rune {
+		if r == '\t' || r == '\n' || r == '\r' {
+			return -1
+		}
+		return r
+	}, href)
+	cleaned = strings.TrimLeftFunc(cleaned, func(r rune) bool { return r <= ' ' })
+	if href == "" || strings.HasPrefix(strings.ToLower(cleaned), "javascript:") {
 		return text
 	}
 	// An image as the only meaningful child becomes a linked image.
@@ -124,7 +144,13 @@ func (c *converter) link(n *dom.Node) string {
 		}
 	}
 	if strings.TrimSpace(text) == "" {
-		return "<" + c.resolve(href) + ">"
+		u := c.resolve(href)
+		if strings.Contains(u, "://") || strings.HasPrefix(u, "mailto:") {
+			return "<" + u + ">"
+		}
+		// An autolink needs a scheme; a relative reference uses the
+		// empty-text link form instead.
+		return "[](" + linkDest(u, n.Attr["title"]) + ")"
 	}
 	return "[" + text + "](" + linkDest(c.resolve(href), n.Attr["title"]) + ")"
 }

@@ -88,6 +88,22 @@ func TestConvert(t *testing.T) {
 		{"pre hidden child dropped", `<pre><span hidden>secret</span>shown</pre>`, Options{}, "```\nshown\n```\n"},
 		{"hidden checkbox is not a task", `<ul><li><input type="checkbox" hidden checked>text</li></ul>`, Options{}, "- text\n"},
 		{"ordered task list", `<ol start="3"><li><input type="checkbox" checked>x</li><li>y</li></ol>`, Options{}, "3. [x] x\n4. y\n"},
+		{"cell br inside emphasis", `<table><tr><th>H</th></tr><tr><td><b>a<br>b</b></td></tr></table>`, Options{},
+			"| H |\n| --- |\n| **a b** |\n"},
+		{"hidden row dropped", `<table><tr><th>H</th></tr><tr hidden><td>secret</td></tr><tr><td>shown</td></tr></table>`, Options{},
+			"| H |\n| --- |\n| shown |\n"},
+		{"table caption", `<table><caption>My table</caption><tr><th>H</th></tr><tr><td>1</td></tr></table>`, Options{},
+			"My table\n\n| H |\n| --- |\n| 1 |\n"},
+		{"pre br", "<pre>a<br>b</pre>", Options{}, "```\na\nb\n```\n"},
+		{"trailing br dropped", `<p>a<br></p>`, Options{}, "a\n"},
+		{"leading br dropped", `<p><br>a</p>`, Options{}, "a\n"},
+		{"pua markers in text", "<p>x\ue001y\ue002z</p>", Options{}, "xyz\n"},
+		{"wrap keeps spaces outside", `<p><b>x </b>y</p>`, Options{}, "**x** y\n"},
+		{"empty link relative", `<p><a href="next.html"></a></p>`, Options{}, "[](next.html)\n"},
+		{"javascript with tab", "<p><a href=\"java\tscript:alert(1)\">x</a></p>", Options{}, "x\n"},
+		{"li two paragraphs", `<ul><li><p>a</p><p>b</p></li></ul>`, Options{}, "- a\n\n  b\n"},
+		{"datalist dropped", `<p>a</p><datalist><option value="x">X</option></datalist>`, Options{}, "a\n"},
+		{"strikethrough chars in text", `<p>a ~~ b</p>`, Options{}, "a \\~\\~ b\n"},
 		{"entity amp", `<p>fish &amp; chips &amp;amp; sauce</p>`, Options{},
 			"fish & chips &amp;amp; sauce\n"},
 	} {
@@ -135,5 +151,13 @@ func TestConvertBodyHidden(t *testing.T) {
 	}
 	if got := Convert(doc, Options{}); got != "" {
 		t.Errorf("hidden body = %q, want empty", got)
+	}
+}
+
+func TestConvertColspanClamp(t *testing.T) {
+	got := convert(t, `<table><tr><th colspan="2000000000">H</th></tr></table>`, Options{})
+	// The header row is clamped to the HTML limit of 1000 columns.
+	if n := strings.Count(strings.SplitN(got, "\n", 2)[0], "|"); n != 1001 {
+		t.Errorf("header cell borders = %d, want 1001 (1000 cells)", n)
 	}
 }

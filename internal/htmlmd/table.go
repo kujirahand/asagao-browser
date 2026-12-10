@@ -11,13 +11,15 @@ import (
 // "" when the table has no cells. The header row is the first row of
 // <thead>, or the first row overall when there is no <thead>. colspan is
 // padded with empty cells; rowspan is ignored (the rows below get empty
-// cells where the span would have been is not tracked, matching the
-// plan's simple rule).
+// cells; the plan's simple rule does not track them).
 func (c *converter) renderTable(t *dom.Node) string {
 	var headRows, bodyRows [][]string
 	var walk func(n *dom.Node, inHead bool)
 	walk = func(n *dom.Node, inHead bool) {
 		for _, ch := range n.Children {
+			if c.excluded(ch) {
+				continue
+			}
 			switch ch.Tag {
 			case "thead":
 				walk(ch, true)
@@ -88,13 +90,16 @@ func (c *converter) renderTable(t *dom.Node) string {
 func (c *converter) tableRow(tr *dom.Node) []string {
 	var cells []string
 	for _, ch := range tr.Children {
-		if ch.Tag != "th" && ch.Tag != "td" {
+		if ch.Tag != "th" && ch.Tag != "td" || c.excluded(ch) {
 			continue
 		}
 		cells = append(cells, c.cellText(ch))
 		span := 1
 		if v, err := strconv.Atoi(strings.TrimSpace(ch.Attr["colspan"])); err == nil && v > 1 {
 			span = v
+		}
+		if span > 1000 {
+			span = 1000 // the HTML limit; an unchecked span would OOM
 		}
 		for i := 1; i < span; i++ {
 			cells = append(cells, "")
@@ -142,6 +147,6 @@ func (c *converter) cellText(cell *dom.Node) string {
 	for _, ch := range cell.Children {
 		rec(ch)
 	}
-	s := finalizeInline(b.String())
+	s := finalizeInline(strings.ReplaceAll(b.String(), brMark, " "))
 	return strings.ReplaceAll(s, "|", "\\|")
 }

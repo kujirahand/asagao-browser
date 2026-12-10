@@ -53,6 +53,7 @@ var skipTags = map[string]bool{
 	"colgroup": true, "col": true, "head": true, "svg": true,
 	"canvas": true, "iframe": true, "video": true, "audio": true,
 	"source": true, "select": true, "textarea": true, "button": true,
+	"datalist": true,
 	"noscript": false, // handled in excluded: only skipped with scripting
 }
 
@@ -187,10 +188,16 @@ func (c *converter) block(n *dom.Node) []string {
 		}
 		return []string{strings.Join(lines, "\n")}
 	case "table":
-		if s := c.renderTable(n); s != "" {
-			return []string{s}
+		s := c.renderTable(n)
+		if s == "" {
+			return nil
 		}
-		return nil
+		if cap := firstChildTag(n, "caption"); cap != nil {
+			if text := finalizeInline(c.inlineChildren(cap)); text != "" {
+				return []string{text, s}
+			}
+		}
+		return []string{s}
 	case "dl":
 		return c.defList(n)
 	case "dt":
@@ -293,13 +300,23 @@ func (c *converter) list(n *dom.Node, indent string) string {
 			lines = append(lines, strings.TrimRight(indent+marker, " "))
 			continue
 		}
-		joined := strings.Join(itemBlocks, "\n")
+		joined := itemBlocks[0]
+		for _, b := range itemBlocks[1:] {
+			if strings.HasPrefix(b, "- ") || isOrderedMarker(b) {
+				joined += "\n" + b // a nested list stays tight
+			} else {
+				joined += "\n\n" + b
+			}
+		}
 		itemLines := strings.Split(joined, "\n")
 		cont := indent + strings.Repeat(" ", len(marker))
 		for i, ln := range itemLines {
-			if i == 0 {
+			switch {
+			case i == 0:
 				lines = append(lines, indent+marker+ln)
-			} else {
+			case ln == "":
+				lines = append(lines, "")
+			default:
 				lines = append(lines, cont+ln)
 			}
 		}
@@ -307,12 +324,22 @@ func (c *converter) list(n *dom.Node, indent string) string {
 	return strings.Join(lines, "\n")
 }
 
+// isOrderedMarker reports whether a block starts with an ordered list
+// marker such as "1. ".
+func isOrderedMarker(b string) bool {
+	i := 0
+	for i < len(b) && b[i] >= '0' && b[i] <= '9' {
+		i++
+	}
+	return i > 0 && i+2 < len(b) && b[i] == '.' && b[i+1] == ' '
+}
+
 // leadingCheckbox finds an <input type=checkbox> as the first meaningful
 // child of an <li> and reports its state: the live FormChecked value
 // wins over the checked attribute.
 func leadingCheckbox(li *dom.Node) (cb *dom.Node, checked bool, ok bool) {
 	for _, ch := range li.Children {
-		if ch.IsText() && strings.TrimSpace(ch.Text) == "" {
+		if ch.IsText() && strings.TrimSpace(ch.Text) == "" || ch.IsComment() {
 			continue
 		}
 		if ch.Tag != "input" || !strings.EqualFold(strings.TrimSpace(ch.Attr["type"]), "checkbox") {
