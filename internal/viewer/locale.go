@@ -34,6 +34,7 @@ type uiStrings struct {
 	Debug                                                           string
 	Console, ConsoleInput, ConsoleDisabled, ConsoleBusy, Run, Close string
 	ViewSource                                                      string
+	LintHTML, LintCSS, PageInfo, ClearLog                           string
 	OK                                                              string
 	Cancel                                                          string
 	ClipboardRead, ClipboardAllow, ClipboardDeny, ClipboardLocal    string
@@ -50,6 +51,7 @@ var uiStringsJA = uiStrings{
 	Debug: "デバッグ", ViewSource: "ソースコードを表示",
 	Console: "コンソール", ConsoleInput: "JavaScript を入力", ConsoleDisabled: "このページでは JavaScript を実行できません。",
 	ConsoleBusy: "実行中…", Run: "実行", Close: "閉じる",
+	LintHTML: "HTMLをリント", LintCSS: "CSSをリント", PageInfo: "ページ情報", ClearLog: "ログを消去",
 	OK: "OK", Cancel: "キャンセル",
 	ClipboardRead: "クリップボードの読み取り", ClipboardAllow: "許可", ClipboardDeny: "拒否", ClipboardLocal: "ローカルファイル",
 	NewTab: "新しいタブ", CloseTab: "タブを閉じる", Loading: "読み込み中…", LoadFailed: "読み込めませんでした",
@@ -65,6 +67,7 @@ var uiStringsEN = uiStrings{
 	Debug: "Debug", ViewSource: "View Page Source",
 	Console: "Console", ConsoleInput: "Enter JavaScript", ConsoleDisabled: "JavaScript is unavailable on this page.",
 	ConsoleBusy: "Running…", Run: "Run", Close: "Close",
+	LintHTML: "Lint HTML", LintCSS: "Lint CSS", PageInfo: "Page Info", ClearLog: "Clear Log",
 	OK: "OK", Cancel: "Cancel",
 	ClipboardRead: "Read clipboard", ClipboardAllow: "Allow", ClipboardDeny: "Deny", ClipboardLocal: "Local file",
 	NewTab: "New Tab", CloseTab: "Close Tab", Loading: "Loading…", LoadFailed: "Could not load the page",

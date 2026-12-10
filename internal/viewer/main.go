@@ -135,6 +135,7 @@ type loadedPage struct {
 	base       *url.URL // page URL for web pages, nil for local files
 	docBase    *url.URL // <base href> document base URL, nil when the page has none
 	fileDir    string   // directory of the file for local pages
+	localPath  string   // file the engine parsed: the page itself, or netload's localized copy
 	linkDir    string   // directory a local page's <base href> points at, "" for fileDir
 	cleanup    func()
 	loc        string // canonical location (URL or absolute file path)
@@ -146,6 +147,7 @@ type loadedPage struct {
 	err        error
 
 	consoleLogs *consoleLog
+	jsEnabled   bool // whether this page's session can run JavaScript
 
 	// Deferred images (Issue #358): fetchDeferred downloads one
 	// deferred <img loading=lazy> on demand; nil for non-web pages.
@@ -325,9 +327,13 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 		u.Fragment, u.RawFragment = lp.frag, ""
 		pageURL = &u
 	}
+	// The console log exists on every page so the debug dialog's menu
+	// (lint, page info, clear) also works on pages where JavaScript
+	// cannot run; jsEnabled records whether the JS input may be used.
+	lp.consoleLogs = new(consoleLog)
 	var onLog func(string, string)
 	if runJS && scripting.New().Enabled() {
-		lp.consoleLogs = new(consoleLog)
+		lp.jsEnabled = true
 		add := lp.consoleLogs.add
 		lg := clog.NewAuto(os.Stderr)
 		onLog = func(level, text string) {
@@ -337,6 +343,7 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 			}
 		}
 	}
+	lp.localPath = path
 	parsed, err := giobackend.ParseFileAtWithStorage(path, pageURL, runJS, onLog, opt.storage)
 	if err != nil {
 		if lp.cleanup != nil {
