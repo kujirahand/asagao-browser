@@ -43,8 +43,12 @@ func TestPerformanceNowAndMarks(t *testing.T) {
 		"log: t0 0",
 		"log: t1 25",
 		"log: measure total measure 0 25",
-		"log: counts 3 2 1",
-		"log: after-clear 1",
+		// counts includes the seeded navigation entry (Issue #711):
+		// 2 marks + 1 measure + 1 navigation = 4, and after clearing
+		// one mark and all measures the "end" mark and the
+		// navigation entry remain = 2.
+		"log: counts 4 2 1",
+		"log: after-clear 2",
 	}, "|")
 	if got := logs.String(); got != want {
 		t.Errorf("logs:\n got %s\nwant %s", got, want)

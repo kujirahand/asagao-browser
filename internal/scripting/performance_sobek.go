@@ -26,37 +26,25 @@ func (s *sobekSession) installPerformance() {
 	timeOrigin := float64(origin.UnixNano()) / float64(time.Millisecond)
 	originMs := origin.UnixMilli()
 
-	var entries []perfEntry
-
 	nowMs := s.perfNowMs
 
-	toEntryObj := func(e perfEntry) *sobek.Object {
-		o := vm.NewObject()
-		o.Set("name", e.name)
-		o.Set("entryType", e.entryType)
-		o.Set("startTime", e.startTime)
-		o.Set("duration", e.duration)
-		if e.entryType == "measure" {
-			if e.detail != nil {
-				o.Set("detail", e.detail)
-			} else {
-				o.Set("detail", sobek.Null())
-			}
+	toEntryObj := s.perfEntryObject
+
+	// Seed the single navigation entry every document has
+	// (Issue #711): performance.getEntriesByType("navigation")
+	// and a buffered PerformanceObserver both expect it. Its
+	// duration stays 0: the session does not time the host load.
+	if s.perfEntries == nil {
+		navName := ""
+		if s.pageURL != nil {
+			navName = s.pageURL.String()
 		}
-		o.Set("toJSON", func() *sobek.Object {
-			j := vm.NewObject()
-			j.Set("name", e.name)
-			j.Set("entryType", e.entryType)
-			j.Set("startTime", e.startTime)
-			j.Set("duration", e.duration)
-			return j
-		})
-		return o
+		s.perfEntries = []perfEntry{{name: navName, entryType: "navigation", startTime: 0, duration: 0}}
 	}
 
 	entriesArray := func(filter func(perfEntry) bool) *sobek.Object {
 		var list []perfEntry
-		for _, e := range entries {
+		for _, e := range s.perfEntries {
 			if filter == nil || filter(e) {
 				list = append(list, e)
 			}
@@ -72,9 +60,9 @@ func (s *sobekSession) installPerformance() {
 	}
 
 	findMarkTime := func(name string) (float64, bool) {
-		for i := len(entries) - 1; i >= 0; i-- {
-			if entries[i].entryType == "mark" && entries[i].name == name {
-				return entries[i].startTime, true
+		for i := len(s.perfEntries) - 1; i >= 0; i-- {
+			if s.perfEntries[i].entryType == "mark" && s.perfEntries[i].name == name {
+				return s.perfEntries[i].startTime, true
 			}
 		}
 		return 0, false
@@ -100,7 +88,8 @@ func (s *sobekSession) installPerformance() {
 			}
 		}
 		e := perfEntry{name: name, entryType: "mark", startTime: t, duration: 0}
-		entries = append(entries, e)
+		s.perfEntries = append(s.perfEntries, e)
+		s.queuePerfEntry(e)
 		return toEntryObj(e)
 	})
 
@@ -175,7 +164,8 @@ func (s *sobekSession) installPerformance() {
 			end = resolvePoint(call.Argument(2))
 		}
 		e := perfEntry{name: name, entryType: "measure", startTime: start, duration: end - start, detail: detailVal}
-		entries = append(entries, e)
+		s.perfEntries = append(s.perfEntries, e)
+		s.queuePerfEntry(e)
 		return toEntryObj(e)
 	})
 
@@ -185,14 +175,17 @@ func (s *sobekSession) installPerformance() {
 		if hasName {
 			name = call.Argument(0).String()
 		}
-		kept := entries[:0]
-		for _, e := range entries {
+		kept := s.perfEntries[:0]
+		for _, e := range s.perfEntries {
 			if e.entryType == entryType && (!hasName || e.name == name) {
 				continue
 			}
 			kept = append(kept, e)
 		}
-		entries = kept
+		// Copy out: kept aliases the old backing array, which the
+		// loop above has already compacted in place, so it is safe
+		// to adopt directly.
+		s.perfEntries = kept
 	}
 
 	perf.Set("clearMarks", func(call sobek.FunctionCall) sobek.Value {
@@ -273,4 +266,60 @@ func (s *sobekSession) installPerformance() {
 
 	vm.GlobalObject().DefineAccessorProperty("performance", vm.ToValue(func() sobek.Value { return perf }),
 		nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+
+	s.installPerformanceObserver()
+}
+
+// perfEntryObject builds the JS PerformanceEntry object for one
+// stored entry. It is shared by performance.getEntries* and by
+// PerformanceObserverEntryList (Issue #711).
+func (s *sobekSession) perfEntryObject(e perfEntry) *sobek.Object {
+	vm := s.vm
+	o := vm.NewObject()
+	o.Set("name", e.name)
+	o.Set("entryType", e.entryType)
+	o.Set("startTime", e.startTime)
+	o.Set("duration", e.duration)
+	if e.entryType == "measure" {
+		if e.detail != nil {
+			o.Set("detail", e.detail)
+		} else {
+			o.Set("detail", sobek.Null())
+		}
+	}
+	if e.entryType == "navigation" {
+		o.Set("initiatorType", "navigation")
+		o.Set("type", "navigate")
+		o.Set("redirectCount", 0)
+		o.Set("workerStart", 0)
+		o.Set("redirectStart", 0)
+		o.Set("redirectEnd", 0)
+		o.Set("fetchStart", 0)
+		o.Set("domainLookupStart", 0)
+		o.Set("domainLookupEnd", 0)
+		o.Set("connectStart", 0)
+		o.Set("connectEnd", 0)
+		o.Set("requestStart", 0)
+		o.Set("responseStart", 0)
+		o.Set("responseEnd", e.duration)
+		o.Set("domInteractive", 0)
+		o.Set("domContentLoadedEventStart", 0)
+		o.Set("domContentLoadedEventEnd", 0)
+		o.Set("domComplete", 0)
+		o.Set("loadEventStart", 0)
+		o.Set("loadEventEnd", 0)
+		o.Set("unloadEventStart", 0)
+		o.Set("unloadEventEnd", 0)
+		o.Set("nextHopProtocol", "")
+		o.Set("serverTiming", vm.NewArray())
+	}
+	o.Set("toJSON", func() *sobek.Object {
+		j := vm.NewObject()
+		j.Set("name", e.name)
+		j.Set("entryType", e.entryType)
+		j.Set("startTime", e.startTime)
+		j.Set("duration", e.duration)
+		return j
+	})
+	return o
 }
