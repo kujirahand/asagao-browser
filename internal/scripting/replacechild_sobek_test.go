@@ -152,3 +152,29 @@ console.log(ret.id, m.textContent);`)
 		t.Errorf("main children = %q, want the text node in p2's place", got)
 	}
 }
+
+// An ancestor as the new child must be rejected, not create a cycle:
+// insertChild's checkChild walks the parent's ancestors (the same
+// guard appendChild and insertBefore rely on).
+func TestReplaceChildAncestorThrows(t *testing.T) {
+	_, out := runReplace(t, `
+		var main = document.getElementById("main");
+		var html = document.documentElement;
+		var threw = false;
+		try { main.replaceChild(html, document.getElementById("p1")); }
+		catch (e) { threw = true; }
+		console.log("threw=" + threw);
+		console.log("main children=" + main.children.length);
+		console.log("docElem intact=" + (document.documentElement === html));
+		console.log("main parent is body=" + (main.parentNode === document.body));
+	`)
+	if !strings.Contains(out, "threw=true") {
+		t.Fatalf("ancestor replaceChild did not throw: %s", out)
+	}
+	if !strings.Contains(out, "main children=3") {
+		t.Fatalf("tree changed after rejected replaceChild: %s", out)
+	}
+	if !strings.Contains(out, "docElem intact=true") || !strings.Contains(out, "main parent is body=true") {
+		t.Fatalf("tree damaged by rejected replaceChild: %s", out)
+	}
+}
