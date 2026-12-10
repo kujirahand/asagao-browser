@@ -38,6 +38,8 @@ type Style struct {
 	// Visibility is "visible", "hidden" or "collapse". Inherited. A
 	// hidden box keeps its place in the layout but is not painted.
 	Visibility string
+	// Transparent is true for opacity:0. Partial opacity is not supported.
+	Transparent bool
 	// OverflowX and OverflowY are "visible", "hidden", "clip",
 	// "scroll" or "auto". Not inherited.
 	OverflowX, OverflowY string
@@ -628,6 +630,14 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		switch lv {
 		case "visible", "hidden", "collapse":
 			s.Visibility = lv
+		}
+	case "opacity":
+		if v, err := strconv.ParseFloat(strings.TrimSpace(lv), 64); err == nil && !math.IsNaN(v) {
+			if v <= 0 {
+				s.Transparent = true
+			} else {
+				s.Transparent = false
+			}
 		}
 	case "overflow":
 		parts := strings.Fields(lv)
@@ -1314,6 +1324,8 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.BoxShadows = src.BoxShadows
 	case "visibility":
 		s.Visibility = src.Visibility
+	case "opacity":
+		s.Transparent = src.Transparent
 	case "overflow-x":
 		s.OverflowX = src.OverflowX
 	case "overflow-y":

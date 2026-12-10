@@ -1278,7 +1278,7 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 			c.shift = 0
 		}
 		ca, cd := l.cellExtent(c)
-		asc, desc = max(asc, ca+max(0, c.shift)), max(desc, cd+max(0, -c.shift))
+		asc, desc = max(asc, ca+c.shift), max(desc, cd-c.shift)
 	}
 	// vertical-align: top/bottom: move the box's top (bottom) edge to the
 	// top (bottom) of the line box.

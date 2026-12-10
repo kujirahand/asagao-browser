@@ -582,7 +582,7 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 ## 10. 未対応
 
 - フォントとテキスト: `letter-spacing`、`word-spacing`、`text-indent`、`text-transform`、`white-space`、`text-shadow`、`overline`、`justify`（両端揃え）、`widows`、`orphans`。
-- ボックス: `height`（`iframe`、`img`、および表セルの行高さの最小値を除く）、`overflow`、`outline`、`opacity`、空以外の `clip-path` 図形、縦書きと右から左の論理プロパティ。
+- ボックス: `height`（`iframe`、`img`、および表セルの行高さの最小値を除く）、`overflow`、`outline`、0 と 1 の間の `opacity`、空以外の `clip-path` 図形、縦書きと右から左の論理プロパティ。
 - レイアウト: grid の明示配置とプロパティ表の範囲外のトラック指定、マルチカラム、`inline-block` の挙動、ビューアでの `position: sticky` / `fixed` のスクロールピン留め。Flexbox は対応しています（プロパティ表を参照）が、`order`、`align-content`、column 方向の折り返し、正確な baseline 揃えは除きます。
 - 表: `border-collapse`、`border-spacing`、`cellspacing` / `cellpadding`、セルの `vertical-align`、`table-layout`、セルの `border-radius`。
 - リスト: `list-style`、`list-style-type`、`ol` の `start`、独自マーカー。

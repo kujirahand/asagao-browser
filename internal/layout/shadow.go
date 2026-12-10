@@ -138,6 +138,24 @@ func (l *layouter) shadowPrims(n *dom.Node, st *css.Style, boxX, boxY, boxW, box
 				srx[c] = max(rx[c]+expand, 0)
 				sry[c] = max(ry[c]+expand, 0)
 			}
+			// An unblurred, unspread shadow on a square box is clipped
+			// out of the border box, even when its background is transparent.
+			// A one-axis offset leaves a single outside strip.
+			if len(rs.expands) == 1 && expand == 0 && rx == [4]float64{} && ry == [4]float64{} && (rs.ox == 0 || rs.oy == 0) {
+				p := prim{kind: pFill, color: col, from: n}
+				switch {
+				case rs.ox > 0:
+					p.x, p.y, p.w, p.h = max(boxX+boxW, boxX+rs.ox), boxY, min(rs.ox, boxW), boxH
+				case rs.ox < 0:
+					p.x, p.y, p.w, p.h = boxX+rs.ox, boxY, min(-rs.ox, boxW), boxH
+				case rs.oy > 0:
+					p.x, p.y, p.w, p.h = boxX, max(boxY+boxH, boxY+rs.oy), boxW, min(rs.oy, boxH)
+				case rs.oy < 0:
+					p.x, p.y, p.w, p.h = boxX, boxY+rs.oy, boxW, min(-rs.oy, boxH)
+				}
+				out = append(out, p)
+				continue
+			}
 			out = append(out, prim{kind: pFill,
 				x: boxX + rs.ox - expand, y: boxY + rs.oy - expand,
 				w: w, h: h,

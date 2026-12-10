@@ -2,6 +2,19 @@ package layout
 
 import "testing"
 
+func TestTransparentControlKeepsHitTarget(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><input type="checkbox" checked style="opacity:0;width:40pt;height:30pt"><p>Visible</p></body>`)
+	if len(pages[0].Controls) != 1 {
+		t.Fatalf("transparent control must remain interactive: %+v", pages[0].Controls)
+	}
+	if rects := allRects(pages); len(rects) != 0 {
+		t.Errorf("transparent control painted rectangles: %+v", rects)
+	}
+	if _, ok := textPos(pages[0])["Visible"]; !ok {
+		t.Error("visible sibling was not painted")
+	}
+}
+
 // Tests for the CSS that application pages (GitHub and the like) rely
 // on: blocks inside inline wrappers, visibility, empty clip-path,
 // min-width / max-width / box-sizing, auto-margin centering, logical

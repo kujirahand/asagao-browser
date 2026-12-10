@@ -65,3 +65,22 @@ func TestTableMixedExplicitAndAnonymousRows(t *testing.T) {
 		t.Errorf("expected anonymous row cell c2.Y (%v) > explicit row cell c1.Y (%v)", c2.Y, c1.Y)
 	}
 }
+
+func TestFloatTableWithOrdinaryChildren(t *testing.T) {
+	g := tableBoxes(t, `<body style="margin:0">`+
+		`<figure id="figure" style="display:table;float:right;width:150pt;margin:0">`+
+		`<div id="image" style="height:80pt">image</div><figcaption id="caption">caption</figcaption></figure>`+
+		`<div id="sidebar" style="float:right;clear:right;width:150pt;height:20pt">sidebar</div>`+
+		`<p>Text beside the figures</p></body>`)
+	for _, id := range []string{"figure", "image", "caption", "sidebar"} {
+		if _, ok := g[id]; !ok {
+			t.Fatalf("no box for #%s: %+v", id, g)
+		}
+	}
+	if g["caption"].Y < g["image"].Y+g["image"].Height-0.01 {
+		t.Errorf("caption overlaps image: %+v", g)
+	}
+	if g["sidebar"].Y < g["figure"].Y+g["figure"].Height-0.01 {
+		t.Errorf("sidebar does not clear figure: %+v", g)
+	}
+}

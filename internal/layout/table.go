@@ -319,6 +319,19 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 	if l.err != nil {
 		return 0
 	}
+	var rows []*trow
+	l.collectRows(n, &rows, cw)
+	if len(rows) == 0 {
+		// A table with ordinary children needs an anonymous row and cell.
+		// Until those boxes are constructed, lay out the children as a block
+		// rather than dropping them entirely (e.g. Wikipedia thumbnails).
+		fallback := *st
+		fallback.Display = "block"
+		if widthOverride != nil {
+			fallback.Width = &css.Length{Value: *widthOverride, Unit: css.UnitPT}
+		}
+		return l.block(n, &fallback, x, y, cw)
+	}
 	for _, child := range n.Children {
 		if child.Tag != "caption" {
 			continue
@@ -330,8 +343,6 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 	}
 	fs := st.FontSize.Value
 	bm := l.boxMetrics(st, cw)
-	var rows []*trow
-	l.collectRows(n, &rows, cw)
 
 	ncols := 0
 	busy := make([]int, 0)
