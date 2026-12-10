@@ -12,7 +12,16 @@ import (
 // Computed maps document nodes to their computed styles.
 type Computed struct {
 	// cascader is the state of the cascade that produced this Computed.
-	cascader         *cascader
+	// It is kept so that the style of a subtree can be recomputed after
+	// ComputeStyles returned: ResolveContainer re-styles a query
+	// container's subtree during layout, so a Computed with @container
+	// rules is NOT immutable once built (see ResolveContainer).
+	cascader *cascader
+	// cq is the @container state; nil when the document has no @container
+	// rule, which keeps every cq code path off the cascade.
+	cq *cqState
+	// cqRewalks counts the nodes ResolveContainer re-styled.
+	cqRewalks        int
 	styles           map[*dom.Node]*Style
 	origins          map[*dom.Node]map[string]DeclOrigin
 	generated        map[*dom.Node][]*dom.Node
@@ -140,6 +149,8 @@ type matched struct {
 	line           int
 	sheet          int
 	ua             bool
+	// cq is the @container condition stack of the rule (all must hold).
+	cq []*containerQuery
 }
 
 // uaIndex is the rule index of uaRules, built once and shared by all
@@ -175,6 +186,7 @@ func matchRules(rules []rule, n *dom.Node, def definedFn) []matched {
 					line:    r.line,
 					sheet:   r.sheet,
 					ua:      r.ua,
+					cq:      r.cq,
 				})
 			}
 		}
@@ -238,6 +250,12 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		c.Page.merge(pg)
 	}
 	st.rankLayers(author)
+	for i := range author {
+		if len(author[i].cq) > 0 {
+			c.cq = newCQState()
+			break
+		}
+	}
 	c.FontFaces = st.fontFaces
 	c.NamedPages = st.namedPages
 	selection := selectionRules(author)
@@ -310,6 +328,10 @@ type cascader struct {
 	afterIndex     *ruleIndex
 
 	contentCache map[string]contentValue
+
+	// styled counts the nodes styleNode has computed; ResolveContainer
+	// reports the difference around a re-walk as the re-styled node count.
+	styled int
 }
 
 // styleNode computes the Style of n (a pseudo-element when owner is its
@@ -317,6 +339,7 @@ type cascader struct {
 func (cs *cascader) styleNode(n, owner *dom.Node, parent *Style, authorMatches []matched) *Style {
 	c, w, st, def, opts := cs.c, cs.w, cs.st, cs.def, cs.opts
 	selection, selectionIndex, backdropIndex, contentCache := cs.selection, cs.selectionIndex, cs.backdropIndex, cs.contentCache
+	cs.styled++
 	s := inheritFrom(parent)
 	if n.IsText() || n.IsComment() {
 		s.finish()
@@ -632,7 +655,9 @@ func (cs *cascader) styleNode(n, owner *dom.Node, parent *Style, authorMatches [
 // nil when no generated content results.
 func (cs *cascader) makePseudo(n *dom.Node, parent *Style, name string, ix *ruleIndex) *dom.Node {
 	c := cs.c
-	matches := ix.match(n, cs.def)
+	// The container of a pseudo-element is searched from its originating
+	// element n, which is the pseudo-element's parent.
+	matches := cs.filterContainer(n, ix.match(n, cs.def))
 	if len(matches) == 0 {
 		return nil
 	}
@@ -662,7 +687,17 @@ func (cs *cascader) walk(n *dom.Node, parent *Style) {
 		cs.styleNode(n, nil, parent, nil)
 		return
 	}
-	s := cs.styleNode(n, nil, parent, cs.authorIndex.match(n, cs.def))
+	s := cs.styleNode(n, nil, parent, cs.filterContainer(n.Parent, cs.authorIndex.match(n, cs.def)))
+	if c.cq != nil && s.ContainerType != "" {
+		cs.approxFrame(n, s)
+	}
+	cs.walkChildren(n, s)
+}
+
+// walkChildren styles the generated content and the children of n, whose
+// computed style is s. ResolveContainer calls it to re-style a subtree.
+func (cs *cascader) walkChildren(n *dom.Node, s *Style) {
+	c := cs.c
 	if s.Display != "none" && allowsGeneratedChildren(n) {
 		before, after := cs.makePseudo(n, s, "before", cs.beforeIndex), cs.makePseudo(n, s, "after", cs.afterIndex)
 		var defSummary *dom.Node

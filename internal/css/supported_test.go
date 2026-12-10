@@ -150,6 +150,8 @@ func TestSupportedSamples(t *testing.T) {
 			sample = "16 / 9"
 		case prop == "container-type":
 			sample = "inline-size"
+		case prop == "container-name":
+			sample = "sidebar"
 		case prop == "container":
 			sample = "sidebar / inline-size"
 		case prop == "page":

@@ -15,6 +15,9 @@ type SelectionStyle struct {
 func selectionRules(author []rule) []rule {
 	var out []rule
 	for _, r := range author {
+		if len(r.cq) > 0 {
+			continue // a container condition cannot be resolved here
+		}
 		selRule := r
 		selRule.sels, selRule.selTexts = nil, nil
 		for _, sel := range r.sels {
