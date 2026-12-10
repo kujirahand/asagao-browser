@@ -291,7 +291,7 @@ func isBareWhitespace(run []*dom.Node) bool {
 }
 
 // isWhitespaceRun reports whether a pending inline run contains nothing
-// but whitespace text (no <br>, no <img>, no visible characters).
+// but whitespace text and elements that do not paint their own backgrounds.
 func (l *layouter) isWhitespaceRun(run []*dom.Node) bool {
 	var check func(n *dom.Node) bool
 	check = func(n *dom.Node) bool {
@@ -303,6 +303,10 @@ func (l *layouter) isWhitespaceRun(run []*dom.Node) bool {
 			return true // draws no box
 		}
 		if n.Tag == "br" || n.Tag == "q" || n.Tag == "img" || n.Tag == "canvas" || n.Tag == "svg" || n.Tag == "input" || n.Tag == "select" || n.Tag == "textarea" || n.Tag == "button" || n.Tag == "progress" || n.Tag == "meter" {
+			return false
+		}
+		if st := l.styles.Style(n); st != nil &&
+			(st.BackgroundImage != "" || st.BackgroundGradient != nil || maskApplies(st)) {
 			return false
 		}
 		for _, c := range l.styles.LayoutChildren(n) {
