@@ -30,6 +30,7 @@ import (
 
 	"github.com/kujirahand/asagao-browser/internal/browser"
 	"github.com/kujirahand/asagao-browser/internal/clog"
+	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/giobackend"
 	"github.com/kujirahand/asagao-browser/internal/htmlmd"
@@ -502,6 +503,22 @@ func (c *config) runUserScripts(parsed *giobackend.Parsed, warn func(string), lg
 	return nil
 }
 
+// openDetails sets the open attribute on every <details> under n.
+func openDetails(n *dom.Node) {
+	if n == nil {
+		return
+	}
+	if n.Tag == "details" {
+		if n.Attr == nil {
+			n.Attr = map[string]string{}
+		}
+		n.Attr["open"] = ""
+	}
+	for _, ch := range n.Children {
+		openDetails(ch)
+	}
+}
+
 // render produces the output documents for the page: one per page for png and
 // svg, a single one for the other formats. The DOM and the layout are read
 // inside Session.Sync so a script job cannot change the tree meanwhile.
@@ -530,15 +547,27 @@ func render(p *giobackend.Parsed, c *config, pageURL *url.URL, origins map[strin
 	}
 	if c.format == "markdown" {
 		var md string
+		var styleErr error
 		p.Session.Sync(func() {
+			// Collapsed <details> content is still part of the document, so
+			// style it as open. The page is discarded after this.
+			openDetails(p.Doc.Body)
+			var styles *css.Computed
+			if styles, styleErr = giobackend.ComputeStyles(p); styleErr != nil {
+				return
+			}
 			md = htmlmd.Convert(p.Doc, htmlmd.Options{
 				Resolve: newResolverWithOrigins(p.Doc, pageURL, origins),
 				// -nojs means the page ran without scripts, so
 				// <noscript> content is part of the page.
 				ScriptingEnabled: c.runJS && scripting.New().Enabled(),
+				Styles:           styles,
 			})
 		})
 		p.Session.Close()
+		if styleErr != nil {
+			return nil, styleErr
+		}
 		return [][]byte{[]byte(md)}, nil
 	}
 	r := giobackend.NewRenderer()

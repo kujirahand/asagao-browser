@@ -3,15 +3,16 @@
 // the DOM after scripts have run and writes the body as Markdown, keeping
 // headings, lists, tables, links and code blocks. The conversion is
 // deterministic: it does not guess at the "main content" and never looks
-// at class or id attributes. Elements that CSS hides still appear; only
-// elements that are never rendered (script, style, template, hidden,
-// closed dialogs, form controls, ...) are dropped.
+// at class or id attributes. Elements that are never rendered (script,
+// style, template, hidden, closed dialogs, form controls, ...) are
+// dropped, and so is content that CSS hides when styles are given.
 package htmlmd
 
 import (
 	"strconv"
 	"strings"
 
+	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 )
 
@@ -23,6 +24,10 @@ type Options struct {
 	// ScriptingEnabled reports that the document was read with
 	// scripting on, so <noscript> content is not part of the page.
 	ScriptingEnabled bool
+	// Styles are the computed styles of the document. When set, content
+	// that CSS hides (display: none, visibility: hidden) is left out
+	// (Issue #682). Nil keeps it.
+	Styles *css.Computed
 }
 
 type converter struct {
@@ -52,9 +57,26 @@ var skipTags = map[string]bool{
 	"meta": true, "link": true, "object": true, "embed": true,
 	"colgroup": true, "col": true, "head": true, "svg": true,
 	"canvas": true, "iframe": true, "video": true, "audio": true,
-	"source": true, "select": true, "textarea": true, "button": true,
+	"source": true, "select": true, "textarea": true,
 	"datalist": true,
 	"noscript": false, // handled in excluded: only skipped with scripting
+}
+
+// invisible reports that CSS makes n itself not visible.
+func (c *converter) invisible(n *dom.Node) bool {
+	if c.opt.Styles == nil {
+		return false
+	}
+	v := c.opt.Styles.Style(n).Visibility
+	return v == "hidden" || v == "collapse"
+}
+
+// text returns the character data of a text node, or "" when hidden.
+func (c *converter) text(n *dom.Node) string {
+	if c.invisible(n) {
+		return ""
+	}
+	return n.Text
 }
 
 // excluded reports whether n and its subtree produce no output.
@@ -72,6 +94,11 @@ func (c *converter) excluded(n *dom.Node) bool {
 	if n.Tag == "input" {
 		return true // a checkbox is consumed by its <li>, never inline
 	}
+	// visibility: hidden is not a subtree property (a child may be
+	// visible again), so it is checked on the content: see invisible.
+	if c.opt.Styles != nil && c.opt.Styles.Style(n).Display == "none" {
+		return true
+	}
 	return skipTags[n.Tag]
 }
 
@@ -87,7 +114,7 @@ var blockTags = map[string]bool{
 }
 
 var inlineTags = map[string]bool{
-	"a": true, "abbr": true, "b": true, "bdi": true, "bdo": true,
+	"a": true, "abbr": true, "b": true, "button": true, "bdi": true, "bdo": true,
 	"big": true, "br": true, "cite": true, "code": true, "data": true,
 	"del": true, "dfn": true, "em": true, "font": true, "i": true,
 	"img": true, "ins": true, "kbd": true, "label": true, "mark": true,
@@ -129,7 +156,7 @@ func (c *converter) blocks(n *dom.Node) []string {
 	}
 	for _, ch := range n.Children {
 		if ch.IsText() {
-			inline.WriteString(escapeText(ch.Text))
+			inline.WriteString(escapeText(c.text(ch)))
 			continue
 		}
 		if ch.IsComment() || c.excluded(ch) {
@@ -296,6 +323,10 @@ func (c *converter) list(n *dom.Node, indent string) string {
 			content = withoutChild(li, cb)
 		}
 		itemBlocks := c.blocks(content)
+		// An item whose content is all hidden would leave a bare marker.
+		if len(itemBlocks) == 0 && c.opt.Styles != nil && len(li.Children) > 0 && !strings.Contains(marker, "[") {
+			continue
+		}
 		if len(itemBlocks) == 0 {
 			lines = append(lines, strings.TrimRight(indent+marker, " "))
 			continue
