@@ -58,6 +58,26 @@ func TestLogicalProperties(t *testing.T) {
 	}
 }
 
+func TestFlexFlowShorthandReset(t *testing.T) {
+	tests := []struct {
+		name, css, dir, wrap string
+	}{
+		{"omitted direction resets", `#a{flex-direction:column;flex-wrap:wrap} #a{flex-flow:wrap}`, "row", "wrap"},
+		{"omitted wrap resets", `#a{flex-wrap:wrap} #a{flex-flow:column}`, "column", "nowrap"},
+		{"both given", `#a{flex-flow:column wrap}`, "column", "wrap"},
+		{"wrap only", `#a{flex-flow:wrap}`, "row", "wrap"},
+		{"invalid ignored", `#a{flex-flow:bogus}`, "row", "nowrap"},
+		{"invalid keeps earlier", `#a{flex-direction:column} #a{flex-flow:bogus}`, "column", "nowrap"},
+		{"empty keeps earlier", `#a{flex-direction:column} #a{flex-flow:}`, "column", "nowrap"},
+	}
+	for _, tt := range tests {
+		s := modernStyle(t, tt.css, `<div id="a"></div>`, "#a")
+		if s.FlexDirection != tt.dir || s.FlexWrap != tt.wrap {
+			t.Errorf("%s: %q -> %s %s, want %s %s", tt.name, tt.css, s.FlexDirection, s.FlexWrap, tt.dir, tt.wrap)
+		}
+	}
+}
+
 func TestVisibilityInheritsAndClipPath(t *testing.T) {
 	s := modernStyle(t, `#p{visibility:hidden}#q{clip-path:inset(50%)}`, `<div id="p"><span id="c">x</span></div><div id="q"></div>`, "#c")
 	if s.Visibility != "hidden" {
