@@ -91,6 +91,8 @@ Error codes: `-32700` (not JSON), `-32600` (missing `id` or `method`), `-32601` 
 | `DOM.querySelector {nodeId, selector}` | `{nodeId}` of the first descendant matching the CSS selector, or `0`. The `#document` node searches the whole tree; an element never matches itself. |
 | `DOM.querySelectorAll {nodeId, selector}` | `{nodeIds}`, in document order. |
 | `DOM.getOuterHTML {nodeId}` | `{outerHTML}`, serialized by the engine (attributes sorted by name). The document node gives the root element. |
+| `DOM.describeNode {nodeId \| backendNodeId \| objectId, depth}` | `{node}`: the CDP Node for the target, addressed by `nodeId`, `backendNodeId` or a Runtime `objectId` (in that priority). `depth` limits the subtree (the protocol default `1` returns the node and its children; `-1` is unlimited; `0` returns the node alone, without `children`). |
+| `DOM.resolveNode {nodeId \| backendNodeId}` | `{object}`: the Runtime RemoteObject for the node, with an `objectId` usable in `Runtime.callFunctionOn`. The document node resolves to the page's `document`. |
 | `<Domain>.enable`, `<Domain>.disable` | `{}` for **any** domain (`Page`, `Runtime`, `DOM`, `Network`, `Log`, ...). Nothing is switched on: events are not gated by `enable` (`Runtime.enable` additionally announces the default context, as above). |
 
 Every other method is error `-32601`.
@@ -172,6 +174,6 @@ ports.
 - **Several targets / tabs**: there is one page target and one tab; `Target.createTarget` navigates it, `Target.closeTarget` does nothing, and browser contexts are not separate. Legacy (non-flatten) sessions and `Target.sendMessageToTarget` are missing.
 - **Domains**: `Network` and `Input` beyond the stubs above (no request events, no input dispatch), `Fetch`, `Console`, `Log` entries, `Page.printToPDF`, `Page.setLifecycleEventsEnabled` gating, scripts registered with `Page.addScriptToEvaluateOnNewDocument` (never run), and DOM events (`DOM.documentUpdated`, ...). Other `*.enable` calls only answer success.
 - **`Runtime`**: `Runtime.getProperties`, `Runtime.queryObjects`, `Runtime.consoleAPICalled` and exception events are not supported.
-- **`DOM`**: node mutation and `DOM.describeNode`, `DOM.resolveNode`, shadow DOM and iframe content documents.
+- **`DOM`**: node mutation, shadow DOM and iframe content documents.
 - **Event broadcast**: events such as `Page.frameNavigated` go only to the connection whose command caused them, not to every connected client.
 - Other screenshot formats and options, `file:` and `data:` navigation, and the DevTools front end (`devtoolsFrontendUrl` is empty).
