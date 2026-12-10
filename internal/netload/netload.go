@@ -381,6 +381,20 @@ func readResponse(resp *http.Response, limit int64, decode bool, rejectEarly boo
 	}
 	ct := resp.Header.Get("Content-Type")
 	var br io.Reader = resp.Body
+	if decode && isCSSContentType(ct) {
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+		if err != nil {
+			return nil, nil, "", resp.StatusCode, err
+		}
+		if int64(len(raw)) > limit {
+			return nil, nil, "", resp.StatusCode, fmt.Errorf("body exceeds %d bytes", limit)
+		}
+		body := decodeCSS(raw, ct)
+		if int64(len(body)) > limit {
+			return nil, nil, "", resp.StatusCode, fmt.Errorf("body exceeds %d bytes", limit)
+		}
+		return body, resp.Request.URL, ct, resp.StatusCode, nil
+	}
 	if decode {
 		br, err = charset.NewReader(resp.Body, ct)
 		if err == io.EOF {
