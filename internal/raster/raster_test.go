@@ -160,6 +160,34 @@ func TestRenderAlpha(t *testing.T) {
 	}
 }
 
+// A fractional-origin opaque rect must go through the rasterizer, which
+// blends the half-covered edge pixels; the integer-aligned fast path must
+// not snap it to whole pixels.
+func TestRenderFractionalRectEdges(t *testing.T) {
+	fonts := testFonts(t)
+	red := css.Color{R: 1}
+	// The width makes the right edge land on a whole pixel (51), so only
+	// the origin is fractional: a fast path that ignored the origin's
+	// alignment would paint pixel 10 solid red.
+	page := &layout.Page{Width: pageW, Height: pageH, Items: []layout.Item{
+		layout.RectItem{X: 10.5, Y: 10, W: 40.5, H: 40, Fill: &red},
+	}}
+	imgs, err := Render([]*layout.Page{page}, fonts, "", false, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := imgs[0].NRGBAAt(30, 30); got != (color.NRGBA{R: 255, A: 255}) {
+		t.Errorf("interior pixel = %v, want red", got)
+	}
+	got := imgs[0].NRGBAAt(10, 30)
+	if got.R != 255 || got.A != 255 || got.G < 100 || got.G > 160 || got.B != got.G {
+		t.Errorf("edge pixel (10,30) = %v, want about {255, 128, 128, 255}", got)
+	}
+	if got := imgs[0].NRGBAAt(51, 30); got != (color.NRGBA{R: 255, G: 255, B: 255, A: 255}) {
+		t.Errorf("outside pixel = %v, want white", got)
+	}
+}
+
 func TestRenderColorEmoji(t *testing.T) {
 	fonts, err := text.LoadFontSet(nil, "", "", "", "")
 	if err != nil {
