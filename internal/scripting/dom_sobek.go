@@ -357,11 +357,11 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 			o.Set("nodeName", "#text")
 			o.Set("nodeType", 3)
 		} else if n.Tag == commentTag {
-			o.SetPrototype(ifaces.node)
+			o.SetPrototype(ifaces.comment)
 			o.Set("nodeName", "#comment")
 			o.Set("nodeType", 8)
 		} else if n.Tag == doctypeTag {
-			o.SetPrototype(ifaces.node)
+			o.SetPrototype(ifaces.documentType)
 			o.Set("nodeName", n.Text)
 			o.Set("nodeType", 10)
 			o.Set("name", n.Text)

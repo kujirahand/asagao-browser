@@ -21,6 +21,7 @@ type interfaceSet struct {
 	documentFragment *sobek.Object            // DocumentFragment.prototype
 	text             *sobek.Object            // Text.prototype
 	comment          *sobek.Object            // Comment.prototype
+	documentType     *sobek.Object            // DocumentType.prototype
 	element          *sobek.Object            // Element.prototype
 	htmlElem         *sobek.Object            // HTMLElement.prototype (fallback)
 	document         *sobek.Object            // HTMLDocument.prototype
@@ -208,7 +209,7 @@ func installInterfaces(vm *sobek.Runtime) *interfaceSet {
 	charData := mk("CharacterData", set.node)
 	set.text = mk("Text", charData)
 	set.comment = mk("Comment", charData)
-	mk("DocumentType", set.node)
+	set.documentType = mk("DocumentType", set.node)
 	mk("ProcessingInstruction", charData)
 	set.element = mk("Element", set.node)
 	set.htmlElem = mk("HTMLElement", set.element)
@@ -250,6 +251,9 @@ func (s *interfaceSet) protoFor(n *dom.Node) *sobek.Object {
 	}
 	if n.IsComment() {
 		return s.comment
+	}
+	if n.Tag == doctypeTag {
+		return s.documentType
 	}
 	if p, ok := s.byTag[n.Tag]; ok {
 		return p
