@@ -497,7 +497,16 @@ func (r *renderer) image(it layout.ImageItem) {
 		r.printf(`<g clip-path="url(#%s)">`+"\n", id)
 		defer r.printf("</g>\n")
 	}
-	r.printf(`<image x="%s" y="%s" width="%s" height="%s" preserveAspectRatio="none" xlink:href="%s"/>`+"\n", num(it.X), num(it.Y), num(it.W), num(it.H), uri)
+	r.printf(`<image x="%s" y="%s" width="%s" height="%s" preserveAspectRatio="none"%s xlink:href="%s"/>`+"\n", num(it.X), num(it.Y), num(it.W), num(it.H), opacityAttr(it.Alpha()), uri)
+}
+
+// opacityAttr returns an opacity attribute for a, or "" when a is 1 so an
+// opaque image's output stays as it was.
+func opacityAttr(a float64) string {
+	if a >= 1 {
+		return ""
+	}
+	return fmt.Sprintf(` opacity="%s"`, num(a))
 }
 
 func (r *renderer) background(it layout.BackgroundImageItem) {
@@ -522,7 +531,7 @@ func (r *renderer) background(it layout.BackgroundImageItem) {
 	if !it.RepeatY {
 		y, h = it.OriginY, it.TileH
 	}
-	r.printf(`<g clip-path="url(#%s)"><rect x="%s" y="%s" width="%s" height="%s" fill="url(#%s)"/></g>`+"\n", clipID, num(x), num(y), num(w), num(h), patID)
+	r.printf(`<g clip-path="url(#%s)"><rect x="%s" y="%s" width="%s" height="%s" fill="url(#%s)"%s/></g>`+"\n", clipID, num(x), num(y), num(w), num(h), patID, opacityAttr(it.Alpha()))
 }
 
 // gradient draws a linear gradient over the border box. Stop positions

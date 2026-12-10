@@ -153,8 +153,8 @@ var supported = func() map[string]valueCheck {
 		"user-select":           oneOf("auto", "text", "none"),
 		"visibility":            oneOf("visible", "hidden", "collapse"),
 		"opacity": func(v string) bool {
-			n, ok := parseOpacity(v)
-			return ok && (n <= 0 || n >= 1)
+			_, ok := parseOpacity(v)
+			return ok
 		},
 		"text-align": oneOf("left", "right", "center", "start", "end"), "text-decoration": decorationValue, "text-decoration-line": decorationValue,
 		"vertical-align": func(v string) bool {

@@ -59,6 +59,9 @@ type prim struct {
 	base float64 // baseline offset from the top, in points, for a pControl
 	src  string
 	dir  string // directory a pImage or pBgImage src resolves against
+	// opacity is the alpha of a pImage or pBgImage from the element's
+	// effective opacity; zero means not set (opaque). Set by dropInvisible.
+	opacity float64
 	// ofit, oposX, oposY, oiw, oih and ofs carry the object-fit data of
 	// a pImage: the keyword, the object-position, the intrinsic size in
 	// points and the font size for resolving position lengths. paginate
@@ -1021,7 +1024,11 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	}
 	if n.Tag == "summary" && n.Parent != nil && n.Parent.Tag == "details" && boxW > 0 && bottom-top > 0 {
 		l.emit(prim{kind: pControl, node: n, text: "summary", x: boxX, y: top, w: boxW, h: bottom - top, fs: fs})
+		start := len(l.prims)
 		l.emitDisclosureMarker(n.Parent, st, boxX+2, top+bm.b[css.Top]+bm.p[css.Top]+fs*0.55)
+		for i := start; i < len(l.prims); i++ {
+			l.prims[i].from = n
+		}
 	}
 	// Inline-level position:relative boxes inside this block shift
 	// only their own drawing; blockWH's range shift below cannot see

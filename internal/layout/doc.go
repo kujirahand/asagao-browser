@@ -309,10 +309,28 @@ type ImageItem struct {
 	// nil when unknown. It is not used when drawing: the viewer uses it to
 	// find the items to update when a lazy image arrives.
 	Node *dom.Node
+	// Opacity is the alpha the image is drawn with, from the element's
+	// effective opacity. The zero value means not set: opaque. Read it
+	// with Alpha.
+	Opacity float64
 	// Pin is the pinned subtree this item belongs to (continuous
 	// output only); nil for ordinary items.
 	Pin    *Pin
 	Source ItemSource
+}
+
+// Alpha returns the alpha in 0..1 the image is drawn with; 1 when Opacity
+// is not set.
+func (it ImageItem) Alpha() float64 { return itemAlpha(it.Opacity) }
+
+// itemAlpha maps an Opacity field to an alpha: the zero value (not set)
+// and anything out of range count as opaque, since a fully transparent
+// element is never turned into an item.
+func itemAlpha(o float64) float64 {
+	if o <= 0 || o >= 1 {
+		return 1
+	}
+	return o
 }
 
 // BackgroundImageItem paints Src (a file path resolved against Dir, or a
@@ -328,11 +346,18 @@ type BackgroundImageItem struct {
 	OriginX, OriginY float64
 	TileW, TileH     float64
 	RepeatX, RepeatY bool
+	// Opacity is the alpha the image is drawn with; the zero value
+	// means not set: opaque. Read it with Alpha.
+	Opacity float64
 	// Pin is the pinned subtree this item belongs to (continuous
 	// output only); nil for ordinary items.
 	Pin    *Pin
 	Source ItemSource
 }
+
+// Alpha returns the alpha in 0..1 the image is drawn with; 1 when Opacity
+// is not set.
+func (it BackgroundImageItem) Alpha() float64 { return itemAlpha(it.Opacity) }
 
 // GradientStopF is a resolved color stop: Pos is the fraction (0..1, not
 // clamped to that range) along the gradient line.

@@ -38,11 +38,12 @@ type Style struct {
 	// Visibility is "visible", "hidden" or "collapse". Inherited. A
 	// hidden box keeps its place in the layout but is not painted.
 	Visibility string
-	// Transparent is true for opacity:0. Partial opacity is not supported.
-	Transparent bool
+	// Opacity is the opacity property clamped to 0..1 (initial 1). Not
+	// inherited; layout multiplies it down the ancestor chain.
+	Opacity float64
 	// Animated is true when the element names a CSS animation. Animations
 	// do not run, so opacity:0 on such an element is usually the first
-	// frame of a fade-in and must not hide it.
+	// frame of a fade-in and must not hide it: its opacity is ignored.
 	Animated bool
 	// OverflowX and OverflowY are "visible", "hidden", "clip",
 	// "scroll" or "auto". Not inherited.
@@ -242,6 +243,7 @@ func defaultStyle() *Style {
 		TextDecoration:    "none",
 		FlexDirection:     "row",
 		Visibility:        "visible",
+		Opacity:           1,
 		OverflowX:         "visible",
 		OverflowY:         "visible",
 		FlexWrap:          "nowrap",
@@ -607,7 +609,8 @@ var cornerProps = map[string]int{
 	"border-bottom-left-radius":  BottomLeft,
 }
 
-// parseOpacity reads an opacity value: a number or a percentage.
+// parseOpacity reads an opacity value: a number or a percentage. The
+// result is not clamped.
 func parseOpacity(v string) (float64, bool) {
 	num, pct := strings.CutSuffix(strings.TrimSpace(v), "%")
 	n, err := strconv.ParseFloat(num, 64)
@@ -650,7 +653,7 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		}
 	case "opacity":
 		if v, ok := parseOpacity(lv); ok {
-			s.Transparent = v <= 0
+			s.Opacity = min(max(v, 0), 1)
 		}
 	case "animation", "animation-name":
 		s.Animated = lv != "" && lv != "none"
@@ -1340,7 +1343,7 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 	case "visibility":
 		s.Visibility = src.Visibility
 	case "opacity":
-		s.Transparent = src.Transparent
+		s.Opacity = src.Opacity
 	case "overflow-x":
 		s.OverflowX = src.OverflowX
 	case "overflow-y":
