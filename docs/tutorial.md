@@ -34,7 +34,7 @@ To build from source (Go and [just](https://github.com/casey/just); the GUI part
 ```sh
 git clone https://github.com/kujirahand/asagao-browser.git
 cd asagao-browser
-just build   # writes the full build to bin/asagao (bin/asagao.exe on Windows)
+just build   # writes bin/asagao and bin/gao (with .exe on Windows)
 ```
 
 The source build is not on your `PATH`, so in the rest of this tutorial read `asagao` as `./bin/asagao` (or `./bin/asagao.exe` on Windows) if you built it yourself. Either way, check that it worked:

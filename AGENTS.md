@@ -101,7 +101,7 @@
 | `scripts/` | 開発・リリース用のシェルスクリプト。`build-release.sh [version] [all|gao|browser]` は、gao モードではコマンドライン専用ビルド（コマンド名 `gao`、JavaScript・WebSocket 有効、ブラウザなし）を 6 ターゲット（linux/darwin/windows × amd64/arm64）向けにクロスコンパイルし、browser モードではブラウザ版の asagao（コマンド名 `asagao`）を CGO の GUI バイナリのためクロスコンパイルせずホストプラットフォーム向けにネイティブビルドして、いずれもアーカイブ（`gao_*` / `asagao_*`）と `checksums.txt` を `dist/` に出力する（all が既定で両方）。ブラウザ版のリリースも JavaScript・WebSocket を有効にする。`install.sh`（Linux/macOS）と `install.ps1`（Windows）は、curl／irm 経由で最新リリースのブラウザビルド（`asagao_*` アーカイブ）を取得・SHA-256 検証・インストールする利用者向けインストーラ。`release-windows.ps1` は Windows ネイティブ（CGO）でブラウザ版をビルドして指定バージョンの GitHub Release へアップロードし checksums.txt の該当行も更新する開発者向けスクリプトで、`just release-windows <version>` から呼ぶ。`make-app-bundle.sh <binary> <icns> <version> <output.app>` は macOS のアプリバンドルを組み立てる（Issue #405、build-release.sh の darwin 向けから呼ぶ）。`make-icons.py` はアイコンの PNG／ICO／ICNS を再生成する。`check-isa-level.sh <binary>` は x86-64 ELF の「x86 ISA needed」が baseline を超えていないことを確認するゲートで、`build-release.sh` の Linux amd64 ブラウザ版ビルドから呼ばれる（Issue #433）。`docker-test.sh` は Issue #434 検証用コンテナ内での確認スクリプトで、`just docker-test`（`testdata/Dockerfile`）から呼ばれる。`benchmark/` は Chrome (headless) とのメモリ・処理時間・バイナリサイズの比較ベンチマーク（`benchmark.py` と `fixtures/`、docs/benchmark 参照、Issue #651）。`layout-diff/` は Chrome とのレイアウト比較（Frozen DOM ジオメトリ差分、docs/dev-layout-comparison 参照）の一式で、`just frozen-diff <URL|ファイル>` から `frozen_diff.sh` が凍結・両エンジンの box 採取・差分までを通す |
 | `.github/workflows/` | CI／リリース自動化。`test.yml` は PR と main への push で `just test` を実行する（フォント依存テストが空回りしないよう、Noto CJK・DejaVu・Liberation を入れてから実行）。`release.yml` は `v*` タグの push（または手動実行）で、CLI 成果物を ubuntu-latest でクロスコンパイルし、ブラウザ成果物を各プラットフォームのネイティブランナー（linux/darwin/windows × amd64/arm64 のマトリクス）でビルドして、publish ジョブが全アーカイブと `checksums.txt` を GitHub Release に添付する |
 | `dist/` | リリース用アーカイブの出力先。git 管理対象外 |
-| `justfile` | 開発用タスクランナーの定義（`test` / `check` / `build` / `build_nojs` / `build-app` / `vet-browser` / `fonts` / `docker-test` など） |
+| `justfile` | 開発用タスクランナーの定義（`test` / `check` / `build` / `build-asagao` / `build-gao` / `build_nojs` / `build-app` / `vet-browser` / `fonts` / `docker-test` など） |
 | `Dockerfile` / `.dockerignore` | 実用の Docker イメージ定義（docs/docker 参照）。マルチステージで `gao`（ヘッドレス、JavaScript・WebSocket 有効）をビルドし、Noto CJK / Noto / DejaVu / Liberation を同梱した debian:bookworm-slim に載せる。ENTRYPOINT は `gao`、作業ディレクトリは `/work`。Issue #434 検証用イメージは `testdata/Dockerfile`。`.dockerignore` はローカル取得した IPAex フォントをイメージへ入れない |
 | `README.md` / `README-ja.md` | 利用者向けの入口ドキュメント（英語／日本語）。必ず同時に更新する |
 | `AGENTS.md` | 本ファイル。エージェント向け作業ルール |
@@ -111,7 +111,7 @@
 
 ## 開発の進め方
 
-- タスクは `just` を使う。`just test`（`go test ./...`）、`just check`（vet・test・依存確認）、`just build`（JavaScript・WebSocket 有効）、`just build_nojs`、`just vet-browser`、`just fonts`（IPAex フォント取得）。
+- タスクは `just` を使う。`just test`（`go test ./...`）、`just check`（vet・test・依存確認）、`just build`（`asagao` と `gao` の両方を JavaScript・WebSocket 有効でビルド）、`just build-asagao`、`just build-gao`、`just build_nojs`、`just vet-browser`、`just fonts`（IPAex フォント取得）。
 - 変更後は必ず `just check` を通す。ブラウザ本体の変更では `go test -tags browser ./internal/viewer` と `just vet-browser` も実行し、表示に関わる変更では適切なサンプルをブラウザで開いて目視確認する。実行できない確認があれば理由を報告する。
 - 対応範囲（HTML 要素・CSS）を変えたら、`docs/reference.md` と `docs/reference-ja.md` の両方に反映する。設計を変えたら `docs/architecture.md` と `docs/architecture-ja.md` の両方に反映する。
 

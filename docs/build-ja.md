@@ -28,7 +28,7 @@ go build -tags 'novulkan browser' -o asagao ./cmd/asagao
 `render` と `lint` は使え、`asagao browser` はブラウザモードがこの
 ビルドに含まれていないと表示します。
 
-なお、`just build` でも一緒にビルドされます。JavaScript の実行には `asagao_js`タグが必要です。タグなしでも動きますが、HTML そのままの状態で描画します
+なお、`just build` では `bin/asagao` と `bin/gao` の両方（JavaScript・WebSocket 有効）をビルドします（個別に作る場合は `just build-asagao` / `just build-gao`）。JavaScript の実行には `asagao_js`タグが必要です。タグなしでも動きますが、HTML そのままの状態で描画します
 （標準エラーに `JS: disabled`、有効なら `JS: enabled` と出ます）。`-nojs`を付けると、JavaScript 入りのビルドでもスクリプトを実行せず、落ち着くまでの待ちもしません。`-js`（既定）はその反対です。
 
 ## リリースのパッケージング：アイコンとアプリバンドル

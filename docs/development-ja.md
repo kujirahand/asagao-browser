@@ -13,8 +13,10 @@
 ```sh
 just test                  # go test ./... を実行
 just check                 # vet、test、依存確認を実行
-just make                  # IPAex フォントを必要に応じて取得し、asagao コマンドをビルド
-just build                 # JavaScript 有効の asagao コマンドを bin/asagao（Windows では bin/asagao.exe） にビルド
+just make                  # IPAex フォントを必要に応じて取得し、asagao と gao の両方をビルド
+just build                 # asagao と gao の両方（JavaScript・WebSocket 有効）を bin/ にビルド
+just build-asagao          # GUI ブラウザの asagao を bin/asagao（Windows では bin/asagao.exe）にビルド
+just build-gao             # ヘッドレス CLI の gao を bin/gao（Windows では bin/gao.exe）にビルド
 just build_nojs            # JavaScript なしの asagao コマンドを bin/asagao（Windows では bin/asagao.exe） にビルド
 just test-html5lib         # html5lib-tests の網羅テストを実行（test / check には含まれない）
 just vet-browser           # ブラウザを vet（GUI のプラットフォームライブラリが必要）
