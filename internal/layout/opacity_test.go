@@ -301,3 +301,33 @@ func TestOpacityGroup(t *testing.T) {
 		t.Errorf("groups = %d, fills inside = %d, texts outside = %d, depth = %d; want 1, 2, 1, 0", groups, inside, outside, depth)
 	}
 }
+
+// TestOpacityGroupFrame checks that an opacity group also wraps an
+// iframe: a frame paints every item of its document, so the group is
+// kept (not folded into per-item alphas) when the frame document
+// paints two or more items (Issue #695).
+func TestOpacityGroupFrame(t *testing.T) {
+	pages := layoutFrameFiles(t, map[string]string{
+		"index.html": `<body><div style="opacity:0.5"><iframe src="sub.html" width="200" height="200"></iframe></div></body>`,
+		"sub.html":   `<body><div style="width:40pt;height:40pt;background:red"></div><div style="width:40pt;height:40pt;background:blue;margin-top:-20pt"></div></body>`,
+	}, "index.html")
+	groups, fills := 0, 0
+	for _, pg := range pages {
+		for _, it := range pg.Items {
+			if ci, ok := it.(ClipItem); ok {
+				if _, isGroup := ci.Group(); isGroup {
+					groups++
+				}
+			}
+			if ri, ok := it.(RectItem); ok && ri.Fill != nil {
+				fills++
+				if ri.Fill.Alpha() != 1 {
+					t.Errorf("frame fill has alpha %v, want 1 (group opacity must not be folded per item)", ri.Fill.Alpha())
+				}
+			}
+		}
+	}
+	if groups != 1 || fills != 2 {
+		t.Errorf("groups = %d, fills = %d; want 1, 2", groups, fills)
+	}
+}

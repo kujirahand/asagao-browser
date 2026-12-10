@@ -168,8 +168,15 @@ func (l *layouter) assignOpacityGroups() {
 			source = p.node
 		}
 		p.groups = chainOf(source)
+		// A frame paints every item of its document, not one item:
+		// count those, so a group over a frame with two or more
+		// painted items is not folded into per-item alphas.
+		n := 1
+		if p.kind == pFrame {
+			n = len(p.items)
+		}
 		for _, g := range p.groups {
-			count[g.node]++
+			count[g.node] += n
 		}
 	}
 	for i := range l.prims {
