@@ -56,25 +56,26 @@ func (stubSession) setEditableText(n *dom.Node, value string) {
 		dom.SetTextContent(n, value)
 	}
 }
-func (stubSession) dispatchToggle(*dom.Node, bool)               {}
-func (stubSession) requestCloseDialog(*dom.Node) bool            { return false }
-func (stubSession) close()                                       {}
-func (stubSession) setOnJobDone(func())                          {}
-func (stubSession) setOnNavigate(func(string, bool, bool))       {}
-func (stubSession) setOnSameDocNavigate(func(SameDocNavigation)) {}
-func (stubSession) setDialogHandler(DialogHandler)               {}
-func (stubSession) traverseHistory(int) bool                     { return false }
-func (stubSession) setHTTPClient(*http.Client)                   {}
-func (stubSession) setBaseDir(string)                            {}
-func (stubSession) setGeometry(func(*dom.Node) Geometry)         {}
-func (stubSession) setViewport(float64, float64)                 {}
-func (stubSession) setReferrer(string)                           {}
-func (stubSession) setUserAgent(string)                          {}
-func (stubSession) setLanguages([]string)                        {}
-func (stubSession) sync(fn func())                               { fn() }
-func (stubSession) jobsDone() int64                              { return 0 }
-func (stubSession) dirtyJobs() int64                             { return 0 }
-func (stubSession) busy() bool                                   { return false }
-func (stubSession) interrupt()                                   {}
+func (stubSession) dispatchToggle(*dom.Node, bool)                  {}
+func (stubSession) requestCloseDialog(*dom.Node) bool               { return false }
+func (stubSession) close()                                          {}
+func (stubSession) setOnJobDone(func())                             {}
+func (stubSession) setOnNavigate(func(string, bool, bool))          {}
+func (stubSession) setOnSubmitForm(func(form, submitter *dom.Node)) {}
+func (stubSession) setOnSameDocNavigate(func(SameDocNavigation))    {}
+func (stubSession) setDialogHandler(DialogHandler)                  {}
+func (stubSession) traverseHistory(int) bool                        { return false }
+func (stubSession) setHTTPClient(*http.Client)                      {}
+func (stubSession) setBaseDir(string)                               {}
+func (stubSession) setGeometry(func(*dom.Node) Geometry)            {}
+func (stubSession) setViewport(float64, float64)                    {}
+func (stubSession) setReferrer(string)                              {}
+func (stubSession) setUserAgent(string)                             {}
+func (stubSession) setLanguages([]string)                           {}
+func (stubSession) sync(fn func())                                  { fn() }
+func (stubSession) jobsDone() int64                                 { return 0 }
+func (stubSession) dirtyJobs() int64                                { return 0 }
+func (stubSession) busy() bool                                      { return false }
+func (stubSession) interrupt()                                      {}
 
 func (stubSession) setClipboard(func(ClipboardRequest) bool) {}

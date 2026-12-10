@@ -83,6 +83,7 @@ type sessionImpl interface {
 	close()
 	setOnJobDone(f func())
 	setOnNavigate(f func(url string, replace, reload bool))
+	setOnSubmitForm(f func(form, submitter *dom.Node))
 	setOnSameDocNavigate(f func(SameDocNavigation))
 	setDialogHandler(h DialogHandler)
 	traverseHistory(delta int) bool
@@ -451,6 +452,18 @@ func (s *Session) SetOnJobDone(f func()) { s.impl.setOnJobDone(f) }
 // Session and should hand the request to the host (for example via a
 // channel). Registering a new handler replaces the previous one.
 func (s *Session) SetOnNavigate(f func(url string, replace, reload bool)) { s.impl.setOnNavigate(f) }
+
+// SetOnSubmitForm registers f to be called when a script submits a form
+// with form.submit() or form.requestSubmit(). f is called from the loop
+// goroutine; it must not call back into the Session and should hand the
+// request to the host (for example via a channel). submitter is non-nil
+// only for requestSubmit(submitter). The submit event has already been
+// dispatched for requestSubmit (and f is not called when a handler
+// cancels it); form.submit() dispatches no submit event. A submission
+// requested before f is registered is kept (the latest one) and delivered
+// when f is registered. Registering a new handler
+// replaces the previous one.
+func (s *Session) SetOnSubmitForm(f func(form, submitter *dom.Node)) { s.impl.setOnSubmitForm(f) }
 
 // SetDialogHandler registers h to handle the dialogs a script requests
 // with alert, confirm and prompt (Issue #308). h is called from the loop

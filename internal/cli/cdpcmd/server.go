@@ -272,18 +272,30 @@ func secureEqual(a, b string) bool {
 }
 
 func (s *server) route(w http.ResponseWriter, r *http.Request, path string) {
-	if r.Method != http.MethodGet {
+	parts := splitPath(path)
+	// /json/new is the one endpoint that also accepts PUT (Chrome
+	// requires PUT there; GET is accepted too, as many clients use it).
+	isJSONNew := len(parts) == 2 && parts[0] == "json" && parts[1] == "new"
+	if r.Method != http.MethodGet && !(r.Method == http.MethodPut && isJSONNew) {
 		writeHTTPError(w, http.StatusNotFound, fmt.Sprintf("unknown command: %s %s", r.Method, path))
 		return
 	}
-	parts := splitPath(path)
 	switch {
+	case isJSONNew:
+		s.jsonNew(w, r)
+		return
 	case len(parts) == 2 && parts[0] == "json" && parts[1] == "version":
 		s.jsonVersion(w, r)
 		return
 	case len(parts) == 1 && parts[0] == "json",
 		len(parts) == 2 && parts[0] == "json" && parts[1] == "list":
 		s.jsonList(w, r)
+		return
+	case len(parts) == 3 && parts[0] == "json" && parts[1] == "activate":
+		s.jsonActivate(w, parts[2])
+		return
+	case len(parts) == 3 && parts[0] == "json" && parts[1] == "close":
+		s.jsonClose(w, parts[2])
 		return
 	case len(parts) == 3 && parts[0] == "devtools" && parts[1] == "page" && parts[2] == s.pageID,
 		len(parts) == 3 && parts[0] == "devtools" && parts[1] == "browser" && parts[2] == s.browserID:
@@ -312,18 +324,89 @@ func (s *server) jsonVersion(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) jsonList(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, []map[string]any{s.targetEntry(r.Host)})
+}
+
+// targetEntry is the /json/list entry for the one page target.
+func (s *server) targetEntry(host string) map[string]any {
 	s.mu.Lock()
 	title, pageURL := s.pageState()
 	s.mu.Unlock()
-	writeJSON(w, []map[string]any{{
+	return map[string]any{
 		"description":          "",
 		"devtoolsFrontendUrl":  "",
 		"id":                   s.pageID,
 		"title":                title,
 		"type":                 "page",
 		"url":                  pageURL,
-		"webSocketDebuggerUrl": s.wsURL(r.Host, "page", s.pageID),
-	}})
+		"webSocketDebuggerUrl": s.wsURL(host, "page", s.pageID),
+	}
+}
+
+// jsonNew handles /json/new: with a ?url= it navigates the one tab
+// (Target.createTarget does the same over the protocol) and answers
+// the target entry; without one it just answers the entry.
+func (s *server) jsonNew(w http.ResponseWriter, r *http.Request) {
+	rawURL := r.URL.Query().Get("url")
+	if rawURL != "" {
+		s.mu.Lock()
+		_, navErr, _, rerr := s.navigate(s.defaultConn, "", rawURL, false)
+		s.mu.Unlock()
+		if rerr != nil {
+			writeHTTPError(w, http.StatusBadRequest, rerr.Message)
+			return
+		}
+		if navErr != nil {
+			writeHTTPError(w, http.StatusInternalServerError, fmt.Sprintf("navigation failed: %v", navErr))
+			return
+		}
+	}
+	writeJSON(w, s.targetEntry(r.Host))
+}
+
+// jsonActivate handles /json/activate/<id>. The one tab is always
+// the active one, so a known id only needs the acknowledgement.
+func (s *server) jsonActivate(w http.ResponseWriter, id string) {
+	if id != s.pageID {
+		writeHTTPError(w, http.StatusNotFound, fmt.Sprintf("No such target id: %s", id))
+		return
+	}
+	writeText(w, "Target activated")
+}
+
+// jsonClose handles /json/close/<id>: the tab is shut down and the
+// document state reset, so the target is back to about:blank and
+// the next command recreates the tab. The server keeps running.
+func (s *server) jsonClose(w http.ResponseWriter, id string) {
+	s.mu.Lock()
+	if id != s.pageID {
+		s.mu.Unlock()
+		writeHTTPError(w, http.StatusNotFound, fmt.Sprintf("No such target id: %s", id))
+		return
+	}
+	s.closePageLocked()
+	s.mu.Unlock()
+	writeText(w, "Target closed")
+}
+
+// closePageLocked quits the tab and resets the per-document state.
+// The server itself stays up (unlike close). Callers hold mu.
+func (s *server) closePageLocked() {
+	if s.drv != nil {
+		s.drv.Quit()
+		s.drv = nil
+	}
+	s.dom = domState{}
+	s.lastLoaderID = ""
+	s.defaultID = 0
+	s.bridgeGen = 0
+	s.bridgeReady = false
+	s.bridgePrefix = ""
+}
+
+func writeText(w http.ResponseWriter, text string) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write([]byte(text))
 }
 
 // pageState returns the title and URL of the tab; a tab that has

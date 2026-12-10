@@ -1349,3 +1349,171 @@ func TestAttachToTargetRegistersSession(t *testing.T) {
 		t.Errorf("session %q still registered after detach", sessionID)
 	}
 }
+
+func TestJSONNewActivateClose(t *testing.T) {
+	port, srv := startServer(t)
+	site := newTestSite(t)
+	base := "http://127.0.0.1:" + port
+	aURL := site.URL + "/a.html"
+	bURL := site.URL + "/b.html"
+
+	status, _ := httpGet(t, base+"/json/new", "", "", nil)
+	if status != http.StatusUnauthorized {
+		t.Fatalf("GET /json/new without token: status %d, want %d", status, http.StatusUnauthorized)
+	}
+
+	got := getObject(t, base+"/json/new?url="+aURL, testToken)
+	if got["id"] != srv.pageID {
+		t.Fatalf("GET /json/new: id %v, want %q", got["id"], srv.pageID)
+	}
+	if got["title"] != "Page A" {
+		t.Fatalf("GET /json/new: title %v, want Page A", got["title"])
+	}
+	if got["url"] != aURL {
+		t.Fatalf("GET /json/new: url %v, want %q", got["url"], aURL)
+	}
+	wsURL, _ := got["webSocketDebuggerUrl"].(string)
+	if !strings.Contains(wsURL, "/devtools/page/"+srv.pageID) {
+		t.Fatalf("GET /json/new: webSocketDebuggerUrl %q, want the page endpoint", wsURL)
+	}
+
+	// PUT is the verb Chrome requires for /json/new; it must work too.
+	req, err := http.NewRequest(http.MethodPut, base+"/json/new?url="+bURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var putGot map[string]any
+	decodeErr := json.NewDecoder(resp.Body).Decode(&putGot)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT /json/new: status %d, want %d", resp.StatusCode, http.StatusOK)
+	}
+	if decodeErr != nil {
+		t.Fatal(decodeErr)
+	}
+	if putGot["title"] != "Page B" {
+		t.Fatalf("PUT /json/new: title %v, want Page B", putGot["title"])
+	}
+
+	got = getObject(t, base+"/json/new", testToken)
+	if got["title"] != "Page B" {
+		t.Fatalf("GET /json/new without url: title %v, want Page B (no navigation)", got["title"])
+	}
+
+	status, _ = httpGet(t, base+"/json/new?url=file:///etc/passwd", testToken, "", nil)
+	if status != http.StatusBadRequest {
+		t.Fatalf("GET /json/new with a file URL: status %d, want %d", status, http.StatusBadRequest)
+	}
+
+	status, body := httpGet(t, base+"/json/activate/"+srv.pageID, testToken, "", nil)
+	if status != http.StatusOK || string(body) != "Target activated" {
+		t.Fatalf("GET /json/activate/<id>: status %d body %q, want 200 %q", status, body, "Target activated")
+	}
+	status, _ = httpGet(t, base+"/json/activate/DEADBEEF", testToken, "", nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("GET /json/activate/<unknown>: status %d, want %d", status, http.StatusNotFound)
+	}
+	status, _ = httpGet(t, base+"/json/close/DEADBEEF", testToken, "", nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("GET /json/close/<unknown>: status %d, want %d", status, http.StatusNotFound)
+	}
+
+	status, body = httpGet(t, base+"/json/close/"+srv.pageID, testToken, "", nil)
+	if status != http.StatusOK || string(body) != "Target closed" {
+		t.Fatalf("GET /json/close/<id>: status %d body %q, want 200 %q", status, body, "Target closed")
+	}
+	status, body = httpGet(t, base+"/json/list", testToken, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET /json/list after close: status %d, want %d", status, http.StatusOK)
+	}
+	var targets []map[string]any
+	if err := json.Unmarshal(body, &targets); err != nil {
+		t.Fatal(err)
+	}
+	if len(targets) != 1 || targets[0]["url"] != "about:blank" || targets[0]["title"] != "" {
+		t.Fatalf("GET /json/list after close: %v, want one about:blank target", targets)
+	}
+
+	// The target stays usable after a close.
+	got = getObject(t, base+"/json/new?url="+aURL, testToken)
+	if got["title"] != "Page A" {
+		t.Fatalf("GET /json/new after close: title %v, want Page A", got["title"])
+	}
+}
+
+func TestNavigateAboutBlank(t *testing.T) {
+	site := newTestSite(t)
+	c, base, srv := connectPage(t)
+
+	c.result("Page.navigate", map[string]any{"url": site.URL + "/a.html"})
+	c.event("Page.frameNavigated")
+	c.event("Page.loadEventFired")
+
+	r := c.result("Page.navigate", map[string]any{"url": "about:blank"})
+	if _, bad := r["errorText"]; bad {
+		t.Errorf("Page.navigate(about:blank): unexpected errorText: %v", r)
+	}
+	if r["frameId"] != srv.pageID {
+		t.Errorf("frameId = %v, want %s", r["frameId"], srv.pageID)
+	}
+	nav := c.event("Page.frameNavigated")
+	frame, _ := nav["frame"].(map[string]any)
+	if frame["url"] != "about:blank" {
+		t.Errorf("Page.frameNavigated frame = %v, want url about:blank", frame)
+	}
+	c.event("Page.loadEventFired")
+
+	info := c.result("Target.getTargets", nil)["targetInfos"].([]any)[0].(map[string]any)
+	if info["title"] != "" || info["url"] != "about:blank" {
+		t.Errorf("targetInfo after about:blank = %v", info)
+	}
+	if l := httpGetList(t, base+"/json/list", testToken)[0]; l["url"] != "about:blank" {
+		t.Errorf("/json/list after about:blank = %v", l)
+	}
+
+	// Scripts run on the blank document.
+	res := c.result("Runtime.evaluate", map[string]any{"expression": "1+1", "returnByValue": true})["result"].(map[string]any)
+	if res["value"] != float64(2) {
+		t.Errorf("evaluate on about:blank = %v, want 2", res)
+	}
+
+	// createTarget with an http(s) URL navigates the one tab. With
+	// about:blank it deliberately does not: that is the "new page"
+	// call Puppeteer and Playwright make, and navigating there
+	// would blank the shared tab and emit navigation events the
+	// clients do not expect (see TestCreateTargetAutoAttachPreEvents).
+	c.result("Target.createTarget", map[string]any{"url": site.URL + "/b.html"})
+	info = c.result("Target.getTargets", nil)["targetInfos"].([]any)[0].(map[string]any)
+	if info["title"] != "Page B" {
+		t.Errorf("targetInfo after createTarget(b.html) = %v", info)
+	}
+	c.result("Target.createTarget", map[string]any{"url": "about:blank"})
+	info = c.result("Target.getTargets", nil)["targetInfos"].([]any)[0].(map[string]any)
+	if info["title"] != "Page B" {
+		t.Errorf("targetInfo after createTarget(about:blank) = %v, want the tab left as Page B", info)
+	}
+	// The skip is case-insensitive, like the navigate guard: an
+	// "ABOUT:BLANK" createTarget must not blank the tab either.
+	c.result("Target.createTarget", map[string]any{"url": "ABOUT:BLANK"})
+	info = c.result("Target.getTargets", nil)["targetInfos"].([]any)[0].(map[string]any)
+	if info["title"] != "Page B" {
+		t.Errorf("targetInfo after createTarget(ABOUT:BLANK) = %v, want the tab left as Page B", info)
+	}
+
+	// Reloading the blank page works and stays on about:blank.
+	c.result("Page.navigate", map[string]any{"url": "about:blank"})
+	c.event("Page.frameNavigated")
+	c.event("Page.loadEventFired")
+	c.result("Page.reload", nil)
+	nav = c.event("Page.frameNavigated")
+	frame, _ = nav["frame"].(map[string]any)
+	if frame["url"] != "about:blank" {
+		t.Errorf("Page.frameNavigated after reload = %v, want url about:blank", frame)
+	}
+	c.event("Page.loadEventFired")
+}

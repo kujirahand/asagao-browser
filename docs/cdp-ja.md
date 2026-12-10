@@ -32,7 +32,7 @@ WebSocket の輸送には `asagao_websocket` タグ付きのビルドが必要�
 - クエリのトークンは URL に載るため、プロキシやクライアントのログに残ることがあります。localhost 前提だから許容できるもので、信頼できないネットワークに `-allow-remote` で公開しないでください。
 - TLS はありません。`-allow-remote` ではトークンも通信内容も平文の HTTP/WebSocket で流れるため、経路を観察できる相手にブラウザを奪われます。`-allow-remote` は完全に信頼できるネットワークでのみ使ってください。
 - `Origin` ヘッダー付きのリクエストは拒否し、`Host` ヘッダーはループバック（またはバインドしたホスト）と待ち受けポートでなければ拒否します。CORS ヘッダーは出しません。
-- `Page.navigate` と `Target.createTarget` は `http://` と `https://` の URL だけを受け付けます。`file:` でサーバーのファイルを読まれないためです。
+- `Page.navigate` は `http://` と `https://` の URL と `about:blank` だけ、`Target.createTarget` は http(s) の URL だけを受け付けます。`file:` でサーバーのファイルを読まれないためです。
 - タブは 1 枚で、すべての接続が共有します。複数の接続からのコマンドは直列に処理します。
 
 ## HTTP エンドポイント
@@ -41,8 +41,11 @@ WebSocket の輸送には `asagao_websocket` タグ付きのビルドが必要�
 |---|---|
 | `GET /json/version` | `Browser`（`Asagao/<version>`）、`Protocol-Version`（`1.3`）、`User-Agent`、`V8-Version` と `WebKit-Version`（空）、`webSocketDebuggerUrl`（ブラウザのエンドポイント）。 |
 | `GET /json/list`、`GET /json` | ページ 1 件の配列。`id`、`type`（`page`）、`title`、`url`（最初の読み込み前は `about:blank`）、`webSocketDebuggerUrl`。 |
+| `GET /json/new`、`PUT /json/new` | ページ 1 件を単体のオブジェクトで返す（`/json/list` の要素と同じ形式で、配列ではない）。`?url=` を付けると先にその URL へ遷移する（http(s) のみ）。付けなければ遷移しない。Chrome 本家は PUT が必須だが、GET を使うクライアントが多いため GET も受ける。 |
+| `GET /json/activate/<id>` | そのページの id なら `Target activated`。未知の id はエラー。 |
+| `GET /json/close/<id>` | そのページの id なら `Target closed`。タブは終了し、ターゲットは `about:blank` に戻って再び使える。未知の id はエラー。 |
 
-`/json/new`、`/json/close`、`/json/activate`、`/json/protocol` は未実装です。
+`/json/protocol` は未実装です。
 
 ## WebSocket
 
@@ -62,10 +65,10 @@ WebSocket の輸送には `asagao_websocket` タグ付きのビルドが必要�
 |---|---|
 | `Browser.getVersion` | `protocolVersion`、`product`（`Asagao/<version>`）、`revision`（空）、`userAgent`、`jsVersion`（空）。 |
 | `Target.getTargets` | ページ 1 件の `targetInfos`（`targetId` はページ id）。`targetInfo` には `browserContextId`（既定コンテキストの ID）が含まれます。 |
-| `Target.createTarget {url}` | **既存の**タブで遷移し（新しいタブは作りません）、ページ id の `{targetId}` を返します。url が空か `about:blank` の場合はどこにも遷移しません。autoAttach が有効で、この接続にまだページがアタッチされていない場合、応答の前に `Target.targetCreated` と `Target.attachedToTarget` が送られます。未知または破棄済みの `browserContextId` は `-32000` になります。 |
+| `Target.createTarget {url}` | **既存の**タブで遷移し（新しいタブは作りません）、ページ id の `{targetId}` を返します。url が空か `about:blank` の場合はどこにも遷移しません。`about:blank` はクライアントが「新しいページ」を作るときの呼び方で、共有タブのページはそのまま残ります（実際に空白ページへ行くには `Page.navigate` を使います）。autoAttach が有効で、この接続にまだページがアタッチされていない場合、応答の前に `Target.targetCreated` と `Target.attachedToTarget` が送られます。未知または破棄済みの `browserContextId` は `-32000` になります。 |
 | `Target.activateTarget {targetId}` | ページ id なら成功、それ以外の id はエラーです。 |
 | `Target.closeTarget {targetId}` | `{success: true}` を返す**何もしない処理**です。タブはセッションそのものなので、閉じずに使い続けられます。 |
-| `Page.navigate {url}` | http(s) の URL を読み込み、落ち着くまで待ちます。`{frameId, loaderId}` を返し、読み込みに失敗した場合は `errorText` が加わります（Chrome と同様、結果自体は成功です）。http(s) 以外の URL はエラー `-32602` です。読み込みに成功した場合は、その後、次のイベントをこの順に送ります（失敗した場合はイベントは送られず、`errorText` だけが返ります）。`Page.frameStartedLoading`、`Page.frameNavigated`、`Page.lifecycleEvent`（`init`）、続いて、リクエストに `sessionId` が付いていたか接続で `Runtime.enable` を受けていた場合は `Runtime.executionContextsCleared` と `Runtime.executionContextCreated`（既定のコンテキスト）、さらに `Page.lifecycleEvent`（`domContentLoaded`）、`Page.domContentEventFired`、`Page.lifecycleEvent`（`load`）、`Page.loadEventFired`、`Page.lifecycleEvent`（`networkAlmostIdle`、`networkIdle`）、`Page.frameStoppedLoading` です。 |
+| `Page.navigate {url}` | http(s) の URL（または `about:blank`）を読み込み、落ち着くまで待ちます。`{frameId, loaderId}` を返し、読み込みに失敗した場合は `errorText` が加わります（Chrome と同様、結果自体は成功です）。それ以外の URL はエラー `-32602` です。読み込みに成功した場合は、その後、次のイベントをこの順に送ります（失敗した場合はイベントは送られず、`errorText` だけが返ります）。`Page.frameStartedLoading`、`Page.frameNavigated`、`Page.lifecycleEvent`（`init`）、続いて、リクエストに `sessionId` が付いていたか接続で `Runtime.enable` を受けていた場合は `Runtime.executionContextsCleared` と `Runtime.executionContextCreated`（既定のコンテキスト）、さらに `Page.lifecycleEvent`（`domContentLoaded`）、`Page.domContentEventFired`、`Page.lifecycleEvent`（`load`）、`Page.loadEventFired`、`Page.lifecycleEvent`（`networkAlmostIdle`、`networkIdle`）、`Page.frameStoppedLoading` です。 |
 | `Page.reload` | ページを再読み込みし、同じイベントを送ります。 |
 | `Page.getFrameTree` | ページの `{frameTree: {frame}}`（`id` はページ id、最初の読み込み前の `url` は `about:blank`）。子フレームはありません。 |
 | `Page.createIsolatedWorld {frameId, worldName}` | `{executionContextId}`（id は 2 から）を返し、それに対する `Runtime.executionContextCreated` を送ります。このワールドはページのスクリプト環境を共有し、分離はされません。 |
@@ -150,6 +153,9 @@ CDP の実装は、実際の Playwright および Puppeteer クライアント�
 必要な `playwright-core` と `puppeteer-core` の依存関係は
 `internal/cli/cdpcmd/testdata` 配下の lockfile で固定されています。
 
+フォーム E2E（`puppeteer_form_e2e.js`）では、Puppeteer からのフォーム送信
+（GET・POST・multipart）と `fetch` の PUT/DELETE も検証します。
+
 テストは次のコマンドで実行します。
 
 ```sh
@@ -162,9 +168,9 @@ npm 依存関係の取得にはネットワーク接続が必要です。テス�
 
 ## 未対応の範囲
 
-- **複数のターゲット／タブ**: ページのターゲットもタブも 1 つで、`Target.createTarget` はそのタブを遷移させ、`Target.closeTarget` は何もせず、ブラウザコンテキストも別になりません。レガシー（flatten なし）のセッションと `Target.sendMessageToTarget` もありません。`/json/new`、`/json/close`、`/json/activate` もありません。
+- **複数のターゲット／タブ**: ページのターゲットもタブも 1 つで、`Target.createTarget` はそのタブを遷移させ、`Target.closeTarget` は何もせず、ブラウザコンテキストも別になりません。レガシー（flatten なし）のセッションと `Target.sendMessageToTarget` もありません。
 - **ドメイン**: 上記のスタブを超える `Network` と `Input`（リクエストのイベントも入力の送出もありません）、`Fetch`、`Console`、`Log` のエントリ、`Page.printToPDF`、`Page.setLifecycleEventsEnabled` による出し分け、`Page.addScriptToEvaluateOnNewDocument` で登録したスクリプト（実行されません）、DOM のイベント（`DOM.documentUpdated` など）。そのほかの `*.enable` は成功を返すだけです。
 - **`Runtime`**: `Runtime.getProperties`、`Runtime.queryObjects`、`Runtime.consoleAPICalled` と例外イベントは未対応です。
 - **`DOM`**: ノードの変更操作と `DOM.describeNode`、`DOM.resolveNode`、shadow DOM と iframe の内容文書。
 - **イベントの配信範囲**: `Page.frameNavigated` などのイベントは、それを引き起こしたコマンドを送った接続にだけ届き、接続中の全クライアントへは配信しません。
-- ほかのスクリーンショット形式とオプション、`file:` と `data:` への遷移、`about:blank` への遷移、DevTools のフロントエンド（`devtoolsFrontendUrl` は空）。
+- ほかのスクリーンショット形式とオプション、`file:` と `data:` への遷移、DevTools のフロントエンド（`devtoolsFrontendUrl` は空）。

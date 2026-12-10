@@ -31,6 +31,17 @@ const (
 	DefaultSettle  = 300 * time.Millisecond
 )
 
+// submitFormRequest is a form submission a page script asked for with
+// form.submit() or form.requestSubmit(). submitter is non-nil only for
+// requestSubmit(submitter).
+type submitFormRequest struct {
+	form      *dom.Node
+	submitter *dom.Node
+	// parsed is the page that made the request; a request outliving
+	// its page is dropped.
+	parsed *giobackend.Parsed
+}
+
 // navRequest is a full-document navigation a page script asked for
 // through location (assign / replace / href / reload).
 type navRequest struct {
@@ -86,6 +97,7 @@ type Tab struct {
 	referrer string
 	lastReq  netload.Request
 	navCh    chan navRequest
+	submitCh chan submitFormRequest
 	closed   bool
 	// files holds the file data chosen for file inputs through the
 	// driver (Element.SendKeys with a path). It is passed to form
@@ -157,11 +169,12 @@ func (t *Tab) HTTPClient() *http.Client {
 // NewTab returns an empty tab (no page loaded).
 func NewTab(loader *netload.Loader) *Tab {
 	return &Tab{
-		Loader:  loader,
-		Timeout: DefaultTimeout,
-		Settle:  DefaultSettle,
-		hist:    nav.NewHistory(),
-		navCh:   make(chan navRequest, 1),
+		Loader:   loader,
+		Timeout:  DefaultTimeout,
+		Settle:   DefaultSettle,
+		hist:     nav.NewHistory(),
+		navCh:    make(chan navRequest, 1),
+		submitCh: make(chan submitFormRequest, 1),
 	}
 }
 
@@ -289,12 +302,32 @@ func (t *Tab) History() *nav.History {
 	return t.hist
 }
 
-// Get loads rawurl: an http(s) URL, a file: URL, or a local file path.
+// writeBlankPage writes the empty document of about:blank to a
+// temporary folder and returns its path and the cleanup function.
+// The viewer's prepareBlankPage does the same for GUI tabs.
+func writeBlankPage() (string, func(), error) {
+	dir, err := os.MkdirTemp("", "asagao-blank-")
+	if err != nil {
+		return "", nil, err
+	}
+	cleanup := func() { _ = os.RemoveAll(dir) }
+	path := filepath.Join(dir, "blank.html")
+	if err := os.WriteFile(path, []byte("<!DOCTYPE html><html><head></head><body></body></html>"), 0o600); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	return path, cleanup, nil
+}
+
+// Get loads rawurl: an http(s) URL, a file: URL, a local file path,
+// or about:blank.
 func (t *Tab) Get(rawurl string) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	l := strings.ToLower(rawurl)
 	switch {
+	case l == "about:blank":
+		return t.navigate(netload.Request{URL: "about:blank"}, histPush, -1, "")
 	case strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://"):
 		return t.navigate(netload.Request{URL: rawurl}, histPush, -1, "")
 	case strings.HasPrefix(l, "file://"):
@@ -355,6 +388,14 @@ func (t *Tab) navigate(req netload.Request, mode histMode, adopt int, referrer s
 	)
 	l := strings.ToLower(raw)
 	switch {
+	case l == "about:blank":
+		p, cl, err := writeBlankPage()
+		if err != nil {
+			return err
+		}
+		path, cleanup = p, cl
+		loc = "about:blank"
+		fileDir = filepath.Dir(p)
 	case strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://"):
 		nd, err := t.loader().Load(context.Background(), req)
 		if err != nil {
@@ -434,7 +475,8 @@ func (t *Tab) navigate(req netload.Request, mode histMode, adopt int, referrer s
 // one wins) for AfterAction; same-document changes only update the
 // current URL.
 func (t *Tab) hookSession() {
-	sess := t.parsed.Session
+	parsed := t.parsed
+	sess := parsed.Session
 	sess.SetOnNavigate(func(u string, replace, reload bool) {
 		select {
 		case t.navCh <- navRequest{url: u, replace: replace, reload: reload}:
@@ -446,6 +488,22 @@ func (t *Tab) hookSession() {
 			}
 			select {
 			case t.navCh <- navRequest{url: u, replace: replace, reload: reload}:
+			default:
+			}
+		}
+	})
+	sess.SetOnSubmitForm(func(f, submitter *dom.Node) {
+		r := submitFormRequest{form: f, submitter: submitter, parsed: parsed}
+		select {
+		case t.submitCh <- r:
+		default:
+			// A request is already queued; replace it with the latest.
+			select {
+			case <-t.submitCh:
+			default:
+			}
+			select {
+			case t.submitCh <- r:
 			default:
 			}
 		}
@@ -504,11 +562,37 @@ func (t *Tab) AfterAction() error {
 			if err := t.navigate(req, mode, -1, ref); err != nil {
 				return err
 			}
+		case sr := <-t.submitCh:
+			if err := t.submitScriptForm(sr); err != nil {
+				return err
+			}
 		default:
 			return nil
 		}
 	}
 	return nil
+}
+
+// submitScriptForm follows a form.submit() / form.requestSubmit() the
+// page script made. The submit event is not dispatched here: requestSubmit
+// delivered it in the session and submit() has none. Callers hold t.mu.
+func (t *Tab) submitScriptForm(sr submitFormRequest) error {
+	if sr.parsed != t.parsed {
+		return nil
+	}
+	var req netload.Request
+	var err error
+	t.parsed.Session.Sync(func() {
+		if sr.submitter != nil {
+			req, err = SubmitRequest(t.parsed.Doc, t.loc, sr.submitter, t.edits(), image.Point{})
+		} else {
+			req, err = submitForm(t.parsed.Doc, t.loc, sr.form, t.edits())
+		}
+	})
+	if err != nil {
+		return err
+	}
+	return t.navigate(req, histPush, -1, t.referrerFor(req.URL))
 }
 
 // DrainNav discards a queued script navigation without following it.
@@ -517,6 +601,10 @@ func (t *Tab) DrainNav() {
 	defer t.mu.Unlock()
 	select {
 	case <-t.navCh:
+	default:
+	}
+	select {
+	case <-t.submitCh:
 	default:
 	}
 }

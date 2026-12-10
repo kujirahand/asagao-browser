@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head><meta charset="utf-8"><title>opacity の重なり表示サンプル</title></head>
+<body style="font-family: sans-serif; margin: 40px; color: #222;">
+<h1 style="color: #1a5fb4; border-bottom: 3px solid #1a5fb4; padding-bottom: 8px;">opacity の重なり表示サンプル</h1>
+<p>CSS の <code>opacity</code> の見え方を確認するページです。Issue #679（中間値のアルファ合成）と
+Issue #695（グループ透明度）の目視確認用に作りました。白い背景の上で見てください。</p>
+
+<h2 style="background: #eef4fb; padding: 6px 10px;">1. グループ透明度（親に opacity: 0.5、子は不透明）</h2>
+<p>赤と青の四角を <code>opacity: 0.5</code> の箱に入れています。グループ透明度では、
+箱の中身を一度まとめてから半透明にするので、<strong>重なり部分も他と同じ紫（RGB 128, 128, 255）</strong>になります。
+重なりだけ濃い紫になっていたら、グループ合成ではなく個別合成になっています。</p>
+<div style="opacity: 0.5;">
+  <div style="width: 160px; height: 100px; background: rgb(255, 0, 0);"></div>
+  <div style="width: 160px; height: 100px; background: rgb(0, 0, 255); margin-top: -50px; margin-left: 80px;"></div>
+</div>
+
+<h2 style="background: #eef4fb; padding: 6px 10px;">2. 個別の半透明（各要素に opacity: 0.5）— 対照</h2>
+<p>こちらは四角そのものに <code>opacity: 0.5</code> を付けた場合です。下の青が上の赤と
+重なる部分では二重に合成されるので、<strong>重なり部分だけ濃い紫（RGB 128, 64, 192）</strong>になります。
+1 と見比べると、グループ透明度との違いが分かります。</p>
+<div>
+  <div style="width: 160px; height: 100px; background: rgb(255, 0, 0); opacity: 0.5;"></div>
+  <div style="width: 160px; height: 100px; background: rgb(0, 0, 255); opacity: 0.5; margin-top: -50px; margin-left: 80px;"></div>
+</div>
+
+<h2 style="background: #eef4fb; padding: 6px 10px;">3. 入れ子の opacity（0.5 × 0.5 = 0.25）</h2>
+<p>外側 0.5 の中にもう一枚 0.5 の箱を入れています。内側の赤は実効 0.25 で、
+外側だけに掛けた下の赤（0.5）より薄く見えれば正常です。文字も一緒に薄くなります。</p>
+<div style="opacity: 0.5;">
+  <div style="width: 160px; height: 60px; background: rgb(255, 0, 0); color: white;">外側のみ 0.5</div>
+  <div style="opacity: 0.5; width: 160px; height: 60px; background: rgb(255, 0, 0); color: white; margin-top: 8px;">入れ子 0.25</div>
+</div>
+
+<h2 style="background: #eef4fb; padding: 6px 10px;">4. rgba との比較</h2>
+<p>上は背景色そのものにアルファを持たせた <code>rgba(255, 0, 0, 0.5)</code>（文字は濃いまま）、
+下は <code>opacity: 0.5</code>（文字も含めて全体が薄くなる）です。</p>
+<div style="width: 160px; height: 60px; background: rgba(255, 0, 0, 0.5);">rgba の箱</div>
+<div style="width: 160px; height: 60px; background: rgb(255, 0, 0); opacity: 0.5; margin-top: 8px;">opacity の箱</div>
+
+</body>
+</html>

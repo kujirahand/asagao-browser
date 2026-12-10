@@ -32,7 +32,7 @@ The server hands full control of a browser to whoever can reach it, so it is loc
 - The query token travels in the URL, so it can end up in logs of proxies and clients. This is acceptable only because the server is meant for localhost; do not expose it with `-allow-remote` on an untrusted network.
 - There is no TLS: with `-allow-remote`, the token and all traffic travel in plain text over HTTP/WebSocket, so anyone who can observe the path can take over the browser. Treat `-allow-remote` as usable only on a network you fully trust.
 - Requests with an `Origin` header are refused, the `Host` header must name the loopback interface (or the bind host) and the listen port, and no CORS headers are emitted.
-- `Page.navigate` and `Target.createTarget` accept only `http://` and `https://` URLs, so a client cannot read the server's files through `file:`.
+- `Page.navigate` accepts only `http://` and `https://` URLs and `about:blank`, and `Target.createTarget` only http(s) URLs, so a client cannot read the server's files through `file:`.
 - There is one tab, shared by all connections. Commands from several connections are serialized.
 
 ## HTTP endpoints
@@ -41,8 +41,11 @@ The server hands full control of a browser to whoever can reach it, so it is loc
 |---|---|
 | `GET /json/version` | `Browser` (`Asagao/<version>`), `Protocol-Version` (`1.3`), `User-Agent`, `V8-Version` and `WebKit-Version` (empty), `webSocketDebuggerUrl` (browser endpoint). |
 | `GET /json/list`, `GET /json` | An array with the one page: `id`, `type` (`page`), `title`, `url` (`about:blank` before the first load), `webSocketDebuggerUrl`. |
+| `GET /json/new`, `PUT /json/new` | The one page as a single object (the `/json/list` entry, not an array). With `?url=`, the tab navigates there first (http(s) only); without it, nothing navigates. Chrome requires PUT; GET is accepted too because many clients use it. |
+| `GET /json/activate/<id>` | `Target activated` for the one page's id; an unknown id is an error. |
+| `GET /json/close/<id>` | `Target closed` for the one page's id: the tab is shut down and the target is back to `about:blank`, ready to be used again. An unknown id is an error. |
 
-`/json/new`, `/json/close`, `/json/activate` and `/json/protocol` are not implemented.
+`/json/protocol` is not implemented.
 
 ## WebSocket
 
@@ -62,10 +65,10 @@ Error codes: `-32700` (not JSON), `-32600` (missing `id` or `method`), `-32601` 
 |---|---|
 | `Browser.getVersion` | `protocolVersion`, `product` (`Asagao/<version>`), `revision` (empty), `userAgent`, `jsVersion` (empty). |
 | `Target.getTargets` | `targetInfos` with the one page (`targetId` is the page id). The `targetInfo` includes `browserContextId` (the default context's id). |
-| `Target.createTarget {url}` | Navigates the **existing** tab (no new tab is ever created) and returns `{targetId}`, the page id. An empty or `about:blank` url navigates nowhere. If auto-attach is on and no page is attached to this connection yet, `Target.targetCreated` and `Target.attachedToTarget` are sent before the response. An unknown or disposed `browserContextId` is `-32000`. |
+| `Target.createTarget {url}` | Navigates the **existing** tab (no new tab is ever created) and returns `{targetId}`, the page id. An empty or `about:blank` url navigates nowhere: `about:blank` is the "new page" call clients make, and the shared tab keeps its page (use `Page.navigate` to actually go to the blank page). If auto-attach is on and no page is attached to this connection yet, `Target.targetCreated` and `Target.attachedToTarget` are sent before the response. An unknown or disposed `browserContextId` is `-32000`. |
 | `Target.activateTarget {targetId}` | Succeeds for the page id; an error for any other id. |
 | `Target.closeTarget {targetId}` | A **no-op** that returns `{success: true}`: the tab is the session itself and stays usable. |
-| `Page.navigate {url}` | Loads an http(s) URL and waits for it to settle. Returns `{frameId, loaderId}`; a load failure adds `errorText` (the result is still a success, as in Chrome). A non-http(s) URL is error `-32602`. After a successful load these events are sent, in order: `Page.frameStartedLoading`, `Page.frameNavigated`, `Page.lifecycleEvent` (`init`), then, when the request carried a `sessionId` or `Runtime.enable` was seen on the connection, `Runtime.executionContextsCleared` and `Runtime.executionContextCreated` (default context), then `Page.lifecycleEvent` (`domContentLoaded`), `Page.domContentEventFired`, `Page.lifecycleEvent` (`load`), `Page.loadEventFired`, `Page.lifecycleEvent` (`networkAlmostIdle`, `networkIdle`) and `Page.frameStoppedLoading`. |
+| `Page.navigate {url}` | Loads an http(s) URL (or `about:blank`) and waits for it to settle. Returns `{frameId, loaderId}`; a load failure adds `errorText` (the result is still a success, as in Chrome). Any other URL is error `-32602`. After a successful load these events are sent, in order: `Page.frameStartedLoading`, `Page.frameNavigated`, `Page.lifecycleEvent` (`init`), then, when the request carried a `sessionId` or `Runtime.enable` was seen on the connection, `Runtime.executionContextsCleared` and `Runtime.executionContextCreated` (default context), then `Page.lifecycleEvent` (`domContentLoaded`), `Page.domContentEventFired`, `Page.lifecycleEvent` (`load`), `Page.loadEventFired`, `Page.lifecycleEvent` (`networkAlmostIdle`, `networkIdle`) and `Page.frameStoppedLoading`. |
 | `Page.reload` | Reloads the page; the same events follow. |
 | `Page.getFrameTree` | `{frameTree: {frame}}` for the page (`id` is the page id, `url` is `about:blank` before the first load), without child frames. |
 | `Page.createIsolatedWorld {frameId, worldName}` | Returns `{executionContextId}` (ids start at 2) and sends `Runtime.executionContextCreated` for it. The world shares the page's script environment; it is not isolated. |
@@ -150,6 +153,9 @@ use that same version (for example with `nvm use`). The required
 `playwright-core` and `puppeteer-core` dependencies are pinned by the lockfile
 under `internal/cli/cdpcmd/testdata`.
 
+A form E2E (`puppeteer_form_e2e.js`) also drives form submission (GET, POST,
+multipart) and `fetch` PUT/DELETE through Puppeteer.
+
 Run the tests with:
 
 ```sh
@@ -163,9 +169,9 @@ ports.
 
 ## Not supported
 
-- **Several targets / tabs**: there is one page target and one tab; `Target.createTarget` navigates it, `Target.closeTarget` does nothing, and browser contexts are not separate. Legacy (non-flatten) sessions and `Target.sendMessageToTarget` are missing. `/json/new`, `/json/close` and `/json/activate` are missing.
+- **Several targets / tabs**: there is one page target and one tab; `Target.createTarget` navigates it, `Target.closeTarget` does nothing, and browser contexts are not separate. Legacy (non-flatten) sessions and `Target.sendMessageToTarget` are missing.
 - **Domains**: `Network` and `Input` beyond the stubs above (no request events, no input dispatch), `Fetch`, `Console`, `Log` entries, `Page.printToPDF`, `Page.setLifecycleEventsEnabled` gating, scripts registered with `Page.addScriptToEvaluateOnNewDocument` (never run), and DOM events (`DOM.documentUpdated`, ...). Other `*.enable` calls only answer success.
 - **`Runtime`**: `Runtime.getProperties`, `Runtime.queryObjects`, `Runtime.consoleAPICalled` and exception events are not supported.
 - **`DOM`**: node mutation and `DOM.describeNode`, `DOM.resolveNode`, shadow DOM and iframe content documents.
 - **Event broadcast**: events such as `Page.frameNavigated` go only to the connection whose command caused them, not to every connected client.
-- Other screenshot formats and options, `file:` and `data:` navigation, `about:blank` navigation, and the DevTools front end (`devtoolsFrontendUrl` is empty).
+- Other screenshot formats and options, `file:` and `data:` navigation, and the DevTools front end (`devtoolsFrontendUrl` is empty).

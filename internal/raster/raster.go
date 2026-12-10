@@ -197,16 +197,8 @@ func RenderEach(pages []*layout.Page, fonts *text.FontSet, rootDir string, allow
 	if math.IsNaN(scale) || math.IsInf(scale, 0) {
 		return fmt.Errorf("raster: invalid scale %v", scale)
 	}
-	total := 0
-	for _, p := range pages {
-		w, h := math.Round(p.Width*scale), math.Round(p.Height*scale)
-		if !(w >= 1 && h >= 1) || w > maxPageSide || h > maxPageSide || w*h > maxPagePixels {
-			return fmt.Errorf("raster: page of %vx%v points at scale %v is out of range", p.Width, p.Height, scale)
-		}
-		total += int(w) * int(h)
-		if total > maxTotalPixels {
-			return errors.New("raster: the pages exceed the total bitmap budget")
-		}
+	if err := CheckPages(pages, scale); err != nil {
+		return err
 	}
 	cache := newImageCache()
 	workers := min(runtime.GOMAXPROCS(0), len(pages), maxRenderWorkers)
@@ -389,14 +381,69 @@ func (r *renderer) popClip() {
 	r.stack = r.stack[:len(r.stack)-1]
 	r.clipPixels -= top.rect.Dx() * top.rect.Dy()
 	if !top.rect.Empty() {
-		if top.alpha < 1 {
-			mask := image.NewUniform(color.Alpha{A: uint8(math.Round(top.alpha * 255))})
-			draw.DrawMask(top.below, top.rect, r.dst, top.rect.Min, mask, image.Point{}, draw.Over)
-		} else {
-			draw.Draw(top.below, top.rect, r.dst, top.rect.Min, draw.Over)
-		}
+		compositeClip(top.below, top.rect, r.dst, top.alpha)
 	}
 	r.dst = top.below
+}
+
+// compositeClip draws src over dst within rect, scaled by the group alpha.
+// Layers are mostly transparent, so fully transparent source pixels are
+// skipped and opaque ones are copied. Other image types fall back to
+// draw.Draw / draw.DrawMask.
+func compositeClip(dst draw.Image, rect image.Rectangle, src image.Image, alpha float64) {
+	d, ok1 := dst.(*image.NRGBA)
+	s, ok2 := src.(*image.NRGBA)
+	// The fast loop below covers the common opaque-group case. Group
+	// alpha (opacity) goes through DrawMask: its 16-bit premultiplied
+	// math rounds differently enough at low alphas that an 8-bit
+	// approximation drifts by more than the tolerated 2 levels.
+	if !ok1 || !ok2 || alpha < 1 {
+		if alpha < 1 {
+			mask := image.NewUniform(color.Alpha{A: uint8(math.Round(alpha * 255))})
+			draw.DrawMask(dst, rect, src, rect.Min, mask, image.Point{}, draw.Over)
+		} else {
+			draw.Draw(dst, rect, src, rect.Min, draw.Over)
+		}
+		return
+	}
+	rect = rect.Intersect(d.Bounds()).Intersect(s.Bounds())
+	if rect.Empty() {
+		return
+	}
+	w := rect.Dx()
+	for y := rect.Min.Y; y < rect.Max.Y; y++ {
+		sp := s.Pix[s.PixOffset(rect.Min.X, y):]
+		dp := d.Pix[d.PixOffset(rect.Min.X, y):]
+		for i := 0; i < w*4; i += 4 {
+			sa := int(sp[i+3])
+			if sa == 0 {
+				// draw.Draw round-trips through premultiplied color,
+				// which normalizes a fully transparent pixel's RGB
+				// to zero; match that so output stays identical.
+				if dp[i+3] == 0 {
+					dp[i], dp[i+1], dp[i+2] = 0, 0, 0
+				}
+				continue
+			}
+			if sa == 255 {
+				copy(dp[i:i+4], sp[i:i+4])
+				continue
+			}
+			ea := sa
+			da := int(dp[i+3])
+			den := ea*255 + da*(255-ea)
+			if den == 0 {
+				dp[i], dp[i+1], dp[i+2], dp[i+3] = 0, 0, 0, 0
+				continue
+			}
+			half := den / 2
+			for c := 0; c < 3; c++ {
+				num := int(sp[i+c])*ea*255 + int(dp[i+c])*da*(255-ea)
+				dp[i+c] = uint8((num + half) / den)
+			}
+			dp[i+3] = uint8((den + 127) / 255)
+		}
+	}
 }
 
 // rasterFace returns the cached font.Face for face at size points (before
