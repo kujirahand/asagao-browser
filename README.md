@@ -4,27 +4,53 @@
 
 [日本語 README](README-ja.md)
 
-`asagao` is a mini browser written in Go. It supports displaying HTML, Markdown and SVG.
+`asagao` is a mini browser written in Go. It comes as two commands: **`asagao`**, a browser you use on screen, and **`gao`**, a headless build for AI agents and scripts.
 
-It can be used as a web browser and is useful for exporting pages as images or PDFs. It can also scrape using CSS queries and work as a linter.
+It is pure Go and uses neither Chromium nor WebView. Its JavaScript engine is [sobek](https://github.com/grafana/sobek). Note that asagao does not support all HTML, CSS and JavaScript.
 
-It is pure Go and uses neither Chromium nor WebView. Its JavaScript engine is [sobek](https://github.com/grafana/sobek). The distribution is under 20 MB (gzip), compared with over 170 MB for Chromium, although asagao does not support all HTML, CSS and JavaScript.
+## asagao and gao
 
-## Compared with Chrome
+| Command | Used by | What it is |
+|---|---|---|
+| `asagao` | People, on screen | The GUI browser. It also includes the headless subcommands |
+| `gao` | AI agents, scripts, servers and CI | Headless only: no window and no GUI libraries needed (`render` / `query` / `lint` / `run` / `serve` / `cdp`) |
 
-Our goal is to compare asagao with Chrome (headless) under the same conditions and publish the memory usage, processing time and binary size. The measurements use local fixture pages and a script you can run yourself; see [docs/benchmark.md](docs/benchmark.md) for the method and results.
+## gao: turn HTML, Markdown and SVG into something to read or see
 
-- **Binary size**: the asagao binary is 35.4 MB (17.9 MB gzip), compared with 197.9 MB for the Chrome headless shell binary alone (271.9 MB for its whole directory) — about **1/6 the size**. See [docs/binary_size.md](docs/binary_size.md) for details.
-- **Memory and time**: in the measured results below (local fixtures, 2026-12-10; peak memory is PSS summed over the whole process tree), asagao used about **1/2 to 1/3 of Chrome's memory**. Processing time was close to Chrome's on three pages and slower on the JavaScript-built page. See [docs/benchmark.md](docs/benchmark.md) for the method and caveats.
+```text
+Input:  HTML / CSS / JavaScript / SVG / Markdown (file or URL)
+          |  gao render
+Output: HTML / Markdown / PNG / SVG / JSON / PDF
+```
 
-<!-- BENCHMARK-TABLE -->
-| Page | Asagao time | Asagao peak memory | Chrome time | Chrome peak memory | Chrome/Asagao |
-|---|---|---|---|---|---|
-| 01-simple.html | 381 ms | 66.7 MB | 414 ms | 217.9 MB | 1.1x time / 3.3x memory |
-| 02-text.html | 528 ms | 104.2 MB | 577 ms | 200.3 MB | 1.1x time / 1.9x memory |
-| 03-table.html | 517 ms | 79.9 MB | 574 ms | 219.0 MB | 1.1x time / 2.7x memory |
-| 04-js.html | 567 ms | 87.7 MB | 434 ms | 198.7 MB | 0.8x time / 2.3x memory |
-<!-- /BENCHMARK-TABLE -->
+- **AI can read a web page as Markdown.** You get just the body, after scripts have run.
+- **HTML and Markdown can become PNG or PDF**, to check how a page looks or to produce documents.
+
+```sh
+gao render -format markdown -o - https://example.com/   # read the page as Markdown
+gao render -o shot.png https://example.com/             # screenshot
+gao render -o report.pdf report.md                      # Markdown to PDF
+gao render -format structured -o - page.html            # title, OpenGraph, JSON-LD etc. as JSON
+gao query 'h1' page.html                                # extract elements by CSS selector, as JSON
+gao lint page.html                                      # check for things that will not display correctly
+```
+
+`-format dom` gives the HTML after scripts have run, and `-format json` lists the painted items. PDF output does not run JavaScript.
+
+## Automation as a headless browser
+
+`gao` supports the standard ways of automating a browser (a subset of each).
+
+- **WebDriver**: run `gao serve` and [drive it from a Selenium client](docs/selenium-webdriver.md).
+- **Chrome DevTools Protocol (CDP)**: run `gao cdp` and [drive it from a CDP client](docs/cdp.md) (page navigation, JavaScript evaluation, DOM queries and screenshots).
+- **Scripts**: `gao run script.js` drives it from JavaScript with a [Selenium-like API](docs/driver.md). Node.js is not needed.
+
+## Light weight
+
+- The `gao` release archive is about 10 MB.
+- Recent layout speed-ups took rendering a GitHub repository page (saved as static HTML) from 9.9 s to 1.2 s.
+
+See the [benchmark](docs/benchmark.md) for the conditions and the comparison with Chrome.
 
 ## Installation
 
@@ -41,7 +67,9 @@ irm https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/ins
 go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@latest
 ```
 
-See the [tutorial](https://github.com/kujirahand/asagao-browser/blob/main/docs/tutorial.md) for usage details.
+The scripts above install `asagao`. For `gao`, extract a `gao_*` archive from the [releases page](https://github.com/kujirahand/asagao-browser/releases/latest). Markdown and structured output and `gao cdp` are not in v0.0.5; until the next release, build from source with `go build -tags 'asagao_js asagao_websocket' -o gao ./cmd/asagao`.
+
+See the [tutorial](docs/tutorial.md) for usage details.
 
 ## Using the app version as a "simple browser"
 
@@ -61,35 +89,27 @@ Note: asagao renders pages with its own mini engine, so there are limits to what
 - It can open Markdown and SVG files directly in the graphical viewer.
 - It achieves reasonable results on the html5lib-tests shared test suite (94.5% tree construction, 86.1% tokenizer, and 76.7% linter).
 - It supports GET/POST form submissions, cookies and forms, and can run web applications.
-- It supports [automation](docs/selenium-webdriver.md) with Selenium WebDriver.
-- It also speaks a minimal [Chrome DevTools Protocol (CDP)](docs/cdp.md): run `gao cdp` and drive it from a CDP client over WebSocket (page navigation, JavaScript evaluation, DOM queries and screenshots).
 
-See [docs/unsupported.md](docs/unsupported.md) for a detailed list of unsupported HTML tags, CSS properties and JavaScript objects.
-
-## Running
-
-Run commands such as these to start the browser:
+## Starting the browser
 
 ```sh
-# Open the local file sample/sample.html
-./asagao browser sample/sample.html
-# Open a web page
-./asagao browser https://kujirahand.com/
+asagao                                  # open the start page
+asagao browser sample/sample.html       # open a local file
+asagao https://kujirahand.com/          # open a web page
 ```
 
-The argument can be a local HTML file or an http/https URL. If the first argument to `asagao` starts with `http://` or `https://`, is an existing file, or ends in `.html`, `.htm` or `.md`, it is treated as a page to open.
+## Manuals
 
-## Headless rendering (asagao render)
-
-`asagao render` loads a page without opening a window, runs JavaScript, waits for it to settle, and writes the result. Scripts and AI agents can use it to see how a page built by scripts actually looks.
-
-```sh
-go build -tags asagao_js -o bin/asagao ./cmd/asagao
-```
-
-Add `-verbose` to `asagao render` or `asagao query` to print debug information (fetches, JavaScript console messages, a summary) to stderr. Errors and warnings are colored (red / yellow) only when stderr is a terminal; `NO_COLOR` or `TERM=dumb` turns the color off, and piped output is never colored.
-
-See the [command guide](docs/command.md) for render examples, browser automation, and how the browser works.
+- [Tutorial](docs/tutorial.md)
+- [Command guide](docs/command.md)
+- [Driver API (gao run)](docs/driver.md) / [Selenium WebDriver](docs/selenium-webdriver.md) / [CDP](docs/cdp.md)
+- [Markdown conversion](docs/markdown.md)
+- [Go library](docs/library.md)
+- [Supported HTML and CSS](docs/reference.md) / [Unsupported features](docs/unsupported.md)
+- [Docker](docs/docker.md) / [Building](docs/build.md)
+- [FAQ](docs/faq.md)
+- [Architecture](docs/architecture.md) / [Development](docs/development.md)
+- [Benchmark results](docs/benchmark.md)
 
 ## License
 
