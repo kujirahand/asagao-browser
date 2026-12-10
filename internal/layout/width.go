@@ -9,7 +9,7 @@ import (
 // max-width) to a content-box width: with box-sizing: border-box the
 // horizontal padding and border are taken off, never going below 0.
 func (l *layouter) resolveBoxWidth(st *css.Style, v *css.Length, bm boxm, cw float64) float64 {
-	w := v.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, cw)
+	w := l.resolveLen(st, v, cw)
 	if st.BorderBox {
 		w -= bm.hExtra()
 	}
@@ -25,7 +25,7 @@ func (bm boxm) vExtra() float64 {
 // height: with box-sizing: border-box the vertical padding and border
 // are taken off, never going below 0. base is the percentage base.
 func (l *layouter) resolveBoxHeight(st *css.Style, v *css.Length, bm boxm, base float64) float64 {
-	h := v.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, base)
+	h := l.resolveLen(st, v, base)
 	if st.BorderBox {
 		h -= bm.vExtra()
 	}

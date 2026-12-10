@@ -352,7 +352,7 @@ Example: `#a` = (1, 0, 0); `div#a.b` = (1, 1, 1); `td.a.b` = (0, 2, 1); `.total 
 | `em` | The element's own `font-size`; for the `font-size` property, the parent's `font-size` |
 | `rem` | The root font size (16px = 12pt) |
 | `pc` | pica, 12pt |
-| `ch`, `ex` | Approximated as half of the element's `font-size` (0.5em); the engine does not read the font's "0" width or x-height |
+| `ch`, `ex` | `ch` is the advance of the "0" glyph in the element's font, read from the font (falling back to 0.5em when the glyph is unavailable). `ex` is approximated as half of the element's `font-size` (0.5em); the engine does not read the font's x-height |
 | `vw`, `vh`, `vmin`, `vmax` | 1% of the viewport width, height, smaller side and larger side. The viewport is the media environment (see "Media queries"): the content box of the page for PDF and PNG output, and the window's page area for the GUI viewer. A library call that does not pass a media environment uses the default (A4 with no margins). The small, dynamic and large variants (`svw`, `dvh`, `lvmin`, ...) are the same as the plain ones. |
 | `cqw`, `cqh`, `cqmin`, `cqmax` | Container query units fall back to `vw`, `vh`, `vmin` and `vmax` (there is no real container, as for `@container`) |
 | `%` | Depends on the property: containing block width for `width`, `margin`, `padding` and border widths; parent `font-size` for `font-size`; the font size for `line-height`; the box width / height for `border-radius` (X / Y) |

@@ -15,10 +15,9 @@ func (l *layouter) gridContent(n *dom.Node, st *css.Style, x, y, cw, height floa
 	if len(items) == 0 || l.err != nil {
 		return y
 	}
-	fs := st.FontSize.Value
-	colGap := max(st.ColumnGap.ResolveVP(l.vp, fs, css.RootFontSize, cw), 0)
+	colGap := max(l.resolveLen(st, &st.ColumnGap, cw), 0)
 	// The height is zero when the grid has no definite block size.
-	rowGap := max(st.RowGap.ResolveVP(l.vp, fs, css.RootFontSize, height), 0)
+	rowGap := max(l.resolveLen(st, &st.RowGap, height), 0)
 	if st.NamedGrid != nil {
 		return l.namedGridContent(items, st, x, y, cw, colGap, rowGap)
 	}
@@ -27,7 +26,7 @@ func (l *layouter) gridContent(n *dom.Node, st *css.Style, x, y, cw, height floa
 	}
 	columns, minimum := 1, 0.0
 	if st.GridColumns.Repeat != "" {
-		minimum = max(st.GridColumns.Min.ResolveVP(l.vp, fs, css.RootFontSize, cw), 0)
+		minimum = max(l.resolveLen(st, &st.GridColumns.Min, cw), 0)
 		// Use a 1 CSS px floor when counting tracks, including for minmax(0, 1fr).
 		count := math.Floor((cw + colGap) / (max(minimum, 0.75) + colGap))
 		columns = int(min(max(count, 1), 10000))
@@ -234,7 +233,7 @@ func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, 
 	free := cw - float64(columns-1)*colGap
 	flexTracks := 0
 	for i, track := range grid.Columns {
-		widths[i] = max(0, track.Size.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, cw))
+		widths[i] = max(0, l.resolveLen(st, &track.Size, cw))
 		if track.Flex {
 			flexTracks++
 		}
