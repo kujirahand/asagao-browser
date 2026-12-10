@@ -900,7 +900,13 @@ func hasContent(cells []cellr) bool {
 // paragraphs normalizes whitespace and splits segs into paragraphs at <br>.
 // A <br> always ends a paragraph (even an empty one); a trailing paragraph
 // is kept only if it has visible content.
-func (l *layouter) paragraphs(segs []seg, cw float64) []para {
+func (l *layouter) paragraphs(segs []seg, cw float64) (outParas []para) {
+	loadprofile.Count("layout.paragraphs")
+	// Text sub-phase timing at paragraph granularity (Issue #658):
+	// per-rune clock reads in Advance inflated profiled runs, but the
+	// subtotal must still cover the layout text path, whose sink is
+	// this function.
+	defer loadprofile.EnterTextTiming()()
 	// Charge the budget per rune: this loop is the text-layout sink, and a
 	// hostile document can make it run over the same large text again and
 	// again through nested tables.
@@ -1658,6 +1664,7 @@ func (l *layouter) inlineWidths(segs []seg, cw float64) (mn, mx float64) {
 
 // contentWidths estimates the min- and max-content widths of n's content box.
 func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx float64) {
+	loadprofile.Count("layout.contentWidths")
 	l.step()
 	if l.err != nil {
 		return 0, 0

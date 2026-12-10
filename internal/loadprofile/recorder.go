@@ -72,6 +72,10 @@ type Recorder struct {
 	mu        sync.Mutex
 	exclusive map[Phase]time.Duration
 	sub       map[Phase]time.Duration
+	// counts maps name -> *atomic.Int64 so hot counters take no mutex.
+	counts sync.Map
+	// textDepth is the nesting depth of EnterTextTiming calls.
+	textDepth atomic.Int32
 }
 
 // New returns an empty Recorder.
@@ -80,6 +84,34 @@ func New() *Recorder {
 		exclusive: make(map[Phase]time.Duration),
 		sub:       make(map[Phase]time.Duration),
 	}
+}
+
+// AddCount adds n to the named event counter (Issue #658). Counters
+// say how often something ran (layout passes, cache hits, measuring
+// calls), which a time breakdown alone cannot show. A nil Recorder is
+// a no-op. Hot call sites use the package-level Count, which costs one
+// atomic load when profiling is off.
+func (r *Recorder) AddCount(name string, n int64) {
+	if r == nil {
+		return
+	}
+	if c, ok := r.counts.Load(name); ok {
+		c.(*atomic.Int64).Add(n)
+		return
+	}
+	c, _ := r.counts.LoadOrStore(name, new(atomic.Int64))
+	c.(*atomic.Int64).Add(n)
+}
+
+// Count returns the value of the named counter.
+func (r *Recorder) Count(name string) int64 {
+	if r == nil {
+		return 0
+	}
+	if c, ok := r.counts.Load(name); ok {
+		return c.(*atomic.Int64).Load()
+	}
+	return 0
 }
 
 // AddExclusive adds d to the exclusive phase p. A negative d counts as 0.
@@ -106,6 +138,26 @@ func (r *Recorder) AddSub(p Phase, d time.Duration) {
 	r.mu.Lock()
 	r.sub[p] += d
 	r.mu.Unlock()
+}
+
+func noopEnd() {}
+
+// EnterTextTiming starts a text-measurement span and returns the function
+// that ends it. Spans nest (paragraphs > Measure > BreakLines); only the
+// outermost span adds its wall time to PhaseText, so nested calls are not
+// counted twice. A nil Recorder returns a no-op.
+func (r *Recorder) EnterTextTiming() func() {
+	if r == nil {
+		return noopEnd
+	}
+	if r.textDepth.Add(1) != 1 {
+		return func() { r.textDepth.Add(-1) }
+	}
+	start := time.Now()
+	return func() {
+		r.textDepth.Add(-1)
+		r.AddSub(PhaseText, time.Since(start))
+	}
 }
 
 // TimeExclusive runs fn and adds its wall time to the exclusive phase p.
@@ -218,6 +270,18 @@ func (r *Recorder) Report(w io.Writer, total time.Duration) {
 	}
 	fmt.Fprintf(w, "load-breakdown   その他 (other): %s (%.1f%%)\n",
 		formatDuration(other), percent(other, total))
+
+	var names []string
+	counts := make(map[string]int64)
+	r.counts.Range(func(k, v any) bool {
+		names = append(names, k.(string))
+		counts[k.(string)] = v.(*atomic.Int64).Load()
+		return true
+	})
+	sort.Strings(names)
+	for _, name := range names {
+		fmt.Fprintf(w, "load-breakdown   count %s: %d\n", name, counts[name])
+	}
 }
 
 func formatDuration(d time.Duration) string {
@@ -243,6 +307,21 @@ func SetActive(r *Recorder) { active.Store(r) }
 
 // Active returns the active recorder, or nil when profiling is off.
 func Active() *Recorder { return active.Load() }
+
+// Count adds 1 to the named counter of the active recorder, if any.
+// With profiling off it is one atomic load.
+func Count(name string) { AddCount(name, 1) }
+
+// AddCount adds n to the named counter of the active recorder, if any.
+func AddCount(name string, n int64) {
+	if r := Active(); r != nil {
+		r.AddCount(name, n)
+	}
+}
+
+// EnterTextTiming starts a text-measurement span on the active recorder;
+// see Recorder.EnterTextTiming. With profiling off it is one atomic load.
+func EnterTextTiming() func() { return Active().EnterTextTiming() }
 
 // AddSub adds d to the sub phase p of the active recorder, if any.
 func AddSub(p Phase, d time.Duration) {

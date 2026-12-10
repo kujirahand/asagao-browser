@@ -2,6 +2,7 @@ package rendercmd
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 
@@ -50,6 +51,24 @@ func TestRunProfilePrintsBreakdown(t *testing.T) {
 	}
 	if r := loadprofile.Active(); r != nil {
 		t.Errorf("loadprofile.Active() = %p after run, want nil (recorder must be uninstalled)", r)
+	}
+}
+
+func TestRunCPUProfileWritesFile(t *testing.T) {
+	skipWithoutFonts(t)
+	dir := t.TempDir()
+	in := writeHTML(t, dir, "page.html", `<html><body><p>Hello cpu profile</p></body></html>`)
+	prof := dir + "/cpu.prof"
+	var out, errb bytes.Buffer
+	if err := run([]string{"-cpuprofile", prof, "-format", "text", "-o", "-", "-settle", "20ms", in}, &out, &errb); err != nil {
+		t.Fatalf("run: %v\n%s", err, errb.String())
+	}
+	fi, err := os.Stat(prof)
+	if err != nil {
+		t.Fatalf("cpuprofile file: %v", err)
+	}
+	if fi.Size() == 0 {
+		t.Error("cpuprofile file is empty, want a pprof profile")
 	}
 }
 

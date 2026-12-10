@@ -860,6 +860,22 @@ func (r *Renderer) Layout(p *Parsed) (*Document, error) {
 		return nil, err
 	}
 	doc, baseDir := p.Doc, p.BaseDir
+	if rec := loadprofile.Active(); rec != nil {
+		// Node count of the final document (Issue #658); the walk runs
+		// only when profiling.
+		var n int64
+		var walk func(*dom.Node)
+		walk = func(nd *dom.Node) {
+			n++
+			for _, c := range nd.Children {
+				walk(c)
+			}
+		}
+		if root := dom.RootOf(doc.Body); root != nil {
+			walk(root)
+		}
+		rec.AddCount("dom.nodes", n)
+	}
 	pages, styles, err := layoutPageWithBoxes(doc, baseDir, fonts, true, p.Viewport(), nil)
 	if err != nil {
 		return nil, err
@@ -2068,6 +2084,14 @@ func layoutPageWithBoxes(doc *dom.Document, baseDir string, fonts *text.FontSet,
 func layoutPageBanded(doc *dom.Document, baseDir string, fonts *text.FontSet, continuous bool, vp Viewport, boxes map[*dom.Node]layout.BoxGeometry, maxHeight float64) ([]*layout.Page, *css.Computed, error) {
 	pw, ph := vp.points()
 	prof := loadprofile.Active()
+	// A non-nil boxes map is a geometry pass for JS; nil is the final
+	// layout. The geometry passes run inside the script phase, so their
+	// time is also inside it (counted only, not de-duplicated; Issue #658).
+	if boxes != nil {
+		prof.AddCount("layout.geometryPasses", 1)
+	} else {
+		prof.AddCount("layout.finalPasses", 1)
+	}
 	var cssStart time.Time
 	if prof != nil {
 		cssStart = time.Now()

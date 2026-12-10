@@ -1,6 +1,10 @@
 package text
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/kujirahand/asagao-browser/internal/loadprofile"
+)
 
 const (
 	// Characters that must not start a line.
@@ -67,9 +71,11 @@ func BreakLines(f *Face, s string, size float64, maxWidth float64) []string {
 	}
 	rs := []rune(s)
 	adv := make([]float64, len(rs))
+	endText := loadprofile.EnterTextTiming()
 	for i, r := range rs {
 		adv[i] = f.Advance(r, size)
 	}
+	endText()
 	spans := BreakSpans(rs, adv, maxWidth)
 	lines := make([]string, len(spans))
 	for i, sp := range spans {

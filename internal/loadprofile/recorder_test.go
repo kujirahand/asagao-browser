@@ -185,3 +185,38 @@ func TestTimeMethods(t *testing.T) {
 		t.Fatalf("SubTotal(text) = %v, want >= 2ms", got)
 	}
 }
+
+func TestCounters(t *testing.T) {
+	r := New()
+	r.AddCount("b", 2)
+	r.AddCount("a", 1)
+	r.AddCount("b", 3)
+	if got := r.Count("b"); got != 5 {
+		t.Fatalf("Count(b) = %d, want 5", got)
+	}
+	var buf bytes.Buffer
+	r.Report(&buf, time.Second)
+	out := buf.String()
+	ia, ib := strings.Index(out, "count a: 1"), strings.Index(out, "count b: 5")
+	if ia < 0 || ib < 0 || ia > ib {
+		t.Fatalf("report lacks sorted counters:\n%s", out)
+	}
+}
+
+func TestCountersNoopWithoutRecorder(t *testing.T) {
+	SetActive(nil)
+	Count("x") // must not panic
+	var nilRec *Recorder
+	nilRec.AddCount("x", 1)
+	if nilRec.Count("x") != 0 {
+		t.Fatal("nil recorder counted")
+	}
+	r := New()
+	SetActive(r)
+	defer SetActive(nil)
+	Count("x")
+	AddCount("x", 2)
+	if got := r.Count("x"); got != 3 {
+		t.Fatalf("Count(x) = %d, want 3", got)
+	}
+}
