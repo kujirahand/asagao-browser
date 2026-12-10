@@ -221,6 +221,10 @@ asagao query "a" -format html -o links.html https://api.aoikujira.com/ip/
 ホストに何もインストールしたくない場合は、イメージを一度ビルドしてコンテナの中でレンダリングします。日本語を含むフォントが同梱されています。
 
 ```sh
+# リポジトリを取得
+git clone https://github.com/kujirahand/asagao-browser.git
+cd asagao-browser
+# Dockerをビルド
 docker build -t asagao-browser .
 docker run --rm -v "$PWD:/work" asagao-browser render hello.html -o hello.png
 ```

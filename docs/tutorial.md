@@ -221,6 +221,10 @@ asagao query "a" -format html -o links.html https://api.aoikujira.com/ip/
 If you would rather not install anything on the host, build the image once and render inside a container. It bundles the fonts, including Japanese.
 
 ```sh
+# Clone the repository
+git clone https://github.com/kujirahand/asagao-browser.git
+cd asagao-browser
+# Build the Docker image
 docker build -t asagao-browser .
 docker run --rm -v "$PWD:/work" asagao-browser render hello.html -o hello.png
 ```
