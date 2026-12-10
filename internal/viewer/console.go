@@ -3,12 +3,15 @@
 package viewer
 
 import (
+	"fmt"
 	"image"
+	"io"
 	"strings"
 	"sync"
 	"unicode/utf8"
 
 	"gioui.org/app"
+	"gioui.org/io/clipboard"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/layout"
@@ -25,11 +28,53 @@ const (
 	consoleMessageLimit = 4096
 )
 
+// consoleEntry is one log line: the level it was added with and the
+// full rendered text ("level message").
+type consoleEntry struct {
+	level, text string
+}
+
+// consoleFilter selects which entries the console output shows.
+type consoleFilter int
+
+const (
+	filterAll consoleFilter = iota
+	filterErrors
+	filterWarnings // warnings and errors
+)
+
+// isErrorEntry reports whether e counts as an error for filtering and
+// the header counts. Lint findings carry their severity inside the
+// message text, so a lint line counts when it reports one.
+func isErrorEntry(e consoleEntry) bool {
+	if e.level == "error" || e.level == "[error]" {
+		return true
+	}
+	return e.level == "[lint]" && strings.Contains(e.text, ": error ")
+}
+
+func isWarnEntry(e consoleEntry) bool {
+	if e.level == "warn" {
+		return true
+	}
+	return e.level == "[lint]" && strings.Contains(e.text, ": warning ")
+}
+
+func entryVisible(e consoleEntry, f consoleFilter) bool {
+	switch f {
+	case filterErrors:
+		return isErrorEntry(e)
+	case filterWarnings:
+		return isErrorEntry(e) || isWarnEntry(e)
+	}
+	return true
+}
+
 // consoleLog belongs to a single document and is populated even when the
 // console is closed. The script loop and UI can both append messages.
 type consoleLog struct {
 	mu       sync.Mutex
-	lines    []string
+	entries  []consoleEntry
 	revision uint64
 }
 
@@ -43,28 +88,67 @@ func (l *consoleLog) add(level, message string) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if len(l.lines) == consoleLogLimit {
-		copy(l.lines, l.lines[1:])
-		l.lines = l.lines[:consoleLogLimit-1]
+	if len(l.entries) == consoleLogLimit {
+		copy(l.entries, l.entries[1:])
+		l.entries = l.entries[:consoleLogLimit-1]
 	}
-	l.lines = append(l.lines, level+" "+message)
+	l.entries = append(l.entries, consoleEntry{level, level + " " + message})
 	l.revision++
 }
 
 func (l *consoleLog) clear() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.lines = nil
+	l.entries = nil
 	l.revision++
 }
 
 func (l *consoleLog) snapshot(since uint64) (string, uint64, bool) {
+	return l.snapshotFiltered(since, filterAll)
+}
+
+// snapshotFiltered is snapshot restricted to the entries visible under f.
+func (l *consoleLog) snapshotFiltered(since uint64, f consoleFilter) (string, uint64, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if since == l.revision {
 		return "", since, false
 	}
-	return strings.Join(l.lines, "\n"), l.revision, true
+	return l.joinLocked(f), l.revision, true
+}
+
+// visibleText returns the joined text of the entries visible under f,
+// regardless of revision (for copy / save).
+func (l *consoleLog) visibleText(f consoleFilter) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.joinLocked(f)
+}
+
+func (l *consoleLog) joinLocked(f consoleFilter) string {
+	parts := make([]string, 0, len(l.entries))
+	for _, e := range l.entries {
+		if entryVisible(e, f) {
+			parts = append(parts, e.text)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+// counts returns how many entries count as errors and as warnings
+// (an entry counts in at most one bucket; errors first).
+func (l *consoleLog) counts() (errs, warns int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, e := range l.entries {
+		switch {
+		case isErrorEntry(e):
+			errs++
+		case isWarnEntry(e):
+			warns++
+		}
+	}
+	return errs, warns
 }
 
 type consoleState struct {
@@ -75,8 +159,15 @@ type consoleState struct {
 	lintHTML      widget.Clickable
 	lintCSS       widget.Clickable
 	pageInfo      widget.Clickable
+	filterAllBtn  widget.Clickable
+	filterErrBtn  widget.Clickable
+	filterWarnBtn widget.Clickable
+	copyLogBtn    widget.Clickable
+	saveLogBtn    widget.Clickable
 	clearLog      widget.Clickable
 	menuOpen      bool
+	filter        consoleFilter
+	shownFilter   consoleFilter
 	pending       <-chan struct{}
 	revision      uint64
 	theme         *material.Theme
@@ -95,6 +186,7 @@ func (c *consoleState) resetPage() {
 	c.output.SetText("")
 	c.revision = 0
 	c.menuOpen = false
+	c.filter, c.shownFilter = filterAll, filterAll
 	c.focus = c.open
 }
 
@@ -159,8 +251,13 @@ func (c *consoleState) menuAction(gtx layout.Context, st *browserState, w *app.W
 	htmlClick := c.lintHTML.Clicked(gtx)
 	cssClick := c.lintCSS.Clicked(gtx)
 	infoClick := c.pageInfo.Clicked(gtx)
+	fAllClick := c.filterAllBtn.Clicked(gtx)
+	fErrClick := c.filterErrBtn.Clicked(gtx)
+	fWarnClick := c.filterWarnBtn.Clicked(gtx)
+	copyClick := c.copyLogBtn.Clicked(gtx)
+	saveClick := c.saveLogBtn.Clicked(gtx)
 	clearClick := c.clearLog.Clicked(gtx)
-	if !(htmlClick || cssClick || infoClick || clearClick) {
+	if !(htmlClick || cssClick || infoClick || fAllClick || fErrClick || fWarnClick || copyClick || saveClick || clearClick) {
 		return
 	}
 	c.menuOpen = false
@@ -176,6 +273,22 @@ func (c *consoleState) menuAction(gtx layout.Context, st *browserState, w *app.W
 	case infoClick:
 		for _, line := range pageInfoLines(st.page) {
 			logs.add("[info]", line)
+		}
+	case fAllClick:
+		c.filter = filterAll
+	case fErrClick:
+		c.filter = filterErrors
+	case fWarnClick:
+		c.filter = filterWarnings
+	case copyClick:
+		text := logs.visibleText(c.filter)
+		gtx.Execute(clipboard.WriteCmd{Type: clipboardMIME, Data: io.NopCloser(strings.NewReader(text))})
+		logs.add("[info]", "Log copied to clipboard")
+	case saveClick:
+		if path, err := saveConsoleLog(logs.visibleText(c.filter)); err != nil {
+			logs.add("[error]", "Log save failed: "+err.Error())
+		} else {
+			logs.add("[info]", "Log saved to "+path)
 		}
 	case clearClick:
 		logs.clear()
@@ -200,6 +313,11 @@ func (c *consoleState) layoutMenu(gtx layout.Context) layout.Dimensions {
 				layout.Rigid(material.Button(c.theme, &c.lintHTML, uiText.LintHTML).Layout),
 				layout.Rigid(material.Button(c.theme, &c.lintCSS, uiText.LintCSS).Layout),
 				layout.Rigid(material.Button(c.theme, &c.pageInfo, uiText.PageInfo).Layout),
+				layout.Rigid(material.Button(c.theme, &c.filterAllBtn, uiText.FilterAll).Layout),
+				layout.Rigid(material.Button(c.theme, &c.filterErrBtn, uiText.FilterErrors).Layout),
+				layout.Rigid(material.Button(c.theme, &c.filterWarnBtn, uiText.FilterWarnings).Layout),
+				layout.Rigid(material.Button(c.theme, &c.copyLogBtn, uiText.CopyLog).Layout),
+				layout.Rigid(material.Button(c.theme, &c.saveLogBtn, uiText.SaveLog).Layout),
 				layout.Rigid(material.Button(c.theme, &c.clearLog, uiText.ClearLog).Layout),
 			)
 		}),
@@ -249,8 +367,15 @@ func (c *consoleState) layout(gtx layout.Context, sh *text.Shaper, st *browserSt
 		c.focus = false
 	}
 	if logs := st.page.consoleLogs; logs != nil {
-		if output, revision, changed := logs.snapshot(c.revision); changed {
+		since := c.revision
+		if c.filter != c.shownFilter {
+			// The filter changed: force a re-render even when the
+			// log itself has not grown since the last frame.
+			since = ^uint64(0)
+		}
+		if output, revision, changed := logs.snapshotFiltered(since, c.filter); changed {
 			c.revision = revision
+			c.shownFilter = c.filter
 			c.output.SetText(output)
 			c.output.SetCaret(c.output.Len(), c.output.Len())
 		}
@@ -265,7 +390,19 @@ func (c *consoleState) layout(gtx layout.Context, sh *text.Shaper, st *browserSt
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min = image.Point{}
 				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, material.H6(c.theme, uiText.Console).Layout),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(material.H6(c.theme, uiText.Console).Layout),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								if logs := st.page.consoleLogs; logs != nil {
+									if errs, warns := logs.counts(); errs+warns > 0 {
+										return material.Body1(c.theme, fmt.Sprintf(uiText.ConsoleCounts, errs, warns)).Layout(gtx)
+									}
+								}
+								return layout.Dimensions{}
+							}),
+						)
+					}),
 					layout.Rigid(material.Button(c.theme, &c.menu, "≡").Layout),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 					layout.Rigid(material.Button(c.theme, &c.close, uiText.Close).Layout),

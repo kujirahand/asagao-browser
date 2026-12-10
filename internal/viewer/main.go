@@ -186,8 +186,29 @@ func loadRequestWithSource(loc string, req *netload.Request, mode netload.CacheM
 	return loadWithOptions(loc, loadOptions{req: req, mode: mode, frag: frag, goIndex: goIndex, preloadedSource: preloadedSource, historyIndex: -1})
 }
 
+// noteResourceIssues records subresource load problems in the page's
+// console log, so the debug dialog shows them next to the script output
+// (they also go to standard output in loadWithOptions).
+func noteResourceIssues(lp *loadedPage, failed, skipped []string) {
+	if lp.consoleLogs == nil {
+		return
+	}
+	for _, f := range failed {
+		lp.consoleLogs.add("error", "resource failed: "+f)
+	}
+	for _, s := range skipped {
+		lp.consoleLogs.add("warn", "resource skipped: "+s)
+	}
+}
+
 func loadWithOptions(loc string, opt loadOptions) loadedPage {
 	lp := loadedPage{loc: loc, frag: opt.frag, goIndex: opt.goIndex}
+	// The console log exists on every page so the debug dialog's menu
+	// (lint, page info, clear) also works on pages where JavaScript
+	// cannot run; it is created up front so resource load failures
+	// during this load can already be recorded. jsEnabled records
+	// whether the JS input may be used.
+	lp.consoleLogs = new(consoleLog)
 	if lp.frag == "" && (strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://")) {
 		if i := strings.Index(loc, "#"); i >= 0 {
 			lp.frag = loc[i+1:]
@@ -306,6 +327,7 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 		for _, s := range nd.Skipped {
 			clog.NewAuto(os.Stdout).Warnf("RESOURCE SKIPPED %s\n", s)
 		}
+		noteResourceIssues(&lp, nd.Failed, nd.Skipped)
 	} else {
 		abs, err := filepath.Abs(loc)
 		if err != nil {
@@ -329,10 +351,6 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 		u.Fragment, u.RawFragment = lp.frag, ""
 		pageURL = &u
 	}
-	// The console log exists on every page so the debug dialog's menu
-	// (lint, page info, clear) also works on pages where JavaScript
-	// cannot run; jsEnabled records whether the JS input may be used.
-	lp.consoleLogs = new(consoleLog)
 	var onLog func(string, string)
 	if runJS && scripting.New().Enabled() {
 		lp.jsEnabled = true
