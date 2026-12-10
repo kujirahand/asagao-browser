@@ -610,6 +610,15 @@ type scriptNavReq struct {
 	gen     uint64 // 要求を出したページの世代（browserState.navGen）
 }
 
+// scriptSubmitReq is a form submission requested by a page script with
+// form.submit() or form.requestSubmit(). submitter is non-nil only for
+// requestSubmit(submitter).
+type scriptSubmitReq struct {
+	form      *dom.Node
+	submitter *dom.Node
+	gen       uint64 // 要求を出したページの世代（browserState.navGen）
+}
+
 type sameDocReq struct {
 	ev  scripting.SameDocNavigation
 	gen uint64
@@ -721,6 +730,10 @@ type browserState struct {
 	// in a browser; it is consumed by the frame loop when no load is in
 	// flight.
 	scriptNavReq *scriptNavReq
+	// scriptSubmitReq is the latest form submission requested by a page
+	// script, guarded by scriptNavMu and tagged with navGen like
+	// scriptNavReq. The frame loop consumes it when no load is in flight.
+	scriptSubmitReq *scriptSubmitReq
 	// navGen is the generation of the current page, incremented on every
 	// apply; requests tagged with an older generation are stale and
 	// discarded.
@@ -793,7 +806,32 @@ func (st *browserState) beginNavGeneration() uint64 {
 	defer st.scriptNavMu.Unlock()
 	st.navGen++
 	st.scriptNavReq = nil
+	st.scriptSubmitReq = nil
 	return st.navGen
+}
+
+// offerScriptSubmit stores req as the pending script form submission; the
+// latest request wins, and one from a replaced page is rejected.
+func (st *browserState) offerScriptSubmit(req scriptSubmitReq) {
+	st.scriptNavMu.Lock()
+	defer st.scriptNavMu.Unlock()
+	if req.gen != st.navGen {
+		return
+	}
+	st.scriptSubmitReq = &req
+}
+
+// takeScriptSubmit removes and returns the pending script form
+// submission, or nil if there is none or it was made by a replaced page.
+func (st *browserState) takeScriptSubmit() *scriptSubmitReq {
+	st.scriptNavMu.Lock()
+	defer st.scriptNavMu.Unlock()
+	req := st.scriptSubmitReq
+	st.scriptSubmitReq = nil
+	if req == nil || req.gen != st.navGen {
+		return nil
+	}
+	return req
 }
 
 // offerScriptNav stores req as the pending script navigation; the latest
@@ -921,6 +959,12 @@ func (st *browserState) apply(lp loadedPage) {
 		})
 		p.Session.SetOnNavigate(func(u string, replace, reload bool) {
 			st.offerScriptNav(scriptNavReq{url: u, replace: replace, reload: reload, gen: gen})
+			if winRef != nil {
+				winRef.Invalidate()
+			}
+		})
+		p.Session.SetOnSubmitForm(func(f, submitter *dom.Node) {
+			st.offerScriptSubmit(scriptSubmitReq{form: f, submitter: submitter, gen: gen})
 			if winRef != nil {
 				winRef.Invalidate()
 			}
@@ -1449,6 +1493,12 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 					st.navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
 				}
 			} else if req, ok := st.pollImplicitSubmit(); ok {
+				if targetOpensNewTab(st.pendingSubmitTarget) {
+					openNewTabReq(req)
+				} else {
+					st.navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
+				}
+			} else if req, ok := st.pollScriptSubmit(); ok {
 				if targetOpensNewTab(st.pendingSubmitTarget) {
 					openNewTabReq(req)
 				} else {
