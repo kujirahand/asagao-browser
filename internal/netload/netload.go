@@ -229,6 +229,10 @@ type Request struct {
 	// blocker — the default — blocks nothing. A nil field falls back
 	// to the Loader's ScriptBlocker.
 	ScriptBlocker *ScriptBlocker
+	// DocCharset is the encoding label of the referencing document. A
+	// decoded subresource (a stylesheet) with no BOM, Content-Type
+	// charset or @charset falls back to it (Issue #722).
+	DocCharset string
 }
 
 // resolveLimit turns a Request limit into an effective cap: 0 selects
@@ -306,8 +310,8 @@ func (ld *Loader) client() *http.Client {
 // UTF-8, the final URL after redirects, and the content type.
 // fetchRaw is the same without charset decoding, for binary files.
 // Both are for subresources and reject any non-2xx status.
-func fetchText(ctx context.Context, c *http.Client, rawurl string, mode CacheMode, userAgent, acceptLanguage string, limit int64) ([]byte, *url.URL, string, error) {
-	return fetch(ctx, c, Request{URL: rawurl, Cache: mode, UserAgent: userAgent, AcceptLanguage: acceptLanguage}, limit, true)
+func fetchText(ctx context.Context, c *http.Client, rawurl string, mode CacheMode, userAgent, acceptLanguage, docCharset string, limit int64) ([]byte, *url.URL, string, error) {
+	return fetch(ctx, c, Request{URL: rawurl, Cache: mode, UserAgent: userAgent, AcceptLanguage: acceptLanguage, DocCharset: docCharset}, limit, true)
 }
 
 func fetchRaw(ctx context.Context, c *http.Client, rawurl string, mode CacheMode, userAgent, acceptLanguage string, limit int64) ([]byte, *url.URL, string, error) {
@@ -344,7 +348,7 @@ func fetchStatus(ctx context.Context, c *http.Client, r Request, limit int64, de
 		return nil, nil, "", 0, err
 	}
 	defer resp.Body.Close()
-	return readResponse(resp, limit, decode, rejectEarly)
+	return readResponse(resp, limit, decode, rejectEarly, r.DocCharset)
 }
 
 // doRequest builds and performs the request described by r. The caller
@@ -374,14 +378,12 @@ func doRequest(ctx context.Context, c *http.Client, r Request) (*http.Response, 
 
 // readResponse reads resp's body as described for fetchStatus. It does
 // not close the body.
-func readResponse(resp *http.Response, limit int64, decode bool, rejectEarly bool) ([]byte, *url.URL, string, int, error) {
-	var err error
+func readResponse(resp *http.Response, limit int64, decode bool, rejectEarly bool, docCharset string) ([]byte, *url.URL, string, int, error) {
 	if rejectEarly && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
 		return nil, nil, "", resp.StatusCode, fmt.Errorf("http status %s", statusText(resp.StatusCode))
 	}
 	ct := resp.Header.Get("Content-Type")
-	var br io.Reader = resp.Body
-	if decode && isCSSContentType(ct) {
+	if decode {
 		raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 		if err != nil {
 			return nil, nil, "", resp.StatusCode, err
@@ -389,24 +391,13 @@ func readResponse(resp *http.Response, limit int64, decode bool, rejectEarly boo
 		if int64(len(raw)) > limit {
 			return nil, nil, "", resp.StatusCode, fmt.Errorf("body exceeds %d bytes", limit)
 		}
-		body := decodeCSS(raw, ct)
+		body := decodeCSS(raw, ct, docCharset)
 		if int64(len(body)) > limit {
 			return nil, nil, "", resp.StatusCode, fmt.Errorf("body exceeds %d bytes", limit)
 		}
 		return body, resp.Request.URL, ct, resp.StatusCode, nil
 	}
-	if decode {
-		br, err = charset.NewReader(resp.Body, ct)
-		if err == io.EOF {
-			// charset.NewReader reports an empty body as io.EOF; an empty
-			// stylesheet is valid, not a failure.
-			return []byte{}, resp.Request.URL, ct, resp.StatusCode, nil
-		}
-		if err != nil {
-			return nil, nil, "", resp.StatusCode, err
-		}
-	}
-	body, err := io.ReadAll(io.LimitReader(br, limit+1))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return nil, nil, "", resp.StatusCode, err
 	}
@@ -625,7 +616,7 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 		download.IsDownload(resp.Header.Get("Content-Type"), resp.Header.Get("Content-Disposition"), req.ForceDownload) {
 		return ld.saveDownload(req, resp)
 	}
-	raw, base, ct, status, err := readResponse(resp, maxHTMLBytes, false, false)
+	raw, base, ct, status, err := readResponse(resp, maxHTMLBytes, false, false, "")
 	if err != nil {
 		if ld != nil && ld.DebugLog != nil {
 			ld.DebugLog(fmt.Sprintf("fetch %s failed: %v", req.URL, err))
@@ -1200,7 +1191,7 @@ func (l *localizer) downloadAll() {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			body, final, _, err := fetchText(l.ctx, l.client, job.abs, l.mode, l.userAgent, l.acceptLanguage, maxResBytes)
+			body, final, _, err := fetchText(l.ctx, l.client, job.abs, l.mode, l.userAgent, l.acceptLanguage, l.docCharset, maxResBytes)
 			l.logFetch(job.abs, len(body), err)
 			if err != nil {
 				mu.Lock()
