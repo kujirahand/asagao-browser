@@ -2,6 +2,7 @@ package css
 
 import (
 	"math"
+	"reflect"
 	"testing"
 )
 
@@ -59,7 +60,7 @@ func TestCalcTerms(t *testing.T) {
 		t.Fatalf("parse failed: %+v %v", l, ok)
 	}
 	want := CalcTerms{Pt: 7.5, Em: 2, Rem: -1, Pct: 25, HasPct: true, HasLen: true}
-	if *l.Calc != want {
+	if !reflect.DeepEqual(*l.Calc, want) {
 		t.Errorf("terms = %+v, want %+v", *l.Calc, want)
 	}
 }
@@ -107,7 +108,6 @@ func TestCalcInvalid(t *testing.T) {
 		"calc(abc)",
 		"calc(10px",
 		"calc(1e3px)",
-		"calc(min(1px, 2px))",
 	}
 	for _, in := range bad {
 		if l, ok := ParseLength(in); ok {
@@ -213,5 +213,86 @@ func TestCalcNotInAttributes(t *testing.T) {
 	doc, styles := compute(t, `<table width="calc(10px + 5px)"><tr><td>x</td></tr></table>`)
 	if s := styles.Style(find(doc.Body, "table")); s.Width != nil {
 		t.Errorf("width attribute accepted calc: %+v", s.Width)
+	}
+}
+
+func TestCalcMathFunctions(t *testing.T) {
+	vp := Viewport{W: 595.5, H: 700}
+	const fs, root = 10.0, 12.0
+	tests := []struct {
+		in   string
+		base float64
+		want float64 // points
+	}{
+		{"calc(min(100px, 50%) - 10px)", 400, 90 * 0.75},
+		{"calc(min(100cqw - 64px, 71.25rem) - 2px)", 0, 546},
+		{"calc(max(1px, .0625rem) * 2)", 0, 1.5},
+		{"calc(min(max(10px, 50px), 30px) + 5px)", 0, 35 * 0.75},
+		{"calc(clamp(10px, 50%, 100px) + 5px)", 400, 105 * 0.75},
+		{"calc(10px * min(2, 3))", 0, 20 * 0.75},
+		{"calc(100px - min(30px, 50px))", 0, 70 * 0.75},
+		{"calc(min(500px, 71.25rem))", 0, 500 * 0.75},
+		{"calc(min(1px, 2px))", 0, 1 * 0.75},
+	}
+	for _, tt := range tests {
+		l, ok := ParseLength(tt.in)
+		if !ok {
+			t.Errorf("ParseLength(%q) failed", tt.in)
+			continue
+		}
+		if got := l.ResolveVP(vp, fs, root, tt.base); math.Abs(got-tt.want) > 1e-9 {
+			t.Errorf("%q = %v, want %v", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestCalcMathFunctionsInvalid(t *testing.T) {
+	for _, in := range []string{"calc(min(10px, red))", "calc(min(10px, 5))"} {
+		if l, ok := ParseLength(in); ok {
+			t.Errorf("ParseLength(%q) = %+v, want failure", in, l)
+		}
+	}
+}
+
+func TestCalcMathFunctionsPercentOnlyHasNoLen(t *testing.T) {
+	for _, in := range []string{
+		"calc(min(calc(10%), 20%))",
+		"calc(min(max(10%, 20%), 30%))",
+	} {
+		l, ok := ParseLength(in)
+		if !ok || l.Calc == nil {
+			t.Fatalf("ParseLength(%q) failed: %+v %v", in, l, ok)
+		}
+		if l.Calc.HasLen || !l.Calc.HasPct {
+			t.Errorf("%q HasLen=%v HasPct=%v, want false/true", in, l.Calc.HasLen, l.Calc.HasPct)
+		}
+	}
+	l, _ := ParseLength("calc(min(calc(10%), 20%))")
+	if got, want := l.ResolveVP(Viewport{W: 595.5, H: 700}, 10, 12, 400), 40.0; math.Abs(got-want) > 1e-9 {
+		t.Errorf("resolved = %v, want %v", got, want)
+	}
+	l, ok := ParseLength("calc(min(10%, 20px))")
+	if !ok || l.Calc == nil || !l.Calc.HasLen {
+		t.Errorf("calc(min(10%%, 20px)) HasLen want true: %+v %v", l, ok)
+	}
+}
+
+func TestCalcMathFunctionsFlags(t *testing.T) {
+	neg := map[string]bool{
+		"calc(min(-5px, 1px))":       true,
+		"calc(min(5px, 1px) + 10px)": false,
+	}
+	for in, want := range neg {
+		l, ok := ParseLength(in)
+		if !ok {
+			t.Fatalf("ParseLength(%q) failed", in)
+		}
+		if got := l.DefinitelyNegative(); got != want {
+			t.Errorf("%q DefinitelyNegative = %v, want %v", in, got, want)
+		}
+	}
+	l, ok := ParseLength("calc(min(50%, 10px) + 1px)")
+	if !ok || !l.HasPercent() {
+		t.Errorf("calc(min(50%%, 10px) + 1px): ok=%v HasPercent want true", ok)
 	}
 }

@@ -141,7 +141,7 @@ Points for the A sizes and the JIS B sizes are millimetres × 72 / 25.4, rounded
 - A `calc()` containing a `%` term is treated like a percentage where a percentage is indefinite: it is ignored in an in-flow `height` when the parent height is indefinite (and resolves when it is definite), and a `%`-dependent `flex-basis` resolves only when the container height is definite. On a positioned box (`absolute` / `fixed`), a percentage `height` — including one inside `calc()` — instead resolves against the containing block's height.
 - An invalid expression makes the whole declaration invalid, like any other invalid value.
 - `calc()` is not accepted in `@page` or HTML attributes (media queries accept it; see "Media queries" above).
-- `min()`, `max()` and `clamp()` are not accepted inside `calc()`; they work on their own (see below).
+- `min()`, `max()` and `clamp()` are also accepted inside `calc()` as factors, including nested inside each other (see below); such a term is resolved with the same font size, viewport and percentage base as the rest of the expression.
 - Viewport units, `ch`, `ex` and `pc` can be used inside `calc()` (see "Lengths" in section 6).
 
 ## `min()`, `max()`, `clamp()`, `attr()` and `env()`
