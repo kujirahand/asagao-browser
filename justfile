@@ -96,6 +96,13 @@ check-deps:
 test-websocket:
     go test -tags 'asagao_js asagao_websocket' ./internal/scripting ./internal/cli/cdpcmd
 
+# CDP の Playwright / Puppeteer 実クライアント E2E（Issue #707）。Node と testdata の依存（npm ci）が必要
+test-cdp-e2e:
+    #!/usr/bin/env sh
+    set -eu
+    (cd internal/cli/cdpcmd/testdata && npm ci)
+    go test -tags 'asagao_js asagao_websocket' ./internal/cli/cdpcmd/ -run '^TestNodeCDPE2E$' -count=1 -v
+
 # vet + test + 依存確認をまとめて実行
 check: vet test check-deps
 

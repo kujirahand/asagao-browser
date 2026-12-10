@@ -142,6 +142,24 @@ console.log(await page.title());
 
 Playwright はこの URL から `/json/version` を取得し、返ってきた `webSocketDebuggerUrl` で接続します。`browser.newPage()` も動きますが、タブは 1 つしかないため同じタブを返します。
 
+## CDP E2E テスト
+
+CDP の実装は、実際の Playwright および Puppeteer クライアントを使って
+テストされます。CI では `.nvmrc` で指定された Node.js を `setup-node` 経由で
+使用します。ローカルでも同じバージョンを使ってください（例: `nvm use`）。
+必要な `playwright-core` と `puppeteer-core` の依存関係は
+`internal/cli/cdpcmd/testdata` 配下の lockfile で固定されています。
+
+テストは次のコマンドで実行します。
+
+```sh
+just test-cdp-e2e
+```
+
+npm 依存関係の取得にはネットワーク接続が必要です。テストは外部サイトを
+閲覧せず、ブラウザもダウンロードしないため、`playwright install` は不要です。
+フィクスチャサーバーと CDP サーバーのポートはどちらも動的に割り当てられます。
+
 ## 未対応の範囲
 
 - **複数のターゲット／タブ**: ページのターゲットもタブも 1 つで、`Target.createTarget` はそのタブを遷移させ、`Target.closeTarget` は何もせず、ブラウザコンテキストも別になりません。レガシー（flatten なし）のセッションと `Target.sendMessageToTarget` もありません。`/json/new`、`/json/close`、`/json/activate` もありません。
