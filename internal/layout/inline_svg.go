@@ -9,11 +9,31 @@ import (
 	"strings"
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/loadprofile"
 )
 
 // inlineSVGSource adapts the SVG subtree to the image pipeline while keeping
 // the original DOM node for selectors, hit testing, and layout source data.
+// The serialization is memoized per layouter (Issue #658): measuring passes
+// size the same <svg> again and again, and the output depends only on the
+// subtree and the computed styles, both fixed while a layouter lives.
 func (l *layouter) inlineSVGSource(root *dom.Node) string {
+	if src, ok := l.svgMemo[root]; ok {
+		loadprofile.Count("layout.inlineSVGHit")
+		return src
+	}
+	loadprofile.Count("layout.inlineSVG")
+	src := l.inlineSVGSourceBuild(root)
+	if l.svgMemo == nil {
+		l.svgMemo = make(map[*dom.Node]string)
+	}
+	// A failed build returns "" and is memoized too: the failure is just
+	// as deterministic (same subtree, same styles) as a success.
+	l.svgMemo[root] = src
+	return src
+}
+
+func (l *layouter) inlineSVGSourceBuild(root *dom.Node) string {
 	var svg bytes.Buffer
 	enc := xml.NewEncoder(&svg)
 	var write func(*dom.Node) error
