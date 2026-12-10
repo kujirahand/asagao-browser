@@ -91,6 +91,8 @@ WebSocket の輸送には `asagao_websocket` タグ付きのビルドが必要�
 | `DOM.querySelector {nodeId, selector}` | CSS セレクタに一致する最初の子孫の `{nodeId}`、なければ `0`。`#document` ノードは全体を検索し、要素自身には一致しません。 |
 | `DOM.querySelectorAll {nodeId, selector}` | 文書順の `{nodeIds}`。 |
 | `DOM.getOuterHTML {nodeId}` | エンジンで直列化した `{outerHTML}`（属性は名前順）。document ノードではルート要素になります。 |
+| `DOM.describeNode {nodeId \| backendNodeId \| objectId, depth}` | 対象ノードの CDP Node を `{node}` で返します。対象は `nodeId`、`backendNodeId`、Runtime の `objectId` の順の優先度で指定します。`depth` はサブツリーの深さを制限します（プロトコルの既定 `1` はそのノードと子まで、`-1` は無制限、`0` は `children` なしでそのノードだけ）。 |
+| `DOM.resolveNode {nodeId \| backendNodeId}` | ノードの Runtime RemoteObject を `{object}` で返します。`objectId` は `Runtime.callFunctionOn` で使えます。document ノードはページの `document` に解決されます。 |
 | `<Domain>.enable`、`<Domain>.disable` | **どのドメインでも** `{}` を返します（`Page`、`Runtime`、`DOM`、`Network`、`Log` など）。何も有効にはならず、イベントは `enable` に関係なく送ります（`Runtime.enable` だけは、上記のとおり既定のコンテキストも通知します）。 |
 
 これ以外のメソッドはすべてエラー `-32601` です。
@@ -171,6 +173,6 @@ npm 依存関係の取得にはネットワーク接続が必要です。テス�
 - **複数のターゲット／タブ**: ページのターゲットもタブも 1 つで、`Target.createTarget` はそのタブを遷移させ、`Target.closeTarget` は何もせず、ブラウザコンテキストも別になりません。レガシー（flatten なし）のセッションと `Target.sendMessageToTarget` もありません。
 - **ドメイン**: 上記のスタブを超える `Network` と `Input`（リクエストのイベントも入力の送出もありません）、`Fetch`、`Console`、`Log` のエントリ、`Page.printToPDF`、`Page.setLifecycleEventsEnabled` による出し分け、`Page.addScriptToEvaluateOnNewDocument` で登録したスクリプト（実行されません）、DOM のイベント（`DOM.documentUpdated` など）。そのほかの `*.enable` は成功を返すだけです。
 - **`Runtime`**: `Runtime.getProperties`、`Runtime.queryObjects`、`Runtime.consoleAPICalled` と例外イベントは未対応です。
-- **`DOM`**: ノードの変更操作と `DOM.describeNode`、`DOM.resolveNode`、shadow DOM と iframe の内容文書。
+- **`DOM`**: ノードの変更操作と shadow DOM と iframe の内容文書。
 - **イベントの配信範囲**: `Page.frameNavigated` などのイベントは、それを引き起こしたコマンドを送った接続にだけ届き、接続中の全クライアントへは配信しません。
 - ほかのスクリーンショット形式とオプション、`file:` と `data:` への遷移、DevTools のフロントエンド（`devtoolsFrontendUrl` は空）。

@@ -789,6 +789,150 @@ func TestDOMGetDocumentAndQuery(t *testing.T) {
 	}
 }
 
+func TestDOMDescribeAndResolveNode(t *testing.T) {
+	site := newTestSite(t)
+	c, _, _ := connectPage(t)
+
+	// No page yet: a protocol error, not a crash.
+	if got := errCode(t, c.call("DOM.describeNode", map[string]any{"nodeId": 2})); got != -32000 {
+		t.Errorf("describeNode before any load: code %d", got)
+	}
+	if got := errCode(t, c.call("DOM.resolveNode", map[string]any{"nodeId": 2})); got != -32000 {
+		t.Errorf("resolveNode before any load: code %d", got)
+	}
+
+	c.result("Page.navigate", map[string]any{"url": site.URL + "/a.html"})
+	root := c.result("DOM.getDocument", nil)["root"].(map[string]any)
+	docID := root["nodeId"].(float64)
+	pID := c.result("DOM.querySelector", map[string]any{"nodeId": docID, "selector": "#p"})["nodeId"].(float64)
+
+	// describeNode by nodeId.
+	node := c.result("DOM.describeNode", map[string]any{"nodeId": pID})["node"].(map[string]any)
+	if node["nodeId"] != pID || node["backendNodeId"] != pID || node["nodeName"] != "P" ||
+		fmt.Sprint(node["attributes"]) != "[class x id p]" || node["childNodeCount"] != float64(1) {
+		t.Errorf("describeNode(#p) = %v", node)
+	}
+	text := node["children"].([]any)[0].(map[string]any)
+	if text["nodeType"] != float64(3) || text["nodeValue"] != "hello" || text["parentId"] != pID {
+		t.Errorf("described text node = %v", text)
+	}
+	textID := text["nodeId"].(float64)
+
+	// depth 0 drops the children but keeps the count.
+	shallow := c.result("DOM.describeNode", map[string]any{"nodeId": pID, "depth": 0})["node"].(map[string]any)
+	if _, ok := shallow["children"]; ok || shallow["childNodeCount"] != float64(1) {
+		t.Errorf("describeNode depth 0 = %v", shallow)
+	}
+
+	// The protocol default depth is 1: an <li>'s text is a grandchild
+	// of <ul> and stays out, while depth -1 includes it.
+	ulID := c.result("DOM.querySelector", map[string]any{"nodeId": docID, "selector": "ul"})["nodeId"].(float64)
+	ul := c.result("DOM.describeNode", map[string]any{"nodeId": ulID})["node"].(map[string]any)
+	li := ul["children"].([]any)[0].(map[string]any)
+	if _, ok := li["children"]; ok || li["childNodeCount"] != float64(1) {
+		t.Errorf("describeNode default depth: li = %v", li)
+	}
+	ulDeep := c.result("DOM.describeNode", map[string]any{"nodeId": ulID, "depth": -1})["node"].(map[string]any)
+	liDeep := ulDeep["children"].([]any)[0].(map[string]any)
+	if got := liDeep["children"].([]any)[0].(map[string]any)["nodeValue"]; got != "one" {
+		t.Errorf("describeNode depth -1: li text = %v", got)
+	}
+
+	// backendNodeId addresses the same node.
+	byBackend := c.result("DOM.describeNode", map[string]any{"backendNodeId": pID})["node"].(map[string]any)
+	if byBackend["nodeId"] != pID {
+		t.Errorf("describeNode by backendNodeId = %v", byBackend)
+	}
+
+	// The document node describes as #document, with and without depth.
+	doc := c.result("DOM.describeNode", map[string]any{"nodeId": docID})["node"].(map[string]any)
+	if doc["nodeType"] != float64(9) || doc["nodeName"] != "#document" || doc["documentURL"] != site.URL+"/a.html" {
+		t.Errorf("describeNode(document) = %v", doc)
+	}
+	docShallow := c.result("DOM.describeNode", map[string]any{"nodeId": docID, "depth": 0})["node"].(map[string]any)
+	if _, ok := docShallow["children"]; ok {
+		t.Errorf("describeNode(document, depth 0) has children: %v", docShallow)
+	}
+
+	// Errors: no identifier at all, unknown node.
+	if got := errCode(t, c.call("DOM.describeNode", map[string]any{})); got != -32602 {
+		t.Errorf("describeNode with no id: code %d", got)
+	}
+	if got := errCode(t, c.call("DOM.describeNode", map[string]any{"nodeId": 9999})); got != -32000 {
+		t.Errorf("describeNode(unknown id): code %d", got)
+	}
+	if got := errCode(t, c.call("DOM.resolveNode", map[string]any{})); got != -32602 {
+		t.Errorf("resolveNode with no id: code %d", got)
+	}
+	if got := errCode(t, c.call("DOM.resolveNode", map[string]any{"nodeId": 9999})); got != -32000 {
+		t.Errorf("resolveNode(unknown id): code %d", got)
+	}
+
+	// resolveNode round trip: the returned objectId is the element,
+	// usable as `this` in callFunctionOn.
+	obj := c.result("DOM.resolveNode", map[string]any{"nodeId": pID})["object"].(map[string]any)
+	objID, _ := obj["objectId"].(string)
+	if objID == "" || obj["subtype"] != "node" || obj["description"] != "p" {
+		t.Fatalf("resolveNode(#p) object = %v", obj)
+	}
+	called := c.result("Runtime.callFunctionOn", map[string]any{
+		"objectId":            objID,
+		"functionDeclaration": "function() { return this.textContent; }",
+		"returnByValue":       true,
+	})
+	if got := called["result"].(map[string]any)["value"]; got != "hello" {
+		t.Errorf("callFunctionOn(resolved #p).textContent = %v", got)
+	}
+
+	// A text node resolves too, and so does the document.
+	textObj := c.result("DOM.resolveNode", map[string]any{"backendNodeId": textID})["object"].(map[string]any)
+	called = c.result("Runtime.callFunctionOn", map[string]any{
+		"objectId":            textObj["objectId"],
+		"functionDeclaration": "function() { return this.nodeValue; }",
+		"returnByValue":       true,
+	})
+	if got := called["result"].(map[string]any)["value"]; got != "hello" {
+		t.Errorf("callFunctionOn(resolved text).nodeValue = %v", got)
+	}
+	docObj := c.result("DOM.resolveNode", map[string]any{"nodeId": docID})["object"].(map[string]any)
+	called = c.result("Runtime.callFunctionOn", map[string]any{
+		"objectId":            docObj["objectId"],
+		"functionDeclaration": "function() { return this.title; }",
+		"returnByValue":       true,
+	})
+	if got := called["result"].(map[string]any)["value"]; got != "Page A" {
+		t.Errorf("callFunctionOn(resolved document).title = %v", got)
+	}
+
+	// describeNode by objectId: evaluate hands out objectIds for the
+	// element, its text child, and the document.
+	evalObj := func(expr string) string {
+		r := c.result("Runtime.evaluate", map[string]any{"expression": expr})
+		id, _ := r["result"].(map[string]any)["objectId"].(string)
+		if id == "" {
+			t.Fatalf("evaluate %q gave no objectId: %v", expr, r)
+		}
+		return id
+	}
+	byObj := c.result("DOM.describeNode", map[string]any{"objectId": evalObj("document.querySelector('#p')")})["node"].(map[string]any)
+	if byObj["nodeId"] != pID || byObj["nodeName"] != "P" {
+		t.Errorf("describeNode by objectId = %v, want nodeId %v", byObj, pID)
+	}
+	byObjText := c.result("DOM.describeNode", map[string]any{"objectId": evalObj("document.querySelector('#p').firstChild")})["node"].(map[string]any)
+	if byObjText["nodeId"] != textID || byObjText["nodeValue"] != "hello" {
+		t.Errorf("describeNode by text objectId = %v, want nodeId %v", byObjText, textID)
+	}
+	byObjDoc := c.result("DOM.describeNode", map[string]any{"objectId": evalObj("document")})["node"].(map[string]any)
+	if byObjDoc["nodeType"] != float64(9) {
+		t.Errorf("describeNode by document objectId = %v", byObjDoc)
+	}
+	// A non-node object cannot be described as a node.
+	numObj := evalObj("({a: 1})")
+	if got := errCode(t, c.call("DOM.describeNode", map[string]any{"objectId": numObj})); got != -32000 {
+		t.Errorf("describeNode(non-node object): code %d", got)
+	}
+}
+
 func TestCaptureScreenshot(t *testing.T) {
 	site := newTestSite(t)
 	c, _, _ := connectPage(t)

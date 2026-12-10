@@ -453,6 +453,51 @@ func (s *server) dispatch(cs *connState, sessionID, method string, raw json.RawM
 			return nil, nil, rerr
 		}
 		return map[string]any{"outerHTML": html}, nil, nil
+
+	case "DOM.describeNode":
+		var p struct {
+			NodeID        *int   `json:"nodeId"`
+			BackendNodeID *int   `json:"backendNodeId"`
+			ObjectID      string `json:"objectId"`
+			Depth         *int   `json:"depth"`
+		}
+		if rerr := decodeParams(raw, &p); rerr != nil {
+			return nil, nil, rerr
+		}
+		// The protocol's default depth is 1 (the node and its
+		// children); -1 asks for the entire subtree.
+		depth := 1
+		if p.Depth != nil {
+			depth = *p.Depth
+		}
+		var nodeID, backendNodeID int
+		if p.NodeID != nil {
+			nodeID = *p.NodeID
+		}
+		if p.BackendNodeID != nil {
+			backendNodeID = *p.BackendNodeID
+		}
+		res, rerr := s.describeNode(nodeID, backendNodeID, p.ObjectID, depth)
+		return res, nil, rerr
+
+	case "DOM.resolveNode":
+		var p struct {
+			NodeID        *int   `json:"nodeId"`
+			BackendNodeID *int   `json:"backendNodeId"`
+			ObjectGroup   string `json:"objectGroup"`
+		}
+		if rerr := decodeParams(raw, &p); rerr != nil {
+			return nil, nil, rerr
+		}
+		var nodeID, backendNodeID int
+		if p.NodeID != nil {
+			nodeID = *p.NodeID
+		}
+		if p.BackendNodeID != nil {
+			backendNodeID = *p.BackendNodeID
+		}
+		res, rerr := s.resolveNode(nodeID, backendNodeID)
+		return res, nil, rerr
 	}
 
 	// Domain.enable / Domain.disable are accepted for any domain: the
@@ -725,6 +770,14 @@ func errNoNode() *rpcError {
 // build converts n and its subtree to a CDP Node. Called inside a
 // session Sync.
 func (st *domState) build(n *dom.Node, parentID int) map[string]any {
+	return st.buildDepth(n, parentID, -1)
+}
+
+// buildDepth is build with a subtree depth limit: a negative depth
+// is unlimited, 0 describes the node alone (no "children" key, but
+// childNodeCount still reports the real count), and a positive
+// depth counts down per level. Called inside a session Sync.
+func (st *domState) buildDepth(n *dom.Node, parentID, depth int) map[string]any {
 	id := st.alloc(n)
 	out := map[string]any{"nodeId": id, "backendNodeId": id, "parentId": parentID}
 	switch {
@@ -755,14 +808,53 @@ func (st *domState) build(n *dom.Node, parentID int) map[string]any {
 			attrs = append(attrs, name, n.Attr[name])
 		}
 		out["attributes"] = attrs
-		children := make([]map[string]any, 0, len(n.Children))
-		for _, c := range n.Children {
-			children = append(children, st.build(c, id))
+		out["childNodeCount"] = len(n.Children)
+		if depth != 0 {
+			childDepth := -1
+			if depth > 0 {
+				childDepth = depth - 1
+			}
+			children := make([]map[string]any, 0, len(n.Children))
+			for _, c := range n.Children {
+				children = append(children, st.buildDepth(c, id, childDepth))
+			}
+			out["children"] = children
 		}
-		out["children"] = children
-		out["childNodeCount"] = len(children)
 	}
 	return out
+}
+
+// nodeIndex returns n's index within its parent's children, or -1.
+func nodeIndex(n *dom.Node) int {
+	if n == nil || n.Parent == nil {
+		return -1
+	}
+	for i, c := range n.Parent.Children {
+		if c == n {
+			return i
+		}
+	}
+	return -1
+}
+
+// nodePath returns the child indices that lead from root down to n
+// (empty when n is root itself). The same indices walk the page's
+// DOM from documentElement, whose childNodes mirror the Go tree.
+func nodePath(root, n *dom.Node) ([]int, bool) {
+	if root == nil || n == nil {
+		return nil, false
+	}
+	path := []int{}
+	for n != root {
+		i := nodeIndex(n)
+		if i < 0 {
+			return nil, false
+		}
+		path = append(path, i)
+		n = n.Parent
+	}
+	slices.Reverse(path)
+	return path, true
 }
 
 // getDocument returns the whole tree under a synthetic #document node.
@@ -868,4 +960,200 @@ func (s *server) outerHTML(nodeID int) (string, *rpcError) {
 		return "", errNoNode()
 	}
 	return html, nil
+}
+
+// describeDocumentNode builds the synthetic #document node for
+// DOM.describeNode, honouring the depth limit like buildDepth.
+// Called inside a session Sync.
+func (s *server) describeDocumentNode(root *dom.Node, pageURL string, depth int) map[string]any {
+	out := map[string]any{
+		"nodeId":         documentNodeID,
+		"backendNodeId":  documentNodeID,
+		"nodeType":       9,
+		"nodeName":       "#document",
+		"nodeValue":      "",
+		"childNodeCount": 1,
+		"documentURL":    pageURL,
+		"baseURL":        pageURL,
+	}
+	if depth != 0 {
+		childDepth := -1
+		if depth > 0 {
+			childDepth = depth - 1
+		}
+		out["children"] = []any{s.dom.buildDepth(root, documentNodeID, childDepth)}
+	}
+	return out
+}
+
+// nodePathSource is the page-side function DOM.describeNode uses to
+// turn an objectId back into a node: it returns the child indices
+// from documentElement down to the object ([-1] for the document
+// itself, null when the object is not a node in this document).
+const nodePathSource = `function() {
+  var n = this;
+  if (!n || typeof n.nodeType !== 'number') return null;
+  if (n.nodeType === 9) return [-1];
+  var path = [];
+  while (n && n !== n.ownerDocument.documentElement) {
+    var p = n.parentNode;
+    if (!p) return null;
+    path.unshift(Array.prototype.indexOf.call(p.childNodes, n));
+    n = p;
+  }
+  if (!n) return null;
+  return path;
+}`
+
+// describeNode implements DOM.describeNode. The target is given by
+// nodeId, backendNodeId or objectId (in that priority, as in
+// Chrome); depth limits the returned subtree like buildDepth.
+func (s *server) describeNode(nodeID, backendNodeID int, objectID string, depth int) (any, *rpcError) {
+	if nodeID == 0 && backendNodeID == 0 && objectID == "" {
+		return nil, newRPCError(codeInvalidParams, "Either nodeId, backendNodeId or objectId must be provided")
+	}
+	d := s.getDriver()
+	if doc := d.Tab().Doc(); doc == nil || doc.Body == nil {
+		return nil, errNoDocument
+	}
+
+	// An objectId is first resolved to a child-index path in the
+	// page (bridge calls execute scripts, so this stays outside the
+	// session Sync below).
+	var objectPath []int
+	if nodeID == 0 && backendNodeID == 0 {
+		v, rerr := s.bridgeCall(nodePathSource, map[string]any{"objectId": objectID}, nil, false, true)
+		if rerr != nil {
+			return nil, rerr
+		}
+		m, _ := v.(map[string]any)
+		res, _ := m["result"].(map[string]any)
+		vals, _ := res["value"].([]any)
+		if vals == nil {
+			return nil, errNoNode()
+		}
+		objectPath = make([]int, len(vals))
+		for i, fv := range vals {
+			f, ok := fv.(float64)
+			if !ok || f != float64(int(f)) {
+				return nil, errNoNode()
+			}
+			objectPath[i] = int(f)
+		}
+	}
+
+	var result any
+	var rerr *rpcError
+	d.Tab().Session().Sync(func() {
+		doc := d.Tab().Doc()
+		if doc == nil || doc.Body == nil {
+			rerr = errNoDocument
+			return
+		}
+		s.domSync()
+		root := dom.RootOf(doc.Body)
+		pageURL := d.CurrentURL()
+		if nodeID == documentNodeID || (nodeID == 0 && backendNodeID == documentNodeID) ||
+			(nodeID == 0 && backendNodeID == 0 && len(objectPath) == 1 && objectPath[0] == -1) {
+			result = map[string]any{"node": s.describeDocumentNode(root, pageURL, depth)}
+			return
+		}
+		var n *dom.Node
+		if nodeID != 0 || backendNodeID != 0 {
+			id := nodeID
+			if id == 0 {
+				id = backendNodeID
+			}
+			n = s.dom.byID[id]
+			if n == nil {
+				rerr = errNoNode()
+				return
+			}
+		} else {
+			n = root
+			for _, idx := range objectPath {
+				if idx < 0 || idx >= len(n.Children) {
+					rerr = errNoNode()
+					return
+				}
+				n = n.Children[idx]
+			}
+		}
+		parentID := 0
+		if n == root {
+			parentID = documentNodeID
+		} else if n.Parent != nil {
+			parentID = s.dom.alloc(n.Parent)
+		}
+		result = map[string]any{"node": s.dom.buildDepth(n, parentID, depth)}
+	})
+	if rerr != nil {
+		return nil, rerr
+	}
+	return result, nil
+}
+
+// resolveNode implements DOM.resolveNode: it returns the Runtime
+// RemoteObject for the node with the given nodeId / backendNodeId
+// so clients can call functions on it. The Go node is located in
+// the page by its child-index path from documentElement.
+func (s *server) resolveNode(nodeID, backendNodeID int) (any, *rpcError) {
+	if nodeID == 0 && backendNodeID == 0 {
+		return nil, newRPCError(codeInvalidParams, "Either nodeId or backendNodeId must be provided")
+	}
+	d := s.getDriver()
+	if d.Tab().Session() == nil {
+		return nil, errNoDocument
+	}
+	var path []int
+	var rerr *rpcError
+	d.Tab().Session().Sync(func() {
+		doc := d.Tab().Doc()
+		if doc == nil || doc.Body == nil {
+			rerr = errNoDocument
+			return
+		}
+		s.domSync()
+		id := nodeID
+		if id == 0 {
+			id = backendNodeID
+		}
+		if id == documentNodeID {
+			path = []int{-1}
+			return
+		}
+		n := s.dom.byID[id]
+		if n == nil {
+			rerr = errNoNode()
+			return
+		}
+		var ok bool
+		path, ok = nodePath(dom.RootOf(doc.Body), n)
+		if !ok {
+			rerr = errNoNode()
+		}
+	})
+	if rerr != nil {
+		return nil, rerr
+	}
+	var expr string
+	if len(path) == 1 && path[0] == -1 {
+		expr = "(function(){return document;})()"
+	} else {
+		expr = "(function(){var n=document.documentElement;var p=" + jsonLiteral(path) +
+			";for(var i=0;i<p.length;i++){n=n.childNodes[p[i]];if(!n)return null;}return n;})()"
+	}
+	v, rerr := s.bridgeEval(expr, false, false)
+	if rerr != nil {
+		return nil, rerr
+	}
+	m, _ := v.(map[string]any)
+	obj, _ := m["result"].(map[string]any)
+	if obj == nil {
+		return nil, errNoNode()
+	}
+	if _, ok := obj["objectId"].(string); !ok {
+		return nil, errNoNode()
+	}
+	return map[string]any{"object": obj}, nil
 }
