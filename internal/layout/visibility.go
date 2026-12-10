@@ -39,11 +39,13 @@ func invisibleSubtree(n *dom.Node, st *css.Style, styles *css.Computed) bool {
 // drawn. Primitives that do not record their source node (form
 // controls) are kept.
 //
-// A partial opacity is applied to the primitives instead: the product of
-// the opacity of the source element and its ancestors multiplies the
-// alpha of each primitive. This is not group opacity (the element is
-// not composited as a whole), so overlapping descendants blend
-// slightly differently than in a browser.
+// A partial opacity becomes an opacity group (Issue #695): every element
+// with 0 < opacity < 1 whose subtree paints two or more items wraps them
+// in a group that the backends composite once, as CSS group opacity
+// does. An element that paints a single item gets its opacity
+// multiplied into that item's alpha instead, which looks the same and
+// needs no offscreen layer. Primitives that are not page items
+// (controls, labels) carry the whole effective opacity in their alpha.
 func (l *layouter) dropInvisible() {
 	clipped := map[*dom.Node]bool{}
 	opacities := map[*dom.Node]float64{}
@@ -93,7 +95,7 @@ func (l *layouter) dropInvisible() {
 			}
 			if v := effOpacity(source); v <= 0 {
 				continue
-			} else if v < 1 {
+			} else if v < 1 && !isItemPrim(p.kind) {
 				p.applyOpacity(v)
 			}
 		} else if p.kind == pControl {
@@ -114,6 +116,84 @@ func (l *layouter) dropInvisible() {
 		out = append(out, p)
 	}
 	l.prims = out
+	l.assignOpacityGroups()
+}
+
+// opGroup is one opacity group a primitive paints in: the element
+// with 0 < opacity < 1 and that opacity.
+type opGroup struct {
+	node  *dom.Node
+	alpha float64
+}
+
+// isItemPrim reports whether paginate turns primitives of kind k into
+// page items, so they can take part in opacity groups.
+func isItemPrim(k primKind) bool {
+	switch k {
+	case pFill, pRoundStroke, pHLine, pVLine, pText, pImage, pBgImage, pGradient, pFrame:
+		return true
+	}
+	return false
+}
+
+// assignOpacityGroups sets the opacity groups of every item primitive;
+// see dropInvisible. Animated elements count as opaque.
+func (l *layouter) assignOpacityGroups() {
+	chains := map[*dom.Node][]opGroup{}
+	var chainOf func(n *dom.Node) []opGroup
+	chainOf = func(n *dom.Node) []opGroup {
+		if n == nil {
+			return nil
+		}
+		if c, ok := chains[n]; ok {
+			return c
+		}
+		c := chainOf(n.Parent)
+		if !n.IsText() {
+			if st := l.styles.Style(n); st != nil && !st.Animated && st.Opacity > 0 && st.Opacity < 1 {
+				c = append(c[:len(c):len(c)], opGroup{n, st.Opacity})
+			}
+		}
+		chains[n] = c
+		return c
+	}
+	count := map[*dom.Node]int{}
+	for i := range l.prims {
+		p := &l.prims[i]
+		if !isItemPrim(p.kind) {
+			continue
+		}
+		source := p.from
+		if source == nil {
+			source = p.node
+		}
+		p.groups = chainOf(source)
+		for _, g := range p.groups {
+			count[g.node]++
+		}
+	}
+	for i := range l.prims {
+		p := &l.prims[i]
+		if len(p.groups) == 0 {
+			continue
+		}
+		// A group of one item is folded into the item's alpha. The
+		// groups are nested, so the folded ones form a suffix.
+		keep := len(p.groups)
+		v := 1.0
+		for keep > 0 && count[p.groups[keep-1].node] <= 1 {
+			keep--
+			v *= p.groups[keep].alpha
+		}
+		if v < 1 {
+			p.applyOpacity(v)
+		}
+		if keep == 0 {
+			p.groups = nil
+		} else {
+			p.groups = p.groups[:keep:keep]
+		}
+	}
 }
 
 // scaleAlpha multiplies the alpha of c by v (0..1).

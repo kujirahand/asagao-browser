@@ -81,6 +81,13 @@ func (w *Writer) Close() error {
 		return fmt.Errorf("pdf: document has no pages")
 	}
 
+	// Close groups left open first: that adds forms and ExtGStates,
+	// which are allocated below.
+	for _, p := range w.pages {
+		for len(p.groupStack) > 0 {
+			p.EndGroup()
+		}
+	}
 	infoID := w.alloc()
 	catalogID := w.alloc()
 	w.pagesID = w.alloc()
@@ -106,6 +113,11 @@ func (w *Writer) Close() error {
 	for _, p := range w.pages {
 		p.objID = w.alloc()
 		p.contentID = w.alloc()
+	}
+	for _, p := range w.pages {
+		for _, f := range p.forms {
+			f.objID = w.alloc()
+		}
 	}
 
 	outlineID := w.allocNavigation()

@@ -119,7 +119,7 @@
 
 | カテゴリ | 未実装プロパティ |
 |---|---|
-| 透明度・可視性 | 0 と 1 の間の `opacity` のグループ透明度（代わりに描画アイテムごとに適用。リファレンス参照）、`visibility` |
+| 透明度・可視性 | 0 と 1 の間の `opacity` が作るスタッキングコンテキスト（ツリー順から外れて描かれる子孫と、ページをまたいで分かれたグループは別々のグループとして合成。リファレンス参照）、`visibility` |
 | 影・アウトライン | `text-shadow`, `outline`, `outline-width`, `outline-style`, `outline-color`, `outline-offset` |
 | 背景詳細 | `background-attachment`, `background-clip: text`, `background-blend-mode`（複数レイヤー、グラデーションへの `background-size` / `background-position` / `background-repeat` の適用、グラデーションのカラーヒント、`background-repeat` の `space` / `round`、`background-position` の端オフセット形式も未対応） |
 | 枠線画像 | `border-image`, `border-image-source`, `border-image-slice`, `border-image-width`, `border-image-outset`, `border-image-repeat` |

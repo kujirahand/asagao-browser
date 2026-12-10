@@ -79,6 +79,9 @@ type faceKey struct {
 type clipLayer struct {
 	below *image.NRGBA
 	rect  image.Rectangle
+	// alpha, when below 1, composites the layer as an opacity group
+	// (Issue #695).
+	alpha float64
 }
 
 type renderer struct {
@@ -374,7 +377,8 @@ func (r *renderer) pushClip(it layout.ClipItem) {
 		return
 	}
 	r.clipPixels += layer
-	r.stack = append(r.stack, clipLayer{below: r.dst, rect: rect})
+	alpha, _ := it.Group()
+	r.stack = append(r.stack, clipLayer{below: r.dst, rect: rect, alpha: alpha})
 	r.dst = image.NewNRGBA(r.dst.Bounds())
 }
 
@@ -386,7 +390,12 @@ func (r *renderer) popClip() {
 	r.stack = r.stack[:len(r.stack)-1]
 	r.clipPixels -= top.below.Bounds().Dx() * top.below.Bounds().Dy()
 	if !top.rect.Empty() {
-		draw.Draw(top.below, top.rect, r.dst, top.rect.Min, draw.Over)
+		if top.alpha < 1 {
+			mask := image.NewUniform(color.Alpha{A: uint8(math.Round(top.alpha * 255))})
+			draw.DrawMask(top.below, top.rect, r.dst, top.rect.Min, mask, image.Point{}, draw.Over)
+		} else {
+			draw.Draw(top.below, top.rect, r.dst, top.rect.Min, draw.Over)
+		}
 	}
 	r.dst = top.below
 }
