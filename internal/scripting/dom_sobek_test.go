@@ -5,6 +5,9 @@ package scripting
 import (
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/kujirahand/asagao-browser/internal/dom"
 )
 
 const readDoc = `<html><head><title>Hello</title></head><body class="page">
@@ -177,5 +180,39 @@ console.log(i.tagName, i.getAttribute("width"), i.getAttribute("height"), i.pare
 	want := "log: IMG 3 4 true"
 	if got != want {
 		t.Errorf("log = %q, want %q", got, want)
+	}
+}
+
+func TestGetClientRects(t *testing.T) {
+	// Without a geometry provider, elements have no layout boxes.
+	got := runJS(t, `var e = document.getElementById("main");
+var r = e.getClientRects();
+console.log(r.length, r.item(0) === null, Array.from(r).length);`)
+	if got != "log: 0 true 0" {
+		t.Errorf("without geometry: log = %q", got)
+	}
+
+	// With a geometry provider, connected elements with a box return a 1-element list.
+	log, out := collectLog()
+	doc := parseDoc(t, `<html><body><div id="a"></div><div id="b"></div></body></html>`)
+	s := startSession(doc, nil, nil, log, newFakeClock(), time.Second, 0)
+	defer s.close()
+	s.setGeometry(func(n *dom.Node) Geometry {
+		if n.Attr["id"] == "a" {
+			return Geometry{X: 10, Y: 20, Width: 30, Height: 40, HasBox: true}
+		}
+		return Geometry{}
+	})
+	if _, _, err := s.eval(`
+var a = document.getElementById("a").getClientRects();
+var b = document.getElementById("b").getClientRects();
+var c = document.createElement("div").getClientRects();
+console.log(a.length, a[0].x, a[0].y, a[0].right, a[0].bottom, a.item(0) === a[0], a.item(1) === null, b.length, c.length);
+`, "test"); err != nil {
+		t.Fatal(err)
+	}
+	want := "log: 1 10 20 40 60 true true 0 0"
+	if got := strings.Join(*out, "|"); got != want {
+		t.Errorf("with geometry: log = %q, want %q", got, want)
 	}
 }

@@ -357,11 +357,11 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 			o.Set("nodeName", "#text")
 			o.Set("nodeType", 3)
 		} else if n.Tag == commentTag {
-			o.SetPrototype(ifaces.node)
+			o.SetPrototype(ifaces.comment)
 			o.Set("nodeName", "#comment")
 			o.Set("nodeType", 8)
 		} else if n.Tag == doctypeTag {
-			o.SetPrototype(ifaces.node)
+			o.SetPrototype(ifaces.documentType)
 			o.Set("nodeName", n.Text)
 			o.Set("nodeType", 10)
 			o.Set("name", n.Text)
@@ -923,8 +923,7 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 				resyncDocument(b.document, b.root)
 				return b.geometry(n)
 			}
-			o.Set("getBoundingClientRect", func() sobek.Value {
-				g := measure()
+			newRect := func(g Geometry) *sobek.Object {
 				r := vm.NewObject()
 				for _, f := range []struct {
 					name  string
@@ -937,6 +936,24 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 					r.Set(f.name, f.value)
 				}
 				return r
+			}
+			o.Set("getBoundingClientRect", func() sobek.Value {
+				return newRect(measure())
+			})
+			o.Set("getClientRects", func() sobek.Value {
+				g := measure()
+				var rects []interface{}
+				if g.HasBox || g.Width > 0 || g.Height > 0 {
+					rects = []interface{}{newRect(g)}
+				}
+				arr := vm.NewArray(rects...)
+				arr.Set("item", func(i int) sobek.Value {
+					if i < 0 || i >= len(rects) {
+						return sobek.Null()
+					}
+					return rects[i].(*sobek.Object)
+				})
+				return arr
 			})
 			for name, read := range map[string]func(Geometry) float64{
 				"offsetWidth":  func(g Geometry) float64 { return g.Width },

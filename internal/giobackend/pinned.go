@@ -1,11 +1,9 @@
 package giobackend
 
 import (
-	"image"
 	"sort"
 
 	"gioui.org/op"
-	"gioui.org/op/clip"
 
 	"github.com/kujirahand/asagao-browser/internal/layout"
 )
@@ -176,7 +174,7 @@ func (p *Page) DrawPinned(ops *op.Ops, scrollY, viewH float64, below bool) {
 		subset = idx.below
 	}
 	clipDepth := 0
-	var clips []clip.Stack // this drawing's own clip stack
+	var clips []layerStack // this drawing's own clip stack
 	for _, pi := range subset {
 		it, pin := pi.it, pi.pin
 		dx, dy := pin.Offset(scrollY, viewH)
@@ -192,8 +190,7 @@ func (p *Page) DrawPinned(ops *op.Ops, scrollY, viewH float64, below bool) {
 				}
 				continue
 			}
-			r := clip.Rect{Min: image.Pt(int(ci.X), int(ci.Y)), Max: image.Pt(int(ci.X+ci.W+0.5), int(ci.Y+ci.H+0.5))}
-			clips = append(clips, r.Push(ops))
+			clips = append(clips, pushLayer(ops, ci))
 			clipDepth++
 			continue
 		}

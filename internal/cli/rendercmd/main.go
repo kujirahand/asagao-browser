@@ -513,6 +513,9 @@ func (c *config) runUserScripts(ctx context.Context, parsed *giobackend.Parsed, 
 	var last string
 	var has bool
 	for _, sc := range c.scripts {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		v, h, err := parsed.Session.Eval(sc.source, sc.name)
 		if err != nil {
 			return fmt.Errorf("%s: %w", sc.name, err)

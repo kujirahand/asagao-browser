@@ -404,13 +404,30 @@ type GradientItem struct {
 // ClipItem starts a clip to the rectangle (X, Y, W, H), or with End set ends
 // the innermost one. Frameset pages and pages with an iframe contain them,
 // always in pairs.
+//
+// A ClipItem whose Opacity is in (0, 1) also starts an opacity group (CSS
+// group opacity, Issue #695): the items up to its End are drawn into an
+// offscreen layer that is then composited once with alpha Opacity, so
+// overlapping descendants do not blend with each other. Such a group
+// clips to a rectangle far larger than any page. The zero value of
+// Opacity means no group.
 type ClipItem struct {
 	X, Y, W, H float64
 	End        bool
+	// Opacity is the group alpha; see the type comment.
+	Opacity float64
 	// Pin is the pinned subtree this item belongs to (continuous
 	// output only); nil for ordinary items.
 	Pin    *Pin
 	Source ItemSource
+}
+
+// Group reports whether it starts an opacity group, and its alpha.
+func (it ClipItem) Group() (alpha float64, ok bool) {
+	if it.End || !(it.Opacity > 0 && it.Opacity < 1) {
+		return 1, false
+	}
+	return it.Opacity, true
 }
 
 func (ClipItem) isItem()            {}

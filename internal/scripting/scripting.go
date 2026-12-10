@@ -121,6 +121,7 @@ func (s *Session) SetClipboard(f func(ClipboardRequest) bool) { s.impl.setClipbo
 type Geometry struct {
 	X, Y, Width, Height       float64
 	ClientWidth, ClientHeight float64
+	HasBox                    bool
 }
 
 // SetGeometry installs a layout callback that runs on the JavaScript loop.

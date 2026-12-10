@@ -133,6 +133,10 @@ func WaitPageContext(ctx context.Context, doc *dom.Document, sess *scripting.Ses
 
 	if opts.Script != "" {
 		for {
+			if ctx.Err() != nil || !time.Now().Before(deadline) {
+				sess.Interrupt()
+				return fmt.Errorf("-wait-script timed out after %v", limit)
+			}
 			ok, err := sess.EvalBool(opts.Script, "-wait-script")
 			if err != nil {
 				return fmt.Errorf("-wait-script: %w", err)

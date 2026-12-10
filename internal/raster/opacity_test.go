@@ -40,3 +40,16 @@ func TestOpacityBlendsOverWhite(t *testing.T) {
 		t.Errorf("opacity:1 pixel = %+v, want red", c)
 	}
 }
+
+// TestOpacityGroupComposite: overlapping children of a translucent
+// element are composited once (Issue #695). Inside the overlap only the
+// upper (blue) child shows, at half alpha over white, as in Chrome;
+// per-item alpha would let the red child show through.
+func TestOpacityGroupComposite(t *testing.T) {
+	src := `<body style="margin:0"><div style="opacity:0.5">` +
+		`<div style="width:40pt;height:20pt;background:red"></div>` +
+		`<div style="width:40pt;height:20pt;margin-top:-20pt;background:blue"></div></div></body>`
+	if c := opacityPixel(t, src); !near(c.R, 128) || !near(c.G, 128) || !near(c.B, 255) {
+		t.Errorf("overlap pixel = %+v, want about (128,128,255)", c)
+	}
+}

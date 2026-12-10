@@ -95,3 +95,42 @@ func TestGeometryCacheReusedAcrossUnchangedJobs(t *testing.T) {
 		t.Errorf("geometry.cacheHit = %d, want >= 1", got)
 	}
 }
+
+func TestScriptGetClientRects(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rects.html")
+	if err := os.WriteFile(path, []byte(`<!doctype html>
+<body style="margin:0">
+<div id="box" style="width:120px;height:40px"></div>
+<div id="zero" style="width:0;height:0"></div>
+<div id="hidden" style="display:none;width:50px;height:50px"></div>
+<span id="inl">hello</span><span id="empty"></span>
+<script>
+const box = document.getElementById("box");
+const rects = box.getClientRects();
+const br = box.getBoundingClientRect();
+const detached = document.createElement("div");
+document.title = [
+  rects.length,
+  rects[0].width === br.width && rects[0].height === br.height && rects[0].top === br.top && rects[0].left === br.left,
+  rects.item(0) === rects[0],
+  rects.item(1) === null,
+  document.getElementById("zero").getClientRects().length,
+  document.getElementById("hidden").getClientRects().length,
+  document.getElementById("hidden").getClientRects().item(0) === null,
+  detached.getClientRects().length,
+  document.getElementById("inl").getClientRects().length,
+  document.getElementById("empty").getClientRects().length
+].join(",");
+</script>`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := ParseFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Session.Close()
+	got, _, err := p.Session.Eval("document.title", "client rects test")
+	if err != nil || got != "1,true,true,true,1,0,true,0,1,0" {
+		t.Fatalf("rects = %q, %v", got, err)
+	}
+}

@@ -224,3 +224,19 @@ func TestWaitSettleSessionContextTimeoutInterrupts(t *testing.T) {
 		t.Fatalf("WaitSettleSession + Sync took %v, want prompt interrupt on ctx deadline", d)
 	}
 }
+
+func TestWaitPageCanceledDoesNotRunWaitScript(t *testing.T) {
+	doc, sess := parseAndStartSession(t, `<html><body></body></html>`)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := WaitPageContext(ctx, doc, sess, true, WaitOptions{
+		Script: `document.title = "unexpected"; true`, Timeout: time.Second,
+	}, nil)
+	if err == nil {
+		t.Fatal("expected timeout")
+	}
+	got, _, err := sess.Eval(`document.title`, "check")
+	if err != nil || got == "unexpected" {
+		t.Fatalf("wait script ran after cancellation: title=%q err=%v", got, err)
+	}
+}

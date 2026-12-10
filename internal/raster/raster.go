@@ -55,9 +55,8 @@ const (
 )
 
 // maxClipPixels bounds the total pixels of the clip layers alive at one
-// time. Each layer is a full-page bitmap, so nested frames on a huge page
-// could otherwise multiply the page's own memory many times over. It is a
-// variable so tests can shrink it.
+// time. Nested clips and opacity groups can each retain overlapping
+// regions. It is a variable so tests can shrink it.
 var maxClipPixels = 100_000_000
 
 // maxDashes bounds the dashes or dots of one line; a longer pattern is
@@ -79,6 +78,9 @@ type faceKey struct {
 type clipLayer struct {
 	below *image.NRGBA
 	rect  image.Rectangle
+	// alpha, when below 1, composites the layer as an opacity group
+	// (Issue #695).
+	alpha float64
 }
 
 type renderer struct {
@@ -368,14 +370,15 @@ func (r *renderer) pushClip(it layout.ClipItem) {
 	x1, y1 := sane((it.X+it.W)*r.k), sane((it.Y+it.H)*r.k)
 	rect := image.Rect(int(math.Floor(x0)), int(math.Floor(y0)), int(math.Ceil(x1)), int(math.Ceil(y1))).
 		Intersect(r.dst.Bounds())
-	layer := r.dst.Bounds().Dx() * r.dst.Bounds().Dy()
+	layer := rect.Dx() * rect.Dy()
 	if r.clipPixels+layer > maxClipPixels {
 		r.err = errors.New("raster: nested clips exceed the layer pixel budget")
 		return
 	}
 	r.clipPixels += layer
-	r.stack = append(r.stack, clipLayer{below: r.dst, rect: rect})
-	r.dst = image.NewNRGBA(r.dst.Bounds())
+	alpha, _ := it.Group()
+	r.stack = append(r.stack, clipLayer{below: r.dst, rect: rect, alpha: alpha})
+	r.dst = image.NewNRGBA(rect)
 }
 
 func (r *renderer) popClip() {
@@ -384,9 +387,14 @@ func (r *renderer) popClip() {
 	}
 	top := r.stack[len(r.stack)-1]
 	r.stack = r.stack[:len(r.stack)-1]
-	r.clipPixels -= top.below.Bounds().Dx() * top.below.Bounds().Dy()
+	r.clipPixels -= top.rect.Dx() * top.rect.Dy()
 	if !top.rect.Empty() {
-		draw.Draw(top.below, top.rect, r.dst, top.rect.Min, draw.Over)
+		if top.alpha < 1 {
+			mask := image.NewUniform(color.Alpha{A: uint8(math.Round(top.alpha * 255))})
+			draw.DrawMask(top.below, top.rect, r.dst, top.rect.Min, mask, image.Point{}, draw.Over)
+		} else {
+			draw.Draw(top.below, top.rect, r.dst, top.rect.Min, draw.Over)
+		}
 	}
 	r.dst = top.below
 }
@@ -568,7 +576,17 @@ func (r *renderer) rect(it layout.RectItem) {
 		}
 	}
 	if it.Fill != nil && w > 0 && h > 0 {
-		r.fill(toColor(*it.Fill), roundedPoly(x, y, w, h, rx, ry))
+		col := toColor(*it.Fill)
+		right, bottom := x+w, y+h
+		if col.A == 255 && rx == [4]float64{} && ry == [4]float64{} &&
+			x == math.Trunc(x) && y == math.Trunc(y) &&
+			right == math.Trunc(right) && bottom == math.Trunc(bottom) &&
+			right == sane(right) && bottom == sane(bottom) {
+			box := image.Rect(int(x), int(y), int(right), int(bottom))
+			draw.Draw(r.dst, box, image.NewUniform(col), image.Point{}, draw.Src)
+		} else {
+			r.fill(col, roundedPoly(x, y, w, h, rx, ry))
+		}
 	}
 	if it.Stroke == nil {
 		return

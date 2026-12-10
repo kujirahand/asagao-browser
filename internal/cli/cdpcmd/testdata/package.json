@@ -1,0 +1,9 @@
+{
+  "name": "asagao-cdp-e2e",
+  "private": true,
+  "version": "0.0.0",
+  "dependencies": {
+    "playwright-core": "1.65.2",
+    "puppeteer-core": "23.11.1"
+  }
+}

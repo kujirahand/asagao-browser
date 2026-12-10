@@ -284,6 +284,13 @@ func (r *renderer) clip(it layout.ClipItem, attrs string) {
 		}
 		return
 	}
+	if a, ok := it.Group(); ok {
+		// An opacity group (Issue #695) needs no clip: a <g opacity>
+		// composites its content once.
+		r.printf(`<g opacity="%s"%s>`+"\n", num(a), attrs)
+		r.open++
+		return
+	}
 	id := r.id("clip")
 	r.printf(`<clipPath id="%s"><rect x="%s" y="%s" width="%s" height="%s"/></clipPath>`+"\n", id, num(it.X), num(it.Y), num(max(it.W, 0)), num(max(it.H, 0)))
 	r.printf(`<g clip-path="url(#%s)"%s>`+"\n", id, attrs)

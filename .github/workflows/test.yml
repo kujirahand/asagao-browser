@@ -76,3 +76,38 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           just check
           just build
+
+  cdp-e2e:
+    # Issue #707: run the Playwright / Puppeteer CDP E2E
+    # (internal/cli/cdpcmd/node_e2e_test.go) with real Node clients.
+    # The dependency check before the test keeps the job from going
+    # green on the test's Skip path when the packages are missing.
+    # Fonts are installed for the same reason as in test-js: page
+    # rendering needs real system fonts.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: internal/cli/cdpcmd/testdata/package-lock.json
+      - name: Install fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk fonts-dejavu-core fonts-liberation
+      - name: Install CDP E2E dependencies
+        working-directory: internal/cli/cdpcmd/testdata
+        run: npm ci
+      - name: Verify CDP E2E dependencies
+        run: |
+          test -d internal/cli/cdpcmd/testdata/node_modules/playwright-core
+          test -d internal/cli/cdpcmd/testdata/node_modules/puppeteer-core
+      - name: Run CDP E2E
+        env:
+          CDP_E2E_NODE_MODULES: ${{ github.workspace }}/internal/cli/cdpcmd/testdata/node_modules
+        run: go test -v -tags 'asagao_js asagao_websocket' ./internal/cli/cdpcmd/ -run '^TestNodeCDPE2E$' -count=1 -timeout=5m

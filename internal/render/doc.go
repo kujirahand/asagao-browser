@@ -38,8 +38,11 @@ var maxTotalImagePixels = 100_000_000
 var pngSignature = []byte("\x89PNG\r\n\x1a\n")
 
 type renderer struct {
-	w     *pdf.Writer
-	fonts *text.FontSet
+	w *pdf.Writer
+	// groupKinds records, for each open ClipItem of the current page,
+	// whether it is an opacity group (true) or a clip.
+	groupKinds []bool
+	fonts      *text.FontSet
 	// rootDir confines image files to the outermost document's directory
 	// tree; see filex.ReadUnder.
 	rootDir string
@@ -85,6 +88,7 @@ func RenderDocument(pages []*layout.Page, fonts *text.FontSet, rootDir string, a
 		pg := r.w.AddPage(p.Width, p.Height)
 		pg.SetScale(p.Scale)
 		pdfPages = append(pdfPages, pg)
+		r.groupKinds = r.groupKinds[:0]
 		for _, it := range p.Items {
 			if err := r.item(pg, it); err != nil {
 				return err
@@ -151,9 +155,22 @@ func (r *renderer) item(pg *pdf.Page, it layout.Item) error {
 			pg.StrokeRect(it.X, it.Y, it.W, it.H, it.LineWidth)
 		}
 	case layout.ClipItem:
+		// Clip and group ends are told apart by the stack of starts.
 		if it.End {
+			if n := len(r.groupKinds); n > 0 {
+				group := r.groupKinds[n-1]
+				r.groupKinds = r.groupKinds[:n-1]
+				if group {
+					pg.EndGroup()
+					break
+				}
+			}
 			pg.Restore()
+		} else if a, ok := it.Group(); ok {
+			r.groupKinds = append(r.groupKinds, true)
+			pg.BeginGroup(a)
 		} else {
+			r.groupKinds = append(r.groupKinds, false)
 			pg.ClipRect(it.X, it.Y, it.W, it.H)
 		}
 	case layout.LineItem:

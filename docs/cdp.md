@@ -142,6 +142,25 @@ console.log(await page.title());
 
 Playwright fetches `/json/version` from this URL and connects to the `webSocketDebuggerUrl` it returns. `browser.newPage()` also works, but there is only one tab, so it returns that same tab.
 
+## CDP E2E tests
+
+The CDP implementation is tested with real Playwright and Puppeteer clients.
+CI uses the Node.js version specified by `.nvmrc` (via `setup-node`); locally,
+use that same version (for example with `nvm use`). The required
+`playwright-core` and `puppeteer-core` dependencies are pinned by the lockfile
+under `internal/cli/cdpcmd/testdata`.
+
+Run the tests with:
+
+```sh
+just test-cdp-e2e
+```
+
+Installing the npm dependencies requires network access. The tests do not visit
+external websites and do not download a browser, so `playwright install` is not
+required. Both the fixture server and CDP server use dynamically allocated
+ports.
+
 ## Not supported
 
 - **Several targets / tabs**: there is one page target and one tab; `Target.createTarget` navigates it, `Target.closeTarget` does nothing, and browser contexts are not separate. Legacy (non-flatten) sessions and `Target.sendMessageToTarget` are missing. `/json/new`, `/json/close` and `/json/activate` are missing.
