@@ -72,7 +72,7 @@ func (l *layouter) dropInvisible() {
 	out := l.prims[:0]
 	for _, p := range l.prims {
 		// Invisible controls and links remain interactive.
-		if p.kind != pControl && p.kind != pLink && p.kind != pTarget {
+		if p.kind != pControl && p.kind != pLink && p.kind != pTarget && p.kind != pBox {
 			source := p.from
 			if source == nil {
 				source = p.node

@@ -15,6 +15,20 @@ func TestTransparentControlKeepsHitTarget(t *testing.T) {
 	}
 }
 
+func TestTransparentBoxKeepsGeometryButDoesNotPaintBorders(t *testing.T) {
+	src := `<body style="margin:0"><div id="box" style="opacity:0;border:3pt solid red;width:40pt;height:30pt"><span>hidden</span></div><p>Visible</p></body>`
+	pages := run(t, src)
+	if rects := allRects(pages); len(rects) != 0 {
+		t.Errorf("transparent box painted borders: %+v", rects)
+	}
+	if _, ok := textPos(pages[0])["hidden"]; ok {
+		t.Error("transparent box painted its text")
+	}
+	if _, ok := tableBoxes(t, src)["box"]; !ok {
+		t.Error("transparent box lost its geometry")
+	}
+}
+
 // Tests for the CSS that application pages (GitHub and the like) rely
 // on: blocks inside inline wrappers, visibility, empty clip-path,
 // min-width / max-width / box-sizing, auto-margin centering, logical

@@ -835,7 +835,7 @@ func (l *layouter) flexReplaced(it *flexItem, x, y, cw float64, heightOverride *
 	}
 	rx, ry := boxRadii(l.vp, st, boxW, boxH)
 	l.finishBackground(n, st, shadowSlots, colorSlot, imageSlot, boxX, top, boxW, boxH, bm, rx, ry)
-	l.drawBorders(st, bm, boxX, top, boxW, boxH, rx, ry)
+	l.drawBorders(n, st, bm, boxX, top, boxW, boxH, rx, ry)
 	if l.opt.Boxes != nil {
 		l.emit(prim{kind: pBox, node: n, x: boxX, y: top, w: boxW, h: boxH,
 			lw: bm.b[css.Left] + bm.b[css.Right], base: bm.b[css.Top] + bm.b[css.Bottom]})

@@ -672,7 +672,7 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 				l.noUnits++
 				l.cellFlow(c.n, c.st, cx+c.bm.b[css.Left]+c.bm.p[css.Left], cy, innerW)
 				l.noUnits--
-				l.drawBorders(c.st, c.bm, cx, pos, cellW, h, [4]float64{}, [4]float64{})
+				l.drawBorders(c.n, c.st, c.bm, cx, pos, cellW, h, [4]float64{}, [4]float64{})
 				if anchors && l.opt.Boxes != nil {
 					l.emit(prim{kind: pBox, node: c.n, x: cx, y: pos, w: cellW, h: h,
 						lw: c.bm.b[css.Left] + c.bm.b[css.Right], base: c.bm.b[css.Top] + c.bm.b[css.Bottom]})
@@ -788,7 +788,7 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 	}
 	rx, ry := boxRadii(l.vp, st, tableW, bottom-top)
 	l.finishBackground(n, st, shadowSlots, colorSlot, imageSlot, left, top, tableW, bottom-top, bm, rx, ry)
-	l.drawBorders(st, bm, left, top, tableW, bottom-top, rx, ry)
+	l.drawBorders(n, st, bm, left, top, tableW, bottom-top, rx, ry)
 	// page-break-inside: avoid keeps the table whole when it fits on one
 	// page. A taller table stays in row units so it can split.
 	if !(st.PageBreakInsideAvoid && bottom-top <= l.avail() && l.mergeUnits(before, top, bottom)) {
