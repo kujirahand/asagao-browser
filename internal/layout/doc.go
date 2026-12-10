@@ -19,6 +19,8 @@ import (
 
 // Options configures page geometry. All values are in points.
 type Options struct {
+	// DynamicMask is the host resolver for external CSS masks.
+	DynamicMask func(string) string
 	// NamedPage enables print page names and resolves their physical
 	// dimensions and margins. An unrecognized name uses default geometry.
 	NamedPage func(name string) (PageGeometry, error)

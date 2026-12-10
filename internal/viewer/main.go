@@ -193,6 +193,7 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 			lp.loc = loc
 		}
 	}
+	var dynamicMask func(string) string
 	var path string
 	var internalPageURL *url.URL
 	runJS := true
@@ -279,6 +280,7 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 			return lp
 		}
 		path = nd.Path
+		dynamicMask = nd.DynamicMask
 		if nd.StatusCode >= 400 {
 			// An error page rendered anyway (Issue #304): say so in
 			// the log, the page itself is shown as delivered (or as
@@ -345,6 +347,7 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 		lp.err = err
 		return lp
 	}
+	parsed.Session.Sync(func() { parsed.Doc.DynamicMask = dynamicMask })
 	// Lay out on the session's loop goroutine, so a timer callback
 	// cannot mutate the DOM in the middle of the layout.
 	var doc *giobackend.Document

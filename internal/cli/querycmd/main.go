@@ -402,6 +402,7 @@ func query(c *config, matcher *css.Matcher, stderr io.Writer) (*report, error) {
 	}
 
 	var htmlPath string
+	var dynamicMask func(string) string
 	var pageURL *url.URL
 	if isURL(c.input) {
 		ld := newLoader(stderr)
@@ -426,6 +427,7 @@ func query(c *config, matcher *css.Matcher, stderr io.Writer) (*report, error) {
 			lg.Warnf("RESOURCE SKIPPED %s\n", s)
 		}
 		htmlPath = nd.Path
+		dynamicMask = nd.DynamicMask
 		pageURL = nd.Base
 	} else {
 		htmlPath = c.input
@@ -438,6 +440,7 @@ func query(c *config, matcher *css.Matcher, stderr io.Writer) (*report, error) {
 		return nil, err
 	}
 	defer parsed.Session.Close()
+	parsed.Session.Sync(func() { parsed.Doc.DynamicMask = dynamicMask })
 	defer giobackend.FlushStorage()
 	if err := browser.WaitPage(parsed.Doc, parsed.Session, jsOn, c.waitOptions(), func(msg string) {
 		lg.Warnf("warning: %s\n", msg)
@@ -704,4 +707,3 @@ func isURL(s string) bool {
 func newLoader(stderr io.Writer) *netload.Loader {
 	return browser.NewLoader(stderr)
 }
-

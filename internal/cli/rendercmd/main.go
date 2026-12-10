@@ -397,6 +397,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 
 	var htmlPath string
+	var dynamicMask func(string) string
 	var pageURL *url.URL
 	var origins map[string]string
 	if isURL(c.input) {
@@ -429,6 +430,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 			lg.Warnf("RESOURCE SKIPPED %s\n", s)
 		}
 		htmlPath = nd.Path
+		dynamicMask = nd.DynamicMask
 		pageURL = nd.Base
 		origins = nd.Origins
 	} else {
@@ -442,6 +444,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	defer parsed.Session.Close()
+	parsed.Session.Sync(func() { parsed.Doc.DynamicMask = dynamicMask })
 	defer giobackend.FlushStorage()
 	waitOpts := c.waitOptions()
 	if jsOn || waitOpts.HasExplicitWait() {

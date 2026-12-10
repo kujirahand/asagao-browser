@@ -119,6 +119,8 @@ type ScriptRef struct {
 
 // Document is a parsed HTML document.
 type Document struct {
+	// DynamicMask is the host resolver for external CSS masks.
+	DynamicMask func(string) string
 	// ScriptingEnabled is true when the document was read with scripting on.
 	// <noscript> then stays in the DOM, but it is not rendered.
 	ScriptingEnabled bool
