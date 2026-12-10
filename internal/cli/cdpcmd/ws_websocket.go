@@ -73,12 +73,13 @@ func (s *server) serveWS(w http.ResponseWriter, r *http.Request) {
 	defer c.CloseNow()
 	c.SetReadLimit(maxMessageSize)
 	ctx := r.Context()
+	cs := newConnState()
 	for {
 		_, data, err := c.Read(ctx)
 		if err != nil {
 			return
 		}
-		resp, events := s.handleMessage(data)
+		resp, events := s.handleConnMessage(cs, data)
 		if !writeWS(ctx, c, resp) {
 			return
 		}
