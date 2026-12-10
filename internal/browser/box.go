@@ -22,8 +22,10 @@ type Rect struct {
 //
 // It must be called on a Tab through Tab.ElementBox, which runs the
 // layout inside the session's Sync.
-func elementBox(p *giobackend.Parsed, n *dom.Node) (Rect, bool) {
-	r := giobackend.NewRenderer()
+func elementBox(r *giobackend.Renderer, p *giobackend.Parsed, n *dom.Node) (Rect, bool) {
+	if r == nil {
+		r = giobackend.NewRenderer()
+	}
 	pages, err := r.LayoutPages(p)
 	if err != nil || len(pages) == 0 {
 		return Rect{}, false

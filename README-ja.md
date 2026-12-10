@@ -43,7 +43,7 @@ asagao render https://example.com -o out.png
 | コマンド | 用途 | 内容 |
 |---|---|---|
 | `asagao` | 人が画面で使う | GUI ブラウザ。ヘッドレスのサブコマンドも含みます |
-| `gao` | AI エージェント・スクリプト・サーバー・CI で使う | ヘッドレス専用。ウィンドウを開かず、GUI ライブラリも不要です（`render` / `query` / `lint` / `run` / `serve` / `cdp`） |
+| `gao` | AI エージェント・スクリプト・サーバー・CI で使う | ヘッドレス専用。ウィンドウを開かず、GUI ライブラリも不要です（`render` / `query` / `lint` / `run` / `serve` / `cdp` / `mcp`） |
 
 ## 何に使えるか
 
@@ -92,6 +92,7 @@ gao lint page.html                                      # 正しく表示でき�
 
 - **WebDriver**: `gao serve` を起動すると、[Selenium クライアントから操作](docs/selenium-webdriver-ja.md)できます。
 - **Chrome DevTools Protocol (CDP)**: `gao cdp` を起動すると、[CDP クライアントから操作](docs/cdp-ja.md)できます（ページ遷移・JavaScript 評価・DOM 検索・スクリーンショット）。
+- **Model Context Protocol (MCP)**: `gao mcp` を起動すると、[AI エージェントから stdio 経由で操作](docs/mcp-ja.md)できます（ページ遷移・クリック・入力・座標付き CSS 検索・Markdown/テキスト抽出・PNG/SVG スクリーンショット）。
 - **スクリプト**: `gao run script.js` で、[Selenium 風の API](docs/driver-ja.md) を持つ JavaScript から操作できます。Node.js は不要です。
 
 ## 数字で見る asagao
@@ -165,7 +166,7 @@ asagao https://kujirahand.com/          # Webページを開く
 
 - [チュートリアル](docs/tutorial-ja.md)
 - [コマンドガイド](docs/command-ja.md)
-- [ドライバ API（gao run）](docs/driver-ja.md) / [Selenium WebDriver](docs/selenium-webdriver-ja.md) / [CDP](docs/cdp-ja.md)
+- [ドライバ API（gao run）](docs/driver-ja.md) / [Selenium WebDriver](docs/selenium-webdriver-ja.md) / [CDP](docs/cdp-ja.md) / [MCP](docs/mcp-ja.md)
 - [Markdown 変換](docs/markdown-ja.md)
 - [Go ライブラリ](docs/library-ja.md)
 - [対応する HTML・CSS](docs/reference-ja.md) / [未対応の機能](docs/unsupported-ja.md)

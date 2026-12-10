@@ -282,6 +282,26 @@ driver.quit()
   load, as in Selenium. Details are in
   [driver.md](driver.md).
 
+## Driving the browser from AI agents (gao mcp)
+
+`gao mcp` runs a local Model Context Protocol (MCP) server over stdio
+(newline-delimited JSON-RPC 2.0) for one headless asagao tab (Issue #648):
+
+```sh
+gao mcp                        # stdio MCP server with a throwaway profile
+gao mcp -profile ./prof        # keep cookies, cache and Web Storage in ./prof
+gao mcp -allow-file            # also allow local files in navigate / type
+```
+
+- Exposes tools for navigation (`navigate`, `back`, `forward`, `reload`),
+  interaction (`click`, `type`, `evaluate`), inspection (`query` with
+  `BoxGeometry` layout coordinates, `text`, `markdown`, `page_source`,
+  `structured`) and rendering (`screenshot` as PNG image or SVG text).
+- Profiles work like `gao run` (temporary directory deleted at shutdown
+  unless `-profile` is given). By default only `http://` and `https://`
+  URLs are allowed. Full tool reference and client config are in
+  [mcp.md](mcp.md).
+
 ## How it works
 
 - The HTML/CSS layout engine is html2pdf-go, included as the base of

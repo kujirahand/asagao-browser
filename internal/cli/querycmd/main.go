@@ -16,7 +16,6 @@ import (
 	"fmt"
 	"html"
 	"io"
-	"math"
 	"net/url"
 	"os"
 	"sort"
@@ -27,9 +26,7 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/browser"
 	"github.com/kujirahand/asagao-browser/internal/clog"
 	"github.com/kujirahand/asagao-browser/internal/css"
-	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/giobackend"
-	"github.com/kujirahand/asagao-browser/internal/layout"
 	"github.com/kujirahand/asagao-browser/internal/netload"
 	"github.com/kujirahand/asagao-browser/internal/scripting"
 )
@@ -225,32 +222,11 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
-// box is the layout rectangle of one element, in points, on page Page.
-type box struct {
-	Page   int     `json:"page"`
-	X      float64 `json:"x"`
-	Y      float64 `json:"y"`
-	Width  float64 `json:"width"`
-	Height float64 `json:"height"`
-}
-
-// match is one element the selector matched. Empty id, class and
-// attributes are omitted from the JSON report, and so is a missing box
-// (an element the layout produced no item for), instead of printing
-// empty values and null for every match.
-type match struct {
-	Index         int               `json:"index"`
-	Tag           string            `json:"tag"`
-	ID            string            `json:"id,omitempty"`
-	Class         string            `json:"class,omitempty"`
-	Attributes    map[string]string `json:"attributes,omitempty"`
-	Text          string            `json:"text"`
-	HTML          string            `json:"html"`
-	HTMLTruncated bool              `json:"htmlTruncated,omitempty"`
-	Line          int               `json:"line"`
-	Path          string            `json:"path"`
-	Box           *box              `json:"box,omitempty"`
-}
+// box and match mirror internal/browser's shared query types.
+type (
+	box   = browser.QueryBox
+	match = browser.QueryMatch
+)
 
 // report is the whole query result.
 type report struct {
@@ -458,252 +434,17 @@ func query(c *config, matcher *css.Matcher, stderr io.Writer) (*report, error) {
 
 	rep := &report{Selector: c.selector, Input: c.input, Matches: []match{}}
 	parsed.Session.Sync(func() {
-		nodes := findMatches(dom.RootOf(parsed.Doc.Body), matcher)
-		boxes := elementBoxes(parsed, nodes)
-		for i, n := range nodes {
-			rep.Matches = append(rep.Matches, buildMatch(i, n, boxes))
-		}
+		rep.Matches = browser.QueryParsed(renderer, parsed, matcher)
 		rep.Count = len(rep.Matches)
 	})
 	parsed.Session.Close()
 	return rep, nil
 }
 
-// findMatches returns the elements at or below root that match, in document
-// order. The root itself is included, like document.querySelectorAll.
-func findMatches(root *dom.Node, matcher *css.Matcher) []*dom.Node {
-	var out []*dom.Node
-	var walk func(n *dom.Node)
-	walk = func(n *dom.Node) {
-		if n == nil {
-			return
-		}
-		if !n.IsText() && matcher.Matches(n) {
-			out = append(out, n)
-		}
-		for _, ch := range n.Children {
-			walk(ch)
-		}
-	}
-	walk(root)
-	return out
-}
-
-// buildMatch builds the JSON record for one matched element.
-func buildMatch(i int, n *dom.Node, boxes map[*dom.Node]*box) match {
-	html := dom.Serialize(n)
-	truncated := false
-	if r := []rune(html); len(r) > maxHTML {
-		html = string(r[:maxHTML]) + string(textRune)
-		truncated = true
-	}
-	attrs := make(map[string]string, len(n.Attr))
-	for k, v := range n.Attr {
-		attrs[k] = v
-	}
-	return match{
-		Index:         i,
-		Tag:           n.Tag,
-		ID:            n.Attr["id"],
-		Class:         n.Attr["class"],
-		Attributes:    attrs,
-		Text:          nodeText(n),
-		HTML:          html,
-		HTMLTruncated: truncated,
-		Line:          n.Line,
-		Path:          dom.NodePath(n),
-		Box:           boxes[n],
-	}
-}
-
-// nodeText is the element's descendant text with whitespace runs collapsed,
-// capped at maxText runes.
-func nodeText(n *dom.Node) string {
-	var sb strings.Builder
-	var walk func(x *dom.Node)
-	walk = func(x *dom.Node) {
-		if x.IsText() {
-			sb.WriteString(x.Text)
-			sb.WriteByte(' ')
-			return
-		}
-		for _, ch := range x.Children {
-			walk(ch)
-		}
-	}
-	walk(n)
-	s := strings.Join(strings.Fields(sb.String()), " ")
-	if r := []rune(s); len(r) > maxText {
-		s = string(r[:maxText]) + string(textRune)
-	}
-	return s
-}
-
 // renderer is shared across Run calls so the font set (and its system font
 // index) is built once and reused, rather than rescanning font directories
 // on every query.
 var renderer = giobackend.NewRenderer()
-
-// elementBoxes maps each wanted element to its border box: the layout's
-// BoxGeometry (borders included), so containers, tables and html/body get a
-// box even when no drawing item traces back to them, and an element's box is
-// its own size rather than its content's. The layout is one continuous page,
-// so every such box is on page 0.
-//
-// The geometry pass records only block-level and replaced boxes. For wanted
-// elements it has no box for (inline elements such as span, and elements that
-// are not rendered), the box falls back to the union of the drawing items
-// traced to the element, which costs one more layout and is skipped when
-// every wanted element has a geometry box. Unrendered elements stay absent.
-func elementBoxes(p *giobackend.Parsed, nodes []*dom.Node) map[*dom.Node]*box {
-	out := make(map[*dom.Node]*box)
-	geo, err := renderer.LayoutBoxes(p)
-	if err != nil {
-		return out
-	}
-	var missing []*dom.Node
-	for _, n := range nodes {
-		if g, ok := geo[n]; ok {
-			out[n] = &box{Page: 0, X: round2(g.X), Y: round2(g.Y), Width: round2(g.Width), Height: round2(g.Height)}
-		} else {
-			missing = append(missing, n)
-		}
-	}
-	if len(missing) > 0 {
-		for n, b := range itemUnionBoxes(p, missing) {
-			out[n] = b
-		}
-	}
-	return out
-}
-
-// itemUnionBoxes maps each wanted element to the union of the drawing items
-// traced back to it or to one of its descendants (via their source element
-// paths). Elements the layout produced no item for are absent from the map.
-func itemUnionBoxes(p *giobackend.Parsed, nodes []*dom.Node) map[*dom.Node]*box {
-	want := make(map[string]*dom.Node, len(nodes))
-	for _, n := range nodes {
-		want[dom.NodePath(n)] = n
-	}
-	// owner returns the wanted element an item belongs to: the one whose
-	// path is the item's source path or its longest ancestor path.
-	owner := func(path string) *dom.Node {
-		var best *dom.Node
-		bestLen := -1
-		for wp, n := range want {
-			if path == wp || strings.HasPrefix(path, wp+"/") {
-				if len(wp) > bestLen {
-					best, bestLen = n, len(wp)
-				}
-			}
-		}
-		return best
-	}
-	out := make(map[*dom.Node]*box)
-	pages, err := renderer.LayoutPages(p)
-	if err != nil {
-		return out
-	}
-	for pi, page := range pages {
-		for _, it := range page.Items {
-			src := sourceOf(it)
-			if src.Path == "" {
-				continue
-			}
-			n := owner(src.Path)
-			if n == nil {
-				continue
-			}
-			x, y, w, h, ok := itemRect(it)
-			if !ok {
-				continue
-			}
-			b := out[n]
-			if b == nil {
-				out[n] = &box{Page: pi, X: round2(x), Y: round2(y), Width: round2(w), Height: round2(h)}
-				continue
-			}
-			if b.Page != pi {
-				continue // keep the first page the element appears on
-			}
-			x2 := math.Max(b.X+b.Width, x+w)
-			y2 := math.Max(b.Y+b.Height, y+h)
-			b.X = math.Min(b.X, x)
-			b.Y = math.Min(b.Y, y)
-			b.Width = round2(x2 - b.X)
-			b.Height = round2(y2 - b.Y)
-			b.X = round2(b.X)
-			b.Y = round2(b.Y)
-		}
-	}
-	return out
-}
-
-// sourceOf returns where in the HTML an item came from; the zero value
-// (empty Path) means unknown.
-func sourceOf(it layout.Item) layout.ItemSource {
-	switch it := it.(type) {
-	case layout.TextItem:
-		return it.Source
-	case layout.RectItem:
-		return it.Source
-	case layout.LineItem:
-		return it.Source
-	case layout.ImageItem:
-		return it.Source
-	case layout.BackgroundImageItem:
-		return it.Source
-	case layout.GradientItem:
-		return it.Source
-	case layout.ClipItem:
-		return it.Source
-	}
-	return layout.ItemSource{}
-}
-
-// itemRect is the rectangle an item occupies. A text item's baseline is its
-// Y, so its box is approximated from the font size and the advance of its
-// runes when the face is known.
-func itemRect(it layout.Item) (x, y, w, h float64, ok bool) {
-	switch it := it.(type) {
-	case layout.TextItem:
-		w = 0
-		if it.Face != nil {
-			for _, r := range it.Text {
-				w += it.Face.Advance(r, it.Size)
-			}
-		}
-		// The box is one line: its height is the font size (the layout's
-		// line pitch) and its top is the baseline minus the glyph ascent.
-		// The face's own ascent includes line leading and would overshoot
-		// the line box, so a fixed fraction is used.
-		return it.X, it.Y - 0.88*it.Size, w, it.Size, true
-	case layout.RectItem:
-		return it.X, it.Y, it.W, it.H, true
-	case layout.LineItem:
-		return math.Min(it.X1, it.X2), math.Min(it.Y1, it.Y2),
-			math.Abs(it.X2-it.X1) + it.LineWidth, math.Abs(it.Y2-it.Y1) + it.LineWidth, true
-	case layout.ImageItem:
-		return it.X, it.Y, it.W, it.H, true
-	case layout.BackgroundImageItem:
-		return it.X, it.Y, it.W, it.H, true
-	case layout.GradientItem:
-		return it.X, it.Y, it.W, it.H, true
-	case layout.ClipItem:
-		if it.End {
-			return 0, 0, 0, 0, false
-		}
-		return it.X, it.Y, it.W, it.H, true
-	}
-	return 0, 0, 0, 0, false
-}
-
-func round2(v float64) float64 {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0
-	}
-	return math.Round(v*100) / 100
-}
 
 func isURL(s string) bool {
 	l := strings.ToLower(s)

@@ -43,7 +43,7 @@ See [Installation](#installation) below for the full install options.
 | Command | Used by | What it is |
 |---|---|---|
 | `asagao` | People, on screen | The GUI browser. It also includes the headless subcommands |
-| `gao` | AI agents, scripts, servers and CI | Headless only: no window and no GUI libraries needed (`render` / `query` / `lint` / `run` / `serve` / `cdp`) |
+| `gao` | AI agents, scripts, servers and CI | Headless only: no window and no GUI libraries needed (`render` / `query` / `lint` / `run` / `serve` / `cdp` / `mcp`) |
 
 ## What you can do with it
 
@@ -91,6 +91,7 @@ gao lint page.html                                      # check for things that 
 
 - **WebDriver**: run `gao serve` and [drive it from a Selenium client](docs/selenium-webdriver.md).
 - **Chrome DevTools Protocol (CDP)**: run `gao cdp` and [drive it from a CDP client](docs/cdp.md) (page navigation, JavaScript evaluation, DOM queries and screenshots).
+- **Model Context Protocol (MCP)**: run `gao mcp` to [connect AI agents over stdio](docs/mcp.md) (navigation, clicks, typing, CSS queries with layout coordinates, Markdown/text extraction and PNG/SVG screenshots).
 - **Scripts**: `gao run script.js` drives it from JavaScript with a [Selenium-like API](docs/driver.md). Node.js is not needed.
 
 ## By the numbers
@@ -165,7 +166,7 @@ asagao https://kujirahand.com/          # open a web page
 
 - [Tutorial](docs/tutorial.md)
 - [Command guide](docs/command.md)
-- [Driver API (gao run)](docs/driver.md) / [Selenium WebDriver](docs/selenium-webdriver.md) / [CDP](docs/cdp.md)
+- [Driver API (gao run)](docs/driver.md) / [Selenium WebDriver](docs/selenium-webdriver.md) / [CDP](docs/cdp.md) / [MCP](docs/mcp.md)
 - [Markdown conversion](docs/markdown.md)
 - [Go library](docs/library.md)
 - [Supported HTML and CSS](docs/reference.md) / [Unsupported features](docs/unsupported.md)
