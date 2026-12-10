@@ -1349,3 +1349,99 @@ func TestAttachToTargetRegistersSession(t *testing.T) {
 		t.Errorf("session %q still registered after detach", sessionID)
 	}
 }
+
+func TestJSONNewActivateClose(t *testing.T) {
+	port, srv := startServer(t)
+	site := newTestSite(t)
+	base := "http://127.0.0.1:" + port
+	aURL := site.URL + "/a.html"
+	bURL := site.URL + "/b.html"
+
+	status, _ := httpGet(t, base+"/json/new", "", "", nil)
+	if status != http.StatusUnauthorized {
+		t.Fatalf("GET /json/new without token: status %d, want %d", status, http.StatusUnauthorized)
+	}
+
+	got := getObject(t, base+"/json/new?url="+aURL, testToken)
+	if got["id"] != srv.pageID {
+		t.Fatalf("GET /json/new: id %v, want %q", got["id"], srv.pageID)
+	}
+	if got["title"] != "Page A" {
+		t.Fatalf("GET /json/new: title %v, want Page A", got["title"])
+	}
+	if got["url"] != aURL {
+		t.Fatalf("GET /json/new: url %v, want %q", got["url"], aURL)
+	}
+	wsURL, _ := got["webSocketDebuggerUrl"].(string)
+	if !strings.Contains(wsURL, "/devtools/page/"+srv.pageID) {
+		t.Fatalf("GET /json/new: webSocketDebuggerUrl %q, want the page endpoint", wsURL)
+	}
+
+	// PUT is the verb Chrome requires for /json/new; it must work too.
+	req, err := http.NewRequest(http.MethodPut, base+"/json/new?url="+bURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var putGot map[string]any
+	decodeErr := json.NewDecoder(resp.Body).Decode(&putGot)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT /json/new: status %d, want %d", resp.StatusCode, http.StatusOK)
+	}
+	if decodeErr != nil {
+		t.Fatal(decodeErr)
+	}
+	if putGot["title"] != "Page B" {
+		t.Fatalf("PUT /json/new: title %v, want Page B", putGot["title"])
+	}
+
+	got = getObject(t, base+"/json/new", testToken)
+	if got["title"] != "Page B" {
+		t.Fatalf("GET /json/new without url: title %v, want Page B (no navigation)", got["title"])
+	}
+
+	status, _ = httpGet(t, base+"/json/new?url=file:///etc/passwd", testToken, "", nil)
+	if status != http.StatusBadRequest {
+		t.Fatalf("GET /json/new with a file URL: status %d, want %d", status, http.StatusBadRequest)
+	}
+
+	status, body := httpGet(t, base+"/json/activate/"+srv.pageID, testToken, "", nil)
+	if status != http.StatusOK || string(body) != "Target activated" {
+		t.Fatalf("GET /json/activate/<id>: status %d body %q, want 200 %q", status, body, "Target activated")
+	}
+	status, _ = httpGet(t, base+"/json/activate/DEADBEEF", testToken, "", nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("GET /json/activate/<unknown>: status %d, want %d", status, http.StatusNotFound)
+	}
+	status, _ = httpGet(t, base+"/json/close/DEADBEEF", testToken, "", nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("GET /json/close/<unknown>: status %d, want %d", status, http.StatusNotFound)
+	}
+
+	status, body = httpGet(t, base+"/json/close/"+srv.pageID, testToken, "", nil)
+	if status != http.StatusOK || string(body) != "Target closed" {
+		t.Fatalf("GET /json/close/<id>: status %d body %q, want 200 %q", status, body, "Target closed")
+	}
+	status, body = httpGet(t, base+"/json/list", testToken, "", nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET /json/list after close: status %d, want %d", status, http.StatusOK)
+	}
+	var targets []map[string]any
+	if err := json.Unmarshal(body, &targets); err != nil {
+		t.Fatal(err)
+	}
+	if len(targets) != 1 || targets[0]["url"] != "about:blank" || targets[0]["title"] != "" {
+		t.Fatalf("GET /json/list after close: %v, want one about:blank target", targets)
+	}
+
+	// The target stays usable after a close.
+	got = getObject(t, base+"/json/new?url="+aURL, testToken)
+	if got["title"] != "Page A" {
+		t.Fatalf("GET /json/new after close: title %v, want Page A", got["title"])
+	}
+}

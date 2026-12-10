@@ -41,8 +41,11 @@ The server hands full control of a browser to whoever can reach it, so it is loc
 |---|---|
 | `GET /json/version` | `Browser` (`Asagao/<version>`), `Protocol-Version` (`1.3`), `User-Agent`, `V8-Version` and `WebKit-Version` (empty), `webSocketDebuggerUrl` (browser endpoint). |
 | `GET /json/list`, `GET /json` | An array with the one page: `id`, `type` (`page`), `title`, `url` (`about:blank` before the first load), `webSocketDebuggerUrl`. |
+| `GET /json/new`, `PUT /json/new` | The one page as a single object (the `/json/list` entry, not an array). With `?url=`, the tab navigates there first (http(s) only); without it, nothing navigates. Chrome requires PUT; GET is accepted too because many clients use it. |
+| `GET /json/activate/<id>` | `Target activated` for the one page's id; an unknown id is an error. |
+| `GET /json/close/<id>` | `Target closed` for the one page's id: the tab is shut down and the target is back to `about:blank`, ready to be used again. An unknown id is an error. |
 
-`/json/new`, `/json/close`, `/json/activate` and `/json/protocol` are not implemented.
+`/json/protocol` is not implemented.
 
 ## WebSocket
 
@@ -163,7 +166,7 @@ ports.
 
 ## Not supported
 
-- **Several targets / tabs**: there is one page target and one tab; `Target.createTarget` navigates it, `Target.closeTarget` does nothing, and browser contexts are not separate. Legacy (non-flatten) sessions and `Target.sendMessageToTarget` are missing. `/json/new`, `/json/close` and `/json/activate` are missing.
+- **Several targets / tabs**: there is one page target and one tab; `Target.createTarget` navigates it, `Target.closeTarget` does nothing, and browser contexts are not separate. Legacy (non-flatten) sessions and `Target.sendMessageToTarget` are missing.
 - **Domains**: `Network` and `Input` beyond the stubs above (no request events, no input dispatch), `Fetch`, `Console`, `Log` entries, `Page.printToPDF`, `Page.setLifecycleEventsEnabled` gating, scripts registered with `Page.addScriptToEvaluateOnNewDocument` (never run), and DOM events (`DOM.documentUpdated`, ...). Other `*.enable` calls only answer success.
 - **`Runtime`**: `Runtime.getProperties`, `Runtime.queryObjects`, `Runtime.consoleAPICalled` and exception events are not supported.
 - **`DOM`**: node mutation and `DOM.describeNode`, `DOM.resolveNode`, shadow DOM and iframe content documents.
