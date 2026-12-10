@@ -82,9 +82,22 @@ func Extract(doc *dom.Document, opt Options) *Meta {
 	root := dom.RootOf(doc.Body)
 	var titleFound bool
 	var st metaState
+	var svgTitle string
 	var walk func(n *dom.Node)
 	walk = func(n *dom.Node) {
 		if n == nil || n.IsText() || n.IsComment() {
+			return
+		}
+		if n.Tag == "svg" {
+			// Foreign content carries no page metadata. Remember an
+			// SVG <title> so the doc.Title fallback below can tell it
+			// apart from the page title (dom.Parse takes the first
+			// <title> anywhere, SVG included).
+			if svgTitle == "" {
+				if t := firstDescendant(n, "title"); t != nil {
+					svgTitle = normalizeSpace(textOf(t))
+				}
+			}
 			return
 		}
 		switch n.Tag {
@@ -112,7 +125,9 @@ func Extract(doc *dom.Document, opt Options) *Meta {
 	}
 	walk(root)
 	if !titleFound {
-		m.Title = normalizeSpace(doc.Title)
+		if dt := normalizeSpace(doc.Title); dt != "" && dt != svgTitle {
+			m.Title = dt
+		}
 	}
 	if !opt.ScriptsInTree {
 		for _, s := range doc.Scripts {
@@ -120,6 +135,20 @@ func Extract(doc *dom.Document, opt Options) *Meta {
 		}
 	}
 	return m
+}
+
+// firstDescendant returns the first descendant of n with the given
+// tag, in document order.
+func firstDescendant(n *dom.Node, tag string) *dom.Node {
+	for _, c := range n.Children {
+		if c.Tag == tag {
+			return c
+		}
+		if found := firstDescendant(c, tag); found != nil {
+			return found
+		}
+	}
+	return nil
 }
 
 // metaState records which first-wins fields have already appeared, so an
@@ -133,39 +162,45 @@ func (m *Meta) addMeta(attr map[string]string, st *metaState) {
 	if !hasContent {
 		return
 	}
+	// The classification key is the first non-empty of name, property
+	// and itemprop; one <meta> is registered under that key only.
+	key, fromName := "", false
 	for _, k := range []string{"name", "property", "itemprop"} {
-		key := strings.ToLower(strings.TrimSpace(attr[k]))
-		if key == "" {
-			continue
+		if v := strings.ToLower(strings.TrimSpace(attr[k])); v != "" {
+			key, fromName = v, k == "name"
+			break
 		}
-		switch {
-		case hasPrefix(key, ogPrefixes):
-			m.OpenGraph[key] = append(m.OpenGraph[key], content)
-		case strings.HasPrefix(key, "twitter:"):
-			m.Twitter[key] = append(m.Twitter[key], content)
-		default:
-			m.Meta[key] = append(m.Meta[key], content)
-			if k != "name" {
-				continue
+	}
+	if key == "" {
+		return
+	}
+	switch {
+	case hasPrefix(key, ogPrefixes):
+		m.OpenGraph[key] = append(m.OpenGraph[key], content)
+	case strings.HasPrefix(key, "twitter:"):
+		m.Twitter[key] = append(m.Twitter[key], content)
+	default:
+		m.Meta[key] = append(m.Meta[key], content)
+		if !fromName {
+			return
+		}
+		switch key {
+		case "description":
+			if !st.description {
+				st.description = true
+				m.Description = content
 			}
-			switch key {
-			case "description":
-				if !st.description {
-					st.description = true
-					m.Description = content
-				}
-			case "author":
-				if !st.author {
-					st.author = true
-					m.Author = content
-				}
-			case "keywords":
-				if !st.keywords {
-					st.keywords = true
-					for _, p := range strings.Split(content, ",") {
-						if p = strings.TrimSpace(p); p != "" {
-							m.Keywords = append(m.Keywords, p)
-						}
+		case "author":
+			if !st.author {
+				st.author = true
+				m.Author = content
+			}
+		case "keywords":
+			if !st.keywords {
+				st.keywords = true
+				for _, part := range strings.Split(content, ",") {
+					if part = strings.TrimSpace(part); part != "" {
+						m.Keywords = append(m.Keywords, part)
 					}
 				}
 			}
@@ -185,6 +220,8 @@ func (m *Meta) addLink(attr map[string]string, resolve func(string) string, st *
 	if href != "" {
 		href = resolve(href)
 	}
+	// A canonical link claims the canonical slot even with an empty
+	// href (first wins), but only a link with an href is listed.
 	if !st.canonical {
 		for _, t := range toks {
 			if t == "canonical" {
@@ -193,12 +230,15 @@ func (m *Meta) addLink(attr map[string]string, resolve func(string) string, st *
 			}
 		}
 	}
+	if href == "" {
+		return
+	}
 	m.Links = append(m.Links, Link{
 		Rel:      rel,
 		Href:     href,
 		Hreflang: strings.TrimSpace(attr["hreflang"]),
 		Type:     strings.TrimSpace(attr["type"]),
-		Title:    attr["title"],
+		Title:    strings.TrimSpace(attr["title"]),
 		Sizes:    strings.TrimSpace(attr["sizes"]),
 		Media:    strings.TrimSpace(attr["media"]),
 	})

@@ -207,3 +207,40 @@ func TestExtractEmptyFirstValueWins(t *testing.T) {
 		t.Errorf("meta[description] = %q", got)
 	}
 }
+
+func TestExtractSingleMetaKey(t *testing.T) {
+	// A <meta> with several key attributes registers under the first
+	// non-empty one only (name before property before itemprop).
+	doc := parse(t, `<html><head>`+
+		`<meta name="description" property="og:description" content="x">`+
+		`<meta name="author" itemprop="author" content="a">`+
+		`</head><body>x</body></html>`)
+	m := Extract(doc, Options{})
+	if len(m.OpenGraph) != 0 {
+		t.Errorf("openGraph = %v, want empty (name wins over property)", m.OpenGraph)
+	}
+	if m.Description != "x" {
+		t.Errorf("description = %q", m.Description)
+	}
+	if got := m.Meta["author"]; len(got) != 1 {
+		t.Errorf("meta[author] = %q, want exactly one entry", got)
+	}
+}
+
+func TestExtractTitleSkipsSVG(t *testing.T) {
+	doc := parse(t, `<html><head></head><body><svg><title>SVG title</title></svg><p>x</p></body></html>`)
+	if m := Extract(doc, Options{}); m.Title != "" {
+		t.Errorf("title = %q, want empty (an SVG title is not the page title)", m.Title)
+	}
+}
+
+func TestExtractLinkWithoutHrefNotListed(t *testing.T) {
+	doc := parse(t, `<html><head><link rel="icon"><link rel="canonical" href="https://example.com/x"></head><body>x</body></html>`)
+	m := Extract(doc, Options{})
+	if len(m.Links) != 1 || m.Links[0].Rel != "canonical" {
+		t.Errorf("links = %+v, want only the canonical link", m.Links)
+	}
+	if m.Canonical != "https://example.com/x" {
+		t.Errorf("canonical = %q", m.Canonical)
+	}
+}
