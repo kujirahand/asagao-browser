@@ -10,6 +10,22 @@ It can be used as a web browser and is useful for exporting pages as images or P
 
 It is pure Go and uses neither Chromium nor WebView. Its JavaScript engine is [sobek](https://github.com/grafana/sobek). The distribution is under 20 MB (gzip), compared with over 170 MB for Chromium, although asagao does not support all HTML, CSS and JavaScript.
 
+## Compared with Chrome
+
+Our goal is to compare asagao with Chrome (headless) under the same conditions and publish the memory usage, processing time and binary size. The measurements use local fixture pages and a script you can run yourself; see [docs/benchmark.md](docs/benchmark.md) for the method and results.
+
+- **Binary size**: the asagao binary is 35.4 MB (17.9 MB gzip), compared with 197.9 MB for the Chrome headless shell binary alone (271.9 MB for its whole directory) — about **1/6 the size**. See [docs/binary_size.md](docs/binary_size.md) for details.
+- **Memory and time**: in the measured results below (local fixtures, 2026-12-10; peak memory is PSS summed over the whole process tree), asagao used about **1/2 to 1/3 of Chrome's memory**. Processing time was close to Chrome's on three pages and slower on the JavaScript-built page. See [docs/benchmark.md](docs/benchmark.md) for the method and caveats.
+
+<!-- BENCHMARK-TABLE -->
+| Page | Asagao time | Asagao peak memory | Chrome time | Chrome peak memory | Chrome/Asagao |
+|---|---|---|---|---|---|
+| 01-simple.html | 381 ms | 66.7 MB | 414 ms | 217.9 MB | 1.1x time / 3.3x memory |
+| 02-text.html | 528 ms | 104.2 MB | 577 ms | 200.3 MB | 1.1x time / 1.9x memory |
+| 03-table.html | 517 ms | 79.9 MB | 574 ms | 219.0 MB | 1.1x time / 2.7x memory |
+| 04-js.html | 567 ms | 87.7 MB | 434 ms | 198.7 MB | 0.8x time / 2.3x memory |
+<!-- /BENCHMARK-TABLE -->
+
 ## Installation
 
 Open a terminal (PowerShell on Windows, or a terminal on macOS/Linux) and run:

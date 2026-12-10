@@ -11,6 +11,22 @@
 pure Goだから、Chromium も WebView も使いません。 JSエンジン自体にも[sobek](https://github.com/grafana/sobek)を採用しています。
 配布サイズ(gzip)は20MB以下です。 (Chromiumは170MB以上) ただし、asagaoがすべてのHTML/CSS/JSをサポートしているわけではありません。
 
+## Chromeとの比較
+
+ベンチマークで Chrome (headless) と同じ条件で比べ、メモリ使用量・処理時間・バイナリサイズを公開することを目標にしています。測定にはローカルのフィクスチャページと、誰でも実行できるスクリプトを使います。方法と結果は [docs/benchmark-ja.md](docs/benchmark-ja.md) を参照してください。
+
+- **バイナリサイズ**: asagao のバイナリは 35.4MB（gzip で 17.9MB）で、Chrome headless shell のバイナリ単体 197.9MB（フォルダ合計 271.9MB）の **約1/6** です。詳しくは [docs/binary_size-ja.md](docs/binary_size-ja.md) を参照してください。
+- **メモリと時間**: 下の実測結果（ローカルフィクスチャ、2026-12-10。ピークメモリはプロセスツリー全体の PSS 合計）では、asagao のメモリ使用量は **Chrome の約1/2〜1/3** でした。処理時間は3ページで Chrome とほぼ同程度、JavaScript で DOM を構築するページではやや遅い結果です。方法と注意は [docs/benchmark-ja.md](docs/benchmark-ja.md) を参照してください。
+
+<!-- BENCHMARK-TABLE -->
+| ページ | Asagao 時間 | Asagao ピークメモリ | Chrome 時間 | Chrome ピークメモリ | Chrome/Asagao |
+|---|---|---|---|---|---|
+| 01-simple.html | 381 ms | 66.7 MB | 414 ms | 217.9 MB | 時間 1.1倍 / メモリ 3.3倍 |
+| 02-text.html | 528 ms | 104.2 MB | 577 ms | 200.3 MB | 時間 1.1倍 / メモリ 1.9倍 |
+| 03-table.html | 517 ms | 79.9 MB | 574 ms | 219.0 MB | 時間 1.1倍 / メモリ 2.7倍 |
+| 04-js.html | 567 ms | 87.7 MB | 434 ms | 198.7 MB | 時間 0.8倍 / メモリ 2.3倍 |
+<!-- /BENCHMARK-TABLE -->
+
 ## インストールの方法
 
 ターミナル(WindowsならPowerShell、macOS/Linuxならターミナル)を起動して、下記のコマンドを実行するだけです。
