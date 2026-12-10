@@ -4,28 +4,53 @@
 
 [English README](README.md)
 
-`asagao`は、Go言語で書かれたミニブラウザです。 HTML・Markdown・SVGの表示に対応しています。
+`asagao`は、Go言語で書かれたミニブラウザです。画面で使うブラウザ **`asagao`** と、AI エージェントやスクリプトから使うヘッドレス版 **`gao`** の2つのコマンドがあります。
 
-単なるWebブラウザとしても使えますが、任意のページを画像やPDFとして出力するのに便利です。CSSクエリを指定することで、スクレイピングもできます。ほかにlinterとしても使えます。
+pure Goだから、Chromium も WebView も使いません。JSエンジンには[sobek](https://github.com/grafana/sobek)を採用しています。ただし、asagaoがすべてのHTML/CSS/JSをサポートしているわけではありません。
 
-pure Goだから、Chromium も WebView も使いません。 JSエンジン自体にも[sobek](https://github.com/grafana/sobek)を採用しています。
-配布サイズ(gzip)は20MB以下です。 (Chromiumは170MB以上) ただし、asagaoがすべてのHTML/CSS/JSをサポートしているわけではありません。
+## asagao と gao
 
-## Chromeとの比較
+| コマンド | 用途 | 内容 |
+|---|---|---|
+| `asagao` | 人が画面で使う | GUI ブラウザ。ヘッドレスのサブコマンドも含みます |
+| `gao` | AI エージェント・スクリプト・サーバー・CI で使う | ヘッドレス専用。ウィンドウを開かず、GUI ライブラリも不要です（`render` / `query` / `lint` / `run` / `serve` / `cdp`） |
 
-ベンチマークで Chrome (headless) と同じ条件で比べ、メモリ使用量・処理時間・バイナリサイズを公開することを目標にしています。測定にはローカルのフィクスチャページと、誰でも実行できるスクリプトを使います。方法と結果は [docs/benchmark-ja.md](docs/benchmark-ja.md) を参照してください。
+## gao: HTML/Markdown/SVG を、読める形・見える形に変換
 
-- **バイナリサイズ**: asagao のバイナリは 35.4MB（gzip で 17.9MB）で、Chrome headless shell のバイナリ単体 197.9MB（フォルダ合計 271.9MB）の **約1/6** です。詳しくは [docs/binary_size-ja.md](docs/binary_size-ja.md) を参照してください。
-- **メモリと時間**: 下の実測結果（ローカルフィクスチャ、2026-12-10。ピークメモリはプロセスツリー全体の PSS 合計）では、asagao のメモリ使用量は **Chrome の約1/2〜1/3** でした。処理時間は3ページで Chrome とほぼ同程度、JavaScript で DOM を構築するページではやや遅い結果です。方法と注意は [docs/benchmark-ja.md](docs/benchmark-ja.md) を参照してください。
+```text
+入力: HTML / CSS / JavaScript / SVG / Markdown （ファイル または URL）
+         ↓  gao render
+出力: HTML / Markdown / PNG / SVG / JSON / PDF
+```
 
-<!-- BENCHMARK-TABLE -->
-| ページ | Asagao 時間 | Asagao ピークメモリ | Chrome 時間 | Chrome ピークメモリ | Chrome/Asagao |
-|---|---|---|---|---|---|
-| 01-simple.html | 381 ms | 66.7 MB | 414 ms | 217.9 MB | 時間 1.1倍 / メモリ 3.3倍 |
-| 02-text.html | 528 ms | 104.2 MB | 577 ms | 200.3 MB | 時間 1.1倍 / メモリ 1.9倍 |
-| 03-table.html | 517 ms | 79.9 MB | 574 ms | 219.0 MB | 時間 1.1倍 / メモリ 2.7倍 |
-| 04-js.html | 567 ms | 87.7 MB | 434 ms | 198.7 MB | 時間 0.8倍 / メモリ 2.3倍 |
-<!-- /BENCHMARK-TABLE -->
+- **AI が Web ページを Markdown で読めます。** スクリプトを実行した後の本文だけを取り出せます。
+- **HTML や Markdown を PNG / PDF にできます。** ページの見た目の確認や、帳票の出力に使えます。
+
+```sh
+gao render -format markdown -o - https://example.com/   # 本文を Markdown で読む
+gao render -o shot.png https://example.com/             # スクリーンショット
+gao render -o report.pdf report.md                      # Markdown を PDF に
+gao render -format structured -o - page.html            # title・OpenGraph・JSON-LD などを JSON で
+gao query 'h1' page.html                                # CSS セレクタで要素を JSON 抽出
+gao lint page.html                                      # 正しく表示できない点を検査
+```
+
+`-format dom` はスクリプト実行後の HTML、`-format json` は描画アイテムの一覧です。なお PDF 出力では JavaScript を実行しません。
+
+## ヘッドレスブラウザとして自動操作する
+
+`gao` は、ブラウザの自動操作の標準的な仕組みに対応しています（いずれも一部の機能のみ）。
+
+- **WebDriver**: `gao serve` を起動すると、[Selenium クライアントから操作](docs/selenium-webdriver-ja.md)できます。
+- **Chrome DevTools Protocol (CDP)**: `gao cdp` を起動すると、[CDP クライアントから操作](docs/cdp-ja.md)できます（ページ遷移・JavaScript 評価・DOM 検索・スクリーンショット）。
+- **スクリプト**: `gao run script.js` で、[Selenium 風の API](docs/driver-ja.md) を持つ JavaScript から操作できます。Node.js は不要です。
+
+## 軽さ
+
+- 配布アーカイブは `gao` が約 10MB です。
+- 最近のレイアウト高速化で、GitHub のリポジトリページ（保存した静的 HTML）の描画は 9.9 秒から 1.2 秒になりました。
+
+測定条件と Chrome との比較は [ベンチマーク](docs/benchmark-ja.md) を参照してください。
 
 ## インストールの方法
 
@@ -42,7 +67,9 @@ irm https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/ins
 go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@latest
 ```
 
-具体的な使い方は、[チュートリアル](https://github.com/kujirahand/asagao-browser/blob/main/docs/tutorial-ja.md)をご覧ください。
+上のスクリプトでインストールされるのは `asagao` です。`gao` は [リリースページ](https://github.com/kujirahand/asagao-browser/releases/latest) の `gao_*` アーカイブを展開して使います。Markdown・structured 出力と `gao cdp` は v0.0.5 には含まれていないため、次のリリースまではソースから `go build -tags 'asagao_js asagao_websocket' -o gao ./cmd/asagao` でビルドしてください。
+
+具体的な使い方は、[チュートリアル](docs/tutorial-ja.md)をご覧ください。
 
 ## アプリ版を『簡易ブラウザ』として使う
 
@@ -62,39 +89,27 @@ go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@lates
 - Markdown/SVGファイルを直接指定してグラフィカルに表示できます。
 - ブラウザ各社が使う共通テストスイート「html5lib-tests」でそこそこの成績(ツリー構築は94.5%・トークナイザは86.1%・linterは76.7%)が出ています。
 - フォームからGET/POSTを投稿したり、Webアプリを動かしたり。クッキーやフォームに対応。
-- Selenium WebDriverによる[自動操作](docs/selenium-webdriver-ja.md)に対応。
-- [Chrome DevTools Protocol (CDP)](docs/cdp-ja.md) の最小セットにも対応。`gao cdp` を起動すると、CDP クライアントから WebSocket 経由で操作できます（ページ遷移・JavaScript 評価・DOM 検索・スクリーンショット）。
 
-なお、未実装の HTML タグ・CSS プロパティ・JS オブジェクトの詳しい一覧は [docs/unsupported-ja.md](docs/unsupported-ja.md) を参照してください
-
-## 実行
-
-下記のようなコマンドを実行してブラウザを起動できます。
+## ブラウザの起動
 
 ```sh
-# ローカルファイル sample/sample.html を開く
-./asagao browser sample/sample.html
-# Webページを開く
-./asagao browser https://kujirahand.com/
+asagao                                  # スタートページを開く
+asagao browser sample/sample.html       # ローカルファイルを開く
+asagao https://kujirahand.com/          # Webページを開く
 ```
 
-引数にはローカルの HTML ファイルか http/https の URL を指定します。
-`asagao` の第1引数が `http://` / `https://` で始まる場合、実在する
-ファイルの場合、`.html` / `.htm` / `.md` で終わる場合は、開くページ
-として扱います。
+## マニュアル
 
-## ヘッドレス描画（asagao render）
-
-`asagao render` は、ウィンドウを開かずにページを読み込み、JavaScript を実行し、落ち着くまで待ってから結果を書き出します。
-スクリプトで組み立てるページが実際にどう見えるかを、スクリプトや AI エージェントから確認するために使います。
-
-```sh
-go build -tags asagao_js -o bin/asagao ./cmd/asagao
-```
-
-`asagao render` と `asagao query` に `-verbose` を付けると、デバッグ情報（取得状況、JavaScript のコンソールメッセージ、まとめ）を標準エラーに出します。エラーと警告は、標準エラーが端末のときだけ色付き（赤／黄）になります。`NO_COLOR` や `TERM=dumb` で色を無効にでき、パイプへの出力に色は付きません。
-
-描画の使用例、ブラウザの自動操作、仕組みについては [コマンドガイド](docs/command-ja.md) を参照してください。
+- [チュートリアル](docs/tutorial-ja.md)
+- [コマンドガイド](docs/command-ja.md)
+- [ドライバ API（gao run）](docs/driver-ja.md) / [Selenium WebDriver](docs/selenium-webdriver-ja.md) / [CDP](docs/cdp-ja.md)
+- [Markdown 変換](docs/markdown-ja.md)
+- [Go ライブラリ](docs/library-ja.md)
+- [対応する HTML・CSS](docs/reference-ja.md) / [未対応の機能](docs/unsupported-ja.md)
+- [Docker](docs/docker-ja.md) / [ビルド方法](docs/build-ja.md)
+- [FAQ](docs/faq-ja.md)
+- [設計](docs/architecture-ja.md) / [開発](docs/development-ja.md)
+- [ベンチマーク結果](docs/benchmark-ja.md)
 
 ## ライセンス
 

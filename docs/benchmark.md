@@ -29,27 +29,52 @@ Results are tied to the environment in which they were measured; see the header 
 
 ## Results
 
-### Results (measured 2026-12-10, Linux x86_64 VM, median of 5 runs)
+### Results (measured 2026-12-10, macOS arm64, median of 5 runs)
 
-Environment: a Linux (x86_64) virtual machine; asagao is `gao` v0.0.6-dev built from main `e9032ed` (with JavaScript); Chrome is the headless shell of Chrome for Testing 156.0.8078.4. Lightpanda was not available in this environment and is not measured.
+Environment: Apple M4, macOS 27.2.1. asagao is `gao` built from main `f2fdcd2` (with JavaScript and WebSocket, `-trimpath -ldflags "-s -w"`); Chrome is the headless shell of Chrome for Testing 148.0.7778.97. Lightpanda could not load `file://` pages and is not measured.
 
 <!-- BENCHMARK-TABLE -->
+| Page | Asagao time | Asagao peak memory | Chrome time | Chrome peak memory | Chrome/Asagao |
+|---|---|---|---|---|---|
+| 01-simple.html | 356 ms | 29.3 MB | 240 ms | 324.5 MB | 0.7x time / 11.1x memory |
+| 02-text.html | 392 ms | 68.2 MB | 214 ms | 330.5 MB | 0.5x time / 4.8x memory |
+| 03-table.html | 375 ms | 57.0 MB | 187 ms | 333.6 MB | 0.5x time / 5.9x memory |
+| 04-js.html | 401 ms | 66.8 MB | 190 ms | 333.6 MB | 0.5x time / 5.0x memory |
+<!-- /BENCHMARK-TABLE -->
+
+- **Reading the times**: asagao's time includes the default 300 ms it waits for scripts to settle (`-settle`). The same pages with `-settle 1ms` added to `render` took 92 / 137 / 139 / 138 ms.
+- **Reading the memory**: on macOS the figure is RSS summed over the process tree, which counts pages shared between Chrome processes more than once, so the memory ratios are overstated. The Linux results below (PSS) are the fairer comparison.
+
+### A layout-heavy page (Issue #658)
+
+A GitHub repository page (golang/go) saved as static HTML with `scripts/benchmark/perf_snapshot.sh` (JavaScript removed), measured with `perf_bench.py`; median of 3 runs on the same machine and the same file.
+
+| asagao | Total | of which layout | Max RSS |
+|---|---|---|---|
+| Before the speed-ups (`e9032ed`) | 9.89 s | 8.84 s | 369 MiB |
+| After the speed-ups (`f2fdcd2`) | 1.19 s | 0.04 s | 336 MiB |
+
+On the four small fixtures, the two versions differed only within measurement noise.
+
+### Earlier results (measured 2026-12-10, Linux x86_64 VM, median of 5 runs)
+
+Environment: a Linux (x86_64) virtual machine; asagao is `gao` built from main `e9032ed` (before the speed-ups); Chrome is the headless shell of Chrome for Testing 156.0.8078.4. Peak memory is summed PSS.
+
 | Page | Asagao time | Asagao peak memory | Chrome time | Chrome peak memory | Chrome/Asagao |
 |---|---|---|---|---|---|
 | 01-simple.html | 381 ms | 66.7 MB | 414 ms | 217.9 MB | 1.1x time / 3.3x memory |
 | 02-text.html | 528 ms | 104.2 MB | 577 ms | 200.3 MB | 1.1x time / 1.9x memory |
 | 03-table.html | 517 ms | 79.9 MB | 574 ms | 219.0 MB | 1.1x time / 2.7x memory |
 | 04-js.html | 567 ms | 87.7 MB | 434 ms | 198.7 MB | 0.8x time / 2.3x memory |
-<!-- /BENCHMARK-TABLE -->
 
 ## Binary size
 
-The binary sizes quoted in the [README](../README.md) (under 20 MB gzip for the distribution, over 170 MB for Chromium) come from this measurement and from [binary_size.md](binary_size.md), which explains how the size of asagao is kept down.
+macOS arm64, the same build as the measurement above. See [binary_size.md](binary_size.md) for how the size of asagao is kept down.
 
 | Binary | Size | gzip | Directory total |
 |---|---|---|---|
-| asagao (`gao`, with JavaScript) | 35.4 MB | 17.9 MB | - |
-| Chrome headless shell (binary only / directory total) | 197.9 MB | - | 271.9 MB |
+| asagao (`gao`, with JavaScript) | 24.4 MB | 9.1 MB | - |
+| Chrome headless shell (binary only / directory total) | 150.5 MB | - | 190.4 MB |
 
 ## Reproducing
 

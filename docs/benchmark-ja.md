@@ -29,27 +29,52 @@ asagao を Chrome (headless) と同じ条件で比べ、メモリ使用量・処
 
 ## 結果
 
-### 測定結果（2026-12-10、Linux x86_64 の VM、5回測定の中央値）
+### 測定結果（2026-12-10、macOS arm64、5回測定の中央値）
 
-環境: Linux (x86_64) の仮想マシン、asagao は main `e9032ed` からビルドした `gao` v0.0.6-dev（JavaScript あり）、Chrome は Chrome for Testing 156.0.8078.4 の headless shell。Lightpanda はこの環境に無いため未測定です。
+環境: Apple M4、macOS 27.2.1。asagao は main `f2fdcd2` からビルドした `gao`（JavaScript・WebSocket 有効、`-trimpath -ldflags "-s -w"`）、Chrome は Chrome for Testing 148.0.7778.97 の headless shell。Lightpanda は `file://` を読み込めなかったため未測定です。
 
 <!-- BENCHMARK-TABLE -->
+| ページ | Asagao 時間 | Asagao ピークメモリ | Chrome 時間 | Chrome ピークメモリ | Chrome/Asagao |
+|---|---|---|---|---|---|
+| 01-simple.html | 356 ms | 29.3 MB | 240 ms | 324.5 MB | 時間 0.7倍 / メモリ 11.1倍 |
+| 02-text.html | 392 ms | 68.2 MB | 214 ms | 330.5 MB | 時間 0.5倍 / メモリ 4.8倍 |
+| 03-table.html | 375 ms | 57.0 MB | 187 ms | 333.6 MB | 時間 0.5倍 / メモリ 5.9倍 |
+| 04-js.html | 401 ms | 66.8 MB | 190 ms | 333.6 MB | 時間 0.5倍 / メモリ 5.0倍 |
+<!-- /BENCHMARK-TABLE -->
+
+- **時間の読み方**: asagao の時間には、スクリプトが落ち着くのを待つ既定の 300 ms（`-settle`）が含まれます。`render` に `-settle 1ms` を付けて同じページを測ると、92 / 137 / 139 / 138 ms でした。
+- **メモリの読み方**: macOS ではプロセスツリーの RSS 合計なので、Chrome のプロセス間の共有ページを重複して数えます。メモリの倍率は大きく出すぎます。次の Linux の結果（PSS）のほうが公平です。
+
+### レイアウトが重いページ（Issue #658）
+
+GitHub のリポジトリページ（golang/go）を `scripts/benchmark/perf_snapshot.sh` で静的な HTML に保存し（JavaScript は除去）、`perf_bench.py` で 3 回測った中央値です。同じマシン・同じファイルで比べています。
+
+| asagao | 全体 | うちレイアウト | 最大 RSS |
+|---|---|---|---|
+| 高速化前（`e9032ed`） | 9.89 秒 | 8.84 秒 | 369 MiB |
+| 高速化後（`f2fdcd2`） | 1.19 秒 | 0.04 秒 | 336 MiB |
+
+小さなフィクスチャ 4 ページでは、この 2 つの版の差は測定誤差の範囲でした。
+
+### 以前の測定結果（2026-12-10、Linux x86_64 の VM、5回測定の中央値）
+
+環境: Linux (x86_64) の仮想マシン、asagao は main `e9032ed`（高速化前）からビルドした `gao`、Chrome は Chrome for Testing 156.0.8078.4 の headless shell。ピークメモリは PSS の合計です。
+
 | ページ | Asagao 時間 | Asagao ピークメモリ | Chrome 時間 | Chrome ピークメモリ | Chrome/Asagao |
 |---|---|---|---|---|---|
 | 01-simple.html | 381 ms | 66.7 MB | 414 ms | 217.9 MB | 時間 1.1倍 / メモリ 3.3倍 |
 | 02-text.html | 528 ms | 104.2 MB | 577 ms | 200.3 MB | 時間 1.1倍 / メモリ 1.9倍 |
 | 03-table.html | 517 ms | 79.9 MB | 574 ms | 219.0 MB | 時間 1.1倍 / メモリ 2.7倍 |
 | 04-js.html | 567 ms | 87.7 MB | 434 ms | 198.7 MB | 時間 0.8倍 / メモリ 2.3倍 |
-<!-- /BENCHMARK-TABLE -->
 
 ## バイナリサイズ
 
-[README](../README-ja.md) に載せているバイナリサイズ（配布は gzip で 20MB 以下、Chromium は 170MB 以上）は、この測定と、asagao のサイズを抑える方法を説明した [binary_size-ja.md](binary_size-ja.md) が出典です。
+macOS arm64、上の測定と同じビルドです。asagao のサイズを抑える方法は [binary_size-ja.md](binary_size-ja.md) を参照してください。
 
 | バイナリ | サイズ | gzip | ディレクトリ合計 |
 |---|---|---|---|
-| asagao（`gao`、JavaScript あり） | 35.4 MB | 17.9 MB | - |
-| Chrome headless shell（バイナリ単体 / フォルダ合計） | 197.9 MB | - | 271.9 MB |
+| asagao（`gao`、JavaScript あり） | 24.4 MB | 9.1 MB | - |
+| Chrome headless shell（バイナリ単体 / フォルダ合計） | 150.5 MB | - | 190.4 MB |
 
 ## 再現手順
 

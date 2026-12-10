@@ -48,8 +48,9 @@ func newRPCError(code int, format string, args ...any) *rpcError {
 }
 
 // request is one client message: {"id":1,"method":"X.y","params":{}}.
-// SessionID is accepted and echoed back, but there is only one
-// session, so it selects nothing.
+// SessionID is echoed back. There is only one page, so it selects
+// nothing: a request on a flatten session dispatches exactly like a
+// browser-level one (see connState).
 type request struct {
 	ID        json.RawMessage `json:"id"`
 	Method    string          `json:"method"`
@@ -70,6 +71,10 @@ type event struct {
 	Method    string `json:"method"`
 	Params    any    `json:"params"`
 	SessionID string `json:"sessionId,omitempty"`
+
+	// pre marks an event that must be sent before the response to the
+	// request that caused it. Not part of the JSON.
+	pre bool
 }
 
 // server is the DevTools HTTP / WebSocket handler. There is one tab,
@@ -83,12 +88,66 @@ type server struct {
 	pageID    string
 	browserID string
 
+	browserContextID string              // the default browser context
+	contexts         map[string]struct{} // contexts issued by Target.createBrowserContext; guarded by mu
+
 	mu      sync.Mutex
 	factory func() *driver.Driver
 	drv     *driver.Driver
 	dom     domState
-	closed  bool // set by close: no new driver is created afterwards
-	ws      wsRegistry
+
+	bridgeGen    uint64 // document generation the page-side object bridge was installed for
+	bridgeReady  bool
+	bridgePrefix string // random token of the current bridge install, part of every objectId
+	closed       bool   // set by close: no new driver is created afterwards
+	ws           wsRegistry
+
+	// defaultConn backs handleMessage, which has no connection of its
+	// own (used by tests); serveWS creates a fresh connState per
+	// WebSocket connection. Guarded by mu.
+	defaultConn  *connState
+	lastLoaderID string // loader id of the last navigation, "" before the first
+	contextSeq   int    // last execution context id handed out (default and isolated share it)
+	defaultID    int    // id of the current default execution context (0 = not yet allocated)
+}
+
+// connState is the per-WebSocket-connection state: the flatten
+// sessions attached over the connection and what the client switched
+// on. Guarded by server.mu.
+type connState struct {
+	sessions          map[string]string // sessionId -> targetId
+	discover          bool              // Target.setDiscoverTargets
+	autoAttach        bool              // Target.setAutoAttach
+	autoAttachFlatten bool              // browser-level Target.setAutoAttach with autoAttach and flatten both true
+	autoAttached      bool              // setAutoAttach already emitted its attachedToTarget on this connection
+	runtimeEnabled    bool              // Runtime.enable seen on any session of this connection
+	worlds            []isolatedWorld   // isolated worlds the client asked for, recreated (with fresh ids) on every navigation
+}
+
+// isolatedWorld is a named isolated execution context. id 0 means the
+// world was announced (addScriptToEvaluateOnNewDocument) but not yet
+// created by Page.createIsolatedWorld.
+type isolatedWorld struct {
+	id   int
+	name string
+}
+
+// rememberWorld records the world name; a non-zero id replaces the id of
+// an existing entry, while id 0 never overwrites one.
+func (cs *connState) rememberWorld(name string, id int) {
+	for i := range cs.worlds {
+		if cs.worlds[i].name == name {
+			if id != 0 {
+				cs.worlds[i].id = id
+			}
+			return
+		}
+	}
+	cs.worlds = append(cs.worlds, isolatedWorld{id: id, name: name})
+}
+
+func newConnState() *connState {
+	return &connState{sessions: map[string]string{}}
 }
 
 // newServer builds the handler. factory creates the driver (and
@@ -97,6 +156,9 @@ func newServer(token, bindHost, port, version string, factory func() *driver.Dri
 	return &server{
 		token: token, bindHost: bindHost, port: port, version: version,
 		pageID: randomID(), browserID: randomID(), factory: factory,
+		defaultConn:      newConnState(),
+		browserContextID: randomID(),
+		contexts:         map[string]struct{}{},
 	}
 }
 
@@ -278,9 +340,15 @@ func (s *server) pageState() (title, pageURL string) {
 	return d.Title(), pageURL
 }
 
-// handleMessage parses one client message, runs it and returns the
-// response plus the events to send after it.
+// handleMessage is handleConnMessage on the server-level default
+// connection state.
 func (s *server) handleMessage(data []byte) (response, []event) {
+	return s.handleConnMessage(s.defaultConn, data)
+}
+
+// handleConnMessage parses one client message of the connection cs,
+// runs it and returns the response plus the events to send after it.
+func (s *server) handleConnMessage(cs *connState, data []byte) (response, []event) {
 	var req request
 	if err := json.Unmarshal(data, &req); err != nil {
 		return response{Error: newRPCError(codeParse, "Message must be a valid JSON object")}, nil
@@ -293,7 +361,7 @@ func (s *server) handleMessage(data []byte) (response, []event) {
 		s.mu.Unlock()
 		return response{ID: req.ID, Error: newRPCError(codeServerError, "the CDP server is shutting down"), SessionID: req.SessionID}, nil
 	}
-	result, events, rerr := s.dispatch(req.Method, req.Params)
+	result, events, rerr := s.dispatch(cs, req.SessionID, req.Method, req.Params)
 	s.mu.Unlock()
 	for i := range events {
 		events[i].SessionID = req.SessionID

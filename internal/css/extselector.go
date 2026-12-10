@@ -3,6 +3,7 @@ package css
 import (
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
@@ -577,12 +578,7 @@ func (a attrSel) matches(n *dom.Node) bool {
 		if want == "" || strings.ContainsAny(want, " \t\n\r\f") {
 			return false
 		}
-		for _, f := range strings.Fields(v) {
-			if f == want {
-				return true
-			}
-		}
-		return false
+		return hasWord(v, want)
 	case "|=":
 		return v == want || strings.HasPrefix(v, want+"-")
 	case "^=":
@@ -1095,6 +1091,82 @@ func matchForward(sel extSelector, i int, cur, scope *dom.Node, def definedFn) b
 	return false
 }
 
+// scanWords calls visit for each whitespace-separated word of s, with
+// the same splitting semantics as strings.Fields (unicode.IsSpace), until
+// visit returns false. ASCII text takes a byte-wise fast path. Nothing is
+// allocated: selector matching scans class attributes for every candidate
+// rule (millions of times on a large page, Issue #658).
+func scanWords(s string, visit func(string) bool) {
+	start := -1
+	i := 0
+	for i < len(s) {
+		c := s[i]
+		var sp bool
+		size := 1
+		if c < 0x80 {
+			sp = c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r'
+		} else {
+			r, sz := utf8.DecodeRuneInString(s[i:])
+			sp = unicode.IsSpace(r)
+			size = sz
+		}
+		if sp {
+			if start >= 0 {
+				if !visit(s[start:i]) {
+					return
+				}
+				start = -1
+			}
+		} else if start < 0 {
+			start = i
+		}
+		i += size
+	}
+	if start >= 0 {
+		visit(s[start:])
+	}
+}
+
+// hasWord reports whether the whitespace-separated list s contains want.
+func hasWord(s, want string) bool {
+	found := false
+	scanWords(s, func(w string) bool {
+		if w == want {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+// classesMatch reports whether every class in wants appears in the class
+// attribute have, in one pass over have.
+func classesMatch(have string, wants []string) bool {
+	if len(wants) == 1 {
+		return hasWord(have, wants[0])
+	}
+	if len(wants) > 64 {
+		for _, want := range wants {
+			if !hasWord(have, want) {
+				return false
+			}
+		}
+		return true
+	}
+	var found uint64
+	need := uint64(1)<<uint(len(wants)) - 1
+	scanWords(have, func(w string) bool {
+		for i, want := range wants {
+			if w == want {
+				found |= 1 << uint(i)
+			}
+		}
+		return found != need
+	})
+	return found == need
+}
+
 func (c extCompound) matches(n, scope *dom.Node, def definedFn) bool {
 	if notElem(n) || c.pseudoElem != "" {
 		return false
@@ -1105,20 +1177,8 @@ func (c extCompound) matches(n, scope *dom.Node, def definedFn) bool {
 	if c.id != "" && c.id != n.Attr["id"] {
 		return false
 	}
-	if len(c.classes) > 0 {
-		have := strings.Fields(n.Attr["class"])
-		for _, want := range c.classes {
-			found := false
-			for _, h := range have {
-				if h == want {
-					found = true
-					break
-				}
-			}
-			if !found {
-				return false
-			}
-		}
+	if len(c.classes) > 0 && !classesMatch(n.Attr["class"], c.classes) {
+		return false
 	}
 	for _, a := range c.attrs {
 		if !a.matches(n) {

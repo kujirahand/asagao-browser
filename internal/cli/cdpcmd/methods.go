@@ -25,10 +25,190 @@ func decodeParams(raw json.RawMessage, dst any) *rpcError {
 	return nil
 }
 
-// dispatch runs one CDP method. Callers hold mu. A nil result with a
-// nil error is an empty-object success.
-func (s *server) dispatch(method string, raw json.RawMessage) (any, []event, *rpcError) {
+// dispatch runs one CDP method of the connection cs; sessionID is the
+// request's sessionId. Callers hold mu. A nil result with a nil error
+// is an empty-object success.
+//
+// Session routing: there is a single page, so a request on a flatten
+// session (registered in cs) dispatches exactly like a browser-level
+// one. An unregistered non-empty sessionId is accepted too and merely
+// echoed (leniency kept for existing clients); registration only
+// matters for event generation.
+func (s *server) dispatch(cs *connState, sessionID, method string, raw json.RawMessage) (any, []event, *rpcError) {
 	switch method {
+	case "Browser.close":
+		// Acknowledged but not acted on: the server's lifetime belongs
+		// to the "gao cdp" process, and a client must not be able to
+		// shut it down (or recreate the tab) from the protocol.
+		return nil, nil, nil
+
+	case "Target.getBrowserContexts":
+		ids := []string{}
+		for id := range s.contexts {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		return map[string]any{"browserContextIds": ids}, nil, nil
+
+	case "Target.createBrowserContext":
+		id := randomID()
+		s.contexts[id] = struct{}{}
+		return map[string]any{"browserContextId": id}, nil, nil
+
+	case "Target.disposeBrowserContext":
+		var p struct {
+			BrowserContextID string `json:"browserContextId"`
+		}
+		if rerr := decodeParams(raw, &p); rerr != nil {
+			return nil, nil, rerr
+		}
+		delete(s.contexts, p.BrowserContextID)
+		return nil, nil, nil
+
+	case "Target.getTargetInfo":
+		var p struct {
+			TargetID string `json:"targetId"`
+		}
+		if rerr := decodeParams(raw, &p); rerr != nil {
+			return nil, nil, rerr
+		}
+		if p.TargetID != "" && p.TargetID != s.pageID {
+			return nil, nil, newRPCError(codeServerError, "No target with given id found")
+		}
+		return map[string]any{"targetInfo": s.targetInfo()}, nil, nil
+
+	case "Target.setDiscoverTargets":
+		var p struct {
+			Discover bool `json:"discover"`
+		}
+		if rerr := decodeParams(raw, &p); rerr != nil {
+			return nil, nil, rerr
+		}
+		cs.discover = p.Discover
+		var events []event
+		if p.Discover {
+			events = []event{{Method: "Target.targetCreated", Params: map[string]any{"targetInfo": s.targetInfo()}}}
+		}
+		return nil, events, nil
+
+	case "Target.attachToTarget":
+		var p struct {
+			TargetID string `json:"targetId"`
+			Flatten  bool   `json:"flatten"`
+		}
+		if rerr := decodeParams(raw, &p); rerr != nil {
+			return nil, nil, rerr
+		}
+		if p.TargetID != s.pageID {
+			return nil, nil, newRPCError(codeServerError, "No target with given id found")
+		}
+		if !p.Flatten {
+			// Legacy (non-flatten) sessions are not supported.
+			return nil, nil, nil
+		}
+		id, ev := s.attachSession(cs)
+		return map[string]any{"sessionId": id}, []event{ev}, nil
+
+	case "Target.detachFromTarget":
+		var p struct {
+			SessionID string `json:"sessionId"`
+		}
+		if rerr := decodeParams(raw, &p); rerr != nil {
+			return nil, nil, rerr
+		}
+		// Always succeeds, even for a session this connection never
+		// attached: unknown sessionIds are accepted everywhere (see
+		// above), so detaching one is a harmless no-op.
+		delete(cs.sessions, p.SessionID)
+		return nil, nil, nil
+
+	case "Target.setAutoAttach":
+		var p struct {
+			AutoAttach bool `json:"autoAttach"`
+			Flatten    bool `json:"flatten"`
+		}
+		if rerr := decodeParams(raw, &p); rerr != nil {
+			return nil, nil, rerr
+		}
+		var events []event
+		// Only the browser level attaches the page. On a page session,
+		// auto-attach concerns child targets (workers, frames), of which
+		// there are none; attaching the page to itself would make
+		// clients that repeat setAutoAttach per session loop forever.
+		if p.AutoAttach && p.Flatten && sessionID == "" && !cs.autoAttached {
+			_, ev := s.attachSession(cs)
+			events = []event{ev}
+			cs.autoAttached = true
+		}
+		cs.autoAttach = p.AutoAttach
+		if sessionID == "" {
+			cs.autoAttachFlatten = p.AutoAttach && p.Flatten
+		}
+		return nil, events, nil
+
+	case "Runtime.enable":
+		// Special-cased before the generic enable rule: the client
+		// needs the default execution context.
+		cs.runtimeEnabled = true
+		return nil, []event{s.defaultContextEvent()}, nil
+
+	case "Page.getFrameTree":
+		_, pageURL := s.pageState()
+		return map[string]any{"frameTree": map[string]any{"frame": s.frameObject(s.lastLoaderID, pageURL)}}, nil, nil
+
+	case "Page.createIsolatedWorld":
+		var p struct {
+			FrameID   string `json:"frameId"`
+			WorldName string `json:"worldName"`
+		}
+		if rerr := decodeParams(raw, &p); rerr != nil {
+			return nil, nil, rerr
+		}
+		s.currentDefaultContextID() // the default context gets its id first
+		id := s.allocContextID()
+		cs.rememberWorld(p.WorldName, id)
+		_, pageURL := s.pageState()
+		ev := event{Method: "Runtime.executionContextCreated", Params: map[string]any{"context": map[string]any{
+			"id":      id,
+			"origin":  originOf(pageURL),
+			"name":    p.WorldName,
+			"auxData": map[string]any{"isDefault": false, "type": "isolated", "frameId": p.FrameID},
+		}}}
+		return map[string]any{"executionContextId": id}, []event{ev}, nil
+
+	case "Runtime.runIfWaitingForDebugger":
+		return map[string]any{}, nil, nil
+
+	case "Page.addScriptToEvaluateOnNewDocument":
+		var p struct {
+			WorldName string `json:"worldName"`
+		}
+		if rerr := decodeParams(raw, &p); rerr != nil {
+			return nil, nil, rerr
+		}
+		if p.WorldName != "" {
+			cs.rememberWorld(p.WorldName, 0)
+		}
+		return map[string]any{"identifier": "asagao-1"}, nil, nil
+
+	case "Page.setLifecycleEventsEnabled", "Page.setBypassCSP", "Page.removeScriptToEvaluateOnNewDocument",
+		"Emulation.setDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled", "Emulation.setEmulatedMedia",
+		"Emulation.setFocusEmulationEnabled", "Emulation.setVisibleSize",
+		"Network.setCacheDisabled", "Network.setBypassServiceWorker", "Security.setIgnoreCertificateErrors",
+		"Target.setRemoteLocations", "Browser.setDownloadBehavior", "Log.clear", "Runtime.discardConsoleEntries":
+		// Benign setters: clients send them unconditionally while
+		// setting a page up, and the headless tab has nothing to switch.
+		return nil, nil, nil
+
+	case "Page.getLayoutMetrics":
+		layout := map[string]any{"pageX": 0, "pageY": 0, "clientWidth": 800, "clientHeight": 600, "scale": 1, "zoom": 1}
+		visual := map[string]any{"offsetX": 0, "offsetY": 0, "pageX": 0, "pageY": 0, "clientWidth": 800, "clientHeight": 600, "scale": 1, "zoom": 1}
+		content := map[string]any{"x": 0, "y": 0, "width": 800, "height": 600}
+		return map[string]any{
+			"layoutViewport": layout, "visualViewport": visual, "contentSize": content,
+			"cssLayoutViewport": layout, "cssVisualViewport": visual, "cssContentSize": content,
+		}, nil, nil
+
 	case "Browser.getVersion":
 		return map[string]any{
 			"protocolVersion": protocolVersion,
@@ -43,22 +223,47 @@ func (s *server) dispatch(method string, raw json.RawMessage) (any, []event, *rp
 
 	case "Target.createTarget":
 		var p struct {
-			URL string `json:"url"`
+			URL              string `json:"url"`
+			BrowserContextID string `json:"browserContextId"`
 		}
 		if rerr := decodeParams(raw, &p); rerr != nil {
 			return nil, nil, rerr
 		}
-		// No second tab is ever created: the one tab navigates.
+		ctxID := p.BrowserContextID
+		if ctxID == "" {
+			ctxID = s.browserContextID
+		} else if _, ok := s.contexts[ctxID]; !ok && ctxID != s.browserContextID {
+			return nil, nil, newRPCError(codeServerError, "Failed to find browser context with given id")
+		}
+		// No second tab is ever created: the one tab navigates. A
+		// connection that has no session on it yet is told about the
+		// "new" page before the response, as Chrome does with auto-attach
+		// (Playwright reads its page registry right after the response).
 		var events []event
+		attached := false
+		for _, t := range cs.sessions {
+			if t == s.pageID {
+				attached = true
+				break
+			}
+		}
+		if !attached {
+			if cs.autoAttachFlatten {
+				events = append(events, event{Method: "Target.targetCreated", Params: map[string]any{"targetInfo": s.targetInfoFor(ctxID)}, pre: true})
+				_, ev := s.attachSessionFor(cs, ctxID)
+				ev.pre = true
+				events = append(events, ev)
+			}
+		}
 		if p.URL != "" && p.URL != "about:blank" {
-			_, navErr, evs, rerr := s.navigate(p.URL, false)
+			_, navErr, evs, rerr := s.navigate(cs, sessionID, p.URL, false)
 			if rerr != nil {
 				return nil, nil, rerr
 			}
 			if navErr != nil {
 				return nil, nil, newRPCError(codeServerError, "%v", navErr)
 			}
-			events = evs
+			events = append(events, evs...)
 		}
 		return map[string]any{"targetId": s.pageID}, events, nil
 
@@ -95,7 +300,7 @@ func (s *server) dispatch(method string, raw json.RawMessage) (any, []event, *rp
 		if rerr := decodeParams(raw, &p); rerr != nil {
 			return nil, nil, rerr
 		}
-		loaderID, navErr, events, rerr := s.navigate(p.URL, false)
+		loaderID, navErr, events, rerr := s.navigate(cs, sessionID, p.URL, false)
 		if rerr != nil {
 			return nil, nil, rerr
 		}
@@ -106,7 +311,7 @@ func (s *server) dispatch(method string, raw json.RawMessage) (any, []event, *rp
 		return res, events, nil
 
 	case "Page.reload":
-		_, navErr, events, rerr := s.navigate("", true)
+		_, navErr, events, rerr := s.navigate(cs, sessionID, "", true)
 		if rerr != nil {
 			return nil, nil, rerr
 		}
@@ -133,13 +338,74 @@ func (s *server) dispatch(method string, raw json.RawMessage) (any, []event, *rp
 
 	case "Runtime.evaluate":
 		var p struct {
-			Expression string `json:"expression"`
+			Expression    string `json:"expression"`
+			ReturnByValue bool   `json:"returnByValue"`
+			AwaitPromise  bool   `json:"awaitPromise"`
 		}
 		if rerr := decodeParams(raw, &p); rerr != nil {
 			return nil, nil, rerr
 		}
-		res, rerr := s.evaluate(p.Expression)
+		res, rerr := s.bridgeEval(p.Expression, p.AwaitPromise, p.ReturnByValue)
 		return res, nil, rerr
+
+	case "Runtime.callFunctionOn":
+		var p struct {
+			FunctionDeclaration string `json:"functionDeclaration"`
+			ObjectID            string `json:"objectId"`
+			ReturnByValue       bool   `json:"returnByValue"`
+			AwaitPromise        bool   `json:"awaitPromise"`
+			Arguments           []struct {
+				Value               json.RawMessage `json:"value"`
+				UnserializableValue string          `json:"unserializableValue"`
+				ObjectID            string          `json:"objectId"`
+			} `json:"arguments"`
+		}
+		if rerr := decodeParams(raw, &p); rerr != nil {
+			return nil, nil, rerr
+		}
+		if p.FunctionDeclaration == "" {
+			return nil, nil, newRPCError(codeInvalidParams, "functionDeclaration is required")
+		}
+		var thisDesc any
+		if p.ObjectID != "" {
+			thisDesc = map[string]any{"objectId": p.ObjectID}
+		}
+		args := make([]map[string]any, 0, len(p.Arguments))
+		for _, a := range p.Arguments {
+			switch {
+			case a.UnserializableValue != "":
+				if !validUnserializable(a.UnserializableValue) {
+					return nil, nil, newRPCError(codeInvalidParams, "Invalid unserializableValue: %q", a.UnserializableValue)
+				}
+				args = append(args, map[string]any{"unserializableValue": a.UnserializableValue})
+			case a.ObjectID != "":
+				args = append(args, map[string]any{"objectId": a.ObjectID})
+			case len(a.Value) > 0:
+				var v any
+				if err := json.Unmarshal(a.Value, &v); err != nil {
+					return nil, nil, newRPCError(codeInvalidParams, "Invalid argument value: %v", err)
+				}
+				args = append(args, map[string]any{"value": v})
+			default:
+				// No value at all means undefined, not null.
+				args = append(args, map[string]any{})
+			}
+		}
+		res, rerr := s.bridgeCall(p.FunctionDeclaration, thisDesc, args, p.AwaitPromise, p.ReturnByValue)
+		return res, nil, rerr
+
+	case "Runtime.releaseObject":
+		var p struct {
+			ObjectID string `json:"objectId"`
+		}
+		if rerr := decodeParams(raw, &p); rerr != nil {
+			return nil, nil, rerr
+		}
+		s.releaseObject(p.ObjectID)
+		return nil, nil, nil
+
+	case "Runtime.releaseObjectGroup":
+		return nil, nil, nil
 
 	case "DOM.getDocument":
 		res, rerr := s.getDocument()
@@ -194,14 +460,25 @@ func (s *server) dispatch(method string, raw json.RawMessage) (any, []event, *rp
 }
 
 func (s *server) targetInfo() map[string]any {
+	return s.targetInfoFor("")
+}
+
+// targetInfoFor builds the TargetInfo of the page in the given browser
+// context ("" = the default context). Clients such as Playwright drop
+// targets that carry no browserContextId.
+func (s *server) targetInfoFor(browserContextID string) map[string]any {
+	if browserContextID == "" {
+		browserContextID = s.browserContextID
+	}
 	title, pageURL := s.pageState()
 	return map[string]any{
-		"targetId":        s.pageID,
-		"type":            "page",
-		"title":           title,
-		"url":             pageURL,
-		"attached":        true,
-		"canAccessOpener": false,
+		"targetId":         s.pageID,
+		"browserContextId": browserContextID,
+		"type":             "page",
+		"title":            title,
+		"url":              pageURL,
+		"attached":         true,
+		"canAccessOpener":  false,
 	}
 }
 
@@ -212,7 +489,7 @@ func (s *server) targetInfo() map[string]any {
 // the server's filesystem by navigating to file: URLs. A load error
 // is reported in-band (Page.navigate's errorText), as Chrome does for
 // network failures. Callers hold mu.
-func (s *server) navigate(rawURL string, reload bool) (loaderID string, navErr error, events []event, rerr *rpcError) {
+func (s *server) navigate(cs *connState, sessionID, rawURL string, reload bool) (loaderID string, navErr error, events []event, rerr *rpcError) {
 	d := s.getDriver()
 	if !reload {
 		if rawURL == "" {
@@ -223,6 +500,7 @@ func (s *server) navigate(rawURL string, reload bool) (loaderID string, navErr e
 		}
 	}
 	loaderID = randomID()
+	s.lastLoaderID = loaderID
 	if reload {
 		navErr = d.Refresh()
 	} else {
@@ -232,19 +510,113 @@ func (s *server) navigate(rawURL string, reload bool) (loaderID string, navErr e
 		return loaderID, navErr, nil, nil
 	}
 	cur := d.CurrentURL()
-	frame := map[string]any{
-		"id":             s.pageID,
-		"loaderId":       loaderID,
-		"url":            cur,
-		"securityOrigin": originOf(cur),
-		"mimeType":       "text/html",
+	lifecycle := func(name string) event {
+		return event{Method: "Page.lifecycleEvent", Params: map[string]any{
+			"frameId": s.pageID, "loaderId": loaderID, "name": name, "timestamp": timestamp(),
+		}}
 	}
 	events = []event{
-		{Method: "Page.frameNavigated", Params: map[string]any{"frame": frame, "type": "Navigation"}},
-		{Method: "Page.domContentEventFired", Params: map[string]any{"timestamp": timestamp()}},
-		{Method: "Page.loadEventFired", Params: map[string]any{"timestamp": timestamp()}},
+		{Method: "Page.frameStartedLoading", Params: map[string]any{"frameId": s.pageID}},
+		{Method: "Page.frameNavigated", Params: map[string]any{"frame": s.frameObject(loaderID, cur), "type": "Navigation"}},
+		lifecycle("init"),
 	}
+	// The execution context of the old document is gone and a new
+	// default one exists. Only clients that can have asked for it
+	// (a session request, or Runtime.enable on any session of this
+	// connection) get these events. Like Chrome, every document gets
+	// fresh context ids.
+	if sessionID != "" || cs.runtimeEnabled {
+		s.defaultID = s.allocContextID()
+		events = append(events, event{Method: "Runtime.executionContextsCleared", Params: map[string]any{}}, s.defaultContextEvent())
+		// Chrome recreates the isolated worlds (Puppeteer's utility
+		// world) for every new document; clients wait for them.
+		for i := range cs.worlds {
+			w := &cs.worlds[i]
+			if w.id == 0 {
+				continue
+			}
+			w.id = s.allocContextID()
+			events = append(events, event{Method: "Runtime.executionContextCreated", Params: map[string]any{"context": map[string]any{
+				"id":      w.id,
+				"origin":  originOf(cur),
+				"name":    w.name,
+				"auxData": map[string]any{"isDefault": false, "type": "isolated", "frameId": s.pageID},
+			}}})
+		}
+	}
+	events = append(events,
+		lifecycle("domContentLoaded"),
+		event{Method: "Page.domContentEventFired", Params: map[string]any{"timestamp": timestamp()}},
+		lifecycle("load"),
+		event{Method: "Page.loadEventFired", Params: map[string]any{"timestamp": timestamp()}},
+		lifecycle("networkAlmostIdle"),
+		lifecycle("networkIdle"),
+		event{Method: "Page.frameStoppedLoading", Params: map[string]any{"frameId": s.pageID}},
+	)
 	return loaderID, nil, events, nil
+}
+
+// frameObject is the CDP Frame of the page for the given loader and
+// URL (about:blank when empty). Callers hold mu.
+func (s *server) frameObject(loaderID, pageURL string) map[string]any {
+	if pageURL == "" {
+		pageURL = "about:blank"
+	}
+	return map[string]any{
+		"id":             s.pageID,
+		"loaderId":       loaderID,
+		"url":            pageURL,
+		"securityOrigin": originOf(pageURL),
+		"mimeType":       "text/html",
+	}
+}
+
+// defaultContextEvent announces the page's default execution context
+// (a fresh id after every navigation). Callers hold mu.
+func (s *server) defaultContextEvent() event {
+	id := s.currentDefaultContextID()
+	_, pageURL := s.pageState()
+	return event{Method: "Runtime.executionContextCreated", Params: map[string]any{"context": map[string]any{
+		"id":      id,
+		"origin":  originOf(pageURL),
+		"name":    "",
+		"auxData": map[string]any{"isDefault": true, "type": "default", "frameId": s.pageID},
+	}}}
+}
+
+// allocContextID hands out the next execution context id (1, 2, ...).
+// Callers hold mu.
+func (s *server) allocContextID() int {
+	s.contextSeq++
+	return s.contextSeq
+}
+
+// currentDefaultContextID returns the default context's id, allocating
+// it on first use. Callers hold mu.
+func (s *server) currentDefaultContextID() int {
+	if s.defaultID == 0 {
+		s.defaultID = s.allocContextID()
+	}
+	return s.defaultID
+}
+
+// attachSession registers a new flatten session for the page on cs and
+// returns its id with the Target.attachedToTarget event announcing it.
+// Callers hold mu.
+func (s *server) attachSession(cs *connState) (string, event) {
+	return s.attachSessionFor(cs, "")
+}
+
+// attachSessionFor is attachSession with the browser context the
+// announced targetInfo belongs to ("" = the default context).
+func (s *server) attachSessionFor(cs *connState, browserContextID string) (string, event) {
+	id := randomID()
+	cs.sessions[id] = s.pageID
+	return id, event{Method: "Target.attachedToTarget", Params: map[string]any{
+		"sessionId":          id,
+		"targetInfo":         s.targetInfoFor(browserContextID),
+		"waitingForDebugger": false,
+	}}
 }
 
 func originOf(rawURL string) string {
@@ -253,31 +625,6 @@ func originOf(rawURL string) string {
 		return ""
 	}
 	return u.Scheme + "://" + u.Host
-}
-
-// evaluate runs a Runtime.evaluate expression. The page API runs
-// source as a function body, so the expression is wrapped as
-// "return (<expr>)". When that does not parse (a statement such as
-// "var a = 1", or "throw ..."), the source is run unwrapped; the
-// retry happens only for a SyntaxError, which fails before anything
-// runs, so no side effect is ever executed twice. An unwrapped
-// statement yields undefined.
-func (s *server) evaluate(expr string) (any, *rpcError) {
-	d := s.getDriver()
-	if d.Tab().Session() == nil {
-		return nil, newRPCError(codeServerError, "Cannot evaluate: no page is loaded")
-	}
-	v, err := d.ExecuteScript("return (" + expr + "\n)")
-	if err != nil && strings.Contains(err.Error(), "SyntaxError") {
-		v, err = d.ExecuteScript(expr)
-	}
-	if err != nil {
-		if driver.ErrorName(err) == driver.JavascriptError {
-			return exceptionResult(err.Error()), nil
-		}
-		return nil, newRPCError(codeServerError, "%v", err)
-	}
-	return map[string]any{"result": remoteObject(v)}, nil
 }
 
 func exceptionResult(msg string) map[string]any {

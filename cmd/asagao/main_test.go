@@ -178,6 +178,7 @@ func TestRenderPipeline(t *testing.T) {
 		{"unknown -o", []string{"-o", "x.bin", "a.html"}, pipeHeadless, nil},
 		{"unknown format goes to rendercmd", []string{"-format", "gif", "a.html"}, pipeHeadless, nil},
 		{"-i headless keeps flags", []string{"-i", "a.html", "-nojs"}, pipeHeadless, []string{"-i", "a.html", "-nojs"}},
+		{"wait flags stay headless", []string{"-wait-selector", ".ready", "-wait-ms", "100", "-wait-script", "true", "-wait-timeout", "3s", "a.html"}, pipeHeadless, []string{"-wait-selector", ".ready", "-wait-ms", "100", "-wait-script", "true", "-wait-timeout", "3s", "a.html"}},
 		{"png paged", []string{"-format", "png", "-paged", "a.html"}, pipeHTML, []string{"-format", "png", "a.html"}},
 		{"svg paged by -o", []string{"-paged", "-o", "x.svg", "a.html"}, pipeHTML, []string{"-o", "x.svg", "a.html"}},
 		{"paged=false stays headless", []string{"-paged=false", "-format", "png", "a.html"}, pipeHeadless, nil},

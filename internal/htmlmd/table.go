@@ -115,7 +115,7 @@ func (c *converter) cellText(cell *dom.Node) string {
 	var rec func(n *dom.Node)
 	rec = func(n *dom.Node) {
 		if n.IsText() {
-			b.WriteString(escapeText(n.Text))
+			b.WriteString(escapeText(c.text(n)))
 			return
 		}
 		if n.IsComment() || c.excluded(n) {

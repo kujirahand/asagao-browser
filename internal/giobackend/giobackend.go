@@ -2114,6 +2114,19 @@ func localScript(baseDir string) func(src string) (string, bool) {
 	}
 }
 
+// ComputeStyles runs the cascade for p against the same screen media as
+// its layout, without laying the page out.
+func ComputeStyles(p *Parsed) (*css.Computed, error) {
+	sheets, err := css.ResolveSheets(p.Doc, p.BaseDir, p.BaseDir, false)
+	if err != nil {
+		return nil, err
+	}
+	pw, ph := p.Viewport().points()
+	return css.ComputeStylesOpts(p.Doc, sheets, nil, css.ComputeOptions{Scripting: p.Doc.ScriptingEnabled, Media: css.Media{
+		Type: "screen", Width: pw / 0.75, Height: ph / 0.75,
+	}}), nil
+}
+
 func layoutPage(doc *dom.Document, baseDir string, fonts *text.FontSet, continuous bool) ([]*layout.Page, *css.Computed, error) {
 	return layoutPageWithBoxes(doc, baseDir, fonts, continuous, Viewport{}, nil)
 }

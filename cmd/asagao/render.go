@@ -36,6 +36,7 @@ type renderPlan struct {
 var renderValueFlags = map[string]bool{
 	// rendercmd
 	"o": true, "i": true, "format": true, "timeout": true, "settle": true, "scale": true, "svg-text": true,
+	"wait-selector": true, "wait-ms": true, "wait-script": true, "wait-timeout": true,
 	// htmlcmd / mdcmd
 	"title": true, "author": true, "subject": true, "e": true, "page-size": true, "page-width": true, "page-height": true,
 	"margin": true, "margin-top": true, "margin-right": true, "margin-bottom": true, "margin-left": true,
