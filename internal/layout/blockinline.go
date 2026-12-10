@@ -93,6 +93,16 @@ func inlineBlockAtomic(n *dom.Node, st *css.Style, styles *css.Computed) bool {
 	return false
 }
 
+// inlineBlockMaskBox reports whether n is a display: inline-block
+// whose background color is painted through a mask image
+// (maskApplies). The inline run paints plain background colors
+// only, so such a box must take the atomic box path, whose block
+// background painting (finishBackground) handles masks
+// (Issue #670).
+func inlineBlockMaskBox(n *dom.Node, st *css.Style) bool {
+	return n != nil && st != nil && st.Display == "inline-block" && maskApplies(st)
+}
+
 // buttonFlows reports whether the <button> n has an in-flow block-level
 // child (a div, a flex or grid container, an inline-flex, a table, ...).
 // Such a button stays a form control, but controlBox sizes it from its

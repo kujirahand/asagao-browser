@@ -635,10 +635,60 @@ func (l *layouter) flexResolve(items []*flexItem, cw, colGap float64) {
 	}
 }
 
+// maxFlexMeasureMemo bounds layouter.flexMemo; once full, new results
+// are computed but no longer stored.
+const maxFlexMeasureMemo = 65536
+
+// flexMeasureKey identifies one flexMeasure result. The measured height
+// depends only on the item's node (or anonymous run), its style, its
+// resolved width and the containing width: the measurement always runs
+// inside scratch space (measureDepth >= 1 regardless of the caller), image
+// sizes are resolved write-once by loadImage, and flexLayout contains the
+// item's floats, so a result stays valid for the layouter's lifetime.
+type flexMeasureKey struct {
+	node   *dom.Node
+	st     *css.Style
+	w, cw  float64
+	runLen int // >0 only for an anonymous item, keyed by its first run node
+}
+
 // flexMeasure returns the item's margin-box height at its resolved width,
-// laying it out in scratch space as its own formatting context.
+// laying it out in scratch space as its own formatting context. Results
+// are memoized per layouter (Issue #658): nested flex containers measure
+// the same item at the same width over and over (288,948 calls for 279
+// distinct keys on a frozen GitHub page).
 func (l *layouter) flexMeasure(it *flexItem, cw float64) float64 {
 	loadprofile.Count("layout.flexMeasure")
+	key, ok := flexMeasureKeyOf(it, cw)
+	if !ok {
+		return l.flexMeasureRun(it, cw)
+	}
+	if h, hit := l.flexMemo[key]; hit {
+		loadprofile.Count("layout.flexMeasureHit")
+		return h
+	}
+	h := l.flexMeasureRun(it, cw)
+	// A result computed after l.err was set is a partial one: don't fix it.
+	if l.err == nil && len(l.flexMemo) < maxFlexMeasureMemo {
+		if l.flexMemo == nil {
+			l.flexMemo = make(map[flexMeasureKey]float64)
+		}
+		l.flexMemo[key] = h
+	}
+	return h
+}
+
+func flexMeasureKeyOf(it *flexItem, cw float64) (flexMeasureKey, bool) {
+	if it.node != nil {
+		return flexMeasureKey{node: it.node, st: it.st, w: it.w, cw: cw}, true
+	}
+	if len(it.run) > 0 {
+		return flexMeasureKey{node: it.run[0], st: it.st, w: it.w, cw: cw, runLen: len(it.run)}, true
+	}
+	return flexMeasureKey{}, false
+}
+
+func (l *layouter) flexMeasureRun(it *flexItem, cw float64) float64 {
 	var h float64
 	l.scratch(func() {
 		h = l.flexLayout(it, 0, 0, cw, nil)

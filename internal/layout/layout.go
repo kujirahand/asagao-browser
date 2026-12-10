@@ -120,10 +120,11 @@ type layouter struct {
 	fragSeen     map[*dom.Node]bool
 	fragLast     map[*dom.Node]fragEnd
 	units        []unit
-	noUnits      int                  // >0 while laying out table cell content
-	measureDepth int                  // >0 while measuring intrinsic sizes; contentWidths/inlineWidths must stay measurement-only, never size a box that is drawn as-is
-	cwMemo       map[cwKey]cwVal      // memo for contentWidths (Issue #658)
-	svgMemo      map[*dom.Node]string // memo for inlineSVGSource (Issue #658)
+	noUnits      int                        // >0 while laying out table cell content
+	measureDepth int                        // >0 while measuring intrinsic sizes; contentWidths/inlineWidths must stay measurement-only, never size a box that is drawn as-is
+	cwMemo       map[cwKey]cwVal            // memo for contentWidths (Issue #658)
+	svgMemo      map[*dom.Node]string       // memo for inlineSVGSource (Issue #658)
+	flexMemo     map[flexMeasureKey]float64 // memo for flexMeasure (Issue #658)
 	markers      []*marker
 	insideMarker *marker
 	// pendingID is the id of an empty inline element, waiting for the next
@@ -291,7 +292,7 @@ func isBareWhitespace(run []*dom.Node) bool {
 }
 
 // isWhitespaceRun reports whether a pending inline run contains nothing
-// but whitespace text (no <br>, no <img>, no visible characters).
+// but whitespace text and elements that do not paint their own backgrounds.
 func (l *layouter) isWhitespaceRun(run []*dom.Node) bool {
 	var check func(n *dom.Node) bool
 	check = func(n *dom.Node) bool {
@@ -303,6 +304,10 @@ func (l *layouter) isWhitespaceRun(run []*dom.Node) bool {
 			return true // draws no box
 		}
 		if n.Tag == "br" || n.Tag == "q" || n.Tag == "img" || n.Tag == "canvas" || n.Tag == "svg" || n.Tag == "input" || n.Tag == "select" || n.Tag == "textarea" || n.Tag == "button" || n.Tag == "progress" || n.Tag == "meter" {
+			return false
+		}
+		if st := l.styles.Style(n); st != nil &&
+			(st.BackgroundImage != "" || st.BackgroundGradient != nil || maskApplies(st)) {
 			return false
 		}
 		for _, c := range l.styles.LayoutChildren(n) {

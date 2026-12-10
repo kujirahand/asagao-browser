@@ -381,7 +381,7 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, bgGrad *css
 		// content is never shown.
 		return
 	}
-	if inlineBlockAtomic(n, st, l.styles) {
+	if inlineBlockAtomic(n, st, l.styles) || inlineBlockMaskBox(n, st) {
 		*out = append(*out, seg{kind: segBox, node: n, st: st, bg: bg, bgGrad: bgGrad, bgSt: bgSt, bgNode: bgNode, href: href, linkNode: linkNode, id: id, src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs})
 		return
 	}
