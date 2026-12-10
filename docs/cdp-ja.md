@@ -153,6 +153,9 @@ CDP の実装は、実際の Playwright および Puppeteer クライアント�
 必要な `playwright-core` と `puppeteer-core` の依存関係は
 `internal/cli/cdpcmd/testdata` 配下の lockfile で固定されています。
 
+フォーム E2E（`puppeteer_form_e2e.js`）では、Puppeteer からのフォーム送信
+（GET・POST・multipart）と `fetch` の PUT/DELETE も検証します。
+
 テストは次のコマンドで実行します。
 
 ```sh

@@ -153,6 +153,9 @@ use that same version (for example with `nvm use`). The required
 `playwright-core` and `puppeteer-core` dependencies are pinned by the lockfile
 under `internal/cli/cdpcmd/testdata`.
 
+A form E2E (`puppeteer_form_e2e.js`) also drives form submission (GET, POST,
+multipart) and `fetch` PUT/DELETE through Puppeteer.
+
 Run the tests with:
 
 ```sh
