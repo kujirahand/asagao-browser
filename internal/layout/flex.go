@@ -442,7 +442,7 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, x, y, cw float64) []*fl
 			continue
 		}
 		it.bm = l.boxMetrics(cs, cw)
-		mn, mx := l.contentWidthsB(c, cs, cw, true)
+		mn, mx := l.contentWidths(c, cs, cw)
 		it.minW = mn
 		it.maxW = mx
 		switch {
@@ -498,7 +498,7 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, x, y, cw float64) []*fl
 func (l *layouter) flexStaticPosition(c *dom.Node, cs, contSt *css.Style, x, y, cw float64) (float64, float64) {
 	it := &flexItem{node: c, st: cs, shrink: 1}
 	it.bm = l.boxMetrics(cs, cw)
-	_, mx := l.contentWidthsB(c, cs, cw, true)
+	_, mx := l.contentWidths(c, cs, cw)
 	it.basis = mx
 	if w, ok := l.cssWidth(cs, it.bm, cw); ok {
 		it.basis = w

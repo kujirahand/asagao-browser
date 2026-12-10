@@ -167,3 +167,35 @@ func TestContainerQueryWithoutContainerDoesNotApply(t *testing.T) {
 		t.Errorf("box without a container = %v, want 37.5", got)
 	}
 }
+
+// Stage 2b: a text-only inline-block with a container-type takes the
+// atomic box path (it would otherwise stay an ordinary inline and never
+// establish a container), so containment collapses its auto width to
+// its padding: 2 x 10px = 15pt, however long its text is.
+func TestContainerTextOnlyInlineBlockIsAtomicAndContained(t *testing.T) {
+	src := `<style>
+.c{display:inline-block;container-type:inline-size;padding:10px;background:#f00}
+</style>
+<p><span class="c">this is deliberately long text that must not widen the box</span></p>`
+	if got := cq2Width(t, src); !posNearEq(got, 15) {
+		t.Errorf("text-only inline-block container width = %v, want 15 (padding only)", got)
+	}
+}
+
+// Stage 2b: @container resolves against a text-only inline-block
+// container. The query enlarges the child's text inside the 200px
+// container (max-width: 300px matches) and leaves it at the default
+// size inside the 400px one, so the background fills differ.
+func TestContainerTextOnlyInlineBlockResolvesQuery(t *testing.T) {
+	src := `<style>
+.c{display:inline-block;container-type:inline-size}
+.b{background:#f00}
+@container (max-width:300px){.b{font-size:48px}}
+</style>
+<p><span class="c" style="width:%s"><span class="b">A</span></span></p>`
+	narrow := cq2Width(t, fmt.Sprintf(src, "200px"))
+	wide := cq2Width(t, fmt.Sprintf(src, "400px"))
+	if narrow <= wide*2 {
+		t.Errorf("query did not switch: narrow fill %v, wide fill %v", narrow, wide)
+	}
+}

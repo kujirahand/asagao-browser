@@ -665,7 +665,7 @@ func (l *layouter) buttonFlowBox(c *ctrlBox, n *dom.Node, st *css.Style, cw floa
 		kidW = max(0, w-c.extraW)
 	} else {
 		// A control box always measures as an atomic control box.
-		mn, mx := l.contentWidthsB(n, st, cw, true)
+		mn, mx := l.contentWidths(n, st, cw)
 		kidW = mx
 		if avail := cw - bm.m[css.Left] - bm.m[css.Right] - c.extraW; cw > 0 && kidW > avail {
 			kidW = max(mn, avail)
