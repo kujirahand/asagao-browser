@@ -2,7 +2,6 @@ package text
 
 import (
 	"os"
-	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -19,6 +18,19 @@ var genericFamilies = map[string]bool{
 	"system-ui": true, "ui-serif": true, "ui-sans-serif": true, "ui-monospace": true, "ui-rounded": true,
 }
 
+// resolveKey identifies one cached family-list resolution: the family
+// names joined with NUL (a byte CSS family names cannot contain), plus
+// the requested style.
+type resolveKey struct {
+	families string
+	bold     bool
+	italic   bool
+}
+
+// maxResolveCache bounds the FaceFor resolution cache; it is cleared
+// when full, like the Measure cache in face.go.
+const maxResolveCache = 1024
+
 // FontSet resolves CSS font-family lists to faces, falling back to the base slots.
 type FontSet struct {
 	Regular, Bold, Italic, BoldItalic *Face
@@ -34,9 +46,19 @@ type FontSet struct {
 
 	once  sync.Once
 	index map[string]*family // lower-cased family name -> faces on disk
+	famMu sync.Mutex         // guards the slots and candidates of index families
 
 	mu    sync.Mutex
 	faces map[string]map[int]*Face // loaded faces by file and face number
+
+	// resolve caches FaceFor results (family list + style -> face) for
+	// resolutions that do not consult a document's @font-face faces.
+	resolveMu sync.Mutex
+	resolve   map[resolveKey]*Face
+
+	// defaultFallback makes the configured generic "default" family the last
+	// resort before the base face when no requested family resolves.
+	defaultFallback bool
 
 	// OnUse, if set, is called once for each distinct (family, bold, italic, path)
 	// that FaceFor returns. family is the matched index family name, or ""
@@ -57,6 +79,12 @@ type FontSet struct {
 // SetGenericFamilies assigns installed font families to CSS generic families.
 // It must be called before the FontSet is used. Unavailable names are returned.
 func (s *FontSet) SetGenericFamilies(families map[string]string) []string {
+	// The generic mapping feeds resolution, so cached results computed
+	// under a previous mapping must not survive it.
+	s.resolveMu.Lock()
+	clear(s.resolve)
+	s.resolveMu.Unlock()
+
 	s.generic = make(map[string]string, len(families))
 	var missing []string
 	for generic, name := range families {
@@ -65,7 +93,7 @@ func (s *FontSet) SetGenericFamilies(families map[string]string) []string {
 			continue
 		}
 		fam := s.lookup(strings.ToLower(name))
-		if fam == nil || s.load(fam.path(false, false)) == nil {
+		if fam == nil || s.loadFamily(fam, false, false) == nil {
 			missing = append(missing, name)
 			continue
 		}
@@ -75,11 +103,23 @@ func (s *FontSet) SetGenericFamilies(families map[string]string) []string {
 	return missing
 }
 
+// SetDefaultFallback makes FaceFor fall back to the configured generic
+// "default" family, ahead of the base face, when none of the requested
+// families is installed or substituted. Like SetGenericFamilies, it must be
+// called before the FontSet is used.
+func (s *FontSet) SetDefaultFallback(on bool) {
+	// The flag feeds resolution, so cached results must not survive it.
+	s.resolveMu.Lock()
+	clear(s.resolve)
+	s.resolveMu.Unlock()
+	s.defaultFallback = on
+}
+
 // HasFamily reports whether name is indexed and its regular face loads.
 // It uses the same check as SetGenericFamilies.
 func (s *FontSet) HasFamily(name string) bool {
 	fam := s.lookup(strings.ToLower(strings.TrimSpace(name)))
-	return fam != nil && s.load(fam.path(false, false)) != nil
+	return fam != nil && s.loadFamily(fam, false, false) != nil
 }
 
 type useKey struct {
@@ -119,6 +159,11 @@ type faceRef struct {
 // family is the faces found for one family name.
 type family struct {
 	regular, bold, italic, boldItalic faceRef // zero value if absent
+
+	// cands are the faces the slots are chosen from (see choose). A face
+	// that turns out not to load is removed and the slots chosen again
+	// (loadFamily), since the index reads only names (scanFaces).
+	cands []faceInfo
 }
 
 // LoadFontSet builds a FontSet. If regularFile is set it is loaded as the
@@ -200,10 +245,10 @@ func (s *FontSet) baseItalics() {
 			return
 		}
 		if !s.explicitItalic {
-			s.Italic = s.load(fam.italic)
+			s.Italic = s.loadSlot(fam, func(f *family) faceRef { return f.italic })
 		}
 		if !s.explicitBoldItalic {
-			s.BoldItalic = s.load(fam.boldItalic)
+			s.BoldItalic = s.loadSlot(fam, func(f *family) faceRef { return f.boldItalic })
 		}
 	})
 }
@@ -329,14 +374,15 @@ func (s *FontSet) faceForGenericName(key string, bold bool) *Face {
 	if fam == nil {
 		return nil
 	}
-	return s.load(fam.path(bold, false))
+	return s.loadFamily(fam, bold, false)
 }
 
 // FaceFor returns the face for the first family in families that names an
 // installed font (case-insensitively), choosing its bold/italic face. The
 // generic name monospace resolves through monospace; other generic names
 // such as serif are skipped. If none match it returns the base face for
-// the requested style.
+// the requested style; with SetDefaultFallback enabled, the configured
+// default family is tried before the base face.
 func (s *FontSet) FaceFor(families []string, bold, italic bool) *Face {
 	return s.FaceForWith(families, bold, italic, nil)
 }
@@ -344,7 +390,37 @@ func (s *FontSet) FaceFor(families []string, bold, italic bool) *Face {
 // FaceForWith optionally resolves a requested family in the current
 // document before trying installed fonts. The callback, unlike FontSet,
 // is not shared by pages or documents.
+//
+// Resolutions without a document callback are cached by family list and
+// style (see resolveKey): layout resolves the same few lists for every
+// text run, and an uncached call repeats the lower-casing, the generic
+// checks and, for uninstalled families, the substitute pass. Results
+// obtained through a document callback are never cached, because they
+// belong to that document alone.
 func (s *FontSet) FaceForWith(families []string, bold, italic bool, documentFace func(string) *Face) *Face {
+	if documentFace != nil {
+		return s.faceForWith(families, bold, italic, documentFace)
+	}
+	key := resolveKey{families: strings.Join(families, "\x00"), bold: bold, italic: italic}
+	s.resolveMu.Lock()
+	f, ok := s.resolve[key]
+	s.resolveMu.Unlock()
+	if ok {
+		return f
+	}
+	f = s.faceForWith(families, bold, italic, nil)
+	s.resolveMu.Lock()
+	if s.resolve == nil {
+		s.resolve = make(map[resolveKey]*Face)
+	} else if len(s.resolve) >= maxResolveCache {
+		clear(s.resolve)
+	}
+	s.resolve[key] = f
+	s.resolveMu.Unlock()
+	return f
+}
+
+func (s *FontSet) faceForWith(families []string, bold, italic bool, documentFace func(string) *Face) *Face {
 	if len(families) == 0 && s.generic["default"] != "" {
 		documentFace = nil // a configured default names an installed font
 		families = []string{s.generic["default"]}
@@ -369,12 +445,76 @@ func (s *FontSet) FaceForWith(families []string, bold, italic bool, documentFace
 			continue
 		}
 		if fam := s.lookup(key); fam != nil {
-			if f := s.load(fam.path(bold, italic)); f != nil {
+			if f := s.loadFamily(fam, bold, italic); f != nil {
 				return s.report(key, bold, italic, f)
 			}
 		}
 	}
+	// Second pass: no requested family is installed, so try the substitutes
+	// of well-known Latin families. Reported under the requested name.
+	for _, name := range families {
+		// CSS parsing already unquotes family names, but direct callers may
+		// pass them quoted; strip surrounding quotes as well as whitespace.
+		key := strings.ToLower(strings.Trim(strings.TrimSpace(name), `"'`))
+		if key == "" || genericFamilies[key] {
+			continue
+		}
+		for _, cand := range familyAliases[key] {
+			if fam := s.lookup(cand); fam != nil {
+				if f := s.loadFamily(fam, bold, italic); f != nil {
+					return s.report(key, bold, italic, f)
+				}
+			}
+		}
+	}
+	if s.defaultFallback {
+		if name := s.generic["default"]; name != "" {
+			key := strings.ToLower(name)
+			if fam := s.lookup(key); fam != nil {
+				if f := s.loadFamily(fam, bold, italic); f != nil {
+					return s.report(key, bold, italic, f)
+				}
+			}
+		}
+	}
 	return s.report("", bold, italic, s.BaseFace(bold, italic))
+}
+
+var (
+	aliasSans  = []string{"liberation sans", "dejavu sans", "noto sans"}
+	aliasSerif = []string{"liberation serif", "dejavu serif", "noto serif"}
+	aliasMono1 = []string{"liberation mono", "dejavu sans mono", "noto sans mono"}
+	aliasMono2 = []string{"dejavu sans mono", "liberation mono", "noto sans mono"}
+)
+
+// familyAliases maps lower-cased names of well-known Latin font families to
+// substitute family index keys, in preference order. Substitutions apply only
+// when none of the requested families is installed (an installed family
+// anywhere in the list always wins). They mirror the substitution that
+// fontconfig and browsers perform on Linux, so that e.g. "Arial" or "Verdana"
+// lays out with metric-compatible Liberation Sans instead of the base face.
+// The first installed candidate wins. CJK family names are deliberately absent.
+var familyAliases = buildFamilyAliases()
+
+func buildFamilyAliases() map[string][]string {
+	m := map[string][]string{}
+	add := func(cands []string, names ...string) {
+		for _, n := range names {
+			m[n] = cands
+		}
+	}
+	add(aliasSans, "verdana", "geneva", "tahoma", "arial", "helvetica", "helvetica neue",
+		"arial narrow", "arimo", "segoe ui", "roboto", "open sans", "source sans 3",
+		"source sans pro", "source sans", "lato", "inter", "ubuntu", "fira sans",
+		"trebuchet ms", "lucida grande", "lucida sans unicode", "lucida sans", "calibri",
+		"candara", "corbel", "comic sans ms", "comic sans", "comic neue")
+	add(aliasSerif, "times new roman", "times", "georgia", "cambria", "charter",
+		"palatino linotype", "book antiqua", "constantia", "tinos", "gelasio")
+	add(aliasMono1, "courier new", "courier", "cousine")
+	add(aliasMono2, "source code pro", "menlo", "consolas", "monaco", "roboto mono",
+		"ubuntu mono", "fira code", "fira mono", "jetbrains mono", "hack", "sf mono",
+		"andale mono", "lucida console")
+	return m
 }
 
 type monoLocaleClass int
@@ -504,15 +644,15 @@ func (s *FontSet) monospace(bold, italic bool) *Face {
 	}
 	s.once.Do(s.buildIndex)
 
-	loadFamily := func(fam *family) *Face {
+	fromFamily := func(fam *family) *Face {
 		if fam == nil {
 			return nil
 		}
-		return s.load(fam.path(bold, italic))
+		return s.loadFamily(fam, bold, italic)
 	}
 
 	for _, name := range preferredMonoNames(runtime.GOOS, detectMonoLocaleClass()) {
-		if f := loadFamily(s.index[name]); f != nil {
+		if f := fromFamily(s.index[name]); f != nil {
 			s.mono[w], s.monoDone[w] = f, true
 			return f
 		}
@@ -538,7 +678,7 @@ func (s *FontSet) monospace(bold, italic bool) *Face {
 	})
 	var faces []*Face
 	for _, k := range names {
-		if f := loadFamily(s.index[k]); f != nil {
+		if f := fromFamily(s.index[k]); f != nil {
 			faces = append(faces, f)
 		}
 	}
@@ -584,82 +724,134 @@ func (s *FontSet) load(ref faceRef) *Face {
 	return faces[ref.idx]
 }
 
-// buildIndex scans the font directories and records the family name and
-// boldness of every face of every font file; each face of a collection is
-// indexed under its own family name. Within a family and weight, the most plain
-// face wins: an upright face beats an oblique/italic one, and a face whose
-// subfamily is exactly the weight ("regular"/"book", resp. "bold") beats
-// other weights that share the slot (e.g. a Black face is not bold-flagged
-// but must not become the family's regular face).
+// buildIndex loads the family index from the disk cache when possible
+// (see fontindex_cache.go), and otherwise scans the font directories and
+// records the family name and boldness of every face of every font file;
+// each face of a collection is indexed under its own family name. Only
+// the names are read (scanFaces), so building the index does not load
+// the fonts themselves (Issue #635); a face is loaded when it is first
+// used (loadFamily). See family.choose for how a family's slots are
+// filled.
 func (s *FontSet) buildIndex() {
 	s.index = map[string]*family{}
 	dirs := s.dirs
 	if len(dirs) == 0 {
 		dirs = DefaultFontDirs()
 	}
-	seen := map[string]bool{}
-	regScore := map[string]int{}
-	boldScore := map[string]int{}
-	italicScore := map[string]int{}
-	boldItalicScore := map[string]int{}
-	for _, d := range dirs {
-		for _, p := range listFontFiles(d) {
-			if abs, err := filepath.Abs(p); err == nil {
-				p = abs
-			}
-			if seen[p] {
-				continue
-			}
-			seen[p] = true
-			faces, err := loadAllFaces(p)
-			if err != nil {
-				continue
-			}
-			for _, f := range faces {
-				if f.family == "" {
-					continue
-				}
-				s.indexFace(f, regScore, boldScore, italicScore, boldItalicScore)
-			}
+	files, fingerprint := scanFontFiles(dirs)
+	if fontIndexCacheEnabled {
+		if idx, ok := loadFontIndexCache(fingerprint, files); ok {
+			s.index = idx
+			return
 		}
 	}
-	// A family whose files are all italic/oblique would otherwise resolve
-	// to nothing for plain text; keep them as its regular/bold candidates.
+	for _, p := range files {
+		faces, err := scanFaces(p)
+		if err != nil {
+			continue
+		}
+		for _, f := range faces {
+			if f.family == "" {
+				continue
+			}
+			key := strings.ToLower(f.family)
+			fam := s.index[key]
+			if fam == nil {
+				fam = &family{}
+				s.index[key] = fam
+			}
+			fam.cands = append(fam.cands, f)
+		}
+	}
 	for _, fam := range s.index {
-		if fam.regular.path == "" && fam.bold.path == "" {
-			fam.regular, fam.bold = fam.italic, fam.boldItalic
+		fam.choose()
+	}
+	if fontIndexCacheEnabled {
+		saveFontIndexCache(fingerprint, s.index)
+	}
+}
+
+// loadFamily returns fam's face for the style, or nil if the family has no
+// face that loads. The index reads only names, so a chosen face may still
+// fail to load (an outline or cmap that sfnt rejects); it is then dropped
+// from the candidates and the family's slots are chosen again.
+func (s *FontSet) loadFamily(fam *family, bold, italic bool) *Face {
+	return s.loadSlot(fam, func(f *family) faceRef { return f.path(bold, italic) })
+}
+
+// loadSlot is loadFamily for the face that slot selects from fam.
+func (s *FontSet) loadSlot(fam *family, slot func(*family) faceRef) *Face {
+	for {
+		s.famMu.Lock()
+		ref := slot(fam)
+		s.famMu.Unlock()
+		if ref.path == "" {
+			return nil
+		}
+		if f := s.load(ref); f != nil {
+			return f
+		}
+		s.famMu.Lock()
+		dropped := fam.drop(ref)
+		s.famMu.Unlock()
+		if !dropped {
+			// Another caller may already have dropped ref and chosen a
+			// different face for the slot; retry with that face instead
+			// of reporting the family as missing.
+			s.famMu.Lock()
+			cur := slot(fam)
+			s.famMu.Unlock()
+			if cur.path == "" || cur == ref {
+				return nil
+			}
 		}
 	}
 }
 
-// indexFace records f in the slot of its family that it fits best.
-func (s *FontSet) indexFace(f *Face, regScore, boldScore, italicScore, boldItalicScore map[string]int) {
-	key := strings.ToLower(f.family)
-	fam := s.index[key]
-	if fam == nil {
-		fam = &family{}
-		s.index[key] = fam
-	}
-	ref := faceRef{f.path, f.index}
-	isItalic := strings.Contains(f.subfamily, "italic") || strings.Contains(f.subfamily, "oblique")
-	if isItalic {
-		if f.bold {
-			if sc := styleScore(f, "bold"); fam.boldItalic.path == "" || sc < boldItalicScore[key] {
-				fam.boldItalic, boldItalicScore[key] = ref, sc
-			}
-		} else {
-			if sc := styleScore(f, "regular"); fam.italic.path == "" || sc < italicScore[key] {
-				fam.italic, italicScore[key] = ref, sc
-			}
+// drop removes the candidate at ref and chooses the slots again. It
+// reports false if ref was not a candidate (nothing changed).
+func (fam *family) drop(ref faceRef) bool {
+	for i, c := range fam.cands {
+		if c.path == ref.path && c.index == ref.idx {
+			fam.cands = append(fam.cands[:i:i], fam.cands[i+1:]...)
+			fam.choose()
+			return true
 		}
-		return
 	}
-	if f.bold {
-		if sc := styleScore(f, "bold"); fam.bold.path == "" || sc < boldScore[key] {
-			fam.bold, boldScore[key] = ref, sc
+	return false
+}
+
+// choose fills the family's slots from its candidates. Within a weight the
+// most plain face wins: an upright face beats an oblique/italic one, and a
+// face whose subfamily is exactly the weight ("regular"/"book", resp.
+// "bold") beats other weights that share the slot (e.g. a Black face is not
+// bold-flagged but must not become the family's regular face). Among equal
+// scores the first candidate in scan order wins.
+func (fam *family) choose() {
+	fam.regular, fam.bold, fam.italic, fam.boldItalic = faceRef{}, faceRef{}, faceRef{}, faceRef{}
+	var regScore, boldScore, italicScore, boldItalicScore int
+	pick := func(slot *faceRef, best *int, f faceInfo, weight string) {
+		if sc := styleScore(f.subfamily, weight); slot.path == "" || sc < *best {
+			*slot, *best = faceRef{f.path, f.index}, sc
 		}
-	} else if sc := styleScore(f, "regular"); fam.regular.path == "" || sc < regScore[key] {
-		fam.regular, regScore[key] = ref, sc
+	}
+	for _, f := range fam.cands {
+		isItalic := strings.Contains(f.subfamily, "italic") || strings.Contains(f.subfamily, "oblique")
+		switch {
+		case isItalic && f.bold:
+			pick(&fam.boldItalic, &boldItalicScore, f, "bold")
+		case isItalic:
+			pick(&fam.italic, &italicScore, f, "regular")
+		case f.bold:
+			pick(&fam.bold, &boldScore, f, "bold")
+		default:
+			pick(&fam.regular, &regScore, f, "regular")
+		}
+	}
+	// A family whose files are all italic/oblique would otherwise resolve
+	// to nothing for plain text; keep them as its regular/bold candidates.
+	if fam.regular.path == "" && fam.bold.path == "" {
+		fam.regular, fam.bold = fam.italic, fam.boldItalic
 	}
 }
 
@@ -668,9 +860,8 @@ func (s *FontSet) indexFace(f *Face, regScore, boldScore, italicScore, boldItali
 // weights are ordered by their distance from the slot's weight so that,
 // when a family has no exact face, a Medium or Light is picked rather
 // than whichever of e.g. Medium and Black happens to be scanned first.
-func styleScore(f *Face, weight string) int {
+func styleScore(sub, weight string) int {
 	sc := 0
-	sub := f.subfamily
 	if strings.Contains(sub, "oblique") || strings.Contains(sub, "italic") {
 		sc += 4
 	}

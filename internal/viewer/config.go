@@ -60,6 +60,34 @@ func readLocaleLanguage(path string) (string, error) {
 	return config.Locale.Language, nil
 }
 
+// readFallbackFontDownload reads [fallback-fonts] download from
+// config.toml: "auto" (default, also for a missing file/key) or "off".
+func readFallbackFontDownload(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return "auto", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var config struct {
+		FallbackFonts struct {
+			Download string `toml:"download"`
+		} `toml:"fallback-fonts"`
+	}
+	if _, err := toml.Decode(string(data), &config); err != nil {
+		return "", err
+	}
+	switch mode := config.FallbackFonts.Download; mode {
+	case "":
+		return "auto", nil
+	case "auto", "off":
+		return mode, nil
+	default:
+		return "", fmt.Errorf("[fallback-fonts] download must be \"auto\" or \"off\", got %q", mode)
+	}
+}
+
 // defaultFontConfigPath returns the per-OS personal data folder for the
 // browser: %APPDATA%\asagao-browser\config.toml on Windows (os.UserConfigDir),
 // and ~/.config/asagao-browser/config.toml on macOS and Linux.

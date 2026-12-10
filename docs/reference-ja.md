@@ -141,7 +141,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 - `%` の項を含む `calc()` は、百分率が不定になる場所では百分率と同じ扱いです。通常フローの `height` では親の高さが不定のとき無視され（確定していれば解決され）、`%` に依存する `flex-basis` はコンテナの高さが確定しているときだけ解決されます。一方、位置指定ボックス（`absolute` / `fixed`）では、パーセントの `height`（`calc()` 内のパーセントを含む）は包含ブロックの高さに対して解決されます。
 - 不正な式は、他の不正な値と同様に宣言全体が無効になります。
 - `@page` と HTML 属性では `calc()` を受け付けません（メディアクエリでは使えます。上記「メディアクエリ」を参照）。
-- `min()`、`max()`、`clamp()` は `calc()` の中では受け付けません。単独では使えます（下記を参照）。
+- `min()`、`max()`、`clamp()` は `calc()` の中の因子としても受け付けます。互いに入れ子にもできます（下記を参照）。その項は式の残りと同じフォントサイズ、ビューポート、百分率の基準で解決されます。
 - ビューポート単位、`ch`、`ex`、`pc` は `calc()` の中で使えます（6 章「長さ」を参照）。
 
 ## `min()`・`max()`・`clamp()`・`attr()`・`env()`
@@ -169,7 +169,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | `iframe` | ブロックレベルの埋め込み文書 | 下の「インラインフレーム」を参照。 |
 | `head`, `style`, `script`, `title`, `meta`, `link`, `noscript`, `template`, `object`, `embed` | 非表示（`display: none`） | 子要素を含めて一切描画されません。 |
 | `hidden` 属性のある任意の要素 | 非表示（`display: none`） | 作者 CSS で `display` を上書きできます。 |
-| `dialog` | `open` なしのときは非表示（`display: none`）、`open` ありのときはブロック | 作者 CSS の `display` で上書きできます。 |
+| `dialog` | `open` なしのときは非表示（`display: none`）、`open` ありのときはブロック。`showModal()` で開くと `fixed` で配置されてビューポートの中央に置かれ、背後に `::backdrop` が描かれます | 作者 CSS で `display` と、モーダル dialog の position・インセットを上書きできます。 |
 
 ### フレーム
 
@@ -235,7 +235,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | `caption` | — | 表の上に描画します。 |
 | `colgroup`, `col` | — | 列幅は有効です。`width` 属性と CSS の `width` が `span` とともに列幅の決定に使われます（セル側のより広い指定が優先）。幅以外の列単位のスタイルは適用されません。 |
 
-`table`・行グループ・`tr` の直下に置かれたテキストや、行以外の要素は描画されません。
+表や行グループの直下に置かれた `table-cell` 要素は匿名行で包まれて描画されます。`table`・行グループ・`tr` の直下に置かれたテキストや、行・セル以外の要素は描画されません。
 
 ### 画像
 
@@ -251,7 +251,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 
 ## 3. 対応属性
 
-実装が読む属性は次のものだけです。それ以外の属性（`alt`、`align`、`bgcolor`、`border`、`cellpadding`、`cellspacing`、`start` など）は効果がありません。属性名は大文字小文字を区別しません。
+実装が読む属性は次のものだけです。それ以外の属性（`alt`、`align`、`border`、`cellpadding`、`cellspacing`、`start` など）は効果がありません。属性名は大文字小文字を区別しません。
 
 | 属性 | 対象要素 | 効果 |
 |---|---|---|
@@ -263,6 +263,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | `srcdoc` | `iframe` | 埋め込む文書の HTML ソース。`src` より優先されます。 |
 | `rows`、`cols` | `frameset` | カンマ区切りのトラックの大きさ（px、割合、相対長 `*` / `2*`）。`px` と `%` のトラックが領域を超える場合は、比例して縮んで領域に収まります。 |
 | `src` | `img` | 画像ファイルのパス、または `data:` URI。相対パスは `BaseDir` を基準に解決され、`AllowExternalFiles` を指定しない限り `BaseDir` の内側に限られます。`//` や `\\` で始まるパスは読み込まれません。1 つの PDF に含まれるデコード後の画像は合計 1 億ピクセルまでで、予算を超える画像はスキップされます。`data:` URI は base64 形式（`data:image/png;base64,...`）とパーセントエンコード形式（`data:image/gif,...`）に対応し、メディアタイプを指定する場合は `image/*` でなければなりません。デコードできるのは PNG・JPEG・GIF で、SVG は width/height/viewBox から決まる固有サイズでラスタライズされます。`http(s)://` の URL（`://` を含むもの）は読み込まれません。 |
+| `bgcolor` | `body`、`table`、`thead`、`tbody`、`tfoot`、`tr`、`td`、`th` | CSS の色として解釈されます（色名、`#ff6600`、または `#` なしの3桁／6桁16進値）。最も優先順位の低い `background-color` として扱われ、CSS の `background-color` があればそちらが優先されます。不正な値は無視されます。`col` / `colgroup` には適用されません。 |
 | `width` | すべての要素（意味があるのは `img`、`iframe`、`table`、`td`、`th`、ブロック要素） | CSS の長さとして解釈され、単位なしの数値は px。最も優先順位の低い `width` として扱われ、CSS の `width` があればそちらが優先されます。負の値や不正な値は無視されます。 |
 | `height` | `iframe`、`img` | 単位なしの px 数値のみ（% は無視）。最も優先順位の低い `height` として扱われ、CSS の `height` があればそちらが優先されます。`img` では「画像」を参照。 |
 | `rowspan` | `td`, `th` | 結合する行数。1 以下や数値でない値は 1。上限は 1000 で、行グループの残り行数に制限されます。 |
@@ -281,11 +282,12 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | 要素 + ID、クラス + ID | `div#main`, `.a#b`, `div.note#main` |
 | 子孫（空白） | `.total td`, `div p span` |
 | セレクタリスト（カンマ） | `h1, h2, .title` |
+| 識別子内の CSS エスケープ（クラス、ID、タグ、属性名、属性値。引用符付きの値でもエスケープを解除する）: バックスラッシュと 1 文字、または 1〜6 桁の 16 進数（直後に空白 1 つを終端として付けられる） | `.w-1\/2`, `.lg\:relative`, `.\31 23`, `#\31 23`, `[data-x=a\:b]` |
 | 属性セレクタ: 存在、`=`、`~=`、`\|=`、`^=`、`$=`、`*=`（任意の `i` / `s` フラグ付き） | `[type]`, `[type=text]`, `[title~="a b"]`, `[lang\|=en]`, `[href$=".pdf" i]` |
 | 子・隣接兄弟・一般兄弟コンビネータ | `ul > li`, `h1 + p`, `h1 ~ p` |
 | スコープ擬似クラス | `:scope` は DOM 検索の起点要素に、スタイルシートでは文書のルート要素に一致します。 |
 | 構造擬似クラス | `:root`, `:first-child`, `:last-child`, `:only-child`, `:nth-child()`, `:nth-last-child()`, `:nth-of-type()`, `:nth-last-of-type()`, `:first-of-type`, `:last-of-type`, `:only-of-type`, `:empty`, `:defined`（通常の要素は常に一致し、カスタム要素＝ハイフンを含むタグ名は `customElements.define()` で登録済みのときだけ一致する。カスタマイズド組み込み要素や予約名は考慮しない近似） |
-| フォーム状態の擬似クラス | `:checked`（チェック済みの `checkbox` / `radio` の input、または選択済みの `option`。利用者やスクリプトが変更した状態は `checked` / `selected` 属性より優先されます） |
+| フォーム状態の擬似クラス | `:checked`（チェック済みの `checkbox` / `radio` の input、または選択済みの `option`。利用者やスクリプトが変更した状態は `checked` / `selected` 属性より優先されます）、`:enabled` と `:disabled`（`button`, `input`, `select`, `textarea`, `optgroup`, `option`, `fieldset` に対する HTML の "actually disabled" の規則: 自身の `disabled` 属性、disabled な `optgroup` や `select` の中の `option`、disabled な `fieldset` の子孫。ただしその fieldset の最初の `legend` 要素子の内側は除く。判定は要素の種類だけで決まり、`input` の `type` では区別しません） |
 | 否定 | `:not(.a)`, `:not(.a, #b)`（複合セレクタのみ） |
 | いずれかに一致 | `:is(.a, .b)`, `:where(.a, .b)`: 引数はセレクタリストで、各引数は結合子を含む複合セレクタでもよい（`:is(div > p, section p)`）。寛容なリストで、解釈できない引数は捨てられ、残りで照合します（すべて解釈できないときだけ無効） |
 | 関係セレクタ | `:has(b)`, `:has(> img)`, `:has(+ p)`, `:has(~ p)`, `:has(> p > b, em)`: 相対セレクタで、それぞれ任意の結合子（`>`, `+`, `~`。なければ子孫）で始まる。`:is()` と同じく寛容なリストで、解釈できない引数は捨てられます。`:has()` の内側に入れ子になった `:has()`（深さによらない）は無効で、その分岐は捨てられます |
@@ -293,13 +295,14 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 
 | 対応しないもの | 例 |
 |---|---|
-| 動的擬似クラス（解釈はするが一致しない） | `:hover`, `:focus`, `:active`, `:visited`。セレクタ単体としては無効ですが、`:not()` の引数では、利用者操作の状態（`:hover`、`:focus`、`:focus-within`、`:focus-visible`、`:active`、`:visited`、`:target` など）は決して一致せず何も除外しないため、`.x:not(:focus)` はすべての `.x` に一致します |
-| その他の擬似クラス（一致しない） | `:link`, `:checked`, `:disabled`, `:target`, `:lang()`, `:host` など |
-| その他の擬似要素（解釈はするが描画しない） | `::placeholder`, `::backdrop`, `::marker` |
+| リンク擬似クラス | `:any-link`, `:link`（`href` を持つ `a` または `area` 要素。訪問履歴は持たないため、すべてのリンクが未訪問扱いです） |
+| 動的擬似クラス（セレクタとして有効。文書の状態があるときだけ一致） | `:hover`, `:active`, `:visited`, `:focus`, `:focus-visible`, `:focus-within`, `:target`, `:target-within`, `:autofill`, `:user-valid`, `:user-invalid`, `:popover-open`, `:modal`, `:fullscreen`。スタイルシートにはこの状態がないため、カスケードでは一致せず、`:not()` の中では何も除外しません（`.x:not(:focus)` はすべての `.x` に一致）。スクリプトのクエリ（`querySelector`、`querySelectorAll`、`matches`、`closest`）では、`:target` / `:target-within` は URL のフラグメント（その `id` を持つ最初の要素、なければ最初の `<a name>`）に、`:focus` / `:focus-visible` / `:focus-within` はスクリプトのフォーカス（`document.activeElement`）に従います。それ以外は一致しません |
+| その他の擬似クラス（セレクタが無効になる） | `:lang()`, `:host` など |
+| その他の擬似要素（解釈はするが描画しない） | `::placeholder`, `::marker` |
 
 未対応の構文を使うセレクタ、空の断片（`#`、`div#`、`a..b`）を含むセレクタ、不正な形（閉じていない `[`、先頭や末尾の結合子）のセレクタは**無効**となり、どの要素にもマッチしません。無効なセレクタはエラーにならず、カンマ区切りの他のセレクタやルールの残りは有効なままです。スタイルシートと `querySelector` は同じセレクタエンジンを使います（`querySelector` は擬似要素を拒否します）。
 
-GUI ビューアは `::selection` の `color` と `background-color` に対応します。
+GUI ビューアは `::selection` の `color` と `background-color` に対応します。`::backdrop` は `showModal()` で開いた dialog に対して描画され、`background` / `background-color` に対応します（既定は `rgba(0, 0, 0, 0.1)`）。それ以外のプロパティは無視します。
 `user-select: none` を指定すると、その要素と子孫のテキストが選択範囲から除外されます。
 子孫に `user-select: text` を指定すると、そのテキストを選択できます。
 
@@ -349,7 +352,7 @@ nth 系の擬似クラスは要素を 1 から数え、テキストとコメン�
 | `em` | その要素自身の `font-size`。`font-size` プロパティでは親の `font-size` |
 | `rem` | ルートのフォントサイズ（16px = 12pt） |
 | `pc` | パイカ、12pt |
-| `ch`, `ex` | 要素の `font-size` の半分（0.5em）で近似します。フォントの「0」の幅や x 高さは読みません |
+| `ch`, `ex` | `ch` は要素のフォントの「0」の字形の前進幅をフォントから読みます（字形が使えない場合は 0.5em に代替）。`ex` は要素の `font-size` の半分（0.5em）で近似します。フォントの x 高さは読みません。`font-size` と `line-height` はレイアウト前に解決されフォントを参照できないため、この2プロパティの `ch` も 0.5em 近似になります |
 | `vw`, `vh`, `vmin`, `vmax` | ビューポートの幅、高さ、短辺、長辺の 1%。ビューポートはメディア環境（「メディアクエリ」を参照）で、PDF・PNG 出力ではページの内容ボックス、GUI ビューアではウィンドウのページ領域です。メディア環境を渡さないライブラリ呼び出しは既定値（余白なしの A4）を使います。スモール・ダイナミック・ラージ版（`svw`、`dvh`、`lvmin` など）は通常のものと同じです。 |
 | `cqw`, `cqh`, `cqmin`, `cqmax` | コンテナクエリ単位は `vw`、`vh`、`vmin`、`vmax` に代替されます（`@container` と同様に実際のコンテナはありません） |
 | `%` | プロパティごとに基準が異なる。`width`・`margin`・`padding`・罫線の太さは包含ブロックの幅、`font-size` は親の `font-size`、`line-height` はフォントサイズ、`border-radius` はボックスの幅（X）・高さ（Y） |
@@ -382,7 +385,7 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 
 アルファは色を受け付けるすべての箇所（`color`、`background-color`、`border-color`、および色を取るショートハンド）で有効です。PDF と PNG のどちらでも、すでに描かれたものの上に合成されます。不透明な色は、アルファを書かなかった色と同じ方法で描かれます。
 
-未対応: 色の値としての `transparent`（`transparent` は引き続き `background-color` をクリアします）。文字色の既定は黒（`color` の初期値）です。
+`transparent` は色の値で、`rgba(0, 0, 0, 0)` と同じです（そのため `border: 1px solid transparent` は何も描きません）。`background-color` では従来どおり色をクリアします。グラデーションのストップの色としては引き続き拒否されます（`background-image` を参照）。文字色の既定は黒（`color` の初期値）です。
 
 ## 7. 対応 CSS プロパティ
 
@@ -390,14 +393,15 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 
 | プロパティ | 値 | 備考 |
 |---|---|---|
-| `display` | 任意のキーワード | レイアウトが認識するのは `none`、`block`、`list-item`、`table`、`table-row-group`、`table-row`、`table-cell`、`table-caption`、`grid`、`flex`、`inline-flex`（ブロックレベルの flex コンテナとしてレイアウト。エンジンには atomic なインラインボックスがありません）。それ以外の値（`inline`、`inline-block` など）はすべてインライン扱い。`display: inline`（未知の要素や `<react-app>` のようなカスタム要素の既定値）、`display: contents`、`display: inline-block` のいずれかの要素で、フロー内の内容にブロックレベルのボックスを含むものは、ブロックコンテナとしてレイアウトされ、そのブロックは自分のボックスを保ちます（CSS 2.2 §9.2.1.1「インラインボックス内のブロックレベルボックス」の近似。インライン要素自身の装飾はブロックとして扱われます）。既知の `display` の値だけを受け付けます。未知の値は宣言ごと捨てられ、先にある有効な宣言がそのまま残ります（CSS と同じ）。ベンダーエイリアスの `-webkit-flex`、`-webkit-inline-flex`、`-ms-flexbox`、`-ms-inline-flexbox` は `flex` / `inline-flex` として読むため、`display: flex; display: -webkit-flex` でも flex コンテナのままです。 |
-| `grid-template`, `grid-template-areas`, `grid-area` | 引用符で囲まれた長方形の領域と明示列、およびアイテム上の単一の領域名 | 名前で配置し、複数の行や列にまたがる領域を扱います。列には単純な長さ、`auto`、`min-content`、`max-content`、`1fr`、`minmax(0, auto)`、`minmax(0, max-content)`、`minmax(<length>, 1fr)` を指定できます。列は `grid-template-columns` でも指定できます。行の高さは内容に合わせます。 |
-| `grid-template-columns` | `none`、`1fr`、`repeat(auto-fill, minmax(<length>, 1fr))`、`repeat(auto-fit, minmax(<length>, 1fr))`、または明示的なトラックの並び | 等幅の列に文書順で配置し、行の高さは内容に合わせます。`auto-fit` は空の列を折りたたみます。最小幅には非負の単純な長さまたはパーセントを指定できます。明示的なトラックの並び（`grid-template` に挙げた種類のトラックを 32 個まで）では列ごとに幅を決め、名前付き領域を持たないアイテムは空いているセルに文書順で配置します。トラックの並びには `repeat(<数>, <トラックの並び>)`（正の整数の回数、パース時に展開。`repeat()` の入れ子は無効）も使えます。 |
+| `display` | 任意のキーワード | レイアウトが認識するのは `none`、`block`、`list-item`、`table`、`table-row-group`、`table-row`、`table-cell`、`table-caption`、`grid`、`flex`、`inline-flex`（`inline-flex` は原子インラインボックスとして通常フローに参加する flex コンテナで、内部は flex レイアウトのまま。それ以外はブロックレベルのボックスとしてレイアウト）。それ以外の値（`inline`、`inline-block` など）はすべてインライン扱い。ブロックレベルの子を持つ `inline-block` は原子インラインボックスとしてレイアウトされ、そのようなボックスは行に沿って横に並びます。背景色をマスク画像で切り抜いて描く `inline-block`（`mask-image` の行を参照）も原子ボックスの経路を取り、要素が空でもマスクが描かれます。`display: inline`（未知の要素や `<react-app>` のようなカスタム要素の既定値）、`display: contents` のいずれかの要素で、フロー内の内容にブロックレベルのボックスを含むものは、ブロックコンテナとしてレイアウトされ、そのブロックは自分のボックスを保ちます（CSS 2.2 §9.2.1.1「インラインボックス内のブロックレベルボックス」の近似。インライン要素自身の装飾はブロックとして扱われます）。既知の `display` の値だけを受け付けます。未知の値は宣言ごと捨てられ、先にある有効な宣言がそのまま残ります（CSS と同じ）。ベンダーエイリアスの `-webkit-flex`、`-webkit-inline-flex`、`-ms-flexbox`、`-ms-inline-flexbox` は `flex` / `inline-flex` として読むため、`display: flex; display: -webkit-flex` でも flex コンテナのままです。 |
+| `grid-template`, `grid-template-areas`, `grid-area` | 引用符で囲まれた長方形の領域と明示列、およびアイテム上の単一の領域名 | 名前で配置し、複数の行や列にまたがる領域を扱います。列には単純な長さ、`auto`、`min-content`、`max-content`、`<number>fr`（`2fr` や `0.5fr` など任意の非負の数）、`minmax(0, auto)`、`minmax(0, max-content)`、`minmax(<length>, <number>fr)` を指定できます。空き幅は `fr` の列にその数の比で配分します（`2fr 5fr` なら 2:5）。列は `grid-template-columns` でも指定できます。行の高さは内容に合わせます。 |
+| `grid-template-columns` | `none`、`1fr`、`repeat(auto-fill, minmax(<length>, 1fr))`、`repeat(auto-fit, minmax(<length>, 1fr))`、または明示的なトラックの並び | 等幅の列に文書順で配置し、行の高さは内容に合わせます。`auto-fit` は空の列を折りたたみます。最小幅には非負の単純な長さまたはパーセントを指定できます。明示的なトラックの並び（`grid-template` に挙げた種類のトラックを 32 個まで）では列ごとに幅を決め、名前付き領域を持たないアイテムは空いているセルに文書順で配置します。トラックの並びには `repeat(<数>, <トラックの並び>)`（正の整数の回数、パース時に展開。`repeat()` の入れ子は無効）も使えます。列の指定も `repeat(auto-fill/auto-fit, ...)` もない場合、`grid-auto-flow: column` は暗黙の行を上から順に埋めてから新しい列を足すため、グリッドは横に伸びます。行数は `grid-row` の最大のスパンまたは終了線が必要とする数（最低 1）で、各列の幅はその列で最も広いアイテムの max-content 幅、行の高さは内容に合わせます。このグリッドの内在幅は列と間隔の合計です。`grid-auto-flow` のその他の値では既定の行方向の配置のままです。 |
 | `float` | `none`, `left`, `right` | 継承されません。float した要素はブロックとしてレイアウトされ（`img` はその大きさのボックス、`width` が無いほかの要素は内容に合わせて縮みます）、コンテナの左端または右端に寄ります。前の float で場所が足りなければその下に置かれます。後続のテキストやインライン内容は float の脇で幅が狭まり、先頭の単語が収まらない行は float の下へ送られます。float は親の高さを増やしませんが、ページの長さには含まれます。テーブルセル内の float はそのセルの中に収まります。未対応: `input`・`select`・`textarea`・`button`・`iframe` の float（インライン扱い）、float の脇に置かれたブロックボックス・テーブル・`iframe`（float と重なり、テキストだけが回り込みます）。 |
 | `clear` | `none`, `left`, `right`, `both` | 継承されません。ブロックレベルの要素を、指定した側の float の下へ送ります。インライン要素では無視されます。 |
 | `clip` | `auto`、空の `rect(top, right, bottom, left)` | 矩形の左右または上下が同じ位置の場合、absolute または fixed のボックスとその子孫を描画しません。テキストは文書ツリーに残ります。 |
 | `clip-path` | `none`、面積のない基本図形: 向かい合う辺が同じ位置の `rect()`（`rect(0 0 0 0)`）、向かい合う inset の和が 100% 以上の `inset()`（`inset(50%)`）、半径 0 の `circle()` / `ellipse()` | 継承されません。ボックスとその子孫を描画しません（ボックスはフロー上の場所を保ちます）。それ以外の図形には対応しておらず、クリップせずに描画します。 |
 | `visibility` | `visible`、`hidden`、`collapse` | 継承されます。`hidden`（または `collapse`）のボックスはレイアウト上の場所を保ちますが、テキスト・画像・背景は描画されません。`visibility: visible` の子孫は描画されます。可視な子孫を持たない hidden の absolute / fixed ボックスはレイアウトそのものを行いません。フロー内の hidden ボックスの罫線とフォームコントロールは描画されます。 |
+| `opacity` | 数値またはパーセント | 継承されません。値は 0〜1 に丸められます。`opacity: 0` はボックスとその子孫を非表示にしますが、場所と操作部品は残します。0 と 1 の間の値は近似です（グループ透明度ではありません）。要素の opacity（祖先の opacity との積）を、その要素が描くもの（文字・背景・罫線・グラデーション・画像・リストマーカー・影・iframe の内容・フォーム部品の文字）ごとに掛けるため、子孫が重なる部分はブラウザとわずかに異なります。カラー絵文字と `getComputedStyle().opacity` は対象外です。CSS アニメーションは実行しないため、アニメーションを指定した要素では無視します。 |
 | `overflow`、`overflow-x`、`overflow-y` | `visible`、`hidden`、`clip`、`scroll`、`auto` | 継承されません。`visible` 以外の値では、ボックスの子孫（そのボックスを包含ブロックとする絶対配置の子孫を含む）が padding box でクリップされます。軸は CSS の算出値の調整に従います。`hidden` / `scroll` / `auto` と組になった `visible` 軸は `auto` に計算され（両軸ともクリップ）、`visible` / `clip` の組では `clip` の軸だけがクリップされます。ボックスの内側を起点とする `fixed` / `sticky` のサブツリーは別の座標系で動くためクリップされません。`scroll` と `auto` は `hidden` と同じ描画で、スクロールバーは描かれません。クリップされるのは描画だけで、スクロールコンテナのレイアウト上の効果（ブロック整形コンテキスト、float の包含、マージンの相殺）は未実装です。`border-radius` でクリップが丸くなることもありません。 |
 | `position` | `static`, `relative`, `absolute`, `fixed`, `sticky` | 継承されません。`static` は通常フローです。`relative` はボックスをフローに残したまま、描画だけを inset の分ずらします（`left` が `right` より優先、`top` が `bottom` より優先。`top` / `bottom` のパーセンテージは、包含ブロックの高さが確定している場合（明示的な `height`、flex の stretch、初期包含ブロック）はその高さに対して解決し、不定の間は 0 として解決します）。`absolute` はボックスをフローから外し（後続の内容が詰まります）、最も近い位置指定祖先のパディングボックス、無ければページのコンテンツボックスを基準に配置します。`fixed` はページのコンテンツボックス基準で同じように配置し、ページ分割出力では各ページに同じページ内位置で繰り返し描き、ビューアではスクロールしてもビューポートにピン留めされます。`sticky` はボックスをフロー内の自然な位置に残し、他の位置指定値と同様に、その子孫の位置指定要素の包含ブロックになります。ビューアでは、包含ブロックがスクロールして過ぎる間、`top`（または `bottom`）の inset の端に貼り付き、そのブロックの範囲内にクランプされます。ピン留めはブロックレベルのボックスが対象で、ピン留めされたサブツリー内のリンクやフォームコントロールも、当たり判定ごと追従します。ピン留めされた要素の中に入れ子になったピン留め要素は単独ではピン留めされず、サブツリー全体が最も外側のピン留めと一体で動きます。横方向の貼り付き（`left` / `right`）は適用されません（ビューアは縦スクロールのみで、ページをウィンドウ幅に合わせるため）。位置指定されたボックスは、その子孫の位置指定要素の包含ブロックになります。描画順は `z-index` に従います（`z-index` の行を参照）。 |
 | `z-index` | 整数、`auto` | 継承されません。位置指定ボックスに適用されます。描画は4つの層の順序で行われます: 負の `z-index` の位置指定ボックス（昇順、最も負のものが最初）がフロー内コンテンツの背後に描かれ、次にフロー内の非位置指定コンテンツ、次に `z-index: auto` または `0` の位置指定ボックスがツリー順、最後に正の `z-index` の位置指定ボックスが昇順に描かれます。整数の `z-index` を持つ最も近い位置指定祖先が、その部分ツリー全体の順序を決めます（簡略化したスタッキングモデルで、他の理由によるスタッキングコンテキストは形成されません）。`static` のボックスでは値に効果はありません。 |
@@ -415,7 +419,7 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 | `font-size` | 長さ、または `xx-small` `x-small` `small` `medium` `large` `x-large` `xx-large` `smaller` `larger` | キーワードは 9, 10, 13, 16, 18, 24, 32px。`smaller` = 0.8333em、`larger` = 1.2em。単位なしの数値や負の値は無視。継承されます。 |
 | `font-weight` | `bold`, `bolder`, `normal`, `lighter`, 数値 | `bold`/`bolder` = 700、`normal`/`lighter` = 400。数値は 700 以上なら太字、未満なら通常。継承されます。 |
 | `font-style` | `normal`, `italic`, `oblique` | 継承されます。`oblique` は `italic` と同じフェイスを使います。 |
-| `font-family` | カンマ区切りのファミリー名 | 各名前から前後の空白と引用符（`'` または `"`）を取り除きます。名前は先頭から順に、文書内の `@font-face` の名前か、インストール済みフォントのファミリー名（大文字小文字を区別せず、name テーブルのみ。ファイル名では照合しない）と照合され、最初に一致したものが使われます（必要に応じて太字・斜体・太字斜体のフェイス。ファミリーに無いスタイルは通常または太字のフェイスにフォールバックします）。汎用名 `monospace` は、Webブラウザの等幅フォントのデフォルトと同じ考え方で、OSと言語環境によって解決されます。日本語の Windows では MS Gothic、英語の Windows では Courier New、日本語の macOS では Osaka-Mono、英語の macOS では Courier、Linux では fontconfig の一般的な選択（日本語なら Noto Sans Mono CJK JP、それ以外は DejaVu Sans Mono や Liberation Mono）です。言語環境は LC_ALL、LC_CTYPE、LANG の順に読み、判定できない場合はその OS の日本語候補と欧文候補の両方を試します。ブラウザのデフォルト候補がどれもインストールされていない場合は、ファミリー名に "Mono" を含むインストール済みフォント（日本語対応のものを優先）を使い、等幅フォントが全く無ければ基本フォントにフォールバックします。解決されたフォントにグリフが無い文字は、基本フォント（同じ太さ）にグリフがあれば文字単位で基本フォントで描かれます。そのため、等幅フォントに日本語グリフが無くても、`<pre>` や `<code>` 内の日本語は表示されます。斜体のフェイスに日本語グリフが無い場合も、斜体の日本語は同様にフォールバックします。どちらのフォントにも無い文字は描かれません。それ以外の汎用名（`serif`、`sans-serif`、`cursive`、`fantasy`、`system-ui`、`ui-serif`、`ui-sans-serif`、`ui-monospace`、`ui-rounded`）は読み飛ばされます。一致がなければ基本フォントを使います。継承されます。 |
+| `font-family` | カンマ区切りのファミリー名 | 各名前から前後の空白と引用符（`'` または `"`）を取り除きます。名前は先頭から順に、文書内の `@font-face` の名前か、インストール済みフォントのファミリー名（大文字小文字を区別せず、name テーブルのみ。ファイル名では照合しない）と照合され、最初に一致したものが使われます（必要に応じて太字・斜体・太字斜体のフェイス。ファミリーに無いスタイルは通常または太字のフェイスにフォールバックします）。汎用名 `monospace` は、Webブラウザの等幅フォントのデフォルトと同じ考え方で、OSと言語環境によって解決されます。日本語の Windows では MS Gothic、英語の Windows では Courier New、日本語の macOS では Osaka-Mono、英語の macOS では Courier、Linux では fontconfig の一般的な選択（日本語なら Noto Sans Mono CJK JP、それ以外は DejaVu Sans Mono や Liberation Mono）です。言語環境は LC_ALL、LC_CTYPE、LANG の順に読み、判定できない場合はその OS の日本語候補と欧文候補の両方を試します。ブラウザのデフォルト候補がどれもインストールされていない場合は、ファミリー名に "Mono" を含むインストール済みフォント（日本語対応のものを優先）を使い、等幅フォントが全く無ければ基本フォントにフォールバックします。解決されたフォントにグリフが無い文字は、基本フォント（同じ太さ）にグリフがあれば文字単位で基本フォントで描かれます。そのため、等幅フォントに日本語グリフが無くても、`<pre>` や `<code>` 内の日本語は表示されます。斜体のフェイスに日本語グリフが無い場合も、斜体の日本語は同様にフォールバックします。どちらのフォントにも無い文字は描かれません。それ以外の汎用名（`serif`、`sans-serif`、`cursive`、`fantasy`、`system-ui`、`ui-serif`、`ui-sans-serif`、`ui-monospace`、`ui-rounded`）は読み飛ばされます。指定されたファミリーがどれもインストールされていない場合は、よく知られた欧文ファミリー名を fontconfig やブラウザと同じように代替フォントへ置き換えます（例: Arial・Verdana → Liberation Sans、Times New Roman → Liberation Serif、Courier New → Liberation Mono）。代替候補は順に試し、それでも見つからないときに初めて基本フォントを使います。一致がなければ基本フォントを使います。継承されます。 |
 | `color` | 色 | 継承されます。罫線色の既定値でもあります。 |
 | `background-color` | 色、`transparent`、`none` | ブロック、表、行（`tr`）、セルに描かれます。表の列（`colgroup` と `col`）にも、その順で行とセルの下に描かれます。インライン要素にも、行ごとにテキストの背面へ描かれます。`transparent` と `none` はクリアします（`none` はエンジン独自の拡張）。ちょうど 1 つの色ではない値（`red blue` など）は全体が無効となり、宣言ごと破棄されます。背景画像はこの色の上に描かれます。 |
 | `background-image` | `url(...)`、`linear-gradient(...)`、`radial-gradient(...)`、`conic-gradient(...)`、`repeating-` 系、`none` | 画像 1 枚、またはグラデーション 1 つ。`radial-gradient()` は、省略可能な `circle` または `ellipse`（既定は `ellipse`）、サイズ（`closest-side`・`farthest-side`・`closest-corner`・`farthest-corner`。既定は `farthest-corner`。円の半径は長さ 1 つ、楕円の半径は長さ 2 つで、領域に対するパーセントも可）、`at <position>`（既定は `center`）を取り、その後にカラーストップが続きます。`conic-gradient()` は、省略可能な `from <angle>` と `at <position>` を取り、その後に角度またはパーセント（全周に対する）で位置を指定したカラーストップが続きます。`repeating-linear-gradient()`・`repeating-radial-gradient()`・`repeating-conic-gradient()` は、最初のストップから最後のストップまでの区間でストップを繰り返します。カラーヒント（ストップの間に置く単独のパーセント）、位置が 2 つあるストップ、ストップの色としての `transparent` キーワードは拒否されます（`rgba(r, g, b, 0)` と書いてください）。この行のこのあとの説明はすべての種類のグラデーションに当てはまり、`background-size`・`background-position`・`background-repeat` は適用されず、background-origin ボックス（既定は padding ボックス）を塗ります。`linear-gradient()` は、省略可能な方向（`deg`・`grad`・`rad`・`turn` の角度、単独の `0`、`to top` / `to right` / `to bottom` / `to left`、`to top right` のような隅指定。既定は `to bottom`）と、2 つ以上のカラーストップを取ります。カラーストップは色と、省略可能な位置（パーセントまたは長さ）です。位置のないストップは、位置のある前後のストップの間に等間隔で置かれます（先頭の既定は 0%、末尾は 100%）。前のストップより手前に書かれたストップは、前のストップの位置まで引き上げられます。位置が 2 つあるストップや、不正な引数が 1 つでもあると、グラデーション全体が拒否されます。`background-size`、`background-position`、`background-repeat` はグラデーションには適用されません。常に background-origin ボックス全体を塗り、background-clip ボックス（角丸があれば丸め）でクリップされます。グラデーションと `url(...)` は排他です（最後に指定したものが有効）。この行の残りは画像についての説明です: 画像 1 枚。PNG / JPEG / GIF / SVG（ラスタライズ）で、`<img>` と同じ読み込みです（`data:` URI を含む。`BaseDir` / `AllowExternalFiles`。リモートは取得しない）。同じ URL は、レイアウト中に文書あたり 1 回だけ読まれます。繰り返される `thead` が毎ページに描く場合も同様です。ページの描画では、その URL を文書全体でさらにもう 1 回読みます。ブロック、表、行、セル、iframe に、背景色の上へ描かれます。`url(...)` の画像はインライン要素には描かれませんが、グラデーションはインライン要素にも、padding ボックスの代わりにテキストの範囲を領域として描かれます。`none` はクリアします。 |
@@ -440,10 +444,11 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 | `margin-top`, `margin-right`, `margin-bottom`, `margin-left` | 長さ、`auto` | `margin` の各辺のロングハンド。 |
 | `padding` | 1〜4 個の長さ | 負の値は 0 として扱われます。 |
 | `padding-top`, `padding-right`, `padding-bottom`, `padding-left` | 長さ | `padding` の各辺のロングハンド。 |
-| `width` | 長さ、`auto` | ブロックでは content 幅（`box-sizing: border-box` では border-box の幅）。表では表自身の padding と罫線を含む幅。パーセントは包含ブロックの幅が基準。 |
-| `min-width`、`max-width` | 長さ、パーセンテージ、`auto`（min）/ `none`（max） | 継承されません。ブロック、フロート、位置指定ボックス、grid アイテム、flex アイテムの使用幅を制限します（`min-width` が `max-width` より優先）。flex アイテムでは、明示した `min-width` が縮小の下限である min-content 幅に代わるため、`min-width: 0` で内容より小さく縮められます。表、画像、フォームコントロールには適用しません。 |
-| `min-height`、`max-height` | 長さ、パーセンテージ、`auto`（min）/ `none`（max） | 継承されません。ブロックと flex コンテナの使用高さを、高さが `height` 由来か内容由来かを問わず制限します（`min-height` が `max-height` より優先）。位置指定ボックスと flex アイテムも同じブロックレイアウト経路を通るため、そちらにも適用されます。パーセンテージは、包含ブロックの高さが確定しているときだけそれを基準に解決し、不定なら無視します。表セルとフォームコントロールには適用しません。 |
+| `width` | 長さ、`auto`、`max-content`、`min-content`、`fit-content` | ブロックでは content 幅（`box-sizing: border-box` では border-box の幅）。表では表自身の padding と罫線を含む幅。パーセントは包含ブロックの幅が基準。ブロックでは、`max-content` と `min-content` で内容の max-content 幅または min-content 幅に合わせ、`fit-content` で利用可能な幅をその二つの間に収めた幅にします。いずれも `min-width` と `max-width` の制限を受けます。 |
+| `min-width`、`max-width` | 長さ、パーセンテージ、`auto`（min）/ `none`（max） | 継承されません。ブロック、フロート、位置指定ボックス、grid アイテム、flex アイテムの使用幅を制限します（`min-width` が `max-width` より優先）。flex アイテムでは、明示した `min-width` が縮小の下限である min-content 幅に代わるため、`min-width: 0` で内容より小さく縮められます。画像とフォームコントロールも制限します。CSS で高さを指定していない画像は縦横比を保ちます。表には適用しません。 |
+| `min-height`、`max-height` | 長さ、パーセンテージ、`auto`（min）/ `none`（max） | 継承されません。ブロックと flex コンテナの使用高さを、高さが `height` 由来か内容由来かを問わず制限します（`min-height` が `max-height` より優先）。位置指定ボックスと flex アイテムも同じブロックレイアウト経路を通るため、そちらにも適用されます。パーセンテージは、包含ブロックの高さが確定しているときだけそれを基準に解決し、不定なら無視します。画像とフォームコントロールも制限します。CSS で幅を指定していない画像は縦横比を保ちます。表セルには適用しません。 |
 | `box-sizing` | `content-box`、`border-box` | 継承されません。`border-box` では、ブロック、フロート、位置指定ボックス、flex / grid アイテムの `width`、`min-width`、`max-width` が border-box の幅を、`height` と `flex-basis` が border-box の高さと主軸サイズを表します。 |
+| `aspect-ratio` | `auto`、`<ratio>`、`auto <ratio>`。比率の各辺は、裸の数値に評価される `calc()`、`min()`、`max()` の式でもよい（例: `calc(146 * 3) / calc(96 * 4)`） | 継承されません。ブロックボックスに優先アスペクト比（`W / H` または単一の正の数）を設定します。`height` が `auto` のとき（不定な包含ブロックに対して解決できないパーセント高さを含む）は幅から高さを求め（子要素のパーセント高さの基準となる確定高さにもなります）、`width` が `auto` で `height` が確定しているときは高さから幅を求めます。`box-sizing: border-box` では border-box に、それ以外では content-box に適用されます。`width` と `height` の両方が指定されている場合は無視されます。 |
 | 論理プロパティ | `margin-inline` / `-block`（`-start` / `-end`）、`padding-inline` / `-block`（同）、`inset-inline` / `-block`（同）、`border-inline` / `-block`（`-start` / `-end`、`-width`、`-style`、`-color` 形を含む）、`border-start-start-radius` など、`inline-size`、`block-size`、`min-inline-size`、`max-inline-size`、`min-block-size`、`max-block-size` | 横書き・左から右のテキストを前提に物理プロパティへ対応付けます: インライン開始 = 左、インライン終了 = 右、ブロック開始 = 上、ブロック終了 = 下。両側の形は値 1 つ（両側）または 2 つ（開始、終了）を取ります。 |
 | `height` | 長さ、パーセンテージ、`auto` | `img` では画像の高さ（「画像」を参照）。高さだけなら幅は縦横比、`width` と両方なら両方を使う。`iframe` ではボックスの高さ。表のセルでは行の高さの最小値（border-box）。位置指定ボックス（`absolute` / `fixed`）ではボックスの高さで、パーセントは包含ブロックの高さに対して解決。通常のブロックでは content-box の高さで、中身がはみ出してもボックスは伸びない。パーセントは、包含ブロックの高さが確定している場合（指定された高さ、確定した高さに対して解決されたパーセント、flex の引き伸ばしなどの課された高さ）にその高さに対して解決され、確定していない場合は無視される（包含ブロックが確定していない他の要素でも同様）。 |
 | `border` | 太さ・スタイル・色（順不同） | 4 辺すべてに設定。太さ省略 = `medium`（3px）、色省略 = 要素の `color`、スタイル省略 = `none` なので、**`border: 1px red` は何も描きません**。 |
@@ -513,7 +518,7 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 | `i`, `em`, `cite`, `dfn`, `var`, `address` | `font-style: italic` |
 | `pre` | `font-family: monospace` |
 
-初期フォントサイズは 16px（12pt）です。`main`、`nav`、`aside`、`search`、`hgroup`、`dl`、`dt`、`dd`、`figure`、`figcaption`、`form`、`fieldset`、`legend` はブロックとして配置します。`dd` は左に 40px インデントし、`dl` と `figure` には既定の余白があります。`fieldset` は枠線付きで、最初の `legend` 子要素は上の枠線にまたがって配置されます（枠線は legend の文字の後ろで途切れ、残りの内容は legend の下から始まります。角丸の枠線では legend の後ろでも線は途切れません）。`details` と `summary` もブロックです。`details` の子のうち最初の `summary` 以外は、`open` 属性がなければ非表示になります（`summary` 子要素のない `details` は、既定ラベルを合成せず展開して描画します）。`summary` は左に 1em のパディングを持ち、そこに開閉マーカー（閉じているときは右向き、開いているときは下向きの矢印）が描かれます。ブラウザでは `summary` をクリックすると `open` が切り替わり `toggle` イベントが発火しますが、`summary` の中にある label やリンク、部品へのクリックはそちらが優先され、開閉しません。`label` は対応する部品を操作します。対象は `for` 属性で指定した要素（`for` 属性があれば、空でも内包した部品には切り替わりません）で、`for` が無ければ最初に内包した操作可能な要素です。`slot` は子要素をその場で描画し（Shadow DOM の投影は行いません）、`dialog` は `open` があるときだけ枠線付きのブロックとして表示されます。
+初期フォントサイズは 16px（12pt）です。`main`、`nav`、`aside`、`search`、`hgroup`、`dl`、`dt`、`dd`、`figure`、`figcaption`、`form`、`fieldset`、`legend` はブロックとして配置します。`dd` は左に 40px インデントし、`dl` と `figure` には既定の余白があります。`fieldset` は枠線付きで、最初の `legend` 子要素は上の枠線にまたがって配置されます（枠線は legend の文字の後ろで途切れ、残りの内容は legend の下から始まります。角丸の枠線では legend の後ろでも線は途切れません）。`details` と `summary` もブロックです。`details` の子のうち最初の `summary` 以外は、`open` 属性がなければ非表示になります（`summary` 子要素のない `details` には、既定ラベル（日本語ロケールでは「詳細」、それ以外は "Details"）を持つ `summary` が合成され、通常の `summary` と同じくクリックで開閉できます）。`summary` は左に 1em のパディングを持ち、そこに開閉マーカー（閉じているときは右向き、開いているときは下向きの矢印）が描かれます。ブラウザでは `summary` をクリックすると `open` が切り替わり `toggle` イベントが発火しますが、`summary` の中にある label やリンク、部品へのクリックはそちらが優先され、開閉しません。`label` は対応する部品を操作します。対象は `for` 属性で指定した要素（`for` 属性があれば、空でも内包した部品には切り替わりません）で、`for` が無ければ最初に内包した操作可能な要素です。`attachShadow()` で取り付けたシャドウルートは、ホストの子要素の代わりに描画され、その中の `slot` はホストの light 子要素を投影します（名前付き slot は `slot` 属性が一致する子要素を、デフォルト slot は残りの要素とテキストを受け取り、何も割り当てられない `slot` は自身の子要素をフォールバックとして描画します）。投影されたノードは light DOM で計算されたスタイルを保ちます。シャドウ内の `<style>` によるスコープ、`:host`、`::slotted()` は未対応です。`dialog` は `open` があるときだけ枠線付きのブロックとして表示されます。`showModal()` で開いた dialog は `fixed` で配置され、インセットはすべて `0`、マージンは `auto` になるため、ビューポートの中央に置かれ（作者 CSS でいずれも上書きできます）、フローの領域は取りません。背後にはビューポート全体を覆う `::backdrop` が描かれます。ブラウザでは Esc で最前面のモーダル dialog を閉じます（先に `cancel` イベントが発火し、`preventDefault()` すると開いたままになります）。
 
 ## 9. レイアウトの挙動
 
@@ -578,7 +583,7 @@ sRGB の色域の外にある `lab()`・`lch()`・`oklab()`・`oklch()` の色�
 ## 10. 未対応
 
 - フォントとテキスト: `letter-spacing`、`word-spacing`、`text-indent`、`text-transform`、`white-space`、`text-shadow`、`overline`、`justify`（両端揃え）、`widows`、`orphans`。
-- ボックス: `height`（`iframe`、`img`、および表セルの行高さの最小値を除く）、`overflow`、`outline`、`opacity`、空以外の `clip-path` 図形、縦書きと右から左の論理プロパティ。
+- ボックス: `height`（`iframe`、`img`、および表セルの行高さの最小値を除く）、`overflow`、`outline`、0 と 1 の間の `opacity` のグループ透明度（`opacity` の行を参照。描画アイテムごとの近似で対応します）、空以外の `clip-path` 図形、縦書きと右から左の論理プロパティ。
 - レイアウト: grid の明示配置とプロパティ表の範囲外のトラック指定、マルチカラム、`inline-block` の挙動、ビューアでの `position: sticky` / `fixed` のスクロールピン留め。Flexbox は対応しています（プロパティ表を参照）が、`order`、`align-content`、column 方向の折り返し、正確な baseline 揃えは除きます。
 - 表: `border-collapse`、`border-spacing`、`cellspacing` / `cellpadding`、セルの `vertical-align`、`table-layout`、セルの `border-radius`。
 - リスト: `list-style`、`list-style-type`、`ol` の `start`、独自マーカー。
@@ -709,7 +714,7 @@ asagao query [flags] -i input selector
 - **出力。** `{"selector":..., "input":..., "count":N, "matches":[...]}` を標準出力、または `-o` のファイルへ。各 match は `index`、`tag`、`id`、`class`、`attributes`（全属性）、`text`（子孫テキスト。空白は圧縮し 500 文字で切り捨て）、`html`（outer HTML。4000 文字で切り捨て、その際は `htmlTruncated` が付く）、`line`（開始タグの元の行番号。スクリプトが作った要素は 0）、`path`（要素パス。例: `/html/body/div[1]/p[2]`）を持ちます。JSON は HTML をエスケープせずに書くため `html` 項目がタグとして読め、空の `id`、`class`、`attributes` は `""` や `{}` として出さず省略されます。
 - **box。** `box` はレイアウトがその要素に与えた矩形で、その要素または子孫に辿れる描画アイテムの和集合です。`{"page":0, "x":..., "y":..., "width":..., "height":...}`（単位はポイント）。レイアウトがアイテムを生まなかった要素（`display:none` など）では項目ごと省略されます。テキストアイテムの幅は文字列の送り幅なので、テキストだけで決まる box は近似です。
 - **形式。** `-format` で出力形式を選べます: `json`（既定。上記）、`csv`、`tsv`、`html`。それ以外の値は引数エラーです。`csv` と `tsv` はヘッダ行と一致 1 件につき 1 行を、平らな列 `index`、`tag`、`id`、`class`、`attributes`（全属性をキー順に `key=value; key=value` とつないだもの）、`text`、`html`、`line`、`path`、`box_page`、`box_x`、`box_y`、`box_width`、`box_height`（box が無い要素では空欄）で出力し、区切り文字・引用符・改行を含む値はクォートされます。`html` はセレクタ・入力・件数を表示し、同じ列を表にした、単独で完結する HTML 文書を出力します（すべての値は HTML エスケープされるため、一致した要素の outer HTML はテキストとして表示されます）。一致がなければ `csv` と `tsv` はヘッダ行のみ、`html` は空の表を出力します。
-- **フラグ。** `-i` 入力（位置引数の代わり）、`-o` 出力（`-` は標準出力）、`-format`（上記）、`-js` / `-nojs`、`-timeout` と `-settle`（`asagao render` と同じ落ち着き判定）。
+- **フラグ。** `-i` 入力（位置引数の代わり）、`-o` 出力（`-` は標準出力）、`-format`（上記）、`-js` / `-nojs`、`-timeout` と `-settle`（`asagao render` と同じ落ち着き判定）、`-wait-selector`・`-wait-ms`・`-wait-script`・`-wait-timeout`（`asagao render` と同じ明示的な待機条件）。
 - **終了コード。** セレクタが 1 件以上に一致すれば `0`、一致がなければ `1`（選んだ形式でレポートは出力されます）、引数エラー（入力なし、不正なセレクタ、読めない入力、不正な `-format`）は `2`。
 
 ### スクリプト: フォーム部品

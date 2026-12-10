@@ -1,6 +1,7 @@
 package css
 
 import (
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,6 +38,13 @@ type Style struct {
 	// Visibility is "visible", "hidden" or "collapse". Inherited. A
 	// hidden box keeps its place in the layout but is not painted.
 	Visibility string
+	// Opacity is the opacity property clamped to 0..1 (initial 1). Not
+	// inherited; layout multiplies it down the ancestor chain.
+	Opacity float64
+	// Animated is true when the element names a CSS animation. Animations
+	// do not run, so opacity:0 on such an element is usually the first
+	// frame of a fade-in and must not hide it: its opacity is ignored.
+	Animated bool
 	// OverflowX and OverflowY are "visible", "hidden", "clip",
 	// "scroll" or "auto". Not inherited.
 	OverflowX, OverflowY string
@@ -124,6 +132,9 @@ type Style struct {
 	BorderColor [4]Color
 	BorderStyle [4]string // "none", "solid", "dashed", "dotted" or "double"
 	Width       *Length   // nil means auto
+	// WidthKeyword is "max-content", "min-content" or "fit-content" when
+	// width is an intrinsic sizing keyword (Width is then nil); "" otherwise.
+	WidthKeyword string
 	// MinWidth and MaxWidth constrain the used width; nil means auto
 	// (min-width) or none (max-width). Not inherited.
 	MinWidth *Length
@@ -137,6 +148,11 @@ type Style struct {
 	// means auto (min-height) or none (max-height). Not inherited.
 	MinHeight *Length
 	MaxHeight *Length
+	// AspectRatio is the preferred width/height ratio from aspect-ratio;
+	// 0 means no ratio (plain auto or unset). AspectRatioAuto is true
+	// when the value carried the auto keyword. Not inherited.
+	AspectRatio     float64
+	AspectRatioAuto bool
 	// Flex container and item properties. None are inherited. FlexBasis is
 	// nil for auto (the item's width or content decides) and for content
 	// (FlexBasisContent set: the content decides, ignoring width).
@@ -148,6 +164,7 @@ type Style struct {
 	GridArea         string
 	GridColumn       GridLine // grid-column placement of a grid item
 	GridRow          GridLine // grid-row placement of a grid item
+	GridAutoFlow     string   // "" (row), "row dense", "column" or "column dense"
 	FlexDirection    string   // row, row-reverse, column or column-reverse
 	FlexWrap         string   // nowrap, wrap or wrap-reverse
 	JustifyContent   string   // flex-start, flex-end, center, space-between, space-around or space-evenly
@@ -192,11 +209,20 @@ type Style struct {
 	ListStyleImage    string
 
 	borderColorSet [4]bool
+	borderStyleSet [4]bool
 	lhLen          *Length
 	// customs holds the node's resolved custom properties (--name),
 	// inherited from its parent and overridden by its own declarations.
 	customs map[string]string
 }
+
+// BorderColorSet reports whether side i's border color was given
+// explicitly, rather than defaulting to the element's color.
+func (s *Style) BorderColorSet(i int) bool { return s.borderColorSet[i] }
+
+// BorderStyleSet reports whether side i's border style was given
+// explicitly, rather than being the initial "none".
+func (s *Style) BorderStyleSet(i int) bool { return s.borderStyleSet[i] }
 
 // Bold reports whether the font weight is bold.
 func (s *Style) Bold() bool { return s.FontWeight >= 700 }
@@ -217,6 +243,7 @@ func defaultStyle() *Style {
 		TextDecoration:    "none",
 		FlexDirection:     "row",
 		Visibility:        "visible",
+		Opacity:           1,
 		OverflowX:         "visible",
 		OverflowY:         "visible",
 		FlexWrap:          "nowrap",
@@ -462,6 +489,7 @@ func (s *Style) setBorderSide(i int, v string) {
 		}
 	}
 	s.BorderWidth[i], s.BorderStyle[i] = w, st
+	s.borderStyleSet[i] = true
 	s.BorderColor[i], s.borderColorSet[i] = col, colSet
 }
 
@@ -581,6 +609,20 @@ var cornerProps = map[string]int{
 	"border-bottom-left-radius":  BottomLeft,
 }
 
+// parseOpacity reads an opacity value: a number or a percentage. The
+// result is not clamped.
+func parseOpacity(v string) (float64, bool) {
+	num, pct := strings.CutSuffix(strings.TrimSpace(v), "%")
+	n, err := strconv.ParseFloat(num, 64)
+	if err != nil || math.IsNaN(n) {
+		return 0, false
+	}
+	if pct {
+		n /= 100
+	}
+	return n, true
+}
+
 // apply applies one declaration. parentFontSize is in points.
 func (s *Style) apply(prop, val string, parentFontSize float64) {
 	if decls, ok := expandLogical(prop, val); ok {
@@ -609,6 +651,12 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		case "visible", "hidden", "collapse":
 			s.Visibility = lv
 		}
+	case "opacity":
+		if v, ok := parseOpacity(lv); ok {
+			s.Opacity = min(max(v, 0), 1)
+		}
+	case "animation", "animation-name":
+		s.Animated = lv != "" && lv != "none"
 	case "overflow":
 		parts := strings.Fields(lv)
 		switch {
@@ -649,6 +697,10 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 	case "grid-row":
 		if line, ok := ParseGridLine(lv); ok {
 			s.GridRow = line
+		}
+	case "grid-auto-flow":
+		if flow, ok := parseGridAutoFlow(lv); ok {
+			s.GridAutoFlow = flow
 		}
 	case "grid-template-columns":
 		if columns, ok := parseGridColumns(lv); ok {
@@ -716,7 +768,7 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		l, ok := fontSizeKeywords[lv]
 		if !ok {
 			l, ok = ParseLength(val)
-			if !ok || l.Unit == UnitNone || l.DefinitelyNegative() {
+			if !ok || !validFontSizeLength(l) {
 				return
 			}
 		}
@@ -834,10 +886,17 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 			s.Padding = b
 		}
 	case "width":
-		if lv == "auto" {
+		if lv == "max-content" || lv == "min-content" || lv == "fit-content" {
+			// Intrinsic sizing keywords: layout sizes the box from its
+			// content widths instead of filling the containing block.
 			s.Width = nil
+			s.WidthKeyword = lv
+		} else if lv == "auto" {
+			s.Width = nil
+			s.WidthKeyword = ""
 		} else if l, ok := ParseLength(val); ok && !l.DefinitelyNegative() {
 			s.Width = &l
+			s.WidthKeyword = ""
 		}
 	case "min-width":
 		if lv == "auto" {
@@ -881,6 +940,11 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 			s.MaxHeight = nil
 		} else if l, ok := ParseLength(val); ok && !l.DefinitelyNegative() {
 			s.MaxHeight = &l
+		}
+	case "aspect-ratio":
+		if r, auto, ok := parseAspectRatio(val); ok {
+			s.AspectRatio = r
+			s.AspectRatioAuto = auto
 		}
 	case "flex-direction":
 		switch lv {
@@ -1005,6 +1069,7 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		}
 		if b, ok := expand4(ss); ok {
 			s.BorderStyle = b
+			s.borderStyleSet = [4]bool{true, true, true, true}
 		}
 	case "border-color":
 		var cs []Color
@@ -1277,6 +1342,8 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.BoxShadows = src.BoxShadows
 	case "visibility":
 		s.Visibility = src.Visibility
+	case "opacity":
+		s.Opacity = src.Opacity
 	case "overflow-x":
 		s.OverflowX = src.OverflowX
 	case "overflow-y":
@@ -1292,6 +1359,8 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.GridColumn = src.GridColumn
 	case "grid-row":
 		s.GridRow = src.GridRow
+	case "grid-auto-flow":
+		s.GridAutoFlow = src.GridAutoFlow
 	case "clip":
 		s.EmptyClip = src.EmptyClip
 	case "clip-path":
@@ -1354,7 +1423,7 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 	case "vertical-align":
 		s.VerticalAlign, s.VerticalAlignLen = src.VerticalAlign, src.VerticalAlignLen
 	case "width":
-		s.Width = src.Width
+		s.Width, s.WidthKeyword = src.Width, src.WidthKeyword
 	case "min-width":
 		s.MinWidth = src.MinWidth
 	case "max-width":
@@ -1367,6 +1436,8 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.MinHeight = src.MinHeight
 	case "max-height":
 		s.MaxHeight = src.MaxHeight
+	case "aspect-ratio":
+		s.AspectRatio, s.AspectRatioAuto = src.AspectRatio, src.AspectRatioAuto
 	case "flex-direction":
 		s.FlexDirection = src.FlexDirection
 	case "flex-wrap":
@@ -1426,7 +1497,7 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 				case "width":
 					s.BorderWidth[i] = src.BorderWidth[i]
 				case "style":
-					s.BorderStyle[i] = src.BorderStyle[i]
+					s.BorderStyle[i], s.borderStyleSet[i] = src.BorderStyle[i], src.borderStyleSet[i]
 				case "color":
 					s.BorderColor[i], s.borderColorSet[i] = src.BorderColor[i], src.borderColorSet[i]
 				}
@@ -1476,6 +1547,7 @@ func (s *Style) applySide(prop, val string) {
 		case "style":
 			if x, ok := parseBorderStyle(val); ok {
 				s.BorderStyle[i] = x
+				s.borderStyleSet[i] = true
 			}
 		case "color":
 			if c, ok := ParseColor(val); ok {
@@ -1592,3 +1664,82 @@ func normalizeDisplay(v string) (string, bool) {
 	}
 	return v, false
 }
+
+// parseAspectRatio parses the CSS aspect-ratio property value:
+// auto | <ratio> | auto <ratio> (or <ratio> auto), where <ratio> is a
+// positive number or W / H of two positive numbers.
+func parseAspectRatio(val string) (ratio float64, auto bool, ok bool) {
+	s := strings.ToLower(strings.TrimSpace(val))
+	if s == "" {
+		return 0, false, false
+	}
+	if s == "auto" {
+		return 0, true, true
+	}
+	if strings.HasPrefix(s, "auto") && len(s) > 4 && isCSSSpace(s[4]) {
+		auto = true
+		s = strings.TrimSpace(s[4:])
+	} else if strings.HasSuffix(s, "auto") && len(s) > 4 && isCSSSpace(s[len(s)-5]) {
+		auto = true
+		s = strings.TrimSpace(s[:len(s)-4])
+	}
+	// Split on "/" at parenthesis depth 0 so calc(a / b) stays intact.
+	var parts []string
+	depth, start := 0, 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth < 0 {
+				return 0, false, false
+			}
+		case '/':
+			if depth == 0 {
+				parts = append(parts, strings.TrimSpace(s[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	if depth != 0 {
+		return 0, false, false
+	}
+	parts = append(parts, strings.TrimSpace(s[start:]))
+	parsePos := func(tok string) (float64, bool) {
+		if tok == "" {
+			return 0, false
+		}
+		v, err := strconv.ParseFloat(tok, 64)
+		if err != nil {
+			l, lok := ParseLength(tok)
+			if !lok || l.Unit != UnitNone {
+				return 0, false
+			}
+			v = l.Value
+		}
+		if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+			return 0, false
+		}
+		return v, true
+	}
+	switch len(parts) {
+	case 1:
+		w, wok := parsePos(parts[0])
+		if !wok {
+			return 0, false, false
+		}
+		return w, auto, true
+	case 2:
+		w, wok := parsePos(parts[0])
+		h, hok := parsePos(parts[1])
+		if !wok || !hok {
+			return 0, false, false
+		}
+		return w / h, auto, true
+	default:
+		return 0, false, false
+	}
+}
+
+func isCSSSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' }

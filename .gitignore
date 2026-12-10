@@ -45,3 +45,6 @@ fonts/*
 
 # gio-viewer のクリック記録
 clicked.log
+
+# Python tooling (scripts/benchmark)
+__pycache__/

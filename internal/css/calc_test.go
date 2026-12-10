@@ -2,6 +2,7 @@ package css
 
 import (
 	"math"
+	"reflect"
 	"testing"
 )
 
@@ -59,7 +60,7 @@ func TestCalcTerms(t *testing.T) {
 		t.Fatalf("parse failed: %+v %v", l, ok)
 	}
 	want := CalcTerms{Pt: 7.5, Em: 2, Rem: -1, Pct: 25, HasPct: true, HasLen: true}
-	if *l.Calc != want {
+	if !reflect.DeepEqual(*l.Calc, want) {
 		t.Errorf("terms = %+v, want %+v", *l.Calc, want)
 	}
 }
@@ -107,7 +108,6 @@ func TestCalcInvalid(t *testing.T) {
 		"calc(abc)",
 		"calc(10px",
 		"calc(1e3px)",
-		"calc(min(1px, 2px))",
 	}
 	for _, in := range bad {
 		if l, ok := ParseLength(in); ok {
@@ -213,5 +213,171 @@ func TestCalcNotInAttributes(t *testing.T) {
 	doc, styles := compute(t, `<table width="calc(10px + 5px)"><tr><td>x</td></tr></table>`)
 	if s := styles.Style(find(doc.Body, "table")); s.Width != nil {
 		t.Errorf("width attribute accepted calc: %+v", s.Width)
+	}
+}
+
+func TestCalcMathFunctions(t *testing.T) {
+	vp := Viewport{W: 595.5, H: 700}
+	const fs, root = 10.0, 12.0
+	tests := []struct {
+		in   string
+		base float64
+		want float64 // points
+	}{
+		{"calc(min(100px, 50%) - 10px)", 400, 90 * 0.75},
+		{"calc(min(100cqw - 64px, 71.25rem) - 2px)", 0, 546},
+		{"calc(max(1px, .0625rem) * 2)", 0, 1.5},
+		{"calc(min(max(10px, 50px), 30px) + 5px)", 0, 35 * 0.75},
+		{"calc(clamp(10px, 50%, 100px) + 5px)", 400, 105 * 0.75},
+		{"calc(10px * min(2, 3))", 0, 20 * 0.75},
+		{"calc(100px - min(30px, 50px))", 0, 70 * 0.75},
+		{"calc(min(500px, 71.25rem))", 0, 500 * 0.75},
+		{"calc(min(1px, 2px))", 0, 1 * 0.75},
+	}
+	for _, tt := range tests {
+		l, ok := ParseLength(tt.in)
+		if !ok {
+			t.Errorf("ParseLength(%q) failed", tt.in)
+			continue
+		}
+		if got := l.ResolveVP(vp, fs, root, tt.base); math.Abs(got-tt.want) > 1e-9 {
+			t.Errorf("%q = %v, want %v", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestCalcMathFunctionsInvalid(t *testing.T) {
+	for _, in := range []string{"calc(min(10px, red))", "calc(min(10px, 5))"} {
+		if l, ok := ParseLength(in); ok {
+			t.Errorf("ParseLength(%q) = %+v, want failure", in, l)
+		}
+	}
+}
+
+func TestCalcMathFunctionsPercentOnlyHasNoLen(t *testing.T) {
+	for _, in := range []string{
+		"calc(min(calc(10%), 20%))",
+		"calc(min(max(10%, 20%), 30%))",
+	} {
+		l, ok := ParseLength(in)
+		if !ok || l.Calc == nil {
+			t.Fatalf("ParseLength(%q) failed: %+v %v", in, l, ok)
+		}
+		if l.Calc.HasLen || !l.Calc.HasPct {
+			t.Errorf("%q HasLen=%v HasPct=%v, want false/true", in, l.Calc.HasLen, l.Calc.HasPct)
+		}
+	}
+	l, _ := ParseLength("calc(min(calc(10%), 20%))")
+	if got, want := l.ResolveVP(Viewport{W: 595.5, H: 700}, 10, 12, 400), 40.0; math.Abs(got-want) > 1e-9 {
+		t.Errorf("resolved = %v, want %v", got, want)
+	}
+	l, ok := ParseLength("calc(min(10%, 20px))")
+	if !ok || l.Calc == nil || !l.Calc.HasLen {
+		t.Errorf("calc(min(10%%, 20px)) HasLen want true: %+v %v", l, ok)
+	}
+}
+
+func TestCalcMathFunctionsFlags(t *testing.T) {
+	neg := map[string]bool{
+		"calc(min(-5px, 1px))":       true,
+		"calc(min(5px, 1px) + 10px)": false,
+	}
+	for in, want := range neg {
+		l, ok := ParseLength(in)
+		if !ok {
+			t.Fatalf("ParseLength(%q) failed", in)
+		}
+		if got := l.DefinitelyNegative(); got != want {
+			t.Errorf("%q DefinitelyNegative = %v, want %v", in, got, want)
+		}
+	}
+	l, ok := ParseLength("calc(min(50%, 10px) + 1px)")
+	if !ok || !l.HasPercent() {
+		t.Errorf("calc(min(50%%, 10px) + 1px): ok=%v HasPercent want true", ok)
+	}
+}
+
+// TestChExResolution: ch and ex keep their own calc terms and resolve
+// against the font metrics passed to ResolveFont; ResolveVP keeps the
+// historical 0.5em approximation for both.
+func TestChExResolution(t *testing.T) {
+	vp := DefaultViewport()
+	const fs = 40.0 // points; 0.5em = 20pt
+	resolveFont := func(in string, chPt, exPt float64) float64 {
+		l, ok := ParseLength(in)
+		if !ok {
+			t.Fatalf("ParseLength(%q) failed", in)
+		}
+		return l.ResolveFont(vp, fs, 16, 200, chPt, exPt)
+	}
+	resolveVP := func(in string) float64 {
+		l, ok := ParseLength(in)
+		if !ok {
+			t.Fatalf("ParseLength(%q) failed", in)
+		}
+		return l.ResolveVP(vp, fs, 16, 200)
+	}
+	// wantVP is the ResolveVP result (0.5em approximation); it does not
+	// depend on chPt/exPt, so rows that only vary those leave it 0 and
+	// skip the check.
+	tests := []struct {
+		in         string
+		chPt, exPt float64
+		wantFont   float64
+		wantVP     float64
+	}{
+		{"3ch", 30, 9, 90, 60},
+		{"2ex", 30, 9, 18, 40},
+		{"calc(10ch + 6px)", 30, 9, 304.5, 204.5},
+		{"calc(2ex + 1px)", 30, 10, 20.75, 40.75},
+		{"calc(10ch - 4ch)", 30, 9, 180, 120},
+		{"calc(2 * 3ch)", 30, 9, 180, 120},
+		{"calc(1em + 1ch)", 30, 9, 70, 60},
+		{"min(10ch, 100px)", 30, 9, 75, 75},
+		{"min(10ch, 100px)", 5, 9, 50, 0},
+		{"max(2ex, 10px)", 30, 10, 20, 40},
+	}
+	for _, tt := range tests {
+		if got := resolveFont(tt.in, tt.chPt, tt.exPt); math.Abs(got-tt.wantFont) > 1e-9 {
+			t.Errorf("%q ResolveFont(chPt=%v, exPt=%v) = %v, want %v", tt.in, tt.chPt, tt.exPt, got, tt.wantFont)
+		}
+		if tt.wantVP != 0 {
+			if got := resolveVP(tt.in); math.Abs(got-tt.wantVP) > 1e-9 {
+				t.Errorf("%q ResolveVP = %v, want %v", tt.in, got, tt.wantVP)
+			}
+		}
+	}
+}
+
+// TestHasCh: only lengths whose value can change with the font's '0'
+// advance report true; a cancelled ch term (calc(1ch - 1ch)) resolves
+// the same either way and reports false.
+func TestHasCh(t *testing.T) {
+	tests := []struct {
+		in   string
+		want bool
+	}{
+		{"3ch", true},
+		{"3ex", false},
+		{"3em", false},
+		{"10px", false},
+		{"calc(1ch + 2px)", true},
+		{"calc(1ch - 1ch)", false},
+		{"calc(2ex + 1ch)", true},
+		{"min(10ch, 100px)", true},
+		{"min(10ex, 100px)", false},
+		{"calc(min(5ch, 1em) + 2px)", true},
+		{"calc(min(5ex, 1em) + 2px)", false},
+		{"calc(0 * min(1ch, 10px))", false},
+	}
+	for _, tt := range tests {
+		l, ok := ParseLength(tt.in)
+		if !ok {
+			t.Errorf("ParseLength(%q) failed", tt.in)
+			continue
+		}
+		if got := l.HasCh(); got != tt.want {
+			t.Errorf("%q HasCh = %v, want %v", tt.in, got, tt.want)
+		}
 	}
 }

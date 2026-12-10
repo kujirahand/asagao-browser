@@ -35,6 +35,9 @@ func (stubSession) run([]Script) {}
 func (stubSession) eval(string, string) (string, bool, error) {
 	return "", false, ErrScriptingDisabled
 }
+func (stubSession) evalBool(string, string) (bool, error) {
+	return false, ErrScriptingDisabled
+}
 func (stubSession) dispatchClick(*dom.Node) (bool, bool)         { return false, false }
 func (stubSession) dispatchSubmit(*dom.Node) bool                { return false }
 func (stubSession) dispatchEvent(string, *dom.Node) (bool, bool) { return false, false }
@@ -52,6 +55,7 @@ func (stubSession) setEditableText(n *dom.Node, value string) {
 	}
 }
 func (stubSession) dispatchToggle(*dom.Node, bool)               {}
+func (stubSession) requestCloseDialog(*dom.Node) bool            { return false }
 func (stubSession) close()                                       {}
 func (stubSession) setOnJobDone(func())                          {}
 func (stubSession) setOnNavigate(func(string, bool, bool))       {}

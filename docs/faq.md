@@ -40,6 +40,9 @@ supported HTML, CSS and options, see the
 - [How do downloads work, and where are files saved?](faq-downloads.md)
   — the `[browser] download_dir` setting in config.toml and the
   `ASAGAO_DOWNLOAD_DIR` environment variable.
+- [Can I stop tracking and advertising scripts from loading?](faq-script-blocking.md)
+  — the opt-in `[browser] block_tracking_scripts` and
+  `blocked_script_domains` settings in config.toml.
 - [How do I use a proxy server?](faq-proxy.md)
   — the `[proxy] url` setting in config.toml and the
   `ASAGAO_PROXY` environment variable.

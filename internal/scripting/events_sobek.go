@@ -1102,4 +1102,87 @@ func (s *sobekSession) installActiveElement() {
 		return sobek.Null()
 	}), nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 	_ = s.b.doc.Set("hasFocus", func() bool { return s.focused != nil })
+	s.b.selState = s.selectorState
+}
+
+// selectorState returns the dynamic pseudo-class state for one selector
+// query: :target is the element the URL fragment indicates, :focus and
+// :focus-within follow the script focus. Hover, active and visited state
+// is not tracked, so those pseudo-classes never match. The target is
+// looked up once per query, on first use.
+func (s *sobekSession) selectorState() func(name string, n *dom.Node) bool {
+	var target *dom.Node
+	targetDone := false
+	return func(name string, n *dom.Node) bool {
+		switch name {
+		case "target", "target-within":
+			if !targetDone {
+				targetDone = true
+				target = s.fragmentTarget()
+			}
+			if target == nil {
+				return false
+			}
+			if name == "target" {
+				return n == target
+			}
+			return isAncestorOrSelf(n, target)
+		case "focus", "focus-within", "focus-visible":
+			f := s.focused
+			if f == nil || !connectedTo(f, s.b.root) {
+				return false
+			}
+			if name == "focus-within" {
+				return isAncestorOrSelf(n, f)
+			}
+			return n == f
+		}
+		return false
+	}
+}
+
+// fragmentTarget returns the indicated element of the current URL's
+// fragment: the first element whose id is the fragment, else the first
+// <a> whose name is it (HTML "find a potential indicated element").
+func (s *sobekSession) fragmentTarget() *dom.Node {
+	if s.curURL == nil || s.curURL.Fragment == "" || s.b.root == nil {
+		return nil
+	}
+	frag := s.curURL.Fragment
+	var byID, byName *dom.Node
+	var walk func(n *dom.Node)
+	walk = func(n *dom.Node) {
+		if byID != nil {
+			return
+		}
+		if !n.IsText() && !n.IsComment() {
+			if id, ok := n.Attr["id"]; ok && id == frag {
+				byID = n
+				return
+			}
+			if byName == nil && n.Tag == "a" {
+				if nm, ok := n.Attr["name"]; ok && nm == frag {
+					byName = n
+				}
+			}
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(s.b.root)
+	if byID != nil {
+		return byID
+	}
+	return byName
+}
+
+// isAncestorOrSelf reports whether a is n or one of n's ancestors.
+func isAncestorOrSelf(a, n *dom.Node) bool {
+	for ; n != nil; n = n.Parent {
+		if n == a {
+			return true
+		}
+	}
+	return false
 }

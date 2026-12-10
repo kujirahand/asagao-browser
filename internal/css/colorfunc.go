@@ -831,8 +831,8 @@ func evalColorCalc(s string) (value float64, isPercent, ok bool) {
 // whose coefficient cancels to zero (calc(1px - 1px)) still makes the
 // expression a length, so the HasLen provenance flag decides.
 func calcTermsAreNumberOrPercent(c *CalcTerms) bool {
-	return !c.HasLen && c.Pt == 0 && c.Em == 0 && c.Rem == 0 &&
-		c.Vw == 0 && c.Vh == 0 && c.VMin == 0 && c.VMax == 0
+	return !c.HasLen && len(c.Fns) == 0 && c.Pt == 0 && c.Em == 0 && c.Rem == 0 &&
+		c.Vw == 0 && c.Vh == 0 && c.VMin == 0 && c.VMax == 0 && c.Ch == 0 && c.Ex == 0
 }
 
 func mathFuncIsPercentOnly(f *MathFunc) bool {

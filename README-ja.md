@@ -9,6 +9,8 @@
 ひとつのバイナリでできます。**
 
 `asagao` は独自の描画エンジンで HTML・Markdown・SVG を表示します。
+画面で使うブラウザ **`asagao`** と、AI エージェントやスクリプトから使う
+ヘッドレス版 **`gao`** の 2 つのコマンドがあります。
 JavaScript は Pure Go 製の JSエンジン [sobek](https://github.com/grafana/sobek)
 で動きます（sobek 自体は本プロジェクトの自作ではありません）。配布
 サイズは gzip で 20MB以下、Chromium のダウンロードは 170MB以上です。
@@ -36,6 +38,13 @@ asagao render https://example.com -o out.png
 
 インストール方法の詳細は、下の「インストールの方法」をご覧ください。
 
+## asagao と gao
+
+| コマンド | 用途 | 内容 |
+|---|---|---|
+| `asagao` | 人が画面で使う | GUI ブラウザ。ヘッドレスのサブコマンドも含みます |
+| `gao` | AI エージェント・スクリプト・サーバー・CI で使う | ヘッドレス専用。ウィンドウを開かず、GUI ライブラリも不要です（`render` / `query` / `lint` / `run` / `serve` / `cdp`） |
+
 ## 何に使えるか
 
 - **ブラウザとして** — アプリ版にはタブ・ブックマーク・履歴つき。
@@ -55,15 +64,49 @@ asagao で正しく表示できるかも判定します。
 ブラウザ版がフォールバック用フォントを自動でダウンロードできます
 （ネット接続が必要）。日本語ページも文字化けせずに表示できます。
 
+## gao: HTML/Markdown/SVG を、読める形・見える形に変換
+
+```text
+入力: HTML / CSS / JavaScript / SVG / Markdown （ファイル または URL）
+         ↓  gao render
+出力: HTML / Markdown / PNG / SVG / JSON / PDF
+```
+
+- **AI が Web ページを Markdown で読めます。** スクリプトを実行した後の本文だけを取り出せます。
+- **HTML や Markdown を PNG / PDF にできます。** ページの見た目の確認や、帳票の出力に使えます。
+
+```sh
+gao render -format markdown -o - https://example.com/   # 本文を Markdown で読む
+gao render -o shot.png https://example.com/             # スクリーンショット
+gao render -o report.pdf report.md                      # Markdown を PDF に
+gao render -format structured -o - page.html            # title・OpenGraph・JSON-LD などを JSON で
+gao query 'h1' page.html                                # CSS セレクタで要素を JSON 抽出
+gao lint page.html                                      # 正しく表示できない点を検査
+```
+
+`-format dom` はスクリプト実行後の HTML、`-format json` は描画アイテムの一覧です。なお PDF 出力では JavaScript を実行しません。
+
+## ヘッドレスブラウザとして自動操作する
+
+`gao` は、ブラウザの自動操作の標準的な仕組みに対応しています（いずれも一部の機能のみ）。
+
+- **WebDriver**: `gao serve` を起動すると、[Selenium クライアントから操作](docs/selenium-webdriver-ja.md)できます。
+- **Chrome DevTools Protocol (CDP)**: `gao cdp` を起動すると、[CDP クライアントから操作](docs/cdp-ja.md)できます（ページ遷移・JavaScript 評価・DOM 検索・スクリーンショット）。
+- **スクリプト**: `gao run script.js` で、[Selenium 風の API](docs/driver-ja.md) を持つ JavaScript から操作できます。Node.js は不要です。
+
 ## 数字で見る asagao
 
+- 配布アーカイブは `gao` が約 **10MB** です（GUI ブラウザ版は gzip で **20MB 以下**）。
 - [html5lib-tests](https://github.com/html5lib/html5lib-tests)：
 ツリー構築テストの **94.5%**、トークナイザテストの **86.1%** に合格。
 - 凍結した GitHub ページのレイアウト処理時間が **29.5秒→0.20秒** に
 短縮（[#658](https://github.com/kujirahand/asagao-browser/issues/658) /
 [#676](https://github.com/kujirahand/asagao-browser/pull/676)）。
 ページ全体の読み込み時間ではなくレイアウト処理だけの数字で、
-描画結果は変わっていません。
+描画結果は変わっていません。保存した GitHub リポジトリページ全体の描画も
+**9.9秒→1.2秒** になりました。
+
+測定条件と Chrome との比較は [ベンチマーク](docs/benchmark-ja.md) を参照してください。
 
 ## できないこと（今のところ）
 
@@ -87,7 +130,9 @@ irm https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/ins
 go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@latest
 ```
 
-具体的な使い方は、[チュートリアル](https://github.com/kujirahand/asagao-browser/blob/main/docs/tutorial-ja.md)をご覧ください。
+上のスクリプトでインストールされるのは `asagao` です。`gao` は [リリースページ](https://github.com/kujirahand/asagao-browser/releases/latest) の `gao_*` アーカイブを展開して使います。Markdown・structured 出力と `gao cdp` は v0.0.5 には含まれていないため、次のリリースまではソースから `go build -tags 'asagao_js asagao_websocket' -o gao ./cmd/asagao` でビルドしてください。
+
+具体的な使い方は、[チュートリアル](docs/tutorial-ja.md)をご覧ください。
 
 ## アプリ版を『簡易ブラウザ』として使う
 
@@ -107,38 +152,27 @@ go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@lates
 - Markdown/SVGファイルを直接指定してグラフィカルに表示できます。
 - ブラウザ各社が使う共通テストスイート「html5lib-tests」でそこそこの成績(ツリー構築は94.5%・トークナイザは86.1%・linterは76.7%)が出ています。
 - フォームからGET/POSTを投稿したり、Webアプリを動かしたり。クッキーやフォームに対応。
-- Selenium WebDriverによる[自動操作](docs/selenium-webdriver-ja.md)に対応。
 
-なお、未実装の HTML タグ・CSS プロパティ・JS オブジェクトの詳しい一覧は [docs/unsupported-ja.md](docs/unsupported-ja.md) を参照してください
-
-## 実行
-
-下記のようなコマンドを実行してブラウザを起動できます。
+## ブラウザの起動
 
 ```sh
-# ローカルファイル sample/sample.html を開く
-./asagao browser sample/sample.html
-# Webページを開く
-./asagao browser https://kujirahand.com/
+asagao                                  # スタートページを開く
+asagao browser sample/sample.html       # ローカルファイルを開く
+asagao https://kujirahand.com/          # Webページを開く
 ```
 
-引数にはローカルの HTML ファイルか http/https の URL を指定します。
-`asagao` の第1引数が `http://` / `https://` で始まる場合、実在する
-ファイルの場合、`.html` / `.htm` / `.md` で終わる場合は、開くページ
-として扱います。
+## マニュアル
 
-## ヘッドレス描画（asagao render）
-
-`asagao render` は、ウィンドウを開かずにページを読み込み、JavaScript を実行し、落ち着くまで待ってから結果を書き出します。
-スクリプトで組み立てるページが実際にどう見えるかを、スクリプトや AI エージェントから確認するために使います。
-
-```sh
-go build -tags asagao_js -o bin/asagao ./cmd/asagao
-```
-
-`asagao render` と `asagao query` に `-verbose` を付けると、デバッグ情報（取得状況、JavaScript のコンソールメッセージ、まとめ）を標準エラーに出します。エラーと警告は、標準エラーが端末のときだけ色付き（赤／黄）になります。`NO_COLOR` や `TERM=dumb` で色を無効にでき、パイプへの出力に色は付きません。
-
-描画の使用例、ブラウザの自動操作、仕組みについては [コマンドガイド](docs/command-ja.md) を参照してください。
+- [チュートリアル](docs/tutorial-ja.md)
+- [コマンドガイド](docs/command-ja.md)
+- [ドライバ API（gao run）](docs/driver-ja.md) / [Selenium WebDriver](docs/selenium-webdriver-ja.md) / [CDP](docs/cdp-ja.md)
+- [Markdown 変換](docs/markdown-ja.md)
+- [Go ライブラリ](docs/library-ja.md)
+- [対応する HTML・CSS](docs/reference-ja.md) / [未対応の機能](docs/unsupported-ja.md)
+- [Docker](docs/docker-ja.md) / [ビルド方法](docs/build-ja.md)
+- [FAQ](docs/faq-ja.md)
+- [設計](docs/architecture-ja.md) / [開発](docs/development-ja.md)
+- [ベンチマーク結果](docs/benchmark-ja.md)
 
 ## ライセンス
 

@@ -222,7 +222,7 @@ func TestSelDocumentOrder(t *testing.T) {
 func TestSelUnsupported(t *testing.T) {
 	page := writePage(t)
 	for _, sel := range []string{
-		"div >> p", "[", "div,", ",div", "a:hover", "div::before",
+		"div >> p", "[", "div,", ",div", "a:no-such-state", "div::before",
 		"div >", "#", ".", ":empty()", ":only-of-type()", ":nth-last-of-type",
 		":nth-child(foo)", ":nth-child()", ":nth-child(2 n+1)", ":nth-child(n 1)",
 		":nth-child(n+-2)", ":nth-child(n + +2)", ":nth-child(1.5n)",

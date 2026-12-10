@@ -22,7 +22,7 @@ asagao browser page.html    # 明示的な形式
 
 ## KIOSK モード
 
-`asagao browser-kiosk [URL|file]` でウィンドウを最大化し、タブバー・ツールバー・ブラウザのスクロールバーを隠します。URL やファイルを省略するとスタートページが開きます。Esc キーを押すとブラウザが終了します。通常の起動でもこのモードを使うには、ブラウザの `config.toml` に次の設定を追加します。
+`asagao browser-kiosk [URL|file]` でウィンドウをフルスクリーン表示し、タブバー・ツールバー・ブラウザのスクロールバーを隠します。URL やファイルを省略するとスタートページが開きます。Esc キーを押すとブラウザが終了します。通常の起動でもこのモードを使うには、ブラウザの `config.toml` に次の設定を追加します。
 
 ```toml
 [browser]
@@ -40,7 +40,12 @@ asagao render page.html -format svg -svg-text outline -o out.svg
 asagao render page.html -format text -o -       # アイテム一覧を標準出力へ
 asagao render page.html -format json -debug     # 詳細付きの page.json
 asagao render page.html -format dom -o -        # スクリプト実行後の DOM
+asagao render page.html -format structured -o - # title・OpenGraph・JSON-LD などを JSON で
+asagao render page.html -format markdown -o -   # ページ本文を Markdown で
 asagao render page.html -nojs -o out.png        # スクリプトを実行しない
+asagao render -wait-selector '.loaded' page.html # 要素が現れるまで待つ
+asagao render -wait-script 'window.ready' page.html # JS 式が真になるまで待つ
+asagao render -wait-ms 500 page.html            # 指定ミリ秒待つ
 asagao render -script 'document.title = "x"' page.html   # 自分のJSをページで実行
 asagao render -script-file setup.js page.html   # ファイルからも指定できる
 ```
@@ -51,10 +56,29 @@ asagao render -script-file setup.js page.html   # ファイルからも指定で
   サブリソースは、別に `RESOURCE SKIPPED <url>` として報告します。
   クッキー、キャッシュ、Web Storage はビューアと共有で、ページからは
   ビューアと同じプロファイルに読み書きすることになります。
-- `-format` は `png`（既定）、`svg`、`text`、`dom`、`json` です。省略時は
-  `-o` の拡張子で決まります（`.svg`、`.txt`、`.html`、`.json`）。`-o` を
-  省略すると入力名から決まる名前（`page.png`、`page.svg`、`page.txt`、
-  `page.json`、`page.dom.html`）になり、`-o -` は標準出力へ書きます。
+- `-format` は `png`（既定）、`svg`、`text`、`dom`、`json`、`structured`、
+  `markdown` です。省略時は `-o` の拡張子で決まります（`.svg`、`.txt`、
+  `.html`、`.json`、`.md`、`.markdown`）。`-o` を省略すると入力名から
+  決まる名前（`page.png`、`page.svg`、`page.txt`、`page.json`、
+  `page.dom.html`、`page.structured.json`、`page.md`）になり、`-o -` は
+  標準出力へ書きます。
+  `-format structured` は、ページの title・lang・description・canonical URL・
+  author・keywords・Open Graph と Twitter のタグ・その他の meta タグ・
+  links（スタイルシートは除く）・JSON-LD ブロック（不正なブロックは
+  `jsonLdErrors`）を1つの JSON オブジェクトにして出力します。拡張子 `.json` は
+  従来どおり `json`（描画アイテム）を選び、`structured` にはならないので、
+  `-format structured` で指定してください。
+  `-format markdown`（別名 `md`）は、ページ本文を GitHub Flavored
+  Markdown で出力します。見出し・リスト（タスクリストを含む）・表・
+  リンク・画像・コードブロック・ボタンの文字を保持し、スクリプト・
+  スタイル・その他のフォーム部品は落とします。本文抽出の推測はせず
+  body 全体を変換しますが、描画幅で CSS により非表示
+  （`display: none`、`visibility: hidden`）の内容は出力しません。
+  閉じた `<details>` の中身は出力します。文字のないリンクには
+  `aria-label` か `title` をラベルとして使います。リンクと画像の
+  参照は、URL 入力では絶対 URL に解決し、ローダーがダウンロードした
+  ものは元の URL で示します。Markdown 入力のときの既定の出力名は
+  `<name>.page.md` で、入力を上書きしません。
   複数ページ（png、svg）は `name-1.png`、`name-2.png`、… に書き出し、
   標準出力には出せません。png で1枚のビットマップに収まらないほど
   背の高いページは、横帯に分割して同じ形式で複数ファイルに書き出します。
@@ -64,6 +88,21 @@ asagao render -script-file setup.js page.html   # ファイルからも指定で
   `-timeout`（既定 10 秒）を過ぎてもスクリプトが動き続けていれば、警告を
   出してその時点の状態で描画します。そのため、`-settle` より遅く発火する
   タイマーは取りこぼします。そういうページでは `-settle` を長くしてください。
+- 明示的な待機条件（`asagao query` でも使えます、Issue #650）は、
+  いずれかを指定すると既定の落ち着き待ち（`-settle`）の代わりに使われます:
+  - `-wait-selector <CSS>` は、指定した CSS セレクタ（`querySelector` と
+    同じ文法）に一致する要素が少なくとも 1 つ現れるまで待ちます。
+    JavaScript が無効なときは静的な DOM を 1 回だけ確認し、一致しなければ
+    即座にエラーになります。
+  - `-wait-script <JS>` は、JavaScript 式を 50ms ごとに評価し、結果が
+    真（truthy）になるまで待ちます（JavaScript が必要で、`-nojs` や
+    `asagao_js` タグなしビルドではエラーになり、JS 例外でも即座に中断します）。
+  - `-wait-ms <ミリ秒>` は、指定したミリ秒だけ待機します。
+  - `-wait-timeout <時間>` は、`-wait-selector` と `-wait-script` の
+    タイムアウトを指定します（既定は `-timeout`）。既定の落ち着き待ちとは
+    異なり、明示的な待機条件がタイムアウトするとエラー終了します。
+  複数を組み合わせた場合は、`-wait-selector` → `-wait-script`（タイムアウトを
+  共有）→ `-wait-ms` の順に評価します。
 - `-script <code>` と `-script-file <path>` は、ページが落ち着いた後・
   描画の前に、自分の JavaScript をページの文脈で実行します。出力には
   その変更が反映されます。どちらも繰り返し指定でき、指定順に実行します。
@@ -95,7 +134,35 @@ asagao render -script-file setup.js page.html   # ファイルからも指定で
   `console.error: <テキスト>` の形で出します。
 - ページ分割の経路（PDF とページ分割の PNG/SVG）の `-verbose` はフォント
   情報が中心で、取得のデバッグログを出すのは連続経路（`asagao render` の
-  png/svg/text/dom/json と `asagao query`）だけです。
+  png/svg/text/dom/json/structured/markdown と `asagao query`）だけです。
+- `-profile`（連続経路のみ）を付けると、読み込み内訳を標準エラーに出し
+  ます。全体時間に続いて、取得、HTMLパース、CSS、JS実行（静止待ちを
+  含む）、レイアウト（初回のフォントセット読み込みを含む）、描画の各
+  フェーズを長い順に割合付きで出し、レイアウトと描画の内訳として
+  テキスト計測と画像デコードの小計と、残りの「その他」を出します。
+  最適化する前にボトルネックを見るためのものです（Issue #627）。
+  付けない場合は計測も出力も行いません。なおフェーズ時間は重なる
+  ことがあります。ジオメトリを問い合わせるスクリプトは JS実行の
+  内側でレイアウトを引き起こすため、JS の重いページでは割合の合計が
+  100% を超える場合があります。
+  `-profile` はフェーズの後にイベントカウンタも出します
+  （`count <名前>: <回数>`、Issue #658）。最終レイアウトと JS ジオメトリ
+  経由のレイアウトの回数（`layout.finalPasses`、`layout.geometryPasses`）、
+  ジオメトリキャッシュのヒット/ミス（`geometry.cacheHit`、
+  `geometry.cacheMiss`）、レイアウトの計測ヘルパーの呼び出し回数
+  （`layout.contentWidths`、`layout.scratch`、`layout.flexMeasure`、
+  `layout.atomicBoxOf`、`layout.paragraphs`）、テキストの呼び出し回数
+  （`text.advance`、`text.measureMiss`）、DOM ノード数（`dom.nodes`）です。
+  テキスト計測の小計は 1 文字ごとではなく粗い単位（レイアウトの段落処理
+  1 回、計測キャッシュのミス 1 回、行分割 1 回）で計ります。入れ子に
+  なった場合は最も外側の単位だけを 1 回計上し、二重計上しません。
+- `-cpuprofile ファイル`（Issue #658）を付けると、実行の Go CPU
+  プロファイル（`runtime/pprof`）をそのファイルに書き出します。
+  `go tool pprof ファイル` で読めます。`-profile` とは独立で、付けない
+  場合は何もしません。実行中に SIGINT または SIGTERM（Ctrl-C や
+  ベンチマークスクリプトのタイムアウト）を受けると、プロファイルを
+  止めてファイルを残し、`-profile` 指定時は内訳も出力して、終了
+  ステータス 130（SIGINT）または 143（SIGTERM）で終了します。
 
 ### 色付きのコンソール出力
 

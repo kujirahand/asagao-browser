@@ -415,3 +415,132 @@ func TestProgressBarPaintsAbovePositionedAncestorBackground(t *testing.T) {
 		t.Errorf("progress bar (index %d) is painted before ancestor background (index %d)", bar, bg)
 	}
 }
+
+// Issue #438: a non-flow <button> label includes the alt text of
+// unavailable <img> descendants that have no definite width.
+func TestButtonBrokenImgAlt(t *testing.T) {
+	fonts := invoiceFonts(t)
+	measure := func(html string) (Control, string) {
+		t.Helper()
+		pages := layoutWithFonts(t, `<body style="margin:0">`+html+`</body>`, Options{}, fonts)
+		cs := allControls(pages)
+		if len(cs) != 1 || cs[0].Kind != "button" {
+			t.Fatalf("Controls = %+v, want one button", cs)
+		}
+		var label strings.Builder
+		for _, ti := range textItems(pages) {
+			label.WriteString(ti.Text)
+		}
+		return cs[0], label.String()
+	}
+
+	plain, plainLabel := measure(`<button>Alice</button>`)
+	withAltText, _ := measure(`<button>Alice Subscriber</button>`)
+	if withAltText.W <= plain.W {
+		t.Fatalf("expected %q (%v) wider than %q (%v)", "Alice Subscriber", withAltText.W, plainLabel, plain.W)
+	}
+
+	t.Run("missing image includes alt", func(t *testing.T) {
+		got, label := measure(`<button>Alice <img alt="Subscriber" src="missing.png"></button>`)
+		boxNear(t, "button width", got.W, withAltText.W)
+		if !strings.Contains(label, "Subscriber") {
+			t.Errorf("drawn label = %q, want it to contain %q", label, "Subscriber")
+		}
+	})
+
+	t.Run("empty src includes alt", func(t *testing.T) {
+		got, label := measure(`<button>Alice <img alt="Subscriber" src=""></button>`)
+		boxNear(t, "button width", got.W, withAltText.W)
+		if !strings.Contains(label, "Subscriber") {
+			t.Errorf("drawn label = %q, want it to contain %q", label, "Subscriber")
+		}
+	})
+
+	t.Run("definite height without width still includes alt", func(t *testing.T) {
+		got, label := measure(`<button>Alice <a style="display:inline" href="#"><img alt="Subscriber" style="height:0.95em" src="missing.png"></a></button>`)
+		boxNear(t, "button width", got.W, withAltText.W)
+		if !strings.Contains(label, "Subscriber") {
+			t.Errorf("drawn label = %q, want it to contain %q", label, "Subscriber")
+		}
+	})
+
+	t.Run("alt glues to adjacent text without added spaces", func(t *testing.T) {
+		got, label := measure(`<button>A<img alt="B" src="">X</button>`)
+		want, _ := measure(`<button>ABX</button>`)
+		boxNear(t, "button width", got.W, want.W)
+		if !strings.Contains(label, "ABX") {
+			t.Errorf("drawn label = %q, want it to contain %q", label, "ABX")
+		}
+	})
+
+	t.Run("loadable image excludes alt", func(t *testing.T) {
+		got, label := measure(`<button>Alice <img alt="Subscriber" src="stamp.png"></button>`)
+		boxNear(t, "button width", got.W, plain.W)
+		if strings.Contains(label, "Subscriber") {
+			t.Errorf("drawn label = %q, must not contain %q", label, "Subscriber")
+		}
+	})
+
+	t.Run("definite width excludes alt", func(t *testing.T) {
+		got, label := measure(`<button>Alice <img alt="Subscriber" src="missing.png" style="width:20px"></button>`)
+		boxNear(t, "button width", got.W, plain.W)
+		if strings.Contains(label, "Subscriber") {
+			t.Errorf("drawn label = %q, must not contain %q", label, "Subscriber")
+		}
+	})
+
+	t.Run("display none excludes alt", func(t *testing.T) {
+		got, label := measure(`<button>Alice <img alt="Subscriber" src="missing.png" style="display:none"></button>`)
+		boxNear(t, "button width", got.W, plain.W)
+		if strings.Contains(label, "Subscriber") {
+			t.Errorf("drawn label = %q, must not contain %q", label, "Subscriber")
+		}
+	})
+}
+
+// Issue #438: form controls apply their vertical and horizontal margins in
+// inline line layout.
+func TestControlInlineMargins(t *testing.T) {
+	t.Run("negative vertical margins shrink line box to strut", func(t *testing.T) {
+		strut := tableBoxes(t, `<body style="margin:0"><div id="w" style="font-size:14px;line-height:1.25">Name</div></body>`)["w"]
+		plain := tableBoxes(t, `<body style="margin:0"><div id="w" style="font-size:14px;line-height:1.25"><button style="font-size:14px;height:18px">Name</button></div></body>`)["w"]
+		neg := tableBoxes(t, `<body style="margin:0"><div id="w" style="font-size:14px;line-height:1.25"><button style="font-size:14px;height:18px;margin-top:-8px;margin-bottom:-8px">Name</button></div></body>`)["w"]
+		boxNear(t, "strut height", strut.Height, px(17.5))
+		boxNear(t, "negative margin line height", neg.Height, strut.Height)
+		if !(neg.Height < plain.Height-1) {
+			t.Errorf("negative margin height %v should be smaller than plain %v", neg.Height, plain.Height)
+		}
+
+		// Auto-sized button in a taller strut line also collapses to the strut.
+		strut24 := tableBoxes(t, `<body style="margin:0"><div id="w" style="font-size:14px;line-height:24px">Name</div></body>`)["w"]
+		plain24 := tableBoxes(t, `<body style="margin:0"><div id="w" style="font-size:14px;line-height:24px"><button style="font-size:14px">Name</button></div></body>`)["w"]
+		neg24 := tableBoxes(t, `<body style="margin:0"><div id="w" style="font-size:14px;line-height:24px"><button style="font-size:14px;margin-top:-8px;margin-bottom:-8px">Name</button></div></body>`)["w"]
+		boxNear(t, "24px strut height", strut24.Height, px(24))
+		boxNear(t, "auto-sized negative margin line height", neg24.Height, strut24.Height)
+		if !(neg24.Height < plain24.Height-1) {
+			t.Errorf("auto-sized negative margin height %v should be smaller than plain %v", neg24.Height, plain24.Height)
+		}
+	})
+
+	t.Run("positive vertical margins grow line box", func(t *testing.T) {
+		cs, g := buttonLayout(t, `<body style="margin:0"><div id="w" style="font-size:14px;line-height:1.25">`+
+			`<button style="font-size:14px;margin:10px 0">Name</button></div></body>`)
+		if len(cs) != 1 {
+			t.Fatalf("Controls = %d, want 1", len(cs))
+		}
+		w := g["w"]
+		want := cs[0].H + px(20)
+		boxNear(t, "positive margin line height", w.Height, want)
+	})
+
+	t.Run("horizontal margins shift control and advance line", func(t *testing.T) {
+		cs, _ := buttonLayout(t, `<body style="margin:0"><div id="w" style="font-size:14px">`+
+			`<button style="font-size:14px;margin-left:10px;margin-right:12px">Name</button>`+
+			`<button style="font-size:14px;margin:0">Next</button></div></body>`)
+		if len(cs) != 2 {
+			t.Fatalf("Controls = %d, want 2", len(cs))
+		}
+		boxNear(t, "button X", cs[0].X, px(10))
+		boxNear(t, "next sibling X", cs[1].X, cs[0].X+cs[0].W+px(12))
+	})
+}

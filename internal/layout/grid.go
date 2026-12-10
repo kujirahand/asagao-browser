@@ -2,6 +2,7 @@ package layout
 
 import (
 	"math"
+	"strings"
 
 	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
@@ -14,16 +15,18 @@ func (l *layouter) gridContent(n *dom.Node, st *css.Style, x, y, cw, height floa
 	if len(items) == 0 || l.err != nil {
 		return y
 	}
-	fs := st.FontSize.Value
-	colGap := max(st.ColumnGap.ResolveVP(l.vp, fs, css.RootFontSize, cw), 0)
+	colGap := max(l.resolveLen(st, &st.ColumnGap, cw), 0)
 	// The height is zero when the grid has no definite block size.
-	rowGap := max(st.RowGap.ResolveVP(l.vp, fs, css.RootFontSize, height), 0)
+	rowGap := max(l.resolveLen(st, &st.RowGap, height), 0)
 	if st.NamedGrid != nil {
 		return l.namedGridContent(items, st, x, y, cw, colGap, rowGap)
 	}
+	if strings.HasPrefix(st.GridAutoFlow, "column") && st.GridColumns.Repeat == "" {
+		return l.columnFlowGridContent(items, st, x, y, cw, colGap, rowGap)
+	}
 	columns, minimum := 1, 0.0
 	if st.GridColumns.Repeat != "" {
-		minimum = max(st.GridColumns.Min.ResolveVP(l.vp, fs, css.RootFontSize, cw), 0)
+		minimum = max(l.resolveLen(st, &st.GridColumns.Min, cw), 0)
 		// Use a 1 CSS px floor when counting tracks, including for minmax(0, 1fr).
 		count := math.Floor((cw + colGap) / (max(minimum, 0.75) + colGap))
 		columns = int(min(max(count, 1), 10000))
@@ -44,7 +47,7 @@ func (l *layouter) gridContent(n *dom.Node, st *css.Style, x, y, cw, height floa
 			}
 			it.w = max(track-it.outerW(0), 0)
 			if it.node != nil {
-				if w, ok := l.cssWidth(it.st, it.bm, track); ok {
+				if w, ok := l.itemContentWidth(it.node, it.st, it.bm, track); ok {
 					it.w = w
 				}
 			}
@@ -230,7 +233,7 @@ func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, 
 	free := cw - float64(columns-1)*colGap
 	flexTracks := 0
 	for i, track := range grid.Columns {
-		widths[i] = max(0, track.Size.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, cw))
+		widths[i] = max(0, l.resolveLen(st, &track.Size, cw))
 		if track.Flex {
 			flexTracks++
 		}
@@ -295,9 +298,23 @@ func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, 
 			}
 		}
 	} else {
-		for i, track := range grid.Columns {
+		// Flex tracks share the free space in proportion to their
+		// factors (the parser always sets FlexFactor for a flex
+		// track, so an explicit 0fr gets nothing). When the factors
+		// sum to less than 1, only that fraction of the free space
+		// is distributed and the rest is left over (CSS Grid §7.7).
+		var total float64
+		for _, track := range grid.Columns {
 			if track.Flex {
-				widths[i] += max(free, 0) / float64(flexTracks)
+				total += track.FlexFactor
+			}
+		}
+		if total > 0 {
+			denominator := max(total, 1)
+			for i, track := range grid.Columns {
+				if track.Flex {
+					widths[i] += max(free, 0) * track.FlexFactor / denominator
+				}
 			}
 		}
 	}
@@ -312,7 +329,7 @@ func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, 
 		}
 		it.w = max(width-it.outerW(0), 0)
 		if it.node != nil {
-			if w, ok := l.cssWidth(it.st, it.bm, width); ok {
+			if w, ok := l.itemContentWidth(it.node, it.st, it.bm, width); ok {
 				it.w = w
 			}
 		}
@@ -342,6 +359,264 @@ func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, 
 	}
 	l.noUnits--
 	bottom := ys[rows] - rowGap
+	if bottom > y {
+		l.addUnit(y, bottom)
+	}
+	return bottom
+}
+
+// gridRowSpanStart turns an item's grid-row into a row span and a
+// 0-based definite start row for column-flow placement; start is -1
+// when the row is automatic. Negative lines count from the end of an
+// explicit row grid that a column-flow grid without templates does
+// not have, so they are treated as automatic.
+func gridRowSpanStart(gl css.GridLine) (span, start int) {
+	span = gl.Span
+	if span == 0 && gl.Start != 0 && gl.End != 0 && gl.End > gl.Start {
+		span = gl.End - gl.Start
+	}
+	if span < 1 {
+		span = 1
+	}
+	start = -1
+	if gl.Start > 0 {
+		start = gl.Start - 1
+	} else if gl.Start == 0 && gl.End != 0 {
+		if s := gl.End - span; s >= 1 {
+			start = s - 1
+		}
+	}
+	return span, start
+}
+
+// gridColSpanStart turns an item's grid-column into a column span and
+// a 0-based definite start column for column-flow placement, with the
+// same rules as gridRowSpanStart (start is -1 when automatic).
+func gridColSpanStart(gl css.GridLine) (span, start int) {
+	return gridRowSpanStart(gl)
+}
+
+// columnFlowPlace assigns each item a (col,row) cell for grid-auto-flow: column.
+// spans[i] / colSpans[i] are the item's row / column spans (>=1), starts[i] /
+// colStarts[i] its definite 0-based row / column start or -1 for auto.
+// Rows R = max(1, max span, max(start+span) for definite rows); columns grow
+// as needed. Occupancy covers each item's whole rectangle. Items definite on
+// both axes go first, exactly where they ask (they may overlap each other).
+// The rest follow in document order from a cursor that moves column-major:
+//   - a definite row takes the first column at/after the cursor column whose
+//     rectangle at that row is free; as in CSS sparse packing, a start above
+//     the cursor row cannot go back up the cursor column, so it moves on;
+//   - a definite column takes its first free row there, or a new row band
+//     below the others (growing R) when no row fits;
+//   - an automatic item takes the first free rectangle in column-major order.
+//
+// With dense, each search starts from the origin instead of the cursor,
+// so later items backfill holes left by earlier ones.
+func columnFlowPlace(spans, starts, colSpans, colStarts []int, dense bool) (cols, rows []int, ncols, nrows int) {
+	nrows = 1
+	for i, span := range spans {
+		nrows = max(nrows, span)
+		if starts[i] >= 0 {
+			nrows = max(nrows, starts[i]+span)
+		}
+	}
+	cols, rows = make([]int, len(spans)), make([]int, len(spans))
+	used := map[[2]int]bool{} // [col, row]
+	free := func(col, row, cspan, rspan int) bool {
+		for c := col; c < col+cspan; c++ {
+			for r := row; r < row+rspan; r++ {
+				if used[[2]int{c, r}] {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	place := func(i, col, row int) {
+		for c := col; c < col+colSpans[i]; c++ {
+			for r := row; r < row+spans[i]; r++ {
+				used[[2]int{c, r}] = true
+			}
+		}
+		cols[i], rows[i] = col, row
+		ncols = max(ncols, col+colSpans[i])
+	}
+	placed := make([]bool, len(spans))
+	for i := range spans {
+		if starts[i] >= 0 && colStarts[i] >= 0 {
+			place(i, colStarts[i], starts[i])
+			placed[i] = true
+		}
+	}
+	curCol, curRow := 0, 0
+	for i, span := range spans {
+		if placed[i] {
+			continue
+		}
+		cspan := colSpans[i]
+		col, row := curCol, curRow
+		if dense {
+			col, row = 0, 0
+		}
+		switch {
+		case starts[i] >= 0:
+			if !dense && starts[i] < row {
+				col++
+			}
+			row = starts[i]
+			for !free(col, row, cspan, span) {
+				col++
+			}
+		case colStarts[i] >= 0:
+			col = colStarts[i]
+			for row = 0; row+span <= nrows && !free(col, row, cspan, span); row++ {
+			}
+			if row+span > nrows {
+				row = nrows
+				nrows += span
+			}
+		default:
+			// A fresh column is empty and span <= nrows, so this ends.
+			for row+span > nrows || !free(col, row, cspan, span) {
+				row++
+				if row+span > nrows {
+					col, row = col+1, 0
+				}
+			}
+		}
+		place(i, col, row)
+		curCol, curRow = col, row+span
+		if curRow >= nrows {
+			curCol, curRow = col+1, 0
+		}
+	}
+	return cols, rows, ncols, nrows
+}
+
+// columnFlowGridContent lays out a grid with grid-auto-flow: column
+// and no column template: items fill the implicit rows top to bottom,
+// then start a new auto-sized column, so the grid grows sideways
+// (Issue #438: GitHub's marquee is one horizontal band of grid items
+// each spanning two rows). Columns are as wide as their widest item's
+// max-content contribution; rows are content-sized as in
+// namedGridContent.
+func (l *layouter) columnFlowGridContent(items []*flexItem, st *css.Style, x, y, cw, colGap, rowGap float64) float64 {
+	spans := make([]int, len(items))
+	starts := make([]int, len(items))
+	colSpans := make([]int, len(items))
+	colStarts := make([]int, len(items))
+	for i, it := range items {
+		// An anonymous item carries the container's style, whose
+		// zero GridLine is span 1 and automatic.
+		var row, col css.GridLine
+		if it.node != nil {
+			row, col = it.st.GridRow, it.st.GridColumn
+		}
+		spans[i], starts[i] = gridRowSpanStart(row)
+		colSpans[i], colStarts[i] = gridColSpanStart(col)
+	}
+	dense := strings.Contains(st.GridAutoFlow, "dense")
+	cols, rows, ncols, nrows := columnFlowPlace(spans, starts, colSpans, colStarts, dense)
+
+	outer := make([]float64, len(items))
+	for i, it := range items {
+		var content float64
+		if it.node != nil {
+			it.bm = l.boxMetrics(it.st, cw)
+			if w, ok := l.itemContentWidth(it.node, it.st, it.bm, cw); ok {
+				content = w
+			} else {
+				_, mx := l.contentWidths(it.node, it.st, cw)
+				content = l.clampWidth(it.st, mx, it.bm, cw)
+			}
+		} else {
+			var segs []seg
+			for _, c := range it.run {
+				l.collect(c, &segs)
+			}
+			_, content = l.inlineWidths(segs, cw)
+		}
+		outer[i] = it.outerW(content)
+	}
+	// Single-column items size their column first; an item spanning
+	// several columns then shares any deficit against the tracks and
+	// gaps it crosses equally between them.
+	widths := make([]float64, ncols)
+	for i := range items {
+		if colSpans[i] == 1 {
+			widths[cols[i]] = max(widths[cols[i]], outer[i])
+		}
+	}
+	for i := range items {
+		if colSpans[i] == 1 {
+			continue
+		}
+		have := colGap * float64(colSpans[i]-1)
+		for _, w := range widths[cols[i] : cols[i]+colSpans[i]] {
+			have += w
+		}
+		if outer[i] > have {
+			add := (outer[i] - have) / float64(colSpans[i])
+			for c := cols[i]; c < cols[i]+colSpans[i]; c++ {
+				widths[c] += add
+			}
+		}
+	}
+	// Auto tracks stretch to fill a definite inline size (CSS Grid
+	// content distribution, as in namedGridContent's auto tracks):
+	// with width: max-content the container is exactly the tracks'
+	// sum, so nothing is distributed then.
+	if ncols > 0 {
+		total := colGap * float64(ncols-1)
+		for _, w := range widths {
+			total += w
+		}
+		if total < cw {
+			extra := (cw - total) / float64(ncols)
+			for i := range widths {
+				widths[i] += extra
+			}
+		}
+	}
+
+	xs := gridOffsets(x, widths, colGap)
+	// An item's track is the columns it spans plus the gaps between them.
+	trackW := func(i int) float64 {
+		return xs[cols[i]+colSpans[i]] - xs[cols[i]] - colGap
+	}
+	heights := make([]float64, nrows)
+	for i, it := range items {
+		width := trackW(i)
+		it.w = max(width-it.outerW(0), 0)
+		if it.node != nil {
+			if w, ok := l.itemContentWidth(it.node, it.st, it.bm, width); ok {
+				it.w = w
+			}
+		}
+		it.h = l.flexMeasure(it, width)
+		if spans[i] == 1 {
+			heights[rows[i]] = max(heights[rows[i]], it.h)
+		}
+	}
+	for i, it := range items {
+		if spans[i] == 1 {
+			continue
+		}
+		end := rows[i] + spans[i]
+		available := float64(spans[i]-1) * rowGap
+		for _, h := range heights[rows[i]:end] {
+			available += h
+		}
+		heights[end-1] += max(it.h-available, 0)
+	}
+	ys := gridOffsets(y, heights, rowGap)
+	l.noUnits++
+	for i, it := range items {
+		height := ys[rows[i]+spans[i]] - ys[rows[i]] - rowGap
+		l.flexPlaceItem(it, st, xs[cols[i]], ys[rows[i]], trackW(i), height)
+	}
+	l.noUnits--
+	bottom := ys[nrows] - rowGap
 	if bottom > y {
 		l.addUnit(y, bottom)
 	}

@@ -387,7 +387,9 @@ func parseCSSURL(tok string) (string, bool) {
 	if len(inner) >= 2 {
 		q := inner[0]
 		if (q == '"' || q == '\'') && inner[len(inner)-1] == q {
-			inner = strings.TrimSpace(inner[1 : len(inner)-1])
+			// A quoted url() holds a CSS string, so decode its escapes
+			// (e.g. \" inside an inline SVG data URI).
+			inner = decodeStringEscapes(strings.TrimSpace(inner[1 : len(inner)-1]))
 		} else if strings.ContainsAny(inner, " \t\n\r\"'") {
 			return "", false
 		}

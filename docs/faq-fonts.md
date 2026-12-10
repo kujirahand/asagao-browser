@@ -59,7 +59,9 @@ Sans CJK JP on Linux for Japanese), using the first candidate that is
 installed. Mappings in `[fonts]` always win over the table. If no candidate is
 installed, a note is written to standard error and automatic selection is used.
 Set the environment variable `ASAGAO_FONT_DEBUG=1` to print the family chosen
-for each generic name and why.
+for each generic name and why. In the browser, when none of the fonts a page
+asks for is installed, the language's default family (`default`) is used before
+the base font.
 
 ### Choose the language
 
@@ -111,6 +113,54 @@ machine, use `[fonts]` in `config.toml` instead.
   the `files` with their `sha256`).
 - After editing, run `go test ./internal/fontdefaults/`, which validates the
   file, and rebuild the browser.
+
+## Automatic fallback-font download (browser only)
+
+When the browser (`asagao`) has no suitable font, it can download one
+fallback font package in the background. `gao`, the command line and the Go
+library never download anything.
+
+**When it triggers.** At startup, when either of these holds:
+
+- loading the system fonts failed and the built-in Go font is being used, or
+- for the detected language, `sans-serif` or `default` found no installed
+  font from the table's own candidates (it resolved only through the
+  fallback packages, or got no assignment at all),
+
+and that language's package is not already downloaded. Only the package for
+the detected language is downloaded (IPAex for Japanese). The browser does
+not wait for the download, so an offline start is not slowed down.
+
+**What is downloaded.** The fixed URL and SHA-256 recorded in
+`defaults.json` for that package, over https only. The download is verified
+before it is put in place. For Japanese this is the IPAex fonts, and their
+license file is saved next to the fonts.
+
+**Where it is stored.** `os.UserCacheDir()/asagao-browser/fonts/<package>/`:
+
+| OS | Folder |
+|---|---|
+| Linux | `~/.cache/asagao-browser/fonts/` (`$XDG_CACHE_HOME` if set) |
+| macOS | `~/Library/Caches/asagao-browser/fonts/` |
+| Windows | `%LocalAppData%\asagao-browser\fonts\` |
+
+**When it applies.** From the next start. On success, one line is printed to
+stderr saying the font was downloaded and applies after restart; a failure
+prints one line too. Downloaded packages are searched after the operating
+system's font folders.
+
+**Turn it off.** In `config.toml`:
+
+```toml
+[fallback-fonts]
+download = "off"   # "auto" (default) or "off"
+```
+
+Any other value is reported on stderr and treated as `"off"`.
+
+**Delete it.** Remove the package folder (for example
+`~/.cache/asagao-browser/fonts/ipaex`). It is downloaded again on a later
+start unless `download = "off"`.
 
 ## Point at a folder of fonts
 

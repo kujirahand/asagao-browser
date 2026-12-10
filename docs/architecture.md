@@ -82,6 +82,8 @@ The viewer overlays a native editor on the measured box of a plaintext editing h
 | `internal/layout` | Box tree generation, block/table layout, and pagination |
 | `internal/pagesetup` | Resolves page dimensions and margins and adds headers and footers after layout |
 | `internal/mdhtml` | Converts Markdown into HTML for rendering, preserving `<pre>` whitespace and replacing task-list checkboxes with text markers |
+| `internal/htmlmd` | Converts a parsed HTML document (the DOM after scripts ran) into GitHub-flavored Markdown, keeping headings, lists, tables, links and code blocks; the reverse of `internal/mdhtml` |
+| `internal/pagemeta` | Extracts structured metadata (title, meta tags, Open Graph, Twitter cards, links, JSON-LD) from the DOM; used by `asagao render -format structured` |
 | `internal/datauri` | Decodes `data:` URIs (base64 / percent-encoded); used by `layout` and `render` as an image source |
 | `internal/render` | Renders laid-out pages via the `pdf` package |
 | `internal/pdf` | PDF file writing (objects, content streams, and font/image embedding) |
@@ -92,7 +94,7 @@ Layout maps link rectangles and ID and heading positions to pages. Rendering res
 
 Live values for editable text controls, checkboxes, radio buttons and options are stored on DOM nodes separately from their HTML defaults. Scripting, layout and form submission share that state. The viewer syncs edits before dispatching input events and reuses text editors across layout passes.
 
-Installed font families are indexed by face, including every readable face in a TrueType collection (TTC). Faces loaded from the same collection share the file data. Base-font selection still prefers a collection face whose name contains ` JP` and otherwise uses the first readable face.
+Installed font families are indexed by face, including every readable face in a TrueType collection (TTC). Faces loaded from the same collection share the file data. Base-font selection still prefers a collection face whose name contains ` JP` and otherwise uses the first readable face. Building the index reads only each face's table directory, `name` table and the start of its `OS/2` table, not the whole font file, so a page that asks for a named family or a bold or italic face no longer reads every installed font into memory (Issue #635). A face is loaded the first time it is used. If a chosen face then fails to load, it is dropped and the family's next candidate takes its place.
 
 The browser resolves its generic font families at startup of the font set. `syslocale.Detect` determines the language (`[locale] language` in `config.toml`, then `LC_ALL`/`LC_CTYPE`/`LANG`, then the OS API), `fontdefaults.Resolve` walks the embedded OS × language default table (`internal/fontdefaults/defaults.json`) with the user's `[fonts]` mappings taking priority, and the result is applied with `FontSet.SetGenericFamilies`. `FontSet.HasFamily` tells the resolver which candidate names are installed.
 

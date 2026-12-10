@@ -65,6 +65,7 @@ type Engine interface {
 type sessionImpl interface {
 	run(scripts []Script)
 	eval(source, name string) (string, bool, error)
+	evalBool(source, name string) (bool, error)
 	dispatchClick(n *dom.Node) (ran, prevented bool)
 	dispatchSubmit(n *dom.Node) bool
 	dispatchEvent(typ string, n *dom.Node) (ran, prevented bool)
@@ -76,6 +77,7 @@ type sessionImpl interface {
 	setControlValue(n *dom.Node, value string, fireInput, fireChange bool)
 	setEditableText(n *dom.Node, value string)
 	dispatchToggle(n *dom.Node, wasOpen bool)
+	requestCloseDialog(n *dom.Node) bool
 	close()
 	setOnJobDone(f func())
 	setOnNavigate(f func(url string, replace, reload bool))
@@ -257,6 +259,13 @@ func (s *Session) Eval(source, name string) (string, bool, error) {
 	return s.impl.eval(source, name)
 }
 
+// EvalBool runs source as one job on the session's event loop, like Eval,
+// and returns the JavaScript truthiness (ToBoolean) of its completion
+// value.
+func (s *Session) EvalBool(source, name string) (bool, error) {
+	return s.impl.evalBool(source, name)
+}
+
 // DispatchClick fires a click event at n, propagating to its ancestors and
 // then document, and waits for it to finish. It reports whether any
 // listener ran, and whether one called preventDefault.
@@ -398,6 +407,14 @@ func IsFocusable(n *dom.Node) bool {
 // has already applied the change.
 func (s *Session) DispatchToggle(n *dom.Node, wasOpen bool) {
 	s.impl.dispatchToggle(n, wasOpen)
+}
+
+// RequestCloseDialog asks the open dialog n to close, as the Escape key
+// does: it fires a cancelable cancel event and, unless a listener
+// prevented it, closes the dialog (clearing its modal state and firing
+// close). It waits for the event and reports whether the dialog closed.
+func (s *Session) RequestCloseDialog(n *dom.Node) bool {
+	return s.impl.requestCloseDialog(n)
 }
 
 // Close stops the loop and discards all timers; a timer that has not yet

@@ -22,7 +22,7 @@ asagao browser page.html    # the explicit form
 
 ## Kiosk mode
 
-Run `asagao browser-kiosk [URL|file]` to open a maximized window with the tab bar, toolbar and browser scrollbar hidden. Omit the target to open the start page. Press Esc to close the browser. To use this mode for ordinary browser launches, add the following to your browser’s `config.toml`.
+Run `asagao browser-kiosk [URL|file]` to open a fullscreen window with the tab bar, toolbar and browser scrollbar hidden. Omit the target to open the start page. Press Esc to close the browser. To use this mode for ordinary browser launches, add the following to your browser’s `config.toml`.
 
 ```toml
 [browser]
@@ -40,7 +40,12 @@ asagao render page.html -format svg -svg-text outline -o out.svg
 asagao render page.html -format text -o -       # item list on stdout
 asagao render page.html -format json -debug     # page.json with details
 asagao render page.html -format dom -o -        # DOM after the scripts ran
+asagao render page.html -format structured -o - # title, OpenGraph, JSON-LD, ... as JSON
+asagao render page.html -format markdown -o -   # the page body as Markdown
 asagao render page.html -nojs -o out.png        # do not run the scripts
+asagao render -wait-selector '.loaded' page.html # wait until an element appears
+asagao render -wait-script 'window.ready' page.html # wait until a JS expression is truthy
+asagao render -wait-ms 500 page.html            # wait a fixed time in milliseconds
 asagao render -script 'document.title = "x"' page.html   # run your own JS in the page
 asagao render -script-file setup.js page.html   # the same, from a file
 ```
@@ -51,10 +56,30 @@ asagao render -script-file setup.js page.html   # the same, from a file
   fetch limit are reported separately as `RESOURCE SKIPPED <url>`.
   Cookies, the cache and Web Storage are shared with the viewer, so a
   page can read and write the same profile the viewer uses.
-- `-format` is `png` (default), `svg`, `text`, `dom` or `json`; without it
-  the `-o` extension decides (`.svg`, `.txt`, `.html`, `.json`). Without
-  `-o` the output is named after the input (`page.png`, `page.svg`,
-  `page.txt`, `page.json`, `page.dom.html`); `-o -` writes to stdout.
+- `-format` is `png` (default), `svg`, `text`, `dom`, `json`,
+  `structured` or `markdown`; without it the `-o` extension decides
+  (`.svg`, `.txt`, `.html`, `.json`, `.md`, `.markdown`). Without `-o`
+  the output is named after the input (`page.png`, `page.svg`,
+  `page.txt`, `page.json`, `page.dom.html`, `page.structured.json`,
+  `page.md`); `-o -` writes to stdout.
+  `-format structured` writes one JSON object with the page's title, lang,
+  description, canonical URL, author, keywords, Open Graph and Twitter
+  tags, other meta tags, links (stylesheets excluded) and JSON-LD blocks
+  (invalid blocks go to `jsonLdErrors`). The `.json` extension still
+  selects `json` (the drawing items), never `structured`, so ask for it
+  with `-format structured`.
+  `-format markdown` (alias `md`) writes the page body as
+  GitHub-flavored Markdown: headings, lists (including task lists),
+  tables, links, images, code blocks and button labels are kept, while
+  scripts, styles and other form controls are dropped. It converts the
+  whole body — no main-content guessing — but leaves out content that
+  CSS hides (`display: none`, `visibility: hidden`) at the render
+  width; collapsed `<details>` content is kept. A link without text is
+  labelled with its `aria-label` or `title`.
+  Link and image references resolve to absolute URLs for a URL input;
+  references the loader downloaded are shown with their original URL.
+  For a Markdown input the default output is `<name>.page.md`, so the
+  input is never overwritten.
   Several pages (png, svg) are written as `name-1.png`, `name-2.png`, ...
   and cannot go to stdout. A png page too tall for one bitmap is split
   into horizontal bands, written as several files the same way.
@@ -64,6 +89,22 @@ asagao render -script-file setup.js page.html   # the same, from a file
   still running after `-timeout` (default 10s), it prints a warning and
   renders the page as it is. A timer that fires later than `-settle` is
   therefore missed; raise `-settle` for such pages.
+- Explicit wait conditions (also accepted by `asagao query`, Issue #650)
+  replace the default settle wait when any of them is given:
+  - `-wait-selector <CSS>` waits until at least one element matches the
+    CSS selector (using the same syntax as `querySelector`). When
+    JavaScript is disabled, it checks the static DOM once and fails
+    immediately if nothing matches.
+  - `-wait-script <JS>` evaluates the JavaScript expression every 50 ms
+    until its result is truthy (requires JavaScript; `-nojs` or a build
+    without `asagao_js` makes it an error, and a JavaScript exception
+    aborts immediately).
+  - `-wait-ms <ms>` sleeps for the given number of milliseconds.
+  - `-wait-timeout <duration>` sets the timeout for `-wait-selector` and
+    `-wait-script` (default: `-timeout`). Unlike the settle wait, timing
+    out on an explicit wait condition aborts with an error.
+  When several are combined, they run in order: `-wait-selector`, then
+  `-wait-script` (sharing the timeout), and finally `-wait-ms`.
 - `-script <code>` and `-script-file <path>` run your own JavaScript in
   the page after it has settled and before it is rendered, so the output
   reflects what the code changed. Both can be repeated and run in the
@@ -97,7 +138,35 @@ asagao render -script-file setup.js page.html   # the same, from a file
   `console.error` messages are shown, as `console.error: <text>`.
 - In the paged path (PDF and paged PNG/SVG), `-verbose` mainly prints font
   information; the fetch debug log is printed only by the continuous path
-  (`asagao render` to png/svg/text/dom/json, and `asagao query`).
+  (`asagao render` to png/svg/text/dom/json/structured/markdown, and `asagao query`).
+- `-profile` (continuous path only) prints a load-time breakdown to
+  stderr: the total time, then each phase — fetch, HTML parse, CSS,
+  script (including the settle wait), layout (including the first
+  font-set load) and paint — longest first with its share of the total,
+  the text-measurement and image-decode subtotals inside layout and
+  paint, and the remaining "other" time, so the slowest phase is
+  visible before optimising it (Issue #627). Without `-profile` nothing
+  is measured or printed. Phase times can overlap: script execution
+  that queries geometry triggers layout inside the script phase, so on
+  script-heavy pages the shares can add up to more than 100%.
+  `-profile` also prints event counters after the phases
+  (`count <name>: <n>`, Issue #658): final and JS-geometry layout passes
+  (`layout.finalPasses`, `layout.geometryPasses`), geometry-cache hits and
+  misses (`geometry.cacheHit`, `geometry.cacheMiss`), calls of the layout
+  measuring helpers (`layout.contentWidths`, `layout.scratch`,
+  `layout.flexMeasure`, `layout.atomicBoxOf`, `layout.paragraphs`),
+  text calls (`text.advance`, `text.measureMiss`) and the DOM node count
+  (`dom.nodes`). The text-measurement subtotal is timed in
+  coarse units (a layout paragraph pass, a measure-cache miss, or one
+  line-breaking call), never per character. Only the outermost such
+  unit is counted, once, so nested calls are not double counted.
+- `-cpuprofile file` (Issue #658) writes a Go CPU profile
+  (`runtime/pprof`) of the run to `file`; read it with
+  `go tool pprof file`. It is independent of `-profile` and does nothing
+  when omitted. If the run receives SIGINT or SIGTERM (Ctrl-C, or a
+  timeout in a benchmark script), the profile is stopped and kept, the
+  `-profile` breakdown is printed if it was requested, and the process
+  exits with status 130 (SIGINT) or 143 (SIGTERM).
 
 ### Colored console output
 

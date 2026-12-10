@@ -5,6 +5,7 @@ import (
 
 	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/loadprofile"
 )
 
 // Flex layout (CSS Flexbox, row direction). A flex container's frame is
@@ -81,7 +82,7 @@ func (it *flexItem) outerH(h float64) float64 {
 // flexContent lays out the children of a flex container whose content box
 // has x-origin x and width cw, starting at y. It returns the y below the
 // content.
-func (l *layouter) flexContent(n *dom.Node, st *css.Style, x, y, cw float64, bm boxm, heightOverride *float64) float64 {
+func (l *layouter) flexContent(n *dom.Node, st *css.Style, x, y, cw float64, bm boxm, ownH float64, ownOK bool, parentH float64, parentOK bool) float64 {
 	l.step()
 	if l.err != nil {
 		return y
@@ -94,9 +95,8 @@ func (l *layouter) flexContent(n *dom.Node, st *css.Style, x, y, cw float64, bm 
 	// measures positions from the main-start edge (the right there),
 	// which puts the first item at the right without reversing.
 	items := l.flexItems(n, st, x, y, cw)
-	fs := st.FontSize.Value
-	colGap := st.ColumnGap.ResolveVP(l.vp, fs, css.RootFontSize, cw)
-	rowGap := st.RowGap.ResolveVP(l.vp, fs, css.RootFontSize, cw)
+	colGap := l.resolveLen(st, &st.ColumnGap, cw)
+	rowGap := l.resolveLen(st, &st.RowGap, cw)
 	lines := flexLines(items, st.FlexWrap, cw, colGap)
 	if st.FlexWrap == "wrap-reverse" {
 		for i, j := 0, len(lines)-1; i < j; i, j = i+1, j-1 {
@@ -112,6 +112,14 @@ func (l *layouter) flexContent(n *dom.Node, st *css.Style, x, y, cw float64, bm 
 		for _, it := range line {
 			it.h = l.flexMeasure(it, cw)
 			lineH = max(lineH, it.h)
+		}
+		// A single-line flex container aligns items within its content
+		// height, including space introduced by min-height.
+		if st.FlexWrap == "nowrap" {
+			if ownOK {
+				lineH = ownH
+			}
+			lineH = l.clampHeight(st, lineH, bm, parentH, parentOK)
 		}
 		// A line is one pagination unit, like a table row: it moves to
 		// the next page whole rather than splitting between items. A
@@ -138,8 +146,7 @@ func (l *layouter) flexContent(n *dom.Node, st *css.Style, x, y, cw float64, bm 
 func (l *layouter) flexColumn(n *dom.Node, st *css.Style, x, y, cw, defH float64, hasH bool) float64 {
 	items := l.flexItems(n, st, x, y, cw)
 	rev := st.FlexDirection == "column-reverse"
-	fs := st.FontSize.Value
-	rowGap := st.RowGap.ResolveVP(l.vp, fs, css.RootFontSize, cw)
+	rowGap := l.resolveLen(st, &st.RowGap, cw)
 
 	// Cross axis first (widths), then measure natural heights and
 	// resolve each item's flex base height.
@@ -446,6 +453,18 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, x, y, cw float64) []*fl
 			it.basis = mx
 		case cs.Width != nil:
 			it.basis = l.resolveBoxWidth(cs, cs.Width, it.bm, cw)
+		case cs.WidthKeyword != "":
+			// An intrinsic width keyword resolves against the item's
+			// content, as itemContentWidth does for grid items.
+			switch cs.WidthKeyword {
+			case "min-content":
+				it.basis = mn
+			case "fit-content":
+				avail := cw - it.bm.m[css.Left] - it.bm.m[css.Right] - it.bm.hExtra()
+				it.basis = min(max(mn, avail), mx)
+			default:
+				it.basis = mx
+			}
 		default:
 			it.basis = mx
 		}
@@ -496,7 +515,7 @@ func (l *layouter) flexStaticPosition(c *dom.Node, cs, contSt *css.Style, x, y, 
 	}
 	contH, hasContH := 0.0, false
 	if contSt.Height != nil && !contSt.Height.HasPercent() {
-		contH, hasContH = max(contSt.Height.ResolveVP(l.vp, contSt.FontSize.Value, css.RootFontSize, 0), 0), true
+		contH, hasContH = max(l.resolveLen(contSt, contSt.Height, 0), 0), true
 	}
 	justify := func(free float64) float64 {
 		switch contSt.JustifyContent {
@@ -624,9 +643,60 @@ func (l *layouter) flexResolve(items []*flexItem, cw, colGap float64) {
 	}
 }
 
+// maxFlexMeasureMemo bounds layouter.flexMemo; once full, new results
+// are computed but no longer stored.
+const maxFlexMeasureMemo = 65536
+
+// flexMeasureKey identifies one flexMeasure result. The measured height
+// depends only on the item's node (or anonymous run), its style, its
+// resolved width and the containing width: the measurement always runs
+// inside scratch space (measureDepth >= 1 regardless of the caller), image
+// sizes are resolved write-once by loadImage, and flexLayout contains the
+// item's floats, so a result stays valid for the layouter's lifetime.
+type flexMeasureKey struct {
+	node   *dom.Node
+	st     *css.Style
+	w, cw  float64
+	runLen int // >0 only for an anonymous item, keyed by its first run node
+}
+
 // flexMeasure returns the item's margin-box height at its resolved width,
-// laying it out in scratch space as its own formatting context.
+// laying it out in scratch space as its own formatting context. Results
+// are memoized per layouter (Issue #658): nested flex containers measure
+// the same item at the same width over and over (288,948 calls for 279
+// distinct keys on a frozen GitHub page).
 func (l *layouter) flexMeasure(it *flexItem, cw float64) float64 {
+	loadprofile.Count("layout.flexMeasure")
+	key, ok := flexMeasureKeyOf(it, cw)
+	if !ok {
+		return l.flexMeasureRun(it, cw)
+	}
+	if h, hit := l.flexMemo[key]; hit {
+		loadprofile.Count("layout.flexMeasureHit")
+		return h
+	}
+	h := l.flexMeasureRun(it, cw)
+	// A result computed after l.err was set is a partial one: don't fix it.
+	if l.err == nil && len(l.flexMemo) < maxFlexMeasureMemo {
+		if l.flexMemo == nil {
+			l.flexMemo = make(map[flexMeasureKey]float64)
+		}
+		l.flexMemo[key] = h
+	}
+	return h
+}
+
+func flexMeasureKeyOf(it *flexItem, cw float64) (flexMeasureKey, bool) {
+	if it.node != nil {
+		return flexMeasureKey{node: it.node, st: it.st, w: it.w, cw: cw}, true
+	}
+	if len(it.run) > 0 {
+		return flexMeasureKey{node: it.run[0], st: it.st, w: it.w, cw: cw, runLen: len(it.run)}, true
+	}
+	return flexMeasureKey{}, false
+}
+
+func (l *layouter) flexMeasureRun(it *flexItem, cw float64) float64 {
 	var h float64
 	l.scratch(func() {
 		h = l.flexLayout(it, 0, 0, cw, nil)
@@ -773,7 +843,7 @@ func (l *layouter) flexReplaced(it *flexItem, x, y, cw float64, heightOverride *
 	}
 	rx, ry := boxRadii(l.vp, st, boxW, boxH)
 	l.finishBackground(n, st, shadowSlots, colorSlot, imageSlot, boxX, top, boxW, boxH, bm, rx, ry)
-	l.drawBorders(st, bm, boxX, top, boxW, boxH, rx, ry)
+	l.drawBorders(n, st, bm, boxX, top, boxW, boxH, rx, ry)
 	if l.opt.Boxes != nil {
 		l.emit(prim{kind: pBox, node: n, x: boxX, y: top, w: boxW, h: boxH,
 			lw: bm.b[css.Left] + bm.b[css.Right], base: bm.b[css.Top] + bm.b[css.Bottom]})

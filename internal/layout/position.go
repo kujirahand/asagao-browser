@@ -219,19 +219,18 @@ func (l *layouter) buildPins() map[*dom.Node]*Pin {
 				continue
 			}
 			pin.CBX, pin.CBY, pin.CBW, pin.CBH = cb.cx, cb.cy, cb.cw, cb.ch
-			fs := st.FontSize.Value
 			pin.Top, pin.Right, pin.Bottom, pin.Left = math.NaN(), math.NaN(), math.NaN(), math.NaN()
 			if v := st.Inset[css.Top]; v != nil {
-				pin.Top = v.ResolveVP(l.vp, fs, css.RootFontSize, cb.ch)
+				pin.Top = l.resolveLen(st, v, cb.ch)
 			}
 			if v := st.Inset[css.Bottom]; v != nil {
-				pin.Bottom = v.ResolveVP(l.vp, fs, css.RootFontSize, cb.ch)
+				pin.Bottom = l.resolveLen(st, v, cb.ch)
 			}
 			if v := st.Inset[css.Left]; v != nil {
-				pin.Left = v.ResolveVP(l.vp, fs, css.RootFontSize, cb.cw)
+				pin.Left = l.resolveLen(st, v, cb.cw)
 			}
 			if v := st.Inset[css.Right]; v != nil {
-				pin.Right = v.ResolveVP(l.vp, fs, css.RootFontSize, cb.cw)
+				pin.Right = l.resolveLen(st, v, cb.cw)
 			}
 		}
 		pins[b.node] = pin
@@ -464,27 +463,51 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 	hasTop := p.st.Inset[css.Top] != nil
 	hasBottom := p.st.Inset[css.Bottom] != nil
 	if hasLeft {
-		left = p.st.Inset[css.Left].ResolveVP(l.vp, fs, css.RootFontSize, ctx.w)
+		left = l.resolveLen(p.st, p.st.Inset[css.Left], ctx.w)
 	}
 	if hasRight {
-		right = p.st.Inset[css.Right].ResolveVP(l.vp, fs, css.RootFontSize, ctx.w)
+		right = l.resolveLen(p.st, p.st.Inset[css.Right], ctx.w)
 	}
 	if hasTop {
-		top = p.st.Inset[css.Top].ResolveVP(l.vp, fs, css.RootFontSize, ctx.h)
+		top = l.resolveLen(p.st, p.st.Inset[css.Top], ctx.h)
 	}
 	if hasBottom {
-		bottom = p.st.Inset[css.Bottom].ResolveVP(l.vp, fs, css.RootFontSize, ctx.h)
+		bottom = l.resolveLen(p.st, p.st.Inset[css.Bottom], ctx.h)
+	}
+
+	// An open modal dialog sits in the viewport's top layer: its UA style
+	// (position: fixed; inset: 0; margin: auto; fit-content size) centers
+	// it on each axis where the insets are zero and the margins auto. An
+	// author who sets other insets or margins keeps the usual positioning
+	// on that axis.
+	modal := p.n.Tag == "dialog" && p.n.DialogModal
+	vw, vh := l.vp.W, l.vp.H
+	if vw <= 0 || vh <= 0 {
+		vw, vh = ctx.w, ctx.h
+	}
+	centerX := modal && hasLeft && hasRight && left == 0 && right == 0 &&
+		p.st.MarginAuto[css.Left] && p.st.MarginAuto[css.Right]
+	centerY := modal && hasTop && hasBottom && top == 0 && bottom == 0 &&
+		p.st.MarginAuto[css.Top] && p.st.MarginAuto[css.Bottom]
+	if modal {
+		// The backdrop covers the viewport and paints under the dialog.
+		if c := l.styles.BackdropColor(p.n); c != nil {
+			l.emit(prim{kind: pFill, x: 0, y: 0, w: vw, h: vh, color: *c, from: p.n})
+		}
 	}
 
 	// The width follows the block rules, except that left+right with an
 	// auto width stretches the box between the two insets, and an auto
 	// width with at most one inset shrinks to fit the content (the
-	// CSS shrink-to-fit formula over the engine's content widths).
+	// CSS shrink-to-fit formula over the engine's content widths). A
+	// modal dialog never stretches: the UA style gives it a fit-content
+	// size, so with both insets set it still shrinks to fit, whether it
+	// ends up centered or placed by author insets.
 	var contentW float64
 	switch {
 	case p.st.Width != nil:
 		contentW, _ = l.cssWidth(p.st, bm, ctx.w)
-	case hasLeft && hasRight:
+	case hasLeft && hasRight && !centerX && !modal:
 		contentW = l.clampWidth(p.st, ctx.w-left-right-bm.m[css.Left]-bm.m[css.Right]-bm.hExtra(), bm, ctx.w)
 	default:
 		avail := ctx.w - bm.m[css.Left] - bm.m[css.Right] - bm.hExtra()
@@ -508,9 +531,10 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 		h := l.resolveBoxHeight(p.st, p.st.Height, bm, ctx.h) + bm.vExtra()
 		heightOverride = &h
 	}
-	if heightOverride == nil && hasTop && hasBottom {
+	if heightOverride == nil && hasTop && hasBottom && !centerY && !modal {
 		// Both vertical insets set with an auto height: the box
-		// stretches between them, as it does horizontally.
+		// stretches between them, as it does horizontally. A modal
+		// dialog keeps its fit-content height instead (see above).
 		h := max(ctx.h-top-bottom-bm.m[css.Top]-bm.m[css.Bottom], 0)
 		heightOverride = &h
 	}
@@ -535,10 +559,11 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 		heightOverride = &h
 	}
 
-	// A bottom-anchored box must know its own height before it can be
-	// placed, so measure it in a scratch pass at the origin.
+	// A bottom-anchored or vertically centered box must know its own
+	// height before it can be placed, so measure it in a scratch pass at
+	// the origin.
 	var boxH float64
-	if hasBottom && !hasTop {
+	if (hasBottom && !hasTop) || centerY {
 		var ret float64
 		savedMB := l.lastMB
 		l.lastMB = 0
@@ -561,6 +586,9 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 	default:
 		boxLeft = p.staticX + bm.m[css.Left]
 	}
+	if centerX {
+		boxLeft = max((vw-boxW)/2, 0)
+	}
 	var boxTop float64
 	switch {
 	case hasTop:
@@ -569,6 +597,9 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 		boxTop = ctx.y + ctx.h - bottom - bm.m[css.Bottom] - boxH
 	default:
 		boxTop = p.staticY + bm.m[css.Top]
+	}
+	if centerY {
+		boxTop = max((vh-boxH)/2, 0)
 	}
 
 	savedMB, savedFloats := l.lastMB, l.floats
@@ -867,18 +898,17 @@ func (l *layouter) deferRelative(start int, st *css.Style, cw float64) {
 // insets resolve against hb, the containing block's height, which
 // the caller passes as 0 while that height is indefinite.
 func (l *layouter) relativeShift(st *css.Style, cw, hb float64) (dx, dy float64) {
-	fs := st.FontSize.Value
 	switch {
 	case st.Inset[css.Left] != nil:
-		dx = st.Inset[css.Left].ResolveVP(l.vp, fs, css.RootFontSize, cw)
+		dx = l.resolveLen(st, st.Inset[css.Left], cw)
 	case st.Inset[css.Right] != nil:
-		dx = -st.Inset[css.Right].ResolveVP(l.vp, fs, css.RootFontSize, cw)
+		dx = -l.resolveLen(st, st.Inset[css.Right], cw)
 	}
 	switch {
 	case st.Inset[css.Top] != nil:
-		dy = st.Inset[css.Top].ResolveVP(l.vp, fs, css.RootFontSize, hb)
+		dy = l.resolveLen(st, st.Inset[css.Top], hb)
 	case st.Inset[css.Bottom] != nil:
-		dy = -st.Inset[css.Bottom].ResolveVP(l.vp, fs, css.RootFontSize, hb)
+		dy = -l.resolveLen(st, st.Inset[css.Bottom], hb)
 	}
 	return dx, dy
 }

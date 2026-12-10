@@ -110,6 +110,7 @@ var supported = func() map[string]valueCheck {
 		"grid-area":             validGridArea,
 		"grid-column":           func(v string) bool { _, ok := ParseGridLine(v); return ok },
 		"grid-row":              func(v string) bool { _, ok := ParseGridLine(v); return ok },
+		"grid-auto-flow":        func(v string) bool { _, ok := parseGridAutoFlow(v); return ok },
 		"grid-template-areas":   func(v string) bool { _, ok := parseGridAreas(v); return ok },
 		"grid-template-columns": func(v string) bool { _, ok := parseGridColumns(v); return ok || len(parseGridTracks(v)) > 0 },
 		"clip":                  func(v string) bool { return v == "auto" || isEmptyClipRect(v) },
@@ -119,7 +120,7 @@ var supported = func() map[string]valueCheck {
 				return true
 			}
 			l, ok := ParseLength(v)
-			return ok && l.Unit != UnitNone && l.Value >= 0
+			return ok && (l.Unit != UnitNone || l.Value == 0) && l.Value >= 0
 		},
 		"font-weight": func(v string) bool {
 			if oneOf("normal", "bold", "bolder", "lighter")(v) {
@@ -151,7 +152,11 @@ var supported = func() map[string]valueCheck {
 		"-webkit-mask-size":     maskSizeValue,
 		"user-select":           oneOf("auto", "text", "none"),
 		"visibility":            oneOf("visible", "hidden", "collapse"),
-		"text-align":            oneOf("left", "right", "center", "start", "end"), "text-decoration": decorationValue, "text-decoration-line": decorationValue,
+		"opacity": func(v string) bool {
+			_, ok := parseOpacity(v)
+			return ok
+		},
+		"text-align": oneOf("left", "right", "center", "start", "end"), "text-decoration": decorationValue, "text-decoration-line": decorationValue,
 		"vertical-align": func(v string) bool {
 			if oneOf("baseline", "sub", "super", "text-top", "text-bottom", "middle", "top", "bottom")(v) {
 				return true
@@ -160,12 +165,15 @@ var supported = func() map[string]valueCheck {
 			return ok && (l.Unit != UnitNone || l.Value == 0)
 		},
 		"line-height": func(v string) bool { return v == "normal" || nonnegative(v) }, "margin": box, "padding": box,
-		"width":      func(v string) bool { return v == "auto" || nonnegative(v) },
-		"min-width":  func(v string) bool { return v == "auto" || nonnegative(v) },
-		"max-width":  func(v string) bool { return v == "none" || nonnegative(v) },
-		"min-height": func(v string) bool { return v == "auto" || nonnegative(v) },
-		"max-height": func(v string) bool { return v == "none" || nonnegative(v) },
-		"box-sizing": oneOf("content-box", "border-box"),
+		"width": func(v string) bool {
+			return oneOf("auto", "max-content", "min-content", "fit-content")(v) || nonnegative(v)
+		},
+		"min-width":    func(v string) bool { return v == "auto" || nonnegative(v) },
+		"max-width":    func(v string) bool { return v == "none" || nonnegative(v) },
+		"min-height":   func(v string) bool { return v == "auto" || nonnegative(v) },
+		"max-height":   func(v string) bool { return v == "none" || nonnegative(v) },
+		"box-sizing":   oneOf("content-box", "border-box"),
+		"aspect-ratio": func(v string) bool { _, _, ok := parseAspectRatio(v); return ok },
 		"height": func(v string) bool {
 			if v == "auto" {
 				return true

@@ -34,6 +34,34 @@ type trow struct {
 	cells []*tcell
 	group int
 	head  bool
+	anon  bool
+}
+
+func (l *layouter) newTableCell(cc *dom.Node, ccs *css.Style, cw float64) *tcell {
+	span, rowspan := 1, 1
+	if v, err := strconv.Atoi(cc.Attr["colspan"]); err == nil && v > 1 {
+		span = min(v, 1000)
+	}
+	if v, err := strconv.Atoi(cc.Attr["rowspan"]); err == nil && v > 1 {
+		rowspan = min(v, 1000)
+	} else if errors.Is(err, strconv.ErrRange) && v > 0 {
+		rowspan = 1000
+	}
+	tc := &tcell{n: cc, st: ccs, span: span, rowspan: rowspan, fixed: -1, pct: -1}
+	tc.bm = l.boxMetrics(ccs, cw)
+	extra := tc.bm.hExtra()
+	mn, mx := l.contentWidths(cc, ccs, cw)
+	tc.minW, tc.maxW = mn+extra, mx+extra
+	if w := ccs.Width; w != nil {
+		// Only a plain percentage is a column-share weight;
+		// calc() (even with a % term) resolves against cw as a fixed width.
+		if w.Unit == css.UnitPercent {
+			tc.pct = w.Value
+		} else {
+			tc.fixed = w.ResolveVP(l.vp, ccs.FontSize.Value, css.RootFontSize, cw) + extra
+		}
+	}
+	return tc
 }
 
 func (l *layouter) collectRows(n *dom.Node, out *[]*trow, cw float64) {
@@ -41,13 +69,31 @@ func (l *layouter) collectRows(n *dom.Node, out *[]*trow, cw float64) {
 	seenHead := false
 	var collect func(*dom.Node, int, bool)
 	collect = func(parent *dom.Node, groupID int, head bool) {
+		var pending *trow
+		flushPending := func() {
+			if pending != nil {
+				*out = append(*out, pending)
+				pending = nil
+			}
+		}
 		for _, c := range l.styles.LayoutChildren(parent) {
 			if c.IsText() {
 				continue
 			}
 			cs := l.styles.Style(c)
 			switch cs.Display {
+			case "table-cell":
+				// Anonymous table-row generation (CSS 2.1 17.2.1): wrap
+				// consecutive direct table-cell children in an anonymous row.
+				if pending == nil {
+					pending = &trow{group: groupID, head: head, anon: true}
+					if parent != n {
+						pending.gn = parent
+					}
+				}
+				pending.cells = append(pending.cells, l.newTableCell(c, cs, cw))
 			case "table-row-group":
+				flushPending()
 				group++
 				isHead := c.Tag == "thead" && !seenHead
 				if c.Tag == "thead" {
@@ -57,6 +103,7 @@ func (l *layouter) collectRows(n *dom.Node, out *[]*trow, cw float64) {
 				group++
 				groupID = group
 			case "table-row":
+				flushPending()
 				r := &trow{n: c, st: cs, group: groupID, head: head}
 				if parent != n {
 					r.gn = parent
@@ -69,39 +116,18 @@ func (l *layouter) collectRows(n *dom.Node, out *[]*trow, cw float64) {
 					if ccs.Display != "table-cell" {
 						continue
 					}
-					span, rowspan := 1, 1
-					if v, err := strconv.Atoi(cc.Attr["colspan"]); err == nil && v > 1 {
-						span = min(v, 1000)
-					}
-					if v, err := strconv.Atoi(cc.Attr["rowspan"]); err == nil && v > 1 {
-						rowspan = min(v, 1000)
-					} else if errors.Is(err, strconv.ErrRange) && v > 0 {
-						rowspan = 1000
-					}
-					tc := &tcell{n: cc, st: ccs, span: span, rowspan: rowspan, fixed: -1, pct: -1}
-					tc.bm = l.boxMetrics(ccs, cw)
-					extra := tc.bm.hExtra()
-					mn, mx := l.contentWidths(cc, ccs, cw)
-					tc.minW, tc.maxW = mn+extra, mx+extra
-					if w := ccs.Width; w != nil {
-						// Only a plain percentage is a column-share weight;
-						// calc() (even with a % term) resolves against cw as a fixed width.
-						if w.Unit == css.UnitPercent {
-							tc.pct = w.Value
-						} else {
-							tc.fixed = w.ResolveVP(l.vp, ccs.FontSize.Value, css.RootFontSize, cw) + extra
-						}
-					}
-					r.cells = append(r.cells, tc)
+					r.cells = append(r.cells, l.newTableCell(cc, ccs, cw))
 				}
 				*out = append(*out, r)
 			default:
+				flushPending()
 				if parent == n {
 					group++
 					groupID = group
 				}
 			}
 		}
+		flushPending()
 	}
 	collect(n, 0, false)
 }
@@ -293,6 +319,32 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 	if l.err != nil {
 		return 0
 	}
+	var rows []*trow
+	l.collectRows(n, &rows, cw)
+	if len(rows) == 0 {
+		// A table with ordinary children needs an anonymous row and cell.
+		// Until those boxes are constructed, lay out the children as a block
+		// rather than dropping them entirely (e.g. Wikipedia thumbnails).
+		fallback := *st
+		fallback.Display = "block"
+		switch {
+		case widthOverride != nil:
+			fallback.Width = &css.Length{Value: *widthOverride, Unit: css.UnitPT}
+			fallback.BorderBox = false
+		case st.Width != nil:
+			// A table's width includes its padding and border.
+			fallback.BorderBox = true
+		case st.WidthKeyword == "":
+			// An auto-width table shrinks to fit its content.
+			bm := l.boxMetrics(st, cw)
+			avail := max(cw-bm.m[css.Left]-bm.m[css.Right]-bm.hExtra(), 0)
+			mn, mx := l.contentWidths(n, st, avail)
+			w := l.clampWidth(st, max(min(max(mn, min(mx, avail)), avail), 0), bm, cw)
+			fallback.Width = &css.Length{Value: w, Unit: css.UnitPT}
+			fallback.BorderBox, fallback.MinWidth, fallback.MaxWidth = false, nil, nil
+		}
+		return l.block(n, &fallback, x, y, cw)
+	}
 	for _, child := range n.Children {
 		if child.Tag != "caption" {
 			continue
@@ -304,8 +356,6 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 	}
 	fs := st.FontSize.Value
 	bm := l.boxMetrics(st, cw)
-	var rows []*trow
-	l.collectRows(n, &rows, cw)
 
 	ncols := 0
 	busy := make([]int, 0)
@@ -601,7 +651,9 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 		pos := y
 		for i := blk.start; i < blk.end; i++ {
 			l.emitColumnBackgrounds(colBgs, tx, pos, colX, heights[i])
-			l.emitBackground(rows[i].n, rows[i].st, tx, pos, contentW, heights[i], boxm{}, [4]float64{}, [4]float64{})
+			if rows[i].n != nil {
+				l.emitBackground(rows[i].n, rows[i].st, tx, pos, contentW, heights[i], boxm{}, [4]float64{}, [4]float64{})
+			}
 			pos += heights[i]
 		}
 		pos = y
@@ -609,8 +661,10 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 			if anchors && l.opt.Boxes != nil {
 				rowY[i], rowSeen[i] = pos, true
 			}
-			if id := rows[i].n.Attr["id"]; anchors && id != "" {
-				l.emit(prim{kind: pTarget, x: tx, y: pos, w: pos, id: id})
+			if rows[i].n != nil {
+				if id := rows[i].n.Attr["id"]; anchors && id != "" {
+					l.emit(prim{kind: pTarget, x: tx, y: pos, w: pos, id: id})
+				}
 			}
 			for _, c := range rows[i].cells {
 				if l.err != nil {
@@ -631,7 +685,7 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 				l.noUnits++
 				l.cellFlow(c.n, c.st, cx+c.bm.b[css.Left]+c.bm.p[css.Left], cy, innerW)
 				l.noUnits--
-				l.drawBorders(c.st, c.bm, cx, pos, cellW, h, [4]float64{}, [4]float64{})
+				l.drawBorders(c.n, c.st, c.bm, cx, pos, cellW, h, [4]float64{}, [4]float64{})
 				if anchors && l.opt.Boxes != nil {
 					l.emit(prim{kind: pBox, node: c.n, x: cx, y: pos, w: cellW, h: h,
 						lw: c.bm.b[css.Left] + c.bm.b[css.Right], base: c.bm.b[css.Top] + c.bm.b[css.Bottom]})
@@ -720,7 +774,9 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 			if !rowSeen[i] {
 				continue
 			}
-			l.emit(prim{kind: pBox, node: r.n, x: tx, y: rowY[i], w: contentW, h: heights[i]})
+			if r.n != nil {
+				l.emit(prim{kind: pBox, node: r.n, x: tx, y: rowY[i], w: contentW, h: heights[i]})
+			}
 			if r.gn == nil {
 				continue
 			}
@@ -745,7 +801,7 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 	}
 	rx, ry := boxRadii(l.vp, st, tableW, bottom-top)
 	l.finishBackground(n, st, shadowSlots, colorSlot, imageSlot, left, top, tableW, bottom-top, bm, rx, ry)
-	l.drawBorders(st, bm, left, top, tableW, bottom-top, rx, ry)
+	l.drawBorders(n, st, bm, left, top, tableW, bottom-top, rx, ry)
 	// page-break-inside: avoid keeps the table whole when it fits on one
 	// page. A taller table stays in row units so it can split.
 	if !(st.PageBreakInsideAvoid && bottom-top <= l.avail() && l.mergeUnits(before, top, bottom)) {

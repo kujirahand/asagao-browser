@@ -564,8 +564,12 @@ func TestSyntax2IsWhere(t *testing.T) {
 	if got := matchingTexts(t, html, "p:is(div > p, section p)", "p"); !sameStrings(got, []string{"1", "2"}) {
 		t.Errorf("complex :is() arguments = %v", got)
 	}
-	// :not() still takes compound selectors only.
-	for _, bad := range []string{"p:not(:is(.a, .b) p)", ":is()", ":is()", ":where(::before)", ":is(:hover)"} {
+	// :not() takes complex selectors (Selectors L4): only the p outside
+	// .a and .b survives :not(:is(.a, .b) p).
+	if got := matchingTexts(t, html, "p:not(:is(.a, .b) p)", "p"); !sameStrings(got, []string{"3"}) {
+		t.Errorf("complex :not() argument = %v", got)
+	}
+	for _, bad := range []string{":is()", ":is()", ":where(::before)"} {
 		if _, ok := CompileSelector(bad); ok {
 			t.Errorf("CompileSelector(%q) should fail", bad)
 		}
@@ -725,9 +729,18 @@ func TestSyntax2NthChildOf(t *testing.T) {
 }
 
 func TestSyntax2DynamicPseudoClassesNeverMatch(t *testing.T) {
-	for _, sel := range []string{"a:hover", "a:focus", "a:active", "a:visited", "a:focus-visible", "a:link", "p:target"} {
-		if _, ok := CompileSelector(sel); ok {
-			t.Errorf("CompileSelector(%q) should fail: no state to match against", sel)
+	// Dynamic pseudo-classes are valid selectors (querySelector must not
+	// throw), but without a state source they match nothing.
+	html := `<p id="t"><a href="#">x</a></p>`
+	for _, sel := range []string{"a:hover", "a:focus", "a:active", "a:visited", "a:focus-visible", "p:target", ":is(:hover)", "p:focus-within"} {
+		if _, ok := CompileSelector(sel); !ok {
+			t.Errorf("CompileSelector(%q) failed, want a valid selector", sel)
+			continue
+		}
+		for _, tag := range []string{"p", "a"} {
+			if got := matchingTexts(t, html, sel, tag); len(got) != 0 {
+				t.Errorf("%s matched %v without state", sel, got)
+			}
 		}
 	}
 	doc, styles := compute(t, `<style>

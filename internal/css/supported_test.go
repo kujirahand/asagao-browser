@@ -56,6 +56,8 @@ func TestSupportedSamples(t *testing.T) {
 			sample = "inset(50%)"
 		case prop == "visibility":
 			sample = "hidden"
+		case prop == "opacity":
+			sample = "0"
 		case prop == "box-sizing":
 			sample = "border-box"
 		case prop == "float" || prop == "clear":
@@ -118,6 +120,8 @@ func TestSupportedSamples(t *testing.T) {
 			sample = "avoid"
 		case prop == "flex-direction":
 			sample = "row"
+		case prop == "grid-auto-flow":
+			sample = "column"
 		case prop == "flex-wrap":
 			sample = "nowrap"
 		case prop == "justify-content":
@@ -140,6 +144,8 @@ func TestSupportedSamples(t *testing.T) {
 			sample = "2"
 		case prop == "flex-basis":
 			sample = "auto"
+		case prop == "aspect-ratio":
+			sample = "16 / 9"
 		case prop == "page":
 			sample = "chapter"
 		case strings.HasPrefix(prop, "break-") || strings.HasPrefix(prop, "page-break-"):

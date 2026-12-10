@@ -134,6 +134,42 @@ func TestReadLocaleLanguage(t *testing.T) {
 	}
 }
 
+func TestReadFallbackFontDownload(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if got, err := readFallbackFontDownload(path); err != nil || got != "auto" {
+		t.Fatalf("missing config: %q, %v", got, err)
+	}
+	for _, tc := range []struct {
+		input string
+		want  string
+		valid bool
+	}{
+		{"", "auto", true},
+		{"[fonts]\nserif = \"Go\"", "auto", true},
+		{"[fallback-fonts]\ndownload = \"auto\"", "auto", true},
+		{"[fallback-fonts]\ndownload = \"off\" # no network", "off", true},
+		{"[fallback-fonts]\ndownload = \"on\"", "", false},
+		{"[fallback-fonts]\ndownload = \"OFF\"", "", false},
+		{"[fallback-fonts]\ndownload = false", "", false},
+		{"[fallback-fonts", "", false},
+	} {
+		if err := os.WriteFile(path, []byte(tc.input), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := readFallbackFontDownload(path)
+		if (err == nil) != tc.valid || got != tc.want {
+			t.Fatalf("%q: got %q, %v; want %q (valid=%v)", tc.input, got, err, tc.want, tc.valid)
+		}
+	}
+	// [fallback-fonts] does not disturb the [fonts] reader.
+	if err := os.WriteFile(path, []byte("[fallback-fonts]\ndownload = \"off\"\n[fonts]\nserif = \"Go\""), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := readFontConfig(path); err != nil || got["serif"] != "Go" {
+		t.Fatalf("readFontConfig = %v, %v", got, err)
+	}
+}
+
 func TestReadKioskMode(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	if got, err := readKioskMode(path); got || err != nil {

@@ -37,6 +37,25 @@ type Node struct {
 	// FormSelected and FormChecked override the corresponding markup defaults.
 	FormSelected *bool
 	FormChecked  *bool
+	// DialogModal reports whether a <dialog> is currently open as a modal
+	// dialog (showModal()). Scripting maintains it; the cascade and layout
+	// read it to position the dialog in the viewport and draw its
+	// ::backdrop. It is false for a closed dialog and for one opened with
+	// show().
+	DialogModal bool
+	// DialogModalSeq orders modal dialogs by when they were opened with
+	// showModal(): a larger value was opened later and sits higher in
+	// the top layer. Scripting assigns it from a global counter; it is
+	// 0 for a dialog that is not modal.
+	DialogModalSeq int64
+	// ShadowRoot is the shadow root attached to this element by
+	// attachShadow, or nil. It is not part of Children: the cascade
+	// renders the shadow tree in place of the element's light children,
+	// projecting light children into <slot> elements (Issue #198).
+	ShadowRoot *Node
+	// ShadowHost is set on a shadow root node and points back to its
+	// host element.
+	ShadowHost *Node
 }
 
 // IsText reports whether n is a text node.
@@ -100,6 +119,8 @@ type ScriptRef struct {
 
 // Document is a parsed HTML document.
 type Document struct {
+	// DynamicMask is the host resolver for external CSS masks.
+	DynamicMask func(string) string
 	// ScriptingEnabled is true when the document was read with scripting on.
 	// <noscript> then stays in the DOM, but it is not rendered.
 	ScriptingEnabled bool

@@ -4,9 +4,21 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/dom"
 )
 
-// definedFn reports whether a custom element name is registered (for
-// :defined).
-type definedFn = func(string) bool
+// MatchEnv supplies document state the selector engine cannot see in the
+// tree itself. A nil MatchEnv, or a nil field, treats every hyphenated tag
+// as undefined and every dynamic state as not holding.
+type MatchEnv struct {
+	// Defined reports whether a custom element name is registered (for
+	// :defined).
+	Defined func(name string) bool
+	// State reports whether n is in the dynamic state of the named
+	// pseudo-class (lowercase, without the colon): "target", "focus",
+	// "focus-within", "hover" and the others in statePseudoClasses.
+	State func(name string, n *dom.Node) bool
+}
+
+// definedFn is the environment threaded through matching.
+type definedFn = *MatchEnv
 
 // Matcher is a compiled selector list, for matching nodes outside the
 // cascade (for example querySelector).
@@ -28,11 +40,22 @@ func CompileSelector(s string) (m *Matcher, ok bool) {
 // :defined: defined(name) reports whether the custom element name is
 // registered. A nil checker treats every hyphenated tag as undefined.
 func CompileSelectorWithDefined(s string, defined func(string) bool) (m *Matcher, ok bool) {
+	var env *MatchEnv
+	if defined != nil {
+		env = &MatchEnv{Defined: defined}
+	}
+	return CompileSelectorEnv(s, env)
+}
+
+// CompileSelectorEnv is CompileSelector with a matching environment for
+// :defined and the dynamic pseudo-classes (:target, :focus, ...). A nil
+// env matches none of the dynamic states.
+func CompileSelectorEnv(s string, env *MatchEnv) (m *Matcher, ok bool) {
 	sels, ok := parseSelectorList(s)
 	if !ok {
 		return nil, false
 	}
-	return &Matcher{sels: sels, defined: defined}, true
+	return &Matcher{sels: sels, defined: env}, true
 }
 
 // Matches reports whether n matches any selector in the list.

@@ -42,6 +42,7 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/clog"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/fontdefaults"
+	"github.com/kujirahand/asagao-browser/internal/fontfetch"
 	"github.com/kujirahand/asagao-browser/internal/form"
 	"github.com/kujirahand/asagao-browser/internal/giobackend"
 	hlayout "github.com/kujirahand/asagao-browser/internal/layout"
@@ -109,7 +110,12 @@ func newLoader() *netload.Loader {
 		clog.NewAuto(os.Stderr).Warnf("download directory configuration: %v\n", err)
 		dlDir = ""
 	}
-	return &netload.Loader{Client: c, DownloadDir: dlDir, AllowDownloads: true}
+	blocking, err := appconfig.ResolveScriptBlocking()
+	if err != nil {
+		clog.NewAuto(os.Stderr).Warnf("script blocking configuration: %v\n", err)
+		blocking = appconfig.ScriptBlocking{}
+	}
+	return &netload.Loader{Client: c, DownloadDir: dlDir, AllowDownloads: true, ScriptBlocker: netload.NewScriptBlocker(blocking.BlockTracking, blocking.Domains)}
 }
 
 type linkClick struct {
@@ -129,6 +135,7 @@ type loadedPage struct {
 	base       *url.URL // page URL for web pages, nil for local files
 	docBase    *url.URL // <base href> document base URL, nil when the page has none
 	fileDir    string   // directory of the file for local pages
+	localPath  string   // file the engine parsed: the page itself, or netload's localized copy
 	linkDir    string   // directory a local page's <base href> points at, "" for fileDir
 	cleanup    func()
 	loc        string // canonical location (URL or absolute file path)
@@ -140,6 +147,7 @@ type loadedPage struct {
 	err        error
 
 	consoleLogs *consoleLog
+	jsEnabled   bool // whether this page's session can run JavaScript
 
 	// Deferred images (Issue #358): fetchDeferred downloads one
 	// deferred <img loading=lazy> on demand; nil for non-web pages.
@@ -187,6 +195,7 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 			lp.loc = loc
 		}
 	}
+	var dynamicMask func(string) string
 	var path string
 	var internalPageURL *url.URL
 	runJS := true
@@ -273,6 +282,7 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 			return lp
 		}
 		path = nd.Path
+		dynamicMask = nd.DynamicMask
 		if nd.StatusCode >= 400 {
 			// An error page rendered anyway (Issue #304): say so in
 			// the log, the page itself is shown as delivered (or as
@@ -319,9 +329,13 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 		u.Fragment, u.RawFragment = lp.frag, ""
 		pageURL = &u
 	}
+	// The console log exists on every page so the debug dialog's menu
+	// (lint, page info, clear) also works on pages where JavaScript
+	// cannot run; jsEnabled records whether the JS input may be used.
+	lp.consoleLogs = new(consoleLog)
 	var onLog func(string, string)
 	if runJS && scripting.New().Enabled() {
-		lp.consoleLogs = new(consoleLog)
+		lp.jsEnabled = true
 		add := lp.consoleLogs.add
 		lg := clog.NewAuto(os.Stderr)
 		onLog = func(level, text string) {
@@ -331,6 +345,7 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 			}
 		}
 	}
+	lp.localPath = path
 	parsed, err := giobackend.ParseFileAtWithStorage(path, pageURL, runJS, onLog, opt.storage)
 	if err != nil {
 		if lp.cleanup != nil {
@@ -339,6 +354,7 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 		lp.err = err
 		return lp
 	}
+	parsed.Session.Sync(func() { parsed.Doc.DynamicMask = dynamicMask })
 	// Lay out on the session's loop goroutine, so a timer callback
 	// cannot mutate the DOM in the middle of the layout.
 	var doc *giobackend.Document
@@ -444,8 +460,22 @@ func Run(args []string, kiosk bool) error {
 				fmt.Fprintf(os.Stderr, "font configuration: %v\n", tableErr)
 			} else {
 				renderer.SetFontDefaults(table, lang, localeLanguage != "")
+				// Downloaded fallback fonts are searched last (Issue #340).
+				var fetcher fontfetch.Fetcher
+				renderer.SetExtraFontDirs(fetcher.InstalledDirs(table))
 			}
 			renderer.SetFontFamilies(families)
+			if table != nil {
+				// An invalid [fallback-fonts] value is reported and treated
+				// as "off" (safe side). The download runs in the background
+				// and applies from the next start.
+				mode, modeErr := readFallbackFontDownload(configPath)
+				if modeErr != nil {
+					fmt.Fprintf(os.Stderr, "font configuration: %v; automatic font download is off\n", modeErr)
+					mode = "off"
+				}
+				startFallbackFontFetch(table, lang, mode)
+			}
 		}
 	}
 	if err != nil {
@@ -513,6 +543,9 @@ func Run(args []string, kiosk bool) error {
 	go func() {
 		w := new(app.Window)
 		w.Option(app.Title(first.loc), app.Size(unit.Dp(900), unit.Dp(700)))
+		if kiosk {
+			w.Option(kioskWindowMode().Option())
+		}
 		runErr := run(w, first, storage, kiosk)
 		reportMissingGlyphs(os.Stderr, renderer.MissingGlyphRunes())
 		reportSessionMetrics(os.Stderr, renderer)
@@ -1071,6 +1104,19 @@ func (st *browserState) updatePage(gtx layout.Context) {
 	}
 }
 
+// kioskWindowMode は kiosk 時のウィンドウモードを返す。最大化ではなく本物のフルスクリーンにする。
+func kioskWindowMode() app.WindowMode { return app.Fullscreen }
+
+// safeTopInsetPx は上端のセーフエリアの高さ（dp）をピクセルに直す。
+// ウィンドウの高さを食い尽くさないよう、高さの半分を上限にする。
+func safeTopInsetPx(insetDp, pxPerDp float32, height int) int {
+	if insetDp <= 0 || pxPerDp <= 0 || height <= 0 {
+		return 0
+	}
+	px := int(insetDp*pxPerDp + 0.5)
+	return min(px, height/2)
+}
+
 func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk bool) error {
 	winRef = w
 	toolbar := newToolbar()
@@ -1169,16 +1215,33 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 			showTab(prev)
 		}
 	}
-	maximizeOnFirstFrame := kiosk
+	fullscreenOnFirstFrame := kiosk
+	// フルスクリーン時に上端のセーフエリア（ノッチ帯）を避けるための値。
+	var nativeView app.ViewEvent
+	var topInsetDp float32
 	for {
 		switch e := w.Event().(type) {
 		case app.DestroyEvent:
 			return e.Err
+		case app.ViewEvent:
+			nativeView = e
+		case app.ConfigEvent:
+			topInsetDp = 0
+			if e.Config.Mode == app.Fullscreen {
+				topInsetDp = topSafeInsetDp(nativeView)
+			}
 		case app.FrameEvent:
+			// ノッチ付きの Mac のフルスクリーンでは画面上端がノッチ帯に
+			// 隠れるので、その分だけ全体を下へずらして描く (Issue #316)。
+			insetPx := safeTopInsetPx(topInsetDp, e.Metric.PxPerDp, e.Size.Y)
+			e.Size.Y -= insetPx
 			gtx := app.NewContext(&ops, e)
-			if maximizeOnFirstFrame {
-				w.Option(app.Maximized.Option())
-				maximizeOnFirstFrame = false
+			if insetPx > 0 {
+				op.Offset(image.Pt(0, insetPx)).Push(gtx.Ops)
+			}
+			if fullscreenOnFirstFrame {
+				w.Option(kioskWindowMode().Option())
+				fullscreenOnFirstFrame = false
 			}
 			if kiosk && kioskEscape(gtx) {
 				return nil
@@ -1274,6 +1337,11 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 				}
 				if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
 					if st.dialogEscape() {
+						continue
+					}
+					// ビューア自身の alert 等が優先。その次にページの
+					// モーダル dialog を閉じる。
+					if st.closeTopModalDialog() {
 						continue
 					}
 					st.closeSelect()

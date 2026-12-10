@@ -31,6 +31,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/op"
@@ -45,11 +46,14 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/fontcfg"
 	"github.com/kujirahand/asagao-browser/internal/fontdefaults"
 	"github.com/kujirahand/asagao-browser/internal/layout"
+	"github.com/kujirahand/asagao-browser/internal/loadprofile"
 	"github.com/kujirahand/asagao-browser/internal/scripting"
 	"github.com/kujirahand/asagao-browser/internal/svgimg"
 	"github.com/kujirahand/asagao-browser/internal/text"
 	"github.com/kujirahand/asagao-browser/internal/warn"
 	"github.com/kujirahand/asagao-browser/internal/webstorage"
+
+	xdraw "golang.org/x/image/draw"
 )
 
 // Page は記録済み描画オペレーションを持つ1ページです。
@@ -73,7 +77,8 @@ type Page struct {
 	builder   *builder
 	bands     map[int]*pageBand
 	selection *PageText
-	bandIdx   *bandIndex // 帯ごとのアイテム索引（初回の recordBand で構築）
+	bandIdx   *bandIndex   // 帯ごとのアイテム索引（初回の recordBand で構築）
+	pinnedIdx *pinnedIndex // ピン留めアイテムの層別索引（初回の DrawPinned で構築）
 	// pendingImages は非同期デコード待ちの画像キーから、その画像を含む
 	// 記録済み帯の番号集合への対応です（Issue #495 段階B）。
 	pendingImages map[string]map[int]bool
@@ -546,7 +551,15 @@ func parseFile(path string, pageURL *url.URL, runJS bool, onLog func(level, text
 		}
 		src = wrapImageHTML(src, mime, w, title)
 	}
+	prof := loadprofile.Active()
+	var parseStart time.Time
+	if prof != nil {
+		parseStart = time.Now()
+	}
 	doc, err := dom.Parse(bytes.NewReader(src))
+	if prof != nil {
+		prof.AddExclusive(loadprofile.PhaseParse, time.Since(parseStart))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -638,7 +651,14 @@ func parseFile(path string, pageURL *url.URL, runJS bool, onLog func(level, text
 			}
 			doc.Sheets = kept
 		})
+		var scriptStart time.Time
+		if prof != nil {
+			scriptStart = time.Now()
+		}
 		session.Run(scripts)
+		if prof != nil {
+			prof.AddExclusive(loadprofile.PhaseScript, time.Since(scriptStart))
+		}
 	}
 	return &Parsed{Doc: doc, BaseDir: baseDir, Session: session, view: view}, nil
 }
@@ -669,6 +689,14 @@ type Renderer struct {
 	// fontFallback, if set, builds a FontSet when no system font can be
 	// loaded (Issue #339). Only the browser opts in.
 	fontFallback func(dirs []string) (*text.FontSet, error)
+
+	// extraFontDirs are searched after the OS font directories (Issue #340).
+	extraFontDirs []string
+
+	// usedFontFallback and resolveWantsFallback record how the last font
+	// set was built, for NeedsFallbackFonts (Issue #340 §8.2).
+	usedFontFallback     bool
+	resolveWantsFallback bool
 
 	// loadFontSet overrides text.LoadFontSet when non-nil. Tests use it to
 	// simulate an environment without fonts.
@@ -717,6 +745,30 @@ func (r *Renderer) SetFontDefaults(t *fontdefaults.Table, lang string, explicit 
 	r.fonts = nil
 }
 
+// SetExtraFontDirs sets directories searched after the OS font directories,
+// such as downloaded fallback font packages (Issue #340). It must be called
+// before first use; it drops a cached font set.
+func (r *Renderer) SetExtraFontDirs(dirs []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.extraFontDirs = append([]string(nil), dirs...)
+	r.fonts = nil
+}
+
+// NeedsFallbackFonts reports whether the current font resolution
+// qualifies for an automatic fallback-font download (Issue #340 §8.2):
+// the system font set failed to load, or sans-serif/default resolved
+// only at the fallback stage or not at all. It loads the font set if
+// needed (the result is cached, as for the first frame).
+func (r *Renderer) NeedsFallbackFonts() bool {
+	if _, err := r.fontSet(); err != nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.usedFontFallback || r.resolveWantsFallback
+}
+
 func (r *Renderer) imageCache() *imageCache {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -744,6 +796,7 @@ func (r *Renderer) SetImageDecodeNotify(f func()) {
 // genericFamilies returns the generic family assignments for fonts: the
 // default table's resolution when one is set, else the configured mappings.
 func (r *Renderer) genericFamilies(fonts *text.FontSet) map[string]string {
+	r.resolveWantsFallback = false
 	if r.fontDefaults == nil {
 		return r.fontFamilies
 	}
@@ -755,6 +808,16 @@ func (r *Renderer) genericFamilies(fonts *text.FontSet) map[string]string {
 	}, fonts.HasFamily)
 	for _, d := range diags {
 		log.Printf("font configuration: %s", d)
+	}
+	for _, g := range []string{"sans-serif", "default"} {
+		if families[g] == "" {
+			r.resolveWantsFallback = true
+		}
+	}
+	for _, c := range choices {
+		if c.From == "fallback" && (c.Generic == "sans-serif" || c.Generic == "default") {
+			r.resolveWantsFallback = true
+		}
 	}
 	if os.Getenv("ASAGAO_FONT_DEBUG") == "1" {
 		for _, c := range choices {
@@ -770,8 +833,23 @@ func (r *Renderer) fontSet() (*text.FontSet, error) {
 	if r.fonts != nil {
 		return r.fonts, nil
 	}
+	// Load profiling (Issue #627): the first font-set load is charged
+	// to the layout phase — layout cannot start without it, and on a
+	// cold start it is often the largest single cost.
+	prof := loadprofile.Active()
+	var loadStart time.Time
+	if prof != nil {
+		loadStart = time.Now()
+	}
+	defer func() {
+		if prof != nil {
+			prof.AddExclusive(loadprofile.PhaseLayout, time.Since(loadStart))
+		}
+	}()
 	dirs := fontcfg.Gather("")
 	paths := fontcfg.Paths(dirs)
+	paths = append(paths, r.extraFontDirs...)
+	r.usedFontFallback = false
 	load := r.loadFontSet
 	if load == nil {
 		load = text.LoadFontSet
@@ -787,9 +865,13 @@ func (r *Renderer) fontSet() (*text.FontSet, error) {
 		}
 		log.Printf("font configuration: %v; starting with the fallback font", err)
 		fonts = fb
+		r.usedFontFallback = true
 	}
 	for _, name := range fonts.SetGenericFamilies(r.genericFamilies(fonts)) {
 		log.Printf("font configuration: font family %q is unavailable", name)
+	}
+	if r.fontDefaults != nil {
+		fonts.SetDefaultFallback(true)
 	}
 	r.fonts = fonts
 	return fonts, nil
@@ -827,6 +909,22 @@ func (r *Renderer) Layout(p *Parsed) (*Document, error) {
 		return nil, err
 	}
 	doc, baseDir := p.Doc, p.BaseDir
+	if rec := loadprofile.Active(); rec != nil {
+		// Node count of the final document (Issue #658); the walk runs
+		// only when profiling.
+		var n int64
+		var walk func(*dom.Node)
+		walk = func(nd *dom.Node) {
+			n++
+			for _, c := range nd.Children {
+				walk(c)
+			}
+		}
+		if root := dom.RootOf(doc.Body); root != nil {
+			walk(root)
+		}
+		rec.AddCount("dom.nodes", n)
+	}
 	pages, styles, err := layoutPageWithBoxes(doc, baseDir, fonts, true, p.Viewport(), nil)
 	if err != nil {
 		return nil, err
@@ -1309,6 +1407,9 @@ func (b *builder) itemInBand(ops *op.Ops, it layout.Item, bandTop, bandBottom fl
 	case layout.LineItem:
 		b.lineItem(ops, it, bandTop, bandBottom)
 	case layout.ImageItem:
+		if a := it.Alpha(); a < 1 {
+			defer paint.PushOpacity(ops, float32(a)).Pop()
+		}
 		if it.ClipW > 0 && it.ClipH > 0 {
 			cr := clip.Rect{Min: image.Pt(int(it.ClipX), int(it.ClipY)), Max: image.Pt(int(it.ClipX+it.ClipW+0.5), int(it.ClipY+it.ClipH+0.5))}
 			st := cr.Push(ops)
@@ -1670,6 +1771,77 @@ func svgRasterKey(base string, tw, th int) string {
 	return base + "\x00svg" + strconv.Itoa(tw) + "x" + strconv.Itoa(th)
 }
 
+// rasterTargetSize はラスタ画像を表示サイズ hintW x hintH pt で出すときの
+// 保持上限（px）を返します。換算は SVG の svgRasterSize と同じ
+// hint * 96 / 72 * 2（表示 px の2倍の余裕）、1辺の上限は 2048 です。
+// hint のどちらかが 0 以下なら (0, 0) を返し、呼び出し側は従来どおり
+// 原寸でデコードします。ラスタは拡大しないので、原寸との比較は
+// resizeRasterImage 側で行います。
+func rasterTargetSize(hintW, hintH float64) (int, int) {
+	if hintW <= 0 || hintH <= 0 {
+		return 0, 0
+	}
+	tw := int(hintW * 96 / 72 * 2)
+	th := int(hintH * 96 / 72 * 2)
+	if tw > 2048 {
+		tw = 2048
+	}
+	if th > 2048 {
+		th = 2048
+	}
+	if tw < 1 {
+		tw = 1
+	}
+	if th < 1 {
+		th = 1
+	}
+	return tw, th
+}
+
+// rasterImageKey は縮小済みラスタ画像のキャッシュキーです。
+// ow x oh は縮小後の出力寸法で、同じ画像が異なる表示サイズで
+// 使われたとき、小さい表示用に縮小した結果を大きい表示へ
+// 使い回さないために、base キーとは分けます（SVG の svgRasterKey と同じ）。
+func rasterImageKey(base string, ow, oh int) string {
+	return base + "\x00img" + strconv.Itoa(ow) + "x" + strconv.Itoa(oh)
+}
+
+// rasterOutSize は原寸 iw x ih を目標上限 tw x th に収める出力寸法を
+// 返します。アスペクト比は維持し、拡大はしません。目標以下なら
+// 原寸をそのまま返します。
+func rasterOutSize(iw, ih, tw, th int) (int, int) {
+	if tw <= 0 || th <= 0 || (iw <= tw && ih <= th) {
+		return iw, ih
+	}
+	scale := float64(tw) / float64(iw)
+	if s := float64(th) / float64(ih); s < scale {
+		scale = s
+	}
+	if scale >= 1 {
+		return iw, ih
+	}
+	return max(int(float64(iw)*scale+0.5), 1), max(int(float64(ih)*scale+0.5), 1)
+}
+
+// resizeRasterImage は画像が目標寸法 tw x th を超える場合だけ、
+// アスペクト比を保って縮小したコピーを返します。目標以下なら
+// （拡大になる場合を含め）src をそのまま返します。
+func resizeRasterImage(src image.Image, tw, th int) image.Image {
+	bounds := src.Bounds()
+	iw, ih := bounds.Dx(), bounds.Dy()
+	ow, oh := rasterOutSize(iw, ih, tw, th)
+	if ow == iw && oh == ih {
+		return src
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, ow, oh))
+	// 縮小率が大きいと CatmullRom はカーネルの support が広がって
+	// 極端に遅くなるため、PNG 経路（internal/raster）と同じ
+	// ApproxBiLinear を使います。保持は表示 px の2倍の寸法なので、
+	// サンプリングの粗さは表示では目立ちません。
+	xdraw.ApproxBiLinear.Scale(dst, dst.Bounds(), src, bounds, xdraw.Src, nil)
+	return dst
+}
+
 func (b *builder) readImageData(src, dir string) ([]byte, error) {
 	data, isData, err := datauri.Decode(src)
 	if err != nil {
@@ -1718,6 +1890,33 @@ func (b *builder) loadImageOp(src, dir string, hintW, hintH float64, pending *pe
 	if sv, ok := cache.svgSource(base); ok {
 		return b.loadSVGRaster(cache, base, sv, hintW, hintH, pending)
 	}
+	targetW, targetH := rasterTargetSize(hintW, hintH)
+
+	// ジョブの登録キー（Issue #627 案3）。初回は base キーを使うのが
+	// 既存の契約（ジョブ状態と pending は base キーで追う。Issue #495
+	// 段階B）で、縮小したラスタは SVG と同じくサイズ別キーへ置く。
+	// 原寸が判明していて、この表示サイズでは縮小版で足りる場合は、
+	// 最初からサイズ別キーでジョブを登録します。
+	regKey := base
+	if targetW > 0 {
+		if iw, ih, known := cache.imageInfo(base); known {
+			ow, oh := rasterOutSize(iw, ih, targetW, targetH)
+			if ow != iw || oh != ih {
+				regKey = rasterImageKey(base, ow, oh)
+			}
+		}
+	}
+	if regKey == base {
+		// 縮小版だけが保存されていて（base は noRaster 登録）、この
+		// 呼び出しでは原寸が要るときは、登録を取り消して再デコード
+		// できるようにします。hint 無しの呼び出しも原寸が要ります。
+		// SVG の noRaster 登録は、この時点で svgSource が無いことが
+		// 確定しているため、ここには来ません。
+		if _, _, known := cache.imageInfo(base); known {
+			cache.forgetNoRasterJob(base)
+		}
+	}
+
 	job := func() (paint.ImageOp, int, int, error) {
 		data, err := b.readImageData(src, dir)
 		if err != nil {
@@ -1746,23 +1945,33 @@ func (b *builder) loadImageOp(src, dir string, hintW, hintH float64, pending *pe
 		if err != nil {
 			return paint.ImageOp{}, 0, 0, err
 		}
+		sz := img.Bounds().Size()
+		cache.setImageInfo(base, sz.X, sz.Y)
+		if targetW > 0 {
+			if ow, oh := rasterOutSize(sz.X, sz.Y, targetW, targetH); ow != sz.X || oh != sz.Y {
+				// 縮小版はサイズ別キーへ置き、ジョブ自体はラスタを
+				// 保持しない完了（noRaster）として終えます。
+				op := paint.NewImageOp(resizeRasterImage(img, targetW, targetH))
+				cache.putRaster(rasterImageKey(base, ow, oh), op, ow, oh)
+				return paint.ImageOp{}, 0, 0, nil
+			}
+		}
 		op := paint.NewImageOp(img)
-		sz := op.Size()
 		return op, sz.X, sz.Y, nil
 	}
 	var op paint.ImageOp
 	var w, h int
 	var ok bool
 	if b.async {
-		op, w, h, ok = cache.ensureAsync(base, job)
+		op, w, h, ok = cache.ensureAsync(regKey, job)
 		if !ok {
-			if st, exists := cache.jobState(base); !exists || st != imageFailed {
-				pending.note(b, base)
+			if st, exists := cache.jobState(regKey); !exists || st != imageFailed {
+				pending.note(b, regKey)
 			}
 			return paint.ImageOp{}, 0, 0, false
 		}
 	} else {
-		op, w, h, ok = cache.ensureSync(base, job)
+		op, w, h, ok = cache.ensureSync(regKey, job)
 		if !ok {
 			return paint.ImageOp{}, 0, 0, false
 		}
@@ -1772,6 +1981,18 @@ func (b *builder) loadImageOp(src, dir string, hintW, hintH float64, pending *pe
 	}
 	if sv, ok := cache.svgSource(base); ok {
 		return b.loadSVGRaster(cache, base, sv, hintW, hintH, pending)
+	}
+	if targetW > 0 {
+		// ジョブが縮小版をサイズ別キーへ置いて noRaster で終えた
+		// 場合は、そこから返します。
+		if iw, ih, known := cache.imageInfo(base); known {
+			ow, oh := rasterOutSize(iw, ih, targetW, targetH)
+			if ow != iw || oh != ih {
+				if op, w, h, ok := cache.lookup(rasterImageKey(base, ow, oh)); ok {
+					return op, w, h, true
+				}
+			}
+		}
 	}
 	return paint.ImageOp{}, 0, 0, false
 }
@@ -1797,6 +2018,12 @@ func (b *builder) backgroundItem(ops *op.Ops, it layout.BackgroundImageItem, ban
 	p.Begin(ops)
 	roundedRectPath(&p, it.X, it.Y, it.W, it.H, it.RadiusX, it.RadiusY)
 	st := clip.Outline{Path: p.End()}.Op().Push(ops)
+	// The opacity stack is pushed inside the clip, so it pops first.
+	partial := it.Alpha() < 1
+	var opacity paint.OpacityStack
+	if partial {
+		opacity = paint.PushOpacity(ops, float32(it.Alpha()))
+	}
 	startX := it.OriginX
 	if it.RepeatX {
 		for startX > it.X {
@@ -1821,6 +2048,9 @@ func (b *builder) backgroundItem(ops *op.Ops, it layout.BackgroundImageItem, ban
 		if !it.RepeatX {
 			break
 		}
+	}
+	if partial {
+		opacity.Pop()
 	}
 	st.Pop()
 }
@@ -1899,6 +2129,19 @@ func localScript(baseDir string) func(src string) (string, bool) {
 	}
 }
 
+// ComputeStyles runs the cascade for p against the same screen media as
+// its layout, without laying the page out.
+func ComputeStyles(p *Parsed) (*css.Computed, error) {
+	sheets, err := css.ResolveSheets(p.Doc, p.BaseDir, p.BaseDir, false)
+	if err != nil {
+		return nil, err
+	}
+	pw, ph := p.Viewport().points()
+	return css.ComputeStylesOpts(p.Doc, sheets, nil, css.ComputeOptions{Scripting: p.Doc.ScriptingEnabled, Media: css.Media{
+		Type: "screen", Width: pw / 0.75, Height: ph / 0.75,
+	}}), nil
+}
+
 func layoutPage(doc *dom.Document, baseDir string, fonts *text.FontSet, continuous bool) ([]*layout.Page, *css.Computed, error) {
 	return layoutPageWithBoxes(doc, baseDir, fonts, continuous, Viewport{}, nil)
 }
@@ -1914,6 +2157,19 @@ func layoutPageWithBoxes(doc *dom.Document, baseDir string, fonts *text.FontSet,
 // (Issue #356).
 func layoutPageBanded(doc *dom.Document, baseDir string, fonts *text.FontSet, continuous bool, vp Viewport, boxes map[*dom.Node]layout.BoxGeometry, maxHeight float64) ([]*layout.Page, *css.Computed, error) {
 	pw, ph := vp.points()
+	prof := loadprofile.Active()
+	// A non-nil boxes map is a geometry pass for JS; nil is the final
+	// layout. The geometry passes run inside the script phase, so their
+	// time is also inside it (counted only, not de-duplicated; Issue #658).
+	if boxes != nil {
+		prof.AddCount("layout.geometryPasses", 1)
+	} else {
+		prof.AddCount("layout.finalPasses", 1)
+	}
+	var cssStart time.Time
+	if prof != nil {
+		cssStart = time.Now()
+	}
 	sheets, err := css.ResolveSheets(doc, baseDir, baseDir, false)
 	if err != nil {
 		return nil, nil, err
@@ -1925,7 +2181,11 @@ func layoutPageBanded(doc *dom.Document, baseDir string, fonts *text.FontSet, co
 	styles := css.ComputeStylesOpts(doc, sheets, wc, css.ComputeOptions{Scripting: doc.ScriptingEnabled, Media: css.Media{
 		Type: "screen", Width: pw / 0.75, Height: ph / 0.75,
 	}})
+	if prof != nil {
+		prof.AddExclusive(loadprofile.PhaseCSS, time.Since(cssStart))
+	}
 	lay := layout.Options{
+		DynamicMask:   doc.DynamicMask,
 		Boxes:         boxes,
 		Warn:          wc,
 		PageWidth:     pw, // A4, or the browser viewport
@@ -1936,7 +2196,17 @@ func layoutPageBanded(doc *dom.Document, baseDir string, fonts *text.FontSet, co
 		BaseDir:       baseDir,
 		RootDir:       baseDir,
 	}
+	// The layout phase is recorded gross: the text and image sub
+	// phases that run inside it are its breakdown, not a deduction,
+	// so the exclusive phases still partition the total (Issue #627).
+	var layoutStart time.Time
+	if prof != nil {
+		layoutStart = time.Now()
+	}
 	pages, err := layout.Layout(doc, styles, fonts, lay)
+	if prof != nil {
+		prof.AddExclusive(loadprofile.PhaseLayout, time.Since(layoutStart))
+	}
 	if err != nil {
 		return nil, nil, err
 	}

@@ -2,11 +2,12 @@
 // window, the headless renderer / converter and the compatibility linter.
 //
 //	asagao browser [URL|file]     open the browser window
-//	asagao render [flags] input   render to png / svg / text / dom / json / pdf
+//	asagao render [flags] input   render to png / svg / text / dom / json / structured / markdown / pdf
 //	asagao lint [flags] input...  check compatibility of HTML / CSS / SVG
 //	asagao query [flags] selector input   extract elements as JSON
 //	asagao run [flags] script.js       drive the browser from a script
 //	asagao serve [flags]               serve the WebDriver protocol
+//	asagao cdp [flags]                 serve the Chrome DevTools Protocol
 //
 // "asagao URL|file" is a shortcut for "asagao browser URL|file", and
 // plain "asagao" with no arguments opens the browser window on the start
@@ -29,6 +30,7 @@ import (
 	"runtime/debug"
 	"strings"
 
+	"github.com/kujirahand/asagao-browser/internal/cli/cdpcmd"
 	"github.com/kujirahand/asagao-browser/internal/cli/lintcmd"
 	"github.com/kujirahand/asagao-browser/internal/cli/querycmd"
 	"github.com/kujirahand/asagao-browser/internal/cli/runcmd"
@@ -81,6 +83,7 @@ const (
 	actQuery                 // asagao query ...
 	actRun                   // asagao run script.js ...
 	actServe                 // asagao serve ...
+	actCDP                   // asagao cdp ...
 	actRender                // asagao render ...
 	actBrowser               // asagao browser ... (or the shortcut)
 	actBrowserKiosk
@@ -97,12 +100,13 @@ const usageTemplate = `usage: asagao <command> [arguments]
 
 commands:
   browser [URL|file]       open the browser window
-  browser-kiosk [URL|file]  open a maximized browser without tabs or toolbar (Esc to exit)
-  render [flags] input     render a page headlessly (png, svg, text, dom, json) or convert it (pdf)
+  browser-kiosk [URL|file]  open a fullscreen browser without tabs or toolbar (Esc to exit)
+  render [flags] input     render a page headlessly (png, svg, text, dom, json, structured, markdown) or convert it (pdf)
   lint [flags] input...    check whether pages, stylesheets and SVG images display correctly
   query [flags] selector input   print the elements a CSS selector matches, as JSON
   run [flags] script.js [args...]   drive the browser from a JavaScript program (Selenium-style API)
   serve [flags]              serve the W3C WebDriver protocol (remote control over HTTP)
+  cdp [flags]                serve a minimal Chrome DevTools Protocol endpoint (WebSocket)
   version                  print the version
   help                     print this help
 
@@ -110,7 +114,7 @@ shortcut:
   asagao URL|file          same as: asagao browser URL|file
   asagao (no arguments)    open the browser window with the start page
 
-run "asagao render -h", "asagao lint -h", "asagao query -h", "asagao run -h" or "asagao serve -h" for the flags of a command.
+run "asagao render -h", "asagao lint -h", "asagao query -h", "asagao run -h", "asagao serve -h" or "asagao cdp -h" for the flags of a command.
 `
 
 // noArgsUsageLine is the usage line that only applies to the browser
@@ -167,6 +171,8 @@ func route(args []string) routed {
 		return routed{act: actRun, args: args[1:]}
 	case "serve":
 		return routed{act: actServe, args: args[1:]}
+	case "cdp":
+		return routed{act: actCDP, args: args[1:]}
 	case "render":
 		return routed{act: actRender, args: args[1:]}
 	case "browser-kiosk":
@@ -225,6 +231,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case actServe:
 		servecmd.Version = version
 		return servecmd.Run(r.args, stdout, stderr)
+	case actCDP:
+		cdpcmd.Version = version
+		return cdpcmd.Run(r.args, stdout, stderr)
 	case actRender:
 		return runRender(r.args, stdout, stderr)
 	case actBrowser, actBrowserKiosk:

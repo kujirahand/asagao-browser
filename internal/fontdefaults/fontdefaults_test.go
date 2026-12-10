@@ -208,3 +208,36 @@ func TestResolveChoicesSorted(t *testing.T) {
 		}
 	}
 }
+
+func TestFallbackPackageIDs(t *testing.T) {
+	table, err := Parse([]byte(`{
+  "version": 1,
+  "profiles": {"*": {"*": {"default": ["A"]}}},
+  "fallbackFonts": {
+    "ja": ["p-ja"],
+    "zh-Hant": ["p-tc", "p-any"],
+    "*": ["p-any"]
+  },
+  "packages": {"p-ja": {}, "p-tc": {}, "p-any": {}}
+}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		lang string
+		want []string
+	}{
+		{"ja", []string{"p-ja", "p-any"}},
+		{"ja-JP", []string{"p-ja", "p-any"}},
+		{"zh-Hant-HK", []string{"p-tc", "p-any"}},
+		{"zh-Hant", []string{"p-tc", "p-any"}},
+		{"xx", []string{"p-any"}},
+		{"", []string{"p-any"}},
+	}
+	for _, tt := range tests {
+		got := table.FallbackPackageIDs(tt.lang)
+		if strings.Join(got, ",") != strings.Join(tt.want, ",") {
+			t.Errorf("FallbackPackageIDs(%q) = %v, want %v", tt.lang, got, tt.want)
+		}
+	}
+}

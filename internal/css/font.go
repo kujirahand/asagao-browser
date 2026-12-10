@@ -182,10 +182,19 @@ func fontSizeValue(t string) (Length, bool) {
 		return l, true
 	}
 	l, ok := ParseLength(t)
-	if !ok || l.Unit == UnitNone || l.DefinitelyNegative() {
+	if !ok || !validFontSizeLength(l) {
 		return Length{}, false
 	}
 	return l, true
+}
+
+// validFontSizeLength reports whether l is an acceptable font-size length:
+// non-negative, with a unit (a unitless number is valid only when it is 0).
+func validFontSizeLength(l Length) bool {
+	if l.Unit == UnitNone && l.Value != 0 {
+		return false
+	}
+	return !l.DefinitelyNegative()
 }
 
 // parseFont parses `font: [style|weight|variant|stretch]* size[/line-height] family`.

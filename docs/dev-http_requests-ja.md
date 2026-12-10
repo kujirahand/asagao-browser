@@ -65,7 +65,9 @@ Asagao の中で HTTP リクエストを発行しうるコード経路をすべ�
   ガードには到達しない
   → リクエストガード: `(*reqguard.Transport).RoundTrip`
   （`internal/reqguard/reqguard.go`）
-  → `http.DefaultTransport` → ネットワーク
+  → 土台の Transport（`proxycfg.BaseTransport`: `http.DefaultTransport`
+  のクローンで、ホストあたりのアイドル接続を8本保持する。プロキシ
+  設定時はそのプロキシ用 Transport） → ネットワーク
 
 クライアントが構築されるのは次の3か所だけです:
 
@@ -167,6 +169,21 @@ Asagao の中で HTTP リクエストを発行しうるコード経路をすべ�
   429 クールダウンは引き続き適用される。
 - `https:` 文書からの平文 `ws:` 接続は、リクエストを出す前に拒否する。
   セッションを閉じると接続も閉じる。
+
+### 9. フォールバックフォントのダウンロード（ブラウザ起動時、バックグラウンド）
+
+- `internal/fontfetch`（Issue #340）は、ブラウザに適したフォントがないとき
+  フォールバックフォントのパッケージを 1 つダウンロードする。開始するのは
+  ブラウザ（`internal/viewer`）だけで、起動時に goroutine で動く。`gao`、CLI、
+  ライブラリは使わない。フォントは次回の起動から反映される。
+- 専用の `http.Client` を使い、接続先は `internal/fontdefaults/defaults.json`
+  に記録された固定 URL と SHA-256 だけ。利用者やページが指定した URL は
+  届かない。
+- `internal/reqguard`、Cookie、HTTP キャッシュ（`internal/httpcache` /
+  `internal/cachestore`）は**通らない**。`internal/privnet` の対象でもない。
+  https 限定（リダイレクトも、最大 5 回）で、サイズ上限と 120 秒のタイムアウト
+  があり、配置する前に SHA-256 を検証する。`config.toml` の
+  `[fallback-fonts] download = "off"` で無効にできる。
 
 ### リクエスト経路ではないもの
 

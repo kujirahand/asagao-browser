@@ -3,6 +3,8 @@ package css
 import (
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
 )
@@ -11,8 +13,9 @@ import (
 // CompileSelector (querySelector and friends): tag, class and id selectors,
 // attribute selectors, the descendant, child and sibling combinators, and a
 // few structural pseudo-classes. A stylesheet selector that fails to parse
-// (for example, dynamic pseudo-classes such as :hover) becomes a selector
-// that never matches. Pseudo-elements are kept separately from DOM matching.
+// becomes a selector that never matches. Dynamic pseudo-classes such as
+// :hover and :target parse, and match only when a MatchEnv reports the
+// state. Pseudo-elements are kept separately from DOM matching.
 
 type attrSel struct {
 	name string
@@ -23,7 +26,7 @@ type attrSel struct {
 
 type pseudoSel struct {
 	name string
-	not  []extCompound // arguments of :not()
+	not  []extSelector // arguments of :not()
 	a, b int64         // coefficients for the :nth-*() family
 	// sels are the arguments of :is() and :where(); of is the "of S" list
 	// of :nth-child() and :nth-last-child(); rel are the relative selectors
@@ -31,6 +34,9 @@ type pseudoSel struct {
 	sels []extSelector
 	of   []extSelector
 	rel  []relSel
+	// state marks a dynamic pseudo-class (statePseudoClasses), answered
+	// by MatchEnv.State.
+	state bool
 }
 
 // relSel is a relative selector of :has(): a selector matched against
@@ -93,6 +99,8 @@ func splitTop(s string, sep byte) []string {
 			} else if c == quote {
 				quote = 0
 			}
+		case c == '\\':
+			i = skipEscape(s, i)
 		case c == '"' || c == '\'':
 			quote = c
 		case c == '[' || c == '(':
@@ -153,7 +161,9 @@ func parseExtSelector(s string) (extSelector, bool) {
 				}
 				continue
 			}
-			if c == '"' || c == '\'' {
+			if c == '\\' {
+				i = skipEscape(s, i)
+			} else if c == '"' || c == '\'' {
 				quote = c
 			} else if c == '[' || c == '(' {
 				depth++
@@ -191,12 +201,124 @@ func isIdentByte(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c >= 0x80
 }
 
+func isHexDigit(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
+}
+
+// readEscape decodes the CSS escape whose backslash is at s[i]. size is the
+// number of raw bytes consumed, including the backslash and, for a hex
+// escape, the one whitespace byte (or CRLF pair) that may terminate it. ok is
+// false for an invalid escape: a backslash at the end of the input or before
+// a newline.
+func readEscape(s string, i int) (r rune, size int, ok bool) {
+	j := i + 1
+	if j >= len(s) {
+		return 0, 0, false
+	}
+	if isHexDigit(s[j]) {
+		v, n := 0, 0
+		for j < len(s) && n < 6 && isHexDigit(s[j]) {
+			d := s[j]
+			switch {
+			case d >= 'a':
+				d = d - 'a' + 10
+			case d >= 'A':
+				d = d - 'A' + 10
+			default:
+				d -= '0'
+			}
+			v = v<<4 | int(d)
+			j++
+			n++
+		}
+		if j < len(s) {
+			if s[j] == '\r' && j+1 < len(s) && s[j+1] == '\n' {
+				j += 2
+			} else if isSpace(s[j]) {
+				j++
+			}
+		}
+		if v == 0 || v >= 0xD800 && v <= 0xDFFF || v > 0x10FFFF {
+			v = 0xFFFD
+		}
+		return rune(v), j - i, true
+	}
+	if c := s[j]; c == '\n' || c == '\r' || c == '\f' {
+		return 0, 0, false
+	}
+	r, n := utf8.DecodeRuneInString(s[j:])
+	if r == utf8.RuneError && n <= 1 {
+		// Invalid UTF-8: keep the byte as it is.
+		return rune(s[j]), 2, true
+	}
+	return r, 1 + n, true
+}
+
+// readIdent reads a CSS identifier at s[i:] and returns it with CSS escapes
+// decoded, and the raw index just after it.
 func readIdent(s string, i int) (string, int) {
 	j := i
 	for j < len(s) && isIdentByte(s[j]) {
 		j++
 	}
-	return s[i:j], j
+	if j >= len(s) || s[j] != '\\' {
+		return s[i:j], j
+	}
+	var b strings.Builder
+	b.WriteString(s[i:j])
+	for j < len(s) {
+		if isIdentByte(s[j]) {
+			b.WriteByte(s[j])
+			j++
+			continue
+		}
+		if s[j] != '\\' {
+			break
+		}
+		r, size, ok := readEscape(s, j)
+		if !ok {
+			break
+		}
+		b.WriteRune(r)
+		j += size
+	}
+	return b.String(), j
+}
+
+// decodeStringEscapes decodes the escapes inside a quoted CSS string: hex and
+// literal escapes as in an identifier, and a backslash before a newline (a
+// line continuation) or at the end is dropped.
+func decodeStringEscapes(s string) string {
+	if !strings.Contains(s, "\\") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\\' {
+			b.WriteByte(s[i])
+			continue
+		}
+		if r, size, ok := readEscape(s, i); ok {
+			b.WriteRune(r)
+			i += size - 1
+		} else if i+1 < len(s) {
+			// Line continuation: skip the newline (CRLF is one).
+			if s[i+1] == '\r' && i+2 < len(s) && s[i+2] == '\n' {
+				i++
+			}
+			i++
+		}
+	}
+	return b.String()
+}
+
+// skipEscape returns the index of the last byte of the escape starting at
+// the backslash s[i]; an invalid escape is just the backslash itself.
+func skipEscape(s string, i int) int {
+	if _, size, ok := readEscape(s, i); ok {
+		return i + size - 1
+	}
+	return i
 }
 
 func parseExtCompound(s string) (extCompound, bool) {
@@ -208,7 +330,7 @@ func parseExtCompound(s string) (extCompound, bool) {
 	if s[0] == '*' {
 		c.tag = "*"
 		i = 1
-	} else if isIdentByte(s[0]) {
+	} else if isIdentByte(s[0]) || s[0] == '\\' {
 		var id string
 		id, i = readIdent(s, 0)
 		c.tag = strings.ToLower(id)
@@ -264,19 +386,11 @@ func parseExtCompound(s string) (extCompound, bool) {
 				switch name {
 				case "not":
 					for _, arg := range splitTop(args, ',') {
-						if isStatePseudo(strings.TrimSpace(arg)) {
-							// A user-interaction state never holds on
-							// the static page, so the argument never
-							// matches and excludes nothing: a
-							// visually-hidden rule written with
-							// :not(:focus) still applies.
-							continue
-						}
-						ac, ok := parseExtCompound(strings.TrimSpace(arg))
-						if !ok || ac.pseudoElem != "" {
+						as, ok := parseExtSelector(strings.TrimSpace(arg))
+						if !ok || as.pseudoElem != "" {
 							return c, false
 						}
-						p.not = append(p.not, ac)
+						p.not = append(p.not, as)
 					}
 				case "is", "where":
 					// Forgiving list: invalid branches are dropped.
@@ -322,7 +436,8 @@ func parseExtCompound(s string) (extCompound, bool) {
 			} else {
 				switch name {
 				case "first-child", "last-child", "only-child", "root", "scope",
-					"first-of-type", "last-of-type", "only-of-type", "empty", "checked", "defined":
+					"first-of-type", "last-of-type", "only-of-type", "empty", "checked", "defined",
+					"enabled", "disabled":
 				case "before", "after", "first-line", "first-letter":
 					// Legacy single-colon pseudo-elements.
 					if j != len(s) {
@@ -331,10 +446,17 @@ func parseExtCompound(s string) (extCompound, bool) {
 					c.pseudoElem = name
 					i = j
 					continue
+				case "any-link", "link":
 				default:
-					// Dynamic and other unsupported pseudo-classes
-					// (:hover, :focus, ...) never match.
-					return c, false
+					if !statePseudoClasses[name] {
+						// Other unsupported pseudo-classes make the
+						// selector invalid.
+						return c, false
+					}
+					// Dynamic pseudo-classes (:target, :hover,
+					// :focus, ...) are valid; whether they hold is
+					// asked of the matching environment.
+					p.state = true
 				}
 			}
 			c.pseudos = append(c.pseudos, p)
@@ -362,6 +484,8 @@ func matchClose(s string, i int, open, closeB byte) int {
 			continue
 		}
 		switch c {
+		case '\\':
+			i = skipEscape(s, i)
 		case '"', '\'':
 			quote = c
 		case open:
@@ -415,7 +539,7 @@ func parseAttrSel(s string) (attrSel, bool) {
 		if end < 0 {
 			return a, false
 		}
-		a.val = unescapeString(rest[1:end])
+		a.val = decodeStringEscapes(rest[1:end])
 		rest = strings.TrimSpace(rest[end+1:])
 	} else {
 		v, j := readIdent(rest, 0)
@@ -454,12 +578,7 @@ func (a attrSel) matches(n *dom.Node) bool {
 		if want == "" || strings.ContainsAny(want, " \t\n\r\f") {
 			return false
 		}
-		for _, f := range strings.Fields(v) {
-			if f == want {
-				return true
-			}
-		}
-		return false
+		return hasWord(v, want)
 	case "|=":
 		return v == want || strings.HasPrefix(v, want+"-")
 	case "^=":
@@ -651,7 +770,70 @@ func optionDisabledCSS(o *dom.Node) bool {
 	return false
 }
 
+// disableableElement reports whether n can be :enabled or :disabled. Per
+// HTML "Pseudo-classes", only button, input, select, textarea, optgroup,
+// option and fieldset take part; input is not distinguished by type.
+func disableableElement(n *dom.Node) bool {
+	switch n.Tag {
+	case "button", "input", "select", "textarea", "optgroup", "option", "fieldset":
+		return true
+	}
+	return false
+}
+
+// isEnabledState reports :enabled: a disableable element that is not
+// actually disabled.
+func isEnabledState(n *dom.Node) bool {
+	return disableableElement(n) && !isDisabledState(n)
+}
+
+// isDisabledState reports :disabled following the HTML "actually disabled"
+// rules: the element's own disabled attribute, an option in a disabled
+// optgroup (as optionDisabledCSS), an option or optgroup inside a disabled
+// select, or any disableable element inside a disabled fieldset, except
+// within that fieldset's first legend element child.
+func isDisabledState(n *dom.Node) bool {
+	if !disableableElement(n) {
+		return false
+	}
+	if _, ok := n.Attr["disabled"]; ok {
+		return true
+	}
+	if n.Tag == "option" && optionDisabledCSS(n) {
+		return true
+	}
+	child := n
+	for a := n.Parent; a != nil; child, a = a, a.Parent {
+		switch a.Tag {
+		case "select":
+			if n.Tag == "option" || n.Tag == "optgroup" {
+				if _, ok := a.Attr["disabled"]; ok {
+					return true
+				}
+			}
+		case "fieldset":
+			if _, ok := a.Attr["disabled"]; ok && child != firstLegendChild(a) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// firstLegendChild returns fs's first legend element child, or nil.
+func firstLegendChild(fs *dom.Node) *dom.Node {
+	for _, c := range fs.Children {
+		if !notElem(c) && c.Tag == "legend" {
+			return c
+		}
+	}
+	return nil
+}
+
 func (p pseudoSel) matches(n, scope *dom.Node, def definedFn) bool {
+	if p.state {
+		return def != nil && def.State != nil && def.State(p.name, n)
+	}
 	switch p.name {
 	case "root":
 		return n.Parent == nil
@@ -689,6 +871,13 @@ func (p pseudoSel) matches(n, scope *dom.Node, def definedFn) bool {
 		return false
 	case "checked":
 		return isChecked(n)
+	case "enabled":
+		return isEnabledState(n)
+	case "disabled":
+		return isDisabledState(n)
+	case "any-link", "link":
+		// No visited history is kept, so every link is unvisited.
+		return isLink(n)
 	case "defined":
 		// Approximation: an element is defined unless its tag contains a
 		// hyphen (a custom element name) and the registry does not know
@@ -698,7 +887,7 @@ func (p pseudoSel) matches(n, scope *dom.Node, def definedFn) bool {
 		if !strings.Contains(n.Tag, "-") {
 			return true
 		}
-		return def != nil && def(n.Tag)
+		return def != nil && def.Defined != nil && def.Defined(n.Tag)
 	case "empty":
 		for _, c := range n.Children {
 			if c.IsComment() {
@@ -711,7 +900,7 @@ func (p pseudoSel) matches(n, scope *dom.Node, def definedFn) bool {
 		return true
 	case "not":
 		for _, a := range p.not {
-			if a.matches(n, scope, def) {
+			if a.matchesScoped(n, scope, def) {
 				return false
 			}
 		}
@@ -772,8 +961,8 @@ func compoundContainsHas(c extCompound) bool {
 				return true
 			}
 		}
-		for _, nc := range p.not {
-			if compoundContainsHas(nc) {
+		for _, sel := range p.not {
+			if selectorContainsHas(sel) {
 				return true
 			}
 		}
@@ -902,6 +1091,82 @@ func matchForward(sel extSelector, i int, cur, scope *dom.Node, def definedFn) b
 	return false
 }
 
+// scanWords calls visit for each whitespace-separated word of s, with
+// the same splitting semantics as strings.Fields (unicode.IsSpace), until
+// visit returns false. ASCII text takes a byte-wise fast path. Nothing is
+// allocated: selector matching scans class attributes for every candidate
+// rule (millions of times on a large page, Issue #658).
+func scanWords(s string, visit func(string) bool) {
+	start := -1
+	i := 0
+	for i < len(s) {
+		c := s[i]
+		var sp bool
+		size := 1
+		if c < 0x80 {
+			sp = c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r'
+		} else {
+			r, sz := utf8.DecodeRuneInString(s[i:])
+			sp = unicode.IsSpace(r)
+			size = sz
+		}
+		if sp {
+			if start >= 0 {
+				if !visit(s[start:i]) {
+					return
+				}
+				start = -1
+			}
+		} else if start < 0 {
+			start = i
+		}
+		i += size
+	}
+	if start >= 0 {
+		visit(s[start:])
+	}
+}
+
+// hasWord reports whether the whitespace-separated list s contains want.
+func hasWord(s, want string) bool {
+	found := false
+	scanWords(s, func(w string) bool {
+		if w == want {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+// classesMatch reports whether every class in wants appears in the class
+// attribute have, in one pass over have.
+func classesMatch(have string, wants []string) bool {
+	if len(wants) == 1 {
+		return hasWord(have, wants[0])
+	}
+	if len(wants) > 64 {
+		for _, want := range wants {
+			if !hasWord(have, want) {
+				return false
+			}
+		}
+		return true
+	}
+	var found uint64
+	need := uint64(1)<<uint(len(wants)) - 1
+	scanWords(have, func(w string) bool {
+		for i, want := range wants {
+			if w == want {
+				found |= 1 << uint(i)
+			}
+		}
+		return found != need
+	})
+	return found == need
+}
+
 func (c extCompound) matches(n, scope *dom.Node, def definedFn) bool {
 	if notElem(n) || c.pseudoElem != "" {
 		return false
@@ -912,20 +1177,8 @@ func (c extCompound) matches(n, scope *dom.Node, def definedFn) bool {
 	if c.id != "" && c.id != n.Attr["id"] {
 		return false
 	}
-	if len(c.classes) > 0 {
-		have := strings.Fields(n.Attr["class"])
-		for _, want := range c.classes {
-			found := false
-			for _, h := range have {
-				if h == want {
-					found = true
-					break
-				}
-			}
-			if !found {
-				return false
-			}
-		}
+	if len(c.classes) > 0 && !classesMatch(n.Attr["class"], c.classes) {
+		return false
 	}
 	for _, a := range c.attrs {
 		if !a.matches(n) {
@@ -1021,13 +1274,7 @@ func (c extCompound) specificity() (int, int, int) {
 			b++
 			continue
 		}
-		var ma, mb, me int
-		for _, arg := range p.not {
-			xa, xb, xe := arg.specificity()
-			if xa > ma || xa == ma && (xb > mb || xb == mb && xe > me) {
-				ma, mb, me = xa, xb, xe
-			}
-		}
+		ma, mb, me := maxSpecificity(p.not)
 		a, b, e = a+ma, b+mb, e+me
 	}
 	return a, b, e
@@ -1075,14 +1322,24 @@ func (s extSelector) matchAt(i int, n, scope *dom.Node, def definedFn) bool {
 	}
 }
 
-// isStatePseudo reports whether arg is a lone user-interaction
-// pseudo-class such as :focus or :hover.
-func isStatePseudo(arg string) bool {
-	switch strings.ToLower(arg) {
-	case ":hover", ":focus", ":focus-within", ":focus-visible", ":active",
-		":visited", ":target", ":target-within", ":autofill", ":-webkit-autofill",
-		":user-invalid", ":user-valid", ":popover-open", ":modal", ":fullscreen":
-		return true
+// statePseudoClasses are the user-interaction and document-state
+// pseudo-classes. They parse as valid selectors (so querySelector(":target")
+// does not throw) and match only when MatchEnv.State says the state holds.
+// The cascade has no such state, so there they never match and, inside
+// :not(), exclude nothing: a visually-hidden rule written with
+// :not(:focus) still applies.
+var statePseudoClasses = map[string]bool{
+	"hover": true, "active": true, "focus": true, "focus-visible": true,
+	"focus-within": true, "visited": true, "target": true, "target-within": true,
+	"autofill": true, "-webkit-autofill": true, "user-invalid": true,
+	"user-valid": true, "popover-open": true, "modal": true, "fullscreen": true,
+}
+
+// isLink reports whether n is an a or area element with an href (:any-link).
+func isLink(n *dom.Node) bool {
+	if n.Tag != "a" && n.Tag != "area" {
+		return false
 	}
-	return false
+	_, ok := n.Attr["href"]
+	return ok
 }

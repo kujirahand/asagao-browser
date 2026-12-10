@@ -115,17 +115,24 @@ func expandLogical(prop, val string) (out [][2]string, ok bool) {
 		return [][2]string{{p, val}}, true
 	}
 	if prop == "flex-flow" {
-		for _, tok := range strings.Fields(strings.ToLower(val)) {
+		// flex-flow is a shorthand: an omitted component resets to its
+		// initial value (flex-direction: row, flex-wrap: nowrap).
+		toks := strings.Fields(strings.ToLower(val))
+		if len(toks) == 0 {
+			return nil, true // empty value: the declaration is invalid
+		}
+		dir, wrap := "row", "nowrap"
+		for _, tok := range toks {
 			switch tok {
 			case "row", "row-reverse", "column", "column-reverse":
-				out = append(out, [2]string{"flex-direction", tok})
+				dir = tok
 			case "nowrap", "wrap", "wrap-reverse":
-				out = append(out, [2]string{"flex-wrap", tok})
+				wrap = tok
 			default:
 				return nil, true // invalid: the whole declaration is ignored
 			}
 		}
-		return out, true
+		return [][2]string{{"flex-direction", dir}, {"flex-wrap", wrap}}, true
 	}
 	group, rest, ok := splitLogical(prop)
 	if !ok {

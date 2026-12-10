@@ -45,7 +45,11 @@ func (l *layouter) maskPrim(st *css.Style, boxX, boxY, boxW, boxH float64, rx, r
 	if !(boxW > 0) || !(boxH > 0) {
 		return prim{}, false
 	}
-	_, info := l.loadImage(st.MaskImage)
+	src := st.MaskImage
+	if strings.Contains(src, "://") && l.opt.DynamicMask != nil {
+		src = l.opt.DynamicMask(src)
+	}
+	_, info := l.loadImage(src)
 	if !info.ok || info.w <= 0 || info.h <= 0 {
 		l.warnMask(st.MaskImage)
 		return prim{}, false
@@ -73,7 +77,7 @@ func (l *layouter) maskPrim(st *css.Style, boxX, boxY, boxW, boxH float64, rx, r
 	if ph > 2048 {
 		ph = 2048
 	}
-	uri := l.tintedMask(st.MaskImage, *st.BackgroundColor, pw, ph)
+	uri := l.tintedMask(src, *st.BackgroundColor, pw, ph)
 	if uri == "" {
 		l.warnMask(st.MaskImage)
 		return prim{}, false
@@ -113,7 +117,7 @@ func (l *layouter) tintedMask(src string, col css.Color, pw, ph int) string {
 	uri := ""
 	if img := l.maskBitmap(src, pw, ph); img != nil {
 		out := image.NewNRGBA(image.Rect(0, 0, pw, ph))
-		cr, cg, cb := uint8(clamp01(col.R)*255 + 0.5), uint8(clamp01(col.G)*255 + 0.5), uint8(clamp01(col.B)*255 + 0.5)
+		cr, cg, cb := uint8(clamp01(col.R)*255+0.5), uint8(clamp01(col.G)*255+0.5), uint8(clamp01(col.B)*255+0.5)
 		ca := col.Alpha()
 		for y := 0; y < ph; y++ {
 			for x := 0; x < pw; x++ {

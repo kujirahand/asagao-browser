@@ -57,19 +57,26 @@ var formats = []string{"json", "csv", "tsv", "html"}
 
 // config is the parsed command line.
 type config struct {
-	selector string
-	input    string
-	output   string
-	format   string
-	runJS    bool
-	timeout  time.Duration
-	settle   time.Duration
-	verbose  bool
+	selector     string
+	input        string
+	output       string
+	format       string
+	runJS        bool
+	timeout      time.Duration
+	settle       time.Duration
+	waitSelector string
+	waitMs       int
+	waitScript   string
+	waitTimeout  time.Duration
+	verbose      bool
 }
 
 // valueFlags lists the flags that take a value, so "-o out.json" moves as a
 // pair when flags are reordered in front of the positional arguments.
-var valueFlags = map[string]bool{"o": true, "i": true, "timeout": true, "settle": true, "format": true}
+var valueFlags = map[string]bool{
+	"o": true, "i": true, "timeout": true, "settle": true, "format": true,
+	"wait-selector": true, "wait-ms": true, "wait-script": true, "wait-timeout": true,
+}
 
 // reorderArgs moves flags (and their values) in front of the positional
 // arguments, because the flag package stops parsing at the first one.
@@ -113,6 +120,10 @@ func parseArgs(args []string, stderr io.Writer) (*config, error) {
 	fs.BoolVar(&nojs, "nojs", false, "do not run JavaScript; query the page as written")
 	fs.DurationVar(&c.timeout, "timeout", 10*time.Second, "longest time to wait for scripts to finish; after it a warning is printed and the query continues")
 	fs.DurationVar(&c.settle, "settle", 300*time.Millisecond, "the page counts as finished when no script job has run for this long")
+	fs.StringVar(&c.waitSelector, "wait-selector", "", "wait until an element matching this CSS selector appears (replaces the default settle wait)")
+	fs.IntVar(&c.waitMs, "wait-ms", 0, "wait this many milliseconds after load (or after -wait-selector / -wait-script) before querying (replaces the default settle wait)")
+	fs.StringVar(&c.waitScript, "wait-script", "", "wait until this JavaScript expression evaluates to a truthy value (needs JavaScript; replaces the default settle wait)")
+	fs.DurationVar(&c.waitTimeout, "wait-timeout", 0, "timeout for -wait-selector and -wait-script (default: -timeout)")
 	fs.BoolVar(&c.verbose, "verbose", false, "print debug information to stderr: fetches, every JavaScript console message and a summary")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: asagao query [flags] selector [input]")
@@ -146,13 +157,21 @@ func parseArgs(args []string, stderr io.Writer) (*config, error) {
 	if !okFormat {
 		return nil, fmt.Errorf("-format must be one of %s", strings.Join(formats, ", "))
 	}
-	if c.timeout <= 0 {
-		return nil, errors.New("-timeout must be positive")
-	}
-	if c.settle < 0 {
-		return nil, errors.New("-settle must not be negative")
+	if err := c.waitOptions().Validate(c.runJS); err != nil {
+		return nil, err
 	}
 	return c, nil
+}
+
+func (c *config) waitOptions() browser.WaitOptions {
+	return browser.WaitOptions{
+		Selector:    c.waitSelector,
+		Script:      c.waitScript,
+		Delay:       time.Duration(c.waitMs) * time.Millisecond,
+		WaitTimeout: c.waitTimeout,
+		Timeout:     c.timeout,
+		Settle:      c.settle,
+	}
 }
 
 // Run executes "asagao query" with the arguments after the subcommand name
@@ -378,8 +397,12 @@ func query(c *config, matcher *css.Matcher, stderr io.Writer) (*report, error) {
 	} else {
 		fmt.Fprintln(stderr, "JS: disabled")
 	}
+	if c.waitScript != "" && !jsOn {
+		return nil, errors.New("-wait-script requires a build with the asagao_js tag")
+	}
 
 	var htmlPath string
+	var dynamicMask func(string) string
 	var pageURL *url.URL
 	if isURL(c.input) {
 		ld := newLoader(stderr)
@@ -404,6 +427,7 @@ func query(c *config, matcher *css.Matcher, stderr io.Writer) (*report, error) {
 			lg.Warnf("RESOURCE SKIPPED %s\n", s)
 		}
 		htmlPath = nd.Path
+		dynamicMask = nd.DynamicMask
 		pageURL = nd.Base
 	} else {
 		htmlPath = c.input
@@ -416,11 +440,12 @@ func query(c *config, matcher *css.Matcher, stderr io.Writer) (*report, error) {
 		return nil, err
 	}
 	defer parsed.Session.Close()
+	parsed.Session.Sync(func() { parsed.Doc.DynamicMask = dynamicMask })
 	defer giobackend.FlushStorage()
-	if jsOn {
-		waitSettle(parsed.Session.JobsDone, c.timeout, c.settle, func(msg string) {
-			lg.Warnf("warning: %s\n", msg)
-		})
+	if err := browser.WaitPage(parsed.Doc, parsed.Session, jsOn, c.waitOptions(), func(msg string) {
+		lg.Warnf("warning: %s\n", msg)
+	}); err != nil {
+		return nil, err
 	}
 
 	rep := &report{Selector: c.selector, Input: c.input, Matches: []match{}}
@@ -681,8 +706,4 @@ func isURL(s string) bool {
 // implementation is shared in internal/browser (Issue #287).
 func newLoader(stderr io.Writer) *netload.Loader {
 	return browser.NewLoader(stderr)
-}
-
-func waitSettle(jobsDone func() int64, timeout, settle time.Duration, warn func(string)) {
-	browser.WaitSettle(jobsDone, timeout, settle, warn)
 }

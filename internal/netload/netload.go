@@ -89,6 +89,17 @@ type Document struct {
 	// in document order. A download that was attempted and failed is
 	// in Failed instead.
 	Skipped []string
+	// Blocked lists the absolute URLs of the scripts that were not
+	// fetched because the load's script blocker matched their host
+	// (Issue #627 item 6), in document order, without duplicates.
+	// It is empty unless the user opted in to script blocking.
+	Blocked []string
+	// Origins maps a localized subresource file name back to the
+	// absolute URL it was downloaded from (Issue #649). Consumers that
+	// present references from the parsed page (the Markdown output,
+	// for one) use it to show the original URL instead of the local
+	// name. It is nil for non-HTTP loads.
+	Origins map[string]string
 	// StatusCode is the HTTP status code of the main document
 	// response (200 for a normal load, 4xx for an error page that was
 	// rendered anyway; see Load). It is 0 for non-HTTP loads.
@@ -106,6 +117,8 @@ type Document struct {
 	fetchDeferred func(abs string) (string, error)
 	// Cleanup removes the temporary directory.
 	Cleanup func()
+	// DynamicMask resolves a same-origin external CSS mask to a local file.
+	DynamicMask func(string) string
 }
 
 // FetchDeferred downloads one deferred image (an absolute URL from
@@ -211,6 +224,11 @@ type Request struct {
 	// DownloadFilename is the suggested file name, such as the value of
 	// an <a download> attribute. A Content-Disposition filename wins.
 	DownloadFilename string
+	// ScriptBlocker, when non-nil, skips the fetch of <script src>
+	// resources whose host it matches (Issue #627 item 6). A nil
+	// blocker — the default — blocks nothing. A nil field falls back
+	// to the Loader's ScriptBlocker.
+	ScriptBlocker *ScriptBlocker
 }
 
 // resolveLimit turns a Request limit into an effective cap: 0 selects
@@ -247,6 +265,9 @@ type Loader struct {
 	// so callers that are not the browser (query, lint, htmlcmd and so
 	// on) cause no file-system side effects.
 	AllowDownloads bool
+	// ScriptBlocker is the default script blocker of every load (see
+	// Request.ScriptBlocker). A nil blocker blocks nothing.
+	ScriptBlocker *ScriptBlocker
 	// DebugLog, when non-nil, is told about each fetch: the main
 	// document (URL, status, size) and every subresource that was
 	// downloaded or failed. It may be called from several goroutines
@@ -568,6 +589,9 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 	if req.AcceptLanguage == "" && ld != nil {
 		req.AcceptLanguage = ld.AcceptLanguage
 	}
+	if req.ScriptBlocker == nil && ld != nil {
+		req.ScriptBlocker = ld.ScriptBlocker
+	}
 	// Resolve the effective header once for the whole load: resolving
 	// the default can shell out to the OS on macOS, so subresources
 	// must not each redo it in fetchStatus (Issue #458).
@@ -647,7 +671,7 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &localizer{client: c, ctx: ctx, mode: req.Cache, userAgent: req.UserAgent, acceptLanguage: req.AcceptLanguage, base: base, dir: dir, names: map[string]string{}, lazy: req.LazyImages, deferredSet: map[string]bool{}, docCharset: charsetName, debug: debugHook(ld), maxResources: resolveLimit(req.MaxResources, maxResources), maxStylesheets: resolveLimit(req.MaxStylesheets, maxStylesheets)}
+	l := &localizer{client: c, ctx: ctx, mode: req.Cache, userAgent: req.UserAgent, acceptLanguage: req.AcceptLanguage, base: base, dir: dir, names: map[string]string{}, lazy: req.LazyImages, deferredSet: map[string]bool{}, docCharset: charsetName, debug: debugHook(ld), maxResources: resolveLimit(req.MaxResources, maxResources), maxStylesheets: resolveLimit(req.MaxStylesheets, maxStylesheets), blocker: req.ScriptBlocker, blockedSeen: map[string]bool{}}
 	l.docBase = findDocBase(root, base)
 	l.collect(root)
 	l.downloadAll()
@@ -683,7 +707,14 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 		os.RemoveAll(dir)
 		return nil, err
 	}
+	origins := map[string]string{}
+	for abs, name := range l.names {
+		if name != "" {
+			origins[name] = abs
+		}
+	}
 	doc := &Document{
+		Origins:    origins,
 		Path:       index,
 		Base:       base,
 		DocBase:    l.docBase,
@@ -691,6 +722,7 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 		Source:     rawSource,
 		Failed:     l.failed,
 		Skipped:    l.skipped,
+		Blocked:    l.blocked,
 		StatusCode: status,
 		Deferred:   deferred,
 		Cleanup:    func() { os.RemoveAll(dir) },
@@ -735,7 +767,62 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 			return name, nil
 		}
 	}
+	doc.DynamicMask = dynamicMaskFetcher(ctx, c, req, base, dir)
+
 	return doc, nil
+}
+
+// dynamicMaskFetcher fetches same-origin masks added by scripts. The
+// per-document cache bounds requests across repeated layout passes.
+func dynamicMaskFetcher(ctx context.Context, c *http.Client, req Request, base *url.URL, dir string) func(string) string {
+	client := *c
+	sameOrigin := func(u *url.URL) bool {
+		return u.User == nil && u.Scheme == base.Scheme && strings.EqualFold(u.Host, base.Host)
+	}
+	client.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		if !sameOrigin(r.URL) || len(via) >= 10 {
+			return http.ErrUseLastResponse
+		}
+		if c.CheckRedirect != nil {
+			return c.CheckRedirect(r, via)
+		}
+		return nil
+	}
+	var mu sync.Mutex
+	names := map[string]string{}
+	remaining := 2 * time.Second
+	ctx = context.WithoutCancel(ctx)
+	return func(src string) string {
+		u, err := url.Parse(src)
+		if err != nil || !sameOrigin(u) {
+			return ""
+		}
+		u.Fragment = ""
+		key := u.String()
+		mu.Lock()
+		defer mu.Unlock()
+		if name, ok := names[key]; ok {
+			return name
+		}
+		if len(names) >= 64 || remaining <= 0 {
+			return ""
+		}
+		names[key] = ""
+		started := time.Now()
+		defer func() { remaining -= time.Since(started) }()
+		fetchCtx, cancel := context.WithTimeout(ctx, remaining)
+		defer cancel()
+		body, _, _, err := fetchRaw(fetchCtx, &client, key, req.Cache, req.UserAgent, req.AcceptLanguage, 1<<20)
+		if err != nil {
+			return ""
+		}
+		name := "mask-" + fileName(key)
+		if err := os.WriteFile(filepath.Join(dir, name), body, 0o600); err != nil {
+			return ""
+		}
+		names[key] = name
+		return name
+	}
 }
 
 // localizer gathers subresource URLs, downloads them in parallel and
@@ -783,6 +870,27 @@ type localizer struct {
 
 	// debug reports fetch results (Loader.DebugLog); nil reports nothing.
 	debug func(string)
+
+	// blocker, when non-nil, skips the fetch of matched <script src>
+	// resources (Issue #627 item 6). blocked holds their absolute
+	// URLs in document order; blockedSeen deduplicates them.
+	blocker     *ScriptBlocker
+	blocked     []string
+	blockedSeen map[string]bool
+}
+
+// recordBlocked notes one script URL whose fetch the blocker
+// skipped, keeping document order and dropping repeats, and tells
+// the debug hook so the blocked set is visible in verbose logs.
+func (l *localizer) recordBlocked(abs string) {
+	if l.blockedSeen[abs] {
+		return
+	}
+	l.blockedSeen[abs] = true
+	l.blocked = append(l.blocked, abs)
+	if l.debug != nil {
+		l.debug(fmt.Sprintf("subresource %s blocked: script block list", abs))
+	}
 }
 
 // debugHook returns the loader's DebugLog hook, or nil.
@@ -916,7 +1024,15 @@ func (l *localizer) collect(root *html.Node) {
 				}
 				if src, ok := attr(n, "src"); ok {
 					if abs, ok := l.resolve(src); ok {
-						l.register(abs)
+						// A blocked script is not registered, so
+						// it is never fetched; the element stays
+						// in jsNodes and its src is left as-is,
+						// exactly like a failed download.
+						if l.blocker.Blocks(abs) {
+							l.recordBlocked(abs)
+						} else {
+							l.register(abs)
+						}
 						l.jsNodes = append(l.jsNodes, n)
 					}
 				}

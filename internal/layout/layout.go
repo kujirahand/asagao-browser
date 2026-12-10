@@ -6,6 +6,7 @@ import (
 
 	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/loadprofile"
 	"github.com/kujirahand/asagao-browser/internal/text"
 )
 
@@ -58,6 +59,9 @@ type prim struct {
 	base float64 // baseline offset from the top, in points, for a pControl
 	src  string
 	dir  string // directory a pImage or pBgImage src resolves against
+	// opacity is the alpha of a pImage or pBgImage from the element's
+	// effective opacity; zero means not set (opaque). Set by dropInvisible.
+	opacity float64
 	// ofit, oposX, oposY, oiw, oih and ofs carry the object-fit data of
 	// a pImage: the keyword, the object-position, the intrinsic size in
 	// points and the font size for resolving position lengths. paginate
@@ -119,7 +123,11 @@ type layouter struct {
 	fragSeen     map[*dom.Node]bool
 	fragLast     map[*dom.Node]fragEnd
 	units        []unit
-	noUnits      int // >0 while laying out table cell content
+	noUnits      int                        // >0 while laying out table cell content
+	measureDepth int                        // >0 while measuring intrinsic sizes; contentWidths/inlineWidths must stay measurement-only, never size a box that is drawn as-is
+	cwMemo       map[cwKey]cwVal            // memo for contentWidths (Issue #658)
+	svgMemo      map[*dom.Node]string       // memo for inlineSVGSource (Issue #658)
+	flexMemo     map[flexMeasureKey]float64 // memo for flexMeasure (Issue #658)
 	markers      []*marker
 	insideMarker *marker
 	// pendingID is the id of an empty inline element, waiting for the next
@@ -209,13 +217,12 @@ func (bm boxm) hExtra() float64 {
 }
 
 func (l *layouter) boxMetrics(st *css.Style, cw float64) boxm {
-	fs := st.FontSize.Value
 	var bm boxm
 	for i := 0; i < 4; i++ {
-		bm.m[i] = st.Margin[i].ResolveVP(l.vp, fs, css.RootFontSize, cw)
-		bm.p[i] = max(0, st.Padding[i].ResolveVP(l.vp, fs, css.RootFontSize, cw))
+		bm.m[i] = l.resolveLen(st, &st.Margin[i], cw)
+		bm.p[i] = max(0, l.resolveLen(st, &st.Padding[i], cw))
 		if s := st.BorderStyle[i]; s != "none" && s != "hidden" && s != "" {
-			bm.b[i] = max(0, st.BorderWidth[i].ResolveVP(l.vp, fs, css.RootFontSize, cw))
+			bm.b[i] = max(0, l.resolveLen(st, &st.BorderWidth[i], cw))
 		}
 	}
 	return bm
@@ -288,7 +295,7 @@ func isBareWhitespace(run []*dom.Node) bool {
 }
 
 // isWhitespaceRun reports whether a pending inline run contains nothing
-// but whitespace text (no <br>, no <img>, no visible characters).
+// but whitespace text and elements that do not paint their own backgrounds.
 func (l *layouter) isWhitespaceRun(run []*dom.Node) bool {
 	var check func(n *dom.Node) bool
 	check = func(n *dom.Node) bool {
@@ -300,6 +307,10 @@ func (l *layouter) isWhitespaceRun(run []*dom.Node) bool {
 			return true // draws no box
 		}
 		if n.Tag == "br" || n.Tag == "q" || n.Tag == "img" || n.Tag == "canvas" || n.Tag == "svg" || n.Tag == "input" || n.Tag == "select" || n.Tag == "textarea" || n.Tag == "button" || n.Tag == "progress" || n.Tag == "meter" {
+			return false
+		}
+		if st := l.styles.Style(n); st != nil &&
+			(st.BackgroundImage != "" || st.BackgroundGradient != nil || maskApplies(st)) {
 			return false
 		}
 		for _, c := range l.styles.LayoutChildren(n) {
@@ -401,6 +412,7 @@ type boxEntry struct {
 }
 
 func (l *layouter) scratch(f func()) {
+	loadprofile.Count("layout.scratch")
 	np, nu, nf := len(l.prims), len(l.units), len(l.floats)
 	nb := len(l.boxes)
 	defer func() { l.boxes = l.boxes[:nb] }()
@@ -454,6 +466,41 @@ func (l *layouter) faceForRune(st *css.Style, r rune) *text.Face {
 	return f
 }
 
+// fontUnits returns the point sizes of the font-relative ch and ex
+// units for st. 1ch is the advance of the '0' glyph in the element's
+// font (the CSS definition), falling back to 0.5em when the face has
+// no usable '0' advance. 1ex stays approximated as 0.5em: the engine
+// does not read x-height metrics, and 0.5em is the spec's own
+// fallback when the x-height cannot be determined.
+func (l *layouter) fontUnits(st *css.Style) (chPt, exPt float64) {
+	exPt = st.FontSize.Value * 0.5
+	chPt = exPt
+	if f := l.faceForRune(st, '0'); f != nil {
+		if adv := f.Advance('0', st.FontSize.Value); adv > 0 {
+			chPt = adv
+		}
+	}
+	return chPt, exPt
+}
+
+// resolveLen resolves v against st's own font metrics, so ch (also
+// inside calc() and min()/max()/clamp()) uses the real '0' advance of
+// the element's font. The font is consulted only when v actually
+// contains a ch term; other lengths take the plain ResolveVP path,
+// so ordinary layout performs no extra face lookups. Call sites
+// without the element's style at hand keep ResolveVP's 0.5em
+// approximation.
+func (l *layouter) resolveLen(st *css.Style, v *css.Length, percentBase float64) float64 {
+	if v == nil {
+		return 0
+	}
+	if !v.HasCh() {
+		return v.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, percentBase)
+	}
+	chPt, exPt := l.fontUnits(st)
+	return v.ResolveFont(l.vp, st.FontSize.Value, css.RootFontSize, percentBase, chPt, exPt)
+}
+
 // metrics returns the line-box ascent and descent contributed by st,
 // including half-leading from its line-height.
 func (l *layouter) metrics(st *css.Style) (asc, desc float64) {
@@ -478,10 +525,9 @@ func isBlockLevel(display string) bool {
 }
 
 // isFlexDisplay reports whether display makes the element a flex
-// container. inline-flex is laid out as a block-level container for now;
-// the engine has no atomic inline boxes (no inline-block either). In normal
-// flow flow() gives it a shrink-to-fit width instead of filling the
-// containing block (Issue #602).
+// container. In normal flow inline-flex is laid out as an atomic inline box
+// (Issue #609) and keeps its internal flex layout; a block-level flex
+// container is laid out as before.
 func isFlexDisplay(display string) bool {
 	return display == "flex" || display == "inline-flex"
 }
@@ -534,7 +580,13 @@ func isRounded(rx, ry [4]float64) bool {
 // borders that differ per side fall back to four straight lines, which ignore
 // the radii. The rounded stroke is solid only, so a box with any dashed,
 // dotted or double side also falls back to straight lines.
-func (l *layouter) drawBorders(st *css.Style, bm boxm, x, y, w, h float64, rx, ry [4]float64) {
+func (l *layouter) drawBorders(n *dom.Node, st *css.Style, bm boxm, x, y, w, h float64, rx, ry [4]float64) {
+	start := len(l.prims)
+	defer func() {
+		for i := start; i < len(l.prims); i++ {
+			l.prims[i].from = n
+		}
+	}()
 	b := bm.b
 	allSolid := true
 	for _, s := range st.BorderStyle {
@@ -607,10 +659,16 @@ func (l *layouter) measureLegend(legend *dom.Node, st *css.Style, x, cw float64)
 // border behind the legend: the other three sides (and the vertical
 // extents) come from drawBorders with the top width zeroed, then the top
 // border is emitted as the two segments outside [gapX, gapX+gapW].
-func (l *layouter) drawFieldsetBorders(st *css.Style, bm boxm, x, y, w, h, gapX, gapW float64) {
+func (l *layouter) drawFieldsetBorders(n *dom.Node, st *css.Style, bm boxm, x, y, w, h, gapX, gapW float64) {
+	start := len(l.prims)
+	defer func() {
+		for i := start; i < len(l.prims); i++ {
+			l.prims[i].from = n
+		}
+	}()
 	noTop := bm
 	noTop.b[css.Top] = 0
-	l.drawBorders(st, noTop, x, y, w, h, [4]float64{}, [4]float64{})
+	l.drawBorders(n, st, noTop, x, y, w, h, [4]float64{}, [4]float64{})
 	lw := bm.b[css.Top]
 	ly := y + lw/2
 	color, style := st.BorderColor[css.Top], st.BorderStyle[css.Top]
@@ -688,15 +746,57 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	// they flow (Issue #390).
 	ownH, ownOK := l.resolveHeightPct(st, bm, heightOverride, parentH, parentOK)
 	l.pushCbDef(ownH, ownOK)
+	// A percentage height that cannot resolve against an indefinite
+	// containing block behaves as auto (CSS Sizing 3), so the
+	// aspect-ratio transfers below apply to it as they do to an
+	// unspecified height.
+	heightAuto := st.Height == nil || !ownOK
 	var contentW float64
 	if widthOverride != nil {
 		contentW = *widthOverride
 	} else if w, ok := l.cssWidth(st, bm, cw); ok {
 		contentW = w
+	} else if st.WidthKeyword != "" {
+		// An intrinsic width keyword sizes the box from its content
+		// instead of filling the containing block (Issue #438: GitHub's
+		// marquee list is width: max-content inside an overflow: hidden
+		// wrapper and must stay one wide band).
+		mn, mx := l.contentWidths(n, st, cw)
+		avail := cw - bm.m[css.Left] - bm.m[css.Right] - bm.hExtra()
+		w := mx
+		switch st.WidthKeyword {
+		case "min-content":
+			w = mn
+		case "fit-content":
+			w = min(max(mn, avail), mx)
+		}
+		contentW = l.clampWidth(st, w, bm, cw)
+	} else if st.AspectRatio > 0 && ownOK && widthOverride == nil {
+		// The ratio transfers the final height, i.e. after the
+		// min/max-height clamp that the height itself goes through
+		// below: height:200px with max-height:100px and a 1/1 ratio
+		// makes a 100x100 box, not a 200-wide one.
+		if rw, ok := ratioContentWidth(st, bm, l.clampHeight(st, ownH, bm, parentH, parentOK)); ok {
+			contentW = l.clampWidth(st, rw, bm, cw)
+		}
 	} else {
 		contentW = l.clampWidth(st, cw-bm.m[css.Left]-bm.m[css.Right]-bm.hExtra(), bm, cw)
 	}
 	contentW = max(contentW, 0)
+	if heightAuto && heightOverride == nil && !ownOK {
+		if rh, ok := ratioContentHeight(st, bm, contentW); ok && rh > 0 {
+			// Clamp before publishing the height: children resolve
+			// percentage heights against the final height, so the
+			// definite height must already include min/max-height.
+			// The stack top is this box's own entry, pushed above
+			// and popped only when this box closes.
+			rh = l.clampHeight(st, rh, bm, parentH, parentOK)
+			ownH, ownOK = rh, true
+			if len(l.cbDefStack) > 0 {
+				l.cbDefStack[len(l.cbDefStack)-1] = cbDef{h: rh, ok: true}
+			}
+		}
+	}
 	boxX := x + bm.m[css.Left]
 	boxW := contentW + bm.hExtra()
 	if widthOverride == nil {
@@ -781,7 +881,7 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	if st.Display == "grid" {
 		end = l.gridContent(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW, ownH)
 	} else if isFlexDisplay(st.Display) {
-		end = l.flexContent(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW, bm, heightOverride)
+		end = l.flexContent(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW, bm, ownH, ownOK, parentH, parentOK)
 	} else if legend != nil {
 		contentY := max(boxTop+bm.b[css.Top], top+legendH) + bm.p[css.Top]
 		prevSkip := l.skip
@@ -862,6 +962,11 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 		h := l.resolveBoxHeight(st, st.Height, bm, parentH)
 		bottom = top + bm.b[css.Top] + bm.p[css.Top] + h + bm.p[css.Bottom] + bm.b[css.Bottom]
 	}
+	if heightAuto && heightOverride == nil {
+		if rh, ok := ratioContentHeight(st, bm, contentW); ok {
+			bottom = top + bm.b[css.Top] + bm.p[css.Top] + rh + bm.p[css.Bottom] + bm.b[css.Bottom]
+		}
+	}
 	if heightOverride != nil && *heightOverride > bottom-top {
 		bottom = top + *heightOverride
 	}
@@ -902,9 +1007,9 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	rx, ry := boxRadii(l.vp, st, boxW, bottom-boxTop)
 	l.finishBackground(n, st, shadowSlots, colorSlot, imageSlot, boxX, boxTop, boxW, bottom-boxTop, bm, rx, ry)
 	if legend != nil && bm.b[css.Top] > 0 && !isRounded(rx, ry) {
-		l.drawFieldsetBorders(st, bm, boxX, boxTop, boxW, bottom-boxTop, legendGapX, legendGapW)
+		l.drawFieldsetBorders(n, st, bm, boxX, boxTop, boxW, bottom-boxTop, legendGapX, legendGapW)
 	} else {
-		l.drawBorders(st, bm, boxX, boxTop, boxW, bottom-boxTop, rx, ry)
+		l.drawBorders(n, st, bm, boxX, boxTop, boxW, bottom-boxTop, rx, ry)
 	}
 	if legend != nil {
 		// The legend paints over the top border line; only its text
@@ -919,7 +1024,11 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	}
 	if n.Tag == "summary" && n.Parent != nil && n.Parent.Tag == "details" && boxW > 0 && bottom-top > 0 {
 		l.emit(prim{kind: pControl, node: n, text: "summary", x: boxX, y: top, w: boxW, h: bottom - top, fs: fs})
+		start := len(l.prims)
 		l.emitDisclosureMarker(n.Parent, st, boxX+2, top+bm.b[css.Top]+bm.p[css.Top]+fs*0.55)
+		for i := start; i < len(l.prims); i++ {
+			l.prims[i].from = n
+		}
 	}
 	// Inline-level position:relative boxes inside this block shift
 	// only their own drawing; blockWH's range shift below cannot see
@@ -1031,7 +1140,7 @@ func (l *layouter) iframeW(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	l.emitBackground(n, st, boxX, top, boxW, boxH, bm, rx, ry)
 	if fp != nil {
 		ox, oy := boxX+bm.b[css.Left]+bm.p[css.Left], top+bm.b[css.Top]+bm.p[css.Top]
-		l.emit(prim{kind: pFrame, x: ox, y: oy, w: contentW, h: contentH, items: fp.Items})
+		l.emit(prim{kind: pFrame, from: n, x: ox, y: oy, w: contentW, h: contentH, items: fp.Items})
 		links, targets := frameNav(fp, ox, oy, contentW, contentH)
 		for _, lk := range links {
 			l.emit(prim{kind: pLink, text: lk.Href, x: lk.X, y: lk.Y, w: lk.W, h: lk.H, node: lk.Node})
@@ -1042,7 +1151,7 @@ func (l *layouter) iframeW(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 			}
 		}
 	}
-	l.drawBorders(st, bm, boxX, top, boxW, boxH, rx, ry)
+	l.drawBorders(n, st, bm, boxX, top, boxW, boxH, rx, ry)
 	before := len(l.units)
 	if bottom > top {
 		l.addUnit(top, bottom)
@@ -1160,21 +1269,12 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) (end float
 			y = l.clearBlock(cs, y)
 			run = append(run, c)
 			flushRun()
-		case cs.Display == "inline-flex" && cs.Width == nil:
-			// There are no atomic inline boxes, so an inline-flex
-			// container in normal flow is still laid out as a block
-			// (keeping its flex layout), but with a shrink-to-fit
-			// width: max-content capped by the available width and
-			// clamped by min/max-width. Filling the containing block
-			// would stretch it (Issue #602). An explicit width takes
-			// the ordinary block path below.
-			flushRun()
-			y = l.clearBlock(cs, y)
-			bm := l.boxMetrics(cs, cw)
-			avail := max(cw-bm.m[css.Left]-bm.m[css.Right]-bm.hExtra(), 0)
-			mn, mx := l.contentWidths(c, cs, avail)
-			w := l.clampWidth(cs, max(min(max(mn, min(mx, avail)), avail), 0), bm, cw)
-			y = l.blockW(c, cs, x, y, cw, &w)
+		case cs.Display == "inline-flex":
+			// An inline-flex container takes part in the line as an
+			// atomic inline box (Issue #609); its flex layout is kept
+			// inside the box. An explicit width is honoured by the
+			// atomic box itself.
+			run = append(run, c)
 		case isBlockLevel(cs.Display):
 			flushRun()
 			y = l.clearBlock(cs, y)

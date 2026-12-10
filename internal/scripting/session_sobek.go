@@ -1416,6 +1416,34 @@ func (s *sobekSession) eval(source, name string) (string, bool, error) {
 	return result, has, err
 }
 
+// evalBool runs one piece of host-supplied code (Session.EvalBool) as a
+// job on the loop and returns the JavaScript truthiness of its completion
+// value.
+func (s *sobekSession) evalBool(source, name string) (bool, error) {
+	var truthy bool
+	var err error
+	ok := s.submit(func() {
+		s.runJob(func() {
+			v, rerr := s.vm.RunScript(name, source)
+			if rerr != nil {
+				if _, interrupted := rerr.(*sobek.InterruptedError); interrupted {
+					err = rerr
+				} else {
+					err = fmt.Errorf("%s", formatJSError(rerr))
+				}
+				return
+			}
+			if v != nil {
+				truthy = v.ToBoolean()
+			}
+		})
+	})
+	if !ok {
+		return false, fmt.Errorf("scripting session is closed")
+	}
+	return truthy, err
+}
+
 // maybeFireLoad fires the window load event once the initial scripts
 // are done and no dynamic external script is still loading.
 func (s *sobekSession) maybeFireLoad() {
@@ -1444,6 +1472,11 @@ func (s *sobekSession) dispatchSubmit(n *dom.Node) bool {
 func (s *sobekSession) dispatchEvent(typ string, n *dom.Node) (ran, prevented bool) {
 	s.dispatch(typ, n, &ran, &prevented)
 	return ran, prevented
+}
+
+// requestCloseDialog implements Session.RequestCloseDialog.
+func (s *sobekSession) requestCloseDialog(n *dom.Node) bool {
+	return s.requestCloseDialogHost(n)
 }
 
 // dispatchToggle queues a toggle event for a details or dialog whose

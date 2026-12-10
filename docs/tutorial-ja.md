@@ -34,7 +34,7 @@ go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@lates
 ```sh
 git clone https://github.com/kujirahand/asagao-browser.git
 cd asagao-browser
-just build   # フルビルドが bin/asagao（Windows では bin/asagao.exe） にできます
+just build   # bin/asagao と bin/gao（Windows では .exe 付き）ができます
 ```
 
 ソースビルドは `PATH` に入らないので、ソースからビルドした場合は、このチュートリアル後半の `asagao` を `./bin/asagao`（Windows では `./bin/asagao.exe`）と読み替えてください。どちらの場合も、入ったかどうか確認しましょう:
@@ -221,6 +221,10 @@ asagao query "a" -format html -o links.html https://api.aoikujira.com/ip/
 ホストに何もインストールしたくない場合は、イメージを一度ビルドしてコンテナの中でレンダリングします。日本語を含むフォントが同梱されています。
 
 ```sh
+# リポジトリを取得
+git clone https://github.com/kujirahand/asagao-browser.git
+cd asagao-browser
+# Dockerをビルド
 docker build -t asagao-browser .
 docker run --rm -v "$PWD:/work" asagao-browser render hello.html -o hello.png
 ```

@@ -28,20 +28,21 @@ const (
 // ctrlBox is a form control laid out as an inline replaced element. It is
 // drawn statically from existing primitives; it cannot be operated.
 type ctrlBox struct {
-	kind     ctrlKind
-	st       *css.Style
-	w, h     float64
-	base     float64 // baseline offset from the box top, for text-bearing kinds
-	icon     *imgBox
-	iconNode *dom.Node
-	label    string   // text shown in a text field, button or select
-	lines    []string // textarea content lines
-	checked  bool
-	hint     bool // label or lines hold a placeholder, drawn in gray
-	node     *dom.Node
-	frac     float64 // progress/meter: filled fraction, 0..1
-	determ   bool    // progress: has a value (determinate)
-	level    int     // meter: 0 optimal, 1 suboptimal, 2 sub-suboptimal
+	kind           ctrlKind
+	st             *css.Style
+	w, h           float64
+	ml, mr, mt, mb float64
+	base           float64 // baseline offset from the box top, for text-bearing kinds
+	icon           *imgBox
+	iconNode       *dom.Node
+	label          string   // text shown in a text field, button or select
+	lines          []string // textarea content lines
+	checked        bool
+	hint           bool // label or lines hold a placeholder, drawn in gray
+	node           *dom.Node
+	frac           float64 // progress/meter: filled fraction, 0..1
+	determ         bool    // progress: has a value (determinate)
+	level          int     // meter: 0 optimal, 1 suboptimal, 2 sub-suboptimal
 	// kindName is the Control.Kind reported for the control.
 	kindName string
 	// flowKids marks a button whose block-level children are flowed
@@ -51,6 +52,12 @@ type ctrlBox struct {
 	flowKids       bool
 	insL, insT     float64
 	extraW, extraH float64
+
+	// maskSt is the style of a button's mask-painted icon child (Issue
+	// #637), drawn through maskPrim at maskW x maskH; iconNode is that
+	// child. nil when the button has no mask icon.
+	maskSt       *css.Style
+	maskW, maskH float64
 }
 
 var (
@@ -71,6 +78,12 @@ var (
 const (
 	ctrlBorderWidth = 0.75
 	ctrlPadX        = 4 // left padding of the label inside a field
+	// ctrlIconGap separates a button's mask icon from its text label.
+	ctrlIconGap = 4
+	// ctrlMaskIconSize is the size of a mask icon whose element has no
+	// usable width or height and whose mask image has no intrinsic size
+	// (20px, the size of the Codex icons).
+	ctrlMaskIconSize = 15
 )
 
 // attrInt reads a positive integer attribute, or def.
@@ -135,7 +148,12 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 	face, fs := l.face(st), st.FontSize.Value
 	zero := face.Advance('0', fs)
 	fieldH := face.LineAscent(fs) + face.LineDescent(fs) + 6
-	c := &ctrlBox{st: st, node: n}
+	bm := l.boxMetrics(st, cw)
+	c := &ctrlBox{
+		st: st, node: n,
+		ml: bm.m[css.Left], mr: bm.m[css.Right],
+		mt: bm.m[css.Top], mb: bm.m[css.Bottom],
+	}
 	switch n.Tag {
 	case "input":
 		typ := strings.ToLower(strings.TrimSpace(n.Attr["type"]))
@@ -211,6 +229,11 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 				}
 			}
 		}
+		// A mask-painted icon child is looked for only when no SVG icon
+		// was adopted: an SVG icon keeps priority, as before.
+		if c.icon == nil {
+			l.buttonMaskIcon(c, n, st, cw)
+		}
 	case "select":
 		c.kindName = "select"
 		c.kind = ctrlSelect
@@ -275,6 +298,35 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 	if h, ok := usedLength(l.vp, st.Height, fs, cbH, cbOK); ok {
 		c.h = h
 	}
+	// min-width / max-width / min-height / max-height (Issue #637).
+	// c.w and c.h are the control's total drawn size, and the CSS width
+	// and height above are assigned to them as they are, whatever
+	// box-sizing says. The limits are applied the same way, as limits
+	// on the total size, so that a width and a min-width written
+	// together compare like with like. As in clampWidth/clampHeight the
+	// max is applied first and the min wins. A percentage width limit
+	// is ignored during intrinsic measurement (the percentage is cyclic
+	// there, as in sizeImage), and a percentage height limit while the
+	// containing block's height is indefinite.
+	pctW := l.measureDepth == 0
+	limit := func(v *css.Length, base float64, pctOK bool) (float64, bool) {
+		if v == nil || (v.HasPercent() && !pctOK) {
+			return 0, false
+		}
+		return max(0, l.resolveLen(st, v, base)), true
+	}
+	if v, ok := limit(st.MaxWidth, cw, pctW); ok {
+		c.w = min(c.w, v)
+	}
+	if v, ok := limit(st.MinWidth, cw, pctW); ok {
+		c.w = max(c.w, v)
+	}
+	if v, ok := limit(st.MaxHeight, cbH, cbOK); ok {
+		c.h = min(c.h, v)
+	}
+	if v, ok := limit(st.MinHeight, cbH, cbOK); ok {
+		c.h = max(c.h, v)
+	}
 	// Record where the static drawing puts the first line's baseline, so
 	// the viewer can align its live editor to the same position
 	// (emitControl's middle for text fields, its first-line offset for
@@ -322,11 +374,19 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 		if fill != nil {
 			l.emit(prim{kind: pFill, x: x, y: y, w: w, h: h, color: *fill, from: c.node})
 		}
-		bw := ctrlBorderWidth
-		l.emit(prim{kind: pHLine, x: x, y: y + bw/2, w: w, lw: bw, color: ctrlBorderColor, from: c.node})
-		l.emit(prim{kind: pHLine, x: x, y: y + h - bw/2, w: w, lw: bw, color: ctrlBorderColor, from: c.node})
-		l.emit(prim{kind: pVLine, x: x + bw/2, y: y, h: h, lw: bw, color: ctrlBorderColor, from: c.node})
-		l.emit(prim{kind: pVLine, x: x + w - bw/2, y: y, h: h, lw: bw, color: ctrlBorderColor, from: c.node})
+		bw, bc := l.ctrlFrameSides(st)
+		if b := bw[css.Top]; b > 0 {
+			l.emit(prim{kind: pHLine, x: x, y: y + b/2, w: w, lw: b, color: bc[css.Top], from: c.node})
+		}
+		if b := bw[css.Bottom]; b > 0 {
+			l.emit(prim{kind: pHLine, x: x, y: y + h - b/2, w: w, lw: b, color: bc[css.Bottom], from: c.node})
+		}
+		if b := bw[css.Left]; b > 0 {
+			l.emit(prim{kind: pVLine, x: x + b/2, y: y, h: h, lw: b, color: bc[css.Left], from: c.node})
+		}
+		if b := bw[css.Right]; b > 0 {
+			l.emit(prim{kind: pVLine, x: x + w - b/2, y: y, h: h, lw: b, color: bc[css.Right], from: c.node})
+		}
 	}
 	textColor := st.Color
 	if c.hint {
@@ -425,6 +485,31 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 			l.emit(icon.primAt(x+(w-icon.w)/2, y+(h-icon.h)/2, c.iconNode))
 			break
 		}
+		if c.maskSt != nil {
+			// The mask icon is centered, or leads a text label with the
+			// pair centered; it is shrunk to fit inside the button by a
+			// single scale factor, keeping its aspect ratio.
+			iw, ih := c.maskW, c.maskH
+			if iw > 0 && ih > 0 && (iw > w || ih > h) {
+				if s := min(w/iw, h/ih); s < 1 {
+					iw, ih = iw*s, ih*s
+				}
+			}
+			contentW := iw
+			if c.label != "" {
+				contentW += ctrlIconGap + l.measureString(st, c.label)
+			}
+			ix := x + max(0, (w-contentW)/2)
+			if p, ok := l.maskPrim(c.maskSt, ix, y+(h-ih)/2, iw, ih, [4]float64{}, [4]float64{}); ok {
+				p.from = c.iconNode
+				l.emit(p)
+			}
+			if c.label != "" {
+				tx := ix + iw + ctrlIconGap
+				label(c.label, tx, middle, max(0, x+w-ctrlPadX-tx))
+			}
+			break
+		}
 		tw := l.measureString(st, c.label)
 		maxW := max(0, w-2*ctrlPadX)
 		if tw > maxW {
@@ -447,6 +532,112 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 				rx: [4]float64{ir, ir, ir, ir}, ry: [4]float64{ir, ir, ir, ir}, node: c.node})
 		}
 	}
+}
+
+// ctrlFrameSides returns the widths and colors of the four edges of a
+// control's frame, indexed css.Top..css.Left; a 0 width draws no line.
+// Without an author border (no side has an explicit border style or
+// border color, the UA default for controls) each side is the fixed
+// frame of ctrlBorderWidth in ctrlBorderColor, as before. Once any side
+// has an explicit border style or color, the element's border takes
+// over (Issue #637): a side draws only when its style was given
+// explicitly and is neither none nor hidden — an explicit `border:
+// none` removes the frame, and a color or width on its own draws
+// nothing, as in CSS. A drawn side uses its CSS width and, when given,
+// its CSS color; an unspecified color stays ctrlBorderColor rather
+// than currentColor. A 0 width or a fully transparent color draws
+// nothing.
+func (l *layouter) ctrlFrameSides(st *css.Style) (ws [4]float64, cols [4]css.Color) {
+	author := false
+	for i := 0; i < 4; i++ {
+		if st.BorderStyleSet(i) || st.BorderColorSet(i) {
+			author = true
+		}
+	}
+	for i := 0; i < 4; i++ {
+		ws[i], cols[i] = ctrlBorderWidth, ctrlBorderColor
+		if !author {
+			continue
+		}
+		if !st.BorderStyleSet(i) {
+			ws[i] = 0
+			continue
+		}
+		switch st.BorderStyle[i] {
+		case "", "none", "hidden":
+			ws[i] = 0
+			continue
+		default:
+			ws[i] = max(0, l.resolveLen(st, &st.BorderWidth[i], 0))
+		}
+		if st.BorderColorSet(i) {
+			cols[i] = st.BorderColor[i]
+		}
+		if cols[i].Alpha() <= 0 {
+			ws[i] = 0
+		}
+	}
+	return ws, cols
+}
+
+// buttonMaskIcon adopts the first in-flow child of the <button> n that
+// paints through a mask image (maskApplies), such as a Codex icon span,
+// as the button's icon (Issue #637). The icon is sized by maskIconSize.
+// Without a text label the button wraps the icon in its own CSS padding
+// and border (an icon-only button usually sets padding: 0 and a
+// min-width); with a label it holds the icon, a gap and the label plus
+// the usual 16pt of label padding. The size only ever grows the label
+// size computed before; min/max limits apply afterwards in controlBox.
+func (l *layouter) buttonMaskIcon(c *ctrlBox, n *dom.Node, st *css.Style, cw float64) {
+	for _, child := range n.Children {
+		if child.IsText() {
+			continue
+		}
+		ist := l.styles.Style(child)
+		if ist == nil || ist.Display == "none" || ist.Position == "absolute" || ist.Position == "fixed" || !maskApplies(ist) {
+			continue
+		}
+		iw, ih := l.maskIconSize(ist, cw)
+		c.maskSt, c.iconNode, c.maskW, c.maskH = ist, child, iw, ih
+		bm := l.boxMetrics(st, cw)
+		w := iw + bm.hExtra()
+		if c.label != "" {
+			w = iw + ctrlIconGap + l.measureString(st, c.label) + 16
+		}
+		c.w = max(c.w, w)
+		c.h = max(c.h, ih+bm.vExtra())
+		return
+	}
+}
+
+// maskIconSize returns the size of a mask icon element: its own used
+// width and height (a percentage width against cw; a percentage height
+// is not resolved), a missing one following the mask image's aspect
+// ratio; else the mask image's intrinsic size; else ctrlMaskIconSize.
+func (l *layouter) maskIconSize(st *css.Style, cw float64) (float64, float64) {
+	fs := st.FontSize.Value
+	w, haveW := usedLength(l.vp, st.Width, fs, cw, true)
+	h, haveH := usedLength(l.vp, st.Height, fs, 0, false)
+	if !haveW || !haveH {
+		if _, info := l.loadImage(st.MaskImage); info != nil && info.ok && info.w > 0 && info.h > 0 {
+			iw, ih := float64(info.w)*0.75, float64(info.h)*0.75
+			switch {
+			case haveW:
+				h, haveH = w*ih/iw, true
+			case haveH:
+				w, haveW = h*iw/ih, true
+			default:
+				w, h, haveW, haveH = iw, ih, true, true
+			}
+		}
+	}
+	if !haveW {
+		w = ctrlMaskIconSize
+	}
+	if !haveH {
+		h = ctrlMaskIconSize
+	}
+	return w, h
 }
 
 // buttonFlowBox sizes c, the control of a <button> that has in-flow
@@ -505,13 +696,27 @@ func (l *layouter) flowKids(n *dom.Node, st *css.Style, x, y, w float64) float64
 // visibleButtonText is nodeText for a <button> label, minus the
 // subtrees that take no part in its intrinsic size: display:none and
 // out-of-flow (absolute/fixed) descendants such as the visually-hidden
-// label next to an icon.
+// label next to an icon. Unavailable <img> elements with no definite
+// width contribute their alt text in document order (Issue #438).
 func (l *layouter) visibleButtonText(n *dom.Node) string {
 	var b strings.Builder
 	var walk func(*dom.Node)
 	walk = func(n *dom.Node) {
 		if n.IsText() {
 			b.WriteString(n.Text)
+			return
+		}
+		if n.Tag == "img" {
+			if alt := strings.TrimSpace(n.Attr["alt"]); alt != "" {
+				if st := l.styles.Style(n); st == nil || st.Width == nil {
+					src := strings.TrimSpace(n.Attr["src"])
+					if src == "" {
+						b.WriteString(alt)
+					} else if _, info := l.loadImage(src); !info.ok {
+						b.WriteString(alt)
+					}
+				}
+			}
 			return
 		}
 		for _, c := range n.Children {

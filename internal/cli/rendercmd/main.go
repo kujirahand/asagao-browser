@@ -1,7 +1,8 @@
 // Package rendercmd implements the headless "asagao render" command: it loads
 // a page (a local file or an http/https URL), runs its JavaScript, lets the
 // page settle, and writes the result as a PNG or SVG picture, a text or JSON
-// dump of the drawing items, or the DOM after the scripts ran. The caller
+// dump of the drawing items, the DOM after the scripts ran, or the page's
+// structured metadata (title, Open Graph, JSON-LD, ...) as JSON. The caller
 // can also inject their own JavaScript with -script / -script-file, which
 // runs in the page after it settles and before the result is written.
 // It needs no window: it uses the same loader, script engine and layout
@@ -13,6 +14,7 @@ package rendercmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -28,10 +30,14 @@ import (
 
 	"github.com/kujirahand/asagao-browser/internal/browser"
 	"github.com/kujirahand/asagao-browser/internal/clog"
+	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/giobackend"
+	"github.com/kujirahand/asagao-browser/internal/htmlmd"
 	"github.com/kujirahand/asagao-browser/internal/layout"
+	"github.com/kujirahand/asagao-browser/internal/loadprofile"
 	"github.com/kujirahand/asagao-browser/internal/netload"
+	"github.com/kujirahand/asagao-browser/internal/pagemeta"
 	"github.com/kujirahand/asagao-browser/internal/raster"
 	"github.com/kujirahand/asagao-browser/internal/scripting"
 	"github.com/kujirahand/asagao-browser/internal/svgout"
@@ -42,7 +48,11 @@ const pollInterval = 50 * time.Millisecond
 
 // valueFlags lists the flags that take a value, so "-o out.png" moves as a
 // pair when flags are reordered in front of the input.
-var valueFlags = map[string]bool{"o": true, "i": true, "format": true, "timeout": true, "settle": true, "scale": true, "svg-text": true, "script": true, "script-file": true}
+var valueFlags = map[string]bool{
+	"o": true, "i": true, "format": true, "timeout": true, "settle": true,
+	"wait-selector": true, "wait-ms": true, "wait-script": true, "wait-timeout": true,
+	"scale": true, "svg-text": true, "cpuprofile": true, "script": true, "script-file": true,
+}
 
 // reorderArgs moves flags (and their values) in front of the positional
 // arguments, because the flag package stops parsing at the first one.
@@ -76,17 +86,29 @@ func reorderArgs(args []string) []string {
 
 // config is the parsed command line.
 type config struct {
-	input   string
-	output  string
-	format  string
-	timeout time.Duration
-	settle  time.Duration
-	scale   float64
-	svgText string
-	debug   bool
-	runJS   bool
-	verbose bool
-	scripts []userScript
+	input        string
+	output       string
+	format       string
+	timeout      time.Duration
+	settle       time.Duration
+	waitSelector string
+	waitMs       int
+	waitScript   string
+	waitTimeout  time.Duration
+	scale        float64
+	svgText      string
+	debug        bool
+	runJS        bool
+	verbose      bool
+	profile      bool
+	// cpuProfile is the -cpuprofile file; empty means no CPU profile.
+	cpuProfile string
+	scripts    []userScript
+
+	// prof is the load-breakdown recorder, created by run when
+	// profile is set (Issue #627). Nil means profiling is off and
+	// nothing is measured or printed.
+	prof *loadprofile.Recorder
 }
 
 // userScript is one piece of code given with -script or -script-file,
@@ -151,13 +173,19 @@ func parseArgs(args []string, stderr io.Writer) (*config, error) {
 	fs.BoolVar(&js, "js", true, "run the page's JavaScript (needs a build with the asagao_js tag)")
 	fs.BoolVar(&nojs, "nojs", false, "do not run JavaScript and do not wait for the page to settle")
 	fs.StringVar(&c.output, "o", "", "output path; - writes to stdout (default: the input name with the format's extension). Multi-page png/svg writes name-1.png, name-2.png, ...")
-	fs.StringVar(&c.format, "format", "", "output format: png, svg, text, dom or json (default: from the -o extension, otherwise png)")
+	fs.StringVar(&c.format, "format", "", "output format: png, svg, text, dom, json, structured (page metadata as JSON) or markdown (page body as Markdown) (default: from the -o extension, otherwise png)")
 	fs.DurationVar(&c.timeout, "timeout", 10*time.Second, "longest time to wait for scripts to finish; after it a warning is printed and rendering continues")
 	fs.DurationVar(&c.settle, "settle", 300*time.Millisecond, "the page counts as finished when no script job has run for this long")
+	fs.StringVar(&c.waitSelector, "wait-selector", "", "wait until an element matching this CSS selector appears (replaces the default settle wait)")
+	fs.IntVar(&c.waitMs, "wait-ms", 0, "wait this many milliseconds after load (or after -wait-selector / -wait-script) before rendering (replaces the default settle wait)")
+	fs.StringVar(&c.waitScript, "wait-script", "", "wait until this JavaScript expression evaluates to a truthy value (needs JavaScript; replaces the default settle wait)")
+	fs.DurationVar(&c.waitTimeout, "wait-timeout", 0, "timeout for -wait-selector and -wait-script (default: -timeout)")
 	fs.Float64Var(&c.scale, "scale", 2, "PNG scale relative to 72-dpi points (2 = 144 dpi)")
 	fs.StringVar(&c.svgText, "svg-text", svgout.TextModeText, "how SVG writes text: text (<text> elements) or outline (glyph paths)")
 	fs.BoolVar(&c.debug, "debug", false, "svg: wrap each item in <g data-item-index data-item-type>; json/text: add details such as the form control of an item")
 	fs.BoolVar(&c.verbose, "verbose", false, "print debug information to stderr: input, format and output, fetches, every JavaScript console message, a warning summary and the elapsed time")
+	fs.BoolVar(&c.profile, "profile", false, "print a load-time breakdown to stderr (fetch, parse, CSS, script, layout and paint, with text-measurement and image-decode subtotals) so the slowest phase is visible (Issue #627)")
+	fs.StringVar(&c.cpuProfile, "cpuprofile", "", "write a Go CPU profile (runtime/pprof) to this file; read it with go tool pprof. SIGINT/SIGTERM stop the profile and keep the file (Issue #658)")
 	fs.Var(&scriptFlag{list: &c.scripts}, "script", "JavaScript code to run in the page after it settles, before rendering; repeatable, runs in the order given (needs JavaScript)")
 	fs.Var(&scriptFileFlag{list: &c.scripts}, "script-file", "file with JavaScript code to run in the page, like -script; repeatable, runs in the order given (needs JavaScript)")
 	fs.Usage = func() {
@@ -193,21 +221,31 @@ func parseArgs(args []string, stderr io.Writer) (*config, error) {
 	if c.svgText != svgout.TextModeText && c.svgText != svgout.TextModeOutline {
 		return nil, fmt.Errorf("unknown -svg-text %q (want text or outline)", c.svgText)
 	}
-	if c.timeout <= 0 {
-		return nil, errors.New("-timeout must be positive")
-	}
-	if c.settle < 0 {
-		return nil, errors.New("-settle must not be negative")
+	if err := c.waitOptions().Validate(c.runJS); err != nil {
+		return nil, err
 	}
 	return c, nil
+}
+
+func (c *config) waitOptions() browser.WaitOptions {
+	return browser.WaitOptions{
+		Selector:    c.waitSelector,
+		Script:      c.waitScript,
+		Delay:       time.Duration(c.waitMs) * time.Millisecond,
+		WaitTimeout: c.waitTimeout,
+		Timeout:     c.timeout,
+		Settle:      c.settle,
+	}
 }
 
 // resolveFormat decides the output format: an explicit -format wins; without
 // one the -o extension decides, and the default is png.
 func resolveFormat(format, output string) (string, error) {
 	switch format {
-	case "png", "svg", "text", "dom", "json":
+	case "png", "svg", "text", "dom", "json", "structured", "markdown":
 		return format, nil
+	case "md":
+		return "markdown", nil
 	case "":
 		switch strings.ToLower(filepath.Ext(output)) {
 		case ".svg":
@@ -218,10 +256,12 @@ func resolveFormat(format, output string) (string, error) {
 			return "dom", nil
 		case ".json":
 			return "json", nil
+		case ".md", ".markdown":
+			return "markdown", nil
 		}
 		return "png", nil
 	default:
-		return "", fmt.Errorf("unknown -format %q (want png, svg, text, dom or json)", format)
+		return "", fmt.Errorf("unknown -format %q (want png, svg, text, dom, json, structured or markdown)", format)
 	}
 }
 
@@ -233,6 +273,10 @@ func formatExt(format string) string {
 	case "dom":
 		// Not plain .html: the default name must never be the input itself.
 		return ".dom.html"
+	case "structured":
+		return ".structured.json"
+	case "markdown":
+		return ".md"
 	default:
 		return "." + format
 	}
@@ -257,7 +301,13 @@ func defaultOutput(input, format string) string {
 		}
 		return name + ext
 	}
-	return strings.TrimSuffix(input, filepath.Ext(input)) + ext
+	out := strings.TrimSuffix(input, filepath.Ext(input)) + ext
+	if format == "markdown" && strings.EqualFold(out, input) {
+		// A Markdown input rendered to Markdown would overwrite
+		// itself; write <name>.page.md instead (Issue #649).
+		out = strings.TrimSuffix(input, filepath.Ext(input)) + ".page" + ext
+	}
+	return out
 }
 
 // newLoader builds the loader the viewer uses. The implementation is
@@ -282,6 +332,38 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 	lg := clog.NewAuto(stderr)
 	start := time.Now()
+	stopCPU := func() {}
+	if c.cpuProfile != "" {
+		// Opt-in CPU profile (Issue #658).
+		stop, err := startCPUProfile(c.cpuProfile)
+		if err != nil {
+			return err
+		}
+		stopCPU = stop
+	}
+	if c.profile {
+		// Opt-in load profiling (Issue #627): install the recorder so
+		// the deep call sites (parse, layout, text, image) can report,
+		// and print the breakdown when the run ends, however it ends.
+		c.prof = loadprofile.New()
+		loadprofile.SetActive(c.prof)
+		defer loadprofile.SetActive(nil)
+		defer func() { c.prof.Report(stderr, time.Since(start)) }()
+	}
+	// Registered after the recorder's defers so, in LIFO order, the CPU
+	// profile stops before the load breakdown is written, as on a signal.
+	defer stopCPU()
+	if c.cpuProfile != "" || c.profile {
+		// A run that is cut off by SIGINT/SIGTERM still leaves its
+		// profiles behind (Issue #658).
+		cancel := exitOnSignal(stderr, func() {
+			stopCPU()
+			if c.prof != nil {
+				c.prof.Report(stderr, time.Since(start))
+			}
+		})
+		defer cancel()
+	}
 	jsOn := c.runJS && scripting.New().Enabled()
 	if jsOn {
 		fmt.Fprintln(stderr, "JS: enabled")
@@ -293,6 +375,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 	if len(c.scripts) > 0 && !jsOn {
 		return errors.New("-script and -script-file require a build with the asagao_js tag")
+	}
+	if c.waitScript != "" && !jsOn {
+		return errors.New("-wait-script requires a build with the asagao_js tag")
 	}
 
 	// warnings collects the settle warnings for the -verbose summary.
@@ -312,19 +397,28 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 
 	var htmlPath string
+	var dynamicMask func(string) string
 	var pageURL *url.URL
+	var origins map[string]string
 	if isURL(c.input) {
 		ld := newLoader(stderr)
 		if c.verbose {
 			ld.DebugLog = func(s string) { lg.Debugf("%s\n", s) }
 		}
 		defer netload.FlushPending(ld.Client)
+		var fetchStart time.Time
+		if c.prof != nil {
+			fetchStart = time.Now()
+		}
 		nd, err := ld.Load(context.Background(), netload.Request{
 			URL: c.input,
 			// Fetch every subresource for output completeness (Issue #386).
 			MaxResources:   -1,
 			MaxStylesheets: -1,
 		})
+		if c.prof != nil {
+			c.prof.AddExclusive(loadprofile.PhaseFetch, time.Since(fetchStart))
+		}
 		if err != nil {
 			return err
 		}
@@ -336,7 +430,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 			lg.Warnf("RESOURCE SKIPPED %s\n", s)
 		}
 		htmlPath = nd.Path
+		dynamicMask = nd.DynamicMask
 		pageURL = nd.Base
+		origins = nd.Origins
 	} else {
 		htmlPath = c.input
 	}
@@ -348,45 +444,134 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	defer parsed.Session.Close()
+	parsed.Session.Sync(func() { parsed.Doc.DynamicMask = dynamicMask })
 	defer giobackend.FlushStorage()
-	if jsOn {
-		waitSettle(parsed.Session.JobsDone, c.timeout, c.settle, warn)
+	waitOpts := c.waitOptions()
+	if jsOn || waitOpts.HasExplicitWait() {
+		// The settle / explicit wait is charged to the script phase:
+		// the time is spent waiting for script jobs (timers, fetches)
+		// or the requested wait condition.
+		var settleStart time.Time
+		if c.prof != nil {
+			settleStart = time.Now()
+		}
+		err := browser.WaitPage(parsed.Doc, parsed.Session, jsOn, waitOpts, warn)
+		if c.prof != nil {
+			c.prof.AddExclusive(loadprofile.PhaseScript, time.Since(settleStart))
+		}
+		if err != nil {
+			return err
+		}
 	}
 
 	if len(c.scripts) > 0 {
-		var last string
-		var has bool
-		for _, sc := range c.scripts {
-			v, h, err := parsed.Session.Eval(sc.source, sc.name)
-			if err != nil {
-				return fmt.Errorf("%s: %w", sc.name, err)
-			}
-			last, has = v, h
-			// The injected code may have started timers or fetches:
-			// let the page settle again before rendering.
-			waitSettle(parsed.Session.JobsDone, c.timeout, c.settle, warn)
-		}
-		if has {
-			lg.Infof("SCRIPT RESULT %s\n", last)
+		// User scripts (-script / -script-file) and the settle waits
+		// they trigger are script time too.
+		if err := c.runUserScripts(parsed, warn, lg); err != nil {
+			return err
 		}
 	}
 
-	files, err := render(parsed, c)
+	files, err := render(parsed, c, pageURL, origins)
 	if err != nil {
 		return err
 	}
 	return writeFiles(c.output, formatExt(c.format), c.format == "png" || c.format == "svg", files, stdout)
 }
 
+// runUserScripts runs the -script / -script-file code in the page, in
+// command-line order, letting the page settle after each one, and
+// charges the whole block to the script phase when profiling.
+func (c *config) runUserScripts(parsed *giobackend.Parsed, warn func(string), lg *clog.Logger) error {
+	var start time.Time
+	if c.prof != nil {
+		start = time.Now()
+		defer func() { c.prof.AddExclusive(loadprofile.PhaseScript, time.Since(start)) }()
+	}
+	var last string
+	var has bool
+	for _, sc := range c.scripts {
+		v, h, err := parsed.Session.Eval(sc.source, sc.name)
+		if err != nil {
+			return fmt.Errorf("%s: %w", sc.name, err)
+		}
+		last, has = v, h
+		// The injected code may have started timers or fetches:
+		// let the page settle again before rendering.
+		waitSettle(parsed.Session.JobsDone, c.timeout, c.settle, warn)
+	}
+	if has {
+		lg.Infof("SCRIPT RESULT %s\n", last)
+	}
+	return nil
+}
+
+// openDetails sets the open attribute on every <details> under n.
+func openDetails(n *dom.Node) {
+	if n == nil {
+		return
+	}
+	if n.Tag == "details" {
+		if n.Attr == nil {
+			n.Attr = map[string]string{}
+		}
+		n.Attr["open"] = ""
+	}
+	for _, ch := range n.Children {
+		openDetails(ch)
+	}
+}
+
 // render produces the output documents for the page: one per page for png and
 // svg, a single one for the other formats. The DOM and the layout are read
 // inside Session.Sync so a script job cannot change the tree meanwhile.
-func render(p *giobackend.Parsed, c *config) ([][]byte, error) {
+func render(p *giobackend.Parsed, c *config, pageURL *url.URL, origins map[string]string) ([][]byte, error) {
 	if c.format == "dom" {
 		var out string
 		p.Session.Sync(func() { out = dumpDOM(p.Doc) })
 		p.Session.Close()
 		return [][]byte{[]byte(out)}, nil
+	}
+	if c.format == "structured" {
+		var meta *pagemeta.Meta
+		p.Session.Sync(func() {
+			meta = pagemeta.Extract(p.Doc, pagemeta.Options{
+				Resolve:       newResolver(p.Doc, pageURL),
+				ScriptsInTree: scripting.New().Enabled(),
+				URL:           pageURLString(pageURL),
+			})
+		})
+		p.Session.Close()
+		data, err := encodeStructured(meta)
+		if err != nil {
+			return nil, err
+		}
+		return [][]byte{data}, nil
+	}
+	if c.format == "markdown" {
+		var md string
+		var styleErr error
+		p.Session.Sync(func() {
+			// Collapsed <details> content is still part of the document, so
+			// style it as open. The page is discarded after this.
+			openDetails(p.Doc.Body)
+			var styles *css.Computed
+			if styles, styleErr = giobackend.ComputeStyles(p); styleErr != nil {
+				return
+			}
+			md = htmlmd.Convert(p.Doc, htmlmd.Options{
+				Resolve: newResolverWithOrigins(p.Doc, pageURL, origins),
+				// -nojs means the page ran without scripts, so
+				// <noscript> content is part of the page.
+				ScriptingEnabled: c.runJS && scripting.New().Enabled(),
+				Styles:           styles,
+			})
+		})
+		p.Session.Close()
+		if styleErr != nil {
+			return nil, styleErr
+		}
+		return [][]byte{[]byte(md)}, nil
 	}
 	r := giobackend.NewRenderer()
 	var pages []*layout.Page
@@ -414,10 +599,24 @@ func render(p *giobackend.Parsed, c *config) ([][]byte, error) {
 	// timer that fires late must not mutate them concurrently. Close is
 	// idempotent; run's defer calls it again.
 	p.Session.Close()
+	// Paint is recorded gross, like layout: the image sub phase that
+	// runs inside the encoders is its breakdown, not a deduction
+	// (Issue #627).
+	var paintStart time.Time
+	if c.prof != nil {
+		paintStart = time.Now()
+	}
+	recordPaint := func() {
+		if c.prof != nil {
+			c.prof.AddExclusive(loadprofile.PhasePaint, time.Since(paintStart))
+		}
+	}
 	switch c.format {
 	case "text":
+		defer recordPaint()
 		return [][]byte{[]byte(dumpText(pages, c.debug))}, nil
 	case "json":
+		defer recordPaint()
 		data, err := dumpJSON(pages, c.debug)
 		if err != nil {
 			return nil, err
@@ -429,8 +628,10 @@ func render(p *giobackend.Parsed, c *config) ([][]byte, error) {
 		return nil, err
 	}
 	if c.format == "svg" {
+		defer recordPaint()
 		return svgout.Render(pages, fonts, p.BaseDir, false, svgout.Options{TextMode: c.svgText, Debug: c.debug})
 	}
+	defer recordPaint()
 	var out [][]byte
 	err = raster.RenderEach(pages, fonts, p.BaseDir, false, c.scale, func(img *image.NRGBA) error {
 		var buf bytes.Buffer
@@ -444,6 +645,70 @@ func render(p *giobackend.Parsed, c *config) ([][]byte, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// pageURLString is the page URL for the structured output; "" for a file.
+func pageURLString(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	return u.String()
+}
+
+// newResolver returns the function that makes a reference in the page
+// absolute. The base is the page URL, moved by <base href> when there is
+// one. Only an http/https base resolves; a file input (nil pageURL) or any
+// failure leaves the reference as written.
+func newResolver(doc *dom.Document, pageURL *url.URL) func(string) string {
+	var base *url.URL
+	if pageURL != nil {
+		base = pageURL
+		if bh := doc.BaseHref(); bh != "" {
+			if b, err := pageURL.Parse(bh); err == nil {
+				base = b
+			}
+		}
+		if base.Scheme != "http" && base.Scheme != "https" {
+			base = nil
+		}
+	}
+	return func(ref string) string {
+		ref = strings.TrimSpace(ref)
+		if ref == "" || base == nil {
+			return ref
+		}
+		u, err := base.Parse(ref)
+		if err != nil {
+			return ref
+		}
+		return u.String()
+	}
+}
+
+// newResolverWithOrigins is newResolver with the netload origins map
+// consulted first: a reference that names a localized file resolves to
+// the URL the file was downloaded from (Issue #649).
+func newResolverWithOrigins(doc *dom.Document, pageURL *url.URL, origins map[string]string) func(string) string {
+	base := newResolver(doc, pageURL)
+	return func(ref string) string {
+		if orig, ok := origins[strings.TrimSpace(ref)]; ok {
+			return orig
+		}
+		return base(ref)
+	}
+}
+
+// encodeStructured writes the metadata as indented JSON with a trailing
+// newline and without HTML escaping.
+func encodeStructured(m *pagemeta.Meta) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(m); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 // dumpDOM returns the document's DOM, scripts' changes included, as HTML from

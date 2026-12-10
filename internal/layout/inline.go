@@ -7,14 +7,17 @@ import (
 	_ "image/png"
 	"io"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 	"unicode/utf8"
 
 	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/datauri"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/filex"
+	"github.com/kujirahand/asagao-browser/internal/loadprofile"
 	"github.com/kujirahand/asagao-browser/internal/svgimg"
 	"github.com/kujirahand/asagao-browser/internal/text"
 )
@@ -45,6 +48,32 @@ var maxSVGFileBytes = 64 << 20
 // the image's dimensions are already known to be usable, so a skip is not
 // a decode failure (no "unusable image" warning), but the caller reports
 // the skip itself so it is not silent.
+// decodeOfProfiled is svgimg.DecodeOf with its time charged to the
+// image sub phase of load profiling (Issue #627). When no recorder is
+// active it is exactly svgimg.DecodeOf, with no clock read.
+func decodeOfProfiled(data []byte) (image.Image, error) {
+	rec := loadprofile.Active()
+	if rec == nil {
+		return svgimg.DecodeOf(data)
+	}
+	start := time.Now()
+	img, err := svgimg.DecodeOf(data)
+	rec.AddSub(loadprofile.PhaseImage, time.Since(start))
+	return img, err
+}
+
+// decodeProfiled is image.Decode with its time charged the same way.
+func decodeProfiled(r io.Reader) (image.Image, string, error) {
+	rec := loadprofile.Active()
+	if rec == nil {
+		return image.Decode(r)
+	}
+	start := time.Now()
+	img, format, err := image.Decode(r)
+	rec.AddSub(loadprofile.PhaseImage, time.Since(start))
+	return img, format, err
+}
+
 func (l *layouter) tryDecodeBudget(pixels int) bool {
 	if l.opt.imgDecode == nil {
 		l.opt.imgDecode = new(int)
@@ -72,6 +101,7 @@ const (
 	segCtrl   // form control drawn as an inline replaced element (seg.node)
 	segRuby   // a <ruby> element (seg.ruby holds its base and annotation)
 	segMarker // an inside list marker (shape or image)
+	segBox    // atomic inline-level box, seg.node holds the element
 )
 
 // seg is a piece of inline content.
@@ -175,26 +205,28 @@ type imgInfo struct {
 }
 
 type cellr struct {
-	r        rune
-	st       *css.Style
-	img      *imgBox
-	ctrl     *ctrlBox
-	ruby     *rubyBox
-	marker   *marker
-	bg       *css.Color // inline background from seg, nil for none
-	bgGrad   *css.Gradient
-	bgSt     *css.Style
-	bgNode   *dom.Node
-	href     string
-	linkNode *dom.Node
-	id       string
-	label    *dom.Node // the <label> a text cell sits in, or nil
-	src      *dom.Node // text node or image element the cell came from
-	shift    float64   // baseline shift from vertical-align; positive raises
-	valign   string    // keyword line() resolves (top, bottom, middle, text-top, text-bottom)
-	vaAsc    float64   // parent ascent at the vertical-align element
-	vaDesc   float64   // parent descent at the vertical-align element
-	vaFs     float64   // parent font size at the vertical-align element
+	r          rune
+	st         *css.Style
+	img        *imgBox
+	imgMetrics boxm
+	ctrl       *ctrlBox
+	ruby       *rubyBox
+	abox       *atomicBox
+	marker     *marker
+	bg         *css.Color // inline background from seg, nil for none
+	bgGrad     *css.Gradient
+	bgSt       *css.Style
+	bgNode     *dom.Node
+	href       string
+	linkNode   *dom.Node
+	id         string
+	label      *dom.Node // the <label> a text cell sits in, or nil
+	src        *dom.Node // text node or image element the cell came from
+	shift      float64   // baseline shift from vertical-align; positive raises
+	valign     string    // keyword line() resolves (top, bottom, middle, text-top, text-bottom)
+	vaAsc      float64   // parent ascent at the vertical-align element
+	vaDesc     float64   // parent descent at the vertical-align element
+	vaFs       float64   // parent font size at the vertical-align element
 }
 
 // labelOf returns the nearest <label> ancestor of n, or nil.
@@ -272,7 +304,8 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, bgGrad *css
 		return // out of flow: extractInlineAbsolutes defers it to its
 		// containing block; it takes no space in the line
 	}
-	if !isBlockLevel(st.Display) {
+	inlineLevel := !isBlockLevel(st.Display) || st.Display == "inline-flex"
+	if inlineLevel {
 		anchor := n.Attr["id"]
 		if anchor == "" && n.Tag == "a" {
 			anchor = n.Attr["name"]
@@ -288,7 +321,7 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, bgGrad *css
 		href = n.Attr["href"]
 		linkNode = n
 	}
-	if !isBlockLevel(st.Display) {
+	if inlineLevel {
 		d, va := l.verticalAlign(st, pst)
 		shift += d
 		if va != "" {
@@ -347,6 +380,14 @@ func (l *layouter) collectBg(n *dom.Node, out *[]seg, bg *css.Color, bgGrad *css
 	case "iframe":
 		// Only a block-level iframe is drawn (see flow); its fallback
 		// content is never shown.
+		return
+	}
+	if inlineBlockAtomic(n, st, l.styles) || inlineBlockMaskBox(n, st) {
+		*out = append(*out, seg{kind: segBox, node: n, st: st, bg: bg, bgGrad: bgGrad, bgSt: bgSt, bgNode: bgNode, href: href, linkNode: linkNode, id: id, src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs})
+		return
+	}
+	if st.Display == "inline-flex" {
+		*out = append(*out, seg{kind: segBox, node: n, st: st, bg: bg, bgGrad: bgGrad, bgSt: bgSt, bgNode: bgNode, href: href, linkNode: linkNode, id: id, src: n, shift: shift, valign: valign, vaAsc: vaAsc, vaDesc: vaDesc, vaFs: vaFs})
 		return
 	}
 	block := isBlockLevel(st.Display)
@@ -546,7 +587,7 @@ func (l *layouter) loadImage(src string) (string, *imgInfo) {
 		decodeFailed := !info.ok
 		if info.ok && l.opt.Warn != nil {
 			if l.tryDecodeBudget(info.w * info.h) {
-				_, err := svgimg.DecodeOf(data)
+				_, err := decodeOfProfiled(data)
 				decodeFailed = err != nil
 			} else {
 				l.opt.Warn.Add("image-decode-budget", "budget", "image validation skipped: layout decode budget exhausted")
@@ -636,7 +677,7 @@ func (l *layouter) loadImage(src string) (string, *imgInfo) {
 			}
 			if info.ok && l.opt.Warn != nil {
 				if l.tryDecodeBudget(info.w * info.h) {
-					if _, err := svgimg.DecodeOf(data); err != nil {
+					if _, err := decodeOfProfiled(data); err != nil {
 						l.opt.Warn.Add("image-decode", src, "unusable image: "+src)
 					}
 				} else {
@@ -660,7 +701,7 @@ func (l *layouter) loadImage(src string) (string, *imgInfo) {
 				if l.tryDecodeBudget(info.w * info.h) {
 					if _, err := f.Seek(0, 0); err != nil {
 						l.opt.Warn.Add("image-decode", src, "unusable image: "+src)
-					} else if _, _, err := image.Decode(f); err != nil {
+					} else if _, _, err := decodeProfiled(f); err != nil {
 						l.opt.Warn.Add("image-decode", src, "unusable image: "+src)
 					}
 				} else {
@@ -701,7 +742,32 @@ func (l *layouter) nodeImageBox(st *css.Style, n *dom.Node, src string, cw float
 		src = l.inlineSVGSource(n)
 	}
 	if n == nil || n.Tag != "canvas" {
-		return l.imageBox(st, src, cw)
+		b := l.imageBox(st, src, cw)
+		if b != nil || n == nil || n.Tag != "img" {
+			return b
+		}
+		// A browser still renders the box of an image that failed to load,
+		// sized from the width and height attributes (which also carry the
+		// aspect ratio). Only the pair is enough: a single attribute gives
+		// no ratio, so the image keeps no box, as before. Two cases stay
+		// boxless: a percentage width or height sizes the image from its
+		// container instead, which an inline image cannot resolve against
+		// an inline parent; and an inline image's box would take part in
+		// line layout, where the surrounding line-height handling for a
+		// replaced-only line is not settled yet, so the fallback covers
+		// block-level images only.
+		if pct := func(l *css.Length) bool { return l != nil && l.HasPercent() }; pct(st.Width) || pct(st.Height) {
+			return nil
+		}
+		if !isBlockLevel(st.Display) {
+			return nil
+		}
+		iw, ok1 := pixelAttr(n.Attr["width"])
+		ih, ok2 := pixelAttr(n.Attr["height"])
+		if !ok1 || !ok2 {
+			return nil
+		}
+		return l.sizeImage(st, transparentPNG, iw, ih, cw)
 	}
 	iw, ih := dom.CanvasSize(n)
 	if iw <= 0 || ih <= 0 {
@@ -722,9 +788,12 @@ func (l *layouter) nodeImageBox(st *css.Style, n *dom.Node, src string, cw float
 func (l *layouter) sizeImage(st *css.Style, path string, iw, ih int, cw float64) *imgBox {
 	w, h := float64(iw)*0.75, float64(ih)*0.75
 	fs := st.FontSize.Value
-	nw, haveW := usedLength(l.vp, st.Width, fs, cw, true)
+	// Percentage sizes are cyclic during intrinsic measurement and behave
+	// as auto (CSS Sizing), so percentages resolve only in real layout.
+	allowPct := l.measureDepth == 0
+	nw, haveW := usedLength(l.vp, st.Width, fs, cw, allowPct)
 	cbH, cbOK := l.cbDefHeight()
-	nh, haveH := usedLength(l.vp, st.Height, fs, cbH, cbOK)
+	nh, haveH := usedLength(l.vp, st.Height, fs, cbH, cbOK && allowPct)
 	switch {
 	case haveW && haveH:
 		w, h = nw, nh
@@ -735,9 +804,73 @@ func (l *layouter) sizeImage(st *css.Style, path string, iw, ih int, cw float64)
 		h = nh
 		w = nh * float64(iw) / float64(ih)
 	}
+	// min-width / max-width / min-height / max-height (Issue #438), as for
+	// form controls (Issue #637): the max is applied first and the min
+	// wins. A percentage width limit is ignored during intrinsic
+	// measurement (the percentage is cyclic there), and a percentage
+	// height limit while the containing block's height is indefinite, the
+	// same conditions usedLength applies to width and height. A width
+	// limit that changes the size rescales a height not pinned by CSS so
+	// the aspect ratio is kept, and symmetrically for a height limit; when
+	// both are pinned each is clamped on its own and the image stretches.
+	limit := func(v *css.Length, base float64, pctOK bool) (float64, bool) {
+		if v == nil || (v.HasPercent() && !pctOK) {
+			return 0, false
+		}
+		return max(0, v.ResolveVP(l.vp, fs, css.RootFontSize, base)), true
+	}
+	clampW := func(v float64, isMax bool) {
+		nw := max(w, v)
+		if isMax {
+			nw = min(w, v)
+		}
+		if nw != w && !haveH && w > 0 {
+			h *= nw / w
+		}
+		w = nw
+	}
+	clampH := func(v float64, isMax bool) {
+		nh := max(h, v)
+		if isMax {
+			nh = min(h, v)
+		}
+		if nh != h && !haveW && h > 0 {
+			w *= nh / h
+		}
+		h = nh
+	}
+	if v, ok := limit(st.MaxWidth, cw, allowPct); ok {
+		clampW(v, true)
+	}
+	if v, ok := limit(st.MinWidth, cw, allowPct); ok {
+		clampW(v, false)
+	}
+	if v, ok := limit(st.MaxHeight, cbH, cbOK && allowPct); ok {
+		clampH(v, true)
+	}
+	if v, ok := limit(st.MinHeight, cbH, cbOK && allowPct); ok {
+		clampH(v, false)
+	}
 	return &imgBox{path: path, dir: l.opt.BaseDir, w: w, h: h,
 		fit: st.ObjectFit, posX: st.ObjectPosX, posY: st.ObjectPosY,
 		iw: float64(iw) * 0.75, ih: float64(ih) * 0.75, fs: fs}
+}
+
+// pixelAttr parses an HTML dimension attribute that is a plain positive
+// integer number of pixels. Percentages, fractions, signs and zero are
+// rejected.
+func pixelAttr(s string) (int, bool) {
+	s = strings.TrimSpace(s)
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return 0, false
+		}
+	}
+	v, err := strconv.Atoi(s)
+	if err != nil || v <= 0 {
+		return 0, false
+	}
+	return v, true
 }
 
 // usedLength resolves l when it is a usable size. Percentages are usable
@@ -768,7 +901,13 @@ func hasContent(cells []cellr) bool {
 // paragraphs normalizes whitespace and splits segs into paragraphs at <br>.
 // A <br> always ends a paragraph (even an empty one); a trailing paragraph
 // is kept only if it has visible content.
-func (l *layouter) paragraphs(segs []seg, cw float64) []para {
+func (l *layouter) paragraphs(segs []seg, cw float64) (outParas []para) {
+	loadprofile.Count("layout.paragraphs")
+	// Text sub-phase timing at paragraph granularity (Issue #658):
+	// per-rune clock reads in Advance inflated profiled runs, but the
+	// subtotal must still cover the layout text path, whose sink is
+	// this function.
+	defer loadprofile.EnterTextTiming()()
 	// Charge the budget per rune: this loop is the text-layout sink, and a
 	// hostile document can make it run over the same large text again and
 	// again through nested tables.
@@ -824,12 +963,17 @@ func (l *layouter) paragraphs(segs []seg, cw float64) []para {
 			}
 			cur = make([]cellr, 0, len(cur))
 		case segImg:
-			if box := l.nodeImageBox(s.st, s.src, s.text, cw); box != nil {
-				cur = append(cur, cellr{r: objChar, st: s.st, img: box, bg: s.bg, bgGrad: s.bgGrad, bgSt: s.bgSt, bgNode: s.bgNode, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
+			bm := l.boxMetrics(s.st, cw)
+			if box := l.nodeImageBox(l.contentSized(s.st, bm, cw), s.src, s.text, cw); box != nil {
+				cur = append(cur, cellr{r: objChar, st: s.st, img: box, imgMetrics: bm, bg: s.bg, bgGrad: s.bgGrad, bgSt: s.bgSt, bgNode: s.bgNode, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 			}
 		case segMarker:
 			if s.marker != nil {
 				cur = append(cur, cellr{r: objChar, st: s.st, marker: s.marker})
+			}
+		case segBox:
+			if ab := l.atomicBoxOf(s.node, s.st, cw); ab != nil {
+				cur = append(cur, cellr{r: objChar, st: s.st, abox: ab, bg: s.bg, bgGrad: s.bgGrad, bgSt: s.bgSt, bgNode: s.bgNode, href: s.href, linkNode: s.linkNode, id: s.id, src: s.node, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 			}
 		case segCtrl:
 			if box := l.controlBox(s.node, s.st, cw); box != nil {
@@ -872,8 +1016,9 @@ func (l *layouter) rubyCells(segs []seg) []cellr {
 				out = append(out, cellr{r: ' ', st: s.st, src: s.src})
 			}
 		case segImg:
-			if box := l.nodeImageBox(s.st, s.src, s.text, 0); box != nil {
-				out = append(out, cellr{r: objChar, st: s.st, img: box, bg: s.bg, bgGrad: s.bgGrad, bgSt: s.bgSt, bgNode: s.bgNode, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
+			bm := l.boxMetrics(s.st, 0)
+			if box := l.nodeImageBox(l.contentSized(s.st, bm, 0), s.src, s.text, 0); box != nil {
+				out = append(out, cellr{r: objChar, st: s.st, img: box, imgMetrics: bm, bg: s.bg, bgGrad: s.bgGrad, bgSt: s.bgSt, bgNode: s.bgNode, href: s.href, linkNode: s.linkNode, id: s.id, src: s.src, shift: s.shift, valign: s.valign, vaAsc: s.vaAsc, vaDesc: s.vaDesc, vaFs: s.vaFs})
 			}
 		}
 	}
@@ -939,10 +1084,13 @@ func (l *layouter) advance(c cellr) float64 {
 		return c.ruby.w
 	}
 	if c.img != nil {
-		return c.img.w
+		return c.img.w + c.imgMetrics.hExtra() + c.imgMetrics.m[css.Left] + c.imgMetrics.m[css.Right]
 	}
 	if c.ctrl != nil {
-		return c.ctrl.w
+		return c.ctrl.ml + c.ctrl.w + c.ctrl.mr
+	}
+	if c.abox != nil {
+		return c.abox.ml + c.abox.w + c.abox.mr
 	}
 	if c.marker != nil {
 		return c.marker.w
@@ -1040,6 +1188,49 @@ func (l *layouter) inline(segs []seg, bst *css.Style, x, y, cw float64) float64 
 	return y
 }
 
+// contentSized returns st with its size limits converted to content-box
+// lengths, so that box-sizing: border-box keeps an inline image's padding
+// and border inside the specified size. Percentages that cannot resolve
+// yet are left alone.
+func (l *layouter) contentSized(st *css.Style, bm boxm, cw float64) *css.Style {
+	hx := bm.hExtra()
+	vx := bm.b[css.Top] + bm.p[css.Top] + bm.p[css.Bottom] + bm.b[css.Bottom]
+	if !st.BorderBox || (hx == 0 && vx == 0) {
+		return st
+	}
+	fs := st.FontSize.Value
+	cbH, cbOK := l.cbDefHeight()
+	allowPct := l.measureDepth == 0
+	content := func(v *css.Length, base float64, pctOK bool, extra float64) *css.Length {
+		if v == nil || (v.HasPercent() && !pctOK) {
+			return v
+		}
+		// A zero length means auto to sizeImage, so keep a sliver.
+		return &css.Length{Value: max(v.ResolveVP(l.vp, fs, css.RootFontSize, base)-extra, 0.01), Unit: css.UnitPT}
+	}
+	out := *st
+	out.Width = content(st.Width, cw, allowPct, hx)
+	out.MinWidth = content(st.MinWidth, cw, allowPct, hx)
+	out.MaxWidth = content(st.MaxWidth, cw, allowPct, hx)
+	out.Height = content(st.Height, cbH, cbOK && allowPct, vx)
+	out.MinHeight = content(st.MinHeight, cbH, cbOK && allowPct, vx)
+	out.MaxHeight = content(st.MaxHeight, cbH, cbOK && allowPct, vx)
+	return &out
+}
+
+// emitInlineImage paints the CSS box around the replaced content.
+func (l *layouter) emitInlineImage(c cellr, x, baseline float64) {
+	bm := c.imgMetrics
+	w := c.img.w + bm.hExtra()
+	h := c.img.h + bm.b[css.Top] + bm.p[css.Top] + bm.p[css.Bottom] + bm.b[css.Bottom]
+	x += bm.m[css.Left]
+	y := baseline - bm.m[css.Bottom] - h
+	rx, ry := boxRadii(l.vp, c.st, w, h)
+	l.emitBackground(c.src, c.st, x, y, w, h, bm, rx, ry)
+	l.emit(c.img.primAt(x+bm.b[css.Left]+bm.p[css.Left], y+bm.b[css.Top]+bm.p[css.Top], c.src))
+	l.drawBorders(c.src, c.st, bm, x, y, w, h, rx, ry)
+}
+
 // cellExtent returns the ascent and descent of c's own box measured from
 // its baseline, before any baseline shift.
 func (l *layouter) cellExtent(c *cellr) (asc, desc float64) {
@@ -1047,9 +1238,12 @@ func (l *layouter) cellExtent(c *cellr) (asc, desc float64) {
 	case c.ruby != nil:
 		return c.ruby.asc, c.ruby.desc
 	case c.img != nil:
-		return c.img.h, 0
+		bm := c.imgMetrics
+		return c.img.h + bm.b[css.Top] + bm.p[css.Top] + bm.p[css.Bottom] + bm.b[css.Bottom] + bm.m[css.Top] + bm.m[css.Bottom], 0
 	case c.ctrl != nil:
-		return c.ctrl.h, 0
+		return c.ctrl.mt + c.ctrl.h, c.ctrl.mb
+	case c.abox != nil:
+		return c.abox.mt + c.abox.base, c.abox.mb + (c.abox.h - c.abox.base)
 	case c.marker != nil:
 		if c.marker.img != nil {
 			return c.marker.img.h, 0
@@ -1131,7 +1325,7 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 			c.shift = 0
 		}
 		ca, cd := l.cellExtent(c)
-		asc, desc = max(asc, ca+max(0, c.shift)), max(desc, cd+max(0, -c.shift))
+		asc, desc = max(asc, ca+c.shift), max(desc, cd-c.shift)
 	}
 	// vertical-align: top/bottom: move the box's top (bottom) edge to the
 	// top (bottom) of the line box.
@@ -1183,11 +1377,15 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 				rAsc = max(rAsc, cells[j].ruby.asc+max(0, sh))
 				rDesc = max(rDesc, cells[j].ruby.desc+max(0, -sh))
 			} else if cells[j].img != nil {
-				rAsc = max(rAsc, cells[j].img.h+sh)
+				a, _ := l.cellExtent(&cells[j])
+				rAsc = max(rAsc, a+sh)
 				rDesc = max(rDesc, max(0, -sh))
 			} else if cells[j].ctrl != nil {
-				rAsc = max(rAsc, cells[j].ctrl.h+sh)
-				rDesc = max(rDesc, max(0, -sh))
+				rAsc = max(rAsc, cells[j].ctrl.mt+cells[j].ctrl.h+sh)
+				rDesc = max(rDesc, cells[j].ctrl.mb+max(0, -sh))
+			} else if cells[j].abox != nil {
+				a, d := l.cellExtent(&cells[j])
+				rAsc, rDesc = max(rAsc, a+max(0, sh)), max(rDesc, d+max(0, -sh))
 			} else {
 				a, d := l.metrics(cells[j].st)
 				rAsc, rDesc = max(rAsc, a+max(0, sh)), max(rDesc, d+max(0, -sh))
@@ -1195,13 +1393,14 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 			j++
 		}
 		if bg != nil {
-			l.emit(prim{kind: pFill, x: bx, y: baseline - rAsc, w: w, h: rAsc + rDesc, color: *bg})
+			l.emit(prim{kind: pFill, x: bx, y: baseline - rAsc, w: w, h: rAsc + rDesc, color: *bg, from: gnode})
 		}
 		if grad != nil {
 			// A gradient background on an inline element paints over
 			// the run's box, the way a block's gradient paints over
 			// its padding box (Issue #354).
 			if gp, ok := gradPrim(l.vp, gst, bx, baseline-rAsc, w, rAsc+rDesc, boxm{}, [4]float64{}, [4]float64{}); ok {
+				gp.from = gnode
 				l.emit(gp)
 			}
 		}
@@ -1270,15 +1469,23 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 			continue
 		}
 		if c.img != nil {
-			l.emitShadows(c.src, cx, baseline-c.shift-c.img.h, c.img.w, c.img.h)
-			l.emit(c.img.primAt(cx, baseline-c.shift-c.img.h, c.src))
+			l.emitInlineImage(c, cx, baseline-c.shift)
 			cx += adv[i]
 			i++
 			continue
 		}
 		if c.ctrl != nil {
-			l.emitControl(c.ctrl, cx, baseline-c.shift-c.ctrl.h)
-			l.emit(prim{kind: pControl, node: c.ctrl.node, text: c.ctrl.kindName, x: cx, y: baseline - c.shift - c.ctrl.h, w: c.ctrl.w, h: c.ctrl.h, fs: c.ctrl.st.FontSize.Value, base: c.ctrl.base, color: c.ctrl.st.Color})
+			ctrlX := cx + c.ctrl.ml
+			ctrlY := baseline - c.shift - c.ctrl.h
+			l.emitControl(c.ctrl, ctrlX, ctrlY)
+			l.emit(prim{kind: pControl, node: c.ctrl.node, text: c.ctrl.kindName, x: ctrlX, y: ctrlY, w: c.ctrl.w, h: c.ctrl.h, fs: c.ctrl.st.FontSize.Value, base: c.ctrl.base, color: c.ctrl.st.Color})
+			cx += adv[i]
+			i++
+			continue
+		}
+		if c.abox != nil {
+			borderTop := baseline - c.shift - c.abox.base
+			l.emitAtomic(c.abox, cx, borderTop, cw)
 			cx += adv[i]
 			i++
 			continue
@@ -1293,7 +1500,7 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 		var w float64
 		j := i
 		face := l.faceForRune(c.st, runeOf(c.r))
-		for j < len(cells) && cells[j].img == nil && cells[j].ctrl == nil && cells[j].ruby == nil && cells[j].marker == nil && cells[j].st == c.st {
+		for j < len(cells) && cells[j].img == nil && cells[j].ctrl == nil && cells[j].ruby == nil && cells[j].abox == nil && cells[j].marker == nil && cells[j].st == c.st {
 			r := runeOf(cells[j].r)
 			if j > i && l.faceForRune(c.st, r) != face {
 				break
@@ -1413,7 +1620,8 @@ func (l *layouter) paintRunBg(cells []cellr, x, baseline float64) {
 			w += l.advance(cells[j])
 			sh := cells[j].shift
 			if cells[j].img != nil {
-				rAsc = max(rAsc, cells[j].img.h+sh)
+				a, _ := l.cellExtent(&cells[j])
+				rAsc = max(rAsc, a+sh)
 				rDesc = max(rDesc, max(0, -sh))
 			} else if cells[j].ruby != nil {
 				rAsc = max(rAsc, cells[j].ruby.asc+max(0, sh))
@@ -1424,7 +1632,7 @@ func (l *layouter) paintRunBg(cells []cellr, x, baseline float64) {
 			}
 			j++
 		}
-		l.emit(prim{kind: pFill, x: bx, y: baseline - rAsc, w: w, h: rAsc + rDesc, color: *bg})
+		l.emit(prim{kind: pFill, x: bx, y: baseline - rAsc, w: w, h: rAsc + rDesc, color: *bg, from: cells[i].bgNode})
 		bx += w
 		i = j
 	}
@@ -1445,8 +1653,7 @@ func (l *layouter) emitTextRun(cells []cellr, x, baseline float64) {
 			continue
 		}
 		if c.img != nil {
-			l.emitShadows(c.src, cx, baseline-c.shift-c.img.h, c.img.w, c.img.h)
-			l.emit(c.img.primAt(cx, baseline-c.shift-c.img.h, c.src))
+			l.emitInlineImage(c, cx, baseline-c.shift)
 			cx += l.advance(c)
 			i++
 			continue
@@ -1482,6 +1689,8 @@ func wide(r rune) bool { return r >= 0x2E80 }
 // inlineWidths returns the min-content (longest unbreakable word) and
 // max-content (longest unwrapped paragraph) widths of an inline run.
 func (l *layouter) inlineWidths(segs []seg, cw float64) (mn, mx float64) {
+	l.measureDepth++
+	defer func() { l.measureDepth-- }()
 	for _, p := range l.paragraphs(segs, cw) {
 		var total, word float64
 		for _, c := range p.cells {
@@ -1501,12 +1710,53 @@ func (l *layouter) inlineWidths(segs []seg, cw float64) (mn, mx float64) {
 	return mn, mx
 }
 
+// maxContentWidthsMemo bounds layouter.cwMemo; once full, new results are
+// computed but no longer stored. 65536 entries cost a few MiB at most, and
+// the keys reference nodes and styles the layouter already keeps alive.
+const maxContentWidthsMemo = 65536
+
+// cwKey identifies one contentWidths result: the walk depends only on the
+// node, its style and the containing width (plus state that is fixed for
+// the layouter's lifetime), never on measureDepth at entry. The DOM is
+// not mutated while a layouter lives — layout only reads it, and the one
+// restructuring pass (promoteBlockInInline) runs before the layouter is
+// created — so a result stays valid for the layouter's whole lifetime.
+type cwKey struct {
+	n  *dom.Node
+	st *css.Style
+	cw float64
+}
+
+type cwVal struct{ mn, mx float64 }
+
 // contentWidths estimates the min- and max-content widths of n's content box.
+// Results are memoized per layouter (Issue #658): the same node is measured
+// again and again by scratch layouts, flex basis passes and the real pass.
 func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx float64) {
+	loadprofile.Count("layout.contentWidths")
 	l.step()
 	if l.err != nil {
 		return 0, 0
 	}
+	key := cwKey{n, st, cw}
+	if v, ok := l.cwMemo[key]; ok {
+		loadprofile.Count("layout.contentWidthsHit")
+		return v.mn, v.mx
+	}
+	mn, mx = l.contentWidthsWalk(n, st, cw)
+	// A result computed after l.err was set is a partial one: don't fix it.
+	if l.err == nil && len(l.cwMemo) < maxContentWidthsMemo {
+		if l.cwMemo == nil {
+			l.cwMemo = make(map[cwKey]cwVal)
+		}
+		l.cwMemo[key] = cwVal{mn, mx}
+	}
+	return mn, mx
+}
+
+func (l *layouter) contentWidthsWalk(n *dom.Node, st *css.Style, cw float64) (mn, mx float64) {
+	l.measureDepth++
+	defer func() { l.measureDepth-- }()
 	// A replaced element or form control sizes by its own intrinsic
 	// box, not by its children: a button's label or a select's options
 	// are the control's content, not separate content (Issue #288).
@@ -1527,6 +1777,11 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 	if st.Display == "grid" && st.NamedGrid != nil && len(st.NamedGrid.Columns) > 0 {
 		return l.namedGridWidths(n, st, cw)
 	}
+	// A column-flow grid lays its items out side by side, so its
+	// columns add up like a named grid's (Issue #438).
+	if st.Display == "grid" && strings.HasPrefix(st.GridAutoFlow, "column") && st.NamedGrid == nil && st.GridColumns.Repeat == "" {
+		return l.gridColumnFlowWidths(n, st, cw)
+	}
 	sum := st.Display == "table-row" || isFlexDisplay(st.Display)
 	var run []*dom.Node
 	add := func(a, b float64) {
@@ -1536,9 +1791,37 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 			mn, mx = max(mn, a), max(mx, b)
 		}
 	}
-	flush := func() {
+	// Consecutive floats sit side by side on one line, so their widths
+	// sum (min-content: the widest one) instead of folding into the
+	// maximum like block children (Issue #613). A clear, a block child
+	// or a run of real text ends the line. A flex or table-row container
+	// sums every child already and ignores float, so it skips this.
+	var fRowMin, fRowMax float64
+	fRow, fLeft, fRight := false, false, false
+	flushFloatRow := func() {
+		if fRow {
+			add(fRowMin, fRowMax)
+		}
+		fRowMin, fRowMax, fRow, fLeft, fRight = 0, 0, false, false, false
+	}
+	addFloat := func(a, b float64, side string) {
+		if sum {
+			add(a, b)
+			return
+		}
+		fRowMin, fRowMax, fRow = max(fRowMin, a), fRowMax+b, true
+		if side == "left" {
+			fLeft = true
+		} else {
+			fRight = true
+		}
+	}
+	runFlush := func() {
 		if len(run) == 0 {
 			return
+		}
+		if !sum && !l.isWhitespaceRun(run) {
+			flushFloatRow()
 		}
 		var segs []seg
 		for _, c := range run {
@@ -1546,6 +1829,10 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 		}
 		run = run[:0]
 		add(l.inlineWidths(segs, cw))
+	}
+	flush := func() {
+		runFlush()
+		flushFloatRow()
 	}
 	for _, c := range l.styles.LayoutChildren(n) {
 		if c.IsText() {
@@ -1561,12 +1848,18 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 		if cs.Position == "absolute" || cs.Position == "fixed" {
 			continue
 		}
-		if isFloated(c, cs) && (c.Tag == "img" || c.Tag == "canvas" || c.Tag == "svg") {
-			flush()
+		floated := isFloated(c, cs)
+		// clear only reaches the floats on its own side.
+		if floated && !sum && (cs.Clear == "both" && fRow ||
+			cs.Clear == "left" && fLeft || cs.Clear == "right" && fRight) {
+			flushFloatRow()
+		}
+		if floated && (c.Tag == "img" || c.Tag == "canvas" || c.Tag == "svg") {
+			runFlush()
 			if img := l.nodeImageBox(cs, c, c.Attr["src"], cw); img != nil {
 				bm := l.boxMetrics(cs, cw)
 				w := img.w + bm.m[css.Left] + bm.m[css.Right]
-				add(w, w)
+				addFloat(w, w, cs.Float)
 			}
 			continue
 		}
@@ -1583,7 +1876,11 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 			run = append(run, c)
 			continue
 		}
-		flush()
+		if floated {
+			runFlush()
+		} else {
+			flush()
+		}
 		a, b := l.contentWidths(c, cs, cw)
 		bm := l.boxMetrics(cs, cw)
 		if c.Tag == "iframe" {
@@ -1591,11 +1888,25 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 			w, _ := iframeSize(l.vp, cs, cw)
 			a, b = w, w
 		} else if cs.Width != nil && !cs.Width.HasPercent() {
-			w := cs.Width.ResolveVP(l.vp, cs.FontSize.Value, css.RootFontSize, cw)
+			w := l.resolveBoxWidth(cs, cs.Width, bm, cw)
 			a, b = w, w
 		}
+		// A nested button can be wider than its contents. Include its
+		// definite constraints in the parent's intrinsic width.
+		if cs.MaxWidth != nil && !cs.MaxWidth.HasPercent() {
+			w := l.resolveBoxWidth(cs, cs.MaxWidth, bm, cw)
+			a, b = min(a, w), min(b, w)
+		}
+		if cs.MinWidth != nil && !cs.MinWidth.HasPercent() {
+			w := l.resolveBoxWidth(cs, cs.MinWidth, bm, cw)
+			a, b = max(a, w), max(b, w)
+		}
 		e := bm.hExtra() + bm.m[css.Left] + bm.m[css.Right]
-		add(a+e, b+e)
+		if floated {
+			addFloat(a+e, b+e, cs.Float)
+		} else {
+			add(a+e, b+e)
+		}
 	}
 	flush()
 	// A flex container's intrinsic size includes the gaps between its
@@ -1729,6 +2040,104 @@ func (l *layouter) namedGridWidths(n *dom.Node, st *css.Style, cw float64) (mn, 
 	}
 	mn += gap * float64(columns-1)
 	mx += gap * float64(columns-1)
+	return mn, mx
+}
+
+// gridColumnFlowWidths returns the min- and max-content widths of a
+// grid with grid-auto-flow: column and no named template. Items are
+// placed with columnFlowPlace, shared with columnFlowGridContent; each
+// column contributes its widest single-column item, an item spanning
+// several columns shares its deficit equally between them (as in
+// namedGridWidths), the minimum is the widest column (a column-flow
+// grid only lays out in one band here) and the maximum is the sum of
+// the columns plus the column gaps.
+func (l *layouter) gridColumnFlowWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx float64) {
+	var spans, starts, colSpans, colStarts []int
+	var mins, maxs []float64
+	var run []*dom.Node
+	flush := func() {
+		if len(run) == 0 {
+			return
+		}
+		if !l.isWhitespaceRun(run) {
+			var segs []seg
+			for _, c := range run {
+				l.collect(c, &segs)
+			}
+			a, b := l.inlineWidths(segs, cw)
+			spans, starts = append(spans, 1), append(starts, -1)
+			colSpans, colStarts = append(colSpans, 1), append(colStarts, -1)
+			mins, maxs = append(mins, a), append(maxs, b)
+		}
+		run = nil
+	}
+	for _, c := range l.styles.LayoutChildren(n) {
+		if c.IsText() {
+			run = append(run, c)
+			continue
+		}
+		cs := l.styles.Style(c)
+		if cs.Display == "none" || cs.Position == "absolute" || cs.Position == "fixed" {
+			continue
+		}
+		flush()
+		bm := l.boxMetrics(cs, cw)
+		a, b := l.contentWidths(c, cs, cw)
+		if cs.Width != nil && !cs.Width.HasPercent() {
+			if w, ok := l.cssWidth(cs, bm, cw); ok {
+				a, b = w, w
+			}
+		}
+		extra := bm.hExtra() + bm.m[css.Left] + bm.m[css.Right]
+		span, start := gridRowSpanStart(cs.GridRow)
+		spans, starts = append(spans, span), append(starts, start)
+		cspan, cstart := gridColSpanStart(cs.GridColumn)
+		colSpans, colStarts = append(colSpans, cspan), append(colStarts, cstart)
+		mins, maxs = append(mins, a+extra), append(maxs, b+extra)
+	}
+	flush()
+	if len(spans) == 0 {
+		return 0, 0
+	}
+	dense := strings.Contains(st.GridAutoFlow, "dense")
+	cols, _, ncols, _ := columnFlowPlace(spans, starts, colSpans, colStarts, dense)
+	var gap float64
+	if ncols > 1 && !st.ColumnGap.HasPercent() {
+		gap = max(st.ColumnGap.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, cw), 0)
+	}
+	colMn := make([]float64, ncols)
+	colMx := make([]float64, ncols)
+	for i, col := range cols {
+		if colSpans[i] == 1 {
+			colMn[col] = max(colMn[col], mins[i])
+			colMx[col] = max(colMx[col], maxs[i])
+		}
+	}
+	for i, col := range cols {
+		if colSpans[i] == 1 {
+			continue
+		}
+		end := col + colSpans[i]
+		spread := func(dst []float64, want float64) {
+			have := gap * float64(colSpans[i]-1)
+			for c := col; c < end; c++ {
+				have += dst[c]
+			}
+			if want > have {
+				add := (want - have) / float64(colSpans[i])
+				for c := col; c < end; c++ {
+					dst[c] += add
+				}
+			}
+		}
+		spread(colMx, maxs[i])
+		spread(colMn, mins[i])
+	}
+	for col := range colMx {
+		mn = max(mn, colMn[col])
+		mx += colMx[col]
+	}
+	mx += gap * float64(ncols-1)
 	return mn, mx
 }
 

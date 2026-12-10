@@ -6,6 +6,7 @@ import (
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/layout"
+	"github.com/kujirahand/asagao-browser/internal/loadprofile"
 	"github.com/kujirahand/asagao-browser/internal/text"
 )
 
@@ -25,8 +26,10 @@ func (c *geometryCache) measure(doc *dom.Document, baseDir string, fonts *text.F
 	root := dom.RootOf(doc.Body)
 	if c.boxes != nil && c.job == job && c.view == view && c.fonts == fonts &&
 		slices.Equal(c.sheets, doc.Sheets) && c.tree.matches(root) {
+		loadprofile.Count("geometry.cacheHit")
 		return c.boxes, nil
 	}
+	loadprofile.Count("geometry.cacheMiss")
 	boxes := make(map[*dom.Node]layout.BoxGeometry)
 	if _, _, err := layoutPageWithBoxes(doc, baseDir, fonts, true, view, boxes); err != nil {
 		return nil, err

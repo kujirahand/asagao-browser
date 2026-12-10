@@ -9,6 +9,8 @@ screenshot, export to PDF and scrape pages from a single binary under
 20 MB (gzipped).**
 
 `asagao` renders HTML, Markdown and SVG with its own rendering engine.
+It comes as two commands: **`asagao`**, a browser you use on screen, and
+**`gao`**, a headless build for AI agents and scripts.
 JavaScript runs on [sobek](https://github.com/grafana/sobek), a pure-Go
 JS engine — the engine itself is not written by this project. The
 download is under 20 MB gzipped; a Chromium download is over 170 MB.
@@ -36,6 +38,13 @@ asagao render https://example.com -o out.png
 
 See [Installation](#installation) below for the full install options.
 
+## asagao and gao
+
+| Command | Used by | What it is |
+|---|---|---|
+| `asagao` | People, on screen | The GUI browser. It also includes the headless subcommands |
+| `gao` | AI agents, scripts, servers and CI | Headless only: no window and no GUI libraries needed (`render` / `query` / `lint` / `run` / `serve` / `cdp`) |
+
 ## What you can do with it
 
 - **Browse** — tabs, bookmarks and history in the app version, on
@@ -54,8 +63,39 @@ asagao*.
 installed, the browser build can download a fallback font
 automatically (network required), so Japanese pages display correctly.
 
+## gao: turn HTML, Markdown and SVG into something to read or see
+
+```text
+Input:  HTML / CSS / JavaScript / SVG / Markdown (file or URL)
+          |  gao render
+Output: HTML / Markdown / PNG / SVG / JSON / PDF
+```
+
+- **AI can read a web page as Markdown.** You get just the body, after scripts have run.
+- **HTML and Markdown can become PNG or PDF**, to check how a page looks or to produce documents.
+
+```sh
+gao render -format markdown -o - https://example.com/   # read the page as Markdown
+gao render -o shot.png https://example.com/             # screenshot
+gao render -o report.pdf report.md                      # Markdown to PDF
+gao render -format structured -o - page.html            # title, OpenGraph, JSON-LD etc. as JSON
+gao query 'h1' page.html                                # extract elements by CSS selector, as JSON
+gao lint page.html                                      # check for things that will not display correctly
+```
+
+`-format dom` gives the HTML after scripts have run, and `-format json` lists the painted items. PDF output does not run JavaScript.
+
+## Automation as a headless browser
+
+`gao` supports the standard ways of automating a browser (a subset of each).
+
+- **WebDriver**: run `gao serve` and [drive it from a Selenium client](docs/selenium-webdriver.md).
+- **Chrome DevTools Protocol (CDP)**: run `gao cdp` and [drive it from a CDP client](docs/cdp.md) (page navigation, JavaScript evaluation, DOM queries and screenshots).
+- **Scripts**: `gao run script.js` drives it from JavaScript with a [Selenium-like API](docs/driver.md). Node.js is not needed.
+
 ## By the numbers
 
+- The `gao` release archive is about **10 MB** (the GUI browser archive is under **20 MB** gzipped).
 - [html5lib-tests](https://github.com/html5lib/html5lib-tests):
 **94.5%** of tree-construction tests and **86.1%** of tokenizer tests
 pass.
@@ -63,7 +103,10 @@ pass.
 0.20 s** ([#658](https://github.com/kujirahand/asagao-browser/issues/658),
 [#676](https://github.com/kujirahand/asagao-browser/pull/676)) —
 layout only, not the whole page load, and the rendered output did
-not change.
+not change. Overall rendering of a saved GitHub repository page dropped
+from **9.9 s to 1.2 s**.
+
+See the [benchmark](docs/benchmark.md) for the conditions and the comparison with Chrome.
 
 ## What it cannot do (yet)
 
@@ -87,7 +130,9 @@ irm https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/ins
 go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@latest
 ```
 
-See the [tutorial](https://github.com/kujirahand/asagao-browser/blob/main/docs/tutorial.md) for usage details.
+The scripts above install `asagao`. For `gao`, extract a `gao_*` archive from the [releases page](https://github.com/kujirahand/asagao-browser/releases/latest). Markdown and structured output and `gao cdp` are not in v0.0.5; until the next release, build from source with `go build -tags 'asagao_js asagao_websocket' -o gao ./cmd/asagao`.
+
+See the [tutorial](docs/tutorial.md) for usage details.
 
 ## Using the app version as a "simple browser"
 
@@ -107,34 +152,27 @@ Note: asagao renders pages with its own mini engine, so there are limits to what
 - It can open Markdown and SVG files directly in the graphical viewer.
 - It achieves reasonable results on the html5lib-tests shared test suite (94.5% tree construction, 86.1% tokenizer, and 76.7% linter).
 - It supports GET/POST form submissions, cookies and forms, and can run web applications.
-- It supports [automation](docs/selenium-webdriver.md) with Selenium WebDriver.
 
-See [docs/unsupported.md](docs/unsupported.md) for a detailed list of unsupported HTML tags, CSS properties and JavaScript objects.
-
-## Running
-
-Run commands such as these to start the browser:
+## Starting the browser
 
 ```sh
-# Open the local file sample/sample.html
-./asagao browser sample/sample.html
-# Open a web page
-./asagao browser https://kujirahand.com/
+asagao                                  # open the start page
+asagao browser sample/sample.html       # open a local file
+asagao https://kujirahand.com/          # open a web page
 ```
 
-The argument can be a local HTML file or an http/https URL. If the first argument to `asagao` starts with `http://` or `https://`, is an existing file, or ends in `.html`, `.htm` or `.md`, it is treated as a page to open.
+## Manuals
 
-## Headless rendering (asagao render)
-
-`asagao render` loads a page without opening a window, runs JavaScript, waits for it to settle, and writes the result. Scripts and AI agents can use it to see how a page built by scripts actually looks.
-
-```sh
-go build -tags asagao_js -o bin/asagao ./cmd/asagao
-```
-
-Add `-verbose` to `asagao render` or `asagao query` to print debug information (fetches, JavaScript console messages, a summary) to stderr. Errors and warnings are colored (red / yellow) only when stderr is a terminal; `NO_COLOR` or `TERM=dumb` turns the color off, and piped output is never colored.
-
-See the [command guide](docs/command.md) for render examples, browser automation, and how the browser works.
+- [Tutorial](docs/tutorial.md)
+- [Command guide](docs/command.md)
+- [Driver API (gao run)](docs/driver.md) / [Selenium WebDriver](docs/selenium-webdriver.md) / [CDP](docs/cdp.md)
+- [Markdown conversion](docs/markdown.md)
+- [Go library](docs/library.md)
+- [Supported HTML and CSS](docs/reference.md) / [Unsupported features](docs/unsupported.md)
+- [Docker](docs/docker.md) / [Building](docs/build.md)
+- [FAQ](docs/faq.md)
+- [Architecture](docs/architecture.md) / [Development](docs/development.md)
+- [Benchmark results](docs/benchmark.md)
 
 ## License
 
