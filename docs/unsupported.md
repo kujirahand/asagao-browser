@@ -119,7 +119,7 @@ The authoritative list of supported properties is in `internal/css/supported.go`
 
 | Category | Unsupported properties |
 |---|---|
-| Opacity and visibility | `opacity` values between 0 and 1; `visibility` |
+| Opacity and visibility | group opacity for `opacity` values between 0 and 1 (applied per painted item instead; see the reference); `visibility` |
 | Shadows and outlines | `text-shadow`, `outline`, `outline-width`, `outline-style`, `outline-color`, `outline-offset` |
 | Background details | `background-attachment`, `background-clip: text`, `background-blend-mode` (multiple layers, `background-size` / `background-position` / `background-repeat` on a gradient, gradient color hints, `background-repeat` `space` / `round`, and edge-offset `background-position` syntax are also unsupported) |
 | Border images | `border-image`, `border-image-source`, `border-image-slice`, `border-image-width`, `border-image-outset`, `border-image-repeat` |
