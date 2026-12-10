@@ -29,6 +29,22 @@ type Page struct {
 	gsStack     []graphicsState
 	gstates     []*extGState
 	gsIndex     map[string]string
+	// imageOpacity is the alpha DrawImage and DrawBackground paint with;
+	// zero means unset (opaque). See SetImageOpacity.
+	imageOpacity float64
+}
+
+// SetImageOpacity sets the alpha (0..1) that following DrawImage and
+// DrawBackground calls paint with, on top of the image's own alpha. Use
+// 1 to return to opaque.
+func (p *Page) SetImageOpacity(a float64) { p.imageOpacity = a }
+
+// imageAlpha is the non-stroking alpha for painting an image.
+func (p *Page) imageAlpha() float64 {
+	if p.imageOpacity <= 0 || p.imageOpacity >= 1 {
+		return 1
+	}
+	return p.imageOpacity
 }
 
 // graphicsState is the alpha pair saved by q and restored by Q.
@@ -308,9 +324,10 @@ func (p *Page) ShowText(f *Font, size, x, y float64, s string) {
 
 // DrawImage draws img into the rectangle with top-left corner (x, y).
 // An image paints with its own alpha (its SMask, if any), so a fill alpha
-// selected for an earlier element must not leak into it.
+// selected for an earlier element must not leak into it; only the opacity
+// from SetImageOpacity applies.
 func (p *Page) DrawImage(img *Image, x, y, w, h float64) {
-	p.setAlpha(false, 1)
+	p.setAlpha(false, p.imageAlpha())
 	if !p.imageSet[img] {
 		p.imageSet[img] = true
 		p.images = append(p.images, img)
@@ -375,7 +392,7 @@ func (p *Page) DrawBackground(img *Image, x, y, w, h float64, rx, ry [4]float64,
 	// The pattern's tiles are images: like DrawImage, they paint with
 	// their own alpha, not with a fill alpha left over from the
 	// background color or an earlier element.
-	p.setAlpha(false, 1)
+	p.setAlpha(false, p.imageAlpha())
 	p.buf.WriteString("q\n")
 	fmt.Fprintf(&p.buf, "/Pattern cs /%s scn\n", pat.name)
 	if rounded {

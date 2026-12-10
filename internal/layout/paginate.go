@@ -317,7 +317,7 @@ func (l *layouter) paginate(bottom float64) []*Page {
 				Bold: p.bold, Italic: p.italic, Face: p.face, Color: p.color, Underline: p.underline, LineThrough: p.strike, Control: p.node, Pin: pin, Source: src})
 		case pImage:
 			k := pageOf(p.y)
-			it := ImageItem{Src: p.src, Dir: p.dir, X: p.x, Y: p.y + off(k), W: p.w, H: p.h, Node: p.from, Pin: pin, Source: src}
+			it := ImageItem{Src: p.src, Dir: p.dir, X: p.x, Y: p.y + off(k), W: p.w, H: p.h, Node: p.from, Opacity: p.opacity, Pin: pin, Source: src}
 			if p.ofit != "" && p.ofit != "fill" && p.oiw > 0 && p.oih > 0 && p.w > 0 && p.h > 0 {
 				dx, dy, cw, ch := l.objectFitRect(&p)
 				it.X, it.Y, it.W, it.H = p.x+dx, p.y+off(k)+dy, cw, ch
@@ -338,7 +338,7 @@ func (l *layouter) paginate(bottom float64) []*Page {
 						OriginX: p.ox, OriginY: p.oy + off(k),
 						TileW: p.tw, TileH: p.th,
 						RepeatX: p.repX, RepeatY: p.repY,
-						Pin: pin, Source: src,
+						Opacity: p.opacity, Pin: pin, Source: src,
 					})
 				}
 			}
