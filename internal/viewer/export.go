@@ -10,6 +10,32 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/giobackend"
 )
 
+// saveConsoleLog writes text as the console log file under the user's
+// Downloads directory and returns the file's path.
+func saveConsoleLog(text string) (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return saveConsoleLogTo(text, filepath.Join(home, "Downloads"))
+}
+
+func saveConsoleLogTo(text, downloads string) (string, error) {
+	if err := os.MkdirAll(downloads, 0o700); err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp(downloads, "asagao-console-")
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "console.log.txt")
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	return path, nil
+}
+
 func savePage(p *giobackend.Parsed, format string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {

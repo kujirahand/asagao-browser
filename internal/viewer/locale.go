@@ -35,6 +35,8 @@ type uiStrings struct {
 	Console, ConsoleInput, ConsoleDisabled, ConsoleBusy, Run, Close string
 	ViewSource                                                      string
 	LintHTML, LintCSS, PageInfo, ClearLog                           string
+	FilterAll, FilterErrors, FilterWarnings                         string
+	CopyLog, SaveLog, ConsoleCounts                                 string
 	OK                                                              string
 	Cancel                                                          string
 	ClipboardRead, ClipboardAllow, ClipboardDeny, ClipboardLocal    string
@@ -52,6 +54,8 @@ var uiStringsJA = uiStrings{
 	Console: "コンソール", ConsoleInput: "JavaScript を入力", ConsoleDisabled: "このページでは JavaScript を実行できません。",
 	ConsoleBusy: "実行中…", Run: "実行", Close: "閉じる",
 	LintHTML: "HTMLをリント", LintCSS: "CSSをリント", PageInfo: "ページ情報", ClearLog: "ログを消去",
+	FilterAll: "すべて表示", FilterErrors: "エラーのみ", FilterWarnings: "警告とエラー",
+	CopyLog: "ログをコピー", SaveLog: "ログを保存", ConsoleCounts: "（エラー %d・警告 %d）",
 	OK: "OK", Cancel: "キャンセル",
 	ClipboardRead: "クリップボードの読み取り", ClipboardAllow: "許可", ClipboardDeny: "拒否", ClipboardLocal: "ローカルファイル",
 	NewTab: "新しいタブ", CloseTab: "タブを閉じる", Loading: "読み込み中…", LoadFailed: "読み込めませんでした",
@@ -68,6 +72,8 @@ var uiStringsEN = uiStrings{
 	Console: "Console", ConsoleInput: "Enter JavaScript", ConsoleDisabled: "JavaScript is unavailable on this page.",
 	ConsoleBusy: "Running…", Run: "Run", Close: "Close",
 	LintHTML: "Lint HTML", LintCSS: "Lint CSS", PageInfo: "Page Info", ClearLog: "Clear Log",
+	FilterAll: "Show All", FilterErrors: "Errors Only", FilterWarnings: "Warnings & Errors",
+	CopyLog: "Copy Log", SaveLog: "Save Log", ConsoleCounts: "(%d errors, %d warnings)",
 	OK: "OK", Cancel: "Cancel",
 	ClipboardRead: "Read clipboard", ClipboardAllow: "Allow", ClipboardDeny: "Deny", ClipboardLocal: "Local file",
 	NewTab: "New Tab", CloseTab: "Close Tab", Loading: "Loading…", LoadFailed: "Could not load the page",
