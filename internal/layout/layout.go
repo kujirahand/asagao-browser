@@ -878,7 +878,7 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	if st.Display == "grid" {
 		end = l.gridContent(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW, ownH)
 	} else if isFlexDisplay(st.Display) {
-		end = l.flexContent(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW, bm, heightOverride)
+		end = l.flexContent(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW, bm, ownH, ownOK, parentH, parentOK)
 	} else if legend != nil {
 		contentY := max(boxTop+bm.b[css.Top], top+legendH) + bm.p[css.Top]
 		prevSkip := l.skip

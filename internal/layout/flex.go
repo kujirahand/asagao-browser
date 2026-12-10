@@ -82,7 +82,7 @@ func (it *flexItem) outerH(h float64) float64 {
 // flexContent lays out the children of a flex container whose content box
 // has x-origin x and width cw, starting at y. It returns the y below the
 // content.
-func (l *layouter) flexContent(n *dom.Node, st *css.Style, x, y, cw float64, bm boxm, heightOverride *float64) float64 {
+func (l *layouter) flexContent(n *dom.Node, st *css.Style, x, y, cw float64, bm boxm, ownH float64, ownOK bool, parentH float64, parentOK bool) float64 {
 	l.step()
 	if l.err != nil {
 		return y
@@ -112,6 +112,14 @@ func (l *layouter) flexContent(n *dom.Node, st *css.Style, x, y, cw float64, bm 
 		for _, it := range line {
 			it.h = l.flexMeasure(it, cw)
 			lineH = max(lineH, it.h)
+		}
+		// A single-line flex container aligns items within its content
+		// height, including space introduced by min-height.
+		if st.FlexWrap == "nowrap" {
+			if ownOK {
+				lineH = ownH
+			}
+			lineH = l.clampHeight(st, lineH, bm, parentH, parentOK)
 		}
 		// A line is one pagination unit, like a table row: it moves to
 		// the next page whole rather than splitting between items. A
