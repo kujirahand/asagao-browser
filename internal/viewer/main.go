@@ -766,6 +766,14 @@ type browserState struct {
 	// in a browser; it is consumed by the frame loop when no load is in
 	// flight.
 	scriptNavReq *scriptNavReq
+	// userNavReq is the latest navigation a user action (a link
+	// click, a form submission, the address bar) requested while a
+	// load was in flight (Issue #727). It is kept instead of dropped
+	// and run by pollNavigation as soon as the load finishes; only
+	// the latest request is kept, as with scriptNavReq. User actions
+	// and pollNavigation all run on the frame loop, so no mutex is
+	// needed here.
+	userNavReq *queuedNav
 	// scriptSubmitReq is the latest form submission requested by a page
 	// script, guarded by scriptNavMu and tagged with navGen like
 	// scriptNavReq. The frame loop consumes it when no load is in flight.
@@ -1581,13 +1589,11 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 					case intentReload:
 						st.reloadCurrent()
 					case intentGo:
-						if !st.loading {
-							st.navigate(it.loc, "", -1)
-						}
+						// While loading, the navigation is queued
+						// and runs when the load finishes (#727).
+						st.navigate(it.loc, "", -1)
 					case intentHistory:
-						if !st.loading {
-							st.navigate(historyPageLoc, "", -1)
-						}
+						st.navigate(historyPageLoc, "", -1)
 					case intentSettings:
 						dir, err := openConfigFolder()
 						if err != nil {
@@ -1622,9 +1628,7 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 					case intentToggleBookmark:
 						st.toggleBookmark()
 					case intentBookmarks:
-						if !st.loading {
-							st.navigate(bookmarksPageLoc, "", -1)
-						}
+						st.navigate(bookmarksPageLoc, "", -1)
 					case intentNewTab:
 						newTab()
 					case intentCloseTab:
@@ -1636,6 +1640,13 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 						console.open, console.focus = true, true
 						w.Invalidate()
 					case intentViewSource:
+						// Unlike the navigations above, this one is
+						// not queued while loading: it means "the
+						// source of the page I am looking at", and
+						// the page on screen is replaced when the
+						// load lands, so a queued request would
+						// show the previous page's source after the
+						// new page already appeared (Issue #727).
 						if !st.loading && st.page.loc != "" && !isViewSourceLoc(st.page.loc) {
 							src := ""
 							if st.page.hasSource {

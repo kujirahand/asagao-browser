@@ -307,9 +307,43 @@ func (ts *tabSet) layout(gtx layout.Context, sh *text.Shaper) {
 // Navigation of one tab. These were closures of the frame loop before
 // there were tabs; each now acts on its own tab.
 
+// queuedNav is a navigation that was requested while a load was in
+// flight (Issue #727). startNavigation and navigateSource keep the
+// latest one in st.userNavReq instead of dropping it, and
+// pollNavigation runs it once the load has finished (or failed).
+type queuedNav struct {
+	loc     string
+	req     *netload.Request
+	mode    netload.CacheMode
+	frag    string
+	goIndex int
+	replace bool
+	// source runs the request through navigateSource instead of
+	// startNavigation, with preloaded as its preloaded source text.
+	source    bool
+	preloaded *string
+}
+
+// runQueuedNav runs the user navigation queued while loading, if
+// any, and clears it. The caller must have st.loading == false.
+func (st *browserState) runQueuedNav() {
+	q := st.userNavReq
+	st.userNavReq = nil
+	if q == nil {
+		return
+	}
+	fmt.Printf("NAVIGATE (queued) %q\n", q.loc)
+	if q.source {
+		st.navigateSource(q.loc, q.preloaded)
+		return
+	}
+	st.startNavigation(q.loc, q.req, q.mode, q.frag, q.goIndex, q.replace)
+}
+
 func (st *browserState) startNavigation(loc string, req *netload.Request, mode netload.CacheMode, frag string, goIndex int, replace bool) {
 	if st.loading {
-		fmt.Printf("NAVIGATE IGNORED (loading) %q\n", loc)
+		st.userNavReq = &queuedNav{loc: loc, req: req, mode: mode, frag: frag, goIndex: goIndex, replace: replace}
+		fmt.Printf("NAVIGATE QUEUED (loading) %q\n", loc)
 		return
 	}
 	st.loading = true
@@ -367,7 +401,8 @@ func (st *browserState) navigate(loc, frag string, goIndex int) {
 
 func (st *browserState) navigateSource(loc string, preloaded *string) {
 	if st.loading {
-		fmt.Printf("NAVIGATE IGNORED (loading) %q\n", loc)
+		st.userNavReq = &queuedNav{loc: loc, source: true, preloaded: preloaded}
+		fmt.Printf("NAVIGATE QUEUED (loading) %q\n", loc)
 		return
 	}
 	st.navGuard.reset()
@@ -464,6 +499,10 @@ func (st *browserState) pollNavigation() bool {
 		if lp.err != nil {
 			fmt.Printf("LOAD ERROR %v\n", lp.err)
 			st.loadErr = lp.err
+			// A user navigation queued during the failed load
+			// still runs: the user asked for it after whatever
+			// this load was doing (Issue #727).
+			st.runQueuedNav()
 			return false
 		}
 		st.loadErr = nil
@@ -481,6 +520,9 @@ func (st *browserState) pollNavigation() bool {
 				st.pending = &tt
 			}
 		}
+		// A user navigation queued while this load was in flight
+		// runs now, superseding the page just applied (Issue #727).
+		st.runQueuedNav()
 		return true
 	default:
 		return false
@@ -516,6 +558,7 @@ func (st *browserState) deactivate() {
 func (st *browserState) close() {
 	st.cancelDialog()
 	st.refresh = nil
+	st.userNavReq = nil
 	if st.page.parsed != nil {
 		st.page.parsed.Session.Close()
 	}

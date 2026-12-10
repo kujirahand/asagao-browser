@@ -248,6 +248,88 @@ func TestFailedLoadSetsLoadErr(t *testing.T) {
 	}
 }
 
+// A user navigation requested while a load is in flight is queued,
+// not dropped (Issue #727): the latest one wins, and it starts as
+// soon as the in-flight load has been applied.
+func TestUserNavQueuedWhileLoading(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, title string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("<!doctype html><title>"+title+"</title><p>x</p>"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	first := write("first.html", "First")
+	second := write("second.html", "Second")
+	third := write("third.html", "Third")
+	st := newTabState(newToolbar())
+	t.Cleanup(st.closeNow)
+	st.navigate(first, "", -1)
+	if !st.loading {
+		t.Fatal("first navigation did not start a load")
+	}
+	st.navigate(second, "", -1)
+	st.navigate(third, "", -1)
+	if st.userNavReq == nil || st.userNavReq.loc != third {
+		t.Fatalf("queued navigation = %+v, want the latest (%q)", st.userNavReq, third)
+	}
+	// Poll until the queued navigation has landed: the first page is
+	// applied, the queued (third) load starts and is applied, and
+	// the superseded second page never appears.
+	deadline := time.Now().Add(10 * time.Second)
+	for pageTitle(st.page) != "Third" {
+		st.pollNavigation()
+		if time.Now().After(deadline) {
+			t.Fatalf("queued navigation did not land; title = %q loading = %v queued = %+v", pageTitle(st.page), st.loading, st.userNavReq)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if st.userNavReq != nil {
+		t.Fatalf("queue not cleared after running: %+v", st.userNavReq)
+	}
+	if st.loading {
+		t.Fatal("still loading after the queued navigation landed")
+	}
+	// History holds the first and third pages, not the superseded one.
+	entries := st.hist.Entries()
+	if len(entries) != 2 || !strings.Contains(entries[0].URL, "first.html") || !strings.Contains(entries[1].URL, "third.html") {
+		t.Fatalf("history = %+v, want [first.html third.html]", entries)
+	}
+}
+
+// A navigation queued during a load that then fails still runs
+// after the failure is applied (Issue #727).
+func TestUserNavQueuedAfterFailedLoad(t *testing.T) {
+	dir := t.TempDir()
+	good := filepath.Join(dir, "good.html")
+	if err := os.WriteFile(good, []byte("<!doctype html><title>Good</title><p>x</p>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := newTabState(newToolbar())
+	t.Cleanup(st.closeNow)
+	st.loading = true
+	st.navigate(good, "", -1)
+	if st.userNavReq == nil {
+		t.Fatal("navigation during a load was not queued")
+	}
+	st.navCh <- loadedPage{err: errors.New("boom")}
+	if st.pollNavigation() {
+		t.Fatal("pollNavigation reported a page for a failed load")
+	}
+	if !st.loading {
+		t.Fatal("queued navigation did not start after the failed load")
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for pageTitle(st.page) != "Good" {
+		st.pollNavigation()
+		if time.Now().After(deadline) {
+			t.Fatal("queued navigation did not land after the failed load")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // Each tab has its own sessionStorage; localStorage is shared.
 func TestTabsHaveOwnSessionStorage(t *testing.T) {
 	a, b := newTabState(nil), newTabState(nil)
