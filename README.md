@@ -46,6 +46,7 @@ Note: asagao renders pages with its own mini engine, so there are limits to what
 - It achieves reasonable results on the html5lib-tests shared test suite (94.5% tree construction, 86.1% tokenizer, and 76.7% linter).
 - It supports GET/POST form submissions, cookies and forms, and can run web applications.
 - It supports [automation](docs/selenium-webdriver.md) with Selenium WebDriver.
+- It also speaks a minimal [Chrome DevTools Protocol (CDP)](docs/cdp.md): run `gao cdp` and drive it from a CDP client over WebSocket (page navigation, JavaScript evaluation, DOM queries and screenshots).
 
 See [docs/unsupported.md](docs/unsupported.md) for a detailed list of unsupported HTML tags, CSS properties and JavaScript objects.
 
