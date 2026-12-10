@@ -1393,13 +1393,14 @@ func (l *layouter) line(cells []cellr, adv []float64, emptySt, bst *css.Style, x
 			j++
 		}
 		if bg != nil {
-			l.emit(prim{kind: pFill, x: bx, y: baseline - rAsc, w: w, h: rAsc + rDesc, color: *bg})
+			l.emit(prim{kind: pFill, x: bx, y: baseline - rAsc, w: w, h: rAsc + rDesc, color: *bg, from: gnode})
 		}
 		if grad != nil {
 			// A gradient background on an inline element paints over
 			// the run's box, the way a block's gradient paints over
 			// its padding box (Issue #354).
 			if gp, ok := gradPrim(l.vp, gst, bx, baseline-rAsc, w, rAsc+rDesc, boxm{}, [4]float64{}, [4]float64{}); ok {
+				gp.from = gnode
 				l.emit(gp)
 			}
 		}
@@ -1631,7 +1632,7 @@ func (l *layouter) paintRunBg(cells []cellr, x, baseline float64) {
 			}
 			j++
 		}
-		l.emit(prim{kind: pFill, x: bx, y: baseline - rAsc, w: w, h: rAsc + rDesc, color: *bg})
+		l.emit(prim{kind: pFill, x: bx, y: baseline - rAsc, w: w, h: rAsc + rDesc, color: *bg, from: cells[i].bgNode})
 		bx += w
 		i = j
 	}
