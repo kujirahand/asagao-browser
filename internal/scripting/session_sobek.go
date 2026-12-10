@@ -57,7 +57,11 @@ type sobekSession struct {
 	activeJobs    atomic.Int32
 	pendingTasks  atomic.Int32
 	interruptFlag atomic.Bool
-	geometryMu    sync.Mutex
+	// closing is set by close before it interrupts the current job, so a
+	// job that starts afterwards interrupts itself at once instead of
+	// running until its own time limit (see runWithGuard).
+	closing    atomic.Bool
+	geometryMu sync.Mutex
 
 	cbMu         sync.Mutex
 	onJobDone    func()
@@ -1003,6 +1007,14 @@ func (s *sobekSession) runWithGuard(g *guardState, fn func()) time.Duration {
 	s.guardMu.Lock()
 	s.curGuard = g
 	s.guardMu.Unlock()
+	if s.closing.Load() {
+		// close already interrupted whatever job was current then; a
+		// job starting now (e.g. a timer that came due in between) must
+		// not run on until its own time limit, and the previous job's
+		// ClearInterrupt below would have wiped a pending interrupt
+		// anyway. Interrupt this job before it starts.
+		s.vm.Interrupt("session closed")
+	}
 	fn()
 	g.stop()
 	s.guardMu.Lock()
@@ -1735,6 +1747,7 @@ func (s *sobekSession) fireProps(typ string, n *dom.Node, ran, prevented *bool, 
 
 func (s *sobekSession) close() {
 	s.closeOnce.Do(func() {
+		s.closing.Store(true)
 		s.cancelCtx()
 		close(s.quit)
 		s.forceInterruptCurrent("session closed")
