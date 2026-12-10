@@ -65,3 +65,22 @@ func TestLinearGradientRoundedAndAlpha(t *testing.T) {
 		t.Errorf("blended pixel = %+v, want about gray", c)
 	}
 }
+
+// TestGradientInsideClipLayerKeepsBackdrop checks that a faint gradient drawn
+// inside an overflow clip (a transparent offscreen layer) blends with the
+// backdrop instead of turning opaque black (Issue #677, GitHub's Skeleton
+// shimmer).
+func TestGradientInsideClipLayerKeepsBackdrop(t *testing.T) {
+	fonts := testFonts(t)
+	src := `<body style="margin:0"><div style="width:100pt;height:20pt;background:rgb(238,238,238);position:relative;overflow:hidden"><div style="position:absolute;top:0;left:0;width:100%;height:100%;background:linear-gradient(75deg,#0000 29%,#00000008 31%,#00000005 70%,#0000 72%)"></div></div></body>`
+	pages := layoutPages(t, fonts, src)
+	imgs, err := Render(pages, fonts, "", false, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []int{10, 100, 190} {
+		if c := at(t, imgs[0], x, 20); !closeTo(c, 236, 236, 236, 8) || c.A != 255 {
+			t.Errorf("pixel at x=%d = %+v, want about rgb(238,238,238) opaque", x, c)
+		}
+	}
+}

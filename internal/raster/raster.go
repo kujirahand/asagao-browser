@@ -731,7 +731,7 @@ func (r *renderer) background(it layout.BackgroundImageItem) {
 			r.dst.Pix[i] = out.R
 			r.dst.Pix[i+1] = out.G
 			r.dst.Pix[i+2] = out.B
-			r.dst.Pix[i+3] = 255
+			r.dst.Pix[i+3] = out.A
 		}
 	}
 }
@@ -776,7 +776,7 @@ func (r *renderer) gradient(it layout.GradientItem) {
 			r.dst.Pix[i] = out.R
 			r.dst.Pix[i+1] = out.G
 			r.dst.Pix[i+2] = out.B
-			r.dst.Pix[i+3] = 255
+			r.dst.Pix[i+3] = out.A
 		}
 	}
 }
@@ -810,14 +810,22 @@ func inRoundedRect(px, py, x, y, w, h float64, rx, ry [4]float64) bool {
 	return true
 }
 
-// blendOver composites src over an opaque dst.
+// blendOver composites the non-premultiplied src over dst with the
+// source-over operator. dst may be transparent: clip layers start fully
+// transparent, so assuming an opaque dst would turn a faint overlay drawn
+// into one (for example a 3% black shimmer gradient) into opaque black
+// (Issue #677).
 func blendOver(dst, src color.NRGBA) color.NRGBA {
-	a := uint32(src.A)
-	inv := 255 - a
-	mix := func(s, d uint8) uint8 {
-		return uint8((uint32(s)*a + uint32(d)*inv) / 255)
+	sa := uint32(src.A)
+	da := uint32(dst.A) * (255 - sa) / 255
+	oa := sa + da
+	if oa == 0 {
+		return color.NRGBA{}
 	}
-	return color.NRGBA{R: mix(src.R, dst.R), G: mix(src.G, dst.G), B: mix(src.B, dst.B), A: 255}
+	mix := func(s, d uint8) uint8 {
+		return uint8((uint32(s)*sa + uint32(d)*da + oa/2) / oa)
+	}
+	return color.NRGBA{R: mix(src.R, dst.R), G: mix(src.G, dst.G), B: mix(src.B, dst.B), A: uint8(oa)}
 }
 
 func (r *renderer) image(it layout.ImageItem) {
