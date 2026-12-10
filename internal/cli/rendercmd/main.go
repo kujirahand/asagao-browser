@@ -1,7 +1,8 @@
 // Package rendercmd implements the headless "asagao render" command: it loads
 // a page (a local file or an http/https URL), runs its JavaScript, lets the
 // page settle, and writes the result as a PNG or SVG picture, a text or JSON
-// dump of the drawing items, or the DOM after the scripts ran. The caller
+// dump of the drawing items, the DOM after the scripts ran, or the page's
+// structured metadata (title, Open Graph, JSON-LD, ...) as JSON. The caller
 // can also inject their own JavaScript with -script / -script-file, which
 // runs in the page after it settles and before the result is written.
 // It needs no window: it uses the same loader, script engine and layout
@@ -13,6 +14,7 @@ package rendercmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -33,6 +35,7 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/layout"
 	"github.com/kujirahand/asagao-browser/internal/loadprofile"
 	"github.com/kujirahand/asagao-browser/internal/netload"
+	"github.com/kujirahand/asagao-browser/internal/pagemeta"
 	"github.com/kujirahand/asagao-browser/internal/raster"
 	"github.com/kujirahand/asagao-browser/internal/scripting"
 	"github.com/kujirahand/asagao-browser/internal/svgout"
@@ -160,7 +163,7 @@ func parseArgs(args []string, stderr io.Writer) (*config, error) {
 	fs.BoolVar(&js, "js", true, "run the page's JavaScript (needs a build with the asagao_js tag)")
 	fs.BoolVar(&nojs, "nojs", false, "do not run JavaScript and do not wait for the page to settle")
 	fs.StringVar(&c.output, "o", "", "output path; - writes to stdout (default: the input name with the format's extension). Multi-page png/svg writes name-1.png, name-2.png, ...")
-	fs.StringVar(&c.format, "format", "", "output format: png, svg, text, dom or json (default: from the -o extension, otherwise png)")
+	fs.StringVar(&c.format, "format", "", "output format: png, svg, text, dom, json or structured (page metadata as JSON) (default: from the -o extension, otherwise png)")
 	fs.DurationVar(&c.timeout, "timeout", 10*time.Second, "longest time to wait for scripts to finish; after it a warning is printed and rendering continues")
 	fs.DurationVar(&c.settle, "settle", 300*time.Millisecond, "the page counts as finished when no script job has run for this long")
 	fs.Float64Var(&c.scale, "scale", 2, "PNG scale relative to 72-dpi points (2 = 144 dpi)")
@@ -217,7 +220,7 @@ func parseArgs(args []string, stderr io.Writer) (*config, error) {
 // one the -o extension decides, and the default is png.
 func resolveFormat(format, output string) (string, error) {
 	switch format {
-	case "png", "svg", "text", "dom", "json":
+	case "png", "svg", "text", "dom", "json", "structured":
 		return format, nil
 	case "":
 		switch strings.ToLower(filepath.Ext(output)) {
@@ -232,7 +235,7 @@ func resolveFormat(format, output string) (string, error) {
 		}
 		return "png", nil
 	default:
-		return "", fmt.Errorf("unknown -format %q (want png, svg, text, dom or json)", format)
+		return "", fmt.Errorf("unknown -format %q (want png, svg, text, dom, json or structured)", format)
 	}
 }
 
@@ -244,6 +247,8 @@ func formatExt(format string) string {
 	case "dom":
 		// Not plain .html: the default name must never be the input itself.
 		return ".dom.html"
+	case "structured":
+		return ".structured.json"
 	default:
 		return "." + format
 	}
@@ -420,7 +425,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 	}
 
-	files, err := render(parsed, c)
+	files, err := render(parsed, c, pageURL)
 	if err != nil {
 		return err
 	}
@@ -457,12 +462,28 @@ func (c *config) runUserScripts(parsed *giobackend.Parsed, warn func(string), lg
 // render produces the output documents for the page: one per page for png and
 // svg, a single one for the other formats. The DOM and the layout are read
 // inside Session.Sync so a script job cannot change the tree meanwhile.
-func render(p *giobackend.Parsed, c *config) ([][]byte, error) {
+func render(p *giobackend.Parsed, c *config, pageURL *url.URL) ([][]byte, error) {
 	if c.format == "dom" {
 		var out string
 		p.Session.Sync(func() { out = dumpDOM(p.Doc) })
 		p.Session.Close()
 		return [][]byte{[]byte(out)}, nil
+	}
+	if c.format == "structured" {
+		var meta *pagemeta.Meta
+		p.Session.Sync(func() {
+			meta = pagemeta.Extract(p.Doc, pagemeta.Options{
+				Resolve:       newResolver(p.Doc, pageURL),
+				ScriptsInTree: scripting.New().Enabled(),
+				URL:           pageURLString(pageURL),
+			})
+		})
+		p.Session.Close()
+		data, err := encodeStructured(meta)
+		if err != nil {
+			return nil, err
+		}
+		return [][]byte{data}, nil
 	}
 	r := giobackend.NewRenderer()
 	var pages []*layout.Page
@@ -536,6 +557,57 @@ func render(p *giobackend.Parsed, c *config) ([][]byte, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// pageURLString is the page URL for the structured output; "" for a file.
+func pageURLString(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	return u.String()
+}
+
+// newResolver returns the function that makes a reference in the page
+// absolute. The base is the page URL, moved by <base href> when there is
+// one. Only an http/https base resolves; a file input (nil pageURL) or any
+// failure leaves the reference as written.
+func newResolver(doc *dom.Document, pageURL *url.URL) func(string) string {
+	var base *url.URL
+	if pageURL != nil {
+		base = pageURL
+		if bh := doc.BaseHref(); bh != "" {
+			if b, err := pageURL.Parse(bh); err == nil {
+				base = b
+			}
+		}
+		if base.Scheme != "http" && base.Scheme != "https" {
+			base = nil
+		}
+	}
+	return func(ref string) string {
+		ref = strings.TrimSpace(ref)
+		if ref == "" || base == nil {
+			return ref
+		}
+		u, err := base.Parse(ref)
+		if err != nil {
+			return ref
+		}
+		return u.String()
+	}
+}
+
+// encodeStructured writes the metadata as indented JSON with a trailing
+// newline and without HTML escaping.
+func encodeStructured(m *pagemeta.Meta) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(m); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 // dumpDOM returns the document's DOM, scripts' changes included, as HTML from

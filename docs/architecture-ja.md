@@ -78,6 +78,7 @@ JavaScript 有効ビルドでは、ページローダーが既存のリソース
 | `internal/layout` | ボックスツリーの生成、ブロック/テーブルレイアウト、ページネーション |
 | `internal/pagesetup` | ページ寸法と余白を解決し、レイアウト後にヘッダーとフッターを追加する |
 | `internal/mdhtml` | Markdown を描画用の HTML に変換し、`<pre>` の空白を保持してタスクリストのチェックボックスを文字のマーカーに置き換える |
+| `internal/pagemeta` | DOM から構造化メタデータ（title、meta タグ、Open Graph、Twitter カード、links、JSON-LD）を抽出する。`asagao render -format structured` が使う |
 | `internal/datauri` | `data:` URI のデコード（base64／パーセントエンコード）。`layout` と `render` が画像ソースとして使う |
 | `internal/render` | レイアウト済みページを `pdf` パッケージ経由で描画する |
 | `internal/pdf` | PDF ファイルの書き出し（オブジェクト、コンテンツストリーム、フォント・画像の埋め込み） |

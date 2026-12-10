@@ -169,6 +169,7 @@ func TestRenderPipeline(t *testing.T) {
 		{"text", []string{"-format", "text", "a.html"}, pipeHeadless, []string{"-format", "text", "a.html"}},
 		{"dom", []string{"-format=dom", "a.html"}, pipeHeadless, nil},
 		{"json", []string{"a.html", "-format", "json"}, pipeHeadless, nil},
+		{"structured", []string{"-format", "structured", "a.html"}, pipeHeadless, []string{"-format", "structured", "a.html"}},
 		{"png default", []string{"a.html"}, pipeHeadless, []string{"a.html"}},
 		{"png by -o", []string{"-o", "x.png", "a.html"}, pipeHeadless, nil},
 		{"svg", []string{"-format", "svg", "a.html"}, pipeHeadless, nil},

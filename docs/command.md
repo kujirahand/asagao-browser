@@ -40,6 +40,7 @@ asagao render page.html -format svg -svg-text outline -o out.svg
 asagao render page.html -format text -o -       # item list on stdout
 asagao render page.html -format json -debug     # page.json with details
 asagao render page.html -format dom -o -        # DOM after the scripts ran
+asagao render page.html -format structured -o - # title, OpenGraph, JSON-LD, ... as JSON
 asagao render page.html -nojs -o out.png        # do not run the scripts
 asagao render -script 'document.title = "x"' page.html   # run your own JS in the page
 asagao render -script-file setup.js page.html   # the same, from a file
@@ -51,10 +52,17 @@ asagao render -script-file setup.js page.html   # the same, from a file
   fetch limit are reported separately as `RESOURCE SKIPPED <url>`.
   Cookies, the cache and Web Storage are shared with the viewer, so a
   page can read and write the same profile the viewer uses.
-- `-format` is `png` (default), `svg`, `text`, `dom` or `json`; without it
-  the `-o` extension decides (`.svg`, `.txt`, `.html`, `.json`). Without
-  `-o` the output is named after the input (`page.png`, `page.svg`,
-  `page.txt`, `page.json`, `page.dom.html`); `-o -` writes to stdout.
+- `-format` is `png` (default), `svg`, `text`, `dom`, `json` or
+  `structured`; without it the `-o` extension decides (`.svg`, `.txt`,
+  `.html`, `.json`). Without `-o` the output is named after the input
+  (`page.png`, `page.svg`, `page.txt`, `page.json`, `page.dom.html`,
+  `page.structured.json`); `-o -` writes to stdout.
+  `-format structured` writes one JSON object with the page's title, lang,
+  description, canonical URL, author, keywords, Open Graph and Twitter
+  tags, other meta tags, links (stylesheets excluded) and JSON-LD blocks
+  (invalid blocks go to `jsonLdErrors`). The `.json` extension still
+  selects `json` (the drawing items), never `structured`, so ask for it
+  with `-format structured`.
   Several pages (png, svg) are written as `name-1.png`, `name-2.png`, ...
   and cannot go to stdout. A png page too tall for one bitmap is split
   into horizontal bands, written as several files the same way.
@@ -97,7 +105,7 @@ asagao render -script-file setup.js page.html   # the same, from a file
   `console.error` messages are shown, as `console.error: <text>`.
 - In the paged path (PDF and paged PNG/SVG), `-verbose` mainly prints font
   information; the fetch debug log is printed only by the continuous path
-  (`asagao render` to png/svg/text/dom/json, and `asagao query`).
+  (`asagao render` to png/svg/text/dom/json/structured, and `asagao query`).
 - `-profile` (continuous path only) prints a load-time breakdown to
   stderr: the total time, then each phase — fetch, HTML parse, CSS,
   script (including the settle wait), layout (including the first
