@@ -69,6 +69,21 @@ func TestClassesMatchBoundary(t *testing.T) {
 	if !classesMatch(joined, wants[:64]) {
 		t.Errorf("64 wants: got false, want true")
 	}
+	// 64 wants with the last one missing: the all-ones mask must not match.
+	joinedMinusLast := ""
+	for _, h := range have[:63] {
+		joinedMinusLast += h + " "
+	}
+	if !classesMatch(joinedMinusLast, wants[:63]) {
+		t.Errorf("63 wants all present: got false, want true")
+	}
+	if classesMatch(joinedMinusLast, wants[:64]) {
+		t.Errorf("64 wants, last missing: got true, want false")
+	}
+	// Unicode whitespace separates words for classesMatch too.
+	if !classesMatch("a\u00a0b\u3000c", []string{"a", "b", "c"}) {
+		t.Errorf("unicode-separated classes: got false, want true")
+	}
 	if !classesMatch(joined, wants) {
 		t.Errorf("65 wants: got false, want true")
 	}
