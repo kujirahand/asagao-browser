@@ -65,6 +65,16 @@ type CalcTerms struct {
 	// Color components test for it: a calc() that is typed as a
 	// length is not a number or a percentage, however it folds.
 	HasLen bool
+	// Fns holds min()/max()/clamp() subexpressions that cannot fold
+	// into the linear form. The calc value is the linear terms plus
+	// Σ Scale·Fn(...), each Fn resolved with the same context.
+	Fns []CalcFnTerm
+}
+
+// CalcFnTerm is a math function term of a calc(), with its coefficient.
+type CalcFnTerm struct {
+	Fn    *MathFunc
+	Scale float64
 }
 
 var unitNames = map[string]Unit{
@@ -191,8 +201,32 @@ func (l Length) DefinitelyNegative() bool {
 		return l.Value < 0
 	}
 	c := l.Calc
+	if len(c.Fns) > 0 {
+		return calcWithFnsDefinitelyNegative(c)
+	}
 	return c.Pt <= 0 && c.Em <= 0 && c.Rem <= 0 && c.Pct <= 0 && c.Vw <= 0 && c.Vh <= 0 && c.VMin <= 0 && c.VMax <= 0 &&
 		(c.Pt < 0 || c.Em < 0 || c.Rem < 0 || c.Pct < 0 || c.Vw < 0 || c.Vh < 0 || c.VMin < 0 || c.VMax < 0)
+}
+
+// calcWithFnsDefinitelyNegative is the conservative DefinitelyNegative for
+// a calc() holding math function terms: every linear term and every
+// function term must be provably non-positive, with at least one strictly
+// negative contribution.
+func calcWithFnsDefinitelyNegative(c *CalcTerms) bool {
+	if c.Pt > 0 || c.Em > 0 || c.Rem > 0 || c.Pct > 0 || c.Vw > 0 || c.Vh > 0 || c.VMin > 0 || c.VMax > 0 {
+		return false
+	}
+	strict := c.Pt < 0 || c.Em < 0 || c.Rem < 0 || c.Pct < 0 || c.Vw < 0 || c.Vh < 0 || c.VMin < 0 || c.VMax < 0
+	for _, f := range c.Fns {
+		if f.Scale == 0 {
+			continue
+		}
+		if f.Scale < 0 || f.Fn == nil || !(Length{Unit: UnitMath, Fn: f.Fn}).DefinitelyNegative() {
+			return false
+		}
+		strict = true
+	}
+	return strict
 }
 
 // Resolve converts l to points against DefaultViewport; see
@@ -211,9 +245,13 @@ func (l Length) ResolveVP(vp Viewport, fontSize, rootFontSize, percentBase float
 			return 0
 		}
 		c := l.Calc
-		return c.Pt + c.Em*fontSize + c.Rem*rootFontSize + c.Pct*percentBase/100 +
+		v := c.Pt + c.Em*fontSize + c.Rem*rootFontSize + c.Pct*percentBase/100 +
 			c.Vw*vp.W/100 + c.Vh*vp.H/100 +
 			c.VMin*math.Min(vp.W, vp.H)/100 + c.VMax*math.Max(vp.W, vp.H)/100
+		for _, f := range c.Fns {
+			v += f.Scale * Length{Unit: UnitMath, Fn: f.Fn}.ResolveVP(vp, fontSize, rootFontSize, percentBase)
+		}
+		return v
 	case UnitMath:
 		if l.Fn == nil || len(l.Fn.Args) == 0 {
 			return 0
@@ -282,7 +320,18 @@ func (l Length) HasPercent() bool {
 		}
 		return false
 	}
-	return l.Unit == UnitPercent || (l.Unit == UnitCalc && l.Calc != nil && l.Calc.Pct != 0)
+	if l.Unit == UnitCalc && l.Calc != nil {
+		if l.Calc.Pct != 0 {
+			return true
+		}
+		for _, f := range l.Calc.Fns {
+			if f.Fn != nil && (Length{Unit: UnitMath, Fn: f.Fn}).HasPercent() {
+				return true
+			}
+		}
+		return false
+	}
+	return l.Unit == UnitPercent
 }
 
 // isCalcValue reports whether s is written as a calc(), min(), max() or
@@ -346,11 +395,64 @@ type calcVal struct {
 }
 
 func (a calcVal) scale(k float64) calcVal {
+	var fns []CalcFnTerm
+	if len(a.t.Fns) > 0 {
+		fns = make([]CalcFnTerm, len(a.t.Fns))
+		for i, f := range a.t.Fns {
+			fns[i] = CalcFnTerm{Fn: f.Fn, Scale: f.Scale * k}
+		}
+	}
 	return calcVal{isNum: a.isNum, n: a.n * k, t: CalcTerms{
 		Pt: a.t.Pt * k, Em: a.t.Em * k, Rem: a.t.Rem * k, Pct: a.t.Pct * k,
 		Vw: a.t.Vw * k, Vh: a.t.Vh * k, VMin: a.t.VMin * k, VMax: a.t.VMax * k,
-		HasPct: a.t.HasPct, HasLen: a.t.HasLen,
+		HasPct: a.t.HasPct, HasLen: a.t.HasLen, Fns: fns,
 	}}
+}
+
+// mathFuncTraits derives the HasLen / HasPct provenance flags of a math
+// function from its arguments.
+func mathFuncTraits(f *MathFunc) (hasLen, hasPct bool) {
+	for _, a := range f.Args {
+		if lengthArgHasLen(a) {
+			hasLen = true
+		}
+		if a.HasPercent() || (a.Unit == UnitCalc && a.Calc != nil && a.Calc.HasPct) {
+			hasPct = true
+		}
+	}
+	return
+}
+
+// lengthArgHasLen reports whether a math function argument carries a real
+// length term. Percentage-only arguments, including nested calc() / min() /
+// max() / clamp() made of percentages alone, do not.
+func lengthArgHasLen(a Length) bool {
+	switch a.Unit {
+	case UnitNone, UnitPercent:
+		return false
+	case UnitCalc:
+		if a.Calc == nil {
+			return false
+		}
+		if a.Calc.HasLen {
+			return true
+		}
+		for _, ft := range a.Calc.Fns {
+			if ft.Fn != nil {
+				if l, _ := mathFuncTraits(ft.Fn); l {
+					return true
+				}
+			}
+		}
+		return false
+	case UnitMath:
+		if a.Fn == nil {
+			return false
+		}
+		l, _ := mathFuncTraits(a.Fn)
+		return l
+	}
+	return true
 }
 
 type calcParser struct {
@@ -376,7 +478,11 @@ func parseCalc(s string) (Length, bool) {
 		}
 		return Length{Value: v.n, Unit: UnitNone}, true
 	}
-	for _, f := range [...]float64{v.t.Pt, v.t.Em, v.t.Rem, v.t.Pct, v.t.Vw, v.t.Vh} {
+	checks := []float64{v.t.Pt, v.t.Em, v.t.Rem, v.t.Pct, v.t.Vw, v.t.Vh}
+	for _, f := range v.t.Fns {
+		checks = append(checks, f.Scale)
+	}
+	for _, f := range checks {
 		if math.IsNaN(f) || math.IsInf(f, 0) {
 			return Length{}, false
 		}
@@ -422,6 +528,11 @@ func (p *calcParser) expr() (calcVal, bool) {
 		a.t.Vh += b.t.Vh
 		a.t.VMin += b.t.VMin
 		a.t.VMax += b.t.VMax
+		if len(b.t.Fns) > 0 {
+			merged := make([]CalcFnTerm, 0, len(a.t.Fns)+len(b.t.Fns))
+			merged = append(merged, a.t.Fns...)
+			a.t.Fns = append(merged, b.t.Fns...)
+		}
 	}
 }
 
@@ -473,6 +584,9 @@ func (p *calcParser) factor() (calcVal, bool) {
 	case strings.HasPrefix(p.s[p.pos:], "calc("):
 		p.pos += len("calc(")
 		return p.group()
+	case strings.HasPrefix(p.s[p.pos:], "min("), strings.HasPrefix(p.s[p.pos:], "max("),
+		strings.HasPrefix(p.s[p.pos:], "clamp("):
+		return p.mathFn()
 	case c == '-' || c == '+':
 		p.pos++
 		v, ok := p.factor()
@@ -485,6 +599,39 @@ func (p *calcParser) factor() (calcVal, bool) {
 		return v, true
 	}
 	return p.number()
+}
+
+// mathFn parses a min(), max() or clamp() factor at the current position.
+func (p *calcParser) mathFn() (calcVal, bool) {
+	open := p.pos + strings.IndexByte(p.s[p.pos:], '(')
+	end := matchClose(p.s, open, '(', ')')
+	if end < 0 {
+		return calcVal{}, false
+	}
+	l, ok := ParseLength(p.s[p.pos : end+1])
+	if !ok {
+		return calcVal{}, false
+	}
+	p.pos = end + 1
+	switch l.Unit {
+	case UnitNone:
+		return calcVal{isNum: true, n: l.Value}, true
+	case UnitCalc:
+		if l.Calc == nil {
+			return calcVal{}, false
+		}
+		return calcVal{t: *l.Calc}, true
+	case UnitMath:
+		if l.Fn == nil {
+			return calcVal{}, false
+		}
+		hasLen, hasPct := mathFuncTraits(l.Fn)
+		return calcVal{t: CalcTerms{
+			Fns:    []CalcFnTerm{{Fn: l.Fn, Scale: 1}},
+			HasLen: hasLen, HasPct: hasPct,
+		}}, true
+	}
+	return calcVal{}, false
 }
 
 // group parses the inside of a parenthesis whose '(' is already consumed.
