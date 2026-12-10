@@ -151,7 +151,21 @@ var supported = func() map[string]valueCheck {
 		"-webkit-mask-position": maskPositionValue,
 		"-webkit-mask-size":     maskSizeValue,
 		"user-select":           oneOf("auto", "text", "none"),
-		"visibility":            oneOf("visible", "hidden", "collapse"),
+		"overflow": func(v string) bool {
+			parts := strings.Fields(v)
+			if len(parts) < 1 || len(parts) > 2 {
+				return false
+			}
+			for _, p := range parts {
+				if !isOverflowValue(p) {
+					return false
+				}
+			}
+			return true
+		},
+		"overflow-x": isOverflowValue,
+		"overflow-y": isOverflowValue,
+		"visibility": oneOf("visible", "hidden", "collapse"),
 		"opacity": func(v string) bool {
 			_, ok := parseOpacity(v)
 			return ok
