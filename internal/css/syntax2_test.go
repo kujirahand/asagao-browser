@@ -564,8 +564,12 @@ func TestSyntax2IsWhere(t *testing.T) {
 	if got := matchingTexts(t, html, "p:is(div > p, section p)", "p"); !sameStrings(got, []string{"1", "2"}) {
 		t.Errorf("complex :is() arguments = %v", got)
 	}
-	// :not() still takes compound selectors only.
-	for _, bad := range []string{"p:not(:is(.a, .b) p)", ":is()", ":is()", ":where(::before)"} {
+	// :not() takes complex selectors (Selectors L4): only the p outside
+	// .a and .b survives :not(:is(.a, .b) p).
+	if got := matchingTexts(t, html, "p:not(:is(.a, .b) p)", "p"); !sameStrings(got, []string{"3"}) {
+		t.Errorf("complex :not() argument = %v", got)
+	}
+	for _, bad := range []string{":is()", ":is()", ":where(::before)"} {
 		if _, ok := CompileSelector(bad); ok {
 			t.Errorf("CompileSelector(%q) should fail", bad)
 		}

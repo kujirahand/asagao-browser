@@ -25,7 +25,7 @@ type attrSel struct {
 
 type pseudoSel struct {
 	name string
-	not  []extCompound // arguments of :not()
+	not  []extSelector // arguments of :not()
 	a, b int64         // coefficients for the :nth-*() family
 	// sels are the arguments of :is() and :where(); of is the "of S" list
 	// of :nth-child() and :nth-last-child(); rel are the relative selectors
@@ -385,11 +385,11 @@ func parseExtCompound(s string) (extCompound, bool) {
 				switch name {
 				case "not":
 					for _, arg := range splitTop(args, ',') {
-						ac, ok := parseExtCompound(strings.TrimSpace(arg))
-						if !ok || ac.pseudoElem != "" {
+						as, ok := parseExtSelector(strings.TrimSpace(arg))
+						if !ok || as.pseudoElem != "" {
 							return c, false
 						}
-						p.not = append(p.not, ac)
+						p.not = append(p.not, as)
 					}
 				case "is", "where":
 					// Forgiving list: invalid branches are dropped.
@@ -904,7 +904,7 @@ func (p pseudoSel) matches(n, scope *dom.Node, def definedFn) bool {
 		return true
 	case "not":
 		for _, a := range p.not {
-			if a.matches(n, scope, def) {
+			if a.matchesScoped(n, scope, def) {
 				return false
 			}
 		}
@@ -965,8 +965,8 @@ func compoundContainsHas(c extCompound) bool {
 				return true
 			}
 		}
-		for _, nc := range p.not {
-			if compoundContainsHas(nc) {
+		for _, sel := range p.not {
+			if selectorContainsHas(sel) {
 				return true
 			}
 		}
@@ -1214,13 +1214,7 @@ func (c extCompound) specificity() (int, int, int) {
 			b++
 			continue
 		}
-		var ma, mb, me int
-		for _, arg := range p.not {
-			xa, xb, xe := arg.specificity()
-			if xa > ma || xa == ma && (xb > mb || xb == mb && xe > me) {
-				ma, mb, me = xa, xb, xe
-			}
-		}
+		ma, mb, me := maxSpecificity(p.not)
 		a, b, e = a+ma, b+mb, e+me
 	}
 	return a, b, e

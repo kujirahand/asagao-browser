@@ -60,6 +60,57 @@ func TestCompileSelectorExtended(t *testing.T) {
 	}
 }
 
+func TestNotComplexSelectorArguments(t *testing.T) {
+	doc, err := dom.Parse(strings.NewReader(`<div id="t1"><div class="root base"><i class="bar" id="b1"></i></div></div>` +
+		`<div id="t2"><div class="base"></div><div class="root base"><i class="bar" id="b2"></i></div></div>` +
+		`<div id="t3"><div class="a"><span class="b" id="b3"></span></div><span class="b" id="b4"></span></div>` +
+		`<div id="t4"><p class="x" id="px"></p><p class="y" id="py"></p><p class="z" id="pz"></p></div>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := func(sel string) string {
+		m, ok := CompileSelector(sel)
+		if !ok {
+			t.Fatalf("%q rejected", sel)
+		}
+		var got []string
+		var walk func(*dom.Node)
+		walk = func(x *dom.Node) {
+			if m.Matches(x) {
+				got = append(got, x.Attr["id"])
+			}
+			for _, c := range x.Children {
+				walk(c)
+			}
+		}
+		walk(doc.Body)
+		return strings.Join(got, ",")
+	}
+	for sel, want := range map[string]string{
+		// Only the .root.base with no preceding .base sibling matches.
+		"#t1 .root:not(.base + .base) .bar": "b1",
+		"#t2 .root:not(.base + .base) .bar": "",
+		// The subject itself matches the argument.
+		"#t2 .root:not(.base + .root) .bar": "",
+		"#t2 .root:not(.base ~ .root) .bar": "",
+		// Descendant combinator inside :not().
+		"#t3 span:not(.a .b)": "b4",
+		// Comma lists mixing compound and complex arguments.
+		"#t4 p:not(.x, .y + .z)": "py",
+		"#t4 p:not(.x, .x + .y)": "pz",
+	} {
+		if got := ids(sel); got != want {
+			t.Errorf("%q: got %q, want %q", sel, got, want)
+		}
+	}
+	// Invalid arguments invalidate the whole selector (:not() is not forgiving).
+	for _, bad := range []string{":not(.a +)", ":not(.a, > .b)", ":not(.a + .b::before)"} {
+		if _, ok := CompileSelector(bad); ok {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
 func TestCompileSelectorRejectsDanglingQuotedEscape(t *testing.T) {
 	for _, selector := range []string{`[data-value="unfinished\`, `[data-value='unfinished\`} {
 		if _, ok := CompileSelector(selector); ok {
