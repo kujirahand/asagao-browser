@@ -59,10 +59,17 @@ type sobekSession struct {
 	interruptFlag atomic.Bool
 	geometryMu    sync.Mutex
 
-	cbMu          sync.Mutex
-	onJobDone     func()
-	onNavigate    func(string, bool, bool)
-	dialogHandler DialogHandler
+	cbMu         sync.Mutex
+	onJobDone    func()
+	onNavigate   func(string, bool, bool)
+	onSubmitForm func(form, submitter *dom.Node)
+	// pendingSubmit is the latest form submission a script requested
+	// before the host registered onSubmitForm (guarded by cbMu).
+	pendingSubmit *pendingSubmission
+	// inRequestSubmit is set while requestSubmit dispatches the submit
+	// event; it is only touched on the loop goroutine.
+	inRequestSubmit bool
+	dialogHandler   DialogHandler
 	// curGuard is the time/memory guard of the job currently running
 	// on the loop goroutine, or nil between jobs. A modal dialog
 	// (Issue #308) pauses it while the user answers: waiting for a
@@ -117,39 +124,39 @@ type sobekSession struct {
 	// defLangs memoizes DefaultLanguages for this session: resolving
 	// the default can shell out to the OS on macOS, so it must not
 	// happen on every navigator read or request. Guarded by uaMu.
-	defLangs     []string
-	hashNav      func(u *url.URL) // set by installHistory: push a history entry for a fragment change
-	hashReplace  func(u *url.URL) // set by installHistory: replace the current history entry's URL
-	histTraverse func(delta int, notify bool) bool
-	cookies      *jsCookieStore
-	respData     map[*sobek.Object]xhrResult
-	blobs        map[*sobek.Object]*blobData
-	blobProto    *sobek.Object
-	fileProto    *sobek.Object
-	readStreams  map[*sobek.Object]*readableStreamState
-	writeStreams map[*sobek.Object]*writableStreamState
-	rsProto      *sobek.Object
-	wsProto      *sobek.Object
-	mqls         []*mediaQueryList
-	mqlProto     *sobek.Object
-	mutObservers []*mutationObserver
-	mutProto     *sobek.Object
-	ioObservers  []*intersectionObserver
-	ioProto      *sobek.Object
-	roObservers  []*resizeObserver
-	roProto      *sobek.Object
-	perfEntries  []perfEntry
+	defLangs      []string
+	hashNav       func(u *url.URL) // set by installHistory: push a history entry for a fragment change
+	hashReplace   func(u *url.URL) // set by installHistory: replace the current history entry's URL
+	histTraverse  func(delta int, notify bool) bool
+	cookies       *jsCookieStore
+	respData      map[*sobek.Object]xhrResult
+	blobs         map[*sobek.Object]*blobData
+	blobProto     *sobek.Object
+	fileProto     *sobek.Object
+	readStreams   map[*sobek.Object]*readableStreamState
+	writeStreams  map[*sobek.Object]*writableStreamState
+	rsProto       *sobek.Object
+	wsProto       *sobek.Object
+	mqls          []*mediaQueryList
+	mqlProto      *sobek.Object
+	mutObservers  []*mutationObserver
+	mutProto      *sobek.Object
+	ioObservers   []*intersectionObserver
+	ioProto       *sobek.Object
+	roObservers   []*resizeObserver
+	roProto       *sobek.Object
+	perfEntries   []perfEntry
 	perfObservers []*perfObserver
-	perfObsProto *sobek.Object
-	signals      map[*sobek.Object]*abortSignalState
-	sigProto     *sobek.Object
-	formDatas    map[*sobek.Object]*formDataState
-	headersMap   map[*sobek.Object]*headersState
-	hdrProto     *sobek.Object
-	reqData      map[*sobek.Object]*jsRequestData
-	reqProto     *sobek.Object
-	respProto    *sobek.Object
-	abHelper     sobek.Callable // lazily built ArrayBuffer constructor (crypto)
+	perfObsProto  *sobek.Object
+	signals       map[*sobek.Object]*abortSignalState
+	sigProto      *sobek.Object
+	formDatas     map[*sobek.Object]*formDataState
+	headersMap    map[*sobek.Object]*headersState
+	hdrProto      *sobek.Object
+	reqData       map[*sobek.Object]*jsRequestData
+	reqProto      *sobek.Object
+	respProto     *sobek.Object
+	abHelper      sobek.Callable // lazily built ArrayBuffer constructor (crypto)
 	// Web Crypto keys by their JS CryptoKey object (crypto_sobek.go).
 	cryptoKeys     map[*sobek.Object]*cryptoKeyState
 	cryptoKeyProto *sobek.Object
@@ -409,6 +416,7 @@ func (s *sobekSession) install() {
 		s.addDisclosureMembers(o, n)
 		s.addRangeMembers(o, n)
 		s.addCanvasMembers(o, n)
+		s.addFormSubmitMethods(o, n)
 	})
 	s.installCanvas()
 	s.installDOMImplementation()

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"strings"
+	"time"
 
 	"gioui.org/gesture"
 	"gioui.org/io/pointer"
@@ -99,6 +100,12 @@ func (st *browserState) trySubmit(btn *dom.Node, pos image.Point) (netload.Reque
 			return netload.Request{}, false
 		}
 	}
+	return st.buildButtonSubmit(btn, pos)
+}
+
+// buildButtonSubmit は送信ボタン btn の送信を、JS のイベントを配送せずに
+// 組み立てます。trySubmit の後半で、requestSubmit(submitter) も使います。
+func (st *browserState) buildButtonSubmit(btn *dom.Node, pos image.Point) (netload.Request, bool) {
 	if form.Owner(st.page.doc.DOM, btn) == nil {
 		return netload.Request{}, false
 	}
@@ -209,6 +216,12 @@ func (st *browserState) buildImplicitSubmit(root *dom.Document, f *dom.Node, ses
 		fmt.Printf("SUBMIT PREVENTED BY JS (implicit)\n")
 		return netload.Request{}, false
 	}
+	return st.buildFormSubmit(root, f)
+}
+
+// buildFormSubmit は submitter 無しのフォーム送信を、JS のイベントを配送せずに
+// 組み立てます。暗黙送信の後半で、form.submit() / requestSubmit() も使います。
+func (st *browserState) buildFormSubmit(root *dom.Document, f *dom.Node) (netload.Request, bool) {
 	edits := st.collectEdits()
 	edits.Checked, edits.Selected = nil, nil
 	req, err := browser.SubmitFormEdits(root, st.page.loc, f, edits)
@@ -219,6 +232,40 @@ func (st *browserState) buildImplicitSubmit(root *dom.Document, f *dom.Node, ses
 	st.pendingSubmitTarget = st.formTargetName(f)
 	fmt.Printf("SUBMIT (implicit) %s %q\n", req.Method, req.URL)
 	return req, true
+}
+
+// pollScriptSubmit はページのスクリプトが form.submit() / requestSubmit() で
+// 要求した送信を取り出して組み立てます。submit イベントは requestSubmit の
+// 時点でセッション内に配送済み（submit() は仕様上配送しない）なので、ここでは
+// 配送しません。読み込み中は要求を保持します。
+func (st *browserState) pollScriptSubmit() (netload.Request, bool) {
+	if st.loading || st.page.parsed == nil {
+		return netload.Request{}, false
+	}
+	sreq := st.takeScriptSubmit()
+	if sreq == nil {
+		return netload.Request{}, false
+	}
+	// Like a script navigation, a script submission goes through the loop guard.
+	if !st.navGuard.allow(time.Now()) {
+		fmt.Printf("SUBMIT (script) SUPPRESSED (loop guard)\n")
+		return netload.Request{}, false
+	}
+	var req netload.Request
+	var ok bool
+	build := func() {
+		if sreq.submitter != nil {
+			req, ok = st.buildButtonSubmit(sreq.submitter, image.Point{})
+		} else {
+			req, ok = st.buildFormSubmit(st.page.doc.DOM, sreq.form)
+		}
+	}
+	if sess := st.page.parsed.Session; sess != nil {
+		sess.Sync(build)
+	} else {
+		build()
+	}
+	return req, ok
 }
 
 // layoutSubmits は page 番号のページの送信ボタンにクリック対象を置きます。
