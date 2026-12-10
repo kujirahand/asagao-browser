@@ -271,6 +271,11 @@ func checkDecl(d decl, w *warn.Collector) {
 	if strings.HasPrefix(d.prop, "--") {
 		return // custom properties take any value
 	}
+	prop, ok := normalizeVendorProp(d.prop)
+	if !ok {
+		return
+	}
+	d.prop = prop
 	if d.prop == "all" {
 		if !isCSSWideKeyword(d.val) {
 			key := "all: " + strings.ToLower(strings.TrimSpace(d.val))

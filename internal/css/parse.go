@@ -91,6 +91,11 @@ func parseDecls(s string) []decl {
 		if !strings.HasPrefix(prop, "--") {
 			// Custom property names are case-sensitive; others are not.
 			prop = strings.ToLower(prop)
+			std, ok := normalizeVendorProp(prop)
+			if !ok {
+				continue
+			}
+			prop = std
 		}
 		val := strings.TrimSpace(part[i+1:])
 		important := false
@@ -309,7 +314,7 @@ func parseSheetState(s string, w *warn.Collector, env *Media, baseLine int, st *
 			switch {
 			case sel.pseudoElem == "", isGeneratedPseudo(sel.pseudoElem):
 				hasSupportedSelector = true
-			case w != nil && sel.pseudoElem != "selection" && sel.pseudoElem != "backdrop":
+			case w != nil && !isVendorPrefixed(sel.pseudoElem) && sel.pseudoElem != "selection" && sel.pseudoElem != "backdrop":
 				w.Add("css-pseudo-element", sel.pseudoElem, "pseudo-element is parsed but not rendered: "+strings.TrimSpace(part))
 			}
 			r.sels = append(r.sels, sel)

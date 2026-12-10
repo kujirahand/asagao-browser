@@ -296,6 +296,10 @@ func evalSupportsInner(inner string) bool {
 	if strings.HasPrefix(prop, "--") {
 		return true
 	}
+	prop, vok := normalizeVendorProp(prop)
+	if !vok {
+		return false
+	}
 	check, ok := supported[prop]
 	if !ok || val == "" {
 		return false
