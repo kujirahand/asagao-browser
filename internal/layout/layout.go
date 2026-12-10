@@ -6,6 +6,7 @@ import (
 
 	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/loadprofile"
 	"github.com/kujirahand/asagao-browser/internal/text"
 )
 
@@ -402,6 +403,7 @@ type boxEntry struct {
 }
 
 func (l *layouter) scratch(f func()) {
+	loadprofile.Count("layout.scratch")
 	np, nu, nf := len(l.prims), len(l.units), len(l.floats)
 	nb := len(l.boxes)
 	defer func() { l.boxes = l.boxes[:nb] }()

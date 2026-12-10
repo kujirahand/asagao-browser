@@ -5,6 +5,7 @@ import (
 
 	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/loadprofile"
 )
 
 // Flex layout (CSS Flexbox, row direction). A flex container's frame is
@@ -639,6 +640,7 @@ func (l *layouter) flexResolve(items []*flexItem, cw, colGap float64) {
 // flexMeasure returns the item's margin-box height at its resolved width,
 // laying it out in scratch space as its own formatting context.
 func (l *layouter) flexMeasure(it *flexItem, cw float64) float64 {
+	loadprofile.Count("layout.flexMeasure")
 	var h float64
 	l.scratch(func() {
 		h = l.flexLayout(it, 0, 0, cw, nil)

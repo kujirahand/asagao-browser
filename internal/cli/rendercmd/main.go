@@ -43,7 +43,7 @@ const pollInterval = 50 * time.Millisecond
 
 // valueFlags lists the flags that take a value, so "-o out.png" moves as a
 // pair when flags are reordered in front of the input.
-var valueFlags = map[string]bool{"o": true, "i": true, "format": true, "timeout": true, "settle": true, "scale": true, "svg-text": true, "script": true, "script-file": true}
+var valueFlags = map[string]bool{"o": true, "i": true, "format": true, "timeout": true, "settle": true, "scale": true, "svg-text": true, "cpuprofile": true, "script": true, "script-file": true}
 
 // reorderArgs moves flags (and their values) in front of the positional
 // arguments, because the flag package stops parsing at the first one.
@@ -88,7 +88,9 @@ type config struct {
 	runJS   bool
 	verbose bool
 	profile bool
-	scripts []userScript
+	// cpuProfile is the -cpuprofile file; empty means no CPU profile.
+	cpuProfile string
+	scripts    []userScript
 
 	// prof is the load-breakdown recorder, created by run when
 	// profile is set (Issue #627). Nil means profiling is off and
@@ -166,6 +168,7 @@ func parseArgs(args []string, stderr io.Writer) (*config, error) {
 	fs.BoolVar(&c.debug, "debug", false, "svg: wrap each item in <g data-item-index data-item-type>; json/text: add details such as the form control of an item")
 	fs.BoolVar(&c.verbose, "verbose", false, "print debug information to stderr: input, format and output, fetches, every JavaScript console message, a warning summary and the elapsed time")
 	fs.BoolVar(&c.profile, "profile", false, "print a load-time breakdown to stderr (fetch, parse, CSS, script, layout and paint, with text-measurement and image-decode subtotals) so the slowest phase is visible (Issue #627)")
+	fs.StringVar(&c.cpuProfile, "cpuprofile", "", "write a Go CPU profile (runtime/pprof) to this file; read it with go tool pprof. SIGINT/SIGTERM stop the profile and keep the file (Issue #658)")
 	fs.Var(&scriptFlag{list: &c.scripts}, "script", "JavaScript code to run in the page after it settles, before rendering; repeatable, runs in the order given (needs JavaScript)")
 	fs.Var(&scriptFileFlag{list: &c.scripts}, "script-file", "file with JavaScript code to run in the page, like -script; repeatable, runs in the order given (needs JavaScript)")
 	fs.Usage = func() {
@@ -290,6 +293,15 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 	lg := clog.NewAuto(stderr)
 	start := time.Now()
+	stopCPU := func() {}
+	if c.cpuProfile != "" {
+		// Opt-in CPU profile (Issue #658).
+		stop, err := startCPUProfile(c.cpuProfile)
+		if err != nil {
+			return err
+		}
+		stopCPU = stop
+	}
 	if c.profile {
 		// Opt-in load profiling (Issue #627): install the recorder so
 		// the deep call sites (parse, layout, text, image) can report,
@@ -298,6 +310,20 @@ func run(args []string, stdout, stderr io.Writer) error {
 		loadprofile.SetActive(c.prof)
 		defer loadprofile.SetActive(nil)
 		defer func() { c.prof.Report(stderr, time.Since(start)) }()
+	}
+	// Registered after the recorder's defers so, in LIFO order, the CPU
+	// profile stops before the load breakdown is written, as on a signal.
+	defer stopCPU()
+	if c.cpuProfile != "" || c.profile {
+		// A run that is cut off by SIGINT/SIGTERM still leaves its
+		// profiles behind (Issue #658).
+		cancel := exitOnSignal(stderr, func() {
+			stopCPU()
+			if c.prof != nil {
+				c.prof.Report(stderr, time.Since(start))
+			}
+		})
+		defer cancel()
 	}
 	jsOn := c.runJS && scripting.New().Enabled()
 	if jsOn {

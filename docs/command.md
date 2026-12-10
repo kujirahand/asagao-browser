@@ -108,6 +108,24 @@ asagao render -script-file setup.js page.html   # the same, from a file
   is measured or printed. Phase times can overlap: script execution
   that queries geometry triggers layout inside the script phase, so on
   script-heavy pages the shares can add up to more than 100%.
+  `-profile` also prints event counters after the phases
+  (`count <name>: <n>`, Issue #658): final and JS-geometry layout passes
+  (`layout.finalPasses`, `layout.geometryPasses`), geometry-cache hits and
+  misses (`geometry.cacheHit`, `geometry.cacheMiss`), calls of the layout
+  measuring helpers (`layout.contentWidths`, `layout.scratch`,
+  `layout.flexMeasure`, `layout.atomicBoxOf`, `layout.paragraphs`),
+  text calls (`text.advance`, `text.measureMiss`) and the DOM node count
+  (`dom.nodes`). The text-measurement subtotal is timed in
+  coarse units (a layout paragraph pass, a measure-cache miss, or one
+  line-breaking call), never per character. Only the outermost such
+  unit is counted, once, so nested calls are not double counted.
+- `-cpuprofile file` (Issue #658) writes a Go CPU profile
+  (`runtime/pprof`) of the run to `file`; read it with
+  `go tool pprof file`. It is independent of `-profile` and does nothing
+  when omitted. If the run receives SIGINT or SIGTERM (Ctrl-C, or a
+  timeout in a benchmark script), the profile is stopped and kept, the
+  `-profile` breakdown is printed if it was requested, and the process
+  exits with status 130 (SIGINT) or 143 (SIGTERM).
 
 ### Colored console output
 

@@ -3,6 +3,7 @@ package layout
 import (
 	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/loadprofile"
 )
 
 // atomicBox is a measured atomic inline-level box (an inline-block with
@@ -25,6 +26,7 @@ type atomicBox struct {
 // the subtree out as a block in a scratch pass. It returns nil when the
 // layout failed.
 func (l *layouter) atomicBoxOf(n *dom.Node, st *css.Style, cw float64) *atomicBox {
+	loadprofile.Count("layout.atomicBoxOf")
 	bm := l.boxMetrics(st, cw)
 	ab := &atomicBox{
 		node: n, st: st,

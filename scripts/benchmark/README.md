@@ -38,3 +38,30 @@ Each run is a fresh process with a fresh temporary profile (Chrome included), so
 - Chrome includes browser start-up in its time; so does asagao's process start. Both are one process launch per page.
 - Lightpanda does not lay out or paint, so its values are for reference only.
 - The fixtures are small local pages; results on real sites will differ.
+
+## Layout performance on one page (Issue #658)
+
+Two scripts measure a single slow page repeatably, without Chrome:
+
+```sh
+# 1. Freeze a page (curl + scripts/layout-diff/freeze.py). The output goes to
+#    out/perf/<host>/ by default, which is git-ignored. Do not commit it.
+scripts/benchmark/perf_snapshot.sh https://github.com/
+
+# 2. Render the snapshot N times (default 5) with -profile; print medians and
+#    write every run plus the environment (git SHA, OS, CPU, Go version, build
+#    tags) to JSON. --cpuprofile keeps a CPU profile of the last run.
+python3 scripts/benchmark/perf_bench.py --asagao bin/gao out/perf/github.com/frozen.html \
+    --runs 5 --json out/perf/github.json --cpuprofile out/perf/github.cpu.prof
+go tool pprof -top bin/gao out/perf/github.cpu.prof
+```
+
+`perf_bench.py` records wall time, the `-profile` phases and counters, and peak RSS (from `wait4`, no `/usr/bin/time` needed). A run longer than `--timeout` (default 300 s) gets SIGTERM, so the breakdown and CPU profile of a cut-off run are still written. Arguments after `--` are passed to `render`. The render viewport is the `render` default (there is no width flag). Medians use only successful runs (exit 0, not timed out); all runs stay in the JSON. `perf_bench.py` is Unix-only (it uses `os.wait4`). Nothing is compared against a threshold.
+
+Synthetic nesting benchmarks for the layout engine (flex row/column, grid, table, inline-block, depth 2 to 12) live in `internal/layout/perf_bench_test.go`:
+
+```sh
+go test -run '^$' -bench BenchmarkNested -benchtime 1x ./internal/layout/
+```
+
+ns/op across depths shows linear versus exponential growth; `scratch/op` and `contentWidths/op` are the layout counters of one extra run.

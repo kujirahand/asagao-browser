@@ -3,7 +3,6 @@ package text
 import (
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/kujirahand/asagao-browser/internal/loadprofile"
 	"golang.org/x/image/font"
@@ -266,15 +265,11 @@ func (f *Face) glyphAdvanceUnitsLocked(gid uint16) (w float64, ok bool) {
 // Advance returns the advance width of r in points at the given size.
 // Missing glyphs use the .notdef width, or size*0.5 if that is unavailable.
 func (f *Face) Advance(r rune, size float64) (advance float64) {
-	// Load profiling (Issue #627): Advance is the primitive every
-	// text measurement goes through (Measure sums it, line breaking
-	// calls it per rune), so its time is charged to the text sub
-	// phase. The check is a single atomic load next to the mutex
-	// Advance already takes, so unprofiled runs are unaffected.
-	if rec := loadprofile.Active(); rec != nil {
-		start := time.Now()
-		defer func() { rec.AddSub(loadprofile.PhaseText, time.Since(start)) }()
-	}
+	// Load profiling (Issue #658): Advance runs once per rune, so it
+	// only counts; reading the clock here inflated profiled runs. The
+	// text sub phase is timed at coarser units instead (Measure's
+	// cache-miss path and BreakLines' advance loop).
+	loadprofile.Count("text.advance")
 	f.mu.Lock()
 	w, ok := f.glyphAdvanceUnitsLocked(f.glyphIDLocked(r))
 	f.mu.Unlock()
@@ -314,6 +309,10 @@ func (f *Face) Measure(s string, size float64) float64 {
 	// folding the sum into one locked loop changes the floating-point
 	// result in the last ulp on arm64 (FMA fusion), which the cache
 	// consistency test rejects.
+	// A cache miss is the timed unit: one clock pair per string, not
+	// per rune (Issue #658).
+	loadprofile.Count("text.measureMiss")
+	defer loadprofile.EnterTextTiming()()
 	var w float64
 	for _, r := range s {
 		w += f.Advance(r, size)

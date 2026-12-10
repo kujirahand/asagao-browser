@@ -106,6 +106,24 @@ asagao render -script-file setup.js page.html   # ファイルからも指定で
   ことがあります。ジオメトリを問い合わせるスクリプトは JS実行の
   内側でレイアウトを引き起こすため、JS の重いページでは割合の合計が
   100% を超える場合があります。
+  `-profile` はフェーズの後にイベントカウンタも出します
+  （`count <名前>: <回数>`、Issue #658）。最終レイアウトと JS ジオメトリ
+  経由のレイアウトの回数（`layout.finalPasses`、`layout.geometryPasses`）、
+  ジオメトリキャッシュのヒット/ミス（`geometry.cacheHit`、
+  `geometry.cacheMiss`）、レイアウトの計測ヘルパーの呼び出し回数
+  （`layout.contentWidths`、`layout.scratch`、`layout.flexMeasure`、
+  `layout.atomicBoxOf`、`layout.paragraphs`）、テキストの呼び出し回数
+  （`text.advance`、`text.measureMiss`）、DOM ノード数（`dom.nodes`）です。
+  テキスト計測の小計は 1 文字ごとではなく粗い単位（レイアウトの段落処理
+  1 回、計測キャッシュのミス 1 回、行分割 1 回）で計ります。入れ子に
+  なった場合は最も外側の単位だけを 1 回計上し、二重計上しません。
+- `-cpuprofile ファイル`（Issue #658）を付けると、実行の Go CPU
+  プロファイル（`runtime/pprof`）をそのファイルに書き出します。
+  `go tool pprof ファイル` で読めます。`-profile` とは独立で、付けない
+  場合は何もしません。実行中に SIGINT または SIGTERM（Ctrl-C や
+  ベンチマークスクリプトのタイムアウト）を受けると、プロファイルを
+  止めてファイルを残し、`-profile` 指定時は内訳も出力して、終了
+  ステータス 130（SIGINT）または 143（SIGTERM）で終了します。
 
 ### 色付きのコンソール出力
 
