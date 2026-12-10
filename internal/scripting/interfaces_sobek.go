@@ -19,6 +19,8 @@ type interfaceSet struct {
 	eventTarget      *sobek.Object            // EventTarget.prototype
 	node             *sobek.Object            // Node.prototype (also text nodes)
 	documentFragment *sobek.Object            // DocumentFragment.prototype
+	text             *sobek.Object            // Text.prototype
+	comment          *sobek.Object            // Comment.prototype
 	element          *sobek.Object            // Element.prototype
 	htmlElem         *sobek.Object            // HTMLElement.prototype (fallback)
 	document         *sobek.Object            // HTMLDocument.prototype
@@ -203,6 +205,11 @@ func installInterfaces(vm *sobek.Runtime) *interfaceSet {
 	set.node = mk("Node", set.eventTarget)
 	set.documentFragment = mk("DocumentFragment", set.node)
 	set.setDocumentFragmentHook = mkHooked("DocumentFragment", set.documentFragment)
+	charData := mk("CharacterData", set.node)
+	set.text = mk("Text", charData)
+	set.comment = mk("Comment", charData)
+	mk("DocumentType", set.node)
+	mk("ProcessingInstruction", charData)
 	set.element = mk("Element", set.node)
 	set.htmlElem = mk("HTMLElement", set.element)
 	// HTMLElement is constructible only for custom elements (Issue
@@ -239,7 +246,10 @@ func (s *interfaceSet) protoFor(n *dom.Node) *sobek.Object {
 		return s.documentFragment
 	}
 	if n.IsText() {
-		return s.node
+		return s.text
+	}
+	if n.IsComment() {
+		return s.comment
 	}
 	if p, ok := s.byTag[n.Tag]; ok {
 		return p
