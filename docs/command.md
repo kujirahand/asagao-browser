@@ -84,11 +84,16 @@ asagao render -script-file setup.js page.html   # the same, from a file
   and cannot go to stdout. A png page too tall for one bitmap is split
   into horizontal bands, written as several files the same way.
 - After the page is parsed, the command polls the script engine every
-  50 ms and treats the page as finished when no script job (timer, event,
-  fetch callback) has run for `-settle` (default 300ms). If scripts are
-  still running after `-timeout` (default 10s), it prints a warning and
-  renders the page as it is. A timer that fires later than `-settle` is
-  therefore missed; raise `-settle` for such pages.
+  50 ms and treats the page as finished when no script job is running
+  and no job (timer, event, fetch callback, queued task) has finished
+  for `-settle` (default 300ms). `-timeout` (default 10s) bounds the
+  overall loading and script-settling budget (fetch, initial scripts,
+  settle wait, and rendering; Issue #706). If fetch or rendering
+  exceeds `-timeout`, the command aborts with an error; if scripts are
+  still running at the deadline in the default settle mode, the running
+  script is interrupted, a warning is printed and the page is rendered
+  as it is. A timer that fires later than `-settle` is still missed;
+  raise `-settle` for such pages.
 - Explicit wait conditions (also accepted by `asagao query`, Issue #650)
   replace the default settle wait when any of them is given:
   - `-wait-selector <CSS>` waits until at least one element matches the
@@ -143,18 +148,21 @@ asagao render -script-file setup.js page.html   # the same, from a file
   stderr: the total time, then each phase — fetch, HTML parse, CSS,
   script (including the settle wait), layout (including the first
   font-set load) and paint — longest first with its share of the total,
-  the text-measurement and image-decode subtotals inside layout and
-  paint, and the remaining "other" time, so the slowest phase is
-  visible before optimising it (Issue #627). Without `-profile` nothing
+  the text-measurement, image-decode and settle-wait (`settle`)
+  subtotals, and the remaining "other" time, so the slowest phase is
+  visible before optimising it (Issue #627, #706). Without `-profile` nothing
   is measured or printed. Phase times can overlap: script execution
   that queries geometry triggers layout inside the script phase, so on
   script-heavy pages the shares can add up to more than 100%.
   `-profile` also prints event counters after the phases
-  (`count <name>: <n>`, Issue #658): final and JS-geometry layout passes
+  (`count <name>: <n>`, Issue #658, #706): final and JS-geometry layout passes
   (`layout.finalPasses`, `layout.geometryPasses`), geometry-cache hits and
   misses (`geometry.cacheHit`, `geometry.cacheMiss`), calls of the layout
   measuring helpers (`layout.contentWidths`, `layout.scratch`,
   `layout.flexMeasure`, `layout.atomicBoxOf`, `layout.paragraphs`),
+  script job counts and milliseconds by kind (`script.job.<kind>`,
+  `script.jobMs.<kind>`), session sync/close wait milliseconds
+  (`script.syncWaitMs`, `script.closeWaitMs`),
   text calls (`text.advance`, `text.measureMiss`) and the DOM node count
   (`dom.nodes`). The text-measurement subtotal is timed in
   coarse units (a layout paragraph pass, a measure-cache miss, or one

@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -164,6 +165,57 @@ func WaitSettle(jobsDone func() int64, timeout, settle time.Duration, warn func(
 				warn(fmt.Sprintf("scripts were still running after %v; continuing with the page as it is", timeout))
 			}
 			return true
+		}
+	}
+}
+
+// WaitSettleSession is WaitSettle backed by a scripting.Session and bounded
+// by ctx (Issue #706). Unlike WaitSettle, it also checks sess.Busy() so a
+// single job running longer than settle is not mistaken for a quiet page.
+// When timeout or ctx expires, it interrupts any currently running script
+// job so subsequent Sync or Close calls do not block behind it.
+func WaitSettleSession(ctx context.Context, sess *scripting.Session, timeout, settle time.Duration, warn func(string)) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if sess == nil {
+		return false
+	}
+	warnTimeout := func(d time.Duration) {
+		if warn != nil {
+			warn(fmt.Sprintf("scripts were still running after %v; continuing with the page as it is", d))
+		}
+	}
+	if ctx.Err() != nil || timeout <= 0 {
+		sess.Interrupt()
+		warnTimeout(max(timeout, 0))
+		return true
+	}
+	start := time.Now()
+	last := sess.JobsDone()
+	lastChange := start
+	tick := time.NewTicker(PollInterval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			sess.Interrupt()
+			warnTimeout(time.Since(start).Round(time.Millisecond))
+			return true
+		case now := <-tick.C:
+			cur := sess.JobsDone()
+			busy := sess.Busy()
+			if cur != last || busy {
+				last, lastChange = cur, now
+			}
+			if !busy && now.Sub(lastChange) >= settle {
+				return false
+			}
+			if now.Sub(start) >= timeout {
+				sess.Interrupt()
+				warnTimeout(timeout)
+				return true
+			}
 		}
 	}
 }

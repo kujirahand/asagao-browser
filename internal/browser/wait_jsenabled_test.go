@@ -3,6 +3,7 @@
 package browser
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -170,5 +171,56 @@ func TestWaitPageCombinedOrder(t *testing.T) {
 	})
 	if !strings.Contains(got, "STEP3") {
 		t.Errorf("DOM = %s, want STEP3 after combined wait", got)
+	}
+}
+
+func TestWaitSettleSessionWaitsForBusyJob(t *testing.T) {
+	// A single timer job that runs longer than settle (100ms) must not cause
+	// WaitSettleSession to return early while the job is still executing.
+	doc, sess := parseAndStartSession(t, `<html><body>
+		<p id="out">init</p>
+		<script>
+			setTimeout(function() {
+				var end = Date.now() + 260;
+				while (Date.now() < end) {}
+				document.getElementById('out').textContent = 'DONE';
+			}, 20);
+		</script>
+	</body></html>`)
+
+	warned := false
+	timedOut := WaitSettleSession(context.Background(), sess, 5*time.Second, 100*time.Millisecond, func(string) {
+		warned = true
+	})
+	if timedOut || warned {
+		t.Fatalf("WaitSettleSession timedOut=%v warned=%v, want settled", timedOut, warned)
+	}
+	var got string
+	sess.Sync(func() { got = dom.Serialize(dom.RootOf(doc.Body)) })
+	if !strings.Contains(got, "DONE") {
+		t.Errorf("DOM = %s, want DONE (WaitSettleSession returned before busy job finished)", got)
+	}
+}
+
+func TestWaitSettleSessionContextTimeoutInterrupts(t *testing.T) {
+	_, sess := parseAndStartSession(t, `<html><body>
+		<script>
+			setTimeout(function() { while (true) {} }, 10);
+		</script>
+	</body></html>`)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	var warnMsg string
+	start := time.Now()
+	timedOut := WaitSettleSession(ctx, sess, 5*time.Second, 100*time.Millisecond, func(msg string) {
+		warnMsg = msg
+	})
+	if !timedOut || warnMsg == "" {
+		t.Fatalf("WaitSettleSession timedOut=%v warn=%q, want timeout warning", timedOut, warnMsg)
+	}
+	sess.Sync(func() {})
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("WaitSettleSession + Sync took %v, want prompt interrupt on ctx deadline", d)
 	}
 }

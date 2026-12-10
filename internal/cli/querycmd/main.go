@@ -401,6 +401,9 @@ func query(c *config, matcher *css.Matcher, stderr io.Writer) (*report, error) {
 		return nil, errors.New("-wait-script requires a build with the asagao_js tag")
 	}
 
+	ctx, cancelTimeout := context.WithTimeout(context.Background(), c.timeout)
+	defer cancelTimeout()
+
 	var htmlPath string
 	var dynamicMask func(string) string
 	var pageURL *url.URL
@@ -410,7 +413,7 @@ func query(c *config, matcher *css.Matcher, stderr io.Writer) (*report, error) {
 			ld.DebugLog = func(s string) { lg.Debugf("%s\n", s) }
 		}
 		defer netload.FlushPending(ld.Client)
-		nd, err := ld.Load(context.Background(), netload.Request{
+		nd, err := ld.Load(ctx, netload.Request{
 			URL: c.input,
 			// Fetch every subresource for output completeness (Issue #386).
 			MaxResources:   -1,
@@ -420,6 +423,9 @@ func query(c *config, matcher *css.Matcher, stderr io.Writer) (*report, error) {
 			return nil, err
 		}
 		defer nd.Cleanup()
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		for _, f := range nd.Failed {
 			lg.Errorf("RESOURCE FAILED %s\n", f)
 		}
@@ -435,14 +441,16 @@ func query(c *config, matcher *css.Matcher, stderr io.Writer) (*report, error) {
 
 	// JavaScript console output: errors always, everything else with -verbose.
 	onLog := clog.JSConsoleHandler(lg, c.verbose)
-	parsed, err := giobackend.ParseFileAtWithJSLog(htmlPath, pageURL, c.runJS, onLog)
+	parsed, err := giobackend.ParseFileAtContext(ctx, htmlPath, pageURL, c.runJS, onLog)
 	if err != nil {
 		return nil, err
 	}
 	defer parsed.Session.Close()
+	stopInterrupt := context.AfterFunc(ctx, parsed.Session.Interrupt)
+	defer stopInterrupt()
 	parsed.Session.Sync(func() { parsed.Doc.DynamicMask = dynamicMask })
 	defer giobackend.FlushStorage()
-	if err := browser.WaitPage(parsed.Doc, parsed.Session, jsOn, c.waitOptions(), func(msg string) {
+	if err := browser.WaitPageContext(ctx, parsed.Doc, parsed.Session, jsOn, c.waitOptions(), func(msg string) {
 		lg.Warnf("warning: %s\n", msg)
 	}); err != nil {
 		return nil, err

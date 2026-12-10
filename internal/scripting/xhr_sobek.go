@@ -452,7 +452,7 @@ func (x *xhrState) send(call sobek.FunctionCall) sobek.Value {
 		defer cancel()
 		res := executeCORSRequest(reqCtx, client, corsReq)
 		x.session.submit(func() {
-			x.session.runJob(func() {
+			x.session.runJobNamed("xhr", func() {
 				x.finishAsync(gen, res)
 			})
 		})

@@ -10,21 +10,22 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/text"
 )
 
-// geometryCache reuses the layout for consecutive JS geometry reads in a
-// single job. Compare DOM state on each read so synchronous writes still
-// take effect immediately, even before the session marks the job dirty.
+// geometryCache reuses the layout for consecutive JS geometry reads as long
+// as the DOM, stylesheets, viewport, fonts and scripting flag are unchanged.
+// Compare DOM state on each read so synchronous writes still take effect
+// immediately, even before the session marks the job dirty.
 type geometryCache struct {
-	job    int64
-	view   Viewport
-	fonts  *text.FontSet
-	sheets []dom.SheetRef
-	tree   *geometryNodeState
-	boxes  map[*dom.Node]layout.BoxGeometry
+	view      Viewport
+	fonts     *text.FontSet
+	scripting bool
+	sheets    []dom.SheetRef
+	tree      *geometryNodeState
+	boxes     map[*dom.Node]layout.BoxGeometry
 }
 
-func (c *geometryCache) measure(doc *dom.Document, baseDir string, fonts *text.FontSet, view Viewport, job int64) (map[*dom.Node]layout.BoxGeometry, error) {
+func (c *geometryCache) measure(doc *dom.Document, baseDir string, fonts *text.FontSet, view Viewport, _ int64) (map[*dom.Node]layout.BoxGeometry, error) {
 	root := dom.RootOf(doc.Body)
-	if c.boxes != nil && c.job == job && c.view == view && c.fonts == fonts &&
+	if c.boxes != nil && c.view == view && c.fonts == fonts && c.scripting == doc.ScriptingEnabled &&
 		slices.Equal(c.sheets, doc.Sheets) && c.tree.matches(root) {
 		loadprofile.Count("geometry.cacheHit")
 		return c.boxes, nil
@@ -34,8 +35,8 @@ func (c *geometryCache) measure(doc *dom.Document, baseDir string, fonts *text.F
 	if _, _, err := layoutPageWithBoxes(doc, baseDir, fonts, true, view, boxes); err != nil {
 		return nil, err
 	}
-	*c = geometryCache{job: job, view: view, fonts: fonts, sheets: slices.Clone(doc.Sheets),
-		tree: snapshotGeometryNode(root), boxes: boxes}
+	*c = geometryCache{view: view, fonts: fonts, scripting: doc.ScriptingEnabled,
+		sheets: slices.Clone(doc.Sheets), tree: snapshotGeometryNode(root), boxes: boxes}
 	return boxes, nil
 }
 

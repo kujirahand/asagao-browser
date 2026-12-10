@@ -3,6 +3,7 @@
 package scripting
 
 import (
+	"context"
 	"runtime"
 	"strings"
 	"sync"
@@ -483,5 +484,66 @@ func TestGeometryHostAllocationDoesNotTripScriptMemoryLimit(t *testing.T) {
 	got, _, err := s.eval(`document.getElementById("box").clientWidth`, "geometry")
 	if err != nil || got != "32" {
 		t.Fatalf("geometry = %q, %v (logs %v)", got, err, *out)
+	}
+}
+
+func TestSessionRunContextTimeout(t *testing.T) {
+	log, out := collectLog()
+	s := startSession(parseDoc(t, `<p id="x">init</p>`), nil, nil, log, realClock{}, 5*time.Second, defaultMemLimit)
+	defer s.close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	s.runContext(ctx, []Script{
+		{Name: "spin", Source: `while (true) {}`},
+		{Name: "after", Source: `document.getElementById("x").textContent = "ran";`},
+	})
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("runContext took %v, want prompt abort on ctx timeout", d)
+	}
+	var text string
+	s.sync(func() { text = s.doc.Body.Children[0].Text })
+	if text == "ran" {
+		t.Fatalf("second script ran after ctx timeout; logs = %v", *out)
+	}
+}
+
+func TestSessionInterruptAndBusy(t *testing.T) {
+	log, _ := collectLog()
+	s := startSession(parseDoc(t, `<p>hi</p>`), nil, nil, log, realClock{}, 5*time.Second, defaultMemLimit)
+	defer s.close()
+
+	s.run([]Script{{Name: "s", Source: `setTimeout(function() { while (true) {} }, 10);`}})
+	deadline := time.Now().Add(time.Second)
+	for !s.busy() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !s.busy() {
+		t.Fatal("expected session to report busy while timer spins")
+	}
+	start := time.Now()
+	s.interrupt()
+	s.sync(func() {})
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("Sync after Interrupt took %v, want prompt return", d)
+	}
+	if s.busy() {
+		t.Fatal("expected session not to be busy after interrupted job finished")
+	}
+}
+
+func TestSessionCloseInterruptsRunningJob(t *testing.T) {
+	log, _ := collectLog()
+	s := startSession(parseDoc(t, `<p>hi</p>`), nil, nil, log, realClock{}, 5*time.Second, defaultMemLimit)
+	s.run([]Script{{Name: "s", Source: `setTimeout(function() { while (true) {} }, 10);`}})
+	deadline := time.Now().Add(time.Second)
+	for !s.busy() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	start := time.Now()
+	s.close()
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("close took %v, want prompt interrupt of running job", d)
 	}
 }

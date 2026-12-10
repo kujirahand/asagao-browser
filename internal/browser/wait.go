@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -70,13 +71,22 @@ func (o WaitOptions) Validate(runJS bool) error {
 
 // WaitPage waits for the loaded page according to opts.
 //
-// Without explicit wait conditions it delegates to WaitSettle (when jsOn is
-// true). With explicit conditions it checks Selector, then Script (both
-// sharing the WaitTimeout / Timeout deadline), and finally sleeps for Delay.
+// Without explicit wait conditions it delegates to WaitSettleSession (when
+// jsOn is true). With explicit conditions it checks Selector, then Script
+// (both sharing the WaitTimeout / Timeout deadline), and finally sleeps for
+// Delay.
 func WaitPage(doc *dom.Document, sess *scripting.Session, jsOn bool, opts WaitOptions, warn func(string)) error {
+	return WaitPageContext(context.Background(), doc, sess, jsOn, opts, warn)
+}
+
+// WaitPageContext is WaitPage bounded by ctx (Issue #706).
+func WaitPageContext(ctx context.Context, doc *dom.Document, sess *scripting.Session, jsOn bool, opts WaitOptions, warn func(string)) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if !opts.HasExplicitWait() {
 		if jsOn {
-			WaitSettle(sess.JobsDone, opts.Timeout, opts.Settle, warn)
+			WaitSettleSession(ctx, sess, opts.Timeout, opts.Settle, warn)
 		}
 		return nil
 	}
@@ -89,6 +99,11 @@ func WaitPage(doc *dom.Document, sess *scripting.Session, jsOn bool, opts WaitOp
 		limit = opts.Timeout
 	}
 	deadline := time.Now().Add(limit)
+	if opts.WaitTimeout <= 0 {
+		if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {
+			deadline = dl
+		}
+	}
 
 	if opts.Selector != "" {
 		matcher, ok := css.CompileSelector(opts.Selector)
@@ -108,10 +123,11 @@ func WaitPage(doc *dom.Document, sess *scripting.Session, jsOn bool, opts WaitOp
 			if !jsOn {
 				return fmt.Errorf("-wait-selector %q matched no element (JavaScript is disabled)", opts.Selector)
 			}
-			if !time.Now().Before(deadline) {
+			if !time.Now().Before(deadline) || ctx.Err() != nil {
+				sess.Interrupt()
 				return fmt.Errorf("-wait-selector %q timed out after %v", opts.Selector, limit)
 			}
-			sleepUntilPoll(deadline)
+			sleepUntilPollContext(ctx, deadline)
 		}
 	}
 
@@ -124,15 +140,22 @@ func WaitPage(doc *dom.Document, sess *scripting.Session, jsOn bool, opts WaitOp
 			if ok {
 				break
 			}
-			if !time.Now().Before(deadline) {
+			if !time.Now().Before(deadline) || ctx.Err() != nil {
+				sess.Interrupt()
 				return fmt.Errorf("-wait-script timed out after %v", limit)
 			}
-			sleepUntilPoll(deadline)
+			sleepUntilPollContext(ctx, deadline)
 		}
 	}
 
 	if opts.Delay > 0 {
-		time.Sleep(opts.Delay)
+		tm := time.NewTimer(opts.Delay)
+		defer tm.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tm.C:
+		}
 	}
 	return nil
 }
@@ -153,7 +176,7 @@ func matchesAny(root *dom.Node, matcher *css.Matcher) bool {
 	return false
 }
 
-func sleepUntilPoll(deadline time.Time) {
+func sleepUntilPollContext(ctx context.Context, deadline time.Time) {
 	rem := time.Until(deadline)
 	if rem <= 0 {
 		return
@@ -161,5 +184,10 @@ func sleepUntilPoll(deadline time.Time) {
 	if rem > PollInterval {
 		rem = PollInterval
 	}
-	time.Sleep(rem)
+	tm := time.NewTimer(rem)
+	defer tm.Stop()
+	select {
+	case <-ctx.Done():
+	case <-tm.C:
+	}
 }

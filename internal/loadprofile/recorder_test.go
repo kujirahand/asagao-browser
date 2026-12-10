@@ -113,6 +113,7 @@ func TestReport(t *testing.T) {
 	r.AddExclusive(PhasePaint, 5*time.Millisecond)
 	r.AddSub(PhaseText, 12*time.Millisecond)
 	r.AddSub(PhaseImage, 4*time.Millisecond)
+	r.AddSub(PhaseSettle, 3*time.Millisecond)
 
 	var buf bytes.Buffer
 	r.Report(&buf, 123*time.Millisecond)
@@ -127,6 +128,7 @@ func TestReport(t *testing.T) {
 		"描画 (paint): 5ms",
 		"うち テキスト計測 (text): 12ms",
 		"うち 画像デコード (image): 4ms",
+		"うち 静穏待ち (settle): 3ms",
 		// other = 123 - (45+10+8+7+20+5) = 28ms
 		"その他 (other): 28ms (22.8%)",
 	} {
