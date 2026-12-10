@@ -1646,37 +1646,63 @@ func parseAspectRatio(val string) (ratio float64, auto bool, ok bool) {
 	if s == "auto" {
 		return 0, true, true
 	}
-	tokens := strings.Fields(strings.ReplaceAll(s, "/", " / "))
-	if len(tokens) == 0 {
+	if strings.HasPrefix(s, "auto") && len(s) > 4 && isCSSSpace(s[4]) {
+		auto = true
+		s = strings.TrimSpace(s[4:])
+	} else if strings.HasSuffix(s, "auto") && len(s) > 4 && isCSSSpace(s[len(s)-5]) {
+		auto = true
+		s = strings.TrimSpace(s[:len(s)-4])
+	}
+	// Split on "/" at parenthesis depth 0 so calc(a / b) stays intact.
+	var parts []string
+	depth, start := 0, 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth < 0 {
+				return 0, false, false
+			}
+		case '/':
+			if depth == 0 {
+				parts = append(parts, strings.TrimSpace(s[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	if depth != 0 {
 		return 0, false, false
 	}
-	if tokens[0] == "auto" {
-		auto = true
-		tokens = tokens[1:]
-	} else if tokens[len(tokens)-1] == "auto" {
-		auto = true
-		tokens = tokens[:len(tokens)-1]
-	}
+	parts = append(parts, strings.TrimSpace(s[start:]))
 	parsePos := func(tok string) (float64, bool) {
+		if tok == "" {
+			return 0, false
+		}
 		v, err := strconv.ParseFloat(tok, 64)
-		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+		if err != nil {
+			l, lok := ParseLength(tok)
+			if !lok || l.Unit != UnitNone {
+				return 0, false
+			}
+			v = l.Value
+		}
+		if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
 			return 0, false
 		}
 		return v, true
 	}
-	switch len(tokens) {
+	switch len(parts) {
 	case 1:
-		w, wok := parsePos(tokens[0])
+		w, wok := parsePos(parts[0])
 		if !wok {
 			return 0, false, false
 		}
 		return w, auto, true
-	case 3:
-		if tokens[1] != "/" {
-			return 0, false, false
-		}
-		w, wok := parsePos(tokens[0])
-		h, hok := parsePos(tokens[2])
+	case 2:
+		w, wok := parsePos(parts[0])
+		h, hok := parsePos(parts[1])
 		if !wok || !hok {
 			return 0, false, false
 		}
@@ -1685,3 +1711,5 @@ func parseAspectRatio(val string) (ratio float64, auto bool, ok bool) {
 		return 0, false, false
 	}
 }
+
+func isCSSSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' }
