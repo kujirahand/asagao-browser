@@ -131,13 +131,18 @@ func (s *sobekSession) canvasOf(n *dom.Node) *canvas2d {
 }
 
 // publishCanvases hands every changed bitmap to layout. It runs on the
-// loop goroutine at the end of each job.
-func (s *sobekSession) publishCanvases() {
+// loop goroutine at the end of each job. It reports whether any canvas
+// changed.
+func (s *sobekSession) publishCanvases() bool {
+	changed := false
 	for _, c := range s.canvases {
 		c.ensure()
-		c.publish()
+		if c.publish() {
+			changed = true
+		}
 	}
 	// (An OffscreenCanvas is not in s.canvases: it is never laid out.)
+	return changed
 }
 
 // canvasWarn logs once per feature that a canvas feature is not supported.

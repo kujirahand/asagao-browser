@@ -51,15 +51,22 @@ type sobekSession struct {
 	// baseline collection in guardDelta.
 	lastBaselineCollect atomic.Int64
 
-	jobs          chan func()
-	quit          chan struct{}
-	done          chan struct{}
-	closeOnce     sync.Once
-	ctx           context.Context
-	cancelCtx     context.CancelFunc
-	loopID        atomic.Int64
-	jobsDoneN     atomic.Int64
-	dirtyJobsN    atomic.Int64
+	jobs       chan func()
+	quit       chan struct{}
+	done       chan struct{}
+	closeOnce  sync.Once
+	ctx        context.Context
+	cancelCtx  context.CancelFunc
+	loopID     atomic.Int64
+	jobsDoneN  atomic.Int64
+	dirtyJobsN atomic.Int64
+	mutJobsN   atomic.Int64
+
+	// docMutations counts document changes (loop goroutine only);
+	// docMutationsSeen is its value at the last finishJob.
+	docMutations     int64
+	docMutationsSeen int64
+
 	activeJobs    atomic.Int32
 	pendingTasks  atomic.Int32
 	interruptFlag atomic.Bool
@@ -445,7 +452,10 @@ func (s *sobekSession) install() {
 	s.b.linkHook = s.onLinkInserted
 	s.b.onMutate = s.recordMutation
 	s.b.readyState = func() string { return s.readyState }
-	s.b.onFormStateChange = func() { s.stylesDirty = true }
+	s.b.onFormStateChange = func() {
+		s.stylesDirty = true
+		s.docMutations++
+	}
 	// The parser's script elements are run by the host through Run;
 	// mark them so inserting one again does not run it a second time.
 	// The parser keeps script elements out of the tree, so put a node
@@ -1082,9 +1092,13 @@ func (s *sobekSession) forceInterruptCurrent(msg string) {
 }
 
 func (s *sobekSession) finishJob() {
-	s.publishCanvases()
+	canvasChanged := s.publishCanvases()
 	resyncDocument(s.doc, s.b.root)
 	s.jobsDoneN.Add(1)
+	if canvasChanged || s.docMutations != s.docMutationsSeen {
+		s.mutJobsN.Add(1)
+		s.docMutationsSeen = s.docMutations
+	}
 	if s.jobDirty {
 		s.dirtyJobsN.Add(1)
 		s.jobDirty = false
@@ -1453,6 +1467,8 @@ func (s *sobekSession) sync(fn func()) { s.submit(fn) }
 func (s *sobekSession) jobsDone() int64 { return s.jobsDoneN.Load() }
 
 func (s *sobekSession) dirtyJobs() int64 { return s.dirtyJobsN.Load() }
+
+func (s *sobekSession) mutatingJobs() int64 { return s.mutJobsN.Load() }
 
 func (s *sobekSession) busy() bool {
 	return s.activeJobs.Load() > 0 || s.pendingTasks.Load() > 0

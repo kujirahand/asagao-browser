@@ -85,8 +85,9 @@ asagao render -script-file setup.js page.html   # the same, from a file
   into horizontal bands, written as several files the same way.
 - After the page is parsed, the command polls the script engine every
   50 ms and treats the page as finished when no script job is running
-  and no job (timer, event, fetch callback, queued task) has finished
-  for `-settle` (default 300ms). `-timeout` (default 10s) bounds the
+  and no job that changed the document (timer, event, fetch callback,
+  queued task) has finished for `-settle` (default 300ms). A periodic
+  timer that changes nothing does not delay settling (Issue #757). `-timeout` (default 10s) bounds the
   overall loading and script-settling budget (fetch, initial scripts,
   settle wait, and rendering; Issue #706). If fetch or rendering
   exceeds `-timeout`, the command aborts with an error; if scripts are

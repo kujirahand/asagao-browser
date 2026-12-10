@@ -172,6 +172,9 @@ func WaitSettle(jobsDone func() int64, timeout, settle time.Duration, warn func(
 // WaitSettleSession is WaitSettle backed by a scripting.Session and bounded
 // by ctx (Issue #706). Unlike WaitSettle, it also checks sess.Busy() so a
 // single job running longer than settle is not mistaken for a quiet page.
+// Quiet is judged by jobs that changed the document (Session.MutatingJobs):
+// a periodic timer that changes nothing does not keep the page from settling.
+// The page is never reported settled while a job is running.
 // When timeout or ctx expires, it interrupts any currently running script
 // job so subsequent Sync or Close calls do not block behind it.
 func WaitSettleSession(ctx context.Context, sess *scripting.Session, timeout, settle time.Duration, warn func(string)) bool {
@@ -192,7 +195,7 @@ func WaitSettleSession(ctx context.Context, sess *scripting.Session, timeout, se
 		return true
 	}
 	start := time.Now()
-	last := sess.JobsDone()
+	last := sess.MutatingJobs()
 	lastChange := start
 	tick := time.NewTicker(PollInterval)
 	defer tick.Stop()
@@ -203,9 +206,9 @@ func WaitSettleSession(ctx context.Context, sess *scripting.Session, timeout, se
 			warnTimeout(time.Since(start).Round(time.Millisecond))
 			return true
 		case now := <-tick.C:
-			cur := sess.JobsDone()
+			cur := sess.MutatingJobs()
 			busy := sess.Busy()
-			if cur != last || busy {
+			if cur != last {
 				last, lastChange = cur, now
 			}
 			if !busy && now.Sub(lastChange) >= settle {
