@@ -241,7 +241,15 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 	c.FontFaces = st.fontFaces
 	c.NamedPages = st.namedPages
 	selection := selectionRules(author)
-	authorIndex := newRuleIndex(author)
+	var classFreq map[string]int
+	if doc != nil && doc.Body != nil && hasMultiClassKey(author) {
+		start := doc.Body
+		for start.Parent != nil && !start.Parent.IsText() {
+			start = start.Parent
+		}
+		classFreq = classFrequencies(start)
+	}
+	authorIndex := newRuleIndexFreq(author, classFreq)
 	selectionIndex := newRuleIndex(selection)
 	backdropIndex := newRuleIndex(backdropRules(author))
 	beforeIndex := newRuleIndex(generatedRules(author, "before"))
