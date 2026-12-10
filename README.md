@@ -1,14 +1,76 @@
 ![asagao-browser](docs/logo-800.png)
 
-# asagao-browser - A mini browser written in Go
+# Asagao — a mini browser built entirely in Go, under 20 MB
 
 [日本語 README](README-ja.md)
 
-`asagao` is a mini browser written in Go. It supports displaying HTML, Markdown and SVG.
+**A browser engine in pure Go — no Chromium, no WebView. Browse,
+screenshot, export to PDF and scrape pages from a single binary under
+20 MB (gzipped).**
 
-It can be used as a web browser and is useful for exporting pages as images or PDFs. It can also scrape using CSS queries and work as a linter.
+`asagao` renders HTML, Markdown and SVG with its own rendering engine.
+JavaScript runs on [sobek](https://github.com/grafana/sobek), a pure-Go
+JS engine — the engine itself is not written by this project. The
+download is under 20 MB gzipped; a Chromium download is over 170 MB.
 
-It is pure Go and uses neither Chromium nor WebView. Its JavaScript engine is [sobek](https://github.com/grafana/sobek). The distribution is under 20 MB (gzip), compared with over 170 MB for Chromium, although asagao does not support all HTML, CSS and JavaScript.
+![asagao opening a page](docs/screenshot-wikipedia-ja.png)
+
+## Quick start
+
+```sh
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.sh | sh
+
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.ps1 | iex
+
+# If Go is installed (command line only)
+go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@latest
+
+# Open a page in the app
+asagao browser https://example.com
+
+# Or render to PNG without opening a window
+asagao render https://example.com -o out.png
+```
+
+See [Installation](#installation) below for the full install options.
+
+## What you can do with it
+
+- **Browse** — tabs, bookmarks and history in the app version, on
+macOS, Linux and Windows.
+- **Export pages** — `asagao render` turns a page into PNG, PDF, SVG,
+text, DOM, JSON, Markdown or `structured` data, after JavaScript has run.
+- **Scrape and automate** — `asagao query` extracts elements by CSS
+selector, with coordinates. A WebDriver server (`gao serve`; `gao` is
+the command-line-only build) and a subset of CDP let basic Puppeteer /
+Playwright scripts drive it, so scripts and AI agents can see how a
+page actually looks. See the docs for what is supported.
+- **Check compatibility** — `asagao lint` tells you not just whether
+the syntax is valid, but whether a page will display correctly *in
+asagao*.
+- **Japanese pages just work** — if no suitable Japanese font is
+installed, the browser build can download a fallback font
+automatically (network required), so Japanese pages display correctly.
+
+## By the numbers
+
+- [html5lib-tests](https://github.com/html5lib/html5lib-tests):
+**94.5%** of tree-construction tests and **86.1%** of tokenizer tests
+pass.
+- Layout time for a frozen GitHub page dropped from **29.5 s to
+0.20 s** ([#658](https://github.com/kujirahand/asagao-browser/issues/658),
+[#676](https://github.com/kujirahand/asagao-browser/pull/676)) —
+layout only, not the whole page load, and the rendered output did
+not change.
+
+## What it cannot do (yet)
+
+Not every site renders correctly. Pages that depend on heavy JavaScript,
+or sites with strict server-side bot checks, may not display. The full
+list is in [docs/unsupported.md](docs/unsupported.md). Closing that gap
+is what this project is about.
 
 ## Installation
 

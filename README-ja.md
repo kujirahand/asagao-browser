@@ -1,15 +1,76 @@
 ![asagao-browser](docs/logo-800.png)
 
-# asagao-browser - Go言語で書かれたミニブラウザ
+# アサガオ — Goだけで実装した配布20MB以下のミニブラウザ
 
 [English README](README.md)
 
-`asagao`は、Go言語で書かれたミニブラウザです。 HTML・Markdown・SVGの表示に対応しています。
+**Chromium も WebView も使わない、Pure Go のブラウザエンジン。閲覧・
+スクリーンショット・PDF 出力・スクレイピングが、gzip で 20MB以下の
+ひとつのバイナリでできます。**
 
-単なるWebブラウザとしても使えますが、任意のページを画像やPDFとして出力するのに便利です。CSSクエリを指定することで、スクレイピングもできます。ほかにlinterとしても使えます。
+`asagao` は独自の描画エンジンで HTML・Markdown・SVG を表示します。
+JavaScript は Pure Go 製の JSエンジン [sobek](https://github.com/grafana/sobek)
+で動きます（sobek 自体は本プロジェクトの自作ではありません）。配布
+サイズは gzip で 20MB以下、Chromium のダウンロードは 170MB以上です。
 
-pure Goだから、Chromium も WebView も使いません。 JSエンジン自体にも[sobek](https://github.com/grafana/sobek)を採用しています。
-配布サイズ(gzip)は20MB以下です。 (Chromiumは170MB以上) ただし、asagaoがすべてのHTML/CSS/JSをサポートしているわけではありません。
+![asagao でページを開いたところ](docs/screenshot-wikipedia-ja.png)
+
+## クイックスタート
+
+```sh
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.sh | sh
+
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.ps1 | iex
+
+# Go言語がインストールしてあるなら(但しコマンドラインのみ)
+go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@latest
+
+# アプリでページを開く
+asagao browser https://example.com
+
+# ウィンドウを開かずに PNG に書き出す
+asagao render https://example.com -o out.png
+```
+
+インストール方法の詳細は、下の「インストールの方法」をご覧ください。
+
+## 何に使えるか
+
+- **ブラウザとして** — アプリ版にはタブ・ブックマーク・履歴つき。
+macOS / Linux / Windows で動きます。
+- **ページの書き出しに** — `asagao render` は JS 実行後のページを
+PNG / PDF / SVG / テキスト / DOM / JSON / Markdown / `structured`
+で書き出せます。
+- **スクレイピングと自動化に** — `asagao query` は CSSセレクタで要素
+を座標つきで抽出。WebDriver サーバー（`gao serve`、`gao` は
+コマンドライン専用ビルドの名前）と CDP の主要な一部に対応し、
+基本的な Puppeteer / Playwright スクリプトから操作できます
+（対応範囲はドキュメント参照）。スクリプトや AIエージェントから
+「ページが実際にどう見えるか」を確認できます。
+- **互換チェックに** — `asagao lint` は、文法が正しいかだけでなく、
+asagao で正しく表示できるかも判定します。
+- **日本語ページもそのまま** — 適切な日本語フォントが無い環境では、
+ブラウザ版がフォールバック用フォントを自動でダウンロードできます
+（ネット接続が必要）。日本語ページも文字化けせずに表示できます。
+
+## 数字で見る asagao
+
+- [html5lib-tests](https://github.com/html5lib/html5lib-tests)：
+ツリー構築テストの **94.5%**、トークナイザテストの **86.1%** に合格。
+- 凍結した GitHub ページのレイアウト処理時間が **29.5秒→0.20秒** に
+短縮（[#658](https://github.com/kujirahand/asagao-browser/issues/658) /
+[#676](https://github.com/kujirahand/asagao-browser/pull/676)）。
+ページ全体の読み込み時間ではなくレイアウト処理だけの数字で、
+描画結果は変わっていません。
+
+## できないこと（今のところ）
+
+すべてのサイトが表示できるわけではありません。重い JavaScript に
+依存するページや、サーバー側のボット対策が厳しいサイトは正しく表示
+できないことがあります。詳しくは [docs/unsupported-ja.md](docs/unsupported-ja.md)
+をご覧ください。この差を埋めていくことが、このプロジェクトの目標です。
 
 ## インストールの方法
 
