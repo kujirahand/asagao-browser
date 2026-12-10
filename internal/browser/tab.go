@@ -299,12 +299,32 @@ func (t *Tab) History() *nav.History {
 	return t.hist
 }
 
-// Get loads rawurl: an http(s) URL, a file: URL, or a local file path.
+// writeBlankPage writes the empty document of about:blank to a
+// temporary folder and returns its path and the cleanup function.
+// The viewer's prepareBlankPage does the same for GUI tabs.
+func writeBlankPage() (string, func(), error) {
+	dir, err := os.MkdirTemp("", "asagao-blank-")
+	if err != nil {
+		return "", nil, err
+	}
+	cleanup := func() { _ = os.RemoveAll(dir) }
+	path := filepath.Join(dir, "blank.html")
+	if err := os.WriteFile(path, []byte("<!DOCTYPE html><html><head></head><body></body></html>"), 0o600); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	return path, cleanup, nil
+}
+
+// Get loads rawurl: an http(s) URL, a file: URL, a local file path,
+// or about:blank.
 func (t *Tab) Get(rawurl string) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	l := strings.ToLower(rawurl)
 	switch {
+	case l == "about:blank":
+		return t.navigate(netload.Request{URL: "about:blank"}, histPush, -1, "")
 	case strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://"):
 		return t.navigate(netload.Request{URL: rawurl}, histPush, -1, "")
 	case strings.HasPrefix(l, "file://"):
@@ -364,6 +384,14 @@ func (t *Tab) navigate(req netload.Request, mode histMode, adopt int, referrer s
 	)
 	l := strings.ToLower(raw)
 	switch {
+	case l == "about:blank":
+		p, cl, err := writeBlankPage()
+		if err != nil {
+			return err
+		}
+		path, cleanup = p, cl
+		loc = "about:blank"
+		fileDir = filepath.Dir(p)
 	case strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://"):
 		nd, err := t.loader().Load(context.Background(), req)
 		if err != nil {

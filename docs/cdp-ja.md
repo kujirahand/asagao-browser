@@ -32,7 +32,7 @@ WebSocket の輸送には `asagao_websocket` タグ付きのビルドが必要�
 - クエリのトークンは URL に載るため、プロキシやクライアントのログに残ることがあります。localhost 前提だから許容できるもので、信頼できないネットワークに `-allow-remote` で公開しないでください。
 - TLS はありません。`-allow-remote` ではトークンも通信内容も平文の HTTP/WebSocket で流れるため、経路を観察できる相手にブラウザを奪われます。`-allow-remote` は完全に信頼できるネットワークでのみ使ってください。
 - `Origin` ヘッダー付きのリクエストは拒否し、`Host` ヘッダーはループバック（またはバインドしたホスト）と待ち受けポートでなければ拒否します。CORS ヘッダーは出しません。
-- `Page.navigate` と `Target.createTarget` は `http://` と `https://` の URL だけを受け付けます。`file:` でサーバーのファイルを読まれないためです。
+- `Page.navigate` は `http://` と `https://` の URL と `about:blank` だけ、`Target.createTarget` は http(s) の URL だけを受け付けます。`file:` でサーバーのファイルを読まれないためです。
 - タブは 1 枚で、すべての接続が共有します。複数の接続からのコマンドは直列に処理します。
 
 ## HTTP エンドポイント
@@ -65,10 +65,10 @@ WebSocket の輸送には `asagao_websocket` タグ付きのビルドが必要�
 |---|---|
 | `Browser.getVersion` | `protocolVersion`、`product`（`Asagao/<version>`）、`revision`（空）、`userAgent`、`jsVersion`（空）。 |
 | `Target.getTargets` | ページ 1 件の `targetInfos`（`targetId` はページ id）。`targetInfo` には `browserContextId`（既定コンテキストの ID）が含まれます。 |
-| `Target.createTarget {url}` | **既存の**タブで遷移し（新しいタブは作りません）、ページ id の `{targetId}` を返します。url が空か `about:blank` の場合はどこにも遷移しません。autoAttach が有効で、この接続にまだページがアタッチされていない場合、応答の前に `Target.targetCreated` と `Target.attachedToTarget` が送られます。未知または破棄済みの `browserContextId` は `-32000` になります。 |
+| `Target.createTarget {url}` | **既存の**タブで遷移し（新しいタブは作りません）、ページ id の `{targetId}` を返します。url が空か `about:blank` の場合はどこにも遷移しません。`about:blank` はクライアントが「新しいページ」を作るときの呼び方で、共有タブのページはそのまま残ります（実際に空白ページへ行くには `Page.navigate` を使います）。autoAttach が有効で、この接続にまだページがアタッチされていない場合、応答の前に `Target.targetCreated` と `Target.attachedToTarget` が送られます。未知または破棄済みの `browserContextId` は `-32000` になります。 |
 | `Target.activateTarget {targetId}` | ページ id なら成功、それ以外の id はエラーです。 |
 | `Target.closeTarget {targetId}` | `{success: true}` を返す**何もしない処理**です。タブはセッションそのものなので、閉じずに使い続けられます。 |
-| `Page.navigate {url}` | http(s) の URL を読み込み、落ち着くまで待ちます。`{frameId, loaderId}` を返し、読み込みに失敗した場合は `errorText` が加わります（Chrome と同様、結果自体は成功です）。http(s) 以外の URL はエラー `-32602` です。読み込みに成功した場合は、その後、次のイベントをこの順に送ります（失敗した場合はイベントは送られず、`errorText` だけが返ります）。`Page.frameStartedLoading`、`Page.frameNavigated`、`Page.lifecycleEvent`（`init`）、続いて、リクエストに `sessionId` が付いていたか接続で `Runtime.enable` を受けていた場合は `Runtime.executionContextsCleared` と `Runtime.executionContextCreated`（既定のコンテキスト）、さらに `Page.lifecycleEvent`（`domContentLoaded`）、`Page.domContentEventFired`、`Page.lifecycleEvent`（`load`）、`Page.loadEventFired`、`Page.lifecycleEvent`（`networkAlmostIdle`、`networkIdle`）、`Page.frameStoppedLoading` です。 |
+| `Page.navigate {url}` | http(s) の URL（または `about:blank`）を読み込み、落ち着くまで待ちます。`{frameId, loaderId}` を返し、読み込みに失敗した場合は `errorText` が加わります（Chrome と同様、結果自体は成功です）。それ以外の URL はエラー `-32602` です。読み込みに成功した場合は、その後、次のイベントをこの順に送ります（失敗した場合はイベントは送られず、`errorText` だけが返ります）。`Page.frameStartedLoading`、`Page.frameNavigated`、`Page.lifecycleEvent`（`init`）、続いて、リクエストに `sessionId` が付いていたか接続で `Runtime.enable` を受けていた場合は `Runtime.executionContextsCleared` と `Runtime.executionContextCreated`（既定のコンテキスト）、さらに `Page.lifecycleEvent`（`domContentLoaded`）、`Page.domContentEventFired`、`Page.lifecycleEvent`（`load`）、`Page.loadEventFired`、`Page.lifecycleEvent`（`networkAlmostIdle`、`networkIdle`）、`Page.frameStoppedLoading` です。 |
 | `Page.reload` | ページを再読み込みし、同じイベントを送ります。 |
 | `Page.getFrameTree` | ページの `{frameTree: {frame}}`（`id` はページ id、最初の読み込み前の `url` は `about:blank`）。子フレームはありません。 |
 | `Page.createIsolatedWorld {frameId, worldName}` | `{executionContextId}`（id は 2 から）を返し、それに対する `Runtime.executionContextCreated` を送ります。このワールドはページのスクリプト環境を共有し、分離はされません。 |
@@ -170,4 +170,4 @@ npm 依存関係の取得にはネットワーク接続が必要です。テス�
 - **`Runtime`**: `Runtime.getProperties`、`Runtime.queryObjects`、`Runtime.consoleAPICalled` と例外イベントは未対応です。
 - **`DOM`**: ノードの変更操作と `DOM.describeNode`、`DOM.resolveNode`、shadow DOM と iframe の内容文書。
 - **イベントの配信範囲**: `Page.frameNavigated` などのイベントは、それを引き起こしたコマンドを送った接続にだけ届き、接続中の全クライアントへは配信しません。
-- ほかのスクリーンショット形式とオプション、`file:` と `data:` への遷移、`about:blank` への遷移、DevTools のフロントエンド（`devtoolsFrontendUrl` は空）。
+- ほかのスクリーンショット形式とオプション、`file:` と `data:` への遷移、DevTools のフロントエンド（`devtoolsFrontendUrl` は空）。
