@@ -98,3 +98,31 @@ func TestParseArgsScriptFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestParseArgsWaitFlags(t *testing.T) {
+	var errb bytes.Buffer
+	c, err := parseArgs([]string{
+		"page.html",
+		"-wait-selector", ".ready",
+		"-wait-ms", "250",
+		"-wait-script", "window.ok === true",
+		"-wait-timeout", "3s",
+	}, &errb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.waitSelector != ".ready" || c.waitMs != 250 || c.waitScript != "window.ok === true" || c.waitTimeout.Seconds() != 3 {
+		t.Errorf("wait config = %+v", c)
+	}
+	for _, args := range [][]string{
+		{"-wait-ms", "-1", "page.html"},
+		{"-wait-timeout", "-1s", "page.html"},
+		{"-wait-selector", "div[broken", "page.html"},
+		{"-nojs", "-wait-script", "true", "page.html"},
+		{"-js=false", "-wait-script", "true", "page.html"},
+	} {
+		if _, err := parseArgs(args, &errb); err == nil {
+			t.Errorf("parseArgs(%v) succeeded, want an error", args)
+		}
+	}
+}

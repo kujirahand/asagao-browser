@@ -65,6 +65,7 @@ type Engine interface {
 type sessionImpl interface {
 	run(scripts []Script)
 	eval(source, name string) (string, bool, error)
+	evalBool(source, name string) (bool, error)
 	dispatchClick(n *dom.Node) (ran, prevented bool)
 	dispatchSubmit(n *dom.Node) bool
 	dispatchEvent(typ string, n *dom.Node) (ran, prevented bool)
@@ -256,6 +257,13 @@ var ErrScriptingDisabled = errors.New("scripting is disabled")
 // running as ordinary jobs the host can wait for with JobsDone.
 func (s *Session) Eval(source, name string) (string, bool, error) {
 	return s.impl.eval(source, name)
+}
+
+// EvalBool runs source as one job on the session's event loop, like Eval,
+// and returns the JavaScript truthiness (ToBoolean) of its completion
+// value.
+func (s *Session) EvalBool(source, name string) (bool, error) {
+	return s.impl.evalBool(source, name)
 }
 
 // DispatchClick fires a click event at n, propagating to its ancestors and

@@ -43,6 +43,9 @@ asagao render page.html -format dom -o -        # DOM after the scripts ran
 asagao render page.html -format structured -o - # title, OpenGraph, JSON-LD, ... as JSON
 asagao render page.html -format markdown -o -   # the page body as Markdown
 asagao render page.html -nojs -o out.png        # do not run the scripts
+asagao render -wait-selector '.loaded' page.html # wait until an element appears
+asagao render -wait-script 'window.ready' page.html # wait until a JS expression is truthy
+asagao render -wait-ms 500 page.html            # wait a fixed time in milliseconds
 asagao render -script 'document.title = "x"' page.html   # run your own JS in the page
 asagao render -script-file setup.js page.html   # the same, from a file
 ```
@@ -83,6 +86,22 @@ asagao render -script-file setup.js page.html   # the same, from a file
   still running after `-timeout` (default 10s), it prints a warning and
   renders the page as it is. A timer that fires later than `-settle` is
   therefore missed; raise `-settle` for such pages.
+- Explicit wait conditions (also accepted by `asagao query`, Issue #650)
+  replace the default settle wait when any of them is given:
+  - `-wait-selector <CSS>` waits until at least one element matches the
+    CSS selector (using the same syntax as `querySelector`). When
+    JavaScript is disabled, it checks the static DOM once and fails
+    immediately if nothing matches.
+  - `-wait-script <JS>` evaluates the JavaScript expression every 50 ms
+    until its result is truthy (requires JavaScript; `-nojs` or a build
+    without `asagao_js` makes it an error, and a JavaScript exception
+    aborts immediately).
+  - `-wait-ms <ms>` sleeps for the given number of milliseconds.
+  - `-wait-timeout <duration>` sets the timeout for `-wait-selector` and
+    `-wait-script` (default: `-timeout`). Unlike the settle wait, timing
+    out on an explicit wait condition aborts with an error.
+  When several are combined, they run in order: `-wait-selector`, then
+  `-wait-script` (sharing the timeout), and finally `-wait-ms`.
 - `-script <code>` and `-script-file <path>` run your own JavaScript in
   the page after it has settled and before it is rendered, so the output
   reflects what the code changed. Both can be repeated and run in the

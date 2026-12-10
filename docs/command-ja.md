@@ -43,6 +43,9 @@ asagao render page.html -format dom -o -        # スクリプト実行後の DO
 asagao render page.html -format structured -o - # title・OpenGraph・JSON-LD などを JSON で
 asagao render page.html -format markdown -o -   # ページ本文を Markdown で
 asagao render page.html -nojs -o out.png        # スクリプトを実行しない
+asagao render -wait-selector '.loaded' page.html # 要素が現れるまで待つ
+asagao render -wait-script 'window.ready' page.html # JS 式が真になるまで待つ
+asagao render -wait-ms 500 page.html            # 指定ミリ秒待つ
 asagao render -script 'document.title = "x"' page.html   # 自分のJSをページで実行
 asagao render -script-file setup.js page.html   # ファイルからも指定できる
 ```
@@ -82,6 +85,21 @@ asagao render -script-file setup.js page.html   # ファイルからも指定で
   `-timeout`（既定 10 秒）を過ぎてもスクリプトが動き続けていれば、警告を
   出してその時点の状態で描画します。そのため、`-settle` より遅く発火する
   タイマーは取りこぼします。そういうページでは `-settle` を長くしてください。
+- 明示的な待機条件（`asagao query` でも使えます、Issue #650）は、
+  いずれかを指定すると既定の落ち着き待ち（`-settle`）の代わりに使われます:
+  - `-wait-selector <CSS>` は、指定した CSS セレクタ（`querySelector` と
+    同じ文法）に一致する要素が少なくとも 1 つ現れるまで待ちます。
+    JavaScript が無効なときは静的な DOM を 1 回だけ確認し、一致しなければ
+    即座にエラーになります。
+  - `-wait-script <JS>` は、JavaScript 式を 50ms ごとに評価し、結果が
+    真（truthy）になるまで待ちます（JavaScript が必要で、`-nojs` や
+    `asagao_js` タグなしビルドではエラーになり、JS 例外でも即座に中断します）。
+  - `-wait-ms <ミリ秒>` は、指定したミリ秒だけ待機します。
+  - `-wait-timeout <時間>` は、`-wait-selector` と `-wait-script` の
+    タイムアウトを指定します（既定は `-timeout`）。既定の落ち着き待ちとは
+    異なり、明示的な待機条件がタイムアウトするとエラー終了します。
+  複数を組み合わせた場合は、`-wait-selector` → `-wait-script`（タイムアウトを
+  共有）→ `-wait-ms` の順に評価します。
 - `-script <code>` と `-script-file <path>` は、ページが落ち着いた後・
   描画の前に、自分の JavaScript をページの文脈で実行します。出力には
   その変更が反映されます。どちらも繰り返し指定でき、指定順に実行します。
