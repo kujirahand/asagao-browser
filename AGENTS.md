@@ -84,6 +84,7 @@
 | `internal/datauri/` | `data:` URI のデコード（base64／パーセントエンコード）。`layout` と `render` が画像ソースとして使う |
 | `internal/pagesetup/` | ページサイズ・余白の解決とヘッダー／フッター帯の描画（`html2pdf.Options` のページ設定ロジック） |
 | `internal/mdhtml/` | Markdown からレンダリング用 HTML 文書への変換（`<pre>` の空白保持やタスクリスト変換を含む） |
+| `internal/htmlmd/` | HTML 文書（DOM）から GitHub Flavored Markdown への変換（Issue #649、`internal/mdhtml` の逆方向。変換は決定的で、class や id による本文推測はしない） |
 | `internal/render/` | レイアウト結果を `internal/pdf` 経由で描画する |
 | `internal/pdf/` | PDF の書き出し。オブジェクト、コンテンツストリーム、フォント（Type3 サブセット埋め込み）・画像の埋め込み |
 | `docs/` | 設計ドキュメント。二言語ペアで置く（上記ルール参照）。`architecture` は設計とパイプライン、`reference` は対応する HTML 要素・CSS の仕様一覧、`markdown` は Markdown 変換（asagao render）の解説 |
