@@ -22,6 +22,7 @@ type marker struct {
 	text  string
 	img   *imgBox
 	st    *css.Style
+	node  *dom.Node // the list item the marker belongs to
 	x, w  float64
 }
 
@@ -40,6 +41,7 @@ func (l *layouter) newMarker(n *dom.Node, st *css.Style, x float64) *marker {
 			iw, ih := float64(info.w)*0.75, float64(info.h)*0.75
 			gap := markerShapeGap(fs)
 			return &marker{
+				node: n,
 				kind: markerImage,
 				img:  &imgBox{path: path, dir: l.opt.BaseDir, w: iw, h: ih},
 				st:   st,
@@ -57,6 +59,7 @@ func (l *layouter) newMarker(n *dom.Node, st *css.Style, x float64) *marker {
 			d := markerShapeSize(fs)
 			gap := markerShapeGap(fs)
 			return &marker{
+				node:  n,
 				kind:  markerShape,
 				shape: st.ListStyleType,
 				st:    st,
@@ -75,6 +78,7 @@ func (l *layouter) newMarker(n *dom.Node, st *css.Style, x float64) *marker {
 		return nil
 	}
 	return &marker{
+		node: n,
 		kind: markerText,
 		text: s,
 		st:   st,
@@ -94,8 +98,17 @@ func (l *layouter) measureString(st *css.Style, s string) float64 {
 	return w
 }
 
+// stampMarker records the list item as the source of the marker's
+// primitives from start on, so that hiding the item hides them too.
+func (l *layouter) stampMarker(m *marker, start int) {
+	for i := start; i < len(l.prims); i++ {
+		l.prims[i].from = m.node
+	}
+}
+
 // emitOutsideMarker draws an outside list marker aligned with baseline.
 func (l *layouter) emitOutsideMarker(m *marker, baseline float64) {
+	defer l.stampMarker(m, len(l.prims))
 	switch m.kind {
 	case markerShape:
 		l.emitMarkerShape(m, m.x-m.w, baseline)
@@ -108,6 +121,7 @@ func (l *layouter) emitOutsideMarker(m *marker, baseline float64) {
 
 // emitInsideMarker draws an inside shape or image marker at (x, baseline).
 func (l *layouter) emitInsideMarker(m *marker, x, baseline float64) {
+	defer l.stampMarker(m, len(l.prims))
 	switch m.kind {
 	case markerShape:
 		l.emitMarkerShape(m, x, baseline)

@@ -327,8 +327,21 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 		// rather than dropping them entirely (e.g. Wikipedia thumbnails).
 		fallback := *st
 		fallback.Display = "block"
-		if widthOverride != nil {
+		switch {
+		case widthOverride != nil:
 			fallback.Width = &css.Length{Value: *widthOverride, Unit: css.UnitPT}
+			fallback.BorderBox = false
+		case st.Width != nil:
+			// A table's width includes its padding and border.
+			fallback.BorderBox = true
+		case st.WidthKeyword == "":
+			// An auto-width table shrinks to fit its content.
+			bm := l.boxMetrics(st, cw)
+			avail := max(cw-bm.m[css.Left]-bm.m[css.Right]-bm.hExtra(), 0)
+			mn, mx := l.contentWidths(n, st, avail)
+			w := l.clampWidth(st, max(min(max(mn, min(mx, avail)), avail), 0), bm, cw)
+			fallback.Width = &css.Length{Value: w, Unit: css.UnitPT}
+			fallback.BorderBox, fallback.MinWidth, fallback.MaxWidth = false, nil, nil
 		}
 		return l.block(n, &fallback, x, y, cw)
 	}

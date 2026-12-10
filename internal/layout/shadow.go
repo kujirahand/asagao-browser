@@ -153,7 +153,10 @@ func (l *layouter) shadowPrims(n *dom.Node, st *css.Style, boxX, boxY, boxW, box
 				case rs.oy < 0:
 					p.x, p.y, p.w, p.h = boxX, boxY+rs.oy, boxW, min(-rs.oy, boxH)
 				}
-				out = append(out, p)
+				// With no offset the whole shadow lies under the box.
+				if p.w > 0 && p.h > 0 {
+					out = append(out, p)
+				}
 				continue
 			}
 			out = append(out, prim{kind: pFill,

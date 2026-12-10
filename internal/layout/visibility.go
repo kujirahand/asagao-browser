@@ -48,7 +48,12 @@ func (l *layouter) dropInvisible() {
 		if v, ok := transparent[n]; ok {
 			return v
 		}
-		v := (!n.IsText() && l.styles.Style(n).Transparent) || underTransparent(n.Parent)
+		v := false
+		if st := l.styles.Style(n); !n.IsText() && st.Transparent && !st.Animated {
+			v = true
+		} else {
+			v = underTransparent(n.Parent)
+		}
 		transparent[n] = v
 		return v
 	}
