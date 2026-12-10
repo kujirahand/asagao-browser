@@ -1662,13 +1662,51 @@ func (l *layouter) inlineWidths(segs []seg, cw float64) (mn, mx float64) {
 	return mn, mx
 }
 
+// maxContentWidthsMemo bounds layouter.cwMemo; once full, new results are
+// computed but no longer stored. 65536 entries cost a few MiB at most, and
+// the keys reference nodes and styles the layouter already keeps alive.
+const maxContentWidthsMemo = 65536
+
+// cwKey identifies one contentWidths result: the walk depends only on the
+// node, its style and the containing width (plus state that is fixed for
+// the layouter's lifetime), never on measureDepth at entry. The DOM is
+// not mutated while a layouter lives — layout only reads it, and the one
+// restructuring pass (promoteBlockInInline) runs before the layouter is
+// created — so a result stays valid for the layouter's whole lifetime.
+type cwKey struct {
+	n  *dom.Node
+	st *css.Style
+	cw float64
+}
+
+type cwVal struct{ mn, mx float64 }
+
 // contentWidths estimates the min- and max-content widths of n's content box.
+// Results are memoized per layouter (Issue #658): the same node is measured
+// again and again by scratch layouts, flex basis passes and the real pass.
 func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx float64) {
 	loadprofile.Count("layout.contentWidths")
 	l.step()
 	if l.err != nil {
 		return 0, 0
 	}
+	key := cwKey{n, st, cw}
+	if v, ok := l.cwMemo[key]; ok {
+		loadprofile.Count("layout.contentWidthsHit")
+		return v.mn, v.mx
+	}
+	mn, mx = l.contentWidthsWalk(n, st, cw)
+	// A result computed after l.err was set is a partial one: don't fix it.
+	if l.err == nil && len(l.cwMemo) < maxContentWidthsMemo {
+		if l.cwMemo == nil {
+			l.cwMemo = make(map[cwKey]cwVal)
+		}
+		l.cwMemo[key] = cwVal{mn, mx}
+	}
+	return mn, mx
+}
+
+func (l *layouter) contentWidthsWalk(n *dom.Node, st *css.Style, cw float64) (mn, mx float64) {
 	l.measureDepth++
 	defer func() { l.measureDepth-- }()
 	// A replaced element or form control sizes by its own intrinsic
