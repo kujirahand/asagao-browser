@@ -134,6 +134,9 @@ type sobekSession struct {
 	ioProto      *sobek.Object
 	roObservers  []*resizeObserver
 	roProto      *sobek.Object
+	perfEntries  []perfEntry
+	perfObservers []*perfObserver
+	perfObsProto *sobek.Object
 	signals      map[*sobek.Object]*abortSignalState
 	sigProto     *sobek.Object
 	formDatas    map[*sobek.Object]*formDataState
