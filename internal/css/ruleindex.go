@@ -40,6 +40,16 @@ type ruleIndex struct {
 }
 
 func newRuleIndex(rules []rule) *ruleIndex {
+	return newRuleIndexFreq(rules, nil)
+}
+
+// newRuleIndexFreq is newRuleIndex with the class token frequencies of
+// the document (from classFrequencies). A rightmost compound with several
+// classes is bucketed under its least frequent class, the first one on a
+// tie, so fewer elements pull it in as a candidate (Issue #739). Any one
+// class is a sound key: a matching element carries all of them. A nil
+// freq keeps the first class.
+func newRuleIndexFreq(rules []rule, freq map[string]int) *ruleIndex {
 	ix := &ruleIndex{
 		rules:   rules,
 		byID:    map[string][]int{},
@@ -65,7 +75,8 @@ func newRuleIndex(rules []rule) *ruleIndex {
 			case last.id != "":
 				ix.byID[last.id] = append(ix.byID[last.id], id)
 			case len(last.classes) > 0:
-				ix.byClass[last.classes[0]] = append(ix.byClass[last.classes[0]], id)
+				key := rarestClass(last.classes, freq)
+				ix.byClass[key] = append(ix.byClass[key], id)
 			case last.tag != "" && last.tag != "*":
 				ix.byTag[last.tag] = append(ix.byTag[last.tag], id)
 			default:
@@ -74,6 +85,74 @@ func newRuleIndex(rules []rule) *ruleIndex {
 		}
 	}
 	return ix
+}
+
+// rarestClass returns the class of classes with the lowest count in freq,
+// the earliest one on a tie; with a nil freq it is classes[0].
+func rarestClass(classes []string, freq map[string]int) string {
+	key := classes[0]
+	if freq == nil {
+		return key
+	}
+	best := freq[key]
+	for _, c := range classes[1:] {
+		if n := freq[c]; n < best {
+			key, best = c, n
+		}
+	}
+	return key
+}
+
+// hasMultiClassKey reports whether some selector of rules would be
+// bucketed by class with more than one class to choose from, i.e. whether
+// classFrequencies can change the index built from rules.
+func hasMultiClassKey(rules []rule) bool {
+	for _, r := range rules {
+		for _, sel := range r.sels {
+			if len(sel.parts) == 0 {
+				continue
+			}
+			last := sel.parts[len(sel.parts)-1]
+			if last.id == "" && len(last.classes) > 1 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// classFrequencies counts, for each class token, the elements under root
+// (shadow trees included) whose class attribute carries it. A token
+// repeated within one attribute counts once, as in match.
+func classFrequencies(root *dom.Node) map[string]int {
+	freq := map[string]int{}
+	var seen []string
+	var walk func(n *dom.Node)
+	walk = func(n *dom.Node) {
+		if cls, ok := n.Attr["class"]; ok && cls != "" {
+			seen = seen[:0]
+		tokens:
+			for _, c := range strings.Fields(cls) {
+				for _, s := range seen {
+					if s == c {
+						continue tokens
+					}
+				}
+				seen = append(seen, c)
+				freq[c]++
+			}
+		}
+		for _, ch := range n.Children {
+			walk(ch)
+		}
+		if n.ShadowRoot != nil {
+			for _, ch := range n.ShadowRoot.Children {
+				walk(ch)
+			}
+		}
+	}
+	walk(root)
+	return freq
 }
 
 // match returns the declaration blocks of rules matching n, sorted by

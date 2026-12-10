@@ -1141,8 +1141,23 @@ func hasWord(s, want string) bool {
 }
 
 // classesMatch reports whether every class in wants appears in the class
-// attribute have, in one pass over have.
+// attribute have. The tokens of have come from classTokens, so a class
+// attribute tested against many candidate selectors is split only once
+// (Issue #739); a have the cache refuses falls back to a scan.
 func classesMatch(have string, wants []string) bool {
+	if set, ok := classTokens.get(have); ok {
+		for _, want := range wants {
+			if _, hit := set[want]; !hit {
+				return false
+			}
+		}
+		return true
+	}
+	return classesMatchScan(have, wants)
+}
+
+// classesMatchScan is classesMatch without the cache, in one pass over have.
+func classesMatchScan(have string, wants []string) bool {
 	if len(wants) == 1 {
 		return hasWord(have, wants[0])
 	}
