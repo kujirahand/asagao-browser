@@ -61,8 +61,8 @@ Error codes: `-32700` (not JSON), `-32600` (missing `id` or `method`), `-32601` 
 | Method | Behavior |
 |---|---|
 | `Browser.getVersion` | `protocolVersion`, `product` (`Asagao/<version>`), `revision` (empty), `userAgent`, `jsVersion` (empty). |
-| `Target.getTargets` | `targetInfos` with the one page (`targetId` is the page id). |
-| `Target.createTarget {url}` | Navigates the **existing** tab (no new tab is ever created) and returns `{targetId}`, the page id. An empty or `about:blank` url navigates nowhere. |
+| `Target.getTargets` | `targetInfos` with the one page (`targetId` is the page id). The `targetInfo` includes `browserContextId` (the default context's id). |
+| `Target.createTarget {url}` | Navigates the **existing** tab (no new tab is ever created) and returns `{targetId}`, the page id. An empty or `about:blank` url navigates nowhere. If auto-attach is on and no page is attached to this connection yet, `Target.targetCreated` and `Target.attachedToTarget` are sent before the response. An unknown or disposed `browserContextId` is `-32000`. |
 | `Target.activateTarget {targetId}` | Succeeds for the page id; an error for any other id. |
 | `Target.closeTarget {targetId}` | A **no-op** that returns `{success: true}`: the tab is the session itself and stays usable. |
 | `Page.navigate {url}` | Loads an http(s) URL and waits for it to settle. Returns `{frameId, loaderId}`; a load failure adds `errorText` (the result is still a success, as in Chrome). A non-http(s) URL is error `-32602`. After a successful load these events are sent, in order: `Page.frameStartedLoading`, `Page.frameNavigated`, `Page.lifecycleEvent` (`init`), then, when the request carried a `sessionId` or `Runtime.enable` was seen on the connection, `Runtime.executionContextsCleared` and `Runtime.executionContextCreated` (default context), then `Page.lifecycleEvent` (`domContentLoaded`), `Page.domContentEventFired`, `Page.lifecycleEvent` (`load`), `Page.loadEventFired`, `Page.lifecycleEvent` (`networkAlmostIdle`, `networkIdle`) and `Page.frameStoppedLoading`. |
@@ -73,8 +73,8 @@ Error codes: `-32700` (not JSON), `-32600` (missing `id` or `method`), `-32601` 
 | `Page.addScriptToEvaluateOnNewDocument` | Returns `{identifier: "asagao-1"}` but does **not** run the script. |
 | `Page.setLifecycleEventsEnabled`, `Page.setBypassCSP`, `Page.removeScriptToEvaluateOnNewDocument`, `Emulation.setDeviceMetricsOverride`, `Emulation.setTouchEmulationEnabled`, `Emulation.setEmulatedMedia`, `Emulation.setFocusEmulationEnabled`, `Emulation.setVisibleSize`, `Network.setCacheDisabled`, `Network.setBypassServiceWorker`, `Security.setIgnoreCertificateErrors`, `Target.setRemoteLocations`, `Browser.setDownloadBehavior`, `Log.clear`, `Runtime.discardConsoleEntries`, `Runtime.runIfWaitingForDebugger` | Stubs: `{}`, nothing changes. Clients send them while setting a page up. Lifecycle events are always sent, whatever `Page.setLifecycleEventsEnabled` says. |
 | `Browser.close` | `{}`. The server is **not** shut down. |
-| `Target.getBrowserContexts` | `{browserContextIds: []}`. |
-| `Target.createBrowserContext`, `Target.disposeBrowserContext` | A random `{browserContextId}`; `{}` (any id). No separate context is created. |
+| `Target.getBrowserContexts` | The ids of the contexts made by `Target.createBrowserContext`. The default context is not included. |
+| `Target.createBrowserContext`, `Target.disposeBrowserContext` | A random `{browserContextId}` that is remembered and listed by `Target.getBrowserContexts`; dispose removes it from the list (`{}`). No state is separated per context: there is still one tab. |
 | `Target.getTargetInfo {targetId}` | `{targetInfo}` of the page; an unknown `targetId` is `-32000`. |
 | `Target.setDiscoverTargets {discover}` | `{}`; with `discover: true`, `Target.targetCreated` for the page follows. |
 | `Target.attachToTarget {targetId, flatten}` | With `flatten: true`: `{sessionId}`, then `Target.attachedToTarget`. An unknown `targetId` is `-32000`. |
@@ -82,8 +82,8 @@ Error codes: `-32700` (not JSON), `-32600` (missing `id` or `method`), `-32601` 
 | `Target.setAutoAttach {autoAttach, flatten}` | `{}`; with `autoAttach` and `flatten` on a browser-level request, the page is attached once (`Target.attachedToTarget`). On a session it attaches nothing, because there are no child targets. |
 | `Runtime.enable` | `{}`, then `Runtime.executionContextCreated` for the default context (`id` 1, `auxData.isDefault: true`). |
 | `Page.captureScreenshot {format}` | `{data}`: a base64 PNG. `format` must be `png` (or absent); `jpeg` / `webp` give `-32602`. Other parameters (`clip`, `quality`, ...) are ignored. |
-| `Runtime.evaluate {expression}` | See below. `contextId` and other parameters are ignored: there is one script environment. |
-| `Runtime.callFunctionOn {functionDeclaration}` | Runs the function in the page, applied to `undefined` with the given arguments (JSON `value`s and the common `unserializableValue`s). `executionContextId` is ignored. An `objectId` (as the target or as an argument) is error `-32000`: this server never issues object ids. Exceptions come back as `exceptionDetails`, like `Runtime.evaluate`. |
+| `Runtime.evaluate {expression}` | See below. `contextId` is ignored: there is one script environment. |
+| `Runtime.callFunctionOn {functionDeclaration}` | Runs the function in the page with the given arguments (JSON `value`s and the common `unserializableValue`s). `this` and the arguments can also be given as an `objectId`, which resolves to the real object held in the page. `executionContextId` is ignored. With `awaitPromise` true, a thenable result is awaited (up to 30 seconds). Exceptions come back as `exceptionDetails`, like `Runtime.evaluate`. |
 | `DOM.getDocument` | The whole tree under a `#document` node, as CDP Nodes (`nodeId`, `parentId`, `backendNodeId`, `nodeType`, `nodeName`, `localName`, `nodeValue`, `childNodeCount`, `children`, `attributes` as a flat name/value array sorted by name). `depth` and `pierce` are ignored. |
 | `DOM.querySelector {nodeId, selector}` | `{nodeId}` of the first descendant matching the CSS selector, or `0`. The `#document` node searches the whole tree; an element never matches itself. |
 | `DOM.querySelectorAll {nodeId, selector}` | `{nodeIds}`, in document order. |
@@ -94,9 +94,9 @@ Every other method is error `-32601`.
 
 ### `Runtime.evaluate`
 
-The expression runs in the page through the driver's script API, as `return (<expression>)`. If that does not parse (a statement like `var a = 1`, or `throw ...`), the source is run as written instead, and its result is `undefined`. The retry only happens after a syntax error, which fails before anything runs, so nothing is executed twice.
+The expression runs in the page as an `eval`, and its completion value is the result. Statements work too (`var a = 1`, `throw ...`); the completion value of the statement list is returned.
 
-The result is a RemoteObject: `{type: "number" | "string" | "boolean" | "object" | "undefined", value, ...}`. The `value` is always included, whatever `returnByValue` says, and there are no `objectId`s. The page API cannot tell `null` from `undefined`, so `null` is reported as `undefined`. An element result is `{type: "object", subtype: "node"}` without a value. `awaitPromise` and other parameters are ignored.
+The result is a RemoteObject: `{type: "number" | "string" | "boolean" | "object" | "undefined", value, ...}`. Primitives always come back as a `value`. An object result carries an `objectId`: the real object stays in the page and can be referred to as the `this` or an argument of `Runtime.callFunctionOn`, or released with `Runtime.releaseObject`. When the document changes, its `objectId`s become invalid, and using one gives `-32000`. If `returnByValue` is true, a plain object comes back as a JSON snapshot in `value` and no `objectId` is issued; an object that cannot be turned into JSON gets an `objectId`. If `returnByValue` is false, an `objectId` is always issued. `null` is told apart from `undefined` and is reported as `{type: "object", subtype: "null"}`. An element result is `{type: "object", subtype: "node"}` with an `objectId`. With `awaitPromise` true, a thenable result is awaited (up to 30 seconds), and a rejection becomes `exceptionDetails`. Other parameters are ignored.
 
 An exception is a normal response: `result` is an `error` object and `exceptionDetails` has `text: "Uncaught"` and the message in `exception.description`.
 
@@ -128,14 +128,25 @@ await page.goto('http://example.com/');
 console.log(await page.title());
 ```
 
-`puppeteer.connect({browserURL})` does **not** work: Puppeteer fetches `/json/version` from the bare origin without the token and gets a 401 (measured with puppeteer-core 23.11.1). Playwright's `connectOverCDP` has been tried and does not work yet (it fails inside Playwright while creating a page); it is tracked as a follow-up in Issue #683.
+`puppeteer.connect({browserURL})` does **not** work: Puppeteer fetches `/json/version` from the bare origin without the token and gets a 401 (measured with puppeteer-core 23.11.1).
+
+With Playwright (verified with playwright-core 1.65), pass `connectOverCDP` a base URL that includes the token as a `/cdp/<token>` prefix:
+
+```js
+const browser = await chromium.connectOverCDP(`http://127.0.0.1:9222/cdp/${token}`);
+const context = browser.contexts()[0];
+const page = context.pages()[0] ?? (await context.newPage());
+await page.goto('http://example.com/');
+console.log(await page.title());
+```
+
+Playwright fetches `/json/version` from this URL and connects to the `webSocketDebuggerUrl` it returns. `browser.newPage()` also works, but there is only one tab, so it returns that same tab.
 
 ## Not supported
 
 - **Several targets / tabs**: there is one page target and one tab; `Target.createTarget` navigates it, `Target.closeTarget` does nothing, and browser contexts are not separate. Legacy (non-flatten) sessions and `Target.sendMessageToTarget` are missing. `/json/new`, `/json/close` and `/json/activate` are missing.
 - **Domains**: `Network` and `Input` beyond the stubs above (no request events, no input dispatch), `Fetch`, `Console`, `Log` entries, `Page.printToPDF`, `Page.setLifecycleEventsEnabled` gating, scripts registered with `Page.addScriptToEvaluateOnNewDocument` (never run), and DOM events (`DOM.documentUpdated`, ...). Other `*.enable` calls only answer success.
-- **Playwright**: `connectOverCDP` does not work yet (measured with playwright-core: it fails inside Playwright while creating a page). Follow-up: Issue #683.
-- **`Runtime`**: object handles (`objectId`, `Runtime.getProperties`, and the `objectId` form of `Runtime.callFunctionOn`), `awaitPromise`, `Runtime.consoleAPICalled` and exception events.
+- **`Runtime`**: `Runtime.getProperties`, `Runtime.queryObjects`, `Runtime.consoleAPICalled` and exception events are not supported.
 - **`DOM`**: node mutation and `DOM.describeNode`, `DOM.resolveNode`, shadow DOM and iframe content documents.
 - **Event broadcast**: events such as `Page.frameNavigated` go only to the connection whose command caused them, not to every connected client.
 - Other screenshot formats and options, `file:` and `data:` navigation, `about:blank` navigation, and the DevTools front end (`devtoolsFrontendUrl` is empty).
