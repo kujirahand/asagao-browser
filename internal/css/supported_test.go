@@ -56,6 +56,8 @@ func TestSupportedSamples(t *testing.T) {
 			sample = "inset(50%)"
 		case prop == "visibility":
 			sample = "hidden"
+		case strings.HasPrefix(prop, "overflow"):
+			sample = "hidden"
 		case prop == "opacity":
 			sample = "0"
 		case prop == "box-sizing":
@@ -160,5 +162,22 @@ func TestSupportedSamples(t *testing.T) {
 	parseSheetW("p { color: red; margin: 1em; display: block }", w)
 	if got := w.Sorted(); len(got) > 0 {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func TestOverflowNotWarned(t *testing.T) {
+	for _, d := range []decl{{prop: "overflow", val: "hidden"}, {prop: "overflow", val: "hidden auto"}, {prop: "overflow-x", val: "auto"}, {prop: "overflow-y", val: "scroll"}} {
+		w := &warn.Collector{}
+		checkDecl(d, w)
+		if got := w.Sorted(); len(got) != 0 {
+			t.Errorf("%s: %s warned: %v", d.prop, d.val, got)
+		}
+	}
+	for _, d := range []decl{{prop: "overflow", val: "bogus"}, {prop: "overflow", val: "hidden auto scroll"}, {prop: "overflow-x", val: "bogus"}, {prop: "overflow-y", val: "bogus"}} {
+		w := &warn.Collector{}
+		checkDecl(d, w)
+		if len(w.Sorted()) != 1 {
+			t.Errorf("%s: %s not warned", d.prop, d.val)
+		}
 	}
 }
