@@ -34,7 +34,7 @@ go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@lates
 ```sh
 git clone https://github.com/kujirahand/asagao-browser.git
 cd asagao-browser
-just build   # フルビルドが bin/asagao（Windows では bin/asagao.exe） にできます
+just build   # bin/asagao と bin/gao（Windows では .exe 付き）ができます
 ```
 
 ソースビルドは `PATH` に入らないので、ソースからビルドした場合は、このチュートリアル後半の `asagao` を `./bin/asagao`（Windows では `./bin/asagao.exe`）と読み替えてください。どちらの場合も、入ったかどうか確認しましょう:

@@ -30,7 +30,9 @@ without it (for example, `go build ./cmd/asagao` in a plain checkout) still
 supports `render` and `lint`, while `asagao browser` reports that browser
 mode is not included in the build.
 
-`just build` also builds it. JavaScript execution requires the `asagao_js`
+`just build` builds both `bin/asagao` and `bin/gao` (with JavaScript and
+WebSocket enabled); `just build-asagao` and `just build-gao` build each
+one individually. JavaScript execution requires the `asagao_js`
 tag. Without it, the command still works but renders the HTML as it is
 (`JS: disabled` is printed to stderr, or `JS: enabled` when enabled).
 With `-nojs`, even a build with JavaScript skips scripts and the wait for

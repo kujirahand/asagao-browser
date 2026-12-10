@@ -1,5 +1,7 @@
 # asagao タスクランナー（https://github.com/casey/just）
 
+exe := if os_family() == "windows" { ".exe" } else { "" }
+
 # 引数なしでレシピ一覧を表示
 default:
     @just --list
@@ -28,11 +30,19 @@ test-quarantine:
 frozen-diff target outdir='':
     sh scripts/layout-diff/frozen_diff.sh "{{target}}" "{{outdir}}"
 
-# アサガオブラウザ本体を全部入り（JavaScript・WebSocket 有効）でビルド
-build:
+# asagao（ブラウザ版）と gao（コマンドライン専用版）の両方をビルド
+build: build-asagao build-gao
+
+# アサガオブラウザ本体（asagao コマンド）を全部入り（JavaScript・WebSocket 有効）でビルド
+build-asagao:
     mkdir -p bin
-    # asagao コマンド（browser / render / lint を 1 本に統合）
-    go build -tags 'novulkan browser asagao_js asagao_websocket' -o bin/ ./cmd/asagao
+    # asagao コマンド（browser / render / lint 等を 1 本に統合）
+    go build -tags 'novulkan browser asagao_js asagao_websocket' -o bin/asagao{{exe}} ./cmd/asagao
+
+# コマンドライン専用版（gao コマンド、browser タグなし、JavaScript・WebSocket 有効）をビルド
+build-gao:
+    mkdir -p bin
+    go build -tags 'asagao_js asagao_websocket' -o bin/gao{{exe}} ./cmd/asagao
 
 # WebSocket 有効ビルドの従来のタスク名
 build_websocket: build
@@ -138,8 +148,8 @@ make: fonts build
     echo "ok."
 
 # 実行
-run: build
-    bin/asagao browser
+run: build-asagao
+    bin/asagao{{exe}} browser
 
 # 生成物 out/ と dist/ を削除
 clean:
