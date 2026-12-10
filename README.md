@@ -1,12 +1,42 @@
 ![asagao-browser](docs/logo-800.png)
 
-# asagao-browser - A mini browser written in Go
+# Asagao — a mini browser built entirely in Go, under 20 MB
 
 [日本語 README](README-ja.md)
 
-`asagao` is a mini browser written in Go. It comes as two commands: **`asagao`**, a browser you use on screen, and **`gao`**, a headless build for AI agents and scripts.
+**A browser engine in pure Go — no Chromium, no WebView. Browse,
+screenshot, export to PDF and scrape pages from a single binary under
+20 MB (gzipped).**
 
-It is pure Go and uses neither Chromium nor WebView. Its JavaScript engine is [sobek](https://github.com/grafana/sobek). Note that asagao does not support all HTML, CSS and JavaScript.
+`asagao` renders HTML, Markdown and SVG with its own rendering engine.
+It comes as two commands: **`asagao`**, a browser you use on screen, and
+**`gao`**, a headless build for AI agents and scripts.
+JavaScript runs on [sobek](https://github.com/grafana/sobek), a pure-Go
+JS engine — the engine itself is not written by this project. The
+download is under 20 MB gzipped; a Chromium download is over 170 MB.
+
+![asagao opening a page](docs/screenshot-wikipedia-ja.png)
+
+## Quick start
+
+```sh
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.sh | sh
+
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.ps1 | iex
+
+# If Go is installed (command line only)
+go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@latest
+
+# Open a page in the app
+asagao browser https://example.com
+
+# Or render to PNG without opening a window
+asagao render https://example.com -o out.png
+```
+
+See [Installation](#installation) below for the full install options.
 
 ## asagao and gao
 
@@ -14,6 +44,24 @@ It is pure Go and uses neither Chromium nor WebView. Its JavaScript engine is [s
 |---|---|---|
 | `asagao` | People, on screen | The GUI browser. It also includes the headless subcommands |
 | `gao` | AI agents, scripts, servers and CI | Headless only: no window and no GUI libraries needed (`render` / `query` / `lint` / `run` / `serve` / `cdp`) |
+
+## What you can do with it
+
+- **Browse** — tabs, bookmarks and history in the app version, on
+macOS, Linux and Windows.
+- **Export pages** — `asagao render` turns a page into PNG, PDF, SVG,
+text, DOM, JSON, Markdown or `structured` data, after JavaScript has run.
+- **Scrape and automate** — `asagao query` extracts elements by CSS
+selector, with coordinates. A WebDriver server (`gao serve`; `gao` is
+the command-line-only build) and a subset of CDP let basic Puppeteer /
+Playwright scripts drive it, so scripts and AI agents can see how a
+page actually looks. See the docs for what is supported.
+- **Check compatibility** — `asagao lint` tells you not just whether
+the syntax is valid, but whether a page will display correctly *in
+asagao*.
+- **Japanese pages just work** — if no suitable Japanese font is
+installed, the browser build can download a fallback font
+automatically (network required), so Japanese pages display correctly.
 
 ## gao: turn HTML, Markdown and SVG into something to read or see
 
@@ -45,12 +93,27 @@ gao lint page.html                                      # check for things that 
 - **Chrome DevTools Protocol (CDP)**: run `gao cdp` and [drive it from a CDP client](docs/cdp.md) (page navigation, JavaScript evaluation, DOM queries and screenshots).
 - **Scripts**: `gao run script.js` drives it from JavaScript with a [Selenium-like API](docs/driver.md). Node.js is not needed.
 
-## Light weight
+## By the numbers
 
-- The `gao` release archive is about 10 MB.
-- Recent layout speed-ups took rendering a GitHub repository page (saved as static HTML) from 9.9 s to 1.2 s.
+- The `gao` release archive is about **10 MB** (the GUI browser archive is under **20 MB** gzipped).
+- [html5lib-tests](https://github.com/html5lib/html5lib-tests):
+**94.5%** of tree-construction tests and **86.1%** of tokenizer tests
+pass.
+- Layout time for a frozen GitHub page dropped from **29.5 s to
+0.20 s** ([#658](https://github.com/kujirahand/asagao-browser/issues/658),
+[#676](https://github.com/kujirahand/asagao-browser/pull/676)) —
+layout only, not the whole page load, and the rendered output did
+not change. Overall rendering of a saved GitHub repository page dropped
+from **9.9 s to 1.2 s**.
 
 See the [benchmark](docs/benchmark.md) for the conditions and the comparison with Chrome.
+
+## What it cannot do (yet)
+
+Not every site renders correctly. Pages that depend on heavy JavaScript,
+or sites with strict server-side bot checks, may not display. The full
+list is in [docs/unsupported.md](docs/unsupported.md). Closing that gap
+is what this project is about.
 
 ## Installation
 

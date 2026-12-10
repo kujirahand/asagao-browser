@@ -1,12 +1,42 @@
 ![asagao-browser](docs/logo-800.png)
 
-# asagao-browser - Go言語で書かれたミニブラウザ
+# アサガオ — Goだけで実装した配布20MB以下のミニブラウザ
 
 [English README](README.md)
 
-`asagao`は、Go言語で書かれたミニブラウザです。画面で使うブラウザ **`asagao`** と、AI エージェントやスクリプトから使うヘッドレス版 **`gao`** の2つのコマンドがあります。
+**Chromium も WebView も使わない、Pure Go のブラウザエンジン。閲覧・
+スクリーンショット・PDF 出力・スクレイピングが、gzip で 20MB以下の
+ひとつのバイナリでできます。**
 
-pure Goだから、Chromium も WebView も使いません。JSエンジンには[sobek](https://github.com/grafana/sobek)を採用しています。ただし、asagaoがすべてのHTML/CSS/JSをサポートしているわけではありません。
+`asagao` は独自の描画エンジンで HTML・Markdown・SVG を表示します。
+画面で使うブラウザ **`asagao`** と、AI エージェントやスクリプトから使う
+ヘッドレス版 **`gao`** の 2 つのコマンドがあります。
+JavaScript は Pure Go 製の JSエンジン [sobek](https://github.com/grafana/sobek)
+で動きます（sobek 自体は本プロジェクトの自作ではありません）。配布
+サイズは gzip で 20MB以下、Chromium のダウンロードは 170MB以上です。
+
+![asagao でページを開いたところ](docs/screenshot-wikipedia-ja.png)
+
+## クイックスタート
+
+```sh
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.sh | sh
+
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.ps1 | iex
+
+# Go言語がインストールしてあるなら(但しコマンドラインのみ)
+go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@latest
+
+# アプリでページを開く
+asagao browser https://example.com
+
+# ウィンドウを開かずに PNG に書き出す
+asagao render https://example.com -o out.png
+```
+
+インストール方法の詳細は、下の「インストールの方法」をご覧ください。
 
 ## asagao と gao
 
@@ -14,6 +44,25 @@ pure Goだから、Chromium も WebView も使いません。JSエンジンに�
 |---|---|---|
 | `asagao` | 人が画面で使う | GUI ブラウザ。ヘッドレスのサブコマンドも含みます |
 | `gao` | AI エージェント・スクリプト・サーバー・CI で使う | ヘッドレス専用。ウィンドウを開かず、GUI ライブラリも不要です（`render` / `query` / `lint` / `run` / `serve` / `cdp`） |
+
+## 何に使えるか
+
+- **ブラウザとして** — アプリ版にはタブ・ブックマーク・履歴つき。
+macOS / Linux / Windows で動きます。
+- **ページの書き出しに** — `asagao render` は JS 実行後のページを
+PNG / PDF / SVG / テキスト / DOM / JSON / Markdown / `structured`
+で書き出せます。
+- **スクレイピングと自動化に** — `asagao query` は CSSセレクタで要素
+を座標つきで抽出。WebDriver サーバー（`gao serve`、`gao` は
+コマンドライン専用ビルドの名前）と CDP の主要な一部に対応し、
+基本的な Puppeteer / Playwright スクリプトから操作できます
+（対応範囲はドキュメント参照）。スクリプトや AIエージェントから
+「ページが実際にどう見えるか」を確認できます。
+- **互換チェックに** — `asagao lint` は、文法が正しいかだけでなく、
+asagao で正しく表示できるかも判定します。
+- **日本語ページもそのまま** — 適切な日本語フォントが無い環境では、
+ブラウザ版がフォールバック用フォントを自動でダウンロードできます
+（ネット接続が必要）。日本語ページも文字化けせずに表示できます。
 
 ## gao: HTML/Markdown/SVG を、読める形・見える形に変換
 
@@ -45,12 +94,26 @@ gao lint page.html                                      # 正しく表示でき�
 - **Chrome DevTools Protocol (CDP)**: `gao cdp` を起動すると、[CDP クライアントから操作](docs/cdp-ja.md)できます（ページ遷移・JavaScript 評価・DOM 検索・スクリーンショット）。
 - **スクリプト**: `gao run script.js` で、[Selenium 風の API](docs/driver-ja.md) を持つ JavaScript から操作できます。Node.js は不要です。
 
-## 軽さ
+## 数字で見る asagao
 
-- 配布アーカイブは `gao` が約 10MB です。
-- 最近のレイアウト高速化で、GitHub のリポジトリページ（保存した静的 HTML）の描画は 9.9 秒から 1.2 秒になりました。
+- 配布アーカイブは `gao` が約 **10MB** です（GUI ブラウザ版は gzip で **20MB 以下**）。
+- [html5lib-tests](https://github.com/html5lib/html5lib-tests)：
+ツリー構築テストの **94.5%**、トークナイザテストの **86.1%** に合格。
+- 凍結した GitHub ページのレイアウト処理時間が **29.5秒→0.20秒** に
+短縮（[#658](https://github.com/kujirahand/asagao-browser/issues/658) /
+[#676](https://github.com/kujirahand/asagao-browser/pull/676)）。
+ページ全体の読み込み時間ではなくレイアウト処理だけの数字で、
+描画結果は変わっていません。保存した GitHub リポジトリページ全体の描画も
+**9.9秒→1.2秒** になりました。
 
 測定条件と Chrome との比較は [ベンチマーク](docs/benchmark-ja.md) を参照してください。
+
+## できないこと（今のところ）
+
+すべてのサイトが表示できるわけではありません。重い JavaScript に
+依存するページや、サーバー側のボット対策が厳しいサイトは正しく表示
+できないことがあります。詳しくは [docs/unsupported-ja.md](docs/unsupported-ja.md)
+をご覧ください。この差を埋めていくことが、このプロジェクトの目標です。
 
 ## インストールの方法
 
