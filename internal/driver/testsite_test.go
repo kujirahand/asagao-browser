@@ -215,9 +215,12 @@ document.getElementById('rb').addEventListener('click', function (ev) { ev.preve
 	mux.HandleFunc("/busy.html", func(w http.ResponseWriter, r *http.Request) {
 		// Scripts never go quiet: the settle wait can only time out.
 		fmt.Fprint(w, page("Busy", `
-<p>busy</p>
+<p id="tick">busy</p>
 <script>
-setInterval(function () {}, 50);
+// The document keeps changing, so the page never settles (Issue #757:
+// a timer that changes nothing no longer counts as busy).
+var n = 0;
+setInterval(function () { document.getElementById('tick').textContent = 'busy ' + (++n); }, 50);
 </script>`))
 	})
 	mux.HandleFunc("/enter.html", func(w http.ResponseWriter, r *http.Request) {
