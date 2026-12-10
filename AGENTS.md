@@ -85,6 +85,7 @@
 | `internal/datauri/` | `data:` URI のデコード（base64／パーセントエンコード）。`layout` と `render` が画像ソースとして使う |
 | `internal/pagesetup/` | ページサイズ・余白の解決とヘッダー／フッター帯の描画（`html2pdf.Options` のページ設定ロジック） |
 | `internal/mdhtml/` | Markdown からレンダリング用 HTML 文書への変換（`<pre>` の空白保持やタスクリスト変換を含む） |
+| `internal/htmlmd/` | HTML 文書（DOM）から GitHub Flavored Markdown への変換（Issue #649、`internal/mdhtml` の逆方向。変換は決定的で、class や id による本文推測はしない） |
 | `internal/pagemeta/` | DOM から構造化メタデータ（title・meta・Open Graph・Twitter・links・JSON-LD）を固定スキーマの `Meta` として抽出する（Issue #649）。ツリーだけを読み、レイアウトも通信もしない。JSON-LD は `ScriptsInTree` で doc.Scripts かツリーかを切り替える。`asagao render -format structured` が使う |
 | `internal/render/` | レイアウト結果を `internal/pdf` 経由で描画する |
 | `internal/pdf/` | PDF の書き出し。オブジェクト、コンテンツストリーム、フォント（Type3 サブセット埋め込み）・画像の埋め込み |
