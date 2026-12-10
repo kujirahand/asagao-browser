@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"gioui.org/app"
+	"gioui.org/font"
 	"gioui.org/io/clipboard"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
@@ -21,6 +22,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
+	"golang.org/x/image/math/fixed"
 )
 
 const (
@@ -295,32 +297,77 @@ func (c *consoleState) menuAction(gtx layout.Context, st *browserState, w *app.W
 	}
 }
 
-// layoutMenu draws the menu panel right-aligned under the header: a
-// horizontal flex pushes a column of buttons to the right edge, and the
-// buttons stretch only to the column's width (the widest label).
-func (c *consoleState) layoutMenu(gtx layout.Context) layout.Dimensions {
-	if !c.menuOpen {
-		return layout.Dimensions{}
+// widestMenuWidth returns the uniform width for the menu items: the
+// widest label plus horizontal padding on both sides, at least floor.
+func widestMenuWidth(textWidths []int, padding, floor int) int {
+	w := floor
+	for _, tw := range textWidths {
+		if tw+2*padding > w {
+			w = tw + 2*padding
+		}
 	}
-	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			// A flexed child must report the size it was allocated
-			// (Min == Max here), not zero, or the flex collapses.
-			return layout.Dimensions{Size: gtx.Constraints.Min}
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(material.Button(c.theme, &c.lintHTML, uiText.LintHTML).Layout),
-				layout.Rigid(material.Button(c.theme, &c.lintCSS, uiText.LintCSS).Layout),
-				layout.Rigid(material.Button(c.theme, &c.pageInfo, uiText.PageInfo).Layout),
-				layout.Rigid(material.Button(c.theme, &c.filterAllBtn, uiText.FilterAll).Layout),
-				layout.Rigid(material.Button(c.theme, &c.filterErrBtn, uiText.FilterErrors).Layout),
-				layout.Rigid(material.Button(c.theme, &c.filterWarnBtn, uiText.FilterWarnings).Layout),
-				layout.Rigid(material.Button(c.theme, &c.copyLogBtn, uiText.CopyLog).Layout),
-				layout.Rigid(material.Button(c.theme, &c.saveLogBtn, uiText.SaveLog).Layout),
-				layout.Rigid(material.Button(c.theme, &c.clearLog, uiText.ClearLog).Layout),
-			)
-		}),
+	return w
+}
+
+// menuWidth measures the menu labels with the theme shaper and returns
+// the width every menu item is drawn at, so the column lines up instead
+// of each button hugging its own label (Issue #708).
+func (c *consoleState) menuWidth(gtx layout.Context) int {
+	labels := []string{
+		uiText.LintHTML, uiText.LintCSS, uiText.PageInfo,
+		uiText.FilterAll, uiText.FilterErrors, uiText.FilterWarnings,
+		uiText.CopyLog, uiText.SaveLog, uiText.ClearLog,
+	}
+	widths := make([]int, len(labels))
+	if sh := c.theme.Shaper; sh != nil {
+		// material.Button renders its label at TextSize*14/16.
+		size := c.theme.TextSize * 14.0 / 16.0
+		for i, s := range labels {
+			sh.LayoutString(text.Parameters{
+				Font:     font.Font{Typeface: c.theme.Face},
+				PxPerEm:  fixed.I(gtx.Sp(size)),
+				MaxWidth: 1 << 20,
+			}, s)
+			var adv fixed.Int26_6
+			for {
+				g, ok := sh.NextGlyph()
+				if !ok {
+					break
+				}
+				adv += g.Advance
+			}
+			widths[i] = int((adv + 63) / 64)
+		}
+	}
+	return widestMenuWidth(widths, gtx.Dp(unit.Dp(20)), gtx.Dp(unit.Dp(170)))
+}
+
+// layoutMenu draws the menu panel: a column of buttons all forced to
+// the same width. It is laid out as an overlay (see layout), so opening
+// it does not push the console output down (Issue #708).
+func (c *consoleState) layoutMenu(gtx layout.Context) layout.Dimensions {
+	w := c.menuWidth(gtx)
+	if max := gtx.Constraints.Max.X; max > 0 && w > max {
+		// A window narrower than the menu: never force a width the
+		// constraints cannot hold (Min.X must not exceed Max.X).
+		w = max
+	}
+	item := func(btn *widget.Clickable, label string) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
+			return material.Button(c.theme, btn, label).Layout(gtx)
+		})
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		item(&c.lintHTML, uiText.LintHTML),
+		item(&c.lintCSS, uiText.LintCSS),
+		item(&c.pageInfo, uiText.PageInfo),
+		item(&c.filterAllBtn, uiText.FilterAll),
+		item(&c.filterErrBtn, uiText.FilterErrors),
+		item(&c.filterWarnBtn, uiText.FilterWarnings),
+		item(&c.copyLogBtn, uiText.CopyLog),
+		item(&c.saveLogBtn, uiText.SaveLog),
+		item(&c.clearLog, uiText.ClearLog),
 	)
 }
 
@@ -385,47 +432,59 @@ func (c *consoleState) layout(gtx layout.Context, sh *text.Shaper, st *browserSt
 	if modal {
 		body.Source = input.Source{}
 	}
-	layout.UniformInset(unit.Dp(16)).Layout(body, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min = image.Point{}
-				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+	layout.Stack{Alignment: layout.NE}.Layout(body,
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			return layout.UniformInset(unit.Dp(16)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						gtx.Constraints.Min = image.Point{}
 						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(material.H6(c.theme, uiText.Console).Layout),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								if logs := st.page.consoleLogs; logs != nil {
-									if errs, warns := logs.counts(); errs+warns > 0 {
-										return material.Body1(c.theme, fmt.Sprintf(uiText.ConsoleCounts, errs, warns)).Layout(gtx)
-									}
-								}
-								return layout.Dimensions{}
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+									layout.Rigid(material.H6(c.theme, uiText.Console).Layout),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										if logs := st.page.consoleLogs; logs != nil {
+											if errs, warns := logs.counts(); errs+warns > 0 {
+												return material.Body1(c.theme, fmt.Sprintf(uiText.ConsoleCounts, errs, warns)).Layout(gtx)
+											}
+										}
+										return layout.Dimensions{}
+									}),
+								)
 							}),
+							layout.Rigid(material.Button(c.theme, &c.menu, "≡").Layout),
+							layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+							layout.Rigid(material.Button(c.theme, &c.close, uiText.Close).Layout),
 						)
 					}),
-					layout.Rigid(material.Button(c.theme, &c.menu, "≡").Layout),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
-					layout.Rigid(material.Button(c.theme, &c.close, uiText.Close).Layout),
+					layout.Rigid(layout.Spacer{Height: unit.Dp(12)}.Layout),
+					layout.Flexed(1, material.Editor(c.theme, &c.output, "").Layout),
+					layout.Rigid(layout.Spacer{Height: unit.Dp(12)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						switch {
+						case !st.page.jsEnabled:
+							return material.Body1(c.theme, uiText.ConsoleDisabled).Layout(gtx)
+						case c.pending != nil || st.loading:
+							return material.Body1(c.theme, uiText.ConsoleBusy).Layout(gtx)
+						}
+						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+							layout.Flexed(1, material.Editor(c.theme, &c.input, uiText.ConsoleInput).Layout),
+							layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
+							layout.Rigid(material.Button(c.theme, &c.run, uiText.Run).Layout),
+						)
+					}),
 				)
-			}),
-			layout.Rigid(c.layoutMenu),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(12)}.Layout),
-			layout.Flexed(1, material.Editor(c.theme, &c.output, "").Layout),
-			layout.Rigid(layout.Spacer{Height: unit.Dp(12)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				switch {
-				case !st.page.jsEnabled:
-					return material.Body1(c.theme, uiText.ConsoleDisabled).Layout(gtx)
-				case c.pending != nil || st.loading:
-					return material.Body1(c.theme, uiText.ConsoleBusy).Layout(gtx)
-				}
-				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, material.Editor(c.theme, &c.input, uiText.ConsoleInput).Layout),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(12)}.Layout),
-					layout.Rigid(material.Button(c.theme, &c.run, uiText.Run).Layout),
-				)
-			}),
-		)
-	})
+			})
+		}),
+		// The menu overlays the console from the top right, below the
+		// header, instead of taking part in the vertical layout
+		// (Issue #708).
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			if !c.menuOpen {
+				return layout.Dimensions{}
+			}
+			return layout.Inset{Top: unit.Dp(64), Right: unit.Dp(16)}.Layout(gtx, c.layoutMenu)
+		}),
+	)
 	st.clipboard.layout(gtx, gtx.Constraints.Max, sh, st.page.clipboardOrigin())
 }
