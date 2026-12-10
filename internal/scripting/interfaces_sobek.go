@@ -73,6 +73,78 @@ var tagInterfaces = map[string]string{
 	"optgroup": "HTMLOptGroupElement", "output": "HTMLOutputElement",
 	"progress": "HTMLProgressElement", "slot": "HTMLSlotElement",
 	"time": "HTMLTimeElement", "track": "HTMLTrackElement",
+	// SVG elements (Issue #702): tag names are the HTML parser's
+	// adjusted names, camelCase included. dom.Node carries no
+	// namespace, so interfaces are chosen by tag name alone — the
+	// limitation the HTML interfaces have always had — and tags that
+	// collide with HTML elements (a, title, script, style, font,
+	// image) stay with their HTML interfaces even inside <svg>.
+	// Without a global SVGElement, Vue's mount helper
+	// (`el instanceof SVGElement`) throws a ReferenceError, and
+	// MediaWiki's search app wipes the search box and never renders.
+	"svg": "SVGElement", "path": "SVGElement",
+	"circle": "SVGElement", "ellipse": "SVGElement",
+	"line": "SVGElement", "polygon": "SVGElement",
+	"polyline": "SVGElement", "rect": "SVGElement",
+	"g": "SVGElement", "defs": "SVGElement",
+	"use": "SVGElement", "symbol": "SVGElement",
+	"tspan": "SVGElement", "clipPath": "SVGElement",
+	"mask": "SVGElement", "linearGradient": "SVGElement",
+	"radialGradient": "SVGElement", "stop": "SVGElement",
+	"filter": "SVGElement", "foreignObject": "SVGElement",
+	"desc": "SVGElement", "switch": "SVGElement",
+	"view": "SVGElement", "text": "SVGElement",
+	"textPath": "SVGElement", "pattern": "SVGElement",
+	"marker": "SVGElement", "animate": "SVGElement",
+	"animateMotion": "SVGElement", "animateTransform": "SVGElement",
+	"mpath": "SVGElement", "set": "SVGElement",
+	"metadata": "SVGElement", "feBlend": "SVGElement",
+	"feColorMatrix": "SVGElement", "feComponentTransfer": "SVGElement",
+	"feComposite": "SVGElement", "feConvolveMatrix": "SVGElement",
+	"feDiffuseLighting": "SVGElement", "feDisplacementMap": "SVGElement",
+	"feDistantLight": "SVGElement", "feDropShadow": "SVGElement",
+	"feFlood": "SVGElement", "feFuncA": "SVGElement",
+	"feFuncB": "SVGElement", "feFuncG": "SVGElement",
+	"feFuncR": "SVGElement", "feGaussianBlur": "SVGElement",
+	"feImage": "SVGElement", "feMerge": "SVGElement",
+	"feMergeNode": "SVGElement", "feMorphology": "SVGElement",
+	"feOffset": "SVGElement", "fePointLight": "SVGElement",
+	"feSpecularLighting": "SVGElement", "feSpotLight": "SVGElement",
+	"feTile": "SVGElement", "feTurbulence": "SVGElement",
+	"altGlyph": "SVGElement", "altGlyphDef": "SVGElement",
+	"altGlyphItem": "SVGElement", "glyphRef": "SVGElement",
+	"missing-glyph": "SVGElement", "glyph": "SVGElement",
+	"hkern": "SVGElement", "vkern": "SVGElement",
+	"font-face": "SVGElement", "font-face-src": "SVGElement",
+	"font-face-uri": "SVGElement", "font-face-format": "SVGElement",
+	"font-face-name": "SVGElement", "definition-src": "SVGElement",
+	"cursor": "SVGElement", "discard": "SVGElement",
+	"hatch": "SVGElement", "hatchpath": "SVGElement",
+	"solidColor": "SVGElement", "mesh": "SVGElement",
+	"meshpatch": "SVGElement", "meshrow": "SVGElement",
+	// MathML elements, for the same reason (Vue checks
+	// `typeof MathMLElement === "function" && el instanceof
+	// MathMLElement` when mounting).
+	"math": "MathMLElement", "mi": "MathMLElement",
+	"mo": "MathMLElement", "mn": "MathMLElement",
+	"ms": "MathMLElement", "mtext": "MathMLElement",
+	"mrow": "MathMLElement", "mfrac": "MathMLElement",
+	"msqrt": "MathMLElement", "mroot": "MathMLElement",
+	"msub": "MathMLElement", "msup": "MathMLElement",
+	"msubsup": "MathMLElement", "munder": "MathMLElement",
+	"mover": "MathMLElement", "munderover": "MathMLElement",
+	"mtable": "MathMLElement", "mtr": "MathMLElement",
+	"mtd": "MathMLElement", "mspace": "MathMLElement",
+	"mpadded": "MathMLElement", "mphantom": "MathMLElement",
+	"menclose": "MathMLElement", "merror": "MathMLElement",
+	"mstyle": "MathMLElement", "maction": "MathMLElement",
+	"semantics": "MathMLElement", "annotation": "MathMLElement",
+	"annotation-xml": "MathMLElement", "mmultiscripts": "MathMLElement",
+	"mprescripts": "MathMLElement", "mfenced": "MathMLElement",
+	"mglyph": "MathMLElement", "mlabeledtr": "MathMLElement",
+	"mstack": "MathMLElement", "msrow": "MathMLElement",
+	"mscarry": "MathMLElement", "mscarries": "MathMLElement",
+	"msline": "MathMLElement", "mlongdiv": "MathMLElement",
 }
 
 func installInterfaces(vm *sobek.Runtime) *interfaceSet {
@@ -145,7 +217,15 @@ func installInterfaces(vm *sobek.Runtime) *interfaceSet {
 	for tag, name := range tagInterfaces {
 		proto, ok := seen[name]
 		if !ok {
-			proto = mk(name, set.htmlElem)
+			// SVGElement and MathMLElement chain to Element, not
+			// HTMLElement: an <svg> or <math> element is not an
+			// HTMLElement in browsers, and instanceof checks
+			// (e.g. Vue's mount helper) rely on that (Issue #702).
+			parent := set.htmlElem
+			if name == "SVGElement" || name == "MathMLElement" {
+				parent = set.element
+			}
+			proto = mk(name, parent)
 			seen[name] = proto
 		}
 		set.byTag[tag] = proto
