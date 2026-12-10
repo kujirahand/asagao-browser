@@ -120,9 +120,10 @@ type layouter struct {
 	fragSeen     map[*dom.Node]bool
 	fragLast     map[*dom.Node]fragEnd
 	units        []unit
-	noUnits      int             // >0 while laying out table cell content
-	measureDepth int             // >0 while measuring intrinsic sizes; contentWidths/inlineWidths must stay measurement-only, never size a box that is drawn as-is
-	cwMemo       map[cwKey]cwVal // memo for contentWidths (Issue #658)
+	noUnits      int                  // >0 while laying out table cell content
+	measureDepth int                  // >0 while measuring intrinsic sizes; contentWidths/inlineWidths must stay measurement-only, never size a box that is drawn as-is
+	cwMemo       map[cwKey]cwVal      // memo for contentWidths (Issue #658)
+	svgMemo      map[*dom.Node]string // memo for inlineSVGSource (Issue #658)
 	markers      []*marker
 	insideMarker *marker
 	// pendingID is the id of an empty inline element, waiting for the next
