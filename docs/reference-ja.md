@@ -287,7 +287,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 | 子・隣接兄弟・一般兄弟コンビネータ | `ul > li`, `h1 + p`, `h1 ~ p` |
 | スコープ擬似クラス | `:scope` は DOM 検索の起点要素に、スタイルシートでは文書のルート要素に一致します。 |
 | 構造擬似クラス | `:root`, `:first-child`, `:last-child`, `:only-child`, `:nth-child()`, `:nth-last-child()`, `:nth-of-type()`, `:nth-last-of-type()`, `:first-of-type`, `:last-of-type`, `:only-of-type`, `:empty`, `:defined`（通常の要素は常に一致し、カスタム要素＝ハイフンを含むタグ名は `customElements.define()` で登録済みのときだけ一致する。カスタマイズド組み込み要素や予約名は考慮しない近似） |
-| フォーム状態の擬似クラス | `:checked`（チェック済みの `checkbox` / `radio` の input、または選択済みの `option`。利用者やスクリプトが変更した状態は `checked` / `selected` 属性より優先されます） |
+| フォーム状態の擬似クラス | `:checked`（チェック済みの `checkbox` / `radio` の input、または選択済みの `option`。利用者やスクリプトが変更した状態は `checked` / `selected` 属性より優先されます）、`:enabled` と `:disabled`（`button`, `input`, `select`, `textarea`, `optgroup`, `option`, `fieldset` に対する HTML の "actually disabled" の規則: 自身の `disabled` 属性、disabled な `optgroup` や `select` の中の `option`、disabled な `fieldset` の子孫。ただしその fieldset の最初の `legend` 要素子の内側は除く。判定は要素の種類だけで決まり、`input` の `type` では区別しません） |
 | 否定 | `:not(.a)`, `:not(.a, #b)`（複合セレクタのみ） |
 | いずれかに一致 | `:is(.a, .b)`, `:where(.a, .b)`: 引数はセレクタリストで、各引数は結合子を含む複合セレクタでもよい（`:is(div > p, section p)`）。寛容なリストで、解釈できない引数は捨てられ、残りで照合します（すべて解釈できないときだけ無効） |
 | 関係セレクタ | `:has(b)`, `:has(> img)`, `:has(+ p)`, `:has(~ p)`, `:has(> p > b, em)`: 相対セレクタで、それぞれ任意の結合子（`>`, `+`, `~`。なければ子孫）で始まる。`:is()` と同じく寛容なリストで、解釈できない引数は捨てられます。`:has()` の内側に入れ子になった `:has()`（深さによらない）は無効で、その分岐は捨てられます |
@@ -297,7 +297,7 @@ A 判と JIS B 判のポイントは、ミリメートル × 72 / 25.4 を 0.01 
 |---|---|
 | リンク擬似クラス | `:any-link`, `:link`（`href` を持つ `a` または `area` 要素。訪問履歴は持たないため、すべてのリンクが未訪問扱いです） |
 | 動的擬似クラス（セレクタとして有効。文書の状態があるときだけ一致） | `:hover`, `:active`, `:visited`, `:focus`, `:focus-visible`, `:focus-within`, `:target`, `:target-within`, `:autofill`, `:user-valid`, `:user-invalid`, `:popover-open`, `:modal`, `:fullscreen`。スタイルシートにはこの状態がないため、カスケードでは一致せず、`:not()` の中では何も除外しません（`.x:not(:focus)` はすべての `.x` に一致）。スクリプトのクエリ（`querySelector`、`querySelectorAll`、`matches`、`closest`）では、`:target` / `:target-within` は URL のフラグメント（その `id` を持つ最初の要素、なければ最初の `<a name>`）に、`:focus` / `:focus-visible` / `:focus-within` はスクリプトのフォーカス（`document.activeElement`）に従います。それ以外は一致しません |
-| その他の擬似クラス（セレクタが無効になる） | `:disabled`, `:lang()`, `:host` など |
+| その他の擬似クラス（セレクタが無効になる） | `:lang()`, `:host` など |
 | その他の擬似要素（解釈はするが描画しない） | `::placeholder`, `::marker` |
 
 未対応の構文を使うセレクタ、空の断片（`#`、`div#`、`a..b`）を含むセレクタ、不正な形（閉じていない `[`、先頭や末尾の結合子）のセレクタは**無効**となり、どの要素にもマッチしません。無効なセレクタはエラーにならず、カンマ区切りの他のセレクタやルールの残りは有効なままです。スタイルシートと `querySelector` は同じセレクタエンジンを使います（`querySelector` は擬似要素を拒否します）。

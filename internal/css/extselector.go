@@ -435,7 +435,8 @@ func parseExtCompound(s string) (extCompound, bool) {
 			} else {
 				switch name {
 				case "first-child", "last-child", "only-child", "root", "scope",
-					"first-of-type", "last-of-type", "only-of-type", "empty", "checked", "defined":
+					"first-of-type", "last-of-type", "only-of-type", "empty", "checked", "defined",
+					"enabled", "disabled":
 				case "before", "after", "first-line", "first-letter":
 					// Legacy single-colon pseudo-elements.
 					if j != len(s) {
@@ -773,6 +774,66 @@ func optionDisabledCSS(o *dom.Node) bool {
 	return false
 }
 
+// disableableElement reports whether n can be :enabled or :disabled. Per
+// HTML "Pseudo-classes", only button, input, select, textarea, optgroup,
+// option and fieldset take part; input is not distinguished by type.
+func disableableElement(n *dom.Node) bool {
+	switch n.Tag {
+	case "button", "input", "select", "textarea", "optgroup", "option", "fieldset":
+		return true
+	}
+	return false
+}
+
+// isEnabledState reports :enabled: a disableable element that is not
+// actually disabled.
+func isEnabledState(n *dom.Node) bool {
+	return disableableElement(n) && !isDisabledState(n)
+}
+
+// isDisabledState reports :disabled following the HTML "actually disabled"
+// rules: the element's own disabled attribute, an option in a disabled
+// optgroup (as optionDisabledCSS), an option or optgroup inside a disabled
+// select, or any disableable element inside a disabled fieldset, except
+// within that fieldset's first legend element child.
+func isDisabledState(n *dom.Node) bool {
+	if !disableableElement(n) {
+		return false
+	}
+	if _, ok := n.Attr["disabled"]; ok {
+		return true
+	}
+	if n.Tag == "option" && optionDisabledCSS(n) {
+		return true
+	}
+	child := n
+	for a := n.Parent; a != nil; child, a = a, a.Parent {
+		switch a.Tag {
+		case "select":
+			if n.Tag == "option" || n.Tag == "optgroup" {
+				if _, ok := a.Attr["disabled"]; ok {
+					return true
+				}
+			}
+		case "fieldset":
+			if _, ok := a.Attr["disabled"]; ok && child != firstLegendChild(a) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// firstLegendChild returns fs's first legend element child, or nil.
+func firstLegendChild(fs *dom.Node) *dom.Node {
+	for _, c := range fs.Children {
+		if !notElem(c) && c.Tag == "legend" {
+			return c
+		}
+	}
+	return nil
+}
+
 func (p pseudoSel) matches(n, scope *dom.Node, def definedFn) bool {
 	if p.state {
 		return def != nil && def.State != nil && def.State(p.name, n)
@@ -814,6 +875,10 @@ func (p pseudoSel) matches(n, scope *dom.Node, def definedFn) bool {
 		return false
 	case "checked":
 		return isChecked(n)
+	case "enabled":
+		return isEnabledState(n)
+	case "disabled":
+		return isDisabledState(n)
 	case "any-link", "link":
 		// No visited history is kept, so every link is unvisited.
 		return isLink(n)
