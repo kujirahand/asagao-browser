@@ -705,6 +705,3 @@ func newLoader(stderr io.Writer) *netload.Loader {
 	return browser.NewLoader(stderr)
 }
 
-func waitSettle(jobsDone func() int64, timeout, settle time.Duration, warn func(string)) {
-	browser.WaitSettle(jobsDone, timeout, settle, warn)
-}

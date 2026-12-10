@@ -85,9 +85,9 @@ func reorderArgs(args []string) []string {
 
 // config is the parsed command line.
 type config struct {
-	input   string
-	output  string
-	format  string
+	input        string
+	output       string
+	format       string
 	timeout      time.Duration
 	settle       time.Duration
 	waitSelector string
@@ -95,11 +95,11 @@ type config struct {
 	waitScript   string
 	waitTimeout  time.Duration
 	scale        float64
-	svgText string
-	debug   bool
-	runJS   bool
-	verbose bool
-	profile bool
+	svgText      string
+	debug        bool
+	runJS        bool
+	verbose      bool
+	profile      bool
 	// cpuProfile is the -cpuprofile file; empty means no CPU profile.
 	cpuProfile string
 	scripts    []userScript
