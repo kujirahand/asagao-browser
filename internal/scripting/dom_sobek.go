@@ -152,6 +152,13 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 			vm.ToValue("The string contains invalid characters: "+name))
 		return v.(*sobek.Object)
 	}
+	// notFound builds an Error named NotFoundError, the
+	// DOMException a browser throws from the child-manipulation
+	// methods when the target node is not a child (Issue #727).
+	notFound := func(msg string) *sobek.Object {
+		v, _ := mkAttrErr(sobek.Undefined(), vm.ToValue("NotFoundError"), vm.ToValue(msg))
+		return v.(*sobek.Object)
+	}
 	b := &docBinding{contents: map[*dom.Node]*dom.Node{}}
 	wrapped := map[*dom.Node]*sobek.Object{}
 	nodes := map[*sobek.Object]*dom.Node{}
@@ -979,6 +986,35 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 			}
 			detach(b, c)
 			return child
+		})
+		// Node.replaceChild (Issue #727): the new node takes the old
+		// child's place, and the old child is returned, detached. A
+		// DocumentFragment new node contributes its children, as in
+		// insertChild. Replacing a node with itself is a no-op that
+		// still returns it.
+		o.Set("replaceChild", func(newChild, oldChild sobek.Value) sobek.Value {
+			old := unwrap(oldChild)
+			if old.Parent != n {
+				panic(notFound("Failed to execute 'replaceChild' on 'Node': The node to be replaced is not a child of this node."))
+			}
+			c := unwrap(newChild)
+			if c == old {
+				return oldChild
+			}
+			// The insertion reference is the first sibling after
+			// old that is not c itself (c may be moving within the
+			// same parent); insertChild detaches c and, for a
+			// fragment, flattens its children at that point.
+			var ref *dom.Node
+			for j := childIndex(n, old) + 1; j < len(n.Children); j++ {
+				if n.Children[j] != c {
+					ref = n.Children[j]
+					break
+				}
+			}
+			insertChild(n, c, ref)
+			detach(b, old)
+			return oldChild
 		})
 		o.Set("remove", func() { detach(b, n) })
 		// ChildNode.before / after / replaceWith (Issue #397): arguments

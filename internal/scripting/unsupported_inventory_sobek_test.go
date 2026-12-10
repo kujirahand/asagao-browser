@@ -28,7 +28,7 @@ function absent(label, v){ if (v !== undefined) missing.push(label + "=" + typeo
 // document: every listed member is absent.
 ["visibilityState","hidden","scripts"].forEach(function(k){ absent("document."+k, document[k]); });
 // Element / Node: every listed member is absent.
-["outerHTML","replaceChild","getAttributeNames"].forEach(function(k){ absent("el."+k, el[k]); });
+["outerHTML","getAttributeNames"].forEach(function(k){ absent("el."+k, el[k]); });
 // matches() was implemented with the prototype query methods (Issue #541).
 if (typeof el.matches !== "function" || !el.matches("div")) works.push("el.matches=function");
 // URLSearchParams.sort and XMLHttpRequest.upload are absent.
@@ -61,6 +61,11 @@ h2.before("pre");
 if (host.childNodes.length !== 4 || host.childNodes[2].textContent !== "pre") works.push("before");
 host.childNodes[2].replaceWith("post");
 if (host.childNodes.length !== 4 || host.childNodes[2].textContent !== "post") works.push("replaceWith");
+// Node.replaceChild was implemented in #727: it swaps the child
+// and returns the replaced one, detached.
+var rc = document.createElement("s");
+var replaced = host.replaceChild(rc, host.childNodes[1]);
+if (!replaced || replaced.textContent !== "mid" || replaced.parentNode !== null || host.childNodes[1] !== rc || host.childNodes.length !== 4) works.push("replaceChild");
 if (!el.childNodes || el.childNodes.length !== 2) works.push("childNodes");
 // ParentNode children / element traversal were implemented in #587.
 if (!el.children || el.children.length !== 2 || el.childElementCount !== 2) works.push("children");
