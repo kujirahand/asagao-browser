@@ -517,7 +517,7 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 		if hasRight {
 			avail -= right
 		}
-		mn, mx := l.contentWidths(p.n, p.st, ctx.w)
+		mn, mx := l.contentWidthsB(p.n, p.st, ctx.w, true)
 		contentW = l.clampWidth(p.st, min(max(mn, avail), mx), bm, ctx.w)
 	}
 	contentW = max(contentW, 0)

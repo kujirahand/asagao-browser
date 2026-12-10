@@ -1721,6 +1721,9 @@ const maxContentWidthsMemo = 65536
 // not mutated while a layouter lives — layout only reads it, and the one
 // restructuring pass (promoteBlockInInline) runs before the layouter is
 // created — so a result stays valid for the layouter's whole lifetime.
+// blockified is not part of the key because a node's parent context is
+// unique, so the same node cannot be measured both blockified and
+// non-blockified within one layouter.
 type cwKey struct {
 	n  *dom.Node
 	st *css.Style
@@ -1730,12 +1733,36 @@ type cwKey struct {
 type cwVal struct{ mn, mx float64 }
 
 // contentWidths estimates the min- and max-content widths of n's content box.
+// It is the one place that measures an element's own content for a width, and
+// doubles as the gate for inline-size containment. Every caller—shrink-to-fit,
+// flex basis and automatic minimum, grid track contributions, floats, abspos,
+// width keywords, and ancestor intrinsic measurement—must get the contained
+// answer, so callers must not use this function to measure anything other than
+// the element's own content.
+//
 // Results are memoized per layouter (Issue #658): the same node is measured
-// again and again by scratch layouts, flex basis passes and the real pass.
+// again and again by scratch layouts, flex basis passes and the real pass. A
+// contained element returns (0, 0) before the memo is consulted, so no memo
+// entry is made for it and an ancestor's memoized result never depends on the
+// container's descendants' styles. This makes stage 2a's ResolveContainer
+// re-styling deterministic.
 func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx float64) {
+	return l.contentWidthsB(n, st, cw, false)
+}
+
+// contentWidthsB estimates content widths, treating an inline element as
+// blockified when its formatting context does so.
+func (l *layouter) contentWidthsB(n *dom.Node, st *css.Style, cw float64, blockified bool) (mn, mx float64) {
 	loadprofile.Count("layout.contentWidths")
 	l.step()
 	if l.err != nil {
+		return 0, 0
+	}
+	if l.inlineSizeContained(n, st, blockified) {
+		loadprofile.Count("layout.inlineSizeContained")
+		if w, ok := l.containedGridWidth(st, cw); ok {
+			return w, w
+		}
 		return 0, 0
 	}
 	key := cwKey{n, st, cw}

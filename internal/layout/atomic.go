@@ -36,7 +36,7 @@ func (l *layouter) atomicBoxOf(n *dom.Node, st *css.Style, cw float64) *atomicBo
 	if w, ok := l.cssWidth(st, bm, cw); ok {
 		ab.contentW = w
 	} else {
-		mn, mx := l.contentWidths(n, st, cw)
+		mn, mx := l.contentWidthsB(n, st, cw, true)
 		avail := max(cw-ab.ml-ab.mr-bm.hExtra(), 0)
 		ab.contentW = l.clampWidth(st, min(max(mn, avail), mx), bm, cw)
 	}
