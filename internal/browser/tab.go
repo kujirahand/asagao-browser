@@ -339,6 +339,7 @@ func (t *Tab) navigate(req netload.Request, mode histMode, adopt int, referrer s
 			req.URL = raw
 		}
 	}
+	var dynamicMask func(string) string
 	var (
 		path    string
 		pageURL *url.URL
@@ -356,6 +357,7 @@ func (t *Tab) navigate(req netload.Request, mode histMode, adopt int, referrer s
 			return err
 		}
 		path = nd.Path
+		dynamicMask = nd.DynamicMask
 		base = nd.Base
 		docBase = nd.DocBase
 		cleanup = nd.Cleanup
@@ -387,6 +389,7 @@ func (t *Tab) navigate(req netload.Request, mode histMode, adopt int, referrer s
 		}
 		return err
 	}
+	parsed.Session.Sync(func() { parsed.Doc.DynamicMask = dynamicMask })
 	// Swap in the new page, then close the old one.
 	oldParsed, oldCleanup := t.parsed, t.cleanup
 	t.files = nil // chosen files belong to the outgoing document

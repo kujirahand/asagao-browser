@@ -1888,8 +1888,18 @@ func (l *layouter) contentWidthsWalk(n *dom.Node, st *css.Style, cw float64) (mn
 			w, _ := iframeSize(l.vp, cs, cw)
 			a, b = w, w
 		} else if cs.Width != nil && !cs.Width.HasPercent() {
-			w := cs.Width.ResolveVP(l.vp, cs.FontSize.Value, css.RootFontSize, cw)
+			w := l.resolveBoxWidth(cs, cs.Width, bm, cw)
 			a, b = w, w
+		}
+		// A nested button can be wider than its contents. Include its
+		// definite constraints in the parent's intrinsic width.
+		if cs.MaxWidth != nil && !cs.MaxWidth.HasPercent() {
+			w := l.resolveBoxWidth(cs, cs.MaxWidth, bm, cw)
+			a, b = min(a, w), min(b, w)
+		}
+		if cs.MinWidth != nil && !cs.MinWidth.HasPercent() {
+			w := l.resolveBoxWidth(cs, cs.MinWidth, bm, cw)
+			a, b = max(a, w), max(b, w)
 		}
 		e := bm.hExtra() + bm.m[css.Left] + bm.m[css.Right]
 		if floated {

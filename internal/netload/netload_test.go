@@ -1063,3 +1063,38 @@ func TestLoadResolvesRelativeIframe(t *testing.T) {
 		t.Errorf("iframe src not resolved to %s: %s", want, b)
 	}
 }
+
+func TestDynamicMaskFetchIsCachedAndSameOrigin(t *testing.T) {
+	var requests atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("mask request reached another origin")
+	}))
+	defer other.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/mask":
+			requests.Add(1)
+			io.WriteString(w, "mask bytes")
+		case "/redirect":
+			http.Redirect(w, r, other.URL, http.StatusFound)
+		}
+	}))
+	defer srv.Close()
+	base, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	resolve := dynamicMaskFetcher(context.Background(), srv.Client(), Request{}, base, dir)
+	name := resolve(srv.URL + "/mask")
+	if name == "" || resolve(srv.URL+"/mask") != name || requests.Load() != 1 {
+		t.Fatalf("mask was not cached: name=%q requests=%d", name, requests.Load())
+	}
+	got, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil || string(got) != "mask bytes" {
+		t.Fatalf("mask bytes = %q, %v", got, err)
+	}
+	if resolve(other.URL) != "" || resolve(srv.URL+"/redirect") != "" {
+		t.Fatal("cross-origin mask was accepted")
+	}
+}
