@@ -117,6 +117,8 @@ type Document struct {
 	fetchDeferred func(abs string) (string, error)
 	// Cleanup removes the temporary directory.
 	Cleanup func()
+	// DynamicMask resolves a same-origin external CSS mask to a local file.
+	DynamicMask func(string) string
 }
 
 // FetchDeferred downloads one deferred image (an absolute URL from
@@ -765,7 +767,62 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 			return name, nil
 		}
 	}
+	doc.DynamicMask = dynamicMaskFetcher(ctx, c, req, base, dir)
+
 	return doc, nil
+}
+
+// dynamicMaskFetcher fetches same-origin masks added by scripts. The
+// per-document cache bounds requests across repeated layout passes.
+func dynamicMaskFetcher(ctx context.Context, c *http.Client, req Request, base *url.URL, dir string) func(string) string {
+	client := *c
+	sameOrigin := func(u *url.URL) bool {
+		return u.User == nil && u.Scheme == base.Scheme && strings.EqualFold(u.Host, base.Host)
+	}
+	client.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		if !sameOrigin(r.URL) || len(via) >= 10 {
+			return http.ErrUseLastResponse
+		}
+		if c.CheckRedirect != nil {
+			return c.CheckRedirect(r, via)
+		}
+		return nil
+	}
+	var mu sync.Mutex
+	names := map[string]string{}
+	remaining := 2 * time.Second
+	ctx = context.WithoutCancel(ctx)
+	return func(src string) string {
+		u, err := url.Parse(src)
+		if err != nil || !sameOrigin(u) {
+			return ""
+		}
+		u.Fragment = ""
+		key := u.String()
+		mu.Lock()
+		defer mu.Unlock()
+		if name, ok := names[key]; ok {
+			return name
+		}
+		if len(names) >= 64 || remaining <= 0 {
+			return ""
+		}
+		names[key] = ""
+		started := time.Now()
+		defer func() { remaining -= time.Since(started) }()
+		fetchCtx, cancel := context.WithTimeout(ctx, remaining)
+		defer cancel()
+		body, _, _, err := fetchRaw(fetchCtx, &client, key, req.Cache, req.UserAgent, req.AcceptLanguage, 1<<20)
+		if err != nil {
+			return ""
+		}
+		name := "mask-" + fileName(key)
+		if err := os.WriteFile(filepath.Join(dir, name), body, 0o600); err != nil {
+			return ""
+		}
+		names[key] = name
+		return name
+	}
 }
 
 // localizer gathers subresource URLs, downloads them in parallel and
