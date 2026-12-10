@@ -44,6 +44,12 @@ type sobekSession struct {
 	// scripted heap and exercise the memory policy deterministically
 	// (Issue #562); production sessions use readHeapAlloc.
 	heapAlloc func() uint64
+	// collectGC is the forced collection used by the memory guard
+	// (production: runtime.GC; tests substitute a counter).
+	collectGC func()
+	// lastBaselineCollect is the UnixNano time of the last forced
+	// baseline collection in guardDelta.
+	lastBaselineCollect atomic.Int64
 
 	jobs          chan func()
 	quit          chan struct{}
@@ -291,6 +297,7 @@ func startSession(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, 
 		timeLimit:  timeLimit, memLimit: memLimit,
 		readyState: "loading",
 		heapAlloc:  readHeapAlloc,
+		collectGC:  runtime.GC,
 		jobs:       make(chan func()), quit: make(chan struct{}), done: make(chan struct{}),
 		ctx: ctx, cancelCtx: cancel,
 		vm:          sobek.New(),
@@ -1186,20 +1193,52 @@ func (s *sobekSession) guardDelta(limit time.Duration) *guardState {
 	var threshold uint64
 	var heap uint64
 	if s.memLimit > 0 {
+		ceiling := s.memLimit * memCeilingFactor
 		heap = s.heapAlloc()
-		if heap > s.memLimit {
+		collected := false
+		if heap > s.memLimit && s.mayCollectBaseline() {
 			// HeapAlloc includes garbage; collect so the baseline is
 			// the live heap exactly when it is high enough to matter.
-			runtime.GC()
+			// Collecting on every job costs ~300ms on a large heap, so
+			// within baselineCollectMinInterval the raw HeapAlloc
+			// (garbage included) is reused as the baseline. That only
+			// makes the growth budget slightly more lenient, bounded by
+			// the garbage accumulated within the interval; the watchdog
+			// still collects before interrupting, so the interrupt
+			// decision stays exact.
+			s.collectGC()
+			heap = s.heapAlloc()
+			collected = true
+		}
+		if heap >= ceiling && !collected {
+			// A garbage-inflated reading must not trip the ceiling:
+			// collect regardless of the throttle before deciding.
+			s.lastBaselineCollect.Store(time.Now().UnixNano())
+			s.collectGC()
 			heap = s.heapAlloc()
 		}
-		threshold = min(heap+s.memLimit, s.memLimit*memCeilingFactor)
+		threshold = min(heap+s.memLimit, ceiling)
 	}
 	g := s.newGuard(limit, threshold)
 	if heap >= s.memLimit*memCeilingFactor && s.memLimit > 0 {
 		g.interrupt("memory limit exceeded")
 	}
 	return g
+}
+
+// baselineCollectMinInterval is the minimum interval between forced
+// baseline collections in guardDelta.
+const baselineCollectMinInterval = time.Second
+
+// mayCollectBaseline reports whether guardDelta may force a baseline
+// collection now, and if so records the time of that collection.
+func (s *sobekSession) mayCollectBaseline() bool {
+	now := time.Now().UnixNano()
+	last := s.lastBaselineCollect.Load()
+	if now-last < int64(baselineCollectMinInterval) {
+		return false
+	}
+	return s.lastBaselineCollect.CompareAndSwap(last, now)
 }
 
 // newGuard builds a guard with the time limit and, when memThreshold is
