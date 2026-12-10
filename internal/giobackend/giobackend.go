@@ -615,7 +615,7 @@ func parseFile(path string, pageURL *url.URL, runJS bool, onLog func(level, text
 			if err != nil {
 				return scripting.Geometry{}
 			}
-			box := boxes[n]
+			box, ok := boxes[n]
 			if n.Tag == "html" {
 				// The border box follows the content; the client box is
 				// the viewport.
@@ -625,10 +625,12 @@ func parseFile(path string, pageURL *url.URL, runJS bool, onLog func(level, text
 					Width: pw, Height: body.Y + body.Height,
 					ClientWidth: pw, ClientHeight: ph,
 				}
+				ok = true
 			}
 			return scripting.Geometry{
 				X: box.X / 0.75, Y: box.Y / 0.75, Width: box.Width / 0.75, Height: box.Height / 0.75,
 				ClientWidth: box.ClientWidth / 0.75, ClientHeight: box.ClientHeight / 0.75,
+				HasBox: ok,
 			}
 		})
 		scripts := scripting.Collect(doc, localScript(baseDir))
