@@ -606,3 +606,13 @@ func TestRowFlexCentersIconWithinMinHeight(t *testing.T) {
 	}
 	boxNear(t, "icon center", icon.Y+icon.Height/2, button.Y+button.Height/2)
 }
+
+func TestNestedFlexItemReservesButtonMinimumWidth(t *testing.T) {
+	boxes := tableBoxes(t, `<body style="margin:0"><div style="display:flex"><nav id="nav"><div style="display:flex"><label id="button" style="display:inline-flex;min-width:44px"><span style="display:block;width:20px;height:20px"></span></label></div></nav><div id="next" style="width:40px;height:20px">Next</div></div></body>`)
+	button, buttonOK := boxes["button"]
+	next, nextOK := boxes["next"]
+	if !buttonOK || !nextOK {
+		t.Fatalf("missing box: %+v", boxes)
+	}
+	boxNear(t, "next item starts after button", next.X, button.X+button.Width)
+}
