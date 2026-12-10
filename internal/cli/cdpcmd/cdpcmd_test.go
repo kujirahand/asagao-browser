@@ -148,10 +148,19 @@ func (c *cdpClient) read() map[string]any {
 // without an id that arrive meanwhile are kept in events.
 func (c *cdpClient) call(method string, params map[string]any) map[string]any {
 	c.t.Helper()
+	return c.callSession("", method, params)
+}
+
+// callSession is call with a sessionId (none when empty).
+func (c *cdpClient) callSession(sessionID, method string, params map[string]any) map[string]any {
+	c.t.Helper()
 	c.next++
 	msg := map[string]any{"id": c.next, "method": method}
 	if params != nil {
 		msg["params"] = params
+	}
+	if sessionID != "" {
+		msg["sessionId"] = sessionID
 	}
 	b, _ := json.Marshal(msg)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -494,6 +503,51 @@ func TestRuntimeEvaluate(t *testing.T) {
 	}
 }
 
+func TestRuntimeCallFunctionOn(t *testing.T) {
+	site := newTestSite(t)
+	c, _, _ := connectPage(t)
+	c.result("Page.navigate", map[string]any{"url": site.URL + "/a.html"})
+
+	call := func(fn string, args ...map[string]any) map[string]any {
+		p := map[string]any{"functionDeclaration": fn, "executionContextId": 1, "returnByValue": true, "awaitPromise": true}
+		if args != nil {
+			p["arguments"] = args
+		}
+		return c.result("Runtime.callFunctionOn", p)
+	}
+
+	r := call("() => document.title")["result"].(map[string]any)
+	if r["type"] != "string" || r["value"] != "Page A" {
+		t.Errorf("title = %v", r)
+	}
+	r = call("(a, b) => a + b", map[string]any{"value": 2}, map[string]any{"value": 3})["result"].(map[string]any)
+	if r["type"] != "number" || r["value"] != float64(5) {
+		t.Errorf("a + b = %v", r)
+	}
+	r = call("(s) => s.toUpperCase()", map[string]any{"value": "ab"})["result"].(map[string]any)
+	if r["type"] != "string" || r["value"] != "AB" {
+		t.Errorf("toUpperCase = %v", r)
+	}
+	r = call("(x) => x === Infinity", map[string]any{"unserializableValue": "Infinity"})["result"].(map[string]any)
+	if r["value"] != true {
+		t.Errorf("Infinity argument = %v", r)
+	}
+	if res := call("() => { throw new Error('cf') }"); res["exceptionDetails"] == nil {
+		t.Errorf("throw: no exceptionDetails in %v", res)
+	}
+
+	m := c.call("Runtime.callFunctionOn", map[string]any{
+		"functionDeclaration": "(o) => o",
+		"arguments":           []map[string]any{{"objectId": "x"}},
+	})
+	if code := errCode(t, m); code != -32000 {
+		t.Errorf("objectId argument: code = %d, want -32000", code)
+	}
+
+	c.result("Runtime.releaseObject", map[string]any{"objectId": "x"})
+	c.result("Runtime.releaseObjectGroup", map[string]any{"objectGroup": "g"})
+}
+
 func TestDOMGetDocumentAndQuery(t *testing.T) {
 	site := newTestSite(t)
 	c, _, _ := connectPage(t)
@@ -689,5 +743,285 @@ func TestRemoteObjectNonFinite(t *testing.T) {
 		if _, ok := obj["unserializableValue"]; !ok {
 			t.Errorf("remoteObject(%v) has no unserializableValue: %v", v, obj)
 		}
+	}
+}
+
+// sessionResult is callSession, failing the test unless it succeeds.
+func (c *cdpClient) sessionResult(sessionID, method string, params map[string]any) map[string]any {
+	c.t.Helper()
+	m := c.callSession(sessionID, method, params)
+	if m["error"] != nil {
+		c.t.Fatalf("%s: unexpected error %v", method, m["error"])
+	}
+	if sessionID != "" && m["sessionId"] != sessionID {
+		c.t.Fatalf("%s: response sessionId = %v, want %s", method, m["sessionId"], sessionID)
+	}
+	r, ok := m["result"].(map[string]any)
+	if !ok {
+		c.t.Fatalf("%s: no result object in %v", method, m)
+	}
+	return r
+}
+
+// browserClient connects to the browser endpoint.
+func browserClient(t *testing.T) (*cdpClient, string) {
+	t.Helper()
+	port, _ := startServer(t)
+	base := "http://127.0.0.1:" + port
+	v := getObject(t, base+"/json/version", testToken)
+	return dialCDP(t, v["webSocketDebuggerUrl"].(string)), base
+}
+
+func TestTargetGetBrowserContexts(t *testing.T) {
+	c, _ := browserClient(t)
+	r := c.result("Target.getBrowserContexts", nil)
+	ids, ok := r["browserContextIds"].([]any)
+	if !ok || len(ids) != 0 {
+		t.Errorf("getBrowserContexts = %v, want empty browserContextIds", r)
+	}
+	if r := c.result("Target.createBrowserContext", nil); r["browserContextId"] == "" || r["browserContextId"] == nil {
+		t.Errorf("createBrowserContext = %v", r)
+	}
+	if r := c.result("Target.disposeBrowserContext", map[string]any{"browserContextId": "x"}); len(r) != 0 {
+		t.Errorf("disposeBrowserContext = %v", r)
+	}
+	if r := c.result("Browser.close", nil); len(r) != 0 {
+		t.Errorf("Browser.close = %v", r)
+	}
+}
+
+func TestPuppeteerStyleFlow(t *testing.T) {
+	c, _ := browserClient(t)
+	site := newTestSite(t)
+
+	c.result("Target.setDiscoverTargets", map[string]any{"discover": true})
+	created := c.event("Target.targetCreated")
+	info, _ := created["targetInfo"].(map[string]any)
+	if info == nil || info["type"] != "page" {
+		t.Fatalf("targetCreated = %v", created)
+	}
+	targetID := info["targetId"].(string)
+
+	if got := errCode(t, c.call("Target.attachToTarget", map[string]any{"targetId": "nope", "flatten": true})); got != -32000 {
+		t.Errorf("attach unknown target: code %d, want -32000", got)
+	}
+	r := c.result("Target.attachToTarget", map[string]any{"targetId": targetID, "flatten": true})
+	sid, _ := r["sessionId"].(string)
+	if sid == "" {
+		t.Fatalf("attachToTarget = %v", r)
+	}
+	att := c.event("Target.attachedToTarget")
+	if att["sessionId"] != sid || att["waitingForDebugger"] != false {
+		t.Errorf("attachedToTarget = %v", att)
+	}
+
+	c.sessionResult(sid, "Runtime.enable", nil)
+	ctxEv := c.event("Runtime.executionContextCreated")
+	ctx, _ := ctxEv["context"].(map[string]any)
+	aux, _ := ctx["auxData"].(map[string]any)
+	if ctx["id"] != float64(1) || aux["isDefault"] != true {
+		t.Errorf("default context = %v", ctxEv)
+	}
+
+	tree := c.sessionResult(sid, "Page.getFrameTree", nil)
+	frame := tree["frameTree"].(map[string]any)["frame"].(map[string]any)
+	if frame["url"] != "about:blank" || frame["id"] != targetID {
+		t.Errorf("initial frame = %v", frame)
+	}
+
+	if r := c.sessionResult(sid, "Runtime.runIfWaitingForDebugger", nil); len(r) != 0 {
+		t.Errorf("runIfWaitingForDebugger = %v, want {}", r)
+	}
+	// Puppeteer registers its utility world before creating it.
+	c.sessionResult(sid, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": "1", "worldName": "w"})
+	world := c.sessionResult(sid, "Page.createIsolatedWorld", map[string]any{"frameId": targetID, "worldName": "w"})
+	if world["executionContextId"] != float64(2) {
+		t.Errorf("createIsolatedWorld = %v", world)
+	}
+	iso := c.event("Runtime.executionContextCreated")["context"].(map[string]any)
+	if iso["id"] != float64(2) || iso["name"] != "w" || iso["auxData"].(map[string]any)["isDefault"] != false {
+		t.Errorf("isolated context = %v", iso)
+	}
+
+	c.sessionResult(sid, "Page.navigate", map[string]any{"url": site.URL + "/a.html"})
+	c.event("Page.frameNavigated")
+	c.event("Runtime.executionContextsCleared")
+	c.event("Runtime.executionContextCreated")
+	c.event("Page.loadEventFired")
+	c.event("Page.frameStoppedLoading") // the last event of a navigation
+	names := map[string]bool{}
+	isoCount := 0
+	for _, e := range c.events {
+		if e["method"] == "Runtime.executionContextCreated" {
+			cx, _ := e["params"].(map[string]any)["context"].(map[string]any)
+			if cx["name"] == "w" && cx["id"] != world["executionContextId"] {
+				isoCount++
+			}
+			// The pre-navigation default context was id 1; the new
+			// document's default context must have a fresh id.
+			if aux, _ := cx["auxData"].(map[string]any); aux["isDefault"] == true && cx["id"] == float64(1) {
+				t.Errorf("default context after navigation reused id 1: %v", cx)
+			}
+		}
+		if e["method"] == "Page.lifecycleEvent" {
+			names[e["params"].(map[string]any)["name"].(string)] = true
+			if e["sessionId"] != sid {
+				t.Errorf("lifecycle event sessionId = %v, want %s", e["sessionId"], sid)
+			}
+		}
+	}
+	for _, n := range []string{"init", "domContentLoaded", "load", "networkIdle"} {
+		if !names[n] {
+			t.Errorf("lifecycle event %q missing (got %v)", n, names)
+		}
+	}
+	if isoCount != 1 {
+		t.Errorf("isolated world recreated with a fresh id %d times after navigation, want 1", isoCount)
+	}
+
+	ev := c.sessionResult(sid, "Runtime.evaluate", map[string]any{"expression": "document.title", "contextId": 1, "returnByValue": true})
+	if got := ev["result"].(map[string]any)["value"]; got != "Page A" {
+		t.Errorf("document.title = %v, want Page A", got)
+	}
+
+	if r := c.result("Target.getTargetInfo", map[string]any{"targetId": targetID}); r["targetInfo"] == nil {
+		t.Errorf("getTargetInfo = %v", r)
+	}
+	if got := errCode(t, c.call("Target.getTargetInfo", map[string]any{"targetId": "nope"})); got != -32000 {
+		t.Errorf("getTargetInfo unknown: code %d", got)
+	}
+
+	// Detach succeeds; later calls on the old sessionId are still
+	// accepted and echoed (documented leniency).
+	if r := c.result("Target.detachFromTarget", map[string]any{"sessionId": sid}); len(r) != 0 {
+		t.Errorf("detachFromTarget = %v", r)
+	}
+	c.sessionResult(sid, "Browser.getVersion", nil)
+}
+
+func TestSetAutoAttachFlatten(t *testing.T) {
+	c, _ := browserClient(t)
+	c.result("Target.setAutoAttach", map[string]any{"autoAttach": true, "flatten": true, "waitForDebuggerOnStart": false})
+	if att := c.event("Target.attachedToTarget"); att["sessionId"] == nil || att["sessionId"] == "" {
+		t.Errorf("attachedToTarget = %v", att)
+	}
+}
+
+// TestSetAutoAttachFlattenTransition: a non-flatten setAutoAttach attaches
+// nothing, a later flatten one attaches once, and repeating it does not
+// attach again.
+func TestSetAutoAttachFlattenTransition(t *testing.T) {
+	_, srv := startServer(t)
+	cs := newConnState()
+	attached := func(params map[string]any) int {
+		raw, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv.mu.Lock()
+		defer srv.mu.Unlock()
+		_, events, rerr := srv.dispatch(cs, "", "Target.setAutoAttach", raw)
+		if rerr != nil {
+			t.Fatalf("setAutoAttach: %v", rerr)
+		}
+		n := 0
+		for _, e := range events {
+			if e.Method == "Target.attachedToTarget" {
+				n++
+			}
+		}
+		return n
+	}
+	if n := attached(map[string]any{"autoAttach": true, "flatten": false}); n != 0 {
+		t.Errorf("non-flatten setAutoAttach emitted %d attachedToTarget, want 0", n)
+	}
+	if n := attached(map[string]any{"autoAttach": true, "flatten": true}); n != 1 {
+		t.Errorf("flatten setAutoAttach emitted %d attachedToTarget, want 1", n)
+	}
+	if n := attached(map[string]any{"autoAttach": true, "flatten": true}); n != 0 {
+		t.Errorf("repeated setAutoAttach emitted %d attachedToTarget, want 0", n)
+	}
+}
+
+func TestPageStubsAndLayoutMetrics(t *testing.T) {
+	c, _, _ := connectPage(t)
+	for _, m := range []string{
+		"Page.setLifecycleEventsEnabled", "Page.setBypassCSP", "Page.removeScriptToEvaluateOnNewDocument",
+		"Emulation.setDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled", "Emulation.setEmulatedMedia",
+		"Emulation.setFocusEmulationEnabled", "Emulation.setVisibleSize", "Network.setCacheDisabled",
+		"Network.setBypassServiceWorker", "Security.setIgnoreCertificateErrors", "Target.setRemoteLocations",
+		"Browser.setDownloadBehavior", "Log.clear", "Runtime.discardConsoleEntries",
+	} {
+		if r := c.result(m, nil); len(r) != 0 {
+			t.Errorf("%s = %v, want {}", m, r)
+		}
+	}
+	if r := c.result("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": "1"}); r["identifier"] != "asagao-1" {
+		t.Errorf("addScriptToEvaluateOnNewDocument = %v", r)
+	}
+	r := c.result("Page.getLayoutMetrics", nil)
+	for _, k := range []string{"layoutViewport", "visualViewport", "contentSize", "cssLayoutViewport", "cssVisualViewport", "cssContentSize"} {
+		if _, ok := r[k].(map[string]any); !ok {
+			t.Errorf("getLayoutMetrics: %s missing in %v", k, r)
+		}
+	}
+	if r["layoutViewport"].(map[string]any)["clientWidth"] != float64(800) {
+		t.Errorf("layoutViewport = %v", r["layoutViewport"])
+	}
+}
+
+// TestAttachToTargetRegistersSession pins the session registration that
+// dispatch's leniency about unknown sessionIds would otherwise hide.
+func TestAttachToTargetRegistersSession(t *testing.T) {
+	_, srv := startServer(t)
+	cs := newConnState()
+
+	msg, err := json.Marshal(map[string]any{
+		"id":     1,
+		"method": "Target.attachToTarget",
+		"params": map[string]any{"targetId": srv.pageID, "flatten": true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, events := srv.handleConnMessage(cs, msg)
+	if resp.Error != nil {
+		t.Fatalf("attachToTarget error: %+v", resp.Error)
+	}
+	result, ok := resp.Result.(map[string]any)
+	if !ok {
+		t.Fatalf("result = %#v, want map", resp.Result)
+	}
+	sessionID, _ := result["sessionId"].(string)
+	if sessionID == "" {
+		t.Fatalf("sessionId missing in %v", result)
+	}
+	if got := cs.sessions[sessionID]; got != srv.pageID {
+		t.Errorf("cs.sessions[%q] = %q, want %q", sessionID, got, srv.pageID)
+	}
+	attached := false
+	for _, ev := range events {
+		if ev.Method == "Target.attachedToTarget" {
+			attached = true
+		}
+	}
+	if !attached {
+		t.Errorf("events = %+v, want Target.attachedToTarget", events)
+	}
+
+	msg, err = json.Marshal(map[string]any{
+		"id":     2,
+		"method": "Target.detachFromTarget",
+		"params": map[string]any{"sessionId": sessionID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, _ = srv.handleConnMessage(cs, msg)
+	if resp.Error != nil {
+		t.Fatalf("detachFromTarget error: %+v", resp.Error)
+	}
+	if _, still := cs.sessions[sessionID]; still {
+		t.Errorf("session %q still registered after detach", sessionID)
 	}
 }

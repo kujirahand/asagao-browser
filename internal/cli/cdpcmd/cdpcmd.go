@@ -2,8 +2,9 @@
 // server for one headless asagao tab, built on the same
 // protocol-independent driver API as "gao serve" and "gao run"
 // (Issue #448). It is a minimum set meant to show that CDP clients
-// can drive asagao; the supported methods and the gaps are listed in
-// docs/cdp.md.
+// can drive asagao (Puppeteer connects over flatten sessions; there is
+// still only one page, so every sessionId drives the same tab). The
+// supported methods and the gaps are listed in docs/cdp.md.
 //
 // Like "gao serve", the server hands full control of a browser to
 // whoever can reach it, so it is locked down the same way:
