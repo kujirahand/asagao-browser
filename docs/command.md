@@ -70,9 +70,12 @@ asagao render -script-file setup.js page.html   # the same, from a file
   with `-format structured`.
   `-format markdown` (alias `md`) writes the page body as
   GitHub-flavored Markdown: headings, lists (including task lists),
-  tables, links, images and code blocks are kept, while scripts, styles
-  and form controls are dropped. It converts the whole body as-is — no
-  main-content guessing — and elements hidden only by CSS still appear.
+  tables, links, images, code blocks and button labels are kept, while
+  scripts, styles and other form controls are dropped. It converts the
+  whole body — no main-content guessing — but leaves out content that
+  CSS hides (`display: none`, `visibility: hidden`) at the render
+  width; collapsed `<details>` content is kept. A link without text is
+  labelled with its `aria-label` or `title`.
   Link and image references resolve to absolute URLs for a URL input;
   references the loader downloaded are shown with their original URL.
   For a Markdown input the default output is `<name>.page.md`, so the

@@ -70,9 +70,12 @@ asagao render -script-file setup.js page.html   # ファイルからも指定で
   `-format structured` で指定してください。
   `-format markdown`（別名 `md`）は、ページ本文を GitHub Flavored
   Markdown で出力します。見出し・リスト（タスクリストを含む）・表・
-  リンク・画像・コードブロックを保持し、スクリプト・スタイル・
-  フォーム部品は落とします。本文抽出の推測はせず body 全体をそのまま
-  変換するため、CSS で隠れているだけの要素も含まれます。リンクと画像の
+  リンク・画像・コードブロック・ボタンの文字を保持し、スクリプト・
+  スタイル・その他のフォーム部品は落とします。本文抽出の推測はせず
+  body 全体を変換しますが、描画幅で CSS により非表示
+  （`display: none`、`visibility: hidden`）の内容は出力しません。
+  閉じた `<details>` の中身は出力します。文字のないリンクには
+  `aria-label` か `title` をラベルとして使います。リンクと画像の
   参照は、URL 入力では絶対 URL に解決し、ローダーがダウンロードした
   ものは元の URL で示します。Markdown 入力のときの既定の出力名は
   `<name>.page.md` で、入力を上書きしません。

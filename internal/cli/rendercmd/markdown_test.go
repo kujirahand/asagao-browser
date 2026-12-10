@@ -171,3 +171,19 @@ func TestRunMarkdownInput(t *testing.T) {
 		t.Errorf("defaultOutput = %q, want doc.page.md", got)
 	}
 }
+
+func TestMarkdownSkipsCSSHiddenButKeepsDetails(t *testing.T) {
+	dir := t.TempDir()
+	in := filepath.Join(dir, "p.html")
+	page := `<style>.x{display:none}</style><p class="x">hidden</p><details><summary>More</summary><p>inside</p></details>`
+	if err := os.WriteFile(in, []byte(page), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := Run([]string{"-format", "markdown", "-o", "-", in}, &out, &errOut); code != 0 {
+		t.Fatalf("code %d: %s", code, errOut.String())
+	}
+	if want := "More\n\ninside\n"; out.String() != want {
+		t.Errorf("got %q, want %q", out.String(), want)
+	}
+}

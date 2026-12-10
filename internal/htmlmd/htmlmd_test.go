@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/mdhtml"
 )
@@ -159,5 +160,31 @@ func TestConvertColspanClamp(t *testing.T) {
 	// The header row is clamped to the HTML limit of 1000 columns.
 	if n := strings.Count(strings.SplitN(got, "\n", 2)[0], "|"); n != 1001 {
 		t.Errorf("header cell borders = %d, want 1001 (1000 cells)", n)
+	}
+}
+
+func TestConvertIconLinkAndButton(t *testing.T) {
+	for _, tc := range []struct{ html, want string }{
+		{`<p><a href="#a" aria-label="Permalink: A"><svg></svg></a></p>`, "[Permalink: A](#a)\n"},
+		{`<p><a href="#a" title="Jump"><svg></svg></a></p>`, "[Jump](#a)\n"},
+		{`<ul><li><button>Products<svg></svg></button><ul><li>Platform</li></ul></li></ul>`, "- Products\n  - Platform\n"},
+		{`<p><button>one</button><button>two</button></p>`, "one two\n"},
+	} {
+		if got := convert(t, tc.html, Options{}); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.html, got, tc.want)
+		}
+	}
+}
+
+func TestConvertCSSHidden(t *testing.T) {
+	doc, err := dom.Parse(strings.NewReader(`<html><head><style>.a{display:none}.b{visibility:hidden}.c{visibility:visible}</style></head><body>` +
+		`<p>keep <img class="a" src="dark.png"><img class="b" src="x.png"></p><div class="a">gone</div>` +
+		`<div class="b">gone<span class="c">shown</span></div><ul><li class="b">gone</li></ul><hr class="b"></body></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := Convert(doc, Options{Styles: css.ComputeStyles(doc, doc.StylesheetText)})
+	if want := "keep\n\nshown\n"; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

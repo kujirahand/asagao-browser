@@ -14,7 +14,7 @@ func (c *converter) plainText(n *dom.Node) string {
 	var rec func(n *dom.Node)
 	rec = func(n *dom.Node) {
 		if n.IsText() {
-			b.WriteString(n.Text)
+			b.WriteString(c.text(n))
 			return
 		}
 		if n.Tag == "br" {
@@ -45,7 +45,7 @@ func (c *converter) inlineChildren(n *dom.Node) string {
 // inline renders one node in an inline context.
 func (c *converter) inline(n *dom.Node) string {
 	if n.IsText() {
-		return escapeText(n.Text)
+		return escapeText(c.text(n))
 	}
 	if n.IsComment() || c.excluded(n) {
 		return ""
@@ -63,6 +63,13 @@ func (c *converter) inline(n *dom.Node) string {
 		return c.link(n)
 	case "img":
 		return c.image(n)
+	case "button":
+		// A button's label is page text (Issue #681); the spaces keep
+		// adjacent buttons apart.
+		if s := c.inlineChildren(n); strings.TrimSpace(s) != "" {
+			return " " + s + " "
+		}
+		return ""
 	case "br":
 		return brMark
 	case "wbr":
@@ -144,13 +151,23 @@ func (c *converter) link(n *dom.Node) string {
 		}
 	}
 	if strings.TrimSpace(text) == "" {
+		if c.invisible(n) {
+			return ""
+		}
+		// An icon-only link takes its accessible name (Issue #680).
+		if label := strings.TrimSpace(n.Attr["aria-label"]); label != "" {
+			return "[" + escapeText(label) + "](" + linkDest(c.resolve(href), n.Attr["title"]) + ")"
+		}
+		if title := strings.TrimSpace(n.Attr["title"]); title != "" {
+			return "[" + escapeText(title) + "](" + linkDest(c.resolve(href), "") + ")"
+		}
 		u := c.resolve(href)
 		if strings.Contains(u, "://") || strings.HasPrefix(u, "mailto:") {
 			return "<" + u + ">"
 		}
 		// An autolink needs a scheme; a relative reference uses the
 		// empty-text link form instead.
-		return "[](" + linkDest(u, n.Attr["title"]) + ")"
+		return "[](" + linkDest(u, "") + ")"
 	}
 	return "[" + text + "](" + linkDest(c.resolve(href), n.Attr["title"]) + ")"
 }
@@ -175,6 +192,9 @@ func soleImageChild(n *dom.Node) (*dom.Node, bool) {
 // image renders an <img> element. An image with no usable source degrades
 // to its alt text.
 func (c *converter) image(n *dom.Node) string {
+	if c.invisible(n) {
+		return ""
+	}
 	src := strings.TrimSpace(n.Attr["data-asagao-lazy-src"])
 	if src == "" {
 		src = strings.TrimSpace(n.Attr["src"])
