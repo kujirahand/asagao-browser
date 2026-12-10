@@ -47,7 +47,11 @@ const pollInterval = 50 * time.Millisecond
 
 // valueFlags lists the flags that take a value, so "-o out.png" moves as a
 // pair when flags are reordered in front of the input.
-var valueFlags = map[string]bool{"o": true, "i": true, "format": true, "timeout": true, "settle": true, "scale": true, "svg-text": true, "cpuprofile": true, "script": true, "script-file": true}
+var valueFlags = map[string]bool{
+	"o": true, "i": true, "format": true, "timeout": true, "settle": true,
+	"wait-selector": true, "wait-ms": true, "wait-script": true, "wait-timeout": true,
+	"scale": true, "svg-text": true, "cpuprofile": true, "script": true, "script-file": true,
+}
 
 // reorderArgs moves flags (and their values) in front of the positional
 // arguments, because the flag package stops parsing at the first one.
@@ -81,17 +85,21 @@ func reorderArgs(args []string) []string {
 
 // config is the parsed command line.
 type config struct {
-	input   string
-	output  string
-	format  string
-	timeout time.Duration
-	settle  time.Duration
-	scale   float64
-	svgText string
-	debug   bool
-	runJS   bool
-	verbose bool
-	profile bool
+	input        string
+	output       string
+	format       string
+	timeout      time.Duration
+	settle       time.Duration
+	waitSelector string
+	waitMs       int
+	waitScript   string
+	waitTimeout  time.Duration
+	scale        float64
+	svgText      string
+	debug        bool
+	runJS        bool
+	verbose      bool
+	profile      bool
 	// cpuProfile is the -cpuprofile file; empty means no CPU profile.
 	cpuProfile string
 	scripts    []userScript
@@ -167,6 +175,10 @@ func parseArgs(args []string, stderr io.Writer) (*config, error) {
 	fs.StringVar(&c.format, "format", "", "output format: png, svg, text, dom, json, structured (page metadata as JSON) or markdown (page body as Markdown) (default: from the -o extension, otherwise png)")
 	fs.DurationVar(&c.timeout, "timeout", 10*time.Second, "longest time to wait for scripts to finish; after it a warning is printed and rendering continues")
 	fs.DurationVar(&c.settle, "settle", 300*time.Millisecond, "the page counts as finished when no script job has run for this long")
+	fs.StringVar(&c.waitSelector, "wait-selector", "", "wait until an element matching this CSS selector appears (replaces the default settle wait)")
+	fs.IntVar(&c.waitMs, "wait-ms", 0, "wait this many milliseconds after load (or after -wait-selector / -wait-script) before rendering (replaces the default settle wait)")
+	fs.StringVar(&c.waitScript, "wait-script", "", "wait until this JavaScript expression evaluates to a truthy value (needs JavaScript; replaces the default settle wait)")
+	fs.DurationVar(&c.waitTimeout, "wait-timeout", 0, "timeout for -wait-selector and -wait-script (default: -timeout)")
 	fs.Float64Var(&c.scale, "scale", 2, "PNG scale relative to 72-dpi points (2 = 144 dpi)")
 	fs.StringVar(&c.svgText, "svg-text", svgout.TextModeText, "how SVG writes text: text (<text> elements) or outline (glyph paths)")
 	fs.BoolVar(&c.debug, "debug", false, "svg: wrap each item in <g data-item-index data-item-type>; json/text: add details such as the form control of an item")
@@ -208,13 +220,21 @@ func parseArgs(args []string, stderr io.Writer) (*config, error) {
 	if c.svgText != svgout.TextModeText && c.svgText != svgout.TextModeOutline {
 		return nil, fmt.Errorf("unknown -svg-text %q (want text or outline)", c.svgText)
 	}
-	if c.timeout <= 0 {
-		return nil, errors.New("-timeout must be positive")
-	}
-	if c.settle < 0 {
-		return nil, errors.New("-settle must not be negative")
+	if err := c.waitOptions().Validate(c.runJS); err != nil {
+		return nil, err
 	}
 	return c, nil
+}
+
+func (c *config) waitOptions() browser.WaitOptions {
+	return browser.WaitOptions{
+		Selector:    c.waitSelector,
+		Script:      c.waitScript,
+		Delay:       time.Duration(c.waitMs) * time.Millisecond,
+		WaitTimeout: c.waitTimeout,
+		Timeout:     c.timeout,
+		Settle:      c.settle,
+	}
 }
 
 // resolveFormat decides the output format: an explicit -format wins; without
@@ -355,6 +375,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if len(c.scripts) > 0 && !jsOn {
 		return errors.New("-script and -script-file require a build with the asagao_js tag")
 	}
+	if c.waitScript != "" && !jsOn {
+		return errors.New("-wait-script requires a build with the asagao_js tag")
+	}
 
 	// warnings collects the settle warnings for the -verbose summary.
 	var warnings []string
@@ -419,16 +442,21 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 	defer parsed.Session.Close()
 	defer giobackend.FlushStorage()
-	if jsOn {
-		// The settle wait is charged to the script phase: the time is
-		// spent waiting for script jobs (timers, fetches) to quiesce.
+	waitOpts := c.waitOptions()
+	if jsOn || waitOpts.HasExplicitWait() {
+		// The settle / explicit wait is charged to the script phase:
+		// the time is spent waiting for script jobs (timers, fetches)
+		// or the requested wait condition.
 		var settleStart time.Time
 		if c.prof != nil {
 			settleStart = time.Now()
 		}
-		waitSettle(parsed.Session.JobsDone, c.timeout, c.settle, warn)
+		err := browser.WaitPage(parsed.Doc, parsed.Session, jsOn, waitOpts, warn)
 		if c.prof != nil {
 			c.prof.AddExclusive(loadprofile.PhaseScript, time.Since(settleStart))
+		}
+		if err != nil {
+			return err
 		}
 	}
 

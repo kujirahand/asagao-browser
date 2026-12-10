@@ -713,7 +713,7 @@ asagao query [flags] -i input selector
 - **出力。** `{"selector":..., "input":..., "count":N, "matches":[...]}` を標準出力、または `-o` のファイルへ。各 match は `index`、`tag`、`id`、`class`、`attributes`（全属性）、`text`（子孫テキスト。空白は圧縮し 500 文字で切り捨て）、`html`（outer HTML。4000 文字で切り捨て、その際は `htmlTruncated` が付く）、`line`（開始タグの元の行番号。スクリプトが作った要素は 0）、`path`（要素パス。例: `/html/body/div[1]/p[2]`）を持ちます。JSON は HTML をエスケープせずに書くため `html` 項目がタグとして読め、空の `id`、`class`、`attributes` は `""` や `{}` として出さず省略されます。
 - **box。** `box` はレイアウトがその要素に与えた矩形で、その要素または子孫に辿れる描画アイテムの和集合です。`{"page":0, "x":..., "y":..., "width":..., "height":...}`（単位はポイント）。レイアウトがアイテムを生まなかった要素（`display:none` など）では項目ごと省略されます。テキストアイテムの幅は文字列の送り幅なので、テキストだけで決まる box は近似です。
 - **形式。** `-format` で出力形式を選べます: `json`（既定。上記）、`csv`、`tsv`、`html`。それ以外の値は引数エラーです。`csv` と `tsv` はヘッダ行と一致 1 件につき 1 行を、平らな列 `index`、`tag`、`id`、`class`、`attributes`（全属性をキー順に `key=value; key=value` とつないだもの）、`text`、`html`、`line`、`path`、`box_page`、`box_x`、`box_y`、`box_width`、`box_height`（box が無い要素では空欄）で出力し、区切り文字・引用符・改行を含む値はクォートされます。`html` はセレクタ・入力・件数を表示し、同じ列を表にした、単独で完結する HTML 文書を出力します（すべての値は HTML エスケープされるため、一致した要素の outer HTML はテキストとして表示されます）。一致がなければ `csv` と `tsv` はヘッダ行のみ、`html` は空の表を出力します。
-- **フラグ。** `-i` 入力（位置引数の代わり）、`-o` 出力（`-` は標準出力）、`-format`（上記）、`-js` / `-nojs`、`-timeout` と `-settle`（`asagao render` と同じ落ち着き判定）。
+- **フラグ。** `-i` 入力（位置引数の代わり）、`-o` 出力（`-` は標準出力）、`-format`（上記）、`-js` / `-nojs`、`-timeout` と `-settle`（`asagao render` と同じ落ち着き判定）、`-wait-selector`・`-wait-ms`・`-wait-script`・`-wait-timeout`（`asagao render` と同じ明示的な待機条件）。
 - **終了コード。** セレクタが 1 件以上に一致すれば `0`、一致がなければ `1`（選んだ形式でレポートは出力されます）、引数エラー（入力なし、不正なセレクタ、読めない入力、不正な `-format`）は `2`。
 
 ### スクリプト: フォーム部品
