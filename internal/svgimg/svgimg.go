@@ -386,7 +386,9 @@ func rasterize(data []byte, w, h, depth int) (img *image.RGBA, err error) {
 			err = fmt.Errorf("svgimg: rasterizer panic: %v", r)
 		}
 	}()
-	icon, err := oksvg.ReadIconStream(bytes.NewReader(data))
+	// Issue #756: oksvg cannot read arc flags packed without separators
+	// ("a20 20 0 0020 20"), so normalize path data before parsing.
+	icon, err := oksvg.ReadIconStream(bytes.NewReader(normalizeSVGPaths(data)))
 	if err != nil {
 		return nil, err
 	}
