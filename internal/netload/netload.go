@@ -94,6 +94,12 @@ type Document struct {
 	// (Issue #627 item 6), in document order, without duplicates.
 	// It is empty unless the user opted in to script blocking.
 	Blocked []string
+	// Origins maps a localized subresource file name back to the
+	// absolute URL it was downloaded from (Issue #649). Consumers that
+	// present references from the parsed page (the Markdown output,
+	// for one) use it to show the original URL instead of the local
+	// name. It is nil for non-HTTP loads.
+	Origins map[string]string
 	// StatusCode is the HTTP status code of the main document
 	// response (200 for a normal load, 4xx for an error page that was
 	// rendered anyway; see Load). It is 0 for non-HTTP loads.
@@ -699,7 +705,14 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 		os.RemoveAll(dir)
 		return nil, err
 	}
+	origins := map[string]string{}
+	for abs, name := range l.names {
+		if name != "" {
+			origins[name] = abs
+		}
+	}
 	doc := &Document{
+		Origins:    origins,
 		Path:       index,
 		Base:       base,
 		DocBase:    l.docBase,

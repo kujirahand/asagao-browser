@@ -41,6 +41,7 @@ asagao render page.html -format text -o -       # アイテム一覧を標準出
 asagao render page.html -format json -debug     # 詳細付きの page.json
 asagao render page.html -format dom -o -        # スクリプト実行後の DOM
 asagao render page.html -format structured -o - # title・OpenGraph・JSON-LD などを JSON で
+asagao render page.html -format markdown -o -  # ページ本文を Markdown で
 asagao render page.html -nojs -o out.png        # スクリプトを実行しない
 asagao render -script 'document.title = "x"' page.html   # 自分のJSをページで実行
 asagao render -script-file setup.js page.html   # ファイルからも指定できる
@@ -52,17 +53,26 @@ asagao render -script-file setup.js page.html   # ファイルからも指定で
   サブリソースは、別に `RESOURCE SKIPPED <url>` として報告します。
   クッキー、キャッシュ、Web Storage はビューアと共有で、ページからは
   ビューアと同じプロファイルに読み書きすることになります。
-- `-format` は `png`（既定）、`svg`、`text`、`dom`、`json`、`structured` です。
-  省略時は `-o` の拡張子で決まります（`.svg`、`.txt`、`.html`、`.json`）。
-  `-o` を省略すると入力名から決まる名前（`page.png`、`page.svg`、
-  `page.txt`、`page.json`、`page.dom.html`、`page.structured.json`）に
-  なり、`-o -` は標準出力へ書きます。
+- `-format` は `png`（既定）、`svg`、`text`、`dom`、`json`、`structured`、
+  `markdown` です。省略時は `-o` の拡張子で決まります（`.svg`、`.txt`、
+  `.html`、`.json`、`.md`、`.markdown`）。`-o` を省略すると入力名から
+  決まる名前（`page.png`、`page.svg`、`page.txt`、`page.json`、
+  `page.dom.html`、`page.structured.json`、`page.md`）になり、`-o -` は
+  標準出力へ書きます。
   `-format structured` は、ページの title・lang・description・canonical URL・
   author・keywords・Open Graph と Twitter のタグ・その他の meta タグ・
   links（スタイルシートは除く）・JSON-LD ブロック（不正なブロックは
   `jsonLdErrors`）を1つの JSON オブジェクトにして出力します。拡張子 `.json` は
   従来どおり `json`（描画アイテム）を選び、`structured` にはならないので、
   `-format structured` で指定してください。
+  `-format markdown`（別名 `md`）は、ページ本文を GitHub Flavored
+  Markdown で出力します。見出し・リスト（タスクリストを含む）・表・
+  リンク・画像・コードブロックを保持し、スクリプト・スタイル・
+  フォーム部品は落とします。本文抽出の推測はせず body 全体をそのまま
+  変換するため、CSS で隠れているだけの要素も含まれます。リンクと画像の
+  参照は、URL 入力では絶対 URL に解決し、ローダーがダウンロードした
+  ものは元の URL で示します。Markdown 入力のときの既定の出力名は
+  `<name>.page.md` で、入力を上書きしません。
   複数ページ（png、svg）は `name-1.png`、`name-2.png`、… に書き出し、
   標準出力には出せません。png で1枚のビットマップに収まらないほど
   背の高いページは、横帯に分割して同じ形式で複数ファイルに書き出します。
@@ -103,7 +113,7 @@ asagao render -script-file setup.js page.html   # ファイルからも指定で
   `console.error: <テキスト>` の形で出します。
 - ページ分割の経路（PDF とページ分割の PNG/SVG）の `-verbose` はフォント
   情報が中心で、取得のデバッグログを出すのは連続経路（`asagao render` の
-  png/svg/text/dom/json/structured と `asagao query`）だけです。
+  png/svg/text/dom/json/structured/markdown と `asagao query`）だけです。
 - `-profile`（連続経路のみ）を付けると、読み込み内訳を標準エラーに出し
   ます。全体時間に続いて、取得、HTMLパース、CSS、JS実行（静止待ちを
   含む）、レイアウト（初回のフォントセット読み込みを含む）、描画の各

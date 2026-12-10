@@ -19,7 +19,7 @@ import (
 type pipeline int
 
 const (
-	pipeHeadless pipeline = iota // rendercmd: continuous layout, scripts, png / svg / text / dom / json / structured
+	pipeHeadless pipeline = iota // rendercmd: continuous layout, scripts, png / svg / text / dom / json / structured / markdown
 	pipeHTML                     // htmlcmd: paged HTML conversion, pdf (and paged png / svg)
 	pipeMarkdown                 // mdcmd: paged Markdown conversion, pdf (and paged png)
 )
@@ -149,7 +149,7 @@ func isMarkdown(input string) bool {
 // renderPipeline decides which implementation handles "asagao render" and
 // builds its arguments (args are those after "render").
 //
-//   - text, dom, json and structured always go to the headless renderer.
+//   - text, dom, json, structured and markdown always go to the headless renderer.
 //   - pdf (by -format or by a .pdf output name) goes to the paged converter:
 //     mdcmd for Markdown inputs, htmlcmd otherwise. A URL input always
 //     goes to htmlcmd, even when its path ends in .md (see isMarkdown).
@@ -167,7 +167,7 @@ func renderPipeline(args []string) (renderPlan, error) {
 		return renderPlan{}, err
 	}
 	if strings.EqualFold(s.format, "html") {
-		return renderPlan{}, errors.New("-format html is not supported (want png, svg, text, dom, json, structured or pdf)")
+		return renderPlan{}, errors.New("-format html is not supported (want png, svg, text, dom, json, structured, markdown or pdf)")
 	}
 	headless := renderPlan{pipe: pipeHeadless, args: args}
 	switch effectiveFormat(s.format, s.output) {

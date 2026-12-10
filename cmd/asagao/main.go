@@ -2,7 +2,7 @@
 // window, the headless renderer / converter and the compatibility linter.
 //
 //	asagao browser [URL|file]     open the browser window
-//	asagao render [flags] input   render to png / svg / text / dom / json / structured / pdf
+//	asagao render [flags] input   render to png / svg / text / dom / json / structured / markdown / pdf
 //	asagao lint [flags] input...  check compatibility of HTML / CSS / SVG
 //	asagao query [flags] selector input   extract elements as JSON
 //	asagao run [flags] script.js       drive the browser from a script
@@ -101,7 +101,7 @@ const usageTemplate = `usage: asagao <command> [arguments]
 commands:
   browser [URL|file]       open the browser window
   browser-kiosk [URL|file]  open a fullscreen browser without tabs or toolbar (Esc to exit)
-  render [flags] input     render a page headlessly (png, svg, text, dom, json, structured) or convert it (pdf)
+  render [flags] input     render a page headlessly (png, svg, text, dom, json, structured, markdown) or convert it (pdf)
   lint [flags] input...    check whether pages, stylesheets and SVG images display correctly
   query [flags] selector input   print the elements a CSS selector matches, as JSON
   run [flags] script.js [args...]   drive the browser from a JavaScript program (Selenium-style API)
