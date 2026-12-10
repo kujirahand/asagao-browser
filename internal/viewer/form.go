@@ -456,6 +456,7 @@ type checkClick struct {
 // reuse は前回の対象の gesture.Click をノード引きで引き継ぐためのものです
 // （nil 可。reusedClick 参照）。
 func buildCheckClicks(doc *giobackend.Document, reuse map[*dom.Node]*gesture.Click) []*checkClick {
+	reuse = clickMemo(reuse)
 	var out []*checkClick
 	for pi, p := range doc.Pages {
 		for _, c := range p.Controls {
@@ -630,6 +631,7 @@ type btnClick struct {
 // reuse は前回の対象の gesture.Click をノード引きで引き継ぐためのものです
 // （nil 可。reusedClick 参照）。
 func buildButtonClicks(doc *giobackend.Document, reuse map[*dom.Node]*gesture.Click) []*btnClick {
+	reuse = clickMemo(reuse)
 	var out []*btnClick
 	for pi, p := range doc.Pages {
 		for _, c := range p.Controls {
@@ -696,6 +698,7 @@ type summaryClick struct {
 // reuse は前回の対象の gesture.Click をノード引きで引き継ぐためのものです
 // （nil 可。reusedClick 参照）。
 func buildSummaryClicks(doc *giobackend.Document, reuse map[*dom.Node]*gesture.Click) []*summaryClick {
+	reuse = clickMemo(reuse)
 	var out []*summaryClick
 	for pi, p := range doc.Pages {
 		for _, c := range p.Controls {
@@ -839,6 +842,7 @@ type labelClick struct {
 // reuse は前回の対象の gesture.Click をノード引きで引き継ぐためのものです
 // （nil 可。reusedClick 参照）。
 func buildLabelClicks(doc *giobackend.Document, reuse map[*dom.Node]*gesture.Click) []*labelClick {
+	reuse = clickMemo(reuse)
 	var out []*labelClick
 	if doc.DOM == nil || doc.DOM.Body == nil {
 		return nil

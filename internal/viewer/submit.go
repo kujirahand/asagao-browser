@@ -34,6 +34,7 @@ type submitClick struct {
 // reuse は前回の対象の gesture.Click をノード引きで引き継ぐためのものです
 // （nil 可。reusedClick 参照）。
 func buildSubmitClicks(doc *giobackend.Document, reuse map[*dom.Node]*gesture.Click) []*submitClick {
+	reuse = clickMemo(reuse)
 	var out []*submitClick
 	for pi, p := range doc.Pages {
 		for _, c := range p.Controls {

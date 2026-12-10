@@ -88,17 +88,36 @@ func reusedClick(reuse map[*dom.Node]*gesture.Click, n *dom.Node) *gesture.Click
 	if c, ok := reuse[n]; ok && c != nil {
 		return c
 	}
-	return new(gesture.Click)
+	c := new(gesture.Click)
+	if reuse != nil {
+		reuse[n] = c
+	}
+	return c
+}
+
+// clickMemo returns a working map for one build*Clicks pass, seeded
+// from the previous targets' clicks. Memoizing into it (reusedClick)
+// makes every area of the same node in a single build share one
+// gesture.Click: a link split into several line or page fragments
+// would otherwise get one Click per fragment on the first build and
+// silently drop all but the last on the next rebuild.
+func clickMemo(reuse map[*dom.Node]*gesture.Click) map[*dom.Node]*gesture.Click {
+	m := make(map[*dom.Node]*gesture.Click, len(reuse))
+	for n, c := range reuse {
+		m[n] = c
+	}
+	return m
 }
 
 // buildLinkClicks collects the clickable links of a laid-out document.
 // reuse carries the previous targets' gesture.Click objects by node
 // (nil on a fresh load); see reusedClick.
 func buildLinkClicks(doc *giobackend.Document, reuse map[*dom.Node]*gesture.Click) []*linkClick {
+	memo := clickMemo(reuse)
 	var out []*linkClick
 	for pi, p := range doc.Pages {
 		for _, l := range p.Links {
-			out = append(out, &linkClick{click: reusedClick(reuse, l.Node), page: pi, link: l})
+			out = append(out, &linkClick{click: reusedClick(memo, l.Node), page: pi, link: l})
 		}
 	}
 	return out

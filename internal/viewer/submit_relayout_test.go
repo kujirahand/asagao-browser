@@ -86,6 +86,9 @@ func TestSubmitClickAcrossRelayout(t *testing.T) {
 	if !lastOK {
 		t.Fatalf("click straddling a relayout did not submit")
 	}
+	if want := srv.URL + "/w/index.php?search=sakana"; lastReq.URL != want {
+		t.Fatalf("submitted URL = %q, want %q", lastReq.URL, want)
+	}
 }
 
 // Issue #727: a Wikipedia-shaped search form whose server markup is
