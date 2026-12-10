@@ -173,9 +173,11 @@ func TestOverflowNotWarned(t *testing.T) {
 			t.Errorf("%s: %s warned: %v", d.prop, d.val, got)
 		}
 	}
-	w := &warn.Collector{}
-	checkDecl(decl{prop: "overflow", val: "bogus"}, w)
-	if len(w.Sorted()) != 1 {
-		t.Errorf("overflow: bogus not warned")
+	for _, d := range []decl{{prop: "overflow", val: "bogus"}, {prop: "overflow", val: "hidden auto scroll"}, {prop: "overflow-x", val: "bogus"}, {prop: "overflow-y", val: "bogus"}} {
+		w := &warn.Collector{}
+		checkDecl(d, w)
+		if len(w.Sorted()) != 1 {
+			t.Errorf("%s: %s not warned", d.prop, d.val)
+		}
 	}
 }
