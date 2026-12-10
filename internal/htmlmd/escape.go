@@ -27,6 +27,19 @@ func escapeText(s string) string {
 			b.WriteByte('\\')
 			b.WriteRune(r)
 			i += size
+		case '\ue001', '\ue002':
+			// The converter's own placeholders: a literal U+E001 /
+			// U+E002 in the page (icon fonts use the private use
+			// area) must not turn into a hard break or a space.
+			i += size
+		case '~':
+			if i+1 < len(s) && s[i+1] == '~' {
+				b.WriteString("\\~\\~")
+				i += 2
+			} else {
+				b.WriteByte('~')
+				i++
+			}
 		case '&':
 			if isEntityAt(s, i) {
 				b.WriteString("&amp;")
@@ -94,7 +107,17 @@ func finalizeInline(s string) string {
 	}
 	lines := strings.Split(s, brMark)
 	for i, ln := range lines {
-		ln = strings.TrimSpace(strings.ReplaceAll(ln, nbspMark, " "))
+		lines[i] = strings.TrimSpace(strings.ReplaceAll(ln, nbspMark, " "))
+	}
+	// A <br> at the very start or end leaves an empty line; drop it
+	// rather than emitting a stray backslash.
+	for len(lines) > 0 && lines[0] == "" {
+		lines = lines[1:]
+	}
+	for len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	for i, ln := range lines {
 		lines[i] = escapeLineStart(ln)
 	}
 	return strings.Join(lines, "\\\n")

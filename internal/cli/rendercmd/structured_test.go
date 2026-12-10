@@ -102,3 +102,24 @@ func TestRunStructuredFormatToFile(t *testing.T) {
 		t.Errorf("output = %s, %v", b, err)
 	}
 }
+
+// TestRunStructuredNoJS checks that JSON-LD is still collected when
+// scripts are disabled: the scripts then stay in doc.Scripts, so the
+// extractor must not look for them in the tree (Issue #649).
+func TestRunStructuredNoJS(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "page.html")
+	page := `<!doctype html><html><head><title>T</title>` +
+		`<script type="application/ld+json">{"@type":"Thing","name":"x"}</script>` +
+		`</head><body><p>body</p></body></html>`
+	if err := os.WriteFile(path, []byte(page), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if err := run([]string{"-format", "structured", "-nojs", "-o", "-", path}, &out, &errb); err != nil {
+		t.Fatalf("run: %v (%s)", err, errb.String())
+	}
+	if !strings.Contains(out.String(), `"Thing"`) {
+		t.Errorf("structured output with -nojs lacks the JSON-LD block:\n%s", out.String())
+	}
+}
