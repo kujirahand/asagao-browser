@@ -43,6 +43,16 @@ type controlWidget struct {
 	// フォーカスを得た時点の値（blur 時の change 判定に使う）。
 	wasFocused bool
 	focusValue string
+	// 枠の上部などでクリックが Editor に届かない場合の受け皿。Editor は
+	// 静的描画とのベースライン合わせで (hitPadX, hitDY) ずらして置くため、
+	// 枠の上端と左端に Editor のヒットエリア外の帯ができる。枠全体で
+	// クリックを受け、その帯のクリックではフォーカスとキャレットを移す。
+	focusClick  *gesture.Click
+	hitRect     image.Rectangle // 直近の layoutControls で描いた枠（ページ座標 pt）
+	hitPadX     int             // 直近の Editor の横オフセット
+	hitDY       int             // 直近の Editor の縦オフセット
+	hitShaper   *text.Shaper
+	hitFontSize unit.Sp
 }
 
 // buildControlWidgets は全ページの Controls から、EditorBacked な部品の
@@ -70,7 +80,7 @@ func buildControlWidgets(doc *giobackend.Document) []*controlWidget {
 				init = nodeText(c.Node)
 			}
 			ed.SetText(init)
-			out = append(out, &controlWidget{page: pi, ctrl: c, ed: ed, logged: init})
+			out = append(out, &controlWidget{page: pi, ctrl: c, ed: ed, logged: init, focusClick: new(gesture.Click)})
 		}
 	}
 	return out
@@ -114,8 +124,120 @@ func (st *browserState) pollEdits(gtx layout.Context) {
 				}
 			}
 		}
+		for {
+			ev, ok := w.focusClick.Update(gtx.Source)
+			if !ok {
+				break
+			}
+			if ev.Kind == gesture.KindClick {
+				st.handleFocusClick(gtx, w, ev)
+			}
+		}
 		st.syncEditorFocus(gtx, w)
 	}
+}
+
+// handleFocusClick は枠のクリックキャッチャーが受けたクリックを処理します。
+// Editor のヒットエリア内のクリックは Editor 自身が処理済みなので何もしません。
+// 枠の上部などで Editor に届かなかったクリックでは、フォーカスを与え、
+// クリック位置に近い文字境界へキャレットを移します。
+func (st *browserState) handleFocusClick(gtx layout.Context, w *controlWidget, ev gesture.ClickEvent) {
+	if w.hitShaper == nil {
+		return
+	}
+	if pointInEditorArea(ev.Position, w.hitRect, w.hitPadX, w.hitDY) {
+		// Editor 自身が処理するクリック。
+		return
+	}
+	gtx.Execute(key.FocusCmd{Tag: w.ed})
+	// 計測は描画時 (layoutControls) と同じ 1pt = 1px の座標系で行う。
+	// pollEdits の gtx はウィンドウの Metric のままなので、HiDPI では
+	// 送り幅がスケールしてキャレットがずれてしまう。
+	gtx.Metric = unit.Metric{PxPerDp: 1, PxPerSp: 1}
+	area := w.hitRect.Add(image.Pt(w.hitPadX, w.hitDY))
+	val := w.ed.Text()
+	lineStart, line := 0, val
+	if !w.ed.SingleLine {
+		// 対象行はクリックの Y から行高で推定する。上部の帯は先頭行、
+		// 枠の下端は最終行になる。Editor のスクロール量と折り返しは
+		// 取得できないため、スクロール中や折り返し時は近似になる。
+		lines := strings.Split(val, "\n")
+		_, lh := gioLineMetrics(w.hitShaper, gtx, w.hitFontSize, editorSample(val))
+		row := 0
+		if lh > 0 {
+			row = (ev.Position.Y - area.Min.Y) / int(lh)
+		}
+		if row < 0 {
+			row = 0
+		}
+		if row >= len(lines) {
+			row = len(lines) - 1
+		}
+		line = lines[row]
+		for _, l := range lines[:row] {
+			lineStart += len([]rune(l)) + 1 // +1 は改行ぶん
+		}
+	}
+	shown := line
+	if w.ed.Mask != 0 {
+		shown = strings.Repeat(string(w.ed.Mask), len([]rune(line)))
+	}
+	adv := lineRuneAdvances(w.hitShaper, gtx, w.hitFontSize, shown)
+	// 横スクロールしている 1 行入力では、Editor のスクロール量が
+	// 取得できないため X がその分ずれる（既知の制限）。
+	idx := lineStart + caretFromAdvances(adv, float64(ev.Position.X-area.Min.X))
+	w.ed.SetCaret(idx, idx)
+}
+
+// pointInEditorArea は、枠 rect の中で Editor が実際にヒットを受ける範囲
+// （枠を (padX, dy) ずらした同じ大きさの矩形と枠の共通部分）に pos が
+// 入っているかを返します。
+func pointInEditorArea(pos image.Point, rect image.Rectangle, padX, dy int) bool {
+	return pos.In(rect.Add(image.Pt(padX, dy)).Intersect(rect))
+}
+
+// caretFromAdvances は、ルーンごとの送り幅 adv から、x（行の先頭から
+// の距離）に最も近いルーン境界の番号を返します。各ルーンの中央までが
+// そのルーンの手前の境界で、中央を過ぎたら次の境界とします。x が 0 以下
+// なら 0、行末より右なら行末です。
+func caretFromAdvances(adv []float64, x float64) int {
+	pos := 0.0
+	for i, a := range adv {
+		if x <= pos+a/2 {
+			return i
+		}
+		pos += a
+	}
+	return len(adv)
+}
+
+// lineRuneAdvances は Gio のシェイパーで line を実測し、ルーンごとの送り幅を
+// 返します。複数のルーンにまたがるグリフの幅は均等に割ります。
+func lineRuneAdvances(sh *text.Shaper, gtx layout.Context, size unit.Sp, line string) []float64 {
+	sh.LayoutString(text.Parameters{
+		Font:     font.Font{},
+		PxPerEm:  fixed.I(gtx.Sp(size)),
+		MaxWidth: 1 << 20,
+	}, line)
+	var out []float64
+	acc := 0.0
+	for {
+		g, ok := sh.NextGlyph()
+		if !ok {
+			break
+		}
+		acc += float64(g.Advance) / 64
+		if n := int(g.Runes); n > 0 {
+			for i := 0; i < n; i++ {
+				out = append(out, acc/float64(n))
+			}
+			acc = 0
+		}
+	}
+	if acc > 0 && len(out) > 0 {
+		out[len(out)-1] += acc
+	}
+	return out
 }
 
 // syncEditorFocus は Editor のフォーカス遷移をスクリプト側へ伝えます。
@@ -209,6 +331,12 @@ func (st *browserState) layoutControls(gtx layout.Context, sh *text.Shaper, page
 		// 枠のクリップで切れる。領域を補正量ぶん縮めると、textarea の
 		// スクロール範囲やキャレットの可視判定が枠とずれるため。
 		cs := clip.Rect(r).Push(gtx.Ops)
+		// Editor より背面で枠全体のクリックを受ける。Editor をずらして
+		// 置くため、枠の上部などのクリックは Editor に届かない。
+		w.focusClick.Add(gtx.Ops)
+		pointer.CursorText.Add(gtx.Ops)
+		w.hitRect, w.hitPadX, w.hitDY = r, padX, dy
+		w.hitShaper, w.hitFontSize = sh, size
 		tr := op.Offset(r.Min.Add(image.Pt(padX, dy))).Push(gtx.Ops)
 		g := gtx
 		g.Constraints = layout.Exact(r.Size())
