@@ -2,6 +2,7 @@ package netload
 
 import (
 	"context"
+	"golang.org/x/text/encoding/unicode"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -26,6 +27,46 @@ func TestDecodeCSS(t *testing.T) {
 		if got := string(decodeCSS(c.raw, c.ct)); got != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+func TestDecodeCSSUTF16AndInvalidHeader(t *testing.T) {
+	want := `a{content:"・"}`
+	for _, tc := range []struct {
+		name  string
+		order unicode.Endianness
+		bom   unicode.BOMPolicy
+		ct    string
+	}{
+		{"le bom overrides header", unicode.LittleEndian, unicode.UseBOM, "text/css; charset=shift_jis"},
+		{"be bom overrides header", unicode.BigEndian, unicode.UseBOM, "text/css; charset=shift_jis"},
+		{"header utf16le", unicode.LittleEndian, unicode.IgnoreBOM, "text/css; charset=utf-16le"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := unicode.UTF16(tc.order, tc.bom).NewEncoder().Bytes([]byte(want))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := string(decodeCSS(raw, tc.ct)); got != want {
+				t.Fatalf("got %q, want %q", got, want)
+			}
+		})
+	}
+	raw := []byte("@charset \"Shift_JIS\";a{content:\"\x81\x45\"}")
+	if got := string(decodeCSS(raw, "text/css; charset=unknown-encoding")); !strings.Contains(got, "・") {
+		t.Fatalf("invalid header should fall back to @charset: %q", got)
+	}
+}
+
+func TestFetchCSSDecodedSizeLimit(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/css; charset=windows-1252")
+		w.Write([]byte{0x80, 0x80, 0x80, 0x80})
+	}))
+	defer srv.Close()
+	_, _, _, err := fetchText(context.Background(), srv.Client(), srv.URL, CacheDefault, "", "", 5)
+	if err == nil || !strings.Contains(err.Error(), "body exceeds") {
+		t.Fatalf("expected decoded size error, got %v", err)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/net/html/charset"
+	"golang.org/x/text/encoding/unicode"
 )
 
 // isCSSContentType reports whether ct names a stylesheet.
@@ -23,30 +24,38 @@ func isCSSContentType(ct string) bool {
 // A body that is not valid UTF-8 and names no charset keeps the old
 // sniffed decoding.
 func decodeCSS(raw []byte, ct string) []byte {
+	// A BOM takes precedence over HTTP and @charset, including UTF-16.
 	if bytes.HasPrefix(raw, []byte("\xEF\xBB\xBF")) {
 		return raw[3:]
+	}
+	if bytes.HasPrefix(raw, []byte("\xFF\xFE")) {
+		out, _ := unicode.UTF16(unicode.LittleEndian, unicode.UseBOM).NewDecoder().Bytes(raw)
+		return out
+	}
+	if bytes.HasPrefix(raw, []byte("\xFE\xFF")) {
+		out, _ := unicode.UTF16(unicode.BigEndian, unicode.UseBOM).NewDecoder().Bytes(raw)
+		return out
 	}
 	label := ""
 	if _, params, err := mime.ParseMediaType(ct); err == nil {
 		label = params["charset"]
 	}
-	if label == "" {
-		label = atCharset(raw)
+	enc, name := charset.Lookup(label)
+	if enc == nil {
+		enc, name = charset.Lookup(atCharset(raw))
+		// Only an ASCII @charset declaration mapping to UTF-16 is
+		// interpreted as UTF-8; an HTTP charset can specify UTF-16.
+		if strings.HasPrefix(name, "utf-16") {
+			return raw
+		}
 	}
-	if label == "" {
+	if enc == nil {
 		if utf8.Valid(raw) {
 			return raw
 		}
-		enc, _, _ := charset.DetermineEncoding(raw, ct)
-		if out, err := enc.NewDecoder().Bytes(raw); err == nil {
-			return out
-		}
-		return raw
+		enc, _, _ = charset.DetermineEncoding(raw, ct)
 	}
-	enc, name := charset.Lookup(label)
-	// Per CSS Syntax, @charset "utf-16*" means UTF-8 (the rule was
-	// readable as ASCII, so the file cannot really be UTF-16).
-	if enc == nil || strings.HasPrefix(name, "utf-16") || name == "utf-8" {
+	if name == "utf-8" {
 		return raw
 	}
 	out, err := enc.NewDecoder().Bytes(raw)

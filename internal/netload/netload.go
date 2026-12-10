@@ -389,7 +389,11 @@ func readResponse(resp *http.Response, limit int64, decode bool, rejectEarly boo
 		if int64(len(raw)) > limit {
 			return nil, nil, "", resp.StatusCode, fmt.Errorf("body exceeds %d bytes", limit)
 		}
-		return decodeCSS(raw, ct), resp.Request.URL, ct, resp.StatusCode, nil
+		body := decodeCSS(raw, ct)
+		if int64(len(body)) > limit {
+			return nil, nil, "", resp.StatusCode, fmt.Errorf("body exceeds %d bytes", limit)
+		}
+		return body, resp.Request.URL, ct, resp.StatusCode, nil
 	}
 	if decode {
 		br, err = charset.NewReader(resp.Body, ct)
