@@ -36,6 +36,8 @@ func TestDefaultOutputMarkdown(t *testing.T) {
 		{"README.md", "README.page.md"}, // never overwrite the input
 		{"docs/guide.markdown", "docs/guide.md"},
 		{"https://example.com/a/b.html", "b.md"},
+		{"README.MD", "README.page.md"}, // case-insensitive filesystems
+		{"guide.Md", "guide.page.md"},
 	} {
 		if got := defaultOutput(tc.input, "markdown"); got != tc.want {
 			t.Errorf("defaultOutput(%q, markdown) = %q, want %q", tc.input, got, tc.want)
@@ -121,5 +123,51 @@ func TestRunMarkdownFromURL(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("markdown output lacks %q: %s", want, got)
 		}
+	}
+}
+
+// TestRunMarkdownByOutputExt checks that -o with a .md extension
+// selects the markdown format without an explicit -format.
+func TestRunMarkdownByOutputExt(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "page.html")
+	if err := os.WriteFile(path, []byte(`<html><body><h1>ByExt</h1></body></html>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outPath := filepath.Join(dir, "out.md")
+	var out, errb bytes.Buffer
+	if err := run([]string{"-o", outPath, path}, &out, &errb); err != nil {
+		t.Fatalf("run: %v (%s)", err, errb.String())
+	}
+	b, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "# ByExt") {
+		t.Errorf("out.md = %q, want markdown", b)
+	}
+}
+
+// TestRunMarkdownInput checks a Markdown input: the loader converts
+// it to HTML first, so -format markdown round-trips the structure.
+func TestRunMarkdownInput(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "doc.md")
+	if err := os.WriteFile(path, []byte("# Title\n\n- one\n- two\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if err := run([]string{"-format", "markdown", "-o", "-", path}, &out, &errb); err != nil {
+		t.Fatalf("run: %v (%s)", err, errb.String())
+	}
+	got := out.String()
+	for _, want := range []string{"# Title", "- one", "- two"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("markdown round trip lacks %q:\n%s", want, got)
+		}
+	}
+	// The default output must not overwrite the input.
+	if got := defaultOutput(path, "markdown"); got != filepath.Join(dir, "doc.page.md") {
+		t.Errorf("defaultOutput = %q, want doc.page.md", got)
 	}
 }

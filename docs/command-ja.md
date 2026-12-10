@@ -41,7 +41,7 @@ asagao render page.html -format text -o -       # アイテム一覧を標準出
 asagao render page.html -format json -debug     # 詳細付きの page.json
 asagao render page.html -format dom -o -        # スクリプト実行後の DOM
 asagao render page.html -format structured -o - # title・OpenGraph・JSON-LD などを JSON で
-asagao render page.html -format markdown -o -  # ページ本文を Markdown で
+asagao render page.html -format markdown -o -   # ページ本文を Markdown で
 asagao render page.html -nojs -o out.png        # スクリプトを実行しない
 asagao render -script 'document.title = "x"' page.html   # 自分のJSをページで実行
 asagao render -script-file setup.js page.html   # ファイルからも指定できる

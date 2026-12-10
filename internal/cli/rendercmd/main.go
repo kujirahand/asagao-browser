@@ -281,7 +281,7 @@ func defaultOutput(input, format string) string {
 		return name + ext
 	}
 	out := strings.TrimSuffix(input, filepath.Ext(input)) + ext
-	if format == "markdown" && out == input {
+	if format == "markdown" && strings.EqualFold(out, input) {
 		// A Markdown input rendered to Markdown would overwrite
 		// itself; write <name>.page.md instead (Issue #649).
 		out = strings.TrimSuffix(input, filepath.Ext(input)) + ".page" + ext

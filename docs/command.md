@@ -41,7 +41,7 @@ asagao render page.html -format text -o -       # item list on stdout
 asagao render page.html -format json -debug     # page.json with details
 asagao render page.html -format dom -o -        # DOM after the scripts ran
 asagao render page.html -format structured -o - # title, OpenGraph, JSON-LD, ... as JSON
-asagao render page.html -format markdown -o -  # the page body as Markdown
+asagao render page.html -format markdown -o -   # the page body as Markdown
 asagao render page.html -nojs -o out.png        # do not run the scripts
 asagao render -script 'document.title = "x"' page.html   # run your own JS in the page
 asagao render -script-file setup.js page.html   # the same, from a file
