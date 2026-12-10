@@ -1445,3 +1445,75 @@ func TestJSONNewActivateClose(t *testing.T) {
 		t.Fatalf("GET /json/new after close: title %v, want Page A", got["title"])
 	}
 }
+
+func TestNavigateAboutBlank(t *testing.T) {
+	site := newTestSite(t)
+	c, base, srv := connectPage(t)
+
+	c.result("Page.navigate", map[string]any{"url": site.URL + "/a.html"})
+	c.event("Page.frameNavigated")
+	c.event("Page.loadEventFired")
+
+	r := c.result("Page.navigate", map[string]any{"url": "about:blank"})
+	if _, bad := r["errorText"]; bad {
+		t.Errorf("Page.navigate(about:blank): unexpected errorText: %v", r)
+	}
+	if r["frameId"] != srv.pageID {
+		t.Errorf("frameId = %v, want %s", r["frameId"], srv.pageID)
+	}
+	nav := c.event("Page.frameNavigated")
+	frame, _ := nav["frame"].(map[string]any)
+	if frame["url"] != "about:blank" {
+		t.Errorf("Page.frameNavigated frame = %v, want url about:blank", frame)
+	}
+	c.event("Page.loadEventFired")
+
+	info := c.result("Target.getTargets", nil)["targetInfos"].([]any)[0].(map[string]any)
+	if info["title"] != "" || info["url"] != "about:blank" {
+		t.Errorf("targetInfo after about:blank = %v", info)
+	}
+	if l := httpGetList(t, base+"/json/list", testToken)[0]; l["url"] != "about:blank" {
+		t.Errorf("/json/list after about:blank = %v", l)
+	}
+
+	// Scripts run on the blank document.
+	res := c.result("Runtime.evaluate", map[string]any{"expression": "1+1", "returnByValue": true})["result"].(map[string]any)
+	if res["value"] != float64(2) {
+		t.Errorf("evaluate on about:blank = %v, want 2", res)
+	}
+
+	// createTarget with an http(s) URL navigates the one tab. With
+	// about:blank it deliberately does not: that is the "new page"
+	// call Puppeteer and Playwright make, and navigating there
+	// would blank the shared tab and emit navigation events the
+	// clients do not expect (see TestCreateTargetAutoAttachPreEvents).
+	c.result("Target.createTarget", map[string]any{"url": site.URL + "/b.html"})
+	info = c.result("Target.getTargets", nil)["targetInfos"].([]any)[0].(map[string]any)
+	if info["title"] != "Page B" {
+		t.Errorf("targetInfo after createTarget(b.html) = %v", info)
+	}
+	c.result("Target.createTarget", map[string]any{"url": "about:blank"})
+	info = c.result("Target.getTargets", nil)["targetInfos"].([]any)[0].(map[string]any)
+	if info["title"] != "Page B" {
+		t.Errorf("targetInfo after createTarget(about:blank) = %v, want the tab left as Page B", info)
+	}
+	// The skip is case-insensitive, like the navigate guard: an
+	// "ABOUT:BLANK" createTarget must not blank the tab either.
+	c.result("Target.createTarget", map[string]any{"url": "ABOUT:BLANK"})
+	info = c.result("Target.getTargets", nil)["targetInfos"].([]any)[0].(map[string]any)
+	if info["title"] != "Page B" {
+		t.Errorf("targetInfo after createTarget(ABOUT:BLANK) = %v, want the tab left as Page B", info)
+	}
+
+	// Reloading the blank page works and stays on about:blank.
+	c.result("Page.navigate", map[string]any{"url": "about:blank"})
+	c.event("Page.frameNavigated")
+	c.event("Page.loadEventFired")
+	c.result("Page.reload", nil)
+	nav = c.event("Page.frameNavigated")
+	frame, _ = nav["frame"].(map[string]any)
+	if frame["url"] != "about:blank" {
+		t.Errorf("Page.frameNavigated after reload = %v, want url about:blank", frame)
+	}
+	c.event("Page.loadEventFired")
+}

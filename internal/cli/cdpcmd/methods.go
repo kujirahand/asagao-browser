@@ -255,7 +255,12 @@ func (s *server) dispatch(cs *connState, sessionID, method string, raw json.RawM
 				events = append(events, ev)
 			}
 		}
-		if p.URL != "" && p.URL != "about:blank" {
+		// about:blank names the new page the client is asking for;
+		// the shared tab keeps its current page and no navigation
+		// events are emitted (Puppeteer / Playwright create pages
+		// this way and then navigate themselves). Page.navigate to
+		// about:blank does go to the blank page.
+		if p.URL != "" && !strings.EqualFold(p.URL, "about:blank") {
 			_, navErr, evs, rerr := s.navigate(cs, sessionID, p.URL, false)
 			if rerr != nil {
 				return nil, nil, rerr
@@ -485,8 +490,9 @@ func (s *server) targetInfoFor(browserContextID string) map[string]any {
 // navigate loads rawURL (or reloads the page) and returns the loader
 // id, the load error, the events to send, and a protocol error for a
 // URL that must not be navigated to at all. Like "gao serve", only
-// http(s) URLs are accepted: a remote client must not be able to read
-// the server's filesystem by navigating to file: URLs. A load error
+// http(s) URLs and about:blank are accepted: a remote client must
+// not be able to read the server's filesystem by navigating to
+// file: URLs. A load error
 // is reported in-band (Page.navigate's errorText), as Chrome does for
 // network failures. Callers hold mu.
 func (s *server) navigate(cs *connState, sessionID, rawURL string, reload bool) (loaderID string, navErr error, events []event, rerr *rpcError) {
@@ -495,8 +501,8 @@ func (s *server) navigate(cs *connState, sessionID, rawURL string, reload bool) 
 		if rawURL == "" {
 			return "", nil, nil, newRPCError(codeInvalidParams, "Cannot navigate to invalid URL")
 		}
-		if l := strings.ToLower(rawURL); !strings.HasPrefix(l, "http://") && !strings.HasPrefix(l, "https://") {
-			return "", nil, nil, newRPCError(codeInvalidParams, "Cannot navigate to invalid URL: only http(s) URLs can be navigated to: %q", rawURL)
+		if l := strings.ToLower(rawURL); l != "about:blank" && !strings.HasPrefix(l, "http://") && !strings.HasPrefix(l, "https://") {
+			return "", nil, nil, newRPCError(codeInvalidParams, "Cannot navigate to invalid URL: only http(s) URLs and about:blank can be navigated to: %q", rawURL)
 		}
 	}
 	loaderID = randomID()

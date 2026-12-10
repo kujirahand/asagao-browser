@@ -32,7 +32,7 @@ The server hands full control of a browser to whoever can reach it, so it is loc
 - The query token travels in the URL, so it can end up in logs of proxies and clients. This is acceptable only because the server is meant for localhost; do not expose it with `-allow-remote` on an untrusted network.
 - There is no TLS: with `-allow-remote`, the token and all traffic travel in plain text over HTTP/WebSocket, so anyone who can observe the path can take over the browser. Treat `-allow-remote` as usable only on a network you fully trust.
 - Requests with an `Origin` header are refused, the `Host` header must name the loopback interface (or the bind host) and the listen port, and no CORS headers are emitted.
-- `Page.navigate` and `Target.createTarget` accept only `http://` and `https://` URLs, so a client cannot read the server's files through `file:`.
+- `Page.navigate` accepts only `http://` and `https://` URLs and `about:blank`, and `Target.createTarget` only http(s) URLs, so a client cannot read the server's files through `file:`.
 - There is one tab, shared by all connections. Commands from several connections are serialized.
 
 ## HTTP endpoints
@@ -65,10 +65,10 @@ Error codes: `-32700` (not JSON), `-32600` (missing `id` or `method`), `-32601` 
 |---|---|
 | `Browser.getVersion` | `protocolVersion`, `product` (`Asagao/<version>`), `revision` (empty), `userAgent`, `jsVersion` (empty). |
 | `Target.getTargets` | `targetInfos` with the one page (`targetId` is the page id). The `targetInfo` includes `browserContextId` (the default context's id). |
-| `Target.createTarget {url}` | Navigates the **existing** tab (no new tab is ever created) and returns `{targetId}`, the page id. An empty or `about:blank` url navigates nowhere. If auto-attach is on and no page is attached to this connection yet, `Target.targetCreated` and `Target.attachedToTarget` are sent before the response. An unknown or disposed `browserContextId` is `-32000`. |
+| `Target.createTarget {url}` | Navigates the **existing** tab (no new tab is ever created) and returns `{targetId}`, the page id. An empty or `about:blank` url navigates nowhere: `about:blank` is the "new page" call clients make, and the shared tab keeps its page (use `Page.navigate` to actually go to the blank page). If auto-attach is on and no page is attached to this connection yet, `Target.targetCreated` and `Target.attachedToTarget` are sent before the response. An unknown or disposed `browserContextId` is `-32000`. |
 | `Target.activateTarget {targetId}` | Succeeds for the page id; an error for any other id. |
 | `Target.closeTarget {targetId}` | A **no-op** that returns `{success: true}`: the tab is the session itself and stays usable. |
-| `Page.navigate {url}` | Loads an http(s) URL and waits for it to settle. Returns `{frameId, loaderId}`; a load failure adds `errorText` (the result is still a success, as in Chrome). A non-http(s) URL is error `-32602`. After a successful load these events are sent, in order: `Page.frameStartedLoading`, `Page.frameNavigated`, `Page.lifecycleEvent` (`init`), then, when the request carried a `sessionId` or `Runtime.enable` was seen on the connection, `Runtime.executionContextsCleared` and `Runtime.executionContextCreated` (default context), then `Page.lifecycleEvent` (`domContentLoaded`), `Page.domContentEventFired`, `Page.lifecycleEvent` (`load`), `Page.loadEventFired`, `Page.lifecycleEvent` (`networkAlmostIdle`, `networkIdle`) and `Page.frameStoppedLoading`. |
+| `Page.navigate {url}` | Loads an http(s) URL (or `about:blank`) and waits for it to settle. Returns `{frameId, loaderId}`; a load failure adds `errorText` (the result is still a success, as in Chrome). Any other URL is error `-32602`. After a successful load these events are sent, in order: `Page.frameStartedLoading`, `Page.frameNavigated`, `Page.lifecycleEvent` (`init`), then, when the request carried a `sessionId` or `Runtime.enable` was seen on the connection, `Runtime.executionContextsCleared` and `Runtime.executionContextCreated` (default context), then `Page.lifecycleEvent` (`domContentLoaded`), `Page.domContentEventFired`, `Page.lifecycleEvent` (`load`), `Page.loadEventFired`, `Page.lifecycleEvent` (`networkAlmostIdle`, `networkIdle`) and `Page.frameStoppedLoading`. |
 | `Page.reload` | Reloads the page; the same events follow. |
 | `Page.getFrameTree` | `{frameTree: {frame}}` for the page (`id` is the page id, `url` is `about:blank` before the first load), without child frames. |
 | `Page.createIsolatedWorld {frameId, worldName}` | Returns `{executionContextId}` (ids start at 2) and sends `Runtime.executionContextCreated` for it. The world shares the page's script environment; it is not isolated. |
@@ -171,4 +171,4 @@ ports.
 - **`Runtime`**: `Runtime.getProperties`, `Runtime.queryObjects`, `Runtime.consoleAPICalled` and exception events are not supported.
 - **`DOM`**: node mutation and `DOM.describeNode`, `DOM.resolveNode`, shadow DOM and iframe content documents.
 - **Event broadcast**: events such as `Page.frameNavigated` go only to the connection whose command caused them, not to every connected client.
-- Other screenshot formats and options, `file:` and `data:` navigation, `about:blank` navigation, and the DevTools front end (`devtoolsFrontendUrl` is empty).
+- Other screenshot formats and options, `file:` and `data:` navigation, and the DevTools front end (`devtoolsFrontendUrl` is empty).
