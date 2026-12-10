@@ -10,20 +10,15 @@ import (
 	"golang.org/x/text/encoding/unicode"
 )
 
-// isCSSContentType reports whether ct names a stylesheet.
-func isCSSContentType(ct string) bool {
-	mt, _, err := mime.ParseMediaType(ct)
-	return err == nil && mt == "text/css"
-}
-
 // decodeCSS decodes a stylesheet body to UTF-8 following the CSS Syntax
 // rules: BOM, then the Content-Type charset, then an @charset rule at
-// the very start, then UTF-8. The HTML sniffing used for documents does
+// the very start, then the referencing document's charset (docCharset,
+// Issue #722), then UTF-8. The HTML sniffing used for documents does
 // not know @charset and falls back to windows-1252, which garbled
 // non-ASCII content strings (e.g. "・" became "ãƒ»" on Yahoo! JAPAN).
 // A body that is not valid UTF-8 and names no charset keeps the old
 // sniffed decoding.
-func decodeCSS(raw []byte, ct string) []byte {
+func decodeCSS(raw []byte, ct string, docCharset string) []byte {
 	// A BOM takes precedence over HTTP and @charset, including UTF-16.
 	if bytes.HasPrefix(raw, []byte("\xEF\xBB\xBF")) {
 		return raw[3:]
@@ -47,6 +42,17 @@ func decodeCSS(raw []byte, ct string) []byte {
 		// interpreted as UTF-8; an HTTP charset can specify UTF-16.
 		if strings.HasPrefix(name, "utf-16") {
 			return raw
+		}
+	}
+	if enc == nil && docCharset != "" {
+		// The referencing document's encoding is the last hint before
+		// guessing (Issue #722). Two of its values say nothing a validity
+		// check does not: "utf-8", and "windows-1252", which is the
+		// name DetermineEncoding guesses for a document with no declared
+		// encoding at all. Applying that guess here would garble a
+		// UTF-8 stylesheet, so both fall through to the check below.
+		if e, n := charset.Lookup(docCharset); e != nil && n != "utf-8" && n != "windows-1252" {
+			enc, name = e, n
 		}
 	}
 	if enc == nil {
