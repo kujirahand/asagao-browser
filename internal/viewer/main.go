@@ -42,6 +42,7 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/clog"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/fontdefaults"
+	"github.com/kujirahand/asagao-browser/internal/fontfetch"
 	"github.com/kujirahand/asagao-browser/internal/form"
 	"github.com/kujirahand/asagao-browser/internal/giobackend"
 	hlayout "github.com/kujirahand/asagao-browser/internal/layout"
@@ -449,8 +450,22 @@ func Run(args []string, kiosk bool) error {
 				fmt.Fprintf(os.Stderr, "font configuration: %v\n", tableErr)
 			} else {
 				renderer.SetFontDefaults(table, lang, localeLanguage != "")
+				// Downloaded fallback fonts are searched last (Issue #340).
+				var fetcher fontfetch.Fetcher
+				renderer.SetExtraFontDirs(fetcher.InstalledDirs(table))
 			}
 			renderer.SetFontFamilies(families)
+			if table != nil {
+				// An invalid [fallback-fonts] value is reported and treated
+				// as "off" (safe side). The download runs in the background
+				// and applies from the next start.
+				mode, modeErr := readFallbackFontDownload(configPath)
+				if modeErr != nil {
+					fmt.Fprintf(os.Stderr, "font configuration: %v; automatic font download is off\n", modeErr)
+					mode = "off"
+				}
+				startFallbackFontFetch(table, lang, mode)
+			}
 		}
 	}
 	if err != nil {

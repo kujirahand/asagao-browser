@@ -267,6 +267,24 @@ func langKeys(lang string) []string {
 	return keys
 }
 
+// FallbackPackageIDs returns the fallback package IDs for a normalized
+// language tag, most specific first (langKeys order, ending at "*"),
+// duplicates removed.
+func (t *Table) FallbackPackageIDs(lang string) []string {
+	keys := append(langKeys(lang), "*")
+	var ids []string
+	seen := make(map[string]bool)
+	for _, k := range keys {
+		for _, id := range t.FallbackFonts[k] {
+			if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids
+}
+
 // step is one level of the lookup order.
 type step struct {
 	from  string

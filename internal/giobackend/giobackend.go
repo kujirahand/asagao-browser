@@ -690,6 +690,14 @@ type Renderer struct {
 	// loaded (Issue #339). Only the browser opts in.
 	fontFallback func(dirs []string) (*text.FontSet, error)
 
+	// extraFontDirs are searched after the OS font directories (Issue #340).
+	extraFontDirs []string
+
+	// usedFontFallback and resolveWantsFallback record how the last font
+	// set was built, for NeedsFallbackFonts (Issue #340 §8.2).
+	usedFontFallback     bool
+	resolveWantsFallback bool
+
 	// loadFontSet overrides text.LoadFontSet when non-nil. Tests use it to
 	// simulate an environment without fonts.
 	loadFontSet func(paths []string, a, b, c, d string) (*text.FontSet, error)
@@ -737,6 +745,30 @@ func (r *Renderer) SetFontDefaults(t *fontdefaults.Table, lang string, explicit 
 	r.fonts = nil
 }
 
+// SetExtraFontDirs sets directories searched after the OS font directories,
+// such as downloaded fallback font packages (Issue #340). It must be called
+// before first use; it drops a cached font set.
+func (r *Renderer) SetExtraFontDirs(dirs []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.extraFontDirs = append([]string(nil), dirs...)
+	r.fonts = nil
+}
+
+// NeedsFallbackFonts reports whether the current font resolution
+// qualifies for an automatic fallback-font download (Issue #340 §8.2):
+// the system font set failed to load, or sans-serif/default resolved
+// only at the fallback stage or not at all. It loads the font set if
+// needed (the result is cached, as for the first frame).
+func (r *Renderer) NeedsFallbackFonts() bool {
+	if _, err := r.fontSet(); err != nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.usedFontFallback || r.resolveWantsFallback
+}
+
 func (r *Renderer) imageCache() *imageCache {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -764,6 +796,7 @@ func (r *Renderer) SetImageDecodeNotify(f func()) {
 // genericFamilies returns the generic family assignments for fonts: the
 // default table's resolution when one is set, else the configured mappings.
 func (r *Renderer) genericFamilies(fonts *text.FontSet) map[string]string {
+	r.resolveWantsFallback = false
 	if r.fontDefaults == nil {
 		return r.fontFamilies
 	}
@@ -775,6 +808,16 @@ func (r *Renderer) genericFamilies(fonts *text.FontSet) map[string]string {
 	}, fonts.HasFamily)
 	for _, d := range diags {
 		log.Printf("font configuration: %s", d)
+	}
+	for _, g := range []string{"sans-serif", "default"} {
+		if families[g] == "" {
+			r.resolveWantsFallback = true
+		}
+	}
+	for _, c := range choices {
+		if c.From == "fallback" && (c.Generic == "sans-serif" || c.Generic == "default") {
+			r.resolveWantsFallback = true
+		}
 	}
 	if os.Getenv("ASAGAO_FONT_DEBUG") == "1" {
 		for _, c := range choices {
@@ -805,6 +848,8 @@ func (r *Renderer) fontSet() (*text.FontSet, error) {
 	}()
 	dirs := fontcfg.Gather("")
 	paths := fontcfg.Paths(dirs)
+	paths = append(paths, r.extraFontDirs...)
+	r.usedFontFallback = false
 	load := r.loadFontSet
 	if load == nil {
 		load = text.LoadFontSet
@@ -820,6 +865,7 @@ func (r *Renderer) fontSet() (*text.FontSet, error) {
 		}
 		log.Printf("font configuration: %v; starting with the fallback font", err)
 		fonts = fb
+		r.usedFontFallback = true
 	}
 	for _, name := range fonts.SetGenericFamilies(r.genericFamilies(fonts)) {
 		log.Printf("font configuration: font family %q is unavailable", name)
