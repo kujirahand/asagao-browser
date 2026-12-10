@@ -76,12 +76,29 @@ var jsCh = make(chan *giobackend.Parsed, 1)
 // winRef is the window, for invalidating from the JS job callback.
 var winRef *app.Window
 
+// reusedClick returns the gesture.Click a previous click target used
+// for node n, or a fresh one when reuse has none. A press and a
+// release can straddle the relayout a script job causes (a mousedown
+// handler, a timer): if the rebuilt target got a new gesture.Click,
+// the release would land on an object that never saw the press and
+// the click would be silently lost (Issue #727). The generic element
+// path already keeps its press state across rebuilds for the same
+// reason (see the st.press note in rebuild).
+func reusedClick(reuse map[*dom.Node]*gesture.Click, n *dom.Node) *gesture.Click {
+	if c, ok := reuse[n]; ok && c != nil {
+		return c
+	}
+	return new(gesture.Click)
+}
+
 // buildLinkClicks collects the clickable links of a laid-out document.
-func buildLinkClicks(doc *giobackend.Document) []*linkClick {
+// reuse carries the previous targets' gesture.Click objects by node
+// (nil on a fresh load); see reusedClick.
+func buildLinkClicks(doc *giobackend.Document, reuse map[*dom.Node]*gesture.Click) []*linkClick {
 	var out []*linkClick
 	for pi, p := range doc.Pages {
 		for _, l := range p.Links {
-			out = append(out, &linkClick{click: new(gesture.Click), page: pi, link: l})
+			out = append(out, &linkClick{click: reusedClick(reuse, l.Node), page: pi, link: l})
 		}
 	}
 	return out
@@ -388,7 +405,7 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 	lp.parsed = parsed
 	lp.jobsAtLoad = parsed.Session.DirtyJobs()
 	lp.doc = doc
-	lp.clicks = buildLinkClicks(doc)
+	lp.clicks = buildLinkClicks(doc, nil)
 	lp.applyLocalBase(parsed.Doc)
 	return lp
 }
@@ -1060,15 +1077,38 @@ func (st *browserState) rebuild() {
 		st.byPage[c.page] = append(st.byPage[c.page], c)
 	}
 	st.widgets = buildControlWidgets(st.page.doc)
-	st.checkables = buildCheckClicks(st.page.doc)
-	st.submits = buildSubmitClicks(st.page.doc)
-	st.buttons = buildButtonClicks(st.page.doc)
-	st.summaries = buildSummaryClicks(st.page.doc)
+	// The click targets keep their gesture.Click across a rebuild
+	// (keyed by DOM node): a press/release pair straddling this
+	// rebuild must still complete as a click (Issue #727).
+	checkReuse := map[*dom.Node]*gesture.Click{}
+	for _, c := range st.checkables {
+		checkReuse[c.ctrl.Node] = c.click
+	}
+	submitReuse := map[*dom.Node]*gesture.Click{}
+	for _, c := range st.submits {
+		submitReuse[c.ctrl.Node] = c.click
+	}
+	buttonReuse := map[*dom.Node]*gesture.Click{}
+	for _, c := range st.buttons {
+		buttonReuse[c.ctrl.Node] = c.click
+	}
+	summaryReuse := map[*dom.Node]*gesture.Click{}
+	for _, c := range st.summaries {
+		summaryReuse[c.ctrl.Node] = c.click
+	}
+	st.checkables = buildCheckClicks(st.page.doc, checkReuse)
+	st.submits = buildSubmitClicks(st.page.doc, submitReuse)
+	st.buttons = buildButtonClicks(st.page.doc, buttonReuse)
+	st.summaries = buildSummaryClicks(st.page.doc, summaryReuse)
 	if st.rangeDrags == nil {
 		st.rangeDrags = map[*dom.Node]*rangeDrag{}
 	}
 	st.ranges = buildRangeWidgets(st.page.doc, st.rangeDrags)
-	st.labels = buildLabelClicks(st.page.doc)
+	labelReuse := map[*dom.Node]*gesture.Click{}
+	for _, c := range st.labels {
+		labelReuse[c.label] = c.click
+	}
+	st.labels = buildLabelClicks(st.page.doc, labelReuse)
 	st.selects = buildSelectWidgets(st.page.doc)
 	st.elemAreas = st.buildElemAreas(st.page.doc)
 	st.elemBoxes = st.page.doc.ElementBoxes()
@@ -1110,7 +1150,11 @@ func (st *browserState) relayout() {
 		doc, err = renderer.LayoutRecordingBoxes(st.page.parsed)
 		if err == nil {
 			st.page.doc = doc
-			st.page.clicks = buildLinkClicks(doc)
+			linkReuse := map[*dom.Node]*gesture.Click{}
+			for _, c := range st.page.clicks {
+				linkReuse[c.link.Node] = c.click
+			}
+			st.page.clicks = buildLinkClicks(doc, linkReuse)
 			st.checks = form.NewState(doc.DOM)
 			st.rebuild()
 			for _, sw := range st.selects {
