@@ -470,9 +470,9 @@ func TestRuntimeEvaluate(t *testing.T) {
 		t.Errorf("undefined = %v", r)
 	}
 
-	// A statement does not parse as "return (...)": it is run as
-	// written and yields undefined.
-	if r := eval("var counter = 41; window.__n = counter + 1")["result"].(map[string]any); r["type"] != "undefined" {
+	// A statement list is run as written and yields its completion
+	// value, like Chrome.
+	if r := eval("var counter = 41; window.__n = counter + 1")["result"].(map[string]any); r["value"] != float64(42) {
 		t.Errorf("statement = %v", r)
 	}
 	if r := eval("window.__n")["result"].(map[string]any); r["value"] != float64(42) {
@@ -546,6 +546,156 @@ func TestRuntimeCallFunctionOn(t *testing.T) {
 
 	c.result("Runtime.releaseObject", map[string]any{"objectId": "x"})
 	c.result("Runtime.releaseObjectGroup", map[string]any{"objectGroup": "g"})
+}
+
+func TestRuntimeObjectIDs(t *testing.T) {
+	site := newTestSite(t)
+	c, _, _ := connectPage(t)
+	c.result("Page.navigate", map[string]any{"url": site.URL + "/a.html"})
+
+	evalObj := func(expr string) string {
+		r := c.result("Runtime.evaluate", map[string]any{"expression": expr})["result"].(map[string]any)
+		id, _ := r["objectId"].(string)
+		if id == "" {
+			t.Fatalf("%s: no objectId in %v", expr, r)
+		}
+		return id
+	}
+	const objExpr = "({mark: 7, getMark: function(){ return this.mark; }})"
+
+	// objectId as this.
+	id := evalObj(objExpr)
+	r := c.result("Runtime.callFunctionOn", map[string]any{
+		"functionDeclaration": "function() { return this.getMark(); }",
+		"objectId":            id,
+		"returnByValue":       true,
+	})["result"].(map[string]any)
+	if r["value"] != float64(7) {
+		t.Errorf("this.getMark() = %v", r)
+	}
+
+	// objectId as an argument.
+	r = c.result("Runtime.callFunctionOn", map[string]any{
+		"functionDeclaration": "(o) => o.getMark()",
+		"arguments":           []map[string]any{{"objectId": id}},
+		"returnByValue":       true,
+	})["result"].(map[string]any)
+	if r["value"] != float64(7) {
+		t.Errorf("o.getMark() = %v", r)
+	}
+
+	// awaitPromise.
+	r = c.result("Runtime.evaluate", map[string]any{"expression": "Promise.resolve(42)", "awaitPromise": true, "returnByValue": true})["result"].(map[string]any)
+	if r["value"] != float64(42) {
+		t.Errorf("await Promise.resolve(42) = %v", r)
+	}
+	r = c.result("Runtime.callFunctionOn", map[string]any{
+		"functionDeclaration": "() => Promise.resolve('ok')",
+		"awaitPromise":        true,
+		"returnByValue":       true,
+	})["result"].(map[string]any)
+	if r["value"] != "ok" {
+		t.Errorf("await callFunctionOn = %v", r)
+	}
+
+	// releaseObject makes the id stale.
+	c.result("Runtime.releaseObject", map[string]any{"objectId": id})
+	m := c.call("Runtime.callFunctionOn", map[string]any{
+		"functionDeclaration": "(o) => o",
+		"arguments":           []map[string]any{{"objectId": id}},
+	})
+	if code := errCode(t, m); code != -32000 {
+		t.Errorf("released objectId: code = %d, want -32000", code)
+	}
+
+	// returnByValue yields a value and no objectId.
+	r = c.result("Runtime.evaluate", map[string]any{"expression": "({a: 1})", "returnByValue": true})["result"].(map[string]any)
+	if _, has := r["objectId"]; has {
+		t.Errorf("returnByValue result has objectId: %v", r)
+	}
+	if v, _ := r["value"].(map[string]any); v["a"] != float64(1) {
+		t.Errorf("returnByValue value = %v", r)
+	}
+}
+
+// An objectId from an earlier document is stale after navigation.
+func TestRuntimeObjectIDAcrossDocuments(t *testing.T) {
+	site := newTestSite(t)
+	c, _, _ := connectPage(t)
+	c.result("Page.navigate", map[string]any{"url": site.URL + "/a.html"})
+	idA, _ := c.result("Runtime.evaluate", map[string]any{"expression": "({a: 1})"})["result"].(map[string]any)["objectId"].(string)
+	if idA == "" {
+		t.Fatal("no objectId on document A")
+	}
+	c.result("Page.navigate", map[string]any{"url": site.URL + "/b.html"})
+	idB, _ := c.result("Runtime.evaluate", map[string]any{"expression": "({b: 2})"})["result"].(map[string]any)["objectId"].(string)
+	if idB == "" {
+		t.Fatal("no objectId on document B")
+	}
+	m := c.call("Runtime.callFunctionOn", map[string]any{
+		"functionDeclaration": "(o) => o",
+		"arguments":           []map[string]any{{"objectId": idA}},
+	})
+	if code := errCode(t, m); code != -32000 {
+		t.Errorf("stale objectId: code = %d, want -32000", code)
+	}
+}
+
+func TestCallFunctionOnArgumentKinds(t *testing.T) {
+	site := newTestSite(t)
+	c, _, _ := connectPage(t)
+	c.result("Page.navigate", map[string]any{"url": site.URL + "/a.html"})
+	call := func(fn string, arg map[string]any) any {
+		r := c.result("Runtime.callFunctionOn", map[string]any{
+			"functionDeclaration": fn,
+			"arguments":           []map[string]any{arg},
+			"returnByValue":       true,
+		})["result"].(map[string]any)
+		return r["value"]
+	}
+	if v := call("(x) => x === undefined", map[string]any{}); v != true {
+		t.Errorf("empty argument: x === undefined = %v", v)
+	}
+	if v := call("(x) => x === null", map[string]any{"value": nil}); v != true {
+		t.Errorf("{value: null}: x === null = %v", v)
+	}
+}
+
+func TestEvaluatePromises(t *testing.T) {
+	site := newTestSite(t)
+	c, _, _ := connectPage(t)
+	c.result("Page.navigate", map[string]any{"url": site.URL + "/a.html"})
+	r := c.result("Runtime.evaluate", map[string]any{
+		"expression":    "new Promise(r => setTimeout(() => r(7), 50))",
+		"awaitPromise":  true,
+		"returnByValue": true,
+	})
+	if res, _ := r["result"].(map[string]any); res["value"] != float64(7) {
+		t.Errorf("delayed promise = %v", r)
+	}
+	r = c.result("Runtime.evaluate", map[string]any{
+		"expression":   "Promise.reject(new Error('no'))",
+		"awaitPromise": true,
+	})
+	if r["exceptionDetails"] == nil {
+		t.Errorf("rejected promise has no exceptionDetails: %v", r)
+	}
+}
+
+func TestEvaluateReturnByValueFalse(t *testing.T) {
+	site := newTestSite(t)
+	c, _, _ := connectPage(t)
+	c.result("Page.navigate", map[string]any{"url": site.URL + "/a.html"})
+	r := c.result("Runtime.evaluate", map[string]any{
+		"expression":    "({a: 1})",
+		"returnByValue": false,
+	})["result"].(map[string]any)
+	if _, has := r["value"]; has {
+		t.Errorf("returnByValue:false result has value: %v", r)
+	}
+	if id, _ := r["objectId"].(string); id == "" {
+		t.Errorf("returnByValue:false result has no objectId: %v", r)
+	}
 }
 
 func TestDOMGetDocumentAndQuery(t *testing.T) {
@@ -777,16 +927,190 @@ func TestTargetGetBrowserContexts(t *testing.T) {
 	r := c.result("Target.getBrowserContexts", nil)
 	ids, ok := r["browserContextIds"].([]any)
 	if !ok || len(ids) != 0 {
-		t.Errorf("getBrowserContexts = %v, want empty browserContextIds", r)
+		t.Errorf("getBrowserContexts = %v, want an empty list", r)
 	}
-	if r := c.result("Target.createBrowserContext", nil); r["browserContextId"] == "" || r["browserContextId"] == nil {
-		t.Errorf("createBrowserContext = %v", r)
+	cr := c.result("Target.createBrowserContext", nil)
+	newID, _ := cr["browserContextId"].(string)
+	if newID == "" {
+		t.Errorf("createBrowserContext = %v", cr)
+	}
+	r = c.result("Target.getBrowserContexts", nil)
+	if ids, _ := r["browserContextIds"].([]any); len(ids) != 1 || ids[0] != newID {
+		t.Errorf("getBrowserContexts = %v, want [%s]", r, newID)
 	}
 	if r := c.result("Target.disposeBrowserContext", map[string]any{"browserContextId": "x"}); len(r) != 0 {
 		t.Errorf("disposeBrowserContext = %v", r)
 	}
 	if r := c.result("Browser.close", nil); len(r) != 0 {
 		t.Errorf("Browser.close = %v", r)
+	}
+}
+
+// callConn sends one message through handleConnMessage on cs.
+func callConn(t *testing.T, srv *server, cs *connState, method string, params map[string]any) (map[string]any, []event) {
+	t.Helper()
+	msg, err := json.Marshal(map[string]any{"id": 1, "method": method, "params": params})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, events := srv.handleConnMessage(cs, msg)
+	if resp.Error != nil {
+		t.Fatalf("%s error: %+v", method, resp.Error)
+	}
+	r, _ := resp.Result.(map[string]any)
+	return r, events
+}
+
+func countEvents(events []event, method string) int {
+	n := 0
+	for _, e := range events {
+		if e.Method == method {
+			n++
+		}
+	}
+	return n
+}
+
+func TestTargetInfoHasBrowserContextID(t *testing.T) {
+	_, srv := startServer(t)
+	cs := newConnState()
+	want := srv.browserContextID
+	if want == "" {
+		t.Fatal("default browserContextID is empty")
+	}
+	check := func(what string, info any) {
+		m, _ := info.(map[string]any)
+		if m["browserContextId"] != want {
+			t.Errorf("%s browserContextId = %v, want %q", what, m["browserContextId"], want)
+		}
+	}
+	r, _ := callConn(t, srv, cs, "Target.getTargets", nil)
+	check("getTargets", r["targetInfos"].([]any)[0])
+	r, _ = callConn(t, srv, cs, "Target.getTargetInfo", map[string]any{"targetId": srv.pageID})
+	check("getTargetInfo", r["targetInfo"])
+	_, events := callConn(t, srv, cs, "Target.attachToTarget", map[string]any{"targetId": srv.pageID, "flatten": true})
+	if len(events) != 1 {
+		t.Fatalf("events = %+v", events)
+	}
+	check("attachedToTarget", events[0].Params.(map[string]any)["targetInfo"])
+}
+
+func TestBrowserContextLifecycle(t *testing.T) {
+	_, srv := startServer(t)
+	cs := newConnState()
+	r, _ := callConn(t, srv, cs, "Target.createBrowserContext", nil)
+	id, _ := r["browserContextId"].(string)
+	if id == "" {
+		t.Fatalf("createBrowserContext = %v", r)
+	}
+	has := func() bool {
+		r, _ := callConn(t, srv, cs, "Target.getBrowserContexts", nil)
+		ids, _ := r["browserContextIds"].([]string)
+		for _, x := range ids {
+			if x == id {
+				return true
+			}
+		}
+		return false
+	}
+	if !has() {
+		t.Error("created context missing from getBrowserContexts")
+	}
+	r, _ = callConn(t, srv, cs, "Target.getBrowserContexts", nil)
+	if ids, _ := r["browserContextIds"].([]string); len(ids) != 1 {
+		t.Errorf("getBrowserContexts = %v, want only the created id", r)
+	}
+	callConn(t, srv, cs, "Target.disposeBrowserContext", map[string]any{"browserContextId": id})
+	if has() {
+		t.Error("disposed context still listed")
+	}
+	// The default id is never listed.
+	callConn(t, srv, cs, "Target.disposeBrowserContext", map[string]any{"browserContextId": srv.browserContextID})
+	r, _ = callConn(t, srv, cs, "Target.getBrowserContexts", nil)
+	if ids, _ := r["browserContextIds"].([]string); len(ids) != 0 {
+		t.Errorf("getBrowserContexts = %v, want empty", r)
+	}
+}
+
+func TestCreateTargetAutoAttachPreEvents(t *testing.T) {
+	_, srv := startServer(t)
+	cs := newConnState()
+	// Browser-level flatten auto-attach attaches at once; detach so that
+	// createTarget sees a connection with no page session.
+	_, evs := callConn(t, srv, cs, "Target.setAutoAttach", map[string]any{"autoAttach": true, "flatten": true})
+	if len(evs) != 1 || len(cs.sessions) != 1 {
+		t.Fatalf("setAutoAttach events = %+v, sessions = %v", evs, cs.sessions)
+	}
+	for sid := range cs.sessions {
+		callConn(t, srv, cs, "Target.detachFromTarget", map[string]any{"sessionId": sid})
+	}
+	if len(cs.sessions) != 0 {
+		t.Fatalf("sessions = %v, want none", cs.sessions)
+	}
+	r, events := callConn(t, srv, cs, "Target.createTarget", map[string]any{"url": "about:blank"})
+	if r["targetId"] != srv.pageID {
+		t.Errorf("targetId = %v", r["targetId"])
+	}
+	if countEvents(events, "Target.targetCreated") != 1 || countEvents(events, "Target.attachedToTarget") != 1 {
+		t.Fatalf("events = %+v, want targetCreated + attachedToTarget", events)
+	}
+	for _, e := range events {
+		if !e.pre {
+			t.Errorf("event %s is not pre", e.Method)
+		}
+	}
+	if events[0].Method != "Target.targetCreated" {
+		t.Errorf("first event = %s, want targetCreated", events[0].Method)
+	}
+	sid, _ := events[1].Params.(map[string]any)["sessionId"].(string)
+	if cs.sessions[sid] != srv.pageID {
+		t.Errorf("session %q not registered: %v", sid, cs.sessions)
+	}
+
+	// Already attached: no duplicate attach.
+	_, events = callConn(t, srv, cs, "Target.createTarget", map[string]any{"url": "about:blank"})
+	if n := countEvents(events, "Target.attachedToTarget") + countEvents(events, "Target.targetCreated"); n != 0 {
+		t.Errorf("second createTarget emitted %d attach events: %+v", n, events)
+	}
+}
+
+// Without flatten, auto-attach and discover alone emit no pre events.
+func TestCreateTargetNoPreEventsWithoutFlatten(t *testing.T) {
+	_, srv := startServer(t)
+	cs := newConnState()
+	callConn(t, srv, cs, "Target.setAutoAttach", map[string]any{"autoAttach": true, "flatten": false})
+	callConn(t, srv, cs, "Target.setDiscoverTargets", map[string]any{"discover": true})
+	_, events := callConn(t, srv, cs, "Target.createTarget", map[string]any{"url": "about:blank"})
+	if n := countEvents(events, "Target.targetCreated") + countEvents(events, "Target.attachedToTarget"); n != 0 {
+		t.Errorf("events = %+v, want no attach events", events)
+	}
+	if len(cs.sessions) != 0 {
+		t.Errorf("sessions = %v, want none", cs.sessions)
+	}
+}
+
+func TestCreateTargetBrowserContextID(t *testing.T) {
+	_, srv := startServer(t)
+	cs := newConnState()
+	msg, _ := json.Marshal(map[string]any{"id": 1, "method": "Target.createTarget", "params": map[string]any{"url": "about:blank", "browserContextId": "nope"}})
+	resp, _ := srv.handleConnMessage(cs, msg)
+	if resp.Error == nil || resp.Error.Code != -32000 {
+		t.Errorf("unknown browserContextId: error = %+v, want -32000", resp.Error)
+	}
+	r, _ := callConn(t, srv, cs, "Target.createBrowserContext", nil)
+	id, _ := r["browserContextId"].(string)
+	r, _ = callConn(t, srv, cs, "Target.createTarget", map[string]any{"url": "about:blank", "browserContextId": id})
+	if r["targetId"] != srv.pageID {
+		t.Errorf("createTarget in a created context = %v", r)
+	}
+}
+
+func TestCreateTargetWithoutDiscoverOrAutoAttach(t *testing.T) {
+	_, srv := startServer(t)
+	cs := newConnState()
+	_, events := callConn(t, srv, cs, "Target.createTarget", map[string]any{"url": "about:blank"})
+	if len(events) != 0 || len(cs.sessions) != 0 {
+		t.Errorf("events = %+v, sessions = %v, want none", events, cs.sessions)
 	}
 }
 

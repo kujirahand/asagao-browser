@@ -80,11 +80,16 @@ func (s *server) serveWS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		resp, events := s.handleConnMessage(cs, data)
+		for _, ev := range events {
+			if ev.pre && !writeWS(ctx, c, ev) {
+				return
+			}
+		}
 		if !writeWS(ctx, c, resp) {
 			return
 		}
 		for _, ev := range events {
-			if !writeWS(ctx, c, ev) {
+			if !ev.pre && !writeWS(ctx, c, ev) {
 				return
 			}
 		}

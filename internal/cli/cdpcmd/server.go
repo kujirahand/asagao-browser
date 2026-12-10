@@ -71,6 +71,10 @@ type event struct {
 	Method    string `json:"method"`
 	Params    any    `json:"params"`
 	SessionID string `json:"sessionId,omitempty"`
+
+	// pre marks an event that must be sent before the response to the
+	// request that caused it. Not part of the JSON.
+	pre bool
 }
 
 // server is the DevTools HTTP / WebSocket handler. There is one tab,
@@ -84,12 +88,19 @@ type server struct {
 	pageID    string
 	browserID string
 
+	browserContextID string              // the default browser context
+	contexts         map[string]struct{} // contexts issued by Target.createBrowserContext; guarded by mu
+
 	mu      sync.Mutex
 	factory func() *driver.Driver
 	drv     *driver.Driver
 	dom     domState
-	closed  bool // set by close: no new driver is created afterwards
-	ws      wsRegistry
+
+	bridgeGen    uint64 // document generation the page-side object bridge was installed for
+	bridgeReady  bool
+	bridgePrefix string // random token of the current bridge install, part of every objectId
+	closed       bool   // set by close: no new driver is created afterwards
+	ws           wsRegistry
 
 	// defaultConn backs handleMessage, which has no connection of its
 	// own (used by tests); serveWS creates a fresh connState per
@@ -104,12 +115,13 @@ type server struct {
 // sessions attached over the connection and what the client switched
 // on. Guarded by server.mu.
 type connState struct {
-	sessions       map[string]string // sessionId -> targetId
-	discover       bool              // Target.setDiscoverTargets
-	autoAttach     bool              // Target.setAutoAttach
-	autoAttached   bool              // setAutoAttach already emitted its attachedToTarget on this connection
-	runtimeEnabled bool              // Runtime.enable seen on any session of this connection
-	worlds         []isolatedWorld   // isolated worlds the client asked for, recreated (with fresh ids) on every navigation
+	sessions          map[string]string // sessionId -> targetId
+	discover          bool              // Target.setDiscoverTargets
+	autoAttach        bool              // Target.setAutoAttach
+	autoAttachFlatten bool              // browser-level Target.setAutoAttach with autoAttach and flatten both true
+	autoAttached      bool              // setAutoAttach already emitted its attachedToTarget on this connection
+	runtimeEnabled    bool              // Runtime.enable seen on any session of this connection
+	worlds            []isolatedWorld   // isolated worlds the client asked for, recreated (with fresh ids) on every navigation
 }
 
 // isolatedWorld is a named isolated execution context. id 0 means the
@@ -144,7 +156,9 @@ func newServer(token, bindHost, port, version string, factory func() *driver.Dri
 	return &server{
 		token: token, bindHost: bindHost, port: port, version: version,
 		pageID: randomID(), browserID: randomID(), factory: factory,
-		defaultConn: newConnState(),
+		defaultConn:      newConnState(),
+		browserContextID: randomID(),
+		contexts:         map[string]struct{}{},
 	}
 }
 

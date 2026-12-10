@@ -43,12 +43,26 @@ func (s *server) dispatch(cs *connState, sessionID, method string, raw json.RawM
 		return nil, nil, nil
 
 	case "Target.getBrowserContexts":
-		return map[string]any{"browserContextIds": []string{}}, nil, nil
+		ids := []string{}
+		for id := range s.contexts {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		return map[string]any{"browserContextIds": ids}, nil, nil
 
 	case "Target.createBrowserContext":
-		return map[string]any{"browserContextId": randomID()}, nil, nil
+		id := randomID()
+		s.contexts[id] = struct{}{}
+		return map[string]any{"browserContextId": id}, nil, nil
 
 	case "Target.disposeBrowserContext":
+		var p struct {
+			BrowserContextID string `json:"browserContextId"`
+		}
+		if rerr := decodeParams(raw, &p); rerr != nil {
+			return nil, nil, rerr
+		}
+		delete(s.contexts, p.BrowserContextID)
 		return nil, nil, nil
 
 	case "Target.getTargetInfo":
@@ -127,6 +141,9 @@ func (s *server) dispatch(cs *connState, sessionID, method string, raw json.RawM
 			cs.autoAttached = true
 		}
 		cs.autoAttach = p.AutoAttach
+		if sessionID == "" {
+			cs.autoAttachFlatten = p.AutoAttach && p.Flatten
+		}
 		return nil, events, nil
 
 	case "Runtime.enable":
@@ -206,13 +223,38 @@ func (s *server) dispatch(cs *connState, sessionID, method string, raw json.RawM
 
 	case "Target.createTarget":
 		var p struct {
-			URL string `json:"url"`
+			URL              string `json:"url"`
+			BrowserContextID string `json:"browserContextId"`
 		}
 		if rerr := decodeParams(raw, &p); rerr != nil {
 			return nil, nil, rerr
 		}
-		// No second tab is ever created: the one tab navigates.
+		ctxID := p.BrowserContextID
+		if ctxID == "" {
+			ctxID = s.browserContextID
+		} else if _, ok := s.contexts[ctxID]; !ok && ctxID != s.browserContextID {
+			return nil, nil, newRPCError(codeServerError, "Failed to find browser context with given id")
+		}
+		// No second tab is ever created: the one tab navigates. A
+		// connection that has no session on it yet is told about the
+		// "new" page before the response, as Chrome does with auto-attach
+		// (Playwright reads its page registry right after the response).
 		var events []event
+		attached := false
+		for _, t := range cs.sessions {
+			if t == s.pageID {
+				attached = true
+				break
+			}
+		}
+		if !attached {
+			if cs.autoAttachFlatten {
+				events = append(events, event{Method: "Target.targetCreated", Params: map[string]any{"targetInfo": s.targetInfoFor(ctxID)}, pre: true})
+				_, ev := s.attachSessionFor(cs, ctxID)
+				ev.pre = true
+				events = append(events, ev)
+			}
+		}
 		if p.URL != "" && p.URL != "about:blank" {
 			_, navErr, evs, rerr := s.navigate(cs, sessionID, p.URL, false)
 			if rerr != nil {
@@ -221,7 +263,7 @@ func (s *server) dispatch(cs *connState, sessionID, method string, raw json.RawM
 			if navErr != nil {
 				return nil, nil, newRPCError(codeServerError, "%v", navErr)
 			}
-			events = evs
+			events = append(events, evs...)
 		}
 		return map[string]any{"targetId": s.pageID}, events, nil
 
@@ -296,18 +338,22 @@ func (s *server) dispatch(cs *connState, sessionID, method string, raw json.RawM
 
 	case "Runtime.evaluate":
 		var p struct {
-			Expression string `json:"expression"`
+			Expression    string `json:"expression"`
+			ReturnByValue bool   `json:"returnByValue"`
+			AwaitPromise  bool   `json:"awaitPromise"`
 		}
 		if rerr := decodeParams(raw, &p); rerr != nil {
 			return nil, nil, rerr
 		}
-		res, rerr := s.evaluate(p.Expression)
+		res, rerr := s.bridgeEval(p.Expression, p.AwaitPromise, p.ReturnByValue)
 		return res, nil, rerr
 
 	case "Runtime.callFunctionOn":
 		var p struct {
 			FunctionDeclaration string `json:"functionDeclaration"`
 			ObjectID            string `json:"objectId"`
+			ReturnByValue       bool   `json:"returnByValue"`
+			AwaitPromise        bool   `json:"awaitPromise"`
 			Arguments           []struct {
 				Value               json.RawMessage `json:"value"`
 				UnserializableValue string          `json:"unserializableValue"`
@@ -320,27 +366,45 @@ func (s *server) dispatch(cs *connState, sessionID, method string, raw json.RawM
 		if p.FunctionDeclaration == "" {
 			return nil, nil, newRPCError(codeInvalidParams, "functionDeclaration is required")
 		}
-		// This server never issues objectIds (results are always returned
-		// by value), so any objectId is unsupported.
+		var thisDesc any
 		if p.ObjectID != "" {
-			return nil, nil, newRPCError(codeServerError, "objectId is not supported")
+			thisDesc = map[string]any{"objectId": p.ObjectID}
 		}
-		args := make([]string, 0, len(p.Arguments))
+		args := make([]map[string]any, 0, len(p.Arguments))
 		for _, a := range p.Arguments {
-			if a.ObjectID != "" {
-				return nil, nil, newRPCError(codeServerError, "objectId is not supported")
+			switch {
+			case a.UnserializableValue != "":
+				if !validUnserializable(a.UnserializableValue) {
+					return nil, nil, newRPCError(codeInvalidParams, "Invalid unserializableValue: %q", a.UnserializableValue)
+				}
+				args = append(args, map[string]any{"unserializableValue": a.UnserializableValue})
+			case a.ObjectID != "":
+				args = append(args, map[string]any{"objectId": a.ObjectID})
+			case len(a.Value) > 0:
+				var v any
+				if err := json.Unmarshal(a.Value, &v); err != nil {
+					return nil, nil, newRPCError(codeInvalidParams, "Invalid argument value: %v", err)
+				}
+				args = append(args, map[string]any{"value": v})
+			default:
+				// No value at all means undefined, not null.
+				args = append(args, map[string]any{})
 			}
-			lit, rerr := argumentLiteral(a.Value, a.UnserializableValue)
-			if rerr != nil {
-				return nil, nil, rerr
-			}
-			args = append(args, lit)
 		}
-		src := "return (" + p.FunctionDeclaration + "\n).apply(undefined, [" + strings.Join(args, ",") + "])"
-		res, rerr := s.runBody(src)
+		res, rerr := s.bridgeCall(p.FunctionDeclaration, thisDesc, args, p.AwaitPromise, p.ReturnByValue)
 		return res, nil, rerr
 
-	case "Runtime.releaseObject", "Runtime.releaseObjectGroup":
+	case "Runtime.releaseObject":
+		var p struct {
+			ObjectID string `json:"objectId"`
+		}
+		if rerr := decodeParams(raw, &p); rerr != nil {
+			return nil, nil, rerr
+		}
+		s.releaseObject(p.ObjectID)
+		return nil, nil, nil
+
+	case "Runtime.releaseObjectGroup":
 		return nil, nil, nil
 
 	case "DOM.getDocument":
@@ -396,14 +460,25 @@ func (s *server) dispatch(cs *connState, sessionID, method string, raw json.RawM
 }
 
 func (s *server) targetInfo() map[string]any {
+	return s.targetInfoFor("")
+}
+
+// targetInfoFor builds the TargetInfo of the page in the given browser
+// context ("" = the default context). Clients such as Playwright drop
+// targets that carry no browserContextId.
+func (s *server) targetInfoFor(browserContextID string) map[string]any {
+	if browserContextID == "" {
+		browserContextID = s.browserContextID
+	}
 	title, pageURL := s.pageState()
 	return map[string]any{
-		"targetId":        s.pageID,
-		"type":            "page",
-		"title":           title,
-		"url":             pageURL,
-		"attached":        true,
-		"canAccessOpener": false,
+		"targetId":         s.pageID,
+		"browserContextId": browserContextID,
+		"type":             "page",
+		"title":            title,
+		"url":              pageURL,
+		"attached":         true,
+		"canAccessOpener":  false,
 	}
 }
 
@@ -529,11 +604,17 @@ func (s *server) currentDefaultContextID() int {
 // returns its id with the Target.attachedToTarget event announcing it.
 // Callers hold mu.
 func (s *server) attachSession(cs *connState) (string, event) {
+	return s.attachSessionFor(cs, "")
+}
+
+// attachSessionFor is attachSession with the browser context the
+// announced targetInfo belongs to ("" = the default context).
+func (s *server) attachSessionFor(cs *connState, browserContextID string) (string, event) {
 	id := randomID()
 	cs.sessions[id] = s.pageID
 	return id, event{Method: "Target.attachedToTarget", Params: map[string]any{
 		"sessionId":          id,
-		"targetInfo":         s.targetInfo(),
+		"targetInfo":         s.targetInfoFor(browserContextID),
 		"waitingForDebugger": false,
 	}}
 }
@@ -544,70 +625,6 @@ func originOf(rawURL string) string {
 		return ""
 	}
 	return u.Scheme + "://" + u.Host
-}
-
-// evaluate runs a Runtime.evaluate expression. The page API runs
-// source as a function body, so the expression is wrapped as
-// "return (<expr>)". When that does not parse (a statement such as
-// "var a = 1", or "throw ..."), the source is run unwrapped; the
-// retry happens only for a SyntaxError, which fails before anything
-// runs, so no side effect is ever executed twice. An unwrapped
-// statement yields undefined.
-func (s *server) evaluate(expr string) (any, *rpcError) {
-	return s.runBody("return ("+expr+"\n)", expr)
-}
-
-// runBody runs source (a complete function body) through the page API
-// and converts the outcome to an evaluate-style result. When fallback
-// is given and source fails with a SyntaxError (which fails before
-// anything runs), the fallback source is run instead.
-func (s *server) runBody(source string, fallback ...string) (any, *rpcError) {
-	d := s.getDriver()
-	if d.Tab().Session() == nil {
-		return nil, newRPCError(codeServerError, "Cannot evaluate: no page is loaded")
-	}
-	v, err := d.ExecuteScript(source)
-	if err != nil && len(fallback) > 0 && strings.Contains(err.Error(), "SyntaxError") {
-		v, err = d.ExecuteScript(fallback[0])
-	}
-	if err != nil {
-		if driver.ErrorName(err) == driver.JavascriptError {
-			return exceptionResult(err.Error()), nil
-		}
-		return nil, newRPCError(codeServerError, "%v", err)
-	}
-	return map[string]any{"result": remoteObject(v)}, nil
-}
-
-// argumentLiteral renders a callFunctionOn argument as a JS literal.
-func argumentLiteral(value json.RawMessage, unser string) (string, *rpcError) {
-	if unser != "" {
-		switch unser {
-		case "NaN", "Infinity", "-Infinity":
-			return unser, nil
-		case "-0":
-			return "-0", nil
-		}
-		if n, ok := strings.CutSuffix(unser, "n"); ok {
-			digits := strings.TrimPrefix(n, "-")
-			if digits != "" && strings.Trim(digits, "0123456789") == "" {
-				return unser, nil
-			}
-		}
-		return "", newRPCError(codeInvalidParams, "Invalid unserializableValue: %q", unser)
-	}
-	if len(value) == 0 {
-		return "undefined", nil
-	}
-	var v any
-	if err := json.Unmarshal(value, &v); err != nil {
-		return "", newRPCError(codeInvalidParams, "Invalid argument value: %v", err)
-	}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return "", newRPCError(codeInvalidParams, "Invalid argument value: %v", err)
-	}
-	return string(b), nil
 }
 
 func exceptionResult(msg string) map[string]any {
