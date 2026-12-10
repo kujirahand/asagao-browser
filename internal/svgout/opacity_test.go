@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/layout"
 )
 
@@ -29,5 +30,24 @@ func TestImageOpacity(t *testing.T) {
 	bg := layout.BackgroundImageItem{Src: "a.png", Dir: dir, W: 60, H: 60, TileW: 10, TileH: 10, RepeatX: true, RepeatY: true, Opacity: 0.25}
 	if s := render(bg); !strings.Contains(s, `opacity="0.25"`) {
 		t.Errorf("background lacks opacity:\n%s", s)
+	}
+}
+
+// TestOpacityGroup: an opacity group becomes a <g opacity> around its
+// items (Issue #695).
+func TestOpacityGroup(t *testing.T) {
+	red := css.Color{R: 1, A: 1}
+	p := &layout.Page{Width: 200, Height: 100, Items: []layout.Item{
+		layout.ClipItem{X: -1e6, Y: -1e6, W: 2e6, H: 2e6, Opacity: 0.5},
+		layout.RectItem{W: 10, H: 10, Fill: &red},
+		layout.ClipItem{End: true},
+	}}
+	out, err := Render([]*layout.Page{p}, nil, "", false, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out[0])
+	if !strings.Contains(s, `<g opacity="0.5">`) || strings.Contains(s, "clipPath") {
+		t.Errorf("group not emitted as <g opacity>:\n%s", s)
 	}
 }

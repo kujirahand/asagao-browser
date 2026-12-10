@@ -233,6 +233,44 @@ func (l *layouter) paginate(bottom float64) []*Page {
 		}
 	}
 
+	// openGroups tracks the opacity groups (Issue #695) open in each
+	// page's item list, outermost first. syncGroups reconciles them
+	// with the groups a primitive paints in: groups are opened outside
+	// the overflow clip, so the clip is closed before any group
+	// changes. A group interrupted by other content (paint order or a
+	// page break) is reopened as a new group with the same alpha.
+	type openGroup struct {
+		node *dom.Node
+		pin  *Pin
+	}
+	openGroups := make([][]openGroup, len(pages))
+	closeClip := func(k int) {
+		if cur := openClips[k]; cur != nil {
+			pages[k].Items = append(pages[k].Items, ClipItem{End: true, Pin: cur.pin})
+			openClips[k] = nil
+		}
+	}
+	syncGroups := func(k int, gs []opGroup, pin *Pin) {
+		cur := openGroups[k]
+		n := 0
+		for n < len(cur) && n < len(gs) && cur[n].node == gs[n].node && cur[n].pin == pin {
+			n++
+		}
+		if n == len(cur) && n == len(gs) {
+			return
+		}
+		closeClip(k)
+		for i := len(cur) - 1; i >= n; i-- {
+			pages[k].Items = append(pages[k].Items, ClipItem{End: true, Pin: cur[i].pin})
+		}
+		cur = cur[:n]
+		for _, g := range gs[n:] {
+			pages[k].Items = append(pages[k].Items, ClipItem{X: -1e6, Y: -1e6, W: 2e6, H: 2e6, Opacity: g.alpha, Pin: pin})
+			cur = append(cur, openGroup{g.node, pin})
+		}
+		openGroups[k] = cur
+	}
+
 	for _, p := range prims {
 		from := p.from
 		if from == nil {
@@ -278,6 +316,7 @@ func (l *layouter) paginate(bottom float64) []*Page {
 		case pFill:
 			for k := pageOf(p.y); k <= pageOf(p.y+p.h-pageEps); k++ {
 				if top, bot := span(k, p.y, p.h); bot-top > pageEps {
+					syncGroups(k, p.groups, pin)
 					syncClip(k, p.clip, pin)
 					c := p.color
 					pages[k].Items = append(pages[k].Items, RectItem{X: p.x, Y: top + off(k), W: p.w, H: bot - top, Fill: &c, RadiusX: p.rx, RadiusY: p.ry, Control: p.node, Pin: pin, Source: src})
@@ -286,6 +325,7 @@ func (l *layouter) paginate(bottom float64) []*Page {
 		case pRoundStroke:
 			for k := pageOf(p.y); k <= pageOf(p.y+p.h-pageEps); k++ {
 				if top, bot := span(k, p.y, p.h); bot-top > pageEps {
+					syncGroups(k, p.groups, pin)
 					syncClip(k, p.clip, pin)
 					c := p.color
 					pages[k].Items = append(pages[k].Items, RectItem{X: p.x, Y: top + off(k), W: p.w, H: bot - top, Stroke: &c, LineWidth: p.lw, RadiusX: p.rx, RadiusY: p.ry, Pin: pin, Source: src})
@@ -294,17 +334,20 @@ func (l *layouter) paginate(bottom float64) []*Page {
 		case pHLine:
 			k := pageOf(p.y)
 			y := p.y + off(k)
+			syncGroups(k, p.groups, pin)
 			syncClip(k, p.clip, pin)
 			pages[k].Items = append(pages[k].Items, LineItem{X1: p.x, Y1: y, X2: p.x + p.w, Y2: y, LineWidth: p.lw, Color: p.color, Style: p.style, Pin: pin, Source: src})
 		case pVLine:
 			for k := pageOf(p.y); k <= pageOf(p.y+p.h-pageEps); k++ {
 				if top, bot := span(k, p.y, p.h); bot-top > pageEps {
+					syncGroups(k, p.groups, pin)
 					syncClip(k, p.clip, pin)
 					pages[k].Items = append(pages[k].Items, LineItem{X1: p.x, Y1: top + off(k), X2: p.x, Y2: bot + off(k), LineWidth: p.lw, Color: p.color, Style: p.style, Pin: pin, Source: src})
 				}
 			}
 		case pText:
 			k := pageOf(p.y)
+			syncGroups(k, p.groups, pin)
 			syncClip(k, p.clip, pin)
 			var unselectable bool
 			var selection css.SelectionStyle
@@ -325,11 +368,13 @@ func (l *layouter) paginate(bottom float64) []*Page {
 					it.ClipX, it.ClipY, it.ClipW, it.ClipH = p.x, p.y+off(k), p.w, p.h
 				}
 			}
+			syncGroups(k, p.groups, pin)
 			syncClip(k, p.clip, pin)
 			pages[k].Items = append(pages[k].Items, it)
 		case pBgImage:
 			for k := pageOf(p.y); k <= pageOf(p.y+p.h-pageEps); k++ {
 				if top, bot := span(k, p.y, p.h); bot-top > pageEps {
+					syncGroups(k, p.groups, pin)
 					syncClip(k, p.clip, pin)
 					pages[k].Items = append(pages[k].Items, BackgroundImageItem{
 						Src: p.src, Dir: p.dir,
@@ -345,6 +390,7 @@ func (l *layouter) paginate(bottom float64) []*Page {
 		case pGradient:
 			for k := pageOf(p.y); k <= pageOf(p.y+p.h-pageEps); k++ {
 				if top, bot := span(k, p.y, p.h); bot-top > pageEps {
+					syncGroups(k, p.groups, pin)
 					syncClip(k, p.clip, pin)
 					pages[k].Items = append(pages[k].Items, GradientItem{
 						X: p.x, Y: top + off(k), W: p.w, H: bot - top,
@@ -364,6 +410,7 @@ func (l *layouter) paginate(bottom float64) []*Page {
 			y := p.y + off(k)
 			// An overflow clip around the frame stays open across
 			// the frame's own clip pair, which nests inside it.
+			syncGroups(k, p.groups, pin)
 			syncClip(k, p.clip, pin)
 			pages[k].Items = append(pages[k].Items, ClipItem{X: p.x, Y: y, W: p.w, H: p.h, Pin: pin})
 			for _, it := range p.items {
@@ -377,8 +424,9 @@ func (l *layouter) paginate(bottom float64) []*Page {
 		}
 	}
 	for k := range pages {
-		if oc := openClips[k]; oc != nil {
-			pages[k].Items = append(pages[k].Items, ClipItem{End: true, Pin: oc.pin})
+		closeClip(k)
+		for i := len(openGroups[k]) - 1; i >= 0; i-- {
+			pages[k].Items = append(pages[k].Items, ClipItem{End: true, Pin: openGroups[k][i].pin})
 		}
 	}
 	// Drop pages that carry no content of their own. An empty page-break

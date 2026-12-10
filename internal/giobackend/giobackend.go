@@ -1287,15 +1287,13 @@ func (p *Page) recordBand(idx int) *pageBand {
 	// ピン留めアイテムは DrawPinned が描くので索引に入らない。
 	// The clip stack is local to this recording: bands record in
 	// parallel, and the stack is balanced within one band.
-	var clips []clip.Stack
+	var clips []layerStack
 	bi := p.getBandIndex()
 	for _, i := range p.bandEmission(idx) {
 		it := p.items[i]
 		switch bi.entries[i].kind {
 		case bandClipStart:
-			ci := it.(layout.ClipItem)
-			r := clip.Rect{Min: image.Pt(int(ci.X), int(ci.Y)), Max: image.Pt(int(ci.X+ci.W+0.5), int(ci.Y+ci.H+0.5))}
-			clips = append(clips, r.Push(ops))
+			clips = append(clips, pushLayer(ops, it.(layout.ClipItem)))
 		case bandClipEnd:
 			if n := len(clips); n > 0 {
 				clips[n-1].Pop()
@@ -1400,7 +1398,7 @@ func isCheckMark(it layout.RectItem) bool {
 // clips is the recording's own clip stack, shared with the caller's
 // band emission loop so ClipItems interleave with indexed clip
 // boundaries in the same stack.
-func (b *builder) itemInBand(ops *op.Ops, it layout.Item, bandTop, bandBottom float64, clips *[]clip.Stack, pending *pendingSink) {
+func (b *builder) itemInBand(ops *op.Ops, it layout.Item, bandTop, bandBottom float64, clips *[]layerStack, pending *pendingSink) {
 	switch it := it.(type) {
 	case layout.TextItem:
 		b.textItem(ops, it)
@@ -1431,9 +1429,34 @@ func (b *builder) itemInBand(ops *op.Ops, it layout.Item, bandTop, bandBottom fl
 				*clips = (*clips)[:n-1]
 			}
 		} else {
-			r := clip.Rect{Min: image.Pt(int(it.X), int(it.Y)), Max: image.Pt(int(it.X+it.W+0.5), int(it.Y+it.H+0.5))}
-			*clips = append(*clips, r.Push(ops))
+			*clips = append(*clips, pushLayer(ops, it))
 		}
+	}
+}
+
+// layerStack is one open ClipItem: a clip, or an opacity group drawn
+// as a Gio opacity layer (composited once, Issue #695).
+type layerStack struct {
+	clip    clip.Stack
+	opacity paint.OpacityStack
+	group   bool
+}
+
+// pushLayer starts the clip or opacity group of a ClipItem start.
+func pushLayer(ops *op.Ops, ci layout.ClipItem) layerStack {
+	if a, ok := ci.Group(); ok {
+		return layerStack{opacity: paint.PushOpacity(ops, float32(a)), group: true}
+	}
+	r := clip.Rect{Min: image.Pt(int(ci.X), int(ci.Y)), Max: image.Pt(int(ci.X+ci.W+0.5), int(ci.Y+ci.H+0.5))}
+	return layerStack{clip: r.Push(ops)}
+}
+
+// Pop ends the layer.
+func (l layerStack) Pop() {
+	if l.group {
+		l.opacity.Pop()
+	} else {
+		l.clip.Pop()
 	}
 }
 

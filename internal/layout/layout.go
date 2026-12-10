@@ -62,6 +62,10 @@ type prim struct {
 	// opacity is the alpha of a pImage or pBgImage from the element's
 	// effective opacity; zero means not set (opaque). Set by dropInvisible.
 	opacity float64
+	// groups are the opacity groups (Issue #695) the primitive paints
+	// in, outermost first. Set by dropInvisible; paginate emits them
+	// as ClipItem pairs with Opacity.
+	groups []opGroup
 	// ofit, oposX, oposY, oiw, oih and ofs carry the object-fit data of
 	// a pImage: the keyword, the object-position, the intrinsic size in
 	// points and the font size for resolving position lengths. paginate

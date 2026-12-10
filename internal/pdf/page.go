@@ -32,6 +32,66 @@ type Page struct {
 	// imageOpacity is the alpha DrawImage and DrawBackground paint with;
 	// zero means unset (opaque). See SetImageOpacity.
 	imageOpacity float64
+	// forms are the transparency groups of this page (Issue #695), and
+	// groupStack the groups being recorded; see BeginGroup.
+	forms      []*formGroup
+	groupStack []groupFrame
+}
+
+// formGroup is a transparency group Form XObject holding the content of
+// one opacity group.
+type formGroup struct {
+	name  string
+	data  []byte
+	objID int
+}
+
+// groupFrame is the state saved by BeginGroup: the enclosing content and
+// its graphics state.
+type groupFrame struct {
+	outer        []byte
+	alpha        float64
+	fill, stroke float64
+	gsStack      []graphicsState
+}
+
+// BeginGroup starts an opacity group: the content drawn until the matching
+// EndGroup is recorded into a transparency group XObject, which EndGroup
+// paints with alpha a, so the group is composited as a whole. Groups nest.
+func (p *Page) BeginGroup(a float64) {
+	p.groupStack = append(p.groupStack, groupFrame{
+		outer:   append([]byte(nil), p.buf.Bytes()...),
+		alpha:   a,
+		fill:    p.fillAlpha,
+		stroke:  p.strokeAlpha,
+		gsStack: p.gsStack,
+	})
+	p.buf.Reset()
+	// The alpha constants are reset to 1 when a group XObject starts.
+	p.fillAlpha, p.strokeAlpha = 1, 1
+	p.gsStack = nil
+}
+
+// EndGroup ends the innermost group started by BeginGroup and paints it.
+// Without an open group it does nothing.
+func (p *Page) EndGroup() {
+	n := len(p.groupStack)
+	if n == 0 {
+		return
+	}
+	f := p.groupStack[n-1]
+	p.groupStack = p.groupStack[:n-1]
+	// Close any q the group left open, so its content is balanced.
+	for range p.gsStack {
+		p.buf.WriteString("Q\n")
+	}
+	form := &formGroup{name: fmt.Sprintf("Fm%d", len(p.forms)), data: append([]byte(nil), p.buf.Bytes()...)}
+	p.forms = append(p.forms, form)
+	p.buf.Reset()
+	p.buf.Write(f.outer)
+	p.fillAlpha, p.strokeAlpha, p.gsStack = f.fill, f.stroke, f.gsStack
+	a := min(max(f.alpha, 0), 1)
+	fmt.Fprintf(&p.buf, "q\n/%s gs\n/%s gs\n/%s Do\nQ\n", p.extGState("ca", a), p.extGState("CA", a), form.name)
 }
 
 // SetImageOpacity sets the alpha (0..1) that following DrawImage and
@@ -404,6 +464,9 @@ func (p *Page) DrawBackground(img *Image, x, y, w, h float64, rx, ry [4]float64,
 }
 
 func (w *Writer) writePage(p *Page) {
+	for len(p.groupStack) > 0 {
+		p.EndGroup()
+	}
 	w.stream(p.contentID, "", p.buf.Bytes(), true)
 	var res strings.Builder
 	res.WriteString("<<")
@@ -414,10 +477,13 @@ func (w *Writer) writePage(p *Page) {
 		}
 		res.WriteString(" >>")
 	}
-	if len(p.images) > 0 {
+	if len(p.images) > 0 || len(p.forms) > 0 {
 		res.WriteString(" /XObject <<")
 		for _, im := range p.images {
 			fmt.Fprintf(&res, " /%s %d 0 R", im.name(), im.objID)
+		}
+		for _, f := range p.forms {
+			fmt.Fprintf(&res, " /%s %d 0 R", f.name, f.objID)
 		}
 		res.WriteString(" >>")
 	}
@@ -436,6 +502,12 @@ func (w *Writer) writePage(p *Page) {
 		res.WriteString(" >>")
 	}
 	res.WriteString(" >>")
+	// The groups share the page's resources; their content uses the
+	// page's coordinate system.
+	for _, f := range p.forms {
+		w.stream(f.objID, fmt.Sprintf("/Type /XObject /Subtype /Form /BBox [0 0 %s %s] /Group << /S /Transparency >> /Resources %s",
+			num(p.width), num(p.height), res.String()), f.data, true)
+	}
 	extra := ""
 	if len(p.annots) > 0 {
 		var b strings.Builder
