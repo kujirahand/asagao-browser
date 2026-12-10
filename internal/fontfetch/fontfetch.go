@@ -574,3 +574,22 @@ func extractEntry(zf *zip.File, out, sum string) error {
 	}
 	return nil
 }
+
+// PackageForLang picks the first fallback package for lang that has a
+// Download. ok is false when none is downloadable. The lookup follows
+// Table.FallbackPackageIDs, i.e. the same order Resolve uses, ending at
+// the table's "*" catch-all: a package listed under "*" is the designated
+// fallback for languages without their own entry, not another language's
+// package. (In the embedded table the "*" package has no Download, so in
+// practice only language-specific packages are ever fetched.)
+func PackageForLang(t *fontdefaults.Table, lang string) (id string, pkg fontdefaults.Package, ok bool) {
+	if t == nil {
+		return "", fontdefaults.Package{}, false
+	}
+	for _, id := range t.FallbackPackageIDs(lang) {
+		if p := t.Packages[id]; p.Download != nil {
+			return id, p, true
+		}
+	}
+	return "", fontdefaults.Package{}, false
+}

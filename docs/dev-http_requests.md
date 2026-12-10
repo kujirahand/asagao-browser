@@ -182,6 +182,22 @@ Every path below sends two identity headers with the same rules:
 - A plaintext `ws:` target from an `https:` document is refused before
   any request is made. Session teardown closes the connection.
 
+### 9. Fallback-font download (browser startup, background)
+
+- `internal/fontfetch` (Issue #340) downloads one fallback font package
+  when the browser has no suitable font. It is started only by the
+  browser (`internal/viewer`), in a goroutine at startup; `gao`, the CLI
+  and the library never use it. Fonts apply from the next start.
+- It uses its own dedicated `http.Client`, and only the fixed URL and
+  SHA-256 recorded in `internal/fontdefaults/defaults.json` — no
+  user-controlled or page-controlled URL can reach it.
+- It does **not** pass through `internal/reqguard`, cookies or the HTTP
+  cache (`internal/httpcache` / `internal/cachestore`), and it is not
+  covered by `internal/privnet`. It is https-only (redirects too, at most
+  5), has a size cap and a 120-second timeout, and verifies SHA-256 before
+  anything is put in place. `config.toml` `[fallback-fonts] download =
+  "off"` disables it.
+
 ### Not request paths
 
 - Layout and rendering read local files only, through
