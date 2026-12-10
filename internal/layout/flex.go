@@ -95,9 +95,8 @@ func (l *layouter) flexContent(n *dom.Node, st *css.Style, x, y, cw float64, bm 
 	// measures positions from the main-start edge (the right there),
 	// which puts the first item at the right without reversing.
 	items := l.flexItems(n, st, x, y, cw)
-	fs := st.FontSize.Value
-	colGap := st.ColumnGap.ResolveVP(l.vp, fs, css.RootFontSize, cw)
-	rowGap := st.RowGap.ResolveVP(l.vp, fs, css.RootFontSize, cw)
+	colGap := l.resolveLen(st, &st.ColumnGap, cw)
+	rowGap := l.resolveLen(st, &st.RowGap, cw)
 	lines := flexLines(items, st.FlexWrap, cw, colGap)
 	if st.FlexWrap == "wrap-reverse" {
 		for i, j := 0, len(lines)-1; i < j; i, j = i+1, j-1 {
@@ -139,8 +138,7 @@ func (l *layouter) flexContent(n *dom.Node, st *css.Style, x, y, cw float64, bm 
 func (l *layouter) flexColumn(n *dom.Node, st *css.Style, x, y, cw, defH float64, hasH bool) float64 {
 	items := l.flexItems(n, st, x, y, cw)
 	rev := st.FlexDirection == "column-reverse"
-	fs := st.FontSize.Value
-	rowGap := st.RowGap.ResolveVP(l.vp, fs, css.RootFontSize, cw)
+	rowGap := l.resolveLen(st, &st.RowGap, cw)
 
 	// Cross axis first (widths), then measure natural heights and
 	// resolve each item's flex base height.
@@ -509,7 +507,7 @@ func (l *layouter) flexStaticPosition(c *dom.Node, cs, contSt *css.Style, x, y, 
 	}
 	contH, hasContH := 0.0, false
 	if contSt.Height != nil && !contSt.Height.HasPercent() {
-		contH, hasContH = max(contSt.Height.ResolveVP(l.vp, contSt.FontSize.Value, css.RootFontSize, 0), 0), true
+		contH, hasContH = max(l.resolveLen(contSt, contSt.Height, 0), 0), true
 	}
 	justify := func(free float64) float64 {
 		switch contSt.JustifyContent {

@@ -219,19 +219,18 @@ func (l *layouter) buildPins() map[*dom.Node]*Pin {
 				continue
 			}
 			pin.CBX, pin.CBY, pin.CBW, pin.CBH = cb.cx, cb.cy, cb.cw, cb.ch
-			fs := st.FontSize.Value
 			pin.Top, pin.Right, pin.Bottom, pin.Left = math.NaN(), math.NaN(), math.NaN(), math.NaN()
 			if v := st.Inset[css.Top]; v != nil {
-				pin.Top = v.ResolveVP(l.vp, fs, css.RootFontSize, cb.ch)
+				pin.Top = l.resolveLen(st, v, cb.ch)
 			}
 			if v := st.Inset[css.Bottom]; v != nil {
-				pin.Bottom = v.ResolveVP(l.vp, fs, css.RootFontSize, cb.ch)
+				pin.Bottom = l.resolveLen(st, v, cb.ch)
 			}
 			if v := st.Inset[css.Left]; v != nil {
-				pin.Left = v.ResolveVP(l.vp, fs, css.RootFontSize, cb.cw)
+				pin.Left = l.resolveLen(st, v, cb.cw)
 			}
 			if v := st.Inset[css.Right]; v != nil {
-				pin.Right = v.ResolveVP(l.vp, fs, css.RootFontSize, cb.cw)
+				pin.Right = l.resolveLen(st, v, cb.cw)
 			}
 		}
 		pins[b.node] = pin
@@ -464,16 +463,16 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 	hasTop := p.st.Inset[css.Top] != nil
 	hasBottom := p.st.Inset[css.Bottom] != nil
 	if hasLeft {
-		left = p.st.Inset[css.Left].ResolveVP(l.vp, fs, css.RootFontSize, ctx.w)
+		left = l.resolveLen(p.st, p.st.Inset[css.Left], ctx.w)
 	}
 	if hasRight {
-		right = p.st.Inset[css.Right].ResolveVP(l.vp, fs, css.RootFontSize, ctx.w)
+		right = l.resolveLen(p.st, p.st.Inset[css.Right], ctx.w)
 	}
 	if hasTop {
-		top = p.st.Inset[css.Top].ResolveVP(l.vp, fs, css.RootFontSize, ctx.h)
+		top = l.resolveLen(p.st, p.st.Inset[css.Top], ctx.h)
 	}
 	if hasBottom {
-		bottom = p.st.Inset[css.Bottom].ResolveVP(l.vp, fs, css.RootFontSize, ctx.h)
+		bottom = l.resolveLen(p.st, p.st.Inset[css.Bottom], ctx.h)
 	}
 
 	// An open modal dialog sits in the viewport's top layer: its UA style
@@ -899,18 +898,17 @@ func (l *layouter) deferRelative(start int, st *css.Style, cw float64) {
 // insets resolve against hb, the containing block's height, which
 // the caller passes as 0 while that height is indefinite.
 func (l *layouter) relativeShift(st *css.Style, cw, hb float64) (dx, dy float64) {
-	fs := st.FontSize.Value
 	switch {
 	case st.Inset[css.Left] != nil:
-		dx = st.Inset[css.Left].ResolveVP(l.vp, fs, css.RootFontSize, cw)
+		dx = l.resolveLen(st, st.Inset[css.Left], cw)
 	case st.Inset[css.Right] != nil:
-		dx = -st.Inset[css.Right].ResolveVP(l.vp, fs, css.RootFontSize, cw)
+		dx = -l.resolveLen(st, st.Inset[css.Right], cw)
 	}
 	switch {
 	case st.Inset[css.Top] != nil:
-		dy = st.Inset[css.Top].ResolveVP(l.vp, fs, css.RootFontSize, hb)
+		dy = l.resolveLen(st, st.Inset[css.Top], hb)
 	case st.Inset[css.Bottom] != nil:
-		dy = -st.Inset[css.Bottom].ResolveVP(l.vp, fs, css.RootFontSize, hb)
+		dy = -l.resolveLen(st, st.Inset[css.Bottom], hb)
 	}
 	return dx, dy
 }

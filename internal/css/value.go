@@ -21,8 +21,8 @@ const (
 	UnitIN
 	UnitCalc // calc() expression; the terms are in Length.Calc
 	UnitPC   // pica, 12pt
-	UnitCH   // approximated as 0.5em
-	UnitEX   // approximated as 0.5em
+	UnitCH   // advance of '0' in the element's font; 0.5em without font metrics
+	UnitEX   // x-height of the element's font; approximated as 0.5em
 	UnitVW   // 1% of the viewport width (see Viewport)
 	UnitVH   // 1% of the viewport height
 	UnitVMin // 1% of the smaller viewport dimension
@@ -55,6 +55,11 @@ type MathFunc struct {
 type CalcTerms struct {
 	Pt, Em, Rem, Pct   float64
 	Vw, Vh, VMin, VMax float64
+	// Ch and Ex are the coefficients of ch and ex terms. They cannot
+	// fold into Em: 1ch is the advance of the '0' glyph in the
+	// element's font, known only at resolution time (ResolveFont).
+	// ResolveVP, which has no font, approximates both as 0.5em.
+	Ch, Ex float64
 	// HasPct records that a percentage term appeared at all, even
 	// one whose coefficient later cancels to zero: contexts that
 	// reject percentages outright (media features) test for the
@@ -204,8 +209,8 @@ func (l Length) DefinitelyNegative() bool {
 	if len(c.Fns) > 0 {
 		return calcWithFnsDefinitelyNegative(c)
 	}
-	return c.Pt <= 0 && c.Em <= 0 && c.Rem <= 0 && c.Pct <= 0 && c.Vw <= 0 && c.Vh <= 0 && c.VMin <= 0 && c.VMax <= 0 &&
-		(c.Pt < 0 || c.Em < 0 || c.Rem < 0 || c.Pct < 0 || c.Vw < 0 || c.Vh < 0 || c.VMin < 0 || c.VMax < 0)
+	return c.Pt <= 0 && c.Em <= 0 && c.Rem <= 0 && c.Pct <= 0 && c.Vw <= 0 && c.Vh <= 0 && c.VMin <= 0 && c.VMax <= 0 && c.Ch <= 0 && c.Ex <= 0 &&
+		(c.Pt < 0 || c.Em < 0 || c.Rem < 0 || c.Pct < 0 || c.Vw < 0 || c.Vh < 0 || c.VMin < 0 || c.VMax < 0 || c.Ch < 0 || c.Ex < 0)
 }
 
 // calcWithFnsDefinitelyNegative is the conservative DefinitelyNegative for
@@ -213,10 +218,10 @@ func (l Length) DefinitelyNegative() bool {
 // function term must be provably non-positive, with at least one strictly
 // negative contribution.
 func calcWithFnsDefinitelyNegative(c *CalcTerms) bool {
-	if c.Pt > 0 || c.Em > 0 || c.Rem > 0 || c.Pct > 0 || c.Vw > 0 || c.Vh > 0 || c.VMin > 0 || c.VMax > 0 {
+	if c.Pt > 0 || c.Em > 0 || c.Rem > 0 || c.Pct > 0 || c.Vw > 0 || c.Vh > 0 || c.VMin > 0 || c.VMax > 0 || c.Ch > 0 || c.Ex > 0 {
 		return false
 	}
-	strict := c.Pt < 0 || c.Em < 0 || c.Rem < 0 || c.Pct < 0 || c.Vw < 0 || c.Vh < 0 || c.VMin < 0 || c.VMax < 0
+	strict := c.Pt < 0 || c.Em < 0 || c.Rem < 0 || c.Pct < 0 || c.Vw < 0 || c.Vh < 0 || c.VMin < 0 || c.VMax < 0 || c.Ch < 0 || c.Ex < 0
 	for _, f := range c.Fns {
 		if f.Scale == 0 {
 			continue
@@ -237,8 +242,17 @@ func (l Length) Resolve(fontSize, rootFontSize, percentBase float64) float64 {
 
 // ResolveVP converts l to points. fontSize and rootFontSize are in
 // points; percentBase is the reference size for percentages; vp is
-// the viewport the viewport units resolve against.
+// the viewport the viewport units resolve against. The font-relative
+// ch and ex units are approximated as 0.5em; callers that know the
+// element's font use ResolveFont to resolve ch exactly.
 func (l Length) ResolveVP(vp Viewport, fontSize, rootFontSize, percentBase float64) float64 {
+	return l.ResolveFont(vp, fontSize, rootFontSize, percentBase, fontSize*0.5, fontSize*0.5)
+}
+
+// ResolveFont is ResolveVP with explicit font metrics: chPt is the
+// size of 1ch in points (the advance of the '0' glyph in the
+// element's font at its font size) and exPt is the size of 1ex.
+func (l Length) ResolveFont(vp Viewport, fontSize, rootFontSize, percentBase, chPt, exPt float64) float64 {
 	switch l.Unit {
 	case UnitCalc:
 		if l.Calc == nil {
@@ -247,9 +261,10 @@ func (l Length) ResolveVP(vp Viewport, fontSize, rootFontSize, percentBase float
 		c := l.Calc
 		v := c.Pt + c.Em*fontSize + c.Rem*rootFontSize + c.Pct*percentBase/100 +
 			c.Vw*vp.W/100 + c.Vh*vp.H/100 +
-			c.VMin*math.Min(vp.W, vp.H)/100 + c.VMax*math.Max(vp.W, vp.H)/100
+			c.VMin*math.Min(vp.W, vp.H)/100 + c.VMax*math.Max(vp.W, vp.H)/100 +
+			c.Ch*chPt + c.Ex*exPt
 		for _, f := range c.Fns {
-			v += f.Scale * Length{Unit: UnitMath, Fn: f.Fn}.ResolveVP(vp, fontSize, rootFontSize, percentBase)
+			v += f.Scale * Length{Unit: UnitMath, Fn: f.Fn}.ResolveFont(vp, fontSize, rootFontSize, percentBase, chPt, exPt)
 		}
 		return v
 	case UnitMath:
@@ -258,7 +273,7 @@ func (l Length) ResolveVP(vp Viewport, fontSize, rootFontSize, percentBase float
 		}
 		args := make([]float64, len(l.Fn.Args))
 		for i, a := range l.Fn.Args {
-			args[i] = a.ResolveVP(vp, fontSize, rootFontSize, percentBase)
+			args[i] = a.ResolveFont(vp, fontSize, rootFontSize, percentBase, chPt, exPt)
 		}
 		switch l.Fn.Kind {
 		case "min":
@@ -281,8 +296,10 @@ func (l Length) ResolveVP(vp Viewport, fontSize, rootFontSize, percentBase float
 		}
 	case UnitPC:
 		return l.Value * 12
-	case UnitCH, UnitEX:
-		return l.Value * fontSize * 0.5
+	case UnitCH:
+		return l.Value * chPt
+	case UnitEX:
+		return l.Value * exPt
 	case UnitVW:
 		return l.Value * vp.W / 100
 	case UnitVH:
@@ -307,6 +324,40 @@ func (l Length) ResolveVP(vp Viewport, fontSize, rootFontSize, percentBase float
 		return l.Value * 72
 	}
 	return l.Value * 0.75 // px and bare numbers
+}
+
+// HasCh reports whether resolving the length depends on the ch unit:
+// a plain ch length, or a calc() / math function holding a nonzero ch
+// term (including inside nested function arguments). Layout uses it
+// to consult the element's font only when the answer can actually
+// change, so lengths without ch never trigger a face lookup.
+func (l Length) HasCh() bool {
+	switch l.Unit {
+	case UnitCH:
+		return true
+	case UnitCalc:
+		if l.Calc == nil {
+			return false
+		}
+		if l.Calc.Ch != 0 {
+			return true
+		}
+		for _, f := range l.Calc.Fns {
+			if f.Scale != 0 && f.Fn != nil && (Length{Unit: UnitMath, Fn: f.Fn}).HasCh() {
+				return true
+			}
+		}
+	case UnitMath:
+		if l.Fn == nil {
+			return false
+		}
+		for _, a := range l.Fn.Args {
+			if a.HasCh() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // HasPercent reports whether the resolved value depends on the percentage
@@ -405,6 +456,7 @@ func (a calcVal) scale(k float64) calcVal {
 	return calcVal{isNum: a.isNum, n: a.n * k, t: CalcTerms{
 		Pt: a.t.Pt * k, Em: a.t.Em * k, Rem: a.t.Rem * k, Pct: a.t.Pct * k,
 		Vw: a.t.Vw * k, Vh: a.t.Vh * k, VMin: a.t.VMin * k, VMax: a.t.VMax * k,
+		Ch: a.t.Ch * k, Ex: a.t.Ex * k,
 		HasPct: a.t.HasPct, HasLen: a.t.HasLen, Fns: fns,
 	}}
 }
@@ -478,7 +530,7 @@ func parseCalc(s string) (Length, bool) {
 		}
 		return Length{Value: v.n, Unit: UnitNone}, true
 	}
-	checks := []float64{v.t.Pt, v.t.Em, v.t.Rem, v.t.Pct, v.t.Vw, v.t.Vh}
+	checks := []float64{v.t.Pt, v.t.Em, v.t.Rem, v.t.Pct, v.t.Vw, v.t.Vh, v.t.Ch, v.t.Ex}
 	for _, f := range v.t.Fns {
 		checks = append(checks, f.Scale)
 	}
@@ -528,6 +580,8 @@ func (p *calcParser) expr() (calcVal, bool) {
 		a.t.Vh += b.t.Vh
 		a.t.VMin += b.t.VMin
 		a.t.VMax += b.t.VMax
+		a.t.Ch += b.t.Ch
+		a.t.Ex += b.t.Ex
 		if len(b.t.Fns) > 0 {
 			merged := make([]CalcFnTerm, 0, len(a.t.Fns)+len(b.t.Fns))
 			merged = append(merged, a.t.Fns...)
@@ -690,11 +744,14 @@ func (p *calcParser) number() (calcVal, bool) {
 		return calcVal{t: CalcTerms{Pt: v * 720 / 25.4, HasLen: true}}, true
 	case "in":
 		return calcVal{t: CalcTerms{Pt: v * 72, HasLen: true}}, true
-	case "em", "ch", "ex":
-		if unit != "em" {
-			v *= 0.5 // ch and ex are approximated as half an em
-		}
+	case "em":
 		return calcVal{t: CalcTerms{Em: v, HasLen: true}}, true
+	case "ch":
+		// ch stays its own term: its size depends on the element's
+		// font, not on the font size alone.
+		return calcVal{t: CalcTerms{Ch: v, HasLen: true}}, true
+	case "ex":
+		return calcVal{t: CalcTerms{Ex: v, HasLen: true}}, true
 	case "rem":
 		return calcVal{t: CalcTerms{Rem: v, HasLen: true}}, true
 	case "%":

@@ -313,7 +313,7 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 		if v == nil || (v.HasPercent() && !pctOK) {
 			return 0, false
 		}
-		return max(0, v.ResolveVP(l.vp, fs, css.RootFontSize, base)), true
+		return max(0, l.resolveLen(st, v, base)), true
 	}
 	if v, ok := limit(st.MaxWidth, cw, pctW); ok {
 		c.w = min(c.w, v)
@@ -568,7 +568,7 @@ func (l *layouter) ctrlFrameSides(st *css.Style) (ws [4]float64, cols [4]css.Col
 			ws[i] = 0
 			continue
 		default:
-			ws[i] = max(0, st.BorderWidth[i].ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, 0))
+			ws[i] = max(0, l.resolveLen(st, &st.BorderWidth[i], 0))
 		}
 		if st.BorderColorSet(i) {
 			cols[i] = st.BorderColor[i]

@@ -211,13 +211,12 @@ func (bm boxm) hExtra() float64 {
 }
 
 func (l *layouter) boxMetrics(st *css.Style, cw float64) boxm {
-	fs := st.FontSize.Value
 	var bm boxm
 	for i := 0; i < 4; i++ {
-		bm.m[i] = st.Margin[i].ResolveVP(l.vp, fs, css.RootFontSize, cw)
-		bm.p[i] = max(0, st.Padding[i].ResolveVP(l.vp, fs, css.RootFontSize, cw))
+		bm.m[i] = l.resolveLen(st, &st.Margin[i], cw)
+		bm.p[i] = max(0, l.resolveLen(st, &st.Padding[i], cw))
 		if s := st.BorderStyle[i]; s != "none" && s != "hidden" && s != "" {
-			bm.b[i] = max(0, st.BorderWidth[i].ResolveVP(l.vp, fs, css.RootFontSize, cw))
+			bm.b[i] = max(0, l.resolveLen(st, &st.BorderWidth[i], cw))
 		}
 	}
 	return bm
@@ -455,6 +454,41 @@ func (l *layouter) faceForRune(st *css.Style, r rune) *text.Face {
 		}
 	}
 	return f
+}
+
+// fontUnits returns the point sizes of the font-relative ch and ex
+// units for st. 1ch is the advance of the '0' glyph in the element's
+// font (the CSS definition), falling back to 0.5em when the face has
+// no usable '0' advance. 1ex stays approximated as 0.5em: the engine
+// does not read x-height metrics, and 0.5em is the spec's own
+// fallback when the x-height cannot be determined.
+func (l *layouter) fontUnits(st *css.Style) (chPt, exPt float64) {
+	exPt = st.FontSize.Value * 0.5
+	chPt = exPt
+	if f := l.faceForRune(st, '0'); f != nil {
+		if adv := f.Advance('0', st.FontSize.Value); adv > 0 {
+			chPt = adv
+		}
+	}
+	return chPt, exPt
+}
+
+// resolveLen resolves v against st's own font metrics, so ch (also
+// inside calc() and min()/max()/clamp()) uses the real '0' advance of
+// the element's font. The font is consulted only when v actually
+// contains a ch term; other lengths take the plain ResolveVP path,
+// so ordinary layout performs no extra face lookups. Call sites
+// without the element's style at hand keep ResolveVP's 0.5em
+// approximation.
+func (l *layouter) resolveLen(st *css.Style, v *css.Length, percentBase float64) float64 {
+	if v == nil {
+		return 0
+	}
+	if !v.HasCh() {
+		return v.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, percentBase)
+	}
+	chPt, exPt := l.fontUnits(st)
+	return v.ResolveFont(l.vp, st.FontSize.Value, css.RootFontSize, percentBase, chPt, exPt)
 }
 
 // metrics returns the line-box ascent and descent contributed by st,
