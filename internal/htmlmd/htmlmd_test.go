@@ -179,7 +179,7 @@ func TestConvertIconLinkAndButton(t *testing.T) {
 func TestConvertCSSHidden(t *testing.T) {
 	doc, err := dom.Parse(strings.NewReader(`<html><head><style>.a{display:none}.b{visibility:hidden}.c{visibility:visible}</style></head><body>` +
 		`<p>keep <img class="a" src="dark.png"><img class="b" src="x.png"></p><div class="a">gone</div>` +
-		`<div class="b">gone<span class="c">shown</span></div><ul><li class="b">gone</li></ul></body></html>`))
+		`<div class="b">gone<span class="c">shown</span></div><ul><li class="b">gone</li></ul><hr class="b"></body></html>`))
 	if err != nil {
 		t.Fatal(err)
 	}

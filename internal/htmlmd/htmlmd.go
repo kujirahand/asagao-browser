@@ -188,6 +188,9 @@ func (c *converter) block(n *dom.Node) []string {
 		}
 		return nil
 	case "hr":
+		if c.invisible(n) {
+			return nil
+		}
 		return []string{"---"}
 	case "pre":
 		if s := c.pre(n); s != "" {
