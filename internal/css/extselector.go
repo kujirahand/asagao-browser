@@ -370,7 +370,7 @@ func parseExtCompound(s string) (extCompound, bool) {
 				if name == "" || j != len(s) {
 					return c, false
 				}
-				c.pseudoElem = strings.ToLower(name)
+				c.pseudoElem = normalizePseudoElem(strings.ToLower(name))
 				i = j
 				continue
 			}
@@ -443,7 +443,7 @@ func parseExtCompound(s string) (extCompound, bool) {
 					if j != len(s) {
 						return c, false
 					}
-					c.pseudoElem = name
+					c.pseudoElem = normalizePseudoElem(name)
 					i = j
 					continue
 				case "any-link", "link":

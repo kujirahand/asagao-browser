@@ -308,7 +308,7 @@ Use `user-select: text` on a descendant to make its text selectable again.
 
 **Generated text.** `::before` and `::after` (including the legacy `:before` and `:after`) generate layout-only children immediately before or after the originating element's contents. Quoted CSS strings, `attr(name)`, `attr(name, "fallback")` and their concatenation are supported, for example `a::after { content: " (" attr(href) ")" }`. An absent attribute without a fallback contributes an empty string. An empty quoted string still creates a box; `content: none`, `content: normal` or `display: none` suppresses it. Generated boxes inherit from the originating element and use the normal cascade. They are not part of the DOM and do not change structural selector matches. The document root, replaced elements and native controls do not generate these boxes. Counters, quote keywords, images and alternative text in `content` are not supported.
 
-Other pseudo-elements are parsed and counted (a pseudo-element adds to the element count of specificity) but are not drawn. `-warn` reports those pseudo-elements as `css-pseudo-element`.
+Other pseudo-elements are parsed and counted (a pseudo-element adds to the element count of specificity) but are not drawn. `-warn` reports those pseudo-elements as `css-pseudo-element`. Vendor-prefixed pseudo-elements (such as `::-moz-focus-inner` and `::-webkit-search-cancel-button`) are not reported: they are written to be ignored by engines that do not know them. `::-moz-selection` is read as `::selection`.
 
 The nth pseudo-classes count elements from 1, ignoring text and comments. The `-of-type` variants count siblings with the same tag. They accept `an+b` (for example `2n+1` or `-n+3`), integers, `odd` and `even`; `:nth-child()` and `:nth-last-child()` also accept `of <selector-list>` (the `-of-type` variants do not). `:empty` ignores comments and whitespace-only text (space, tab, LF, CR and form feed), following Selectors Level 4. Some browsers still treat whitespace-only text as content.
 
@@ -391,6 +391,8 @@ Alpha applies wherever a color is accepted (`color`, `background-color`, `border
 ## 7. Supported CSS properties
 
 Any property not listed here is ignored.
+
+**Vendor prefixes.** A vendor-prefixed property (`-webkit-`, `-moz-`, `-ms-`, `-o-`) whose unprefixed standard name is supported is read as the standard property, in both the cascade and warnings: `-webkit-user-select` and `-moz-user-select` act as `user-select`, `-webkit-mask-*` as `mask-*`, and `-webkit-column-break-*` as `break-*`. A prefixed property with no supported standard counterpart (such as `-webkit-tap-highlight-color` or `-moz-appearance`) is ignored silently, with no `css-property` warning, as other engines ignore prefixes they do not know.
 
 | Property | Values | Notes |
 |---|---|---|

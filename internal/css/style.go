@@ -717,6 +717,13 @@ func isContainerName(tok string) bool {
 
 // apply applies one declaration. parentFontSize is in points.
 func (s *Style) apply(prop, val string, parentFontSize float64) {
+	if !strings.HasPrefix(prop, "--") {
+		std, ok := normalizeVendorProp(prop)
+		if !ok {
+			return
+		}
+		prop = std
+	}
 	if decls, ok := expandLogical(prop, val); ok {
 		for _, d := range decls {
 			s.apply(d[0], d[1], parentFontSize)
