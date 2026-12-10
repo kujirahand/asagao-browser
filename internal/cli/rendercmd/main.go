@@ -32,6 +32,7 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/clog"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/giobackend"
+	"github.com/kujirahand/asagao-browser/internal/htmlmd"
 	"github.com/kujirahand/asagao-browser/internal/layout"
 	"github.com/kujirahand/asagao-browser/internal/loadprofile"
 	"github.com/kujirahand/asagao-browser/internal/netload"
@@ -163,7 +164,7 @@ func parseArgs(args []string, stderr io.Writer) (*config, error) {
 	fs.BoolVar(&js, "js", true, "run the page's JavaScript (needs a build with the asagao_js tag)")
 	fs.BoolVar(&nojs, "nojs", false, "do not run JavaScript and do not wait for the page to settle")
 	fs.StringVar(&c.output, "o", "", "output path; - writes to stdout (default: the input name with the format's extension). Multi-page png/svg writes name-1.png, name-2.png, ...")
-	fs.StringVar(&c.format, "format", "", "output format: png, svg, text, dom, json or structured (page metadata as JSON) (default: from the -o extension, otherwise png)")
+	fs.StringVar(&c.format, "format", "", "output format: png, svg, text, dom, json, structured (page metadata as JSON) or markdown (page body as Markdown) (default: from the -o extension, otherwise png)")
 	fs.DurationVar(&c.timeout, "timeout", 10*time.Second, "longest time to wait for scripts to finish; after it a warning is printed and rendering continues")
 	fs.DurationVar(&c.settle, "settle", 300*time.Millisecond, "the page counts as finished when no script job has run for this long")
 	fs.Float64Var(&c.scale, "scale", 2, "PNG scale relative to 72-dpi points (2 = 144 dpi)")
@@ -220,8 +221,10 @@ func parseArgs(args []string, stderr io.Writer) (*config, error) {
 // one the -o extension decides, and the default is png.
 func resolveFormat(format, output string) (string, error) {
 	switch format {
-	case "png", "svg", "text", "dom", "json", "structured":
+	case "png", "svg", "text", "dom", "json", "structured", "markdown":
 		return format, nil
+	case "md":
+		return "markdown", nil
 	case "":
 		switch strings.ToLower(filepath.Ext(output)) {
 		case ".svg":
@@ -232,10 +235,12 @@ func resolveFormat(format, output string) (string, error) {
 			return "dom", nil
 		case ".json":
 			return "json", nil
+		case ".md", ".markdown":
+			return "markdown", nil
 		}
 		return "png", nil
 	default:
-		return "", fmt.Errorf("unknown -format %q (want png, svg, text, dom, json or structured)", format)
+		return "", fmt.Errorf("unknown -format %q (want png, svg, text, dom, json, structured or markdown)", format)
 	}
 }
 
@@ -249,6 +254,8 @@ func formatExt(format string) string {
 		return ".dom.html"
 	case "structured":
 		return ".structured.json"
+	case "markdown":
+		return ".md"
 	default:
 		return "." + format
 	}
@@ -273,7 +280,13 @@ func defaultOutput(input, format string) string {
 		}
 		return name + ext
 	}
-	return strings.TrimSuffix(input, filepath.Ext(input)) + ext
+	out := strings.TrimSuffix(input, filepath.Ext(input)) + ext
+	if format == "markdown" && strings.EqualFold(out, input) {
+		// A Markdown input rendered to Markdown would overwrite
+		// itself; write <name>.page.md instead (Issue #649).
+		out = strings.TrimSuffix(input, filepath.Ext(input)) + ".page" + ext
+	}
+	return out
 }
 
 // newLoader builds the loader the viewer uses. The implementation is
@@ -361,6 +374,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 
 	var htmlPath string
 	var pageURL *url.URL
+	var origins map[string]string
 	if isURL(c.input) {
 		ld := newLoader(stderr)
 		if c.verbose {
@@ -392,6 +406,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		htmlPath = nd.Path
 		pageURL = nd.Base
+		origins = nd.Origins
 	} else {
 		htmlPath = c.input
 	}
@@ -425,7 +440,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 	}
 
-	files, err := render(parsed, c, pageURL)
+	files, err := render(parsed, c, pageURL, origins)
 	if err != nil {
 		return err
 	}
@@ -462,7 +477,7 @@ func (c *config) runUserScripts(parsed *giobackend.Parsed, warn func(string), lg
 // render produces the output documents for the page: one per page for png and
 // svg, a single one for the other formats. The DOM and the layout are read
 // inside Session.Sync so a script job cannot change the tree meanwhile.
-func render(p *giobackend.Parsed, c *config, pageURL *url.URL) ([][]byte, error) {
+func render(p *giobackend.Parsed, c *config, pageURL *url.URL, origins map[string]string) ([][]byte, error) {
 	if c.format == "dom" {
 		var out string
 		p.Session.Sync(func() { out = dumpDOM(p.Doc) })
@@ -484,6 +499,19 @@ func render(p *giobackend.Parsed, c *config, pageURL *url.URL) ([][]byte, error)
 			return nil, err
 		}
 		return [][]byte{data}, nil
+	}
+	if c.format == "markdown" {
+		var md string
+		p.Session.Sync(func() {
+			md = htmlmd.Convert(p.Doc, htmlmd.Options{
+				Resolve: newResolverWithOrigins(p.Doc, pageURL, origins),
+				// -nojs means the page ran without scripts, so
+				// <noscript> content is part of the page.
+				ScriptingEnabled: c.runJS && scripting.New().Enabled(),
+			})
+		})
+		p.Session.Close()
+		return [][]byte{[]byte(md)}, nil
 	}
 	r := giobackend.NewRenderer()
 	var pages []*layout.Page
@@ -594,6 +622,19 @@ func newResolver(doc *dom.Document, pageURL *url.URL) func(string) string {
 			return ref
 		}
 		return u.String()
+	}
+}
+
+// newResolverWithOrigins is newResolver with the netload origins map
+// consulted first: a reference that names a localized file resolves to
+// the URL the file was downloaded from (Issue #649).
+func newResolverWithOrigins(doc *dom.Document, pageURL *url.URL, origins map[string]string) func(string) string {
+	base := newResolver(doc, pageURL)
+	return func(ref string) string {
+		if orig, ok := origins[strings.TrimSpace(ref)]; ok {
+			return orig
+		}
+		return base(ref)
 	}
 }
 
