@@ -343,7 +343,7 @@ func (l Length) HasCh() bool {
 			return true
 		}
 		for _, f := range l.Calc.Fns {
-			if f.Fn != nil && (Length{Unit: UnitMath, Fn: f.Fn}).HasCh() {
+			if f.Scale != 0 && f.Fn != nil && (Length{Unit: UnitMath, Fn: f.Fn}).HasCh() {
 				return true
 			}
 		}

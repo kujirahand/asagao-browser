@@ -368,6 +368,7 @@ func TestHasCh(t *testing.T) {
 		{"min(10ex, 100px)", false},
 		{"calc(min(5ch, 1em) + 2px)", true},
 		{"calc(min(5ex, 1em) + 2px)", false},
+		{"calc(0 * min(1ch, 10px))", false},
 	}
 	for _, tt := range tests {
 		l, ok := ParseLength(tt.in)
