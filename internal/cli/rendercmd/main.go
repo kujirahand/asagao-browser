@@ -41,6 +41,7 @@ import (
 	"github.com/kujirahand/asagao-browser/internal/raster"
 	"github.com/kujirahand/asagao-browser/internal/scripting"
 	"github.com/kujirahand/asagao-browser/internal/svgout"
+	"github.com/kujirahand/asagao-browser/internal/text"
 )
 
 // pollInterval is how often the settle loop looks at the script job counter.
@@ -693,22 +694,91 @@ func render(ctx context.Context, p *giobackend.Parsed, c *config, pageURL *url.U
 		return svgout.Render(pages, fonts, p.BaseDir, false, svgout.Options{TextMode: c.svgText, Debug: c.debug})
 	}
 	defer recordPaint()
+	// The limits are checked for the whole document up front; the runs
+	// below are then drawn one after another in page order.
+	if err := raster.CheckPages(pages, c.scale); err != nil {
+		return nil, err
+	}
 	var out [][]byte
-	err = raster.RenderEach(pages, fonts, p.BaseDir, false, c.scale, func(img *image.NRGBA) error {
+	for i := 0; i < len(pages); {
+		if bandedPage(pages[i], c.scale) {
+			data, err := renderBandedPNG(ctx, pages[i], fonts, p.BaseDir, c.scale)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, data)
+			i++
+			continue
+		}
+		// A run of ordinary pages keeps the concurrent RenderEach path.
+		j := i
+		for j < len(pages) && !bandedPage(pages[j], c.scale) {
+			j++
+		}
+		err = raster.RenderEach(pages[i:j], fonts, p.BaseDir, false, c.scale, func(img *image.NRGBA) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			var buf bytes.Buffer
+			if err := png.Encode(&buf, img); err != nil {
+				return err
+			}
+			out = append(out, buf.Bytes())
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		i = j
+	}
+	return out, nil
+}
+
+// bandedPagePixels is the page size in pixels above which a page is
+// drawn and encoded in bands, and bandPixels the size of one band. The
+// banded path exists to cap the bitmap of near-limit pages (the page
+// cap is 50M pixels, a 200MB bitmap); it is slower per pixel than the
+// whole-page path — the streaming encoder writes 4 bytes per pixel
+// where png.Encode uses 3 for opaque pages, and items are reprocessed
+// per band — so ordinary tall pages stay on the whole-page path.
+const (
+	bandedPagePixels = 32 * 1024 * 1024
+	bandPixels       = 4 * 1024 * 1024
+)
+
+// bandedPage reports whether p is large enough to draw in bands.
+func bandedPage(p *layout.Page, scale float64) bool {
+	return raster.PagePixelWidth(p, scale)*raster.PagePixelHeight(p, scale) > bandedPagePixels
+}
+
+// renderBandedPNG draws one tall page band by band into a streaming PNG
+// encoder, so the full page bitmap is never allocated (Issue #705).
+func renderBandedPNG(ctx context.Context, pg *layout.Page, fonts *text.FontSet, baseDir string, scale float64) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	var enc *raster.PNGStreamEncoder
+	err := raster.RenderEachBanded([]*layout.Page{pg}, fonts, baseDir, false, scale, bandPixels, func(_ int, band *image.NRGBA) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		var buf bytes.Buffer
-		if err := png.Encode(&buf, img); err != nil {
-			return err
+		if enc == nil {
+			var err error
+			enc, err = raster.NewPNGStreamEncoder(&buf, band.Bounds().Dx(), raster.PagePixelHeight(pg, scale))
+			if err != nil {
+				return err
+			}
 		}
-		out = append(out, buf.Bytes())
-		return nil
+		return enc.WriteBand(band)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return out, nil
+	if err := enc.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 // pageURLString is the page URL for the structured output; "" for a file.
