@@ -5,6 +5,7 @@ package scripting
 import (
 	"maps"
 	"math"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -644,6 +645,181 @@ func installDocument(vm *sobek.Runtime, doc *dom.Document, decorate func(o *sobe
 				}
 				return b.resolveHref(raw)
 			}), vm.ToValue(func(v string) { b.setAttrMutating(n, "href", v) }), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+		}
+		if n.Tag == "a" || n.Tag == "area" {
+			// URL decomposition (HTMLHyperlinkElementUtils, Issue #743).
+			// Bundled axios does document.createElement("a").pathname
+			// .charAt(0) at load time (Rakuten's webcx script), so
+			// protocol / host / pathname and friends must exist. Only a
+			// and area carry them; link and base have just href. Every
+			// access re-reads the href attribute, resolved like the href
+			// getter, so the parts stay live. An absent or unparseable
+			// href yields "" for every part.
+			parse := func() (*url.URL, bool) {
+				raw, ok := n.Attr["href"]
+				if !ok {
+					return nil, false
+				}
+				if b.resolveHref != nil {
+					raw = b.resolveHref(raw)
+				}
+				if raw == "" {
+					return nil, false
+				}
+				u, err := url.Parse(raw)
+				if err != nil {
+					return nil, false
+				}
+				return u, true
+			}
+			getPart := func(pick func(p locationParts, u *url.URL) string) func() string {
+				return func() string {
+					u, ok := parse()
+					if !ok {
+						return ""
+					}
+					return pick(newLocationParts(u), u)
+				}
+			}
+			// setPart rewrites the href attribute from the mutated
+			// absolute URL. With no usable href it does nothing, so a
+			// setter never creates an href from nothing.
+			setPart := func(mutate func(u *url.URL, v string)) func(string) {
+				return func(v string) {
+					u, ok := parse()
+					if !ok {
+						return
+					}
+					mutate(u, v)
+					b.setAttrMutating(n, "href", u.String())
+				}
+			}
+			bracket := func(h string) string {
+				if strings.Contains(h, ":") && !strings.HasPrefix(h, "[") {
+					return "[" + h + "]"
+				}
+				return h
+			}
+			def := func(name string, get func() string, set func(string)) {
+				o.DefineAccessorProperty(name, vm.ToValue(get), vm.ToValue(set), sobek.FLAG_FALSE, sobek.FLAG_TRUE)
+			}
+			def("protocol", getPart(func(p locationParts, _ *url.URL) string { return p.Protocol }),
+				setPart(func(u *url.URL, v string) {
+					v = strings.ToLower(strings.TrimSuffix(v, ":"))
+					if v != "" {
+						u.Scheme = v
+					}
+				}))
+			def("host", getPart(func(p locationParts, _ *url.URL) string { return p.Host }),
+				setPart(func(u *url.URL, v string) {
+					if v != "" {
+						u.Host = v
+					}
+				}))
+			def("hostname", getPart(func(p locationParts, _ *url.URL) string { return p.Hostname }),
+				setPart(func(u *url.URL, v string) {
+					if v == "" {
+						return
+					}
+					host := bracket(v)
+					if port := u.Port(); port != "" {
+						host += ":" + port
+					}
+					u.Host = host
+				}))
+			def("port", getPart(func(p locationParts, _ *url.URL) string { return p.Port }),
+				func(v string) {
+					// Invalid ports are ignored without touching href.
+					if v != "" {
+						for _, r := range v {
+							if r < '0' || r > '9' {
+								return
+							}
+						}
+						num, err := strconv.Atoi(v)
+						if err != nil || num > 65535 {
+							return
+						}
+						v = strconv.Itoa(num)
+					}
+					u, ok := parse()
+					if !ok {
+						return
+					}
+					host := bracket(u.Hostname())
+					if v != "" && v != defaultPorts[strings.ToLower(u.Scheme)] {
+						host += ":" + v
+					}
+					u.Host = host
+					b.setAttrMutating(n, "href", u.String())
+				})
+			def("pathname", getPart(func(p locationParts, _ *url.URL) string { return p.Pathname }),
+				setPart(func(u *url.URL, v string) {
+					if v != "" && !strings.HasPrefix(v, "/") && u.Opaque == "" {
+						v = "/" + v
+					}
+					if dec, err := url.PathUnescape(v); err == nil {
+						u.Path = dec
+						u.RawPath = ""
+						if (&url.URL{Path: dec}).EscapedPath() != v {
+							u.RawPath = v
+						}
+					} else {
+						u.Path = v
+						u.RawPath = ""
+					}
+				}))
+			def("search", getPart(func(p locationParts, _ *url.URL) string { return p.Search }),
+				setPart(func(u *url.URL, v string) {
+					u.RawQuery = strings.TrimPrefix(v, "?")
+					u.ForceQuery = false
+				}))
+			def("hash", getPart(func(p locationParts, _ *url.URL) string { return p.Hash }),
+				setPart(func(u *url.URL, v string) {
+					v = strings.TrimPrefix(v, "#")
+					if dec, err := url.PathUnescape(v); err == nil {
+						u.Fragment = dec
+						u.RawFragment = ""
+						if (&url.URL{Fragment: dec}).EscapedFragment() != v {
+							u.RawFragment = v
+						}
+					} else {
+						u.Fragment = v
+						u.RawFragment = ""
+					}
+				}))
+			def("username", getPart(func(_ locationParts, u *url.URL) string {
+				if u.User == nil {
+					return ""
+				}
+				return u.User.Username()
+			}), setPart(func(u *url.URL, v string) {
+				pw := ""
+				if u.User != nil {
+					pw, _ = u.User.Password()
+				}
+				if pw == "" {
+					u.User = url.User(v)
+				} else {
+					u.User = url.UserPassword(v, pw)
+				}
+			}))
+			def("password", getPart(func(_ locationParts, u *url.URL) string {
+				if u.User == nil {
+					return ""
+				}
+				pw, _ := u.User.Password()
+				return pw
+			}), setPart(func(u *url.URL, v string) {
+				un := ""
+				if u.User != nil {
+					un = u.User.Username()
+				}
+				u.User = url.UserPassword(un, v)
+			}))
+			// origin is read-only.
+			o.DefineAccessorProperty("origin", vm.ToValue(getPart(func(p locationParts, _ *url.URL) string { return p.Origin })),
+				nil, sobek.FLAG_FALSE, sobek.FLAG_TRUE)
 		}
 		if n.Tag == "link" {
 			// The IDL attributes a page sets before inserting the
