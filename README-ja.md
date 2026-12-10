@@ -47,6 +47,7 @@ go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@lates
 - ブラウザ各社が使う共通テストスイート「html5lib-tests」でそこそこの成績(ツリー構築は94.5%・トークナイザは86.1%・linterは76.7%)が出ています。
 - フォームからGET/POSTを投稿したり、Webアプリを動かしたり。クッキーやフォームに対応。
 - Selenium WebDriverによる[自動操作](docs/selenium-webdriver-ja.md)に対応。
+- [Chrome DevTools Protocol (CDP)](docs/cdp-ja.md) の最小セットにも対応。`gao cdp` を起動すると、CDP クライアントから WebSocket 経由で操作できます（ページ遷移・JavaScript 評価・DOM 検索・スクリーンショット）。
 
 なお、未実装の HTML タグ・CSS プロパティ・JS オブジェクトの詳しい一覧は [docs/unsupported-ja.md](docs/unsupported-ja.md) を参照してください
 
