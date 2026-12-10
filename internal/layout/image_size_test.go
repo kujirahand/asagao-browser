@@ -96,6 +96,44 @@ func TestImageWidthAndHeight(t *testing.T) {
 	}
 }
 
+// Issue #438: an image that fails to load keeps a box sized from its width
+// and height attributes.
+func TestImageUnloadedAttributeFallback(t *testing.T) {
+	box := func(attrs string) string {
+		return `<style>img{height:auto;max-width:100%;display:block}</style>` +
+			`<div style="width:430px"><img src="https://example.invalid/x.jpg" ` + attrs + `></div>`
+	}
+	assertImageSize(t, box(`width="1000" height="420"`), 322.5, 135.45)
+	for _, attrs := range []string{`width="1000"`, ``, `width="100%" height="420"`, `width="10.5" height="4"`, `width="0" height="4"`, `width="+100" height="4"`} {
+		if items := imageItems(layoutImage(t, box(attrs), t.TempDir())); len(items) != 0 {
+			t.Errorf("attrs %q: got %d image items, want 0", attrs, len(items))
+		}
+	}
+	// A percentage CSS size sizes the image from its container, so the
+	// attribute pair does not give it a box.
+	pct := `<style>img{width:100%;height:100%}</style>` +
+		`<div style="width:430px"><img src="https://example.invalid/x.jpg" width="1000" height="420"></div>`
+	if items := imageItems(layoutImage(t, pct, t.TempDir())); len(items) != 0 {
+		t.Errorf("percentage-sized unloaded img: got %d image items, want 0", len(items))
+	}
+	// An inline unloaded image keeps no box: its line-layout handling is
+	// out of the fallback's scope.
+	inl := `<div style="width:430px"><p><img src="https://example.invalid/x.jpg" width="1000" height="420"></p></div>`
+	if items := imageItems(layoutImage(t, inl, t.TempDir())); len(items) != 0 {
+		t.Errorf("inline unloaded img: got %d image items, want 0", len(items))
+	}
+}
+
+// Issue #438: min/max limits apply to images.
+func TestImageMinMaxLimits(t *testing.T) {
+	uri := testPNGDataURI(t, 1000, 420)
+	img := func(style string) string { return `<img src="` + uri + `" style="` + style + `">` }
+	assertImageSize(t, `<div style="width:430px">`+img("max-width:100%")+`</div>`, 322.5, 135.45)
+	assertImageSize(t, img("max-width:200px"), 150, 63)
+	assertImageSize(t, img("width:500px;height:500px;max-width:200px"), 150, 375)
+	assertImageSize(t, img("max-height:100px"), 100*0.75*1000/420, 75)
+}
+
 func TestImageFileHeight(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "red.png"), solidPNG(t, 40, 20), 0o644); err != nil {
