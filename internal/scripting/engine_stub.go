@@ -3,6 +3,7 @@
 package scripting
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 
@@ -31,7 +32,8 @@ func newSessionBookmarks(*dom.Document, *url.URL, *webstorage.Store, func(level,
 	return stubSession{}
 }
 
-func (stubSession) run([]Script) {}
+func (stubSession) run([]Script)                         {}
+func (stubSession) runContext(context.Context, []Script) {}
 func (stubSession) eval(string, string) (string, bool, error) {
 	return "", false, ErrScriptingDisabled
 }
@@ -72,5 +74,7 @@ func (stubSession) setLanguages([]string)                        {}
 func (stubSession) sync(fn func())                               { fn() }
 func (stubSession) jobsDone() int64                              { return 0 }
 func (stubSession) dirtyJobs() int64                             { return 0 }
+func (stubSession) busy() bool                                   { return false }
+func (stubSession) interrupt()                                   {}
 
 func (stubSession) setClipboard(func(ClipboardRequest) bool) {}

@@ -9,7 +9,7 @@ package giobackend
 
 import (
 	"bytes"
-
+	"context"
 	"encoding/base64"
 	"fmt"
 	html2pdf "github.com/kujirahand/asagao-browser"
@@ -416,7 +416,13 @@ func ParseFileAtJS(path string, pageURL *url.URL, runJS bool) (*Parsed, error) {
 
 // ParseFileAtWithJSLog forwards JavaScript messages, including initial script errors.
 func ParseFileAtWithJSLog(path string, pageURL *url.URL, runJS bool, onLog func(level, text string)) (*Parsed, error) {
-	return parseFile(path, pageURL, runJS, onLog, "", nil)
+	return parseFile(context.Background(), path, pageURL, runJS, onLog, "", nil)
+}
+
+// ParseFileAtContext is ParseFileAtWithJSLog bounded by ctx for initial
+// script execution (Issue #706).
+func ParseFileAtContext(ctx context.Context, path string, pageURL *url.URL, runJS bool, onLog func(level, text string)) (*Parsed, error) {
+	return parseFile(ctx, path, pageURL, runJS, onLog, "", nil)
 }
 
 // ParseFileAtWithStorage is ParseFileAtWithJSLog with the Web Storage
@@ -424,14 +430,14 @@ func ParseFileAtWithJSLog(path string, pageURL *url.URL, runJS bool, onLog func(
 // one session scope per tab so sessionStorage is not shared between
 // tabs (Issue #399).
 func ParseFileAtWithStorage(path string, pageURL *url.URL, runJS bool, onLog func(level, text string), store *webstorage.Store) (*Parsed, error) {
-	return parseFile(path, pageURL, runJS, onLog, "", store)
+	return parseFile(context.Background(), path, pageURL, runJS, onLog, "", store)
 }
 
 // ParseFileAtWithReferrer is ParseFileAt with the referring
 // document's URL, which scripts see as document.referrer (Issue
 // #372). An empty referrer means a direct load.
 func ParseFileAtWithReferrer(path string, pageURL *url.URL, referrer string) (*Parsed, error) {
-	return parseFile(path, pageURL, true, nil, referrer, nil)
+	return parseFile(context.Background(), path, pageURL, true, nil, referrer, nil)
 }
 
 // localBaseDir returns the directory a local file's subresources
@@ -517,7 +523,7 @@ func resolveExistingPath(p string) string {
 	}
 }
 
-func parseFile(path string, pageURL *url.URL, runJS bool, onLog func(level, text string), referrer string, store *webstorage.Store) (*Parsed, error) {
+func parseFile(ctx context.Context, path string, pageURL *url.URL, runJS bool, onLog func(level, text string), referrer string, store *webstorage.Store) (*Parsed, error) {
 	if store == nil {
 		store = DefaultStorage()
 	}
@@ -657,7 +663,7 @@ func parseFile(path string, pageURL *url.URL, runJS bool, onLog func(level, text
 		if prof != nil {
 			scriptStart = time.Now()
 		}
-		session.Run(scripts)
+		session.RunContext(ctx, scripts)
 		if prof != nil {
 			prof.AddExclusive(loadprofile.PhaseScript, time.Since(scriptStart))
 		}

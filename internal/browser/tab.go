@@ -100,7 +100,7 @@ type Tab struct {
 // waitSettle waits for the current page's scripts to settle and
 // records a timeout in settleTimedOut.
 func (t *Tab) waitSettle() {
-	if WaitSettle(t.parsed.Session.JobsDone, t.timeout(), t.settle(), t.Warn) {
+	if WaitSettleSession(context.Background(), t.parsed.Session, t.timeout(), t.settle(), t.Warn) {
 		t.settleTimedOut = true
 	}
 }

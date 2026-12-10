@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/kujirahand/asagao-browser/internal/loadprofile"
 )
 
 func TestScriptGeometryEdgeCases(t *testing.T) {
@@ -61,6 +63,36 @@ document.title = [before.width, before.height, client, after.width, box.clientWi
 	got, _, err := p.Session.Eval("document.title", "geometry test")
 	if err != nil || got != "214,34,210,114,0,0" {
 		t.Fatalf("measurements = %q, %v", got, err)
+	}
+}
+
+func TestGeometryCacheReusedAcrossUnchangedJobs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "geometry-cache.html")
+	if err := os.WriteFile(path, []byte(`<!doctype html>
+<body><div id="box" style="width:120px;height:40px">hello</div></body>`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := ParseFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Session.Close()
+
+	rec := loadprofile.New()
+	loadprofile.SetActive(rec)
+	defer loadprofile.SetActive(nil)
+
+	if _, _, err := p.Session.Eval(`document.getElementById("box").getBoundingClientRect().width`, "job1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := p.Session.Eval(`document.getElementById("box").getBoundingClientRect().height`, "job2"); err != nil {
+		t.Fatal(err)
+	}
+	if got := rec.Count("geometry.cacheMiss"); got != 1 {
+		t.Errorf("geometry.cacheMiss = %d, want 1", got)
+	}
+	if got := rec.Count("geometry.cacheHit"); got < 1 {
+		t.Errorf("geometry.cacheHit = %d, want >= 1", got)
 	}
 }
 

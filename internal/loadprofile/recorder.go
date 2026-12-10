@@ -37,6 +37,7 @@ const (
 	PhaseLayout Phase = "layout"
 	PhaseText   Phase = "text"
 	PhaseImage  Phase = "image"
+	PhaseSettle Phase = "settle"
 	PhasePaint  Phase = "paint"
 )
 
@@ -48,6 +49,7 @@ var labels = map[Phase]string{
 	PhaseLayout: "レイアウト",
 	PhaseText:   "テキスト計測",
 	PhaseImage:  "画像デコード",
+	PhaseSettle: "静穏待ち",
 	PhasePaint:  "描画",
 }
 

@@ -20,6 +20,7 @@ import (
 
 	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/loadprofile"
 	"github.com/kujirahand/asagao-browser/internal/webstorage"
 )
 
@@ -44,16 +45,19 @@ type sobekSession struct {
 	// (Issue #562); production sessions use readHeapAlloc.
 	heapAlloc func() uint64
 
-	jobs       chan func()
-	quit       chan struct{}
-	done       chan struct{}
-	closeOnce  sync.Once
-	ctx        context.Context
-	cancelCtx  context.CancelFunc
-	loopID     atomic.Int64
-	jobsDoneN  atomic.Int64
-	dirtyJobsN atomic.Int64
-	geometryMu sync.Mutex
+	jobs          chan func()
+	quit          chan struct{}
+	done          chan struct{}
+	closeOnce     sync.Once
+	ctx           context.Context
+	cancelCtx     context.CancelFunc
+	loopID        atomic.Int64
+	jobsDoneN     atomic.Int64
+	dirtyJobsN    atomic.Int64
+	activeJobs    atomic.Int32
+	pendingTasks  atomic.Int32
+	interruptFlag atomic.Bool
+	geometryMu    sync.Mutex
 
 	cbMu          sync.Mutex
 	onJobDone     func()
@@ -87,7 +91,7 @@ type sobekSession struct {
 	// tasks holds queued tasks (currently MessagePort deliveries) that
 	// the event loop runs one at a time, each as its own job, so a task
 	// boundary exists between deliveries (Issue #569). Loop-owned.
-	tasks []func()
+	tasks []queuedTask
 	// togglePending maps a details element to the open state it had
 	// before the first change whose toggle event has not been delivered
 	// yet (queueToggle).
@@ -224,6 +228,11 @@ type sobekSession struct {
 	modules *moduleLoader
 }
 
+type queuedTask struct {
+	name string
+	fn   func()
+}
+
 type jsTimer struct {
 	id       int
 	seq      int
@@ -260,6 +269,9 @@ func readHeapAlloc() uint64 {
 func startSession(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, log func(level, text string), clk clock, timeLimit time.Duration, memLimit uint64) *sobekSession {
 	if store == nil {
 		store = webstorage.Memory()
+	}
+	if log == nil {
+		log = func(string, string) {}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &sobekSession{
@@ -726,6 +738,7 @@ func (s *sobekSession) loop() {
 				case <-s.quit:
 					return
 				case job := <-s.jobs:
+					s.interruptFlag.Store(false)
 					job()
 					servicedLast = true
 					continue
@@ -737,11 +750,16 @@ func (s *sobekSession) loop() {
 					continue
 				}
 			}
-			// Exactly one task per loop turn.
+			// Exactly one task per loop turn. Mark active before
+			// decrementing pendingTasks so Busy() never observes a
+			// brief false gap between dequeue and execution.
 			task := s.tasks[0]
-			s.tasks[0] = nil
+			s.tasks[0] = queuedTask{}
 			s.tasks = s.tasks[1:]
-			s.runJob(task)
+			s.activeJobs.Add(1)
+			s.pendingTasks.Add(-1)
+			s.runJobNamed(task.name, task.fn)
+			s.activeJobs.Add(-1)
 			servicedLast = false
 			continue
 		}
@@ -759,6 +777,7 @@ func (s *sobekSession) loop() {
 			}
 			return
 		case job := <-s.jobs:
+			s.interruptFlag.Store(false)
 			job()
 		case <-fire:
 			s.fireDue()
@@ -774,7 +793,12 @@ func (s *sobekSession) loop() {
 // runs, so no wakeup is needed: the loop blocks only when the queue is
 // empty.
 func (s *sobekSession) enqueueTask(fn func()) {
-	s.tasks = append(s.tasks, fn)
+	s.enqueueTaskNamed("task", fn)
+}
+
+func (s *sobekSession) enqueueTaskNamed(name string, fn func()) {
+	s.tasks = append(s.tasks, queuedTask{name: name, fn: fn})
+	s.pendingTasks.Add(1)
 }
 
 // earliest returns the next timer to fire, or nil.
@@ -792,6 +816,7 @@ func (s *sobekSession) earliest() *jsTimer {
 // schedules wait for the next turn of the loop, so setTimeout(f, 0)
 // recursion cannot starve other jobs.
 func (s *sobekSession) fireDue() {
+	defer s.interruptFlag.Store(false)
 	now := s.clk.Now()
 	var due []*jsTimer
 	for _, t := range s.timers {
@@ -811,6 +836,9 @@ func (s *sobekSession) fireDue() {
 			return
 		default:
 		}
+		if s.interruptFlag.Swap(false) {
+			return
+		}
 		if s.timers[t.id] != t { // cleared by an earlier callback
 			continue
 		}
@@ -824,13 +852,17 @@ func (s *sobekSession) fireDue() {
 		}
 		name := t.name
 		if name == "" {
-			name = "setTimeout"
+			if t.every > 0 {
+				name = "setInterval"
+			} else {
+				name = "setTimeout"
+			}
 		}
 		args := t.args
 		if t.makeArgs != nil {
 			args = t.makeArgs()
 		}
-		s.runJob(func() { s.call(name, t.fn, sobek.Undefined(), args...) })
+		s.runJobNamed(name, func() { s.call(name, t.fn, sobek.Undefined(), args...) })
 	}
 }
 
@@ -840,8 +872,31 @@ func (s *sobekSession) fireDue() {
 // Queued microtasks are drained at the end of the job (a microtask
 // checkpoint), inside the job's time budget.
 func (s *sobekSession) runJob(fn func()) {
+	s.runJobNamed("other", fn)
+}
+
+func (s *sobekSession) runJobNamed(kind string, fn func()) {
+	s.activeJobs.Add(1)
+	defer s.activeJobs.Add(-1)
+	prof := loadprofile.Active()
+	var start time.Time
+	if prof != nil {
+		start = time.Now()
+	}
 	s.runGuardedDelta(s.timeLimit, func() {
 		fn()
+		// Skip observer re-evaluation and microtask drain when the
+		// session is closing or the job was explicitly interrupted by
+		// a settle timeout, so we do not trigger an extra layout pass
+		// after timing out (Issue #706).
+		if s.interruptFlag.Load() {
+			return
+		}
+		select {
+		case <-s.quit:
+			return
+		default:
+		}
 		// ResizeObserver re-evaluation does not depend on a
 		// MutationObserver being registered: every job end is a
 		// checkpoint, and its deliveries drain below (Issue #492,
@@ -851,6 +906,13 @@ func (s *sobekSession) runJob(fn func()) {
 	})
 	s.jobDirty = true
 	s.finishJob()
+	if prof != nil {
+		if kind == "" {
+			kind = "other"
+		}
+		prof.AddCount("script.job."+kind, 1)
+		prof.AddCount("script.jobMs."+kind, time.Since(start).Milliseconds())
+	}
 }
 
 // runJobMaybe is runJob for host dispatches that may turn out to
@@ -862,6 +924,8 @@ func (s *sobekSession) runJob(fn func()) {
 // page for a key press or click no script listened to (Issue
 // #286 review follow-up). It uses the same memory policy as runJob.
 func (s *sobekSession) runJobMaybe(fn func() bool) {
+	s.activeJobs.Add(1)
+	defer s.activeJobs.Add(-1)
 	dirty := false
 	s.runGuardedDelta(s.timeLimit, func() { dirty = fn(); s.drainMicrotasks() })
 	if dirty {
@@ -961,6 +1025,32 @@ func (s *sobekSession) resumeGuard() {
 	s.guardMu.Unlock()
 	if g != nil {
 		g.resume()
+	}
+}
+
+// interruptCurrent interrupts the job currently running on the loop
+// goroutine, if any, honoring pause state.
+func (s *sobekSession) interruptCurrent(msg string) {
+	s.guardMu.Lock()
+	g := s.curGuard
+	s.guardMu.Unlock()
+	if g != nil {
+		g.interrupt(msg)
+	}
+}
+
+// forceInterruptCurrent interrupts the current job even while paused
+// (used when closing the session).
+func (s *sobekSession) forceInterruptCurrent(msg string) {
+	s.guardMu.Lock()
+	g := s.curGuard
+	s.guardMu.Unlock()
+	if g != nil {
+		g.mu.Lock()
+		if !g.finished {
+			s.vm.Interrupt(msg)
+		}
+		g.mu.Unlock()
 	}
 }
 
@@ -1305,8 +1395,38 @@ func (s *sobekSession) jobsDone() int64 { return s.jobsDoneN.Load() }
 
 func (s *sobekSession) dirtyJobs() int64 { return s.dirtyJobsN.Load() }
 
+func (s *sobekSession) busy() bool {
+	return s.activeJobs.Load() > 0 || s.pendingTasks.Load() > 0
+}
+
+func (s *sobekSession) interrupt() {
+	s.interruptFlag.Store(true)
+	s.interruptCurrent("time limit exceeded")
+}
+
 func (s *sobekSession) run(scripts []Script) {
+	s.runContext(context.Background(), scripts)
+}
+
+func (s *sobekSession) runContext(ctx context.Context, scripts []Script) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var stopWatch chan struct{}
+	if ctx.Done() != nil {
+		stopWatch = make(chan struct{})
+		defer close(stopWatch)
+		go func() {
+			select {
+			case <-ctx.Done():
+				s.interruptCurrent("time limit exceeded")
+			case <-stopWatch:
+			}
+		}()
+	}
 	s.submit(func() {
+		s.activeJobs.Add(1)
+		defer s.activeJobs.Add(-1)
 		defer s.finishJob()
 		s.initialRan = true
 		// Each initial script runs under the same per-job budget as
@@ -1320,10 +1440,31 @@ func (s *sobekSession) run(scripts []Script) {
 		// the exception: when the heap stays over the limit after GC,
 		// later scripts are skipped because the pressure is
 		// process-wide.
+		jobBudget := func() (time.Duration, bool) {
+			if ctx.Err() != nil {
+				return 0, false
+			}
+			limit := s.timeLimit
+			if dl, ok := ctx.Deadline(); ok {
+				rem := time.Until(dl)
+				if rem <= 0 {
+					return 0, false
+				}
+				if rem < limit {
+					limit = rem
+				}
+			}
+			return limit, true
+		}
 		for _, sc := range scripts {
+			limit, ok := jobBudget()
+			if !ok {
+				s.log("warn", fmt.Sprintf("%s: context timed out (remaining scripts skipped)", sc.Name))
+				return
+			}
 			var interrupted *sobek.InterruptedError
 			var microInterrupt *sobek.InterruptedError
-			s.runGuarded(s.timeLimit, func() {
+			s.runGuarded(limit, func() {
 				if !sc.module && sc.ref > 0 && sc.ref <= len(s.scriptNodes) {
 					s.curScript = s.scriptNodes[sc.ref-1]
 				}
@@ -1340,6 +1481,10 @@ func (s *sobekSession) run(scripts []Script) {
 					microInterrupt = s.drainMicrotasks()
 				}
 			})
+			if ctx.Err() != nil {
+				s.log("warn", fmt.Sprintf("%s: context timed out (remaining scripts skipped)", sc.Name))
+				return
+			}
 			if interrupted == nil && microInterrupt != nil {
 				// A microtask queued by this script was interrupted.
 				// A memory interrupt follows the same policy as one in
@@ -1365,7 +1510,11 @@ func (s *sobekSession) run(scripts []Script) {
 			}
 			s.log("error", fmt.Sprintf("%s: %v (script stopped; continuing page load)", sc.Name, interrupted))
 		}
-		s.runGuarded(s.timeLimit, func() {
+		limit, ok := jobBudget()
+		if !ok {
+			return
+		}
+		s.runGuarded(limit, func() {
 			// The document is parsed and its scripts have run: fire
 			// DOMContentLoaded at the document. The window load
 			// event additionally waits for any dynamically inserted
@@ -1580,6 +1729,7 @@ func (s *sobekSession) close() {
 	s.closeOnce.Do(func() {
 		s.cancelCtx()
 		close(s.quit)
+		s.forceInterruptCurrent("session closed")
 	})
 	// From the loop goroutine, waiting for done would wait for the
 	// current job, which is this call: signal and return; the loop

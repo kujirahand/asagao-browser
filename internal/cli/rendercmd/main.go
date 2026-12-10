@@ -174,7 +174,7 @@ func parseArgs(args []string, stderr io.Writer) (*config, error) {
 	fs.BoolVar(&nojs, "nojs", false, "do not run JavaScript and do not wait for the page to settle")
 	fs.StringVar(&c.output, "o", "", "output path; - writes to stdout (default: the input name with the format's extension). Multi-page png/svg writes name-1.png, name-2.png, ...")
 	fs.StringVar(&c.format, "format", "", "output format: png, svg, text, dom, json, structured (page metadata as JSON) or markdown (page body as Markdown) (default: from the -o extension, otherwise png)")
-	fs.DurationVar(&c.timeout, "timeout", 10*time.Second, "longest time to wait for scripts to finish; after it a warning is printed and rendering continues")
+	fs.DurationVar(&c.timeout, "timeout", 10*time.Second, "time budget for loading and script settling (fetch, scripts, settle, and rendering); if scripts are still running at the deadline, a warning is printed and rendering continues")
 	fs.DurationVar(&c.settle, "settle", 300*time.Millisecond, "the page counts as finished when no script job has run for this long")
 	fs.StringVar(&c.waitSelector, "wait-selector", "", "wait until an element matching this CSS selector appears (replaces the default settle wait)")
 	fs.IntVar(&c.waitMs, "wait-ms", 0, "wait this many milliseconds after load (or after -wait-selector / -wait-script) before rendering (replaces the default settle wait)")
@@ -396,6 +396,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}()
 	}
 
+	ctx, cancelTimeout := context.WithTimeout(context.Background(), c.timeout)
+	defer cancelTimeout()
+
 	var htmlPath string
 	var dynamicMask func(string) string
 	var pageURL *url.URL
@@ -410,7 +413,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		if c.prof != nil {
 			fetchStart = time.Now()
 		}
-		nd, err := ld.Load(context.Background(), netload.Request{
+		nd, err := ld.Load(ctx, netload.Request{
 			URL: c.input,
 			// Fetch every subresource for output completeness (Issue #386).
 			MaxResources:   -1,
@@ -423,6 +426,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 			return err
 		}
 		defer nd.Cleanup()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		for _, f := range nd.Failed {
 			lg.Errorf("RESOURCE FAILED %s\n", f)
 		}
@@ -439,12 +445,13 @@ func run(args []string, stdout, stderr io.Writer) error {
 
 	// JavaScript console output: errors always, everything else with -verbose.
 	onLog := clog.JSConsoleHandler(lg, c.verbose)
-	parsed, err := giobackend.ParseFileAtWithJSLog(htmlPath, pageURL, c.runJS, onLog)
+	parsed, err := giobackend.ParseFileAtContext(ctx, htmlPath, pageURL, c.runJS, onLog)
 	if err != nil {
 		return err
 	}
 	defer parsed.Session.Close()
-	parsed.Session.Sync(func() { parsed.Doc.DynamicMask = dynamicMask })
+	stopInterrupt := context.AfterFunc(ctx, parsed.Session.Interrupt)
+	defer stopInterrupt()
 	defer giobackend.FlushStorage()
 	waitOpts := c.waitOptions()
 	if jsOn || waitOpts.HasExplicitWait() {
@@ -455,9 +462,11 @@ func run(args []string, stdout, stderr io.Writer) error {
 		if c.prof != nil {
 			settleStart = time.Now()
 		}
-		err := browser.WaitPage(parsed.Doc, parsed.Session, jsOn, waitOpts, warn)
+		err := browser.WaitPageContext(ctx, parsed.Doc, parsed.Session, jsOn, waitOpts, warn)
 		if c.prof != nil {
-			c.prof.AddExclusive(loadprofile.PhaseScript, time.Since(settleStart))
+			d := time.Since(settleStart)
+			c.prof.AddExclusive(loadprofile.PhaseScript, d)
+			c.prof.AddSub(loadprofile.PhaseSettle, d)
 		}
 		if err != nil {
 			return err
@@ -467,12 +476,25 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if len(c.scripts) > 0 {
 		// User scripts (-script / -script-file) and the settle waits
 		// they trigger are script time too.
-		if err := c.runUserScripts(parsed, warn, lg); err != nil {
+		if err := c.runUserScripts(ctx, parsed, warn, lg); err != nil {
 			return err
 		}
 	}
 
-	files, err := render(parsed, c, pageURL, origins)
+	// When scripts hit -timeout in the default settle mode, the documented
+	// contract is to warn and render the page as it is rather than failing
+	// the render phase with DeadlineExceeded. When scripts finished within
+	// the budget (or JS is off), keep propagating ctx into layout and paint
+	// so -timeout bounds the entire pipeline (Issue #706).
+	scriptTimedOut := jsOn && !waitOpts.HasExplicitWait() && ctx.Err() != nil
+	renderCtx := ctx
+	if scriptTimedOut {
+		renderCtx = context.Background()
+	} else if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	files, err := render(renderCtx, parsed, c, pageURL, origins, dynamicMask)
 	if err != nil {
 		return err
 	}
@@ -482,7 +504,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 // runUserScripts runs the -script / -script-file code in the page, in
 // command-line order, letting the page settle after each one, and
 // charges the whole block to the script phase when profiling.
-func (c *config) runUserScripts(parsed *giobackend.Parsed, warn func(string), lg *clog.Logger) error {
+func (c *config) runUserScripts(ctx context.Context, parsed *giobackend.Parsed, warn func(string), lg *clog.Logger) error {
 	var start time.Time
 	if c.prof != nil {
 		start = time.Now()
@@ -491,6 +513,9 @@ func (c *config) runUserScripts(parsed *giobackend.Parsed, warn func(string), lg
 	var last string
 	var has bool
 	for _, sc := range c.scripts {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		v, h, err := parsed.Session.Eval(sc.source, sc.name)
 		if err != nil {
 			return fmt.Errorf("%s: %w", sc.name, err)
@@ -498,7 +523,7 @@ func (c *config) runUserScripts(parsed *giobackend.Parsed, warn func(string), lg
 		last, has = v, h
 		// The injected code may have started timers or fetches:
 		// let the page settle again before rendering.
-		waitSettle(parsed.Session.JobsDone, c.timeout, c.settle, warn)
+		browser.WaitSettleSession(ctx, parsed.Session, c.timeout, c.settle, warn)
 	}
 	if has {
 		lg.Infof("SCRIPT RESULT %s\n", last)
@@ -522,14 +547,28 @@ func openDetails(n *dom.Node) {
 	}
 }
 
+func closeSession(s *scripting.Session, prof *loadprofile.Recorder) {
+	if prof == nil {
+		s.Close()
+		return
+	}
+	start := time.Now()
+	s.Close()
+	prof.AddCount("script.closeWaitMs", time.Since(start).Milliseconds())
+}
+
 // render produces the output documents for the page: one per page for png and
 // svg, a single one for the other formats. The DOM and the layout are read
 // inside Session.Sync so a script job cannot change the tree meanwhile.
-func render(p *giobackend.Parsed, c *config, pageURL *url.URL, origins map[string]string) ([][]byte, error) {
+func render(ctx context.Context, p *giobackend.Parsed, c *config, pageURL *url.URL, origins map[string]string, dynamicMask func(string) string) ([][]byte, error) {
+	if err := ctx.Err(); err != nil {
+		closeSession(p.Session, c.prof)
+		return nil, err
+	}
 	if c.format == "dom" {
 		var out string
 		p.Session.Sync(func() { out = dumpDOM(p.Doc) })
-		p.Session.Close()
+		closeSession(p.Session, c.prof)
 		return [][]byte{[]byte(out)}, nil
 	}
 	if c.format == "structured" {
@@ -541,7 +580,7 @@ func render(p *giobackend.Parsed, c *config, pageURL *url.URL, origins map[strin
 				URL:           pageURLString(pageURL),
 			})
 		})
-		p.Session.Close()
+		closeSession(p.Session, c.prof)
 		data, err := encodeStructured(meta)
 		if err != nil {
 			return nil, err
@@ -567,7 +606,7 @@ func render(p *giobackend.Parsed, c *config, pageURL *url.URL, origins map[strin
 				Styles:           styles,
 			})
 		})
-		p.Session.Close()
+		closeSession(p.Session, c.prof)
 		if styleErr != nil {
 			return nil, styleErr
 		}
@@ -576,9 +615,25 @@ func render(p *giobackend.Parsed, c *config, pageURL *url.URL, origins map[strin
 	r := giobackend.NewRenderer()
 	var pages []*layout.Page
 	var err error
+	var syncStart time.Time
+	if c.prof != nil {
+		syncStart = time.Now()
+	}
 	p.Session.Sync(func() {
+		if c.prof != nil {
+			w := time.Since(syncStart)
+			c.prof.AddCount("script.syncWaitMs", w.Milliseconds())
+			c.prof.AddExclusive(loadprofile.PhaseScript, w)
+		}
+		if err = ctx.Err(); err != nil {
+			return
+		}
+		p.Doc.DynamicMask = dynamicMask
 		pages, err = r.LayoutPages(p)
 		if err != nil || c.format != "png" {
+			return
+		}
+		if err = ctx.Err(); err != nil {
 			return
 		}
 		// A continuous page taller than the raster bitmap limits is
@@ -591,14 +646,17 @@ func render(p *giobackend.Parsed, c *config, pageURL *url.URL, origins map[strin
 			}
 		}
 	})
-	if err != nil {
-		return nil, err
-	}
 	// The layout is final: stop the script loop before encoding. The dump
 	// and SVG paths read DOM nodes through item Control fields, and a
 	// timer that fires late must not mutate them concurrently. Close is
 	// idempotent; run's defer calls it again.
-	p.Session.Close()
+	closeSession(p.Session, c.prof)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	// Paint is recorded gross, like layout: the image sub phase that
 	// runs inside the encoders is its breakdown, not a deduction
 	// (Issue #627).
@@ -627,6 +685,9 @@ func render(p *giobackend.Parsed, c *config, pageURL *url.URL, origins map[strin
 	if err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if c.format == "svg" {
 		defer recordPaint()
 		return svgout.Render(pages, fonts, p.BaseDir, false, svgout.Options{TextMode: c.svgText, Debug: c.debug})
@@ -634,6 +695,9 @@ func render(p *giobackend.Parsed, c *config, pageURL *url.URL, origins map[strin
 	defer recordPaint()
 	var out [][]byte
 	err = raster.RenderEach(pages, fonts, p.BaseDir, false, c.scale, func(img *image.NRGBA) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		var buf bytes.Buffer
 		if err := png.Encode(&buf, img); err != nil {
 			return err

@@ -73,7 +73,7 @@ func (s *sobekSession) installMessageChannel() {
 		}
 		p.started = true
 		for range p.queue {
-			s.enqueueTask(func() { deliver(p) })
+			s.enqueueTaskNamed("messagePort", func() { deliver(p) })
 		}
 	}
 
@@ -91,7 +91,7 @@ func (s *sobekSession) installMessageChannel() {
 			}
 			peer.queue = append(peer.queue, c.Argument(0))
 			if peer.started && !peer.closed {
-				s.enqueueTask(func() { deliver(peer) })
+				s.enqueueTaskNamed("messagePort", func() { deliver(peer) })
 			}
 			return sobek.Undefined()
 		})

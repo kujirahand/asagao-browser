@@ -17,6 +17,7 @@
 package scripting
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -64,6 +65,7 @@ type Engine interface {
 // sessionImpl is the build-tag-selected implementation behind Session.
 type sessionImpl interface {
 	run(scripts []Script)
+	runContext(ctx context.Context, scripts []Script)
 	eval(source, name string) (string, bool, error)
 	evalBool(source, name string) (bool, error)
 	dispatchClick(n *dom.Node) (ran, prevented bool)
@@ -95,6 +97,8 @@ type sessionImpl interface {
 	sync(fn func())
 	jobsDone() int64
 	dirtyJobs() int64
+	busy() bool
+	interrupt()
 }
 
 // ClipboardTextLimit bounds clipboard text transferred to or from page scripts.
@@ -243,6 +247,11 @@ func NewSessionWithBookmarks(doc *dom.Document, pageURL *url.URL, store *webstor
 // (time or memory limit) skips the rest. The document is resynced when it
 // ends.
 func (s *Session) Run(scripts []Script) { s.impl.run(scripts) }
+
+// RunContext is Run bounded by ctx: when ctx is cancelled or its deadline
+// expires, the currently running initial script is interrupted and any
+// remaining initial scripts are skipped (Issue #706).
+func (s *Session) RunContext(ctx context.Context, scripts []Script) { s.impl.runContext(ctx, scripts) }
 
 // ErrScriptingDisabled is returned by Eval in a build without the
 // asagao_js tag: there is no JavaScript engine to run the code on.
@@ -496,6 +505,17 @@ func (s *Session) JobsDone() int64 { return s.impl.jobsDone() }
 // script listened to finishes as a job (JobsDone moves) but is not
 // dirty, so a viewer watching DirtyJobs does not relayout for it.
 func (s *Session) DirtyJobs() int64 { return s.impl.dirtyJobs() }
+
+// Busy reports whether a script job is currently executing on the loop
+// goroutine or queued tasks are waiting to run. WaitSettleSession uses it
+// to avoid mistaking a long-running job for a quiet page (Issue #706).
+func (s *Session) Busy() bool { return s.impl.busy() }
+
+// Interrupt aborts the script job currently executing on the loop
+// goroutine, if any, without closing the session. Used when a settle
+// wait times out so subsequent Sync or Close calls do not block waiting
+// for a long-running job (Issue #706).
+func (s *Session) Interrupt() { s.impl.interrupt() }
 
 // New returns the Engine selected by the build tags.
 func New() Engine {

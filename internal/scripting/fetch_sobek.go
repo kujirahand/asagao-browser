@@ -98,7 +98,7 @@ func (s *sobekSession) installFetch() {
 				Credentials:  rd.credentialsModeValue(),
 			})
 			s.submit(func() {
-				s.runJob(func() {
+				s.runJobNamed("fetch", func() {
 					// Unregister this fetch's abort hook so a reused
 					// signal does not accumulate settled callbacks.
 					if sig != nil && hook != nil {

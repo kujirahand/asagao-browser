@@ -104,7 +104,7 @@ func (s *sobekSession) onScriptInserted(n *dom.Node) {
 			}
 		}
 		s.submit(func() {
-			s.runJob(func() {
+			s.runJobNamed("dynscript", func() {
 				defer func() {
 					s.pendingDyn--
 					s.maybeFireLoad()
