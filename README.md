@@ -9,12 +9,19 @@ screenshot, export to PDF and scrape pages from a single binary under
 20 MB (gzipped).**
 
 `asagao` renders HTML, Markdown and SVG with its own rendering engine.
-It comes as two commands: **`asagao`**, a browser you use on screen, and
-**`gao`**, a headless build for AI agents and scripts.
-JavaScript runs on [jswani](https://github.com/kujirahand/jswani-go), a pure-Go
-JS engine forked from sobek and developed for this project in its own
-repository. The download is under 20 MB gzipped; a Chromium download is
-over 170 MB.
+It comes as two commands: **`asagao`**, a portable mini browser, and
+**`gao`**, a headless build for the terminal.
+The headless version is handy for AI agents and custom scripts.
+
+Committed to pure Go for JavaScript as well, it ships with the
+[jswani](https://github.com/kujirahand/jswani-go) JS engine.
+The download is under 20 MB gzipped (a Chromium download is over 170 MB).
+
+With asagao, you can browse a fair number of websites.
+Its real strength, however, is working with AI agents and automation.
+
+Convert web app output (HTML/JS) to Markdown to feed into an AI agent,
+or write charts and documents in HTML/Markdown and export them as PDFs or images — how you use it is up to you.
 
 ![asagao opening a page](docs/asagao-preview.png)
 
@@ -98,17 +105,8 @@ gao lint page.html                                      # check for things that 
 ## By the numbers
 
 - The `gao` release archive is about **10 MB** (the GUI browser archive is under **20 MB** gzipped).
-- [html5lib-tests](https://github.com/html5lib/html5lib-tests):
-**94.5%** of tree-construction tests and **86.1%** of tokenizer tests
-pass.
-- Layout time for a frozen GitHub page dropped from **29.5 s to
-0.20 s** ([#658](https://github.com/kujirahand/asagao-browser/issues/658),
-[#676](https://github.com/kujirahand/asagao-browser/pull/676)) —
-layout only, not the whole page load, and the rendered output did
-not change. Overall rendering of a saved GitHub repository page dropped
-from **9.9 s to 1.2 s**.
-
-See the [benchmark](docs/benchmark.md) for the conditions and the comparison with Chrome.
+- [html5lib-tests](https://github.com/html5lib/html5lib-tests): **94.5%** of tree-construction tests and **86.1%** of tokenizer tests pass.
+- Memory usage for automation is 1/6 that of Chrome — great for AI agent automation (see the [benchmark](docs/benchmark.md) for the comparison with Chrome).
 
 ## What it cannot do (yet)
 
@@ -152,7 +150,7 @@ Note: asagao renders pages with its own mini engine, so there are limits to what
 
 - It renders a reasonable range of HTML, CSS and JavaScript.
 - It can open Markdown and SVG files directly in the graphical viewer.
-- It achieves reasonable results on the html5lib-tests shared test suite (94.5% tree construction, 86.1% tokenizer, and 76.7% linter).
+- It achieves reasonable results on the html5lib-tests shared test suite.
 - It supports GET/POST form submissions, cookies and forms, and can run web applications.
 
 ## Starting the browser

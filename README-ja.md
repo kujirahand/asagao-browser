@@ -9,12 +9,19 @@
 ひとつのバイナリでできます。**
 
 `asagao` は独自の描画エンジンで HTML・Markdown・SVG を表示します。
-画面で使うブラウザ **`asagao`** と、AI エージェントやスクリプトから使う
-ヘッドレス版 **`gao`** の 2 つのコマンドがあります。
-JavaScript は Pure Go 製の JSエンジン [jswani](https://github.com/kujirahand/jswani-go)
-で動きます（sobek をフォークし、本プロジェクト向けに別リポジトリで
-開発しています）。配布サイズは gzip で 20MB以下、Chromium の
-ダウンロードは 170MB以上です。
+可搬性の高いミニブラウザとして使える **`asagao`** だけでなく、
+ターミナルから使えるヘッドレス版 **`gao`** の 2 つのコマンドがあります。
+後者のヘッドレス版は、AI エージェントや自作スクリプトから使うのに便利です。
+
+JavaScript も Pure Go にこだわり、
+JSエンジンに [jswani](https://github.com/kujirahand/jswani-go) を搭載しています。
+配布サイズは gzip で 20MB以下（Chromium のダウンロードは 170MB以上）です。
+
+asagaoを使えば、そこそこWebサイトが見れます。
+でも、真の実力は、AIエージェントから使ったり、自動処理に使えるという点です。
+
+Webアプリの出力(HTML/JS)をMarkdownに変換して、AIエージェントに与えたり、
+グラフやドキュメントをHTML/Markdownで書いて、PDFや画像として出力したり、使い方はアイデア次第です。
 
 ![asagao でページを開いたところ](docs/asagao-preview.png)
 
@@ -99,16 +106,8 @@ gao lint page.html                                      # 正しく表示でき�
 ## 数字で見る asagao
 
 - 配布アーカイブは `gao` が約 **10MB** です（GUI ブラウザ版は gzip で **20MB 以下**）。
-- [html5lib-tests](https://github.com/html5lib/html5lib-tests)：
-ツリー構築テストの **94.5%**、トークナイザテストの **86.1%** に合格。
-- 凍結した GitHub ページのレイアウト処理時間が **29.5秒→0.20秒** に
-短縮（[#658](https://github.com/kujirahand/asagao-browser/issues/658) /
-[#676](https://github.com/kujirahand/asagao-browser/pull/676)）。
-ページ全体の読み込み時間ではなくレイアウト処理だけの数字で、
-描画結果は変わっていません。保存した GitHub リポジトリページ全体の描画も
-**9.9秒→1.2秒** になりました。
-
-測定条件と Chrome との比較は [ベンチマーク](docs/benchmark-ja.md) を参照してください。
+- [html5lib-tests](https://github.com/html5lib/html5lib-tests)：ツリー構築テストの **94.5%**、トークナイザテストの **86.1%** に合格。
+- 自動処理に必要なメモリ使用量はChromeの1/6。AIエージェントの自動処理用途にもオススメ（Chrome との比較は [ベンチマーク](docs/benchmark-ja.md) を参照）
 
 ## できないこと（今のところ）
 
@@ -152,7 +151,7 @@ go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@lates
 
 - そこそこのHTML/CSS/JSのレンダリングが可能です。
 - Markdown/SVGファイルを直接指定してグラフィカルに表示できます。
-- ブラウザ各社が使う共通テストスイート「html5lib-tests」でそこそこの成績(ツリー構築は94.5%・トークナイザは86.1%・linterは76.7%)が出ています。
+- ブラウザ各社が使う共通テストスイート「html5lib-tests」でそこそこの成績が出ています。
 - フォームからGET/POSTを投稿したり、Webアプリを動かしたり。クッキーやフォームに対応。
 
 ## ブラウザの起動
