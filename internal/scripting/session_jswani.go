@@ -1032,6 +1032,15 @@ func (s *jswaniSession) runWithGuard(g *guardState, fn func()) time.Duration {
 		// anyway. Interrupt this job before it starts.
 		s.vm.Interrupt("session closed")
 	}
+	if s.interruptFlag.Load() {
+		// A host Interrupt that arrived after this job became visible
+		// as busy but before its guard was installed above found no
+		// current guard to interrupt, so nothing would stop the job:
+		// it would spin until its own time limit. The request is
+		// latched in interruptFlag; honor it before the job starts,
+		// like the closing case above.
+		s.vm.Interrupt("time limit exceeded")
+	}
 	fn()
 	g.stop()
 	s.guardMu.Lock()
