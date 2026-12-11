@@ -1741,10 +1741,10 @@ type cwVal struct{ mn, mx float64 }
 //
 // Results are memoized per layouter (Issue #658): the same node is measured
 // again and again by scratch layouts, flex basis passes and the real pass. A
-// contained element returns (0, 0) before the memo is consulted, so no memo
-// entry is made for it and an ancestor's memoized result never depends on the
-// container's descendants' styles. This makes stage 2a's ResolveContainer
-// re-styling deterministic.
+// contained element returns its contain-intrinsic width (or 0) before the
+// memo is consulted, so no memo entry is made for it and an ancestor's
+// memoized result never depends on the container's descendants' styles.
+// This makes stage 2a's ResolveContainer re-styling deterministic.
 func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx float64) {
 	loadprofile.Count("layout.contentWidths")
 	l.step()
@@ -1753,6 +1753,9 @@ func (l *layouter) contentWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx
 	}
 	if l.inlineSizeContained(n, st) {
 		loadprofile.Count("layout.inlineSizeContained")
+		if w, ok := l.containIntrinsicWidth(st, cw); ok {
+			return w, w
+		}
 		if w, ok := l.containedGridWidth(st, cw); ok {
 			return w, w
 		}

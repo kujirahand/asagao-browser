@@ -31,12 +31,14 @@ var logicalCorner = map[string]string{
 // logicalSizes maps logical sizing properties to physical ones the
 // engine supports.
 var logicalSizes = map[string]string{
-	"inline-size":     "width",
-	"block-size":      "height",
-	"min-inline-size": "min-width",
-	"max-inline-size": "max-width",
-	"min-block-size":  "min-height",
-	"max-block-size":  "max-height",
+	"inline-size":                   "width",
+	"block-size":                    "height",
+	"min-inline-size":               "min-width",
+	"max-inline-size":               "max-width",
+	"min-block-size":                "min-height",
+	"max-block-size":                "max-height",
+	"contain-intrinsic-inline-size": "contain-intrinsic-width",
+	"contain-intrinsic-block-size":  "contain-intrinsic-height",
 }
 
 // logicalProps returns the physical properties a logical property or

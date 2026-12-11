@@ -75,13 +75,24 @@ type Style struct {
 	// initial value). Names are case-sensitive, so they are kept as
 	// written. Not inherited. @container rules with a name only query a
 	// container that carries it.
-	ContainerName   []string
-	FontSize        Length
-	FontWeight      int
-	FontStyle       string
-	FontFamily      []string // family names in order, unquoted
-	Color           Color
-	BackgroundColor *Color
+	ContainerName []string
+	// Contain is the contain property as a bit set of the containXxx
+	// constants below; 0 is the initial value (contain: none). Not
+	// inherited. Only the size bits affect layout (through SizeContainment);
+	// layout, style and paint are parsed and recorded but have no effect.
+	Contain uint8
+	// ContainIntrinsicW is contain-intrinsic-width; nil is none (the
+	// initial value). Not inherited.
+	ContainIntrinsicW *Length
+	// ContainIntrinsicH is contain-intrinsic-height; nil is none. Not
+	// inherited.
+	ContainIntrinsicH *Length
+	FontSize          Length
+	FontWeight        int
+	FontStyle         string
+	FontFamily        []string // family names in order, unquoted
+	Color             Color
+	BackgroundColor   *Color
 	// BoxShadows is the parsed box-shadow list; nil means none.
 	// Not inherited.
 	BoxShadows []BoxShadow
@@ -637,6 +648,163 @@ func parseOpacity(v string) (float64, bool) {
 	return n, true
 }
 
+const (
+	containSize uint8 = 1 << iota
+	containInlineSize
+	containLayout
+	containStyle
+	containPaint
+)
+
+// parseContain parses contain: none | strict | content |
+// [ [ size | inline-size ] || layout || style || paint ]. Layout, style
+// and paint are recorded but currently inert.
+func parseContain(v string) (uint8, bool) {
+	tokens := strings.Fields(strings.ToLower(v))
+	if len(tokens) == 0 {
+		return 0, false
+	}
+	if len(tokens) == 1 {
+		switch tokens[0] {
+		case "none":
+			return 0, true
+		case "strict":
+			return containSize | containLayout | containStyle | containPaint, true
+		case "content":
+			return containLayout | containStyle | containPaint, true
+		}
+	}
+
+	var bits uint8
+	for _, token := range tokens {
+		var bit uint8
+		switch token {
+		case "size":
+			bit = containSize
+		case "inline-size":
+			bit = containInlineSize
+		case "layout":
+			bit = containLayout
+		case "style":
+			bit = containStyle
+		case "paint":
+			bit = containPaint
+		default:
+			return 0, false
+		}
+		if bits&bit != 0 {
+			return 0, false
+		}
+		bits |= bit
+	}
+	if bits&(containSize|containInlineSize) == containSize|containInlineSize {
+		return 0, false
+	}
+	return bits, true
+}
+
+// splitTopWS splits s on runs of CSS whitespace outside quotes, brackets
+// and parentheses. strings.Fields is not used because spaces inside a
+// calc() expression must remain part of one token.
+func splitTopWS(s string) []string {
+	var out []string
+	depth, start := 0, 0
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quote != 0:
+			if c == '\\' {
+				i++
+			} else if c == quote {
+				quote = 0
+			}
+		case c == '\\':
+			i = skipEscape(s, i)
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '[' || c == '(':
+			depth++
+		case c == ']' || c == ')':
+			depth--
+		case isSpace(c) && depth == 0:
+			if start < i {
+				out = append(out, s[start:i])
+			}
+			for i+1 < len(s) && isSpace(s[i+1]) {
+				i++
+			}
+			start = i + 1
+		}
+	}
+	if start < len(s) {
+		out = append(out, s[start:])
+	}
+	return out
+}
+
+// parseContainIntrinsic reads one axis of a contain-intrinsic-* value:
+// none | <length> | auto <length>. The engine has no memory of a
+// previously rendered size, so auto is accepted and ignored: an
+// auto <length> computes to the length itself.
+func parseContainIntrinsic(v string) (*Length, bool) {
+	tokens := splitTopWS(v)
+	if len(tokens) == 1 && strings.EqualFold(tokens[0], "none") {
+		return nil, true
+	}
+	if len(tokens) > 0 && strings.EqualFold(tokens[0], "auto") {
+		tokens = tokens[1:]
+	}
+	if len(tokens) != 1 {
+		return nil, false
+	}
+	l, ok := ParseLength(tokens[0])
+	if !ok || l.DefinitelyNegative() {
+		return nil, false
+	}
+	return &l, true
+}
+
+// parseContainIntrinsicSize reads the contain-intrinsic-size shorthand:
+// one or two components, each as in parseContainIntrinsic. One
+// component sets both axes; two set the width, then the height.
+func parseContainIntrinsicSize(v string) (w, h *Length, ok bool) {
+	tokens := splitTopWS(v)
+
+	consume := func(i int) (*Length, int, bool) {
+		if i >= len(tokens) {
+			return nil, i, false
+		}
+		if strings.EqualFold(tokens[i], "none") {
+			return nil, i + 1, true
+		}
+		if strings.EqualFold(tokens[i], "auto") {
+			i++
+			if i >= len(tokens) {
+				return nil, i, false
+			}
+		}
+		l, ok := ParseLength(tokens[i])
+		if !ok || l.DefinitelyNegative() {
+			return nil, i, false
+		}
+		return &l, i + 1, true
+	}
+
+	w, next, ok := consume(0)
+	if !ok {
+		return nil, nil, false
+	}
+	if next == len(tokens) {
+		return w, w, true
+	}
+	h, next, ok = consume(next)
+	if !ok || next != len(tokens) {
+		return nil, nil, false
+	}
+	return w, h, true
+}
+
 // parseContainerType reads a container-type value and returns the
 // Style.ContainerType it computes to: "" for normal (or a value that
 // establishes no inline-size container), "inline-size" or "size". A
@@ -770,6 +938,22 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 	case "container":
 		if t, names, ok := parseContainerShorthand(val); ok {
 			s.ContainerType, s.ContainerName = t, names
+		}
+	case "contain":
+		if bits, ok := parseContain(lv); ok {
+			s.Contain = bits
+		}
+	case "contain-intrinsic-width":
+		if l, ok := parseContainIntrinsic(val); ok {
+			s.ContainIntrinsicW = l
+		}
+	case "contain-intrinsic-height":
+		if l, ok := parseContainIntrinsic(val); ok {
+			s.ContainIntrinsicH = l
+		}
+	case "contain-intrinsic-size":
+		if w, h, ok := parseContainIntrinsicSize(val); ok {
+			s.ContainIntrinsicW, s.ContainIntrinsicH = w, h
 		}
 	case "user-select":
 		switch lv {
@@ -1436,6 +1620,8 @@ func expandPropUncached(prop string) []string {
 		return []string{"text-decoration"}
 	case "container":
 		return []string{"container-type", "container-name"}
+	case "contain-intrinsic-size":
+		return []string{"contain-intrinsic-width", "contain-intrinsic-height"}
 	case "break-before":
 		return []string{"page-break-before"}
 	case "break-after":
@@ -1519,6 +1705,12 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.ContainerType = src.ContainerType
 	case "container-name":
 		s.ContainerName = src.ContainerName
+	case "contain":
+		s.Contain = src.Contain
+	case "contain-intrinsic-width":
+		s.ContainIntrinsicW = src.ContainIntrinsicW
+	case "contain-intrinsic-height":
+		s.ContainIntrinsicH = src.ContainIntrinsicH
 	case "font-size":
 		s.FontSize = src.FontSize
 	case "font-weight":

@@ -107,6 +107,13 @@ var supported = func() map[string]valueCheck {
 		"container-type": func(v string) bool { _, ok := parseContainerType(v); return ok },
 		"container-name": func(v string) bool { _, ok := parseContainerNames(v); return ok },
 		"container":      func(v string) bool { _, _, ok := parseContainerShorthand(v); return ok },
+		// The contain validators likewise share the cascade's parsers
+		// (Issue #662). The logical variants need no entries: lint
+		// expands them to the physical properties first.
+		"contain":                  func(v string) bool { _, ok := parseContain(v); return ok },
+		"contain-intrinsic-width":  func(v string) bool { _, ok := parseContainIntrinsic(v); return ok },
+		"contain-intrinsic-height": func(v string) bool { _, ok := parseContainIntrinsic(v); return ok },
+		"contain-intrinsic-size":   func(v string) bool { _, _, ok := parseContainIntrinsicSize(v); return ok },
 		// The display validator shares the cascade's acceptance
 		// (normalizeDisplay) so lint and layout agree on the value set.
 		"display":               func(v string) bool { _, ok := normalizeDisplay(v); return ok },

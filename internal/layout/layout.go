@@ -881,11 +881,13 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	// width, margins and padding were resolved above against the enclosing
 	// container, as in CSS. Popped just before blockWH returns.
 	blockC := l.blockSizeContained(n, st)
+	ciH := 0.0
 	hC, hCOK := ownH, ownOK
 	if blockC {
 		loadprofile.Count("layout.blockSizeContained")
 		if !ownOK {
-			hC = l.clampHeight(st, 0, bm, parentH, parentOK)
+			ciH = l.containIntrinsicHeight(st, parentH, parentOK)
+			hC = l.clampHeight(st, ciH, bm, parentH, parentOK)
 		}
 		hCOK = true
 	}
@@ -1050,8 +1052,10 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 		if legend != nil {
 			contentStartY = max(boxTop+bm.b[css.Top], top+legendH) + bm.p[css.Top]
 		}
-		// The contain-intrinsic height, supplied by contain-intrinsic-* later, is 0 here.
-		end = contentStartY
+		// The contain-intrinsic height (ciH), settled before the children were
+		// laid out, is the box's content height; min/max-height processing below
+		// still clamps it.
+		end = contentStartY + ciH
 	}
 	bottom := end + bm.p[css.Bottom] + bm.b[css.Bottom]
 	if l.opt.Continuous && dom.PlaintextEditor(n) {
