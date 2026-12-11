@@ -655,15 +655,15 @@ func (l *layouter) emitAbsoluteImage(p posPending, boxLeft, boxTop, contentW, re
 		return
 	}
 	boxH := ret - boxTop - bm.m[css.Bottom]
-	if heightOverride != nil && boxH < *heightOverride {
-		boxH = *heightOverride
-	}
 	w, h := contentW, boxH-bm.vExtra()
 	if h <= 0 {
-		if box.iw <= 0 || w <= 0 {
+		// A height imposed by the offsets or given explicitly stays
+		// empty; only an unconstrained auto height falls back to the
+		// ratio nodeImageBox already derived (min/max-height applied).
+		if heightOverride != nil || p.st.Height != nil {
 			return
 		}
-		h = w * box.ih / box.iw
+		h = box.h
 	}
 	if w <= 0 || h <= 0 {
 		return

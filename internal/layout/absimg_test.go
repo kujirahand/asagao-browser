@@ -53,6 +53,31 @@ func TestAbsoluteImageDraws(t *testing.T) {
 			`<body style="margin:0"><svg width="40" height="20" style="position:absolute;left:100px;top:50px;width:80px;height:30px"><rect width="40" height="20" fill="#f00"/></svg>`,
 			[4]float64{75, 37.5, 60, 22.5}, 1,
 		},
+		{
+			"absolute height:0 draws nothing",
+			`<body style="margin:0"><img src="` + uri + `" style="position:absolute;left:100px;top:50px;width:100px;height:0">`,
+			[4]float64{}, 0,
+		},
+		{
+			"absolute max-height clamps explicit height",
+			`<body style="margin:0"><img src="` + uri + `" style="position:absolute;left:0;top:0;width:100px;height:100px;max-height:50px">`,
+			[4]float64{0, 0, 75, 37.5}, 1,
+		},
+		{
+			"absolute with padding",
+			`<body style="margin:0"><img src="` + uri + `" style="position:absolute;padding:10px;left:100px;top:50px;width:80px;height:30px">`,
+			[4]float64{82.5, 45, 60, 22.5}, 1,
+		},
+		{
+			"absolute bottom anchored in relative parent",
+			`<body style="margin:0"><div style="position:relative;height:200px"><img src="` + uri + `" style="position:absolute;bottom:0;left:0;width:80px;height:30px"></div>`,
+			[4]float64{0, 127.5, 60, 22.5}, 1,
+		},
+		{
+			"absolute top and bottom stretch height",
+			`<body style="margin:0"><div style="position:relative;height:200px"><img src="` + uri + `" style="position:absolute;top:0;bottom:0;left:0;width:80px"></div>`,
+			[4]float64{0, 0, 60, 150}, 1,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -95,6 +120,10 @@ func TestAbsoluteImageInAspectRatioBox(t *testing.T) {
 	if math.Abs(it.X) > 0.5 || math.Abs(it.Y) > 0.5 ||
 		math.Abs(it.W-99) > 0.5 || math.Abs(it.H-66) > 0.5 {
 		t.Errorf("image = (%g,%g,%g,%g), want about (0,0,99,66)", it.X, it.Y, it.W, it.H)
+	}
+	// object-fit:cover keeps the box as the item's own clip.
+	if math.Abs(it.ClipW-99) > 0.5 || math.Abs(it.ClipH-65.99) > 0.5 {
+		t.Errorf("item clip = %gx%g, want about 99x65.99", it.ClipW, it.ClipH)
 	}
 	// The overflow:hidden box must clip the image to its padding box.
 	found := false
