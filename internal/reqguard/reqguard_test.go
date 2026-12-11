@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/kujirahand/asagao-browser/internal/loadprofile"
 )
 
 type rtFunc func(*http.Request) (*http.Response, error)
@@ -737,5 +739,26 @@ func TestNilBaseAndNewClient(t *testing.T) {
 	}
 	if _, ok := NewClient().Transport.(*Transport); !ok {
 		t.Fatal("NewClient transport is not *Transport")
+	}
+}
+
+func TestRoundTripRecordsTimingCounters(t *testing.T) {
+	rec := loadprofile.New()
+	loadprofile.SetActive(rec)
+	defer loadprofile.SetActive(nil)
+
+	tr := NewTransport(rtFunc(func(r *http.Request) (*http.Response, error) {
+		return resp(r, 200, "ok", nil), nil
+	}))
+	r, err := get(t, tr, context.Background(), "GET", "http://example.invalid/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Body.Close()
+	if n := rec.Count("net.roundTrips"); n != 1 {
+		t.Errorf("net.roundTrips = %d, want 1", n)
+	}
+	if ms := rec.Count("net.roundTripMs"); ms < 0 {
+		t.Errorf("net.roundTripMs = %d, want >= 0", ms)
 	}
 }

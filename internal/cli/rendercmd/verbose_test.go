@@ -48,7 +48,7 @@ func TestVerboseDebugOutput(t *testing.T) {
 		"format: dom\n",
 		"output: -\n",
 		"fetch " + srv.URL + "/page.html: status 200, ",
-		"subresource " + srv.URL + "/missing.png failed: ",
+		"subresource " + srv.URL + "/missing.png failed after ",
 		"settle warnings: 0\n",
 		"elapsed: ",
 	} {
