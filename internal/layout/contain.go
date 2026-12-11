@@ -22,6 +22,15 @@ func (l *layouter) inlineSizeContained(n *dom.Node, st *css.Style) bool {
 	return inline
 }
 
+// blockSizeContained is the layout-side entry point for block-axis containment.
+// container-type: size contains the block axis, so a contained element's contents
+// do not contribute to its height. blockWH is the gate because every height in
+// this engine is settled there.
+func (l *layouter) blockSizeContained(n *dom.Node, st *css.Style) bool {
+	_, block := l.styles.SizeContainment(n, st)
+	return block
+}
+
 // containedGridWidth reports the intrinsic width contributed by explicit fixed
 // tracks of a contained grid. Its items contribute nothing.
 func (l *layouter) containedGridWidth(st *css.Style, cw float64) (float64, bool) {

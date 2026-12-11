@@ -122,10 +122,7 @@ func (q *containerQuery) holds(f *cqFrame) bool {
 	if q.axes&cqAxisBlock != 0 && !f.hKnown {
 		return false
 	}
-	m := Media{Width: f.w}
-	if f.hKnown {
-		m.Height = f.h
-	}
+	m := Media{Width: f.w, Height: f.h, HeightKnown: f.hKnown}
 	return m.matches(q.queries)
 }
 
@@ -436,6 +433,24 @@ func (cs *cascader) approxFrame(n *dom.Node, s *Style) {
 	}
 	if s.ContainerType == "size" {
 		f.h, f.hKnown = px(s.Height, 0, 2) // top, bottom
+	}
+	if s.ContainerType == "size" && !f.hKnown && s.Height == nil {
+		_, block := cs.c.SizeContainment(n, s)
+		if block {
+			// A contained auto height is content-independent. Its intrinsic height is
+			// 0 for now; min-height raises it. A percentage min-height cannot resolve
+			// at this stage, so leave the height unknown for layout to settle.
+			if s.MinHeight == nil {
+				f.h = 0
+				f.hKnown = true
+			} else if h, ok := px(s.MinHeight, 0, 2); ok {
+				if h < 0 {
+					h = 0
+				}
+				f.h = h
+				f.hKnown = true
+			}
+		}
 	}
 	cs.c.cq.frames[n] = f
 }

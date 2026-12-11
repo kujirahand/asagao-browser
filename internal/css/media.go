@@ -5,11 +5,18 @@ import "strings"
 // Media is the environment a stylesheet is evaluated against: the
 // output type and the viewport (for screen) or page content box (for
 // print) size in CSS pixels. A zero Height means the height is not
-// known; orientation then reads as portrait unless Width is also zero.
+// known unless HeightKnown is true; orientation then reads as portrait
+// unless Width is also zero.
 type Media struct {
 	Type   string // "screen" or "print"
 	Width  float64
 	Height float64
+	// HeightKnown reports whether Height is a definite height, including
+	// zero. When false, a zero Height keeps its existing meaning: the
+	// height is not known and height conditions never match. Only
+	// container-query evaluation sets it; @media evaluation never does,
+	// so media query semantics are unchanged.
+	HeightKnown bool
 	// ColorScheme is the user's preferred color scheme: "dark" or
 	// "light" (the only values of prefers-color-scheme in Media
 	// Queries 5). The empty string reads as "light".
@@ -161,6 +168,12 @@ func parseMediaCond(s string) mediaCond {
 	c.hi = 1e30
 	if !found {
 		// A bare feature like (width) tests for a non-zero value.
+		switch c.name {
+		case "inline-size":
+			c.name = "width"
+		case "block-size":
+			c.name = "height"
+		}
 		if c.name == "width" || c.name == "height" {
 			c.lo = 0
 			c.loInc = false
@@ -238,7 +251,8 @@ func parseMediaCond(s string) mediaCond {
 
 // parseRangeCond parses the Media Queries 4 range form:
 // (width >= 600px), (600px < width), or (400px <= width <= 800px).
-// Only the width feature is supported.
+// Range forms of width and height features are supported, with
+// inline-size and block-size as aliases.
 func parseRangeCond(s string) mediaCond {
 	c := mediaCond{name: "width", loInc: true, hiInc: true}
 	c.hi = 1e30
@@ -291,23 +305,40 @@ func parseRangeCond(s string) mediaCond {
 		}
 		return true
 	}
-	// Feature names are ASCII case-insensitive, as in CSS.
-	isWidth := func(p string) bool { return strings.EqualFold(p, "width") }
+	// Feature names are ASCII case-insensitive, as in CSS. axis
+	// returns the name of the axis a feature operand reads.
+	axis := func(p string) (string, bool) {
+		switch {
+		case strings.EqualFold(p, "width"), strings.EqualFold(p, "inline-size"):
+			return "width", true
+		case strings.EqualFold(p, "height"), strings.EqualFold(p, "block-size"):
+			return "height", true
+		default:
+			return "", false
+		}
+	}
 	switch {
 	case len(parts) == 3 && isOp(parts[1]):
-		if isWidth(parts[0]) {
+		if name, ok := axis(parts[0]); ok {
+			c.name = name
 			if !bound(parts[1], parts[2], false) {
 				c.bad = true
 			}
-		} else if isWidth(parts[2]) {
+		} else if name, ok := axis(parts[2]); ok {
+			c.name = name
 			if !bound(parts[1], parts[0], true) {
 				c.bad = true
 			}
 		} else {
 			c.bad = true
 		}
-	case len(parts) == 5 && isOp(parts[1]) && isOp(parts[3]) && isWidth(parts[2]):
-		if !bound(parts[1], parts[0], true) || !bound(parts[3], parts[4], false) {
+	case len(parts) == 5 && isOp(parts[1]) && isOp(parts[3]):
+		if name, ok := axis(parts[2]); ok {
+			c.name = name
+			if !bound(parts[1], parts[0], true) || !bound(parts[3], parts[4], false) {
+				c.bad = true
+			}
+		} else {
 			c.bad = true
 		}
 	default:
@@ -369,7 +400,7 @@ func (m Media) matchCond(c mediaCond) bool {
 		size := m.Width
 		if c.name == "height" {
 			size = m.Height
-			if !(size > 0) {
+			if !m.HeightKnown && !(size > 0) {
 				return false // the height is not known
 			}
 		}

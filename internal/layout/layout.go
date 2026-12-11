@@ -864,10 +864,23 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	// cqw units in the subtree resolve against it. The box's own width,
 	// margins and padding were resolved above against the enclosing
 	// container, as in CSS. Popped just before blockWH returns.
+	blockC := l.blockSizeContained(n, st)
+	hC, hCOK := ownH, ownOK
+	if blockC {
+		loadprofile.Count("layout.blockSizeContained")
+		if !ownOK {
+			hC = l.clampHeight(st, 0, bm, parentH, parentOK)
+		}
+		hCOK = true
+	}
+
+	// Block-axis containment settles a size container's auto height here, before
+	// any child is laid out, so height queries and (later) cqh read a definite
+	// value and no circularity arises. A specified height is used as-is.
 	establishesContainer := l.styles.ContainerEligible(n, st)
 	if establishesContainer {
 		l.pushContainer(contentW)
-		l.resolveContainerQueries(n, contentW, ownH, ownOK && st.ContainerType == "size")
+		l.resolveContainerQueries(n, contentW, hC, hCOK && st.ContainerType == "size")
 	}
 	boxX := x + bm.m[css.Left]
 	boxW := contentW + bm.hExtra()
@@ -969,9 +982,12 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 		// with the parent's own bottom margin. Flex items and absolute
 		// boxes (widthOverride set), floats and fixed/absolute boxes
 		// establish their own formatting context and never collapse.
+		// A block-contained box is treated as having no content, so its
+		// last child's bottom margin does not escape either (effMB stays
+		// the box's own bottom margin).
 		if endMB > 0 && bm.m[css.Bottom] >= 0 && st.Height == nil && heightOverride == nil &&
 			widthOverride == nil && !isFloated(n, st) && st.Position != "absolute" && st.Position != "fixed" &&
-			bm.p[css.Bottom] == 0 && bm.b[css.Bottom] == 0 && !clipsContent {
+			bm.p[css.Bottom] == 0 && bm.b[css.Bottom] == 0 && !clipsContent && !blockC {
 			end -= endMB
 			effMB = max(bm.m[css.Bottom], endMB)
 		}
@@ -1006,6 +1022,20 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 			targetY = l.units[before].top
 		}
 		l.emit(prim{kind: pTarget, x: boxX, y: top, w: targetY, id: n.Attr["id"], level: level, text: nodeText(n)})
+	}
+	// Block-axis containment: the children were laid out above and
+	// overflow the box, but they contribute no height to it. Their
+	// height is discarded first; the specified-height, aspect-ratio,
+	// heightOverride and min/max-height processing below still applies
+	// unchanged, including the heightOverride stretch on top of the
+	// contained height.
+	if blockC && heightAuto {
+		contentStartY := top + bm.b[css.Top] + bm.p[css.Top]
+		if legend != nil {
+			contentStartY = max(boxTop+bm.b[css.Top], top+legendH) + bm.p[css.Top]
+		}
+		// The contain-intrinsic height, supplied by contain-intrinsic-* later, is 0 here.
+		end = contentStartY
 	}
 	bottom := end + bm.p[css.Bottom] + bm.b[css.Bottom]
 	if l.opt.Continuous && dom.PlaintextEditor(n) {

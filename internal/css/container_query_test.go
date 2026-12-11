@@ -39,6 +39,12 @@ func TestParseContainerQuery(t *testing.T) {
 		{"(400px <= width <= 800px)", "", cqAxisInline, false},
 		{"(min-inline-size: 400px) and (max-inline-size: 900px)", "", cqAxisInline, false},
 		{"(min-height: 100px)", "", cqAxisBlock, false},
+		{"(height < 300px)", "", cqAxisBlock, false},
+		{"(block-size >= 200px)", "", cqAxisBlock, false},
+		{"(100px <= block-size <= 200px)", "", cqAxisBlock, false},
+		{"(inline-size > 100px)", "", cqAxisInline, false},
+		{"(block-size)", "", cqAxisBlock, false},
+		{"(inline-size)", "", cqAxisInline, false},
 		{"(min-width: 100px) and (max-block-size: 900px)", "", cqAxisInline | cqAxisBlock, false},
 		{"style(--x: 1)", "", 0, true},
 		{"card style(--x: 1)", "", 0, true},
@@ -490,5 +496,38 @@ func TestResolveContainerIneligibleReturnsFalse(t *testing.T) {
 	}
 	if c.ResolveContainer(mid, 100, 0, false) {
 		t.Fatal("ResolveContainer returned true for an ineligible table container")
+	}
+}
+
+func TestContainerQueryHeightZeroFrame(t *testing.T) {
+	frame := &cqFrame{w: 100, h: 0, wKnown: true, hKnown: true}
+
+	if !parseContainerQuery("(max-height: 100px)").holds(frame) {
+		t.Error("(max-height: 100px) does not hold")
+	}
+	if parseContainerQuery("(min-height: 1px)").holds(frame) {
+		t.Error("(min-height: 1px) holds")
+	}
+}
+
+func TestContainerInitialApproximationHeight(t *testing.T) {
+	tests := []struct {
+		name      string
+		extra     string
+		condition string
+		want      bool
+	}{
+		{"auto height max-height", "", "(max-height: 100px)", true},
+		{"auto height min-height", "", "(min-height: 1px)", false},
+		{"min-height raises", "min-height: 200px", "(min-height: 150px)", true},
+		{"min-height caps max", "min-height: 200px", "(max-height: 100px)", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			doc, computed := cqCompute(t, `<style>.c { container-type: size; `+tt.extra+` } @container `+tt.condition+` { p { color: `+cqRed+` } }</style><div class="c"><p>x</p></div>`)
+			if got := isRed(t, computed, find(doc.Body, "p")); got != tt.want {
+				t.Errorf("isRed = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
