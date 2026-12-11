@@ -237,11 +237,9 @@ func (c *Computed) cqContainer(start *dom.Node, q *containerQuery) *dom.Node {
 	return nil
 }
 
-// ContainerEligible reports whether n can serve as a query container
-// with computed style st (Issue #662 stage 2b). It is the single
-// eligibility rule shared by the cascade (container selection, the
-// approximation frame, ResolveContainer) and by layout (whether a box
-// establishes a container at all, and inline-size containment).
+// containmentEligible reports whether the box of n with computed style
+// st can establish containment at all. It is the box-eligibility core
+// shared by ContainerEligible and SizeContainment.
 //
 // A box is ineligible when it has no principal box or cannot contain
 // others in the sense of CSS Containment: display none / contents,
@@ -255,11 +253,8 @@ func (c *Computed) cqContainer(start *dom.Node, q *containerQuery) *dom.Node {
 // A nil Computed is supported: eligibility that depends only on n and
 // st is still decided, while parent- and child-dependent conditions
 // read as false.
-func (c *Computed) ContainerEligible(n *dom.Node, st *Style) bool {
+func (c *Computed) containmentEligible(n *dom.Node, st *Style) bool {
 	if n == nil || st == nil {
-		return false
-	}
-	if st.ContainerType != "inline-size" && st.ContainerType != "size" {
 		return false
 	}
 	switch st.Display {
@@ -286,7 +281,8 @@ func (c *Computed) ContainerEligible(n *dom.Node, st *Style) bool {
 		}
 	}
 	switch n.Tag {
-	case "input", "select", "textarea", "progress", "meter", "img", "canvas", "svg":
+	case "input", "select", "textarea", "progress", "meter", "img", "canvas", "svg",
+		"iframe", "video", "object", "embed":
 		return false
 	case "button":
 		if c == nil {
@@ -310,6 +306,48 @@ func (c *Computed) ContainerEligible(n *dom.Node, st *Style) bool {
 		return false
 	}
 	return true
+}
+
+// SizeContainment reports the size containment applying to each axis of
+// n with computed style st (Issue #662 stage 3). container-type: size
+// gives (true, true), while container-type: inline-size gives
+// (true, false). A box that is not containmentEligible has neither.
+//
+// In this step containment comes only from container-type, so a style
+// without one returns (false, false) before the eligibility walk; that
+// keeps the check cheap for the common non-container case. When contain
+// joins as a source, axes from container-type and contain must be
+// aggregated before this early return, which may be taken only when no
+// source provides containment on either axis.
+func (c *Computed) SizeContainment(n *dom.Node, st *Style) (inline, block bool) {
+	if n == nil || st == nil {
+		return false, false
+	}
+	if st.ContainerType != "inline-size" && st.ContainerType != "size" {
+		return false, false
+	}
+	if !c.containmentEligible(n, st) {
+		return false, false
+	}
+	return true, st.ContainerType == "size"
+}
+
+// ContainerEligible reports whether n can serve as a query container
+// with computed style st (Issue #662 stage 2b). It is the single
+// eligibility rule shared by the cascade (container selection, the
+// approximation frame, ResolveContainer) and by layout (whether a box
+// establishes a container at all). The box-eligibility part lives in
+// containmentEligible, shared with SizeContainment: a query container
+// additionally needs a container-type, and contain: size alone does not
+// make one.
+func (c *Computed) ContainerEligible(n *dom.Node, st *Style) bool {
+	if n == nil || st == nil {
+		return false
+	}
+	if st.ContainerType != "inline-size" && st.ContainerType != "size" {
+		return false
+	}
+	return c.containmentEligible(n, st)
 }
 
 func containsString(list []string, s string) bool {
