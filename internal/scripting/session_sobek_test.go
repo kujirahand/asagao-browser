@@ -449,6 +449,34 @@ func TestSyncAndJobsDone(t *testing.T) {
 	}
 }
 
+// Issue #757: only jobs that change the document count as mutating.
+func TestMutatingJobsCountsOnlyDocumentChanges(t *testing.T) {
+	ts := newTestSession(t, `<p id="x">hi</p>`)
+	ts.run([]Script{{Name: "s", Source: `setInterval(function () {}, 100);
+setTimeout(function () { document.getElementById("x").textContent = "changed"; }, 500);`}})
+	ts.waitJob(t)
+	base := ts.mutatingJobs()
+
+	for i := 0; i < 3; i++ {
+		ts.clk.Advance(100 * time.Millisecond)
+		ts.waitJob(t)
+	}
+	if got := ts.mutatingJobs(); got != base {
+		t.Errorf("MutatingJobs = %d after empty interval ticks, want %d", got, base)
+	}
+
+	// The timeout (500ms) fires together with an interval tick; wait until
+	// the mutating job has finished.
+	ts.clk.Advance(200 * time.Millisecond)
+	deadline := time.Now().Add(3 * time.Second)
+	for ts.mutatingJobs() <= base && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := ts.mutatingJobs(); got <= base {
+		t.Errorf("MutatingJobs = %d after textContent job, want > %d", got, base)
+	}
+}
+
 // Issue #77: setInterval repeats until clearInterval.
 func TestSessionSetInterval(t *testing.T) {
 	ts := newTestSession(t, `<p>x</p>`)

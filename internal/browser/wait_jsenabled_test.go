@@ -202,6 +202,51 @@ func TestWaitSettleSessionWaitsForBusyJob(t *testing.T) {
 	}
 }
 
+func TestWaitSettleSessionIgnoresNonMutatingInterval(t *testing.T) {
+	// An empty setInterval (period < settle) changes nothing, so the page
+	// must still settle instead of waiting for the timeout (Issue #757).
+	_, sess := parseAndStartSession(t, `<html><body>
+		<p id="out">init</p>
+		<script>setInterval(function() {}, 50);</script>
+	</body></html>`)
+
+	start := time.Now()
+	timedOut := WaitSettleSession(context.Background(), sess, 5*time.Second, 250*time.Millisecond, nil)
+	if timedOut {
+		t.Fatal("WaitSettleSession timed out, want settled")
+	}
+	if d := time.Since(start); d >= 2*time.Second {
+		t.Fatalf("WaitSettleSession took %v, want < 2s", d)
+	}
+}
+
+func TestWaitSettleSessionWaitsForMutatingInterval(t *testing.T) {
+	// An interval that rewrites the DOM a few times keeps the page unsettled
+	// until it stops; the final value must be present when it returns.
+	doc, sess := parseAndStartSession(t, `<html><body>
+		<p id="out">init</p>
+		<script>
+			var n = 0;
+			setInterval(function() {
+				if (n < 4) {
+					document.getElementById('out').textContent = 'changed' + n;
+					n++;
+				}
+			}, 100);
+		</script>
+	</body></html>`)
+
+	timedOut := WaitSettleSession(context.Background(), sess, 5*time.Second, 250*time.Millisecond, nil)
+	if timedOut {
+		t.Fatal("WaitSettleSession timed out, want settled")
+	}
+	var got string
+	sess.Sync(func() { got = dom.Serialize(dom.RootOf(doc.Body)) })
+	if !strings.Contains(got, "changed3") {
+		t.Errorf("DOM = %s, want changed3", got)
+	}
+}
+
 func TestWaitSettleSessionContextTimeoutInterrupts(t *testing.T) {
 	_, sess := parseAndStartSession(t, `<html><body>
 		<script>

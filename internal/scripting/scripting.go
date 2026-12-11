@@ -98,6 +98,7 @@ type sessionImpl interface {
 	sync(fn func())
 	jobsDone() int64
 	dirtyJobs() int64
+	mutatingJobs() int64
 	busy() bool
 	interrupt()
 }
@@ -518,6 +519,11 @@ func (s *Session) JobsDone() int64 { return s.impl.jobsDone() }
 // script listened to finishes as a job (JobsDone moves) but is not
 // dirty, so a viewer watching DirtyJobs does not relayout for it.
 func (s *Session) DirtyJobs() int64 { return s.impl.dirtyJobs() }
+
+// MutatingJobs returns how many finished jobs changed the document (a DOM
+// mutation, form state change or canvas redraw). It is what settle
+// detection watches: a periodic timer that changes nothing does not move it.
+func (s *Session) MutatingJobs() int64 { return s.impl.mutatingJobs() }
 
 // Busy reports whether a script job is currently executing on the loop
 // goroutine or queued tasks are waiting to run. WaitSettleSession uses it

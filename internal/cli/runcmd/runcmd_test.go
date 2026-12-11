@@ -44,7 +44,7 @@ func testServer(t *testing.T) *httptest.Server {
 	mux.HandleFunc("/busy.html", func(w http.ResponseWriter, r *http.Request) {
 		// Scripts never go quiet: the settle wait can only time out.
 		fmt.Fprint(w, `<!DOCTYPE html><html><head><title>Busy</title></head><body>
-<p>busy</p><script>setInterval(function () {}, 50);</script></body></html>`)
+<p id="tick">busy</p><script>var n = 0; setInterval(function () { document.getElementById('tick').textContent = 'busy ' + (++n); }, 50);</script></body></html>`)
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)

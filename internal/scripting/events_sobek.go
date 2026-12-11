@@ -833,6 +833,11 @@ func (s *sobekSession) elementClick(n *dom.Node) {
 		restore()
 		return
 	}
+	if checkable && changed {
+		// The toggle survived the click (not canceled and something
+		// actually flipped): count it as a document change for settle.
+		s.docMutations++
+	}
 	if !checkable || !changed {
 		return
 	}

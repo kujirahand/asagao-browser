@@ -196,21 +196,23 @@ func (c *canvas2d) dataURL() (uri string, ok bool) {
 }
 
 // publish stores a changed bitmap in the element's attribute, where layout
-// picks it up (see dom.CanvasBitmapAttr).
-func (c *canvas2d) publish() {
+// picks it up (see dom.CanvasBitmapAttr). It reports whether the bitmap was
+// actually rewritten.
+func (c *canvas2d) publish() bool {
 	if !c.dirty {
-		return
+		return false
 	}
 	c.dirty = false
 	uri, ok := c.dataURL()
 	if !ok {
 		delete(c.node.Attr, dom.CanvasBitmapAttr)
-		return
+		return true
 	}
 	if c.node.Attr == nil {
 		c.node.Attr = map[string]string{}
 	}
 	c.node.Attr[dom.CanvasBitmapAttr] = uri
+	return true
 }
 
 // --- state ---
