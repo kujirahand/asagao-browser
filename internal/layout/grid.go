@@ -67,18 +67,43 @@ func (l *layouter) gridContent(n *dom.Node, st *css.Style, x, y, cw, height floa
 	return y
 }
 
+// maxGridColumns caps the columns of a named grid, implicit ones
+// included (explicit templates are already limited to 32 tracks by
+// the parser). Definite placements and spans past it clamp to the
+// last allowed column, so a value such as grid-column: 10000 cannot
+// blow up the track arrays or the placement scan.
+const maxGridColumns = 32
+
 // resolveGridAxis turns a parsed grid-column or grid-row value into
-// a starting cell and a span within an explicit grid of tracks
+// a starting cell and a span in a grid whose explicit part has tracks
 // tracks. definite reports whether the value names the starting
 // line; a definite end line combined with a span implies the start.
-// Implicit columns are not created, so a column start beyond the
-// explicit grid clamps to its last track (clampToGrid); rows grow
-// without bound and only resolve negative lines against tracks.
-func resolveGridAxis(gl css.GridLine, tracks int, clampToGrid bool) (start, span int, definite bool) {
+// Negative lines count from the end of the explicit grid. A start
+// line of -1 sits at the end of the explicit grid, where no explicit
+// track exists, so one implicit track follows it; positive lines past
+// the explicit grid also create implicit tracks (the caller grows its
+// grid to fit). An end line without a span or start line means span 1. limit, when positive, is the
+// largest track count the axis may reach: start and span clamp to it
+// (columns pass maxGridColumns; rows grow without bound and pass 0).
+func resolveGridAxis(gl css.GridLine, tracks int, limit int) (start, span int, definite bool) {
 	span = gl.Span
 	line := gl.Start
 	if line == 0 && gl.End != 0 && span > 0 {
 		line = gl.End - span
+	}
+	if line == 0 && gl.End != 0 {
+		// Only the end line is given ("auto / 5"): the span is 1 and the
+		// start cell sits one before the end line. A negative end line
+		// is resolved against the explicit grid's tracks+1 lines first.
+		end := gl.End - 1
+		if gl.End < 0 {
+			end = tracks + 1 + gl.End
+		}
+		cell := max(end-1, 0)
+		if limit > 0 {
+			cell = min(cell, limit-1)
+		}
+		return cell, 1, true
 	}
 	if line != 0 {
 		cell := line - 1
@@ -86,8 +111,8 @@ func resolveGridAxis(gl css.GridLine, tracks int, clampToGrid bool) (start, span
 			cell = tracks + 1 + line
 		}
 		cell = max(cell, 0)
-		if clampToGrid {
-			cell = min(cell, max(tracks-1, 0))
+		if limit > 0 {
+			cell = min(cell, limit-1)
 		}
 		if span == 0 && gl.End != 0 {
 			end := gl.End - 1
@@ -98,6 +123,9 @@ func resolveGridAxis(gl css.GridLine, tracks int, clampToGrid bool) (start, span
 		}
 		if span < 1 {
 			span = 1
+		}
+		if limit > 0 {
+			span = min(span, limit-cell)
 		}
 		return cell, span, true
 	}
@@ -114,13 +142,33 @@ func resolveGridAxis(gl css.GridLine, tracks int, clampToGrid bool) (start, span
 // (Issue #441: Primer's brand grid is repeat(12, minmax(0, 1fr)) and
 // its single column child spans all twelve tracks; placing it in
 // the first track alone squeezed the whole hero into one twelfth of
-// the page). Spans are clamped to the explicit columns; rows grow
-// without bound.
-func gridItemAreas(items []*flexItem, grid *css.NamedGrid) []css.GridArea {
-	columns := len(grid.Columns)
+// the page). A definite column or a span past the explicit grid
+// creates implicit columns (Issue #761), so the grid has as many
+// columns as the explicit ones, the furthest definite end line and
+// the widest span need, up to maxGridColumns; the count is returned
+// with the areas. Rows grow without bound.
+func gridItemAreas(items []*flexItem, grid *css.NamedGrid) ([]css.GridArea, int) {
+	explicit := len(grid.Columns)
 	areas := make([]css.GridArea, len(items))
-	if columns == 0 {
-		return areas
+	if explicit == 0 {
+		return areas, 0
+	}
+	limit := max(explicit, maxGridColumns)
+	// Named areas lie inside the explicit grid, so only the other
+	// items can widen it.
+	columns := explicit
+	for _, it := range items {
+		if it.node == nil {
+			continue
+		}
+		if _, ok := grid.Areas[it.st.GridArea]; ok {
+			continue
+		}
+		col, cspan, colDef := resolveGridAxis(it.st.GridColumn, explicit, limit)
+		if !colDef {
+			col = 0
+		}
+		columns = max(columns, min(col+cspan, limit))
 	}
 	occupied := map[int]bool{}
 	mark := func(a css.GridArea) {
@@ -157,13 +205,13 @@ func gridItemAreas(items []*flexItem, grid *css.NamedGrid) []css.GridArea {
 		if it.node == nil {
 			return 0, 1, false, 0, 1, false
 		}
-		col, cspan, colDef = resolveGridAxis(it.st.GridColumn, columns, true)
-		row, rspan, rowDef = resolveGridAxis(it.st.GridRow, grid.Rows, false)
+		col, cspan, colDef = resolveGridAxis(it.st.GridColumn, explicit, limit)
+		row, rspan, rowDef = resolveGridAxis(it.st.GridRow, grid.Rows, 0)
+		// columns already covers every definite end line and span, so
+		// this is a safety net: an item wider than the grid could
+		// never fit and the placement scan below would not terminate.
 		cspan = min(cspan, columns)
 		if colDef {
-			// A span running past the last track is cut there;
-			// otherwise no row could ever fit the item and the
-			// placement scan below would not terminate.
 			cspan = min(cspan, columns-col)
 		}
 		return
@@ -216,14 +264,28 @@ func gridItemAreas(items []*flexItem, grid *css.NamedGrid) []css.GridArea {
 		mark(areas[i])
 		cursor = cell + cspan
 	}
-	return areas
+	return areas, columns
+}
+
+// gridColumnTracks returns the explicit column tracks of grid padded
+// with auto tracks (the default grid-auto-columns) up to columns.
+func gridColumnTracks(grid *css.NamedGrid, columns int) []css.GridTrack {
+	tracks := grid.Columns
+	if columns > len(tracks) {
+		tracks = append([]css.GridTrack(nil), tracks...)
+		for len(tracks) < columns {
+			tracks = append(tracks, css.GridTrack{Auto: true})
+		}
+	}
+	return tracks
 }
 
 func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, colGap, rowGap float64) float64 {
 	grid := st.NamedGrid
-	columns := len(grid.Columns)
+	areas, columns := gridItemAreas(items, grid)
+	// Implicit columns behave as grid-auto-columns: auto.
+	tracks := gridColumnTracks(grid, columns)
 	rows := grid.Rows
-	areas := gridItemAreas(items, grid)
 	for _, area := range areas {
 		rows = max(rows, area.RowEnd)
 	}
@@ -232,7 +294,7 @@ func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, 
 	minimums := make([]float64, columns)
 	free := cw - float64(columns-1)*colGap
 	flexTracks := 0
-	for i, track := range grid.Columns {
+	for i, track := range tracks {
 		widths[i] = max(0, l.resolveLen(st, &track.Size, cw))
 		if track.Flex {
 			flexTracks++
@@ -243,7 +305,7 @@ func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, 
 		if area.ColEnd-area.Col != 1 || it.node == nil {
 			continue
 		}
-		track := grid.Columns[area.Col]
+		track := tracks[area.Col]
 		if !track.MinContent && !track.Auto && !track.MaxContent {
 			continue
 		}
@@ -271,14 +333,14 @@ func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, 
 	}
 	if free < 0 {
 		var shrinkable float64
-		for i, track := range grid.Columns {
+		for i, track := range tracks {
 			if track.Auto || track.MaxContent {
 				shrinkable += widths[i] - minimums[i]
 			}
 		}
 		if shrinkable > 0 {
 			ratio := min(-free/shrinkable, 1)
-			for i, track := range grid.Columns {
+			for i, track := range tracks {
 				if track.Auto || track.MaxContent {
 					widths[i] -= (widths[i] - minimums[i]) * ratio
 				}
@@ -287,12 +349,12 @@ func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, 
 		}
 	}
 	if flexTracks == 0 {
-		for _, track := range grid.Columns {
+		for _, track := range tracks {
 			if track.Auto {
 				flexTracks++
 			}
 		}
-		for i, track := range grid.Columns {
+		for i, track := range tracks {
 			if track.Auto {
 				widths[i] += max(free, 0) / float64(flexTracks)
 			}
@@ -304,14 +366,14 @@ func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, 
 		// sum to less than 1, only that fraction of the free space
 		// is distributed and the rest is left over (CSS Grid §7.7).
 		var total float64
-		for _, track := range grid.Columns {
+		for _, track := range tracks {
 			if track.Flex {
 				total += track.FlexFactor
 			}
 		}
 		if total > 0 {
 			denominator := max(total, 1)
-			for i, track := range grid.Columns {
+			for i, track := range tracks {
 				if track.Flex {
 					widths[i] += max(free, 0) * track.FlexFactor / denominator
 				}

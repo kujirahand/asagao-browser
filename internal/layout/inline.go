@@ -1955,7 +1955,6 @@ func (l *layouter) contentWidthsWalk(n *dom.Node, st *css.Style, cw float64) (mn
 // Placement is gridItemAreas, shared with the layout pass.
 func (l *layouter) namedGridWidths(n *dom.Node, st *css.Style, cw float64) (mn, mx float64) {
 	grid := st.NamedGrid
-	columns := len(grid.Columns)
 	var items []*flexItem
 	var run []*dom.Node
 	flush := func() {
@@ -1992,11 +1991,13 @@ func (l *layouter) namedGridWidths(n *dom.Node, st *css.Style, cw float64) (mn, 
 		items = append(items, &flexItem{node: c, st: cs, bm: bm, minW: a, maxW: b})
 	}
 	flush()
-	areas := gridItemAreas(items, grid)
+	areas, columns := gridItemAreas(items, grid)
+	// Implicit columns count as auto tracks, as in namedGridContent.
+	tracks := gridColumnTracks(grid, columns)
 
 	minimums := make([]float64, columns)
 	widths := make([]float64, columns)
-	for i, track := range grid.Columns {
+	for i, track := range tracks {
 		if !track.Size.HasPercent() {
 			w := max(track.Size.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, cw), 0)
 			minimums[i], widths[i] = w, w
@@ -2008,7 +2009,7 @@ func (l *layouter) namedGridWidths(n *dom.Node, st *css.Style, cw float64) (mn, 
 			continue
 		}
 		extra := it.bm.hExtra() + it.bm.m[css.Left] + it.bm.m[css.Right]
-		track := grid.Columns[area.Col]
+		track := tracks[area.Col]
 		switch {
 		case track.MinContent:
 			minimums[area.Col] = max(minimums[area.Col], it.minW+extra)

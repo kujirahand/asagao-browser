@@ -234,16 +234,96 @@ func TestNamedGridSpanningItemIntrinsicWidth(t *testing.T) {
 	}
 }
 
-// A grid-column start line beyond the explicit grid must not panic:
-// implicit columns are not created, so the item clamps to the last
-// track. (Seen on github.com, where a definite line met a smaller
-// template.)
-func TestGridColumnBeyondExplicitGridClamps(t *testing.T) {
+// A grid-column start line beyond the explicit grid must not panic.
+// Per CSS Grid (implicit grid), such a placement creates implicit
+// auto-sized columns, so the item lands to the right of the explicit
+// tracks instead of clamping onto the last one (Issue #761; seen on
+// github.com, where a definite line met a smaller template).
+func TestGridColumnBeyondExplicitGridCreatesImplicitTracks(t *testing.T) {
 	pages := run(t, `<body style="margin:0"><div style="display:grid;grid-template-columns:100px 100px 100px;width:300px">`+
-		`<div style="grid-column:5"><p style="margin:0">Clamp</p></div></div></body>`)
+		`<div style="grid-column:3"><p style="margin:0">Third</p></div>`+
+		`<div style="grid-column:5"><p style="margin:0">Implicit</p></div></div></body>`)
 	pos := textPos(pages[0])
-	if got := pos["Clamp"][0]; got != 150 {
-		t.Errorf("clamped item x = %v, want 150 (third track)", got)
+	if pos["Implicit"][0] <= pos["Third"][0] {
+		t.Errorf("implicit-column item x = %v, want right of the third track at %v", pos["Implicit"][0], pos["Third"][0])
+	}
+}
+
+// Issue #761: Mynavi News' .c-gridList has one explicit column
+// (grid-template-columns:auto) but places items in columns 2 and 3
+// and rows 1-4 explicitly. Implicit columns must be created so the
+// cards do not pile up. Assertions are relative, since auto track
+// widths depend on content.
+func TestGridImplicitColumnsFromDefinitePlacement(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="width:600px;display:grid;grid-template-columns:auto;grid-template-rows:auto">`+
+		`<div style="grid-column:1/2;grid-row:1/4">ONE<br>ONE2<br>ONE3<br>ONE4</div>`+
+		`<div style="grid-column:2/3;grid-row:1/2">TWO</div>`+
+		`<div style="grid-column:2/3;grid-row:2/3">THREE</div>`+
+		`<div style="grid-column:2/3;grid-row:3/4">FOUR</div>`+
+		`<div style="grid-column:3/4;grid-row:1/2">FIVE</div></div></body>`)
+	pos := textPos(pages[0])
+	for _, k := range []string{"ONE", "TWO", "THREE", "FOUR", "FIVE"} {
+		if _, ok := pos[k]; !ok {
+			t.Fatalf("missing text %q: %v", k, pos)
+		}
+	}
+	one, two, three, four, five := pos["ONE"], pos["TWO"], pos["THREE"], pos["FOUR"], pos["FIVE"]
+	for _, k := range []string{"TWO", "THREE", "FOUR", "FIVE"} {
+		if pos[k][0] <= one[0] {
+			t.Errorf("%s x = %v, want right of ONE at %v", k, pos[k][0], one[0])
+		}
+	}
+	for _, k := range []string{"THREE", "FOUR"} {
+		if pos[k][0] != two[0] {
+			t.Errorf("%s x = %v, want the same column as TWO at %v", k, pos[k][0], two[0])
+		}
+	}
+	// TWO, THREE and FOUR sit on distinct rows, strictly ordered in
+	// one direction (no overlap).
+	d1, d2 := three[1]-two[1], four[1]-three[1]
+	if d1 == 0 || d2 == 0 || (d1 > 0) != (d2 > 0) {
+		t.Errorf("TWO/THREE/FOUR y = %v, %v, %v, want distinct ordered rows", two[1], three[1], four[1])
+	}
+	if five[0] <= two[0] {
+		t.Errorf("FIVE x = %v, want right of TWO at %v", five[0], two[0])
+	}
+	if five[1] != two[1] {
+		t.Errorf("FIVE y = %v, want the same row as TWO at %v", five[1], two[1])
+	}
+}
+
+// Issue #761: a grid with implicit columns inside a flex item must
+// not collapse in intrinsic sizing; both columns stay side by side.
+func TestGridImplicitColumnsInFlexItem(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="display:flex;width:600px"><div>`+
+		`<div style="display:grid;grid-template-columns:auto">`+
+		`<div style="grid-column:1">LEFT</div><div style="grid-column:2">RIGHT</div></div></div></div></body>`)
+	pos := textPos(pages[0])
+	if pos["RIGHT"][0] <= pos["LEFT"][0] {
+		t.Errorf("RIGHT x = %v, want right of LEFT at %v", pos["RIGHT"][0], pos["LEFT"][0])
+	}
+	if pos["RIGHT"][1] != pos["LEFT"][1] {
+		t.Errorf("RIGHT y = %v, want the same row as LEFT at %v", pos["RIGHT"][1], pos["LEFT"][1])
+	}
+}
+
+// Issue #761: the intrinsic width of a grid (measured when it is a
+// flex item with auto width) must count implicit columns too, i.e.
+// namedGridWidths has to include them. Otherwise the grid is measured
+// as one column wide, its sibling After lands on top of RIGHT, and the
+// two overlap. With two columns counted, After sits right of RIGHT on
+// the same line.
+func TestGridImplicitColumnsIntrinsicWidthInFlexItem(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="display:flex">`+
+		`<div style="display:grid;grid-template-columns:auto">`+
+		`<div style="grid-column:1">LEFT</div><div style="grid-column:2">RIGHT</div></div>`+
+		`<div>After</div></div></body>`)
+	pos := textPos(pages[0])
+	if pos["After"][0] <= pos["RIGHT"][0] {
+		t.Errorf("After x = %v, want right of RIGHT at %v", pos["After"][0], pos["RIGHT"][0])
+	}
+	if !flexNear(pos["After"][1], pos["RIGHT"][1]) {
+		t.Errorf("After y = %v, want the same row as RIGHT at %v", pos["After"][1], pos["RIGHT"][1])
 	}
 }
 
@@ -295,5 +375,38 @@ func TestGridFlexFactorsShareFreeSpace(t *testing.T) {
 		if got[1] != pos["A1"][1] {
 			t.Errorf("%s y = %v, want the same row as A1 (%v)", want.text, got[1], pos["A1"][1])
 		}
+	}
+}
+
+// Issue #761: an item whose grid-column is "auto / 5" has end line 5
+// and span 1, so it starts at the 4th track. The grid has only three
+// explicit columns, so that track is implicit and starts at 300px.
+func TestGridColumnEndLineOnlyPlacement(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="display:grid;grid-template-columns:100px 100px 100px;width:300px">`+
+		`<div style="grid-column:auto / 5">EndOnly</div></div></body>`)
+	pos := textPos(pages[0])
+	got, ok := pos["EndOnly"]
+	if !ok {
+		t.Fatalf("EndOnly missing: %v", pos)
+	}
+	if want := 300 * 0.75; !flexNear(got[0], want) {
+		t.Errorf("EndOnly x = %v, want %v", got[0], want)
+	}
+}
+
+// Issue #761: negative lines count from the end of the explicit grid,
+// so grid-column:-1 names the last explicit line. Using that line as
+// the start leaves no explicit track to occupy, so the item lands in
+// the implicit column right after the explicit ones (x = 300px).
+func TestGridColumnNegativeStartLineAtExplicitEnd(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><div style="display:grid;grid-template-columns:100px 100px 100px;width:300px">`+
+		`<div style="grid-column:-1">NegEnd</div></div></body>`)
+	pos := textPos(pages[0])
+	got, ok := pos["NegEnd"]
+	if !ok {
+		t.Fatalf("NegEnd missing: %v", pos)
+	}
+	if want := 300 * 0.75; !flexNear(got[0], want) {
+		t.Errorf("NegEnd x = %v, want %v", got[0], want)
 	}
 }
