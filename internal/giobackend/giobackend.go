@@ -2187,6 +2187,13 @@ func layoutPageWithBoxes(doc *dom.Document, baseDir string, fonts *text.FontSet,
 // split into bands so a raster backend can hold each band's bitmap
 // (Issue #356).
 func layoutPageBanded(doc *dom.Document, baseDir string, fonts *text.FontSet, continuous bool, vp Viewport, boxes map[*dom.Node]layout.BoxGeometry, maxHeight float64) ([]*layout.Page, *css.Computed, error) {
+	if vp.Width <= 0 && continuous {
+		// Issue #756: with no caller viewport, a continuous layout honours
+		// <meta name="viewport" content="width=N">. Print layouts stay A4.
+		if w := metaViewportWidth(doc); w > 0 {
+			vp.Width = w
+		}
+	}
 	pw, ph := vp.points()
 	prof := loadprofile.Active()
 	// A non-nil boxes map is a geometry pass for JS; nil is the final

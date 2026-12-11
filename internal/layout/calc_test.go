@@ -15,14 +15,14 @@ func TestCalcBackgroundPositionPercentBase(t *testing.T) {
 	if !ok {
 		t.Fatal("calc(100% - 10px) did not parse")
 	}
-	if got := bgOffset(css.DefaultViewport(), l, 200, 50, 12); math.Abs(got-142.5) > 0.01 {
+	if got := bgOffset(css.DefaultViewport(), l, 200, 50, 12, css.RootFontSize); math.Abs(got-142.5) > 0.01 {
 		t.Errorf("bgOffset(calc(100%% - 10px), area=200, tile=50) = %v, want 142.5", got)
 	}
 	p, ok := css.ParseLength("50%")
 	if !ok {
 		t.Fatal("50% did not parse")
 	}
-	if got := bgOffset(css.DefaultViewport(), p, 200, 50, 12); math.Abs(got-75) > 0.01 {
+	if got := bgOffset(css.DefaultViewport(), p, 200, 50, 12, css.RootFontSize); math.Abs(got-75) > 0.01 {
 		t.Errorf("bgOffset(50%%, area=200, tile=50) = %v, want 75", got)
 	}
 }

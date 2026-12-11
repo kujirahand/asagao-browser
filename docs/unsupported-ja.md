@@ -18,7 +18,7 @@
 |---|---|
 | `<base>` | `href` はブラウザで有効（サブリソース・リンク・フォーム送信先がそれを基準に解決される。ローカルファイルでは、サブリソースはファイル自身のディレクトリかその内側のディレクトリを指す場合だけ追随する（シンボリックリンクは解決先の実体パスで判定し、自動読み込みで文書のファイル読み取り範囲を親や兄弟のツリーへ広げないため）。リンクとフォーム送信先はどこを指しても追随し、スクリプトの URL 解決も URL として追随する）。`target` は適用される: リンクの `target`、フォームの `target`／ボタンの `formtarget` が `<base target>` より優先され、`_self`・`_parent`・`_top` は現在のタブで開き（フレームはない）、`_blank` と名前付きターゲットは新規タブで開く（名前付きターゲットは再利用せず、毎回新しいタブを開く）。スクリプトの URL 解決（fetch、`XMLHttpRequest`、動的スクリプト、`EventSource`、`WebSocket`、Cache API、`location`、`history`）は文書の基準 URL を使い、`<base>` 要素への後からの編集にも追随する。ライブラリ変換では相対パスは引き続き `BaseDir` 基準。 |
 | `<link>`（`rel="stylesheet"` 以外） | `icon`、`preload`、`preconnect`、`canonical`、`alternate` 等は無視される（スクリプトが挿入した `<link>` については下の JavaScript API の制限を参照）。 |
-| `<meta>` | `viewport`、OGP 等は未対応。`http-equiv="refresh"` は GUI ブラウザで元の HTML にある指定にのみ対応。HTTP の `Refresh` ヘッダーと動的に追加した指定は未対応。 |
+| `<meta>` | `viewport` は `width`（CSS ピクセルの数値のみ）だけに、連続レイアウト（PNG 出力などページ分割しない出力）でのみ対応し、呼び出し側がビューポートを指定しない場合にレイアウト幅になる。`device-width`、その他の viewport キー、OGP 等は未対応。`http-equiv="refresh"` は GUI ブラウザで元の HTML にある指定にのみ対応。HTTP の `Refresh` ヘッダーと動的に追加した指定は未対応。 |
 
 ### セクション・見出しグループ
 

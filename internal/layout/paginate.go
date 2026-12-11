@@ -483,7 +483,11 @@ func (l *layouter) objectFitRect(p *prim) (dx, dy, w, h float64) {
 	default: // fill and anything unknown
 		return 0, 0, p.w, p.h
 	}
-	dx = bgOffset(l.vp, p.oposX, p.w, w, p.ofs)
-	dy = bgOffset(l.vp, p.oposY, p.h, h, p.ofs)
+	rootFS := p.orootFS
+	if rootFS == 0 {
+		rootFS = css.RootFontSize
+	}
+	dx = bgOffset(l.vp, p.oposX, p.w, w, p.ofs, rootFS)
+	dy = bgOffset(l.vp, p.oposY, p.h, h, p.ofs, rootFS)
 	return dx, dy, w, h
 }

@@ -376,15 +376,15 @@ func (cs *cascader) approxFrame(n *dom.Node, s *Style) {
 		if l == nil || l.HasPercent() {
 			return 0, false
 		}
-		pt := l.ResolveVP(vp, s.FontSize.Value, RootFontSize, 0)
+		pt := l.ResolveVP(vp, s.FontSize.Value, s.RemBase(), 0)
 		if s.BorderBox {
 			for _, i := range [2]int{a, b} {
 				if s.Padding[i].HasPercent() {
 					return 0, false
 				}
-				pt -= s.Padding[i].ResolveVP(vp, s.FontSize.Value, RootFontSize, 0)
+				pt -= s.Padding[i].ResolveVP(vp, s.FontSize.Value, s.RemBase(), 0)
 				if bs := s.BorderStyle[i]; bs != "none" && bs != "" && bs != "hidden" {
-					pt -= s.BorderWidth[i].ResolveVP(vp, s.FontSize.Value, RootFontSize, 0)
+					pt -= s.BorderWidth[i].ResolveVP(vp, s.FontSize.Value, s.RemBase(), 0)
 				}
 			}
 		}

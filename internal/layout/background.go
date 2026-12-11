@@ -153,8 +153,8 @@ func (l *layouter) bgPrim(st *css.Style, boxX, boxY, boxW, boxH float64, bm boxm
 		x:    cx, y: cy, w: cw, h: ch,
 		rx: crx, ry: cry,
 		src: path, dir: l.opt.BaseDir,
-		ox: padX + bgOffset(l.vp, st.BackgroundPosX, padW, tw, fs),
-		oy: padY + bgOffset(l.vp, st.BackgroundPosY, padH, th, fs),
+		ox: padX + bgOffset(l.vp, st.BackgroundPosX, padW, tw, fs, st.RemBase()),
+		oy: padY + bgOffset(l.vp, st.BackgroundPosY, padH, th, fs, st.RemBase()),
 		tw: tw, th: th,
 		repX: st.BackgroundRepeatX, repY: st.BackgroundRepeatY,
 	}, true
@@ -164,13 +164,13 @@ func (l *layouter) bgPrim(st *css.Style, boxX, boxY, boxW, boxH float64, bm boxm
 // intrinsic size in points (pixels × 0.75), the same scale as <img>.
 func bgTileSize(vp css.Viewport, st *css.Style, imgW, imgH, areaW, areaH float64) (float64, float64) {
 	return tileSize(vp, st.BackgroundSize, st.BackgroundSizeW, st.BackgroundSizeH,
-		st.BackgroundSizeWAuto, st.BackgroundSizeHAuto, st.FontSize.Value, imgW, imgH, areaW, areaH)
+		st.BackgroundSizeWAuto, st.BackgroundSizeHAuto, st.FontSize.Value, st.RemBase(), imgW, imgH, areaW, areaH)
 }
 
 // tileSize resolves a background-size / mask-size value set against an
 // area. It is bgTileSize parameterized on the size fields so mask-size
 // shares the exact sizing rules.
-func tileSize(vp css.Viewport, kind int, wLen, hLen css.Length, wAuto, hAuto bool, fs, imgW, imgH, areaW, areaH float64) (float64, float64) {
+func tileSize(vp css.Viewport, kind int, wLen, hLen css.Length, wAuto, hAuto bool, fs, rootFS, imgW, imgH, areaW, areaH float64) (float64, float64) {
 	if !(imgW > 0) || !(imgH > 0) {
 		return 0, 0
 	}
@@ -198,10 +198,10 @@ func tileSize(vp css.Viewport, kind int, wLen, hLen css.Length, wAuto, hAuto boo
 		wSet := !wAuto
 		hSet := !hAuto
 		if wSet {
-			tw = wLen.ResolveVP(vp, fs, css.RootFontSize, areaW)
+			tw = wLen.ResolveVP(vp, fs, rootFS, areaW)
 		}
 		if hSet {
-			th = hLen.ResolveVP(vp, fs, css.RootFontSize, areaH)
+			th = hLen.ResolveVP(vp, fs, rootFS, areaH)
 		}
 		// An explicit zero on either axis paints nothing; the intrinsic
 		// fallback is only for a genuinely auto axis.
@@ -227,9 +227,9 @@ func tileSize(vp css.Viewport, kind int, wLen, hLen css.Length, wAuto, hAuto boo
 // formula (area - tile) * p, not a fraction of the area alone, and a
 // calc() with a percentage term resolves its percentage against the same
 // (area - tile) base, as in browsers.
-func bgOffset(vp css.Viewport, l css.Length, area, tile, fontSize float64) float64 {
+func bgOffset(vp css.Viewport, l css.Length, area, tile, fontSize, rootFS float64) float64 {
 	if l.HasPercent() {
-		return l.ResolveVP(vp, fontSize, css.RootFontSize, area-tile)
+		return l.ResolveVP(vp, fontSize, rootFS, area-tile)
 	}
-	return l.ResolveVP(vp, fontSize, css.RootFontSize, area)
+	return l.ResolveVP(vp, fontSize, rootFS, area)
 }

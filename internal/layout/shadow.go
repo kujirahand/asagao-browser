@@ -34,7 +34,7 @@ type resolvedShadow struct {
 func (l *layouter) resolveShadow(st *css.Style, sh css.BoxShadow) resolvedShadow {
 	fs := st.FontSize.Value
 	res := func(v css.Length) float64 {
-		return v.ResolveVP(l.vp, fs, css.RootFontSize, 0)
+		return v.ResolveVP(l.vp, fs, st.RemBase(), 0)
 	}
 	rs := resolvedShadow{inset: sh.Inset, ox: res(sh.X), oy: res(sh.Y)}
 	rs.color = st.Color

@@ -316,7 +316,7 @@ func (s *Style) applyFont(val string, parentFontSize float64) {
 	}
 	s.FontStyle = d.style
 	s.FontWeight = d.weight
-	s.FontSize = Length{Value: d.size.ResolveVP(s.viewport(), parentFontSize, RootFontSize, parentFontSize), Unit: UnitPT}
+	s.FontSize = Length{Value: d.size.ResolveVP(s.viewport(), parentFontSize, s.RemBase(), parentFontSize), Unit: UnitPT}
 	s.FontFamily = d.family
 	s.LineHeight, s.LineHeightPt, s.lhLen = 0, 0, nil
 	if d.lineHeight != nil {

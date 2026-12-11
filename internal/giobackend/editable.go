@@ -24,7 +24,7 @@ func (d *Document) addPlaintextEditors() {
 				width = parent.ClientWidth
 			}
 			pad := func(side int) float64 {
-				return st.Padding[side].ResolveVP(d.styles.Viewport(), st.FontSize.Value, css.RootFontSize, width)
+				return st.Padding[side].ResolveVP(d.styles.Viewport(), st.FontSize.Value, st.RemBase(), width)
 			}
 			// The box origin is the border box, while the editor covers the
 			// content box: skip the effective border (none/hidden styles
@@ -33,7 +33,7 @@ func (d *Document) addPlaintextEditors() {
 				if s := st.BorderStyle[side]; s == "none" || s == "hidden" || s == "" {
 					return 0
 				}
-				return max(0, st.BorderWidth[side].ResolveVP(d.styles.Viewport(), st.FontSize.Value, css.RootFontSize, width))
+				return max(0, st.BorderWidth[side].ResolveVP(d.styles.Viewport(), st.FontSize.Value, st.RemBase(), width))
 			}
 			top, right, bottom, left := pad(css.Top), pad(css.Right), pad(css.Bottom), pad(css.Left)
 			if w, h := box.ClientWidth-left-right, box.ClientHeight-top-bottom; w > 0 && h > 0 {

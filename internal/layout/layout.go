@@ -66,15 +66,17 @@ type prim struct {
 	// in, outermost first. Set by dropInvisible; paginate emits them
 	// as ClipItem pairs with Opacity.
 	groups []opGroup
-	// ofit, oposX, oposY, oiw, oih and ofs carry the object-fit data of
-	// a pImage: the keyword, the object-position, the intrinsic size in
-	// points and the font size for resolving position lengths. paginate
+	// ofit, oposX, oposY, oiw, oih, ofs and orootFS carry the object-fit
+	// data of a pImage: the keyword, the object-position, the intrinsic
+	// size in points and the font and root font sizes for resolving
+	// position lengths. paginate
 	// turns them into the concrete rect (and clip) of the ImageItem.
 	ofit     string
 	oposX    css.Length
 	oposY    css.Length
 	oiw, oih float64
 	ofs      float64
+	orootFS  float64
 	// rx and ry are corner radii for pFill, pRoundStroke and pBgImage
 	// (top-left, top-right, bottom-right, bottom-left); all zero means square.
 	rx, ry [4]float64
@@ -556,10 +558,10 @@ func (l *layouter) resolveLen(st *css.Style, v *css.Length, percentBase float64)
 		return 0
 	}
 	if !v.HasCh() {
-		return v.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, percentBase)
+		return v.ResolveVP(l.vp, st.FontSize.Value, st.RemBase(), percentBase)
 	}
 	chPt, exPt := l.fontUnits(st)
-	return v.ResolveFont(l.vp, st.FontSize.Value, css.RootFontSize, percentBase, chPt, exPt)
+	return v.ResolveFont(l.vp, st.FontSize.Value, st.RemBase(), percentBase, chPt, exPt)
 }
 
 // metrics returns the line-box ascent and descent contributed by st,
@@ -600,8 +602,8 @@ func isFlexDisplay(display string) bool {
 func boxRadii(vp css.Viewport, st *css.Style, w, h float64) (rx, ry [4]float64) {
 	fs := st.FontSize.Value
 	for i := 0; i < 4; i++ {
-		rx[i] = max(0, st.BorderRadiusX[i].ResolveVP(vp, fs, css.RootFontSize, w))
-		ry[i] = max(0, st.BorderRadiusY[i].ResolveVP(vp, fs, css.RootFontSize, h))
+		rx[i] = max(0, st.BorderRadiusX[i].ResolveVP(vp, fs, st.RemBase(), w))
+		ry[i] = max(0, st.BorderRadiusY[i].ResolveVP(vp, fs, st.RemBase(), h))
 		if rx[i] == 0 || ry[i] == 0 {
 			// A corner with a zero radius on either axis is square.
 			rx[i], ry[i] = 0, 0
@@ -1165,10 +1167,10 @@ func iframeSize(vp css.Viewport, st *css.Style, cw float64) (w, h float64) {
 	fs := st.FontSize.Value
 	w, h = 300*0.75, 150*0.75
 	if st.Width != nil {
-		w = st.Width.ResolveVP(vp, fs, css.RootFontSize, cw)
+		w = st.Width.ResolveVP(vp, fs, st.RemBase(), cw)
 	}
 	if st.Height != nil && !st.Height.HasPercent() {
-		h = st.Height.ResolveVP(vp, fs, css.RootFontSize, 0)
+		h = st.Height.ResolveVP(vp, fs, st.RemBase(), 0)
 	}
 	return max(w, 0), max(h, 0)
 }

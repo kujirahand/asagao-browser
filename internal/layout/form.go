@@ -291,11 +291,11 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 			c.lines = c.lines[:rows]
 		}
 	}
-	if w, ok := usedLength(l.vp, st.Width, fs, cw, true); ok {
+	if w, ok := usedLength(l.vp, st.Width, fs, st.RemBase(), cw, true); ok {
 		c.w = w
 	}
 	cbH, cbOK := l.cbDefHeight()
-	if h, ok := usedLength(l.vp, st.Height, fs, cbH, cbOK); ok {
+	if h, ok := usedLength(l.vp, st.Height, fs, st.RemBase(), cbH, cbOK); ok {
 		c.h = h
 	}
 	// min-width / max-width / min-height / max-height (Issue #637).
@@ -616,8 +616,8 @@ func (l *layouter) buttonMaskIcon(c *ctrlBox, n *dom.Node, st *css.Style, cw flo
 // ratio; else the mask image's intrinsic size; else ctrlMaskIconSize.
 func (l *layouter) maskIconSize(st *css.Style, cw float64) (float64, float64) {
 	fs := st.FontSize.Value
-	w, haveW := usedLength(l.vp, st.Width, fs, cw, true)
-	h, haveH := usedLength(l.vp, st.Height, fs, 0, false)
+	w, haveW := usedLength(l.vp, st.Width, fs, st.RemBase(), cw, true)
+	h, haveH := usedLength(l.vp, st.Height, fs, st.RemBase(), 0, false)
 	if !haveW || !haveH {
 		if _, info := l.loadImage(st.MaskImage); info != nil && info.ok && info.w > 0 && info.h > 0 {
 			iw, ih := float64(info.w)*0.75, float64(info.h)*0.75
@@ -660,7 +660,7 @@ func (l *layouter) buttonFlowBox(c *ctrlBox, n *dom.Node, st *css.Style, cw floa
 	// control (see the overrides at the end of controlBox); without
 	// one, the box shrink-wraps the children's intrinsic width.
 	kidW, totalW := 0.0, 0.0
-	if w, ok := usedLength(l.vp, st.Width, fs, cw, true); ok {
+	if w, ok := usedLength(l.vp, st.Width, fs, st.RemBase(), cw, true); ok {
 		totalW = w
 		kidW = max(0, w-c.extraW)
 	} else {
@@ -678,7 +678,7 @@ func (l *layouter) buttonFlowBox(c *ctrlBox, n *dom.Node, st *css.Style, cw floa
 	l.scratch(func() { kidH = l.flowKids(n, st, 0, 0, kidW) })
 	c.h = kidH + c.extraH
 	cbH, cbOK := l.cbDefHeight()
-	if h, ok := usedLength(l.vp, st.Height, fs, cbH, cbOK); ok {
+	if h, ok := usedLength(l.vp, st.Height, fs, st.RemBase(), cbH, cbOK); ok {
 		c.h = h
 	}
 }
