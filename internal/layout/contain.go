@@ -7,19 +7,19 @@ import (
 
 // inlineSizeContained reports whether n has inline-size containment.
 //
-// The eligibility authority is css.Computed.ContainerEligible; this function
+// The eligibility authority is css.Computed.SizeContainment; this function
 // is the layout-side entry point. CSS Containment Level 3 applies inline-size
 // containment through container-type: inline-size and container-type: size,
 // so a contained element's contents do not contribute to its intrinsic inline
 // size.
 //
 // contentWidths is the gate because it is the only path that measures an
-// element's own content for a width. Stage 3 will extend this point to read a
-// future contain property. Keep it cheap: contentWidths calls it for every
-// measured element, so non-containers should cost only a ContainerType string
-// comparison.
+// element's own content for a width. Keep it cheap: contentWidths calls it for
+// every measured element, so non-containers should cost only a ContainerType
+// string comparison.
 func (l *layouter) inlineSizeContained(n *dom.Node, st *css.Style) bool {
-	return l.styles.ContainerEligible(n, st)
+	inline, _ := l.styles.SizeContainment(n, st)
+	return inline
 }
 
 // containedGridWidth reports the intrinsic width contributed by explicit fixed
