@@ -269,7 +269,8 @@ func TestContainHeightFromContent(t *testing.T) {
 	posNear(t, "cleared block y", got[1].Y, 30*0.75)
 }
 
-func TestContainSizeTypeInlineAxisOnly(t *testing.T) {
+func TestContainSizeTypeBothAxes(t *testing.T) {
+	// container-type: size contains both axes, so the height is the padding alone.
 	pages := run(t, `<body style="margin:0"><div style="float:left;container-type:size;padding:10px;background:#f00">
 <div style="height:10px"></div><div style="height:10px"></div><div style="height:10px"></div>
 </div></body>`)
@@ -278,7 +279,7 @@ func TestContainSizeTypeInlineAxisOnly(t *testing.T) {
 		t.Fatalf("fills = %d, want 1", len(got))
 	}
 	posNear(t, "container width", got[0].W, 20*0.75)
-	posNear(t, "container height", got[0].H, (30+20)*0.75)
+	posNear(t, "container height", got[0].H, 20*0.75)
 }
 
 func TestContainExclusions(t *testing.T) {
