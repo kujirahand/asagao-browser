@@ -260,7 +260,7 @@ JavaScript は `-tags asagao_js` ビルド時に `jswani` 上で動作します�
 | `Number.prototype.toLocaleString`、`BigInt.prototype.toLocaleString` | 上書きで実装済み（Issue #548）: jswani では `toString` への別名登録になっており、ロケール引数を radix と誤解釈して RangeError を投げていた。ロケール引数は無視し（検証せず、例外も投げない）、数値は en-US 方式（3桁区切り・小数部は最大3桁）で整形する。`minimumIntegerDigits`、`minimumFractionDigits`、`maximumFractionDigits`、`useGrouping` オプションには対応する。他ロケールの区切り方や記号は再現しない。 |
 | `WeakRef`, `FinalizationRegistry` | 弱参照・ファイナライザは未実装。 |
 | `SharedArrayBuffer`, `Atomics` | 共有メモリ・アトミック操作は未実装。 |
-| 非同期ジェネレータ関数（`async function*`） | jswani では未実装。含むスクリプト（classic / module）は劣化フォールバックで書き換えられる（Issue #396）: 非同期ジェネレータ定義は、空の非同期イテレータ（`next()` / `return()` が `{value: undefined, done: true}` を解決し、`[Symbol.asyncIterator]()` が自分自身を返す）を返す通常関数に置換され、スクリプトの残りは実行されるが、ジェネレータ本体は実行されず、利用側には即終了する反復として見える。オブジェクト／クラスの shorthand 非同期ジェネレータメソッド（`async *name() {}`）は書き換え対象外で、従来どおりコンパイルに失敗する。 |
+| 非同期ジェネレータ関数（`async function*`） | jswani がネイティブ対応（Issue #776）。`for await...of` での消費、`yield*` 委譲、shorthand メソッド（`async *name() {}`）も含め、書いたとおりに実行される。 |
 
 ### 既存オブジェクト内の主な未実装メンバー
 

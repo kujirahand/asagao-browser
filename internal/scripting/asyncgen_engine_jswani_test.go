@@ -7,16 +7,14 @@ import (
 	"testing"
 )
 
-// Issue #396: a classic script containing an async generator must
-// run to completion via the fallback (the generator becomes an empty
-// async iterator), and the following script must run too. Without
-// the fallback Jswani rejects the whole script at compile time.
-func TestAsyncGenClassicFallbackRunsWholeScriptAndNextScript(t *testing.T) {
+// Issue #776: async generators run natively. A classic script that
+// defines and consumes one must yield its real values, and the
+// following script must run too.
+func TestAsyncGenClassicRunsRealValues(t *testing.T) {
 	log, out := collectLog()
 	New().Run(emptyDoc(t), []Script{
 		{Name: "gen.js", Source: `
-			async function* gen(){ yield 1; yield 2; }
-			console.log("after-def", typeof gen().next);
+			async function* gen(){ yield 1; yield await Promise.resolve(2); }
 			(async function(){
 				for await (var v of gen()) { console.log("value", v); }
 				console.log("forawait-done");
@@ -25,84 +23,145 @@ func TestAsyncGenClassicFallbackRunsWholeScriptAndNextScript(t *testing.T) {
 		{Name: "next.js", Source: `console.log("second-ran")`},
 	}, log)
 	joined := strings.Join(*out, "\n")
-	for _, want := range []string{"after-def function", "forawait-done", "second-ran"} {
+	for _, want := range []string{"value 1", "value 2", "forawait-done", "second-ran"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("log missing %q: %v", want, *out)
 		}
 	}
-	if strings.Contains(joined, "Async generators are not supported") {
-		t.Errorf("async generator error leaked to the log: %v", *out)
-	}
-	if strings.Contains(joined, "value") {
-		t.Errorf("stub yielded a value, want an empty iteration: %v", *out)
+	if strings.Contains(joined, "not supported") {
+		t.Errorf("async generator error in the log: %v", *out)
 	}
 }
 
-// Issue #396: an entry module that itself contains an async
-// generator must link and evaluate via the fallback, and a later
-// classic script must still run.
-func TestAsyncGenModuleEntryFallbackRuns(t *testing.T) {
+// Early termination: calling .return() on the iterator must run the
+// generator's finally block and report done (the native runtime's
+// AsyncGenerator.prototype return path, not just for await draining).
+func TestAsyncGenReturnRunsFinally(t *testing.T) {
+	log, out := collectLog()
+	New().Run(emptyDoc(t), []Script{
+		{Name: "ret.js", Source: `
+			async function* gen(){ try { yield 1; yield 2; } finally { console.log("finally-ran"); } }
+			(async function(){
+				var it = gen();
+				var first = await it.next();
+				console.log("first", first.value, first.done);
+				var ret = await it.return("bye");
+				console.log("ret", ret.value, ret.done);
+				var after = await it.next();
+				console.log("after", after.done);
+			})();
+		`},
+	}, log)
+	joined := strings.Join(*out, "\n")
+	for _, want := range []string{"first 1 false", "finally-ran", "ret bye true", "after true"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("log missing %q: %v", want, *out)
+		}
+	}
+}
+
+// yield* delegation to another async generator keeps the order.
+func TestAsyncGenYieldStarAndAwait(t *testing.T) {
+	log, out := collectLog()
+	New().Run(emptyDoc(t), []Script{
+		{Name: "ystar.js", Source: `
+			async function* inner(){ yield "a"; yield await Promise.resolve("b"); }
+			async function* outer(){ yield "start"; yield* inner(); yield "end"; }
+			(async function(){
+				var seen = [];
+				for await (var v of outer()) { seen.push(v); }
+				console.log("seq", seen.join(","));
+			})();
+		`},
+	}, log)
+	joined := strings.Join(*out, "\n")
+	if !strings.Contains(joined, "seq start,a,b,end") {
+		t.Errorf("yield* order wrong: %v", *out)
+	}
+}
+
+// Object shorthand async generator methods work too.
+func TestAsyncGenShorthandMethodRuns(t *testing.T) {
+	log, out := collectLog()
+	New().Run(emptyDoc(t), []Script{
+		{Name: "short.js", Source: `
+			var o = { async *m(){ yield 1; yield 2; } };
+			(async function(){
+				for await (var v of o.m()) { console.log("short", v); }
+				console.log("short-done");
+			})();
+		`},
+		{Name: "next.js", Source: `console.log("next-ran")`},
+	}, log)
+	joined := strings.Join(*out, "\n")
+	for _, want := range []string{"short 1", "short 2", "short-done", "next-ran"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("log missing %q: %v", want, *out)
+		}
+	}
+	if strings.Contains(joined, "not supported") {
+		t.Errorf("async generator error in the log: %v", *out)
+	}
+}
+
+// An entry module that defines and consumes an async generator.
+func TestAsyncGenModuleEntryRunsRealValues(t *testing.T) {
 	srv := newModuleServer(map[string]string{})
 	s, logs := fetchSession(t, srv.client(), `<p>x</p>`)
 	s.run([]Script{
 		{Name: "inline", module: true, Source: `
 			export async function* mgen(){ yield 1; }
-			console.log("module-ran", typeof mgen().next);
+			(async function(){
+				for await (var v of mgen()) { console.log("mv", v); }
+				console.log("module-done");
+			})();
 		`},
 		{Name: "inline", Source: `console.log("after-module")`},
 	})
 	got := logs.String()
-	if !strings.Contains(got, "module-ran function") {
-		t.Errorf("entry module did not run: %s", got)
+	for _, want := range []string{"mv 1", "module-done", "after-module"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("log missing %q: %s", want, got)
+		}
 	}
-	if !strings.Contains(got, "after-module") {
-		t.Errorf("later classic script did not run: %s", got)
-	}
-	if strings.Contains(got, "Async generators are not supported") {
-		t.Errorf("async generator error leaked to the log: %s", got)
+	if strings.Contains(got, "not supported") {
+		t.Errorf("async generator error in the log: %s", got)
 	}
 }
 
-// Issue #396: an async generator in a statically imported module
-// must not kill the entry module either (the link retry rewrites
-// the stored sources of the whole graph).
-func TestAsyncGenModuleDependencyFallbackRuns(t *testing.T) {
+// An async generator in a statically imported module runs for real.
+func TestAsyncGenModuleDependencyRunsRealValues(t *testing.T) {
 	srv := newModuleServer(map[string]string{
-		"/agen.js": `export async function* agen(){ yield 1; } export const marker = "M"; console.log("agen-module-ran");`,
+		"/agen.js": `export async function* agen(){ yield 7; } export const marker = "M";`,
 	})
 	s, logs := fetchSession(t, srv.client(), `<p>x</p>`)
 	s.run([]Script{
 		{Name: "inline", module: true, Source: `
 			import {agen, marker} from "/agen.js";
-			console.log("entry", marker, typeof agen().next);
+			console.log("entry", marker);
+			(async function(){
+				for await (var v of agen()) { console.log("dv", v); }
+			})();
 		`},
 		{Name: "inline", Source: `console.log("after-module")`},
 	})
 	got := logs.String()
-	if !strings.Contains(got, "agen-module-ran") {
-		t.Errorf("dependency module did not run: %s", got)
+	for _, want := range []string{"entry M", "dv 7", "after-module"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("log missing %q: %s", want, got)
+		}
 	}
-	if !strings.Contains(got, "entry M function") {
-		t.Errorf("entry module did not run: %s", got)
-	}
-	if !strings.Contains(got, "after-module") {
-		t.Errorf("later classic script did not run: %s", got)
-	}
-	if strings.Contains(got, "Async generators are not supported") {
-		t.Errorf("async generator error leaked to the log: %s", got)
+	if strings.Contains(got, "not supported") {
+		t.Errorf("async generator error in the log: %s", got)
 	}
 	if n := srv.count("/agen.js"); n != 1 {
-		t.Errorf("agen.js fetched %d times, want 1 (link retry must reuse the stored source)", n)
+		t.Errorf("agen.js fetched %d times, want 1", n)
 	}
 }
 
-// The fallback must not touch ordinary scripts: a script without
-// async generators runs as before, and a different syntax error is
-// reported as-is (not rewritten away).
-func TestAsyncGenFallbackLeavesOrdinaryScriptsAlone(t *testing.T) {
-	if rw := rewriteAsyncGenerators(`async function f(){ return 1; } function* g(){ yield 1; }`); rw.Count != 0 {
-		t.Errorf("ordinary script rewritten, count = %d", rw.Count)
-	}
+// Ordinary async functions run, and a genuine syntax error is
+// reported as-is without affecting the following script.
+func TestAsyncGenOrdinaryScriptsAndErrorsUnaffected(t *testing.T) {
 	log, out := collectLog()
 	New().Run(emptyDoc(t), []Script{
 		{Name: "plain.js", Source: `async function f(){ return 7; } f().then(function(v){ console.log("plain", v); });`},
@@ -114,30 +173,9 @@ func TestAsyncGenFallbackLeavesOrdinaryScriptsAlone(t *testing.T) {
 		t.Errorf("ordinary async function did not run: %v", *out)
 	}
 	if !strings.Contains(joined, "bad.js") || !strings.Contains(joined, "SyntaxError") {
-		t.Errorf("unrelated syntax error not reported as-is: %v", *out)
+		t.Errorf("syntax error not reported as-is: %v", *out)
 	}
 	if !strings.Contains(joined, "last-ran") {
-		t.Errorf("later script did not run: %v", *out)
-	}
-}
-
-// Known limitation: object shorthand async generator methods are
-// not rewritten, so they keep failing — with the original error,
-// and only that script is affected.
-func TestAsyncGenShorthandStillErrorsAndIsIsolated(t *testing.T) {
-	log, out := collectLog()
-	New().Run(emptyDoc(t), []Script{
-		{Name: "short.js", Source: `var o = { async *m(){ yield 1; } }; console.log("must-not-run");`},
-		{Name: "next.js", Source: `console.log("next-ran")`},
-	}, log)
-	joined := strings.Join(*out, "\n")
-	if !strings.Contains(joined, "Async generators are not supported") {
-		t.Errorf("shorthand error not reported: %v", *out)
-	}
-	if strings.Contains(joined, "must-not-run") {
-		t.Errorf("shorthand script ran despite the error: %v", *out)
-	}
-	if !strings.Contains(joined, "next-ran") {
 		t.Errorf("later script did not run: %v", *out)
 	}
 }
