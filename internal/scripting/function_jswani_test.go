@@ -32,6 +32,26 @@ func TestFunctionAsyncGeneratorProbeDoesNotThrow(t *testing.T) {
 	}
 }
 
+// An async generator created through the Function constructor runs.
+func TestFunctionCreatedAsyncGeneratorWorks(t *testing.T) {
+	log, out := collectLog()
+	New().Run(emptyDoc(t), []Script{
+		{Name: "fn.js", Source: `
+			var g = new Function('return async function* gg(){ yield 3; yield 4; }')();
+			(async function(){
+				for await (var v of g()) console.log("fv", v);
+				console.log("f-done");
+			})();
+		`},
+	}, log)
+	joined := strings.Join(*out, "\n")
+	for _, want := range []string{"fv 3", "fv 4", "f-done"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("log missing %q: %v", want, *out)
+		}
+	}
+}
+
 func TestFunctionGenuineSyntaxErrorStillThrows(t *testing.T) {
 	got := evalOne(t, `try { new Function('!!!'); 'swallowed' } catch (e) { e.name }`)
 	if got != "SyntaxError" {
@@ -41,9 +61,7 @@ func TestFunctionGenuineSyntaxErrorStillThrows(t *testing.T) {
 	if got != "SyntaxError" {
 		t.Errorf("Function('!!!') = %q, want SyntaxError", got)
 	}
-	// A malformed async generator is a genuine syntax error too: the
-	// fallback only covers the engine's "async generators are not
-	// supported" message for a well-formed async generator source.
+	// A malformed async generator is a genuine syntax error too.
 	got = evalOne(t, `try { new Function('async function* x( {}'); 'swallowed' } catch (e) { e.name }`)
 	if got != "SyntaxError" {
 		t.Errorf("malformed async generator = %q, want SyntaxError", got)

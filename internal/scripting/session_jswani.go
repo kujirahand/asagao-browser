@@ -426,7 +426,6 @@ func (s *jswaniSession) install() {
 	console.Set("timeLog", func(call jswani.FunctionCall) jswani.Value { return elapsed(call, false) })
 	console.Set("timeEnd", func(call jswani.FunctionCall) jswani.Value { return elapsed(call, true) })
 	vm.Set("console", console)
-	s.installFunctionFallback()
 	s.b = installDocument(vm, s.doc, func(o *jswani.Object, n *dom.Node) {
 		s.addEventMethods(o, n)
 		s.addEventHandlers(o, n)
