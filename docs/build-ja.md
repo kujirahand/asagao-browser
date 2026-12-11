@@ -21,7 +21,7 @@ go build -tags 'novulkan browser' -o asagao ./cmd/asagao
 `novulkan` タグを付けると Vulkan ヘッダーなしでビルドでき、代わりに OpenGL で描画します。`browser` タグは GUI 本体の印です。
 既定のビルドからは外してあるので、通常の `go test ./...` はGUI のプラットフォームライブラリなしで実行できます。
 
-`asagao_js` タグを付けると、JavaScript（sobek エンジン）入りのビューアになります。
+`asagao_js` タグを付けると、JavaScript（jswani エンジン）入りのビューアになります。
 
 コマンド`asagao browser`を実行するには `browser` タグ付きのビルドが必要です。タグなしの
 ビルド（たとえば素のチェックアウトでの `go build ./cmd/asagao`）でも

@@ -87,9 +87,9 @@ vet:
 fmt:
     gofmt -w .
 
-# sobek がタグなしビルドの依存に入っておらず、coder/websocket がタグなし・JavaScript のみのビルドに入っていないことを確認
+# jswani がタグなしビルドの依存に入っておらず、coder/websocket がタグなし・JavaScript のみのビルドに入っていないことを確認
 check-deps:
-    sh scripts/check-no-sobek.sh
+    sh scripts/check-no-jswani.sh
     sh scripts/check-no-websocket.sh
 
 # WebSocket 有効ビルドのテスト（asagao_js + asagao_websocket）

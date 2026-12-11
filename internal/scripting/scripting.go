@@ -3,7 +3,7 @@
 //
 // Without a build tag the engine is always disabled. The build tag is
 // asagao_js rather than js because js collides with GOOS=js (wasm). With
-// asagao_js, a sobek-backed engine is used.
+// asagao_js, a jswani-backed engine is used.
 //
 // Scripts see a read-only document (J-2): getElementById, querySelector,
 // querySelectorAll, body, documentElement, title, and element objects with

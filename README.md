@@ -11,9 +11,10 @@ screenshot, export to PDF and scrape pages from a single binary under
 `asagao` renders HTML, Markdown and SVG with its own rendering engine.
 It comes as two commands: **`asagao`**, a browser you use on screen, and
 **`gao`**, a headless build for AI agents and scripts.
-JavaScript runs on [sobek](https://github.com/grafana/sobek), a pure-Go
-JS engine — the engine itself is not written by this project. The
-download is under 20 MB gzipped; a Chromium download is over 170 MB.
+JavaScript runs on [jswani](https://github.com/kujirahand/jswani-go), a pure-Go
+JS engine forked from sobek and developed for this project in its own
+repository. The download is under 20 MB gzipped; a Chromium download is
+over 170 MB.
 
 ![asagao opening a page](docs/asagao-preview.png)
 
