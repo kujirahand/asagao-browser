@@ -23,7 +23,7 @@ require (
 require (
 	gioui.org v0.0.0-20261130100621-140e82ce989e
 	github.com/coder/websocket v1.8.15
-	github.com/grafana/sobek v0.0.0-20261125131616-0e687e3d4abf
+	github.com/kujirahand/jswani-go v0.0.0-20261211024433-f72d1862681d
 	github.com/srwiley/oksvg v0.0.0-20261130192221-7226c6c68bde
 	github.com/srwiley/rasterx v0.0.0-20261128041338-3ef3aeed05cd
 	golang.org/x/text v0.44.0

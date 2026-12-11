@@ -11,9 +11,10 @@
 `asagao` は独自の描画エンジンで HTML・Markdown・SVG を表示します。
 画面で使うブラウザ **`asagao`** と、AI エージェントやスクリプトから使う
 ヘッドレス版 **`gao`** の 2 つのコマンドがあります。
-JavaScript は Pure Go 製の JSエンジン [sobek](https://github.com/grafana/sobek)
-で動きます（sobek 自体は本プロジェクトの自作ではありません）。配布
-サイズは gzip で 20MB以下、Chromium のダウンロードは 170MB以上です。
+JavaScript は Pure Go 製の JSエンジン [jswani](https://github.com/kujirahand/jswani-go)
+で動きます（sobek をフォークし、本プロジェクト向けに別リポジトリで
+開発しています）。配布サイズは gzip で 20MB以下、Chromium の
+ダウンロードは 170MB以上です。
 
 ![asagao でページを開いたところ](docs/asagao-preview.png)
 

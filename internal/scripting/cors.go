@@ -10,7 +10,7 @@ import (
 
 // CORS support (Issue #118). This file holds the pure decision logic of
 // the Fetch spec's CORS protocol so it can be unit-tested without the
-// asagao_js tag; cors_sobek.go performs the actual requests.
+// asagao_js tag; cors_jswani.go performs the actual requests.
 
 // corsSameOrigin reports whether target is same-origin with the document
 // at doc. Opaque origins ("null", e.g. file: documents) are never

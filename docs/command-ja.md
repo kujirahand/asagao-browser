@@ -114,7 +114,7 @@ asagao render -script-file setup.js page.html   # ファイルからも指定で
   最後のスクリプトの戻り値は標準エラーに `SCRIPT RESULT <値>` と出します。
   スクリプトエラーでは終了コード 1 で止まり、対象スクリプト名も出します。
   注入コードは利用者自身のもので、ページのスクリプトと同じ権限
-  （DOM・fetch 等。sobek にはファイルアクセスはありません）で動きます。
+  （DOM・fetch 等。jswani にはファイルアクセスはありません）で動きます。
   どちらのフラグも JavaScript が必要で、`-nojs` や `asagao_js` タグなし
   ビルドではエラーになります。
 - `-scale` は PNG のスケールです（既定 2、つまり 144 dpi）。`-svg-text` は

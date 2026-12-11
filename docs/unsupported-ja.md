@@ -162,7 +162,7 @@
 
 ## 3. 未実装の JavaScript オブジェクト・Web API
 
-JavaScript は `-tags asagao_js` ビルド時に `sobek` 上で動作します（通常ビルドでは JS 自体が無効）。現在、`window` / `document`（`document.cookie` を含む）/ `Node` / `Element` / `HTMLElement` / `HTML*Element`（`instanceof` 用のプロトタイプ群）/ `console`（`log` / `info` / `warn` / `error` / `debug` / `assert` / `count` / `countReset` / `time` / `timeLog` / `timeEnd` に加え、近似として `trace` はスタックを出さず、`dir` / `dirxml` / `table` は構造表示をせず引数を平坦に出力し、`group` / `groupCollapsed` はインデントせず、`groupEnd` / `clear` / `profile` / `profileEnd` は何もしない）/ `screen` / `location`（`assign` / `replace` / `href` 代入 / `reload` による遷移を含む。遷移はホストへ通知される）/ `history` / `navigator`（基本情報のみ）/ `performance` / `PerformanceObserver` / `localStorage` / `sessionStorage` / `cookieStore` / `caches`（インメモリ、`add` と `addAll` は同一オリジンの HTTP(S) に限定）/ `indexedDB`（Windows、macOS、Linux、および対応する BSD では HTTP(S) のデータをプロファイル・オリジン別にディスク保存。データベースごとに最大 32 MiB。それ以外のセッションではメモリに保存）/ `XMLHttpRequest` / `fetch` / `Headers` / `Request` / `Response` / `FormData` / `AbortController` / `AbortSignal` / `EventSource`（HTTP(S)、自動再接続あり）/ `TextEncoder` / `TextDecoder` / `Blob` / `File` / `FileReader` / `ReadableStream` / `WritableStream` / `TransformStream` / `ByteLengthQueuingStrategy` / `CountQueuingStrategy` / `atob` / `btoa` / `structuredClone` / `crypto`（一部）/ `DOMException` / `URL` / `URLSearchParams`（順序保持。`get` / `getAll` / `has` / `append` / `set` / `delete` / `keys` / `values` / `entries` / `forEach` / `toString`）/ タイマー（`setTimeout` / `setInterval`）/ スケジューリング関数（`queueMicrotask`, `requestAnimationFrame` / `cancelAnimationFrame`, `requestIdleCallback` / `cancelIdleCallback`）が実装されています。
+JavaScript は `-tags asagao_js` ビルド時に `jswani` 上で動作します（通常ビルドでは JS 自体が無効）。現在、`window` / `document`（`document.cookie` を含む）/ `Node` / `Element` / `HTMLElement` / `HTML*Element`（`instanceof` 用のプロトタイプ群）/ `console`（`log` / `info` / `warn` / `error` / `debug` / `assert` / `count` / `countReset` / `time` / `timeLog` / `timeEnd` に加え、近似として `trace` はスタックを出さず、`dir` / `dirxml` / `table` は構造表示をせず引数を平坦に出力し、`group` / `groupCollapsed` はインデントせず、`groupEnd` / `clear` / `profile` / `profileEnd` は何もしない）/ `screen` / `location`（`assign` / `replace` / `href` 代入 / `reload` による遷移を含む。遷移はホストへ通知される）/ `history` / `navigator`（基本情報のみ）/ `performance` / `PerformanceObserver` / `localStorage` / `sessionStorage` / `cookieStore` / `caches`（インメモリ、`add` と `addAll` は同一オリジンの HTTP(S) に限定）/ `indexedDB`（Windows、macOS、Linux、および対応する BSD では HTTP(S) のデータをプロファイル・オリジン別にディスク保存。データベースごとに最大 32 MiB。それ以外のセッションではメモリに保存）/ `XMLHttpRequest` / `fetch` / `Headers` / `Request` / `Response` / `FormData` / `AbortController` / `AbortSignal` / `EventSource`（HTTP(S)、自動再接続あり）/ `TextEncoder` / `TextDecoder` / `Blob` / `File` / `FileReader` / `ReadableStream` / `WritableStream` / `TransformStream` / `ByteLengthQueuingStrategy` / `CountQueuingStrategy` / `atob` / `btoa` / `structuredClone` / `crypto`（一部）/ `DOMException` / `URL` / `URLSearchParams`（順序保持。`get` / `getAll` / `has` / `append` / `set` / `delete` / `keys` / `values` / `entries` / `forEach` / `toString`）/ タイマー（`setTimeout` / `setInterval`）/ スケジューリング関数（`queueMicrotask`, `requestAnimationFrame` / `cancelAnimationFrame`, `requestIdleCallback` / `cancelIdleCallback`）が実装されています。
 
 スクリプトの Cookie API では、スクリプトから書き込んだ Cookie を参照できます。HTTP の Cookie ジャーが設定されていれば、書き込みはジャーにも反映されます。サーバーが設定した Cookie は HTTP のジャーで管理されます。
 
@@ -202,7 +202,7 @@ JavaScript は `-tags asagao_js` ビルド時に `sobek` 上で動作します�
 
 | オブジェクト / API | 現状・未対応内容 |
 |---|---|
-| `queueMicrotask` | セッション内部のキューで実装し、各ジョブと初期スクリプトの終わりに排出する。ブラウザと違い、ネイティブ `Promise` の反応とは投入順に交互実行されず、スクリプトが投入した Promise 反応が先に（sobek 内で）走り、その後キューのマイクロタスクが走る。マイクロタスクが投入した Promise 反応は、そのマイクロタスクの復帰時に次のマイクロタスクより先に走る（各キュー内は FIFO）。キューが `Promise` を土台にしないのは意図的で、ページが species constructor を polyfill に差し替えられるため（Issue #365）。 |
+| `queueMicrotask` | セッション内部のキューで実装し、各ジョブと初期スクリプトの終わりに排出する。ブラウザと違い、ネイティブ `Promise` の反応とは投入順に交互実行されず、スクリプトが投入した Promise 反応が先に（jswani 内で）走り、その後キューのマイクロタスクが走る。マイクロタスクが投入した Promise 反応は、そのマイクロタスクの復帰時に次のマイクロタスクより先に走る（各キュー内は FIFO）。キューが `Promise` を土台にしないのは意図的で、ページが species constructor を polyfill に差し替えられるため（Issue #365）。 |
 | `BroadcastChannel` | コンテキスト間メッセージングは未実装。 |
 | ウィンドウ操作関数 | `open()`, `close()`, `print()`, `scrollTo()`, `scrollBy()`, `focus()`, `blur()` は未実装。（`window.postMessage()` は制限つきで実装済み: 同じウィンドウ宛てにのみ配送し、メッセージは構造化複製せず参照のまま渡し（MessageChannel と同じ）、iframe の `contentWindow` には未対応。）（`alert()`, `confirm()`, `prompt()` は実装済み: ブラウザ窓ではモーダルダイアログを表示し、ヘッドレスなホストでは `alert()` はログのみ、`confirm()` は `false`、`prompt()` は `null` を返す。） |
 
@@ -252,15 +252,15 @@ JavaScript は `-tags asagao_js` ビルド時に `sobek` 上で動作します�
 | `CryptoKey` | `instanceof` 用にグローバルとして公開（呼ぶと `TypeError: Illegal constructor`）。インスタンスは `crypto.subtle.generateKey()` からのみ得られる。 |
 | `crypto.subtle`（`digest` 以外） | DPoP の範囲のみ実装: ECDSA P-256 の `generateKey`、`jwk` 形式の `exportKey`、ECDSA / SHA-256 の `sign`（出力は生の R‖S）。`encrypt`, `decrypt`, `verify`, `deriveKey`, `deriveBits`, `importKey`, `wrapKey`, `unwrapKey`、ほかのアルゴリズム、`CryptoKey` の IndexedDB への保存は未実装。 |
 
-### ECMAScript 組み込みオブジェクト（sobek の制約）
+### ECMAScript 組み込みオブジェクト（jswani の制約）
 
 | オブジェクト | 現状・未対応内容 |
 |---|---|
 | `Intl`（`DateTimeFormat`, `NumberFormat`, `RelativeTimeFormat`, `PluralRules`, `ListFormat`, `DisplayNames`, `Collator`, `getCanonicalLocales`） | en/ja サブセットとして実装済み（Issue #590）。ロケールデータは英語と日本語のみで、他の妥当なロケールはセッションの既定ロケールへ倒し、`supportedLocalesOf` は対応集合のみを返す。未実装: `Intl.Segmenter`、`Intl.Locale`、`Intl.DurationFormat`、`formatRange` / `formatRangeToParts`、NumberFormat の `unit` スタイルと科学・工学表記（通常の数値として整形）、gregory 以外の暦と latn 以外の数字体系。Collator の順序は近似（コードポイント順＋大小処理＋任意の数値照合で、UCA のテーラリングなし）、DisplayNames は地域コード＋小さな言語・通貨表のみ。 |
-| `Number.prototype.toLocaleString`、`BigInt.prototype.toLocaleString` | 上書きで実装済み（Issue #548）: sobek では `toString` への別名登録になっており、ロケール引数を radix と誤解釈して RangeError を投げていた。ロケール引数は無視し（検証せず、例外も投げない）、数値は en-US 方式（3桁区切り・小数部は最大3桁）で整形する。`minimumIntegerDigits`、`minimumFractionDigits`、`maximumFractionDigits`、`useGrouping` オプションには対応する。他ロケールの区切り方や記号は再現しない。 |
+| `Number.prototype.toLocaleString`、`BigInt.prototype.toLocaleString` | 上書きで実装済み（Issue #548）: jswani では `toString` への別名登録になっており、ロケール引数を radix と誤解釈して RangeError を投げていた。ロケール引数は無視し（検証せず、例外も投げない）、数値は en-US 方式（3桁区切り・小数部は最大3桁）で整形する。`minimumIntegerDigits`、`minimumFractionDigits`、`maximumFractionDigits`、`useGrouping` オプションには対応する。他ロケールの区切り方や記号は再現しない。 |
 | `WeakRef`, `FinalizationRegistry` | 弱参照・ファイナライザは未実装。 |
 | `SharedArrayBuffer`, `Atomics` | 共有メモリ・アトミック操作は未実装。 |
-| 非同期ジェネレータ関数（`async function*`） | sobek では未実装。含むスクリプト（classic / module）は劣化フォールバックで書き換えられる（Issue #396）: 非同期ジェネレータ定義は、空の非同期イテレータ（`next()` / `return()` が `{value: undefined, done: true}` を解決し、`[Symbol.asyncIterator]()` が自分自身を返す）を返す通常関数に置換され、スクリプトの残りは実行されるが、ジェネレータ本体は実行されず、利用側には即終了する反復として見える。オブジェクト／クラスの shorthand 非同期ジェネレータメソッド（`async *name() {}`）は書き換え対象外で、従来どおりコンパイルに失敗する。 |
+| 非同期ジェネレータ関数（`async function*`） | jswani では未実装。含むスクリプト（classic / module）は劣化フォールバックで書き換えられる（Issue #396）: 非同期ジェネレータ定義は、空の非同期イテレータ（`next()` / `return()` が `{value: undefined, done: true}` を解決し、`[Symbol.asyncIterator]()` が自分自身を返す）を返す通常関数に置換され、スクリプトの残りは実行されるが、ジェネレータ本体は実行されず、利用側には即終了する反復として見える。オブジェクト／クラスの shorthand 非同期ジェネレータメソッド（`async *name() {}`）は書き換え対象外で、従来どおりコンパイルに失敗する。 |
 
 ### 既存オブジェクト内の主な未実装メンバー
 
