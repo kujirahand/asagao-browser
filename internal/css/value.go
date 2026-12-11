@@ -28,12 +28,13 @@ const (
 	UnitVMin // 1% of the smaller viewport dimension
 	UnitVMax // 1% of the larger viewport dimension
 	UnitMath // min(), max() or clamp(); the arguments are in Length.Fn
-	// cqw, cqmin and cqmax resolve against the nearest query container's
-	// width (Viewport.ContainerW) and fall back to vw / vmin / vmax when
-	// there is none. cqh stays UnitVH (Issue #662 stage 3).
+	// cqw resolves against the nearest query container's width and cqh
+	// against its height, each falling back to the viewport per axis when
+	// there is none.
 	UnitCQW   // 1% of the container width
-	UnitCQMin // min(container width, viewport height) / 100 (stage 1: cqh part uses the viewport)
-	UnitCQMax // max(container width, viewport height) / 100 (stage 1: cqh part uses the viewport)
+	UnitCQH   // 1% of the container height
+	UnitCQMin // min(container width, container height) / 100
+	UnitCQMax // max(container width, container height) / 100
 )
 
 // Length is a CSS length with its unit.
@@ -56,15 +57,17 @@ type MathFunc struct {
 // Vw*viewportWidth/100 + Vh*viewportHeight/100 +
 // VMin*min(viewportWidth, viewportHeight)/100 +
 // VMax*max(viewportWidth, viewportHeight)/100 +
-// Cqw*containerWidth/100 + Cqmin*min(containerWidth, viewportHeight)/100 +
-// Cqmax*max(containerWidth, viewportHeight)/100.
+// Cqw*containerWidth/100 + Cqh*containerHeight/100 +
+// Cqmin*min(containerWidth, containerHeight)/100 +
+// Cqmax*max(containerWidth, containerHeight)/100.
 // The viewport terms stay symbolic until resolution, so a parsed
 // calc() resolves correctly under any viewport shape. The container
-// terms use the viewport width when no container is set.
+// terms fall back to the corresponding viewport dimension per axis
+// when no container is set.
 type CalcTerms struct {
-	Pt, Em, Rem, Pct   float64
-	Vw, Vh, VMin, VMax float64
-	Cqw, Cqmin, Cqmax  float64
+	Pt, Em, Rem, Pct       float64
+	Vw, Vh, VMin, VMax     float64
+	Cqw, Cqh, Cqmin, Cqmax float64
 	// Ch and Ex are the coefficients of ch and ex terms. They cannot
 	// fold into Em: 1ch is the advance of the '0' glyph in the
 	// element's font, known only at resolution time (ResolveFont).
@@ -96,8 +99,8 @@ var unitNames = map[string]Unit{
 	"": UnitNone, "px": UnitPX, "em": UnitEM, "rem": UnitREM, "%": UnitPercent,
 	"pt": UnitPT, "mm": UnitMM, "cm": UnitCM, "in": UnitIN, "pc": UnitPC,
 	"ch": UnitCH, "ex": UnitEX,
-	"vw": UnitVW, "svw": UnitVW, "dvw": UnitVW, "lvw": UnitVW, "cqw": UnitCQW,
-	"vh": UnitVH, "svh": UnitVH, "dvh": UnitVH, "lvh": UnitVH, "cqh": UnitVH,
+	"vw": UnitVW, "svw": UnitVW, "dvw": UnitVW, "lvw": UnitVW, "cqw": UnitCQW, "cqi": UnitCQW,
+	"vh": UnitVH, "svh": UnitVH, "dvh": UnitVH, "lvh": UnitVH, "cqh": UnitCQH, "cqb": UnitCQH,
 	"vmin": UnitVMin, "svmin": UnitVMin, "dvmin": UnitVMin, "lvmin": UnitVMin, "cqmin": UnitCQMin,
 	"vmax": UnitVMax, "svmax": UnitVMax, "dvmax": UnitVMax, "lvmax": UnitVMax, "cqmax": UnitCQMax,
 }
@@ -120,6 +123,16 @@ type Viewport struct {
 	// Viewport by hand.
 	ContainerW    float64
 	ContainerWSet bool
+	// ContainerH is the content height in points of the nearest size
+	// container (container-type: size) that cqh resolves against. Only
+	// a size container establishes a container height: an inline-size
+	// container leaves the height to the enclosing container, so
+	// layout sets ContainerH only while laying out a size container's
+	// subtree. ContainerHSet marks that a size container is in scope
+	// at all: a contained container may legitimately be 0 tall, so
+	// the height alone cannot double as the "no container" sentinel.
+	ContainerH    float64
+	ContainerHSet bool
 }
 
 // cqW is the width the container query units resolve against.
@@ -128,6 +141,14 @@ func (vp Viewport) cqW() float64 {
 		return vp.ContainerW
 	}
 	return vp.W
+}
+
+// cqH is the height the container query units resolve against.
+func (vp Viewport) cqH() float64 {
+	if vp.ContainerHSet || vp.ContainerH > 0 {
+		return vp.ContainerH
+	}
+	return vp.H
 }
 
 // ViewportFromMedia converts a Media (CSS pixels) to a Viewport
@@ -239,9 +260,9 @@ func (l Length) DefinitelyNegative() bool {
 		return calcWithFnsDefinitelyNegative(c)
 	}
 	return c.Pt <= 0 && c.Em <= 0 && c.Rem <= 0 && c.Pct <= 0 && c.Vw <= 0 && c.Vh <= 0 && c.VMin <= 0 && c.VMax <= 0 && c.Ch <= 0 && c.Ex <= 0 &&
-		c.Cqw <= 0 && c.Cqmin <= 0 && c.Cqmax <= 0 &&
+		c.Cqw <= 0 && c.Cqh <= 0 && c.Cqmin <= 0 && c.Cqmax <= 0 &&
 		(c.Pt < 0 || c.Em < 0 || c.Rem < 0 || c.Pct < 0 || c.Vw < 0 || c.Vh < 0 || c.VMin < 0 || c.VMax < 0 || c.Ch < 0 || c.Ex < 0 ||
-			c.Cqw < 0 || c.Cqmin < 0 || c.Cqmax < 0)
+			c.Cqw < 0 || c.Cqh < 0 || c.Cqmin < 0 || c.Cqmax < 0)
 }
 
 // calcWithFnsDefinitelyNegative is the conservative DefinitelyNegative for
@@ -250,11 +271,11 @@ func (l Length) DefinitelyNegative() bool {
 // negative contribution.
 func calcWithFnsDefinitelyNegative(c *CalcTerms) bool {
 	if c.Pt > 0 || c.Em > 0 || c.Rem > 0 || c.Pct > 0 || c.Vw > 0 || c.Vh > 0 || c.VMin > 0 || c.VMax > 0 || c.Ch > 0 || c.Ex > 0 ||
-		c.Cqw > 0 || c.Cqmin > 0 || c.Cqmax > 0 {
+		c.Cqw > 0 || c.Cqh > 0 || c.Cqmin > 0 || c.Cqmax > 0 {
 		return false
 	}
 	strict := c.Pt < 0 || c.Em < 0 || c.Rem < 0 || c.Pct < 0 || c.Vw < 0 || c.Vh < 0 || c.VMin < 0 || c.VMax < 0 || c.Ch < 0 || c.Ex < 0 ||
-		c.Cqw < 0 || c.Cqmin < 0 || c.Cqmax < 0
+		c.Cqw < 0 || c.Cqh < 0 || c.Cqmin < 0 || c.Cqmax < 0
 	for _, f := range c.Fns {
 		if f.Scale == 0 {
 			continue
@@ -295,7 +316,8 @@ func (l Length) ResolveFont(vp Viewport, fontSize, rootFontSize, percentBase, ch
 		v := c.Pt + c.Em*fontSize + c.Rem*rootFontSize + c.Pct*percentBase/100 +
 			c.Vw*vp.W/100 + c.Vh*vp.H/100 +
 			c.VMin*math.Min(vp.W, vp.H)/100 + c.VMax*math.Max(vp.W, vp.H)/100 +
-			c.Cqw*vp.cqW()/100 + c.Cqmin*math.Min(vp.cqW(), vp.H)/100 + c.Cqmax*math.Max(vp.cqW(), vp.H)/100 +
+			c.Cqw*vp.cqW()/100 + c.Cqh*vp.cqH()/100 +
+			c.Cqmin*math.Min(vp.cqW(), vp.cqH())/100 + c.Cqmax*math.Max(vp.cqW(), vp.cqH())/100 +
 			c.Ch*chPt + c.Ex*exPt
 		for _, f := range c.Fns {
 			v += f.Scale * Length{Unit: UnitMath, Fn: f.Fn}.ResolveFont(vp, fontSize, rootFontSize, percentBase, chPt, exPt)
@@ -344,10 +366,12 @@ func (l Length) ResolveFont(vp Viewport, fontSize, rootFontSize, percentBase, ch
 		return l.Value * math.Max(vp.W, vp.H) / 100
 	case UnitCQW:
 		return l.Value * vp.cqW() / 100
+	case UnitCQH:
+		return l.Value * vp.cqH() / 100
 	case UnitCQMin:
-		return l.Value * math.Min(vp.cqW(), vp.H) / 100
+		return l.Value * math.Min(vp.cqW(), vp.cqH()) / 100
 	case UnitCQMax:
-		return l.Value * math.Max(vp.cqW(), vp.H) / 100
+		return l.Value * math.Max(vp.cqW(), vp.cqH()) / 100
 	case UnitEM:
 		return l.Value * fontSize
 	case UnitREM:
@@ -496,7 +520,7 @@ func (a calcVal) scale(k float64) calcVal {
 	return calcVal{isNum: a.isNum, n: a.n * k, t: CalcTerms{
 		Pt: a.t.Pt * k, Em: a.t.Em * k, Rem: a.t.Rem * k, Pct: a.t.Pct * k,
 		Vw: a.t.Vw * k, Vh: a.t.Vh * k, VMin: a.t.VMin * k, VMax: a.t.VMax * k,
-		Cqw: a.t.Cqw * k, Cqmin: a.t.Cqmin * k, Cqmax: a.t.Cqmax * k,
+		Cqw: a.t.Cqw * k, Cqh: a.t.Cqh * k, Cqmin: a.t.Cqmin * k, Cqmax: a.t.Cqmax * k,
 		Ch: a.t.Ch * k, Ex: a.t.Ex * k,
 		HasPct: a.t.HasPct, HasLen: a.t.HasLen, Fns: fns,
 	}}
@@ -571,7 +595,7 @@ func parseCalc(s string) (Length, bool) {
 		}
 		return Length{Value: v.n, Unit: UnitNone}, true
 	}
-	checks := []float64{v.t.Pt, v.t.Em, v.t.Rem, v.t.Pct, v.t.Vw, v.t.Vh, v.t.VMin, v.t.VMax, v.t.Cqw, v.t.Cqmin, v.t.Cqmax, v.t.Ch, v.t.Ex}
+	checks := []float64{v.t.Pt, v.t.Em, v.t.Rem, v.t.Pct, v.t.Vw, v.t.Vh, v.t.VMin, v.t.VMax, v.t.Cqw, v.t.Cqh, v.t.Cqmin, v.t.Cqmax, v.t.Ch, v.t.Ex}
 	for _, f := range v.t.Fns {
 		checks = append(checks, f.Scale)
 	}
@@ -622,6 +646,7 @@ func (p *calcParser) expr() (calcVal, bool) {
 		a.t.VMin += b.t.VMin
 		a.t.VMax += b.t.VMax
 		a.t.Cqw += b.t.Cqw
+		a.t.Cqh += b.t.Cqh
 		a.t.Cqmin += b.t.Cqmin
 		a.t.Cqmax += b.t.Cqmax
 		a.t.Ch += b.t.Ch
@@ -818,6 +843,8 @@ func (p *calcParser) number() (calcVal, bool) {
 			return calcVal{t: CalcTerms{VMax: v, HasLen: true}}, true
 		case UnitCQW:
 			return calcVal{t: CalcTerms{Cqw: v, HasLen: true}}, true
+		case UnitCQH:
+			return calcVal{t: CalcTerms{Cqh: v, HasLen: true}}, true
 		case UnitCQMin:
 			return calcVal{t: CalcTerms{Cqmin: v, HasLen: true}}, true
 		case UnitCQMax:

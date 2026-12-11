@@ -37,14 +37,17 @@ func TestCqUnitsFallBackToViewport(t *testing.T) {
 			t.Errorf("%s = %v, want %s = %v", c.cq, got, c.vp, want)
 		}
 	}
-	// cqh stays a viewport unit.
+	// cqh falls back to the viewport height when no size container is in scope;
+	// a width container alone does not set a container height.
 	withC := Viewport{W: 600, H: 450, ContainerW: 100}
 	if got := cqResolve(t, "10cqh", withC); !cqNear(got, 45) {
 		t.Errorf("10cqh = %v, want 45", got)
 	}
 }
 
-func TestCqminCqmaxContainerizeWidthOnly(t *testing.T) {
+// TestCqminCqmaxHeightFallsBackToViewport verifies that the height part falls
+// back to the viewport height when no size container is in scope.
+func TestCqminCqmaxHeightFallsBackToViewport(t *testing.T) {
 	vp := Viewport{W: 600, H: 450, ContainerW: 200}
 	if got := cqResolve(t, "10cqmin", vp); !cqNear(got, 20) { // min(200, 450)
 		t.Errorf("10cqmin = %v, want 20", got)
@@ -175,5 +178,114 @@ func TestCqwZeroWidthContainer(t *testing.T) {
 	l, _ := ParseLength("100cqw")
 	if got := l.ResolveVP(vp, 12, 12, 0); got != 0 {
 		t.Errorf("100cqw in a 0-wide container = %v, want 0", got)
+	}
+}
+
+func TestCqhResolvesAgainstContainerHeight(t *testing.T) {
+	vp := Viewport{W: 600, H: 450, ContainerH: 200, ContainerHSet: true}
+	if got := cqResolve(t, "10cqh", vp); !cqNear(got, 20) {
+		t.Errorf("10cqh = %v, want 20", got)
+	}
+	if got := cqResolve(t, "10cqw", vp); !cqNear(got, 60) {
+		t.Errorf("10cqw = %v, want 60", got)
+	}
+
+	withoutSet := Viewport{W: 600, H: 450, ContainerH: 200}
+	if got := cqResolve(t, "10cqh", withoutSet); !cqNear(got, 20) {
+		t.Errorf("10cqh with positive ContainerH = %v, want 20", got)
+	}
+}
+
+func TestCqhZeroHeightContainer(t *testing.T) {
+	vp := Viewport{
+		W: 600, H: 450,
+		ContainerW: 300, ContainerWSet: true,
+		ContainerH: 0, ContainerHSet: true,
+	}
+	if got := cqResolve(t, "100cqh", vp); !cqNear(got, 0) {
+		t.Errorf("100cqh = %v, want 0", got)
+	}
+	if got := cqResolve(t, "10cqmin", vp); !cqNear(got, 0) {
+		t.Errorf("10cqmin = %v, want 0", got)
+	}
+	if got := cqResolve(t, "10cqmax", vp); !cqNear(got, 30) {
+		t.Errorf("10cqmax = %v, want 30", got)
+	}
+}
+
+func TestCqminCqmaxUseContainerHeight(t *testing.T) {
+	vp := Viewport{
+		W: 600, H: 450,
+		ContainerW: 300, ContainerWSet: true,
+		ContainerH: 200, ContainerHSet: true,
+	}
+	if got := cqResolve(t, "10cqmin", vp); !cqNear(got, 20) {
+		t.Errorf("10cqmin = %v, want 20", got)
+	}
+	if got := cqResolve(t, "10cqmax", vp); !cqNear(got, 30) {
+		t.Errorf("10cqmax = %v, want 30", got)
+	}
+}
+
+func TestCqiCqbAliases(t *testing.T) {
+	vp := Viewport{
+		W: 600, H: 450,
+		ContainerW: 300, ContainerWSet: true,
+		ContainerH: 200, ContainerHSet: true,
+	}
+	if got := cqResolve(t, "10cqi", vp); !cqNear(got, 30) {
+		t.Errorf("10cqi = %v, want 30", got)
+	}
+	if got, want := cqResolve(t, "10cqi", vp), cqResolve(t, "10cqw", vp); !cqNear(got, want) {
+		t.Errorf("10cqi = %v, want 10cqw = %v", got, want)
+	}
+	if got := cqResolve(t, "10cqb", vp); !cqNear(got, 20) {
+		t.Errorf("10cqb = %v, want 20", got)
+	}
+	if got, want := cqResolve(t, "10cqb", vp), cqResolve(t, "10cqh", vp); !cqNear(got, want) {
+		t.Errorf("10cqb = %v, want 10cqh = %v", got, want)
+	}
+
+	withoutContainer := Viewport{W: 600, H: 450}
+	if got := cqResolve(t, "10cqi", withoutContainer); !cqNear(got, 60) {
+		t.Errorf("10cqi without container = %v, want 60", got)
+	}
+	if got := cqResolve(t, "10cqb", withoutContainer); !cqNear(got, 45) {
+		t.Errorf("10cqb without container = %v, want 45", got)
+	}
+}
+
+func TestCqhInCalc(t *testing.T) {
+	vp := Viewport{
+		W: 600, H: 450,
+		ContainerW: 400, ContainerWSet: true,
+		ContainerH: 200, ContainerHSet: true,
+	}
+	if got := cqResolve(t, "calc(100cqh - 10px)", vp); !cqNear(got, 192.5) {
+		t.Errorf("calc(100cqh - 10px) = %v, want 192.5", got)
+	}
+	if got := cqResolve(t, "calc(10cqh * 2)", vp); !cqNear(got, 40) {
+		t.Errorf("calc(10cqh * 2) = %v, want 40", got)
+	}
+	if got := cqResolve(t, "calc(10cqmin * 2)", vp); !cqNear(got, 40) {
+		t.Errorf("calc(10cqmin * 2) = %v, want 40", got)
+	}
+	if got := cqResolve(t, "max(50cqh, 90pt)", vp); !cqNear(got, 100) {
+		t.Errorf("max(50cqh, 90pt) = %v, want 100", got)
+	}
+
+	negative, ok := ParseLength("calc(-10cqh)")
+	if !ok {
+		t.Fatal("ParseLength(calc(-10cqh)) failed")
+	}
+	if !negative.DefinitelyNegative() {
+		t.Error("calc(-10cqh) is not definitely negative")
+	}
+	notNegative, ok := ParseLength("calc(10cqh - 5px)")
+	if !ok {
+		t.Fatal("ParseLength(calc(10cqh - 5px)) failed")
+	}
+	if notNegative.DefinitelyNegative() {
+		t.Error("calc(10cqh - 5px) is definitely negative")
 	}
 }
