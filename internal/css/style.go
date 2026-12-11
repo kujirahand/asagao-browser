@@ -68,8 +68,8 @@ type Style struct {
 	Clear string
 	// ContainerType is the container-type: "" (normal, the initial
 	// value), "inline-size" or "size". Not inherited. Layout makes an
-	// element with either non-empty value the query container that
-	// cqw / cqmin / cqmax resolve against (Issue #662 stage 1).
+	// element with either non-empty value the container that the container
+	// query units (cqw, cqh, cqmin, cqmax) resolve against (Issue #662).
 	ContainerType string
 	// ContainerName is the container-name list: nil for none (the
 	// initial value). Names are case-sensitive, so they are kept as

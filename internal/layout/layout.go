@@ -187,23 +187,37 @@ type layouter struct {
 	// inline-size or size) whose subtree is being laid out, the
 	// container state to restore when it closes (Issue #662). While
 	// it is non-empty vp.ContainerW is the innermost container's content
-	// width, which cqw / cqmin / cqmax resolve against.
+	// width, which cqw / cqmin / cqmax resolve against, and vp.ContainerH
+	// is the innermost size container's content height, which cqh resolves
+	// against. The two axes are tracked independently: an inline-size
+	// container replaces only the width.
 	containerStack []containerState
 }
 
 // containerState is the saved container scope of a layouter: the width
-// cqw units resolve against and whether a container is in scope at all
-// (a container may be 0 wide, so the width alone is no sentinel).
+// cqw units resolve against, the height cqh units resolve against, and
+// whether each container axis is in scope at all (a container may be 0
+// wide or a size container 0 tall, so either dimension alone is no sentinel).
 type containerState struct {
-	w   float64
-	set bool
+	w    float64
+	set  bool
+	h    float64
+	hSet bool
 }
 
 // pushContainer makes w the width cqw units resolve against until the
-// matching popContainer.
-func (l *layouter) pushContainer(w float64) {
-	l.containerStack = append(l.containerStack, containerState{l.vp.ContainerW, l.vp.ContainerWSet})
+// matching popContainer. hSet is true only for a size container whose
+// height is settled; otherwise the enclosing height scope is inherited
+// unchanged.
+func (l *layouter) pushContainer(w, h float64, hSet bool) {
+	l.containerStack = append(l.containerStack, containerState{
+		l.vp.ContainerW, l.vp.ContainerWSet,
+		l.vp.ContainerH, l.vp.ContainerHSet,
+	})
 	l.vp.ContainerW, l.vp.ContainerWSet = max(w, 0), true
+	if hSet {
+		l.vp.ContainerH, l.vp.ContainerHSet = max(h, 0), true
+	}
 }
 
 // popContainer ends the innermost pushContainer.
@@ -211,6 +225,7 @@ func (l *layouter) popContainer() {
 	n := len(l.containerStack) - 1
 	prev := l.containerStack[n]
 	l.vp.ContainerW, l.vp.ContainerWSet = prev.w, prev.set
+	l.vp.ContainerH, l.vp.ContainerHSet = prev.h, prev.hSet
 	l.containerStack = l.containerStack[:n]
 }
 
@@ -861,8 +876,9 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 		}
 	}
 	// A query container (Issue #662): its content width is final here, so
-	// cqw units in the subtree resolve against it. The box's own width,
-	// margins and padding were resolved above against the enclosing
+	// cqw units in the subtree resolve against it; for a size container,
+	// cqh units resolve against its settled content height. The box's own
+	// width, margins and padding were resolved above against the enclosing
 	// container, as in CSS. Popped just before blockWH returns.
 	blockC := l.blockSizeContained(n, st)
 	hC, hCOK := ownH, ownOK
@@ -879,7 +895,7 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	// value and no circularity arises. A specified height is used as-is.
 	establishesContainer := l.styles.ContainerEligible(n, st)
 	if establishesContainer {
-		l.pushContainer(contentW)
+		l.pushContainer(contentW, hC, hCOK && st.ContainerType == "size")
 		l.resolveContainerQueries(n, contentW, hC, hCOK && st.ContainerType == "size")
 	}
 	boxX := x + bm.m[css.Left]
@@ -1048,6 +1064,13 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 		ascent, descent := l.metrics(st)
 		bottom = max(bottom, top+bm.b[css.Top]+bm.p[css.Top]+float64(lines)*(ascent+descent)+bm.p[css.Bottom]+bm.b[css.Bottom])
 	}
+	// Pop the container scope while resolving this box's own height
+	// lengths below: a container's own lengths resolve against the
+	// enclosing container, not against itself. Restore it after the clamp.
+	if establishesContainer {
+		l.popContainer()
+	}
+
 	// A specified height sets the content-box height (Issues #155
 	// and #380): the box is exactly that tall, so an empty element
 	// with a height and a background still paints, and content
@@ -1077,6 +1100,12 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	if st.MinHeight != nil || st.MaxHeight != nil {
 		contentH := bottom - boxTop - bm.vExtra()
 		bottom += l.clampHeight(st, contentH, bm, parentH, parentOK) - contentH
+	}
+
+	// Restore the scope for the rest of finalization: legends and
+	// positioned descendants are part of the container's subtree.
+	if establishesContainer {
+		l.pushContainer(contentW, hC, hCOK && st.ContainerType == "size")
 	}
 	var clip *primClip
 	if clipsContent {
