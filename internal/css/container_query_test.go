@@ -531,3 +531,24 @@ func TestContainerInitialApproximationHeight(t *testing.T) {
 		})
 	}
 }
+
+func TestContainerInitialApproximationIntrinsicBorderBox(t *testing.T) {
+	tests := []struct {
+		name      string
+		condition string
+		want      bool
+	}{
+		{"min-height below intrinsic", "(min-height: 90px)", true},
+		{"max-height below intrinsic", "(max-height: 90px)", false},
+		{"min-height at intrinsic", "(min-height: 100px)", true},
+		{"max-height at intrinsic", "(max-height: 100px)", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			doc, computed := cqCompute(t, `<style>.c { container-type: size; box-sizing: border-box; padding: 10px; border: 5px solid #000000; contain-intrinsic-height: 100px } @container `+tt.condition+` { p { color: `+cqRed+` } }</style><div class="c"><p>x</p></div>`)
+			if got := isRed(t, computed, find(doc.Body, "p")); got != tt.want {
+				t.Errorf("isRed = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

@@ -307,26 +307,24 @@ func (c *Computed) containmentEligible(n *dom.Node, st *Style) bool {
 
 // SizeContainment reports the size containment applying to each axis of
 // n with computed style st (Issue #662 stage 3). container-type: size
-// gives (true, true), while container-type: inline-size gives
-// (true, false). A box that is not containmentEligible has neither.
-//
-// In this step containment comes only from container-type, so a style
-// without one returns (false, false) before the eligibility walk; that
-// keeps the check cheap for the common non-container case. When contain
-// joins as a source, axes from container-type and contain must be
-// aggregated before this early return, which may be taken only when no
-// source provides containment on either axis.
+// and contain: size give (true, true), while container-type: inline-size
+// and contain: inline-size give (true, false). The axes from both sources
+// are unioned. contain alone never makes a query container; that remains
+// ContainerEligible's rule.
 func (c *Computed) SizeContainment(n *dom.Node, st *Style) (inline, block bool) {
 	if n == nil || st == nil {
 		return false, false
 	}
-	if st.ContainerType != "inline-size" && st.ContainerType != "size" {
+	inline = st.ContainerType == "inline-size" || st.ContainerType == "size" ||
+		st.Contain&containSize != 0 || st.Contain&containInlineSize != 0
+	block = st.ContainerType == "size" || st.Contain&containSize != 0
+	if !inline && !block {
 		return false, false
 	}
 	if !c.containmentEligible(n, st) {
 		return false, false
 	}
-	return true, st.ContainerType == "size"
+	return inline, block
 }
 
 // ContainerEligible reports whether n can serve as a query container
@@ -428,6 +426,18 @@ func (cs *cascader) approxFrame(n *dom.Node, s *Style) {
 		}
 		return pt / 0.75, true
 	}
+	// pxDirect resolves contain-intrinsic-* as a content size; box-sizing
+	// conversion does not apply.
+	pxDirect := func(l *Length) (float64, bool) {
+		if l == nil || l.HasPercent() {
+			return 0, false
+		}
+		pt := l.ResolveVP(vp, s.FontSize.Value, s.RemBase(), 0)
+		if pt < 0 {
+			pt = 0
+		}
+		return pt / 0.75, true
+	}
 	if s.WidthKeyword == "" {
 		f.w, f.wKnown = px(s.Width, 3, 1) // left, right
 	}
@@ -437,18 +447,28 @@ func (cs *cascader) approxFrame(n *dom.Node, s *Style) {
 	if s.ContainerType == "size" && !f.hKnown && s.Height == nil {
 		_, block := cs.c.SizeContainment(n, s)
 		if block {
-			// A contained auto height is content-independent. Its intrinsic height is
-			// 0 for now; min-height raises it. A percentage min-height cannot resolve
-			// at this stage, so leave the height unknown for layout to settle.
-			if s.MinHeight == nil {
-				f.h = 0
-				f.hKnown = true
-			} else if h, ok := px(s.MinHeight, 0, 2); ok {
-				if h < 0 {
-					h = 0
+			// A contained auto height is content-independent. Its base is
+			// contain-intrinsic-height, or 0 when absent; percentage intrinsic
+			// and min-height values remain unknown for layout to settle.
+			base := 0.0
+			intrinsicOK := true
+			if s.ContainIntrinsicH != nil {
+				base, intrinsicOK = pxDirect(s.ContainIntrinsicH)
+			}
+			if intrinsicOK {
+				if s.MinHeight == nil {
+					f.h = base
+					f.hKnown = true
+				} else if h, ok := px(s.MinHeight, 0, 2); ok {
+					if h < 0 {
+						h = 0
+					}
+					if h > base {
+						base = h
+					}
+					f.h = base
+					f.hKnown = true
 				}
-				f.h = h
-				f.hKnown = true
 			}
 		}
 	}
