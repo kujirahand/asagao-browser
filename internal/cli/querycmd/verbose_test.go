@@ -50,7 +50,7 @@ func TestVerboseFetchLogOverHTTP(t *testing.T) {
 	got := errb.String()
 	for _, want := range []string{
 		"fetch " + srv.URL + "/page.html: status 200, ",
-		"subresource " + srv.URL + "/missing.png failed: ",
+		"subresource " + srv.URL + "/missing.png failed after ",
 		"RESOURCE FAILED " + srv.URL + "/missing.png\n",
 	} {
 		if !strings.Contains(got, want) {

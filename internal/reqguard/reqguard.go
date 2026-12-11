@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/kujirahand/asagao-browser/internal/loadprofile"
 )
 
 const (
@@ -157,6 +159,11 @@ func clamp(d, lo, hi time.Duration) time.Duration {
 
 // RoundTrip implements http.RoundTripper.
 func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
+	start := time.Now()
+	defer func() {
+		loadprofile.Count("net.roundTrips")
+		loadprofile.AddCount("net.roundTripMs", time.Since(start).Milliseconds())
+	}()
 	if !coalescable(req) {
 		return t.network(req)
 	}

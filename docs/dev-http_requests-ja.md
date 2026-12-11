@@ -99,13 +99,15 @@ Asagao の中で HTTP リクエストを発行しうるコード経路をすべ�
   （`internal/netload/netload.go`）。
 - 送信者: `fetch`（`internal/netload/netload.go`）が `client.Do` を
   呼ぶ。`fetchText` / `fetchRaw` はそのラッパー。
-- サブリソース（スタイルシートを先に、その後 画像・スクリプト・
-  CSS の `url()` 参照先）: `(*localizer).downloadAll`
+- サブリソース（スタイルシートと、画像・スクリプトなどの文書
+  リソースを並行に取得し、その後 CSS の `url()` 参照先を最終波で
+  取得）: `(*localizer).downloadAll`
   （`internal/netload/netload.go`）。収集は
   `(*localizer).collect` と `(*localizer).registerCSSURLs`。
 - 組み込みの歯止め: 1回の読み込みの中では URL を重複排除する
-  （`names` マップ）、並列度は8ワーカー、総量の上限あり
-  （`maxResources` = 200、`maxStylesheets` = 64）。リトライはしない。
+  （`names` マップ）、並列度は取得プールごとに8ワーカー、総量の
+  上限あり（`maxResources` = 200、`maxStylesheets` = 64）。
+  リトライはしない。
 - フォーム送信も遷移の一種です。ビューアが `cmd/gio-viewer/submit.go` /
   `form.go` で `netload.Request` を組み立て、この同じ経路で送ります。
 

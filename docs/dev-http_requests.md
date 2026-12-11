@@ -107,13 +107,14 @@ Every path below sends two identity headers with the same rules:
   `(*Loader).Load` (`internal/netload/netload.go`).
 - Sender: `fetch` (`internal/netload/netload.go`), which calls
   `client.Do`; `fetchText` / `fetchRaw` are its wrappers.
-- Subresources (stylesheets first, then images, scripts, CSS `url()`
-  targets): `(*localizer).downloadAll`
+- Subresources (stylesheets and document resources such as images
+  and scripts are fetched concurrently, then CSS `url()` targets in
+  a final wave): `(*localizer).downloadAll`
   (`internal/netload/netload.go`), after collection by
   `(*localizer).collect` and `(*localizer).registerCSSURLs`.
 - Built-in restraint: URLs are deduplicated within one load (the
-  `names` map), parallelism is 8 workers, and there are hard caps
-  (`maxResources` = 200, `maxStylesheets` = 64). No retries.
+  `names` map), each fetch pool runs up to 8 workers, and there are
+  hard caps (`maxResources` = 200, `maxStylesheets` = 64). No retries.
 - Form submissions are navigations too: the viewer builds a
   `netload.Request` in `cmd/gio-viewer/submit.go` / `form.go` and
   sends it through this same path.

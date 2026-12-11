@@ -32,6 +32,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kujirahand/asagao-browser/internal/download"
+	"github.com/kujirahand/asagao-browser/internal/loadprofile"
 	"github.com/kujirahand/asagao-browser/internal/proxycfg"
 	"github.com/kujirahand/asagao-browser/internal/reqguard"
 	"github.com/kujirahand/asagao-browser/internal/scripting"
@@ -907,15 +908,15 @@ func debugHook(ld *Loader) func(string) {
 }
 
 // logFetch reports one subresource fetch to the debug hook.
-func (l *localizer) logFetch(abs string, size int, err error) {
+func (l *localizer) logFetch(abs string, size int, elapsed time.Duration, err error) {
 	if l.debug == nil {
 		return
 	}
 	if err != nil {
-		l.debug(fmt.Sprintf("subresource %s failed: %v", abs, err))
+		l.debug(fmt.Sprintf("subresource %s failed after %s: %v", abs, elapsed, err))
 		return
 	}
-	l.debug(fmt.Sprintf("subresource %s: %d bytes", abs, size))
+	l.debug(fmt.Sprintf("subresource %s: %d bytes in %s", abs, size, elapsed))
 }
 
 // fetchedCSS is a downloaded stylesheet plus the final URL it came
@@ -1153,8 +1154,9 @@ func fileName(absURL string) string {
 // stylesheets, whose url() targets join the queue) with a small
 // worker pool.
 func (l *localizer) downloadAll() {
-	// Fetch the stylesheets first: their url() targets extend the
-	// download set before the pool runs.
+	// The stylesheets and the resources registered by collect are
+	// fetched concurrently; url() targets found in the stylesheets
+	// are fetched in a final wave.
 	type cssJob struct {
 		node *html.Node
 		abs  string
@@ -1166,8 +1168,15 @@ func (l *localizer) downloadAll() {
 		jobs = append(jobs, cssJob{n, abs})
 	}
 	var mu sync.Mutex
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 8)
+	// The stylesheet pool and the resource pool use separate
+	// semaphores: with one shared semaphore, a page whose
+	// stylesheets all block (e.g. on a slow server) could occupy
+	// every slot and starve the document resources indefinitely.
+	// The stylesheet pool also stays below reqguard's per-host
+	// concurrency cap (8), so document resources always have
+	// headroom on a saturated host.
+	cssSem := make(chan struct{}, 6)
+	resSem := make(chan struct{}, 8)
 	// A zero limit means the localizer was built without resolved
 	// limits (Load always resolves them); fall back to the defaults.
 	maxCSS := l.maxStylesheets
@@ -1180,38 +1189,6 @@ func (l *localizer) downloadAll() {
 		}
 		jobs = jobs[:maxCSS]
 	}
-	// Fetches run in parallel, but their url() targets are
-	// registered afterwards in stylesheet (document) order, so the
-	// resource order does not depend on fetch completion timing.
-	fetched := make([]fetchedCSS, len(jobs))
-	fetchOK := make([]bool, len(jobs))
-	for i, job := range jobs {
-		wg.Add(1)
-		go func(i int, job cssJob) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			body, final, _, err := fetchText(l.ctx, l.client, job.abs, l.mode, l.userAgent, l.acceptLanguage, l.docCharset, maxResBytes)
-			l.logFetch(job.abs, len(body), err)
-			if err != nil {
-				mu.Lock()
-				l.failed = append(l.failed, job.abs)
-				mu.Unlock()
-				return
-			}
-			fetched[i] = fetchedCSS{text: string(body), base: final}
-			fetchOK[i] = true
-		}(i, job)
-	}
-	wg.Wait()
-	for i, job := range jobs {
-		if !fetchOK[i] {
-			continue
-		}
-		l.cssText[job.node] = fetched[i]
-		l.registerCSSURLs(fetched[i].text, fetched[i].base)
-	}
-
 	// Scripts are transcoded to UTF-8 at download time (see
 	// transcodeScriptBody), so remember which URLs are classic
 	// scripts. Module scripts are always UTF-8 and stay raw.
@@ -1245,50 +1222,142 @@ func (l *localizer) downloadAll() {
 	// resources dropped are the last ones in the document, not an
 	// alphabetical tail (which dropped most thumbnails of long
 	// Wikipedia articles, Issue #351).
-	urls := make([]string, 0, len(l.order))
+	docURLs := make([]string, 0, len(l.order))
+	known := make(map[string]bool, len(l.order))
 	for _, abs := range l.order {
+		known[abs] = true
 		if _, ok := l.names[abs]; ok {
-			urls = append(urls, abs)
+			docURLs = append(docURLs, abs)
 		}
 	}
 	maxRes := l.maxResources
 	if maxRes <= 0 {
 		maxRes = maxResources
 	}
-	if len(urls) > maxRes {
-		l.skipped = append(l.skipped, urls[maxRes:]...)
-		urls = urls[:maxRes]
+	if len(docURLs) > maxRes {
+		l.skipped = append(l.skipped, docURLs[maxRes:]...)
+		docURLs = docURLs[:maxRes]
 	}
-	for _, abs := range urls {
-		wg.Add(1)
-		go func(abs string) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			body, _, ct, err := fetchRaw(l.ctx, l.client, abs, l.mode, l.userAgent, l.acceptLanguage, maxResBytes)
-			l.logFetch(abs, len(body), err)
+
+	fetchOne := func(abs string) {
+		resSem <- struct{}{}
+		defer func() { <-resSem }()
+		start := time.Now()
+		body, _, ct, err := fetchRaw(l.ctx, l.client, abs, l.mode, l.userAgent, l.acceptLanguage, maxResBytes)
+		l.logFetch(abs, len(body), time.Since(start), err)
+		if err != nil {
+			mu.Lock()
+			l.failed = append(l.failed, abs)
+			mu.Unlock()
+			return
+		}
+		if scriptSet[abs] {
+			body = transcodeScriptBody(body, ct, l.docCharset)
+		}
+		name := fileName(abs)
+		if err := os.WriteFile(filepath.Join(l.dir, name), body, 0o644); err != nil {
+			mu.Lock()
+			l.failed = append(l.failed, abs)
+			mu.Unlock()
+			return
+		}
+		mu.Lock()
+		l.names[abs] = name
+		mu.Unlock()
+	}
+
+	// Fetches run in parallel, but the stylesheets' url() targets are
+	// registered afterwards in stylesheet (document) order, so the
+	// resource order does not depend on fetch completion timing.
+	// register is unlocked: it only runs once both pools are done.
+	fetched := make([]fetchedCSS, len(jobs))
+	fetchOK := make([]bool, len(jobs))
+	var cssWG, resWG sync.WaitGroup
+	var cssMs, resMs int64 // each written by one timing goroutine, read after its Wait
+	cssDone := make(chan struct{})
+	resDone := make(chan struct{})
+	waveStart := time.Now()
+	for i, job := range jobs {
+		cssWG.Add(1)
+		go func(i int, job cssJob) {
+			defer cssWG.Done()
+			cssSem <- struct{}{}
+			defer func() { <-cssSem }()
+			start := time.Now()
+			body, final, _, err := fetchText(l.ctx, l.client, job.abs, l.mode, l.userAgent, l.acceptLanguage, l.docCharset, maxResBytes)
+			l.logFetch(job.abs, len(body), time.Since(start), err)
 			if err != nil {
 				mu.Lock()
-				l.failed = append(l.failed, abs)
+				l.failed = append(l.failed, job.abs)
 				mu.Unlock()
 				return
 			}
-			if scriptSet[abs] {
-				body = transcodeScriptBody(body, ct, l.docCharset)
-			}
-			name := fileName(abs)
-			if err := os.WriteFile(filepath.Join(l.dir, name), body, 0o644); err != nil {
-				mu.Lock()
-				l.failed = append(l.failed, abs)
-				mu.Unlock()
-				return
-			}
-			mu.Lock()
-			l.names[abs] = name
-			mu.Unlock()
+			fetched[i] = fetchedCSS{text: string(body), base: final}
+			fetchOK[i] = true
+		}(i, job)
+	}
+	for _, abs := range docURLs {
+		resWG.Add(1)
+		go func(abs string) {
+			defer resWG.Done()
+			fetchOne(abs)
 		}(abs)
 	}
-	wg.Wait()
+	go func() {
+		cssWG.Wait()
+		cssMs = time.Since(waveStart).Milliseconds()
+		close(cssDone)
+	}()
+	go func() {
+		resWG.Wait()
+		resMs = time.Since(waveStart).Milliseconds()
+		close(resDone)
+	}()
+	<-cssDone
+	<-resDone
+	loadprofile.AddCount("netload.cssWaveMs", cssMs)
+	loadprofile.AddCount("netload.resWaveMs", resMs)
+
+	for i, job := range jobs {
+		if !fetchOK[i] {
+			continue
+		}
+		l.cssText[job.node] = fetched[i]
+		l.registerCSSURLs(fetched[i].text, fetched[i].base)
+	}
+
+	// Final wave: url() targets found in the stylesheets, within
+	// what is left of the resource budget.
+	var late []string
+	for _, abs := range l.order {
+		if known[abs] {
+			continue
+		}
+		if _, ok := l.names[abs]; ok {
+			late = append(late, abs)
+		}
+	}
+	if len(late) == 0 {
+		return
+	}
+	budget := maxRes - len(docURLs)
+	if budget < 0 {
+		budget = 0
+	}
+	if len(late) > budget {
+		l.skipped = append(l.skipped, late[budget:]...)
+		late = late[:budget]
+	}
+	lateStart := time.Now()
+	for _, abs := range late {
+		resWG.Add(1)
+		go func(abs string) {
+			defer resWG.Done()
+			fetchOne(abs)
+		}(abs)
+	}
+	resWG.Wait()
+	loadprofile.AddCount("netload.cssResWaveMs", time.Since(lateStart).Milliseconds())
 }
 
 // rewrite applies the localization to the tree: img and script src
