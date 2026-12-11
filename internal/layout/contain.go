@@ -35,7 +35,7 @@ func (l *layouter) containedGridWidth(st *css.Style, cw float64) (float64, bool)
 		if track.Flex || track.MinContent || track.Auto || track.MaxContent {
 			continue
 		}
-		size := track.Size.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, cw)
+		size := track.Size.ResolveVP(l.vp, st.FontSize.Value, st.RemBase(), cw)
 		if size > 0 {
 			w += size
 		}

@@ -350,7 +350,7 @@ Example: `#a` = (1, 0, 0); `div#a.b` = (1, 1, 1); `td.a.b` = (0, 2, 1); `.total 
 | `cm` | centimetre |
 | `in` | inch (72pt) |
 | `em` | The element's own `font-size`; for the `font-size` property, the parent's `font-size` |
-| `rem` | The root font size (16px = 12pt) |
+| `rem` | The root element's computed `font-size` (the initial value, 16px = 12pt, when the root element does not set one). On the root element itself, `rem` in `font-size` uses the initial value |
 | `pc` | pica, 12pt |
 | `ch`, `ex` | `ch` is the advance of the "0" glyph in the element's font, read from the font (falling back to 0.5em when the glyph is unavailable). `ex` is approximated as half of the element's `font-size` (0.5em); the engine does not read the font's x-height. `font-size` and `line-height` are resolved before layout, where the font is not available, so `ch` in those two properties also uses the 0.5em approximation |
 | `vw`, `vh`, `vmin`, `vmax` | 1% of the viewport width, height, smaller side and larger side. The viewport is the media environment (see "Media queries"): the content box of the page for PDF and PNG output, and the window's page area for the GUI viewer. A library call that does not pass a media environment uses the default (A4 with no margins). The small, dynamic and large variants (`svw`, `dvh`, `lvmin`, ...) are the same as the plain ones. |

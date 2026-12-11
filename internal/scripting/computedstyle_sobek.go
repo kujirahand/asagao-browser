@@ -69,7 +69,7 @@ func (c *computedCtx) length(l css.Length) string {
 	if l.Unit == css.UnitPercent {
 		return fmtNum(l.Value) + "%"
 	}
-	return fmtPt(l.ResolveVP(c.vp, c.st.FontSize.Value, css.RootFontSize, 0))
+	return fmtPt(l.ResolveVP(c.vp, c.st.FontSize.Value, c.st.RemBase(), 0))
 }
 
 func (c *computedCtx) optLength(l *css.Length, none string) string {
@@ -151,9 +151,9 @@ func (c *computedCtx) boxSize(height bool) (float64, bool) {
 			a, b = css.Top, css.Bottom
 		}
 		for _, i := range []int{a, b} {
-			extra += c.st.Padding[i].ResolveVP(c.vp, c.st.FontSize.Value, css.RootFontSize, 0) / 0.75
+			extra += c.st.Padding[i].ResolveVP(c.vp, c.st.FontSize.Value, c.st.RemBase(), 0) / 0.75
 			if s := c.borderStyle(i); s != "none" && s != "hidden" {
-				extra += c.st.BorderWidth[i].ResolveVP(c.vp, c.st.FontSize.Value, css.RootFontSize, 0) / 0.75
+				extra += c.st.BorderWidth[i].ResolveVP(c.vp, c.st.FontSize.Value, c.st.RemBase(), 0) / 0.75
 			}
 		}
 		v = math.Max(0, v-extra)

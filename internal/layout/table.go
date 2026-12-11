@@ -58,7 +58,7 @@ func (l *layouter) newTableCell(cc *dom.Node, ccs *css.Style, cw float64) *tcell
 		if w.Unit == css.UnitPercent {
 			tc.pct = w.Value
 		} else {
-			tc.fixed = w.ResolveVP(l.vp, ccs.FontSize.Value, css.RootFontSize, cw) + extra
+			tc.fixed = w.ResolveVP(l.vp, ccs.FontSize.Value, ccs.RemBase(), cw) + extra
 		}
 	}
 	return tc
@@ -203,7 +203,7 @@ func (l *layouter) tableColWidths(n *dom.Node, fs, cw float64) (fixed, pct []flo
 			if w.Unit == css.UnitPercent {
 				p = w.Value
 			} else {
-				f = w.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, cw)
+				f = w.ResolveVP(l.vp, st.FontSize.Value, st.RemBase(), cw)
 			}
 		}
 		for i, span := 0, spanOf(node); i < span; i++ {
@@ -487,7 +487,7 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 	} else if widthOverride != nil {
 		tableW = max(*widthOverride+extras, extras)
 	} else {
-		tableW = max(st.Width.ResolveVP(l.vp, fs, css.RootFontSize, cw), extras)
+		tableW = max(st.Width.ResolveVP(l.vp, fs, st.RemBase(), cw), extras)
 	}
 	contentW := tableW - extras
 
@@ -600,7 +600,7 @@ func (l *layouter) tableW(n *dom.Node, st *css.Style, x, y, cw float64, widthOve
 			// taller content still wins.
 			c.need = c.height
 			if h := c.st.Height; h != nil && !h.HasPercent() {
-				c.need = max(c.need, h.ResolveVP(l.vp, c.st.FontSize.Value, css.RootFontSize, 0))
+				c.need = max(c.need, h.ResolveVP(l.vp, c.st.FontSize.Value, c.st.RemBase(), 0))
 			}
 			if c.rowspan == 1 {
 				heights[i] = max(heights[i], c.need)

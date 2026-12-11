@@ -191,12 +191,13 @@ type imgBox struct {
 	posY   css.Length
 	iw, ih float64 // intrinsic size in points; zero means unknown (treated as fill)
 	fs     float64 // font size in points, for resolving posX/posY lengths
+	rootFS float64 // root font size in points, for resolving rem in posX/posY lengths
 }
 
 // primAt builds the pImage prim for b with its top-left at (x, y).
 func (b *imgBox) primAt(x, y float64, from *dom.Node) prim {
 	return prim{kind: pImage, x: x, y: y, w: b.w, h: b.h, src: b.path, dir: b.dir, from: from,
-		ofit: b.fit, oposX: b.posX, oposY: b.posY, oiw: b.iw, oih: b.ih, ofs: b.fs}
+		ofit: b.fit, oposX: b.posX, oposY: b.posY, oiw: b.iw, oih: b.ih, ofs: b.fs, orootFS: b.rootFS}
 }
 
 type imgInfo struct {
@@ -792,9 +793,9 @@ func (l *layouter) sizeImage(st *css.Style, path string, iw, ih int, cw float64)
 	// Percentage sizes are cyclic during intrinsic measurement and behave
 	// as auto (CSS Sizing), so percentages resolve only in real layout.
 	allowPct := l.measureDepth == 0
-	nw, haveW := usedLength(l.vp, st.Width, fs, cw, allowPct)
+	nw, haveW := usedLength(l.vp, st.Width, fs, st.RemBase(), cw, allowPct)
 	cbH, cbOK := l.cbDefHeight()
-	nh, haveH := usedLength(l.vp, st.Height, fs, cbH, cbOK && allowPct)
+	nh, haveH := usedLength(l.vp, st.Height, fs, st.RemBase(), cbH, cbOK && allowPct)
 	switch {
 	case haveW && haveH:
 		w, h = nw, nh
@@ -818,7 +819,7 @@ func (l *layouter) sizeImage(st *css.Style, path string, iw, ih int, cw float64)
 		if v == nil || (v.HasPercent() && !pctOK) {
 			return 0, false
 		}
-		return max(0, v.ResolveVP(l.vp, fs, css.RootFontSize, base)), true
+		return max(0, v.ResolveVP(l.vp, fs, st.RemBase(), base)), true
 	}
 	clampW := func(v float64, isMax bool) {
 		nw := max(w, v)
@@ -854,7 +855,7 @@ func (l *layouter) sizeImage(st *css.Style, path string, iw, ih int, cw float64)
 	}
 	return &imgBox{path: path, dir: l.opt.BaseDir, w: w, h: h,
 		fit: st.ObjectFit, posX: st.ObjectPosX, posY: st.ObjectPosY,
-		iw: float64(iw) * 0.75, ih: float64(ih) * 0.75, fs: fs}
+		iw: float64(iw) * 0.75, ih: float64(ih) * 0.75, fs: fs, rootFS: st.RemBase()}
 }
 
 // pixelAttr parses an HTML dimension attribute that is a plain positive
@@ -877,11 +878,11 @@ func pixelAttr(s string) (int, bool) {
 // usedLength resolves l when it is a usable size. Percentages are usable
 // only when allowPercent is set: width refers to the containing block, and
 // height does not.
-func usedLength(vp css.Viewport, l *css.Length, fontSize, percentBase float64, allowPercent bool) (float64, bool) {
+func usedLength(vp css.Viewport, l *css.Length, fontSize, rootFS, percentBase float64, allowPercent bool) (float64, bool) {
 	if l == nil || (l.HasPercent() && !allowPercent) {
 		return 0, false
 	}
-	v := l.ResolveVP(vp, fontSize, css.RootFontSize, percentBase)
+	v := l.ResolveVP(vp, fontSize, rootFS, percentBase)
 	if v <= 0 {
 		return 0, false
 	}
@@ -1207,7 +1208,7 @@ func (l *layouter) contentSized(st *css.Style, bm boxm, cw float64) *css.Style {
 			return v
 		}
 		// A zero length means auto to sizeImage, so keep a sliver.
-		return &css.Length{Value: max(v.ResolveVP(l.vp, fs, css.RootFontSize, base)-extra, 0.01), Unit: css.UnitPT}
+		return &css.Length{Value: max(v.ResolveVP(l.vp, fs, st.RemBase(), base)-extra, 0.01), Unit: css.UnitPT}
 	}
 	out := *st
 	out.Width = content(st.Width, cw, allowPct, hx)
@@ -1264,7 +1265,7 @@ func (l *layouter) verticalAlign(st, pst *css.Style) (float64, string) {
 	if st.VerticalAlignLen != nil {
 		a, d := l.metrics(st)
 		// A percentage is relative to the element's own line-height.
-		return st.VerticalAlignLen.ResolveVP(l.vp, fs, css.RootFontSize, a+d), ""
+		return st.VerticalAlignLen.ResolveVP(l.vp, fs, st.RemBase(), a+d), ""
 	}
 	switch st.VerticalAlign {
 	case "sub":
@@ -1934,7 +1935,7 @@ func (l *layouter) contentWidthsWalk(n *dom.Node, st *css.Style, cw float64) (mn
 	// nothing to an intrinsic size, like a percentage width above.
 	if isFlexDisplay(st.Display) && (st.FlexDirection == "row" || st.FlexDirection == "row-reverse") && !st.ColumnGap.HasPercent() {
 		if count := l.flexItemCount(n); count > 1 {
-			g := st.ColumnGap.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, cw)
+			g := st.ColumnGap.ResolveVP(l.vp, st.FontSize.Value, st.RemBase(), cw)
 			mn, mx = mn+g*float64(count-1), mx+g*float64(count-1)
 		}
 	}
@@ -1998,7 +1999,7 @@ func (l *layouter) namedGridWidths(n *dom.Node, st *css.Style, cw float64) (mn, 
 	widths := make([]float64, columns)
 	for i, track := range grid.Columns {
 		if !track.Size.HasPercent() {
-			w := max(track.Size.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, cw), 0)
+			w := max(track.Size.ResolveVP(l.vp, st.FontSize.Value, st.RemBase(), cw), 0)
 			minimums[i], widths[i] = w, w
 		}
 	}
@@ -2029,7 +2030,7 @@ func (l *layouter) namedGridWidths(n *dom.Node, st *css.Style, cw float64) (mn, 
 	// full width (the Primer brand grid's shape) measured zero.
 	var gap float64
 	if columns > 1 && !st.ColumnGap.HasPercent() {
-		gap = max(st.ColumnGap.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, cw), 0)
+		gap = max(st.ColumnGap.ResolveVP(l.vp, st.FontSize.Value, st.RemBase(), cw), 0)
 	}
 	for i, it := range items {
 		area := areas[i]
@@ -2122,7 +2123,7 @@ func (l *layouter) gridColumnFlowWidths(n *dom.Node, st *css.Style, cw float64) 
 	cols, _, ncols, _ := columnFlowPlace(spans, starts, colSpans, colStarts, dense)
 	var gap float64
 	if ncols > 1 && !st.ColumnGap.HasPercent() {
-		gap = max(st.ColumnGap.ResolveVP(l.vp, st.FontSize.Value, css.RootFontSize, cw), 0)
+		gap = max(st.ColumnGap.ResolveVP(l.vp, st.FontSize.Value, st.RemBase(), cw), 0)
 	}
 	colMn := make([]float64, ncols)
 	colMx := make([]float64, ncols)

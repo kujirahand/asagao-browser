@@ -56,7 +56,7 @@ func (l *layouter) maskPrim(st *css.Style, boxX, boxY, boxW, boxH float64, rx, r
 	}
 	imgW, imgH := float64(info.w)*0.75, float64(info.h)*0.75
 	tw, th := tileSize(l.vp, st.MaskSize, st.MaskSizeW, st.MaskSizeH,
-		st.MaskSizeWAuto, st.MaskSizeHAuto, st.FontSize.Value, imgW, imgH, boxW, boxH)
+		st.MaskSizeWAuto, st.MaskSizeHAuto, st.FontSize.Value, st.RemBase(), imgW, imgH, boxW, boxH)
 	if !(tw > 0) || !(th > 0) {
 		return prim{}, false
 	}
@@ -88,8 +88,8 @@ func (l *layouter) maskPrim(st *css.Style, boxX, boxY, boxW, boxH float64, rx, r
 		x:    boxX, y: boxY, w: boxW, h: boxH,
 		rx: rx, ry: ry,
 		src: uri, dir: l.opt.BaseDir,
-		ox: boxX + bgOffset(l.vp, st.MaskPosX, boxW, tw, fs),
-		oy: boxY + bgOffset(l.vp, st.MaskPosY, boxH, th, fs),
+		ox: boxX + bgOffset(l.vp, st.MaskPosX, boxW, tw, fs, st.RemBase()),
+		oy: boxY + bgOffset(l.vp, st.MaskPosY, boxH, th, fs, st.RemBase()),
 		tw: tw, th: th,
 		repX: st.MaskRepeatX, repY: st.MaskRepeatY,
 	}, true

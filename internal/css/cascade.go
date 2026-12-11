@@ -314,11 +314,15 @@ type contentValue struct {
 // cascader holds the state of one cascade so that the style of a subtree
 // can be computed from its root node and its parent's Style.
 type cascader struct {
-	c    *Computed
-	w    *warn.Collector
-	st   *sheetState
-	def  definedFn
-	opts ComputeOptions
+	// rootFS is the document root element's computed font-size (pt),
+	// recorded by the first walk of an element (Issue #756).
+	rootFS   float64
+	rootDone bool
+	c        *Computed
+	w        *warn.Collector
+	st       *sheetState
+	def      definedFn
+	opts     ComputeOptions
 
 	selection      []rule
 	authorIndex    *ruleIndex
@@ -688,6 +692,13 @@ func (cs *cascader) walk(n *dom.Node, parent *Style) {
 		return
 	}
 	s := cs.styleNode(n, nil, parent, cs.filterContainer(n.Parent, cs.authorIndex.match(n, cs.def)))
+	if !cs.rootDone {
+		// The first element is the document root; rem units resolve
+		// against its computed font-size (Issue #756).
+		cs.rootDone = true
+		cs.rootFS = s.FontSize.Value
+		s.rootFS = cs.rootFS
+	}
 	if c.cq != nil && c.ContainerEligible(n, s) {
 		cs.approxFrame(n, s)
 	}

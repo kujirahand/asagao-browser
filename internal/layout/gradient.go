@@ -36,28 +36,28 @@ func gradPrim(vp css.Viewport, st *css.Style, boxX, boxY, boxW, boxH float64, bm
 	}
 	switch g.Kind {
 	case css.GradRadial:
-		p.gcx = g.PosX.ResolveVP(vp, fs, css.RootFontSize, padW)
-		p.gcy = g.PosY.ResolveVP(vp, fs, css.RootFontSize, padH)
-		p.grx, p.gry = radialRadii(vp, g, fs, p.gcx, p.gcy, padW, padH)
+		p.gcx = g.PosX.ResolveVP(vp, fs, st.RemBase(), padW)
+		p.gcy = g.PosY.ResolveVP(vp, fs, st.RemBase(), padH)
+		p.grx, p.gry = radialRadii(vp, g, fs, st.RemBase(), p.gcx, p.gcy, padW, padH)
 		if !(p.grx > 0) || !(p.gry > 0) {
 			return prim{}, false
 		}
 		p.lineLen = p.grx
-		p.stops = resolveGradientStops(vp, g.Stops, fs, p.lineLen)
+		p.stops = resolveGradientStops(vp, g.Stops, fs, st.RemBase(), p.lineLen)
 	case css.GradConic:
-		p.gcx = g.PosX.ResolveVP(vp, fs, css.RootFontSize, padW)
-		p.gcy = g.PosY.ResolveVP(vp, fs, css.RootFontSize, padH)
+		p.gcx = g.PosX.ResolveVP(vp, fs, st.RemBase(), padW)
+		p.gcy = g.PosY.ResolveVP(vp, fs, st.RemBase(), padH)
 		p.gfrom = g.From * math.Pi / 180
 		// Stop positions are percentages of the turn: line length 1.
 		p.lineLen = 1
-		p.stops = resolveGradientStops(vp, g.Stops, fs, p.lineLen)
+		p.stops = resolveGradientStops(vp, g.Stops, fs, st.RemBase(), p.lineLen)
 	default:
 		vx, vy, lineLen := gradientGeometry(g, padW, padH)
 		if !(lineLen > 0) {
 			return prim{}, false
 		}
 		p.vx, p.vy, p.lineLen = vx, vy, lineLen
-		p.stops = resolveGradientStops(vp, g.Stops, fs, lineLen)
+		p.stops = resolveGradientStops(vp, g.Stops, fs, st.RemBase(), lineLen)
 	}
 	return p, true
 }
@@ -66,17 +66,17 @@ func gradPrim(vp css.Viewport, st *css.Style, boxX, boxY, boxW, boxH float64, bm
 // gradient centered at (cx, cy) in a w × h area (CSS Images 3 §3.2). A
 // circle has equal radii. Degenerate (zero) radii become a tiny positive
 // value, so the area is painted with the last stop color.
-func radialRadii(vp css.Viewport, g *css.Gradient, fs, cx, cy, w, h float64) (rx, ry float64) {
+func radialRadii(vp css.Viewport, g *css.Gradient, fs, rootFS, cx, cy, w, h float64) (rx, ry float64) {
 	const tiny = 1e-3
 	defer func() {
 		rx, ry = max(rx, tiny), max(ry, tiny)
 	}()
 	if g.HasSize {
-		rx = g.SizeX.ResolveVP(vp, fs, css.RootFontSize, w)
+		rx = g.SizeX.ResolveVP(vp, fs, rootFS, w)
 		if g.Circle {
 			return rx, rx
 		}
-		return rx, g.SizeY.ResolveVP(vp, fs, css.RootFontSize, h)
+		return rx, g.SizeY.ResolveVP(vp, fs, rootFS, h)
 	}
 	dl, dr := math.Abs(cx), math.Abs(w-cx)
 	dt, db := math.Abs(cy), math.Abs(h-cy)
@@ -138,7 +138,7 @@ func gradientGeometry(g *css.Gradient, w, h float64) (vx, vy, lineLen float64) {
 // line (0..1). Missing positions are spread evenly between their positioned
 // neighbours (the first defaults to 0, the last to 1), lengths are divided by
 // lineLen, and each stop is clamped to be no earlier than the one before.
-func resolveGradientStops(vp css.Viewport, stops []css.GradientStop, fs, lineLen float64) []GradientStopF {
+func resolveGradientStops(vp css.Viewport, stops []css.GradientStop, fs, rootFS, lineLen float64) []GradientStopF {
 	n := len(stops)
 	pos := make([]float64, n)
 	has := make([]bool, n)
@@ -150,7 +150,7 @@ func resolveGradientStops(vp css.Viewport, stops []css.GradientStop, fs, lineLen
 		if s.Pos.Unit == css.UnitPercent {
 			pos[i] = s.Pos.Value / 100
 		} else {
-			pos[i] = s.Pos.ResolveVP(vp, fs, css.RootFontSize, 0) / lineLen
+			pos[i] = s.Pos.ResolveVP(vp, fs, rootFS, 0) / lineLen
 		}
 	}
 	if !has[0] {

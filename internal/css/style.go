@@ -28,7 +28,10 @@ type Style struct {
 	// vp is the viewport this style's document was computed against;
 	// the cascade-internal resolutions (font-size, line-height) use
 	// it. The zero value means DefaultViewport.
-	vp      Viewport
+	vp Viewport
+	// rootFS is the computed font-size (pt) of the document root element,
+	// the base of rem units. Zero means not yet known (RootFontSize).
+	rootFS  float64
 	Display string
 	// Position is "static", "relative", "absolute", "fixed" or
 	// "sticky". Inset holds the top/right/bottom/left offsets indexed
@@ -302,6 +305,7 @@ func (s *Style) resetBoxes() {
 func inheritFrom(p *Style) *Style {
 	s := defaultStyle()
 	s.FontSize = p.FontSize
+	s.rootFS = p.rootFS
 	s.FontWeight = p.FontWeight
 	s.FontStyle = p.FontStyle
 	s.FontFamily = p.FontFamily
@@ -906,7 +910,7 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 				return
 			}
 		}
-		s.FontSize = Length{Value: l.ResolveVP(s.viewport(), parentFontSize, RootFontSize, parentFontSize), Unit: UnitPT}
+		s.FontSize = Length{Value: l.ResolveVP(s.viewport(), parentFontSize, s.RemBase(), parentFontSize), Unit: UnitPT}
 	case "font":
 		s.applyFont(val, parentFontSize)
 	case "font-weight":
@@ -1707,6 +1711,24 @@ func (s *Style) viewport() Viewport {
 	return s.vp
 }
 
+// RemBase returns the font size in points that rem units resolve against:
+// the computed font-size of the document root element.
+func (s *Style) RemBase() float64 {
+	if s.rootFS > 0 {
+		return s.rootFS
+	}
+	return RootFontSize
+}
+
+// lhRemBase is the rem base for line-height. The root element itself has
+// no rootFS yet, and its own computed font-size is the base.
+func (s *Style) lhRemBase() float64 {
+	if s.rootFS > 0 {
+		return s.rootFS
+	}
+	return s.FontSize.Value
+}
+
 func (s *Style) finish() {
 	s.NamedGrid = nil
 	if s.gridAreas != nil && (len(s.gridTracks) == 0 || len(s.gridTracks) == len(s.gridAreas.Columns)) {
@@ -1720,7 +1742,7 @@ func (s *Style) finish() {
 	}
 	if s.lhLen != nil {
 		fs := s.FontSize.Value
-		s.LineHeightPt = s.lhLen.ResolveVP(s.viewport(), fs, RootFontSize, fs)
+		s.LineHeightPt = s.lhLen.ResolveVP(s.viewport(), fs, s.lhRemBase(), fs)
 		s.LineHeight = 0
 		s.lhLen = nil
 	}
