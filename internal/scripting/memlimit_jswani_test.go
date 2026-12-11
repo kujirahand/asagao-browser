@@ -34,6 +34,76 @@ func retainJS(n int, name string) string {
 		console.log(%q);`, n, name)
 }
 
+// TestInitialScriptMemoryHighBaseline reproduces Issue #779: a process
+// whose heap already sits above memLimit (but below the ceiling) must
+// not have its first script interrupted and the rest of the page
+// skipped. The heap is reported as a constant 100MiB, above memLimit
+// (32MiB) and below the 128MiB ceiling, so the job's threshold is the
+// ceiling and the script's own growth is nil.
+//
+// The opposite case, a script that itself retains more than its budget,
+// is covered by TestRunMicrotaskMemoryLimitStops: the real heap stays
+// above the start heap plus memLimit after GC, so
+// memoryLimitStopsLoad skips the remaining scripts.
+func TestInitialScriptMemoryHighBaseline(t *testing.T) {
+	ts := newMemTestSession(t, 32<<20)
+	ts.heapAlloc = func() uint64 { return 100 << 20 }
+	ts.run([]Script{
+		{Name: "first", Source: `
+			const t = Date.now(); while (Date.now() - t < 150) {}
+			console.log("first");`},
+		{Name: "second", Source: `console.log("second");`},
+	})
+	ts.waitJob(t)
+	out := ts.logs.String()
+	if strings.Contains(out, "memory limit exceeded") {
+		t.Errorf("an initial script was interrupted by a high baseline heap: %s", out)
+	}
+	if !strings.Contains(out, "second") {
+		t.Errorf("later script did not run: %s", out)
+	}
+}
+
+// TestInitialScriptMemoryInterruptRecoversAndContinues checks the
+// other half of Issue #779: a script whose heap reading spikes past
+// its threshold during execution (so the watchdog interrupts it), but
+// whose pressure is gone after a collection, must not take the rest
+// of the page down with it. The heap is scripted by read count: the
+// baseline reads report 100MiB, the watchdog's first sample and its
+// post-GC re-read report 140MiB (past the 132MiB threshold), and
+// every later read is back at the 100MiB baseline.
+func TestInitialScriptMemoryInterruptRecoversAndContinues(t *testing.T) {
+	ts := newMemTestSession(t, 32<<20)
+	var reads atomic.Uint64
+	ts.heapAlloc = func() uint64 {
+		n := reads.Add(1)
+		if n == 3 || n == 4 {
+			return 140 << 20
+		}
+		return 100 << 20
+	}
+	ts.run([]Script{
+		{Name: "spike", Source: `
+			const t = Date.now(); while (Date.now() - t < 200) {}
+			console.log("spike-done");`},
+		{Name: "second", Source: `console.log("second");`},
+	})
+	ts.waitJob(t)
+	out := ts.logs.String()
+	if !strings.Contains(out, "memory limit exceeded") {
+		t.Errorf("the spiking script was not interrupted: %s", out)
+	}
+	if !strings.Contains(out, "(script stopped; continuing page load)") {
+		t.Errorf("load did not continue after the interrupt: %s", out)
+	}
+	if strings.Contains(out, "(remaining scripts skipped)") {
+		t.Errorf("remaining scripts were skipped after a recovered spike: %s", out)
+	}
+	if !strings.Contains(out, "second") {
+		t.Errorf("later script did not run: %s", out)
+	}
+}
+
 func TestCallbackJobMemoryDeltaAllowsHighBaseline(t *testing.T) {
 	ts := newMemTestSession(t, 40<<20)
 	ts.run([]Script{{Name: "inline", Source: fmt.Sprintf(`

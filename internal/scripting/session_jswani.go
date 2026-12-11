@@ -93,6 +93,10 @@ type jswaniSession struct {
 	// human must not eat the script's execution budget.
 	guardMu        sync.Mutex
 	curGuard       *guardState
+	// guardBaseline is the heap size guardDelta measured when the most
+	// recent job started; memoryLimitStopsLoad judges an interrupted
+	// script against it. Only touched on the loop goroutine.
+	guardBaseline uint64
 	pendingNav     *pendingNavigation
 	onSameDoc      func(SameDocNavigation)
 	pendingSameDoc []SameDocNavigation
@@ -990,12 +994,20 @@ func (s *jswaniSession) drainMicrotasks() (interrupt *jswani.InterruptedError) {
 // watchdog: the watchdog samples the process heap, which includes
 // unreachable allocations left by the interrupted script, so the
 // heap is re-measured after a collection. It logs the outcome and
-// reports whether the page load must stop: later scripts run only
-// when the heap fell back below the limit, because the pressure is
-// process-wide and would otherwise interrupt every later script.
+// reports whether the page load must stop: later scripts are skipped
+// only when the heap stays at the absolute ceiling, or above the
+// script's start heap plus memLimit, i.e. the script itself keeps more
+// than its budget alive. A process whose baseline heap is merely high
+// (font caches, other tabs) must not lose the rest of the page
+// (Issue #779). A runaway script is still caught by this check.
 func (s *jswaniSession) memoryLimitStopsLoad(name string, interrupted *jswani.InterruptedError) bool {
 	runtime.GC()
-	if s.heapAlloc() < s.memLimit {
+	if s.memLimit == 0 {
+		s.log("error", fmt.Sprintf("%s: %v (script stopped; continuing page load)", name, interrupted))
+		return false
+	}
+	heap := s.heapAlloc()
+	if heap < s.memLimit*memCeilingFactor && heap <= s.guardBaseline+s.memLimit {
 		s.log("error", fmt.Sprintf("%s: %v (script stopped; continuing page load)", name, interrupted))
 		return false
 	}
@@ -1003,18 +1015,10 @@ func (s *jswaniSession) memoryLimitStopsLoad(name string, interrupted *jswani.In
 	return true
 }
 
-// runGuarded runs fn under the absolute memory policy (the process
-// heap must stay below memLimit) and returns how long the guard spent
-// paused (a modal dialog waiting for the user), so callers that keep
-// their own deadline across several guarded runs can extend it. It is
-// used for the initial scripts, where memoryLimitStopsLoad decides
-// whether the load goes on.
-func (s *jswaniSession) runGuarded(limit time.Duration, fn func()) time.Duration {
-	return s.runWithGuard(s.guard(limit), fn)
-}
-
-// runGuardedDelta is runGuarded under the per-job growth policy of
-// guardDelta, used for callback jobs.
+// runGuardedDelta runs fn under the per-job growth policy of
+// guardDelta and returns how long the guard spent paused (a modal
+// dialog waiting for the user), so callers that keep their own
+// deadline across several guarded runs can extend it.
 func (s *jswaniSession) runGuardedDelta(limit time.Duration, fn func()) time.Duration {
 	return s.runWithGuard(s.guardDelta(limit), fn)
 }
@@ -1196,12 +1200,6 @@ func (g *guardState) stop() {
 	g.mu.Unlock()
 }
 
-// guard arms the time limit and an absolute memory watchdog for one
-// job: the job is interrupted once the process heap exceeds memLimit.
-func (s *jswaniSession) guard(limit time.Duration) *guardState {
-	return s.newGuard(limit, s.memLimit)
-}
-
 // guardDelta arms the time limit and a growth-based memory watchdog
 // (Issue #496). The threshold is the heap at the start of the job plus
 // memLimit, so a page whose live heap legitimately sits above memLimit
@@ -1240,6 +1238,7 @@ func (s *jswaniSession) guardDelta(limit time.Duration) *guardState {
 			heap = s.heapAlloc()
 		}
 		threshold = min(heap+s.memLimit, ceiling)
+		s.guardBaseline = heap
 	}
 	g := s.newGuard(limit, threshold)
 	if heap >= s.memLimit*memCeilingFactor && s.memLimit > 0 {
@@ -1517,12 +1516,12 @@ func (s *jswaniSession) runContext(ctx context.Context, scripts []Script) {
 		// exceeds it is stopped and the remaining scripts still run:
 		// compile time can dominate a large bundle, and one slow
 		// script must not blank the whole page. Initial scripts use
-		// the absolute memory policy (the process heap against
-		// memLimit); callback jobs use a per-job growth policy
-		// instead (runGuardedDelta, Issue #496). The memory limit is
-		// the exception: when the heap stays over the limit after GC,
-		// later scripts are skipped because the pressure is
-		// process-wide.
+		// the same per-job growth memory policy as callback jobs
+		// (runGuardedDelta, Issues #496 and #779), so a high
+		// process-wide baseline does not interrupt the first
+		// script. The memory limit is the exception: when the heap
+		// stays over the ceiling, or over the script's start heap
+		// plus memLimit, after GC, later scripts are skipped.
 		jobBudget := func() (time.Duration, bool) {
 			if ctx.Err() != nil {
 				return 0, false
@@ -1547,7 +1546,7 @@ func (s *jswaniSession) runContext(ctx context.Context, scripts []Script) {
 			}
 			var interrupted *jswani.InterruptedError
 			var microInterrupt *jswani.InterruptedError
-			s.runGuarded(limit, func() {
+			s.runGuardedDelta(limit, func() {
 				if !sc.module && sc.ref > 0 && sc.ref <= len(s.scriptNodes) {
 					s.curScript = s.scriptNodes[sc.ref-1]
 				}
@@ -1597,7 +1596,7 @@ func (s *jswaniSession) runContext(ctx context.Context, scripts []Script) {
 		if !ok {
 			return
 		}
-		s.runGuarded(limit, func() {
+		s.runGuardedDelta(limit, func() {
 			// The document is parsed and its scripts have run: fire
 			// DOMContentLoaded at the document. The window load
 			// event additionally waits for any dynamically inserted
