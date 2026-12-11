@@ -633,6 +633,43 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 			x: boxLeft, y: boxTop, w: boxW, h: boxH,
 			fs: fs, base: control.base, color: p.st.Color})
 	}
+	// A positioned replaced element that draws a picture (<img>,
+	// <canvas>, <svg>) has no children for blockWH to flow, so its
+	// own image prim is never created there (Issue #763: the
+	// aspect-ratio thumbnail box on news.mynavi.jp). Emit it from
+	// the box blockWH just laid out.
+	if p.n.Tag == "img" || p.n.Tag == "canvas" || p.n.Tag == "svg" {
+		l.emitAbsoluteImage(p, boxLeft, boxTop, contentW, ret, bm, heightOverride, ctx.w)
+	}
+}
+
+// emitAbsoluteImage draws the picture of a positioned <img>, <canvas>
+// or <svg> from the box layoutAbsolute just computed. The picture
+// fills the content box; when the box height is auto with no
+// constraint (a width-only image) it falls back to the intrinsic
+// ratio, as a browser does. An image that cannot be loaded draws
+// nothing, like its in-flow counterpart.
+func (l *layouter) emitAbsoluteImage(p posPending, boxLeft, boxTop, contentW, ret float64, bm boxm, heightOverride *float64, cbW float64) {
+	box := l.nodeImageBox(p.st, p.n, p.n.Attr["src"], cbW)
+	if box == nil {
+		return
+	}
+	boxH := ret - boxTop - bm.m[css.Bottom]
+	w, h := contentW, boxH-bm.vExtra()
+	if h <= 0 {
+		// A height imposed by the offsets or given explicitly stays
+		// empty; only an unconstrained auto height falls back to the
+		// ratio nodeImageBox already derived (min/max-height applied).
+		if heightOverride != nil || p.st.Height != nil {
+			return
+		}
+		h = box.h
+	}
+	if w <= 0 || h <= 0 {
+		return
+	}
+	box.w, box.h = w, h
+	l.emit(box.primAt(boxLeft+bm.b[css.Left]+bm.p[css.Left], boxTop+bm.b[css.Top]+bm.p[css.Top], p.n))
 }
 
 // shiftPrims moves every primitive emitted since index start by
