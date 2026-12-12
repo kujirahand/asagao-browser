@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"gioui.org/gesture"
+
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/giobackend"
 )
@@ -227,6 +229,31 @@ func TestContextInfoRowsListRecent(t *testing.T) {
 	last := rows[len(rows)-1]
 	if len(last.values) != 2 || last.values[1].text != "error x" {
 		t.Errorf("errors row = %+v", last)
+	}
+}
+
+func TestContextInfoRowsValuesAreCopyable(t *testing.T) {
+	// Every value in the info panel must carry its own click handler,
+	// so clicking it can copy it (Issue #784 follow-up). Handlers must
+	// be distinct objects: sharing one would copy the wrong value.
+	info := contextInfo{Title: "T", URL: "https://example.com/", Selector: "html > a", Tag: "a", Link: "https://l/"}
+	seen := map[*gesture.Click]string{}
+	n := 0
+	for _, r := range info.rows() {
+		for _, v := range r.values {
+			if v.click == nil {
+				t.Errorf("row %s value %q has no click handler", r.label, v.text)
+				continue
+			}
+			if prev, dup := seen[v.click]; dup {
+				t.Errorf("values %q and %q share one click handler", prev, v.text)
+			}
+			seen[v.click] = v.text
+			n++
+		}
+	}
+	if n == 0 {
+		t.Fatal("no values in rows")
 	}
 }
 

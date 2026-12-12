@@ -84,6 +84,11 @@ type contextMenuState struct {
 	blocker  *gesture.Click
 	closeBtn *gesture.Click
 	data     contextInfo
+	// infoRows is built once when the info panel opens, so the
+	// per-value click handlers keep their identity across frames
+	// (rebuilding them per frame would drop clicks, cf. Issue #727).
+	infoRows   []infoRow
+	lastCopied string // the value most recently copied from the panel
 }
 
 // contextInfo is what the info panel shows.
@@ -252,9 +257,16 @@ func buildContextInfo(page loadedPage, node *dom.Node, linkURL string) contextIn
 }
 
 // infoLine is one value of an info row, shown on up to lines lines.
+// Clicking a value copies it to the clipboard, so every line carries
+// its own click handler.
 type infoLine struct {
 	text  string
 	lines int
+	click *gesture.Click
+}
+
+func newInfoLine(text string, lines int) infoLine {
+	return infoLine{text: text, lines: lines, click: new(gesture.Click)}
 }
 
 // infoRow is a labelled group of values in the info panel.
@@ -269,23 +281,23 @@ func (ci contextInfo) rows() []infoRow {
 	add := func(label string, values ...infoLine) {
 		rows = append(rows, infoRow{label: label, values: values})
 	}
-	add(uiText.InfoPageTitle, infoLine{ci.Title, 2})
-	add(uiText.InfoURL, infoLine{ci.URL, 2})
+	add(uiText.InfoPageTitle, newInfoLine(ci.Title, 2))
+	add(uiText.InfoURL, newInfoLine(ci.URL, 2))
 	if ci.Tag != "" {
-		add(uiText.InfoElement, infoLine{"<" + ci.Tag + ">", 1})
+		add(uiText.InfoElement, newInfoLine("<"+ci.Tag+">", 1))
 	}
 	if ci.Selector != "" {
-		add(uiText.InfoSelector, infoLine{ci.Selector, 3})
+		add(uiText.InfoSelector, newInfoLine(ci.Selector, 3))
 	}
 	if ci.Link != "" {
-		add(uiText.InfoLink, infoLine{ci.Link, 2})
+		add(uiText.InfoLink, newInfoLine(ci.Link, 2))
 	}
 	if ci.Errors == 0 && ci.Warnings == 0 {
-		add(uiText.InfoErrors, infoLine{uiText.InfoNone, 1})
+		add(uiText.InfoErrors, newInfoLine(uiText.InfoNone, 1))
 	} else {
-		values := []infoLine{{fmt.Sprintf(uiText.ConsoleCounts, ci.Errors, ci.Warnings), 1}}
+		values := []infoLine{newInfoLine(fmt.Sprintf(uiText.ConsoleCounts, ci.Errors, ci.Warnings), 1)}
 		for _, r := range ci.Recent {
-			values = append(values, infoLine{r, 2})
+			values = append(values, newInfoLine(r, 2))
 		}
 		add(uiText.InfoErrors, values...)
 	}
@@ -402,6 +414,25 @@ func (st *browserState) pollContextMenu(gtx layout.Context) (contextAction, bool
 	c := &st.ctxMenu
 	switch {
 	case c.info:
+		// A click on a value copies it; the panel stays open so
+		// several values can be copied one after another.
+		for _, r := range c.infoRows {
+			for _, v := range r.values {
+				if v.click == nil {
+					continue
+				}
+				for {
+					ev, ok := v.click.Update(gtx.Source)
+					if !ok {
+						break
+					}
+					if ev.Kind == gesture.KindClick {
+						c.lastCopied = v.text
+						return contextAction{kind: ctxCopy, text: v.text}, true
+					}
+				}
+			}
+		}
 		closed := false
 		for _, g := range []*gesture.Click{c.closeBtn, c.dismiss} {
 			for g != nil {
@@ -442,6 +473,8 @@ func (st *browserState) pollContextMenu(gtx layout.Context) (contextAction, bool
 					c.open, c.info = false, true
 					c.items = nil
 					c.dismiss, c.blocker, c.closeBtn = new(gesture.Click), new(gesture.Click), new(gesture.Click)
+					c.infoRows = c.data.rows()
+					c.lastCopied = ""
 					return contextAction{}, false
 				}
 				st.closeContextMenu()
@@ -530,7 +563,10 @@ func (st *browserState) layoutContextInfo(gtx layout.Context, sh *text.Shaper) {
 	titleH := gtx.Dp(unit.Dp(26))
 	btnH := gtx.Dp(unit.Dp(32))
 	btnW := gtx.Dp(unit.Dp(96))
-	rows := c.data.rows()
+	rows := c.infoRows
+	if rows == nil {
+		rows = c.data.rows()
+	}
 	h := pad + titleH + gap
 	for _, r := range rows {
 		h += labelH
@@ -539,6 +575,7 @@ func (st *browserState) layoutContextInfo(gtx layout.Context, sh *text.Shaper) {
 		}
 		h += gap
 	}
+	h += lineH + gap // the copy hint / copied notice line
 	h += btnH + pad
 	h = max(min(h, win.Y-2*margin), 1)
 	at := placeInfoPanel(c.x, c.y, w, h, win)
@@ -568,11 +605,28 @@ func (st *browserState) layoutContextInfo(gtx layout.Context, sh *text.Shaper) {
 		label(body.Min.X, y, body.Dx(), labelH, 1, r.label, 11, font.Medium, ctxLabelCol)
 		y += labelH
 		for _, v := range r.values {
-			label(body.Min.X, y, body.Dx(), v.lines*lineH, v.lines, v.text, 13, font.Normal, ctxTextCol)
-			y += v.lines * lineH
+			vh := v.lines * lineH
+			if v.click != nil {
+				rect := image.Rect(body.Min.X, y, body.Max.X, y+vh)
+				if v.click.Hovered() {
+					paint.FillShape(gtx.Ops, ctxHoverBG, clip.Rect(rect).Op())
+				}
+				rc := clip.Rect(rect).Push(gtx.Ops)
+				v.click.Add(gtx.Ops)
+				rc.Pop()
+			}
+			label(body.Min.X, y, body.Dx(), vh, v.lines, v.text, 13, font.Normal, ctxTextCol)
+			y += vh
 		}
 		y += gap
 	}
+	// Footer: the copy hint, replaced by a notice once a value has
+	// been copied from this panel.
+	foot, footCol := uiText.InfoCopyHint, ctxLabelCol
+	if c.lastCopied != "" {
+		foot, footCol = "✓ "+uiText.Copied, ctxTextCol
+	}
+	label(body.Min.X, y, body.Dx(), lineH, 1, foot, 11, font.Normal, footCol)
 	clipBody.Pop()
 	btn := image.Rect(panel.Max.X-pad-btnW, panel.Max.Y-pad-btnH, panel.Max.X-pad, panel.Max.Y-pad)
 	layoutDialogButton(gtx, sh, btn, uiText.Close, c.closeBtn, true)
