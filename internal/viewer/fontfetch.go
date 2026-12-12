@@ -22,6 +22,8 @@ type fallbackFontDeps struct {
 	should func(id string, pkg fontdefaults.Package) bool
 	fetch  func(ctx context.Context, id string, pkg fontdefaults.Package) error
 	logf   func(format string, args ...any)
+	// notify reports the progress for the UI notice. It may be nil.
+	notify func(state fontNoticeState)
 }
 
 // runFallbackFontFetch performs the trigger decision once and, when every
@@ -44,13 +46,22 @@ func runFallbackFontFetch(ctx context.Context, deps fallbackFontDeps) {
 	if !deps.should(id, pkg) {
 		return
 	}
+	notify := func(state fontNoticeState) {
+		if deps.notify != nil {
+			deps.notify(state)
+		}
+	}
+	notify(fontNoticeDownloading)
 	err := deps.fetch(ctx, id, pkg)
 	switch {
 	case err == nil:
+		notify(fontNoticeDownloaded)
 		deps.logf("font configuration: downloaded the fallback font %q; it applies after restarting the browser", id)
 	case errors.Is(err, fontfetch.ErrLocked):
+		notify(fontNoticeNone)
 		deps.logf("font configuration: skipped downloading the fallback font %q: another download is in progress", id)
 	default:
+		notify(fontNoticeFailed)
 		deps.logf("font configuration: could not download the fallback font %q: %v", id, err)
 	}
 }
@@ -79,6 +90,12 @@ func startFallbackFontFetch(table *fontdefaults.Table, lang, mode string) {
 		fetch: fetcher.Fetch,
 		logf: func(format string, args ...any) {
 			fmt.Fprintf(os.Stderr, format+"\n", args...)
+		},
+		notify: func(state fontNoticeState) {
+			setFontNotice(state)
+			if winRef != nil {
+				winRef.Invalidate()
+			}
 		},
 	}
 	go func() {

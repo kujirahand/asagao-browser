@@ -1714,6 +1714,12 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 				barPx = gtx.Dp(unit.Dp(chromeHeight))
 				padPx = gtx.Dp(unit.Dp(windowPadding))
 			}
+			// フォントダウンロード通知バー (Issue #796) はツールバーの
+			// 下に自分の帯を確保し、ページ領域をその分下げる。メニューや
+			// ダイアログはこの帯の上から描かれる。
+			noticeTop := barPx
+			noticeH := fontNoticeBarHeight(gtx)
+			barPx += noticeH
 			winW := fullSize.X - 2*padPx
 			viewH := fullSize.Y - barPx - padPx
 			// ウィンドウの大きさでページを組み直す (Issue #347)。
@@ -1729,6 +1735,7 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 				// 失敗した）。タブバーとツールバーは操作でき、ページ領域
 				// には状態だけを表示する (Issue #399)。
 				layoutTabStatus(gtx, shaper, st, image.Rect(padPx, barPx+padPx, fullSize.X-padPx, fullSize.Y-padPx))
+				layoutFontNoticeAt(gtx, shaper, fullSize.X, noticeTop, noticeH)
 				if !kiosk {
 					st.toolbar.layoutMenu(gtx, shaper)
 				}
@@ -1804,6 +1811,7 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 			st.layoutContextMenu(gtx, shaper)
 			st.layoutContextInfo(gtx, shaper)
 			st.clipboard.layout(gtx, fullSize, shaper, st.page.clipboardOrigin())
+			layoutFontNoticeAt(gtx, shaper, fullSize.X, noticeTop, noticeH)
 			st.layoutDialog(gtx, shaper)
 			e.Frame(gtx.Ops)
 		}
