@@ -78,6 +78,11 @@ type docBinding struct {
 	// can fire load / error. Links in detached subtrees are not called
 	// until the subtree is connected.
 	linkHook func(n *dom.Node)
+	// frameConnected, when set by the session, reports whether n is
+	// connected to the root of an iframe's own document rather than the
+	// main document's root, so scripts and links inserted into a frame
+	// document fire the hooks too (frames_jswani.go).
+	frameConnected func(n *dom.Node) bool
 	// onMutate, when set by the session, is called for every DOM
 	// mutation the binding performs (childList, attributes and
 	// characterData), so MutationObserver records can be queued
@@ -283,7 +288,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		if emit {
 			b.childListMutating(n, []*dom.Node{c}, nil, prevSib, nextSib)
 		}
-		if (b.scriptHook != nil || b.linkHook != nil) && connectedTo(n, b.root) {
+		if (b.scriptHook != nil || b.linkHook != nil) && (connectedTo(n, b.root) || (b.frameConnected != nil && b.frameConnected(n))) {
 			// Collect the subtree's scripts first, in document
 			// order: a running inline script may mutate the
 			// subtree being inserted.

@@ -133,8 +133,9 @@ func setInnerHTMLIn(b *docBinding, n *dom.Node, ctx, s string) {
 	// The whole replacement is one childList record: the old
 	// children removed, the parsed children added (Issue #391).
 	b.childListMutating(n, append([]*dom.Node(nil), n.Children...), oldChildren, nil, nil)
-	connected := connectedTo(n, b.root)
-	if b.document != nil && connected {
+	connectedMain := connectedTo(n, b.root)
+	connectedAny := connectedMain || (b.frameConnected != nil && b.frameConnected(n))
+	if b.document != nil && connectedMain {
 		// Styles take effect only in a connected tree: a
 		// detached element's <style> must not change the
 		// document (it registers later, if the element is
@@ -148,7 +149,7 @@ func setInnerHTMLIn(b *docBinding, n *dom.Node, ctx, s string) {
 			b.document.Sheets = append(b.document.Sheets, dom.SheetRef{Text: t})
 		}
 	}
-	if (b.scriptHook != nil || b.linkHook != nil) && connected {
+	if (b.scriptHook != nil || b.linkHook != nil) && connectedAny {
 		// Collect first, in document order: a running inline
 		// script may mutate the subtree being inserted.
 		var scripts, links []*dom.Node

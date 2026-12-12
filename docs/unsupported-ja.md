@@ -204,7 +204,7 @@ JavaScript は `-tags asagao_js` ビルド時に `jswani` 上で動作します�
 |---|---|
 | `queueMicrotask` | セッション内部のキューで実装し、各ジョブと初期スクリプトの終わりに排出する。ブラウザと違い、ネイティブ `Promise` の反応とは投入順に交互実行されず、スクリプトが投入した Promise 反応が先に（jswani 内で）走り、その後キューのマイクロタスクが走る。マイクロタスクが投入した Promise 反応は、そのマイクロタスクの復帰時に次のマイクロタスクより先に走る（各キュー内は FIFO）。キューが `Promise` を土台にしないのは意図的で、ページが species constructor を polyfill に差し替えられるため（Issue #365）。 |
 | `BroadcastChannel` | コンテキスト間メッセージングは未実装。 |
-| ウィンドウ操作関数 | `open()`, `close()`, `print()`, `scrollTo()`, `scrollBy()`, `focus()`, `blur()` は未実装。（`window.postMessage()` は制限つきで実装済み: 同じウィンドウ宛てにのみ配送し、メッセージは構造化複製せず参照のまま渡し（MessageChannel と同じ）、iframe の `contentWindow` には未対応。）（`alert()`, `confirm()`, `prompt()` は実装済み: ブラウザ窓ではモーダルダイアログを表示し、ヘッドレスなホストでは `alert()` はログのみ、`confirm()` は `false`、`prompt()` は `null` を返す。） |
+| ウィンドウ操作関数 | `open()`, `close()`, `print()`, `scrollTo()`, `scrollBy()`, `focus()`, `blur()` は未実装。（`window.postMessage()` は制限つきで実装済み: 同じウィンドウ宛てにのみ配送し、メッセージは構造化複製せず参照のまま渡し（MessageChannel と同じ）、iframe の `contentWindow` への投稿には未対応。）（iframe の `contentWindow` と `contentDocument` は `about:blank` と `srcdoc` の iframe に対応: 子の Window / Document オブジェクトを返し、その文書へ script を差し込んで実行できる。制限: `src` で読み込む外部文書は未対応（空の文書になる）、フレームのスクリプトは別レルムではなく主レルム内で動き、`window`・`document`・`self`・`parent`・`top`・`frameElement`・`location`・`navigator`・`console` だけをフレーム側のオブジェクトに差し替える。）（`alert()`, `confirm()`, `prompt()` は実装済み: ブラウザ窓ではモーダルダイアログを表示し、ヘッドレスなホストでは `alert()` はログのみ、`confirm()` は `false`、`prompt()` は `null` を返す。） |
 
 ### ストレージ・キャッシュ
 

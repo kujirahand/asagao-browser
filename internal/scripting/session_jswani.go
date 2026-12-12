@@ -254,6 +254,11 @@ type jswaniSession struct {
 
 	// modules is the ES module loader (module_loader_jswani.go).
 	modules *moduleLoader
+
+	// frames holds the iframe states by element, frameRoots by the root of
+	// the frame's own document tree (frames_jswani.go). Loop-owned.
+	frames     map[*dom.Node]*frameState
+	frameRoots map[*dom.Node]*frameState
 }
 
 type queuedTask struct {
@@ -324,6 +329,8 @@ func startSession(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, 
 		viewW:       1024,
 		viewH:       768,
 		clicking:    map[*dom.Node]bool{},
+		frames:      map[*dom.Node]*frameState{},
+		frameRoots:  map[*dom.Node]*frameState{},
 	}
 	s.install()
 	go s.loop()
@@ -453,6 +460,7 @@ func (s *jswaniSession) install() {
 	s.installActiveElement()
 	s.b.scriptHook = s.onScriptInserted
 	s.b.linkHook = s.onLinkInserted
+	s.b.frameConnected = func(n *dom.Node) bool { return s.ownerFrame(n) != nil }
 	s.b.onMutate = s.recordMutation
 	s.b.readyState = func() string { return s.readyState }
 	s.b.onFormStateChange = func() {
@@ -581,6 +589,7 @@ func (s *jswaniSession) install() {
 	s.installModules()
 	s.installLocaleOverrides()
 	s.installIntl()
+	s.installFrames()
 
 	vm.Set("setTimeout", func(call jswani.FunctionCall) jswani.Value {
 		fn, ok := jswani.AssertFunction(call.Argument(0))

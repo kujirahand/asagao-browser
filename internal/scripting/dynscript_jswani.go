@@ -30,6 +30,9 @@ const maxDynamicScriptDepth = 32
 // runs at most once: the parser's scripts are pre-marked at install,
 // and every inserted node is marked here before it runs.
 func (s *jswaniSession) onScriptInserted(n *dom.Node) {
+	// A script in an iframe's own document runs with that frame's
+	// window / document (runInFrame); fr is nil for the main document.
+	fr := s.ownerFrame(n)
 	if s.started[n] {
 		return
 	}
@@ -50,7 +53,12 @@ func (s *jswaniSession) onScriptInserted(n *dom.Node) {
 		s.scriptDepth++
 		prev := s.curScript
 		s.curScript = n
-		_, err := s.vm.RunScript("dynamic-inline", code)
+		var err error
+		if fr != nil {
+			err = s.runInFrame(fr, "dynamic-inline-frame", code)
+		} else {
+			_, err = s.vm.RunScript("dynamic-inline", code)
+		}
 		s.curScript = prev
 		s.scriptDepth--
 		s.logScriptError("dynamic-inline", err)
@@ -128,7 +136,12 @@ func (s *jswaniSession) onScriptInserted(n *dom.Node) {
 				// code runs (Turbopack chunks self-register with it).
 				prev := s.curScript
 				s.curScript = n
-				_, rerr := s.vm.RunScript(url, string(body))
+				var rerr error
+				if fr != nil {
+					rerr = s.runInFrame(fr, url, string(body))
+				} else {
+					_, rerr = s.vm.RunScript(url, string(body))
+				}
 				s.curScript = prev
 				s.logScriptError(url, rerr)
 				// The fetch succeeded, so load fires even when the
