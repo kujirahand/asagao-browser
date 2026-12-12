@@ -44,6 +44,7 @@ type uiStrings struct {
 	Copy, OpenInNewTab, ShowInfo                                    string
 	InfoTitle, InfoPageTitle, InfoURL, InfoElement, InfoSelector    string
 	InfoLink, InfoErrors, InfoNone                                  string
+	InfoCopyHint, Copied                                            string
 }
 
 var uiStringsJA = uiStrings{
@@ -65,6 +66,7 @@ var uiStringsJA = uiStrings{
 	Copy: "コピー", OpenInNewTab: "新しいタブで開く", ShowInfo: "情報を表示",
 	InfoTitle: "情報", InfoPageTitle: "タイトル", InfoURL: "URL", InfoElement: "要素", InfoSelector: "CSSセレクタ",
 	InfoLink: "リンク", InfoErrors: "エラー", InfoNone: "なし",
+	InfoCopyHint: "項目をクリックするとコピーできます", Copied: "コピーしました",
 }
 
 var uiStringsEN = uiStrings{
@@ -86,6 +88,7 @@ var uiStringsEN = uiStrings{
 	Copy: "Copy", OpenInNewTab: "Open in New Tab", ShowInfo: "Show Info",
 	InfoTitle: "Info", InfoPageTitle: "Title", InfoURL: "URL", InfoElement: "Element", InfoSelector: "CSS Selector",
 	InfoLink: "Link", InfoErrors: "Errors", InfoNone: "None",
+	InfoCopyHint: "Click an item to copy it", Copied: "Copied",
 }
 
 // uiText is the UI text for this run, chosen once at startup.

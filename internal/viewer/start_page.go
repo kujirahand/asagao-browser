@@ -79,7 +79,7 @@ func startPageText() startPageStrings {
 		return startPageStrings{
 			lang:  "ja",
 			title: "スタート",
-			welcome: "朝顔ブラウザへようこそ。上のアドレスバーに URL やファイル名を入力すると、" +
+			welcome: "アサガオブラザへようこそ！上のアドレスバーに URL やファイル名を入力すると、" +
 				"ページを開けます。",
 			hint: "よく使うページは、開いたあとアドレスバーの ☆ でブックマークに追加できます。",
 
