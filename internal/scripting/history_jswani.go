@@ -36,7 +36,7 @@ func cloneURL(u *url.URL) *url.URL {
 // structured clone algorithm rejects (functions, cyclic objects, ...),
 // which the caller turns into a DataCloneError.
 func cloneHistoryStateValue(v jswani.Value) (any, bool) {
-	if v == nil || jswani.IsUndefined(v) || jswani.IsNull(v) {
+	if v.IsZero() || jswani.IsUndefined(v) || jswani.IsNull(v) {
 		return nil, true
 	}
 	if _, isFn := jswani.AssertFunction(v); isFn {
@@ -141,7 +141,7 @@ func (s *jswaniSession) installHistory() {
 
 	_ = hist.DefineAccessorProperty("length",
 		vm.ToValue(func() int { return len(entries) }),
-		nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	_ = hist.DefineAccessorProperty("state",
 		vm.ToValue(func() jswani.Value {
 			st := entries[index].state
@@ -150,7 +150,7 @@ func (s *jswaniSession) installHistory() {
 			}
 			return vm.ToValue(cloneIDBValue(st))
 		}),
-		nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	_ = hist.DefineAccessorProperty("scrollRestoration",
 		vm.ToValue(func() string { return scrollRestoration }),
 		vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
@@ -305,7 +305,7 @@ func (s *jswaniSession) fireWindowEvent(typ string, props map[string]jswani.Valu
 	_ = ev.Set("preventDefault", func() { prevented = true })
 	_ = ev.DefineAccessorProperty("defaultPrevented",
 		vm.ToValue(func() bool { return prevented }),
-		nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	_ = ev.Set("stopPropagation", func() {})
 	for k, v := range props {
 		_ = ev.Set(k, v)
@@ -317,14 +317,14 @@ func (s *jswaniSession) fireWindowEvent(typ string, props map[string]jswani.Valu
 		}
 	}
 	for _, l := range ls {
-		if s.call(typ+" listener", l.fn, vm.GlobalObject(), ev) {
+		if s.call(typ+" listener", l.fn, vm.GlobalObject().Val(), ev.Val()) {
 			return
 		}
 	}
 	// Also check window.on<typ> handler property if set.
-	if onProp := vm.GlobalObject().Get("on" + typ); onProp != nil && !jswani.IsUndefined(onProp) && !jswani.IsNull(onProp) {
+	if onProp := vm.GlobalObject().Get("on" + typ); !onProp.IsZero() && !jswani.IsUndefined(onProp) && !jswani.IsNull(onProp) {
 		if fn, ok := jswani.AssertFunction(onProp); ok {
-			s.call("on"+typ, fn, vm.GlobalObject(), ev)
+			s.call("on"+typ, fn, vm.GlobalObject().Val(), ev.Val())
 		}
 	}
 }

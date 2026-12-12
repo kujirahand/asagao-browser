@@ -21,7 +21,7 @@ func (s *jswaniSession) installLocation() {
 	loc := vm.NewObject()
 	ro := func(name string, get func() string) {
 		loc.DefineAccessorProperty(name, vm.ToValue(get),
-			nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	}
 	ro("protocol", func() string { return parts().Protocol })
 	ro("host", func() string { return parts().Host })
@@ -87,12 +87,12 @@ func (s *jswaniSession) installLocation() {
 		s.requestNavigate(cloneURL(s.curURL), true, true)
 	})
 
-	vm.GlobalObject().DefineAccessorProperty("location", vm.ToValue(func() jswani.Value { return loc }),
+	vm.GlobalObject().DefineAccessorProperty("location", vm.ToValue(func() jswani.Value { return loc.Val() }),
 		vm.ToValue(setter), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
-	s.b.doc.DefineAccessorProperty("location", vm.ToValue(func() jswani.Value { return loc }),
+	s.b.doc.DefineAccessorProperty("location", vm.ToValue(func() jswani.Value { return loc.Val() }),
 		vm.ToValue(setter), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	s.b.doc.DefineAccessorProperty("URL", vm.ToValue(func() string { return parts().Href }),
-		nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	// document.baseURI is the URL relative references resolve against:
 	// the <base href> when there is one, else the document URL.
 	s.b.doc.DefineAccessorProperty("baseURI", vm.ToValue(func() string {
@@ -100,7 +100,7 @@ func (s *jswaniSession) installLocation() {
 			return base.String()
 		}
 		return ""
-	}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	s.b.resolveHref = func(raw string) string {
 		base := s.resolveBaseURL()
 		ref, err := url.Parse(raw)
@@ -112,7 +112,7 @@ func (s *jswaniSession) installLocation() {
 	// document.referrer is the referring document's URL and "" when
 	// there was none; it is never undefined (Issue #372).
 	s.b.doc.DefineAccessorProperty("referrer", vm.ToValue(func() string { return s.referrer }),
-		nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	// document.domain is the host name until a script relaxes it to a
 	// parent domain, and "" for an opaque origin (Issue #582).
 	s.b.doc.DefineAccessorProperty("domain", vm.ToValue(func() string {

@@ -64,7 +64,7 @@ func (s *jswaniSession) installDOMImplementation() {
 			}
 			s.b.setTextContentMutating(t, v)
 		}), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
-		return d
+		return d.Val()
 	})
 	proto.Set("createDocumentType", func(call jswani.FunctionCall) jswani.Value {
 		return s.b.wrap(&dom.Node{Tag: doctypeTag, Text: arg(call, 0), Attr: map[string]string{
@@ -90,16 +90,16 @@ func (s *jswaniSession) installDOMImplementation() {
 		if name == "" {
 			d.Set("documentElement", jswani.Null())
 		}
-		return d
+		return d.Val()
 	})
 
 	impl := vm.NewObject()
 	impl.SetPrototype(proto)
 	// Detached documents made from now on pick the same object up
 	// through the binding hook (see makeDocument).
-	s.b.implementation = func() jswani.Value { return impl }
-	s.b.doc.DefineAccessorProperty("implementation", vm.ToValue(func() jswani.Value { return impl }),
-		nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	s.b.implementation = func() jswani.Value { return impl.Val() }
+	s.b.doc.DefineAccessorProperty("implementation", vm.ToValue(func() jswani.Value { return impl.Val() }),
+		jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 }
 
 // findTag returns the first element named tag under root, or nil.

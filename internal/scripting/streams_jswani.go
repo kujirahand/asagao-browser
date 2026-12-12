@@ -72,8 +72,8 @@ func (s *jswaniSession) installStreams() {
 	blProto.DefineDataPropertySymbol(jswani.SymToStringTag, vm.ToValue("ByteLengthQueuingStrategy"),
 		jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	_ = blProto.Set("size", func(call jswani.FunctionCall) jswani.Value {
-		if o, ok := call.Argument(0).(*jswani.Object); ok {
-			if bl := o.Get("byteLength"); bl != nil && !jswani.IsUndefined(bl) {
+		if o, ok := call.Argument(0).AsObject(); ok {
+			if bl := o.Get("byteLength"); !bl.IsZero() && !jswani.IsUndefined(bl) {
 				return bl
 			}
 		}
@@ -82,8 +82,8 @@ func (s *jswaniSession) installStreams() {
 	blCtor := vm.ToValue(func(call jswani.ConstructorCall) *jswani.Object {
 		hwm := 0.0
 		if len(call.Arguments) > 0 {
-			if o, ok := call.Argument(0).(*jswani.Object); ok {
-				if v := o.Get("highWaterMark"); v != nil && !jswani.IsUndefined(v) {
+			if o, ok := call.Argument(0).AsObject(); ok {
+				if v := o.Get("highWaterMark"); !v.IsZero() && !jswani.IsUndefined(v) {
 					hwm = v.ToFloat()
 				}
 			}
@@ -106,8 +106,8 @@ func (s *jswaniSession) installStreams() {
 	cqCtor := vm.ToValue(func(call jswani.ConstructorCall) *jswani.Object {
 		hwm := 1.0
 		if len(call.Arguments) > 0 {
-			if o, ok := call.Argument(0).(*jswani.Object); ok {
-				if v := o.Get("highWaterMark"); v != nil && !jswani.IsUndefined(v) {
+			if o, ok := call.Argument(0).AsObject(); ok {
+				if v := o.Get("highWaterMark"); !v.IsZero() && !jswani.IsUndefined(v) {
 					hwm = v.ToFloat()
 				}
 			}
@@ -133,8 +133,8 @@ func (s *jswaniSession) installStreams() {
 		}
 		hwm := 1.0
 		if len(call.Arguments) > 1 {
-			if o, ok := call.Argument(1).(*jswani.Object); ok {
-				if v := o.Get("highWaterMark"); v != nil && !jswani.IsUndefined(v) {
+			if o, ok := call.Argument(1).AsObject(); ok {
+				if v := o.Get("highWaterMark"); !v.IsZero() && !jswani.IsUndefined(v) {
 					hwm = v.ToFloat()
 				}
 			}
@@ -159,8 +159,8 @@ func (s *jswaniSession) installStreams() {
 		}
 		hwm := 1.0
 		if len(call.Arguments) > 1 {
-			if o, ok := call.Argument(1).(*jswani.Object); ok {
-				if v := o.Get("highWaterMark"); v != nil && !jswani.IsUndefined(v) {
+			if o, ok := call.Argument(1).AsObject(); ok {
+				if v := o.Get("highWaterMark"); !v.IsZero() && !jswani.IsUndefined(v) {
 					hwm = v.ToFloat()
 				}
 			}
@@ -182,7 +182,7 @@ func (s *jswaniSession) installStreams() {
 
 		var transformerObj *jswani.Object
 		if len(call.Arguments) > 0 && !jswani.IsUndefined(call.Argument(0)) && !jswani.IsNull(call.Argument(0)) {
-			transformerObj, _ = call.Argument(0).(*jswani.Object)
+			transformerObj, _ = call.Argument(0).AsObject()
 		}
 		var startFn, transformFn, flushFn jswani.Callable
 		if transformerObj != nil {
@@ -211,20 +211,20 @@ func (s *jswaniSession) installStreams() {
 		})
 		_ = tCtrl.DefineAccessorProperty("desiredSize",
 			vm.ToValue(func() float64 { return rs.hwm - float64(len(rs.queue)) }),
-			nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 
 		// Create writable side backed by transformer
 		sinkObj := vm.NewObject()
 		_ = sinkObj.Set("write", func(c jswani.FunctionCall) jswani.Value {
 			chunk := c.Argument(0)
 			if transformFn != nil {
-				ret, err := transformFn(transformerObj, chunk, tCtrl)
+				ret, err := transformFn(transformerObj.Val(), chunk, tCtrl.Val())
 				if err != nil {
 					if ex, ok := err.(*jswani.Exception); ok {
 						s.rsError(rs, ex.Value())
 						panic(err)
 					}
-					s.rsError(rs, vm.NewGoError(err))
+					s.rsError(rs, vm.NewGoError(err).Val())
 					panic(err)
 				}
 				return ret
@@ -234,16 +234,16 @@ func (s *jswaniSession) installStreams() {
 		})
 		_ = sinkObj.Set("close", func(jswani.FunctionCall) jswani.Value {
 			if flushFn != nil {
-				ret, err := flushFn(transformerObj, tCtrl)
+				ret, err := flushFn(transformerObj.Val(), tCtrl.Val())
 				if err != nil {
-					s.rsError(rs, vm.NewGoError(err))
+					s.rsError(rs, vm.NewGoError(err).Val())
 					panic(err)
 				}
 				// If flush returned a Promise, close readable after it resolves.
-				if ro, ok := ret.(*jswani.Object); ok {
+				if ro, ok := ret.AsObject(); ok {
 					if thenFn, ok := jswani.AssertFunction(ro.Get("then")); ok {
 						p, res, rej := vm.NewPromise()
-						_, _ = thenFn(ro,
+						_, _ = thenFn(ro.Val(),
 							vm.ToValue(func(jswani.FunctionCall) jswani.Value {
 								s.rsClose(rs)
 								_ = res(jswani.Undefined())
@@ -268,10 +268,10 @@ func (s *jswaniSession) installStreams() {
 		})
 
 		wObj := vm.NewObject()
-		s.initWritableStream(wObj, sinkObj, 1)
+		s.initWritableStream(wObj, sinkObj.Val(), 1)
 
 		if startFn != nil {
-			if _, err := startFn(transformerObj, tCtrl); err != nil {
+			if _, err := startFn(transformerObj.Val(), tCtrl.Val()); err != nil {
 				panic(err)
 			}
 		}
@@ -383,20 +383,20 @@ func (s *jswaniSession) initReadableStream(o *jswani.Object, src jswani.Value, h
 				return vm.ToValue(0)
 			}
 			return vm.ToValue(rs.hwm - float64(len(rs.queue)))
-		}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	rs.ctrlObj = ctrl
 
-	if so, ok := src.(*jswani.Object); ok && so != nil {
+	if so, ok := src.AsObject(); ok && so != nil {
 		rs.pullFn, _ = jswani.AssertFunction(so.Get("pull"))
 		rs.cancelFn, _ = jswani.AssertFunction(so.Get("cancel"))
 		if startFn, ok := jswani.AssertFunction(so.Get("start")); ok {
-			if _, err := startFn(so, ctrl); err != nil {
+			if _, err := startFn(so.Val(), ctrl.Val()); err != nil {
 				panic(err)
 			}
 		}
 	}
 
-	_ = o.DefineAccessorProperty("locked", vm.ToValue(func() bool { return rs.locked }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	_ = o.DefineAccessorProperty("locked", vm.ToValue(func() bool { return rs.locked }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 
 	readOne := func() jswani.Value {
 		rs.disturbed = true
@@ -429,11 +429,11 @@ func (s *jswaniSession) initReadableStream(o *jswani.Object, src jswani.Value, h
 			rs.onRead()
 		}
 		if rs.pullFn != nil {
-			if _, err := rs.pullFn(rs.sourceObj, rs.ctrlObj); err != nil {
+			if _, err := rs.pullFn(rs.sourceObj, rs.ctrlObj.Val()); err != nil {
 				if ex, ok := err.(*jswani.Exception); ok {
 					s.rsError(rs, ex.Value())
 				} else {
-					s.rsError(rs, vm.NewGoError(err))
+					s.rsError(rs, vm.NewGoError(err).Val())
 				}
 			}
 		}
@@ -491,8 +491,8 @@ func (s *jswaniSession) initReadableStream(o *jswani.Object, src jswani.Value, h
 		_ = reader.Set("cancel", func(call jswani.FunctionCall) jswani.Value {
 			return cancelStream(call.Argument(0))
 		})
-		_ = reader.DefineAccessorProperty("closed", vm.ToValue(func() jswani.Value { return vm.ToValue(rs.closedP) }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
-		return reader
+		_ = reader.DefineAccessorProperty("closed", vm.ToValue(func() jswani.Value { return vm.ToValue(rs.closedP) }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		return reader.Val()
 	})
 
 	_ = o.Set("cancel", func(call jswani.FunctionCall) jswani.Value {
@@ -531,7 +531,7 @@ func (s *jswaniSession) initReadableStream(o *jswani.Object, src jswani.Value, h
 			pVal := readOne()
 			pObj := pVal.ToObject(vm)
 			thenFn, _ := jswani.AssertFunction(pObj.Get("then"))
-			_, _ = thenFn(pObj,
+			_, _ = thenFn(pObj.Val(),
 				vm.ToValue(func(c jswani.FunctionCall) jswani.Value {
 					pumping = false
 					resObj := c.Argument(0).ToObject(vm)
@@ -557,7 +557,7 @@ func (s *jswaniSession) initReadableStream(o *jswani.Object, src jswani.Value, h
 		b1.onRead = pump
 		b2.onRead = pump
 		pump()
-		return vm.NewArray(b1Obj, b2Obj)
+		return vm.NewArray(b1Obj, b2Obj).Val()
 	})
 
 	_ = o.Set("pipeTo", func(call jswani.FunctionCall) jswani.Value {
@@ -566,7 +566,7 @@ func (s *jswaniSession) initReadableStream(o *jswani.Object, src jswani.Value, h
 			_ = reject(vm.NewTypeError("Cannot pipe a locked ReadableStream"))
 			return vm.ToValue(p)
 		}
-		destObj, ok := call.Argument(0).(*jswani.Object)
+		destObj, ok := call.Argument(0).AsObject()
 		ws, exists := s.writeStreams[destObj]
 		if !ok || !exists {
 			_ = reject(vm.NewTypeError("pipeTo: destination is not a WritableStream"))
@@ -583,13 +583,13 @@ func (s *jswaniSession) initReadableStream(o *jswani.Object, src jswani.Value, h
 		step = func() {
 			rP := readOne().ToObject(vm)
 			thenFn, _ := jswani.AssertFunction(rP.Get("then"))
-			_, _ = thenFn(rP,
+			_, _ = thenFn(rP.Val(),
 				vm.ToValue(func(c jswani.FunctionCall) jswani.Value {
 					resObj := c.Argument(0).ToObject(vm)
 					if resObj.Get("done").ToBoolean() {
 						cP := s.wsClose(ws).ToObject(vm)
 						cThen, _ := jswani.AssertFunction(cP.Get("then"))
-						_, _ = cThen(cP,
+						_, _ = cThen(cP.Val(),
 							vm.ToValue(func(jswani.FunctionCall) jswani.Value {
 								rs.locked = false
 								ws.locked = false
@@ -607,7 +607,7 @@ func (s *jswaniSession) initReadableStream(o *jswani.Object, src jswani.Value, h
 					}
 					wP := s.wsWrite(ws, resObj.Get("value")).ToObject(vm)
 					wThen, _ := jswani.AssertFunction(wP.Get("then"))
-					_, _ = wThen(wP,
+					_, _ = wThen(wP.Val(),
 						vm.ToValue(func(jswani.FunctionCall) jswani.Value {
 							step()
 							return jswani.Undefined()
@@ -634,14 +634,14 @@ func (s *jswaniSession) initReadableStream(o *jswani.Object, src jswani.Value, h
 	})
 
 	_ = o.Set("pipeThrough", func(call jswani.FunctionCall) jswani.Value {
-		trObj, ok := call.Argument(0).(*jswani.Object)
+		trObj, ok := call.Argument(0).AsObject()
 		if !ok || trObj == nil {
 			panic(vm.NewTypeError("pipeThrough: argument must be a TransformStream"))
 		}
 		writable := trObj.Get("writable")
 		readable := trObj.Get("readable")
 		pipeToFn, _ := jswani.AssertFunction(o.Get("pipeTo"))
-		_, _ = pipeToFn(o, writable)
+		_, _ = pipeToFn(o.Val(), writable)
 		return readable
 	})
 
@@ -685,7 +685,7 @@ func (s *jswaniSession) wsWrite(ws *writableStreamState, chunk jswani.Value) jsw
 			finish()
 			return
 		}
-		ret, err := ws.writeFn(ws.sinkObj, chunk, ws.ctrlObj)
+		ret, err := ws.writeFn(ws.sinkObj, chunk, ws.ctrlObj.Val())
 		if err != nil {
 			if ex, ok := err.(*jswani.Exception); ok {
 				ws.errored = true
@@ -693,17 +693,17 @@ func (s *jswaniSession) wsWrite(ws *writableStreamState, chunk jswani.Value) jsw
 				_ = reject(ex.Value())
 			} else {
 				ws.errored = true
-				ws.errVal = vm.NewGoError(err)
+				ws.errVal = vm.NewGoError(err).Val()
 				_ = reject(ws.errVal)
 			}
 			finish()
 			return
 		}
-		if ro, ok := ret.(*jswani.Object); ok {
+		if ro, ok := ret.AsObject(); ok {
 			if thenFn, ok := jswani.AssertFunction(ro.Get("then")); ok {
 				// The job stays in flight until the sink's promise
 				// settles, so the next write cannot overtake it.
-				_, _ = thenFn(ro,
+				_, _ = thenFn(ro.Val(),
 					vm.ToValue(func(jswani.FunctionCall) jswani.Value {
 						_ = resolve(jswani.Undefined())
 						finish()
@@ -757,9 +757,9 @@ func (s *jswaniSession) wsClose(ws *writableStreamState) jswani.Value {
 			finish()
 			return
 		}
-		if ro, ok := ret.(*jswani.Object); ok {
+		if ro, ok := ret.AsObject(); ok {
 			if thenFn, ok := jswani.AssertFunction(ro.Get("then")); ok {
-				_, _ = thenFn(ro,
+				_, _ = thenFn(ro.Val(),
 					vm.ToValue(func(jswani.FunctionCall) jswani.Value {
 						_ = ws.closedRes(jswani.Undefined())
 						_ = resolve(jswani.Undefined())
@@ -806,12 +806,12 @@ func (s *jswaniSession) initWritableStream(o *jswani.Object, sink jswani.Value, 
 	})
 	ws.ctrlObj = ctrl
 
-	if so, ok := sink.(*jswani.Object); ok && so != nil {
+	if so, ok := sink.AsObject(); ok && so != nil {
 		ws.writeFn, _ = jswani.AssertFunction(so.Get("write"))
 		ws.closeFn, _ = jswani.AssertFunction(so.Get("close"))
 		ws.abortFn, _ = jswani.AssertFunction(so.Get("abort"))
 		if startFn, ok := jswani.AssertFunction(so.Get("start")); ok {
-			if _, err := startFn(so, ctrl); err != nil {
+			if _, err := startFn(so.Val(), ctrl.Val()); err != nil {
 				panic(err)
 			}
 		}
@@ -829,7 +829,7 @@ func (s *jswaniSession) initWritableStream(o *jswani.Object, sink jswani.Value, 
 		return vm.ToValue(p)
 	}
 
-	_ = o.DefineAccessorProperty("locked", vm.ToValue(func() bool { return ws.locked }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	_ = o.DefineAccessorProperty("locked", vm.ToValue(func() bool { return ws.locked }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	_ = o.Set("close", func(jswani.FunctionCall) jswani.Value {
 		if ws.locked {
 			p, _, reject := vm.NewPromise()
@@ -881,10 +881,10 @@ func (s *jswaniSession) initWritableStream(o *jswani.Object, sink jswani.Value, 
 			}
 			return jswani.Undefined()
 		})
-		_ = writer.DefineAccessorProperty("ready", vm.ToValue(func() jswani.Value { return vm.ToValue(readyP) }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
-		_ = writer.DefineAccessorProperty("closed", vm.ToValue(func() jswani.Value { return vm.ToValue(ws.closedP) }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
-		_ = writer.DefineAccessorProperty("desiredSize", vm.ToValue(func() float64 { return ws.hwm }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
-		return writer
+		_ = writer.DefineAccessorProperty("ready", vm.ToValue(func() jswani.Value { return vm.ToValue(readyP) }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		_ = writer.DefineAccessorProperty("closed", vm.ToValue(func() jswani.Value { return vm.ToValue(ws.closedP) }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		_ = writer.DefineAccessorProperty("desiredSize", vm.ToValue(func() float64 { return ws.hwm }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		return writer.Val()
 	})
 
 	s.writeStreams[o] = ws

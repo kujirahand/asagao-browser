@@ -245,7 +245,7 @@ func (sh *cssSheet) newMediaList() jswani.Value {
 		}
 		return jswani.Null()
 	})
-	return arr
+	return arr.Val()
 }
 
 // newRuleObject builds one CSSRule for a raw rule text.
@@ -297,7 +297,7 @@ func (sh *cssSheet) newRuleObject(text string) jswani.Value {
 		return vm.ToValue("")
 	})
 	_ = o.Set("style", st)
-	return o
+	return o.Val()
 }
 
 // newRulesList builds a CSSRuleList snapshot for the sheet's
@@ -315,7 +315,7 @@ func (sh *cssSheet) newRulesList() jswani.Value {
 		}
 		return jswani.Null()
 	})
-	return arr
+	return arr.Val()
 }
 
 type cssomIndexError struct{ msg string }
@@ -339,10 +339,10 @@ func buildSheetObject(sh *cssSheet) *jswani.Object {
 	_ = o.DefineDataPropertySymbol(jswani.SymToStringTag, vm.ToValue("CSSStyleSheet"),
 		jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	_ = o.DefineAccessorProperty("ownerNode",
-		vm.ToValue(func() jswani.Value { return sh.ownerNode() }), nil,
+		vm.ToValue(func() jswani.Value { return sh.ownerNode() }), jswani.Value{},
 		jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	_ = o.DefineAccessorProperty("href",
-		vm.ToValue(func() jswani.Value { return sh.href() }), nil,
+		vm.ToValue(func() jswani.Value { return sh.href() }), jswani.Value{},
 		jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	_ = o.Set("type", "text/css")
 	// Only @import sheets have an owner rule; every other sheet answers null.
@@ -352,14 +352,14 @@ func buildSheetObject(sh *cssSheet) *jswani.Object {
 		vm.ToValue(func(v bool) { sh.disabled = v }),
 		jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	_ = o.DefineAccessorProperty("media",
-		vm.ToValue(func() jswani.Value { return sh.newMediaList() }), nil,
+		vm.ToValue(func() jswani.Value { return sh.newMediaList() }), jswani.Value{},
 		jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	_ = o.DefineAccessorProperty("cssRules",
-		vm.ToValue(func() jswani.Value { return sh.newRulesList() }), nil,
+		vm.ToValue(func() jswani.Value { return sh.newRulesList() }), jswani.Value{},
 		jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	// rules is the legacy alias of cssRules.
 	_ = o.DefineAccessorProperty("rules",
-		vm.ToValue(func() jswani.Value { return sh.newRulesList() }), nil,
+		vm.ToValue(func() jswani.Value { return sh.newRulesList() }), jswani.Value{},
 		jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	_ = o.Set("insertRule", func(call jswani.FunctionCall) jswani.Value {
 		text := call.Argument(0).String()
@@ -429,15 +429,15 @@ func (s *jswaniSession) installCSSStyleSheet() {
 	resolved, _ := jswani.AssertFunction(ceRun(vm, `(function(v) { return Promise.resolve(v); })`))
 	create := func(call jswani.FunctionCall) jswani.Value {
 		sh := &cssSheet{vm: vm, b: s.b, doc: s.doc, refIdx: -1, syncIdx: -1}
-		if opts, ok := call.Argument(0).(*jswani.Object); ok {
-			if m := opts.Get("media"); m != nil && !jswani.IsUndefined(m) {
+		if opts, ok := call.Argument(0).AsObject(); ok {
+			if m := opts.Get("media"); !m.IsZero() && !jswani.IsUndefined(m) {
 				sh.media = m.String()
 			}
-			if d := opts.Get("disabled"); d != nil && !jswani.IsUndefined(d) {
+			if d := opts.Get("disabled"); !d.IsZero() && !jswani.IsUndefined(d) {
 				sh.disabled = d.ToBoolean()
 			}
 		}
-		return buildSheetObject(sh)
+		return buildSheetObject(sh).Val()
 	}
 	ctor, _ := jswani.AssertFunction(ceRun(vm, `(function(create) {
 		function CSSStyleSheet(options) {
@@ -458,10 +458,10 @@ func (s *jswaniSession) installCSSStyleSheet() {
 	// The prototype is shared by every sheet object (parsed sheets
 	// included, via buildSheetObject), so replace / replaceSync live
 	// here and find their sheet through the binding's brand map.
-	if proto, ok := c.(*jswani.Object).Get("prototype").(*jswani.Object); ok {
+	if proto, ok := mustObject(c).Get("prototype").AsObject(); ok {
 		s.b.cssSheetProto = proto
 		stateOf := func(call jswani.FunctionCall) *cssSheet {
-			if o, ok := call.This.(*jswani.Object); ok {
+			if o, ok := call.This.AsObject(); ok {
 				if sh := s.b.sheetStates[o]; sh != nil {
 					return sh
 				}
@@ -475,7 +475,7 @@ func (s *jswaniSession) installCSSStyleSheet() {
 		_ = proto.Set("replace", func(call jswani.FunctionCall) jswani.Value {
 			sh := stateOf(call)
 			sh.setRules(splitCSSRules(call.Argument(0).String()))
-			p, _ := resolved(jswani.Undefined(), sh.obj)
+			p, _ := resolved(jswani.Undefined(), sh.obj.Val())
 			return p
 		})
 	}
@@ -576,7 +576,7 @@ func (b *docBinding) sheetForNode(vm *jswani.Runtime, doc *dom.Document, n *dom.
 		b.nodeSheets = map[*dom.Node]*jswani.Object{}
 	}
 	if o, ok := b.nodeSheets[n]; ok {
-		return o
+		return o.Val()
 	}
 	refIdx := -1
 	if idx, ok := b.sheetRefOf[n]; ok {
@@ -593,7 +593,7 @@ func (b *docBinding) sheetForNode(vm *jswani.Runtime, doc *dom.Document, n *dom.
 		}
 		b.refSheets[refIdx] = o
 	}
-	return o
+	return o.Val()
 }
 
 // sheetForRef returns the (cached) CSSStyleSheet of doc.Sheets[idx].
@@ -602,7 +602,7 @@ func (b *docBinding) sheetForRef(vm *jswani.Runtime, doc *dom.Document, idx int)
 		b.refSheets = map[int]*jswani.Object{}
 	}
 	if o, ok := b.refSheets[idx]; ok {
-		return o
+		return o.Val()
 	}
 	// A sheet a script inserted through an element shares the
 	// element's sheet object.
@@ -618,7 +618,7 @@ func (b *docBinding) sheetForRef(vm *jswani.Runtime, doc *dom.Document, idx int)
 	sh := &cssSheet{vm: vm, b: b, doc: doc, refIdx: idx, syncIdx: -1}
 	o := buildSheetObject(sh)
 	b.refSheets[idx] = o
-	return o
+	return o.Val()
 }
 
 // styleSheetsList builds document.styleSheets: the parsed sheets in
@@ -664,5 +664,5 @@ func (b *docBinding) styleSheetsList(vm *jswani.Runtime, doc *dom.Document, root
 		}
 		return jswani.Null()
 	})
-	return arr
+	return arr.Val()
 }

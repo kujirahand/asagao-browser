@@ -252,19 +252,19 @@ func (l *moduleLoader) watch(name string, p *jswani.Promise) {
 		l.s.logScriptError(name, reasonError(call.Argument(0)))
 		return jswani.Undefined()
 	})
-	_, _ = then(obj, jswani.Undefined(), onRejected)
+	_, _ = then(obj.Val(), jswani.Undefined(), onRejected)
 }
 
 // reasonError converts a promise rejection reason to an error.
 func reasonError(v jswani.Value) error {
-	if v == nil {
+	if v.IsZero() {
 		return errors.New("module evaluation failed")
 	}
 	if err, ok := v.Export().(error); ok {
 		return err
 	}
-	if o, ok := v.(*jswani.Object); ok {
-		if stack := o.Get("stack"); stack != nil && !jswani.IsUndefined(stack) {
+	if o, ok := v.AsObject(); ok {
+		if stack := o.Get("stack"); !stack.IsZero() && !jswani.IsUndefined(stack) {
 			return errors.New(stack.String())
 		}
 	}

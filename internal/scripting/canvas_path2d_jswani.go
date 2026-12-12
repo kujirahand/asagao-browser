@@ -44,12 +44,12 @@ func (s *jswaniSession) setHandle(o *jswani.Object, v any) {
 // handleOf returns the Go value behind a JavaScript object made by setHandle,
 // or nil for any other value.
 func (s *jswaniSession) handleOf(v jswani.Value) any {
-	o, ok := v.(*jswani.Object)
+	o, ok := v.AsObject()
 	if !ok {
 		return nil
 	}
 	hv := o.Get(handleProp)
-	if hv == nil {
+	if hv.IsZero() {
 		return nil
 	}
 	if h, ok := hv.Export().(*goHandle); ok {
@@ -69,7 +69,7 @@ func (s *jswaniSession) constructible(name string, init func(this *jswani.Object
 	}
 	factory, _ := jswani.AssertFunction(v)
 	initFn := vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
-		this, _ := call.Argument(0).(*jswani.Object)
+		this, _ := call.Argument(0).AsObject()
 		if this == nil {
 			panic(vm.NewTypeError("Failed to construct '" + name + "': Please use the 'new' operator."))
 		}
@@ -80,7 +80,7 @@ func (s *jswaniSession) constructible(name string, init func(this *jswani.Object
 	if err != nil {
 		panic(err)
 	}
-	ctor := v.(*jswani.Object)
+	ctor := mustObject(v)
 	_ = vm.Set(name, ctor)
 	return ctor
 }
@@ -92,8 +92,8 @@ func (s *jswaniSession) illegalConstructor(name string) *jswani.Object {
 	if err != nil {
 		panic(err)
 	}
-	ctor := v.(*jswani.Object)
-	proto := ctor.Get("prototype").(*jswani.Object)
+	ctor := mustObject(v)
+	proto := mustObject(ctor.Get("prototype"))
 	_ = proto.Set("constructor", ctor)
 	_ = s.vm.Set(name, ctor)
 	return proto
@@ -113,7 +113,7 @@ func (s *jswaniSession) installPath2D() {
 		}
 		s.setHandle(this, p)
 	})
-	proto := ctor.Get("prototype").(*jswani.Object)
+	proto := mustObject(ctor.Get("prototype"))
 	pathOf := func(call jswani.FunctionCall) *path2d {
 		p, _ := s.handleOf(call.This).(*path2d)
 		if p == nil {
@@ -167,7 +167,7 @@ func (s *jswaniSession) pathArg(v jswani.Value) *path2d {
 // a missing component keeps the identity's value. ok is false when a
 // component is not finite.
 func (s *jswaniSession) matrixFrom(v jswani.Value) (m matrix, ok bool) {
-	o, isObj := v.(*jswani.Object)
+	o, isObj := v.AsObject()
 	if !isObj {
 		panic(s.vm.NewTypeError("The provided value is not of type 'DOMMatrix2DInit'."))
 	}
@@ -175,7 +175,7 @@ func (s *jswaniSession) matrixFrom(v jswani.Value) (m matrix, ok bool) {
 	ok = true
 	read := func(dst *float64, names ...string) {
 		for _, n := range names {
-			if pv := o.Get(n); pv != nil && !jswani.IsUndefined(pv) {
+			if pv := o.Get(n); !pv.IsZero() && !jswani.IsUndefined(pv) {
 				f := pv.ToFloat()
 				if math.IsNaN(f) || math.IsInf(f, 0) {
 					ok = false
@@ -265,7 +265,7 @@ func (s *jswaniSession) pathOp(iface, name string, call jswani.FunctionCall) (op
 // a RangeError.
 func (s *jswaniSession) roundRectRadii(v jswani.Value, fail func(kind, msg string)) (r [4]pt, ok bool) {
 	var list []jswani.Value
-	switch o, isObj := v.(*jswani.Object); {
+	switch o, isObj := v.AsObject(); {
 	case jswani.IsUndefined(v):
 		list = []jswani.Value{s.vm.ToValue(0)}
 	case isObj && o.ClassName() == "Array":
@@ -282,11 +282,11 @@ func (s *jswaniSession) roundRectRadii(v jswani.Value, fail func(kind, msg strin
 	radii := make([]pt, len(list))
 	for i, e := range list {
 		var x, y float64
-		if o, isObj := e.(*jswani.Object); isObj {
-			if pv := o.Get("x"); pv != nil && !jswani.IsUndefined(pv) {
+		if o, isObj := e.AsObject(); isObj {
+			if pv := o.Get("x"); !pv.IsZero() && !jswani.IsUndefined(pv) {
 				x = pv.ToFloat()
 			}
-			if pv := o.Get("y"); pv != nil && !jswani.IsUndefined(pv) {
+			if pv := o.Get("y"); !pv.IsZero() && !jswani.IsUndefined(pv) {
 				y = pv.ToFloat()
 			}
 		} else {

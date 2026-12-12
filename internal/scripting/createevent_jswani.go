@@ -53,7 +53,7 @@ func (s *jswaniSession) installCreateEvent() {
 			panic(s.namedError("NotSupportedError",
 				"Failed to execute 'createEvent' on 'Document': The provided event type ('"+name+"') is invalid."))
 		}
-		return s.newUninitializedEvent(kind, proto)
+		return s.newUninitializedEvent(kind, proto).Val()
 	})
 }
 
@@ -107,26 +107,26 @@ func (s *jswaniSession) newUninitializedEvent(kind string, proto *jswani.Object)
 				return vm.ToValue(false)
 			}
 			v := ev.Get(prop)
-			return vm.ToValue(v != nil && v.ToBoolean())
+			return vm.ToValue(!v.IsZero() && v.ToBoolean())
 		})
 	}
 
 	// arg helpers: a missing argument is undefined, which the legacy
 	// init methods treat as the zero value rather than an error.
 	str := func(v jswani.Value) string {
-		if v == nil || jswani.IsUndefined(v) {
+		if v.IsZero() || jswani.IsUndefined(v) {
 			return ""
 		}
 		return v.String()
 	}
 	num := func(v jswani.Value) float64 {
-		if v == nil || jswani.IsUndefined(v) {
+		if v.IsZero() || jswani.IsUndefined(v) {
 			return 0
 		}
 		return v.ToFloat()
 	}
 	orNull := func(v jswani.Value) jswani.Value {
-		if v == nil || jswani.IsUndefined(v) {
+		if v.IsZero() || jswani.IsUndefined(v) {
 			return jswani.Null()
 		}
 		return v

@@ -27,11 +27,11 @@ func describeReported(v jswani.Value) (text string) {
 		return text
 	}
 	text = v.String()
-	if o, ok := v.(*jswani.Object); ok {
+	if o, ok := v.AsObject(); ok {
 		// Error-like values read better as "Name: message" than as
 		// their default string form when both parts are available.
 		name, msg := o.Get("name"), o.Get("message")
-		if name != nil && msg != nil && !jswani.IsUndefined(name) && !jswani.IsUndefined(msg) {
+		if !name.IsZero() && !msg.IsZero() && !jswani.IsUndefined(name) && !jswani.IsUndefined(msg) {
 			text = name.String() + ": " + msg.String()
 		}
 	}

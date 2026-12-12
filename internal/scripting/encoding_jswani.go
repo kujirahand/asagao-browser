@@ -140,7 +140,7 @@ func (s *jswaniSession) installEncodingAndBlob() {
 		res := vm.NewObject()
 		_ = res.Set("read", readUnits)
 		_ = res.Set("written", written)
-		return res
+		return res.Val()
 	})
 	teCtor := vm.ToValue(func(call jswani.ConstructorCall) *jswani.Object {
 		_ = call.This.SetPrototype(teProto)
@@ -170,11 +170,11 @@ func (s *jswaniSession) installEncodingAndBlob() {
 		fatal := false
 		ignoreBOM := false
 		if len(call.Arguments) > 1 && !jswani.IsUndefined(call.Argument(1)) && !jswani.IsNull(call.Argument(1)) {
-			if opts, ok := call.Argument(1).(*jswani.Object); ok {
-				if v := opts.Get("fatal"); v != nil && !jswani.IsUndefined(v) {
+			if opts, ok := call.Argument(1).AsObject(); ok {
+				if v := opts.Get("fatal"); !v.IsZero() && !jswani.IsUndefined(v) {
 					fatal = v.ToBoolean()
 				}
-				if v := opts.Get("ignoreBOM"); v != nil && !jswani.IsUndefined(v) {
+				if v := opts.Get("ignoreBOM"); !v.IsZero() && !jswani.IsUndefined(v) {
 					ignoreBOM = v.ToBoolean()
 				}
 			}
@@ -199,8 +199,8 @@ func (s *jswaniSession) installEncodingAndBlob() {
 			}
 			stream := false
 			if len(dcall.Arguments) > 1 && !jswani.IsUndefined(dcall.Argument(1)) && !jswani.IsNull(dcall.Argument(1)) {
-				if opts, ok := dcall.Argument(1).(*jswani.Object); ok {
-					if sv := opts.Get("stream"); sv != nil && !jswani.IsUndefined(sv) {
+				if opts, ok := dcall.Argument(1).AsObject(); ok {
+					if sv := opts.Get("stream"); !sv.IsZero() && !jswani.IsUndefined(sv) {
 						stream = sv.ToBoolean()
 					}
 				}
@@ -260,10 +260,10 @@ func (s *jswaniSession) installEncodingAndBlob() {
 	s.fileProto = fileProto
 
 	concatBlobParts := func(partsVal jswani.Value) []byte {
-		if partsVal == nil || jswani.IsUndefined(partsVal) || jswani.IsNull(partsVal) {
+		if partsVal.IsZero() || jswani.IsUndefined(partsVal) || jswani.IsNull(partsVal) {
 			return nil
 		}
-		o, ok := partsVal.(*jswani.Object)
+		o, ok := partsVal.AsObject()
 		if !ok {
 			panic(vm.NewTypeError("Blob: first argument must be an iterable"))
 		}
@@ -271,10 +271,10 @@ func (s *jswaniSession) installEncodingAndBlob() {
 		var out bytes.Buffer
 		for i := 0; i < n; i++ {
 			item := o.Get(itoa(i))
-			if item == nil || jswani.IsUndefined(item) {
+			if item.IsZero() || jswani.IsUndefined(item) {
 				continue
 			}
-			if io, ok := item.(*jswani.Object); ok {
+			if io, ok := item.AsObject(); ok {
 				if bd, exists := s.blobs[io]; exists {
 					out.Write(bd.data)
 					continue
@@ -296,8 +296,8 @@ func (s *jswaniSession) installEncodingAndBlob() {
 		}
 		typ := ""
 		if len(call.Arguments) > 1 && !jswani.IsUndefined(call.Argument(1)) && !jswani.IsNull(call.Argument(1)) {
-			if opts, ok := call.Argument(1).(*jswani.Object); ok {
-				if tv := opts.Get("type"); tv != nil && !jswani.IsUndefined(tv) {
+			if opts, ok := call.Argument(1).AsObject(); ok {
+				if tv := opts.Get("type"); !tv.IsZero() && !jswani.IsUndefined(tv) {
 					typ = strings.ToLower(tv.String())
 				}
 			}
@@ -317,11 +317,11 @@ func (s *jswaniSession) installEncodingAndBlob() {
 		typ := ""
 		mod := s.clk.Now().UnixMilli()
 		if len(call.Arguments) > 2 && !jswani.IsUndefined(call.Argument(2)) && !jswani.IsNull(call.Argument(2)) {
-			if opts, ok := call.Argument(2).(*jswani.Object); ok {
-				if tv := opts.Get("type"); tv != nil && !jswani.IsUndefined(tv) {
+			if opts, ok := call.Argument(2).AsObject(); ok {
+				if tv := opts.Get("type"); !tv.IsZero() && !jswani.IsUndefined(tv) {
 					typ = strings.ToLower(tv.String())
 				}
-				if mv := opts.Get("lastModified"); mv != nil && !jswani.IsUndefined(mv) {
+				if mv := opts.Get("lastModified"); !mv.IsZero() && !jswani.IsUndefined(mv) {
 					mod = mv.ToInteger()
 				}
 			}
@@ -377,27 +377,27 @@ func (s *jswaniSession) installEncodingAndBlob() {
 			_ = ev.Set("type", typ)
 			_ = ev.Set("target", o)
 			_ = ev.Set("currentTarget", o)
-			if on := o.Get("on" + typ); on != nil && !jswani.IsUndefined(on) && !jswani.IsNull(on) {
+			if on := o.Get("on" + typ); !on.IsZero() && !jswani.IsUndefined(on) && !jswani.IsNull(on) {
 				if fn, ok := jswani.AssertFunction(on); ok {
-					s.call("FileReader on"+typ, fn, o, ev)
+					s.call("FileReader on"+typ, fn, o.Val(), ev.Val())
 				}
 			}
 			for _, l := range append([]*frListener(nil), ls...) {
 				if l.typ == typ {
-					s.call("FileReader "+typ, l.fn, o, ev)
+					s.call("FileReader "+typ, l.fn, o.Val(), ev.Val())
 				}
 			}
 		}
 
-		_ = o.DefineAccessorProperty("readyState", vm.ToValue(func() int { return readyState }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
-		_ = o.DefineAccessorProperty("result", vm.ToValue(func() jswani.Value { return result }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
-		_ = o.DefineAccessorProperty("error", vm.ToValue(func() jswani.Value { return errVal }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		_ = o.DefineAccessorProperty("readyState", vm.ToValue(func() int { return readyState }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		_ = o.DefineAccessorProperty("result", vm.ToValue(func() jswani.Value { return result }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		_ = o.DefineAccessorProperty("error", vm.ToValue(func() jswani.Value { return errVal }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		for _, ev := range []string{"onloadstart", "onprogress", "onload", "onabort", "onerror", "onloadend"} {
 			_ = o.Set(ev, jswani.Null())
 		}
 
 		startRead := func(blobVal jswani.Value, convert func(*blobData) jswani.Value) jswani.Value {
-			bo, ok := blobVal.(*jswani.Object)
+			bo, ok := blobVal.AsObject()
 			bd, exists := s.blobs[bo]
 			if !ok || !exists {
 				panic(vm.NewTypeError("FileReader: argument is not a Blob"))
@@ -481,11 +481,11 @@ func (s *jswaniSession) initBlobObject(o *jswani.Object, bd *blobData, isFile bo
 	} else {
 		_ = o.SetPrototype(s.blobProto)
 	}
-	_ = o.DefineAccessorProperty("size", vm.ToValue(func() int { return len(bd.data) }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
-	_ = o.DefineAccessorProperty("type", vm.ToValue(func() string { return bd.typ }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	_ = o.DefineAccessorProperty("size", vm.ToValue(func() int { return len(bd.data) }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	_ = o.DefineAccessorProperty("type", vm.ToValue(func() string { return bd.typ }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	if isFile {
-		_ = o.DefineAccessorProperty("name", vm.ToValue(func() string { return bd.name }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
-		_ = o.DefineAccessorProperty("lastModified", vm.ToValue(func() int64 { return bd.mod }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		_ = o.DefineAccessorProperty("name", vm.ToValue(func() string { return bd.name }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		_ = o.DefineAccessorProperty("lastModified", vm.ToValue(func() int64 { return bd.mod }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	}
 	_ = o.Set("text", func() jswani.Value {
 		p, resolve, _ := vm.NewPromise()
@@ -537,10 +537,10 @@ func (s *jswaniSession) initBlobObject(o *jswani.Object, bd *blobData, isFile bo
 		if len(call.Arguments) > 2 && !jswani.IsUndefined(call.Argument(2)) {
 			ct = strings.ToLower(call.Argument(2).String())
 		}
-		return s.newBlobObject(bd.data[start:end], ct)
+		return s.newBlobObject(bd.data[start:end], ct).Val()
 	})
 	_ = o.Set("stream", func() jswani.Value {
-		return s.newBytesReadableStream(bd.data)
+		return s.newBytesReadableStream(bd.data).Val()
 	})
 	s.blobs[o] = bd
 	return o
@@ -556,13 +556,13 @@ func (s *jswaniSession) newUint8Array(b []byte) jswani.Value {
 	if err != nil {
 		return ab
 	}
-	return u8
+	return u8.Val()
 }
 
 func (s *jswaniSession) newRangeError(msg string) jswani.Value {
 	if ctor, ok := jswani.AssertConstructor(s.vm.Get("RangeError")); ok {
 		if errObj, err := ctor(nil, s.vm.ToValue(msg)); err == nil {
-			return errObj
+			return errObj.Val()
 		}
 	}
 	return s.namedError("RangeError", msg)

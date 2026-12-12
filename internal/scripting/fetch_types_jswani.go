@@ -162,8 +162,8 @@ func (s *jswaniSession) installFetchTypes() {
 		o := vm.NewObject()
 		_ = o.SetPrototype(sigProto)
 		st := &abortSignalState{obj: o, reason: jswani.Undefined()}
-		_ = o.DefineAccessorProperty("aborted", vm.ToValue(func() bool { return st.aborted }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
-		_ = o.DefineAccessorProperty("reason", vm.ToValue(func() jswani.Value { return st.reason }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		_ = o.DefineAccessorProperty("aborted", vm.ToValue(func() bool { return st.aborted }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		_ = o.DefineAccessorProperty("reason", vm.ToValue(func() jswani.Value { return st.reason }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		_ = o.Set("onabort", jswani.Null())
 		_ = o.Set("throwIfAborted", func(jswani.FunctionCall) jswani.Value {
 			if st.aborted {
@@ -208,7 +208,7 @@ func (s *jswaniSession) installFetchTypes() {
 			return
 		}
 		st.aborted = true
-		if reason == nil || jswani.IsUndefined(reason) {
+		if reason.IsZero() || jswani.IsUndefined(reason) {
 			st.reason = s.namedError("AbortError", "The operation was aborted.")
 		} else {
 			st.reason = reason
@@ -222,13 +222,13 @@ func (s *jswaniSession) installFetchTypes() {
 		_ = ev.Set("type", "abort")
 		_ = ev.Set("target", st.obj)
 		_ = ev.Set("currentTarget", st.obj)
-		if on := st.obj.Get("onabort"); on != nil && !jswani.IsUndefined(on) && !jswani.IsNull(on) {
+		if on := st.obj.Get("onabort"); !on.IsZero() && !jswani.IsUndefined(on) && !jswani.IsNull(on) {
 			if fn, ok := jswani.AssertFunction(on); ok {
-				s.call("AbortSignal onabort", fn, st.obj, ev)
+				s.call("AbortSignal onabort", fn, st.obj.Val(), ev.Val())
 			}
 		}
 		for _, l := range append([]*abortListener(nil), st.listeners...) {
-			s.call("AbortSignal abort", l.fn, st.obj, ev)
+			s.call("AbortSignal abort", l.fn, st.obj.Val(), ev.Val())
 		}
 	}
 
@@ -244,7 +244,7 @@ func (s *jswaniSession) installFetchTypes() {
 			reason = call.Argument(0)
 		}
 		triggerAbort(st, reason)
-		return st.obj
+		return st.obj.Val()
 	})
 	_ = sigCtor.Set("timeout", func(call jswani.FunctionCall) jswani.Value {
 		ms := call.Argument(0).ToFloat()
@@ -268,17 +268,17 @@ func (s *jswaniSession) installFetchTypes() {
 			fn:   callable,
 		}
 		s.timers[t.id] = t
-		return st.obj
+		return st.obj.Val()
 	})
 	_ = sigCtor.Set("any", func(call jswani.FunctionCall) jswani.Value {
 		st := newSignal()
-		arrObj, ok := call.Argument(0).(*jswani.Object)
+		arrObj, ok := call.Argument(0).AsObject()
 		if !ok {
-			return st.obj
+			return st.obj.Val()
 		}
 		n := int(arrObj.Get("length").ToInteger())
 		for i := 0; i < n; i++ {
-			item, ok := arrObj.Get(itoa(i)).(*jswani.Object)
+			item, ok := arrObj.Get(itoa(i)).AsObject()
 			if !ok {
 				continue
 			}
@@ -288,14 +288,14 @@ func (s *jswaniSession) installFetchTypes() {
 			}
 			if src.aborted {
 				triggerAbort(st, src.reason)
-				return st.obj
+				return st.obj.Val()
 			}
 			srcCopy := src
 			srcCopy.goHooks = append(srcCopy.goHooks, &abortHook{fn: func() {
 				triggerAbort(st, srcCopy.reason)
 			}})
 		}
-		return st.obj
+		return st.obj.Val()
 	})
 	_ = vm.Set("AbortSignal", sigCtor)
 
@@ -306,7 +306,7 @@ func (s *jswaniSession) installFetchTypes() {
 		o := call.This
 		_ = o.SetPrototype(acProto)
 		st := newSignal()
-		_ = o.DefineAccessorProperty("signal", vm.ToValue(func() jswani.Value { return st.obj }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		_ = o.DefineAccessorProperty("signal", vm.ToValue(func() jswani.Value { return st.obj.Val() }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		_ = o.Set("abort", func(c jswani.FunctionCall) jswani.Value {
 			var reason jswani.Value
 			if len(c.Arguments) > 0 {
@@ -332,7 +332,7 @@ func (s *jswaniSession) installFetchTypes() {
 		s.formDatas[o] = st
 
 		makeEntry := func(name string, val jswani.Value, filename string) formDataEntry {
-			if bo, ok := val.(*jswani.Object); ok {
+			if bo, ok := val.AsObject(); ok {
 				if bd, exists := s.blobs[bo]; exists {
 					return formDataEntry{name: name, blobVal: bo, blob: bd, filename: filename}
 				}
@@ -341,7 +341,7 @@ func (s *jswaniSession) installFetchTypes() {
 		}
 		entryValue := func(e formDataEntry) jswani.Value {
 			if e.blobVal != nil {
-				return e.blobVal
+				return e.blobVal.Val()
 			}
 			return vm.ToValue(e.strVal)
 		}
@@ -402,7 +402,7 @@ func (s *jswaniSession) installFetchTypes() {
 					out = append(out, entryValue(e))
 				}
 			}
-			return vm.NewArray(out...)
+			return vm.NewArray(out...).Val()
 		})
 		_ = o.Set("has", func(c jswani.FunctionCall) jswani.Value {
 			name := c.Argument(0).String()
@@ -446,7 +446,7 @@ func (s *jswaniSession) installFetchTypes() {
 			return newLiveIterator(vm, func() []jswani.Value {
 				out := make([]jswani.Value, len(st.entries))
 				for i, e := range st.entries {
-					out[i] = vm.NewArray(e.name, entryValue(e))
+					out[i] = vm.NewArray(e.name, entryValue(e)).Val()
 				}
 				return out
 			})
@@ -465,7 +465,7 @@ func (s *jswaniSession) installFetchTypes() {
 			}
 			thisArg := c.Argument(1)
 			for _, e := range append([]formDataEntry(nil), st.entries...) {
-				_, _ = fn(thisArg, entryValue(e), vm.ToValue(e.name), o)
+				_, _ = fn(thisArg, entryValue(e), vm.ToValue(e.name), o.Val())
 			}
 			return jswani.Undefined()
 		})
@@ -534,18 +534,18 @@ func (s *jswaniSession) installFetchTypes() {
 			}
 		}
 		if len(call.Arguments) > 1 && !jswani.IsUndefined(call.Argument(1)) && !jswani.IsNull(call.Argument(1)) {
-			if init, ok := call.Argument(1).(*jswani.Object); ok {
-				if sv := init.Get("status"); sv != nil && !jswani.IsUndefined(sv) {
+			if init, ok := call.Argument(1).AsObject(); ok {
+				if sv := init.Get("status"); !sv.IsZero() && !jswani.IsUndefined(sv) {
 					st := int(sv.ToInteger())
 					if st < 200 || st > 599 {
 						panic(s.newRangeError("Response: status must be in range 200..599"))
 					}
 					res.status = st
 				}
-				if stv := init.Get("statusText"); stv != nil && !jswani.IsUndefined(stv) {
+				if stv := init.Get("statusText"); !stv.IsZero() && !jswani.IsUndefined(stv) {
 					res.statusText = stv.String()
 				}
-				if hv := init.Get("headers"); hv != nil && !jswani.IsUndefined(hv) && !jswani.IsNull(hv) {
+				if hv := init.Get("headers"); !hv.IsZero() && !jswani.IsUndefined(hv) && !jswani.IsNull(hv) {
 					h := http.Header{}
 					s.populateHeaders(h, hv)
 					for k, vals := range h {
@@ -570,20 +570,20 @@ func (s *jswaniSession) installFetchTypes() {
 			body:    b,
 		}
 		if len(call.Arguments) > 1 && !jswani.IsUndefined(call.Argument(1)) && !jswani.IsNull(call.Argument(1)) {
-			if init, ok := call.Argument(1).(*jswani.Object); ok {
-				if sv := init.Get("status"); sv != nil && !jswani.IsUndefined(sv) {
+			if init, ok := call.Argument(1).AsObject(); ok {
+				if sv := init.Get("status"); !sv.IsZero() && !jswani.IsUndefined(sv) {
 					res.status = int(sv.ToInteger())
 				}
-				if stv := init.Get("statusText"); stv != nil && !jswani.IsUndefined(stv) {
+				if stv := init.Get("statusText"); !stv.IsZero() && !jswani.IsUndefined(stv) {
 					res.statusText = stv.String()
 				}
-				if hv := init.Get("headers"); hv != nil && !jswani.IsUndefined(hv) && !jswani.IsNull(hv) {
+				if hv := init.Get("headers"); !hv.IsZero() && !jswani.IsUndefined(hv) && !jswani.IsNull(hv) {
 					s.populateHeaders(res.headers, hv)
 				}
 			}
 		}
 		o := vm.NewObject()
-		return s.initFetchResponse(o, res, "", "default")
+		return s.initFetchResponse(o, res, "", "default").Val()
 	})
 	_ = respCtor.Set("redirect", func(call jswani.FunctionCall) jswani.Value {
 		if len(call.Arguments) < 1 {
@@ -610,21 +610,21 @@ func (s *jswaniSession) installFetchTypes() {
 		return s.initFetchResponse(o, xhrResult{
 			status:  status,
 			headers: http.Header{"Location": {u.String()}},
-		}, "", "default")
+		}, "", "default").Val()
 	})
 	_ = respCtor.Set("error", func(jswani.FunctionCall) jswani.Value {
 		o := vm.NewObject()
 		return s.initFetchResponse(o, xhrResult{
 			status:  0,
 			headers: http.Header{},
-		}, "", "error")
+		}, "", "error").Val()
 	})
 	_ = vm.Set("Response", respCtor)
 }
 
 func (s *jswaniSession) populateHeaders(h http.Header, v jswani.Value) {
 	vm := s.vm
-	if o, ok := v.(*jswani.Object); ok {
+	if o, ok := v.AsObject(); ok {
 		if st, exists := s.headersMap[o]; exists {
 			for k, vals := range st.h {
 				if st.hideSetCookie && isCookieResponseHeader(k) {
@@ -747,7 +747,7 @@ func (s *jswaniSession) initHeadersObject(o *jswani.Object, h http.Header, hideS
 			out := make([]jswani.Value, len(names))
 			for i, n := range names {
 				v, _ := getJoined(n)
-				out[i] = vm.NewArray(n, v)
+				out[i] = vm.NewArray(n, v).Val()
 			}
 			return out
 		})
@@ -767,7 +767,7 @@ func (s *jswaniSession) initHeadersObject(o *jswani.Object, h http.Header, hideS
 		thisArg := call.Argument(1)
 		for _, n := range sortedNames() {
 			v, _ := getJoined(n)
-			_, _ = fn(thisArg, vm.ToValue(v), vm.ToValue(n), o)
+			_, _ = fn(thisArg, vm.ToValue(v), vm.ToValue(n), o.Val())
 		}
 		return jswani.Undefined()
 	})
@@ -775,10 +775,10 @@ func (s *jswaniSession) initHeadersObject(o *jswani.Object, h http.Header, hideS
 }
 
 func (s *jswaniSession) extractBodyBytes(v jswani.Value) ([]byte, string) {
-	if v == nil || jswani.IsUndefined(v) || jswani.IsNull(v) {
+	if v.IsZero() || jswani.IsUndefined(v) || jswani.IsNull(v) {
 		return nil, ""
 	}
-	if o, ok := v.(*jswani.Object); ok {
+	if o, ok := v.AsObject(); ok {
 		if fd, exists := s.formDatas[o]; exists {
 			return fd.encodeMultipart()
 		}
@@ -807,7 +807,7 @@ func (s *jswaniSession) parseRequestArgs(args []jswani.Value) *jsRequestData {
 	}
 	if str, ok := input.Export().(string); ok {
 		rd.url = str
-	} else if o, ok := input.(*jswani.Object); ok {
+	} else if o, ok := input.AsObject(); ok {
 		if prev, exists := s.reqData[o]; exists {
 			rd.url = prev.url
 			rd.method = prev.method
@@ -820,7 +820,7 @@ func (s *jswaniSession) parseRequestArgs(args []jswani.Value) *jsRequestData {
 				initHasBody := false
 				if len(args) > 1 && !jswani.IsUndefined(args[1]) && !jswani.IsNull(args[1]) {
 					if io2 := args[1].ToObject(vm); io2 != nil {
-						if bv := io2.Get("body"); bv != nil && !jswani.IsUndefined(bv) && !jswani.IsNull(bv) {
+						if bv := io2.Get("body"); !bv.IsZero() && !jswani.IsUndefined(bv) && !jswani.IsNull(bv) {
 							initHasBody = true
 						}
 					}
@@ -838,7 +838,7 @@ func (s *jswaniSession) parseRequestArgs(args []jswani.Value) *jsRequestData {
 			}
 			rd.signal = prev.signal
 		} else {
-			if uv := o.Get("url"); uv != nil && !jswani.IsUndefined(uv) {
+			if uv := o.Get("url"); !uv.IsZero() && !jswani.IsUndefined(uv) {
 				rd.url = uv.String()
 			}
 			s.applyRequestInit(rd, o)
@@ -859,27 +859,27 @@ func (s *jswaniSession) parseRequestArgs(args []jswani.Value) *jsRequestData {
 }
 
 func (s *jswaniSession) applyRequestInit(rd *jsRequestData, o *jswani.Object) {
-	if v := o.Get("method"); v != nil && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
+	if v := o.Get("method"); !v.IsZero() && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
 		rd.method = strings.ToUpper(v.String())
 	}
-	if v := o.Get("headers"); v != nil && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
+	if v := o.Get("headers"); !v.IsZero() && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
 		h := http.Header{}
 		s.populateHeaders(h, v)
 		rd.headers = h
 	}
-	if v := o.Get("body"); v != nil && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
+	if v := o.Get("body"); !v.IsZero() && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
 		b, ct := s.extractBodyBytes(v)
 		rd.body = b
 		rd.hasBody = true
 		rd.contentType = ct
 	}
-	if v := o.Get("credentials"); v != nil && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
+	if v := o.Get("credentials"); !v.IsZero() && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
 		if credentials := v.String(); credentials != "" {
 			rd.credentials = credentials
 		}
 	}
-	if v := o.Get("signal"); v != nil && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
-		if so, ok := v.(*jswani.Object); ok {
+	if v := o.Get("signal"); !v.IsZero() && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
+		if so, ok := v.AsObject(); ok {
 			if st, exists := s.signals[so]; exists {
 				rd.signal = st
 			}
@@ -902,7 +902,7 @@ func (s *jswaniSession) initRequestObject(o *jswani.Object, rd *jsRequestData) *
 		_ = o.Set("signal", jswani.Null())
 	}
 
-	_ = o.DefineAccessorProperty("bodyUsed", vm.ToValue(func() bool { return rd.used }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	_ = o.DefineAccessorProperty("bodyUsed", vm.ToValue(func() bool { return rd.used }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	consume := func() ([]byte, bool) {
 		if rd.used {
 			return nil, false
@@ -970,7 +970,7 @@ func (s *jswaniSession) initRequestObject(o *jswani.Object, rd *jsRequestData) *
 			signal:      rd.signal,
 		}
 		no := vm.NewObject()
-		return s.initRequestObject(no, cp)
+		return s.initRequestObject(no, cp).Val()
 	})
 	return o
 }

@@ -40,12 +40,12 @@ func installShadow(vm *jswani.Runtime, b *docBinding, ifaces *interfaceSet) {
 	}
 	ifaces.htmlElem.Set("attachShadow", func(call jswani.FunctionCall) jswani.Value {
 		n := hostOf(call.This, "attachShadow")
-		init, _ := call.Argument(0).(*jswani.Object)
+		init, _ := call.Argument(0).AsObject()
 		if init == nil {
 			panic(vm.NewTypeError("attachShadow: a ShadowRootInit dictionary with a mode is required"))
 		}
 		mode := ""
-		if m := init.Get("mode"); m != nil && !jswani.IsUndefined(m) {
+		if m := init.Get("mode"); !m.IsZero() && !jswani.IsUndefined(m) {
 			mode = m.String()
 		}
 		if mode != "open" && mode != "closed" {
@@ -65,11 +65,11 @@ func installShadow(vm *jswani.Runtime, b *docBinding, ifaces *interfaceSet) {
 			return jswani.Null()
 		}
 		return b.wrap(st.roots[n])
-	}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	ifaces.htmlElem.Set("attachInternals", func(call jswani.FunctionCall) jswani.Value {
 		n := hostOf(call.This, "attachInternals")
 		if o, ok := st.internals[n]; ok {
-			return o
+			return o.Val()
 		}
 		o := vm.NewObject()
 		o.DefineAccessorProperty("shadowRoot", vm.ToValue(func() jswani.Value {
@@ -77,9 +77,9 @@ func installShadow(vm *jswani.Runtime, b *docBinding, ifaces *interfaceSet) {
 				return b.wrap(r)
 			}
 			return jswani.Null()
-		}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		st.internals[n] = o
-		return o
+		return o.Val()
 	})
 }
 
@@ -93,5 +93,5 @@ func (b *docBinding) decorateShadowRoot(vm *jswani.Runtime, o *jswani.Object, n 
 		return
 	}
 	o.DefineAccessorProperty("host", vm.ToValue(func() jswani.Value { return b.wrap(host) }),
-		nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 }

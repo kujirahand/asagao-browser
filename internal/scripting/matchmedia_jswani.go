@@ -54,8 +54,8 @@ func (s *jswaniSession) installMatchMedia() {
 		jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 
 	stateOf := func(this jswani.Value) *mediaQueryList {
-		if o, ok := this.(*jswani.Object); ok && o != nil {
-			if v := o.GetSymbol(mqlStateSym); v != nil {
+		if o, ok := this.AsObject(); ok && o != nil {
+			if v := o.GetSymbol(mqlStateSym); !v.IsZero() {
 				if st, ok := v.Export().(*mediaQueryList); ok {
 					return st
 				}
@@ -64,7 +64,7 @@ func (s *jswaniSession) installMatchMedia() {
 		panic(vm.NewTypeError("Illegal invocation"))
 	}
 	callable := func(v jswani.Value) (jswani.Callable, bool) {
-		if v == nil || jswani.IsUndefined(v) || jswani.IsNull(v) {
+		if v.IsZero() || jswani.IsUndefined(v) || jswani.IsNull(v) {
 			return nil, false
 		}
 		fn, ok := jswani.AssertFunction(v)
@@ -74,14 +74,14 @@ func (s *jswaniSession) installMatchMedia() {
 	// a boolean is the capture flag, an object carries capture
 	// and once properties.
 	optionsOf := func(v jswani.Value) (capture, once bool) {
-		if v == nil || jswani.IsUndefined(v) || jswani.IsNull(v) {
+		if v.IsZero() || jswani.IsUndefined(v) || jswani.IsNull(v) {
 			return false, false
 		}
-		if o, ok := v.(*jswani.Object); ok {
-			if cv := o.Get("capture"); cv != nil {
+		if o, ok := v.AsObject(); ok {
+			if cv := o.Get("capture"); !cv.IsZero() {
 				capture = cv.ToBoolean()
 			}
-			if ov := o.Get("once"); ov != nil {
+			if ov := o.Get("once"); !ov.IsZero() {
 				once = ov.ToBoolean()
 			}
 			return capture, once
@@ -165,7 +165,7 @@ func (s *jswaniSession) installMatchMedia() {
 		return jswani.Undefined()
 	})
 	method("dispatchEvent", func(call jswani.FunctionCall, st *mediaQueryList) jswani.Value {
-		ev, _ := call.Argument(0).(*jswani.Object)
+		ev, _ := call.Argument(0).AsObject()
 		if ev == nil {
 			panic(vm.NewTypeError("dispatchEvent: argument is not an Event"))
 		}
@@ -173,7 +173,7 @@ func (s *jswaniSession) installMatchMedia() {
 		var es *eventState
 		if es = eventStateOf(ev); es != nil {
 			typ = es.typ
-		} else if v := ev.Get("type"); v != nil {
+		} else if v := ev.Get("type"); !v.IsZero() {
 			typ = v.String()
 		}
 		if typ == "change" {
@@ -203,10 +203,10 @@ func (s *jswaniSession) installMatchMedia() {
 		_ = obj.DefineDataPropertySymbol(mqlStateSym, vm.ToValue(st),
 			jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_FALSE)
 		_ = obj.DefineAccessorProperty("media", vm.ToValue(func() jswani.Value { return vm.ToValue(st.query) }),
-			nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		_ = obj.DefineAccessorProperty("matches", vm.ToValue(func() jswani.Value {
 			return vm.ToValue(s.evalMediaQuery(st.query))
-		}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		_ = obj.DefineAccessorProperty("onchange",
 			vm.ToValue(func() jswani.Value {
 				if st.handler != nil {
@@ -216,7 +216,7 @@ func (s *jswaniSession) installMatchMedia() {
 			}),
 			vm.ToValue(func(v jswani.Value) { setOnchange(st, v) }),
 			jswani.FLAG_FALSE, jswani.FLAG_TRUE)
-		return obj
+		return obj.Val()
 	})
 }
 
@@ -256,7 +256,7 @@ func (s *jswaniSession) unregisterMQL(st *mediaQueryList) {
 func (s *jswaniSession) deliverMediaChange(st *mediaQueryList, ev *jswani.Object) (interrupted bool) {
 	es := eventStateOf(ev)
 	if es != nil {
-		es.current = st.obj
+		es.current = st.obj.Val()
 		defer func() { es.current = jswani.Null() }()
 	}
 	snap := append([]*mqlListener(nil), st.listeners...)
@@ -276,7 +276,7 @@ func (s *jswaniSession) deliverMediaChange(st *mediaQueryList, ev *jswani.Object
 				st.handler = nil
 			}
 		}
-		if s.call("change listener", l.fn, st.obj, ev) {
+		if s.call("change listener", l.fn, st.obj.Val(), ev.Val()) {
 			return true
 		}
 	}
@@ -297,7 +297,7 @@ func (s *jswaniSession) fireMediaChanges() {
 			"media":   s.vm.ToValue(st.query),
 			"matches": s.vm.ToValue(now),
 		})
-		es.target = st.obj
+		es.target = st.obj.Val()
 		if s.deliverMediaChange(st, ev) {
 			return
 		}

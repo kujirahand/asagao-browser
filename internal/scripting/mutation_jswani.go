@@ -89,8 +89,8 @@ func (s *jswaniSession) installMutationObserver() {
 	s.mutProto = proto
 
 	stateOf := func(v jswani.Value) *mutationObserver {
-		if o, ok := v.(*jswani.Object); ok && o != nil {
-			if sv := o.GetSymbol(moStateSym); sv != nil {
+		if o, ok := v.AsObject(); ok && o != nil {
+			if sv := o.GetSymbol(moStateSym); !sv.IsZero() {
 				if st, ok := sv.Export().(*mutationObserver); ok {
 					return st
 				}
@@ -165,7 +165,7 @@ func (ob *mutationObserver) registeredIn(s *jswaniSession) bool {
 // mutationTarget resolves an observe() target: a node wrapper, or
 // the document object, which observes the root element.
 func (s *jswaniSession) mutationTarget(v jswani.Value) *dom.Node {
-	if o, ok := v.(*jswani.Object); ok && o == s.b.doc {
+	if o, ok := v.AsObject(); ok && o == s.b.doc {
 		return s.b.root
 	}
 	if n := s.b.nodeOf(v); n != nil {
@@ -180,16 +180,16 @@ func (s *jswaniSession) mutationTarget(v jswani.Value) *dom.Node {
 // when the corresponding flag is not given.
 func (s *jswaniSession) mutationOptions(v jswani.Value) mutationObserverOptions {
 	vm := s.vm
-	if v == nil || jswani.IsUndefined(v) || jswani.IsNull(v) {
+	if v.IsZero() || jswani.IsUndefined(v) || jswani.IsNull(v) {
 		panic(vm.NewTypeError("MutationObserver.observe: options are required"))
 	}
-	o, ok := v.(*jswani.Object)
+	o, ok := v.AsObject()
 	if !ok {
 		panic(vm.NewTypeError("MutationObserver.observe: options are not an object"))
 	}
 	has := func(name string) bool {
 		gv := o.Get(name)
-		return gv != nil && !jswani.IsUndefined(gv)
+		return !gv.IsZero() && !jswani.IsUndefined(gv)
 	}
 	opts := mutationObserverOptions{
 		childList:             has("childList") && o.Get("childList").ToBoolean(),
@@ -201,7 +201,7 @@ func (s *jswaniSession) mutationOptions(v jswani.Value) mutationObserverOptions 
 	}
 	if has("attributeFilter") {
 		opts.attributeFilter = map[string]bool{}
-		if arr, ok := o.Get("attributeFilter").(*jswani.Object); ok {
+		if arr, ok := o.Get("attributeFilter").AsObject(); ok {
 			length := int(arr.Get("length").ToInteger())
 			for i := 0; i < length; i++ {
 				opts.attributeFilter[arr.GetIdx(int64(i)).String()] = true
@@ -354,8 +354,8 @@ func (s *jswaniSession) queueMutationDelivery(ob *mutationObserver) {
 		}
 		records := ob.pending
 		ob.pending = nil
-		s.call("MutationObserver callback", ob.callback, ob.obj,
-			s.mutationRecordArray(records), ob.obj)
+		s.call("MutationObserver callback", ob.callback, ob.obj.Val(),
+			s.mutationRecordArray(records), ob.obj.Val())
 		// DOM changes can move elements across the intersection
 		// thresholds; re-evaluate IntersectionObservers at the
 		// same checkpoint (Issue #374).
@@ -386,7 +386,7 @@ func (s *jswaniSession) mutationRecordArray(records []*mutationEvent) jswani.Val
 		for i, n := range nodes {
 			vals[i] = s.b.wrap(n)
 		}
-		return vm.NewArray(vals...)
+		return vm.NewArray(vals...).Val()
 	}
 	nodeOrNull := func(n *dom.Node) jswani.Value {
 		if n == nil {
@@ -416,7 +416,7 @@ func (s *jswaniSession) mutationRecordArray(records []*mutationEvent) jswani.Val
 		}
 		vals[i] = o
 	}
-	return vm.NewArray(vals...)
+	return vm.NewArray(vals...).Val()
 }
 
 // --- Notified writers -------------------------------------------------
@@ -465,7 +465,7 @@ func (b *docBinding) childListMutating(target *dom.Node, added, removed []*dom.N
 // ([LegacyNullToEmptyString]): null and undefined become the empty string.
 // CharacterData.data does not use it; it stringifies null as "null".
 func charDataString(v jswani.Value) string {
-	if v == nil || jswani.IsNull(v) || jswani.IsUndefined(v) {
+	if v.IsZero() || jswani.IsNull(v) || jswani.IsUndefined(v) {
 		return ""
 	}
 	return v.String()

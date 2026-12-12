@@ -148,7 +148,7 @@ func (f *intlRelativeTimeFormat) parts(value float64, unit string) []intlPart {
 // intlRelParts validates the arguments (ToNumber / unit normalization) and builds
 // the parts. Invalid input throws as in ECMA-402 PartitionRelativeTimePattern.
 func (s *jswaniSession) intlRelParts(f *intlRelativeTimeFormat, v, u jswani.Value) []intlPart {
-	if u == nil || jswani.IsUndefined(u) {
+	if u.IsZero() || jswani.IsUndefined(u) {
 		panic(s.vm.NewTypeError("Invalid unit argument for format() 'undefined'"))
 	}
 	unitStr := u.String()
@@ -157,7 +157,7 @@ func (s *jswaniSession) intlRelParts(f *intlRelativeTimeFormat, v, u jswani.Valu
 		unit = unit[:len(unit)-1]
 	}
 	val := 0.0
-	if v != nil {
+	if !v.IsZero() {
 		val = v.ToFloat()
 	}
 	if !intlRelUnits[unit] {
@@ -197,7 +197,7 @@ func (s *jswaniSession) installIntlRelativeTimeFormat(intlObj *jswani.Object, re
 		if f == nil {
 			panic(vm.NewTypeError("Method get Intl.RelativeTimeFormat.prototype.format called on incompatible receiver"))
 		}
-		if f.bound == nil {
+		if f.bound.IsZero() {
 			f.bound = vm.ToValue(func(c jswani.FunctionCall) jswani.Value {
 				return vm.ToValue(intlJoinParts(s.intlRelParts(f, c.Argument(0), c.Argument(1))))
 			})
@@ -215,7 +215,7 @@ func (s *jswaniSession) installIntlRelativeTimeFormat(intlObj *jswani.Object, re
 		_ = o.Set("style", f.style)
 		_ = o.Set("numeric", f.numeric)
 		_ = o.Set("numberingSystem", "latn")
-		return o
+		return o.Val()
 	})
 	_ = ctor.Set("supportedLocalesOf", s.intlSupportedLocalesOf)
 	_ = intlObj.Set("RelativeTimeFormat", ctor)
@@ -314,21 +314,21 @@ func (f *intlListFormat) parts(items []string) []intlPart {
 
 // intlStringList implements StringListFromIterable for array-likes.
 func (s *jswaniSession) intlStringList(v jswani.Value) []string {
-	if v == nil || jswani.IsUndefined(v) {
+	if v.IsZero() || jswani.IsUndefined(v) {
 		return nil
 	}
-	obj, ok := v.(*jswani.Object)
+	obj, ok := v.AsObject()
 	if !ok || jswani.IsNull(v) {
 		panic(s.vm.NewTypeError("Iterable yielded " + v.String() + " which is not a string"))
 	}
 	n := 0
-	if lv := obj.Get("length"); lv != nil && !jswani.IsUndefined(lv) {
+	if lv := obj.Get("length"); !lv.IsZero() && !jswani.IsUndefined(lv) {
 		n = int(lv.ToInteger())
 	}
 	items := make([]string, 0, n)
 	for i := 0; i < n; i++ {
 		e := obj.Get(strconv.Itoa(i))
-		if e == nil || jswani.IsUndefined(e) || jswani.IsNull(e) {
+		if e.IsZero() || jswani.IsUndefined(e) || jswani.IsNull(e) {
 			panic(s.vm.NewTypeError("Iterable yielded undefined which is not a string"))
 		}
 		items = append(items, e.String())
@@ -362,7 +362,7 @@ func (s *jswaniSession) installIntlListFormat(intlObj *jswani.Object, reg *intlR
 		if f == nil {
 			panic(vm.NewTypeError("Method get Intl.ListFormat.prototype.format called on incompatible receiver"))
 		}
-		if f.bound == nil {
+		if f.bound.IsZero() {
 			f.bound = vm.ToValue(func(c jswani.FunctionCall) jswani.Value {
 				return vm.ToValue(intlJoinParts(f.parts(s.intlStringList(c.Argument(0)))))
 			})
@@ -379,7 +379,7 @@ func (s *jswaniSession) installIntlListFormat(intlObj *jswani.Object, reg *intlR
 		_ = o.Set("locale", f.loc.tag)
 		_ = o.Set("type", f.typ)
 		_ = o.Set("style", f.style)
-		return o
+		return o.Val()
 	})
 	_ = ctor.Set("supportedLocalesOf", s.intlSupportedLocalesOf)
 	_ = intlObj.Set("ListFormat", ctor)
@@ -539,7 +539,7 @@ func (s *jswaniSession) installIntlDisplayNames(intlObj *jswani.Object, reg *int
 	_ = proto.Set("of", func(call jswani.FunctionCall) jswani.Value {
 		f := state(call, "of")
 		arg := call.Argument(0)
-		if arg == nil || jswani.IsUndefined(arg) {
+		if arg.IsZero() || jswani.IsUndefined(arg) {
 			panic(vm.NewTypeError("Intl.DisplayNames.prototype.of requires a code"))
 		}
 		name, ok := s.intlDisplayOf(f, arg.String())
@@ -558,7 +558,7 @@ func (s *jswaniSession) installIntlDisplayNames(intlObj *jswani.Object, reg *int
 		if f.typ == "language" {
 			_ = o.Set("languageDisplay", f.languageDisplay)
 		}
-		return o
+		return o.Val()
 	})
 	_ = ctor.Set("supportedLocalesOf", s.intlSupportedLocalesOf)
 	_ = intlObj.Set("DisplayNames", ctor)
@@ -708,7 +708,7 @@ func (s *jswaniSession) installIntlCollator(intlObj *jswani.Object, reg *intlReg
 		if c == nil {
 			panic(vm.NewTypeError("Method get Intl.Collator.prototype.compare called on incompatible receiver"))
 		}
-		if c.bound == nil {
+		if c.bound.IsZero() {
 			c.bound = vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
 				if len(call.Arguments) < 2 {
 					panic(vm.NewTypeError("Intl.Collator.prototype.compare requires two arguments"))
@@ -731,7 +731,7 @@ func (s *jswaniSession) installIntlCollator(intlObj *jswani.Object, reg *intlReg
 		_ = o.Set("collation", "default")
 		_ = o.Set("numeric", c.numeric)
 		_ = o.Set("caseFirst", c.caseFirst)
-		return o
+		return o.Val()
 	})
 	_ = ctor.Set("supportedLocalesOf", s.intlSupportedLocalesOf)
 	_ = intlObj.Set("Collator", ctor)

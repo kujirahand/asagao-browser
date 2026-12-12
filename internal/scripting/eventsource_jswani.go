@@ -39,8 +39,8 @@ func (s *jswaniSession) installEventSource() {
 		}
 		withCreds := false
 		if len(call.Arguments) > 1 && !jswani.IsUndefined(call.Argument(1)) && !jswani.IsNull(call.Argument(1)) {
-			if opts, ok := call.Argument(1).(*jswani.Object); ok {
-				if v := opts.Get("withCredentials"); v != nil && !jswani.IsUndefined(v) {
+			if opts, ok := call.Argument(1).AsObject(); ok {
+				if v := opts.Get("withCredentials"); !v.IsZero() && !jswani.IsUndefined(v) {
 					withCreds = v.ToBoolean()
 				}
 			}
@@ -91,14 +91,14 @@ func (s *jswaniSession) installEventSource() {
 			for k, v := range props {
 				_ = ev.Set(k, v)
 			}
-			if on := o.Get("on" + typ); on != nil && !jswani.IsUndefined(on) && !jswani.IsNull(on) {
+			if on := o.Get("on" + typ); !on.IsZero() && !jswani.IsUndefined(on) && !jswani.IsNull(on) {
 				if fn, ok := jswani.AssertFunction(on); ok {
-					s.call("EventSource on"+typ, fn, o, ev)
+					s.call("EventSource on"+typ, fn, o.Val(), ev.Val())
 				}
 			}
 			for _, l := range append([]*esListener(nil), ls...) {
 				if l.typ == typ {
-					s.call("EventSource "+typ, l.fn, o, ev)
+					s.call("EventSource "+typ, l.fn, o.Val(), ev.Val())
 				}
 			}
 		}
@@ -107,7 +107,7 @@ func (s *jswaniSession) installEventSource() {
 		_ = o.Set("url", target.String())
 		_ = o.Set("withCredentials", withCreds)
 		_ = o.DefineAccessorProperty("readyState",
-			vm.ToValue(func() int { return int(readyState.Load()) }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			vm.ToValue(func() int { return int(readyState.Load()) }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		_ = o.Set("onopen", jswani.Null())
 		_ = o.Set("onmessage", jswani.Null())
 		_ = o.Set("onerror", jswani.Null())

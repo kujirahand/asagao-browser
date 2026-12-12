@@ -483,7 +483,7 @@ func (s *jswaniSession) newComputedStyleObject(n *dom.Node) jswani.Value {
 	})
 	if err := o.DefineAccessorProperty("length",
 		vm.ToValue(func(jswani.FunctionCall) jswani.Value { return vm.ToValue(len(computedProps)) }),
-		nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE); err != nil {
+		jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE); err != nil {
 		panic(err)
 	}
 	if err := o.DefineAccessorProperty("cssText",
@@ -497,6 +497,6 @@ func (s *jswaniSession) newComputedStyleObject(n *dom.Node) jswani.Value {
 	if s.computedObjCache == nil {
 		s.computedObjCache = map[*dom.Node]jswani.Value{}
 	}
-	s.computedObjCache[n] = o
-	return o
+	s.computedObjCache[n] = o.Val()
+	return o.Val()
 }

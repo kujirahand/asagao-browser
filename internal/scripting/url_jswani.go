@@ -66,7 +66,7 @@ func (s *jswaniSession) installURL() {
 					vals = append(vals, p.v)
 				}
 			}
-			return vm.NewArray(vals...)
+			return vm.NewArray(vals...).Val()
 		})
 		sp.Set("has", func(name string) bool {
 			for _, p := range pairs {
@@ -146,7 +146,7 @@ func (s *jswaniSession) installURL() {
 			}
 			for i := 0; i < len(pairs); i++ {
 				p := pairs[i]
-				if _, err := fn(call.Argument(1), vm.ToValue(p.v), vm.ToValue(p.k), sp); err != nil {
+				if _, err := fn(call.Argument(1), vm.ToValue(p.v), vm.ToValue(p.k), sp.Val()); err != nil {
 					panic(err)
 				}
 			}

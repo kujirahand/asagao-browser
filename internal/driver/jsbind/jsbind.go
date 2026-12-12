@@ -282,7 +282,7 @@ func (b *Binding) installBuilder(global *jswani.Object) {
 		if err != nil {
 			b.throw(err)
 		}
-		return b.newDriverObject(d)
+		return b.newDriverObject(d).Val()
 	})
 	_, err := b.vm.RunScript("jsbind-builder", `
 globalThis.Builder = (function (factory) {
@@ -350,7 +350,7 @@ func (b *Binding) newDriverObject(d *driver.Driver) *jswani.Object {
 		return b.resolved(b.vm.ToValue(h.d.PageSource()))
 	})
 	_ = obj.Set("navigate", func(jswani.FunctionCall) jswani.Value {
-		return h.newNavigationObject()
+		return h.newNavigationObject().Val()
 	})
 	_ = obj.Set("findElement", func(call jswani.FunctionCall) jswani.Value {
 		el, err := h.d.FindElement(b.unwrapLocator(call.Argument(0)))
@@ -379,7 +379,7 @@ func (b *Binding) newDriverObject(d *driver.Driver) *jswani.Object {
 			if len(call.Arguments) > 2 {
 				message = call.Argument(2)
 			}
-			v, err := b.waitPoll(jswani.Undefined(), h.obj, call.Argument(0), call.Argument(1), message)
+			v, err := b.waitPoll(jswani.Undefined(), h.obj.Val(), call.Argument(0), call.Argument(1), message)
 			if err != nil {
 				b.throw(err)
 			}
@@ -419,7 +419,7 @@ func (b *Binding) newDriverObject(d *driver.Driver) *jswani.Object {
 		return b.promiseErr(h.d.SaveScreenshot(call.Argument(0).String()))
 	})
 	_ = obj.Set("manage", func(jswani.FunctionCall) jswani.Value {
-		return h.newManageObject()
+		return h.newManageObject().Val()
 	})
 	_ = obj.Set("quit", func(jswani.FunctionCall) jswani.Value {
 		h.d.Quit()
@@ -644,7 +644,7 @@ func (b *Binding) wrapElement(el *driver.Element) jswani.Value {
 		return b.resolved(b.vm.ToValue(values))
 	})
 
-	return obj
+	return obj.Val()
 }
 
 func (b *Binding) unwrapElement(value jswani.Value) *driver.Element {
@@ -668,7 +668,7 @@ func (b *Binding) wrapCondition(cond driver.Condition) jswani.Value {
 	b.nextID++
 	_ = obj.Set("_asagaoId", b.nextID)
 	b.conditions[b.nextID] = cond
-	return obj
+	return obj.Val()
 }
 
 // unwrapCondition turns a JS wait argument into a Go condition.
@@ -677,12 +677,12 @@ func (b *Binding) wrapCondition(cond driver.Condition) jswani.Value {
 // JavaScript (see installWaitPoll).
 func (h *driverHandle) unwrapCondition(value jswani.Value) driver.Condition {
 	b := h.b
-	obj, ok := value.(*jswani.Object)
+	obj, ok := value.AsObject()
 	if !ok {
 		b.throw(fmt.Errorf("expected a condition or function"))
 	}
 	idv := obj.Get("_asagaoId")
-	if idv == nil {
+	if idv.IsZero() {
 		b.throw(fmt.Errorf("expected a condition or function"))
 	}
 	cond, ok := b.conditions[idv.ToInteger()]
@@ -693,12 +693,12 @@ func (h *driverHandle) unwrapCondition(value jswani.Value) driver.Condition {
 }
 
 func (b *Binding) tryUnwrapElement(value jswani.Value) *driver.Element {
-	obj, ok := value.(*jswani.Object)
+	obj, ok := value.AsObject()
 	if !ok {
 		return nil
 	}
 	idv := obj.Get("_asagaoId")
-	if idv == nil {
+	if idv.IsZero() {
 		return nil
 	}
 	return b.elements[idv.ToInteger()]
@@ -752,7 +752,7 @@ func (b *Binding) errorValue(err error) jswani.Value {
 	if errors.As(err, &derr) {
 		_ = obj.Set("name", derr.Name)
 	}
-	return obj
+	return obj.Val()
 }
 
 func (b *Binding) throw(err error) {
@@ -764,7 +764,7 @@ func (b *Binding) throw(err error) {
 // "leave it alone".
 func durationProperty(obj *jswani.Object, name string) time.Duration {
 	value := obj.Get(name)
-	if value == nil || jswani.IsUndefined(value) || jswani.IsNull(value) {
+	if value.IsZero() || jswani.IsUndefined(value) || jswani.IsNull(value) {
 		return -1
 	}
 	return time.Duration(value.ToInteger()) * time.Millisecond

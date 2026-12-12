@@ -52,10 +52,10 @@ func (s *jswaniSession) installAsagao() {
 			return s.bookmarkPromise(func() (jswani.Value, error) {
 				title, url, err := s.bookmarkAddArgs(call)
 				if err != nil {
-					return nil, err
+					return jswani.Value{}, err
 				}
 				if _, err := s.bookmarks.Add(title, url); err != nil {
-					return nil, err
+					return jswani.Value{}, err
 				}
 				return jswani.Undefined(), nil
 			})
@@ -64,10 +64,10 @@ func (s *jswaniSession) installAsagao() {
 			return s.bookmarkPromise(func() (jswani.Value, error) {
 				url, err := bookmarkURLArg(call)
 				if err != nil {
-					return nil, err
+					return jswani.Value{}, err
 				}
 				if _, err := s.bookmarks.Remove(url); err != nil {
-					return nil, err
+					return jswani.Value{}, err
 				}
 				return jswani.Undefined(), nil
 			})
@@ -76,19 +76,19 @@ func (s *jswaniSession) installAsagao() {
 			return s.bookmarkPromise(func() (jswani.Value, error) {
 				url, err := bookmarkURLArg(call)
 				if err != nil {
-					return nil, err
+					return jswani.Value{}, err
 				}
 				arg := call.Argument(1)
-				if arg == nil || jswani.IsUndefined(arg) || jswani.IsNull(arg) {
-					return nil, errBookmarkTitle
+				if arg.IsZero() || jswani.IsUndefined(arg) || jswani.IsNull(arg) {
+					return jswani.Value{}, errBookmarkTitle
 				}
 				obj := arg.ToObject(vm)
 				title, newURL := "", ""
 				if obj != nil {
-					if v := obj.Get("title"); v != nil && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
+					if v := obj.Get("title"); !v.IsZero() && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
 						title = v.String()
 					}
-					if v := obj.Get("url"); v != nil && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
+					if v := obj.Get("url"); !v.IsZero() && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
 						newURL = v.String()
 					}
 				}
@@ -97,15 +97,15 @@ func (s *jswaniSession) installAsagao() {
 				// update is the plain rename and needs a title.
 				if newURL != "" && newURL != url {
 					if _, err := s.bookmarks.Edit(url, newURL, title); err != nil {
-						return nil, err
+						return jswani.Value{}, err
 					}
 					return jswani.Undefined(), nil
 				}
 				if title == "" {
-					return nil, errBookmarkTitle
+					return jswani.Value{}, errBookmarkTitle
 				}
 				if _, err := s.bookmarks.Update(url, title); err != nil {
-					return nil, err
+					return jswani.Value{}, err
 				}
 				return jswani.Undefined(), nil
 			})
@@ -114,7 +114,7 @@ func (s *jswaniSession) installAsagao() {
 			return s.bookmarkPromise(func() (jswani.Value, error) {
 				url, err := bookmarkURLArg(call)
 				if err != nil {
-					return nil, err
+					return jswani.Value{}, err
 				}
 				return vm.ToValue(s.bookmarks.Contains(url)), nil
 			})
@@ -142,17 +142,17 @@ func (s *jswaniSession) bookmarkAddArgs(call jswani.FunctionCall) (title, url st
 		return "", "", errBookmarkArgs
 	}
 	arg := call.Argument(0)
-	if arg == nil || jswani.IsUndefined(arg) || jswani.IsNull(arg) {
+	if arg.IsZero() || jswani.IsUndefined(arg) || jswani.IsNull(arg) {
 		return "", "", errBookmarkArgs
 	}
 	obj := arg.ToObject(s.vm)
 	if obj == nil {
 		return "", "", errBookmarkArgs
 	}
-	if v := obj.Get("title"); v != nil && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
+	if v := obj.Get("title"); !v.IsZero() && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
 		title = v.String()
 	}
-	if v := obj.Get("url"); v != nil && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
+	if v := obj.Get("url"); !v.IsZero() && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
 		url = v.String()
 	}
 	if url == "" {
@@ -168,7 +168,7 @@ func bookmarkURLArg(call jswani.FunctionCall) (string, error) {
 		return "", errBookmarkURL
 	}
 	v := call.Argument(0)
-	if v == nil || jswani.IsUndefined(v) || jswani.IsNull(v) {
+	if v.IsZero() || jswani.IsUndefined(v) || jswani.IsNull(v) {
 		return "", errBookmarkURL
 	}
 	u := v.String()
@@ -189,7 +189,7 @@ func (s *jswaniSession) bookmarkPromise(fn func() (jswani.Value, error)) jswani.
 		_ = reject(vm.NewGoError(err))
 		return vm.ToValue(promise)
 	}
-	if v == nil {
+	if v.IsZero() {
 		v = jswani.Undefined()
 	}
 	_ = resolve(v)

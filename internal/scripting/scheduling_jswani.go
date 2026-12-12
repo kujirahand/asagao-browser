@@ -83,8 +83,8 @@ func (s *jswaniSession) installScheduling() {
 		var hasTimeout bool
 		var deadline time.Time
 		if arg := call.Argument(1); !jswani.IsUndefined(arg) && !jswani.IsNull(arg) {
-			if o, ok := arg.(*jswani.Object); ok {
-				if tv := o.Get("timeout"); tv != nil && !jswani.IsUndefined(tv) {
+			if o, ok := arg.AsObject(); ok {
+				if tv := o.Get("timeout"); !tv.IsZero() && !jswani.IsUndefined(tv) {
 					ms := tv.ToFloat()
 					if ms >= 0 {
 						hasTimeout = true
@@ -108,7 +108,7 @@ func (s *jswaniSession) installScheduling() {
 				dl := vm.NewObject()
 				_ = dl.DefineAccessorProperty("didTimeout",
 					vm.ToValue(func() bool { return didTimeout }),
-					nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+					jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 				_ = dl.Set("timeRemaining", func() float64 {
 					rem := 50.0 - float64(s.clk.Now().Sub(start))/float64(time.Millisecond)
 					if rem < 0 {
@@ -116,7 +116,7 @@ func (s *jswaniSession) installScheduling() {
 					}
 					return rem
 				})
-				return []jswani.Value{dl}
+				return []jswani.Value{dl.Val()}
 			},
 		}
 		s.timers[t.id] = t

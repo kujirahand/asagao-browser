@@ -65,8 +65,8 @@ func (s *jswaniSession) installPerformanceObserver() {
 	s.perfObsProto = proto
 
 	stateOf := func(v jswani.Value) *perfObserver {
-		if o, ok := v.(*jswani.Object); ok && o != nil {
-			if sv := o.GetSymbol(perfObsStateSym); sv != nil {
+		if o, ok := v.AsObject(); ok && o != nil {
+			if sv := o.GetSymbol(perfObsStateSym); !sv.IsZero() {
 				if ob, ok := sv.Export().(*perfObserver); ok {
 					return ob
 				}
@@ -82,27 +82,27 @@ func (s *jswaniSession) installPerformanceObserver() {
 
 	method("observe", func(call jswani.FunctionCall, ob *perfObserver) jswani.Value {
 		opts := call.Argument(0)
-		if opts == nil || jswani.IsUndefined(opts) || jswani.IsNull(opts) {
+		if opts.IsZero() || jswani.IsUndefined(opts) || jswani.IsNull(opts) {
 			panic(vm.NewTypeError("PerformanceObserver.observe: an observe() call must include either entryTypes or type arguments"))
 		}
-		obj, ok := opts.(*jswani.Object)
+		obj, ok := opts.AsObject()
 		if !ok {
 			panic(vm.NewTypeError("PerformanceObserver.observe: options must be an object"))
 		}
 		var types []string
 		buffered := false
-		if bv := obj.Get("buffered"); bv != nil && !jswani.IsUndefined(bv) {
+		if bv := obj.Get("buffered"); !bv.IsZero() && !jswani.IsUndefined(bv) {
 			buffered = bv.ToBoolean()
 		}
 		entryTypes := obj.Get("entryTypes")
 		typ := obj.Get("type")
-		hasEntryTypes := entryTypes != nil && !jswani.IsUndefined(entryTypes) && !jswani.IsNull(entryTypes)
-		hasType := typ != nil && !jswani.IsUndefined(typ) && !jswani.IsNull(typ) && typ.String() != ""
+		hasEntryTypes := !entryTypes.IsZero() && !jswani.IsUndefined(entryTypes) && !jswani.IsNull(entryTypes)
+		hasType := !typ.IsZero() && !jswani.IsUndefined(typ) && !jswani.IsNull(typ) && typ.String() != ""
 		switch {
 		case hasEntryTypes && hasType:
 			panic(vm.NewTypeError("PerformanceObserver.observe: an observe() call must not include both entryTypes and type arguments"))
 		case hasEntryTypes:
-			arr, ok := entryTypes.(*jswani.Object)
+			arr, ok := entryTypes.AsObject()
 			if !ok {
 				panic(vm.NewTypeError("PerformanceObserver.observe: entryTypes must be an array"))
 			}
@@ -171,7 +171,7 @@ func (s *jswaniSession) installPerformanceObserver() {
 		_ = o.DefineDataPropertySymbol(perfObsStateSym, vm.ToValue(ob),
 			jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_FALSE)
 		_ = o.DefineAccessorProperty("droppedEntriesCount",
-			vm.ToValue(func() int { return 0 }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			vm.ToValue(func() int { return 0 }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		return o
 	}).ToObject(vm)
 	_ = ctor.Set("prototype", proto)
@@ -181,7 +181,7 @@ func (s *jswaniSession) installPerformanceObserver() {
 	for i, t := range perfSupportedEntryTypes {
 		supported[i] = t
 	}
-	_ = ctor.DefineDataProperty("supportedEntryTypes", vm.NewArray(supported...),
+	_ = ctor.DefineDataProperty("supportedEntryTypes", vm.NewArray(supported...).Val(),
 		jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	_ = vm.Set("PerformanceObserver", ctor)
 
@@ -210,7 +210,7 @@ func perfEntryTypeList(arr *jswani.Object) []string {
 	types := make([]string, 0, n)
 	for i := int64(0); i < n; i++ {
 		v := arr.Get(intToIndex(i))
-		if v == nil || jswani.IsUndefined(v) {
+		if v.IsZero() || jswani.IsUndefined(v) {
 			continue
 		}
 		types = append(types, v.String())
@@ -269,7 +269,7 @@ func (s *jswaniSession) queuePerfDelivery(ob *perfObserver) {
 		list := s.perfEntryListObject(entries)
 		opts := s.vm.NewObject()
 		_ = opts.Set("droppedEntriesCount", 0)
-		s.call("PerformanceObserver callback", ob.callback, ob.obj, list, ob.obj, opts)
+		s.call("PerformanceObserver callback", ob.callback, ob.obj.Val(), list.Val(), ob.obj.Val(), opts.Val())
 		return jswani.Undefined(), nil
 	})
 }
@@ -324,7 +324,7 @@ func (s *jswaniSession) perfEntryArray(entries []perfEntry) jswani.Value {
 	for i, e := range entries {
 		vals[i] = s.perfEntryObject(e)
 	}
-	return s.vm.NewArray(vals...)
+	return s.vm.NewArray(vals...).Val()
 }
 
 // perfEntryIn reports whether an equal entry is already in list

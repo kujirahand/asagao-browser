@@ -302,7 +302,7 @@ func (s *jswaniSession) intlIntOption(obj *jswani.Object, name string, lo, hi in
 		return 0, false
 	}
 	v := obj.Get(name)
-	if v == nil || jswani.IsUndefined(v) {
+	if v.IsZero() || jswani.IsUndefined(v) {
 		return 0, false
 	}
 	f := v.ToFloat()
@@ -549,7 +549,7 @@ func (s *jswaniSession) installIntlNumberFormat(intl *jswani.Object, reg *intlRe
 			if opts != nil {
 				raw = opts.Get("currency")
 			}
-			if raw == nil || jswani.IsUndefined(raw) {
+			if raw.IsZero() || jswani.IsUndefined(raw) {
 				panic(vm.NewTypeError("Currency code is required with currency style."))
 			}
 			code := raw.String()
@@ -593,7 +593,7 @@ func (s *jswaniSession) installIntlNumberFormat(intl *jswani.Object, reg *intlRe
 			f.useGrouping = "min2"
 		}
 		if opts != nil {
-			if g := opts.Get("useGrouping"); g != nil && !jswani.IsUndefined(g) {
+			if g := opts.Get("useGrouping"); !g.IsZero() && !jswani.IsUndefined(g) {
 				if _, isStr := g.Export().(string); isStr {
 					switch g.String() {
 					case "auto", "always", "never", "min2":
@@ -630,7 +630,7 @@ func (s *jswaniSession) installIntlNumberFormat(intl *jswani.Object, reg *intlRe
 	}
 	s.defineIntlBoundMethod(proto, "format", func(this *jswani.Object) jswani.Value {
 		f := lookup(this)
-		if f.bound == nil {
+		if f.bound.IsZero() {
 			f.bound = vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
 				return vm.ToValue(intlJoinParts(f.formatParts(call.Argument(0))))
 			})
@@ -639,7 +639,7 @@ func (s *jswaniSession) installIntlNumberFormat(intl *jswani.Object, reg *intlRe
 	})
 	s.defineIntlBoundMethod(proto, "formatToParts", func(this *jswani.Object) jswani.Value {
 		f := lookup(this)
-		if f.boundParts == nil {
+		if f.boundParts.IsZero() {
 			f.boundParts = vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
 				return s.intlPartsValue(f.formatParts(call.Argument(0)), false)
 			})
@@ -670,7 +670,7 @@ func (s *jswaniSession) installIntlNumberFormat(intl *jswani.Object, reg *intlRe
 			_ = o.Set("compactDisplay", f.compactDisplay)
 		}
 		_ = o.Set("signDisplay", f.signDisplay)
-		return o
+		return o.Val()
 	})
 	_ = intl.Set("NumberFormat", ctor)
 }
@@ -770,7 +770,7 @@ func (s *jswaniSession) installIntlPluralRules(intl *jswani.Object, reg *intlReg
 			_ = o.Set("maximumSignificantDigits", p.maxSig)
 		}
 		_ = o.Set("pluralCategories", vm.ToValue(p.categories()))
-		return o
+		return o.Val()
 	})
 	_ = intl.Set("PluralRules", ctor)
 }
