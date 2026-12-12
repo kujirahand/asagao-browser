@@ -42,6 +42,38 @@ func collectViewportWidth(n *dom.Node, w *float64) {
 	}
 }
 
+// effectiveViewport widens v to the document's meta viewport width when
+// that is larger than the window (Issue #791). The visible area is then
+// scaled up by the same factor, so a fixed-width page is laid out at its
+// designed width instead of being clipped, and innerWidth/innerHeight
+// stay consistent with what is shown. A zero-width viewport (the A4
+// conversion path) and narrower or absent meta widths leave v unchanged.
+func effectiveViewport(doc *dom.Document, v Viewport) Viewport {
+	if v.Width <= 0 {
+		return v
+	}
+	mw := metaViewportWidth(doc)
+	if mw <= v.Width {
+		return v
+	}
+	scale := mw / v.Width
+	v.Width = mw
+	if v.Height > 0 {
+		v.Height *= scale
+	}
+	return v
+}
+
+// EffectiveViewport returns v adjusted for p's meta viewport width (see
+// effectiveViewport). The viewer compares and applies this value so the
+// window width alone does not trigger repeated relayouts (Issue #791).
+func (p *Parsed) EffectiveViewport(v Viewport) Viewport {
+	if p == nil || p.Doc == nil {
+		return v
+	}
+	return effectiveViewport(p.Doc, v.normalized())
+}
+
 // parseViewportWidth reads the width keys of a viewport content string
 // and returns the last one that is a plain finite number in range.
 func parseViewportWidth(content string) float64 {

@@ -65,7 +65,10 @@ func (st *browserState) syncViewport(gtx layout.Context, vp giobackend.Viewport,
 	if p == nil || st.page.doc == nil {
 		return false
 	}
-	ok, at := st.viewport.due(p.Viewport(), vp, gtx.Now)
+	// Compare and apply the document's effective viewport (meta viewport
+	// width, Issue #791), not the bare window size.
+	eff := p.EffectiveViewport(vp)
+	ok, at := st.viewport.due(p.Viewport(), eff, gtx.Now)
 	if !at.IsZero() {
 		gtx.Execute(op.InvalidateCmd{At: at})
 	}
@@ -74,7 +77,7 @@ func (st *browserState) syncViewport(gtx layout.Context, vp giobackend.Viewport,
 		return false
 	}
 	oldH := pageHeight(st.page.doc, pos.First)
-	p.SetViewport(vp)
+	p.SetViewport(eff)
 	st.relayout()
 	if newH := pageHeight(st.page.doc, pos.First); oldH > 0 && newH > 0 {
 		pos.Offset = int(float64(pos.Offset) * newH / oldH)
