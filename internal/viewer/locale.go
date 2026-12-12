@@ -41,6 +41,7 @@ type uiStrings struct {
 	Cancel                                                          string
 	ClipboardRead, ClipboardAllow, ClipboardDeny, ClipboardLocal    string
 	NewTab, CloseTab, Loading, LoadFailed                           string
+	FontDownloading, FontDownloaded, FontDownloadFailed             string
 	Copy, OpenInNewTab, ShowInfo                                    string
 	InfoTitle, InfoPageTitle, InfoURL, InfoElement, InfoSelector    string
 	InfoLink, InfoErrors, InfoNone                                  string
@@ -62,7 +63,10 @@ var uiStringsJA = uiStrings{
 	CopyLog: "ログをコピー", SaveLog: "ログを保存", ConsoleCounts: "（エラー %d・警告 %d）",
 	OK: "OK", Cancel: "キャンセル",
 	ClipboardRead: "クリップボードの読み取り", ClipboardAllow: "許可", ClipboardDeny: "拒否", ClipboardLocal: "ローカルファイル",
-	NewTab: "新しいタブ", CloseTab: "タブを閉じる", Loading: "読み込み中…", LoadFailed: "読み込めませんでした",
+	FontDownloading:    "日本語フォントをダウンロードしています… ダウンロードが終わるまで、一部の文字が □ で表示されます",
+	FontDownloaded:     "日本語フォントのダウンロードが完了しました。再起動すると日本語が正しく表示されます",
+	FontDownloadFailed: "日本語フォントのダウンロードに失敗しました。次回起動時に再試行します",
+	NewTab:             "新しいタブ", CloseTab: "タブを閉じる", Loading: "読み込み中…", LoadFailed: "読み込めませんでした",
 	Copy: "コピー", OpenInNewTab: "新しいタブで開く", ShowInfo: "情報を表示",
 	InfoTitle: "情報", InfoPageTitle: "タイトル", InfoURL: "URL", InfoElement: "要素", InfoSelector: "CSSセレクタ",
 	InfoLink: "リンク", InfoErrors: "エラー", InfoNone: "なし",
@@ -84,7 +88,10 @@ var uiStringsEN = uiStrings{
 	CopyLog: "Copy Log", SaveLog: "Save Log", ConsoleCounts: "(%d errors, %d warnings)",
 	OK: "OK", Cancel: "Cancel",
 	ClipboardRead: "Read clipboard", ClipboardAllow: "Allow", ClipboardDeny: "Deny", ClipboardLocal: "Local file",
-	NewTab: "New Tab", CloseTab: "Close Tab", Loading: "Loading…", LoadFailed: "Could not load the page",
+	FontDownloading:    "Downloading a Japanese font… Some characters are shown as boxes until it finishes",
+	FontDownloaded:     "The Japanese font has been downloaded. Restart the browser to display Japanese correctly",
+	FontDownloadFailed: "Downloading the Japanese font failed. It will be retried on the next start",
+	NewTab:             "New Tab", CloseTab: "Close Tab", Loading: "Loading…", LoadFailed: "Could not load the page",
 	Copy: "Copy", OpenInNewTab: "Open in New Tab", ShowInfo: "Show Info",
 	InfoTitle: "Info", InfoPageTitle: "Title", InfoURL: "URL", InfoElement: "Element", InfoSelector: "CSS Selector",
 	InfoLink: "Link", InfoErrors: "Errors", InfoNone: "None",

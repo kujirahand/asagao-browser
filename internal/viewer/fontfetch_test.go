@@ -114,3 +114,45 @@ func TestRunFallbackFontFetchErrors(t *testing.T) {
 		t.Errorf("ErrLocked must be logged as a skip: %v", h.logs)
 	}
 }
+
+// recordNotify attaches a notify callback that records the states.
+func recordNotify(h *fetchHarness) *[]fontNoticeState {
+	var got []fontNoticeState
+	h.deps.notify = func(s fontNoticeState) { got = append(got, s) }
+	return &got
+}
+
+func TestRunFallbackFontFetchNotify(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want []fontNoticeState
+	}{
+		{"success", nil, []fontNoticeState{fontNoticeDownloading, fontNoticeDownloaded}},
+		{"error", errors.New("boom"), []fontNoticeState{fontNoticeDownloading, fontNoticeFailed}},
+		{"locked", fmt.Errorf("wrapped: %w", fontfetch.ErrLocked), []fontNoticeState{fontNoticeDownloading, fontNoticeNone}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newFetchHarness()
+			got := recordNotify(h)
+			h.deps.fetch = func(context.Context, string, fontdefaults.Package) error { return tt.err }
+			runFallbackFontFetch(context.Background(), h.deps)
+			if fmt.Sprint(*got) != fmt.Sprint(tt.want) {
+				t.Errorf("notify = %v, want %v", *got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRunFallbackFontFetchNotifySkippedByGates(t *testing.T) {
+	h := newFetchHarness()
+	got := recordNotify(h)
+	h.deps.needs = func() bool { return false }
+	runFallbackFontFetch(context.Background(), h.deps)
+	h.deps.mode = "off"
+	runFallbackFontFetch(context.Background(), h.deps)
+	if len(*got) != 0 {
+		t.Errorf("notify called despite failing gates: %v", *got)
+	}
+}

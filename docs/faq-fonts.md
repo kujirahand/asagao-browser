@@ -149,6 +149,11 @@ stderr saying the font was downloaded and applies after restart; a failure
 prints one line too. Downloaded packages are searched after the operating
 system's font folders.
 
+While the fallback font is being downloaded, a notice bar is shown at the top
+of the browser window. When the download completes, the notice says that a
+restart is needed; if it fails, the notice says it will be retried on the next
+start.
+
 **Turn it off.** In `config.toml`:
 
 ```toml
