@@ -155,6 +155,13 @@ func (st *browserState) pollElements(gtx layout.Context) {
 	if st.page.parsed == nil || st.page.doc == nil || st.currentDialog() != nil {
 		return
 	}
+	// While the context menu or its info panel is up (Issue #784),
+	// the page underneath gets no pointer input: the menu overlays
+	// the page, so a press meant for a menu row would otherwise also
+	// land on the element below it.
+	if st.contextMenuActive() {
+		return
+	}
 	sess := st.page.parsed.Session
 	for _, a := range st.elemAreas {
 		for {
@@ -172,6 +179,28 @@ func (st *browserState) pollElements(gtx layout.Context) {
 			x, y := float64(pe.Position.X), float64(pe.Position.Y)
 			switch pe.Kind {
 			case pointer.Press:
+				if pe.Source == pointer.Mouse && pe.Buttons.Contain(pointer.ButtonSecondary) {
+					// Right click: a contextmenu event, then the
+					// popup menu unless a listener prevented it
+					// (Issue #784). No selection change, press
+					// state or focus move: the release finds no
+					// press and is ignored.
+					box := st.hitBoxPinned(a.page, x, y)
+					if target := contextMenuTarget(box, st.page.doc); target != nil {
+						ox, oy := x, y
+						if box != nil {
+							ox, oy = x-box.X, y-box.Y
+						}
+						if _, prevented := sess.DispatchMouse("contextmenu", target, scripting.MouseData{
+							ClientX: x, ClientY: y, OffsetX: ox, OffsetY: oy,
+							Button: 2, Buttons: 2, Detail: 0,
+						}); prevented {
+							continue
+						}
+					}
+					st.openContextMenu(gtx, a, pe.Position, box)
+					continue
+				}
 				if pe.Source == pointer.Mouse && pe.Buttons != 0 && !pe.Buttons.Contain(pointer.ButtonPrimary) {
 					continue
 				}
