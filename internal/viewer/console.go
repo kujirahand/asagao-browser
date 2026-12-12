@@ -98,6 +98,32 @@ func (l *consoleLog) add(level, message string) {
 	l.revision++
 }
 
+// issueSummary counts the error and warning entries and returns the
+// text of the last max of them, oldest first (the context menu's info
+// dialog, Issue #784). A nil log has none.
+func (l *consoleLog) issueSummary(max int) (errs, warns int, recent []string) {
+	if l == nil {
+		return 0, 0, nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, e := range l.entries {
+		switch {
+		case isErrorEntry(e):
+			errs++
+		case isWarnEntry(e):
+			warns++
+		default:
+			continue
+		}
+		recent = append(recent, e.text)
+		if len(recent) > max {
+			recent = recent[1:]
+		}
+	}
+	return errs, warns, recent
+}
+
 func (l *consoleLog) clear() {
 	l.mu.Lock()
 	defer l.mu.Unlock()

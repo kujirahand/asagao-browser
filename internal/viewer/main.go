@@ -27,6 +27,7 @@ import (
 	"gioui.org/app"
 	"gioui.org/f32"
 	"gioui.org/gesture"
+	"gioui.org/io/clipboard"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/io/system"
@@ -747,6 +748,7 @@ type browserState struct {
 	// pointer area per page, the element boxes to hit-test against,
 	// the press in progress, and the element keyboard input goes to.
 	selection         textSelection
+	ctxMenu           contextMenuState // 右クリックメニューと情報パネル (Issue #784)。rebuild では閉じない
 	selectionReleases []selectionRelease
 	selectionClick    selectionClick
 	elemAreas         []*elemArea
@@ -965,6 +967,7 @@ func (st *browserState) apply(lp loadedPage) {
 	// A dialog still open on the old page is dismissed first, so the
 	// script thread blocked in it can finish and let Close proceed.
 	st.cancelDialog()
+	st.closeContextMenu()
 	if st.page.parsed != nil && st.page.parsed != lp.parsed {
 		st.page.parsed.Session.Close()
 	}
@@ -1252,6 +1255,7 @@ func safeTopInsetPx(insetDp, pxPerDp float32, height int) int {
 
 func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk bool) error {
 	winRef = w
+	contextMenuNoChrome = kiosk
 	toolbar := newToolbar()
 	tabs := &tabSet{}
 	firstTab := newTabState(toolbar)
@@ -1478,6 +1482,7 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 						continue
 					}
 					st.closeSelect()
+					st.closeContextMenu()
 					st.clipboard.cancelRead()
 					st.toolbar.closeMenu()
 					st.selection = textSelection{}
@@ -1647,14 +1652,19 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 						// load lands, so a queued request would
 						// show the previous page's source after the
 						// new page already appeared (Issue #727).
-						if !st.loading && st.page.loc != "" && !isViewSourceLoc(st.page.loc) {
-							src := ""
-							if st.page.hasSource {
-								src = st.page.source
-							}
-							st.navigateSource(viewSourcePrefix+st.page.loc, &src)
-						}
+						st.viewCurrentSource()
 					}
+				}
+			}
+			// 右クリックメニュー (Issue #784)
+			if act, ok := st.pollContextMenu(gtx); ok {
+				switch act.kind {
+				case ctxCopy:
+					gtx.Execute(clipboard.WriteCmd{Type: clipboardMIME, Data: io.NopCloser(strings.NewReader(act.text))})
+				case ctxOpenNewTab:
+					openNewTab(act.loc, act.frag)
+				case ctxViewSource:
+					st.viewCurrentSource()
 				}
 			}
 			st.pollSelects(gtx)
@@ -1789,6 +1799,8 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 			if !kiosk {
 				st.toolbar.layoutMenu(gtx, shaper)
 			}
+			st.layoutContextMenu(gtx, shaper)
+			st.layoutContextInfo(gtx, shaper)
 			st.clipboard.layout(gtx, fullSize, shaper, st.page.clipboardOrigin())
 			st.layoutDialog(gtx, shaper)
 			e.Frame(gtx.Ops)

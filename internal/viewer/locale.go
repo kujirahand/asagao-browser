@@ -41,6 +41,9 @@ type uiStrings struct {
 	Cancel                                                          string
 	ClipboardRead, ClipboardAllow, ClipboardDeny, ClipboardLocal    string
 	NewTab, CloseTab, Loading, LoadFailed                           string
+	Copy, OpenInNewTab, ShowInfo                                    string
+	InfoTitle, InfoPageTitle, InfoURL, InfoElement, InfoSelector    string
+	InfoLink, InfoErrors, InfoNone                                  string
 }
 
 var uiStringsJA = uiStrings{
@@ -59,6 +62,9 @@ var uiStringsJA = uiStrings{
 	OK: "OK", Cancel: "キャンセル",
 	ClipboardRead: "クリップボードの読み取り", ClipboardAllow: "許可", ClipboardDeny: "拒否", ClipboardLocal: "ローカルファイル",
 	NewTab: "新しいタブ", CloseTab: "タブを閉じる", Loading: "読み込み中…", LoadFailed: "読み込めませんでした",
+	Copy: "コピー", OpenInNewTab: "新しいタブで開く", ShowInfo: "情報を表示",
+	InfoTitle: "情報", InfoPageTitle: "タイトル", InfoURL: "URL", InfoElement: "要素", InfoSelector: "CSSセレクタ",
+	InfoLink: "リンク", InfoErrors: "エラー", InfoNone: "なし",
 }
 
 var uiStringsEN = uiStrings{
@@ -77,6 +83,9 @@ var uiStringsEN = uiStrings{
 	OK: "OK", Cancel: "Cancel",
 	ClipboardRead: "Read clipboard", ClipboardAllow: "Allow", ClipboardDeny: "Deny", ClipboardLocal: "Local file",
 	NewTab: "New Tab", CloseTab: "Close Tab", Loading: "Loading…", LoadFailed: "Could not load the page",
+	Copy: "Copy", OpenInNewTab: "Open in New Tab", ShowInfo: "Show Info",
+	InfoTitle: "Info", InfoPageTitle: "Title", InfoURL: "URL", InfoElement: "Element", InfoSelector: "CSS Selector",
+	InfoLink: "Link", InfoErrors: "Errors", InfoNone: "None",
 }
 
 // uiText is the UI text for this run, chosen once at startup.
