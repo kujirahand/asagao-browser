@@ -169,6 +169,9 @@ func (s *jswaniSession) installEventTarget() {
 				}
 				ran, prevented := false, false
 				s.dispatchEventInternal(evObj, st, n, &ran, &prevented)
+				if st.typ == "click" && !st.prevented {
+					s.activateLink(n)
+				}
 				return vm.ToValue(!st.prevented)
 			}
 			panic(vm.NewTypeError("Illegal invocation"))

@@ -1217,7 +1217,9 @@ func (st *browserState) relayout() {
 			cw.logged = old.logged
 		}
 	}
-	fmt.Printf("RELAYOUT (JS)\n")
+	// No success log here: on pages whose scripts keep mutating the
+	// DOM (timers, ads) a relayout runs on many frames and the line
+	// flooded the terminal (Issue #793). Failures still print above.
 }
 
 // updatePage processes editor input before a script-triggered relayout can
