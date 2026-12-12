@@ -77,32 +77,64 @@ func (s *jswaniSession) installMessageChannel() {
 		}
 	}
 
+	// The second argument (options / transfer list) is ignored.
+	postMessage := func(p *messagePort, c jswani.FunctionCall) jswani.Value {
+		peer := p.peer
+		if p.closed || peer == nil || peer.closed {
+			return jswani.Undefined()
+		}
+		peer.queue = append(peer.queue, c.Argument(0))
+		if peer.started && !peer.closed {
+			s.enqueueTaskNamed("messagePort", func() { deliver(peer) })
+		}
+		return jswani.Undefined()
+	}
+	closePort := func(p *messagePort) jswani.Value {
+		p.closed = true
+		p.queue = nil
+		return jswani.Undefined()
+	}
+
+	// ports maps a port object back to its state, for the methods on the
+	// MessagePort prototype (MessagePort.prototype.postMessage.call(port)).
+	ports := map[*jswani.Object]*messagePort{}
+	portProto := s.illegalConstructor("MessagePort")
+	portOf := func(c jswani.FunctionCall) *messagePort {
+		if o, ok := c.This.AsObject(); ok {
+			if p, ok := ports[o]; ok {
+				return p
+			}
+		}
+		panic(vm.NewTypeError("Illegal invocation"))
+	}
+	_ = portProto.Set("postMessage", func(c jswani.FunctionCall) jswani.Value {
+		return postMessage(portOf(c), c)
+	})
+	_ = portProto.Set("start", func(c jswani.FunctionCall) jswani.Value {
+		start(portOf(c))
+		return jswani.Undefined()
+	})
+	_ = portProto.Set("close", func(c jswani.FunctionCall) jswani.Value {
+		return closePort(portOf(c))
+	})
+
 	newPort := func() *messagePort {
 		p := &messagePort{onmessage: jswani.Null()}
 		o := vm.NewObject()
+		o.SetPrototype(portProto)
 		p.obj = o
+		ports[o] = p
 		o.DefineDataPropertySymbol(jswani.SymToStringTag, vm.ToValue("MessagePort"),
 			jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
-		// The second argument (options / transfer list) is ignored.
 		_ = o.Set("postMessage", func(c jswani.FunctionCall) jswani.Value {
-			peer := p.peer
-			if p.closed || peer == nil || peer.closed {
-				return jswani.Undefined()
-			}
-			peer.queue = append(peer.queue, c.Argument(0))
-			if peer.started && !peer.closed {
-				s.enqueueTaskNamed("messagePort", func() { deliver(peer) })
-			}
-			return jswani.Undefined()
+			return postMessage(p, c)
 		})
 		_ = o.Set("start", func(jswani.FunctionCall) jswani.Value {
 			start(p)
 			return jswani.Undefined()
 		})
 		_ = o.Set("close", func(jswani.FunctionCall) jswani.Value {
-			p.closed = true
-			p.queue = nil
-			return jswani.Undefined()
+			return closePort(p)
 		})
 		o.DefineAccessorProperty("onmessage",
 			vm.ToValue(func() jswani.Value { return p.onmessage }),
