@@ -728,6 +728,9 @@ func (s *jswaniSession) addDispatchMethods(o *jswani.Object, n *dom.Node) {
 		}
 		ran, prevented := false, false
 		s.dispatchEventInternal(evObj, st, n, &ran, &prevented)
+		if st.typ == "click" && !st.prevented {
+			s.activateLink(n)
+		}
 		return vm.ToValue(!st.prevented)
 	})
 	if n == s.docNode || n == s.winNode || n.IsText() {
@@ -784,7 +787,43 @@ func (s *jswaniSession) fireSyntheticClick(n *dom.Node) (prevented bool) {
 	ev, st := s.newEvent(nil, "click", true, true, proto, props)
 	ran := false
 	s.dispatchEventInternal(ev, st, n, &ran, &prevented)
+	if !prevented && !st.prevented {
+		s.activateLink(n)
+	}
 	return prevented || st.prevented
+}
+
+// activateLink runs the activation behavior of a link element after
+// a script-initiated click that was not canceled: it follows the
+// link's href through navigateTo, which resolves it against the
+// document base, keeps fragment-only changes inside the session and
+// rejects schemes a page may not navigate to. Tracking libraries
+// (Yahoo! JAPAN's DSCustomLogger, Issue #793) rely on this: they
+// preventDefault the real click to log it, then re-trigger the
+// navigation by dispatching a click on a cloned anchor or by calling
+// click(), and without activation behavior the link simply dies.
+// Host-initiated clicks do not come through here — the viewer
+// follows those links itself, so activating here as well would
+// navigate twice. A download link is left alone: saving the target
+// is the host's job on a real click.
+func (s *jswaniSession) activateLink(n *dom.Node) {
+	// The activation behavior belongs to the nearest link at or
+	// above the click target (a click on a span inside an anchor
+	// follows the anchor, as in browsers).
+	for ; n != nil; n = n.Parent {
+		if n.Tag != "a" && n.Tag != "area" {
+			continue
+		}
+		if _, has := n.Attr["download"]; has {
+			return
+		}
+		href := strings.TrimSpace(n.Attr["href"])
+		if href == "" {
+			return
+		}
+		s.navigateTo(href, false)
+		return
+	}
 }
 
 // elementClick implements HTMLElement.click(): it fires a click at
