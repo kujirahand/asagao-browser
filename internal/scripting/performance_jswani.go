@@ -264,6 +264,19 @@ func (s *jswaniSession) installPerformance() {
 		return j
 	})
 
+	// The Performance interface: its prototype carries the same methods
+	// as the instance (the closures ignore this), so grumi-style
+	// Performance.prototype.getEntriesByType works (Issue #787).
+	perfProto := s.illegalConstructor("Performance")
+	for _, name := range []string{"now", "mark", "measure", "clearMarks", "clearMeasures",
+		"clearResourceTimings", "setResourceTimingBufferSize", "getEntries",
+		"getEntriesByType", "getEntriesByName", "toJSON"} {
+		_ = perfProto.Set(name, perf.Get(name))
+	}
+	_ = perfProto.DefineDataPropertySymbol(jswani.SymToStringTag, vm.ToValue("Performance"),
+		jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	perf.SetPrototype(perfProto)
+
 	vm.GlobalObject().DefineAccessorProperty("performance", vm.ToValue(func() jswani.Value { return perf.Val() }),
 		jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 

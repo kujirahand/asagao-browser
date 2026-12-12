@@ -107,3 +107,36 @@ func TestPerformanceTimingAndNavigation(t *testing.T) {
 		t.Errorf("logs = %q, want %q", got, want)
 	}
 }
+
+// Issue #787: the Performance interface object exists and shares its
+// methods with the performance instance.
+func TestPerformanceInterface(t *testing.T) {
+	logs := &syncLog{}
+	s := startSession(parseDoc(t, `<iframe id="f"></iframe>`), nil, nil, logs.add, newFakeClock(), 5*time.Second, defaultMemLimit)
+	defer s.close()
+
+	s.run([]Script{{Name: "inline", Source: `
+		console.log("ctor", typeof Performance);
+		console.log("same", Performance.prototype.getEntriesByType === performance.getEntriesByType);
+		console.log("unbound", Performance.prototype.getEntriesByType("navigation").length);
+		console.log("instanceof", performance instanceof Performance);
+		try { new Performance(); console.log("new", "no throw"); } catch (e) { console.log("new", e instanceof TypeError); }
+		console.log("tag", Object.prototype.toString.call(performance));
+		var w = document.getElementById("f").contentWindow;
+		console.log("frame", w.Performance.prototype.getEntriesByType("navigation").length);
+	`}})
+	s.sync(func() {})
+
+	want := strings.Join([]string{
+		"log: ctor function",
+		"log: same true",
+		"log: unbound 1",
+		"log: instanceof true",
+		"log: new true",
+		"log: tag [object Performance]",
+		"log: frame 1",
+	}, "|")
+	if got := logs.String(); got != want {
+		t.Errorf("logs:\n got %s\nwant %s", got, want)
+	}
+}
