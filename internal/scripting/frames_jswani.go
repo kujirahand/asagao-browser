@@ -61,6 +61,11 @@ func (s *jswaniSession) frameFor(el *dom.Node) *frameState {
 	docObj := s.b.newDocument(root, parsed)
 	global := vm.GlobalObject()
 	win := vm.NewObject()
+	// A real frame's Window exposes the same constructors and functions
+	// (fetch, MutationObserver, TextEncoder, ...) as its parent. With no
+	// separate realm, approximate that by inheriting from the main global
+	// object; the own properties set below still take precedence.
+	win.SetPrototype(global)
 	fr := &frameState{el: el, root: root, doc: docObj, win: win}
 
 	win.Set("window", win.Val())
@@ -87,7 +92,11 @@ func (s *jswaniSession) frameFor(el *dom.Node) *frameState {
 	loc.Set("origin", "null")
 	loc.Set("toString", func(call jswani.FunctionCall) jswani.Value { return vm.ToValue(href) })
 	fr.loc = loc
-	win.Set("location", loc.Val())
+	// location must be an own data property: the main global's location
+	// is an accessor with a navigation setter, and a plain Set on win
+	// would invoke that setter (through the prototype chain) instead of
+	// shadowing it.
+	win.DefineDataProperty("location", loc.Val(), jswani.FLAG_TRUE, jswani.FLAG_FALSE, jswani.FLAG_FALSE)
 
 	fr.nav, fr.console = jswani.Undefined(), jswani.Undefined()
 	if v := vm.Get("navigator"); !v.IsZero() && !jswani.IsUndefined(v) {

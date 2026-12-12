@@ -174,12 +174,37 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 	// matches compiles a selector for the query methods; assigned
 	// below, before any script can call it.
 	var matches func(sel string, scope *dom.Node) func(*dom.Node) bool
+	// wrapAll returns the found nodes as an array carrying item() and
+	// namedItem(), an approximation of HTMLCollection / NodeList. The
+	// methods are non-enumerable so for-in over the array is unchanged.
 	wrapAll := func(found []*dom.Node) jswani.Value {
 		vals := make([]interface{}, len(found))
 		for i, n := range found {
 			vals[i] = wrap(n)
 		}
-		return vm.NewArray(vals...).Val()
+		arr := vm.NewArray(vals...)
+		_ = arr.DefineDataProperty("item", vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
+			f := call.Argument(0).ToFloat()
+			if math.IsNaN(f) || f < 0 || f >= float64(len(found)) {
+				return jswani.Null()
+			}
+			return wrap(found[int(f)])
+		}), jswani.FLAG_TRUE, jswani.FLAG_TRUE, jswani.FLAG_FALSE)
+		_ = arr.DefineDataProperty("namedItem", vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
+			name := call.Argument(0).String()
+			for _, n := range found {
+				if n.Attr["id"] == name {
+					return wrap(n)
+				}
+			}
+			for _, n := range found {
+				if v, ok := n.Attr["name"]; ok && v == name {
+					return wrap(n)
+				}
+			}
+			return jswani.Null()
+		}), jswani.FLAG_TRUE, jswani.FLAG_TRUE, jswani.FLAG_FALSE)
+		return arr.Val()
 	}
 	byTag := func(tag string) func(*dom.Node) bool {
 		want := strings.ToLower(tag)
