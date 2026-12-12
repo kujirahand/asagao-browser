@@ -228,7 +228,7 @@ func (p *Parsed) Viewport() Viewport { return p.view.get() }
 // scripts (innerWidth, a "resize" event). It reports whether the size
 // changed, in which case the caller should lay p out again.
 func (p *Parsed) SetViewport(v Viewport) bool {
-	v = v.normalized()
+	v = effectiveViewport(p.Doc, v.normalized()) // meta viewport width (Issue #791)
 	if p.view == nil {
 		p.view = &viewState{}
 	}
@@ -605,7 +605,7 @@ func parseFile(ctx context.Context, path string, pageURL *url.URL, runJS bool, o
 		session.SetHTTPClient(c)
 	}
 	session.SetBaseDir(baseDir)
-	view := &viewState{v: defaultViewport()}
+	view := &viewState{v: effectiveViewport(doc, defaultViewport())} // Issue #791
 	if vw := view.v; vw.Width > 0 {
 		session.SetViewport(vw.Width, vw.Height)
 	}

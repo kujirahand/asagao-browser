@@ -66,6 +66,25 @@ func TestParsedSetViewportChanged(t *testing.T) {
 	}
 }
 
+// Issue #791: SetViewport applies the document's meta viewport width.
+func TestParsedSetViewportMetaWidth(t *testing.T) {
+	doc, err := dom.Parse(strings.NewReader(`<html><head><meta name="viewport" content="width=1010"></head><body>x</body></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &Parsed{Doc: doc}
+	if !p.SetViewport(Viewport{Width: 884, Height: 700}) {
+		t.Error("first set should report a change")
+	}
+	got := p.Viewport()
+	if got.Width != 1010 || math.Abs(got.Height-700*1010/884.0) > 1e-9 {
+		t.Errorf("Viewport = %+v", got)
+	}
+	if p.SetViewport(Viewport{Width: 884, Height: 700}) {
+		t.Error("same window size should not report a change")
+	}
+}
+
 // Issue #507: a body with height:100% and a background is exactly as
 // tall as the viewport, but its contents are drawn far past that.
 // The continuous page must still cover the contents; otherwise the
