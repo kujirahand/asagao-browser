@@ -352,11 +352,11 @@ func (s *jswaniSession) newDOMMatrixObject(dm *domMatrix) *jswani.Object {
 }
 
 func (s *jswaniSession) newDOMMatrix(tf matrix) jswani.Value {
-	return s.newDOMMatrixObject(domMatrixFrom2D(tf))
+	return s.newDOMMatrixObject(domMatrixFrom2D(tf)).Val()
 }
 
 func (s *jswaniSession) domMatrixFromInit(v jswani.Value) *domMatrix {
-	if v == nil || jswani.IsUndefined(v) {
+	if v.IsZero() || jswani.IsUndefined(v) {
 		return &domMatrix{m: identity4x4, is2D: true}
 	}
 	if dm, ok := s.handleOf(v).(*domMatrix); ok {
@@ -369,11 +369,11 @@ func (s *jswaniSession) domMatrixFromInit(v jswani.Value) *domMatrix {
 		}
 		return dm
 	}
-	o, isObj := v.(*jswani.Object)
+	o, isObj := v.AsObject()
 	if !isObj {
 		panic(s.vm.NewTypeError("Failed to construct 'DOMMatrix': The provided value is not an object or string."))
 	}
-	if lv := o.Get("length"); lv != nil && !jswani.IsUndefined(lv) {
+	if lv := o.Get("length"); !lv.IsZero() && !jswani.IsUndefined(lv) {
 		n := lv.ToInteger()
 		if n != 6 && n != 16 {
 			panic(s.vm.NewTypeError("Failed to construct 'DOMMatrix': Sequence must contain 6 or 16 elements."))
@@ -381,7 +381,7 @@ func (s *jswaniSession) domMatrixFromInit(v jswani.Value) *domMatrix {
 		vals := make([]float64, n)
 		for i := range vals {
 			item := o.Get(strconv.Itoa(i))
-			if item == nil {
+			if item.IsZero() {
 				item = jswani.Undefined()
 			}
 			vals[i] = item.ToFloat()
@@ -398,7 +398,7 @@ func (s *jswaniSession) domMatrixFromInit(v jswani.Value) *domMatrix {
 	dm := &domMatrix{m: identity4x4, is2D: true}
 	readOpt := func(idx int, names ...string) {
 		for _, name := range names {
-			if pv := o.Get(name); pv != nil && !jswani.IsUndefined(pv) {
+			if pv := o.Get(name); !pv.IsZero() && !jswani.IsUndefined(pv) {
 				dm.m[idx] = pv.ToFloat()
 				return
 			}
@@ -418,7 +418,7 @@ func (s *jswaniSession) domMatrixFromInit(v jswani.Value) *domMatrix {
 		readOpt(idx, name)
 	}
 	dm.is2D = dm.check2D()
-	if pv := o.Get("is2D"); pv != nil && !jswani.IsUndefined(pv) && !pv.ToBoolean() {
+	if pv := o.Get("is2D"); !pv.IsZero() && !jswani.IsUndefined(pv) && !pv.ToBoolean() {
 		dm.is2D = false
 	}
 	return dm
@@ -435,7 +435,7 @@ func (s *jswaniSession) installDOMMatrix() {
 		}
 		s.setHandle(this, dm)
 	})
-	proto := ctor.Get("prototype").(*jswani.Object)
+	proto := mustObject(ctor.Get("prototype"))
 	s.domMatrixProto = proto
 
 	matrixOf := func(call jswani.FunctionCall) *domMatrix {
@@ -472,10 +472,10 @@ func (s *jswaniSession) installDOMMatrix() {
 	}
 	proto.DefineAccessorProperty("is2D", vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
 		return vm.ToValue(matrixOf(call).is2D)
-	}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	proto.DefineAccessorProperty("isIdentity", vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
 		return vm.ToValue(matrixOf(call).isIdentity())
-	}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 
 	optFloat := func(call jswani.FunctionCall, idx int, def float64) float64 {
 		if idx < len(call.Arguments) && !jswani.IsUndefined(call.Arguments[idx]) {
@@ -494,7 +494,7 @@ func (s *jswaniSession) installDOMMatrix() {
 		proto.Set(immName, func(call jswani.FunctionCall) jswani.Value {
 			dm := matrixOf(call).clone()
 			fn(dm, call)
-			return s.newDOMMatrixObject(dm)
+			return s.newDOMMatrixObject(dm).Val()
 		})
 	}
 
@@ -513,7 +513,7 @@ func (s *jswaniSession) installDOMMatrix() {
 	proto.Set("scaleNonUniform", func(call jswani.FunctionCall) jswani.Value {
 		dm := matrixOf(call).clone()
 		dm.scaleSelf(optFloat(call, 0, 1), optFloat(call, 1, 1), 1, 0, 0, 0)
-		return s.newDOMMatrixObject(dm)
+		return s.newDOMMatrixObject(dm).Val()
 	})
 	defPair("rotateSelf", "rotate", func(dm *domMatrix, call jswani.FunctionCall) {
 		rx := optFloat(call, 0, 0)
@@ -564,9 +564,9 @@ func (s *jswaniSession) installDOMMatrix() {
 	proto.Set("transformPoint", func(call jswani.FunctionCall) jswani.Value {
 		dm := matrixOf(call)
 		x, y, z, w := 0.0, 0.0, 0.0, 1.0
-		if pt, ok := call.Argument(0).(*jswani.Object); ok {
+		if pt, ok := call.Argument(0).AsObject(); ok {
 			readP := func(name string, dst *float64) {
-				if v := pt.Get(name); v != nil && !jswani.IsUndefined(v) {
+				if v := pt.Get(name); !v.IsZero() && !jswani.IsUndefined(v) {
 					*dst = v.ToFloat()
 				}
 			}
@@ -581,7 +581,7 @@ func (s *jswaniSession) installDOMMatrix() {
 		r.Set("y", ry)
 		r.Set("z", rz)
 		r.Set("w", rw)
-		return r
+		return r.Val()
 	})
 	proto.Set("toFloat64Array", func(call jswani.FunctionCall) jswani.Value {
 		dm := matrixOf(call)
@@ -592,7 +592,7 @@ func (s *jswaniSession) installDOMMatrix() {
 		for i, v := range dm.m {
 			arr.Set(strconv.Itoa(i), v)
 		}
-		return arr
+		return arr.Val()
 	})
 	proto.Set("toFloat32Array", func(call jswani.FunctionCall) jswani.Value {
 		dm := matrixOf(call)
@@ -603,7 +603,7 @@ func (s *jswaniSession) installDOMMatrix() {
 		for i, v := range dm.m {
 			arr.Set(strconv.Itoa(i), float32(v))
 		}
-		return arr
+		return arr.Val()
 	})
 	proto.Set("toString", func(call jswani.FunctionCall) jswani.Value {
 		return vm.ToValue(matrixOf(call).string())
@@ -611,12 +611,12 @@ func (s *jswaniSession) installDOMMatrix() {
 
 	// Static constructors.
 	ctor.Set("fromMatrix", func(call jswani.FunctionCall) jswani.Value {
-		return s.newDOMMatrixObject(s.domMatrixFromInit(call.Argument(0)))
+		return s.newDOMMatrixObject(s.domMatrixFromInit(call.Argument(0))).Val()
 	})
 	ctor.Set("fromFloat64Array", func(call jswani.FunctionCall) jswani.Value {
-		return s.newDOMMatrixObject(s.domMatrixFromInit(call.Argument(0)))
+		return s.newDOMMatrixObject(s.domMatrixFromInit(call.Argument(0))).Val()
 	})
 	ctor.Set("fromFloat32Array", func(call jswani.FunctionCall) jswani.Value {
-		return s.newDOMMatrixObject(s.domMatrixFromInit(call.Argument(0)))
+		return s.newDOMMatrixObject(s.domMatrixFromInit(call.Argument(0))).Val()
 	})
 }

@@ -67,7 +67,7 @@ func defineFormControlMembers(vm *jswani.Runtime, o *jswani.Object, doc *dom.Doc
 		case "file":
 			// File selection is unavailable to scripts.
 			o.DefineAccessorProperty("value", vm.ToValue(func() string { return "" }),
-				nil, jswani.FLAG_TRUE, jswani.FLAG_TRUE)
+				jswani.Value{}, jswani.FLAG_TRUE, jswani.FLAG_TRUE)
 		default:
 			liveValue()
 		}
@@ -163,7 +163,7 @@ func defineFormControlMembers(vm *jswani.Runtime, o *jswani.Object, doc *dom.Doc
 }
 
 func legacyNullToEmpty(v jswani.Value) string {
-	if v == nil || jswani.IsNull(v) {
+	if v.IsZero() || jswani.IsNull(v) {
 		return ""
 	}
 	return v.String()

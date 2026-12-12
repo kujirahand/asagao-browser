@@ -42,11 +42,11 @@ func (s *jswaniSession) installLocaleOverrides() {
 }
 
 func (s *jswaniSession) defineLocaleString(ctor string, fn func(jswani.FunctionCall) jswani.Value) {
-	c, ok := s.vm.Get(ctor).(*jswani.Object)
+	c, ok := s.vm.Get(ctor).AsObject()
 	if !ok || c == nil {
 		return
 	}
-	proto, ok := c.Get("prototype").(*jswani.Object)
+	proto, ok := c.Get("prototype").AsObject()
 	if !ok || proto == nil {
 		return
 	}
@@ -59,12 +59,12 @@ func (s *jswaniSession) thisValueOf(this jswani.Value, is func(jswani.Value) boo
 	if is(this) {
 		return this
 	}
-	if obj, ok := this.(*jswani.Object); ok && obj != nil {
+	if obj, ok := this.AsObject(); ok && obj != nil {
 		if obj.ClassName() != name {
 			panic(s.vm.NewTypeError(name + ".prototype.toLocaleString called on incompatible receiver"))
 		}
 		if fn, ok := jswani.AssertFunction(obj.Get("valueOf")); ok {
-			if r, err := fn(obj); err == nil && is(r) {
+			if r, err := fn(obj.Val()); err == nil && is(r) {
 				return r
 			}
 		}
@@ -75,11 +75,11 @@ func (s *jswaniSession) thisValueOf(this jswani.Value, is func(jswani.Value) boo
 func (s *jswaniSession) parseLocaleNumberOptions(v jswani.Value) localeNumberOptions {
 	o := localeNumberOptions{minIntegerDigits: 1, useGrouping: true}
 	maxSet := false
-	if v != nil && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
+	if !v.IsZero() && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
 		obj := v.ToObject(s.vm)
 		readInt := func(name string, lo, hi int) (int, bool) {
 			p := obj.Get(name)
-			if p == nil || jswani.IsUndefined(p) {
+			if p.IsZero() || jswani.IsUndefined(p) {
 				return 0, false
 			}
 			n := p.ToInteger()
@@ -98,7 +98,7 @@ func (s *jswaniSession) parseLocaleNumberOptions(v jswani.Value) localeNumberOpt
 			o.maxFractionDigits = n
 			maxSet = true
 		}
-		if g := obj.Get("useGrouping"); g != nil && !jswani.IsUndefined(g) {
+		if g := obj.Get("useGrouping"); !g.IsZero() && !jswani.IsUndefined(g) {
 			if str, ok := g.Export().(string); ok {
 				o.useGrouping = str != "never"
 			} else {

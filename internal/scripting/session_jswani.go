@@ -91,12 +91,12 @@ type jswaniSession struct {
 	// on the loop goroutine, or nil between jobs. A modal dialog
 	// (Issue #308) pauses it while the user answers: waiting for a
 	// human must not eat the script's execution budget.
-	guardMu        sync.Mutex
-	curGuard       *guardState
+	guardMu  sync.Mutex
+	curGuard *guardState
 	// guardBaseline is the heap size guardDelta measured when the most
 	// recent job started; memoryLimitStopsLoad judges an interrupted
 	// script against it. Only touched on the loop goroutine.
-	guardBaseline uint64
+	guardBaseline  uint64
 	pendingNav     *pendingNavigation
 	onSameDoc      func(SameDocNavigation)
 	pendingSameDoc []SameDocNavigation
@@ -529,7 +529,7 @@ func (s *jswaniSession) install() {
 	}
 	s.b.doc.DefineAccessorProperty("currentScript", vm.ToValue(func() jswani.Value {
 		return s.b.wrap(s.curScript)
-	}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	tag := func(o *jswani.Object, name string) {
 		o.DefineDataPropertySymbol(jswani.SymToStringTag, vm.ToValue(name), jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_FALSE)
 	}
@@ -662,7 +662,7 @@ func (s *jswaniSession) addEventHandlers(o *jswani.Object, n *dom.Node) {
 			if !ok {
 				return jswani.Null()
 			}
-			if value == nil || jswani.IsNull(value) || source != text {
+			if value.IsZero() || jswani.IsNull(value) || source != text {
 				source = text
 				v, err := s.vm.RunString("(function(event){\n" + text + "\n})")
 				if err != nil {
@@ -691,14 +691,14 @@ func (s *jswaniSession) addEventHandlers(o *jswani.Object, n *dom.Node) {
 // The passive option is accepted and ignored: no listener here can
 // be a scroll-blocking one.
 func listenerOptions(v jswani.Value) (capture, once bool) {
-	if v == nil || jswani.IsUndefined(v) || jswani.IsNull(v) {
+	if v.IsZero() || jswani.IsUndefined(v) || jswani.IsNull(v) {
 		return false, false
 	}
-	if o, ok := v.(*jswani.Object); ok {
-		if c := o.Get("capture"); c != nil {
+	if o, ok := v.AsObject(); ok {
+		if c := o.Get("capture"); !c.IsZero() {
 			capture = c.ToBoolean()
 		}
-		if c := o.Get("once"); c != nil {
+		if c := o.Get("once"); !c.IsZero() {
 			once = c.ToBoolean()
 		}
 		return capture, once
@@ -1446,7 +1446,7 @@ func (s *jswaniSession) applyViewport() {
 	_ = g.Set("innerHeight", h)
 	_ = g.Set("outerWidth", w)
 	_ = g.Set("outerHeight", h)
-	if scr, ok := g.Get("screen").(*jswani.Object); ok {
+	if scr, ok := g.Get("screen").AsObject(); ok {
 		for k, v := range map[string]float64{"width": w, "height": h, "availWidth": w, "availHeight": h} {
 			_ = scr.Set(k, v)
 		}
@@ -1630,8 +1630,8 @@ func (s *jswaniSession) eval(source, name string) (string, bool, error) {
 				}
 				return
 			}
-			if v != nil && !jswani.IsUndefined(v) {
-				if _, object := v.(*jswani.Object); object {
+			if !v.IsZero() && !jswani.IsUndefined(v) {
+				if _, object := v.AsObject(); object {
 					// Object conversion can run page code. Use a VM call so
 					// exceptions and watchdog interrupts are returned as errors.
 					v, rerr = s.stringify(jswani.Undefined(), v)
@@ -1667,7 +1667,7 @@ func (s *jswaniSession) evalBool(source, name string) (bool, error) {
 				}
 				return
 			}
-			if v != nil {
+			if !v.IsZero() {
 				truthy = v.ToBoolean()
 			}
 		})

@@ -111,7 +111,7 @@ func (s *jswaniSession) installIntlDateTimeFormat(intlObj *jswani.Object, reg *i
 	}
 	s.defineIntlBoundMethod(proto, "format", func(this *jswani.Object) jswani.Value {
 		st := lookup(this)
-		if st.bound == nil {
+		if st.bound.IsZero() {
 			st.bound = vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
 				t := s.intlTimeArg(call.Argument(0), st)
 				return vm.ToValue(dtJoin(st.parts(t)))
@@ -121,7 +121,7 @@ func (s *jswaniSession) installIntlDateTimeFormat(intlObj *jswani.Object, reg *i
 	})
 	s.defineIntlBoundMethod(proto, "formatToParts", func(this *jswani.Object) jswani.Value {
 		st := lookup(this)
-		if st.boundParts == nil {
+		if st.boundParts.IsZero() {
 			st.boundParts = vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
 				t := s.intlTimeArg(call.Argument(0), st)
 				return s.intlPartsValue(st.parts(t), false)
@@ -164,7 +164,7 @@ func (s *jswaniSession) newIntlDateTimeFormat(locArg, optArg jswani.Value, reg *
 
 	hour12Set, hour12Val := false, false
 	if opts != nil {
-		if v := opts.Get("hour12"); v != nil && !jswani.IsUndefined(v) {
+		if v := opts.Get("hour12"); !v.IsZero() && !jswani.IsUndefined(v) {
 			hour12Set, hour12Val = true, v.ToBoolean()
 		}
 	}
@@ -239,7 +239,7 @@ func (st *intlDateTimeFormat) applyStyles() {
 // intlTimeArg converts the format() argument to a time in the instance zone.
 // undefined means the current time; NaN or out-of-range values are a RangeError.
 func (s *jswaniSession) intlTimeArg(v jswani.Value, st *intlDateTimeFormat) time.Time {
-	if v == nil || jswani.IsUndefined(v) {
+	if v.IsZero() || jswani.IsUndefined(v) {
 		return time.Now().In(st.tz)
 	}
 	x := v.ToFloat()
@@ -276,7 +276,7 @@ func (s *jswaniSession) dateTimeResolvedOptions(st *intlDateTimeFormat) jswani.V
 	if st.dateStyle != "" || st.timeStyle != "" {
 		set("dateStyle", st.dateStyle)
 		set("timeStyle", st.timeStyle)
-		return o
+		return o.Val()
 	}
 	set("weekday", st.weekday)
 	set("era", st.era)
@@ -288,7 +288,7 @@ func (s *jswaniSession) dateTimeResolvedOptions(st *intlDateTimeFormat) jswani.V
 	set("minute", st.minute)
 	set("second", st.second)
 	set("timeZoneName", st.tzStyle)
-	return o
+	return o.Val()
 }
 
 // parts formats t into typed parts: date, then time, then the zone name.

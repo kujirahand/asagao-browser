@@ -39,7 +39,7 @@ func eventStateOf(o *jswani.Object) *eventState {
 	if o == nil {
 		return nil
 	}
-	if v := o.GetSymbol(eventStateSym); v != nil {
+	if v := o.GetSymbol(eventStateSym); !v.IsZero() {
 		if st, ok := v.Export().(*eventState); ok {
 			return st
 		}
@@ -97,7 +97,7 @@ func (s *jswaniSession) newEvent(base *jswani.Object, typ string, bubbles, cance
 	// an event's type or pretend a dispatch is at another target.
 	accessor := func(name string, get func() jswani.Value) {
 		_ = ev.DefineAccessorProperty(name, vm.ToValue(get),
-			nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	}
 	accessor("type", func() jswani.Value { return vm.ToValue(st.typ) })
 	accessor("bubbles", func() jswani.Value { return vm.ToValue(st.bubbles) })
@@ -110,7 +110,7 @@ func (s *jswaniSession) newEvent(base *jswani.Object, typ string, bubbles, cance
 	_ = ev.Set("composed", false)
 	_ = ev.Set("timeStamp", float64(time.Since(s.perfOrigin))/float64(time.Millisecond))
 	_ = ev.DefineAccessorProperty("defaultPrevented", vm.ToValue(func() bool { return st.prevented }),
-		nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	_ = ev.Set("preventDefault", func() {
 		if st.cancelable {
 			st.prevented = true
@@ -129,7 +129,7 @@ func dictBool(o *jswani.Object, key string) bool {
 	if o == nil {
 		return false
 	}
-	if v := o.Get(key); v != nil && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
+	if v := o.Get(key); !v.IsZero() && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
 		return v.ToBoolean()
 	}
 	return false
@@ -139,7 +139,7 @@ func dictFloat(o *jswani.Object, key string) float64 {
 	if o == nil {
 		return 0
 	}
-	if v := o.Get(key); v != nil && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
+	if v := o.Get(key); !v.IsZero() && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
 		return v.ToFloat()
 	}
 	return 0
@@ -149,7 +149,7 @@ func dictInt(o *jswani.Object, key string) int64 {
 	if o == nil {
 		return 0
 	}
-	if v := o.Get(key); v != nil && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
+	if v := o.Get(key); !v.IsZero() && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
 		return v.ToInteger()
 	}
 	return 0
@@ -159,7 +159,7 @@ func dictStr(o *jswani.Object, key string) string {
 	if o == nil {
 		return ""
 	}
-	if v := o.Get(key); v != nil && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
+	if v := o.Get(key); !v.IsZero() && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
 		return v.String()
 	}
 	return ""
@@ -167,12 +167,12 @@ func dictStr(o *jswani.Object, key string) string {
 
 func dictValue(o *jswani.Object, key string) jswani.Value {
 	if o == nil {
-		return nil
+		return jswani.Value{}
 	}
-	if v := o.Get(key); v != nil && !jswani.IsUndefined(v) {
+	if v := o.Get(key); !v.IsZero() && !jswani.IsUndefined(v) {
 		return v
 	}
-	return nil
+	return jswani.Value{}
 }
 
 // installEvents installs the event constructors as globals.
@@ -201,7 +201,7 @@ func (s *jswaniSession) installEvents() {
 			}
 			var dict *jswani.Object
 			if len(call.Arguments) > 1 {
-				if o, ok := call.Argument(1).(*jswani.Object); ok {
+				if o, ok := call.Argument(1).AsObject(); ok {
 					dict = o
 				}
 			}
@@ -229,7 +229,7 @@ func (s *jswaniSession) installEvents() {
 	mkCtor("CustomEvent", p.custom, func(call jswani.ConstructorCall, typ string, dict *jswani.Object) (*jswani.Object, *eventState) {
 		b, c := base(dict)
 		detail := dictValue(dict, "detail")
-		if detail == nil {
+		if detail.IsZero() {
 			detail = jswani.Null()
 		}
 		return s.newEvent(call.This, typ, b, c, p.custom, map[string]jswani.Value{"detail": detail})
@@ -237,8 +237,8 @@ func (s *jswaniSession) installEvents() {
 
 	uiProps := func(dict *jswani.Object) map[string]jswani.Value {
 		view := dictValue(dict, "view")
-		if view == nil {
-			view = vm.GlobalObject()
+		if view.IsZero() {
+			view = vm.GlobalObject().Val()
 		}
 		return map[string]jswani.Value{
 			"view":   view,
@@ -272,7 +272,7 @@ func (s *jswaniSession) installEvents() {
 		props["button"] = vm.ToValue(dictInt(dict, "button"))
 		props["buttons"] = vm.ToValue(dictInt(dict, "buttons"))
 		rt := dictValue(dict, "relatedTarget")
-		if rt == nil {
+		if rt.IsZero() {
 			rt = jswani.Null()
 		}
 		props["relatedTarget"] = rt
@@ -293,11 +293,11 @@ func (s *jswaniSession) installEvents() {
 		// An explicit keyCode / which / charCode in the init
 		// dictionary wins over the value derived from the key.
 		code := keyCodeOf(key)
-		if dictValue(dict, "keyCode") != nil {
+		if !dictValue(dict, "keyCode").IsZero() {
 			code = int(dictInt(dict, "keyCode"))
 		}
 		which := code
-		if dictValue(dict, "which") != nil {
+		if !dictValue(dict, "which").IsZero() {
 			which = int(dictInt(dict, "which"))
 		}
 		props["keyCode"] = vm.ToValue(code)
@@ -312,7 +312,7 @@ func (s *jswaniSession) installEvents() {
 		b, c := base(dict)
 		props := uiProps(dict)
 		rt := dictValue(dict, "relatedTarget")
-		if rt == nil {
+		if rt.IsZero() {
 			rt = jswani.Null()
 		}
 		props["relatedTarget"] = rt
@@ -324,7 +324,7 @@ func (s *jswaniSession) installEvents() {
 		b, c := base(dict)
 		props := uiProps(dict)
 		data := dictValue(dict, "data")
-		if data == nil {
+		if data.IsZero() {
 			data = jswani.Null()
 		}
 		props["data"] = data
@@ -431,9 +431,9 @@ var punctKeyCodes = map[string]int{
 func (s *jswaniSession) targetOf(t *dom.Node) jswani.Value {
 	switch t {
 	case s.winNode:
-		return s.vm.GlobalObject()
+		return s.vm.GlobalObject().Val()
 	case s.docNode:
-		return s.b.doc
+		return s.b.doc.Val()
 	default:
 		return s.b.wrap(t)
 	}
@@ -527,7 +527,7 @@ func (s *jswaniSession) dispatchEventInternal(ev *jswani.Object, st *eventState,
 			if l.once {
 				s.removeListener(node, l)
 			}
-			if s.call(typ+" listener", l.fn, cur, ev) {
+			if s.call(typ+" listener", l.fn, cur, ev.Val()) {
 				return false
 			}
 			if st.stopImm {
@@ -547,13 +547,13 @@ func (s *jswaniSession) dispatchEventInternal(ev *jswani.Object, st *eventState,
 				prop := "on" + typ
 				if fn, ok := jswani.AssertFunction(cur.ToObject(vm).Get(prop)); ok {
 					*ran = true
-					result, err := fn(cur, ev)
+					result, err := fn(cur, ev.Val())
 					if err != nil {
 						s.log("error", prop+": "+formatJSError(err))
 						if _, interrupted := err.(*jswani.InterruptedError); interrupted {
 							return false
 						}
-					} else if result != nil && result.StrictEquals(vm.ToValue(false)) {
+					} else if !result.IsZero() && result.StrictEquals(vm.ToValue(false)) {
 						st.prevented = true
 					}
 				}
@@ -638,7 +638,7 @@ func (s *jswaniSession) dispatchMouse(typ string, n *dom.Node, d MouseData) (ran
 	return s.dispatchProps(typ, bubbles, typ == "click" && d.Button == 0, func() (*dom.Node, *jswani.Object, map[string]jswani.Value) {
 		vm := s.vm
 		props := map[string]jswani.Value{
-			"view":             vm.GlobalObject(),
+			"view":             vm.GlobalObject().Val(),
 			"detail":           vm.ToValue(d.Detail),
 			"clientX":          vm.ToValue(d.ClientX),
 			"clientY":          vm.ToValue(d.ClientY),
@@ -673,7 +673,7 @@ func (s *jswaniSession) dispatchKey(typ string, n *dom.Node, d KeyData) (ran, pr
 		vm := s.vm
 		code := keyCodeOf(d.Key)
 		props := map[string]jswani.Value{
-			"view":             vm.GlobalObject(),
+			"view":             vm.GlobalObject().Val(),
 			"detail":           vm.ToValue(0),
 			"key":              vm.ToValue(d.Key),
 			"code":             vm.ToValue(d.Code),
@@ -715,7 +715,7 @@ func (s *jswaniSession) dispatchKey(typ string, n *dom.Node, d KeyData) (ran, pr
 func (s *jswaniSession) addDispatchMethods(o *jswani.Object, n *dom.Node) {
 	vm := s.vm
 	o.Set("dispatchEvent", func(call jswani.FunctionCall) jswani.Value {
-		evObj, ok := call.Argument(0).(*jswani.Object)
+		evObj, ok := call.Argument(0).AsObject()
 		if !ok || evObj == nil {
 			panic(vm.NewTypeError("dispatchEvent: argument is not an Event"))
 		}
@@ -756,7 +756,7 @@ func formControlTag(n *dom.Node) bool {
 func (s *jswaniSession) fireSyntheticClick(n *dom.Node) (prevented bool) {
 	vm := s.vm
 	props := map[string]jswani.Value{
-		"view":             vm.GlobalObject(),
+		"view":             vm.GlobalObject().Val(),
 		"detail":           vm.ToValue(1),
 		"clientX":          vm.ToValue(0),
 		"clientY":          vm.ToValue(0),
@@ -998,7 +998,7 @@ func (s *jswaniSession) fireFocusPair(single, bubbling string, target, related *
 		bubbles bool
 	}{{single, false}, {bubbling, true}} {
 		props := map[string]jswani.Value{
-			"view":   s.vm.GlobalObject(),
+			"view":   s.vm.GlobalObject().Val(),
 			"detail": s.vm.ToValue(0),
 		}
 		if related != nil {
@@ -1105,7 +1105,7 @@ func (s *jswaniSession) installActiveElement() {
 			return s.b.wrap(s.doc.Body)
 		}
 		return jswani.Null()
-	}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	_ = s.b.doc.Set("hasFocus", func() bool { return s.focused != nil })
 	s.b.selState = s.selectorState
 }

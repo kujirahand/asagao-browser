@@ -68,8 +68,8 @@ func (s *jswaniSession) installResizeObserver() {
 	s.roProto = proto
 
 	stateOf := func(v jswani.Value) *resizeObserver {
-		if o, ok := v.(*jswani.Object); ok && o != nil {
-			if sv := o.GetSymbol(roStateSym); sv != nil {
+		if o, ok := v.AsObject(); ok && o != nil {
+			if sv := o.GetSymbol(roStateSym); !sv.IsZero() {
 				if ob, ok := sv.Export().(*resizeObserver); ok {
 					return ob
 				}
@@ -86,8 +86,8 @@ func (s *jswaniSession) installResizeObserver() {
 	method("observe", func(call jswani.FunctionCall, ob *resizeObserver) jswani.Value {
 		target := s.resizeTarget(call.Argument(0))
 		box := "content-box"
-		if opts := call.Argument(1); opts != nil && !jswani.IsUndefined(opts) && !jswani.IsNull(opts) {
-			if bv := opts.ToObject(vm).Get("box"); bv != nil && !jswani.IsUndefined(bv) {
+		if opts := call.Argument(1); !opts.IsZero() && !jswani.IsUndefined(opts) && !jswani.IsNull(opts) {
+			if bv := opts.ToObject(vm).Get("box"); !bv.IsZero() && !jswani.IsUndefined(bv) {
 				box = bv.String()
 			}
 		}
@@ -264,8 +264,8 @@ func (s *jswaniSession) queueResizeDelivery(ob *resizeObserver) {
 		}
 		entries := ob.pending
 		ob.pending = nil
-		s.call("ResizeObserver callback", ob.callback, ob.obj,
-			s.resizeEntryArray(entries), ob.obj)
+		s.call("ResizeObserver callback", ob.callback, ob.obj.Val(),
+			s.resizeEntryArray(entries), ob.obj.Val())
 		return jswani.Undefined(), nil
 	})
 }
@@ -281,12 +281,12 @@ func (s *jswaniSession) resizeEntryArray(entries []resizeEntry) jswani.Value {
 		_ = object.Set("devicePixelContentBoxSize", s.resizeSizeArray(entry.contentBox))
 		values[i] = object
 	}
-	return s.vm.NewArray(values...)
+	return s.vm.NewArray(values...).Val()
 }
 
 func (s *jswaniSession) resizeSizeArray(size resizeSize) jswani.Value {
 	box := s.vm.NewObject()
 	_ = box.Set("inlineSize", size.width)
 	_ = box.Set("blockSize", size.height)
-	return s.vm.NewArray(box)
+	return s.vm.NewArray(box).Val()
 }

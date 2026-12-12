@@ -102,7 +102,7 @@ func (s *jswaniSession) installCustomElements() {
 	})`))
 	namedErr := func(name, msg string) *jswani.Object {
 		v, _ := mkErr(jswani.Undefined(), vm.ToValue(name), vm.ToValue(msg))
-		return v.(*jswani.Object)
+		return mustObject(v)
 	}
 	mkDeferred, _ := jswani.AssertFunction(ceRun(vm, `(function() {
 		var res, rej;
@@ -111,7 +111,7 @@ func (s *jswaniSession) installCustomElements() {
 	})`))
 	newDeferred := func() *deferred {
 		v, _ := mkDeferred(jswani.Undefined())
-		a := v.(*jswani.Object)
+		a := mustObject(v)
 		return &deferred{a.Get("0"), a.Get("1"), a.Get("2")}
 	}
 	settle := func(f jswani.Value, arg jswani.Value) {
@@ -159,11 +159,11 @@ func (s *jswaniSession) installCustomElements() {
 			return
 		}
 		upgraded[n] = def
-		obj := s.b.wrap(n).(*jswani.Object)
+		obj := mustObject(s.b.wrap(n))
 		obj.SetPrototype(def.proto)
 		pending = n
 		constructing[n] = true
-		res, err := runCtor(jswani.Undefined(), def.ctor)
+		res, err := runCtor(jswani.Undefined(), def.ctor.Val())
 		delete(constructing, n)
 		pending = nil
 		failure := ""
@@ -200,16 +200,16 @@ func (s *jswaniSession) installCustomElements() {
 			pending = nil
 			return s.b.wrap(n)
 		}
-		o, _ := newTarget.(*jswani.Object)
+		o, _ := newTarget.AsObject()
 		def := byCtor[o]
 		if def == nil {
 			panic(vm.NewTypeError("Illegal constructor"))
 		}
 		n := &dom.Node{Tag: def.name, Attr: map[string]string{}}
-		obj := s.b.wrap(n).(*jswani.Object)
+		obj := mustObject(s.b.wrap(n))
 		obj.SetPrototype(def.proto)
 		upgraded[n] = def
-		return obj
+		return obj.Val()
 	})
 
 	s.b.onCreate = func(n *dom.Node) {
@@ -275,7 +275,7 @@ func (s *jswaniSession) installCustomElements() {
 	protoR := vm.NewObject()
 	_ = protoR.DefineDataPropertySymbol(jswani.SymToStringTag, vm.ToValue("CustomElementRegistry"),
 		jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
-	ctorR := ceRun(vm, `(function CustomElementRegistry() { throw new TypeError('Illegal constructor'); })`).(*jswani.Object)
+	ctorR := mustObject(ceRun(vm, `(function CustomElementRegistry() { throw new TypeError('Illegal constructor'); })`))
 	_ = ctorR.Set("prototype", protoR)
 	_ = protoR.Set("constructor", ctorR)
 	_ = vm.Set("CustomElementRegistry", ctorR)
@@ -283,7 +283,7 @@ func (s *jswaniSession) installCustomElements() {
 	_ = protoR.Set("define", func(call jswani.FunctionCall) jswani.Value {
 		name := call.Argument(0).String()
 		ctorV := call.Argument(1)
-		ctor, _ := ctorV.(*jswani.Object)
+		ctor, _ := ctorV.AsObject()
 		if _, ok := jswani.AssertConstructor(ctorV); !ok || ctor == nil {
 			panic(vm.NewTypeError("customElements.define: the constructor is not a constructor"))
 		}
@@ -296,13 +296,13 @@ func (s *jswaniSession) installCustomElements() {
 		if byCtor[ctor] != nil {
 			panic(namedErr("NotSupportedError", "customElements.define: this constructor has already been used with this registry"))
 		}
-		proto, ok := ctor.Get("prototype").(*jswani.Object)
+		proto, ok := ctor.Get("prototype").AsObject()
 		if !ok {
 			panic(vm.NewTypeError("customElements.define: the constructor's prototype is not an object"))
 		}
 		getCB := func(cb string) jswani.Callable {
 			v := proto.Get(cb)
-			if v == nil || jswani.IsUndefined(v) || jswani.IsNull(v) {
+			if v.IsZero() || jswani.IsUndefined(v) || jswani.IsNull(v) {
 				return nil
 			}
 			f, ok := jswani.AssertFunction(v)
@@ -315,7 +315,7 @@ func (s *jswaniSession) installCustomElements() {
 		def.connected = getCB("connectedCallback")
 		def.disconnected = getCB("disconnectedCallback")
 		def.attrChanged = getCB("attributeChangedCallback")
-		if arr, ok := ctor.Get("observedAttributes").(*jswani.Object); ok && def.attrChanged != nil {
+		if arr, ok := ctor.Get("observedAttributes").AsObject(); ok && def.attrChanged != nil {
 			length := int(arr.Get("length").ToInteger())
 			for i := 0; i < length; i++ {
 				def.observed[arr.Get(strconv.Itoa(i)).String()] = true
@@ -341,18 +341,18 @@ func (s *jswaniSession) installCustomElements() {
 		}
 		if w := waiters[name]; w != nil {
 			delete(waiters, name)
-			settle(w.resolve, ctor)
+			settle(w.resolve, ctor.Val())
 		}
 		return jswani.Undefined()
 	})
 	_ = protoR.Set("get", func(call jswani.FunctionCall) jswani.Value {
 		if def := defs[call.Argument(0).String()]; def != nil {
-			return def.ctor
+			return def.ctor.Val()
 		}
 		return jswani.Undefined()
 	})
 	_ = protoR.Set("getName", func(call jswani.FunctionCall) jswani.Value {
-		if o, ok := call.Argument(0).(*jswani.Object); ok {
+		if o, ok := call.Argument(0).AsObject(); ok {
 			if def := byCtor[o]; def != nil {
 				return vm.ToValue(def.name)
 			}
@@ -363,12 +363,12 @@ func (s *jswaniSession) installCustomElements() {
 		name := call.Argument(0).String()
 		if !validCustomElementName(name) {
 			d := newDeferred()
-			settle(d.reject, namedErr("SyntaxError", "customElements.whenDefined: '"+name+"' is not a valid custom element name"))
+			settle(d.reject, namedErr("SyntaxError", "customElements.whenDefined: '"+name+"' is not a valid custom element name").Val())
 			return d.promise
 		}
 		if def := defs[name]; def != nil {
 			d := newDeferred()
-			settle(d.resolve, def.ctor)
+			settle(d.resolve, def.ctor.Val())
 			return d.promise
 		}
 		w := waiters[name]

@@ -95,20 +95,20 @@ func jsToIDBValueInner(vm *jswani.Runtime, v jswani.Value, seen map[*jswani.Obje
 	if depth > 100 {
 		return nil, false
 	}
-	if v == nil || jswani.IsUndefined(v) || jswani.IsNull(v) {
+	if v.IsZero() || jswani.IsUndefined(v) || jswani.IsNull(v) {
 		return nil, true
 	}
 	if _, isFn := jswani.AssertFunction(v); isFn {
 		return nil, false
 	}
-	if o, ok := v.(*jswani.Object); ok {
+	if o, ok := v.AsObject(); ok {
 		if seen[o] {
 			return nil, false
 		}
 		// Check for Date
 		if o.ClassName() == "Date" {
 			if getTime, ok := jswani.AssertFunction(o.Get("getTime")); ok {
-				if msVal, err := getTime(o); err == nil {
+				if msVal, err := getTime(o.Val()); err == nil {
 					ms := msVal.ToFloat()
 					if !math.IsNaN(ms) {
 						return time.UnixMilli(int64(ms)).UTC(), true
@@ -141,7 +141,7 @@ func jsToIDBValueInner(vm *jswani.Runtime, v jswani.Value, seen map[*jswani.Obje
 		m := map[string]any{}
 		for _, k := range o.Keys() {
 			fv := o.Get(k)
-			if fv == nil || jswani.IsUndefined(fv) {
+			if fv.IsZero() || jswani.IsUndefined(fv) {
 				continue
 			}
 			mv, ok := jsToIDBValueInner(vm, fv, seen, depth+1)
@@ -174,7 +174,7 @@ func idbValueToJS(vm *jswani.Runtime, v any) jswani.Value {
 	case time.Time:
 		if dateCtor, ok := jswani.AssertConstructor(vm.Get("Date")); ok {
 			if d, err := dateCtor(nil, vm.ToValue(float64(x.UnixMilli()))); err == nil {
-				return d
+				return d.Val()
 			}
 		}
 		return vm.ToValue(x.UnixMilli())
@@ -185,13 +185,13 @@ func idbValueToJS(vm *jswani.Runtime, v any) jswani.Value {
 		for i, e := range x {
 			vals[i] = idbValueToJS(vm, e)
 		}
-		return vm.NewArray(vals...)
+		return vm.NewArray(vals...).Val()
 	case map[string]any:
 		o := vm.NewObject()
 		for k, e := range x {
 			_ = o.Set(k, idbValueToJS(vm, e))
 		}
-		return o
+		return o.Val()
 	default:
 		return vm.ToValue(x)
 	}
@@ -260,10 +260,10 @@ func injectKeyByDotPath(val any, dotPath string, key any) bool {
 }
 
 func parseKeyPathArg(v jswani.Value) (paths []string, isCompound bool, has bool) {
-	if v == nil || jswani.IsUndefined(v) || jswani.IsNull(v) {
+	if v.IsZero() || jswani.IsUndefined(v) || jswani.IsNull(v) {
 		return nil, false, false
 	}
-	if o, ok := v.(*jswani.Object); ok && o.ClassName() == "Array" {
+	if o, ok := v.AsObject(); ok && o.ClassName() == "Array" {
 		n := int(o.Get("length").ToInteger())
 		out := make([]string, n)
 		for i := 0; i < n; i++ {
@@ -549,7 +549,7 @@ func (s *jswaniSession) installIndexedDB() {
 		if !kok || !idbValidKey(k) {
 			panic(s.namedError("DataError", "IDBKeyRange.only: invalid key"))
 		}
-		return wrapKeyRange(&idbKeyRange{lower: k, upper: k, hasLower: true, hasUpper: true})
+		return wrapKeyRange(&idbKeyRange{lower: k, upper: k, hasLower: true, hasUpper: true}).Val()
 	})
 	_ = krCtor.Set("lowerBound", func(call jswani.FunctionCall) jswani.Value {
 		k, kok := jsToIDBValue(vm, call.Argument(0))
@@ -557,7 +557,7 @@ func (s *jswaniSession) installIndexedDB() {
 			panic(s.namedError("DataError", "IDBKeyRange.lowerBound: invalid key"))
 		}
 		open := len(call.Arguments) > 1 && call.Argument(1).ToBoolean()
-		return wrapKeyRange(&idbKeyRange{lower: k, hasLower: true, lowerOpen: open})
+		return wrapKeyRange(&idbKeyRange{lower: k, hasLower: true, lowerOpen: open}).Val()
 	})
 	_ = krCtor.Set("upperBound", func(call jswani.FunctionCall) jswani.Value {
 		k, kok := jsToIDBValue(vm, call.Argument(0))
@@ -565,7 +565,7 @@ func (s *jswaniSession) installIndexedDB() {
 			panic(s.namedError("DataError", "IDBKeyRange.upperBound: invalid key"))
 		}
 		open := len(call.Arguments) > 1 && call.Argument(1).ToBoolean()
-		return wrapKeyRange(&idbKeyRange{upper: k, hasUpper: true, upperOpen: open})
+		return wrapKeyRange(&idbKeyRange{upper: k, hasUpper: true, upperOpen: open}).Val()
 	})
 	_ = krCtor.Set("bound", func(call jswani.FunctionCall) jswani.Value {
 		lo, lok := jsToIDBValue(vm, call.Argument(0))
@@ -582,14 +582,14 @@ func (s *jswaniSession) installIndexedDB() {
 		return wrapKeyRange(&idbKeyRange{
 			lower: lo, upper: hi, hasLower: true, hasUpper: true,
 			lowerOpen: loOpen, upperOpen: hiOpen,
-		})
+		}).Val()
 	})
 
 	queryToRange := func(v jswani.Value) (*idbKeyRange, bool) {
-		if v == nil || jswani.IsUndefined(v) || jswani.IsNull(v) {
+		if v.IsZero() || jswani.IsUndefined(v) || jswani.IsNull(v) {
 			return nil, true // match all
 		}
-		if o, ok := v.(*jswani.Object); ok {
+		if o, ok := v.AsObject(); ok {
 			if r, exists := keyRanges[o]; exists {
 				return r, true
 			}
@@ -648,19 +648,19 @@ func (s *jswaniSession) installIndexedDB() {
 			_ = ev.Set("preventDefault", func() { prevented = true })
 			_ = ev.DefineAccessorProperty("defaultPrevented",
 				vm.ToValue(func() bool { return prevented }),
-				nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+				jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 			for k, v := range extra {
 				_ = ev.Set(k, v)
 			}
-			if on := o.Get("on" + typ); on != nil && !jswani.IsUndefined(on) && !jswani.IsNull(on) {
+			if on := o.Get("on" + typ); !on.IsZero() && !jswani.IsUndefined(on) && !jswani.IsNull(on) {
 				if fn, ok := jswani.AssertFunction(on); ok {
-					s.call("IDB on"+typ, fn, o, ev)
+					s.call("IDB on"+typ, fn, o.Val(), ev.Val())
 				}
 			}
 			snap := append([]*idbListener(nil), ls...)
 			for _, l := range snap {
 				if l.typ == typ {
-					s.call("IDB "+typ, l.fn, o, ev)
+					s.call("IDB "+typ, l.fn, o.Val(), ev.Val())
 				}
 			}
 		}
@@ -714,16 +714,16 @@ func (s *jswaniSession) installIndexedDB() {
 			st.done = done
 		}
 		_ = o.DefineAccessorProperty("result",
-			vm.ToValue(func() jswani.Value { return st.result }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			vm.ToValue(func() jswani.Value { return st.result }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		_ = o.DefineAccessorProperty("error",
-			vm.ToValue(func() jswani.Value { return st.errVal }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			vm.ToValue(func() jswani.Value { return st.errVal }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		_ = o.DefineAccessorProperty("readyState",
 			vm.ToValue(func() string {
 				if st.done {
 					return "done"
 				}
 				return "pending"
-			}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		_ = o.Set("source", source)
 		_ = o.Set("transaction", tx)
 		_ = o.Set("onsuccess", jswani.Null())
@@ -766,7 +766,7 @@ func (s *jswaniSession) installIndexedDB() {
 		}
 		tx.aborted = true
 		tx.finished = true
-		if errVal != nil {
+		if !errVal.IsZero() {
 			tx.errVal = errVal
 		} else if tx.onFinish != nil {
 			tx.errVal = s.namedError("AbortError", "The database upgrade was aborted")
@@ -830,11 +830,11 @@ func (s *jswaniSession) installIndexedDB() {
 		}
 	}
 
-	scheduleTxRequest := func(tx *idbTxState, source jswani.Value, work func() (jswani.Value, jswani.Value)) *jswani.Object {
+	scheduleTxRequest := func(tx *idbTxState, source *jswani.Object, work func() (jswani.Value, jswani.Value)) jswani.Value {
 		if tx.aborted || tx.finished {
 			panic(s.namedError("TransactionInactiveError", "The transaction has finished"))
 		}
-		req := newRequest(reqProto, source, tx.obj)
+		req := newRequest(reqProto, source.Val(), tx.obj.Val())
 		tx.pending++
 		s.scheduleInternalTask("IDBRequest", func() {
 			defer func() {
@@ -852,7 +852,7 @@ func (s *jswaniSession) installIndexedDB() {
 				return
 			}
 			res, errVal := work()
-			if errVal != nil {
+			if !errVal.IsZero() {
 				req.setState(jswani.Undefined(), errVal, true)
 				req.fire("error", nil)
 				tx.fire("error", nil)
@@ -866,7 +866,7 @@ func (s *jswaniSession) installIndexedDB() {
 			req.setState(res, jswani.Null(), true)
 			req.fire("success", nil)
 		})
-		return req.obj
+		return req.obj.Val()
 	}
 
 	type cursorEntry struct {
@@ -875,13 +875,13 @@ func (s *jswaniSession) installIndexedDB() {
 		val        any
 	}
 
-	openCursorHelper := func(tx *idbTxState, st *idbStoreData, source jswani.Value, buildEntries func() []cursorEntry, queryVal, dirVal jswani.Value, keysOnly bool) *jswani.Object {
+	openCursorHelper := func(tx *idbTxState, st *idbStoreData, source *jswani.Object, buildEntries func() []cursorEntry, queryVal, dirVal jswani.Value, keysOnly bool) jswani.Value {
 		rng, ok := queryToRange(queryVal)
 		if !ok {
 			panic(s.namedError("DataError", "openCursor: invalid key or range"))
 		}
 		dir := "next"
-		if dirVal != nil && !jswani.IsUndefined(dirVal) && !jswani.IsNull(dirVal) {
+		if !dirVal.IsZero() && !jswani.IsUndefined(dirVal) && !jswani.IsNull(dirVal) {
 			dir = dirVal.String()
 		}
 		switch dir {
@@ -893,7 +893,7 @@ func (s *jswaniSession) installIndexedDB() {
 			panic(s.namedError("TransactionInactiveError", "The transaction has finished"))
 		}
 
-		req := newRequest(reqProto, source, tx.obj)
+		req := newRequest(reqProto, source.Val(), tx.obj.Val())
 		all := buildEntries()
 		var filtered []cursorEntry
 		for _, e := range all {
@@ -1024,9 +1024,9 @@ func (s *jswaniSession) installIndexedDB() {
 							k, errName, err = st.putRecord(newVal, pk, false)
 						}
 						if err != nil {
-							return nil, s.namedError(errName, err.Error())
+							return jswani.Value{}, s.namedError(errName, err.Error())
 						}
-						return idbValueToJS(vm, k), nil
+						return idbValueToJS(vm, k), jswani.Value{}
 					})
 				})
 				_ = co.Set("delete", func(jswani.FunctionCall) jswani.Value {
@@ -1038,16 +1038,16 @@ func (s *jswaniSession) installIndexedDB() {
 						if idx, ok := st.findIndex(pk); ok {
 							st.records = append(st.records[:idx], st.records[idx+1:]...)
 						}
-						return jswani.Undefined(), nil
+						return jswani.Undefined(), jswani.Value{}
 					})
 				})
 
-				req.setState(co, jswani.Null(), true)
+				req.setState(co.Val(), jswani.Null(), true)
 				req.fire("success", nil)
 			})
 		}
 		advanceCursor()
-		return req.obj
+		return req.obj.Val()
 	}
 
 	wrapIndex := func(tx *idbTxState, st *idbStoreData, idx *idbIndexData, storeObj *jswani.Object) *jswani.Object {
@@ -1099,10 +1099,10 @@ func (s *jswaniSession) installIndexedDB() {
 			return scheduleTxRequest(tx, io, func() (jswani.Value, jswani.Value) {
 				for _, e := range buildIdxEntries() {
 					if rng == nil || rng.includes(e.key) {
-						return idbValueToJS(vm, e.val), nil
+						return idbValueToJS(vm, e.val), jswani.Value{}
 					}
 				}
-				return jswani.Undefined(), nil
+				return jswani.Undefined(), jswani.Value{}
 			})
 		})
 		_ = io.Set("getKey", func(call jswani.FunctionCall) jswani.Value {
@@ -1116,10 +1116,10 @@ func (s *jswaniSession) installIndexedDB() {
 			return scheduleTxRequest(tx, io, func() (jswani.Value, jswani.Value) {
 				for _, e := range buildIdxEntries() {
 					if rng == nil || rng.includes(e.key) {
-						return idbValueToJS(vm, e.primaryKey), nil
+						return idbValueToJS(vm, e.primaryKey), jswani.Value{}
 					}
 				}
-				return jswani.Undefined(), nil
+				return jswani.Undefined(), jswani.Value{}
 			})
 		})
 		_ = io.Set("getAll", func(call jswani.FunctionCall) jswani.Value {
@@ -1141,7 +1141,7 @@ func (s *jswaniSession) installIndexedDB() {
 						}
 					}
 				}
-				return vm.NewArray(out...), nil
+				return vm.NewArray(out...).Val(), jswani.Value{}
 			})
 		})
 		_ = io.Set("getAllKeys", func(call jswani.FunctionCall) jswani.Value {
@@ -1163,7 +1163,7 @@ func (s *jswaniSession) installIndexedDB() {
 						}
 					}
 				}
-				return vm.NewArray(out...), nil
+				return vm.NewArray(out...).Val(), jswani.Value{}
 			})
 		})
 		_ = io.Set("count", func(call jswani.FunctionCall) jswani.Value {
@@ -1178,7 +1178,7 @@ func (s *jswaniSession) installIndexedDB() {
 						n++
 					}
 				}
-				return vm.ToValue(n), nil
+				return vm.ToValue(n), jswani.Value{}
 			})
 		})
 		_ = io.Set("openCursor", func(call jswani.FunctionCall) jswani.Value {
@@ -1212,8 +1212,8 @@ func (s *jswaniSession) installIndexedDB() {
 		_ = so.Set("transaction", tx.obj)
 		_ = so.DefineAccessorProperty("indexNames",
 			vm.ToValue(func() jswani.Value {
-				return makeStringList(func() []string { return st.indexOrder })
-			}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+				return makeStringList(func() []string { return st.indexOrder }).Val()
+			}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 
 		writeOp := func(call jswani.FunctionCall, noOverwrite bool) jswani.Value {
 			if tx.mode == "readonly" {
@@ -1234,9 +1234,9 @@ func (s *jswaniSession) installIndexedDB() {
 			return scheduleTxRequest(tx, so, func() (jswani.Value, jswani.Value) {
 				k, errName, err := st.putRecord(val, expKey, noOverwrite)
 				if err != nil {
-					return nil, s.namedError(errName, err.Error())
+					return jswani.Value{}, s.namedError(errName, err.Error())
 				}
-				return idbValueToJS(vm, k), nil
+				return idbValueToJS(vm, k), jswani.Value{}
 			})
 		}
 		_ = so.Set("put", func(call jswani.FunctionCall) jswani.Value { return writeOp(call, false) })
@@ -1253,10 +1253,10 @@ func (s *jswaniSession) installIndexedDB() {
 			return scheduleTxRequest(tx, so, func() (jswani.Value, jswani.Value) {
 				for _, rec := range st.records {
 					if rng == nil || rng.includes(rec.key) {
-						return idbValueToJS(vm, cloneIDBValue(rec.val)), nil
+						return idbValueToJS(vm, cloneIDBValue(rec.val)), jswani.Value{}
 					}
 				}
-				return jswani.Undefined(), nil
+				return jswani.Undefined(), jswani.Value{}
 			})
 		})
 		_ = so.Set("getKey", func(call jswani.FunctionCall) jswani.Value {
@@ -1270,10 +1270,10 @@ func (s *jswaniSession) installIndexedDB() {
 			return scheduleTxRequest(tx, so, func() (jswani.Value, jswani.Value) {
 				for _, rec := range st.records {
 					if rng == nil || rng.includes(rec.key) {
-						return idbValueToJS(vm, cloneIDBValue(rec.key)), nil
+						return idbValueToJS(vm, cloneIDBValue(rec.key)), jswani.Value{}
 					}
 				}
-				return jswani.Undefined(), nil
+				return jswani.Undefined(), jswani.Value{}
 			})
 		})
 		_ = so.Set("getAll", func(call jswani.FunctionCall) jswani.Value {
@@ -1295,7 +1295,7 @@ func (s *jswaniSession) installIndexedDB() {
 						}
 					}
 				}
-				return vm.NewArray(out...), nil
+				return vm.NewArray(out...).Val(), jswani.Value{}
 			})
 		})
 		_ = so.Set("getAllKeys", func(call jswani.FunctionCall) jswani.Value {
@@ -1317,7 +1317,7 @@ func (s *jswaniSession) installIndexedDB() {
 						}
 					}
 				}
-				return vm.NewArray(out...), nil
+				return vm.NewArray(out...).Val(), jswani.Value{}
 			})
 		})
 		_ = so.Set("delete", func(call jswani.FunctionCall) jswani.Value {
@@ -1340,7 +1340,7 @@ func (s *jswaniSession) installIndexedDB() {
 					kept = append(kept, rec)
 				}
 				st.records = kept
-				return jswani.Undefined(), nil
+				return jswani.Undefined(), jswani.Value{}
 			})
 		})
 		_ = so.Set("clear", func(jswani.FunctionCall) jswani.Value {
@@ -1349,7 +1349,7 @@ func (s *jswaniSession) installIndexedDB() {
 			}
 			return scheduleTxRequest(tx, so, func() (jswani.Value, jswani.Value) {
 				st.records = nil
-				return jswani.Undefined(), nil
+				return jswani.Undefined(), jswani.Value{}
 			})
 		})
 		_ = so.Set("count", func(call jswani.FunctionCall) jswani.Value {
@@ -1364,7 +1364,7 @@ func (s *jswaniSession) installIndexedDB() {
 						n++
 					}
 				}
-				return vm.ToValue(n), nil
+				return vm.ToValue(n), jswani.Value{}
 			})
 		})
 
@@ -1400,11 +1400,11 @@ func (s *jswaniSession) installIndexedDB() {
 			}
 			idx := &idbIndexData{name: name, keyPath: kp, isCompound: isComp}
 			if len(call.Arguments) > 2 && !jswani.IsUndefined(call.Argument(2)) && !jswani.IsNull(call.Argument(2)) {
-				if opts, ok := call.Argument(2).(*jswani.Object); ok {
-					if u := opts.Get("unique"); u != nil && !jswani.IsUndefined(u) {
+				if opts, ok := call.Argument(2).AsObject(); ok {
+					if u := opts.Get("unique"); !u.IsZero() && !jswani.IsUndefined(u) {
 						idx.unique = u.ToBoolean()
 					}
-					if m := opts.Get("multiEntry"); m != nil && !jswani.IsUndefined(m) {
+					if m := opts.Get("multiEntry"); !m.IsZero() && !jswani.IsUndefined(m) {
 						idx.multiEntry = m.ToBoolean()
 					}
 				}
@@ -1432,7 +1432,7 @@ func (s *jswaniSession) installIndexedDB() {
 			st.indexes[name] = idx
 			st.indexOrder = append(st.indexOrder, name)
 			sort.Strings(st.indexOrder)
-			return wrapIndex(tx, st, idx, so)
+			return wrapIndex(tx, st, idx, so).Val()
 		})
 		_ = so.Set("deleteIndex", func(call jswani.FunctionCall) jswani.Value {
 			if tx.mode != "versionchange" {
@@ -1458,7 +1458,7 @@ func (s *jswaniSession) installIndexedDB() {
 			if !exists {
 				panic(s.namedError("NotFoundError", "Index not found: "+name))
 			}
-			return wrapIndex(tx, st, idx, so)
+			return wrapIndex(tx, st, idx, so).Val()
 		})
 
 		tx.storeCache[st.name] = so
@@ -1515,7 +1515,7 @@ func (s *jswaniSession) installIndexedDB() {
 		_ = to.Set("db", dbObj)
 		_ = to.Set("mode", mode)
 		_ = to.DefineAccessorProperty("error",
-			vm.ToValue(func() jswani.Value { return tx.errVal }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			vm.ToValue(func() jswani.Value { return tx.errVal }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		_ = to.DefineAccessorProperty("objectStoreNames",
 			vm.ToValue(func() jswani.Value {
 				return makeStringList(func() []string {
@@ -1523,8 +1523,8 @@ func (s *jswaniSession) installIndexedDB() {
 						return db.storeOrder
 					}
 					return tx.scopeList
-				})
-			}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+				}).Val()
+			}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		_ = to.Set("oncomplete", jswani.Null())
 		_ = to.Set("onerror", jswani.Null())
 		_ = to.Set("onabort", jswani.Null())
@@ -1538,10 +1538,10 @@ func (s *jswaniSession) installIndexedDB() {
 			if !exists {
 				panic(s.namedError("NotFoundError", "Object store not found: "+name))
 			}
-			return wrapStore(tx, st)
+			return wrapStore(tx, st).Val()
 		})
 		_ = to.Set("abort", func(jswani.FunctionCall) jswani.Value {
-			abortTx(tx, nil)
+			abortTx(tx, jswani.Value{})
 			return jswani.Undefined()
 		})
 		_ = to.Set("commit", func(jswani.FunctionCall) jswani.Value {
@@ -1562,11 +1562,11 @@ func (s *jswaniSession) installIndexedDB() {
 		attachEvents(do)
 		_ = do.Set("name", db.name)
 		_ = do.DefineAccessorProperty("version",
-			vm.ToValue(func() int64 { return db.version }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			vm.ToValue(func() int64 { return db.version }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		_ = do.DefineAccessorProperty("objectStoreNames",
 			vm.ToValue(func() jswani.Value {
-				return makeStringList(func() []string { return db.storeOrder })
-			}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+				return makeStringList(func() []string { return db.storeOrder }).Val()
+			}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		_ = do.Set("onabort", jswani.Null())
 		_ = do.Set("onclose", jswani.Null())
 		_ = do.Set("onerror", jswani.Null())
@@ -1590,14 +1590,14 @@ func (s *jswaniSession) installIndexedDB() {
 				indexes: map[string]*idbIndexData{},
 			}
 			if len(call.Arguments) > 1 && !jswani.IsUndefined(call.Argument(1)) && !jswani.IsNull(call.Argument(1)) {
-				if opts, ok := call.Argument(1).(*jswani.Object); ok {
-					if kpVal := opts.Get("keyPath"); kpVal != nil && !jswani.IsUndefined(kpVal) && !jswani.IsNull(kpVal) {
+				if opts, ok := call.Argument(1).AsObject(); ok {
+					if kpVal := opts.Get("keyPath"); !kpVal.IsZero() && !jswani.IsUndefined(kpVal) && !jswani.IsNull(kpVal) {
 						kp, isComp, has := parseKeyPathArg(kpVal)
 						st.keyPath = kp
 						st.isCompound = isComp
 						st.hasKeyPath = has
 					}
-					if aiVal := opts.Get("autoIncrement"); aiVal != nil && !jswani.IsUndefined(aiVal) {
+					if aiVal := opts.Get("autoIncrement"); !aiVal.IsZero() && !jswani.IsUndefined(aiVal) {
 						st.autoIncrement = aiVal.ToBoolean()
 					}
 				}
@@ -1608,7 +1608,7 @@ func (s *jswaniSession) installIndexedDB() {
 			db.stores[name] = st
 			db.storeOrder = append(db.storeOrder, name)
 			sort.Strings(db.storeOrder)
-			return wrapStore(*activeUpgradeTx, st)
+			return wrapStore(*activeUpgradeTx, st).Val()
 		})
 		_ = do.Set("deleteObjectStore", func(call jswani.FunctionCall) jswani.Value {
 			if activeUpgradeTx == nil || *activeUpgradeTx == nil {
@@ -1636,7 +1636,7 @@ func (s *jswaniSession) installIndexedDB() {
 			arg := call.Argument(0)
 			if str, ok := arg.Export().(string); ok {
 				names = []string{str}
-			} else if o, ok := arg.(*jswani.Object); ok {
+			} else if o, ok := arg.AsObject(); ok {
 				n := int(o.Get("length").ToInteger())
 				for i := 0; i < n; i++ {
 					names = append(names, o.Get(itoa(i)).String())
@@ -1658,7 +1658,7 @@ func (s *jswaniSession) installIndexedDB() {
 				panic(vm.NewTypeError("transaction: invalid mode " + mode))
 			}
 			tx := newTransaction(db, do, names, mode, true)
-			return tx.obj
+			return tx.obj.Val()
 		})
 		return do
 	}
@@ -1759,11 +1759,11 @@ func (s *jswaniSession) installIndexedDB() {
 						return
 					}
 					dbs[name] = db
-					req.setState(dbObj, jswani.Null(), true)
+					req.setState(dbObj.Val(), jswani.Null(), true)
 					req.fire("success", nil)
 				}
 				_ = req.obj.Set("transaction", upgradeTx.obj)
-				req.setState(dbObj, jswani.Null(), true)
+				req.setState(dbObj.Val(), jswani.Null(), true)
 				req.fire("upgradeneeded", map[string]jswani.Value{
 					"oldVersion": vm.ToValue(oldVersion),
 					"newVersion": vm.ToValue(targetVersion),
@@ -1773,10 +1773,10 @@ func (s *jswaniSession) installIndexedDB() {
 			}
 
 			dbs[name] = db
-			req.setState(dbObj, jswani.Null(), true)
+			req.setState(dbObj.Val(), jswani.Null(), true)
 			req.fire("success", nil)
 		})
-		return req.obj
+		return req.obj.Val()
 	})
 
 	_ = factory.Set("deleteDatabase", func(call jswani.FunctionCall) jswani.Value {
@@ -1811,7 +1811,7 @@ func (s *jswaniSession) installIndexedDB() {
 				"newVersion": jswani.Null(),
 			})
 		})
-		return req.obj
+		return req.obj.Val()
 	})
 
 	_ = factory.Set("databases", func(jswani.FunctionCall) jswani.Value {

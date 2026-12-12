@@ -130,29 +130,29 @@ func (s *jswaniSession) installCookies() {
 		}
 		ls := append([]*csListener(nil), changeListeners...)
 		for _, l := range ls {
-			s.call("cookieStore change", l.fn, csObj, ev)
+			s.call("cookieStore change", l.fn, csObj.Val(), ev.Val())
 		}
-		if onCh := csObj.Get("onchange"); onCh != nil && !jswani.IsUndefined(onCh) && !jswani.IsNull(onCh) {
+		if onCh := csObj.Get("onchange"); !onCh.IsZero() && !jswani.IsUndefined(onCh) && !jswani.IsNull(onCh) {
 			if fn, ok := jswani.AssertFunction(onCh); ok {
-				s.call("cookieStore onchange", fn, csObj, ev)
+				s.call("cookieStore onchange", fn, csObj.Val(), ev.Val())
 			}
 		}
 	}
 
 	parseQuery := func(arg jswani.Value) (name string, hasName bool, targetURL *url.URL, err error) {
 		targetURL = s.currentURL()
-		if arg == nil || jswani.IsUndefined(arg) || jswani.IsNull(arg) {
+		if arg.IsZero() || jswani.IsUndefined(arg) || jswani.IsNull(arg) {
 			return "", false, targetURL, nil
 		}
 		if str, ok := arg.Export().(string); ok {
 			return str, true, targetURL, nil
 		}
-		if o, ok := arg.(*jswani.Object); ok {
-			if nv := o.Get("name"); nv != nil && !jswani.IsUndefined(nv) && !jswani.IsNull(nv) {
+		if o, ok := arg.AsObject(); ok {
+			if nv := o.Get("name"); !nv.IsZero() && !jswani.IsUndefined(nv) && !jswani.IsNull(nv) {
 				name = nv.String()
 				hasName = true
 			}
-			if uv := o.Get("url"); uv != nil && !jswani.IsUndefined(uv) && !jswani.IsNull(uv) {
+			if uv := o.Get("url"); !uv.IsZero() && !jswani.IsUndefined(uv) && !jswani.IsNull(uv) {
 				raw := uv.String()
 				parsed, perr := url.Parse(raw)
 				if perr != nil {
@@ -232,26 +232,26 @@ func (s *jswaniSession) installCookies() {
 			}
 			entry.Name = str
 			entry.Value = call.Argument(1).String()
-		} else if o, ok := call.Argument(0).(*jswani.Object); ok {
-			if v := o.Get("name"); v != nil && !jswani.IsUndefined(v) {
+		} else if o, ok := call.Argument(0).AsObject(); ok {
+			if v := o.Get("name"); !v.IsZero() && !jswani.IsUndefined(v) {
 				entry.Name = v.String()
 			}
-			if v := o.Get("value"); v != nil && !jswani.IsUndefined(v) {
+			if v := o.Get("value"); !v.IsZero() && !jswani.IsUndefined(v) {
 				entry.Value = v.String()
 			}
-			if v := o.Get("domain"); v != nil && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
+			if v := o.Get("domain"); !v.IsZero() && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
 				entry.Domain = v.String()
 			}
-			if v := o.Get("path"); v != nil && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
+			if v := o.Get("path"); !v.IsZero() && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
 				entry.Path = v.String()
 			}
-			if v := o.Get("sameSite"); v != nil && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
+			if v := o.Get("sameSite"); !v.IsZero() && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
 				ss := strings.ToLower(v.String())
 				if ss == "strict" || ss == "lax" || ss == "none" {
 					entry.SameSite = ss
 				}
 			}
-			if v := o.Get("expires"); v != nil && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
+			if v := o.Get("expires"); !v.IsZero() && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
 				ms := int64(v.ToFloat())
 				t := time.UnixMilli(ms).UTC()
 				entry.Expires = &t
@@ -293,14 +293,14 @@ func (s *jswaniSession) installCookies() {
 		var name, domain, path string
 		if str, ok := call.Argument(0).Export().(string); ok {
 			name = str
-		} else if o, ok := call.Argument(0).(*jswani.Object); ok {
-			if v := o.Get("name"); v != nil && !jswani.IsUndefined(v) {
+		} else if o, ok := call.Argument(0).AsObject(); ok {
+			if v := o.Get("name"); !v.IsZero() && !jswani.IsUndefined(v) {
 				name = v.String()
 			}
-			if v := o.Get("domain"); v != nil && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
+			if v := o.Get("domain"); !v.IsZero() && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
 				domain = v.String()
 			}
-			if v := o.Get("path"); v != nil && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
+			if v := o.Get("path"); !v.IsZero() && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
 				path = v.String()
 			}
 		} else {

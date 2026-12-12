@@ -36,8 +36,8 @@ func (s *jswaniSession) installCryptoKey() {
 	if err != nil {
 		panic(err)
 	}
-	ctor := v.(*jswani.Object)
-	proto := ctor.Get("prototype").(*jswani.Object)
+	ctor := mustObject(v)
+	proto := mustObject(ctor.Get("prototype"))
 	_ = proto.Set("constructor", ctor)
 	_ = proto.DefineDataPropertySymbol(jswani.SymToStringTag, s.vm.ToValue("CryptoKey"),
 		jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
@@ -72,20 +72,20 @@ func (s *jswaniSession) newCryptoKey(st *cryptoKeyState) *jswani.Object {
 	}
 	def("type", vm.ToValue(typ))
 	def("extractable", vm.ToValue(st.extractable))
-	def("algorithm", alg)
-	def("usages", vm.NewArray(usages...))
+	def("algorithm", alg.Val())
+	def("usages", vm.NewArray(usages...).Val())
 	s.cryptoKeys[o] = st
 	return o
 }
 
 // algName reads the name of an AlgorithmIdentifier (string or object).
 func algName(v jswani.Value) string {
-	if v == nil || jswani.IsUndefined(v) || jswani.IsNull(v) {
+	if v.IsZero() || jswani.IsUndefined(v) || jswani.IsNull(v) {
 		return ""
 	}
-	if obj, ok := v.(*jswani.Object); ok {
+	if obj, ok := v.AsObject(); ok {
 		n := obj.Get("name")
-		if n == nil || jswani.IsUndefined(n) {
+		if n.IsZero() || jswani.IsUndefined(n) {
 			return ""
 		}
 		return n.String()
@@ -95,19 +95,19 @@ func algName(v jswani.Value) string {
 
 // stringList reads a JS array of strings.
 func stringList(v jswani.Value) ([]string, bool) {
-	obj, ok := v.(*jswani.Object)
+	obj, ok := v.AsObject()
 	if !ok {
 		return nil, false
 	}
 	lv := obj.Get("length")
-	if lv == nil || jswani.IsUndefined(lv) {
+	if lv.IsZero() || jswani.IsUndefined(lv) {
 		return nil, false
 	}
 	n := int(lv.ToInteger())
 	out := make([]string, 0, n)
 	for i := 0; i < n; i++ {
 		e := obj.Get(itoa(i))
-		if e == nil {
+		if e.IsZero() {
 			return nil, false
 		}
 		out = append(out, e.String())
@@ -120,9 +120,9 @@ func (s *jswaniSession) subtleGenerateKey(algorithm, extractable, usages jswani.
 	vm := s.vm
 	promise, resolve, reject := vm.NewPromise()
 
-	obj, isObj := algorithm.(*jswani.Object)
+	obj, isObj := algorithm.AsObject()
 	if !isObj || !strings.EqualFold(algName(algorithm), "ECDSA") ||
-		obj.Get("namedCurve") == nil || obj.Get("namedCurve").String() != "P-256" {
+		obj.Get("namedCurve").IsZero() || obj.Get("namedCurve").String() != "P-256" {
 		_ = reject(s.domException("NotSupportedError",
 			"subtle.generateKey: only ECDSA with namedCurve P-256 is supported"))
 		return vm.ToValue(promise)
@@ -153,7 +153,7 @@ func (s *jswaniSession) subtleGenerateKey(algorithm, extractable, usages jswani.
 		_ = reject(s.domException("OperationError", err.Error()))
 		return vm.ToValue(promise)
 	}
-	ext := extractable != nil && extractable.ToBoolean()
+	ext := !extractable.IsZero() && extractable.ToBoolean()
 	// The public key is always extractable, as in the spec.
 	pub := s.newCryptoKey(&cryptoKeyState{extractable: true, usages: verifyU, pub: &key.PublicKey})
 	priv := s.newCryptoKey(&cryptoKeyState{private: true, extractable: ext, usages: signU,
@@ -169,7 +169,7 @@ func (s *jswaniSession) subtleGenerateKey(algorithm, extractable, usages jswani.
 
 // keyState returns the Go state of v if it is a CryptoKey.
 func (s *jswaniSession) keyState(v jswani.Value) *cryptoKeyState {
-	o, ok := v.(*jswani.Object)
+	o, ok := v.AsObject()
 	if !ok {
 		return nil
 	}
@@ -181,7 +181,7 @@ func (s *jswaniSession) subtleExportKey(format, key jswani.Value) jswani.Value {
 	vm := s.vm
 	promise, resolve, reject := vm.NewPromise()
 
-	if format == nil || format.String() != "jwk" {
+	if format.IsZero() || format.String() != "jwk" {
 		_ = reject(s.domException("NotSupportedError", "subtle.exportKey: only the jwk format is supported"))
 		return vm.ToValue(promise)
 	}
@@ -221,13 +221,13 @@ func (s *jswaniSession) subtleSign(algorithm, key, data jswani.Value) jswani.Val
 	vm := s.vm
 	promise, resolve, reject := vm.NewPromise()
 
-	obj, isObj := algorithm.(*jswani.Object)
+	obj, isObj := algorithm.AsObject()
 	if !isObj || !strings.EqualFold(algName(algorithm), "ECDSA") {
 		_ = reject(s.domException("NotSupportedError", "subtle.sign: only ECDSA is supported"))
 		return vm.ToValue(promise)
 	}
 	hashName := ""
-	if hv := obj.Get("hash"); hv != nil {
+	if hv := obj.Get("hash"); !hv.IsZero() {
 		hashName = algName(hv)
 	}
 	if !strings.EqualFold(hashName, "SHA-256") {

@@ -188,7 +188,7 @@ func newStyleObject(vm *jswani.Runtime, b *docBinding, n *dom.Node) jswani.Value
 				}
 			}
 			return vm.ToValue(c)
-		}), nil, jswani.FLAG_TRUE, jswani.FLAG_FALSE); err != nil {
+		}), jswani.Value{}, jswani.FLAG_TRUE, jswani.FLAG_FALSE); err != nil {
 		panic(err)
 	}
 	if err := target.DefineAccessorProperty("cssText",
@@ -211,9 +211,11 @@ func newStyleObject(vm *jswani.Runtime, b *docBinding, n *dom.Node) jswani.Value
 	}
 	handler.Set("get", func(call jswani.FunctionCall) jswani.Value {
 		t := call.Argument(0).ToObject(vm)
-		if sym, ok := call.Argument(1).(*jswani.Symbol); ok {
-			if v := t.GetSymbol(sym); v != nil {
-				return v
+		if sym, ok := resolveSymbolKey(vm, t, call.Argument(1)); ok {
+			if sym != nil {
+				if v := t.GetSymbol(sym); !v.IsZero() {
+					return v
+				}
 			}
 			return jswani.Undefined()
 		}
@@ -224,13 +226,13 @@ func newStyleObject(vm *jswani.Runtime, b *docBinding, n *dom.Node) jswani.Value
 		if v := styleValue(n, camelToKebab(prop)); v != "" {
 			return vm.ToValue(v)
 		}
-		if v := t.Get(prop); v != nil {
+		if v := t.Get(prop); !v.IsZero() {
 			return v
 		}
 		return vm.ToValue("")
 	})
 	handler.Set("set", func(call jswani.FunctionCall) jswani.Value {
-		if _, ok := call.Argument(1).(*jswani.Symbol); ok {
+		if isSymbolKey(call.Argument(1)) {
 			return vm.ToValue(false)
 		}
 		prop := call.Argument(1).String()
@@ -243,7 +245,7 @@ func newStyleObject(vm *jswani.Runtime, b *docBinding, n *dom.Node) jswani.Value
 		return vm.ToValue(true)
 	})
 	handler.Set("deleteProperty", func(call jswani.FunctionCall) jswani.Value {
-		if _, ok := call.Argument(1).(*jswani.Symbol); ok {
+		if isSymbolKey(call.Argument(1)) {
 			return vm.ToValue(true)
 		}
 		setStyleValue(b, n, camelToKebab(call.Argument(1).String()), "")
@@ -251,11 +253,11 @@ func newStyleObject(vm *jswani.Runtime, b *docBinding, n *dom.Node) jswani.Value
 	})
 	handler.Set("has", func(call jswani.FunctionCall) jswani.Value {
 		t := call.Argument(0).ToObject(vm)
-		if sym, ok := call.Argument(1).(*jswani.Symbol); ok {
-			return vm.ToValue(t.GetSymbol(sym) != nil)
+		if sym, ok := resolveSymbolKey(vm, t, call.Argument(1)); ok {
+			return vm.ToValue(sym != nil && !t.GetSymbol(sym).IsZero())
 		}
 		prop := call.Argument(1).String()
-		return vm.ToValue(members[prop] || styleValue(n, camelToKebab(prop)) != "" || t.Get(prop) != nil)
+		return vm.ToValue(members[prop] || styleValue(n, camelToKebab(prop)) != "" || !t.Get(prop).IsZero())
 	})
 	handler.Set("ownKeys", func(jswani.FunctionCall) jswani.Value {
 		var keys []any
@@ -267,7 +269,7 @@ func newStyleObject(vm *jswani.Runtime, b *docBinding, n *dom.Node) jswani.Value
 		return vm.ToValue(keys)
 	})
 	handler.Set("getOwnPropertyDescriptor", func(call jswani.FunctionCall) jswani.Value {
-		if _, ok := call.Argument(1).(*jswani.Symbol); ok {
+		if isSymbolKey(call.Argument(1)) {
 			return jswani.Undefined()
 		}
 		prop := call.Argument(1).String()
@@ -277,20 +279,20 @@ func newStyleObject(vm *jswani.Runtime, b *docBinding, n *dom.Node) jswani.Value
 			d.Set("writable", true)
 			d.Set("enumerable", true)
 			d.Set("configurable", true)
-			return d
+			return d.Val()
 		}
 		return jswani.Undefined()
 	})
 
 	ctor, ok := jswani.AssertConstructor(vm.Get("Proxy"))
 	if !ok {
-		return target
+		return target.Val()
 	}
-	proxy, err := ctor(nil, target, handler)
+	proxy, err := ctor(nil, target.Val(), handler.Val())
 	if err != nil {
-		return target
+		return target.Val()
 	}
-	return proxy
+	return proxy.Val()
 }
 
 // classTokensOf parses a class attribute value into an ordered,
@@ -421,7 +423,7 @@ func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node) jswani.V
 			toks := classTokens(n)
 			out := make([]jswani.Value, len(toks))
 			for i, tok := range toks {
-				out[i] = vm.NewArray(i, tok)
+				out[i] = vm.NewArray(i, tok).Val()
 			}
 			return out
 		})
@@ -440,7 +442,7 @@ func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node) jswani.V
 		}
 		thisArg := call.Argument(1)
 		for i, tok := range classTokens(n) {
-			if _, err := fn(thisArg, vm.ToValue(tok), vm.ToValue(i), o); err != nil {
+			if _, err := fn(thisArg, vm.ToValue(tok), vm.ToValue(i), o.Val()); err != nil {
 				panic(err)
 			}
 		}
@@ -449,7 +451,7 @@ func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node) jswani.V
 	o.Set("toString", func() string { return n.Attr["class"] })
 	if err := o.DefineAccessorProperty("length",
 		vm.ToValue(func(jswani.FunctionCall) jswani.Value { return vm.ToValue(len(classTokens(n))) }),
-		nil, jswani.FLAG_TRUE, jswani.FLAG_FALSE); err != nil {
+		jswani.Value{}, jswani.FLAG_TRUE, jswani.FLAG_FALSE); err != nil {
 		panic(err)
 	}
 	if err := o.DefineAccessorProperty("value",
@@ -458,5 +460,5 @@ func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node) jswani.V
 		jswani.FLAG_TRUE, jswani.FLAG_TRUE); err != nil {
 		panic(err)
 	}
-	return o
+	return o.Val()
 }

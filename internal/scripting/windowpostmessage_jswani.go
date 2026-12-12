@@ -21,8 +21,8 @@ func (s *jswaniSession) installWindowPostMessage() {
 		targetOrigin := ""
 		var ports jswani.Value
 		opt := c.Argument(1)
-		if o, ok := opt.(*jswani.Object); ok {
-			if v := o.Get("targetOrigin"); v != nil && !jswani.IsUndefined(v) {
+		if o, ok := opt.AsObject(); ok {
+			if v := o.Get("targetOrigin"); !v.IsZero() && !jswani.IsUndefined(v) {
 				targetOrigin = v.String()
 			}
 			ports = o.Get("ports")
@@ -34,7 +34,7 @@ func (s *jswaniSession) installWindowPostMessage() {
 			return jswani.Undefined()
 		}
 		var portVals []interface{}
-		if arr, ok := ports.(*jswani.Object); ok {
+		if arr, ok := ports.AsObject(); ok {
 			n := int(arr.Get("length").ToInteger())
 			for i := 0; i < n; i++ {
 				portVals = append(portVals, arr.Get(strconv.Itoa(i)))
@@ -45,12 +45,12 @@ func (s *jswaniSession) installWindowPostMessage() {
 			ev, st := s.newEvent(nil, "message", false, false, nil, map[string]jswani.Value{
 				"data":   data,
 				"origin": vm.ToValue(origin),
-				"source": global,
-				"ports":  portList,
+				"source": global.Val(),
+				"ports":  portList.Val(),
 			})
 			s.dispatchEventInternal(ev, st, s.winNode, nil, nil)
 			if fn, ok := jswani.AssertFunction(global.Get("onmessage")); ok {
-				s.call("window message", fn, global, ev)
+				s.call("window message", fn, global.Val(), ev.Val())
 			}
 			return jswani.Undefined(), nil
 		})

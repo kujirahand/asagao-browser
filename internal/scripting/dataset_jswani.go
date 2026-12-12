@@ -57,7 +57,7 @@ type datasetObject struct {
 }
 
 func newDatasetObject(vm *jswani.Runtime, b *docBinding, n *dom.Node) jswani.Value {
-	return vm.NewDynamicObject(&datasetObject{vm, b, n})
+	return vm.NewDynamicObject(&datasetObject{vm, b, n}).Val()
 }
 
 func (d *datasetObject) Get(key string) jswani.Value {
@@ -66,7 +66,7 @@ func (d *datasetObject) Get(key string) jswani.Value {
 			return d.vm.ToValue(v)
 		}
 	}
-	return nil
+	return jswani.Value{}
 }
 
 func (d *datasetObject) Set(key string, val jswani.Value) bool {

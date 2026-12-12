@@ -98,8 +98,8 @@ func (s *jswaniSession) installIntersectionObserver() {
 	s.ioProto = proto
 
 	stateOf := func(v jswani.Value) *intersectionObserver {
-		if o, ok := v.(*jswani.Object); ok && o != nil {
-			if sv := o.GetSymbol(ioStateSym); sv != nil {
+		if o, ok := v.AsObject(); ok && o != nil {
+			if sv := o.GetSymbol(ioStateSym); !sv.IsZero() {
 				if ob, ok := sv.Export().(*intersectionObserver); ok {
 					return ob
 				}
@@ -201,7 +201,7 @@ func (s *jswaniSession) intersectionOptions(v jswani.Value) (*dom.Node, [4]inter
 		margins[i] = intersectionMargin{unit: "px"}
 	}
 	thresholds := []float64{0}
-	if v == nil || jswani.IsUndefined(v) || jswani.IsNull(v) {
+	if v.IsZero() || jswani.IsUndefined(v) || jswani.IsNull(v) {
 		return nil, margins, thresholds
 	}
 	opts := v.ToObject(s.vm)
@@ -209,7 +209,7 @@ func (s *jswaniSession) intersectionOptions(v jswani.Value) (*dom.Node, [4]inter
 	// presence is tested the way mutationOptions does it.
 	has := func(name string) (jswani.Value, bool) {
 		gv := opts.Get(name)
-		return gv, gv != nil && !jswani.IsUndefined(gv)
+		return gv, !gv.IsZero() && !jswani.IsUndefined(gv)
 	}
 	var root *dom.Node
 	if value, ok := has("root"); ok && !jswani.IsNull(value) {
@@ -266,7 +266,7 @@ func (s *jswaniSession) parseIntersectionMargin(text string) [4]intersectionMarg
 
 func (s *jswaniSession) parseIntersectionThresholds(v jswani.Value) []float64 {
 	values := []jswani.Value{v}
-	if object, ok := v.(*jswani.Object); ok && object.ClassName() == "Array" {
+	if object, ok := v.AsObject(); ok && object.ClassName() == "Array" {
 		length := int(object.Get("length").ToInteger())
 		values = make([]jswani.Value, length)
 		for i := range values {
@@ -309,7 +309,7 @@ func (s *jswaniSession) thresholdArray(thresholds []float64) jswani.Value {
 	for i, threshold := range thresholds {
 		values[i] = threshold
 	}
-	return s.vm.NewArray(values...)
+	return s.vm.NewArray(values...).Val()
 }
 
 func (s *jswaniSession) unregisterIntersectionObserver(ob *intersectionObserver) {
@@ -495,8 +495,8 @@ func (s *jswaniSession) queueIntersectionDelivery(ob *intersectionObserver) {
 		}
 		entries := ob.pending
 		ob.pending = nil
-		s.call("IntersectionObserver callback", ob.callback, ob.obj,
-			s.intersectionEntryArray(entries), ob.obj)
+		s.call("IntersectionObserver callback", ob.callback, ob.obj.Val(),
+			s.intersectionEntryArray(entries), ob.obj.Val())
 		return jswani.Undefined(), nil
 	})
 }
@@ -515,7 +515,7 @@ func (s *jswaniSession) intersectionEntryArray(entries []intersectionEntry) jswa
 		_ = object.Set("time", entry.time)
 		values[i] = object
 	}
-	return s.vm.NewArray(values...)
+	return s.vm.NewArray(values...).Val()
 }
 
 func (s *jswaniSession) intersectionRectValue(rect intersectionRect) jswani.Value {
@@ -528,5 +528,5 @@ func (s *jswaniSession) intersectionRectValue(rect intersectionRect) jswani.Valu
 	_ = object.Set("bottom", rect.bottom())
 	_ = object.Set("width", rect.width)
 	_ = object.Set("height", rect.height)
-	return object
+	return object.Val()
 }

@@ -46,8 +46,8 @@ func (s *jswaniSession) installCanvas() {
 	if err != nil {
 		panic(err)
 	}
-	ctor := v.(*jswani.Object)
-	s.ctxProto = ctor.Get("prototype").(*jswani.Object)
+	ctor := mustObject(v)
+	s.ctxProto = mustObject(ctor.Get("prototype"))
 	s.ctxProto.Set("constructor", ctor)
 	vm.Set("CanvasRenderingContext2D", ctor)
 
@@ -59,7 +59,7 @@ func (s *jswaniSession) installCanvas() {
 	}
 	factory, _ := jswani.AssertFunction(v)
 	initFn := vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
-		this, _ := call.Argument(0).(*jswani.Object)
+		this, _ := call.Argument(0).AsObject()
 		s.initImageData(this, call.Argument(1), call.Argument(2), call.Argument(3))
 		return jswani.Undefined()
 	})
@@ -67,8 +67,8 @@ func (s *jswaniSession) installCanvas() {
 	if err != nil {
 		panic(err)
 	}
-	idCtor := v.(*jswani.Object)
-	s.imgDataProto = idCtor.Get("prototype").(*jswani.Object)
+	idCtor := mustObject(v)
+	s.imgDataProto = mustObject(idCtor.Get("prototype"))
 	vm.Set("ImageData", idCtor)
 
 	s.gradProto = s.illegalConstructor("CanvasGradient")
@@ -193,14 +193,14 @@ func (s *jswaniSession) addCanvasMembers(o *jswani.Object, n *dom.Node) {
 			return jswani.Null() // webgl, bitmaprenderer and the rest
 		}
 		if ctx, ok := s.canvasCtx[n]; ok {
-			return ctx
+			return ctx.Val()
 		}
 		ctx := s.newContext(s.canvasOf(n), s.b.wrap(n))
 		if s.canvasCtx == nil {
 			s.canvasCtx = map[*dom.Node]*jswani.Object{}
 		}
 		s.canvasCtx[n] = ctx
-		return ctx
+		return ctx.Val()
 	})
 	o.Set("toDataURL", func(call jswani.FunctionCall) jswani.Value {
 		// Only PNG is encoded; as the specification says for a type the
@@ -238,7 +238,7 @@ func (s *jswaniSession) pngBlob(c *canvas2d) jswani.Value {
 	if c.img.Bounds().Empty() || png.Encode(&buf, c.img) != nil {
 		return jswani.Null()
 	}
-	return s.newBlobObject(buf.Bytes(), "image/png")
+	return s.newBlobObject(buf.Bytes(), "image/png").Val()
 }
 
 // blobTask encodes the bitmap now (a later drawing does not change the
@@ -431,7 +431,7 @@ func (s *jswaniSession) newContext(c *canvas2d, owner jswani.Value) *jswani.Obje
 	// fillRule reads a CanvasFillRule argument (nil or undefined: nonzero)
 	// and reports whether it is "evenodd"; any other value throws.
 	fillRule := func(name string, v jswani.Value) (evenOdd bool) {
-		if v == nil || jswani.IsUndefined(v) {
+		if v.IsZero() || jswani.IsUndefined(v) {
 			return false
 		}
 		switch rule := v.String(); rule {
@@ -563,7 +563,7 @@ func (s *jswaniSession) newContext(c *canvas2d, owner jswani.Value) *jswani.Obje
 		} {
 			m.Set(k, v)
 		}
-		return m
+		return m.Val()
 	})
 
 	// images and pixels
@@ -602,7 +602,7 @@ func (s *jswaniSession) newContext(c *canvas2d, owner jswani.Value) *jswani.Obje
 	o.Set("createImageData", func(call jswani.FunctionCall) jswani.Value {
 		var w, h int
 		if len(call.Arguments) == 1 {
-			src, ok := call.Argument(0).(*jswani.Object)
+			src, ok := call.Argument(0).AsObject()
 			if !ok {
 				panic(vm.NewTypeError("Failed to execute 'createImageData' on 'CanvasRenderingContext2D': parameter 1 is not of type 'ImageData'."))
 			}
@@ -638,7 +638,7 @@ func (s *jswaniSession) newContext(c *canvas2d, owner jswani.Value) *jswani.Obje
 			panic(vm.NewTypeError("Failed to execute 'putImageData' on 'CanvasRenderingContext2D': Valid arities are: [3, 7], but " +
 				strconv.Itoa(len(call.Arguments)) + " arguments provided."))
 		}
-		src, ok := call.Argument(0).(*jswani.Object)
+		src, ok := call.Argument(0).AsObject()
 		if !ok {
 			panic(vm.NewTypeError("Failed to execute 'putImageData' on 'CanvasRenderingContext2D': parameter 1 is not of type 'ImageData'."))
 		}
@@ -681,8 +681,8 @@ func (s *jswaniSession) newContext(c *canvas2d, owner jswani.Value) *jswani.Obje
 		gobj := vm.NewObject()
 		gobj.SetPrototype(s.gradProto)
 		s.setHandle(gobj, g)
-		g.handle = gobj
-		return gobj
+		g.handle = gobj.Val()
+		return gobj.Val()
 	}
 	o.Set("createLinearGradient", func(call jswani.FunctionCall) jswani.Value {
 		a, ok := s.nums(call, "createLinearGradient", 4)
@@ -742,8 +742,8 @@ func (s *jswaniSession) newContext(c *canvas2d, owner jswani.Value) *jswani.Obje
 		pobj := vm.NewObject()
 		pobj.SetPrototype(s.patProto)
 		s.setHandle(pobj, p)
-		p.handle = pobj
-		return pobj
+		p.handle = pobj.Val()
+		return pobj.Val()
 	})
 
 	// Line dashes, stroke hit testing, and image smoothing.
@@ -752,12 +752,12 @@ func (s *jswaniSession) newContext(c *canvas2d, owner jswani.Value) *jswani.Obje
 		if len(call.Arguments) < 1 {
 			panic(vm.NewTypeError("Failed to execute 'setLineDash' on 'CanvasRenderingContext2D': 1 argument required, but only 0 present."))
 		}
-		arr, ok := call.Argument(0).(*jswani.Object)
+		arr, ok := call.Argument(0).AsObject()
 		if !ok {
 			panic(vm.NewTypeError("Failed to execute 'setLineDash' on 'CanvasRenderingContext2D': The provided value cannot be converted to a sequence."))
 		}
 		lv := arr.Get("length")
-		if lv == nil || jswani.IsUndefined(lv) {
+		if lv.IsZero() || jswani.IsUndefined(lv) {
 			panic(vm.NewTypeError("Failed to execute 'setLineDash' on 'CanvasRenderingContext2D': The provided value cannot be converted to a sequence."))
 		}
 		n := lv.ToInteger()
@@ -767,7 +767,7 @@ func (s *jswaniSession) newContext(c *canvas2d, owner jswani.Value) *jswani.Obje
 		segs := make([]float64, max(0, n))
 		for i := range segs {
 			item := arr.Get(strconv.Itoa(i))
-			if item == nil {
+			if item.IsZero() {
 				return jswani.Undefined()
 			}
 			v := item.ToFloat()
@@ -788,7 +788,7 @@ func (s *jswaniSession) newContext(c *canvas2d, owner jswani.Value) *jswani.Obje
 		for i, v := range c.st.lineDash {
 			arr.Set(strconv.Itoa(i), v)
 		}
-		return arr
+		return arr.Val()
 	})
 	numProp("lineDashOffset", &c.st.lineDashOffset, func(float64) bool { return true })
 	o.Set("isPointInStroke", func(call jswani.FunctionCall) jswani.Value {
@@ -857,9 +857,9 @@ func (s *jswaniSession) installOffscreenCanvas() {
 				return jswani.Null()
 			}
 			if ctx == nil {
-				ctx = s.newContext(c, this)
+				ctx = s.newContext(c, this.Val())
 			}
-			return ctx
+			return ctx.Val()
 		})
 		this.Set("convertToBlob", func() jswani.Value {
 			p, resolve, reject := vm.NewPromise()
@@ -892,7 +892,7 @@ func (s *jswaniSession) newImageBitmap(img *image.RGBA) jswani.Value {
 	o := s.vm.NewObject()
 	o.SetPrototype(s.imgBitmapProto)
 	s.setHandle(o, &imageBitmap{img: img})
-	return o
+	return o.Val()
 }
 
 func (s *jswaniSession) installImageBitmap() {
@@ -912,14 +912,14 @@ func (s *jswaniSession) installImageBitmap() {
 			return vm.ToValue(0)
 		}
 		return vm.ToValue(bm.img.Bounds().Dx())
-	}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	proto.DefineAccessorProperty("height", vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
 		bm := bitmapOf(call)
 		if bm.closed || bm.img == nil {
 			return vm.ToValue(0)
 		}
 		return vm.ToValue(bm.img.Bounds().Dy())
-	}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	proto.Set("close", func(call jswani.FunctionCall) jswani.Value {
 		bm := bitmapOf(call)
 		bm.closed = true
@@ -934,7 +934,7 @@ func (s *jswaniSession) installImageBitmap() {
 			return vm.ToValue(p)
 		}
 		src, errVal := s.imageBitmapSource(call.Argument(0))
-		if errVal != nil {
+		if !errVal.IsZero() {
 			_ = reject(errVal)
 			return vm.ToValue(p)
 		}
@@ -981,20 +981,20 @@ func (s *jswaniSession) imageBitmapSource(v jswani.Value) (*image.RGBA, jswani.V
 		if bm.closed || bm.img == nil || bm.img.Bounds().Empty() {
 			return nil, s.namedError("InvalidStateError", "The image source is detached.")
 		}
-		return bm.img, nil
+		return bm.img, jswani.Value{}
 	}
 	if cv, ok := s.handleOf(v).(*canvas2d); ok {
 		cv.ensure()
 		if cv.img.Bounds().Empty() {
 			return nil, s.namedError("InvalidStateError", "The image argument is a canvas element with a width or height of 0.")
 		}
-		return cv.img, nil
+		return cv.img, jswani.Value{}
 	}
-	if o, ok := v.(*jswani.Object); ok {
+	if o, ok := v.AsObject(); ok {
 		if buf, off, length, isView := viewBytes(o.Get("data")); isView {
 			width, height := o.Get("width"), o.Get("height")
-			if width == nil || height == nil {
-				return nil, s.vm.NewTypeError("The image source has missing dimensions.")
+			if width.IsZero() || height.IsZero() {
+				return nil, s.vm.NewTypeError("The image source has missing dimensions.").Val()
 			}
 			w, h := width.ToInteger(), height.ToInteger()
 			if w > 0 && h > 0 && w <= maxCanvasPixels && h <= maxCanvasPixels &&
@@ -1013,7 +1013,7 @@ func (s *jswaniSession) imageBitmapSource(v jswani.Value) (*image.RGBA, jswani.V
 						out.Pix[di+3] = uint8(a)
 					}
 				}
-				return out, nil
+				return out, jswani.Value{}
 			}
 		}
 	}
@@ -1025,16 +1025,16 @@ func (s *jswaniSession) imageBitmapSource(v jswani.Value) (*image.RGBA, jswani.V
 			if cv.img.Bounds().Empty() {
 				return nil, s.namedError("InvalidStateError", "The image argument is a canvas element with a width or height of 0.")
 			}
-			return cv.img, nil
+			return cv.img, jswani.Value{}
 		case "img":
 			img := s.loadCanvasImage(n)
 			if img == nil {
 				return nil, s.namedError("InvalidStateError", "The image could not be decoded.")
 			}
-			return img, nil
+			return img, jswani.Value{}
 		}
 	}
-	return nil, s.vm.NewTypeError("Failed to execute 'createImageBitmap': The provided value is not a valid image source.")
+	return nil, s.vm.NewTypeError("Failed to execute 'createImageBitmap': The provided value is not a valid image source.").Val()
 }
 
 func absInt(v int) int {
@@ -1068,7 +1068,7 @@ func (s *jswaniSession) defineImageData(o *jswani.Object, w, h int, data *jswani
 	vm := s.vm
 	o.DefineDataProperty("width", vm.ToValue(w), jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	o.DefineDataProperty("height", vm.ToValue(h), jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
-	o.DefineDataProperty("data", data, jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	o.DefineDataProperty("data", data.Val(), jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	o.DefineDataProperty("colorSpace", vm.ToValue("srgb"), jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 }
 
@@ -1078,14 +1078,14 @@ func (s *jswaniSession) newImageData(w, h int, fill func(buf []byte)) jswani.Val
 	s.checkImageDataSize(w, h)
 	arr := s.newClampedArray(w * h * 4)
 	if fill != nil {
-		if buf, off, length, ok := viewBytes(arr); ok {
+		if buf, off, length, ok := viewBytes(arr.Val()); ok {
 			fill(buf[off : off+length])
 		}
 	}
 	o := s.vm.NewObject()
 	o.SetPrototype(s.imgDataProto)
 	s.defineImageData(o, w, h, arr)
-	return o
+	return o.Val()
 }
 
 // initImageData is the body of the ImageData constructor: new
@@ -1095,8 +1095,8 @@ func (s *jswaniSession) initImageData(this *jswani.Object, a, b, c jswani.Value)
 	if this == nil {
 		panic(vm.NewTypeError("Failed to construct 'ImageData': Please use the 'new' operator."))
 	}
-	if ao, ok := a.(*jswani.Object); ok {
-		_, _, length, isView := viewBytes(ao)
+	if ao, ok := a.AsObject(); ok {
+		_, _, length, isView := viewBytes(ao.Val())
 		if !isView {
 			panic(vm.NewTypeError("Failed to construct 'ImageData': parameter 1 is not of type 'Uint8ClampedArray'."))
 		}

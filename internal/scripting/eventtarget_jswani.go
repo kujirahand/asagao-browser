@@ -21,7 +21,7 @@ func eventTargetStateOf(o *jswani.Object) *eventTargetState {
 	if o == nil {
 		return nil
 	}
-	if v := o.GetSymbol(eventTargetStateSym); v != nil {
+	if v := o.GetSymbol(eventTargetStateSym); !v.IsZero() {
 		if ts, ok := v.Export().(*eventTargetState); ok {
 			return ts
 		}
@@ -55,7 +55,7 @@ func (s *jswaniSession) domTargetOf(o *jswani.Object) *dom.Node {
 	if o == s.vm.GlobalObject() {
 		return s.winNode
 	}
-	return s.b.nodeOf(o)
+	return s.b.nodeOf(o.Val())
 }
 
 // installEventTarget hooks the global EventTarget constructor (created
@@ -69,8 +69,8 @@ func (s *jswaniSession) installEventTarget() {
 	s.b.setEventTargetHook(func(newTarget jswani.Value) jswani.Value {
 		o := vm.NewObject()
 		p := proto
-		if nt, ok := newTarget.(*jswani.Object); ok {
-			if sub, ok := nt.Get("prototype").(*jswani.Object); ok {
+		if nt, ok := newTarget.AsObject(); ok {
+			if sub, ok := nt.Get("prototype").AsObject(); ok {
 				p = sub
 			}
 		}
@@ -78,11 +78,11 @@ func (s *jswaniSession) installEventTarget() {
 		st := &eventTargetState{}
 		_ = o.DefineDataPropertySymbol(eventTargetStateSym, vm.ToValue(st),
 			jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_FALSE)
-		return o
+		return o.Val()
 	})
 
 	proto.Set("addEventListener", func(call jswani.FunctionCall) jswani.Value {
-		thisObj, _ := call.This.(*jswani.Object)
+		thisObj, _ := call.This.AsObject()
 		ts := eventTargetStateOf(thisObj)
 		if ts == nil {
 			if n := s.domTargetOf(thisObj); n != nil {
@@ -124,7 +124,7 @@ func (s *jswaniSession) installEventTarget() {
 	})
 
 	proto.Set("removeEventListener", func(call jswani.FunctionCall) jswani.Value {
-		thisObj, _ := call.This.(*jswani.Object)
+		thisObj, _ := call.This.AsObject()
 		ts := eventTargetStateOf(thisObj)
 		if ts == nil {
 			if n := s.domTargetOf(thisObj); n != nil {
@@ -152,11 +152,11 @@ func (s *jswaniSession) installEventTarget() {
 	})
 
 	proto.Set("dispatchEvent", func(call jswani.FunctionCall) jswani.Value {
-		thisObj, _ := call.This.(*jswani.Object)
+		thisObj, _ := call.This.AsObject()
 		ts := eventTargetStateOf(thisObj)
 		if ts == nil {
 			if n := s.domTargetOf(thisObj); n != nil {
-				evObj, ok := call.Argument(0).(*jswani.Object)
+				evObj, ok := call.Argument(0).AsObject()
 				if !ok || evObj == nil {
 					panic(vm.NewTypeError("dispatchEvent: argument is not an Event"))
 				}
@@ -173,7 +173,7 @@ func (s *jswaniSession) installEventTarget() {
 			}
 			panic(vm.NewTypeError("Illegal invocation"))
 		}
-		evObj, ok := call.Argument(0).(*jswani.Object)
+		evObj, ok := call.Argument(0).AsObject()
 		if !ok || evObj == nil {
 			panic(vm.NewTypeError("dispatchEvent: argument is not an Event"))
 		}
@@ -185,8 +185,8 @@ func (s *jswaniSession) installEventTarget() {
 			panic(vm.NewTypeError("dispatchEvent: event is already being dispatched"))
 		}
 		ran := false
-		st.target = thisObj
-		st.current = thisObj
+		st.target = thisObj.Val()
+		st.current = thisObj.Val()
 		st.phase = 2 // AT_TARGET
 		st.dispatching = true
 		defer func() {
@@ -213,7 +213,7 @@ func (s *jswaniSession) installEventTarget() {
 				if l.once {
 					removeTargetListener(ts, l)
 				}
-				if s.call(st.typ+" listener", l.fn, thisObj, evObj) {
+				if s.call(st.typ+" listener", l.fn, thisObj.Val(), evObj.Val()) {
 					break
 				}
 				if st.stopImm {

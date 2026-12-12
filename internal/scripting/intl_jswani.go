@@ -94,7 +94,7 @@ func intlLangOf(tag string) string {
 
 // canonicalIntlList is a subset of ECMA-402 CanonicalizeLocaleList.
 func (s *jswaniSession) canonicalIntlList(v jswani.Value) []string {
-	if v == nil || jswani.IsUndefined(v) || jswani.IsNull(v) {
+	if v.IsZero() || jswani.IsUndefined(v) || jswani.IsNull(v) {
 		return nil
 	}
 	canon := func(str string) string {
@@ -107,18 +107,18 @@ func (s *jswaniSession) canonicalIntlList(v jswani.Value) []string {
 	if _, ok := v.Export().(string); ok {
 		return []string{canon(v.String())}
 	}
-	obj, ok := v.(*jswani.Object)
+	obj, ok := v.AsObject()
 	if !ok {
 		return nil
 	}
 	n := 0
-	if lv := obj.Get("length"); lv != nil && !jswani.IsUndefined(lv) {
+	if lv := obj.Get("length"); !lv.IsZero() && !jswani.IsUndefined(lv) {
 		n = int(lv.ToInteger())
 	}
 	var out []string
 	for i := 0; i < n; i++ {
 		e := obj.Get(strconv.Itoa(i))
-		if e == nil || jswani.IsUndefined(e) || jswani.IsNull(e) {
+		if e.IsZero() || jswani.IsUndefined(e) || jswani.IsNull(e) {
 			continue
 		}
 		tag := canon(e.String())
@@ -162,8 +162,8 @@ func (s *jswaniSession) resolveIntlLocale(v jswani.Value) intlLocale {
 
 // intlSupportedLocalesOf implements supportedLocalesOf for every constructor.
 func (s *jswaniSession) intlSupportedLocalesOf(call jswani.FunctionCall) jswani.Value {
-	if opts, ok := call.Argument(1).(*jswani.Object); ok && opts != nil {
-		if m := opts.Get("localeMatcher"); m != nil && !jswani.IsUndefined(m) {
+	if opts, ok := call.Argument(1).AsObject(); ok && opts != nil {
+		if m := opts.Get("localeMatcher"); !m.IsZero() && !jswani.IsUndefined(m) {
 			if str := m.String(); str != "lookup" && str != "best fit" {
 				panic(s.newRangeError("Invalid localeMatcher"))
 			}
@@ -203,7 +203,7 @@ func intlDefaultTimeZone() string {
 
 // resolveIntlTimeZone resolves a timeZone option, using def when undefined.
 func resolveIntlTimeZone(s *jswaniSession, v jswani.Value, def string) (string, *time.Location) {
-	if v == nil || jswani.IsUndefined(v) {
+	if v.IsZero() || jswani.IsUndefined(v) {
 		loc, err := time.LoadLocation(def)
 		if err != nil {
 			return "UTC", time.UTC
@@ -233,9 +233,9 @@ func (s *jswaniSession) intlConstructor(name string, makeInstance func(call jswa
 	// treats as a constructor; it also stays callable without new
 	// (Jswani routes plain calls through the same construct path),
 	// which is exactly the ECMA-402 constructor behavior.
-	ctor = vm.ToValue(func(ccall jswani.ConstructorCall) *jswani.Object {
-		return makeInstance(jswani.FunctionCall{This: ccall.This, Arguments: ccall.Arguments})
-	}).(*jswani.Object)
+	ctor = mustObject(vm.ToValue(func(ccall jswani.ConstructorCall) *jswani.Object {
+		return makeInstance(jswani.FunctionCall{This: ccall.This.Val(), Arguments: ccall.Arguments})
+	}))
 	_ = ctor.Set("prototype", proto)
 	_ = proto.Set("constructor", ctor)
 	return ctor, proto
@@ -243,7 +243,7 @@ func (s *jswaniSession) intlConstructor(name string, makeInstance func(call jswa
 
 // intlThis returns call.This as an object or panics with a TypeError.
 func (s *jswaniSession) intlThis(call jswani.FunctionCall, method string) *jswani.Object {
-	if o, ok := call.This.(*jswani.Object); ok && o != nil {
+	if o, ok := call.This.AsObject(); ok && o != nil {
 		return o
 	}
 	panic(s.vm.NewTypeError("Method Intl." + method + " called on incompatible receiver"))
@@ -255,7 +255,7 @@ func (s *jswaniSession) defineIntlBoundMethod(proto *jswani.Object, name string,
 	_ = proto.DefineAccessorProperty(name,
 		s.vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
 			return getBound(s.intlThis(call, name))
-		}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 }
 
 // intlPartsValue converts parts to a JS array of {type, value[, unit]}.
@@ -276,10 +276,10 @@ func (s *jswaniSession) intlPartsValue(parts []intlPart, withUnit bool) jswani.V
 // intlOptionsObject returns the options argument as an object, or nil when
 // it is undefined or null. Primitives are boxed with ToObject.
 func (s *jswaniSession) intlOptionsObject(v jswani.Value) *jswani.Object {
-	if v == nil || jswani.IsUndefined(v) || jswani.IsNull(v) {
+	if v.IsZero() || jswani.IsUndefined(v) || jswani.IsNull(v) {
 		return nil
 	}
-	if o, ok := v.(*jswani.Object); ok {
+	if o, ok := v.AsObject(); ok {
 		return o
 	}
 	return v.ToObject(s.vm)
@@ -292,7 +292,7 @@ func (s *jswaniSession) intlStringOption(obj *jswani.Object, name, def string, a
 		return def
 	}
 	v := obj.Get(name)
-	if v == nil || jswani.IsUndefined(v) {
+	if v.IsZero() || jswani.IsUndefined(v) {
 		return def
 	}
 	str := v.String()
@@ -317,7 +317,7 @@ func (s *jswaniSession) intlBoolOption(obj *jswani.Object, name string, def bool
 		return def
 	}
 	v := obj.Get(name)
-	if v == nil || jswani.IsUndefined(v) {
+	if v.IsZero() || jswani.IsUndefined(v) {
 		return def
 	}
 	return v.ToBoolean()

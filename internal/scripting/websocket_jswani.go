@@ -183,14 +183,14 @@ func (s *jswaniSession) installWebSocket() {
 			for k, v := range props {
 				_ = ev.Set(k, v)
 			}
-			if on := o.Get("on" + typ); on != nil && !jswani.IsUndefined(on) && !jswani.IsNull(on) {
+			if on := o.Get("on" + typ); !on.IsZero() && !jswani.IsUndefined(on) && !jswani.IsNull(on) {
 				if fn, ok := jswani.AssertFunction(on); ok {
-					s.call("WebSocket on"+typ, fn, o, ev)
+					s.call("WebSocket on"+typ, fn, o.Val(), ev.Val())
 				}
 			}
 			for _, l := range append([]*wsListener(nil), ls...) {
 				if l.typ == typ {
-					s.call("WebSocket "+typ, l.fn, o, ev)
+					s.call("WebSocket "+typ, l.fn, o.Val(), ev.Val())
 				}
 			}
 		}
@@ -232,13 +232,13 @@ func (s *jswaniSession) installWebSocket() {
 
 		_ = o.Set("url", targetStr)
 		_ = o.DefineAccessorProperty("readyState",
-			vm.ToValue(func() int { return int(readyState.Load()) }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			vm.ToValue(func() int { return int(readyState.Load()) }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		_ = o.DefineAccessorProperty("protocol",
-			vm.ToValue(func() string { return protocol }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			vm.ToValue(func() string { return protocol }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		_ = o.DefineAccessorProperty("extensions",
-			vm.ToValue(func() string { return "" }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			vm.ToValue(func() string { return "" }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		_ = o.DefineAccessorProperty("bufferedAmount",
-			vm.ToValue(func() int64 { return bufferedAmount.Load() }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			vm.ToValue(func() int64 { return bufferedAmount.Load() }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		_ = o.DefineAccessorProperty("binaryType",
 			vm.ToValue(func() string { return binaryType }),
 			vm.ToValue(func(c jswani.FunctionCall) jswani.Value {
@@ -283,7 +283,7 @@ func (s *jswaniSession) installWebSocket() {
 			}
 			arg := c.Argument(0)
 			var m wsOutgoing
-			if obj, ok := arg.(*jswani.Object); ok {
+			if obj, ok := arg.AsObject(); ok {
 				if bd, isBlob := s.blobs[obj]; isBlob {
 					m = wsOutgoing{typ: websocket.MessageBinary, data: append([]byte(nil), bd.data...)}
 				} else if buf, off, n, isView := viewBytes(arg); isView {
@@ -479,7 +479,7 @@ func (s *jswaniSession) installWebSocket() {
 					case binaryType == "arraybuffer":
 						payload = s.newArrayBuffer(data)
 					default:
-						payload = s.newBlobObject(data, "")
+						payload = s.newBlobObject(data, "").Val()
 					}
 					fire("message", map[string]jswani.Value{
 						"data":        payload,

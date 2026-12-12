@@ -150,6 +150,17 @@ var tagInterfaces = map[string]string{
 	"msline": "MathMLElement", "mlongdiv": "MathMLElement",
 }
 
+// mustObject returns v as an object and panics when it is not one. It is
+// the explicit form of the single-value v.(*jswani.Object) assertion, for
+// places where v is known to be an object.
+func mustObject(v jswani.Value) *jswani.Object {
+	obj, ok := v.AsObject()
+	if !ok {
+		panic("scripting: expected a jswani object, got " + v.String())
+	}
+	return obj
+}
+
 func installInterfaces(vm *jswani.Runtime) *interfaceSet {
 	// mk creates one interface constructor as a real JS function (so
 	// instanceof works) whose prototype chains to parent.
@@ -158,8 +169,8 @@ func installInterfaces(vm *jswani.Runtime) *interfaceSet {
 		if err != nil {
 			panic(err)
 		}
-		ctor := v.(*jswani.Object)
-		proto := ctor.Get("prototype").(*jswani.Object)
+		ctor := mustObject(v)
+		proto := mustObject(ctor.Get("prototype"))
 		if parent != nil {
 			proto.SetPrototype(parent)
 		}
@@ -188,8 +199,8 @@ func installInterfaces(vm *jswani.Runtime) *interfaceSet {
 		if err != nil {
 			panic(err)
 		}
-		pair := v.(*jswani.Object)
-		ctorObj := pair.Get("0").(*jswani.Object)
+		pair := mustObject(v)
+		ctorObj := mustObject(pair.Get("0"))
 		setter, _ := jswani.AssertFunction(pair.Get("1"))
 		ctorObj.Set("prototype", proto)
 		proto.Set("constructor", ctorObj)

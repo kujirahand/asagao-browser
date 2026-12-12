@@ -63,14 +63,14 @@ func (s *jswaniSession) installCaches() {
 		var raw string
 		if str, ok := v.Export().(string); ok {
 			raw = str
-		} else if o, ok := v.(*jswani.Object); ok {
-			if uv := o.Get("url"); uv != nil && !jswani.IsUndefined(uv) && !jswani.IsNull(uv) {
+		} else if o, ok := v.AsObject(); ok {
+			if uv := o.Get("url"); !uv.IsZero() && !jswani.IsUndefined(uv) && !jswani.IsNull(uv) {
 				raw = uv.String()
 			}
-			if mv := o.Get("method"); mv != nil && !jswani.IsUndefined(mv) && !jswani.IsNull(mv) {
+			if mv := o.Get("method"); !mv.IsZero() && !jswani.IsUndefined(mv) && !jswani.IsNull(mv) {
 				method = strings.ToUpper(mv.String())
 			}
-			if hv := o.Get("headers"); hv != nil && !jswani.IsUndefined(hv) && !jswani.IsNull(hv) {
+			if hv := o.Get("headers"); !hv.IsZero() && !jswani.IsUndefined(hv) && !jswani.IsNull(hv) {
 				s.populateHeaders(hdrs, hv)
 			}
 		} else {
@@ -94,20 +94,20 @@ func (s *jswaniSession) installCaches() {
 	}
 	parseMatchOpts := func(v jswani.Value) cacheMatchOpts {
 		var opts cacheMatchOpts
-		if v == nil || jswani.IsUndefined(v) || jswani.IsNull(v) {
+		if v.IsZero() || jswani.IsUndefined(v) || jswani.IsNull(v) {
 			return opts
 		}
-		if o, ok := v.(*jswani.Object); ok {
-			if x := o.Get("ignoreSearch"); x != nil && !jswani.IsUndefined(x) {
+		if o, ok := v.AsObject(); ok {
+			if x := o.Get("ignoreSearch"); !x.IsZero() && !jswani.IsUndefined(x) {
 				opts.ignoreSearch = x.ToBoolean()
 			}
-			if x := o.Get("ignoreMethod"); x != nil && !jswani.IsUndefined(x) {
+			if x := o.Get("ignoreMethod"); !x.IsZero() && !jswani.IsUndefined(x) {
 				opts.ignoreMethod = x.ToBoolean()
 			}
-			if x := o.Get("ignoreVary"); x != nil && !jswani.IsUndefined(x) {
+			if x := o.Get("ignoreVary"); !x.IsZero() && !jswani.IsUndefined(x) {
 				opts.ignoreVary = x.ToBoolean()
 			}
-			if x := o.Get("cacheName"); x != nil && !jswani.IsUndefined(x) && !jswani.IsNull(x) {
+			if x := o.Get("cacheName"); !x.IsZero() && !jswani.IsUndefined(x) && !jswani.IsNull(x) {
 				opts.cacheName = x.String()
 			}
 		}
@@ -155,7 +155,7 @@ func (s *jswaniSession) installCaches() {
 	}
 
 	extractResponse := func(v jswani.Value, fallbackURL string) (xhrResult, bool) {
-		o, ok := v.(*jswani.Object)
+		o, ok := v.AsObject()
 		if !ok || o == nil {
 			return xhrResult{}, false
 		}
@@ -169,19 +169,19 @@ func (s *jswaniSession) installCaches() {
 			responseURL: fallbackURL,
 			headers:     http.Header{},
 		}
-		if sv := o.Get("status"); sv != nil && !jswani.IsUndefined(sv) {
+		if sv := o.Get("status"); !sv.IsZero() && !jswani.IsUndefined(sv) {
 			res.status = int(sv.ToInteger())
 		}
-		if st := o.Get("statusText"); st != nil && !jswani.IsUndefined(st) {
+		if st := o.Get("statusText"); !st.IsZero() && !jswani.IsUndefined(st) {
 			res.statusText = st.String()
 		}
-		if uv := o.Get("url"); uv != nil && !jswani.IsUndefined(uv) && uv.String() != "" {
+		if uv := o.Get("url"); !uv.IsZero() && !jswani.IsUndefined(uv) && uv.String() != "" {
 			res.responseURL = uv.String()
 		}
-		if hv := o.Get("headers"); hv != nil && !jswani.IsUndefined(hv) && !jswani.IsNull(hv) {
+		if hv := o.Get("headers"); !hv.IsZero() && !jswani.IsUndefined(hv) && !jswani.IsNull(hv) {
 			s.populateHeaders(res.headers, hv)
 		}
-		if bv := o.Get("body"); bv != nil && !jswani.IsUndefined(bv) && !jswani.IsNull(bv) {
+		if bv := o.Get("body"); !bv.IsZero() && !jswani.IsUndefined(bv) && !jswani.IsNull(bv) {
 			res.body = []byte(bv.String())
 		}
 		return res, true
@@ -372,16 +372,16 @@ func (s *jswaniSession) installCaches() {
 		fetchRecord := func(rawReq jswani.Value, onDone func(*cacheRecord, jswani.Value)) {
 			reqURL, method, hdrs, err := resolveCacheReq(rawReq)
 			if err != nil {
-				onDone(nil, vm.NewTypeError(err.Error()))
+				onDone(nil, vm.NewTypeError(err.Error()).Val())
 				return
 			}
 			if method != http.MethodGet {
-				onDone(nil, vm.NewTypeError("Cache.add: Request method '"+method+"' is unsupported"))
+				onDone(nil, vm.NewTypeError("Cache.add: Request method '"+method+"' is unsupported").Val())
 				return
 			}
 			target, err := resolveXHRURL(s.resolveBaseURL(), reqURL)
 			if err != nil {
-				onDone(nil, vm.NewTypeError(err.Error()))
+				onDone(nil, vm.NewTypeError(err.Error()).Val())
 				return
 			}
 			for name := range hdrs {
@@ -391,7 +391,7 @@ func (s *jswaniSession) installCaches() {
 			}
 			origin := newLocationParts(s.currentURL()).Origin
 			if newLocationParts(target).Origin != origin {
-				onDone(nil, vm.NewTypeError("Cache.add: URL must stay on the document origin"))
+				onDone(nil, vm.NewTypeError("Cache.add: URL must stay on the document origin").Val())
 				return
 			}
 			if hdrs.Get("User-Agent") == "" {
@@ -409,14 +409,14 @@ func (s *jswaniSession) installCaches() {
 				s.submit(func() {
 					s.runJob(func() {
 						if res.err != nil {
-							onDone(nil, vm.NewTypeError("NetworkError: "+res.err.Error()))
+							onDone(nil, vm.NewTypeError("NetworkError: "+res.err.Error()).Val())
 							return
 						}
 						if res.status < 200 || res.status > 299 {
-							onDone(nil, vm.NewTypeError("Cache.add: bad response status"))
+							onDone(nil, vm.NewTypeError("Cache.add: bad response status").Val())
 							return
 						}
-						onDone(&cacheRecord{reqURL: targetStr, method: method, headers: hdrs, resp: res}, nil)
+						onDone(&cacheRecord{reqURL: targetStr, method: method, headers: hdrs, resp: res}, jswani.Value{})
 					})
 				})
 			}()
@@ -429,7 +429,7 @@ func (s *jswaniSession) installCaches() {
 				return vm.ToValue(p)
 			}
 			fetchRecord(call.Argument(0), func(rec *cacheRecord, errVal jswani.Value) {
-				if errVal != nil {
+				if !errVal.IsZero() {
 					_ = reject(errVal)
 					return
 				}
@@ -474,7 +474,7 @@ func (s *jswaniSession) installCaches() {
 					if failed {
 						return
 					}
-					if errVal != nil {
+					if !errVal.IsZero() {
 						failed = true
 						_ = reject(errVal)
 						return

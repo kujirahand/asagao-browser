@@ -68,11 +68,11 @@ func (s *jswaniSession) installCrypto() {
 // and returns it, per the Web Crypto spec.
 func (s *jswaniSession) getRandomValues(v jswani.Value) jswani.Value {
 	vm := s.vm
-	o, ok := v.(*jswani.Object)
+	o, ok := v.AsObject()
 	if !ok {
 		panic(vm.NewTypeError("crypto.getRandomValues: argument is not a TypedArray"))
 	}
-	ctor, _ := o.Get("constructor").(*jswani.Object)
+	ctor, _ := o.Get("constructor").AsObject()
 	name := ""
 	if ctor != nil {
 		name = ctor.Get("name").String()
@@ -118,8 +118,8 @@ func (s *jswaniSession) subtleDigest(algorithm, data jswani.Value) jswani.Value 
 	promise, resolve, reject := vm.NewPromise()
 
 	name := ""
-	if algorithm != nil && !jswani.IsUndefined(algorithm) {
-		if obj, ok := algorithm.(*jswani.Object); ok {
+	if !algorithm.IsZero() && !jswani.IsUndefined(algorithm) {
+		if obj, ok := algorithm.AsObject(); ok {
 			name = obj.Get("name").String()
 		} else {
 			name = algorithm.String()
@@ -154,7 +154,7 @@ func (s *jswaniSession) subtleDigest(algorithm, data jswani.Value) jswani.Value 
 func (s *jswaniSession) namedError(name, msg string) jswani.Value {
 	errObj := s.vm.NewGoError(errors.New(name + ": " + msg))
 	_ = errObj.Set("name", name)
-	return errObj
+	return errObj.Val()
 }
 
 // newArrayBuffer wraps bytes in a fresh JS ArrayBuffer. jswani has no
@@ -182,19 +182,19 @@ func (s *jswaniSession) newArrayBuffer(data []byte) jswani.Value {
 // viewBytes returns the bytes of a BufferSource (an ArrayBuffer or
 // any ArrayBufferView) as buffer, offset and length.
 func viewBytes(v jswani.Value) (buf []byte, offset, length int64, ok bool) {
-	if v == nil {
+	if v.IsZero() {
 		return nil, 0, 0, false
 	}
 	if ab, isAB := v.Export().(jswani.ArrayBuffer); isAB {
 		b := ab.Bytes()
 		return b, 0, int64(len(b)), true
 	}
-	o, isObj := v.(*jswani.Object)
+	o, isObj := v.AsObject()
 	if !isObj {
 		return nil, 0, 0, false
 	}
 	bufVal := o.Get("buffer")
-	if bufVal == nil {
+	if bufVal.IsZero() {
 		return nil, 0, 0, false
 	}
 	ab, isAB := bufVal.Export().(jswani.ArrayBuffer)
@@ -203,7 +203,7 @@ func viewBytes(v jswani.Value) (buf []byte, offset, length int64, ok bool) {
 	}
 	b := ab.Bytes()
 	offsetVal, lengthVal := o.Get("byteOffset"), o.Get("byteLength")
-	if offsetVal == nil || lengthVal == nil {
+	if offsetVal.IsZero() || lengthVal.IsZero() {
 		return nil, 0, 0, false
 	}
 	offset = offsetVal.ToInteger()

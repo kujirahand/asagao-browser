@@ -128,7 +128,7 @@ func (s *jswaniSession) installFetch() {
 // newFetchResponse builds a Response object for a completed request.
 func (s *jswaniSession) newFetchResponse(res xhrResult, requestURL string) jswani.Value {
 	o := s.vm.NewObject()
-	return s.initFetchResponse(o, res, requestURL, "basic")
+	return s.initFetchResponse(o, res, requestURL, "basic").Val()
 }
 
 func (s *jswaniSession) initFetchResponse(o *jswani.Object, res xhrResult, requestURL, respType string) *jswani.Object {
@@ -169,8 +169,8 @@ func (s *jswaniSession) initFetchResponse(o *jswani.Object, res xhrResult, reque
 					bodyStream = s.newBytesReadableStream(res.body)
 				}
 			}
-			return bodyStream
-		}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			return bodyStream.Val()
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 
 	_ = o.DefineAccessorProperty("bodyUsed",
 		vm.ToValue(bodyUsed),
@@ -278,9 +278,9 @@ func (s *jswaniSession) initFetchResponse(o *jswani.Object, res xhrResult, reque
 				}
 				if part.FileName() != "" {
 					bl := s.newBlobObject(buf, part.Header.Get("Content-Type"))
-					_, _ = appendFn(fdObj, vm.ToValue(part.FormName()), bl, vm.ToValue(part.FileName()))
+					_, _ = appendFn(fdObj.Val(), vm.ToValue(part.FormName()), bl.Val(), vm.ToValue(part.FileName()))
 				} else {
-					_, _ = appendFn(fdObj, vm.ToValue(part.FormName()), vm.ToValue(string(buf)))
+					_, _ = appendFn(fdObj.Val(), vm.ToValue(part.FormName()), vm.ToValue(string(buf)))
 				}
 			}
 		case mediaType == "application/x-www-form-urlencoded":
@@ -291,7 +291,7 @@ func (s *jswaniSession) initFetchResponse(o *jswani.Object, res xhrResult, reque
 			}
 			for k, vs := range vals {
 				for _, val := range vs {
-					_, _ = appendFn(fdObj, vm.ToValue(k), vm.ToValue(val))
+					_, _ = appendFn(fdObj.Val(), vm.ToValue(k), vm.ToValue(val))
 				}
 			}
 		default:
@@ -307,7 +307,7 @@ func (s *jswaniSession) initFetchResponse(o *jswani.Object, res xhrResult, reque
 		}
 		cp := cloneXHRResult(res)
 		no := vm.NewObject()
-		return s.initFetchResponse(no, cp, requestURL, respType)
+		return s.initFetchResponse(no, cp, requestURL, respType).Val()
 	})
 	if s.respData == nil {
 		s.respData = map[*jswani.Object]xhrResult{}

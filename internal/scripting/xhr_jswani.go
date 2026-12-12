@@ -122,7 +122,7 @@ func (x *xhrState) attach(o *jswani.Object) {
 	setXHRConstants(o)
 
 	ro := func(name string, get func() jswani.Value) {
-		o.DefineAccessorProperty(name, vm.ToValue(get), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		o.DefineAccessorProperty(name, vm.ToValue(get), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	}
 	ro("readyState", func() jswani.Value { return vm.ToValue(x.readyState) })
 	ro("status", func() jswani.Value { return vm.ToValue(x.status) })
@@ -194,7 +194,7 @@ func (x *xhrState) attach(o *jswani.Object) {
 		evName := evName
 		o.DefineAccessorProperty("on"+evName,
 			vm.ToValue(func() jswani.Value {
-				if v, ok := x.onProps[evName]; ok && v != nil {
+				if v, ok := x.onProps[evName]; ok && !v.IsZero() {
 					return v
 				}
 				return jswani.Null()
@@ -253,7 +253,7 @@ func (x *xhrState) parseJSONResponse() jswani.Value {
 	}
 	vm := x.session.vm
 	jsonObj := vm.Get("JSON")
-	if jsonObj == nil {
+	if jsonObj.IsZero() {
 		return jswani.Null()
 	}
 	parseFn, ok := jswani.AssertFunction(jsonObj.ToObject(vm).Get("parse"))
@@ -323,7 +323,7 @@ func (x *xhrState) resetResponse() {
 	x.responseText = ""
 	x.responseURL = ""
 	x.respHdrs = nil
-	x.parsedJSON = nil
+	x.parsedJSON = jswani.Value{}
 	x.parsedJSONReady = false
 }
 
@@ -487,7 +487,7 @@ func (x *xhrState) applySuccess(res xhrResult) {
 	x.responseURL = res.responseURL
 	x.respHdrs = res.headers
 	x.responseText = string(res.body)
-	x.parsedJSON = nil
+	x.parsedJSON = jswani.Value{}
 	x.parsedJSONReady = false
 
 	n := int64(len(res.body))
@@ -529,9 +529,9 @@ func (x *xhrState) fireEvent(typ string, loaded, total int64) {
 	ev.Set("total", total)
 	ev.Set("lengthComputable", total > 0)
 
-	if v, ok := x.onProps[typ]; ok && v != nil {
+	if v, ok := x.onProps[typ]; ok && !v.IsZero() {
 		if fn, ok := jswani.AssertFunction(v); ok {
-			if x.session.call("XMLHttpRequest.on"+typ, fn, x.obj, ev) {
+			if x.session.call("XMLHttpRequest.on"+typ, fn, x.obj.Val(), ev.Val()) {
 				return
 			}
 		}
@@ -541,7 +541,7 @@ func (x *xhrState) fireEvent(typ string, loaded, total int64) {
 		if l.typ != typ {
 			continue
 		}
-		if x.session.call("XMLHttpRequest "+typ+" listener", l.fn, x.obj, ev) {
+		if x.session.call("XMLHttpRequest "+typ+" listener", l.fn, x.obj.Val(), ev.Val()) {
 			return
 		}
 	}

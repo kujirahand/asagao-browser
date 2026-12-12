@@ -150,14 +150,14 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 	invalidName := func(name string) *jswani.Object {
 		v, _ := mkAttrErr(jswani.Undefined(), vm.ToValue("InvalidCharacterError"),
 			vm.ToValue("The string contains invalid characters: "+name))
-		return v.(*jswani.Object)
+		return mustObject(v)
 	}
 	// notFound builds an Error named NotFoundError, the
 	// DOMException a browser throws from the child-manipulation
 	// methods when the target node is not a child (Issue #727).
 	notFound := func(msg string) *jswani.Object {
 		v, _ := mkAttrErr(jswani.Undefined(), vm.ToValue("NotFoundError"), vm.ToValue(msg))
-		return v.(*jswani.Object)
+		return mustObject(v)
 	}
 	b := &docBinding{contents: map[*dom.Node]*dom.Node{}}
 	wrapped := map[*dom.Node]*jswani.Object{}
@@ -174,7 +174,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		for i, n := range found {
 			vals[i] = wrap(n)
 		}
-		return vm.NewArray(vals...)
+		return vm.NewArray(vals...).Val()
 	}
 	byTag := func(tag string) func(*dom.Node) bool {
 		want := strings.ToLower(tag)
@@ -200,7 +200,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 	}
 	// unwrap maps a JS value back to its node; anything else throws TypeError.
 	unwrap := func(v jswani.Value) *dom.Node {
-		if o, ok := v.(*jswani.Object); ok {
+		if o, ok := v.AsObject(); ok {
 			if n, ok := nodes[o]; ok {
 				return n
 			}
@@ -346,7 +346,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			return jswani.Null()
 		}
 		if o, ok := wrapped[n]; ok {
-			return o
+			return o.Val()
 		}
 		o := vm.NewObject()
 		o.SetPrototype(ifaces.protoFor(n))
@@ -424,7 +424,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			if n.Tag == "template" {
 				// template.content (Issue #542): the contents fragment
 				// holding the template's content outside the tree.
-				o.DefineAccessorProperty("content", vm.ToValue(func() jswani.Value { return wrap(b.ensureContent(n)) }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+				o.DefineAccessorProperty("content", vm.ToValue(func() jswani.Value { return wrap(b.ensureContent(n)) }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 			}
 			o.Set("insertAdjacentHTML", func(position, text string) {
 				insertAdjacentHTML(vm, b, n, position, text)
@@ -558,8 +558,8 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 					}
 					arr.Set(name, attr)
 				}
-				return arr
-			}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+				return arr.Val()
+			}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 			// Elements get style and classList (Issue #66), both
 			// backed by the style / class attributes.
 			o.Set("style", newStyleObject(vm, b, n))
@@ -570,7 +570,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				// document.styleSheets.
 				o.DefineAccessorProperty("sheet", vm.ToValue(func() jswani.Value {
 					return b.sheetForNode(vm, doc, n)
-				}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+				}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 			}
 			o.Set("dataset", newDatasetObject(vm, b, n))
 			o.DefineAccessorProperty("hidden", vm.ToValue(func() bool {
@@ -587,7 +587,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				children := make([]*dom.Node, 0, len(args))
 				for _, arg := range args {
 					var child *dom.Node
-					if obj, ok := arg.(*jswani.Object); ok {
+					if obj, ok := arg.AsObject(); ok {
 						child = nodes[obj]
 					}
 					if child == nil {
@@ -826,7 +826,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			}))
 			// origin is read-only.
 			o.DefineAccessorProperty("origin", vm.ToValue(getPart(func(p locationParts, _ *url.URL) string { return p.Origin })),
-				nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+				jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		}
 		if n.Tag == "link" {
 			// The IDL attributes a page sets before inserting the
@@ -866,7 +866,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			return child
 		})
 		o.DefineAccessorProperty("childNodes", vm.ToValue(func() jswani.Value { return wrapAll(n.Children) }),
-			nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		// ParentNode.children / childElementCount / firstElementChild /
 		// lastElementChild (Issue #587): element children only.
 		elementChildren := func() []*dom.Node {
@@ -879,42 +879,42 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			return els
 		}
 		o.DefineAccessorProperty("children", vm.ToValue(func() jswani.Value { return wrapAll(elementChildren()) }),
-			nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		o.DefineAccessorProperty("childElementCount", vm.ToValue(func() int { return len(elementChildren()) }),
-			nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		o.DefineAccessorProperty("firstElementChild", vm.ToValue(func() jswani.Value {
 			if els := elementChildren(); len(els) > 0 {
 				return wrap(els[0])
 			}
 			return jswani.Null()
-		}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		o.DefineAccessorProperty("lastElementChild", vm.ToValue(func() jswani.Value {
 			if els := elementChildren(); len(els) > 0 {
 				return wrap(els[len(els)-1])
 			}
 			return jswani.Null()
-		}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		o.DefineAccessorProperty("parentNode", vm.ToValue(func() jswani.Value { return wrap(n.Parent) }),
-			nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		o.DefineAccessorProperty("parentElement", vm.ToValue(func() jswani.Value {
 			if n.Parent != nil && n.Parent.Tag == fragmentTag {
 				return jswani.Null()
 			}
 			return wrap(n.Parent)
 		}),
-			nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		o.DefineAccessorProperty("firstChild", vm.ToValue(func() jswani.Value {
 			if len(n.Children) == 0 {
 				return jswani.Null()
 			}
 			return wrap(n.Children[0])
-		}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		o.DefineAccessorProperty("lastChild", vm.ToValue(func() jswani.Value {
 			if len(n.Children) == 0 {
 				return jswani.Null()
 			}
 			return wrap(n.Children[len(n.Children)-1])
-		}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		o.DefineAccessorProperty("nextSibling", vm.ToValue(func() jswani.Value {
 			if n.Parent == nil {
 				return jswani.Null()
@@ -929,7 +929,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				}
 			}
 			return jswani.Null()
-		}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		o.DefineAccessorProperty("previousSibling", vm.ToValue(func() jswani.Value {
 			if n.Parent == nil {
 				return jswani.Null()
@@ -944,7 +944,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				}
 			}
 			return jswani.Null()
-		}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		// NonDocumentTypeChildNode.nextElementSibling / previousElementSibling
 		// (Issue #587): defined on element nodes only.
 		if isElementNode(n) {
@@ -967,12 +967,12 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				return jswani.Null()
 			}
 			o.DefineAccessorProperty("nextElementSibling", vm.ToValue(func() jswani.Value { return elementSibling(1) }),
-				nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+				jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 			o.DefineAccessorProperty("previousElementSibling", vm.ToValue(func() jswani.Value { return elementSibling(-1) }),
-				nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+				jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		}
 		o.Set("cloneNode", func(deep jswani.Value) jswani.Value {
-			c := b.cloneWithContent(n, deep != nil && !jswani.IsUndefined(deep) && deep.ToBoolean())
+			c := b.cloneWithContent(n, !deep.IsZero() && !jswani.IsUndefined(deep) && deep.ToBoolean())
 			v := wrap(c)
 			if b.onCreate != nil {
 				b.onCreate(c)
@@ -1024,7 +1024,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			out := make([]*dom.Node, 0, len(args))
 			for _, arg := range args {
 				var child *dom.Node
-				if obj, ok := arg.(*jswani.Object); ok {
+				if obj, ok := arg.AsObject(); ok {
 					child = nodes[obj]
 				}
 				if child == nil {
@@ -1110,7 +1110,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			}
 		})
 		o.Set("contains", func(value jswani.Value) bool {
-			obj, _ := value.(*jswani.Object)
+			obj, _ := value.AsObject()
 			return connectedTo(nodes[obj], n)
 		})
 		// Node.compareDocumentPosition (Issue #490): React DOM
@@ -1118,7 +1118,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		// spec (DISCONNECTED 1, PRECEDING 2, FOLLOWING 4,
 		// CONTAINS 8, CONTAINED_BY 16, IMPLEMENTATION_SPECIFIC 32).
 		o.Set("compareDocumentPosition", func(value jswani.Value) int {
-			obj, _ := value.(*jswani.Object)
+			obj, _ := value.AsObject()
 			other := nodes[obj]
 			if other == nil {
 				panic(vm.NewTypeError("compareDocumentPosition: argument is not a Node"))
@@ -1126,7 +1126,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			return compareDocumentPosition(n, other)
 		})
 		// Scripts such as UAL reach window through node.ownerDocument.defaultView.
-		o.DefineAccessorProperty("ownerDocument", vm.ToValue(func() jswani.Value { return b.doc }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		o.DefineAccessorProperty("ownerDocument", vm.ToValue(func() jswani.Value { return b.doc.Val() }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		if n.Tag != "" {
 			measure := func() Geometry {
 				if b.geometry == nil || !connectedTo(n, b.root) {
@@ -1150,7 +1150,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				return r
 			}
 			o.Set("getBoundingClientRect", func() jswani.Value {
-				return newRect(measure())
+				return newRect(measure()).Val()
 			})
 			o.Set("getClientRects", func() jswani.Value {
 				g := measure()
@@ -1163,9 +1163,9 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 					if i < 0 || i >= len(rects) {
 						return jswani.Null()
 					}
-					return rects[i].(*jswani.Object)
+					return rects[i].(*jswani.Object).Val()
 				})
-				return arr
+				return arr.Val()
 			})
 			for name, read := range map[string]func(Geometry) float64{
 				"offsetWidth":  func(g Geometry) float64 { return g.Width },
@@ -1175,7 +1175,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			} {
 				o.DefineAccessorProperty(name, vm.ToValue(func() float64 {
 					return math.Round(read(measure()))
-				}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+				}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 			}
 			o.Set("offsetLeft", 0)
 			o.Set("offsetTop", 0)
@@ -1190,7 +1190,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			// Resolve named controls against the live tree on each read.
 			proxy := vm.NewProxy(o, &jswani.ProxyTrapConfig{
 				Get: func(target *jswani.Object, name string, _ jswani.Value) jswani.Value {
-					if value := target.Get(name); value != nil {
+					if value := target.Get(name); !value.IsZero() {
 						return value
 					}
 					if name == "" {
@@ -1216,11 +1216,11 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 					return jswani.Undefined()
 				},
 			})
-			o = vm.ToValue(proxy).(*jswani.Object)
+			o = mustObject(vm.ToValue(proxy))
 			wrapped[n] = o
 			nodes[o] = n
 		}
-		return o
+		return o.Val()
 	}
 
 	// all returns the elements under root (excluding root) in document order.
@@ -1297,13 +1297,13 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				return wrap(b)
 			}
 			return jswani.Null()
-		}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		d.DefineAccessorProperty("head", vm.ToValue(func() jswani.Value {
 			if h := findHead(root); h != nil {
 				return wrap(h)
 			}
 			return jswani.Null()
-		}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		// document.readyState: a detached document (createHTMLDocument)
 		// is "complete"; the main document follows the session's
 		// loading -> interactive -> complete lifecycle. Read-only.
@@ -1312,7 +1312,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				return vm.ToValue("complete")
 			}
 			return vm.ToValue(b.readyState())
-		}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		// document.implementation on detached documents: the main
 		// document's accessor is defined by installDOMImplementation,
 		// which also sets this hook, so documents created afterwards
@@ -1320,7 +1320,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		if b.implementation != nil {
 			d.DefineAccessorProperty("implementation", vm.ToValue(func() jswani.Value {
 				return b.implementation()
-			}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		}
 		d.Set("documentElement", wrap(root))
 		// document.links / anchors / images / forms (Issue #580): static
@@ -1328,7 +1328,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		collection := func(name string, m func(*dom.Node) bool) {
 			d.DefineAccessorProperty(name, vm.ToValue(func() jswani.Value {
 				return wrapAll(all(root, m))
-			}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		}
 		hasAttr := func(n *dom.Node, k string) bool { _, ok := n.Attr[k]; return ok }
 		collection("links", func(n *dom.Node) bool {
@@ -1343,10 +1343,10 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		// list rebuilt on every access, like the other collections here.
 		d.DefineAccessorProperty("styleSheets", vm.ToValue(func() jswani.Value {
 			if detached {
-				return vm.NewArray()
+				return vm.NewArray().Val()
 			}
 			return b.styleSheetsList(vm, doc, root)
-		}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		d.Set("getElementById", func(id string) jswani.Value {
 			if id == "" {
 				return jswani.Null()
@@ -1410,12 +1410,12 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			if _, local, ok := strings.Cut(tag, ":"); ok {
 				tag = local
 			}
-			o := wrap(&dom.Node{Tag: tag, Attr: map[string]string{}}).(*jswani.Object)
+			o := mustObject(wrap(&dom.Node{Tag: tag, Attr: map[string]string{}}))
 			if namespace.String() == "" {
 				namespace = jswani.Null()
 			}
 			o.DefineDataProperty("namespaceURI", namespace, jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
-			return o
+			return o.Val()
 		})
 		d.Set("createTextNode", func(text string) jswani.Value {
 			return wrap(&dom.Node{Text: text})
@@ -1499,7 +1499,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		if len(call.Arguments) > 1 {
 			setAttr(n, "height", call.Argument(1).String())
 		}
-		return wrap(n).(*jswani.Object)
+		return mustObject(wrap(n))
 	})
 	vm.Set("document", d)
 	vm.Set("window", vm.GlobalObject())
@@ -1521,13 +1521,13 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 	g.Set("innerHeight", 768)
 	g.Set("devicePixelRatio", 1)
 	ifaces.setDocumentFragmentHook(func(newTarget jswani.Value) jswani.Value {
-		o := wrap(&dom.Node{Tag: fragmentTag, Attr: map[string]string{}}).(*jswani.Object)
-		if nt, ok := newTarget.(*jswani.Object); ok {
-			if proto, ok := nt.Get("prototype").(*jswani.Object); ok && proto != ifaces.documentFragment {
+		o := mustObject(wrap(&dom.Node{Tag: fragmentTag, Attr: map[string]string{}}))
+		if nt, ok := newTarget.AsObject(); ok {
+			if proto, ok := nt.Get("prototype").AsObject(); ok && proto != ifaces.documentFragment {
 				o.SetPrototype(proto)
 			}
 		}
-		return o
+		return o.Val()
 	})
 	b.root, b.wrap, b.doc = root, wrap, d
 	// Move the parsed templates' content into their fragments.
@@ -1549,7 +1549,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 	b.setHTMLElementHook = ifaces.setHTMLElementHook
 	b.protoFor = ifaces.protoFor
 	b.nodeOf = func(v jswani.Value) *dom.Node {
-		if o, ok := v.(*jswani.Object); ok {
+		if o, ok := v.AsObject(); ok {
 			return nodes[o]
 		}
 		return nil
@@ -1601,7 +1601,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 	})
 	// The document's queries also match the root element itself.
 	docThis := func(call jswani.FunctionCall, method string) {
-		if o, ok := call.This.(*jswani.Object); !ok || o != d {
+		if o, ok := call.This.AsObject(); !ok || o != d {
 			panic(vm.NewTypeError(method + ": illegal invocation"))
 		}
 	}
@@ -1620,8 +1620,8 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 	// Polyfills patch Document.prototype (the parent of
 	// HTMLDocument.prototype), so the same methods must exist there
 	// for their saved originals to be callable.
-	if ctor, ok := vm.GlobalObject().Get("Document").(*jswani.Object); ok {
-		if proto, ok := ctor.Get("prototype").(*jswani.Object); ok && proto != ifaces.document {
+	if ctor, ok := vm.GlobalObject().Get("Document").AsObject(); ok {
+		if proto, ok := ctor.Get("prototype").AsObject(); ok && proto != ifaces.document {
 			proto.Set("querySelector", ifaces.document.Get("querySelector"))
 			proto.Set("querySelectorAll", ifaces.document.Get("querySelectorAll"))
 		}

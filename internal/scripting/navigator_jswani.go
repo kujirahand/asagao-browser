@@ -21,7 +21,7 @@ func (s *jswaniSession) installNavigator() {
 	ro := func(name string, v any) {
 		val := vm.ToValue(v)
 		nav.DefineAccessorProperty(name, vm.ToValue(func() jswani.Value { return val }),
-			nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	}
 
 	// userAgent and appVersion are read from the session on each access:
@@ -32,10 +32,10 @@ func (s *jswaniSession) installNavigator() {
 	// change.
 	nav.DefineAccessorProperty("userAgent", vm.ToValue(func() jswani.Value {
 		return vm.ToValue(s.ua())
-	}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	nav.DefineAccessorProperty("appVersion", vm.ToValue(func() jswani.Value {
 		return vm.ToValue(strings.TrimPrefix(s.ua(), "Mozilla/"))
-	}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	ro("appName", info.AppName)
 	ro("appCodeName", info.AppCodeName)
 	ro("product", info.Product)
@@ -47,7 +47,7 @@ func (s *jswaniSession) installNavigator() {
 	// for the same reason as userAgent (Issue #458).
 	nav.DefineAccessorProperty("language", vm.ToValue(func() jswani.Value {
 		return vm.ToValue(s.languages()[0])
-	}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 
 	// Return a fresh array on each access so scripts cannot mutate the
 	// underlying slice shared across reads.
@@ -57,8 +57,8 @@ func (s *jswaniSession) installNavigator() {
 		for i, l := range langs {
 			arr[i] = l
 		}
-		return vm.NewArray(arr...)
-	}), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		return vm.NewArray(arr...).Val()
+	}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 
 	ro("onLine", info.OnLine)
 	ro("cookieEnabled", info.CookieEnabled)
@@ -66,7 +66,7 @@ func (s *jswaniSession) installNavigator() {
 	ro("maxTouchPoints", info.MaxTouchPoints)
 	ro("webdriver", info.Webdriver)
 	nav.DefineAccessorProperty("doNotTrack", vm.ToValue(func() jswani.Value { return jswani.Null() }),
-		nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 
 	nav.Set("javaEnabled", func() bool { return false })
 	// sendBeacon queues a fire-and-forget POST (Issue #397). The result
@@ -119,6 +119,6 @@ func (s *jswaniSession) installNavigator() {
 		ro("clipboard", s.newClipboardObject())
 	}
 
-	vm.GlobalObject().DefineAccessorProperty("navigator", vm.ToValue(func() jswani.Value { return nav }),
-		nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	vm.GlobalObject().DefineAccessorProperty("navigator", vm.ToValue(func() jswani.Value { return nav.Val() }),
+		jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 }

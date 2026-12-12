@@ -70,7 +70,7 @@ func (s *jswaniSession) installPerformance() {
 
 	perf := vm.NewObject()
 	perf.DefineAccessorProperty("timeOrigin", vm.ToValue(func() float64 { return timeOrigin }),
-		nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 
 	perf.Set("now", func() float64 { return nowMs() })
 
@@ -82,7 +82,7 @@ func (s *jswaniSession) installPerformance() {
 		t := nowMs()
 		if len(call.Arguments) >= 2 && !jswani.IsUndefined(call.Argument(1)) && !jswani.IsNull(call.Argument(1)) {
 			if obj := call.Argument(1).ToObject(vm); obj != nil {
-				if st := obj.Get("startTime"); st != nil && !jswani.IsUndefined(st) {
+				if st := obj.Get("startTime"); !st.IsZero() && !jswani.IsUndefined(st) {
 					t = st.ToFloat()
 				}
 			}
@@ -90,7 +90,7 @@ func (s *jswaniSession) installPerformance() {
 		e := perfEntry{name: name, entryType: "mark", startTime: t, duration: 0}
 		s.perfEntries = append(s.perfEntries, e)
 		s.queuePerfEntry(e)
-		return toEntryObj(e)
+		return toEntryObj(e).Val()
 	})
 
 	perf.Set("measure", func(call jswani.FunctionCall) jswani.Value {
@@ -107,8 +107,8 @@ func (s *jswaniSession) installPerformance() {
 			}
 			// A PerformanceMark (or any object carrying a numeric
 			// startTime) resolves to that timestamp (Issue #566).
-			if o, ok := v.(*jswani.Object); ok {
-				if st := o.Get("startTime"); st != nil && jswani.IsNumber(st) {
+			if o, ok := v.AsObject(); ok {
+				if st := o.Get("startTime"); !st.IsZero() && jswani.IsNumber(st) {
 					return st.ToFloat()
 				}
 			}
@@ -125,20 +125,20 @@ func (s *jswaniSession) installPerformance() {
 		optionsForm := false
 		var detailVal jswani.Value
 		if len(call.Arguments) >= 2 && !jswani.IsUndefined(call.Argument(1)) && !jswani.IsNull(call.Argument(1)) {
-			if opts, ok := call.Argument(1).(*jswani.Object); ok {
+			if opts, ok := call.Argument(1).AsObject(); ok {
 				optionsForm = true
 				var duration float64
 				var hasStart, hasDuration, hasEnd bool
-				if d := opts.Get("duration"); d != nil && !jswani.IsUndefined(d) && !jswani.IsNull(d) {
+				if d := opts.Get("duration"); !d.IsZero() && !jswani.IsUndefined(d) && !jswani.IsNull(d) {
 					duration, hasDuration = d.ToFloat(), true
 				}
-				if sv := opts.Get("start"); sv != nil && !jswani.IsUndefined(sv) && !jswani.IsNull(sv) {
+				if sv := opts.Get("start"); !sv.IsZero() && !jswani.IsUndefined(sv) && !jswani.IsNull(sv) {
 					start, hasStart = resolvePoint(sv), true
 				}
-				if ev := opts.Get("end"); ev != nil && !jswani.IsUndefined(ev) && !jswani.IsNull(ev) {
+				if ev := opts.Get("end"); !ev.IsZero() && !jswani.IsUndefined(ev) && !jswani.IsNull(ev) {
 					end, hasEnd = resolvePoint(ev), true
 				}
-				if dv := opts.Get("detail"); dv != nil && !jswani.IsUndefined(dv) {
+				if dv := opts.Get("detail"); !dv.IsZero() && !jswani.IsUndefined(dv) {
 					detailVal = dv
 				}
 				switch {
@@ -166,7 +166,7 @@ func (s *jswaniSession) installPerformance() {
 		e := perfEntry{name: name, entryType: "measure", startTime: start, duration: end - start, detail: detailVal}
 		s.perfEntries = append(s.perfEntries, e)
 		s.queuePerfEntry(e)
-		return toEntryObj(e)
+		return toEntryObj(e).Val()
 	})
 
 	clearByType := func(entryType string, call jswani.FunctionCall) {
@@ -200,14 +200,14 @@ func (s *jswaniSession) installPerformance() {
 	perf.Set("setResourceTimingBufferSize", func() {})
 
 	perf.Set("getEntries", func() jswani.Value {
-		return entriesArray(nil)
+		return entriesArray(nil).Val()
 	})
 	perf.Set("getEntriesByType", func(call jswani.FunctionCall) jswani.Value {
 		typ := ""
 		if len(call.Arguments) > 0 {
 			typ = call.Argument(0).String()
 		}
-		return entriesArray(func(e perfEntry) bool { return e.entryType == typ })
+		return entriesArray(func(e perfEntry) bool { return e.entryType == typ }).Val()
 	})
 	perf.Set("getEntriesByName", func(call jswani.FunctionCall) jswani.Value {
 		name := ""
@@ -221,7 +221,7 @@ func (s *jswaniSession) installPerformance() {
 		}
 		return entriesArray(func(e perfEntry) bool {
 			return e.name == name && (!hasType || e.entryType == typ)
-		})
+		}).Val()
 	})
 
 	// Legacy PerformanceTiming object used by analytics and older scripts.
@@ -234,16 +234,16 @@ func (s *jswaniSession) installPerformance() {
 	} {
 		val := originMs
 		timing.DefineAccessorProperty(field, vm.ToValue(func() int64 { return val }),
-			nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	}
 	for _, field := range []string{
 		"unloadEventStart", "unloadEventEnd", "redirectStart", "redirectEnd", "secureConnectionStart",
 	} {
 		timing.DefineAccessorProperty(field, vm.ToValue(func() int64 { return 0 }),
-			nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	}
-	perf.DefineAccessorProperty("timing", vm.ToValue(func() jswani.Value { return timing }),
-		nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	perf.DefineAccessorProperty("timing", vm.ToValue(func() jswani.Value { return timing.Val() }),
+		jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 
 	// Legacy PerformanceNavigation object.
 	nav := vm.NewObject()
@@ -251,10 +251,10 @@ func (s *jswaniSession) installPerformance() {
 	nav.Set("TYPE_RELOAD", 1)
 	nav.Set("TYPE_BACK_FORWARD", 2)
 	nav.Set("TYPE_RESERVED", 255)
-	nav.DefineAccessorProperty("type", vm.ToValue(func() int { return 0 }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
-	nav.DefineAccessorProperty("redirectCount", vm.ToValue(func() int { return 0 }), nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
-	perf.DefineAccessorProperty("navigation", vm.ToValue(func() jswani.Value { return nav }),
-		nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	nav.DefineAccessorProperty("type", vm.ToValue(func() int { return 0 }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	nav.DefineAccessorProperty("redirectCount", vm.ToValue(func() int { return 0 }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	perf.DefineAccessorProperty("navigation", vm.ToValue(func() jswani.Value { return nav.Val() }),
+		jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 
 	perf.Set("toJSON", func() *jswani.Object {
 		j := vm.NewObject()
@@ -264,8 +264,8 @@ func (s *jswaniSession) installPerformance() {
 		return j
 	})
 
-	vm.GlobalObject().DefineAccessorProperty("performance", vm.ToValue(func() jswani.Value { return perf }),
-		nil, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	vm.GlobalObject().DefineAccessorProperty("performance", vm.ToValue(func() jswani.Value { return perf.Val() }),
+		jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 
 	s.installPerformanceObserver()
 }
@@ -281,7 +281,7 @@ func (s *jswaniSession) perfEntryObject(e perfEntry) *jswani.Object {
 	o.Set("startTime", e.startTime)
 	o.Set("duration", e.duration)
 	if e.entryType == "measure" {
-		if e.detail != nil {
+		if !e.detail.IsZero() {
 			o.Set("detail", e.detail)
 		} else {
 			o.Set("detail", jswani.Null())

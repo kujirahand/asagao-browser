@@ -44,7 +44,7 @@ func (s *jswaniSession) installMessageChannel() {
 			return
 		}
 		data := p.queue[0]
-		p.queue[0] = nil
+		p.queue[0] = jswani.Value{}
 		p.queue = p.queue[1:]
 		ev := vm.NewObject()
 		_ = ev.Set("type", "message")
@@ -55,11 +55,11 @@ func (s *jswaniSession) installMessageChannel() {
 		_ = ev.Set("target", p.obj)
 		_ = ev.Set("currentTarget", p.obj)
 		if fn, ok := jswani.AssertFunction(p.onmessage); ok {
-			s.call("MessagePort message", fn, p.obj, ev)
+			s.call("MessagePort message", fn, p.obj.Val(), ev.Val())
 		}
 		for _, l := range append([]*messagePortListener(nil), p.listeners...) {
 			if l.typ == "message" {
-				s.call("MessagePort message", l.fn, p.obj, ev)
+				s.call("MessagePort message", l.fn, p.obj.Val(), ev.Val())
 			}
 		}
 	}
