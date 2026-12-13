@@ -132,7 +132,7 @@ go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@lates
 
 The scripts above install `asagao`. For `gao`, extract a `gao_*` archive from the [releases page](https://github.com/kujirahand/asagao-browser/releases/latest). Markdown and structured output and `gao cdp` are not in v0.0.5; until the next release, build from source with `go build -tags 'asagao_js asagao_websocket' -o gao ./cmd/asagao`.
 
-See the [tutorial](docs/tutorial.md) for usage details.
+See the [tutorial](docs/tutorial.md) for usage details. To remove asagao, see [Uninstalling](#uninstalling).
 
 ## Using the app version as a "simple browser"
 
@@ -145,6 +145,36 @@ The installer above also installs the app version, so you can browse without a t
 Launching the app opens the start page. From there, type a URL into the address bar and browse as with an ordinary browser — tabs, bookmarks and history are all there.
 
 Note: asagao renders pages with its own mini engine, so there are limits to what sites it can show. Pages that depend on heavy JavaScript, or sites with strict server-side bot checks, may not display correctly.
+
+## Uninstalling
+
+Run the same install command with `--uninstall` (`-Uninstall` on Windows):
+
+```sh
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.sh | sh -s -- --uninstall
+
+# Windows (PowerShell)
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.ps1))) -Uninstall
+```
+
+This removes what the installer put in place: the `asagao` binary (`~/.local/bin/asagao`, or `%LOCALAPPDATA%\Programs\asagao\asagao.exe` on Windows), `Asagao.app` in `~/Applications` on macOS, and the launcher entry and icon under `~/.local/share` on Linux. If you installed with `ASAGAO_INSTALL_DIR` or `ASAGAO_APP_DIR`, set the same variables when you uninstall.
+
+Your settings, cookies, bookmarks and caches are kept, and the uninstaller prints where they are. To remove them as well, add `--purge` (`-Purge` on Windows):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.sh | sh -s -- --uninstall --purge
+```
+
+| OS | Settings, cookies and bookmarks | Caches |
+|---|---|---|
+| Linux | `~/.config/asagao-browser` | `~/.cache/asagao-browser` |
+| macOS | `~/.config/asagao-browser` (config.toml) and `~/Library/Application Support/asagao-browser` | `~/Library/Caches/asagao-browser` |
+| Windows | `%APPDATA%\asagao-browser` | `%LOCALAPPDATA%\asagao-browser` |
+
+`--purge` does not touch files you moved elsewhere with environment variables such as `ASAGAO_CACHE_DIR` or `ASAGAO_COOKIE_FILE`; delete those yourself.
+
+If you installed with `go install`, delete the binary with `rm "$(go env GOPATH)/bin/asagao"`. `gao` is not installed by the scripts, so delete it from wherever you extracted it.
 
 ## Current status
 
