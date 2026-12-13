@@ -99,6 +99,12 @@ replaced by hand with curated bilingual notes via
   the GitHub API, falling back to the `/releases/latest` redirect
   when the API is rate-limited. A version can be pinned with an
   argument or the `ASAGAO_VERSION` environment variable.
+- The same scripts uninstall with `--uninstall` (`-Uninstall` in
+  `install.ps1`, run as a script block because `irm | iex` cannot
+  pass parameters). They remove only what an install put in place
+  (the binary, `Asagao.app` on macOS, the desktop entry and icon on
+  Linux) and keep the per-user `asagao-browser` settings and cache
+  directories unless `--purge` / `-Purge` is given (Issue #798).
 - The README install section passes **no version**, so it always
   installs the latest release and never goes stale (PR #446;
   before that it pinned `v0.0.2` and had to be edited every

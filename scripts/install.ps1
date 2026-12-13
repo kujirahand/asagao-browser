@@ -4,16 +4,85 @@
 #
 #   irm https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.ps1 | iex
 #
+# Uninstall (Issue #798): remove what this script installed. Settings,
+# cookies, bookmarks and caches are kept unless -Purge is also given.
+# `irm | iex` cannot pass parameters, so run the script as a script block:
+#
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.ps1))) -Uninstall
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.ps1))) -Uninstall -Purge
+#
 # Environment:
 #   ASAGAO_VERSION      version tag to install (default: latest)
 #   ASAGAO_INSTALL_DIR  install directory (default: %LOCALAPPDATA%\Programs\asagao)
 # The old HTML2PDF_VERSION / HTML2PDF_INSTALL_DIR names are still
 # accepted as a fallback when the ASAGAO_* ones are not set.
 param(
-    [string]$Version = $env:ASAGAO_VERSION
+    [string]$Version = $env:ASAGAO_VERSION,
+    [switch]$Uninstall,
+    [switch]$Purge
 )
 
 $ErrorActionPreference = 'Stop'
+
+if ($Purge -and -not $Uninstall) { throw 'install.ps1: -Purge can only be used together with -Uninstall' }
+
+# The install directory; the uninstaller looks in the same place.
+$dir = $env:ASAGAO_INSTALL_DIR
+if (-not $dir) { $dir = $env:HTML2PDF_INSTALL_DIR }
+if (-not $dir) { $dir = Join-Path $env:LOCALAPPDATA 'Programs\asagao' }
+
+# Uninstall removes asagao.exe (and the install directory once it is
+# empty). The browser's own data (config.toml, cookies, bookmarks,
+# localStorage under %APPDATA%\asagao-browser, and the HTTP and font
+# caches under %LOCALAPPDATA%\asagao-browser) is listed and kept, and
+# removed only with -Purge. The user PATH is not edited: the installer
+# never adds to it, and rewriting it here could expand %VAR% entries.
+function Invoke-AsagaoUninstall {
+    $exe = Join-Path $dir 'asagao.exe'
+    if (Test-Path -LiteralPath $exe -PathType Leaf) {
+        try {
+            Remove-Item -LiteralPath $exe -Force
+        } catch {
+            throw "install.ps1: cannot remove $exe (close asagao and try again): $($_.Exception.Message)"
+        }
+        Write-Host "install.ps1: removed $exe"
+    } else {
+        Write-Host "install.ps1: asagao.exe was not found in $dir (nothing to remove)"
+    }
+    if ((Test-Path -LiteralPath $dir -PathType Container) -and -not (Get-ChildItem -LiteralPath $dir -Force)) {
+        Remove-Item -LiteralPath $dir -Force
+        Write-Host "install.ps1: removed the empty folder $dir"
+    }
+
+    $kept = $false
+    foreach ($base in @($env:APPDATA, $env:LOCALAPPDATA)) {
+        if (-not $base) { continue }
+        $data = Join-Path $base 'asagao-browser'
+        if (-not (Test-Path -LiteralPath $data -PathType Container)) { continue }
+        if ($Purge) {
+            Remove-Item -LiteralPath $data -Recurse -Force
+            Write-Host "install.ps1: removed $data"
+        } else {
+            Write-Host "install.ps1: kept your settings and data in $data"
+            $kept = $true
+        }
+    }
+    if ($kept) { Write-Host 'install.ps1: to remove them too, run the uninstall again with -Purge' }
+
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $entries = @()
+    if ($userPath) { $entries = $userPath -split ';' | ForEach-Object { $_.TrimEnd('\') } }
+    if ($entries -contains $dir.TrimEnd('\')) {
+        Write-Host "install.ps1: $dir is still in your user PATH; remove it in the Environment Variables settings if you no longer need it."
+    }
+    Write-Host 'install.ps1: uninstall finished'
+}
+
+if ($Uninstall) {
+    Invoke-AsagaoUninstall
+    return
+}
+
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 $repo = 'kujirahand/asagao-browser'
@@ -81,9 +150,6 @@ try {
     $extract = Join-Path $tmp 'extract'
     Expand-Archive -Path $zipPath -DestinationPath $extract -Force
 
-    $dir = $env:ASAGAO_INSTALL_DIR
-    if (-not $dir) { $dir = $env:HTML2PDF_INSTALL_DIR }
-    if (-not $dir) { $dir = Join-Path $env:LOCALAPPDATA 'Programs\asagao' }
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
 
     foreach ($name in 'asagao.exe') {

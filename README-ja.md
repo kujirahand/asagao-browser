@@ -133,7 +133,7 @@ go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@lates
 
 上のスクリプトでインストールされるのは `asagao` です。`gao` は [リリースページ](https://github.com/kujirahand/asagao-browser/releases/latest) の `gao_*` アーカイブを展開して使います。Markdown・structured 出力と `gao cdp` は v0.0.5 には含まれていないため、次のリリースまではソースから `go build -tags 'asagao_js asagao_websocket' -o gao ./cmd/asagao` でビルドしてください。
 
-具体的な使い方は、[チュートリアル](docs/tutorial-ja.md)をご覧ください。
+具体的な使い方は、[チュートリアル](docs/tutorial-ja.md)をご覧ください。削除するときは「[アンインストールの方法](#アンインストールの方法)」をご覧ください。
 
 ## アプリ版を『簡易ブラウザ』として使う
 
@@ -146,6 +146,36 @@ go install -tags asagao_js github.com/kujirahand/asagao-browser/cmd/asagao@lates
 起動するとスタートページが開きます。あとはアドレスバーに URL を入力して、タブ・ブックマーク・履歴など、普通のブラウザと同じように使えます。
 
 ただし注意：asagao は独自のミニエンジンでページを描画するため、閲覧できるサイトには制限があります。重い JavaScript に依存するページや、サーバー側のボット対策が厳しいサイトは、正しく表示できないことがあります。
+
+## アンインストールの方法
+
+インストールと同じコマンドに `--uninstall`（Windows では `-Uninstall`）を付けて実行します。
+
+```sh
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.sh | sh -s -- --uninstall
+
+# Windows (PowerShell)
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.ps1))) -Uninstall
+```
+
+インストーラが置いたもの、つまり `asagao` 本体（`~/.local/bin/asagao`、Windows では `%LOCALAPPDATA%\Programs\asagao\asagao.exe`）、macOS の `~/Applications` にある `Asagao.app`、Linux の `~/.local/share` にあるランチャーの登録とアイコンを削除します。`ASAGAO_INSTALL_DIR` や `ASAGAO_APP_DIR` を指定してインストールした場合は、アンインストールのときも同じ値を指定してください。
+
+設定・Cookie・ブックマーク・キャッシュは残し、その場所を表示します。これらもまとめて消すときは `--purge`（Windows では `-Purge`）を付けます。
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.sh | sh -s -- --uninstall --purge
+```
+
+| OS | 設定・Cookie・ブックマーク | キャッシュ |
+|---|---|---|
+| Linux | `~/.config/asagao-browser` | `~/.cache/asagao-browser` |
+| macOS | `~/.config/asagao-browser`（config.toml）と `~/Library/Application Support/asagao-browser` | `~/Library/Caches/asagao-browser` |
+| Windows | `%APPDATA%\asagao-browser` | `%LOCALAPPDATA%\asagao-browser` |
+
+`ASAGAO_CACHE_DIR` や `ASAGAO_COOKIE_FILE` などの環境変数で別の場所に置いたファイルは、`--purge` でも消しません。必要なら手で削除してください。
+
+`go install` で入れた場合は `rm "$(go env GOPATH)/bin/asagao"` で本体を削除します。`gao` はスクリプトではインストールされないので、展開した場所から削除してください。
 
 ## 現在の状態
 

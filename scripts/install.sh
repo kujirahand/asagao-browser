@@ -6,6 +6,12 @@
 #   curl -fsSL https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.sh | sh
 #   curl -fsSL .../install.sh | sh -s -- v0.1.0
 #
+# Uninstall (Issue #798): remove what this script installed. Settings,
+# cookies, bookmarks and caches are kept unless --purge is also given.
+#
+#   curl -fsSL .../install.sh | sh -s -- --uninstall
+#   curl -fsSL .../install.sh | sh -s -- --uninstall --purge
+#
 # Environment:
 #   ASAGAO_VERSION      version tag to install (default: latest)
 #   ASAGAO_INSTALL_DIR  install directory (default: $HOME/.local/bin)
@@ -44,15 +50,128 @@ fetch() {
 	fi
 }
 
-have tar || err "tar is required"
-
-version="${1:-${ASAGAO_VERSION:-${HTML2PDF_VERSION:-latest}}}"
+mode=install
+purge=0
+version_arg=""
+for arg in "$@"; do
+	case "$arg" in
+	--uninstall) mode=uninstall ;;
+	--purge) purge=1 ;;
+	-*) err "unknown option: $arg" ;;
+	*) version_arg="$arg" ;;
+	esac
+done
+if [ "$purge" = 1 ] && [ "$mode" != uninstall ]; then
+	err "--purge can only be used together with --uninstall"
+fi
 
 case "$(uname -s)" in
 Linux) os=linux ;;
 Darwin) os=darwin ;;
 *) err "unsupported OS: $(uname -s) (Windows users should use install.ps1)" ;;
 esac
+
+# The install directory; the uninstaller looks in the same place.
+dir="${ASAGAO_INSTALL_DIR:-${HTML2PDF_INSTALL_DIR:-$HOME/.local/bin}}"
+
+# remove_file PATH: delete a file (or symlink) if it exists and say so.
+# Anything else at PATH, such as a directory, is left alone.
+remove_file() {
+	if [ -L "$1" ] || [ -f "$1" ]; then
+		rm -f "$1" || err "cannot remove $1"
+		echo "install.sh: removed $1"
+		removed=1
+	elif [ -e "$1" ]; then
+		echo "install.sh: $1 is not a file, so it was left alone" >&2
+	fi
+}
+
+# remove_dir PATH: delete a directory tree if it exists and say so.
+remove_dir() {
+	if [ -L "$1" ]; then
+		rm -f "$1" || err "cannot remove $1"
+		echo "install.sh: removed $1"
+		removed=1
+	elif [ -d "$1" ]; then
+		rm -rf "$1" || err "cannot remove $1"
+		echo "install.sh: removed $1"
+		removed=1
+	fi
+}
+
+# xdg_dir VAR DEFAULT: the XDG base directory Go's os.UserConfigDir /
+# os.UserCacheDir would use (an unset or relative value means DEFAULT).
+xdg_dir() {
+	case "$1" in
+	/*) printf '%s' "$1" ;;
+	*) printf '%s' "$2" ;;
+	esac
+}
+
+# uninstall removes what an install put down (the binary, Asagao.app on
+# macOS, the desktop entry and icon on Linux). The browser's own data
+# (config.toml, cookies, bookmarks, localStorage, the HTTP and font
+# caches) lives under per-user "asagao-browser" directories; those are
+# listed and kept, and removed only with --purge.
+uninstall() {
+	[ -n "${HOME:-}" ] || err "HOME is not set"
+	removed=0
+	remove_file "$dir/asagao"
+	if [ "$os" = darwin ]; then
+		remove_dir "${ASAGAO_APP_DIR:-$HOME/Applications}/Asagao.app"
+	else
+		datahome="${XDG_DATA_HOME:-$HOME/.local/share}"
+		remove_file "$datahome/applications/asagao.desktop"
+		remove_file "$datahome/icons/hicolor/512x512/apps/asagao.png"
+	fi
+	if [ "$removed" = 0 ]; then
+		echo "install.sh: asagao was not found in $dir (nothing to remove)"
+	fi
+
+	# config.toml is always under ~/.config (appconfig.Path); cookies,
+	# bookmarks and localStorage follow os.UserConfigDir, the caches
+	# follow os.UserCacheDir.
+	if [ "$os" = darwin ]; then
+		confighome="$HOME/Library/Application Support"
+		cachehome="$HOME/Library/Caches"
+	else
+		confighome=$(xdg_dir "${XDG_CONFIG_HOME:-}" "$HOME/.config")
+		cachehome=$(xdg_dir "${XDG_CACHE_HOME:-}" "$HOME/.cache")
+	fi
+	kept=0
+	seen=""
+	for d in "$HOME/.config/asagao-browser" "$confighome/asagao-browser" "$cachehome/asagao-browser"; do
+		case "$seen" in
+		*"|$d|"*) continue ;;
+		esac
+		seen="$seen|$d|"
+		[ -e "$d" ] || continue
+		if [ "$purge" = 1 ]; then
+			remove_dir "$d"
+		else
+			echo "install.sh: kept your settings and data in $d"
+			kept=1
+		fi
+	done
+	if [ "$kept" = 1 ]; then
+		echo "install.sh: to remove them too, run the uninstall again with --purge"
+	fi
+
+	other=$(command -v asagao 2>/dev/null || true)
+	if [ -n "$other" ] && [ "$other" != "$dir/asagao" ]; then
+		echo "install.sh: another asagao is still on your PATH at $other (not installed by this script, so it was left alone)"
+	fi
+	echo "install.sh: uninstall finished"
+}
+
+if [ "$mode" = uninstall ]; then
+	uninstall
+	exit 0
+fi
+
+have tar || err "tar is required"
+
+version="${version_arg:-${ASAGAO_VERSION:-${HTML2PDF_VERSION:-latest}}}"
 
 case "$(uname -m)" in
 x86_64 | amd64) arch=amd64 ;;
@@ -116,7 +235,6 @@ echo "install.sh: checksum OK"
 mkdir -p "$tmp/extract"
 tar -xzf "$tmp/$archive" -C "$tmp/extract" || err "failed to extract $archive"
 
-dir="${ASAGAO_INSTALL_DIR:-${HTML2PDF_INSTALL_DIR:-$HOME/.local/bin}}"
 mkdir -p "$dir" || err "cannot create $dir"
 
 for bin in asagao; do
