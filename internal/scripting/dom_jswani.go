@@ -876,6 +876,15 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			o.DefineAccessorProperty("src", vm.ToValue(func() string { return n.Attr["src"] }),
 				vm.ToValue(func(v string) { b.setAttrMutating(n, "src", v) }), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		}
+		if n.Tag == "iframe" || n.Tag == "frame" {
+			// HTMLIFrameElement.name reflects the name attribute.
+			// Tag managers (Issue #806) name a hidden iframe through
+			// the property and then aim a form at it (form.target =
+			// iframe.name); form targeting and the in-page frame
+			// lookup both read the attribute.
+			o.DefineAccessorProperty("name", vm.ToValue(func() string { return n.Attr["name"] }),
+				vm.ToValue(func(v string) { b.setAttrMutating(n, "name", v) }), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		}
 		defineFormControlMembers(vm, o, doc, n, b)
 		o.Set("appendChild", func(child jswani.Value) jswani.Value {
 			insertChild(n, unwrap(child), nil)

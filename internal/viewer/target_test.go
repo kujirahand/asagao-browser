@@ -80,6 +80,35 @@ func TestSubmitTargetName(t *testing.T) {
 	}
 }
 
+// Issue #806: a submission whose target names an iframe of the same
+// document (tag-manager beacon forms post into a hidden iframe) must be
+// dropped, never navigated in the top page or opened as a tab. A name
+// with no matching frame keeps the existing behaviour.
+func TestSubmitDispositionInPageFrame(t *testing.T) {
+	doc := parseDoc(t, `<html><body>
+<iframe name="beacon" style="display:none"></iframe>
+</body></html>`)
+	st := &browserState{}
+	st.page.parsed = mustParsed(t, doc)
+	cases := []struct {
+		target string
+		want   submitDisp
+	}{
+		{"beacon", submitSkipFrame},
+		{" beacon ", submitSkipFrame},
+		{"missing", submitNewTab},
+		{"_blank", submitNewTab},
+		{"", submitSameTab},
+		{"_self", submitSameTab},
+		{"_top", submitSameTab},
+	}
+	for _, c := range cases {
+		if got := st.submitDisposition(c.target); got != c.want {
+			t.Errorf("submitDisposition(%q) = %v, want %v", c.target, got, c.want)
+		}
+	}
+}
+
 func mustParsed(t *testing.T, doc *dom.Document) *giobackend.Parsed {
 	t.Helper()
 	return &giobackend.Parsed{Doc: doc}

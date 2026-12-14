@@ -1330,6 +1330,21 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 		t.navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
 		showTab(prev)
 	}
+	// followSubmit carries out a built form submission according to its
+	// target: a name that points at an iframe/frame of this document is
+	// dropped (frame loading is Issue #787 stage 2; the submission must not
+	// reach the top page or a new tab, Issue #806), _blank and other names
+	// open a new tab, anything else navigates the current tab.
+	followSubmit := func(st *browserState, req netload.Request) {
+		switch st.submitDisposition(st.pendingSubmitTarget) {
+		case submitSkipFrame:
+			fmt.Printf("SUBMIT to in-page frame %q skipped\n", st.pendingSubmitTarget)
+		case submitNewTab:
+			openNewTabReq(req)
+		default:
+			st.navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
+		}
+	}
 	closeTab := func(i int) {
 		wasFront := i == tabs.active
 		t := tabs.remove(i)
@@ -1558,30 +1573,14 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 				// same frame; drop the record so it does not fire on a
 				// later frame (Issue #522).
 				st.pendingImplicitSubmit = nil
-				if targetOpensNewTab(st.pendingSubmitTarget) {
-					openNewTabReq(req)
-				} else {
-					st.navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
-				}
+				followSubmit(st, req)
 			} else if req, ok := st.pollLabels(gtx); ok {
 				st.pendingImplicitSubmit = nil
-				if targetOpensNewTab(st.pendingSubmitTarget) {
-					openNewTabReq(req)
-				} else {
-					st.navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
-				}
+				followSubmit(st, req)
 			} else if req, ok := st.pollImplicitSubmit(); ok {
-				if targetOpensNewTab(st.pendingSubmitTarget) {
-					openNewTabReq(req)
-				} else {
-					st.navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
-				}
+				followSubmit(st, req)
 			} else if req, ok := st.pollScriptSubmit(); ok {
-				if targetOpensNewTab(st.pendingSubmitTarget) {
-					openNewTabReq(req)
-				} else {
-					st.navigateReq(req.URL, &req, netload.CacheDefault, "", -1)
-				}
+				followSubmit(st, req)
 			}
 			st.pollSummaries(gtx)
 			st.pollRanges(gtx)
