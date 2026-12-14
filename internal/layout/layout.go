@@ -167,6 +167,7 @@ type layouter struct {
 	// in buildPins.
 	docRoot   *dom.Node
 	posStack  []*posCtx
+	inlineCBs []*inlineCB // collected by extractInline for the run being laid out
 	absRanges [][2]int
 	// boxes records the final border and content boxes of every
 	// block-level box (see boxEntry), for building the Pin metadata
@@ -1345,6 +1346,8 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) (end float
 			l.placeInlineFloats(c, x, y, cw)
 			l.extractInlineAbsolutes(c, x, y)
 		}
+		inlineCBs := l.takeInlineCBs()
+		runX, runY, runStart := x, y, len(l.prims)
 		for _, c := range run {
 			l.collect(c, &segs)
 		}
@@ -1354,6 +1357,7 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) (end float
 			closeQ = ""
 		}
 		y = l.inline(segs, st, x, y, cw)
+		l.flushInlineCBs(inlineCBs, runStart, runX, runY, cw)
 		if !wsOnly {
 			l.lastMB = 0 // inline content breaks margin adjacency
 		}

@@ -718,9 +718,14 @@ func (l *layouter) flexLayout(it *flexItem, x, y, cw float64, heightOverride *fl
 		var segs []seg
 		for _, c := range it.run {
 			l.extractInlineAbsolutes(c, x, y)
+		}
+		inlineCBs := l.takeInlineCBs()
+		runStart := len(l.prims)
+		for _, c := range it.run {
 			l.collect(c, &segs)
 		}
 		h = l.inline(segs, it.st, x+it.extraL, y, it.w) - y
+		l.flushInlineCBs(inlineCBs, runStart, x+it.extraL, y, it.w)
 	} else if it.node.Tag == "iframe" && it.st.Display == "block" {
 		h = l.iframeW(it.node, it.st, x+it.extraL, y, cw, &it.w) - y
 	} else if it.st.Display == "table" {
