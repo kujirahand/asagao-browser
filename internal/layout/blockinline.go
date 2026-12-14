@@ -113,6 +113,16 @@ func inlineBlockContainerBox(n *dom.Node, st *css.Style) bool {
 		(st.ContainerType == "inline-size" || st.ContainerType == "size")
 }
 
+// inlineBlockSizedBox reports whether n is a display: inline-block with
+// an explicit width or height. The inline run cannot express a specified
+// size (it only measures the text), so such a box must take the atomic
+// box path, whose block layout (cssWidth, block height) honors it
+// (Issue #813).
+func inlineBlockSizedBox(n *dom.Node, st *css.Style) bool {
+	return n != nil && st != nil && st.Display == "inline-block" &&
+		(st.Width != nil || st.Height != nil)
+}
+
 // buttonFlows reports whether the <button> n has an in-flow block-level
 // child (a div, a flex or grid container, an inline-flex, a table, ...).
 // Such a button stays a form control, but controlBox sizes it from its

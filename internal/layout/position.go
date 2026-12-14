@@ -473,9 +473,19 @@ func (l *layouter) extractInline(n *dom.Node, x, y float64, cb *inlineCB) {
 	}
 	if (st.Position == "relative" || st.Position == "sticky") &&
 		!inlineBlockAtomic(n, st, l.styles) && !inlineBlockMaskBox(n, st) &&
-		!inlineBlockContainerBox(n, st) && st.Display != "inline-flex" {
+		!inlineBlockContainerBox(n, st) && !inlineBlockSizedBox(n, st) && st.Display != "inline-flex" {
 		cb = &inlineCB{node: n}
 		l.inlineCBs = append(l.inlineCBs, cb)
+	}
+	// A positioned atomic inline-block is laid out as a block container
+	// with its own containing-block context, so its absolutely
+	// positioned descendants are extracted by that layout. Descending
+	// into it here would steal them into the outer run's context and
+	// place them against the wrong block (Issue #813).
+	if (st.Position == "relative" || st.Position == "sticky") &&
+		(inlineBlockAtomic(n, st, l.styles) || inlineBlockMaskBox(n, st) ||
+			inlineBlockContainerBox(n, st) || inlineBlockSizedBox(n, st)) {
+		return
 	}
 	for _, c := range l.styles.LayoutChildren(n) {
 		l.extractInline(c, x, y, cb)
