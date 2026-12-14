@@ -266,7 +266,7 @@ func drawVisiblePages(ops *op.Ops, doc *giobackend.Document, viewport image.Poin
 			minY := float64(-originY) / float64(k)
 			maxY := float64(-originY+viewport.Y) / float64(k)
 			page.DrawPinned(ops, minY, maxY-minY, true)
-			page.Draw(ops, minY, maxY)
+			page.DrawScaled(ops, minY, maxY, float64(k))
 			page.DrawPinned(ops, minY, maxY-minY, false)
 			scale.Pop()
 			offset.Pop()

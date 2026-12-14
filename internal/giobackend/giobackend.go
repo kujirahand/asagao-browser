@@ -82,15 +82,19 @@ type Page struct {
 	// pendingImages は非同期デコード待ちの画像キーから、その画像を含む
 	// 記録済み帯の番号集合への対応です（Issue #495 段階B）。
 	pendingImages map[string]map[int]bool
+	// bandScale は帯境界をスナップした表示倍率 k（device px / pt）、bandPx は
+	// 帯 1 本分のデバイスピクセル数です（Issue #801）。0 は未設定で、
+	// その場合は定数 bandHeight（pt）の帯になります。
+	bandScale float64
+	bandPx    int
 }
 
-// bandHeight は帯の高さ（pt）です。3 の倍数にしてあるのは、表示倍率が
-// PxPerDp × 4/3（pt→px 変換）のため、一般的な PxPerDp（1 / 1.25 / 1.5 /
-// 1.75 / 2 / 2.25 / 2.5 / 3）では帯境界がデバイスピクセルの整数位置に
-// 一致するからです。境界が端数位置になると Gio のクリップが境界ピクセル
-// で部分的なカバレッジになり、帯をまたぐ画像に白っぽい横線が入ります
-// （Issue #461）。なお、最小幅（320dp）未満の極端に狭いウィンドウでは
-// 表示倍率がこの前提と変わるため、線が入る場合があります。
+// bandHeight は目標の帯高さ（pt）です。実際の帯境界は DrawScaled に渡される
+// 表示倍率 k（device px / pt）にスナップされ、帯 1 本は round(bandHeight×k)
+// デバイスピクセルになります。境界が端数のデバイスピクセル位置になると
+// Gio のクリップが境界ピクセルで部分的なカバレッジになり、帯をまたぐ画像に
+// 白っぽい横線が入るためです（Issue #461、#801）。258 は 3 の倍数なので、
+// 倍率が PxPerDp × 4/3 の一般的な場合は従来どおり整数位置になります。
 const bandHeight = 258.0 // pt
 
 type pageBand struct {
@@ -1186,6 +1190,47 @@ func (b *builder) record(p *layout.Page) (*Page, error) {
 // 呼び出し側の直列化を前提にしています）。1 回の Draw の中での帯記録
 // 自体は並列化されます。
 func (p *Page) Draw(ops *op.Ops, minY, maxY float64) {
+	p.draw(ops, minY, maxY)
+}
+
+// DrawScaled は Draw と同じですが、帯境界を表示倍率 k（device px / pt）の
+// デバイスピクセルへスナップします（Issue #801）。k が変わると記録済みの帯は
+// 捨てて作り直します。
+func (p *Page) DrawScaled(ops *op.Ops, minY, maxY float64, k float64) {
+	if p == nil {
+		return
+	}
+	p.setBandScale(k)
+	p.draw(ops, minY, maxY)
+}
+
+// bandHeightPt は実際の帯高さ（pt）です。倍率が設定済みなら帯のデバイス
+// ピクセル数を倍率で割った値、未設定なら bandHeight です。
+func (p *Page) bandHeightPt() float64 {
+	if p.bandScale > 0 && p.bandPx > 0 {
+		return float64(p.bandPx) / p.bandScale
+	}
+	return bandHeight
+}
+
+// setBandScale は帯境界をスナップする表示倍率を設定します。帯番号の意味が
+// 変わるので、変化したときは帯・索引・保留画像を捨てます。
+func (p *Page) setBandScale(k float64) {
+	if math.IsNaN(k) || math.IsInf(k, 0) || k <= 0 {
+		return
+	}
+	px := max(1, int(math.Round(bandHeight*k)))
+	if k == p.bandScale && px == p.bandPx {
+		return
+	}
+	p.bandScale = k
+	p.bandPx = px
+	p.bands = map[int]*pageBand{}
+	p.bandIdx = nil
+	p.pendingImages = nil
+}
+
+func (p *Page) draw(ops *op.Ops, minY, maxY float64) {
 	if p == nil || p.builder == nil || p.Height <= 0 {
 		return
 	}
@@ -1198,9 +1243,10 @@ func (p *Page) Draw(ops *op.Ops, minY, maxY float64) {
 	if maxY <= minY {
 		return
 	}
-	first := int(math.Floor(minY / bandHeight))
-	last := int(math.Ceil(maxY/bandHeight)) - 1
-	maxBand := int(math.Ceil(p.Height/bandHeight)) - 1
+	bh := p.bandHeightPt()
+	first := int(math.Floor(minY / bh))
+	last := int(math.Ceil(maxY/bh)) - 1
+	maxBand := int(math.Ceil(p.Height/bh)) - 1
 	if first < 0 {
 		first = 0
 	}
@@ -1275,8 +1321,7 @@ func (p *Page) notePendingBand(idx int, band *pageBand) {
 }
 
 func (p *Page) recordBand(idx int) *pageBand {
-	bandTop := float64(idx) * bandHeight
-	bandBottom := min(bandTop+bandHeight, p.Height)
+	bandTop, bandBottom := p.bandTopBottom(idx)
 	ops := new(op.Ops)
 	rec := op.Record(ops)
 	// 非同期デコード待ちの画像は、この記録専用の pendingSink に集める
@@ -1284,10 +1329,16 @@ func (p *Page) recordBand(idx int) *pageBand {
 	// ピン留め（DrawPinned）は毎フレーム描き直すので sink を渡さず、
 	// 保留登録は行わない。
 	pending := &pendingSink{}
-	bandClip := clip.Rect{
-		Min: image.Pt(0, int(bandTop)),
-		Max: image.Pt(int(math.Ceil(p.Width)), int(math.Ceil(bandBottom))),
-	}.Push(ops)
+	// 帯境界は pt では端数になり得る（デバイスピクセルへスナップ済み）ので、
+	// int へ丸めず float のパスでクリップする（Issue #801）。
+	var bandPath clip.Path
+	bandPath.Begin(ops)
+	bandPath.MoveTo(fpt(0, bandTop))
+	bandPath.LineTo(fpt(p.Width, bandTop))
+	bandPath.LineTo(fpt(p.Width, bandBottom))
+	bandPath.LineTo(fpt(0, bandBottom))
+	bandPath.Close()
+	bandClip := clip.Outline{Path: bandPath.End()}.Op().Push(ops)
 	// 帯のページ背景（文書の canvas 色）
 	p.builder.fillRect(ops, 0, bandTop, p.Width, bandBottom-bandTop, p.builder.canvas)
 	// ピン留めアイテムは DrawPinned が描くので索引に入らない。

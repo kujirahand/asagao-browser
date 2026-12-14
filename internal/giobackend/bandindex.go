@@ -43,8 +43,9 @@ type bandIndex struct {
 }
 
 func (p *Page) bandTopBottom(idx int) (top, bottom float64) {
-	top = float64(idx) * bandHeight
-	return top, min(top+bandHeight, p.Height)
+	bh := p.bandHeightPt()
+	top = float64(idx) * bh
+	return top, min(top+bh, p.Height)
 }
 
 // bandRangeOf は区間 [lo, hi] が判定を通る帯の範囲を返す。通る帯が無ければ
@@ -58,8 +59,9 @@ func (p *Page) bandRangeOf(lo, hi float64, maxBand int) (int, int) {
 		top, bottom := p.bandTopBottom(b)
 		return lo <= bottom && hi >= top
 	}
-	first := clampBand(math.Floor(lo/bandHeight)-1, maxBand)
-	last := clampBand(math.Floor(hi/bandHeight)+1, maxBand)
+	bh := p.bandHeightPt()
+	first := clampBand(math.Floor(lo/bh)-1, maxBand)
+	last := clampBand(math.Floor(hi/bh)+1, maxBand)
 	for first <= last && !passes(first) {
 		first++
 	}
@@ -88,7 +90,7 @@ func (p *Page) getBandIndex() *bandIndex {
 }
 
 func (p *Page) buildBandIndex() *bandIndex {
-	maxBand := int(math.Ceil(p.Height/bandHeight)) - 1
+	maxBand := int(math.Ceil(p.Height/p.bandHeightPt())) - 1
 	nBands := max(maxBand+1, 0)
 	bi := &bandIndex{
 		entries:   make([]bandEntry, len(p.items)),
