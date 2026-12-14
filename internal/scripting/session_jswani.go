@@ -256,9 +256,13 @@ type jswaniSession struct {
 	modules *moduleLoader
 
 	// frames holds the iframe states by element, frameRoots by the root of
-	// the frame's own document tree (frames_jswani.go). Loop-owned.
+	// the frame's own document tree (frames_jswani.go). Written on
+	// the loop; framesMu also lets the host read them (frameSession)
+	// without a loop round trip, which could deadlock when the call
+	// comes from another session's loop during a layout.
 	frames     map[*dom.Node]*frameState
 	frameRoots map[*dom.Node]*frameState
+	framesMu   sync.Mutex
 
 	// subSessions are the sessions created for the frame documents
 	// this session loaded (Issue #817). Each runs its own realm over
@@ -268,6 +272,10 @@ type jswaniSession struct {
 	// and read from the host's goroutine.
 	subSessions []*jswaniSession
 	subsMu      sync.Mutex
+	// park state (Issue #819): parkMu guards parkDepth and parkH.
+	parkMu    sync.Mutex
+	parkDepth int
+	parkH     *parkHandle
 	// frameDepth is this session's frame nesting level (0 for a
 	// top-level document); it bounds sub-session creation.
 	frameDepth int
@@ -1366,6 +1374,20 @@ func (s *jswaniSession) submit(f func()) bool {
 		f()
 		return true
 	}
+	// A parked session (see park) runs host work through its park job,
+	// which is already waiting on the loop goroutine. If the park
+	// ended while the work was being handed over, fall through to
+	// the ordinary submit rather than dropping the work.
+	if h := s.parkHandle(); h != nil && h.run(f) {
+		return true
+	}
+	return s.submitRaw(f)
+}
+
+// submitRaw is submit without the park routing: the park job itself
+// is submitted this way, since the park it creates does not exist
+// until the job runs.
+func (s *jswaniSession) submitRaw(f func()) bool {
 	fin := make(chan struct{})
 	select {
 	case s.jobs <- func() { defer close(fin); f() }:
@@ -1374,6 +1396,126 @@ func (s *jswaniSession) submit(f func()) bool {
 	}
 	<-fin
 	return true
+}
+
+// parkHandle is one active park of a session (Issue #819): while a
+// session is parked, its loop goroutine sits in the park job and runs
+// only the functions handed to run, so a host goroutine can read the
+// session's document tree (a viewer layout and rebuild inside the
+// parent session's Sync) without racing the frame's own script jobs.
+type parkHandle struct {
+	req     chan func()
+	release chan struct{}
+	dead    chan struct{}
+	started chan struct{}
+}
+
+// run executes f on the parked session's loop goroutine and waits for
+// it. It reports false when the park has already ended.
+func (h *parkHandle) run(f func()) bool {
+	done := make(chan struct{})
+	select {
+	case h.req <- func() { defer close(done); f() }:
+		<-done
+		return true
+	case <-h.dead:
+		return false
+	}
+}
+
+func (s *jswaniSession) parkHandle() *parkHandle {
+	s.parkMu.Lock()
+	defer s.parkMu.Unlock()
+	return s.parkH
+}
+
+// parkSelf freezes this session's loop in a park job (refcounted: an
+// outer park keeps inner parks in place). It waits until the park job
+// is running, so on return no script job of this session can run
+// until the matching unparkSelf.
+func (s *jswaniSession) parkSelf() {
+	s.parkMu.Lock()
+	if s.parkDepth > 0 {
+		// A park is being established (or is running): wait until
+		// it has actually started so callers can rely on the
+		// session being frozen once parkSelf returns.
+		s.parkDepth++
+		h := s.parkH
+		s.parkMu.Unlock()
+		select {
+		case <-h.started:
+		case <-s.done:
+		}
+		return
+	}
+	s.parkDepth = 1
+	h := &parkHandle{req: make(chan func()), release: make(chan struct{}), dead: make(chan struct{}), started: make(chan struct{})}
+	s.parkH = h
+	s.parkMu.Unlock()
+	go func() {
+		ran := s.submitRaw(func() {
+			close(h.started)
+			defer close(h.dead)
+			for {
+				select {
+				case fn := <-h.req:
+					fn()
+				case <-h.release:
+					return
+				case <-s.quit:
+					return
+				}
+			}
+		})
+		if !ran {
+			// The session closed before the park job could run:
+			// release any run waiter instead of hanging it.
+			close(h.dead)
+		}
+	}()
+	select {
+	case <-h.started:
+	case <-s.done:
+	}
+}
+
+// unparkSelf releases one level of parkSelf.
+func (s *jswaniSession) unparkSelf() {
+	s.parkMu.Lock()
+	if s.parkDepth > 1 {
+		s.parkDepth--
+		s.parkMu.Unlock()
+		return
+	}
+	s.parkDepth = 0
+	h := s.parkH
+	s.parkH = nil
+	s.parkMu.Unlock()
+	if h == nil {
+		return
+	}
+	close(h.release)
+	<-h.dead
+}
+
+// parkDescendants parks every sub-session, deepest first, so the
+// whole frame tree of sessions is frozen. It returns the sessions
+// it parked so the caller releases exactly the same set.
+func (s *jswaniSession) parkDescendants() []*jswaniSession {
+	var parked []*jswaniSession
+	for _, sub := range s.subs() {
+		parked = append(parked, sub.parkDescendants()...)
+		sub.parkSelf()
+		parked = append(parked, sub)
+	}
+	return parked
+}
+
+// unparkDescendants releases the sessions parkDescendants parked.
+func unparkDescendants(parked []*jswaniSession) {
+	for _, sub := range parked {
+		sub.unparkSelf()
+	}
 }
 
 // setReferrer records the referring document's URL for
@@ -1490,7 +1632,31 @@ func (s *jswaniSession) setGeometry(f func(*dom.Node) Geometry) {
 	})
 }
 
-func (s *jswaniSession) sync(fn func()) { s.submit(fn) }
+// document returns the session's parsed document.
+func (s *jswaniSession) document() *dom.Document { return s.doc }
+
+// sync runs fn on the loop like submit, but first parks every
+// sub-session for the duration (Issue #819): hosts use Sync to lay
+// out and read the whole document tree, frame trees included, and
+// the park is what makes reading a frame's tree from this session's
+// loop safe. When this session is itself parked, submit routes fn
+// through the park job instead, and the descendants are already
+// parked by the outer Sync.
+func (s *jswaniSession) sync(fn func()) {
+	// On the loop goroutine itself (which includes a park job
+	// executing a request) there is nothing to hand off to.
+	if id := s.loopID.Load(); id != 0 && id == goid() {
+		fn()
+		return
+	}
+	if h := s.parkHandle(); h != nil && h.run(fn) {
+		return
+	}
+	if parked := s.parkDescendants(); len(parked) > 0 {
+		defer unparkDescendants(parked)
+	}
+	s.submit(fn)
+}
 
 func (s *jswaniSession) jobsDone() int64 {
 	n := s.jobsDoneN.Load()
@@ -1753,24 +1919,35 @@ func (s *jswaniSession) maybeFireLoad() {
 }
 
 func (s *jswaniSession) dispatchClick(n *dom.Node) (ran, prevented bool) {
+	// Routing to a frame's session happens in dispatchMouse, which
+	// this delegates to (Issue #819).
 	// A host click is a MouseEvent with detail 1 (Issue #286); the
 	// coordinates stay 0 unless the host uses DispatchMouse.
 	return s.dispatchMouse("click", n, MouseData{Detail: 1})
 }
 
 func (s *jswaniSession) dispatchSubmit(n *dom.Node) bool {
+	if sub := s.route(n); sub != nil {
+		return sub.dispatchSubmit(n)
+	}
 	prevented := false
 	s.dispatch("submit", n, new(bool), &prevented)
 	return prevented
 }
 
 func (s *jswaniSession) dispatchEvent(typ string, n *dom.Node) (ran, prevented bool) {
+	if sub := s.route(n); sub != nil {
+		return sub.dispatchEvent(typ, n)
+	}
 	s.dispatch(typ, n, &ran, &prevented)
 	return ran, prevented
 }
 
 // requestCloseDialog implements Session.RequestCloseDialog.
 func (s *jswaniSession) requestCloseDialog(n *dom.Node) bool {
+	if sub := s.route(n); sub != nil {
+		return sub.requestCloseDialog(n)
+	}
 	return s.requestCloseDialogHost(n)
 }
 
@@ -1778,6 +1955,10 @@ func (s *jswaniSession) requestCloseDialog(n *dom.Node) bool {
 // open state the host changed outside of script (a summary click).
 func (s *jswaniSession) dispatchToggle(n *dom.Node, wasOpen bool) {
 	if n == nil {
+		return
+	}
+	if sub := s.route(n); sub != nil {
+		sub.dispatchToggle(n, wasOpen)
 		return
 	}
 	s.submit(func() { s.queueToggle(n, wasOpen) })
@@ -1898,6 +2079,12 @@ func (s *jswaniSession) setOnJobDone(f func()) {
 	s.cbMu.Lock()
 	s.onJobDone = f
 	s.cbMu.Unlock()
+	// Frame sessions inherit the host callback (Issue #819): a
+	// frame's timers and fetch completions must wake the host the
+	// same way the top document's jobs do.
+	for _, sub := range s.subs() {
+		sub.setOnJobDone(f)
+	}
 }
 
 type pendingNavigation struct {

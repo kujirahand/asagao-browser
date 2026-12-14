@@ -47,6 +47,10 @@ type prim struct {
 	level      int
 	id         string
 	node       *dom.Node // the form control of a pControl, or of the pText that labels it
+	// anchor, for a pControl merged from a frame's page, is the
+	// iframe element in this document: it gives the control its
+	// document-order position (see addHidden).
+	anchor *dom.Node
 	// clip, when set, clips this primitive to a rectangle in flow
 	// coordinates: the padding box of an ancestor with a non-visible
 	// overflow (Issue #384).
@@ -1269,9 +1273,10 @@ func (l *layouter) iframeW(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	// Layout has no error path through block and flow, so the first frame
 	// error is kept for Layout to return; later frames are skipped.
 	var fp *Page
+	var live bool
 	if contentW > 0 && contentH > 0 && l.err == nil {
 		var err error
-		if fp, err = l.iframePage(n, contentW, contentH); err != nil {
+		if fp, live, err = l.iframePage(n, contentW, contentH); err != nil {
 			l.err = err
 		}
 	}
@@ -1287,6 +1292,22 @@ func (l *layouter) iframeW(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 		for _, t := range targets {
 			if t.ID != "" {
 				l.emit(prim{kind: pTarget, id: t.ID, x: t.X, y: t.Y, w: t.Y, level: t.Level, text: t.Title})
+			}
+		}
+		// A live frame document's own form controls become controls
+		// of this page, so a host can focus and edit them like any
+		// other control; their nodes stay the frame tree's, and the
+		// host routes input by node. Only a live page qualifies
+		// (a static page's nodes are discarded with the layout),
+		// and only the kinds a host drives through the session:
+		// state-driven kinds (checkbox, radio, select, range) are
+		// left static, as are hidden inputs, which carry no box.
+		if live {
+			for _, c := range fp.Controls {
+				if !frameControlImportable(c.Kind) {
+					continue
+				}
+				l.emit(prim{kind: pControl, node: c.Node, text: c.Kind, x: ox + c.X, y: oy + c.Y, w: c.W, h: c.H, fs: c.FontSize, base: c.Baseline, color: c.TextColor, anchor: n})
 			}
 		}
 	}
@@ -1427,4 +1448,20 @@ func (l *layouter) flow(n *dom.Node, st *css.Style, x, y, cw float64) (end float
 	}
 	flush(true)
 	return y, l.lastMB
+}
+
+// frameControlImportable reports whether a live frame's control of
+// this kind may join the containing page: text entry, textareas and
+// buttons, which a host operates through the owning session.
+// Checkbox, radio, select and range controls are driven by the
+// host's own form state for the top document, so a frame's stay
+// static.
+func frameControlImportable(kind string) bool {
+	switch kind {
+	case "textarea", "button", "submit", "reset", "image",
+		"text", "password", "search", "email", "url", "tel", "number",
+		"date", "time", "datetime-local", "month", "week":
+		return true
+	}
+	return false
 }

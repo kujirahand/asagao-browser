@@ -915,16 +915,48 @@ func LoadHTML(path string) (*Document, error) {
 }
 
 // Layout は p のシート解決・スタイル計算・レイアウトを行い、描画用に記録します。
+// framePage is the layout hook supplying an <iframe>'s live
+// document (Issue #819): when the frame element has a running
+// sub-session, the sub-session's document tree is laid out on the
+// sub-session's own loop — inside the caller's Sync the sub-session
+// is parked, so the layout runs through the park job — and layout
+// draws the live tree (with its live form controls) instead of the
+// srcdoc snapshot. Without a sub-session it returns nil and layout
+// falls back to the static sources.
+func (p *Parsed) framePage() layout.FramePageFunc {
+	if p.Session == nil {
+		return nil
+	}
+	return func(el *dom.Node, fonts *text.FontSet, opt layout.Options, w, h float64) (*layout.Page, error) {
+		sub := p.Session.FrameSession(el)
+		if sub == nil {
+			return nil, nil
+		}
+		doc := sub.Document()
+		if doc == nil {
+			return nil, nil
+		}
+		scale := opt.Scale
+		if scale <= 0 {
+			scale = 1
+		}
+		var fp *layout.Page
+		var err error
+		sub.Sync(func() {
+			fp, err = layout.LayoutFrameTree(doc, p.BaseDir, fonts, opt, scale, w, h)
+		})
+		return fp, err
+	}
+}
+
 func (r *Renderer) Layout(p *Parsed) (*Document, error) {
 	fonts, err := r.fontSet()
 	if err != nil {
 		return nil, err
 	}
-	if p.Session != nil {
-		// Draw remote frame documents as their scripts left them,
-		// including changes after their initial run (Issue #817).
-		p.Session.RepublishFrames()
-	}
+	// Remote frame documents are drawn from their live trees
+	// through the frame hook (see framePage); the srcdoc snapshot
+	// remains only for layouts that run without one (Issue #819).
 	doc, baseDir := p.Doc, p.BaseDir
 	if rec := loadprofile.Active(); rec != nil {
 		// Node count of the final document (Issue #658); the walk runs
@@ -942,7 +974,7 @@ func (r *Renderer) Layout(p *Parsed) (*Document, error) {
 		}
 		rec.AddCount("dom.nodes", n)
 	}
-	pages, styles, err := layoutPageWithBoxes(doc, baseDir, fonts, true, p.Viewport(), nil)
+	pages, styles, err := layoutPageWithBoxes(doc, baseDir, fonts, true, p.Viewport(), nil, p.framePage())
 	if err != nil {
 		return nil, err
 	}
@@ -1032,7 +1064,7 @@ func (r *Renderer) LayoutRecordingBoxes(p *Parsed) (*Document, error) {
 		return nil, err
 	}
 	boxes := make(map[*dom.Node]layout.BoxGeometry)
-	if _, _, err := layoutPageWithBoxes(p.Doc, p.BaseDir, fonts, true, p.Viewport(), boxes); err != nil {
+	if _, _, err := layoutPageWithBoxes(p.Doc, p.BaseDir, fonts, true, p.Viewport(), boxes, p.framePage()); err != nil {
 		return nil, err
 	}
 	out.boxes = boxes
@@ -2230,19 +2262,19 @@ func ComputeStyles(p *Parsed) (*css.Computed, error) {
 }
 
 func layoutPage(doc *dom.Document, baseDir string, fonts *text.FontSet, continuous bool) ([]*layout.Page, *css.Computed, error) {
-	return layoutPageWithBoxes(doc, baseDir, fonts, continuous, Viewport{}, nil)
+	return layoutPageWithBoxes(doc, baseDir, fonts, continuous, Viewport{}, nil, nil)
 }
 
 // layoutPageWithBoxes lays doc out for vp (the zero Viewport: A4).
-func layoutPageWithBoxes(doc *dom.Document, baseDir string, fonts *text.FontSet, continuous bool, vp Viewport, boxes map[*dom.Node]layout.BoxGeometry) ([]*layout.Page, *css.Computed, error) {
-	return layoutPageBanded(doc, baseDir, fonts, continuous, vp, boxes, 0)
+func layoutPageWithBoxes(doc *dom.Document, baseDir string, fonts *text.FontSet, continuous bool, vp Viewport, boxes map[*dom.Node]layout.BoxGeometry, framePage layout.FramePageFunc) ([]*layout.Page, *css.Computed, error) {
+	return layoutPageBanded(doc, baseDir, fonts, continuous, vp, boxes, 0, framePage)
 }
 
 // layoutPageBanded is layoutPageWithBoxes with a continuous band
 // height (maxHeight points, zero for a single page): the layout is
 // split into bands so a raster backend can hold each band's bitmap
 // (Issue #356).
-func layoutPageBanded(doc *dom.Document, baseDir string, fonts *text.FontSet, continuous bool, vp Viewport, boxes map[*dom.Node]layout.BoxGeometry, maxHeight float64) ([]*layout.Page, *css.Computed, error) {
+func layoutPageBanded(doc *dom.Document, baseDir string, fonts *text.FontSet, continuous bool, vp Viewport, boxes map[*dom.Node]layout.BoxGeometry, maxHeight float64, framePage layout.FramePageFunc) ([]*layout.Page, *css.Computed, error) {
 	if vp.Width <= 0 && continuous {
 		// Issue #756: with no caller viewport, a continuous layout honours
 		// <meta name="viewport" content="width=N">. Print layouts stay A4.
@@ -2280,6 +2312,7 @@ func layoutPageBanded(doc *dom.Document, baseDir string, fonts *text.FontSet, co
 	}
 	lay := layout.Options{
 		DynamicMask:   doc.DynamicMask,
+		FramePage:     framePage,
 		Boxes:         boxes,
 		Warn:          wc,
 		PageWidth:     pw, // A4, or the browser viewport

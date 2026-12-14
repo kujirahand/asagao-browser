@@ -98,6 +98,15 @@ func (st *browserState) trySubmit(btn *dom.Node, pos image.Point) (netload.Reque
 			fmt.Printf("SUBMIT PREVENTED BY JS (click) name=%q\n", btn.Attr["name"])
 			return netload.Request{}, false
 		}
+		if sess.InFrame(btn) {
+			// A submit button inside a frame: the click was
+			// delivered to the frame's session above, but building
+			// the submission against the top document could pick
+			// up an unrelated form here (a form= attribute naming
+			// a top-document form). Frame form submission is not
+			// supported yet (Issue #819).
+			return netload.Request{}, false
+		}
 		if f := form.Owner(st.page.doc.DOM, btn); f != nil && sess.DispatchSubmit(f) {
 			fmt.Printf("SUBMIT PREVENTED BY JS name=%q\n", btn.Attr["name"])
 			return netload.Request{}, false

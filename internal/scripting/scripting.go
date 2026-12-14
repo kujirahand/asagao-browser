@@ -97,6 +97,9 @@ type sessionImpl interface {
 	setClipboard(func(ClipboardRequest) bool)
 	sync(fn func())
 	republishFrames()
+	document() *dom.Document
+	inFrame(n *dom.Node) bool
+	frameSession(el *dom.Node) sessionImpl
 	jobsDone() int64
 	dirtyJobs() int64
 	mutatingJobs() int64
@@ -513,6 +516,26 @@ func (s *Session) Sync(fn func()) { s.impl.sync(fn) }
 // documents this session ran (Issue #817): later frame jobs may have
 // changed those documents since their initial run.
 func (s *Session) RepublishFrames() { s.impl.republishFrames() }
+
+// Document returns the session's parsed document.
+func (s *Session) Document() *dom.Document { return s.impl.document() }
+
+// InFrame reports whether n belongs to the tree of a frame document
+// this session runs (Issue #819). Hosts use it to keep a frame's own
+// form submissions and navigations from being applied to the top
+// page.
+func (s *Session) InFrame(n *dom.Node) bool { return s.impl.inFrame(n) }
+
+// FrameSession returns the sub-session running the document of the
+// frame element el (Issue #817/#819), or nil when the frame has no
+// live session (a srcdoc or local frame, or scripts are disabled).
+func (s *Session) FrameSession(el *dom.Node) *Session {
+	sub := s.impl.frameSession(el)
+	if sub == nil {
+		return nil
+	}
+	return &Session{impl: sub}
+}
 
 // JobsDone returns how many jobs have finished. It only ever increases,
 // so the host can notice jobs it has not yet reacted to (for example a

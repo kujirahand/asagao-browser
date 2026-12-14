@@ -463,3 +463,158 @@ func TestMissingFrameDocumentIsEmpty(t *testing.T) {
 		t.Fatalf("layoutFrame = %v, %v; want nil, nil", p, err)
 	}
 }
+
+// A host FramePage hook supplies the frame's page: it wins over the
+// srcdoc, and the frame page's form controls are re-emitted as
+// controls of the outer page, offset into page coordinates.
+func TestLayoutFramePageHookAndControls(t *testing.T) {
+	fonts, err := text.LoadFontSet(nil, "", "", "", "")
+	if err != nil {
+		t.Skipf("no system font available: %v", err)
+	}
+	doc, err := dom.Parse(strings.NewReader(
+		`<html><body><iframe srcdoc="<p>snapshot</p>" width="200" height="160"></iframe></body></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheets, err := css.ResolveSheets(doc, ".", ".", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts0 := make([]string, len(sheets))
+	for i, sh := range sheets {
+		texts0[i] = sh.Text
+	}
+	styles := css.ComputeStyles(doc, texts0)
+	called := false
+	opt := Options{
+		PageWidth: 400, PageHeight: 400, BaseDir: ".", RootDir: ".",
+		FramePage: func(el *dom.Node, fonts *text.FontSet, opt Options, w, h float64) (*Page, error) {
+			called = true
+			fdoc, err := dom.Parse(strings.NewReader(
+				`<html><body><p>livetext</p><textarea rows="2" cols="10">livevalue</textarea></body></html>`))
+			if err != nil {
+				return nil, err
+			}
+			return LayoutFrameTree(fdoc, ".", fonts, opt, 1, w, h)
+		},
+	}
+	pages, err := Layout(doc, styles, fonts, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !called {
+		t.Fatal("FramePage hook was not consulted")
+	}
+	var texts []string
+	for _, it := range pages[0].Items {
+		if ti, ok := it.(TextItem); ok {
+			texts = append(texts, ti.Text)
+		}
+	}
+	joined := strings.Join(texts, " ")
+	if !strings.Contains(joined, "livetext") {
+		t.Errorf("live frame text missing: %q", joined)
+	}
+	if strings.Contains(joined, "snapshot") {
+		t.Errorf("srcdoc snapshot drawn despite the hook: %q", joined)
+	}
+	found := false
+	for _, c := range pages[0].Controls {
+		if c.Kind == "textarea" {
+			found = true
+			if c.X <= 0 && c.Y <= 0 {
+				t.Errorf("frame control not offset into page coordinates: %+v", c)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("frame textarea control missing from outer page: %+v", pages[0].Controls)
+	}
+}
+
+// A static frame (srcdoc, no live hook) must not lend its controls
+// to the containing page: their nodes belong to a parse the next
+// layout discards (Issue #819).
+func TestLayoutStaticFrameControlsNotImported(t *testing.T) {
+	fonts, err := text.LoadFontSet(nil, "", "", "", "")
+	if err != nil {
+		t.Skipf("no system font available: %v", err)
+	}
+	doc, err := dom.Parse(strings.NewReader(
+		`<html><body><iframe srcdoc="<html><body><textarea rows='2' cols='10'>x</textarea><button>go</button></body></html>" width="200" height="160"></iframe></body></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheets, err := css.ResolveSheets(doc, ".", ".", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts0 := make([]string, len(sheets))
+	for i, sh := range sheets {
+		texts0[i] = sh.Text
+	}
+	styles := css.ComputeStyles(doc, texts0)
+	pages, err := Layout(doc, styles, fonts, Options{PageWidth: 400, PageHeight: 400, BaseDir: ".", RootDir: "."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range pages[0].Controls {
+		t.Errorf("static frame control imported: kind=%q", c.Kind)
+	}
+}
+
+// A live frame's controls join the containing page at the iframe's
+// document position, and only in the kinds a host can drive through
+// the session (a checkbox stays static) (Issue #819).
+func TestLayoutLiveFrameControlOrderAndKinds(t *testing.T) {
+	fonts, err := text.LoadFontSet(nil, "", "", "", "")
+	if err != nil {
+		t.Skipf("no system font available: %v", err)
+	}
+	doc, err := dom.Parse(strings.NewReader(
+		`<html><body><input type="text" id="before"><iframe srcdoc="<p>snap</p>" width="200" height="160"></iframe><input type="text" id="after"></body></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheets, err := css.ResolveSheets(doc, ".", ".", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts0 := make([]string, len(sheets))
+	for i, sh := range sheets {
+		texts0[i] = sh.Text
+	}
+	styles := css.ComputeStyles(doc, texts0)
+	opt := Options{
+		PageWidth: 400, PageHeight: 400, BaseDir: ".", RootDir: ".",
+		FramePage: func(el *dom.Node, fonts *text.FontSet, opt Options, w, h float64) (*Page, error) {
+			fdoc, err := dom.Parse(strings.NewReader(
+				`<html><body><textarea rows="2" cols="10">v</textarea><input type="checkbox"></body></html>`))
+			if err != nil {
+				return nil, err
+			}
+			return LayoutFrameTree(fdoc, ".", fonts, opt, 1, w, h)
+		},
+	}
+	pages, err := Layout(doc, styles, fonts, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	for _, c := range pages[0].Controls {
+		kinds = append(kinds, c.Kind)
+	}
+	// Document order: the top text input, the frame's textarea at
+	// the iframe's position, then the second top input. The frame's
+	// checkbox is not imported.
+	want := []string{"text", "textarea", "text"}
+	if len(kinds) != len(want) {
+		t.Fatalf("controls = %v, want %v", kinds, want)
+	}
+	for i := range want {
+		if kinds[i] != want[i] {
+			t.Fatalf("controls = %v, want %v", kinds, want)
+		}
+	}
+}
