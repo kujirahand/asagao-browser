@@ -200,7 +200,11 @@ func TestInFlowButtonIgnoresAbsoluteSvg(t *testing.T) {
 // in-flow/absolute divergence predates this change.)
 func TestAbsoluteButtonPaddingBorderHeight(t *testing.T) {
 	style := `padding:12px;border:4px solid #888`
-	kid := `<span style="display:inline-block;width:12px;height:12px"></span>`
+	// The kid is an unsized inline-block: genuinely empty content, so
+	// the floor alone decides. A *sized* inline-block is real content
+	// since Issue #813 and sizes the box like other content (see
+	// TestAbsoluteButtonSizedKidGrowsBox).
+	kid := `<span style="display:inline-block"></span>`
 	abs := controlByKind(t, run(t, `<body style="margin:0"><div style="position:relative"><button style="position:absolute;left:10px;top:10px;`+style+`">`+kid+`</button></div>`), "button")
 	flow := controlByKind(t, run(t, `<body style="margin:0"><button style="`+style+`">`+kid+`</button>`), "button")
 	// Before the fix the floor alone gave flow.H+vExtra (47.4 here);
@@ -209,6 +213,27 @@ func TestAbsoluteButtonPaddingBorderHeight(t *testing.T) {
 	// the intrinsic height.
 	if abs.H < flow.H-0.5 || abs.H > flow.H+1 {
 		t.Errorf("absolute H = %g, in-flow H = %g", abs.H, flow.H)
+	}
+}
+
+// Since Issue #813 a sized inline-block child is real content with a
+// real height, so a positioned button containing one grows past the
+// intrinsic floor to fit it, as it does for other content: the height
+// is the content line plus the button's own padding and border. (The
+// in-flow control keeps its fixed label height; that divergence is the
+// pre-existing one noted in TestAbsoluteButtonPaddingBorderHeight.)
+func TestAbsoluteButtonSizedKidGrowsBox(t *testing.T) {
+	style := `padding:12px;border:4px solid #888`
+	kid := `<span style="display:inline-block;width:12px;height:12px"></span>`
+	abs := controlByKind(t, run(t, `<body style="margin:0"><div style="position:relative"><button style="position:absolute;left:10px;top:10px;`+style+`">`+kid+`</button></div>`), "button")
+	flow := controlByKind(t, run(t, `<body style="margin:0"><button style="`+style+`">`+kid+`</button>`), "button")
+	// Content line (font height 17.376) + vertical padding and border
+	// (24) = 41.376, clearly past the in-flow floor.
+	if abs.H < 40 || abs.H > 43 {
+		t.Errorf("absolute H = %g, want about 41.38 (content line + padding + border)", abs.H)
+	}
+	if abs.H <= flow.H+10 {
+		t.Errorf("absolute H = %g, in-flow H = %g: sized kid did not grow the box", abs.H, flow.H)
 	}
 }
 
