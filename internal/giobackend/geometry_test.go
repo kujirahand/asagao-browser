@@ -66,6 +66,42 @@ document.title = [before.width, before.height, client, after.width, box.clientWi
 	}
 }
 
+func TestScriptMeasuresHiddenAbsoluteContent(t *testing.T) {
+	// Issue #803: a pulldown menu measures the content of its
+	// position:absolute + visibility:hidden wrapper through
+	// offsetHeight to learn how tall to open. The wrapper must be
+	// laid out (but not painted) while hidden, like in-flow hidden
+	// boxes; display:none content must still measure zero.
+	path := filepath.Join(t.TempDir(), "geometry-hidden.html")
+	if err := os.WriteFile(path, []byte(`<!doctype html>
+<body style="margin:0">
+<div id="abs" style="position:absolute;top:50px;left:0;width:200px;height:0;overflow:hidden;visibility:hidden">
+  <div id="abs-in"><div style="height:40px">x</div><div style="height:40px">y</div><div style="height:40px">z</div></div>
+</div>
+<div id="flow" style="visibility:hidden"><div id="flow-in"><div style="height:40px">x</div></div></div>
+<div id="none" style="display:none"><div id="none-in" style="height:40px"></div></div>
+<script>
+const absIn = document.getElementById("abs-in");
+const before = absIn.offsetHeight;
+document.getElementById("abs").style.visibility = "visible";
+const after = absIn.offsetHeight;
+document.title = [before, after,
+  document.getElementById("flow-in").offsetHeight,
+  document.getElementById("none-in").offsetHeight].join(",");
+</script>`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := ParseFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Session.Close()
+	got, _, err := p.Session.Eval("document.title", "geometry test")
+	if err != nil || got != "120,120,40,0" {
+		t.Fatalf("measurements = %q, %v", got, err)
+	}
+}
+
 func TestGeometryCacheReusedAcrossUnchangedJobs(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "geometry-cache.html")
 	if err := os.WriteFile(path, []byte(`<!doctype html>

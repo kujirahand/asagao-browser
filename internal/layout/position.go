@@ -314,8 +314,12 @@ func (l *layouter) popPosCtx() {
 // deferAbsolute registers an out-of-flow element with its containing
 // block: the root context for position:fixed, the nearest positioned
 // ancestor otherwise. The element is laid out when that block closes.
+// A visibility:hidden element is still laid out: it paints nothing
+// (dropInvisible removes its primitives), but scripts read the box
+// through offsetHeight / getBoundingClientRect — e.g. a pulldown menu
+// that opens to the height of its hidden content (Issue #803).
 func (l *layouter) deferAbsolute(n *dom.Node, st *css.Style, staticX, staticY float64, fixed bool) {
-	if st.EmptyClip || st.EmptyClipPath || invisibleSubtree(n, st, l.styles) {
+	if st.EmptyClip || st.EmptyClipPath {
 		return
 	}
 	ctx := l.rootPosCtx()
