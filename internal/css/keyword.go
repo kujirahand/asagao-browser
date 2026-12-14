@@ -22,7 +22,8 @@ var allLonghands = func() []string {
 	out := []string{
 		"content", "display", "clip", "clip-path", "visibility", "opacity", "overflow-x", "overflow-y", "float", "clear", "container-type", "container-name", "contain", "contain-intrinsic-width", "contain-intrinsic-height", "font-size", "font-weight", "font-style", "font-family",
 		"color", "background-color", "background-image", "background-repeat",
-		"background-position", "background-size", "background-clip", "background-origin", "object-fit", "object-position", "mask-image", "mask-repeat",
+		"background-position", "background-size", "background-clip", "background-origin", "object-fit", "object-position",
+		"fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "fill-opacity", "stroke-opacity", "mask-image", "mask-repeat",
 		"mask-position", "mask-size", "text-align", "text-decoration",
 		"line-height", "width", "min-width", "max-width", "box-sizing", "height", "min-height", "max-height", "flex-direction", "flex-wrap",
 		"justify-content", "align-items", "align-self", "flex-grow", "flex-shrink",

@@ -899,6 +899,12 @@ func (s *Style) resolveCurrentColor(inherited Color) {
 		s.Color = inherited
 	}
 	cur := s.Color
+	for _, p := range []*SVGPaint{s.Fill, s.Stroke} {
+		if p != nil && p.Color != nil && p.Color.IsCurrentColor() {
+			c := cur
+			p.Color = &c
+		}
+	}
 	if s.BackgroundColor != nil && s.BackgroundColor.IsCurrentColor() {
 		c := cur
 		s.BackgroundColor = &c
