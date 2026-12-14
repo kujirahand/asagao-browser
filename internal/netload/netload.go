@@ -33,6 +33,7 @@ import (
 
 	"github.com/kujirahand/asagao-browser/internal/download"
 	"github.com/kujirahand/asagao-browser/internal/loadprofile"
+	"github.com/kujirahand/asagao-browser/internal/privnet"
 	"github.com/kujirahand/asagao-browser/internal/proxycfg"
 	"github.com/kujirahand/asagao-browser/internal/reqguard"
 	"github.com/kujirahand/asagao-browser/internal/scripting"
@@ -48,6 +49,18 @@ const (
 	maxResBytes    = 32 << 20
 	maxResources   = 1000
 	maxStylesheets = 64
+
+	// maxFrameDepth is how deep remote frame documents nest. It matches
+	// layout's maxFrameDepth; layout cannot be imported from here
+	// (import cycle), so keep the two in step.
+	maxFrameDepth = 8
+	// maxFrames caps the frame documents fetched per document; frames
+	// past the cap keep their absolute src, an empty frame.
+	maxFrames = 16
+	// maxFrameDocuments caps the frame documents fetched by one whole
+	// load, across every nesting level, so a page cannot fan the loader
+	// out into an unbounded tree of distinct frame URLs.
+	maxFrameDocuments = 16
 )
 
 // DownloadedFile describes a response that Load saved to disk.
@@ -677,10 +690,11 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &localizer{client: c, ctx: ctx, mode: req.Cache, userAgent: req.UserAgent, acceptLanguage: req.AcceptLanguage, base: base, dir: dir, names: map[string]string{}, lazy: req.LazyImages, deferredSet: map[string]bool{}, docCharset: charsetName, debug: debugHook(ld), maxResources: resolveLimit(req.MaxResources, maxResources), maxStylesheets: resolveLimit(req.MaxStylesheets, maxStylesheets), blocker: req.ScriptBlocker, blockedSeen: map[string]bool{}}
+	l := &localizer{client: c, ctx: ctx, mode: req.Cache, userAgent: req.UserAgent, acceptLanguage: req.AcceptLanguage, base: base, dir: dir, names: map[string]string{}, lazy: req.LazyImages, deferredSet: map[string]bool{}, docCharset: charsetName, debug: debugHook(ld), maxResources: resolveLimit(req.MaxResources, maxResources), maxStylesheets: resolveLimit(req.MaxStylesheets, maxStylesheets), blocker: req.ScriptBlocker, blockedSeen: map[string]bool{}, frameBudget: new(int)}
 	l.docBase = findDocBase(root, base)
 	l.collect(root)
 	l.downloadAll()
+	l.loadFrames(root)
 	// A deferred URL that another element already downloaded
 	// eagerly needs no on-demand fetch: rewrite points those
 	// <img> elements at the downloaded file instead.
@@ -863,6 +877,14 @@ type localizer struct {
 	imgNodes  []*html.Node // <img> elements with a remote src
 	lazyNodes []*html.Node // <img loading=lazy> elements deferred (lazy mode only)
 	jsNodes   []*html.Node // <script src> elements with a remote src
+	// frameBudget counts the frame documents fetched by one whole load,
+	// shared with every child localizer (see maxFrameDocuments).
+	frameBudget *int
+	// frameNodes holds <iframe>/<frame> elements (without srcdoc) whose
+	// src resolves to an http(s) URL; loadFrames fetches their documents.
+	frameNodes []*html.Node
+	// depth is the frame nesting level: 0 for the main document.
+	depth int
 	cssText   map[*html.Node]fetchedCSS
 
 	lazy        bool // defer <img loading=lazy> instead of downloading (Issue #358)
@@ -1051,12 +1073,15 @@ func (l *localizer) collect(root *html.Node) {
 					}
 				}
 			case "iframe", "frame":
-				// Frame documents are not fetched; make the reference
-				// absolute so layout treats it as a remote URL (an empty
-				// frame) instead of a local file next to the saved page.
+				// A srcdoc frame carries its own document.
+				if _, ok := attr(n, "srcdoc"); ok {
+					break
+				}
+				// Remote frame documents are fetched by loadFrames,
+				// which runs after the subresource downloads.
 				if src, ok := attr(n, "src"); ok && strings.TrimSpace(src) != "" {
-					if abs, ok := l.resolve(src); ok {
-						setAttr(n, "src", abs)
+					if _, ok := l.resolve(src); ok {
+						l.frameNodes = append(l.frameNodes, n)
 					}
 				}
 			case "style":
@@ -1392,6 +1417,23 @@ func (l *localizer) rewrite(root *html.Node) {
 			}
 		}
 	}
+	for _, n := range l.frameNodes {
+		src, _ := attr(n, "src")
+		abs, ok := l.resolve(src)
+		if !ok {
+			continue
+		}
+		if name := l.names[abs]; name != "" {
+			setAttr(n, "src", name)
+			// Scripts in the frame read its URL (location), so keep
+			// the original.
+			setAttr(n, "data-asagao-src", abs)
+			continue
+		}
+		// Not fetched: an absolute URL makes layout treat the frame as
+		// remote (empty) instead of a local file next to the saved page.
+		setAttr(n, "src", abs)
+	}
 	for _, n := range l.cssLinks {
 		css, ok := l.cssText[n]
 		if !ok {
@@ -1414,4 +1456,147 @@ func (l *localizer) rewrite(root *html.Node) {
 			n.FirstChild.Data = l.rewriteCSSURLs(n.FirstChild.Data, l.effBase())
 		}
 	}
+}
+
+// frameFileName is the local file name of a fetched frame document.
+func frameFileName(absURL string) string {
+	sum := sha1.Sum([]byte(absURL))
+	return fmt.Sprintf("frame-%x.html", sum[:5])
+}
+
+// isHTMLContentType reports whether a Content-Type value names an HTML
+// document. An empty value is accepted: the body is parsed as HTML anyway.
+func isHTMLContentType(ct string) bool {
+	if strings.TrimSpace(ct) == "" {
+		return true
+	}
+	mt, _, err := mime.ParseMediaType(ct)
+	if err != nil {
+		mt = strings.TrimSpace(strings.SplitN(ct, ";", 2)[0])
+	}
+	mt = strings.ToLower(mt)
+	return mt == "text/html" || mt == "application/xhtml+xml"
+}
+
+// loadFrames fetches the documents of the collected frames, localizes
+// them like the main document and stores them in the output directory
+// as frame-*.html. It runs serially after downloadAll, so the names map
+// shared with the child localizers is never accessed concurrently. A
+// frame that cannot be loaded is left untouched (rewrite points it at
+// its absolute URL) and its URL is recorded in failed.
+func (l *localizer) loadFrames(root *html.Node) {
+	if l.depth >= maxFrameDepth {
+		return
+	}
+	for i, n := range l.frameNodes {
+		if i >= maxFrames {
+			break
+		}
+		src, _ := attr(n, "src")
+		abs, ok := l.resolve(src)
+		if !ok {
+			continue
+		}
+		if _, known := l.names[abs]; known {
+			// Already fetched (the same URL as a resource or as an
+			// earlier frame), or being fetched by an enclosing frame
+			// (a cycle): never fetch it again.
+			continue
+		}
+		if l.frameBudget == nil {
+			l.frameBudget = new(int)
+		}
+		if *l.frameBudget >= maxFrameDocuments {
+			// The load-wide budget is spent; leave the frame at its
+			// absolute src, an empty frame.
+			continue
+		}
+		*l.frameBudget++
+		l.names[abs] = ""
+		switch l.loadFrame(abs) {
+		case frameLoaded, frameNotHTML:
+			// Stored, or not an HTML document at all: either way the
+			// frame is not a load failure.
+		default:
+			l.failed = append(l.failed, abs)
+		}
+	}
+}
+
+// frameStatus is the outcome of loadFrame.
+type frameStatus int
+
+const (
+	frameFailed frameStatus = iota
+	frameLoaded
+	// frameNotHTML means the fetch succeeded but the response is not
+	// an HTML document (an image or a PDF in an iframe): not an error,
+	// the frame just stays empty.
+	frameNotHTML
+)
+
+// loadFrame fetches and localizes one frame document; on frameLoaded
+// it is stored under l.names[abs].
+func (l *localizer) loadFrame(abs string) frameStatus {
+	if u, err := url.Parse(abs); err == nil {
+		if err := privnet.Check(l.base, u); err != nil {
+			// A public page may not pull a private-network document
+			// into a frame, where its scripts would also run as a
+			// local document.
+			if l.debug != nil {
+				l.debug(fmt.Sprintf("frame %s blocked: %v", abs, err))
+			}
+			return frameFailed
+		}
+	}
+	start := time.Now()
+	raw, final, ct, _, err := fetchStatus(l.ctx, l.client, Request{URL: abs, Cache: l.mode, UserAgent: l.userAgent, AcceptLanguage: l.acceptLanguage}, maxHTMLBytes, false, true)
+	l.logFetch(abs, len(raw), time.Since(start), err)
+	if err != nil {
+		return frameFailed
+	}
+	if !isHTMLContentType(ct) {
+		return frameNotHTML
+	}
+	enc, charsetName, _ := charset.DetermineEncoding(raw, ct)
+	body, err := enc.NewDecoder().Bytes(raw)
+	if err != nil {
+		return frameFailed
+	}
+	froot, err := html.Parse(bytes.NewReader(body))
+	if err != nil {
+		return frameFailed
+	}
+	childCharset := l.docCharset
+	if charsetName != "" {
+		childCharset = charsetName
+	}
+	child := &localizer{
+		client: l.client, ctx: l.ctx, mode: l.mode, userAgent: l.userAgent, acceptLanguage: l.acceptLanguage,
+		base: final, dir: l.dir, names: l.names, deferredSet: map[string]bool{},
+		docCharset: childCharset, debug: l.debug, lazy: l.lazy,
+		maxResources: l.maxResources, maxStylesheets: l.maxStylesheets,
+		blocker: l.blocker, blockedSeen: map[string]bool{}, depth: l.depth + 1,
+		frameBudget: l.frameBudget,
+	}
+	child.docBase = findDocBase(froot, final)
+	child.collect(froot)
+	child.downloadAll()
+	child.loadFrames(froot)
+	child.rewrite(froot)
+	l.failed = append(l.failed, child.failed...)
+	l.skipped = append(l.skipped, child.skipped...)
+	for _, u := range child.blocked {
+		l.recordBlocked(u)
+	}
+	var buf bytes.Buffer
+	if err := html.Render(&buf, froot); err != nil {
+		return frameFailed
+	}
+	name := frameFileName(abs)
+	if err := os.WriteFile(filepath.Join(l.dir, name), buf.Bytes(), 0o644); err != nil {
+		return frameFailed
+	}
+	l.names[abs] = name
+	return frameLoaded
 }
