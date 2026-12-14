@@ -128,6 +128,19 @@ type Style struct {
 	// with the same fraction of the box. The initial value is 50%.
 	ObjectPosX Length
 	ObjectPosY Length
+	// SVG presentation properties (all inherited). A nil Fill or
+	// Stroke means the property was not specified; the SVG defaults
+	// (fill black, stroke none) then apply when the inline SVG is
+	// serialized (Issue #823). StrokeWidth is likewise nil when
+	// unspecified, the line keywords empty, and the opacities nil
+	// (the initial value 1).
+	Fill           *SVGPaint
+	Stroke         *SVGPaint
+	StrokeWidth    *Length
+	StrokeLinecap  string // "butt", "round" or "square"
+	StrokeLinejoin string // "miter", "round", "bevel", ...
+	FillOpacity    *float64
+	StrokeOpacity  *float64
 	// MaskImage is the single url() of mask-image (Issue #352), or
 	// empty. The Mask* fields mirror the Background* ones; the mask
 	// positioning area is the border box. Not inherited.
@@ -334,6 +347,13 @@ func inheritFrom(p *Style) *Style {
 	s.ListStyleString = p.ListStyleString
 	s.ListStylePosition = p.ListStylePosition
 	s.ListStyleImage = p.ListStyleImage
+	s.Fill = p.Fill
+	s.Stroke = p.Stroke
+	s.StrokeWidth = p.StrokeWidth
+	s.StrokeLinecap = p.StrokeLinecap
+	s.StrokeLinejoin = p.StrokeLinejoin
+	s.FillOpacity = p.FillOpacity
+	s.StrokeOpacity = p.StrokeOpacity
 	s.customs = p.customs
 	s.vp = p.vp
 	return s
@@ -1141,6 +1161,38 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		}
 	case "object-position":
 		s.setObjectPosition(val)
+	case "fill":
+		if p, ok := parseSVGPaint(val); ok {
+			s.Fill = p
+		}
+	case "stroke":
+		if p, ok := parseSVGPaint(val); ok {
+			s.Stroke = p
+		}
+	case "stroke-width":
+		if l, ok := ParseLength(val); ok && !l.DefinitelyNegative() {
+			s.StrokeWidth = &l
+		}
+	case "stroke-linecap":
+		switch lv {
+		case "butt", "round", "square":
+			s.StrokeLinecap = lv
+		}
+	case "stroke-linejoin":
+		switch lv {
+		case "miter", "round", "bevel", "miter-clip", "arcs":
+			s.StrokeLinejoin = lv
+		}
+	case "fill-opacity":
+		if v, ok := parseOpacity(lv); ok {
+			v = min(max(v, 0), 1)
+			s.FillOpacity = &v
+		}
+	case "stroke-opacity":
+		if v, ok := parseOpacity(lv); ok {
+			v = min(max(v, 0), 1)
+			s.StrokeOpacity = &v
+		}
 	case "mask":
 		s.applyMask(val)
 	case "mask-image", "-webkit-mask-image":
@@ -1647,7 +1699,9 @@ func inheritedProp(prop string) bool {
 	switch prop {
 	case "font-size", "font-weight", "font-style", "font-family",
 		"color", "text-align", "text-decoration", "line-height", "visibility",
-		"list-style-type", "list-style-position", "list-style-image":
+		"list-style-type", "list-style-position", "list-style-image",
+		"fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin",
+		"fill-opacity", "stroke-opacity":
 		return true
 	}
 	return false
@@ -1741,6 +1795,20 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.ObjectFit = src.ObjectFit
 	case "object-position":
 		s.ObjectPosX, s.ObjectPosY = src.ObjectPosX, src.ObjectPosY
+	case "fill":
+		s.Fill = src.Fill
+	case "stroke":
+		s.Stroke = src.Stroke
+	case "stroke-width":
+		s.StrokeWidth = src.StrokeWidth
+	case "stroke-linecap":
+		s.StrokeLinecap = src.StrokeLinecap
+	case "stroke-linejoin":
+		s.StrokeLinejoin = src.StrokeLinejoin
+	case "fill-opacity":
+		s.FillOpacity = src.FillOpacity
+	case "stroke-opacity":
+		s.StrokeOpacity = src.StrokeOpacity
 	case "mask-image":
 		s.MaskImage = src.MaskImage
 	case "mask-repeat":

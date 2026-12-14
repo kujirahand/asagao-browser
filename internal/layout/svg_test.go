@@ -2,6 +2,7 @@ package layout
 
 import (
 	"encoding/base64"
+	"image"
 	"math"
 	"os"
 	"path/filepath"
@@ -138,6 +139,92 @@ func TestSVGFloatedImage(t *testing.T) {
 	}
 	if math.Abs(items[0].W-75) > 0.01 {
 		t.Errorf("floated svg width = %v, want 75", items[0].W)
+	}
+}
+
+// decodeInlineSVG renders html, takes the single inline-SVG image
+// item, and returns its serialized SVG source and rasterized bitmap.
+func decodeInlineSVG(t *testing.T, html string) (string, image.Image) {
+	t.Helper()
+	items := imageItems(run(t, html))
+	if len(items) != 1 {
+		t.Fatalf("got %d image items, want 1", len(items))
+	}
+	payload := strings.TrimPrefix(items[0].Src, "data:image/svg+xml;base64,")
+	data, err := base64.StdEncoding.DecodeString(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bitmap, err := svgimg.DecodeOf(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data), bitmap
+}
+
+// Stylesheet fill / stroke declarations reach inline SVG icons
+// (Issue #823, the n3s widget buttons): with fill:none and a stroke
+// from CSS, the reload arc, the fullscreen rect and the close cross
+// draw as outlines instead of solid black shapes (or, for the
+// stroke-only cross, nothing at all).
+func TestInlineSVGCSSFillStroke(t *testing.T) {
+	const page = `<html><head><style>
+		button svg { display:block; width:20px; height:20px; fill:none; stroke:#333333; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+	</style></head><body><button><svg viewBox="0 0 20 20"><rect x="3.5" y="3.5" width="13" height="13" rx="1.5"/></svg></button></body></html>`
+	src, bitmap := decodeInlineSVG(t, page)
+	for _, want := range []string{`fill="none"`, `stroke="#333333"`, `stroke-width="1.8"`, `stroke-linecap="round"`} {
+		if !strings.Contains(src, want) {
+			t.Errorf("serialized SVG lacks %s:\n%s", want, src)
+		}
+	}
+	// The rect's center is unpainted (fill:none) and its edge is the
+	// #333 stroke.
+	if _, _, _, a := bitmap.At(10, 10).RGBA(); a != 0 {
+		t.Errorf("rect center alpha = %#x, want 0 (fill:none)", a)
+	}
+	r, g, b, a := bitmap.At(3, 10).RGBA()
+	if a == 0 || r>>8 != 0x33 || g>>8 != 0x33 || b>>8 != 0x33 {
+		t.Errorf("rect edge pixel = %v, want opaque #333333", bitmap.At(3, 10))
+	}
+}
+
+// The stroke-only cross of the close button becomes visible once CSS
+// strokes are honored (Issue #823).
+func TestInlineSVGCSSStrokeOnlyPath(t *testing.T) {
+	const page = `<html><head><style>
+		button svg { fill:none; stroke:#333333; stroke-width:1.8; }
+	</style></head><body><button><svg viewBox="0 0 20 20" width="20" height="20"><path d="M5 5l10 10M15 5L5 15"/></svg></button></body></html>`
+	_, bitmap := decodeInlineSVG(t, page)
+	if _, _, _, a := bitmap.At(10, 10).RGBA(); a == 0 {
+		t.Error("cross center is transparent, want the stroke drawn")
+	}
+}
+
+// A CSS paint overrides a presentation attribute on the same element
+// (CSS wins over presentation attributes, Issue #823).
+func TestInlineSVGCSSOverridesAttribute(t *testing.T) {
+	const page = `<html><head><style>
+		svg { fill: none; stroke: #0000ff; }
+	</style></head><body><svg viewBox="0 0 20 20" width="20" height="20"><rect x="3.5" y="3.5" width="13" height="13" fill="#ff0000"/></svg></body></html>`
+	src, bitmap := decodeInlineSVG(t, page)
+	if !strings.Contains(src, `fill="none"`) || strings.Contains(src, `fill="#ff0000"`) {
+		t.Errorf("serialized SVG should carry the CSS fill, not the attribute:\n%s", src)
+	}
+	if _, _, _, a := bitmap.At(10, 10).RGBA(); a != 0 {
+		t.Errorf("rect center alpha = %#x, want 0 (CSS fill:none beats the red attribute)", a)
+	}
+}
+
+// stroke: currentColor in CSS resolves against the element's color
+// when the SVG is serialized (Issue #823).
+func TestInlineSVGCSSCurrentColorStroke(t *testing.T) {
+	const page = `<html><head><style>
+		div { color: #123456; }
+		svg { fill: none; stroke: currentColor; }
+	</style></head><body><div><svg viewBox="0 0 20 20" width="20" height="20"><rect x="3.5" y="3.5" width="13" height="13"/></svg></div></body></html>`
+	src, _ := decodeInlineSVG(t, page)
+	if !strings.Contains(src, `stroke="#123456"`) {
+		t.Errorf("serialized SVG should resolve currentColor to #123456:\n%s", src)
 	}
 }
 

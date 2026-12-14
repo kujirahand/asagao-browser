@@ -88,6 +88,12 @@ func TestSupportedSamples(t *testing.T) {
 			sample = "repeat"
 		case prop == "background-position":
 			sample = "center"
+		case prop == "fill" || prop == "stroke":
+			sample = "none"
+		case prop == "stroke-linecap" || prop == "stroke-linejoin":
+			sample = "round"
+		case prop == "fill-opacity" || prop == "stroke-opacity":
+			sample = "0.5"
 		case prop == "object-fit":
 			sample = "contain"
 		case prop == "object-position":
