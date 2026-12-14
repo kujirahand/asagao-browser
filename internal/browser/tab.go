@@ -580,19 +580,49 @@ func (t *Tab) submitScriptForm(sr submitFormRequest) error {
 	if sr.parsed != t.parsed {
 		return nil
 	}
+	// A submission aimed at an iframe/frame of this document belongs to
+	// that frame. Frame loading is Issue #787 stage 2, so drop it instead
+	// of navigating the tab (Issue #806: tag-manager beacon forms post
+	// into a hidden iframe).
 	var req netload.Request
 	var err error
+	skip := false
 	t.parsed.Session.Sync(func() {
+		skip = t.parsed.Doc.InPageFrameTarget(scriptSubmitTarget(t.parsed.Doc, sr))
+		if skip {
+			return
+		}
 		if sr.submitter != nil {
 			req, err = SubmitRequest(t.parsed.Doc, t.loc, sr.submitter, t.edits(), image.Point{})
 		} else {
 			req, err = submitForm(t.parsed.Doc, t.loc, sr.form, t.edits())
 		}
 	})
-	if err != nil {
+	if skip || err != nil {
 		return err
 	}
 	return t.navigate(req, histPush, -1, t.referrerFor(req.URL))
+}
+
+// scriptSubmitTarget returns the effective target of a script-requested
+// submission: the submitter's formtarget, then the form's target, then
+// <base target>.
+func scriptSubmitTarget(doc *dom.Document, sr submitFormRequest) string {
+	if sr.submitter != nil {
+		if v, ok := sr.submitter.Attr["formtarget"]; ok {
+			return v
+		}
+	}
+	f := sr.form
+	if f == nil && sr.submitter != nil {
+		f = form.Owner(doc, sr.submitter)
+	}
+	if f != nil {
+		if v, ok := f.Attr["target"]; ok {
+			return v
+		}
+	}
+	return doc.BaseTarget()
 }
 
 // DrainNav discards a queued script navigation without following it.

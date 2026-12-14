@@ -37,6 +37,46 @@ func defineFormControlMembers(vm *jswani.Runtime, o *jswani.Object, doc *dom.Doc
 			jswani.FLAG_TRUE, jswani.FLAG_TRUE)
 	}
 
+	// urlAttr reflects a URL attribute: the getter resolves it against the
+	// document base ("" when absent), the setter writes the attribute.
+	urlAttr := func(prop, attr string) {
+		o.DefineAccessorProperty(prop,
+			vm.ToValue(func() string {
+				raw, ok := n.Attr[attr]
+				if !ok {
+					return ""
+				}
+				if b.resolveHref == nil {
+					return raw
+				}
+				return b.resolveHref(raw)
+			}),
+			vm.ToValue(func(v jswani.Value) { b.setAttrMutating(n, attr, legacyNullToEmpty(v)) }),
+			jswani.FLAG_TRUE, jswani.FLAG_TRUE)
+	}
+	// methodAttr reflects a method attribute as a lower-cased string,
+	// "get" when absent.
+	methodAttr := func(prop, attr string) {
+		o.DefineAccessorProperty(prop,
+			vm.ToValue(func() string {
+				if m := strings.ToLower(strings.TrimSpace(n.Attr[attr])); m != "" {
+					return m
+				}
+				return "get"
+			}),
+			vm.ToValue(func(v jswani.Value) { b.setAttrMutating(n, attr, legacyNullToEmpty(v)) }),
+			jswani.FLAG_TRUE, jswani.FLAG_TRUE)
+	}
+	// submitterOverrides defines the form* attributes a submit button uses
+	// to override its form's settings (read by form.Build).
+	submitterOverrides := func() {
+		urlAttr("formAction", "formaction")
+		methodAttr("formMethod", "formmethod")
+		strAttr("formTarget", "formtarget")
+		strAttr("formEnctype", "formenctype")
+		boolAttr("formNoValidate", "formnovalidate")
+	}
+
 	liveValue := func() {
 		o.DefineAccessorProperty("value",
 			vm.ToValue(func() string { return form.ControlValue(n) }),
@@ -83,6 +123,7 @@ func defineFormControlMembers(vm *jswani.Runtime, o *jswani.Object, doc *dom.Doc
 		strAttr("name", "name")
 		strAttr("placeholder", "placeholder")
 		boolAttr("disabled", "disabled")
+		submitterOverrides()
 		o.DefineAccessorProperty("checked",
 			vm.ToValue(func() bool {
 				if strings.EqualFold(n.Attr["type"], "radio") {
@@ -135,6 +176,21 @@ func defineFormControlMembers(vm *jswani.Runtime, o *jswani.Object, doc *dom.Doc
 			jswani.FLAG_TRUE, jswani.FLAG_TRUE)
 		strAttr("name", "name")
 		boolAttr("disabled", "disabled")
+		submitterOverrides()
+
+	case "form":
+		// Reflect the form's IDL attributes. Scripts such as Rakuten Tag
+		// Manager build a form purely through properties (method, target,
+		// action) and call submit(); without reflection the submission
+		// falls back to a GET of the document URL in the top frame.
+		urlAttr("action", "action")
+		methodAttr("method", "method")
+		strAttr("target", "target")
+		strAttr("name", "name")
+		strAttr("acceptCharset", "accept-charset")
+		strAttr("enctype", "enctype")
+		strAttr("autocomplete", "autocomplete")
+		boolAttr("noValidate", "novalidate")
 
 	case "option":
 		o.DefineAccessorProperty("value",

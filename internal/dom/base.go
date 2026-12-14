@@ -50,6 +50,28 @@ func (d *Document) baseElement() *Node {
 	return found
 }
 
+// InPageFrameTarget reports whether target names an <iframe> or <frame>
+// in this document: it is not empty, not a reserved name (_self, _parent,
+// _top, _blank), and an iframe/frame element carries that name attribute.
+// A navigation aimed at such a target belongs to the frame, never to the
+// top-level page.
+func (d *Document) InPageFrameTarget(target string) bool {
+	target = strings.TrimSpace(target)
+	switch strings.ToLower(target) {
+	case "", "_self", "_parent", "_top", "_blank":
+		return false
+	}
+	found := false
+	walkElements(d.root(), func(n *Node) bool {
+		if (n.Tag == "iframe" || n.Tag == "frame") && n.Attr["name"] == target {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
 // root climbs from Body to the topmost node of the tree.
 func (d *Document) root() *Node {
 	n := d.Body
