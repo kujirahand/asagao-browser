@@ -21,6 +21,13 @@ import (
 type Options struct {
 	// DynamicMask is the host resolver for external CSS masks.
 	DynamicMask func(string) string
+	// FramePage, when set, is consulted for an <iframe> before its
+	// srcdoc or src file: the host returns the page of the frame's
+	// live document (laid out from the tree it passes back through
+	// LayoutFrameTree), or nil to fall back to the static sources.
+	// It lets a browsing host draw the document a frame's scripts
+	// actually produced, with that document's own form controls.
+	FramePage FramePageFunc
 	// NamedPage enables print page names and resolves their physical
 	// dimensions and margins. An unrecognized name uses default geometry.
 	NamedPage func(name string) (PageGeometry, error)
@@ -74,6 +81,12 @@ type Options struct {
 	// fontFiles bounds document font loading across one layout and its frames.
 	fontFiles *documentFontFiles
 }
+
+// FramePageFunc supplies the laid-out page of an <iframe>'s live
+// document. w and h are the frame's content box in virtual units.
+// A nil page (and nil error) means the host has no live document
+// for the element and layout falls back to srcdoc and src.
+type FramePageFunc func(el *dom.Node, fonts *text.FontSet, opt Options, w, h float64) (*Page, error)
 
 // PageGeometry is the print page size and its four margins, in points.
 type PageGeometry struct {
@@ -608,9 +621,20 @@ func addHidden(root *dom.Node, pages []*Page) {
 	for _, n := range hidden {
 		pages[0].Controls = append(pages[0].Controls, Control{Node: n, Kind: "hidden"})
 	}
+	key := func(c Control) int {
+		if v, ok := order[c.Node]; ok {
+			return v
+		}
+		if c.anchor != nil {
+			if v, ok := order[c.anchor]; ok {
+				return v
+			}
+		}
+		return len(order)
+	}
 	for _, p := range pages {
 		sort.SliceStable(p.Controls, func(i, j int) bool {
-			return order[p.Controls[i].Node] < order[p.Controls[j].Node]
+			return key(p.Controls[i]) < key(p.Controls[j])
 		})
 	}
 }
@@ -629,11 +653,18 @@ type Link struct {
 // Control is one form control drawn on a page. Coordinates are in points
 // within the page. Each page lists its Controls in document order. An input
 // type=hidden has Kind "hidden" and no rectangle (a zero position and size);
-// it is listed on the first page, mixed in by document order. Controls inside an iframe are not listed: a frame is
-// laid out as a separate document, so its controls are not in the top
-// document's Page.Controls.
+// it is listed on the first page, mixed in by document order. A frame
+// document's controls are listed too, in the containing page, with
+// their coordinates translated into page coordinates and their nodes
+// still belonging to the frame's tree (Issue #819); hidden inputs
+// inside a frame are the exception and are not listed.
 type Control struct {
 	Node *dom.Node
+	// anchor, for a control merged from a live frame's page, is the
+	// iframe element in this document. The control's node is not in
+	// this document's tree, so the anchor gives it a document-order
+	// position when controls are sorted (see addHidden).
+	anchor *dom.Node
 	// Kind is the lower-cased type attribute of an input as written in the
 	// document ("text" when it is absent, e.g. "email"), or "select",
 	// "textarea" or "button" for those elements. An unknown Kind behaves as

@@ -74,6 +74,9 @@ func (stubSession) setUserAgent(string)                             {}
 func (stubSession) setLanguages([]string)                           {}
 func (stubSession) sync(fn func())                                  { fn() }
 func (stubSession) republishFrames()                                {}
+func (stubSession) document() *dom.Document                         { return nil }
+func (stubSession) inFrame(n *dom.Node) bool                        { return false }
+func (stubSession) frameSession(el *dom.Node) sessionImpl           { return nil }
 func (stubSession) jobsDone() int64                                 { return 0 }
 func (stubSession) dirtyJobs() int64                                { return 0 }
 func (stubSession) mutatingJobs() int64                             { return 0 }

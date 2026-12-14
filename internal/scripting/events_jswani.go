@@ -634,6 +634,9 @@ func (s *jswaniSession) dispatchProps(typ string, bubbles, activate bool, build 
 
 // dispatchMouse is the sessionImpl entry for Session.DispatchMouse.
 func (s *jswaniSession) dispatchMouse(typ string, n *dom.Node, d MouseData) (ran, prevented bool) {
+	if sub := s.route(n); sub != nil {
+		return sub.dispatchMouse(typ, n, d)
+	}
 	bubbles := typ != "mouseenter" && typ != "mouseleave"
 	return s.dispatchProps(typ, bubbles, typ == "click" && d.Button == 0, func() (*dom.Node, *jswani.Object, map[string]jswani.Value) {
 		vm := s.vm
@@ -669,6 +672,9 @@ func (s *jswaniSession) dispatchMouse(typ string, n *dom.Node, d MouseData) (ran
 
 // dispatchKey is the sessionImpl entry for Session.DispatchKey.
 func (s *jswaniSession) dispatchKey(typ string, n *dom.Node, d KeyData) (ran, prevented bool) {
+	if sub := s.route(n); sub != nil {
+		return sub.dispatchKey(typ, n, d)
+	}
 	return s.dispatchProps(typ, true, typ == "keydown" && !d.Repeat && d.Key != "Escape", func() (*dom.Node, *jswani.Object, map[string]jswani.Value) {
 		vm := s.vm
 		code := keyCodeOf(d.Key)
@@ -1060,6 +1066,23 @@ func (s *jswaniSession) fireFocusPair(single, bubbling string, target, related *
 
 // focusElement is the sessionImpl entry for Session.FocusElement.
 func (s *jswaniSession) focusElement(n *dom.Node) bool {
+	if sub := s.route(n); sub != nil {
+		// Focus moving into a frame leaves this tree's focus and
+		// every other frame's focus behind, so FocusedElement
+		// never reports a stale element afterwards (Issue #819).
+		s.clearOwnFocus()
+		for _, other := range s.subs() {
+			if other != sub {
+				other.clearFocus()
+			}
+		}
+		return sub.focusElement(n)
+	}
+	// Focus moving into this session's own tree leaves any frame's
+	// focus behind (Issue #819).
+	for _, sub := range s.subs() {
+		sub.clearFocus()
+	}
 	moved := false
 	s.submit(func() {
 		s.runJobMaybe(func() bool {
@@ -1077,13 +1100,43 @@ func (s *jswaniSession) focusElement(n *dom.Node) bool {
 
 // blurElement is the sessionImpl entry for Session.BlurElement.
 func (s *jswaniSession) blurElement(n *dom.Node) {
+	if sub := s.route(n); sub != nil {
+		sub.blurElement(n)
+		return
+	}
 	s.submit(func() {
 		s.runJobMaybe(func() bool { return s.doBlur(n, false) })
 	})
 }
 
+// clearFocus blurs this session's focused element, if any, and
+// clears the focus of nested frames first.
+func (s *jswaniSession) clearFocus() {
+	for _, sub := range s.subs() {
+		sub.clearFocus()
+	}
+	s.clearOwnFocus()
+}
+
+// clearOwnFocus blurs this session's focused element, if any,
+// without touching sub-sessions.
+func (s *jswaniSession) clearOwnFocus() {
+	var cur *dom.Node
+	s.submit(func() { cur = s.focused })
+	if cur != nil {
+		s.blurElement(cur)
+	}
+}
+
 // focusedElement is the sessionImpl entry for Session.FocusedElement.
 func (s *jswaniSession) focusedElement() *dom.Node {
+	// The deepest focus wins: a frame's focused element is the
+	// document's active element (Issue #819).
+	for _, sub := range s.subs() {
+		if f := sub.focusedElement(); f != nil {
+			return f
+		}
+	}
 	var out *dom.Node
 	s.submit(func() { out = s.focused })
 	return out
@@ -1094,6 +1147,10 @@ func (s *jswaniSession) focusedElement() *dom.Node {
 // the loop, then fires input and/or change in the same job.
 func (s *jswaniSession) setControlValue(n *dom.Node, value string, fireInput, fireChange bool) {
 	if n == nil {
+		return
+	}
+	if sub := s.route(n); sub != nil {
+		sub.setControlValue(n, value, fireInput, fireChange)
 		return
 	}
 	s.submit(func() {
@@ -1111,6 +1168,10 @@ func (s *jswaniSession) setControlValue(n *dom.Node, value string, fireInput, fi
 }
 
 func (s *jswaniSession) setEditableText(n *dom.Node, value string) {
+	if sub := s.route(n); sub != nil {
+		sub.setEditableText(n, value)
+		return
+	}
 	s.submit(func() {
 		if !dom.PlaintextEditor(n) || !connectedTo(n, s.b.root) {
 			return

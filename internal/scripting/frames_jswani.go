@@ -114,8 +114,11 @@ func (s *jswaniSession) frameHref(el *dom.Node, hasSrcdoc, fromFile bool) string
 // frameFor returns the state of iframe/frame element el, creating the
 // frame's document and window on first use.
 func (s *jswaniSession) frameFor(el *dom.Node) *frameState {
-	if fr, ok := s.frames[el]; ok {
-		return fr
+	s.framesMu.Lock()
+	existing := s.frames[el]
+	s.framesMu.Unlock()
+	if existing != nil {
+		return existing
 	}
 	vm := s.vm
 	src := emptyFrameDocument
@@ -221,14 +224,18 @@ func (s *jswaniSession) frameFor(el *dom.Node) *frameState {
 	}
 	win.Set("name", "")
 
+	s.framesMu.Lock()
 	s.frames[el] = fr
 	s.frameRoots[root] = fr
+	s.framesMu.Unlock()
 	return fr
 }
 
 // ownerFrame returns the frame whose own document tree n belongs to, or nil
 // when n is not in a frame document (including the main document).
 func (s *jswaniSession) ownerFrame(n *dom.Node) *frameState {
+	s.framesMu.Lock()
+	defer s.framesMu.Unlock()
 	if len(s.frameRoots) == 0 {
 		return nil
 	}
@@ -379,6 +386,12 @@ func (s *jswaniSession) runFrame(ctx context.Context, el *dom.Node) bool {
 	}
 	sub := startSession(parsed, u, s.store, s.log, s.clk, s.timeLimit, s.memLimit)
 	fr.sub = sub
+	s.cbMu.Lock()
+	onJobDone := s.onJobDone
+	s.cbMu.Unlock()
+	if onJobDone != nil {
+		sub.setOnJobDone(onJobDone)
+	}
 	sub.baseDir = s.baseDir
 	sub.frameDepth = s.frameDepth + 1
 	if c := s.getHTTPClient(); c != nil {
@@ -412,8 +425,12 @@ func (s *jswaniSession) publishFrame(el *dom.Node, fr *frameState) {
 	sub.republishFrames()
 	var snap string
 	sub.sync(func() {
-		materializeFormState(fr.subRoot)
-		snap = dom.Serialize(fr.subRoot)
+		// Serialize a copy: folding form state into the live tree
+		// would rewrite the attributes and text the frame's own
+		// scripts observe (Issue #819).
+		clone := cloneTree(fr.subRoot, nil)
+		materializeFormState(clone)
+		snap = dom.Serialize(clone)
 	})
 	el.Attr["srcdoc"] = snap
 }
@@ -424,10 +441,16 @@ func (s *jswaniSession) publishFrame(el *dom.Node, fr *frameState) {
 // through Session.RepublishFrames before laying out.
 func (s *jswaniSession) republishFrames() {
 	s.submit(func() {
+		s.framesMu.Lock()
+		ran := make(map[*dom.Node]*frameState, len(s.frames))
 		for el, fr := range s.frames {
 			if fr.ran {
-				s.publishFrame(el, fr)
+				ran[el] = fr
 			}
+		}
+		s.framesMu.Unlock()
+		for el, fr := range ran {
+			s.publishFrame(el, fr)
 		}
 	})
 }
@@ -512,4 +535,80 @@ func (s *jswaniSession) installFrames() {
 		walk(s.b.root)
 		return count
 	}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+}
+
+// route returns the sub-session that owns node n, by the root of the
+// tree n belongs to, or nil when n belongs to this session's own
+// tree. Host calls carrying a node of a frame's tree are handed to
+// the owning session, so the host only ever talks to the top
+// session (Issue #819). The check recurses: a node of a nested
+// frame routes to the direct sub-session, which routes it deeper.
+func (s *jswaniSession) route(n *dom.Node) *jswaniSession {
+	if n == nil {
+		return nil
+	}
+	root := dom.RootOf(n)
+	if root == nil || root == s.b.root {
+		return nil
+	}
+	for _, sub := range s.subs() {
+		if sub.b.root == root || sub.route(n) != nil {
+			return sub
+		}
+	}
+	return nil
+}
+
+// frameSession returns the sub-session running el's frame document,
+// or nil when the frame has no live session.
+func (s *jswaniSession) frameSession(el *dom.Node) sessionImpl {
+	// No loop round trip: this is called from layout hooks running
+	// on other sessions' loops, where waiting for this session's
+	// loop could deadlock (Issue #819). The map read is safe under
+	// framesMu; fr.sub is set once, before the frame can be laid
+	// out.
+	s.framesMu.Lock()
+	var sub *jswaniSession
+	if fr := s.frames[el]; fr != nil {
+		sub = fr.sub
+	}
+	s.framesMu.Unlock()
+	if sub != nil {
+		return sub
+	}
+	// The element may belong to a nested frame's document: search
+	// the sub-sessions recursively (Issue #819).
+	for _, child := range s.subs() {
+		if found := child.frameSession(el); found != nil {
+			return found
+		}
+	}
+	return nil
+}
+
+// inFrame reports whether n belongs to a frame's tree under this
+// session (at any depth).
+func (s *jswaniSession) inFrame(n *dom.Node) bool {
+	return s.route(n) != nil
+}
+
+// cloneTree deep-copies a document tree for serialization: the copy
+// shares the live form-state pointers (read-only here) but owns its
+// nodes and attribute maps, so folding form state into it and
+// serializing it never mutates the live tree.
+func cloneTree(n, parent *dom.Node) *dom.Node {
+	c := &dom.Node{
+		Tag: n.Tag, Text: n.Text, Parent: parent,
+		FormValue: n.FormValue, FormChecked: n.FormChecked, FormSelected: n.FormSelected,
+	}
+	if n.Attr != nil {
+		c.Attr = make(map[string]string, len(n.Attr))
+		for k, v := range n.Attr {
+			c.Attr[k] = v
+		}
+	}
+	for _, ch := range n.Children {
+		c.Children = append(c.Children, cloneTree(ch, c))
+	}
+	return c
 }

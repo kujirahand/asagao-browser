@@ -62,7 +62,7 @@ func (r *Renderer) LayoutBoxes(p *Parsed) (map[*dom.Node]layout.BoxGeometry, err
 		return nil, err
 	}
 	boxes := make(map[*dom.Node]layout.BoxGeometry)
-	if _, _, err := layoutPageWithBoxes(p.Doc, p.BaseDir, fonts, true, p.Viewport(), boxes); err != nil {
+	if _, _, err := layoutPageWithBoxes(p.Doc, p.BaseDir, fonts, true, p.Viewport(), boxes, p.framePage()); err != nil {
 		return nil, err
 	}
 	return boxes, nil
@@ -77,7 +77,7 @@ func (r *Renderer) LayoutPagesBanded(p *Parsed, maxHeight float64) ([]*layout.Pa
 	if err != nil {
 		return nil, err
 	}
-	pages, _, err := layoutPageBanded(p.Doc, p.BaseDir, fonts, true, Viewport{}, nil, maxHeight)
+	pages, _, err := layoutPageBanded(p.Doc, p.BaseDir, fonts, true, Viewport{}, nil, maxHeight, p.framePage())
 	return pages, err
 }
 

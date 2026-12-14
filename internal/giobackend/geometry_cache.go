@@ -32,7 +32,10 @@ func (c *geometryCache) measure(doc *dom.Document, baseDir string, fonts *text.F
 	}
 	loadprofile.Count("geometry.cacheMiss")
 	boxes := make(map[*dom.Node]layout.BoxGeometry)
-	if _, _, err := layoutPageWithBoxes(doc, baseDir, fonts, true, view, boxes); err != nil {
+	// No frame hook here: this pass only measures the top
+	// document's own elements for script geometry, and a frame's
+	// content does not change its own box (Issue #819).
+	if _, _, err := layoutPageWithBoxes(doc, baseDir, fonts, true, view, boxes, nil); err != nil {
 		return nil, err
 	}
 	*c = geometryCache{view: view, fonts: fonts, scripting: doc.ScriptingEnabled,
