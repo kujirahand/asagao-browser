@@ -22,6 +22,9 @@ func runWindowPostMessage(t *testing.T, page string, src string) string {
 	s := startSession(parseDoc(t, `<p>x</p>`), u, nil, logs.add, newFakeClock(), 5*time.Second, defaultMemLimit)
 	defer s.close()
 	s.run([]Script{{Name: "inline", Source: src}})
+	// Delivery is a task (Issue #810), so wait for the session to go
+	// quiescent like the MessageChannel tests do (Issue #569).
+	waitQuiescent(s)
 	return logs.String()
 }
 
@@ -64,6 +67,19 @@ func TestWindowPostMessageTargetOrigin(t *testing.T) {
 	want := []string{"log: match", "log: star", "log: slash", "log: opts", "log: omitted"}
 	if w := strings.Join(want, "|"); got != w {
 		t.Errorf("logs:\n got %s\nwant %s", got, w)
+	}
+}
+
+func TestWindowPostMessageIsTask(t *testing.T) {
+	got := runWindowPostMessage(t, "https://example.com/a", `
+		window.addEventListener("message", function(e) { console.log(e.data); });
+		postMessage("msg", "*");
+		queueMicrotask(function() { console.log("micro"); });
+		console.log("sync");
+	`)
+	want := "log: sync|log: micro|log: msg"
+	if got != want {
+		t.Errorf("logs:\n got %s\nwant %s", got, want)
 	}
 }
 
