@@ -12,7 +12,7 @@ import (
 // only reachable target is the window itself: the message is handed over
 // as-is (no structured clone), the transfer list is ignored, and
 // cross-window / iframe delivery is not supported. Delivery is
-// asynchronous, from the microtask queue.
+// asynchronous, as a task (not a microtask) per the HTML spec (Issue #810).
 func (s *jswaniSession) installWindowPostMessage() {
 	vm := s.vm
 	global := vm.GlobalObject()
@@ -41,7 +41,7 @@ func (s *jswaniSession) installWindowPostMessage() {
 			}
 		}
 		portList := vm.NewArray(portVals...)
-		s.microtasks = append(s.microtasks, func(jswani.Value, ...jswani.Value) (jswani.Value, error) {
+		s.enqueueTaskNamed("windowMessage", func() {
 			ev, st := s.newEvent(nil, "message", false, false, nil, map[string]jswani.Value{
 				"data":   data,
 				"origin": vm.ToValue(origin),
@@ -52,7 +52,6 @@ func (s *jswaniSession) installWindowPostMessage() {
 			if fn, ok := jswani.AssertFunction(global.Get("onmessage")); ok {
 				s.call("window message", fn, global.Val(), ev.Val())
 			}
-			return jswani.Undefined(), nil
 		})
 		return jswani.Undefined()
 	})
