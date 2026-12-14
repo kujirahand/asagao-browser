@@ -3,11 +3,15 @@
 package scripting
 
 import (
+	"context"
+	"net/url"
+	"path/filepath"
 	"strings"
 
 	"github.com/kujirahand/jswani-go/jswani"
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/filex"
 )
 
 // iframe contentWindow / contentDocument (Issue #787, stage 1).
@@ -29,9 +33,83 @@ type frameState struct {
 	loc     *jswani.Object // the frame's location stub
 	nav     jswani.Value   // navigator seen by the frame's scripts
 	console jswani.Value   // console seen by the frame's scripts
+
+	docParsed *dom.Document // the frame's parsed document (scripts and sheets)
+	href      string        // the frame document's URL: about:blank, about:srcdoc or a real URL
+	// fromFile is set when the document was read from the local file the
+	// loader saved for the frame's src (not an empty fallback).
+	fromFile bool
+	// ran is set once runInitialFrames has processed the frame.
+	ran bool
+	// sub is the frame document's own session, started by runFrame over
+	// its own parse of the document (subRoot), separate from the tree
+	// above: the parent's contentDocument view and the frame's live
+	// document never share nodes, so the two session loops cannot race
+	// on one tree.
+	sub     *jswaniSession
+	subRoot *dom.Node
 }
 
 const emptyFrameDocument = "<!DOCTYPE html><html><head></head><body></body></html>"
+
+const (
+	// maxFrameFileSize bounds a frame document read from disk.
+	maxFrameFileSize = 16 << 20
+	// maxInitialFrames caps the frames runInitialFrames processes.
+	maxInitialFrames = 16
+	// maxFrameNesting is the frame depth runInitialFrames descends to; it
+	// matches layout's maxFrameDepth.
+	maxFrameNesting = 8
+)
+
+// readFrameSrc reads the document the loader saved locally for el's src. It
+// reports false when src is absent, a URL or about: reference, escapes the
+// base directory, or cannot be read.
+func (s *jswaniSession) readFrameSrc(el *dom.Node) (string, bool) {
+	src := strings.TrimSpace(el.Attr["src"])
+	if src == "" || s.baseDir == "" {
+		return "", false
+	}
+	// Like giobackend's localScript: src is a URL reference, so use only
+	// its path (no query or fragment) as the file path.
+	u, err := url.Parse(src)
+	if err != nil || u.Scheme != "" || u.Host != "" {
+		return "", false
+	}
+	p := u.Path
+	if p == "" || filepath.IsAbs(p) || filex.IsNetworkPath(p) {
+		return "", false
+	}
+	data, err := filex.ReadUnder(s.baseDir, filepath.Join(s.baseDir, p), maxFrameFileSize, false)
+	if err != nil {
+		return "", false
+	}
+	return string(data), true
+}
+
+// frameHref returns the URL a frame document reports as its location.
+func (s *jswaniSession) frameHref(el *dom.Node, hasSrcdoc, fromFile bool) string {
+	switch {
+	case hasSrcdoc:
+		return "about:srcdoc"
+	case fromFile:
+		if v := strings.TrimSpace(el.Attr["data-asagao-src"]); v != "" {
+			return v
+		}
+		if s.pageURL != nil {
+			if u, err := s.pageURL.Parse(strings.TrimSpace(el.Attr["src"])); err == nil {
+				return u.String()
+			}
+		}
+	default:
+		// A frame whose document was not fetched keeps its absolute src.
+		src := strings.TrimSpace(el.Attr["src"])
+		if u, err := url.Parse(src); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
+			return u.String()
+		}
+	}
+	return "about:blank"
+}
 
 // frameFor returns the state of iframe/frame element el, creating the
 // frame's document and window on first use.
@@ -42,13 +120,24 @@ func (s *jswaniSession) frameFor(el *dom.Node) *frameState {
 	vm := s.vm
 	src := emptyFrameDocument
 	srcdoc, hasSrcdoc := el.Attr["srcdoc"]
+	fromFile := false
 	if hasSrcdoc {
 		src = srcdoc
+	} else if _, remote := el.Attr["data-asagao-src"]; remote {
+		// Only a document the loader fetched for a remote frame (it
+		// marks those with data-asagao-src) is read back here. A local
+		// file frame keeps the stage-1 empty document: layout loads it
+		// from its own directory, and rebasing it onto the page's
+		// directory would break its relative references.
+		if code, ok := s.readFrameSrc(el); ok {
+			src, fromFile = code, true
+		}
 	}
-	// A src attribute is not loaded yet (stage 2): the frame gets an empty
-	// document, as about:blank does.
+	// Any other src (an unfetched URL) gives an empty document, as
+	// about:blank does.
 	parsed, err := dom.Parse(strings.NewReader(src))
 	if err != nil || parsed.Body == nil {
+		fromFile = false
 		parsed, err = dom.Parse(strings.NewReader(emptyFrameDocument))
 		if err != nil || parsed.Body == nil {
 			panic(vm.NewTypeError("iframe: cannot create document"))
@@ -66,7 +155,7 @@ func (s *jswaniSession) frameFor(el *dom.Node) *frameState {
 	// separate realm, approximate that by inheriting from the main global
 	// object; the own properties set below still take precedence.
 	win.SetPrototype(global)
-	fr := &frameState{el: el, root: root, doc: docObj, win: win}
+	fr := &frameState{el: el, root: root, doc: docObj, win: win, docParsed: parsed, fromFile: fromFile}
 
 	win.Set("window", win.Val())
 	win.Set("self", win.Val())
@@ -76,20 +165,38 @@ func (s *jswaniSession) frameFor(el *dom.Node) *frameState {
 	win.Set("frameElement", s.b.wrap(el))
 	win.Set("document", docObj.Val())
 
-	href, pathname := "about:blank", "blank"
+	href := s.frameHref(el, hasSrcdoc, fromFile)
+	fr.href = href
+	protocol, host, hostname, port, search, hash, pathname, origin := "about:", "", "", "", "", "", "blank", "null"
 	if hasSrcdoc {
-		href, pathname = "about:srcdoc", "srcdoc"
+		pathname = "srcdoc"
+	}
+	if u, err := url.Parse(href); err == nil && u.Scheme != "" && u.Scheme != "about" {
+		protocol, host, hostname, port = u.Scheme+":", u.Host, u.Hostname(), u.Port()
+		pathname = u.EscapedPath()
+		if u.RawQuery != "" {
+			search = "?" + u.RawQuery
+		}
+		if u.Fragment != "" {
+			hash = "#" + u.Fragment
+		}
+		if u.Scheme == "http" || u.Scheme == "https" {
+			origin = u.Scheme + "://" + u.Host
+			if pathname == "" {
+				pathname = "/"
+			}
+		}
 	}
 	loc := vm.NewObject()
 	loc.Set("href", href)
-	loc.Set("protocol", "about:")
-	loc.Set("host", "")
-	loc.Set("hostname", "")
-	loc.Set("port", "")
-	loc.Set("search", "")
-	loc.Set("hash", "")
+	loc.Set("protocol", protocol)
+	loc.Set("host", host)
+	loc.Set("hostname", hostname)
+	loc.Set("port", port)
+	loc.Set("search", search)
+	loc.Set("hash", hash)
 	loc.Set("pathname", pathname)
-	loc.Set("origin", "null")
+	loc.Set("origin", origin)
 	loc.Set("toString", func(call jswani.FunctionCall) jswani.Value { return vm.ToValue(href) })
 	fr.loc = loc
 	// location must be an own data property: the main global's location
@@ -155,6 +262,209 @@ func (s *jswaniSession) runInFrame(fr *frameState, name, code string) error {
 		fr.win.Val(), fr.doc.Val(), fr.win.Val(), global, global,
 		s.b.wrap(fr.el), fr.loc.Val(), fr.nav, fr.console)
 	return err
+}
+
+// frameScriptResolver returns the resolver for the src of scripts in a frame
+// document: files under the base directory only, like giobackend's
+// localScript. URLs, absolute paths and network paths are refused.
+func (s *jswaniSession) frameScriptResolver() func(src string) (string, bool) {
+	return func(src string) (string, bool) {
+		if s.baseDir == "" {
+			return "", false
+		}
+		u, err := url.Parse(src)
+		if err != nil || u.Scheme != "" || u.Host != "" {
+			return "", false
+		}
+		p := u.Path
+		if p == "" || filepath.IsAbs(p) || filex.IsNetworkPath(p) {
+			return "", false
+		}
+		data, err := filex.ReadUnder(s.baseDir, filepath.Join(s.baseDir, p), 8<<20, false)
+		if err != nil {
+			return "", false
+		}
+		return string(data), true
+	}
+}
+
+// framesIn returns the iframe / frame elements under root in document order.
+func framesIn(root *dom.Node) []*dom.Node {
+	var out []*dom.Node
+	var walk func(n *dom.Node)
+	walk = func(n *dom.Node) {
+		if n.Tag == "iframe" || n.Tag == "frame" {
+			out = append(out, n)
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(root)
+	return out
+}
+
+// runInitialFrames runs the documents the loader saved for src frames
+// (Issue #817). Each frame document gets its own session — its own realm,
+// like a cross-origin frame in a browser — so its scripts share one
+// global scope among themselves, see their own document and location,
+// and fire their own DOMContentLoaded. It runs inside the initial job,
+// after the main document's scripts and before its DOMContentLoaded;
+// frames nested in a frame document are run by that frame session's own
+// runInitialFrames. When a frame's initial scripts finish, its tree is
+// published as the srcdoc of its element, so layout draws the executed
+// document through the existing srcdoc path. A srcdoc frame keeps the
+// stage-1 behavior (no automatic script run), and a frame whose
+// document could not be loaded keeps its empty document.
+func (s *jswaniSession) runInitialFrames(ctx context.Context) {
+	if s.frameDepth >= maxFrameNesting {
+		return
+	}
+	count := 0
+	for _, el := range framesIn(s.b.root) {
+		if count >= maxInitialFrames {
+			return
+		}
+		if ctx.Err() != nil || s.closing.Load() {
+			return
+		}
+		if s.runFrame(ctx, el) {
+			count++
+		}
+	}
+}
+
+// runFrame starts the sub-session of one src frame element and runs its
+// initial scripts. It reports whether the frame was loaded from a file
+// (and so counts against maxInitialFrames).
+func (s *jswaniSession) runFrame(ctx context.Context, el *dom.Node) bool {
+	if el.Tag != "iframe" {
+		// A frameset <frame> is drawn by layout from its src file;
+		// layout's frameset path has no srcdoc, so there is nothing to
+		// publish an executed tree into.
+		return false
+	}
+	if _, has := el.Attr["srcdoc"]; has {
+		return false
+	}
+	if ctx.Err() != nil || s.closing.Load() {
+		return false
+	}
+	fr := s.frameFor(el)
+	if !fr.fromFile || fr.ran {
+		// An empty fallback (the document could not be loaded) is not
+		// published: the frame stays as it was.
+		return false
+	}
+	data, ok := s.readFrameSrc(el)
+	if !ok {
+		return false
+	}
+	// The sub-session runs over its own parse of the document, not the
+	// tree frameFor wrapped for contentDocument: the two loops must
+	// never share nodes.
+	parsed, err := dom.Parse(strings.NewReader(data))
+	if err != nil || parsed.Body == nil {
+		return false
+	}
+	root := parsed.Body
+	for root.Parent != nil {
+		root = root.Parent
+	}
+	fr.ran = true
+	fr.subRoot = root
+	u, err := url.Parse(fr.href)
+	if err != nil || u.Scheme == "about" {
+		u = s.pageURL
+	}
+	sub := startSession(parsed, u, s.store, s.log, s.clk, s.timeLimit, s.memLimit)
+	fr.sub = sub
+	sub.baseDir = s.baseDir
+	sub.frameDepth = s.frameDepth + 1
+	if c := s.getHTTPClient(); c != nil {
+		sub.setHTTPClient(c)
+	}
+	sub.setUserAgent(s.ua())
+	if langs := s.languages(); len(langs) > 0 {
+		sub.setLanguages(langs)
+	}
+	s.subsMu.Lock()
+	s.subSessions = append(s.subSessions, sub)
+	s.subsMu.Unlock()
+	if s.interruptFlag.Load() {
+		sub.interrupt()
+	}
+	sub.runContext(ctx, Collect(parsed, sub.frameScriptResolver()))
+	s.publishFrame(el, fr)
+	return true
+}
+
+// publishFrame writes the frame document's current tree into el's
+// srcdoc attribute, for layout to draw. It runs on s's loop: the
+// serialization itself happens on the sub-session's loop (which owns
+// that tree), after the sub-session has refreshed its own nested
+// frames, and only the resulting string crosses over.
+func (s *jswaniSession) publishFrame(el *dom.Node, fr *frameState) {
+	sub := fr.sub
+	if sub == nil {
+		return
+	}
+	sub.republishFrames()
+	var snap string
+	sub.sync(func() {
+		materializeFormState(fr.subRoot)
+		snap = dom.Serialize(fr.subRoot)
+	})
+	el.Attr["srcdoc"] = snap
+}
+
+// republishFrames refreshes the srcdoc snapshot of every frame this
+// session has run, so changes a frame's later jobs (timers, fetch
+// callbacks) made are drawn by the next layout. The host calls it
+// through Session.RepublishFrames before laying out.
+func (s *jswaniSession) republishFrames() {
+	s.submit(func() {
+		for el, fr := range s.frames {
+			if fr.ran {
+				s.publishFrame(el, fr)
+			}
+		}
+	})
+}
+
+// materializeFormState folds the live form state (values and checkedness
+// scripts set through properties, which dom.Serialize does not see) back
+// into the tree's attributes and text, so the serialized frame document
+// renders with the values its scripts left behind.
+func materializeFormState(n *dom.Node) {
+	switch n.Tag {
+	case "textarea":
+		if n.FormValue != nil {
+			n.Children = []*dom.Node{{Text: *n.FormValue, Parent: n}}
+		}
+	case "input":
+		if n.FormValue != nil {
+			n.Attr["value"] = *n.FormValue
+		}
+		if n.FormChecked != nil {
+			if *n.FormChecked {
+				n.Attr["checked"] = ""
+			} else {
+				delete(n.Attr, "checked")
+			}
+		}
+	case "option":
+		if n.FormSelected != nil {
+			if *n.FormSelected {
+				n.Attr["selected"] = ""
+			} else {
+				delete(n.Attr, "selected")
+			}
+		}
+	}
+	for _, c := range n.Children {
+		materializeFormState(c)
+	}
 }
 
 // installFrames defines contentWindow / contentDocument on the iframe

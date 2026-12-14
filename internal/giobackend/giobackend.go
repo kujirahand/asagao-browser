@@ -920,6 +920,11 @@ func (r *Renderer) Layout(p *Parsed) (*Document, error) {
 	if err != nil {
 		return nil, err
 	}
+	if p.Session != nil {
+		// Draw remote frame documents as their scripts left them,
+		// including changes after their initial run (Issue #817).
+		p.Session.RepublishFrames()
+	}
 	doc, baseDir := p.Doc, p.BaseDir
 	if rec := loadprofile.Active(); rec != nil {
 		// Node count of the final document (Issue #658); the walk runs

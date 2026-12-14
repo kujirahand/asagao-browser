@@ -96,6 +96,7 @@ type sessionImpl interface {
 	setLanguages(langs []string)
 	setClipboard(func(ClipboardRequest) bool)
 	sync(fn func())
+	republishFrames()
 	jobsDone() int64
 	dirtyJobs() int64
 	mutatingJobs() int64
@@ -507,6 +508,11 @@ func (s *Session) SetBaseDir(dir string) { s.impl.setBaseDir(dir) }
 // that reads the DOM (layout, above all) never races a job mutating it.
 // Called from the loop goroutine itself, fn runs inline.
 func (s *Session) Sync(fn func()) { s.impl.sync(fn) }
+
+// RepublishFrames refreshes what layout draws for the frames whose
+// documents this session ran (Issue #817): later frame jobs may have
+// changed those documents since their initial run.
+func (s *Session) RepublishFrames() { s.impl.republishFrames() }
 
 // JobsDone returns how many jobs have finished. It only ever increases,
 // so the host can notice jobs it has not yet reacted to (for example a

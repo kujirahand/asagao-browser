@@ -259,6 +259,18 @@ type jswaniSession struct {
 	// the frame's own document tree (frames_jswani.go). Loop-owned.
 	frames     map[*dom.Node]*frameState
 	frameRoots map[*dom.Node]*frameState
+
+	// subSessions are the sessions created for the frame documents
+	// this session loaded (Issue #817). Each runs its own realm over
+	// the frame's document tree; their job counters fold into this
+	// session's, and they are interrupted and closed with it. subsMu
+	// guards the slice: entries are appended on the loop goroutine
+	// and read from the host's goroutine.
+	subSessions []*jswaniSession
+	subsMu      sync.Mutex
+	// frameDepth is this session's frame nesting level (0 for a
+	// top-level document); it bounds sub-session creation.
+	frameDepth int
 }
 
 type queuedTask struct {
@@ -1480,19 +1492,55 @@ func (s *jswaniSession) setGeometry(f func(*dom.Node) Geometry) {
 
 func (s *jswaniSession) sync(fn func()) { s.submit(fn) }
 
-func (s *jswaniSession) jobsDone() int64 { return s.jobsDoneN.Load() }
+func (s *jswaniSession) jobsDone() int64 {
+	n := s.jobsDoneN.Load()
+	for _, sub := range s.subs() {
+		n += sub.jobsDone()
+	}
+	return n
+}
 
-func (s *jswaniSession) dirtyJobs() int64 { return s.dirtyJobsN.Load() }
+func (s *jswaniSession) dirtyJobs() int64 {
+	n := s.dirtyJobsN.Load()
+	for _, sub := range s.subs() {
+		n += sub.dirtyJobs()
+	}
+	return n
+}
 
-func (s *jswaniSession) mutatingJobs() int64 { return s.mutJobsN.Load() }
+func (s *jswaniSession) mutatingJobs() int64 {
+	n := s.mutJobsN.Load()
+	for _, sub := range s.subs() {
+		n += sub.mutatingJobs()
+	}
+	return n
+}
 
 func (s *jswaniSession) busy() bool {
-	return s.activeJobs.Load() > 0 || s.pendingTasks.Load() > 0
+	if s.activeJobs.Load() > 0 || s.pendingTasks.Load() > 0 {
+		return true
+	}
+	for _, sub := range s.subs() {
+		if sub.busy() {
+			return true
+		}
+	}
+	return false
+}
+
+// subs returns a snapshot of the frame sub-sessions.
+func (s *jswaniSession) subs() []*jswaniSession {
+	s.subsMu.Lock()
+	defer s.subsMu.Unlock()
+	return append([]*jswaniSession(nil), s.subSessions...)
 }
 
 func (s *jswaniSession) interrupt() {
 	s.interruptFlag.Store(true)
 	s.interruptCurrent("time limit exceeded")
+	for _, sub := range s.subs() {
+		sub.interrupt()
+	}
 }
 
 func (s *jswaniSession) run(scripts []Script) {
@@ -1601,6 +1649,10 @@ func (s *jswaniSession) runContext(ctx context.Context, scripts []Script) {
 			}
 			s.log("error", fmt.Sprintf("%s: %v (script stopped; continuing page load)", sc.Name, interrupted))
 		}
+		// Frame documents loaded from a src run in their own sessions
+		// after the main document's scripts, before its
+		// DOMContentLoaded (Issue #817).
+		s.runInitialFrames(ctx)
 		limit, ok := jobBudget()
 		if !ok {
 			return
@@ -1817,6 +1869,10 @@ func (s *jswaniSession) fireProps(typ string, n *dom.Node, ran, prevented *bool,
 }
 
 func (s *jswaniSession) close() {
+	// Frame sub-sessions end with the session that created them.
+	for _, sub := range s.subs() {
+		sub.close()
+	}
 	s.closeOnce.Do(func() {
 		s.closing.Store(true)
 		s.cancelCtx()
@@ -1830,6 +1886,12 @@ func (s *jswaniSession) close() {
 		return
 	}
 	<-s.done
+	// The loop has exited, so no new sub-session can appear: close any
+	// a job started after the snapshot above (the initial job may
+	// still have been creating frame sessions when close began).
+	for _, sub := range s.subs() {
+		sub.close()
+	}
 }
 
 func (s *jswaniSession) setOnJobDone(f func()) {

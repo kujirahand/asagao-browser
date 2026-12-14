@@ -73,6 +73,7 @@ func (stubSession) setReferrer(string)                              {}
 func (stubSession) setUserAgent(string)                             {}
 func (stubSession) setLanguages([]string)                           {}
 func (stubSession) sync(fn func())                                  { fn() }
+func (stubSession) republishFrames()                                {}
 func (stubSession) jobsDone() int64                                 { return 0 }
 func (stubSession) dirtyJobs() int64                                { return 0 }
 func (stubSession) mutatingJobs() int64                             { return 0 }
