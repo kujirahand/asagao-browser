@@ -47,6 +47,13 @@ func eachMissingGlyph(pages []*Page, fonts *text.FontSet, fn func(r rune)) {
 				missing, ok := cache[k]
 				if !ok {
 					missing = face.GlyphID(r) == 0
+					if missing && fonts.EmojiFor(face, r) != nil {
+						// The drawing paths (giobackend, raster) stand
+						// in the color emoji bitmap for a rune the text
+						// face cannot draw, so it is not shown as tofu
+						// (Issue #821).
+						missing = false
+					}
 					cache[k] = missing
 				}
 				if missing {
