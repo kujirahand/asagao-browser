@@ -1837,7 +1837,7 @@ func drawVisiblePages(ops *op.Ops, doc *giobackend.Document, pos layout.Position
 		// the page transform; DrawPinned positions them from the
 		// scroll state (minY is the viewport top in page points).
 		page.DrawPinned(ops, minY, maxY-minY, true)
-		page.Draw(ops, minY, maxY)
+		page.DrawScaled(ops, minY, maxY, float64(k))
 		selection.draw(ops, i, minY, maxY)
 		page.DrawPinned(ops, minY, maxY-minY, false)
 		scale.Pop()

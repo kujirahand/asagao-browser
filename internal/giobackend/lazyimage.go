@@ -71,12 +71,13 @@ func (d *Document) ApplyLoadedImage(node *dom.Node, newSrc string) bool {
 		if !ok {
 			continue
 		}
-		maxBand := int(math.Ceil(page.Height/bandHeight)) - 1
-		first := max(int(math.Floor(minY/bandHeight)), 0)
+		bh := page.bandHeightPt()
+		maxBand := int(math.Ceil(page.Height/bh)) - 1
+		first := max(int(math.Floor(minY/bh)), 0)
 		if first > maxBand {
 			continue // 存在する帯の範囲外（末尾境界上など）なので帯は消さない
 		}
-		last := min(int(math.Ceil(maxY/bandHeight))-1, maxBand)
+		last := min(int(math.Ceil(maxY/bh))-1, maxBand)
 		last = max(last, first) // 帯の範囲内にある高さ 0 の画像でも先頭の帯は捨てる
 		for idx := first; idx <= last; idx++ {
 			delete(page.bands, idx)
