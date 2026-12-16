@@ -114,7 +114,11 @@ func (s *jswaniSession) onScriptInserted(n *dom.Node) {
 		}
 		s.submitNetworkJob(func() {
 			s.runJobNamed("dynscript", func() {
+				retrying := false
 				defer func() {
+					if retrying {
+						return
+					}
 					s.pendingDyn--
 					s.maybeFireLoad()
 				}()
@@ -133,18 +137,37 @@ func (s *jswaniSession) onScriptInserted(n *dom.Node) {
 					s.fireScriptEvent(n, "error")
 					return
 				}
-				// document.currentScript names the element while its
-				// code runs (Turbopack chunks self-register with it).
-				prev := s.curScript
-				s.curScript = n
-				var rerr error
-				if fr != nil {
-					rerr = s.runInFrame(fr, url, string(body))
-				} else {
-					_, rerr = s.vm.RunScript(url, string(body))
+				if s.runDynamicBody(n, fr, url, string(body), false) {
+					// Issue #835: a browser never stops a classic script
+					// mid-run, so a script the watchdog aborted is re-run
+					// once from the already-fetched body, in a fresh job
+					// with a fresh time budget. A second interruption is
+					// final. pendingDyn stays raised and load stays
+					// unfired until the retry completes; the queued task
+					// keeps the session busy meanwhile.
+					//
+					// The retry is best-effort, not a rollback: side
+					// effects of the partial first run stay in place, so
+					// a script that is not safe to run twice, or whose
+					// first run already passed top-level let/const/class
+					// declarations (the retry then fails at once with a
+					// redeclaration error), ends where it does today —
+					// load fires and the failure is logged. The retry
+					// recovers the common case behind Issue #835: a
+					// registration-style script (one mw.loader.impl
+					// call) whose first run was slowed past the limit
+					// by transient CPU contention.
+					retrying = true
+					s.enqueueTaskNamed("dynscript", func() {
+						defer func() {
+							s.pendingDyn--
+							s.maybeFireLoad()
+						}()
+						s.runDynamicBody(n, fr, url, string(body), true)
+						s.fireScriptEvent(n, "load")
+					})
+					return
 				}
-				s.curScript = prev
-				s.logScriptError(url, rerr)
 				// The fetch succeeded, so load fires even when the
 				// script threw, as in browsers. Firing inside the job
 				// keeps it ahead of the window load event.
@@ -152,6 +175,29 @@ func (s *jswaniSession) onScriptInserted(n *dom.Node) {
 			})
 		})
 	}()
+}
+
+// runDynamicBody executes a fetched dynamic script body with
+// document.currentScript naming n. It reports whether the run ended in a
+// watchdog interruption that the caller should retry; an interruption is
+// logged only on the final attempt, other errors are always logged.
+func (s *jswaniSession) runDynamicBody(n *dom.Node, fr *frameState, url, body string, final bool) (interrupted bool) {
+	// document.currentScript names the element while its code runs
+	// (Turbopack chunks self-register with it).
+	prev := s.curScript
+	s.curScript = n
+	var rerr error
+	if fr != nil {
+		rerr = s.runInFrame(fr, url, body)
+	} else {
+		_, rerr = s.vm.RunScript(url, body)
+	}
+	s.curScript = prev
+	if _, ok := rerr.(*jswani.InterruptedError); ok && !final {
+		return true
+	}
+	s.logScriptError(url, rerr)
+	return false
 }
 
 // fireScriptEvent delivers a load or error event to a dynamically
