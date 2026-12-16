@@ -1075,6 +1075,18 @@ func (s *jswaniSession) runWithGuard(g *guardState, fn func()) time.Duration {
 	}
 	fn()
 	g.stop()
+	// Report the time-watchdog stages that fired during this job. The
+	// timer goroutine cannot call s.log (it is not goroutine-safe), so
+	// the stages are logged here, on the loop goroutine, at job end.
+	g.mu.Lock()
+	stage := g.stage
+	g.mu.Unlock()
+	if stage > 3 {
+		stage = 3
+	}
+	for st := 1; st <= stage; st++ {
+		s.log("error", timeLimitStageMessage(st))
+	}
 	s.guardMu.Lock()
 	if s.curGuard == g {
 		s.curGuard = nil
@@ -1172,6 +1184,18 @@ type guardState struct {
 	// memThreshold is the process heap size (HeapAlloc) above which
 	// the watchdog interrupts the job; 0 disables the memory watchdog.
 	memThreshold uint64
+	// limit is the job's time limit; each grace period of the staged time
+	// watchdog derives from it.
+	limit time.Duration
+	// stage is how far the time watchdog has escalated: 0 = nothing
+	// delivered yet, 1 = catchable interrupt delivered, 2 = hard
+	// interrupt delivered, 3 = final interrupt delivered (the timer
+	// keeps re-delivering at stage 3 until the job ends, so a job
+	// that outlives a delivery — e.g. it was stuck in a native call
+	// while the stages fired, or it runs several outermost calls
+	// under this guard — is still stopped). The memory watchdog is
+	// never staged.
+	stage int
 }
 
 // pause stops the time limit clock and suspends memory sampling,
@@ -1294,7 +1318,7 @@ func (s *jswaniSession) mayCollectBaseline() bool {
 // newGuard builds a guard with the time limit and, when memThreshold is
 // non-zero, a watchdog that samples the process heap against it.
 func (s *jswaniSession) newGuard(limit time.Duration, memThreshold uint64) *guardState {
-	g := &guardState{deadline: time.Now().Add(limit), memThreshold: memThreshold}
+	g := &guardState{deadline: time.Now().Add(limit), memThreshold: memThreshold, limit: limit}
 	g.interrupt = func(msg string) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
@@ -1302,7 +1326,8 @@ func (s *jswaniSession) newGuard(limit time.Duration, memThreshold uint64) *guar
 			s.vm.Interrupt(msg)
 		}
 	}
-	g.timer = time.AfterFunc(limit, func() { g.interrupt("time limit exceeded") })
+	// The timer keeps this callback across resume's Reset.
+	g.timer = time.AfterFunc(limit, func() { g.fireTimeLimit(s) })
 	if memThreshold > 0 {
 		g.done = make(chan struct{})
 		done := g.done
@@ -1336,6 +1361,57 @@ func (s *jswaniSession) newGuard(limit time.Duration, memThreshold uint64) *guar
 		}()
 	}
 	return g
+}
+
+// fireTimeLimit is the time watchdog's timer callback. It escalates one
+// stage per firing: a catchable interrupt, then (after a grace equal to
+// the limit) the uncatchable one that still runs finally blocks, then
+// (after hardInterruptGrace) the one that abandons finally blocks. At
+// the final stage the timer keeps re-arming and re-delivering every
+// hardInterruptGrace until the job ends: a delivery can be missed (the
+// job was in a native call while the stages fired) or consumed by one
+// of several outermost calls running under this guard, and the job
+// must still be stopped. Nothing is delivered while the guard is
+// finished or paused; resume re-arms the timer with the time left.
+func (g *guardState) fireTimeLimit(s *jswaniSession) {
+	g.mu.Lock()
+	if g.finished || g.paused {
+		g.mu.Unlock()
+		return
+	}
+	g.stage++
+	stage := g.stage
+	if stage > 3 {
+		stage = 3
+	}
+	switch stage {
+	case 1:
+		g.deadline = time.Now().Add(g.limit)
+		g.timer.Reset(g.limit)
+	case 2, 3:
+		grace := hardInterruptGrace(g.limit)
+		g.deadline = time.Now().Add(grace)
+		g.timer.Reset(grace)
+	}
+	// Deliver under g.mu so stop() cannot be overtaken by a late interrupt.
+	// The stage transition is only recorded here: s.log is not safe to
+	// call from the timer goroutine, so runWithGuard logs the stages
+	// that fired when the job ends, on the loop goroutine.
+	s.vm.InterruptCatchable("time limit exceeded")
+	g.mu.Unlock()
+}
+
+// timeLimitStageMessage describes one fired stage of the time watchdog
+// for the session log.
+func timeLimitStageMessage(stage int) string {
+	switch stage {
+	case 1:
+		return "time limit exceeded: delivered as a catchable interrupt; the job may recover within the grace period"
+	case 2:
+		return "time limit exceeded: grace expired; interrupting the job"
+	default:
+		return "time limit exceeded: abandoning the job's cleanup"
+	}
 }
 
 // formatJSError formats a jswani error for the console. For a JS exception,

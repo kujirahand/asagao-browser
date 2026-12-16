@@ -11,8 +11,19 @@ import (
 )
 
 // defaultTimeLimit bounds the running time of one job (the initial
-// scripts as a whole, one timer callback, or one event dispatch).
+// scripts as a whole, one timer callback, or one event dispatch). The
+// limit is enforced in stages: at the limit the job gets a catchable
+// InterruptError so it can clean up; a job still running one more limit
+// later is interrupted uncatchably (finally blocks still run), and after
+// hardInterruptGrace more its cleanup is abandoned too.
 const defaultTimeLimit = 5 * time.Second
+
+// hardInterruptGrace is how long the second (uncatchable, finally-running)
+// interrupt may take before the third stage abandons finally blocks. A
+// job's total time is therefore bounded by limit + limit + hardGrace.
+func hardInterruptGrace(limit time.Duration) time.Duration {
+	return min(time.Second, limit)
+}
 
 // defaultMemLimit bounds the JS heap during one job. A watchdog polls
 // the process heap and interrupts the runtime past the limit; the figure
