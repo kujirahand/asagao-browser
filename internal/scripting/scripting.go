@@ -570,13 +570,16 @@ func New() Engine {
 	return newEngine()
 }
 
-// Collect returns the runnable scripts of doc in document order. resolve
-// maps a src value to the script's code; a script whose code cannot be
-// obtained is skipped. It works with or without the build tag.
+// Collect returns the runnable scripts of doc. Classic scripts run first in
+// document order, followed by module scripts and deferred external classic
+// scripts in document order. DOMContentLoaded fires after the whole list,
+// matching the HTML spec order. resolve maps a src value to the script's code;
+// a script whose code cannot be obtained is skipped. It works with or without
+// the build tag.
 //
-// Data blocks are skipped. Module scripts run after classic scripts.
+// Data blocks are skipped.
 func Collect(doc *dom.Document, resolve func(src string) (string, bool)) []Script {
-	var out, modules []Script
+	var out, deferred []Script
 	for idx, s := range doc.Scripts {
 		_, fallback := s.Attr["nomodule"]
 		if !IsPageScript(s.Type, fallback) {
@@ -590,13 +593,14 @@ func Collect(doc *dom.Document, resolve func(src string) (string, bool)) []Scrip
 			}
 			sc.Source, sc.Name = code, s.Src
 		}
-		if sc.module {
-			modules = append(modules, sc)
+		_, hasDefer := s.Attr["defer"]
+		if sc.module || (s.Src != "" && hasDefer) {
+			deferred = append(deferred, sc)
 		} else {
 			out = append(out, sc)
 		}
 	}
-	return append(out, modules...)
+	return append(out, deferred...)
 }
 
 // IsPageScript reports whether a document script should be loaded and run.

@@ -778,6 +778,14 @@ GUI ブラウザの `navigator.clipboard.writeText()` と `readText()` は OS �
 
 ビューアでは、任意の要素上でポインタを押して離すと `mousedown`、`mouseup` が配送され、押した要素と離した要素が同じ場合は `click` も配送されます（`clientX` / `clientY` はページ座標）。フォーカスは `mousedown` のときに最も近いフォーカス可能な祖先へ移動しますが、リスナーがキャンセルした場合は移動しません。独自のクリック処理を持つ要素（リンク、フォーム部品、`label`、`summary`、`select`、range スライダー、テキストエディタ）は従来どおりの専用動作を保ちます。キーはフォーカス中の要素へ `keydown` / `keyup` として `key`、`code`、修飾キーの状態とともに配送されます。テキストエディタ（ページ内の部品やアドレスバー）がフォーカス中は、キーはテキスト編集に使われ転送されません。ただし単一行のテキスト欄での Enter は例外で、`keydown` / `keyup` として配送され、他のブラウザと同じくその欄のフォームを暗黙送信します。送信はフォームのデフォルトボタン（文書順で最初の送信ボタン。disabled の場合は送信しません）経由で、送信ボタンが無いフォームでは、暗黙送信をブロックするフィールドがその欄1つだけのときだけ行われます。ページ内のテキスト部品がエディタのフォーカスを得たり失ったりすると `focus` / `blur` が発火し、フォーカス中に値が編集されていた場合はフォーカスを失うときに `change` も発火します。ブラウザ側のショートカット（Alt+矢印、Ctrl/Cmd+R、F5、Esc）はビューアが処理し、ページへは転送されません。
 
+### スクリプト: 実行順序
+
+文書のスクリプトは1つの初期ジョブで実行されます。classic スクリプトは文書順に先に実行されます。`defer` 属性と外部 `src` を持つ classic スクリプトは延期され、module スクリプトも同様です。延期されたスクリプトと module スクリプトは classic スクリプトの後に文書順で実行され、すべて終わってから `DOMContentLoaded` が発火します（HTML 標準の規定する順序）。インラインスクリプトの `defer` 属性は効果がありません。`async` 属性には対応しておらず、`async` を持つスクリプトは通常の classic スクリプトと同じく文書順に実行されます（module スクリプトは延期キューのままです）。ページが後から文書へ挿入したスクリプトは、それぞれ独自のジョブとして挿入順に実行されます。
+
+### スクリプト: IntersectionObserver
+
+`IntersectionObserver` のコールバックが受け取るエントリは、公開されている `IntersectionObserverEntry` コンストラクタのインスタンスで、そのプロトタイプに `time`・`rootBounds`・`boundingClientRect`・`intersectionRect`・`isIntersecting`・`intersectionRatio`・`target` を持ちます。
+
 ### スクリプト: WebSocket（任意のビルドタグ）
 
 スクリプトエンジン（`asagao_js`）は `WebSocket` API の中核（テキスト・`Blob`・`ArrayBuffer`・型付き配列の `send`、`close`、`binaryType`、`onopen` / `onmessage` / `onerror` / `onclose`、`addEventListener`）も備えますが、`asagao_websocket` タグを加えたビルド（`just build` と両方のリリースバイナリに含まれます）でのみ有効です。このタグがなければ `WebSocket` は定義されません。受け付けるのは `ws:` と `wss:` の URL だけで、`https:` 文書からの平文 `ws:` 接続は拒否し、自動再接続はせず、圧縮拡張には対応しません。
