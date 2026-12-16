@@ -569,6 +569,10 @@ func TestButtonIconOnlyOversizedIconScalesToFit(t *testing.T) {
 	if img.W > c.W+0.01 || img.H > c.H+0.01 {
 		t.Errorf("icon %vx%v overflows button %vx%v", img.W, img.H, c.W, c.H)
 	}
+	// The 48px icon measures 36pt and the button is 24pt, so the icon
+	// is scaled to exactly fill the button (not merely kept inside it).
+	nearPt(t, "scaled icon width", img.W, 24)
+	nearPt(t, "scaled icon height", img.H, 24)
 	nearPt(t, "icon vertical center", img.Y+img.H/2, c.Y+c.H/2)
 	nearPt(t, "icon horizontal center", img.X+img.W/2, c.X+c.W/2)
 }
