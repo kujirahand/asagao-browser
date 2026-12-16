@@ -11,8 +11,9 @@ import (
 // existing objects" list in docs/unsupported.md. Every member the
 // document lists as unimplemented must actually be absent (undefined
 // / throwing), and the members removed from the list in the #248
-// inventory (innerText, childNodes, attributes, dataset, and
-// getAttributeNames in Issue #831) must actually work. If a future change implements a listed member (or
+// inventory (innerText, childNodes, attributes, dataset,
+// getAttributeNames in Issue #831, and createTreeWalker in Issue
+// #828) must actually work. If a future change implements a listed member (or
 // breaks a removed one), this test fails and the document must be
 // updated in the same change.
 func TestUnsupportedInventory248(t *testing.T) {
@@ -88,6 +89,17 @@ if (an.join(",") !== "class,data-foo-bar,data-new-prop,id" || el.getAttributeNam
 // attribute names in name order, matching the attributes snapshot.
 if (typeof el.getAttributeNames !== "function") works.push("getAttributeNames-type");
 else if (el.getAttributeNames().join(",") !== "class,data-foo-bar,data-new-prop,id,title") works.push("getAttributeNames:" + el.getAttributeNames().join(","));
+// document.createTreeWalker was implemented in #828: a walker over
+// el with SHOW_ELEMENT visits its element children in order (the
+// <b> above was appended to el earlier in this test).
+if (typeof document.createTreeWalker !== "function") works.push("createTreeWalker-type");
+else {
+  var tw = document.createTreeWalker(el, NodeFilter.SHOW_ELEMENT);
+  var twNames = [];
+  var twn;
+  while ((twn = tw.nextNode()) !== null) twNames.push(twn.tagName);
+  if (twNames.join(",") !== "P,SPAN,B") works.push("createTreeWalker:" + twNames.join(","));
+}
 // document.styleSheets was implemented in #490: it must be a list.
 if (!document.styleSheets || document.styleSheets.length !== 0) works.push("styleSheets");
 // document.readyState was implemented in #518: after Run it is "complete".
