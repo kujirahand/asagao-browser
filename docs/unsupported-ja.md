@@ -270,9 +270,9 @@ JavaScript は `-tags asagao_js` ビルド時に `jswani` 上で動作します�
 - **違いのある実装**: `MessageChannel` / `MessagePort` は同一スクリプトコンテキスト内でのみ動作します（`MessagePort` はグローバルとして公開され、コンストラクタを呼ぶと `Illegal constructor` を投げます。プロトタイプに `postMessage` / `start` / `close` があり、`port instanceof MessagePort` は真になります）。データは参照のまま渡され（structured clone なし）、transfer 指定は無視され、イベントの `ports` は常に空です。ポートは `start()`、`onmessage` への代入、`message` リスナーの登録のいずれかで配送を開始し、配送は1メッセージにつき1タスクとして行われます（Issue #569）。
 - **違いのある実装**: スクリプトが挿入した `rel="stylesheet"`（`alternate` を除く）または `as="style"`（`as` なしも可）の `rel="preload"` の `<link>` には、セッションが `href` を取得したあと `load` / `error` イベントが届きますが、取得した CSS はレイアウトに適用されません（ページローダーがインライン化した CSS には影響しません）。挿入後の `href` の変更は追跡されません（Issue #569）。
 - **違いのある実装**: スクリプトが挿入した `<script>` は `document.currentScript` がその要素に設定された状態で実行され、外部スクリプトには実行後（例外を投げても）に `load` イベント、取得に失敗した場合は `error` イベントが届きます。インラインスクリプトには、ブラウザと同様に `load` イベントは届きません（Issue #569）。
-- **`Element` / `Node`**: `outerHTML`, `getAttributeNames()`
+- **`Element` / `Node`**: `outerHTML`
 - **`navigator`**: `sendBeacon()` は応答を待たない POST として実装済み（http/https のみ、本文は 64 KiB まで、credentials mode は Beacon 仕様どおり `include`）。リクエストを受理した時点で `true` を返し、結果はスクリプトに通知しません
 - **`URLSearchParams`**: `sort()`（`append()` / `delete()` / `set()` / `entries()` / `keys()` / `values()` / `forEach()` / `[Symbol.iterator]` は実装済み）
 - **`XMLHttpRequest`**: `responseType` の `"arraybuffer"` / `"blob"` / `"document"`、`responseXML`（常に `null`）、`upload`
 
-仕様と異なる形で実装済みのもの: `innerText` は `textContent` の別名（レイアウトを考慮した改行や可視性は扱わない）、`childNodes`、`children` と `attributes` は生きた `NodeList` / `HTMLCollection` / `NamedNodeMap` ではなくスナップショット配列を返す、`dataset` は `data-*` 属性の生きたビュー。（棚卸しは Issue #248 でプローブにより検証済み。この一覧は `TestUnsupportedInventory248` で守られている。）
+仕様と異なる形で実装済みのもの: `innerText` は `textContent` の別名（レイアウトを考慮した改行や可視性は扱わない）、`childNodes`、`children` と `attributes` は生きた `NodeList` / `HTMLCollection` / `NamedNodeMap` ではなくスナップショット配列を返す、`getAttributeNames()` は属性名を名前順に並べたスナップショット配列を返す（ツリーは属性をマップに保持するため、ソース順は保持されない）、`dataset` は `data-*` 属性の生きたビュー。（棚卸しは Issue #248 でプローブにより検証済み。この一覧は `TestUnsupportedInventory248` で守られている。）

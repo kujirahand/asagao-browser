@@ -11,9 +11,10 @@
 // the subset internal/css understands (tag, .class, #id, descendant, and
 // comma lists).
 //
-// Limitation: dom.Node keeps attributes in a map, so their order is not
-// preserved. Any API that enumerates attributes (attributes,
-// getAttributeNames) would have an undefined order; none is provided.
+// Limitation: dom.Node keeps attributes in a map, so their source order
+// is not preserved. The APIs that enumerate attributes (attributes,
+// getAttributeNames) therefore return them in deterministic name order
+// instead.
 package scripting
 
 import (
