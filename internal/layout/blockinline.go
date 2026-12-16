@@ -132,33 +132,44 @@ func inlineBlockSizedBox(n *dom.Node, st *css.Style) bool {
 // instead of drawing a flattened text label. A button holding only text,
 // an SVG icon or inline elements is a plain label control.
 //
-// A single block-level picture child (svg or canvas) does not make the
-// button flow when it is the only picture child (block-level or not)
-// and the icon of an icon+label pair: the button is a row flex container
-// and a label sits beside the icon, which the label path draws side by
-// side (Issue #825). In every other case — a block-level child of any
-// other kind, two or more pictures of any display, an icon without a
-// label, a column flex or plain button stacking its block icon — the
-// button flows as before (Issue #593). Only inline pictures never
-// flow. An <img> is
-// not a picture here: it keeps its alt-text semantics in
-// visibleButtonText and the flow path when block-level.
+// A single block-level picture child (svg or canvas) does not make a row
+// flex button flow when a label sits beside it (Issue #825), nor when it is
+// the button's only in-flow element child with no label (Issue #850): the
+// label path centers the icon, whereas the flow path would pin it to the
+// top left of the content box. Cases that still flow include a block-level
+// child of any other kind, two or more pictures, a picture beside other
+// element content with no label text, an out-of-flow child with no label
+// text, and a column flex or plain button stacking its block icon (Issue
+// #593). Out-of-flow element children (absolute, fixed, floated) count as
+// other content: the flow path draws them, the label path would drop them.
+// The label test ignores the picture's own text (a <title> or <desc> in the
+// svg, a canvas fallback), which is part of the icon. Only inline pictures
+// never flow. An <img> is not a picture here: it keeps its alt-text
+// semantics in visibleButtonText and the flow path when block-level.
 func (l *layouter) buttonFlows(n *dom.Node) bool {
 	if n == nil || n.Tag != "button" || l.styles == nil {
 		return false
 	}
-	pictures, blockPictures := 0, 0
+	pictures, blockPictures, others := 0, 0, 0
+	var picNode *dom.Node
 	for _, c := range l.styles.LayoutChildren(n) {
 		if c.IsText() {
 			continue
 		}
 		cs := l.styles.Style(c)
-		if cs == nil || cs.Display == "none" || outOfFlow(c, cs) {
+		if cs == nil || cs.Display == "none" {
+			continue
+		}
+		if outOfFlow(c, cs) {
+			others++
 			continue
 		}
 		isPicture := c.Tag == "svg" || c.Tag == "canvas"
 		if isPicture {
 			pictures++
+			picNode = c
+		} else {
+			others++
 		}
 		if isBlockLevel(cs.Display) {
 			if !isPicture {
@@ -177,7 +188,10 @@ func (l *layouter) buttonFlows(n *dom.Node) bool {
 	if st == nil || !isRowFlex(st) {
 		return true
 	}
-	return strings.TrimSpace(l.visibleButtonText(n)) == ""
+	if others > 0 {
+		return strings.TrimSpace(l.visibleButtonTextSkip(n, picNode)) == ""
+	}
+	return false
 }
 
 // isRowFlex reports whether st makes its element a flex container

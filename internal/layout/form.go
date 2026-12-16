@@ -533,7 +533,16 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 		}
 		if icon := c.icon; icon != nil {
 			if strings.TrimSpace(c.label) == "" {
-				l.emit(icon.primAt(x+(w-icon.w)/2, y+(h-icon.h)/2, c.iconNode))
+				// An icon larger than the button (a percent size or a
+				// CSS-sized button) is scaled down to fit, keeping its
+				// aspect ratio, like the pair and mask icons.
+				ic := *icon
+				if ic.w > 0 && ic.h > 0 && (ic.w > w || ic.h > h) {
+					if s := min(w/ic.w, h/ic.h); s < 1 {
+						ic.w, ic.h = ic.w*s, ic.h*s
+					}
+				}
+				l.emit(ic.primAt(x+(w-ic.w)/2, y+(h-ic.h)/2, c.iconNode))
 				break
 			}
 			// Icon and label are drawn as a centered pair (Issue #825).
