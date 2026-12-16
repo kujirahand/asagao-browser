@@ -508,3 +508,137 @@ func TestButtonKidsMultipleLines(t *testing.T) {
 		t.Errorf("two-line button height = %v, want > one-line %v", two[0].H, one[0].H)
 	}
 }
+
+// Issue #850: an icon-only row flex button whose single icon is a
+// block-level svg used to take the #593 flow path, which puts the icon
+// at the content box's top left instead of centering it as the
+// button's align-items / justify-content ask. The label path centers
+// an adopted icon, so the button must not flow.
+func TestButtonIconOnlyBlockSVGInRowFlexCentered(t *testing.T) {
+	for _, display := range []string{"inline-flex", "flex"} {
+		pages := buttonPages(t, `<body style="margin:0"><button style="display:`+display+`;align-items:center;justify-content:center;width:40pt;height:28pt;padding:0;border:0;margin:0">`+
+			`<svg style="display:block" width="16" height="16"><rect width="16" height="16" fill="red"/></svg></button></body>`)
+		cs := allControls(pages)
+		if len(cs) != 1 || cs[0].Kind != "button" {
+			t.Fatalf("%s: Controls = %+v, want one button", display, cs)
+		}
+		c := cs[0]
+		imgs, _ := buttonIconItems(pages)
+		if len(imgs) != 1 {
+			t.Fatalf("%s: image items = %d, want 1 (the icon)", display, len(imgs))
+		}
+		img := imgs[0]
+		nearPt(t, display+" icon width", img.W, 12)
+		nearPt(t, display+" icon height", img.H, 12)
+		nearPt(t, display+" icon vertical center", img.Y+img.H/2, c.Y+c.H/2)
+		nearPt(t, display+" icon horizontal center", img.X+img.W/2, c.X+c.W/2)
+	}
+}
+
+func TestButtonBlockIconBesideInlineElementStillFlows(t *testing.T) {
+	// A block icon beside other element content (here an inline-block
+	// span) with no text is not an icon-only button: the button keeps
+	// the #593 flow path so neither child is dropped (Issue #850).
+	_, g := buttonLayout(t, `<body style="margin:0"><button style="display:inline-flex;padding:0;border:0;margin:0">`+
+		`<svg id="i" style="display:block" width="16" height="16"><rect width="16" height="16" fill="red"/></svg>`+
+		`<span id="s" style="display:inline-block;width:10pt;height:10pt;background:blue"></span></button></body>`)
+	for _, id := range []string{"i", "s"} {
+		if _, ok := g[id]; !ok {
+			t.Errorf("child %s has no BoxGeometry (not flowed): %+v", id, g)
+		}
+	}
+}
+
+func TestButtonIconOnlyOversizedIconScalesToFit(t *testing.T) {
+	// An icon larger than a CSS-sized icon-only button is scaled down
+	// to fit inside it (a percent-sized icon resolves against the
+	// containing block, so this also keeps width:100% icons inside),
+	// like the icon+label pair and the mask icon (Issue #850).
+	pages := buttonPages(t, `<body style="margin:0"><button style="display:inline-flex;align-items:center;justify-content:center;width:24pt;height:24pt;padding:0;border:0;margin:0">`+
+		`<svg style="display:block" width="48" height="48"><rect width="48" height="48" fill="red"/></svg></button></body>`)
+	cs := allControls(pages)
+	if len(cs) != 1 {
+		t.Fatalf("Controls = %d, want 1", len(cs))
+	}
+	c := cs[0]
+	imgs, _ := buttonIconItems(pages)
+	if len(imgs) != 1 {
+		t.Fatalf("image items = %d, want 1 (the icon)", len(imgs))
+	}
+	img := imgs[0]
+	if img.W > c.W+0.01 || img.H > c.H+0.01 {
+		t.Errorf("icon %vx%v overflows button %vx%v", img.W, img.H, c.W, c.H)
+	}
+	nearPt(t, "icon vertical center", img.Y+img.H/2, c.Y+c.H/2)
+	nearPt(t, "icon horizontal center", img.X+img.W/2, c.X+c.W/2)
+}
+
+func TestButtonBlockIconWithFloatedSiblingStillFlows(t *testing.T) {
+	// A floated sibling is content the flow path draws; the label path
+	// would drop it, so the button keeps the flow path (Issue #850).
+	src := `<body style="margin:0"><button style="display:inline-flex;padding:0;border:0;margin:0">` +
+		`<svg id="i" style="display:block" width="16" height="16"><rect width="16" height="16" fill="red"/></svg>` +
+		`<span id="s" style="float:right;width:8pt;height:8pt;background:blue"></span></button></body>`
+	_, g := buttonLayout(t, src)
+	for _, id := range []string{"i", "s"} {
+		if _, ok := g[id]; !ok {
+			t.Errorf("child %s has no BoxGeometry (not flowed): %+v", id, g)
+		}
+	}
+	// The geometry pass alone does not prove the span is drawn inside
+	// the button: a floated child of a label-path button is only placed
+	// by the page's float context (at the page's right edge), while the
+	// flow path also draws it inside the button, whose box here sits at
+	// the origin and is far narrower than the page.
+	found := false
+	for _, f := range fills(buttonPages(t, src)) {
+		if f.Fill != nil && f.Fill.B > 0.9 && f.Fill.R < 0.1 && f.Fill.G < 0.1 && f.X < 100 {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("floated span not drawn inside the button (label path taken?)")
+	}
+}
+
+func TestButtonBlockIconTitleTextIsNotALabel(t *testing.T) {
+	// The text inside the icon itself (an svg <title>) is not a label:
+	// with a textless sibling element the button keeps the flow path
+	// instead of dropping the sibling (Issue #850).
+	_, g := buttonLayout(t, `<body style="margin:0"><button style="display:inline-flex;padding:0;border:0;margin:0">`+
+		`<svg id="i" style="display:block" width="16" height="16"><title>Menu</title><rect width="16" height="16" fill="red"/></svg>`+
+		`<span id="s" style="display:inline-block;width:10pt;height:10pt;background:blue"></span></button></body>`)
+	for _, id := range []string{"i", "s"} {
+		if _, ok := g[id]; !ok {
+			t.Errorf("child %s has no BoxGeometry (not flowed): %+v", id, g)
+		}
+	}
+}
+
+func TestButtonBlockIconWithAbsoluteBadgeStillFlows(t *testing.T) {
+	// An absolutely positioned badge is drawn by the flow path (the
+	// page's absolute machinery places it); the label path drops it
+	// entirely, so the button keeps the flow path (Issue #850).
+	pages := buttonPages(t, `<body style="margin:0"><button style="display:inline-flex;padding:0;border:0;margin:0">`+
+		`<svg style="display:block" width="16" height="16"><rect width="16" height="16" fill="red"/></svg>`+
+		`<span style="position:absolute;top:0;right:0;background:blue">3</span></button></body>`)
+	found := false
+	for _, f := range fills(pages) {
+		if f.Fill != nil && f.Fill.B > 0.9 && f.Fill.R < 0.1 && f.Fill.G < 0.1 {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("badge background not drawn (dropped by the label path?)")
+	}
+	_, texts := buttonIconItems(pages)
+	seen := false
+	for _, ti := range texts {
+		if ti.Text == "3" {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Errorf("badge text not drawn: %v", texts)
+	}
+}
