@@ -11,8 +11,8 @@ import (
 // existing objects" list in docs/unsupported.md. Every member the
 // document lists as unimplemented must actually be absent (undefined
 // / throwing), and the members removed from the list in the #248
-// inventory (innerText, childNodes, attributes, dataset) must
-// actually work. If a future change implements a listed member (or
+// inventory (innerText, childNodes, attributes, dataset, and
+// getAttributeNames in Issue #831) must actually work. If a future change implements a listed member (or
 // breaks a removed one), this test fails and the document must be
 // updated in the same change.
 func TestUnsupportedInventory248(t *testing.T) {
@@ -28,7 +28,7 @@ function absent(label, v){ if (v !== undefined) missing.push(label + "=" + typeo
 // document: every listed member is absent.
 ["visibilityState","hidden","scripts"].forEach(function(k){ absent("document."+k, document[k]); });
 // Element / Node: every listed member is absent.
-["outerHTML","getAttributeNames"].forEach(function(k){ absent("el."+k, el[k]); });
+["outerHTML"].forEach(function(k){ absent("el."+k, el[k]); });
 // matches() was implemented with the prototype query methods (Issue #541).
 if (typeof el.matches !== "function" || !el.matches("div")) works.push("el.matches=function");
 // URLSearchParams.sort and XMLHttpRequest.upload are absent.
@@ -77,11 +77,17 @@ if (!el.lastElementChild.previousElementSibling || el.lastElementChild.previousE
 // childNodes / attributes are snapshots: a previously returned
 // array does not change when the element does, a fresh read does.
 var cn = el.childNodes; var at = el.attributes; var ch = el.children;
+var an = el.getAttributeNames();
 el.appendChild(document.createElement("b"));
 el.setAttribute("title", "t");
 if (cn.length !== 2 || el.childNodes.length !== 3) works.push("childNodes-snapshot");
 if (ch.length !== 2 || el.children.length !== 3) works.push("children-snapshot");
 if (at.length !== 4 || el.attributes.length !== 5) works.push("attributes-snapshot");
+if (an.join(",") !== "class,data-foo-bar,data-new-prop,id" || el.getAttributeNames().join(",") !== "class,data-foo-bar,data-new-prop,id,title") works.push("getAttributeNames-snapshot:" + an.join(","));
+// Element.getAttributeNames was implemented in #831: it returns the
+// attribute names in name order, matching the attributes snapshot.
+if (typeof el.getAttributeNames !== "function") works.push("getAttributeNames-type");
+else if (el.getAttributeNames().join(",") !== "class,data-foo-bar,data-new-prop,id,title") works.push("getAttributeNames:" + el.getAttributeNames().join(","));
 // document.styleSheets was implemented in #490: it must be a list.
 if (!document.styleSheets || document.styleSheets.length !== 0) works.push("styleSheets");
 // document.readyState was implemented in #518: after Run it is "complete".

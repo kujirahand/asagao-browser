@@ -590,6 +590,22 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				}
 				return arr.Val()
 			}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			// getAttributeNames returns a snapshot in deterministic
+			// name order, like attributes. Unlike attributes it is an
+			// Element-only API in the spec, so the sentinel-tagged
+			// wrappers (comment, document fragment, doctype — the
+			// doctype even keeps publicId / systemId in its attribute
+			// map) must not expose it.
+			if n.Tag != commentTag && n.Tag != fragmentTag && n.Tag != doctypeTag {
+				o.Set("getAttributeNames", func() jswani.Value {
+					names := slices.Sorted(maps.Keys(n.Attr))
+					values := make([]interface{}, len(names))
+					for i, name := range names {
+						values[i] = name
+					}
+					return vm.NewArray(values...).Val()
+				})
+			}
 			// Elements get style and classList (Issue #66), both
 			// backed by the style / class attributes.
 			o.Set("style", newStyleObject(vm, b, n))
