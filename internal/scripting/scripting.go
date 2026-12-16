@@ -555,8 +555,12 @@ func (s *Session) DirtyJobs() int64 { return s.impl.dirtyJobs() }
 func (s *Session) MutatingJobs() int64 { return s.impl.mutatingJobs() }
 
 // Busy reports whether a script job is currently executing on the loop
-// goroutine or queued tasks are waiting to run. WaitSettleSession uses it
-// to avoid mistaking a long-running job for a quiet page (Issue #706).
+// goroutine, queued tasks are waiting to run, or an asynchronous network
+// request (fetch, XHR, a dynamic script or link, Cache.add) is still in
+// flight whose completion job has not run yet. WaitSettleSession uses it
+// to avoid mistaking a long-running job — or a page still waiting for a
+// response that may change the document — for a quiet page (Issues #706
+// and #835).
 func (s *Session) Busy() bool { return s.impl.busy() }
 
 // Interrupt aborts the script job currently executing on the loop

@@ -86,6 +86,7 @@ func (s *jswaniSession) installFetch() {
 		client := s.getHTTPClient()
 		targetStr := target.String()
 		docURL := s.currentURL()
+		s.beginNetwork()
 		go func() {
 			defer cancel()
 			res := executeCORSRequest(ctx, client, corsFetchRequest{
@@ -97,7 +98,7 @@ func (s *jswaniSession) installFetch() {
 				Credentialed: rd.credentialed(),
 				Credentials:  rd.credentialsModeValue(),
 			})
-			s.submit(func() {
+			s.submitNetworkJob(func() {
 				s.runJobNamed("fetch", func() {
 					// Unregister this fetch's abort hook so a reused
 					// signal does not accumulate settled callbacks.

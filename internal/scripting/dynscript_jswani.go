@@ -94,6 +94,7 @@ func (s *jswaniSession) onScriptInserted(n *dom.Node) {
 	client = &guarded
 	url := target.String()
 	s.pendingDyn++
+	s.beginNetwork()
 	go func() {
 		req, err := http.NewRequestWithContext(s.ctx, http.MethodGet, url, nil)
 		var body []byte
@@ -111,7 +112,7 @@ func (s *jswaniSession) onScriptInserted(n *dom.Node) {
 				resp.Body.Close()
 			}
 		}
-		s.submit(func() {
+		s.submitNetworkJob(func() {
 			s.runJobNamed("dynscript", func() {
 				defer func() {
 					s.pendingDyn--

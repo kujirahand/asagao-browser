@@ -69,6 +69,12 @@ type jswaniSession struct {
 
 	activeJobs    atomic.Int32
 	pendingTasks  atomic.Int32
+	// pendingNet counts asynchronous network requests (fetch, XHR,
+	// dynamic scripts and links, Cache.add) that have started but
+	// whose completion job has not run yet (Issue #835). While one is
+	// in flight the session is busy: its completion may change the
+	// document, so a settle wait must not finish without it.
+	pendingNet atomic.Int32
 	interruptFlag atomic.Bool
 	// closing is set by close before it interrupts the current job, so a
 	// job that starts afterwards interrupts itself at once instead of
@@ -1461,6 +1467,38 @@ func (s *jswaniSession) submit(f func()) bool {
 	return s.submitRaw(f)
 }
 
+// beginNetwork marks the start of an asynchronous network request
+// whose completion will be handed to the loop with submitNetworkJob
+// (Issue #835). It must be called before the goroutine performing
+// the request is launched, so Busy never observes the session as
+// idle while the request is in flight.
+func (s *jswaniSession) beginNetwork() {
+	s.pendingNet.Add(1)
+}
+
+// endNetwork releases one beginNetwork count. It runs on the loop
+// goroutine, from the completion closure submitNetworkJob builds, or
+// from the requesting goroutine when the session was already closed
+// and the completion closure will never run.
+func (s *jswaniSession) endNetwork() {
+	s.pendingNet.Add(-1)
+}
+
+// submitNetworkJob is submit for the completion of a request counted
+// with beginNetwork: the count is held until the completion closure
+// has run in full (so Busy covers the request and its job with no
+// gap), and is released by the caller when submit reports the
+// session was closed and the closure will not run.
+func (s *jswaniSession) submitNetworkJob(f func()) {
+	if s.submit(func() {
+		defer s.endNetwork()
+		f()
+	}) {
+		return
+	}
+	s.endNetwork()
+}
+
 // submitRaw is submit without the park routing: the park job itself
 // is submitted this way, since the park it creates does not exist
 // until the job runs.
@@ -1760,7 +1798,7 @@ func (s *jswaniSession) mutatingJobs() int64 {
 }
 
 func (s *jswaniSession) busy() bool {
-	if s.activeJobs.Load() > 0 || s.pendingTasks.Load() > 0 {
+	if s.activeJobs.Load() > 0 || s.pendingTasks.Load() > 0 || s.pendingNet.Load() > 0 {
 		return true
 	}
 	for _, sub := range s.subs() {

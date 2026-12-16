@@ -206,8 +206,16 @@ func WaitSettleSession(ctx context.Context, sess *scripting.Session, timeout, se
 			warnTimeout(time.Since(start).Round(time.Millisecond))
 			return true
 		case now := <-tick.C:
-			cur := sess.MutatingJobs()
+			// Read Busy before MutatingJobs: a job records its
+			// mutation (finishJob) before it drops the counters Busy
+			// reads (activeJobs, pendingNet), so observing "not busy"
+			// first guarantees the MutatingJobs read below includes
+			// every job that has finished. The other order could see
+			// the old mutation count and the new idle state of the
+			// same finished job and settle without a quiet window
+			// after its mutation (Issue #835 review).
 			busy := sess.Busy()
+			cur := sess.MutatingJobs()
 			if cur != last {
 				last, lastChange = cur, now
 			}

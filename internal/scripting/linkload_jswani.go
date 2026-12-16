@@ -123,6 +123,10 @@ func (s *jswaniSession) onLinkInserted(n *dom.Node) {
 	s.pendingLink++
 	// Captured here: the session's settings belong to the event loop.
 	ua, acceptLang := s.ua(), s.acceptLanguage()
+	// One network count per fetch: nodes that join this in-flight URL
+	// later (pendingLink above) do not start another request and do
+	// not add a count (Issue #835).
+	s.beginNetwork()
 	go func() {
 		req, err := http.NewRequestWithContext(s.ctx, http.MethodGet, url, nil)
 		ok := false
@@ -140,7 +144,7 @@ func (s *jswaniSession) onLinkInserted(n *dom.Node) {
 				resp.Body.Close()
 			}
 		}
-		s.submit(func() {
+		s.submitNetworkJob(func() {
 			nodes := s.linkWaiting[url]
 			delete(s.linkWaiting, url)
 			typ := "error"

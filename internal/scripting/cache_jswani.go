@@ -403,10 +403,11 @@ func (s *jswaniSession) installCaches() {
 			ctx, cancel := context.WithCancel(s.ctx)
 			client := sameOriginHTTPClient(s.getHTTPClient(), origin)
 			targetStr := target.String()
+			s.beginNetwork()
 			go func() {
 				defer cancel()
 				res := executeXHR(ctx, client, method, targetStr, hdrs, nil, "", "", false)
-				s.submit(func() {
+				s.submitNetworkJob(func() {
 					s.runJob(func() {
 						if res.err != nil {
 							onDone(nil, vm.NewTypeError("NetworkError: "+res.err.Error()).Val())
