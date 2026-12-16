@@ -108,7 +108,7 @@
 |---|---|
 | フォント詳細 | `font-variant`, `font-variant-*`, `font-stretch`, `font-feature-settings`, `font-variation-settings`, `font-kerning`, `font-optical-sizing`, `font-size-adjust`, `font-synthesis` |
 | 文字・単語間隔 | `letter-spacing`, `word-spacing`, `tab-size` |
-| テキスト整形 | `text-indent`, `text-transform`, `text-overflow`, `text-shadow`, `text-align-last`, `text-justify`, `text-wrap` |
+| テキスト整形 | `text-transform`, `text-overflow`, `text-shadow`, `text-align-last`, `text-justify`, `text-wrap` |
 | テキスト装飾詳細 | `text-decoration-color`, `text-decoration-style`, `text-decoration-thickness`, `text-decoration-skip-ink`, `text-underline-offset`, `text-underline-position`, `text-emphasis`, `text-emphasis-*`（また `text-decoration` の `line-through` / `overline`） |
 | 空白・折り返し | `white-space`, `word-break`, `overflow-wrap`（`word-wrap`）, `line-break`, `hyphens` |
 | 垂直揃え | 表のセルの `vertical-align`（インライン要素では対応済み） |
@@ -130,7 +130,7 @@
 
 | カテゴリ | 未実装プロパティ |
 |---|---|
-| 変形（Transforms） | `transform`, `transform-origin`, `transform-style`, `transform-box`, `perspective`, `perspective-origin`, `backface-visibility`, `translate`, `rotate`, `scale` |
+| 変形（Transforms） | `translate` / `translateX` / `translateY` / `translate3d` 以外の関数を含む `transform` 値（translate のみのリストは対応済み。リファレンス参照）、`transform-origin`, `transform-style`, `transform-box`, `perspective`, `perspective-origin`, `backface-visibility`, `translate`, `rotate`, `scale` |
 | トランジション | `transition`, `transition-property`, `transition-duration`, `transition-timing-function`, `transition-delay`, `transition-behavior` |
 | アニメーション | `animation`, `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-iteration-count`, `animation-direction`, `animation-fill-mode`, `animation-play-state`, `animation-composition` |
 | 最適化ヒント | `will-change` |

@@ -28,7 +28,7 @@ func TestWarnFlag(t *testing.T) {
 		if err := cmd.Run(); err != nil {
 			t.Fatal(err, stderr.String())
 		}
-		if !strings.Contains(stderr.String(), "asagao render: warning: unsupported CSS property: transform") {
+		if !strings.Contains(stderr.String(), "asagao render: warning: unsupported CSS value: transform: rotate(3deg)") {
 			t.Fatal(stderr.String())
 		}
 		if verbose && !strings.Contains(stderr.String(), "font dir [") {

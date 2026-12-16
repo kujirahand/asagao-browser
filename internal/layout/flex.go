@@ -927,6 +927,9 @@ func (l *layouter) flexReplaced(it *flexItem, x, y, cw float64, heightOverride *
 			l.shiftPrims(primStart, dx, dy)
 		}
 	}
+	if dx, dy := l.transformShift(st, boxW, boxH); dx != 0 || dy != 0 {
+		l.shiftPrims(primStart, dx, dy)
+	}
 	if boxH > 0 {
 		l.addUnit(top, top+boxH)
 	}

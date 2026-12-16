@@ -33,12 +33,11 @@ func TestConversionWarnings(t *testing.T) {
 		t.Fatal("warnings changed PDF")
 	}
 	// display:flex, @media and position are supported now, so they no longer warn.
-	want := map[string]int{"css-property:transform": 2, "html-attribute:td[align]": 1, "remote-resource:https://example.test/a.css": 1, "remote-resource:https://example.test/a.png": 1, "image-decode:bad.png": 1, "missing-glyph:U+10FFFF": 1}
+	// transform is a supported property too; its non-translate values warn
+	// per value instead (Issue #832).
+	want := map[string]int{"css-value:transform: rotate(1deg)": 1, "css-value:transform: scale(2)": 1, "html-attribute:td[align]": 1, "remote-resource:https://example.test/a.css": 1, "remote-resource:https://example.test/a.png": 1, "image-decode:bad.png": 1, "missing-glyph:U+10FFFF": 1}
 	for _, w := range got {
 		delete(want, w.Kind+":"+w.Key)
-		if w.Key == "transform" && w.Count != 2 {
-			t.Fatal(w)
-		}
 	}
 	if len(want) > 0 {
 		t.Fatalf("missing %v; got %+v", want, got)
@@ -53,7 +52,7 @@ func TestConversionWarnings(t *testing.T) {
 	}
 	got = nil
 	opts.MarkdownCSS = "p { transform: rotate(1deg) }"
-	if err := html2pdf.ConvertMarkdown([]byte("hello"), &bytes.Buffer{}, opts); err != nil || len(got) != 1 || got[0].Key != "transform" {
+	if err := html2pdf.ConvertMarkdown([]byte("hello"), &bytes.Buffer{}, opts); err != nil || len(got) != 1 || got[0].Key != "transform: rotate(1deg)" {
 		t.Fatalf("Markdown: %v %+v", err, got)
 	}
 	got = nil
