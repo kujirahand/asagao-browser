@@ -81,8 +81,8 @@ func TestRunTimeLimit(t *testing.T) {
 	if time.Since(start) > 3*time.Second {
 		t.Errorf("Run took %v", time.Since(start))
 	}
-	if len(*out) != 2 || !strings.HasPrefix((*out)[0], "error: loop: ") || (*out)[1] != "log: ran" {
-		t.Errorf("log = %v, want a timeout error then the next script's output", *out)
+	if len(*out) != 3 || !strings.Contains((*out)[0], "catchable interrupt") || !strings.HasPrefix((*out)[1], "error: loop: ") || (*out)[2] != "log: ran" {
+		t.Errorf("log = %v, want the staged-delivery notice, a timeout error, then the next script's output", *out)
 	}
 }
 
@@ -107,8 +107,8 @@ func TestRunTimeLimitStillFiresDOMContentLoaded(t *testing.T) {
 		{Name: "loop", Source: `while (true) {}`},
 		{Name: "listener", Source: `document.addEventListener("DOMContentLoaded", function() { console.log("dcl"); });`},
 	}, log)
-	if len(*out) != 2 || !strings.HasPrefix((*out)[0], "error: loop: ") || (*out)[1] != "log: dcl" {
-		t.Errorf("log = %v, want a timeout error then dcl", *out)
+	if len(*out) != 3 || !strings.Contains((*out)[0], "catchable interrupt") || !strings.HasPrefix((*out)[1], "error: loop: ") || (*out)[2] != "log: dcl" {
+		t.Errorf("log = %v, want the staged-delivery notice, a timeout error, then dcl", *out)
 	}
 }
 
