@@ -1,6 +1,8 @@
 package layout
 
 import (
+	"strings"
+
 	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 )
@@ -129,18 +131,59 @@ func inlineBlockSizedBox(n *dom.Node, st *css.Style) bool {
 // children's layout and emitControl flows them inside it (Issue #593)
 // instead of drawing a flattened text label. A button holding only text,
 // an SVG icon or inline elements is a plain label control.
+//
+// A single block-level picture child (svg or canvas) does not make the
+// button flow when it is the only picture child (block-level or not)
+// and the icon of an icon+label pair: the button is a row flex container
+// and a label sits beside the icon, which the label path draws side by
+// side (Issue #825). In every other case — a block-level child of any
+// other kind, two or more pictures of any display, an icon without a
+// label, a column flex or plain button stacking its block icon — the
+// button flows as before (Issue #593). Only inline pictures never
+// flow. An <img> is
+// not a picture here: it keeps its alt-text semantics in
+// visibleButtonText and the flow path when block-level.
 func (l *layouter) buttonFlows(n *dom.Node) bool {
 	if n == nil || n.Tag != "button" || l.styles == nil {
 		return false
 	}
+	pictures, blockPictures := 0, 0
 	for _, c := range l.styles.LayoutChildren(n) {
 		if c.IsText() {
 			continue
 		}
 		cs := l.styles.Style(c)
-		if cs != nil && cs.Display != "none" && isBlockLevel(cs.Display) && !outOfFlow(c, cs) {
-			return true
+		if cs == nil || cs.Display == "none" || outOfFlow(c, cs) {
+			continue
+		}
+		isPicture := c.Tag == "svg" || c.Tag == "canvas"
+		if isPicture {
+			pictures++
+		}
+		if isBlockLevel(cs.Display) {
+			if !isPicture {
+				return true
+			}
+			blockPictures++
 		}
 	}
-	return false
+	switch {
+	case blockPictures == 0:
+		return false
+	case pictures >= 2:
+		return true
+	}
+	st := l.styles.Style(n)
+	if st == nil || !isRowFlex(st) {
+		return true
+	}
+	return strings.TrimSpace(l.visibleButtonText(n)) == ""
+}
+
+// isRowFlex reports whether st makes its element a flex container
+// whose main axis is horizontal: display flex or inline-flex with a
+// row direction (the default, row or row-reverse).
+func isRowFlex(st *css.Style) bool {
+	return isFlexDisplay(st.Display) &&
+		st.FlexDirection != "column" && st.FlexDirection != "column-reverse"
 }

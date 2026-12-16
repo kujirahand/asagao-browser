@@ -216,6 +216,286 @@ func TestButtonKidsAbsolute(t *testing.T) {
 	boxNear(t, "button width", cs[0].W, 50)
 }
 
+// Issue #825: a row flex button holding an icon (an svg or canvas)
+// plus text lays the pair out side by side instead of stacking the
+// icon above the label. Other block content keeps the #593 flow path.
+
+// buttonPages lays out src with the fixed invoice fonts, like
+// buttonLayout's control pass, so control sizes and drawn items share
+// one set of metrics.
+func buttonPages(t *testing.T, src string) []*Page {
+	t.Helper()
+	doc, err := dom.Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opt := Options{PageWidth: 595.28, PageHeight: 841.89, BaseDir: "../../testdata", Continuous: true}
+	pages, err := Layout(doc, css.ComputeStyles(doc, doc.StylesheetText), invoiceFonts(t), opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pages
+}
+
+// buttonIconItems returns the image items and the text items drawn
+// on pages.
+func buttonIconItems(pages []*Page) ([]ImageItem, []TextItem) {
+	var imgs []ImageItem
+	for _, p := range pages {
+		for _, it := range p.Items {
+			if im, ok := it.(ImageItem); ok {
+				imgs = append(imgs, im)
+			}
+		}
+	}
+	return imgs, textItems(pages)
+}
+
+// iconTextRow checks that the single icon image and the text s sit on
+// one row inside the button control: the icon is vertically centered
+// in the button, the pair is horizontally centered (the shrink-to-fit
+// button holds 8pt of padding on each side of the pair), the text
+// baseline is on the icon's row, and the text follows the icon with
+// the given gap.
+func iconTextRow(t *testing.T, src, s string, gap float64) Control {
+	t.Helper()
+	pages := buttonPages(t, src)
+	cs := allControls(pages)
+	if len(cs) != 1 || cs[0].Kind != "button" {
+		t.Fatalf("Controls = %+v, want one button", cs)
+	}
+	c := cs[0]
+	imgs, texts := buttonIconItems(pages)
+	if len(imgs) != 1 {
+		t.Fatalf("image items = %d, want 1 (the icon)", len(imgs))
+	}
+	img := imgs[0]
+	var tx *TextItem
+	for i := range texts {
+		if texts[i].Text == s {
+			tx = &texts[i]
+		}
+	}
+	if tx == nil {
+		t.Fatalf("no text item %q; texts: %v", s, texts)
+	}
+	nearPt(t, "icon vertical center", img.Y+img.H/2, c.Y+c.H/2)
+	nearPt(t, "pair left padding", img.X-c.X, 8)
+	nearPt(t, "gap between icon and text", tx.X-(img.X+img.W), gap)
+	if tx.Y < img.Y || tx.Y > img.Y+img.H+6 {
+		t.Errorf("text baseline %v not on the icon row %v..%v (stacked?)", tx.Y, img.Y, img.Y+img.H)
+	}
+	return c
+}
+
+func TestButtonIconTextInlineFlexRow(t *testing.T) {
+	c := iconTextRow(t, `<body style="margin:0"><button style="display:inline-flex;align-items:center;gap:8pt;padding:0;border:0;margin:0">`+
+		`<svg style="display:block" width="16" height="16"><rect width="16" height="16" fill="red"/></svg><span>Run</span></button></body>`,
+		"Run", 8)
+	// One line high and exactly icon + gap + label + padding wide.
+	plain := allControls(buttonPages(t, `<body style="margin:0"><button style="padding:0;border:0;margin:0"><span>Run</span></button></body>`))
+	if len(plain) != 1 {
+		t.Fatalf("Controls = %d, want 1", len(plain))
+	}
+	nearPt(t, "button height", c.H, plain[0].H)
+	nearPt(t, "button width", c.W, plain[0].W+12+8)
+}
+
+func TestButtonIconTextBlockSVGNoFlexStacks(t *testing.T) {
+	// A plain (non-flex) button stacks a block-level icon above its
+	// label, as a browser does: the #593 flow path is kept.
+	cs, g := buttonLayout(t, `<body style="margin:0"><button style="padding:0;border:0;margin:0">`+
+		`<svg id="i" style="display:block" width="16" height="16"><rect width="16" height="16" fill="red"/></svg><span>Run</span></button></body>`)
+	if len(cs) != 1 {
+		t.Fatalf("Controls = %d, want 1", len(cs))
+	}
+	if _, ok := g["i"]; !ok {
+		t.Fatalf("svg child has no BoxGeometry (not flowed): %+v", g)
+	}
+	// Icon 12pt + one text line (~20pt), stacked.
+	if cs[0].H < 28 {
+		t.Errorf("button height = %v, want the icon stacked above the label (>= 28)", cs[0].H)
+	}
+}
+
+func TestButtonIconTextColumnFlexStacks(t *testing.T) {
+	// A column flex button stacks its block icon and label too.
+	cs, _ := buttonLayout(t, `<body style="margin:0"><button style="display:flex;flex-direction:column;padding:0;border:0;margin:0">`+
+		`<svg style="display:block" width="16" height="16"><rect width="16" height="16" fill="red"/></svg><span>Run</span></button></body>`)
+	if len(cs) != 1 {
+		t.Fatalf("Controls = %d, want 1", len(cs))
+	}
+	if cs[0].H < 28 {
+		t.Errorf("button height = %v, want the icon stacked above the label (>= 28)", cs[0].H)
+	}
+}
+
+func TestButtonBlockSVGOnlyStillFlows(t *testing.T) {
+	// An icon-only button with a block SVG keeps the flow path: its
+	// size is the icon's own size (no label padding) and the icon
+	// keeps its box geometry.
+	cs, g := buttonLayout(t, `<body style="margin:0"><button style="padding:0;border:0;margin:0">`+
+		`<svg id="i" style="display:block" width="20" height="20"><rect width="20" height="20" fill="red"/></svg></button></body>`)
+	if len(cs) != 1 {
+		t.Fatalf("Controls = %d, want 1", len(cs))
+	}
+	// The size is the one the flow path gives on main: the icon's
+	// width, and a height slightly above the icon's own.
+	boxNear(t, "button width", cs[0].W, 15)
+	boxNear(t, "button height", cs[0].H, 17.53125)
+	ig, ok := g["i"]
+	if !ok {
+		t.Fatalf("svg child has no BoxGeometry (not flowed): %+v", g)
+	}
+	boxNear(t, "icon height", ig.Height, 15)
+}
+
+func TestButtonIconTextPercentGapFallsBack(t *testing.T) {
+	// A percentage column-gap on an auto-width button is not resolved
+	// against the containing block: the default icon gap applies.
+	iconTextRow(t, `<body style="margin:0"><div style="width:200pt"><button style="display:inline-flex;column-gap:10%;padding:0;border:0;margin:0">`+
+		`<svg style="display:block" width="16" height="16"><rect width="16" height="16" fill="red"/></svg><span>Run</span></button></div></body>`,
+		"Run", ctrlIconGap)
+}
+
+func TestButtonCanvasIconFallbackTextNotLabel(t *testing.T) {
+	// A canvas icon pairs with the label beside it; the canvas
+	// fallback text is part of the icon, not an extra label.
+	pages := buttonPages(t, `<body style="margin:0"><button style="padding:0;border:0;margin:0">`+
+		`<canvas width="16" height="16">Fallback</canvas><span>Run</span></button></body>`)
+	_, texts := buttonIconItems(pages)
+	for _, ti := range texts {
+		if strings.Contains(ti.Text, "Fallback") {
+			t.Errorf("canvas fallback text drawn as label: %v", texts)
+		}
+	}
+	iconTextRow(t, `<body style="margin:0"><button style="padding:0;border:0;margin:0">`+
+		`<canvas width="16" height="16">Fallback</canvas><span>Run</span></button></body>`,
+		"Run", ctrlIconGap)
+}
+
+func TestButtonIconTextInlineSVG(t *testing.T) {
+	// An inline (not block) SVG icon next to a label is drawn too: the
+	// label path used to drop the icon whenever a label was present.
+	iconTextRow(t, `<body style="margin:0"><button style="padding:0;border:0;margin:0">`+
+		`<svg width="16" height="16"><rect width="16" height="16" fill="red"/></svg><span>Run</span></button></body>`,
+		"Run", ctrlIconGap)
+}
+
+func TestButtonBlockIconAndDivStillFlow(t *testing.T) {
+	// A block icon beside real block content is not an icon+label
+	// pair: the button keeps the #593 flow path.
+	cs, g := buttonLayout(t, `<body style="margin:0"><button style="display:inline-flex;padding:0;border:0;margin:0">`+
+		`<svg style="display:block" width="16" height="16"><rect width="16" height="16" fill="red"/></svg>`+
+		`<div id="c" style="height:30pt">x</div></button></body>`)
+	if len(cs) != 1 {
+		t.Fatalf("Controls = %d, want 1", len(cs))
+	}
+	if _, ok := g["c"]; !ok {
+		t.Fatalf("div child has no BoxGeometry (not flowed): %+v", g)
+	}
+	if cs[0].H < 40 {
+		t.Errorf("button height = %v, want icon + div stacked (>= 40)", cs[0].H)
+	}
+}
+
+func TestButtonIconTextShrinksToFit(t *testing.T) {
+	// An icon larger than a CSS-sized button is scaled down to fit
+	// inside it, like the mask icon, instead of overflowing.
+	pages := buttonPages(t, `<body style="margin:0"><button style="display:inline-flex;width:40pt;height:20pt;padding:0;border:0;margin:0">`+
+		`<svg style="display:block" width="32" height="32"><rect width="32" height="32" fill="red"/></svg><span>Run</span></button></body>`)
+	cs := allControls(pages)
+	if len(cs) != 1 {
+		t.Fatalf("Controls = %d, want 1", len(cs))
+	}
+	c := cs[0]
+	imgs, _ := buttonIconItems(pages)
+	if len(imgs) != 1 {
+		t.Fatalf("image items = %d, want 1 (the icon)", len(imgs))
+	}
+	img := imgs[0]
+	if img.Y < c.Y-0.01 || img.Y+img.H > c.Y+c.H+0.01 || img.X < c.X-0.01 || img.X+img.W > c.X+c.W+0.01 {
+		t.Errorf("icon %v,%v %vx%v overflows button %v,%v %vx%v", img.X, img.Y, img.W, img.H, c.X, c.Y, c.W, c.H)
+	}
+}
+
+func TestButtonColumnFlexInlineIconNotPaired(t *testing.T) {
+	// A column flex button stacks its contents; the label path does
+	// not pair its inline icon with the label (the icon is left out,
+	// as before Issue #825).
+	pages := buttonPages(t, `<body style="margin:0"><button style="display:flex;flex-direction:column;padding:0;border:0;margin:0">`+
+		`<svg width="16" height="16"><rect width="16" height="16" fill="red"/></svg><span>Run</span></button></body>`)
+	imgs, _ := buttonIconItems(pages)
+	if len(imgs) != 0 {
+		t.Errorf("image items = %d, want 0 (no side-by-side pair in a column flex button)", len(imgs))
+	}
+}
+
+func TestButtonTwoBlockIconsStillFlow(t *testing.T) {
+	// Two block-level icons are more than the icon+label pair: the
+	// button keeps the #593 flow path and stacks them.
+	cs, _ := buttonLayout(t, `<body style="margin:0"><button style="padding:0;border:0;margin:0">`+
+		`<svg style="display:block" width="16" height="32"><rect width="16" height="32" fill="red"/></svg>`+
+		`<svg style="display:block" width="16" height="32"><rect width="16" height="32" fill="blue"/></svg></button></body>`)
+	if len(cs) != 1 {
+		t.Fatalf("Controls = %d, want 1", len(cs))
+	}
+	// Each SVG is 32px = 24pt high; stacked they need at least 48pt.
+	if cs[0].H < 47 {
+		t.Errorf("two-icon button height = %v, want the icons stacked (>= 47)", cs[0].H)
+	}
+}
+
+func TestButtonTwoPicturesMixedDisplayStillFlow(t *testing.T) {
+	// A block icon plus an inline icon are two pictures: the button
+	// flows, so both svgs get a box and neither is dropped.
+	_, g := buttonLayout(t, `<body style="margin:0"><button style="display:inline-flex;padding:0;border:0;margin:0">`+
+		`<svg id="i1" style="display:block" width="16" height="16"><rect width="16" height="16" fill="red"/></svg>`+
+		`<svg id="i2" width="16" height="16"><rect width="16" height="16" fill="blue"/></svg>`+
+		`<span>Run</span></button></body>`)
+	for _, id := range []string{"i1", "i2"} {
+		if _, ok := g[id]; !ok {
+			t.Errorf("svg %s has no BoxGeometry (not flowed): %+v", id, g)
+		}
+	}
+}
+
+func TestButtonIconTextWideIconFitsButton(t *testing.T) {
+	// A pair that does not fit and whose icon is wider than the padded
+	// inside keeps the icon within the button.
+	pages := buttonPages(t, `<body style="margin:0"><button style="display:inline-flex;width:40pt;height:20pt;padding:0;border:0;margin:0">`+
+		`<svg style="display:block" width="50" height="13"><rect width="50" height="13" fill="red"/></svg><span>Run</span></button></body>`)
+	cs := allControls(pages)
+	if len(cs) != 1 {
+		t.Fatalf("Controls = %d, want 1", len(cs))
+	}
+	c := cs[0]
+	imgs, _ := buttonIconItems(pages)
+	if len(imgs) != 1 {
+		t.Fatalf("image items = %d, want 1 (the icon)", len(imgs))
+	}
+	img := imgs[0]
+	if img.X < c.X-0.01 || img.X+img.W > c.X+c.W+0.01 || img.Y < c.Y-0.01 || img.Y+img.H > c.Y+c.H+0.01 {
+		t.Errorf("icon %v,%v %vx%v overflows button %v,%v %vx%v", img.X, img.Y, img.W, img.H, c.X, c.Y, c.W, c.H)
+	}
+}
+
+func TestButtonIconWhitespaceOnlyLabelCentersIcon(t *testing.T) {
+	// A whitespace-only label counts as no label: the icon is centered.
+	pages := buttonPages(t, `<body style="margin:0"><button style="width:80pt;padding:0;border:0;margin:0">`+
+		`<svg width="16" height="16"><rect width="16" height="16" fill="red"/></svg>   </button></body>`)
+	cs := allControls(pages)
+	if len(cs) != 1 {
+		t.Fatalf("Controls = %d, want 1", len(cs))
+	}
+	c := cs[0]
+	imgs, _ := buttonIconItems(pages)
+	if len(imgs) != 1 {
+		t.Fatalf("image items = %d, want 1 (the icon)", len(imgs))
+	}
+	nearPt(t, "icon center x", imgs[0].X+imgs[0].W/2, c.X+c.W/2)
+}
+
 func TestButtonKidsMultipleLines(t *testing.T) {
 	one, _ := buttonLayout(t, `<body style="margin:0"><button style="padding:0;border:0;margin:0">`+
 		`<div>line</div></button></body>`)
