@@ -884,12 +884,17 @@ type localizer struct {
 	// src resolves to an http(s) URL; loadFrames fetches their documents.
 	frameNodes []*html.Node
 	// depth is the frame nesting level: 0 for the main document.
-	depth int
-	cssText   map[*html.Node]fetchedCSS
+	depth   int
+	cssText map[*html.Node]fetchedCSS
 
 	lazy        bool // defer <img loading=lazy> instead of downloading (Issue #358)
 	deferred    []string
 	deferredSet map[string]bool
+	// imgDataSrc maps an <img> to its resolved data-src URL, and
+	// lazySrc maps a deferred <img> to the URL it defers (data-src
+	// when present, else src; Issue #830).
+	imgDataSrc map[*html.Node]string
+	lazySrc    map[*html.Node]string
 
 	// docCharset is the main document's encoding label (e.g.
 	// "shift-jis"), inherited by classic scripts that carry no
@@ -1024,27 +1029,54 @@ func setAttr(n *html.Node, key, val string) {
 
 func (l *localizer) collect(root *html.Node) {
 	l.cssText = map[*html.Node]fetchedCSS{}
+	if l.imgDataSrc == nil {
+		l.imgDataSrc = map[*html.Node]string{}
+	}
+	if l.lazySrc == nil {
+		l.lazySrc = map[*html.Node]string{}
+	}
 	var walk func(n *html.Node)
 	walk = func(n *html.Node) {
 		if n.Type == html.ElementNode {
 			switch n.Data {
 			case "img":
+				var srcAbs, dataAbs string
 				if src, ok := attr(n, "src"); ok {
-					if loading, _ := attr(n, "loading"); l.lazy && strings.EqualFold(strings.TrimSpace(loading), "lazy") {
-						if abs, ok := l.resolve(src); ok {
-							l.lazyNodes = append(l.lazyNodes, n)
-							if !l.deferredSet[abs] {
-								l.deferredSet[abs] = true
-								l.deferred = append(l.deferred, abs)
-							}
-						}
-						break
-					}
-					if abs, ok := l.resolve(src); ok {
-						l.register(abs)
-						l.imgNodes = append(l.imgNodes, n)
-					}
+					srcAbs, _ = l.resolve(src)
 				}
+				// Lazy-load libraries (lazysizes) keep the real image in
+				// data-src and a placeholder in src (Issue #830).
+				if ds, ok := attr(n, "data-src"); ok {
+					dataAbs, _ = l.resolve(ds)
+				}
+				if srcAbs == "" && dataAbs == "" {
+					break
+				}
+				if dataAbs != "" {
+					l.imgDataSrc[n] = dataAbs
+				}
+				if loading, _ := attr(n, "loading"); l.lazy && strings.EqualFold(strings.TrimSpace(loading), "lazy") {
+					abs := dataAbs
+					if abs == "" {
+						abs = srcAbs
+					}
+					l.lazyNodes = append(l.lazyNodes, n)
+					l.lazySrc[n] = abs
+					if !l.deferredSet[abs] {
+						l.deferredSet[abs] = true
+						l.deferred = append(l.deferred, abs)
+					}
+					break
+				}
+				// Register both so a failed data-src download can fall
+				// back to src.
+				if dataAbs != "" {
+					l.register(dataAbs)
+				}
+				if srcAbs != "" {
+					l.register(srcAbs)
+				}
+				l.imgNodes = append(l.imgNodes, n)
 			case "script":
 				typ, _ := attr(n, "type")
 				if _, fallback := attr(n, "nomodule"); !scripting.IsPageScript(typ, fallback) {
@@ -1233,7 +1265,7 @@ func (l *localizer) downloadAll() {
 	// legacy script is the lesser loss.
 	for _, nodes := range [][]*html.Node{l.imgNodes, l.cssLinks, l.lazyNodes} {
 		for _, n := range nodes {
-			for _, key := range []string{"src", "href"} {
+			for _, key := range []string{"src", "href", "data-src"} {
 				if ref, ok := attr(n, key); ok {
 					if abs, ok := l.resolve(ref); ok {
 						delete(scriptSet, abs)
@@ -1390,26 +1422,50 @@ func (l *localizer) downloadAll() {
 // elements, and CSS url() targets are rewritten.
 func (l *localizer) rewrite(root *html.Node) {
 	for _, n := range l.lazyNodes {
-		src, _ := attr(n, "src")
-		abs, ok := l.resolve(src)
+		abs, ok := l.lazySrc[n]
+		if !ok {
+			src, _ := attr(n, "src")
+			abs, ok = l.resolve(src)
+		}
 		if !ok || !l.deferredSet[abs] {
 			continue
 		}
 		if name := l.names[abs]; name != "" {
 			setAttr(n, "src", name)
+			if _, has := attr(n, "data-src"); has {
+				setAttr(n, "data-src", name)
+			}
 			continue
 		}
 		setAttr(n, "src", lazyPlaceholderName)
 		setAttr(n, "data-asagao-lazy-src", abs)
+		if _, has := attr(n, "data-src"); has {
+			setAttr(n, "data-src", lazyPlaceholderName)
+		}
 	}
 	for _, n := range append(append([]*html.Node{}, l.imgNodes...), l.jsNodes...) {
-		src, _ := attr(n, "src")
+		if dabs := l.imgDataSrc[n]; dabs != "" {
+			if name := l.names[dabs]; name != "" {
+				setAttr(n, "src", name)
+				setAttr(n, "data-src", name)
+				continue
+			}
+		}
+		src, has := attr(n, "src")
+		if !has {
+			continue
+		}
 		abs, ok := l.resolve(src)
 		if !ok {
 			continue
 		}
 		if name := l.names[abs]; name != "" {
 			setAttr(n, "src", name)
+			// A failed data-src falls back to src; keep a page script
+			// from swapping the dead URL back in.
+			if _, failed := l.imgDataSrc[n]; failed && n.Data == "img" {
+				setAttr(n, "data-src", name)
+			}
 			// Scripts read their own URL (document.currentScript.src)
 			// for query parameters, so keep the original.
 			if n.Data == "script" {
