@@ -1336,6 +1336,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 	// insertChild, so a node made in one can be adopted by the other; the
 	// queries below search only their own root. An element's
 	// ownerDocument is always the main document (a known approximation).
+	newTreeWalker := installTreeWalker(vm)
 	makeDocument := func(root *dom.Node, doc *dom.Document, detached bool) *jswani.Object {
 		d := vm.NewObject()
 		d.SetPrototype(ifaces.document)
@@ -1536,6 +1537,15 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		})
 		d.Set("elementFromPoint", func(call jswani.FunctionCall) jswani.Value {
 			return jswani.Null()
+		})
+		// document.createTreeWalker(root, whatToShow, filter) (Issue #828).
+		// A fourth (legacy entityReferenceExpansion) argument is ignored.
+		d.Set("createTreeWalker", func(call jswani.FunctionCall) jswani.Value {
+			w, err := newTreeWalker(jswani.Undefined(), vm.ToValue(d), call.Argument(0), call.Argument(1), call.Argument(2))
+			if err != nil {
+				panic(err)
+			}
+			return w
 		})
 		return d
 	}
