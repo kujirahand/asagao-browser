@@ -410,3 +410,125 @@ func TestGridColumnNegativeStartLineAtExplicitEnd(t *testing.T) {
 		t.Errorf("NegEnd x = %v, want %v", got[0], want)
 	}
 }
+
+// Issue #827: grid-template-rows was dropped, so every row collapsed
+// to its content height. On Yomiuri Shimbun's front page the header
+// grid declares rows of 80px and 48px; with the rows ignored, the
+// global navigation belt rendered one row too high, in white text on
+// the white part of the header, and its indigo band stayed empty.
+func TestGridTemplateRowsFixedSizes(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><section style="display:grid;width:400px;grid-template-columns:100px 100px;grid-template-rows:80px 48px"><div>A</div><div>B</div><div>C</div><div>D</div></section></body>`)
+	pos := textPos(pages[0])
+	if !flexNear(pos["C"][1]-pos["A"][1], 60) || !flexNear(pos["D"][1], pos["C"][1]) {
+		t.Fatalf("second row should start 80px (60pt) below the first: %v", pos)
+	}
+}
+
+func TestGridTemplateRowsWithAreasAndDefiniteHeight(t *testing.T) {
+	pages := run(t, `<style>
+		body { margin: 0 }
+		section { display: grid; width: 320px; height: 128px;
+			grid-template-areas: "logo subnav" "belt belt";
+			grid-template-columns: 100px 1fr;
+			grid-template-rows: 80px 48px }
+	</style><section>
+		<div style="grid-area:logo">Logo</div>
+		<div style="grid-area:subnav">Sub</div>
+		<div style="grid-area:belt">Belt</div>
+	</section>`)
+	pos := textPos(pages[0])
+	if !flexNear(pos["Belt"][1]-pos["Logo"][1], 60) || !flexNear(pos["Sub"][1], pos["Logo"][1]) {
+		t.Fatalf("belt should sit in the 80px first row's next track: %v", pos)
+	}
+}
+
+func TestGridTemplateRowsFlexSharesDefiniteHeight(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><section style="display:grid;width:400px;height:200px;grid-template-columns:100px;grid-template-rows:1fr 1fr"><div>A</div><div>B</div></section></body>`)
+	pos := textPos(pages[0])
+	if !flexNear(pos["B"][1]-pos["A"][1], 75) {
+		t.Fatalf("two 1fr rows in a 200px grid should split at 100px (75pt): %v", pos)
+	}
+}
+
+func TestGridTemplateRowsInShorthand(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><section style="display:grid;width:400px;grid-template:'a' 80px 'b' 48px / 100px"><div style="grid-area:a">A</div><div style="grid-area:b">B</div></section></body>`)
+	pos := textPos(pages[0])
+	if !flexNear(pos["B"][1]-pos["A"][1], 60) {
+		t.Fatalf("shorthand row size 80px should separate the rows by 60pt: %v", pos)
+	}
+}
+
+// Issue #827 (review follow-up): a minmax(<length>, <flex>) row
+// keeps its length as a floor even when the grid's height is
+// indefinite: the row is 100px tall although its content is one
+// short line.
+func TestGridTemplateRowsMinmaxFloorIndefiniteHeight(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><section style="display:grid;width:400px;grid-template-columns:100px;grid-template-rows:minmax(100px, 1fr) 20px"><div>A</div><div>B</div></section></body>`)
+	pos := textPos(pages[0])
+	if !flexNear(pos["B"][1]-pos["A"][1], 75) {
+		t.Fatalf("minmax(100px, 1fr) row should floor at 100px (75pt) without a definite height: %v", pos)
+	}
+}
+
+// The size of an fr is found from the space the non-flex rows
+// leave, not from what remains after subtracting the flex rows'
+// minimums: minmax(40px, 1fr) and 1fr in a 100px grid split 50/50.
+func TestGridTemplateRowsFlexFoundFromNonFlexSpace(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><section style="display:grid;width:400px;height:100px;grid-template-columns:100px;grid-template-rows:minmax(40px, 1fr) 1fr"><div>A</div><div>B</div></section></body>`)
+	pos := textPos(pages[0])
+	if !flexNear(pos["B"][1]-pos["A"][1], 37.5) {
+		t.Fatalf("rows should split 50px/50px (37.5pt): %v", pos)
+	}
+}
+
+// A flex row whose minimum exceeds its share is frozen at the
+// minimum and the other row takes what is left: minmax(80px, 1fr)
+// and 1fr in a 100px grid give 80px and 20px.
+func TestGridTemplateRowsFlexFrozenAtMinimum(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><section style="display:grid;width:400px;height:100px;grid-template-columns:100px;grid-template-rows:minmax(80px, 1fr) 1fr"><div>A</div><div>B</div></section></body>`)
+	pos := textPos(pages[0])
+	if !flexNear(pos["B"][1]-pos["A"][1], 60) {
+		t.Fatalf("first row should freeze at 80px (60pt): %v", pos)
+	}
+}
+
+// A spanning item's excess is distributed over its spanned rows
+// before the flex resolution, so two 1fr rows in a 200px grid stay
+// equal (100px each) under a 150px spanning item.
+func TestGridTemplateRowsSpanningItemAcrossFlexRows(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><section style="display:grid;width:400px;height:200px;grid-template-columns:100px 100px;grid-template-rows:1fr 1fr;grid-template-areas:'a b' 'a c'"><div style="grid-area:a"><div style="height:150px"></div></div><div style="grid-area:b">B</div><div style="grid-area:c">C</div></section></body>`)
+	pos := textPos(pages[0])
+	if !flexNear(pos["C"][1]-pos["B"][1], 75) {
+		t.Fatalf("rows should stay 100px (75pt) each under the spanning item: %v", pos)
+	}
+}
+
+// grid-template-rows: none after a grid-template shorthand clears
+// the shorthand's row sizes (the rows fall back to content height).
+func TestGridTemplateRowsNoneClearsShorthand(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><section style="display:grid;width:400px;grid-template:'a' 80px 'b' 48px / 100px;grid-template-rows:none"><div style="grid-area:a">A</div><div style="grid-area:b">B</div></section></body>`)
+	pos := textPos(pages[0])
+	if d := pos["B"][1] - pos["A"][1]; d <= 0 || d >= 30 {
+		t.Fatalf("rows should be content-sized after grid-template-rows: none, got delta %v in %v", d, pos)
+	}
+}
+
+// Row sizes written in a grid-template-areas value are not part of
+// that property's grammar and must not size the rows.
+func TestGridTemplateAreasRowSizesIgnored(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><section style="display:grid;width:400px;grid-template-columns:100px;grid-template-areas:'a' 80px 'b' 48px"><div style="grid-area:a">A</div><div style="grid-area:b">B</div></section></body>`)
+	pos := textPos(pages[0])
+	if d := pos["B"][1] - pos["A"][1]; d <= 0 || d >= 30 {
+		t.Fatalf("rows should be content-sized, got delta %v in %v", d, pos)
+	}
+}
+
+// grid-template-rows alone does not turn a column-flow grid into a
+// named grid: the items still flow down the rows and across.
+func TestGridTemplateRowsAloneKeepsColumnFlow(t *testing.T) {
+	pages := run(t, `<body style="margin:0"><section style="display:grid;width:400px;grid-auto-flow:column;grid-template-rows:80px 48px"><div>A</div><div>B</div><div>C</div></section></body>`)
+	pos := textPos(pages[0])
+	if !flexNear(pos["B"][1], pos["A"][1]) || pos["B"][0] <= pos["A"][0] {
+		t.Fatalf("column flow should place B beside A, not below: %v", pos)
+	}
+}

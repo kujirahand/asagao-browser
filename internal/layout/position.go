@@ -19,7 +19,8 @@ type paintSeg struct{ layer, z, seq int }
 // primPaintKey classifies a primitive into a hierarchical paint key,
 // following the CSS stacking order. Walking from the outermost
 // ancestor to the node, every positioned element with an integer
-// z-index creates a stacking context and contributes one segment
+// z-index — and every flex/grid item with one, positioned or not —
+// creates a stacking context and contributes one segment
 // (z<0 layer 0, z==0 layer 2, z>0 layer 3) whose seq is the
 // document-order index of that element. Positioned elements with
 // z-index auto create no context. When the node itself is not a
@@ -44,11 +45,17 @@ func (l *layouter) primPaintKey(p *prim, order map[*dom.Node]int) []paintSeg {
 			continue
 		}
 		st := l.styles.Style(m)
-		if st == nil || st.Position == "static" {
+		if st == nil {
+			continue
+		}
+		if st.Position == "static" && !l.zIndexItem(m, st) {
 			continue
 		}
 		if st.ZIndexAuto {
-			if len(ctx) == 0 && local.layer != 2 {
+			// A z-index:auto flex/grid item creates no context and
+			// keeps its in-flow layer; only a positioned z-auto box
+			// raises the local segment, as before.
+			if st.Position != "static" && len(ctx) == 0 && local.layer != 2 {
 				local = paintSeg{2, 0, order[m]}
 			}
 			continue
@@ -73,13 +80,43 @@ func (l *layouter) primPaintKey(p *prim, order map[*dom.Node]int) []paintSeg {
 }
 
 // isContextRoot reports whether the element creates a stacking
-// context: positioned with an integer z-index.
+// context: positioned with an integer z-index, or a flex/grid item
+// with an integer z-index.
 func (l *layouter) isContextRoot(n *dom.Node) bool {
 	if n.IsText() {
 		return false
 	}
 	st := l.styles.Style(n)
-	return st != nil && st.Position != "static" && !st.ZIndexAuto
+	if st == nil || st.ZIndexAuto {
+		return false
+	}
+	return st.Position != "static" || l.zIndexItem(n, st)
+}
+
+// zIndexItem reports whether the element is a flex or grid item,
+// the one case where z-index applies to a non-positioned box
+// (CSS Flexbox §5.4.1, CSS Grid §9.2): a static child of a flex or
+// grid container participates in z-ordering like a positioned box.
+// Callers combine it with their own z-index checks. inline-grid is
+// absent on purpose: layout does not treat it as a grid container,
+// so its children are not grid items.
+func (l *layouter) zIndexItem(n *dom.Node, st *css.Style) bool {
+	if st.Position != "static" {
+		return false
+	}
+	p := n.Parent
+	if p == nil || p.IsText() {
+		return false
+	}
+	pst := l.styles.Style(p)
+	if pst == nil {
+		return false
+	}
+	switch pst.Display {
+	case "flex", "inline-flex", "grid":
+		return true
+	}
+	return false
 }
 
 // comparePaintKeys orders two keys lexicographically by layer, z and
@@ -759,6 +796,7 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 				cfs := control.st.FontSize.Value
 				control.base = boxH/2 + (face.LineAscent(cfs)-face.LineDescent(cfs))/2
 			}
+			control.bgOwned = true
 			l.emitControl(control, boxLeft, boxTop)
 		}
 		l.emit(prim{kind: pControl, node: p.n, text: control.kindName,

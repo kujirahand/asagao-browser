@@ -148,12 +148,35 @@ func (d *Document) ElementBoxes() []ElementBox {
 // document-order index of the stacking context root as a tie-breaker.
 type paintSeg struct{ layer, z, seq int }
 
+// zIndexItem mirrors layout's: z-index applies to flex and grid
+// items regardless of position, so a static child of a flex or grid
+// container with an integer z-index takes part in z-ordering.
+func zIndexItem(styles *css.Computed, n *dom.Node, st *css.Style) bool {
+	if st.Position != "static" {
+		return false
+	}
+	p := n.Parent
+	if p == nil || p.IsText() {
+		return false
+	}
+	pst := styles.Style(p)
+	if pst == nil {
+		return false
+	}
+	switch pst.Display {
+	case "flex", "inline-flex", "grid":
+		return true
+	}
+	return false
+}
+
 // elementPaintKey builds the hierarchical paint key of n, mirroring
 // layout.primPaintKey: each ancestor (or n itself) that is positioned
-// with an integer z-index is a stacking context and adds one segment,
-// outermost first; unless n is itself a context root, a final local
-// segment places it inside its innermost context. order maps elements
-// to document-order indices.
+// with an integer z-index — or a flex/grid item with one — is a
+// stacking context and adds one segment, outermost first; unless n
+// is itself a context root, a final local segment places it inside
+// its innermost context. order maps elements to document-order
+// indices.
 func elementPaintKey(styles *css.Computed, order map[*dom.Node]int, n *dom.Node) []paintSeg {
 	var ctx []paintSeg // innermost first
 	local := paintSeg{1, 0, 0}
@@ -163,11 +186,14 @@ func elementPaintKey(styles *css.Computed, order map[*dom.Node]int, n *dom.Node)
 			continue
 		}
 		st := styles.Style(m)
-		if st == nil || st.Position == "static" {
+		if st == nil {
+			continue
+		}
+		if st.Position == "static" && !zIndexItem(styles, m, st) {
 			continue
 		}
 		if st.ZIndexAuto {
-			if len(ctx) == 0 && local.layer != 2 {
+			if st.Position != "static" && len(ctx) == 0 && local.layer != 2 {
 				local = paintSeg{2, 0, 0}
 			}
 			continue

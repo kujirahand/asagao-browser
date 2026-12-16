@@ -126,3 +126,40 @@ func TestElementBoxesZIndexOrder(t *testing.T) {
 			pos["backdrop"], pos["btn"], pos["menu"])
 	}
 }
+
+// Issue #827: a static flex item with an integer z-index is a
+// stacking context for hit-testing too, mirroring layout's paint
+// order: the item (z-index 2) sorts above a positioned sibling with
+// z-index 1 that overlaps it.
+func TestElementBoxesFlexItemZIndexOrder(t *testing.T) {
+	doc, err := dom.Parse(strings.NewReader(`<html><body>
+		<div style="position:relative;width:200px;height:100px">
+			<div style="display:flex"><div id="item" style="z-index:2;width:100px;height:50px;background:#00ff00"></div></div>
+			<div id="cover" style="position:absolute;left:0;top:0;width:200px;height:100px;z-index:1;background:#ff0000"></div>
+		</div>
+	</body></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := NewRenderer()
+	d, err := r.LayoutRecordingBoxes(&Parsed{Doc: doc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	boxes := d.ElementBoxes()
+	pos := map[string]int{}
+	for i, b := range boxes {
+		if id := b.Node.Attr["id"]; id != "" {
+			pos[id] = i
+		}
+	}
+	for _, id := range []string{"item", "cover"} {
+		if _, ok := pos[id]; !ok {
+			t.Fatalf("missing box for #%s in %+v", id, pos)
+		}
+	}
+	if !(pos["cover"] < pos["item"]) {
+		t.Errorf("paint order = cover:%d item:%d, want cover < item (flex item z-index 2 above positioned z-index 1)",
+			pos["cover"], pos["item"])
+	}
+}
