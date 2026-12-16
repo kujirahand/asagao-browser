@@ -987,7 +987,7 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	var end float64
 	effMB := bm.m[css.Bottom] // bottom margin after parent/child collapsing
 	if st.Display == "grid" {
-		end = l.gridContent(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW, ownH, ownOK)
+		end = l.gridContent(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW, ownH, ownOK, parentH, parentOK)
 	} else if isFlexDisplay(st.Display) {
 		end = l.flexContent(n, st, cx, top+bm.b[css.Top]+bm.p[css.Top], contentW, bm, ownH, ownOK, parentH, parentOK)
 	} else if legend != nil {

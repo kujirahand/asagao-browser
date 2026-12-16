@@ -10,7 +10,7 @@ import (
 
 // gridContent places items in DOM order, in equal-width columns and
 // content-sized rows. Each row is a pagination unit, as with flex rows.
-func (l *layouter) gridContent(n *dom.Node, st *css.Style, x, y, cw, height float64, heightDefinite bool) float64 {
+func (l *layouter) gridContent(n *dom.Node, st *css.Style, x, y, cw, height float64, heightDefinite bool, parentH float64, parentOK bool) float64 {
 	items := l.flexItems(n, st, x, y, cw)
 	if len(items) == 0 || l.err != nil {
 		return y
@@ -19,7 +19,7 @@ func (l *layouter) gridContent(n *dom.Node, st *css.Style, x, y, cw, height floa
 	// The height is zero when the grid has no definite block size.
 	rowGap := max(l.resolveLen(st, &st.RowGap, height), 0)
 	if st.NamedGrid != nil {
-		return l.namedGridContent(items, st, x, y, cw, height, heightDefinite, colGap, rowGap)
+		return l.namedGridContent(items, st, x, y, cw, height, heightDefinite, parentH, parentOK, colGap, rowGap)
 	}
 	if strings.HasPrefix(st.GridAutoFlow, "column") && st.GridColumns.Repeat == "" {
 		return l.columnFlowGridContent(items, st, x, y, cw, colGap, rowGap)
@@ -280,7 +280,7 @@ func gridColumnTracks(grid *css.NamedGrid, columns int) []css.GridTrack {
 	return tracks
 }
 
-func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, height float64, heightDefinite bool, colGap, rowGap float64) float64 {
+func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, height float64, heightDefinite bool, parentH float64, parentOK bool, colGap, rowGap float64) float64 {
 	grid := st.NamedGrid
 	areas, columns := gridItemAreas(items, grid)
 	// Implicit columns behave as grid-auto-columns: auto.
@@ -401,6 +401,21 @@ func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, 
 		}
 	}
 	heights, fixed := gridRowHeights(l, st, grid.RowTracks, content, height, heightDefinite)
+	contentTotal := float64(rows-1) * rowGap
+	for _, h := range heights {
+		contentTotal += h
+	}
+	effH, effOK := height, heightDefinite
+	if st.MinHeight != nil || st.MaxHeight != nil {
+		bm := l.boxMetrics(st, cw)
+		base := contentTotal
+		if effOK {
+			base = effH
+		}
+		if c := l.clampHeight(st, base, bm, parentH, parentOK); c != base {
+			effH, effOK = c, true
+		}
+	}
 	for i, it := range items {
 		area := areas[i]
 		if area.RowEnd-area.Row == 1 {
@@ -433,7 +448,7 @@ func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, 
 			}
 		}
 	}
-	if heightDefinite && len(grid.RowTracks) > 0 {
+	if effOK && len(grid.RowTracks) > 0 {
 		// Flex rows are resolved the way CSS Grid finds the size
 		// of an fr: the space the non-flex rows and the gaps leave
 		// of the definite height (the flex rows' own minimums are
@@ -441,7 +456,7 @@ func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, 
 		// and a row whose base exceeds its share is frozen at its
 		// base while the rest share what is left. A factor sum
 		// below 1 distributes only that fraction (CSS Grid §7.7).
-		leftover := height - float64(rows-1)*rowGap
+		leftover := effH - float64(rows-1)*rowGap
 		var active []int
 		for i := range heights {
 			if i < len(grid.RowTracks) && grid.RowTracks[i].Flex {
@@ -474,6 +489,36 @@ func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, 
 					heights[i] = leftover * grid.RowTracks[i].FlexFactor / denominator
 				}
 				break
+			}
+		}
+	}
+	// align-content: normal behaves as stretch for grid: when the
+	// container's height, clamped by min-height and max-height
+	// (percentages against the containing block, border-box aware),
+	// exceeds the rows and gaps, the auto rows share the excess
+	// equally (Issue #830). Fixed, flex, min-content and
+	// max-content rows do not grow.
+	if effOK {
+		excess := effH - float64(rows-1)*rowGap
+		for _, h := range heights {
+			excess -= h
+		}
+		if excess > 0 {
+			var growable []int
+			for i := range heights {
+				if fixed[i] {
+					continue
+				}
+				if i < len(grid.RowTracks) {
+					t := grid.RowTracks[i]
+					if t.Flex || t.MinContent || t.MaxContent {
+						continue
+					}
+				}
+				growable = append(growable, i)
+			}
+			for _, i := range growable {
+				heights[i] += excess / float64(len(growable))
 			}
 		}
 	}
