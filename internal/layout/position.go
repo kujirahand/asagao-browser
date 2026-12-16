@@ -774,6 +774,7 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 	savedMB, savedFloats := l.lastMB, l.floats
 	l.lastMB, l.floats = 0, nil
 	l.noUnits++
+	bwStart := len(l.prims)
 	ret := l.blockWH(p.n, p.st,
 		boxLeft-bm.m[css.Left], boxTop-bm.m[css.Top], ctx.w,
 		&contentW, heightOverride)
@@ -790,6 +791,7 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 			boxH = *heightOverride
 		}
 		control.w, control.h = boxW, boxH
+		ctrlStart := len(l.prims)
 		if p.n.Tag == "input" || p.n.Tag == "progress" || p.n.Tag == "meter" {
 			if control.kind == ctrlText {
 				face := l.face(control.st)
@@ -802,6 +804,12 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 		l.emit(prim{kind: pControl, node: p.n, text: control.kindName,
 			x: boxLeft, y: boxTop, w: boxW, h: boxH,
 			fs: fs, base: control.base, color: p.st.Color})
+		// blockWH shifted what it drew; the control face is emitted
+		// here, after it returns, so shift it by the same amount
+		// (Issue #832).
+		if dx, dy := l.transformShift(p.st, boxW, boxH); dx != 0 || dy != 0 {
+			l.shiftPrimRange(ctrlStart, len(l.prims), dx, dy)
+		}
 	}
 	// A positioned replaced element that draws a picture (<img>,
 	// <canvas>, <svg>) has no children for blockWH to flow, so its
@@ -809,7 +817,25 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 	// aspect-ratio thumbnail box on news.mynavi.jp). Emit it from
 	// the box blockWH just laid out.
 	if p.n.Tag == "img" || p.n.Tag == "canvas" || p.n.Tag == "svg" {
-		l.emitAbsoluteImage(p, boxLeft, boxTop, contentW, ret, bm, heightOverride, ctx.w)
+		// blockWH applied the transform to what it drew (the box's
+		// own background and borders), resolving percentages against
+		// the layout box; the picture is emitted after it returns, so
+		// shift it here (Issue #832).
+		imgStart := len(l.prims)
+		drawnH := l.emitAbsoluteImage(p, boxLeft, boxTop, contentW, ret, bm, heightOverride, ctx.w)
+		// The percentage base is the drawn border box: with an auto
+		// height the layout box is empty and the picture's height
+		// comes from the intrinsic ratio inside emitAbsoluteImage.
+		// Correct what blockWH already shifted by the difference, so
+		// the box's own background and borders move with the picture.
+		dx, dy := l.transformShift(p.st, boxW, drawnH+bm.vExtra())
+		if dx != 0 || dy != 0 {
+			l.shiftPrimRange(imgStart, len(l.prims), dx, dy)
+			ax, ay := l.transformShift(p.st, boxW, ret-boxTop-bm.m[css.Bottom])
+			if ddx, ddy := dx-ax, dy-ay; ddx != 0 || ddy != 0 {
+				l.shiftPrimRange(bwStart, imgStart, ddx, ddy)
+			}
+		}
 	}
 }
 
@@ -819,10 +845,12 @@ func (l *layouter) layoutAbsolute(p posPending, ctx *posCtx) {
 // constraint (a width-only image) it falls back to the intrinsic
 // ratio, as a browser does. An image that cannot be loaded draws
 // nothing, like its in-flow counterpart.
-func (l *layouter) emitAbsoluteImage(p posPending, boxLeft, boxTop, contentW, ret float64, bm boxm, heightOverride *float64, cbW float64) {
+// emitAbsoluteImage returns the content height it drew at, or 0 when
+// it drew nothing.
+func (l *layouter) emitAbsoluteImage(p posPending, boxLeft, boxTop, contentW, ret float64, bm boxm, heightOverride *float64, cbW float64) float64 {
 	box := l.nodeImageBox(p.st, p.n, p.n.Attr["src"], cbW)
 	if box == nil {
-		return
+		return 0
 	}
 	boxH := ret - boxTop - bm.m[css.Bottom]
 	w, h := contentW, boxH-bm.vExtra()
@@ -831,15 +859,16 @@ func (l *layouter) emitAbsoluteImage(p posPending, boxLeft, boxTop, contentW, re
 		// empty; only an unconstrained auto height falls back to the
 		// ratio nodeImageBox already derived (min/max-height applied).
 		if heightOverride != nil || p.st.Height != nil {
-			return
+			return 0
 		}
 		h = box.h
 	}
 	if w <= 0 || h <= 0 {
-		return
+		return 0
 	}
 	box.w, box.h = w, h
 	l.emit(box.primAt(boxLeft+bm.b[css.Left]+bm.p[css.Left], boxTop+bm.b[css.Top]+bm.p[css.Top], p.n))
+	return h
 }
 
 // shiftPrims moves every primitive emitted since index start by
@@ -1116,6 +1145,22 @@ func (l *layouter) relativeShift(st *css.Style, cw, hb float64) (dx, dy float64)
 		dy = l.resolveLen(st, st.Inset[css.Top], hb)
 	case st.Inset[css.Bottom] != nil:
 		dy = -l.resolveLen(st, st.Inset[css.Bottom], hb)
+	}
+	return dx, dy
+}
+
+// transformShift resolves a translate-only transform into a visual
+// offset. Percentages refer to the element's own border box
+// (ownW/ownH), per CSS Transforms (Issue #832).
+func (l *layouter) transformShift(st *css.Style, ownW, ownH float64) (dx, dy float64) {
+	if !st.TransformOK {
+		return 0, 0
+	}
+	if st.TransformTX != nil {
+		dx = l.resolveLen(st, st.TransformTX, ownW)
+	}
+	if st.TransformTY != nil {
+		dy = l.resolveLen(st, st.TransformTY, ownH)
 	}
 	return dx, dy
 }

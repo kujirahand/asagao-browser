@@ -113,6 +113,15 @@ var supported = func() map[string]valueCheck {
 		// The contain validators likewise share the cascade's parsers
 		// (Issue #662). The logical variants need no entries: lint
 		// expands them to the physical properties first.
+		"text-indent": func(v string) bool { _, ok := parseTextIndent(v); return ok },
+		// Only translate-only transforms are honored (Issue #832).
+		"transform": func(v string) bool {
+			if v == "none" {
+				return true
+			}
+			_, _, ok, _ := parseTranslateTransform(v)
+			return ok
+		},
 		"contain":                  func(v string) bool { _, ok := parseContain(v); return ok },
 		"contain-intrinsic-width":  func(v string) bool { _, ok := parseContainIntrinsic(v); return ok },
 		"contain-intrinsic-height": func(v string) bool { _, ok := parseContainIntrinsic(v); return ok },

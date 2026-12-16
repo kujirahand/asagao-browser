@@ -1122,20 +1122,50 @@ func (l *layouter) inline(segs []seg, bst *css.Style, x, y, cw float64) float64 
 	}
 	var lastY float64
 	laid := false
+	// text-indent shifts the first line of the first paragraph only
+	// (Issue #832); percentages refer to the containing block width.
+	indent := 0.0
+	if bst.TextIndent != nil {
+		indent = l.resolveLen(bst, bst.TextIndent, cw)
+	}
+	firstPara := true
 	for _, p := range l.paragraphs(segs, cw) {
+		indented := firstPara && indent != 0
+		firstPara = false
 		rs := make([]rune, len(p.cells))
 		adv := make([]float64, len(p.cells))
 		for i, c := range p.cells {
 			rs[i], adv[i] = c.r, l.advance(c)
 		}
 		if len(l.floats) == 0 || y >= l.floatsBottom() {
-			spans := text.BreakSpans(rs, adv, cw)
+			rest := 0
+			if indented && len(rs) > 0 && indent >= cw {
+				// An indent at or beyond the line width leaves the
+				// first line empty; the text starts on the next line
+				// at the full width (Issue #832).
+				lastY, laid = y, true
+				y = l.line(p.cells[0:0], adv[0:0], p.endSt, bst, x, y, cw)
+			} else if indented && len(rs) > 0 {
+				// Break the indented first line against the reduced
+				// width, then the remaining lines at the full width.
+				end, next, _ := text.BreakNext(rs, adv, cw-indent)
+				lastY, laid = y, true
+				y = l.line(p.cells[0:end], adv[0:end], p.endSt, bst, x+indent, y, cw-indent)
+				if next >= len(rs) {
+					continue
+				}
+				rest = next
+			}
+			spans := text.BreakSpans(rs[rest:], adv[rest:], cw)
 			if len(spans) == 0 {
+				if rest > 0 {
+					continue
+				}
 				spans = [][2]int{{0, 0}}
 			}
 			for _, sp := range spans {
 				lastY, laid = y, true
-				y = l.line(p.cells[sp[0]:sp[1]], adv[sp[0]:sp[1]], p.endSt, bst, x, y, cw)
+				y = l.line(p.cells[rest+sp[0]:rest+sp[1]], adv[rest+sp[0]:rest+sp[1]], p.endSt, bst, x, y, cw)
 			}
 			continue
 		}
@@ -1155,6 +1185,19 @@ func (l *layouter) inline(segs []seg, bst *css.Style, x, y, cw float64) float64 
 				var rx float64
 				lx, rx = l.floatEdges(y, y+lh, x, x+cw)
 				w = rx - lx
+				if indented && first {
+					if w-indent <= 0 {
+						// The indent swallows the whole line beside
+						// the float: the first line stays empty and
+						// the text starts below it at the width the
+						// float leaves (Issue #832).
+						lastY, laid = y, true
+						y = l.line(p.cells[0:0], adv[0:0], p.endSt, bst, lx, y, w)
+						first = false
+						continue
+					}
+					lx, w = lx+indent, w-indent
+				}
 				if start >= len(rs) {
 					break
 				}

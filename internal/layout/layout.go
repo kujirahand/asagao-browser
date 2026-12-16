@@ -815,6 +815,10 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	// primStart marks where this box's drawing begins, so a relative
 	// box can shift everything it emitted once its size is known.
 	primStart := len(l.prims)
+	// floatStart marks the floats that existed before this box's
+	// subtree is laid out, so a block formatting context can grow to
+	// contain the floats placed inside it (Issue #832).
+	floatStart := len(l.floats)
 	// The definite height of this box's containing block: the
 	// percentage base for this box's own height (Issue #390).
 	parentH, parentOK := l.cbDefHeight()
@@ -1062,6 +1066,18 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 		// still clamps it.
 		end = contentStartY + ciH
 	}
+	// A block that clips its content establishes a block formatting
+	// context, so with an automatic height it grows to contain floats
+	// placed inside it (CSS 2.2 §10.6.7; Issue #832: mainichi.jp's
+	// overflow:hidden <dl> items must contain their floated logo <dt>,
+	// or the clip cuts the logo). Floats from nested formatting
+	// contexts are in the list too, but the nested box already reaches
+	// their bottom, so counting them again is harmless.
+	if clipsContent && heightAuto {
+		for _, f := range l.floats[floatStart:] {
+			end = max(end, f.bot)
+		}
+	}
 	bottom := end + bm.p[css.Bottom] + bm.b[css.Bottom]
 	if l.opt.Continuous && dom.PlaintextEditor(n) {
 		// An empty editing host still has a line for the caret. Text edits
@@ -1203,6 +1219,11 @@ func (l *layouter) blockWH(n *dom.Node, st *css.Style, x, y, cw float64, widthOv
 	// also serves as the base for relative percentage offsets.
 	ownCb.h, ownCb.definite = ownH, ownOK
 	l.applyRelPending(ownCb)
+	// A translate-only transform moves the drawing like a relative
+	// offset, never the flow (Issue #832).
+	if dx, dy := l.transformShift(st, boxW, bottom-boxTop); dx != 0 || dy != 0 {
+		l.shiftPrimRange(primStart, len(l.prims), dx, dy)
+	}
 	if st.Position == "relative" {
 		l.deferRelative(primStart, st, cw)
 	}

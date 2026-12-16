@@ -80,6 +80,8 @@ func TestSupportedSamples(t *testing.T) {
 			sample = "none"
 		case prop == "text-align":
 			sample = "left"
+		case prop == "transform":
+			sample = "translate(1px, 2px)"
 		case strings.HasPrefix(prop, "text-decoration"):
 			sample = "underline"
 		case prop == "background-image":

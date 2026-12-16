@@ -149,18 +149,27 @@ type Style struct {
 	// MaskImage is the single url() of mask-image (Issue #352), or
 	// empty. The Mask* fields mirror the Background* ones; the mask
 	// positioning area is the border box. Not inherited.
-	MaskImage      string
-	MaskRepeatX    bool // initial true (repeat)
-	MaskRepeatY    bool
-	MaskPosX       Length
-	MaskPosY       Length
-	MaskSize       int
-	MaskSizeW      Length
-	MaskSizeH      Length
-	MaskSizeWAuto  bool
-	MaskSizeHAuto  bool
-	TextAlign      string // left, right, center
-	TextDecoration string // none, underline, line-through, or both
+	MaskImage     string
+	MaskRepeatX   bool // initial true (repeat)
+	MaskRepeatY   bool
+	MaskPosX      Length
+	MaskPosY      Length
+	MaskSize      int
+	MaskSizeW     Length
+	MaskSizeH     Length
+	MaskSizeWAuto bool
+	MaskSizeHAuto bool
+	TextAlign     string // left, right, center
+	// TextIndent is text-indent (Issue #832); nil is 0. Inherited.
+	TextIndent *Length
+	// TransformTX and TransformTY are the translation of a
+	// translate-only transform (Issue #832); nil is 0 on that axis.
+	// TransformOK reports that the whole transform value consisted of
+	// translate functions only and was parsed into them; any other
+	// transform function leaves the transform unsupported. Not inherited.
+	TransformTX, TransformTY *Length
+	TransformOK              bool
+	TextDecoration           string // none, underline, line-through, or both
 	// LineHeight is a multiplier of the font size; LineHeightPt is an absolute
 	// height. Both zero means the font's default line height.
 	LineHeight   float64
@@ -341,6 +350,7 @@ func inheritFrom(p *Style) *Style {
 	s.FontFamily = p.FontFamily
 	s.Color = p.Color
 	s.TextAlign = p.TextAlign
+	s.TextIndent = p.TextIndent
 	s.TextDecoration = p.TextDecoration
 	s.Visibility = p.Visibility
 	s.Selection = p.Selection
@@ -783,6 +793,158 @@ func splitTopWS(s string) []string {
 	return out
 }
 
+// parseTextIndent reads text-indent: one length or percentage,
+// optionally with the each-line / hanging keywords, which are accepted
+// but have no effect. Any other token makes the value invalid, as in
+// CSS (Issue #832).
+func parseTextIndent(v string) (*Length, bool) {
+	var out *Length
+	for _, t := range splitTopWS(v) {
+		switch strings.ToLower(t) {
+		case "hanging", "each-line":
+			continue
+		}
+		l, ok := ParseLength(t)
+		if !ok || out != nil {
+			return nil, false
+		}
+		out = &l
+	}
+	return out, out != nil
+}
+
+// splitTopCommas splits s on commas outside parentheses.
+func splitTopCommas(s string) []string {
+	var out []string
+	depth, start := 0, 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ',':
+			if depth == 0 {
+				out = append(out, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	return append(out, s[start:])
+}
+
+// parseTranslateTransform reads a transform value made only of
+// translate(), translateX(), translateY() and translate3d() functions
+// (Issue #832). Lengths cannot be added across units, so a second
+// translation on the same axis makes the value unsupported. A missing
+// axis is nil (0). ok reports a usable translation; wellFormed reports
+// that the value is a syntactically valid transform list (including
+// "none" and lists with unsupported functions such as rotate()): a
+// well-formed value replaces an earlier transform in the cascade even
+// when this engine cannot apply it, while a malformed one is an
+// invalid declaration and leaves the earlier value in place.
+func parseTranslateTransform(v string) (tx, ty *Length, ok, wellFormed bool) {
+	v = strings.TrimSpace(v)
+	if strings.EqualFold(v, "none") {
+		return nil, nil, false, true
+	}
+	if v == "" {
+		return nil, nil, false, false
+	}
+	arg := func(s string) (*Length, bool) {
+		l, ok := ParseLength(strings.TrimSpace(s))
+		if !ok {
+			return nil, false
+		}
+		return &l, true
+	}
+	for i := 0; i < len(v); {
+		if isSpace(v[i]) {
+			i++
+			continue
+		}
+		open := strings.IndexByte(v[i:], '(')
+		if open < 0 {
+			return nil, nil, false, false
+		}
+		name := strings.ToLower(strings.TrimSpace(v[i : i+open]))
+		depth, end := 0, -1
+		for j := i + open; j < len(v) && end < 0; j++ {
+			switch v[j] {
+			case '(':
+				depth++
+			case ')':
+				depth--
+				if depth == 0 {
+					end = j
+				}
+			}
+		}
+		if end < 0 {
+			return nil, nil, false, false
+		}
+		args := splitTopCommas(v[i+open+1 : end])
+		i = end + 1
+		var fx, fy *Length
+		var okx, oky bool
+		switch name {
+		case "translate":
+			if len(args) < 1 || len(args) > 2 {
+				return nil, nil, false, false
+			}
+			if fx, okx = arg(args[0]); !okx {
+				return nil, nil, false, false
+			}
+			if len(args) == 2 {
+				if fy, oky = arg(args[1]); !oky {
+					return nil, nil, false, false
+				}
+			}
+		case "translatex":
+			if len(args) != 1 {
+				return nil, nil, false, false
+			}
+			if fx, okx = arg(args[0]); !okx {
+				return nil, nil, false, false
+			}
+		case "translatey":
+			if len(args) != 1 {
+				return nil, nil, false, false
+			}
+			if fy, oky = arg(args[0]); !oky {
+				return nil, nil, false, false
+			}
+		case "translate3d":
+			if len(args) != 3 {
+				return nil, nil, false, false
+			}
+			if fx, okx = arg(args[0]); !okx {
+				return nil, nil, false, false
+			}
+			if fy, oky = arg(args[1]); !oky {
+				return nil, nil, false, false
+			}
+			if _, okz := arg(args[2]); !okz {
+				return nil, nil, false, false
+			}
+		default:
+			// A well-formed function this engine does not implement:
+			// the value is a valid transform, just not a translation.
+			return nil, nil, false, true
+		}
+		if (fx != nil && tx != nil) || (fy != nil && ty != nil) {
+			return nil, nil, false, true
+		}
+		if fx != nil {
+			tx = fx
+		}
+		if fy != nil {
+			ty = fy
+		}
+	}
+	return tx, ty, true, true
+}
+
 // parseContainIntrinsic reads one axis of a contain-intrinsic-* value:
 // none | <length> | auto <length>. The engine has no memory of a
 // previously rendered size, so auto is accepted and ignored: an
@@ -999,6 +1161,18 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		switch lv {
 		case "auto", "none", "text":
 			s.UserSelect = lv
+		}
+	case "text-indent":
+		if l, ok := parseTextIndent(val); ok {
+			s.TextIndent = l
+		}
+	case "transform":
+		// A later well-formed transform replaces an earlier one,
+		// including with an unsupported list, which leaves no
+		// transform; a malformed value is an invalid declaration
+		// and the earlier value stands (Issue #832).
+		if tx, ty, ok, wf := parseTranslateTransform(val); wf {
+			s.TransformTX, s.TransformTY, s.TransformOK = tx, ty, ok
 		}
 	case "display":
 		if v, ok := normalizeDisplay(lv); ok {
@@ -1732,7 +1906,7 @@ func expandPropUncached(prop string) []string {
 func inheritedProp(prop string) bool {
 	switch prop {
 	case "font-size", "font-weight", "font-style", "font-family",
-		"color", "text-align", "text-decoration", "line-height", "visibility",
+		"color", "text-align", "text-decoration", "text-indent", "line-height", "visibility",
 		"list-style-type", "list-style-position", "list-style-image",
 		"fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin",
 		"fill-opacity", "stroke-opacity":
@@ -1860,6 +2034,10 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.TextAlign = src.TextAlign
 	case "text-decoration":
 		s.TextDecoration = src.TextDecoration
+	case "text-indent":
+		s.TextIndent = src.TextIndent
+	case "transform":
+		s.TransformTX, s.TransformTY, s.TransformOK = src.TransformTX, src.TransformTY, src.TransformOK
 	case "line-height":
 		s.LineHeight, s.LineHeightPt, s.lhLen = src.LineHeight, src.LineHeightPt, src.lhLen
 	case "vertical-align":

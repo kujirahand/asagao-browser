@@ -108,7 +108,7 @@ The authoritative list of supported properties is in `internal/css/supported.go`
 |---|---|
 | Font details | `font-variant`, `font-variant-*`, `font-stretch`, `font-feature-settings`, `font-variation-settings`, `font-kerning`, `font-optical-sizing`, `font-size-adjust`, `font-synthesis` |
 | Spacing | `letter-spacing`, `word-spacing`, `tab-size` |
-| Text formatting | `text-indent`, `text-transform`, `text-overflow`, `text-shadow`, `text-align-last`, `text-justify`, `text-wrap` |
+| Text formatting | `text-transform`, `text-overflow`, `text-shadow`, `text-align-last`, `text-justify`, `text-wrap` |
 | Text decoration details | `text-decoration-color`, `text-decoration-style`, `text-decoration-thickness`, `text-decoration-skip-ink`, `text-underline-offset`, `text-underline-position`, `text-emphasis`, `text-emphasis-*` (also `line-through` and `overline` on `text-decoration`) |
 | Whitespace and wrapping | `white-space`, `word-break`, `overflow-wrap` (`word-wrap`), `line-break`, `hyphens` |
 | Vertical alignment | `vertical-align` in table cells (supported on inline elements) |
@@ -130,7 +130,7 @@ The authoritative list of supported properties is in `internal/css/supported.go`
 
 | Category | Unsupported properties |
 |---|---|
-| Transforms | `transform`, `transform-origin`, `transform-style`, `transform-box`, `perspective`, `perspective-origin`, `backface-visibility`, `translate`, `rotate`, `scale` |
+| Transforms | `transform` values containing functions other than `translate` / `translateX` / `translateY` / `translate3d` (translate-only lists are supported; see the reference), `transform-origin`, `transform-style`, `transform-box`, `perspective`, `perspective-origin`, `backface-visibility`, `translate`, `rotate`, `scale` |
 | Transitions | `transition`, `transition-property`, `transition-duration`, `transition-timing-function`, `transition-delay`, `transition-behavior` |
 | Animations | `animation`, `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-iteration-count`, `animation-direction`, `animation-fill-mode`, `animation-play-state`, `animation-composition` |
 | Optimization hints | `will-change` |

@@ -117,7 +117,7 @@ func TestCheckHTMLPositions(t *testing.T) {
 		line int
 	}{
 		{"css-property/unsupported CSS property: letter-spacing", 3},
-		{"css-property/unsupported CSS property: transform", 5},
+		{"css-value/unsupported CSS value: transform: rotate(1deg)", 5},
 		{"html-attribute/ignored HTML attribute: td[align]", 6},
 	} {
 		f, ok := byKey[want.key]
@@ -180,7 +180,7 @@ func TestCheckHTMLPositionOrderAndComments(t *testing.T) {
 	for _, f := range got {
 		lines[f.Message] = f.Line
 	}
-	if l := lines["unsupported CSS property: transform"]; l != 2 {
+	if l := lines["unsupported CSS value: transform: rotate(1deg)"]; l != 2 {
 		t.Errorf("transform line = %d, want 2 (inline style precedes the style block): %+v", l, got)
 	}
 	if l := lines["unsupported CSS property: letter-spacing"]; l != 7 {
