@@ -814,7 +814,7 @@ func (s *jswaniSession) installIndexedDB() {
 				}
 				tx.db.revision = current.revision
 			}
-			if err := commitIDB(diskDir, tx.db, false); err != nil {
+			if err := commitIDBWithMerge(diskDir, tx.db, tx.snapshots, tx.scope, tx.mode); err != nil {
 				s.log("error", "IndexedDB commit: "+err.Error())
 				abortTx(tx, s.namedError("UnknownError", "The database could not be saved"))
 				return
