@@ -448,10 +448,11 @@ func (x *xhrState) send(call jswani.FunctionCall) jswani.Value {
 	}
 
 	x.fireEvent("loadstart", 0, 0)
+	x.session.beginNetwork()
 	go func() {
 		defer cancel()
 		res := executeCORSRequest(reqCtx, client, corsReq)
-		x.session.submit(func() {
+		x.session.submitNetworkJob(func() {
 			x.session.runJobNamed("xhr", func() {
 				x.finishAsync(gen, res)
 			})

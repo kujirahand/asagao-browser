@@ -4,6 +4,9 @@ package browser
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -199,6 +202,109 @@ func TestWaitSettleSessionWaitsForBusyJob(t *testing.T) {
 	sess.Sync(func() { got = dom.Serialize(dom.RootOf(doc.Body)) })
 	if !strings.Contains(got, "DONE") {
 		t.Errorf("DOM = %s, want DONE (WaitSettleSession returned before busy job finished)", got)
+	}
+}
+
+func TestWaitSettleSessionWaitsForDelayedFetch(t *testing.T) {
+	// Issue #835: a fetch whose response arrives after the page has
+	// gone quiet must still be waited for: its completion job changes
+	// the document, so settling before it lands snapshots a stale
+	// layout. The response delay (700ms) is well beyond the settle
+	// window (200ms), so without network tracking the wait returns
+	// with the placeholder text still in place, deterministically.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/data" {
+			time.Sleep(700 * time.Millisecond)
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = w.Write([]byte("FETCHED"))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	pageURL, err := url.Parse(srv.URL + "/page.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := dom.Parse(strings.NewReader(`<html><body>
+		<p id="out">init</p>
+		<script>
+			fetch("/data").then(function(r) { return r.text(); }).then(function(txt) {
+				document.getElementById('out').textContent = txt;
+			});
+		</script>
+	</body></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := scripting.NewSession(doc, pageURL, nil, nil)
+	t.Cleanup(sess.Close)
+	sess.SetHTTPClient(srv.Client())
+	var scripts []scripting.Script
+	for _, s := range doc.Scripts {
+		scripts = append(scripts, scripting.Script{Source: s.Text, Name: "inline"})
+	}
+	sess.Run(scripts)
+
+	timedOut := WaitSettleSession(context.Background(), sess, 5*time.Second, 200*time.Millisecond, nil)
+	if timedOut {
+		t.Fatal("WaitSettleSession timed out, want settled after the fetch landed")
+	}
+	var got string
+	sess.Sync(func() { got = dom.Serialize(dom.RootOf(doc.Body)) })
+	if !strings.Contains(got, "FETCHED") {
+		t.Errorf("DOM = %s, want FETCHED (WaitSettleSession returned while the fetch was still in flight)", got)
+	}
+}
+
+func TestWaitSettleSessionWaitsForDelayedDynamicScript(t *testing.T) {
+	// Issue #835: the Wikipedia table-of-contents change arrives via a
+	// lazily loaded module script. A dynamically inserted external
+	// script whose fetch is still in flight must keep the page from
+	// settling, and the DOM change its execution makes must be the
+	// state the wait returns with.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/mod.js" {
+			time.Sleep(700 * time.Millisecond)
+			w.Header().Set("Content-Type", "text/javascript")
+			_, _ = w.Write([]byte(`document.getElementById('out').textContent = 'MODULE';`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	pageURL, err := url.Parse(srv.URL + "/page.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := dom.Parse(strings.NewReader(`<html><body>
+		<p id="out">init</p>
+		<script>
+			var sc = document.createElement('script');
+			sc.src = "/mod.js";
+			document.head.appendChild(sc);
+		</script>
+	</body></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := scripting.NewSession(doc, pageURL, nil, nil)
+	t.Cleanup(sess.Close)
+	sess.SetHTTPClient(srv.Client())
+	var scripts []scripting.Script
+	for _, s := range doc.Scripts {
+		scripts = append(scripts, scripting.Script{Source: s.Text, Name: "inline"})
+	}
+	sess.Run(scripts)
+
+	timedOut := WaitSettleSession(context.Background(), sess, 5*time.Second, 200*time.Millisecond, nil)
+	if timedOut {
+		t.Fatal("WaitSettleSession timed out, want settled after the module script ran")
+	}
+	var got string
+	sess.Sync(func() { got = dom.Serialize(dom.RootOf(doc.Body)) })
+	if !strings.Contains(got, "MODULE") {
+		t.Errorf("DOM = %s, want MODULE (WaitSettleSession returned while the script fetch was still in flight)", got)
 	}
 }
 
