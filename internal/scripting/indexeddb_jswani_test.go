@@ -4,6 +4,7 @@ package scripting
 
 import (
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -123,6 +124,249 @@ req.onsuccess = () => {
   };
 };
 `, "from1 from2")
+}
+
+// Two connections in one session: after one connection commits, the
+// other connection must still be able to write and read (real browsers
+// never fail a normal readwrite commit just because another connection
+// committed first).
+func TestIndexedDBTwoConnectionsInOneSession(t *testing.T) {
+	if !idbDiskSupported {
+		t.Skip("IndexedDB disk storage is unavailable")
+	}
+	path := filepath.Join(t.TempDir(), "localstorage.json")
+	store, err := webstorage.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse("https://example.com/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := &syncLog{}
+	session := startSession(parseDoc(t, "<p>Test</p>"), u, store, logs.add, newFakeClock(), 5*time.Second, defaultMemLimit)
+	defer session.close()
+	session.run([]Script{{Name: "test", Source: `
+var dbA, dbB;
+var openA = indexedDB.open("notes");
+openA.onupgradeneeded = () => openA.result.createObjectStore("notes");
+openA.onsuccess = () => {
+  dbA = openA.result;
+  var openB = indexedDB.open("notes");
+  openB.onsuccess = () => {
+    dbB = openB.result;
+    var tx = dbA.transaction("notes", "readwrite");
+    tx.objectStore("notes").put("fromA", 1);
+    tx.oncomplete = () => {
+      var tx2 = dbB.transaction("notes", "readwrite");
+      tx2.objectStore("notes").put("fromB", 2);
+      tx2.onabort = () => console.log("result B aborted");
+      tx2.oncomplete = () => {
+        var tx3 = dbA.transaction("notes", "readwrite");
+        tx3.objectStore("notes").put("fromA2", 3);
+        tx3.onabort = () => console.log("result A2 aborted");
+        tx3.oncomplete = () => {
+          var st = dbB.transaction("notes").objectStore("notes");
+          var out = [];
+          st.get(1).onsuccess = e => { out.push(e.target.result); };
+          st.get(2).onsuccess = e => { out.push(e.target.result); };
+          st.get(3).onsuccess = e => console.log("result", out.join(" "), e.target.result);
+        };
+      };
+    };
+  };
+};
+`}})
+	waitUntil(t, 3*time.Second, func() bool { return strings.Contains(logs.String(), "log: result ") })
+	if !strings.Contains(logs.String(), "log: result fromA fromB fromA2") {
+		t.Fatalf("got %q, want both connections to commit", logs.String())
+	}
+}
+
+// Two sessions sharing one profile (the asagao equivalent of two tabs,
+// or a page and an iframe with separate runtimes) hold independent
+// in-memory connections. Session A opens the database, session B opens
+// it and commits, and then session A commits again. In a real browser
+// A's commit succeeds against the latest committed state; asagao used
+// to abort it with "IndexedDB changed in another connection" (Issue
+// #836).
+func TestIndexedDBSecondSessionCommitDoesNotBreakFirst(t *testing.T) {
+	if !idbDiskSupported {
+		t.Skip("IndexedDB disk storage is unavailable")
+	}
+	path := filepath.Join(t.TempDir(), "localstorage.json")
+	openSession := func() (*jswaniSession, *syncLog) {
+		t.Helper()
+		store, err := webstorage.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := url.Parse("https://example.com/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		logs := &syncLog{}
+		s := startSession(parseDoc(t, "<p>Test</p>"), u, store, logs.add, newFakeClock(), 5*time.Second, defaultMemLimit)
+		t.Cleanup(s.close)
+		return s, logs
+	}
+	a, logsA := openSession()
+	a.run([]Script{{Name: "a1", Source: `
+var dbA;
+var reqA = indexedDB.open("notes");
+reqA.onupgradeneeded = () => reqA.result.createObjectStore("notes");
+reqA.onsuccess = () => {
+  dbA = reqA.result;
+  var tx = dbA.transaction("notes", "readwrite");
+  tx.objectStore("notes").put("fromA", 1);
+  tx.oncomplete = () => console.log("a-ready done");
+  tx.onabort = () => console.log("a-ready aborted");
+};
+`}})
+	waitUntil(t, 3*time.Second, func() bool { return strings.Contains(logsA.String(), "a-ready") })
+	if !strings.Contains(logsA.String(), "a-ready done") {
+		t.Fatalf("session A setup failed: %q", logsA.String())
+	}
+	b, logsB := openSession()
+	b.run([]Script{{Name: "b1", Source: `
+var reqB = indexedDB.open("notes");
+reqB.onsuccess = () => {
+  var tx = reqB.result.transaction("notes", "readwrite");
+  tx.objectStore("notes").put("fromB", 2);
+  tx.oncomplete = () => console.log("b-ready done");
+  tx.onabort = () => console.log("b-ready aborted");
+};
+`}})
+	waitUntil(t, 3*time.Second, func() bool { return strings.Contains(logsB.String(), "b-ready") })
+	if !strings.Contains(logsB.String(), "b-ready done") {
+		t.Fatalf("session B setup failed: %q", logsB.String())
+	}
+	// A's in-memory snapshot is now stale on disk. Its next commit must
+	// still succeed and must not lose B's write.
+	a.run([]Script{{Name: "a2", Source: `
+var tx2 = dbA.transaction("notes", "readwrite");
+tx2.objectStore("notes").put("fromA2", 3);
+tx2.onabort = () => console.log("result A2 aborted");
+tx2.oncomplete = () => {
+  var st = dbA.transaction("notes").objectStore("notes");
+  var out = [];
+  st.get(2).onsuccess = e => { out.push(e.target.result); };
+  st.get(3).onsuccess = e => console.log("result A2 complete", out.join(" "), e.target.result);
+};
+`}})
+	waitUntil(t, 3*time.Second, func() bool { return strings.Contains(logsA.String(), "log: result ") })
+	if !strings.Contains(logsA.String(), "log: result A2 complete fromB fromA2") {
+		t.Fatalf("session A second commit failed or its view was not refreshed: %q", logsA.String())
+	}
+	c, logsC := openSession()
+	c.run([]Script{{Name: "c1", Source: `
+var reqC = indexedDB.open("notes");
+reqC.onsuccess = () => {
+  var st = reqC.result.transaction("notes").objectStore("notes");
+  var out = [];
+  st.get(1).onsuccess = e => { out.push(e.target.result); };
+  st.get(2).onsuccess = e => { out.push(e.target.result); };
+  st.get(3).onsuccess = e => console.log("result", out.join(" "), e.target.result);
+};
+`}})
+	waitUntil(t, 3*time.Second, func() bool { return strings.Contains(logsC.String(), "log: result ") })
+	if !strings.Contains(logsC.String(), "log: result fromA fromB fromA2") {
+		t.Fatalf("merged data wrong: %q", logsC.String())
+	}
+}
+
+// commitIDBWithMerge at the Go level: a stale readwrite transaction
+// merges onto the newest disk state (here two generations newer: the
+// other connection updated one key and deleted another, neither of
+// which this transaction touched), while a version mismatch and a
+// database deleted by the other connection keep the strict error.
+func TestCommitIDBWithMerge(t *testing.T) {
+	if !idbDiskSupported {
+		t.Skip("IndexedDB disk storage is unavailable")
+	}
+	mkDB := func(recs ...idbRecord) *idbDatabaseData {
+		st := &idbStoreData{name: "notes", indexes: map[string]*idbIndexData{}}
+		st.records = append(st.records, recs...)
+		return &idbDatabaseData{name: "notes", version: 1,
+			stores: map[string]*idbStoreData{"notes": st}, storeOrder: []string{"notes"}}
+	}
+	dir := t.TempDir()
+	base := mkDB(idbRecord{key: float64(1), val: "v0"}, idbRecord{key: float64(9), val: "gone"})
+	if err := commitIDB(dir, base, false); err != nil {
+		t.Fatal(err)
+	}
+	// This transaction's working state, started from base: it only
+	// adds key 3. Its snapshot is base's store contents.
+	work := mkDB(idbRecord{key: float64(1), val: "v0"}, idbRecord{key: float64(3), val: "mine"},
+		idbRecord{key: float64(9), val: "gone"})
+	work.revision = base.revision
+	snap := mkDB(idbRecord{key: float64(1), val: "v0"}, idbRecord{key: float64(9), val: "gone"}).stores["notes"].snapshot()
+	scope := map[string]bool{"notes": true}
+	// Two newer generations from another connection: key 1 updated,
+	// key 9 deleted, key 2 added.
+	gen1 := mkDB(idbRecord{key: float64(1), val: "v1"}, idbRecord{key: float64(9), val: "gone"})
+	gen1.revision = base.revision
+	if err := commitIDB(dir, gen1, false); err != nil {
+		t.Fatal(err)
+	}
+	gen2 := mkDB(idbRecord{key: float64(1), val: "v1"}, idbRecord{key: float64(2), val: "theirs"})
+	gen2.revision = gen1.revision
+	if err := commitIDB(dir, gen2, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := commitIDBWithMerge(dir, work, map[string]idbStoreSnapshot{"notes": snap}, scope, "readwrite"); err != nil {
+		t.Fatalf("merge commit: %v", err)
+	}
+	got, err := loadIDB(idbFile(dir, "notes"))
+	if err != nil || got == nil {
+		t.Fatalf("load merged: %v (%v)", got, err)
+	}
+	byKey := map[float64]string{}
+	for _, r := range got.stores["notes"].records {
+		byKey[r.key.(float64)] = r.val.(string)
+	}
+	want := map[float64]string{1: "v1", 2: "theirs", 3: "mine"}
+	if len(byKey) != len(want) {
+		t.Fatalf("merged records = %v, want %v", byKey, want)
+	}
+	for k, v := range want {
+		if byKey[k] != v {
+			t.Fatalf("merged records = %v, want %v", byKey, want)
+		}
+	}
+	// A versionchange transaction never merges.
+	vc := mkDB(idbRecord{key: float64(1), val: "v0"})
+	vc.version = 2
+	vc.revision = base.revision
+	if err := commitIDBWithMerge(dir, vc, map[string]idbStoreSnapshot{"notes": snap}, scope, "versionchange"); err == nil {
+		t.Fatal("versionchange merged onto a moved base")
+	}
+	// A version mismatch refuses the merge and leaves the file alone.
+	stale := mkDB(idbRecord{key: float64(1), val: "v0"})
+	stale.version = 5
+	stale.revision = base.revision
+	if err := commitIDBWithMerge(dir, stale, map[string]idbStoreSnapshot{"notes": snap}, scope, "readwrite"); err == nil {
+		t.Fatal("version mismatch merged")
+	}
+	// A database deleted by the other connection refuses the merge.
+	dir2 := t.TempDir()
+	lonely := mkDB(idbRecord{key: float64(1), val: "v0"})
+	if err := commitIDB(dir2, lonely, false); err != nil {
+		t.Fatal(err)
+	}
+	rev := lonely.revision
+	if err := os.Remove(idbFile(dir2, "notes")); err != nil {
+		t.Fatal(err)
+	}
+	orphan := mkDB(idbRecord{key: float64(1), val: "v0"}, idbRecord{key: float64(2), val: "x"})
+	orphan.revision = rev
+	osnap := mkDB(idbRecord{key: float64(1), val: "v0"}).stores["notes"].snapshot()
+	if err := commitIDBWithMerge(dir2, orphan, map[string]idbStoreSnapshot{"notes": osnap}, scope, "readwrite"); err == nil {
+		t.Fatal("commit onto a deleted database merged")
+	}
+	if got, err := loadIDB(idbFile(dir2, "notes")); err != nil || got != nil {
+		t.Fatalf("deleted database resurrected: %+v, %v", got, err)
+	}
 }
 
 func TestIndexedDBRejectsStaleDiskCommit(t *testing.T) {

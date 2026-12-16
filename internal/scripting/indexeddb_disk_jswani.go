@@ -11,10 +11,18 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 )
 
 const maxIDBFile = 32 << 20
+
+// errIDBChangedElsewhere reports that the on-disk database no longer
+// matches the revision a connection loaded. commitIDB returns it so a
+// stale connection can never silently overwrite a newer commit;
+// commitIDBWithMerge turns it into a reload, merge and retry for
+// ordinary transaction commits.
+var errIDBChangedElsewhere = errors.New("IndexedDB changed in another connection; reopen the database and retry")
 
 // Keep a versioned, private representation of the structured clone values.
 type diskIDBRecord struct{ Key, Value any }
@@ -128,7 +136,7 @@ func commitIDB(dir string, db *idbDatabaseData, remove bool) error {
 		revision = sha256.Sum256(before)
 	}
 	if revision != db.revision {
-		return errors.New("IndexedDB changed in another connection; reopen the database and retry")
+		return errIDBChangedElsewhere
 	}
 	if remove {
 		if before == nil {
@@ -177,4 +185,91 @@ func commitIDB(dir string, db *idbDatabaseData, remove bool) error {
 	}
 	db.revision = sha256.Sum256(data)
 	return nil
+}
+
+// commitIDBWithMerge commits a transaction's working state the way a
+// real browser does: another connection committing first is not an
+// error (Issue #836). When commitIDB reports errIDBChangedElsewhere,
+// the latest on-disk state is reloaded, this transaction's per-store
+// delta (relative to the snapshots taken when it started) is merged on
+// top of it with mergeIDBStoreDelta, stores outside the transaction's
+// scope are adopted from the reloaded state, and the commit is
+// retried, at most three attempts in total.
+//
+// Two invariants keep the retry safe. First, db itself is never
+// mutated until a commit succeeds: every retry merges the transaction's
+// original delta onto the freshly reloaded state in a throwaway
+// candidate, so a change another connection made can never be mistaken
+// for this transaction's own delta on a later attempt, and a failed
+// commit leaves the caller's state untouched. Second, only readwrite
+// transactions merge. A versionchange transaction changes the schema,
+// and real browsers serialize upgrades against other connections
+// instead of merging them; if the base moved under an upgrade, the
+// strict check's error stands and the upgrade fails, as it did before
+// this change, rather than mixing schema changes onto a moved base.
+//
+// The strict revision check in commitIDB itself also stays: it is what
+// keeps a stale snapshot from silently overwriting newer data, and
+// paths that have no delta to merge (deleteDatabase) still use it
+// directly. The merge is refused, keeping the original error, when the
+// database was deleted by the other connection, when its version no
+// longer matches this transaction's, or when a scoped store or its
+// start snapshot is missing from the reloaded state.
+func commitIDBWithMerge(dir string, db *idbDatabaseData, snapshots map[string]idbStoreSnapshot, scope map[string]bool, mode string) error {
+	for attempt := 0; ; attempt++ {
+		err := commitIDB(dir, db, false)
+		if !errors.Is(err, errIDBChangedElsewhere) {
+			return err
+		}
+		if attempt >= 2 || mode != "readwrite" {
+			return err
+		}
+		// Another connection is actively committing; give it a
+		// moment before reloading so the retry does not spin
+		// through its attempts inside the same burst.
+		time.Sleep(time.Duration(attempt+1) * 10 * time.Millisecond)
+		latest, loadErr := loadIDB(idbFile(dir, db.name))
+		if loadErr != nil {
+			return loadErr
+		}
+		if latest == nil || latest.version != db.version {
+			return err
+		}
+		candidate := *db
+		stores := make(map[string]*idbStoreData, len(latest.stores))
+		for name, store := range latest.stores {
+			if !scope[name] {
+				stores[name] = store
+			}
+		}
+		for name := range scope {
+			work := db.stores[name]
+			cur := latest.stores[name]
+			base, ok := snapshots[name]
+			if work == nil || cur == nil || !ok {
+				return err
+			}
+			merged, mergeErr := mergeIDBStoreDelta(base, work, cur)
+			if mergeErr != nil {
+				return mergeErr
+			}
+			stores[name] = merged
+		}
+		order := make([]string, 0, len(stores))
+		for name := range stores {
+			order = append(order, name)
+		}
+		sort.Strings(order)
+		candidate.stores = stores
+		candidate.storeOrder = order
+		candidate.revision = latest.revision
+		if err := commitIDB(dir, &candidate, false); err != nil {
+			if errors.Is(err, errIDBChangedElsewhere) && attempt < 2 {
+				continue
+			}
+			return err
+		}
+		*db = candidate
+		return nil
+	}
 }
