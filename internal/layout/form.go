@@ -35,6 +35,7 @@ type ctrlBox struct {
 	base           float64 // baseline offset from the box top, for text-bearing kinds
 	icon           *imgBox
 	iconNode       *dom.Node
+	iconGap        float64  // gap between a button's icon and label; 0 means ctrlIconGap
 	label          string   // text shown in a text field, button or select
 	lines          []string // textarea content lines
 	checked        bool
@@ -217,23 +218,58 @@ func (l *layouter) controlBox(n *dom.Node, st *css.Style, cw float64) *ctrlBox {
 			l.buttonFlowBox(c, n, st, cw)
 			return c
 		}
-		c.label = l.visibleButtonText(n)
-		c.w, c.h = l.measureString(st, c.label)+16, fieldH
-		if strings.TrimSpace(c.label) == "" {
-			for _, child := range n.Children {
-				if child.Tag != "svg" {
+		// An svg/canvas icon child is adopted with or without a label;
+		// with a label it sits beside the text (Issue #825). An <img>
+		// child is not adopted: it keeps its alt-text semantics in
+		// visibleButtonText. A column flex button stacks its contents,
+		// so its icon is not adopted as a side-by-side pair.
+		if !isFlexDisplay(st.Display) || isRowFlex(st) {
+			for _, child := range l.styles.LayoutChildren(n) {
+				if child.Tag != "svg" && child.Tag != "canvas" {
 					continue
 				}
 				iconStyle := l.styles.Style(child)
-				if iconStyle.Display == "none" ||
-					iconStyle.Position == "absolute" || iconStyle.Position == "fixed" {
+				if iconStyle == nil || iconStyle.Display == "none" || outOfFlow(child, iconStyle) {
 					continue
 				}
 				if icon := l.nodeImageBox(iconStyle, child, "", cw); icon != nil {
 					c.icon, c.iconNode = icon, child
-					c.w, c.h = icon.w+16, max(fieldH, icon.h)
 					break
 				}
+			}
+		}
+		// The label is the button's text outside the adopted icon: an
+		// <svg> or <canvas> child's own text (a <desc>, fallback text)
+		// belongs to the icon, not to the label.
+		c.label = l.visibleButtonTextSkip(n, c.iconNode)
+		c.w, c.h = l.measureString(st, c.label)+16, fieldH
+		if c.icon != nil {
+			c.iconGap = ctrlIconGap
+			if isFlexDisplay(st.Display) {
+				switch {
+				case st.ColumnGap.HasPercent():
+					// A percentage gap resolves against the button's
+					// own content width (CSS Box Alignment), which is
+					// definite only for a CSS width outside intrinsic
+					// measurement; otherwise the default gap stays.
+					if l.measureDepth == 0 {
+						if bw, ok := usedLength(l.vp, st.Width, fs, st.RemBase(), cw, true); ok {
+							if g := st.ColumnGap.ResolveVP(l.vp, fs, st.RemBase(), max(0, bw-bm.hExtra())); g > 0 {
+								c.iconGap = g
+							}
+						}
+					}
+				default:
+					if g := l.resolveLen(st, &st.ColumnGap, cw); g > 0 {
+						c.iconGap = g
+					}
+				}
+			}
+			if strings.TrimSpace(c.label) == "" {
+				c.w, c.h = c.icon.w+16, max(fieldH, c.icon.h)
+			} else {
+				c.w = c.icon.w + c.iconGap + l.measureString(st, c.label) + 16
+				c.h = max(fieldH, c.icon.h)
 			}
 		}
 		// A mask-painted icon child is looked for only when no SVG icon
@@ -496,7 +532,36 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 			break
 		}
 		if icon := c.icon; icon != nil {
-			l.emit(icon.primAt(x+(w-icon.w)/2, y+(h-icon.h)/2, c.iconNode))
+			if c.label == "" {
+				l.emit(icon.primAt(x+(w-icon.w)/2, y+(h-icon.h)/2, c.iconNode))
+				break
+			}
+			// Icon and label are drawn as a centered pair (Issue #825).
+			gap := c.iconGap
+			if gap <= 0 {
+				gap = ctrlIconGap
+			}
+			// Like the mask icon below, an icon larger than the button
+			// (a CSS size or limit shrank the button) is scaled down
+			// to fit, keeping its aspect ratio.
+			ic := *icon
+			if ic.w > 0 && ic.h > 0 && (ic.w > w || ic.h > h) {
+				if s := min(w/ic.w, h/ic.h); s < 1 {
+					ic.w, ic.h = ic.w*s, ic.h*s
+				}
+			}
+			contentW := ic.w + gap + l.measureString(st, c.label)
+			ix := x + max(0, (w-contentW)/2)
+			maxW := max(0, x+w-(ix+ic.w+gap))
+			if contentW > w {
+				// The pair does not fit: it starts at the left padding,
+				// like an overlong text label, and the label is cut at
+				// the right padding.
+				ix = x + ctrlPadX
+				maxW = max(0, x+w-ctrlPadX-(ix+ic.w+gap))
+			}
+			l.emit(ic.primAt(ix, y+(h-ic.h)/2, c.iconNode))
+			label(c.label, ix+ic.w+gap, middle, maxW)
 			break
 		}
 		if c.maskSt != nil {
@@ -767,9 +832,19 @@ func (l *layouter) flowKids(n *dom.Node, st *css.Style, x, y, w float64) float64
 // label next to an icon. Unavailable <img> elements with no definite
 // width contribute their alt text in document order (Issue #438).
 func (l *layouter) visibleButtonText(n *dom.Node) string {
+	return l.visibleButtonTextSkip(n, nil)
+}
+
+// visibleButtonTextSkip is visibleButtonText with the subtree rooted
+// at skip (the button's adopted icon, Issue #825) left out: the icon's
+// own text is part of the picture, not of the label.
+func (l *layouter) visibleButtonTextSkip(n, skip *dom.Node) string {
 	var b strings.Builder
 	var walk func(*dom.Node)
 	walk = func(n *dom.Node) {
+		if n == skip {
+			return
+		}
 		if n.IsText() {
 			b.WriteString(n.Text)
 			return
