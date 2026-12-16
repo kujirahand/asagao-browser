@@ -164,6 +164,7 @@ type jswaniSession struct {
 	mutProto      *jswani.Object
 	ioObservers   []*intersectionObserver
 	ioProto       *jswani.Object
+	ioEntryProto  *jswani.Object
 	roObservers   []*resizeObserver
 	roProto       *jswani.Object
 	perfEntries   []perfEntry

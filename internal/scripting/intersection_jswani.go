@@ -40,6 +40,23 @@ import (
 // object. The symbol is never exposed to scripts.
 var ioStateSym = jswani.NewSymbol("asagao.intersectionObserver")
 
+// ioEntrySym keys the field values of an IntersectionObserverEntry
+// object. The symbol is never exposed to scripts.
+var ioEntrySym = jswani.NewSymbol("asagao.intersectionObserverEntry")
+
+// intersectionEntryData holds the seven attributes of one
+// IntersectionObserverEntry as JS values, read back by the
+// prototype getters installed with the entry constructor.
+type intersectionEntryData struct {
+	target             jswani.Value
+	isIntersecting     jswani.Value
+	intersectionRatio  jswani.Value
+	boundingClientRect jswani.Value
+	rootBounds         jswani.Value
+	intersectionRect   jswani.Value
+	time               jswani.Value
+}
+
 type intersectionMargin struct {
 	value float64
 	unit  string // "px" or "%"
@@ -96,6 +113,7 @@ func (s *jswaniSession) installIntersectionObserver() {
 	_ = proto.DefineDataPropertySymbol(jswani.SymToStringTag, vm.ToValue("IntersectionObserver"),
 		jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	s.ioProto = proto
+	s.installIntersectionObserverEntry()
 
 	stateOf := func(v jswani.Value) *intersectionObserver {
 		if o, ok := v.AsObject(); ok && o != nil {
@@ -501,18 +519,164 @@ func (s *jswaniSession) queueIntersectionDelivery(ob *intersectionObserver) {
 	})
 }
 
+// installIntersectionObserverEntry installs the
+// IntersectionObserverEntry global (Issue #837). The interface has
+// to exist in its own right: pages bundling the IO polyfill
+// feature-detect 'IntersectionObserverEntry' in window plus
+// 'isIntersecting' / 'intersectionRatio' in its prototype, and
+// replace the native observer when the check fails — on Yahoo's
+// top page the polyfill then computed a 0x0 root rect, no lazy
+// module ever fired, and the stream stayed in its empty state
+// behind a min-height:25000px placeholder. The prototype carries
+// the seven attributes as getters over the ioEntrySym data, so
+// both the feature check and delivered entries (built with the
+// entry prototype) behave like the native interface.
+func (s *jswaniSession) installIntersectionObserverEntry() {
+	vm := s.vm
+	proto := vm.NewObject()
+	_ = proto.DefineDataPropertySymbol(jswani.SymToStringTag, vm.ToValue("IntersectionObserverEntry"),
+		jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	s.ioEntryProto = proto
+
+	dataOf := func(v jswani.Value) *intersectionEntryData {
+		if o, ok := v.AsObject(); ok && o != nil {
+			if sv := o.GetSymbol(ioEntrySym); !sv.IsZero() {
+				if data, ok := sv.Export().(*intersectionEntryData); ok {
+					return data
+				}
+			}
+		}
+		return nil
+	}
+	// Getters fall back to the attribute's default value when the
+	// receiver carries no entry data (notably the prototype object
+	// itself), instead of throwing Illegal invocation.
+	getter := func(field func(*intersectionEntryData) jswani.Value, fallback func() jswani.Value) jswani.Value {
+		return vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
+			if data := dataOf(call.This); data != nil {
+				return field(data)
+			}
+			return fallback()
+		})
+	}
+	zeroRect := func() jswani.Value { return s.intersectionRectValue(intersectionRect{}) }
+	attrs := []struct {
+		name     string
+		field    func(*intersectionEntryData) jswani.Value
+		fallback func() jswani.Value
+	}{
+		{"target", func(d *intersectionEntryData) jswani.Value { return d.target }, func() jswani.Value { return jswani.Null() }},
+		{"isIntersecting", func(d *intersectionEntryData) jswani.Value { return d.isIntersecting }, func() jswani.Value { return vm.ToValue(false) }},
+		{"intersectionRatio", func(d *intersectionEntryData) jswani.Value { return d.intersectionRatio }, func() jswani.Value { return vm.ToValue(0.0) }},
+		{"boundingClientRect", func(d *intersectionEntryData) jswani.Value { return d.boundingClientRect }, zeroRect},
+		{"rootBounds", func(d *intersectionEntryData) jswani.Value { return d.rootBounds }, zeroRect},
+		{"intersectionRect", func(d *intersectionEntryData) jswani.Value { return d.intersectionRect }, zeroRect},
+		{"time", func(d *intersectionEntryData) jswani.Value { return d.time }, func() jswani.Value { return vm.ToValue(0.0) }},
+	}
+	for _, attr := range attrs {
+		_ = proto.DefineAccessorProperty(attr.name, getter(attr.field, attr.fallback),
+			jswani.Value{}, jswani.FLAG_TRUE, jswani.FLAG_TRUE)
+	}
+
+	// The constructor itself is a JS function (the DOMException
+	// pattern): jswani's native constructors auto-construct when
+	// called without new, while WebIDL requires a TypeError, which
+	// only a new.target check in JS can express. The JS constructor
+	// delegates the actual entry building to the Go make function.
+	makeEntry := vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
+		data := &intersectionEntryData{
+			target:             jswani.Null(),
+			isIntersecting:     vm.ToValue(false),
+			intersectionRatio:  vm.ToValue(0.0),
+			boundingClientRect: zeroRect(),
+			rootBounds:         zeroRect(),
+			intersectionRect:   zeroRect(),
+			time:               vm.ToValue(0.0),
+		}
+		if init, ok := call.Argument(0).AsObject(); ok && init != nil {
+			if v := init.Get("target"); !v.IsZero() && !jswani.IsUndefined(v) {
+				data.target = v
+			}
+			if v := init.Get("isIntersecting"); !v.IsZero() && !jswani.IsUndefined(v) {
+				data.isIntersecting = vm.ToValue(v.ToBoolean())
+			}
+			if v := init.Get("intersectionRatio"); !v.IsZero() && !jswani.IsUndefined(v) {
+				data.intersectionRatio = vm.ToValue(v.ToFloat())
+			}
+			if v := init.Get("boundingClientRect"); !v.IsZero() && !jswani.IsUndefined(v) {
+				data.boundingClientRect = v
+			}
+			if v := init.Get("rootBounds"); !v.IsZero() && !jswani.IsUndefined(v) {
+				data.rootBounds = v
+			}
+			if v := init.Get("intersectionRect"); !v.IsZero() && !jswani.IsUndefined(v) {
+				data.intersectionRect = v
+			}
+			if v := init.Get("time"); !v.IsZero() && !jswani.IsUndefined(v) {
+				data.time = vm.ToValue(v.ToFloat())
+			}
+		}
+		return s.newIntersectionEntryObject(data).Val()
+	})
+	factory, err := vm.RunString(`(function(proto, make) {
+		const NativeTypeError = TypeError;
+		function IntersectionObserverEntry(init) {
+			if (!new.target) {
+				throw new NativeTypeError("Failed to construct 'IntersectionObserverEntry': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+			}
+			return make(init);
+		}
+		IntersectionObserverEntry.prototype = proto;
+		Object.defineProperty(IntersectionObserverEntry, "prototype", { writable: false });
+		Object.defineProperty(proto, "constructor",
+			{ value: IntersectionObserverEntry, writable: true, configurable: true, enumerable: false });
+		return IntersectionObserverEntry;
+	})`)
+	if err != nil {
+		panic(err)
+	}
+	ctorFn, ok := jswani.AssertFunction(factory)
+	if !ok {
+		panic("IntersectionObserverEntry factory is not a function")
+	}
+	ctor, err := ctorFn(jswani.Undefined(), proto.Val(), makeEntry)
+	if err != nil {
+		panic(err)
+	}
+	_ = vm.Set("IntersectionObserverEntry", ctor)
+}
+
+// newIntersectionEntryObject builds one entry object with the
+// entry prototype and the given field values attached under
+// ioEntrySym.
+func (s *jswaniSession) newIntersectionEntryObject(data *intersectionEntryData) *jswani.Object {
+	var object *jswani.Object
+	if s.ioEntryProto != nil {
+		object = s.vm.CreateObject(s.ioEntryProto)
+	} else {
+		object = s.vm.NewObject()
+	}
+	_ = object.DefineDataPropertySymbol(ioEntrySym, s.vm.ToValue(data),
+		jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_FALSE)
+	return object
+}
+
 func (s *jswaniSession) intersectionEntryArray(entries []intersectionEntry) jswani.Value {
 	values := make([]interface{}, len(entries))
 	for i, entry := range entries {
-		object := s.vm.NewObject()
+		object := s.newIntersectionEntryObject(&intersectionEntryData{
+			target:             s.b.wrap(entry.target),
+			isIntersecting:     s.vm.ToValue(entry.isIntersecting),
+			intersectionRatio:  s.vm.ToValue(entry.intersectionRatio),
+			boundingClientRect: s.intersectionRectValue(entry.boundingClientRect),
+			rootBounds:         s.intersectionRectValue(entry.rootBounds),
+			intersectionRect:   s.intersectionRectValue(entry.intersectionRect),
+			time:               s.vm.ToValue(entry.time),
+		})
+		// Delivered entries keep the legacy "type" own property for
+		// code that read it before entries had a real interface;
+		// constructor-made entries stay clean.
 		_ = object.Set("type", "IntersectionObserverEntry")
-		_ = object.Set("target", s.b.wrap(entry.target))
-		_ = object.Set("isIntersecting", entry.isIntersecting)
-		_ = object.Set("intersectionRatio", entry.intersectionRatio)
-		_ = object.Set("boundingClientRect", s.intersectionRectValue(entry.boundingClientRect))
-		_ = object.Set("rootBounds", s.intersectionRectValue(entry.rootBounds))
-		_ = object.Set("intersectionRect", s.intersectionRectValue(entry.intersectionRect))
-		_ = object.Set("time", entry.time)
 		values[i] = object
 	}
 	return s.vm.NewArray(values...).Val()

@@ -300,3 +300,50 @@ ob.unobserve(document.getElementById("kid"));
 		t.Errorf("after last unobserve: %d observers registered, want 0", n)
 	}
 }
+
+// IntersectionObserverEntry exists as a global constructor whose
+// prototype carries the entry attributes, and delivered entries are
+// instances of it (Issue #837). Pages that bundle the IO polyfill
+// feature-detect exactly this surface ('IntersectionObserverEntry'
+// in window, 'intersectionRatio' / 'isIntersecting' in its
+// prototype); without it the polyfill replaces the native observer
+// and, computing a 0x0 root rect here, never fires — which left
+// Yahoo's stream module unloaded behind a min-height:25000px
+// placeholder.
+func TestIntersectionObserverEntryGlobal837(t *testing.T) {
+	ts := newTestSession(t, intersectionDoc)
+	ts.run([]Script{{Name: "s", Source: `
+var out = [];
+out.push(typeof IntersectionObserverEntry);
+out.push("IntersectionObserverEntry" in window);
+out.push("isIntersecting" in IntersectionObserverEntry.prototype);
+out.push("intersectionRatio" in IntersectionObserverEntry.prototype);
+out.push("boundingClientRect" in IntersectionObserverEntry.prototype);
+out.push("rootBounds" in IntersectionObserverEntry.prototype);
+out.push("intersectionRect" in IntersectionObserverEntry.prototype);
+out.push("target" in IntersectionObserverEntry.prototype);
+out.push("time" in IntersectionObserverEntry.prototype);
+out.push(IntersectionObserverEntry.prototype.isIntersecting);
+out.push(IntersectionObserverEntry.prototype.intersectionRatio);
+out.push(IntersectionObserverEntry.prototype.target);
+out.push(Object.getOwnPropertyDescriptor(IntersectionObserverEntry, "prototype").writable);
+var made = new IntersectionObserverEntry({ isIntersecting: true, intersectionRatio: 0.5 });
+out.push(Object.keys(made).length);
+out.push(made instanceof IntersectionObserverEntry);
+out.push(made.isIntersecting + "|" + made.intersectionRatio + "|" + made.time);
+try { IntersectionObserverEntry({}); out.push("no-throw"); }
+catch (e) { out.push(e.name); }
+var delivered = null;
+var ob = new IntersectionObserver(function(entries) { delivered = entries[0]; });
+ob.observe(document.getElementById("kid"));
+var result = out.join("|");
+`}})
+	ts.waitJob(t)
+	got := evalIntersection(t, ts, `result + "|" + (delivered instanceof IntersectionObserverEntry) +
+		"|" + delivered.target.id + "|" + delivered.isIntersecting + "|" + delivered.intersectionRatio +
+		"|" + delivered.type`)
+	want := "function|true|true|true|true|true|true|true|true|false|0||false|0|true|true|0.5|0|TypeError|true|kid|true|1|IntersectionObserverEntry"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
