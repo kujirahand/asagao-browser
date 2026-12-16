@@ -443,6 +443,13 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, x, y, cw float64) []*fl
 		}
 		it.bm = l.boxMetrics(cs, cw)
 		mn, mx := l.contentWidths(c, cs, cw)
+		if flexItemMinIsZero(c, cs) {
+			// A scroll container's automatic minimum size is zero
+			// (CSS Flexbox 4.5): the item may shrink below its
+			// contents, which are clipped or scrolled instead of
+			// forcing the item (and its container) wider (Issue #829).
+			mn = 0
+		}
 		it.minW = mn
 		it.maxW = mx
 		switch {
@@ -486,6 +493,66 @@ func (l *layouter) flexItems(n *dom.Node, st *css.Style, x, y, cw float64) []*fl
 	}
 	flush()
 	return items
+}
+
+// isScrollContainerX reports whether a box is a scroll container
+// in the inline axis: its computed overflow-x is hidden, scroll or
+// auto, applying the CSS Overflow 3 adjustment Style.OverflowClips
+// documents (a visible axis computes to auto, and a clip axis to
+// hidden, when the other axis is neither visible nor clip).
+// Replaced elements and tables are not scroll containers even with
+// an overflow value, so they never qualify (Issue #829).
+func isScrollContainerX(c *dom.Node, cs *css.Style) bool {
+	if c != nil && isReplacedItem(c.Tag) {
+		return false
+	}
+	if cs.Display == "table" || cs.Display == "inline-table" {
+		return false
+	}
+	ox, oy := cs.OverflowX, cs.OverflowY
+	if ox == "visible" && oy != "visible" && oy != "clip" {
+		ox = "auto"
+	}
+	if ox == "clip" && oy != "visible" && oy != "clip" {
+		ox = "hidden"
+	}
+	switch ox {
+	case "hidden", "scroll", "auto":
+		return true
+	}
+	return false
+}
+
+// flexItemMinIsZero reports whether a flex item's automatic minimum
+// size is zero under CSS Flexbox 4.5: an item that is a scroll
+// container in the inline axis has an automatic minimum of zero,
+// because its contents are clipped or scrolled rather than forcing
+// the item wider. This holds even with a definite width: the
+// specified size suggestion caps only the content-based minimum of
+// a non-scroll container, never the zero minimum of a scroll
+// container. An explicit min-width replaces the automatic minimum,
+// so it disables the zeroing (Issue #829).
+func flexItemMinIsZero(c *dom.Node, cs *css.Style) bool {
+	return cs.MinWidth == nil && isScrollContainerX(c, cs)
+}
+
+// flexItemFloorWidth returns the width a flex item contributes to
+// its container's min-content size in place of its own min-content
+// width: the item's shrink floor, when that floor is below the
+// min-content width. Only a scroll container has such a floor: its
+// explicit min-width when one is set (a percentage min-width cannot
+// be resolved against an indefinite width and is ignored, as
+// elsewhere in intrinsic sizing) and zero otherwise. ok is false
+// when no floor applies, leaving the min-content contribution in
+// place (Issue #829).
+func (l *layouter) flexItemFloorWidth(c *dom.Node, cs *css.Style, bm boxm, cw float64) (float64, bool) {
+	if !isScrollContainerX(c, cs) {
+		return 0, false
+	}
+	if cs.MinWidth != nil && !cs.MinWidth.HasPercent() {
+		return l.resolveBoxWidth(cs, cs.MinWidth, bm, cw), true
+	}
+	return 0, true
 }
 
 // flexStaticPosition computes the static position of an out-of-flow

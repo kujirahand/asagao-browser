@@ -1805,20 +1805,48 @@ func (l *layouter) contentWidthsWalk(n *dom.Node, st *css.Style, cw float64) (mn
 	if st.Display == "grid" && strings.HasPrefix(st.GridAutoFlow, "column") && st.NamedGrid == nil && st.GridColumns.Repeat == "" {
 		return l.gridColumnFlowWidths(n, st, cw)
 	}
-	sum := st.Display == "table-row" || isFlexDisplay(st.Display)
+	// How child contributions combine into this container's intrinsic
+	// widths depends on its layout mode (Issue #829). A table-row and a
+	// nowrap row flex container put every child on one line, so both
+	// widths sum. A wrapping row flex container can give each item its
+	// own line, so its min-content width is the widest item's, while
+	// its max-content width (one line, nothing wrapped) still sums. A
+	// column flex container stacks its items, so its inline size is
+	// the cross size: the widest item's width for both. Anything else
+	// (a plain block container) also folds children into the maximum.
+	// direct reports whether every child is an independent item (a
+	// flex item or a table cell): such children ignore float, and a
+	// text run between them does not end a float row.
+	direct := st.Display == "table-row" || isFlexDisplay(st.Display)
+	sumMin, sumMax := false, false
+	switch {
+	case st.Display == "table-row":
+		sumMin, sumMax = true, true
+	case isFlexDisplay(st.Display):
+		if st.FlexDirection == "row" || st.FlexDirection == "row-reverse" {
+			sumMax = true
+			sumMin = st.FlexWrap == "nowrap"
+		}
+	}
 	var run []*dom.Node
 	add := func(a, b float64) {
-		if sum {
-			mn, mx = mn+a, mx+b
+		if sumMin {
+			mn += a
 		} else {
-			mn, mx = max(mn, a), max(mx, b)
+			mn = max(mn, a)
+		}
+		if sumMax {
+			mx += b
+		} else {
+			mx = max(mx, b)
 		}
 	}
 	// Consecutive floats sit side by side on one line, so their widths
 	// sum (min-content: the widest one) instead of folding into the
 	// maximum like block children (Issue #613). A clear, a block child
 	// or a run of real text ends the line. A flex or table-row container
-	// sums every child already and ignores float, so it skips this.
+	// treats every child as its own item and ignores float, so it
+	// skips this.
 	var fRowMin, fRowMax float64
 	fRow, fLeft, fRight := false, false, false
 	flushFloatRow := func() {
@@ -1828,7 +1856,7 @@ func (l *layouter) contentWidthsWalk(n *dom.Node, st *css.Style, cw float64) (mn
 		fRowMin, fRowMax, fRow, fLeft, fRight = 0, 0, false, false, false
 	}
 	addFloat := func(a, b float64, side string) {
-		if sum {
+		if direct {
 			add(a, b)
 			return
 		}
@@ -1843,7 +1871,7 @@ func (l *layouter) contentWidthsWalk(n *dom.Node, st *css.Style, cw float64) (mn
 		if len(run) == 0 {
 			return
 		}
-		if !sum && !l.isWhitespaceRun(run) {
+		if !direct && !l.isWhitespaceRun(run) {
 			flushFloatRow()
 		}
 		var segs []seg
@@ -1873,7 +1901,7 @@ func (l *layouter) contentWidthsWalk(n *dom.Node, st *css.Style, cw float64) (mn
 		}
 		floated := isFloated(c, cs)
 		// clear only reaches the floats on its own side.
-		if floated && !sum && (cs.Clear == "both" && fRow ||
+		if floated && !direct && (cs.Clear == "both" && fRow ||
 			cs.Clear == "left" && fLeft || cs.Clear == "right" && fRight) {
 			flushFloatRow()
 		}
@@ -1924,6 +1952,25 @@ func (l *layouter) contentWidthsWalk(n *dom.Node, st *css.Style, cw float64) (mn
 			w := l.resolveBoxWidth(cs, cs.MinWidth, bm, cw)
 			a, b = max(a, w), max(b, w)
 		}
+		if isFlexDisplay(st.Display) && (cs.Width == nil || cs.Width.HasPercent()) &&
+			(st.FlexDirection == "column" || st.FlexDirection == "column-reverse" || cs.FlexShrink > 0) {
+			// A flex item that is a scroll container contributes
+			// its shrink floor, not its min-content width, to the
+			// flex container's min-content size (CSS Flexbox 4.5):
+			// the automatic minimum size is zero, or the explicit
+			// min-width that replaces it, and the contents are
+			// clipped rather than laid out wider. A definite width
+			// is the item's contribution, as for any other child,
+			// so it is left alone above. On the main axis of a row
+			// container the floor is only reachable when the item
+			// can shrink at all, so an item with flex-shrink: 0
+			// keeps its contribution; in a column container the
+			// width is the cross size, whose automatic minimum
+			// does not depend on flex-shrink (Issue #829).
+			if floor, ok := l.flexItemFloorWidth(c, cs, bm, cw); ok {
+				a = floor
+			}
+		}
 		e := bm.hExtra() + bm.m[css.Left] + bm.m[css.Right]
 		if floated {
 			addFloat(a+e, b+e, cs.Float)
@@ -1939,7 +1986,14 @@ func (l *layouter) contentWidthsWalk(n *dom.Node, st *css.Style, cw float64) (mn
 	if isFlexDisplay(st.Display) && (st.FlexDirection == "row" || st.FlexDirection == "row-reverse") && !st.ColumnGap.HasPercent() {
 		if count := l.flexItemCount(n); count > 1 {
 			g := st.ColumnGap.ResolveVP(l.vp, st.FontSize.Value, st.RemBase(), cw)
-			mn, mx = mn+g*float64(count-1), mx+g*float64(count-1)
+			// The gaps sit between items on one line, so they count
+			// towards the max-content width always and towards the
+			// min-content width only when the items cannot wrap onto
+			// separate lines (Issue #829).
+			mx += g * float64(count-1)
+			if st.FlexWrap == "nowrap" {
+				mn += g * float64(count-1)
+			}
 		}
 	}
 	return mn, mx
