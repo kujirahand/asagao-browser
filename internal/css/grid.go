@@ -143,7 +143,11 @@ type GridArea struct {
 type NamedGrid struct {
 	Areas   map[string]GridArea
 	Columns []GridTrack
-	Rows    int
+	// RowTracks holds one track per explicit row: the row sizes of a
+	// grid-template shorthand, replaced by grid-template-rows when
+	// that longhand is set. A row without a size is an Auto track.
+	RowTracks []GridTrack
+	Rows      int
 }
 
 type GridTrack struct {
@@ -370,25 +374,20 @@ func parseGridAreas(value string) (*NamedGrid, bool) {
 			cells[name]++
 		}
 		rows = strings.TrimSpace(rows[end+2:])
-		skipped := false
-		for _, size := range []string{"min-content", "auto", "1fr"} {
-			if strings.HasPrefix(rows, size) {
-				rows = strings.TrimSpace(rows[len(size):])
-				skipped = true
-				break
+		// A row size may follow the row string in the grid-template
+		// shorthand ("a" 80px "b" 1fr / ...). Record it as the row's
+		// track; a row without one is auto. (The grid-template-areas
+		// longhand grammar has no row sizes, but this parser is shared;
+		// the cascade only adopts RowTracks from the shorthand and
+		// from grid-template-rows, never from the areas longhand.)
+		track := GridTrack{Auto: true}
+		if tokens := splitTokens(rows); len(tokens) > 0 && tokens[0][0] != '"' && tokens[0][0] != 39 {
+			if parsed, ok := parseGridTrack(strings.ToLower(tokens[0])); ok {
+				track = parsed
+				rows = strings.TrimSpace(rows[len(tokens[0]):])
 			}
 		}
-		if !skipped {
-			// Any other row size that reads as a single <flex> token,
-			// such as "2fr", is skipped too.
-			end := strings.IndexAny(rows, " \t\n\r\f\"'")
-			if end < 0 {
-				end = len(rows)
-			}
-			if _, ok := parseFlexValue(rows[:end]); ok {
-				rows = strings.TrimSpace(rows[end:])
-			}
-		}
+		grid.RowTracks = append(grid.RowTracks, track)
 		grid.Rows++
 	}
 	for name, area := range grid.Areas {

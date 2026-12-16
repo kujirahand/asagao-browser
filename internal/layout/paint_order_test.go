@@ -146,3 +146,45 @@ func TestPaintOrderZeroVsAutoDocumentOrder(t *testing.T) {
 		cGreen, cBlue, cRed)
 	assertAscending(t, []string{"z0 root", "z0 child", "auto"}, idx)
 }
+
+// Issue #827: z-index applies to flex and grid items even when they
+// are not positioned (CSS Flexbox §5.4.1, CSS Grid §9.2). Yomiuri
+// Shimbun's header keeps its navigation inside a static flex item
+// with z-index:3041, above the header's indigo :after band at
+// z-index:3040; with the item's z-index ignored, the band painted
+// last and covered the navigation text.
+func TestPaintOrderFlexItemZIndex(t *testing.T) {
+	idx := paintOrder(t, `<div style="position:relative;width:200px;height:100px">`+
+		`<div style="display:flex"><div style="z-index:2;background:#00ff00;width:100px;height:50px"></div></div>`+
+		`<div style="position:absolute;left:0;top:0;width:200px;height:100px;z-index:1;background:#ff0000"></div></div>`,
+		cRed, cGreen)
+	assertAscending(t, []string{"positioned z1", "flex item z2"}, idx)
+}
+
+func TestPaintOrderGridItemZIndex(t *testing.T) {
+	idx := paintOrder(t, `<div style="position:relative;width:200px;height:100px">`+
+		`<div style="display:grid"><div style="z-index:2;background:#00ff00;width:100px;height:50px"></div></div>`+
+		`<div style="position:absolute;left:0;top:0;width:200px;height:100px;z-index:1;background:#ff0000"></div></div>`,
+		cRed, cGreen)
+	assertAscending(t, []string{"positioned z1", "grid item z2"}, idx)
+}
+
+// A flex item with z-index:auto creates no context, as before.
+func TestPaintOrderFlexItemZAutoStaysInFlow(t *testing.T) {
+	idx := paintOrder(t, `<div style="position:relative;width:200px;height:100px">`+
+		`<div style="display:flex"><div style="background:#00ff00;width:100px;height:50px"></div></div>`+
+		`<div style="position:absolute;left:0;top:0;width:200px;height:100px;z-index:1;background:#ff0000"></div></div>`,
+		cGreen, cRed)
+	assertAscending(t, []string{"flex item z-auto", "positioned z1"}, idx)
+}
+
+// Issue #827: the flex/grid item rule needs no positioned element
+// anywhere — two static grid items sharing a cell order purely by
+// their z-index, against document order.
+func TestPaintOrderGridItemsNoPositionedElements(t *testing.T) {
+	idx := paintOrder(t, `<div style="display:grid">`+
+		`<div style="grid-area:1/1;z-index:2;background:#00ff00;width:50px;height:50px"></div>`+
+		`<div style="grid-area:1/1;z-index:1;background:#ff0000;width:50px;height:50px"></div></div>`,
+		cRed, cGreen)
+	assertAscending(t, []string{"grid item z1", "grid item z2"}, idx)
+}

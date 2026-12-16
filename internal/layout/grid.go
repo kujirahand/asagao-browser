@@ -10,7 +10,7 @@ import (
 
 // gridContent places items in DOM order, in equal-width columns and
 // content-sized rows. Each row is a pagination unit, as with flex rows.
-func (l *layouter) gridContent(n *dom.Node, st *css.Style, x, y, cw, height float64) float64 {
+func (l *layouter) gridContent(n *dom.Node, st *css.Style, x, y, cw, height float64, heightDefinite bool) float64 {
 	items := l.flexItems(n, st, x, y, cw)
 	if len(items) == 0 || l.err != nil {
 		return y
@@ -19,7 +19,7 @@ func (l *layouter) gridContent(n *dom.Node, st *css.Style, x, y, cw, height floa
 	// The height is zero when the grid has no definite block size.
 	rowGap := max(l.resolveLen(st, &st.RowGap, height), 0)
 	if st.NamedGrid != nil {
-		return l.namedGridContent(items, st, x, y, cw, colGap, rowGap)
+		return l.namedGridContent(items, st, x, y, cw, height, heightDefinite, colGap, rowGap)
 	}
 	if strings.HasPrefix(st.GridAutoFlow, "column") && st.GridColumns.Repeat == "" {
 		return l.columnFlowGridContent(items, st, x, y, cw, colGap, rowGap)
@@ -280,7 +280,7 @@ func gridColumnTracks(grid *css.NamedGrid, columns int) []css.GridTrack {
 	return tracks
 }
 
-func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, colGap, rowGap float64) float64 {
+func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, height float64, heightDefinite bool, colGap, rowGap float64) float64 {
 	grid := st.NamedGrid
 	areas, columns := gridItemAreas(items, grid)
 	// Implicit columns behave as grid-auto-columns: auto.
@@ -382,7 +382,7 @@ func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, 
 	}
 
 	xs := gridOffsets(x, widths, colGap)
-	heights := make([]float64, rows)
+	content := make([]float64, rows)
 	for i, it := range items {
 		area := areas[i]
 		width := xs[area.ColEnd] - xs[area.Col] - colGap
@@ -397,9 +397,10 @@ func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, 
 		}
 		it.h = l.flexMeasure(it, width)
 		if area.RowEnd-area.Row == 1 {
-			heights[area.Row] = max(heights[area.Row], it.h)
+			content[area.Row] = max(content[area.Row], it.h)
 		}
 	}
+	heights, fixed := gridRowHeights(l, st, grid.RowTracks, content, height, heightDefinite)
 	for i, it := range items {
 		area := areas[i]
 		if area.RowEnd-area.Row == 1 {
@@ -409,7 +410,72 @@ func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, 
 		for _, h := range heights[area.Row:area.RowEnd] {
 			available += h
 		}
-		heights[area.RowEnd-1] += max(it.h-available, 0)
+		if deficit := it.h - available; deficit > 0 {
+			// Fixed rows keep their size; the deficit is shared
+			// equally by the rows of the span that may still grow
+			// (the track sizing algorithm distributes a spanning
+			// item's excess over its spanned tracks), and is lost
+			// (the item overflows) when every row it spans is
+			// fixed.
+			grow := 0
+			for r := area.Row; r < area.RowEnd; r++ {
+				if !fixed[r] {
+					grow++
+				}
+			}
+			if grow > 0 {
+				share := deficit / float64(grow)
+				for r := area.Row; r < area.RowEnd; r++ {
+					if !fixed[r] {
+						heights[r] += share
+					}
+				}
+			}
+		}
+	}
+	if heightDefinite && len(grid.RowTracks) > 0 {
+		// Flex rows are resolved the way CSS Grid finds the size
+		// of an fr: the space the non-flex rows and the gaps leave
+		// of the definite height (the flex rows' own minimums are
+		// not subtracted) is shared in proportion to the factors,
+		// and a row whose base exceeds its share is frozen at its
+		// base while the rest share what is left. A factor sum
+		// below 1 distributes only that fraction (CSS Grid §7.7).
+		leftover := height - float64(rows-1)*rowGap
+		var active []int
+		for i := range heights {
+			if i < len(grid.RowTracks) && grid.RowTracks[i].Flex {
+				if grid.RowTracks[i].FlexFactor > 0 {
+					active = append(active, i)
+				}
+			} else {
+				leftover -= heights[i]
+			}
+		}
+		for len(active) > 0 && leftover > 0 {
+			var total float64
+			for _, i := range active {
+				total += grid.RowTracks[i].FlexFactor
+			}
+			denominator := max(total, 1)
+			froze := false
+			var rest []int
+			for _, i := range active {
+				if heights[i] > leftover*grid.RowTracks[i].FlexFactor/denominator {
+					leftover -= heights[i]
+					froze = true
+				} else {
+					rest = append(rest, i)
+				}
+			}
+			active = rest
+			if !froze {
+				for _, i := range active {
+					heights[i] = leftover * grid.RowTracks[i].FlexFactor / denominator
+				}
+				break
+			}
+		}
 	}
 	ys := gridOffsets(y, heights, rowGap)
 	l.noUnits++
@@ -425,6 +491,52 @@ func (l *layouter) namedGridContent(items []*flexItem, st *css.Style, x, y, cw, 
 		l.addUnit(y, bottom)
 	}
 	return bottom
+}
+
+// gridRowHeights resolves the base height of every row from the
+// explicit row tracks (grid-template-rows, or the row sizes of a
+// grid-template shorthand) and the content heights. A fixed-length
+// track gives its size and is marked fixed, so a spanning item's
+// deficit cannot grow it. A flex track's base is its minimum: the
+// length of a minmax(<length>, <flex>) — the content height does
+// not raise it — or, for a bare <flex> whose minimum is auto, the
+// content height. (The parser makes minmax(0, <flex>) look like a
+// bare <flex>, so that form also floors at its content.) The
+// caller grows flex bases into a definite height. Auto,
+// min-content and max-content tracks and implicit rows keep their
+// content height. A percentage track against an indefinite height
+// behaves as auto.
+func gridRowHeights(l *layouter, st *css.Style, tracks []css.GridTrack, content []float64, height float64, heightDefinite bool) (heights []float64, fixed []bool) {
+	heights = make([]float64, len(content))
+	fixed = make([]bool, len(content))
+	for i := range content {
+		heights[i] = content[i]
+		if i >= len(tracks) {
+			continue
+		}
+		track := tracks[i]
+		switch {
+		case track.Flex:
+			if track.Size.Unit != css.UnitNone || track.Size.Value != 0 {
+				// minmax(<length>, <flex>): the minimum is the
+				// length. A percentage minimum against an
+				// indefinite height behaves as auto (content).
+				if !(track.Size.HasPercent() && !heightDefinite) {
+					heights[i] = max(0, l.resolveLen(st, &track.Size, height))
+				}
+			}
+			// A bare <flex> keeps the content height as its base.
+		case track.Auto || track.MinContent || track.MaxContent:
+			// Content-sized, as before grid-template-rows was read.
+		default:
+			if track.Size.HasPercent() && !heightDefinite {
+				continue
+			}
+			heights[i] = max(0, l.resolveLen(st, &track.Size, height))
+			fixed[i] = true
+		}
+	}
+	return heights, fixed
 }
 
 // gridRowSpanStart turns an item's grid-row into a row span and a

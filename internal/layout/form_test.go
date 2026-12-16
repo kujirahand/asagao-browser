@@ -544,3 +544,85 @@ func TestControlInlineMargins(t *testing.T) {
 		boxNear(t, "next sibling X", cs[1].X, cs[0].X+cs[0].W+px(12))
 	})
 }
+
+// Issue #827: with appearance:none a checkbox or radio paints no
+// native chrome — no white fill, no ring, no check/dot — so the
+// author's own background and border (painted by the generic box
+// path) are all that shows. Yomiuri Shimbun's carousel dots are
+// radios styled exactly this way inside colored labels.
+func TestAppearanceNoneCheckboxRadioNoChrome(t *testing.T) {
+	for _, typ := range []string{"checkbox", "radio"} {
+		pages := run(t, `<input type="`+typ+`" checked style="appearance:none;background:none;border:none;width:20px;height:20px">`)
+		for _, r := range allRects(pages) {
+			if r.Fill != nil || r.Stroke != nil {
+				t.Errorf("%s appearance:none painted chrome: %+v", typ, r)
+			}
+		}
+		if lines := allLines(pages); len(lines) != 0 {
+			t.Errorf("%s appearance:none painted frame lines: %v", typ, lines)
+		}
+	}
+}
+
+// The author's background still paints under appearance:none.
+func TestAppearanceNoneKeepsAuthorBackground(t *testing.T) {
+	box := firstFill(t, run(t, `<input type="radio" style="appearance:none;background:#ff0000;width:20px;height:20px">`))
+	if box.Fill.R != 1 || box.Fill.G != 0 || box.Fill.B != 0 {
+		t.Errorf("author background = %+v, want red", box.Fill)
+	}
+}
+
+// Issue #827: a button that is a flex item gets its background color
+// and image from the box layout path, in that order. The control
+// painter must not repaint the background color over the image, or
+// an image-only button (Yomiuri Shimbun's carousel prev/next) loses
+// its icon.
+func TestFlexButtonBackgroundImageNotCovered(t *testing.T) {
+	src := `<div style="display:flex"><button style="background-color:#ff0000;background-image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 10 10%22><circle cx=%225%22 cy=%225%22 r=%224%22 fill=%22blue%22/></svg>');width:40px;height:40px;font-size:0">x</button></div>`
+	items := run(t, src)[0].Items
+	imgAt, lastFillAt := -1, -1
+	for i, it := range items {
+		switch it.(type) {
+		case BackgroundImageItem:
+			imgAt = i
+		case RectItem:
+			if r := it.(RectItem); r.Fill != nil {
+				lastFillAt = i
+			}
+		}
+	}
+	if imgAt < 0 {
+		t.Fatalf("no background image item in %v", items)
+	}
+	if lastFillAt < 0 {
+		t.Fatalf("the button's background color fill is missing in %v", items)
+	}
+	if r := items[lastFillAt].(RectItem); r.Fill.R != 1 || r.Fill.G != 0 || r.Fill.B != 0 {
+		t.Errorf("last fill before the image = %+v, want the red background color", r.Fill)
+	}
+	if lastFillAt > imgAt {
+		t.Errorf("background color fill (item %d) paints over the background image (item %d)", lastFillAt, imgAt)
+	}
+}
+
+// Issue #827: an appearance:none checkbox that is a flex item gets
+// its background from the box layout path; the control painter must
+// not paint the same background a second time over it.
+func TestAppearanceNoneFlexItemPaintsBackgroundOnce(t *testing.T) {
+	pages := run(t, `<div style="display:flex"><input type="checkbox" style="appearance:none;background:#ff0000;width:20px;height:20px"></div>`)
+	if n := countFills(pages); n != 1 {
+		t.Errorf("appearance:none flex-item checkbox painted %d fills, want exactly 1 (the box path's background)", n)
+	}
+}
+
+// Issue #827: an appearance:none checkbox in plain flow still draws
+// the borders the author set explicitly.
+func TestAppearanceNoneExplicitBorderDraws(t *testing.T) {
+	pages := run(t, `<input type="checkbox" style="appearance:none;background:none;border:2px solid #0000ff;width:20px;height:20px">`)
+	if lines := allLines(pages); len(lines) == 0 {
+		t.Errorf("appearance:none checkbox with an explicit border drew no border lines")
+	}
+	if n := countFills(pages); n != 0 {
+		t.Errorf("appearance:none checkbox with background:none painted %d fills, want 0", n)
+	}
+}

@@ -831,6 +831,7 @@ func (l *layouter) flexReplaced(it *flexItem, x, y, cw float64, heightOverride *
 		// element's padding and border are part of the control's own
 		// size, not an offset inside it.
 		control.w, control.h = boxW, boxH
+		control.bgOwned = true
 		if control.kind == ctrlText {
 			// The text baseline sits in the middle of the field;
 			// keep it there when the box is stretched.

@@ -45,6 +45,13 @@ type ctrlBox struct {
 	level          int     // meter: 0 optimal, 1 suboptimal, 2 sub-suboptimal
 	// kindName is the Control.Kind reported for the control.
 	kindName string
+	// bgOwned is set when a box layout path (the flex/grid item
+	// layout, or the positioned layout through the block path)
+	// already reserved and paints the element's background color
+	// and image in slots before the control's own prims (Issue
+	// #827). The control painter must not repaint its background
+	// color over that image.
+	bgOwned bool
 	// flowKids marks a button whose block-level children are flowed
 	// inside it (Issue #593). w and h then include the padding and
 	// border (extraW, extraH); insL and insT are the offsets of the
@@ -476,7 +483,14 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 			label(line, x+ctrlPadX, y+3+float64(i)*(a+d)+a, max(0, w-2*ctrlPadX))
 		}
 	case ctrlButton:
-		frame(st.BackgroundColor)
+		if c.bgOwned {
+			// The box path paints the background color under the
+			// background image; repainting it here would cover the
+			// image (Issue #827). The frame lines still draw.
+			frame(nil)
+		} else {
+			frame(st.BackgroundColor)
+		}
 		if c.flowKids {
 			l.flowKids(c.node, st, x+c.insL, y+c.insT, max(0, w-c.extraW))
 			break
@@ -518,11 +532,19 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 			label(c.label, x+(w-tw)/2, middle, maxW)
 		}
 	case ctrlCheckbox:
+		if st.Appearance == "none" {
+			l.paintUnstyledControl(c, x, y)
+			break
+		}
 		frame(&ctrlWhite)
 		if iw, ih := max(0, w-4), max(0, h-4); c.checked && iw > 0 && ih > 0 {
 			l.emit(prim{kind: pFill, x: x + 2, y: y + 2, w: iw, h: ih, color: ctrlDarkColor, node: c.node})
 		}
 	case ctrlRadio:
+		if st.Appearance == "none" {
+			l.paintUnstyledControl(c, x, y)
+			break
+		}
 		r := w / 2
 		l.emit(prim{kind: pRoundStroke, x: x + ctrlBorderWidth/2, y: y + ctrlBorderWidth/2,
 			w: max(0, w-ctrlBorderWidth), h: max(0, h-ctrlBorderWidth), lw: ctrlBorderWidth, color: ctrlBorderColor,
@@ -531,6 +553,51 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 			l.emit(prim{kind: pFill, x: x + r - ir, y: y + h/2 - ir, w: 2 * ir, h: 2 * ir, color: ctrlDarkColor,
 				rx: [4]float64{ir, ir, ir, ir}, ry: [4]float64{ir, ir, ir, ir}, node: c.node})
 		}
+	}
+}
+
+// paintUnstyledControl paints a checkbox or radio with
+// appearance:none (Issue #827): no native chrome at all — only the
+// element's own background color and the borders the author set
+// explicitly, like a plain box. In the inline layout path no box
+// background pass runs for a control, so both are emitted here;
+// when a box layout path owns the background (c.bgOwned) it has
+// already painted them, and nothing is added. The checked state is
+// left to author styling (e.g. a :checked rule or a wrapping label),
+// as in a browser.
+func (l *layouter) paintUnstyledControl(c *ctrlBox, x, y float64) {
+	if c.bgOwned {
+		return
+	}
+	st := c.st
+	w, h := c.w, c.h
+	if st.BackgroundColor != nil && st.BackgroundColor.Alpha() > 0 {
+		rx, ry := boxRadii(l.vp, st, w, h)
+		l.emit(prim{kind: pFill, x: x, y: y, w: w, h: h, color: *st.BackgroundColor, rx: rx, ry: ry, from: c.node})
+	}
+	set := false
+	for i := 0; i < 4; i++ {
+		if st.BorderStyleSet(i) || st.BorderColorSet(i) {
+			set = true
+		}
+	}
+	if !set {
+		return
+	}
+	// With at least one side set, ctrlFrameSides is in its author
+	// mode: unset or none sides draw nothing.
+	bw, bc := l.ctrlFrameSides(st)
+	if b := bw[css.Top]; b > 0 {
+		l.emit(prim{kind: pHLine, x: x, y: y + b/2, w: w, lw: b, color: bc[css.Top], from: c.node})
+	}
+	if b := bw[css.Bottom]; b > 0 {
+		l.emit(prim{kind: pHLine, x: x, y: y + h - b/2, w: w, lw: b, color: bc[css.Bottom], from: c.node})
+	}
+	if b := bw[css.Left]; b > 0 {
+		l.emit(prim{kind: pVLine, x: x + b/2, y: y, h: h, lw: b, color: bc[css.Left], from: c.node})
+	}
+	if b := bw[css.Right]; b > 0 {
+		l.emit(prim{kind: pVLine, x: x + w - b/2, y: y, h: h, lw: b, color: bc[css.Right], from: c.node})
 	}
 }
 

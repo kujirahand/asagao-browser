@@ -38,6 +38,11 @@ type Style struct {
 	// by the Side constants; a nil entry means auto. Neither is
 	// inherited.
 	Position string
+	// Appearance is "none" when the appearance property removes the
+	// native styling of a form control; "" keeps the native look.
+	// Other keywords are accepted but keep the native look too. Not
+	// inherited.
+	Appearance string
 	// Visibility is "visible", "hidden" or "collapse". Inherited. A
 	// hidden box keeps its place in the layout but is not painted.
 	Visibility string
@@ -198,6 +203,7 @@ type Style struct {
 	NamedGrid        *NamedGrid
 	gridAreas        *NamedGrid
 	gridTracks       []GridTrack
+	gridRowTracks    []GridTrack
 	GridArea         string
 	GridColumn       GridLine // grid-column placement of a grid item
 	GridRow          GridLine // grid-row placement of a grid item
@@ -604,6 +610,20 @@ func (s *Style) OverflowClips() (clipX, clipY bool) {
 func isOverflowValue(v string) bool {
 	switch v {
 	case "visible", "hidden", "clip", "scroll", "auto":
+		return true
+	}
+	return false
+}
+
+// isAppearanceValue reports whether v is an appearance keyword other
+// than "none" (which the caller handles): the native-look keywords of
+// CSS Basic UI and the legacy values browsers accept.
+func isAppearanceValue(v string) bool {
+	switch v {
+	case "auto", "button", "textfield", "searchfield", "textarea",
+		"push-button", "slider-horizontal", "checkbox", "radio",
+		"square-button", "menulist", "menulist-button", "listbox",
+		"meter", "progress-bar":
 		return true
 	}
 	return false
@@ -1019,14 +1039,22 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		if grid, ok := parseNamedGrid(val); ok {
 			s.gridAreas = grid
 			s.gridTracks = nil
+			s.gridRowTracks = nil
 			if grid != nil {
 				s.gridTracks = grid.Columns
+				s.gridRowTracks = grid.RowTracks
 			}
 			s.GridColumns = GridColumns{}
 		}
 	case "grid-template-areas":
 		if grid, ok := parseGridAreas(val); ok {
 			s.gridAreas = grid
+		}
+	case "grid-template-rows":
+		if lv == "none" {
+			s.gridRowTracks = nil
+		} else if tracks := parseGridTracks(lv); len(tracks) > 0 {
+			s.gridRowTracks = tracks
 		}
 	case "grid-area":
 		if validGridArea(val) {
@@ -1062,6 +1090,12 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		switch lv {
 		case "static", "relative", "absolute", "fixed", "sticky":
 			s.Position = lv
+		}
+	case "appearance":
+		if lv == "none" {
+			s.Appearance = "none"
+		} else if isAppearanceValue(lv) {
+			s.Appearance = ""
 		}
 	case "z-index":
 		if lv == "auto" {
@@ -1665,7 +1699,7 @@ func expandPropUncached(prop string) []string {
 	case "gap":
 		return []string{"row-gap", "column-gap"}
 	case "grid-template":
-		return []string{"grid-template-columns", "grid-template-areas"}
+		return []string{"grid-template-columns", "grid-template-rows", "grid-template-areas"}
 	case "inset":
 		return []string{"top", "right", "bottom", "left"}
 	case "text-decoration-line":
@@ -1731,6 +1765,8 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 	case "grid-template-columns":
 		s.GridColumns = src.GridColumns
 		s.gridTracks = src.gridTracks
+	case "grid-template-rows":
+		s.gridRowTracks = src.gridRowTracks
 	case "grid-template-areas":
 		s.gridAreas = src.gridAreas
 	case "grid-area":
@@ -1747,6 +1783,8 @@ func (s *Style) copyLonghand(src *Style, prop string) {
 		s.EmptyClipPath = src.EmptyClipPath
 	case "position":
 		s.Position = src.Position
+	case "appearance":
+		s.Appearance = src.Appearance
 	case "z-index":
 		s.ZIndex, s.ZIndexAuto = src.ZIndex, src.ZIndexAuto
 	case "top", "right", "bottom", "left":
@@ -1996,9 +2034,25 @@ func (s *Style) finish() {
 		if len(s.gridTracks) > 0 {
 			grid.Columns = s.gridTracks
 		}
+		// Row tracks come only from the grid-template shorthand and
+		// grid-template-rows, both collected in gridRowTracks. The
+		// areas parser records row sizes too, but the
+		// grid-template-areas grammar has none, so the ones it read
+		// must not leak in — and a later grid-template-rows: none
+		// (gridRowTracks nil) must clear the shorthand's sizes.
+		grid.RowTracks = s.gridRowTracks
 		s.NamedGrid = &grid
 	} else if s.gridAreas == nil && len(s.gridTracks) > 0 {
-		s.NamedGrid = &NamedGrid{Columns: s.gridTracks}
+		grid := &NamedGrid{Columns: s.gridTracks}
+		grid.RowTracks = s.gridRowTracks
+		s.NamedGrid = grid
+	} else if s.gridAreas == nil && len(s.gridRowTracks) > 0 && s.GridColumns.Repeat == "" && !strings.HasPrefix(s.GridAutoFlow, "column") {
+		// Rows alone still define the row tracks: the grid gets a
+		// single auto column, so the items stack in the templated
+		// rows. (With an auto-repeat column template the row tracks
+		// stay unused; that path lays its rows out by content. A
+		// column-flow grid likewise keeps its own row sizing.)
+		s.NamedGrid = &NamedGrid{Columns: []GridTrack{{Auto: true}}, RowTracks: s.gridRowTracks}
 	}
 	if s.lhLen != nil {
 		fs := s.FontSize.Value

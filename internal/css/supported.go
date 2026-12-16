@@ -93,6 +93,9 @@ var supported = func() map[string]valueCheck {
 		"content": validGeneratedContent,
 		"float":   oneOf("none", "left", "right"), "clear": oneOf("none", "left", "right", "both"),
 		"position": oneOf("static", "relative", "absolute", "fixed", "sticky"),
+		"appearance": oneOf("none", "auto", "button", "textfield", "searchfield", "textarea",
+			"push-button", "slider-horizontal", "checkbox", "radio", "square-button",
+			"menulist", "menulist-button", "listbox", "meter", "progress-bar"),
 		"z-index": func(v string) bool {
 			if v == "auto" {
 				return true
@@ -125,6 +128,7 @@ var supported = func() map[string]valueCheck {
 		"grid-auto-flow":        func(v string) bool { _, ok := parseGridAutoFlow(v); return ok },
 		"grid-template-areas":   func(v string) bool { _, ok := parseGridAreas(v); return ok },
 		"grid-template-columns": func(v string) bool { _, ok := parseGridColumns(v); return ok || len(parseGridTracks(v)) > 0 },
+		"grid-template-rows":    func(v string) bool { return v == "none" || len(parseGridTracks(v)) > 0 },
 		"clip":                  func(v string) bool { return v == "auto" || isEmptyClipRect(v) },
 		"clip-path":             func(v string) bool { return v == "none" || isEmptyClipPath(v) },
 		"font-size": func(v string) bool {
