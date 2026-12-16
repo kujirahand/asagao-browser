@@ -446,6 +446,56 @@ func TestButtonTwoBlockIconsStillFlow(t *testing.T) {
 	}
 }
 
+func TestButtonTwoPicturesMixedDisplayStillFlow(t *testing.T) {
+	// A block icon plus an inline icon are two pictures: the button
+	// flows, so both svgs get a box and neither is dropped.
+	_, g := buttonLayout(t, `<body style="margin:0"><button style="display:inline-flex;padding:0;border:0;margin:0">`+
+		`<svg id="i1" style="display:block" width="16" height="16"><rect width="16" height="16" fill="red"/></svg>`+
+		`<svg id="i2" width="16" height="16"><rect width="16" height="16" fill="blue"/></svg>`+
+		`<span>Run</span></button></body>`)
+	for _, id := range []string{"i1", "i2"} {
+		if _, ok := g[id]; !ok {
+			t.Errorf("svg %s has no BoxGeometry (not flowed): %+v", id, g)
+		}
+	}
+}
+
+func TestButtonIconTextWideIconFitsButton(t *testing.T) {
+	// A pair that does not fit and whose icon is wider than the padded
+	// inside keeps the icon within the button.
+	pages := buttonPages(t, `<body style="margin:0"><button style="display:inline-flex;width:40pt;height:20pt;padding:0;border:0;margin:0">`+
+		`<svg style="display:block" width="50" height="13"><rect width="50" height="13" fill="red"/></svg><span>Run</span></button></body>`)
+	cs := allControls(pages)
+	if len(cs) != 1 {
+		t.Fatalf("Controls = %d, want 1", len(cs))
+	}
+	c := cs[0]
+	imgs, _ := buttonIconItems(pages)
+	if len(imgs) != 1 {
+		t.Fatalf("image items = %d, want 1 (the icon)", len(imgs))
+	}
+	img := imgs[0]
+	if img.X < c.X-0.01 || img.X+img.W > c.X+c.W+0.01 || img.Y < c.Y-0.01 || img.Y+img.H > c.Y+c.H+0.01 {
+		t.Errorf("icon %v,%v %vx%v overflows button %v,%v %vx%v", img.X, img.Y, img.W, img.H, c.X, c.Y, c.W, c.H)
+	}
+}
+
+func TestButtonIconWhitespaceOnlyLabelCentersIcon(t *testing.T) {
+	// A whitespace-only label counts as no label: the icon is centered.
+	pages := buttonPages(t, `<body style="margin:0"><button style="width:80pt;padding:0;border:0;margin:0">`+
+		`<svg width="16" height="16"><rect width="16" height="16" fill="red"/></svg>   </button></body>`)
+	cs := allControls(pages)
+	if len(cs) != 1 {
+		t.Fatalf("Controls = %d, want 1", len(cs))
+	}
+	c := cs[0]
+	imgs, _ := buttonIconItems(pages)
+	if len(imgs) != 1 {
+		t.Fatalf("image items = %d, want 1 (the icon)", len(imgs))
+	}
+	nearPt(t, "icon center x", imgs[0].X+imgs[0].W/2, c.X+c.W/2)
+}
+
 func TestButtonKidsMultipleLines(t *testing.T) {
 	one, _ := buttonLayout(t, `<body style="margin:0"><button style="padding:0;border:0;margin:0">`+
 		`<div>line</div></button></body>`)

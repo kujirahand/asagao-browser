@@ -532,7 +532,7 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 			break
 		}
 		if icon := c.icon; icon != nil {
-			if c.label == "" {
+			if strings.TrimSpace(c.label) == "" {
 				l.emit(icon.primAt(x+(w-icon.w)/2, y+(h-icon.h)/2, c.iconNode))
 				break
 			}
@@ -557,6 +557,11 @@ func (l *layouter) emitControl(c *ctrlBox, x, y float64) {
 				// The pair does not fit: it starts at the left padding,
 				// like an overlong text label, and the label is cut at
 				// the right padding.
+				// An icon wider than the padded inside is scaled down to it.
+				if inner := w - 2*ctrlPadX; inner > 0 && ic.w > inner {
+					s := inner / ic.w
+					ic.w, ic.h = ic.w*s, ic.h*s
+				}
 				ix = x + ctrlPadX
 				maxW = max(0, x+w-ctrlPadX-(ix+ic.w+gap))
 			}
