@@ -20,6 +20,16 @@ The download is under 20 MB gzipped (a Chromium download is over 170 MB).
 With asagao, you can browse a fair number of websites.
 Its real strength, however, is working with AI agents and automation.
 
+That strength comes from how light it is. The download is small and
+memory use stays modest, so asagao works as a true mini browser:
+drop it onto a small machine such as a Raspberry Pi and run it just
+when you need it. In our headless benchmark rendering small HTML
+pages, it used roughly **one-half to one-third of Chrome's memory**.
+
+It is just as handy as a tool as it is as a browser. Render HTML/CSS
+to PDF, capture a page as an image after its JavaScript has run, or
+turn it into Markdown that an AI can read.
+
 Convert web app output (HTML/JS) to Markdown to feed into an AI agent,
 or write charts and documents in HTML/Markdown and export them as PDFs or images — how you use it is up to you.
 
@@ -106,7 +116,7 @@ gao lint page.html                                      # check for things that 
 
 - The `gao` release archive is about **10 MB** (the GUI browser archive is under **20 MB** gzipped).
 - [html5lib-tests](https://github.com/html5lib/html5lib-tests): **94.5%** of tree-construction tests and **86.1%** of tokenizer tests pass.
-- Memory usage for automation is 1/6 that of Chrome — great for AI agent automation (see the [benchmark](docs/benchmark.md) for the comparison with Chrome).
+- On small local pages rendered headlessly, peak memory use was roughly **one-half to one-third of Chrome's** (Linux, PSS) — light enough for small machines and AI agent automation (see the [benchmark](docs/benchmark.md) for the comparison with Chrome).
 
 ## What it cannot do (yet)
 
