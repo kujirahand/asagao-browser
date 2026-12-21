@@ -20,6 +20,14 @@
 // and records every subtest result on globalThis.__wpt, which the
 // harness reads back with Session.Eval after the run.
 //
+// Collection per file waits for the completion callback or for
+// the result count to stabilise (see settleTracker in
+// wpt_test.go): a fixed grace period proved load-sensitive, because
+// files whose async work outlasted it were collected short and
+// then mismatched the baseline. Every file logs how it settled
+// (result count, callback or not, capped wait or not), so a flake
+// can be traced to its file from the log alone.
+//
 // Known failures are recorded per area in baseline.txt
 // (dom/traversal), baseline-nodes.txt and baseline-events.txt, one
 // `wpt:<file>#<subtest-index> <class>` per line. A run passes only
