@@ -48,10 +48,12 @@ the page to settle. `-js` (the default) does the opposite.
   (`rsrc -ico assets/icon/asagao.ico -o cmd/asagao/resource_windows_amd64.syso -arch amd64`,
   and the same with `-arch arm64` for the arm64 file). Regenerate them
   whenever the icon changes.
-- macOS: the archive also contains `Asagao.app`, assembled by
+- macOS: the archive contains only `Asagao.app` as its executable
+  (alongside the READMEs and LICENSE), assembled by
   `scripts/make-app-bundle.sh` (the binary, `assets/icon/asagao.icns`
   and a generated `Info.plist`). `scripts/install.sh` installs it into
-  `~/Applications` in addition to the command-line binary.
+  `~/Applications` and creates `~/.local/bin/asagao` as a symlink to
+  `Asagao.app/Contents/MacOS/asagao`.
 - Linux: the archive contains `assets/icon/asagao.png` and
   `assets/linux/asagao.desktop`; `scripts/install.sh` installs them
   under `~/.local/share` (the icon in `icons/hicolor/512x512/apps`,

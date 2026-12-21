@@ -168,7 +168,7 @@ curl -fsSL https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scri
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.ps1))) -Uninstall
 ```
 
-インストーラが置いたもの、つまり `asagao` 本体（`~/.local/bin/asagao`、Windows では `%LOCALAPPDATA%\Programs\asagao\asagao.exe`）、macOS の `~/Applications` にある `Asagao.app`、Linux の `~/.local/share` にあるランチャーの登録とアイコンを削除します。`ASAGAO_INSTALL_DIR` や `ASAGAO_APP_DIR` を指定してインストールした場合は、アンインストールのときも同じ値を指定してください。
+インストーラが置いたもの、つまり `asagao` 本体（`~/.local/bin/asagao`、macOS では `Asagao.app/Contents/MacOS/asagao` へのシンボリックリンク、Windows では `%LOCALAPPDATA%\Programs\asagao\asagao.exe`）、macOS の `~/Applications` にある `Asagao.app`、Linux の `~/.local/share` にあるランチャーの登録とアイコンを削除します。`ASAGAO_INSTALL_DIR` や `ASAGAO_APP_DIR` を指定してインストールした場合は、アンインストールのときも同じ値を指定してください。
 
 設定・Cookie・ブックマーク・キャッシュは残し、その場所を表示します。これらもまとめて消すときは `--purge`（Windows では `-Purge`）を付けます。
 
