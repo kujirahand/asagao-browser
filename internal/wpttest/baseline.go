@@ -10,10 +10,8 @@ import (
 	"testing"
 )
 
-const baselineFile = "baseline.txt"
-
-// readBaseline returns the baseline's "<key> <class>" lines.
-func readBaseline() ([]string, error) {
+// readBaseline returns the baseline file's "<key> <class>" lines.
+func readBaseline(baselineFile string) ([]string, error) {
 	b, err := os.ReadFile(baselineFile)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -36,12 +34,12 @@ func readBaseline() ([]string, error) {
 	return out, nil
 }
 
-// finish logs the summary and checks the actual failures
-// (key "wpt:<file>#<index>" -> class) against the baseline. With
-// UPDATE_BASELINE=1 it instead rewrites baseline.txt.
-func finish(t *testing.T, total, skipped int, fails map[string]string) {
+// finish logs the summary for one area (kind is the area label,
+// e.g. "wpt-traversal") and checks the actual failures
+// (key "wpt:<file>#<index>" -> class) against the area's baseline
+// file. With UPDATE_BASELINE=1 it instead rewrites that file.
+func finish(t *testing.T, kind, baselineFile string, total, skipped int, fails map[string]string) {
 	t.Helper()
-	kind := "wpt"
 	actual := make([]string, 0, len(fails))
 	for k, c := range fails {
 		actual = append(actual, k+" "+c)
@@ -57,7 +55,7 @@ func finish(t *testing.T, total, skipped int, fails map[string]string) {
 	t.Logf("%s: total=%d skipped=%d pass=%d known-fail=%d pass-rate=%.1f%%",
 		kind, total, skipped, pass, len(fails), rate)
 
-	old, err := readBaseline()
+	old, err := readBaseline(baselineFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,6 +93,6 @@ func finish(t *testing.T, total, skipped int, fails map[string]string) {
 		t.Errorf("%s: %d baseline entr(ies) now fixed or changed (remove or update):\n%s", kind, len(fixed), strings.Join(fixed, "\n"))
 	}
 	if len(newFails) > 0 || len(fixed) > 0 {
-		t.Log("run with UPDATE_BASELINE=1 to regenerate baseline.txt")
+		t.Log("run with UPDATE_BASELINE=1 to regenerate " + baselineFile)
 	}
 }

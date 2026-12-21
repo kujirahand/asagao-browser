@@ -3,6 +3,7 @@
 package scripting
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/kujirahand/jswani-go/jswani"
@@ -320,17 +321,31 @@ func setClassTokens(b *docBinding, n *dom.Node, toks []string) {
 	b.setAttrMutating(n, "class", strings.Join(toks, " "))
 }
 
-// newClassListObject builds el.classList for n.
-func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node) jswani.Value {
+// newClassListObject builds el.classList for n. domErr builds the named
+// DOMException-style error that token validation throws.
+func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node, domErr func(name, msg string) *jswani.Object) jswani.Value {
 	o := vm.NewObject()
+	// validate throws SyntaxError for an empty token and
+	// InvalidCharacterError for one containing ASCII whitespace.
+	validate := func(tok string) {
+		if tok == "" {
+			panic(domErr("SyntaxError", "The token provided must not be empty."))
+		}
+		if strings.ContainsAny(tok, " \t\n\f\r") {
+			panic(domErr("InvalidCharacterError", "The token provided ('"+tok+"') contains HTML space characters, which are not valid in tokens."))
+		}
+	}
 	o.Set("add", func(call jswani.FunctionCall) jswani.Value {
+		for _, a := range call.Arguments {
+			validate(a.String())
+		}
 		toks := classTokens(n)
 		have := map[string]bool{}
 		for _, t := range toks {
 			have[t] = true
 		}
 		for _, a := range call.Arguments {
-			if name := a.String(); name != "" && !have[name] {
+			if name := a.String(); !have[name] {
 				have[name] = true
 				toks = append(toks, name)
 			}
@@ -339,6 +354,9 @@ func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node) jswani.V
 		return jswani.Undefined()
 	})
 	o.Set("remove", func(call jswani.FunctionCall) jswani.Value {
+		for _, a := range call.Arguments {
+			validate(a.String())
+		}
 		drop := map[string]bool{}
 		for _, a := range call.Arguments {
 			drop[a.String()] = true
@@ -354,6 +372,7 @@ func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node) jswani.V
 	})
 	o.Set("toggle", func(call jswani.FunctionCall) jswani.Value {
 		name := call.Argument(0).String()
+		validate(name)
 		toks := classTokens(n)
 		present := false
 		for _, t := range toks {
@@ -379,6 +398,19 @@ func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node) jswani.V
 		}
 		setClassTokens(b, n, toks)
 		return vm.ToValue(want)
+	})
+	o.Set("replace", func(call jswani.FunctionCall) jswani.Value {
+		old, repl := call.Argument(0).String(), call.Argument(1).String()
+		validate(old)
+		validate(repl)
+		toks := classTokens(n)
+		at := slices.Index(toks, old)
+		if at < 0 {
+			return vm.ToValue(false)
+		}
+		toks[at] = repl
+		setClassTokens(b, n, classTokensOf(strings.Join(toks, " ")))
+		return vm.ToValue(true)
 	})
 	o.Set("contains", func(name string) bool {
 		for _, t := range classTokens(n) {

@@ -28,12 +28,19 @@ type interfaceSet struct {
 	htmlElem         *jswani.Object            // HTMLElement.prototype (fallback)
 	document         *jswani.Object            // HTMLDocument.prototype
 	documentBase     *jswani.Object            // Document.prototype
+	nodeList         *jswani.Object            // NodeList.prototype (array-backed)
+	htmlCollection   *jswani.Object            // HTMLCollection.prototype (array-backed)
 	// setEventTargetHook installs what `new EventTarget()` (and
 	// super() of a subclass) returns.
 	setEventTargetHook func(h func(newTarget jswani.Value) jswani.Value)
 	// setDocumentFragmentHook installs what `new DocumentFragment()`
 	// returns.
 	setDocumentFragmentHook func(h func(newTarget jswani.Value) jswani.Value)
+	// setTextHook and setCommentHook install what `new Text(data)` and
+	// `new Comment(data)` return; the hooks receive the constructor
+	// arguments.
+	setTextHook    func(h func(newTarget jswani.Value, args []jswani.Value) jswani.Value)
+	setCommentHook func(h func(newTarget jswani.Value, args []jswani.Value) jswani.Value)
 	// setDocumentHook installs what `new Document()` returns (a
 	// detached XML document, Issue #862).
 	setDocumentHook func(h func(newTarget jswani.Value) jswani.Value)
@@ -189,16 +196,17 @@ func installInterfaces(vm *jswani.Runtime) *interfaceSet {
 		vm.Set(name, ctor)
 		return proto
 	}
-	// mkHooked replaces the Illegal-constructor function of name with a
-	// constructible wrapper that delegates to a Go hook (used for
-	// EventTarget, DocumentFragment, and HTMLElement). Without a hook,
-	// or when called without new, it throws TypeError like mk.
-	mkHooked := func(name string, proto *jswani.Object) func(h func(newTarget jswani.Value) jswani.Value) {
+	// mkHookedArgs replaces the Illegal-constructor function of name with
+	// a constructible wrapper that delegates to a Go hook, which also
+	// receives the constructor arguments (used for Text and Comment).
+	// Without a hook, or when called without new, it throws TypeError
+	// like mk.
+	mkHookedArgs := func(name string, proto *jswani.Object) func(h func(newTarget jswani.Value, args []jswani.Value) jswani.Value) {
 		v, err := vm.RunString(`(function() {
 			var hook;
 			function ` + name + `() {
 				if (!hook || !new.target) throw new TypeError('Illegal constructor');
-				return hook(new.target);
+				return hook(new.target, ...arguments);
 			}
 			return [` + name + `, function(h) { hook = h; }];
 		})()`)
@@ -211,22 +219,62 @@ func installInterfaces(vm *jswani.Runtime) *interfaceSet {
 		ctorObj.Set("prototype", proto)
 		proto.Set("constructor", ctorObj)
 		vm.Set(name, ctorObj)
-		return func(h func(newTarget jswani.Value) jswani.Value) {
+		return func(h func(newTarget jswani.Value, args []jswani.Value) jswani.Value) {
 			_, _ = setter(jswani.Undefined(), vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
-				return h(call.Argument(0))
+				var args []jswani.Value
+				if len(call.Arguments) > 1 {
+					args = call.Arguments[1:]
+				}
+				return h(call.Argument(0), args)
 			}))
+		}
+	}
+	// mkHooked is mkHookedArgs for hooks that only need newTarget (used
+	// for EventTarget, DocumentFragment, Document and HTMLElement).
+	mkHooked := func(name string, proto *jswani.Object) func(h func(newTarget jswani.Value) jswani.Value) {
+		setArgs := mkHookedArgs(name, proto)
+		return func(h func(newTarget jswani.Value) jswani.Value) {
+			setArgs(func(newTarget jswani.Value, _ []jswani.Value) jswani.Value { return h(newTarget) })
 		}
 	}
 	set := &interfaceSet{byTag: map[string]*jswani.Object{}}
 	set.eventTarget = mk("EventTarget", nil)
 	set.setEventTargetHook = mkHooked("EventTarget", set.eventTarget)
 	set.node = mk("Node", set.eventTarget)
+	// The WebIDL constants of Node are exposed on both the constructor
+	// and its prototype (Node.ELEMENT_NODE, node.DOCUMENT_POSITION_*).
+	if nodeCtor, ok := set.node.Get("constructor").AsObject(); ok {
+		for _, c := range []struct {
+			name  string
+			value int
+		}{
+			{"ELEMENT_NODE", 1}, {"ATTRIBUTE_NODE", 2}, {"TEXT_NODE", 3},
+			{"CDATA_SECTION_NODE", 4}, {"ENTITY_REFERENCE_NODE", 5},
+			{"ENTITY_NODE", 6}, {"PROCESSING_INSTRUCTION_NODE", 7},
+			{"COMMENT_NODE", 8}, {"DOCUMENT_NODE", 9},
+			{"DOCUMENT_TYPE_NODE", 10}, {"DOCUMENT_FRAGMENT_NODE", 11},
+			{"NOTATION_NODE", 12},
+			{"DOCUMENT_POSITION_DISCONNECTED", 1},
+			{"DOCUMENT_POSITION_PRECEDING", 2},
+			{"DOCUMENT_POSITION_FOLLOWING", 4},
+			{"DOCUMENT_POSITION_CONTAINS", 8},
+			{"DOCUMENT_POSITION_CONTAINED_BY", 16},
+			{"DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC", 32},
+		} {
+			for _, target := range []*jswani.Object{nodeCtor, set.node} {
+				_ = target.DefineDataProperty(c.name, vm.ToValue(c.value),
+					jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			}
+		}
+	}
 	set.documentFragment = mk("DocumentFragment", set.node)
 	set.setDocumentFragmentHook = mkHooked("DocumentFragment", set.documentFragment)
 	charData := mk("CharacterData", set.node)
 	set.text = mk("Text", charData)
+	set.setTextHook = mkHookedArgs("Text", set.text)
 	set.cdataSection = mk("CDATASection", set.text)
 	set.comment = mk("Comment", charData)
+	set.setCommentHook = mkHookedArgs("Comment", set.comment)
 	set.documentType = mk("DocumentType", set.node)
 	set.processingInstr = mk("ProcessingInstruction", charData)
 	set.element = mk("Element", set.node)
@@ -244,6 +292,13 @@ func installInterfaces(vm *jswani.Runtime) *interfaceSet {
 	// a detached XML document through the hook installed by
 	// installDocument, like DocumentFragment above.
 	set.setDocumentHook = mkHooked("Document", docProto)
+	// NodeList and HTMLCollection are array-backed (see wrapColl), so
+	// their prototypes chain to Array.prototype, not Node.prototype.
+	arrayProto := mustObject(mustObject(vm.GlobalObject().Get("Array")).Get("prototype"))
+	set.nodeList = mk("NodeList", nil)
+	set.nodeList.SetPrototype(arrayProto)
+	set.htmlCollection = mk("HTMLCollection", nil)
+	set.htmlCollection.SetPrototype(arrayProto)
 	seen := map[string]*jswani.Object{}
 	for tag, name := range tagInterfaces {
 		proto, ok := seen[name]

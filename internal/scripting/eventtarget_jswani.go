@@ -91,13 +91,14 @@ func (s *jswaniSession) installEventTarget() {
 				if !ok {
 					return jswani.Undefined()
 				}
-				capture, once := listenerOptions(call.Argument(2))
+				capture, once, passive, passiveSet := listenerOptionsP(call.Argument(2))
 				for _, l := range s.listeners[n] {
 					if l.typ == typ && l.capture == capture && l.val.StrictEquals(call.Argument(1)) {
 						return jswani.Undefined()
 					}
 				}
-				s.listeners[n] = append(s.listeners[n], &listener{typ: typ, val: call.Argument(1), fn: fn, capture: capture, once: once})
+				s.listeners[n] = append(s.listeners[n], &listener{typ: typ, val: call.Argument(1), fn: fn, capture: capture, once: once,
+					passive: s.defaultPassive(n, typ, passiveSet, passive)})
 				return jswani.Undefined()
 			}
 			panic(vm.NewTypeError("Illegal invocation"))
@@ -107,7 +108,7 @@ func (s *jswaniSession) installEventTarget() {
 		if !ok {
 			return jswani.Undefined()
 		}
-		capture, once := listenerOptions(call.Argument(2))
+		capture, once, passive, passiveSet := listenerOptionsP(call.Argument(2))
 		for _, l := range ts.listeners {
 			if l.typ == typ && l.capture == capture && l.val.StrictEquals(call.Argument(1)) {
 				return jswani.Undefined()
@@ -119,6 +120,7 @@ func (s *jswaniSession) installEventTarget() {
 			fn:      fn,
 			capture: capture,
 			once:    once,
+			passive: s.defaultPassive(nil, typ, passiveSet, passive),
 		})
 		return jswani.Undefined()
 	})
@@ -216,7 +218,11 @@ func (s *jswaniSession) installEventTarget() {
 				if l.once {
 					removeTargetListener(ts, l)
 				}
-				if s.call(st.typ+" listener", l.fn, thisObj.Val(), evObj.Val()) {
+				prevPassive := st.inPassive
+				st.inPassive = l.passive
+				interrupted := s.call(st.typ+" listener", l.fn, thisObj.Val(), evObj.Val())
+				st.inPassive = prevPassive
+				if interrupted {
 					break
 				}
 				if st.stopImm {

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/kujirahand/jswani-go/jswani"
 
@@ -52,6 +53,86 @@ func (l *docChildList) remove(c *dom.Node) bool {
 		return true
 	}
 	return false
+}
+
+// topOf returns the document-level child at or above n, with the child
+// list holding it; nil when n's tree is not a document's child (a
+// detached tree).
+func (b *docBinding) topOf(n *dom.Node) (*dom.Node, *docChildList) {
+	for a := n; a != nil; a = a.Parent {
+		if h, ok := b.docKids[a]; ok {
+			return a, h
+		}
+	}
+	return nil, nil
+}
+
+// docOwns reports whether the document object d owns n: n is in the
+// tree under d's root, or at or below one of d's document-level children.
+func (b *docBinding) docOwns(d *jswani.Object, n *dom.Node) bool {
+	if r := b.docRoots[d]; r != nil && connectedTo(n, r) {
+		return true
+	}
+	top, _ := b.topOf(n)
+	return top != nil && b.docOwner[top] == d
+}
+
+// compareDocLevel orders two nodes of the same document whose Go trees
+// differ (a doctype against the root element, say): the node whose
+// document-level child comes first precedes the other. handled is false
+// when the plain tree comparison applies (same tree, a detached tree, or
+// different documents).
+func (b *docBinding) compareDocLevel(n, other *dom.Node) (int, bool) {
+	tn, hn := b.topOf(n)
+	to, ho := b.topOf(other)
+	if hn == nil || ho == nil || hn != ho || tn == to {
+		return 0, false
+	}
+	if hn.index(to) < hn.index(tn) {
+		return docPosPreceding, true
+	}
+	return docPosFollowing, true
+}
+
+// isEqualNode implements Node.isEqualNode: same kind, same character
+// data, same tag and attribute set (order ignored) and pairwise equal
+// children. Doctype name / ids and PI target live in Text / Attr.
+func isEqualNode(a, c *dom.Node) bool {
+	if a == c {
+		return true
+	}
+	kind := func(x *dom.Node) int {
+		switch {
+		case x.Tag == fragmentTag:
+			return 11
+		case x.IsCDATA():
+			return 4
+		case x.IsText():
+			return 3
+		case x.Tag == commentTag:
+			return 8
+		case x.Tag == doctypeTag:
+			return 10
+		case x.Tag == piTag:
+			return 7
+		}
+		return 1
+	}
+	if kind(a) != kind(c) || a.Tag != c.Tag || !maps.Equal(a.Attr, c.Attr) {
+		return false
+	}
+	if kind(a) != 1 && a.Text != c.Text {
+		return false
+	}
+	if len(a.Children) != len(c.Children) {
+		return false
+	}
+	for i := range a.Children {
+		if !isEqualNode(a.Children[i], c.Children[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // removeDocChild detaches c from whichever document's child list
@@ -106,6 +187,13 @@ type docBinding struct {
 	// holder; docOwner maps it to the document object.
 	docKids  map[*dom.Node]*docChildList
 	docOwner map[*dom.Node]*jswani.Object
+	// docRoots maps a document object to its root node (the root
+	// argument of makeDocument), for Node.contains /
+	// compareDocumentPosition with a document argument.
+	docRoots map[*jswani.Object]*dom.Node
+	// docXML records which document objects are XML documents (no
+	// body), for Element.namespaceURI.
+	docXML map[*jswani.Object]bool
 	// root is the tree root (the html element), used to resync the
 	// document after jobs.
 	root *dom.Node
@@ -218,8 +306,15 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		v, _ := mkAttrErr(jswani.Undefined(), vm.ToValue("NotFoundError"), vm.ToValue(msg))
 		return mustObject(v)
 	}
+	// indexSize builds an Error named IndexSizeError, thrown by the
+	// CharacterData offset methods when the offset is past the end.
+	indexSize := func(msg string) *jswani.Object {
+		v, _ := mkAttrErr(jswani.Undefined(), vm.ToValue("IndexSizeError"), vm.ToValue(msg))
+		return mustObject(v)
+	}
 	b := &docBinding{contents: map[*dom.Node]*dom.Node{},
-		docKids: map[*dom.Node]*docChildList{}, docOwner: map[*dom.Node]*jswani.Object{}}
+		docKids: map[*dom.Node]*docChildList{}, docOwner: map[*dom.Node]*jswani.Object{},
+		docRoots: map[*jswani.Object]*dom.Node{}, docXML: map[*jswani.Object]bool{}}
 	wrapped := map[*dom.Node]*jswani.Object{}
 	nodes := map[*jswani.Object]*dom.Node{}
 	var wrap func(n *dom.Node) jswani.Value
@@ -260,6 +355,14 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			return jswani.Null()
 		}), jswani.FLAG_TRUE, jswani.FLAG_TRUE, jswani.FLAG_FALSE)
 		return arr.Val()
+	}
+	// wrapColl is wrapAll with the array's prototype set to proto
+	// (NodeList.prototype or HTMLCollection.prototype), so the result
+	// is an instance of that global; both chain to Array.prototype.
+	wrapColl := func(found []*dom.Node, proto *jswani.Object) jswani.Value {
+		v := wrapAll(found)
+		mustObject(v).SetPrototype(proto)
+		return v
 	}
 	byTag := func(tag string) func(*dom.Node) bool {
 		want := strings.ToLower(tag)
@@ -482,6 +585,77 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		if isCharData {
 			o.DefineAccessorProperty("data", vm.ToValue(func() string { return n.Text }),
 				vm.ToValue(func(v jswani.Value) { b.setCharacterDataMutating(n, v.String()) }), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			// CharacterData offset methods: offsets and counts are UTF-16
+			// code units; an offset past the end throws IndexSizeError,
+			// and a count running past the end is clamped.
+			o.DefineAccessorProperty("length", vm.ToValue(func() int { return len(utf16.Encode([]rune(n.Text))) }),
+				jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			// span validates offset against the data and clamps count,
+			// returning the code units and the clamped range.
+			span := func(method string, call jswani.FunctionCall, withCount bool) ([]uint16, int, int) {
+				u := utf16.Encode([]rune(n.Text))
+				off := unsignedLong(call.Argument(0))
+				if off > len(u) {
+					panic(indexSize("Failed to execute '" + method + "' on 'CharacterData': The offset " +
+						strconv.Itoa(off) + " is greater than the node's length (" + strconv.Itoa(len(u)) + ")."))
+				}
+				count := 0
+				if withCount {
+					count = unsignedLong(call.Argument(1))
+					if off+count > len(u) {
+						count = len(u) - off
+					}
+				}
+				return u, off, count
+			}
+			replaceUnits := func(u []uint16, off, count int, data string) {
+				res := make([]uint16, 0, len(u)+len(data))
+				res = append(res, u[:off]...)
+				res = append(res, utf16.Encode([]rune(data))...)
+				res = append(res, u[off+count:]...)
+				b.setCharacterDataMutating(n, string(utf16.Decode(res)))
+			}
+			o.Set("appendData", func(call jswani.FunctionCall) jswani.Value {
+				b.setCharacterDataMutating(n, n.Text+call.Argument(0).String())
+				return jswani.Undefined()
+			})
+			o.Set("insertData", func(call jswani.FunctionCall) jswani.Value {
+				u, off, _ := span("insertData", call, false)
+				replaceUnits(u, off, 0, call.Argument(1).String())
+				return jswani.Undefined()
+			})
+			o.Set("deleteData", func(call jswani.FunctionCall) jswani.Value {
+				u, off, count := span("deleteData", call, true)
+				replaceUnits(u, off, count, "")
+				return jswani.Undefined()
+			})
+			o.Set("replaceData", func(call jswani.FunctionCall) jswani.Value {
+				u, off, count := span("replaceData", call, true)
+				replaceUnits(u, off, count, call.Argument(2).String())
+				return jswani.Undefined()
+			})
+			o.Set("substringData", func(call jswani.FunctionCall) jswani.Value {
+				u, off, count := span("substringData", call, true)
+				return vm.ToValue(string(utf16.Decode(u[off : off+count])))
+			})
+			if n.IsText() {
+				// Text.splitText: the tail becomes a new node inserted
+				// right after n (so mutation records fire); the CDATA
+				// flag is copied.
+				o.Set("splitText", func(call jswani.FunctionCall) jswani.Value {
+					u, off, _ := span("splitText", call, false)
+					tail := &dom.Node{Text: string(utf16.Decode(u[off:])), CDATA: n.CDATA}
+					if p := n.Parent; p != nil {
+						var next *dom.Node
+						if i := childIndex(p, n); i >= 0 && i+1 < len(p.Children) {
+							next = p.Children[i+1]
+						}
+						insertChild(p, tail, next)
+					}
+					b.setCharacterDataMutating(n, string(utf16.Decode(u[:off])))
+					return wrap(tail)
+				})
+			}
 		}
 		o.DefineAccessorProperty("nodeValue", vm.ToValue(func() jswani.Value {
 			if isCharData {
@@ -493,6 +667,22 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				b.setCharacterDataMutating(n, charDataString(v))
 			}
 		}), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		// Node.prefix is always null (no namespace-prefixed parsing);
+		// namespaceURI is the XHTML namespace for elements of an HTML
+		// document and null for elements of an XML document and for
+		// every non-element node.
+		o.Set("prefix", jswani.Null())
+		o.DefineAccessorProperty("namespaceURI", vm.ToValue(func() jswani.Value {
+			if !isElementNode(n) {
+				return jswani.Null()
+			}
+			if top, _ := b.topOf(n); top != nil {
+				if owner, ok := b.docOwner[top]; ok && b.docXML[owner] {
+					return jswani.Null()
+				}
+			}
+			return vm.ToValue("http://www.w3.org/1999/xhtml")
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		o.DefineAccessorProperty("id", vm.ToValue(func() string { return n.Attr["id"] }),
 			vm.ToValue(func(v string) { b.setAttrMutating(n, "id", v) }), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		o.DefineAccessorProperty("textContent", vm.ToValue(func() string { return textContent(n) }),
@@ -572,6 +762,33 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				}
 				return jswani.Null()
 			})
+			o.Set("insertAdjacentText", func(position, text string) {
+				c := &dom.Node{Text: text}
+				switch strings.ToLower(position) {
+				case "beforebegin":
+					if p := n.Parent; p != nil {
+						insertChild(p, c, n)
+					}
+				case "afterbegin":
+					var ref *dom.Node
+					if len(n.Children) > 0 {
+						ref = n.Children[0]
+					}
+					insertChild(n, c, ref)
+				case "beforeend":
+					insertChild(n, c, nil)
+				case "afterend":
+					if p := n.Parent; p != nil {
+						var ref *dom.Node
+						if i := childIndex(p, n); i+1 < len(p.Children) {
+							ref = p.Children[i+1]
+						}
+						insertChild(p, c, ref)
+					}
+				default:
+					panic(vm.NewTypeError("insertAdjacentText: invalid position " + position))
+				}
+			})
 		}
 		o.Set("getAttribute", func(name string) jswani.Value {
 			if v, ok := n.Attr[asciiLowerAttrName(name)]; ok {
@@ -583,6 +800,9 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			_, ok := n.Attr[asciiLowerAttrName(name)]
 			return ok
 		})
+		if isElementNode(n) {
+			o.Set("hasAttributes", func() bool { return len(n.Attr) > 0 })
+		}
 		o.Set("setAttribute", func(call jswani.FunctionCall) jswani.Value {
 			if len(call.Arguments) < 2 {
 				panic(vm.NewTypeError("Failed to execute 'setAttribute': 2 arguments required, but only %d present.", len(call.Arguments)))
@@ -672,7 +892,21 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			// Elements get style and classList (Issue #66), both
 			// backed by the style / class attributes.
 			o.Set("style", newStyleObject(vm, b, n))
-			o.Set("classList", newClassListObject(vm, b, n))
+			if isElementNode(n) {
+				// Element.localName: the tag as stored (lower-case).
+				o.DefineAccessorProperty("localName", vm.ToValue(func() string { return n.Tag }),
+					jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			}
+			// classList is [PutForwards=value]: the getter always
+			// returns the same list, and assigning to it replaces the
+			// class tokens instead of the list object.
+			classList := newClassListObject(vm, b, n, func(name, msg string) *jswani.Object {
+				v, _ := mkAttrErr(jswani.Undefined(), vm.ToValue(name), vm.ToValue(msg))
+				return mustObject(v)
+			})
+			o.DefineAccessorProperty("classList", vm.ToValue(func() jswani.Value { return classList }),
+				vm.ToValue(func(v jswani.Value) { setClassTokens(b, n, classTokensOf(v.String())) }),
+				jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 			if n.Tag == "style" || n.Tag == "link" {
 				// The element's own sheet (Issue #490): CSS-in-JS
 				// libraries look here before scanning
@@ -729,10 +963,10 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			o.DefineAccessorProperty("className", vm.ToValue(func() string { return n.Attr["class"] }),
 				vm.ToValue(func(v string) { setClassTokens(b, n, classTokensOf(v)) }), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 			o.Set("getElementsByTagName", func(tag string) jswani.Value {
-				return wrapAll(all(n, byTag(tag)))
+				return wrapColl(all(n, byTag(tag)), ifaces.htmlCollection)
 			})
 			o.Set("getElementsByClassName", func(names string) jswani.Value {
-				return wrapAll(all(n, byClass(names)))
+				return wrapColl(all(n, byClass(names)), ifaces.htmlCollection)
 			})
 			// querySelector / querySelectorAll / closest / matches live
 			// on the prototypes (see the query methods near installShadow).
@@ -984,7 +1218,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			}
 			return child
 		})
-		o.DefineAccessorProperty("childNodes", vm.ToValue(func() jswani.Value { return wrapAll(n.Children) }),
+		o.DefineAccessorProperty("childNodes", vm.ToValue(func() jswani.Value { return wrapColl(n.Children, ifaces.nodeList) }),
 			jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		// ParentNode.children / childElementCount / firstElementChild /
 		// lastElementChild (Issue #587): element children only.
@@ -997,7 +1231,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			}
 			return els
 		}
-		o.DefineAccessorProperty("children", vm.ToValue(func() jswani.Value { return wrapAll(elementChildren()) }),
+		o.DefineAccessorProperty("children", vm.ToValue(func() jswani.Value { return wrapColl(elementChildren(), ifaces.htmlCollection) }),
 			jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		o.DefineAccessorProperty("childElementCount", vm.ToValue(func() int { return len(elementChildren()) }),
 			jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
@@ -1254,6 +1488,9 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		})
 		o.Set("contains", func(value jswani.Value) bool {
 			obj, _ := value.AsObject()
+			if _, isDoc := b.docRoots[obj]; isDoc {
+				return false
+			}
 			return connectedTo(nodes[obj], n)
 		})
 		// Node.compareDocumentPosition (Issue #490): React DOM
@@ -1262,11 +1499,66 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		// CONTAINS 8, CONTAINED_BY 16, IMPLEMENTATION_SPECIFIC 32).
 		o.Set("compareDocumentPosition", func(value jswani.Value) int {
 			obj, _ := value.AsObject()
+			if dr, isDoc := b.docRoots[obj]; isDoc {
+				if b.docOwns(obj, n) {
+					return docPosContains | docPosPreceding
+				}
+				return disconnectedPosition(n, dr)
+			}
 			other := nodes[obj]
 			if other == nil {
 				panic(vm.NewTypeError("compareDocumentPosition: argument is not a Node"))
 			}
+			if r, ok := b.compareDocLevel(n, other); ok {
+				return r
+			}
 			return compareDocumentPosition(n, other)
+		})
+		// Node.getRootNode: the owning document for a node in a
+		// document's tree (or a document-level child), otherwise the
+		// topmost ancestor (a detached tree's root or a fragment).
+		o.Set("getRootNode", func() jswani.Value {
+			top := n
+			for a := n; a != nil; a = a.Parent {
+				if d, ok := b.docOwner[a]; ok {
+					return d.Val()
+				}
+				top = a
+			}
+			return wrap(top)
+		})
+		// Node.normalize: drop empty text nodes and merge runs of
+		// adjacent plain text nodes into the first (CDATA sections and
+		// comments are left alone).
+		o.Set("normalize", func() {
+			isPlain := func(x *dom.Node) bool { return x.IsText() && !x.CDATA }
+			var normalize func(x *dom.Node)
+			normalize = func(x *dom.Node) {
+				for i := 0; i < len(x.Children); {
+					c := x.Children[i]
+					if !isPlain(c) {
+						normalize(c)
+						i++
+						continue
+					}
+					if c.Text == "" {
+						detach(b, c)
+						continue
+					}
+					for i+1 < len(x.Children) && isPlain(x.Children[i+1]) {
+						next := x.Children[i+1]
+						b.setCharacterDataMutating(c, c.Text+next.Text)
+						detach(b, next)
+					}
+					i++
+				}
+			}
+			normalize(n)
+		})
+		o.Set("isEqualNode", func(value jswani.Value) bool {
+			obj, _ := value.AsObject()
+			other := nodes[obj]
+			return other != nil && isEqualNode(n, other)
 		})
 		// Scripts such as UAL reach window through node.ownerDocument.defaultView.
 		o.DefineAccessorProperty("ownerDocument", vm.ToValue(func() jswani.Value { return b.doc.Val() }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
@@ -1444,6 +1736,35 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		// nodeValue is always null on a document; assignment is a no-op.
 		d.DefineAccessorProperty("nodeValue", vm.ToValue(func() jswani.Value { return jswani.Null() }),
 			vm.ToValue(func(jswani.Value) {}), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		// A document without a body is an XML document (createDocument /
+		// `new Document()`); HTML documents always have one.
+		xmlDoc := doc.Body == nil
+		b.docXML[d] = xmlDoc
+		d.Set("characterSet", "UTF-8")
+		d.Set("inputEncoding", "UTF-8")
+		d.Set("compatMode", func() string {
+			if doc.Doctype != nil || xmlDoc {
+				return "CSS1Compat"
+			}
+			return "BackCompat"
+		}())
+		// A document has no parent or siblings, no namespace or prefix,
+		// and a null textContent that ignores assignment.
+		for _, k := range []string{"parentNode", "nextSibling", "previousSibling", "namespaceURI", "prefix"} {
+			d.Set(k, jswani.Null())
+		}
+		d.DefineAccessorProperty("textContent", vm.ToValue(func() jswani.Value { return jswani.Null() }),
+			vm.ToValue(func(jswani.Value) {}), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		// cloneNode: a shallow clone is an empty document; a deep clone
+		// copies the root tree. b.newDocument is assigned after
+		// makeDocument but before any script runs.
+		d.Set("cloneNode", func(deep jswani.Value) jswani.Value {
+			if deep.IsZero() || jswani.IsUndefined(deep) || !deep.ToBoolean() {
+				return b.newDocument(&dom.Node{Tag: "#document"}, &dom.Document{}).Val()
+			}
+			cloned := cloneNode(root, true)
+			return b.newDocument(cloned, &dom.Document{Doctype: doc.Doctype, Title: doc.Title, Body: findBody(cloned)}).Val()
+		})
 		// body is looked up on every access: scripts can remove or replace
 		// it, and a snapshot would go stale.
 		d.DefineAccessorProperty("body", vm.ToValue(func() jswani.Value {
@@ -1512,7 +1833,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			return jswani.Null()
 		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		d.DefineAccessorProperty("childNodes", vm.ToValue(func() jswani.Value {
-			return wrapAll(append([]*dom.Node(nil), dk.list...))
+			return wrapColl(append([]*dom.Node(nil), dk.list...), ifaces.nodeList)
 		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		d.DefineAccessorProperty("firstChild", vm.ToValue(func() jswani.Value {
 			if len(dk.list) > 0 {
@@ -1527,6 +1848,40 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			return jswani.Null()
 		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		d.Set("hasChildNodes", func() bool { return len(dk.list) > 0 })
+		b.docRoots[d] = root
+		// Node.contains / compareDocumentPosition on the document: d
+		// owns the nodes in its tree and its document-level children.
+		d.Set("contains", func(value jswani.Value) bool {
+			obj, ok := value.AsObject()
+			if !ok {
+				return false
+			}
+			if obj == d {
+				return true
+			}
+			if _, isDoc := b.docRoots[obj]; isDoc {
+				return false
+			}
+			other := nodes[obj]
+			return other != nil && b.docOwns(d, other)
+		})
+		d.Set("compareDocumentPosition", func(value jswani.Value) int {
+			obj, _ := value.AsObject()
+			if obj == d {
+				return 0
+			}
+			if otherRoot, isDoc := b.docRoots[obj]; isDoc {
+				return disconnectedPosition(root, otherRoot)
+			}
+			other := nodes[obj]
+			if other == nil {
+				panic(vm.NewTypeError("compareDocumentPosition: argument is not a Node"))
+			}
+			if b.docOwns(d, other) {
+				return docPosContainedBy | docPosFollowing
+			}
+			return disconnectedPosition(root, other)
+		})
 		// appendChild / insertBefore / removeChild on the document
 		// itself. A document can hold at most one element child and
 		// one doctype; violating that throws HierarchyRequestError,
@@ -1660,7 +2015,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				return wrap(found[0])
 			})
 			d.Set("querySelectorAll", func(sel string) jswani.Value {
-				return wrapAll(docAll(matches(sel, root)))
+				return wrapColl(docAll(matches(sel, root)), ifaces.nodeList)
 			})
 		}
 		// Unlike a browser's live HTMLCollection, the result is a static
@@ -1672,7 +2027,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			if m(root) {
 				found = append([]*dom.Node{root}, found...)
 			}
-			return wrapAll(found)
+			return wrapColl(found, ifaces.htmlCollection)
 		})
 
 		d.Set("createElement", func(tag string) jswani.Value {
@@ -1726,7 +2081,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			if m(root) {
 				found = append([]*dom.Node{root}, found...)
 			}
-			return wrapAll(found)
+			return wrapColl(found, ifaces.nodeList)
 		})
 		d.Set("getElementsByClassName", func(names string) jswani.Value {
 			m := byClass(names)
@@ -1734,7 +2089,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			if m(root) {
 				found = append([]*dom.Node{root}, found...)
 			}
-			return wrapAll(found)
+			return wrapColl(found, ifaces.htmlCollection)
 		})
 		// document.write: asagao runs scripts after parsing, so there is
 		// no parser insertion point; the parsed fragment is appended to
@@ -1860,6 +2215,26 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		}
 		return o.Val()
 	})
+	// `new Text(data)` / `new Comment(data)`: data is a DOMString, so a
+	// missing or undefined argument is "" and null is "null".
+	charDataCtor := func(newTarget jswani.Value, args []jswani.Value, n *dom.Node, base *jswani.Object) jswani.Value {
+		if len(args) > 0 && !jswani.IsUndefined(args[0]) {
+			n.Text = args[0].String()
+		}
+		o := mustObject(wrap(n))
+		if nt, ok := newTarget.AsObject(); ok {
+			if proto, ok := nt.Get("prototype").AsObject(); ok && proto != base {
+				o.SetPrototype(proto)
+			}
+		}
+		return o.Val()
+	}
+	ifaces.setTextHook(func(newTarget jswani.Value, args []jswani.Value) jswani.Value {
+		return charDataCtor(newTarget, args, &dom.Node{}, ifaces.text)
+	})
+	ifaces.setCommentHook(func(newTarget jswani.Value, args []jswani.Value) jswani.Value {
+		return charDataCtor(newTarget, args, &dom.Node{Tag: commentTag, Attr: map[string]string{}}, ifaces.comment)
+	})
 	b.root, b.wrap, b.doc = root, wrap, d
 	// Move the parsed templates' content into their fragments.
 	var initTemplates func(x *dom.Node)
@@ -1911,7 +2286,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		})
 		proto.Set("querySelectorAll", func(call jswani.FunctionCall) jswani.Value {
 			n := queryNode(call.This, "querySelectorAll")
-			return wrapAll(all(n, matches(call.Argument(0).String(), n)))
+			return wrapColl(all(n, matches(call.Argument(0).String(), n)), ifaces.nodeList)
 		})
 	}
 	scopedQuery(ifaces.element)
@@ -1946,7 +2321,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 	})
 	ifaces.document.Set("querySelectorAll", func(call jswani.FunctionCall) jswani.Value {
 		docThis(call, "querySelectorAll")
-		return wrapAll(docAll(matches(call.Argument(0).String(), root)))
+		return wrapColl(docAll(matches(call.Argument(0).String(), root)), ifaces.nodeList)
 	})
 	// Polyfills patch Document.prototype (the parent of
 	// HTMLDocument.prototype), so the same methods must exist there
@@ -1959,6 +2334,20 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 	}
 	b.document = doc
 	return b
+}
+
+// unsignedLong converts v like a WebIDL unsigned long: truncate toward
+// zero, then wrap modulo 2^32 (NaN and infinities become 0).
+func unsignedLong(v jswani.Value) int {
+	f := v.ToFloat()
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0
+	}
+	f = math.Mod(math.Trunc(f), 4294967296)
+	if f < 0 {
+		f += 4294967296
+	}
+	return int(f)
 }
 
 // connectedTo reports whether n is in the tree rooted at root.
