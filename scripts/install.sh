@@ -108,8 +108,9 @@ xdg_dir() {
 	esac
 }
 
-# uninstall removes what an install put down (the binary, Asagao.app on
-# macOS, the desktop entry and icon on Linux). The browser's own data
+# uninstall removes what an install put down (the binary — on macOS a
+# symlink into Asagao.app (Issue #852) — Asagao.app itself on macOS,
+# the desktop entry and icon on Linux). The browser's own data
 # (config.toml, cookies, bookmarks, localStorage, the HTTP and font
 # caches) lives under per-user "asagao-browser" directories; those are
 # listed and kept, and removed only with --purge.
@@ -237,42 +238,108 @@ tar -xzf "$tmp/$archive" -C "$tmp/extract" || err "failed to extract $archive"
 
 mkdir -p "$dir" || err "cannot create $dir"
 
-for bin in asagao; do
-	# Prefer the plain binary at the archive root: the macOS archive
-	# also carries a copy inside Asagao.app (Issue #405), and find
-	# could return that one first.
-	src="$tmp/extract/$bin"
-	if [ ! -f "$src" ]; then
-		src=$(find "$tmp/extract" -type f -name "$bin" -not -path "*.app/*" | head -n 1)
-	fi
-	[ -n "$src" ] && [ -f "$src" ] || err "$bin not found in $archive"
-	cp "$src" "$dir/$bin" || err "cannot write $dir/$bin"
-	chmod +x "$dir/$bin"
-	if [ "$os" = darwin ]; then
-		xattr -d com.apple.quarantine "$dir/$bin" >/dev/null 2>&1 || true
-	fi
-done
-
-# App-like extras from the browser archive (Issue #405), best effort:
-# on macOS install Asagao.app into ~/Applications, on Linux install
-# the icon and the desktop entry under ~/.local/share.
+# On macOS the archive's only executable is the one inside Asagao.app
+# (Issue #852), so install the app first and point $dir/asagao at it
+# with a symlink below. Unlike the old best-effort extra, a failed app
+# install is fatal here: there is no other binary to fall back on.
+appdir=""
 if [ "$os" = darwin ] && [ -d "$tmp/extract/Asagao.app" ]; then
 	appdir="${ASAGAO_APP_DIR:-$HOME/Applications}"
-	# Copy to a temporary bundle first and swap it in only on success,
-	# so a failed copy keeps the previously installed app and never
-	# aborts the installer (this extra is best effort).
+	# Copy to a temporary bundle first, verify it holds an executable
+	# binary, and swap it in via a backup of the previous app, so a
+	# failed copy or swap keeps the previously installed app usable
+	# (the CLI symlink points into the app, so losing it would break
+	# both the app and the command).
 	newapp="$appdir/.Asagao.app.new.$$"
-	if mkdir -p "$appdir" && rm -rf "$newapp" &&
+	oldapp="$appdir/.Asagao.app.old.$$"
+	installed=0
+	if mkdir -p "$appdir" && rm -rf "$newapp" "$oldapp" &&
 		cp -R "$tmp/extract/Asagao.app" "$newapp" &&
-		rm -rf "$appdir/Asagao.app" &&
-		mv "$newapp" "$appdir/Asagao.app"; then
+		[ -f "$newapp/Contents/MacOS/asagao" ] &&
+		[ -x "$newapp/Contents/MacOS/asagao" ]; then
+		if [ ! -e "$appdir/Asagao.app" ] && [ ! -L "$appdir/Asagao.app" ]; then
+			mv "$newapp" "$appdir/Asagao.app" && installed=1
+		elif mv "$appdir/Asagao.app" "$oldapp" &&
+			mv "$newapp" "$appdir/Asagao.app"; then
+			rm -rf "$oldapp"
+			installed=1
+		elif [ -e "$oldapp" ] || [ -L "$oldapp" ]; then
+			# The swap failed partway: put the previous app back.
+			if [ ! -e "$appdir/Asagao.app" ] && [ ! -L "$appdir/Asagao.app" ]; then
+				mv "$oldapp" "$appdir/Asagao.app" || true
+			fi
+		fi
+	fi
+	if [ "$installed" = 1 ]; then
 		xattr -dr com.apple.quarantine "$appdir/Asagao.app" >/dev/null 2>&1 || true
 		echo "install.sh: installed Asagao.app to $appdir"
 	else
-		rm -rf "$newapp" 2>/dev/null || true
-		echo "install.sh: could not install Asagao.app to $appdir (skipped)" >&2
+		rm -rf "$newapp" "$oldapp" 2>/dev/null || true
+		err "could not install Asagao.app to $appdir"
 	fi
+	# The symlink target must be absolute: a relative ASAGAO_APP_DIR
+	# would otherwise be resolved from $dir, not from here. CDPATH is
+	# cleared and -P used so the resolution cannot be diverted or
+	# printed into the captured path.
+	appdir=$(CDPATH= cd -P "$appdir" && pwd -P) || err "cannot resolve $appdir"
 fi
+
+if [ -n "$appdir" ]; then
+	target="$appdir/Asagao.app/Contents/MacOS/asagao"
+	[ -f "$target" ] || err "Asagao.app does not contain Contents/MacOS/asagao"
+	dir_abs=$(CDPATH= cd -P "$dir" && pwd -P) || err "cannot resolve $dir"
+	if [ "$dir_abs/asagao" = "$target" ]; then
+		# The install directory is the app's own MacOS directory, so
+		# $dir/asagao already is the app binary; replacing it with a
+		# symlink would delete the binary and leave a self-loop.
+		echo "install.sh: $dir/asagao is the app binary itself, so no symlink is needed"
+	else
+		if [ -d "$dir/asagao" ] && [ ! -L "$dir/asagao" ]; then
+			err "$dir/asagao is a directory, so the symlink cannot be placed there"
+		fi
+		# Build the link next to its destination and rename it into
+		# place, so a failed link creation keeps the previous
+		# $dir/asagao (a regular file or an older symlink) intact.
+		tmplink="$dir/.asagao.link.$$"
+		rm -f "$tmplink" || err "cannot replace $tmplink"
+		ln -s "$target" "$tmplink" || err "cannot link $dir/asagao to $target"
+		if [ -L "$dir/asagao" ] && [ -d "$dir/asagao" ]; then
+			# A symlink to a directory: some mv implementations
+			# would move the new link inside it instead of
+			# replacing it, so remove just the link first.
+			rm -f "$dir/asagao" || err "cannot replace $dir/asagao"
+		fi
+		mv -f "$tmplink" "$dir/asagao" || {
+			rm -f "$tmplink" 2>/dev/null || true
+			err "cannot link $dir/asagao to $target"
+		}
+		echo "install.sh: linked $dir/asagao -> $target"
+	fi
+else
+	# Linux, and macOS archives from before Asagao.app existed: copy
+	# the plain binary at the archive root.
+	for bin in asagao; do
+		src="$tmp/extract/$bin"
+		if [ ! -f "$src" ]; then
+			src=$(find "$tmp/extract" -type f -name "$bin" -not -path "*.app/*" | head -n 1)
+		fi
+		[ -n "$src" ] && [ -f "$src" ] || err "$bin not found in $archive"
+		if [ -d "$dir/$bin" ] && [ ! -L "$dir/$bin" ]; then
+			err "$dir/$bin is a directory, so the binary cannot be placed there"
+		fi
+		# Never copy through an existing symlink (e.g. one left by a
+		# newer macOS install, pointing into Asagao.app): that would
+		# overwrite the link target instead of replacing the link.
+		rm -f "$dir/$bin" || err "cannot replace $dir/$bin"
+		cp "$src" "$dir/$bin" || err "cannot write $dir/$bin"
+		chmod +x "$dir/$bin"
+		if [ "$os" = darwin ]; then
+			xattr -d com.apple.quarantine "$dir/$bin" >/dev/null 2>&1 || true
+		fi
+	done
+fi
+# App-like extras from the browser archive (Issue #405) on Linux:
+# install the icon and the desktop entry under ~/.local/share.
 if [ "$os" = linux ] && [ -f "$tmp/extract/asagao.desktop" ] && [ -f "$tmp/extract/asagao.png" ]; then
 	datahome="${XDG_DATA_HOME:-$HOME/.local/share}"
 	icondir="$datahome/icons/hicolor/512x512/apps"

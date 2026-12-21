@@ -13,8 +13,9 @@
 #   GUI binary and cannot be cross-compiled.
 #   Browser archives are packaged app-like (Issue #405): the Windows
 #   binary carries an embedded icon (the .syso resources in cmd/asagao),
-#   the macOS archive also contains Asagao.app, and the Linux archive
-#   contains the icon and asagao.desktop.
+#   the macOS archive contains only Asagao.app as its executable
+#   (Issue #852), and the Linux archive contains the icon and
+#   asagao.desktop.
 set -eu
 
 version="${1:-dev}"
@@ -121,12 +122,15 @@ fi
 cp README.md README-ja.md LICENSE "$stage/"
 # App-like packaging (Issue #405). The Windows binary needs nothing
 # extra: its icon is embedded at build time from the .syso resources
-# in cmd/asagao. macOS gets an Asagao.app bundle next to the plain
-# binary, and Linux gets the icon and a desktop entry that
-# install.sh places under ~/.local/share.
+# in cmd/asagao. macOS gets an Asagao.app bundle as the archive's only
+# executable (Issue #852: the plain binary is removed below, so the
+# archive holds only the READMEs, LICENSE and Asagao.app), and Linux
+# gets the icon and a desktop entry that install.sh places under
+# ~/.local/share.
 case "$hostos" in
 darwin)
 	sh scripts/make-app-bundle.sh "$stage/asagao" assets/icon/asagao.icns "$version" "$stage/Asagao.app"
+	rm -f "$stage/asagao$bext"
 	;;
 linux)
 	cp assets/icon/asagao.png assets/linux/asagao.desktop "$stage/"

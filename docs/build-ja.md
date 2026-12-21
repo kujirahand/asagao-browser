@@ -41,11 +41,13 @@ go build -tags 'novulkan browser' -o asagao ./cmd/asagao
   （`rsrc -ico assets/icon/asagao.ico -o cmd/asagao/resource_windows_amd64.syso -arch amd64`、
   arm64 用は同じコマンドで `-arch arm64`）。アイコンを変えたら
   再生成してください。
-- macOS：アーカイブには `Asagao.app` も入ります。
+- macOS：アーカイブに入る実行ファイルは `Asagao.app` だけです
+  （ほかに README と LICENSE が入ります）。
   `scripts/make-app-bundle.sh` が組み立てます（バイナリ、
   `assets/icon/asagao.icns`、生成する `Info.plist`）。
-  `scripts/install.sh` はコマンドラインバイナリに加えて
-  `~/Applications` へも配置します。
+  `scripts/install.sh` は `~/Applications` へ配置し、
+  `~/.local/bin/asagao` を `Asagao.app/Contents/MacOS/asagao` への
+  シンボリックリンクとして作ります。
 - Linux：アーカイブには `assets/icon/asagao.png` と
   `assets/linux/asagao.desktop` が入ります。`scripts/install.sh` は
   それらを `~/.local/share` の下へ配置します（アイコンは
