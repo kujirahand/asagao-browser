@@ -495,6 +495,9 @@ func (b *docBinding) setTextContentMutating(n *dom.Node, text string) {
 		return
 	}
 	old := append([]*dom.Node(nil), n.Children...)
+	// Run the NodeIterator pre-remove steps for the old children
+	// before SetTextContent clears them in one go (Issue #860).
+	b.preRemoveChildren(n)
 	dom.SetTextContent(n, text)
 	b.childListMutating(n, append([]*dom.Node(nil), n.Children...), old, nil, nil)
 }

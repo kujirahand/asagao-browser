@@ -122,10 +122,9 @@ func setInnerHTMLIn(b *docBinding, n *dom.Node, ctx, s string) {
 	}
 	b.migrateTemplates(nodes)
 	oldChildren := append([]*dom.Node(nil), n.Children...)
-	for _, c := range n.Children {
-		c.Parent = nil
-	}
-	n.Children = nil
+	// Sequentially detach the old children, running the NodeIterator
+	// pre-remove steps for each (Issue #860).
+	b.preRemoveChildren(n)
 	for _, c := range nodes {
 		c.Parent = n
 		n.Children = append(n.Children, c)
