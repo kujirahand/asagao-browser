@@ -2763,7 +2763,6 @@ wpt:insert-adjacent.html#11 fail
 wpt:insert-adjacent.html#12 fail
 wpt:insert-adjacent.html#8 fail
 wpt:insert-adjacent.html#9 fail
-wpt:name-validation.html#- no-results
 wpt:namespaced-attribute-mutations.html#0 fail
 wpt:namespaced-attribute-mutations.html#1 fail
 wpt:namespaced-attribute-mutations.html#10 fail

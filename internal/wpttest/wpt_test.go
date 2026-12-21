@@ -46,6 +46,15 @@ var skippedFiles = map[string]map[string]string{
 		"ParentNode-replaceChildren-mutated-in-unload.https.html": "secure-context-required",
 		// Needs the WPT server's {{...}} template substitution.
 		"Node-cloneNode-external-stylesheet-no-bc.sub.html": "wpt-server-substitution",
+		// Its brute-force loop over code points x name combinations
+		// runs until a session resource limit kills it, and which
+		// limit trips first is load-dependent: unloaded, the memory
+		// limit kills the script before any subtest registers
+		// (0 results); under CPU load, the catchable time-limit
+		// interrupt lands first and 5 failing subtests register.
+		// The collected set is therefore non-deterministic in this
+		// harness (this was the one file that flaked after PR #865).
+		"name-validation.html": "session-resource-limit-race",
 	},
 	"dom/events": {
 		// Requires testdriver (trusted input synthesis), which the
@@ -106,6 +115,83 @@ type fileReport struct {
 	Done           bool            `json:"done"`
 	HarnessStatus  int             `json:"harnessStatus"`
 	HarnessMessage string          `json:"harnessMessage"`
+
+	// Capped and Waited describe how collection settled; they are
+	// harness-side observations, not part of the JSON report.
+	// Capped is true when the wait hit settleMaxWait without the
+	// result count stabilising and without the completion callback.
+	Capped bool          `json:"-"`
+	Waited time.Duration `json:"-"`
+}
+
+// settleTracker decides when result collection for one test file is
+// finished. Some files never fire the testharness completion
+// callback in this harness (their remaining work is driven by APIs
+// the session only approximates), so collection cannot rely on the
+// callback alone. The previous logic waited a fixed 3s grace period
+// and collected whatever had arrived; under CPU load the async work
+// could still be in flight at that point, so a run could collect
+// fewer results than the baseline expects and fail spuriously
+// (observed once after PR #865, not reproducible in 6 reruns).
+//
+// Instead, collection now settles when the result count has been
+// unchanged for settleStableFor, with settleMaxWait as a hard cap.
+// Under load the count keeps changing sporadically, which extends
+// the wait and collects the full set; in the common case the count
+// stops changing quickly and the wait is about the old grace period.
+type settleTracker struct {
+	start      time.Time
+	lastChange time.Time
+	lastCount  int
+	stableFor  time.Duration
+	maxWait    time.Duration
+}
+
+const (
+	// settlePollInterval is how often the harness samples the
+	// result count while waiting for a file to settle. Each sample
+	// is an Eval, which also pumps the session's event loop.
+	settlePollInterval = 100 * time.Millisecond
+	// settleStableFor is how long the result count must stay
+	// unchanged before collection settles without the completion
+	// callback. It matches the old fixed grace period, so a file
+	// that goes quiet immediately waits about as long as before.
+	settleStableFor = 3 * time.Second
+	// settleMaxWait caps the per-file wait. A file that reaches it
+	// is collected as-is and logged as capped, so a future flake
+	// can be traced to the file from the log alone.
+	settleMaxWait = 30 * time.Second
+)
+
+func newSettleTracker(now time.Time) *settleTracker {
+	return &settleTracker{
+		start:      now,
+		lastChange: now,
+		lastCount:  -1,
+		stableFor:  settleStableFor,
+		maxWait:    settleMaxWait,
+	}
+}
+
+// observe records one poll sample taken at now. It reports
+// settled=true when collection should stop: immediately when the
+// completion callback fired, once the count has been stable for
+// stableFor, or at the maxWait cap (then capped=true).
+func (tr *settleTracker) observe(now time.Time, count int, done bool) (settled, capped bool) {
+	if count != tr.lastCount {
+		tr.lastCount = count
+		tr.lastChange = now
+	}
+	if done {
+		return true, false
+	}
+	if now.Sub(tr.start) >= tr.maxWait {
+		return true, true
+	}
+	if now.Sub(tr.lastChange) >= tr.stableFor {
+		return true, false
+	}
+	return false, false
 }
 
 // statusClass maps a testharness status code to a baseline class.
@@ -170,33 +256,49 @@ func runFile(t *testing.T, areaDir, name string) fileReport {
 	defer s.Close()
 	s.Run(scripts)
 
-	// Synchronous tests are done when Run returns. Async tests driven
-	// by the window load event may need a short grace period; poll
-	// the completion flag briefly before giving up.
-	deadline := time.Now().Add(3 * time.Second)
+	// Synchronous tests are done when Run returns. Async tests may
+	// still be in flight; wait until the completion callback fires
+	// or the collected result count stabilises (see settleTracker).
+	// Each poll is an Eval, which also pumps the session's timers.
+	tracker := newSettleTracker(time.Now())
+	capped := false
 	for {
-		done, err := s.EvalBool(`!!(globalThis.__wpt && globalThis.__wpt.done)`, "wpt-done-check")
-		if err == nil && done {
+		out, has, err := s.Eval(`JSON.stringify({done: !!(globalThis.__wpt && globalThis.__wpt.done), n: (globalThis.__wpt ? globalThis.__wpt.results.length : -1)})`, "wpt-settle-check")
+		settled := false
+		if err == nil && has {
+			var sample struct {
+				Done bool `json:"done"`
+				N    int  `json:"n"`
+			}
+			if json.Unmarshal([]byte(out), &sample) == nil {
+				settled, capped = tracker.observe(time.Now(), sample.N, sample.Done)
+			}
+		}
+		if settled {
 			break
 		}
-		if time.Now().After(deadline) {
+		if time.Now().Sub(tracker.start) >= tracker.maxWait {
+			capped = true
 			break
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(settlePollInterval)
 	}
+	waited := time.Since(tracker.start)
 	out, has, err := s.Eval(`JSON.stringify(globalThis.__wpt || {results:[],done:false,harnessStatus:-1,harnessMessage:"no __wpt"})`, "wpt-collect")
 	if err != nil {
 		t.Logf("%s: collect eval: %v (logs: %s)", name, err, strings.Join(logs, " | "))
-		return fileReport{HarnessStatus: -1, HarnessMessage: "collect-eval-error"}
+		return fileReport{HarnessStatus: -1, HarnessMessage: "collect-eval-error", Capped: capped, Waited: waited}
 	}
 	if !has {
-		return fileReport{HarnessStatus: -1, HarnessMessage: "collect-no-value"}
+		return fileReport{HarnessStatus: -1, HarnessMessage: "collect-no-value", Capped: capped, Waited: waited}
 	}
 	var rep fileReport
 	if err := json.Unmarshal([]byte(out), &rep); err != nil {
 		t.Logf("%s: unmarshal report: %v (raw %q)", name, err, out)
-		return fileReport{HarnessStatus: -1, HarnessMessage: "collect-bad-json"}
+		return fileReport{HarnessStatus: -1, HarnessMessage: "collect-bad-json", Capped: capped, Waited: waited}
 	}
+	rep.Capped = capped
+	rep.Waited = waited
 	if len(logs) > 0 {
 		t.Logf("%s: session logs: %s", name, strings.Join(logs, " | "))
 	}
@@ -232,6 +334,11 @@ func runArea(t *testing.T, kind, areaDir, baseline string) {
 			continue
 		}
 		rep := runFile(t, areaDir, name)
+		// Always log how collection settled for this file, so a
+		// future flake can be traced to the file (and to a capped
+		// wait) from the log alone.
+		t.Logf("%s: collected %d result(s), done=%v capped=%v waited=%s",
+			name, len(rep.Results), rep.Done, rep.Capped, rep.Waited.Round(time.Millisecond))
 		if len(rep.Results) == 0 {
 			total++
 			fails["wpt:"+name+"#-"] = "no-results"
@@ -244,9 +351,6 @@ func runArea(t *testing.T, kind, areaDir, baseline string) {
 				fails["wpt:"+name+"#"+itoa(i)] = statusClass(r.Status)
 				t.Logf("FAIL %s#%d %q: %s", name, i, r.Name, r.Message)
 			}
-		}
-		if !rep.Done {
-			t.Logf("%s: completion callback did not fire; %d result(s) collected", name, len(rep.Results))
 		}
 	}
 	finish(t, kind, baseline, total, skipped, fails)
