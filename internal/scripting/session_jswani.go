@@ -514,7 +514,7 @@ func (s *jswaniSession) install() {
 	}
 	lastPlaced := map[*dom.Node]*dom.Node{} // parent -> last node placed for it
 	for _, ref := range s.doc.Scripts {
-		n := &dom.Node{Tag: "script", Attr: map[string]string{}}
+		n := &dom.Node{Tag: "script", NS: nsXHTML, Attr: map[string]string{}}
 		for k, v := range ref.Attr {
 			n.Attr[k] = v
 		}

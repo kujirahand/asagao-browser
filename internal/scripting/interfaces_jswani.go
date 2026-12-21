@@ -28,6 +28,7 @@ type interfaceSet struct {
 	htmlElem         *jswani.Object            // HTMLElement.prototype (fallback)
 	document         *jswani.Object            // HTMLDocument.prototype
 	documentBase     *jswani.Object            // Document.prototype
+	xmlDocument      *jswani.Object            // XMLDocument.prototype
 	nodeList         *jswani.Object            // NodeList.prototype (array-backed)
 	htmlCollection   *jswani.Object            // HTMLCollection.prototype (array-backed)
 	// setEventTargetHook installs what `new EventTarget()` (and
@@ -288,6 +289,7 @@ func installInterfaces(vm *jswani.Runtime) *interfaceSet {
 	docProto := mk("Document", set.node)
 	set.documentBase = docProto
 	set.document = mk("HTMLDocument", docProto)
+	set.xmlDocument = mk("XMLDocument", docProto)
 	// Document is constructible (Issue #862): `new Document()` makes
 	// a detached XML document through the hook installed by
 	// installDocument, like DocumentFragment above.
@@ -339,7 +341,14 @@ func (s *interfaceSet) protoFor(n *dom.Node) *jswani.Object {
 	if n.Tag == doctypeTag {
 		return s.documentType
 	}
-	if p, ok := s.byTag[n.Tag]; ok {
+	// The interface is chosen by local name: a createElementNS
+	// element with qualified name "foo:div" in the HTML namespace
+	// is an HTMLDivElement (Issue #866).
+	local := n.Tag
+	if n.Prefix != "" {
+		local = n.Tag[len(n.Prefix)+1:]
+	}
+	if p, ok := s.byTag[local]; ok {
 		return p
 	}
 	if n.Tag != "" {
