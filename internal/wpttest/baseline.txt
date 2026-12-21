@@ -1,0 +1,10 @@
+wpt:NodeIterator-removal-during-filtering.html#0 fail
+wpt:NodeIterator-removal-during-filtering.html#1 fail
+wpt:NodeIterator-removal-during-filtering.html#2 fail
+wpt:NodeIterator-removal-during-filtering.html#3 fail
+wpt:NodeIterator-removal.html#- no-results
+wpt:NodeIterator.html#- no-results
+wpt:TreeWalker-basic.html#0 fail
+wpt:TreeWalker-basic.html#1 fail
+wpt:TreeWalker-basic.html#2 fail
+wpt:TreeWalker.html#- no-results

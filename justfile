@@ -14,6 +14,10 @@ test:
 test-html5lib:
     go test -tags html5lib ./internal/html5libtest/
 
+# WPT testharness サブセット（DOM Traversal パイロット、Issue #858。通常の test / check には含まれない。ベースライン更新は UPDATE_BASELINE=1）
+test-wpt:
+    go test -tags 'wpt asagao_js' ./internal/wpttest/
+
 # フォントの実ダウンロード検証（ネットワークを使う任意テスト、Issue #340）
 test-fontnet:
     go test -tags fontnet ./internal/fontfetch/
