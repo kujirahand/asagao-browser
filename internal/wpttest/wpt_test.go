@@ -20,20 +20,53 @@ import (
 // testdataRoot is the vendored WPT tree (relative to this package).
 var testdataRoot = filepath.Join("..", "..", "testdata", "wpt")
 
-// skippedFiles are vendored but not run by the pilot: their form
-// cannot be collected synchronously by this harness. They still count
-// as skipped in the summary so the coverage gap stays visible.
-var skippedFiles = map[string]string{
-	// Requires a separate browsing context for the iframe's
-	// contentWindow / contentDocument realms and a window load event
-	// delivered to that frame; the harness drives a single session
-	// and collects results synchronously after Run.
-	"TreeWalker-acceptNode-filter-cross-realm.html":                       "cross-realm-iframe",
-	"TreeWalker-acceptNode-filter-cross-realm-null-browsing-context.html": "cross-realm-iframe",
-	"TreeWalker-realm.html":                                               "cross-realm-iframe",
-	// Generated from a .window.js source in real WPT runs; the
-	// vendored tree contains only the .html files of dom/traversal.
-	"TreeWalker-nextNode-detached-currentNode.window.js": "window-js-not-vendored",
+// skippedFiles are vendored but not run, per area directory: their
+// form cannot be collected synchronously by this harness. They still
+// count as skipped in the summary so the coverage gap stays visible.
+var skippedFiles = map[string]map[string]string{
+	"dom/traversal": {
+		// Requires a separate browsing context for the iframe's
+		// contentWindow / contentDocument realms and a window load event
+		// delivered to that frame; the harness drives a single session
+		// and collects results synchronously after Run.
+		"TreeWalker-acceptNode-filter-cross-realm.html":                       "cross-realm-iframe",
+		"TreeWalker-acceptNode-filter-cross-realm-null-browsing-context.html": "cross-realm-iframe",
+		"TreeWalker-realm.html":                                               "cross-realm-iframe",
+		// Generated from a .window.js source in real WPT runs; the
+		// vendored tree contains only the .html files of dom/traversal.
+		"TreeWalker-nextNode-detached-currentNode.window.js": "window-js-not-vendored",
+	},
+	"dom/nodes": {
+		// Requires testdriver (trusted input synthesis), which the
+		// single-session harness cannot provide.
+		"insertBefore-iframe-crash.html": "testdriver-trusted-input",
+		// WPT serves these only over HTTPS (secure context).
+		"Document-createEvent.https.html":                      "secure-context-required",
+		"Document-insertion-mutated-in-unload.https.html":      "secure-context-required",
+		"ParentNode-replaceChildren-mutated-in-unload.https.html": "secure-context-required",
+		// Needs the WPT server's {{...}} template substitution.
+		"Node-cloneNode-external-stylesheet-no-bc.sub.html": "wpt-server-substitution",
+	},
+	"dom/events": {
+		// Requires testdriver (trusted input synthesis), which the
+		// single-session harness cannot provide.
+		"Event-dispatch-on-disabled-elements.html":              "testdriver-trusted-input",
+		"Event-dispatch-redispatch.html":                        "testdriver-trusted-input",
+		"click-on-absolute-pseudo.html":                         "testdriver-trusted-input",
+		"focus-event-document-move.html":                        "testdriver-trusted-input",
+		"handler-count.html":                                    "testdriver-trusted-input",
+		"no-focus-events-at-clicking-editable-content-in-link.html": "testdriver-trusted-input",
+		"pointer-event-document-move.html":                      "testdriver-trusted-input",
+		// WPT serves these only over HTTPS (secure context).
+		"Event-timestamp-high-resolution.https.html": "secure-context-required",
+		// Needs the WPT server's {{...}} template substitution and
+		// cross-origin subframes.
+		"EventListener-incumbent-global-1.sub.html":            "wpt-server-substitution",
+		"EventListener-incumbent-global-2.sub.html":            "wpt-server-substitution",
+		"EventListener-incumbent-global-subframe-1.sub.html":   "wpt-server-substitution",
+		"EventListener-incumbent-global-subframe-2.sub.html":   "wpt-server-substitution",
+		"EventListener-incumbent-global-subsubframe.sub.html":  "wpt-server-substitution",
+	},
 }
 
 // reportShim replaces /resources/testharnessreport.js. It registers
@@ -114,9 +147,11 @@ func resolveScript(testDir, src string) (string, bool) {
 	return string(b), true
 }
 
-func runFile(t *testing.T, name string) fileReport {
+// runFile runs one vendored test file. areaDir is the vendored
+// directory relative to testdataRoot (e.g. "dom/nodes").
+func runFile(t *testing.T, areaDir, name string) fileReport {
 	t.Helper()
-	rel := filepath.Join("dom", "traversal", name)
+	rel := filepath.Join(filepath.FromSlash(areaDir), name)
 	raw, err := os.ReadFile(filepath.Join(testdataRoot, rel))
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +161,7 @@ func runFile(t *testing.T, name string) fileReport {
 		t.Fatalf("%s: dom.Parse: %v", name, err)
 	}
 	scripts := scripting.Collect(doc, func(src string) (string, bool) {
-		return resolveScript("dom/traversal", src)
+		return resolveScript(areaDir, src)
 	})
 	var logs []string
 	s := scripting.NewSession(doc, nil, nil, func(level, text string) {
@@ -168,8 +203,12 @@ func runFile(t *testing.T, name string) fileReport {
 	return rep
 }
 
-func TestWPTTraversal(t *testing.T) {
-	entries, err := os.ReadDir(filepath.Join(testdataRoot, "dom", "traversal"))
+// runArea runs every vendored .html file of one area directory and
+// checks the failures against the area's own baseline file, so each
+// area's pass-rate stays visible on its own summary line.
+func runArea(t *testing.T, kind, areaDir, baseline string) {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(testdataRoot, filepath.FromSlash(areaDir)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,18 +220,18 @@ func TestWPTTraversal(t *testing.T) {
 	}
 	sort.Strings(files)
 	if len(files) == 0 {
-		t.Fatal("no vendored traversal tests found")
+		t.Fatalf("no vendored tests found in %s", areaDir)
 	}
 
 	fails := map[string]string{}
 	total, skipped := 0, 0
 	for _, name := range files {
-		if reason, ok := skippedFiles[name]; ok {
+		if reason, ok := skippedFiles[areaDir][name]; ok {
 			skipped++
 			t.Logf("skip %s: %s", name, reason)
 			continue
 		}
-		rep := runFile(t, name)
+		rep := runFile(t, areaDir, name)
 		if len(rep.Results) == 0 {
 			total++
 			fails["wpt:"+name+"#-"] = "no-results"
@@ -210,7 +249,19 @@ func TestWPTTraversal(t *testing.T) {
 			t.Logf("%s: completion callback did not fire; %d result(s) collected", name, len(rep.Results))
 		}
 	}
-	finish(t, total, skipped, fails)
+	finish(t, kind, baseline, total, skipped, fails)
+}
+
+func TestWPTTraversal(t *testing.T) {
+	runArea(t, "wpt-traversal", "dom/traversal", "baseline.txt")
+}
+
+func TestWPTNodes(t *testing.T) {
+	runArea(t, "wpt-nodes", "dom/nodes", "baseline-nodes.txt")
+}
+
+func TestWPTEvents(t *testing.T) {
+	runArea(t, "wpt-events", "dom/events", "baseline-events.txt")
 }
 
 func itoa(i int) string {

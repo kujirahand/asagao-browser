@@ -312,6 +312,8 @@ type listener struct {
 	fn      jswani.Callable
 	capture bool
 	once    bool
+	// passive makes preventDefault a no-op while the listener runs.
+	passive bool
 	// removed is set when the listener leaves the table, so a
 	// dispatch iterating a snapshot of the table can skip it.
 	removed bool
@@ -720,15 +722,62 @@ func (s *jswaniSession) addEventHandlers(o *jswani.Object, n *dom.Node) {
 		}
 		_ = o.DefineAccessorProperty(prop, s.vm.ToValue(getter), s.vm.ToValue(setter), jswani.FLAG_TRUE, jswani.FLAG_TRUE)
 	}
+
+	// Legacy animation / transition handlers are property-only: each
+	// property owns one stable bubble listener that calls the stored
+	// handler. The prefixed and unprefixed names are independent.
+	for _, h := range []struct{ prop, typ string }{
+		{"onanimationstart", "animationstart"},
+		{"onanimationend", "animationend"},
+		{"onanimationiteration", "animationiteration"},
+		{"ontransitionend", "transitionend"},
+		{"onwebkitanimationstart", "webkitAnimationStart"},
+		{"onwebkitanimationend", "webkitAnimationEnd"},
+		{"onwebkitanimationiteration", "webkitAnimationIteration"},
+		{"onwebkittransitionend", "webkitTransitionEnd"},
+	} {
+		prop, typ := h.prop, h.typ
+		var value jswani.Value = jswani.Null()
+		registered := false
+		getter := func() jswani.Value { return value }
+		setter := func(v jswani.Value) {
+			if _, ok := jswani.AssertFunction(v); !ok {
+				value = jswani.Null()
+				return
+			}
+			value = v
+			if registered {
+				return
+			}
+			registered = true
+			wrapperVal := s.vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
+				if fn, ok := jswani.AssertFunction(value); ok {
+					if _, err := fn(o.Val(), call.Argument(0)); err != nil {
+						s.log("error", prop+": "+formatJSError(err))
+					}
+				}
+				return jswani.Undefined()
+			})
+			wrapper, _ := jswani.AssertFunction(wrapperVal)
+			s.listeners[n] = append(s.listeners[n], &listener{typ: typ, val: wrapperVal, fn: wrapper})
+		}
+		_ = o.DefineAccessorProperty(prop, s.vm.ToValue(getter), s.vm.ToValue(setter), jswani.FLAG_TRUE, jswani.FLAG_TRUE)
+	}
 }
 
 // listenerOptions reads the third add/removeEventListener argument:
 // a boolean (capture) or an options object ({capture, once}).
-// The passive option is accepted and ignored: no listener here can
-// be a scroll-blocking one.
 func listenerOptions(v jswani.Value) (capture, once bool) {
+	capture, once, _, _ = listenerOptionsP(v)
+	return capture, once
+}
+
+// listenerOptionsP is listenerOptions plus the passive option.
+// passiveSet is false unless the options object has a "passive"
+// property that is not undefined.
+func listenerOptionsP(v jswani.Value) (capture, once, passive, passiveSet bool) {
 	if v.IsZero() || jswani.IsUndefined(v) || jswani.IsNull(v) {
-		return false, false
+		return false, false, false, false
 	}
 	if o, ok := v.AsObject(); ok {
 		if c := o.Get("capture"); !c.IsZero() {
@@ -737,9 +786,33 @@ func listenerOptions(v jswani.Value) (capture, once bool) {
 		if c := o.Get("once"); !c.IsZero() {
 			once = c.ToBoolean()
 		}
-		return capture, once
+		if c := o.Get("passive"); !c.IsZero() && !jswani.IsUndefined(c) {
+			passive, passiveSet = c.ToBoolean(), true
+		}
+		return capture, once, passive, passiveSet
 	}
-	return v.ToBoolean(), false
+	return v.ToBoolean(), false, false, false
+}
+
+// defaultPassive resolves the effective passive flag of a new listener
+// on n: an explicit option wins; otherwise touchstart / touchmove /
+// wheel (and the legacy mousewheel) listeners on the root-level
+// targets (window, document, html, body) are passive, as in browsers.
+// touchend is deliberately not in the list: the intervention does not
+// cover it (WPT dom/events/passive-by-default.html).
+func (s *jswaniSession) defaultPassive(n *dom.Node, typ string, passiveSet, passive bool) bool {
+	if passiveSet {
+		return passive
+	}
+	switch typ {
+	case "touchstart", "touchmove", "wheel", "mousewheel":
+	default:
+		return false
+	}
+	if n == nil {
+		return false
+	}
+	return n == s.winNode || n == s.docNode || n == s.b.root || n.Tag == "html" || n.Tag == "body"
 }
 
 // addEventMethods gives o (the JS object of n, or of document when n is
@@ -751,13 +824,14 @@ func (s *jswaniSession) addEventMethods(o *jswani.Object, n *dom.Node) {
 		if !ok {
 			return jswani.Undefined()
 		}
-		capture, once := listenerOptions(call.Argument(2))
+		capture, once, passive, passiveSet := listenerOptionsP(call.Argument(2))
 		for _, l := range s.listeners[n] {
 			if l.typ == typ && l.capture == capture && l.val.StrictEquals(call.Argument(1)) {
 				return jswani.Undefined() // same listener twice is a no-op
 			}
 		}
-		s.listeners[n] = append(s.listeners[n], &listener{typ: typ, val: call.Argument(1), fn: fn, capture: capture, once: once})
+		s.listeners[n] = append(s.listeners[n], &listener{typ: typ, val: call.Argument(1), fn: fn, capture: capture, once: once,
+			passive: s.defaultPassive(n, typ, passiveSet, passive)})
 		return jswani.Undefined()
 	})
 	o.Set("removeEventListener", func(call jswani.FunctionCall) jswani.Value {

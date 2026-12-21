@@ -56,6 +56,9 @@ type eventState struct {
 	stop        bool
 	stopImm     bool
 	dispatching bool
+	// inPassive is true while a passive listener runs, which makes
+	// preventDefault a no-op.
+	inPassive bool
 	// target, current and phase back the read-only accessors of
 	// the same names on the event object; dispatchEventInternal
 	// updates them as dispatch proceeds.
@@ -70,6 +73,7 @@ type eventState struct {
 // the family.
 type eventProtos struct {
 	event, custom, ui, mouse, keyboard, focus, input *jswani.Object
+	animation, transition                            *jswani.Object
 }
 
 // newEvent builds one event object of type typ with the given
@@ -112,7 +116,7 @@ func (s *jswaniSession) newEvent(base *jswani.Object, typ string, bubbles, cance
 	_ = ev.DefineAccessorProperty("defaultPrevented", vm.ToValue(func() bool { return st.prevented }),
 		jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	_ = ev.Set("preventDefault", func() {
-		if st.cancelable {
+		if st.cancelable && !st.inPassive {
 			st.prevented = true
 		}
 	})
@@ -237,8 +241,8 @@ func (s *jswaniSession) installEvents() {
 
 	uiProps := func(dict *jswani.Object) map[string]jswani.Value {
 		view := dictValue(dict, "view")
-		if view.IsZero() {
-			view = vm.GlobalObject().Val()
+		if view.IsZero() || jswani.IsUndefined(view) {
+			view = jswani.Null()
 		}
 		return map[string]jswani.Value{
 			"view":   view,
@@ -317,6 +321,30 @@ func (s *jswaniSession) installEvents() {
 		}
 		props["relatedTarget"] = rt
 		return s.newEvent(call.This, typ, b, c, p.focus, props)
+	})
+
+	// AnimationEvent / TransitionEvent (Issue #864): UIEvent
+	// subclasses carrying the CSS animation / transition init
+	// members. Scripts feature-test the constructors and build
+	// synthetic animation events with them.
+	p.animation = mkProto("AnimationEvent", p.ui)
+	mkCtor("AnimationEvent", p.animation, func(call jswani.ConstructorCall, typ string, dict *jswani.Object) (*jswani.Object, *eventState) {
+		b, c := base(dict)
+		props := uiProps(dict)
+		props["animationName"] = vm.ToValue(dictStr(dict, "animationName"))
+		props["elapsedTime"] = vm.ToValue(dictFloat(dict, "elapsedTime"))
+		props["pseudoElement"] = vm.ToValue(dictStr(dict, "pseudoElement"))
+		return s.newEvent(call.This, typ, b, c, p.animation, props)
+	})
+
+	p.transition = mkProto("TransitionEvent", p.ui)
+	mkCtor("TransitionEvent", p.transition, func(call jswani.ConstructorCall, typ string, dict *jswani.Object) (*jswani.Object, *eventState) {
+		b, c := base(dict)
+		props := uiProps(dict)
+		props["propertyName"] = vm.ToValue(dictStr(dict, "propertyName"))
+		props["elapsedTime"] = vm.ToValue(dictFloat(dict, "elapsedTime"))
+		props["pseudoElement"] = vm.ToValue(dictStr(dict, "pseudoElement"))
+		return s.newEvent(call.This, typ, b, c, p.transition, props)
 	})
 
 	p.input = mkProto("InputEvent", p.ui)
@@ -527,7 +555,11 @@ func (s *jswaniSession) dispatchEventInternal(ev *jswani.Object, st *eventState,
 			if l.once {
 				s.removeListener(node, l)
 			}
-			if s.call(typ+" listener", l.fn, cur, ev.Val()) {
+			prevPassive := st.inPassive
+			st.inPassive = l.passive
+			interrupted := s.call(typ+" listener", l.fn, cur, ev.Val())
+			st.inPassive = prevPassive
+			if interrupted {
 				return false
 			}
 			if st.stopImm {
