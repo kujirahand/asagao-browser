@@ -9,8 +9,8 @@ import "github.com/kujirahand/jswani-go/jswani"
 // factory(document, root, whatToShow, filter). The walker is written in
 // JavaScript over the node wrappers' own properties, so filter callbacks
 // (and the exceptions they throw) run as ordinary script code, and every
-// call recomputes its answer from the live tree. NodeIterator is not
-// provided.
+// call recomputes its answer from the live tree. NodeIterator is
+// provided separately, in nodeiterator_jswani.go (Issue #860).
 func installTreeWalker(vm *jswani.Runtime) jswani.Callable {
 	v, err := vm.RunScript("DOM TreeWalker", `(function(global) {
   const NodeFilter = {

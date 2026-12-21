@@ -49,6 +49,10 @@ type docBinding struct {
 	// for the href IDL property. Set by installLocation; nil outside
 	// a session, where the attribute value is returned as is.
 	resolveHref func(string) string
+	// preRemove, when set, runs the NodeIterator pre-remove steps
+	// for a node just before it is detached (Issue #860). Set by
+	// installDocument; nil in bindings without script support.
+	preRemove func(n *dom.Node)
 	// document is the parsed document, used by the innerHTML
 	// setter to register inserted <style> sheets.
 	document *dom.Document
@@ -1337,6 +1341,12 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 	// queries below search only their own root. An element's
 	// ownerDocument is always the main document (a known approximation).
 	newTreeWalker := installTreeWalker(vm)
+	newNodeIterator := installNodeIterator(vm)
+	b.preRemove = func(n *dom.Node) {
+		// The dispatcher only walks live iterators' pointers over
+		// the wrappers; a failure here must not break the removal.
+		_, _ = newNodeIterator.preRemove(jswani.Undefined(), wrap(n))
+	}
 	makeDocument := func(root *dom.Node, doc *dom.Document, detached bool) *jswani.Object {
 		d := vm.NewObject()
 		d.SetPrototype(ifaces.document)
@@ -1546,6 +1556,16 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				panic(err)
 			}
 			return w
+		})
+		// document.createNodeIterator(root, whatToShow, filter)
+		// (Issue #860). A fourth (legacy entityReferenceExpansion)
+		// argument is ignored, as with createTreeWalker.
+		d.Set("createNodeIterator", func(call jswani.FunctionCall) jswani.Value {
+			it, err := newNodeIterator.create(jswani.Undefined(), vm.ToValue(d), call.Argument(0), call.Argument(1), call.Argument(2))
+			if err != nil {
+				panic(err)
+			}
+			return it
 		})
 		return d
 	}
@@ -1884,12 +1904,36 @@ func cloneNode(n *dom.Node, deep bool) *dom.Node {
 	return c
 }
 
+// preRemoveChildren runs the NodeIterator pre-remove steps for
+// each child of n, in tree order, detaching each child as it goes,
+// so the steps for a later child observe the earlier removals —
+// exactly as sequential remove steps would. The bulk
+// child-replacement paths (innerHTML, textContent, replaceChildren)
+// clear children in one go in their Go helpers; they call this
+// first so live iterators still retarget (Issue #860). With no
+// preRemove hook set it is just the sequential detach itself.
+func (b *docBinding) preRemoveChildren(n *dom.Node) {
+	for len(n.Children) > 0 {
+		c := n.Children[0]
+		if b != nil && b.preRemove != nil {
+			b.preRemove(c)
+		}
+		n.Children = n.Children[1:]
+		c.Parent = nil
+	}
+}
+
 // The removal is reported through b as a childList mutation on
 // the old parent, with the siblings n had just before it.
 func detach(b *docBinding, n *dom.Node) {
 	p := n.Parent
 	if p == nil {
 		return
+	}
+	// NodeIterator pre-remove steps run while n is still attached,
+	// so they can see its parent and siblings (Issue #860).
+	if b != nil && b.preRemove != nil {
+		b.preRemove(n)
 	}
 	var prevSib, nextSib *dom.Node
 	for i, c := range p.Children {
