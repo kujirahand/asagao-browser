@@ -27,6 +27,11 @@ type Node struct {
 	Parent   *Node
 	// Text is the character data of a text node.
 	Text string
+	// CDATA marks a text node as a CDATA section (created by
+	// document.createCDATASection in the scripting layer): it carries
+	// character data exactly like a text node, but reports nodeType 4
+	// and nodeName "#cdata-section" to scripts.
+	CDATA bool
 	// Line is the source line (1-based) of the element's start tag; a text
 	// node has the line of its parent. 0 means unknown, as for nodes the
 	// parser added or a script created.
@@ -63,6 +68,10 @@ func (n *Node) IsText() bool { return n.Tag == "" }
 
 // IsComment reports whether n is a comment node.
 func (n *Node) IsComment() bool { return n.Tag == "#comment" }
+
+// IsCDATA reports whether n is a CDATA section node (a text node with
+// the CDATA flag set).
+func (n *Node) IsCDATA() bool { return n.IsText() && n.CDATA }
 
 // SheetRef is one stylesheet source: a <style> element or a <link
 // rel="stylesheet">.
@@ -131,6 +140,11 @@ type Document struct {
 	DefinedCustomElements map[string]bool
 	// Scripts lists the <script> elements in document order.
 	Scripts []ScriptRef
+	// Doctype is the document's doctype node (Tag "#doctype", name
+	// in Text, publicId / systemId in Attr), or nil. It is not part
+	// of the element tree; the scripting layer exposes it as
+	// document.doctype and as the document's first child.
+	Doctype *Node
 	Body    *Node
 	// Title is the text of the first title element.
 	Title string
@@ -347,8 +361,23 @@ func Parse(r io.Reader) (*Document, error) {
 				if parent != nil {
 					parent.Children = append(parent.Children, &Node{Tag: "#comment", Text: c.Data, Parent: parent})
 				}
+			case html.DoctypeNode:
+				// Kept out of the tree, on the Document itself
+				// (see the Doctype field).
+				if doc.Doctype == nil {
+					dt := &Node{Tag: "#doctype", Text: c.Data, Attr: map[string]string{}}
+					for _, a := range c.Attr {
+						switch a.Key {
+						case "public":
+							dt.Attr["publicId"] = a.Val
+						case "system":
+							dt.Attr["systemId"] = a.Val
+						}
+					}
+					doc.Doctype = dt
+				}
 			}
-			// Doctypes and other node types are dropped.
+			// Other node types are dropped.
 		}
 	}
 	walk(root, nil)

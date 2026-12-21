@@ -28,6 +28,45 @@ const commentTag = "#comment"
 // systemId in Attr).
 const doctypeTag = "#doctype"
 
+// piTag marks a processing instruction node made by
+// document.createProcessingInstruction (target in Attr["target"],
+// data in Text).
+const piTag = "#processing-instruction"
+
+// docChildList is one document's ordered child list (see
+// docBinding.docKids, Issue #862).
+type docChildList struct{ list []*dom.Node }
+
+func (l *docChildList) index(c *dom.Node) int {
+	for i, x := range l.list {
+		if x == c {
+			return i
+		}
+	}
+	return -1
+}
+
+func (l *docChildList) remove(c *dom.Node) bool {
+	if i := l.index(c); i >= 0 {
+		l.list = append(l.list[:i], l.list[i+1:]...)
+		return true
+	}
+	return false
+}
+
+// removeDocChild detaches c from whichever document's child list
+// holds it, if any (Issue #862).
+func (b *docBinding) removeDocChild(c *dom.Node) {
+	if b == nil {
+		return
+	}
+	if h, ok := b.docKids[c]; ok {
+		h.remove(c)
+		delete(b.docKids, c)
+		delete(b.docOwner, c)
+	}
+}
+
 // installDocument exposes doc to vm as document, and makes window an alias
 // of the global object. Scripts can read and mutate the tree (J-3),
 // including innerHTML (Issue #92).
@@ -56,6 +95,17 @@ type docBinding struct {
 	// document is the parsed document, used by the innerHTML
 	// setter to register inserted <style> sheets.
 	document *dom.Document
+	// docKids and docOwner track document-level children (Issue
+	// #862): a document's children are its doctype, its root element
+	// and any nodes appended to the document itself. Those have no
+	// place in the element tree (their Go Parent is nil, or the
+	// "#document" placeholder of an empty document), so each
+	// document keeps an ordered list and these maps let the node
+	// wrappers answer parentNode / nextSibling / previousSibling
+	// for them. docKids maps a child node to its document's list
+	// holder; docOwner maps it to the document object.
+	docKids  map[*dom.Node]*docChildList
+	docOwner map[*dom.Node]*jswani.Object
 	// root is the tree root (the html element), used to resync the
 	// document after jobs.
 	root *dom.Node
@@ -168,7 +218,8 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		v, _ := mkAttrErr(jswani.Undefined(), vm.ToValue("NotFoundError"), vm.ToValue(msg))
 		return mustObject(v)
 	}
-	b := &docBinding{contents: map[*dom.Node]*dom.Node{}}
+	b := &docBinding{contents: map[*dom.Node]*dom.Node{},
+		docKids: map[*dom.Node]*docChildList{}, docOwner: map[*dom.Node]*jswani.Object{}}
 	wrapped := map[*dom.Node]*jswani.Object{}
 	nodes := map[*jswani.Object]*dom.Node{}
 	var wrap func(n *dom.Node) jswani.Value
@@ -395,6 +446,9 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			o.Set("nodeName", fragmentTag)
 			o.Set("nodeType", 11)
 			b.decorateShadowRoot(vm, o, n)
+		} else if n.IsCDATA() {
+			o.Set("nodeName", "#cdata-section")
+			o.Set("nodeType", 4)
 		} else if n.IsText() {
 			o.Set("nodeName", "#text")
 			o.Set("nodeType", 3)
@@ -409,6 +463,11 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			o.Set("name", n.Text)
 			o.Set("publicId", n.Attr["publicId"])
 			o.Set("systemId", n.Attr["systemId"])
+		} else if n.Tag == piTag {
+			o.SetPrototype(ifaces.processingInstr)
+			o.Set("nodeName", n.Attr["target"])
+			o.Set("nodeType", 7)
+			o.Set("target", n.Attr["target"])
 		} else {
 			o.Set("nodeName", strings.ToUpper(n.Tag))
 			o.Set("nodeType", 1)
@@ -419,7 +478,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		// data is a plain DOMString, so null/undefined become "null" and
 		// "undefined"; nodeValue is [LegacyNullToEmptyString], so null (and
 		// undefined) become the empty string.
-		isCharData := n.IsText() || n.Tag == commentTag
+		isCharData := n.IsText() || n.Tag == commentTag || n.Tag == piTag
 		if isCharData {
 			o.DefineAccessorProperty("data", vm.ToValue(func() string { return n.Text }),
 				vm.ToValue(func(v jswani.Value) { b.setCharacterDataMutating(n, v.String()) }), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
@@ -600,7 +659,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			// wrappers (comment, document fragment, doctype — the
 			// doctype even keeps publicId / systemId in its attribute
 			// map) must not expose it.
-			if n.Tag != commentTag && n.Tag != fragmentTag && n.Tag != doctypeTag {
+			if n.Tag != commentTag && n.Tag != fragmentTag && n.Tag != doctypeTag && n.Tag != piTag {
 				o.Set("getAttributeNames", func() jswani.Value {
 					names := slices.Sorted(maps.Keys(n.Attr))
 					values := make([]interface{}, len(names))
@@ -910,6 +969,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			insertChild(n, unwrap(child), nil)
 			return child
 		})
+		o.Set("hasChildNodes", func() bool { return len(n.Children) > 0 })
 		o.Set("insertBefore", func(child, ref jswani.Value) jswani.Value {
 			var r *dom.Node
 			if !jswani.IsNull(ref) && !jswani.IsUndefined(ref) {
@@ -953,10 +1013,20 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			}
 			return jswani.Null()
 		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
-		o.DefineAccessorProperty("parentNode", vm.ToValue(func() jswani.Value { return wrap(n.Parent) }),
-			jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		// parentNode: a document-level child (a document's root
+		// element, or a node appended to the document itself) has
+		// the document object as its parent, not a tree node
+		// (Issue #862).
+		o.DefineAccessorProperty("parentNode", vm.ToValue(func() jswani.Value {
+			if n.Parent == nil || n.Parent.Tag == "#document" {
+				if dobj, ok := b.docOwner[n]; ok {
+					return dobj.Val()
+				}
+			}
+			return wrap(n.Parent)
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		o.DefineAccessorProperty("parentElement", vm.ToValue(func() jswani.Value {
-			if n.Parent != nil && n.Parent.Tag == fragmentTag {
+			if n.Parent == nil || n.Parent.Tag == fragmentTag || n.Parent.Tag == "#document" {
 				return jswani.Null()
 			}
 			return wrap(n.Parent)
@@ -975,6 +1045,14 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			return wrap(n.Children[len(n.Children)-1])
 		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		o.DefineAccessorProperty("nextSibling", vm.ToValue(func() jswani.Value {
+			// Document-level children sibling through their
+			// document's child list (Issue #862).
+			if h, ok := b.docKids[n]; ok && (n.Parent == nil || n.Parent.Tag == "#document") {
+				if i := h.index(n); i >= 0 && i+1 < len(h.list) {
+					return wrap(h.list[i+1])
+				}
+				return jswani.Null()
+			}
 			if n.Parent == nil {
 				return jswani.Null()
 			}
@@ -990,6 +1068,12 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			return jswani.Null()
 		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		o.DefineAccessorProperty("previousSibling", vm.ToValue(func() jswani.Value {
+			if h, ok := b.docKids[n]; ok && (n.Parent == nil || n.Parent.Tag == "#document") {
+				if i := h.index(n); i > 0 {
+					return wrap(h.list[i-1])
+				}
+				return jswani.Null()
+			}
 			if n.Parent == nil {
 				return jswani.Null()
 			}
@@ -1353,6 +1437,10 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		d.Set("title", doc.Title)
 		d.Set("nodeName", "#document")
 		d.Set("nodeType", 9)
+		// document.contentType: HTML documents are "text/html"; the
+		// XML-document makers (`new Document()`, createDocument)
+		// override it after construction (Issue #862).
+		d.Set("contentType", "text/html")
 		// nodeValue is always null on a document; assignment is a no-op.
 		d.DefineAccessorProperty("nodeValue", vm.ToValue(func() jswani.Value { return jswani.Null() }),
 			vm.ToValue(func(jswani.Value) {}), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
@@ -1388,7 +1476,131 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				return b.implementation()
 			}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		}
-		d.Set("documentElement", wrap(root))
+		// The document's own child list (Issue #862): the doctype,
+		// the root element and any nodes appended to the document
+		// itself. These are not in the element tree under root, so
+		// the list is kept here and registered in b.docKids /
+		// b.docOwner for the node wrappers' parent/sibling
+		// accessors. An empty document (root is the "#document"
+		// placeholder) starts with no children.
+		placeholder := root.Tag == "#document"
+		dk := &docChildList{}
+		if doc.Doctype != nil {
+			dk.list = append(dk.list, doc.Doctype)
+		}
+		if !placeholder {
+			dk.list = append(dk.list, root)
+		}
+		for _, k := range dk.list {
+			b.docKids[k] = dk
+			b.docOwner[k] = d
+		}
+		d.DefineAccessorProperty("documentElement", vm.ToValue(func() jswani.Value {
+			for _, k := range dk.list {
+				if isElementNode(k) {
+					return wrap(k)
+				}
+			}
+			return jswani.Null()
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		d.DefineAccessorProperty("doctype", vm.ToValue(func() jswani.Value {
+			for _, k := range dk.list {
+				if k.Tag == doctypeTag {
+					return wrap(k)
+				}
+			}
+			return jswani.Null()
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		d.DefineAccessorProperty("childNodes", vm.ToValue(func() jswani.Value {
+			return wrapAll(append([]*dom.Node(nil), dk.list...))
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		d.DefineAccessorProperty("firstChild", vm.ToValue(func() jswani.Value {
+			if len(dk.list) > 0 {
+				return wrap(dk.list[0])
+			}
+			return jswani.Null()
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		d.DefineAccessorProperty("lastChild", vm.ToValue(func() jswani.Value {
+			if len(dk.list) > 0 {
+				return wrap(dk.list[len(dk.list)-1])
+			}
+			return jswani.Null()
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		d.Set("hasChildNodes", func() bool { return len(dk.list) > 0 })
+		// appendChild / insertBefore / removeChild on the document
+		// itself. A document can hold at most one element child and
+		// one doctype; violating that throws HierarchyRequestError,
+		// as in browsers.
+		insertDocChild := func(c, before *dom.Node) {
+			if c == nil {
+				panic(vm.NewTypeError("the node to be inserted is not a Node"))
+			}
+			checkElement := isElementNode(c)
+			checkDoctype := c.Tag == doctypeTag
+			if checkElement || checkDoctype {
+				for _, k := range dk.list {
+					if k == c {
+						continue
+					}
+					if (checkElement && isElementNode(k)) || (checkDoctype && k.Tag == doctypeTag) {
+						herr, _ := mkAttrErr(jswani.Undefined(),
+							vm.ToValue("HierarchyRequestError"),
+							vm.ToValue("the document already has a child of this type"))
+						panic(mustObject(herr))
+					}
+				}
+			}
+			detach(b, c) // tree detach; also leaves any document list
+			if placeholder {
+				c.Parent = root
+			} else {
+				c.Parent = nil
+			}
+			at := len(dk.list)
+			if before != nil {
+				if i := dk.index(before); i >= 0 {
+					at = i
+				}
+			}
+			dk.list = append(dk.list, nil)
+			copy(dk.list[at+1:], dk.list[at:])
+			dk.list[at] = c
+			b.docKids[c] = dk
+			b.docOwner[c] = d
+		}
+		d.Set("appendChild", func(child jswani.Value) jswani.Value {
+			insertDocChild(unwrap(child), nil)
+			return child
+		})
+		d.Set("insertBefore", func(child, ref jswani.Value) jswani.Value {
+			var r *dom.Node
+			if !jswani.IsNull(ref) && !jswani.IsUndefined(ref) {
+				r = unwrap(ref)
+				if dk.index(r) < 0 {
+					panic(notFound("the reference node is not a child of this document"))
+				}
+			}
+			if c := unwrap(child); c != r {
+				insertDocChild(c, r)
+			}
+			return child
+		})
+		d.Set("removeChild", func(child jswani.Value) jswani.Value {
+			c := unwrap(child)
+			if c == nil || dk.index(c) < 0 {
+				panic(notFound("the node to be removed is not a child of this document"))
+			}
+			// NodeIterator pre-remove steps run while c is still a
+			// child (Issue #860).
+			if b.preRemove != nil {
+				b.preRemove(c)
+			}
+			dk.remove(c)
+			delete(b.docKids, c)
+			delete(b.docOwner, c)
+			c.Parent = nil
+			return child
+		})
 		// document.links / anchors / images / forms (Issue #580): static
 		// snapshots rebuilt on every access, like getElementsByTagName.
 		collection := func(name string, m func(*dom.Node) bool) {
@@ -1489,6 +1701,19 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		d.Set("createComment", func(data string) jswani.Value {
 			return wrap(&dom.Node{Tag: commentTag, Text: data, Attr: map[string]string{}})
 		})
+		// createCDATASection (Issue #862): a CDATA section is a text
+		// node carrying the CDATA flag, so character-data behaviour
+		// (data, textContent, layout) is the text behaviour; only
+		// nodeType / nodeName differ. Browsers throw on HTML
+		// documents; asagao's documents share one implementation, so
+		// it is available everywhere (the WPT traversal setup calls
+		// it on a document made by `new Document()`).
+		d.Set("createCDATASection", func(data string) jswani.Value {
+			return wrap(&dom.Node{Text: data, CDATA: true})
+		})
+		d.Set("createProcessingInstruction", func(target, data string) jswani.Value {
+			return wrap(&dom.Node{Tag: piTag, Text: data, Attr: map[string]string{"target": target}})
+		})
 		d.Set("createDocumentFragment", func() jswani.Value {
 			return wrap(&dom.Node{Tag: fragmentTag, Attr: map[string]string{}})
 		})
@@ -1573,6 +1798,27 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 	b.newDocument = func(r *dom.Node, ddoc *dom.Document) *jswani.Object {
 		return makeDocument(r, ddoc, true)
 	}
+	// `new Document()` (Issue #862): a detached XML document with no
+	// children — no documentElement, no head or body. The root node is
+	// a placeholder the queries search (it matches nothing itself);
+	// nodes the script creates through the document work as usual,
+	// and createElement / createCDATASection / createTreeWalker on it
+	// are what the WPT traversal setup needs.
+	ifaces.setDocumentHook(func(newTarget jswani.Value) jswani.Value {
+		d := b.newDocument(&dom.Node{Tag: "#document"}, &dom.Document{})
+		d.Set("contentType", "application/xml")
+		if nt, ok := newTarget.AsObject(); ok {
+			if proto, ok := nt.Get("prototype").AsObject(); ok && proto != ifaces.documentBase {
+				d.SetPrototype(proto)
+			} else {
+				// Plain `new Document()`: the object makeDocument
+				// built carries HTMLDocument.prototype; an XML
+				// document's prototype is Document.prototype.
+				d.SetPrototype(ifaces.documentBase)
+			}
+		}
+		return d.Val()
+	})
 
 	// new Image() makes a detached <img>. Nothing is ever loaded from it,
 	// so tracking pixels set up by analytics scripts stay inert.
@@ -1926,6 +2172,11 @@ func (b *docBinding) preRemoveChildren(n *dom.Node) {
 // The removal is reported through b as a childList mutation on
 // the old parent, with the siblings n had just before it.
 func detach(b *docBinding, n *dom.Node) {
+	// A node held in a document's child list leaves that list when
+	// it is detached or moved into the tree (Issue #862).
+	if b != nil {
+		b.removeDocChild(n)
+	}
 	p := n.Parent
 	if p == nil {
 		return
@@ -1954,7 +2205,7 @@ func detach(b *docBinding, n *dom.Node) {
 
 // textContent concatenates the text of n's descendants (the data of a text node).
 func textContent(n *dom.Node) string {
-	if n.IsText() || n.Tag == commentTag {
+	if n.IsText() || n.Tag == commentTag || n.Tag == piTag {
 		return n.Text
 	}
 	var sb strings.Builder
@@ -1975,5 +2226,5 @@ func textContent(n *dom.Node) string {
 // isElementNode reports whether n is an element (nodeType 1): not a text,
 // comment or document-fragment node.
 func isElementNode(n *dom.Node) bool {
-	return n != nil && !n.IsText() && n.Tag != commentTag && n.Tag != fragmentTag
+	return n != nil && !n.IsText() && n.Tag != commentTag && n.Tag != fragmentTag && n.Tag != piTag && n.Tag != doctypeTag
 }
