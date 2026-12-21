@@ -33,18 +33,23 @@ func installNodeIterator(vm *jswani.Runtime) nodeIteratorFactory {
 	v, err := vm.RunScript("DOM NodeIterator", `(function(global) {
   function NodeIterator() { throw new TypeError("Illegal constructor"); }
   global.NodeIterator = NodeIterator;
+  // Iterators are plain objects made by the factory below, so the
+  // prototype needs the tag explicitly for "[object NodeIterator]"
+  // (Issue #862), in the same style as the interface prototypes.
+  Object.defineProperty(NodeIterator.prototype, Symbol.toStringTag,
+    { value: "NodeIterator", configurable: true });
 
   const live = new Set();
   function preRemoveAll(node) {
     for (const adjust of Array.from(live)) adjust(node);
   }
 
-  // Tree helpers, mirroring treewalker_jswani.go: the document object
-  // has no childNodes / parentNode of its own; its only child is
-  // documentElement.
+  // Tree helpers, mirroring treewalker_jswani.go. Documents carry a
+  // real child list since Issue #862; the documentElement fallback
+  // covers document objects without one.
   function isDoc(n) { return n.nodeType === 9; }
   function kids(n) {
-    if (isDoc(n)) return n.documentElement ? [n.documentElement] : [];
+    if (isDoc(n) && !n.childNodes) return n.documentElement ? [n.documentElement] : [];
     return n.childNodes || [];
   }
   function parentOf(n, doc) {
@@ -53,11 +58,11 @@ func installNodeIterator(vm *jswani.Runtime) nodeIteratorFactory {
     return n.parentNode;
   }
   function nextSib(n, doc) {
-    if (isDoc(n) || n === doc.documentElement) return null;
+    if (isDoc(n)) return null;
     return n.nextSibling;
   }
   function prevSib(n, doc) {
-    if (isDoc(n) || n === doc.documentElement) return null;
+    if (isDoc(n)) return null;
     return n.previousSibling;
   }
   function firstOf(n) { const k = kids(n); return k.length ? k[0] : null; }
@@ -161,6 +166,11 @@ func installNodeIterator(vm *jswani.Runtime) nodeIteratorFactory {
       if ((mask & (1 << (node.nodeType - 1))) === 0) return 3;
       if (flt === null) return 1;
       if (active) {
+        // A real DOMException (name and legacy code), as
+        // assert_throws_dom in WPT checks both.
+        if (typeof DOMException === "function") {
+          throw new DOMException("Failed to execute 'acceptNode' on 'NodeFilter': The NodeIterator is already active.", "InvalidStateError");
+        }
         const e = new Error("Failed to execute 'acceptNode' on 'NodeFilter': The NodeIterator is already active.");
         e.name = "InvalidStateError";
         throw e;
@@ -172,9 +182,12 @@ func installNodeIterator(vm *jswani.Runtime) nodeIteratorFactory {
       } finally {
         active = false;
       }
+      // The raw WebIDL unsigned short (ToUint16): only FILTER_ACCEPT
+      // (1) accepts; REJECT, SKIP and 0 (a callback returning false
+      // or undefined) are all equivalent for a NodeIterator.
       r = Number(r);
       r = isFinite(r) ? ((Math.trunc(r) % 65536) + 65536) % 65536 : 0;
-      return r === 2 || r === 3 ? r : 1;
+      return r;
     }
 
     // The spec's traverse steps. The candidate pointer is kept in

@@ -20,17 +20,23 @@ type interfaceSet struct {
 	node             *jswani.Object            // Node.prototype (also text nodes)
 	documentFragment *jswani.Object            // DocumentFragment.prototype
 	text             *jswani.Object            // Text.prototype
+	cdataSection     *jswani.Object            // CDATASection.prototype
+	processingInstr  *jswani.Object            // ProcessingInstruction.prototype
 	comment          *jswani.Object            // Comment.prototype
 	documentType     *jswani.Object            // DocumentType.prototype
 	element          *jswani.Object            // Element.prototype
 	htmlElem         *jswani.Object            // HTMLElement.prototype (fallback)
 	document         *jswani.Object            // HTMLDocument.prototype
+	documentBase     *jswani.Object            // Document.prototype
 	// setEventTargetHook installs what `new EventTarget()` (and
 	// super() of a subclass) returns.
 	setEventTargetHook func(h func(newTarget jswani.Value) jswani.Value)
 	// setDocumentFragmentHook installs what `new DocumentFragment()`
 	// returns.
 	setDocumentFragmentHook func(h func(newTarget jswani.Value) jswani.Value)
+	// setDocumentHook installs what `new Document()` returns (a
+	// detached XML document, Issue #862).
+	setDocumentHook func(h func(newTarget jswani.Value) jswani.Value)
 	// setHTMLElementHook installs what `new HTMLElement()` (via
 	// super() of a custom element class) returns.
 	setHTMLElementHook func(h func(newTarget jswani.Value) jswani.Value)
@@ -219,9 +225,10 @@ func installInterfaces(vm *jswani.Runtime) *interfaceSet {
 	set.setDocumentFragmentHook = mkHooked("DocumentFragment", set.documentFragment)
 	charData := mk("CharacterData", set.node)
 	set.text = mk("Text", charData)
+	set.cdataSection = mk("CDATASection", set.text)
 	set.comment = mk("Comment", charData)
 	set.documentType = mk("DocumentType", set.node)
-	mk("ProcessingInstruction", charData)
+	set.processingInstr = mk("ProcessingInstruction", charData)
 	set.element = mk("Element", set.node)
 	set.htmlElem = mk("HTMLElement", set.element)
 	// HTMLElement is constructible only for custom elements (Issue
@@ -231,7 +238,12 @@ func installInterfaces(vm *jswani.Runtime) *interfaceSet {
 	// new, it throws like the other interface constructors.
 	set.setHTMLElementHook = mkHooked("HTMLElement", set.htmlElem)
 	docProto := mk("Document", set.node)
+	set.documentBase = docProto
 	set.document = mk("HTMLDocument", docProto)
+	// Document is constructible (Issue #862): `new Document()` makes
+	// a detached XML document through the hook installed by
+	// installDocument, like DocumentFragment above.
+	set.setDocumentHook = mkHooked("Document", docProto)
 	seen := map[string]*jswani.Object{}
 	for tag, name := range tagInterfaces {
 		proto, ok := seen[name]
@@ -257,11 +269,17 @@ func (s *interfaceSet) protoFor(n *dom.Node) *jswani.Object {
 	if n.Tag == fragmentTag {
 		return s.documentFragment
 	}
+	if n.IsCDATA() {
+		return s.cdataSection
+	}
 	if n.IsText() {
 		return s.text
 	}
 	if n.IsComment() {
 		return s.comment
+	}
+	if n.Tag == piTag {
+		return s.processingInstr
 	}
 	if n.Tag == doctypeTag {
 		return s.documentType

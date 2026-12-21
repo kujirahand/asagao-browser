@@ -1,6 +1,1 @@
-wpt:NodeIterator-removal.html#- no-results
-wpt:NodeIterator.html#- no-results
-wpt:TreeWalker-basic.html#0 fail
-wpt:TreeWalker-basic.html#1 fail
-wpt:TreeWalker-basic.html#2 fail
-wpt:TreeWalker.html#- no-results
+

@@ -23,12 +23,26 @@ func installTreeWalker(vm *jswani.Runtime) jswani.Callable {
   global.NodeFilter = NodeFilter;
   function TreeWalker() { throw new TypeError("Illegal constructor"); }
   global.TreeWalker = TreeWalker;
+  // Walkers are plain objects made by the factory below, so the
+  // prototype needs the tag explicitly for "[object TreeWalker]"
+  // (Issue #862), in the same style as the interface prototypes.
+  Object.defineProperty(TreeWalker.prototype, Symbol.toStringTag,
+    { value: "TreeWalker", configurable: true });
 
-  // The document object has no childNodes / parentNode of its own: its only
-  // child is documentElement.
+  // The re-entrancy error must be a real DOMException (name and
+  // legacy code), as assert_throws_dom in WPT checks both.
+  function invalidState(msg) {
+    if (typeof DOMException === "function") return new DOMException(msg, "InvalidStateError");
+    const e = new Error(msg); e.name = "InvalidStateError"; return e;
+  }
+
+  // Documents carry a real child list (childNodes / parentNode on
+  // the document object, Issue #862), so traversal can use the same
+  // accessors as for every other node; the fallbacks cover document
+  // objects without one.
   function isDoc(n) { return n.nodeType === 9; }
   function kids(n) {
-    if (isDoc(n)) return n.documentElement ? [n.documentElement] : [];
+    if (isDoc(n) && !n.childNodes) return n.documentElement ? [n.documentElement] : [];
     return n.childNodes || [];
   }
   function parentOf(n, doc) {
@@ -37,11 +51,11 @@ func installTreeWalker(vm *jswani.Runtime) jswani.Callable {
     return n.parentNode;
   }
   function nextSib(n, doc) {
-    if (isDoc(n) || n === doc.documentElement) return null;
+    if (isDoc(n)) return null;
     return n.nextSibling;
   }
   function prevSib(n, doc) {
-    if (isDoc(n) || n === doc.documentElement) return null;
+    if (isDoc(n)) return null;
     return n.previousSibling;
   }
   function firstOf(n) { const k = kids(n); return k.length ? k[0] : null; }
@@ -67,9 +81,7 @@ func installTreeWalker(vm *jswani.Runtime) jswani.Callable {
       if ((mask & (1 << (node.nodeType - 1))) === 0) return 3;
       if (flt === null) return 1;
       if (active) {
-        const e = new Error("Failed to execute 'acceptNode' on 'NodeFilter': The TreeWalker is already active.");
-        e.name = "InvalidStateError";
-        throw e;
+        throw invalidState("Failed to execute 'acceptNode' on 'NodeFilter': The TreeWalker is already active.");
       }
       active = true;
       let r;
@@ -78,10 +90,16 @@ func installTreeWalker(vm *jswani.Runtime) jswani.Callable {
       } finally {
         active = false;
       }
-      // The callback's return is a WebIDL unsigned short (ToUint16).
+      // The callback's return is a WebIDL unsigned short (ToUint16),
+      // returned raw: the traversal steps compare it against the
+      // FILTER_* constants themselves, and a value that is none of
+      // them (0, from a callback returning false or undefined) is
+      // not interchangeable with REJECT — "traverse siblings"
+      // descends into such a node while "traverse children" moves
+      // sideways, as the WPT reference implementations spell out.
       r = Number(r);
       r = isFinite(r) ? ((Math.trunc(r) % 65536) + 65536) % 65536 : 0;
-      return r === 2 || r === 3 ? r : 1;
+      return r;
     }
     const w = Object.create(TreeWalker.prototype);
     Object.defineProperties(w, {

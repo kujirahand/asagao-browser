@@ -87,9 +87,7 @@ func (s *jswaniSession) installDOMImplementation() {
 			root.Tag = "#document"
 		}
 		d := s.b.newDocument(root, &dom.Document{})
-		if name == "" {
-			d.Set("documentElement", jswani.Null())
-		}
+		d.Set("contentType", "application/xml")
 		return d.Val()
 	})
 

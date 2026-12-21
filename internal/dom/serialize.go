@@ -57,6 +57,19 @@ func serialize(n *Node, sb *strings.Builder) {
 		sb.WriteString("-->")
 		return
 	}
+	if n.Tag == "#processing-instruction" {
+		// Processing instructions (created via
+		// document.createProcessingInstruction in the scripting
+		// layer) serialize as <?target data?>.
+		sb.WriteString("<?")
+		sb.WriteString(n.Attr["target"])
+		if n.Text != "" {
+			sb.WriteByte(' ')
+			sb.WriteString(n.Text)
+		}
+		sb.WriteString("?>")
+		return
+	}
 	if n.IsText() {
 		sb.WriteString(textEscaper.Replace(n.Text))
 		return
