@@ -205,7 +205,7 @@ func (s *jswaniSession) installCustomElements() {
 		if def == nil {
 			panic(vm.NewTypeError("Illegal constructor"))
 		}
-		n := &dom.Node{Tag: def.name, Attr: map[string]string{}}
+		n := &dom.Node{Tag: def.name, NS: nsXHTML, Attr: map[string]string{}}
 		obj := mustObject(s.b.wrap(n))
 		obj.SetPrototype(def.proto)
 		upgraded[n] = def

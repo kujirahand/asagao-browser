@@ -67,6 +67,40 @@ func (b *docBinding) topOf(n *dom.Node) (*dom.Node, *docChildList) {
 	return nil, nil
 }
 
+// inXMLDoc reports whether n belongs to an XML document: either
+// its tree tops out at an XML document's child, or the factory
+// that created it belonged to one.
+func (b *docBinding) inXMLDoc(n *dom.Node) bool {
+	if top, _ := b.topOf(n); top != nil {
+		if owner, ok := b.docOwner[top]; ok {
+			return b.docXML[owner]
+		}
+	}
+	for a := n; a != nil; a = a.Parent {
+		if d, ok := b.createdDoc[a]; ok {
+			return b.docXML[d]
+		}
+	}
+	return false
+}
+
+// ownerDocOf returns the document object owning n: the document
+// of the tree n sits in, else the document whose factory created
+// it, else the main document.
+func (b *docBinding) ownerDocOf(n *dom.Node) *jswani.Object {
+	if top, _ := b.topOf(n); top != nil {
+		if owner, ok := b.docOwner[top]; ok {
+			return owner
+		}
+	}
+	for a := n; a != nil; a = a.Parent {
+		if d, ok := b.createdDoc[a]; ok {
+			return d
+		}
+	}
+	return b.doc
+}
+
 // docOwns reports whether the document object d owns n: n is in the
 // tree under d's root, or at or below one of d's document-level children.
 func (b *docBinding) docOwns(d *jswani.Object, n *dom.Node) bool {
@@ -119,6 +153,9 @@ func isEqualNode(a, c *dom.Node) bool {
 		return 1
 	}
 	if kind(a) != kind(c) || a.Tag != c.Tag || !maps.Equal(a.Attr, c.Attr) {
+		return false
+	}
+	if a.NS != c.NS || a.Prefix != c.Prefix || !maps.Equal(a.AttrNS, c.AttrNS) {
 		return false
 	}
 	if kind(a) != 1 && a.Text != c.Text {
@@ -192,8 +229,22 @@ type docBinding struct {
 	// compareDocumentPosition with a document argument.
 	docRoots map[*jswani.Object]*dom.Node
 	// docXML records which document objects are XML documents (no
-	// body), for Element.namespaceURI.
+	// body), for tag-name casing and the XMLDocument prototype.
 	docXML map[*jswani.Object]bool
+	// createdDoc records, for a script-created node, the document
+	// object whose factory made it, so ownerDocument and the
+	// tagName casing of not-yet-attached nodes follow their own
+	// document rather than the main one (Issue #866).
+	createdDoc map[*dom.Node]*jswani.Object
+	// attrStates / attrCache back the Attr objects (namespace_jswani.go).
+	attrStates map[*jswani.Object]*attrState
+	attrCache  map[*dom.Node]map[string]*jswani.Object
+	// rt is the runtime the binding was installed on, for building
+	// Attr objects outside the wrap closure.
+	rt *jswani.Runtime
+	// domExc builds a DOMException (or an Error named like one when
+	// DOMException is missing) for use from the DOM bindings.
+	domExc func(name, msg string) jswani.Value
 	// root is the tree root (the html element), used to resync the
 	// document after jobs.
 	root *dom.Node
@@ -314,7 +365,19 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 	}
 	b := &docBinding{contents: map[*dom.Node]*dom.Node{},
 		docKids: map[*dom.Node]*docChildList{}, docOwner: map[*dom.Node]*jswani.Object{},
-		docRoots: map[*jswani.Object]*dom.Node{}, docXML: map[*jswani.Object]bool{}}
+		docRoots: map[*jswani.Object]*dom.Node{}, docXML: map[*jswani.Object]bool{},
+		rt:         vm,
+		createdDoc: map[*dom.Node]*jswani.Object{},
+		attrStates: map[*jswani.Object]*attrState{},
+		attrCache:  map[*dom.Node]map[string]*jswani.Object{}}
+	mkDOMExc, _ := jswani.AssertFunction(ceRun(vm, `(function(name, msg) {
+		if (typeof DOMException === "function") { return new DOMException(msg, name); }
+		var e = new Error(msg); e.name = name; return e;
+	})`))
+	b.domExc = func(name, msg string) jswani.Value {
+		v, _ := mkDOMExc(jswani.Undefined(), vm.ToValue(name), vm.ToValue(msg))
+		return v
+	}
 	wrapped := map[*dom.Node]*jswani.Object{}
 	nodes := map[*jswani.Object]*dom.Node{}
 	var wrap func(n *dom.Node) jswani.Value
@@ -364,9 +427,41 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		mustObject(v).SetPrototype(proto)
 		return v
 	}
-	byTag := func(tag string) func(*dom.Node) bool {
-		want := strings.ToLower(tag)
-		return func(n *dom.Node) bool { return want == "*" || n.Tag == want }
+	// byTag matches by qualified name. In an HTML document the
+	// argument is ASCII-lowercased for HTML-namespace elements only;
+	// every other element is compared with the argument as given.
+	byTag := func(tag string, htmlDoc bool) func(*dom.Node) bool {
+		lowered := asciiLowerAttrName(tag)
+		return func(n *dom.Node) bool {
+			if tag == "*" {
+				return true
+			}
+			if htmlDoc && n.NS == nsXHTML {
+				return n.Tag == lowered
+			}
+			return n.Tag == tag
+		}
+	}
+	// byTagNS matches by namespace URI and local name; "*" matches any.
+	byTagNS := func(nsURI, local string) func(*dom.Node) bool {
+		return func(n *dom.Node) bool {
+			if !isElementNode(n) {
+				return false
+			}
+			if nsURI != "*" && n.NS != nsURI {
+				return false
+			}
+			if local != "*" {
+				l := n.Tag
+				if n.Prefix != "" {
+					l = l[len(n.Prefix)+1:]
+				}
+				if l != local {
+					return false
+				}
+			}
+			return true
+		}
 	}
 	// byClass matches elements whose class attribute contains every
 	// token in names, as getElementsByClassName requires. An empty
@@ -543,7 +638,16 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		if n.Tag == "template" {
 			b.ensureContent(n)
 		}
-		o.Set("tagName", strings.ToUpper(n.Tag))
+		// tagName is the qualified name, upper-cased (ASCII only) just
+		// for HTML-namespace elements of HTML documents.
+		tagName := strings.ToUpper(n.Tag)
+		if isElementNode(n) {
+			tagName = n.Tag
+			if n.NS == nsXHTML && !b.inXMLDoc(n) {
+				tagName = asciiUpperName(n.Tag)
+			}
+		}
+		o.Set("tagName", tagName)
 		if n.Tag == fragmentTag {
 			o.SetPrototype(ifaces.documentFragment)
 			o.Set("nodeName", fragmentTag)
@@ -572,7 +676,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			o.Set("nodeType", 7)
 			o.Set("target", n.Attr["target"])
 		} else {
-			o.Set("nodeName", strings.ToUpper(n.Tag))
+			o.Set("nodeName", tagName)
 			o.Set("nodeType", 1)
 		}
 		// CharacterData.data (text and comment nodes) and Node.nodeValue:
@@ -667,22 +771,83 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				b.setCharacterDataMutating(n, charDataString(v))
 			}
 		}), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
-		// Node.prefix is always null (no namespace-prefixed parsing);
-		// namespaceURI is the XHTML namespace for elements of an HTML
-		// document and null for elements of an XML document and for
-		// every non-element node.
-		o.Set("prefix", jswani.Null())
-		o.DefineAccessorProperty("namespaceURI", vm.ToValue(func() jswani.Value {
-			if !isElementNode(n) {
-				return jswani.Null()
+		// prefix and namespaceURI come from the element's own namespace
+		// data; they are null for every non-element node (Issue #866).
+		o.DefineAccessorProperty("prefix", vm.ToValue(func() jswani.Value {
+			if isElementNode(n) && n.Prefix != "" {
+				return vm.ToValue(n.Prefix)
 			}
-			if top, _ := b.topOf(n); top != nil {
-				if owner, ok := b.docOwner[top]; ok && b.docXML[owner] {
-					return jswani.Null()
+			return jswani.Null()
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		o.DefineAccessorProperty("namespaceURI", vm.ToValue(func() jswani.Value {
+			if isElementNode(n) && n.NS != "" {
+				return vm.ToValue(n.NS)
+			}
+			return jswani.Null()
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		// attrNameFor converts a qualified name argument of the
+		// non-namespace attribute methods: ASCII-lowercased for
+		// elements of HTML documents only.
+		attrNameFor := func(name string) string {
+			if b.inXMLDoc(n) {
+				return name
+			}
+			return asciiLowerAttrName(name)
+		}
+		findAttrByNS := func(ns, local string) (string, bool) {
+			for k := range n.Attr {
+				if n.AttrNamespace(k) == ns && n.AttrLocalName(k) == local {
+					return k, true
 				}
 			}
-			return vm.ToValue("http://www.w3.org/1999/xhtml")
-		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			return "", false
+		}
+		// setAttrNode implements setAttributeNode / setAttributeNodeNS
+		// (and NamedNodeMap.setNamedItem[NS]): the Attr object takes
+		// the place of any attribute with the same name (or, byNS, the
+		// same namespace and local name); the replaced Attr is returned.
+		setAttrNode := func(attrVal jswani.Value, byNS bool) jswani.Value {
+			var st *attrState
+			ao, ok := attrVal.AsObject()
+			if ok {
+				st = b.attrStates[ao]
+			}
+			if st == nil {
+				panic(vm.NewTypeError("Failed to execute 'setAttributeNode' on 'Element': parameter 1 is not of type 'Attr'."))
+			}
+			if st.el != nil && st.el != n {
+				panic(b.domExc("InUseAttributeError", "Failed to execute 'setAttributeNode' on 'Element': The node provided is an attribute node that is already an attribute of another Element."))
+			}
+			if st.el == n {
+				return attrVal
+			}
+			key, found := st.name, false
+			if byNS {
+				local := st.name
+				if st.prefix != "" {
+					local = st.name[len(st.prefix)+1:]
+				}
+				key, found = findAttrByNS(st.ns, local)
+			} else {
+				_, found = n.Attr[st.name]
+			}
+			old := jswani.Null()
+			if found {
+				// Build the old Attr first: deleting the attribute
+				// detaches it (detachAttr), keeping its value.
+				old = b.makeAttr(n, key).Val()
+				b.deleteAttrMutating(n, key)
+			}
+			value := st.value
+			st.el = n
+			n.SetAttrNS(st.name, st.ns, st.prefix)
+			b.setAttrMutating(n, st.name, value)
+			if b.attrCache[n] == nil {
+				b.attrCache[n] = map[string]*jswani.Object{}
+			}
+			b.attrCache[n][st.name] = ao
+			return old
+		}
 		o.DefineAccessorProperty("id", vm.ToValue(func() string { return n.Attr["id"] }),
 			vm.ToValue(func(v string) { b.setAttrMutating(n, "id", v) }), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		o.DefineAccessorProperty("textContent", vm.ToValue(func() string { return textContent(n) }),
@@ -791,17 +956,86 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			})
 		}
 		o.Set("getAttribute", func(name string) jswani.Value {
-			if v, ok := n.Attr[asciiLowerAttrName(name)]; ok {
+			if v, ok := n.Attr[attrNameFor(name)]; ok {
 				return vm.ToValue(v)
 			}
 			return jswani.Null()
 		})
 		o.Set("hasAttribute", func(name string) bool {
-			_, ok := n.Attr[asciiLowerAttrName(name)]
+			_, ok := n.Attr[attrNameFor(name)]
 			return ok
 		})
 		if isElementNode(n) {
 			o.Set("hasAttributes", func() bool { return len(n.Attr) > 0 })
+			o.Set("getAttributeNS", func(call jswani.FunctionCall) jswani.Value {
+				if k, ok := findAttrByNS(nsArg(call.Argument(0)), call.Argument(1).String()); ok {
+					return vm.ToValue(n.Attr[k])
+				}
+				return jswani.Null()
+			})
+			o.Set("hasAttributeNS", func(call jswani.FunctionCall) jswani.Value {
+				_, ok := findAttrByNS(nsArg(call.Argument(0)), call.Argument(1).String())
+				return vm.ToValue(ok)
+			})
+			o.Set("setAttributeNS", func(call jswani.FunctionCall) jswani.Value {
+				if len(call.Arguments) < 3 {
+					panic(vm.NewTypeError("Failed to execute 'setAttributeNS' on 'Element': 3 arguments required, but only %d present.", len(call.Arguments)))
+				}
+				ns := nsArg(call.Argument(0))
+				qname := call.Argument(1).String()
+				prefix, local, errObj := b.validateAndExtract(ns, qname)
+				if errObj != nil {
+					panic(errObj)
+				}
+				if k, ok := findAttrByNS(ns, local); ok {
+					b.deleteAttrMutating(n, k)
+				}
+				n.SetAttrNS(qname, ns, prefix)
+				b.setAttrMutating(n, qname, call.Argument(2).String())
+				return jswani.Undefined()
+			})
+			o.Set("removeAttributeNS", func(call jswani.FunctionCall) jswani.Value {
+				if k, ok := findAttrByNS(nsArg(call.Argument(0)), call.Argument(1).String()); ok {
+					b.deleteAttrMutating(n, k)
+				}
+				return jswani.Undefined()
+			})
+			o.Set("getAttributeNode", func(name string) jswani.Value {
+				key := attrNameFor(name)
+				if _, ok := n.Attr[key]; ok {
+					return b.makeAttr(n, key).Val()
+				}
+				return jswani.Null()
+			})
+			o.Set("getAttributeNodeNS", func(call jswani.FunctionCall) jswani.Value {
+				if k, ok := findAttrByNS(nsArg(call.Argument(0)), call.Argument(1).String()); ok {
+					return b.makeAttr(n, k).Val()
+				}
+				return jswani.Null()
+			})
+			o.Set("setAttributeNode", func(call jswani.FunctionCall) jswani.Value {
+				return setAttrNode(call.Argument(0), false)
+			})
+			o.Set("setAttributeNodeNS", func(call jswani.FunctionCall) jswani.Value {
+				return setAttrNode(call.Argument(0), true)
+			})
+			o.Set("removeAttributeNode", func(call jswani.FunctionCall) jswani.Value {
+				var st *attrState
+				if ao, ok := call.Argument(0).AsObject(); ok {
+					st = b.attrStates[ao]
+				}
+				if st == nil {
+					panic(vm.NewTypeError("Failed to execute 'removeAttributeNode' on 'Element': parameter 1 is not of type 'Attr'."))
+				}
+				if st.el != n {
+					panic(b.domExc("NotFoundError", "Failed to execute 'removeAttributeNode' on 'Element': The node provided is not an attribute of this element."))
+				}
+				b.deleteAttrMutating(n, st.name)
+				return call.Argument(0)
+			})
+			o.Set("getElementsByTagNameNS", func(call jswani.FunctionCall) jswani.Value {
+				return wrapColl(all(n, byTagNS(nsArg(call.Argument(0)), call.Argument(1).String())), ifaces.htmlCollection)
+			})
 		}
 		o.Set("setAttribute", func(call jswani.FunctionCall) jswani.Value {
 			if len(call.Arguments) < 2 {
@@ -811,13 +1045,13 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			if !validAttrName(name) {
 				panic(invalidName(name))
 			}
-			b.setAttrMutating(n, asciiLowerAttrName(name), call.Argument(1).String())
+			b.setAttrMutating(n, attrNameFor(name), call.Argument(1).String())
 			return jswani.Undefined()
 		})
 		o.Set("removeAttribute", func(name string) {
 			// removeAttribute does not validate (the spec only
 			// lowercases and removes), so an odd name simply misses.
-			b.deleteAttrMutating(n, asciiLowerAttrName(name))
+			b.deleteAttrMutating(n, attrNameFor(name))
 		})
 		o.Set("toggleAttribute", func(call jswani.FunctionCall) jswani.Value {
 			if len(call.Arguments) == 0 {
@@ -827,7 +1061,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			if !validAttrName(rawName) {
 				panic(invalidName(rawName))
 			}
-			name := asciiLowerAttrName(rawName)
+			name := attrNameFor(rawName)
 			_, has := n.Attr[name]
 			want := !has
 			if f := call.Argument(1); !jswani.IsUndefined(f) {
@@ -849,13 +1083,59 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				values := make([]interface{}, 0, len(names))
 				byName := make(map[string]*jswani.Object, len(names))
 				for _, name := range names {
-					attr := vm.NewObject()
-					attr.Set("name", name)
-					attr.Set("value", n.Attr[name])
+					attr := b.makeAttr(n, name)
 					values = append(values, attr)
 					byName[name] = attr
 				}
 				arr := vm.NewArray(values...)
+				// The NamedNodeMap methods are non-enumerable so
+				// for-in over the array is unchanged.
+				mapMethod := func(name string, f func(call jswani.FunctionCall) jswani.Value) {
+					_ = arr.DefineDataProperty(name, vm.ToValue(f), jswani.FLAG_TRUE, jswani.FLAG_TRUE, jswani.FLAG_FALSE)
+				}
+				mapMethod("item", func(call jswani.FunctionCall) jswani.Value {
+					f := call.Argument(0).ToFloat()
+					if math.IsNaN(f) || f < 0 || f >= float64(len(values)) {
+						return jswani.Null()
+					}
+					return vm.ToValue(values[int(f)])
+				})
+				mapMethod("getNamedItem", func(call jswani.FunctionCall) jswani.Value {
+					if a, ok := byName[call.Argument(0).String()]; ok {
+						return a.Val()
+					}
+					return jswani.Null()
+				})
+				mapMethod("getNamedItemNS", func(call jswani.FunctionCall) jswani.Value {
+					if k, ok := findAttrByNS(nsArg(call.Argument(0)), call.Argument(1).String()); ok {
+						return b.makeAttr(n, k).Val()
+					}
+					return jswani.Null()
+				})
+				mapMethod("setNamedItem", func(call jswani.FunctionCall) jswani.Value {
+					return setAttrNode(call.Argument(0), false)
+				})
+				mapMethod("setNamedItemNS", func(call jswani.FunctionCall) jswani.Value {
+					return setAttrNode(call.Argument(0), true)
+				})
+				mapMethod("removeNamedItem", func(call jswani.FunctionCall) jswani.Value {
+					name := call.Argument(0).String()
+					if _, ok := n.Attr[name]; !ok {
+						panic(b.domExc("NotFoundError", "Failed to execute 'removeNamedItem' on 'NamedNodeMap': No item with name '"+name+"' was found."))
+					}
+					a := b.makeAttr(n, name)
+					b.deleteAttrMutating(n, name)
+					return a.Val()
+				})
+				mapMethod("removeNamedItemNS", func(call jswani.FunctionCall) jswani.Value {
+					k, ok := findAttrByNS(nsArg(call.Argument(0)), call.Argument(1).String())
+					if !ok {
+						panic(b.domExc("NotFoundError", "Failed to execute 'removeNamedItemNS' on 'NamedNodeMap': No item with the given namespace and local name was found."))
+					}
+					a := b.makeAttr(n, k)
+					b.deleteAttrMutating(n, k)
+					return a.Val()
+				})
 				// A NamedNodeMap also answers to named access
 				// (attributes["onsubmit"]); jQuery's event support
 				// probe reads it that way (Issue #404). The array's
@@ -863,7 +1143,9 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				// name that parses as an array index would corrupt
 				// the indexed view or the length.
 				for name, attr := range byName {
-					if name == "length" {
+					switch name {
+					case "length", "item", "getNamedItem", "getNamedItemNS", "setNamedItem",
+						"setNamedItemNS", "removeNamedItem", "removeNamedItemNS":
 						continue
 					}
 					if i, err := strconv.Atoi(name); err == nil && i >= 0 && strconv.Itoa(i) == name {
@@ -893,8 +1175,13 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			// backed by the style / class attributes.
 			o.Set("style", newStyleObject(vm, b, n))
 			if isElementNode(n) {
-				// Element.localName: the tag as stored (lower-case).
-				o.DefineAccessorProperty("localName", vm.ToValue(func() string { return n.Tag }),
+				// Element.localName: the tag without any prefix.
+				o.DefineAccessorProperty("localName", vm.ToValue(func() string {
+					if n.Prefix != "" {
+						return n.Tag[len(n.Prefix)+1:]
+					}
+					return n.Tag
+				}),
 					jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 			}
 			// classList is [PutForwards=value]: the getter always
@@ -963,7 +1250,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			o.DefineAccessorProperty("className", vm.ToValue(func() string { return n.Attr["class"] }),
 				vm.ToValue(func(v string) { setClassTokens(b, n, classTokensOf(v)) }), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 			o.Set("getElementsByTagName", func(tag string) jswani.Value {
-				return wrapColl(all(n, byTag(tag)), ifaces.htmlCollection)
+				return wrapColl(all(n, byTag(tag, !b.inXMLDoc(n))), ifaces.htmlCollection)
 			})
 			o.Set("getElementsByClassName", func(names string) jswani.Value {
 				return wrapColl(all(n, byClass(names)), ifaces.htmlCollection)
@@ -1199,6 +1486,24 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				vm.ToValue(func(v string) { b.setAttrMutating(n, "name", v) }), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		}
 		defineFormControlMembers(vm, o, doc, n, b)
+		// The namespace lookups are Node methods: every node kind
+		// answers them, resolving through its element ancestors
+		// (Issue #866).
+		o.Set("lookupNamespaceURI", func(call jswani.FunctionCall) jswani.Value {
+			if ns, ok := b.lookupNSURI(n, nsArg(call.Argument(0))); ok {
+				return vm.ToValue(ns)
+			}
+			return jswani.Null()
+		})
+		o.Set("lookupPrefix", func(call jswani.FunctionCall) jswani.Value {
+			if p, ok := b.lookupNSPrefix(n, nsArg(call.Argument(0))); ok {
+				return vm.ToValue(p)
+			}
+			return jswani.Null()
+		})
+		o.Set("isDefaultNamespace", func(call jswani.FunctionCall) jswani.Value {
+			return vm.ToValue(b.isDefaultNS(n, nsArg(call.Argument(0))))
+		})
 		o.Set("appendChild", func(child jswani.Value) jswani.Value {
 			insertChild(n, unwrap(child), nil)
 			return child
@@ -1561,7 +1866,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			return other != nil && isEqualNode(n, other)
 		})
 		// Scripts such as UAL reach window through node.ownerDocument.defaultView.
-		o.DefineAccessorProperty("ownerDocument", vm.ToValue(func() jswani.Value { return b.doc.Val() }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		o.DefineAccessorProperty("ownerDocument", vm.ToValue(func() jswani.Value { return b.ownerDocOf(n).Val() }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		if n.Tag != "" {
 			measure := func() Geometry {
 				if b.geometry == nil || !connectedTo(n, b.root) {
@@ -1715,7 +2020,8 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 	// and detached ones (document.implementation) share wrap, nodes and
 	// insertChild, so a node made in one can be adopted by the other; the
 	// queries below search only their own root. An element's
-	// ownerDocument is always the main document (a known approximation).
+	// ownerDocument follows its tree or the factory that created it
+	// (see ownerDocOf).
 	newTreeWalker := installTreeWalker(vm)
 	newNodeIterator := installNodeIterator(vm)
 	b.preRemove = func(n *dom.Node) {
@@ -1740,6 +2046,15 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		// `new Document()`); HTML documents always have one.
 		xmlDoc := doc.Body == nil
 		b.docXML[d] = xmlDoc
+		if xmlDoc {
+			d.SetPrototype(ifaces.xmlDocument)
+		}
+		// A detached document has no location and no URL of its own.
+		if detached {
+			d.Set("location", jswani.Null())
+			d.Set("URL", "about:blank")
+			d.Set("documentURI", "about:blank")
+		}
 		d.Set("characterSet", "UTF-8")
 		d.Set("inputEncoding", "UTF-8")
 		d.Set("compatMode", func() string {
@@ -2022,33 +2337,101 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		// array snapshot, as with querySelectorAll above. The document
 		// version also matches the root element itself.
 		d.Set("getElementsByTagName", func(tag string) jswani.Value {
-			m := byTag(tag)
+			m := byTag(tag, !xmlDoc)
 			found := all(root, m)
 			if m(root) {
 				found = append([]*dom.Node{root}, found...)
 			}
 			return wrapColl(found, ifaces.htmlCollection)
 		})
+		d.Set("getElementsByTagNameNS", func(call jswani.FunctionCall) jswani.Value {
+			m := byTagNS(nsArg(call.Argument(0)), call.Argument(1).String())
+			return wrapColl(docAll(m), ifaces.htmlCollection)
+		})
+		// lookupNamespaceURI / lookupPrefix / isDefaultNamespace on a
+		// document run against its root element; with no element they
+		// answer null / false.
+		docElem := func() *dom.Node {
+			for _, k := range dk.list {
+				if isElementNode(k) {
+					return k
+				}
+			}
+			return nil
+		}
+		d.Set("lookupNamespaceURI", func(call jswani.FunctionCall) jswani.Value {
+			if el := docElem(); el != nil {
+				if ns, ok := b.lookupNSURI(el, nsArg(call.Argument(0))); ok {
+					return vm.ToValue(ns)
+				}
+			}
+			return jswani.Null()
+		})
+		d.Set("lookupPrefix", func(call jswani.FunctionCall) jswani.Value {
+			if el := docElem(); el != nil {
+				if p, ok := b.lookupNSPrefix(el, nsArg(call.Argument(0))); ok {
+					return vm.ToValue(p)
+				}
+			}
+			return jswani.Null()
+		})
+		d.Set("isDefaultNamespace", func(call jswani.FunctionCall) jswani.Value {
+			el := docElem()
+			return vm.ToValue(el != nil && b.isDefaultNS(el, nsArg(call.Argument(0))))
+		})
 
-		d.Set("createElement", func(tag string) jswani.Value {
-			n := &dom.Node{Tag: strings.ToLower(tag), Attr: map[string]string{}}
+		d.Set("createElement", func(call jswani.FunctionCall) jswani.Value {
+			tag := call.Argument(0).String()
+			if !isValidElementName(tag) {
+				panic(b.domExc("InvalidCharacterError", "Failed to execute 'createElement' on 'Document': The string contains invalid characters: "+tag))
+			}
+			if !xmlDoc {
+				tag = asciiLowerAttrName(tag)
+			}
+			n := &dom.Node{Tag: tag, Attr: map[string]string{}}
+			if !xmlDoc {
+				n.NS = nsXHTML
+			}
+			b.createdDoc[n] = d
 			v := wrap(n)
 			if b.onCreate != nil {
 				b.onCreate(n)
 			}
 			return v
 		})
-		d.Set("createElementNS", func(namespace, name jswani.Value) jswani.Value {
-			tag := name.String()
-			if _, local, ok := strings.Cut(tag, ":"); ok {
-				tag = local
+		d.Set("createElementNS", func(call jswani.FunctionCall) jswani.Value {
+			ns := nsArg(call.Argument(0))
+			qname := call.Argument(1).String()
+			prefix, _, errObj := b.validateAndExtract(ns, qname)
+			if errObj != nil {
+				panic(errObj)
 			}
-			o := mustObject(wrap(&dom.Node{Tag: tag, Attr: map[string]string{}}))
-			if namespace.String() == "" {
-				namespace = jswani.Null()
+			n := &dom.Node{Tag: qname, Attr: map[string]string{}, NS: ns, Prefix: prefix}
+			b.createdDoc[n] = d
+			v := wrap(n)
+			if b.onCreate != nil {
+				b.onCreate(n)
 			}
-			o.DefineDataProperty("namespaceURI", namespace, jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
-			return o.Val()
+			return v
+		})
+		d.Set("createAttribute", func(call jswani.FunctionCall) jswani.Value {
+			name := call.Argument(0).String()
+			if !validAttrName(name) {
+				panic(b.domExc("InvalidCharacterError", "Failed to execute 'createAttribute' on 'Document': The string contains invalid characters: "+name))
+			}
+			if !xmlDoc {
+				name = asciiLowerAttrName(name)
+			}
+			return b.detachedAttr(name, "", "").Val()
+		})
+		d.Set("createAttributeNS", func(call jswani.FunctionCall) jswani.Value {
+			ns := nsArg(call.Argument(0))
+			qname := call.Argument(1).String()
+			prefix, _, errObj := b.validateAndExtract(ns, qname)
+			if errObj != nil {
+				panic(errObj)
+			}
+			return b.detachedAttr(qname, ns, prefix).Val()
 		})
 		d.Set("createTextNode", func(text string) jswani.Value {
 			return wrap(&dom.Node{Text: text})
@@ -2166,10 +2549,9 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			if proto, ok := nt.Get("prototype").AsObject(); ok && proto != ifaces.documentBase {
 				d.SetPrototype(proto)
 			} else {
-				// Plain `new Document()`: the object makeDocument
-				// built carries HTMLDocument.prototype; an XML
-				// document's prototype is Document.prototype.
-				d.SetPrototype(ifaces.documentBase)
+				// Plain `new Document()`: an XML document, so
+				// XMLDocument.prototype (makeDocument already set it).
+				d.SetPrototype(ifaces.xmlDocument)
 			}
 		}
 		return d.Val()
@@ -2178,7 +2560,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 	// new Image() makes a detached <img>. Nothing is ever loaded from it,
 	// so tracking pixels set up by analytics scripts stay inert.
 	vm.Set("Image", func(call jswani.ConstructorCall) *jswani.Object {
-		n := &dom.Node{Tag: "img", Attr: map[string]string{}}
+		n := &dom.Node{Tag: "img", NS: nsXHTML, Attr: map[string]string{}}
 		if len(call.Arguments) > 0 {
 			setAttr(n, "width", call.Argument(0).String())
 		}
@@ -2301,10 +2683,12 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		}
 		return jswani.Null()
 	})
-	ifaces.element.Set("matches", func(call jswani.FunctionCall) jswani.Value {
+	matchesSelector := func(call jswani.FunctionCall) jswani.Value {
 		n := queryNode(call.This, "matches")
 		return vm.ToValue(matches(call.Argument(0).String(), n)(n))
-	})
+	}
+	ifaces.element.Set("matches", matchesSelector)
+	ifaces.element.Set("webkitMatchesSelector", matchesSelector)
 	// The document's queries also match the root element itself.
 	docThis := func(call jswani.FunctionCall, method string) {
 		if o, ok := call.This.AsObject(); !ok || o != d {
@@ -2412,7 +2796,7 @@ func resyncDocument(doc *dom.Document, root *dom.Node) {
 	if b := findBody(root); b != nil {
 		doc.Body = b
 	} else {
-		b := &dom.Node{Tag: "body", Attr: map[string]string{}, Parent: root}
+		b := &dom.Node{Tag: "body", NS: nsXHTML, Attr: map[string]string{}, Parent: root}
 		root.Children = append(root.Children, b)
 		doc.Body = b
 	}
@@ -2510,7 +2894,13 @@ func (b *docBinding) copyContents(src, dst *dom.Node) {
 // children are cloned recursively when deep is true. The clone itself
 // has no parent; cloned children point at their cloned parent.
 func cloneNode(n *dom.Node, deep bool) *dom.Node {
-	c := &dom.Node{Tag: n.Tag, Text: n.Text, Line: n.Line}
+	c := &dom.Node{Tag: n.Tag, Text: n.Text, Line: n.Line, NS: n.NS, Prefix: n.Prefix}
+	if n.AttrNS != nil {
+		c.AttrNS = make(map[string]dom.AttrNSInfo, len(n.AttrNS))
+		for k, v := range n.AttrNS {
+			c.AttrNS[k] = v
+		}
+	}
 	if n.Attr != nil {
 		c.Attr = make(map[string]string, len(n.Attr))
 		for k, v := range n.Attr {

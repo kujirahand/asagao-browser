@@ -87,9 +87,9 @@ func TestDetachedDocumentImplementation(t *testing.T) {
 var d = document.implementation.createHTMLDocument('');
 console.log(d.implementation === document.implementation, d.implementation instanceof DOMImplementation);
 console.log(typeof d.implementation.createHTMLDocument);
-// Known approximation, pinned: an element's ownerDocument is always
-// the main document in this binding, even for detached documents.
-console.log(d.body.ownerDocument === document, d.createElement('div').ownerDocument === document);
+// Since Issue #866 an element's ownerDocument is its own
+// document, including for detached documents.
+console.log(d.body.ownerDocument === d, d.createElement('div').ownerDocument === d);
 `)
 	wantLines(t, got, "true true", "function", "true true")
 }
@@ -104,7 +104,7 @@ var x = impl.createDocument(null, 'root', null);
 console.log(x.documentElement.tagName, x.createElement('a').tagName, x.body);
 try { new DOMImplementation(); } catch (e) { console.log(e.name); }
 `)
-	wantLines(t, got, "true true", "html 10 pub sys", "ROOT A null", "TypeError")
+	wantLines(t, got, "true true", "html 10 pub sys", "root a null", "TypeError")
 }
 
 // The main document must keep using the Document.prototype query

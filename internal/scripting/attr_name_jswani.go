@@ -14,8 +14,22 @@ func asciiLowerAttrName(name string) string {
 	return string(b)
 }
 
+// asciiUpperName uppercases only ASCII a-z, as the DOM does for the
+// tagName of HTML-namespace elements in HTML documents.
+func asciiUpperName(name string) string {
+	b := []byte(name)
+	for i, c := range b {
+		if c >= 'a' && c <= 'z' {
+			b[i] = c - ('a' - 'A')
+		}
+	}
+	return string(b)
+}
+
 // validAttrName reports whether name is usable as an attribute name:
-// non-empty, with no whitespace, control characters or / > = " ' <.
+// non-empty, with no whitespace, control characters or / > = <.
+// Quotes are allowed: WPT's productions.js counts "'" and "\"" as
+// valid attribute names for setAttribute / createAttribute.
 func validAttrName(name string) bool {
 	if name == "" {
 		return false
@@ -26,7 +40,7 @@ func validAttrName(name string) bool {
 			return false
 		}
 		switch c {
-		case ' ', '/', '>', '=', '"', '\'', '<':
+		case ' ', '/', '>', '=', '<':
 			return false
 		}
 	}

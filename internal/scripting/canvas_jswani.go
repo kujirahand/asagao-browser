@@ -833,7 +833,7 @@ func (s *jswaniSession) installOffscreenCanvas() {
 		dim := func(v jswani.Value) string {
 			return strconv.FormatInt(max(0, min(v.ToInteger(), math.MaxInt32)), 10)
 		}
-		n := &dom.Node{Tag: "canvas", Attr: map[string]string{"width": dim(a), "height": dim(b)}}
+		n := &dom.Node{Tag: "canvas", NS: nsXHTML, Attr: map[string]string{"width": dim(a), "height": dim(b)}}
 		c := newCanvas2d(n)
 		s.setHandle(this, c)
 		for _, name := range []string{"width", "height"} {

@@ -61,6 +61,105 @@ type Node struct {
 	// ShadowHost is set on a shadow root node and points back to its
 	// host element.
 	ShadowHost *Node
+	// NS is the namespace URI of an element ("" means the null
+	// namespace). Set by the parser from the x/net/html namespace and
+	// by the scripting layer's createElement / createElementNS.
+	NS string
+	// Prefix is the element's namespace prefix ("" means null).
+	Prefix string
+	// AttrNS records, per qualified attribute name, the namespace
+	// info of attributes that have one (set via setAttributeNS or
+	// parsed from foreign content). Attributes absent from the map
+	// are in the null namespace with no prefix and a local name equal
+	// to their qualified name. Nil when no attribute has a namespace.
+	AttrNS map[string]AttrNSInfo
+}
+
+// AttrNSInfo is the namespace URI and prefix of one attribute.
+type AttrNSInfo struct {
+	NS     string
+	Prefix string
+}
+
+// AttrNamespace returns the namespace URI of the attribute with
+// the given qualified name ("" for the null namespace).
+func (n *Node) AttrNamespace(name string) string {
+	if n == nil {
+		return ""
+	}
+	return n.AttrNS[name].NS
+}
+
+// AttrPrefix returns the prefix of the attribute ("" for null).
+func (n *Node) AttrPrefix(name string) string {
+	if n == nil {
+		return ""
+	}
+	return n.AttrNS[name].Prefix
+}
+
+// AttrLocalName returns the local name of the attribute: the part
+// after the prefix, or the whole qualified name when it has none.
+func (n *Node) AttrLocalName(name string) string {
+	if p := n.AttrPrefix(name); p != "" {
+		return name[len(p)+1:]
+	}
+	return name
+}
+
+// SetAttrNS records namespace info for an attribute; an empty ns
+// and empty prefix clear the entry (the null-namespace default).
+func (n *Node) SetAttrNS(name, ns, prefix string) {
+	if ns == "" && prefix == "" {
+		delete(n.AttrNS, name)
+		return
+	}
+	if n.AttrNS == nil {
+		n.AttrNS = map[string]AttrNSInfo{}
+	}
+	n.AttrNS[name] = AttrNSInfo{NS: ns, Prefix: prefix}
+}
+
+// DeleteAttrNS drops any namespace info recorded for name.
+func (n *Node) DeleteAttrNS(name string) { delete(n.AttrNS, name) }
+
+// elementNSURI maps an x/net/html element namespace ("", "svg",
+// "math") to its namespace URI.
+func elementNSURI(ns string) string {
+	switch ns {
+	case "svg":
+		return "http://www.w3.org/2000/svg"
+	case "math":
+		return "http://www.w3.org/1998/Math/MathML"
+	}
+	return "http://www.w3.org/1999/xhtml"
+}
+
+// attrNSURI maps an x/net/html foreign-attribute namespace key
+// ("xlink", "xml", "xmlns") to its namespace URI.
+func attrNSURI(ns string) string {
+	switch ns {
+	case "xlink":
+		return "http://www.w3.org/1999/xlink"
+	case "xml":
+		return "http://www.w3.org/XML/1998/namespace"
+	case "xmlns":
+		return "http://www.w3.org/2000/xmlns/"
+	}
+	return ""
+}
+
+// setHTMLAttr stores one parsed attribute on n: for foreign
+// content x/net/html reports the namespace key separately and the
+// key is the local name, so the qualified name is rebuilt and the
+// namespace recorded.
+func setHTMLAttr(n *Node, a html.Attribute) {
+	key := strings.ToLower(a.Key)
+	if a.Namespace != "" {
+		key = a.Namespace + ":" + key
+		n.SetAttrNS(key, attrNSURI(a.Namespace), a.Namespace)
+	}
+	n.Attr[key] = a.Val
 }
 
 // IsText reports whether n is a text node.
@@ -324,9 +423,9 @@ func Parse(r io.Reader) (*Document, error) {
 					doc.Scripts = append(doc.Scripts, ref)
 					continue
 				}
-				n := &Node{Tag: c.Data, Attr: map[string]string{}, Parent: parent}
+				n := &Node{Tag: c.Data, Attr: map[string]string{}, Parent: parent, NS: elementNSURI(c.Namespace)}
 				for _, a := range c.Attr {
-					n.Attr[strings.ToLower(a.Key)] = a.Val
+					setHTMLAttr(n, a)
 				}
 				if c.Data == "meta" && c.Namespace == "" && strings.EqualFold(n.Attr["http-equiv"], "refresh") {
 					if refresh, ok := parseMetaRefresh(n.Attr["content"]); ok {
@@ -383,7 +482,7 @@ func Parse(r io.Reader) (*Document, error) {
 	walk(root, nil)
 	assignLines(elems, data)
 	if doc.Body == nil {
-		doc.Body = &Node{Tag: "body", Attr: map[string]string{}}
+		doc.Body = &Node{Tag: "body", Attr: map[string]string{}, NS: "http://www.w3.org/1999/xhtml"}
 	}
 	hoistPageBreakChildren(doc.Body)
 	return doc, nil
@@ -417,9 +516,9 @@ func ParseFragment(contextTag, s string) ([]*Node, []string, error) {
 		case html.TextNode:
 			return &Node{Text: h.Data, Parent: parent}
 		case html.ElementNode:
-			n := &Node{Tag: h.Data, Attr: map[string]string{}, Parent: parent}
+			n := &Node{Tag: h.Data, Attr: map[string]string{}, Parent: parent, NS: elementNSURI(h.Namespace)}
 			for _, a := range h.Attr {
-				n.Attr[strings.ToLower(a.Key)] = a.Val
+				setHTMLAttr(n, a)
 			}
 			for c := h.FirstChild; c != nil; c = c.NextSibling {
 				if cn := conv(c, n); cn != nil {

@@ -23,7 +23,7 @@ import (
 // observers cover only the removed node itself (its registration
 // carries subtree, so its descendants are covered through it) and
 // end at the next delivery rather than at the end of the
-// microtask checkpoint, attributeNamespace is always null, and
+// microtask checkpoint, and
 // setting an attribute to the value it already has queues no
 // record (the notified setters below compare first, which also
 // keeps internal writes through classList / style from queueing
@@ -42,6 +42,9 @@ type mutationEvent struct {
 	Prev     *dom.Node
 	Next     *dom.Node
 	AttrName string
+	// AttrNS is the namespace URI of the changed attribute ("" for
+	// the null namespace), reported as attributeNamespace.
+	AttrNS   string
 	OldValue string
 	HasOld   bool
 }
@@ -408,7 +411,11 @@ func (s *jswaniSession) mutationRecordArray(records []*mutationEvent) jswani.Val
 		} else {
 			_ = o.Set("attributeName", jswani.Null())
 		}
-		_ = o.Set("attributeNamespace", jswani.Null())
+		if rec.Type == "attributes" && rec.AttrNS != "" {
+			_ = o.Set("attributeNamespace", rec.AttrNS)
+		} else {
+			_ = o.Set("attributeNamespace", jswani.Null())
+		}
 		if rec.HasOld {
 			_ = o.Set("oldValue", rec.OldValue)
 		} else {
@@ -433,7 +440,9 @@ func (b *docBinding) setAttrMutating(n *dom.Node, name, value string) {
 	old, had := n.Attr[name]
 	setAttr(n, name, value)
 	if b != nil && b.onMutate != nil && (!had || old != value) {
-		b.onMutate(&mutationEvent{Type: "attributes", Target: n, AttrName: name, OldValue: old, HasOld: had})
+		// A record's attributeName is the attribute's local name;
+		// the namespace travels separately as attributeNamespace.
+		b.onMutate(&mutationEvent{Type: "attributes", Target: n, AttrName: n.AttrLocalName(name), AttrNS: n.AttrNamespace(name), OldValue: old, HasOld: had})
 	}
 }
 
@@ -444,9 +453,16 @@ func (b *docBinding) deleteAttrMutating(n *dom.Node, name string) {
 	if !had {
 		return
 	}
+	ns := n.AttrNamespace(name)
+	local := n.AttrLocalName(name)
 	delete(n.Attr, name)
+	n.DeleteAttrNS(name)
+	if b != nil {
+		// An Attr object for the removed attribute becomes detached.
+		b.detachAttr(n, name, old)
+	}
 	if b != nil && b.onMutate != nil {
-		b.onMutate(&mutationEvent{Type: "attributes", Target: n, AttrName: name, OldValue: old, HasOld: true})
+		b.onMutate(&mutationEvent{Type: "attributes", Target: n, AttrName: local, AttrNS: ns, OldValue: old, HasOld: true})
 	}
 }
 

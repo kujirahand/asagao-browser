@@ -58,7 +58,7 @@ func (s *jswaniSession) installDOMImplementation() {
 				if head == nil {
 					return
 				}
-				t = &dom.Node{Tag: "title", Attr: map[string]string{}}
+				t = &dom.Node{Tag: "title", NS: nsXHTML, Attr: map[string]string{}}
 				t.Parent = head
 				head.Children = append(head.Children, t)
 			}
@@ -72,22 +72,50 @@ func (s *jswaniSession) installDOMImplementation() {
 			"systemId": arg(call, 2),
 		}})
 	})
-	// createDocument is a simplification: asagao has no XML document
-	// model, so the result is a detached document whose documentElement is
-	// an element named qualifiedName (no head or body; createElement and
-	// the queries still work). Namespaces are not tracked and a doctype
-	// argument is ignored. With an empty name there is no documentElement.
+	// createDocument makes a detached XML document (no head or body).
+	// The documentElement is an element with the given namespace and
+	// qualified name, validated as createElementNS does; with an empty
+	// name there is no documentElement. A doctype argument becomes the
+	// document's doctype, unless another document already owns it.
+	// contentType follows the root element's namespace.
 	proto.Set("createDocument", func(call jswani.FunctionCall) jswani.Value {
-		name := arg(call, 1)
-		if _, local, ok := strings.Cut(name, ":"); ok {
-			name = local
+		if len(call.Arguments) < 2 {
+			panic(vm.NewTypeError("Failed to execute 'createDocument' on 'DOMImplementation': 2 arguments required, but only %d present.", len(call.Arguments)))
 		}
-		root := &dom.Node{Tag: strings.ToLower(name), Attr: map[string]string{}}
-		if name == "" {
-			root.Tag = "#document"
+		namespace := arg(call, 0)
+		qname := arg(call, 1)
+		var dt *dom.Node
+		if v := call.Argument(2); !v.IsZero() && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
+			dt = s.b.nodeOf(v)
 		}
-		d := s.b.newDocument(root, &dom.Document{})
-		d.Set("contentType", "application/xml")
+		if dt != nil {
+			_, owned := s.b.docOwner[dt]
+			_, created := s.b.createdDoc[dt]
+			if owned || created {
+				panic(s.b.domExc("WrongDocumentError", "Failed to execute 'createDocument' on 'DOMImplementation': the doctype already belongs to a document."))
+			}
+		}
+		root := &dom.Node{Tag: "#document", Attr: map[string]string{}}
+		if qname != "" {
+			prefix, _, errObj := s.b.validateAndExtract(namespace, qname)
+			if errObj != nil {
+				panic(errObj)
+			}
+			root = &dom.Node{Tag: qname, NS: namespace, Prefix: prefix, Attr: map[string]string{}}
+		}
+		ddoc := &dom.Document{}
+		if dt != nil {
+			ddoc.Doctype = dt
+		}
+		d := s.b.newDocument(root, ddoc)
+		switch root.NS {
+		case nsXHTML:
+			d.Set("contentType", "application/xhtml+xml")
+		case nsSVG:
+			d.Set("contentType", "image/svg+xml")
+		default:
+			d.Set("contentType", "application/xml")
+		}
 		return d.Val()
 	})
 
