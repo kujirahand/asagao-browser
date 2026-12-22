@@ -576,6 +576,172 @@ document.getElementById("c").addEventListener("mousedown", function() {});
 	}
 }
 
+// Issue #881 phase 2: the legacy Event attributes. cancelBubble
+// reflects the stop propagation flag (setting it to true sets the
+// flag, setting it to false is a no-op); returnValue is the inverse
+// of the canceled flag (setting it to false sets the flag, but only
+// when the event is cancelable).
+func TestEventLegacyCancelBubbleReturnValue(t *testing.T) {
+	ts := newTestSession(t, `<p>x</p>`)
+	ts.run([]Script{{Name: "t", Source: `
+var e = new Event("foo", {cancelable: true});
+console.log("init", e.cancelBubble, e.returnValue);
+e.stopPropagation();
+console.log("stop", e.cancelBubble);
+e.cancelBubble = false;
+console.log("setfalse", e.cancelBubble);
+var e2 = new Event("foo", {cancelable: true});
+e2.cancelBubble = true;
+console.log("settrue", e2.cancelBubble);
+var e3 = new Event("foo");
+e3.stopImmediatePropagation();
+console.log("imm", e3.cancelBubble);
+var e4 = new Event("foo", {cancelable: false});
+e4.returnValue = false;
+console.log("nocancelable", e4.returnValue, e4.defaultPrevented);
+var e5 = new Event("foo", {cancelable: true});
+e5.returnValue = false;
+console.log("canceled", e5.returnValue, e5.defaultPrevented);
+e5.returnValue = true;
+console.log("noop", e5.returnValue, e5.defaultPrevented);
+var e6 = new Event("foo", {cancelable: true});
+e6.preventDefault();
+console.log("pd", e6.returnValue);
+`}})
+	want := "log: init false true" +
+		"|log: stop true" +
+		"|log: setfalse true" +
+		"|log: settrue true" +
+		"|log: imm true" +
+		"|log: nocancelable true false" +
+		"|log: canceled false true" +
+		"|log: noop false true" +
+		"|log: pd false"
+	if got := ts.logs.String(); got != want {
+		t.Errorf("logs:\n got %s\nwant %s", got, want)
+	}
+}
+
+// Issue #881 phase 2: setting cancelBubble to true inside a listener
+// stops the event from reaching the remaining path nodes, in the
+// bubble phase and in the capture phase alike (WPT
+// Event-cancelBubble).
+func TestCancelBubbleDuringDispatch(t *testing.T) {
+	ts := newTestSession(t, `<div id="outer"><div id="middle"><div id="inner">x</div></div></div>`)
+	ts.run([]Script{{Name: "t", Source: `
+var outer = document.getElementById("outer"), middle = document.getElementById("middle"), inner = document.getElementById("inner");
+var seen = [];
+middle.addEventListener("bar", function(e) { e.cancelBubble = true; e.cancelBubble = false; seen.push("middle"); });
+outer.addEventListener("bar", function() { seen.push("outer"); });
+inner.dispatchEvent(new Event("bar", {bubbles: true}));
+console.log("bubble", seen.join(","));
+var seen2 = [];
+outer.addEventListener("qux", function(e) { e.cancelBubble = true; seen2.push("outer-cap"); }, true);
+middle.addEventListener("qux", function() { seen2.push("middle-cap"); }, true);
+inner.dispatchEvent(new Event("qux"));
+console.log("capture", seen2.join(","));
+`}})
+	want := "log: bubble middle|log: capture outer-cap"
+	if got := ts.logs.String(); got != want {
+		t.Errorf("logs:\n got %s\nwant %s", got, want)
+	}
+}
+
+// Issue #881 phase 2: a stop propagation flag set before dispatch
+// (via stopPropagation or cancelBubble) keeps every listener from
+// running, capture listeners on ancestors included, and the flag is
+// cleared when the dispatch ends (WPT
+// Event-dispatch-propagation-stopped / Event-dispatch-bubble-canceled).
+func TestPreDispatchStopFlagsBlockAllListeners(t *testing.T) {
+	ts := newTestSession(t, `<div id="outer"><button id="inner">x</button></div>`)
+	ts.run([]Script{{Name: "t", Source: `
+var inner = document.getElementById("inner"), outer = document.getElementById("outer");
+var seen = [];
+window.addEventListener("foo", function() { seen.push("win-cap"); }, true);
+document.addEventListener("foo", function() { seen.push("doc-cap"); }, true);
+outer.addEventListener("foo", function() { seen.push("outer-cap"); }, true);
+inner.addEventListener("foo", function() { seen.push("inner"); });
+outer.addEventListener("foo", function() { seen.push("outer-bub"); });
+var ev = new Event("foo", {bubbles: true, cancelable: true});
+ev.cancelBubble = true;
+inner.dispatchEvent(ev);
+console.log("preset-cancel", seen.join(","), ev.cancelBubble);
+var ev2 = new Event("foo", {bubbles: true, cancelable: true});
+ev2.stopPropagation();
+inner.dispatchEvent(ev2);
+console.log("preset-stop", seen.join(","));
+`}})
+	want := "log: preset-cancel  false|log: preset-stop "
+	if got := ts.logs.String(); got != want {
+		t.Errorf("logs:\n got %s\nwant %s", got, want)
+	}
+}
+
+// Issue #881 phase 2: returnValue set inside a listener cancels the
+// event, so dispatchEvent returns false and defaultPrevented reads
+// true; a dispatch that never reaches the listener returns true
+// (WPT EventTarget-dispatchEvent-returnvalue).
+func TestDispatchEventReturnValueLegacy(t *testing.T) {
+	ts := newTestSession(t, `<div id="parent"><span id="target">x</span></div>`)
+	ts.run([]Script{{Name: "t", Source: `
+var parent = document.getElementById("parent"), target = document.getElementById("target");
+var inside = [];
+target.addEventListener("foo", function(e) { e.returnValue = false; inside.push(e.defaultPrevented, e.returnValue); }, true);
+var evt = document.createEvent("Event");
+evt.initEvent("foo", true, true);
+console.log("parentret", parent.dispatchEvent(evt));
+console.log("targetret", target.dispatchEvent(evt));
+console.log("inside", inside.join(","));
+`}})
+	want := "log: parentret true|log: targetret false|log: inside true,false"
+	if got := ts.logs.String(); got != want {
+		t.Errorf("logs:\n got %s\nwant %s", got, want)
+	}
+}
+
+// Issue #881 phase 2: initEvent starts the event over (the canceled
+// flag and both stop flags are cleared, so returnValue reads true
+// and cancelBubble false again), requires its type argument, and a
+// cancelBubble set during one dispatch does not leak into the next
+// (WPT Event-initEvent / Event-dispatch-multiple-cancelBubble).
+func TestInitEventResetsLegacyState(t *testing.T) {
+	ts := newTestSession(t, `<div id="parent"><span id="target">x</span></div>`)
+	ts.run([]Script{{Name: "t", Source: `
+var e = document.createEvent("Event");
+e.initEvent("foo", true, true);
+e.returnValue = false;
+e.stopPropagation();
+console.log("before", e.returnValue, e.cancelBubble);
+e.initEvent("bar", false, false);
+console.log("after", e.type, e.bubbles, e.cancelable, e.returnValue, e.cancelBubble, e.defaultPrevented);
+try { e.initEvent(); console.log("nothrow"); } catch (err) { console.log("threw", err instanceof TypeError); }
+var parent = document.getElementById("parent"), target = document.getElementById("target");
+var seen = [];
+target.addEventListener("zap", function() { seen.push("target"); });
+parent.addEventListener("zap", function(ev) { seen.push("parent"); ev.cancelBubble = true; });
+document.addEventListener("zap", function() { seen.push("doc"); });
+var z = document.createEvent("Event");
+z.initEvent("zap", true, true);
+target.dispatchEvent(z);
+console.log("first", seen.join(","));
+seen = [];
+parent.dispatchEvent(z);
+console.log("second", seen.join(","));
+seen = [];
+document.dispatchEvent(z);
+console.log("third", seen.join(","));
+`}})
+	want := "log: before false true" +
+		"|log: after bar false false true false false" +
+		"|log: threw true" +
+		"|log: first target,parent" +
+		"|log: second parent" +
+		"|log: third doc"
+	if got := ts.logs.String(); got != want {
+		t.Errorf("logs:\n got %s\nwant %s", got, want)
+	}
+}
+
 // Event subclasses keep their prototype: an instance of a class
 // extending CustomEvent has the subclass's methods and passes
 // instanceof for both the subclass and CustomEvent.

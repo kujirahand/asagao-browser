@@ -174,12 +174,17 @@ var u = document.createEvent("UiEvEnT");
 var k = document.createEvent("KEYBOARDEVENT");
 console.log("kinds", m instanceof CustomEvent, u instanceof UIEvent, k instanceof KeyboardEvent);
 var mm = document.createEvent("MouseEvents");
-mm.initMouseEvent();
 var kk = document.createEvent("KeyboardEvents");
-kk.initKeyboardEvent();
-console.log("noargs", mm.type, mm.clientX, kk.type, kk.key, kk.keyCode);
+var threw = [];
+for (const init of [() => mm.initMouseEvent(), () => kk.initKeyboardEvent()]) {
+  try { init(); threw.push("no"); } catch (err) { threw.push(err instanceof TypeError ? "TypeError" : "other"); }
+}
+console.log("noargs", threw.join(","));
+mm.initMouseEvent("click");
+kk.initKeyboardEvent("keydown");
+console.log("defaults", mm.type, mm.clientX, kk.type, kk.key, kk.keyCode);
 `}})
-	want := "log: kinds true true true|log: noargs  0   0"
+	want := "log: kinds true true true|log: noargs TypeError,TypeError|log: defaults click 0 keydown  0"
 	if got := ts.logs.String(); got != want {
 		t.Errorf("logs:\n got %s\nwant %s", got, want)
 	}

@@ -111,8 +111,10 @@ func (s *jswaniSession) newUninitializedEvent(kind string, proto *jswani.Object)
 		})
 	}
 
-	// arg helpers: a missing argument is undefined, which the legacy
-	// init methods treat as the zero value rather than an error.
+	// arg helpers: a missing argument after the first is undefined,
+	// which the legacy init methods treat as the zero value rather
+	// than an error. The type argument itself is required (WebIDL);
+	// initBase throws a TypeError when it is missing.
 	str := func(v jswani.Value) string {
 		if v.IsZero() || jswani.IsUndefined(v) {
 			return ""
@@ -135,6 +137,11 @@ func (s *jswaniSession) newUninitializedEvent(kind string, proto *jswani.Object)
 	// reports false when the event is being dispatched, in which case
 	// the DOM spec makes the init method do nothing at all.
 	initBase := func(call jswani.FunctionCall) bool {
+		// WebIDL makes the type argument of every init*Event method
+		// required, so a call without it throws before anything else.
+		if len(call.Arguments) < 1 {
+			panic(vm.NewTypeError("Failed to execute 'initEvent' on 'Event': 1 argument required, but only 0 present."))
+		}
 		if st.dispatching {
 			return false
 		}
