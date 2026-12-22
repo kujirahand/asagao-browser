@@ -12,8 +12,8 @@ func TestParseCompoundID(t *testing.T) {
 		invalid bool
 	}{
 		{in: "#main", want: extCompound{id: "main"}},
-		{in: "div#main", want: extCompound{tag: "div", id: "main"}},
-		{in: "div.note#main", want: extCompound{tag: "div", classes: []string{"note"}, id: "main"}},
+		{in: "div#main", want: extCompound{tag: "div", tagOrig: "div", id: "main"}},
+		{in: "div.note#main", want: extCompound{tag: "div", tagOrig: "div", classes: []string{"note"}, id: "main"}},
 		{in: ".a#b", want: extCompound{classes: []string{"a"}, id: "b"}},
 		{in: "#b.a", want: extCompound{classes: []string{"a"}, id: "b"}},
 		{in: "*#x", want: extCompound{tag: "*", id: "x"}},

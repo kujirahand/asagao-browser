@@ -78,8 +78,10 @@ console.log(document.getElementById("main") === document.querySelector("#main"))
 }
 
 func TestDocumentBadSelectorThrows(t *testing.T) {
-	got := runJS(t, `document.querySelector("a:no-such-state")`)
-	if !strings.Contains(got, "error: t: ") || !strings.Contains(got, "unsupported selector") {
+	// An invalid selector throws a SyntaxError DOMException
+	// (Issue #866), not a bare engine error.
+	got := runJS(t, `try { document.querySelector("a:no-such-state"); console.log("no throw"); } catch (e) { console.log(e.name, e instanceof DOMException); }`)
+	if got != "log: SyntaxError true" {
 		t.Errorf("log = %q", got)
 	}
 }

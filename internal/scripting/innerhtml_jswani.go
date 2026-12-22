@@ -116,6 +116,7 @@ func setInnerHTML(b *docBinding, n *dom.Node, s string) {
 // setInnerHTMLIn is setInnerHTML with an explicit parsing context tag,
 // for a <template>'s contents fragment (parsed as in a template).
 func setInnerHTMLIn(b *docBinding, n *dom.Node, ctx, s string) {
+	defer b.syncChildList(n)
 	nodes, sheets, err := dom.ParseFragment(ctx, s)
 	if err != nil {
 		nodes, sheets = nil, nil

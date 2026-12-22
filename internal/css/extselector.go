@@ -18,6 +18,7 @@ import (
 // state. Pseudo-elements are kept separately from DOM matching.
 
 type attrSel struct {
+	ns   string // namespace qualifier: "", "*" (any) or "|" (none)
 	name string
 	op   string // "", "=", "~=", "|=", "^=", "$=", "*="
 	val  string
@@ -48,7 +49,16 @@ type relSel struct {
 }
 
 type extCompound struct {
-	tag     string
+	tag string
+	// tagOrig is the type selector as written (tag is lowercased);
+	// XML documents match case-sensitively against it.
+	tagOrig string
+	// tagNS is the namespace qualifier of the type selector:
+	// "", "*" (any namespace) or "|" (no namespace). A specific
+	// prefix (cp|name) does not parse at all: this engine has no
+	// namespace resolver, and the DOM spec makes such selectors
+	// invalid for querySelector (Issue #866).
+	tagNS   string
 	id      string
 	classes []string
 	attrs   []attrSel
@@ -119,7 +129,17 @@ func isSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\
 
 func parseExtSelector(s string) (extSelector, bool) {
 	var sel extSelector
-	s = strings.TrimSpace(s)
+	// Input preprocessing (CSS Syntax): a NUL in the input is
+	// replaced with U+FFFD before tokenization, so a bare NUL in
+	// an identifier matches an element whose id has U+FFFD there
+	// (Issue #866).
+	if strings.IndexByte(s, 0) >= 0 {
+		s = strings.ReplaceAll(s, "\x00", "�")
+	}
+	// Only ASCII whitespace is trimmed: a non-ASCII space (e.g.
+	// U+2003) is an identifier character in CSS, not a separator
+	// (Issue #866).
+	s = strings.Trim(s, " \t\n\r\f")
 	if s == "" {
 		return sel, false
 	}
@@ -162,7 +182,16 @@ func parseExtSelector(s string) (extSelector, bool) {
 				continue
 			}
 			if c == '\\' {
-				i = skipEscape(s, i)
+				if _, _, ok := readEscape(s, i); !ok && i+1 < len(s) {
+					// An invalid escape (a backslash before a
+					// newline) belongs to this compound — the
+					// compound parser rejects it there — so
+					// step over the newline instead of
+					// mistaking it for a combinator.
+					i++
+				} else {
+					i = skipEscape(s, i)
+				}
 			} else if c == '"' || c == '\'' {
 				quote = c
 			} else if c == '[' || c == '(' {
@@ -209,7 +238,10 @@ func isHexDigit(c byte) bool {
 // number of raw bytes consumed, including the backslash and, for a hex
 // escape, the one whitespace byte (or CRLF pair) that may terminate it. ok is
 // false for an invalid escape: a backslash at the end of the input or before
-// a newline.
+// a newline. (readIdent handles the end-of-input case itself: an escape
+// there is valid in an identifier and yields U+FFFD, while a string drops
+// it — see decodeStringEscapes.) An escaped NUL yields U+FFFD, as the
+// input preprocessing prescribes (Issue #866).
 func readEscape(s string, i int) (r rune, size int, ok bool) {
 	j := i + 1
 	if j >= len(s) {
@@ -247,6 +279,11 @@ func readEscape(s string, i int) (r rune, size int, ok bool) {
 		return 0, 0, false
 	}
 	r, n := utf8.DecodeRuneInString(s[j:])
+	if r == 0 {
+		// An escaped NUL becomes U+FFFD (the input stream
+		// replaces NUL with U+FFFD before tokenization).
+		return 0xFFFD, 1 + n, true
+	}
 	if r == utf8.RuneError && n <= 1 {
 		// Invalid UTF-8: keep the byte as it is.
 		return rune(s[j]), 2, true
@@ -277,6 +314,15 @@ func readIdent(s string, i int) (string, int) {
 		}
 		r, size, ok := readEscape(s, j)
 		if !ok {
+			if j == len(s)-1 {
+				// A backslash at the end of the input is a
+				// valid escape in an identifier and yields
+				// U+FFFD ("consume an escaped code point"),
+				// so "#eof\" selects the id "eof\uFFFD"
+				// (Issue #866).
+				b.WriteRune(0xFFFD)
+				j++
+			}
 			break
 		}
 		b.WriteRune(r)
@@ -327,13 +373,38 @@ func parseExtCompound(s string) (extCompound, bool) {
 		return c, false
 	}
 	i := 0
-	if s[0] == '*' {
+	if strings.HasPrefix(s, "*|") || s[0] == '|' {
+		// A namespace-qualified type selector: *|name matches any
+		// namespace, |name only the null namespace. A specific
+		// prefix (cp|name) is not handled here and fails to parse
+		// below, as the DOM spec requires (Issue #866).
+		if s[0] == '*' {
+			c.tagNS = "*"
+			i = 2
+		} else {
+			c.tagNS = "|"
+			i = 1
+		}
+		if i < len(s) && s[i] == '*' {
+			c.tag = "*"
+			i++
+		} else {
+			id, j := readIdent(s, i)
+			if id == "" {
+				return c, false
+			}
+			c.tag = strings.ToLower(id)
+			c.tagOrig = id
+			i = j
+		}
+	} else if s[0] == '*' {
 		c.tag = "*"
 		i = 1
 	} else if isIdentByte(s[0]) || s[0] == '\\' {
 		var id string
 		id, i = readIdent(s, 0)
 		c.tag = strings.ToLower(id)
+		c.tagOrig = id
 	}
 	for i < len(s) {
 		switch s[i] {
@@ -393,14 +464,22 @@ func parseExtCompound(s string) (extCompound, bool) {
 						p.not = append(p.not, as)
 					}
 				case "is", "where":
-					// Forgiving list: invalid branches are dropped.
+					// Forgiving list: invalid branches are
+					// dropped, and a list whose branches all
+					// dropped is still valid — it simply
+					// matches nothing (Issue #866). An empty
+					// argument list, or a branch carrying a
+					// pseudo-element, stays invalid.
+					if strings.TrimSpace(args) == "" {
+						return c, false
+					}
 					for _, part := range splitTop(args, ',') {
-						if sel, ok := parseExtSelector(part); ok && sel.pseudoElem == "" {
+						if sel, ok := parseExtSelector(part); ok {
+							if sel.pseudoElem != "" {
+								return c, false
+							}
 							p.sels = append(p.sels, sel)
 						}
-					}
-					if len(p.sels) == 0 {
-						return c, false
 					}
 				case "has":
 					// Forgiving list: invalid branches are dropped.
@@ -503,6 +582,17 @@ func matchClose(s string, i int, open, closeB byte) int {
 func parseAttrSel(s string) (attrSel, bool) {
 	var a attrSel
 	s = strings.TrimSpace(s)
+	// A namespace qualifier: *|name matches the local name in
+	// any namespace, |name only in the null namespace. A specific
+	// prefix (xml|lang) fails to parse, as the DOM spec requires
+	// for querySelector (Issue #866).
+	if strings.HasPrefix(s, "*|") {
+		a.ns = "*"
+		s = strings.TrimSpace(s[2:])
+	} else if strings.HasPrefix(s, "|") {
+		a.ns = "|"
+		s = strings.TrimSpace(s[1:])
+	}
 	name, i := readIdent(s, 0)
 	if name == "" {
 		return a, false
@@ -560,8 +650,30 @@ func parseAttrSel(s string) (attrSel, bool) {
 	return a, true
 }
 
-func (a attrSel) matches(n *dom.Node) bool {
+// lookup finds the attribute value the selector refers to. With
+// no qualifier (or |), the attribute must be in the null
+// namespace, which is exactly a plain storage key — a namespaced
+// attribute lives under an encoded key and never leaks into the
+// plain lookup. With *, any attribute whose local name matches
+// counts, whatever its namespace (Issue #866).
+func (a attrSel) lookup(n *dom.Node) (string, bool) {
+	if a.ns == "*" {
+		if v, ok := n.Attr[a.name]; ok {
+			return v, true
+		}
+		for _, e := range n.AttrEntries() {
+			if e.Local == a.name {
+				return e.Value, true
+			}
+		}
+		return "", false
+	}
 	v, has := n.Attr[a.name]
+	return v, has
+}
+
+func (a attrSel) matches(n *dom.Node) bool {
+	v, has := a.lookup(n)
 	if !has {
 		return false
 	}
@@ -1187,18 +1299,38 @@ func classesMatchScan(have string, wants []string) bool {
 // a namespace component matches on the local name, so in an XML
 // document "entries" finds <ns2:entries>. Only elements with a
 // prefix take this path; HTML-parsed elements never have one.
-func localNameMatches(tag string, n *dom.Node) bool {
-	if n.Prefix == "" {
+// tagMatches reports whether the compound's type selector
+// matches n (Issue #866). The comparison is against the
+// element's local name, so an unprefixed selector matches a
+// prefixed element (cp:coreProperties) as the DOM spec requires
+// for querySelector. Elements in the HTML-document namespaces
+// (XHTML, SVG, MathML) compare ASCII case-insensitively;
+// elements in any other namespace (XML documents) compare
+// case-sensitively against the selector as written. The *|
+// qualifier matches any namespace, | only the null namespace.
+func (c extCompound) tagMatches(n *dom.Node) bool {
+	if c.tag == "*" {
+		return c.tagNS != "|" || n.NS == ""
+	}
+	if c.tagNS == "|" && n.NS != "" {
 		return false
 	}
-	return tag == n.Tag[len(n.Prefix)+1:]
+	local := n.Tag
+	if n.Prefix != "" {
+		local = n.Tag[len(n.Prefix)+1:]
+	}
+	switch n.NS {
+	case "http://www.w3.org/1999/xhtml", "http://www.w3.org/2000/svg", "http://www.w3.org/1998/Math/MathML":
+		return c.tag == strings.ToLower(local) || c.tag == strings.ToLower(n.Tag)
+	}
+	return c.tagOrig == local || c.tagOrig == n.Tag
 }
 
 func (c extCompound) matches(n, scope *dom.Node, def definedFn) bool {
 	if notElem(n) || c.pseudoElem != "" {
 		return false
 	}
-	if c.tag != "" && c.tag != "*" && c.tag != n.Tag && !localNameMatches(c.tag, n) {
+	if c.tag != "" && !c.tagMatches(n) {
 		return false
 	}
 	if c.id != "" && c.id != n.Attr["id"] {

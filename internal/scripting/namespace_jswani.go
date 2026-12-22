@@ -6,7 +6,6 @@ import (
 	"math"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/kujirahand/jswani-go/jswani"
 
@@ -35,65 +34,139 @@ func nsArg(v jswani.Value) string {
 	return v.String()
 }
 
-// isXMLName approximates the XML Name production: a letter, '_' or
-// ':' first, then letters, digits, '-', '.', U+00B7 and combining
-// marks. The empty string is not a name.
-func isXMLName(s string) bool {
+// The name productions of the current DOM Standard ("Name
+// validation", Issue #866 stage 6). These replaced the XML Name /
+// QName productions the standard used to reference: the checks are
+// now character based, so names like "f}oo" or "f:o:o" are valid
+// element names while "foo>" and "1foo" are not.
+//
+// isASCIIWhitespace reports whether r is one of the Infra ASCII
+// whitespace code points (tab, LF, FF, CR, space — not VT).
+func isASCIIWhitespace(r rune) bool {
+	return r == '\t' || r == '\n' || r == '\f' || r == '\r' || r == ' '
+}
+
+// validNamespacePrefix: at least one code point, and no ASCII
+// whitespace, NUL, "/" or ">".
+func validNamespacePrefix(s string) bool {
 	if s == "" {
 		return false
 	}
-	for i, r := range s {
-		if i == 0 {
-			if !unicode.IsLetter(r) && r != '_' && r != ':' {
-				return false
-			}
-			continue
-		}
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '.' && r != 0xB7 &&
-			r != '_' && r != ':' && !unicode.Is(unicode.Mn, r) && !unicode.Is(unicode.Mc, r) {
+	for _, r := range s {
+		if isASCIIWhitespace(r) || r == 0 || r == '/' || r == '>' {
 			return false
 		}
 	}
 	return true
 }
 
-// splitQName splits a qualified name into prefix and local part: at
-// most one colon, with a non-empty name on each side of it.
-func splitQName(s string) (prefix, local string, ok bool) {
-	i := strings.IndexByte(s, ':')
-	if i < 0 {
-		return "", s, isXMLName(s)
+// validAttributeLocalName: at least one code point, and no ASCII
+// whitespace, NUL, "/", "=" or ">".
+func validAttributeLocalName(s string) bool {
+	if s == "" {
+		return false
 	}
-	prefix, local = s[:i], s[i+1:]
-	if strings.Contains(local, ":") || prefix == "" || local == "" {
-		return "", "", false
+	for _, r := range s {
+		if isASCIIWhitespace(r) || r == 0 || r == '/' || r == '=' || r == '>' {
+			return false
+		}
 	}
-	if !isXMLName(prefix) || !isXMLName(local) {
-		return "", "", false
-	}
-	return prefix, local, true
+	return true
 }
 
-// validateAndExtract is the DOM "validate and extract" algorithm: it
-// checks ns against qname and returns the prefix and local name, or
-// an InvalidCharacterError / NamespaceError object to throw.
-func (b *docBinding) validateAndExtract(ns, qname string) (prefix, local string, err *jswani.Object) {
-	prefix, local, ok := splitQName(qname)
-	if !ok {
-		return "", "", mustObject(b.domExc("InvalidCharacterError", "'"+qname+"' is not a valid qualified name"))
+// validElementLocalName is the DOM "valid element local name"
+// production, used by createElement, createElementNS and
+// createDocument: a name starting with an ASCII alpha may contain
+// anything except ASCII whitespace, NUL, "/" and ">"; any other
+// name must start with ":", "_" or a non-ASCII code point and
+// continue with ASCII alphanumerics, "-", ".", ":", "_" or
+// non-ASCII code points only.
+func validElementLocalName(s string) bool {
+	rs := []rune(s)
+	if len(rs) == 0 {
+		return false
+	}
+	first := rs[0]
+	if (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') {
+		for _, r := range rs {
+			if isASCIIWhitespace(r) || r == 0 || r == '/' || r == '>' {
+				return false
+			}
+		}
+		return true
+	}
+	if first != ':' && first != '_' && first < 0x80 {
+		return false
+	}
+	for _, r := range rs[1:] {
+		switch {
+		case r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9':
+		case r == '-' || r == '.' || r == ':' || r == '_':
+		case r >= 0x80:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// validDoctypeName is the DOM "valid doctype name" production used
+// by createDocumentType: no ASCII whitespace, NUL or ">". The empty
+// string is a valid doctype name.
+func validDoctypeName(s string) bool {
+	for _, r := range s {
+		if isASCIIWhitespace(r) || r == 0 || r == '>' {
+			return false
+		}
+	}
+	return true
+}
+
+// nameContext selects the local-name production validateAndExtract
+// applies: elements or attributes.
+type nameContext int
+
+const (
+	nameContextElement nameContext = iota
+	nameContextAttribute
+)
+
+// validateAndExtract is the DOM "validate and extract" algorithm:
+// it splits qname at its first colon, validates the prefix and the
+// local name (with the production for ctx), then checks the prefix
+// against ns. It returns the prefix and local name, or an
+// InvalidCharacterError / NamespaceError object to throw.
+func (b *docBinding) validateAndExtract(ns, qname string, ctx nameContext) (prefix, local string, err *jswani.Object) {
+	invalid := func() *jswani.Object {
+		return mustObject(b.domExc("InvalidCharacterError", "'"+qname+"' is not a valid qualified name"))
+	}
+	local = qname
+	hasPrefix := false
+	if i := strings.IndexByte(qname, ':'); i >= 0 {
+		prefix, local = qname[:i], qname[i+1:]
+		hasPrefix = true
+		if !validNamespacePrefix(prefix) {
+			return "", "", invalid()
+		}
+	}
+	if ctx == nameContextAttribute && !validAttributeLocalName(local) {
+		return "", "", invalid()
+	}
+	if ctx == nameContextElement && !validElementLocalName(local) {
+		return "", "", invalid()
 	}
 	nsErr := func(msg string) *jswani.Object {
 		return mustObject(b.domExc("NamespaceError", msg))
 	}
 	switch {
+	case hasPrefix && ns == "":
+		return "", "", nsErr("The prefix '" + prefix + "' requires a namespace")
 	case prefix == "xml" && ns != nsXML:
 		return "", "", nsErr("The prefix 'xml' must be bound to the XML namespace")
 	case (qname == "xmlns" || prefix == "xmlns") && ns != nsXMLNS:
 		return "", "", nsErr("'" + qname + "' must be in the XMLNS namespace")
 	case ns == nsXMLNS && qname != "xmlns" && prefix != "xmlns":
 		return "", "", nsErr("The XMLNS namespace requires the 'xmlns' name or prefix")
-	case prefix != "" && ns == "":
-		return "", "", nsErr("The prefix '" + prefix + "' requires a namespace")
 	}
 	return prefix, local, nil
 }
@@ -166,6 +239,23 @@ func (b *docBinding) attrObject(vm *jswani.Runtime, st *attrState) *jswani.Objec
 			return st.doc.Val()
 		}
 		return b.doc.Val()
+	})
+	// Node.baseURI: an attribute node's base URI is its document's
+	// (the owner element's document when attached), matching the
+	// other node kinds (Issue #866).
+	getter("baseURI", func() jswani.Value {
+		d := b.doc
+		if st.el != nil {
+			d = b.ownerDocOf(st.el)
+		} else if st.doc != nil {
+			d = st.doc
+		}
+		if d != nil {
+			if v := d.Get("baseURI"); !v.IsZero() && !jswani.IsUndefined(v) && v.String() != "" {
+				return v
+			}
+		}
+		return vm.ToValue("about:blank")
 	})
 	// An attribute node is never in a tree: no parent, children or
 	// siblings.
@@ -695,23 +785,11 @@ func (b *docBinding) isDefaultNS(n *dom.Node, ns string) bool {
 	return ns == ""
 }
 
-// isValidElementName is the loose name check document.createElement
-// applies (the DOM "valid element name"): the first character must
-// be a letter, '_', ':' or non-ASCII, and the rest must not contain
-// ASCII whitespace or '>'. It deliberately accepts names the XML
+// isValidElementName is the name check document.createElement
+// applies: the DOM "valid element local name" production (see
+// validElementLocalName). It deliberately accepts names the XML
 // Name production rejects, such as "f<oo" or "f:o:o", which
 // createElement must not throw for.
 func isValidElementName(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i, r := range s {
-		if r == '>' || r == ' ' || r == '\t' || r == '\n' || r == '\f' || r == '\r' {
-			return false
-		}
-		if i == 0 && !unicode.IsLetter(r) && r != '_' && r != ':' && r < 0x80 {
-			return false
-		}
-	}
-	return true
+	return validElementLocalName(s)
 }
