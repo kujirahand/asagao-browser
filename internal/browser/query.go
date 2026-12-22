@@ -287,8 +287,8 @@ func buildQueryMatch(i int, n *dom.Node, boxes map[*dom.Node]*QueryBox) QueryMat
 		truncated = true
 	}
 	attrs := make(map[string]string, len(n.Attr))
-	for k, v := range n.Attr {
-		attrs[k] = v
+	for _, e := range n.AttrEntries() {
+		attrs[e.Name] = e.Value
 	}
 	return QueryMatch{
 		Index:         i,

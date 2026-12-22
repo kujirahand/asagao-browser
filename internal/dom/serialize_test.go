@@ -11,7 +11,7 @@ func TestSerializeElementsAttributesText(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := Serialize(doc.Body)
-	want := `<body><div class="x&amp;y" id="a"><p>1 &lt; 2 &amp; 3</p><span title="say &quot;hi&quot;">t</span></div></body>`
+	want := `<body><div id="a" class="x&amp;y"><p>1 &lt; 2 &amp; 3</p><span title="say &quot;hi&quot;">t</span></div></body>`
 	if got != want {
 		t.Errorf("Serialize =\n%s\nwant\n%s", got, want)
 	}
@@ -28,7 +28,7 @@ func TestSerializeVoidElements(t *testing.T) {
 			t.Errorf("void element has an end tag %s: %s", bad, got)
 		}
 	}
-	for _, want := range []string{`<br>`, `<img alt="i" src="x.png">`, `<hr>`, `<input name="q" type="text">`} {
+	for _, want := range []string{`<br>`, `<img src="x.png" alt="i">`, `<hr>`, `<input type="text" name="q">`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %s in %s", want, got)
 		}
@@ -46,7 +46,7 @@ func TestSerializeDeterministicAndNested(t *testing.T) {
 			t.Fatalf("output changed between calls:\n%s\n%s", first, again)
 		}
 	}
-	want := `<body><ul><li data-a="1" data-b="2">one<ul><li>two</li></ul></li></ul></body>`
+	want := `<body><ul><li data-b="2" data-a="1">one<ul><li>two</li></ul></li></ul></body>`
 	if first != want {
 		t.Errorf("Serialize =\n%s\nwant\n%s", first, want)
 	}

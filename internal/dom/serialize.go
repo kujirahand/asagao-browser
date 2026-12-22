@@ -1,7 +1,6 @@
 package dom
 
 import (
-	"slices"
 	"strings"
 )
 
@@ -36,9 +35,9 @@ func RootOf(n *Node) *Node {
 }
 
 // Serialize returns n and its descendants as an HTML string. Attributes are
-// written in name order so the output is deterministic. Text and attribute
-// values are escaped, void elements get no end tag, and the text of script
-// and style elements is written as is.
+// written in attribute list order (insertion order), as browsers serialize
+// them. Text and attribute values are escaped, void elements get no end
+// tag, and the text of script and style elements is written as is.
 func Serialize(n *Node) string {
 	if n == nil {
 		return ""
@@ -76,19 +75,14 @@ func serialize(n *Node, sb *strings.Builder) {
 	}
 	sb.WriteByte('<')
 	sb.WriteString(n.Tag)
-	names := make([]string, 0, len(n.Attr))
-	for name := range n.Attr {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	for _, name := range names {
-		if name == CanvasBitmapAttr {
+	for _, e := range n.AttrEntries() {
+		if e.Key == CanvasBitmapAttr {
 			continue
 		}
 		sb.WriteByte(' ')
-		sb.WriteString(name)
+		sb.WriteString(e.Name)
 		sb.WriteString("=\"")
-		sb.WriteString(attrEscaper.Replace(n.Attr[name]))
+		sb.WriteString(attrEscaper.Replace(e.Value))
 		sb.WriteByte('"')
 	}
 	sb.WriteByte('>')

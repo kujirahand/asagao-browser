@@ -801,16 +801,12 @@ func (st *domState) buildDepth(n *dom.Node, parentID, depth int) map[string]any 
 		out["nodeName"] = strings.ToUpper(n.Tag)
 		out["localName"] = n.Tag
 		out["nodeValue"] = ""
-		names := make([]string, 0, len(n.Attr))
-		for name := range n.Attr {
-			if name != dom.CanvasBitmapAttr {
-				names = append(names, name)
+		attrs := make([]string, 0, 2*len(n.Attr))
+		for _, e := range n.AttrEntries() {
+			if e.Key == dom.CanvasBitmapAttr {
+				continue
 			}
-		}
-		slices.Sort(names)
-		attrs := make([]string, 0, 2*len(names))
-		for _, name := range names {
-			attrs = append(attrs, name, n.Attr[name])
+			attrs = append(attrs, e.Name, e.Value)
 		}
 		out["attributes"] = attrs
 		out["childNodeCount"] = len(n.Children)

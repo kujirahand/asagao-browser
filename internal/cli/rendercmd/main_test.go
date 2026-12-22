@@ -305,7 +305,7 @@ func TestRunDOMFormat(t *testing.T) {
 		t.Fatalf("run: %v\n%s", err, errb.String())
 	}
 	got := out.String()
-	for _, want := range []string{"<!DOCTYPE html>", "<html>", `<h1 class="t">Title</h1>`, "<p>Plain text</p>", `<img alt="x" src="x.png">`} {
+	for _, want := range []string{"<!DOCTYPE html>", "<html>", `<h1 class="t">Title</h1>`, "<p>Plain text</p>", `<img src="x.png" alt="x">`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("DOM output lacks %q\n%s", want, got)
 		}

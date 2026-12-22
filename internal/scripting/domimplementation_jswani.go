@@ -34,8 +34,13 @@ func (s *jswaniSession) installDOMImplementation() {
 	})
 	proto.Set("createHTMLDocument", func(call jswani.FunctionCall) jswani.Value {
 		title := arg(call, 0)
-		src := "<!DOCTYPE html><html><head><title>" + html.EscapeString(title) +
-			"</title></head><body></body></html>"
+		// The title element exists only when a title argument
+		// was given; an omitted argument leaves the head empty.
+		src := "<!DOCTYPE html><html><head>"
+		if len(call.Arguments) > 0 && !jswani.IsUndefined(call.Argument(0)) {
+			src += "<title>" + html.EscapeString(title) + "</title>"
+		}
+		src += "</head><body></body></html>"
 		ddoc, err := dom.Parse(strings.NewReader(src))
 		if err != nil || ddoc.Body == nil {
 			panic(vm.NewTypeError("createHTMLDocument: cannot create document"))

@@ -439,6 +439,11 @@ func (s *jswaniSession) mutationRecordArray(records []*mutationEvent) jswani.Val
 func (b *docBinding) setAttrMutating(n *dom.Node, name, value string) {
 	old, had := n.Attr[name]
 	setAttr(n, name, value)
+	if b != nil && !had {
+		// The attribute set changed: a live NamedNodeMap of n
+		// gains an entry.
+		b.syncNamedMap(n)
+	}
 	if b != nil && b.onMutate != nil && (!had || old != value) {
 		// A record's attributeName is the attribute's local name;
 		// the namespace travels separately as attributeNamespace.
@@ -455,11 +460,11 @@ func (b *docBinding) deleteAttrMutating(n *dom.Node, name string) {
 	}
 	ns := n.AttrNamespace(name)
 	local := n.AttrLocalName(name)
-	delete(n.Attr, name)
-	n.DeleteAttrNS(name)
+	n.DeleteAttrEntry(name)
 	if b != nil {
 		// An Attr object for the removed attribute becomes detached.
 		b.detachAttr(n, name, old)
+		b.syncNamedMap(n)
 	}
 	if b != nil && b.onMutate != nil {
 		b.onMutate(&mutationEvent{Type: "attributes", Target: n, AttrName: local, AttrNS: ns, OldValue: old, HasOld: true})

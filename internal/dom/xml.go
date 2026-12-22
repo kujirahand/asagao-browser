@@ -810,10 +810,11 @@ func (p *xmlParser) parseElement(parent *Node, scope map[string]string) (*Node, 
 			return nil, p.errf("duplicate attribute %q after namespace resolution", a.name)
 		}
 		attrKeys[key] = true
-		n.Attr[a.name] = a.value
-		if ns != "" {
-			n.SetAttrNS(a.name, ns, prefix)
+		skey := AttrKeyFor(ns, prefix, local)
+		if ns != "" || prefix != "" {
+			n.SetAttrNS(skey, ns, prefix)
 		}
+		n.SetAttrEntry(skey, a.value)
 	}
 	if empty {
 		return n, nil
