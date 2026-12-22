@@ -238,6 +238,7 @@ func (x *xhrState) attach(o *jswani.Object) {
 		return jswani.Undefined()
 	})
 
+	o.Set("dispatchEvent", x.dispatchEvent)
 	o.Set("open", x.open)
 	o.Set("setRequestHeader", x.setRequestHeader)
 	o.Set("getResponseHeader", x.getResponseHeader)
@@ -530,10 +531,21 @@ func (x *xhrState) fireEvent(typ string, loaded, total int64) {
 	ev.Set("total", total)
 	ev.Set("lengthComputable", total > 0)
 
+	defer x.session.pushCurrentEvent(ev.Val())()
+	x.deliver(typ, ev.Val(), nil)
+}
+
+// deliver runs the on<typ> handler and then the listeners of typ
+// with ev. st is the state of a script-created event (dispatchEvent),
+// whose stopImmediatePropagation ends the delivery; nil for the
+// plain progress events of fireEvent. It reports whether anything ran.
+func (x *xhrState) deliver(typ string, ev jswani.Value, st *eventState) (ran bool) {
+	stopped := func() bool { return st != nil && st.stopImm }
 	if v, ok := x.onProps[typ]; ok && !v.IsZero() {
 		if fn, ok := jswani.AssertFunction(v); ok {
-			if x.session.call("XMLHttpRequest.on"+typ, fn, x.obj.Val(), ev.Val()) {
-				return
+			ran = true
+			if x.session.call("XMLHttpRequest.on"+typ, fn, x.obj.Val(), ev) || stopped() {
+				return ran
 			}
 		}
 	}
@@ -542,10 +554,48 @@ func (x *xhrState) fireEvent(typ string, loaded, total int64) {
 		if l.typ != typ {
 			continue
 		}
-		if x.session.call("XMLHttpRequest "+typ+" listener", l.fn, x.obj.Val(), ev.Val()) {
-			return
+		ran = true
+		if x.session.call("XMLHttpRequest "+typ+" listener", l.fn, x.obj.Val(), ev) || stopped() {
+			return ran
 		}
 	}
+	return ran
+}
+
+// dispatchEvent is XMLHttpRequest's EventTarget.dispatchEvent: it
+// delivers a script-created event at the request, with window.event
+// set to it while the handlers run (Issue #881).
+func (x *xhrState) dispatchEvent(call jswani.FunctionCall) jswani.Value {
+	s := x.session
+	vm := s.vm
+	evObj, ok := call.Argument(0).AsObject()
+	if !ok || evObj == nil {
+		panic(vm.NewTypeError("dispatchEvent: argument is not an Event"))
+	}
+	st := eventStateOf(evObj)
+	if st == nil {
+		panic(vm.NewTypeError("dispatchEvent: argument is not an Event"))
+	}
+	s.checkEventDispatchable(st)
+	st.target = x.obj.Val()
+	st.current = x.obj.Val()
+	st.phase = 2 // AT_TARGET
+	st.dispatching = true
+	ran := false
+	defer func() {
+		st.dispatching = false
+		st.stop, st.stopImm = false, false
+		st.current = jswani.Null()
+		st.phase = 0
+		if ran {
+			s.jobDirty = true
+		}
+	}()
+	defer s.pushCurrentEvent(evObj.Val())()
+	if !st.stop {
+		ran = x.deliver(st.typ, evObj.Val(), st)
+	}
+	return vm.ToValue(!st.prevented)
 }
 
 func executeXHR(ctx context.Context, client *http.Client, method, targetURL string, hdrs http.Header, body []byte, user, pass string, hasAuth bool) xhrResult {

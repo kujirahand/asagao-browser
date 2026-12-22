@@ -130,7 +130,15 @@ type jswaniSession struct {
 	// before the first change whose toggle event has not been delivered
 	// yet (queueToggle).
 	togglePending map[*dom.Node]bool
-	curURL        *url.URL
+	// curEvent is the event currently being dispatched, exposed as
+	// window.event (zero between dispatches); eventReplaced and
+	// eventReplacedVal hold the value a script assigned to
+	// window.event, which then shadows curEvent for good, as the
+	// [Replaceable] attribute does in browsers (Issue #881).
+	curEvent         jswani.Value
+	eventReplaced    bool
+	eventReplacedVal jswani.Value
+	curURL           *url.URL
 	// referrer is the URL of the document that navigated to this one,
 	// exposed as document.referrer; "" for a direct load (Issue #372).
 	referrer string
@@ -501,6 +509,7 @@ func (s *jswaniSession) install() {
 	s.addEventMethods(vm.GlobalObject(), s.winNode)
 	s.addDispatchMethods(vm.GlobalObject(), s.winNode)
 	s.installWindowHandlers()
+	s.installWindowEvent()
 	s.installActiveElement()
 	s.b.scriptHook = s.onScriptInserted
 	s.b.linkHook = s.onLinkInserted
@@ -847,8 +856,23 @@ func (s *jswaniSession) addEventHandlers(o *jswani.Object, n *dom.Node) {
 // script assigning window.onload silently never ran, which also
 // stalled pages (and WPT tests) that do their work in a load
 // handler assigned as a property rather than a listener.
+//
+// window.onerror (Issue #881) works the same way, listening for
+// error events. Its handler takes the special OnErrorEventHandler
+// form for an ErrorEvent: it is called with (message, filename,
+// lineno, colno, error), and a true return value cancels the event.
+// An exception thrown by the onerror handler itself is not reported
+// again, so a throwing handler cannot recurse into error reporting.
 func (s *jswaniSession) installWindowHandlers() {
+	s.installWindowHandler("load")
+	s.installWindowHandler("error")
+}
+
+// installWindowHandler defines the on<typ> handler property of
+// installWindowHandlers on the global object.
+func (s *jswaniSession) installWindowHandler(typ string) {
 	global := s.vm.GlobalObject()
+	prop := "on" + typ
 	var value jswani.Value = jswani.Null()
 	registered := false
 	getter := func() jswani.Value { return value }
@@ -863,17 +887,83 @@ func (s *jswaniSession) installWindowHandlers() {
 		}
 		registered = true
 		wrapperVal := s.vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
-			if fn, ok := jswani.AssertFunction(value); ok {
+			fn, ok := jswani.AssertFunction(value)
+			if !ok {
+				return jswani.Undefined()
+			}
+			if typ != "error" {
 				if _, err := fn(global.Val(), call.Argument(0)); err != nil {
-					s.log("error", "onload: "+formatJSError(err))
+					s.log("error", prop+": "+formatJSError(err))
+				}
+				return jswani.Undefined()
+			}
+			args := []jswani.Value{call.Argument(0)}
+			evObj, _ := call.Argument(0).AsObject()
+			isErrorEvent := evObj != nil && s.evProtos != nil && s.evProtos.error != nil &&
+				eventStateOf(evObj) != nil && isPrototypeIn(evObj, s.evProtos.error)
+			if isErrorEvent {
+				args = []jswani.Value{evObj.Get("message"), evObj.Get("filename"),
+					evObj.Get("lineno"), evObj.Get("colno"), evObj.Get("error")}
+			}
+			result, err := fn(global.Val(), args...)
+			if err != nil {
+				if _, stopped := err.(*jswani.InterruptedError); stopped {
+					s.log("error", prop+": "+err.Error())
+				}
+				return jswani.Undefined()
+			}
+			if isErrorEvent && !result.IsZero() && result.StrictEquals(s.vm.ToValue(true)) {
+				if st := eventStateOf(evObj); st != nil && st.cancelable && !st.inPassive {
+					st.prevented = true
 				}
 			}
 			return jswani.Undefined()
 		})
 		wrapper, _ := jswani.AssertFunction(wrapperVal)
-		s.listeners[s.winNode] = append(s.listeners[s.winNode], &listener{typ: "load", val: wrapperVal, fn: wrapper})
+		s.listeners[s.winNode] = append(s.listeners[s.winNode], &listener{typ: typ, val: wrapperVal, fn: wrapper})
 	}
-	_ = global.DefineAccessorProperty("onload", s.vm.ToValue(getter), s.vm.ToValue(setter), jswani.FLAG_TRUE, jswani.FLAG_TRUE)
+	_ = global.DefineAccessorProperty(prop, s.vm.ToValue(getter), s.vm.ToValue(setter), jswani.FLAG_TRUE, jswani.FLAG_TRUE)
+}
+
+// isPrototypeIn reports whether proto is on o's prototype chain.
+func isPrototypeIn(o, proto *jswani.Object) bool {
+	for p := o.Prototype(); p != nil; p = p.Prototype() {
+		if p == proto {
+			return true
+		}
+	}
+	return false
+}
+
+// installWindowEvent defines window.event, the legacy current event
+// (Issue #881): an own accessor of the global object that returns
+// the event being dispatched (undefined between dispatches and while
+// a listener inside a shadow tree runs). It is [Replaceable]: once a
+// script assigns to it, the assigned value is returned from then on.
+func (s *jswaniSession) installWindowEvent() {
+	getter := func() jswani.Value {
+		if s.eventReplaced {
+			return s.eventReplacedVal
+		}
+		if s.curEvent.IsZero() {
+			return jswani.Undefined()
+		}
+		return s.curEvent
+	}
+	setter := func(v jswani.Value) {
+		s.eventReplaced = true
+		s.eventReplacedVal = v
+	}
+	_ = s.vm.GlobalObject().DefineAccessorProperty("event", s.vm.ToValue(getter), s.vm.ToValue(setter), jswani.FLAG_TRUE, jswani.FLAG_TRUE)
+}
+
+// pushCurrentEvent makes v the current event (window.event) and
+// returns the function that restores the previous one, so nested
+// dispatches unwind correctly.
+func (s *jswaniSession) pushCurrentEvent(v jswani.Value) func() {
+	prev := s.curEvent
+	s.curEvent = v
+	return func() { s.curEvent = prev }
 }
 
 // listenerOptions reads the third add/removeEventListener argument:
