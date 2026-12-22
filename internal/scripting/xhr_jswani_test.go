@@ -29,8 +29,17 @@ func makeResponse(req *http.Request, status int, statusText, body string, hdrs h
 	}
 }
 
+// waitUntil polls cond until it holds, failing the test after timeout.
+// The effective timeout has a floor of 10s: callers pass 2s as a nominal
+// bound, but the completions they wait for are deterministic (in-memory
+// fake transports), so the deadline is only a give-up bound — and 2s
+// proved too tight on loaded CI runners (Issue #871, where
+// TestFetchCORSPreflight timed out at exactly 2s and passed on rerun).
 func waitUntil(t *testing.T, timeout time.Duration, cond func() bool) {
 	t.Helper()
+	if timeout < 10*time.Second {
+		timeout = 10 * time.Second
+	}
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		if cond() {
