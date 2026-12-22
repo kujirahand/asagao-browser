@@ -166,9 +166,7 @@ func (s *jswaniSession) installEventTarget() {
 				if st == nil {
 					panic(vm.NewTypeError("dispatchEvent: argument is not an Event"))
 				}
-				if st.dispatching {
-					panic(vm.NewTypeError("dispatchEvent: event is already being dispatched"))
-				}
+				s.checkEventDispatchable(st)
 				ran, prevented := false, false
 				s.dispatchEventInternal(evObj, st, n, &ran, &prevented)
 				return vm.ToValue(!st.prevented)
@@ -183,9 +181,7 @@ func (s *jswaniSession) installEventTarget() {
 		if st == nil {
 			panic(vm.NewTypeError("dispatchEvent: argument is not an Event"))
 		}
-		if st.dispatching {
-			panic(vm.NewTypeError("dispatchEvent: event is already being dispatched"))
-		}
+		s.checkEventDispatchable(st)
 		ran := false
 		st.target = thisObj.Val()
 		st.current = thisObj.Val()

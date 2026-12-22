@@ -190,6 +190,72 @@ console.log("defaults", mm.type, mm.clientX, kk.type, kk.key, kk.keyCode);
 	}
 }
 
+// Issue #881 phase 3: every interface name in the DOM spec's
+// createEvent table must be accepted, the returned event starts
+// uninitialized (type ""), and dispatching it before an init*Event
+// call throws InvalidStateError (WPT EventTarget-dispatchEvent).
+func TestCreateEventAliasesUninitialized(t *testing.T) {
+	ts := newTestSession(t, `<p></p>`)
+	ts.run([]Script{{Name: "t", Source: `
+var aliases = ["BeforeUnloadEvent", "CompositionEvent", "CustomEvent",
+  "DeviceMotionEvent", "DeviceOrientationEvent", "DragEvent", "Event",
+  "Events", "FocusEvent", "HashChangeEvent", "HTMLEvents", "KeyboardEvent",
+  "MessageEvent", "MouseEvent", "MouseEvents", "StorageEvent", "SVGEvents",
+  "TextEvent", "UIEvent", "UIEvents"];
+var out = [];
+for (var i = 0; i < aliases.length; i++) {
+  var name = aliases[i], e, res;
+  try {
+    e = document.createEvent(name);
+    res = JSON.stringify(e.type);
+    try { document.dispatchEvent(e); res += ":nodispatch"; }
+    catch (err) { res += ":" + err.name; }
+  } catch (err) { res = "create:" + err.name; }
+  out.push(name + "=" + res);
+}
+console.log(out.join(" "));
+`}})
+	want := `log: BeforeUnloadEvent="":InvalidStateError CompositionEvent="":InvalidStateError CustomEvent="":InvalidStateError DeviceMotionEvent="":InvalidStateError DeviceOrientationEvent="":InvalidStateError DragEvent="":InvalidStateError Event="":InvalidStateError Events="":InvalidStateError FocusEvent="":InvalidStateError HashChangeEvent="":InvalidStateError HTMLEvents="":InvalidStateError KeyboardEvent="":InvalidStateError MessageEvent="":InvalidStateError MouseEvent="":InvalidStateError MouseEvents="":InvalidStateError StorageEvent="":InvalidStateError SVGEvents="":InvalidStateError TextEvent="":InvalidStateError UIEvent="":InvalidStateError UIEvents="":InvalidStateError`
+	if got := ts.logs.String(); got != want {
+		t.Errorf("logs:\n got %s\nwant %s", got, want)
+	}
+}
+
+// Issue #881 phase 3: once init*Event runs, the same event dispatches
+// normally; dispatching an event whose dispatch flag is set (from
+// inside one of its own listeners) also throws InvalidStateError,
+// on elements and on a standalone EventTarget alike.
+func TestDispatchInitializedAndInFlight(t *testing.T) {
+	ts := newTestSession(t, `<div id="d">x</div>`)
+	ts.run([]Script{{Name: "t", Source: `
+var d = document.getElementById("d");
+var e = document.createEvent("Event");
+var names = [];
+try { d.dispatchEvent(e); names.push("nodispatch"); } catch (err) { names.push(err.name + ":" + err.code + ":" + (err instanceof DOMException)); }
+e.initEvent("ping", false, false);
+var inflight = "notrun";
+d.addEventListener("ping", function() {
+  try { d.dispatchEvent(e); inflight = "nodispatch"; } catch (err) { inflight = err.name; }
+});
+console.log("ret", d.dispatchEvent(e), names.join(","), inflight);
+var t = new EventTarget();
+var u = document.createEvent("Event");
+var uname = "notrun";
+try { t.dispatchEvent(u); uname = "nodispatch"; } catch (err) { uname = err.name; }
+console.log("target", uname);
+u.initEvent("zap", false, false);
+var heard = 0;
+t.addEventListener("zap", function() { heard++; });
+console.log("targetret", t.dispatchEvent(u), heard);
+`}})
+	want := "log: ret true InvalidStateError:11:true InvalidStateError" +
+		"|log: target InvalidStateError" +
+		"|log: targetret true 1"
+	if got := ts.logs.String(); got != want {
+		t.Errorf("logs:\n got %s\nwant %s", got, want)
+	}
+}
+
 func TestCreateEventMatchesConstructor(t *testing.T) {
 	ts := newTestSession(t, `<div id="outer"><button id="inner">x</button></div>`)
 	ts.run([]Script{{Name: "t", Source: `
