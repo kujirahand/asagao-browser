@@ -245,6 +245,22 @@ type docBinding struct {
 	// for a node just before it is detached (Issue #860). Set by
 	// installDocument; nil in bindings without script support.
 	preRemove func(n *dom.Node)
+	// The Range live-adjustment dispatchers (Issue #866, phase 4),
+	// set by installDocument next to preRemove; nil in bindings
+	// without script support. rangeInsert runs after a child was
+	// inserted into a parent (parent wrapper + index), rangeRemove
+	// runs the pre-remove steps for a node still attached,
+	// rangeReplaceData reports a CharacterData replace-data span,
+	// rangeSplit a Text split (after the tail was inserted) and
+	// rangeMerge a normalize merge (before the data is appended).
+	rangeInsert      func(parent jswani.Value, index int)
+	rangeRemove      func(n *dom.Node)
+	rangeReplaceData func(n *dom.Node, offset, count, newLen int)
+	rangeSplit       func(n, tail *dom.Node, offset int)
+	rangeMerge       func(survivor, removed *dom.Node)
+	// createRangeFor builds a Range whose initial boundary points
+	// are the given document object.
+	createRangeFor func(docObj *jswani.Object) jswani.Value
 	// document is the parsed document, used by the innerHTML
 	// setter to register inserted <style> sheets.
 	document *dom.Document
@@ -642,6 +658,9 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		n.Children = append(n.Children, nil)
 		copy(n.Children[at+1:], n.Children[at:])
 		n.Children[at] = c
+		if b.rangeInsert != nil {
+			b.rangeInsert(wrap(n), at)
+		}
 		var prevSib, nextSib *dom.Node
 		if at > 0 {
 			prevSib = n.Children[at-1]
@@ -774,7 +793,15 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		isCharData := n.IsText() || n.Tag == commentTag || n.Tag == piTag
 		if isCharData {
 			o.DefineAccessorProperty("data", vm.ToValue(func() string { return n.Text }),
-				vm.ToValue(func(v jswani.Value) { b.setCharacterDataMutating(n, v.String()) }), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+				vm.ToValue(func(v jswani.Value) {
+					// The data setter is a replace data (0, length,
+					// value) for live ranges (Issue #866).
+					s := v.String()
+					if b.rangeReplaceData != nil {
+						b.rangeReplaceData(n, 0, utf16Len(n.Text), utf16Len(s))
+					}
+					b.setCharacterDataMutating(n, s)
+				}), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 			// CharacterData offset methods: offsets and counts are UTF-16
 			// code units; an offset past the end throws IndexSizeError,
 			// and a count running past the end is clamped.
@@ -799,6 +826,9 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				return u, off, count
 			}
 			replaceUnits := func(u []uint16, off, count int, data string) {
+				if b.rangeReplaceData != nil {
+					b.rangeReplaceData(n, off, count, utf16Len(data))
+				}
 				res := make([]uint16, 0, len(u)+len(data))
 				res = append(res, u[:off]...)
 				res = append(res, utf16.Encode([]rune(data))...)
@@ -806,7 +836,8 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				b.setCharacterDataMutating(n, string(utf16.Decode(res)))
 			}
 			o.Set("appendData", func(call jswani.FunctionCall) jswani.Value {
-				b.setCharacterDataMutating(n, n.Text+call.Argument(0).String())
+				u := utf16.Encode([]rune(n.Text))
+				replaceUnits(u, len(u), 0, call.Argument(0).String())
 				return jswani.Undefined()
 			})
 			o.Set("insertData", func(call jswani.FunctionCall) jswani.Value {
@@ -841,6 +872,18 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 							next = p.Children[i+1]
 						}
 						insertChild(p, tail, next)
+						// The split steps run after the tail is in
+						// the tree (its insertion already shifted
+						// parent boundary points); the data cut
+						// below then needs no replace-data dispatch
+						// of its own (Issue #866).
+						if b.rangeSplit != nil {
+							b.rangeSplit(n, tail, off)
+						}
+					} else if b.rangeReplaceData != nil {
+						// No parent: only the replace-data steps
+						// of the split apply.
+						b.rangeReplaceData(n, off, len(u)-off, 0)
 					}
 					b.setCharacterDataMutating(n, string(utf16.Decode(u[:off])))
 					return wrap(tail)
@@ -854,7 +897,11 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			return jswani.Null()
 		}), vm.ToValue(func(v jswani.Value) {
 			if isCharData {
-				b.setCharacterDataMutating(n, charDataString(v))
+				s := charDataString(v)
+				if b.rangeReplaceData != nil {
+					b.rangeReplaceData(n, 0, utf16Len(n.Text), utf16Len(s))
+				}
+				b.setCharacterDataMutating(n, s)
 			}
 		}), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		// prefix and namespaceURI come from the element's own namespace
@@ -2024,6 +2071,29 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		// the wrappers; a failure here must not break the removal.
 		_, _ = newNodeIterator.preRemove(jswani.Undefined(), wrap(n))
 	}
+	newRange := installRanges(vm)
+	// The Range dispatchers only walk live ranges' boundary points
+	// over the wrappers; a failure must not break the mutation.
+	b.rangeInsert = func(parent jswani.Value, index int) {
+		_, _ = newRange.onInsert(jswani.Undefined(), parent, vm.ToValue(index))
+	}
+	b.rangeRemove = func(n *dom.Node) {
+		_, _ = newRange.onRemove(jswani.Undefined(), wrap(n))
+	}
+	b.rangeReplaceData = func(n *dom.Node, offset, count, newLen int) {
+		_, _ = newRange.onReplaceData(jswani.Undefined(), wrap(n),
+			vm.ToValue(offset), vm.ToValue(count), vm.ToValue(newLen))
+	}
+	b.rangeSplit = func(n, tail *dom.Node, offset int) {
+		_, _ = newRange.onSplit(jswani.Undefined(), wrap(n), wrap(tail), vm.ToValue(offset))
+	}
+	b.rangeMerge = func(survivor, removed *dom.Node) {
+		_, _ = newRange.onMerge(jswani.Undefined(), wrap(survivor), wrap(removed))
+	}
+	b.createRangeFor = func(docObj *jswani.Object) jswani.Value {
+		v, _ := newRange.create(jswani.Undefined(), docObj.Val())
+		return v
+	}
 	makeDocument := func(root *dom.Node, doc *dom.Document, detached bool) *jswani.Object {
 		d := vm.NewObject()
 		d.SetPrototype(ifaces.document)
@@ -2274,6 +2344,9 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			dk.list[at] = c
 			b.docKids[c] = dk
 			b.docOwner[c] = d
+			if b.rangeInsert != nil {
+				b.rangeInsert(d.Val(), at)
+			}
 		}
 		d.Set("appendChild", func(child jswani.Value) jswani.Value {
 			insertDocChild(unwrap(child), nil)
@@ -2301,6 +2374,9 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			// child (Issue #860).
 			if b.preRemove != nil {
 				b.preRemove(c)
+			}
+			if b.rangeRemove != nil {
+				b.rangeRemove(c)
 			}
 			dk.remove(c)
 			delete(b.docKids, c)
@@ -2636,6 +2712,12 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				panic(err)
 			}
 			return it
+		})
+		// document.createRange() (Issue #866): a full Range whose
+		// boundary points start at this document; detached documents
+		// get their own, as the DOMParser clone-and-range tests use.
+		d.Set("createRange", func() jswani.Value {
+			return b.createRangeFor(d)
 		})
 		return d
 	}
@@ -3050,6 +3132,9 @@ func (b *docBinding) preRemoveChildren(n *dom.Node) {
 		if b != nil && b.preRemove != nil {
 			b.preRemove(c)
 		}
+		if b != nil && b.rangeRemove != nil {
+			b.rangeRemove(c)
+		}
 		n.Children = n.Children[1:]
 		c.Parent = nil
 	}
@@ -3058,6 +3143,13 @@ func (b *docBinding) preRemoveChildren(n *dom.Node) {
 // The removal is reported through b as a childList mutation on
 // the old parent, with the siblings n had just before it.
 func detach(b *docBinding, n *dom.Node) {
+	// Range pre-remove steps run first, while the node is still
+	// attached — for a document-level child its parentNode and
+	// index stop resolving once it leaves the document's list
+	// below (Issue #866).
+	if b != nil && b.rangeRemove != nil {
+		b.rangeRemove(n)
+	}
 	// A node held in a document's child list leaves that list when
 	// it is detached or moved into the tree (Issue #862).
 	if b != nil {
@@ -3110,6 +3202,12 @@ func (b *docBinding) normalizeTree(n *dom.Node) {
 			}
 			for i+1 < len(x.Children) && isPlain(x.Children[i+1]) {
 				next := x.Children[i+1]
+				// The normalize merge steps read the survivor's
+				// length before the data is appended (Issue #866);
+				// the detach afterwards applies the remove steps.
+				if b.rangeMerge != nil {
+					b.rangeMerge(c, next)
+				}
 				b.setCharacterDataMutating(c, c.Text+next.Text)
 				detach(b, next)
 			}

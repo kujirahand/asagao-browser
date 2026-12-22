@@ -509,6 +509,11 @@ func (b *docBinding) setCharacterDataMutating(n *dom.Node, text string) {
 func (b *docBinding) setTextContentMutating(n *dom.Node, text string) {
 	if n.IsText() {
 		old := n.Text
+		// textContent on a CharacterData node is a replace data
+		// (0, length, value) for live ranges (Issue #866).
+		if b != nil && b.rangeReplaceData != nil {
+			b.rangeReplaceData(n, 0, utf16Len(old), utf16Len(text))
+		}
 		dom.SetTextContent(n, text)
 		if b != nil && b.onMutate != nil && old != text {
 			b.onMutate(&mutationEvent{Type: "characterData", Target: n, OldValue: old, HasOld: true})
