@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"sort"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -67,12 +68,20 @@ type Node struct {
 	NS string
 	// Prefix is the element's namespace prefix ("" means null).
 	Prefix string
-	// AttrNS records, per qualified attribute name, the namespace
-	// info of attributes that have one (set via setAttributeNS or
-	// parsed from foreign content). Attributes absent from the map
-	// are in the null namespace with no prefix and a local name equal
-	// to their qualified name. Nil when no attribute has a namespace.
+	// AttrNS records, per storage key, the namespace info of
+	// attributes that have one (set via setAttributeNS or parsed
+	// from foreign content). Attributes whose storage key is plain
+	// (see AttrKeyFor) are in the null namespace with no prefix and
+	// a local name equal to their qualified name. Nil when no
+	// attribute has a namespace.
 	AttrNS map[string]AttrNSInfo
+	// AttrOrder lists the storage keys of Attr in insertion order:
+	// the DOM attribute list order the scripting layer reports
+	// through element.attributes and getAttributeNames. Writes that
+	// bypass the ordered setters may leave a key unlisted;
+	// AttrEntries appends such keys at the end rather than dropping
+	// them, so the list is a refinement, never a filter.
+	AttrOrder []string
 }
 
 // AttrNSInfo is the namespace URI and prefix of one attribute.
@@ -81,47 +90,166 @@ type AttrNSInfo struct {
 	Prefix string
 }
 
-// AttrNamespace returns the namespace URI of the attribute with
-// the given qualified name ("" for the null namespace).
-func (n *Node) AttrNamespace(name string) string {
-	if n == nil {
-		return ""
-	}
-	return n.AttrNS[name].NS
-}
-
-// AttrPrefix returns the prefix of the attribute ("" for null).
-func (n *Node) AttrPrefix(name string) string {
-	if n == nil {
-		return ""
-	}
-	return n.AttrNS[name].Prefix
-}
-
-// AttrLocalName returns the local name of the attribute: the part
-// after the prefix, or the whole qualified name when it has none.
-func (n *Node) AttrLocalName(name string) string {
-	if p := n.AttrPrefix(name); p != "" {
-		return name[len(p)+1:]
-	}
-	return name
-}
-
-// SetAttrNS records namespace info for an attribute; an empty ns
-// and empty prefix clear the entry (the null-namespace default).
-func (n *Node) SetAttrNS(name, ns, prefix string) {
+// AttrKeyFor returns the storage key of the attribute with the
+// given namespace, prefix and local name. An attribute in the null
+// namespace with no prefix is keyed by its local name, which is
+// also its qualified name — the form every plain Attr["id"]-style
+// lookup in the engine expects. Any other attribute (a namespace,
+// or a prefix in the null namespace) gets an encoded key, so two
+// attributes that share a qualified name but differ in namespace
+// or local name never collide in the Attr map, and a namespaced
+// attribute never leaks into a plain-name lookup.
+func AttrKeyFor(ns, prefix, local string) string {
 	if ns == "" && prefix == "" {
-		delete(n.AttrNS, name)
+		return local
+	}
+	return "\x00" + ns + "\x01" + local
+}
+
+// attrKeyParts decodes a storage key into namespace and local
+// name; the prefix lives in AttrNS, keyed by the same key.
+func attrKeyParts(key string) (ns, local string, encoded bool) {
+	if !strings.HasPrefix(key, "\x00") {
+		return "", key, false
+	}
+	rest := key[1:]
+	if i := strings.IndexByte(rest, '\x01'); i >= 0 {
+		return rest[:i], rest[i+1:], true
+	}
+	return "", key, false
+}
+
+// AttrNamespace returns the namespace URI of the attribute with
+// the given storage key ("" for the null namespace).
+func (n *Node) AttrNamespace(key string) string {
+	if n == nil {
+		return ""
+	}
+	if ns, _, encoded := attrKeyParts(key); encoded {
+		return ns
+	}
+	return n.AttrNS[key].NS
+}
+
+// AttrPrefix returns the prefix of the attribute with the given
+// storage key ("" for null).
+func (n *Node) AttrPrefix(key string) string {
+	if n == nil {
+		return ""
+	}
+	return n.AttrNS[key].Prefix
+}
+
+// AttrLocalName returns the local name of the attribute with the
+// given storage key.
+func (n *Node) AttrLocalName(key string) string {
+	_, local, _ := attrKeyParts(key)
+	return local
+}
+
+// AttrEntry is one attribute of a node, in attribute list order.
+type AttrEntry struct {
+	Key    string // storage key in Attr / AttrNS
+	Name   string // qualified name
+	NS     string // namespace URI, "" for the null namespace
+	Prefix string // "" for null
+	Local  string
+	Value  string
+}
+
+// attrEntry builds the AttrEntry for one storage key and value.
+func (n *Node) attrEntry(key, value string) AttrEntry {
+	ns, local, _ := attrKeyParts(key)
+	e := AttrEntry{Key: key, NS: ns, Prefix: n.AttrNS[key].Prefix, Local: local, Value: value}
+	if e.Prefix != "" {
+		e.Name = e.Prefix + ":" + e.Local
+	} else {
+		e.Name = e.Local
+	}
+	return e
+}
+
+// AttrEntries returns the node's attributes as an ordered list:
+// AttrOrder first, then any unlisted keys in sorted order (writes
+// that bypassed the ordered setters), so the result always covers
+// exactly the Attr map.
+func (n *Node) AttrEntries() []AttrEntry {
+	if n == nil || len(n.Attr) == 0 {
+		return nil
+	}
+	out := make([]AttrEntry, 0, len(n.Attr))
+	seen := make(map[string]bool, len(n.Attr))
+	add := func(key string) {
+		if seen[key] {
+			return
+		}
+		if v, ok := n.Attr[key]; ok {
+			seen[key] = true
+			out = append(out, n.attrEntry(key, v))
+		}
+	}
+	for _, k := range n.AttrOrder {
+		add(k)
+	}
+	if len(out) < len(n.Attr) {
+		rest := make([]string, 0, len(n.Attr)-len(out))
+		for k := range n.Attr {
+			if !seen[k] {
+				rest = append(rest, k)
+			}
+		}
+		sort.Strings(rest)
+		for _, k := range rest {
+			add(k)
+		}
+	}
+	return out
+}
+
+// SetAttrEntry stores value under the storage key, allocating the
+// map and recording the key's position in the attribute order.
+func (n *Node) SetAttrEntry(key, value string) {
+	if n.Attr == nil {
+		n.Attr = map[string]string{}
+	}
+	if _, ok := n.Attr[key]; !ok {
+		n.AttrOrder = append(n.AttrOrder, key)
+	}
+	n.Attr[key] = value
+}
+
+// DeleteAttrEntry removes the attribute with the storage key,
+// including its namespace info and order entry.
+func (n *Node) DeleteAttrEntry(key string) {
+	if _, ok := n.Attr[key]; !ok {
+		return
+	}
+	delete(n.Attr, key)
+	delete(n.AttrNS, key)
+	for i, k := range n.AttrOrder {
+		if k == key {
+			n.AttrOrder = append(n.AttrOrder[:i], n.AttrOrder[i+1:]...)
+			break
+		}
+	}
+}
+
+// SetAttrNS records namespace info for an attribute's storage
+// key; an empty ns and empty prefix clear the entry (the
+// null-namespace default).
+func (n *Node) SetAttrNS(key, ns, prefix string) {
+	if ns == "" && prefix == "" {
+		delete(n.AttrNS, key)
 		return
 	}
 	if n.AttrNS == nil {
 		n.AttrNS = map[string]AttrNSInfo{}
 	}
-	n.AttrNS[name] = AttrNSInfo{NS: ns, Prefix: prefix}
+	n.AttrNS[key] = AttrNSInfo{NS: ns, Prefix: prefix}
 }
 
-// DeleteAttrNS drops any namespace info recorded for name.
-func (n *Node) DeleteAttrNS(name string) { delete(n.AttrNS, name) }
+// DeleteAttrNS drops any namespace info recorded for the key.
+func (n *Node) DeleteAttrNS(key string) { delete(n.AttrNS, key) }
 
 // elementNSURI maps an x/net/html element namespace ("", "svg",
 // "math") to its namespace URI.
@@ -151,15 +279,18 @@ func attrNSURI(ns string) string {
 
 // setHTMLAttr stores one parsed attribute on n: for foreign
 // content x/net/html reports the namespace key separately and the
-// key is the local name, so the qualified name is rebuilt and the
-// namespace recorded.
+// key is the local name, so the attribute is stored under its
+// (namespace, local name) storage key with the prefix recorded.
 func setHTMLAttr(n *Node, a html.Attribute) {
-	key := strings.ToLower(a.Key)
+	local := strings.ToLower(a.Key)
 	if a.Namespace != "" {
-		key = a.Namespace + ":" + key
-		n.SetAttrNS(key, attrNSURI(a.Namespace), a.Namespace)
+		ns := attrNSURI(a.Namespace)
+		key := AttrKeyFor(ns, a.Namespace, local)
+		n.SetAttrNS(key, ns, a.Namespace)
+		n.SetAttrEntry(key, a.Val)
+		return
 	}
-	n.Attr[key] = a.Val
+	n.SetAttrEntry(local, a.Val)
 }
 
 // piTagName is the Tag of a processing instruction node: its

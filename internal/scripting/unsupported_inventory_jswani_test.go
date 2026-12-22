@@ -75,20 +75,22 @@ if (!el.lastElementChild || el.lastElementChild.tagName !== "SPAN") works.push("
 var p1 = document.getElementById("p1");
 if (!p1.nextElementSibling || p1.nextElementSibling.tagName !== "SPAN") works.push("nextElementSibling");
 if (!el.lastElementChild.previousElementSibling || el.lastElementChild.previousElementSibling.id !== "p1") works.push("previousElementSibling");
-// childNodes / attributes are snapshots: a previously returned
-// array does not change when the element does, a fresh read does.
+// childNodes / children and the getAttributeNames result are
+// snapshots: a previously returned array does not change when the
+// element does, a fresh read does. attributes is the exception
+// since Issue #866 stage 3: one persistent, live NamedNodeMap.
 var cn = el.childNodes; var at = el.attributes; var ch = el.children;
 var an = el.getAttributeNames();
 el.appendChild(document.createElement("b"));
 el.setAttribute("title", "t");
 if (cn.length !== 2 || el.childNodes.length !== 3) works.push("childNodes-snapshot");
 if (ch.length !== 2 || el.children.length !== 3) works.push("children-snapshot");
-if (at.length !== 4 || el.attributes.length !== 5) works.push("attributes-snapshot");
-if (an.join(",") !== "class,data-foo-bar,data-new-prop,id" || el.getAttributeNames().join(",") !== "class,data-foo-bar,data-new-prop,id,title") works.push("getAttributeNames-snapshot:" + an.join(","));
-// Element.getAttributeNames was implemented in #831: it returns the
-// attribute names in name order, matching the attributes snapshot.
+if (at.length !== 5 || el.attributes !== at || el.attributes.length !== 5) works.push("attributes-live");
+if (an.join(",") !== "id,class,data-foo-bar,data-new-prop" || el.getAttributeNames().join(",") !== "id,class,data-foo-bar,data-new-prop,title") works.push("getAttributeNames-snapshot:" + an.join(","));
+// Element.getAttributeNames was implemented in #831: it returns
+// a snapshot of the attribute names in attribute list order.
 if (typeof el.getAttributeNames !== "function") works.push("getAttributeNames-type");
-else if (el.getAttributeNames().join(",") !== "class,data-foo-bar,data-new-prop,id,title") works.push("getAttributeNames:" + el.getAttributeNames().join(","));
+else if (el.getAttributeNames().join(",") !== "id,class,data-foo-bar,data-new-prop,title") works.push("getAttributeNames:" + el.getAttributeNames().join(","));
 // document.createTreeWalker was implemented in #828: a walker over
 // el with SHOW_ELEMENT visits its element children in order (the
 // <b> above was appended to el earlier in this test).

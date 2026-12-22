@@ -124,7 +124,7 @@ func TestIterableAttributesAndChildNodes266(t *testing.T) {
 		console.log("ad", attrs.join(","), children.length, children[0].nodeType, children[1] === ad);
 		ad.setAttribute("data-slot", "456");
 		ad.parentElement.appendChild(document.createElement("span"));
-		console.log("updated", [...ad.attributes][0].value, [...ad.parentElement.childNodes].length);
+		console.log("updated", [...ad.attributes][1].value, [...ad.parentElement.childNodes].length);
 	`}})
 	got := ts.logs.String()
 	for _, want := range []string{"ad 123 2 3 true", "updated 456 3"} {

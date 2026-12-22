@@ -7,9 +7,10 @@ import (
 )
 
 // Issue #831: Element.getAttributeNames() returns the element's
-// attribute names as a snapshot array in name order, matching the
-// order of the attributes snapshot (Issue #276). It is exposed on
-// element nodes only, like attributes.
+// attribute names as a snapshot array. Issue #866 stage 3 changed
+// the order from name order to the attribute list (insertion)
+// order, matching the live NamedNodeMap. It is exposed on element
+// nodes only, like attributes.
 func TestGetAttributeNames831(t *testing.T) {
 	log, _ := collectLog()
 	doc := parseDoc(t, `<div id="a" title="t" class="x" data-z="1">hi</div>`)
@@ -20,10 +21,11 @@ func TestGetAttributeNames831(t *testing.T) {
 var bad = [];
 var el = document.getElementById("a");
 if (typeof el.getAttributeNames !== "function") bad.push("not-a-function");
-// Names come back in name order, like the attributes snapshot.
+// Names come back in attribute list order, like the live
+// NamedNodeMap.
 var names = el.getAttributeNames();
 if (!Array.isArray(names)) bad.push("not-array");
-if (names.join(",") !== "class,data-z,id,title") bad.push("order:" + names.join(","));
+if (names.join(",") !== "id,title,class,data-z") bad.push("order:" + names.join(","));
 var attrNames = [];
 for (var i = 0; i < el.attributes.length; i++) attrNames.push(el.attributes[i].name);
 if (names.join(",") !== attrNames.join(",")) bad.push("attributes-mismatch:" + attrNames.join(","));
@@ -34,10 +36,10 @@ if (!Array.isArray(en) || en.length !== 0) bad.push("empty:" + JSON.stringify(en
 // The result is a snapshot: later mutations do not change a
 // previously returned array, but a fresh call reflects them.
 el.setAttribute("alt", "y");
-if (names.join(",") !== "class,data-z,id,title") bad.push("snapshot-mutated:" + names.join(","));
-if (el.getAttributeNames().join(",") !== "alt,class,data-z,id,title") bad.push("after-set:" + el.getAttributeNames().join(","));
+if (names.join(",") !== "id,title,class,data-z") bad.push("snapshot-mutated:" + names.join(","));
+if (el.getAttributeNames().join(",") !== "id,title,class,data-z,alt") bad.push("after-set:" + el.getAttributeNames().join(","));
 el.removeAttribute("title");
-if (el.getAttributeNames().join(",") !== "alt,class,data-z,id") bad.push("after-remove:" + el.getAttributeNames().join(","));
+if (el.getAttributeNames().join(",") !== "id,class,data-z,alt") bad.push("after-remove:" + el.getAttributeNames().join(","));
 // Non-element nodes are not elements: no getAttributeNames. The
 // comment / fragment / doctype wrappers carry sentinel tags, and a
 // doctype even keeps publicId / systemId in its attribute map, so

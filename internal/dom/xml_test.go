@@ -45,13 +45,21 @@ func TestParseXMLNamespaces(t *testing.T) {
 	if item.NS != "urn:default" || item.Prefix != "" {
 		t.Errorf("item ns = %q prefix %q", item.NS, item.Prefix)
 	}
-	if got := item.AttrNamespace("xlink:href"); got != "urn:xlink" {
+	nsOf := func(qname string) string {
+		for _, e := range item.AttrEntries() {
+			if e.Name == qname {
+				return e.NS
+			}
+		}
+		return "<missing>"
+	}
+	if got := nsOf("xlink:href"); got != "urn:xlink" {
 		t.Errorf("xlink:href ns = %q", got)
 	}
-	if got := item.AttrNamespace("plain"); got != "" {
+	if got := nsOf("plain"); got != "" {
 		t.Errorf("plain attr ns = %q, want null namespace", got)
 	}
-	if got := item.AttrNamespace("xmlns:xlink"); got != "http://www.w3.org/2000/xmlns/" {
+	if got := nsOf("xmlns:xlink"); got != "http://www.w3.org/2000/xmlns/" {
 		t.Errorf("xmlns:xlink ns = %q", got)
 	}
 }

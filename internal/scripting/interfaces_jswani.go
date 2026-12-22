@@ -31,6 +31,11 @@ type interfaceSet struct {
 	xmlDocument      *jswani.Object            // XMLDocument.prototype
 	nodeList         *jswani.Object            // NodeList.prototype (array-backed)
 	htmlCollection   *jswani.Object            // HTMLCollection.prototype (array-backed)
+	attr             *jswani.Object            // Attr.prototype
+	namedNodeMap     *jswani.Object            // NamedNodeMap.prototype
+	// nnmTargets resolves a NamedNodeMap object (the `this` of the
+	// shared prototype methods) to the element it reflects.
+	nnmTargets map[*jswani.Object]*nnmTarget
 	// setEventTargetHook installs what `new EventTarget()` (and
 	// super() of a subclass) returns.
 	setEventTargetHook func(h func(newTarget jswani.Value) jswani.Value)
@@ -162,6 +167,14 @@ var tagInterfaces = map[string]string{
 	"mstack": "MathMLElement", "msrow": "MathMLElement",
 	"mscarry": "MathMLElement", "mscarries": "MathMLElement",
 	"msline": "MathMLElement", "mlongdiv": "MathMLElement",
+}
+
+// nnmTarget is the element one NamedNodeMap object reflects; the
+// NamedNodeMap.prototype methods are shared by every map of the
+// runtime, so they find their element through this registry.
+type nnmTarget struct {
+	b *docBinding
+	n *dom.Node
 }
 
 // mustObject returns v as an object and panics when it is not one. It is
@@ -301,6 +314,110 @@ func installInterfaces(vm *jswani.Runtime) *interfaceSet {
 	set.nodeList.SetPrototype(arrayProto)
 	set.htmlCollection = mk("HTMLCollection", nil)
 	set.htmlCollection.SetPrototype(arrayProto)
+	// Attr is a Node (Issue #866): its prototype chains to
+	// Node.prototype, so attribute objects answer instanceof Attr
+	// and instanceof Node.
+	set.attr = mk("Attr", set.node)
+	// NamedNodeMap (Issue #866): one persistent object per element,
+	// with length and the item methods on the prototype — never own
+	// properties of the map, so an attribute named "length" or
+	// "item" cannot shadow them. The methods resolve their element
+	// through nnmTargets by `this`.
+	set.namedNodeMap = mk("NamedNodeMap", nil)
+	set.nnmTargets = map[*jswani.Object]*nnmTarget{}
+	nnmTargetOf := func(call jswani.FunctionCall) *nnmTarget {
+		if o, ok := call.This.AsObject(); ok {
+			return set.nnmTargets[o]
+		}
+		return nil
+	}
+	nnmMethod := func(name string, f func(t *nnmTarget, call jswani.FunctionCall) jswani.Value) {
+		_ = set.namedNodeMap.DefineDataProperty(name, vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
+			t := nnmTargetOf(call)
+			if t == nil {
+				panic(vm.NewTypeError("Failed to execute '" + name + "' on 'NamedNodeMap': the object is not a NamedNodeMap."))
+			}
+			return f(t, call)
+		}), jswani.FLAG_TRUE, jswani.FLAG_TRUE, jswani.FLAG_FALSE)
+	}
+	_ = set.namedNodeMap.DefineAccessorProperty("length", vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
+		if t := nnmTargetOf(call); t != nil {
+			return vm.ToValue(len(t.n.Attr))
+		}
+		return vm.ToValue(0)
+	}), jswani.Value{}, jswani.FLAG_TRUE, jswani.FLAG_FALSE)
+	nnmMethod("item", func(t *nnmTarget, call jswani.FunctionCall) jswani.Value {
+		return t.b.nnmItem(t.n, call.Argument(0))
+	})
+	nnmMethod("getNamedItem", func(t *nnmTarget, call jswani.FunctionCall) jswani.Value {
+		return t.b.nnmGetNamedItem(t.n, call.Argument(0).String())
+	})
+	nnmMethod("getNamedItemNS", func(t *nnmTarget, call jswani.FunctionCall) jswani.Value {
+		return t.b.nnmGetNamedItemNS(t.n, nsArg(call.Argument(0)), call.Argument(1).String())
+	})
+	nnmMethod("setNamedItem", func(t *nnmTarget, call jswani.FunctionCall) jswani.Value {
+		return t.b.setAttrNodeOn(t.n, call.Argument(0), false)
+	})
+	nnmMethod("setNamedItemNS", func(t *nnmTarget, call jswani.FunctionCall) jswani.Value {
+		return t.b.setAttrNodeOn(t.n, call.Argument(0), true)
+	})
+	nnmMethod("removeNamedItem", func(t *nnmTarget, call jswani.FunctionCall) jswani.Value {
+		return t.b.nnmRemoveNamedItem(t.n, call.Argument(0).String())
+	})
+	nnmMethod("removeNamedItemNS", func(t *nnmTarget, call jswani.FunctionCall) jswani.Value {
+		return t.b.nnmRemoveNamedItemNS(t.n, nsArg(call.Argument(0)), call.Argument(1).String())
+	})
+	// NamedNodeMap is a value iterable of its Attr objects. Its
+	// [Symbol.iterator] is the same function object as values.
+	nnmValues := vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
+		t := nnmTargetOf(call)
+		if t == nil {
+			panic(vm.NewTypeError("Failed to execute 'values' on 'NamedNodeMap': the object is not a NamedNodeMap."))
+		}
+		return newLiveIterator(vm, func() []jswani.Value {
+			entries := t.n.AttrEntries()
+			out := make([]jswani.Value, len(entries))
+			for i, e := range entries {
+				out[i] = t.b.makeAttr(t.n, e.Key).Val()
+			}
+			return out
+		}).Val()
+	})
+	_ = set.namedNodeMap.DefineDataProperty("values", nnmValues, jswani.FLAG_TRUE, jswani.FLAG_TRUE, jswani.FLAG_FALSE)
+	_ = set.namedNodeMap.SetSymbol(jswani.SymIterator, nnmValues)
+	nnmMethod("keys", func(t *nnmTarget, call jswani.FunctionCall) jswani.Value {
+		return newLiveIterator(vm, func() []jswani.Value {
+			entries := t.n.AttrEntries()
+			out := make([]jswani.Value, len(entries))
+			for i := range entries {
+				out[i] = vm.ToValue(i)
+			}
+			return out
+		}).Val()
+	})
+	nnmMethod("entries", func(t *nnmTarget, call jswani.FunctionCall) jswani.Value {
+		return newLiveIterator(vm, func() []jswani.Value {
+			entries := t.n.AttrEntries()
+			out := make([]jswani.Value, len(entries))
+			for i, e := range entries {
+				out[i] = vm.NewArray(i, t.b.makeAttr(t.n, e.Key)).Val()
+			}
+			return out
+		}).Val()
+	})
+	nnmMethod("forEach", func(t *nnmTarget, call jswani.FunctionCall) jswani.Value {
+		fn, ok := jswani.AssertFunction(call.Argument(0))
+		if !ok {
+			panic(vm.NewTypeError("Failed to execute 'forEach' on 'NamedNodeMap': parameter 1 is not of type 'Function'."))
+		}
+		thisArg := call.Argument(1)
+		for i, e := range t.n.AttrEntries() {
+			if _, err := fn(thisArg, t.b.makeAttr(t.n, e.Key).Val(), vm.ToValue(i), call.This); err != nil {
+				panic(err)
+			}
+		}
+		return jswani.Undefined()
+	})
 	seen := map[string]*jswani.Object{}
 	for tag, name := range tagInterfaces {
 		proto, ok := seen[name]

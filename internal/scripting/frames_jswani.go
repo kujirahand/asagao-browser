@@ -598,8 +598,14 @@ func (s *jswaniSession) inFrame(n *dom.Node) bool {
 // serializing it never mutates the live tree.
 func cloneTree(n, parent *dom.Node) *dom.Node {
 	c := &dom.Node{
-		Tag: n.Tag, Text: n.Text, Parent: parent,
+		Tag: n.Tag, Text: n.Text, Parent: parent, NS: n.NS, Prefix: n.Prefix,
 		FormValue: n.FormValue, FormChecked: n.FormChecked, FormSelected: n.FormSelected,
+	}
+	if n.AttrNS != nil {
+		c.AttrNS = make(map[string]dom.AttrNSInfo, len(n.AttrNS))
+		for k, v := range n.AttrNS {
+			c.AttrNS[k] = v
+		}
 	}
 	if n.Attr != nil {
 		c.Attr = make(map[string]string, len(n.Attr))
@@ -607,6 +613,7 @@ func cloneTree(n, parent *dom.Node) *dom.Node {
 			c.Attr[k] = v
 		}
 	}
+	c.AttrOrder = append(c.AttrOrder, n.AttrOrder...)
 	for _, ch := range n.Children {
 		c.Children = append(c.Children, cloneTree(ch, c))
 	}

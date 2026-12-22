@@ -3,7 +3,6 @@
 package scripting
 
 import (
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -180,9 +179,9 @@ func (s *jswaniSession) installCustomElements() {
 			return
 		}
 		if def.attrChanged != nil {
-			for _, name := range slices.Sorted(maps.Keys(n.Attr)) {
-				if def.observed[name] {
-					callCB(def.attrChanged, n, vm.ToValue(name), jswani.Null(), vm.ToValue(n.Attr[name]))
+			for _, e := range n.AttrEntries() {
+				if def.observed[e.Name] {
+					callCB(def.attrChanged, n, vm.ToValue(e.Name), jswani.Null(), vm.ToValue(e.Value))
 				}
 			}
 		}
