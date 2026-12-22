@@ -42,11 +42,41 @@ var skippedFiles = map[string]map[string]string{
 		// single-session harness cannot provide.
 		"insertBefore-iframe-crash.html": "testdriver-trusted-input",
 		// WPT serves these only over HTTPS (secure context).
-		"Document-createEvent.https.html":                      "secure-context-required",
-		"Document-insertion-mutated-in-unload.https.html":      "secure-context-required",
+		"Document-createEvent.https.html":                         "secure-context-required",
+		"Document-insertion-mutated-in-unload.https.html":         "secure-context-required",
 		"ParentNode-replaceChildren-mutated-in-unload.https.html": "secure-context-required",
 		// Needs the WPT server's {{...}} template substitution.
 		"Node-cloneNode-external-stylesheet-no-bc.sub.html": "wpt-server-substitution",
+		// Needs a wptserve Python handler to synthesise the frame
+		// response. Document-URL drives /common/redirect.py (a 302
+		// to /common/blank.html) and asserts the frame document's
+		// URL equals location.origin + "/common/blank.html"; this
+		// harness's page URL is file: (origin "null"), so that URL
+		// cannot occur here at all. The characterSet pair drives
+		// ./encoding.py?label=... and asserts the served label
+		// comes back as document.characterSet, which asagao
+		// currently always reports as "UTF-8". Neither the
+		// redirect/origin model nor the handler has a hook in the
+		// file-based loader (Issue #866).
+		"Document-URL.html":                          "wpt-server-handler",
+		"Document-characterSet-normalization-1.html": "wpt-server-handler",
+		"Document-characterSet-normalization-2.html": "wpt-server-handler",
+		// Not tests in WPT's own manifest: with no testharness and
+		// no match/mismatch link they classify as support files.
+		// Node-parentNode-iframe is the iframe document of
+		// Node-parentNode.html, ParentNode-querySelector-All-content
+		// is the content document of ParentNode-querySelector-All,
+		// and the .part file says in its own header that it is used
+		// by query-target-in-load-event.html (Issue #866).
+		"Node-parentNode-iframe.html":               "wpt-support-file",
+		"ParentNode-querySelector-All-content.html": "wpt-support-file",
+		"query-target-in-load-event.part.html":      "wpt-support-file",
+		// A reftest and its reference page: the test is a visual
+		// comparison (link rel=match, reftest-wait, takeScreenshot)
+		// that this testharness harness cannot judge, and WPT
+		// treats the "-ref" page as a reference, not a test.
+		"remove-from-shadow-host-and-adopt-into-iframe.html":     "wpt-reftest",
+		"remove-from-shadow-host-and-adopt-into-iframe-ref.html": "wpt-reftest-reference",
 		// Its brute-force loop over code points x name combinations
 		// runs until a session resource limit kills it, and which
 		// limit trips first is load-dependent: unloaded, the memory
@@ -60,22 +90,22 @@ var skippedFiles = map[string]map[string]string{
 	"dom/events": {
 		// Requires testdriver (trusted input synthesis), which the
 		// single-session harness cannot provide.
-		"Event-dispatch-on-disabled-elements.html":              "testdriver-trusted-input",
-		"Event-dispatch-redispatch.html":                        "testdriver-trusted-input",
-		"click-on-absolute-pseudo.html":                         "testdriver-trusted-input",
-		"focus-event-document-move.html":                        "testdriver-trusted-input",
-		"handler-count.html":                                    "testdriver-trusted-input",
+		"Event-dispatch-on-disabled-elements.html":                  "testdriver-trusted-input",
+		"Event-dispatch-redispatch.html":                            "testdriver-trusted-input",
+		"click-on-absolute-pseudo.html":                             "testdriver-trusted-input",
+		"focus-event-document-move.html":                            "testdriver-trusted-input",
+		"handler-count.html":                                        "testdriver-trusted-input",
 		"no-focus-events-at-clicking-editable-content-in-link.html": "testdriver-trusted-input",
-		"pointer-event-document-move.html":                      "testdriver-trusted-input",
+		"pointer-event-document-move.html":                          "testdriver-trusted-input",
 		// WPT serves these only over HTTPS (secure context).
 		"Event-timestamp-high-resolution.https.html": "secure-context-required",
 		// Needs the WPT server's {{...}} template substitution and
 		// cross-origin subframes.
-		"EventListener-incumbent-global-1.sub.html":            "wpt-server-substitution",
-		"EventListener-incumbent-global-2.sub.html":            "wpt-server-substitution",
-		"EventListener-incumbent-global-subframe-1.sub.html":   "wpt-server-substitution",
-		"EventListener-incumbent-global-subframe-2.sub.html":   "wpt-server-substitution",
-		"EventListener-incumbent-global-subsubframe.sub.html":  "wpt-server-substitution",
+		"EventListener-incumbent-global-1.sub.html":           "wpt-server-substitution",
+		"EventListener-incumbent-global-2.sub.html":           "wpt-server-substitution",
+		"EventListener-incumbent-global-subframe-1.sub.html":  "wpt-server-substitution",
+		"EventListener-incumbent-global-subframe-2.sub.html":  "wpt-server-substitution",
+		"EventListener-incumbent-global-subsubframe.sub.html": "wpt-server-substitution",
 	},
 }
 
@@ -123,6 +153,11 @@ type fileReport struct {
 	// result count stabilising and without the completion callback.
 	Capped bool          `json:"-"`
 	Waited time.Duration `json:"-"`
+	// Alive is true when the final collection probe still got an
+	// answer out of the session. For a crashtest (no testharness,
+	// hence no results to collect) that is the pass criterion:
+	// the file ran and the session did not die.
+	Alive bool `json:"-"`
 }
 
 // settleTracker decides when result collection for one test file is
@@ -388,10 +423,35 @@ func runFile(t *testing.T, areaDir, name string) fileReport {
 	}
 	rep.Capped = capped
 	rep.Waited = waited
+	rep.Alive = true
 	if len(logs) > 0 {
 		t.Logf("%s: session logs: %s", name, strings.Join(logs, " | "))
 	}
 	return rep
+}
+
+// isCrashTest reports whether name is a WPT crashtest, by the same
+// rule as WPT's manifest builder (tools/manifest/sourcefile.py,
+// name_is_crashtest): the type flag — the part of the file name
+// after the last "-", with any "."-separated meta flags dropped —
+// is "crash", or the file lives in a crashtests directory (no
+// vendored area has one). Note "remove-and-adopt-thcrash.html"
+// does not qualify: its type flag is "thcrash", and in WPT it is a
+// testharness test that happens to have crash in its name.
+func isCrashTest(name string) bool {
+	base := name
+	if i := strings.LastIndex(base, "."); i >= 0 {
+		base = base[:i]
+	}
+	i := strings.LastIndex(base, "-")
+	if i < 0 {
+		return false
+	}
+	flag := base[i+1:]
+	if j := strings.Index(flag, "."); j >= 0 {
+		flag = flag[:j]
+	}
+	return flag == "crash"
 }
 
 // runArea runs every vendored .html file of one area directory and
@@ -428,6 +488,20 @@ func runArea(t *testing.T, kind, areaDir, baseline string) {
 		// wait) from the log alone.
 		t.Logf("%s: collected %d result(s), done=%v capped=%v waited=%s",
 			name, len(rep.Results), rep.Done, rep.Capped, rep.Waited.Round(time.Millisecond))
+		if isCrashTest(name) {
+			// A crashtest carries no testharness results: in WPT
+			// it is a single test that passes when the file loads
+			// and runs without crashing. The harness equivalent
+			// of "did not crash" is that the session still
+			// answered the collection probe after running the
+			// file. It counts as one test, like in WPT.
+			total++
+			if !rep.Alive {
+				fails["wpt:"+name+"#0"] = "fail"
+				t.Logf("FAIL %s: crashtest left the session unresponsive (%s)", name, rep.HarnessMessage)
+			}
+			continue
+		}
 		if len(rep.Results) == 0 {
 			total++
 			fails["wpt:"+name+"#-"] = "no-results"

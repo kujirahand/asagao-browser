@@ -244,11 +244,9 @@ wpt:event-listener-not-fully-active-adopted-node.html#4 fail
 wpt:event-listener-not-fully-active-callback.html#- no-results
 wpt:event-listener-not-fully-active-navigated.html#0 fail
 wpt:event-listener-not-fully-active-target.html#- no-results
-wpt:keypress-dispatch-crash.html#- no-results
 wpt:mouse-event-retarget.html#0 fail
 wpt:passive-by-default-non-node.html#1 fail
 wpt:preventDefault-during-activation-behavior.html#0 fail
-wpt:replace-event-listener-null-browsing-context-crash.html#- no-results
 wpt:shadow-relatedTarget.html#0 fail
 wpt:window-composed-path.html#0 fail
 wpt:window-event-restored-after-throwing-onerror.html#0 fail
