@@ -82,9 +82,16 @@ func (s *jswaniSession) readFrameSrc(el *dom.Node) (string, bool) {
 		return "", false
 	}
 	// A root-relative path resolves against the base directory,
-	// like a document root: filepath.Join keeps it under baseDir
-	// and ReadUnder refuses anything that still escapes it.
-	data, err := filex.ReadUnder(s.baseDir, filepath.Join(s.baseDir, p), maxFrameFileSize, false)
+	// like a document root. A relative path resolves against the
+	// document's own directory when the document has a file: URL
+	// (a file page, or a host serving files from a tree), and
+	// against the base directory otherwise. Either way ReadUnder
+	// confines the result to the base directory.
+	base := s.baseDir
+	if !strings.HasPrefix(p, "/") && s.pageURL != nil && s.pageURL.Scheme == "file" {
+		base = filepath.Dir(filepath.FromSlash(s.pageURL.Path))
+	}
+	data, err := filex.ReadUnder(s.baseDir, filepath.Join(base, p), maxFrameFileSize, false)
 	if err != nil {
 		return "", false
 	}
@@ -482,9 +489,106 @@ func (s *jswaniSession) runFrame(ctx context.Context, el *dom.Node) bool {
 	if s.interruptFlag.Load() {
 		sub.interrupt()
 	}
+	// The framed document can postMessage to this window through
+	// its window.parent proxy (Issue #866).
+	sub.adoptParentWindow(s, fr.win.Val())
 	sub.runContext(ctx, Collect(parsed, sub.frameScriptResolver()))
 	s.publishFrame(el, fr)
 	return true
+}
+
+// Dynamic frame navigation (Issue #866): an iframe a script inserts
+// into the document, or whose src a script changes while it is
+// connected, navigates to the document its src resolves to — the
+// same load a parser-inserted frame gets from the loader — and
+// fires its load event. Only documents the session can read locally
+// (under its base directory: file pages, and the files a host such
+// as the WPT harness serves) navigate this way; a remote URL keeps
+// the netload path, where a fetched frame arrives already marked
+// data-asagao-src, and anything else keeps its empty document.
+
+// noteFrameNav inspects one mutation event for navigation triggers:
+// iframes in an inserted subtree, and src changes on an iframe. It
+// is called from recordMutation, the funnel every DOM mutation in
+// this session passes through.
+func (s *jswaniSession) noteFrameNav(ev *mutationEvent) {
+	switch ev.Type {
+	case "childList":
+		for _, added := range ev.Added {
+			var walk func(n *dom.Node)
+			walk = func(n *dom.Node) {
+				if n.Tag == "iframe" {
+					s.maybeNavigateFrame(n)
+				}
+				for _, c := range n.Children {
+					walk(c)
+				}
+			}
+			walk(added)
+		}
+	case "attributes":
+		if ev.AttrNS == "" && ev.AttrName == "src" && ev.Target.Tag == "iframe" {
+			s.maybeNavigateFrame(ev.Target)
+		}
+	}
+}
+
+// maybeNavigateFrame queues a navigation of el when el is connected
+// to this session's document, its src names a locally readable
+// document, and the frame is not already showing that src. The
+// navigation itself is a separate task: browsers never navigate a
+// frame inside the mutation that asked for it.
+func (s *jswaniSession) maybeNavigateFrame(el *dom.Node) {
+	if s.baseDir == "" {
+		return
+	}
+	src := strings.TrimSpace(el.Attr["src"])
+	if src == "" || s.frameNav[el] == src {
+		return
+	}
+	if !connectedTo(el, s.b.root) {
+		return
+	}
+	if _, ok := s.readFrameSrc(el); !ok {
+		return
+	}
+	s.frameNav[el] = src
+	s.enqueueTaskNamed("framenav", func() { s.navigateFrame(el, src) })
+}
+
+// navigateFrame runs one queued navigation: the frame's document is
+// rebuilt from the file src resolves to, its scripts run in its
+// sub-session (runFrame, as for an initial frame), and the load
+// event fires at the element. A navigation superseded by a newer
+// src, or whose element has left the document, does nothing.
+func (s *jswaniSession) navigateFrame(el *dom.Node, src string) {
+	if strings.TrimSpace(el.Attr["src"]) != src || !connectedTo(el, s.b.root) {
+		return
+	}
+	if _, ok := s.readFrameSrc(el); !ok {
+		return
+	}
+	// Mark the element the way the loader marks a fetched frame, so
+	// frameFor reads the document back and frameHref reports the
+	// reference the script navigated to (fragment included).
+	el.Attr["data-asagao-src"] = src
+	// Drop the previous frame state, so contentDocument rebuilds
+	// over the new document. A srcdoc attribute publishFrame wrote
+	// for the old document goes with it: it is a snapshot of the
+	// document being navigated away from, and its presence would
+	// make runFrame treat the element as a srcdoc frame.
+	s.framesMu.Lock()
+	if old := s.frames[el]; old != nil {
+		if old.ran {
+			delete(el.Attr, "srcdoc")
+		}
+		delete(s.frameRoots, old.root)
+		delete(s.frames, el)
+	}
+	s.framesMu.Unlock()
+	s.runFrame(s.ctx, el)
+	var ran, prevented bool
+	s.fireOpts("load", el, &ran, &prevented, false)
 }
 
 // publishFrame writes the frame document's current tree into el's

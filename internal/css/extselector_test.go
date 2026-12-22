@@ -53,7 +53,13 @@ func TestCompileSelectorExtended(t *testing.T) {
 			t.Errorf("%q: got %d, want %d", sel, got, want)
 		}
 	}
-	for _, bad := range []string{"", "a >", "> a", "a::before", "a:unknown-state", "a[", "p:nth-child(foo)"} {
+	// A known pseudo-element is a valid query selector that
+	// matches nothing (DOM "match a selectors string"); an
+	// unknown one (a::example) stays invalid.
+	if got := count("a::before"); got != 0 {
+		t.Errorf("\"a::before\": got %d, want 0", got)
+	}
+	for _, bad := range []string{"", "a >", "> a", "a::example", "a:unknown-state", "a[", "p:nth-child(foo)"} {
 		if _, ok := CompileSelector(bad); ok {
 			t.Errorf("%q accepted", bad)
 		}

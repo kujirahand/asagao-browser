@@ -185,9 +185,11 @@ func TestSelStructuralPseudoClasses(t *testing.T) {
 		"p:last-of-type":        {"e"},
 		":only-of-type":         {"b", "d", "f"},
 		":not(:nth-child(odd))": {"b", "d", "f"},
-		// Unlike stable Chromium, Asagao follows Selectors Level 4
-		// for whitespace-only text nodes (but not for a nonbreaking space).
-		":empty": {"a", "b", "e"},
+		// Selectors 4 (and the WPT selectors suite): a
+		// whitespace-only text node — like the NBSP in #f —
+		// counts as content; comments do not. So #b (one space)
+		// is not :empty, while #e (comment only) is.
+		":empty": {"a", "e"},
 	} {
 		t.Run(suffix, func(t *testing.T) {
 			rep, code := q(t, page, "#items > "+suffix)
@@ -222,7 +224,7 @@ func TestSelDocumentOrder(t *testing.T) {
 func TestSelUnsupported(t *testing.T) {
 	page := writePage(t)
 	for _, sel := range []string{
-		"div >> p", "[", "div,", ",div", "a:no-such-state", "div::before",
+		"div >> p", "[", "div,", ",div", "a:no-such-state", "div::example",
 		"div >", "#", ".", ":empty()", ":only-of-type()", ":nth-last-of-type",
 		":nth-child(foo)", ":nth-child()", ":nth-child(2 n+1)", ":nth-child(n 1)",
 		":nth-child(n+-2)", ":nth-child(n + +2)", ":nth-child(1.5n)",

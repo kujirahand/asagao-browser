@@ -318,22 +318,30 @@ func runFile(t *testing.T, areaDir, name string) fileReport {
 	if err != nil {
 		t.Fatalf("%s: dom.Parse: %v", name, err)
 	}
-	framesLoaded := markVendoredFrames(areaDir, doc)
+	markVendoredFrames(areaDir, doc)
 	scripts := scripting.Collect(doc, func(src string) (string, bool) {
 		return resolveScript(areaDir, src)
 	})
 	var logs []string
-	s := scripting.NewSession(doc, nil, nil, func(level, text string) {
+	// The test file's own file: URL is the document URL: a frame
+	// src relative to the test file resolves against its directory,
+	// as it resolves against the document's URL on the WPT server.
+	var pageURL *url.URL
+	if abs, err := filepath.Abs(filepath.Join(testdataRoot, rel)); err == nil {
+		pageURL = &url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}
+	}
+	s := scripting.NewSession(doc, pageURL, nil, func(level, text string) {
 		logs = append(logs, level+": "+text)
 	})
 	defer s.Close()
-	if framesLoaded {
-		// The session reads the marked frames' documents back
-		// from the vendored tree, as it reads a fetched frame's
-		// document from the loader's directory.
-		if abs, err := filepath.Abs(testdataRoot); err == nil {
-			s.SetBaseDir(abs)
-		}
+	// The session reads frame documents back from the vendored
+	// tree, as it reads a fetched frame's document from the
+	// loader's directory. The base directory is set unconditionally
+	// (not only when a parser-inserted frame was marked): a frame a
+	// script creates and points into the tree navigates the same
+	// way (Issue #866).
+	if abs, err := filepath.Abs(testdataRoot); err == nil {
+		s.SetBaseDir(abs)
 	}
 	s.Run(scripts)
 

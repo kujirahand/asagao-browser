@@ -8,6 +8,62 @@ import (
 	"github.com/kujirahand/jswani-go/jswani"
 )
 
+// adoptParentWindow points a frame sub-session's window.parent (and
+// window.top, the parent being the top window here) at a proxy for
+// the parent session's window, so a framed document can postMessage
+// to its parent (Issue #866). Only postMessage crosses the session
+// boundary: the payload is exported to plain Go values and
+// re-imported into the parent runtime, which is a structured clone
+// for the JSON-shaped data cross-window messages carry in
+// practice. Reading other properties of the parent window across
+// sessions is not supported.
+func (s *jswaniSession) adoptParentWindow(parent *jswaniSession, sourceWin jswani.Value) {
+	vm := s.vm
+	proxy := vm.NewObject()
+	_ = proxy.Set("postMessage", func(c jswani.FunctionCall) jswani.Value {
+		data := c.Argument(0).Export()
+		targetOrigin := ""
+		if v := c.Argument(1); !jswani.IsUndefined(v) && !jswani.IsNull(v) {
+			targetOrigin = v.String()
+			if o, ok := v.AsObject(); ok {
+				if tv := o.Get("targetOrigin"); !tv.IsZero() && !jswani.IsUndefined(tv) {
+					targetOrigin = tv.String()
+				}
+			}
+		}
+		parent.deliverFrameMessage(data, targetOrigin, s, sourceWin)
+		return jswani.Undefined()
+	})
+	g := vm.GlobalObject()
+	_ = g.Set("parent", proxy)
+	_ = g.Set("top", proxy)
+}
+
+// deliverFrameMessage queues a message event on this session for a
+// postMessage sent by a framed document's session (see
+// adoptParentWindow). The event's source is the frame's
+// contentWindow in this session.
+func (s *jswaniSession) deliverFrameMessage(data interface{}, targetOrigin string, from *jswaniSession, sourceWin jswani.Value) {
+	origin := newLocationParts(from.curURL).Origin
+	if targetOrigin != "" && targetOrigin != "*" && targetOrigin != "/" &&
+		targetOrigin != newLocationParts(s.curURL).Origin {
+		return
+	}
+	vm := s.vm
+	s.enqueueTaskNamed("windowMessage", func() {
+		ev, st := s.newEvent(nil, "message", false, false, nil, map[string]jswani.Value{
+			"data":   vm.ToValue(data),
+			"origin": vm.ToValue(origin),
+			"source": sourceWin,
+			"ports":  vm.NewArray().Val(),
+		})
+		s.dispatchEventInternal(ev, st, s.winNode, nil, nil)
+		if fn, ok := jswani.AssertFunction(vm.GlobalObject().Get("onmessage")); ok {
+			s.call("window message", fn, vm.GlobalObject().Val(), ev.Val())
+		}
+	})
+}
+
 // installWindowPostMessage exposes window.postMessage (Issue #453). The
 // only reachable target is the window itself: the message is handed over
 // as-is (no structured clone), the transfer list is ignored, and
