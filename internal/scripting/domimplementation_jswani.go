@@ -55,6 +55,7 @@ func (s *jswaniSession) installDOMImplementation() {
 			root = root.Parent
 		}
 		d := s.b.newDocument(root, ddoc)
+		s.b.noBrowse[d] = true
 		if hasTitle {
 			// The spec appends a Text node holding the title
 			// verbatim — even when it is empty, and without the
@@ -169,6 +170,7 @@ func (s *jswaniSession) installDOMImplementation() {
 			ddoc.Doctype = dt
 		}
 		d := s.b.newDocument(root, ddoc)
+		s.b.noBrowse[d] = true
 		switch namespace {
 		case nsXHTML:
 			d.Set("contentType", "application/xhtml+xml")

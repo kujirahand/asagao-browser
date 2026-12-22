@@ -577,12 +577,22 @@ func (s *jswaniSession) installFrames() {
 			if !isFrame(n) {
 				return jswani.Undefined()
 			}
+			// An iframe in a document without a browsing
+			// context (a detached document) has no nested
+			// browsing context: its contentWindow is null
+			// (Issue #866).
+			if s.b.noBrowse[s.b.ownerDocOf(n)] {
+				return jswani.Null()
+			}
 			return s.frameFor(n).win.Val()
 		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		proto.DefineAccessorProperty("contentDocument", vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
 			n := s.b.nodeOf(call.This)
 			if !isFrame(n) {
 				return jswani.Undefined()
+			}
+			if s.b.noBrowse[s.b.ownerDocOf(n)] {
+				return jswani.Null()
 			}
 			return s.frameFor(n).doc.Val()
 		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)

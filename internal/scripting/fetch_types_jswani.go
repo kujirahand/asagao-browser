@@ -330,6 +330,11 @@ func (s *jswaniSession) installFetchTypes() {
 		_ = o.SetPrototype(fdProto)
 		st := &formDataState{}
 		s.formDatas[o] = st
+		// new FormData(form) starts from the form's entry list
+		// (Issue #866).
+		if len(call.Arguments) > 0 && s.b != nil {
+			st.entries = append(st.entries, s.b.formDataEntriesOf(call.Argument(0))...)
+		}
 
 		makeEntry := func(name string, val jswani.Value, filename string) formDataEntry {
 			if bo, ok := val.AsObject(); ok {

@@ -264,6 +264,9 @@ func (b *docBinding) attrObject(vm *jswani.Runtime, st *attrState) *jswani.Objec
 	}
 	getter("childNodes", func() jswani.Value { return b.emptyNodeList() })
 	o.Set("hasChildNodes", func() bool { return false })
+	o.Set("isSameNode", func(value jswani.Value) bool {
+		return value.StrictEquals(o.Val())
+	})
 	o.Set("contains", func(call jswani.FunctionCall) jswani.Value {
 		return vm.ToValue(call.Argument(0).StrictEquals(o.Val()))
 	})

@@ -9,6 +9,31 @@ import (
 	"github.com/kujirahand/jswani-go/jswani"
 )
 
+// encodeURLQuery percent-encodes the bytes of a resolved URL's
+// query per the URL Standard's query percent-encode set (plus the
+// apostrophe for special schemes). net/url prints RawQuery
+// verbatim, so without this a non-ASCII query would serialize raw
+// (ä) instead of percent-encoded (%C3%A4) (Issue #866). Existing
+// %XX escapes pass through: '%' itself is not in the set.
+func encodeURLQuery(q, scheme string) string {
+	special := scheme == "http" || scheme == "https" || scheme == "ws" ||
+		scheme == "wss" || scheme == "ftp" || scheme == "file"
+	const hexd = "0123456789ABCDEF"
+	var sb strings.Builder
+	for i := 0; i < len(q); i++ {
+		c := q[i]
+		if c <= 0x1f || c > 0x7e || c == ' ' || c == '"' || c == '#' ||
+			c == '<' || c == '>' || (special && c == '\'') {
+			sb.WriteByte('%')
+			sb.WriteByte(hexd[c>>4])
+			sb.WriteByte(hexd[c&0xf])
+		} else {
+			sb.WriteByte(c)
+		}
+	}
+	return sb.String()
+}
+
 // installLocation exposes the page URL as location (window.location, the
 // global) and document.location, plus document.URL. Values reflect the live
 // session URL so history.pushState / replaceState / traversal and
@@ -108,10 +133,23 @@ func (s *jswaniSession) installLocation() {
 	s.b.resolveHref = func(raw string) string {
 		base := s.resolveBaseURL()
 		ref, err := url.Parse(raw)
-		if base == nil || err != nil {
+		if err != nil {
 			return raw
 		}
-		return base.ResolveReference(ref).String()
+		if base == nil {
+			// No document base (a detached document, or a session
+			// without a URL): an absolute reference still
+			// serializes per the URL Standard, query encoding
+			// included; anything else is returned as written.
+			if ref.IsAbs() {
+				ref.RawQuery = encodeURLQuery(ref.RawQuery, ref.Scheme)
+				return ref.String()
+			}
+			return raw
+		}
+		resolved := base.ResolveReference(ref)
+		resolved.RawQuery = encodeURLQuery(resolved.RawQuery, resolved.Scheme)
+		return resolved.String()
 	}
 	// document.referrer is the referring document's URL and "" when
 	// there was none; it is never undefined (Issue #372).

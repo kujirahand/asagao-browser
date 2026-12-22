@@ -597,6 +597,7 @@ func (s *jswaniSession) install() {
 	}
 	mark(s.b.root)
 	s.installLocation()
+	s.installNamedWindowAccess()
 	s.installHistory()
 	s.installNavigator()
 	s.installPerformance()
@@ -694,6 +695,65 @@ func indexOfNode(list []*dom.Node, n *dom.Node) int {
 
 // addEventHandlers exposes common inline event handler content attributes
 // and properties (onclick, oninput, onchange, onsubmit).
+// installNamedWindowAccess installs the window named properties
+// (Issue #866): an element with an id — or a name, for the elements
+// the HTML Standard lists (a, applet, area, embed, form, frameset,
+// img, object) — becomes reachable as a bare global identifier.
+// Browsers resolve these through a dedicated named-properties
+// object in the window's prototype chain, live with the tree;
+// asagao installs them once, at session setup, as plain global
+// properties (elements a script adds later are not picked up, and
+// a name the global already carries — a built-in like "document"
+// — is never overwritten). Several elements sharing a name yield
+// a collection, as in browsers.
+func (s *jswaniSession) installNamedWindowAccess() {
+	b := s.b
+	if b == nil || b.root == nil || b.liveColl == nil {
+		return
+	}
+	named := map[string][]*dom.Node{}
+	var order []string
+	add := func(name string, n *dom.Node) {
+		if name == "" {
+			return
+		}
+		if _, ok := named[name]; !ok {
+			order = append(order, name)
+		}
+		named[name] = append(named[name], n)
+	}
+	var walk func(n *dom.Node)
+	walk = func(n *dom.Node) {
+		if isElementNode(n) {
+			if id, ok := n.Attr["id"]; ok && id != "" {
+				add(id, n)
+			} else if nm, ok := n.Attr["name"]; ok && nm != "" {
+				switch n.Tag {
+				case "a", "applet", "area", "embed", "form", "frameset", "img", "object":
+					add(nm, n)
+				}
+			}
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(b.root)
+	g := s.vm.GlobalObject()
+	for _, name := range order {
+		if v := g.Get(name); !v.IsZero() {
+			continue
+		}
+		els := named[name]
+		if len(els) == 1 {
+			_ = g.Set(name, b.wrap(els[0]))
+		} else {
+			snapshot := els
+			_ = g.Set(name, b.liveColl(func() []*dom.Node { return snapshot }))
+		}
+	}
+}
+
 func (s *jswaniSession) addEventHandlers(o *jswani.Object, n *dom.Node) {
 	for _, prop := range []string{"onclick", "oninput", "onchange", "onsubmit"} {
 		prop := prop

@@ -43,11 +43,40 @@ func (s *jswaniSession) requestSubmitForm(f, submitter *dom.Node) {
 // addFormSubmitMethods gives a form element submit() and
 // requestSubmit(). submit() dispatches no submit event; requestSubmit()
 // dispatches it first and submits unless a handler cancels it.
-// Constraint validation is not implemented.
+// It also installs the elements collection and checkValidity /
+// reportValidity, answered from the value-missing slice of
+// constraint validation (form_jswani.go, Issue #866).
 func (s *jswaniSession) addFormSubmitMethods(o *jswani.Object, n *dom.Node) {
 	if n.Tag != "form" {
 		return
 	}
+	// HTMLFormElement.elements: the live
+	// HTMLFormControlsCollection of the form's listed elements.
+	if s.b.liveColl != nil && s.b.ifaces != nil && s.b.ifaces.htmlFormControls != nil {
+		o.DefineAccessorProperty("elements",
+			s.vm.ToValue(func() jswani.Value {
+				v := s.b.liveColl(func() []*dom.Node { return listedFormElements(n) })
+				mustObject(v).SetPrototype(s.b.ifaces.htmlFormControls)
+				return v
+			}),
+			jswani.Value{}, jswani.FLAG_TRUE, jswani.FLAG_TRUE)
+	}
+	o.Set("checkValidity", func() bool {
+		for _, el := range listedFormElements(n) {
+			if controlInvalid(el) {
+				return false
+			}
+		}
+		return true
+	})
+	o.Set("reportValidity", func() bool {
+		for _, el := range listedFormElements(n) {
+			if controlInvalid(el) {
+				return false
+			}
+		}
+		return true
+	})
 	o.Set("submit", func(call jswani.FunctionCall) jswani.Value {
 		s.requestSubmitForm(n, nil)
 		return jswani.Undefined()

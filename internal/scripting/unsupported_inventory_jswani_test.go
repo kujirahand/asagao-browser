@@ -76,17 +76,19 @@ if (!el.lastElementChild || el.lastElementChild.tagName !== "SPAN") works.push("
 var p1 = document.getElementById("p1");
 if (!p1.nextElementSibling || p1.nextElementSibling.tagName !== "SPAN") works.push("nextElementSibling");
 if (!el.lastElementChild.previousElementSibling || el.lastElementChild.previousElementSibling.id !== "p1") works.push("previousElementSibling");
-// children and the getAttributeNames result are snapshots: a
+// children and the getAttributeNames result were snapshots: a
 // previously returned array does not change when the element
 // does, a fresh read does. childNodes joined attributes as the
 // exception in Issue #866 stage 6: one persistent, live NodeList
-// per node (attributes since stage 3).
+// per node (attributes since stage 3). children followed in the
+// final phase of Issue #866: HTMLCollection is a live proxy now,
+// so a held collection tracks the element too.
 var cn = el.childNodes; var at = el.attributes; var ch = el.children;
 var an = el.getAttributeNames();
 el.appendChild(document.createElement("b"));
 el.setAttribute("title", "t");
 if (cn !== el.childNodes || cn.length !== 3 || el.childNodes.length !== 3) works.push("childNodes-live");
-if (ch.length !== 2 || el.children.length !== 3) works.push("children-snapshot");
+if (ch.length !== 3 || el.children.length !== 3) works.push("children-live");
 if (at.length !== 5 || el.attributes !== at || el.attributes.length !== 5) works.push("attributes-live");
 if (an.join(",") !== "id,class,data-foo-bar,data-new-prop" || el.getAttributeNames().join(",") !== "id,class,data-foo-bar,data-new-prop,title") works.push("getAttributeNames-snapshot:" + an.join(","));
 // Element.getAttributeNames was implemented in #831: it returns

@@ -243,7 +243,7 @@ wpt:event-global-event-targets.html#1 fail
 wpt:event-global-event-targets.html#2 fail
 wpt:event-global-event-targets.html#3 fail
 wpt:event-global-event-targets.html#4 fail
-wpt:event-global-is-still-set-when-coercing-beforeunload-result.html#0 fail
+wpt:event-global-is-still-set-when-coercing-beforeunload-result.html#- no-results
 wpt:event-global-is-still-set-when-reporting-exception-onerror.html#0 fail
 wpt:event-global.html#0 fail
 wpt:event-global.html#1 fail
@@ -261,6 +261,6 @@ wpt:mouse-event-retarget.html#0 fail
 wpt:passive-by-default-non-node.html#1 fail
 wpt:preventDefault-during-activation-behavior.html#0 fail
 wpt:replace-event-listener-null-browsing-context-crash.html#- no-results
-wpt:shadow-relatedTarget.html#- no-results
+wpt:shadow-relatedTarget.html#0 fail
 wpt:window-composed-path.html#0 fail
 wpt:window-event-restored-after-throwing-onerror.html#0 fail

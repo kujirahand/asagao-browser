@@ -32,6 +32,12 @@ func (s *jswaniSession) installDOMParser() {
 		}
 		str := call.Argument(0).String()
 		typ := call.Argument(1).String()
+		// A DOMParser document has no browsing context.
+		mkDoc := func(root *dom.Node, ddoc *dom.Document) jswani.Value {
+			d := s.b.newDocument(root, ddoc)
+			s.b.noBrowse[d] = true
+			return d.Val()
+		}
 		switch typ {
 		case "text/html":
 			ddoc, err := dom.Parse(strings.NewReader(str))
@@ -49,17 +55,17 @@ func (s *jswaniSession) installDOMParser() {
 			for root.Parent != nil {
 				root = root.Parent
 			}
-			return s.b.newDocument(root, ddoc).Val()
+			return mkDoc(root, ddoc)
 		case "text/xml", "application/xml", "application/xhtml+xml", "image/svg+xml":
 			ddoc, err := dom.ParseXML(strings.NewReader(str))
 			if err != nil {
 				root := &dom.Node{Tag: "parsererror", NS: parserErrorNS, Attr: map[string]string{}}
 				root.Children = []*dom.Node{{Text: err.Error(), Parent: root}}
 				ddoc = &dom.Document{ContentType: typ, DocChildren: []*dom.Node{root}}
-				return s.b.newDocument(root, ddoc).Val()
+				return mkDoc(root, ddoc)
 			}
 			ddoc.ContentType = typ
-			return s.b.newDocument(ddoc.DocumentElement(), ddoc).Val()
+			return mkDoc(ddoc.DocumentElement(), ddoc)
 		}
 		panic(vm.NewTypeError("Failed to execute 'parseFromString' on 'DOMParser': The provided value '" + typ + "' is not a valid enum value of type SupportedType."))
 	})
