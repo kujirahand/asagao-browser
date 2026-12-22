@@ -121,6 +121,26 @@ func (s *jswaniSession) newEvent(base *jswani.Object, typ string, bubbles, cance
 	_ = ev.Set("timeStamp", float64(time.Since(s.perfOrigin))/float64(time.Millisecond))
 	_ = ev.DefineAccessorProperty("defaultPrevented", vm.ToValue(func() bool { return st.prevented }),
 		jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	// The legacy aliases of the DOM spec: cancelBubble reflects the
+	// stop propagation flag (which stopImmediatePropagation also
+	// sets), and returnValue is the inverse of the canceled flag.
+	// Both setters can only raise their flag: assigning false to
+	// cancelBubble or true to returnValue does not undo a stop or a
+	// cancel, and returnValue cannot cancel a non-cancelable event.
+	_ = ev.DefineAccessorProperty("cancelBubble", vm.ToValue(func() bool { return st.stop }),
+		vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
+			if call.Argument(0).ToBoolean() {
+				st.stop = true
+			}
+			return jswani.Undefined()
+		}), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	_ = ev.DefineAccessorProperty("returnValue", vm.ToValue(func() bool { return !st.prevented }),
+		vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
+			if !call.Argument(0).ToBoolean() && st.cancelable {
+				st.prevented = true
+			}
+			return jswani.Undefined()
+		}), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	_ = ev.Set("preventDefault", func() {
 		if st.cancelable && !st.inPassive {
 			st.prevented = true
@@ -554,6 +574,13 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 	// the bubble phase. It reports false when dispatch must stop
 	// entirely (an interrupt, or stopImmediatePropagation).
 	invoke := func(node *dom.Node, phase int, capture *bool) bool {
+		// The DOM invoke step returns early when the stop propagation
+		// flag is set. This is also what keeps a stopPropagation() or
+		// cancelBubble = true issued before dispatchEvent from letting
+		// even the ancestors' capture listeners run.
+		if st.stop {
+			return false
+		}
 		var ls []*listener
 		for _, l := range s.listeners[node] {
 			if l.typ != typ {
