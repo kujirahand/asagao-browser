@@ -28,8 +28,9 @@ var missing = [];
 function absent(label, v){ if (v !== undefined) missing.push(label + "=" + typeof v); }
 // document: every listed member is absent.
 ["visibilityState","hidden","scripts"].forEach(function(k){ absent("document."+k, document[k]); });
-// Element / Node: every listed member is absent.
-["outerHTML"].forEach(function(k){ absent("el."+k, el[k]); });
+// Element.outerHTML was implemented in Issue #866 stage 6: the
+// getter serializes the element, the setter replaces it.
+if (typeof el.outerHTML !== "string" || el.outerHTML.indexOf('id="a"') < 0) works.push("outerHTML");
 // matches() was implemented with the prototype query methods (Issue #541).
 if (typeof el.matches !== "function" || !el.matches("div")) works.push("el.matches=function");
 // URLSearchParams.sort and XMLHttpRequest.upload are absent.
@@ -75,15 +76,16 @@ if (!el.lastElementChild || el.lastElementChild.tagName !== "SPAN") works.push("
 var p1 = document.getElementById("p1");
 if (!p1.nextElementSibling || p1.nextElementSibling.tagName !== "SPAN") works.push("nextElementSibling");
 if (!el.lastElementChild.previousElementSibling || el.lastElementChild.previousElementSibling.id !== "p1") works.push("previousElementSibling");
-// childNodes / children and the getAttributeNames result are
-// snapshots: a previously returned array does not change when the
-// element does, a fresh read does. attributes is the exception
-// since Issue #866 stage 3: one persistent, live NamedNodeMap.
+// children and the getAttributeNames result are snapshots: a
+// previously returned array does not change when the element
+// does, a fresh read does. childNodes joined attributes as the
+// exception in Issue #866 stage 6: one persistent, live NodeList
+// per node (attributes since stage 3).
 var cn = el.childNodes; var at = el.attributes; var ch = el.children;
 var an = el.getAttributeNames();
 el.appendChild(document.createElement("b"));
 el.setAttribute("title", "t");
-if (cn.length !== 2 || el.childNodes.length !== 3) works.push("childNodes-snapshot");
+if (cn !== el.childNodes || cn.length !== 3 || el.childNodes.length !== 3) works.push("childNodes-live");
 if (ch.length !== 2 || el.children.length !== 3) works.push("children-snapshot");
 if (at.length !== 5 || el.attributes !== at || el.attributes.length !== 5) works.push("attributes-live");
 if (an.join(",") !== "id,class,data-foo-bar,data-new-prop" || el.getAttributeNames().join(",") !== "id,class,data-foo-bar,data-new-prop,title") works.push("getAttributeNames-snapshot:" + an.join(","));

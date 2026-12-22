@@ -167,10 +167,18 @@ throws("cd-invalid", "InvalidCharacterError", function(){ impl.createDocument(nu
 var typeErr = "";
 try { impl.createDocument(); } catch (e) { typeErr = e.name; }
 eq("cd-missing-args", typeErr, "TypeError");
-// Doctype association: reuse throws WrongDocumentError.
+// Doctype association: since stage 6 a doctype passed to
+// createDocument is moved, not rejected (the current spec has no
+// WrongDocumentError here); the second document takes it over.
 var dt = impl.createDocumentType("html", "", "");
-impl.createDocument(null, "html", dt);
-throws("cd-doctype-reuse", "WrongDocumentError", function(){ impl.createDocument(null, "html", dt); });
+var cdFirst = impl.createDocument(null, "html", dt);
+var cdSecond = null;
+try { cdSecond = impl.createDocument(null, "html", dt); } catch (e) { bad.push("cd-doctype-reuse: threw " + e.name); }
+if (cdSecond !== null) {
+  eq("cd-doctype-moved", cdSecond.doctype, dt);
+  eq("cd-doctype-moved-owner", dt.ownerDocument, cdSecond);
+  eq("cd-doctype-first-lost", cdFirst.doctype, null);
+}
 bad.join("\n");
 `, "wpt866")
 	if err != nil {

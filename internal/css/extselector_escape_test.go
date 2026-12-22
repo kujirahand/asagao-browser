@@ -173,7 +173,7 @@ func TestReadIdentEscapes(t *testing.T) {
 		{`\110000 x`, "�x", 9},
 		{`\0000041`, "\x041", 8}, // at most 6 hex digits: \000004 then a literal 1
 		{"\\éx", "éx", 4},
-		{`ab\`, "ab", 2},
+		{`ab\`, "ab�", 3}, // an escape at the end of the input yields U+FFFD
 		{"ab\\\ncd", "ab", 2},
 		{"\\31\r\n23", "123", 7},   // a CRLF pair is the one whitespace terminator
 		{"ab\\\r\ncd", "ab", 2},   // a backslash before a newline is invalid
@@ -202,12 +202,22 @@ func TestPageIdentifierEscapes(t *testing.T) {
 }
 
 func TestEscapedSelectorInvalid(t *testing.T) {
-	for _, bad := range []string{`.a\`, "div.\\\nb", `.\`} {
+	// A backslash before a newline is an invalid escape, so the
+	// selector is invalid. (A backslash at the very end of the
+	// input is NOT invalid: it yields U+FFFD per CSS Syntax, so
+	// `.a\` selects the class "a\uFFFD" — see WPT
+	// ParentNode-querySelector-escapes, Issue #866.)
+	for _, bad := range []string{"div.\\\nb"} {
 		// No panic; a stylesheet rule with such a selector must simply not match.
 		if _, ok := CompileSelector(bad); ok {
 			t.Errorf("%q accepted", bad)
 		}
 		got := redIDs(t, `<style>`+bad+` { background-color: #ff0000 }</style><p id="a" class="a"></p>`, "a")
 		wantRed(t, got)
+	}
+	for _, good := range []string{`.a\`, `.\`} {
+		if _, ok := CompileSelector(good); !ok {
+			t.Errorf("%q rejected, want valid (trailing escape is U+FFFD)", good)
+		}
 	}
 }

@@ -85,13 +85,16 @@ console.log(document.title);
 func TestDetachedDocumentImplementation(t *testing.T) {
 	got := runImpl(t, `
 var d = document.implementation.createHTMLDocument('');
+// Each document has its own DOMImplementation object (Issue #866
+// stage 6): a doctype's ownerDocument is the document whose
+// implementation created it, which requires per-document objects.
 console.log(d.implementation === document.implementation, d.implementation instanceof DOMImplementation);
 console.log(typeof d.implementation.createHTMLDocument);
 // Since Issue #866 an element's ownerDocument is its own
 // document, including for detached documents.
 console.log(d.body.ownerDocument === d, d.createElement('div').ownerDocument === d);
 `)
-	wantLines(t, got, "true true", "function", "true true")
+	wantLines(t, got, "false true", "function", "true true")
 }
 
 func TestDOMImplementationMisc(t *testing.T) {

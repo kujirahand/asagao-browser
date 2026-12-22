@@ -4,6 +4,7 @@ package scripting
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/kujirahand/jswani-go/jswani"
@@ -296,12 +297,37 @@ func newStyleObject(vm *jswani.Runtime, b *docBinding, n *dom.Node) jswani.Value
 	return proxy.Val()
 }
 
+// splitASCIIWhitespace splits s on runs of ASCII whitespace
+// (TAB, LF, FF, CR, SPACE) — the DOM "split a string on ASCII
+// whitespace" algorithm. Unlike strings.Fields it does not treat
+// VT or Unicode spaces as separators, so a class token can
+// contain those (Issue #866).
+func splitASCIIWhitespace(s string) []string {
+	var out []string
+	i := 0
+	for i < len(s) {
+		for i < len(s) && isASCIIWhitespace(rune(s[i])) {
+			i++
+		}
+		if i >= len(s) {
+			break
+		}
+		j := i
+		for j < len(s) && !isASCIIWhitespace(rune(s[j])) {
+			j++
+		}
+		out = append(out, s[i:j])
+		i = j
+	}
+	return out
+}
+
 // classTokensOf parses a class attribute value into an ordered,
 // duplicate-free token list.
 func classTokensOf(attr string) []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, f := range strings.Fields(attr) {
+	for _, f := range splitASCIIWhitespace(attr) {
 		if !seen[f] {
 			seen[f] = true
 			out = append(out, f)
@@ -315,16 +341,37 @@ func classTokens(n *dom.Node) []string { return classTokensOf(n.Attr["class"]) }
 
 func setClassTokens(b *docBinding, n *dom.Node, toks []string) {
 	if len(toks) == 0 {
-		b.deleteAttrMutating(n, "class")
+		// The DOMTokenList update steps: an empty token set sets
+		// a present class attribute to the empty string rather
+		// than removing it; an absent attribute stays absent
+		// (Issue #866).
+		if _, has := n.Attr["class"]; has {
+			b.setAttrMutating(n, "class", "")
+		}
 		return
 	}
 	b.setAttrMutating(n, "class", strings.Join(toks, " "))
 }
 
 // newClassListObject builds el.classList for n. domErr builds the named
-// DOMException-style error that token validation throws.
-func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node, domErr func(name, msg string) *jswani.Object) jswani.Value {
+// DOMException-style error that token validation throws. The
+// returned sync function refreshes the list's indexed own
+// properties (classList[0], ...) from the current tokens; the
+// classList getter calls it on every access so changes made
+// through the class attribute are reflected too (Issue #866).
+func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node, domErr func(name, msg string) *jswani.Object) (jswani.Value, func()) {
 	o := vm.NewObject()
+	indexed := 0
+	syncIndexes := func() {
+		toks := classTokens(n)
+		for i, tok := range toks {
+			o.Set(strconv.Itoa(i), tok)
+		}
+		for i := len(toks); i < indexed; i++ {
+			_ = o.Delete(strconv.Itoa(i))
+		}
+		indexed = len(toks)
+	}
 	// validate throws SyntaxError for an empty token and
 	// InvalidCharacterError for one containing ASCII whitespace.
 	validate := func(tok string) {
@@ -351,6 +398,7 @@ func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node, domErr f
 			}
 		}
 		setClassTokens(b, n, toks)
+		syncIndexes()
 		return jswani.Undefined()
 	})
 	o.Set("remove", func(call jswani.FunctionCall) jswani.Value {
@@ -368,6 +416,7 @@ func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node, domErr f
 			}
 		}
 		setClassTokens(b, n, toks)
+		syncIndexes()
 		return jswani.Undefined()
 	})
 	o.Set("toggle", func(call jswani.FunctionCall) jswani.Value {
@@ -393,6 +442,7 @@ func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node, domErr f
 		if want && !present {
 			toks = append(toks, name)
 			setClassTokens(b, n, toks)
+			syncIndexes()
 		}
 		if !want && present {
 			out := toks[:0]
@@ -403,11 +453,18 @@ func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node, domErr f
 			}
 			toks = out
 			setClassTokens(b, n, toks)
+			syncIndexes()
 		}
 		return vm.ToValue(want)
 	})
 	o.Set("replace", func(call jswani.FunctionCall) jswani.Value {
 		old, repl := call.Argument(0).String(), call.Argument(1).String()
+		// replace validates both tokens' emptiness before
+		// either's whitespace (Issue #866): (" ", "") is a
+		// SyntaxError, not an InvalidCharacterError.
+		if old == "" || repl == "" {
+			panic(domErr("SyntaxError", "The token provided must not be empty."))
+		}
 		validate(old)
 		validate(repl)
 		toks := classTokens(n)
@@ -417,15 +474,20 @@ func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node, domErr f
 		}
 		toks[at] = repl
 		setClassTokens(b, n, classTokensOf(strings.Join(toks, " ")))
+		syncIndexes()
 		return vm.ToValue(true)
 	})
-	o.Set("contains", func(name string) bool {
+	o.Set("contains", func(call jswani.FunctionCall) jswani.Value {
+		// The argument converts like a WebIDL DOMString
+		// (null -> "null"), which the Go string conversion
+		// does not do, so read it from the call (Issue #866).
+		name := call.Argument(0).String()
 		for _, t := range classTokens(n) {
 			if t == name {
-				return true
+				return vm.ToValue(true)
 			}
 		}
-		return false
+		return vm.ToValue(false)
 	})
 	o.Set("item", func(i int) jswani.Value {
 		toks := classTokens(n)
@@ -495,9 +557,13 @@ func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node, domErr f
 	}
 	if err := o.DefineAccessorProperty("value",
 		vm.ToValue(func(jswani.FunctionCall) jswani.Value { return vm.ToValue(n.Attr["class"]) }),
-		vm.ToValue(func(v string) { setClassTokens(b, n, classTokensOf(v)) }),
+		vm.ToValue(func(v string) {
+			setClassTokens(b, n, classTokensOf(v))
+			syncIndexes()
+		}),
 		jswani.FLAG_TRUE, jswani.FLAG_TRUE); err != nil {
 		panic(err)
 	}
-	return o.Val()
+	syncIndexes()
+	return o.Val(), syncIndexes
 }

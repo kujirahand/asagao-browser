@@ -3,6 +3,8 @@
 package scripting
 
 import (
+	"strings"
+
 	"github.com/kujirahand/jswani-go/jswani"
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
@@ -26,6 +28,9 @@ type interfaceSet struct {
 	documentType     *jswani.Object            // DocumentType.prototype
 	element          *jswani.Object            // Element.prototype
 	htmlElem         *jswani.Object            // HTMLElement.prototype (fallback)
+	htmlUnknown      *jswani.Object            // HTMLUnknownElement.prototype
+	svgElem          *jswani.Object            // SVGElement.prototype (fallback for SVG tags)
+	mathElem         *jswani.Object            // MathMLElement.prototype (fallback for MathML tags)
 	document         *jswani.Object            // HTMLDocument.prototype
 	documentBase     *jswani.Object            // Document.prototype
 	xmlDocument      *jswani.Object            // XMLDocument.prototype
@@ -95,6 +100,18 @@ var tagInterfaces = map[string]string{
 	"optgroup": "HTMLOptGroupElement", "output": "HTMLOutputElement",
 	"progress": "HTMLProgressElement", "slot": "HTMLSlotElement",
 	"time": "HTMLTimeElement", "track": "HTMLTrackElement",
+	"dir": "HTMLDirectoryElement", "font": "HTMLFontElement",
+	"frame": "HTMLFrameElement", "param": "HTMLParamElement",
+	// HTMLFrameSetElement is deliberately absent: defining the
+	// constructor makes the WPT events suite's
+	// Body-FrameSet-Event-Handlers file run to completion (its
+	// setup currently aborts on the missing constructor), which
+	// surfaces 43 handler-attribute subtests that need the
+	// body/frameset WindowEventHandlers forwarding implemented
+	// first — separate, events-side work (Issue #866).
+	"listing": "HTMLPreElement", "xmp": "HTMLPreElement",
+	"applet": "HTMLAppletElement", "marquee": "HTMLMarqueeElement",
+	"basefont": "HTMLBaseFontElement",
 	// SVG elements (Issue #702): tag names are the HTML parser's
 	// adjusted names, camelCase included. dom.Node carries no
 	// namespace, so interfaces are chosen by tag name alone — the
@@ -167,6 +184,26 @@ var tagInterfaces = map[string]string{
 	"mstack": "MathMLElement", "msrow": "MathMLElement",
 	"mscarry": "MathMLElement", "mscarries": "MathMLElement",
 	"msline": "MathMLElement", "mlongdiv": "MathMLElement",
+}
+
+// plainHTMLElements are the HTML element names whose interface is
+// plain HTMLElement (the HTML Standard's element index): they are
+// known elements, so they are not HTMLUnknownElement, but they
+// have no dedicated interface either.
+var plainHTMLElements = map[string]bool{
+	"abbr": true, "address": true, "article": true, "aside": true,
+	"b": true, "bdi": true, "bdo": true, "cite": true, "code": true,
+	"dd": true, "dfn": true, "dt": true, "em": true,
+	"figcaption": true, "figure": true, "footer": true,
+	"header": true, "hgroup": true, "i": true, "kbd": true,
+	"mark": true, "nav": true, "noscript": true, "rp": true,
+	"rt": true, "ruby": true, "s": true, "samp": true,
+	"search": true, "section": true, "small": true, "strong": true,
+	"sub": true, "sup": true, "u": true, "var": true, "wbr": true,
+	// Obsolete elements the HTML Standard still lists with the
+	// HTMLElement interface.
+	"acronym": true, "big": true, "center": true, "noframes": true,
+	"plaintext": true, "strike": true, "tt": true,
 }
 
 // nnmTarget is the element one NamedNodeMap object reflects; the
@@ -293,6 +330,7 @@ func installInterfaces(vm *jswani.Runtime) *interfaceSet {
 	set.processingInstr = mk("ProcessingInstruction", charData)
 	set.element = mk("Element", set.node)
 	set.htmlElem = mk("HTMLElement", set.element)
+	set.htmlUnknown = mk("HTMLUnknownElement", set.htmlElem)
 	// HTMLElement is constructible only for custom elements (Issue
 	// #462): `class X extends HTMLElement` reaches it through super().
 	// The hook, installed by installCustomElements, returns the element
@@ -435,6 +473,16 @@ func installInterfaces(vm *jswani.Runtime) *interfaceSet {
 		}
 		set.byTag[tag] = proto
 	}
+	set.svgElem = seen["SVGElement"]
+	set.mathElem = seen["MathMLElement"]
+	// Element.prototype[Symbol.unscopables] reports the
+	// ChildNode / ParentNode methods as unscopable, as WebIDL
+	// prescribes for them (Issue #866).
+	unscopables := vm.NewObject()
+	for _, name := range []string{"before", "after", "replaceWith", "remove", "append", "prepend", "replaceChildren"} {
+		_ = unscopables.Set(name, true)
+	}
+	_ = set.element.SetSymbol(jswani.SymUnscopables, unscopables.Val())
 	return set
 }
 
@@ -458,18 +506,44 @@ func (s *interfaceSet) protoFor(n *dom.Node) *jswani.Object {
 	if n.Tag == doctypeTag {
 		return s.documentType
 	}
-	// The interface is chosen by local name: a createElementNS
-	// element with qualified name "foo:div" in the HTML namespace
-	// is an HTMLDivElement (Issue #866).
+	// The interface is chosen by namespace and local name: a
+	// createElementNS element with qualified name "foo:div" in the
+	// HTML namespace is an HTMLDivElement, while the same local
+	// name in another namespace is a plain Element (Issue #866).
 	local := n.Tag
 	if n.Prefix != "" {
 		local = n.Tag[len(n.Prefix)+1:]
 	}
-	if p, ok := s.byTag[local]; ok {
-		return p
+	switch n.NS {
+	case nsXHTML:
+		if p, ok := s.byTag[local]; ok {
+			return p
+		}
+		// Known elements without a dedicated interface, and
+		// valid custom element names (even before upgrade), are
+		// plain HTMLElement; any other name is an
+		// HTMLUnknownElement.
+		if plainHTMLElements[local] || strings.Contains(local, "-") {
+			return s.htmlElem
+		}
+		return s.htmlUnknown
+	case nsSVG:
+		if p, ok := s.byTag[local]; ok {
+			return p
+		}
+		if s.svgElem != nil {
+			return s.svgElem
+		}
+	case nsMathML:
+		if p, ok := s.byTag[local]; ok {
+			return p
+		}
+		if s.mathElem != nil {
+			return s.mathElem
+		}
 	}
 	if n.Tag != "" {
-		return s.htmlElem
+		return s.element
 	}
 	return s.node
 }

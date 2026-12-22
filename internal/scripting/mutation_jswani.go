@@ -596,7 +596,7 @@ func (b *docBinding) setCharacterDataMode(n *dom.Node, text string, always bool)
 // childList replacement (old children removed, the new text node
 // added) on any other node.
 func (b *docBinding) setTextContentMutating(n *dom.Node, text string) {
-	if n.IsText() {
+	if n.IsText() || n.Tag == commentTag || n.Tag == piTag {
 		// textContent on a CharacterData node is a replace data
 		// (0, length, value) for live ranges (Issue #866), and
 		// replace data queues its record even when the value is
@@ -613,4 +613,5 @@ func (b *docBinding) setTextContentMutating(n *dom.Node, text string) {
 	b.preRemoveChildren(n)
 	dom.SetTextContent(n, text)
 	b.childListMutating(n, append([]*dom.Node(nil), n.Children...), old, nil, nil)
+	b.syncChildList(n)
 }

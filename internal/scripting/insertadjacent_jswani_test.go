@@ -98,7 +98,11 @@ func TestInsertAdjacentHTMLTableContext(t *testing.T) {
 // Issue #173: insertAdjacentElement moves an element to the four
 // positions, returns it, returns null when there is no parent to
 // insert next to, and throws for bad positions, non-elements and
-// cycles.
+// cycles. Inserting next to the document element throws
+// HierarchyRequestError instead of returning null: its parent is
+// the document, and an element cannot be inserted into a document
+// that already has one (Issue #866, per the DOM spec and WPT
+// insert-adjacent.html).
 func TestInsertAdjacentElement(t *testing.T) {
 	_, got := runHTML(t,
 		`<html><body><div id="host"><p id="a">A</p><p id="b">B</p></div><p id="m">M</p></body></html>`,
@@ -109,8 +113,8 @@ func TestInsertAdjacentElement(t *testing.T) {
 		 console.log("ret", ret === m, host.textContent);
 		 ret = a.insertAdjacentElement("afterend", b);
 		 console.log("moved", ret === b, host.textContent);
-		 ret = document.documentElement.insertAdjacentElement("beforebegin", m);
-		 console.log("parentless", ret === null);
+		 try { document.documentElement.insertAdjacentElement("beforebegin", m); console.log("root no throw"); }
+		 catch (e) { console.log("root throws", e.name); }
 		 var x = document.getElementById("a");
 		 x.insertAdjacentElement("afterend", document.getElementById("b"));
 		 host.insertAdjacentElement("afterbegin", x);
@@ -122,7 +126,7 @@ func TestInsertAdjacentElement(t *testing.T) {
 		 try { host.insertAdjacentElement("beforeend", {}); console.log("no throw arg"); }
 		 catch (e) { console.log("caught arg"); }`)
 	for _, frag := range []string{
-		"log: ret true AMB", "log: moved true ABM", "log: parentless true",
+		"log: ret true AMB", "log: moved true ABM", "log: root throws HierarchyRequestError",
 		"log: selfref noop ABM",
 		"log: caught cycle", "log: caught pos", "log: caught arg",
 	} {

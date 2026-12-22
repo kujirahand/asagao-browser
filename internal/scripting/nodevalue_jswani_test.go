@@ -9,8 +9,13 @@ import "testing"
 // undefined here, so every SSR text mismatched and React dropped
 // the hydrated tree. These tests pin the DOM-spec behavior: the
 // value lives on text and comment nodes, elements and documents
-// report null, assigning null to nodeValue stores the empty string
-// ([LegacyNullToEmptyString]) while data stringifies it.
+// report null, and assigning null to either nodeValue or data
+// stores the empty string: both attributes carry
+// [LegacyNullToEmptyString] in the DOM Standard's IDL, which
+// maps null only — undefined still stringifies (an earlier
+// version of this test pinned data as a plain DOMString where
+// null stringified too; WPT CharacterData-data.html and the IDL
+// say otherwise, corrected in Issue #866).
 
 func TestNodeValueAndData(t *testing.T) {
 	log, _ := collectLog()
@@ -33,11 +38,11 @@ text.data = "again";
 if (text.nodeValue !== "again") bad.push("data set -> nodeValue=" + text.nodeValue);
 text.nodeValue = null;
 if (text.nodeValue !== "") bad.push("nodeValue null set -> " + JSON.stringify(text.nodeValue));
-// data is a plain DOMString (no LegacyNullToEmptyString): null and
-// undefined stringify instead of becoming the empty string.
+// data is [LegacyNullToEmptyString] too: null becomes the
+// empty string, but undefined still stringifies.
 text.data = "x";
 text.data = null;
-if (text.data !== "null") bad.push("data null set -> " + JSON.stringify(text.data));
+if (text.data !== "") bad.push("data null set -> " + JSON.stringify(text.data));
 text.data = undefined;
 if (text.data !== "undefined") bad.push("data undefined set -> " + JSON.stringify(text.data));
 // Elements, fragments and the document report null, and assigning

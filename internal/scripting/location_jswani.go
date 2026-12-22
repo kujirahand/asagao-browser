@@ -93,13 +93,17 @@ func (s *jswaniSession) installLocation() {
 		vm.ToValue(setter), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	s.b.doc.DefineAccessorProperty("URL", vm.ToValue(func() string { return parts().Href }),
 		jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	// document.documentURI is the document URL, like URL.
+	s.b.doc.DefineAccessorProperty("documentURI", vm.ToValue(func() string { return parts().Href }),
+		jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	// document.baseURI is the URL relative references resolve against:
-	// the <base href> when there is one, else the document URL.
+	// the <base href> when there is one, else the document URL
+	// (about:blank for a document without a URL).
 	s.b.doc.DefineAccessorProperty("baseURI", vm.ToValue(func() string {
 		if base := s.resolveBaseURL(); base != nil {
 			return base.String()
 		}
-		return ""
+		return parts().Href
 	}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	s.b.resolveHref = func(raw string) string {
 		base := s.resolveBaseURL()
