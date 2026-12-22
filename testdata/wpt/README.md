@@ -14,6 +14,8 @@ for the WPT testharness harness (Issues #858, #864). The tests run only via
 | `dom/traversal/support/assert-node.js`, `dom/traversal/support/empty-document.html` | `dom/traversal/support/` | 2 |
 | `dom/nodes/*.html` (top level only) | `dom/nodes/` | 239 |
 | `dom/nodes/*.js` (top level only, shared test scripts such as `attributes.js`, `creators.js`, `productions.js`) | `dom/nodes/` | 21 |
+| `dom/nodes/Element-getElementsByTagName-change-document-HTMLNess-iframe.xml` | `dom/nodes/` | 1 |
+| `common/dummy.xml`, `common/dummy.xhtml` (iframe documents for the `Document.createElement` / `createElementNS` suites) | `common/` | 2 |
 | `dom/nodes/support/NodeList-static-length-tampered.js` | `dom/nodes/support/` | 1 |
 | `dom/events/*.html` (top level only) | `dom/events/` | 92 |
 | `dom/events/resources/*` (frame documents and shared scripts) | `dom/events/resources/` | 7 |
@@ -44,7 +46,12 @@ Not vendored, with reasons:
 
 `internal/wpttest` parses each area's `*.html` files with `internal/dom`,
 collects their scripts with `scripting.Collect`, and resolves external
-script sources from this vendored tree. The one substitution is
+script sources from this vendored tree. It also plays the loader for
+iframes (Issue #876): an iframe whose `src` resolves into the vendored
+tree is marked like a fetched frame (`data-asagao-src` plus the vendored
+path), and the session reads the frame document back from the tree, so
+suites that read `iframe.contentDocument` test against the real frame
+documents (including the XML / XHTML ones under `common/`). The one substitution is
 `/resources/testharnessreport.js`: the harness serves a small shim
 instead, which calls `setup({ output: false })` (the vendor switch that
 disables testharness.js's own HTML result rendering) and registers
