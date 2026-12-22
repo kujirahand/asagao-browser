@@ -165,7 +165,10 @@ func TestEventTargetErrors(t *testing.T) {
 		try { et.dispatchEvent({}); } catch (e) { console.log("bad-ev-obj", e.name); }
 		try { et.dispatchEvent("x"); } catch (e) { console.log("bad-ev-str", e.name); }
 
-		// Re-entrant dispatch of the same event throws TypeError
+		// Re-entrant dispatch of the same event throws
+		// InvalidStateError (the DOM dispatch flag rule; this
+		// expectation was TypeError before Issue #881 phase 3
+		// aligned it with the spec and WPT).
 		var ev = new Event("re");
 		et.addEventListener("re", function() {
 			try { et.dispatchEvent(ev); } catch (e) { console.log("reentrant", e.name); }
@@ -176,7 +179,7 @@ func TestEventTargetErrors(t *testing.T) {
 		"log: no-new TypeError",
 		"log: bad-ev-obj TypeError",
 		"log: bad-ev-str TypeError",
-		"log: reentrant TypeError",
+		"log: reentrant InvalidStateError",
 	)
 }
 

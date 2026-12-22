@@ -3,8 +3,6 @@
 package scripting
 
 import (
-	"strings"
-
 	"github.com/kujirahand/jswani-go/jswani"
 )
 
@@ -34,12 +32,14 @@ func (s *jswaniSession) installCreateEvent() {
 		// accepted along with the interface names.
 		var kind string
 		var proto *jswani.Object
-		switch strings.ToLower(name) {
-		case "event", "htmlevents", "svgevents":
+		switch asciiLower(name) {
+		case "event", "events", "htmlevents", "svgevents", "beforeunloadevent", "devicemotionevent", "deviceorientationevent", "hashchangeevent", "messageevent", "storageevent":
 			kind, proto = "event", p.event
-		case "uievent", "uievents":
+		case "uievent", "uievents", "compositionevent", "textevent":
 			kind, proto = "ui", p.ui
-		case "mouseevent", "mouseevents":
+		case "focusevent":
+			kind, proto = "ui", p.focus
+		case "mouseevent", "mouseevents", "dragevent":
 			kind, proto = "mouse", p.mouse
 		case "keyboardevent", "keyboardevents":
 			kind, proto = "keyboard", p.keyboard
@@ -55,6 +55,19 @@ func (s *jswaniSession) installCreateEvent() {
 		}
 		return s.newUninitializedEvent(kind, proto).Val()
 	})
+}
+
+// asciiLower lowercases ASCII letters only: the DOM spec matches
+// the createEvent interface name ASCII case-insensitively, and a
+// Unicode fold would wrongly accept names like "UİEvent".
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
 }
 
 // newUninitializedEvent builds the event createEvent returns: type
@@ -88,6 +101,7 @@ func (s *jswaniSession) newUninitializedEvent(kind string, proto *jswani.Object)
 		props["detail"] = jswani.Null()
 	}
 	ev, st := s.newEvent(nil, "", false, false, proto, props)
+	st.initialized = false
 	if kind == "mouse" || kind == "keyboard" {
 		// Unlike the constructors' fixed modifierStateValue, this
 		// reads the event's own flags per call, because initMouseEvent
@@ -145,6 +159,7 @@ func (s *jswaniSession) newUninitializedEvent(kind string, proto *jswani.Object)
 		if st.dispatching {
 			return false
 		}
+		st.initialized = true
 		st.typ = str(call.Argument(0))
 		st.bubbles = call.Argument(1).ToBoolean()
 		st.cancelable = call.Argument(2).ToBoolean()

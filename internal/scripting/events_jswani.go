@@ -64,6 +64,11 @@ type eventState struct {
 	// constructor, createEvent("MouseEvents"), element.click()):
 	// only such click events have activation behavior (Issue #881).
 	mouse bool
+	// initialized is the DOM initialized flag: events from the
+	// constructors and the host start out initialized, while a
+	// createEvent event stays uninitialized until an init*Event
+	// call, and dispatchEvent rejects it until then (Issue #881).
+	initialized bool
 	// target, current and phase back the read-only accessors of
 	// the same names on the event object; dispatchEventInternal
 	// updates them as dispatch proceeds.
@@ -98,7 +103,7 @@ func (s *jswaniSession) newEvent(base *jswani.Object, typ string, bubbles, cance
 		}
 	}
 	st := &eventState{typ: typ, bubbles: bubbles, cancelable: cancelable,
-		target: jswani.Null(), current: jswani.Null()}
+		initialized: true, target: jswani.Null(), current: jswani.Null()}
 	st.mouse = proto != nil && s.evProtos != nil && proto == s.evProtos.mouse
 	_ = ev.DefineDataPropertySymbol(eventStateSym, vm.ToValue(st),
 		jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_FALSE)
@@ -803,6 +808,18 @@ func (s *jswaniSession) dispatchKey(typ string, n *dom.Node, d KeyData) (ran, pr
 	})
 }
 
+// checkEventDispatchable enforces the two InvalidStateError
+// conditions of the DOM dispatchEvent algorithm: the event's
+// dispatch flag is set, or its initialized flag is not set.
+func (s *jswaniSession) checkEventDispatchable(st *eventState) {
+	if st.dispatching {
+		panic(s.domException("InvalidStateError", "Failed to execute 'dispatchEvent' on 'EventTarget': The event is already being dispatched."))
+	}
+	if !st.initialized {
+		panic(s.domException("InvalidStateError", "Failed to execute 'dispatchEvent' on 'EventTarget': The event provided is uninitialized."))
+	}
+}
+
 // addDispatchMethods gives o (an element wrapper, document, or
 // window) dispatchEvent, and elements click(), focus() and blur().
 func (s *jswaniSession) addDispatchMethods(o *jswani.Object, n *dom.Node) {
@@ -816,9 +833,7 @@ func (s *jswaniSession) addDispatchMethods(o *jswani.Object, n *dom.Node) {
 		if st == nil {
 			panic(vm.NewTypeError("dispatchEvent: argument is not an Event"))
 		}
-		if st.dispatching {
-			panic(vm.NewTypeError("dispatchEvent: event is already being dispatched"))
-		}
+		s.checkEventDispatchable(st)
 		ran, prevented := false, false
 		s.dispatchEventInternal(evObj, st, n, &ran, &prevented)
 		return vm.ToValue(!st.prevented)
