@@ -69,6 +69,9 @@ type eventState struct {
 	// createEvent event stays uninitialized until an init*Event
 	// call, and dispatchEvent rejects it until then (Issue #881).
 	initialized bool
+	// composed is the EventInit composed member: a composed event
+	// propagates out of a shadow tree to its host (Issue #881).
+	composed bool
 	// target, current and phase back the read-only accessors of
 	// the same names on the event object; dispatchEventInternal
 	// updates them as dispatch proceeds.
@@ -83,7 +86,7 @@ type eventState struct {
 // the family.
 type eventProtos struct {
 	event, custom, ui, mouse, keyboard, focus, input *jswani.Object
-	animation, transition                            *jswani.Object
+	animation, transition, error                     *jswani.Object
 }
 
 // newEvent builds one event object of type typ with the given
@@ -122,7 +125,7 @@ func (s *jswaniSession) newEvent(base *jswani.Object, typ string, bubbles, cance
 	accessor("srcElement", func() jswani.Value { return st.target })
 	accessor("currentTarget", func() jswani.Value { return st.current })
 	accessor("eventPhase", func() jswani.Value { return vm.ToValue(st.phase) })
-	_ = ev.Set("composed", false)
+	accessor("composed", func() jswani.Value { return vm.ToValue(st.composed) })
 	_ = ev.Set("timeStamp", float64(time.Since(s.perfOrigin))/float64(time.Millisecond))
 	_ = ev.DefineAccessorProperty("defaultPrevented", vm.ToValue(func() bool { return st.prevented }),
 		jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
@@ -240,7 +243,10 @@ func (s *jswaniSession) installEvents() {
 					dict = o
 				}
 			}
-			ev, _ := build(call, call.Argument(0).String(), dict)
+			ev, st := build(call, call.Argument(0).String(), dict)
+			if st != nil {
+				st.composed = dictBool(dict, "composed")
+			}
 			return ev
 		}).ToObject(vm)
 		_ = ctor.Set("prototype", proto)
@@ -393,6 +399,24 @@ func (s *jswaniSession) installEvents() {
 		return s.newEvent(call.This, typ, b, c, p.input, props)
 	})
 
+	// ErrorEvent (Issue #881) inherits from Event directly; it is
+	// what window.onerror receives in its five-argument form.
+	p.error = mkProto("ErrorEvent", p.event)
+	mkCtor("ErrorEvent", p.error, func(call jswani.ConstructorCall, typ string, dict *jswani.Object) (*jswani.Object, *eventState) {
+		b, c := base(dict)
+		errVal := dictValue(dict, "error")
+		if errVal.IsZero() {
+			errVal = jswani.Null()
+		}
+		return s.newEvent(call.This, typ, b, c, p.error, map[string]jswani.Value{
+			"message":  vm.ToValue(dictStr(dict, "message")),
+			"filename": vm.ToValue(dictStr(dict, "filename")),
+			"lineno":   vm.ToValue(dictInt(dict, "lineno")),
+			"colno":    vm.ToValue(dictInt(dict, "colno")),
+			"error":    errVal,
+		})
+	})
+
 	s.installCreateEvent()
 }
 
@@ -533,6 +557,13 @@ func (s *jswaniSession) dispatchEventInternal(ev *jswani.Object, st *eventState,
 		prevented = new(bool)
 	}
 	path := s.eventPath(target)
+	// A composed event leaves each shadow tree it starts in: the
+	// path continues from the shadow root to its host (Issue #881).
+	if st.composed {
+		for len(path) > 0 && path[len(path)-1].ShadowHost != nil {
+			path = append(path, s.eventPath(path[len(path)-1].ShadowHost)...)
+		}
+	}
 	// The activation target is chosen, and its legacy-pre-activation
 	// behavior run, before any listener (Issue #881); its activation
 	// behavior runs only after dispatchPath has fully reset the event
@@ -579,6 +610,14 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 	// the bubble phase. It reports false when dispatch must stop
 	// entirely (an interrupt, or stopImmediatePropagation).
 	invoke := func(node *dom.Node, phase int, capture *bool) bool {
+		// window.event is the event being dispatched, except while
+		// the listeners of a node inside a shadow tree run, where it
+		// is undefined (the HTML invoke rule, Issue #881).
+		current := ev.Val()
+		if s.inShadowTree(node) {
+			current = jswani.Undefined()
+		}
+		defer s.pushCurrentEvent(current)()
 		// The DOM invoke step returns early when the stop propagation
 		// flag is set. This is also what keeps a stopPropagation() or
 		// cancelBubble = true issued before dispatchEvent from letting
@@ -684,6 +723,21 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 		}
 	}
 	return interrupted
+}
+
+// inShadowTree reports whether n lies inside a shadow tree, i.e.
+// whether a shadow root is among n and its ancestors. window and
+// document are outside every shadow tree.
+func (s *jswaniSession) inShadowTree(n *dom.Node) bool {
+	if n == s.winNode || n == s.docNode {
+		return false
+	}
+	for a := n; a != nil; a = a.Parent {
+		if a.ShadowHost != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // removeListener drops one listener from node's table (once

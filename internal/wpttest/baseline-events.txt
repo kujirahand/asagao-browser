@@ -78,20 +78,11 @@ wpt:EventTarget-dispatchEvent.html#24 fail
 wpt:EventTarget-this-of-listener.html#1 fail
 wpt:EventTarget-this-of-listener.html#2 fail
 wpt:EventTarget-this-of-listener.html#3 fail
-wpt:event-global-event-targets.html#0 fail
 wpt:event-global-event-targets.html#1 fail
 wpt:event-global-event-targets.html#2 fail
 wpt:event-global-event-targets.html#3 fail
-wpt:event-global-event-targets.html#4 fail
 wpt:event-global-is-still-set-when-coercing-beforeunload-result.html#- no-results
 wpt:event-global-is-still-set-when-reporting-exception-onerror.html#0 fail
-wpt:event-global.html#0 fail
-wpt:event-global.html#1 fail
-wpt:event-global.html#2 fail
-wpt:event-global.html#3 fail
-wpt:event-global.html#4 fail
-wpt:event-global.html#5 fail
-wpt:event-global.html#6 fail
 wpt:event-listener-not-fully-active-adopted-node.html#0 fail
 wpt:event-listener-not-fully-active-adopted-node.html#1 fail
 wpt:event-listener-not-fully-active-adopted-node.html#2 fail
@@ -104,4 +95,3 @@ wpt:mouse-event-retarget.html#0 fail
 wpt:passive-by-default-non-node.html#1 fail
 wpt:shadow-relatedTarget.html#0 fail
 wpt:window-composed-path.html#0 fail
-wpt:window-event-restored-after-throwing-onerror.html#0 fail

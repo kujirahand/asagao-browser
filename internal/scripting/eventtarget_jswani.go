@@ -196,6 +196,8 @@ func (s *jswaniSession) installEventTarget() {
 				s.jobDirty = true
 			}
 		}()
+		// window.event is this event while its listeners run (Issue #881).
+		defer s.pushCurrentEvent(evObj.Val())()
 		if !st.stop {
 			var ls []*listener
 			for _, l := range ts.listeners {
