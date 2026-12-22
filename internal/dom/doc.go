@@ -162,6 +162,42 @@ func setHTMLAttr(n *Node, a html.Attribute) {
 	n.Attr[key] = a.Val
 }
 
+// piTagName is the Tag of a processing instruction node: its
+// target is in Attr["target"] and its data in Text. The constant is
+// duplicated in the scripting layer (piTag), which builds the same
+// node shape for document.createProcessingInstruction.
+const piTagName = "#processing-instruction"
+
+// bogusCommentPI converts the data of an HTML bogus comment that
+// came from "<?...>" markup into a processing instruction node:
+// the tokenizer reports the comment data as "?target data?" (the
+// leading "?" is the reconsumed character, and a "?" immediately
+// before the closing ">" belongs to the "?>" terminator). Comments
+// whose data does not start with "?" (from "</x" or "<!x" markup,
+// and ordinary <!-- --> comments) stay comments. ok is false for
+// those.
+func bogusCommentPI(data string, parent *Node) (n *Node, ok bool) {
+	if !strings.HasPrefix(data, "?") {
+		return nil, false
+	}
+	s := strings.TrimSuffix(data[1:], "?")
+	target, pdata := s, ""
+	if i := strings.IndexAny(s, " \t\n\f\r"); i >= 0 {
+		target, pdata = s[:i], s[i+1:]
+	}
+	return &Node{Tag: piTagName, Text: pdata, Attr: map[string]string{"target": target}, Parent: parent}, true
+}
+
+// commentOrPI builds the node for one HTML comment token: a
+// processing instruction when the comment is a "<?...>" bogus
+// comment, a #comment node otherwise.
+func commentOrPI(data string, parent *Node) *Node {
+	if n, ok := bogusCommentPI(data, parent); ok {
+		return n
+	}
+	return &Node{Tag: "#comment", Text: data, Parent: parent}
+}
+
 // IsText reports whether n is a text node.
 func (n *Node) IsText() bool { return n.Tag == "" }
 
@@ -244,7 +280,19 @@ type Document struct {
 	// of the element tree; the scripting layer exposes it as
 	// document.doctype and as the document's first child.
 	Doctype *Node
-	Body    *Node
+	// DocChildren, when non-nil, is the document's full ordered
+	// child list (doctype, prolog processing instructions and
+	// comments, the root element, epilog nodes). ParseXML fills it;
+	// HTML documents leave it nil and the scripting layer derives
+	// the list from Doctype and the root element instead.
+	DocChildren []*Node
+	// ContentType is the document's MIME type when a maker needs
+	// one other than the default (an HTML document is "text/html",
+	// any other parsed document "application/xml"). ParseXML
+	// records the type DOMParser was asked for, so an XHTML
+	// document keeps "application/xhtml+xml".
+	ContentType string
+	Body        *Node
 	// Title is the text of the first title element.
 	Title string
 	// Author, Subject and Keywords come from <meta name="author">,
@@ -458,7 +506,7 @@ func Parse(r io.Reader) (*Document, error) {
 				walk(c, n)
 			case html.CommentNode:
 				if parent != nil {
-					parent.Children = append(parent.Children, &Node{Tag: "#comment", Text: c.Data, Parent: parent})
+					parent.Children = append(parent.Children, commentOrPI(c.Data, parent))
 				}
 			case html.DoctypeNode:
 				// Kept out of the tree, on the Document itself
@@ -536,7 +584,7 @@ func ParseFragment(contextTag, s string) ([]*Node, []string, error) {
 			}
 			return n
 		case html.CommentNode:
-			return &Node{Tag: "#comment", Text: h.Data, Parent: parent}
+			return commentOrPI(h.Data, parent)
 		}
 		return nil // doctypes and other node types are dropped, as in Parse
 	}

@@ -477,6 +477,7 @@ func (s *jswaniSession) install() {
 	})
 	s.installCanvas()
 	s.installDOMImplementation()
+	s.installDOMParser()
 	s.installEvents()
 	s.installEventTarget()
 	s.installMatchMedia()
