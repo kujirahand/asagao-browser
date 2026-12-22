@@ -638,6 +638,17 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			if at > 0 {
 				prevSib = n.Children[at-1]
 			}
+			// Emptying the fragment removes its children with
+			// observers suppressed, then queues a single record
+			// for the fragment itself with all of them as
+			// removedNodes. The spec's insert algorithm queues
+			// that record even when the insertion into the parent
+			// is suppressed (replace / replace-all), so it is not
+			// gated on emit (Issue #866).
+			for _, leaf := range leaves {
+				detachMode(b, leaf, false)
+			}
+			b.childListMutating(c, nil, leaves, nil, nil)
 			for _, leaf := range leaves {
 				insertChildMode(n, leaf, before, false)
 			}
@@ -800,7 +811,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 					if b.rangeReplaceData != nil {
 						b.rangeReplaceData(n, 0, utf16Len(n.Text), utf16Len(s))
 					}
-					b.setCharacterDataMutating(n, s)
+					b.setCharacterDataMutatingAlways(n, s)
 				}), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 			// CharacterData offset methods: offsets and counts are UTF-16
 			// code units; an offset past the end throws IndexSizeError,
@@ -833,7 +844,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				res = append(res, u[:off]...)
 				res = append(res, utf16.Encode([]rune(data))...)
 				res = append(res, u[off+count:]...)
-				b.setCharacterDataMutating(n, string(utf16.Decode(res)))
+				b.setCharacterDataMutatingAlways(n, string(utf16.Decode(res)))
 			}
 			o.Set("appendData", func(call jswani.FunctionCall) jswani.Value {
 				u := utf16.Encode([]rune(n.Text))
@@ -901,7 +912,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				if b.rangeReplaceData != nil {
 					b.rangeReplaceData(n, 0, utf16Len(n.Text), utf16Len(s))
 				}
-				b.setCharacterDataMutating(n, s)
+				b.setCharacterDataMutatingAlways(n, s)
 			}
 		}), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		// prefix and namespaceURI come from the element's own namespace
@@ -1289,7 +1300,58 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 					checkChild(n, child)
 				}
 				if replace {
-					b.setTextContentMutating(n, "")
+					// ParentNode.replaceChildren is the spec's
+					// "replace all" (Issue #866): the existing
+					// children are removed silently, the converted
+					// node is inserted silently, and a single
+					// combined record reports both sides. The
+					// conversion follows "convert nodes into a
+					// node": a single node is used as-is (so an
+					// argument that is already a child folds into
+					// the combined record, whatwg/dom#814), while
+					// several nodes are wrapped in a fragment —
+					// appending them there detaches them from
+					// their old parents with normal records, which
+					// is where a moved node's old parent gets its
+					// removal records.
+					var conv *dom.Node
+					switch {
+					case len(children) == 1:
+						conv = children[0]
+					case len(children) > 1:
+						frag := &dom.Node{Tag: fragmentTag}
+						for _, child := range children {
+							insertChild(frag, child, nil)
+						}
+						conv = frag
+					}
+					removed := slices.Clone(n.Children)
+					var added []*dom.Node
+					if conv != nil {
+						if conv.Tag == fragmentTag {
+							var gather func(f *dom.Node)
+							gather = func(f *dom.Node) {
+								for _, ch := range slices.Clone(f.Children) {
+									if ch.Tag == fragmentTag {
+										gather(ch)
+									} else {
+										added = append(added, ch)
+									}
+								}
+							}
+							gather(conv)
+						} else {
+							added = []*dom.Node{conv}
+						}
+					}
+					for len(n.Children) > 0 {
+						detachMode(b, n.Children[0], false)
+					}
+					if conv != nil {
+						insertChildMode(n, conv, nil, false)
+					}
+					b.childListMutating(n, added, removed, nil, nil)
+					return
 				}
 				var before *dom.Node
 				if prepend {
@@ -1732,30 +1794,70 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		// Node.replaceChild (Issue #727): the new node takes the old
 		// child's place, and the old child is returned, detached. A
 		// DocumentFragment new node contributes its children, as in
-		// insertChild. Replacing a node with itself is a no-op that
-		// still returns it.
+		// insertChild.
+		//
+		// The spec's replace algorithm, as browsers apply it
+		// (Issue #866): the new node's own removal from its old
+		// parent is a normal, observable removal — for an internal
+		// replacement it is the first record, and for a self
+		// replacement (newChild === oldChild) it is the only
+		// removal record, followed by a record for the re-insertion.
+		// The old child's removal is silent and folds into the
+		// single combined record queued at the end, whose
+		// previousSibling / nextSibling are the child's neighbours
+		// taken before anything moved.
 		o.Set("replaceChild", func(newChild, oldChild jswani.Value) jswani.Value {
 			old := unwrap(oldChild)
 			if old.Parent != n {
 				panic(notFound("Failed to execute 'replaceChild' on 'Node': The node to be replaced is not a child of this node."))
 			}
 			c := unwrap(newChild)
-			if c == old {
-				return oldChild
+			checkChild(n, c)
+			idx := childIndex(n, old)
+			var prevSib, ref *dom.Node
+			if idx > 0 {
+				prevSib = n.Children[idx-1]
 			}
-			// The insertion reference is the first sibling after
-			// old that is not c itself (c may be moving within the
-			// same parent); insertChild detaches c and, for a
-			// fragment, flattens its children at that point.
-			var ref *dom.Node
-			for j := childIndex(n, old) + 1; j < len(n.Children); j++ {
-				if n.Children[j] != c {
-					ref = n.Children[j]
-					break
+			if idx+1 < len(n.Children) {
+				ref = n.Children[idx+1]
+			}
+			if ref == c {
+				// The reference is the node's own next sibling.
+				if ci := childIndex(n, c); ci >= 0 && ci+1 < len(n.Children) {
+					ref = n.Children[ci+1]
+				} else {
+					ref = nil
 				}
 			}
-			insertChild(n, c, ref)
-			detach(b, old)
+			// addedNodes are the fragment's leaves when the new
+			// node is a fragment (snapshotted now: the insertion
+			// below empties it), the node itself otherwise.
+			var added []*dom.Node
+			if c.Tag == fragmentTag {
+				var gather func(f *dom.Node)
+				gather = func(f *dom.Node) {
+					for _, ch := range slices.Clone(f.Children) {
+						if ch.Tag == fragmentTag {
+							gather(ch)
+						} else {
+							added = append(added, ch)
+						}
+					}
+				}
+				gather(c)
+			} else {
+				added = []*dom.Node{c}
+			}
+			if c.Tag != fragmentTag && c.Parent != nil {
+				detach(b, c)
+			}
+			var removed []*dom.Node
+			if old.Parent == n {
+				removed = []*dom.Node{old}
+				detachMode(b, old, false)
+			}
+			insertChildMode(n, c, ref, false)
+			b.childListMutating(n, added, removed, prevSib, ref)
 			return oldChild
 		})
 		o.Set("remove", func() { detach(b, n) })
@@ -3140,9 +3242,21 @@ func (b *docBinding) preRemoveChildren(n *dom.Node) {
 	}
 }
 
-// The removal is reported through b as a childList mutation on
-// the old parent, with the siblings n had just before it.
+// detach removes n from its parent, running the range and
+// NodeIterator pre-remove steps while n is still attached. The
+// removal is reported through b as a childList mutation on the
+// old parent, with the siblings n had just before it.
 func detach(b *docBinding, n *dom.Node) {
+	detachMode(b, n, true)
+}
+
+// detachMode is detach; with emit=false the removal still runs
+// every pre-remove step (live ranges and NodeIterators retarget,
+// transient observer registrations are added) but queues no
+// childList record — the spec's remove with suppressObservers set,
+// used inside replace / replace-all where a single combined
+// record covers the operation (Issue #866).
+func detachMode(b *docBinding, n *dom.Node, emit bool) {
 	// Range pre-remove steps run first, while the node is still
 	// attached — for a document-level child its parentNode and
 	// index stop resolving once it leaves the document's list
@@ -3178,7 +3292,9 @@ func detach(b *docBinding, n *dom.Node) {
 		}
 	}
 	n.Parent = nil
-	b.childListMutating(p, nil, []*dom.Node{n}, prevSib, nextSib)
+	if emit {
+		b.childListMutating(p, nil, []*dom.Node{n}, prevSib, nextSib)
+	}
 }
 
 // normalizeTree implements Node.normalize below n: empty text
