@@ -3,6 +3,7 @@
 package scripting
 
 import (
+	"net/url"
 	"strings"
 	"time"
 
@@ -1248,14 +1249,18 @@ func (s *jswaniSession) installActiveElement() {
 // is not tracked, so those pseudo-classes never match. The target is
 // looked up once per query, on first use.
 func (s *jswaniSession) selectorState() func(name string, n *dom.Node) bool {
-	var target *dom.Node
-	targetDone := false
+	// The indicated element is resolved once per document tree per
+	// query: a frame's document is targeted by its own URL's
+	// fragment, not the top document's (Issue #866).
+	targets := map[*dom.Node]*dom.Node{}
 	return func(name string, n *dom.Node) bool {
 		switch name {
 		case "target", "target-within":
-			if !targetDone {
-				targetDone = true
-				target = s.fragmentTarget()
+			root := dom.RootOf(n)
+			target, done := targets[root]
+			if !done {
+				target = s.fragmentTargetFor(root)
+				targets[root] = target
 			}
 			if target == nil {
 				return false
@@ -1279,13 +1284,46 @@ func (s *jswaniSession) selectorState() func(name string, n *dom.Node) bool {
 }
 
 // fragmentTarget returns the indicated element of the current URL's
-// fragment: the first element whose id is the fragment, else the first
-// <a> whose name is it (HTML "find a potential indicated element").
+// fragment in the main document.
 func (s *jswaniSession) fragmentTarget() *dom.Node {
-	if s.curURL == nil || s.curURL.Fragment == "" || s.b.root == nil {
+	if s.curURL == nil || s.b.root == nil {
 		return nil
 	}
-	frag := s.curURL.Fragment
+	return findFragmentTarget(s.b.root, s.curURL.Fragment)
+}
+
+// fragmentTargetFor returns the indicated element of the document
+// tree rooted at root: a frame's document is targeted by the
+// fragment of the URL the frame was navigated to, the main document
+// by the session's current URL.
+func (s *jswaniSession) fragmentTargetFor(root *dom.Node) *dom.Node {
+	if root == nil {
+		return nil
+	}
+	s.framesMu.Lock()
+	fr := s.frameRoots[root]
+	s.framesMu.Unlock()
+	if fr != nil {
+		u, err := url.Parse(fr.href)
+		if err != nil {
+			return nil
+		}
+		return findFragmentTarget(root, u.Fragment)
+	}
+	if root == s.b.root {
+		return s.fragmentTarget()
+	}
+	return nil
+}
+
+// findFragmentTarget returns the element a URL fragment indicates
+// within root's tree: the first element whose id is the fragment,
+// else the first <a> whose name is it (HTML "find a potential
+// indicated element").
+func findFragmentTarget(root *dom.Node, frag string) *dom.Node {
+	if root == nil || frag == "" {
+		return nil
+	}
 	var byID, byName *dom.Node
 	var walk func(n *dom.Node)
 	walk = func(n *dom.Node) {
@@ -1307,7 +1345,7 @@ func (s *jswaniSession) fragmentTarget() *dom.Node {
 			walk(c)
 		}
 	}
-	walk(s.b.root)
+	walk(root)
 	if byID != nil {
 		return byID
 	}

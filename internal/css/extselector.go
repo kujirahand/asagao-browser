@@ -32,7 +32,9 @@ type attrSel struct {
 type pseudoSel struct {
 	name string
 	not  []extSelector // arguments of :not()
-	a, b int64         // coefficients for the :nth-*() family
+	// langs are the language ranges of :lang(), lowercased.
+	langs []string
+	a, b  int64 // coefficients for the :nth-*() family
 	// sels are the arguments of :is() and :where(); of is the "of S" list
 	// of :nth-child() and :nth-last-child(); rel are the relative selectors
 	// of :has().
@@ -83,10 +85,28 @@ type extSelector struct {
 	pseudoElem string
 }
 
+// knownPseudoElems are the pseudo-elements a selector may name in
+// the query grammar (querySelector, :is() and friends): the standard
+// names. A known pseudo-element is a valid selector that simply
+// matches no element; an unknown one (::example) makes the
+// selector invalid, as the DOM spec requires.
+var knownPseudoElems = map[string]bool{
+	"before": true, "after": true, "first-line": true,
+	"first-letter": true, "placeholder": true, "selection": true,
+	"marker": true, "backdrop": true, "slotted": true, "part": true,
+	"file-selector-button": true, "grammar-error": true,
+	"spelling-error": true, "highlight": true, "cue": true,
+	"cue-region": true, "target-text": true, "view-transition": true,
+	"view-transition-group": true, "view-transition-image-pair": true,
+	"view-transition-old": true, "view-transition-new": true,
+}
+
 // parseSelectorList parses a comma-separated selector list; ok is false
 // when any selector is empty or uses unsupported syntax. Pseudo-elements
-// are rejected here (querySelector, :is() and friends); only stylesheet
-// rules keep them, via parseExtSelector.
+// are rejected here (the "of S" list of :nth-child(), :host() and
+// friends); the query entry points accept a trailing known
+// pseudo-element instead (see CompileSelectorEnv in match.go), and
+// stylesheet rules keep them, via parseExtSelector.
 func parseSelectorList(s string) ([]extSelector, bool) {
 	var out []extSelector
 	for _, part := range splitTop(s, ',') {
@@ -461,7 +481,10 @@ func parseExtCompound(s string) (extCompound, bool) {
 		case '[':
 			end := matchClose(s, i, '[', ']')
 			if end < 0 {
-				return c, false
+				// EOF closes the block (CSS Syntax): an
+				// attribute selector missing its ']' at the
+				// end of the string is still a selector.
+				end = len(s)
 			}
 			a, ok := parseAttrSel(s[i+1 : end])
 			if !ok {
@@ -471,9 +494,25 @@ func parseExtCompound(s string) (extCompound, bool) {
 			i = end + 1
 		case ':':
 			if i+1 < len(s) && s[i+1] == ':' {
-				// Pseudo-element: it must end the compound.
+				// Pseudo-element: it must end the compound. A
+				// functional one (::slotted(), ::part(),
+				// ::highlight()) has its argument consumed;
+				// the argument is not interpreted, as the
+				// pseudo-element matches no element here.
 				name, j := readIdent(s, i+2)
-				if name == "" || j != len(s) {
+				if name == "" {
+					return c, false
+				}
+				if j < len(s) && s[j] == '(' {
+					end := matchClose(s, j, '(', ')')
+					if end < 0 {
+						// EOF closes the block (CSS Syntax).
+						j = len(s)
+					} else {
+						j = end + 1
+					}
+				}
+				if j != len(s) {
 					return c, false
 				}
 				c.pseudoElem = normalizePseudoElem(strings.ToLower(name))
@@ -486,10 +525,24 @@ func parseExtCompound(s string) (extCompound, bool) {
 			if j < len(s) && s[j] == '(' {
 				end := matchClose(s, j, '(', ')')
 				if end < 0 {
-					return c, false
+					// EOF closes the block (CSS Syntax).
+					end = len(s)
 				}
 				args := s[j+1 : end]
 				switch name {
+				case "lang":
+					// :lang(<language-range>#): each range
+					// is an identifier or a string.
+					for _, part := range splitTop(args, ',') {
+						r, ok := parseLangRange(part)
+						if !ok {
+							return c, false
+						}
+						p.langs = append(p.langs, r)
+					}
+					if len(p.langs) == 0 {
+						return c, false
+					}
 				case "not":
 					for _, arg := range splitTop(args, ',') {
 						as, ok := parseExtSelector(strings.TrimSpace(arg))
@@ -1368,11 +1421,14 @@ func (p pseudoSel) matches(n, scope *dom.Node, def definedFn) bool {
 		}
 		return def != nil && def.Defined != nil && def.Defined(n.Tag)
 	case "empty":
+		// :empty counts element and content children: even a
+		// whitespace-only text node disqualifies, while comments
+		// and processing instructions do not count (Selectors 4).
 		for _, c := range n.Children {
-			if c.IsComment() {
+			if c.IsComment() || c.Tag == "#processing-instruction" {
 				continue
 			}
-			if !c.IsText() || strings.Trim(c.Text, " \t\n\r\f") != "" {
+			if !c.IsText() || c.Text != "" {
 				return false
 			}
 		}
@@ -1384,6 +1440,69 @@ func (p pseudoSel) matches(n, scope *dom.Node, def definedFn) bool {
 			}
 		}
 		return true
+	case "lang":
+		return matchesLang(n, p.langs)
+	}
+	return false
+}
+
+// parseLangRange parses one :lang() argument: an identifier or a
+// quoted string, returned lowercased.
+func parseLangRange(part string) (string, bool) {
+	part = strings.TrimSpace(part)
+	if part == "" {
+		return "", false
+	}
+	if q := part[0]; q == '"' || q == '\'' {
+		end := -1
+		for j := 1; j < len(part); j++ {
+			if part[j] == '\\' {
+				j++
+			} else if part[j] == q {
+				end = j
+				break
+			}
+		}
+		if end < 0 || strings.TrimSpace(part[end+1:]) != "" {
+			return "", false
+		}
+		return strings.ToLower(unescapeString(part[1:end])), true
+	}
+	id, j := readIdent(part, 0)
+	if id == "" || j != len(part) {
+		return "", false
+	}
+	return strings.ToLower(id), true
+}
+
+// matchesLang reports whether the element's language — the value of
+// the nearest lang (or xml:lang) attribute on the element or an
+// ancestor — matches one of the :lang() ranges: equal to the range,
+// or the range followed by a "-" (Selectors 4 language-range
+// matching). An element with no language matches nothing.
+func matchesLang(n *dom.Node, ranges []string) bool {
+	lang := ""
+	for e := n; e != nil; e = e.Parent {
+		if e.Tag == "" || e.Tag[0] == '#' {
+			continue // not an element
+		}
+		if v, ok := e.Attr["lang"]; ok {
+			lang = v
+			break
+		}
+		if v, ok := e.Attr["xml:lang"]; ok {
+			lang = v
+			break
+		}
+	}
+	if lang == "" {
+		return false
+	}
+	lang = strings.ToLower(lang)
+	for _, r := range ranges {
+		if r == "*" || lang == r || strings.HasPrefix(lang, r+"-") {
+			return true
+		}
 	}
 	return false
 }

@@ -284,6 +284,9 @@ func (s *jswaniSession) recordMutation(ev *mutationEvent) {
 	if ev == nil || ev.Target == nil {
 		return
 	}
+	// The same funnels that feed MutationObserver are where a
+	// script-driven iframe navigation starts (Issue #866).
+	s.noteFrameNav(ev)
 	for _, ob := range append([]*mutationObserver(nil), s.mutObservers...) {
 		// Every matching registration counts: the event is recorded
 		// once per observer, and oldValue is exposed when any

@@ -62,7 +62,10 @@ func TestStructuralQuerySelectors(t *testing.T) {
 		}
 	`}})
 	s.sync(func() {})
-	if got, want := logs.String(), "log: b|log: c|log: b,d|log: 2|log: invalid selector"; got != want {
+	// :empty counts a whitespace-only text node as content
+	// (Selectors 4), so span#b (a single space) is not :empty;
+	// only the childless p#d is.
+	if got, want := logs.String(), "log: b|log: c|log: d|log: 2|log: invalid selector"; got != want {
 		t.Errorf("logs:\n got %s\nwant %s", got, want)
 	}
 }

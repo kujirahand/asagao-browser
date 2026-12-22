@@ -277,6 +277,12 @@ type jswaniSession struct {
 	frameRoots map[*dom.Node]*frameState
 	framesMu   sync.Mutex
 
+	// frameNav records the src each iframe was last navigated to by
+	// a script (frames_jswani.go, dynamic navigation), so an
+	// insertion or src change that changes nothing does not
+	// navigate again. Loop-goroutine state, like frames' writers.
+	frameNav map[*dom.Node]string
+
 	// subSessions are the sessions created for the frame documents
 	// this session loaded (Issue #817). Each runs its own realm over
 	// the frame's document tree; their job counters fold into this
@@ -366,6 +372,7 @@ func startSession(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, 
 		clicking:    map[*dom.Node]bool{},
 		frames:      map[*dom.Node]*frameState{},
 		frameRoots:  map[*dom.Node]*frameState{},
+		frameNav:    map[*dom.Node]string{},
 	}
 	s.install()
 	go s.loop()

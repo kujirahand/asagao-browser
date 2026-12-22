@@ -51,8 +51,19 @@ func CompileSelectorWithDefined(s string, defined func(string) bool) (m *Matcher
 // :defined and the dynamic pseudo-classes (:target, :focus, ...). A nil
 // env matches none of the dynamic states.
 func CompileSelectorEnv(s string, env *MatchEnv) (m *Matcher, ok bool) {
-	sels, ok := parseSelectorList(s)
-	if !ok {
+	// The query grammar (querySelector, matches, closest): a
+	// trailing known pseudo-element is a valid selector that
+	// matches no element — only an unknown pseudo-element makes
+	// the selector invalid (DOM "match a selectors string").
+	var sels []extSelector
+	for _, part := range splitTop(s, ',') {
+		sel, ok := parseExtSelector(part)
+		if !ok || (sel.pseudoElem != "" && !knownPseudoElems[sel.pseudoElem]) {
+			return nil, false
+		}
+		sels = append(sels, sel)
+	}
+	if len(sels) == 0 {
 		return nil, false
 	}
 	return &Matcher{sels: sels, defined: env}, true

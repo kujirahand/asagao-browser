@@ -3,9 +3,8 @@
 package scripting
 
 import (
-	"unicode/utf16"
-
 	"github.com/kujirahand/jswani-go/jswani"
+	"github.com/kujirahand/jswani-go/unistring"
 )
 
 // rangeFactory bundles the entry points installRanges defines: the
@@ -52,9 +51,30 @@ func installRanges(vm *jswani.Runtime) rangeFactory {
 	}
 }
 
+// utf16Units returns the UTF-16 code units of s. A Go string at the
+// JS boundary carries a lone surrogate in WTF-8 form (jswani-go
+// issue #201); unistring.Scan restores it, where []rune turned each
+// of its bytes into a separate U+FFFD.
+func utf16Units(s string) []uint16 {
+	if u := unistring.Scan(s); u != nil {
+		return u[1:] // Scan prepends a BOM marker to its buffer
+	}
+	// Pure ASCII (or empty): Scan returns nil and each byte is a unit.
+	u := make([]uint16, len(s))
+	for i := 0; i < len(s); i++ {
+		u[i] = uint16(s[i])
+	}
+	return u
+}
+
+// utf16String converts UTF-16 code units back to a Go string,
+// encoding lone surrogates as WTF-8 so they survive the trip back
+// into JS; utf16.Decode replaced them with U+FFFD.
+func utf16String(u []uint16) string { return unistring.DecodeWTF8(u) }
+
 // utf16Len is the length of s in UTF-16 code units, the unit DOM
 // boundary-point offsets and CharacterData lengths use.
-func utf16Len(s string) int { return len(utf16.Encode([]rune(s))) }
+func utf16Len(s string) int { return len(utf16Units(s)) }
 
 const domRangeJS = `(function() {
   var live = new Set();

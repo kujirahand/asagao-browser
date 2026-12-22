@@ -24,7 +24,7 @@ func TestParseArgsWaitFlags(t *testing.T) {
 	for _, args := range [][]string{
 		{"-wait-ms", "-5", ".item", "page.html"},
 		{"-wait-timeout", "-1s", ".item", "page.html"},
-		{"-wait-selector", "div[broken", ".item", "page.html"},
+		{"-wait-selector", "div[]", ".item", "page.html"},
 		{"-nojs", "-wait-script", "true", ".item", "page.html"},
 	} {
 		if _, err := parseArgs(args, &errb); err == nil {

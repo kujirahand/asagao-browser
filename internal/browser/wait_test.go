@@ -49,8 +49,11 @@ func TestWaitOptionsValidate(t *testing.T) {
 			want:  "-wait-ms",
 		},
 		{
-			name:  "invalid selector",
-			opts:  WaitOptions{Timeout: time.Second, Selector: "div[broken"},
+			name: "invalid selector",
+			// "div[broken" would be valid: EOF closes the
+			// attribute block (CSS Syntax). An empty
+			// attribute selector is not.
+			opts:  WaitOptions{Timeout: time.Second, Selector: "div[]"},
 			runJS: true,
 			want:  "-wait-selector",
 		},

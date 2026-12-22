@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf16"
 
 	"github.com/kujirahand/jswani-go/jswani"
 
@@ -1313,12 +1312,12 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			// CharacterData offset methods: offsets and counts are UTF-16
 			// code units; an offset past the end throws IndexSizeError,
 			// and a count running past the end is clamped.
-			o.DefineAccessorProperty("length", vm.ToValue(func() int { return len(utf16.Encode([]rune(n.Text))) }),
+			o.DefineAccessorProperty("length", vm.ToValue(func() int { return utf16Len(n.Text) }),
 				jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 			// span validates offset against the data and clamps count,
 			// returning the code units and the clamped range.
 			span := func(method string, call jswani.FunctionCall, withCount bool) ([]uint16, int, int) {
-				u := utf16.Encode([]rune(n.Text))
+				u := utf16Units(n.Text)
 				off := unsignedLong(call.Argument(0))
 				if off > len(u) {
 					panic(indexSize("Failed to execute '" + method + "' on 'CharacterData': The offset " +
@@ -1339,9 +1338,9 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				}
 				res := make([]uint16, 0, len(u)+len(data))
 				res = append(res, u[:off]...)
-				res = append(res, utf16.Encode([]rune(data))...)
+				res = append(res, utf16Units(data)...)
 				res = append(res, u[off+count:]...)
-				b.setCharacterDataMutatingAlways(n, string(utf16.Decode(res)))
+				b.setCharacterDataMutatingAlways(n, utf16String(res))
 			}
 			// WebIDL arity: calling a CharacterData method with
 			// fewer arguments than it requires is a TypeError.
@@ -1354,7 +1353,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			}
 			o.Set("appendData", func(call jswani.FunctionCall) jswani.Value {
 				needArgs("appendData", call, 1)
-				u := utf16.Encode([]rune(n.Text))
+				u := utf16Units(n.Text)
 				replaceUnits(u, len(u), 0, call.Argument(0).String())
 				return jswani.Undefined()
 			})
@@ -1379,7 +1378,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			o.Set("substringData", func(call jswani.FunctionCall) jswani.Value {
 				needArgs("substringData", call, 2)
 				u, off, count := span("substringData", call, true)
-				return vm.ToValue(string(utf16.Decode(u[off : off+count])))
+				return vm.ToValue(utf16String(u[off : off+count]))
 			})
 			if n.IsText() {
 				// Text.splitText: the tail becomes a new node inserted
@@ -1387,7 +1386,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				// flag is copied.
 				o.Set("splitText", func(call jswani.FunctionCall) jswani.Value {
 					u, off, _ := span("splitText", call, false)
-					tail := &dom.Node{Text: string(utf16.Decode(u[off:])), CDATA: n.CDATA}
+					tail := &dom.Node{Text: utf16String(u[off:]), CDATA: n.CDATA}
 					if p := n.Parent; p != nil {
 						var next *dom.Node
 						if i := childIndex(p, n); i >= 0 && i+1 < len(p.Children) {
@@ -1407,7 +1406,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 						// of the split apply.
 						b.rangeReplaceData(n, off, len(u)-off, 0)
 					}
-					b.setCharacterDataMutating(n, string(utf16.Decode(u[:off])))
+					b.setCharacterDataMutating(n, utf16String(u[:off]))
 					return wrap(tail)
 				})
 			}
@@ -3767,15 +3766,21 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		// properties, because the prototype versions are bound to the
 		// main document (docThis) and would throw for them.
 		if detached {
-			d.Set("querySelector", func(sel string) jswani.Value {
-				found := docAll(matches(sel, root))
+			needArg := func(call jswani.FunctionCall, method string) string {
+				if len(call.Arguments) < 1 {
+					panic(vm.NewTypeError("Failed to execute '" + method + "': 1 argument required, but only 0 present."))
+				}
+				return call.Argument(0).String()
+			}
+			d.Set("querySelector", func(call jswani.FunctionCall) jswani.Value {
+				found := docAll(matches(needArg(call, "querySelector"), root))
 				if len(found) == 0 {
 					return jswani.Null()
 				}
 				return wrap(found[0])
 			})
-			d.Set("querySelectorAll", func(sel string) jswani.Value {
-				return wrapColl(docAll(matches(sel, root)), ifaces.nodeList)
+			d.Set("querySelectorAll", func(call jswani.FunctionCall) jswani.Value {
+				return wrapColl(docAll(matches(needArg(call, "querySelectorAll"), root)), ifaces.nodeList)
 			})
 		}
 		// Unlike a browser's live HTMLCollection, the result is a static
@@ -4173,13 +4178,22 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		}
 		return n
 	}
+	// needSelectorArg enforces the WebIDL arity of the selector
+	// methods: calling one with no argument is a TypeError, not a
+	// query for the string "undefined" (Issue #866).
+	needSelectorArg := func(call jswani.FunctionCall, method string) string {
+		if len(call.Arguments) < 1 {
+			panic(vm.NewTypeError("Failed to execute '" + method + "': 1 argument required, but only 0 present."))
+		}
+		return call.Argument(0).String()
+	}
 	// Element-scoped queries: the selector is matched against the whole
 	// tree (as in browsers) and the results are filtered to the
 	// descendants of the receiver.
 	scopedQuery := func(proto *jswani.Object) {
 		proto.Set("querySelector", func(call jswani.FunctionCall) jswani.Value {
 			n := queryNode(call.This, "querySelector")
-			found := all(n, matches(call.Argument(0).String(), n))
+			found := all(n, matches(needSelectorArg(call, "querySelector"), n))
 			if len(found) == 0 {
 				return jswani.Null()
 			}
@@ -4187,7 +4201,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		})
 		proto.Set("querySelectorAll", func(call jswani.FunctionCall) jswani.Value {
 			n := queryNode(call.This, "querySelectorAll")
-			return wrapColl(all(n, matches(call.Argument(0).String(), n)), ifaces.nodeList)
+			return wrapColl(all(n, matches(needSelectorArg(call, "querySelectorAll"), n)), ifaces.nodeList)
 		})
 	}
 	scopedQuery(ifaces.element)
@@ -4225,7 +4239,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 	})
 	matchesSelector := func(call jswani.FunctionCall) jswani.Value {
 		n := queryNode(call.This, "matches")
-		return vm.ToValue(matches(call.Argument(0).String(), n)(n))
+		return vm.ToValue(matches(needSelectorArg(call, "matches"), n)(n))
 	}
 	ifaces.element.Set("matches", matchesSelector)
 	ifaces.element.Set("webkitMatchesSelector", matchesSelector)
@@ -4237,7 +4251,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 	}
 	ifaces.document.Set("querySelector", func(call jswani.FunctionCall) jswani.Value {
 		docThis(call, "querySelector")
-		found := docAll(matches(call.Argument(0).String(), root))
+		found := docAll(matches(needSelectorArg(call, "querySelector"), root))
 		if len(found) == 0 {
 			return jswani.Null()
 		}
@@ -4245,7 +4259,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 	})
 	ifaces.document.Set("querySelectorAll", func(call jswani.FunctionCall) jswani.Value {
 		docThis(call, "querySelectorAll")
-		return wrapColl(docAll(matches(call.Argument(0).String(), root)), ifaces.nodeList)
+		return wrapColl(docAll(matches(needSelectorArg(call, "querySelectorAll"), root)), ifaces.nodeList)
 	})
 	// Polyfills patch Document.prototype (the parent of
 	// HTMLDocument.prototype), so the same methods must exist there

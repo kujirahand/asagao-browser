@@ -687,6 +687,10 @@ func Parse(r io.Reader) (*Document, error) {
 		}
 	}
 	walk(root, nil)
+	// The tokenizer expanded any character references in "<?...>"
+	// bogus comments; restore the verbatim source data on the
+	// processing instructions converted from them (see boguspi.go).
+	fixRawPIs(docKids, scanRawPIComments(data))
 	if len(docKids) > 0 {
 		doc.DocChildren = docKids
 	}
@@ -756,6 +760,8 @@ func ParseFragment(contextTag, s string) ([]*Node, []string, error) {
 			out = append(out, n)
 		}
 	}
+	// Restore verbatim "<?...>" data, as in Parse (see boguspi.go).
+	fixRawPIs(out, scanRawPIComments([]byte(s)))
 	return out, sheets, nil
 }
 
