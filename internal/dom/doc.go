@@ -518,6 +518,12 @@ func Parse(r io.Reader) (*Document, error) {
 	var elems []*Node // elements in document order, for assignLines
 	titleFound := false
 	var walk func(h *html.Node, parent *Node)
+	// docKids collects the document-level children (comments,
+	// the doctype, the root element) in document order, so the
+	// script layer can expose them as the document's child list
+	// in source order (Issue #866: a comment before the doctype
+	// precedes it in childNodes).
+	var docKids []*Node
 	walk = func(h *html.Node, parent *Node) {
 		for c := h.FirstChild; c != nil; c = c.NextSibling {
 			switch c.Type {
@@ -577,6 +583,21 @@ func Parse(r io.Reader) (*Document, error) {
 					doc.Sheets = append(doc.Sheets, ref)
 					continue
 				case "script":
+					// A script inside template contents is
+					// inert: it stays in the tree as an element
+					// and runs only when the contents are
+					// cloned into a document, so it is not
+					// extracted into doc.Scripts (Issue #866).
+					inTpl := false
+					for a := c.Parent; a != nil; a = a.Parent {
+						if a.Data == "template" && a.Namespace == "" {
+							inTpl = true
+							break
+						}
+					}
+					if inTpl {
+						break
+					}
 					ref := ScriptRef{Attr: map[string]string{}, Parent: parent}
 					if parent != nil && len(parent.Children) > 0 {
 						ref.Prev = parent.Children[len(parent.Children)-1]
@@ -632,12 +653,16 @@ func Parse(r io.Reader) (*Document, error) {
 				}
 				if parent != nil {
 					parent.Children = append(parent.Children, n)
+				} else {
+					docKids = append(docKids, n)
 				}
 				elems = append(elems, n)
 				walk(c, n)
 			case html.CommentNode:
 				if parent != nil {
 					parent.Children = append(parent.Children, commentOrPI(c.Data, parent))
+				} else {
+					docKids = append(docKids, commentOrPI(c.Data, nil))
 				}
 			case html.DoctypeNode:
 				// Kept out of the tree, on the Document itself
@@ -653,12 +678,18 @@ func Parse(r io.Reader) (*Document, error) {
 						}
 					}
 					doc.Doctype = dt
+					if parent == nil {
+						docKids = append(docKids, dt)
+					}
 				}
 			}
 			// Other node types are dropped.
 		}
 	}
 	walk(root, nil)
+	if len(docKids) > 0 {
+		doc.DocChildren = docKids
+	}
 	assignLines(elems, data)
 	if doc.Body == nil {
 		doc.Body = &Node{Tag: "body", Attr: map[string]string{}, NS: "http://www.w3.org/1999/xhtml"}

@@ -19,10 +19,14 @@ import (
 
 type attrSel struct {
 	ns   string // namespace qualifier: "", "*" (any) or "|" (none)
-	name string
-	op   string // "", "=", "~=", "|=", "^=", "$=", "*="
-	val  string
-	ci   bool
+	name string // lower-cased attribute name
+	// nameOrig is the attribute name as written; on foreign
+	// (non-HTML-namespace) elements the comparison is
+	// case-sensitive and uses this form (Issue #866).
+	nameOrig string
+	op       string // "", "=", "~=", "|=", "^=", "$=", "*="
+	val      string
+	ci       bool
 }
 
 type pseudoSel struct {
@@ -291,9 +295,40 @@ func readEscape(s string, i int) (r rune, size int, ok bool) {
 	return r, 1 + n, true
 }
 
+// validIdentStart reports whether an identifier can start at s[i]
+// under the CSS identifier grammar: an optional '-' must be
+// followed by a letter, '_', a non-ASCII byte, another '-' or an
+// escape — never by a digit — and the first byte itself must be a
+// letter, '_', a non-ASCII byte or an escape. So "-123" and "123"
+// are not identifiers, and "#-123" / ".-123" are invalid selectors
+// (Issue #866).
+func validIdentStart(s string, i int) bool {
+	if i >= len(s) {
+		return false
+	}
+	c := s[i]
+	switch {
+	case c == '\\':
+		return true
+	case c == '-':
+		if i+1 >= len(s) {
+			return false
+		}
+		d := s[i+1]
+		return d == '-' || d == '\\' || d == '_' || d >= 0x80 ||
+			(d >= 'a' && d <= 'z') || (d >= 'A' && d <= 'Z')
+	default:
+		return c == '_' || c >= 0x80 || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+	}
+}
+
 // readIdent reads a CSS identifier at s[i:] and returns it with CSS escapes
-// decoded, and the raw index just after it.
+// decoded, and the raw index just after it. A start that cannot begin
+// an identifier (validIdentStart) yields "" without consuming.
 func readIdent(s string, i int) (string, int) {
+	if !validIdentStart(s, i) {
+		return "", i
+	}
 	j := i
 	for j < len(s) && isIdentByte(s[j]) {
 		j++
@@ -508,6 +543,14 @@ func parseExtCompound(s string) (extCompound, bool) {
 					if !ok {
 						return c, false
 					}
+				case "host":
+					// :host(<selector-list>): the argument is a
+					// full selector list matched against the
+					// host element.
+					var ok bool
+					if p.sels, ok = parseSelectorList(args); !ok {
+						return c, false
+					}
 				default:
 					return c, false
 				}
@@ -516,7 +559,9 @@ func parseExtCompound(s string) (extCompound, bool) {
 				switch name {
 				case "first-child", "last-child", "only-child", "root", "scope",
 					"first-of-type", "last-of-type", "only-of-type", "empty", "checked", "defined",
-					"enabled", "disabled":
+					"enabled", "disabled",
+					"valid", "invalid", "required", "optional",
+					"read-only", "read-write", "in-range", "out-of-range", "host":
 				case "before", "after", "first-line", "first-letter":
 					// Legacy single-colon pseudo-elements.
 					if j != len(s) {
@@ -598,6 +643,7 @@ func parseAttrSel(s string) (attrSel, bool) {
 		return a, false
 	}
 	a.name = strings.ToLower(name)
+	a.nameOrig = name
 	rest := strings.TrimSpace(s[i:])
 	if rest == "" {
 		return a, true
@@ -663,6 +709,19 @@ func (a attrSel) lookup(n *dom.Node) (string, bool) {
 		}
 		for _, e := range n.AttrEntries() {
 			if e.Local == a.name {
+				return e.Value, true
+			}
+		}
+		return "", false
+	}
+	if n.NS != "" && n.NS != "http://www.w3.org/1999/xhtml" {
+		// A foreign element (SVG, MathML, ...): attribute names
+		// are case-sensitive, so the selector's name as written
+		// must equal the attribute's qualified name — [viewBox]
+		// matches an SVG element's viewBox but not a viewbox
+		// (Issue #866).
+		for _, e := range n.AttrEntries() {
+			if e.Name == a.nameOrig {
 				return e.Value, true
 			}
 		}
@@ -942,6 +1001,286 @@ func firstLegendChild(fs *dom.Node) *dom.Node {
 	return nil
 }
 
+// --- Form validity pseudo-classes (Issue #866) -------------------
+//
+// :valid / :invalid and their companions are answered from a
+// deliberately small slice of constraint validation: the
+// value-missing state of required controls (the case the WPT
+// suites exercise). Type, pattern and length constraints are not
+// evaluated here, matching the engine's lack of a full validity
+// implementation.
+
+// validityCandidate reports whether n is a candidate for
+// constraint validation: a submittable element that is not barred
+// (disabled, or an input of type hidden).
+func validityCandidate(n *dom.Node) bool {
+	switch n.Tag {
+	case "input":
+		if strings.ToLower(strings.TrimSpace(n.Attr["type"])) == "hidden" {
+			return false
+		}
+	case "select", "textarea", "button":
+	default:
+		return false
+	}
+	_, disabled := n.Attr["disabled"]
+	return !disabled
+}
+
+// controlValue is the live value of a control: the script-set
+// FormValue when present, else the value attribute (for a
+// textarea, its text).
+func controlValue(n *dom.Node) string {
+	if n.FormValue != nil {
+		return *n.FormValue
+	}
+	if n.Tag == "textarea" {
+		var sb strings.Builder
+		var walk func(m *dom.Node)
+		walk = func(m *dom.Node) {
+			for _, c := range m.Children {
+				if c.IsText() {
+					sb.WriteString(c.Text)
+				} else {
+					walk(c)
+				}
+			}
+		}
+		walk(n)
+		return sb.String()
+	}
+	return n.Attr["value"]
+}
+
+// optionValueCSS is an option's value: its value attribute, else
+// its text.
+func optionValueCSS(o *dom.Node) string {
+	if v, ok := o.Attr["value"]; ok {
+		return v
+	}
+	var sb strings.Builder
+	var walk func(m *dom.Node)
+	walk = func(m *dom.Node) {
+		for _, c := range m.Children {
+			if c.IsText() {
+				sb.WriteString(c.Text)
+			} else {
+				walk(c)
+			}
+		}
+	}
+	walk(o)
+	return sb.String()
+}
+
+// selectOptions lists a select's option descendants in tree order.
+func selectOptions(sel *dom.Node) []*dom.Node {
+	var opts []*dom.Node
+	var walk func(m *dom.Node)
+	walk = func(m *dom.Node) {
+		for _, c := range m.Children {
+			switch c.Tag {
+			case "option":
+				opts = append(opts, c)
+			case "optgroup":
+				walk(c)
+			}
+		}
+	}
+	walk(sel)
+	return opts
+}
+
+// valueMissing reports the value-missing validity state of a
+// candidate control: a required control with no value (for a
+// radio, no checked button in its group; for a select, no
+// selection or only the placeholder label option selected).
+func valueMissing(n *dom.Node) bool {
+	if _, required := n.Attr["required"]; !required {
+		return false
+	}
+	switch n.Tag {
+	case "input":
+		switch strings.ToLower(strings.TrimSpace(n.Attr["type"])) {
+		case "checkbox":
+			return !isChecked(n)
+		case "radio":
+			// The group is every radio with the same name in
+			// the same tree; if any is checked, none suffer.
+			name := n.Attr["name"]
+			root := n
+			for root.Parent != nil {
+				root = root.Parent
+			}
+			anyChecked, anyRequired := false, false
+			var walk func(m *dom.Node)
+			walk = func(m *dom.Node) {
+				if m.Tag == "input" && strings.ToLower(strings.TrimSpace(m.Attr["type"])) == "radio" && m.Attr["name"] == name {
+					if isChecked(m) {
+						anyChecked = true
+					}
+					if _, req := m.Attr["required"]; req {
+						anyRequired = true
+					}
+				}
+				for _, c := range m.Children {
+					walk(c)
+				}
+			}
+			walk(root)
+			return anyRequired && !anyChecked
+		default:
+			return controlValue(n) == ""
+		}
+	case "textarea":
+		return controlValue(n) == ""
+	case "select":
+		opts := selectOptions(n)
+		var selected []*dom.Node
+		for _, o := range opts {
+			if optionChecked(o) {
+				selected = append(selected, o)
+			}
+		}
+		if len(selected) == 0 {
+			return true
+		}
+		// The placeholder label option is the first option
+		// child whose value is the empty string.
+		if len(opts) > 0 && selected[0] == opts[0] && optionValueCSS(opts[0]) == "" {
+			return true
+		}
+		return false
+	}
+	return false
+}
+
+// suffersInvalidity is the (partial) validity state: only the
+// value-missing constraint is evaluated.
+func suffersInvalidity(n *dom.Node) bool {
+	return validityCandidate(n) && valueMissing(n)
+}
+
+// anyInvalidDescendant reports whether some descendant of n is a
+// candidate control suffering from a validity error — the state
+// that makes a form or fieldset :invalid.
+func anyInvalidDescendant(n *dom.Node) bool {
+	found := false
+	var walk func(m *dom.Node)
+	walk = func(m *dom.Node) {
+		for _, c := range m.Children {
+			if suffersInvalidity(c) {
+				found = true
+				return
+			}
+			walk(c)
+			if found {
+				return
+			}
+		}
+	}
+	walk(n)
+	return found
+}
+
+// isInvalidPseudo reports :invalid: a candidate control that
+// suffers, or a form / fieldset with an invalid descendant.
+func isInvalidPseudo(n *dom.Node) bool {
+	if suffersInvalidity(n) {
+		return true
+	}
+	if n.Tag == "form" || n.Tag == "fieldset" {
+		return anyInvalidDescendant(n)
+	}
+	return false
+}
+
+// isValidPseudo reports :valid: a candidate control that does not
+// suffer, or a form / fieldset with no invalid descendant.
+func isValidPseudo(n *dom.Node) bool {
+	if validityCandidate(n) {
+		return !valueMissing(n)
+	}
+	if n.Tag == "form" || n.Tag == "fieldset" {
+		return !anyInvalidDescendant(n)
+	}
+	return false
+}
+
+// isRequiredPseudo reports :required (required=true) or
+// :optional: an input, select or textarea carrying — or not
+// carrying — the required attribute.
+func isRequiredPseudo(n *dom.Node, required bool) bool {
+	switch n.Tag {
+	case "input", "select", "textarea":
+	default:
+		return false
+	}
+	_, has := n.Attr["required"]
+	return has == required
+}
+
+// isReadWrite reports :read-write: an editable input or textarea
+// (not read-only, not disabled), or a contenteditable element.
+// Everything else is :read-only.
+func isReadWrite(n *dom.Node) bool {
+	switch n.Tag {
+	case "input":
+		if strings.ToLower(strings.TrimSpace(n.Attr["type"])) == "hidden" {
+			return false
+		}
+	case "textarea":
+	default:
+		if ce, ok := n.Attr["contenteditable"]; ok {
+			return !strings.EqualFold(ce, "false")
+		}
+		return false
+	}
+	if _, ro := n.Attr["readonly"]; ro {
+		return false
+	}
+	_, dis := n.Attr["disabled"]
+	return !dis
+}
+
+// rangePseudoState answers :in-range (1), :out-of-range (-1) or
+// neither (0) for a number-like input with a min or max: only a
+// value that parses is compared; an empty value is in range.
+func rangePseudoState(n *dom.Node) int {
+	if n.Tag != "input" {
+		return 0
+	}
+	switch strings.ToLower(strings.TrimSpace(n.Attr["type"])) {
+	case "number", "range", "date", "month", "week", "time", "datetime-local":
+	default:
+		return 0
+	}
+	minS, hasMin := n.Attr["min"]
+	maxS, hasMax := n.Attr["max"]
+	if !hasMin && !hasMax {
+		return 0
+	}
+	v := controlValue(n)
+	if v == "" {
+		return 1
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil {
+		return 0
+	}
+	if hasMin {
+		if lo, err := strconv.ParseFloat(minS, 64); err == nil && f < lo {
+			return -1
+		}
+	}
+	if hasMax {
+		if hi, err := strconv.ParseFloat(maxS, 64); err == nil && f > hi {
+			return -1
+		}
+	}
+	return 1
+}
+
 func (p pseudoSel) matches(n, scope *dom.Node, def definedFn) bool {
 	if p.state {
 		return def != nil && def.State != nil && def.State(p.name, n)
@@ -987,6 +1326,34 @@ func (p pseudoSel) matches(n, scope *dom.Node, def definedFn) bool {
 		return isEnabledState(n)
 	case "disabled":
 		return isDisabledState(n)
+	case "host":
+		// :host matches the host element of the shadow tree the
+		// selector is evaluated in (the scope's shadow root);
+		// :host(sel) also requires the host to match sel. In a
+		// document context it matches nothing (Issue #866).
+		if scope == nil || scope.ShadowHost == nil || n != scope.ShadowHost {
+			return false
+		}
+		if len(p.sels) > 0 {
+			return matchesAny(p.sels, n, scope, def)
+		}
+		return true
+	case "valid":
+		return isValidPseudo(n)
+	case "invalid":
+		return isInvalidPseudo(n)
+	case "required":
+		return isRequiredPseudo(n, true)
+	case "optional":
+		return isRequiredPseudo(n, false)
+	case "read-only":
+		return !isReadWrite(n)
+	case "read-write":
+		return isReadWrite(n)
+	case "in-range":
+		return rangePseudoState(n) > 0
+	case "out-of-range":
+		return rangePseudoState(n) < 0
 	case "any-link", "link":
 		// No visited history is kept, so every link is unvisited.
 		return isLink(n)
@@ -1439,6 +1806,18 @@ func (c extCompound) specificity() (int, int, int) {
 	return a, b, e
 }
 
+// selectorParent returns the parent selector matching walks to:
+// the parent of a node whose parent is a shadow root is the shadow
+// tree's host, because the root itself is not an element and is
+// transparent to the combinators inside its tree (Issue #866).
+func selectorParent(n *dom.Node) *dom.Node {
+	p := n.Parent
+	if p != nil && p.ShadowHost != nil {
+		return p.ShadowHost
+	}
+	return p
+}
+
 func (s extSelector) matchAt(i int, n, scope *dom.Node, def definedFn) bool {
 	if !s.parts[i].matches(n, scope, def) {
 		return false
@@ -1448,7 +1827,8 @@ func (s extSelector) matchAt(i int, n, scope *dom.Node, def definedFn) bool {
 	}
 	switch s.combs[i] {
 	case '>':
-		return n.Parent != nil && s.matchAt(i-1, n.Parent, scope, def)
+		p := selectorParent(n)
+		return p != nil && s.matchAt(i-1, p, scope, def)
 	case '+', '~':
 		if n.Parent == nil {
 			return false
@@ -1472,7 +1852,7 @@ func (s extSelector) matchAt(i int, n, scope *dom.Node, def definedFn) bool {
 		}
 		return false
 	default:
-		for a := n.Parent; a != nil; a = a.Parent {
+		for a := selectorParent(n); a != nil; a = selectorParent(a) {
 			if s.matchAt(i-1, a, scope, def) {
 				return true
 			}

@@ -47,7 +47,10 @@ if (d !== null) {
   // CDATA sections are picked up by SHOW_CDATA_SECTION walkers and
   // counted as character data in textContent.
   var p = document.createElement("p");
-  p.appendChild(document.createCDATASection("5678"));
+  // The CDATA section comes from the XML document d: an HTML
+  // document's createCDATASection throws NotSupportedError
+  // (Issue #866), so the node is adopted from d here.
+  p.appendChild(d.createCDATASection("5678"));
   eq("cdata-in-html-textContent", p.textContent, "5678");
   var seen = [];
   var w2 = document.createTreeWalker(p, NodeFilter.SHOW_CDATA_SECTION);

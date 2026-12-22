@@ -17,7 +17,10 @@ func TestCollectionItemAndNamedItem(t *testing.T) {
 		console.log("named-none", m.namedItem("zzz"));
 		console.log("len", m.length);
 	`)
-	wantLogs(t, logs, "log: first true a", "log: range null null null",
+	// item(NaN) converts like a WebIDL unsigned long: NaN becomes
+	// 0, so it returns the first element (Issue #866); item(-1)
+	// wraps to 4294967295 and is out of range.
+	wantLogs(t, logs, "log: first true a", "log: range null null [object HTMLMetaElement]",
 		"log: qsa true", "log: child SPAN", "log: named-id true",
 		"log: named-name true", "log: named-none null", "log: len 2")
 }

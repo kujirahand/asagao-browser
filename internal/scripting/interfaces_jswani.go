@@ -3,6 +3,7 @@
 package scripting
 
 import (
+	"math"
 	"strings"
 
 	"github.com/kujirahand/jswani-go/jswani"
@@ -36,11 +37,16 @@ type interfaceSet struct {
 	xmlDocument      *jswani.Object            // XMLDocument.prototype
 	nodeList         *jswani.Object            // NodeList.prototype (array-backed)
 	htmlCollection   *jswani.Object            // HTMLCollection.prototype (array-backed)
+	htmlFormControls *jswani.Object            // HTMLFormControlsCollection.prototype
 	attr             *jswani.Object            // Attr.prototype
 	namedNodeMap     *jswani.Object            // NamedNodeMap.prototype
 	// nnmTargets resolves a NamedNodeMap object (the `this` of the
 	// shared prototype methods) to the element it reflects.
 	nnmTargets map[*jswani.Object]*nnmTarget
+	// collTargets resolves an HTMLCollection proxy (or its target)
+	// to the live element list it reflects, for the shared
+	// HTMLCollection.prototype methods (Issue #866).
+	collTargets map[*jswani.Object]*collTarget
 	// setEventTargetHook installs what `new EventTarget()` (and
 	// super() of a subclass) returns.
 	setEventTargetHook func(h func(newTarget jswani.Value) jswani.Value)
@@ -214,6 +220,58 @@ type nnmTarget struct {
 	n *dom.Node
 }
 
+// collTarget is the live element list one HTMLCollection object
+// reflects. lister re-runs the query on every access, which is what
+// makes the collection live; wrap turns a node into its JS wrapper.
+type collTarget struct {
+	lister func() []*dom.Node
+	wrap   func(*dom.Node) jswani.Value
+}
+
+// named returns the element a supported property name resolves to:
+// the first element whose id matches (in any namespace), else the
+// first HTML-namespace element whose name attribute matches, else
+// nil. The empty name matches nothing.
+func (t *collTarget) named(name string) *dom.Node {
+	if name == "" {
+		return nil
+	}
+	els := t.lister()
+	for _, n := range els {
+		if n.Attr["id"] == name {
+			return n
+		}
+	}
+	for _, n := range els {
+		if n.NS == nsXHTML {
+			if v, ok := n.Attr["name"]; ok && v == name {
+				return n
+			}
+		}
+	}
+	return nil
+}
+
+// supportedNames lists the collection's supported property names in
+// tree order (an element's id before its name), duplicates removed.
+func (t *collTarget) supportedNames() []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(s string) {
+		if s != "" && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	for _, n := range t.lister() {
+		add(n.Attr["id"])
+		if n.NS == nsXHTML {
+			add(n.Attr["name"])
+		}
+	}
+	return out
+}
+
 // mustObject returns v as an object and panics when it is not one. It is
 // the explicit form of the single-value v.(*jswani.Object) assertion, for
 // places where v is known to be an object.
@@ -352,6 +410,58 @@ func installInterfaces(vm *jswani.Runtime) *interfaceSet {
 	set.nodeList.SetPrototype(arrayProto)
 	set.htmlCollection = mk("HTMLCollection", nil)
 	set.htmlCollection.SetPrototype(arrayProto)
+	// HTMLCollection (Issue #866, final phase): collections are
+	// live proxies (see wrapLiveColl in dom_jswani.go), so length
+	// and the item methods live on the prototype — never own
+	// properties of a collection, so an element named "length" or
+	// "item" cannot shadow them, and a script expando can. The
+	// methods resolve their element list through collTargets by
+	// `this`, like NamedNodeMap above.
+	set.collTargets = map[*jswani.Object]*collTarget{}
+	collTargetOf := func(call jswani.FunctionCall) *collTarget {
+		if o, ok := call.This.AsObject(); ok {
+			return set.collTargets[o]
+		}
+		return nil
+	}
+	collMethod := func(name string, f func(t *collTarget, call jswani.FunctionCall) jswani.Value) {
+		_ = set.htmlCollection.DefineDataProperty(name, vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
+			t := collTargetOf(call)
+			if t == nil {
+				panic(vm.NewTypeError("Failed to execute '" + name + "' on 'HTMLCollection': the object is not an HTMLCollection."))
+			}
+			return f(t, call)
+		}), jswani.FLAG_TRUE, jswani.FLAG_TRUE, jswani.FLAG_FALSE)
+	}
+	_ = set.htmlCollection.DefineAccessorProperty("length", vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
+		if t := collTargetOf(call); t != nil {
+			return vm.ToValue(len(t.lister()))
+		}
+		return vm.ToValue(0)
+	}), jswani.Value{}, jswani.FLAG_TRUE, jswani.FLAG_FALSE)
+	collMethod("item", func(t *collTarget, call jswani.FunctionCall) jswani.Value {
+		els := t.lister()
+		// WebIDL unsigned long conversion: NaN becomes 0, the
+		// fraction is dropped.
+		f := call.Argument(0).ToFloat()
+		if math.IsNaN(f) {
+			f = 0
+		}
+		if f < 0 || f >= float64(len(els)) {
+			return jswani.Null()
+		}
+		return t.wrap(els[int(f)])
+	})
+	collMethod("namedItem", func(t *collTarget, call jswani.FunctionCall) jswani.Value {
+		if n := t.named(call.Argument(0).String()); n != nil {
+			return t.wrap(n)
+		}
+		return jswani.Null()
+	})
+	// HTMLFormControlsCollection (form.elements) refines
+	// HTMLCollection; its instances are built by wrapLiveColl and
+	// re-prototyped by the form code.
+	set.htmlFormControls = mk("HTMLFormControlsCollection", set.htmlCollection)
 	// Attr is a Node (Issue #866): its prototype chains to
 	// Node.prototype, so attribute objects answer instanceof Attr
 	// and instanceof Node.
