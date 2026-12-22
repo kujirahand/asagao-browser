@@ -245,9 +245,16 @@ func (b *docBinding) piAttrs(n *dom.Node) []piAttr {
 }
 
 // piUpdateAttrs writes an attribute list back into the node's
-// data, queueing the characterData mutation that implies.
+// data, queueing the characterData mutation that implies. For
+// live ranges it is a replace data (0, length, newData), as the
+// DOM Standard's processing-instruction attribute update steps
+// require (Issue #866).
 func (b *docBinding) piUpdateAttrs(n *dom.Node, list []piAttr) {
-	b.setCharacterDataMutating(n, serializePseudoAttrs(list))
+	s := serializePseudoAttrs(list)
+	if b.rangeReplaceData != nil {
+		b.rangeReplaceData(n, 0, utf16Len(n.Text), utf16Len(s))
+	}
+	b.setCharacterDataMutating(n, s)
 }
 
 // installPIAttributes defines the attribute interface of a
