@@ -1,4 +1,3 @@
-wpt:MutationObserver-callback-arguments.html#0 fail
 wpt:MutationObserver-cross-realm-callback-report-exception.html#0 fail
 wpt:MutationObserver-document.html#0 fail
 wpt:MutationObserver-document.html#1 fail
