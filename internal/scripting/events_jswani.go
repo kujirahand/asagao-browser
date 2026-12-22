@@ -60,6 +60,10 @@ type eventState struct {
 	// inPassive is true while a passive listener runs, which makes
 	// preventDefault a no-op.
 	inPassive bool
+	// mouse is true for an event created as a MouseEvent (its
+	// constructor, createEvent("MouseEvents"), element.click()):
+	// only such click events have activation behavior (Issue #881).
+	mouse bool
 	// target, current and phase back the read-only accessors of
 	// the same names on the event object; dispatchEventInternal
 	// updates them as dispatch proceeds.
@@ -95,6 +99,7 @@ func (s *jswaniSession) newEvent(base *jswani.Object, typ string, bubbles, cance
 	}
 	st := &eventState{typ: typ, bubbles: bubbles, cancelable: cancelable,
 		target: jswani.Null(), current: jswani.Null()}
+	st.mouse = proto != nil && s.evProtos != nil && proto == s.evProtos.mouse
 	_ = ev.DefineDataPropertySymbol(eventStateSym, vm.ToValue(st),
 		jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_FALSE)
 	// The Event interface members are read-only accessors backed
@@ -496,15 +501,32 @@ func (s *jswaniSession) eventPath(target *dom.Node) []*dom.Node {
 // dispatch engine behind the host Dispatch* methods and the script
 // dispatchEvent(). *ran and *prevented may be nil.
 func (s *jswaniSession) dispatchEventInternal(ev *jswani.Object, st *eventState, target *dom.Node, ran, prevented *bool) {
-	vm := s.vm
 	if ran == nil {
 		ran = new(bool)
 	}
 	if prevented == nil {
 		prevented = new(bool)
 	}
-	typ := st.typ
 	path := s.eventPath(target)
+	// The activation target is chosen, and its legacy-pre-activation
+	// behavior run, before any listener (Issue #881); its activation
+	// behavior runs only after dispatchPath has fully reset the event
+	// state, so the default actions observe eventPhase 0 and a null
+	// currentTarget, as the DOM dispatch algorithm specifies.
+	act := s.beginActivation(st, target, path)
+	if s.dispatchPath(ev, st, target, path, ran, prevented) {
+		// An interrupted dispatch runs no activation behavior.
+		return
+	}
+	s.finishActivation(act, st.prevented)
+}
+
+// dispatchPath runs the listener phases of dispatchEventInternal
+// over path and resets the dispatch state when it ends. It reports
+// whether the dispatch was cut short by an interrupt.
+func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *dom.Node, path []*dom.Node, ran, prevented *bool) (interrupted bool) {
+	vm := s.vm
+	typ := st.typ
 	st.target = s.targetOf(target)
 	// The stop flags are honored as the dispatch finds them (a
 	// script may call stopPropagation before dispatching) and are
@@ -558,9 +580,10 @@ func (s *jswaniSession) dispatchEventInternal(ev *jswani.Object, st *eventState,
 			}
 			prevPassive := st.inPassive
 			st.inPassive = l.passive
-			interrupted := s.call(typ+" listener", l.fn, cur, ev.Val())
+			stopped := s.call(typ+" listener", l.fn, cur, ev.Val())
 			st.inPassive = prevPassive
-			if interrupted {
+			if stopped {
+				interrupted = true
 				return false
 			}
 			if st.stopImm {
@@ -568,22 +591,25 @@ func (s *jswaniSession) dispatchEventInternal(ev *jswani.Object, st *eventState,
 			}
 		}
 		// The on<type> handler property (click / input / change /
-		// submit / load / error) runs after the node's listeners, as
-		// before; a false return value prevents the default. It is a
-		// bubble listener, so the capture phase does not run it. The
-		// load / error pair is what script and link loaders assign
-		// (script.onload = ..., Issue #569 / #581); those events do
-		// not bubble, so in practice only the target's handler runs.
+		// submit / reset / toggle / load / error) runs after the node's
+		// listeners, as before; a false return value prevents the
+		// default. It is a bubble listener, so the capture phase does
+		// not run it. The load / error pair is what script and link
+		// loaders assign (script.onload = ..., Issue #569 / #581);
+		// those events do not bubble, so in practice only the target's
+		// handler runs. reset / toggle back the onreset / ontoggle
+		// content attributes of forms and details (Issue #881).
 		if phase != 1 && node != s.winNode && node != s.docNode {
 			switch typ {
-			case "click", "input", "change", "submit", "load", "error":
+			case "click", "input", "change", "submit", "reset", "toggle", "load", "error":
 				prop := "on" + typ
 				if fn, ok := jswani.AssertFunction(cur.ToObject(vm).Get(prop)); ok {
 					*ran = true
 					result, err := fn(cur, ev.Val())
 					if err != nil {
 						s.log("error", prop+": "+formatJSError(err))
-						if _, interrupted := err.(*jswani.InterruptedError); interrupted {
+						if _, stopped := err.(*jswani.InterruptedError); stopped {
+							interrupted = true
 							return false
 						}
 					} else if !result.IsZero() && result.StrictEquals(vm.ToValue(false)) {
@@ -625,6 +651,7 @@ func (s *jswaniSession) dispatchEventInternal(ev *jswani.Object, st *eventState,
 			}
 		}
 	}
+	return interrupted
 }
 
 // removeListener drops one listener from node's table (once
@@ -767,9 +794,6 @@ func (s *jswaniSession) addDispatchMethods(o *jswani.Object, n *dom.Node) {
 		}
 		ran, prevented := false, false
 		s.dispatchEventInternal(evObj, st, n, &ran, &prevented)
-		if st.typ == "click" && !st.prevented {
-			s.activateLink(n)
-		}
 		return vm.ToValue(!st.prevented)
 	})
 	if n == s.docNode || n == s.winNode || n.IsText() {
@@ -826,9 +850,6 @@ func (s *jswaniSession) fireSyntheticClick(n *dom.Node) (prevented bool) {
 	ev, st := s.newEvent(nil, "click", true, true, proto, props)
 	ran := false
 	s.dispatchEventInternal(ev, st, n, &ran, &prevented)
-	if !prevented && !st.prevented {
-		s.activateLink(n)
-	}
 	return prevented || st.prevented
 }
 
@@ -865,13 +886,11 @@ func (s *jswaniSession) activateLink(n *dom.Node) {
 	}
 }
 
-// elementClick implements HTMLElement.click(): it fires a click at
-// n with the activation behavior of checkable inputs (the state
-// flips before dispatch and is restored when the click is
-// canceled; input and change follow a non-canceled state change)
-// and of labels (a click at the label itself first, then a
-// forwarded click at the labeled control unless the label's click
-// was canceled). A click() call for an element whose click is
+// elementClick implements HTMLElement.click(): it fires a synthetic
+// click at n. The activation behavior (checkable inputs, labels,
+// links, submit / reset buttons, summary) runs inside the dispatch
+// (activation_jswani.go, Issue #881). A disabled form control
+// ignores click(). A click() call for an element whose click is
 // already running does nothing (the spec's click-in-progress
 // flag), so a listener that clicks its own element cannot recurse
 // forever.
@@ -884,43 +903,7 @@ func (s *jswaniSession) elementClick(n *dom.Node) {
 	}
 	s.clicking[n] = true
 	defer delete(s.clicking, n)
-	if n.Tag == "label" {
-		if s.fireSyntheticClick(n) {
-			return
-		}
-		if t := labelTargetNode(s.b.root, n); t != nil && t != n {
-			s.elementClick(t)
-		}
-		return
-	}
-	// Pre-click activation (browser behavior): a checkable input's
-	// state flips before the click is dispatched, so listeners
-	// observe the new state; when the click is canceled the old
-	// state is restored and no input / change fires.
-	typ := ""
-	if n.Tag == "input" {
-		typ = strings.ToLower(strings.TrimSpace(n.Attr["type"]))
-	}
-	checkable := typ == "checkbox" || typ == "radio"
-	changed, restore := false, func() {}
-	if checkable {
-		changed, restore = preClickToggle(s.doc, n, typ)
-		s.stylesDirty = true
-	}
-	if s.fireSyntheticClick(n) {
-		restore()
-		return
-	}
-	if checkable && changed {
-		// The toggle survived the click (not canceled and something
-		// actually flipped): count it as a document change for settle.
-		s.docMutations++
-	}
-	if !checkable || !changed {
-		return
-	}
-	s.fire("input", n, new(bool), new(bool))
-	s.fire("change", n, new(bool), new(bool))
+	s.fireSyntheticClick(n)
 }
 
 // preClickToggle flips the checked state of a checkbox or radio

@@ -762,7 +762,7 @@ func (s *jswaniSession) installNamedWindowAccess() {
 }
 
 func (s *jswaniSession) addEventHandlers(o *jswani.Object, n *dom.Node) {
-	for _, prop := range []string{"onclick", "oninput", "onchange", "onsubmit"} {
+	for _, prop := range []string{"onclick", "oninput", "onchange", "onsubmit", "onreset", "ontoggle"} {
 		prop := prop
 		var value jswani.Value = jswani.Null()
 		var source string
