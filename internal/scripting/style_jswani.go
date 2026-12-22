@@ -384,8 +384,15 @@ func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node, domErr f
 		if len(call.Arguments) > 1 {
 			want = call.Argument(1).ToBoolean()
 		}
+		// The spec's toggle returns without running the update
+		// steps when the token set would not change (present with
+		// force true, absent with force false): no attribute
+		// write happens, so no mutation record is queued either
+		// (Issue #866). add / remove have no such early return
+		// and always write.
 		if want && !present {
 			toks = append(toks, name)
+			setClassTokens(b, n, toks)
 		}
 		if !want && present {
 			out := toks[:0]
@@ -395,8 +402,8 @@ func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node, domErr f
 				}
 			}
 			toks = out
+			setClassTokens(b, n, toks)
 		}
-		setClassTokens(b, n, toks)
 		return vm.ToValue(want)
 	})
 	o.Set("replace", func(call jswani.FunctionCall) jswani.Value {

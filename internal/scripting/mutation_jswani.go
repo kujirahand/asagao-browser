@@ -10,24 +10,26 @@ import (
 
 // MutationObserver (Issue #391). Cookpad's bundle — like most
 // frameworks and analytics libraries — dies with a ReferenceError
-// when the constructor is missing, so this implements the core of
-// the API: observe / disconnect / takeRecords over childList,
-// attributes and characterData, with subtree, attributeFilter and
-// the oldValue options. Records are delivered as one batched call
-// per observer at a microtask checkpoint, through the session's
-// own queueMicrotask queue (s.microtasks): the delivery must not
-// be built on Promise, whose species constructor a page can
-// replace with a polyfill (Issue #365).
+// when the constructor is missing, so this implements the API:
+// observe / disconnect / takeRecords over childList, attributes
+// and characterData, with subtree, attributeFilter and the
+// oldValue options. Records are delivered as one batched call per
+// observer at a microtask checkpoint. Delivery rides the engine's
+// promise job queue through the Promise intrinsics captured at
+// install time (before any page script can replace them, Issue
+// #365): the spec's single microtask queue orders deliveries
+// against promise continuations, which the session's own
+// queueMicrotask queue cannot do (Issue #866). When the
+// intrinsics are unavailable the session queue is the fallback.
 //
 // Simplifications against the spec: transient registered
 // observers cover only the removed node itself (its registration
 // carries subtree, so its descendants are covered through it) and
 // end at the next delivery rather than at the end of the
-// microtask checkpoint, and
-// setting an attribute to the value it already has queues no
-// record (the notified setters below compare first, which also
-// keeps internal writes through classList / style from queueing
-// no-op records).
+// microtask checkpoint, and internal characterData writes that
+// are not the spec's replace-data operation (the normalize merge
+// and the splitText tail cut) queue no record when the data is
+// unchanged, where replace data itself always queues one.
 
 // mutationEvent is one DOM change as reported by the mutation
 // paths in dom_jswani.go (through docBinding.onMutate) and the other
@@ -153,6 +155,43 @@ func (s *jswaniSession) installMutationObserver() {
 	_ = ctor.Set("prototype", proto)
 	_ = proto.Set("constructor", ctor)
 	_ = vm.Set("MutationObserver", ctor)
+
+	// MutationRecord is an illegal constructor; records are
+	// instances of it (see mutationRecordArray), which is what
+	// `record instanceof MutationRecord` checks (Issue #866).
+	recordProto := vm.NewObject()
+	_ = recordProto.DefineDataPropertySymbol(jswani.SymToStringTag, vm.ToValue("MutationRecord"),
+		jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	s.mutRecordProto = recordProto
+	recordCtor := vm.ToValue(func(call jswani.ConstructorCall) *jswani.Object {
+		panic(vm.NewTypeError("Illegal constructor"))
+	}).ToObject(vm)
+	_ = recordCtor.Set("prototype", recordProto)
+	_ = recordProto.Set("constructor", recordCtor)
+	_ = vm.Set("MutationRecord", recordCtor)
+
+	// Capture the Promise intrinsics now, before any page script
+	// runs: mutation delivery is scheduled as a promise job so it
+	// orders with the page's own promise continuations in the
+	// engine's single job queue (Issue #866). Capturing the
+	// functions here keeps delivery working when a page later
+	// replaces the global Promise (Issue #365). The stored resolve
+	// callable closes over the constructor, which Promise.resolve
+	// requires as its receiver.
+	if pv := vm.Get("Promise"); !pv.IsZero() && !jswani.IsUndefined(pv) && !jswani.IsNull(pv) {
+		if po, ok := pv.AsObject(); ok && po != nil {
+			if resolveFn, ok := jswani.AssertFunction(po.Get("resolve")); ok {
+				s.mutPromiseResolve = func(jswani.Value, ...jswani.Value) (jswani.Value, error) {
+					return resolveFn(pv)
+				}
+			}
+			if protoObj, ok := po.Get("prototype").AsObject(); ok && protoObj != nil {
+				if thenFn, ok := jswani.AssertFunction(protoObj.Get("then")); ok {
+					s.mutPromiseThen = thenFn
+				}
+			}
+		}
+	}
 }
 
 // registeredIn reports whether ob is on the session's observer list.
@@ -180,7 +219,9 @@ func (s *jswaniSession) mutationTarget(v jswani.Value) *dom.Node {
 // mutationOptions parses an observe() options dictionary, applying
 // the spec's defaults: attributeOldValue / attributeFilter imply
 // attributes, and characterDataOldValue implies characterData,
-// when the corresponding flag is not given.
+// when the corresponding flag is not given. The implication is by
+// presence, not truthiness: {attributeOldValue: false} alone still
+// turns attributes on (the old value is simply not recorded).
 func (s *jswaniSession) mutationOptions(v jswani.Value) mutationObserverOptions {
 	vm := s.vm
 	if v.IsZero() || jswani.IsUndefined(v) || jswani.IsNull(v) {
@@ -220,10 +261,10 @@ func (s *jswaniSession) mutationOptions(v jswani.Value) mutationObserverOptions 
 	if has("characterData") && !opts.characterData && opts.characterDataOldValue {
 		panic(vm.NewTypeError("MutationObserver.observe: characterDataOldValue requires characterData"))
 	}
-	if !has("attributes") && (opts.attributeOldValue || opts.attributeFilter != nil) {
+	if !has("attributes") && (has("attributeOldValue") || has("attributeFilter")) {
 		opts.attributes = true
 	}
-	if !has("characterData") && opts.characterDataOldValue {
+	if !has("characterData") && has("characterDataOldValue") {
 		opts.characterData = true
 	}
 	if !opts.childList && !opts.attributes && !opts.characterData {
@@ -342,18 +383,24 @@ func isDescendantOf(n, ancestor *dom.Node) bool {
 	return false
 }
 
-// queueMutationDelivery appends the observer's delivery to the
-// session microtask queue, once per checkpoint per observer.
+// queueMutationDelivery schedules the observer's delivery as a
+// promise job, once per checkpoint per observer: the spec queues
+// a single "mutation observer microtask", so a delivery must run
+// in enqueue order against the page's own promise continuations
+// (a mutation made before a Promise.resolve().then(...) is
+// delivered before that continuation runs). The captured Promise
+// intrinsics provide that ordering; without them the session
+// microtask queue is the fallback.
 func (s *jswaniSession) queueMutationDelivery(ob *mutationObserver) {
 	if ob.scheduled {
 		return
 	}
 	ob.scheduled = true
-	s.microtasks = append(s.microtasks, func(jswani.Value, ...jswani.Value) (jswani.Value, error) {
+	deliver := func() {
 		ob.scheduled = false
 		if len(ob.pending) == 0 {
 			// takeRecords or disconnect emptied the queue first.
-			return jswani.Undefined(), nil
+			return
 		}
 		records := ob.pending
 		ob.pending = nil
@@ -376,12 +423,28 @@ func (s *jswaniSession) queueMutationDelivery(ob *mutationObserver) {
 			}
 		}
 		ob.regs = kept
+	}
+	if s.mutPromiseResolve != nil && s.mutPromiseThen != nil {
+		if p, err := s.mutPromiseResolve(jswani.Undefined()); err == nil && !p.IsZero() {
+			cb := s.vm.ToValue(func(jswani.FunctionCall) jswani.Value {
+				deliver()
+				return jswani.Undefined()
+			})
+			if _, err := s.mutPromiseThen(p, cb); err == nil {
+				return
+			}
+		}
+	}
+	s.microtasks = append(s.microtasks, func(jswani.Value, ...jswani.Value) (jswani.Value, error) {
+		deliver()
 		return jswani.Undefined(), nil
 	})
 }
 
-// mutationRecordArray builds the JS array of MutationRecord-shaped
-// plain objects for records.
+// mutationRecordArray builds the JS array of MutationRecord
+// instances for records: plain objects whose prototype is
+// MutationRecord.prototype, so instanceof and
+// Object.prototype.toString behave per spec.
 func (s *jswaniSession) mutationRecordArray(records []*mutationEvent) jswani.Value {
 	vm := s.vm
 	wrapNodes := func(nodes []*dom.Node) jswani.Value {
@@ -400,6 +463,9 @@ func (s *jswaniSession) mutationRecordArray(records []*mutationEvent) jswani.Val
 	vals := make([]interface{}, len(records))
 	for i, rec := range records {
 		o := vm.NewObject()
+		if s.mutRecordProto != nil {
+			_ = o.SetPrototype(s.mutRecordProto)
+		}
 		_ = o.Set("type", rec.Type)
 		_ = o.Set("target", s.b.wrap(rec.Target))
 		_ = o.Set("addedNodes", wrapNodes(rec.Added))
@@ -432,10 +498,17 @@ func (s *jswaniSession) mutationRecordArray(records []*mutationEvent) jswani.Val
 // style / classList / dataset helpers and the form-control
 // accessors) write attributes through these methods on the
 // binding, so their changes are recorded like setAttribute. A nil
-// binding or an unset onMutate makes them plain writes, and a write
-// that changes nothing queues nothing.
+// binding or an unset onMutate makes them plain writes. Attribute
+// writes and the spec's replace-data operation queue a record
+// even when the value is unchanged: the spec's algorithms queue
+// unconditionally, and only the internal characterData merges
+// (normalize, splitText) keep a change check.
 
 // setAttrMutating is setAttr plus an attributes mutation event.
+// The event is queued even when the new value equals the old:
+// the spec's "set an attribute value" queues a record for every
+// call, which is also what makes classList.add of a present token
+// or classList.replace(x, x) observable (Issue #866).
 func (b *docBinding) setAttrMutating(n *dom.Node, name, value string) {
 	old, had := n.Attr[name]
 	setAttr(n, name, value)
@@ -444,7 +517,7 @@ func (b *docBinding) setAttrMutating(n *dom.Node, name, value string) {
 		// gains an entry.
 		b.syncNamedMap(n)
 	}
-	if b != nil && b.onMutate != nil && (!had || old != value) {
+	if b != nil && b.onMutate != nil {
 		// A record's attributeName is the attribute's local name;
 		// the namespace travels separately as attributeNamespace.
 		b.onMutate(&mutationEvent{Type: "attributes", Target: n, AttrName: n.AttrLocalName(name), AttrNS: n.AttrNamespace(name), OldValue: old, HasOld: had})
@@ -493,11 +566,27 @@ func charDataString(v jswani.Value) string {
 }
 
 // setCharacterDataMutating sets the data of a text or comment node and
-// reports the characterData mutation (with the old value) it implies.
+// reports the characterData mutation (with the old value) it implies,
+// when the data actually changed. Internal merges (normalize,
+// splitText) use this form.
 func (b *docBinding) setCharacterDataMutating(n *dom.Node, text string) {
+	b.setCharacterDataMode(n, text, false)
+}
+
+// setCharacterDataMutatingAlways is the spec's replace-data
+// operation (the data setter, appendData / insertData /
+// deleteData / replaceData, nodeValue and textContent on a
+// CharacterData node): it queues a characterData record even when
+// the resulting data is unchanged — deleteData(0, 0) is observable
+// (Issue #866).
+func (b *docBinding) setCharacterDataMutatingAlways(n *dom.Node, text string) {
+	b.setCharacterDataMode(n, text, true)
+}
+
+func (b *docBinding) setCharacterDataMode(n *dom.Node, text string, always bool) {
 	old := n.Text
 	n.Text = text
-	if b != nil && b.onMutate != nil && old != text {
+	if b != nil && b.onMutate != nil && (always || old != text) {
 		b.onMutate(&mutationEvent{Type: "characterData", Target: n, OldValue: old, HasOld: true})
 	}
 }
@@ -508,16 +597,14 @@ func (b *docBinding) setCharacterDataMutating(n *dom.Node, text string) {
 // added) on any other node.
 func (b *docBinding) setTextContentMutating(n *dom.Node, text string) {
 	if n.IsText() {
-		old := n.Text
 		// textContent on a CharacterData node is a replace data
-		// (0, length, value) for live ranges (Issue #866).
+		// (0, length, value) for live ranges (Issue #866), and
+		// replace data queues its record even when the value is
+		// unchanged.
 		if b != nil && b.rangeReplaceData != nil {
-			b.rangeReplaceData(n, 0, utf16Len(old), utf16Len(text))
+			b.rangeReplaceData(n, 0, utf16Len(n.Text), utf16Len(text))
 		}
-		dom.SetTextContent(n, text)
-		if b != nil && b.onMutate != nil && old != text {
-			b.onMutate(&mutationEvent{Type: "characterData", Target: n, OldValue: old, HasOld: true})
-		}
+		b.setCharacterDataMutatingAlways(n, text)
 		return
 	}
 	old := append([]*dom.Node(nil), n.Children...)

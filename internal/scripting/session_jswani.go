@@ -168,6 +168,12 @@ type jswaniSession struct {
 	mqlProto      *jswani.Object
 	mutObservers  []*mutationObserver
 	mutProto      *jswani.Object
+	// MutationRecord's prototype, and the Promise intrinsics
+	// captured at install time so mutation delivery can ride the
+	// engine's promise job queue (Issue #866).
+	mutRecordProto    *jswani.Object
+	mutPromiseResolve jswani.Callable
+	mutPromiseThen    jswani.Callable
 	ioObservers   []*intersectionObserver
 	ioProto       *jswani.Object
 	ioEntryProto  *jswani.Object
