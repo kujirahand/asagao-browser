@@ -242,6 +242,12 @@ type docBinding struct {
 	// rt is the runtime the binding was installed on, for building
 	// Attr objects outside the wrap closure.
 	rt *jswani.Runtime
+	// unitsOf returns the UTF-16 code units of a string value.
+	// Converting a JS string to a Go string replaces lone
+	// surrogates with U+FFFD, which would hide them from the
+	// XML name / character validation of processing instruction
+	// attributes (Issue #866); the units keep them visible.
+	unitsOf func(v jswani.Value) []uint16
 	// domExc builds a DOMException (or an Error named like one when
 	// DOMException is missing) for use from the DOM bindings.
 	domExc func(name, msg string) jswani.Value
@@ -377,6 +383,32 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 	b.domExc = func(name, msg string) jswani.Value {
 		v, _ := mkDOMExc(jswani.Undefined(), vm.ToValue(name), vm.ToValue(msg))
 		return v
+	}
+	if fnVal, err := vm.RunString(`(function (s) { s = String(s); var a = new Array(s.length); for (var i = 0; i < s.length; i++) { a[i] = s.charCodeAt(i); } return a; })`); err == nil {
+		if fn, ok := jswani.AssertFunction(fnVal); ok {
+			b.unitsOf = func(v jswani.Value) []uint16 {
+				res, err := fn(jswani.Undefined(), v)
+				if err != nil {
+					return nil
+				}
+				arr, ok := res.Export().([]interface{})
+				if !ok {
+					return nil
+				}
+				units := make([]uint16, len(arr))
+				for i, e := range arr {
+					switch n := e.(type) {
+					case int64:
+						units[i] = uint16(n)
+					case int:
+						units[i] = uint16(n)
+					case float64:
+						units[i] = uint16(n)
+					}
+				}
+				return units
+			}
+		}
 	}
 	wrapped := map[*dom.Node]*jswani.Object{}
 	nodes := map[*jswani.Object]*dom.Node{}
@@ -1835,31 +1867,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		// Node.normalize: drop empty text nodes and merge runs of
 		// adjacent plain text nodes into the first (CDATA sections and
 		// comments are left alone).
-		o.Set("normalize", func() {
-			isPlain := func(x *dom.Node) bool { return x.IsText() && !x.CDATA }
-			var normalize func(x *dom.Node)
-			normalize = func(x *dom.Node) {
-				for i := 0; i < len(x.Children); {
-					c := x.Children[i]
-					if !isPlain(c) {
-						normalize(c)
-						i++
-						continue
-					}
-					if c.Text == "" {
-						detach(b, c)
-						continue
-					}
-					for i+1 < len(x.Children) && isPlain(x.Children[i+1]) {
-						next := x.Children[i+1]
-						b.setCharacterDataMutating(c, c.Text+next.Text)
-						detach(b, next)
-					}
-					i++
-				}
-			}
-			normalize(n)
-		})
+		o.Set("normalize", func() { b.normalizeTree(n) })
 		o.Set("isEqualNode", func(value jswani.Value) bool {
 			obj, _ := value.AsObject()
 			other := nodes[obj]
@@ -1922,6 +1930,12 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			o.Set("scrollTop", 0)
 			o.Set("scrollLeft", 0)
 			o.Set("offsetParent", jswani.Null())
+		}
+		if n.Tag == piTag {
+			// The attribute interface of a processing
+			// instruction works on its pseudo-attributes, not
+			// on the node attribute map (Issue #866).
+			b.installPIAttributes(vm, o, n)
 		}
 		if decorate != nil {
 			decorate(o, n)
@@ -2037,8 +2051,12 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		d.Set("nodeType", 9)
 		// document.contentType: HTML documents are "text/html"; the
 		// XML-document makers (`new Document()`, createDocument)
-		// override it after construction (Issue #862).
+		// override it after construction (Issue #862). A parsed
+		// document (DOMParser) carries its type on doc.ContentType.
 		d.Set("contentType", "text/html")
+		if doc.ContentType != "" {
+			d.Set("contentType", doc.ContentType)
+		}
 		// nodeValue is always null on a document; assignment is a no-op.
 		d.DefineAccessorProperty("nodeValue", vm.ToValue(func() jswani.Value { return jswani.Null() }),
 			vm.ToValue(func(jswani.Value) {}), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
@@ -2056,6 +2074,8 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			d.Set("documentURI", "about:blank")
 		}
 		d.Set("characterSet", "UTF-8")
+		// document.charset is the legacy alias of characterSet.
+		d.Set("charset", "UTF-8")
 		d.Set("inputEncoding", "UTF-8")
 		d.Set("compatMode", func() string {
 			if doc.Doctype != nil || xmlDoc {
@@ -2121,11 +2141,17 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		// placeholder) starts with no children.
 		placeholder := root.Tag == "#document"
 		dk := &docChildList{}
-		if doc.Doctype != nil {
-			dk.list = append(dk.list, doc.Doctype)
-		}
-		if !placeholder {
-			dk.list = append(dk.list, root)
+		if doc.DocChildren != nil {
+			// A parsed XML document (DOMParser): the full ordered
+			// child list, prolog and epilog nodes included.
+			dk.list = append(dk.list, doc.DocChildren...)
+		} else {
+			if doc.Doctype != nil {
+				dk.list = append(dk.list, doc.Doctype)
+			}
+			if !placeholder {
+				dk.list = append(dk.list, root)
+			}
 		}
 		for _, k := range dk.list {
 			b.docKids[k] = dk
@@ -2163,6 +2189,13 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			return jswani.Null()
 		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		d.Set("hasChildNodes", func() bool { return len(dk.list) > 0 })
+		// Document.normalize normalizes every subtree under the
+		// document's children (the root element's included).
+		d.Set("normalize", func() {
+			for _, k := range dk.list {
+				b.normalizeTree(k)
+			}
+		})
 		b.docRoots[d] = root
 		// Node.contains / compareDocumentPosition on the document: d
 		// owns the nodes in its tree and its document-level children.
@@ -2270,6 +2303,44 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			delete(b.docOwner, c)
 			c.Parent = nil
 			return child
+		})
+		// importNode / adoptNode (Issue #866): the imported clone
+		// and the adopted node belong to this document while they
+		// are detached, which createdDoc records for every node of
+		// the subtree (ownerDocOf follows it until the node joins
+		// a tree).
+		var markOwned func(x *dom.Node)
+		markOwned = func(x *dom.Node) {
+			b.createdDoc[x] = d
+			for _, ch := range x.Children {
+				markOwned(ch)
+			}
+		}
+		nodeArg := func(call jswani.FunctionCall, method string) *dom.Node {
+			obj, _ := call.Argument(0).AsObject()
+			if obj != nil {
+				if _, isDoc := b.docRoots[obj]; isDoc {
+					panic(b.domExc("NotSupportedError", "Failed to execute '"+method+"' on 'Document': the node is a document."))
+				}
+			}
+			src := nodes[obj]
+			if src == nil {
+				panic(vm.NewTypeError("Failed to execute '" + method + "' on 'Document': parameter 1 is not of type 'Node'."))
+			}
+			return src
+		}
+		d.Set("importNode", func(call jswani.FunctionCall) jswani.Value {
+			src := nodeArg(call, "importNode")
+			deep := len(call.Arguments) > 1 && call.Argument(1).ToBoolean()
+			c := b.cloneWithContent(src, deep)
+			markOwned(c)
+			return wrap(c)
+		})
+		d.Set("adoptNode", func(call jswani.FunctionCall) jswani.Value {
+			src := nodeArg(call, "adoptNode")
+			detach(b, src)
+			markOwned(src)
+			return wrap(src)
 		})
 		// document.links / anchors / images / forms (Issue #580): static
 		// snapshots rebuilt on every access, like getElementsByTagName.
@@ -2380,16 +2451,27 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			return vm.ToValue(el != nil && b.isDefaultNS(el, nsArg(call.Argument(0))))
 		})
 
+		// htmlish reports whether the element / attribute factories
+		// use the HTML rules (ASCII lower-casing, the XHTML
+		// namespace): HTML documents always do, and so do XHTML
+		// documents even though they are XML documents otherwise —
+		// the rule keys off the content type, which createDocument
+		// only sets on the object after construction, hence the
+		// live lookup (Issue #866).
+		htmlish := func() bool {
+			return !xmlDoc || doc.ContentType == "application/xhtml+xml" ||
+				d.Get("contentType").String() == "application/xhtml+xml"
+		}
 		d.Set("createElement", func(call jswani.FunctionCall) jswani.Value {
 			tag := call.Argument(0).String()
 			if !isValidElementName(tag) {
 				panic(b.domExc("InvalidCharacterError", "Failed to execute 'createElement' on 'Document': The string contains invalid characters: "+tag))
 			}
-			if !xmlDoc {
+			if htmlish() {
 				tag = asciiLowerAttrName(tag)
 			}
 			n := &dom.Node{Tag: tag, Attr: map[string]string{}}
-			if !xmlDoc {
+			if htmlish() {
 				n.NS = nsXHTML
 			}
 			b.createdDoc[n] = d
@@ -2419,7 +2501,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			if !validAttrName(name) {
 				panic(b.domExc("InvalidCharacterError", "Failed to execute 'createAttribute' on 'Document': The string contains invalid characters: "+name))
 			}
-			if !xmlDoc {
+			if htmlish() {
 				name = asciiLowerAttrName(name)
 			}
 			return b.detachedAttr(name, "", "").Val()
@@ -2980,6 +3062,36 @@ func detach(b *docBinding, n *dom.Node) {
 	}
 	n.Parent = nil
 	b.childListMutating(p, nil, []*dom.Node{n}, prevSib, nextSib)
+}
+
+// normalizeTree implements Node.normalize below n: empty text
+// nodes are dropped and runs of adjacent plain text nodes merge
+// into the first (CDATA sections and comments are left alone).
+// Shared by the node wrappers and the document objects.
+func (b *docBinding) normalizeTree(n *dom.Node) {
+	isPlain := func(x *dom.Node) bool { return x.IsText() && !x.CDATA }
+	var normalize func(x *dom.Node)
+	normalize = func(x *dom.Node) {
+		for i := 0; i < len(x.Children); {
+			c := x.Children[i]
+			if !isPlain(c) {
+				normalize(c)
+				i++
+				continue
+			}
+			if c.Text == "" {
+				detach(b, c)
+				continue
+			}
+			for i+1 < len(x.Children) && isPlain(x.Children[i+1]) {
+				next := x.Children[i+1]
+				b.setCharacterDataMutating(c, c.Text+next.Text)
+				detach(b, next)
+			}
+			i++
+		}
+	}
+	normalize(n)
 }
 
 // textContent concatenates the text of n's descendants (the data of a text node).

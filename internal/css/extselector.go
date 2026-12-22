@@ -1182,11 +1182,23 @@ func classesMatchScan(have string, wants []string) bool {
 	return found == need
 }
 
+// localNameMatches reports whether a type selector matches a
+// namespaced element by its local name: a type selector without
+// a namespace component matches on the local name, so in an XML
+// document "entries" finds <ns2:entries>. Only elements with a
+// prefix take this path; HTML-parsed elements never have one.
+func localNameMatches(tag string, n *dom.Node) bool {
+	if n.Prefix == "" {
+		return false
+	}
+	return tag == n.Tag[len(n.Prefix)+1:]
+}
+
 func (c extCompound) matches(n, scope *dom.Node, def definedFn) bool {
 	if notElem(n) || c.pseudoElem != "" {
 		return false
 	}
-	if c.tag != "" && c.tag != "*" && c.tag != n.Tag {
+	if c.tag != "" && c.tag != "*" && c.tag != n.Tag && !localNameMatches(c.tag, n) {
 		return false
 	}
 	if c.id != "" && c.id != n.Attr["id"] {
