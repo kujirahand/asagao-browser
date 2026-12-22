@@ -493,6 +493,7 @@ func (s *jswaniSession) install() {
 	s.addDispatchMethods(s.b.doc, s.docNode)
 	s.addEventMethods(vm.GlobalObject(), s.winNode)
 	s.addDispatchMethods(vm.GlobalObject(), s.winNode)
+	s.installWindowHandlers()
 	s.installActiveElement()
 	s.b.scriptHook = s.onScriptInserted
 	s.b.linkHook = s.onLinkInserted
@@ -770,6 +771,42 @@ func (s *jswaniSession) addEventHandlers(o *jswani.Object, n *dom.Node) {
 		}
 		_ = o.DefineAccessorProperty(prop, s.vm.ToValue(getter), s.vm.ToValue(setter), jswani.FLAG_TRUE, jswani.FLAG_TRUE)
 	}
+}
+
+// installWindowHandlers exposes the window's onload handler
+// property (Issue #876). Like the property-only element handlers
+// in addEventHandlers, the property owns one stable listener on
+// the window node that calls the stored handler; before this, a
+// script assigning window.onload silently never ran, which also
+// stalled pages (and WPT tests) that do their work in a load
+// handler assigned as a property rather than a listener.
+func (s *jswaniSession) installWindowHandlers() {
+	global := s.vm.GlobalObject()
+	var value jswani.Value = jswani.Null()
+	registered := false
+	getter := func() jswani.Value { return value }
+	setter := func(v jswani.Value) {
+		if _, ok := jswani.AssertFunction(v); !ok {
+			value = jswani.Null()
+			return
+		}
+		value = v
+		if registered {
+			return
+		}
+		registered = true
+		wrapperVal := s.vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
+			if fn, ok := jswani.AssertFunction(value); ok {
+				if _, err := fn(global.Val(), call.Argument(0)); err != nil {
+					s.log("error", "onload: "+formatJSError(err))
+				}
+			}
+			return jswani.Undefined()
+		})
+		wrapper, _ := jswani.AssertFunction(wrapperVal)
+		s.listeners[s.winNode] = append(s.listeners[s.winNode], &listener{typ: "load", val: wrapperVal, fn: wrapper})
+	}
+	_ = global.DefineAccessorProperty("onload", s.vm.ToValue(getter), s.vm.ToValue(setter), jswani.FLAG_TRUE, jswani.FLAG_TRUE)
 }
 
 // listenerOptions reads the third add/removeEventListener argument:

@@ -403,6 +403,10 @@ type docBinding struct {
 	// docMutate maps a document object to its child-mutation
 	// methods, for the generic Node.prototype dispatch.
 	docMutate map[*jswani.Object]*docMutators
+	// docFactories maps a document object to its factory methods
+	// (createElement, importNode, ...), for the generic
+	// Document.prototype dispatch (Issue #876).
+	docFactories map[*jswani.Object]map[string]jswani.Value
 	// childLists caches each node's one live childNodes NodeList;
 	// docChildLists does the same for a document's child list.
 	// The mutation funnels keep them in sync (Issue #866).
@@ -558,6 +562,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		ifaces:        ifaces,
 		docLists:      map[*jswani.Object]*docChildList{},
 		docMutate:     map[*jswani.Object]*docMutators{},
+		docFactories:  map[*jswani.Object]map[string]jswani.Value{},
 		childLists:    map[*dom.Node]*jswani.Object{},
 		docChildLists: map[*docChildList]*jswani.Object{},
 		namedMaps:     map[*dom.Node]*jswani.Object{},
@@ -1068,8 +1073,22 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			if n.NS == nsXHTML && !b.inXMLDoc(n) {
 				tagName = asciiUpperName(n.Tag)
 			}
+			// An element's tagName (and nodeName, set in the branch
+			// below) follows its current document: adoption into an
+			// XML document drops the upper-casing (Issue #876), so
+			// both are live accessors rather than snapshots.
+			tagNameOf := func() string {
+				if n.NS == nsXHTML && !b.inXMLDoc(n) {
+					return asciiUpperName(n.Tag)
+				}
+				return n.Tag
+			}
+			getter := vm.ToValue(func() string { return tagNameOf() })
+			o.DefineAccessorProperty("tagName", getter, jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			o.DefineAccessorProperty("nodeName", getter, jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		} else {
+			o.Set("tagName", tagName)
 		}
-		o.Set("tagName", tagName)
 		if n.Tag == fragmentTag {
 			o.SetPrototype(ifaces.documentFragment)
 			o.Set("nodeName", fragmentTag)
@@ -1098,7 +1117,10 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			o.Set("nodeType", 7)
 			o.Set("target", n.Attr["target"])
 		} else {
-			o.Set("nodeName", tagName)
+			if !isElementNode(n) {
+				// Elements got a live nodeName accessor above.
+				o.Set("nodeName", tagName)
+			}
 			o.Set("nodeType", 1)
 		}
 		// CharacterData.data (text and comment nodes) and Node.nodeValue:
@@ -3470,13 +3492,14 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			return vm.ToValue(el != nil && b.isDefaultNS(el, nsArg(call.Argument(0))))
 		})
 
-		// htmlish reports whether the element / attribute factories
-		// use the HTML rules (ASCII lower-casing, the XHTML
-		// namespace): HTML documents always do, and so do XHTML
-		// documents even though they are XML documents otherwise —
-		// the rule keys off the content type, which createDocument
-		// only sets on the object after construction, hence the
-		// live lookup (Issue #866).
+		// htmlish reports whether the element factories assign
+		// the XHTML namespace: HTML documents always do, and so do
+		// XHTML documents even though they are XML documents
+		// otherwise — the rule keys off the content type, which
+		// createDocument only sets on the object after
+		// construction, hence the live lookup (Issue #866). The
+		// ASCII lower-casing step is narrower: it applies to HTML
+		// documents only, not to XHTML documents (Issue #876).
 		htmlish := func() bool {
 			return !xmlDoc || doc.ContentType == "application/xhtml+xml" ||
 				d.Get("contentType").String() == "application/xhtml+xml"
@@ -3486,7 +3509,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			if !isValidElementName(tag) {
 				panic(b.domExc("InvalidCharacterError", "Failed to execute 'createElement' on 'Document': The string contains invalid characters: "+tag))
 			}
-			if htmlish() {
+			if !xmlDoc {
 				tag = asciiLowerAttrName(tag)
 			}
 			n := &dom.Node{Tag: tag, Attr: map[string]string{}}
@@ -3520,7 +3543,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			if !validAttrName(name) {
 				panic(b.domExc("InvalidCharacterError", "Failed to execute 'createAttribute' on 'Document': The string contains invalid characters: "+name))
 			}
-			if htmlish() {
+			if !xmlDoc {
 				name = asciiLowerAttrName(name)
 			}
 			return b.detachedAttrFor(d, name, "", "").Val()
@@ -3663,6 +3686,27 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		d.Set("createRange", func() jswani.Value {
 			return b.createRangeFor(d)
 		})
+		// Record the factory-style methods for the generic
+		// Document.prototype dispatch (Issue #876): a script may
+		// capture Document.prototype.createElement and apply it to
+		// a different document, and the operation must follow that
+		// document — the closures above do, since they capture this
+		// document's state.
+		factories := map[string]jswani.Value{}
+		for _, name := range []string{
+			"createElement", "createElementNS", "createAttribute", "createAttributeNS",
+			"createTextNode", "createComment", "createCDATASection",
+			"createProcessingInstruction", "createDocumentFragment",
+			"createTreeWalker", "createNodeIterator", "createRange",
+			"createEvent", "importNode", "adoptNode", "cloneNode",
+		} {
+			if v := d.Get(name); !v.IsZero() {
+				if _, ok := jswani.AssertFunction(v); ok {
+					factories[name] = v
+				}
+			}
+		}
+		b.docFactories[d] = factories
 		return d
 	}
 	d := makeDocument(root, doc, false)
@@ -3912,6 +3956,69 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		func(n *dom.Node, call jswani.FunctionCall) jswani.Value {
 			return nodeReplaceChild(n, call.Argument(0), call.Argument(1))
 		})
+	// The Document.prototype factory methods (Issue #876): the
+	// per-document wrappers carry the factories as own properties,
+	// but scripts also capture the prototype methods and apply
+	// them to another document (the cross-realm WPT tests invoke
+	// an iframe realm's Document.prototype methods on the
+	// top-level document). The prototype versions dispatch on the
+	// this value through the registry makeDocument filled; the
+	// recorded closures capture their own document, so the
+	// created nodes belong to the this document.
+	docFactoryNames := []string{
+		"createElement", "createElementNS", "createAttribute", "createAttributeNS",
+		"createTextNode", "createComment", "createCDATASection",
+		"createProcessingInstruction", "createDocumentFragment",
+		"createTreeWalker", "createNodeIterator", "createRange",
+		"createEvent", "importNode", "adoptNode",
+	}
+	for _, name := range docFactoryNames {
+		name := name
+		ifaces.documentBase.Set(name, func(call jswani.FunctionCall) jswani.Value {
+			obj, ok := call.This.AsObject()
+			if !ok {
+				panic(vm.NewTypeError("Illegal invocation"))
+			}
+			fn, ok := b.docFactories[obj][name]
+			if !ok {
+				panic(vm.NewTypeError("Illegal invocation"))
+			}
+			f, _ := jswani.AssertFunction(fn)
+			v, err := f(call.This, call.Arguments...)
+			if err != nil {
+				panic(err)
+			}
+			return v
+		})
+	}
+	// Node.prototype.cloneNode (Issue #876), dispatching like the
+	// mutators above: a node wrapper clones through the shared
+	// body, a document object through its recorded own method.
+	ifaces.node.Set("cloneNode", func(call jswani.FunctionCall) jswani.Value {
+		obj, ok := call.This.AsObject()
+		if !ok {
+			panic(vm.NewTypeError("Illegal invocation"))
+		}
+		if fn, ok := b.docFactories[obj]["cloneNode"]; ok {
+			f, _ := jswani.AssertFunction(fn)
+			v, err := f(call.This, call.Arguments...)
+			if err != nil {
+				panic(err)
+			}
+			return v
+		}
+		n := nodes[obj]
+		if n == nil {
+			panic(vm.NewTypeError("Illegal invocation"))
+		}
+		deep := len(call.Arguments) > 0 && !jswani.IsUndefined(call.Argument(0)) && call.Argument(0).ToBoolean()
+		c := b.cloneWithContent(n, deep)
+		v := wrap(c)
+		if b.onCreate != nil {
+			b.onCreate(c)
+		}
+		return v
+	})
 	b.document = doc
 	return b
 }

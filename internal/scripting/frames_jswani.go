@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/kujirahand/jswani-go/jswani"
@@ -77,14 +78,39 @@ func (s *jswaniSession) readFrameSrc(el *dom.Node) (string, bool) {
 		return "", false
 	}
 	p := u.Path
-	if p == "" || filepath.IsAbs(p) || filex.IsNetworkPath(p) {
+	if p == "" || filex.IsNetworkPath(p) {
 		return "", false
 	}
+	// A root-relative path resolves against the base directory,
+	// like a document root: filepath.Join keeps it under baseDir
+	// and ReadUnder refuses anything that still escapes it.
 	data, err := filex.ReadUnder(s.baseDir, filepath.Join(s.baseDir, p), maxFrameFileSize, false)
 	if err != nil {
 		return "", false
 	}
 	return string(data), true
+}
+
+// frameContentType reports the MIME type of a fetched frame
+// document, from the extension of the reference the loader kept
+// (data-asagao-src) or of src itself: a frame pointing at an XML
+// or XHTML file holds an XML document in a browser, not an HTML
+// one (Issue #876).
+func frameContentType(el *dom.Node) string {
+	ref := el.Attr["data-asagao-src"]
+	if ref == "" {
+		ref = el.Attr["src"]
+	}
+	if u, err := url.Parse(ref); err == nil {
+		ref = u.Path
+	}
+	switch strings.ToLower(filepath.Ext(ref)) {
+	case ".xhtml", ".xht":
+		return "application/xhtml+xml"
+	case ".xml":
+		return "application/xml"
+	}
+	return "text/html"
 }
 
 // frameHref returns the URL a frame document reports as its location.
@@ -138,17 +164,49 @@ func (s *jswaniSession) frameFor(el *dom.Node) *frameState {
 	}
 	// Any other src (an unfetched URL) gives an empty document, as
 	// about:blank does.
-	parsed, err := dom.Parse(strings.NewReader(src))
-	if err != nil || parsed.Body == nil {
-		fromFile = false
-		parsed, err = dom.Parse(strings.NewReader(emptyFrameDocument))
-		if err != nil || parsed.Body == nil {
-			panic(vm.NewTypeError("iframe: cannot create document"))
+	//
+	// A fetched XML / XHTML document parses as XML (Issue #876):
+	// its document has no body, its createElement keeps the name's
+	// case, and a well-formedness error becomes a parsererror
+	// document, as with DOMParser.
+	var parsed *dom.Document
+	var root *dom.Node
+	if frameType := frameContentType(el); fromFile && frameType != "text/html" {
+		xdoc, err := dom.ParseXML(strings.NewReader(src))
+		if err != nil {
+			eroot := &dom.Node{Tag: "parsererror", NS: parserErrorNS, Attr: map[string]string{}}
+			eroot.Children = []*dom.Node{{Text: err.Error(), Parent: eroot}}
+			xdoc = &dom.Document{ContentType: frameType, DocChildren: []*dom.Node{eroot}}
+			root = eroot
+		} else {
+			xdoc.ContentType = frameType
+			root = xdoc.DocumentElement()
+		}
+		if root == nil {
+			// An XML document always has a root element here (the
+			// parsererror above covers the error case); be safe.
+			fromFile = false
+		} else {
+			for root.Parent != nil {
+				root = root.Parent
+			}
+			parsed = xdoc
 		}
 	}
-	root := parsed.Body
-	for root.Parent != nil {
-		root = root.Parent
+	if parsed == nil {
+		p, err := dom.Parse(strings.NewReader(src))
+		if err != nil || p.Body == nil {
+			fromFile = false
+			p, err = dom.Parse(strings.NewReader(emptyFrameDocument))
+			if err != nil || p.Body == nil {
+				panic(vm.NewTypeError("iframe: cannot create document"))
+			}
+		}
+		parsed = p
+		root = p.Body
+		for root.Parent != nil {
+			root = root.Parent
+		}
 	}
 	docObj := s.b.newDocument(root, parsed)
 	global := vm.GlobalObject()
@@ -160,6 +218,9 @@ func (s *jswaniSession) frameFor(el *dom.Node) *frameState {
 	win.SetPrototype(global)
 	fr := &frameState{el: el, root: root, doc: docObj, win: win, docParsed: parsed, fromFile: fromFile}
 
+	// The frame document's defaultView is its window, as the main
+	// document's is the global object (Issue #876).
+	docObj.Set("defaultView", win.Val())
 	win.Set("window", win.Val())
 	win.Set("self", win.Val())
 	win.Set("frames", win.Val())
@@ -223,6 +284,20 @@ func (s *jswaniSession) frameFor(el *dom.Node) *frameState {
 		}
 	}
 	win.Set("name", "")
+	// Indexed access to this window's own frames (frames[0] and
+	// friends), in document order, like the top-level window's
+	// (Issue #876). The own accessors also shadow the top-level
+	// window's, which this object inherits through its prototype.
+	for i := 0; i < maxInitialFrames; i++ {
+		idx := i
+		win.DefineAccessorProperty(strconv.Itoa(idx), vm.ToValue(func() jswani.Value {
+			frames := framesIn(fr.root)
+			if idx >= len(frames) {
+				return jswani.Undefined()
+			}
+			return s.frameFor(frames[idx]).win.Val()
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	}
 
 	s.framesMu.Lock()
 	s.frames[el] = fr
@@ -535,6 +610,18 @@ func (s *jswaniSession) installFrames() {
 		walk(s.b.root)
 		return count
 	}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	// Indexed access to the window's frames (frames[0] and
+	// friends), in document order (Issue #876).
+	for i := 0; i < maxInitialFrames; i++ {
+		idx := i
+		global.DefineAccessorProperty(strconv.Itoa(idx), vm.ToValue(func() jswani.Value {
+			frames := framesIn(s.b.root)
+			if idx >= len(frames) {
+				return jswani.Undefined()
+			}
+			return s.frameFor(frames[idx]).win.Val()
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	}
 }
 
 // route returns the sub-session that owns node n, by the root of the

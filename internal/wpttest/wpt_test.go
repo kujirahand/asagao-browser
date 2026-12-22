@@ -5,6 +5,7 @@ package wpttest
 import (
 	"bytes"
 	"encoding/json"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -233,6 +234,77 @@ func resolveScript(testDir, src string) (string, bool) {
 	return string(b), true
 }
 
+// vendoredFrameSrc resolves an iframe src from a vendored test
+// file to a path inside the vendored tree, in the same way a WPT
+// server resolves it against the server root: a leading "/" is
+// root-relative, anything else is relative to the test file's
+// directory. It reports false for references the harness cannot
+// serve (absolute URLs, about: references, missing files).
+func vendoredFrameSrc(areaDir, src string) (string, bool) {
+	src = strings.TrimSpace(src)
+	if src == "" {
+		return "", false
+	}
+	u, err := url.Parse(src)
+	if err != nil || u.Scheme != "" || u.Host != "" {
+		return "", false
+	}
+	p := u.Path
+	if p == "" {
+		return "", false
+	}
+	var rel string
+	if strings.HasPrefix(p, "/") {
+		rel = strings.TrimPrefix(p, "/")
+	} else {
+		rel = path.Join(areaDir, p)
+	}
+	rel = path.Clean(rel)
+	if rel == ".." || strings.HasPrefix(rel, "../") {
+		return "", false
+	}
+	info, err := os.Stat(filepath.Join(testdataRoot, filepath.FromSlash(rel)))
+	if err != nil || info.IsDir() {
+		return "", false
+	}
+	return rel, true
+}
+
+// markVendoredFrames plays the loader for one test file (Issue
+// #876): an iframe whose src resolves into the vendored tree is
+// marked the way netload marks a fetched frame — data-asagao-src
+// keeps the original reference, src becomes the vendored path the
+// session reads back under its base directory. Without this, the
+// frame keeps the empty fallback document and every subtest that
+// reads its contentDocument fails on an empty tree.
+func markVendoredFrames(areaDir string, doc *dom.Document) bool {
+	root := doc.Body
+	if root == nil {
+		return false
+	}
+	for root.Parent != nil {
+		root = root.Parent
+	}
+	marked := false
+	var walk func(n *dom.Node)
+	walk = func(n *dom.Node) {
+		if n.Tag == "iframe" || n.Tag == "frame" {
+			if _, has := n.Attr["srcdoc"]; !has {
+				if rel, ok := vendoredFrameSrc(areaDir, n.Attr["src"]); ok {
+					n.Attr["data-asagao-src"] = n.Attr["src"]
+					n.Attr["src"] = "/" + rel
+					marked = true
+				}
+			}
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(root)
+	return marked
+}
+
 // runFile runs one vendored test file. areaDir is the vendored
 // directory relative to testdataRoot (e.g. "dom/nodes").
 func runFile(t *testing.T, areaDir, name string) fileReport {
@@ -246,6 +318,7 @@ func runFile(t *testing.T, areaDir, name string) fileReport {
 	if err != nil {
 		t.Fatalf("%s: dom.Parse: %v", name, err)
 	}
+	framesLoaded := markVendoredFrames(areaDir, doc)
 	scripts := scripting.Collect(doc, func(src string) (string, bool) {
 		return resolveScript(areaDir, src)
 	})
@@ -254,6 +327,14 @@ func runFile(t *testing.T, areaDir, name string) fileReport {
 		logs = append(logs, level+": "+text)
 	})
 	defer s.Close()
+	if framesLoaded {
+		// The session reads the marked frames' documents back
+		// from the vendored tree, as it reads a fetched frame's
+		// document from the loader's directory.
+		if abs, err := filepath.Abs(testdataRoot); err == nil {
+			s.SetBaseDir(abs)
+		}
+	}
 	s.Run(scripts)
 
 	// Synchronous tests are done when Run returns. Async tests may
