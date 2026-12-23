@@ -670,6 +670,17 @@ func (s *jswaniSession) eventPath(target *dom.Node) []*dom.Node {
 	}
 }
 
+// legacyEventTypes maps the event types that have a legacy
+// webkit-prefixed name to that name: the DOM invoke runs the legacy
+// listeners of a trusted event when a node has none of its own type
+// (Issue #896).
+var legacyEventTypes = map[string]string{
+	"animationend":       "webkitAnimationEnd",
+	"animationiteration": "webkitAnimationIteration",
+	"animationstart":     "webkitAnimationStart",
+	"transitionend":      "webkitTransitionEnd",
+}
+
 // dispatchEventInternal runs one event object through the capture,
 // target and bubble phases over the listener table. It is the single
 // dispatch engine behind the host Dispatch* methods and the script
@@ -787,15 +798,16 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 		if st.stop {
 			return false
 		}
-		var ls []*listener
+		// found is the DOM invoke flag: whether the node has any
+		// listener of the event's type, whatever its capture mode.
+		// Without one, a trusted event with a legacy name runs the
+		// listeners of that name instead (Issue #896).
+		found := false
 		for _, l := range s.listeners[node] {
-			if l.typ != typ {
-				continue
+			if l.typ == typ {
+				found = true
+				break
 			}
-			if l.capture != capturing {
-				continue
-			}
-			ls = append(ls, l)
 		}
 		cur := s.targetOf(node)
 		st.current = cur
@@ -808,41 +820,60 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 			_ = ev.Set("relatedTarget", s.targetOf(s.retarget(st.relatedNode, node)))
 		}
 		st.phase = phase
-		for _, l := range ls {
-			if l.removed {
-				// Removed by an earlier listener of this same
-				// dispatch: the snapshot still names it, but it
-				// must not run (the DOM rule).
-				continue
+		// runFor runs the node's listeners of type matchTyp for this
+		// phase (the DOM inner invoke). It reports true when dispatch
+		// must stop entirely.
+		runFor := func(matchTyp string) (stop bool) {
+			var ls []*listener
+			for _, l := range s.listeners[node] {
+				if l.typ != matchTyp {
+					continue
+				}
+				if l.capture != capturing {
+					continue
+				}
+				ls = append(ls, l)
 			}
-			// The DOM inner invoke step skips a listener while the
-			// target's document or the callback's home document is
-			// not fully active, judged as each listener comes up
-			// (Issue #881). A skipped listener neither counts as run
-			// nor loses its once registration.
-			if !s.targetActiveNow(st) {
-				continue
+			for _, l := range ls {
+				if l.removed {
+					// Removed by an earlier listener of this same
+					// dispatch: the snapshot still names it, but it
+					// must not run (the DOM rule).
+					continue
+				}
+				// The DOM inner invoke step skips a listener while the
+				// target's document or the callback's home document is
+				// not fully active, judged as each listener comes up
+				// (Issue #881). A skipped listener neither counts as run
+				// nor loses its once registration.
+				if !s.targetActiveNow(st) {
+					continue
+				}
+				if l.home != nil && !l.home.docFullyActive() {
+					continue
+				}
+				*ran = true
+				if l.once {
+					s.removeListener(node, l)
+				}
+				prevPassive := st.inPassive
+				st.inPassive = l.passive
+				restore := s.pushEventForRealm(l, ev, shadow)
+				stopped := s.callListener(matchTyp+" listener", l, cur, ev.Val())
+				restore()
+				st.inPassive = prevPassive
+				if stopped {
+					interrupted = true
+					return true
+				}
+				if st.stopImm {
+					return true
+				}
 			}
-			if l.home != nil && !l.home.docFullyActive() {
-				continue
-			}
-			*ran = true
-			if l.once {
-				s.removeListener(node, l)
-			}
-			prevPassive := st.inPassive
-			st.inPassive = l.passive
-			restore := s.pushEventForRealm(l, ev, shadow)
-			stopped := s.callListener(typ+" listener", l, cur, ev.Val())
-			restore()
-			st.inPassive = prevPassive
-			if stopped {
-				interrupted = true
-				return false
-			}
-			if st.stopImm {
-				return false
-			}
+			return false
+		}
+		if runFor(typ) {
+			return false
 		}
 		// The on<type> handler property (click / input / change /
 		// submit / reset / toggle / load / error) runs after the node's
@@ -883,6 +914,18 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 						st.prevented = true
 					}
 				}
+			}
+		}
+		// The legacy pass of the DOM invoke: a trusted animationend /
+		// transitionend (and kin) reaching a node with no listener of
+		// its own type runs the webkit-prefixed listeners, with the
+		// event's type temporarily set to the legacy name (Issue #896).
+		if legacy, ok := legacyEventTypes[typ]; ok && !found && st.trusted && !interrupted && !st.stopImm {
+			st.typ = legacy
+			stop := runFor(legacy)
+			st.typ = typ
+			if stop {
+				return false
 			}
 		}
 		return !st.stop

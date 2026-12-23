@@ -117,6 +117,7 @@ gao lint page.html                                      # check for things that 
 - The `gao` release archive is about **10 MB** (the GUI browser archive is under **20 MB** gzipped).
 - [html5lib-tests](https://github.com/html5lib/html5lib-tests): **94.5%** of tree-construction tests and **86.1%** of tokenizer tests pass.
 - [web-platform-tests](https://github.com/web-platform-tests/wpt) (DOM Traversal subset): **all 1,595 subtests pass (100%)**, excluding 3 cross-realm files that need a separate browsing context.
+- [web-platform-tests](https://github.com/web-platform-tests/wpt) (DOM Events subset): **all 663 subtests pass (100%)**, excluding 13 files that need testdriver, a secure context or the WPT server.
 - On small local pages rendered headlessly, peak memory use was roughly **one-half to one-third of Chrome's** (Linux, PSS) — light enough for small machines and AI agent automation (see the [benchmark](docs/benchmark.md) for the comparison with Chrome).
 
 ## What it cannot do (yet)

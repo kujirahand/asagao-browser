@@ -432,6 +432,9 @@ func (s *jswaniSession) newComputedStyleObject(n *dom.Node) jswani.Value {
 	}
 	vm := s.vm
 	value := func(i int) string {
+		// Reading a computed value is a style flush: a pending style
+		// change starts its transitions now (Issue #896).
+		s.flushAnimStyle(n)
 		c := &computedCtx{n: n, geo: s.b.geometry, vp: css.ViewportFromMedia(css.Media{Type: "screen", Width: s.viewW, Height: s.viewH})}
 		c.st = s.computedStyles().Style(n)
 		return computedProps[i].get(c)

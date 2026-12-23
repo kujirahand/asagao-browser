@@ -50,6 +50,22 @@ type Computed struct {
 	NamedPages map[string]Page
 	// FontFaces are the applicable @font-face rules of the author stylesheets.
 	FontFaces []FontFace
+	// Keyframes are the names of the @keyframes rules of the author
+	// stylesheets (Issue #896).
+	Keyframes []string
+}
+
+// HasKeyframes reports whether a @keyframes rule named name exists.
+func (c *Computed) HasKeyframes(name string) bool {
+	if c == nil {
+		return false
+	}
+	for _, k := range c.Keyframes {
+		if k == name {
+			return true
+		}
+	}
+	return false
 }
 
 // Viewport returns the viewport this document's styles were
@@ -257,6 +273,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		}
 	}
 	c.FontFaces = st.fontFaces
+	c.Keyframes = st.keyframes
 	c.NamedPages = st.namedPages
 	selection := selectionRules(author)
 	var classFreq map[string]int

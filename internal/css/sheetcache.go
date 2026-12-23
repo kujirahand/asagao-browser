@@ -52,14 +52,15 @@ type namedPageContrib struct {
 }
 
 type sheetCacheEntry struct {
-	rules  []rule // layer fields hold cache-local layer IDs
-	layers []string
-	faces  []FontFace
-	named  []namedPageContrib
-	props  map[string]propRegistration
-	page   Page
-	warns  []warn.Warning
-	srcLen int
+	rules     []rule // layer fields hold cache-local layer IDs
+	layers    []string
+	faces     []FontFace
+	keyframes []string
+	named     []namedPageContrib
+	props     map[string]propRegistration
+	page      Page
+	warns     []warn.Warning
+	srcLen    int
 }
 
 type sheetCache struct {
@@ -135,13 +136,14 @@ func parseSheetCached(text string, w *warn.Collector, media *Media, st *sheetSta
 	wc := &warn.Collector{}
 	rules, pg := parseSheetState(stripComments(text), wc, media, 1, local, parseCtx{})
 	ent := &sheetCacheEntry{
-		rules:  rules,
-		layers: append([]string(nil), local.layers...),
-		faces:  append([]FontFace(nil), local.fontFaces...),
-		props:  local.props,
-		page:   pg,
-		warns:  wc.Sorted(),
-		srcLen: len(text),
+		rules:     rules,
+		layers:    append([]string(nil), local.layers...),
+		faces:     append([]FontFace(nil), local.fontFaces...),
+		keyframes: append([]string(nil), local.keyframes...),
+		props:     local.props,
+		page:      pg,
+		warns:     wc.Sorted(),
+		srcLen:    len(text),
 	}
 	for name, p := range local.namedPages {
 		ent.named = append(ent.named, namedPageContrib{name: name, page: p})
@@ -181,6 +183,7 @@ func (e *sheetCacheEntry) replay(w *warn.Collector, st *sheetState) ([]rule, Pag
 		idmap[i+1] = st.layerID(name)
 	}
 	st.fontFaces = append(st.fontFaces, e.faces...)
+	st.keyframes = append(st.keyframes, e.keyframes...)
 	if len(e.named) > 0 {
 		if st.namedPages == nil {
 			st.namedPages = map[string]Page{}

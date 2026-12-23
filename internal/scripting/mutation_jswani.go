@@ -327,6 +327,9 @@ func (s *jswaniSession) recordMutation(ev *mutationEvent) {
 		ob.pending = append(ob.pending, &record)
 		s.queueMutationDelivery(ob)
 	}
+	// The same funnel finds the elements whose style may have
+	// changed, for the transition / animation events (Issue #896).
+	s.noteAnimMutations(ev)
 }
 
 // addTransientRegs gives ob a transient registration on each node

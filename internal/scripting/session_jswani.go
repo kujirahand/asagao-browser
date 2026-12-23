@@ -256,11 +256,16 @@ type jswaniSession struct {
 	evProtos *eventProtos
 	clicking map[*dom.Node]bool
 	focused  *dom.Node
+	// Transition / animation event generation (anim_jswani.go, Issue
+	// #896): the elements whose style may have changed, whether the
+	// style-change task is queued, and the per-element state.
+	animPending map[*dom.Node]bool
+	animQueued  bool
+	animTracks  map[*dom.Node]*animTrack
 
 	// platformProtoSet caches platformProtos (framebridge_jswani.go):
 	// this session's DOM and event interface prototypes.
 	platformProtoSet map[*jswani.Object]bool
-
 
 	// started holds the script elements that have already run (the
 	// parser's scripts, run by the host, plus dynamically inserted
@@ -450,6 +455,8 @@ func startSession(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, 
 		viewW:       1024,
 		viewH:       768,
 		clicking:    map[*dom.Node]bool{},
+		animPending: map[*dom.Node]bool{},
+		animTracks:  map[*dom.Node]*animTrack{},
 		frames:      map[*dom.Node]*frameState{},
 		frameRoots:  map[*dom.Node]*frameState{},
 		frameNav:    map[*dom.Node]string{},
@@ -593,6 +600,7 @@ func (s *jswaniSession) install() {
 	s.addEventMethods(vm.GlobalObject(), s.winNode)
 	s.addDispatchMethods(vm.GlobalObject(), s.winNode)
 	s.installWindowHandlers()
+	s.installWindowAnimHandlers()
 	s.installWindowEvent()
 	s.installActiveElement()
 	s.b.scriptHook = s.onScriptInserted
@@ -1159,6 +1167,58 @@ func (s *jswaniSession) installWindowHandlers() {
 		prop := prop
 		getter := func() jswani.Value { return s.windowHandlerValue(prop) }
 		setter := func(v jswani.Value) { s.setWindowHandlerProperty(prop, v) }
+		_ = global.DefineAccessorProperty(prop, s.vm.ToValue(getter), s.vm.ToValue(setter), jswani.FLAG_TRUE, jswani.FLAG_TRUE)
+	}
+}
+
+// installWindowAnimHandlers exposes the animation / transition
+// handler properties of GlobalEventHandlers (and their legacy webkit
+// names) on the window (Issue #896). They work like the property-only
+// element handlers in addEventHandlers: each property owns one stable
+// listener on the window node that calls the stored handler. They are
+// not WindowEventHandlers, so they have no windowHandlerSlot and no
+// body / frameset forwarding.
+func (s *jswaniSession) installWindowAnimHandlers() {
+	global := s.vm.GlobalObject()
+	for _, h := range []struct{ prop, typ string }{
+		{"onanimationstart", "animationstart"},
+		{"onanimationend", "animationend"},
+		{"onanimationiteration", "animationiteration"},
+		{"onanimationcancel", "animationcancel"},
+		{"ontransitionrun", "transitionrun"},
+		{"ontransitionstart", "transitionstart"},
+		{"ontransitionend", "transitionend"},
+		{"ontransitioncancel", "transitioncancel"},
+		{"onwebkitanimationstart", "webkitAnimationStart"},
+		{"onwebkitanimationend", "webkitAnimationEnd"},
+		{"onwebkitanimationiteration", "webkitAnimationIteration"},
+		{"onwebkittransitionend", "webkitTransitionEnd"},
+	} {
+		prop, typ := h.prop, h.typ
+		var value jswani.Value = jswani.Null()
+		registered := false
+		getter := func() jswani.Value { return value }
+		setter := func(v jswani.Value) {
+			if _, ok := jswani.AssertFunction(v); !ok {
+				value = jswani.Null()
+				return
+			}
+			value = v
+			if registered {
+				return
+			}
+			registered = true
+			wrapperVal := s.vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
+				if fn, ok := jswani.AssertFunction(value); ok {
+					if _, err := fn(global.Val(), call.Argument(0)); err != nil {
+						s.log("error", prop+": "+formatJSError(err))
+					}
+				}
+				return jswani.Undefined()
+			})
+			wrapper, _ := jswani.AssertFunction(wrapperVal)
+			s.listeners[s.winNode] = append(s.listeners[s.winNode], &listener{typ: typ, val: wrapperVal, fn: wrapper})
+		}
 		_ = global.DefineAccessorProperty(prop, s.vm.ToValue(getter), s.vm.ToValue(setter), jswani.FLAG_TRUE, jswani.FLAG_TRUE)
 	}
 }

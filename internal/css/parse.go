@@ -285,9 +285,17 @@ func parseSheetState(s string, w *warn.Collector, env *Media, baseLine int, st *
 				st.recordProperty(rest, body)
 			case kw == "@font-face":
 				st.recordFontFace(body)
-			case kw == "@keyframes", kw == "@-webkit-keyframes", kw == "@counter-style":
+			case kw == "@keyframes", kw == "@-webkit-keyframes":
+				// Only the name is recorded (the block is skipped whole):
+				// scripting fires animation events for elements naming
+				// a defined animation, but nothing is interpolated
+				// (Issue #896).
+				if name := strings.TrimSpace(rest); name != "" {
+					st.recordKeyframes(name)
+				}
+			case kw == "@counter-style":
 				// Parsed (the block is skipped whole) but not applied:
-				// the engine has no animations or custom counters.
+				// the engine has no custom counters.
 			default:
 				warnAtRule(w, kw)
 			}

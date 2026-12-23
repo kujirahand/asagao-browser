@@ -53,6 +53,21 @@ type Style struct {
 	// do not run, so opacity:0 on such an element is usually the first
 	// frame of a fade-in and must not hide it: its opacity is ignored.
 	Animated bool
+	// TransitionProps, TransitionDurations and TransitionDelays are the
+	// transition-property list ("all" and "none" included as written)
+	// and the transition-duration / transition-delay lists in seconds.
+	// AnimationNames (case kept), AnimationDurations, AnimationDelays
+	// (seconds) and AnimationIterations (math.Inf(1) for infinite) are
+	// the animation longhand lists. Nothing is interpolated: scripting
+	// only fires the transition and animation events (Issue #896). Not
+	// inherited.
+	TransitionProps     []string
+	TransitionDurations []float64
+	TransitionDelays    []float64
+	AnimationNames      []string
+	AnimationDurations  []float64
+	AnimationDelays     []float64
+	AnimationIterations []float64
 	// OverflowX and OverflowY are "visible", "hidden", "clip",
 	// "scroll" or "auto". Not inherited.
 	OverflowX, OverflowY string
@@ -1193,6 +1208,25 @@ func (s *Style) apply(prop, val string, parentFontSize float64) {
 		}
 	case "animation", "animation-name":
 		s.Animated = lv != "" && lv != "none"
+		if prop == "animation" {
+			s.applyAnimationShorthand(val)
+		} else {
+			s.AnimationNames = parseAnimationNames(val)
+		}
+	case "animation-duration":
+		s.AnimationDurations = parseTimeList(lv, false)
+	case "animation-delay":
+		s.AnimationDelays = parseTimeList(lv, true)
+	case "animation-iteration-count":
+		s.AnimationIterations = parseIterationList(lv)
+	case "transition":
+		s.applyTransitionShorthand(val)
+	case "transition-property":
+		s.TransitionProps = parseTransitionProps(lv)
+	case "transition-duration":
+		s.TransitionDurations = parseTimeList(lv, false)
+	case "transition-delay":
+		s.TransitionDelays = parseTimeList(lv, true)
 	case "overflow":
 		parts := strings.Fields(lv)
 		switch {

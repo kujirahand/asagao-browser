@@ -147,48 +147,67 @@ func (s *jswaniSession) dispatchTargetEvent(ts *eventTargetState, thisObj *jswan
 	}()
 	// window.event is this event while its listeners run, on the
 	// global of each listener's realm (pushEventForRealm, Issue #881).
-	var ls []*listener
+	typ := st.typ
+	// found is the DOM invoke flag; without a listener of the event's
+	// own type, a trusted event with a legacy name runs the listeners
+	// of that name instead (Issue #896).
+	found := false
 	for _, l := range ts.listeners {
-		if l.typ == st.typ {
-			ls = append(ls, l)
+		if l.typ == typ {
+			found = true
+			break
 		}
 	}
 	interrupted := false
-	for _, capturing := range []bool{true, false} {
-		if st.stop || interrupted {
-			break
+	runFor := func(matchTyp string) {
+		var ls []*listener
+		for _, l := range ts.listeners {
+			if l.typ == matchTyp {
+				ls = append(ls, l)
+			}
 		}
-		for _, l := range ls {
-			if l.capture != capturing || l.removed {
-				continue
-			}
-			// The DOM inner invoke step skips a listener while the
-			// target's document or the callback's home document is
-			// not fully active (Issue #881).
-			home := ts.home
-			if home == nil {
-				home = s
-			}
-			if !home.docFullyActive() {
-				continue
-			}
-			if l.home != nil && !l.home.docFullyActive() {
-				continue
-			}
-			ran = true
-			if l.once {
-				removeTargetListener(ts, l)
-			}
-			prevPassive := st.inPassive
-			st.inPassive = l.passive
-			restore := s.pushEventForRealm(l, evObj, false)
-			interrupted = s.callListener(st.typ+" listener", l, thisObj.Val(), evObj.Val())
-			restore()
-			st.inPassive = prevPassive
-			if interrupted || st.stopImm {
+		for _, capturing := range []bool{true, false} {
+			if st.stop || interrupted {
 				break
 			}
+			for _, l := range ls {
+				if l.capture != capturing || l.removed {
+					continue
+				}
+				// The DOM inner invoke step skips a listener while the
+				// target's document or the callback's home document is
+				// not fully active (Issue #881).
+				home := ts.home
+				if home == nil {
+					home = s
+				}
+				if !home.docFullyActive() {
+					continue
+				}
+				if l.home != nil && !l.home.docFullyActive() {
+					continue
+				}
+				ran = true
+				if l.once {
+					removeTargetListener(ts, l)
+				}
+				prevPassive := st.inPassive
+				st.inPassive = l.passive
+				restore := s.pushEventForRealm(l, evObj, false)
+				interrupted = s.callListener(matchTyp+" listener", l, thisObj.Val(), evObj.Val())
+				restore()
+				st.inPassive = prevPassive
+				if interrupted || st.stopImm {
+					break
+				}
+			}
 		}
+	}
+	runFor(typ)
+	if legacy, ok := legacyEventTypes[typ]; ok && !found && st.trusted && !interrupted && !st.stopImm {
+		st.typ = legacy
+		runFor(legacy)
+		st.typ = typ
 	}
 	return vm.ToValue(!st.prevented)
 }
