@@ -68,14 +68,14 @@ type jswaniSession struct {
 	docMutations     int64
 	docMutationsSeen int64
 
-	activeJobs    atomic.Int32
-	pendingTasks  atomic.Int32
+	activeJobs   atomic.Int32
+	pendingTasks atomic.Int32
 	// pendingNet counts asynchronous network requests (fetch, XHR,
 	// dynamic scripts and links, Cache.add) that have started but
 	// whose completion job has not run yet (Issue #835). While one is
 	// in flight the session is busy: its completion may change the
 	// document, so a settle wait must not finish without it.
-	pendingNet atomic.Int32
+	pendingNet    atomic.Int32
 	interruptFlag atomic.Bool
 	// closing is set by close before it interrupts the current job, so a
 	// job that starts afterwards interrupts itself at once instead of
@@ -166,46 +166,46 @@ type jswaniSession struct {
 	// defLangs memoizes DefaultLanguages for this session: resolving
 	// the default can shell out to the OS on macOS, so it must not
 	// happen on every navigator read or request. Guarded by uaMu.
-	defLangs      []string
-	hashNav       func(u *url.URL) // set by installHistory: push a history entry for a fragment change
-	hashReplace   func(u *url.URL) // set by installHistory: replace the current history entry's URL
-	histTraverse  func(delta int, notify bool) bool
-	cookies       *jsCookieStore
-	respData      map[*jswani.Object]xhrResult
-	blobs         map[*jswani.Object]*blobData
-	blobProto     *jswani.Object
-	fileProto     *jswani.Object
-	readStreams   map[*jswani.Object]*readableStreamState
-	writeStreams  map[*jswani.Object]*writableStreamState
-	rsProto       *jswani.Object
-	wsProto       *jswani.Object
-	mqls          []*mediaQueryList
-	mqlProto      *jswani.Object
-	mutObservers  []*mutationObserver
-	mutProto      *jswani.Object
+	defLangs     []string
+	hashNav      func(u *url.URL) // set by installHistory: push a history entry for a fragment change
+	hashReplace  func(u *url.URL) // set by installHistory: replace the current history entry's URL
+	histTraverse func(delta int, notify bool) bool
+	cookies      *jsCookieStore
+	respData     map[*jswani.Object]xhrResult
+	blobs        map[*jswani.Object]*blobData
+	blobProto    *jswani.Object
+	fileProto    *jswani.Object
+	readStreams  map[*jswani.Object]*readableStreamState
+	writeStreams map[*jswani.Object]*writableStreamState
+	rsProto      *jswani.Object
+	wsProto      *jswani.Object
+	mqls         []*mediaQueryList
+	mqlProto     *jswani.Object
+	mutObservers []*mutationObserver
+	mutProto     *jswani.Object
 	// MutationRecord's prototype, and the Promise intrinsics
 	// captured at install time so mutation delivery can ride the
 	// engine's promise job queue (Issue #866).
 	mutRecordProto    *jswani.Object
 	mutPromiseResolve jswani.Callable
 	mutPromiseThen    jswani.Callable
-	ioObservers   []*intersectionObserver
-	ioProto       *jswani.Object
-	ioEntryProto  *jswani.Object
-	roObservers   []*resizeObserver
-	roProto       *jswani.Object
-	perfEntries   []perfEntry
-	perfObservers []*perfObserver
-	perfObsProto  *jswani.Object
-	signals       map[*jswani.Object]*abortSignalState
-	sigProto      *jswani.Object
-	formDatas     map[*jswani.Object]*formDataState
-	headersMap    map[*jswani.Object]*headersState
-	hdrProto      *jswani.Object
-	reqData       map[*jswani.Object]*jsRequestData
-	reqProto      *jswani.Object
-	respProto     *jswani.Object
-	abHelper      jswani.Callable // lazily built ArrayBuffer constructor (crypto)
+	ioObservers       []*intersectionObserver
+	ioProto           *jswani.Object
+	ioEntryProto      *jswani.Object
+	roObservers       []*resizeObserver
+	roProto           *jswani.Object
+	perfEntries       []perfEntry
+	perfObservers     []*perfObserver
+	perfObsProto      *jswani.Object
+	signals           map[*jswani.Object]*abortSignalState
+	sigProto          *jswani.Object
+	formDatas         map[*jswani.Object]*formDataState
+	headersMap        map[*jswani.Object]*headersState
+	hdrProto          *jswani.Object
+	reqData           map[*jswani.Object]*jsRequestData
+	reqProto          *jswani.Object
+	respProto         *jswani.Object
+	abHelper          jswani.Callable // lazily built ArrayBuffer constructor (crypto)
 	// Web Crypto keys by their JS CryptoKey object (crypto_jswani.go).
 	cryptoKeys     map[*jswani.Object]*cryptoKeyState
 	cryptoKeyProto *jswani.Object
@@ -236,10 +236,14 @@ type jswaniSession struct {
 	b                        *docBinding
 	docNode                  *dom.Node // stands for document in the listener table
 	winNode                  *dom.Node // stands for window in the listener table
-	timers                   map[int]*jsTimer
-	nextID                   int
-	nextSeq                  int
-	listeners                map[*dom.Node][]*listener
+	// Listener-table keys for documents other than the main one
+	// (docStandinFor), and the reverse lookup.
+	docStandins map[*jswani.Object]*dom.Node
+	standinDocs map[*dom.Node]*jswani.Object
+	timers      map[int]*jsTimer
+	nextID      int
+	nextSeq     int
+	listeners   map[*dom.Node][]*listener
 	// Events (events_jswani.go, Issue #286): the event interface
 	// prototypes, the set of elements whose click() is currently
 	// running, and the element that currently holds script focus
@@ -1044,7 +1048,26 @@ func (s *jswaniSession) defaultPassive(n *dom.Node, typ string, passiveSet, pass
 	if n == nil {
 		return false
 	}
-	return n == s.winNode || n == s.docNode || n == s.b.root || n.Tag == "html" || n.Tag == "body"
+	return n == s.winNode || n == s.docNode || n == s.b.root || n.Tag == "html" || n.Tag == "body" || s.standinDocs[n] != nil
+}
+
+// docStandinFor returns the listener-table key standing for a
+// document other than the session's main document (a clone, a
+// new Document(), a createHTMLDocument result): such a document
+// is an event target in its own right, and events dispatched in
+// its tree propagate to it (Issue #881).
+func (s *jswaniSession) docStandinFor(docObj *jswani.Object) *dom.Node {
+	if s.docStandins == nil {
+		s.docStandins = map[*jswani.Object]*dom.Node{}
+		s.standinDocs = map[*dom.Node]*jswani.Object{}
+	}
+	if n, ok := s.docStandins[docObj]; ok {
+		return n
+	}
+	n := &dom.Node{}
+	s.docStandins[docObj] = n
+	s.standinDocs[n] = docObj
+	return n
 }
 
 // addEventMethods gives o (the JS object of n, or of document when n is

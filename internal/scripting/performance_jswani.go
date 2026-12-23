@@ -69,6 +69,7 @@ func (s *jswaniSession) installPerformance() {
 	}
 
 	perf := vm.NewObject()
+	s.installTargetMethods(perf, s.newTargetState(perf))
 	perf.DefineAccessorProperty("timeOrigin", vm.ToValue(func() float64 { return timeOrigin }),
 		jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 

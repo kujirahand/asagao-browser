@@ -462,6 +462,7 @@ func (s *jswaniSession) installEvents() {
 	})
 
 	s.installCreateEvent()
+	s.installInitEventMethods()
 }
 
 // modifierStateValue builds the getModifierState method of one
@@ -556,6 +557,9 @@ var punctKeyCodes = map[string]int{
 
 // targetOf maps a node on a dispatch path to its JS object.
 func (s *jswaniSession) targetOf(t *dom.Node) jswani.Value {
+	if d, ok := s.standinDocs[t]; ok {
+		return d.Val()
+	}
 	switch t {
 	case s.winNode:
 		return s.vm.GlobalObject().Val()
@@ -584,6 +588,13 @@ func (s *jswaniSession) eventPath(target *dom.Node) []*dom.Node {
 		}
 		if top == s.b.root {
 			path = append(path, s.docNode, s.winNode)
+		} else if child, _ := s.b.topOf(target); child != nil {
+			// A node of a detached document propagates to that
+			// document, which is the path's last entry (no window:
+			// the document has no browsing context).
+			if owner := s.b.docOwner[child]; owner != nil && owner != s.b.doc {
+				path = append(path, s.docStandinFor(owner))
+			}
 		}
 		return path
 	}

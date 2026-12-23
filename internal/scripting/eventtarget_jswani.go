@@ -3,6 +3,8 @@
 package scripting
 
 import (
+	"fmt"
+
 	"github.com/kujirahand/jswani-go/jswani"
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
@@ -55,7 +57,168 @@ func (s *jswaniSession) domTargetOf(o *jswani.Object) *dom.Node {
 	if o == s.vm.GlobalObject() {
 		return s.winNode
 	}
+	if _, isDoc := s.b.docRoots[o]; isDoc {
+		return s.docStandinFor(o)
+	}
 	return s.b.nodeOf(o.Val())
+}
+
+// newTargetState attaches a fresh, private listener table to o, making
+// o a standalone event target for the EventTarget.prototype methods.
+func (s *jswaniSession) newTargetState(o *jswani.Object) *eventTargetState {
+	st := &eventTargetState{}
+	_ = o.DefineDataPropertySymbol(eventTargetStateSym, s.vm.ToValue(st),
+		jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_FALSE)
+	return st
+}
+
+// addTargetListener is addEventListener on a standalone event target.
+func (s *jswaniSession) addTargetListener(ts *eventTargetState, call jswani.FunctionCall) {
+	typ := call.Argument(0).String()
+	capture, once, passive, passiveSet := listenerOptionsP(call.Argument(2))
+	fn, ok := s.listenerCallback(call.Argument(1))
+	if !ok {
+		return
+	}
+	for _, l := range ts.listeners {
+		if l.typ == typ && l.capture == capture && l.val.StrictEquals(call.Argument(1)) {
+			return
+		}
+	}
+	ts.listeners = append(ts.listeners, &listener{
+		typ:     typ,
+		val:     call.Argument(1),
+		fn:      fn,
+		capture: capture,
+		once:    once,
+		passive: s.defaultPassive(nil, typ, passiveSet, passive),
+	})
+}
+
+// removeTargetListenerCall is removeEventListener on a standalone
+// event target.
+func (s *jswaniSession) removeTargetListenerCall(ts *eventTargetState, call jswani.FunctionCall) {
+	typ := call.Argument(0).String()
+	capture, _ := listenerOptions(call.Argument(2))
+	for _, l := range ts.listeners {
+		if l.typ == typ && l.capture == capture && l.val.StrictEquals(call.Argument(1)) {
+			removeTargetListener(ts, l)
+			break
+		}
+	}
+}
+
+// dispatchTargetEvent is dispatchEvent on the standalone event target
+// thisObj: the event is only ever at its target, so the capture
+// listeners run, then the non-capture ones.
+func (s *jswaniSession) dispatchTargetEvent(ts *eventTargetState, thisObj *jswani.Object, call jswani.FunctionCall) jswani.Value {
+	vm := s.vm
+	evObj, ok := call.Argument(0).AsObject()
+	if !ok || evObj == nil {
+		panic(vm.NewTypeError("dispatchEvent: argument is not an Event"))
+	}
+	st := eventStateOf(evObj)
+	if st == nil {
+		panic(vm.NewTypeError("dispatchEvent: argument is not an Event"))
+	}
+	s.checkEventDispatchable(st)
+	ran := false
+	st.target = thisObj.Val()
+	st.current = thisObj.Val()
+	st.phase = 2 // AT_TARGET
+	st.dispatching = true
+	defer func() {
+		st.dispatching = false
+		st.stop, st.stopImm = false, false
+		st.current = jswani.Null()
+		st.phase = 0
+		if ran {
+			s.jobDirty = true
+		}
+	}()
+	// window.event is this event while its listeners run (Issue #881).
+	defer s.pushCurrentEvent(evObj.Val())()
+	var ls []*listener
+	for _, l := range ts.listeners {
+		if l.typ == st.typ {
+			ls = append(ls, l)
+		}
+	}
+	interrupted := false
+	for _, capturing := range []bool{true, false} {
+		if st.stop || interrupted {
+			break
+		}
+		for _, l := range ls {
+			if l.capture != capturing || l.removed {
+				continue
+			}
+			ran = true
+			if l.once {
+				removeTargetListener(ts, l)
+			}
+			prevPassive := st.inPassive
+			st.inPassive = l.passive
+			interrupted = s.callListener(st.typ+" listener", l, thisObj.Val(), evObj.Val())
+			st.inPassive = prevPassive
+			if interrupted || st.stopImm {
+				break
+			}
+		}
+	}
+	return vm.ToValue(!st.prevented)
+}
+
+// installTargetMethods gives o own addEventListener /
+// removeEventListener / dispatchEvent methods over ts, for host
+// objects that are event targets without inheriting from
+// EventTarget.prototype (OffscreenCanvas, Performance, ...).
+func (s *jswaniSession) installTargetMethods(o *jswani.Object, ts *eventTargetState) {
+	_ = o.Set("addEventListener", func(c jswani.FunctionCall) jswani.Value {
+		s.addTargetListener(ts, c)
+		return jswani.Undefined()
+	})
+	_ = o.Set("removeEventListener", func(c jswani.FunctionCall) jswani.Value {
+		s.removeTargetListenerCall(ts, c)
+		return jswani.Undefined()
+	})
+	_ = o.Set("dispatchEvent", func(c jswani.FunctionCall) jswani.Value {
+		return s.dispatchTargetEvent(ts, o, c)
+	})
+}
+
+// fireTargetListeners runs ts's typ listeners for an internally fired
+// event evVal (a plain object, not an Event): each listener of a
+// snapshot of the table that is still registered runs in order, a
+// once listener being removed first. An EventListener object's
+// handleEvent is looked up at call time. Exceptions are logged and do
+// not stop the remaining listeners.
+func (s *jswaniSession) fireTargetListeners(ts *eventTargetState, name, typ string, thisVal, evVal jswani.Value) {
+	ls := append([]*listener(nil), ts.listeners...)
+	for _, l := range ls {
+		if l.typ != typ || l.removed {
+			continue
+		}
+		if l.once {
+			removeTargetListener(ts, l)
+		}
+		if l.fn != nil {
+			s.call(name, l.fn, thisVal, evVal)
+			continue
+		}
+		obj, _ := l.val.AsObject()
+		if obj == nil {
+			continue
+		}
+		var he jswani.Value
+		if ex := s.vm.Try(func() { he = obj.Get("handleEvent") }); ex != nil {
+			s.log("error", fmt.Sprintf("%s: %s", name, formatJSError(ex)))
+			continue
+		}
+		if fn, ok := jswani.AssertFunction(he); ok {
+			s.call(name, fn, l.val, evVal)
+		}
+	}
 }
 
 // installEventTarget hooks the global EventTarget constructor (created
@@ -75,9 +238,7 @@ func (s *jswaniSession) installEventTarget() {
 			}
 		}
 		_ = o.SetPrototype(p)
-		st := &eventTargetState{}
-		_ = o.DefineDataPropertySymbol(eventTargetStateSym, vm.ToValue(st),
-			jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_FALSE)
+		s.newTargetState(o)
 		return o.Val()
 	})
 
@@ -103,25 +264,7 @@ func (s *jswaniSession) installEventTarget() {
 			}
 			panic(vm.NewTypeError("Illegal invocation"))
 		}
-		typ := call.Argument(0).String()
-		capture, once, passive, passiveSet := listenerOptionsP(call.Argument(2))
-		fn, ok := s.listenerCallback(call.Argument(1))
-		if !ok {
-			return jswani.Undefined()
-		}
-		for _, l := range ts.listeners {
-			if l.typ == typ && l.capture == capture && l.val.StrictEquals(call.Argument(1)) {
-				return jswani.Undefined()
-			}
-		}
-		ts.listeners = append(ts.listeners, &listener{
-			typ:     typ,
-			val:     call.Argument(1),
-			fn:      fn,
-			capture: capture,
-			once:    once,
-			passive: s.defaultPassive(nil, typ, passiveSet, passive),
-		})
+		s.addTargetListener(ts, call)
 		return jswani.Undefined()
 	})
 
@@ -142,14 +285,7 @@ func (s *jswaniSession) installEventTarget() {
 			}
 			panic(vm.NewTypeError("Illegal invocation"))
 		}
-		typ := call.Argument(0).String()
-		capture, _ := listenerOptions(call.Argument(2))
-		for _, l := range ts.listeners {
-			if l.typ == typ && l.capture == capture && l.val.StrictEquals(call.Argument(1)) {
-				removeTargetListener(ts, l)
-				break
-			}
-		}
+		s.removeTargetListenerCall(ts, call)
 		return jswani.Undefined()
 	})
 
@@ -173,59 +309,6 @@ func (s *jswaniSession) installEventTarget() {
 			}
 			panic(vm.NewTypeError("Illegal invocation"))
 		}
-		evObj, ok := call.Argument(0).AsObject()
-		if !ok || evObj == nil {
-			panic(vm.NewTypeError("dispatchEvent: argument is not an Event"))
-		}
-		st := eventStateOf(evObj)
-		if st == nil {
-			panic(vm.NewTypeError("dispatchEvent: argument is not an Event"))
-		}
-		s.checkEventDispatchable(st)
-		ran := false
-		st.target = thisObj.Val()
-		st.current = thisObj.Val()
-		st.phase = 2 // AT_TARGET
-		st.dispatching = true
-		defer func() {
-			st.dispatching = false
-			st.stop, st.stopImm = false, false
-			st.current = jswani.Null()
-			st.phase = 0
-			if ran {
-				s.jobDirty = true
-			}
-		}()
-		// window.event is this event while its listeners run (Issue #881).
-		defer s.pushCurrentEvent(evObj.Val())()
-		var ls []*listener
-		for _, l := range ts.listeners {
-			if l.typ == st.typ {
-				ls = append(ls, l)
-			}
-		}
-		interrupted := false
-		for _, capturing := range []bool{true, false} {
-			if st.stop || interrupted {
-				break
-			}
-			for _, l := range ls {
-				if l.capture != capturing || l.removed {
-					continue
-				}
-				ran = true
-				if l.once {
-					removeTargetListener(ts, l)
-				}
-				prevPassive := st.inPassive
-				st.inPassive = l.passive
-				interrupted = s.callListener(st.typ+" listener", l, thisObj.Val(), evObj.Val())
-				st.inPassive = prevPassive
-				if interrupted || st.stopImm {
-					break
-				}
-			}
-		}
-		return vm.ToValue(!st.prevented)
+		return s.dispatchTargetEvent(ts, thisObj, call)
 	})
 }

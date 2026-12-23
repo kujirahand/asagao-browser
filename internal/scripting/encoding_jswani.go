@@ -347,30 +347,17 @@ func (s *jswaniSession) installEncodingAndBlob() {
 		var errVal jswani.Value = jswani.Null()
 		aborted := false
 
-		type frListener struct {
-			typ string
-			val jswani.Value
-			fn  jswani.Callable
-		}
-		var ls []*frListener
+		ts := s.newTargetState(o)
 		_ = o.Set("addEventListener", func(c jswani.FunctionCall) jswani.Value {
-			typ := c.Argument(0).String()
-			fn, ok := jswani.AssertFunction(c.Argument(1))
-			if !ok {
-				return jswani.Undefined()
-			}
-			ls = append(ls, &frListener{typ: typ, val: c.Argument(1), fn: fn})
+			s.addTargetListener(ts, c)
 			return jswani.Undefined()
 		})
 		_ = o.Set("removeEventListener", func(c jswani.FunctionCall) jswani.Value {
-			typ := c.Argument(0).String()
-			for i, l := range ls {
-				if l.typ == typ && l.val.StrictEquals(c.Argument(1)) {
-					ls = append(ls[:i:i], ls[i+1:]...)
-					break
-				}
-			}
+			s.removeTargetListenerCall(ts, c)
 			return jswani.Undefined()
+		})
+		_ = o.Set("dispatchEvent", func(c jswani.FunctionCall) jswani.Value {
+			return s.dispatchTargetEvent(ts, o, c)
 		})
 		fire := func(typ string) {
 			ev := vm.NewObject()
@@ -382,11 +369,7 @@ func (s *jswaniSession) installEncodingAndBlob() {
 					s.call("FileReader on"+typ, fn, o.Val(), ev.Val())
 				}
 			}
-			for _, l := range append([]*frListener(nil), ls...) {
-				if l.typ == typ {
-					s.call("FileReader "+typ, l.fn, o.Val(), ev.Val())
-				}
-			}
+			s.fireTargetListeners(ts, "FileReader "+typ, typ, o.Val(), ev.Val())
 		}
 
 		_ = o.DefineAccessorProperty("readyState", vm.ToValue(func() int { return readyState }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)

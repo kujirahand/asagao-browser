@@ -371,6 +371,11 @@ type docBinding struct {
 	// createRangeFor builds a Range whose initial boundary points
 	// are the given document object.
 	createRangeFor func(docObj *jswani.Object) jswani.Value
+	// createEventFn is the session's document.createEvent function,
+	// set by installCreateEvent after installDocument returns;
+	// makeDocument gives it to detached documents created later as
+	// an own property (Issue #881).
+	createEventFn jswani.Value
 	// document is the parsed document, used by the innerHTML
 	// setter to register inserted <style> sheets.
 	document *dom.Document
@@ -573,7 +578,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 	b := &docBinding{contents: map[*dom.Node]*dom.Node{},
 		docKids: map[*dom.Node]*docChildList{}, docOwner: map[*dom.Node]*jswani.Object{},
 		docRoots: map[*jswani.Object]*dom.Node{}, docXML: map[*jswani.Object]bool{},
-		noBrowse: map[*jswani.Object]bool{},
+		noBrowse:      map[*jswani.Object]bool{},
 		ifaces:        ifaces,
 		docLists:      map[*jswani.Object]*docChildList{},
 		docMutate:     map[*jswani.Object]*docMutators{},
@@ -3164,6 +3169,31 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			b.docOwner[k] = d
 		}
 		b.docLists[d] = dk
+		// docSearch returns every node of this document matching m, in
+		// document order. A placeholder document (an empty
+		// `new Document()`) holds its children only in dk.list — the
+		// placeholder root has no Children — so the search walks each
+		// child list entry's tree, the entry itself included; any other
+		// document's tree hangs under its root element, which the
+		// search covers the same way (root itself included when it
+		// matches).
+		docSearch := func(m func(*dom.Node) bool) []*dom.Node {
+			if !placeholder {
+				found := all(root, m)
+				if m(root) {
+					found = append([]*dom.Node{root}, found...)
+				}
+				return found
+			}
+			var found []*dom.Node
+			for _, k := range dk.list {
+				if m(k) {
+					found = append(found, k)
+				}
+				found = append(found, all(k, m)...)
+			}
+			return found
+		}
 		// Document.isEqualNode: the child lists (doctype and root
 		// element included) compared pairwise; document properties
 		// such as the URL do not take part.
@@ -3715,7 +3745,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		// snapshots rebuilt on every access, like getElementsByTagName.
 		collection := func(name string, m func(*dom.Node) bool) {
 			d.DefineAccessorProperty(name, vm.ToValue(func() jswani.Value {
-				return wrapAll(all(root, m))
+				return wrapAll(docSearch(m))
 			}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		}
 		hasAttr := func(n *dom.Node, k string) bool { _, ok := n.Attr[k]; return ok }
@@ -3743,10 +3773,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			if id == "" {
 				return jswani.Null()
 			}
-			top := all(root, func(n *dom.Node) bool { return n.Attr["id"] == id })
-			if root.Attr["id"] == id {
-				return wrap(root)
-			}
+			top := docSearch(func(n *dom.Node) bool { return n.Attr["id"] == id })
 			if len(top) == 0 {
 				return jswani.Null()
 			}
@@ -3755,11 +3782,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		// Unlike the element versions, the document's queries also match the
 		// root element itself: document.querySelector("html") finds <html>.
 		docAll := func(m func(*dom.Node) bool) []*dom.Node {
-			found := all(root, m)
-			if m(root) {
-				found = append([]*dom.Node{root}, found...)
-			}
-			return found
+			return docSearch(m)
 		}
 		// The main document uses the Document.prototype query methods
 		// installed below (Issue #541); only detached documents get own
@@ -3789,11 +3812,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		d.Set("getElementsByTagName", func(tag string) jswani.Value {
 			m := byTag(tag, !xmlDoc)
 			return wrapLiveColl(func() []*dom.Node {
-				found := all(root, m)
-				if m(root) {
-					found = append([]*dom.Node{root}, found...)
-				}
-				return found
+				return docSearch(m)
 			})
 		})
 		d.Set("getElementsByTagNameNS", func(call jswani.FunctionCall) jswani.Value {
@@ -3951,20 +3970,13 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				v, ok := n.Attr["name"]
 				return ok && v == name
 			}
-			found := all(root, m)
-			if m(root) {
-				found = append([]*dom.Node{root}, found...)
-			}
+			found := docSearch(m)
 			return wrapColl(found, ifaces.nodeList)
 		})
 		d.Set("getElementsByClassName", func(names string) jswani.Value {
 			m := byClass(names)
 			return wrapLiveColl(func() []*dom.Node {
-				found := all(root, m)
-				if m(root) {
-					found = append([]*dom.Node{root}, found...)
-				}
-				return found
+				return docSearch(m)
 			})
 		})
 		// document.write: asagao runs scripts after parsing, so there is
@@ -4029,12 +4041,26 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		d.Set("createRange", func() jswani.Value {
 			return b.createRangeFor(d)
 		})
+		// document.createEvent is installed by the session on the
+		// main document only (installCreateEvent runs after
+		// installDocument); a document created later receives the
+		// same function as an own property here, so the recording
+		// below picks it up. Without it the recording would capture
+		// the Document.prototype dispatcher itself for createEvent,
+		// and dispatching createEvent on this document would call
+		// itself without bound (Issue #881).
+		if !b.createEventFn.IsZero() {
+			d.Set("createEvent", b.createEventFn)
+		}
 		// Record the factory-style methods for the generic
 		// Document.prototype dispatch (Issue #876): a script may
 		// capture Document.prototype.createElement and apply it to
 		// a different document, and the operation must follow that
 		// document — the closures above do, since they capture this
-		// document's state.
+		// document's state. A name the document does not carry as
+		// its own operation resolves through the prototype chain
+		// to the dispatcher itself; recording that would make the
+		// dispatcher call itself, so it is skipped.
 		factories := map[string]jswani.Value{}
 		for _, name := range []string{
 			"createElement", "createElementNS", "createAttribute", "createAttributeNS",
@@ -4044,6 +4070,9 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			"createEvent", "importNode", "adoptNode", "cloneNode",
 		} {
 			if v := d.Get(name); !v.IsZero() {
+				if disp := ifaces.documentBase.Get(name); !disp.IsZero() && v.StrictEquals(disp) {
+					continue
+				}
 				if _, ok := jswani.AssertFunction(v); ok {
 					factories[name] = v
 				}
