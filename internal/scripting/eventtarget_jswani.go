@@ -145,8 +145,8 @@ func (s *jswaniSession) dispatchTargetEvent(ts *eventTargetState, thisObj *jswan
 			s.jobDirty = true
 		}
 	}()
-	// window.event is this event while its listeners run (Issue #881).
-	defer s.pushCurrentEvent(evObj.Val())()
+	// window.event is this event while its listeners run, on the
+	// global of each listener's realm (pushEventForRealm, Issue #881).
 	var ls []*listener
 	for _, l := range ts.listeners {
 		if l.typ == st.typ {
@@ -181,7 +181,9 @@ func (s *jswaniSession) dispatchTargetEvent(ts *eventTargetState, thisObj *jswan
 			}
 			prevPassive := st.inPassive
 			st.inPassive = l.passive
+			restore := s.pushEventForRealm(l, evObj, false)
 			interrupted = s.callListener(st.typ+" listener", l, thisObj.Val(), evObj.Val())
+			restore()
 			st.inPassive = prevPassive
 			if interrupted || st.stopImm {
 				break

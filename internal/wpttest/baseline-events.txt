@@ -1,11 +1,1 @@
-wpt:Event-dispatch-throwing-multiple-globals.html#- no-results
-wpt:Event-timestamp-cross-realm-getter.html#- no-results
-wpt:EventListener-handleEvent-cross-realm.html#0 fail
-wpt:EventListener-handleEvent-cross-realm.html#1 fail
-wpt:EventListener-handleEvent-cross-realm.html#2 fail
-wpt:EventListener-handleEvent-cross-realm.html#3 fail
-wpt:EventListener-handleEvent-cross-realm.html#4 fail
 wpt:EventListener-invoke-legacy.html#- no-results
-wpt:event-global-is-still-set-when-coercing-beforeunload-result.html#- no-results
-wpt:event-global-is-still-set-when-reporting-exception-onerror.html#0 fail
-wpt:mouse-event-retarget.html#0 fail

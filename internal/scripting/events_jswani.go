@@ -77,6 +77,11 @@ type eventState struct {
 	// resetting: such an event does not invoke listeners on any
 	// other form element in its propagation path (Issue #881).
 	formFired bool
+	// mouseCoords is true for an event built with the MouseEvent
+	// coordinate members (offsetX among them): its offsetX / offsetY
+	// are recomputed against the target's box at dispatch time
+	// (adjustMouseOffsets, Issue #881).
+	mouseCoords bool
 	// target, current and phase back the read-only accessors of
 	// the same names on the event object; dispatchEventInternal
 	// updates them as dispatch proceeds.
@@ -99,6 +104,8 @@ type eventState struct {
 	// pathOverride is composedPath() of a dispatch at a standalone
 	// EventTarget, which has no node path; nil when unused.
 	pathOverride []jswani.Value
+	// timeStamp backs the Event.prototype.timeStamp getter (Issue #881).
+	timeStamp float64
 }
 
 // eventProtos holds the prototypes of the event interfaces, chained
@@ -130,6 +137,14 @@ func (s *jswaniSession) newEvent(base *jswani.Object, typ string, bubbles, cance
 	st := &eventState{typ: typ, bubbles: bubbles, cancelable: cancelable,
 		initialized: true, target: jswani.Null(), current: jswani.Null()}
 	st.mouse = proto != nil && s.evProtos != nil && proto == s.evProtos.mouse
+	_, st.mouseCoords = props["offsetX"]
+	// HR-Time allows a coarsened time, and browsers do not expose a
+	// finer resolution than 5 microseconds through Event.timeStamp
+	// (a privacy measure; WPT Event-timestamp-safe-resolution checks
+	// exactly that), so the value is floored to a multiple of 5us.
+	// perfNowMs is the clock performance.now() uses, so timeStamp
+	// still shares its time origin.
+	st.timeStamp = math.Floor(s.perfNowMs()/0.005) * 0.005
 	_ = ev.DefineDataPropertySymbol(eventStateSym, vm.ToValue(st),
 		jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_FALSE)
 	// The Event interface members are read-only accessors backed
@@ -148,13 +163,6 @@ func (s *jswaniSession) newEvent(base *jswani.Object, typ string, bubbles, cance
 	accessor("currentTarget", func() jswani.Value { return st.current })
 	accessor("eventPhase", func() jswani.Value { return vm.ToValue(st.phase) })
 	accessor("composed", func() jswani.Value { return vm.ToValue(st.composed) })
-	// HR-Time allows a coarsened time, and browsers do not expose a
-	// finer resolution than 5 microseconds through Event.timeStamp
-	// (a privacy measure; WPT Event-timestamp-safe-resolution checks
-	// exactly that), so the value is floored to a multiple of 5us.
-	// perfNowMs is the clock performance.now() uses, so timeStamp
-	// still shares its time origin.
-	_ = ev.Set("timeStamp", math.Floor(s.perfNowMs()/0.005)*0.005)
 	_ = ev.DefineAccessorProperty("defaultPrevented", vm.ToValue(func() bool { return st.prevented }),
 		jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	// The legacy aliases of the DOM spec: cancelBubble reflects the
@@ -316,6 +324,16 @@ func (s *jswaniSession) installEvents() {
 	}
 
 	p.event = mkProto("Event", nil)
+	// timeStamp is a WebIDL accessor on Event.prototype, so subclass
+	// prototypes inherit it and cross-realm reads work (Issue #881).
+	_ = p.event.DefineAccessorProperty("timeStamp", vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
+		o, _ := call.This.AsObject()
+		st := eventStateOf(o)
+		if st == nil {
+			panic(vm.NewTypeError("Illegal invocation"))
+		}
+		return vm.ToValue(st.timeStamp)
+	}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	mkCtor("Event", p.event, func(call jswani.ConstructorCall, typ string, dict *jswani.Object) (*jswani.Object, *eventState) {
 		b, c := base(dict)
 		return s.newEvent(call.This, typ, b, c, p.event, nil)
@@ -692,6 +710,7 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 	typ := st.typ
 	st.target = s.targetOf(target)
 	st.targetNode = target
+	s.adjustMouseOffsets(ev, st)
 	st.pathNodes = path
 	// relatedTarget is retargeted per listener node like target
 	// (Issue #881), so the node behind it is resolved once here and
@@ -756,14 +775,11 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 		if st.formFired && node != target && node.Tag == "form" {
 			return true
 		}
-		// window.event is the event being dispatched, except while
-		// the listeners of a node inside a shadow tree run, where it
-		// is undefined (the HTML invoke rule, Issue #881).
-		current := ev.Val()
-		if s.inShadowTree(node) {
-			current = jswani.Undefined()
-		}
-		defer s.pushCurrentEvent(current)()
+		// window.event is the event being dispatched, set per listener
+		// on the global of the listener's realm, and left alone while
+		// the listeners of a node inside a shadow tree run (the HTML
+		// inner invoke rule, Issue #881).
+		shadow := s.inShadowTree(node)
 		// The DOM invoke step returns early when the stop propagation
 		// flag is set. This is also what keeps a stopPropagation() or
 		// cancelBubble = true issued before dispatchEvent from letting
@@ -816,7 +832,9 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 			}
 			prevPassive := st.inPassive
 			st.inPassive = l.passive
+			restore := s.pushEventForRealm(l, ev, shadow)
 			stopped := s.callListener(typ+" listener", l, cur, ev.Val())
+			restore()
 			st.inPassive = prevPassive
 			if stopped {
 				interrupted = true
@@ -837,8 +855,10 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 		// content attributes of forms and details (Issue #881).
 		// The handler is a bubble-phase listener, so it runs in the
 		// bubbling traversal only (which at the target runs whether
-		// or not the event bubbles).
-		if !capturing && node != s.winNode && node != s.docNode {
+		// or not the event bubbles). A frame window's stand-in is
+		// skipped like the window: its onload / onerror run through
+		// wrapper listeners (Issue #881).
+		if !capturing && node != s.winNode && node != s.docNode && s.standinWins[node].IsZero() {
 			switch typ {
 			case "click", "input", "change", "submit", "reset", "toggle", "load", "error":
 				prop := "on" + typ
@@ -850,7 +870,9 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 				home := s.valueHome(hv)
 				if fn, ok := jswani.AssertFunction(hv); ok && s.targetActiveNow(st) && (home == nil || home.docFullyActive()) {
 					*ran = true
+					restore := s.pushEventForRealm(&listener{home: home}, ev, shadow)
 					result, err := fn(cur, ev.Val())
+					restore()
 					if err != nil {
 						s.log("error", prop+": "+formatJSError(err))
 						if _, stopped := err.(*jswani.InterruptedError); stopped {
@@ -895,6 +917,35 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 		}
 	}
 	return interrupted
+}
+
+// adjustMouseOffsets recomputes offsetX / offsetY of a mouse event
+// against the box of its dispatch target, as browsers derive them
+// from clientX / clientY at dispatch time (Issue #881). It needs the
+// host's geometry; without a box the values are left as they were.
+// Geometry X / Y are the border box origin in CSS pixels, while
+// offsetX / offsetY are relative to the padding edge: the two differ
+// by the border width, which Geometry does not carry.
+func (s *jswaniSession) adjustMouseOffsets(ev *jswani.Object, st *eventState) {
+	if !st.mouseCoords || st.targetNode == nil {
+		return
+	}
+	b := s.b
+	n := st.targetNode
+	if b == nil || b.geometry == nil || n.Tag == "" || !connectedTo(n, b.root) {
+		return
+	}
+	cxv, cyv := ev.Get("clientX"), ev.Get("clientY")
+	if cxv.IsZero() || cyv.IsZero() || jswani.IsUndefined(cxv) || jswani.IsUndefined(cyv) {
+		return
+	}
+	resyncDocument(b.document, b.root)
+	geo := b.geometry(n)
+	if !geo.HasBox {
+		return
+	}
+	_ = ev.Set("offsetX", cxv.ToFloat()-geo.X)
+	_ = ev.Set("offsetY", cyv.ToFloat()-geo.Y)
 }
 
 // inShadowTree reports whether n lies inside a shadow tree, i.e.
