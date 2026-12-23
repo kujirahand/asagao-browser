@@ -836,6 +836,8 @@ func (s *jswaniSession) installOffscreenCanvas() {
 		n := &dom.Node{Tag: "canvas", NS: nsXHTML, Attr: map[string]string{"width": dim(a), "height": dim(b)}}
 		c := newCanvas2d(n)
 		s.setHandle(this, c)
+		ts := s.newTargetState(this)
+		s.installTargetMethods(this, ts)
 		for _, name := range []string{"width", "height"} {
 			this.DefineAccessorProperty(name, vm.ToValue(func() int {
 				w, h := dom.CanvasSize(n)

@@ -18,11 +18,14 @@ import (
 // only rewrite the eventState and the plain own properties.
 
 // installCreateEvent adds document.createEvent. It runs from
-// installEvents, after installDocument, so s.b.doc exists.
+// installEvents, after installDocument, so s.b.doc exists. The
+// function is also recorded on the binding (createEventFn), so
+// makeDocument can give it to detached documents created later:
+// createEvent does not depend on the document it is called on.
 func (s *jswaniSession) installCreateEvent() {
 	vm := s.vm
 	p := s.evProtos
-	_ = s.b.doc.Set("createEvent", func(call jswani.FunctionCall) jswani.Value {
+	createEvent := func(call jswani.FunctionCall) jswani.Value {
 		if len(call.Arguments) < 1 {
 			panic(vm.NewTypeError("Failed to execute 'createEvent' on 'Document': 1 argument required, but only 0 present."))
 		}
@@ -54,7 +57,9 @@ func (s *jswaniSession) installCreateEvent() {
 				"Failed to execute 'createEvent' on 'Document': The provided event type ('"+name+"') is invalid."))
 		}
 		return s.newUninitializedEvent(kind, proto).Val()
-	})
+	}
+	_ = s.b.doc.Set("createEvent", createEvent)
+	s.b.createEventFn = vm.ToValue(createEvent)
 }
 
 // asciiLower lowercases ASCII letters only: the DOM spec matches
@@ -125,58 +130,8 @@ func (s *jswaniSession) newUninitializedEvent(kind string, proto *jswani.Object)
 		})
 	}
 
-	// arg helpers: a missing argument after the first is undefined,
-	// which the legacy init methods treat as the zero value rather
-	// than an error. The type argument itself is required (WebIDL);
-	// initBase throws a TypeError when it is missing.
-	str := func(v jswani.Value) string {
-		if v.IsZero() || jswani.IsUndefined(v) {
-			return ""
-		}
-		return v.String()
-	}
-	num := func(v jswani.Value) float64 {
-		if v.IsZero() || jswani.IsUndefined(v) {
-			return 0
-		}
-		return v.ToFloat()
-	}
-	orNull := func(v jswani.Value) jswani.Value {
-		if v.IsZero() || jswani.IsUndefined(v) {
-			return jswani.Null()
-		}
-		return v
-	}
-	// initBase applies the shared (type, bubbles, cancelable) part and
-	// reports false when the event is being dispatched, in which case
-	// the DOM spec makes the init method do nothing at all.
-	initBase := func(call jswani.FunctionCall) bool {
-		// WebIDL makes the type argument of every init*Event method
-		// required, so a call without it throws before anything else.
-		if len(call.Arguments) < 1 {
-			panic(vm.NewTypeError("Failed to execute 'initEvent' on 'Event': 1 argument required, but only 0 present."))
-		}
-		if st.dispatching {
-			return false
-		}
-		st.initialized = true
-		st.typ = str(call.Argument(0))
-		st.bubbles = call.Argument(1).ToBoolean()
-		st.cancelable = call.Argument(2).ToBoolean()
-		// Re-initializing starts the event over, as in browsers:
-		// a canceled flag or a stop request from an earlier
-		// dispatch does not carry into the next one.
-		st.prevented, st.stop, st.stopImm = false, false, false
-		return true
-	}
-	setMods := func(call jswani.FunctionCall, first int) {
-		for i, k := range []string{"ctrlKey", "altKey", "shiftKey", "metaKey"} {
-			_ = ev.Set(k, call.Argument(first+i).ToBoolean())
-		}
-	}
-
 	_ = ev.Set("initEvent", func(call jswani.FunctionCall) jswani.Value {
-		initBase(call)
+		s.initEventBase(st, call)
 		return jswani.Undefined()
 	})
 	if kind == "event" {
@@ -184,61 +139,185 @@ func (s *jswaniSession) newUninitializedEvent(kind string, proto *jswani.Object)
 	}
 	if kind == "custom" {
 		_ = ev.Set("initCustomEvent", func(call jswani.FunctionCall) jswani.Value {
-			if initBase(call) {
-				_ = ev.Set("detail", orNull(call.Argument(3)))
-			}
+			s.applyInitCustomEvent(ev, st, call)
 			return jswani.Undefined()
 		})
 		return ev
 	}
 
 	_ = ev.Set("initUIEvent", func(call jswani.FunctionCall) jswani.Value {
-		if initBase(call) {
-			_ = ev.Set("view", orNull(call.Argument(3)))
-			_ = ev.Set("detail", vm.ToValue(int64(num(call.Argument(4)))))
-		}
+		s.applyInitUIEvent(ev, st, call)
 		return jswani.Undefined()
 	})
 	switch kind {
 	case "mouse":
 		_ = ev.Set("initMouseEvent", func(call jswani.FunctionCall) jswani.Value {
-			if !initBase(call) {
-				return jswani.Undefined()
-			}
-			_ = ev.Set("view", orNull(call.Argument(3)))
-			_ = ev.Set("detail", vm.ToValue(int64(num(call.Argument(4)))))
-			_ = ev.Set("screenX", vm.ToValue(num(call.Argument(5))))
-			_ = ev.Set("screenY", vm.ToValue(num(call.Argument(6))))
-			cx, cy := num(call.Argument(7)), num(call.Argument(8))
-			_ = ev.Set("clientX", vm.ToValue(cx))
-			_ = ev.Set("clientY", vm.ToValue(cy))
-			// As in the constructor, page and offset coordinates
-			// follow the client coordinates.
-			_ = ev.Set("pageX", vm.ToValue(cx))
-			_ = ev.Set("pageY", vm.ToValue(cy))
-			_ = ev.Set("offsetX", vm.ToValue(cx))
-			_ = ev.Set("offsetY", vm.ToValue(cy))
-			setMods(call, 9)
-			_ = ev.Set("button", vm.ToValue(int64(num(call.Argument(13)))))
-			_ = ev.Set("relatedTarget", orNull(call.Argument(14)))
+			s.applyInitMouseEvent(ev, st, call)
 			return jswani.Undefined()
 		})
 	case "keyboard":
 		_ = ev.Set("initKeyboardEvent", func(call jswani.FunctionCall) jswani.Value {
-			if !initBase(call) {
-				return jswani.Undefined()
-			}
-			_ = ev.Set("view", orNull(call.Argument(3)))
-			key := str(call.Argument(4))
-			_ = ev.Set("key", vm.ToValue(key))
-			_ = ev.Set("location", vm.ToValue(int64(num(call.Argument(5)))))
-			setMods(call, 6)
-			code := keyCodeOf(key)
-			_ = ev.Set("keyCode", vm.ToValue(code))
-			_ = ev.Set("which", vm.ToValue(code))
-			_ = ev.Set("charCode", vm.ToValue(0))
+			s.applyInitKeyboardEvent(ev, st, call)
 			return jswani.Undefined()
 		})
 	}
 	return ev
+}
+
+// The legacy init*Event method bodies, shared by the own properties
+// of createEvent events (above) and the interface prototypes
+// (installInitEventMethods): an init method on an event being
+// dispatched does nothing at all (the DOM rule), which
+// initEventBase reports as false.
+
+// initStrArg / initNumArg / initOrNull convert one legacy init
+// argument: a missing argument after the first is undefined, which
+// the legacy init methods treat as the zero value rather than an
+// error. The type argument itself is required (WebIDL);
+// initEventBase throws a TypeError when it is missing.
+func initStrArg(v jswani.Value) string {
+	if v.IsZero() || jswani.IsUndefined(v) {
+		return ""
+	}
+	return v.String()
+}
+
+func initNumArg(v jswani.Value) float64 {
+	if v.IsZero() || jswani.IsUndefined(v) {
+		return 0
+	}
+	return v.ToFloat()
+}
+
+func initOrNull(v jswani.Value) jswani.Value {
+	if v.IsZero() || jswani.IsUndefined(v) {
+		return jswani.Null()
+	}
+	return v
+}
+
+// initEventBase applies the shared (type, bubbles, cancelable) part
+// of every init*Event method and reports false when the event is
+// being dispatched, in which case the DOM spec makes the init
+// method do nothing at all.
+func (s *jswaniSession) initEventBase(st *eventState, call jswani.FunctionCall) bool {
+	if len(call.Arguments) < 1 {
+		panic(s.vm.NewTypeError("Failed to execute 'initEvent' on 'Event': 1 argument required, but only 0 present."))
+	}
+	if st.dispatching {
+		return false
+	}
+	st.initialized = true
+	st.typ = initStrArg(call.Argument(0))
+	st.bubbles = call.Argument(1).ToBoolean()
+	st.cancelable = call.Argument(2).ToBoolean()
+	// Re-initializing starts the event over, as in browsers:
+	// a canceled flag or a stop request from an earlier
+	// dispatch does not carry into the next one.
+	st.prevented, st.stop, st.stopImm = false, false, false
+	return true
+}
+
+func (s *jswaniSession) setInitMods(ev *jswani.Object, call jswani.FunctionCall, first int) {
+	for i, k := range []string{"ctrlKey", "altKey", "shiftKey", "metaKey"} {
+		_ = ev.Set(k, call.Argument(first+i).ToBoolean())
+	}
+}
+
+func (s *jswaniSession) applyInitCustomEvent(ev *jswani.Object, st *eventState, call jswani.FunctionCall) {
+	if s.initEventBase(st, call) {
+		_ = ev.Set("detail", initOrNull(call.Argument(3)))
+	}
+}
+
+func (s *jswaniSession) applyInitUIEvent(ev *jswani.Object, st *eventState, call jswani.FunctionCall) {
+	if s.initEventBase(st, call) {
+		_ = ev.Set("view", initOrNull(call.Argument(3)))
+		_ = ev.Set("detail", s.vm.ToValue(int64(initNumArg(call.Argument(4)))))
+	}
+}
+
+func (s *jswaniSession) applyInitMouseEvent(ev *jswani.Object, st *eventState, call jswani.FunctionCall) {
+	vm := s.vm
+	if !s.initEventBase(st, call) {
+		return
+	}
+	_ = ev.Set("view", initOrNull(call.Argument(3)))
+	_ = ev.Set("detail", vm.ToValue(int64(initNumArg(call.Argument(4)))))
+	_ = ev.Set("screenX", vm.ToValue(initNumArg(call.Argument(5))))
+	_ = ev.Set("screenY", vm.ToValue(initNumArg(call.Argument(6))))
+	cx, cy := initNumArg(call.Argument(7)), initNumArg(call.Argument(8))
+	_ = ev.Set("clientX", vm.ToValue(cx))
+	_ = ev.Set("clientY", vm.ToValue(cy))
+	// As in the constructor, page and offset coordinates
+	// follow the client coordinates.
+	_ = ev.Set("pageX", vm.ToValue(cx))
+	_ = ev.Set("pageY", vm.ToValue(cy))
+	_ = ev.Set("offsetX", vm.ToValue(cx))
+	_ = ev.Set("offsetY", vm.ToValue(cy))
+	s.setInitMods(ev, call, 9)
+	_ = ev.Set("button", vm.ToValue(int64(initNumArg(call.Argument(13)))))
+	_ = ev.Set("relatedTarget", initOrNull(call.Argument(14)))
+}
+
+func (s *jswaniSession) applyInitKeyboardEvent(ev *jswani.Object, st *eventState, call jswani.FunctionCall) {
+	vm := s.vm
+	if !s.initEventBase(st, call) {
+		return
+	}
+	_ = ev.Set("view", initOrNull(call.Argument(3)))
+	key := initStrArg(call.Argument(4))
+	_ = ev.Set("key", vm.ToValue(key))
+	_ = ev.Set("location", vm.ToValue(int64(initNumArg(call.Argument(5)))))
+	s.setInitMods(ev, call, 6)
+	code := keyCodeOf(key)
+	_ = ev.Set("keyCode", vm.ToValue(code))
+	_ = ev.Set("which", vm.ToValue(code))
+	_ = ev.Set("charCode", vm.ToValue(0))
+}
+
+// installInitEventMethods puts the legacy init*Event methods on
+// the event interface prototypes, so constructor-created events
+// answer them too (the createEvent events carry own properties
+// with the same bodies). The methods resolve the event from
+// `this`; anything else is an illegal invocation.
+func (s *jswaniSession) installInitEventMethods() {
+	vm := s.vm
+	p := s.evProtos
+	thisEvent := func(call jswani.FunctionCall) (*jswani.Object, *eventState) {
+		o, ok := call.This.AsObject()
+		if !ok || o == nil {
+			panic(vm.NewTypeError("Illegal invocation"))
+		}
+		st := eventStateOf(o)
+		if st == nil {
+			panic(vm.NewTypeError("Illegal invocation"))
+		}
+		return o, st
+	}
+	_ = p.event.Set("initEvent", func(call jswani.FunctionCall) jswani.Value {
+		_, st := thisEvent(call)
+		s.initEventBase(st, call)
+		return jswani.Undefined()
+	})
+	_ = p.custom.Set("initCustomEvent", func(call jswani.FunctionCall) jswani.Value {
+		o, st := thisEvent(call)
+		s.applyInitCustomEvent(o, st, call)
+		return jswani.Undefined()
+	})
+	_ = p.ui.Set("initUIEvent", func(call jswani.FunctionCall) jswani.Value {
+		o, st := thisEvent(call)
+		s.applyInitUIEvent(o, st, call)
+		return jswani.Undefined()
+	})
+	_ = p.mouse.Set("initMouseEvent", func(call jswani.FunctionCall) jswani.Value {
+		o, st := thisEvent(call)
+		s.applyInitMouseEvent(o, st, call)
+		return jswani.Undefined()
+	})
+	_ = p.keyboard.Set("initKeyboardEvent", func(call jswani.FunctionCall) jswani.Value {
+		o, st := thisEvent(call)
+		s.applyInitKeyboardEvent(o, st, call)
+		return jswani.Undefined()
+	})
 }

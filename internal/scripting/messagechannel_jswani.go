@@ -11,14 +11,8 @@ type messagePort struct {
 	closed    bool
 	started   bool
 	queue     []jswani.Value
-	listeners []*messagePortListener
+	ts        *eventTargetState
 	onmessage jswani.Value
-}
-
-type messagePortListener struct {
-	typ string
-	val jswani.Value
-	fn  jswani.Callable
 }
 
 // installMessageChannel exposes MessageChannel / MessagePort. Both ports
@@ -57,11 +51,7 @@ func (s *jswaniSession) installMessageChannel() {
 		if fn, ok := jswani.AssertFunction(p.onmessage); ok {
 			s.call("MessagePort message", fn, p.obj.Val(), ev.Val())
 		}
-		for _, l := range append([]*messagePortListener(nil), p.listeners...) {
-			if l.typ == "message" {
-				s.call("MessagePort message", l.fn, p.obj.Val(), ev.Val())
-			}
-		}
+		s.fireTargetListeners(p.ts, "MessagePort message", "message", p.obj.Val(), ev.Val())
 	}
 	// start enables the port message queue. Only the not-started ->
 	// started transition acts: it queues one delivery task per message
@@ -117,12 +107,18 @@ func (s *jswaniSession) installMessageChannel() {
 	_ = portProto.Set("close", func(c jswani.FunctionCall) jswani.Value {
 		return closePort(portOf(c))
 	})
+	_ = portProto.Set("dispatchEvent", func(c jswani.FunctionCall) jswani.Value {
+		p := portOf(c)
+		o, _ := c.This.AsObject()
+		return s.dispatchTargetEvent(p.ts, o, c)
+	})
 
 	newPort := func() *messagePort {
 		p := &messagePort{onmessage: jswani.Null()}
 		o := vm.NewObject()
 		o.SetPrototype(portProto)
 		p.obj = o
+		p.ts = s.newTargetState(o)
 		ports[o] = p
 		o.DefineDataPropertySymbol(jswani.SymToStringTag, vm.ToValue("MessagePort"),
 			jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
@@ -150,31 +146,20 @@ func (s *jswaniSession) installMessageChannel() {
 				return jswani.Undefined()
 			}), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		_ = o.Set("addEventListener", func(c jswani.FunctionCall) jswani.Value {
-			typ := c.Argument(0).String()
-			fn, ok := jswani.AssertFunction(c.Argument(1))
-			if !ok {
-				return jswani.Undefined()
-			}
-			for _, l := range p.listeners {
-				if l.typ == typ && l.val.StrictEquals(c.Argument(1)) {
-					return jswani.Undefined()
+			s.addTargetListener(p.ts, c)
+			if c.Argument(0).String() == "message" {
+				if _, ok := s.listenerCallback(c.Argument(1)); ok {
+					start(p)
 				}
-			}
-			p.listeners = append(p.listeners, &messagePortListener{typ: typ, val: c.Argument(1), fn: fn})
-			if typ == "message" {
-				start(p)
 			}
 			return jswani.Undefined()
 		})
 		_ = o.Set("removeEventListener", func(c jswani.FunctionCall) jswani.Value {
-			typ := c.Argument(0).String()
-			for i, l := range p.listeners {
-				if l.typ == typ && l.val.StrictEquals(c.Argument(1)) {
-					p.listeners = append(p.listeners[:i:i], p.listeners[i+1:]...)
-					break
-				}
-			}
+			s.removeTargetListenerCall(p.ts, c)
 			return jswani.Undefined()
+		})
+		_ = o.Set("dispatchEvent", func(c jswani.FunctionCall) jswani.Value {
+			return s.dispatchTargetEvent(p.ts, o, c)
 		})
 		return p
 	}
