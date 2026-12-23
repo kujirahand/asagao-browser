@@ -117,6 +117,7 @@ gao lint page.html                                      # 正しく表示でき�
 - 配布アーカイブは `gao` が約 **10MB** です（GUI ブラウザ版は gzip で **20MB 以下**）。
 - [html5lib-tests](https://github.com/html5lib/html5lib-tests)：ツリー構築テストの **94.5%**、トークナイザテストの **86.1%** に合格。
 - [web-platform-tests](https://github.com/web-platform-tests/wpt)（DOM Traversal のサブセット）：**1,595件のサブテストすべてに合格（100%）**。別の browsing context が必要な cross-realm の3ファイルは除く。
+- [web-platform-tests](https://github.com/web-platform-tests/wpt)（DOM Events のサブセット）：**663件のサブテストすべてに合格（100%）**。testdriver、安全なコンテキスト、WPT サーバーが必要な13ファイルは除く。
 - 小さなローカルページをヘッドレスで描画したときのピークメモリ使用量は、Chromeの**約2分の1から3分の1**（Linux、PSS）。小さな端末やAIエージェントの自動処理にも向いています（Chrome との比較は [ベンチマーク](docs/benchmark-ja.md) を参照）
 
 ## できないこと（今のところ）

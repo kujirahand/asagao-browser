@@ -32,6 +32,8 @@ type sheetState struct {
 	props      map[string]propRegistration
 	fontFaces  []FontFace
 	namedPages map[string]Page
+	// keyframes are the names of the @keyframes rules (Issue #896).
+	keyframes []string
 }
 
 func newSheetState() *sheetState {
@@ -139,6 +141,11 @@ func (st *sheetState) recordFontFace(body string) {
 	if ff.Family != "" {
 		st.fontFaces = append(st.fontFaces, ff)
 	}
+}
+
+// recordKeyframes records the name of a @keyframes rule.
+func (st *sheetState) recordKeyframes(name string) {
+	st.keyframes = append(st.keyframes, name)
 }
 
 // scopeRoot extracts the root selector from the prelude of @scope, such as
