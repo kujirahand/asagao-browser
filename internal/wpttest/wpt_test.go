@@ -108,6 +108,31 @@ var skippedFiles = map[string]map[string]string{
 		"NodeList-static-length-getter-tampered-indexOf-2.html": "session-resource-limit-always",
 		"NodeList-static-length-getter-tampered-indexOf-3.html": "session-resource-limit-always",
 	},
+	"dom/ranges": {
+		// Each of these runs its suite until the session's memory
+		// limit kills the job, deterministically (measured on two
+		// consecutive runs: the same seven files, always the
+		// memory limit, in the test's own "inline" job or in
+		// "framenav"). The only result ever collected is therefore
+		// the limit's own interrupt, never a DOM verdict — the
+		// same situation as the NodeList tampered files in
+		// dom/nodes (Issue #888), so they sit in their own
+		// category instead of the baseline.
+		"Range-insertNode.html":            "session-resource-limit-always",
+		"Range-mutations-appendData.html":  "session-resource-limit-always",
+		"Range-mutations-dataChange.html":  "session-resource-limit-always",
+		"Range-mutations-deleteData.html":  "session-resource-limit-always",
+		"Range-mutations-insertData.html":  "session-resource-limit-always",
+		"Range-mutations-replaceData.html": "session-resource-limit-always",
+		"Range-surroundContents.html":      "session-resource-limit-always",
+	},
+	"domparsing": {
+		// Needs the WPT server's {{...}} template substitution.
+		"innerhtml-mxss.sub.html": "wpt-server-substitution",
+		// Not a test in WPT's own manifest: it is the iframe
+		// document of outerhtml-03.html.
+		"outerhtml-03-support.html": "wpt-support-file",
+	},
 	"dom/events": {
 		// Requires testdriver (trusted input synthesis), which the
 		// single-session harness cannot provide.
@@ -618,6 +643,26 @@ func TestWPTNodes(t *testing.T) {
 
 func TestWPTEvents(t *testing.T) {
 	runArea(t, "wpt-events", "dom/events", "baseline-events.txt")
+}
+
+func TestWPTRanges(t *testing.T) {
+	runArea(t, "wpt-ranges", "dom/ranges", "baseline-ranges.txt")
+}
+
+func TestWPTParsing(t *testing.T) {
+	runArea(t, "wpt-parsing", "domparsing", "baseline-parsing.txt")
+}
+
+func TestWPTCollections(t *testing.T) {
+	runArea(t, "wpt-collections", "dom/collections", "baseline-collections.txt")
+}
+
+func TestWPTLists(t *testing.T) {
+	runArea(t, "wpt-lists", "dom/lists", "baseline-lists.txt")
+}
+
+func TestWPTAbort(t *testing.T) {
+	runArea(t, "wpt-abort", "dom/abort", "baseline-abort.txt")
 }
 
 func itoa(i int) string {
