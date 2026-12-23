@@ -1,9 +1,3 @@
-wpt:Body-FrameSet-Event-Handlers.html#0 fail
-wpt:Body-FrameSet-Event-Handlers.html#1 fail
-wpt:Body-FrameSet-Event-Handlers.html#2 fail
-wpt:Body-FrameSet-Event-Handlers.html#3 fail
-wpt:Body-FrameSet-Event-Handlers.html#4 fail
-wpt:Event-dispatch-click.html#8 fail
 wpt:Event-dispatch-single-activation-behavior.html#24 fail
 wpt:Event-dispatch-single-activation-behavior.html#26 fail
 wpt:Event-dispatch-single-activation-behavior.html#35 fail
@@ -31,5 +25,3 @@ wpt:event-listener-not-fully-active-callback.html#- no-results
 wpt:event-listener-not-fully-active-navigated.html#0 fail
 wpt:event-listener-not-fully-active-target.html#- no-results
 wpt:mouse-event-retarget.html#0 fail
-wpt:shadow-relatedTarget.html#0 fail
-wpt:window-composed-path.html#0 fail

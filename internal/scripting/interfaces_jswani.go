@@ -108,14 +108,11 @@ var tagInterfaces = map[string]string{
 	"time": "HTMLTimeElement", "track": "HTMLTrackElement",
 	"dir": "HTMLDirectoryElement", "font": "HTMLFontElement",
 	"frame": "HTMLFrameElement", "param": "HTMLParamElement",
-	// HTMLFrameSetElement is deliberately absent: defining the
-	// constructor makes the WPT events suite's
-	// Body-FrameSet-Event-Handlers file run to completion (its
-	// setup currently aborts on the missing constructor), which
-	// surfaces 43 handler-attribute subtests that need the
-	// body/frameset WindowEventHandlers forwarding implemented
-	// first — separate, events-side work (Issue #866).
-	"listing": "HTMLPreElement", "xmp": "HTMLPreElement",
+	// The body/frameset WindowEventHandlers forwarding the WPT
+	// Body-FrameSet-Event-Handlers file needs is implemented in
+	// session_jswani.go, so the constructor can exist (Issue #881).
+	"frameset": "HTMLFrameSetElement",
+	"listing":  "HTMLPreElement", "xmp": "HTMLPreElement",
 	"applet": "HTMLAppletElement", "marquee": "HTMLMarqueeElement",
 	"basefont": "HTMLBaseFontElement",
 	// SVG elements (Issue #702): tag names are the HTML parser's

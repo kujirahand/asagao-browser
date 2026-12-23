@@ -38,6 +38,10 @@ type jswaniSession struct {
 	clk        clock
 	perfOrigin time.Time
 
+	// winHandlers holds the WindowEventHandlers slots by property
+	// name (Issue #881); see windowHandlerSlot.
+	winHandlers map[string]*windowHandlerSlot
+
 	timeLimit time.Duration
 	memLimit  uint64
 	// heapAlloc reports the process live heap size the memory guard
@@ -862,6 +866,174 @@ func (s *jswaniSession) addEventHandlers(o *jswani.Object, n *dom.Node) {
 		}
 		_ = o.DefineAccessorProperty(prop, s.vm.ToValue(getter), s.vm.ToValue(setter), jswani.FLAG_TRUE, jswani.FLAG_TRUE)
 	}
+
+	if n.Tag == "body" || n.Tag == "frameset" {
+		s.addWindowHandlerForwarding(o, n)
+	}
+}
+
+// windowHandlerSlot is the shared state behind one
+// WindowEventHandlers attribute (onload, onblur, ...): the
+// window's own property and the forwarding properties of body
+// and frameset elements all read and write the same slot, as
+// the HTML Standard's forwarding rules require (Issue #881).
+type windowHandlerSlot struct {
+	value        jswani.Value // the current handler, or null
+	fromProperty bool         // value came from an IDL set, not a content attribute
+	sourceNode   *dom.Node    // element whose content attribute produced value
+	sourceText   string       // that attribute's text
+	registered   bool         // the stable window listener is installed
+}
+
+// windowEventHandlerProps lists the WindowEventHandlers IDL
+// attributes of the HTML Standard.
+var windowEventHandlerProps = []string{
+	"onafterprint", "onbeforeprint", "onbeforeunload", "onblur",
+	"onerror", "onfocus", "onhashchange", "onlanguagechange",
+	"onload", "onmessage", "onmessageerror", "onoffline",
+	"ononline", "onpagehide", "onpageshow", "onpopstate",
+	"onrejectionhandled", "onresize", "onscroll", "onstorage",
+	"onunhandledrejection", "onunload",
+}
+
+// isWindowEventHandlerProp reports whether prop is one of
+// windowEventHandlerProps.
+func isWindowEventHandlerProp(prop string) bool {
+	for _, p := range windowEventHandlerProps {
+		if p == prop {
+			return true
+		}
+	}
+	return false
+}
+
+// windowHandlerSlot returns the slot of the WindowEventHandlers
+// property prop ("onload", ...), creating it on first use.
+func (s *jswaniSession) windowHandlerSlot(prop string) *windowHandlerSlot {
+	if s.winHandlers == nil {
+		s.winHandlers = make(map[string]*windowHandlerSlot)
+	}
+	slot, ok := s.winHandlers[prop]
+	if !ok {
+		slot = &windowHandlerSlot{value: jswani.Null()}
+		s.winHandlers[prop] = slot
+	}
+	return slot
+}
+
+// windowHandlerValue is what reading prop on the window returns:
+// the IDL-set value, or the handler compiled from a body/frameset
+// content attribute, else null.
+func (s *jswaniSession) windowHandlerValue(prop string) jswani.Value {
+	slot := s.windowHandlerSlot(prop)
+	if slot.fromProperty || slot.sourceNode != nil {
+		return slot.value
+	}
+	return jswani.Null()
+}
+
+// setWindowHandlerProperty stores an IDL assignment to prop: a
+// function becomes the handler, anything else clears it.
+func (s *jswaniSession) setWindowHandlerProperty(prop string, v jswani.Value) {
+	slot := s.windowHandlerSlot(prop)
+	if _, ok := jswani.AssertFunction(v); ok {
+		slot.value = v
+	} else {
+		slot.value = jswani.Null()
+	}
+	slot.fromProperty = true
+	slot.sourceNode = nil
+	slot.sourceText = ""
+}
+
+// compileWindowHandler compiles a WindowEventHandlers content
+// attribute the way addEventHandlers compiles element handler
+// attributes; a syntax error is logged and yields null.
+func (s *jswaniSession) compileWindowHandler(prop, text string) jswani.Value {
+	v, err := s.vm.RunString("(function(event){\n" + text + "\n})")
+	if err != nil {
+		s.log("error", prop+": "+formatJSError(err))
+		return jswani.Null()
+	}
+	return v
+}
+
+// forwardsWindowHandlers reports whether the body/frameset n
+// forwards its WindowEventHandlers to this window. A body in a
+// document without a browsing context does not: dom_jswani.go
+// pins its properties to null (Issue #866).
+func (s *jswaniSession) forwardsWindowHandlers(n *dom.Node) bool {
+	return s.b == nil || !s.b.noBrowse[s.b.ownerDocOf(n)]
+}
+
+// addWindowHandlerForwarding defines the WindowEventHandlers
+// properties of a body or frameset element as views of the
+// window's handler slots (Issue #881), and wraps setAttribute /
+// removeAttribute so that a handler content attribute reaches the
+// slot as soon as it is set, before the window side ever reads it.
+func (s *jswaniSession) addWindowHandlerForwarding(o *jswani.Object, n *dom.Node) {
+	if !s.forwardsWindowHandlers(n) {
+		return
+	}
+	for _, prop := range windowEventHandlerProps {
+		prop := prop
+		getter := func() jswani.Value {
+			slot := s.windowHandlerSlot(prop)
+			if slot.fromProperty {
+				return slot.value
+			}
+			text, ok := n.Attr[prop]
+			if !ok {
+				return jswani.Null()
+			}
+			if slot.sourceNode != n || slot.sourceText != text {
+				slot.value = s.compileWindowHandler(prop, text)
+				slot.sourceNode = n
+				slot.sourceText = text
+			}
+			return slot.value
+		}
+		setter := func(v jswani.Value) { s.setWindowHandlerProperty(prop, v) }
+		_ = o.DefineAccessorProperty(prop, s.vm.ToValue(getter), s.vm.ToValue(setter), jswani.FLAG_TRUE, jswani.FLAG_TRUE)
+	}
+
+	if setAttr, ok := jswani.AssertFunction(o.Get("setAttribute")); ok {
+		o.Set("setAttribute", func(call jswani.FunctionCall) jswani.Value {
+			res, err := setAttr(call.This, call.Arguments...)
+			if err != nil {
+				panic(err)
+			}
+			prop := strings.ToLower(call.Argument(0).String())
+			if isWindowEventHandlerProp(prop) && s.forwardsWindowHandlers(n) {
+				if text, ok := n.Attr[prop]; ok {
+					slot := s.windowHandlerSlot(prop)
+					slot.value = s.compileWindowHandler(prop, text)
+					slot.fromProperty = false
+					slot.sourceNode = n
+					slot.sourceText = text
+				}
+			}
+			return res
+		})
+	}
+	if removeAttr, ok := jswani.AssertFunction(o.Get("removeAttribute")); ok {
+		o.Set("removeAttribute", func(call jswani.FunctionCall) jswani.Value {
+			res, err := removeAttr(call.This, call.Arguments...)
+			if err != nil {
+				panic(err)
+			}
+			prop := strings.ToLower(call.Argument(0).String())
+			if isWindowEventHandlerProp(prop) {
+				slot := s.windowHandlerSlot(prop)
+				if !slot.fromProperty && slot.sourceNode == n {
+					slot.value = jswani.Null()
+					slot.sourceNode = nil
+					slot.sourceText = ""
+				}
+			}
+			return res
+		})
+	}
 }
 
 // installWindowHandlers exposes the window's onload handler
@@ -878,9 +1050,24 @@ func (s *jswaniSession) addEventHandlers(o *jswani.Object, n *dom.Node) {
 // lineno, colno, error), and a true return value cancels the event.
 // An exception thrown by the onerror handler itself is not reported
 // again, so a throwing handler cannot recurse into error reporting.
+//
+// The handler state lives in the windowHandlerSlot of each
+// WindowEventHandlers name, shared with the forwarding properties
+// of body and frameset elements (Issue #881). The names other than
+// onload and onerror get plain slot accessors without a listener.
 func (s *jswaniSession) installWindowHandlers() {
 	s.installWindowHandler("load")
 	s.installWindowHandler("error")
+	global := s.vm.GlobalObject()
+	for _, prop := range windowEventHandlerProps {
+		if prop == "onload" || prop == "onerror" {
+			continue
+		}
+		prop := prop
+		getter := func() jswani.Value { return s.windowHandlerValue(prop) }
+		setter := func(v jswani.Value) { s.setWindowHandlerProperty(prop, v) }
+		_ = global.DefineAccessorProperty(prop, s.vm.ToValue(getter), s.vm.ToValue(setter), jswani.FLAG_TRUE, jswani.FLAG_TRUE)
+	}
 }
 
 // installWindowHandler defines the on<typ> handler property of
@@ -888,21 +1075,19 @@ func (s *jswaniSession) installWindowHandlers() {
 func (s *jswaniSession) installWindowHandler(typ string) {
 	global := s.vm.GlobalObject()
 	prop := "on" + typ
-	var value jswani.Value = jswani.Null()
-	registered := false
-	getter := func() jswani.Value { return value }
+	slot := s.windowHandlerSlot(prop)
+	getter := func() jswani.Value { return slot.value }
 	setter := func(v jswani.Value) {
+		s.setWindowHandlerProperty(prop, v)
 		if _, ok := jswani.AssertFunction(v); !ok {
-			value = jswani.Null()
 			return
 		}
-		value = v
-		if registered {
+		if slot.registered {
 			return
 		}
-		registered = true
+		slot.registered = true
 		wrapperVal := s.vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
-			fn, ok := jswani.AssertFunction(value)
+			fn, ok := jswani.AssertFunction(slot.value)
 			if !ok {
 				return jswani.Undefined()
 			}

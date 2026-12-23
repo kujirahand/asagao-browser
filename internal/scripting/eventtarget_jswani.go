@@ -126,9 +126,13 @@ func (s *jswaniSession) dispatchTargetEvent(ts *eventTargetState, thisObj *jswan
 	st.target = thisObj.Val()
 	st.current = thisObj.Val()
 	st.phase = 2 // AT_TARGET
+	// The path of a standalone target is the target alone, which
+	// composedPath() reports while the dispatch runs (Issue #881).
+	st.pathOverride = []jswani.Value{thisObj.Val()}
 	st.dispatching = true
 	defer func() {
 		st.dispatching = false
+		st.pathOverride = nil
 		st.stop, st.stopImm = false, false
 		st.current = jswani.Null()
 		st.phase = 0
