@@ -325,6 +325,45 @@ type jswaniSession struct {
 	// frameDepth is this session's frame nesting level (0 for a
 	// top-level document); it bounds sub-session creation.
 	frameDepth int
+
+	// Fully active lineage (fullyactive_jswani.go, Issue #881):
+	// frameParent is the session whose document holds the iframe
+	// element frameEl this session runs the document of; both are
+	// set once by runFrame and nil for a top-level session.
+	frameParent *jswaniSession
+	frameEl     *dom.Node
+	// frameDocs maps a frame's Document object (frameFor) to its
+	// frame state, for docActive. Loop-owned.
+	frameDocs map[*jswani.Object]*frameState
+	// winStandins maps a frame's window object to its frame state,
+	// and standinWins the window's listener-table key
+	// (winStandinFor) back to the window. Loop-owned.
+	winStandins map[*jswani.Object]*frameState
+	standinWins map[*dom.Node]jswani.Value
+	// translatedDocs maps a document object standing for another
+	// session's document to that session; remoteHome maps a value of
+	// this runtime that came from another session (a proxy and the
+	// like) to the session it came from; foreignRoots maps the root
+	// of a tree owned by another session to that session;
+	// foreignNodes records nodes of another session's tree wrapped
+	// in this runtime. All are filled by the cross-session bridge
+	// (framebridge_jswani.go). Loop-owned.
+	translatedDocs map[*jswani.Object]*jswaniSession
+	remoteHome     map[*jswani.Object]*jswaniSession
+	foreignRoots   map[*dom.Node]*jswaniSession
+	foreignNodes   map[*dom.Node]bool
+	// syncWait counts how many times this session's loop goroutine
+	// is stopped in a synchronous wait on another session. While it
+	// is above 0 this session's VM runs no JS, so the other side may
+	// touch it directly (framebridge_jswani.go, Issue #881).
+	syncWait atomic.Int32
+	// bridge is the value-sharing bridge between a frame
+	// sub-session and its parent session (framebridge_jswani.go,
+	// Issue #881); nil for a top-level session.
+	bridge *frameBridge
+	// frameNavDoc maps an iframe to the srcdoc it last navigated to
+	// (maybeNavigateSrcdoc, Issue #881). Loop-owned.
+	frameNavDoc map[*dom.Node]string
 }
 
 type queuedTask struct {
@@ -353,6 +392,10 @@ type listener struct {
 	once    bool
 	// passive makes preventDefault a no-op while the listener runs.
 	passive bool
+	// home is the session the callback was created in; nil means the
+	// session that registered it. A callback whose home document is
+	// not fully active does not run (Issue #881).
+	home *jswaniSession
 	// removed is set when the listener leaves the table, so a
 	// dispatch iterating a snapshot of the table can skip it.
 	removed bool
@@ -400,6 +443,15 @@ func startSession(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, 
 		frames:      map[*dom.Node]*frameState{},
 		frameRoots:  map[*dom.Node]*frameState{},
 		frameNav:    map[*dom.Node]string{},
+		frameDocs:   map[*jswani.Object]*frameState{},
+		winStandins: map[*jswani.Object]*frameState{},
+		standinWins: map[*dom.Node]jswani.Value{},
+
+		translatedDocs: map[*jswani.Object]*jswaniSession{},
+		remoteHome:     map[*jswani.Object]*jswaniSession{},
+		foreignRoots:   map[*dom.Node]*jswaniSession{},
+		foreignNodes:   map[*dom.Node]bool{},
+		frameNavDoc:    map[*dom.Node]string{},
 	}
 	s.install()
 	go s.loop()
@@ -515,6 +567,9 @@ func (s *jswaniSession) install() {
 		s.addCanvasMembers(o, n)
 		s.addFormSubmitMethods(o, n)
 	})
+	// Nodes of another session's tree get a generic prototype
+	// (framebridge_jswani.go, Issue #881).
+	s.b.foreignProto = s.foreignProtoFor
 	s.installCanvas()
 	s.installDOMImplementation()
 	s.installDOMParser()
@@ -1271,7 +1326,7 @@ func (s *jswaniSession) addEventMethods(o *jswani.Object, n *dom.Node) {
 			}
 		}
 		s.listeners[n] = append(s.listeners[n], &listener{typ: typ, val: call.Argument(1), fn: fn, capture: capture, once: once,
-			passive: s.defaultPassive(n, typ, passiveSet, passive)})
+			passive: s.defaultPassive(n, typ, passiveSet, passive), home: s.valueHome(call.Argument(1))})
 		return jswani.Undefined()
 	})
 	o.Set("removeEventListener", func(call jswani.FunctionCall) jswani.Value {

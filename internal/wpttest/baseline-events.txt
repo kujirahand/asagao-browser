@@ -8,12 +8,4 @@ wpt:EventListener-handleEvent-cross-realm.html#4 fail
 wpt:EventListener-invoke-legacy.html#- no-results
 wpt:event-global-is-still-set-when-coercing-beforeunload-result.html#- no-results
 wpt:event-global-is-still-set-when-reporting-exception-onerror.html#0 fail
-wpt:event-listener-not-fully-active-adopted-node.html#0 fail
-wpt:event-listener-not-fully-active-adopted-node.html#1 fail
-wpt:event-listener-not-fully-active-adopted-node.html#2 fail
-wpt:event-listener-not-fully-active-adopted-node.html#3 fail
-wpt:event-listener-not-fully-active-adopted-node.html#4 fail
-wpt:event-listener-not-fully-active-callback.html#- no-results
-wpt:event-listener-not-fully-active-navigated.html#0 fail
-wpt:event-listener-not-fully-active-target.html#- no-results
 wpt:mouse-event-retarget.html#0 fail

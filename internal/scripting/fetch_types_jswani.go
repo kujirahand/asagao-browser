@@ -201,9 +201,19 @@ func (s *jswaniSession) installFetchTypes() {
 		_ = ev.Set("type", "abort")
 		_ = ev.Set("target", st.obj)
 		_ = ev.Set("currentTarget", st.obj)
-		if on := st.obj.Get("onabort"); !on.IsZero() && !jswani.IsUndefined(on) && !jswani.IsNull(on) {
-			if fn, ok := jswani.AssertFunction(on); ok {
-				s.call("AbortSignal onabort", fn, st.obj.Val(), ev.Val())
+		// The onabort handler, like the listeners fireTargetListeners
+		// runs, is skipped while the signal's home document is not fully
+		// active; the aborted state and Go hooks above still apply
+		// (Issue #881).
+		home := st.ts.home
+		if home == nil {
+			home = s
+		}
+		if home.docFullyActive() {
+			if on := st.obj.Get("onabort"); !on.IsZero() && !jswani.IsUndefined(on) && !jswani.IsNull(on) {
+				if fn, ok := jswani.AssertFunction(on); ok {
+					s.call("AbortSignal onabort", fn, st.obj.Val(), ev.Val())
+				}
 			}
 		}
 		s.fireTargetListeners(st.ts, "AbortSignal abort", "abort", st.obj.Val(), ev.Val())

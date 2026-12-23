@@ -517,6 +517,11 @@ type docBinding struct {
 	// protoFor returns the stock prototype for n, used to undo an
 	// upgrade whose constructor failed.
 	protoFor func(n *dom.Node) *jswani.Object
+	// foreignProto, when set by the session, overrides the
+	// prototype wrap gives a node that belongs to another session's
+	// tree (framebridge_jswani.go, Issue #881); it reports false to
+	// keep the stock prototype.
+	foreignProto func(n *dom.Node) (*jswani.Object, bool)
 	// nodeSheets / refSheets cache the CSSStyleSheet objects of
 	// in-tree elements and of parsed document sheets (Issue #490,
 	// cssom_jswani.go).
@@ -1229,7 +1234,13 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			return o.Val()
 		}
 		o := vm.NewObject()
-		o.SetPrototype(ifaces.protoFor(n))
+		proto := ifaces.protoFor(n)
+		if b.foreignProto != nil {
+			if p, ok := b.foreignProto(n); ok {
+				proto = p
+			}
+		}
+		o.SetPrototype(proto)
 		wrapped[n] = o
 		nodes[o] = n
 		if n.Tag == "template" {
@@ -2286,6 +2297,12 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			// the IDL getter's (Issue #866).
 			o.DefineAccessorProperty("src", vm.ToValue(func() string { return n.Attr["src"] }),
 				vm.ToValue(func(v string) { b.setAttrMutating(n, "src", v) }), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			// HTMLIFrameElement.srcdoc is likewise a plain reflection
+			// of the content attribute ("" when absent); actually
+			// navigating the frame is left to the mutation side
+			// (noteFrameNav), not the IDL accessor (Issue #881).
+			o.DefineAccessorProperty("srcdoc", vm.ToValue(func() string { return n.Attr["srcdoc"] }),
+				vm.ToValue(func(v string) { b.setAttrMutating(n, "srcdoc", v) }), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		}
 		if n.Tag == "slot" {
 			// HTMLSlotElement.name reflects the name attribute,
