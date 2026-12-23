@@ -256,6 +256,12 @@ type jswaniSession struct {
 	evProtos *eventProtos
 	clicking map[*dom.Node]bool
 	focused  *dom.Node
+
+	// platformProtoSet caches platformProtos (framebridge_jswani.go):
+	// this session's DOM and event interface prototypes.
+	platformProtoSet map[*jswani.Object]bool
+
+
 	// started holds the script elements that have already run (the
 	// parser's scripts, run by the host, plus dynamically inserted
 	// ones), so re-inserting a node never runs it twice.
@@ -396,6 +402,10 @@ type listener struct {
 	// session that registered it. A callback whose home document is
 	// not fully active does not run (Issue #881).
 	home *jswaniSession
+	// slot is the handler slot behind a window onload / onerror
+	// wrapper listener (nil for others): the realm of the handler it
+	// holds decides whose window.event the call sets (Issue #881).
+	slot *windowHandlerSlot
 	// removed is set when the listener leaves the table, so a
 	// dispatch iterating a snapshot of the table can skip it.
 	removed bool
@@ -788,39 +798,54 @@ func indexOfNode(list []*dom.Node, n *dom.Node) int {
 // installNamedWindowAccess installs the window named properties
 // (Issue #866): an element with an id — or a name, for the elements
 // the HTML Standard lists (a, applet, area, embed, form, frameset,
-// img, object) — becomes reachable as a bare global identifier.
-// Browsers resolve these through a dedicated named-properties
-// object in the window's prototype chain, live with the tree;
-// asagao installs them once, at session setup, as plain global
-// properties (elements a script adds later are not picked up, and
-// a name the global already carries — a built-in like "document"
-// — is never overwritten). Several elements sharing a name yield
-// a collection, as in browsers.
+// iframe, frame, img, object) — becomes reachable as a bare global
+// identifier. Browsers resolve these through a dedicated
+// named-properties object in the window's prototype chain, live with
+// the tree; asagao installs them once, at session setup, as plain
+// global properties (elements a script adds later are not picked up,
+// and a name the global already carries — a built-in like "document"
+// — is never overwritten). Several elements sharing a name yield a
+// collection, as in browsers.
+//
+// A single iframe or frame matched by its name attribute resolves to
+// its frame's window rather than the element (Issue #881): the HTML
+// Standard counts a child navigable among a Window's named objects
+// only through its target name, which comes from the name attribute,
+// and returns that navigable's WindowProxy. An iframe or frame
+// matched only by its id is an ordinary named object, so its value is
+// the element itself. The window is looked up on first read: the
+// frame machinery is installed after this runs.
 func (s *jswaniSession) installNamedWindowAccess() {
 	b := s.b
 	if b == nil || b.root == nil || b.liveColl == nil {
 		return
 	}
-	named := map[string][]*dom.Node{}
+	type namedMatch struct {
+		n      *dom.Node
+		byName bool // matched by the name attribute, not only the id
+	}
+	named := map[string][]namedMatch{}
 	var order []string
-	add := func(name string, n *dom.Node) {
+	add := func(name string, n *dom.Node, byName bool) {
 		if name == "" {
 			return
 		}
 		if _, ok := named[name]; !ok {
 			order = append(order, name)
 		}
-		named[name] = append(named[name], n)
+		named[name] = append(named[name], namedMatch{n: n, byName: byName})
 	}
 	var walk func(n *dom.Node)
 	walk = func(n *dom.Node) {
 		if isElementNode(n) {
 			if id, ok := n.Attr["id"]; ok && id != "" {
-				add(id, n)
+				// An element whose name equals its id matches by name
+				// as well, which is what decides the frame case.
+				add(id, n, n.Attr["name"] == id)
 			} else if nm, ok := n.Attr["name"]; ok && nm != "" {
 				switch n.Tag {
-				case "a", "applet", "area", "embed", "form", "frameset", "img", "object":
-					add(nm, n)
+				case "a", "applet", "area", "embed", "form", "frameset", "iframe", "frame", "img", "object":
+					add(nm, n, true)
 				}
 			}
 		}
@@ -834,11 +859,23 @@ func (s *jswaniSession) installNamedWindowAccess() {
 		if v := g.Get(name); !v.IsZero() {
 			continue
 		}
-		els := named[name]
-		if len(els) == 1 {
-			_ = g.Set(name, b.wrap(els[0]))
+		ms := named[name]
+		if len(ms) == 1 && ms[0].byName && (ms[0].n.Tag == "iframe" || ms[0].n.Tag == "frame") {
+			// An assignment replaces the accessor with a plain value,
+			// as it would shadow a named property in browsers.
+			el, name := ms[0].n, name
+			getter := func() jswani.Value { return s.frameFor(el).win.Val() }
+			setter := func(v jswani.Value) {
+				_ = g.DefineDataProperty(name, v, jswani.FLAG_TRUE, jswani.FLAG_TRUE, jswani.FLAG_TRUE)
+			}
+			_ = g.DefineAccessorProperty(name, s.vm.ToValue(getter), s.vm.ToValue(setter), jswani.FLAG_TRUE, jswani.FLAG_TRUE)
+		} else if len(ms) == 1 {
+			_ = g.Set(name, b.wrap(ms[0].n))
 		} else {
-			snapshot := els
+			snapshot := make([]*dom.Node, len(ms))
+			for i, m := range ms {
+				snapshot[i] = m.n
+			}
 			_ = g.Set(name, b.liveColl(func() []*dom.Node { return snapshot }))
 		}
 	}
@@ -1103,8 +1140,9 @@ func (s *jswaniSession) addWindowHandlerForwarding(o *jswani.Object, n *dom.Node
 // error events. Its handler takes the special OnErrorEventHandler
 // form for an ErrorEvent: it is called with (message, filename,
 // lineno, colno, error), and a true return value cancels the event.
-// An exception thrown by the onerror handler itself is not reported
-// again, so a throwing handler cannot recurse into error reporting.
+// An exception thrown by a handler is reported to the handler's own
+// realm (windowHandlerError, Issue #881); reporting is not
+// re-entrant, so a throwing onerror handler cannot recurse.
 //
 // The handler state lives in the windowHandlerSlot of each
 // WindowEventHandlers name, shared with the forwarding properties
@@ -1141,43 +1179,72 @@ func (s *jswaniSession) installWindowHandler(typ string) {
 			return
 		}
 		slot.registered = true
-		wrapperVal := s.vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
-			fn, ok := jswani.AssertFunction(slot.value)
-			if !ok {
-				return jswani.Undefined()
-			}
-			if typ != "error" {
-				if _, err := fn(global.Val(), call.Argument(0)); err != nil {
-					s.log("error", prop+": "+formatJSError(err))
-				}
-				return jswani.Undefined()
-			}
-			args := []jswani.Value{call.Argument(0)}
-			evObj, _ := call.Argument(0).AsObject()
-			isErrorEvent := evObj != nil && s.evProtos != nil && s.evProtos.error != nil &&
+		s.listeners[s.winNode] = append(s.listeners[s.winNode], s.windowHandlerListener(prop, typ, slot, global.Val()))
+	}
+	_ = global.DefineAccessorProperty(prop, s.vm.ToValue(getter), s.vm.ToValue(setter), jswani.FLAG_TRUE, jswani.FLAG_TRUE)
+}
+
+// windowHandlerListener builds the stable wrapper listener behind the
+// on<typ> handler slot of a window (the top-level window, or a frame
+// window, Issue #881): it reads the slot's current value at call time
+// and calls it with this = thisVal, in the OnErrorEventHandler form for
+// an ErrorEvent on "error". A handler exception is reported to the
+// handler's own realm (Issue #881); an interrupt is only logged.
+func (s *jswaniSession) windowHandlerListener(prop, typ string, slot *windowHandlerSlot, thisVal jswani.Value) *listener {
+	wrapperVal := s.vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
+		fn, ok := jswani.AssertFunction(slot.value)
+		if !ok {
+			return jswani.Undefined()
+		}
+		args := []jswani.Value{call.Argument(0)}
+		var evObj *jswani.Object
+		isErrorEvent := false
+		if typ == "error" {
+			evObj, _ = call.Argument(0).AsObject()
+			isErrorEvent = evObj != nil && s.evProtos != nil && s.evProtos.error != nil &&
 				eventStateOf(evObj) != nil && isPrototypeIn(evObj, s.evProtos.error)
 			if isErrorEvent {
 				args = []jswani.Value{evObj.Get("message"), evObj.Get("filename"),
 					evObj.Get("lineno"), evObj.Get("colno"), evObj.Get("error")}
 			}
-			result, err := fn(global.Val(), args...)
-			if err != nil {
-				if _, stopped := err.(*jswani.InterruptedError); stopped {
-					s.log("error", prop+": "+err.Error())
-				}
-				return jswani.Undefined()
-			}
-			if isErrorEvent && !result.IsZero() && result.StrictEquals(s.vm.ToValue(true)) {
-				if st := eventStateOf(evObj); st != nil && st.cancelable && !st.inPassive {
-					st.prevented = true
-				}
-			}
+		}
+		result, err := fn(thisVal, args...)
+		if err != nil {
+			s.windowHandlerError(prop, slot, err)
 			return jswani.Undefined()
-		})
-		wrapper, _ := jswani.AssertFunction(wrapperVal)
-		s.listeners[s.winNode] = append(s.listeners[s.winNode], &listener{typ: typ, val: wrapperVal, fn: wrapper})
+		}
+		if isErrorEvent && !result.IsZero() && result.StrictEquals(s.vm.ToValue(true)) {
+			if st := eventStateOf(evObj); st != nil && st.cancelable && !st.inPassive {
+				st.prevented = true
+			}
+		}
+		return jswani.Undefined()
+	})
+	wrapper, _ := jswani.AssertFunction(wrapperVal)
+	return &listener{typ: typ, val: wrapperVal, fn: wrapper, slot: slot}
+}
+
+// windowHandlerError routes an error thrown by the handler in slot.
+// A JS exception from a handler whose callback belongs to another
+// realm is reported to that realm's own global (reportExceptionFor,
+// Issue #881): the HTML Standard's "report an exception" targets the
+// callback's realm, as event-global-is-still-set-when-reporting-
+// exception-onerror pins down. When the handler's home is this window
+// (or unknown) the exception is swallowed: an error handler throwing
+// on its own window must not re-report to that same window, the
+// long-standing anti-recursion behaviour for error events that
+// TestWindowOnErrorAndRestore pins. Interrupts are only logged.
+func (s *jswaniSession) windowHandlerError(prop string, slot *windowHandlerSlot, err error) {
+	var ie *jswani.InterruptedError
+	if errors.As(err, &ie) {
+		s.log("error", prop+": "+ie.Error())
+		return
 	}
-	_ = global.DefineAccessorProperty(prop, s.vm.ToValue(getter), s.vm.ToValue(setter), jswani.FLAG_TRUE, jswani.FLAG_TRUE)
+	if home := s.valueHome(slot.value); home != nil && home != s {
+		if ex, ok := err.(*jswani.Exception); ok {
+			s.reportExceptionFor(home, ex.Value())
+		}
+	}
 }
 
 // isPrototypeIn reports whether proto is on o's prototype chain.
@@ -1219,6 +1286,55 @@ func (s *jswaniSession) pushCurrentEvent(v jswani.Value) func() {
 	prev := s.curEvent
 	s.curEvent = v
 	return func() { s.curEvent = prev }
+}
+
+// pushEventForRealm sets the current event of the realm listener l
+// runs in, for the duration of one listener call, and returns the
+// restore function (Issue #881): window.event is per global, so a
+// listener of a frame realm sees the event on the frame's window
+// (translated across the bridge), not on this one. The realm is the
+// callback's home, or for a window handler wrapper the home of the
+// handler in its slot. Inside a shadow tree nothing is set (the HTML
+// invoke rule), nor for a realm the bridge does not reach directly.
+func (s *jswaniSession) pushEventForRealm(l *listener, ev *jswani.Object, shadow bool) func() {
+	if shadow {
+		return func() {}
+	}
+	home := l.home
+	if l.slot != nil {
+		if h := s.valueHome(l.slot.value); h != nil {
+			home = h
+		}
+	}
+	if home == nil || home == s {
+		return s.pushCurrentEvent(ev.Val())
+	}
+	if fr := s.directFrameOf(home); fr != nil && home.bridge != nil {
+		b := home.bridge
+		translated := b.toSubValue(ev.Val())
+		var restore func()
+		b.intoSub(func() { restore = home.pushCurrentEvent(translated) })
+		return func() {
+			b.intoSub(func() {
+				if restore != nil {
+					restore()
+				}
+			})
+		}
+	}
+	if p := s.frameParent; p != nil && p == home && s.bridge != nil {
+		b := s.bridge
+		var restore func()
+		b.into(p, func() { restore = p.pushCurrentEvent(b.toParentValue(ev.Val())) })
+		return func() {
+			b.into(p, func() {
+				if restore != nil {
+					restore()
+				}
+			})
+		}
+	}
+	return func() {}
 }
 
 // listenerOptions reads the third add/removeEventListener argument:
@@ -2089,7 +2205,7 @@ func (s *jswaniSession) call(name string, fn jswani.Callable, this jswani.Value,
 func (s *jswaniSession) callListener(name string, l *listener, thisVal, evVal jswani.Value) (interrupted bool) {
 	if l.fn != nil {
 		_, err := l.fn(thisVal, evVal)
-		return s.listenerError(name, err)
+		return s.listenerError(name, l, err)
 	}
 	obj, _ := l.val.AsObject()
 	if obj == nil {
@@ -2097,21 +2213,36 @@ func (s *jswaniSession) callListener(name string, l *listener, thisVal, evVal js
 	}
 	var he jswani.Value
 	if ex := s.vm.Try(func() { he = obj.Get("handleEvent") }); ex != nil {
-		return s.listenerError(name, ex)
+		return s.listenerError(name, l, ex)
 	}
-	fn, ok := jswani.AssertFunction(he)
+	// Checking a revoked proxy for callability throws too (Issue #881).
+	var fn jswani.Callable
+	var ok bool
+	if ex := s.vm.Try(func() { fn, ok = jswani.AssertFunction(he) }); ex != nil {
+		return s.listenerError(name, l, ex)
+	}
 	if !ok {
-		s.reportException(s.vm.NewTypeError("EventListener handleEvent is not callable").Val())
+		// The TypeError belongs to the listener's realm and goes to
+		// that realm's window (Issue #881).
+		const msg = "EventListener handleEvent is not callable"
+		var tv jswani.Value
+		if l.home != nil && l.home != s {
+			tv = s.errorInRealm(l.home, msg)
+		} else {
+			tv = s.vm.NewTypeError(msg).Val()
+		}
+		s.reportExceptionFor(l.home, tv)
 		return false
 	}
 	_, err := fn(l.val, evVal)
-	return s.listenerError(name, err)
+	return s.listenerError(name, l, err)
 }
 
 // listenerError routes an error from a listener invocation: an
 // interrupt is only logged and stops the job; a JS exception is
-// reported on the window. It returns the interrupted flag.
-func (s *jswaniSession) listenerError(name string, err error) (interrupted bool) {
+// reported on the window of the listener's realm (Issue #881). It
+// returns the interrupted flag.
+func (s *jswaniSession) listenerError(name string, l *listener, err error) (interrupted bool) {
 	if err == nil {
 		return false
 	}
@@ -2125,11 +2256,45 @@ func (s *jswaniSession) listenerError(name string, err error) (interrupted bool)
 			s.log("error", fmt.Sprintf("%s: %v", name, ie))
 			return true
 		}
-		s.reportException(ex.Value())
+		v := ex.Value()
+		if l != nil && l.home != nil && l.home != s {
+			v = s.rehomeError(l.home, v)
+			s.reportExceptionFor(l.home, v)
+		} else {
+			s.reportException(v)
+		}
 		return false
 	}
 	s.log("error", fmt.Sprintf("%s: %s", name, err.Error()))
 	return false
+}
+
+// rehomeError returns the exception v a listener of realm home threw,
+// as an error of that realm (Issue #881): a TypeError raised in this
+// realm on the listener's behalf (an engine check while calling it) is
+// replaced by a TypeError of home with the same message, translated
+// back into this runtime. Other values are returned unchanged.
+func (s *jswaniSession) rehomeError(home *jswaniSession, v jswani.Value) jswani.Value {
+	if s.valueHome(v) == home {
+		return v
+	}
+	o, ok := v.AsObject()
+	if !ok || o == nil {
+		return v
+	}
+	isTypeError, msg := false, ""
+	_ = s.vm.Try(func() {
+		if nv := o.Get("name"); !nv.IsZero() && nv.String() == "TypeError" {
+			isTypeError = true
+			if mv := o.Get("message"); !mv.IsZero() && !jswani.IsUndefined(mv) {
+				msg = mv.String()
+			}
+		}
+	})
+	if !isTypeError {
+		return v
+	}
+	return s.errorInRealm(home, msg)
 }
 
 // submit hands f to the loop and waits for it. It reports false, without

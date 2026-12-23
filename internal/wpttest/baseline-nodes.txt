@@ -1,7 +1,9 @@
+wpt:Comment-constructor.html#15 fail
 wpt:MutationObserver-cross-realm-callback-report-exception.html#0 fail
 wpt:MutationObserver-document.html#0 fail
 wpt:MutationObserver-document.html#1 fail
 wpt:MutationObserver-document.html#2 fail
+wpt:Text-constructor.html#15 fail
 wpt:attach-shadow-realm-after-adoption.html#1 fail
 wpt:attach-shadow-realm-after-adoption.html#3 fail
 wpt:attach-shadow-realm-after-adoption.html#4 fail

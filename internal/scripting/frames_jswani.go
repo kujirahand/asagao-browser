@@ -52,6 +52,28 @@ type frameState struct {
 	// winStandin is the listener-table key standing for win
 	// (winStandinFor, Issue #881).
 	winStandin *dom.Node
+	// handlers holds the frame window's own WindowEventHandlers slots
+	// (frameHandlerSlot), and eventReplaced / eventReplacedVal the
+	// value a script assigned to its window.event, so the frame window
+	// does not share the top-level window's (Issue #881).
+	handlers         map[string]*windowHandlerSlot
+	eventReplaced    bool
+	eventReplacedVal jswani.Value
+}
+
+// frameHandlerSlot returns frame fr's slot of the WindowEventHandlers
+// property prop, creating it on first use (the frame counterpart of
+// windowHandlerSlot, Issue #881).
+func frameHandlerSlot(fr *frameState, prop string) *windowHandlerSlot {
+	if fr.handlers == nil {
+		fr.handlers = make(map[string]*windowHandlerSlot)
+	}
+	slot, ok := fr.handlers[prop]
+	if !ok {
+		slot = &windowHandlerSlot{value: jswani.Null()}
+		fr.handlers[prop] = slot
+	}
+	return slot
 }
 
 const emptyFrameDocument = "<!DOCTYPE html><html><head></head><body></body></html>"
@@ -306,7 +328,13 @@ func (s *jswaniSession) frameFor(el *dom.Node) *frameState {
 		}
 	}
 	loc := vm.NewObject()
-	loc.Set("href", href)
+	// href is an accessor: assigning it navigates the frame
+	// (navigateFrameLocation, Issue #881).
+	loc.DefineAccessorProperty("href", vm.ToValue(func() jswani.Value { return vm.ToValue(fr.href) }),
+		vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
+			s.navigateFrameLocation(fr, call.Argument(0).String())
+			return jswani.Undefined()
+		}), jswani.FLAG_TRUE, jswani.FLAG_TRUE)
 	loc.Set("protocol", protocol)
 	loc.Set("host", host)
 	loc.Set("hostname", hostname)
@@ -338,6 +366,7 @@ func (s *jswaniSession) frameFor(el *dom.Node) *frameState {
 		}
 	}
 	win.Set("name", "")
+	s.installFrameWindowSurface(fr, standin)
 	// Indexed access to this window's own frames (frames[0] and
 	// friends), in document order, like the top-level window's
 	// (Issue #876). The own accessors also shadow the top-level
@@ -361,6 +390,68 @@ func (s *jswaniSession) frameFor(el *dom.Node) *frameState {
 	// (Issue #881).
 	s.frameDocs[docObj] = fr
 	return fr
+}
+
+// installFrameWindowSurface gives frame fr's window its own
+// window.event and WindowEventHandlers properties (Issue #881). The
+// window inherits from another global, whose accessors would read and
+// write that global's state; the own accessors keep the frame's apart.
+// window.event shows the frame realm's current event when the frame
+// runs in a sub-session, and onload / onerror register a wrapper
+// listener on the frame window's stand-in, like installWindowHandler.
+func (s *jswaniSession) installFrameWindowSurface(fr *frameState, standin *dom.Node) {
+	vm := s.vm
+	win := fr.win
+	eventGetter := func() jswani.Value {
+		if fr.eventReplaced {
+			return fr.eventReplacedVal
+		}
+		if sub := fr.sub; sub != nil && sub.bridge != nil {
+			v := sub.curEvent
+			if sub.eventReplaced {
+				v = sub.eventReplacedVal
+			}
+			if v.IsZero() {
+				return jswani.Undefined()
+			}
+			return sub.bridge.toParentValue(v)
+		}
+		if s.eventReplaced {
+			return s.eventReplacedVal
+		}
+		if s.curEvent.IsZero() {
+			return jswani.Undefined()
+		}
+		return s.curEvent
+	}
+	eventSetter := func(v jswani.Value) {
+		fr.eventReplaced = true
+		fr.eventReplacedVal = v
+	}
+	_ = win.DefineAccessorProperty("event", vm.ToValue(eventGetter), vm.ToValue(eventSetter), jswani.FLAG_TRUE, jswani.FLAG_TRUE)
+
+	for _, prop := range windowEventHandlerProps {
+		prop := prop
+		slot := frameHandlerSlot(fr, prop)
+		getter := func() jswani.Value { return slot.value }
+		setter := func(v jswani.Value) {
+			if _, ok := jswani.AssertFunction(v); ok {
+				slot.value = v
+			} else {
+				slot.value = jswani.Null()
+			}
+			slot.fromProperty = true
+			if prop != "onload" && prop != "onerror" {
+				return
+			}
+			if jswani.IsNull(slot.value) || slot.registered {
+				return
+			}
+			slot.registered = true
+			s.listeners[standin] = append(s.listeners[standin], s.windowHandlerListener(prop, prop[2:], slot, win.Val()))
+		}
+		_ = win.DefineAccessorProperty(prop, vm.ToValue(getter), vm.ToValue(setter), jswani.FLAG_TRUE, jswani.FLAG_TRUE)
+	}
 }
 
 // ownerFrame returns the frame whose own document tree n belongs to, or nil
@@ -559,6 +650,15 @@ func (s *jswaniSession) startFrameSub(ctx context.Context, el *dom.Node, fr *fra
 	// its window.parent proxy (Issue #866), and read and write the
 	// parent window across the bridge (Issue #881).
 	sub.adoptParentWindow(s, fr.win.Val())
+	// The frame's window now inherits from the frame realm's global
+	// (through the bridge) instead of this one, so w.Object, w.Error
+	// and the names the frame's scripts define are the frame's own
+	// (Issue #881).
+	if sub.bridge != nil {
+		if gp, ok := sub.bridge.globalProxyValue().AsObject(); ok && gp != nil {
+			_ = fr.win.SetPrototype(gp)
+		}
+	}
 	// This loop waits on the sub-session's initial run, which tells
 	// the bridge this VM is free meanwhile (Issue #881).
 	s.syncWait.Add(1)
@@ -609,6 +709,10 @@ func (s *jswaniSession) noteFrameNav(ev *mutationEvent) {
 					// src frame is a snapshot, not a srcdoc.
 					if _, ok := n.Attr["srcdoc"]; ok && !s.publishedSrcdoc(n) {
 						s.queueSrcdocNav(n)
+					} else if _, ok := n.Attr["srcdoc"]; !ok && blankFrameSrc(n) {
+						// No document to fetch: the frame
+						// loads about:blank (Issue #881).
+						s.queueBlankNav(n)
 					} else {
 						s.maybeNavigateFrame(n)
 					}
@@ -625,6 +729,14 @@ func (s *jswaniSession) noteFrameNav(ev *mutationEvent) {
 			case "src":
 				if _, ok := ev.Target.Attr["srcdoc"]; ok && !s.publishedSrcdoc(ev.Target) {
 					// srcdoc takes precedence over src (Issue #881).
+					return
+				}
+				if blankFrameSrc(ev.Target) {
+					// A src set to "" or about:blank loads
+					// about:blank (Issue #881).
+					if _, has := ev.Target.Attr["src"]; has {
+						s.queueBlankNav(ev.Target)
+					}
 					return
 				}
 				s.maybeNavigateFrame(ev.Target)
@@ -696,6 +808,149 @@ func (s *jswaniSession) maybeNavigateSrcdoc(el *dom.Node) {
 	if s.runSrcdocFrame(s.ctx, el, srcdoc) {
 		var ran, prevented bool
 		s.fireOpts("load", el, &ran, &prevented, false)
+	}
+}
+
+// blankFrameSrc reports whether iframe el's src gives no document to
+// navigate to: no src attribute, an empty one, or about:blank
+// (Issue #881).
+func blankFrameSrc(el *dom.Node) bool {
+	src := strings.TrimSpace(el.Attr["src"])
+	return src == "" || strings.EqualFold(src, "about:blank")
+}
+
+// queueBlankNav queues the about:blank load of iframe el when el is
+// connected to this session's document (Issue #881): an inserted
+// frame without a document still fires load, in a task of its own.
+func (s *jswaniSession) queueBlankNav(el *dom.Node) {
+	if !s.frameNavConnected(el) {
+		return
+	}
+	s.enqueueTaskNamed("framenav", func() { s.maybeNavigateBlank(el) })
+}
+
+// maybeNavigateBlank runs one queued about:blank load: the frame's
+// state is rebuilt as an empty document and load fires at the element
+// (Issue #881). A frame whose element has left the document, or whose
+// current state has already run, does nothing.
+func (s *jswaniSession) maybeNavigateBlank(el *dom.Node) {
+	if !s.frameNavConnected(el) {
+		return
+	}
+	s.framesMu.Lock()
+	cur := s.frames[el]
+	if cur != nil && cur.ran {
+		s.framesMu.Unlock()
+		return
+	}
+	if cur != nil {
+		delete(s.frameRoots, cur.root)
+		delete(s.frames, el)
+	}
+	s.framesMu.Unlock()
+	fr := s.frameFor(el)
+	fr.ran = true
+	var ran, prevented bool
+	s.fireOpts("load", el, &ran, &prevented, false)
+}
+
+// navigateFrameLocation navigates frame fr to v, for an assignment to
+// its location.href (Issue #881). beforeunload fires in the frame's
+// realm first; a locally readable document then loads through the src
+// navigation, and anything else rebuilds the frame as about:blank and
+// fires load at the element.
+func (s *jswaniSession) navigateFrameLocation(fr *frameState, v string) {
+	el := fr.el
+	if sub := fr.sub; sub != nil {
+		// This loop waits on the sub-session, which tells the bridge
+		// this VM is free meanwhile.
+		s.syncWait.Add(1)
+		sub.submit(func() { sub.dispatchBeforeUnload() })
+		s.syncWait.Add(-1)
+	}
+	target := strings.TrimSpace(v)
+	if target != "" && !strings.EqualFold(target, "about:blank") {
+		prev, had := el.Attr["src"]
+		el.Attr["src"] = target
+		if _, ok := s.readFrameSrc(el); ok {
+			delete(s.frameNav, el)
+			s.maybeNavigateFrame(el)
+			return
+		}
+		if had {
+			el.Attr["src"] = prev
+		} else {
+			delete(el.Attr, "src")
+		}
+	}
+	s.framesMu.Lock()
+	if cur := s.frames[el]; cur != nil {
+		// A srcdoc publishFrame wrote is a snapshot of the document
+		// being navigated away from (see navigateFrame).
+		if cur.ran && cur.href != "about:srcdoc" {
+			delete(el.Attr, "srcdoc")
+		}
+		delete(s.frameRoots, cur.root)
+		delete(s.frames, el)
+	}
+	s.framesMu.Unlock()
+	// Without the loader's mark, frameFor builds an empty document
+	// instead of reading the old one back.
+	delete(el.Attr, "data-asagao-src")
+	s.frameFor(el)
+	var ran, prevented bool
+	s.fireOpts("load", el, &ran, &prevented, false)
+}
+
+// dispatchBeforeUnload fires beforeunload at this session's window
+// (Issue #881): the listeners, then the onbeforeunload handler, whose
+// non-null return value is converted with the realm's String while
+// window.event is still the event; a non-empty result cancels it.
+func (s *jswaniSession) dispatchBeforeUnload() {
+	ev, st := s.newEvent(nil, "beforeunload", false, true, nil, nil)
+	global := s.vm.GlobalObject()
+	restore := s.pushCurrentEvent(ev.Val())
+	defer restore()
+	var ls []*listener
+	for _, l := range s.listeners[s.winNode] {
+		if l.typ == "beforeunload" {
+			ls = append(ls, l)
+		}
+	}
+	for _, l := range ls {
+		if l.removed {
+			continue
+		}
+		if l.once {
+			s.removeListener(s.winNode, l)
+		}
+		if s.callListener("beforeunload listener", l, global.Val(), ev.Val()) {
+			return
+		}
+	}
+	fn, ok := jswani.AssertFunction(s.windowHandlerValue("onbeforeunload"))
+	if !ok {
+		return
+	}
+	res, err := fn(global.Val(), ev.Val())
+	if err != nil {
+		s.log("error", "onbeforeunload: "+formatJSError(err))
+		return
+	}
+	if res.IsZero() || jswani.IsUndefined(res) || jswani.IsNull(res) {
+		return
+	}
+	str, ok := jswani.AssertFunction(global.Get("String"))
+	if !ok {
+		return
+	}
+	sv, err := str(jswani.Undefined(), res)
+	if err != nil {
+		s.log("error", "onbeforeunload: "+formatJSError(err))
+		return
+	}
+	if sv.String() != "" {
+		st.prevented = true
 	}
 }
 

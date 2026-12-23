@@ -4,6 +4,8 @@ package scripting
 
 import (
 	"github.com/kujirahand/jswani-go/jswani"
+
+	"github.com/kujirahand/asagao-browser/internal/dom"
 )
 
 // installReportError installs the global reportError() function
@@ -56,6 +58,14 @@ func (s *jswaniSession) installReportError() {
 // by an error listener) is only logged, so error reporting
 // cannot recurse.
 func (s *jswaniSession) reportException(v jswani.Value) {
+	s.reportExceptionAt(s.winNode, v)
+}
+
+// reportExceptionAt is reportException with the ErrorEvent fired at
+// target: the window node, or a frame window's listener-table key
+// (winStandinFor) when the exception belongs to that frame's realm
+// (Issue #881).
+func (s *jswaniSession) reportExceptionAt(target *dom.Node, v jswani.Value) {
 	if s.reportingException || s.evProtos == nil || s.evProtos.error == nil {
 		s.log("error", describeReported(v))
 		return
@@ -80,9 +90,70 @@ func (s *jswaniSession) reportException(v jswani.Value) {
 	})
 	s.reportingException = true
 	prevented := false
-	s.dispatchEventInternal(evObj, st, s.winNode, nil, &prevented)
+	s.dispatchEventInternal(evObj, st, target, nil, &prevented)
 	s.reportingException = false
 	if !prevented {
 		s.log("error", describeReported(v))
 	}
+}
+
+// reportExceptionFor reports v to the window of realm home, the
+// session the throwing callback belongs to (Issue #881): this window
+// for this session (or nil), the frame window's stand-in for a direct
+// frame sub-session, and the parent session's reporting (with v
+// translated across the bridge) when this session is a frame. Any
+// other realm (a sibling, several hops away) is only logged.
+func (s *jswaniSession) reportExceptionFor(home *jswaniSession, v jswani.Value) {
+	if home == nil || home == s {
+		s.reportException(v)
+		return
+	}
+	if fr := s.directFrameOf(home); fr != nil {
+		s.reportExceptionAt(s.winStandinFor(fr), v)
+		return
+	}
+	if p := s.frameParent; p != nil && s.bridge != nil {
+		// The parent's dispatch runs in the parent's context.
+		s.bridge.into(p, func() { p.reportExceptionFor(home, s.bridge.toParentValue(v)) })
+		return
+	}
+	s.log("error", describeReported(v))
+}
+
+// directFrameOf returns the frame state of this session whose
+// sub-session is home, or nil when home is not a direct frame
+// sub-session of this one (Issue #881).
+func (s *jswaniSession) directFrameOf(home *jswaniSession) *frameState {
+	if home == nil || home.frameParent != s {
+		return nil
+	}
+	s.framesMu.Lock()
+	fr := s.frames[home.frameEl]
+	s.framesMu.Unlock()
+	if fr == nil || fr.sub != home {
+		return nil
+	}
+	return fr
+}
+
+// errorInRealm creates a TypeError carrying msg in realm home's
+// runtime and returns it as a value of this session's runtime
+// (Issue #881): home is this session, a direct frame sub-session or
+// this session's frame parent. Any other home falls back to a
+// TypeError of this realm.
+func (s *jswaniSession) errorInRealm(home *jswaniSession, msg string) jswani.Value {
+	if home == nil || home == s {
+		return s.vm.NewTypeError(msg).Val()
+	}
+	if fr := s.directFrameOf(home); fr != nil && home.bridge != nil {
+		var hv jswani.Value
+		home.bridge.intoSub(func() { hv = home.vm.NewTypeError(msg).Val() })
+		return home.bridge.toParentValue(hv)
+	}
+	if p := s.frameParent; p == home && s.bridge != nil {
+		var hv jswani.Value
+		s.bridge.into(p, func() { hv = p.vm.NewTypeError(msg).Val() })
+		return s.bridge.toSubValue(hv)
+	}
+	return s.vm.NewTypeError(msg).Val()
 }

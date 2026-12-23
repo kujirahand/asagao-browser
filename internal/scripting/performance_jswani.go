@@ -4,6 +4,7 @@ package scripting
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"time"
 
@@ -73,7 +74,10 @@ func (s *jswaniSession) installPerformance() {
 	perf.DefineAccessorProperty("timeOrigin", vm.ToValue(func() float64 { return timeOrigin }),
 		jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 
-	perf.Set("now", func() float64 { return nowMs() })
+	// performance.now() and Event.timeStamp (newEvent) share one clock
+	// coarsened to the same 5µs grid, so a performance.now() taken before
+	// an event's construction never exceeds that event's timeStamp.
+	perf.Set("now", func() float64 { return math.Floor(nowMs()/0.005) * 0.005 })
 
 	perf.Set("mark", func(call jswani.FunctionCall) jswani.Value {
 		if len(call.Arguments) < 1 {

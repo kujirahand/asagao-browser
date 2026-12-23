@@ -15,8 +15,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kujirahand/asagao-browser/internal/css"
 	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/layout"
 	"github.com/kujirahand/asagao-browser/internal/scripting"
+	"github.com/kujirahand/asagao-browser/internal/text"
 )
 
 // testdataRoot is the vendored WPT tree (relative to this package).
@@ -430,6 +433,26 @@ func runFile(t *testing.T, areaDir, name string) fileReport {
 	// way (Issue #866).
 	if abs, err := filepath.Abs(testdataRoot); err == nil {
 		s.SetBaseDir(abs)
+		// Element geometry comes from the real layout engine, as the
+		// browser host provides it (giobackend), so tests that read
+		// boxes or mouse offsets see actual positions (Issue #881).
+		if fonts, err := text.LoadFontSet(nil, "", "", "", ""); err == nil {
+			s.SetGeometry(func(n *dom.Node) scripting.Geometry {
+				boxes := make(map[*dom.Node]layout.BoxGeometry)
+				if _, err := layout.Layout(doc, css.ComputeStyles(doc, doc.StylesheetText), fonts, layout.Options{
+					PageWidth: 768, PageHeight: 576, Continuous: true, Boxes: boxes, BaseDir: abs,
+				}); err != nil {
+					return scripting.Geometry{}
+				}
+				// Layout works in points; scripts see CSS pixels.
+				box, ok := boxes[n]
+				return scripting.Geometry{
+					X: box.X / 0.75, Y: box.Y / 0.75, Width: box.Width / 0.75, Height: box.Height / 0.75,
+					ClientWidth: box.ClientWidth / 0.75, ClientHeight: box.ClientHeight / 0.75,
+					HasBox: ok,
+				}
+			})
+		}
 	}
 	s.Run(scripts)
 
