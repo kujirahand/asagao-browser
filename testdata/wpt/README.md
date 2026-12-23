@@ -1,7 +1,7 @@
-# WPT test data (DOM Traversal / Nodes / Events)
+# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort)
 
 Vendored subset of [web-platform-tests/wpt](https://github.com/web-platform-tests/wpt)
-for the WPT testharness harness (Issues #858, #864). The tests run only via
+for the WPT testharness harness (Issues #858, #864, #900). The tests run only via
 `just test-wpt`; the normal test suite does not read this directory.
 
 ## Contents and provenance
@@ -19,6 +19,13 @@ for the WPT testharness harness (Issues #858, #864). The tests run only via
 | `dom/nodes/support/NodeList-static-length-tampered.js` | `dom/nodes/support/` | 1 |
 | `dom/events/*.html` (top level only) | `dom/events/` | 92 |
 | `dom/events/resources/*` (frame documents and shared scripts) | `dom/events/resources/` | 7 |
+| `dom/ranges/*.html` (top level only), `dom/ranges/Range-mutations.js` | `dom/ranges/` | 54 |
+| `domparsing/*.html` (top level only), `domparsing/insert_adjacent_html.js` | `domparsing/` | 96 |
+| `domparsing/resources/*` (frame documents and shared scripts for the DOMParser URL suites) | `domparsing/resources/` | 8 |
+| `dom/collections/*.html` (top level only) | `dom/collections/` | 12 |
+| `dom/lists/*.html` (top level only) | `dom/lists/` | 5 |
+| `dom/abort/*.html` (top level only) | `dom/abort/` | 3 |
+| `common/utils.js` (shared helper for the collections GC and domparsing stream suites) | `common/` | 1 |
 
 - Snapshot commit: `75c374df604fcf5c0057cee2f519ed69247472df` (2026-12-21)
 - License: `LICENSE` — BSD 3-Clause, applies to everything in this directory.
@@ -41,6 +48,14 @@ Not vendored, with reasons:
   suites), `dom/events/non-cancelable-when-passive/` (needs testdriver
   trusted input), `dom/events/scrolling/` (needs real scrolling and
   animation frames).
+- `dom/ranges/crashtests/` (crash tests, not testharness) and
+  `dom/ranges/tentative/` (the tentative OpaqueRange API, in a
+  subdirectory), `dom/abort/crashtests/`: subdirectories, as above.
+  Most of `dom/abort`'s suite is `.any.js` sources (see the first
+  bullet), so only its three top-level HTML files are vendored.
+- The parsing suites live in WPT's top-level `domparsing/`
+  directory (there is no `dom/parsing/`); Issue #900's "parsing"
+  area is vendored from there.
 
 ## How the harness uses these files
 
@@ -61,7 +76,9 @@ subtest results for the harness to read back. The vendored
 
 Each area has its own baseline file in `internal/wpttest`
 (`baseline.txt` for traversal, `baseline-nodes.txt`,
-`baseline-events.txt`) and its own summary line, so the areas' pass
+`baseline-events.txt`, `baseline-ranges.txt`, `baseline-parsing.txt`,
+`baseline-collections.txt`, `baseline-lists.txt`,
+`baseline-abort.txt`) and its own summary line, so the areas' pass
 rates stay visible separately. Files the harness does not run at all
 are listed in `skippedFiles` in `wpt_test.go` with a reason (testdriver
 trusted input, secure-context `.https.html`, WPT server `{{...}}`
@@ -74,6 +91,44 @@ template substitution, cross-realm iframes).
 | dom/traversal | 1,598 | 3 | 1,595 | 0 | 100.0% |
 | dom/nodes | 9,457 | 5 | 5,699 | 3,753 | 60.3% |
 | dom/events | 562 | 13 | 283 | 266 | 51.5% |
+
+## Measured results (2026-12-24, Issue #900)
+
+The five areas added by Issue #900 were measured and baselined
+only; no product code was changed for them.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| dom/ranges | 35,069 | 7 | 29,805 | 5,257 | 85.0% |
+| domparsing | 2,462 | 2 | 174 | 2,287 | 7.1% |
+| dom/collections | 56 | 0 | 36 | 20 | 64.3% |
+| dom/lists | 189 | 0 | 143 | 46 | 75.7% |
+| dom/abort | 3 | 0 | 1 | 2 | 33.3% |
+
+Failure clusters (details on Issue #900):
+
+- ranges: 5,211 of the 5,257 failures sit in the generated
+  node-pair matrices of `Range-comparePoint.html`,
+  `Range-compareBoundaryPoints.html` and `Range-isPointInRange.html`
+  and trace back to boundary conditions of those three methods
+  (WrongDocumentError for different-root points, validation of the
+  `how` argument and of offsets). Seven files always exhaust the
+  session memory limit and are skipped as
+  `session-resource-limit-always` (see `skippedFiles`).
+- parsing: 2,019 of the 2,287 failures are the Sanitizer API and
+  streaming parse suites (`stream-*`, `positional-*`, …), which
+  asagao does not implement. The classic surface (innerHTML /
+  outerHTML / insertAdjacentHTML) mostly passes; the rest is
+  DOMParser XML details (82), frameless documents (63),
+  `createContextualFragment` (35) and `XMLSerializer` (33).
+- collections: HTMLCollection / DOMStringMap platform-object
+  property semantics (own property names and indices, iterator,
+  prototype).
+- lists: 43 of 46 are one cause — `classList` objects do not
+  report `[object DOMTokenList]` (no `Symbol.toStringTag`).
+- abort: `AbortSignal.timeout` and the `reason` constructor
+  details; the bulk of the upstream suite is `.any.js` and not
+  vendored (see above).
 
 Before this expansion, dom/nodes measured 27.9% (2,469 / 8,853) and
 dom/events 32.5% (190 / 598) on the same snapshot. The events total
