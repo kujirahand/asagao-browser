@@ -1,11 +1,3 @@
-wpt:Event-dispatch-single-activation-behavior.html#24 fail
-wpt:Event-dispatch-single-activation-behavior.html#26 fail
-wpt:Event-dispatch-single-activation-behavior.html#35 fail
-wpt:Event-dispatch-single-activation-behavior.html#37 fail
-wpt:Event-dispatch-single-activation-behavior.html#49 fail
-wpt:Event-dispatch-single-activation-behavior.html#57 fail
-wpt:Event-dispatch-single-activation-behavior.html#58 fail
-wpt:Event-dispatch-single-activation-behavior.html#70 fail
 wpt:Event-dispatch-throwing-multiple-globals.html#- no-results
 wpt:Event-timestamp-cross-realm-getter.html#- no-results
 wpt:EventListener-handleEvent-cross-realm.html#0 fail

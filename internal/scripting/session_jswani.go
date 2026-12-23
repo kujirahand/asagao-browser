@@ -2677,8 +2677,16 @@ func (s *jswaniSession) dispatchSubmit(n *dom.Node) bool {
 	if sub := s.route(n); sub != nil {
 		return sub.dispatchSubmit(n)
 	}
-	prevented := false
-	s.dispatch("submit", n, new(bool), &prevented)
+	if n == nil {
+		return false
+	}
+	ran, prevented := new(bool), false
+	s.submit(func() {
+		s.runJobMaybe(func() bool {
+			s.fireFormEvent("submit", n, ran, &prevented)
+			return *ran || prevented
+		})
+	})
 	return prevented
 }
 
@@ -2792,6 +2800,19 @@ func (s *jswaniSession) fireProps(typ string, n *dom.Node, ran, prevented *bool,
 	// (host actions and activation behavior), never synthesized
 	// by a script's dispatchEvent, so they are trusted.
 	st.trusted = true
+	s.dispatchEventInternal(ev, st, n, ran, prevented)
+	*prevented = *prevented || st.prevented
+}
+
+// fireFormEvent fires a submit or reset event at the form element n
+// as part of form submission or resetting (a submit control's
+// activation behavior, form.requestSubmit()). Unlike the events of
+// fire, it marks the event so dispatch skips listeners on other form
+// elements in the propagation path (Issue #881).
+func (s *jswaniSession) fireFormEvent(typ string, n *dom.Node, ran, prevented *bool) {
+	ev, st := s.newEvent(nil, typ, true, true, nil, nil)
+	st.trusted = true
+	st.formFired = true
 	s.dispatchEventInternal(ev, st, n, ran, prevented)
 	*prevented = *prevented || st.prevented
 }
