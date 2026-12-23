@@ -329,7 +329,11 @@ b.addEventListener("click", function () { console.log("ok") });
 `}})
 	ts.dispatchClick(byID(ts.doc, "inner"))
 	got := ts.logs.String()
-	if !strings.Contains(got, "error: click listener: ") || !strings.HasSuffix(got, "log: ok") {
+	// The exception is reported as an error event on the window
+	// (Issue #881); uncancelled, it also reaches the session log
+	// in the report's own format rather than the old "click
+	// listener: " prefix of a plain call log.
+	if !strings.Contains(got, "error: Error: boom") || !strings.HasSuffix(got, "log: ok") {
 		t.Errorf("log = %q", got)
 	}
 }

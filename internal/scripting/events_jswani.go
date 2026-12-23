@@ -649,11 +649,14 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 	}()
 
 	// invoke runs the listeners of one path node for one phase.
-	// capture is nil at the target (every listener runs, in
-	// registration order), true in the capture phase and false in
-	// the bubble phase. It reports false when dispatch must stop
+	// capture is a mode, not a pointer: in the capturing traversal
+	// only capture listeners run, in the bubbling traversal only
+	// non-capture listeners run; at the target both traversals
+	// invoke, with phase AT_TARGET, so a target's capture listeners
+	// run before its bubble listeners and are snapshotted
+	// separately. It reports false when dispatch must stop
 	// entirely (an interrupt, or stopImmediatePropagation).
-	invoke := func(node *dom.Node, phase int, capture *bool) bool {
+	invoke := func(node *dom.Node, phase int, capturing bool) bool {
 		// window.event is the event being dispatched, except while
 		// the listeners of a node inside a shadow tree run, where it
 		// is undefined (the HTML invoke rule, Issue #881).
@@ -674,7 +677,7 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 			if l.typ != typ {
 				continue
 			}
-			if capture != nil && l.capture != *capture {
+			if l.capture != capturing {
 				continue
 			}
 			ls = append(ls, l)
@@ -695,7 +698,7 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 			}
 			prevPassive := st.inPassive
 			st.inPassive = l.passive
-			stopped := s.call(typ+" listener", l.fn, cur, ev.Val())
+			stopped := s.callListener(typ+" listener", l, cur, ev.Val())
 			st.inPassive = prevPassive
 			if stopped {
 				interrupted = true
@@ -714,7 +717,10 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 		// those events do not bubble, so in practice only the target's
 		// handler runs. reset / toggle back the onreset / ontoggle
 		// content attributes of forms and details (Issue #881).
-		if phase != 1 && node != s.winNode && node != s.docNode {
+		// The handler is a bubble-phase listener, so it runs in the
+		// bubbling traversal only (which at the target runs whether
+		// or not the event bubbles).
+		if !capturing && node != s.winNode && node != s.docNode {
 			switch typ {
 			case "click", "input", "change", "submit", "reset", "toggle", "load", "error":
 				prop := "on" + typ
@@ -736,34 +742,32 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 		return !st.stop
 	}
 
-	// Capture phase: window down to the target's parent. It runs
-	// whether or not the event bubbles (the DOM rule, and what
-	// makes capture-based focus / blur delegation work); only the
-	// bubble phase below is conditional on bubbles.
-	if len(path) > 1 {
-		tr := true
-		for i := len(path) - 1; i >= 1; i-- {
-			if !invoke(path[i], 1, &tr) {
-				return
-			}
+	// Capturing traversal: from the top of the path down to and
+	// including the target. At the target only capture listeners
+	// run, but eventPhase already reports AT_TARGET (the DOM
+	// dispatch algorithm).
+	for i := len(path) - 1; i >= 0; i-- {
+		phase := 1
+		if i == 0 {
+			phase = 2
+		}
+		if !invoke(path[i], phase, true) {
+			return
 		}
 	}
-	// Target phase. A stop flag set before the dispatch (or by a
-	// capture listener, which already ended the loop above) keeps
-	// the target's listeners from running, as in browsers.
-	if st.stop {
-		return
-	}
-	if !invoke(target, 2, nil) {
-		return
-	}
-	// Bubble phase: the target's parent up to window.
-	if st.bubbles && len(path) > 1 {
-		fa := false
-		for i := 1; i < len(path); i++ {
-			if !invoke(path[i], 3, &fa) {
-				return
-			}
+	// Bubbling traversal: the target first (its bubble listeners
+	// run whether or not the event bubbles), then the ancestors,
+	// which a non-bubbling event never reaches.
+	for i := 0; i < len(path); i++ {
+		if i > 0 && !st.bubbles {
+			break
+		}
+		phase := 3
+		if i == 0 {
+			phase = 2
+		}
+		if !invoke(path[i], phase, false) {
+			return
 		}
 	}
 	return interrupted

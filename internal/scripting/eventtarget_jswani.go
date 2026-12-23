@@ -87,11 +87,11 @@ func (s *jswaniSession) installEventTarget() {
 		if ts == nil {
 			if n := s.domTargetOf(thisObj); n != nil {
 				typ := call.Argument(0).String()
-				fn, ok := jswani.AssertFunction(call.Argument(1))
+				capture, once, passive, passiveSet := listenerOptionsP(call.Argument(2))
+				fn, ok := s.listenerCallback(call.Argument(1))
 				if !ok {
 					return jswani.Undefined()
 				}
-				capture, once, passive, passiveSet := listenerOptionsP(call.Argument(2))
 				for _, l := range s.listeners[n] {
 					if l.typ == typ && l.capture == capture && l.val.StrictEquals(call.Argument(1)) {
 						return jswani.Undefined()
@@ -104,11 +104,11 @@ func (s *jswaniSession) installEventTarget() {
 			panic(vm.NewTypeError("Illegal invocation"))
 		}
 		typ := call.Argument(0).String()
-		fn, ok := jswani.AssertFunction(call.Argument(1))
+		capture, once, passive, passiveSet := listenerOptionsP(call.Argument(2))
+		fn, ok := s.listenerCallback(call.Argument(1))
 		if !ok {
 			return jswani.Undefined()
 		}
-		capture, once, passive, passiveSet := listenerOptionsP(call.Argument(2))
 		for _, l := range ts.listeners {
 			if l.typ == typ && l.capture == capture && l.val.StrictEquals(call.Argument(1)) {
 				return jswani.Undefined()
@@ -198,15 +198,19 @@ func (s *jswaniSession) installEventTarget() {
 		}()
 		// window.event is this event while its listeners run (Issue #881).
 		defer s.pushCurrentEvent(evObj.Val())()
-		if !st.stop {
-			var ls []*listener
-			for _, l := range ts.listeners {
-				if l.typ == st.typ {
-					ls = append(ls, l)
-				}
+		var ls []*listener
+		for _, l := range ts.listeners {
+			if l.typ == st.typ {
+				ls = append(ls, l)
+			}
+		}
+		interrupted := false
+		for _, capturing := range []bool{true, false} {
+			if st.stop || interrupted {
+				break
 			}
 			for _, l := range ls {
-				if l.removed {
+				if l.capture != capturing || l.removed {
 					continue
 				}
 				ran = true
@@ -215,12 +219,9 @@ func (s *jswaniSession) installEventTarget() {
 				}
 				prevPassive := st.inPassive
 				st.inPassive = l.passive
-				interrupted := s.call(st.typ+" listener", l.fn, thisObj.Val(), evObj.Val())
+				interrupted = s.callListener(st.typ+" listener", l, thisObj.Val(), evObj.Val())
 				st.inPassive = prevPassive
-				if interrupted {
-					break
-				}
-				if st.stopImm {
+				if interrupted || st.stopImm {
 					break
 				}
 			}
