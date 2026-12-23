@@ -3,9 +3,9 @@
 package scripting
 
 import (
+	"math"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/kujirahand/jswani-go/jswani"
 
@@ -86,6 +86,7 @@ type eventState struct {
 // the family.
 type eventProtos struct {
 	event, custom, ui, mouse, keyboard, focus, input *jswani.Object
+	wheel, composition                               *jswani.Object
 	animation, transition, error                     *jswani.Object
 }
 
@@ -126,7 +127,13 @@ func (s *jswaniSession) newEvent(base *jswani.Object, typ string, bubbles, cance
 	accessor("currentTarget", func() jswani.Value { return st.current })
 	accessor("eventPhase", func() jswani.Value { return vm.ToValue(st.phase) })
 	accessor("composed", func() jswani.Value { return vm.ToValue(st.composed) })
-	_ = ev.Set("timeStamp", float64(time.Since(s.perfOrigin))/float64(time.Millisecond))
+	// HR-Time allows a coarsened time, and browsers do not expose a
+	// finer resolution than 5 microseconds through Event.timeStamp
+	// (a privacy measure; WPT Event-timestamp-safe-resolution checks
+	// exactly that), so the value is floored to a multiple of 5us.
+	// perfNowMs is the clock performance.now() uses, so timeStamp
+	// still shares its time origin.
+	_ = ev.Set("timeStamp", math.Floor(s.perfNowMs()/0.005)*0.005)
 	_ = ev.DefineAccessorProperty("defaultPrevented", vm.ToValue(func() bool { return st.prevented }),
 		jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	// The legacy aliases of the DOM spec: cancelBubble reflects the
@@ -281,6 +288,14 @@ func (s *jswaniSession) installEvents() {
 		if view.IsZero() || jswani.IsUndefined(view) {
 			view = jswani.Null()
 		}
+		// WebIDL converts the view member to a Window? object, so a
+		// non-null primitive is a TypeError (browsers throw for e.g.
+		// {view: 7}). Any object is accepted as-is.
+		if !jswani.IsNull(view) {
+			if _, ok := view.AsObject(); !ok {
+				panic(vm.NewTypeError("view is not a Window object"))
+			}
+		}
 		return map[string]jswani.Value{
 			"view":   view,
 			"detail": vm.ToValue(dictInt(dict, "detail")),
@@ -300,9 +315,10 @@ func (s *jswaniSession) installEvents() {
 		props["getModifierState"] = modifierStateValue(vm, ctrl, alt, shift, meta)
 	}
 
-	p.mouse = mkProto("MouseEvent", p.ui)
-	mkCtor("MouseEvent", p.mouse, func(call jswani.ConstructorCall, typ string, dict *jswani.Object) (*jswani.Object, *eventState) {
-		b, c := base(dict)
+	// mouseProps builds the MouseEvent members (UIEvent members,
+	// coordinates, buttons, relatedTarget and modifier keys) shared
+	// by MouseEvent and its subclasses.
+	mouseProps := func(dict *jswani.Object) map[string]jswani.Value {
 		props := uiProps(dict)
 		cx, cy := dictFloat(dict, "clientX"), dictFloat(dict, "clientY")
 		props["clientX"], props["clientY"] = vm.ToValue(cx), vm.ToValue(cy)
@@ -318,7 +334,12 @@ func (s *jswaniSession) installEvents() {
 		}
 		props["relatedTarget"] = rt
 		mods(props, dict)
-		return s.newEvent(call.This, typ, b, c, p.mouse, props)
+		return props
+	}
+	p.mouse = mkProto("MouseEvent", p.ui)
+	mkCtor("MouseEvent", p.mouse, func(call jswani.ConstructorCall, typ string, dict *jswani.Object) (*jswani.Object, *eventState) {
+		b, c := base(dict)
+		return s.newEvent(call.This, typ, b, c, p.mouse, mouseProps(dict))
 	})
 
 	p.keyboard = mkProto("KeyboardEvent", p.ui)
@@ -358,6 +379,29 @@ func (s *jswaniSession) installEvents() {
 		}
 		props["relatedTarget"] = rt
 		return s.newEvent(call.This, typ, b, c, p.focus, props)
+	})
+
+	// WheelEvent is a MouseEvent subclass (UI Events) whose init
+	// dictionary adds the delta members.
+	p.wheel = mkProto("WheelEvent", p.mouse)
+	mkCtor("WheelEvent", p.wheel, func(call jswani.ConstructorCall, typ string, dict *jswani.Object) (*jswani.Object, *eventState) {
+		b, c := base(dict)
+		props := mouseProps(dict)
+		props["deltaX"] = vm.ToValue(dictFloat(dict, "deltaX"))
+		props["deltaY"] = vm.ToValue(dictFloat(dict, "deltaY"))
+		props["deltaZ"] = vm.ToValue(dictFloat(dict, "deltaZ"))
+		props["deltaMode"] = vm.ToValue(dictInt(dict, "deltaMode"))
+		return s.newEvent(call.This, typ, b, c, p.wheel, props)
+	})
+
+	// CompositionEvent is a UIEvent subclass carrying the composition
+	// data string.
+	p.composition = mkProto("CompositionEvent", p.ui)
+	mkCtor("CompositionEvent", p.composition, func(call jswani.ConstructorCall, typ string, dict *jswani.Object) (*jswani.Object, *eventState) {
+		b, c := base(dict)
+		props := uiProps(dict)
+		props["data"] = vm.ToValue(dictStr(dict, "data"))
+		return s.newEvent(call.This, typ, b, c, p.composition, props)
 	})
 
 	// AnimationEvent / TransitionEvent (Issue #864): UIEvent
