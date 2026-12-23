@@ -3,12 +3,6 @@ wpt:MutationObserver-document.html#0 fail
 wpt:MutationObserver-document.html#1 fail
 wpt:MutationObserver-document.html#2 fail
 wpt:Node-cloneNode.html#44 fail
-wpt:NodeList-static-length-getter-tampered-1.html#0 fail
-wpt:NodeList-static-length-getter-tampered-2.html#0 fail
-wpt:NodeList-static-length-getter-tampered-3.html#0 fail
-wpt:NodeList-static-length-getter-tampered-indexOf-1.html#0 fail
-wpt:NodeList-static-length-getter-tampered-indexOf-2.html#0 fail
-wpt:NodeList-static-length-getter-tampered-indexOf-3.html#0 fail
 wpt:attach-shadow-realm-after-adoption.html#1 fail
 wpt:attach-shadow-realm-after-adoption.html#3 fail
 wpt:attach-shadow-realm-after-adoption.html#4 fail

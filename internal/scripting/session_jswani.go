@@ -79,8 +79,14 @@ type jswaniSession struct {
 	// closing is set by close before it interrupts the current job, so a
 	// job that starts afterwards interrupts itself at once instead of
 	// running until its own time limit (see runWithGuard).
-	closing    atomic.Bool
-	geometryMu sync.Mutex
+	closing atomic.Bool
+	// limitMu guards limitEvents, the structured record of job-limit
+	// firings behind Session.JobLimitEvents (Issue #888). The loop
+	// goroutine appends at job end in runWithGuard; host goroutines
+	// read through jobLimitEvents.
+	limitMu     sync.Mutex
+	limitEvents []JobLimitEvent
+	geometryMu  sync.Mutex
 
 	cbMu         sync.Mutex
 	onJobDone    func()
@@ -1226,7 +1232,7 @@ func (s *jswaniSession) runJobNamed(kind string, fn func()) {
 	if prof != nil {
 		start = time.Now()
 	}
-	s.runGuardedDelta(s.timeLimit, func() {
+	s.runGuardedDeltaNamed(kind, s.timeLimit, func() {
 		fn()
 		// Skip observer re-evaluation and microtask drain when the
 		// session is closing or the job was explicitly interrupted by
@@ -1331,7 +1337,16 @@ func (s *jswaniSession) memoryLimitStopsLoad(name string, interrupted *jswani.In
 // dialog waiting for the user), so callers that keep their own
 // deadline across several guarded runs can extend it.
 func (s *jswaniSession) runGuardedDelta(limit time.Duration, fn func()) time.Duration {
-	return s.runWithGuard(s.guardDelta(limit), fn)
+	return s.runGuardedDeltaNamed("", limit, fn)
+}
+
+// runGuardedDeltaNamed is runGuardedDelta with the job's name,
+// which a limit firing during the job is recorded against
+// (JobLimitEvent.Job).
+func (s *jswaniSession) runGuardedDeltaNamed(name string, limit time.Duration, fn func()) time.Duration {
+	g := s.guardDelta(limit)
+	g.jobName = name
+	return s.runWithGuard(g, fn)
 }
 
 func (s *jswaniSession) runWithGuard(g *guardState, fn func()) time.Duration {
@@ -1362,12 +1377,23 @@ func (s *jswaniSession) runWithGuard(g *guardState, fn func()) time.Duration {
 	// the stages are logged here, on the loop goroutine, at job end.
 	g.mu.Lock()
 	stage := g.stage
+	memFired := g.memFired
 	g.mu.Unlock()
 	if stage > 3 {
 		stage = 3
 	}
 	for st := 1; st <= stage; st++ {
 		s.log("error", timeLimitStageMessage(st))
+	}
+	// The same firings in structured form, for hosts that judge the
+	// job's output (Issue #888): a catchable stage-1 interrupt can be
+	// swallowed by the job itself, so the log text and the job's own
+	// results are the only other places it shows.
+	if stage > 0 {
+		s.recordLimitEvent(JobLimitEvent{Kind: "time", Stage: stage, Job: g.jobName})
+	}
+	if memFired {
+		s.recordLimitEvent(JobLimitEvent{Kind: "memory", Job: g.jobName})
 	}
 	s.guardMu.Lock()
 	if s.curGuard == g {
@@ -1376,6 +1402,26 @@ func (s *jswaniSession) runWithGuard(g *guardState, fn func()) time.Duration {
 	s.guardMu.Unlock()
 	s.vm.ClearInterrupt()
 	return g.pausedTotal()
+}
+
+// recordLimitEvent appends one firing to the session's structured
+// limit record. It runs on the loop goroutine at job end.
+func (s *jswaniSession) recordLimitEvent(e JobLimitEvent) {
+	s.limitMu.Lock()
+	s.limitEvents = append(s.limitEvents, e)
+	s.limitMu.Unlock()
+}
+
+// jobLimitEvents returns this session's recorded limit firings plus
+// its frame sub-sessions', each session's events in firing order.
+func (s *jswaniSession) jobLimitEvents() []JobLimitEvent {
+	s.limitMu.Lock()
+	out := append([]JobLimitEvent(nil), s.limitEvents...)
+	s.limitMu.Unlock()
+	for _, sub := range s.subs() {
+		out = append(out, sub.jobLimitEvents()...)
+	}
+	return out
 }
 
 // pauseGuard suspends the current job's watchdog while a modal dialog
@@ -1478,6 +1524,26 @@ type guardState struct {
 	// under this guard — is still stopped). The memory watchdog is
 	// never staged.
 	stage int
+	// jobName names the job this guard watches (a script name, a
+	// timer or task kind, "other"); a limit firing is recorded
+	// against it in the session's JobLimitEvents (Issue #888).
+	jobName string
+	// memFired records that the memory watchdog fired during this
+	// job (set by fireMemoryLimit), so runWithGuard can add the
+	// firing to the session's JobLimitEvents. Guarded by mu.
+	memFired bool
+}
+
+// fireMemoryLimit records and delivers a memory-limit interrupt:
+// the watchdog's decision to fire is what runWithGuard reports, so
+// the record is made here, at the two watchdog call sites, rather
+// than in interrupt (which also carries host-requested interrupts
+// that are not limit firings).
+func (g *guardState) fireMemoryLimit() {
+	g.mu.Lock()
+	g.memFired = true
+	g.mu.Unlock()
+	g.interrupt("memory limit exceeded")
 }
 
 // pause stops the time limit clock and suspends memory sampling,
@@ -1577,7 +1643,7 @@ func (s *jswaniSession) guardDelta(limit time.Duration) *guardState {
 	}
 	g := s.newGuard(limit, threshold)
 	if heap >= s.memLimit*memCeilingFactor && s.memLimit > 0 {
-		g.interrupt("memory limit exceeded")
+		g.fireMemoryLimit()
 	}
 	return g
 }
@@ -1635,7 +1701,7 @@ func (s *jswaniSession) newGuard(limit time.Duration, memThreshold uint64) *guar
 					}
 					s.geometryMu.Unlock()
 					if heapNow > memThreshold {
-						g.interrupt("memory limit exceeded")
+						g.fireMemoryLimit()
 						return
 					}
 				}
@@ -2159,7 +2225,7 @@ func (s *jswaniSession) runContext(ctx context.Context, scripts []Script) {
 			}
 			var interrupted *jswani.InterruptedError
 			var microInterrupt *jswani.InterruptedError
-			s.runGuardedDelta(limit, func() {
+			s.runGuardedDeltaNamed(sc.Name, limit, func() {
 				if !sc.module && sc.ref > 0 && sc.ref <= len(s.scriptNodes) {
 					s.curScript = s.scriptNodes[sc.ref-1]
 				}
@@ -2213,7 +2279,7 @@ func (s *jswaniSession) runContext(ctx context.Context, scripts []Script) {
 		if !ok {
 			return
 		}
-		s.runGuardedDelta(limit, func() {
+		s.runGuardedDeltaNamed("DOMContentLoaded", limit, func() {
 			// The document is parsed and its scripts have run: fire
 			// DOMContentLoaded at the document. The window load
 			// event additionally waits for any dynamically inserted
