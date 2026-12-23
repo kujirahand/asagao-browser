@@ -72,6 +72,11 @@ type eventState struct {
 	// composed is the EventInit composed member: a composed event
 	// propagates out of a shadow tree to its host (Issue #881).
 	composed bool
+	// formFired is true for a submit or reset event the user agent
+	// fires at a form element as part of form submission or
+	// resetting: such an event does not invoke listeners on any
+	// other form element in its propagation path (Issue #881).
+	formFired bool
 	// target, current and phase back the read-only accessors of
 	// the same names on the event object; dispatchEventInternal
 	// updates them as dispatch proceeds.
@@ -736,6 +741,17 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 	// separately. It reports false when dispatch must stop
 	// entirely (an interrupt, or stopImmediatePropagation).
 	invoke := func(node *dom.Node, phase int, capturing bool) bool {
+		// A submit / reset event fired at a form element as part of
+		// form submission or resetting does not invoke listeners on
+		// another form element in the propagation path: one form's
+		// submission is its own, even when a form element is a
+		// descendant of another form element (possible only through
+		// DOM APIs, never through the HTML parser) (Issue #881).
+		// Propagation continues past the skipped element, so
+		// listeners on non-form ancestors still run.
+		if st.formFired && node != target && node.Tag == "form" {
+			return true
+		}
 		// window.event is the event being dispatched, except while
 		// the listeners of a node inside a shadow tree run, where it
 		// is undefined (the HTML invoke rule, Issue #881).

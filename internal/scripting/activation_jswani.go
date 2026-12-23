@@ -210,7 +210,7 @@ func (s *jswaniSession) finishActivation(act *activation, canceled bool) {
 			return
 		}
 		prevented := false
-		s.fire("reset", f, new(bool), &prevented)
+		s.fireFormEvent("reset", f, new(bool), &prevented)
 		if prevented {
 			return
 		}
