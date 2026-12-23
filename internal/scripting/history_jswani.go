@@ -317,7 +317,7 @@ func (s *jswaniSession) fireWindowEvent(typ string, props map[string]jswani.Valu
 		}
 	}
 	for _, l := range ls {
-		if s.call(typ+" listener", l.fn, vm.GlobalObject().Val(), ev.Val()) {
+		if s.callListener(typ+" listener", l, vm.GlobalObject().Val(), ev.Val()) {
 			return
 		}
 	}

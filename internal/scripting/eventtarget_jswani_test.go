@@ -89,7 +89,9 @@ func TestEventTargetOptionsAndFlags(t *testing.T) {
 
 		// once fires only once
 		et.addEventListener("go", function() { order.push("once"); }, { once: true });
-		// capture listener also runs at target in registration order
+		// at the target, capture listeners run before bubble
+		// listeners (the DOM dispatch algorithm), not in
+		// registration order
 		et.addEventListener("go", function() { order.push("cap"); }, true);
 		et.addEventListener("go", function() { order.push("bub"); });
 		et.dispatchEvent(new Event("go"));
@@ -120,7 +122,7 @@ func TestEventTargetOptionsAndFlags(t *testing.T) {
 		console.log("rem-during", s4.join(","));
 	`)
 	checkET(t, got,
-		"log: order once,cap,bub,cap,bub",
+		"log: order cap,once,bub,cap,bub",
 		"log: cancelable false",
 		"log: non-cancelable true",
 		"log: stopImm 1",

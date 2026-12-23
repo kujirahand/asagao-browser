@@ -4,6 +4,7 @@ package scripting
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"net/http"
@@ -299,6 +300,10 @@ type jswaniSession struct {
 	// and read from the host's goroutine.
 	subSessions []*jswaniSession
 	subsMu      sync.Mutex
+	// reportingException is true while reportException is firing
+	// an error event, so exceptions raised by error listeners are
+	// only logged and error reporting cannot recurse.
+	reportingException bool
 	// park state (Issue #819): parkMu guards parkDepth and parkH.
 	parkMu    sync.Mutex
 	parkDepth int
@@ -995,6 +1000,26 @@ func listenerOptionsP(v jswani.Value) (capture, once, passive, passiveSet bool) 
 	return v.ToBoolean(), false, false, false
 }
 
+// listenerCallback converts the callback argument of an
+// addEventListener call (the WebIDL EventListener callback
+// interface): null or undefined means "no listener" and reports
+// ok=false. A callable is returned as fn. Any other object is an
+// EventListener object: fn is nil, and its handleEvent property
+// is resolved at dispatch time (see callListener). Anything else
+// is a TypeError, as WebIDL requires.
+func (s *jswaniSession) listenerCallback(v jswani.Value) (fn jswani.Callable, ok bool) {
+	if v.IsZero() || jswani.IsUndefined(v) || jswani.IsNull(v) {
+		return nil, false
+	}
+	if fn, isFn := jswani.AssertFunction(v); isFn {
+		return fn, true
+	}
+	if _, isObj := v.AsObject(); isObj {
+		return nil, true
+	}
+	panic(s.vm.NewTypeError("addEventListener: callback is not callable"))
+}
+
 // defaultPassive resolves the effective passive flag of a new listener
 // on n: an explicit option wins; otherwise touchstart / touchmove /
 // wheel (and the legacy mousewheel) listeners on the root-level
@@ -1021,11 +1046,11 @@ func (s *jswaniSession) defaultPassive(n *dom.Node, typ string, passiveSet, pass
 func (s *jswaniSession) addEventMethods(o *jswani.Object, n *dom.Node) {
 	o.Set("addEventListener", func(call jswani.FunctionCall) jswani.Value {
 		typ := call.Argument(0).String()
-		fn, ok := jswani.AssertFunction(call.Argument(1))
+		capture, once, passive, passiveSet := listenerOptionsP(call.Argument(2))
+		fn, ok := s.listenerCallback(call.Argument(1))
 		if !ok {
 			return jswani.Undefined()
 		}
-		capture, once, passive, passiveSet := listenerOptionsP(call.Argument(2))
 		for _, l := range s.listeners[n] {
 			if l.typ == typ && l.capture == capture && l.val.StrictEquals(call.Argument(1)) {
 				return jswani.Undefined() // same listener twice is a no-op
@@ -1717,6 +1742,64 @@ func (s *jswaniSession) call(name string, fn jswani.Callable, this jswani.Value,
 		return true
 	}
 	s.log("error", fmt.Sprintf("%s: %s", name, formatJSError(err)))
+	return false
+}
+
+// callListener invokes one event listener, following WebIDL's
+// "call a user object's operation" for the EventListener callback
+// interface: a callable callback is called directly with
+// this = the current target; an object callback's handleEvent
+// property is gotten fresh at every dispatch and called with
+// this = the listener object itself. An exception — from the
+// callback, from a throwing handleEvent getter, or for a
+// non-callable handleEvent (a TypeError) — is reported as an
+// error event on the window (see reportException) instead of
+// propagating, as the DOM inner invoke step prescribes. It
+// returns true only when the job was interrupted and the caller
+// must stop dispatching.
+func (s *jswaniSession) callListener(name string, l *listener, thisVal, evVal jswani.Value) (interrupted bool) {
+	if l.fn != nil {
+		_, err := l.fn(thisVal, evVal)
+		return s.listenerError(name, err)
+	}
+	obj, _ := l.val.AsObject()
+	if obj == nil {
+		return false
+	}
+	var he jswani.Value
+	if ex := s.vm.Try(func() { he = obj.Get("handleEvent") }); ex != nil {
+		return s.listenerError(name, ex)
+	}
+	fn, ok := jswani.AssertFunction(he)
+	if !ok {
+		s.reportException(s.vm.NewTypeError("EventListener handleEvent is not callable").Val())
+		return false
+	}
+	_, err := fn(l.val, evVal)
+	return s.listenerError(name, err)
+}
+
+// listenerError routes an error from a listener invocation: an
+// interrupt is only logged and stops the job; a JS exception is
+// reported on the window. It returns the interrupted flag.
+func (s *jswaniSession) listenerError(name string, err error) (interrupted bool) {
+	if err == nil {
+		return false
+	}
+	if _, ok := err.(*jswani.InterruptedError); ok {
+		s.log("error", fmt.Sprintf("%s: %v", name, err))
+		return true
+	}
+	if ex, ok := err.(*jswani.Exception); ok {
+		var ie *jswani.InterruptedError
+		if errors.As(ex, &ie) {
+			s.log("error", fmt.Sprintf("%s: %v", name, ie))
+			return true
+		}
+		s.reportException(ex.Value())
+		return false
+	}
+	s.log("error", fmt.Sprintf("%s: %s", name, err.Error()))
 	return false
 }
 
