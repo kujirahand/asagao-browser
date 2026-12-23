@@ -608,6 +608,10 @@ func (s *jswaniSession) targetOf(t *dom.Node) jswani.Value {
 	if d, ok := s.standinDocs[t]; ok {
 		return d.Val()
 	}
+	// A frame window's listener-table key (Issue #881).
+	if v, ok := s.standinWins[t]; ok {
+		return v
+	}
 	switch t {
 	case s.winNode:
 		return s.vm.GlobalObject().Val()
@@ -795,6 +799,17 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 				// must not run (the DOM rule).
 				continue
 			}
+			// The DOM inner invoke step skips a listener while the
+			// target's document or the callback's home document is
+			// not fully active, judged as each listener comes up
+			// (Issue #881). A skipped listener neither counts as run
+			// nor loses its once registration.
+			if !s.targetActiveNow(st) {
+				continue
+			}
+			if l.home != nil && !l.home.docFullyActive() {
+				continue
+			}
 			*ran = true
 			if l.once {
 				s.removeListener(node, l)
@@ -827,7 +842,13 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 			switch typ {
 			case "click", "input", "change", "submit", "reset", "toggle", "load", "error":
 				prop := "on" + typ
-				if fn, ok := jswani.AssertFunction(cur.ToObject(vm).Get(prop)); ok {
+				hv := cur.ToObject(vm).Get(prop)
+				// A handler from a session whose document is not
+				// fully active does not run, nor does any handler while
+				// the target's document is not fully active: the same
+				// inner invoke checks as the listeners above (Issue #881).
+				home := s.valueHome(hv)
+				if fn, ok := jswani.AssertFunction(hv); ok && s.targetActiveNow(st) && (home == nil || home.docFullyActive()) {
 					*ran = true
 					result, err := fn(cur, ev.Val())
 					if err != nil {

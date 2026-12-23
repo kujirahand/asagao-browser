@@ -11,16 +11,49 @@ import (
 // adoptParentWindow points a frame sub-session's window.parent (and
 // window.top, the parent being the top window here) at a proxy for
 // the parent session's window, so a framed document can postMessage
-// to its parent (Issue #866). Only postMessage crosses the session
-// boundary: the payload is exported to plain Go values and
-// re-imported into the parent runtime, which is a structured clone
-// for the JSON-shaped data cross-window messages carry in
-// practice. Reading other properties of the parent window across
-// sessions is not supported.
+// to its parent (Issue #866). The proxy is the cross-session
+// bridge's (framebridge_jswani.go, Issue #881): other properties of
+// the parent window are read and written across sessions too. When
+// the parent has no frame state running this session, only the
+// postMessage proxy is installed.
 func (s *jswaniSession) adoptParentWindow(parent *jswaniSession, sourceWin jswani.Value) {
-	vm := s.vm
-	proxy := vm.NewObject()
-	_ = proxy.Set("postMessage", func(c jswani.FunctionCall) jswani.Value {
+	if s.bridge == nil {
+		var fr *frameState
+		parent.framesMu.Lock()
+		if f := parent.frames[s.frameEl]; f != nil && f.sub == s {
+			fr = f
+		}
+		parent.framesMu.Unlock()
+		if fr == nil {
+			s.adoptParentPostMessage(parent, sourceWin)
+			return
+		}
+		s.bridge = newFrameBridge(parent, s, fr)
+	}
+	proxy := s.bridge.ensureParentProxy(sourceWin)
+	g := s.vm.GlobalObject()
+	_ = g.Set("parent", proxy)
+	_ = g.Set("top", proxy)
+}
+
+// adoptParentPostMessage is the fallback of adoptParentWindow: the
+// parent proxy carries postMessage only (Issue #866). The payload is
+// exported to plain Go values and re-imported into the parent
+// runtime, which is a structured clone for the JSON-shaped data
+// cross-window messages carry in practice.
+func (s *jswaniSession) adoptParentPostMessage(parent *jswaniSession, sourceWin jswani.Value) {
+	proxy := s.vm.NewObject()
+	_ = proxy.Set("postMessage", s.parentPostMessage(parent, sourceWin))
+	g := s.vm.GlobalObject()
+	_ = g.Set("parent", proxy)
+	_ = g.Set("top", proxy)
+}
+
+// parentPostMessage returns the postMessage function of a frame
+// sub-session's parent proxy: it delivers the message to parent, with
+// sourceWin (the frame's contentWindow in parent) as its source.
+func (s *jswaniSession) parentPostMessage(parent *jswaniSession, sourceWin jswani.Value) jswani.Value {
+	return s.vm.ToValue(func(c jswani.FunctionCall) jswani.Value {
 		data := c.Argument(0).Export()
 		targetOrigin := ""
 		if v := c.Argument(1); !jswani.IsUndefined(v) && !jswani.IsNull(v) {
@@ -34,9 +67,6 @@ func (s *jswaniSession) adoptParentWindow(parent *jswaniSession, sourceWin jswan
 		parent.deliverFrameMessage(data, targetOrigin, s, sourceWin)
 		return jswani.Undefined()
 	})
-	g := vm.GlobalObject()
-	_ = g.Set("parent", proxy)
-	_ = g.Set("top", proxy)
 }
 
 // deliverFrameMessage queues a message event on this session for a

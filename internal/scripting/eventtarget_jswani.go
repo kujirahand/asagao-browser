@@ -17,6 +17,10 @@ var eventTargetStateSym = jswani.NewSymbol("asagao.eventTargetState")
 
 type eventTargetState struct {
 	listeners []*listener
+	// home is the session that created the target; its document
+	// being fully active is the target check of the DOM inner
+	// invoke step (Issue #881). nil means the dispatching session.
+	home *jswaniSession
 }
 
 func eventTargetStateOf(o *jswani.Object) *eventTargetState {
@@ -66,7 +70,7 @@ func (s *jswaniSession) domTargetOf(o *jswani.Object) *dom.Node {
 // newTargetState attaches a fresh, private listener table to o, making
 // o a standalone event target for the EventTarget.prototype methods.
 func (s *jswaniSession) newTargetState(o *jswani.Object) *eventTargetState {
-	st := &eventTargetState{}
+	st := &eventTargetState{home: s}
 	_ = o.DefineDataPropertySymbol(eventTargetStateSym, s.vm.ToValue(st),
 		jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_FALSE)
 	return st
@@ -92,6 +96,7 @@ func (s *jswaniSession) addTargetListener(ts *eventTargetState, call jswani.Func
 		capture: capture,
 		once:    once,
 		passive: s.defaultPassive(nil, typ, passiveSet, passive),
+		home:    s.valueHome(call.Argument(1)),
 	})
 }
 
@@ -157,6 +162,19 @@ func (s *jswaniSession) dispatchTargetEvent(ts *eventTargetState, thisObj *jswan
 			if l.capture != capturing || l.removed {
 				continue
 			}
+			// The DOM inner invoke step skips a listener while the
+			// target's document or the callback's home document is
+			// not fully active (Issue #881).
+			home := ts.home
+			if home == nil {
+				home = s
+			}
+			if !home.docFullyActive() {
+				continue
+			}
+			if l.home != nil && !l.home.docFullyActive() {
+				continue
+			}
 			ran = true
 			if l.once {
 				removeTargetListener(ts, l)
@@ -178,6 +196,7 @@ func (s *jswaniSession) dispatchTargetEvent(ts *eventTargetState, thisObj *jswan
 // objects that are event targets without inheriting from
 // EventTarget.prototype (OffscreenCanvas, Performance, ...).
 func (s *jswaniSession) installTargetMethods(o *jswani.Object, ts *eventTargetState) {
+	ts.home = s
 	_ = o.Set("addEventListener", func(c jswani.FunctionCall) jswani.Value {
 		s.addTargetListener(ts, c)
 		return jswani.Undefined()
@@ -201,6 +220,19 @@ func (s *jswaniSession) fireTargetListeners(ts *eventTargetState, name, typ stri
 	ls := append([]*listener(nil), ts.listeners...)
 	for _, l := range ls {
 		if l.typ != typ || l.removed {
+			continue
+		}
+		// Skip the listener while the target's or the callback's
+		// document is not fully active, before any handleEvent
+		// lookup (Issue #881).
+		home := ts.home
+		if home == nil {
+			home = s
+		}
+		if !home.docFullyActive() {
+			continue
+		}
+		if l.home != nil && !l.home.docFullyActive() {
 			continue
 		}
 		if l.once {
@@ -263,7 +295,7 @@ func (s *jswaniSession) installEventTarget() {
 					}
 				}
 				s.listeners[n] = append(s.listeners[n], &listener{typ: typ, val: call.Argument(1), fn: fn, capture: capture, once: once,
-					passive: s.defaultPassive(n, typ, passiveSet, passive)})
+					passive: s.defaultPassive(n, typ, passiveSet, passive), home: s.valueHome(call.Argument(1))})
 				return jswani.Undefined()
 			}
 			panic(vm.NewTypeError("Illegal invocation"))

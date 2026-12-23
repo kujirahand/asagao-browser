@@ -49,6 +49,9 @@ type frameState struct {
 	// on one tree.
 	sub     *jswaniSession
 	subRoot *dom.Node
+	// winStandin is the listener-table key standing for win
+	// (winStandinFor, Issue #881).
+	winStandin *dom.Node
 }
 
 const emptyFrameDocument = "<!DOCTYPE html><html><head></head><body></body></html>"
@@ -74,7 +77,30 @@ func (s *jswaniSession) readFrameSrc(el *dom.Node) (string, bool) {
 	// Like giobackend's localScript: src is a URL reference, so use only
 	// its path (no query or fragment) as the file path.
 	u, err := url.Parse(src)
-	if err != nil || u.Scheme != "" || u.Host != "" {
+	if err != nil {
+		return "", false
+	}
+	if u.Scheme == "file" {
+		// A file: URL is read only when its path lies under the base
+		// directory; ReadUnder keeps the confinement (Issue #881).
+		if u.Host != "" && u.Host != "localhost" {
+			return "", false
+		}
+		p := filepath.FromSlash(u.Path)
+		if p == "" || filex.IsNetworkPath(p) {
+			return "", false
+		}
+		rel, err := filepath.Rel(s.baseDir, p)
+		if err != nil || strings.HasPrefix(rel, "..") {
+			return "", false
+		}
+		data, err := filex.ReadUnder(s.baseDir, p, maxFrameFileSize, false)
+		if err != nil {
+			return "", false
+		}
+		return string(data), true
+	}
+	if u.Scheme != "" || u.Host != "" {
 		return "", false
 	}
 	p := u.Path
@@ -224,6 +250,27 @@ func (s *jswaniSession) frameFor(el *dom.Node) *frameState {
 	// object; the own properties set below still take precedence.
 	win.SetPrototype(global)
 	fr := &frameState{el: el, root: root, doc: docObj, win: win, docParsed: parsed, fromFile: fromFile}
+	// The frame's window is an event target of its own: its
+	// listeners live under a stand-in key rather than the top-level
+	// window's, so the fully active checks can tell them apart
+	// (Issue #881). Only dispatchEvent of addDispatchMethods applies
+	// to a window (no click / focus / blur).
+	standin := s.winStandinFor(fr)
+	s.addEventMethods(win, standin)
+	win.Set("dispatchEvent", func(call jswani.FunctionCall) jswani.Value {
+		evObj, ok := call.Argument(0).AsObject()
+		if !ok || evObj == nil {
+			panic(vm.NewTypeError("dispatchEvent: argument is not an Event"))
+		}
+		st := eventStateOf(evObj)
+		if st == nil {
+			panic(vm.NewTypeError("dispatchEvent: argument is not an Event"))
+		}
+		s.checkEventDispatchable(st)
+		ran, prevented := false, false
+		s.dispatchEventInternal(evObj, st, standin, &ran, &prevented)
+		return vm.ToValue(!st.prevented)
+	})
 
 	// The frame document's defaultView is its window, as the main
 	// document's is the global object (Issue #876).
@@ -310,6 +357,9 @@ func (s *jswaniSession) frameFor(el *dom.Node) *frameState {
 	s.frames[el] = fr
 	s.frameRoots[root] = fr
 	s.framesMu.Unlock()
+	// docActive judges the frame's Document object by its frame
+	// (Issue #881).
+	s.frameDocs[docObj] = fr
 	return fr
 }
 
@@ -460,13 +510,29 @@ func (s *jswaniSession) runFrame(ctx context.Context, el *dom.Node) bool {
 	for root.Parent != nil {
 		root = root.Parent
 	}
+	return s.startFrameSub(ctx, el, fr, parsed, root, fr.href)
+}
+
+// startFrameSub starts the sub-session of frame el over the parsed
+// document parsed (tree root root) and runs its initial scripts, then
+// publishes the result into el's srcdoc. href is the frame document's
+// URL; an about: URL runs against the page's URL. It is shared by
+// runFrame and runSrcdocFrame (Issue #881).
+func (s *jswaniSession) startFrameSub(ctx context.Context, el *dom.Node, fr *frameState, parsed *dom.Document, root *dom.Node, href string) bool {
 	fr.ran = true
 	fr.subRoot = root
-	u, err := url.Parse(fr.href)
+	u, err := url.Parse(href)
 	if err != nil || u.Scheme == "about" {
 		u = s.pageURL
 	}
 	sub := startSession(parsed, u, s.store, s.log, s.clk, s.timeLimit, s.memLimit)
+	// The frame's tree is owned by the sub-session; wrappers this
+	// session makes for its nodes are foreign (Issue #881).
+	s.foreignRoots[fr.subRoot] = sub
+	// The sub-session's lineage, for its fully active checks
+	// (Issue #881).
+	sub.frameParent = s
+	sub.frameEl = el
 	fr.sub = sub
 	s.cbMu.Lock()
 	onJobDone := s.onJobDone
@@ -490,11 +556,30 @@ func (s *jswaniSession) runFrame(ctx context.Context, el *dom.Node) bool {
 		sub.interrupt()
 	}
 	// The framed document can postMessage to this window through
-	// its window.parent proxy (Issue #866).
+	// its window.parent proxy (Issue #866), and read and write the
+	// parent window across the bridge (Issue #881).
 	sub.adoptParentWindow(s, fr.win.Val())
+	// This loop waits on the sub-session's initial run, which tells
+	// the bridge this VM is free meanwhile (Issue #881).
+	s.syncWait.Add(1)
 	sub.runContext(ctx, Collect(parsed, sub.frameScriptResolver()))
+	s.syncWait.Add(-1)
 	s.publishFrame(el, fr)
 	return true
+}
+
+// runSrcdocFrame runs the document of srcdoc frame el in its own
+// sub-session, over the tree frameFor parsed from the current srcdoc
+// (Issue #881). It reports false when the frame already ran.
+func (s *jswaniSession) runSrcdocFrame(ctx context.Context, el *dom.Node, srcdoc string) bool {
+	if ctx.Err() != nil || s.closing.Load() || s.frameDepth >= maxFrameNesting {
+		return false
+	}
+	fr := s.frameFor(el)
+	if fr.ran {
+		return false
+	}
+	return s.startFrameSub(ctx, el, fr, fr.docParsed, fr.root, "about:srcdoc")
 }
 
 // Dynamic frame navigation (Issue #866): an iframe a script inserts
@@ -508,7 +593,8 @@ func (s *jswaniSession) runFrame(ctx context.Context, el *dom.Node) bool {
 // data-asagao-src, and anything else keeps its empty document.
 
 // noteFrameNav inspects one mutation event for navigation triggers:
-// iframes in an inserted subtree, and src changes on an iframe. It
+// iframes in an inserted subtree, and src or srcdoc changes on an
+// iframe (srcdoc navigations, Issue #881). It
 // is called from recordMutation, the funnel every DOM mutation in
 // this session passes through.
 func (s *jswaniSession) noteFrameNav(ev *mutationEvent) {
@@ -518,7 +604,14 @@ func (s *jswaniSession) noteFrameNav(ev *mutationEvent) {
 			var walk func(n *dom.Node)
 			walk = func(n *dom.Node) {
 				if n.Tag == "iframe" {
-					s.maybeNavigateFrame(n)
+					// srcdoc takes precedence over src (Issue
+					// #881). A srcdoc publishFrame wrote for a
+					// src frame is a snapshot, not a srcdoc.
+					if _, ok := n.Attr["srcdoc"]; ok && !s.publishedSrcdoc(n) {
+						s.queueSrcdocNav(n)
+					} else {
+						s.maybeNavigateFrame(n)
+					}
 				}
 				for _, c := range n.Children {
 					walk(c)
@@ -527,9 +620,82 @@ func (s *jswaniSession) noteFrameNav(ev *mutationEvent) {
 			walk(added)
 		}
 	case "attributes":
-		if ev.AttrNS == "" && ev.AttrName == "src" && ev.Target.Tag == "iframe" {
-			s.maybeNavigateFrame(ev.Target)
+		if ev.AttrNS == "" && ev.Target.Tag == "iframe" {
+			switch ev.AttrName {
+			case "src":
+				if _, ok := ev.Target.Attr["srcdoc"]; ok && !s.publishedSrcdoc(ev.Target) {
+					// srcdoc takes precedence over src (Issue #881).
+					return
+				}
+				s.maybeNavigateFrame(ev.Target)
+			case "srcdoc":
+				s.queueSrcdocNav(ev.Target)
+			}
 		}
+	}
+}
+
+// publishedSrcdoc reports whether el's srcdoc attribute is the
+// snapshot publishFrame wrote for a frame that ran from its src,
+// rather than a srcdoc of its own (Issue #881).
+func (s *jswaniSession) publishedSrcdoc(el *dom.Node) bool {
+	s.framesMu.Lock()
+	fr := s.frames[el]
+	s.framesMu.Unlock()
+	return fr != nil && fr.ran && fr.href != "about:srcdoc"
+}
+
+// frameNavConnected reports whether el belongs to a tree this session
+// manages: the main document or one of its frame documents. A frame
+// nested inside a frame's contentDocument has its tree root in
+// frameRoots, not s.b.root, and must still navigate (Issue #881).
+func (s *jswaniSession) frameNavConnected(el *dom.Node) bool {
+	root := dom.RootOf(el)
+	if root == s.b.root {
+		return true
+	}
+	s.framesMu.Lock()
+	defer s.framesMu.Unlock()
+	return s.frameRoots[root] != nil
+}
+
+// queueSrcdocNav queues a srcdoc navigation of el when el is
+// connected to this session's document (Issue #881). As with src,
+// the navigation is a separate task.
+func (s *jswaniSession) queueSrcdocNav(el *dom.Node) {
+	if !s.frameNavConnected(el) {
+		return
+	}
+	s.enqueueTaskNamed("framenav", func() { s.maybeNavigateSrcdoc(el) })
+}
+
+// maybeNavigateSrcdoc runs one queued srcdoc navigation: the frame's
+// document is rebuilt from its current srcdoc, its scripts run in its
+// own sub-session (runSrcdocFrame) and the load event fires at the
+// element, as navigateFrame does for src (Issue #881). A frame
+// already showing that srcdoc, or whose element has left the
+// document, does nothing.
+func (s *jswaniSession) maybeNavigateSrcdoc(el *dom.Node) {
+	srcdoc, ok := el.Attr["srcdoc"]
+	if !ok || !s.frameNavConnected(el) {
+		return
+	}
+	s.framesMu.Lock()
+	cur := s.frames[el]
+	s.framesMu.Unlock()
+	if s.frameNavDoc[el] == srcdoc && cur != nil && cur.ran {
+		return
+	}
+	s.frameNavDoc[el] = srcdoc
+	s.framesMu.Lock()
+	if old := s.frames[el]; old != nil {
+		delete(s.frameRoots, old.root)
+		delete(s.frames, el)
+	}
+	s.framesMu.Unlock()
+	if s.runSrcdocFrame(s.ctx, el, srcdoc) {
+		var ran, prevented bool
+		s.fireOpts("load", el, &ran, &prevented, false)
 	}
 }
 
@@ -546,7 +712,7 @@ func (s *jswaniSession) maybeNavigateFrame(el *dom.Node) {
 	if src == "" || s.frameNav[el] == src {
 		return
 	}
-	if !connectedTo(el, s.b.root) {
+	if !s.frameNavConnected(el) {
 		return
 	}
 	if _, ok := s.readFrameSrc(el); !ok {
@@ -562,7 +728,7 @@ func (s *jswaniSession) maybeNavigateFrame(el *dom.Node) {
 // event fires at the element. A navigation superseded by a newer
 // src, or whose element has left the document, does nothing.
 func (s *jswaniSession) navigateFrame(el *dom.Node, src string) {
-	if strings.TrimSpace(el.Attr["src"]) != src || !connectedTo(el, s.b.root) {
+	if strings.TrimSpace(el.Attr["src"]) != src || !s.frameNavConnected(el) {
 		return
 	}
 	if _, ok := s.readFrameSrc(el); !ok {
