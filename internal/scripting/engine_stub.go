@@ -82,5 +82,6 @@ func (stubSession) dirtyJobs() int64                                { return 0 }
 func (stubSession) mutatingJobs() int64                             { return 0 }
 func (stubSession) busy() bool                                      { return false }
 func (stubSession) interrupt()                                      {}
+func (stubSession) jobLimitEvents() []JobLimitEvent                 { return nil }
 
 func (stubSession) setClipboard(func(ClipboardRequest) bool) {}

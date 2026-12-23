@@ -5,6 +5,7 @@ package wpttest
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
 	"path"
@@ -86,6 +87,23 @@ var skippedFiles = map[string]map[string]string{
 		// The collected set is therefore non-deterministic in this
 		// harness (this was the one file that flaked after PR #865).
 		"name-validation.html": "session-resource-limit-race",
+		// Each of these tampers with a static NodeList's length
+		// getter so that every length read re-runs an expensive
+		// check, and its single subtest loops over the list in one
+		// job: measured at ~222ms per pass x 50 passes, the job
+		// needs ~11s against the session's 5s job limit, even
+		// unloaded. The only result ever collected is therefore
+		// the limit's own interrupt (or the distorted values the
+		// interrupted loop leaves behind), never a DOM verdict —
+		// the baseline used to record exactly that artifact as a
+		// failure (Issue #888). Like name-validation above, the
+		// files sit in their own category instead.
+		"NodeList-static-length-getter-tampered-1.html":         "session-resource-limit-always",
+		"NodeList-static-length-getter-tampered-2.html":         "session-resource-limit-always",
+		"NodeList-static-length-getter-tampered-3.html":         "session-resource-limit-always",
+		"NodeList-static-length-getter-tampered-indexOf-1.html": "session-resource-limit-always",
+		"NodeList-static-length-getter-tampered-indexOf-2.html": "session-resource-limit-always",
+		"NodeList-static-length-getter-tampered-indexOf-3.html": "session-resource-limit-always",
 	},
 	"dom/events": {
 		// Requires testdriver (trusted input synthesis), which the
@@ -158,6 +176,35 @@ type fileReport struct {
 	// hence no results to collect) that is the pass criterion:
 	// the file ran and the session did not die.
 	Alive bool `json:"-"`
+	// LimitEvents records the job-limit firings the session
+	// reported while this file ran (Issue #888). A file with any
+	// firing is excluded from the baseline comparison: a subtest
+	// that was running when the wall-clock job limit fired records
+	// the interrupt as its failure, so the collected set is the
+	// limit's artifact, not the DOM implementation's verdict.
+	LimitEvents []scripting.JobLimitEvent `json:"-"`
+}
+
+// excludedByLimit reports whether rep must be kept out of the
+// baseline comparison because a job resource limit fired while the
+// file ran (Issue #888).
+func excludedByLimit(rep fileReport) bool {
+	return len(rep.LimitEvents) > 0
+}
+
+// describeLimitEvents renders recorded limit firings in one line
+// for the resource-limit log entry, so a firing stays identifiable
+// (kind, stage, job) from the log alone.
+func describeLimitEvents(evs []scripting.JobLimitEvent) string {
+	parts := make([]string, 0, len(evs))
+	for _, e := range evs {
+		if e.Kind == "time" {
+			parts = append(parts, fmt.Sprintf("time stage %d in job %q", e.Stage, e.Job))
+		} else {
+			parts = append(parts, fmt.Sprintf("%s in job %q", e.Kind, e.Job))
+		}
+	}
+	return strings.Join(parts, "; ")
 }
 
 // settleTracker decides when result collection for one test file is
@@ -369,6 +416,12 @@ func runFile(t *testing.T, areaDir, name string) fileReport {
 		logs = append(logs, level+": "+text)
 	})
 	defer s.Close()
+	// attachLimits stamps a report with the session's job-limit
+	// firings (Issue #888); every return path goes through it.
+	attachLimits := func(rep fileReport) fileReport {
+		rep.LimitEvents = s.JobLimitEvents()
+		return rep
+	}
 	// The session reads frame documents back from the vendored
 	// tree, as it reads a fetched frame's document from the
 	// loader's directory. The base directory is set unconditionally
@@ -411,15 +464,15 @@ func runFile(t *testing.T, areaDir, name string) fileReport {
 	out, has, err := s.Eval(`JSON.stringify(globalThis.__wpt || {results:[],done:false,harnessStatus:-1,harnessMessage:"no __wpt"})`, "wpt-collect")
 	if err != nil {
 		t.Logf("%s: collect eval: %v (logs: %s)", name, err, strings.Join(logs, " | "))
-		return fileReport{HarnessStatus: -1, HarnessMessage: "collect-eval-error", Capped: capped, Waited: waited}
+		return attachLimits(fileReport{HarnessStatus: -1, HarnessMessage: "collect-eval-error", Capped: capped, Waited: waited})
 	}
 	if !has {
-		return fileReport{HarnessStatus: -1, HarnessMessage: "collect-no-value", Capped: capped, Waited: waited}
+		return attachLimits(fileReport{HarnessStatus: -1, HarnessMessage: "collect-no-value", Capped: capped, Waited: waited})
 	}
 	var rep fileReport
 	if err := json.Unmarshal([]byte(out), &rep); err != nil {
 		t.Logf("%s: unmarshal report: %v (raw %q)", name, err, out)
-		return fileReport{HarnessStatus: -1, HarnessMessage: "collect-bad-json", Capped: capped, Waited: waited}
+		return attachLimits(fileReport{HarnessStatus: -1, HarnessMessage: "collect-bad-json", Capped: capped, Waited: waited})
 	}
 	rep.Capped = capped
 	rep.Waited = waited
@@ -427,7 +480,7 @@ func runFile(t *testing.T, areaDir, name string) fileReport {
 	if len(logs) > 0 {
 		t.Logf("%s: session logs: %s", name, strings.Join(logs, " | "))
 	}
-	return rep
+	return attachLimits(rep)
 }
 
 // isCrashTest reports whether name is a WPT crashtest, by the same
@@ -475,7 +528,7 @@ func runArea(t *testing.T, kind, areaDir, baseline string) {
 	}
 
 	fails := map[string]string{}
-	total, skipped := 0, 0
+	total, skipped, resLimited := 0, 0, 0
 	for _, name := range files {
 		if reason, ok := skippedFiles[areaDir][name]; ok {
 			skipped++
@@ -488,6 +541,19 @@ func runArea(t *testing.T, kind, areaDir, baseline string) {
 		// wait) from the log alone.
 		t.Logf("%s: collected %d result(s), done=%v capped=%v waited=%s",
 			name, len(rep.Results), rep.Done, rep.Capped, rep.Waited.Round(time.Millisecond))
+		if excludedByLimit(rep) {
+			// A job limit fired while this file ran (Issue #888):
+			// whichever subtest was executing at that moment has
+			// the interrupt recorded as its result, so the
+			// collected set is the limit's artifact, not a verdict
+			// on the implementation. The file is kept out of the
+			// baseline comparison and recorded as resource-limit
+			// instead of failing (or passing); a file that fires
+			// only under load is compared again on a quiet rerun.
+			resLimited++
+			t.Logf("resource-limit %s: %s; excluded from baseline comparison", name, describeLimitEvents(rep.LimitEvents))
+			continue
+		}
 		if isCrashTest(name) {
 			// A crashtest carries no testharness results: in WPT
 			// it is a single test that passes when the file loads
@@ -516,7 +582,7 @@ func runArea(t *testing.T, kind, areaDir, baseline string) {
 			}
 		}
 	}
-	finish(t, kind, baseline, total, skipped, fails)
+	finish(t, kind, baseline, total, skipped, resLimited, fails)
 }
 
 func TestWPTTraversal(t *testing.T) {

@@ -33,4 +33,18 @@
 // `wpt:<file>#<subtest-index> <class>` per line. A run passes only
 // when the actual failure set equals the area's baseline.
 // Regenerate with UPDATE_BASELINE=1.
+//
+// One exclusion: if a job resource limit (the session's per-job
+// wall-clock or memory watchdog) fired while a file ran, the file
+// is kept out of the comparison and logged as resource-limit
+// (Issue #888). The stage-1 interrupt is catchable, so it lands
+// inside whichever subtest was running and is recorded as that
+// subtest's ordinary failure; under CPU load that made files with
+// long single-job test loops fail at a different subtest index on
+// every run. The session reports firings structurally
+// (Session.JobLimitEvents), and a file that fires only under load
+// is compared again on a quiet rerun. Files whose own loops always
+// exceed the job limit (the NodeList tampered files, like
+// name-validation) are not run at all: they sit in skippedFiles
+// with a session-resource-limit reason.
 package wpttest

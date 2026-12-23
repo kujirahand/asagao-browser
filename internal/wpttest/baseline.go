@@ -37,8 +37,11 @@ func readBaseline(baselineFile string) ([]string, error) {
 // finish logs the summary for one area (kind is the area label,
 // e.g. "wpt-traversal") and checks the actual failures
 // (key "wpt:<file>#<index>" -> class) against the area's baseline
-// file. With UPDATE_BASELINE=1 it instead rewrites that file.
-func finish(t *testing.T, kind, baselineFile string, total, skipped int, fails map[string]string) {
+// file. resLimited counts the files excluded from the comparison
+// because a job limit fired while they ran (Issue #888); like
+// skipped files they are outside the run the pass-rate describes.
+// With UPDATE_BASELINE=1 it instead rewrites that file.
+func finish(t *testing.T, kind, baselineFile string, total, skipped, resLimited int, fails map[string]string) {
 	t.Helper()
 	actual := make([]string, 0, len(fails))
 	for k, c := range fails {
@@ -46,14 +49,14 @@ func finish(t *testing.T, kind, baselineFile string, total, skipped int, fails m
 	}
 	sort.Strings(actual)
 
-	run := total - skipped
+	run := total - skipped - resLimited
 	pass := run - len(fails)
 	rate := 0.0
 	if run > 0 {
 		rate = 100 * float64(pass) / float64(run)
 	}
-	t.Logf("%s: total=%d skipped=%d pass=%d known-fail=%d pass-rate=%.1f%%",
-		kind, total, skipped, pass, len(fails), rate)
+	t.Logf("%s: total=%d skipped=%d resource-limit=%d pass=%d known-fail=%d pass-rate=%.1f%%",
+		kind, total, skipped, resLimited, pass, len(fails), rate)
 
 	old, err := readBaseline(baselineFile)
 	if err != nil {

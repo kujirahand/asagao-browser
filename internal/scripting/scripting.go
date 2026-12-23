@@ -106,6 +106,7 @@ type sessionImpl interface {
 	mutatingJobs() int64
 	busy() bool
 	interrupt()
+	jobLimitEvents() []JobLimitEvent
 }
 
 // ClipboardTextLimit bounds clipboard text transferred to or from page scripts.
@@ -248,6 +249,28 @@ type BookmarksProvider interface {
 func NewSessionWithBookmarks(doc *dom.Document, pageURL *url.URL, store *webstorage.Store, log func(level, text string), bm BookmarksProvider) *Session {
 	return &Session{impl: newSessionBookmarks(doc, pageURL, store, log, bm)}
 }
+
+// JobLimitEvent records one firing of a job's resource limits: the
+// session's watchdog interrupted (or tried to interrupt) a job for
+// running past its wall-clock budget or growing the heap past its
+// memory budget. Kind is "time" or "memory"; Stage is the time
+// watchdog stage reached (1 = catchable interrupt delivered, 2 =
+// grace expired, 3 = cleanup abandoned; 0 for memory, which is never
+// staged); Job is the name of the job that was running (a script
+// name, a timer or task kind, "other" for unnamed jobs, "" when the
+// job kind has no name). The firings are also written to the session
+// log as text; this is their structured form, for hosts that judge
+// a job's output — a result produced while a limit fired is the
+// limit's artifact, not the script's verdict (Issue #888).
+type JobLimitEvent struct {
+	Kind  string
+	Stage int
+	Job   string
+}
+
+// JobLimitEvents returns the job-limit firings recorded by this
+// session (and its frame sub-sessions) so far, in firing order.
+func (s *Session) JobLimitEvents() []JobLimitEvent { return s.impl.jobLimitEvents() }
 
 // Run executes scripts in order as one job and waits for it to finish. An
 // exception is reported to log and the next script runs; an interrupt
