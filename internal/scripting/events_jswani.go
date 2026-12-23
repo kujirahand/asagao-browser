@@ -78,6 +78,22 @@ type eventState struct {
 	target  jswani.Value
 	current jswani.Value
 	phase   int
+	// targetNode, currentNode and pathNodes are the node side of a
+	// dispatch in progress (nil otherwise): the dispatch target, the
+	// node whose listeners run, and the propagation path. They back
+	// the shadow retargeting of target / relatedTarget and
+	// composedPath() (Issue #881).
+	targetNode  *dom.Node
+	currentNode *dom.Node
+	pathNodes   []*dom.Node
+	// relatedNode is the node behind relatedTarget when it is one,
+	// and relatedVal the original relatedTarget value, restored when
+	// the dispatch ends (only meaningful while relatedNode is set).
+	relatedNode *dom.Node
+	relatedVal  jswani.Value
+	// pathOverride is composedPath() of a dispatch at a standalone
+	// EventTarget, which has no node path; nil when unused.
+	pathOverride []jswani.Value
 }
 
 // eventProtos holds the prototypes of the event interfaces, chained
@@ -163,6 +179,33 @@ func (s *jswaniSession) newEvent(base *jswani.Object, typ string, bubbles, cance
 	})
 	_ = ev.Set("stopPropagation", func() { st.stop = true })
 	_ = ev.Set("stopImmediatePropagation", func() { st.stop = true; st.stopImm = true })
+	// composedPath() lists the propagation path as seen from the
+	// current node: each entry is retargeted against it, so nodes of
+	// a shadow tree the listener is outside of collapse into their
+	// host (Issue #881). Outside a dispatch the path is empty.
+	_ = ev.Set("composedPath", func() jswani.Value {
+		if st.pathOverride != nil {
+			vals := make([]interface{}, len(st.pathOverride))
+			for i, v := range st.pathOverride {
+				vals[i] = v
+			}
+			return vm.NewArray(vals...).Val()
+		}
+		if !st.dispatching || len(st.pathNodes) == 0 {
+			return vm.NewArray().Val()
+		}
+		var vals []interface{}
+		var prev jswani.Value
+		for _, n := range st.pathNodes {
+			v := s.targetOf(s.retarget(n, st.currentNode))
+			if !prev.IsZero() && prev.StrictEquals(v) {
+				continue
+			}
+			vals = append(vals, v)
+			prev = v
+		}
+		return vm.NewArray(vals...).Val()
+	})
 	for k, v := range props {
 		_ = ev.Set(k, v)
 	}
@@ -639,6 +682,19 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 	vm := s.vm
 	typ := st.typ
 	st.target = s.targetOf(target)
+	st.targetNode = target
+	st.pathNodes = path
+	// relatedTarget is retargeted per listener node like target
+	// (Issue #881), so the node behind it is resolved once here and
+	// its original value kept for restoring after the dispatch.
+	if st.relatedNode == nil {
+		if rv := ev.Get("relatedTarget"); !rv.IsZero() && !jswani.IsUndefined(rv) && !jswani.IsNull(rv) {
+			if rn := s.b.nodeOf(rv); rn != nil {
+				st.relatedNode = rn
+				st.relatedVal = rv
+			}
+		}
+	}
 	// The stop flags are honored as the dispatch finds them (a
 	// script may call stopPropagation before dispatching) and are
 	// cleared when the dispatch ends, so the same event object can
@@ -650,6 +706,18 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 		st.stop, st.stopImm = false, false
 		st.current = jswani.Null()
 		st.phase = 0
+		st.targetNode = nil
+		st.currentNode = nil
+		st.pathNodes = nil
+		// The target attribute goes back to the value as seen
+		// from outside the dispatch (the unretargeted target);
+		// the per-node retargeting applies only while listeners
+		// run (Issue #881).
+		st.target = s.targetOf(target)
+		if st.relatedNode != nil {
+			_ = ev.Set("relatedTarget", st.relatedVal)
+			st.relatedNode = nil
+		}
 		*prevented = *prevented || st.prevented
 		if *ran {
 			// A listener ran: it may have changed the document,
@@ -695,6 +763,14 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 		}
 		cur := s.targetOf(node)
 		st.current = cur
+		st.currentNode = node
+		// target and relatedTarget are what this node's tree can see:
+		// a node inside a shadow tree the listener is outside of shows
+		// as its host (the DOM shadow-adjusted target, Issue #881).
+		st.target = s.targetOf(s.retarget(st.targetNode, node))
+		if st.relatedNode != nil {
+			_ = ev.Set("relatedTarget", s.targetOf(s.retarget(st.relatedNode, node)))
+		}
 		st.phase = phase
 		for _, l := range ls {
 			if l.removed {
@@ -797,6 +873,57 @@ func (s *jswaniSession) inShadowTree(n *dom.Node) bool {
 		}
 	}
 	return false
+}
+
+// treeRootOf returns the root of the tree n belongs to: the
+// topmost ancestor over Parent links. A shadow root is the
+// topmost node of its own tree.
+func treeRootOf(n *dom.Node) *dom.Node {
+	if n == nil {
+		return nil
+	}
+	for n.Parent != nil {
+		n = n.Parent
+	}
+	return n
+}
+
+// scopeRootOf returns the tree root that listeners at scope
+// observe: a real node's own tree root; for the window /
+// document pseudo nodes, the main document's tree root; for a
+// detached document's standin, the standin itself (it stands
+// for a tree whose nodes climb out of shadow trees only up to
+// their own document root, which the ShadowHost check in
+// retarget already stops at).
+func (s *jswaniSession) scopeRootOf(scope *dom.Node) *dom.Node {
+	if scope == s.winNode || scope == s.docNode {
+		if s.b.root == nil {
+			return nil
+		}
+		return treeRootOf(s.b.root)
+	}
+	if s.standinDocs[scope] != nil {
+		return scope
+	}
+	return treeRootOf(scope)
+}
+
+// retarget adjusts node as seen from scope (the DOM
+// shadow-adjusted target): while node's tree root is a shadow
+// root of a tree scope is not in, node becomes that shadow
+// root's host (Issue #881).
+func (s *jswaniSession) retarget(node, scope *dom.Node) *dom.Node {
+	if node == nil || scope == nil {
+		return node
+	}
+	scopeRoot := s.scopeRootOf(scope)
+	for {
+		r := treeRootOf(node)
+		if r == nil || r == scopeRoot || r.ShadowHost == nil {
+			return node
+		}
+		node = r.ShadowHost
+	}
 }
 
 // removeListener drops one listener from node's table (once
@@ -1181,7 +1308,9 @@ func (s *jswaniSession) doFocus(n *dom.Node, _ any, _ bool) (ranAny bool) {
 	if n == nil || s.focused == n || !IsFocusable(n) {
 		return false
 	}
-	if s.b.root != nil && !connectedTo(n, s.b.root) {
+	// An element inside a shadow tree attached to the document is
+	// connected too, and can take focus (Issue #881).
+	if s.b.root != nil && !shadowConnectedTo(n, s.b.root) {
 		return false
 	}
 	old := s.focused
@@ -1228,6 +1357,9 @@ func (s *jswaniSession) fireFocusPair(single, bubbling string, target, related *
 		}
 		ev, st := s.newEvent(nil, spec.typ, spec.bubbles, false, proto, props)
 		st.trusted = true
+		// The focus-family events are composed, so focus changes
+		// inside a shadow tree reach the host's listeners (Issue #881).
+		st.composed = true
 		ran := false
 		s.dispatchEventInternal(ev, st, target, &ran, new(bool))
 		ranAny = ranAny || ran
