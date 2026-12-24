@@ -402,6 +402,9 @@ type docBinding struct {
 	// DOMParser or a clone): an iframe inside one reports a null
 	// contentWindow / contentDocument (Issue #866).
 	noBrowse map[*jswani.Object]bool
+	// docOpen records the documents document.open has opened and
+	// close has not closed yet (Issue #907).
+	docOpen map[*jswani.Object]bool
 	// createdDoc records, for a script-created node, the document
 	// object whose factory made it, so ownerDocument and the
 	// tagName casing of not-yet-attached nodes follow their own
@@ -527,6 +530,10 @@ type docBinding struct {
 	// cssom_jswani.go).
 	nodeSheets map[*dom.Node]*jswani.Object
 	refSheets  map[int]*jswani.Object
+	// docRefSheets is refSheets for detached documents (DOMParser,
+	// createHTMLDocument, ...): per document, the CSSStyleSheet
+	// objects of its own doc.Sheets entries (Issue #907).
+	docRefSheets map[*dom.Document]map[int]*jswani.Object
 	// cssSheetProto is the CSSStyleSheet.prototype object, set by
 	// installCSSStyleSheet; every sheet object gets it as prototype
 	// so instanceof works for parsed and constructed sheets alike
@@ -584,6 +591,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		docKids: map[*dom.Node]*docChildList{}, docOwner: map[*dom.Node]*jswani.Object{},
 		docRoots: map[*jswani.Object]*dom.Node{}, docXML: map[*jswani.Object]bool{},
 		noBrowse:      map[*jswani.Object]bool{},
+		docOpen:       map[*jswani.Object]bool{},
 		ifaces:        ifaces,
 		docLists:      map[*jswani.Object]*docChildList{},
 		docMutate:     map[*jswani.Object]*docMutators{},
@@ -1420,6 +1428,9 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		b.childListMutating(parent, added, removed, prevSib, ref)
 		return oldChild
 	}
+	// inserter backs the HTML insertion methods (setHTML, beforeHTML,
+	// ... — Issue #907) installed on each wrapper below.
+	inserter := &htmlInserter{vm: vm, b: b, insert: insertChild}
 	wrap = func(n *dom.Node) jswani.Value {
 		if n == nil {
 			return jswani.Null()
@@ -1437,7 +1448,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		o.SetPrototype(proto)
 		wrapped[n] = o
 		nodes[o] = n
-		if n.Tag == "template" {
+		if isHTMLTemplate(n) {
 			b.ensureContent(n)
 		}
 		// tagName is the qualified name, upper-cased (ASCII only) just
@@ -1730,18 +1741,26 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			o.DefineAccessorProperty("innerHTML", vm.ToValue(func() string {
 				// A <template>'s innerHTML is its contents fragment's
 				// (Issue #542).
-				if n.Tag == "template" {
+				if isHTMLTemplate(n) {
 					return innerHTMLOf(b.ensureContent(n))
 				}
 				return innerHTMLOf(n)
-			}), vm.ToValue(func(v string) {
-				if n.Tag == "template" {
+			}), vm.ToValue(func(val jswani.Value) {
+				// innerHTML is [LegacyNullToEmptyString] in the DOM
+				// Parsing spec: null becomes "", while undefined
+				// still stringifies to "undefined" (Issue #907,
+				// WPT innerhtml-07).
+				v := val.String()
+				if jswani.IsNull(val) {
+					v = ""
+				}
+				if isHTMLTemplate(n) {
 					setInnerHTMLIn(b, b.ensureContent(n), "template", v)
 					return
 				}
 				setInnerHTML(b, n, v)
 			}), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
-			if n.Tag == "template" {
+			if isHTMLTemplate(n) {
 				// template.content (Issue #542): the contents fragment
 				// holding the template's content outside the tree.
 				o.DefineAccessorProperty("content", vm.ToValue(func() jswani.Value { return wrap(b.ensureContent(n)) }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
@@ -1757,15 +1776,27 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 					var sb strings.Builder
 					serializeHTML(n, &sb)
 					return sb.String()
-				}), vm.ToValue(func(v string) {
+				}), vm.ToValue(func(val jswani.Value) {
+					// outerHTML is [LegacyNullToEmptyString], like
+					// innerHTML above (Issue #907, WPT outerhtml-02).
+					v := val.String()
+					if jswani.IsNull(val) {
+						v = ""
+					}
 					parent := n.Parent
 					if parent == nil {
 						if _, isDocChild := b.docKids[n]; isDocChild {
-							panic(hierarchyErr("Failed to set 'outerHTML' on 'Element': the element is a child of a document"))
+							panic(b.domExc("NoModificationAllowedError", "Failed to set 'outerHTML' on 'Element': This element's parent is of type '#document', which is not an element node."))
 						}
 						return
 					}
-					nodes, sheets, err := dom.ParseFragment(parent.Tag, v)
+					// A DocumentFragment parent parses as in a body
+					// element (DOM Parsing, outerHTML setter step 4).
+					ctxTag := parent.Tag
+					if !isElementNode(parent) {
+						ctxTag = "body"
+					}
+					nodes, sheets, err := dom.ParseFragment(ctxTag, v)
 					if err != nil {
 						nodes, sheets = nil, nil
 					}
@@ -1806,7 +1837,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				if !isElementNode(c) {
 					panic(vm.NewTypeError("insertAdjacentElement: argument is not an element"))
 				}
-				switch strings.ToLower(position) {
+				switch asciiLower(position) {
 				case "beforebegin", "afterbegin", "beforeend", "afterend":
 				default:
 					panic(b.domExc("SyntaxError", "insertAdjacentElement: invalid position "+position))
@@ -1820,7 +1851,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 						panic(hierarchyErr("cannot insert an element next to the document element"))
 					}
 				}
-				switch strings.ToLower(position) {
+				switch asciiLower(position) {
 				case "beforebegin":
 					docLevel()
 					p := n.Parent
@@ -1864,7 +1895,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			})
 			o.Set("insertAdjacentText", func(position, text string) {
 				c := &dom.Node{Text: text}
-				switch strings.ToLower(position) {
+				switch asciiLower(position) {
 				case "beforebegin", "afterend":
 					// Next to a document's root element the
 					// parent is the document, and a text node
@@ -1878,7 +1909,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 						return
 					}
 					var ref *dom.Node
-					if strings.ToLower(position) == "beforebegin" {
+					if asciiLower(position) == "beforebegin" {
 						ref = n
 					} else if i := childIndex(p, n); i+1 < len(p.Children) {
 						ref = p.Children[i+1]
@@ -3156,6 +3187,18 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			// on the node attribute map (Issue #866).
 			b.installPIAttributes(vm, o, n)
 		}
+		// The HTML insertion methods (Issue #907): setHTML /
+		// appendHTML / prependHTML on elements and shadow roots,
+		// beforeHTML / afterHTML / replaceWithHTML on the ChildNode
+		// kinds (elements and character data; not doctypes or
+		// fragments). Installed after the other own properties so
+		// none of them shadows these.
+		if (isElementNode(n) && n.Tag != "#document") || (n.Tag == fragmentTag && n.ShadowHost != nil) {
+			inserter.installContainer(o, n)
+		}
+		if n.Tag != doctypeTag && n.Tag != fragmentTag && n.Tag != "#document" {
+			inserter.installChildNode(o, n)
+		}
 		if decorate != nil {
 			decorate(o, n)
 		}
@@ -3281,14 +3324,76 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 	b.rangeMerge = func(survivor, removed *dom.Node) {
 		_, _ = newRange.onMerge(jswani.Undefined(), wrap(survivor), wrap(removed))
 	}
+	// Range.prototype.createContextualFragment's parse (Issue #907):
+	// arguments are the context element (or null), the markup, and the
+	// range's document, which owns the returned fragment.
+	_, _ = newRange.setFragmentParser(jswani.Undefined(), vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
+		var ctx *dom.Node
+		if o, ok := call.Argument(0).AsObject(); ok {
+			ctx = nodes[o]
+		}
+		frag := &dom.Node{Tag: fragmentTag, Attr: map[string]string{}}
+		if d, ok := call.Argument(2).AsObject(); ok {
+			if _, isDoc := b.docRoots[d]; isDoc {
+				b.createdDoc[frag] = d
+			}
+		}
+		for _, c := range parseContextualFragment(ctx, call.Argument(1).String()) {
+			c.Parent = frag
+			frag.Children = append(frag.Children, c)
+		}
+		return wrap(frag)
+	}))
 	b.createRangeFor = func(docObj *jswani.Object) jswani.Value {
 		v, _ := newRange.create(jswani.Undefined(), docObj.Val())
 		return v
 	}
+	metaCharsetOf := func(root *dom.Node) string {
+		// The first <meta charset> in document order, as the HTML
+		// prescan finds it; "" when none declares a known encoding.
+		var found string
+		var walk func(n *dom.Node)
+		walk = func(n *dom.Node) {
+			if found != "" || n == nil {
+				return
+			}
+			if n.Tag == "meta" {
+				if label, ok := n.Attr["charset"]; ok {
+					found = encodingNameForLabel(label)
+				}
+			}
+			for _, c := range n.Children {
+				walk(c)
+			}
+		}
+		walk(root)
+		return found
+	}
 	makeDocument := func(root *dom.Node, doc *dom.Document, detached bool) *jswani.Object {
 		d := vm.NewObject()
 		d.SetPrototype(ifaces.document)
-		d.Set("title", doc.Title)
+		// document.title reads and writes the <title> element live
+		// (the same accessor createHTMLDocument installs): a static
+		// snapshot of doc.Title goes stale when a script replaces
+		// the head, e.g. setHTML on the html element (Issue #907).
+		d.DefineAccessorProperty("title", vm.ToValue(func() string {
+			if t := findTag(root, "title"); t != nil {
+				return strings.Join(strings.Fields(textContent(t)), " ")
+			}
+			return ""
+		}), vm.ToValue(func(v string) {
+			t := findTag(root, "title")
+			if t == nil {
+				head := findHead(root)
+				if head == nil {
+					return
+				}
+				t = &dom.Node{Tag: "title", NS: nsXHTML, Attr: map[string]string{}}
+				t.Parent = head
+				head.Children = append(head.Children, t)
+			}
+			b.setTextContentMutating(t, v)
+		}), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		d.Set("nodeName", "#document")
 		d.Set("nodeType", 9)
 		// document.contentType: HTML documents are "text/html"; the
@@ -3323,6 +3428,18 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		// document.charset is the legacy alias of characterSet.
 		d.Set("charset", "UTF-8")
 		d.Set("inputEncoding", "UTF-8")
+		if !detached {
+			// A document with a browsing context reports the
+			// encoding its <meta charset> declares, as the HTML
+			// prescan determines it in browsers (Issue #907).
+			// Detached documents (DOMParser, createHTMLDocument,
+			// clones) always stay UTF-8.
+			if enc := metaCharsetOf(root); enc != "" {
+				d.Set("characterSet", enc)
+				d.Set("charset", enc)
+				d.Set("inputEncoding", enc)
+			}
+		}
 		d.Set("compatMode", func() string {
 			if doc.Doctype != nil || xmlDoc {
 				return "CSS1Compat"
@@ -3469,6 +3586,24 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				if isElementNode(k) {
 					return wrap(k)
 				}
+			}
+			return jswani.Null()
+		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+		// Document.rootElement (SVG, Issue #907): the document
+		// element when it is an SVG svg element, else null.
+		d.DefineAccessorProperty("rootElement", vm.ToValue(func() jswani.Value {
+			for _, k := range dk.list {
+				if !isElementNode(k) {
+					continue
+				}
+				local := k.Tag
+				if k.Prefix != "" && len(k.Tag) > len(k.Prefix) {
+					local = k.Tag[len(k.Prefix)+1:]
+				}
+				if k.NS == nsSVG && local == "svg" {
+					return wrap(k)
+				}
+				return jswani.Null()
 			}
 			return jswani.Null()
 		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
@@ -4009,7 +4144,16 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		// list rebuilt on every access, like the other collections here.
 		d.DefineAccessorProperty("styleSheets", vm.ToValue(func() jswani.Value {
 			if detached {
-				return vm.NewArray().Val()
+				// A detached document (DOMParser, createHTMLDocument,
+				// ...) lists the sheets of its own doc.Sheets and of
+				// <style> elements put into its tree (Issue #907),
+				// through a per-document cache: the index-keyed
+				// refSheets belongs to the main document. Without a
+				// browsing context, stylesheet links are never
+				// fetched, so they have no sheet.
+				return b.detachedStyleSheetsList(vm, doc, docSearch(func(n *dom.Node) bool {
+					return n.Tag == "style" && (n.NS == nsXHTML || n.NS == nsSVG)
+				}))
 			}
 			return b.styleSheetsList(vm, doc, root)
 		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
@@ -4229,12 +4373,21 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		})
 		// document.write: asagao runs scripts after parsing, so there is
 		// no parser insertion point; the parsed fragment is appended to
-		// the body instead. Unlike a browser, write does not clear the
-		// document (no document.open), and scripts inside the written
-		// markup do not run. Legacy ad and analytics snippets mostly
-		// write small markup or beacons, which this covers.
+		// the body instead. Without document.open, write does not
+		// clear the document, and scripts inside the written markup do
+		// not run. Legacy ad and analytics snippets mostly write small
+		// markup or beacons, which this covers. In a document with no
+		// browsing context (createHTMLDocument, DOMParser, ...) the
+		// written scripts are marked already started, so they stay
+		// inert even when moved or cloned into the main document
+		// (Issue #907).
 		writeHTML := func(s string) {
 			body := doc.Body
+			if detached {
+				// A detached document's dom.Document is not
+				// resynced; follow the live tree.
+				body = findBody(root)
+			}
 			if body == nil || s == "" {
 				return
 			}
@@ -4242,10 +4395,58 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			if err != nil {
 				return
 			}
+			if b.noBrowse[d] {
+				for _, c := range nodes {
+					markScriptsStarted(c)
+				}
+			}
 			for _, c := range nodes {
 				insertChild(body, c, nil)
 			}
 		}
+		// document.open (Issue #907): the document's content is
+		// cleared so later writes form its new content. asagao keeps
+		// the html / head / body skeleton (as createHTMLDocument
+		// builds it) and empties head and body, rather than removing
+		// every child and re-parsing from scratch; the written
+		// markup is still appended to the body. The open state is
+		// recorded per document and cleared by close. An XML
+		// document cannot be opened.
+		d.Set("open", func() jswani.Value {
+			if b.docXML[d] {
+				panic(b.domExc("InvalidStateError", "Failed to execute 'open' on 'Document': Only HTML documents support open()."))
+			}
+			html := root
+			if html.Tag != "html" {
+				html = findTag(root, "html")
+			}
+			head, body := findHead(root), findBody(root)
+			if html != nil && head == nil {
+				head = &dom.Node{Tag: "head", NS: nsXHTML, Attr: map[string]string{}}
+				var first *dom.Node
+				if len(html.Children) > 0 {
+					first = html.Children[0]
+				}
+				insertChild(html, head, first)
+			}
+			if html != nil && body == nil {
+				body = &dom.Node{Tag: "body", NS: nsXHTML, Attr: map[string]string{}}
+				insertChild(html, body, nil)
+			}
+			for _, n := range []*dom.Node{head, body} {
+				if n != nil && len(n.Children) > 0 {
+					b.replaceChildrenParsed(n, nil, nil)
+				}
+			}
+			if !detached && body != nil {
+				doc.Body = body
+			}
+			b.docOpen[d] = true
+			return d.Val()
+		})
+		d.Set("close", func() {
+			delete(b.docOpen, d)
+		})
 		d.Set("write", func(args ...jswani.Value) {
 			var sb strings.Builder
 			for _, a := range args {
@@ -4316,6 +4517,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			"createProcessingInstruction", "createDocumentFragment",
 			"createTreeWalker", "createNodeIterator", "createRange",
 			"createEvent", "importNode", "adoptNode", "cloneNode",
+			"open", "write", "writeln", "close",
 		} {
 			if v := d.Get(name); !v.IsZero() {
 				if disp := ifaces.documentBase.Get(name); !disp.IsZero() && v.StrictEquals(disp) {
@@ -4422,7 +4624,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 	// Move the parsed templates' content into their fragments.
 	var initTemplates func(x *dom.Node)
 	initTemplates = func(x *dom.Node) {
-		if x.Tag == "template" {
+		if isHTMLTemplate(x) {
 			for _, c := range b.ensureContent(x).Children {
 				initTemplates(c)
 			}
@@ -4606,6 +4808,8 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		"createProcessingInstruction", "createDocumentFragment",
 		"createTreeWalker", "createNodeIterator", "createRange",
 		"createEvent", "importNode", "adoptNode",
+		// document.open / write / writeln / close (Issue #907).
+		"open", "write", "writeln", "close",
 	}
 	for _, name := range docFactoryNames {
 		name := name
@@ -4783,6 +4987,42 @@ func setAttr(n *dom.Node, name, value string) {
 // ensureContent returns the template contents fragment of t. The parser
 // keeps a template's content as ordinary children, so the first call
 // moves them into the fragment (Issue #542). Idempotent.
+// encodingNameForLabel maps an encoding label (from a document's
+// <meta charset>) to the encoding name document.characterSet
+// reports, following the WHATWG Encoding Standard's label table
+// for the common labels. An unknown label yields "" (the meta is
+// ignored, as when the standard's get-an-encoding fails).
+func encodingNameForLabel(label string) string {
+	switch strings.ToLower(strings.TrimSpace(label)) {
+	case "utf-8", "utf8", "unicode-1-1-utf-8", "unicode11utf8", "unicode20utf8", "x-unicode20utf8":
+		return "UTF-8"
+	case "windows-1252", "latin1", "iso-8859-1", "iso8859-1", "iso88591", "iso_8859-1", "iso_8859-1:1987", "us-ascii", "ascii", "iso-ir-100", "l1", "csisolatin1":
+		return "windows-1252"
+	case "iso-8859-2", "latin2", "iso8859-2", "iso88592", "iso_8859-2", "iso_8859-2:1987", "l2", "csisolatin2":
+		return "ISO-8859-2"
+	case "shift_jis", "shift-jis", "sjis", "ms932", "mskanji", "windows-31j", "csshiftjis", "x-sjis":
+		return "Shift_JIS"
+	case "euc-jp", "cseucpkdfmtjapanese", "x-euc-jp":
+		return "EUC-JP"
+	case "iso-2022-jp", "csiso2022jp":
+		return "ISO-2022-JP"
+	case "utf-16le", "utf-16", "unicode", "iso-10646-ucs-2", "ucs-2", "csunicode":
+		return "UTF-16LE"
+	case "utf-16be", "unicodebigunmarked", "unicodefeff":
+		return "UTF-16BE"
+	}
+	return ""
+}
+
+// isHTMLTemplate reports whether n is a template element in the
+// HTML namespace. Only those get contents-fragment semantics; a
+// template element in the SVG (or another) namespace is an ordinary
+// element: no content property, and its children are its own
+// (Issue #907, WPT svg-template).
+func isHTMLTemplate(n *dom.Node) bool {
+	return n.Tag == "template" && (n.NS == nsXHTML || n.NS == "")
+}
+
 func (b *docBinding) ensureContent(t *dom.Node) *dom.Node {
 	if f, ok := b.contents[t]; ok {
 		return f
@@ -4801,7 +5041,7 @@ func (b *docBinding) ensureContent(t *dom.Node) *dom.Node {
 // given nodes (including nested ones) into its fragment.
 func (b *docBinding) migrateTemplates(nodes []*dom.Node) {
 	for _, x := range nodes {
-		if x.Tag == "template" {
+		if isHTMLTemplate(x) {
 			b.migrateTemplates(b.ensureContent(x).Children)
 			continue
 		}
@@ -4828,7 +5068,7 @@ func (b *docBinding) cloneWithContent(n *dom.Node, deep bool) *dom.Node {
 // hosts among the descendants get their clonable shadow roots copied
 // as well (Issue #902).
 func (b *docBinding) copyContents(src, dst *dom.Node) {
-	if src.Tag == "template" {
+	if isHTMLTemplate(src) {
 		sf, df := b.ensureContent(src), b.ensureContent(dst)
 		for _, ch := range sf.Children {
 			cc := b.cloneWithContent(ch, true)
@@ -4874,7 +5114,9 @@ func (b *docBinding) cloneShadowInto(src, dst *dom.Node) {
 // children are cloned recursively when deep is true. The clone itself
 // has no parent; cloned children point at their cloned parent.
 func cloneNode(n *dom.Node, deep bool) *dom.Node {
-	c := &dom.Node{Tag: n.Tag, Text: n.Text, Line: n.Line, NS: n.NS, Prefix: n.Prefix}
+	// ScriptStarted carries over, as the HTML "clone a script"
+	// steps copy the already-started flag (Issue #907).
+	c := &dom.Node{Tag: n.Tag, Text: n.Text, Line: n.Line, NS: n.NS, Prefix: n.Prefix, ScriptStarted: n.ScriptStarted}
 	if n.AttrNS != nil {
 		c.AttrNS = make(map[string]dom.AttrNSInfo, len(n.AttrNS))
 		for k, v := range n.AttrNS {

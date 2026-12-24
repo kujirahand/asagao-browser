@@ -38,10 +38,17 @@ func parseStyle(attr string) []cssDecl {
 			continue
 		}
 		if i := strings.Index(seg, ":"); i > 0 {
-			out = append(out, cssDecl{
-				strings.ToLower(strings.TrimSpace(seg[:i])),
-				strings.TrimSpace(seg[i+1:]),
-			})
+			name := strings.ToLower(strings.TrimSpace(seg[:i]))
+			value := strings.TrimSpace(seg[i+1:])
+			// A declaration whose value is empty or starts with a
+			// colon ("color:: invalid") is invalid and drops out of
+			// the declaration block, as in browsers' CSSOM parsing
+			// (Issue #907). Custom properties keep any value.
+			if !strings.HasPrefix(name, "--") &&
+				(value == "" || strings.HasPrefix(value, ":")) {
+				continue
+			}
+			out = append(out, cssDecl{name, value})
 		} else {
 			out = append(out, cssDecl{"", seg})
 		}
@@ -49,16 +56,19 @@ func parseStyle(attr string) []cssDecl {
 	return out
 }
 
+// serializeStyle renders a declaration block the CSSOM way: each
+// declaration as "name: value;" joined with a single space, so a
+// block ends with a semicolon (Issue #907).
 func serializeStyle(decls []cssDecl) string {
 	parts := make([]string, len(decls))
 	for i, d := range decls {
 		if d.name == "" {
 			parts[i] = d.value
 		} else {
-			parts[i] = d.name + ": " + d.value
+			parts[i] = d.name + ": " + d.value + ";"
 		}
 	}
-	return strings.Join(parts, "; ")
+	return strings.Join(parts, " ")
 }
 
 // styleValue reads one property (kebab-case) from n's style
@@ -194,7 +204,11 @@ func newStyleObject(vm *jswani.Runtime, b *docBinding, n *dom.Node) jswani.Value
 		panic(err)
 	}
 	if err := target.DefineAccessorProperty("cssText",
-		vm.ToValue(func(jswani.FunctionCall) jswani.Value { return vm.ToValue(n.Attr["style"]) }),
+		vm.ToValue(func(jswani.FunctionCall) jswani.Value {
+			// The getter serializes the parsed declaration block
+			// rather than echoing the raw attribute (Issue #907).
+			return vm.ToValue(serializeStyle(parseStyle(n.Attr["style"])))
+		}),
 		vm.ToValue(func(v string) {
 			if v = strings.TrimSpace(v); v == "" {
 				b.deleteAttrMutating(n, "style")

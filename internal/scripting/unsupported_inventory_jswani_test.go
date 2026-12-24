@@ -37,12 +37,15 @@ if (typeof el.matches !== "function" || !el.matches("div")) works.push("el.match
 absent("URLSearchParams.sort", new URLSearchParams().sort);
 absent("xhr.upload", new XMLHttpRequest().upload);
 if (new XMLHttpRequest().responseXML !== null) missing.push("xhr.responseXML not null");
-["arraybuffer","blob","document"].forEach(function(v){
+["arraybuffer","blob"].forEach(function(v){
   var x = new XMLHttpRequest(); x.responseType = v;
   if (x.responseType !== "") missing.push("xhr.responseType " + v + " accepted: " + x.responseType);
 });
 // Members removed from the list in #248 must work.
 var works = [];
+// xhr.responseType "document" was implemented in Issue #907.
+var xd = new XMLHttpRequest(); xd.responseType = "document";
+if (xd.responseType !== "document") works.push("xhr.responseType document");
 // document.referrer was implemented in #372: it must be a string.
 if (typeof document.referrer !== "string") works.push("referrer");
 if (el.dataset.fooBar !== "baz") works.push("dataset");

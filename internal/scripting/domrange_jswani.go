@@ -5,6 +5,8 @@ package scripting
 import (
 	"github.com/kujirahand/jswani-go/jswani"
 	"github.com/kujirahand/jswani-go/unistring"
+
+	"github.com/kujirahand/asagao-browser/internal/dom"
 )
 
 // rangeFactory bundles the entry points installRanges defines: the
@@ -18,6 +20,10 @@ type rangeFactory struct {
 	onReplaceData jswani.Callable
 	onSplit       jswani.Callable
 	onMerge       jswani.Callable
+
+	// setFragmentParser installs the Go helper behind
+	// Range.prototype.createContextualFragment (Issue #907).
+	setFragmentParser jswani.Callable
 }
 
 // installRanges defines the global Range interface in JS, following
@@ -48,7 +54,34 @@ func installRanges(vm *jswani.Runtime) rangeFactory {
 		onReplaceData: get("onReplaceData"),
 		onSplit:       get("onSplit"),
 		onMerge:       get("onMerge"),
+
+		setFragmentParser: get("setFragmentParser"),
 	}
+}
+
+// parseContextualFragment runs the fragment parse behind
+// Range.createContextualFragment (DOM Parsing, Issue #907) with ctx
+// as the context element. A nil or non-element context, and an html
+// element (the spec swaps it for a new body element), parse as in a
+// body element, so the result never holds the head/body wrappers an
+// html-context parse would produce. A template context keeps the tag "template": the
+// parser then starts in the "in template" insertion mode, so the
+// nodes come back as the template's contents would, the same context
+// the template innerHTML setter uses. The nodes are returned
+// parentless; their scripts are not marked already started (the
+// spec clears that flag), so they run once the fragment is inserted
+// — except an unclosed one, which dom.ParseFragment marks. Parsing
+// always follows the HTML rules, also for an XML document's element.
+func parseContextualFragment(ctx *dom.Node, markup string) []*dom.Node {
+	tag := "body"
+	if isElementNode(ctx) && ctx.Tag != "html" {
+		tag = ctx.Tag
+	}
+	nodes, _, err := dom.ParseFragment(tag, markup)
+	if err != nil {
+		return nil
+	}
+	return nodes
 }
 
 // utf16Units returns the UTF-16 code units of s. A Go string at the
@@ -708,6 +741,29 @@ const domRangeJS = `(function() {
     if (ne) { st.e = ne.node; st.eo = ne.offset; }
   };
 
+  // createContextualFragment (DOM Parsing, Issue #907): the context
+  // element follows the start node — the element itself, a character
+  // data node's parent element, or none for a Document /
+  // DocumentFragment (Go then parses as in a body element). The
+  // fragment parse itself is the Go helper set by setFragmentParser.
+  var parseFragment = null;
+  function setFragmentParser(fn) { parseFragment = fn; }
+  Range.prototype.createContextualFragment = function(fragment) {
+    var st = stateOf(this, "createContextualFragment");
+    if (arguments.length < 1)
+      throw new TypeError("Failed to execute 'createContextualFragment' on 'Range': 1 argument required, but only 0 present.");
+    if (typeof fragment === "symbol")
+      throw new TypeError("Failed to execute 'createContextualFragment' on 'Range': Cannot convert a Symbol value to a string.");
+    fragment = String(fragment); // WebIDL DOMString: null -> "null", undefined -> "undefined"
+    var node = st.s, el = null;
+    if (node.nodeType === 1) el = node;
+    else if (isCharData(node)) {
+      var p = node.parentNode;
+      if (p && p.nodeType === 1) el = p;
+    }
+    return parseFragment(el, fragment, docOf(st));
+  };
+
   var constants = { START_TO_START: 0, START_TO_END: 1, END_TO_END: 2, END_TO_START: 3 };
   Object.keys(constants).forEach(function(k) {
     var d = { value: constants[k], writable: false, enumerable: true, configurable: false };
@@ -781,6 +837,7 @@ const domRangeJS = `(function() {
     onRemove: onRemove,
     onReplaceData: onReplaceData,
     onSplit: onSplit,
-    onMerge: onMerge
+    onMerge: onMerge,
+    setFragmentParser: setFragmentParser
   };
 })()`

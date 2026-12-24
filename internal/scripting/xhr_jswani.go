@@ -15,6 +15,7 @@ import (
 
 	"github.com/kujirahand/jswani-go/jswani"
 
+	"github.com/kujirahand/asagao-browser/internal/datauri"
 	"github.com/kujirahand/asagao-browser/internal/proxycfg"
 	"github.com/kujirahand/asagao-browser/internal/reqguard"
 )
@@ -96,6 +97,10 @@ type xhrState struct {
 	respHdrs        http.Header
 	parsedJSON      jswani.Value
 	parsedJSONReady bool
+	// responseDoc caches the document response (responseType
+	// "document" and responseXML, Issue #907).
+	responseDoc      jswani.Value
+	responseDocReady bool
 
 	timeout         int64
 	withCredentials bool
@@ -128,7 +133,14 @@ func (x *xhrState) attach(o *jswani.Object) {
 	ro("status", func() jswani.Value { return vm.ToValue(x.status) })
 	ro("statusText", func() jswani.Value { return vm.ToValue(x.statusText) })
 	ro("responseURL", func() jswani.Value { return vm.ToValue(x.responseURL) })
-	ro("responseXML", func() jswani.Value { return jswani.Null() })
+	// responseXML is the document response for responseType "" or
+	// "document" (Issue #907); other response types give null.
+	ro("responseXML", func() jswani.Value {
+		if x.responseType != "" && x.responseType != "document" {
+			return jswani.Null()
+		}
+		return x.responseDocument()
+	})
 	ro("responseText", func() jswani.Value {
 		if x.responseType != "" && x.responseType != "text" {
 			panic(vm.NewTypeError("InvalidStateError: responseText is only available when responseType is '' or 'text'"))
@@ -148,6 +160,8 @@ func (x *xhrState) attach(o *jswani.Object) {
 				x.parsedJSONReady = true
 			}
 			return x.parsedJSON
+		case "document":
+			return x.responseDocument()
 		default:
 			return vm.ToValue(x.responseText)
 		}
@@ -161,7 +175,7 @@ func (x *xhrState) attach(o *jswani.Object) {
 			}
 			v := call.Argument(0).String()
 			switch v {
-			case "", "text", "json":
+			case "", "text", "json", "document":
 				x.responseType = v
 			default:
 				x.session.log("warn", fmt.Sprintf("XMLHttpRequest: unsupported responseType %q ignored", v))
@@ -326,6 +340,8 @@ func (x *xhrState) resetResponse() {
 	x.respHdrs = nil
 	x.parsedJSON = jswani.Value{}
 	x.parsedJSONReady = false
+	x.responseDoc = jswani.Value{}
+	x.responseDocReady = false
 }
 
 func (x *xhrState) setRequestHeader(call jswani.FunctionCall) jswani.Value {
@@ -434,8 +450,16 @@ func (x *xhrState) send(call jswani.FunctionCall) jswani.Value {
 		Credentials:  credentialsModeForFlag(x.withCredentials),
 	}
 
+	// A data: URL is answered from the URL itself (Issue #907): no
+	// network fetch, no CORS check, nothing read from disk.
+	fetch := func() xhrResult { return executeCORSRequest(reqCtx, client, corsReq) }
+	if strings.EqualFold(x.target.Scheme, "data") {
+		target := x.target
+		fetch = func() xhrResult { return dataURLXHRResult(target) }
+	}
+
 	if !x.async {
-		res := executeCORSRequest(reqCtx, client, corsReq)
+		res := fetch()
 		cancel()
 		x.cancel = nil
 		x.sent = false
@@ -452,7 +476,7 @@ func (x *xhrState) send(call jswani.FunctionCall) jswani.Value {
 	x.session.beginNetwork()
 	go func() {
 		defer cancel()
-		res := executeCORSRequest(reqCtx, client, corsReq)
+		res := fetch()
 		x.session.submitNetworkJob(func() {
 			x.session.runJobNamed("xhr", func() {
 				x.finishAsync(gen, res)
@@ -491,6 +515,8 @@ func (x *xhrState) applySuccess(res xhrResult) {
 	x.responseText = string(res.body)
 	x.parsedJSON = jswani.Value{}
 	x.parsedJSONReady = false
+	x.responseDoc = jswani.Value{}
+	x.responseDocReady = false
 
 	n := int64(len(res.body))
 	x.readyState = xhrHeadersReceived
@@ -596,6 +622,70 @@ func (x *xhrState) dispatchEvent(call jswani.FunctionCall) jswani.Value {
 		ran = x.deliver(st.typ, evObj.Val(), st)
 	}
 	return vm.ToValue(!st.prevented)
+}
+
+// dataURLXHRResult answers an XMLHttpRequest for a data: URL (Issue
+// #907) with the decoded payload: status 200, the URL's media type as
+// Content-Type, and the URL without its fragment as responseURL. A
+// malformed data: URL is a network error.
+func dataURLXHRResult(target *url.URL) xhrResult {
+	u := *target
+	u.Fragment = ""
+	u.RawFragment = ""
+	src := u.String()
+	data, mediaType, _, err := datauri.DecodeAny(src)
+	if err != nil {
+		return xhrResult{err: err}
+	}
+	if int64(len(data)) > maxXHRBytes {
+		return xhrResult{err: fmt.Errorf("response exceeds %d bytes", maxXHRBytes)}
+	}
+	return xhrResult{
+		status:      http.StatusOK,
+		statusText:  "OK",
+		responseURL: src,
+		headers:     http.Header{"Content-Type": []string{mediaType}},
+		body:        data,
+	}
+}
+
+// responseDocument is the XHR document response (Issue #907), parsed
+// once after the request is done: an HTML MIME type (only for
+// responseType "document", as the XHR spec has it) parses like
+// DOMParser's text/html — scripts restored and already started, the
+// document's own styleSheets — and an XML MIME type through
+// dom.ParseXML, a well-formedness error giving a parsererror document.
+// Any other type has no document. The final MIME type is the
+// overrideMimeType value when set, else the response Content-Type; the
+// document's URL is the response URL (for a data: URL, the URL
+// itself).
+func (x *xhrState) responseDocument() jswani.Value {
+	if x.readyState != xhrDone {
+		return jswani.Null()
+	}
+	if x.responseDocReady {
+		return x.responseDoc
+	}
+	x.responseDocReady = true
+	x.responseDoc = jswani.Null()
+	mimeType := x.override
+	if mimeType == "" && x.respHdrs != nil {
+		mimeType, _ = lookupResponseHeader(x.respHdrs, "Content-Type")
+	}
+	essence := strings.ToLower(strings.TrimSpace(strings.SplitN(mimeType, ";", 2)[0]))
+	href := x.responseURL
+	if href == "" && x.target != nil {
+		href = x.target.String()
+	}
+	switch {
+	case essence == "text/html":
+		if x.responseType == "document" {
+			x.responseDoc = x.session.parseHTMLDocument(x.responseText, href)
+		}
+	case essence == "text/xml" || essence == "application/xml" || strings.HasSuffix(essence, "+xml"):
+		x.responseDoc = x.session.parseXMLDocument(x.responseText, essence, href, false)
+	}
+	return x.responseDoc
 }
 
 func executeXHR(ctx context.Context, client *http.Client, method, targetURL string, hdrs http.Header, body []byte, user, pass string, hasAuth bool) xhrResult {

@@ -10,12 +10,11 @@ import (
 )
 
 // installURL exposes a read-only URL constructor (Issue #77: loader scripts
-// read their own tk / service query parameters with new URL(script.src)),
-// and the document's character set.
+// read their own tk / service query parameters with new URL(script.src)).
+// The document's character set is set by makeDocument (Issue #907: a
+// <meta charset> in a document with a browsing context wins there).
 func (s *jswaniSession) installURL() {
 	vm := s.vm
-	s.b.doc.Set("characterSet", "UTF-8")
-	s.b.doc.Set("charset", "UTF-8")
 	newSearchParams := func(raw string, sp *jswani.Object, update func(string)) *jswani.Object {
 		// Ordered name/value pairs: positional queries such as "?Page&action"
 		// depend on iteration order, so a map is not enough.

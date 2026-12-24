@@ -1,4 +1,5 @@
-// Package datauri decodes RFC 2397 data: URIs for use as image sources.
+// Package datauri decodes RFC 2397 data: URIs, for use as image sources
+// (Decode) and as XMLHttpRequest responses (DecodeAny).
 package datauri
 
 import (
@@ -16,18 +17,36 @@ const MaxBytes = 64 << 20
 // returns isDataURI=false and no error. A data URI whose media type is
 // present but not image/* is an error.
 func Decode(src string) (data []byte, isDataURI bool, err error) {
+	data, _, isDataURI, err = decode(src, true)
+	return data, isDataURI, err
+}
+
+// DecodeAny is Decode without the image restriction, for data: URLs
+// fetched as documents or text (XMLHttpRequest, Issue #907). It also
+// returns the media type: the lowercased type/subtype before the
+// first ";", or "text/plain" when the URI names none (RFC 2397).
+func DecodeAny(src string) (data []byte, mediaType string, isDataURI bool, err error) {
+	return decode(src, false)
+}
+
+func decode(src string, imageOnly bool) (data []byte, mediaType string, isDataURI bool, err error) {
 	if len(src) < 5 || !strings.EqualFold(src[:5], "data:") {
-		return nil, false, nil
+		return nil, "", false, nil
 	}
 	rest := src[5:]
 	comma := strings.IndexByte(rest, ',')
 	if comma < 0 {
-		return nil, true, errors.New("datauri: missing comma")
+		return nil, "", true, errors.New("datauri: missing comma")
 	}
 	meta, payload := rest[:comma], rest[comma+1:]
 	parts := strings.Split(meta, ";")
-	if mt := strings.TrimSpace(parts[0]); mt != "" && !strings.HasPrefix(strings.ToLower(mt), "image/") {
-		return nil, true, fmt.Errorf("datauri: media type %q is not an image", mt)
+	mt := strings.ToLower(strings.TrimSpace(parts[0]))
+	if imageOnly && mt != "" && !strings.HasPrefix(mt, "image/") {
+		return nil, "", true, fmt.Errorf("datauri: media type %q is not an image", strings.TrimSpace(parts[0]))
+	}
+	mediaType = mt
+	if mediaType == "" {
+		mediaType = "text/plain"
 	}
 	isBase64 := false
 	params := parts[1:]
@@ -35,7 +54,7 @@ func Decode(src string) (data []byte, isDataURI bool, err error) {
 		p = strings.TrimSpace(p)
 		if strings.EqualFold(p, "base64") {
 			if i != len(params)-1 {
-				return nil, true, errors.New("datauri: base64 parameter must be last")
+				return nil, "", true, errors.New("datauri: base64 parameter must be last")
 			}
 			isBase64 = true
 			continue
@@ -48,26 +67,26 @@ func Decode(src string) (data []byte, isDataURI bool, err error) {
 			continue
 		}
 		if !validParam(p) {
-			return nil, true, fmt.Errorf("datauri: invalid parameter %q", p)
+			return nil, "", true, fmt.Errorf("datauri: invalid parameter %q", p)
 		}
 	}
 	if isBase64 {
 		data, err = decodeBase64(payload)
 	} else {
 		if percentDecodedLen(payload) > MaxBytes {
-			return nil, true, errors.New("datauri: payload too large")
+			return nil, "", true, errors.New("datauri: payload too large")
 		}
 		var s string
 		s, err = url.PathUnescape(payload)
 		data = []byte(s)
 	}
 	if err != nil {
-		return nil, true, fmt.Errorf("datauri: invalid payload: %w", err)
+		return nil, "", true, fmt.Errorf("datauri: invalid payload: %w", err)
 	}
 	if len(data) > MaxBytes {
-		return nil, true, errors.New("datauri: payload too large")
+		return nil, "", true, errors.New("datauri: payload too large")
 	}
-	return data, true, nil
+	return data, mediaType, true, nil
 }
 
 // encodingLabels is the subset of WHATWG Encoding Standard labels accepted

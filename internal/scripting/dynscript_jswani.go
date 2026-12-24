@@ -10,6 +10,7 @@ import (
 
 	"github.com/kujirahand/jswani-go/jswani"
 
+	"github.com/kujirahand/asagao-browser/internal/datauri"
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/privnet"
 )
@@ -34,6 +35,11 @@ func (s *jswaniSession) onScriptInserted(n *dom.Node) {
 	// window / document (runInFrame); fr is nil for the main document.
 	fr := s.ownerFrame(n)
 	if s.started[n] {
+		return
+	}
+	// A script already started elsewhere (one a DOMParser document
+	// parsed, or a clone of one) never runs (Issue #907).
+	if n.ScriptStarted {
 		return
 	}
 	s.started[n] = true
@@ -67,6 +73,26 @@ func (s *jswaniSession) onScriptInserted(n *dom.Node) {
 	target, err := resolveXHRURL(s.resolveBaseURL(), src)
 	if err != nil {
 		s.log("warn", "dynamic script "+src+": "+err.Error())
+		return
+	}
+	if target.Scheme == "data" {
+		// A data: script's body is the URL itself (Issue #907):
+		// decode it in place of a fetch and run it through the
+		// usual completion path, so load fires as for a fetched
+		// script. There is no network access to guard.
+		body, _, _, derr := datauri.DecodeAny(target.String())
+		if derr != nil {
+			s.log("warn", "dynamic script "+src+": "+derr.Error())
+			s.fireScriptEvent(n, "error")
+			return
+		}
+		if len(body) > maxDynamicScriptBytes {
+			s.log("warn", "dynamic script "+src+": too large, skipped")
+			s.fireScriptEvent(n, "error")
+			return
+		}
+		s.runDynamicBody(n, fr, target.String(), string(body), true)
+		s.fireScriptEvent(n, "load")
 		return
 	}
 	// Private Network Access guard (Issue #251): a script element a

@@ -42,9 +42,14 @@ func TestInsertAdjacentHTMLInvalidPosition(t *testing.T) {
 		 catch (e) { console.log("caught"); }
 		 try { document.documentElement.insertAdjacentHTML("bogus", "<p>x</p>"); console.log("no throw 2"); }
 		 catch (e) { console.log("caught 2"); }
-		 document.documentElement.insertAdjacentHTML("beforebegin", "<p>x</p>");
-		 console.log("parentless ok", d.textContent);`)
-	for _, frag := range []string{"log: caught", "log: caught 2", "log: parentless ok"} {
+		 // beforebegin on the document element (whose parent is the
+		 // Document) throws NoModificationAllowedError per the DOM
+		 // Parsing spec; WPT insert-adjacent-parent-errors.html
+		 // requires it (Issue #907). This expectation previously
+		 // asserted the call did not throw, which contradicted both.
+		 try { document.documentElement.insertAdjacentHTML("beforebegin", "<p>x</p>"); console.log("no throw 3"); }
+		 catch (e) { console.log(e.name); }`)
+	for _, frag := range []string{"log: caught", "log: caught 2", "log: NoModificationAllowedError"} {
 		if !strings.Contains(got, frag) {
 			t.Errorf("missing %q in logs: %s", frag, got)
 		}

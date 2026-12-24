@@ -621,6 +621,59 @@ func (b *docBinding) sheetForRef(vm *jswani.Runtime, doc *dom.Document, idx int)
 	return o.Val()
 }
 
+// detachedSheetForRef is sheetForRef for a detached document
+// (Issue #907): the (cached) CSSStyleSheet of ddoc.Sheets[idx], kept
+// in a per-document cache because refSheets is keyed by index into
+// the main document's doc.Sheets. The sheet reads and writes ddoc's
+// own entry, so edits through it never touch the main document.
+func (b *docBinding) detachedSheetForRef(vm *jswani.Runtime, ddoc *dom.Document, idx int) jswani.Value {
+	if b.docRefSheets == nil {
+		b.docRefSheets = map[*dom.Document]map[int]*jswani.Object{}
+	}
+	cache := b.docRefSheets[ddoc]
+	if cache == nil {
+		cache = map[int]*jswani.Object{}
+		b.docRefSheets[ddoc] = cache
+	}
+	if o, ok := cache[idx]; ok {
+		return o.Val()
+	}
+	sh := &cssSheet{vm: vm, b: b, doc: ddoc, refIdx: idx, syncIdx: -1}
+	o := buildSheetObject(sh)
+	cache[idx] = o
+	return o.Val()
+}
+
+// detachedStyleSheetsList builds document.styleSheets for a
+// detached document (Issue #907): the <style> sheets the parser
+// recorded in the document's own ddoc.Sheets (parsed <style>
+// elements never stay in the tree), then the sheets of <style>
+// elements a script put into its tree. Stylesheet links are left
+// out: without a browsing context they are never fetched. The
+// tree sheets are node-backed, so each is the same object as its
+// element's sheet; a detached element never registers a
+// doc.Sheets entry, so edits through it stay off the main document.
+func (b *docBinding) detachedStyleSheetsList(vm *jswani.Runtime, ddoc *dom.Document, styles []*dom.Node) jswani.Value {
+	vals := make([]interface{}, 0, len(ddoc.Sheets)+len(styles))
+	for i, ref := range ddoc.Sheets {
+		if ref.Href != "" || (ref.InNoscript && ddoc.ScriptingEnabled) {
+			continue
+		}
+		vals = append(vals, b.detachedSheetForRef(vm, ddoc, i))
+	}
+	for _, n := range styles {
+		vals = append(vals, b.sheetForNode(vm, b.document, n))
+	}
+	arr := vm.NewArray(vals...)
+	_ = arr.Set("item", func(i int) jswani.Value {
+		if i >= 0 && i < len(vals) {
+			return vals[i].(jswani.Value)
+		}
+		return jswani.Null()
+	})
+	return arr.Val()
+}
+
 // styleSheetsList builds document.styleSheets: the parsed sheets in
 // document order (skipping <noscript> sheets, which a script-enabled
 // browser does not apply), plus sheets for stylesheet <link>
