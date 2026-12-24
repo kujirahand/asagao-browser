@@ -21,6 +21,7 @@ type interfaceSet struct {
 	eventTarget      *jswani.Object            // EventTarget.prototype
 	node             *jswani.Object            // Node.prototype (also text nodes)
 	documentFragment *jswani.Object            // DocumentFragment.prototype
+	shadowRoot       *jswani.Object            // ShadowRoot.prototype
 	text             *jswani.Object            // Text.prototype
 	cdataSection     *jswani.Object            // CDATASection.prototype
 	processingInstr  *jswani.Object            // ProcessingInstruction.prototype
@@ -374,6 +375,10 @@ func installInterfaces(vm *jswani.Runtime) *interfaceSet {
 	}
 	set.documentFragment = mk("DocumentFragment", set.node)
 	set.setDocumentFragmentHook = mkHooked("DocumentFragment", set.documentFragment)
+	// ShadowRoot (Issue #954): a real interface global whose
+	// prototype chains to DocumentFragment.prototype, so shadow
+	// roots answer instanceof ShadowRoot (and DocumentFragment).
+	set.shadowRoot = mk("ShadowRoot", set.documentFragment)
 	charData := mk("CharacterData", set.node)
 	set.text = mk("Text", charData)
 	set.setTextHook = mkHookedArgs("Text", set.text)
@@ -598,6 +603,12 @@ func installInterfaces(vm *jswani.Runtime) *interfaceSet {
 // protoFor returns the prototype a wrapper for n should carry.
 func (s *interfaceSet) protoFor(n *dom.Node) *jswani.Object {
 	if n.Tag == fragmentTag {
+		// A fragment that is a shadow root (its ShadowHost is set
+		// by every creation path before wrapping) carries the
+		// ShadowRoot prototype (Issue #954).
+		if n.ShadowHost != nil {
+			return s.shadowRoot
+		}
 		return s.documentFragment
 	}
 	if n.IsCDATA() {
