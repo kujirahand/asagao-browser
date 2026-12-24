@@ -2575,6 +2575,26 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			// the slot's own children (Issue #866).
 			o.DefineAccessorProperty("name", vm.ToValue(func() string { return n.Attr["name"] }),
 				vm.ToValue(func(v string) { b.setAttrMutating(n, "name", v) }), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			// flattenOpt reads the optional AssignedNodesOptions
+			// dictionary: null, undefined, an omitted argument, or
+			// an object without "flatten" all mean false (Get
+			// returns an invalid Value for a missing property,
+			// Issue #925).
+			flattenOpt := func(call jswani.FunctionCall) bool {
+				arg := call.Argument(0)
+				if arg.IsZero() || jswani.IsUndefined(arg) || jswani.IsNull(arg) {
+					return false
+				}
+				oo, ok := arg.AsObject()
+				if !ok {
+					return false
+				}
+				v := oo.Get("flatten")
+				if v.IsZero() || jswani.IsUndefined(v) || jswani.IsNull(v) {
+					return false
+				}
+				return v.ToBoolean()
+			}
 			o.Set("assignedNodes", func(call jswani.FunctionCall) jswani.Value {
 				root := n
 				for root.Parent != nil {
@@ -2595,10 +2615,8 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 						out = append(out, c)
 					}
 				}
-				if len(out) == 0 && len(call.Arguments) > 0 {
-					if oo, ok := call.Argument(0).AsObject(); ok && oo.Get("flatten").ToBoolean() {
-						out = append(out, n.Children...)
-					}
+				if len(out) == 0 && flattenOpt(call) {
+					out = append(out, n.Children...)
 				}
 				return wrapAll(out)
 			})
@@ -2619,12 +2637,10 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 						out = append(out, c)
 					}
 				}
-				if len(out) == 0 && len(call.Arguments) > 0 {
-					if oo, ok := call.Argument(0).AsObject(); ok && oo.Get("flatten").ToBoolean() {
-						for _, c := range n.Children {
-							if !c.IsText() {
-								out = append(out, c)
-							}
+				if len(out) == 0 && flattenOpt(call) {
+					for _, c := range n.Children {
+						if !c.IsText() {
+							out = append(out, c)
 						}
 					}
 				}

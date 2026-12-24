@@ -4,7 +4,6 @@ package scripting
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 
@@ -314,10 +313,11 @@ func (s *jswaniSession) installCustomElements() {
 		def.connected = getCB("connectedCallback")
 		def.disconnected = getCB("disconnectedCallback")
 		def.attrChanged = getCB("attributeChangedCallback")
-		if arr, ok := ctor.Get("observedAttributes").AsObject(); ok && def.attrChanged != nil {
-			length := int(arr.Get("length").ToInteger())
-			for i := 0; i < length; i++ {
-				def.observed[arr.Get(strconv.Itoa(i)).String()] = true
+		if def.attrChanged != nil {
+			if v := ctor.Get("observedAttributes"); !v.IsZero() && !jswani.IsUndefined(v) {
+				for _, n := range ceStringSequence(vm, v, "observedAttributes") {
+					def.observed[n] = true
+				}
 			}
 		}
 		defs[name] = def
@@ -393,6 +393,61 @@ func (s *jswaniSession) installCustomElements() {
 	registry := vm.NewObject()
 	registry.SetPrototype(protoR)
 	_ = vm.Set("customElements", registry)
+}
+
+// ceStringSequence converts v as a Web IDL sequence<DOMString>: it
+// iterates v through its @@iterator and stringifies each value. A
+// non-object, a missing or uncallable @@iterator, and a malformed
+// iterator are TypeErrors; exceptions thrown by the iterator are
+// rethrown as-is (Issue #924).
+func ceStringSequence(vm *jswani.Runtime, v jswani.Value, what string) []string {
+	notIterable := func() {
+		panic(vm.NewTypeError("customElements.define: " + what + " is not iterable"))
+	}
+	obj, ok := v.AsObject()
+	if !ok || jswani.IsNull(v) {
+		notIterable()
+	}
+	method := obj.GetSymbol(jswani.SymIterator)
+	if method.IsZero() || jswani.IsUndefined(method) || jswani.IsNull(method) {
+		notIterable()
+	}
+	iterFn, ok := jswani.AssertFunction(method)
+	if !ok {
+		notIterable()
+	}
+	itV, err := iterFn(obj.Val())
+	if err != nil {
+		panic(err)
+	}
+	it, ok := itV.AsObject()
+	if !ok {
+		panic(vm.NewTypeError("customElements.define: " + what + "'s iterator is not an object"))
+	}
+	next, ok := jswani.AssertFunction(it.Get("next"))
+	if !ok {
+		panic(vm.NewTypeError("customElements.define: " + what + "'s iterator has no next method"))
+	}
+	var out []string
+	for {
+		resV, err := next(it.Val())
+		if err != nil {
+			panic(err)
+		}
+		res, ok := resV.AsObject()
+		if !ok {
+			panic(vm.NewTypeError("customElements.define: iterator result is not an object"))
+		}
+		if done := res.Get("done"); !done.IsZero() && done.ToBoolean() {
+			return out
+		}
+		val := res.Get("value")
+		if val.IsZero() {
+			out = append(out, "undefined")
+			continue
+		}
+		out = append(out, val.String())
+	}
 }
 
 // ceRun evaluates a fixed JS snippet at install time.

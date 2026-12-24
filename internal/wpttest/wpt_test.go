@@ -134,18 +134,6 @@ var skippedFiles = map[string]map[string]string{
 		"Range-test-iframe.html": "wpt-support-file",
 	},
 	"custom-elements": {
-		// Crashes the whole test process with a Go panic in the
-		// product code (jswaniSession.installCustomElements'
-		// getName path calls Value.ToInteger on an invalid Value,
-		// customelements_jswani.go, measured 2026-12-24 for Issue
-		// #924). A panic cannot be recorded as a baseline failure,
-		// so the file is skipped until that product bug is fixed;
-		// the panic itself is reported on Issue #924.
-		"CustomElementRegistry.html": "product-panic-getname",
-		// Same panic, reached from this file's define() calls with
-		// an observedAttributes value whose "length" is not a
-		// number (Issue #924 measurement, 2026-12-24).
-		"attribute-changed-callback.html": "product-panic-observedattributes",
 		// A reftest and its reference page: the test is a visual
 		// comparison (link rel=match) that this testharness
 		// harness cannot judge (same treatment as the reftest in
@@ -154,14 +142,6 @@ var skippedFiles = map[string]map[string]string{
 		"pseudo-class-defined-print-ref.html": "wpt-reftest-reference",
 	},
 	"shadow-dom": {
-		// Crashes the whole test process with a Go panic in the
-		// product code (HTMLSlotElement.assignedNodes reads
-		// Get("flatten").ToBoolean() on an invalid Value,
-		// dom_jswani.go, measured 2026-12-24 for Issue #925).
-		// A panic cannot be recorded as a baseline failure, so
-		// the file is skipped until that product bug is fixed;
-		// the panic itself is reported on Issue #925.
-		"HTMLSlotElement-interface.html": "product-panic-assignednodes",
 		// Reftests (link rel=match) and their reference pages:
 		// visual comparisons that this testharness harness
 		// cannot judge (same treatment as the reftest in
