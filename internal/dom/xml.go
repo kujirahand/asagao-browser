@@ -117,8 +117,37 @@ func ParseXML(r io.Reader) (*Document, error) {
 	s := strings.ReplaceAll(string(data), "\r\n", "\n")
 	s = strings.ReplaceAll(s, "\r", "\n")
 	s = strings.TrimPrefix(s, "\uFEFF")
+	// A lone surrogate arriving from a JavaScript string is carried
+	// in WTF-8 form (ED A0..BF 80..BF); browsers replace it with
+	// U+FFFD in XML input (Issue #907). Those byte sequences never
+	// occur in valid UTF-8, so the replacement is unconditional.
+	s = replaceWTF8Surrogates(s)
 	p := &xmlParser{s: s, entities: map[string]string{}, external: map[string]bool{}}
 	return p.parseDocument()
+}
+
+// replaceWTF8Surrogates rewrites each WTF-8 encoded lone surrogate
+// (a three-byte sequence ED A0..BF 80..BF, standing for U+D800..DFFF)
+// in s to U+FFFD. It returns s unchanged when no 0xED byte is present.
+func replaceWTF8Surrogates(s string) string {
+	i := strings.IndexByte(s, 0xED)
+	if i < 0 {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	b.WriteString(s[:i])
+	for ; i < len(s); i++ {
+		if s[i] == 0xED && i+2 < len(s) &&
+			s[i+1] >= 0xA0 && s[i+1] <= 0xBF &&
+			s[i+2] >= 0x80 && s[i+2] <= 0xBF {
+			b.WriteString("\uFFFD")
+			i += 2
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
 
 func (p *xmlParser) errf(format string, args ...any) error {
@@ -739,6 +768,9 @@ func (p *xmlParser) parseElement(parent *Node, scope map[string]string) (*Node, 
 			inner[""] = a.value
 		case strings.HasPrefix(a.name, "xmlns:"):
 			prefix := a.name[len("xmlns:"):]
+			if prefix == "" {
+				return nil, p.errf("a namespace declaration must not have an empty prefix")
+			}
 			if prefix == "xmlns" {
 				return nil, p.errf("the xmlns prefix must not be declared")
 			}
@@ -768,6 +800,9 @@ func (p *xmlParser) parseElement(parent *Node, scope map[string]string) (*Node, 
 	elPrefix := ""
 	if i := strings.IndexByte(qname, ':'); i >= 0 {
 		elPrefix = qname[:i]
+		if elPrefix == "" || qname[i+1:] == "" {
+			return nil, p.errf("empty prefix or local name in the element name %q", qname)
+		}
 		if strings.IndexByte(qname[i+1:], ':') >= 0 {
 			return nil, p.errf("multiple colons in the element name %q", qname)
 		}
@@ -795,6 +830,12 @@ func (p *xmlParser) parseElement(parent *Node, scope map[string]string) (*Node, 
 		default:
 			if i := strings.IndexByte(a.name, ':'); i >= 0 {
 				prefix, local = a.name[:i], a.name[i+1:]
+				if prefix == "" || local == "" {
+					// An attribute name with an empty prefix (":x")
+					// never resolves through the default namespace;
+					// it is not namespace-well-formed (Issue #907).
+					return nil, p.errf("empty prefix or local name in the attribute name %q", a.name)
+				}
 				if strings.IndexByte(local, ':') >= 0 {
 					return nil, p.errf("multiple colons in the attribute name %q", a.name)
 				}

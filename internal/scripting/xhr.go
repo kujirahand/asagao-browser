@@ -10,6 +10,10 @@ import (
 
 // resolveXHRURL resolves raw against base and requires an http or https
 // scheme so scripts cannot read local files or invoke non-HTTP schemes.
+// data: URLs are the one exception (Issue #907): their content is
+// carried in the URL itself, so answering one reads no file and makes
+// no network access, and the policy above still holds. file: and every
+// other scheme stay rejected.
 func resolveXHRURL(base *url.URL, raw string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
@@ -19,6 +23,9 @@ func resolveXHRURL(base *url.URL, raw string) (*url.URL, error) {
 		u = base.ResolveReference(u)
 	}
 	scheme := strings.ToLower(u.Scheme)
+	if scheme == "data" {
+		return u, nil
+	}
 	if scheme != "http" && scheme != "https" {
 		return nil, fmt.Errorf("unsupported XMLHttpRequest scheme %q", u.Scheme)
 	}

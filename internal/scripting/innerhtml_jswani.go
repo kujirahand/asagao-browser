@@ -116,12 +116,22 @@ func setInnerHTML(b *docBinding, n *dom.Node, s string) {
 // setInnerHTMLIn is setInnerHTML with an explicit parsing context tag,
 // for a <template>'s contents fragment (parsed as in a template).
 func setInnerHTMLIn(b *docBinding, n *dom.Node, ctx, s string) {
-	defer b.syncChildList(n)
 	nodes, sheets, err := dom.ParseFragment(ctx, s)
 	if err != nil {
 		nodes, sheets = nil, nil
 	}
 	b.migrateTemplates(nodes)
+	b.replaceChildrenParsed(n, nodes, sheets)
+}
+
+// replaceChildrenParsed replaces n's children with nodes, already
+// parsed (with their templates migrated), as the innerHTML setter
+// does: one childList record, the sheets registered when n is
+// connected to the main document, and connected scripts and links
+// handed to their hooks. The HTML insertion methods' setHTML shares
+// it (Issue #907).
+func (b *docBinding) replaceChildrenParsed(n *dom.Node, nodes []*dom.Node, sheets []string) {
+	defer b.syncChildList(n)
 	oldChildren := append([]*dom.Node(nil), n.Children...)
 	// Sequentially detach the old children, running the NodeIterator
 	// pre-remove steps for each (Issue #860).

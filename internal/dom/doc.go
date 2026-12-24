@@ -54,6 +54,13 @@ type Node struct {
 	// the top layer. Scripting assigns it from a global counter; it is
 	// 0 for a dialog that is not modal.
 	DialogModalSeq int64
+	// ScriptStarted is a <script> element's "already started" flag
+	// as far as it outlives the session's own bookkeeping: scripting
+	// sets it on the scripts of a DOMParser document and cloning
+	// copies it, so such a script never runs, even after it is
+	// imported, adopted or cloned into the main document (Issue
+	// #907). It is false for every other node.
+	ScriptStarted bool
 	// ShadowRoot is the shadow root attached to this element by
 	// attachShadow, or nil. It is not part of Children: the cascade
 	// renders the shadow tree in place of the element's light children,
@@ -762,7 +769,36 @@ func ParseFragment(contextTag, s string) ([]*Node, []string, error) {
 	}
 	// Restore verbatim "<?...>" data, as in Parse (see boguspi.go).
 	fixRawPIs(out, scanRawPIComments([]byte(s)))
+	markUnclosedScript(out, s)
 	return out, sheets, nil
+}
+
+// markUnclosedScript sets ScriptStarted on a script element the
+// fragment input leaves open at EOF: the HTML fragment parsing rules
+// mark such a script already started, so it never runs (Issue #907).
+// The check is textual — the input's last "<script" (in any case) has
+// no "</script" after it — and the flag goes to the last script
+// element in document order, the one that start tag opened.
+func markUnclosedScript(roots []*Node, s string) {
+	lower := strings.ToLower(s)
+	i := strings.LastIndex(lower, "<script")
+	if i < 0 || strings.Contains(lower[i:], "</script") {
+		return
+	}
+	var last *Node
+	var walk func(ns []*Node)
+	walk = func(ns []*Node) {
+		for _, n := range ns {
+			if n.Tag == "script" {
+				last = n
+			}
+			walk(n.Children)
+		}
+	}
+	walk(roots)
+	if last != nil {
+		last.ScriptStarted = true
+	}
 }
 
 // hoistPageBreakChildren moves the children of every <page-break> element

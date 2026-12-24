@@ -121,7 +121,7 @@ func (b *docBinding) attachDeclarativeShadowRoots(root *dom.Node) {
 	}
 	var walk func(x *dom.Node)
 	walk = func(x *dom.Node) {
-		if x.Tag == "template" {
+		if isHTMLTemplate(x) {
 			for _, c := range b.ensureContent(x).Children {
 				walk(c)
 			}
