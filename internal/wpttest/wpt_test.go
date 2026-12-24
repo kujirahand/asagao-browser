@@ -213,6 +213,16 @@ var skippedFiles = map[string]map[string]string{
 		"EventListener-incumbent-global-subframe-2.sub.html":  "wpt-server-substitution",
 		"EventListener-incumbent-global-subsubframe.sub.html": "wpt-server-substitution",
 	},
+	"sanitizer-api": {
+		// Generates 700+ subtests in a single job (html5lib
+		// testcase data expanded in a loop); the job always fires
+		// the session memory limit before collection completes, so
+		// no DOM verdict can be obtained (Issue #953, measured
+		// repeatedly: 700+ results collected per run, none of them
+		// failures, done=false every time). Same treatment as the
+		// NodeList tampered files (Issue #888).
+		"sanitizer-javascript-url.html": "session-resource-limit-always",
+	},
 }
 
 // reportShim replaces /resources/testharnessreport.js. It registers

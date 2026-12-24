@@ -11,10 +11,16 @@ import (
 // HTML insertion methods (Issue #907, WPT domparsing): setHTML /
 // appendHTML / prependHTML on elements (and shadow roots), and
 // beforeHTML / afterHTML / replaceWithHTML on child nodes, each with an
-// Unsafe variant. No sanitizer runs: the input is parsed as is and a
-// sanitizer option is ignored. The safe variants mark every parsed
-// script already started so it never runs; the Unsafe variants leave
-// the scripts runnable only when options.runScripts is true.
+// Unsafe variant. The safe variants sanitize the parsed fragment with
+// options.sanitizer, or the "default" preset without one, and remove
+// unsafe content whatever the configuration allows; the Unsafe
+// variants sanitize only when given a sanitizer, with permissive
+// defaults (Issue #953, sanitize_jswani.go). The safe variants also do
+// nothing when the parsing context is a script element, and mark every
+// parsed script already started so it never runs (their sanitizing
+// removes scripts anyway; the marking stays as a second line). The
+// Unsafe variants leave the scripts runnable only when
+// options.runScripts is true.
 //
 // The parsed nodes enter the tree through insertChild (the appendChild
 // path), carried by a temporary DocumentFragment so the insertion is a
@@ -80,25 +86,54 @@ func (h *htmlInserter) contextTag(target *dom.Node) string {
 	return "body"
 }
 
+// sanitizer returns the configuration a variant sanitizes its fragment
+// with (nil for none), from the options argument of call. Read after
+// the hierarchy checks and before runScripts, in the spec's order (the
+// fragment parsing algorithm steps).
+func (h *htmlInserter) sanitizer(call jswani.FunctionCall, unsafe bool, method string) *sanitizerConfig {
+	if h.b.sanitizerOptions == nil {
+		return nil
+	}
+	dict := "SetHTMLOptions"
+	if unsafe {
+		dict = "SetHTMLUnsafeOptions"
+	}
+	return h.b.sanitizerOptions(call.Argument(1), !unsafe, dict, "Failed to execute '"+method+"': ")
+}
+
 // parse parses markup in ctx and returns the nodes in a fragment
-// holder, with scripts marked started unless run is set, declarative
-// shadow roots attached and templates' content moved into their
-// contents fragments.
-func (h *htmlInserter) parse(ctx, markup string, run bool) (*dom.Node, []string) {
+// holder, sanitized with cfg when it is non-nil, with scripts marked
+// started unless run is set, declarative shadow roots attached and
+// templates' content moved into their contents fragments.
+func (h *htmlInserter) parse(ctx, markup string, run bool, cfg *sanitizerConfig) (*dom.Node, []string) {
 	nodes, sheets, err := dom.ParseFragment(ctx, markup)
 	if err != nil {
 		nodes, sheets = nil, nil
-	}
-	if !run {
-		// Before the templates migrate, so scripts in template
-		// content are reached too.
-		markFragmentScriptsStarted(nodes)
 	}
 	frag := &dom.Node{Tag: fragmentTag, Attr: map[string]string{}}
 	for _, c := range nodes {
 		c.Parent = frag
 	}
 	frag.Children = nodes
+	if cfg != nil {
+		// Sanitizing comes first (Issue #953). The spec sanitizes while
+		// the parser builds the tree, and the parser attaches a
+		// declarative shadow root when it meets the template, so a
+		// template the configuration removes, or one that loses its
+		// shadowrootmode attribute, attaches nothing, and a shadow root
+		// that is attached holds sanitized content (WPT
+		// sethtml-with-declarative-shadow-root.html). It also runs
+		// before the templates migrate, so template contents are still
+		// children and get sanitized with the rest
+		// (sethtml-tree-construction.sub.dat). Removed style elements
+		// must not register sheets, so the list is rebuilt.
+		sheets = cfg.sanitizeFragment(frag)
+	}
+	if !run {
+		// Before the templates migrate, so scripts in template
+		// content are reached too.
+		markFragmentScriptsStarted(frag.Children)
+	}
 	h.b.attachDeclarativeShadowRoots(frag)
 	h.b.migrateTemplates(frag.Children)
 	return frag, sheets
@@ -131,12 +166,16 @@ func (h *htmlInserter) installContainer(o *jswani.Object, n *dom.Node) {
 		setName, appendName, prependName := "setHTML"+suffix, "appendHTML"+suffix, "prependHTML"+suffix
 		o.Set(setName, func(call jswani.FunctionCall) jswani.Value {
 			markup := h.markupArg(call, setName)
-			run := unsafeRun(unsafe, call)
 			t := target()
+			if !unsafe && isScriptContext(t) {
+				return jswani.Undefined()
+			}
+			cfg := h.sanitizer(call, unsafe, setName)
+			run := unsafeRun(unsafe, call)
 			// The html element parses with itself as the context, which
 			// yields its head and body (completed by the parser when the
 			// markup lacks them), so they replace the old ones.
-			frag, sheets := h.parse(h.contextTag(t), markup, run)
+			frag, sheets := h.parse(h.contextTag(t), markup, run, cfg)
 			nodes := frag.Children
 			frag.Children = nil
 			b.replaceChildrenParsed(t, nodes, sheets)
@@ -154,9 +193,13 @@ func (h *htmlInserter) installContainer(o *jswani.Object, n *dom.Node) {
 				if isHTMLHTMLElement(n) {
 					h.hierarchyRequest(name)
 				}
-				run := unsafeRun(unsafe, call)
 				t := target()
-				frag, _ := h.parse(h.contextTag(t), markup, run)
+				if !unsafe && isScriptContext(t) {
+					return jswani.Undefined()
+				}
+				cfg := h.sanitizer(call, unsafe, name)
+				run := unsafeRun(unsafe, call)
+				frag, _ := h.parse(h.contextTag(t), markup, run, cfg)
 				var ref *dom.Node
 				if atStart && len(t.Children) > 0 {
 					ref = t.Children[0]
@@ -202,8 +245,12 @@ func (h *htmlInserter) installChildNode(o *jswani.Object, n *dom.Node) {
 				if isHTMLHTMLElement(parent) {
 					h.hierarchyRequest(name)
 				}
+				if !unsafe && isScriptContext(parent) {
+					return jswani.Undefined()
+				}
+				cfg := h.sanitizer(call, unsafe, name)
 				run := unsafeRun(unsafe, call)
-				frag, _ := h.parse(h.contextTag(parent), markup, run)
+				frag, _ := h.parse(h.contextTag(parent), markup, run, cfg)
 				switch p {
 				case before:
 					h.insert(parent, frag, n)
