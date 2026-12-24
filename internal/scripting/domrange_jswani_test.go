@@ -93,7 +93,10 @@ r.setStart(t1, 2); r.setEnd(t1, 8);
 eq("comparePoint-before", r.comparePoint(t1, 0), -1);
 eq("comparePoint-inside", r.comparePoint(t1, 5), 0);
 eq("comparePoint-after", r.comparePoint(t2, 0), 1);
-eq("comparePoint-other-doc", r.comparePoint(new Document(), 0), -1);
+// Corrected in Issue #902: the DOM spec (and WPT Range-comparePoint)
+// require a WrongDocumentError when the point's root differs from
+// the range's root; the old expectation of -1 was wrong.
+throws("comparePoint-other-doc", "WrongDocumentError", function(){ r.comparePoint(new Document(), 0); });
 eq("isPointInRange-in", r.isPointInRange(t1, 8), true);
 eq("isPointInRange-out", r.isPointInRange(t1, 9), false);
 eq("intersectsNode-p1", r.intersectsNode(p1), true);
@@ -269,5 +272,98 @@ bad.join("\n");
 	}
 	if strings.TrimSpace(got) != "" {
 		t.Errorf("range failures:\n%s", got)
+	}
+}
+
+// Issue #902 stage 1: the boundary-condition order of comparePoint,
+// isPointInRange and compareBoundaryPoints, per the DOM spec steps
+// the WPT dom/ranges matrix files encode:
+//   - comparePoint: root check (WrongDocumentError) comes before the
+//     doctype check, which comes before the offset check.
+//   - isPointInRange: a different root returns false before any of
+//     the throwing checks.
+//   - compareBoundaryPoints: `how` is converted per WebIDL
+//     (unsigned short) before the supported-value check, which comes
+//     before the root check.
+func TestWPT902RangeCompare(t *testing.T) {
+	log, _ := collectLog()
+	doc := parseDoc(t, `<!doctype html><div id="root"><p id="p1">Hello, world</p></div>`)
+	s := NewSession(doc, nil, nil, log)
+	defer s.Close()
+	s.Run(nil)
+	got, has, err := s.Eval(`
+var bad = [];
+function eq(label, a, b){ if (a !== b) bad.push(label + ": got " + JSON.stringify(a) + " want " + JSON.stringify(b)); }
+function throws(label, name, fn){ try { fn(); bad.push(label + ": did not throw"); } catch (e) { if (e.name !== name) bad.push(label + ": threw " + e.name + " want " + name); } }
+var p1 = document.getElementById("p1");
+var t1 = p1.firstChild;
+var r = document.createRange();
+r.setStart(t1, 2); r.setEnd(t1, 8);
+
+// --- comparePoint: root check first ----------------------------------
+var dd = document.createElement("div");
+dd.appendChild(document.createTextNode("detached"));
+throws("cp-detached-root", "WrongDocumentError", function(){ r.comparePoint(dd, 0); });
+var fd = document.implementation.createHTMLDocument("f");
+throws("cp-foreign-body", "WrongDocumentError", function(){ r.comparePoint(fd.body, 0); });
+// A doctype that is its own root: the root check fires before the
+// doctype check.
+var dtFree = document.implementation.createDocumentType("html", "", "");
+throws("cp-doctype-free-root-first", "WrongDocumentError", function(){ r.comparePoint(dtFree, 0); });
+// The document's own doctype: doctype check before the offset check
+// (offset 5 exceeds the doctype's length 0, yet InvalidNodeTypeError
+// must win).
+throws("cp-doctype-before-offset", "InvalidNodeTypeError", function(){ r.comparePoint(document.doctype, 5); });
+throws("cp-doctype", "InvalidNodeTypeError", function(){ r.comparePoint(document.doctype, 0); });
+throws("cp-oob", "IndexSizeError", function(){ r.comparePoint(t1, 99); });
+eq("cp-before", r.comparePoint(t1, 0), -1);
+eq("cp-inside", r.comparePoint(t1, 5), 0);
+eq("cp-after", r.comparePoint(t1, 9), 1);
+
+// --- isPointInRange: different root returns false, never throws ------
+eq("ipr-detached-root", r.isPointInRange(dd, 0), false);
+eq("ipr-doctype-free", r.isPointInRange(dtFree, 0), false);
+eq("ipr-oob-other-root", r.isPointInRange(dd, 99), false);
+throws("ipr-doctype", "InvalidNodeTypeError", function(){ r.isPointInRange(document.doctype, 0); });
+throws("ipr-oob", "IndexSizeError", function(){ r.isPointInRange(t1, 99); });
+eq("ipr-in", r.isPointInRange(t1, 8), true);
+eq("ipr-out", r.isPointInRange(t1, 9), false);
+
+// --- compareBoundaryPoints: WebIDL unsigned short conversion ---------
+var r2 = document.createRange();
+r2.setStart(t1, 2); r2.setEnd(t1, 3);
+// Values converting to 0 (START_TO_START; the two starts are equal).
+eq("cbp-nan", r.compareBoundaryPoints(NaN, r2), 0);
+eq("cbp-inf", r.compareBoundaryPoints(Infinity, r2), 0);
+eq("cbp-neg-inf", r.compareBoundaryPoints(-Infinity, r2), 0);
+eq("cbp-65536", r.compareBoundaryPoints(65536, r2), 0);
+eq("cbp-neg-65536", r.compareBoundaryPoints(-65536, r2), 0);
+eq("cbp-half", r.compareBoundaryPoints(0.5, r2), 0);
+eq("cbp-null", r.compareBoundaryPoints(null, r2), 0);
+eq("cbp-undefined", r.compareBoundaryPoints(undefined, r2), 0);
+eq("cbp-quasit", r.compareBoundaryPoints("quasit", r2), 0);
+// Values converting to 1 (START_TO_END: this end (t1,8) vs r2's
+// start (t1,2) is after).
+eq("cbp-string1", r.compareBoundaryPoints("1", r2), 1);
+eq("cbp-true", r.compareBoundaryPoints(true, r2), 1);
+// Values converting outside 0..3 still throw NotSupportedError.
+throws("cbp-neg1", "NotSupportedError", function(){ r.compareBoundaryPoints(-1, r2); });
+throws("cbp-4", "NotSupportedError", function(){ r.compareBoundaryPoints(4, r2); });
+// The how check precedes the root check; a valid how against a
+// foreign range throws WrongDocumentError.
+var fr = fd.createRange();
+throws("cbp-badhow-foreign", "NotSupportedError", function(){ r.compareBoundaryPoints(4, fr); });
+throws("cbp-foreign-root", "WrongDocumentError", function(){ r.compareBoundaryPoints(0, fr); });
+
+bad.join("\n");
+`, "wpt902-range-compare")
+	if err != nil {
+		t.Fatalf("eval: %v", err)
+	}
+	if !has {
+		t.Fatal("eval returned no value")
+	}
+	if strings.TrimSpace(got) != "" {
+		t.Errorf("range compare failures:\n%s", got)
 	}
 }
