@@ -3,6 +3,8 @@
 package scripting
 
 import (
+	"strings"
+
 	"github.com/kujirahand/jswani-go/jswani"
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
@@ -15,6 +17,7 @@ type shadowState struct {
 	roots     map[*dom.Node]*dom.Node // host element -> shadow root
 	hosts     map[*dom.Node]*dom.Node // shadow root -> host element
 	modes     map[*dom.Node]string    // host element -> "open" / "closed"
+	clonable  map[*dom.Node]bool      // host element -> clonable (Issue #902)
 	internals map[*dom.Node]*jswani.Object
 }
 
@@ -28,6 +31,7 @@ func installShadow(vm *jswani.Runtime, b *docBinding, ifaces *interfaceSet) {
 		roots:     map[*dom.Node]*dom.Node{},
 		hosts:     map[*dom.Node]*dom.Node{},
 		modes:     map[*dom.Node]string{},
+		clonable:  map[*dom.Node]bool{},
 		internals: map[*dom.Node]*jswani.Object{},
 	}
 	b.shadow = st
@@ -56,6 +60,11 @@ func installShadow(vm *jswani.Runtime, b *docBinding, ifaces *interfaceSet) {
 		}
 		root := &dom.Node{Tag: fragmentTag, Attr: map[string]string{}}
 		st.roots[n], st.hosts[root], st.modes[n] = root, n, mode
+		// A clonable root is copied along with its host by cloneNode
+		// (Issue #902).
+		if c := init.Get("clonable"); !c.IsZero() && c.ToBoolean() {
+			st.clonable[n] = true
+		}
 		n.ShadowRoot, root.ShadowHost = root, n
 		return b.wrap(root)
 	})
@@ -94,4 +103,58 @@ func (b *docBinding) decorateShadowRoot(vm *jswani.Runtime, o *jswani.Object, n 
 	}
 	o.DefineAccessorProperty("host", vm.ToValue(func() jswani.Value { return b.wrap(host) }),
 		jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+}
+
+// attachDeclarativeShadowRoots turns each parsed <template
+// shadowrootmode="open|closed"> under root into a shadow root of its
+// parent element, as the HTML parser does for declarative shadow
+// roots (Issue #902). The template's contents become the root's
+// children and the template itself leaves the tree. A template with an
+// invalid mode, a non-element parent, or a parent that already has a
+// shadow root stays an ordinary template. shadowrootclonable is
+// recorded; shadowrootserializable and shadowrootdelegatesfocus are
+// ignored.
+func (b *docBinding) attachDeclarativeShadowRoots(root *dom.Node) {
+	st := b.shadow
+	if st == nil || root == nil {
+		return
+	}
+	var walk func(x *dom.Node)
+	walk = func(x *dom.Node) {
+		if x.Tag == "template" {
+			for _, c := range b.ensureContent(x).Children {
+				walk(c)
+			}
+			return
+		}
+		for i := 0; i < len(x.Children); {
+			c := x.Children[i]
+			mode, ok := c.Attr["shadowrootmode"]
+			mode = strings.ToLower(mode)
+			if c.Tag != "template" || !ok || (mode != "open" && mode != "closed") ||
+				!isElementNode(x) || st.roots[x] != nil {
+				walk(c)
+				i++
+				continue
+			}
+			sr := &dom.Node{Tag: fragmentTag, Attr: map[string]string{}}
+			f := b.ensureContent(c)
+			for _, k := range f.Children {
+				k.Parent = sr
+			}
+			sr.Children, f.Children = f.Children, nil
+			x.Children = append(x.Children[:i:i], x.Children[i+1:]...)
+			c.Parent = nil
+			st.roots[x], st.hosts[sr], st.modes[x] = sr, x, mode
+			if _, ok := c.Attr["shadowrootclonable"]; ok {
+				st.clonable[x] = true
+			}
+			x.ShadowRoot, sr.ShadowHost = sr, x
+			// Nested declarative templates inside the new root.
+			for _, k := range sr.Children {
+				walk(k)
+			}
+		}
+	}
+	walk(root)
 }
