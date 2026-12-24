@@ -133,6 +133,79 @@ var skippedFiles = map[string]map[string]string{
 		// as Node-parentNode-iframe.html in dom/nodes (Issue #902).
 		"Range-test-iframe.html": "wpt-support-file",
 	},
+	"custom-elements": {
+		// Crashes the whole test process with a Go panic in the
+		// product code (jswaniSession.installCustomElements'
+		// getName path calls Value.ToInteger on an invalid Value,
+		// customelements_jswani.go, measured 2026-12-24 for Issue
+		// #924). A panic cannot be recorded as a baseline failure,
+		// so the file is skipped until that product bug is fixed;
+		// the panic itself is reported on Issue #924.
+		"CustomElementRegistry.html": "product-panic-getname",
+		// Same panic, reached from this file's define() calls with
+		// an observedAttributes value whose "length" is not a
+		// number (Issue #924 measurement, 2026-12-24).
+		"attribute-changed-callback.html": "product-panic-observedattributes",
+		// A reftest and its reference page: the test is a visual
+		// comparison (link rel=match) that this testharness
+		// harness cannot judge (same treatment as the reftest in
+		// dom/nodes).
+		"pseudo-class-defined-print.html":     "wpt-reftest",
+		"pseudo-class-defined-print-ref.html": "wpt-reftest-reference",
+	},
+	"shadow-dom": {
+		// Crashes the whole test process with a Go panic in the
+		// product code (HTMLSlotElement.assignedNodes reads
+		// Get("flatten").ToBoolean() on an invalid Value,
+		// dom_jswani.go, measured 2026-12-24 for Issue #925).
+		// A panic cannot be recorded as a baseline failure, so
+		// the file is skipped until that product bug is fixed;
+		// the panic itself is reported on Issue #925.
+		"HTMLSlotElement-interface.html": "product-panic-assignednodes",
+		// Reftests (link rel=match) and their reference pages:
+		// visual comparisons that this testharness harness
+		// cannot judge (same treatment as the reftest in
+		// dom/nodes). They return no testharness results.
+		"directionality-001.tentative.html":                    "wpt-reftest",
+		"directionality-001-ref.html":                          "wpt-reftest-reference",
+		"directionality-002.tentative.html":                    "wpt-reftest",
+		"directionality-002-ref.html":                          "wpt-reftest-reference",
+		"imperative-slot-layout-invalidation-001.html":         "wpt-reftest",
+		"imperative-slot-layout-invalidation-001-ref.html":     "wpt-reftest-reference",
+		"imperative-slot-print.html":                           "wpt-reftest",
+		"imperative-slot-print-ref.html":                       "wpt-reftest-reference",
+		"invalidate-sibling-different-slots.html":              "wpt-reftest",
+		"invalidate-sibling-different-slots-ref.html":          "wpt-reftest-reference",
+		"layout-slot-no-longer-assigned.html":                  "wpt-reftest",
+		"layout-slot-no-longer-fallback.html":                  "wpt-reftest",
+		"manual-slot-assignment-no-wrong-unassign.html":        "wpt-reftest",
+		"manual-slot-assignment-no-wrong-unassign-ref.html":    "wpt-reftest-reference",
+		"nested-hover-pseudo-class-removal.html":               "wpt-reftest",
+		"shadow-style-invalidation-vw-units.html":              "wpt-reftest",
+		"shadow-style-invalidation-vw-units-ref.html":          "wpt-reftest-reference",
+		"slot-display-contents-display-toggle.html":            "wpt-reftest",
+		"slot-display-contents-display-toggle-ref.html":        "wpt-reftest-reference",
+		"slot-fallback-content-001.html":                       "wpt-reftest",
+		"slot-fallback-content-001-ref.html":                   "wpt-reftest-reference",
+		"slot-fallback-content-002.html":                       "wpt-reftest",
+		"slot-fallback-content-002-ref.html":                   "wpt-reftest-reference",
+		"slot-fallback-content-003.html":                       "wpt-reftest",
+		"slot-fallback-content-003-ref.html":                   "wpt-reftest-reference",
+		"slot-fallback-content-004.html":                       "wpt-reftest",
+		"slot-fallback-content-004-ref.html":                   "wpt-reftest-reference",
+		"slot-fallback-content-005.html":                       "wpt-reftest",
+		"slot-fallback-content-005-ref.html":                   "wpt-reftest-reference",
+		"slot-fallback-content-006.html":                       "wpt-reftest",
+		"slot-fallback-content-006-ref.html":                   "wpt-reftest-reference",
+		"slot-fallback-content-007.html":                       "wpt-reftest",
+		"slot-fallback-content-007-ref.html":                   "wpt-reftest-reference",
+		"slot-fallback-content-008.html":                       "wpt-reftest",
+		"slot-fallback-content-008-ref.html":                   "wpt-reftest-reference",
+		"slot-fallback-content-009.html":                       "wpt-reftest",
+		"slot-fallback-content-009-ref.html":                   "wpt-reftest-reference",
+		"slot-reassignment-with-pending-style-change.html":     "wpt-reftest",
+		"slot-reassignment-with-pending-style-change-ref.html": "wpt-reftest-reference",
+	},
 	"domparsing": {
 		// Needs the WPT server's {{...}} template substitution.
 		"innerhtml-mxss.sub.html": "wpt-server-substitution",
@@ -763,6 +836,14 @@ func TestWPTLists(t *testing.T) {
 
 func TestWPTAbort(t *testing.T) {
 	runArea(t, "wpt-abort", "dom/abort", "baseline-abort.txt")
+}
+
+func TestWPTCustomElements(t *testing.T) {
+	runArea(t, "wpt-custom-elements", "custom-elements", "baseline-custom-elements.txt")
+}
+
+func TestWPTShadowDOM(t *testing.T) {
+	runArea(t, "wpt-shadow-dom", "shadow-dom", "baseline-shadow-dom.txt")
 }
 
 func itoa(i int) string {

@@ -5,9 +5,11 @@
 // reports a quantitative pass rate for the covered Web API surface.
 //
 // Scope: dom/traversal (pilot, Issue #858), dom/nodes and
-// dom/events (Issue #864), and dom/ranges, domparsing,
+// dom/events (Issue #864), dom/ranges, domparsing,
 // dom/collections, dom/lists and dom/abort (Issue #900, measured
-// and baselined only; no product fixes). Everything lives behind the "wpt" build
+// and baselined only; no product fixes), and custom-elements and
+// shadow-dom (Issues #924 and #925, likewise measured and
+// baselined only; no product fixes). Everything lives behind the "wpt" build
 // tag and runs only through `just test-wpt` (which adds the
 // asagao_js tag), so `go test ./...` and `just check` never pay
 // for it.
@@ -33,8 +35,9 @@
 // Known failures are recorded per area in baseline.txt
 // (dom/traversal), baseline-nodes.txt, baseline-events.txt,
 // baseline-ranges.txt, baseline-parsing.txt,
-// baseline-collections.txt, baseline-lists.txt and
-// baseline-abort.txt, one `wpt:<file>#<subtest-index> <class>`
+// baseline-collections.txt, baseline-lists.txt,
+// baseline-abort.txt, baseline-custom-elements.txt and
+// baseline-shadow-dom.txt, one `wpt:<file>#<subtest-index> <class>`
 // per line. A run passes only
 // when the actual failure set equals the area's baseline.
 // Regenerate with UPDATE_BASELINE=1.
