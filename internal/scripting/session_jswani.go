@@ -215,6 +215,9 @@ type jswaniSession struct {
 	cryptoKeyProto *jswani.Object
 	// DOMException instance factory (domexception_jswani.go).
 	domExcMake jswani.Callable
+	// IDL sequence conversion for the Sanitizer API (sanitizer_jswani.go,
+	// Issue #953).
+	sanitizerSeq jswani.Callable
 	// Canvas 2D (canvas_jswani.go; an OffscreenCanvas has a detached node):
 	// bitmaps and context objects by element,
 	// features already warned about, drawImage sources decoded by src (nil
@@ -590,6 +593,7 @@ func (s *jswaniSession) install() {
 	s.installCanvas()
 	s.installDOMImplementation()
 	s.installDOMParser()
+	s.installSanitizer()
 	s.installXMLSerializer()
 	s.installEvents()
 	s.installEventTarget()

@@ -680,7 +680,7 @@ func (x *xhrState) responseDocument() jswani.Value {
 	switch {
 	case essence == "text/html":
 		if x.responseType == "document" {
-			x.responseDoc = x.session.parseHTMLDocument(x.responseText, href)
+			x.responseDoc = x.session.parseHTMLDocument(x.responseText, href, nil)
 		}
 	case essence == "text/xml" || essence == "application/xml" || strings.HasSuffix(essence, "+xml"):
 		x.responseDoc = x.session.parseXMLDocument(x.responseText, essence, href, false)
