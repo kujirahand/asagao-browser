@@ -192,6 +192,17 @@ var skippedFiles = map[string]map[string]string{
 		// Not a test in WPT's own manifest: it is the iframe
 		// document of outerhtml-03.html.
 		"outerhtml-03-support.html": "wpt-support-file",
+		// Load trusted-types/support/csp-violations.js, which is
+		// deliberately not vendored (see testdata/wpt/README.md),
+		// and wait for securitypolicyviolation events that only
+		// the CSP in their .headers files can produce; this
+		// file-based harness cannot serve response headers, so
+		// the events can never fire here (Issue #958; the
+		// no-results degradation with the helper present was
+		// measured in Issue #909). Revisit when .headers CSP can
+		// be applied.
+		"stream-html-with-trusted-types-report-only.html": "csp-violation-events",
+		"stream-html-with-trusted-types-reporting.html":   "csp-violation-events",
 	},
 	"dom/events": {
 		// Requires testdriver (trusted input synthesis), which the
@@ -222,6 +233,24 @@ var skippedFiles = map[string]map[string]string{
 		// failures, done=false every time). Same treatment as the
 		// NodeList tampered files (Issue #888).
 		"sanitizer-javascript-url.html": "session-resource-limit-always",
+		// Load trusted-types/support/csp-violations.js, which is
+		// deliberately not vendored (see testdata/wpt/README.md),
+		// and wait for securitypolicyviolation events that only
+		// the CSP in their .headers files can produce; this
+		// file-based harness cannot serve response headers, so
+		// the events can never fire here (Issue #958; the
+		// no-results degradation with the helper present was
+		// measured in Issue #909). The unvetted-* files assert
+		// violation reporting for unvetted parser options, and
+		// the two report-only files assert report-only behavior;
+		// both need the events. Revisit when .headers CSP can
+		// be applied.
+		"trustedhtml-unvetted-parser-options.html":                       "csp-violation-events",
+		"trustedhtml-unvetted-parser-options-default-createHTML.html":    "csp-violation-events",
+		"trustedhtml-unvetted-parser-options-default-createParserOptions.html": "csp-violation-events",
+		"trustedhtml-unvetted-parser-options-report-only.html":           "csp-violation-events",
+		"sethtml-with-trustedtypes-createParserOptions-report-only.html": "csp-violation-events",
+		"sethtml-xml-document-sanitizer-report-only.html":                "csp-violation-events",
 	},
 }
 
