@@ -678,18 +678,45 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 	// wrapLiveColl builds a live HTMLCollection (Issue #866, final
 	// phase): a proxy whose indexed and named properties are
 	// answered from lister, which re-runs the query on every access,
-	// so a held collection tracks DOM changes. Indexed and named
-	// properties are virtual: assignments to them are refused (the
-	// Set traps report failure, which sloppy mode ignores and
-	// strict mode turns into a TypeError), and they appear in
-	// Object.getOwnPropertyNames ahead of any expando. Everything
-	// else falls through to the plain target object, whose prototype
-	// is HTMLCollection.prototype; expandos live there and can
-	// shadow the prototype's item / namedItem.
+	// so a held collection tracks DOM changes. HTMLCollection is a
+	// WebIDL legacy platform object (Issue #905): its supported
+	// indexed and named properties are virtual and refuse [[Set]],
+	// [[DefineOwnProperty]] and [[Delete]] (the traps report failure,
+	// which sloppy mode ignores and strict mode turns into a
+	// TypeError); no indexed property can be defined at all, even
+	// past the end. They appear in Object.getOwnPropertyNames ahead
+	// of any expando. Expandos (own properties a script set or
+	// defined) live on the plain target object, whose prototype is
+	// HTMLCollection.prototype; they take precedence over named
+	// properties, including ones that appear later, and can shadow
+	// the prototype's item / namedItem. An assignment whose receiver
+	// is not the collection itself (an Object.create child) creates
+	// the property on that receiver instead.
 	wrapLiveColl := func(lister func() []*dom.Node) jswani.Value {
 		ct := &collTarget{lister: lister, wrap: wrap}
 		target := vm.NewObject()
 		target.SetPrototype(ifaces.htmlCollection)
+		// ownExpandos names the target's own properties; ownDescs
+		// keeps the descriptors of the ones made by defineProperty
+		// (those made by assignment are plain writable / enumerable /
+		// configurable data properties).
+		ownExpandos := map[string]bool{}
+		ownDescs := map[string]jswani.PropertyDescriptor{}
+		// self is the proxy, assigned right after it is built.
+		var self *jswani.Object
+		isSelf := func(receiver jswani.Value) bool {
+			ro, ok := receiver.AsObject()
+			return !ok || ro == self || ro == target
+		}
+		hasOwn := func(prop string) bool {
+			if ownExpandos[prop] {
+				return true
+			}
+			return slices.Contains(target.GetOwnPropertyNames(), prop)
+		}
+		// canonIdx reports whether an integer key is an array index
+		// (2^32-1 is not one); other integers are named-property keys.
+		canonIdx := func(idx int) bool { return idx >= 0 && idx < math.MaxUint32 }
 		idxOf := func(s string) (int, bool) {
 			if s == "" {
 				return 0, false
@@ -712,8 +739,138 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			}
 			return jswani.PropertyDescriptor{}, false
 		}
+		// ownDesc is the descriptor of the expando prop: the recorded
+		// defineProperty descriptor (its value refreshed), else a
+		// plain writable / enumerable / configurable data property.
+		ownDesc := func(prop string) jswani.PropertyDescriptor {
+			if d, ok := ownDescs[prop]; ok {
+				if !d.IsAccessor() {
+					d.Value = target.Get(prop)
+				}
+				return d
+			}
+			return jswani.PropertyDescriptor{Value: target.Get(prop), Writable: jswani.FLAG_TRUE, Enumerable: jswani.FLAG_TRUE, Configurable: jswani.FLAG_TRUE}
+		}
+		// getOwnDesc resolves [[GetOwnProperty]] for a string key:
+		// expandos first, then the supported indexed / named
+		// properties, then a scan of the target.
+		getOwnDesc := func(prop string) jswani.PropertyDescriptor {
+			if hasOwn(prop) {
+				return ownDesc(prop)
+			}
+			if d, ok := descFor(prop); ok {
+				return d
+			}
+			for _, k := range target.GetOwnPropertyNames() {
+				if k == prop {
+					return jswani.PropertyDescriptor{Value: target.Get(prop), Writable: jswani.FLAG_TRUE, Enumerable: jswani.FLAG_TRUE, Configurable: jswani.FLAG_TRUE}
+				}
+			}
+			return jswani.PropertyDescriptor{}
+		}
+		// setOnReceiver is an assignment whose receiver is not the
+		// collection (an Object.create child): the property is
+		// created on the receiver.
+		setOnReceiver := func(receiver jswani.Value, prop string, value jswani.Value) bool {
+			ro, ok := receiver.AsObject()
+			if !ok {
+				return false
+			}
+			return ro.DefineDataProperty(prop, value, jswani.FLAG_TRUE, jswani.FLAG_TRUE, jswani.FLAG_TRUE) == nil
+		}
+		// setNamed is [[Set]] on the collection itself for a key that
+		// is not an array index.
+		setNamed := func(prop string, value jswani.Value) bool {
+			if hasOwn(prop) {
+				return target.Set(prop, value) == nil
+			}
+			if ct.named(prop) != nil {
+				return false
+			}
+			if target.Set(prop, value) != nil {
+				return false
+			}
+			ownExpandos[prop] = true
+			return true
+		}
+		// defineNamed is [[DefineOwnProperty]] for a key that is not
+		// an array index: refused while a named property (not
+		// shadowed by an expando) exists, otherwise forwarded to the
+		// target and recorded as an expando. Fields the descriptor
+		// leaves unset keep their previous values (or default to
+		// false for a new property), as the target's own definition
+		// does.
+		defineNamed := func(prop string, desc jswani.PropertyDescriptor) bool {
+			had := hasOwn(prop)
+			if !had && ct.named(prop) != nil {
+				return false
+			}
+			var err error
+			if desc.IsAccessor() {
+				err = target.DefineAccessorProperty(prop, desc.Getter, desc.Setter, desc.Configurable, desc.Enumerable)
+			} else {
+				err = target.DefineDataProperty(prop, desc.Value, desc.Writable, desc.Configurable, desc.Enumerable)
+			}
+			if err != nil {
+				return false
+			}
+			var prev jswani.PropertyDescriptor
+			if had {
+				prev = ownDesc(prop)
+			}
+			rec := desc
+			if rec.Configurable == jswani.FLAG_NOT_SET {
+				rec.Configurable = prev.Configurable
+			}
+			if rec.Configurable == jswani.FLAG_NOT_SET {
+				rec.Configurable = jswani.FLAG_FALSE
+			}
+			if rec.Enumerable == jswani.FLAG_NOT_SET {
+				rec.Enumerable = prev.Enumerable
+			}
+			if rec.Enumerable == jswani.FLAG_NOT_SET {
+				rec.Enumerable = jswani.FLAG_FALSE
+			}
+			generic := !desc.IsAccessor() && desc.Value.IsZero() && desc.Writable == jswani.FLAG_NOT_SET
+			if desc.IsAccessor() || (generic && prev.IsAccessor()) {
+				if rec.Getter.IsZero() {
+					rec.Getter = prev.Getter
+				}
+				if rec.Setter.IsZero() {
+					rec.Setter = prev.Setter
+				}
+				rec.Writable = jswani.FLAG_NOT_SET
+			} else {
+				if rec.Writable == jswani.FLAG_NOT_SET {
+					rec.Writable = prev.Writable
+				}
+				if rec.Writable == jswani.FLAG_NOT_SET {
+					rec.Writable = jswani.FLAG_FALSE
+				}
+			}
+			ownExpandos[prop] = true
+			ownDescs[prop] = rec
+			return true
+		}
+		// deleteNamed is [[Delete]] for a key that is not an array
+		// index: expandos are deleted, supported named properties
+		// refuse, and anything else succeeds.
+		deleteNamed := func(prop string) bool {
+			if hasOwn(prop) {
+				if target.Delete(prop) != nil {
+					return false
+				}
+				delete(ownExpandos, prop)
+				delete(ownDescs, prop)
+				return true
+			}
+			return ct.named(prop) == nil
+		}
 		traps := &jswani.ProxyTrapConfig{
-			Get: func(target *jswani.Object, prop string, _ jswani.Value) jswani.Value {
+			Get: func(target *jswani.Object, prop string, receiver jswani.Value) jswani.Value {
+				if hasOwn(prop) {
+					return target.Get(prop)
+				}
 				if idx, ok := idxOf(prop); ok {
 					if els := lister(); idx < len(els) {
 						return wrap(els[idx])
@@ -723,28 +880,54 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				if n := ct.named(prop); n != nil {
 					return wrap(n)
 				}
+				if prop == "length" && !isSelf(receiver) {
+					// The length getter on HTMLCollection.prototype
+					// brand-checks its receiver; resolving it through
+					// target.Get would call it with the target as this
+					// and lose the check (Issue #905).
+					panic(vm.NewTypeError("Failed to execute 'length' on 'HTMLCollection': the object is not an HTMLCollection."))
+				}
 				if v := target.Get(prop); !v.IsZero() {
 					return v
 				}
 				return jswani.Undefined()
 			},
-			GetIdx: func(_ *jswani.Object, idx int, _ jswani.Value) jswani.Value {
-				if els := lister(); idx >= 0 && idx < len(els) {
-					return wrap(els[idx])
+			GetIdx: func(target *jswani.Object, idx int, _ jswani.Value) jswani.Value {
+				if canonIdx(idx) {
+					if els := lister(); idx < len(els) {
+						return wrap(els[idx])
+					}
+					return jswani.Undefined()
+				}
+				prop := strconv.Itoa(idx)
+				if hasOwn(prop) {
+					return target.Get(prop)
+				}
+				if n := ct.named(prop); n != nil {
+					return wrap(n)
 				}
 				return jswani.Undefined()
 			},
-			Set: func(target *jswani.Object, prop string, value jswani.Value, _ jswani.Value) bool {
-				if _, ok := idxOf(prop); ok {
-					return false
+			Set: func(_ *jswani.Object, prop string, value jswani.Value, receiver jswani.Value) bool {
+				if !isSelf(receiver) {
+					return setOnReceiver(receiver, prop, value)
 				}
-				if ct.named(prop) != nil {
-					return false
+				if !hasOwn(prop) {
+					if _, ok := idxOf(prop); ok {
+						return false
+					}
 				}
-				return target.Set(prop, value) == nil
+				return setNamed(prop, value)
 			},
-			SetIdx: func(_ *jswani.Object, _ int, _ jswani.Value, _ jswani.Value) bool {
-				return false
+			SetIdx: func(_ *jswani.Object, idx int, value jswani.Value, receiver jswani.Value) bool {
+				prop := strconv.Itoa(idx)
+				if !isSelf(receiver) {
+					return setOnReceiver(receiver, prop, value)
+				}
+				if canonIdx(idx) {
+					return false
+				}
+				return setNamed(prop, value)
 			},
 			Has: func(target *jswani.Object, prop string) bool {
 				if idx, ok := idxOf(prop); ok {
@@ -757,27 +940,35 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				return !v.IsZero()
 			},
 			HasIdx: func(_ *jswani.Object, idx int) bool {
-				return idx >= 0 && idx < len(lister())
+				if canonIdx(idx) {
+					return idx < len(lister())
+				}
+				prop := strconv.Itoa(idx)
+				return hasOwn(prop) || ct.named(prop) != nil
 			},
-			GetOwnPropertyDescriptor: func(target *jswani.Object, prop string) jswani.PropertyDescriptor {
-				if d, ok := descFor(prop); ok {
-					return d
-				}
-				// An expando set through the Set trap is a plain
-				// writable / enumerable / configurable data
-				// property of the target; report it as such.
-				for _, k := range target.GetOwnPropertyNames() {
-					if k == prop {
-						return jswani.PropertyDescriptor{Value: target.Get(prop), Writable: jswani.FLAG_TRUE, Enumerable: jswani.FLAG_TRUE, Configurable: jswani.FLAG_TRUE}
-					}
-				}
-				return jswani.PropertyDescriptor{}
+			GetOwnPropertyDescriptor: func(_ *jswani.Object, prop string) jswani.PropertyDescriptor {
+				return getOwnDesc(prop)
 			},
 			GetOwnPropertyDescriptorIdx: func(_ *jswani.Object, idx int) jswani.PropertyDescriptor {
-				if els := lister(); idx >= 0 && idx < len(els) {
-					return jswani.PropertyDescriptor{Value: wrap(els[idx]), Writable: jswani.FLAG_FALSE, Enumerable: jswani.FLAG_TRUE, Configurable: jswani.FLAG_TRUE}
+				if canonIdx(idx) {
+					if els := lister(); idx < len(els) {
+						return jswani.PropertyDescriptor{Value: wrap(els[idx]), Writable: jswani.FLAG_FALSE, Enumerable: jswani.FLAG_TRUE, Configurable: jswani.FLAG_TRUE}
+					}
+					return jswani.PropertyDescriptor{}
 				}
-				return jswani.PropertyDescriptor{}
+				return getOwnDesc(strconv.Itoa(idx))
+			},
+			DefineProperty: func(_ *jswani.Object, prop string, desc jswani.PropertyDescriptor) bool {
+				if _, ok := idxOf(prop); ok {
+					return false
+				}
+				return defineNamed(prop, desc)
+			},
+			DefinePropertyIdx: func(_ *jswani.Object, idx int, desc jswani.PropertyDescriptor) bool {
+				if canonIdx(idx) {
+					return false
+				}
+				return defineNamed(strconv.Itoa(idx), desc)
 			},
 			OwnKeys: func(target *jswani.Object) *jswani.Object {
 				els := lister()
@@ -799,21 +990,24 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				}
 				return vm.NewArray(keys...)
 			},
-			DeleteProperty: func(target *jswani.Object, prop string) bool {
-				if _, ok := idxOf(prop); ok {
-					return true
+			DeleteProperty: func(_ *jswani.Object, prop string) bool {
+				if !hasOwn(prop) {
+					if idx, ok := idxOf(prop); ok {
+						return idx >= len(lister())
+					}
 				}
-				if ct.named(prop) != nil {
-					return true
-				}
-				return target.Delete(prop) == nil
+				return deleteNamed(prop)
 			},
-			DeletePropertyIdx: func(_ *jswani.Object, _ int) bool {
-				return true
+			DeletePropertyIdx: func(_ *jswani.Object, idx int) bool {
+				if canonIdx(idx) {
+					return idx >= len(lister())
+				}
+				return deleteNamed(strconv.Itoa(idx))
 			},
 		}
 		proxy := vm.NewProxy(target, traps)
 		po := mustObject(vm.ToValue(proxy))
+		self = po
 		ifaces.collTargets[target] = ct
 		ifaces.collTargets[po] = ct
 		return po.Val()
@@ -1894,18 +2088,55 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 					jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 			}
 			// classList is [PutForwards=value]: the getter always
-			// returns the same list, and assigning to it replaces the
-			// class tokens instead of the list object.
-			classList, syncClassList := newClassListObject(vm, b, n, func(name, msg string) *jswani.Object {
+			// returns the same list, and assigning to it sets the
+			// class attribute verbatim (like the value setter)
+			// instead of replacing the list object.
+			tokenErr := func(name, msg string) *jswani.Object {
 				v, _ := mkAttrErr(jswani.Undefined(), vm.ToValue(name), vm.ToValue(msg))
 				return mustObject(v)
-			})
+			}
+			classList, syncClassList := newTokenListObject(vm, b, n, "class", tokenErr)
 			o.DefineAccessorProperty("classList", vm.ToValue(func() jswani.Value {
 				syncClassList()
 				return classList
 			}),
-				vm.ToValue(func(v jswani.Value) { setClassTokens(b, n, classTokensOf(v.String())) }),
+				vm.ToValue(func(v jswani.Value) {
+					b.setAttrMutating(n, "class", v.String())
+					syncClassList()
+				}),
 				jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			// The other DOMTokenList reflecting attributes (Issue
+			// #905), installed only on the elements that have them;
+			// all are [PutForwards=value] like classList.
+			installTokenList := func(prop, attr string) {
+				list, syncList := newTokenListObject(vm, b, n, attr, tokenErr)
+				o.DefineAccessorProperty(prop, vm.ToValue(func() jswani.Value {
+					syncList()
+					return list
+				}),
+					vm.ToValue(func(v jswani.Value) {
+						b.setAttrMutating(n, attr, v.String())
+						syncList()
+					}),
+					jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			}
+			local := n.Tag
+			if n.Prefix != "" {
+				local = n.Tag[len(n.Prefix)+1:]
+			}
+			if (n.NS == nsXHTML && (local == "a" || local == "area" || local == "link")) ||
+				((n.NS == nsSVG || n.NS == nsMathML) && local == "a") {
+				installTokenList("relList", "rel")
+			}
+			if n.NS == nsXHTML && local == "output" {
+				installTokenList("htmlFor", "for")
+			}
+			if n.NS == nsXHTML && local == "iframe" {
+				installTokenList("sandbox", "sandbox")
+			}
+			if n.NS == nsXHTML && local == "link" {
+				installTokenList("sizes", "sizes")
+			}
 			if n.Tag == "style" || n.Tag == "link" {
 				// The element's own sheet (Issue #490): CSS-in-JS
 				// libraries look here before scanning

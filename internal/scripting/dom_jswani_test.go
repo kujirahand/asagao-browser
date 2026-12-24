@@ -161,7 +161,14 @@ e.dataset.fooBar = "v";
 console.log(e.getAttribute("data-foo-bar"), JSON.stringify(e.dataset));
 delete e.dataset.x;
 console.log(e.hasAttribute("data-x"), Object.keys(e.dataset).join());`)
-	want := `log: 1 true true|log: v {"fooBar":"v","x":"1"}|log: false fooBar`
+	// Dataset keys follow the element's attribute list order, not sorted
+	// order: the HTML Standard builds the DOMStringMap name-value pairs
+	// "in the order that those attributes are listed in the element's
+	// attribute list", and the supported property names keep that order.
+	// Here data-x comes from the document and data-foo-bar is appended by
+	// the dataset setter, so x precedes fooBar. See WPT
+	// dom/collections/domstringmap-supported-property-names.html (Issue #905).
+	want := `log: 1 true true|log: v {"x":"1","fooBar":"v"}|log: false fooBar`
 	if got != want {
 		t.Errorf("log = %q, want %q", got, want)
 	}
