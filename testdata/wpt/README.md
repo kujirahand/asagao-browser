@@ -1,7 +1,7 @@
-# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Custom Elements / Shadow DOM)
+# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM)
 
 Vendored subset of [web-platform-tests/wpt](https://github.com/web-platform-tests/wpt)
-for the WPT testharness harness (Issues #858, #864, #900, #924, #925). The tests run only via
+for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925). The tests run only via
 `just test-wpt`; the normal test suite does not read this directory.
 
 ## Contents and provenance
@@ -26,11 +26,18 @@ for the WPT testharness harness (Issues #858, #864, #900, #924, #925). The tests
 | `dom/lists/*.html` (top level only) | `dom/lists/` | 5 |
 | `dom/abort/*.html` (top level only) | `dom/abort/` | 3 |
 | `common/utils.js` (shared helper for the collections GC and domparsing stream suites) | `common/` | 1 |
+| `sanitizer-api/*.html` (top level only) | `sanitizer-api/` | 50 |
+| `sanitizer-api/*.sub.dat` (html5lib testcase data that four suites fetch) | `sanitizer-api/` | 5 |
+| `sanitizer-api/support/*` | `sanitizer-api/support/` | 3 |
+| `trusted-types/support/helper.sub.js` (helper for the sanitizer-api and domparsing Trusted Types suites; it contains no `{{...}}` variables, so it is vendored unsubstituted under its real name) | `trusted-types/support/` | 1 |
+| `mathml/support/mathml-fragments.js` (helper for the sanitizer-api navigation / javascript-url suites) | `mathml/support/` | 1 |
+| `common/rendering-utils.js` (shared helper for the sanitizer-api navigation suites) | `common/` | 1 |
 | `custom-elements/*.html` (top level only) | `custom-elements/` | 56 |
 | `custom-elements/resources/*` (frame documents and shared scripts) | `custom-elements/resources/` | 4 |
 | `shadow-dom/*.html` (top level only) | `shadow-dom/` | 130 |
 | `shadow-dom/resources/*` (shared scripts) | `shadow-dom/resources/` | 4 |
 | `html/resources/common.js` (shared helper for the shadow-dom attachShadow namespace suite) | `html/resources/` | 1 |
+
 
 - Snapshot commit: `75c374df604fcf5c0057cee2f519ed69247472df` (2026-12-21)
 - License: `LICENSE` — BSD 3-Clause, applies to everything in this directory.
@@ -61,6 +68,40 @@ Not vendored, with reasons:
 - The parsing suites live in WPT's top-level `domparsing/`
   directory (there is no `dom/parsing/`); Issue #900's "parsing"
   area is vendored from there.
+- `trusted-types/support/csp-violations.js`: deliberately not
+  vendored (Issue #909, measured both ways). The three
+  report-only suites that load it —
+  `sethtml-with-trustedtypes-createParserOptions-report-only.html`
+  in sanitizer-api and `stream-html-with-trusted-types-report-only.html`
+  / `stream-html-with-trusted-types-reporting.html` in
+  domparsing — fail fast with individually recorded subtests
+  while the helper is missing (11 and 24 + 24 failures), but
+  with the helper present they wait forever for
+  `securitypolicyviolation` events that only their `.headers`
+  CSP can produce, degrading each file to a single no-results
+  entry and stalling its collection for the full settle window.
+  The other five sanitizer-api files that load it die at top
+  level on the missing Trusted Types API either way. Revisit
+  when Trusted Types support (and a way to apply the
+  `.headers` CSP) exists.
+- `sanitizer-api/META.yml` and `WEB_FEATURES.yml`: repository
+  metadata, not test content.
+- `*.html.headers` files (five under `sanitizer-api/`, two under
+  `domparsing/`): wptserve response-header configuration (CSP
+  report-only headers for the Trusted Types suites). The
+  file-based harness has no server to apply them, so those suites
+  run without their CSP headers and their report-only subtests
+  fail or never register; they are part of the measured baseline.
+- The rest of `domparsing/` that is not vendored: three
+  `.window.js` sources and seven `.xhtml` documents (the two
+  policies above), plus `resources/slow.css` and
+  `resources/slow.sub.js`. The slow pair is referenced by eleven
+  vendored stream suites, but both are WPT-server mechanisms —
+  `slow.sub.js` is built on `{{GET[...]}}` substitution and
+  `slow.css` only stays pending through a `?pipe=trickle(...)`
+  server pipe — so vendoring the bytes would not reproduce their
+  behaviour; the suites fail on the unimplemented streaming
+  surface regardless (Issue #909).
 - The `custom-elements/` and `shadow-dom/` subdirectories
   (`reactions/`, `upgrading/`, `form-associated/`, `registries/`,
   `state/`, `parser/`, `htmlconstructor/`, `declarative/`,
@@ -74,6 +115,7 @@ Not vendored, with reasons:
   vendored but are listed in `skippedFiles` as `wpt-reftest` /
   `wpt-reftest-reference`, because this testharness harness
   cannot judge a visual comparison.
+
 
 ## How the harness uses these files
 
@@ -96,8 +138,8 @@ Each area has its own baseline file in `internal/wpttest`
 (`baseline.txt` for traversal, `baseline-nodes.txt`,
 `baseline-events.txt`, `baseline-ranges.txt`, `baseline-parsing.txt`,
 `baseline-collections.txt`, `baseline-lists.txt`,
-`baseline-abort.txt`, `baseline-custom-elements.txt`,
-`baseline-shadow-dom.txt`) and its own summary line, so the areas' pass
+`baseline-abort.txt`, `baseline-sanitizer.txt`,
+`baseline-custom-elements.txt`, `baseline-shadow-dom.txt`) and its own summary line, so the areas' pass
 rates stay visible separately. Files the harness does not run at all
 are listed in `skippedFiles` in `wpt_test.go` with a reason (testdriver
 trusted input, secure-context `.https.html`, WPT server `{{...}}`
@@ -148,6 +190,62 @@ Failure clusters (details on Issue #900):
 - abort: `AbortSignal.timeout` and the `reason` constructor
   details; the bulk of the upstream suite is `.any.js` and not
   vendored (see above).
+
+## Measured results (2026-12-24, Issue #909)
+
+The `sanitizer-api` area was vendored, measured and baselined
+only; no product code was changed for it.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| sanitizer-api | 590 | 0 | 166 | 424 | 28.1% |
+
+Failure clusters (details on Issue #909):
+
+- About 160 failures are assertion mismatches in the sanitising
+  behaviour itself: the `setHTML` family asagao ships (Issue
+  #907) parses without sanitising, so the html5lib testcase
+  suites (`sanitizer-basic-filtering`, `sanitizer-parseHTML`,
+  `sanitizer-noahs-ark`, `sanitizer-mathml-elements`,
+  `sanitizer-processing-instructions`, …) and the `sethtml-*`
+  behaviour suites fail on the unsanitised output.
+- 110 failures are `Sanitizer is not defined` (the `Sanitizer`
+  constructor and its config normalisation are unimplemented),
+  concentrated in `sanitizer-config.html` (47 of its 72), and
+  most of the 27 `assert_throws` mismatches are the same root
+  cause surfacing as the wrong exception type.
+- 79 failures are `Object has no member 'parseHTML'` — the safe
+  `Document.parseHTML` static is missing (only
+  `Document.parseHTMLUnsafe` exists).
+- 17 files produce no results at all and sit in the baseline as
+  one `no-results` entry each: 13 Trusted Types suites whose top
+  level throws `trustedTypes is not defined` before any test
+  registers, `sanitizer-javascript-url.html` (`Sanitizer` at top
+  level), `sanitizer-custom-elements-constructor.html` (illegal
+  constructor at top level), `sanitizer-inert-document.html`
+  (waits on an `<img>` error event) and
+  `sanitizer-svg-animate.html` (SMIL timing).
+- Five subtests are the wrappers of the suites that `fetch()`
+  their html5lib testcase data from the vendored `.sub.dat`
+  files: `resolveXHRURL` rejects the `file:` scheme by product
+  policy (scripts must not read local files), so the fetch
+  rejects and the suites behind it (adoption agency, script
+  tokenizer, setHTML safety, top-level template/script, and one
+  wrapper inside `sethtml-tree-construction.html`) never
+  register. Their subtests are therefore not in the total at
+  all; the `.sub.dat` bytes are vendored so the gap closes if
+  the harness ever gains a served origin. The `{{host}}` markers
+  inside the `.sub.dat` files appear on both the input and the
+  expected side, so they would compare equal unsubstituted.
+
+The domparsing side of Issue #909 was already vendored and
+measured (Issues #900, #907); its remaining baseline of 1,754
+decomposes into the streaming parse suites (`stream-*`, 1,391),
+the Sanitizer-configured positional methods (`positional-*`,
+283), the Trusted Types stream suite (38), the
+`external-scripts-async` files that need wptserve (33), and 25
+`DOMParser` moretests that belong to Issue #876's frame area,
+not to Sanitizer.
 
 Before this expansion, dom/nodes measured 27.9% (2,469 / 8,853) and
 dom/events 32.5% (190 / 598) on the same snapshot. The events total
