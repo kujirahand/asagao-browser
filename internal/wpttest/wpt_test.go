@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -125,6 +126,12 @@ var skippedFiles = map[string]map[string]string{
 		"Range-mutations-insertData.html":  "session-resource-limit-always",
 		"Range-mutations-replaceData.html": "session-resource-limit-always",
 		"Range-surroundContents.html":      "session-resource-limit-always",
+		// Not a test in WPT's own manifest: it is the support file
+		// that Range-cloneContents.html and the other Range tests
+		// load as their iframe's document. On its own it has no
+		// testharness and returns no results — the same situation
+		// as Node-parentNode-iframe.html in dom/nodes (Issue #902).
+		"Range-test-iframe.html": "wpt-support-file",
 	},
 	"domparsing": {
 		// Needs the WPT server's {{...}} template substitution.
@@ -415,14 +422,103 @@ func markVendoredFrames(areaDir string, doc *dom.Document) bool {
 	return marked
 }
 
+// metaTagRe and metaAttrRe pick <meta> tags and their attributes
+// out of a test file's raw HTML for queryVariants. Attribute order,
+// case and quoting (double, single or none) may vary.
+var (
+	metaTagRe  = regexp.MustCompile(`(?is)<meta\b[^>]*>`)
+	metaAttrRe = regexp.MustCompile(`(?is)([a-z][a-z0-9_:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))`)
+)
+
+// queryVariants returns the query variants a test file declares with
+// <meta name="variant" content="?...">, in document order (Issue
+// #902). Real WPT runs each variant as its own test URL, so a file
+// such as dom/ranges/Range-in-shadow-after-the-shadow-removed.html
+// reads location.search and does nothing useful without one. Only
+// content values starting with "?" are query variants; a "#..."
+// fragment variant or an empty content is not collected.
+func queryVariants(raw []byte) []string {
+	var variants []string
+	for _, tag := range metaTagRe.FindAll(raw, -1) {
+		attrs := map[string]string{}
+		for _, m := range metaAttrRe.FindAllSubmatch(tag, -1) {
+			key := strings.ToLower(string(m[1]))
+			if _, seen := attrs[key]; seen {
+				continue
+			}
+			attrs[key] = string(m[2]) + string(m[3]) + string(m[4])
+		}
+		if !strings.EqualFold(strings.TrimSpace(attrs["name"]), "variant") {
+			continue
+		}
+		if content := strings.TrimSpace(attrs["content"]); strings.HasPrefix(content, "?") {
+			variants = append(variants, content)
+		}
+	}
+	return variants
+}
+
+// runVariants runs one vendored test file once per query variant it
+// declares (Issue #902), or once without a query when it declares
+// none, and merges the runs into a single report. Results are
+// concatenated in variant order, so their indexes (the "#<n>" of
+// the baseline key) number the variants' subtests consecutively.
+// LimitEvents are concatenated too, so a limit firing in any variant
+// keeps the whole file out of the baseline comparison as before.
+// Done and Alive hold only if they hold for every variant, Capped
+// if it holds for any, and Waited is the total wait. The harness
+// status and message are the first variant's, replaced by the first
+// later one that did not report OK, so a broken variant stays
+// visible in the no-results log line.
+func runVariants(t *testing.T, areaDir, name string) fileReport {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(testdataRoot, filepath.FromSlash(areaDir), name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	variants := queryVariants(raw)
+	if len(variants) == 0 {
+		return runFile(t, areaDir, name, "")
+	}
+	var merged fileReport
+	for i, v := range variants {
+		rep := runFile(t, areaDir, name, v)
+		t.Logf("%s%s: collected %d result(s), done=%v capped=%v waited=%s",
+			name, v, len(rep.Results), rep.Done, rep.Capped, rep.Waited.Round(time.Millisecond))
+		if i == 0 {
+			merged = rep
+			continue
+		}
+		merged.Results = append(merged.Results, rep.Results...)
+		merged.LimitEvents = append(merged.LimitEvents, rep.LimitEvents...)
+		merged.Done = merged.Done && rep.Done
+		merged.Capped = merged.Capped || rep.Capped
+		merged.Alive = merged.Alive && rep.Alive
+		merged.Waited += rep.Waited
+		if merged.HarnessStatus == 0 && rep.HarnessStatus != 0 {
+			merged.HarnessStatus = rep.HarnessStatus
+			merged.HarnessMessage = rep.HarnessMessage
+		}
+	}
+	return merged
+}
+
 // runFile runs one vendored test file. areaDir is the vendored
-// directory relative to testdataRoot (e.g. "dom/nodes").
-func runFile(t *testing.T, areaDir, name string) fileReport {
+// directory relative to testdataRoot (e.g. "dom/nodes"). query is a
+// query variant (see queryVariants) to put on the page URL, with or
+// without its leading "?"; "" runs the file without a query.
+func runFile(t *testing.T, areaDir, name, query string) fileReport {
 	t.Helper()
 	rel := filepath.Join(filepath.FromSlash(areaDir), name)
 	raw, err := os.ReadFile(filepath.Join(testdataRoot, rel))
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Log lines name the variant too, so each run of a file with
+	// query variants stays identifiable (Issue #902).
+	query = strings.TrimPrefix(query, "?")
+	if query != "" {
+		name += "?" + query
 	}
 	doc, err := dom.Parse(bytes.NewReader(raw))
 	if err != nil {
@@ -436,9 +532,11 @@ func runFile(t *testing.T, areaDir, name string) fileReport {
 	// The test file's own file: URL is the document URL: a frame
 	// src relative to the test file resolves against its directory,
 	// as it resolves against the document's URL on the WPT server.
+	// A query variant goes on that URL, where location.search reads
+	// it back as on the WPT server's variant URL (Issue #902).
 	var pageURL *url.URL
 	if abs, err := filepath.Abs(filepath.Join(testdataRoot, rel)); err == nil {
-		pageURL = &url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}
+		pageURL = &url.URL{Scheme: "file", Path: filepath.ToSlash(abs), RawQuery: query}
 	}
 	s := scripting.NewSession(doc, pageURL, nil, func(level, text string) {
 		logs = append(logs, level+": "+text)
@@ -583,7 +681,9 @@ func runArea(t *testing.T, kind, areaDir, baseline string) {
 			t.Logf("skip %s: %s", name, reason)
 			continue
 		}
-		rep := runFile(t, areaDir, name)
+		// A file with query variants runs once per variant and comes
+		// back as one merged report (Issue #902).
+		rep := runVariants(t, areaDir, name)
 		// Always log how collection settled for this file, so a
 		// future flake can be traced to the file (and to a capped
 		// wait) from the log alone.

@@ -4213,6 +4213,8 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		return nil
 	}
 	installShadow(vm, b, ifaces)
+	// Parsed <template shadowrootmode> become shadow roots (Issue #902).
+	b.attachDeclarativeShadowRoots(root)
 	// Query methods live on the prototypes so that polyfills which save
 	// and wrap Element.prototype.querySelector etc. (GitHub's popover
 	// polyfill) find an original, and so that their non-writable
@@ -4581,6 +4583,9 @@ func (b *docBinding) migrateTemplates(nodes []*dom.Node) {
 // templates work); a shallow clone leaves the content empty.
 func (b *docBinding) cloneWithContent(n *dom.Node, deep bool) *dom.Node {
 	c := cloneNode(n, deep)
+	// A clonable shadow root is copied even by a shallow clone (DOM
+	// clone steps, step 6; Issue #902).
+	b.cloneShadowInto(n, c)
 	if deep {
 		b.copyContents(n, c)
 	}
@@ -4588,7 +4593,9 @@ func (b *docBinding) cloneWithContent(n *dom.Node, deep bool) *dom.Node {
 }
 
 // copyContents walks the original and its deep clone in parallel and
-// fills each cloned template's fragment from the original's.
+// fills each cloned template's fragment from the original's. Shadow
+// hosts among the descendants get their clonable shadow roots copied
+// as well (Issue #902).
 func (b *docBinding) copyContents(src, dst *dom.Node) {
 	if src.Tag == "template" {
 		sf, df := b.ensureContent(src), b.ensureContent(dst)
@@ -4601,8 +4608,32 @@ func (b *docBinding) copyContents(src, dst *dom.Node) {
 	}
 	for i, ch := range src.Children {
 		if i < len(dst.Children) {
+			b.cloneShadowInto(ch, dst.Children[i])
 			b.copyContents(ch, dst.Children[i])
 		}
+	}
+}
+
+// cloneShadowInto gives the clone dst of a shadow host src a deep
+// copy of src's shadow root when that root is clonable (Issue #902).
+// Non-clonable roots, and nodes that are not hosts, are left alone.
+func (b *docBinding) cloneShadowInto(src, dst *dom.Node) {
+	st := b.shadow
+	if st == nil || dst.ShadowRoot != nil {
+		return
+	}
+	sr := st.roots[src]
+	if sr == nil || !st.clonable[src] {
+		return
+	}
+	root := &dom.Node{Tag: fragmentTag, Attr: map[string]string{}}
+	st.roots[dst], st.hosts[root], st.modes[dst] = root, dst, st.modes[src]
+	st.clonable[dst] = true
+	dst.ShadowRoot, root.ShadowHost = root, dst
+	for _, ch := range sr.Children {
+		cc := b.cloneWithContent(ch, true)
+		cc.Parent = root
+		root.Children = append(root.Children, cc)
 	}
 }
 
@@ -4732,6 +4763,12 @@ func detachMode(b *docBinding, n *dom.Node, emit bool) {
 // nodes are dropped and runs of adjacent plain text nodes merge
 // into the first (CDATA sections and comments are left alone).
 // Shared by the node wrappers and the document objects.
+//
+// Children are processed left to right as the DOM normalize steps
+// do (Issue #902): an empty text node is removed with the ordinary
+// remove steps (never merged, so a range point before a trailing
+// empty node stays on the parent), and a non-empty one merges into
+// its preceding sibling only when that sibling is plain text.
 func (b *docBinding) normalizeTree(n *dom.Node) {
 	isPlain := func(x *dom.Node) bool { return x.IsText() && !x.CDATA }
 	var normalize func(x *dom.Node)
@@ -4747,16 +4784,19 @@ func (b *docBinding) normalizeTree(n *dom.Node) {
 				detach(b, c)
 				continue
 			}
-			for i+1 < len(x.Children) && isPlain(x.Children[i+1]) {
-				next := x.Children[i+1]
+			if i > 0 && isPlain(x.Children[i-1]) {
+				prev := x.Children[i-1]
 				// The normalize merge steps read the survivor's
 				// length before the data is appended (Issue #866);
 				// the detach afterwards applies the remove steps.
 				if b.rangeMerge != nil {
-					b.rangeMerge(c, next)
+					b.rangeMerge(prev, c)
 				}
-				b.setCharacterDataMutating(c, c.Text+next.Text)
-				detach(b, next)
+				b.setCharacterDataMutating(prev, prev.Text+c.Text)
+				detach(b, c)
+				// The next child shifts into index i and is checked
+				// against the same survivor.
+				continue
 			}
 			i++
 		}

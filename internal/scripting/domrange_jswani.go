@@ -146,7 +146,14 @@ const domRangeJS = `(function() {
   }
   function stateOf(self, what) {
     var st = states.get(self);
-    if (!st) throw new TypeError("Failed to execute '" + what + "' on 'Range': Illegal invocation.");
+    if (!st || st.isStatic) throw new TypeError("Failed to execute '" + what + "' on 'Range': Illegal invocation.");
+    return st;
+  }
+  // staticStateOf is stateOf for StaticRange (Issue #902): the
+  // shared states map holds both kinds, told apart by isStatic.
+  function staticStateOf(self, what) {
+    var st = states.get(self);
+    if (!st || !st.isStatic) throw new TypeError("Failed to execute '" + what + "' on 'StaticRange': Illegal invocation.");
     return st;
   }
   function commonAncestor(st) {
@@ -319,18 +326,56 @@ const domRangeJS = `(function() {
     return r;
   }
 
-  function getter(name, fn) {
-    Object.defineProperty(Range.prototype, name, {
-      get: function() { return fn(stateOf(this, name)); },
+  // getter defines a state-backed accessor on proto; lookup resolves
+  // the receiver's state (stateOf for Range, staticStateOf for
+  // StaticRange, Issue #902).
+  function getter(proto, lookup, name, fn) {
+    Object.defineProperty(proto, name, {
+      get: function() { return fn(lookup(this, name)); },
       enumerable: true, configurable: true
     });
   }
-  getter("startContainer", function(st) { return st.s; });
-  getter("startOffset", function(st) { return st.so; });
-  getter("endContainer", function(st) { return st.e; });
-  getter("endOffset", function(st) { return st.eo; });
-  getter("collapsed", function(st) { return st.s === st.e && st.so === st.eo; });
-  getter("commonAncestorContainer", function(st) { return commonAncestor(st); });
+  function boundaryGetters(proto, lookup) {
+    getter(proto, lookup, "startContainer", function(st) { return st.s; });
+    getter(proto, lookup, "startOffset", function(st) { return st.so; });
+    getter(proto, lookup, "endContainer", function(st) { return st.e; });
+    getter(proto, lookup, "endOffset", function(st) { return st.eo; });
+    getter(proto, lookup, "collapsed", function(st) { return st.s === st.e && st.so === st.eo; });
+  }
+  boundaryGetters(Range.prototype, stateOf);
+  getter(Range.prototype, stateOf, "commonAncestorContainer", function(st) { return commonAncestor(st); });
+
+  // StaticRange (Issue #902): a boundary pair fixed at construction.
+  // The offsets are neither range-checked nor ordered, and the state
+  // stays out of the live set, so DOM mutations never move it.
+  function StaticRange(init) {
+    if (!new.target)
+      throw new TypeError("Failed to construct 'StaticRange': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+    if (init === undefined || init === null || (typeof init !== "object" && typeof init !== "function"))
+      throw new TypeError("Failed to construct 'StaticRange': 1 argument required, but only 0 present.");
+    var keys = ["endContainer", "endOffset", "startContainer", "startOffset"];
+    var vals = {};
+    for (var i = 0; i < keys.length; i++) {
+      var v = init[keys[i]];
+      if (v === undefined)
+        throw new TypeError("Failed to construct 'StaticRange': Failed to read the '" + keys[i] + "' property from 'StaticRangeInit': Required member is undefined.");
+      if (keys[i] === "endContainer" || keys[i] === "startContainer") {
+        if (v === null || typeof v !== "object" || typeof v.nodeType !== "number")
+          throw new TypeError("Failed to construct 'StaticRange': Failed to read the '" + keys[i] + "' property from 'StaticRangeInit': The provided value is not of type 'Node'.");
+      } else {
+        v = v >>> 0;
+      }
+      vals[keys[i]] = v;
+    }
+    var sc = vals.startContainer, ec = vals.endContainer;
+    if (sc.nodeType === 10 || sc.nodeType === 2 || ec.nodeType === 10 || ec.nodeType === 2)
+      throw domExc("InvalidNodeTypeError", "Failed to construct 'StaticRange': The container is a DocumentType or Attr node.");
+    states.set(this, { s: sc, so: vals.startOffset, e: ec, eo: vals.endOffset, isStatic: true });
+  }
+  boundaryGetters(StaticRange.prototype, staticStateOf);
+  Object.defineProperty(StaticRange.prototype, Symbol.toStringTag,
+    { value: "StaticRange", writable: false, enumerable: false, configurable: true });
+  globalThis.StaticRange = StaticRange;
 
   Range.prototype.setStart = function(node, offset) {
     var st = stateOf(this, "setStart");
@@ -453,6 +498,12 @@ const domRangeJS = `(function() {
       referenceNode = st.so < kids.length ? kids[st.so] : null;
     }
     var parent = referenceNode === null ? sn : referenceNode.parentNode;
+    // Ensure pre-insert validity: only an element, document or
+    // fragment can take the node — an Attr-rooted range cannot
+    // (Issue #902). Checked before the text node is split.
+    var pt = parent.nodeType;
+    if (pt !== 1 && pt !== 9 && pt !== 11)
+      throw domExc("HierarchyRequestError", "Failed to execute 'insertNode' on 'Range': The node cannot be inserted at the range's start.");
     if (sn.nodeType === 3) referenceNode = sn.splitText(st.so);
     if (node === referenceNode) referenceNode = referenceNode.nextSibling;
     if (node.parentNode) node.parentNode.removeChild(node);
@@ -499,6 +550,162 @@ const domRangeJS = `(function() {
     })(ca);
     if (e.nodeType === 3) out += e.data.substring(0, st.eo);
     return out;
+  };
+
+  // --- Range.expand (Chromium/WebKit extension, Issue #902) -------
+  // The range grows to unit boundaries without leaving its root, so a
+  // range inside a shadow tree stays there: shadow contents never
+  // appear in childNodes, and the walks below only follow childNodes.
+  var inlineTags = {};
+  ["span", "a", "b", "i", "em", "strong", "small", "code", "sub", "sup", "u", "s",
+   "abbr", "cite", "q", "mark", "time", "br", "wbr"].forEach(function(t) { inlineTags[t] = true; });
+  // Computed display of el, or null when it cannot be read.
+  function displayOf(el) {
+    if (typeof getComputedStyle !== "function") return null;
+    try {
+      var d = getComputedStyle(el).display;
+      if (typeof d === "string" && d !== "") return d;
+    } catch (err) {}
+    return null;
+  }
+  function isInlineEl(el) {
+    var d = displayOf(el);
+    if (d === null) return inlineTags[String(el.localName || el.nodeName).toLowerCase()] === true;
+    return d === "inline";
+  }
+  function isHiddenEl(el) {
+    try { if (el.style && el.style.display === "none") return true; } catch (err) {}
+    if (el.isConnected === false) return false;
+    return displayOf(el) === "none";
+  }
+  // Nearest block-level inclusive ancestor of node, else its root.
+  function blockOf(node) {
+    var last = node;
+    for (var x = node; x; x = x.parentNode) {
+      if (x.nodeType === 1 && !isInlineEl(x)) return x;
+      last = x;
+    }
+    return last;
+  }
+  function isTextData(n) { return n.nodeType === 3 || n.nodeType === 4; }
+  // The text of block as a list of { node, start, len, run } entries
+  // plus their concatenation. A run is a stretch of adjacent sibling
+  // text nodes; an element boundary between two text nodes starts a
+  // new run, and word / sentence scans do not cross runs.
+  function blockText(block) {
+    var list = [], text = "", run = -1;
+    (function walk(n) {
+      var kids = n.childNodes;
+      for (var i = 0; i < kids.length; i++) {
+        var c = kids[i];
+        if (isTextData(c)) {
+          var prev = c.previousSibling;
+          if (!prev || !isTextData(prev) || list.length === 0) run++;
+          list.push({ node: c, start: text.length, len: c.data.length, run: run });
+          text += c.data;
+        } else {
+          walk(c);
+        }
+      }
+    })(block);
+    return { list: list, text: text };
+  }
+  // Text position and run of the boundary point (node, offset) inside
+  // the block's text, or null. forward picks the run after an element
+  // boundary point (for a start), otherwise the run before it.
+  function locate(info, node, offset, forward) {
+    var list = info.list, i;
+    for (i = 0; i < list.length; i++)
+      if (list[i].node === node) {
+        var e = list[i];
+        return { pos: e.start + Math.min(offset, e.len), run: e.run };
+      }
+    if (list.length === 0) return null;
+    var before = 0, count = 0;
+    for (i = 0; i < list.length; i++)
+      if (pos(list[i].node, list[i].len, node, offset) <= 0) { before = i + 1; count = list[i].start + list[i].len; }
+    var k = forward ? (before < list.length ? before : before - 1) : (before > 0 ? before - 1 : 0);
+    var ent = list[k];
+    var p = Math.max(ent.start, Math.min(count, ent.start + ent.len));
+    return { pos: p, run: ent.run };
+  }
+  function runBounds(info, run) {
+    var lo = -1, hi = 0;
+    for (var i = 0; i < info.list.length; i++) {
+      var e = info.list[i];
+      if (e.run !== run) continue;
+      if (lo < 0) lo = e.start;
+      hi = e.start + e.len;
+    }
+    return { lo: lo, hi: hi };
+  }
+  // Inverse of locate within one run: a position at the end of a text
+  // node maps to that node's end rather than the next node's start.
+  function pointAt(info, run, p) {
+    var last = null;
+    for (var i = 0; i < info.list.length; i++) {
+      var e = info.list[i];
+      if (e.run !== run) continue;
+      last = e;
+      if (p <= e.start + e.len) return { node: e.node, offset: Math.max(0, p - e.start) };
+    }
+    return last ? { node: last.node, offset: last.len } : null;
+  }
+  function isWordChar(c) {
+    return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c >= 0x80;
+  }
+  function isSpace(ch) { return /\s/.test(ch); }
+  function isTrimSpace(ch) { return ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "\f"; }
+  function isTerminatorAt(text, k, hi) {
+    var ch = text.charAt(k);
+    return (ch === "." || ch === "!" || ch === "?") && (k + 1 >= hi || isSpace(text.charAt(k + 1)));
+  }
+  // The point (node, offset) moved to the unit boundary on its side.
+  function expandPoint(node, offset, unit, isStart) {
+    var info = blockText(blockOf(node));
+    var loc = locate(info, node, offset, isStart);
+    if (!loc) return null;
+    var b = runBounds(info, loc.run), text = info.text, p = loc.pos;
+    if (unit === "word") {
+      if (isStart) { while (p > b.lo && isWordChar(text.charCodeAt(p - 1))) p--; }
+      else { while (p < b.hi && isWordChar(text.charCodeAt(p))) p++; }
+    } else {
+      // The sentence around p, then trimmed of edge whitespace so the
+      // expanded sentence never starts or ends with it.
+      var k = p - 1;
+      while (k >= b.lo && !isTerminatorAt(text, k, b.hi)) k--;
+      var q = k >= b.lo ? k + 1 : b.lo;
+      var j = p;
+      while (j < b.hi && !isTerminatorAt(text, j, b.hi)) j++;
+      var r = j < b.hi ? j + 1 : b.hi;
+      while (q < r && isTrimSpace(text.charAt(q))) q++;
+      while (r > q && isTrimSpace(text.charAt(r - 1))) r--;
+      p = isStart ? q : r;
+    }
+    return pointAt(info, loc.run, p);
+  }
+  Range.prototype.expand = function(unit) {
+    var st = stateOf(this, "expand");
+    unit = String(unit);
+    if (unit !== "word" && unit !== "sentence" && unit !== "block" && unit !== "document")
+      throw new TypeError("Failed to execute 'expand' on 'Range': The unit '" + unit + "' is not supported.");
+    // Nothing is laid out under a display:none ancestor: no-op.
+    for (var x = st.s; x; x = x.parentNode)
+      if (x.nodeType === 1 && isHiddenEl(x)) return;
+    if (unit === "document") {
+      var root = rootOf(st.s);
+      st.s = root; st.so = 0; st.e = root; st.eo = lengthOf(root);
+      return;
+    }
+    if (unit === "block") {
+      var block = blockOf(st.s);
+      st.s = block; st.so = 0; st.e = block; st.eo = lengthOf(block);
+      return;
+    }
+    var ns = expandPoint(st.s, st.so, unit, true);
+    var ne = expandPoint(st.e, st.eo, unit, false);
+    if (ns) { st.s = ns.node; st.so = ns.offset; }
+    if (ne) { st.e = ne.node; st.eo = ne.offset; }
   };
 
   var constants = { START_TO_START: 0, START_TO_END: 1, END_TO_END: 2, END_TO_START: 3 };
