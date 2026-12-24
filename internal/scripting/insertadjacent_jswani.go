@@ -33,6 +33,16 @@ func childIndex(parent, c *dom.Node) int {
 // fold U+0130 (İ) to "i", wrongly accepting "beforebegİn"
 // (Issue #907, WPT insert_adjacent_html).
 func insertAdjacentHTML(vm *jswani.Runtime, b *docBinding, n *dom.Node, position, text string) {
+	insertAdjacentHTMLWith(vm, b, n, position, text, nil, false)
+}
+
+// insertAdjacentHTMLWith is insertAdjacentHTML for a value Trusted
+// Types resolved (Issue #958): a non-nil cfg (a policy's
+// TrustedHTMLParserOptions configuration) sanitizes the parsed nodes,
+// and run, set only when such options have runScripts true, leaves
+// their scripts unmarked and hands them to b.scriptHook after the
+// splice when the insertion point is connected.
+func insertAdjacentHTMLWith(vm *jswani.Runtime, b *docBinding, n *dom.Node, position, text string, cfg *sanitizerConfig, run bool) {
 	switch asciiLower(position) {
 	case "beforebegin", "afterbegin", "beforeend", "afterend":
 	default:
@@ -73,9 +83,14 @@ func insertAdjacentHTML(vm *jswani.Runtime, b *docBinding, n *dom.Node, position
 	if ctxTag == "html" {
 		nodes = flattenHeadBody(nodes)
 	}
+	if cfg != nil {
+		nodes, sheets = sanitizeNodes(nodes, cfg)
+	}
 	// A template's parsed content is still its ordinary children here
 	// (ensureContent moves it later), so this reaches those scripts too.
-	markFragmentScriptsStarted(nodes)
+	if !run {
+		markFragmentScriptsStarted(nodes)
+	}
 	for _, child := range nodes {
 		child.Parent = parent
 	}
@@ -96,6 +111,9 @@ func insertAdjacentHTML(vm *jswani.Runtime, b *docBinding, n *dom.Node, position
 		for _, t := range sheets {
 			b.document.Sheets = append(b.document.Sheets, dom.SheetRef{Text: t})
 		}
+	}
+	if run {
+		b.runInsertedScripts(parent, nodes)
 	}
 }
 

@@ -116,12 +116,56 @@ func setInnerHTML(b *docBinding, n *dom.Node, s string) {
 // setInnerHTMLIn is setInnerHTML with an explicit parsing context tag,
 // for a <template>'s contents fragment (parsed as in a template).
 func setInnerHTMLIn(b *docBinding, n *dom.Node, ctx, s string) {
-	nodes, sheets, err := dom.ParseFragment(ctx, s)
-	if err != nil {
-		nodes, sheets = nil, nil
-	}
+	nodes, sheets := parseLegacyFragment(ctx, s, nil, false)
 	b.migrateTemplates(nodes)
 	b.replaceChildrenParsed(n, nodes, sheets)
+}
+
+// setInnerHTMLResolved is setInnerHTMLIn for a value Trusted Types
+// resolved (Issue #958): the fragment is sanitized with cfg when a
+// policy's TrustedHTMLParserOptions carries one, and its scripts are
+// marked already started unless the options' runScripts is true.
+func setInnerHTMLResolved(b *docBinding, n *dom.Node, ctx, markup string, cfg *sanitizerConfig, run bool) {
+	nodes, sheets := parseLegacyFragment(ctx, markup, cfg, !run)
+	b.migrateTemplates(nodes)
+	b.replaceChildrenParsed(n, nodes, sheets)
+}
+
+// parseLegacyFragment parses markup as a fragment in the context ctx
+// for the legacy sinks (innerHTML, outerHTML) and returns the
+// parentless nodes with the style texts to register. A non-nil cfg
+// sanitizes them, and mark sets ScriptStarted on their scripts; both
+// are only used when Trusted Types apply (Issue #958).
+func parseLegacyFragment(ctx, markup string, cfg *sanitizerConfig, mark bool) ([]*dom.Node, []string) {
+	nodes, sheets, err := dom.ParseFragment(ctx, markup)
+	if err != nil {
+		return nil, nil
+	}
+	if cfg != nil {
+		nodes, sheets = sanitizeNodes(nodes, cfg)
+	}
+	if mark {
+		markFragmentScriptsStarted(nodes)
+	}
+	return nodes, sheets
+}
+
+// sanitizeNodes sanitizes parsed fragment nodes with cfg through a
+// temporary fragment holder and returns the nodes left, parentless,
+// with the texts of the style elements left among them (Issue #958).
+func sanitizeNodes(nodes []*dom.Node, cfg *sanitizerConfig) ([]*dom.Node, []string) {
+	holder := &dom.Node{Tag: fragmentTag, Attr: map[string]string{}}
+	for _, c := range nodes {
+		c.Parent = holder
+	}
+	holder.Children = nodes
+	sheets := cfg.sanitizeFragment(holder)
+	out := holder.Children
+	holder.Children = nil
+	for _, c := range out {
+		c.Parent = nil
+	}
+	return out, sheets
 }
 
 // replaceChildrenParsed replaces n's children with nodes, already
@@ -144,7 +188,9 @@ func (b *docBinding) replaceChildrenParsed(n *dom.Node, nodes []*dom.Node, sheet
 	// children removed, the parsed children added (Issue #391).
 	b.childListMutating(n, append([]*dom.Node(nil), n.Children...), oldChildren, nil, nil)
 	connectedMain := connectedTo(n, b.root)
-	connectedAny := connectedMain || (b.frameConnected != nil && b.frameConnected(n))
+	// Scripts and links run in a connected shadow tree too (Issue
+	// #958), while its styles stay out of the document's sheets.
+	connectedAny := connectedMain || shadowConnectedTo(n, b.root) || (b.frameConnected != nil && b.frameConnected(n))
 	if b.document != nil && connectedMain {
 		// Styles take effect only in a connected tree: a
 		// detached element's <style> must not change the
@@ -188,5 +234,37 @@ func (b *docBinding) replaceChildrenParsed(n *dom.Node, nodes []*dom.Node, sheet
 				b.linkHook(l)
 			}
 		}
+	}
+}
+
+// runInsertedScripts hands the script elements in the trees rooted at
+// nodes, in document order, to b.scriptHook when parent (where they
+// were inserted) is connected (Issue #958). It serves the legacy sinks
+// whose Trusted Types options resolved runScripts true; the hook skips
+// scripts already started.
+func (b *docBinding) runInsertedScripts(parent *dom.Node, nodes []*dom.Node) {
+	if b.scriptHook == nil {
+		return
+	}
+	if !connectedTo(parent, b.root) && !shadowConnectedTo(parent, b.root) && (b.frameConnected == nil || !b.frameConnected(parent)) {
+		return
+	}
+	// Collect first: a running inline script may mutate the inserted
+	// nodes.
+	var scripts []*dom.Node
+	var walk func(x *dom.Node)
+	walk = func(x *dom.Node) {
+		if x.Tag == "script" {
+			scripts = append(scripts, x)
+		}
+		for _, ch := range x.Children {
+			walk(ch)
+		}
+	}
+	for _, c := range nodes {
+		walk(c)
+	}
+	for _, sc := range scripts {
+		b.scriptHook(sc)
 	}
 }

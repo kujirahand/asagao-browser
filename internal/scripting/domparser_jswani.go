@@ -74,8 +74,31 @@ func (s *jswaniSession) installDOMParser() {
 				if len(call.Arguments) < 1 {
 					panic(vm.NewTypeError("%s", ctx+"1 argument required, but only 0 present."))
 				}
-				html := call.Argument(0).String()
-				cfg := s.sanitizerConfigFromOptions(call.Argument(1), safe, dict, ctx)
+				raw, options := call.Argument(0), call.Argument(1)
+				html := raw.String()
+				// Trusted Types (Issue #958): a TrustedHTMLParserOptions
+				// argument decides the sanitizing in any document.
+				// parseHTML consults no policy; parseHTMLUnsafe runs the
+				// compliant input when trusted types are required.
+				// Otherwise the options dictionary decides, as without
+				// Trusted Types.
+				if s.tt != nil {
+					if h := s.ttOptionsOf(options); h != nil {
+						if safe {
+							return s.parseHTMLDocument(html, s.parsedDocURL(), s.ttSafeConfig(h, ctx))
+						}
+						return s.parseHTMLDocument(html, s.parsedDocURL(), h.cfg)
+					}
+					if !safe && s.tt.required {
+						sink := "Document " + name
+						markup, resolved := s.ttCompliantInput(raw, html, options, sink, true, false)
+						if h := s.ttOptionsOf(resolved); h != nil {
+							return s.parseHTMLDocument(markup, s.parsedDocURL(), h.cfg)
+						}
+						html = markup
+					}
+				}
+				cfg := s.sanitizerConfigFromOptions(options, safe, dict, ctx)
 				return s.parseHTMLDocument(html, s.parsedDocURL(), cfg)
 			})
 		}
