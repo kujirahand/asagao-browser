@@ -1,7 +1,7 @@
-# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort)
+# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Custom Elements / Shadow DOM)
 
 Vendored subset of [web-platform-tests/wpt](https://github.com/web-platform-tests/wpt)
-for the WPT testharness harness (Issues #858, #864, #900). The tests run only via
+for the WPT testharness harness (Issues #858, #864, #900, #924, #925). The tests run only via
 `just test-wpt`; the normal test suite does not read this directory.
 
 ## Contents and provenance
@@ -26,6 +26,11 @@ for the WPT testharness harness (Issues #858, #864, #900). The tests run only vi
 | `dom/lists/*.html` (top level only) | `dom/lists/` | 5 |
 | `dom/abort/*.html` (top level only) | `dom/abort/` | 3 |
 | `common/utils.js` (shared helper for the collections GC and domparsing stream suites) | `common/` | 1 |
+| `custom-elements/*.html` (top level only) | `custom-elements/` | 56 |
+| `custom-elements/resources/*` (frame documents and shared scripts) | `custom-elements/resources/` | 4 |
+| `shadow-dom/*.html` (top level only) | `shadow-dom/` | 130 |
+| `shadow-dom/resources/*` (shared scripts) | `shadow-dom/resources/` | 4 |
+| `html/resources/common.js` (shared helper for the shadow-dom attachShadow namespace suite) | `html/resources/` | 1 |
 
 - Snapshot commit: `75c374df604fcf5c0057cee2f519ed69247472df` (2026-12-21)
 - License: `LICENSE` — BSD 3-Clause, applies to everything in this directory.
@@ -56,6 +61,19 @@ Not vendored, with reasons:
 - The parsing suites live in WPT's top-level `domparsing/`
   directory (there is no `dom/parsing/`); Issue #900's "parsing"
   area is vendored from there.
+- The `custom-elements/` and `shadow-dom/` subdirectories
+  (`reactions/`, `upgrading/`, `form-associated/`, `registries/`,
+  `state/`, `parser/`, `htmlconstructor/`, `declarative/`,
+  `focus/`, `focus-navigation/`, `leaktests/`, `reference-target/`,
+  `untriaged/` and the rest), their `crashtests/` directories and
+  the `.xhtml` / `.svg` documents at their top levels are not
+  vendored, for the same reasons as above (subdirectories other
+  than `resources/`, crash tests, non-HTML documents). The
+  reftests at the shadow-dom top level (and their `-ref.html`
+  reference pages) and the custom-elements print reftest *are*
+  vendored but are listed in `skippedFiles` as `wpt-reftest` /
+  `wpt-reftest-reference`, because this testharness harness
+  cannot judge a visual comparison.
 
 ## How the harness uses these files
 
@@ -78,7 +96,8 @@ Each area has its own baseline file in `internal/wpttest`
 (`baseline.txt` for traversal, `baseline-nodes.txt`,
 `baseline-events.txt`, `baseline-ranges.txt`, `baseline-parsing.txt`,
 `baseline-collections.txt`, `baseline-lists.txt`,
-`baseline-abort.txt`) and its own summary line, so the areas' pass
+`baseline-abort.txt`, `baseline-custom-elements.txt`,
+`baseline-shadow-dom.txt`) and its own summary line, so the areas' pass
 rates stay visible separately. Files the harness does not run at all
 are listed in `skippedFiles` in `wpt_test.go` with a reason (testdriver
 trusted input, secure-context `.https.html`, WPT server `{{...}}`
@@ -145,6 +164,46 @@ baseURI, unload), Range completeness, the Attr node model
 record details, and — for events — activation behaviour of synthetic
 clicks and dispatch on non-Node EventTargets (MessagePort and
 friends).
+
+## Measured results (2026-12-24, Issues #924 / #925)
+
+The two areas added by Issues #924 and #925 were measured and
+baselined only; no product code was changed for them.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| custom-elements | 1,064 | 4 | 264 | 796 | 24.9% |
+| shadow-dom | 771 | 40 | 76 | 655 | 10.4% |
+
+Failure clusters (details on Issues #924 and #925):
+
+- custom-elements: 295 of the 796 failures are the single
+  generated matrix `builtin-coverage.html` — customized built-in
+  elements (`is=` / `extends`) are not implemented, so every
+  built-in's coverage subtests fail together. ElementInternals is
+  the next cluster (about 190 across the role, accessibility and
+  behaviours suites; `attachInternals` exists but the internals
+  surface does not), then `adoptedCallback` (69, not implemented),
+  the dynamic-markup-insertion counter suites (46, including the
+  cross-document one), lifecycle-callback ordering in and out of
+  shadow and template documents (connected 29, disconnected 29)
+  and upgrade semantics (18). Two files are skipped because they
+  crash the test process with a Go panic in product code
+  (`CustomElementRegistry.html`, `attribute-changed-callback.html`;
+  see `skippedFiles`).
+- shadow-dom: 304 of the 655 failures are the single generated
+  matrix `attach-shadow-non-html-namespace.html` — attachShadow
+  does not throw for non-HTML namespaces (266) and the `ShadowRoot`
+  global constructor is not defined (38 of that file; the same
+  missing global appears elsewhere). Then geometry across shadow
+  boundaries (`elementFromPoint` / `elementsFromPoint` 41 and
+  unimplemented, caret and offset suites), `slotchange` timing
+  (32 + 11), event retargeting / composed paths (about 80 across
+  the event suites), the imperative slot API (`slot.assign()` is
+  not implemented, 27, plus the slot suites) and closed-tree slot
+  visibility in `slots.html`. One file is skipped because it
+  crashes the test process with a Go panic in product code
+  (`HTMLSlotElement-interface.html`; see `skippedFiles`).
 
 ## Updating
 
