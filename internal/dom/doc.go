@@ -69,6 +69,14 @@ type Node struct {
 	// ShadowHost is set on a shadow root node and points back to its
 	// host element.
 	ShadowHost *Node
+	// SlotAssignment is set on a shadow root node: "manual" for a root
+	// attached with slotAssignment: "manual", "" (named) otherwise
+	// (Issue #956).
+	SlotAssignment string
+	// ManualAssigned is set on a <slot> element: the ordered nodes given
+	// to slot.assign(), or nil when the slot was never assigned. Only
+	// entries whose parent is the slot's host are assigned (Issue #956).
+	ManualAssigned []*Node
 	// NS is the namespace URI of an element ("" means the null
 	// namespace). Set by the parser from the x/net/html namespace and
 	// by the scripting layer's createElement / createElementNS.

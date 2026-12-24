@@ -189,10 +189,19 @@ type jswaniSession struct {
 	mutProto     *jswani.Object
 	// MutationRecord's prototype, and the Promise intrinsics
 	// captured at install time so mutation delivery can ride the
-	// engine's promise job queue (Issue #866).
+	// engine's promise job queue (Issue #866); mutNotifyQueued marks
+	// a queued notify mutation observers microtask. The slot* fields
+	// are the signal slots for slotchange (slotchange_jswani.go,
+	// Issue #956): slotPending holds signalled slots until the next
+	// notify takes them, and slotSignalSeq / slotSeq keep the order
+	// in which slots outside the document were first signalled.
 	mutRecordProto    *jswani.Object
 	mutPromiseResolve jswani.Callable
 	mutPromiseThen    jswani.Callable
+	mutNotifyQueued   bool
+	slotPending       map[*dom.Node]bool
+	slotSignalSeq     map[*dom.Node]int64
+	slotSeq           int64
 	ioObservers       []*intersectionObserver
 	ioProto           *jswani.Object
 	ioEntryProto      *jswani.Object
@@ -608,6 +617,7 @@ func (s *jswaniSession) install() {
 	s.b.linkHook = s.onLinkInserted
 	s.b.frameConnected = func(n *dom.Node) bool { return s.ownerFrame(n) != nil }
 	s.b.onMutate = s.recordMutation
+	s.b.slotChanged = s.signalSlotChange
 	s.b.readyState = func() string { return s.readyState }
 	s.b.onFormStateChange = func() {
 		s.stylesDirty = true
