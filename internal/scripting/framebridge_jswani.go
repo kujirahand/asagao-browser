@@ -960,7 +960,7 @@ func (s *jswaniSession) platformProtos() map[*jswani.Object]bool {
 	}
 	if s.b != nil && s.b.ifaces != nil {
 		ifc := s.b.ifaces
-		add(ifc.eventTarget, ifc.node, ifc.documentFragment, ifc.text,
+		add(ifc.eventTarget, ifc.node, ifc.documentFragment, ifc.shadowRoot, ifc.text,
 			ifc.cdataSection, ifc.processingInstr, ifc.comment, ifc.documentType,
 			ifc.element, ifc.htmlElem, ifc.htmlUnknown, ifc.svgElem, ifc.mathElem,
 			ifc.document, ifc.documentBase, ifc.xmlDocument, ifc.nodeList,

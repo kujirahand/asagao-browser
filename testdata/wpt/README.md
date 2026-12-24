@@ -317,6 +317,24 @@ genuine failures joined the baselines above.
 | custom-elements | 1,123 | 2 | 293 | 828 | 26.1% |
 | shadow-dom | 789 | 39 | 84 | 666 | 11.2% |
 
+### After the attachShadow host validation (2026-12-24, Issue #954)
+
+`attachShadow` now lives on `Element.prototype` and validates its
+host per the DOM spec's "attach a shadow root" steps: a non-HTML
+namespace, a local name that is neither a valid shadow host name
+nor a valid custom element name, and an element that already hosts
+a shadow root all throw a `NotSupportedError` DOMException.
+`ShadowRoot` is a real interface global (its prototype chains to
+`DocumentFragment.prototype`) and shadow roots are its instances.
+All 304 subtests of `attach-shadow-non-html-namespace.html` pass,
+and 11 more across `Element-interface-attachShadow.html`,
+`Element-interface-attachShadow-custom-element.html`,
+`ShadowRoot-interface.html` and `Node-prototype-cloneNode.html`.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| shadow-dom | 789 | 39 | 399 | 351 | 53.2% |
+
 ## Updating
 
 1. Fetch the files above from the new pinned WPT commit.

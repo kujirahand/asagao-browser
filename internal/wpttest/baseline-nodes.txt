@@ -4,9 +4,6 @@ wpt:MutationObserver-document.html#0 fail
 wpt:MutationObserver-document.html#1 fail
 wpt:MutationObserver-document.html#2 fail
 wpt:Text-constructor.html#15 fail
-wpt:attach-shadow-realm-after-adoption.html#1 fail
-wpt:attach-shadow-realm-after-adoption.html#3 fail
-wpt:attach-shadow-realm-after-adoption.html#4 fail
 wpt:create-element-realm-after-adoption.html#- no-results
 wpt:node-realm-mixed-across-adoption.html#3 fail
 wpt:remove-and-adopt-thcrash.html#0 fail

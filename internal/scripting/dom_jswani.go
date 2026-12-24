@@ -1476,7 +1476,11 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			o.Set("tagName", tagName)
 		}
 		if n.Tag == fragmentTag {
-			o.SetPrototype(ifaces.documentFragment)
+			if n.ShadowHost != nil {
+				o.SetPrototype(ifaces.shadowRoot)
+			} else {
+				o.SetPrototype(ifaces.documentFragment)
+			}
 			o.Set("nodeName", fragmentTag)
 			o.Set("nodeType", 11)
 			b.decorateShadowRoot(vm, o, n)

@@ -21,8 +21,18 @@ type shadowState struct {
 	internals map[*dom.Node]*jswani.Object
 }
 
-// installShadow defines attachShadow, shadowRoot and attachInternals on
-// the element prototypes. They live on the prototypes (not on each
+// validShadowHostNames is the DOM spec's list of local names that
+// may host a shadow root without being custom elements (Issue #954).
+var validShadowHostNames = map[string]bool{
+	"article": true, "aside": true, "blockquote": true, "body": true,
+	"div": true, "footer": true, "h1": true, "h2": true, "h3": true,
+	"h4": true, "h5": true, "h6": true, "header": true, "main": true,
+	"nav": true, "p": true, "section": true, "span": true,
+}
+
+// installShadow defines attachShadow on Element.prototype (with the
+// spec's host validation, Issue #954), shadowRoot, and attachInternals
+// on HTMLElement.prototype. They live on the prototypes (not on each
 // wrapper) so that libraries that save and wrap
 // HTMLElement.prototype.attachShadow, such as GitHub's invoker
 // polyfill, find an original to call.
@@ -42,7 +52,7 @@ func installShadow(vm *jswani.Runtime, b *docBinding, ifaces *interfaceSet) {
 		}
 		return n
 	}
-	ifaces.htmlElem.Set("attachShadow", func(call jswani.FunctionCall) jswani.Value {
+	ifaces.element.Set("attachShadow", func(call jswani.FunctionCall) jswani.Value {
 		n := hostOf(call.This, "attachShadow")
 		init, _ := call.Argument(0).AsObject()
 		if init == nil {
@@ -55,8 +65,23 @@ func installShadow(vm *jswani.Runtime, b *docBinding, ifaces *interfaceSet) {
 		if mode != "open" && mode != "closed" {
 			panic(vm.NewTypeError("attachShadow: mode must be \"open\" or \"closed\""))
 		}
+		// The "attach a shadow root" steps (Issue #954): the host
+		// must be an HTML-namespace element whose local name is a
+		// valid shadow host name or a valid custom element name,
+		// and it must not already host a shadow root. All three
+		// failures are NotSupportedError DOMExceptions.
+		if n.NS != nsXHTML {
+			panic(b.domExc("NotSupportedError", "Failed to execute 'attachShadow' on 'Element': this element is not in the HTML namespace."))
+		}
+		local := n.Tag
+		if n.Prefix != "" {
+			local = n.Tag[len(n.Prefix)+1:]
+		}
+		if !validShadowHostNames[local] && !validCustomElementName(local) {
+			panic(b.domExc("NotSupportedError", "Failed to execute 'attachShadow' on 'Element': this element is not a valid shadow host."))
+		}
 		if st.roots[n] != nil {
-			panic(vm.NewTypeError("attachShadow: this element already has a shadow root"))
+			panic(b.domExc("NotSupportedError", "Failed to execute 'attachShadow' on 'Element': this element already hosts a shadow root."))
 		}
 		root := &dom.Node{Tag: fragmentTag, Attr: map[string]string{}}
 		st.roots[n], st.hosts[root], st.modes[n] = root, n, mode
