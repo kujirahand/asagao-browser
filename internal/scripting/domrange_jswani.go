@@ -124,6 +124,14 @@ const domRangeJS = `(function() {
     if (offset > lengthOf(node))
       throw domExc("IndexSizeError", "Failed to execute '" + what + "' on 'Range': The offset is out of bounds.");
   }
+  // comparePoint / isPointInRange check root first, then doctype, then offset,
+  // following the DOM Standard step order (checkBP has no root step).
+  function checkDoctypeOffset(node, offset, what) {
+    if (node.nodeType === 10)
+      throw domExc("InvalidNodeTypeError", "Failed to execute '" + what + "' on 'Range': The node is a doctype node.");
+    if (offset > lengthOf(node))
+      throw domExc("IndexSizeError", "Failed to execute '" + what + "' on 'Range': The offset is out of bounds.");
+  }
   function setStartBP(st, node, offset) {
     if (rootOf(node) !== rootOf(st.s) || pos(node, offset, st.e, st.eo) > 0) {
       st.e = node; st.eo = offset;
@@ -379,8 +387,10 @@ const domRangeJS = `(function() {
   Range.prototype.comparePoint = function(node, offset) {
     var st = stateOf(this, "comparePoint");
     offset = offset >>> 0;
-    checkBP(node, offset, "comparePoint");
-    if (rootOf(node) !== rootOf(st.s)) return -1;
+    checkNode(node, "comparePoint");
+    if (rootOf(node) !== rootOf(st.s))
+      throw domExc("WrongDocumentError", "Failed to execute 'comparePoint' on 'Range': The node is in a different document.");
+    checkDoctypeOffset(node, offset, "comparePoint");
     if (pos(node, offset, st.s, st.so) < 0) return -1;
     if (pos(node, offset, st.e, st.eo) > 0) return 1;
     return 0;
@@ -388,8 +398,9 @@ const domRangeJS = `(function() {
   Range.prototype.isPointInRange = function(node, offset) {
     var st = stateOf(this, "isPointInRange");
     offset = offset >>> 0;
-    checkBP(node, offset, "isPointInRange");
+    checkNode(node, "isPointInRange");
     if (rootOf(node) !== rootOf(st.s)) return false;
+    checkDoctypeOffset(node, offset, "isPointInRange");
     return pos(node, offset, st.s, st.so) >= 0 && pos(node, offset, st.e, st.eo) <= 0;
   };
   Range.prototype.intersectsNode = function(node) {
@@ -401,11 +412,20 @@ const domRangeJS = `(function() {
     var idx = indexOf(node);
     return pos(parent, idx, st.e, st.eo) < 0 && pos(parent, idx + 1, st.s, st.so) > 0;
   };
+  // WebIDL unsigned short conversion (ToNumber, truncate, modulo 2^16).
+  function toUnsignedShort(v) {
+    var n = Number(v);
+    if (isNaN(n) || n === 0 || n === Infinity || n === -Infinity) return 0;
+    var posInt = (n < 0 ? -1 : 1) * Math.floor(Math.abs(n));
+    var r = posInt % 65536;
+    return r < 0 ? r + 65536 : r;
+  }
   Range.prototype.compareBoundaryPoints = function(how, source) {
     var st = stateOf(this, "compareBoundaryPoints");
     var sst = source && states.get(source);
     if (!sst)
       throw new TypeError("Failed to execute 'compareBoundaryPoints' on 'Range': parameter 2 is not of type 'Range'.");
+    how = toUnsignedShort(how);
     if (how !== 0 && how !== 1 && how !== 2 && how !== 3)
       throw domExc("NotSupportedError", "Failed to execute 'compareBoundaryPoints' on 'Range': The comparison type is not supported.");
     if (rootOf(st.s) !== rootOf(sst.s))
