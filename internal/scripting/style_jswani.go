@@ -340,30 +340,39 @@ func classTokensOf(attr string) []string {
 func classTokens(n *dom.Node) []string { return classTokensOf(n.Attr["class"]) }
 
 func setClassTokens(b *docBinding, n *dom.Node, toks []string) {
+	setTokenListTokens(b, n, "class", toks)
+}
+
+// setTokenListTokens writes a DOMTokenList's token set back to the
+// attribute attr of n, following the DOMTokenList update steps.
+func setTokenListTokens(b *docBinding, n *dom.Node, attr string, toks []string) {
 	if len(toks) == 0 {
 		// The DOMTokenList update steps: an empty token set sets
-		// a present class attribute to the empty string rather
-		// than removing it; an absent attribute stays absent
+		// a present attribute to the empty string rather than
+		// removing it; an absent attribute stays absent
 		// (Issue #866).
-		if _, has := n.Attr["class"]; has {
-			b.setAttrMutating(n, "class", "")
+		if _, has := n.Attr[attr]; has {
+			b.setAttrMutating(n, attr, "")
 		}
 		return
 	}
-	b.setAttrMutating(n, "class", strings.Join(toks, " "))
+	b.setAttrMutating(n, attr, strings.Join(toks, " "))
 }
 
-// newClassListObject builds el.classList for n. domErr builds the named
-// DOMException-style error that token validation throws. The
-// returned sync function refreshes the list's indexed own
-// properties (classList[0], ...) from the current tokens; the
-// classList getter calls it on every access so changes made
-// through the class attribute are reflected too (Issue #866).
-func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node, domErr func(name, msg string) *jswani.Object) (jswani.Value, func()) {
+// newTokenListObject builds a DOMTokenList for n backed by the
+// attribute attr (el.classList, a.relList, output.htmlFor, ...).
+// domErr builds the named DOMException-style error that token
+// validation throws. The returned sync function refreshes the list's
+// indexed own properties (list[0], ...) from the current tokens; the
+// reflecting getter calls it on every access so changes made through
+// the attribute are reflected too (Issue #866, Issue #905).
+func newTokenListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node, attr string, domErr func(name, msg string) *jswani.Object) (jswani.Value, func()) {
 	o := vm.NewObject()
+	tokens := func() []string { return classTokensOf(n.Attr[attr]) }
+	setTokens := func(toks []string) { setTokenListTokens(b, n, attr, toks) }
 	indexed := 0
 	syncIndexes := func() {
-		toks := classTokens(n)
+		toks := tokens()
 		for i, tok := range toks {
 			o.Set(strconv.Itoa(i), tok)
 		}
@@ -386,7 +395,7 @@ func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node, domErr f
 		for _, a := range call.Arguments {
 			validate(a.String())
 		}
-		toks := classTokens(n)
+		toks := tokens()
 		have := map[string]bool{}
 		for _, t := range toks {
 			have[t] = true
@@ -397,7 +406,7 @@ func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node, domErr f
 				toks = append(toks, name)
 			}
 		}
-		setClassTokens(b, n, toks)
+		setTokens(toks)
 		syncIndexes()
 		return jswani.Undefined()
 	})
@@ -410,19 +419,19 @@ func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node, domErr f
 			drop[a.String()] = true
 		}
 		var toks []string
-		for _, t := range classTokens(n) {
+		for _, t := range tokens() {
 			if !drop[t] {
 				toks = append(toks, t)
 			}
 		}
-		setClassTokens(b, n, toks)
+		setTokens(toks)
 		syncIndexes()
 		return jswani.Undefined()
 	})
 	o.Set("toggle", func(call jswani.FunctionCall) jswani.Value {
 		name := call.Argument(0).String()
 		validate(name)
-		toks := classTokens(n)
+		toks := tokens()
 		present := false
 		for _, t := range toks {
 			if t == name {
@@ -441,7 +450,7 @@ func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node, domErr f
 		// and always write.
 		if want && !present {
 			toks = append(toks, name)
-			setClassTokens(b, n, toks)
+			setTokens(toks)
 			syncIndexes()
 		}
 		if !want && present {
@@ -452,7 +461,7 @@ func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node, domErr f
 				}
 			}
 			toks = out
-			setClassTokens(b, n, toks)
+			setTokens(toks)
 			syncIndexes()
 		}
 		return vm.ToValue(want)
@@ -467,13 +476,13 @@ func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node, domErr f
 		}
 		validate(old)
 		validate(repl)
-		toks := classTokens(n)
+		toks := tokens()
 		at := slices.Index(toks, old)
 		if at < 0 {
 			return vm.ToValue(false)
 		}
 		toks[at] = repl
-		setClassTokens(b, n, classTokensOf(strings.Join(toks, " ")))
+		setTokens(classTokensOf(strings.Join(toks, " ")))
 		syncIndexes()
 		return vm.ToValue(true)
 	})
@@ -482,7 +491,7 @@ func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node, domErr f
 		// (null -> "null"), which the Go string conversion
 		// does not do, so read it from the call (Issue #866).
 		name := call.Argument(0).String()
-		for _, t := range classTokens(n) {
+		for _, t := range tokens() {
 			if t == name {
 				return vm.ToValue(true)
 			}
@@ -490,75 +499,37 @@ func newClassListObject(vm *jswani.Runtime, b *docBinding, n *dom.Node, domErr f
 		return vm.ToValue(false)
 	})
 	o.Set("item", func(i int) jswani.Value {
-		toks := classTokens(n)
+		toks := tokens()
 		if i >= 0 && i < len(toks) {
 			return vm.ToValue(toks[i])
 		}
 		return jswani.Null()
 	})
-	// DOMTokenList is iterable and has the usual collection views
-	// (Issue #266): keys are indices, values are the tokens, entries
-	// are [index, token] pairs, and [Symbol.iterator] is values.
-	keys := func() *jswani.Object {
-		return newLiveIterator(vm, func() []jswani.Value {
-			toks := classTokens(n)
-			out := make([]jswani.Value, len(toks))
-			for i := range toks {
-				out[i] = vm.ToValue(i)
-			}
-			return out
-		})
-	}
-	values := func() *jswani.Object {
-		return newLiveIterator(vm, func() []jswani.Value {
-			toks := classTokens(n)
-			out := make([]jswani.Value, len(toks))
-			for i, tok := range toks {
-				out[i] = vm.ToValue(tok)
-			}
-			return out
-		})
-	}
-	entries := func() *jswani.Object {
-		return newLiveIterator(vm, func() []jswani.Value {
-			toks := classTokens(n)
-			out := make([]jswani.Value, len(toks))
-			for i, tok := range toks {
-				out[i] = vm.NewArray(i, tok).Val()
-			}
-			return out
-		})
-	}
-	o.Set("keys", keys)
-	// [Symbol.iterator] must be the same function object as values
-	// (Web IDL iterable), so convert once and share it.
-	valuesFn := vm.ToValue(values)
+	_ = o.DefineDataPropertySymbol(jswani.SymToStringTag, vm.ToValue("DOMTokenList"),
+		jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+	// DOMTokenList is a value iterable (Issue #266). Web IDL requires
+	// keys / values / entries / forEach and [Symbol.iterator] to be
+	// the very Array.prototype functions (Issue #905); they stay live
+	// because length and the indexed own properties are kept in sync.
+	arrayProto := mustObject(mustObject(vm.GlobalObject().Get("Array")).Get("prototype"))
+	o.Set("keys", arrayProto.Get("keys"))
+	valuesFn := arrayProto.Get("values")
 	o.Set("values", valuesFn)
-	o.Set("entries", entries)
-	o.SetSymbol(jswani.SymIterator, valuesFn)
-	o.Set("forEach", func(call jswani.FunctionCall) jswani.Value {
-		fn, ok := jswani.AssertFunction(call.Argument(0))
-		if !ok {
-			panic(vm.NewTypeError("classList.forEach: callback is not a function"))
-		}
-		thisArg := call.Argument(1)
-		for i, tok := range classTokens(n) {
-			if _, err := fn(thisArg, vm.ToValue(tok), vm.ToValue(i), o.Val()); err != nil {
-				panic(err)
-			}
-		}
-		return jswani.Undefined()
-	})
-	o.Set("toString", func() string { return n.Attr["class"] })
+	o.Set("entries", arrayProto.Get("entries"))
+	o.Set("forEach", arrayProto.Get("forEach"))
+	o.SetSymbol(jswani.SymIterator, arrayProto.GetSymbol(jswani.SymIterator))
+	o.Set("toString", func() string { return n.Attr[attr] })
 	if err := o.DefineAccessorProperty("length",
-		vm.ToValue(func(jswani.FunctionCall) jswani.Value { return vm.ToValue(len(classTokens(n))) }),
+		vm.ToValue(func(jswani.FunctionCall) jswani.Value { return vm.ToValue(len(tokens())) }),
 		jswani.Value{}, jswani.FLAG_TRUE, jswani.FLAG_FALSE); err != nil {
 		panic(err)
 	}
+	// The value setter sets the attribute verbatim, without
+	// tokenizing and re-serializing it (Issue #905).
 	if err := o.DefineAccessorProperty("value",
-		vm.ToValue(func(jswani.FunctionCall) jswani.Value { return vm.ToValue(n.Attr["class"]) }),
+		vm.ToValue(func(jswani.FunctionCall) jswani.Value { return vm.ToValue(n.Attr[attr]) }),
 		vm.ToValue(func(v string) {
-			setClassTokens(b, n, classTokensOf(v))
+			b.setAttrMutating(n, attr, v)
 			syncIndexes()
 		}),
 		jswani.FLAG_TRUE, jswani.FLAG_TRUE); err != nil {

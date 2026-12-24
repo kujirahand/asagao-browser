@@ -119,6 +119,8 @@ gao lint page.html                                      # 正しく表示でき�
 - [web-platform-tests](https://github.com/web-platform-tests/wpt)（DOM Traversal のサブセット）：**1,595件のサブテストすべてに合格（100%）**。別の browsing context が必要な cross-realm の3ファイルは除く。
 - [web-platform-tests](https://github.com/web-platform-tests/wpt)（DOM Events のサブセット）：**663件のサブテストすべてに合格（100%）**。testdriver、安全なコンテキスト、WPT サーバーが必要な13ファイルは除く。
 - [web-platform-tests](https://github.com/web-platform-tests/wpt)（DOM Ranges のサブセット）：**35,072件のサブテストすべてに合格（100%）**。セッションのリソース上限を常時超える7ファイルと、他のテスト用のサポートファイル1件は除く。
+- [web-platform-tests](https://github.com/web-platform-tests/wpt)（DOM Lists のサブセット）：**189件のサブテストすべてに合格（100%）**。
+- [web-platform-tests](https://github.com/web-platform-tests/wpt)（DOM Collections のサブセット）：**56件のサブテストすべてに合格（100%）**。
 - 小さなローカルページをヘッドレスで描画したときのピークメモリ使用量は、Chromeの**約2分の1から3分の1**（Linux、PSS）。小さな端末やAIエージェントの自動処理にも向いています（Chrome との比較は [ベンチマーク](docs/benchmark-ja.md) を参照）
 
 ## できないこと（今のところ）

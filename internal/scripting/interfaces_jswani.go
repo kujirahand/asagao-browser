@@ -3,7 +3,6 @@
 package scripting
 
 import (
-	"math"
 	"strings"
 
 	"github.com/kujirahand/jswani-go/jswani"
@@ -400,13 +399,19 @@ func installInterfaces(vm *jswani.Runtime) *interfaceSet {
 	// a detached XML document through the hook installed by
 	// installDocument, like DocumentFragment above.
 	set.setDocumentHook = mkHooked("Document", docProto)
-	// NodeList and HTMLCollection are array-backed (see wrapColl), so
-	// their prototypes chain to Array.prototype, not Node.prototype.
+	// NodeList is array-backed (see wrapColl), so its prototype
+	// chains to Array.prototype, not Node.prototype.
 	arrayProto := mustObject(mustObject(vm.GlobalObject().Get("Array")).Get("prototype"))
 	set.nodeList = mk("NodeList", nil)
 	set.nodeList.SetPrototype(arrayProto)
 	set.htmlCollection = mk("HTMLCollection", nil)
-	set.htmlCollection.SetPrototype(arrayProto)
+	// HTMLCollection.prototype chains to Object.prototype (Issue
+	// #905): HTMLCollection has no iterable declaration, so values /
+	// entries / forEach must not exist on it, but as an interface
+	// with an indexed property getter it still carries an own
+	// [Symbol.iterator] that is %Array.prototype.values%.
+	_ = set.htmlCollection.DefineDataPropertySymbol(jswani.SymIterator,
+		arrayProto.Get("values"), jswani.FLAG_TRUE, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	// HTMLCollection (Issue #866, final phase): collections are
 	// live proxies (see wrapLiveColl in dom_jswani.go), so length
 	// and the item methods live on the prototype — never own
@@ -434,20 +439,17 @@ func installInterfaces(vm *jswani.Runtime) *interfaceSet {
 		if t := collTargetOf(call); t != nil {
 			return vm.ToValue(len(t.lister()))
 		}
-		return vm.ToValue(0)
+		// Brand check, like the item methods (Issue #905).
+		panic(vm.NewTypeError("Failed to execute 'length' on 'HTMLCollection': the object is not an HTMLCollection."))
 	}), jswani.Value{}, jswani.FLAG_TRUE, jswani.FLAG_FALSE)
 	collMethod("item", func(t *collTarget, call jswani.FunctionCall) jswani.Value {
 		els := t.lister()
-		// WebIDL unsigned long conversion: NaN becomes 0, the
-		// fraction is dropped.
-		f := call.Argument(0).ToFloat()
-		if math.IsNaN(f) {
-			f = 0
-		}
-		if f < 0 || f >= float64(len(els)) {
+		// WebIDL unsigned long conversion (Issue #905).
+		idx := unsignedLong(call.Argument(0))
+		if idx >= len(els) {
 			return jswani.Null()
 		}
-		return t.wrap(els[int(f)])
+		return t.wrap(els[idx])
 	})
 	collMethod("namedItem", func(t *collTarget, call jswani.FunctionCall) jswani.Value {
 		if n := t.named(call.Argument(0).String()); n != nil {

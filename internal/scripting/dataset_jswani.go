@@ -3,7 +3,6 @@
 package scripting
 
 import (
-	"sort"
 	"strings"
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
@@ -94,13 +93,14 @@ func (d *datasetObject) Delete(key string) bool {
 	return true
 }
 
+// Keys lists the dataset property names in attribute order, as the
+// supported property names of DOMStringMap are (Issue #905).
 func (d *datasetObject) Keys() []string {
 	var keys []string
-	for a := range d.n.Attr {
-		if p, ok := datasetProp(a); ok {
+	for _, e := range d.n.AttrEntries() {
+		if p, ok := datasetProp(e.Key); ok {
 			keys = append(keys, p)
 		}
 	}
-	sort.Strings(keys)
 	return keys
 }
