@@ -285,10 +285,10 @@ Failure clusters (details on Issues #924 and #925):
   the dynamic-markup-insertion counter suites (46, including the
   cross-document one), lifecycle-callback ordering in and out of
   shadow and template documents (connected 29, disconnected 29)
-  and upgrade semantics (18). Two files are skipped because they
-  crash the test process with a Go panic in product code
-  (`CustomElementRegistry.html`, `attribute-changed-callback.html`;
-  see `skippedFiles`).
+  and upgrade semantics (18). Two files were skipped at
+  measurement time because they crashed the test process with a
+  Go panic in product code (`CustomElementRegistry.html`,
+  `attribute-changed-callback.html`; fixed since, see below).
 - shadow-dom: 304 of the 655 failures are the single generated
   matrix `attach-shadow-non-html-namespace.html` — attachShadow
   does not throw for non-HTML namespaces (266) and the `ShadowRoot`
@@ -299,9 +299,23 @@ Failure clusters (details on Issues #924 and #925):
   (32 + 11), event retargeting / composed paths (about 80 across
   the event suites), the imperative slot API (`slot.assign()` is
   not implemented, 27, plus the slot suites) and closed-tree slot
-  visibility in `slots.html`. One file is skipped because it
-  crashes the test process with a Go panic in product code
-  (`HTMLSlotElement-interface.html`; see `skippedFiles`).
+  visibility in `slots.html`. One file was skipped at
+  measurement time because it crashed the test process with a
+  Go panic in product code (`HTMLSlotElement-interface.html`;
+  fixed since, see below).
+
+### After the panic fixes (2026-12-24, Issues #924 / #925)
+
+The three panicking files are back in the run: `observedAttributes`
+is now converted as a Web IDL `sequence<DOMString>` through
+`@@iterator`, and `assignedNodes` / `assignedElements` read the
+`flatten` option through a guard for a missing property. Their
+genuine failures joined the baselines above.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| custom-elements | 1,123 | 2 | 293 | 828 | 26.1% |
+| shadow-dom | 789 | 39 | 84 | 666 | 11.2% |
 
 ## Updating
 

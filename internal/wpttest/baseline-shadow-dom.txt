@@ -76,6 +76,17 @@ wpt:Extensions-to-Event-Interface.html#4 fail
 wpt:Extensions-to-Event-Interface.html#5 fail
 wpt:Extensions-to-Event-Interface.html#8 fail
 wpt:Extensions-to-Event-Interface.html#9 fail
+wpt:HTMLSlotElement-interface.html#1 fail
+wpt:HTMLSlotElement-interface.html#14 fail
+wpt:HTMLSlotElement-interface.html#15 fail
+wpt:HTMLSlotElement-interface.html#16 fail
+wpt:HTMLSlotElement-interface.html#17 fail
+wpt:HTMLSlotElement-interface.html#2 fail
+wpt:HTMLSlotElement-interface.html#3 fail
+wpt:HTMLSlotElement-interface.html#4 fail
+wpt:HTMLSlotElement-interface.html#5 fail
+wpt:HTMLSlotElement-interface.html#6 fail
+wpt:HTMLSlotElement-interface.html#7 fail
 wpt:HighlightRegistry-highlightsFromPoint.html#0 fail
 wpt:HighlightRegistry-highlightsFromPoint.html#1 fail
 wpt:HighlightRegistry-highlightsFromPoint.html#2 fail
