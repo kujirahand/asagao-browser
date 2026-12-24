@@ -351,6 +351,11 @@ type docBinding struct {
 	// for the href IDL property. Set by installLocation; nil outside
 	// a session, where the attribute value is returned as is.
 	resolveHref func(string) string
+	// sanitizerOptions reads the sanitizer configuration of an HTML
+	// insertion method's options (sanitizerConfigFromOptions, Issue
+	// #953): nil for an unsafe method given no sanitizer. Set by
+	// installSanitizer; nil leaves the insertion methods unsanitized.
+	sanitizerOptions func(options jswani.Value, safe bool, dict, ctx string) *sanitizerConfig
 	// preRemove, when set, runs the NodeIterator pre-remove steps
 	// for a node just before it is detached (Issue #860). Set by
 	// installDocument; nil in bindings without script support.

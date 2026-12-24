@@ -39,7 +39,9 @@ func (s *jswaniSession) installDOMParser() {
 		typ := call.Argument(1).String()
 		switch typ {
 		case "text/html":
-			return s.parseHTMLDocument(str, s.parsedDocURL())
+			// parseFromString takes no sanitizer options (Issue #953):
+			// it never sanitizes.
+			return s.parseHTMLDocument(str, s.parsedDocURL(), nil)
 		case "text/xml", "application/xml", "application/xhtml+xml", "image/svg+xml":
 			// parseFromString creates a Document, never an
 			// XMLDocument, whatever the type (Issue #907, WPT
@@ -53,14 +55,30 @@ func (s *jswaniSession) installDOMParser() {
 	// counterpart of DOMParser's text/html parse, giving the same
 	// frameless document (scripts restored to the tree and marked
 	// already started, the document's own styleSheets) at the same
-	// URL. No sanitizing is done, as the name says.
+	// URL. It sanitizes only when options has a sanitizer member, with
+	// permissive defaults and without removing unsafe content (Issue
+	// #953).
+	//
+	// Document.parseHTML(html, options) (Issue #953) is the safe
+	// counterpart: it always sanitizes, with options.sanitizer or the
+	// "default" preset, and removes unsafe content whatever the
+	// configuration allows.
 	if docCtor, ok := s.b.ifaces.documentBase.Get("constructor").AsObject(); ok {
-		docCtor.Set("parseHTMLUnsafe", func(call jswani.FunctionCall) jswani.Value {
-			if len(call.Arguments) < 1 {
-				panic(vm.NewTypeError("Failed to execute 'parseHTMLUnsafe' on 'Document': 1 argument required, but only 0 present."))
+		for _, safe := range []bool{true, false} {
+			name, dict := "parseHTML", "SetHTMLOptions"
+			if !safe {
+				name, dict = "parseHTMLUnsafe", "ParseHTMLUnsafeOptions"
 			}
-			return s.parseHTMLDocument(call.Argument(0).String(), s.parsedDocURL())
-		})
+			docCtor.Set(name, func(call jswani.FunctionCall) jswani.Value {
+				ctx := "Failed to execute '" + name + "' on 'Document': "
+				if len(call.Arguments) < 1 {
+					panic(vm.NewTypeError("%s", ctx+"1 argument required, but only 0 present."))
+				}
+				html := call.Argument(0).String()
+				cfg := s.sanitizerConfigFromOptions(call.Argument(1), safe, dict, ctx)
+				return s.parseHTMLDocument(html, s.parsedDocURL(), cfg)
+			})
+		}
 	}
 }
 
@@ -99,7 +117,10 @@ func (s *jswaniSession) parsedDocument(root *dom.Node, ddoc *dom.Document, href 
 // parseHTMLDocument parses str as a frameless HTML document at href.
 // The script elements dom.Parse extracted are restored to the tree
 // and all marked already started, so they never run (Issue #907).
-func (s *jswaniSession) parseHTMLDocument(str, href string) jswani.Value {
+// A non-nil cfg sanitizes the parsed tree (Document.parseHTML and
+// parseHTMLUnsafe with a sanitizer, Issue #953); it runs after the
+// scripts are restored, so it sees them where they were parsed.
+func (s *jswaniSession) parseHTMLDocument(str, href string, cfg *sanitizerConfig) jswani.Value {
 	ddoc, err := dom.Parse(strings.NewReader(str))
 	if err != nil {
 		// A string is never binary content; the content check is
@@ -116,6 +137,9 @@ func (s *jswaniSession) parseHTMLDocument(str, href string) jswani.Value {
 		root = root.Parent
 	}
 	restoreParsedScripts(ddoc)
+	if cfg != nil {
+		root = cfg.sanitizeDocument(ddoc, root)
+	}
 	markScriptsStarted(root)
 	return s.parsedDocument(root, ddoc, href, false)
 }
