@@ -765,6 +765,10 @@ func TestWPTAbort(t *testing.T) {
 	runArea(t, "wpt-abort", "dom/abort", "baseline-abort.txt")
 }
 
+func TestWPTSanitizer(t *testing.T) {
+	runArea(t, "wpt-sanitizer", "sanitizer-api", "baseline-sanitizer.txt")
+}
+
 func itoa(i int) string {
 	if i == 0 {
 		return "0"
