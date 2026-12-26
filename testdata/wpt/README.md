@@ -337,6 +337,40 @@ and 11 more across `Element-interface-attachShadow.html`,
 |---|---|---|---|---|---|
 | shadow-dom | 789 | 39 | 399 | 351 | 53.2% |
 
+### After the imperative slot API and slotchange (2026-12-24, Issue #956)
+
+`ShadowRoot.slotAssignment` is implemented: `attachShadow` accepts
+`"manual"` (any other value than `"manual"` / `"named"` throws a
+`TypeError`), and in manual mode `slot.assign(...nodes)` controls
+the distribution — `assignedNodes` / `assignedElements` return the
+manually assigned nodes whose parent is the host, in assignment
+order, and `assign()` with no arguments clears the assignment.
+Distribution for named mode now follows the spec's find-slottables
+(first matching slot wins) and find-flattened-slottables (recursive
+expansion; a slot outside a shadow tree flattens to nothing).
+`slotchange` fires per the DOM "notify mutation observers" model:
+a slot's stored assigned nodes are compared whenever its tree's
+assignment is recomputed (DOM mutations, `slot` / `name` attribute
+changes, `assign()`), fallback content changes signal the slot
+directly, and the events are dispatched after the observer
+callbacks of the same microtask checkpoint. MutationObserver
+delivery was unified into that single notify microtask for this.
+The nested-slot cases of `slotchange-event.html` still fail: they
+need event dispatch along the flattened tree (the event path of a
+slottable goes through its assigned slot), which is not implemented
+yet. That file is categorized as `result-order-race` in the harness
+for now: its async subtests report in completion order, so the
+four remaining failures land on different indexes from run to run
+and an indexed baseline entry cannot be stable (the other 28
+subtests pass; the file returns to the baseline once the flattened
+event path exists and it passes in full). `slotchange.html` now
+reports its 17 subtests individually instead of timing out as one
+entry, which is why the total grew before this categorization.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| shadow-dom | 771 | 40 | 490 | 241 | 67.0% |
+
 ## Updating
 
 1. Fetch the files above from the new pinned WPT commit.

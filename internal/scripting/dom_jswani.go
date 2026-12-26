@@ -518,6 +518,10 @@ type docBinding struct {
 	// (mutation_jswani.go). It is the MutationObserver counterpart
 	// of scriptHook.
 	onMutate func(ev *mutationEvent)
+	// slotChanged, when set by the session, is called with a slot
+	// whose assigned nodes changed, so a slotchange event can be
+	// queued (slotchange_jswani.go, Issue #956).
+	slotChanged func(slot *dom.Node)
 	// readyState, when set by the session, reports the live
 	// document.readyState of the main document ("loading",
 	// "interactive" or "complete"). Without it the document counts as
@@ -1725,36 +1729,22 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		// Element.slot reflects the slot attribute (Issue #866).
 		o.DefineAccessorProperty("slot", vm.ToValue(func() string { return n.Attr["slot"] }),
 			vm.ToValue(func(v string) { b.setAttrMutating(n, "slot", v) }), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
-		// Element.assignedSlot: the slot element of the parent
-		// host's shadow tree whose name matches this element's
-		// slot name ("" is the default slot), or null when the
-		// parent is no shadow host or no slot matches. Only the
-		// no-namespace slot attribute counts (Issue #866).
+		// Element.assignedSlot: the slot of the parent host's
+		// shadow tree this node is assigned to (the first slot
+		// whose name matches the slot attribute, "" being the
+		// default slot, or the assign() slot in manual mode), or
+		// null when there is none or the shadow root is closed.
+		// Only the no-namespace slot attribute counts (Issues
+		// #866, #956).
 		o.DefineAccessorProperty("assignedSlot", vm.ToValue(func() jswani.Value {
-			p := n.Parent
-			if p == nil || p.ShadowRoot == nil {
+			slot := b.findAssignedSlot(n)
+			if slot == nil {
 				return jswani.Null()
 			}
-			name := n.Attr["slot"]
-			var found *dom.Node
-			var walkSlot func(m *dom.Node)
-			walkSlot = func(m *dom.Node) {
-				for _, c := range m.Children {
-					if found != nil {
-						return
-					}
-					if c.Tag == "slot" && c.Attr["name"] == name {
-						found = c
-						return
-					}
-					walkSlot(c)
-				}
-			}
-			walkSlot(p.ShadowRoot)
-			if found == nil {
+			if b.shadow != nil && b.shadow.modes[n.Parent] == "closed" {
 				return jswani.Null()
 			}
-			return wrap(found)
+			return wrap(slot)
 		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		// Node.textContent: a DocumentType's text content is null
 		// and assigning to it does nothing (Issue #866).
@@ -2628,87 +2618,8 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			o.DefineAccessorProperty("srcdoc", vm.ToValue(func() string { return n.Attr["srcdoc"] }),
 				vm.ToValue(func(v string) { b.setAttrMutating(n, "srcdoc", v) }), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		}
-		if n.Tag == "slot" {
-			// HTMLSlotElement.name reflects the name attribute,
-			// and assignedNodes() lists the host children
-			// assigned to this slot (text nodes and slot-less
-			// elements go to the default slot); with
-			// {flatten: true}, an empty assignment falls back to
-			// the slot's own children (Issue #866).
-			o.DefineAccessorProperty("name", vm.ToValue(func() string { return n.Attr["name"] }),
-				vm.ToValue(func(v string) { b.setAttrMutating(n, "name", v) }), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
-			// flattenOpt reads the optional AssignedNodesOptions
-			// dictionary: null, undefined, an omitted argument, or
-			// an object without "flatten" all mean false (Get
-			// returns an invalid Value for a missing property,
-			// Issue #925).
-			flattenOpt := func(call jswani.FunctionCall) bool {
-				arg := call.Argument(0)
-				if arg.IsZero() || jswani.IsUndefined(arg) || jswani.IsNull(arg) {
-					return false
-				}
-				oo, ok := arg.AsObject()
-				if !ok {
-					return false
-				}
-				v := oo.Get("flatten")
-				if v.IsZero() || jswani.IsUndefined(v) || jswani.IsNull(v) {
-					return false
-				}
-				return v.ToBoolean()
-			}
-			o.Set("assignedNodes", func(call jswani.FunctionCall) jswani.Value {
-				root := n
-				for root.Parent != nil {
-					root = root.Parent
-				}
-				host := root.ShadowHost
-				if host == nil {
-					return wrapAll(nil)
-				}
-				name := n.Attr["name"]
-				var out []*dom.Node
-				for _, c := range host.Children {
-					if c.IsText() {
-						if name == "" {
-							out = append(out, c)
-						}
-					} else if c.Attr["slot"] == name {
-						out = append(out, c)
-					}
-				}
-				if len(out) == 0 && flattenOpt(call) {
-					out = append(out, n.Children...)
-				}
-				return wrapAll(out)
-			})
-			o.Set("assignedElements", func(call jswani.FunctionCall) jswani.Value {
-				// Like assignedNodes, but elements only.
-				root := n
-				for root.Parent != nil {
-					root = root.Parent
-				}
-				host := root.ShadowHost
-				if host == nil {
-					return wrapAll(nil)
-				}
-				name := n.Attr["name"]
-				var out []*dom.Node
-				for _, c := range host.Children {
-					if !c.IsText() && c.Attr["slot"] == name {
-						out = append(out, c)
-					}
-				}
-				if len(out) == 0 && flattenOpt(call) {
-					for _, c := range n.Children {
-						if !c.IsText() {
-							out = append(out, c)
-						}
-					}
-				}
-				return wrapAll(out)
-			})
-		}
+		// HTMLSlotElement's name, assignedNodes, assignedElements and
+		// assign live on its prototype (installShadow, Issue #956).
 		if (n.Tag == "body" || n.Tag == "frameset") && b.noBrowse[b.ownerDocOf(n)] {
 			// The WindowEventHandlers properties of a body in a
 			// document without a browsing context read null
@@ -4745,9 +4656,12 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		}
 		return nil
 	}
-	installShadow(vm, b, ifaces)
+	installShadow(vm, b, ifaces, wrapAll)
 	// Parsed <template shadowrootmode> become shadow roots (Issue #902).
 	b.attachDeclarativeShadowRoots(root)
+	// Their slots' current assignment is the slotchange baseline
+	// (Issue #956).
+	b.snapshotSlotSignals()
 	// Query methods live on the prototypes so that polyfills which save
 	// and wrap Element.prototype.querySelector etc. (GitHub's popover
 	// polyfill) find an original, and so that their non-writable
@@ -5197,7 +5111,7 @@ func (b *docBinding) cloneShadowInto(src, dst *dom.Node) {
 	if sr == nil || !st.clonable[src] {
 		return
 	}
-	root := &dom.Node{Tag: fragmentTag, Attr: map[string]string{}}
+	root := &dom.Node{Tag: fragmentTag, Attr: map[string]string{}, SlotAssignment: sr.SlotAssignment}
 	st.roots[dst], st.hosts[root], st.modes[dst] = root, dst, st.modes[src]
 	st.clonable[dst] = true
 	dst.ShadowRoot, root.ShadowHost = root, dst
@@ -5206,6 +5120,12 @@ func (b *docBinding) cloneShadowInto(src, dst *dom.Node) {
 		cc.Parent = root
 		root.Children = append(root.Children, cc)
 	}
+	// Manual assignment (slot.assign()) is deliberately not copied
+	// (Issue #956): the manually assigned nodes belong to the original
+	// host's tree, and copying the references made the clone slot's
+	// assignedNodes() disagree with assignedSlot, which follows
+	// manualOf and still points at the original slot. Clone slots
+	// start with no manual assignment.
 }
 
 // detach removes n from its parent, if any, and clears n.Parent.

@@ -3,6 +3,8 @@
 package scripting
 
 import (
+	"sort"
+
 	"github.com/kujirahand/jswani-go/jswani"
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
@@ -81,9 +83,10 @@ type mutationObserver struct {
 	obj      *jswani.Object
 	regs     []mutationRegistration
 	pending  []*mutationEvent
-	// scheduled is true while a delivery microtask for this
-	// observer is queued, so one checkpoint delivers at most once.
-	scheduled bool
+	// creation is the observer's creation index: the notify
+	// delivers the pending mutation observers in creation order
+	// (DOM 4.3, Issue #956).
+	creation int64
 }
 
 func (s *jswaniSession) installMutationObserver() {
@@ -147,7 +150,8 @@ func (s *jswaniSession) installMutationObserver() {
 			panic(vm.NewTypeError("MutationObserver: callback is not a function"))
 		}
 		o := call.This
-		ob := &mutationObserver{callback: cb, obj: o}
+		s.mutCreationSeq++
+		ob := &mutationObserver{callback: cb, obj: o, creation: s.mutCreationSeq}
 		_ = o.DefineDataPropertySymbol(moStateSym, vm.ToValue(ob),
 			jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_FALSE)
 		return o
@@ -275,7 +279,8 @@ func (s *jswaniSession) mutationOptions(v jswani.Value) mutationObserverOptions 
 
 // recordMutation is docBinding.onMutate: it queues ev on every
 // observer with a matching registration (at most one record per
-// observer per event) and schedules its delivery microtask.
+// observer per event) and queues the notify mutation observers
+// microtask when any observer received a record.
 func (s *jswaniSession) recordMutation(ev *mutationEvent) {
 	s.stylesDirty = true
 	if ev != nil {
@@ -287,6 +292,7 @@ func (s *jswaniSession) recordMutation(ev *mutationEvent) {
 	// The same funnels that feed MutationObserver are where a
 	// script-driven iframe navigation starts (Issue #866).
 	s.noteFrameNav(ev)
+	queued := false
 	for _, ob := range append([]*mutationObserver(nil), s.mutObservers...) {
 		// Every matching registration counts: the event is recorded
 		// once per observer, and oldValue is exposed when any
@@ -325,7 +331,11 @@ func (s *jswaniSession) recordMutation(ev *mutationEvent) {
 			record.HasOld = false
 		}
 		ob.pending = append(ob.pending, &record)
-		s.queueMutationDelivery(ob)
+		s.markPending(ob)
+		queued = true
+	}
+	if queued {
+		s.queueMutationNotify()
 	}
 	// The same funnel finds the elements whose style may have
 	// changed, for the transition / animation events (Issue #896).
@@ -336,8 +346,9 @@ func (s *jswaniSession) recordMutation(ev *mutationEvent) {
 // removed by ev, for every subtree registration that covered the
 // removal's parent: changes to the removed nodes made before the
 // next delivery are still reported, as the spec's transient
-// registered observers require. The registrations end at that
-// delivery (see queueMutationDelivery).
+// registered observers require. The registrations end at the
+// observer's own delivery, before its callback runs (see
+// deliverMutationObservers).
 func (s *jswaniSession) addTransientRegs(ob *mutationObserver, ev *mutationEvent) {
 	for i := range ob.regs {
 		reg := &ob.regs[i]
@@ -359,9 +370,27 @@ func (s *jswaniSession) addTransientRegs(ob *mutationObserver, ev *mutationEvent
 				ob.regs = append(ob.regs, mutationRegistration{
 					target: removed, options: reg.options, transient: true,
 				})
+				// An observer with transient registered observers is
+				// a pending mutation observer even with an empty
+				// record queue (DOM 4.3).
+				s.markPending(ob)
+				// Schedule the notify microtask even when no record was
+				// queued for ob, so the transient registration ends at
+				// the next checkpoint (DOM 4.3). queueMutationNotify
+				// deduplicates via mutNotifyQueued.
+				s.queueMutationNotify()
 			}
 		}
 	}
+}
+
+// markPending adds ob to the pending mutation observers: the set
+// the next notify mutation observers takes and empties (DOM 4.3).
+func (s *jswaniSession) markPending(ob *mutationObserver) {
+	if s.mutPending == nil {
+		s.mutPending = map[*mutationObserver]bool{}
+	}
+	s.mutPending[ob] = true
 }
 
 func mutationMatches(ev *mutationEvent, opts mutationObserverOptions) bool {
@@ -389,51 +418,22 @@ func isDescendantOf(n, ancestor *dom.Node) bool {
 	return false
 }
 
-// queueMutationDelivery schedules the observer's delivery as a
-// promise job, once per checkpoint per observer: the spec queues
-// a single "mutation observer microtask", so a delivery must run
-// in enqueue order against the page's own promise continuations
-// (a mutation made before a Promise.resolve().then(...) is
-// delivered before that continuation runs). The captured Promise
-// intrinsics provide that ordering; without them the session
-// microtask queue is the fallback.
-func (s *jswaniSession) queueMutationDelivery(ob *mutationObserver) {
-	if ob.scheduled {
+// queueMutationNotify queues the session's single "notify mutation
+// observers" microtask (deliverMutationObservers) as a promise job,
+// once until it runs: it must run in enqueue order against the
+// page's own promise continuations (a mutation made before a
+// Promise.resolve().then(...) is delivered before that continuation
+// runs). The captured Promise intrinsics provide that ordering;
+// without them the session microtask queue is the fallback.
+func (s *jswaniSession) queueMutationNotify() {
+	if s.mutNotifyQueued {
 		return
 	}
-	ob.scheduled = true
-	deliver := func() {
-		ob.scheduled = false
-		if len(ob.pending) == 0 {
-			// takeRecords or disconnect emptied the queue first.
-			return
-		}
-		records := ob.pending
-		ob.pending = nil
-		s.call("MutationObserver callback", ob.callback, ob.obj.Val(),
-			s.mutationRecordArray(records), ob.obj.Val())
-		// DOM changes can move elements across the intersection
-		// thresholds; re-evaluate IntersectionObservers at the
-		// same checkpoint (Issue #374).
-		s.evaluateIntersectionObservers()
-		// The same changes can resize elements; re-evaluate
-		// ResizeObservers too (Issue #492).
-		s.evaluateResizeObservers()
-		// Transient registrations end with this delivery: records
-		// queued by the callback itself stay queued, but no new
-		// changes to the removed nodes are observed.
-		kept := ob.regs[:0]
-		for _, reg := range ob.regs {
-			if !reg.transient {
-				kept = append(kept, reg)
-			}
-		}
-		ob.regs = kept
-	}
+	s.mutNotifyQueued = true
 	if s.mutPromiseResolve != nil && s.mutPromiseThen != nil {
 		if p, err := s.mutPromiseResolve(jswani.Undefined()); err == nil && !p.IsZero() {
 			cb := s.vm.ToValue(func(jswani.FunctionCall) jswani.Value {
-				deliver()
+				s.deliverMutationObservers()
 				return jswani.Undefined()
 			})
 			if _, err := s.mutPromiseThen(p, cb); err == nil {
@@ -442,9 +442,71 @@ func (s *jswaniSession) queueMutationDelivery(ob *mutationObserver) {
 		}
 	}
 	s.microtasks = append(s.microtasks, func(jswani.Value, ...jswani.Value) (jswani.Value, error) {
-		deliver()
+		s.deliverMutationObservers()
 		return jswani.Undefined(), nil
 	})
+}
+
+// deliverMutationObservers is the DOM's "notify mutation observers"
+// (DOM 4.3, Issue #956): it takes the signal slots and the pending
+// mutation observers, both fixed at the start and emptied before any
+// callback runs, and walks the observers in creation order. Each
+// observer's records are taken at its own turn, so records an earlier
+// callback queued for a later observer in the list are delivered in
+// the same round, and disconnect() / takeRecords() from an earlier
+// callback take effect. Only after all callbacks does it fire
+// slotchange for the taken slots, so slots signalled by a callback
+// wait for the next notify.
+func (s *jswaniSession) deliverMutationObservers() {
+	s.mutNotifyQueued = false
+	batch := s.takeSlotSignals()
+	// The notify list is the pending mutation observers, fixed
+	// here and emptied before any callback runs: an observer that
+	// was not pending now is not delivered this round even if an
+	// earlier callback queues records for it (they wait for the
+	// next round), and transient cleanup below reaches only the
+	// observers in this list.
+	notifyList := make([]*mutationObserver, 0, len(s.mutPending))
+	for ob := range s.mutPending {
+		notifyList = append(notifyList, ob)
+	}
+	s.mutPending = map[*mutationObserver]bool{}
+	sort.Slice(notifyList, func(i, j int) bool {
+		return notifyList[i].creation < notifyList[j].creation
+	})
+	delivered := false
+	for _, ob := range notifyList {
+		records := ob.pending
+		ob.pending = nil
+		// Transient registrations end at the observer's own delivery,
+		// before its callback runs: records queued by the callback
+		// itself stay queued, but no new changes to the removed nodes
+		// are observed.
+		kept := ob.regs[:0]
+		for _, reg := range ob.regs {
+			if !reg.transient {
+				kept = append(kept, reg)
+			}
+		}
+		clear(ob.regs[len(kept):])
+		ob.regs = kept
+		if len(records) == 0 {
+			continue
+		}
+		s.call("MutationObserver callback", ob.callback, ob.obj.Val(),
+			s.mutationRecordArray(records), ob.obj.Val())
+		delivered = true
+	}
+	s.fireSlotChanges(batch)
+	if delivered {
+		// DOM changes can move elements across the intersection
+		// thresholds; re-evaluate IntersectionObservers at the
+		// same checkpoint (Issue #374).
+		s.evaluateIntersectionObservers()
+		// The same changes can resize elements; re-evaluate
+		// ResizeObservers too (Issue #492).
+		s.evaluateResizeObservers()
+	}
 }
 
 // mutationRecordArray builds the JS array of MutationRecord
@@ -526,7 +588,11 @@ func (b *docBinding) setAttrMutating(n *dom.Node, name, value string) {
 	if b != nil && b.onMutate != nil {
 		// A record's attributeName is the attribute's local name;
 		// the namespace travels separately as attributeNamespace.
-		b.onMutate(&mutationEvent{Type: "attributes", Target: n, AttrName: n.AttrLocalName(name), AttrNS: n.AttrNamespace(name), OldValue: old, HasOld: had})
+		ev := &mutationEvent{Type: "attributes", Target: n, AttrName: n.AttrLocalName(name), AttrNS: n.AttrNamespace(name), OldValue: old, HasOld: had}
+		b.onMutate(ev)
+		// A slot or name attribute can change slot assignment
+		// (Issue #956).
+		b.noteSlotChange(ev)
 	}
 }
 
@@ -546,7 +612,9 @@ func (b *docBinding) deleteAttrMutating(n *dom.Node, name string) {
 		b.syncNamedMap(n)
 	}
 	if b != nil && b.onMutate != nil {
-		b.onMutate(&mutationEvent{Type: "attributes", Target: n, AttrName: local, AttrNS: ns, OldValue: old, HasOld: true})
+		ev := &mutationEvent{Type: "attributes", Target: n, AttrName: local, AttrNS: ns, OldValue: old, HasOld: true}
+		b.onMutate(ev)
+		b.noteSlotChange(ev)
 	}
 }
 
@@ -556,9 +624,13 @@ func (b *docBinding) childListMutating(target *dom.Node, added, removed []*dom.N
 	if b == nil || b.onMutate == nil || (len(added) == 0 && len(removed) == 0) {
 		return
 	}
-	b.onMutate(&mutationEvent{
+	ev := &mutationEvent{
 		Type: "childList", Target: target, Added: added, Removed: removed, Prev: prev, Next: next,
-	})
+	}
+	b.onMutate(ev)
+	// Inserting or removing children can change slot assignment
+	// (Issue #956).
+	b.noteSlotChange(ev)
 }
 
 // charDataString converts a value assigned to nodeValue to a string
