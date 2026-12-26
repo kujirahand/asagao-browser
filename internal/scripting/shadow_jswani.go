@@ -275,7 +275,7 @@ func installSlotPrototype(vm *jswani.Runtime, b *docBinding, proto *jswani.Objec
 		for _, nd := range list {
 			st.manualOf[nd] = slot
 		}
-		b.checkSlotSignals(affected, nil)
+		b.checkSlotSignals(treeOrderedSlots(affected), nil)
 		return jswani.Undefined()
 	})
 }
@@ -401,7 +401,9 @@ func (b *docBinding) findSlottables(slot *dom.Node) []*dom.Node {
 // flattenedSlottables is the DOM "find flattened slottables": the
 // assigned nodes (or the slot's children as fallback), with every
 // slot in a shadow tree replaced by its own flattened slottables. A
-// slot whose root is not a shadow root has none.
+// slot whose root is not a shadow root has none. The fallback is the
+// slot's slottable children (elements and text nodes) only, so
+// comments and other nodes never appear (Issue #956).
 func (b *docBinding) flattenedSlottables(slot *dom.Node) []*dom.Node {
 	if shadowRootOf(slot) == nil {
 		return nil
@@ -414,7 +416,11 @@ func (b *docBinding) flattenSlot(slot *dom.Node, active map[*dom.Node]bool) []*d
 	defer delete(active, slot)
 	base := b.findSlottables(slot)
 	if len(base) == 0 {
-		base = slot.Children
+		for _, c := range slot.Children {
+			if isSlottable(c) {
+				base = append(base, c)
+			}
+		}
 	}
 	var out []*dom.Node
 	for _, nd := range base {
@@ -474,22 +480,60 @@ func sameNodes(a, c []*dom.Node) bool {
 	return true
 }
 
+// treeOrderedSlots orders slots per shadow tree in tree order:
+// the DOM runs "assign slottables for a tree" in tree order, so
+// when one operation changes several slots of a tree their
+// slotchange signals are appended in tree order, not in the order
+// the operation listed them (Issue #956). Roots are visited in
+// the order they first appear in slots; slots outside any shadow
+// tree keep their input order and go last.
+func treeOrderedSlots(slots []*dom.Node) []*dom.Node {
+	var out []*dom.Node
+	done := map[*dom.Node]bool{}
+	var roots []*dom.Node
+	for _, s := range slots {
+		if r := shadowRootOf(s); r != nil && !done[r] {
+			done[r] = true
+			roots = append(roots, r)
+		}
+	}
+	inSet := map[*dom.Node]bool{}
+	for _, s := range slots {
+		inSet[s] = true
+	}
+	for _, r := range roots {
+		for _, s := range slotsInTreeOrder(r) {
+			if inSet[s] {
+				out = append(out, s)
+			}
+		}
+	}
+	for _, s := range slots {
+		if shadowRootOf(s) == nil {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 // checkSlotSignals compares each slot with its last snapshot and
 // signals a slot change (through slotChanged) for the ones that
 // differ: the DOM's "assign slottables for a slot", which signals
 // when find slottables no longer matches the stored assigned nodes.
-// slotchange follows the effective assignment, and in a shadow root
-// whose slot assignment is "manual" it also follows the manually
-// assigned nodes: there a change in the assign() list signals even
-// when the effective assignment stays the same, so a slot that gains a
-// node through assign() fires before that node is a child of its
-// host. For a slot whose root is not a manual-mode shadow root (a
-// named-mode root, or no shadow tree at all) the manual list is
-// ignored, because named distribution never reads it; assign() on such
-// a slot therefore never fires. This is the behaviour WPT
+// That general rule — slotchange follows the effective assignment —
+// is the DOM's "assign slottables for a slot" behaviour. The manual
+// list part is narrower: in a shadow root whose slot assignment is
+// "manual" the manually assigned nodes are also compared, so a change
+// in the assign() list signals even when the effective assignment
+// stays the same, and a slot that gains a node through assign() fires
+// before that node is a child of its host. That is the behaviour WPT
 // imperative-slot-api-cross-shadow-root.html pins down (Issue #956).
-// A slot seen for the first time compares against the zero state
-// (empty lists). Slots outside any shadow tree are only signalled when
+// For a slot whose root is not a manual-mode shadow root (a
+// named-mode root, or no shadow tree at all) the manual list is
+// ignored, because named distribution never reads it; assign() on
+// such a slot therefore never fires. That part follows from the
+// distribution rules, not from the WPT case. A slot seen for the
+// first time compares against the zero state (empty lists). Slots outside any shadow tree are only signalled when
 // they were just removed from one.
 func (b *docBinding) checkSlotSignals(slots []*dom.Node, removed map[*dom.Node]bool) {
 	st := b.shadow

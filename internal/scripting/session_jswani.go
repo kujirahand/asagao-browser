@@ -187,21 +187,26 @@ type jswaniSession struct {
 	mqlProto     *jswani.Object
 	mutObservers []*mutationObserver
 	mutProto     *jswani.Object
+	// mutPending is the pending mutation observers the next notify
+	// takes, and mutCreationSeq the creation counter that gives each
+	// observer its creation index (DOM 4.3, Issue #956).
+	mutPending     map[*mutationObserver]bool
+	mutCreationSeq int64
 	// MutationRecord's prototype, and the Promise intrinsics
 	// captured at install time so mutation delivery can ride the
 	// engine's promise job queue (Issue #866); mutNotifyQueued marks
 	// a queued notify mutation observers microtask. The slot* fields
 	// are the signal slots for slotchange (slotchange_jswani.go,
-	// Issue #956): slotPending holds signalled slots until the next
-	// notify takes them, and slotSignalSeq / slotSeq keep the order
-	// in which slots outside the document were first signalled.
+	// Issue #956): slotSignalOrder / slotSignalSet hold the slots in
+	// the order they were signalled in the current round, and the
+	// notify swaps both out together, so each round follows its own
+	// signal order.
 	mutRecordProto    *jswani.Object
 	mutPromiseResolve jswani.Callable
 	mutPromiseThen    jswani.Callable
 	mutNotifyQueued   bool
-	slotPending       map[*dom.Node]bool
-	slotSignalSeq     map[*dom.Node]int64
-	slotSeq           int64
+	slotSignalOrder   []*dom.Node
+	slotSignalSet     map[*dom.Node]bool
 	ioObservers       []*intersectionObserver
 	ioProto           *jswani.Object
 	ioEntryProto      *jswani.Object

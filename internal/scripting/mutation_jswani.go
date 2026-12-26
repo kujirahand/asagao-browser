@@ -3,6 +3,8 @@
 package scripting
 
 import (
+	"sort"
+
 	"github.com/kujirahand/jswani-go/jswani"
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
@@ -81,6 +83,10 @@ type mutationObserver struct {
 	obj      *jswani.Object
 	regs     []mutationRegistration
 	pending  []*mutationEvent
+	// creation is the observer's creation index: the notify
+	// delivers the pending mutation observers in creation order
+	// (DOM 4.3, Issue #956).
+	creation int64
 }
 
 func (s *jswaniSession) installMutationObserver() {
@@ -124,6 +130,7 @@ func (s *jswaniSession) installMutationObserver() {
 	method("disconnect", func(call jswani.FunctionCall, ob *mutationObserver) jswani.Value {
 		ob.regs = nil
 		ob.pending = nil
+		delete(s.mutPending, ob)
 		for i, x := range s.mutObservers {
 			if x == ob {
 				s.mutObservers = append(s.mutObservers[:i:i], s.mutObservers[i+1:]...)
@@ -144,7 +151,8 @@ func (s *jswaniSession) installMutationObserver() {
 			panic(vm.NewTypeError("MutationObserver: callback is not a function"))
 		}
 		o := call.This
-		ob := &mutationObserver{callback: cb, obj: o}
+		s.mutCreationSeq++
+		ob := &mutationObserver{callback: cb, obj: o, creation: s.mutCreationSeq}
 		_ = o.DefineDataPropertySymbol(moStateSym, vm.ToValue(ob),
 			jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_FALSE)
 		return o
@@ -324,6 +332,7 @@ func (s *jswaniSession) recordMutation(ev *mutationEvent) {
 			record.HasOld = false
 		}
 		ob.pending = append(ob.pending, &record)
+		s.markPending(ob)
 		queued = true
 	}
 	if queued {
@@ -362,9 +371,22 @@ func (s *jswaniSession) addTransientRegs(ob *mutationObserver, ev *mutationEvent
 				ob.regs = append(ob.regs, mutationRegistration{
 					target: removed, options: reg.options, transient: true,
 				})
+				// An observer with transient registered observers is
+				// a pending mutation observer even with an empty
+				// record queue (DOM 4.3).
+				s.markPending(ob)
 			}
 		}
 	}
+}
+
+// markPending adds ob to the pending mutation observers: the set
+// the next notify mutation observers takes and empties (DOM 4.3).
+func (s *jswaniSession) markPending(ob *mutationObserver) {
+	if s.mutPending == nil {
+		s.mutPending = map[*mutationObserver]bool{}
+	}
+	s.mutPending[ob] = true
 }
 
 func mutationMatches(ev *mutationEvent, opts mutationObserverOptions) bool {
@@ -421,19 +443,35 @@ func (s *jswaniSession) queueMutationNotify() {
 	})
 }
 
-// deliverMutationObservers is the DOM's "notify mutation observers":
-// it takes the pending signal slots, then walks the observers in list
-// order. Each observer's records are taken at its own turn (Issue
-// #956), so records an earlier callback queued for a later observer
-// are delivered in the same round, and disconnect() / takeRecords()
-// from an earlier callback take effect. Only after all callbacks does
-// it fire slotchange for the taken slots, so slots signalled by a
-// callback wait for the next notify.
+// deliverMutationObservers is the DOM's "notify mutation observers"
+// (DOM 4.3, Issue #956): it takes the signal slots and the pending
+// mutation observers, both fixed at the start and emptied before any
+// callback runs, and walks the observers in creation order. Each
+// observer's records are taken at its own turn, so records an earlier
+// callback queued for a later observer in the list are delivered in
+// the same round, and disconnect() / takeRecords() from an earlier
+// callback take effect. Only after all callbacks does it fire
+// slotchange for the taken slots, so slots signalled by a callback
+// wait for the next notify.
 func (s *jswaniSession) deliverMutationObservers() {
 	s.mutNotifyQueued = false
 	batch := s.takeSlotSignals()
+	// The notify list is the pending mutation observers, fixed
+	// here and emptied before any callback runs: an observer that
+	// was not pending now is not delivered this round even if an
+	// earlier callback queues records for it (they wait for the
+	// next round), and transient cleanup below reaches only the
+	// observers in this list.
+	notifyList := make([]*mutationObserver, 0, len(s.mutPending))
+	for ob := range s.mutPending {
+		notifyList = append(notifyList, ob)
+	}
+	s.mutPending = map[*mutationObserver]bool{}
+	sort.Slice(notifyList, func(i, j int) bool {
+		return notifyList[i].creation < notifyList[j].creation
+	})
 	delivered := false
-	for _, ob := range append([]*mutationObserver(nil), s.mutObservers...) {
+	for _, ob := range notifyList {
 		records := ob.pending
 		ob.pending = nil
 		// Transient registrations end at the observer's own delivery,
