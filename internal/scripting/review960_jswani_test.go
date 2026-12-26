@@ -56,9 +56,10 @@ document.getElementById("parent").appendChild(document.createElement("b"));
 func TestReview960CallbackDisconnect(t *testing.T) {
 	ts := newTestSession(t, mutationDoc)
 	ts.run([]Script{{Name: "s", Source: `
+window.__ob1Calls = 0;
 window.__ob2Calls = 0;
 var parent = document.getElementById("parent");
-var ob1 = new MutationObserver(function(records) { ob2.disconnect(); });
+var ob1 = new MutationObserver(function(records) { window.__ob1Calls++; ob2.disconnect(); });
 var ob2 = new MutationObserver(function(records) { window.__ob2Calls++; });
 ob1.observe(parent, { childList: true });
 ob2.observe(parent, { childList: true });
@@ -67,9 +68,9 @@ ob2.observe(parent, { childList: true });
 	evalMutation(t, ts, `
 document.getElementById("parent").appendChild(document.createElement("b"));
 "done"`)
-	got := evalMutation(t, ts, `"" + window.__ob2Calls`)
-	if got != "0" {
-		t.Errorf("ob2 calls = %q, want 0 (disconnect during an earlier callback must suppress the pending delivery)", got)
+	got := evalMutation(t, ts, `"ob1=" + window.__ob1Calls + ",ob2=" + window.__ob2Calls`)
+	if got != "ob1=1,ob2=0" {
+		t.Errorf("callback counts = %q, want ob1=1,ob2=0 (ob1 fires; disconnect during its callback must suppress ob2's pending delivery)", got)
 	}
 }
 
@@ -389,19 +390,21 @@ window.__h2.appendChild(s);`)
 // order, so the signal order comes from the tree, not from the
 // order the moved nodes were listed in the assign() call (and not
 // from the order the slots were first signalled in the session,
-// which is what the setup assigns below would leave behind).
+// which is what the setup assigns below would leave behind:
+// they run s2 first, so a session-cumulative first-signal order
+// would deliver s2 before s1 and fail this test on its own).
 func TestReview960AssignSignalsInTreeOrder(t *testing.T) {
 	ts := newTestSession(t, slot956Doc)
-	// Setup in its own job: c1 on s1 and c2 on s2, delivered (to
-	// no listeners) at this job's checkpoint.
+	// Setup in its own job: c2 on s2 first, then c1 on s1,
+	// delivered (to no listeners) at this job's checkpoint.
 	evalSlot956(t, ts, `
 var host = document.getElementById("host");
 var root = host.attachShadow({mode: "open", slotAssignment: "manual"});
 root.innerHTML = '<slot id="s1"></slot><slot id="s2"></slot><slot id="s3"></slot>';
 var s1 = root.querySelector("#s1"), s2 = root.querySelector("#s2"), s3 = root.querySelector("#s3");
 window.__s1 = s1; window.__s2 = s2; window.__s3 = s3;
-s1.assign(document.getElementById("c1"));
-s2.assign(document.getElementById("c2"));`)
+s2.assign(document.getElementById("c2"));
+s1.assign(document.getElementById("c1"));`)
 	evalSlot956(t, ts, `
 window.__order = [];
 window.__s1.addEventListener("slotchange", function () { window.__order.push("s1"); });
@@ -448,5 +451,83 @@ s1.assign(c1, c2);`)
 	got = evalSlot956(t, ts, `"n=" + window.__n`)
 	if got != "n=3" {
 		t.Errorf("assign() clear: %q, want n=3", got)
+	}
+}
+
+// (Round 4, finding 1) Adding a transient registration on its own
+// must schedule the "notify mutation observers" microtask: the
+// observer below watches subtree attributes only (no childList),
+// so removing a child queues no record for it, but the removal
+// still gives it a transient registration on the removed node,
+// and an observer with transient registered observers is a
+// pending mutation observer (DOM 4.3). The notify has to run at
+// the next checkpoint to end that registration; otherwise the
+// registration survives past the checkpoint and a change made to
+// the removed node from a promise continuation queued after the
+// removal is reported, which the spec does not allow (the
+// transient registration ends at the first notify after the
+// removal, before that continuation runs).
+func TestReview960TransientOnlySchedulesNotify(t *testing.T) {
+	ts := newTestSession(t, mutationDoc)
+	ts.run([]Script{{Name: "s", Source: `
+window.__seen = [];
+var parent = document.getElementById("parent");
+window.__kid = document.getElementById("kid");
+var ob = new MutationObserver(function(records) {
+  records.forEach(function(r) { window.__seen.push(r.type + ":" + (r.attributeName || "")); });
+});
+ob.observe(parent, { subtree: true, attributes: true });
+`}})
+	ts.waitJob(t)
+	evalMutation(t, ts, `
+var p = document.getElementById("parent");
+p.removeChild(window.__kid);
+Promise.resolve().then(function() { window.__kid.setAttribute("title", "late"); });
+"done"`)
+	got := evalMutation(t, ts, `window.__seen.join(",")`)
+	if got != "" {
+		t.Errorf("records after transient-only removal = %q, want none (the transient registration must end at the checkpoint the removal scheduled)", got)
+	}
+}
+
+// (Round 4, finding 2) disconnect() must not remove the observer
+// from the pending mutation observers: the DOM's disconnect steps
+// (4.3.1) only empty the record queue and remove registrations.
+// An observer that was pending, disconnects and re-observes
+// before the notify therefore stays in the round's notify list,
+// so a record an earlier observer's callback queues for it is
+// taken at its own turn and delivered in the same round (the
+// order A,P,B below), instead of the observer being dropped from
+// the list and the record deferred to a later round (A,B,P).
+func TestReview960DisconnectReobserveBeforeNotify(t *testing.T) {
+	ts := newTestSession(t, `<html><body><div id="ta"></div><div id="tp"></div><div id="tb"></div></body></html>`)
+	ts.run([]Script{{Name: "s", Source: `
+window.__order = [];
+var tA = document.getElementById("ta");
+var tP = document.getElementById("tp");
+var tB = document.getElementById("tb");
+window.__tA = tA; window.__tP = tP; window.__tB = tB;
+var A = new MutationObserver(function(records) {
+  window.__order.push("A");
+  window.__tP.appendChild(document.createElement("x"));
+});
+var P = new MutationObserver(function(records) { window.__order.push("P"); });
+var B = new MutationObserver(function(records) { window.__order.push("B"); });
+window.__P = P;
+A.observe(tA, { childList: true });
+P.observe(tP, { childList: true });
+B.observe(tB, { childList: true });
+`}})
+	ts.waitJob(t)
+	evalMutation(t, ts, `
+window.__tP.appendChild(document.createElement("i"));
+window.__tA.appendChild(document.createElement("i"));
+window.__tB.appendChild(document.createElement("i"));
+window.__P.disconnect();
+window.__P.observe(window.__tP, { childList: true });
+"done"`)
+	got := evalMutation(t, ts, `window.__order.join(",")`)
+	if got != "A,P,B" {
+		t.Errorf("delivery order = %q, want A,P,B (a disconnected + re-observed pending observer stays in the round's notify list)", got)
 	}
 }

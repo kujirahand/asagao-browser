@@ -130,7 +130,6 @@ func (s *jswaniSession) installMutationObserver() {
 	method("disconnect", func(call jswani.FunctionCall, ob *mutationObserver) jswani.Value {
 		ob.regs = nil
 		ob.pending = nil
-		delete(s.mutPending, ob)
 		for i, x := range s.mutObservers {
 			if x == ob {
 				s.mutObservers = append(s.mutObservers[:i:i], s.mutObservers[i+1:]...)
@@ -375,6 +374,11 @@ func (s *jswaniSession) addTransientRegs(ob *mutationObserver, ev *mutationEvent
 				// a pending mutation observer even with an empty
 				// record queue (DOM 4.3).
 				s.markPending(ob)
+				// Schedule the notify microtask even when no record was
+				// queued for ob, so the transient registration ends at
+				// the next checkpoint (DOM 4.3). queueMutationNotify
+				// deduplicates via mutNotifyQueued.
+				s.queueMutationNotify()
 			}
 		}
 	}
@@ -484,6 +488,7 @@ func (s *jswaniSession) deliverMutationObservers() {
 				kept = append(kept, reg)
 			}
 		}
+		clear(ob.regs[len(kept):])
 		ob.regs = kept
 		if len(records) == 0 {
 			continue
