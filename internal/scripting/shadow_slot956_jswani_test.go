@@ -70,6 +70,10 @@ if (ids(s1.assignedElements()) !== "c2+c3+c1") bad.push("elements=" + ids(s1.ass
 if (c1.assignedSlot !== s1 || c2.assignedSlot !== s1) bad.push("assignedSlot");
 s1.assign(c1, c1, c2, c2);
 if (ids(s1.assignedNodes()) !== "c1+c2") bad.push("dup=" + ids(s1.assignedNodes()));
+// Put c3 back on s1 first, so the next step is a genuine
+// cross-slot move through the manualOf bookkeeping (Review 6-2).
+s1.assign(c3, c1, c2);
+if (ids(s1.assignedNodes()) !== "c3+c1+c2") bad.push("reassign=" + ids(s1.assignedNodes()));
 s2.assign(c3);
 if (ids(s1.assignedNodes()) !== "c1+c2") bad.push("after-move=" + ids(s1.assignedNodes()));
 if (c3.assignedSlot !== s2) bad.push("moved assignedSlot");
@@ -181,7 +185,11 @@ s1.addEventListener("slotchange", function () { window.__n++; });
 var d = document.createElement("div");
 d.setAttribute("slot", "named1");
 host.appendChild(d);
-host.appendChild(document.createElement("div"));
+// The second append must change s1's assignment too, or the
+// coalescing assertion below proves nothing (Review 6-3).
+var d2 = document.createElement("div");
+d2.setAttribute("slot", "named1");
+host.appendChild(d2);
 "sync=" + window.__n`)
 	if got != "sync=0" {
 		t.Fatalf("slotchange fired synchronously: %q", got)

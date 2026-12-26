@@ -5045,23 +5045,12 @@ func (b *docBinding) cloneShadowInto(src, dst *dom.Node) {
 		cc.Parent = root
 		root.Children = append(root.Children, cc)
 	}
-	// The slots' assign() lists come along (Issue #956). They keep
-	// the original nodes, which only count once they are children
-	// of the new host; a node already assigned elsewhere stays with
-	// its current slot so the original's assignedSlot is unchanged.
-	srcSlots, dstSlots := slotsInTreeOrder(sr), slotsInTreeOrder(root)
-	for i, s := range srcSlots {
-		if i >= len(dstSlots) || s.ManualAssigned == nil {
-			continue
-		}
-		d := dstSlots[i]
-		d.ManualAssigned = append([]*dom.Node{}, s.ManualAssigned...)
-		for _, m := range d.ManualAssigned {
-			if st.manualOf[m] == nil {
-				st.manualOf[m] = d
-			}
-		}
-	}
+	// Manual assignment (slot.assign()) is deliberately not copied
+	// (Issue #956): the manually assigned nodes belong to the original
+	// host's tree, and copying the references made the clone slot's
+	// assignedNodes() disagree with assignedSlot, which follows
+	// manualOf and still points at the original slot. Clone slots
+	// start with no manual assignment.
 }
 
 // detach removes n from its parent, if any, and clears n.Parent.

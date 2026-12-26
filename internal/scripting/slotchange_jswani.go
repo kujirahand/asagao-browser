@@ -18,7 +18,7 @@ import (
 // callback wait for the next notify. signalSlotChange queues that same
 // notify microtask, so slotchange also fires on pages with no
 // MutationObserver at all. Each firing sends one slotchange event per
-// signalled slot, in shadow-including tree order, so several changes
+// signalled slot, in the order the slots were signalled, so several changes
 // inside one task coalesce into one event.
 
 // signalSlotChange is docBinding.slotChanged: it adds slot to the
@@ -46,45 +46,19 @@ func (s *jswaniSession) takeSlotSignals() map[*dom.Node]bool {
 	return batch
 }
 
-// fireSlotChanges fires slotchange at each slot of batch, in
-// shadow-including tree order (slots outside the document follow, in
-// the order they were first signalled). The event bubbles, is not
-// composed and is not cancelable.
+// fireSlotChanges fires slotchange at each slot of batch, in the
+// order the slots were signalled (the DOM's signal slot list order).
+// The event bubbles, is not composed and is not cancelable.
 func (s *jswaniSession) fireSlotChanges(batch map[*dom.Node]bool) {
 	if len(batch) == 0 {
 		return
-	}
-	order := map[*dom.Node]int{}
-	if s.b != nil && s.b.root != nil {
-		i := 0
-		var walk func(x *dom.Node)
-		walk = func(x *dom.Node) {
-			order[x] = i
-			i++
-			if x.ShadowRoot != nil {
-				walk(x.ShadowRoot)
-			}
-			for _, c := range x.Children {
-				walk(c)
-			}
-		}
-		walk(s.b.root)
 	}
 	slots := make([]*dom.Node, 0, len(batch))
 	for slot := range batch {
 		slots = append(slots, slot)
 	}
-	sort.Slice(slots, func(i, j int) bool {
-		oi, iok := order[slots[i]]
-		oj, jok := order[slots[j]]
-		switch {
-		case iok && jok:
-			return oi < oj
-		case iok != jok:
-			return iok
-		default:
-			return s.slotSignalSeq[slots[i]] < s.slotSignalSeq[slots[j]]
-		}
+	sort.SliceStable(slots, func(i, j int) bool {
+		return s.slotSignalSeq[slots[i]] < s.slotSignalSeq[slots[j]]
 	})
 	for _, slot := range slots {
 		ev, st := s.newEvent(nil, "slotchange", true, false, nil, nil)

@@ -338,8 +338,9 @@ func (s *jswaniSession) recordMutation(ev *mutationEvent) {
 // removed by ev, for every subtree registration that covered the
 // removal's parent: changes to the removed nodes made before the
 // next delivery are still reported, as the spec's transient
-// registered observers require. The registrations end at that
-// delivery (see deliverMutationObservers).
+// registered observers require. The registrations end at the
+// observer's own delivery, before its callback runs (see
+// deliverMutationObservers).
 func (s *jswaniSession) addTransientRegs(ob *mutationObserver, ev *mutationEvent) {
 	for i := range ob.regs {
 		reg := &ob.regs[i]
@@ -421,36 +422,24 @@ func (s *jswaniSession) queueMutationNotify() {
 }
 
 // deliverMutationObservers is the DOM's "notify mutation observers":
-// it takes the pending signal slots, invokes every observer with
-// queued records in list order, and only then fires slotchange for
-// the taken slots, so slots signalled by a callback wait for the next
-// notify (Issue #956).
+// it takes the pending signal slots, then walks the observers in list
+// order. Each observer's records are taken at its own turn (Issue
+// #956), so records an earlier callback queued for a later observer
+// are delivered in the same round, and disconnect() / takeRecords()
+// from an earlier callback take effect. Only after all callbacks does
+// it fire slotchange for the taken slots, so slots signalled by a
+// callback wait for the next notify.
 func (s *jswaniSession) deliverMutationObservers() {
 	s.mutNotifyQueued = false
 	batch := s.takeSlotSignals()
 	delivered := false
-	// Take every observer's records before invoking any callback, so
-	// records queued during a callback wait for the next notify.
-	type delivery struct {
-		ob      *mutationObserver
-		records []*mutationEvent
-	}
-	var deliveries []delivery
 	for _, ob := range append([]*mutationObserver(nil), s.mutObservers...) {
-		if len(ob.pending) == 0 {
-			// Nothing queued, or takeRecords / disconnect emptied it.
-			continue
-		}
-		deliveries = append(deliveries, delivery{ob, ob.pending})
+		records := ob.pending
 		ob.pending = nil
-	}
-	for _, d := range deliveries {
-		ob := d.ob
-		s.call("MutationObserver callback", ob.callback, ob.obj.Val(),
-			s.mutationRecordArray(d.records), ob.obj.Val())
-		// Transient registrations end with this delivery: records
-		// queued by the callback itself stay queued, but no new
-		// changes to the removed nodes are observed.
+		// Transient registrations end at the observer's own delivery,
+		// before its callback runs: records queued by the callback
+		// itself stay queued, but no new changes to the removed nodes
+		// are observed.
 		kept := ob.regs[:0]
 		for _, reg := range ob.regs {
 			if !reg.transient {
@@ -458,6 +447,11 @@ func (s *jswaniSession) deliverMutationObservers() {
 			}
 		}
 		ob.regs = kept
+		if len(records) == 0 {
+			continue
+		}
+		s.call("MutationObserver callback", ob.callback, ob.obj.Val(),
+			s.mutationRecordArray(records), ob.obj.Val())
 		delivered = true
 	}
 	s.fireSlotChanges(batch)

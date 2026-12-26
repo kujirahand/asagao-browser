@@ -29,10 +29,14 @@ type shadowState struct {
 
 // slotSignalState is the snapshot of a slot that slotchange
 // detection compares against (Issue #956): its manually assigned
-// nodes and its stored assigned nodes (the DOM's "assigned nodes":
-// the result of find slottables, without flattening).
+// nodes (a copy of slot.ManualAssigned, the assign() list) and its
+// effective assigned nodes (the DOM's "assigned nodes": the result of
+// find slottables, without flattening). slotchange follows the
+// effective assignment; in a manual-mode shadow root it also follows
+// the manual list (see checkSlotSignals).
 type slotSignalState struct {
-	manual, assigned []*dom.Node
+	manual   []*dom.Node
+	assigned []*dom.Node
 }
 
 // validShadowHostNames is the DOM spec's list of local names that
@@ -204,11 +208,12 @@ func installSlotPrototype(vm *jswani.Runtime, b *docBinding, proto *jswani.Objec
 	proto.Set("assignedNodes", func(call jswani.FunctionCall) jswani.Value {
 		return wrapAll(assigned(call, "assignedNodes"))
 	})
-	// assignedElements() is assignedNodes() without the text nodes.
+	// assignedElements() returns the assigned nodes that are elements
+	// (comments and text are both excluded).
 	proto.Set("assignedElements", func(call jswani.FunctionCall) jswani.Value {
 		var out []*dom.Node
 		for _, c := range assigned(call, "assignedElements") {
-			if !c.IsText() {
+			if isElementNode(c) {
 				out = append(out, c)
 			}
 		}
@@ -472,11 +477,20 @@ func sameNodes(a, c []*dom.Node) bool {
 // checkSlotSignals compares each slot with its last snapshot and
 // signals a slot change (through slotChanged) for the ones that
 // differ: the DOM's "assign slottables for a slot", which signals
-// when find slottables no longer matches the stored assigned nodes,
-// plus a signal when a manual slot's manually assigned nodes change
-// (as browsers do). A slot seen for the first time compares against
-// the zero state (both lists empty). Slots outside any shadow tree
-// are only signalled when they were just removed from one.
+// when find slottables no longer matches the stored assigned nodes.
+// slotchange follows the effective assignment, and in a shadow root
+// whose slot assignment is "manual" it also follows the manually
+// assigned nodes: there a change in the assign() list signals even
+// when the effective assignment stays the same, so a slot that gains a
+// node through assign() fires before that node is a child of its
+// host. For a slot whose root is not a manual-mode shadow root (a
+// named-mode root, or no shadow tree at all) the manual list is
+// ignored, because named distribution never reads it; assign() on such
+// a slot therefore never fires. This is the behaviour WPT
+// imperative-slot-api-cross-shadow-root.html pins down (Issue #956).
+// A slot seen for the first time compares against the zero state
+// (empty lists). Slots outside any shadow tree are only signalled when
+// they were just removed from one.
 func (b *docBinding) checkSlotSignals(slots []*dom.Node, removed map[*dom.Node]bool) {
 	st := b.shadow
 	if st == nil {
@@ -485,9 +499,13 @@ func (b *docBinding) checkSlotSignals(slots []*dom.Node, removed map[*dom.Node]b
 	for _, slot := range slots {
 		cur := b.signalStateOf(slot)
 		prev := st.signal[slot]
-		changed := !sameNodes(prev.manual, cur.manual) || !sameNodes(prev.assigned, cur.assigned)
+		root := shadowRootOf(slot)
+		changed := !sameNodes(prev.assigned, cur.assigned)
+		if root != nil && root.SlotAssignment == "manual" && !sameNodes(prev.manual, cur.manual) {
+			changed = true
+		}
 		st.signal[slot] = cur
-		if changed && (shadowRootOf(slot) != nil || removed[slot]) && b.slotChanged != nil {
+		if changed && (root != nil || removed[slot]) && b.slotChanged != nil {
 			b.slotChanged(slot)
 		}
 	}
@@ -505,6 +523,26 @@ func (b *docBinding) noteSlotChange(ev *mutationEvent) {
 		return
 	}
 	var roots []*dom.Node
+	// With nested shadow trees a change can affect the slots of both
+	// the target's own root context and the shadow root of the tree
+	// containing it (Issue #956).
+	addRoots := func(t *dom.Node) {
+		for _, r := range []*dom.Node{rootContext(t), shadowRootOf(t)} {
+			if r == nil {
+				continue
+			}
+			dup := false
+			for _, x := range roots {
+				if x == r {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				roots = append(roots, r)
+			}
+		}
+	}
 	var removedSlots []*dom.Node
 	var removed map[*dom.Node]bool
 	switch ev.Type {
@@ -513,9 +551,7 @@ func (b *docBinding) noteSlotChange(ev *mutationEvent) {
 			len(st.signal[t].assigned) == 0 && b.slotChanged != nil {
 			b.slotChanged(t)
 		}
-		if r := rootContext(ev.Target); r != nil {
-			roots = append(roots, r)
-		}
+		addRoots(ev.Target)
 		for _, rm := range ev.Removed {
 			var walk func(x *dom.Node)
 			walk = func(x *dom.Node) {
@@ -539,9 +575,7 @@ func (b *docBinding) noteSlotChange(ev *mutationEvent) {
 				roots = append(roots, p.ShadowRoot)
 			}
 		case ev.AttrName == "name" && ev.Target.Tag == "slot" && isElementNode(ev.Target):
-			if r := rootContext(ev.Target); r != nil {
-				roots = append(roots, r)
-			}
+			addRoots(ev.Target)
 		}
 	default:
 		return
