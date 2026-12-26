@@ -69,21 +69,23 @@ Not vendored, with reasons:
   directory (there is no `dom/parsing/`); Issue #900's "parsing"
   area is vendored from there.
 - `trusted-types/support/csp-violations.js`: deliberately not
-  vendored (Issue #909, measured both ways). The three
-  report-only suites that load it —
+  vendored (Issue #909, measured both ways). The eight suites
+  that load it — six in sanitizer-api (the four
+  `trustedhtml-unvetted-parser-options*` files,
   `sethtml-with-trustedtypes-createParserOptions-report-only.html`
-  in sanitizer-api and `stream-html-with-trusted-types-report-only.html`
-  / `stream-html-with-trusted-types-reporting.html` in
-  domparsing — fail fast with individually recorded subtests
-  while the helper is missing (11 and 24 + 24 failures), but
-  with the helper present they wait forever for
-  `securitypolicyviolation` events that only their `.headers`
-  CSP can produce, degrading each file to a single no-results
-  entry and stalling its collection for the full settle window.
-  The other five sanitizer-api files that load it die at top
-  level on the missing Trusted Types API either way. Revisit
-  when Trusted Types support (and a way to apply the
-  `.headers` CSP) exists.
+  and `sethtml-xml-document-sanitizer-report-only.html`) and two
+  in domparsing (`stream-html-with-trusted-types-report-only.html`
+  / `stream-html-with-trusted-types-reporting.html`) — wait for
+  `securitypolicyviolation` events that only the CSP in their
+  `.headers` files can produce. Trusted Types support landed in
+  Issue #958, but this harness still cannot serve response
+  headers, so the events can never fire here: with the helper
+  present the files degrade to a single no-results entry and
+  stall collection for the full settle window (measured in
+  Issue #909), and without it they fail on the helper's absence.
+  All eight are therefore classified as skipped in
+  `internal/wpttest` (`csp-violation-events`). Revisit when a
+  way to apply the `.headers` CSP exists.
 - `sanitizer-api/META.yml` and `WEB_FEATURES.yml`: repository
   metadata, not test content.
 - `*.html.headers` files (five under `sanitizer-api/`, two under

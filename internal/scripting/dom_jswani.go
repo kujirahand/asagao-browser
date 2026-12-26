@@ -356,6 +356,27 @@ type docBinding struct {
 	// #953): nil for an unsafe method given no sanitizer. Set by
 	// installSanitizer; nil leaves the insertion methods unsanitized.
 	sanitizerOptions func(options jswani.Value, safe bool, dict, ctx string) *sanitizerConfig
+	// ttHTML resolves an HTML insertion method's call through the
+	// Trusted Types algorithms (Issue #958); markup is the call's
+	// first argument stringified. It returns the markup to parse;
+	// resolved is true when the resolved options are a
+	// TrustedHTMLParserOptions, in which case cfg and run are final
+	// and the caller must not consult the options argument. When
+	// resolved is false the caller reads the configuration from the
+	// options argument as usual (but uses the returned markup, which
+	// a default policy may have rewritten). Set by
+	// installTrustedTypes; nil outside a session.
+	ttHTML func(call jswani.FunctionCall, markup string, unsafe bool, method, sink string) (string, *sanitizerConfig, bool, bool)
+	// ttLegacy resolves a legacy sink's value (innerHTML, outerHTML,
+	// insertAdjacentHTML, Range.createContextualFragment) through the
+	// Trusted Types algorithms (Issue #958): raw is the value, str
+	// its stringification. It returns the markup to parse, the
+	// sanitizer configuration a policy-provided
+	// TrustedHTMLParserOptions carries (nil for none) and whether the
+	// fragment's scripts run. active is false when trusted types do
+	// not apply; the markup is then str and the caller keeps its
+	// direct path. Set by installTrustedTypes.
+	ttLegacy func(b *docBinding, raw jswani.Value, str string, n *dom.Node, sink string, runDefault bool) (markup string, cfg *sanitizerConfig, run bool, active bool)
 	// preRemove, when set, runs the NodeIterator pre-remove steps
 	// for a node just before it is detached (Issue #860). Set by
 	// installDocument; nil in bindings without script support.
@@ -1753,11 +1774,25 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				if jswani.IsNull(val) {
 					v = ""
 				}
+				target, ctxTag := n, n.Tag
 				if isHTMLTemplate(n) {
-					setInnerHTMLIn(b, b.ensureContent(n), "template", v)
-					return
+					target, ctxTag = b.ensureContent(n), "template"
 				}
-				setInnerHTML(b, n, v)
+				// Trusted Types (Issue #958): when the document requires
+				// them, the value goes through the default policy (or a
+				// TrustedHTML unwraps), and a policy's parser options can
+				// sanitize the fragment or let its scripts run.
+				if b.ttLegacy != nil {
+					sink := "Element innerHTML"
+					if n.Tag == fragmentTag && n.ShadowHost != nil {
+						sink = "ShadowRoot innerHTML"
+					}
+					if markup, cfg, run, active := b.ttLegacy(b, val, v, n, sink, false); active {
+						setInnerHTMLResolved(b, target, ctxTag, markup, cfg, run)
+						return
+					}
+				}
+				setInnerHTMLIn(b, target, ctxTag, v)
 			}), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 			if isHTMLTemplate(n) {
 				// template.content (Issue #542): the contents fragment
@@ -1782,6 +1817,14 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 					if jswani.IsNull(val) {
 						v = ""
 					}
+					// Trusted Types (Issue #958) come first, before the
+					// parent checks, as in the setter's steps. When
+					// they apply, the fragment's scripts are marked
+					// started unless a policy's options let them run.
+					markup, cfg, run, ttActive := v, (*sanitizerConfig)(nil), false, false
+					if b.ttLegacy != nil {
+						markup, cfg, run, ttActive = b.ttLegacy(b, val, v, n, "Element outerHTML", false)
+					}
 					parent := n.Parent
 					if parent == nil {
 						if _, isDocChild := b.docKids[n]; isDocChild {
@@ -1795,10 +1838,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 					if !isElementNode(parent) {
 						ctxTag = "body"
 					}
-					nodes, sheets, err := dom.ParseFragment(ctxTag, v)
-					if err != nil {
-						nodes, sheets = nil, nil
-					}
+					nodes, sheets := parseLegacyFragment(ctxTag, markup, cfg, ttActive && !run)
 					idx := childIndex(parent, n)
 					if idx < 0 {
 						return
@@ -1826,10 +1866,23 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 							b.document.Sheets = append(b.document.Sheets, dom.SheetRef{Text: t})
 						}
 					}
+					// Options that resolved runScripts true run the
+					// fragment's scripts (Trusted Types only).
+					if ttActive && run {
+						b.runInsertedScripts(parent, nodes)
+					}
 				}), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 			}
-			o.Set("insertAdjacentHTML", func(position, text string) {
-				insertAdjacentHTML(vm, b, n, position, text)
+			o.Set("insertAdjacentHTML", func(call jswani.FunctionCall) jswani.Value {
+				// The raw text value is kept for Trusted Types (Issue
+				// #958), which run before the position is checked.
+				position, text := call.Argument(0).String(), call.Argument(1).String()
+				markup, cfg, run, ttActive := text, (*sanitizerConfig)(nil), false, false
+				if b.ttLegacy != nil {
+					markup, cfg, run, ttActive = b.ttLegacy(b, call.Argument(1), text, n, "Element insertAdjacentHTML", false)
+				}
+				insertAdjacentHTMLWith(vm, b, n, position, markup, cfg, ttActive && run)
+				return jswani.Undefined()
 			})
 			o.Set("insertAdjacentElement", func(position string, el jswani.Value) jswani.Value {
 				c := unwrap(el)
@@ -3262,11 +3315,33 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 	}
 	// Range.prototype.createContextualFragment's parse (Issue #907):
 	// arguments are the context element (or null), the markup, and the
-	// range's document, which owns the returned fragment.
+	// range's document, which owns the returned fragment. A fourth
+	// argument is the raw markup value, for Trusted Types (Issue #958).
 	_, _ = newRange.setFragmentParser(jswani.Undefined(), vm.ToValue(func(call jswani.FunctionCall) jswani.Value {
 		var ctx *dom.Node
 		if o, ok := call.Argument(0).AsObject(); ok {
 			ctx = nodes[o]
+		}
+		markup := call.Argument(1).String()
+		var parsed []*dom.Node
+		ttActive := false
+		if b.ttLegacy != nil && len(call.Arguments) > 3 {
+			// Without a context element the range's document decides
+			// whether this is an XML document. A contextual fragment's
+			// scripts run by default, so the UA-built options have
+			// runScripts true.
+			docNode := ctx
+			if docNode == nil {
+				if d, ok := call.Argument(2).AsObject(); ok {
+					docNode = b.docRoots[d]
+				}
+			}
+			if m, cfg, run, active := b.ttLegacy(b, call.Argument(3), markup, docNode, "Range createContextualFragment", true); active {
+				parsed, ttActive = parseContextualFragmentWith(ctx, m, cfg, !run), true
+			}
+		}
+		if !ttActive {
+			parsed = parseContextualFragment(ctx, markup)
 		}
 		frag := &dom.Node{Tag: fragmentTag, Attr: map[string]string{}}
 		if d, ok := call.Argument(2).AsObject(); ok {
@@ -3274,7 +3349,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				b.createdDoc[frag] = d
 			}
 		}
-		for _, c := range parseContextualFragment(ctx, call.Argument(1).String()) {
+		for _, c := range parsed {
 			c.Parent = frag
 			frag.Children = append(frag.Children, c)
 		}

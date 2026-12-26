@@ -158,6 +158,20 @@ func (h *htmlInserter) installContainer(o *jswani.Object, n *dom.Node) {
 		}
 		return n
 	}
+	// iface is the interface the Trusted Types sink names use.
+	iface := "Element"
+	if n.Tag == fragmentTag && n.ShadowHost != nil {
+		iface = "ShadowRoot"
+	}
+	// trusted runs the Trusted Types step (Issue #958) right after the
+	// markup argument is read, before anything else can throw or
+	// mutate. resolved reports that cfg and run are final.
+	trusted := func(call jswani.FunctionCall, markup string, unsafe bool, name string) (string, *sanitizerConfig, bool, bool) {
+		if b.ttHTML == nil {
+			return markup, nil, false, false
+		}
+		return b.ttHTML(call, markup, unsafe, name, iface+" "+name)
+	}
 	for _, unsafe := range []bool{false, true} {
 		suffix := ""
 		if unsafe {
@@ -165,13 +179,15 @@ func (h *htmlInserter) installContainer(o *jswani.Object, n *dom.Node) {
 		}
 		setName, appendName, prependName := "setHTML"+suffix, "appendHTML"+suffix, "prependHTML"+suffix
 		o.Set(setName, func(call jswani.FunctionCall) jswani.Value {
-			markup := h.markupArg(call, setName)
+			markup, cfg, run, resolved := trusted(call, h.markupArg(call, setName), unsafe, setName)
 			t := target()
 			if !unsafe && isScriptContext(t) {
 				return jswani.Undefined()
 			}
-			cfg := h.sanitizer(call, unsafe, setName)
-			run := unsafeRun(unsafe, call)
+			if !resolved {
+				cfg = h.sanitizer(call, unsafe, setName)
+				run = unsafeRun(unsafe, call)
+			}
 			// The html element parses with itself as the context, which
 			// yields its head and body (completed by the parser when the
 			// markup lacks them), so they replace the old ones.
@@ -189,7 +205,7 @@ func (h *htmlInserter) installContainer(o *jswani.Object, n *dom.Node) {
 		})
 		positional := func(name string, atStart bool) {
 			o.Set(name, func(call jswani.FunctionCall) jswani.Value {
-				markup := h.markupArg(call, name)
+				markup, cfg, run, resolved := trusted(call, h.markupArg(call, name), unsafe, name)
 				if isHTMLHTMLElement(n) {
 					h.hierarchyRequest(name)
 				}
@@ -197,8 +213,10 @@ func (h *htmlInserter) installContainer(o *jswani.Object, n *dom.Node) {
 				if !unsafe && isScriptContext(t) {
 					return jswani.Undefined()
 				}
-				cfg := h.sanitizer(call, unsafe, name)
-				run := unsafeRun(unsafe, call)
+				if !resolved {
+					cfg = h.sanitizer(call, unsafe, name)
+					run = unsafeRun(unsafe, call)
+				}
 				frag, _ := h.parse(h.contextTag(t), markup, run, cfg)
 				var ref *dom.Node
 				if atStart && len(t.Children) > 0 {
@@ -232,6 +250,14 @@ func (h *htmlInserter) installChildNode(o *jswani.Object, n *dom.Node) {
 		install := func(name string, p pos) {
 			o.Set(name, func(call jswani.FunctionCall) jswani.Value {
 				markup := h.markupArg(call, name)
+				// Trusted Types (Issue #958) come before the parent
+				// checks: a policy's error wins over a hierarchy error.
+				// resolved reports that cfg and run are final.
+				var cfg *sanitizerConfig
+				var run, resolved bool
+				if b.ttHTML != nil {
+					markup, cfg, run, resolved = b.ttHTML(call, markup, unsafe, name, "Node "+name)
+				}
 				parent := n.Parent
 				if parent == nil {
 					// A document-level child (the tree keeps the
@@ -248,8 +274,10 @@ func (h *htmlInserter) installChildNode(o *jswani.Object, n *dom.Node) {
 				if !unsafe && isScriptContext(parent) {
 					return jswani.Undefined()
 				}
-				cfg := h.sanitizer(call, unsafe, name)
-				run := unsafeRun(unsafe, call)
+				if !resolved {
+					cfg = h.sanitizer(call, unsafe, name)
+					run = unsafeRun(unsafe, call)
+				}
 				frag, _ := h.parse(h.contextTag(parent), markup, run, cfg)
 				switch p {
 				case before:

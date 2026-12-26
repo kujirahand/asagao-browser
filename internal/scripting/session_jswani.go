@@ -227,6 +227,10 @@ type jswaniSession struct {
 	// IDL sequence conversion for the Sanitizer API (sanitizer_jswani.go,
 	// Issue #953).
 	sanitizerSeq jswani.Callable
+	// Trusted Types state: the interface prototypes, the default
+	// policy and whether the document requires trusted types
+	// (trustedtypes_jswani.go, Issue #958).
+	tt *ttState
 	// Canvas 2D (canvas_jswani.go; an OffscreenCanvas has a detached node):
 	// bitmaps and context objects by element,
 	// features already warned about, drawImage sources decoded by src (nil
@@ -603,6 +607,7 @@ func (s *jswaniSession) install() {
 	s.installDOMImplementation()
 	s.installDOMParser()
 	s.installSanitizer()
+	s.installTrustedTypes()
 	s.installXMLSerializer()
 	s.installEvents()
 	s.installEventTarget()

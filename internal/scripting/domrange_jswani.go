@@ -84,6 +84,21 @@ func parseContextualFragment(ctx *dom.Node, markup string) []*dom.Node {
 	return nodes
 }
 
+// parseContextualFragmentWith is parseContextualFragment under Trusted
+// Types (Issue #958): the nodes are sanitized with cfg when a policy's
+// TrustedHTMLParserOptions carries one, and their scripts are marked
+// already started when mark is set (the options' runScripts is false).
+func parseContextualFragmentWith(ctx *dom.Node, markup string, cfg *sanitizerConfig, mark bool) []*dom.Node {
+	nodes := parseContextualFragment(ctx, markup)
+	if cfg != nil {
+		nodes, _ = sanitizeNodes(nodes, cfg)
+	}
+	if mark {
+		markFragmentScriptsStarted(nodes)
+	}
+	return nodes
+}
+
 // utf16Units returns the UTF-16 code units of s. A Go string at the
 // JS boundary carries a lone surrogate in WTF-8 form (jswani-go
 // issue #201); unistring.Scan restores it, where []rune turned each
@@ -754,6 +769,9 @@ const domRangeJS = `(function() {
       throw new TypeError("Failed to execute 'createContextualFragment' on 'Range': 1 argument required, but only 0 present.");
     if (typeof fragment === "symbol")
       throw new TypeError("Failed to execute 'createContextualFragment' on 'Range': Cannot convert a Symbol value to a string.");
+    // The raw value goes to Go too: Trusted Types needs to tell a
+    // TrustedHTML from a plain string (Issue #958).
+    var rawFragment = fragment;
     fragment = String(fragment); // WebIDL DOMString: null -> "null", undefined -> "undefined"
     var node = st.s, el = null;
     if (node.nodeType === 1) el = node;
@@ -761,7 +779,7 @@ const domRangeJS = `(function() {
       var p = node.parentNode;
       if (p && p.nodeType === 1) el = p;
     }
-    return parseFragment(el, fragment, docOf(st));
+    return parseFragment(el, fragment, docOf(st), rawFragment);
   };
 
   var constants = { START_TO_START: 0, START_TO_END: 1, END_TO_END: 2, END_TO_START: 3 };
