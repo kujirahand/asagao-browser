@@ -998,3 +998,32 @@ bad.join(",")`)
 		t.Errorf("failures: %s", got)
 	}
 }
+
+// The MouseEvent brand is decided at creation by the identity of the
+// prototype the constructor was given, so re-pointing a genuine
+// MouseEvent subclass at Event.prototype after the instance exists
+// does not take the brand away: MouseEvent.prototype.initMouseEvent
+// called on the instance is not rejected by the brand check and sets
+// type, bubbles, cancelable, coordinates and relatedTarget (regression
+// guard for the creation-time brand, PR #963 review round 4, D-1).
+func TestMouseBrandSurvivesSubclassProtoSwap959(t *testing.T) {
+	ts := newTestSession(t, retarget959Doc)
+	got := evalRetarget959(t, ts, `
+var bad = [];
+var related = document.getElementById("host2");
+class RealMouse extends MouseEvent {}
+var rm = new RealMouse("orig");
+Object.setPrototypeOf(RealMouse.prototype, Event.prototype);
+if (rm instanceof MouseEvent) bad.push("prototype swap did not take effect");
+try {
+  MouseEvent.prototype.initMouseEvent.call(rm, "changed", true, true, window, 0, 0, 0, 30, 40, false, false, false, false, 0, related);
+} catch (e) { bad.push("threw " + e); }
+if (rm.type !== "changed") bad.push("type=" + rm.type);
+if (!rm.bubbles || !rm.cancelable) bad.push("bubbles=" + rm.bubbles + " cancelable=" + rm.cancelable);
+if (rm.clientX !== 30 || rm.clientY !== 40) bad.push("client=" + rm.clientX + "," + rm.clientY);
+if (rm.relatedTarget !== related) bad.push("relatedTarget not set");
+bad.join(",")`)
+	if got != "" {
+		t.Errorf("failures: %s", got)
+	}
+}
