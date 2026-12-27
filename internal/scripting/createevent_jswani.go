@@ -257,7 +257,9 @@ func (s *jswaniSession) applyInitMouseEvent(ev *jswani.Object, st *eventState, c
 	_ = ev.Set("offsetY", vm.ToValue(cy))
 	s.setInitMods(ev, call, 9)
 	_ = ev.Set("button", vm.ToValue(int64(initNumArg(call.Argument(13)))))
-	_ = ev.Set("relatedTarget", initOrNull(call.Argument(14)))
+	// relatedTarget lives in the event state behind a read-only
+	// accessor (Issue #959), so it is written there, not on ev.
+	st.related = initOrNull(call.Argument(14))
 }
 
 func (s *jswaniSession) applyInitKeyboardEvent(ev *jswani.Object, st *eventState, call jswani.FunctionCall) {

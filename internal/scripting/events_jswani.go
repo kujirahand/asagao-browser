@@ -88,6 +88,12 @@ type eventState struct {
 	target  jswani.Value
 	current jswani.Value
 	phase   int
+	// related backs the read-only relatedTarget accessor of the
+	// event interfaces that have the member (MouseEvent, FocusEvent
+	// and their kin; null by default). It is internal state like
+	// target, so a script cannot rewrite it and a frozen event still
+	// sees the per-item retargeted value during dispatch (Issue #959).
+	related jswani.Value
 	// targetNode, currentNode and pathItems are the node side of a
 	// dispatch in progress (nil otherwise): the dispatch target, the
 	// node whose listeners run, and the event path of the DOM
@@ -130,7 +136,8 @@ func (s *jswaniSession) newEvent(base *jswani.Object, typ string, bubbles, cance
 		}
 	}
 	st := &eventState{typ: typ, bubbles: bubbles, cancelable: cancelable,
-		initialized: true, target: jswani.Null(), current: jswani.Null()}
+		initialized: true, target: jswani.Null(), current: jswani.Null(),
+		related: jswani.Null()}
 	st.mouse = proto != nil && s.evProtos != nil && proto == s.evProtos.mouse
 	_, st.mouseCoords = props["offsetX"]
 	// HR-Time allows a coarsened time, and browsers do not expose a
@@ -210,7 +217,22 @@ func (s *jswaniSession) newEvent(base *jswani.Object, typ string, bubbles, cance
 		}
 		return vm.NewArray(vals...).Val()
 	})
+	// relatedTarget, for the interfaces that carry it, moves into the
+	// event state behind a read-only accessor like target: dispatch
+	// rewrites it per path item and nulls it afterwards, which a
+	// plain data property would let a script override or Object.freeze
+	// block (Issue #959). Events without the member keep it undefined.
+	if rt, ok := props["relatedTarget"]; ok {
+		if rt.IsZero() || jswani.IsUndefined(rt) {
+			rt = jswani.Null()
+		}
+		st.related = rt
+		accessor("relatedTarget", func() jswani.Value { return st.related })
+	}
 	for k, v := range props {
+		if k == "relatedTarget" {
+			continue
+		}
 		_ = ev.Set(k, v)
 	}
 	return ev, st
@@ -647,19 +669,27 @@ type eventPathItem struct {
 }
 
 // docOfTop returns the document pseudo node above a tree top n:
-// docNode for the main tree's root, the standin of a detached
-// document for one of its document-level children, nil otherwise
-// (also for the main document's other document-level children, as
-// the event path has always treated them).
+// docNode for the main tree's root and for the main document's other
+// document-level children (a doctype, or a comment inserted before
+// the document element), the standin of a detached document for one
+// of its document-level children, nil otherwise.
 func (s *jswaniSession) docOfTop(n *dom.Node) *dom.Node {
 	if n == s.b.root {
 		return s.docNode
 	}
 	if child, _ := s.b.topOf(n); child == n {
+		owner := s.b.docOwner[child]
+		// A document-level child of the main document has the document
+		// as its parent, so an event from it propagates to the
+		// document and the window like one from the root element
+		// (Issue #959; the path used to stop at the child).
+		if owner != nil && owner == s.b.doc {
+			return s.docNode
+		}
 		// A node of a detached document propagates to that document,
 		// which is the path's last entry (no window: the document has
 		// no browsing context).
-		if owner := s.b.docOwner[child]; owner != nil && owner != s.b.doc {
+		if owner != nil {
 			return s.docStandinFor(owner)
 		}
 	}
@@ -928,9 +958,10 @@ func (s *jswaniSession) dispatchEventInternal(ev *jswani.Object, st *eventState,
 	// The node behind relatedTarget, when it is one, is resolved
 	// before the path is built: the DOM dispatch algorithm retargets
 	// it against each path item and may cut the path short at it
-	// (Issue #959).
+	// (Issue #959). It is read from the event state, not the event
+	// object, so a script-side property cannot stand in for it.
 	var relatedNode *dom.Node
-	if rv := ev.Get("relatedTarget"); !rv.IsZero() && !jswani.IsUndefined(rv) && !jswani.IsNull(rv) {
+	if rv := st.related; !rv.IsZero() && !jswani.IsUndefined(rv) && !jswani.IsNull(rv) {
 		relatedNode = s.b.nodeOf(rv)
 	}
 	// The DOM dispatch algorithm builds the path and invokes the
@@ -976,7 +1007,8 @@ func (s *jswaniSession) dispatchEventInternal(ev *jswani.Object, st *eventState,
 // items then carry its retargeted value), and clearTargets is the
 // DOM dispatch algorithm's flag that nulls target and relatedTarget
 // afterwards. It reports whether the dispatch was cut short by an
-// interrupt.
+// interrupt; a stopped propagation is no interrupt, as the walk then
+// still visits every item to update target and relatedTarget.
 func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *dom.Node, path []eventPathItem, hasRelated, clearTargets bool, ran, prevented *bool) (interrupted bool) {
 	vm := s.vm
 	typ := st.typ
@@ -1011,12 +1043,11 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 		st.pathItems = nil
 		// The target and relatedTarget keep what the last invoke set,
 		// unless clearTargets nulls both (the DOM dispatch algorithm,
-		// Issue #959).
+		// Issue #959). The relatedTarget is nulled whatever it holds,
+		// a non-Node EventTarget included.
 		if clearTargets {
 			st.target = jswani.Null()
-			if hasRelated {
-				_ = ev.Set("relatedTarget", jswani.Null())
-			}
+			st.related = jswani.Null()
 		}
 		*prevented = *prevented || st.prevented
 		if *ran {
@@ -1033,9 +1064,14 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 	// non-capture listeners run; at the target both traversals
 	// invoke, with phase AT_TARGET, so a target's capture listeners
 	// run before its bubble listeners and are snapshotted
-	// separately. It reports false when dispatch must stop
-	// entirely (an interrupt, or stopImmediatePropagation).
-	invoke := func(i int, phase int, capturing bool) bool {
+	// separately. It reports true only when an interrupt aborts the
+	// whole dispatch. stopPropagation / stopImmediatePropagation only
+	// stop the listeners: the traversals keep calling invoke for every
+	// remaining item, so target and relatedTarget end up as the last
+	// item sets them, as the DOM dispatch algorithm does. Stopping
+	// the walk instead would leave a closed shadow tree's node in
+	// event.target after the dispatch (Issue #959).
+	invoke := func(i int, phase int, capturing bool) (abort bool) {
 		it := path[i]
 		node := it.node
 		// The DOM invoke sets the event's target to the item's
@@ -1043,7 +1079,7 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 		// the item's, before the stop propagation check (Issue #959).
 		st.target = s.targetOf(effective[i])
 		if hasRelated {
-			_ = ev.Set("relatedTarget", s.targetOf(it.related))
+			st.related = s.targetOf(it.related)
 		}
 		// A submit / reset event fired at a form element as part of
 		// form submission or resetting does not invoke listeners on
@@ -1054,7 +1090,7 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 		// Propagation continues past the skipped element, so
 		// listeners on non-form ancestors still run.
 		if st.formFired && node != target && node.Tag == "form" {
-			return true
+			return false
 		}
 		// window.event is the event being dispatched, set per listener
 		// on the global of the listener's realm, and left alone while
@@ -1064,7 +1100,9 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 		// The DOM invoke step returns early when the stop propagation
 		// flag is set. This is also what keeps a stopPropagation() or
 		// cancelBubble = true issued before dispatchEvent from letting
-		// even the ancestors' capture listeners run.
+		// even the ancestors' capture listeners run. The walk itself
+		// goes on (abort stays false), so later items still update
+		// target and relatedTarget (Issue #959).
 		if st.stop {
 			return false
 		}
@@ -1084,9 +1122,12 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 		st.currentNode = node
 		st.phase = phase
 		// runFor runs the node's listeners of type matchTyp for this
-		// phase (the DOM inner invoke). It reports true when dispatch
-		// must stop entirely.
-		runFor := func(matchTyp string) (stop bool) {
+		// phase (the DOM inner invoke). It reports true only for an
+		// interrupt, which aborts the whole dispatch; a
+		// stopImmediatePropagation ends the node's remaining
+		// listeners and leaves st.stopImm for the caller to see
+		// (Issue #959).
+		runFor := func(matchTyp string) (aborted bool) {
 			var ls []*listener
 			for _, l := range s.listeners[node] {
 				if l.typ != matchTyp {
@@ -1130,12 +1171,17 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 					return true
 				}
 				if st.stopImm {
-					return true
+					return false
 				}
 			}
 			return false
 		}
 		if runFor(typ) {
+			return true
+		}
+		// stopImmediatePropagation also skips the node's on<type>
+		// handler and the legacy pass, as before.
+		if st.stopImm {
 			return false
 		}
 		// The on<type> handler property (click / input / change /
@@ -1171,7 +1217,7 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 						s.log("error", prop+": "+formatJSError(err))
 						if _, stopped := err.(*jswani.InterruptedError); stopped {
 							interrupted = true
-							return false
+							return true
 						}
 					} else if !result.IsZero() && result.StrictEquals(vm.ToValue(false)) {
 						st.prevented = true
@@ -1185,13 +1231,13 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 		// event's type temporarily set to the legacy name (Issue #896).
 		if legacy, ok := legacyEventTypes[typ]; ok && !found && st.trusted && !interrupted && !st.stopImm {
 			st.typ = legacy
-			stop := runFor(legacy)
+			aborted := runFor(legacy)
 			st.typ = typ
-			if stop {
-				return false
+			if aborted {
+				return true
 			}
 		}
-		return !st.stop
+		return false
 	}
 
 	// Capturing traversal: from the top of the path down to and
@@ -1204,7 +1250,7 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 		if path[i].hasAdjusted {
 			phase = 2
 		}
-		if !invoke(i, phase, true) {
+		if invoke(i, phase, true) {
 			return
 		}
 	}
@@ -1220,7 +1266,7 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 			}
 			phase = 3
 		}
-		if !invoke(i, phase, false) {
+		if invoke(i, phase, false) {
 			return
 		}
 	}
