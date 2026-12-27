@@ -55,7 +55,11 @@ inner.addEventListener("ping", function(e) {
 });
 window.addEventListener("ping", function(e) {
   var cp = e.composedPath();
-  seen.push("win:" + (e.target === host) + ":" + (cp[0] === host) + ":" + (cp[cp.length - 1] === window));
+  // The tree is open, so composedPath() at the window still
+  // lists the full path from the real target (Issue #959; the
+  // DOM composedPath steps only hide closed trees). The target
+  // itself is retargeted to the host.
+  seen.push("win:" + (e.target === host) + ":" + (cp[0] === inner) + ":" + (cp[cp.length - 1] === window));
 });
 inner.dispatchEvent(new Event("ping", {bubbles: true, composed: true}));
 console.log("shadow", seen.join(" "));

@@ -378,8 +378,13 @@ s.setAttribute("name", "n1");
 s.addEventListener("slotchange", function () { window.__ns++; });
 window.__h2.appendChild(s);`)
 	got := evalSlot956(t, ts, `"s=" + window.__ns + ",inner=" + window.__ninner + ",plain=" + window.__nplain`)
-	if got != "s=1,inner=1,plain=0" {
-		t.Errorf("append slot to inner host: %q, want s=1,inner=1,plain=0 (both trees re-evaluated)", got)
+	// inner fires twice: its own slotchange, plus the appended
+	// slot's slotchange bubbling through its assigned slot (the
+	// flattened-tree event path of Issue #959; verified by the
+	// event targets inner and s). Before #959 the path followed
+	// the parent chain only and inner saw just its own event.
+	if got != "s=1,inner=2,plain=0" {
+		t.Errorf("append slot to inner host: %q, want s=1,inner=2,plain=0 (both trees re-evaluated)", got)
 	}
 }
 

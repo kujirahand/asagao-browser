@@ -35,13 +35,18 @@ import (
 var eventStateSym = jswani.NewSymbol("asagao.eventState")
 
 // eventStateOf returns the dispatch state stored on an event
-// object, or nil when o is not an event created here.
+// object, or nil when o is not an event created here. The symbol
+// lookup also finds a state inherited through the prototype chain,
+// so the state counts only when o is the event it was created for:
+// an Object.create(event) is not an event, and using it as a
+// receiver or a dispatchEvent argument must not reach (and rewrite)
+// the real event's state (Issue #959).
 func eventStateOf(o *jswani.Object) *eventState {
 	if o == nil {
 		return nil
 	}
 	if v := o.GetSymbol(eventStateSym); !v.IsZero() {
-		if st, ok := v.Export().(*eventState); ok {
+		if st, ok := v.Export().(*eventState); ok && st.owner == o {
 			return st
 		}
 	}
@@ -49,6 +54,10 @@ func eventStateOf(o *jswani.Object) *eventState {
 }
 
 type eventState struct {
+	// owner is the event object the state was created for (newEvent);
+	// eventStateOf matches it against the object asked about (Issue
+	// #959).
+	owner       *jswani.Object
 	typ         string
 	bubbles     bool
 	cancelable  bool
@@ -64,6 +73,15 @@ type eventState struct {
 	// constructor, createEvent("MouseEvents"), element.click()):
 	// only such click events have activation behavior (Issue #881).
 	mouse bool
+	// mouseBrand is true for an event created as a MouseEvent or one
+	// of its subinterfaces (WheelEvent, DragEvent via createEvent,
+	// script subclasses): the Web IDL brand that initMouseEvent
+	// checks. Unlike mouse it covers the subinterfaces, and it is
+	// fixed at creation from the interface prototype newEvent is
+	// given, because a brand is internal state of the platform object,
+	// not its live prototype: Object.setPrototypeOf neither grants nor
+	// removes it (Issue #959).
+	mouseBrand bool
 	// initialized is the DOM initialized flag: events from the
 	// constructors and the host start out initialized, while a
 	// createEvent event stays uninitialized until an init*Event
@@ -88,19 +106,20 @@ type eventState struct {
 	target  jswani.Value
 	current jswani.Value
 	phase   int
-	// targetNode, currentNode and pathNodes are the node side of a
+	// related backs the read-only relatedTarget accessor of the
+	// event interfaces that have the member (MouseEvent, FocusEvent
+	// and their kin; null by default). It is internal state like
+	// target, so a script cannot rewrite it and a frozen event still
+	// sees the per-item retargeted value during dispatch (Issue #959).
+	related jswani.Value
+	// targetNode, currentNode and pathItems are the node side of a
 	// dispatch in progress (nil otherwise): the dispatch target, the
-	// node whose listeners run, and the propagation path. They back
-	// the shadow retargeting of target / relatedTarget and
-	// composedPath() (Issue #881).
+	// node whose listeners run, and the event path of the DOM
+	// dispatch algorithm. They back the per-item shadow-adjusted
+	// target / relatedTarget and composedPath() (Issue #959).
 	targetNode  *dom.Node
 	currentNode *dom.Node
-	pathNodes   []*dom.Node
-	// relatedNode is the node behind relatedTarget when it is one,
-	// and relatedVal the original relatedTarget value, restored when
-	// the dispatch ends (only meaningful while relatedNode is set).
-	relatedNode *dom.Node
-	relatedVal  jswani.Value
+	pathItems   []eventPathItem
 	// pathOverride is composedPath() of a dispatch at a standalone
 	// EventTarget, which has no node path; nil when unused.
 	pathOverride []jswani.Value
@@ -134,9 +153,25 @@ func (s *jswaniSession) newEvent(base *jswani.Object, typ string, bubbles, cance
 			_ = ev.SetPrototype(s.evProtos.event)
 		}
 	}
-	st := &eventState{typ: typ, bubbles: bubbles, cancelable: cancelable,
-		initialized: true, target: jswani.Null(), current: jswani.Null()}
+	st := &eventState{owner: ev, typ: typ, bubbles: bubbles, cancelable: cancelable,
+		initialized: true, target: jswani.Null(), current: jswani.Null(),
+		related: jswani.Null()}
 	st.mouse = proto != nil && s.evProtos != nil && proto == s.evProtos.mouse
+	// The brand comes from the identity of the interface prototype
+	// the caller passes, never from walking a prototype chain (Issue
+	// #959): the chain is script-controlled, so walking it would run
+	// Proxy getPrototypeOf traps during every event creation (and
+	// could loop forever), and re-pointing a subclass prototype at
+	// MouseEvent.prototype before construction would forge the brand.
+	// Every MouseEvent-family creation passes the MouseEvent or
+	// WheelEvent prototype itself: the constructors do so even for a
+	// subclass or a Reflect.construct with an unrelated newTarget
+	// (base carries the instance's own prototype), as do
+	// createEvent("MouseEvents") / ("DragEvent"), element.click() and
+	// the host mouse events.
+	if s.evProtos != nil && proto != nil {
+		st.mouseBrand = proto == s.evProtos.mouse || proto == s.evProtos.wheel
+	}
 	_, st.mouseCoords = props["offsetX"]
 	// HR-Time allows a coarsened time, and browsers do not expose a
 	// finer resolution than 5 microseconds through Event.timeStamp
@@ -192,10 +227,11 @@ func (s *jswaniSession) newEvent(base *jswani.Object, typ string, bubbles, cance
 	})
 	_ = ev.Set("stopPropagation", func() { st.stop = true })
 	_ = ev.Set("stopImmediatePropagation", func() { st.stop = true; st.stopImm = true })
-	// composedPath() lists the propagation path as seen from the
-	// current node: each entry is retargeted against it, so nodes of
-	// a shadow tree the listener is outside of collapse into their
-	// host (Issue #881). Outside a dispatch the path is empty.
+	// composedPath() is the DOM method steps over the stored event
+	// path: the invocation targets visible from the current target,
+	// where the items inside a closed shadow tree the current target
+	// is outside of are hidden by the hidden-subtree-level counting
+	// (Issue #959). Outside a dispatch the path is empty.
 	_ = ev.Set("composedPath", func() jswani.Value {
 		if st.pathOverride != nil {
 			vals := make([]interface{}, len(st.pathOverride))
@@ -204,22 +240,32 @@ func (s *jswaniSession) newEvent(base *jswani.Object, typ string, bubbles, cance
 			}
 			return vm.NewArray(vals...).Val()
 		}
-		if !st.dispatching || len(st.pathNodes) == 0 {
+		if !st.dispatching || len(st.pathItems) == 0 || st.currentNode == nil {
 			return vm.NewArray().Val()
 		}
-		var vals []interface{}
-		var prev jswani.Value
-		for _, n := range st.pathNodes {
-			v := s.targetOf(s.retarget(n, st.currentNode))
-			if !prev.IsZero() && prev.StrictEquals(v) {
-				continue
-			}
-			vals = append(vals, v)
-			prev = v
+		nodes := composedPathNodes(st.pathItems, st.currentNode)
+		vals := make([]interface{}, len(nodes))
+		for i, n := range nodes {
+			vals[i] = s.targetOf(n)
 		}
 		return vm.NewArray(vals...).Val()
 	})
+	// relatedTarget, for the interfaces that carry it, moves into the
+	// event state behind a read-only accessor like target: dispatch
+	// rewrites it per path item and nulls it afterwards, which a
+	// plain data property would let a script override or Object.freeze
+	// block (Issue #959). Events without the member keep it undefined.
+	if rt, ok := props["relatedTarget"]; ok {
+		if rt.IsZero() || jswani.IsUndefined(rt) {
+			rt = jswani.Null()
+		}
+		st.related = rt
+		accessor("relatedTarget", func() jswani.Value { return st.related })
+	}
 	for k, v := range props {
+		if k == "relatedTarget" {
+			continue
+		}
 		_ = ev.Set(k, v)
 	}
 	return ev, st
@@ -640,34 +686,297 @@ func (s *jswaniSession) targetOf(t *dom.Node) jswani.Value {
 	}
 }
 
-// eventPath returns the propagation path of target: the target
-// itself, its ancestors, then document and window when the target is
-// attached to the document tree.
-func (s *jswaniSession) eventPath(target *dom.Node) []*dom.Node {
-	switch target {
-	case s.winNode:
-		return []*dom.Node{s.winNode}
-	case s.docNode:
-		return []*dom.Node{s.docNode, s.winNode}
-	default:
-		var path []*dom.Node
-		top := target
-		for a := target; a != nil; a = a.Parent {
-			path = append(path, a)
-			top = a
+// eventPathItem is one struct of the DOM event path (Issue #959):
+// the invocation target, its shadow-adjusted target (meaningful only
+// while hasAdjusted is set; the DOM null otherwise), the
+// relatedTarget as retargeted against the item, and the closed-tree
+// flags composedPath() counts.
+type eventPathItem struct {
+	node             *dom.Node
+	adjusted         *dom.Node
+	hasAdjusted      bool
+	related          *dom.Node
+	inShadowTree     bool
+	rootOfClosedTree bool
+	slotInClosedTree bool
+}
+
+// docOfTop returns the document pseudo node above a tree top n:
+// docNode for the main tree's root and for the main document's other
+// document-level children (a doctype, or a comment inserted before
+// the document element), the standin of a detached document for one
+// of its document-level children, nil otherwise.
+func (s *jswaniSession) docOfTop(n *dom.Node) *dom.Node {
+	if n == s.b.root {
+		return s.docNode
+	}
+	if child, _ := s.b.topOf(n); child == n {
+		owner := s.b.docOwner[child]
+		// A document-level child of the main document has the document
+		// as its parent, so an event from it propagates to the
+		// document and the window like one from the root element
+		// (Issue #959; the path used to stop at the child).
+		if owner != nil && owner == s.b.doc {
+			return s.docNode
 		}
-		if top == s.b.root {
-			path = append(path, s.docNode, s.winNode)
-		} else if child, _ := s.b.topOf(target); child != nil {
-			// A node of a detached document propagates to that
-			// document, which is the path's last entry (no window:
-			// the document has no browsing context).
-			if owner := s.b.docOwner[child]; owner != nil && owner != s.b.doc {
-				path = append(path, s.docStandinFor(owner))
+		// A node of a detached document propagates to that document,
+		// which is the path's last entry (no window: the document has
+		// no browsing context).
+		if owner != nil {
+			return s.docStandinFor(owner)
+		}
+	}
+	// The "#document" placeholder root of a detached document that
+	// started empty (new Document()): its document-level children
+	// hang under it, so the walk tops out here instead.
+	if isDocPlaceholder(n) {
+		for d, r := range s.b.docRoots {
+			if r == n && d != s.b.doc {
+				return s.docStandinFor(d)
 			}
 		}
-		return path
 	}
+	return nil
+}
+
+// isDocPlaceholder reports whether n is the "#document" placeholder
+// root of an empty document, which is no DOM node of its own.
+func isDocPlaceholder(n *dom.Node) bool {
+	return n != nil && n.Parent == nil && n.Tag == "#document"
+}
+
+// eventRootOf is the DOM root of n for the dispatch algorithm: the
+// tree root over Parent links, except that a tree topping out in a
+// document has that document (docNode or a detached document's
+// standin) as its root, as the DOM tree does.
+func (s *jswaniSession) eventRootOf(n *dom.Node) *dom.Node {
+	r := treeRootOf(n)
+	if d := s.docOfTop(r); d != nil {
+		return d
+	}
+	return r
+}
+
+// isShadowRootNode reports whether n is a shadow root.
+func isShadowRootNode(n *dom.Node) bool {
+	return n != nil && n.ShadowHost != nil
+}
+
+// shadowIncludingInclusiveAncestor reports whether r is a
+// shadow-including inclusive ancestor of n: walking up from n over
+// the parent, a shadow root's host, and a tree top's document
+// reaches r.
+func (s *jswaniSession) shadowIncludingInclusiveAncestor(r, n *dom.Node) bool {
+	for a := n; a != nil; {
+		if a == r {
+			return true
+		}
+		switch {
+		case a.Parent != nil:
+			a = a.Parent
+		case a.ShadowHost != nil:
+			a = a.ShadowHost
+		default:
+			a = s.docOfTop(a)
+		}
+	}
+	return false
+}
+
+// eventParent is the DOM "get the parent" of n for an event (Issue
+// #959): an assigned slottable's assigned slot, else its parent; a
+// shadow root's host, unless the event is not composed and the
+// shadow root is the root of the dispatch target (targetRoot); the
+// window for the document, except for an event of type "load"
+// (typ). window, frame stand-ins and detached documents' standins
+// have no parent.
+func (s *jswaniSession) eventParent(n *dom.Node, typ string, composed bool, targetRoot *dom.Node) *dom.Node {
+	if n == s.winNode {
+		return nil
+	}
+	if n == s.docNode {
+		// Document's get the parent returns null when the event's
+		// type is "load" or the document has no browsing context (an
+		// OR condition, DOM Standard): a load event dispatched at the
+		// document, or at an element in it (img, script, link), stops
+		// at the document and never reaches window listeners nor
+		// window's place in composedPath() (Issue #959). The page's
+		// own load event is fired at the window itself, so it is not
+		// affected.
+		if typ == "load" {
+			return nil
+		}
+		return s.winNode
+	}
+	if s.standinDocs[n] != nil || !s.standinWins[n].IsZero() {
+		return nil
+	}
+	if n.ShadowHost != nil {
+		if !composed && n == targetRoot {
+			return nil
+		}
+		return n.ShadowHost
+	}
+	if slot := s.b.findAssignedSlot(n); slot != nil {
+		return slot
+	}
+	if n.Parent != nil {
+		// A placeholder root is skipped: the document-level child
+		// propagates straight to its detached document's standin.
+		if n.Parent != s.b.root && isDocPlaceholder(n.Parent) {
+			if d := s.docOfTop(n.Parent); d != nil {
+				return d
+			}
+		}
+		return n.Parent
+	}
+	return s.docOfTop(n)
+}
+
+// appendEventPath is the DOM "append to an event path".
+func (s *jswaniSession) appendEventPath(path []eventPathItem, node, adjusted *dom.Node, hasAdjusted bool, related *dom.Node, slotInClosedTree bool) []eventPathItem {
+	it := eventPathItem{node: node, adjusted: adjusted, hasAdjusted: hasAdjusted,
+		related: related, slotInClosedTree: slotInClosedTree}
+	it.inShadowTree = isShadowRootNode(s.eventRootOf(node))
+	if isShadowRootNode(node) && s.b.shadow != nil && s.b.shadow.modes[node.ShadowHost] == "closed" {
+		it.rootOfClosedTree = true
+	}
+	return append(path, it)
+}
+
+// buildEventPath is step 6 of the DOM dispatch algorithm (Issue
+// #959): the flattened-tree event path of target with each item's
+// shadow-adjusted target and retargeted relatedTarget (relatedNode,
+// nil without one), and whether the targets are cleared after the
+// dispatch (clearTargets). typ is the event's type, which the
+// document's get the parent depends on.
+func (s *jswaniSession) buildEventPath(target, relatedNode *dom.Node, typ string, composed bool) (path []eventPathItem, clearTargets bool) {
+	var related *dom.Node
+	if relatedNode != nil {
+		related = s.retarget(relatedNode, target)
+	}
+	path = s.appendEventPath(path, target, target, true, related, false)
+	targetRoot := treeRootOf(target)
+	var slottable *dom.Node
+	if s.isEventSlottable(target) {
+		slottable = target
+	}
+	slotInClosedTree := false
+	curTarget := target
+	parent := s.eventParent(target, typ, composed, targetRoot)
+	for parent != nil {
+		if slottable != nil {
+			slottable = nil
+			if r := s.eventRootOf(parent); isShadowRootNode(r) && s.b.shadow != nil && s.b.shadow.modes[r.ShadowHost] == "closed" {
+				slotInClosedTree = true
+			}
+		}
+		if s.isEventSlottable(parent) {
+			slottable = parent
+		}
+		if relatedNode != nil {
+			related = s.retarget(relatedNode, parent)
+		}
+		switch {
+		case parent == s.winNode || s.shadowIncludingInclusiveAncestor(s.eventRootOf(curTarget), parent):
+			path = s.appendEventPath(path, parent, nil, false, related, slotInClosedTree)
+		case relatedNode != nil && parent == related:
+			parent = nil
+		default:
+			curTarget = parent
+			path = s.appendEventPath(path, parent, parent, true, related, slotInClosedTree)
+		}
+		if parent != nil {
+			parent = s.eventParent(parent, typ, composed, targetRoot)
+		}
+		slotInClosedTree = false
+	}
+	// clearTargets: the last item with a shadow-adjusted target
+	// decides whether the event's targets stay visible afterwards.
+	for i := len(path) - 1; i >= 0; i-- {
+		if !path[i].hasAdjusted {
+			continue
+		}
+		it := path[i]
+		if isShadowRootNode(s.eventRootOf(it.adjusted)) ||
+			(it.related != nil && isShadowRootNode(s.eventRootOf(it.related))) {
+			clearTargets = true
+		}
+		break
+	}
+	return path, clearTargets
+}
+
+// isEventSlottable reports whether n is assigned to a slot (the DOM
+// "assigned" check of the dispatch algorithm).
+func (s *jswaniSession) isEventSlottable(n *dom.Node) bool {
+	if n == s.winNode || n == s.docNode || s.standinDocs[n] != nil || !s.standinWins[n].IsZero() {
+		return false
+	}
+	return s.b.findAssignedSlot(n) != nil
+}
+
+// composedPathNodes is the DOM composedPath() method steps over the
+// event path items with current as the current target (Issue #959).
+func composedPathNodes(path []eventPathItem, current *dom.Node) []*dom.Node {
+	if len(path) == 0 {
+		return nil
+	}
+	composed := []*dom.Node{current}
+	currentTargetIndex := 0
+	currentTargetHiddenSubtreeLevel := 0
+	for index := len(path) - 1; index >= 0; index-- {
+		if path[index].rootOfClosedTree {
+			currentTargetHiddenSubtreeLevel++
+		}
+		if path[index].node == current {
+			currentTargetIndex = index
+			break
+		}
+		if path[index].slotInClosedTree {
+			currentTargetHiddenSubtreeLevel--
+		}
+	}
+	currentHiddenLevel := currentTargetHiddenSubtreeLevel
+	maxHiddenLevel := currentTargetHiddenSubtreeLevel
+	var before []*dom.Node
+	for index := currentTargetIndex - 1; index >= 0; index-- {
+		if path[index].rootOfClosedTree {
+			currentHiddenLevel++
+		}
+		if currentHiddenLevel <= maxHiddenLevel {
+			before = append(before, path[index].node)
+		}
+		if path[index].slotInClosedTree {
+			currentHiddenLevel--
+			if currentHiddenLevel < maxHiddenLevel {
+				maxHiddenLevel = currentHiddenLevel
+			}
+		}
+	}
+	// before was collected walking down; prepending reverses it.
+	out := make([]*dom.Node, 0, len(path))
+	for i := len(before) - 1; i >= 0; i-- {
+		out = append(out, before[i])
+	}
+	out = append(out, composed...)
+	currentHiddenLevel = currentTargetHiddenSubtreeLevel
+	maxHiddenLevel = currentTargetHiddenSubtreeLevel
+	for index := currentTargetIndex + 1; index < len(path); index++ {
+		if path[index].slotInClosedTree {
+			currentHiddenLevel++
+		}
+		if currentHiddenLevel <= maxHiddenLevel {
+			out = append(out, path[index].node)
+		}
+		if path[index].rootOfClosedTree {
+			currentHiddenLevel--
+			if currentHiddenLevel < maxHiddenLevel {
+				maxHiddenLevel = currentHiddenLevel
+			}
+		}
+	}
+	return out
 }
 
 // legacyEventTypes maps the event types that have a legacy
@@ -692,21 +1001,46 @@ func (s *jswaniSession) dispatchEventInternal(ev *jswani.Object, st *eventState,
 	if prevented == nil {
 		prevented = new(bool)
 	}
-	path := s.eventPath(target)
-	// A composed event leaves each shadow tree it starts in: the
-	// path continues from the shadow root to its host (Issue #881).
-	if st.composed {
-		for len(path) > 0 && path[len(path)-1].ShadowHost != nil {
-			path = append(path, s.eventPath(path[len(path)-1].ShadowHost)...)
-		}
+	// The node behind relatedTarget, when it is one, is resolved
+	// before the path is built: the DOM dispatch algorithm retargets
+	// it against each path item and may cut the path short at it
+	// (Issue #959). It is read from the event state, not the event
+	// object, so a script-side property cannot stand in for it.
+	var relatedNode *dom.Node
+	if rv := st.related; !rv.IsZero() && !jswani.IsUndefined(rv) && !jswani.IsNull(rv) {
+		relatedNode = s.b.nodeOf(rv)
 	}
+	// The DOM dispatch algorithm builds the path and invokes the
+	// listeners only if the target is not the retargeted
+	// relatedTarget, or is the event's relatedTarget itself. A
+	// relatedTarget deep in the target's own shadow tree retargets
+	// onto the target, so the whole dispatch is skipped: no
+	// listener and no activation behavior run, and only the
+	// post-dispatch reset applies (Issue #959).
+	if relatedNode != nil && relatedNode != target && s.retarget(relatedNode, target) == target {
+		st.stop, st.stopImm = false, false
+		st.current = jswani.Null()
+		st.phase = 0
+		st.targetNode = nil
+		st.currentNode = nil
+		st.pathItems = nil
+		*prevented = *prevented || st.prevented
+		return
+	}
+	path, clearTargets := s.buildEventPath(target, relatedNode, st.typ, st.composed)
 	// The activation target is chosen, and its legacy-pre-activation
 	// behavior run, before any listener (Issue #881); its activation
 	// behavior runs only after dispatchPath has fully reset the event
 	// state, so the default actions observe eventPhase 0 and a null
-	// currentTarget, as the DOM dispatch algorithm specifies.
-	act := s.beginActivation(st, target, path)
-	if s.dispatchPath(ev, st, target, path, ran, prevented) {
+	// currentTarget, as the DOM dispatch algorithm specifies. The
+	// candidates are the invocation targets in path order (the
+	// in-repo activation target choice is kept as it was).
+	nodes := make([]*dom.Node, len(path))
+	for i, it := range path {
+		nodes[i] = it.node
+	}
+	act := s.beginActivation(st, target, nodes)
+	if s.dispatchPath(ev, st, target, path, relatedNode != nil, clearTargets, ran, prevented) {
 		// An interrupted dispatch runs no activation behavior.
 		return
 	}
@@ -714,25 +1048,30 @@ func (s *jswaniSession) dispatchEventInternal(ev *jswani.Object, st *eventState,
 }
 
 // dispatchPath runs the listener phases of dispatchEventInternal
-// over path and resets the dispatch state when it ends. It reports
-// whether the dispatch was cut short by an interrupt.
-func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *dom.Node, path []*dom.Node, ran, prevented *bool) (interrupted bool) {
+// over the event path items and resets the dispatch state when it
+// ends. hasRelated tells whether relatedTarget named a node (the
+// items then carry its retargeted value), and clearTargets is the
+// DOM dispatch algorithm's flag that nulls target and relatedTarget
+// afterwards. It reports whether the dispatch was cut short by an
+// interrupt; a stopped propagation is no interrupt, as the walk then
+// still visits every item to update target and relatedTarget.
+func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *dom.Node, path []eventPathItem, hasRelated, clearTargets bool, ran, prevented *bool) (interrupted bool) {
 	vm := s.vm
 	typ := st.typ
 	st.target = s.targetOf(target)
 	st.targetNode = target
 	s.adjustMouseOffsets(ev, st)
-	st.pathNodes = path
-	// relatedTarget is retargeted per listener node like target
-	// (Issue #881), so the node behind it is resolved once here and
-	// its original value kept for restoring after the dispatch.
-	if st.relatedNode == nil {
-		if rv := ev.Get("relatedTarget"); !rv.IsZero() && !jswani.IsUndefined(rv) && !jswani.IsNull(rv) {
-			if rn := s.b.nodeOf(rv); rn != nil {
-				st.relatedNode = rn
-				st.relatedVal = rv
-			}
+	st.pathItems = path
+	// effective[i] is the shadow-adjusted target the DOM invoke uses
+	// at item i: that of the nearest item at or before i that has
+	// one (Issue #959). The first item always has one.
+	effective := make([]*dom.Node, len(path))
+	var last *dom.Node
+	for i, it := range path {
+		if it.hasAdjusted {
+			last = it.adjusted
 		}
+		effective[i] = last
 	}
 	// The stop flags are honored as the dispatch finds them (a
 	// script may call stopPropagation before dispatching) and are
@@ -747,15 +1086,14 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 		st.phase = 0
 		st.targetNode = nil
 		st.currentNode = nil
-		st.pathNodes = nil
-		// The target attribute goes back to the value as seen
-		// from outside the dispatch (the unretargeted target);
-		// the per-node retargeting applies only while listeners
-		// run (Issue #881).
-		st.target = s.targetOf(target)
-		if st.relatedNode != nil {
-			_ = ev.Set("relatedTarget", st.relatedVal)
-			st.relatedNode = nil
+		st.pathItems = nil
+		// The target and relatedTarget keep what the last invoke set,
+		// unless clearTargets nulls both (the DOM dispatch algorithm,
+		// Issue #959). The relatedTarget is nulled whatever it holds,
+		// a non-Node EventTarget included.
+		if clearTargets {
+			st.target = jswani.Null()
+			st.related = jswani.Null()
 		}
 		*prevented = *prevented || st.prevented
 		if *ran {
@@ -772,9 +1110,23 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 	// non-capture listeners run; at the target both traversals
 	// invoke, with phase AT_TARGET, so a target's capture listeners
 	// run before its bubble listeners and are snapshotted
-	// separately. It reports false when dispatch must stop
-	// entirely (an interrupt, or stopImmediatePropagation).
-	invoke := func(node *dom.Node, phase int, capturing bool) bool {
+	// separately. It reports true only when an interrupt aborts the
+	// whole dispatch. stopPropagation / stopImmediatePropagation only
+	// stop the listeners: the traversals keep calling invoke for every
+	// remaining item, so target and relatedTarget end up as the last
+	// item sets them, as the DOM dispatch algorithm does. Stopping
+	// the walk instead would leave a closed shadow tree's node in
+	// event.target after the dispatch (Issue #959).
+	invoke := func(i int, phase int, capturing bool) (abort bool) {
+		it := path[i]
+		node := it.node
+		// The DOM invoke sets the event's target to the item's
+		// effective shadow-adjusted target and its relatedTarget to
+		// the item's, before the stop propagation check (Issue #959).
+		st.target = s.targetOf(effective[i])
+		if hasRelated {
+			st.related = s.targetOf(it.related)
+		}
 		// A submit / reset event fired at a form element as part of
 		// form submission or resetting does not invoke listeners on
 		// another form element in the propagation path: one form's
@@ -784,17 +1136,19 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 		// Propagation continues past the skipped element, so
 		// listeners on non-form ancestors still run.
 		if st.formFired && node != target && node.Tag == "form" {
-			return true
+			return false
 		}
 		// window.event is the event being dispatched, set per listener
 		// on the global of the listener's realm, and left alone while
 		// the listeners of a node inside a shadow tree run (the HTML
 		// inner invoke rule, Issue #881).
-		shadow := s.inShadowTree(node)
+		shadow := it.inShadowTree
 		// The DOM invoke step returns early when the stop propagation
 		// flag is set. This is also what keeps a stopPropagation() or
 		// cancelBubble = true issued before dispatchEvent from letting
-		// even the ancestors' capture listeners run.
+		// even the ancestors' capture listeners run. The walk itself
+		// goes on (abort stays false), so later items still update
+		// target and relatedTarget (Issue #959).
 		if st.stop {
 			return false
 		}
@@ -812,18 +1166,14 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 		cur := s.targetOf(node)
 		st.current = cur
 		st.currentNode = node
-		// target and relatedTarget are what this node's tree can see:
-		// a node inside a shadow tree the listener is outside of shows
-		// as its host (the DOM shadow-adjusted target, Issue #881).
-		st.target = s.targetOf(s.retarget(st.targetNode, node))
-		if st.relatedNode != nil {
-			_ = ev.Set("relatedTarget", s.targetOf(s.retarget(st.relatedNode, node)))
-		}
 		st.phase = phase
 		// runFor runs the node's listeners of type matchTyp for this
-		// phase (the DOM inner invoke). It reports true when dispatch
-		// must stop entirely.
-		runFor := func(matchTyp string) (stop bool) {
+		// phase (the DOM inner invoke). It reports true only for an
+		// interrupt, which aborts the whole dispatch; a
+		// stopImmediatePropagation ends the node's remaining
+		// listeners and leaves st.stopImm for the caller to see
+		// (Issue #959).
+		runFor := func(matchTyp string) (aborted bool) {
 			var ls []*listener
 			for _, l := range s.listeners[node] {
 				if l.typ != matchTyp {
@@ -867,12 +1217,17 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 					return true
 				}
 				if st.stopImm {
-					return true
+					return false
 				}
 			}
 			return false
 		}
 		if runFor(typ) {
+			return true
+		}
+		// stopImmediatePropagation also skips the node's on<type>
+		// handler and the legacy pass, as before.
+		if st.stopImm {
 			return false
 		}
 		// The on<type> handler property (click / input / change /
@@ -908,7 +1263,7 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 						s.log("error", prop+": "+formatJSError(err))
 						if _, stopped := err.(*jswani.InterruptedError); stopped {
 							interrupted = true
-							return false
+							return true
 						}
 					} else if !result.IsZero() && result.StrictEquals(vm.ToValue(false)) {
 						st.prevented = true
@@ -922,40 +1277,42 @@ func (s *jswaniSession) dispatchPath(ev *jswani.Object, st *eventState, target *
 		// event's type temporarily set to the legacy name (Issue #896).
 		if legacy, ok := legacyEventTypes[typ]; ok && !found && st.trusted && !interrupted && !st.stopImm {
 			st.typ = legacy
-			stop := runFor(legacy)
+			aborted := runFor(legacy)
 			st.typ = typ
-			if stop {
-				return false
+			if aborted {
+				return true
 			}
 		}
-		return !st.stop
+		return false
 	}
 
 	// Capturing traversal: from the top of the path down to and
-	// including the target. At the target only capture listeners
-	// run, but eventPhase already reports AT_TARGET (the DOM
-	// dispatch algorithm).
+	// including the target. An item with a shadow-adjusted target
+	// (the target, or a host the event is retargeted to) reports
+	// AT_TARGET, the others CAPTURING_PHASE; only capture listeners
+	// run (the DOM dispatch algorithm, Issue #959).
 	for i := len(path) - 1; i >= 0; i-- {
 		phase := 1
-		if i == 0 {
+		if path[i].hasAdjusted {
 			phase = 2
 		}
-		if !invoke(path[i], phase, true) {
+		if invoke(i, phase, true) {
 			return
 		}
 	}
-	// Bubbling traversal: the target first (its bubble listeners
-	// run whether or not the event bubbles), then the ancestors,
-	// which a non-bubbling event never reaches.
+	// Bubbling traversal: from the target up. Items with a
+	// shadow-adjusted target run at AT_TARGET whether or not the
+	// event bubbles; the others run at BUBBLING_PHASE, and a
+	// non-bubbling event skips them (Issue #959).
 	for i := 0; i < len(path); i++ {
-		if i > 0 && !st.bubbles {
-			break
+		phase := 2
+		if !path[i].hasAdjusted {
+			if !st.bubbles {
+				continue
+			}
+			phase = 3
 		}
-		phase := 3
-		if i == 0 {
-			phase = 2
-		}
-		if !invoke(path[i], phase, false) {
+		if invoke(i, phase, false) {
 			return
 		}
 	}
@@ -991,21 +1348,6 @@ func (s *jswaniSession) adjustMouseOffsets(ev *jswani.Object, st *eventState) {
 	_ = ev.Set("offsetY", cyv.ToFloat()-geo.Y)
 }
 
-// inShadowTree reports whether n lies inside a shadow tree, i.e.
-// whether a shadow root is among n and its ancestors. window and
-// document are outside every shadow tree.
-func (s *jswaniSession) inShadowTree(n *dom.Node) bool {
-	if n == s.winNode || n == s.docNode {
-		return false
-	}
-	for a := n; a != nil; a = a.Parent {
-		if a.ShadowHost != nil {
-			return true
-		}
-	}
-	return false
-}
-
 // treeRootOf returns the root of the tree n belongs to: the
 // topmost ancestor over Parent links. A shadow root is the
 // topmost node of its own tree.
@@ -1019,42 +1361,19 @@ func treeRootOf(n *dom.Node) *dom.Node {
 	return n
 }
 
-// scopeRootOf returns the tree root that listeners at scope
-// observe: a real node's own tree root; for the window /
-// document pseudo nodes, the main document's tree root; for a
-// detached document's standin, the standin itself (it stands
-// for a tree whose nodes climb out of shadow trees only up to
-// their own document root, which the ShadowHost check in
-// retarget already stops at).
-func (s *jswaniSession) scopeRootOf(scope *dom.Node) *dom.Node {
-	if scope == s.winNode || scope == s.docNode {
-		if s.b.root == nil {
-			return nil
+// retarget is the DOM "retarget A against B" (Issue #959): while
+// A's root is a shadow root that is not a shadow-including inclusive
+// ancestor of B, A becomes that shadow root's host. The window and
+// the stand-ins are not in any shadow tree, so they come back as is.
+func (s *jswaniSession) retarget(a, b *dom.Node) *dom.Node {
+	for a != nil {
+		r := s.eventRootOf(a)
+		if !isShadowRootNode(r) || (b != nil && s.shadowIncludingInclusiveAncestor(r, b)) {
+			return a
 		}
-		return treeRootOf(s.b.root)
+		a = r.ShadowHost
 	}
-	if s.standinDocs[scope] != nil {
-		return scope
-	}
-	return treeRootOf(scope)
-}
-
-// retarget adjusts node as seen from scope (the DOM
-// shadow-adjusted target): while node's tree root is a shadow
-// root of a tree scope is not in, node becomes that shadow
-// root's host (Issue #881).
-func (s *jswaniSession) retarget(node, scope *dom.Node) *dom.Node {
-	if node == nil || scope == nil {
-		return node
-	}
-	scopeRoot := s.scopeRootOf(scope)
-	for {
-		r := treeRootOf(node)
-		if r == nil || r == scopeRoot || r.ShadowHost == nil {
-			return node
-		}
-		node = r.ShadowHost
-	}
+	return a
 }
 
 // removeListener drops one listener from node's table (once
@@ -1261,6 +1580,10 @@ func (s *jswaniSession) fireSyntheticClick(n *dom.Node) (prevented bool) {
 		proto = s.evProtos.mouse
 	}
 	ev, st := s.newEvent(nil, "click", true, true, proto, props)
+	// The click fired by HTMLElement.click() is composed, as the
+	// host-dispatched mouse click is: it crosses shadow boundaries
+	// to the host (Issue #959).
+	st.composed = true
 	ran := false
 	s.dispatchEventInternal(ev, st, n, &ran, &prevented)
 	return prevented || st.prevented
