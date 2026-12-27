@@ -64,6 +64,15 @@ type eventState struct {
 	// constructor, createEvent("MouseEvents"), element.click()):
 	// only such click events have activation behavior (Issue #881).
 	mouse bool
+	// mouseBrand is true for an event created as a MouseEvent or one
+	// of its subinterfaces (WheelEvent, DragEvent via createEvent,
+	// script subclasses): the Web IDL brand that initMouseEvent
+	// checks. Unlike mouse it covers the subinterfaces, and it is
+	// fixed at creation from the prototype chain the event was built
+	// with, because a brand is internal state of the platform object,
+	// not its live prototype: Object.setPrototypeOf neither grants nor
+	// removes it (Issue #959).
+	mouseBrand bool
 	// initialized is the DOM initialized flag: events from the
 	// constructors and the host start out initialized, while a
 	// createEvent event stays uninitialized until an init*Event
@@ -139,6 +148,15 @@ func (s *jswaniSession) newEvent(base *jswani.Object, typ string, bubbles, cance
 		initialized: true, target: jswani.Null(), current: jswani.Null(),
 		related: jswani.Null()}
 	st.mouse = proto != nil && s.evProtos != nil && proto == s.evProtos.mouse
+	// The brand is read off the chain as it stands now, right after
+	// the prototype is settled (Issue #959). The interface prototype
+	// passed in counts too, so a constructor reached through
+	// Reflect.construct with an unrelated newTarget still makes a
+	// MouseEvent.
+	if s.evProtos != nil {
+		m := s.evProtos.mouse
+		st.mouseBrand = isPrototypeIn(ev, m) || (proto != nil && (proto == m || isPrototypeIn(proto, m)))
+	}
 	_, st.mouseCoords = props["offsetX"]
 	// HR-Time allows a coarsened time, and browsers do not expose a
 	// finer resolution than 5 microseconds through Event.timeStamp

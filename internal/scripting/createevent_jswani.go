@@ -106,6 +106,9 @@ func (s *jswaniSession) newUninitializedEvent(kind string, proto *jswani.Object)
 		props["detail"] = jswani.Null()
 	}
 	ev, st := s.newEvent(nil, "", false, false, proto, props)
+	// newEvent has set the brand (mouseBrand) from proto, so
+	// createEvent("MouseEvents") / ("DragEvent") pass the
+	// initMouseEvent brand check like the constructors' events.
 	st.initialized = false
 	if kind == "mouse" || kind == "keyboard" {
 		// Unlike the constructors' fixed modifierStateValue, this
@@ -130,7 +133,13 @@ func (s *jswaniSession) newUninitializedEvent(kind string, proto *jswani.Object)
 		})
 	}
 
+	// The init methods resolve their event from `this` (thisEvent),
+	// exactly like the prototype methods, rather than capturing ev and
+	// st: borrowed onto another receiver with .call they act on that
+	// receiver (and brand-check it), never silently on this event
+	// (Issue #959).
 	_ = ev.Set("initEvent", func(call jswani.FunctionCall) jswani.Value {
+		_, st := s.thisEvent(call)
 		s.initEventBase(st, call)
 		return jswani.Undefined()
 	})
@@ -139,25 +148,29 @@ func (s *jswaniSession) newUninitializedEvent(kind string, proto *jswani.Object)
 	}
 	if kind == "custom" {
 		_ = ev.Set("initCustomEvent", func(call jswani.FunctionCall) jswani.Value {
-			s.applyInitCustomEvent(ev, st, call)
+			o, st := s.thisEvent(call)
+			s.applyInitCustomEvent(o, st, call)
 			return jswani.Undefined()
 		})
 		return ev
 	}
 
 	_ = ev.Set("initUIEvent", func(call jswani.FunctionCall) jswani.Value {
-		s.applyInitUIEvent(ev, st, call)
+		o, st := s.thisEvent(call)
+		s.applyInitUIEvent(o, st, call)
 		return jswani.Undefined()
 	})
 	switch kind {
 	case "mouse":
 		_ = ev.Set("initMouseEvent", func(call jswani.FunctionCall) jswani.Value {
-			s.applyInitMouseEvent(ev, st, call)
+			o, st := s.thisEvent(call)
+			s.applyInitMouseEvent(o, st, call)
 			return jswani.Undefined()
 		})
 	case "keyboard":
 		_ = ev.Set("initKeyboardEvent", func(call jswani.FunctionCall) jswani.Value {
-			s.applyInitKeyboardEvent(ev, st, call)
+			o, st := s.thisEvent(call)
+			s.applyInitKeyboardEvent(o, st, call)
 			return jswani.Undefined()
 		})
 	}
@@ -245,10 +258,14 @@ func (s *jswaniSession) applyInitMouseEvent(ev *jswani.Object, st *eventState, c
 	// Without it the call would set an internal relatedTarget that
 	// such an event has no accessor for, and the next dispatch would
 	// be suppressed by the relatedTarget retargeting check (Issue
-	// #959). The prototype chain test lets WheelEvent and script
-	// subclasses through; it runs here so the createEvent own
-	// property and the prototype method share it.
-	if s.evProtos == nil || !isPrototypeIn(ev, s.evProtos.mouse) {
+	// #959). The brand is the mouseBrand flag newEvent records at
+	// creation (WheelEvent and script subclasses included), not the
+	// live prototype chain: Object.setPrototypeOf onto
+	// MouseEvent.prototype does not make a plain Event pass, and
+	// swapping a real MouseEvent's prototype does not make it fail.
+	// It runs here so the createEvent own property and the prototype
+	// method share it.
+	if !st.mouseBrand {
 		panic(vm.NewTypeError("Illegal invocation"))
 	}
 	if !s.initEventBase(st, call) {
@@ -290,25 +307,31 @@ func (s *jswaniSession) applyInitKeyboardEvent(ev *jswani.Object, st *eventState
 	_ = ev.Set("charCode", vm.ToValue(0))
 }
 
+// thisEvent resolves the event an init*Event method was called on
+// from `this`; a receiver that is no event is an illegal invocation.
+// The prototype methods (installInitEventMethods) and the createEvent
+// own properties (newUninitializedEvent) share it, so a method
+// borrowed with .call always works on its receiver (Issue #959).
+func (s *jswaniSession) thisEvent(call jswani.FunctionCall) (*jswani.Object, *eventState) {
+	o, ok := call.This.AsObject()
+	if !ok || o == nil {
+		panic(s.vm.NewTypeError("Illegal invocation"))
+	}
+	st := eventStateOf(o)
+	if st == nil {
+		panic(s.vm.NewTypeError("Illegal invocation"))
+	}
+	return o, st
+}
+
 // installInitEventMethods puts the legacy init*Event methods on
 // the event interface prototypes, so constructor-created events
 // answer them too (the createEvent events carry own properties
 // with the same bodies). The methods resolve the event from
-// `this`; anything else is an illegal invocation.
+// `this` (thisEvent); anything else is an illegal invocation.
 func (s *jswaniSession) installInitEventMethods() {
-	vm := s.vm
 	p := s.evProtos
-	thisEvent := func(call jswani.FunctionCall) (*jswani.Object, *eventState) {
-		o, ok := call.This.AsObject()
-		if !ok || o == nil {
-			panic(vm.NewTypeError("Illegal invocation"))
-		}
-		st := eventStateOf(o)
-		if st == nil {
-			panic(vm.NewTypeError("Illegal invocation"))
-		}
-		return o, st
-	}
+	thisEvent := s.thisEvent
 	_ = p.event.Set("initEvent", func(call jswani.FunctionCall) jswani.Value {
 		_, st := thisEvent(call)
 		s.initEventBase(st, call)

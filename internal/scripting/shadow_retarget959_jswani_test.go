@@ -797,3 +797,109 @@ bad.join(",")`)
 		}
 	}
 }
+
+// The initMouseEvent brand is fixed when the event is created, not
+// read off its live prototype chain: a plain Event whose prototype
+// is later set to MouseEvent.prototype is still no MouseEvent, so the
+// call throws a TypeError and sets no internal relatedTarget, and the
+// host listener still runs (PR #963 review round 3, C-1).
+func TestInitMouseEventProtoSwapBypass959(t *testing.T) {
+	ts := newTestSession(t, retarget959Doc)
+	got := evalRetarget959(t, ts, `
+var host = document.getElementById("host");
+var sr = host.attachShadow({mode: "closed"});
+var inner = document.createElement("span");
+sr.appendChild(inner);
+var ev = new Event("x");
+Object.setPrototypeOf(ev, MouseEvent.prototype);
+var threw = false;
+try {
+  MouseEvent.prototype.initMouseEvent.call(ev, "x", true, true, window, 0, 0, 0, 0, 0, false, false, false, false, 0, inner);
+} catch (e) { threw = e instanceof TypeError; }
+var ran = false;
+host.addEventListener("x", function () { ran = true; });
+host.dispatchEvent(ev);
+"threw=" + threw + " listenerRan=" + ran`)
+	if want := "threw=true listenerRan=true"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// The converse of the test above: a real MouseEvent keeps its brand
+// after its prototype is swapped for an unrelated object, so
+// initMouseEvent (taken from MouseEvent.prototype and called on it)
+// is not rejected and sets type and relatedTarget (PR #963 review
+// round 3, C-1).
+func TestInitMouseEventAfterProtoSwap959(t *testing.T) {
+	ts := newTestSession(t, retarget959Doc)
+	got := evalRetarget959(t, ts, `
+var related = document.getElementById("host2");
+var ev = new MouseEvent("orig");
+Object.setPrototypeOf(ev, {});
+var threw = "none";
+try {
+  MouseEvent.prototype.initMouseEvent.call(ev, "x", true, true, window, 0, 0, 0, 0, 0, false, false, false, false, 0, related);
+} catch (e) { threw = String(e); }
+var ok = (ev.relatedTarget === related);
+"threw=" + threw + " type=" + ev.type + " related=" + ok`)
+	if want := "threw=none type=x related=true"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// A createEvent event's own initMouseEvent works on its `this`, like
+// the prototype method: borrowed onto a plain Event it brand-checks
+// that receiver and throws, leaving both events unchanged, instead of
+// silently re-initializing the event it was read from (PR #963 review
+// round 3, C-2).
+func TestCreateEventOwnInitBorrowedThrows959(t *testing.T) {
+	ts := newTestSession(t, retarget959Doc)
+	got := evalRetarget959(t, ts, `
+var source = document.createEvent("MouseEvents");
+source.initEvent("orig", true, true);
+var plain = new Event("plainorig");
+var threw = false;
+try {
+  source.initMouseEvent.call(plain, "changed", true, true, window, 0, 0, 0, 0, 0, false, false, false, false, 0, null);
+} catch (e) { threw = e instanceof TypeError; }
+"threw=" + threw + " sourceType=" + source.type + " plainType=" + plain.type`)
+	if want := "threw=true sourceType=orig plainType=plainorig"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// Borrowing between two real MouseEvents initializes the receiver
+// only: mouseA's own initMouseEvent called on mouseB sets mouseB's
+// type, coordinates and relatedTarget and leaves mouseA as it was.
+// The other createEvent own init methods (initEvent, initUIEvent,
+// initKeyboardEvent, initCustomEvent) resolve `this` the same way
+// (PR #963 review round 3, C-2).
+func TestCreateEventOwnInitActsOnReceiver959(t *testing.T) {
+	ts := newTestSession(t, retarget959Doc)
+	got := evalRetarget959(t, ts, `
+var bad = [];
+var related = document.getElementById("host2");
+var mouseA = document.createEvent("MouseEvents");
+mouseA.initMouseEvent("a", false, false, window, 0, 0, 0, 1, 2, false, false, false, false, 0, null);
+var mouseB = new MouseEvent("b");
+mouseA.initMouseEvent.call(mouseB, "changed", true, true, window, 0, 0, 0, 30, 40, false, false, false, false, 0, related);
+if (mouseB.type !== "changed" || !mouseB.bubbles || mouseB.clientX !== 30 || mouseB.relatedTarget !== related)
+  bad.push("mouseB=" + mouseB.type + "/" + mouseB.bubbles + "/" + mouseB.clientX);
+if (mouseA.type !== "a" || mouseA.bubbles || mouseA.clientX !== 1 || mouseA.relatedTarget !== null)
+  bad.push("mouseA=" + mouseA.type + "/" + mouseA.bubbles + "/" + mouseA.clientX);
+[["initEvent", "Events"], ["initUIEvent", "UIEvents"], ["initKeyboardEvent", "KeyboardEvents"],
+ ["initCustomEvent", "CustomEvent"]].forEach(function (c) {
+  var src = document.createEvent(c[1]);
+  src.initEvent("src", false, false);
+  var dst = document.createEvent(c[1]);
+  src[c[0]].call(dst, "dst", true, false);
+  if (src.type !== "src" || dst.type !== "dst") bad.push(c[0] + " src=" + src.type + " dst=" + dst.type);
+  var threw = false;
+  try { src[c[0]].call({}, "obj", true, false); } catch (e) { threw = e instanceof TypeError; }
+  if (!threw) bad.push(c[0] + " non-event receiver did not throw");
+});
+bad.join(",")`)
+	if got != "" {
+		t.Errorf("failures: %s", got)
+	}
+}
