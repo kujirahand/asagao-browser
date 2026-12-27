@@ -903,3 +903,98 @@ bad.join(",")`)
 		t.Errorf("failures: %s", got)
 	}
 }
+
+// Event creation never walks the script-controlled prototype chain
+// to decide the MouseEvent brand: with a Proxy whose getPrototypeOf
+// trap records the call spliced above Event.prototype, constructing
+// an Event must neither fire the trap nor hang (PR #963 review round
+// 4, D-1).
+func TestEventConstructNoProxyTrap959(t *testing.T) {
+	ts := newTestSession(t, retarget959Doc)
+	got := evalRetarget959(t, ts, `
+var trapFired = false;
+var proxy = new Proxy({}, {
+  getPrototypeOf: function () { trapFired = true; return null; }
+});
+var saved = Object.getPrototypeOf(Event.prototype);
+Object.setPrototypeOf(Event.prototype, proxy);
+var constructed = false, errName = "";
+try { var ev = new Event("x"); constructed = (ev.type === "x"); }
+catch (e) { errName = "" + e; }
+Object.setPrototypeOf(Event.prototype, saved);
+"constructed=" + constructed + " trapFired=" + trapFired + " err=" + errName`)
+	if want := "constructed=true trapFired=false err="; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// A prototype chain forged before construction does not create the
+// MouseEvent brand: a subclass of Event whose prototype is re-pointed
+// at MouseEvent.prototype is still no MouseEvent, so initMouseEvent
+// throws and leaves the event alone. The brand of the real
+// interfaces survives the same kind of tampering: a WheelEvent built
+// after WheelEvent.prototype's parent is swapped, and a MouseEvent
+// built by Reflect.construct with an unrelated newTarget, still pass
+// (PR #963 review round 4, D-1).
+func TestMouseBrandNotForgedByChain959(t *testing.T) {
+	ts := newTestSession(t, retarget959Doc)
+	got := evalRetarget959(t, ts, `
+var bad = [];
+var init = MouseEvent.prototype.initMouseEvent;
+function initArgs(type) {
+  return [type, true, true, window, 0, 0, 0, 0, 0, false, false, false, false, 0, null];
+}
+class FakeMouse extends Event {}
+Object.setPrototypeOf(FakeMouse.prototype, MouseEvent.prototype);
+var fake = new FakeMouse("orig");
+var threw = false;
+try { init.apply(fake, initArgs("changed")); } catch (e) { threw = e instanceof TypeError; }
+if (!threw || fake.type !== "orig") bad.push("fake threw=" + threw + " type=" + fake.type);
+
+var savedWheel = Object.getPrototypeOf(WheelEvent.prototype);
+Object.setPrototypeOf(WheelEvent.prototype, Event.prototype);
+var wheel = new WheelEvent("w");
+Object.setPrototypeOf(WheelEvent.prototype, savedWheel);
+try { init.apply(wheel, initArgs("wheel2")); } catch (e) { bad.push("wheel threw " + e); }
+if (wheel.type !== "wheel2") bad.push("wheel type=" + wheel.type);
+
+function Unrelated() {}
+var reflected = Reflect.construct(MouseEvent, ["r"], Unrelated);
+try { init.apply(reflected, initArgs("r2")); } catch (e) { bad.push("reflect threw " + e); }
+if (reflected.type !== "r2") bad.push("reflect type=" + reflected.type);
+bad.join(",")`)
+	if got != "" {
+		t.Errorf("failures: %s", got)
+	}
+}
+
+// An object that merely inherits from a real event is not an event:
+// the event state is matched against its owner, so init methods
+// called on Object.create(event) throw instead of rewriting the real
+// event through the inherited state, and dispatchEvent rejects such
+// an object too (PR #963 review round 4, D-2).
+func TestInheritedEventStateRejected959(t *testing.T) {
+	ts := newTestSession(t, retarget959Doc)
+	got := evalRetarget959(t, ts, `
+var bad = [];
+var src = document.createEvent("Events");
+var real = new Event("orig");
+var fake = Object.create(real);
+var threw = false;
+try { src.initEvent.call(fake, "changed", true, true); }
+catch (e) { threw = e instanceof TypeError; }
+if (!threw || real.type !== "orig") bad.push("initEvent threw=" + threw + " realType=" + real.type);
+threw = false;
+try { Event.prototype.initEvent.call(fake, "changed2", true, true); }
+catch (e) { threw = e instanceof TypeError; }
+if (!threw || real.type !== "orig") bad.push("proto initEvent threw=" + threw + " realType=" + real.type);
+var ran = false;
+document.body.addEventListener("orig", function () { ran = true; });
+threw = false;
+try { document.body.dispatchEvent(fake); } catch (e) { threw = e instanceof TypeError; }
+if (!threw || ran) bad.push("dispatch threw=" + threw + " ran=" + ran);
+bad.join(",")`)
+	if got != "" {
+		t.Errorf("failures: %s", got)
+	}
+}

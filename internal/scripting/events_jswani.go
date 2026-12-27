@@ -35,13 +35,18 @@ import (
 var eventStateSym = jswani.NewSymbol("asagao.eventState")
 
 // eventStateOf returns the dispatch state stored on an event
-// object, or nil when o is not an event created here.
+// object, or nil when o is not an event created here. The symbol
+// lookup also finds a state inherited through the prototype chain,
+// so the state counts only when o is the event it was created for:
+// an Object.create(event) is not an event, and using it as a
+// receiver or a dispatchEvent argument must not reach (and rewrite)
+// the real event's state (Issue #959).
 func eventStateOf(o *jswani.Object) *eventState {
 	if o == nil {
 		return nil
 	}
 	if v := o.GetSymbol(eventStateSym); !v.IsZero() {
-		if st, ok := v.Export().(*eventState); ok {
+		if st, ok := v.Export().(*eventState); ok && st.owner == o {
 			return st
 		}
 	}
@@ -49,6 +54,10 @@ func eventStateOf(o *jswani.Object) *eventState {
 }
 
 type eventState struct {
+	// owner is the event object the state was created for (newEvent);
+	// eventStateOf matches it against the object asked about (Issue
+	// #959).
+	owner       *jswani.Object
 	typ         string
 	bubbles     bool
 	cancelable  bool
@@ -68,8 +77,8 @@ type eventState struct {
 	// of its subinterfaces (WheelEvent, DragEvent via createEvent,
 	// script subclasses): the Web IDL brand that initMouseEvent
 	// checks. Unlike mouse it covers the subinterfaces, and it is
-	// fixed at creation from the prototype chain the event was built
-	// with, because a brand is internal state of the platform object,
+	// fixed at creation from the interface prototype newEvent is
+	// given, because a brand is internal state of the platform object,
 	// not its live prototype: Object.setPrototypeOf neither grants nor
 	// removes it (Issue #959).
 	mouseBrand bool
@@ -144,18 +153,24 @@ func (s *jswaniSession) newEvent(base *jswani.Object, typ string, bubbles, cance
 			_ = ev.SetPrototype(s.evProtos.event)
 		}
 	}
-	st := &eventState{typ: typ, bubbles: bubbles, cancelable: cancelable,
+	st := &eventState{owner: ev, typ: typ, bubbles: bubbles, cancelable: cancelable,
 		initialized: true, target: jswani.Null(), current: jswani.Null(),
 		related: jswani.Null()}
 	st.mouse = proto != nil && s.evProtos != nil && proto == s.evProtos.mouse
-	// The brand is read off the chain as it stands now, right after
-	// the prototype is settled (Issue #959). The interface prototype
-	// passed in counts too, so a constructor reached through
-	// Reflect.construct with an unrelated newTarget still makes a
-	// MouseEvent.
-	if s.evProtos != nil {
-		m := s.evProtos.mouse
-		st.mouseBrand = isPrototypeIn(ev, m) || (proto != nil && (proto == m || isPrototypeIn(proto, m)))
+	// The brand comes from the identity of the interface prototype
+	// the caller passes, never from walking a prototype chain (Issue
+	// #959): the chain is script-controlled, so walking it would run
+	// Proxy getPrototypeOf traps during every event creation (and
+	// could loop forever), and re-pointing a subclass prototype at
+	// MouseEvent.prototype before construction would forge the brand.
+	// Every MouseEvent-family creation passes the MouseEvent or
+	// WheelEvent prototype itself: the constructors do so even for a
+	// subclass or a Reflect.construct with an unrelated newTarget
+	// (base carries the instance's own prototype), as do
+	// createEvent("MouseEvents") / ("DragEvent"), element.click() and
+	// the host mouse events.
+	if s.evProtos != nil && proto != nil {
+		st.mouseBrand = proto == s.evProtos.mouse || proto == s.evProtos.wheel
 	}
 	_, st.mouseCoords = props["offsetX"]
 	// HR-Time allows a coarsened time, and browsers do not expose a
