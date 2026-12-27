@@ -754,13 +754,25 @@ func (s *jswaniSession) shadowIncludingInclusiveAncestor(r, n *dom.Node) bool {
 // #959): an assigned slottable's assigned slot, else its parent; a
 // shadow root's host, unless the event is not composed and the
 // shadow root is the root of the dispatch target (targetRoot); the
-// window for the document. window, frame stand-ins and detached
-// documents' standins have no parent.
-func (s *jswaniSession) eventParent(n *dom.Node, composed bool, targetRoot *dom.Node) *dom.Node {
+// window for the document, except for an event of type "load"
+// (typ). window, frame stand-ins and detached documents' standins
+// have no parent.
+func (s *jswaniSession) eventParent(n *dom.Node, typ string, composed bool, targetRoot *dom.Node) *dom.Node {
 	if n == s.winNode {
 		return nil
 	}
 	if n == s.docNode {
+		// Document's get the parent returns null when the event's
+		// type is "load" or the document has no browsing context (an
+		// OR condition, DOM Standard): a load event dispatched at the
+		// document, or at an element in it (img, script, link), stops
+		// at the document and never reaches window listeners nor
+		// window's place in composedPath() (Issue #959). The page's
+		// own load event is fired at the window itself, so it is not
+		// affected.
+		if typ == "load" {
+			return nil
+		}
 		return s.winNode
 	}
 	if s.standinDocs[n] != nil || !s.standinWins[n].IsZero() {
@@ -803,8 +815,9 @@ func (s *jswaniSession) appendEventPath(path []eventPathItem, node, adjusted *do
 // #959): the flattened-tree event path of target with each item's
 // shadow-adjusted target and retargeted relatedTarget (relatedNode,
 // nil without one), and whether the targets are cleared after the
-// dispatch (clearTargets).
-func (s *jswaniSession) buildEventPath(target, relatedNode *dom.Node, composed bool) (path []eventPathItem, clearTargets bool) {
+// dispatch (clearTargets). typ is the event's type, which the
+// document's get the parent depends on.
+func (s *jswaniSession) buildEventPath(target, relatedNode *dom.Node, typ string, composed bool) (path []eventPathItem, clearTargets bool) {
 	var related *dom.Node
 	if relatedNode != nil {
 		related = s.retarget(relatedNode, target)
@@ -817,7 +830,7 @@ func (s *jswaniSession) buildEventPath(target, relatedNode *dom.Node, composed b
 	}
 	slotInClosedTree := false
 	curTarget := target
-	parent := s.eventParent(target, composed, targetRoot)
+	parent := s.eventParent(target, typ, composed, targetRoot)
 	for parent != nil {
 		if slottable != nil {
 			slottable = nil
@@ -841,7 +854,7 @@ func (s *jswaniSession) buildEventPath(target, relatedNode *dom.Node, composed b
 			path = s.appendEventPath(path, parent, parent, true, related, slotInClosedTree)
 		}
 		if parent != nil {
-			parent = s.eventParent(parent, composed, targetRoot)
+			parent = s.eventParent(parent, typ, composed, targetRoot)
 		}
 		slotInClosedTree = false
 	}
@@ -981,7 +994,7 @@ func (s *jswaniSession) dispatchEventInternal(ev *jswani.Object, st *eventState,
 		*prevented = *prevented || st.prevented
 		return
 	}
-	path, clearTargets := s.buildEventPath(target, relatedNode, st.composed)
+	path, clearTargets := s.buildEventPath(target, relatedNode, st.typ, st.composed)
 	// The activation target is chosen, and its legacy-pre-activation
 	// behavior run, before any listener (Issue #881); its activation
 	// behavior runs only after dispatchPath has fully reset the event

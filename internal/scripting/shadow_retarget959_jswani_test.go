@@ -509,9 +509,13 @@ seen`)
 //	5 R1 (root-of-closed-tree), 6 H1, 7 BODY, 8 HTML, 9 document,
 //	10 window
 //
-// and every item's shadow-adjusted target is L (L's root is the
-// document, a shadow-including ancestor of every item), so the
-// target stays L throughout and only item 0 runs at AT_TARGET. The
+// and only item 0 has a non-null shadow-adjusted target (L): L's
+// root is the document, a shadow-including inclusive ancestor of
+// every later item, so each of them is appended with a null
+// shadow-adjusted target. The invoke takes the target from the
+// nearest preceding item with a non-null one, which is item 0 for
+// every item, so the effective event.target is L throughout and
+// only item 0 runs at AT_TARGET. The
 // capture order of the listeners is therefore document, H1, S2, S1
 // and the bubble order S1, S2, H1, document.
 //
@@ -637,5 +641,159 @@ host2.dispatchEvent(new MouseEvent("x", {bubbles: true, composed: true, relatedT
 seen.join(",")`)
 	if want := "doc-cap=true/false,doc-bub=true/false"; got != want {
 		t.Errorf("got %q, want %q (host/span)", got, want)
+	}
+}
+
+// Document's get the parent returns null for an event of type
+// "load" (DOM Standard; the browsing-context clause is OR'ed with
+// it), so a load event dispatched at the document, or at an element
+// in it, stops at the document: window's capture and bubble
+// listeners do not run and composedPath() has no window. Another
+// type still reaches the window (PR #963 review round 2, M-3).
+func TestLoadEventStopsAtDocument959(t *testing.T) {
+	ts := newTestSession(t, retarget959Doc)
+	got := evalRetarget959(t, ts, `
+var bad = [];
+var seen = [];
+window.addEventListener("load", function () { seen.push("win-cap"); }, true);
+window.addEventListener("load", function () { seen.push("win-bub"); });
+document.addEventListener("load", function (e) {
+  seen.push("doc:pathWin=" + e.composedPath().includes(window));
+});
+document.dispatchEvent(new Event("load", {bubbles: true}));
+if (seen.join(",") !== "doc:pathWin=false") bad.push("document=" + seen.join(","));
+seen = [];
+var el = document.getElementById("host2");
+el.dispatchEvent(new Event("load", {bubbles: true}));
+if (seen.join(",") !== "doc:pathWin=false") bad.push("element=" + seen.join(","));
+var other = [];
+window.addEventListener("x", function (e) { other.push("win:" + e.composedPath().includes(window)); });
+document.dispatchEvent(new Event("x", {bubbles: true}));
+if (other.join(",") !== "win:true") bad.push("non-load=" + other.join(","));
+bad.join(",")`)
+	if got != "" {
+		t.Errorf("failures: %s", got)
+	}
+}
+
+// MouseEvent.prototype.initMouseEvent borrowed onto an event that
+// is no MouseEvent fails the Web IDL brand check with a TypeError.
+// It must not set an internal relatedTarget the event has no
+// accessor for: that would make the next dispatch be suppressed by
+// the relatedTarget retargeting check, so the host listener would
+// not run (PR #963 review round 2, m-1).
+func TestInitMouseEventBorrowedThrows959(t *testing.T) {
+	ts := newTestSession(t, retarget959Doc)
+	got := evalRetarget959(t, ts, `
+var host = document.getElementById("host");
+var sr = host.attachShadow({mode: "closed"});
+var inner = document.createElement("span");
+sr.appendChild(inner);
+var init = MouseEvent.prototype.initMouseEvent;
+function borrow(ev) {
+  try {
+    init.call(ev, "x", true, true, window, 0, 0, 0, 0, 0, false, false, false, false, 0, inner);
+  } catch (e) { return e instanceof TypeError; }
+  return false;
+}
+var ev = new Event("x");
+var threw = borrow(ev);
+var uiThrew = borrow(document.createEvent("UIEvents"));
+var ran = false;
+host.addEventListener("x", function () { ran = true; });
+host.dispatchEvent(ev);
+"threw=" + threw + " uiThrew=" + uiThrew + " relatedVisible=" + (ev.relatedTarget !== undefined) + " listenerRan=" + ran`)
+	if want := "threw=true uiThrew=true relatedVisible=false listenerRan=true"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// The brand check lets real MouseEvents through, WheelEvent (a
+// MouseEvent subinterface) and createEvent("MouseEvents") included:
+// initMouseEvent sets relatedTarget, and a dispatch from outside the
+// closed shadow tree that holds it retargets it onto the host (PR
+// #963 review round 2, m-1).
+func TestInitMouseEventSetsRelatedTarget959(t *testing.T) {
+	ts := newTestSession(t, retarget959Doc)
+	got := evalRetarget959(t, ts, `
+var bad = [];
+var host = document.getElementById("host");
+var sr = host.attachShadow({mode: "closed"});
+var inner = document.createElement("span");
+sr.appendChild(inner);
+var outside = document.getElementById("host2");
+[["MouseEvent", new MouseEvent("y")], ["WheelEvent", new WheelEvent("y")],
+ ["createEvent", document.createEvent("MouseEvents")]].forEach(function (c) {
+  var label = c[0], ev = c[1];
+  ev.initMouseEvent("x", true, true, window, 0, 0, 0, 0, 0, false, false, false, false, 0, inner);
+  if (ev.relatedTarget !== inner) bad.push(label + " relatedTarget not set");
+  var seen = "";
+  var f = function (e) { seen = (e.relatedTarget === host) + "/" + (e.relatedTarget === inner); };
+  outside.addEventListener("x", f);
+  outside.dispatchEvent(ev);
+  outside.removeEventListener("x", f);
+  if (seen !== "true/false") bad.push(label + " seen(host/inner)=" + seen);
+});
+bad.join(",")`)
+	if got != "" {
+		t.Errorf("failures: %s", got)
+	}
+}
+
+// The DOM invoke updates relatedTarget, like target, before its
+// stop-propagation check, so a stopped propagation still walks the
+// remaining path items and leaves relatedTarget at the last item's
+// retargeted value (PR #963 review round 2, m-2). The tree is
+//
+//	host > light (light DOM, assigned to the slot)
+//	host's closed shadow root > slot, related
+//
+// and a bubbling, composed MouseEvent with relatedTarget = related is
+// dispatched at light. The path is light, slot, shadow root, host,
+// BODY, HTML, document, window; related retargets to related itself
+// at the slot and the shadow root (its root is a shadow-including
+// inclusive ancestor of them) and to the host everywhere else. The
+// slot's bubble listener sees related and stops propagation, so no
+// later listener runs; the walk then goes on over shadow root ..
+// window, and the last item (window) sets relatedTarget to host. The
+// target stays light (item 0 is the only item with a non-null
+// shadow-adjusted target), and clearTargets is false (light and host
+// are both in the document tree), so both values survive the
+// dispatch. Moving the relatedTarget update after the stop check
+// would leave relatedTarget at related, the slot's value, which this
+// catches by observing after the dispatch rather than in a listener.
+func TestStopPropagationUpdatesRelatedTarget959(t *testing.T) {
+	for _, stop := range []string{"stopPropagation", "stopImmediatePropagation"} {
+		ts := newTestSession(t, retarget959Doc)
+		got := evalRetarget959(t, ts, `
+var bad = [];
+var host = document.getElementById("host");
+var light = document.getElementById("light");
+var sr = host.attachShadow({mode: "closed"});
+var slot = document.createElement("slot");
+var related = document.createElement("span");
+sr.appendChild(slot);
+sr.appendChild(related);
+var atSlot = null;
+var after = [];
+slot.addEventListener("x", function (e) {
+  atSlot = (e.relatedTarget === related);
+  e.`+stop+`();
+});
+slot.addEventListener("x", function () { after.push("slot2"); });
+host.addEventListener("x", function () { after.push("host"); });
+document.addEventListener("x", function () { after.push("doc"); });
+var ev = new MouseEvent("x", {bubbles: true, composed: true, relatedTarget: related});
+light.dispatchEvent(ev);
+if (atSlot !== true) bad.push("slot saw relatedTarget related=" + atSlot);
+if (ev.target !== light) bad.push("target not light");
+if (ev.relatedTarget !== host)
+  bad.push("relatedTarget=" + (ev.relatedTarget === related ? "related" : String(ev.relatedTarget)));
+var wantAfter = "`+stop+`" === "stopPropagation" ? "slot2" : "";
+if (after.join(",") !== wantAfter) bad.push("after=" + after.join(","));
+bad.join(",")`)
+		if got != "" {
+			t.Errorf("%s: failures: %s", stop, got)
+		}
 	}
 }

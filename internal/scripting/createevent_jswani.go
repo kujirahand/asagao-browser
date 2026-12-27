@@ -239,6 +239,18 @@ func (s *jswaniSession) applyInitUIEvent(ev *jswani.Object, st *eventState, call
 
 func (s *jswaniSession) applyInitMouseEvent(ev *jswani.Object, st *eventState, call jswani.FunctionCall) {
 	vm := s.vm
+	// The Web IDL brand check: initMouseEvent is a MouseEvent
+	// operation, so a receiver that is no MouseEvent (a plain Event
+	// it was borrowed onto with .call) is an illegal invocation.
+	// Without it the call would set an internal relatedTarget that
+	// such an event has no accessor for, and the next dispatch would
+	// be suppressed by the relatedTarget retargeting check (Issue
+	// #959). The prototype chain test lets WheelEvent and script
+	// subclasses through; it runs here so the createEvent own
+	// property and the prototype method share it.
+	if s.evProtos == nil || !isPrototypeIn(ev, s.evProtos.mouse) {
+		panic(vm.NewTypeError("Illegal invocation"))
+	}
 	if !s.initEventBase(st, call) {
 		return
 	}
