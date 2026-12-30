@@ -1,7 +1,7 @@
-# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL / UI Events / Resize Observer / Intersection Observer / HTML Syntax)
+# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL / UI Events / Resize Observer / Intersection Observer / HTML Syntax / HTML Web App APIs)
 
 Vendored subset of [web-platform-tests/wpt](https://github.com/web-platform-tests/wpt)
-for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939, #938, #937, #936, #935). The tests run only via
+for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939, #938, #937, #936, #935, #934). The tests run only via
 `just test-wpt`; the normal test suite does not read this directory.
 
 ## Contents and provenance
@@ -61,6 +61,7 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944
 | `resize-observer/resources/*` (frame documents, the shared ResizeTestHelper script and the image observe-006 loads) | `resize-observer/resources/` | 4 |
 | `intersection-observer/*.html` (top level only) | `intersection-observer/` | 121 |
 | `intersection-observer/resources/*` (frame documents, the shared intersection-observer-test-utils script and the OBB filter SVG) | `intersection-observer/resources/` | 24 |
+
 | `html/syntax/parsing/*.html` (top level only) | `html/syntax/parsing/` | 59 |
 | `html/syntax/parsing/named-character-references-data.js` (entity table for the named-character-references suite) | `html/syntax/parsing/` | 1 |
 | `html/syntax/parsing/resources/*` (the html5lib runner scripts and the `.dat` testcase files the three `html5lib_*` suites load) | `html/syntax/parsing/resources/` | 66 |
@@ -75,6 +76,43 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944
 | `html/syntax/xmldecl/*.html` (top level only) | `html/syntax/xmldecl/` | 3 |
 | `html/syntax/xmldecl/support/*` (frame documents in assorted encodings and the shared test_support.js; the wptserve handler `trickle.py` is not vendored) | `html/syntax/xmldecl/support/` | 94 |
 | `html/syntax/speculative-charset/*.html` (top level only; its only suite is skipped as a wptserve-handler suite) | `html/syntax/speculative-charset/` | 1 |
+
+| `html/webappapis/animation-frames/*.html` (top level only) | `html/webappapis/animation-frames/` | 13 |
+| `html/webappapis/dynamic-markup-insertion/closing-the-input-stream/*.html` (top level only; the area's only HTML suite) | `html/webappapis/dynamic-markup-insertion/closing-the-input-stream/` | 1 |
+| `html/webappapis/dynamic-markup-insertion/document-write/*` (top level only: the `.html` suites plus the numbered shared scripts, the module scripts and `original-id.json` they load) | `html/webappapis/dynamic-markup-insertion/document-write/` | 116 |
+| `html/webappapis/dynamic-markup-insertion/document-write/resources/*` (frame documents and a shared script) | `html/webappapis/dynamic-markup-insertion/document-write/resources/` | 5 |
+| `html/webappapis/dynamic-markup-insertion/document-writeln/*` (top level only: two `.html` suites and `original-id.json`) | `html/webappapis/dynamic-markup-insertion/document-writeln/` | 3 |
+| `html/webappapis/dynamic-markup-insertion/html-unsafe-methods/*.html` (top level only) | `html/webappapis/dynamic-markup-insertion/html-unsafe-methods/` | 13 |
+| `html/webappapis/dynamic-markup-insertion/html-unsafe-methods/resources/*` (frame documents and shared scripts) | `html/webappapis/dynamic-markup-insertion/html-unsafe-methods/resources/` | 7 |
+| `html/webappapis/dynamic-markup-insertion/opening-the-input-stream/*` (top level only: the `.html` suites and one data text file) | `html/webappapis/dynamic-markup-insertion/opening-the-input-stream/` | 25 |
+| `html/webappapis/dynamic-markup-insertion/opening-the-input-stream/resources/*` (frame documents and a shared script; the wptserve Python handlers are not vendored) | `html/webappapis/dynamic-markup-insertion/opening-the-input-stream/resources/` | 17 |
+| `html/webappapis/dynamic-markup-insertion/the-innerhtml-property/*` (the area's one suite and the SVG document it parses) | `html/webappapis/dynamic-markup-insertion/the-innerhtml-property/` | 2 |
+| `html/webappapis/dynamic-markup-insertion/the-outerhtml-property/*.html` (top level only) | `html/webappapis/dynamic-markup-insertion/the-outerhtml-property/` | 2 |
+| `html/webappapis/events/*.html` (top level only) | `html/webappapis/events/` | 2 |
+| `html/webappapis/microtask-queuing/*.html` (top level only; the area's only HTML suite — the rest is `.any.js` / `.window.js` sources) | `html/webappapis/microtask-queuing/` | 1 |
+| `html/webappapis/scripting/*.html` (top level only; the two `reporterror` suites) | `html/webappapis/scripting/` | 2 |
+| `html/webappapis/scripting/event-loops/*.html` (top level only) | `html/webappapis/scripting/event-loops/` | 9 |
+| `html/webappapis/scripting/event-loops/resources/*` (frame documents and shared scripts) | `html/webappapis/scripting/event-loops/resources/` | 6 |
+| `html/webappapis/scripting/events/*.html` (top level only) | `html/webappapis/scripting/events/` | 31 |
+| `html/webappapis/scripting/events/resources/*` (frame documents and a shared script) | `html/webappapis/scripting/events/resources/` | 3 |
+| `html/webappapis/scripting/events/event-handler-processing-algorithm-error/*.html` (top level only) | `html/webappapis/scripting/events/event-handler-processing-algorithm-error/` | 12 |
+| `html/webappapis/scripting/events/event-handler-processing-algorithm-error/resources/*` (a frame document and shared scripts) | `html/webappapis/scripting/events/event-handler-processing-algorithm-error/resources/` | 3 |
+| `html/webappapis/scripting/processing-model-2/*.html` (top level only) | `html/webappapis/scripting/processing-model-2/` | 36 |
+| `html/webappapis/scripting/processing-model-2/support/*` (shared scripts) | `html/webappapis/scripting/processing-model-2/support/` | 6 |
+| `html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/*.html` (top level only) | `html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/` | 4 |
+| `html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/resources/**` (frame documents, including the nested `current/` / `function/` / `relevant/` frame chains, and the upstream README) | `html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue/resources/` | 13 |
+| `html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/*.html` (top level only) | `html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/` | 15 |
+| `html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/support/*` (shared scripts; the wptserve Python handler is not vendored) | `html/webappapis/scripting/processing-model-2/unhandled-promise-rejections/support/` | 2 |
+| `html/webappapis/structured-clone/*` (top level only: two `.html` suites and the shared battery-of-tests scripts) | `html/webappapis/structured-clone/` | 5 |
+| `html/webappapis/system-state-and-capabilities/the-navigator-object/*.html` (top level only) | `html/webappapis/system-state-and-capabilities/the-navigator-object/` | 22 |
+| `html/webappapis/system-state-and-capabilities/the-navigator-object/resources/*` (a frame document and shared scripts) | `html/webappapis/system-state-and-capabilities/the-navigator-object/resources/` | 3 |
+| `html/webappapis/the-windoworworkerglobalscope-mixin/*` (top level only: the area's one suite and the upstream README) | `html/webappapis/the-windoworworkerglobalscope-mixin/` | 2 |
+| `html/webappapis/the-windoworworkerglobalscope-mixin/support/*` (the worker scripts the suite would spawn) | `html/webappapis/the-windoworworkerglobalscope-mixin/support/` | 2 |
+| `html/webappapis/timers/*.html` (top level only; the rest of the area is `.any.js` sources) | `html/webappapis/timers/` | 7 |
+| `html/webappapis/update-rendering/*.html` (top level only; the area's only suite) | `html/webappapis/update-rendering/` | 1 |
+| `html/webappapis/user-prompts/*.html` (top level only) | `html/webappapis/user-prompts/` | 5 |
+| `html/webappapis/user-prompts/resources/*` (frame documents) | `html/webappapis/user-prompts/resources/` | 2 |
+
 
 
 - Snapshot commit: `75c374df604fcf5c0057cee2f519ed69247472df` (2026-12-21)
@@ -473,6 +511,35 @@ Not vendored, with reasons:
     for the html5lib data files.
 
 
+- The parts of `html/webappapis/` that are not vendored
+  (Issue #934): the two sub-areas whose suites exist only
+  as generated-wrapper sources — `atob/` (its only suite
+  is `base64.any.js`) and
+  `scripting/processing-model-2/integration-with-the-javascript-agent-formalism/`
+  (`.any.js` sources plus `.headers` files) — and every
+  `.any.js` / `.window.js` / `.worker.js` source elsewhere
+  in the area (the bulk of `timers/`, `microtask-queuing/`
+  and `opening-the-input-stream/`, the
+  `Document-parseHTMLUnsafe-quirks.window.js` source, the
+  four error-area `.worker.js` sources, and the rest), for
+  the generated-wrapper reason in the first bullet above.
+  The `.xhtml` test documents at the topic top levels
+  (`document.close-01`, `document.write-01`,
+  `document.writeln-01`, `document.open-01` and
+  `microtask_before_prepare_the_script_element-02`), the
+  one `.htm` manual test (`contextmenu-event-manual.htm`),
+  the wptserve Python handlers under
+  `opening-the-input-stream/resources/` and
+  `unhandled-promise-rejections/support/`, all `.headers`
+  files, and the `META.yml` / `WEB_FEATURES.yml` metadata
+  are not vendored either (non-HTML documents, server
+  handlers and repository metadata, as above). Unlike the
+  general subdirectory policy, the topic subdirectories
+  of `html/webappapis/` *are* vendored — as independent
+  areas, following the `html/syntax` precedent of
+  Issue #935 — because the upstream area keeps all of its
+  suites in them.
+
 ## How the harness uses these files
 
 `internal/wpttest` parses each area's `*.html` files with `internal/dom`,
@@ -503,7 +570,8 @@ Each area has its own baseline file in `internal/wpttest`
 `baseline-cookies.txt` /
 `baseline-webidl.txt` / `baseline-webidl-binding.txt` /
 `baseline-uievents.txt` / `baseline-resize-observer.txt` /
-`baseline-intersection-observer.txt`) and its own summary line, so the areas' pass
+`baseline-intersection-observer.txt` and the twenty-three
+`baseline-html-webappapis-*.txt` files) and its own summary line, so the areas' pass
 rates stay visible separately. Files the harness does not run at all
 are listed in `skippedFiles` in `wpt_test.go` with a reason (testdriver
 trusted input, secure-context `.https.html`, WPT server `{{...}}`
@@ -1445,6 +1513,7 @@ intersecting).
   cross-origin suites need (the same WPT-server gap the
   cors area records, Issue #941).
 
+
 ## Measured results (2026-12-30, Issue #935)
 
 The eight `html/syntax/` subdirectories were vendored,
@@ -1544,6 +1613,117 @@ known-fail 566, **82.5%**.
   characterSet layer (charset + xmldecl + byte-stream),
   template-content serialization, and XML fragment
   parsing / serialization.
+
+## Measured results (2026-12-31, Issue #934)
+
+The `html/webappapis` area was vendored, measured and
+baselined only; no product code was changed for it.
+Upstream `html/webappapis/` keeps all of its suites in
+topic subdirectories, so — following the `html/syntax`
+precedent (Issue #935) — each subdirectory is measured
+as an independent area: twenty-three areas, 304 vendored
+`.html` suites in total. The combined figure is
+total 478 / pass 191 / known-fail 287 / **40.0%**, with
+sixteen files skipped (fifteen secure-context
+`.https.html` suites and one `.sub.html` suite). Every
+area reproduced its baseline exactly on three
+consecutive runs.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| html/webappapis/animation-frames | 17 | 0 | 11 | 6 | 64.7% |
+| html/webappapis/dynamic-markup-insertion/closing-the-input-stream | 1 | 0 | 0 | 1 | 0.0% |
+| html/webappapis/dynamic-markup-insertion/document-write | 103 | 0 | 15 | 88 | 14.6% |
+| html/webappapis/dynamic-markup-insertion/document-writeln | 4 | 0 | 4 | 0 | 100.0% |
+| html/webappapis/dynamic-markup-insertion/html-unsafe-methods | 55 | 0 | 36 | 19 | 65.5% |
+| html/webappapis/dynamic-markup-insertion/opening-the-input-stream | 25 | 1 | 7 | 18 | 28.0% |
+| html/webappapis/dynamic-markup-insertion/the-innerhtml-property | 2 | 0 | 1 | 1 | 50.0% |
+| html/webappapis/dynamic-markup-insertion/the-outerhtml-property | 2 | 0 | 2 | 0 | 100.0% |
+| html/webappapis/events | 2 | 0 | 1 | 1 | 50.0% |
+| html/webappapis/microtask-queuing | 1 | 0 | 0 | 1 | 0.0% |
+| html/webappapis/scripting | 2 | 0 | 1 | 1 | 50.0% |
+| html/webappapis/scripting/event-loops | 10 | 0 | 4 | 6 | 40.0% |
+| html/webappapis/scripting/events | 84 | 1 | 39 | 45 | 46.4% |
+| html/webappapis/scripting/events/event-handler-processing-algorithm-error | 24 | 0 | 10 | 14 | 41.7% |
+| html/webappapis/scripting/processing-model-2 | 51 | 0 | 5 | 46 | 9.8% |
+| html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue | 17 | 0 | 14 | 3 | 82.4% |
+| html/webappapis/scripting/processing-model-2/unhandled-promise-rejections | 35 | 1 | 24 | 11 | 68.6% |
+| html/webappapis/structured-clone | 2 | 0 | 2 | 0 | 100.0% |
+| html/webappapis/system-state-and-capabilities/the-navigator-object | 21 | 13 | 9 | 12 | 42.9% |
+| html/webappapis/the-windoworworkerglobalscope-mixin | 4 | 0 | 0 | 4 | 0.0% |
+| html/webappapis/timers | 10 | 0 | 6 | 4 | 60.0% |
+| html/webappapis/update-rendering | 1 | 0 | 0 | 1 | 0.0% |
+| html/webappapis/user-prompts | 5 | 0 | 0 | 5 | 0.0% |
+
+- The failure clusters:
+  - **The `document.write` / `document.open` model**
+    (document-write 88, opening-the-input-stream 18,
+    closing-the-input-stream 1): written content is not
+    re-parsed and executed the way a browser's input
+    stream does it, `document.open` does not reset the
+    document URL to `about:blank` (suites read back the
+    `file:` URL instead), and 34 subtests across the two
+    areas collect no results at all — including the
+    numbered `011`–`016` / `047` frame documents of the
+    document-write area, which only run as another
+    suite's frame content upstream and stand alone here.
+  - **Task and script ordering** (processing-model-2
+    46): the suites pin down the exact interleaving of
+    tasks, microtasks and script evaluation; asagao's
+    ordering differs (e.g. an expected
+    `["ONE","TWO","THREE"]` comes back reordered), and
+    the area's frame suites collect no results.
+  - **Event handler content attributes**
+    (scripting/events 45, the error sub-area 14): the
+    `event-handler-attributes-*` suites for body /
+    window / frameset handlers collect no results, the
+    compiled handler's function shape differs
+    (`function(event){...}` instead of the named
+    `function onerror(event, source, lineno, colno,
+    error) {...}` form), and `window.onerror` receives
+    `undefined` for its fourth argument (colno) where
+    the suites expect a number.
+  - **Workers are not implemented** (7 subtests report
+    `Worker is not defined`): the
+    the-windoworworkerglobalscope-mixin area (4) is
+    entirely about the worker side of the mixin, and
+    worker-spawning steps also fail inside
+    structured-clone transfer and promise-rejection
+    suites. Issue #934's own scope note records Worker
+    support as unimplemented.
+  - **User prompts** (5): `alert` / `confirm` /
+    `prompt` and `beforeunload` dialog behaviour have
+    no headless model here.
+  - The rest is spread over event-loop details
+    (event-loops 6), timer argument and clamping
+    details (timers 4), `navigator` property details
+    (12, beyond the thirteen skipped protocol-handler
+    suites), and the parseHTMLUnsafe URL / quirks
+    details of html-unsafe-methods (19).
+- `animation-frames/callback-cross-realm-report-exception.html`
+  *is* baselined (as a plain `fail`): unlike the
+  same-named files of intersection-observer (Issue
+  #936) and resize-observer (Issue #982), its failure
+  shape was identical on all three measured runs here.
+  It is the same cross-realm exception-reporting family,
+  so if it ever starts racing the collection window the
+  remedy is the `cross-realm-result-race` skip those
+  areas use.
+- Not measured at all: `atob/` and
+  `scripting/processing-model-2/integration-with-the-javascript-agent-formalism/`
+  exist upstream only as `.any.js` sources (see the
+  not-vendored list above), and the bulk of `timers/`
+  and `microtask-queuing/` is `.any.js` / `.window.js`
+  sources too — the vendored HTML suites of those areas
+  are the small remainder. Revisit if the harness ever
+  gains `.any.js` expansion.
+- Follow-up candidates, deliberately not done here:
+  the `document.write` / `document.open` input-stream
+  model (the largest cluster); event-handler attribute
+  compilation and `onerror` argument details; Worker
+  support (a product feature, not a harness fix); and
+  task-ordering conformance in processing-model-2.
+
 
 ## Updating
 

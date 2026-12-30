@@ -1,0 +1,14 @@
+wpt:body-element-synthetic-errorevent.html#0 fail
+wpt:body-element-synthetic-errorevent.html#1 fail
+wpt:document-synthetic-errorevent.html#0 fail
+wpt:document-synthetic-errorevent.html#2 fail
+wpt:document-synthetic-errorevent.html#4 fail
+wpt:frameset-element-synthetic-errorevent.html#0 fail
+wpt:frameset-element-synthetic-errorevent.html#1 fail
+wpt:frameset-element-synthetic-event.html#0 fail
+wpt:script-element.html#- no-results
+wpt:synthetic-errorevent-click.html#3 fail
+wpt:window-runtime-error.html#- no-results
+wpt:worker.html#0 fail
+wpt:worker.html#1 fail
+wpt:worker.html#2 fail

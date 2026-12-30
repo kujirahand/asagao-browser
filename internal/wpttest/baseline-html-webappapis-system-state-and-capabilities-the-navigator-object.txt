@@ -1,0 +1,12 @@
+wpt:get-navigatorlanguage-manual.html#0 fail
+wpt:navigator-window-controls-overlay.tentative.html#0 fail
+wpt:navigator-window-controls-overlay.tentative.html#1 fail
+wpt:navigator-window-controls-overlay.tentative.html#2 fail
+wpt:navigator-window-controls-overlay.tentative.html#3 fail
+wpt:navigator-window-controls-overlay.tentative.html#4 fail
+wpt:navigator-window-controls-overlay.tentative.html#5 fail
+wpt:navigator-window-controls-overlay.tentative.html#6 fail
+wpt:navigatorcookies-cookieenabled-false-manual.html#0 fail
+wpt:plugins-and-mimetypes.html#0 fail
+wpt:plugins-and-mimetypes.html#1 fail
+wpt:plugins-and-mimetypes.html#2 fail

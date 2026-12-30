@@ -453,6 +453,43 @@ var skippedFiles = map[string]map[string]string{
 		// deadlock is fixed (separate-issue candidate).
 		"intersection-ratio-with-fractional-bounds-in-iframe.html": "frame-session-deadlock",
 	},
+	"html/webappapis/dynamic-markup-insertion/opening-the-input-stream": {
+		// Needs the WPT server's {{...}} template substitution
+		// and a same-origin-domain second origin.
+		"origin-check-in-document-open-same-origin-domain.sub.html": "wpt-server-substitution",
+	},
+	"html/webappapis/scripting/events": {
+		// WPT serves this suite only over HTTPS (secure context).
+		"messageevent-constructor.https.html": "secure-context-required",
+	},
+	"html/webappapis/scripting/processing-model-2/unhandled-promise-rejections": {
+		// WPT serves this suite only over HTTPS (secure context);
+		// it is also a Service Worker suite, which this harness
+		// has no model for.
+		"promise-rejection-events.serviceworker.https.html": "secure-context-required",
+	},
+	"html/webappapis/system-state-and-capabilities/the-navigator-object": {
+		// WPT serves these suites only over HTTPS (secure
+		// context). The protocol-handler suites among them are
+		// additionally manual / testdriver-driven (they register
+		// a protocol handler and follow the resulting
+		// navigation), which the single-session harness cannot
+		// perform either; the secure-context label is the
+		// primary blocker, as in the other areas.
+		"navigator_user_agent.https.tentative.html":        "secure-context-required",
+		"protocol-handler-fragment-manual.https.html":      "secure-context-required",
+		"protocol-handler-fragment-nosw-manual.https.html": "secure-context-required",
+		"protocol-handler-fragment-nosw.https.html":        "secure-context-required",
+		"protocol-handler-fragment.https.html":             "secure-context-required",
+		"protocol-handler-path-manual.https.html":          "secure-context-required",
+		"protocol-handler-path.https.html":                 "secure-context-required",
+		"protocol-handler-query-manual.https.html":         "secure-context-required",
+		"protocol-handler-query-nosw-manual.https.html":    "secure-context-required",
+		"protocol-handler-query-nosw.https.html":           "secure-context-required",
+		"protocol-handler-query.https.html":                "secure-context-required",
+		"protocol.https.html":                              "secure-context-required",
+		"protocol.tentative.https.html":                    "secure-context-required",
+	},
 	"webidl/ecmascript-binding": {
 		// WPT serves this suite only over HTTPS (secure context);
 		// it also loads /common/sab.js (SharedArrayBuffer helpers),
@@ -1288,6 +1325,99 @@ func TestWPTHTMLSyntaxXMLDecl(t *testing.T) {
 
 func TestWPTHTMLSyntaxSpeculativeCharset(t *testing.T) {
 	runArea(t, "wpt-html-syntax-speculative-charset", "html/syntax/speculative-charset", "baseline-html-syntax-speculative-charset.txt")
+}
+
+func TestWPTHTMLWebAppAPIsAnimationFrames(t *testing.T) {
+	runArea(t, "wpt-html-webappapis-animation-frames", "html/webappapis/animation-frames", "baseline-html-webappapis-animation-frames.txt")
+}
+
+func TestWPTHTMLWebAppAPIsDynamicMarkupInsertionClosingTheInputStream(t *testing.T) {
+	runArea(t, "wpt-html-webappapis-dynamic-markup-insertion-closing-the-input-stream", "html/webappapis/dynamic-markup-insertion/closing-the-input-stream", "baseline-html-webappapis-dynamic-markup-insertion-closing-the-input-stream.txt")
+}
+
+func TestWPTHTMLWebAppAPIsDynamicMarkupInsertionDocumentWrite(t *testing.T) {
+	runArea(t, "wpt-html-webappapis-dynamic-markup-insertion-document-write", "html/webappapis/dynamic-markup-insertion/document-write", "baseline-html-webappapis-dynamic-markup-insertion-document-write.txt")
+}
+
+func TestWPTHTMLWebAppAPIsDynamicMarkupInsertionDocumentWriteln(t *testing.T) {
+	runArea(t, "wpt-html-webappapis-dynamic-markup-insertion-document-writeln", "html/webappapis/dynamic-markup-insertion/document-writeln", "baseline-html-webappapis-dynamic-markup-insertion-document-writeln.txt")
+}
+
+func TestWPTHTMLWebAppAPIsDynamicMarkupInsertionHtmlUnsafeMethods(t *testing.T) {
+	runArea(t, "wpt-html-webappapis-dynamic-markup-insertion-html-unsafe-methods", "html/webappapis/dynamic-markup-insertion/html-unsafe-methods", "baseline-html-webappapis-dynamic-markup-insertion-html-unsafe-methods.txt")
+}
+
+func TestWPTHTMLWebAppAPIsDynamicMarkupInsertionOpeningTheInputStream(t *testing.T) {
+	runArea(t, "wpt-html-webappapis-dynamic-markup-insertion-opening-the-input-stream", "html/webappapis/dynamic-markup-insertion/opening-the-input-stream", "baseline-html-webappapis-dynamic-markup-insertion-opening-the-input-stream.txt")
+}
+
+func TestWPTHTMLWebAppAPIsDynamicMarkupInsertionTheInnerhtmlProperty(t *testing.T) {
+	runArea(t, "wpt-html-webappapis-dynamic-markup-insertion-the-innerhtml-property", "html/webappapis/dynamic-markup-insertion/the-innerhtml-property", "baseline-html-webappapis-dynamic-markup-insertion-the-innerhtml-property.txt")
+}
+
+func TestWPTHTMLWebAppAPIsDynamicMarkupInsertionTheOuterhtmlProperty(t *testing.T) {
+	runArea(t, "wpt-html-webappapis-dynamic-markup-insertion-the-outerhtml-property", "html/webappapis/dynamic-markup-insertion/the-outerhtml-property", "baseline-html-webappapis-dynamic-markup-insertion-the-outerhtml-property.txt")
+}
+
+func TestWPTHTMLWebAppAPIsEvents(t *testing.T) {
+	runArea(t, "wpt-html-webappapis-events", "html/webappapis/events", "baseline-html-webappapis-events.txt")
+}
+
+func TestWPTHTMLWebAppAPIsMicrotaskQueuing(t *testing.T) {
+	runArea(t, "wpt-html-webappapis-microtask-queuing", "html/webappapis/microtask-queuing", "baseline-html-webappapis-microtask-queuing.txt")
+}
+
+func TestWPTHTMLWebAppAPIsScripting(t *testing.T) {
+	runArea(t, "wpt-html-webappapis-scripting", "html/webappapis/scripting", "baseline-html-webappapis-scripting.txt")
+}
+
+func TestWPTHTMLWebAppAPIsScriptingEventLoops(t *testing.T) {
+	runArea(t, "wpt-html-webappapis-scripting-event-loops", "html/webappapis/scripting/event-loops", "baseline-html-webappapis-scripting-event-loops.txt")
+}
+
+func TestWPTHTMLWebAppAPIsScriptingEvents(t *testing.T) {
+	runArea(t, "wpt-html-webappapis-scripting-events", "html/webappapis/scripting/events", "baseline-html-webappapis-scripting-events.txt")
+}
+
+func TestWPTHTMLWebAppAPIsScriptingEventsEventHandlerProcessingAlgorithmError(t *testing.T) {
+	runArea(t, "wpt-html-webappapis-scripting-events-event-handler-processing-algorithm-error", "html/webappapis/scripting/events/event-handler-processing-algorithm-error", "baseline-html-webappapis-scripting-events-event-handler-processing-algorithm-error.txt")
+}
+
+func TestWPTHTMLWebAppAPIsScriptingProcessingModel2(t *testing.T) {
+	runArea(t, "wpt-html-webappapis-scripting-processing-model-2", "html/webappapis/scripting/processing-model-2", "baseline-html-webappapis-scripting-processing-model-2.txt")
+}
+
+func TestWPTHTMLWebAppAPIsScriptingProcessingModel2IntegrationWithTheJavascriptJobQueue(t *testing.T) {
+	runArea(t, "wpt-html-webappapis-scripting-processing-model-2-integration-with-the-javascript-job-queue", "html/webappapis/scripting/processing-model-2/integration-with-the-javascript-job-queue", "baseline-html-webappapis-scripting-processing-model-2-integration-with-the-javascript-job-queue.txt")
+}
+
+func TestWPTHTMLWebAppAPIsScriptingProcessingModel2UnhandledPromiseRejections(t *testing.T) {
+	runArea(t, "wpt-html-webappapis-scripting-processing-model-2-unhandled-promise-rejections", "html/webappapis/scripting/processing-model-2/unhandled-promise-rejections", "baseline-html-webappapis-scripting-processing-model-2-unhandled-promise-rejections.txt")
+}
+
+func TestWPTHTMLWebAppAPIsStructuredClone(t *testing.T) {
+	runArea(t, "wpt-html-webappapis-structured-clone", "html/webappapis/structured-clone", "baseline-html-webappapis-structured-clone.txt")
+}
+
+func TestWPTHTMLWebAppAPIsSystemStateAndCapabilitiesTheNavigatorObject(t *testing.T) {
+	runArea(t, "wpt-html-webappapis-system-state-and-capabilities-the-navigator-object", "html/webappapis/system-state-and-capabilities/the-navigator-object", "baseline-html-webappapis-system-state-and-capabilities-the-navigator-object.txt")
+}
+
+func TestWPTHTMLWebAppAPIsTheWindoworworkerglobalscopeMixin(t *testing.T) {
+	runArea(t, "wpt-html-webappapis-the-windoworworkerglobalscope-mixin", "html/webappapis/the-windoworworkerglobalscope-mixin", "baseline-html-webappapis-the-windoworworkerglobalscope-mixin.txt")
+}
+
+func TestWPTHTMLWebAppAPIsTimers(t *testing.T) {
+	runArea(t, "wpt-html-webappapis-timers", "html/webappapis/timers", "baseline-html-webappapis-timers.txt")
+}
+
+func TestWPTHTMLWebAppAPIsUpdateRendering(t *testing.T) {
+	runArea(t, "wpt-html-webappapis-update-rendering", "html/webappapis/update-rendering", "baseline-html-webappapis-update-rendering.txt")
+}
+
+func TestWPTHTMLWebAppAPIsUserPrompts(t *testing.T) {
+	runArea(t, "wpt-html-webappapis-user-prompts", "html/webappapis/user-prompts", "baseline-html-webappapis-user-prompts.txt")
+
 }
 
 func itoa(i int) string {

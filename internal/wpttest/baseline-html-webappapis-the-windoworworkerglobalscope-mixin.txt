@@ -1,0 +1,4 @@
+wpt:Worker_Self_Origin.html#0 fail
+wpt:Worker_Self_Origin.html#1 fail
+wpt:Worker_Self_Origin.html#2 fail
+wpt:Worker_Self_Origin.html#3 fail

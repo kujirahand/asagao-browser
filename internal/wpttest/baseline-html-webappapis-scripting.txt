@@ -1,0 +1,1 @@
+wpt:reporterror-cross-realm-method.html#0 fail

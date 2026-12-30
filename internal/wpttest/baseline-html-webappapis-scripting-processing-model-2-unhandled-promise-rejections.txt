@@ -1,0 +1,11 @@
+wpt:allow-crossorigin.html#- no-results
+wpt:disallow-crossorigin.html#- no-results
+wpt:promise-rejection-event-constructor.html#0 fail
+wpt:promise-rejection-event-during-parse.html#0 fail
+wpt:promise-rejection-events-attached-in-event.html#- no-results
+wpt:promise-rejection-events-many-promises.dedicatedworker.html#- no-results
+wpt:promise-rejection-events-many-promises.html#- no-results
+wpt:promise-rejection-events-onerror.html#- no-results
+wpt:promise-rejection-events.dedicatedworker.html#- no-results
+wpt:promise-rejection-events.sharedworker.html#- no-results
+wpt:promise-resolution-order.html#- no-results

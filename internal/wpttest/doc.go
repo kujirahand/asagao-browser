@@ -117,7 +117,21 @@
 // One parsing suite is skipped because it hangs the
 // harness: the shadow-cycle file drives a native
 // ancestor walk in internal/scripting that never
-// terminates).
+// terminates), and
+// html/webappapis
+// (Issue #934, likewise measured and baselined only: the
+// upstream area keeps all of its suites in topic
+// subdirectories, so — following the html/syntax
+// precedent — each subdirectory is an independent area,
+// twenty-three in all; the combined figure is 40.0% and
+// the failures cluster in the document.write /
+// document.open input-stream model, task and script
+// ordering, event-handler content attributes and
+// window.onerror argument details, and the unimplemented
+// Worker surface; two sub-areas, atob and the
+// agent-formalism integration, exist upstream only as
+// .any.js sources and are not vendored).
+
 // Everything lives behind the "wpt" build
 // tag and runs only through `just test-wpt` (which adds the
 // asagao_js tag), so `go test ./...` and `just check` never pay
@@ -155,8 +169,11 @@
 // skipped as WPT-server suites) and baseline-cookies.txt,
 // baseline-webidl.txt / baseline-webidl-binding.txt,
 // baseline-uievents.txt, baseline-resize-observer.txt,
-// baseline-intersection-observer.txt and the eight
-// baseline-html-syntax-*.txt files, one
+// baseline-intersection-observer.txt, the eight
+// baseline-html-syntax-*.txt files and the
+// twenty-three baseline-html-webappapis-*.txt
+// files, one
+
 // `wpt:<file>#<subtest-index> <class>` per line. A run passes only
 // when the actual failure set equals the area's baseline.
 // Regenerate with UPDATE_BASELINE=1.
