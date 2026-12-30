@@ -1,7 +1,7 @@
-# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat)
+# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS)
 
 Vendored subset of [web-platform-tests/wpt](https://github.com/web-platform-tests/wpt)
-for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942). The tests run only via
+for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941). The tests run only via
 `just test-wpt`; the normal test suite does not read this directory.
 
 ## Contents and provenance
@@ -50,6 +50,7 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944
 | `quirks/*.html` (top level only) | `quirks/` | 55 |
 | `quirks/support/test-ref-iframe.js` (helper for the quirks reftests) | `quirks/support/` | 1 |
 | `compat/*.html` (top level only) | `compat/` | 74 |
+| `cors/*.html` (top level only; the area's only two `.html` suites, both `.sub` / server-driven) | `cors/` | 2 |
 
 
 - Snapshot commit: `75c374df604fcf5c0057cee2f519ed69247472df` (2026-12-21)
@@ -148,6 +149,43 @@ Not vendored, with reasons:
   Issue #942 below), so the harness never reads the font.
 - `compat/META.yml` and `compat/WEB_FEATURES.yml`:
   repository metadata, not test content.
+- Almost all of `cors/`: the area's suites are written against
+  a WPT server, and most of them are not even `.html` files.
+  The 21 top-level `.htm` suites (`basic`, `origin`,
+  `credentials-flag`, the `preflight-*` / `redirect-*` /
+  `status-*` groups and the rest) are not vendored: the
+  harness runs `.html` files only (see the second bullet
+  above), and these suites would not become measurable by
+  renaming — they build their cross-origin URLs from
+  `support.js`, whose `{{ports[...]}}` variables need the
+  server's substitution, point at the `www1` / `www2`
+  subdomains of the serving host, and read their CORS
+  response headers from the wptserve Python handlers under
+  `cors/resources/` (`preflight.py`, `cors-makeheader.py`,
+  `status.py`, `cors-headers.asis` and friends), none of
+  which a file-based harness can serve. `support.js` itself
+  is therefore not vendored either (it contains unsubstituted
+  `{{...}}` variables and is only loaded by the `.htm`
+  suites). The three generated sources
+  (`access-control-expose-headers-parsing.window.js`,
+  `cors-safelisted-request-header.any.js`,
+  `preflight-cache-partitioning.sub.window.js`) are not
+  vendored, as for every other area (see the first bullet).
+  The `resources/` directory is not vendored: it is the
+  server machinery itself (Python handlers and an `.asis`
+  header file), two `.sub.html` frame documents whose parent
+  suites are skipped or not vendored and which themselves
+  need `{{...}}` substitution, one `.html` frame document
+  (`remote-xhrer.html`) for the non-vendored
+  `remote-origin.htm`, and one JSON data file for a
+  `.window.js` suite. The two vendored top-level `.html`
+  files are skipped (`wpt-server-substitution` /
+  `wpt-server-handler`, see `skippedFiles` in
+  `internal/wpttest`), so the area currently measures
+  nothing (see the measured results for Issue #941 below).
+- `cors/META.yml`, `cors/WEB_FEATURES.yml` and
+  `cors/README.md`: repository metadata / documentation,
+  not test content.
 - `sanitizer-api/META.yml` and `WEB_FEATURES.yml`: repository
   metadata, not test content.
 - `*.html.headers` files (five under `sanitizer-api/`, two under
@@ -249,7 +287,7 @@ Each area has its own baseline file in `internal/wpttest`
 `baseline-console.txt` / `baseline-hr-time.txt` /
 `baseline-web-locks.txt` /
 `baseline-storage.txt` / `baseline-quirks.txt` /
-`baseline-compat.txt`) and its own summary line, so the areas' pass
+`baseline-compat.txt` / `baseline-cors.txt`) and its own summary line, so the areas' pass
 rates stay visible separately. Files the harness does not run at all
 are listed in `skippedFiles` in `wpt_test.go` with a reason (testdriver
 trusted input, secure-context `.https.html`, WPT server `{{...}}`
@@ -763,6 +801,57 @@ no product code was changed for it.
   (1 of 1) and 4 of 5 subtests of
   `webkit-device-pixel-ratio-serialization.html`.
 
+
+## Measured results (2026-12-30, Issue #941)
+
+The `cors` area was vendored, measured and baselined only;
+no product code was changed for it.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| cors | 0 | 2 | 0 | 0 | 0.0% |
+
+The 0.0% is not a pass rate at all — no subtest ran, so there
+is nothing to divide. It records that the CORS surface is
+entirely unmeasured by this harness, not a verdict on the
+implementation (asagao does implement CORS for fetch / XHR,
+including credentials control; that code is simply never
+exercised here):
+
+- The area has exactly two top-level `.html` suites, and
+  both are WPT-server suites end to end, so both are
+  skipped. `image-tainting-in-cross-origin-iframe.sub.html`
+  is a `.sub.html` file: its iframe URL is built from
+  `{{domains[www1]}}` / `{{ports[http][0]}}` substitution,
+  it loads a server-generated image
+  (`/images/blue-png-cachable.py`) and posts its verdict
+  from a cross-origin frame document that itself needs
+  substitution (`wpt-server-substitution`).
+  `script-304.html` learns the remote origin from
+  `/common/get-host-info.sub.js` (substitution again) and
+  loads its cross-origin script from the wptserve Python
+  handler `resources/cache-304.py`, whose 304 / revalidation
+  behaviour is the thing under test (`wpt-server-handler`).
+  The file-based harness provides no server, no
+  substitution and no second origin, so — like the
+  secure-context files of web-locks / storage — they are
+  not kept in the baseline as failures: a `fail` entry
+  would claim a verdict on files that never ran. The
+  baseline file is therefore empty.
+- The bulk of the area cannot be vendored at all yet: the
+  21 top-level suites are `.htm` files (the harness runs
+  `.html` only), and the three remaining sources are
+  `.any.js` / `.window.js` files that need generated HTML
+  wrappers. Even the `.htm` group depends on the same
+  server machinery (substituted `support.js`, the `www1`
+  subdomain, the `resources/*.py` handlers), so no part of
+  the area becomes measurable without a WPT-server
+  equivalent in the harness: a second origin, `{{...}}`
+  substitution and Python-handler-style response control.
+  Building that is a separate, larger step, not part of
+  this Issue; it would also unblock parts of other areas
+  that are skipped as `wpt-server-substitution` /
+  `wpt-server-handler` today (dom/nodes, domparsing).
 
 ## Updating
 

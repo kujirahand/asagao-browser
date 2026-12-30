@@ -40,7 +40,16 @@
 // the area is reftests, which are skipped, and the testharness
 // remainder shows that no -webkit- prefixed property alias
 // exists on CSSStyleDeclaration and that the CSS global is
-// not defined). Everything
+// not defined), and cors
+// (Issue #941, likewise measured and baselined only: both
+// vendored HTML suites are WPT-server suites — a second origin
+// learned through get-host-info {{...}} substitution plus
+// wptserve Python handlers — and the rest of the upstream
+// area is .htm suites and .any.js / .window.js sources, so
+// the area measures no subtests at all yet — the figure
+// records that the CORS surface is entirely unmeasured by
+// this harness, not a verdict on the CORS implementation,
+// which asagao does implement for fetch / XHR). Everything
 // lives behind the "wpt" build
 // tag and runs only through `just test-wpt` (which adds the
 // asagao_js tag), so `go test ./...` and `just check` never pay
@@ -73,7 +82,9 @@
 // baseline-console.txt, baseline-hr-time.txt,
 // baseline-web-locks.txt and baseline-storage.txt (the last
 // two empty: every vendored file of those areas is skipped)
-// and baseline-quirks.txt and baseline-compat.txt, one
+// and baseline-quirks.txt, baseline-compat.txt and
+// baseline-cors.txt (also empty: both vendored files are
+// skipped as WPT-server suites), one
 // `wpt:<file>#<subtest-index> <class>` per line. A run passes only
 // when the actual failure set equals the area's baseline.
 // Regenerate with UPDATE_BASELINE=1.
