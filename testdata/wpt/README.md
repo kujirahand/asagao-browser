@@ -1,7 +1,7 @@
-# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL / UI Events / Resize Observer / Intersection Observer)
+# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL / UI Events / Resize Observer / Intersection Observer / HTML Syntax)
 
 Vendored subset of [web-platform-tests/wpt](https://github.com/web-platform-tests/wpt)
-for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939, #938, #937, #936). The tests run only via
+for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939, #938, #937, #936, #935). The tests run only via
 `just test-wpt`; the normal test suite does not read this directory.
 
 ## Contents and provenance
@@ -61,6 +61,20 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944
 | `resize-observer/resources/*` (frame documents, the shared ResizeTestHelper script and the image observe-006 loads) | `resize-observer/resources/` | 4 |
 | `intersection-observer/*.html` (top level only) | `intersection-observer/` | 121 |
 | `intersection-observer/resources/*` (frame documents, the shared intersection-observer-test-utils script and the OBB filter SVG) | `intersection-observer/resources/` | 24 |
+| `html/syntax/parsing/*.html` (top level only) | `html/syntax/parsing/` | 59 |
+| `html/syntax/parsing/named-character-references-data.js` (entity table for the named-character-references suite) | `html/syntax/parsing/` | 1 |
+| `html/syntax/parsing/resources/*` (the html5lib runner scripts and the `.dat` testcase files the three `html5lib_*` suites load) | `html/syntax/parsing/resources/` | 66 |
+| `html/syntax/parsing/support/*` (frame documents and helper scripts) | `html/syntax/parsing/support/` | 11 |
+| `html/syntax/charset/*.html` (top level only) | `html/syntax/charset/` | 35 |
+| `html/syntax/charset/resources/bogus-charset.html` (frame document for the inheritance suites) | `html/syntax/charset/resources/` | 1 |
+| `html/syntax/parsing-html-fragments/*.html` (top level only) | `html/syntax/parsing-html-fragments/` | 15 |
+| `html/syntax/parsing-html-fragments/support/*` (encoding test stylesheets) | `html/syntax/parsing-html-fragments/support/` | 4 |
+| `html/syntax/parsing-xml-fragments/*.html` (top level only) | `html/syntax/parsing-xml-fragments/` | 1 |
+| `html/syntax/serializing-html-fragments/*.html` (top level only) | `html/syntax/serializing-html-fragments/` | 9 |
+| `html/syntax/serializing-xml-fragments/*.html` (top level only) | `html/syntax/serializing-xml-fragments/` | 1 |
+| `html/syntax/xmldecl/*.html` (top level only) | `html/syntax/xmldecl/` | 3 |
+| `html/syntax/xmldecl/support/*` (frame documents in assorted encodings and the shared test_support.js; the wptserve handler `trickle.py` is not vendored) | `html/syntax/xmldecl/support/` | 94 |
+| `html/syntax/speculative-charset/*.html` (top level only; its only suite is skipped as a wptserve-handler suite) | `html/syntax/speculative-charset/` | 1 |
 
 
 - Snapshot commit: `75c374df604fcf5c0057cee2f519ed69247472df` (2026-12-21)
@@ -418,6 +432,45 @@ Not vendored, with reasons:
   vendored but are listed in `skippedFiles` as `wpt-reftest` /
   `wpt-reftest-reference`, because this testharness harness
   cannot judge a visual comparison.
+- Most of `html/syntax/` (Issue #935): the area has no
+  top-level files at all — its suites live in topic
+  subdirectories. Following the webidl precedent, eight of
+  those subdirectories are vendored as areas of their own
+  (see the Contents table). Not vendored:
+  - `html/syntax/speculative-parsing/` (270 files): nested
+    generated suites (`generated/document-write/`,
+    `generated/page-load/`, …) whose `.sub.html` files need
+    the WPT server's `{{...}}` substitution and stash
+    handlers; sub-subdirectories and server suites are both
+    out of scope.
+  - `html/syntax/parsing/template/` and
+    `html/syntax/parsing/crashtests/`: subdirectories other
+    than `resources/` / `support/`, and crash tests.
+  - `html/syntax/charset/references/` (the 22 reftest
+    reference pages) and `html/syntax/charset/README.md`,
+    `html/syntax/parsing/README`,
+    `html/syntax/speculative-parsing/README`: the reference
+    pages belong to reftests this harness cannot judge, and
+    the rest is documentation.
+  - The wptserve Python handlers (`charset/*.py`,
+    `parsing/resources/chunked-response.py`,
+    `xmldecl/support/trickle.py`,
+    `speculative-charset/support/*.py`,
+    `speculative-parsing/**/*.py`): server programs, not
+    test content; the suites that need them are skipped or
+    fail as recorded below.
+  - The `.headers` companions (in
+    `parsing-html-fragments/` and `xmldecl/`): HTTP response
+    headers this file-based harness cannot serve. The
+    byte-stream suites' encoding premise is exactly such a
+    header, which is part of why they measure as they do
+    below.
+  - `parsing/foster-parenting-moved-table.window.js` and
+    `parsing-html-fragments/innerHTML-setter-default-namespace.xhtml`:
+    a generated-wrapper source and a non-HTML document, per
+    the policies above.
+  - `html/syntax/parsing/resources/README.md`: documentation
+    for the html5lib data files.
 
 
 ## How the harness uses these files
@@ -1391,6 +1444,106 @@ intersecting).
   together with the second-origin machinery the
   cross-origin suites need (the same WPT-server gap the
   cors area records, Issue #941).
+=======
+## Measured results (2026-12-30, Issue #935)
+
+The eight `html/syntax/` subdirectories were vendored,
+measured and baselined only; no product code was changed
+for them. Upstream `html/syntax/` has no top-level files,
+so — following the webidl precedent — each subdirectory
+is an area of its own. Combined: total 3,241, pass 2,675,
+known-fail 566, **82.5%**.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| html/syntax/parsing | 2,600 | 2 | 2,346 | 254 | 90.2% |
+| html/syntax/charset | 33 | 23 | 2 | 31 | 6.1% |
+| html/syntax/parsing-html-fragments | 27 | 0 | 10 | 17 | 37.0% |
+| html/syntax/parsing-xml-fragments | 5 | 0 | 0 | 5 | 0.0% |
+| html/syntax/serializing-html-fragments | 376 | 0 | 309 | 67 | 82.2% |
+| html/syntax/serializing-xml-fragments | 112 | 0 | 1 | 111 | 0.9% |
+| html/syntax/xmldecl | 88 | 0 | 7 | 81 | 8.0% |
+| html/syntax/speculative-charset | 0 | 1 | 0 | 0 | 0.0% |
+
+- **parsing (90.2%)** is a real measurement of the HTML
+  parser: the adoption-agency, foster-parenting, foreign
+  content and template suites largely pass. The known
+  failures cluster as:
+  - **The html5lib runner suites never load their data**
+    (173 of the 254 failures: `html5lib_url.html` 61,
+    `html5lib_write.html` 56, `html5lib_write_single.html`
+    56): every `.dat` load fails with `unsupported
+    XMLHttpRequest scheme "file"`, so these record a
+    harness limitation (XHR cannot read `file:` here),
+    not a parser verdict. The same suites are covered
+    natively by `internal/html5libtest`.
+  - **CDATA in foreign-content fragments** (13 subtests
+    of `cdata-in-integration-point-fragment.html`):
+    `<![CDATA[...]]>` in integration-point contexts is
+    dropped or left literal instead of being parsed as
+    character data.
+  - The ten legacy `foreign_content_*.html` files and
+    `DOMContentLoaded-defer-task-order.tentative.html`
+    collect **no results** (they drive assertions from
+    `window.onload` without testharness) and are baselined
+    as such.
+  - Two files are skipped: `parser-text-node-coalescing-and-mutations.html`
+    (`wpt-server-handler`, chunked-response.py) and
+    `custom-element-reparenting-shadow-cycle.html`
+    (`native-loop-shadow-cycle`: it hangs the harness —
+    see the `skippedFiles` comment; the shadow-cycle
+    native loop is a product bug and a follow-up
+    candidate, deliberately not fixed here).
+- **charset (6.1%)**: 22 of the 35 vendored files are
+  reftests and one needs get-host-info substitution, so
+  only 12 testharness files run. Of those,
+  `with-inheritance.html` fails all 22 subtests (frame
+  documents do not inherit the parent encoding — asagao
+  decodes everything as UTF-8 and reports
+  `document.characterSet` as `"UTF-8"`), the
+  `meta-charset-*` / `meta-http-equiv-*` probes fail
+  because the declared encoding is never applied, and
+  `without-inheritance.html` (a UTF-16LE file) and
+  `xhr.html` (its target is a wptserve handler) collect
+  no results. This area mostly records that there is no
+  encoding-sniffing layer.
+- **parsing-html-fragments (37.0%)**: the three
+  fragment-parse suites pass in part; the
+  `the-input-byte-stream-*` suites fail because their
+  premise is an HTTP `Content-Type` charset header (in
+  their `.headers` companions) that this harness cannot
+  serve, and two of them (003 / 004) are UTF-16 files
+  that collect no results.
+- **parsing-xml-fragments (0.0%)**: its single suite
+  (`innerHTML-already-started.html`, 5 subtests) fails —
+  `innerHTML` on an XML document's elements does not
+  fragment-parse as XML.
+- **serializing-html-fragments (82.2%)**: innerHTML /
+  outerHTML serialization is largely right; the failures
+  include `<template>` contents serializing as empty
+  (`serializing.html`: `<template></template>` with the
+  table content dropped), `<noscript>` contents being
+  re-escaped (`escaping.html`), and processing
+  instruction serialization.
+- **serializing-xml-fragments (0.9%)**: its single suite
+  fails 111 of 112 subtests — `outerHTML` on HTML
+  elements in an XML fragment context does not follow
+  the XML serialization rules.
+- **xmldecl (8.0%)**: `xmldecl-1.html` and
+  `xmldecl-2.html` fail 40 subtests each: the frame
+  documents' bogus XML declarations are not treated as
+  encoding declarations (the same missing encoding layer
+  as charset), so the expected windows-1251 / UTF-16
+  decodings never happen.
+- **speculative-charset (0 measured)**: its only suite
+  is skipped (`wpt-server-handler`).
+- Follow-up candidates, deliberately not done here:
+  the `shadowConnectedTo` native loop on shadow cycles
+  (a hang, so the highest-value find), XHR `file:` reads
+  for the html5lib runner suites, an encoding /
+  characterSet layer (charset + xmldecl + byte-stream),
+  template-content serialization, and XML fragment
+  parsing / serialization.
 
 ## Updating
 
