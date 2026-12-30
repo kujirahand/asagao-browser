@@ -10,7 +10,11 @@
 // and baselined only; no product fixes), sanitizer-api
 // (Issue #909, also measured and baselined only), and
 // custom-elements and shadow-dom (Issues #924 and #925, likewise
-// measured and baselined only; no product fixes). Everything
+// measured and baselined only; no product fixes), and console
+// (Issue #944, likewise measured and baselined only: its vendored
+// HTML suites all need WebDriver BiDi or are manual tests, so the
+// measured rate is a harness-coverage figure, not a verdict on
+// the console implementation). Everything
 // lives behind the "wpt" build
 // tag and runs only through `just test-wpt` (which adds the
 // asagao_js tag), so `go test ./...` and `just check` never pay
@@ -39,7 +43,8 @@
 // baseline-ranges.txt, baseline-parsing.txt,
 // baseline-collections.txt, baseline-lists.txt,
 // baseline-abort.txt, baseline-sanitizer.txt,
-// baseline-custom-elements.txt and baseline-shadow-dom.txt, one
+// baseline-custom-elements.txt, baseline-shadow-dom.txt and
+// baseline-console.txt, one
 // `wpt:<file>#<subtest-index> <class>` per line. A run passes only
 // when the actual failure set equals the area's baseline.
 // Regenerate with UPDATE_BASELINE=1.

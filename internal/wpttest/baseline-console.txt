@@ -1,0 +1,6 @@
+wpt:console-count-logging.html#0 fail
+wpt:console-countReset-logging.html#0 fail
+wpt:console-number-format-specifiers-symbol.html#0 fail
+wpt:console-string-format-specifier-symbol-manual.html#- no-results
+wpt:console-timing-logging.html#0 fail
+wpt:console-timing-missing-label-warnings.tentative.html#0 fail

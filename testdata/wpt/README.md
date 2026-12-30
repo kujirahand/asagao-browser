@@ -1,7 +1,7 @@
-# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM)
+# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console)
 
 Vendored subset of [web-platform-tests/wpt](https://github.com/web-platform-tests/wpt)
-for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925). The tests run only via
+for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944). The tests run only via
 `just test-wpt`; the normal test suite does not read this directory.
 
 ## Contents and provenance
@@ -37,6 +37,8 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925). The
 | `shadow-dom/*.html` (top level only) | `shadow-dom/` | 130 |
 | `shadow-dom/resources/*` (shared scripts) | `shadow-dom/resources/` | 4 |
 | `html/resources/common.js` (shared helper for the shadow-dom attachShadow namespace suite) | `html/resources/` | 1 |
+| `console/*.html` (top level only) | `console/` | 6 |
+| `console/helper.js` (shared helper for the console BiDi suites) | `console/` | 1 |
 
 
 - Snapshot commit: `75c374df604fcf5c0057cee2f519ed69247472df` (2026-12-21)
@@ -86,6 +88,17 @@ Not vendored, with reasons:
   All eight are therefore classified as skipped in
   `internal/wpttest` (`csp-violation-events`). Revisit when a
   way to apply the `.headers` CSP exists.
+- The seven `.any.js` sources of `console/` (`console-is-a-namespace`,
+  `console-label-conversion`, `console-log-large-array`,
+  `console-log-symbol`, `console-namespace-object-class-string`,
+  `console-tests-historical`, `idlharness`): generated HTML
+  wrappers are out of scope, as for every other area (see the
+  first bullet). These are the suites that would test the console
+  object's own semantics without WebDriver BiDi, so the area's
+  measured rate below says nothing about them; revisit if the
+  harness ever gains `.any.js` expansion.
+- `console/META.yml` and `console/WEB_FEATURES.yml`: repository
+  metadata, not test content (same as sanitizer-api below).
 - `sanitizer-api/META.yml` and `WEB_FEATURES.yml`: repository
   metadata, not test content.
 - `*.html.headers` files (five under `sanitizer-api/`, two under
@@ -141,7 +154,8 @@ Each area has its own baseline file in `internal/wpttest`
 `baseline-events.txt`, `baseline-ranges.txt`, `baseline-parsing.txt`,
 `baseline-collections.txt`, `baseline-lists.txt`,
 `baseline-abort.txt`, `baseline-sanitizer.txt`,
-`baseline-custom-elements.txt`, `baseline-shadow-dom.txt`) and its own summary line, so the areas' pass
+`baseline-custom-elements.txt`, `baseline-shadow-dom.txt`,
+`baseline-console.txt`) and its own summary line, so the areas' pass
 rates stay visible separately. Files the harness does not run at all
 are listed in `skippedFiles` in `wpt_test.go` with a reason (testdriver
 trusted input, secure-context `.https.html`, WPT server `{{...}}`
@@ -370,6 +384,41 @@ entry, which is why the total grew before this categorization.
 | Area | total | skipped | pass | known-fail | pass-rate |
 |---|---|---|---|---|---|
 | shadow-dom | 771 | 40 | 490 | 241 | 67.0% |
+
+## Measured results (2026-12-30, Issue #944)
+
+The `console` area was vendored, measured and baselined only; no
+product code was changed for it.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| console | 6 | 0 | 0 | 6 | 0.0% |
+
+The 0.0% is a harness-infrastructure result, not a verdict on
+asagao's console implementation:
+
+- Five of the six vendored files are WebDriver BiDi suites: they
+  subscribe to `test_driver.bidi.log.entry_added` and assert on
+  the log entries a real browser emits. This file-based harness
+  has no testdriver and no BiDi endpoint, so each file's single
+  `promise_test` rejects immediately with `ReferenceError:
+  test_driver is not defined` and is recorded in the baseline as
+  one `fail` entry. They were not put in `skippedFiles`: unlike
+  the testdriver files of other areas, there is no runnable
+  remainder in this area, and keeping them in the baseline keeps
+  the coverage gap visible as a measured number instead of an
+  empty area. Revisit if the harness ever gains a BiDi log
+  source; the suites would then measure the console output
+  formatting itself.
+- The sixth file, `console-string-format-specifier-symbol-manual.html`,
+  is a manual test (no testharness; a human is expected to read
+  the developer console), so it records one `no-results` entry.
+  Its script does run in the session (the five expected console
+  calls arrive at the session's log callback), but nothing in it
+  can be judged automatically here.
+- The console semantics that could be measured without BiDi live
+  in the area's `.any.js` sources, which are not vendored (see
+  "Not vendored" above).
 
 ## Updating
 

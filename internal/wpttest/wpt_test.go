@@ -874,6 +874,10 @@ func TestWPTShadowDOM(t *testing.T) {
 	runArea(t, "wpt-shadow-dom", "shadow-dom", "baseline-shadow-dom.txt")
 }
 
+func TestWPTConsole(t *testing.T) {
+	runArea(t, "wpt-console", "console", "baseline-console.txt")
+}
+
 func itoa(i int) string {
 	if i == 0 {
 		return "0"
