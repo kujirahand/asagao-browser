@@ -449,7 +449,7 @@ Each area has its own baseline file in `internal/wpttest`
 `baseline-compat.txt` / `baseline-cors.txt` /
 `baseline-cookies.txt` /
 `baseline-webidl.txt` / `baseline-webidl-binding.txt` /
-`baseline-uievents.txt` /
+`baseline-uievents.txt` / `baseline-resize-observer.txt` /
 `baseline-intersection-observer.txt`) and its own summary line, so the areas' pass
 rates stay visible separately. Files the harness does not run at all
 are listed in `skippedFiles` in `wpt_test.go` with a reason (testdriver
