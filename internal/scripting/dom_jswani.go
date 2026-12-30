@@ -367,6 +367,15 @@ type docBinding struct {
 	// a default policy may have rewritten). Set by
 	// installTrustedTypes; nil outside a session.
 	ttHTML func(call jswani.FunctionCall, markup string, unsafe bool, method, sink string) (string, *sanitizerConfig, bool, bool)
+	// ttStream is ttHTML for the streaming insertion methods (Issue
+	// #972), which take no markup argument: resolved reports that
+	// cfg and run are final. Set by installTrustedTypes; nil outside
+	// a session.
+	ttStream func(call jswani.FunctionCall, unsafe bool, method, sink string) (cfg *sanitizerConfig, run bool, resolved bool)
+	// newWritableStream wraps an underlying sink object in a
+	// WritableStream for the streaming insertion methods (Issue
+	// #972). Set by installStreams; nil outside a session.
+	newWritableStream func(sink *jswani.Object) jswani.Value
 	// ttLegacy resolves a legacy sink's value (innerHTML, outerHTML,
 	// insertAdjacentHTML, Range.createContextualFragment) through the
 	// Trusted Types algorithms (Issue #958): raw is the value, str
@@ -3182,11 +3191,14 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		// kinds (elements and character data; not doctypes or
 		// fragments). Installed after the other own properties so
 		// none of them shadows these.
+		// Their streaming forms (Issue #972) go on the same kinds.
 		if (isElementNode(n) && n.Tag != "#document") || (n.Tag == fragmentTag && n.ShadowHost != nil) {
 			inserter.installContainer(o, n)
+			inserter.installStreamContainer(o, n)
 		}
 		if n.Tag != doctypeTag && n.Tag != fragmentTag && n.Tag != "#document" {
 			inserter.installChildNode(o, n)
+			inserter.installStreamChildNode(o, n)
 		}
 		if decorate != nil {
 			decorate(o, n)

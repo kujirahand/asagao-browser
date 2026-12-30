@@ -31,11 +31,14 @@ import (
 // connected scripts the same way.
 
 // htmlInserter carries what the insertion methods need from
-// installDocument: insert is its insertChild closure.
+// installDocument: insert is its insertChild closure. symbolCheck is
+// the streaming methods' lazily created Symbol test
+// (streamhtml_jswani.go).
 type htmlInserter struct {
-	vm     *jswani.Runtime
-	b      *docBinding
-	insert func(parent, c, before *dom.Node)
+	vm          *jswani.Runtime
+	b           *docBinding
+	insert      func(parent, c, before *dom.Node)
+	symbolCheck jswani.Callable
 }
 
 // isHTMLHTMLElement reports whether n is an html element in the HTML

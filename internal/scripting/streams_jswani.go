@@ -66,6 +66,15 @@ func (s *jswaniSession) installStreams() {
 	if s.writeStreams == nil {
 		s.writeStreams = map[*jswani.Object]*writableStreamState{}
 	}
+	if s.b != nil {
+		// The streaming HTML insertion methods (Issue #972) build
+		// their WritableStream here.
+		s.b.newWritableStream = func(sink *jswani.Object) jswani.Value {
+			o := vm.NewObject()
+			s.initWritableStream(o, sink.Val(), 1)
+			return o.Val()
+		}
+	}
 
 	// ByteLengthQueuingStrategy
 	blProto := vm.NewObject()

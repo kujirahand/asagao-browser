@@ -337,6 +337,7 @@ func (s *jswaniSession) installTrustedTypes() {
 	tt.required = ttRequiredByMeta(s.ttDocumentRoot())
 	if s.b != nil {
 		s.b.ttHTML = s.ttHTMLSink
+		s.b.ttStream = s.ttStreamSink
 		s.b.ttLegacy = s.ttLegacySink
 	}
 }
@@ -625,6 +626,34 @@ func (s *jswaniSession) ttHTMLSink(call jswani.FunctionCall, markup string, unsa
 		return m, h.cfg, h.runScripts, true
 	}
 	return m, nil, false, false
+}
+
+// ttStreamSink is docBinding.ttStream: the Trusted Types step of a
+// streaming insertion method (Issue #972), whose options are its first
+// argument. Like ttHTMLSink, except that with no markup there is no
+// string to vet: in an enforcing document an Unsafe method needs
+// options that resolve to a TrustedHTMLParserOptions, and throws at
+// call time otherwise, before the target is touched.
+func (s *jswaniSession) ttStreamSink(call jswani.FunctionCall, unsafe bool, method, sink string) (*sanitizerConfig, bool, bool) {
+	options := call.Argument(0)
+	h := s.ttOptionsOf(options)
+	if !unsafe {
+		if h != nil {
+			return s.ttSafeConfig(h, "Failed to execute '"+method+"': "), false, true
+		}
+		return nil, false, false
+	}
+	if h != nil {
+		return h.cfg, h.runScripts, true
+	}
+	if !s.tt.required {
+		return nil, false, false
+	}
+	resolved := s.ttCompliantParserOptions(options, sink, true)
+	if h := s.ttOptionsOf(resolved); h != nil {
+		return h.cfg, h.runScripts, true
+	}
+	panic(s.vm.NewTypeError("%s", ttSinkCtx(sink)+"This document requires 'TrustedHTMLParserOptions' for these options."))
 }
 
 // ttLegacySink is docBinding.ttLegacy: the Trusted Types step of a
