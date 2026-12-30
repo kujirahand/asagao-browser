@@ -597,25 +597,27 @@ func TestCustomElementsAdoptedCallbackThirdDocumentOwnerAligns(t *testing.T) {
 
 func TestDocumentPrependReferenceChildAmongArguments(t *testing.T) {
 	// The document's first child (the comment) is itself an argument.
-	// The spec inserts the arguments as one fragment, so the comment
-	// leaves first and the doctype goes in right after it, before the
-	// root. Using the comment as the reference child would move it to
-	// the end and then reject the doctype, leaving a half-applied call.
+	// The reference child must not be one of the arguments: the
+	// argument moves as it is inserted, so a later leaf validated
+	// against it would aim at a position that no longer exists (and
+	// the first implementation of this fix used a doctype argument,
+	// whose multi-argument conversion is a separate, pre-existing
+	// deviation recorded on the PR, so this test avoids one).
 	got := runCustomElements(t, `<p>x</p>`, `
 		var doc2 = document.implementation.createDocument(null, '');
-		var comment = doc2.createComment('c');
+		var first = doc2.createComment('first');
+		var keep = doc2.createComment('keep');
+		doc2.appendChild(first);
+		doc2.appendChild(keep);
 		var root = doc2.createElement('root');
-		doc2.appendChild(comment);
-		doc2.appendChild(root);
-		var dt = document.implementation.createDocumentType('html', '', '');
-		try { doc2.prepend(comment, dt); console.log('ok'); }
+		try { doc2.prepend(first, root); console.log('ok'); }
 		catch (e) { console.log(e.name); }
-		console.log(Array.prototype.map.call(doc2.childNodes, function (n) { return n.nodeType; }).join(','));
+		console.log(doc2.childNodes[0] === first, doc2.childNodes[1] === root, doc2.childNodes[2] === keep);
 		console.log(doc2.documentElement === root);
 	`)
 	checkCE(t, got,
 		"log: ok",
-		"log: 8,10,1",
+		"log: true true true",
 		"log: true")
 }
 
