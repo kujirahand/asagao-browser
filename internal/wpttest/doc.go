@@ -192,8 +192,28 @@
 // suites fail in setup on the undefined CSS global,
 // and that in parsing (20.9%) the grid shorthand does
 // not expand into its longhands and invalid
-// track-list values are not rejected).
-
+// track-list values are not rejected), and
+// css/css-cascade
+// (Issue #930, likewise measured and baselined only:
+// the area is classification A (partly B) — the
+// reftests are skipped with their reference pages —
+// so the testharness remainder is measured as two
+// areas, the top level and the parsing subdirectory.
+// The combined figure is 22.4%. The largest cluster
+// is the @scope suites (254 of the 402 top-level
+// failures): the at-scope parsing suites fail on the
+// CSSOM cssText serialization format of group rules
+// (no space before the block and no newline inside
+// it), and the remaining scope suites fail on @scope
+// semantics and on the lightweight CSSOM's missing
+// group-rule surface (no cssRules / insertRule on
+// group rules, no CSSPositionTryRule — the same gap
+// behind the declaration-context suite's 28
+// failures), followed by the @layer CSSOM suites
+// and the revert / revert-layer suites. Eight files
+// collect no results at all, among them the
+// all-prop revert suites, whose per-property test
+// loop registers nothing here).
 // Everything lives behind the "wpt" build
 // tag and runs only through `just test-wpt` (which adds the
 // asagao_js tag), so `go test ./...` and `just check` never pay
@@ -238,7 +258,8 @@
 // baseline-html-dom*.txt files, the ten
 // baseline-css-flexbox*.txt files and
 // baseline-css-grid.txt plus the twelve
-// baseline-css-grid-*.txt files, one
+// baseline-css-grid-*.txt files and the two
+// baseline-css-cascade*.txt files, one
 // `wpt:<file>#<subtest-index> <class>` per line. A run passes only
 // when the actual failure set equals the area's baseline.
 // Regenerate with UPDATE_BASELINE=1.
