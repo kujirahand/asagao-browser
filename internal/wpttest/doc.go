@@ -151,7 +151,30 @@
 // the bidi-requirements directory are all reftests,
 // elements/images is a single wptserve-handler suite,
 // and the two partial-updates areas stream their
-// subject documents from wptserve Python handlers).
+// subject documents from wptserve Python handlers), and
+// css/css-flexbox
+// (Issue #931, likewise measured and baselined only:
+// the area is classification B — most of it is
+// reftests, which are skipped with their reference
+// pages — so the testharness remainder is measured
+// as ten areas, the top level and the nine topic
+// subdirectories that hold suites. The combined
+// figure is 14.0%. The largest cluster is the 185
+// suites driven from an onload handler, which never
+// collect because the harness session does not
+// deliver the load event — the same phenomenon
+// recorded for quirks — followed by check-layout
+// geometry mismatches in the top-level area, the
+// undefined CSS global in the parsing / animation
+// suites (the same gap as compat), and the
+// flex-flow / flex-wrap parsing and computed-value
+// differences in balance; flex-flow is one of the
+// two flex features docs/unsupported.md lists as
+// unimplemented. Two subdirectories, flex-lines and
+// order, are reftest-only and measure nothing, and
+// the area's .htm / .xhtml / .xht suites, its
+// crashtests/ and interactive/ subdirectories and
+// the reference/ pages are not vendored).
 // Everything lives behind the "wpt" build
 // tag and runs only through `just test-wpt` (which adds the
 // asagao_js tag), so `go test ./...` and `just check` never pay
@@ -193,7 +216,8 @@
 // baseline-html-syntax-*.txt files, the
 // twenty-three baseline-html-webappapis-*.txt
 // files and the fourteen
-// baseline-html-dom*.txt files, one
+// baseline-html-dom*.txt files and the ten
+// baseline-css-flexbox*.txt files, one
 // `wpt:<file>#<subtest-index> <class>` per line. A run passes only
 // when the actual failure set equals the area's baseline.
 // Regenerate with UPDATE_BASELINE=1.
