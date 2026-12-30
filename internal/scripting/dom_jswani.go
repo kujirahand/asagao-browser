@@ -175,16 +175,33 @@ func (b *docBinding) nodeConnected(n *dom.Node) bool {
 // re-owned along with it. Otherwise a deep-imported template's content
 // would stay recorded in the source document, and inserting a node of
 // the destination document into that content would adopt it back.
+//
+// Following contents makes the walk a graph walk, and that graph can
+// cycle: two templates can each hold the other in their content. When
+// a template itself is adopted, detach cuts such a cycle first, but a
+// content fragment adopted directly has no Parent and no document
+// child entry, so detach has nothing to cut and the walk would come
+// back around (template → content → descendant → template) until the
+// stack overflows. A visited set therefore processes every node once.
 func (b *docBinding) reown(n *dom.Node, d *jswani.Object) {
+	b.reownVisit(n, d, map[*dom.Node]bool{})
+}
+
+// reownVisit is reown's walk; seen holds the nodes already re-owned.
+func (b *docBinding) reownVisit(n *dom.Node, d *jswani.Object, seen map[*dom.Node]bool) {
+	if seen[n] {
+		return
+	}
+	seen[n] = true
 	b.createdDoc[n] = d
 	if n.ShadowRoot != nil {
-		b.reown(n.ShadowRoot, d)
+		b.reownVisit(n.ShadowRoot, d, seen)
 	}
 	if f, ok := b.contents[n]; ok {
-		b.reown(f, d)
+		b.reownVisit(f, d, seen)
 	}
 	for _, ch := range n.Children {
-		b.reown(ch, d)
+		b.reownVisit(ch, d, seen)
 	}
 }
 
@@ -1381,6 +1398,16 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		// HierarchyRequestError rather than checkChild's TypeError.
 		if hostIncludingInclusiveAncestor(c, n) {
 			panic(hierarchyErr("cannot insert a node into itself or its descendant"))
+		}
+		// A callback may have moved c to another document after adopt
+		// re-owned it, and the guard above took it back from there; its
+		// recorded owner would then be that other document, and
+		// ownerDocOf reads c's own record before n's, so ownerDocument
+		// would disagree with the tree c actually lands in. Align the
+		// record before linking. This fires no callback: the move was
+		// already reported by the insertion that made it.
+		if od := b.ownerDocOf(n); b.ownerDocOf(c) != od {
+			b.reown(c, od)
 		}
 		c.Parent = n
 		at := len(n.Children)
@@ -3919,6 +3946,15 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 					}
 				}
 			}
+			// A callback may have moved c to another document after
+			// adopt re-owned it, and the guard above took it back; its
+			// recorded owner would then be that other document rather
+			// than d, the document it is about to join. Align the record
+			// before linking. This fires no callback: the move was
+			// already reported by the insertion that made it.
+			if b.ownerDocOf(c) != d {
+				b.reown(c, d)
+			}
 			if placeholder {
 				c.Parent = root
 			} else {
@@ -3936,11 +3972,17 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			// Report the insertion like any childList change, so a
 			// custom element appended to the document itself gets
 			// connectedCallback.
-			var prevSib *dom.Node
+			// Take both siblings from the final list: a callback may
+			// have removed before, in which case c went to the end and
+			// before is no longer a sibling at all.
+			var prevSib, nextSib *dom.Node
 			if at > 0 {
 				prevSib = dk.list[at-1]
 			}
-			b.childListMutating(root, []*dom.Node{c}, nil, prevSib, before)
+			if at+1 < len(dk.list) {
+				nextSib = dk.list[at+1]
+			}
+			b.childListMutating(root, []*dom.Node{c}, nil, prevSib, nextSib)
 		}
 		// fragLeaves flattens a fragment into the nodes it
 		// contributes (nested fragments contribute their leaves).
@@ -4022,6 +4064,9 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 					leaves = append(leaves, c)
 				}
 			}
+			// Multiple nodes are validated as a whole up front, order
+			// included, so a doctype after the element fails before
+			// anything is inserted instead of partway through.
 			els, dts := 0, 0
 			for _, leaf := range leaves {
 				if leaf.IsText() {
@@ -4031,6 +4076,9 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 					els++
 				}
 				if leaf.Tag == doctypeTag {
+					if els > 0 {
+						panic(hierarchyErr("a doctype cannot be inserted after the document element"))
+					}
 					dts++
 				}
 			}
@@ -4192,6 +4240,9 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			} else {
 				leaves = []*dom.Node{c}
 			}
+			// Multiple nodes are validated as a whole up front, order
+			// included, so a doctype after the element fails before
+			// anything is inserted instead of partway through.
 			els, dts := 0, 0
 			for _, leaf := range leaves {
 				if leaf.IsText() {
@@ -4201,6 +4252,9 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 					els++
 				}
 				if leaf.Tag == doctypeTag {
+					if els > 0 {
+						panic(hierarchyErr("a doctype cannot be inserted after the document element"))
+					}
 					dts++
 				}
 			}
@@ -4253,6 +4307,9 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 					leaves = append(leaves, c)
 				}
 			}
+			// Multiple nodes are validated as a whole up front, order
+			// included, so a doctype after the element fails before
+			// anything is inserted instead of partway through.
 			els, dts := 0, 0
 			for _, leaf := range leaves {
 				if leaf.IsText() {
@@ -4262,6 +4319,9 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 					els++
 				}
 				if leaf.Tag == doctypeTag {
+					if els > 0 {
+						panic(hierarchyErr("a doctype cannot be inserted after the document element"))
+					}
 					dts++
 				}
 			}

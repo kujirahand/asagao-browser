@@ -538,3 +538,72 @@ func TestDocumentInsertChildOrderRevalidatedAfterCallbacks(t *testing.T) {
 		"log: HierarchyRequestError",
 		"log: true true 2")
 }
+
+func TestDocumentAdoptNodeContentFragmentCycle(t *testing.T) {
+	// Each template holds the other in its content. Adopting a content
+	// fragment directly leaves detach nothing to cut (the fragment has
+	// no parent), so the re-owning walk must stop at nodes it has
+	// already visited instead of recursing until the stack overflows.
+	got := runCustomElements(t, `<p>x</p>`, `
+		var t1 = document.createElement('template');
+		var t2 = document.createElement('template');
+		t1.content.appendChild(t2);
+		t2.content.appendChild(t1);
+		var doc2 = document.implementation.createHTMLDocument('');
+		try { doc2.adoptNode(t1.content); console.log('ok'); }
+		catch (e) { console.log(e.name); }
+		console.log(t1.content.ownerDocument === doc2);
+	`)
+	checkCE(t, got,
+		"log: ok",
+		"log: true")
+}
+
+func TestCustomElementsAdoptedCallbackThirdDocumentOwnerAligns(t *testing.T) {
+	// The adoptedCallback moves the element on to doc3 while it is
+	// being inserted into an unconnected div of doc2. The insertion
+	// takes it back and links it under div, so its ownerDocument must
+	// follow the tree it lands in (doc2), not the document the
+	// callback last recorded (doc3).
+	got := runCustomElements(t, `<p>x</p>`, `
+		var doc2 = document.implementation.createHTMLDocument('');
+		var doc3 = document.implementation.createHTMLDocument('');
+		var div = doc2.createElement('div');
+		var moved = false;
+		class XThird extends HTMLElement {
+			adoptedCallback(oldDoc, newDoc) {
+				if (newDoc === doc2 && !moved) { moved = true; doc3.body.appendChild(this); }
+			}
+		}
+		customElements.define('x-third', XThird);
+		var el = document.createElement('x-third');
+		div.appendChild(el);
+		console.log(el.parentNode === div, el.ownerDocument === doc2);
+	`)
+	checkCE(t, got,
+		"log: true true")
+}
+
+func TestDocumentMultiNodeOrderValidatedUpfront(t *testing.T) {
+	// An element followed by a doctype passes the per-kind counts, but
+	// the doctype would end up after the document element. The whole
+	// argument list is validated before anything changes, so the call
+	// throws without removing the comment or inserting the element.
+	got := runCustomElements(t, `<p>x</p>`, `
+		var doc2 = document.implementation.createDocument(null, '');
+		doc2.appendChild(doc2.createComment('c'));
+		var el = doc2.createElement('root');
+		var dt = document.implementation.createDocumentType('html', '', '');
+		try { doc2.replaceChildren(el, dt); console.log('no throw'); }
+		catch (e) { console.log(e.name); }
+		console.log(doc2.childNodes.length, doc2.documentElement === null);
+		try { doc2.append(el, dt); console.log('no throw'); }
+		catch (e) { console.log(e.name); }
+		console.log(doc2.childNodes.length, doc2.documentElement === null);
+	`)
+	checkCE(t, got,
+		"log: HierarchyRequestError",
+		"log: 1 true",
+		"log: HierarchyRequestError",
+		"log: 1 true")
+}
