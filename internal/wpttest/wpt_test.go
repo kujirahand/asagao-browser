@@ -1127,6 +1127,10 @@ func TestWPTWebIDLBinding(t *testing.T) {
 	runArea(t, "wpt-webidl-binding", "webidl/ecmascript-binding", "baseline-webidl-binding.txt")
 }
 
+func TestWPTUIEvents(t *testing.T) {
+	runArea(t, "wpt-uievents", "uievents", "baseline-uievents.txt")
+}
+
 func itoa(i int) string {
 	if i == 0 {
 		return "0"

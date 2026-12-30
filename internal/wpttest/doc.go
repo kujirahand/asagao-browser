@@ -58,7 +58,7 @@
 // calls test_driver.delete_all_cookies() around every case)
 // or the wptserve cookie handlers — and the one measured
 // failure shows document.cookie coming back undefined on a
-// saved about:blank frame document), and webidl
+// saved about:blank frame document), webidl
 // (Issue #939, likewise measured and baselined only: the
 // upstream area keeps almost all of its suites in the one
 // subdirectory webidl/ecmascript-binding/, so the area is
@@ -68,7 +68,16 @@
 // objects an iframe document creates report the top-level
 // realm, brand checks do not throw on incompatible
 // receivers, and several interface-object descriptor and
-// sequence-conversion details differ). Everything
+// sequence-conversion details differ), and uievents
+// (Issue #938, likewise measured and baselined only: only
+// the area's three top-level suites are vendored — the rest
+// of the upstream area lives in topic subdirectories, which
+// the vendoring policy does not take, and the interaction
+// groups among them additionally need testdriver trusted
+// input — and the measured failures show the constructor
+// modifier* dictionary members not feeding getModifierState
+// and UIEvent.prototype.pseudoTarget not implemented).
+// Everything
 // lives behind the "wpt" build
 // tag and runs only through `just test-wpt` (which adds the
 // asagao_js tag), so `go test ./...` and `just check` never pay
@@ -103,8 +112,9 @@
 // two empty: every vendored file of those areas is skipped)
 // and baseline-quirks.txt, baseline-compat.txt and
 // baseline-cors.txt (also empty: both vendored files are
-// skipped as WPT-server suites) and baseline-cookies.txt
-// and baseline-webidl.txt / baseline-webidl-binding.txt, one
+// skipped as WPT-server suites) and baseline-cookies.txt,
+// baseline-webidl.txt / baseline-webidl-binding.txt and
+// baseline-uievents.txt, one
 // `wpt:<file>#<subtest-index> <class>` per line. A run passes only
 // when the actual failure set equals the area's baseline.
 // Regenerate with UPDATE_BASELINE=1.

@@ -1,7 +1,7 @@
-# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL)
+# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL / UI Events)
 
 Vendored subset of [web-platform-tests/wpt](https://github.com/web-platform-tests/wpt)
-for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939). The tests run only via
+for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939, #938). The tests run only via
 `just test-wpt`; the normal test suite does not read this directory.
 
 ## Contents and provenance
@@ -56,6 +56,7 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944
 | `webidl/ecmascript-binding/*.html` (top level only) | `webidl/ecmascript-binding/` | 21 |
 | `webidl/ecmascript-binding/support/*` (frame document and shared scripts for the binding suites) | `webidl/ecmascript-binding/support/` | 3 |
 | `common/sab.js` (shared helper for the webidl [AllowShared] / [AllowResizable] suites) | `common/` | 1 |
+| `uievents/*.html` (top level only; the area's only three top-level suites — the rest of the area lives in topic subdirectories, see below) | `uievents/` | 3 |
 
 
 - Snapshot commit: `75c374df604fcf5c0057cee2f519ed69247472df` (2026-12-21)
@@ -272,6 +273,47 @@ Not vendored, with reasons:
   `.any.js` expansion is ever taken up.
 - `webidl/META.yml` and `webidl/README.md`: repository
   metadata / documentation, not test content.
+- Almost all of `uievents/`: like cookies, the area's
+  suites live almost entirely in topic subdirectories —
+  `click/`, `constructors/`, `focusevents/`, `interface/`,
+  `keyboard/`, `legacy/`, `legacy-domevents-tests/`,
+  `mouse/`, `order-of-events/` and `textInput/` hold 118
+  of the area's 121 `.html` / `.htm` suites between them —
+  and subdirectories other than `resources/` / `support/`
+  are not vendored, as for every other area (see the
+  policies above). Only the three top-level suites are
+  vendored. The subdirectory suites would not become
+  measurable by vendoring alone either: the interaction
+  groups (`click/`, most of `keyboard/`, `mouse/` and
+  `order-of-events/`, the `interface/` keyboard suites)
+  drive their cases through testdriver actions
+  (`test_driver.send_keys` / pointer actions), and this
+  harness has no testdriver at all — the Issue's own
+  classification calls the area "A with strong D shades"
+  for this reason. Several more are manual tests
+  (`key-101en-us-manual.html`, `key-102fr-fr-manual.html`,
+  `click-event-manual.htm`, `dblclick-event-manual.htm`,
+  `smiley-manual.html`, the focus-events
+  `legacy-manual.html`), the `interface/` click suites are
+  `.htm` files (the harness runs `.html` only), the
+  `mouse/crashtests/` subdirectory is crash tests, and
+  `legacy-domevents-tests/` is a frozen historical corpus
+  (its `approved/` and `submissions/Microsoft/` suites,
+  support XML / image / CSS files included) rather than
+  the current UI Events surface. The pure-testharness
+  subdirectory groups that need neither testdriver nor a
+  human — `constructors/`, `focusevents/`, parts of
+  `mouse/` and `textInput/`, `legacy/` — are the natural
+  revisit candidates if subdirectory vendoring is ever
+  adopted for this area. `uievents/resources/eventrecorder.js`
+  is not vendored either: it is the shared event-recording
+  helper of the non-vendored subdirectory suites, and no
+  vendored suite loads it. The area's one generated source,
+  `idlharness.window.js`, is not vendored, as for every
+  other area (see the first bullet).
+- `uievents/META.yml`, `uievents/README.md` and the
+  per-subdirectory `README.md` / `WEB_FEATURES.yml` files:
+  repository metadata / documentation, not test content.
 - `sanitizer-api/META.yml` and `WEB_FEATURES.yml`: repository
   metadata, not test content.
 - `*.html.headers` files (five under `sanitizer-api/`, two under
@@ -375,7 +417,8 @@ Each area has its own baseline file in `internal/wpttest`
 `baseline-storage.txt` / `baseline-quirks.txt` /
 `baseline-compat.txt` / `baseline-cors.txt` /
 `baseline-cookies.txt` /
-`baseline-webidl.txt` / `baseline-webidl-binding.txt`) and its own summary line, so the areas' pass
+`baseline-webidl.txt` / `baseline-webidl-binding.txt` /
+`baseline-uievents.txt`) and its own summary line, so the areas' pass
 rates stay visible separately. Files the harness does not run at all
 are listed in `skippedFiles` in `wpt_test.go` with a reason (testdriver
 trusted input, secure-context `.https.html`, WPT server `{{...}}`
@@ -1083,6 +1126,55 @@ with two baselines: `webidl/` itself (its only suite is
   `CSSStyleDeclaration`, `Window`, `Location`,
   `Animation`) are binding-layer features, each a
   separate issue if taken up.
+## Measured results (2026-12-30, Issue #938)
+
+The `uievents` area was vendored, measured and baselined
+only; no product code was changed for it.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| uievents | 11 | 0 | 8 | 3 | 72.7% |
+
+The 72.7% covers only the area's three top-level suites —
+the rest of the upstream area lives in topic
+subdirectories, which are not vendored (see the
+not-vendored notes above), so the figure says nothing
+about the subdirectory surface (the click / keyboard /
+mouse interaction suites, the constructor suites in
+`constructors/`, the legacy corpus, …):
+
+- Passing today: all of `historical.html` (the legacy
+  `initWheelEvent` / `initWebKitWheelEvent` are indeed
+  absent from `WheelEvent.prototype`) and 6 of the 7
+  subtests of `getModifierState.html` — the `ctrlKey` /
+  `altKey` dictionary members map onto
+  `getModifierState("Control")` / `("Alt")` correctly,
+  and unknown modifiers read as false.
+- The one `getModifierState.html` failure is its first
+  subtest: events constructed with the dictionary member
+  `modifierCapsLock: true` still read
+  `getModifierState("CapsLock")` as false, for both
+  `KeyboardEvent` and `MouseEvent`. The `modifier*`
+  dictionary members are apparently not wired into the
+  modifier state at all (the false-valued variant passes
+  only because false is also the default). Wiring them
+  up is a small product-side follow-up candidate,
+  recorded here rather than fixed as part of a
+  measurement.
+- Both subtests of `ui_event_pseudo_target.html` fail:
+  `UIEvent.prototype.pseudoTarget` is not implemented
+  (the descriptor does not exist, so `MouseEvent` cannot
+  inherit it either). Implementing `pseudoTarget` is a
+  product feature, likewise a follow-up candidate.
+- Follow-up candidates, deliberately not done here:
+  subdirectory vendoring for the pure-testharness groups
+  (`constructors/`, `focusevents/`, parts of `mouse/`
+  and `textInput/`, `legacy/`), which needs no
+  testdriver; and a testdriver trusted-input shim, which
+  the interaction groups (`click/`, `keyboard/`,
+  `order-of-events/`, most of `mouse/`) need before they
+  can be measured at all — the same testdriver gap the
+  cookies area records (Issue #940).
 
 ## Updating
 
