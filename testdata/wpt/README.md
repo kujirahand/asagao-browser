@@ -1,7 +1,7 @@
-# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL / UI Events / Resize Observer / Intersection Observer / HTML Syntax / HTML Web App APIs)
+# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL / UI Events / Resize Observer / Intersection Observer / HTML Syntax / HTML Web App APIs / HTML DOM)
 
 Vendored subset of [web-platform-tests/wpt](https://github.com/web-platform-tests/wpt)
-for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939, #938, #937, #936, #935, #934). The tests run only via
+for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939, #938, #937, #936, #935, #934, #933). The tests run only via
 `just test-wpt`; the normal test suite does not read this directory.
 
 ## Contents and provenance
@@ -76,6 +76,30 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944
 | `html/syntax/xmldecl/*.html` (top level only) | `html/syntax/xmldecl/` | 3 |
 | `html/syntax/xmldecl/support/*` (frame documents in assorted encodings and the shared test_support.js; the wptserve handler `trickle.py` is not vendored) | `html/syntax/xmldecl/support/` | 94 |
 | `html/syntax/speculative-charset/*.html` (top level only; its only suite is skipped as a wptserve-handler suite) | `html/syntax/speculative-charset/` | 1 |
+| `html/dom/*.html` (top level only) | `html/dom/` | 23 |
+| `html/dom/*.js` (top level only: reflection.js, the new/original harnesses and the elements-*.js data tables the reflection suites load) | `html/dom/` | 14 |
+| `html/dom/resources/self-origin-subframe.html` (frame document for the self-origin suite) | `html/dom/resources/` | 1 |
+| `html/dom/directionality/*.html` (top level only; a reftest and its reference page, both skipped) | `html/dom/directionality/` | 2 |
+| `html/dom/documents/dom-tree-accessors/*.html` (top level only) | `html/dom/documents/dom-tree-accessors/` | 42 |
+| `html/dom/documents/dom-tree-accessors/cross-domain.js` (shared helper) | `html/dom/documents/dom-tree-accessors/` | 1 |
+| `html/dom/documents/dom-tree-accessors/document.getElementsByName/*.html` (top level only) | `html/dom/documents/dom-tree-accessors/document.getElementsByName/` | 9 |
+| `html/dom/documents/resource-metadata-management/*.html` (top level only) | `html/dom/documents/resource-metadata-management/` | 13 |
+| `html/dom/documents/resource-metadata-management/support/*` (shared helper for the lastModified suites) | `html/dom/documents/resource-metadata-management/support/` | 1 |
+| `html/dom/elements/*.html` (top level only; the directory's only direct suite) | `html/dom/elements/` | 1 |
+| `html/dom/elements/elements-in-the-dom/*.html` (top level only) | `html/dom/elements/elements-in-the-dom/` | 2 |
+| `html/dom/elements/global-attributes/*.html` (top level only) | `html/dom/elements/global-attributes/` | 238 |
+| `html/dom/elements/global-attributes/dir-shadow-utils.js` (shared helper), `html/dom/elements/global-attributes/cdata-iframe.xhtml` (frame document for the cdata-dir_auto suite) | `html/dom/elements/global-attributes/` | 2 |
+| `html/dom/elements/images/*.html` (top level only; its only suite is skipped as a wptserve-handler suite) | `html/dom/elements/images/` | 1 |
+| `html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/*.html` (top level only; all 27 are reftests, skipped) | `html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/` | 27 |
+| `html/dom/elements/the-innertext-and-outertext-properties/*.html` (top level only) | `html/dom/elements/the-innertext-and-outertext-properties/` | 11 |
+| `html/dom/elements/the-innertext-and-outertext-properties/getter-tests.js`, `html/dom/elements/the-innertext-and-outertext-properties/innertext-setter-tests.js` (shared test scripts) | `html/dom/elements/the-innertext-and-outertext-properties/` | 2 |
+| `html/dom/partial-updates/tentative/*.html` (top level only; all three are skipped as wptserve-handler suites) | `html/dom/partial-updates/tentative/` | 3 |
+| `html/dom/partial-updates/tentative/fragment/*.html` (top level only; all fifteen are skipped as wptserve suites) | `html/dom/partial-updates/tentative/fragment/` | 15 |
+| `html/dom/partial-updates/tentative/resources/*` (frame template and included text; the chunked-html.py / delay.py handlers are not vendored) | `html/dom/partial-updates/tentative/resources/` | 2 |
+| `html/dom/render-blocking/*.html` (top level only) | `html/dom/render-blocking/` | 79 |
+| `html/dom/render-blocking/resources/*` (frame document for the expect-* suites) | `html/dom/render-blocking/resources/` | 1 |
+| `html/dom/render-blocking/support/*` (shared scripts, dummy modules and the target stylesheet) | `html/dom/render-blocking/support/` | 6 |
+| `html/semantics/resources/resource-test-helpers.js` (shared helper for the render-blocking frame document) | `html/semantics/resources/` | 1 |
 
 | `html/webappapis/animation-frames/*.html` (top level only) | `html/webappapis/animation-frames/` | 13 |
 | `html/webappapis/dynamic-markup-insertion/closing-the-input-stream/*.html` (top level only; the area's only HTML suite) | `html/webappapis/dynamic-markup-insertion/closing-the-input-stream/` | 1 |
@@ -509,6 +533,39 @@ Not vendored, with reasons:
     the policies above.
   - `html/syntax/parsing/resources/README.md`: documentation
     for the html5lib data files.
+- Most of `html/dom/` (Issue #933): the area's suites
+  live in topic subdirectories, so fourteen directories
+  are vendored as areas of their own (see the Contents
+  table). Not vendored:
+  - The `.any.js` / `.window.js` sources
+    (`idlharness.any.js`, `self-origin.any.js`,
+    `dataset-binding.window.js`,
+    `dir-assorted.window.js`, `lang-attribute.window.js`
+    and friends): generated-wrapper sources, per the
+    first bullet above.
+  - The `.xhtml` test documents (eleven in
+    `documents/`, the six `document.getElementsByName-*-xhtml.xhtml`
+    variants, `document-compatmode-*.xhtml`,
+    `template-for.xhtml`): non-HTML documents, per the
+    policy above. The one exception is
+    `elements/global-attributes/cdata-iframe.xhtml`,
+    vendored as the frame document of
+    `cdata-dir_auto.html` (the same treatment as the
+    `.xml` frame document in `dom/nodes/`).
+  - `elements/requirements-relating-to-bidirectional-algorithm-formatting-characters/reference/`
+    (the thirteen reftest reference pages): they belong
+    to reftests this harness cannot judge.
+  - The wptserve Python handlers (`elements/images/image.py`,
+    `partial-updates/tentative/resources/chunked-html.py`
+    and `delay.py`), the `.headers` companions
+    (`document-lastModified.html.headers`, the five
+    `the-lang-attribute-*.html.headers`,
+    `src-nonce.sub.html.headers`,
+    `template-for-nonce-iframe.html.headers`),
+    `elements/global-attributes/.htaccess` and the
+    `WEB_FEATURES.yml` / `META.yml` metadata: server
+    programs, response headers this harness cannot
+    serve, and documentation, as with the earlier areas.
 
 
 - The parts of `html/webappapis/` that are not vendored
@@ -1724,6 +1781,150 @@ consecutive runs.
   support (a product feature, not a harness fix); and
   task-ordering conformance in processing-model-2.
 
+## Measured results (2026-12-31, Issue #933)
+
+The fourteen `html/dom/` directories were vendored,
+measured and baselined only; no product code was changed
+for them. Upstream `html/dom/` keeps its suites in topic
+subdirectories, so — following the webidl / html-syntax
+precedent — each directory is an area of its own.
+Combined: total 35,613, pass 6,440, known-fail 29,173,
+skipped 156 files, **18.1%**.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| html/dom | 33,572 | 8 | 5,661 | 27,911 | 16.9% |
+| html/dom/directionality | 0 | 2 | 0 | 0 | 0.0% |
+| html/dom/documents/dom-tree-accessors | 237 | 0 | 67 | 170 | 28.3% |
+| html/dom/documents/dom-tree-accessors/document.getElementsByName | 27 | 0 | 23 | 4 | 85.2% |
+| html/dom/documents/resource-metadata-management | 30 | 0 | 16 | 14 | 53.3% |
+| html/dom/elements | 141 | 0 | 132 | 9 | 93.6% |
+| html/dom/elements/elements-in-the-dom | 9 | 0 | 9 | 0 | 100.0% |
+| html/dom/elements/global-attributes | 252 | 100 | 103 | 149 | 40.9% |
+| html/dom/elements/images | 0 | 1 | 0 | 0 | 0.0% |
+| html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters | 0 | 27 | 0 | 0 | 0.0% |
+| html/dom/elements/the-innertext-and-outertext-properties | 1,230 | 0 | 390 | 840 | 31.7% |
+| html/dom/partial-updates/tentative | 0 | 3 | 0 | 0 | 0.0% |
+| html/dom/partial-updates/tentative/fragment | 0 | 15 | 0 | 0 | 0.0% |
+| html/dom/render-blocking | 115 | 0 | 39 | 76 | 33.9% |
+
+- **html/dom (16.9%)** is dominated by the reflection
+  suites (`reflection-*.html` plus the ARIA reflection
+  suites, ~33,000 of the area's subtests). Their
+  failures cluster as:
+  - **The HTMLElement global reflected attributes are
+    not implemented** (~18,300 of the 27,911 failures:
+    `dir` 4,352; `title` / `lang` / `inert` /
+    `autofocus` / `accessKey` 2,432 each; `tabIndex`
+    1,792). The element wrappers define no `title`,
+    `lang`, `dir`, `accessKey`, `tabIndex`, `inert` or
+    `autofocus` IDL attribute at all (`el.title` is
+    `undefined`), so every element × attribute × value
+    case in the data tables fails the same way. This is
+    the area's largest single follow-up candidate.
+  - **Per-interface reflection value mismatches** for
+    the attributes that do exist (`align` 760, `width`
+    345, `vAlign` 304, `bgColor` 228, `type` 203,
+    `compact` 190, …): wrong defaults or conversion
+    rules on individual interfaces.
+  - **ARIA reflection** (1,749 failures): the
+    enumerated ARIA attribute suites fail with the same
+    missing-reflection pattern, and
+    `aria-element-reflection.html` (22) shows reflected
+    element references (`aria-labelledby` IDL) are not
+    implemented.
+  - Four files are skipped, not baselined:
+    `reflection-embedded.html`, `reflection-forms.html`
+    and `reflection-text.html`
+    (`session-resource-limit-race`) and
+    `reflection-original.html`
+    (`session-resource-limit-always`). Each runs its
+    whole suite as one synchronous `reflection.js` job;
+    the four largest sit at the session's per-job time
+    / memory limits, and across two runs the time limit
+    truncated them at different points, so the
+    collected failure set is the limit's artifact (the
+    same treatment as `name-validation.html` in
+    dom/nodes, Issue #888). The seven smaller
+    reflection suites complete well inside the limits
+    and are measured normally. Also skipped:
+    `idlharness.https.html` and
+    `usvstring-reflection.https.html`
+    (secure context), `self-origin.sub.html`
+    (server substitution) and
+    `aria-element-reflection-labelledby.html`
+    (testdriver computed label).
+- **documents/dom-tree-accessors (28.3%)**:
+  `Document.body` fails all 25 subtests (the getter
+  does not follow the spec's first body-or-frameset
+  child rules — it returns a `<body>` for childless
+  and frameset-first documents alike),
+  `document.title-05.html` fails 20, the `nameditem-*`
+  suites fail ~68 between them (named properties on
+  `window` / `document` — supported names, tree order
+  and shadowing rules), and `document.images.html`
+  fails 9 (collection contents).
+- **documents/dom-tree-accessors/document.getElementsByName
+  (85.2%)**: four details — liveness of the returned
+  collection, foreign-namespace matching, and the
+  `null` / `undefined` argument conversion.
+- **documents/resource-metadata-management (53.3%)**:
+  the tentative `document-promises*` suites (8),
+  `document.lastModified` (3: the served date comes
+  from a `.headers` companion this harness cannot
+  serve, and the format does not match the required
+  pattern), and `document.cookie` on a cookie-averse
+  document (1: returns `undefined` instead of `""` —
+  the same shape as the cookies area's one failure,
+  Issue #940).
+- **elements (93.6%)**: only
+  `name-content-attribute-and-property.html` fails
+  (9: the `name` content attribute / property on
+  non-form elements).
+- **elements/elements-in-the-dom (100.0%)**: all nine
+  subtests pass.
+- **elements/global-attributes (40.9%)**: 99 of the
+  238 vendored files are reftests and one needs
+  testdriver key input, so 139 files run. The
+  failures are the directionality model
+  (`dir-slots-directionality.html` 17,
+  `document-dir.html` 3, the `translate-*` suites 8),
+  `dataset` details (8: the DOMStringMap prototype
+  check and the invalid-name throw), and
+  `cdata-dir_auto.html` (the `:dir()` selector is
+  unsupported).
+- **elements/the-innertext-and-outertext-properties
+  (31.7%)**: `innerText` does not follow the
+  rendered-text rules — the white-spaces variant
+  suite fails 654, `getter.html` 89 (`text-transform`
+  is not applied, `display: none` content is
+  included), and the two setter suites 79 between
+  them.
+- **render-blocking (33.9%)**: the `blocking` IDL
+  attribute and the render-blocking token model are
+  missing (`blocking-idl-attr.html` 6,
+  `link-rel-expect-supported.html` 5); the remaining
+  failures spread one or two per file across the
+  parser-inserted / script-inserted blocking timing
+  suites.
+- **Five areas measure nothing yet** (every vendored
+  file is skipped, so the figures record the gap, not
+  a verdict): directionality (a reftest and its
+  reference page), the bidi-requirements directory
+  (all 27 files are reftests),
+  elements/images (its only suite fetches from the
+  `image.py` wptserve handler), and the two
+  partial-updates areas (their suites stream subject
+  documents from the `chunked-html.py` wptserve
+  handler; the fragment area's five `.sub.html`
+  suites additionally need server substitution).
+
+Follow-up candidates, deliberately not fixed here:
+the HTMLElement global reflected attributes (the
+~18,000-subtest cluster above), the `Document.body`
+child rules, the `innerText` rendered-text rules,
+named properties, and the render-blocking `blocking`
+attribute.
 
 ## Updating
 

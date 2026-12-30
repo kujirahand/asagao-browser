@@ -130,8 +130,28 @@
 // window.onerror argument details, and the unimplemented
 // Worker surface; two sub-areas, atob and the
 // agent-formalism integration, exist upstream only as
-// .any.js sources and are not vendored).
-
+// .any.js sources and are not vendored), and
+// html/dom
+// (Issue #933, likewise measured and baselined only:
+// upstream html/dom keeps its suites in topic
+// subdirectories, so fourteen directories are measured
+// as areas of their own, following the webidl /
+// html-syntax precedent. The top-level area is
+// dominated by the reflection suites: most of their
+// ~28,000 failures are one cluster — the HTMLElement
+// global reflected attributes (title / lang / dir /
+// inert / autofocus / accessKey / tabIndex) are not
+// implemented on the element wrappers — plus
+// per-interface reflection value mismatches, and the
+// four largest reflection files are skipped because
+// their single synchronous reflection.js job sits at
+// the session's per-job limits, so the collected
+// prefix is load-dependent. Five of the fourteen
+// areas measure nothing at all: directionality and
+// the bidi-requirements directory are all reftests,
+// elements/images is a single wptserve-handler suite,
+// and the two partial-updates areas stream their
+// subject documents from wptserve Python handlers).
 // Everything lives behind the "wpt" build
 // tag and runs only through `just test-wpt` (which adds the
 // asagao_js tag), so `go test ./...` and `just check` never pay
@@ -170,10 +190,10 @@
 // baseline-webidl.txt / baseline-webidl-binding.txt,
 // baseline-uievents.txt, baseline-resize-observer.txt,
 // baseline-intersection-observer.txt, the eight
-// baseline-html-syntax-*.txt files and the
+// baseline-html-syntax-*.txt files, the
 // twenty-three baseline-html-webappapis-*.txt
-// files, one
-
+// files and the fourteen
+// baseline-html-dom*.txt files, one
 // `wpt:<file>#<subtest-index> <class>` per line. A run passes only
 // when the actual failure set equals the area's baseline.
 // Regenerate with UPDATE_BASELINE=1.

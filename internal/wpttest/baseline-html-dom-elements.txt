@@ -1,0 +1,9 @@
+wpt:name-content-attribute-and-property.html#0 fail
+wpt:name-content-attribute-and-property.html#10 fail
+wpt:name-content-attribute-and-property.html#11 fail
+wpt:name-content-attribute-and-property.html#12 fail
+wpt:name-content-attribute-and-property.html#13 fail
+wpt:name-content-attribute-and-property.html#2 fail
+wpt:name-content-attribute-and-property.html#3 fail
+wpt:name-content-attribute-and-property.html#7 fail
+wpt:name-content-attribute-and-property.html#9 fail

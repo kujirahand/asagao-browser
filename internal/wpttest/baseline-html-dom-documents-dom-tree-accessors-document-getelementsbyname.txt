@@ -1,0 +1,4 @@
+wpt:document.getElementsByName-liveness.html#0 fail
+wpt:document.getElementsByName-namespace.html#0 fail
+wpt:document.getElementsByName-null-undef.html#0 fail
+wpt:document.getElementsByName-null-undef.html#1 fail
