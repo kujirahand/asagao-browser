@@ -34,15 +34,80 @@ func readBaseline(baselineFile string) ([]string, error) {
 	return out, nil
 }
 
+// baselineFileOf returns the file name of a "wpt:<file>#<index> <class>"
+// baseline line. The file is cut at the last '#' (the index after it
+// is digits or "-"), so a '#' inside the file name still parses. A
+// line without the "wpt:" prefix yields "", which never names an
+// excluded file.
+func baselineFileOf(line string) string {
+	key, _, _ := strings.Cut(line, " ")
+	rest, ok := strings.CutPrefix(key, "wpt:")
+	if !ok {
+		return ""
+	}
+	if i := strings.LastIndex(rest, "#"); i >= 0 {
+		return rest[:i]
+	}
+	return rest
+}
+
+// compareBaseline returns the actual lines missing from old (newFails)
+// and the old lines missing from actual (fixed, sorted). A file in
+// excluded is skipped for the whole comparison: it produced no
+// results this run, so its old entries are unverified, not fixed, and
+// its actual lines are not new failures (Issue #951).
+func compareBaseline(old, actual []string, excluded map[string]bool) (newFails, fixed []string) {
+	want := map[string]bool{}
+	for _, l := range old {
+		want[l] = true
+	}
+	got := map[string]bool{}
+	for _, l := range actual {
+		got[l] = true
+		if !want[l] && !excluded[baselineFileOf(l)] {
+			newFails = append(newFails, l)
+		}
+	}
+	for l := range want {
+		if !got[l] && !excluded[baselineFileOf(l)] {
+			fixed = append(fixed, l)
+		}
+	}
+	sort.Strings(fixed)
+	return newFails, fixed
+}
+
+// mergeBaseline returns the lines UPDATE_BASELINE=1 writes: actual
+// plus the old lines of the files in excluded, sorted, so a
+// regeneration under load does not drop those files' entries (Issue
+// #951). An old line already in actual is not added twice.
+func mergeBaseline(old, actual []string, excluded map[string]bool) []string {
+	out := append([]string(nil), actual...)
+	inActual := map[string]bool{}
+	for _, l := range actual {
+		inActual[l] = true
+	}
+	for _, l := range old {
+		if excluded[baselineFileOf(l)] && !inActual[l] {
+			out = append(out, l)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // finish logs the summary for one area (kind is the area label,
 // e.g. "wpt-traversal") and checks the actual failures
 // (key "wpt:<file>#<index>" -> class) against the area's baseline
-// file. resLimited counts the files excluded from the comparison
+// file. limited holds the files excluded from the comparison
 // because a job limit fired while they ran (Issue #888); like
-// skipped files they are outside the run the pass-rate describes.
-// With UPDATE_BASELINE=1 it instead rewrites that file.
-func finish(t *testing.T, kind, baselineFile string, total, skipped, resLimited int, fails map[string]string) {
+// skipped files they are outside the run the pass-rate describes,
+// and their baseline entries are neither reported as fixed nor
+// dropped by UPDATE_BASELINE=1, which keeps them as they were
+// (Issue #951). With UPDATE_BASELINE=1 it instead rewrites that file.
+func finish(t *testing.T, kind, baselineFile string, total, skipped int, limited map[string]bool, fails map[string]string) {
 	t.Helper()
+	resLimited := len(limited)
 	actual := make([]string, 0, len(fails))
 	for k, c := range fails {
 		actual = append(actual, k+" "+c)
@@ -63,32 +128,15 @@ func finish(t *testing.T, kind, baselineFile string, total, skipped, resLimited 
 		t.Fatal(err)
 	}
 	if os.Getenv("UPDATE_BASELINE") == "1" {
-		sort.Strings(actual)
-		if err := os.WriteFile(baselineFile, []byte(strings.Join(actual, "\n")+"\n"), 0o644); err != nil {
+		merged := mergeBaseline(old, actual, limited)
+		if err := os.WriteFile(baselineFile, []byte(strings.Join(merged, "\n")+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("baseline updated: %d entries", len(actual))
+		t.Logf("baseline updated: %d entries", len(merged))
 		return
 	}
 
-	want := map[string]bool{}
-	for _, l := range old {
-		want[l] = true
-	}
-	got := map[string]bool{}
-	var newFails, fixed []string
-	for _, l := range actual {
-		got[l] = true
-		if !want[l] {
-			newFails = append(newFails, l)
-		}
-	}
-	for l := range want {
-		if !got[l] {
-			fixed = append(fixed, l)
-		}
-	}
-	sort.Strings(fixed)
+	newFails, fixed := compareBaseline(old, actual, limited)
 	if len(newFails) > 0 {
 		t.Errorf("%s: %d failure(s) not in baseline:\n%s", kind, len(newFails), strings.Join(newFails, "\n"))
 	}

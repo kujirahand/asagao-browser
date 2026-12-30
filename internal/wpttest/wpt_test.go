@@ -771,7 +771,8 @@ func runArea(t *testing.T, kind, areaDir, baseline string) {
 	}
 
 	fails := map[string]string{}
-	total, skipped, resLimited := 0, 0, 0
+	total, skipped := 0, 0
+	limited := map[string]bool{}
 	for _, name := range files {
 		if reason, ok := skippedFiles[areaDir][name]; ok {
 			skipped++
@@ -795,7 +796,9 @@ func runArea(t *testing.T, kind, areaDir, baseline string) {
 			// baseline comparison and recorded as resource-limit
 			// instead of failing (or passing); a file that fires
 			// only under load is compared again on a quiet rerun.
-			resLimited++
+			// The name is recorded so finish also leaves the file's
+			// baseline entries alone (Issue #951).
+			limited[name] = true
 			t.Logf("resource-limit %s: %s; excluded from baseline comparison", name, describeLimitEvents(rep.LimitEvents))
 			continue
 		}
@@ -827,7 +830,7 @@ func runArea(t *testing.T, kind, areaDir, baseline string) {
 			}
 		}
 	}
-	finish(t, kind, baseline, total, skipped, resLimited, fails)
+	finish(t, kind, baseline, total, skipped, limited, fails)
 }
 
 func TestWPTTraversal(t *testing.T) {
