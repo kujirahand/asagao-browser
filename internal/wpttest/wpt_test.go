@@ -394,6 +394,22 @@ var skippedFiles = map[string]map[string]string{
 		"image-tainting-in-cross-origin-iframe.sub.html": "wpt-server-substitution",
 		"script-304.html": "wpt-server-handler",
 	},
+	"resize-observer": {
+		// Reftests and their reference pages: the tests are
+		// visual comparisons (link rel=match) that this
+		// testharness harness cannot judge, and WPT treats the
+		// "-ref" pages as references, not tests (same treatment
+		// as the reftests of the other areas, Issue #937).
+		"devicepixel.html":            "wpt-reftest",
+		"devicepixel2.html":           "wpt-reftest",
+		"iframe-same-origin.html":     "wpt-reftest",
+		"devicepixel-ref.html":        "wpt-reftest-reference",
+		"devicepixel2-ref.html":       "wpt-reftest-reference",
+		"iframe-same-origin-ref.html": "wpt-reftest-reference",
+		// Needs the WPT server's {{...}} template substitution
+		// and a second (alt) origin for the cross-origin frame.
+		"observer-in-cross-origin-frame.sub.html": "wpt-server-substitution",
+	},
 	"webidl/ecmascript-binding": {
 		// WPT serves this suite only over HTTPS (secure context);
 		// it also loads /common/sab.js (SharedArrayBuffer helpers),
@@ -1129,6 +1145,10 @@ func TestWPTWebIDLBinding(t *testing.T) {
 
 func TestWPTUIEvents(t *testing.T) {
 	runArea(t, "wpt-uievents", "uievents", "baseline-uievents.txt")
+}
+
+func TestWPTResizeObserver(t *testing.T) {
+	runArea(t, "wpt-resize-observer", "resize-observer", "baseline-resize-observer.txt")
 }
 
 func itoa(i int) string {
