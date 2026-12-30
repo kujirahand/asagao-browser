@@ -1,7 +1,7 @@
-# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies)
+# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL)
 
 Vendored subset of [web-platform-tests/wpt](https://github.com/web-platform-tests/wpt)
-for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940). The tests run only via
+for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939). The tests run only via
 `just test-wpt`; the normal test suite does not read this directory.
 
 ## Contents and provenance
@@ -52,6 +52,10 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944
 | `compat/*.html` (top level only) | `compat/` | 74 |
 | `cors/*.html` (top level only; the area's only two `.html` suites, both `.sub` / server-driven) | `cors/` | 2 |
 | `cookies/*.html` (top level only; the area's only three top-level suites — the rest of the area lives in topic subdirectories, see below) | `cookies/` | 3 |
+| `webidl/*.html` (top level only; the area's only top-level suite) | `webidl/` | 1 |
+| `webidl/ecmascript-binding/*.html` (top level only) | `webidl/ecmascript-binding/` | 21 |
+| `webidl/ecmascript-binding/support/*` (frame document and shared scripts for the binding suites) | `webidl/ecmascript-binding/support/` | 3 |
+| `common/sab.js` (shared helper for the webidl [AllowShared] / [AllowResizable] suites) | `common/` | 1 |
 
 
 - Snapshot commit: `75c374df604fcf5c0057cee2f519ed69247472df` (2026-12-21)
@@ -239,6 +243,35 @@ Not vendored, with reasons:
   `domain/*.sub.headers` / `secure/*.headers` server
   configuration): repository metadata / server machinery,
   not test content.
+- The generated sources of `webidl/`: the top-level
+  `idlharness.any.js` and the eleven sources of
+  `webidl/ecmascript-binding/` (six `.any.js`:
+  `builtin-function-properties`, `class-string-interface`,
+  `class-string-iterator-prototype-object`,
+  `global-immutable-prototype`,
+  `global-object-implicit-this-value` and
+  `no-regexp-special-casing`; five `.window.js`:
+  `class-string-named-properties-object`,
+  `legacy-factor-function-subclass`,
+  `legacy-factory-function-builtin-properties`,
+  `observable-array-no-leak-of-internals` and
+  `observable-array-ownkeys`) are not vendored —
+  generated HTML wrappers are out of scope, as for every
+  other area (see the first bullet).
+- The two deeper subdirectories of
+  `webidl/ecmascript-binding/` are not vendored either
+  (subdirectories other than `support/`, as for every
+  other area): `es-exceptions/` (the DOMException suites —
+  one `.html`, one `.https.html`, one support script and
+  six `.any.js` sources) and `legacy-platform-object/`
+  (the four legacy platform object [[Get]] / [[Set]] /
+  [[DefineOwnProperty]] / [[OwnPropertyKeys]] suites and
+  their `helper.js`). Together with the generated sources
+  above, 28 of the area's 53 upstream files stay
+  unmeasured; revisit if subdirectory vendoring or
+  `.any.js` expansion is ever taken up.
+- `webidl/META.yml` and `webidl/README.md`: repository
+  metadata / documentation, not test content.
 - `sanitizer-api/META.yml` and `WEB_FEATURES.yml`: repository
   metadata, not test content.
 - `*.html.headers` files (five under `sanitizer-api/`, two under
@@ -341,7 +374,8 @@ Each area has its own baseline file in `internal/wpttest`
 `baseline-web-locks.txt` /
 `baseline-storage.txt` / `baseline-quirks.txt` /
 `baseline-compat.txt` / `baseline-cors.txt` /
-`baseline-cookies.txt`) and its own summary line, so the areas' pass
+`baseline-cookies.txt` /
+`baseline-webidl.txt` / `baseline-webidl-binding.txt`) and its own summary line, so the areas' pass
 rates stay visible separately. Files the harness does not run at all
 are listed in `skippedFiles` in `wpt_test.go` with a reason (testdriver
 trusted input, secure-context `.https.html`, WPT server `{{...}}`
@@ -950,6 +984,105 @@ exercised here):
   this Issue; it would also unblock parts of other areas
   that are skipped as `wpt-server-substitution` /
   `wpt-server-handler` today (dom/nodes, domparsing).
+
+## Measured results (2026-12-30, Issue #939)
+
+The `webidl` area was vendored, measured and baselined
+only; no product code was changed for it. The upstream
+area keeps almost all of its suites in the one
+subdirectory `webidl/ecmascript-binding/`, so — unlike
+the other areas, whose suites sit at their directory's
+top level — this area is measured as two directories
+with two baselines: `webidl/` itself (its only suite is
+`current-realm.html`) and `webidl/ecmascript-binding/`
+(top level only, plus its `support/` files).
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| webidl | 33 | 0 | 1 | 32 | 3.0% |
+| webidl/ecmascript-binding | 116 | 1 | 23 | 93 | 19.8% |
+| webidl (combined) | 149 | 1 | 24 | 125 | 16.1% |
+
+- The headline result is the **single-realm binding
+  model**. All 32 failures of `current-realm.html` are
+  the same assertion: objects an iframe document creates
+  (through `createElement`, `createRange`, the
+  `DOMImplementation` factories, `fetch`'s `Request` /
+  `Response`, canvas, `FontFace.load()`, …) report the
+  top-level realm, because frame documents share the
+  parent session's prototypes; only one subtest passes.
+  The same root cause drives `constructors.html` (11 of
+  its failures: a child window's constructor still
+  constructs in the parent realm, and NewTarget handling
+  across realms differs) and the cross-realm group of
+  the binding area (12 failures across
+  `invalid-this-value-cross-realm`,
+  `global-object-implicit-this-value-cross-realm` and
+  `default-toJSON-cross-realm`): brand checks do not
+  throw on an incompatible or cross-realm receiver, so
+  getters, setters and operations run where the spec
+  requires a TypeError.
+- The largest binding cluster is **attribute accessor
+  descriptors**: `setter-argument.html` fails 17
+  subtests and `put-forwards.html` 10, mostly because
+  reading the accessor descriptor of an attribute (on
+  the prototype or the forwarded target) yields
+  `undefined` where the suite expects the getter/setter
+  pair, so the [Replaceable] / [PutForwards] /
+  [LegacyLenientThis] setter semantics cannot be
+  exercised. `put-forwards.html` also shows two missing
+  interface globals (`DOMTokenList`,
+  `CSSStyleDeclaration` are not defined as globals),
+  and `setter-argument.html` three failures on the
+  missing `Animation` global.
+- `window-named-properties-object.html` fails all 13
+  subtests with "Cannot read property 'prototype' of
+  undefined": the Window named-properties object's
+  prototype chain is not modelled, so every internal
+  method probe ([[Get]], [[Set]], [[OwnPropertyKeys]], …)
+  dies the same way.
+- `sequence-conversion.html` fails 7 subtests: sequence
+  conversion does not consult an overridden
+  `Symbol.iterator` (on the object, its prototype, or
+  `%ArrayIterator%.prototype.next`), a generator is
+  rejected by `CanvasRenderingContext2D.setLineDash`,
+  and `new URLSearchParams(["key", "value"])` does not
+  throw for a non-pair sequence element.
+- Smaller clusters: [Replaceable] setter throw/redefine
+  semantics (6), the legacy callback interface object
+  being a plain object rather than a function (6,
+  `legacy-callback-interface-object.html`), iterator
+  prototype chains and `@@toStringTag` (5 across
+  `iterator-prototype-object.html` and
+  `default-iterator-object.html`, e.g. the
+  `URLSearchParams` iterator reports "[object Object]"),
+  the [AllowResizable] / [AllowShared] argument checks
+  of `Response` and `TextEncoder.encodeInto` (2,
+  `allow-resizable.html`), and single failures on
+  `@@unscopables`' null prototype, an enumerable
+  descriptor in interface-object [[Set]], cross-global
+  `instanceof`, and the missing `Window` / `Location`
+  globals (2 subtests of
+  `interface-prototype-constructor-set-receiver.html`).
+- The one skipped file is
+  `allow-shared.https.html` (`secure-context-required`;
+  it also needs `SharedArrayBuffer` via
+  `/common/sab.js`). `common/sab.js` itself is vendored
+  for `allow-resizable.html`, which does run.
+- Passing in full today:
+  `attributes-accessors-unique-function-objects.html`,
+  `interface-object.html` and
+  `iterator-invalidation-foreach.html`.
+- Follow-up candidates, deliberately not done here:
+  giving frame documents their own realm (the
+  current-realm / constructors / cross-realm clusters)
+  is the same browsing-context work other areas wait
+  on; exposing attribute accessors as prototype
+  descriptors, the named-properties object and the
+  missing interface globals (`DOMTokenList`,
+  `CSSStyleDeclaration`, `Window`, `Location`,
+  `Animation`) are binding-layer features, each a
+  separate issue if taken up.
 
 ## Updating
 

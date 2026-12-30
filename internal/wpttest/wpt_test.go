@@ -394,6 +394,13 @@ var skippedFiles = map[string]map[string]string{
 		"image-tainting-in-cross-origin-iframe.sub.html": "wpt-server-substitution",
 		"script-304.html": "wpt-server-handler",
 	},
+	"webidl/ecmascript-binding": {
+		// WPT serves this suite only over HTTPS (secure context);
+		// it also loads /common/sab.js (SharedArrayBuffer helpers),
+		// which is not vendored. The same treatment as the
+		// .https.html files of the other areas (Issue #939).
+		"allow-shared.https.html": "secure-context-required",
+	},
 	"domparsing": {
 		// Needs the WPT server's {{...}} template substitution.
 		"innerhtml-mxss.sub.html": "wpt-server-substitution",
@@ -1110,6 +1117,14 @@ func TestWPTQuirks(t *testing.T) {
 
 func TestWPTCors(t *testing.T) {
 	runArea(t, "wpt-cors", "cors", "baseline-cors.txt")
+}
+
+func TestWPTWebIDL(t *testing.T) {
+	runArea(t, "wpt-webidl", "webidl", "baseline-webidl.txt")
+}
+
+func TestWPTWebIDLBinding(t *testing.T) {
+	runArea(t, "wpt-webidl-binding", "webidl/ecmascript-binding", "baseline-webidl-binding.txt")
 }
 
 func itoa(i int) string {
