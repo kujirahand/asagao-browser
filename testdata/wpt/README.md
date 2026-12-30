@@ -1,7 +1,7 @@
-# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL / UI Events / Resize Observer / Intersection Observer / HTML Syntax / HTML Web App APIs / HTML DOM)
+# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL / UI Events / Resize Observer / Intersection Observer / HTML Syntax / HTML Web App APIs / HTML DOM / CSS Flexbox)
 
 Vendored subset of [web-platform-tests/wpt](https://github.com/web-platform-tests/wpt)
-for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939, #938, #937, #936, #935, #934, #933). The tests run only via
+for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939, #938, #937, #936, #935, #934, #933, #931). The tests run only via
 `just test-wpt`; the normal test suite does not read this directory.
 
 ## Contents and provenance
@@ -136,6 +136,18 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944
 | `html/webappapis/update-rendering/*.html` (top level only; the area's only suite) | `html/webappapis/update-rendering/` | 1 |
 | `html/webappapis/user-prompts/*.html` (top level only) | `html/webappapis/user-prompts/` | 5 |
 | `html/webappapis/user-prompts/resources/*` (frame documents) | `html/webappapis/user-prompts/resources/` | 2 |
+| `css/css-flexbox/*.html` (top level only) | `css/css-flexbox/` | 1371 |
+| `css/css-flexbox/support/*` (shared stylesheets, the test images and one script) | `css/css-flexbox/support/` | 51 |
+| `css/css-flexbox/abspos/*.html` (top level only) | `css/css-flexbox/abspos/` | 87 |
+| `css/css-flexbox/alignment/*.html` (top level only) | `css/css-flexbox/alignment/` | 44 |
+| `css/css-flexbox/animation/*.html` (top level only) | `css/css-flexbox/animation/` | 7 |
+| `css/css-flexbox/balance/*.html` (top level only) | `css/css-flexbox/balance/` | 72 |
+| `css/css-flexbox/flex-lines/*.html` (top level only; all reftests or reference pages, skipped) | `css/css-flexbox/flex-lines/` | 8 |
+| `css/css-flexbox/getcomputedstyle/*.html` (top level only) | `css/css-flexbox/getcomputedstyle/` | 76 |
+| `css/css-flexbox/intrinsic-size/*.html` (top level only) | `css/css-flexbox/intrinsic-size/` | 45 |
+| `css/css-flexbox/order/*.html` (top level only; all reftests or reference pages, skipped) | `css/css-flexbox/order/` | 6 |
+| `css/css-flexbox/parsing/*.html` (top level only) | `css/css-flexbox/parsing/` | 30 |
+| `css/support/*.js` (the parsing / computed / shorthand / inheritance / interpolation testcommon helpers the flexbox suites load) | `css/support/` | 5 |
 
 
 
@@ -596,6 +608,24 @@ Not vendored, with reasons:
   areas, following the `html/syntax` precedent of
   Issue #935 — because the upstream area keeps all of its
   suites in them.
+
+- The `css/css-flexbox/` files that are not `.html`:
+  32 `.htm`, 148 `.xhtml` and 19 `.xht` suites at the
+  top level (and more in the subdirectories). The
+  harness runs testharness HTML files only (see the
+  second bullet above); most of them are reftests in
+  any case. The `css/css-flexbox/reference/` directory
+  (72 files) holds reftest reference pages for the
+  subdirectory suites, the `interactive/` directory
+  (20 files) holds manual tests, and the `crashtests/`
+  directory (3 files) is a crashtest directory — none
+  of the three is vendored. `css/css-flexbox/META.yml`
+  and `WEB_FEATURES.yml` are repository metadata.
+- `/fonts/ahem.css` (linked by 18 of the vendored
+  testharness suites): the Ahem font stylesheet. It is not
+  vendored, so those suites run with the harness's
+  default font metrics; their failures are part of
+  the measured baseline.
 
 ## How the harness uses these files
 
@@ -1925,6 +1955,99 @@ the HTMLElement global reflected attributes (the
 child rules, the `innerText` rendered-text rules,
 named properties, and the render-blocking `blocking`
 attribute.
+
+## Measured results (2026-12-31, Issue #931)
+
+The `css/css-flexbox` area was vendored, measured and
+baselined only; no product code was changed for it.
+The area is classification **B** in the Issue #931
+inventory: most of it is reftests, which this
+testharness harness cannot judge. Following the
+html/syntax / html/dom precedent, the top level and
+the nine suite-holding topic subdirectories are areas
+of their own (ten in all). Combined: total 1,826,
+pass 256, known-fail 1,570, skipped 1,327 files,
+**14.0%**.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| css/css-flexbox | 448 | 1162 | 138 | 310 | 30.8% |
+| css/css-flexbox/abspos | 45 | 49 | 9 | 36 | 20.0% |
+| css/css-flexbox/alignment | 31 | 13 | 0 | 31 | 0.0% |
+| css/css-flexbox/animation | 787 | 0 | 1 | 786 | 0.1% |
+| css/css-flexbox/balance | 69 | 61 | 13 | 56 | 18.8% |
+| css/css-flexbox/flex-lines | 0 | 8 | 0 | 0 | 0.0% |
+| css/css-flexbox/getcomputedstyle | 81 | 0 | 56 | 25 | 69.1% |
+| css/css-flexbox/intrinsic-size | 30 | 28 | 6 | 24 | 20.0% |
+| css/css-flexbox/order | 0 | 6 | 0 | 0 | 0.0% |
+| css/css-flexbox/parsing | 335 | 0 | 33 | 302 | 9.9% |
+
+- **The reftest bulk is skipped, not measured.**
+  Of the 1,746 vendored `.html` files, 901 are
+  reftests (`wpt-reftest`) and 411 are their
+  reference pages (`wpt-reftest-reference`); 15 more
+  are old visual / manual suites with neither
+  testharness nor a match link (`wpt-manual-test`).
+  Only the 393 testharness files and the 26
+  `*-crash.html` files run. The vendored `.htm` /
+  `.xhtml` / `.xht` suites are not vendored at all
+  (see the not-vendored list above).
+- **The largest measured cluster is the
+  `onload`-driven suites: 185 files collect no
+  results at all** (117 in the top-level area, 34 in
+  abspos, all 31 running files of alignment, 3 in
+  intrinsic-size), each baselined as one
+  `no-results` failure. Every one of them drives
+  its checks from a `<body onload="checkLayout(…)">`
+  (or window load) handler, and the harness session
+  never delivers the load event to the page — the
+  same phenomenon recorded for quirks (Issue #943).
+  The alignment area's 0.0% is entirely this: its
+  suites are check-layout geometry suites that
+  would measure the baseline-alignment model once
+  load delivery exists. Delivering the load event
+  in the harness / session is the single largest
+  follow-up candidate of this area.
+- **Top-level area (30.8%)**: the suites that run
+  to completion are mostly check-layout geometry
+  suites; 174 of the 189 subtest failures are
+  `assert_equals` geometry mismatches (rounding of
+  stretched / aligned items, box-sizing cases,
+  percentage sizes of form controls), which are the
+  real flex layout verdicts of this measurement.
+- **animation (0.1%) and parsing (9.9%)**: the
+  interpolation / transition suites and the
+  parsing-testcommon suites lean on the `CSS`
+  global, which is not defined in asagao's
+  scripting (616 of the animation failures and 33
+  of the parsing failures are exactly `CSS is not
+  defined` — the same gap recorded for compat,
+  Issue #942). The remaining animation failures are
+  interpolation verdicts (`assert_true` on the
+  animated value at a progress point), and the
+  remaining parsing failures are property
+  value-parsing verdicts.
+- **balance (18.8%)** is mostly the `flex-flow` /
+  `flex-wrap` shorthand and computed-value suites:
+  `flex-flow` is one of the two flex features
+  `docs/unsupported.md` lists as unimplemented, and
+  its suites fail accordingly (the shorthand suite
+  fails 9 of 9, `flex-flow-invalid` 6 of 6).
+- **getcomputedstyle (69.1%)** is the healthiest
+  area: the `flex` shorthand's computed values
+  mostly agree; the 25 failures are individual
+  property value mismatches.
+- **flex-lines and order measure nothing**: every
+  vendored file is a reftest or a reference page,
+  so both areas record the gap only. (`order` is
+  also listed as unimplemented in
+  `docs/unsupported.md`; its testharness coverage
+  lives in the top-level area's suites.)
+
+Follow-up candidates, deliberately not fixed here:
+load-event delivery in the harness / session (the
+185-file cluster above), the `CSS` global, and the
+`flex-flow` shorthand.
 
 ## Updating
 
