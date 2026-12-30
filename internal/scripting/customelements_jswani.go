@@ -230,6 +230,41 @@ func (s *jswaniSession) installCustomElements() {
 		defer func() { reactionDepth-- }()
 		s.call("custom element callback", cb, s.b.wrap(n), args...)
 	}
+	// connBlocked holds upgraded elements whose connectedCallback
+	// tooDeep refused (see fireConnected).
+	connBlocked := map[*dom.Node]bool{}
+	// fireConnected runs connectedCallback for the upgraded element x
+	// once per connection. The connected flag is set only when the
+	// callback actually runs: if tooDeep refuses it, x stays
+	// unconnected, so a later removal does not fire a
+	// disconnectedCallback that was never paired with a
+	// connectedCallback. The refusal leaves x in connBlocked so it
+	// also holds when the mutation walk revisits x: the walk descends
+	// into the subtree the callback just grew at an unwound depth and
+	// would otherwise connect x there, driving the chain the cap
+	// exists to stop (see ceMaxReactionDepth); the block also keeps
+	// the RangeError from being logged again on each revisit. Leaving
+	// the tree clears the block (see onMutate). Checking the flags
+	// first also keeps a callback that connected x on its own (an
+	// attributeChangedCallback during upgrade appending x, say) from
+	// connecting it a second time. Without a connectedCallback there is
+	// nothing to refuse: x is only marked connected, for the paired
+	// disconnection.
+	fireConnected := func(x *dom.Node, def *ceDef) {
+		if connected[x] || connBlocked[x] {
+			return
+		}
+		if def.connected == nil {
+			connected[x] = true
+			return
+		}
+		if tooDeep(x) {
+			connBlocked[x] = true
+			return
+		}
+		connected[x] = true
+		callCB(def.connected, x)
+	}
 
 	upgrade := func(n *dom.Node, def *ceDef) {
 		if upgraded[n] != nil || failed[n] {
@@ -238,6 +273,12 @@ func (s *jswaniSession) installCustomElements() {
 		if tooDeep(n) {
 			// The constructor would have thrown the RangeError: the
 			// element is failed, as for any constructor exception.
+			// Leaving it merely un-upgraded does not work here: the
+			// mutation walk that is driving this upgrade descends
+			// into the shadow tree the callback just grew, at an
+			// unwound depth, and would upgrade (and connect) the
+			// element there, driving the chain the cap exists to
+			// stop (see ceMaxReactionDepth).
 			failed[n] = true
 			return
 		}
@@ -272,8 +313,7 @@ func (s *jswaniSession) installCustomElements() {
 			}
 		}
 		if attached(n) {
-			connected[n] = true
-			callCB(def.connected, n)
+			fireConnected(n, def)
 		}
 	}
 
@@ -333,6 +373,9 @@ func (s *jswaniSession) installCustomElements() {
 		case "childList":
 			for _, r := range ev.Removed {
 				walk(r, func(x *dom.Node) {
+					// Leaving the tree resets a depth block: a later
+					// insertion tries to connect x afresh.
+					delete(connBlocked, x)
 					if connected[x] {
 						delete(connected, x)
 						callCB(upgraded[x].disconnected, x)
@@ -345,10 +388,7 @@ func (s *jswaniSession) installCustomElements() {
 						return
 					}
 					if def := upgraded[x]; def != nil {
-						if !connected[x] {
-							connected[x] = true
-							callCB(def.connected, x)
-						}
+						fireConnected(x, def)
 					} else if def := defs[x.Tag]; def != nil && live(x) {
 						upgrade(x, def)
 					}
@@ -365,11 +405,24 @@ func (s *jswaniSession) installCustomElements() {
 		if len(upgraded) == 0 {
 			return
 		}
+		// Collect the targets before running any callback: the spec
+		// enqueues a reaction for every inclusive descendant at the
+		// moment of adoption, so a parent's adoptedCallback that
+		// removes a child must not cost the child its callback (the
+		// child's ownerDocument has already changed).
+		type target struct {
+			x   *dom.Node
+			def *ceDef
+		}
+		var targets []target
 		walk(n, func(x *dom.Node) {
 			if def := upgraded[x]; def != nil && def.adopted != nil {
-				callCB(def.adopted, x, oldDoc.Val(), newDoc.Val())
+				targets = append(targets, target{x, def})
 			}
 		})
+		for _, t := range targets {
+			callCB(t.def.adopted, t.x, oldDoc.Val(), newDoc.Val())
+		}
 	}
 
 	protoR := vm.NewObject()

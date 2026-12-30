@@ -12,8 +12,6 @@ wpt:Document-caretPositionFromPoint.tentative.html#6 fail
 wpt:Document-caretPositionFromPoint.tentative.html#7 fail
 wpt:Document-caretPositionFromPoint.tentative.html#8 fail
 wpt:Document-caretPositionFromPoint.tentative.html#9 fail
-wpt:Document-prototype-adoptNode.html#0 fail
-wpt:Document-prototype-adoptNode.html#1 fail
 wpt:Document-prototype-importNode.html#0 fail
 wpt:Document-prototype-importNode.html#1 fail
 wpt:DocumentOrShadowRoot-prototype-elementFromPoint.html#0 fail

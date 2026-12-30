@@ -120,6 +120,26 @@ func (b *docBinding) ownerDocOf(n *dom.Node) *jswani.Object {
 	return b.doc
 }
 
+// hostIncludingInclusiveAncestor reports whether a is a host-including
+// inclusive ancestor of n: n itself, or reached from n by following
+// Parent and, at the top of a shadow tree, the shadow root's host.
+// Insertion validity checks use it, so that a host cannot be inserted
+// into its own shadow tree: that cycle would make every later walk
+// up the shadow-including tree (connection checks) loop forever.
+func hostIncludingInclusiveAncestor(a, n *dom.Node) bool {
+	for x := n; x != nil; {
+		if x == a {
+			return true
+		}
+		if x.Parent != nil {
+			x = x.Parent
+		} else {
+			x = x.ShadowHost
+		}
+	}
+	return false
+}
+
 // nodeConnected reports whether n is connected: its shadow-including
 // root is a document — in this model, the topmost ancestor is held in
 // some document's child list (a document-level child or the root of
@@ -168,12 +188,14 @@ func (b *docBinding) reown(n *dom.Node, d *jswani.Object) {
 // from d the subtree is re-owned and onAdopt reports the change with
 // both documents, so adoptedCallback runs before the caller inserts n
 // and connectedCallback follows. Document.adoptNode and every insertion
-// (insertChildMode, the document child list) come through here; the
-// old document is read after the removal, which detachMode keeps
-// equal to the node's document while it was attached.
+// (insertChildMode, the document child list) come through here. The
+// old document is read before the removal, as the spec's adopt steps
+// do: the removal runs disconnectedCallback, which may re-enter and
+// move n to yet another document, and reading afterwards would then
+// report that document instead of the one n was adopted from.
 func (b *docBinding) adopt(n *dom.Node, d *jswani.Object) {
-	detach(b, n)
 	old := b.ownerDocOf(n)
+	detach(b, n)
 	if old == d {
 		return
 	}
@@ -297,15 +319,35 @@ func (b *docBinding) removeDocChild(c *dom.Node) {
 		return
 	}
 	if h, ok := b.docKids[c]; ok {
+		var prevSib, nextSib *dom.Node
+		if i := h.index(c); i >= 0 {
+			if i > 0 {
+				prevSib = h.list[i-1]
+			}
+			if i+1 < len(h.list) {
+				nextSib = h.list[i+1]
+			}
+		}
 		h.remove(c)
 		// A removed document child keeps its ownerDocument (see
 		// removeDocChildNode in makeDocument).
-		if owner, ok := b.docOwner[c]; ok {
+		owner, hasOwner := b.docOwner[c]
+		if hasOwner {
 			b.createdDoc[c] = owner
 		}
 		delete(b.docKids, c)
 		delete(b.docOwner, c)
 		b.syncDocChildList(h)
+		// Report the removal like any childList change, so a custom
+		// element leaving the document gets disconnectedCallback. A
+		// child of a placeholder document still has the placeholder
+		// root as its Parent, and detachMode reports its removal from
+		// there; reporting here as well would duplicate the record.
+		if hasOwner && c.Parent == nil {
+			if r := b.docRoots[owner]; r != nil {
+				b.childListMutating(r, nil, []*dom.Node{c}, prevSib, nextSib)
+			}
+		}
 	}
 }
 
@@ -1207,10 +1249,8 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		if n.IsText() {
 			panic(vm.NewTypeError("cannot append to a text node"))
 		}
-		for a := n; a != nil; a = a.Parent {
-			if a == c {
-				panic(vm.NewTypeError("cannot append a node to itself or its descendant"))
-			}
+		if hostIncludingInclusiveAncestor(c, n) {
+			panic(vm.NewTypeError("cannot append a node to itself or its descendant"))
 		}
 	}
 	var insertChild func(n, c, before *dom.Node)
@@ -1276,6 +1316,14 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		// insertion below and its record (connectedCallback), in
 		// that order (Issue #980).
 		b.adopt(c, b.ownerDocOf(n))
+		// Callbacks run synchronously, so the adoptedCallback (or
+		// disconnectedCallback) that adopt just ran may already have
+		// inserted c somewhere else. The spec defers those reactions
+		// until the insertion completes; this model cannot, so take c
+		// out again before linking it here, keeping it in one place.
+		if _, held := b.docKids[c]; c.Parent != nil || held {
+			detach(b, c)
+		}
 		c.Parent = n
 		at := len(n.Children)
 		for i, x := range n.Children {
@@ -1396,19 +1444,15 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 	}
 	// checkInsertSteps12 runs pre-insertion validity steps 1-2 for
 	// a tree parent: the parent must be an Element or a
-	// DocumentFragment, and the node must not be an inclusive
-	// ancestor of the parent. A nil node (a Document/Attr argument)
-	// cannot be an ancestor, so step 2 passes for it.
+	// DocumentFragment, and the node must not be a host-including
+	// inclusive ancestor of the parent. A nil node (a Document/Attr
+	// argument) cannot be an ancestor, so step 2 passes for it.
 	checkInsertSteps12 := func(parent, node *dom.Node) {
 		if !isElementNode(parent) && parent.Tag != fragmentTag {
 			panic(hierarchyErr("the parent is not a node that can have children"))
 		}
-		if node != nil {
-			for a := parent; a != nil; a = a.Parent {
-				if a == node {
-					panic(hierarchyErr("the node is an inclusive ancestor of the parent"))
-				}
-			}
+		if node != nil && hostIncludingInclusiveAncestor(node, parent) {
+			panic(hierarchyErr("the node is an inclusive ancestor of the parent"))
 		}
 	}
 	// checkInsertSteps45 runs pre-insertion validity steps 4-5 for
@@ -2359,10 +2403,8 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 					panic(hierarchyErr("the node is not of a type that can be inserted"))
 				}
 				for _, child := range children {
-					for a := n; a != nil; a = a.Parent {
-						if a == child {
-							panic(hierarchyErr("the node is an inclusive ancestor of the parent"))
-						}
+					if hostIncludingInclusiveAncestor(child, n) {
+						panic(hierarchyErr("the node is an inclusive ancestor of the parent"))
 					}
 					if child.Tag == doctypeTag {
 						panic(hierarchyErr("a doctype can only be inserted into a document"))
@@ -2949,10 +2991,8 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				}
 			}
 			for _, child := range list {
-				for a := parent; a != nil; a = a.Parent {
-					if a == child {
-						panic(hierarchyErr("the node is an inclusive ancestor of the parent"))
-					}
+				if hostIncludingInclusiveAncestor(child, parent) {
+					panic(hierarchyErr("the node is an inclusive ancestor of the parent"))
 				}
 				if child.Tag == doctypeTag {
 					panic(hierarchyErr("a doctype can only be inserted into a document"))
@@ -3775,6 +3815,14 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			// Tree detach (also leaves any document list) and
 			// adoption into this document (Issue #980).
 			b.adopt(c, d)
+			// Callbacks run synchronously, so the adoptedCallback (or
+			// disconnectedCallback) that adopt just ran may already
+			// have inserted c somewhere else. The spec defers those
+			// reactions until the insertion completes; this model
+			// cannot, so take c out again to keep it in one place.
+			if _, held := b.docKids[c]; c.Parent != nil || held {
+				detach(b, c)
+			}
 			if placeholder {
 				c.Parent = root
 			} else {
@@ -3795,6 +3843,14 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			if b.rangeInsert != nil {
 				b.rangeInsert(d.Val(), at)
 			}
+			// Report the insertion like any childList change, so a
+			// custom element appended to the document itself gets
+			// connectedCallback.
+			var prevSib *dom.Node
+			if at > 0 {
+				prevSib = dk.list[at-1]
+			}
+			b.childListMutating(root, []*dom.Node{c}, nil, prevSib, before)
 		}
 		// fragLeaves flattens a fragment into the nodes it
 		// contributes (nested fragments contribute their leaves).
@@ -3940,6 +3996,15 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			if b.rangeRemove != nil {
 				b.rangeRemove(c)
 			}
+			var prevSib, nextSib *dom.Node
+			if i := dk.index(c); i >= 0 {
+				if i > 0 {
+					prevSib = dk.list[i-1]
+				}
+				if i+1 < len(dk.list) {
+					nextSib = dk.list[i+1]
+				}
+			}
 			dk.remove(c)
 			// A removed document child keeps its ownerDocument:
 			// record the owner as its creation document before
@@ -3951,6 +4016,12 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			delete(b.docKids, c)
 			delete(b.docOwner, c)
 			c.Parent = nil
+			// Report the removal like any childList change, so a
+			// custom element removed from the document itself gets
+			// disconnectedCallback; the live childNodes is synced
+			// first so the callback sees the list without c.
+			b.syncDocChildList(dk)
+			b.childListMutating(root, nil, []*dom.Node{c}, prevSib, nextSib)
 		}
 		docAppendChild := func(call jswani.FunctionCall) jswani.Value {
 			child := call.Argument(0)
@@ -4206,6 +4277,11 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			// and, for a node of another document, re-own its
 			// subtree and run adoptedCallback (Issue #980).
 			src := nodeArg(call, "adoptNode")
+			// A shadow root cannot be adopted on its own: it stays
+			// with its host, which the spec enforces by throwing.
+			if src.ShadowHost != nil {
+				panic(hierarchyErr("a shadow root cannot be adopted"))
+			}
 			b.adopt(src, d)
 			return wrap(src)
 		})
@@ -5116,6 +5192,13 @@ func (b *docBinding) ensureContent(t *dom.Node) *dom.Node {
 		return f
 	}
 	f := &dom.Node{Tag: fragmentTag, Attr: map[string]string{}}
+	// The fragment has no parent, so without a recorded document
+	// ownerDocOf would fall back to the main document, and inserting
+	// a node of t's document into the content would adopt it into the
+	// main document. Record t's document as the content's owner.
+	if b != nil {
+		b.createdDoc[f] = b.ownerDocOf(t)
+	}
 	for _, c := range t.Children {
 		c.Parent = f
 	}
