@@ -1,7 +1,7 @@
-# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks)
+# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat)
 
 Vendored subset of [web-platform-tests/wpt](https://github.com/web-platform-tests/wpt)
-for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943). The tests run only via
+for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942). The tests run only via
 `just test-wpt`; the normal test suite does not read this directory.
 
 ## Contents and provenance
@@ -49,6 +49,7 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944
 | `storage/resources/*` (frame documents, worker script and shared helpers for the partitioned storage suites) | `storage/resources/` | 5 |
 | `quirks/*.html` (top level only) | `quirks/` | 55 |
 | `quirks/support/test-ref-iframe.js` (helper for the quirks reftests) | `quirks/support/` | 1 |
+| `compat/*.html` (top level only) | `compat/` | 74 |
 
 
 - Snapshot commit: `75c374df604fcf5c0057cee2f519ed69247472df` (2026-12-21)
@@ -137,6 +138,16 @@ Not vendored, with reasons:
   suites) is not vendored either: the reftests that use them
   are skipped, so the harness never reads them.
 - `quirks/META.yml`: repository metadata, not test content.
+- `compat/idlharness.window.js`: a `.window.js` source (the
+  policy above). It is the area's only generated-wrapper
+  source; everything else at the compat top level is plain
+  HTML and is vendored.
+- `compat/resources/COLR-foreground-color-test-font.ttf`:
+  the test font of the `webkit-text-stroke-colr-*` reftests.
+  Those reftests are skipped (see the measured results for
+  Issue #942 below), so the harness never reads the font.
+- `compat/META.yml` and `compat/WEB_FEATURES.yml`:
+  repository metadata, not test content.
 - `sanitizer-api/META.yml` and `WEB_FEATURES.yml`: repository
   metadata, not test content.
 - `*.html.headers` files (five under `sanitizer-api/`, two under
@@ -237,7 +248,8 @@ Each area has its own baseline file in `internal/wpttest`
 `baseline-custom-elements.txt`, `baseline-shadow-dom.txt`,
 `baseline-console.txt` / `baseline-hr-time.txt` /
 `baseline-web-locks.txt` /
-`baseline-storage.txt` / `baseline-quirks.txt`) and its own summary line, so the areas' pass
+`baseline-storage.txt` / `baseline-quirks.txt` /
+`baseline-compat.txt`) and its own summary line, so the areas' pass
 rates stay visible separately. Files the harness does not run at all
 are listed in `skippedFiles` in `wpt_test.go` with a reason (testdriver
 trusted input, secure-context `.https.html`, WPT server `{{...}}`
@@ -687,6 +699,70 @@ no product code was changed for it.
   harness would unblock five files here (and suites in
   other areas that use the same pattern); the `CSS.supports`
   global belongs with the CSSOM work.
+
+## Measured results (2026-12-30, Issue #942)
+
+The `compat` area was vendored, measured and baselined only;
+no product code was changed for it.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| compat | 79 | 60 | 8 | 71 | 10.1% |
+
+- Most of the area is reftests: 34 of the 74 vendored files
+  are `link rel=match` / `mismatch` visual comparisons and
+  26 are their reference pages. Both kinds are skipped
+  (`wpt-reftest` / `wpt-reftest-reference`), as in the other
+  areas, so the measured remainder is the 14 remaining
+  files: 13 testharness suites and one assertion-less file.
+- The headline result is that **no `-webkit-` prefixed
+  property alias exists on `CSSStyleDeclaration`**: all 51
+  subtests of `css-style-declaration-alias-enumeration.html`
+  (`webkitAlignContent` through
+  `webkitTransitionTimingFunction`) and all 6 of
+  `webkit-mask-box-enumeration.html` (`webkitMaskBoxImage*`)
+  fail with "found on CSSStyleDeclaration: expected true
+  got false". Exposing the prefixed aliases is a product
+  feature (the unprefixed properties mostly exist), not a
+  measurement fix; it is a follow-up candidate.
+- Seven gradient subtests (`webkit-gradient-comma.html`,
+  `webkit-gradient-sign.html` and
+  `webkit-radial-gradient-radii.html`) die with
+  `CSS is not defined`: the `CSS` global (`CSS.supports`
+  and friends) is not implemented, the same gap the quirks
+  area's `supports.html` records (Issue #943). It belongs
+  with the CSSOM work.
+- Two subtests fail on a missing `sheet`:
+  `webkit-device-pixel-ratio-serialization.html` (4 of 5
+  pass; the `CSSMediaRule` serialization subtest) and
+  `webkit-scrollbar-parse.html` (`insertRule()` with
+  `::-webkit-scrollbar`) both read the `sheet` of an
+  element that has none in asagao.
+- The single subtest of
+  `webkit-box-vertically-centered.html` fails because the
+  child of a vertically centered `-webkit-box` is not
+  centered (its offset is 0), and the single subtest of
+  `webkit-text-fill-color-currentColor.html` reads an
+  empty computed colour where `rgb(0, 0, 255)` is
+  expected.
+- Three files collect no results at all and sit in the
+  baseline as one `no-results` entry each:
+  `webkit-box-fixed-position-child.html` (no testharness
+  and no assertions at all — a crash-test-style file whose
+  script only flips a `display` value) and
+  `webkit-box-item-shrink-001.html` /
+  `webkit-box-item-shrink-002.html`, which drive
+  `check-layout-th.js` (`setup({ explicit_done: true })`
+  started from the window `load` event), a flow this
+  harness never completes — the same pattern as the
+  no-results files of the quirks area (Issue #943).
+  `resources/check-layout-th.js` is vendored for them.
+- Passing today: `historical.html` (3 of 3 — the
+  historical non-standard features are indeed absent),
+  `webkit-box-removing-triggering-anonymous-merge.html`
+  (1 of 1) and 4 of 5 subtests of
+  `webkit-device-pixel-ratio-serialization.html`.
+
 
 ## Updating
 

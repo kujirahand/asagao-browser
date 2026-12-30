@@ -302,6 +302,76 @@ var skippedFiles = map[string]map[string]string{
 		"tables-inherit-color-from-body-quirk-006.html":        "wpt-reftest",
 		"tables-inherit-color-from-body-quirk-007.html":        "wpt-reftest",
 	},
+	"compat": {
+		// Most of this area is reftests: a visual comparison
+		// (link rel=match / mismatch) that this testharness
+		// harness cannot judge, with the reference pages WPT
+		// treats as references, not tests — the same treatment
+		// as the reftests of the other areas (Issue #942). Only
+		// the testharness files of the area run (plus one
+		// assertion-less file, webkit-box-fixed-position-child,
+		// which collects no results and is baselined as such).
+		"webkit-background-origin-text.html":                       "wpt-reftest",
+		"webkit-box-align-001.html":                                "wpt-reftest",
+		"webkit-box-blockify.html":                                 "wpt-reftest",
+		"webkit-box-clamp-bottom-border.html":                      "wpt-reftest",
+		"webkit-box-clamp-visibility-change.html":                  "wpt-reftest",
+		"webkit-box-fieldset.html":                                 "wpt-reftest",
+		"webkit-box-horizontal-reverse-variants.html":              "wpt-reftest",
+		"webkit-box-horizontal-rtl-variants.html":                  "wpt-reftest",
+		"webkit-box-ignores-flex-wrap.tentative.html":              "wpt-reftest",
+		"webkit-box-rtl-flex.html":                                 "wpt-reftest",
+		"webkit-box-z-index-002.html":                              "wpt-reftest",
+		"webkit-box-z-index.html":                                  "wpt-reftest",
+		"webkit-input-placeholder.html":                            "wpt-reftest",
+		"webkit-linear-gradient-diff-unprefixed.html":              "wpt-reftest",
+		"webkit-linear-gradient-line-bottom.html":                  "wpt-reftest",
+		"webkit-linear-gradient-line-left.html":                    "wpt-reftest",
+		"webkit-linear-gradient-line-right.html":                   "wpt-reftest",
+		"webkit-linear-gradient-line-top.html":                     "wpt-reftest",
+		"webkit-text-fill-color-property-001a.html":                "wpt-reftest",
+		"webkit-text-fill-color-property-001b.html":                "wpt-reftest",
+		"webkit-text-fill-color-property-001c.html":                "wpt-reftest",
+		"webkit-text-fill-color-property-001d.html":                "wpt-reftest",
+		"webkit-text-fill-color-property-002.html":                 "wpt-reftest",
+		"webkit-text-fill-color-property-003.html":                 "wpt-reftest",
+		"webkit-text-fill-color-property-004.html":                 "wpt-reftest",
+		"webkit-text-fill-color-property-005.html":                 "wpt-reftest",
+		"webkit-text-fill-color-property-006.html":                 "wpt-reftest",
+		"webkit-text-stroke-colr-foreground-color-001.html":        "wpt-reftest",
+		"webkit-text-stroke-colr-foreground-color-002.html":        "wpt-reftest",
+		"webkit-text-stroke-colr-foreground-color-003.html":        "wpt-reftest",
+		"webkit-text-stroke-colr-foreground-color-004.html":        "wpt-reftest",
+		"webkit-text-stroke-colr-foreground-color-005.html":        "wpt-reftest",
+		"webkit-text-stroke-colr-foreground-color-006.html":        "wpt-reftest",
+		"webkit-text-stroke-colr-foreground-color-007.html":        "wpt-reftest",
+		"green-ref.html":                                           "wpt-reftest-reference",
+		"webkit-background-origin-text-ref.html":                   "wpt-reftest-reference",
+		"webkit-box-clamp-bottom-border-ref.html":                  "wpt-reftest-reference",
+		"webkit-box-clamp-visibility-change-ref.html":              "wpt-reftest-reference",
+		"webkit-box-fieldset-ref.html":                             "wpt-reftest-reference",
+		"webkit-box-horizontal-reverse-variants-ref.html":          "wpt-reftest-reference",
+		"webkit-box-horizontal-rtl-variants-ref.html":              "wpt-reftest-reference",
+		"webkit-box-rtl-flex-ref.html":                             "wpt-reftest-reference",
+		"webkit-input-placeholder-ref.html":                        "wpt-reftest-reference",
+		"webkit-linear-gradient-diff-unprefixed-ref.html":          "wpt-reftest-reference",
+		"webkit-text-fill-color-property-001-ref.html":             "wpt-reftest-reference",
+		"webkit-text-fill-color-property-002-ref.html":             "wpt-reftest-reference",
+		"webkit-text-fill-color-property-003-ref.html":             "wpt-reftest-reference",
+		"webkit-text-fill-color-property-004-ref.html":             "wpt-reftest-reference",
+		"webkit-text-fill-color-property-005-ref.html":             "wpt-reftest-reference",
+		"webkit-text-fill-color-property-006-ref.html":             "wpt-reftest-reference",
+		"webkit-text-stroke-colr-foreground-color-001-notref.html": "wpt-reftest-reference",
+		"webkit-text-stroke-colr-foreground-color-001-ref.html":    "wpt-reftest-reference",
+		"webkit-text-stroke-colr-foreground-color-002-notref.html": "wpt-reftest-reference",
+		"webkit-text-stroke-colr-foreground-color-002-ref.html":    "wpt-reftest-reference",
+		"webkit-text-stroke-colr-foreground-color-003-ref.html":    "wpt-reftest-reference",
+		"webkit-text-stroke-colr-foreground-color-004-ref.html":    "wpt-reftest-reference",
+		"webkit-text-stroke-colr-foreground-color-005-ref.html":    "wpt-reftest-reference",
+		"webkit-text-stroke-colr-foreground-color-006-notref.html": "wpt-reftest-reference",
+		"webkit-text-stroke-colr-foreground-color-006-ref.html":    "wpt-reftest-reference",
+		"webkit-text-stroke-colr-foreground-color-007-ref.html":    "wpt-reftest-reference",
+	},
 	"domparsing": {
 		// Needs the WPT server's {{...}} template substitution.
 		"innerhtml-mxss.sub.html": "wpt-server-substitution",
@@ -1002,6 +1072,10 @@ func TestWPTWebLocks(t *testing.T) {
 
 func TestWPTStorage(t *testing.T) {
 	runArea(t, "wpt-storage", "storage", "baseline-storage.txt")
+}
+
+func TestWPTCompat(t *testing.T) {
+	runArea(t, "wpt-compat", "compat", "baseline-compat.txt")
 }
 
 func TestWPTQuirks(t *testing.T) {

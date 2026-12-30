@@ -34,7 +34,13 @@
 // remainder shows that asagao has no quirks mode at all —
 // document.compatMode is always "CSS1Compat" — plus a group
 // of suites that never collect because they drive iframes
-// through document.write and the window load event). Everything
+// through document.write and the window load event), and
+// compat
+// (Issue #942, likewise measured and baselined only: most of
+// the area is reftests, which are skipped, and the testharness
+// remainder shows that no -webkit- prefixed property alias
+// exists on CSSStyleDeclaration and that the CSS global is
+// not defined). Everything
 // lives behind the "wpt" build
 // tag and runs only through `just test-wpt` (which adds the
 // asagao_js tag), so `go test ./...` and `just check` never pay
@@ -67,7 +73,7 @@
 // baseline-console.txt, baseline-hr-time.txt,
 // baseline-web-locks.txt and baseline-storage.txt (the last
 // two empty: every vendored file of those areas is skipped)
-// and baseline-quirks.txt, one
+// and baseline-quirks.txt and baseline-compat.txt, one
 // `wpt:<file>#<subtest-index> <class>` per line. A run passes only
 // when the actual failure set equals the area's baseline.
 // Regenerate with UPDATE_BASELINE=1.
