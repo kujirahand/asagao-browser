@@ -1444,7 +1444,7 @@ intersecting).
   together with the second-origin machinery the
   cross-origin suites need (the same WPT-server gap the
   cors area records, Issue #941).
-=======
+
 ## Measured results (2026-12-30, Issue #935)
 
 The eight `html/syntax/` subdirectories were vendored,
