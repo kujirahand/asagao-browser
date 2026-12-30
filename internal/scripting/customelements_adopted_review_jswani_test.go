@@ -305,8 +305,9 @@ func TestCustomElementsAdoptedCallbackCannotCycleParentDuringInsert(t *testing.T
 	// Same cycle, but the adoptedCallback runs during the very
 	// insertion it sabotages (the element is adopted by the
 	// appendChild itself): the insertion validates again after
-	// adopting, and its internal check throws instead of linking
-	// a Parent cycle.
+	// adopting and throws HierarchyRequestError (the spec's
+	// pre-insertion hierarchy error) instead of linking a Parent
+	// cycle.
 	got := runCustomElements(t, `<p>x</p>`, `
 		var doc2 = document.implementation.createHTMLDocument('');
 		var dest = doc2.createElement('div');
@@ -320,7 +321,7 @@ func TestCustomElementsAdoptedCallbackCannotCycleParentDuringInsert(t *testing.T
 		console.log(el.parentNode === null, el.isConnected, dest.parentNode === el);
 	`)
 	checkCE(t, got,
-		"log: TypeError",
+		"log: HierarchyRequestError",
 		"log: true false true")
 }
 
@@ -467,4 +468,73 @@ func TestCustomElementsBlockedElementConnectsAfterReinsert(t *testing.T) {
 		ceDepthCapError("x-retry"),
 		"log: "+m+" -1",
 		"log: "+strconv.Itoa(max+6)+" true true")
+}
+
+func TestCustomElementsSilentGuardKeepsConnectionState(t *testing.T) {
+	// The insert steps' second re-entrancy pass removes the element
+	// without a record, so the custom element engine must still forget
+	// that it was connected; otherwise, once the unconnected subtree it
+	// landed in is connected, its connectedCallback is suppressed.
+	got := runCustomElements(t, `<p>x</p>`, `
+		var log = [];
+		class XPh extends HTMLElement {
+			disconnectedCallback() { log.push('disconnected'); document.body.appendChild(this); }
+			connectedCallback() { log.push('connected:' + this.isConnected); }
+		}
+		customElements.define('x-ph', XPh);
+		var el = document.createElement('x-ph');
+		document.body.appendChild(el);
+		log = [];
+		var div = document.createElement('div');
+		div.appendChild(el);
+		log.push('moved');
+		document.body.appendChild(div);
+		log.push('joined');
+		document.body.removeChild(div);
+		log.push('removed');
+		console.log(log.join(','));
+		console.log(el.parentNode === document.body);
+	`)
+	// div.appendChild(el): adopt's own removal (a record) fires the
+	// first disconnected, whose callback puts el back into body
+	// (connected:true). The first guard pass removes it again with a
+	// record: the second disconnected / connected:true pair. The second
+	// pass removes it silently and el is linked into the unconnected
+	// div, so nothing more fires before 'moved'.
+	// body.appendChild(div): el is connected for real now and
+	// connected:true fires again. This is the point of the test: it
+	// only happens because the silent removal cleared el's state.
+	// body.removeChild(div): el leaves the document (disconnected)
+	// and its callback moves it from the detached div into body
+	// (connected:true), where it stays.
+	checkCE(t, got,
+		"log: disconnected,connected:true,disconnected,connected:true,moved,"+
+			"connected:true,joined,disconnected,connected:true,removed",
+		"log: true")
+}
+
+func TestDocumentInsertChildOrderRevalidatedAfterCallbacks(t *testing.T) {
+	// The adoptedCallback appends a doctype to the target document
+	// after insertBefore validated the insertion; linking the element
+	// before the comment would then put it ahead of the doctype, so
+	// the insertion revalidates the order and throws. The document is
+	// made with createDocument(null, '') because createHTMLDocument
+	// already has a doctype and a root element.
+	got := runCustomElements(t, `<p>x</p>`, `
+		var doc2 = document.implementation.createDocument(null, '');
+		var comment = doc2.appendChild(doc2.createComment('c'));
+		class XOrd extends HTMLElement {
+			adoptedCallback() {
+				doc2.appendChild(document.implementation.createDocumentType('html', '', ''));
+			}
+		}
+		customElements.define('x-ord', XOrd);
+		var el = document.createElement('x-ord');
+		try { doc2.insertBefore(el, comment); console.log('no throw'); }
+		catch (e) { console.log(e.name); }
+		console.log(doc2.documentElement === null, el.parentNode === null, doc2.childNodes.length);
+	`)
+	checkCE(t, got,
+		"log: HierarchyRequestError",
+		"log: true true 2")
 }

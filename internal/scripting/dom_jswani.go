@@ -660,6 +660,12 @@ type docBinding struct {
 	// (mutation_jswani.go). It is the MutationObserver counterpart
 	// of scriptHook.
 	onMutate func(ev *mutationEvent)
+	// onStateClear, when set by the session, is called with a node
+	// that was just detached without a record (the insert steps'
+	// re-entrancy guard), so the custom element engine can clear the
+	// connection state of its subtree (customelements_jswani.go). It
+	// only clears state: no callback runs.
+	onStateClear func(n *dom.Node)
 	// slotChanged, when set by the session, is called with a slot
 	// whose assigned nodes changed, so a slotchange event can be
 	// queued (slotchange_jswani.go, Issue #956).
@@ -1266,6 +1272,14 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		}
 		panic(vm.NewTypeError("argument is not a node"))
 	}
+	// hierarchyErr builds the HierarchyRequestError DOMException
+	// the child-manipulation methods throw when a validity check
+	// fails (Issue #866). It is declared before insertChildMode so the
+	// post-adoption revalidation there can throw it too.
+	hierarchyErr := func(msg string) *jswani.Object {
+		v, _ := mkAttrErr(jswani.Undefined(), vm.ToValue("HierarchyRequestError"), vm.ToValue(msg))
+		return mustObject(v)
+	}
 	checkChild := func(n, c *dom.Node) {
 		if n.IsText() {
 			panic(vm.NewTypeError("cannot append to a text node"))
@@ -1351,13 +1365,23 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		}
 		if _, held := b.docKids[c]; c.Parent != nil || held {
 			detachMode(b, c, false)
+			// That removal had no record, so the custom element
+			// engine never saw c leave; clear its connection state
+			// here as well.
+			if b.onStateClear != nil {
+				b.onStateClear(c)
+			}
 		}
 		// The callbacks may also have rearranged the tree so that c is
 		// now an ancestor of n (an adoptedCallback appending n to
 		// c, say). The check at the top ran before that; linking now
 		// would make the Parent chain a cycle and every recursive tree
-		// walk would overflow the stack, so validate again.
-		checkChild(n, c)
+		// walk would overflow the stack, so validate again. This is the
+		// spec's pre-insertion hierarchy check, so it throws
+		// HierarchyRequestError rather than checkChild's TypeError.
+		if hostIncludingInclusiveAncestor(c, n) {
+			panic(hierarchyErr("cannot insert a node into itself or its descendant"))
+		}
 		c.Parent = n
 		at := len(n.Children)
 		for i, x := range n.Children {
@@ -1446,13 +1470,6 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			}
 			walk(c)
 		}
-	}
-	// hierarchyErr builds the HierarchyRequestError DOMException
-	// the child-manipulation methods throw when a validity check
-	// fails (Issue #866).
-	hierarchyErr := func(msg string) *jswani.Object {
-		v, _ := mkAttrErr(jswani.Undefined(), vm.ToValue("HierarchyRequestError"), vm.ToValue(msg))
-		return mustObject(v)
 	}
 	// looseNode resolves v to its node without throwing: a nil
 	// node with nonInsertable set means v is a node-like object of
@@ -3862,13 +3879,29 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			}
 			if _, held := b.docKids[c]; c.Parent != nil || held {
 				detachMode(b, c, false)
+				// That removal had no record, so the custom element
+				// engine never saw c leave; clear its connection
+				// state here as well.
+				if b.onStateClear != nil {
+					b.onStateClear(c)
+				}
+			}
+			// Resolve the insertion position now, after the callbacks,
+			// so the revalidation below and the linking agree on it.
+			at := len(dk.list)
+			if before != nil {
+				if i := dk.index(before); i >= 0 {
+					at = i
+				}
 			}
 			// The callbacks may also have added another element or
 			// doctype to this document after the caller validated the
-			// insertion, so check the one-element / one-doctype
-			// constraints again before linking c.
+			// insertion, which can break the one-element / one-doctype
+			// constraints or the doctype-before-element order (a
+			// doctype appended after the insertion point, say), so
+			// check both again before linking c.
 			if isEl, isDt := isElementNode(c), c.Tag == doctypeTag; isEl || isDt {
-				for _, k := range dk.list {
+				for i, k := range dk.list {
 					if k == c {
 						continue
 					}
@@ -3878,18 +3911,18 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 					if isDt && k.Tag == doctypeTag {
 						panic(hierarchyErr("the document already has a doctype"))
 					}
+					if isEl && k.Tag == doctypeTag && i >= at {
+						panic(hierarchyErr("the document element cannot precede a doctype"))
+					}
+					if isDt && isElementNode(k) && i < at {
+						panic(hierarchyErr("a doctype cannot follow the document element"))
+					}
 				}
 			}
 			if placeholder {
 				c.Parent = root
 			} else {
 				c.Parent = nil
-			}
-			at := len(dk.list)
-			if before != nil {
-				if i := dk.index(before); i >= 0 {
-					at = i
-				}
 			}
 			dk.list = append(dk.list, nil)
 			copy(dk.list[at+1:], dk.list[at:])

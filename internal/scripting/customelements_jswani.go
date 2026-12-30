@@ -348,6 +348,21 @@ func (s *jswaniSession) installCustomElements() {
 		})
 	}
 
+	// A removal without a record (the insert steps' second re-entrancy
+	// pass, see insertChildMode) never reaches onMutate, so without this
+	// an element moved into an unconnected subtree would stay marked
+	// connected (or blocked), and when that subtree is really connected
+	// later fireConnected would skip its connectedCallback. The guard
+	// exists precisely because a callback there cannot run (a
+	// disconnectedCallback could put the node back forever), so this
+	// only brings the state in line and calls nothing.
+	s.b.onStateClear = func(n *dom.Node) {
+		walk(n, func(x *dom.Node) {
+			delete(connBlocked, x)
+			delete(connected, x)
+		})
+	}
+
 	prevMutate := s.b.onMutate
 	s.b.onMutate = func(ev *mutationEvent) {
 		if prevMutate != nil {
