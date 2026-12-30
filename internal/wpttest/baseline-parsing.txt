@@ -147,9 +147,6 @@ wpt:stream-fragment-context.html#9 fail
 wpt:stream-html-abort-unblocks-rendering-defer.html#- no-results
 wpt:stream-html-abort-unblocks-rendering.html#- no-results
 wpt:stream-html-custom-element-sanitizer.html#- no-results
-wpt:stream-html-custom-element.html#1 fail
-wpt:stream-html-custom-element.html#11 fail
-wpt:stream-html-custom-element.html#13 fail
 wpt:stream-html-custom-element.html#18 fail
 wpt:stream-html-custom-element.html#19 fail
 wpt:stream-html-custom-element.html#20 fail
@@ -162,7 +159,6 @@ wpt:stream-html-custom-element.html#26 fail
 wpt:stream-html-custom-element.html#27 fail
 wpt:stream-html-custom-element.html#28 fail
 wpt:stream-html-custom-element.html#29 fail
-wpt:stream-html-custom-element.html#3 fail
 wpt:stream-html-custom-element.html#30 fail
 wpt:stream-html-custom-element.html#31 fail
 wpt:stream-html-custom-element.html#32 fail
@@ -187,8 +183,6 @@ wpt:stream-html-custom-element.html#55 fail
 wpt:stream-html-custom-element.html#56 fail
 wpt:stream-html-custom-element.html#57 fail
 wpt:stream-html-custom-element.html#58 fail
-wpt:stream-html-custom-element.html#7 fail
-wpt:stream-html-custom-element.html#9 fail
 wpt:stream-html-defer-async-script.html#0 fail
 wpt:stream-html-defer-async-script.html#1 fail
 wpt:stream-html-defer-async-script.html#10 fail
@@ -203,11 +197,8 @@ wpt:stream-html-defer-async-script.html#8 fail
 wpt:stream-html-disconnected-target-scripts.html#0 fail
 wpt:stream-html-disconnected-target-scripts.html#2 fail
 wpt:stream-html-live-document.html#0 fail
-wpt:stream-html-live-document.html#2 fail
 wpt:stream-html-live-document.html#3 fail
-wpt:stream-html-live-document.html#5 fail
 wpt:stream-html-live-document.html#6 fail
-wpt:stream-html-live-document.html#8 fail
 wpt:stream-html-parser-blocking-script.html#0 fail
 wpt:stream-html-parser-blocking-script.html#1 fail
 wpt:stream-html-parser-blocking-script.html#11 fail

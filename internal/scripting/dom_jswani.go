@@ -98,19 +98,89 @@ func (b *docBinding) inXMLDoc(n *dom.Node) bool {
 
 // ownerDocOf returns the document object owning n: the document
 // of the tree n sits in, else the document whose factory created
-// it, else the main document.
+// it, else the main document. A shadow tree belongs to its host's
+// document: at the top of a shadow tree the lookup continues at the
+// host (Issue #980).
 func (b *docBinding) ownerDocOf(n *dom.Node) *jswani.Object {
-	if top, _ := b.topOf(n); top != nil {
-		if owner, ok := b.docOwner[top]; ok {
-			return owner
+	for n != nil {
+		if top, _ := b.topOf(n); top != nil {
+			if owner, ok := b.docOwner[top]; ok {
+				return owner
+			}
 		}
-	}
-	for a := n; a != nil; a = a.Parent {
-		if d, ok := b.createdDoc[a]; ok {
-			return d
+		var last *dom.Node
+		for a := n; a != nil; a = a.Parent {
+			if d, ok := b.createdDoc[a]; ok {
+				return d
+			}
+			last = a
 		}
+		n = last.ShadowHost
 	}
 	return b.doc
+}
+
+// nodeConnected reports whether n is connected: its shadow-including
+// root is a document — in this model, the topmost ancestor is held in
+// some document's child list (a document-level child or the root of
+// its tree). Node.isConnected and the custom element lifecycle share
+// it.
+func (b *docBinding) nodeConnected(n *dom.Node) bool {
+	for a := n; a != nil; {
+		if _, ok := b.docOwner[a]; ok {
+			return true
+		}
+		if a.Parent != nil {
+			a = a.Parent
+			continue
+		}
+		// The top of a shadow tree: continue from the host —
+		// connectedness is shadow-including.
+		if a.ShadowHost != nil {
+			a = a.ShadowHost
+			continue
+		}
+		_, held := b.docKids[a]
+		return held
+	}
+	return false
+}
+
+// reown sets the node document of n and its shadow-including
+// descendants to d, by recording d in createdDoc (ownerDocOf follows
+// it while the nodes are detached). Template contents are not
+// descendants of their template (they live in b.contents) and keep
+// their owner.
+func (b *docBinding) reown(n *dom.Node, d *jswani.Object) {
+	b.createdDoc[n] = d
+	if n.ShadowRoot != nil {
+		b.reown(n.ShadowRoot, d)
+	}
+	for _, ch := range n.Children {
+		b.reown(ch, d)
+	}
+}
+
+// adopt is the DOM "adopt" steps for n into the document d (Issue
+// #980): n is removed from its parent (the removal reports its
+// childList record, so the custom element lifecycle runs
+// disconnectedCallback first), and when n's node document differs
+// from d the subtree is re-owned and onAdopt reports the change with
+// both documents, so adoptedCallback runs before the caller inserts n
+// and connectedCallback follows. Document.adoptNode and every insertion
+// (insertChildMode, the document child list) come through here; the
+// old document is read after the removal, which detachMode keeps
+// equal to the node's document while it was attached.
+func (b *docBinding) adopt(n *dom.Node, d *jswani.Object) {
+	detach(b, n)
+	old := b.ownerDocOf(n)
+	if old == d {
+		return
+	}
+	b.reown(n, d)
+	if b.onAdopt != nil {
+		b.onAdopt(n, old, d)
+	}
 }
 
 // docOwns reports whether the document object d owns n: n is in the
@@ -548,6 +618,11 @@ type docBinding struct {
 	// subtree made by createElement or cloneNode, so defined custom
 	// elements in it can be upgraded at once (customelements_jswani.go).
 	onCreate func(n *dom.Node)
+	// onAdopt, when set by the session, is called by adopt with the
+	// root of a subtree that moved from document oldDoc to newDoc,
+	// after its removal and before its insertion, so custom elements
+	// in it get adoptedCallback (customelements_jswani.go, Issue #980).
+	onAdopt func(n *dom.Node, oldDoc, newDoc *jswani.Object)
 	// eventTargetProto is EventTarget.prototype (see interfaces_jswani.go).
 	eventTargetProto *jswani.Object
 	// setEventTargetHook sets what `new EventTarget()` (and super() of
@@ -1195,7 +1270,12 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			b.syncChildList(n)
 			return
 		}
-		detach(b, c)
+		// The DOM insert steps adopt the node into the parent's
+		// document first: removal (disconnectedCallback), then
+		// adoptedCallback when the document changes, then the
+		// insertion below and its record (connectedCallback), in
+		// that order (Issue #980).
+		b.adopt(c, b.ownerDocOf(n))
 		c.Parent = n
 		at := len(n.Children)
 		for i, x := range n.Children {
@@ -2308,7 +2388,11 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 					case len(children) == 1:
 						conv = children[0]
 					case len(children) > 1:
+						// The fragment belongs to n's document, so
+						// the moves through it adopt only once
+						// (Issue #980).
 						frag := &dom.Node{Tag: fragmentTag}
+						b.createdDoc[frag] = b.ownerDocOf(n)
 						for _, child := range children {
 							insertChild(frag, child, nil)
 						}
@@ -3045,28 +3129,9 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		// comments are left alone).
 		o.Set("normalize", func() { b.normalizeTree(n) })
 		// Node.isConnected: true when the node's shadow-including
-		// root is a document — in this model, when the topmost
-		// ancestor is held in some document's child list (a
-		// document-level child or the root of its tree).
+		// root is a document (see nodeConnected).
 		o.DefineAccessorProperty("isConnected", vm.ToValue(func() bool {
-			for a := n; a != nil; {
-				if _, ok := b.docOwner[a]; ok {
-					return true
-				}
-				if a.Parent != nil {
-					a = a.Parent
-					continue
-				}
-				// The top of a shadow tree: continue from the
-				// host — connectedness is shadow-including.
-				if a.ShadowHost != nil {
-					a = a.ShadowHost
-					continue
-				}
-				_, held := b.docKids[a]
-				return held
-			}
-			return false
+			return b.nodeConnected(n)
 		}), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		// Node.isSameNode: identity, the legacy alias of ===.
 		o.Set("isSameNode", func(value jswani.Value) bool {
@@ -3707,7 +3772,9 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			if c == nil {
 				panic(vm.NewTypeError("the node to be inserted is not a Node"))
 			}
-			detach(b, c) // tree detach; also leaves any document list
+			// Tree detach (also leaves any document list) and
+			// adoption into this document (Issue #980).
+			b.adopt(c, d)
 			if placeholder {
 				c.Parent = root
 			} else {
@@ -4091,15 +4158,8 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		// importNode / adoptNode (Issue #866): the imported clone
 		// and the adopted node belong to this document while they
 		// are detached, which createdDoc records for every node of
-		// the subtree (ownerDocOf follows it until the node joins
-		// a tree).
-		var markOwned func(x *dom.Node)
-		markOwned = func(x *dom.Node) {
-			b.createdDoc[x] = d
-			for _, ch := range x.Children {
-				markOwned(ch)
-			}
-		}
+		// the shadow-including subtree (reown; ownerDocOf follows it
+		// until the node joins a tree).
 		nodeArg := func(call jswani.FunctionCall, method string) *dom.Node {
 			obj, _ := call.Argument(0).AsObject()
 			if obj != nil {
@@ -4127,7 +4187,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			src := nodeArg(call, "importNode")
 			deep := len(call.Arguments) > 1 && call.Argument(1).ToBoolean()
 			c := b.cloneWithContent(src, deep)
-			markOwned(c)
+			b.reown(c, d)
 			return wrap(c)
 		})
 		d.Set("adoptNode", func(call jswani.FunctionCall) jswani.Value {
@@ -4142,9 +4202,11 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 					return ao.Val()
 				}
 			}
+			// The adopt steps remove the node (disconnectedCallback)
+			// and, for a node of another document, re-own its
+			// subtree and run adoptedCallback (Issue #980).
 			src := nodeArg(call, "adoptNode")
-			detach(b, src)
-			markOwned(src)
+			b.adopt(src, d)
 			return wrap(src)
 		})
 		// document.links / anchors / images / forms (Issue #580): static
@@ -5191,7 +5253,8 @@ func cloneNode(n *dom.Node, deep bool) *dom.Node {
 // child-replacement paths (innerHTML, textContent, replaceChildren)
 // clear children in one go in their Go helpers; they call this
 // first so live iterators still retarget (Issue #860). With no
-// preRemove hook set it is just the sequential detach itself.
+// preRemove hook set it is just the sequential detach itself. Like
+// detachMode, it keeps each removed child's node document.
 func (b *docBinding) preRemoveChildren(n *dom.Node) {
 	for len(n.Children) > 0 {
 		c := n.Children[0]
@@ -5201,8 +5264,15 @@ func (b *docBinding) preRemoveChildren(n *dom.Node) {
 		if b != nil && b.rangeRemove != nil {
 			b.rangeRemove(c)
 		}
+		var owner *jswani.Object
+		if b != nil {
+			owner = b.ownerDocOf(c)
+		}
 		n.Children = n.Children[1:]
 		c.Parent = nil
+		if b != nil && b.ownerDocOf(c) != owner {
+			b.createdDoc[c] = owner
+		}
 	}
 }
 
@@ -5242,6 +5312,14 @@ func detachMode(b *docBinding, n *dom.Node, emit bool) {
 	if b != nil && b.preRemove != nil {
 		b.preRemove(n)
 	}
+	// Removal keeps the node document: ownerDocOf derives it from
+	// the tree while n is attached, so it is pinned in createdDoc
+	// when the detached n would otherwise resolve to another one
+	// (adopt reads it as the old document, Issue #980).
+	var owner *jswani.Object
+	if b != nil {
+		owner = b.ownerDocOf(n)
+	}
 	var prevSib, nextSib *dom.Node
 	for i, c := range p.Children {
 		if c == n {
@@ -5256,6 +5334,9 @@ func detachMode(b *docBinding, n *dom.Node, emit bool) {
 		}
 	}
 	n.Parent = nil
+	if b != nil && b.ownerDocOf(n) != owner {
+		b.createdDoc[n] = owner
+	}
 	if emit {
 		b.childListMutating(p, nil, []*dom.Node{n}, prevSib, nextSib)
 	}

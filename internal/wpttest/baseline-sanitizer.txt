@@ -40,9 +40,7 @@ wpt:sethtml-context.tentative.html#6 fail
 wpt:sethtml-context.tentative.html#8 fail
 wpt:sethtml-custom-element-reactions.html#1 fail
 wpt:sethtml-custom-element-reactions.html#3 fail
-wpt:sethtml-custom-element-reactions.html#4 fail
 wpt:sethtml-custom-element-reactions.html#5 fail
-wpt:sethtml-custom-element-reactions.html#6 fail
 wpt:sethtml-custom-element-reactions.html#7 fail
 wpt:sethtml-noscript.html#0 fail
 wpt:sethtml-noscript.html#1 fail

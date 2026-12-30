@@ -4,6 +4,7 @@ package scripting
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -15,13 +16,29 @@ import (
 // Custom elements (Issue #462): window.customElements
 // (CustomElementRegistry) for autonomous custom elements, with the
 // connectedCallback / disconnectedCallback / attributeChangedCallback
-// lifecycle.
+// lifecycle, and adoptedCallback (Issue #980).
+//
+// The lifecycle follows the shadow-including tree: walk descends into
+// shadow roots, and connected / disconnected follow connection to any
+// document (docBinding.nodeConnected), not only the main one. Adoption
+// is detected by docBinding.adopt (Document.adoptNode and every
+// insertion), which compares the node document before and after;
+// it runs after the removal record (disconnectedCallback) and before
+// the insertion record (connectedCallback), and reports through
+// docBinding.onAdopt, where adoptedCallback(oldDocument, newDocument)
+// runs for the upgraded elements of the subtree in tree order.
 //
 // Simplifications against the spec:
 //   - customized built-in elements are not supported: options.extends is
 //     ignored (the name is registered as an autonomous element);
-//   - Shadow DOM, ElementInternals / formAssociated and adoptedCallback
-//     are not implemented;
+//   - ElementInternals / formAssociated are not implemented;
+//   - template contents have no separate "template contents owner
+//     document": a template's content belongs to the template's
+//     document, so appending template.content elsewhere adopts from that
+//     document, and moving a template element does not adopt its content;
+//   - inserting a fragment of several nodes runs every adoptedCallback
+//     before the connectedCallbacks (one insertion record covers them),
+//     where the spec interleaves them per node;
 //   - errors are Error objects whose name is the DOMException name
 //     (SyntaxError, NotSupportedError), not DOMException instances;
 //   - callbacks run synchronously from the mutation that triggered them
@@ -30,7 +47,29 @@ import (
 //     the value it already has (the mutation path reports no change);
 //   - only elements in the document tree are upgraded by define() and
 //     by connection; detached elements upgrade through createElement,
-//     cloneNode or customElements.upgrade().
+//     cloneNode or customElements.upgrade();
+//   - reactions nested more than ceMaxReactionDepth deep stop with a
+//     logged RangeError, standing in for the JS stack limit (see
+//     ceMaxReactionDepth).
+
+// ceMaxReactionDepth bounds how deeply custom element reactions
+// (upgrade constructors and lifecycle callbacks) may nest. Because
+// callbacks run synchronously, a callback whose DOM change triggers
+// another reaction recurses on the Go stack. The recursion can be
+// legitimately unbounded: in WPT custom-elements/many-slots-crash.html
+// each connectedCallback attaches a shadow root and inserts a fresh
+// clone holding another instance of itself, which is connected
+// (shadow-including) and so upgrades and connects in turn, forever.
+// The tree is not cyclic; it grows a new level of new nodes per
+// reaction. A browser ends that chain when the JS stack overflows (a
+// RangeError reported from the innermost callback). Here the nesting
+// crosses native calls, which the JS stack limit does not see, so it
+// never ended (the WPT run hung in walk). The fix therefore belongs
+// here, at the reaction nesting, rather than in walk (a visited set
+// would not help: every level is new nodes) or in the tree-building
+// paths (the structure they build is valid). Real pages nest a few
+// levels; the cap is generous for them and cheap to unwind.
+const ceMaxReactionDepth = 64
 
 // ceDef is one registry entry.
 type ceDef struct {
@@ -40,6 +79,7 @@ type ceDef struct {
 	observed     map[string]bool
 	connected    jswani.Callable
 	disconnected jswani.Callable
+	adopted      jswani.Callable
 	attrChanged  jswani.Callable
 }
 
@@ -118,8 +158,12 @@ func (s *jswaniSession) installCustomElements() {
 		}
 	}
 
-	// walk visits n and its element descendants in document order, over
-	// a snapshot of each child list.
+	// walk visits n and its element descendants in shadow-including
+	// tree order (a host, then its shadow tree, then its children),
+	// over a snapshot of each child list. It assumes the
+	// shadow-including tree is acyclic and needs no visited set; a
+	// subtree that keeps growing while fn runs reactions is bounded by
+	// ceMaxReactionDepth instead.
 	var walk func(n *dom.Node, fn func(*dom.Node))
 	walk = func(n *dom.Node, fn func(*dom.Node)) {
 		if n.IsText() {
@@ -129,31 +173,72 @@ func (s *jswaniSession) installCustomElements() {
 		if n.Tag == "template" {
 			return // template contents are inert
 		}
+		if n.ShadowRoot != nil {
+			walk(n.ShadowRoot, fn)
+		}
 		for _, c := range slices.Clone(n.Children) {
 			walk(c, fn)
 		}
 	}
-	// live reports whether n is in the document and not inside a
-	// <template>.
-	live := func(n *dom.Node) bool {
-		if !connectedTo(n, s.b.root) {
-			return false
-		}
-		for a := n.Parent; a != nil; a = a.Parent {
-			if a.Tag == "template" {
-				return false
+	// inTemplate reports whether a shadow-including ancestor of n is
+	// a <template>.
+	inTemplate := func(n *dom.Node) bool {
+		for a := n; a != nil; {
+			if a != n && a.Tag == "template" {
+				return true
+			}
+			if a.Parent != nil {
+				a = a.Parent
+			} else {
+				a = a.ShadowHost
 			}
 		}
+		return false
+	}
+	// live reports whether n is in the main document (shadow trees
+	// included) and not inside a <template>: such elements are
+	// upgraded, the others only when created or upgraded explicitly.
+	live := func(n *dom.Node) bool {
+		return shadowConnectedTo(n, s.b.root) && !inTemplate(n)
+	}
+	// attached reports whether n is connected to any document and not
+	// inside a <template>: an upgraded element moved into another
+	// document (adoptNode, appendChild across documents) is connected
+	// there too.
+	attached := func(n *dom.Node) bool {
+		return s.b.nodeConnected(n) && !inTemplate(n)
+	}
+	// reactionDepth counts the reactions (upgrade constructors and
+	// lifecycle callbacks) running on the stack right now.
+	reactionDepth := 0
+	// tooDeep reports, and logs as the RangeError a browser would
+	// report, that a reaction for n would nest past
+	// ceMaxReactionDepth (see there).
+	tooDeep := func(n *dom.Node) bool {
+		if reactionDepth < ceMaxReactionDepth {
+			return false
+		}
+		s.log("error", "custom element <"+n.Tag+">: RangeError: Maximum call stack size exceeded (custom element reactions nested more than "+
+			strconv.Itoa(ceMaxReactionDepth)+" deep)")
 		return true
 	}
 	callCB := func(cb jswani.Callable, n *dom.Node, args ...jswani.Value) {
-		if cb != nil {
-			s.call("custom element callback", cb, s.b.wrap(n), args...)
+		if cb == nil || tooDeep(n) {
+			return
 		}
+		reactionDepth++
+		defer func() { reactionDepth-- }()
+		s.call("custom element callback", cb, s.b.wrap(n), args...)
 	}
 
 	upgrade := func(n *dom.Node, def *ceDef) {
 		if upgraded[n] != nil || failed[n] {
+			return
+		}
+		if tooDeep(n) {
+			// The constructor would have thrown the RangeError: the
+			// element is failed, as for any constructor exception.
+			failed[n] = true
 			return
 		}
 		upgraded[n] = def
@@ -161,7 +246,9 @@ func (s *jswaniSession) installCustomElements() {
 		obj.SetPrototype(def.proto)
 		pending = n
 		constructing[n] = true
+		reactionDepth++
 		res, err := runCtor(jswani.Undefined(), def.ctor.Val())
+		reactionDepth--
 		delete(constructing, n)
 		pending = nil
 		failure := ""
@@ -184,7 +271,7 @@ func (s *jswaniSession) installCustomElements() {
 				}
 			}
 		}
-		if live(n) {
+		if attached(n) {
 			connected[n] = true
 			callCB(def.connected, n)
 		}
@@ -254,7 +341,7 @@ func (s *jswaniSession) installCustomElements() {
 			}
 			for _, a := range ev.Added {
 				walk(a, func(x *dom.Node) {
-					if !live(x) {
+					if !attached(x) {
 						return
 					}
 					if def := upgraded[x]; def != nil {
@@ -262,12 +349,27 @@ func (s *jswaniSession) installCustomElements() {
 							connected[x] = true
 							callCB(def.connected, x)
 						}
-					} else if def := defs[x.Tag]; def != nil {
+					} else if def := defs[x.Tag]; def != nil && live(x) {
 						upgrade(x, def)
 					}
 				})
 			}
 		}
+	}
+
+	// docBinding.adopt reports a subtree that changed documents after
+	// its removal and before its insertion (Issue #980): every
+	// upgraded element in it gets adoptedCallback(oldDocument,
+	// newDocument), in shadow-including tree order.
+	s.b.onAdopt = func(n *dom.Node, oldDoc, newDoc *jswani.Object) {
+		if len(upgraded) == 0 {
+			return
+		}
+		walk(n, func(x *dom.Node) {
+			if def := upgraded[x]; def != nil && def.adopted != nil {
+				callCB(def.adopted, x, oldDoc.Val(), newDoc.Val())
+			}
+		})
 	}
 
 	protoR := vm.NewObject()
@@ -312,6 +414,7 @@ func (s *jswaniSession) installCustomElements() {
 		def := &ceDef{name: name, ctor: ctor, proto: proto, observed: map[string]bool{}}
 		def.connected = getCB("connectedCallback")
 		def.disconnected = getCB("disconnectedCallback")
+		def.adopted = getCB("adoptedCallback")
 		def.attrChanged = getCB("attributeChangedCallback")
 		if def.attrChanged != nil {
 			if v := ctor.Get("observedAttributes"); !v.IsZero() && !jswani.IsUndefined(v) {
