@@ -14,8 +14,14 @@
 // (Issue #944, likewise measured and baselined only: its vendored
 // HTML suites all need WebDriver BiDi or are manual tests, so the
 // measured rate is a harness-coverage figure, not a verdict on
-// the console implementation), and hr-time (Issue #945, likewise
-// measured and baselined only; no product fixes). Everything
+// the console implementation), hr-time (Issue #945, likewise
+// measured and baselined only; no product fixes), and web-locks
+// (Issue #946, likewise measured and baselined only: every
+// vendored HTML suite is a secure-context .https.html file and
+// is skipped, and the rest of the upstream suite is
+// .https.any.js sources, so the area measures no subtests at
+// all yet — the figure records that the Web Locks surface is
+// entirely unmeasured, not a pass rate). Everything
 // lives behind the "wpt" build
 // tag and runs only through `just test-wpt` (which adds the
 // asagao_js tag), so `go test ./...` and `just check` never pay
@@ -44,8 +50,10 @@
 // baseline-ranges.txt, baseline-parsing.txt,
 // baseline-collections.txt, baseline-lists.txt,
 // baseline-abort.txt, baseline-sanitizer.txt,
-// baseline-custom-elements.txt, baseline-shadow-dom.txt and
-// baseline-console.txt and baseline-hr-time.txt, one
+// baseline-custom-elements.txt, baseline-shadow-dom.txt,
+// baseline-console.txt, baseline-hr-time.txt and
+// baseline-web-locks.txt (empty: every vendored file of the
+// area is skipped), one
 // `wpt:<file>#<subtest-index> <class>` per line. A run passes only
 // when the actual failure set equals the area's baseline.
 // Regenerate with UPDATE_BASELINE=1.

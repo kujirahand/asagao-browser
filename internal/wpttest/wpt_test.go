@@ -205,6 +205,28 @@ var skippedFiles = map[string]map[string]string{
 		"cross-origin-isolated-timing-attack.https.html":              "secure-context-required",
 		"raf-coarsened-time.https.html":                               "secure-context-required",
 	},
+	"web-locks": {
+		// Every top-level HTML suite of this area is served by
+		// WPT only over HTTPS (secure context): the Web Locks API
+		// itself is a secure-context API, and several suites
+		// additionally assume a WPT server (cross-origin frames
+		// via get-host-info, service-worker helpers with {{...}}
+		// substitution). The file-based harness provides neither,
+		// so all seven files are skipped with the same reason as
+		// the .https.html files of the other areas (Issue #946).
+		// The area therefore measures no subtests at all yet; the
+		// bulk of the upstream suite is .https.any.js sources,
+		// which are not vendored (generated wrappers, see
+		// testdata/wpt/README.md). Revisit when the harness gains
+		// a secure context or .any.js expansion.
+		"clientids.https.html":                       "secure-context-required",
+		"frames.https.html":                          "secure-context-required",
+		"non-fully-active.https.html":                "secure-context-required",
+		"opaque-origin.https.html":                   "secure-context-required",
+		"partitioned-web-locks.tentative.https.html": "secure-context-required",
+		"query-ordering.https.html":                  "secure-context-required",
+		"workers.https.html":                         "secure-context-required",
+	},
 	"domparsing": {
 		// Needs the WPT server's {{...}} template substitution.
 		"innerhtml-mxss.sub.html": "wpt-server-substitution",
@@ -897,6 +919,10 @@ func TestWPTConsole(t *testing.T) {
 
 func TestWPTHrTime(t *testing.T) {
 	runArea(t, "wpt-hr-time", "hr-time", "baseline-hr-time.txt")
+}
+
+func TestWPTWebLocks(t *testing.T) {
+	runArea(t, "wpt-web-locks", "web-locks", "baseline-web-locks.txt")
 }
 
 func itoa(i int) string {

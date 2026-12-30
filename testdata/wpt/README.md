@@ -1,7 +1,7 @@
-# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time)
+# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks)
 
 Vendored subset of [web-platform-tests/wpt](https://github.com/web-platform-tests/wpt)
-for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945). The tests run only via
+for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946). The tests run only via
 `just test-wpt`; the normal test suite does not read this directory.
 
 ## Contents and provenance
@@ -41,6 +41,8 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944
 | `console/helper.js` (shared helper for the console BiDi suites) | `console/` | 1 |
 | `hr-time/*.html` (top level only) | `hr-time/` | 15 |
 | `hr-time/resources/*` (frame documents and shared scripts) | `hr-time/resources/` | 12 |
+| `web-locks/*.html` (top level only; all seven are `.https.html`) | `web-locks/` | 7 |
+| `web-locks/resources/*` (frame documents, worker scripts and shared helpers for the web-locks suites) | `web-locks/resources/` | 9 |
 
 
 - Snapshot commit: `75c374df604fcf5c0057cee2f519ed69247472df` (2026-12-21)
@@ -101,6 +103,22 @@ Not vendored, with reasons:
   harness ever gains `.any.js` expansion.
 - `console/META.yml` and `console/WEB_FEATURES.yml`: repository
   metadata, not test content (same as sanitizer-api below).
+- Almost all of `web-locks/`: 15 `.https.any.js` sources, one
+  `.any.js` source (`non-secure-context`) and one
+  `.https.window.js` source (`windows`) are not vendored —
+  generated HTML wrappers are out of scope, as for every other
+  area (see the first bullet) — and the `bfcache/` subdirectory
+  (tentative `.https.html` / `.https.window.js` suites) and the
+  `crashtests/` subdirectory are not vendored either
+  (subdirectories other than `resources/`, crash tests; see the
+  same policies above). Together with the seven vendored
+  `.https.html` files, which are all skipped as
+  secure-context-required, this means the area currently
+  measures nothing (see the measured results for Issue #946
+  below).
+- `web-locks/META.yml`, `web-locks/WEB_FEATURES.yml` and
+  `web-locks/README.md`: repository metadata / documentation,
+  not test content.
 - `sanitizer-api/META.yml` and `WEB_FEATURES.yml`: repository
   metadata, not test content.
 - `*.html.headers` files (five under `sanitizer-api/`, two under
@@ -170,7 +188,8 @@ Each area has its own baseline file in `internal/wpttest`
 `baseline-collections.txt`, `baseline-lists.txt`,
 `baseline-abort.txt`, `baseline-sanitizer.txt`,
 `baseline-custom-elements.txt`, `baseline-shadow-dom.txt`,
-`baseline-console.txt` / `baseline-hr-time.txt`) and its own summary line, so the areas' pass
+`baseline-console.txt` / `baseline-hr-time.txt` /
+`baseline-web-locks.txt`) and its own summary line, so the areas' pass
 rates stay visible separately. Files the harness does not run at all
 are listed in `skippedFiles` in `wpt_test.go` with a reason (testdriver
 trusted input, secure-context `.https.html`, WPT server `{{...}}`
@@ -476,6 +495,54 @@ with it (see the last bullet).
   subtests. Other areas' logged pass counts rise by their
   skipped-file counts from the figures recorded above; no area's
   pass-rate goes down, and no baseline comparison is affected.
+
+## Measured results (2026-12-30, Issue #946)
+
+The `web-locks` area was vendored, measured and baselined only;
+no product code was changed for it.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| web-locks | 0 | 7 | 0 | 0 | 0.0% |
+
+The 0.0% is not a pass rate at all — no subtest ran, so there is
+nothing to divide. It records that the Web Locks surface is
+entirely unmeasured by this harness:
+
+- All seven top-level HTML suites are `.https.html` files: WPT
+  serves them only over HTTPS, the Web Locks API
+  (`navigator.locks`) is a secure-context API, and several suites
+  additionally assume a WPT server (cross-origin frame URLs from
+  `/common/get-host-info.sub.js`, the service-worker test helpers
+  with `{{...}}` substitution, a real `Worker` / `ServiceWorker`).
+  They are skipped as `secure-context-required`, with the same
+  reason as the `.https.html` files of the other areas. Unlike
+  the console BiDi files of Issue #944 they are not kept in the
+  baseline as failures: secure-context skipping is the harness's
+  established category for `.https.html` files (dom/nodes,
+  dom/events, hr-time), and a `fail` entry would claim a verdict
+  on files that never ran. The baseline file is therefore empty.
+- The rest of the upstream suite cannot be vendored at all yet:
+  15 `.https.any.js` sources, one `.any.js` source and one
+  `.https.window.js` source need generated HTML wrappers (out of
+  scope for every area), and the `bfcache/` and `crashtests/`
+  subdirectories are outside the vendoring policy.
+- Independently of the harness, asagao does not implement
+  `navigator.locks` at all (no `LockManager` in
+  `internal/scripting`, listed neither as supported nor in
+  `docs/unsupported.md`), so there is currently no Web Locks
+  behaviour for a future harness expansion to pass against.
+  Implementing the API is a separate issue if it is ever wanted;
+  making this area measurable first needs a secure context in
+  the harness or `.any.js` expansion (the same blocker as the
+  console `.any.js` group of Issue #944).
+- Note on the summary line: the harness accounting bug that
+  made `finish` subtract the skipped *file* count from the
+  *subtest* total (which logged `pass=-7` for this area) was
+  fixed with Issue #945 (PR #969, merged into main), so the
+  summary now logs `pass=0`, as in the table above. No baseline
+  comparison is affected either way (the baseline is empty and
+  there are no failures).
 
 ## Updating
 
