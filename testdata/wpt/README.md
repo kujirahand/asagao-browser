@@ -1,7 +1,7 @@
-# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS)
+# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies)
 
 Vendored subset of [web-platform-tests/wpt](https://github.com/web-platform-tests/wpt)
-for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941). The tests run only via
+for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940). The tests run only via
 `just test-wpt`; the normal test suite does not read this directory.
 
 ## Contents and provenance
@@ -51,6 +51,7 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944
 | `quirks/support/test-ref-iframe.js` (helper for the quirks reftests) | `quirks/support/` | 1 |
 | `compat/*.html` (top level only) | `compat/` | 74 |
 | `cors/*.html` (top level only; the area's only two `.html` suites, both `.sub` / server-driven) | `cors/` | 2 |
+| `cookies/*.html` (top level only; the area's only three top-level suites — the rest of the area lives in topic subdirectories, see below) | `cookies/` | 3 |
 
 
 - Snapshot commit: `75c374df604fcf5c0057cee2f519ed69247472df` (2026-12-21)
@@ -186,6 +187,58 @@ Not vendored, with reasons:
 - `cors/META.yml`, `cors/WEB_FEATURES.yml` and
   `cors/README.md`: repository metadata / documentation,
   not test content.
+- Almost all of `cookies/`: unlike the other areas, the
+  area's suites live almost entirely in topic
+  subdirectories — `attributes/`, `domain/`, `encoding/`,
+  `name/`, `ordering/`, `origin-bound-cookies/`,
+  `partitioned-cookies/`, `path/`, `prefix/`, `samesite/`,
+  `samesite-none-secure/`, `schemeful-same-site/`,
+  `secure/`, `size/`, `third-party-cookies/` and `value/`
+  hold 78 `.html` suites between them — and subdirectories
+  other than `resources/` / `support/` are not vendored, as
+  for every other area (see the policies above). Only the
+  three top-level suites are vendored. The subdirectory
+  suites would not become measurable by vendoring alone:
+  the document.cookie parsing groups (`name/`, `value/`,
+  `size/`, `encoding/`, most of `attributes/` and the
+  `prefix/*document-cookie*` files) all drive their cases
+  through `cookies/resources/cookie-test.js`, whose
+  `domCookieTest` and `httpCookieTest` both call
+  `test_driver.delete_all_cookies()` around every case,
+  and the harness has no testdriver at all; the HTTP
+  groups (`attributes/` HTTP cases, `domain/`, `secure/`,
+  `samesite/`, …) additionally fetch the wptserve Python
+  handlers under `cookies/resources/` (`cookie.py`,
+  `set.py`, `drop.py`, the `setSameSite*` / `dropSameSite*`
+  family, …) so a server has to answer with real
+  `Set-Cookie` headers; and a large share are
+  `.https.html` (secure context), `.sub.html`
+  (`{{...}}` substitution) or cross-site frame suites.
+  `cookies/resources/` is therefore not vendored either:
+  it is the server machinery itself (Python handlers) plus
+  the shared helpers and frame documents of the
+  non-vendored suites (`cookie-test.js`,
+  `cookie-helper.sub.js`, `testharness-helpers.js`,
+  `echo-cookie.html`, `navigate.html`). The seven
+  generated sources — the top-level
+  `set-and-delete-document-cookie.window.js`,
+  `attributes/httponly-overwrite.https.window.js`, the
+  three `path/*.https.window.js`,
+  `prefix/__host.explicit-path.https.window.js` and
+  `value/value-overwrite.https.window.js` — are not
+  vendored, as for every other area (see the first
+  bullet). Revisit the parsing groups if the harness ever
+  gains a testdriver shim covering `delete_all_cookies`
+  (that plus subdirectory vendoring would unlock the
+  document.cookie parsing surface, which asagao does
+  implement); the HTTP groups need the same WPT-server
+  equivalent as the cors area (Issue #941).
+- `cookies/META.yml`, `cookies/WEB_FEATURES.yml`,
+  `cookies/README.md` and `cookies/__init__.py` (and the
+  per-subdirectory `WEB_FEATURES.yml` files and
+  `domain/*.sub.headers` / `secure/*.headers` server
+  configuration): repository metadata / server machinery,
+  not test content.
 - `sanitizer-api/META.yml` and `WEB_FEATURES.yml`: repository
   metadata, not test content.
 - `*.html.headers` files (five under `sanitizer-api/`, two under
@@ -287,7 +340,8 @@ Each area has its own baseline file in `internal/wpttest`
 `baseline-console.txt` / `baseline-hr-time.txt` /
 `baseline-web-locks.txt` /
 `baseline-storage.txt` / `baseline-quirks.txt` /
-`baseline-compat.txt` / `baseline-cors.txt`) and its own summary line, so the areas' pass
+`baseline-compat.txt` / `baseline-cors.txt` /
+`baseline-cookies.txt`) and its own summary line, so the areas' pass
 rates stay visible separately. Files the harness does not run at all
 are listed in `skippedFiles` in `wpt_test.go` with a reason (testdriver
 trusted input, secure-context `.https.html`, WPT server `{{...}}`
@@ -801,6 +855,50 @@ no product code was changed for it.
   (1 of 1) and 4 of 5 subtests of
   `webkit-device-pixel-ratio-serialization.html`.
 
+## Measured results (2026-12-30, Issue #940)
+
+The `cookies` area was vendored, measured and baselined only;
+no product code was changed for it.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| cookies | 3 | 0 | 2 | 1 | 66.7% |
+
+The 66.7% covers only the area's three top-level suites —
+the rest of the upstream area lives in topic
+subdirectories, which are not vendored (see the
+not-vendored notes above), so the figure says nothing
+about the subdirectory surface (the document.cookie
+parsing groups, the HTTP `Set-Cookie` groups, SameSite,
+partitioned cookies, …):
+
+- Passing today: `meta-blocked.html` (a `<meta>`
+  set-cookie is indeed ignored) and
+  `cookie-enabled-noncookie-frame.html`
+  (`navigator.cookieEnabled` reported from a sandboxed
+  srcdoc frame through postMessage).
+- The one failure is `navigated-away.html`: the suite
+  saves an `about:blank` iframe's document, reads its
+  `cookie` (which must see the parent document's cookie),
+  then navigates the frame away and asserts the saved
+  document's cookie is empty. In asagao the saved frame
+  document's `document.cookie` comes back undefined, so
+  the first read already dies with "Cannot read property
+  'indexOf' of undefined or null". The frameless /
+  detached-document cookie behaviour is a product-side
+  question (the frame sub-session's documents apparently
+  do not get a cookie value at all), recorded here as a
+  follow-up candidate rather than fixed as part of a
+  measurement.
+- Follow-up candidates, deliberately not done here: a
+  testdriver shim covering `delete_all_cookies` plus
+  subdirectory vendoring would unlock the document.cookie
+  parsing groups (`name/`, `value/`, `size/`,
+  `encoding/`, `attributes/`, the `prefix/`
+  document-cookie files), whose shared `cookie-test.js`
+  needs nothing else from the server; the HTTP groups
+  need the WPT-server equivalent already recorded for
+  the cors area (Issue #941).
 
 ## Measured results (2026-12-30, Issue #941)
 

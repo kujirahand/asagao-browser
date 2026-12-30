@@ -1100,6 +1100,10 @@ func TestWPTCompat(t *testing.T) {
 	runArea(t, "wpt-compat", "compat", "baseline-compat.txt")
 }
 
+func TestWPTCookies(t *testing.T) {
+	runArea(t, "wpt-cookies", "cookies", "baseline-cookies.txt")
+}
+
 func TestWPTQuirks(t *testing.T) {
 	runArea(t, "wpt-quirks", "quirks", "baseline-quirks.txt")
 }
