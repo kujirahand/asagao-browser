@@ -169,12 +169,19 @@ func (b *docBinding) nodeConnected(n *dom.Node) bool {
 // reown sets the node document of n and its shadow-including
 // descendants to d, by recording d in createdDoc (ownerDocOf follows
 // it while the nodes are detached). Template contents are not
-// descendants of their template (they live in b.contents) and keep
-// their owner.
+// descendants of their template (they live in b.contents), and the
+// spec gives them a separate inert document; this model has none, so a
+// content fragment simply follows its template's document and is
+// re-owned along with it. Otherwise a deep-imported template's content
+// would stay recorded in the source document, and inserting a node of
+// the destination document into that content would adopt it back.
 func (b *docBinding) reown(n *dom.Node, d *jswani.Object) {
 	b.createdDoc[n] = d
 	if n.ShadowRoot != nil {
 		b.reown(n.ShadowRoot, d)
+	}
+	if f, ok := b.contents[n]; ok {
+		b.reown(f, d)
 	}
 	for _, ch := range n.Children {
 		b.reown(ch, d)
@@ -193,10 +200,18 @@ func (b *docBinding) reown(n *dom.Node, d *jswani.Object) {
 // do: the removal runs disconnectedCallback, which may re-enter and
 // move n to yet another document, and reading afterwards would then
 // report that document instead of the one n was adopted from.
+//
+// After the removal, two cases need no report. If n already belongs
+// to d, either it always did or the disconnectedCallback inserted it
+// into d itself, and that inner insertion has already run adopt and
+// reported the move; reporting again would fire adoptedCallback
+// twice. If n was d's to begin with but a callback moved it elsewhere,
+// it stays where the callback put it: that move did its own reporting,
+// and taking it back here would undo the callback's work.
 func (b *docBinding) adopt(n *dom.Node, d *jswani.Object) {
 	old := b.ownerDocOf(n)
 	detach(b, n)
-	if old == d {
+	if b.ownerDocOf(n) == d || old == d {
 		return
 	}
 	b.reown(n, d)
@@ -315,6 +330,12 @@ func isEqualNode(a, c *dom.Node) bool {
 // removeDocChild detaches c from whichever document's child list
 // holds it, if any (Issue #862).
 func (b *docBinding) removeDocChild(c *dom.Node) {
+	b.removeDocChildMode(c, true)
+}
+
+// removeDocChildMode is removeDocChild; with emit=false no childList
+// record is queued, matching detachMode's emit=false.
+func (b *docBinding) removeDocChildMode(c *dom.Node, emit bool) {
 	if b == nil {
 		return
 	}
@@ -343,7 +364,7 @@ func (b *docBinding) removeDocChild(c *dom.Node) {
 		// child of a placeholder document still has the placeholder
 		// root as its Parent, and detachMode reports its removal from
 		// there; reporting here as well would duplicate the record.
-		if hasOwner && c.Parent == nil {
+		if emit && hasOwner && c.Parent == nil {
 			if r := b.docRoots[owner]; r != nil {
 				b.childListMutating(r, nil, []*dom.Node{c}, prevSib, nextSib)
 			}
@@ -1321,9 +1342,22 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		// inserted c somewhere else. The spec defers those reactions
 		// until the insertion completes; this model cannot, so take c
 		// out again before linking it here, keeping it in one place.
+		// That removal reports a record too, and a disconnectedCallback
+		// can put c back every time, so a second pass removes it
+		// without a record: no record means no callback, and c is
+		// then guaranteed to sit nowhere else.
 		if _, held := b.docKids[c]; c.Parent != nil || held {
 			detach(b, c)
 		}
+		if _, held := b.docKids[c]; c.Parent != nil || held {
+			detachMode(b, c, false)
+		}
+		// The callbacks may also have rearranged the tree so that c is
+		// now an ancestor of n (an adoptedCallback appending n to
+		// c, say). The check at the top ran before that; linking now
+		// would make the Parent chain a cycle and every recursive tree
+		// walk would overflow the stack, so validate again.
+		checkChild(n, c)
 		c.Parent = n
 		at := len(n.Children)
 		for i, x := range n.Children {
@@ -3820,8 +3854,31 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			// have inserted c somewhere else. The spec defers those
 			// reactions until the insertion completes; this model
 			// cannot, so take c out again to keep it in one place.
+			// A disconnectedCallback can put c back on every removal,
+			// so a second pass removes it without a record (no record,
+			// no callback), which always leaves c in no other list.
 			if _, held := b.docKids[c]; c.Parent != nil || held {
 				detach(b, c)
+			}
+			if _, held := b.docKids[c]; c.Parent != nil || held {
+				detachMode(b, c, false)
+			}
+			// The callbacks may also have added another element or
+			// doctype to this document after the caller validated the
+			// insertion, so check the one-element / one-doctype
+			// constraints again before linking c.
+			if isEl, isDt := isElementNode(c), c.Tag == doctypeTag; isEl || isDt {
+				for _, k := range dk.list {
+					if k == c {
+						continue
+					}
+					if isEl && isElementNode(k) {
+						panic(hierarchyErr("the document already has an element child"))
+					}
+					if isDt && k.Tag == doctypeTag {
+						panic(hierarchyErr("the document already has a doctype"))
+					}
+				}
 			}
 			if placeholder {
 				c.Parent = root
@@ -3988,6 +4045,13 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			return children, nonIns
 		}
 		removeDocChildNode := func(c *dom.Node) {
+			// A callback that ran since the caller looked (one of the
+			// lifecycle callbacks of a replace or replaceChildren) may
+			// already have moved c out of this document; clearing its
+			// registrations now would clobber those of its new place.
+			if dk.index(c) < 0 {
+				return
+			}
 			// NodeIterator pre-remove steps run while c is still a
 			// child (Issue #860).
 			if b.preRemove != nil {
@@ -4113,8 +4177,13 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			for _, leaf := range leaves {
 				validateDocInsert(leaf, ref, old)
 			}
-			insertDocLeaves(leaves, ref)
+			// Remove the old child before inserting, as the spec's
+			// replace does: inserting first would let the new root's
+			// connectedCallback observe a document with two element
+			// children, and run before the old root's
+			// disconnectedCallback.
 			removeDocChildNode(old)
+			insertDocLeaves(leaves, ref)
 			return oldChild
 		}
 		docAppend := func(call jswani.FunctionCall) jswani.Value {
@@ -5384,7 +5453,7 @@ func detachMode(b *docBinding, n *dom.Node, emit bool) {
 	// A node held in a document's child list leaves that list when
 	// it is detached or moved into the tree (Issue #862).
 	if b != nil {
-		b.removeDocChild(n)
+		b.removeDocChildMode(n, emit)
 	}
 	p := n.Parent
 	if p == nil {

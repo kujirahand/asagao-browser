@@ -274,3 +274,197 @@ func TestCustomElementsDepthCapNoDisconnectedWithoutConnected(t *testing.T) {
 		"log: "+m+" true -1",
 		"log: "+m+" 0 -1")
 }
+
+func TestCustomElementsAdoptedCallbackCannotCycleParent(t *testing.T) {
+	// The adoptedCallback makes the insertion target a child of the
+	// element being inserted. The insertion validates again after
+	// adopting and throws, instead of linking a Parent cycle.
+	got := runCustomElements(t, `<p>x</p>`, `
+		var doc2 = document.implementation.createHTMLDocument('');
+		var dest = document.createElement('div');
+		document.body.appendChild(dest);
+		class XCyc extends HTMLElement {
+			adoptedCallback() { this.appendChild(dest); }
+		}
+		customElements.define('x-cyc', XCyc);
+		var el = document.createElement('x-cyc');
+		doc2.adoptNode(el);
+		try { dest.appendChild(el); console.log('no throw'); }
+		catch (e) { console.log(e.name); }
+		console.log(el.parentNode === null, el.isConnected, dest.parentNode === el);
+	`)
+	// The callback already ran during adoptNode and made el an
+	// ancestor of dest, so the pre-insertion validity check rejects
+	// the appendChild with the spec's HierarchyRequestError.
+	checkCE(t, got,
+		"log: HierarchyRequestError",
+		"log: true false true")
+}
+
+func TestCustomElementsAdoptedCallbackCannotCycleParentDuringInsert(t *testing.T) {
+	// Same cycle, but the adoptedCallback runs during the very
+	// insertion it sabotages (the element is adopted by the
+	// appendChild itself): the insertion validates again after
+	// adopting, and its internal check throws instead of linking
+	// a Parent cycle.
+	got := runCustomElements(t, `<p>x</p>`, `
+		var doc2 = document.implementation.createHTMLDocument('');
+		var dest = doc2.createElement('div');
+		class XCyc2 extends HTMLElement {
+			adoptedCallback() { this.appendChild(dest); }
+		}
+		customElements.define('x-cyc2', XCyc2);
+		var el = document.createElement('x-cyc2');
+		try { dest.appendChild(el); console.log('no throw'); }
+		catch (e) { console.log(e.name); }
+		console.log(el.parentNode === null, el.isConnected, dest.parentNode === el);
+	`)
+	checkCE(t, got,
+		"log: TypeError",
+		"log: true false true")
+}
+
+func TestDocumentReplaceChildLifecycleOrder(t *testing.T) {
+	// Document.replaceChild removes the old root before inserting the
+	// new one: the old root is disconnected first, and the new root's
+	// connectedCallback sees a document with a single element child.
+	got := runCustomElements(t, `<p>x</p>`, `
+		var calls = [];
+		var doc2 = document.implementation.createHTMLDocument('');
+		function elementKids() {
+			return Array.prototype.filter.call(doc2.childNodes, function (n) { return n.nodeType === 1; }).length;
+		}
+		class XRoot extends HTMLElement {
+			connectedCallback() { calls.push('connected:' + this.id + ':' + elementKids()); }
+			disconnectedCallback() { calls.push('disconnected:' + this.id); }
+		}
+		customElements.define('x-root', XRoot);
+		var a = document.createElement('x-root');
+		a.id = 'a';
+		var b = document.createElement('x-root');
+		b.id = 'b';
+		doc2.replaceChild(a, doc2.documentElement);
+		calls = [];
+		doc2.replaceChild(b, a);
+		console.log(calls.join(','));
+		console.log(doc2.documentElement === b, elementKids(), a.isConnected);
+	`)
+	checkCE(t, got,
+		"log: disconnected:a,connected:b:1",
+		"log: true 1 false")
+}
+
+func TestCustomElementsImportedTemplateContentKeepsDocument(t *testing.T) {
+	// A deep-imported template's content follows the template into
+	// doc2, so inserting a doc2 element there is no adoption.
+	got := runCustomElements(t, `<p>x</p>`, `
+		var calls = [];
+		var doc2 = document.implementation.createHTMLDocument('');
+		class XImp extends HTMLElement {
+			adoptedCallback() { calls.push('adopted'); }
+		}
+		customElements.define('x-imp', XImp);
+		var tpl = document.createElement('template');
+		tpl.innerHTML = '<span></span>';
+		var imported = doc2.importNode(tpl, true);
+		var el = document.createElement('x-imp');
+		doc2.adoptNode(el);
+		calls = [];
+		imported.content.appendChild(el);
+		console.log('[' + calls.join(',') + ']');
+		console.log(el.ownerDocument === doc2, imported.content.ownerDocument === doc2,
+			imported.content.firstChild.ownerDocument === doc2, el.parentNode === imported.content);
+	`)
+	checkCE(t, got,
+		"log: []",
+		"log: true true true true")
+}
+
+func TestCustomElementsAdoptNodeSingleAdoptedWithReentrantInsert(t *testing.T) {
+	// The disconnectedCallback of doc2.adoptNode's removal inserts the
+	// element into doc2 itself. That inner insertion adopts and
+	// reports the move; the outer adopt must not report it again.
+	got := runCustomElements(t, `<p>x</p>`, `
+		var calls = [];
+		var doc2 = document.implementation.createHTMLDocument('');
+		class XRi extends HTMLElement {
+			connectedCallback() { calls.push('connected'); }
+			disconnectedCallback() {
+				calls.push('disconnected');
+				if (!this.moved) { this.moved = true; doc2.documentElement.appendChild(this); }
+			}
+			adoptedCallback() { calls.push('adopted'); }
+		}
+		customElements.define('x-ri', XRi);
+		var el = document.createElement('x-ri');
+		document.body.appendChild(el);
+		calls = [];
+		doc2.adoptNode(el);
+		console.log(calls.join(','));
+		console.log(el.ownerDocument === doc2, el.parentNode === doc2.documentElement);
+	`)
+	checkCE(t, got,
+		"log: disconnected,adopted,connected",
+		"log: true true")
+}
+
+func TestCustomElementsSelfReattachStaysInOneList(t *testing.T) {
+	// Every disconnectedCallback puts the element back into body, so a
+	// plain detach before linking never finishes the job; the
+	// insertion still leaves it in exactly one child list.
+	got := runCustomElements(t, `<p>x</p>`, `
+		var div = document.createElement('div');
+		document.body.appendChild(div);
+		var bounces = 0;
+		class XBack extends HTMLElement {
+			disconnectedCallback() {
+				// The cap only keeps a regression from looping forever.
+				if (++bounces < 50) document.body.appendChild(this);
+			}
+		}
+		customElements.define('x-back', XBack);
+		var el = document.createElement('x-back');
+		document.body.appendChild(el);
+		div.appendChild(el);
+		function count(p) {
+			return Array.prototype.filter.call(p.childNodes, function (n) { return n === el; }).length;
+		}
+		console.log(el.parentNode === div, count(document.body), count(div));
+	`)
+	checkCE(t, got, "log: true 0 1")
+}
+
+func TestCustomElementsBlockedElementConnectsAfterReinsert(t *testing.T) {
+	// The element the depth cap stopped is not permanently blocked:
+	// removed with its subtree and inserted on its own, at an unwound
+	// depth, it gets its connectedCallback and continues the chain.
+	max := ceMaxReactionDepth
+	got := runCustomElements(t, `<p>x</p>`, `
+		var connected = [];
+		var pool = [];
+		class XRetry extends HTMLElement {
+			connectedCallback() {
+				connected.push(this.idx);
+				var next = pool[this.idx + 1];
+				if (next) this.appendChild(next);
+			}
+		}
+		customElements.define('x-retry', XRetry);
+		for (var i = 0; i < `+strconv.Itoa(max+6)+`; i++) {
+			var e = document.createElement('x-retry');
+			e.idx = i;
+			pool.push(e);
+		}
+		document.body.appendChild(pool[0]);
+		var stopped = pool[`+strconv.Itoa(max)+`];
+		console.log(connected.length, connected.indexOf(stopped.idx));
+		stopped.parentNode.removeChild(stopped);
+		document.body.appendChild(stopped);
+		console.log(connected.length, connected.indexOf(stopped.idx) >= 0, stopped.parentNode === document.body);
+	`)
+	m := strconv.Itoa(max)
+	checkCE(t, got,
+		ceDepthCapError("x-retry"),
+		"log: "+m+" -1",
+		"log: "+strconv.Itoa(max+6)+" true true")
+}
