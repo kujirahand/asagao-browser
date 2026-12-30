@@ -1,7 +1,7 @@
-# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks)
+# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage)
 
 Vendored subset of [web-platform-tests/wpt](https://github.com/web-platform-tests/wpt)
-for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946). The tests run only via
+for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947). The tests run only via
 `just test-wpt`; the normal test suite does not read this directory.
 
 ## Contents and provenance
@@ -43,6 +43,9 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944
 | `hr-time/resources/*` (frame documents and shared scripts) | `hr-time/resources/` | 12 |
 | `web-locks/*.html` (top level only; all seven are `.https.html`) | `web-locks/` | 7 |
 | `web-locks/resources/*` (frame documents, worker scripts and shared helpers for the web-locks suites) | `web-locks/resources/` | 9 |
+| `storage/*.html` (top level only; all four are `.https.html`) | `storage/` | 4 |
+| `storage/helpers.js` (shared helper for the storage suites) | `storage/` | 1 |
+| `storage/resources/*` (frame documents, worker script and shared helpers for the partitioned storage suites) | `storage/resources/` | 5 |
 
 
 - Snapshot commit: `75c374df604fcf5c0057cee2f519ed69247472df` (2026-12-21)
@@ -140,6 +143,35 @@ Not vendored, with reasons:
   `skippedFiles` in `internal/wpttest`).
 - `hr-time/META.yml` and `hr-time/WEB_FEATURES.yml`: repository
   metadata, not test content (same as sanitizer-api above).
+- Almost all of `storage/`: the nine top-level `.any.js`
+  sources (six `.https.any.js`: `estimate-indexeddb`,
+  `estimate-parallel`, `idlharness`, `permission-query`,
+  `persisted`, `storagemanager-estimate`; and three
+  `.https.tentative.any.js`: `estimate-usage-details-caches`,
+  `estimate-usage-details-indexeddb`,
+  `estimate-usage-details`), the five `.window.js` sources
+  (`estimate-usage-details-service-workers`
+  `.https.tentative.window.js`, `inherited-origin`,
+  `opaque-origin`, `storagemanager-persist-persisted-match`
+  and `storagemanager-persist`, all `.https.window.js`) and
+  the one `.https.worker.js` source (`storagemanager-persist`)
+  are not vendored — generated HTML wrappers are out of
+  scope, as for every other area (see the first bullet). The
+  `buckets/` subdirectory (tentative `.https.any.js` suites,
+  its own `resources/` and one `.https.html`) is not vendored
+  either (subdirectories other than `resources/`, see the
+  same policy above). Together with the four vendored
+  top-level `.https.html` files, which are all skipped as
+  secure-context-required, this means the area currently
+  measures nothing (see the measured results for Issue #947
+  below). The non-vendored suites are the ones that would
+  measure `navigator.storage` (estimate / persist / persisted
+  and the usage-details breakdowns); revisit if the harness
+  ever gains a secure context or `.any.js` expansion.
+- `storage/META.yml`, `storage/WEB_FEATURES.yml` and
+  `storage/README.md` (and the same metadata pair under
+  `storage/buckets/`): repository metadata / documentation,
+  not test content.
 - The rest of `domparsing/` that is not vendored: three
   `.window.js` sources and seven `.xhtml` documents (the two
   policies above), plus `resources/slow.css` and
@@ -189,7 +221,8 @@ Each area has its own baseline file in `internal/wpttest`
 `baseline-abort.txt`, `baseline-sanitizer.txt`,
 `baseline-custom-elements.txt`, `baseline-shadow-dom.txt`,
 `baseline-console.txt` / `baseline-hr-time.txt` /
-`baseline-web-locks.txt`) and its own summary line, so the areas' pass
+`baseline-web-locks.txt` /
+`baseline-storage.txt`) and its own summary line, so the areas' pass
 rates stay visible separately. Files the harness does not run at all
 are listed in `skippedFiles` in `wpt_test.go` with a reason (testdriver
 trusted input, secure-context `.https.html`, WPT server `{{...}}`
@@ -543,6 +576,42 @@ entirely unmeasured by this harness:
   summary now logs `pass=0`, as in the table above. No baseline
   comparison is affected either way (the baseline is empty and
   there are no failures).
+
+## Measured results (2026-12-30, Issue #947)
+
+The `storage` area was vendored, measured and baselined only;
+no product code was changed for it.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| storage | 0 | 4 | 0 | 0 | 0.0% |
+
+- All four vendored top-level HTML files are `.https.html`
+  and are skipped as `secure-context-required`: the Storage
+  API is a secure-context API, and this file-based harness
+  has no secure context. The area therefore measures no
+  subtests at all yet, and its baseline is empty; the 0.0%
+  figure records that the `navigator.storage` surface is
+  entirely unmeasured, not a verdict on any implementation
+  (asagao's Storage API support itself was not probed by
+  this measurement).
+- The three partitioned suites
+  (`partitioned-estimate-usage-details-*.tentative.https.sub.html`)
+  additionally need the WPT server's `{{...}}` substitution
+  (get-host-info) and cross-origin helper frames (vendored
+  under `storage/resources/` for provenance), and
+  `persist-permission-manual.https.html` is a manual test
+  that expects a human to grant the persistent-storage
+  permission.
+- The rest of the upstream suite — the nine top-level
+  `.any.js` sources, five `.window.js` sources and one
+  `.worker.js` source that carry the actual `estimate()` /
+  `persist()` / `persisted()` assertions, plus the whole
+  `buckets/` subdirectory — is not vendored (generated
+  wrappers and subdirectories; see the not-vendored list
+  above). Measuring the Storage API itself first needs a
+  secure context or `.any.js` expansion in the harness;
+  that is a separate, larger step, not part of this Issue.
 
 ## Updating
 
