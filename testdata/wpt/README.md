@@ -1,7 +1,7 @@
-# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL / UI Events / Resize Observer / Intersection Observer / HTML Syntax / HTML Web App APIs / HTML DOM / CSS Flexbox / CSS Grid)
+# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL / UI Events / Resize Observer / Intersection Observer / HTML Syntax / HTML Web App APIs / HTML DOM / CSS Flexbox / CSS Grid / CSS Cascade)
 
 Vendored subset of [web-platform-tests/wpt](https://github.com/web-platform-tests/wpt)
-for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939, #938, #937, #936, #935, #934, #933, #931, #932). The tests run only via
+for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939, #938, #937, #936, #935, #934, #933, #931, #932, #930). The tests run only via
 `just test-wpt`; the normal test suite does not read this directory.
 
 ## Contents and provenance
@@ -168,6 +168,12 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944
 | `css/css-grid/subgrid/*.html` (top level only) | `css/css-grid/subgrid/` | 196 |
 | `css/support/*` (the shared grid / alignment stylesheets, the keyword-class stylesheets and two images the css-grid suites load; the testcommon helpers are in the flexbox row above) | `css/support/` | 6 |
 | `images/green-100x50.png` (shared image for the alignment suites) | `images/` | 1 |
+| `css/css-cascade/*.html` (top level only) | `css/css-cascade/` | 171 |
+| `css/css-cascade/parsing/*.html` (top level only) | `css/css-cascade/parsing/` | 5 |
+| `css/css-cascade/resources/*` (the @import / @scope stylesheets the suites load) | `css/css-cascade/resources/` | 4 |
+| `css/css-cascade/support/*` (shared stylesheets for the reftests) | `css/css-cascade/support/` | 2 |
+| `css/css-cascade/reference/*` (reftest reference pages; not run) | `css/css-cascade/reference/` | 2 |
+| `css/support/60x60-green.png` (the image the presentational-hints-rollback suite loads) | `css/support/` | 1 |
 
 
 
@@ -675,6 +681,21 @@ Not vendored, with reasons:
   vendored, so those suites run with the harness's
   default font metrics; their failures are part of
   the measured baseline.
+- The `css/css-cascade/` files that are not `.html`:
+  the area's one `.xhtml` suite
+  (`scope-implicit-004-print.xhtml`, a print reftest)
+  and the `.xht` reference page in its `reference/`
+  directory. The harness runs testharness HTML files
+  only (see the second bullet above); both are
+  reftest-side documents in any case.
+  `css/css-cascade/META.yml`, `WEB_FEATURES.yml` and
+  `parsing/WEB_FEATURES.yml` are repository metadata.
+- `/resources/idlharness.js` and
+  `/resources/WebIDLParser.js` (loaded by
+  `css/css-cascade/idlharness.html`, which also fetches
+  the `/interfaces/` IDL files): no area vendors the
+  idlharness support scripts, so that one suite is
+  skipped instead (`idlharness-not-vendored`).
 
 ## How the harness uses these files
 
@@ -2205,6 +2226,80 @@ link — see the skip classification in
   ~280 never-collecting files), so the recipe's
   `-timeout` went from 30 m to 60 m, as it went from
   10 m to 30 m for Issue #934.
+## Measured results (2026-12-31, Issue #930)
+
+The `css/css-cascade` area was vendored, measured and
+baselined only; no product code was changed for it.
+The area is classification **A (partly B)** in the
+Issue #930 inventory: the reftests need a visual
+harness, and the testharness remainder runs here.
+Following the css-flexbox precedent, the top level
+and the one suite-holding subdirectory (`parsing/`)
+are areas of their own. Combined: total 584,
+pass 131, known-fail 453, skipped 72 files,
+**22.4%**.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| css/css-cascade | 526 | 72 | 124 | 402 | 23.6% |
+| css/css-cascade/parsing | 58 | 0 | 7 | 51 | 12.1% |
+
+- **The reftest bulk is skipped, not measured.**
+  Of the 171 vendored top-level `.html` files, 51 are
+  reftests (`wpt-reftest`) and 16 are their reference
+  pages (`wpt-reftest-reference`); one more is a
+  manual test. Only the 95 testharness files and the
+  9 `*-crash.html` files run. Four files sit in their
+  own skip categories: `scope-focus` / `scope-hover`
+  (testdriver), `idlharness` (support scripts not
+  vendored, see the not-vendored list above) and
+  `import-mime-type-quirks` (WPT server).
+- **The largest measured cluster is @scope: 254 of
+  the 402 top-level failures** are in the `scope-*` /
+  `at-scope-*` suites. The 43 `at-scope-parsing`
+  failures are one cause: the CSSOM `cssText` of a
+  group rule serializes as `@scope (.a){}` where the
+  spec serialization is `@scope (.a) {\n}` — no space
+  before the block and no newline inside it. The
+  remaining scope suites fail on @scope semantics
+  proper (evaluation, invalidation, style sharing)
+  and on the lightweight CSSOM's group-rule surface.
+- **The group-rule CSSOM surface is the second
+  cluster.** Group rules (`@media` / `@supports` /
+  `@layer` / `@scope`) carry no `cssRules` /
+  `insertRule` in the CSSOM model, and
+  `CSSPositionTryRule` is not defined:
+  `declaration-context` fails 28 on exactly that,
+  and the `@layer` CSSOM suites (`layer-rules-cssom`,
+  `layer-cssom-*`, `layer-media-query`, …) account
+  for most of the 55 `layer-*` failures.
+- **revert / revert-layer suites fail 33**, and
+  `presentational-hints-rollback` 16 (the
+  presentational-hints origin interacting with
+  `revert` / `revert-layer`).
+- **Eight files collect no results at all**, each
+  baselined as one `no-results` failure: three of
+  the `all-prop` revert suites (`all-prop-revert-layer`,
+  `all-prop-revert-noop` and
+  `all-prop-revert-layer-noop`; their per-property
+  loop over the computed-style enumeration registers
+  no tests here),
+  `all-prop-initial-xml`, and the @import suites
+  `import-conditions`, `layer-import` and
+  `layer-statement-before-import`, plus
+  `scope-implicit-external`.
+- **The parsing area (12.1%)** fails on value
+  validation: the `all` shorthand accepts invalid
+  values (`all-invalid`, 7), and the @import
+  condition suites (`supports-import-parsing` 20,
+  `layer-import-parsing` 13, `layer` 11) fail on
+  supports / layer condition parsing.
+
+Follow-up candidates, deliberately not fixed here:
+the group-rule cssText serialization format, the
+group-rule CSSOM surface (`cssRules` / `insertRule`
+on group rules, `CSSPositionTryRule`), @scope
+semantics, and `all` shorthand value validation.
 
 ## Updating
 

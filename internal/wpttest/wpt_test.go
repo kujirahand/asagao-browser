@@ -3526,6 +3526,99 @@ var skippedFiles = map[string]map[string]string{
 		"writing-directions-003-ref.html":               "wpt-reftest-reference",
 		"writing-directions-003.html":                   "wpt-reftest",
 	},
+	"css/css-cascade": {
+		// Most of this area is reftests: a visual comparison
+		// (link rel=match / mismatch) that this testharness
+		// harness cannot judge, with the reference pages WPT
+		// treats as references, not tests — the same treatment
+		// as the reftests of the other areas. Only the
+		// testharness files of the area run (plus its *-crash
+		// files, which run as crashtests). The classification
+		// of the vendored files was done mechanically from
+		// the file contents (a testharness.js reference, a
+		// match / mismatch link, or being the target of one)
+		// (Issue #930). Four files sit in their own
+		// categories: important-transition-manual is a manual
+		// test, scope-focus / scope-hover need testdriver
+		// (trusted focus / hover actions), idlharness needs
+		// the idlharness.js / WebIDLParser.js support scripts
+		// and the /interfaces IDL files, which no area
+		// vendors, and import-mime-type-quirks needs the WPT
+		// server (get-host-info {{...}} substitution,
+		// redirect.py and pipe response headers).
+		"all-prop-001-ref.html":                   "wpt-reftest-reference",
+		"all-prop-001.html":                       "wpt-reftest",
+		"all-prop-002.html":                       "wpt-reftest",
+		"all-prop-inherit-color.html":             "wpt-reftest",
+		"all-prop-initial-color.html":             "wpt-reftest",
+		"all-prop-initial-visited-ref.html":       "wpt-reftest-reference",
+		"all-prop-initial-visited.html":           "wpt-reftest",
+		"all-prop-revert-color.html":              "wpt-reftest",
+		"all-prop-revert-visited-ref.html":        "wpt-reftest-reference",
+		"all-prop-revert-visited.html":            "wpt-reftest",
+		"all-prop-unset-color.html":               "wpt-reftest",
+		"all-prop-unset-visited-ref.html":         "wpt-reftest-reference",
+		"all-prop-unset-visited.html":             "wpt-reftest",
+		"idlharness.html":                         "idlharness-not-vendored",
+		"import-conditional-001.html":             "wpt-reftest",
+		"import-conditional-002.html":             "wpt-reftest",
+		"import-mime-type-quirks.html":            "wpt-server-substitution",
+		"import-removal.html":                     "wpt-reftest",
+		"important-prop-ref.html":                 "wpt-reftest-reference",
+		"important-prop.html":                     "wpt-reftest",
+		"important-transition-manual.html":        "wpt-manual-test",
+		"initial-background-color.html":           "wpt-reftest",
+		"initial-color-background-001-ref.html":   "wpt-reftest-reference",
+		"initial-color-background-001.html":       "wpt-reftest",
+		"layer-media-toggle.html":                 "wpt-reftest",
+		"layer-slotted-rule.html":                 "wpt-reftest",
+		"layer-stylesheet-sharing-important.html": "wpt-reftest",
+		"layer-stylesheet-sharing-ref.html":       "wpt-reftest-reference",
+		"layer-stylesheet-sharing.html":           "wpt-reftest",
+		"revert-layer-001.html":                   "wpt-reftest",
+		"revert-layer-002.html":                   "wpt-reftest",
+		"revert-layer-003.html":                   "wpt-reftest",
+		"revert-layer-004.html":                   "wpt-reftest",
+		"revert-layer-005.html":                   "wpt-reftest",
+		"revert-layer-006.html":                   "wpt-reftest",
+		"revert-layer-007.html":                   "wpt-reftest",
+		"revert-layer-009.html":                   "wpt-reftest",
+		"revert-layer-010.html":                   "wpt-reftest",
+		"revert-layer-011.html":                   "wpt-reftest",
+		"revert-layer-012.html":                   "wpt-reftest",
+		"revert-layer-013.html":                   "wpt-reftest",
+		"revert-layer-014.html":                   "wpt-reftest",
+		"revert-layer-015-ref.html":               "wpt-reftest-reference",
+		"revert-layer-015.html":                   "wpt-reftest",
+		"revert-val-001.html":                     "wpt-reftest",
+		"revert-val-002.html":                     "wpt-reftest",
+		"scope-featureless-ref.html":              "wpt-reftest-reference",
+		"scope-featureless.html":                  "wpt-reftest",
+		"scope-focus.html":                        "testdriver-trusted-input",
+		"scope-hover.html":                        "testdriver-trusted-input",
+		"scope-implicit-001-print.html":           "wpt-reftest",
+		"scope-implicit-002-print.html":           "wpt-reftest",
+		"scope-implicit-003-print-ref.html":       "wpt-reftest-reference",
+		"scope-implicit-003-print.html":           "wpt-reftest",
+		"scope-implicit-005-print.html":           "wpt-reftest",
+		"scope-implicit-006-print.html":           "wpt-reftest",
+		"scope-implicit-crash-print.html":         "wpt-reftest",
+		"scope-part-ref.html":                     "wpt-reftest-reference",
+		"scope-part.html":                         "wpt-reftest",
+		"scope-placeholder-ref.html":              "wpt-reftest-reference",
+		"scope-placeholder.html":                  "wpt-reftest",
+		"scope-pseudo-element-ref.html":           "wpt-reftest-reference",
+		"scope-pseudo-element.html":               "wpt-reftest",
+		"scope-shadow-sharing-ref.html":           "wpt-reftest-reference",
+		"scope-shadow-sharing.html":               "wpt-reftest",
+		"scope-slotted-ref.html":                  "wpt-reftest-reference",
+		"scope-slotted.html":                      "wpt-reftest",
+		"scope-ua-shadow-host.html":               "wpt-reftest",
+		"scope-visited-ref.html":                  "wpt-reftest-reference",
+		"scope-visited.html":                      "wpt-reftest",
+		"unset-val-001.html":                      "wpt-reftest",
+		"unset-val-002.html":                      "wpt-reftest",
+	},
 }
 
 // reportShim replaces /resources/testharnessreport.js. It registers
@@ -4469,6 +4562,14 @@ func TestWPTCSSGridPlacement(t *testing.T) {
 func TestWPTCSSGridSubgrid(t *testing.T) {
 	runArea(t, "wpt-css-grid-subgrid", "css/css-grid/subgrid", "baseline-css-grid-subgrid.txt")
 }
+func TestWPTCSSCascade(t *testing.T) {
+	runArea(t, "wpt-css-cascade", "css/css-cascade", "baseline-css-cascade.txt")
+}
+
+func TestWPTCSSCascadeParsing(t *testing.T) {
+	runArea(t, "wpt-css-cascade-parsing", "css/css-cascade/parsing", "baseline-css-cascade-parsing.txt")
+}
+
 func itoa(i int) string {
 	if i == 0 {
 		return "0"
