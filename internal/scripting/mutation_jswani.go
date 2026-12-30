@@ -24,14 +24,18 @@ import (
 // queueMicrotask queue cannot do (Issue #866). When the
 // intrinsics are unavailable the session queue is the fallback.
 //
-// Simplifications against the spec: transient registered
-// observers cover only the removed node itself (its registration
-// carries subtree, so its descendants are covered through it) and
-// end at the next delivery rather than at the end of the
-// microtask checkpoint, and internal characterData writes that
-// are not the spec's replace-data operation (the normalize merge
-// and the splitText tail cut) queue no record when the data is
-// unchanged, where replace data itself always queues one.
+// Transient registered observers follow the spec's source model:
+// a transient registration's source is the normal registration it
+// derives from, and one created from another transient one carries
+// that original source over, so re-observing the original target
+// removes the whole chain; a node gets at most one transient
+// registration per source; and observe() removes the transient
+// registrations whose source is the registration it replaces.
+//
+// Simplifications against the spec: internal characterData writes
+// that are not the spec's replace-data operation (the normalize
+// merge and the splitText tail cut) queue no record when the data
+// is unchanged, where replace data itself always queues one.
 
 // mutationEvent is one DOM change as reported by the mutation
 // paths in dom_jswani.go (through docBinding.onMutate) and the other
@@ -70,19 +74,32 @@ type mutationObserverOptions struct {
 type mutationRegistration struct {
 	target  *dom.Node
 	options mutationObserverOptions
+	// id identifies a normal (non-transient) registration among
+	// its observer's registrations. It is kept when observe()
+	// replaces the options, so the registration stays the source
+	// of the transient registrations created from it. Transient
+	// registrations have no id of their own (0).
+	id int64
 	// transient marks a registration created for a node removed
 	// from an observed subtree: it lives only until the observer's
 	// next delivery, so changes made to the removed node before
 	// that checkpoint are still reported (the spec's transient
-	// registered observers, in simplified form).
+	// registered observers).
 	transient bool
+	// source is, for a transient registration, the id of the
+	// normal registration it derives from (the spec's source). A
+	// transient registration created from another transient one
+	// carries the original source over.
+	source int64
 }
 
 type mutationObserver struct {
 	callback jswani.Callable
 	obj      *jswani.Object
 	regs     []mutationRegistration
-	pending  []*mutationEvent
+	// regSeq numbers the observer's normal registrations (their id).
+	regSeq  int64
+	pending []*mutationEvent
 	// creation is the observer's creation index: the notify
 	// delivers the pending mutation observers in creation order
 	// (DOM 4.3, Issue #956).
@@ -114,14 +131,37 @@ func (s *jswaniSession) installMutationObserver() {
 	method("observe", func(call jswani.FunctionCall, ob *mutationObserver) jswani.Value {
 		target := s.mutationTarget(call.Argument(0))
 		opts := s.mutationOptions(call.Argument(1))
-		// Re-observing a target replaces its registration.
-		for i := range ob.regs {
-			if ob.regs[i].target == target && !ob.regs[i].transient {
-				ob.regs[i].options = opts
-				return jswani.Undefined()
+		// Re-observing a target replaces its registration (DOM 4.3.1
+		// observe()): first the transient registrations whose source is
+		// that registration are removed, then its options are replaced.
+		// It keeps its id, and transient registrations from other
+		// sources remain.
+		var id int64
+		for _, reg := range ob.regs {
+			if reg.target == target && !reg.transient {
+				id = reg.id
+				break
 			}
 		}
-		ob.regs = append(ob.regs, mutationRegistration{target: target, options: opts})
+		if id != 0 {
+			kept := ob.regs[:0]
+			for _, reg := range ob.regs {
+				if !reg.transient || reg.source != id {
+					kept = append(kept, reg)
+				}
+			}
+			clear(ob.regs[len(kept):])
+			ob.regs = kept
+			for i := range ob.regs {
+				if ob.regs[i].id == id && !ob.regs[i].transient {
+					ob.regs[i].options = opts
+					break
+				}
+			}
+			return jswani.Undefined()
+		}
+		ob.regSeq++
+		ob.regs = append(ob.regs, mutationRegistration{target: target, options: opts, id: ob.regSeq})
 		if !ob.registeredIn(s) {
 			s.mutObservers = append(s.mutObservers, ob)
 		}
@@ -346,29 +386,38 @@ func (s *jswaniSession) recordMutation(ev *mutationEvent) {
 // removed by ev, for every subtree registration that covered the
 // removal's parent: changes to the removed nodes made before the
 // next delivery are still reported, as the spec's transient
-// registered observers require. The registrations end at the
-// observer's own delivery, before its callback runs (see
+// registered observers require. Each carries the options and the
+// source of the registration it derives from (a transient one
+// passes its own source on), and a removed node gets one per
+// source, so registrations with different options covering the
+// same removal each keep observing it. The registrations end at
+// the observer's own delivery, before its callback runs (see
 // deliverMutationObservers).
 func (s *jswaniSession) addTransientRegs(ob *mutationObserver, ev *mutationEvent) {
 	for i := range ob.regs {
-		reg := &ob.regs[i]
+		// A copy: appending below may move ob.regs.
+		reg := ob.regs[i]
 		if !reg.options.subtree {
 			continue
 		}
 		if ev.Target != reg.target && !isDescendantOf(ev.Target, reg.target) {
 			continue
 		}
+		source := reg.id
+		if reg.transient {
+			source = reg.source
+		}
 		for _, removed := range ev.Removed {
 			found := false
 			for j := range ob.regs {
-				if ob.regs[j].transient && ob.regs[j].target == removed {
+				if ob.regs[j].transient && ob.regs[j].target == removed && ob.regs[j].source == source {
 					found = true
 					break
 				}
 			}
 			if !found {
 				ob.regs = append(ob.regs, mutationRegistration{
-					target: removed, options: reg.options, transient: true,
+					target: removed, options: reg.options, transient: true, source: source,
 				})
 				// An observer with transient registered observers is
 				// a pending mutation observer even with an empty
@@ -479,9 +528,12 @@ func (s *jswaniSession) deliverMutationObservers() {
 		records := ob.pending
 		ob.pending = nil
 		// Transient registrations end at the observer's own delivery,
-		// before its callback runs: records queued by the callback
-		// itself stay queued, but no new changes to the removed nodes
-		// are observed.
+		// before its callback runs, whatever their source (DOM 4.3
+		// removes every transient registered observer of the
+		// observer here): records queued by the callback itself stay
+		// queued, but no new changes to the removed nodes are
+		// observed. The normal registrations, and so their ids,
+		// remain.
 		kept := ob.regs[:0]
 		for _, reg := range ob.regs {
 			if !reg.transient {
