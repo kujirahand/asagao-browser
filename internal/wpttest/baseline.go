@@ -105,7 +105,14 @@ func mergeBaseline(old, actual []string, excluded map[string]bool) []string {
 // and their baseline entries are neither reported as fixed nor
 // dropped by UPDATE_BASELINE=1, which keeps them as they were
 // (Issue #951). With UPDATE_BASELINE=1 it instead rewrites that file.
-func finish(t *testing.T, kind, baselineFile string, total, skipped int, limited map[string]bool, fails map[string]string) {
+//
+// total counts only the subtests of files that ran: skipped and
+// resource-limited files contribute neither subtests nor failures, so
+// their counts are not subtracted again. They count files, not
+// subtests; subtracting them mixes units and can drive pass negative
+// in an area where most files are skipped (hr-time, Issue #945).
+// finish returns the pass count and pass-rate it logged.
+func finish(t *testing.T, kind, baselineFile string, total, skipped int, limited map[string]bool, fails map[string]string) (pass int, rate float64) {
 	t.Helper()
 	resLimited := len(limited)
 	actual := make([]string, 0, len(fails))
@@ -114,9 +121,8 @@ func finish(t *testing.T, kind, baselineFile string, total, skipped int, limited
 	}
 	sort.Strings(actual)
 
-	run := total - skipped - resLimited
-	pass := run - len(fails)
-	rate := 0.0
+	run := total
+	pass = run - len(fails)
 	if run > 0 {
 		rate = 100 * float64(pass) / float64(run)
 	}
@@ -133,7 +139,7 @@ func finish(t *testing.T, kind, baselineFile string, total, skipped int, limited
 			t.Fatal(err)
 		}
 		t.Logf("baseline updated: %d entries", len(merged))
-		return
+		return pass, rate
 	}
 
 	newFails, fixed := compareBaseline(old, actual, limited)
@@ -146,4 +152,5 @@ func finish(t *testing.T, kind, baselineFile string, total, skipped int, limited
 	if len(newFails) > 0 || len(fixed) > 0 {
 		t.Log("run with UPDATE_BASELINE=1 to regenerate " + baselineFile)
 	}
+	return pass, rate
 }

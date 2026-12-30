@@ -191,6 +191,20 @@ var skippedFiles = map[string]map[string]string{
 		"slot-reassignment-with-pending-style-change.html":     "wpt-reftest",
 		"slot-reassignment-with-pending-style-change-ref.html": "wpt-reftest-reference",
 	},
+	"hr-time": {
+		// WPT serves these only over HTTPS (secure context);
+		// several of them additionally assume crossOriginIsolated
+		// (COOP/COEP response headers from their .headers files),
+		// which the file-based harness cannot provide either.
+		"audioworklet-cross-origin-isolated.https.html":               "secure-context-required",
+		"audioworklet-timing-attack.https.html":                       "secure-context-required",
+		"audioworklet.https.html":                                     "secure-context-required",
+		"clamped-time-origin-isolated.https.html":                     "secure-context-required",
+		"cross-origin-isolated-audioworklet-timing-attack.https.html": "secure-context-required",
+		"cross-origin-isolated-timing-attack-frames.https.html":       "secure-context-required",
+		"cross-origin-isolated-timing-attack.https.html":              "secure-context-required",
+		"raf-coarsened-time.https.html":                               "secure-context-required",
+	},
 	"domparsing": {
 		// Needs the WPT server's {{...}} template substitution.
 		"innerhtml-mxss.sub.html": "wpt-server-substitution",
@@ -250,12 +264,12 @@ var skippedFiles = map[string]map[string]string{
 		// the two report-only files assert report-only behavior;
 		// both need the events. Revisit when .headers CSP can
 		// be applied.
-		"trustedhtml-unvetted-parser-options.html":                       "csp-violation-events",
-		"trustedhtml-unvetted-parser-options-default-createHTML.html":    "csp-violation-events",
+		"trustedhtml-unvetted-parser-options.html":                             "csp-violation-events",
+		"trustedhtml-unvetted-parser-options-default-createHTML.html":          "csp-violation-events",
 		"trustedhtml-unvetted-parser-options-default-createParserOptions.html": "csp-violation-events",
-		"trustedhtml-unvetted-parser-options-report-only.html":           "csp-violation-events",
-		"sethtml-with-trustedtypes-createParserOptions-report-only.html": "csp-violation-events",
-		"sethtml-xml-document-sanitizer-report-only.html":                "csp-violation-events",
+		"trustedhtml-unvetted-parser-options-report-only.html":                 "csp-violation-events",
+		"sethtml-with-trustedtypes-createParserOptions-report-only.html":       "csp-violation-events",
+		"sethtml-xml-document-sanitizer-report-only.html":                      "csp-violation-events",
 	},
 }
 
@@ -879,6 +893,10 @@ func TestWPTShadowDOM(t *testing.T) {
 
 func TestWPTConsole(t *testing.T) {
 	runArea(t, "wpt-console", "console", "baseline-console.txt")
+}
+
+func TestWPTHrTime(t *testing.T) {
+	runArea(t, "wpt-hr-time", "hr-time", "baseline-hr-time.txt")
 }
 
 func itoa(i int) string {
