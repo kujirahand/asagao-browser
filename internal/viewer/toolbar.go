@@ -6,6 +6,8 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -163,8 +165,8 @@ func (tb *toolbarState) closeMenu() {
 }
 
 // normalizeLocation turns address-bar text into a location the loader
-// understands: a URL as-is, a bare host name gets https://, anything
-// else is taken as a file path as-is.
+// understands: a URL as-is, a host name (or host/path) gets https://, a
+// path or an existing file as-is, and any other text becomes a web search.
 func normalizeLocation(s string) (string, bool) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -173,19 +175,23 @@ func normalizeLocation(s string) (string, bool) {
 	if isBlankLoc(s) {
 		return s, true
 	}
+	if strings.HasPrefix(s, "asagao:") || strings.HasPrefix(s, "about:") {
+		return s, true
+	}
 	if strings.Contains(s, "://") || strings.HasPrefix(s, "/") ||
 		strings.HasPrefix(s, "./") || strings.HasPrefix(s, "../") || strings.HasPrefix(s, "~/") {
 		return s, true
 	}
 	if i := strings.Index(s, "/"); i >= 0 {
-		// host/path (example.com/a) is a URL; dir/file is a path.
+		// host/path (example.com/a) is a URL; dir/file is a path, even
+		// with spaces, so a relative path is never sent to a search.
 		if strings.Contains(s[:i], ".") {
 			return "https://" + s, true
 		}
 		return s, true
 	}
 	// A bare name ending in a document extension is a local file;
-	// any other dotted bare name is a host.
+	// any other dotted bare name without spaces is a host.
 	lower := strings.ToLower(s)
 	for _, ext := range []string{".html", ".htm", ".md", ".txt", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".svg"} {
 		if strings.HasSuffix(lower, ext) {
@@ -195,7 +201,22 @@ func normalizeLocation(s string) (string, bool) {
 	if !strings.ContainsAny(s, " \t") && strings.Contains(s, ".") {
 		return "https://" + s, true
 	}
-	return s, true
+	if lower == "localhost" || strings.HasPrefix(lower, "localhost:") ||
+		strings.HasPrefix(s, "[") || strings.Contains(s, ":") {
+		return s, true
+	}
+	// Only now does an existing file or directory win over a search, so a
+	// local file named like a host cannot shadow that host.
+	if _, err := os.Stat(s); err == nil {
+		return s, true
+	}
+	return searchLocation(s), true
+}
+
+// searchLocation builds the web-search URL for address-bar text that is
+// not a location.
+func searchLocation(q string) string {
+	return "https://lite.duckduckgo.com/lite/?q=" + url.QueryEscape(q)
 }
 
 // poll reads the toolbar's input for this frame and returns the action

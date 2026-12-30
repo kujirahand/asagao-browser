@@ -5,6 +5,7 @@ package viewer
 import (
 	"image"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -37,12 +38,56 @@ func TestNormalizeLocation(t *testing.T) {
 		{"example.com/path?q=1", "https://example.com/path?q=1", true},
 		{"page.html", "page.html", true}, // no dot-less host: taken as a path
 		{"  example.com  ", "https://example.com", true},
+		{"python チュートリアル", "https://lite.duckduckgo.com/lite/?q=" + url.QueryEscape("python チュートリアル"), true},
+		{"python tutorial", "https://lite.duckduckgo.com/lite/?q=python+tutorial", true},
+		{"プログラミング", "https://lite.duckduckgo.com/lite/?q=" + url.QueryEscape("プログラミング"), true},
+		{"python", "https://lite.duckduckgo.com/lite/?q=python", true},
+		{"猫", "https://lite.duckduckgo.com/lite/?q=" + url.QueryEscape("猫"), true},
+		{"example.com/a b", "https://example.com/a b", true},
+		{"private/my notes.html", "private/my notes.html", true}, // a relative path is never searched
+		{"localhost", "localhost", true},
+		{"localhost:8080", "localhost:8080", true},
+		{"[::1]:8080", "[::1]:8080", true},
+		{"dir/file", "dir/file", true},
+		{"example.com/日本", "https://example.com/日本", true},
+		{"asagao:start", "asagao:start", true},
+		{"about:blank", "about:blank", true},
 	}
 	for _, c := range cases {
 		got, ok := normalizeLocation(c.in)
 		if got != c.want || ok != c.ok {
 			t.Errorf("normalizeLocation(%q) = %q, %v; want %q, %v", c.in, got, ok, c.want, c.ok)
 		}
+	}
+}
+
+func TestNormalizeLocationExistingPathIsNotSearch(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	// Names that would otherwise be searched: a bare word and a name
+	// with a space.
+	for _, name := range []string{"notes", "my notes"} {
+		if err := os.WriteFile(name, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got, ok := normalizeLocation(name)
+		if got != name || !ok {
+			t.Errorf("normalizeLocation(%q) = %q, %v; want the path as-is", name, got, ok)
+		}
+	}
+	// An existing dot-less directory name is a path, not a search.
+	if err := os.Mkdir("projects", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := normalizeLocation("projects"); got != "projects" || !ok {
+		t.Errorf("normalizeLocation(%q) = %q, %v; want the path as-is", "projects", got, ok)
+	}
+	// A local file named like a host does not shadow the host.
+	if err := os.WriteFile("example.com", []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := normalizeLocation("example.com"); got != "https://example.com" || !ok {
+		t.Errorf("normalizeLocation(%q) = %q, %v; want %q", "example.com", got, ok, "https://example.com")
 	}
 }
 

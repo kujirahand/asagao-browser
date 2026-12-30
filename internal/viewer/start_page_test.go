@@ -38,7 +38,7 @@ func TestStartPage(t *testing.T) {
 		`<img class="logo" src="logo.jpg"`,
 		`method="get"`,
 		`action="` + startPageText().searchAction + `"`,
-		`<input type="text" name="search"`,
+		`<input type="text" name="q"`,
 	} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("start page does not contain %q", want)
@@ -51,7 +51,6 @@ func TestStartPage(t *testing.T) {
 		`href="asagao:bookmarks"`,
 		`href="asagao:history"`,
 		`href="https://example.com/"`,
-		"duckduckgo",
 	} {
 		if strings.Contains(string(body), unwanted) {
 			t.Errorf("start page contains removed link %q", unwanted)
@@ -65,10 +64,8 @@ func TestStartPage(t *testing.T) {
 	if wantAozora := startPageText().lang == "ja"; hasAozora != wantAozora {
 		t.Errorf("Aozora Bunko link present = %v, want %v", hasAozora, wantAozora)
 	}
-	switch a := startPageText().searchAction; a {
-	case "https://ja.wikipedia.org/w/index.php", "https://en.wikipedia.org/w/index.php":
-	default:
-		t.Errorf("search action = %q, want a Wikipedia search URL", a)
+	if a := startPageText().searchAction; a != "https://lite.duckduckgo.com/lite/" {
+		t.Errorf("search action = %q, want the DuckDuckGo Lite URL", a)
 	}
 	logo, err := os.ReadFile(filepath.Join(filepath.Dir(path), startLogoFile))
 	if err != nil {

@@ -83,8 +83,8 @@ func startPageText() startPageStrings {
 				"ページを開けます。",
 			hint: "よく使うページは、開いたあとアドレスバーの ☆ でブックマークに追加できます。",
 
-			searchAction:      "https://ja.wikipedia.org/w/index.php",
-			searchPlaceholder: "Wikipediaを検索",
+			searchAction:      "https://lite.duckduckgo.com/lite/",
+			searchPlaceholder: "Webを検索",
 			searchButton:      "検索",
 
 			sitesHeading: "表示できるサイト",
@@ -104,8 +104,8 @@ func startPageText() startPageStrings {
 			"address bar above to open a page.",
 		hint: "Once a page is open, the ☆ in the address bar adds it to your bookmarks.",
 
-		searchAction:      "https://en.wikipedia.org/w/index.php",
-		searchPlaceholder: "Search Wikipedia",
+		searchAction:      "https://lite.duckduckgo.com/lite/",
+		searchPlaceholder: "Search the web",
 		searchButton:      "Search",
 
 		sitesHeading: "Sites that work in Asagao",
@@ -150,7 +150,7 @@ p { margin: 8px 0; }
 <img class="logo" src="`+startLogoFile+`" alt="Asagao">
 <p>%s</p>
 <form class="search" method="get" action="%s">
-<input type="text" name="search" size="32" placeholder="%s">
+<input type="text" name="q" size="32" placeholder="%s">
 <input type="submit" value="%s">
 </form>
 <h2>%s</h2>
