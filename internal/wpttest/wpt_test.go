@@ -248,6 +248,60 @@ var skippedFiles = map[string]map[string]string{
 		"partitioned-estimate-usage-details-service-workers.tentative.https.sub.html": "secure-context-required",
 		"persist-permission-manual.https.html":                                        "secure-context-required",
 	},
+	"quirks": {
+		// Most of this area is reftests: a visual comparison
+		// (link rel=match / mismatch) that this testharness
+		// harness cannot judge, with the reference pages WPT
+		// treats as references, not tests — the same treatment
+		// as the reftests of the other areas (Issue #943). Only
+		// the testharness files of the area run; the quirks
+		// subdirectories (unitless-length/, hashless-hex-color/,
+		// text-decoration-doesnt-propagate-into-tables/,
+		// historical/) are not vendored, as for every other
+		// area (subdirectories other than support/).
+		"body-fills-html-quirk-float.html":                     "wpt-reftest",
+		"body-fills-html-quirk-inline.html":                    "wpt-reftest",
+		"body-fills-html-quirk-positioned.html":                "wpt-reftest",
+		"body-fills-html-quirk-vertical.html":                  "wpt-reftest",
+		"body-fills-html-quirk.html":                           "wpt-reftest",
+		"body-fills-html-quirk-ref.html":                       "wpt-reftest-reference",
+		"body-fills-html-quirk-ref2.html":                      "wpt-reftest-reference",
+		"class-names-across-iframes.html":                      "wpt-reftest",
+		"class-names-across-iframes-ref.html":                  "wpt-reftest-reference",
+		"dd-dl-firefox-001.html":                               "wpt-reftest",
+		"dd-dl-firefox-001-ref.html":                           "wpt-reftest-reference",
+		"html-fills-viewport-quirk-vertical.html":              "wpt-reftest",
+		"html-fills-viewport-quirk.html":                       "wpt-reftest",
+		"html-fills-viewport-quirk-ref.html":                   "wpt-reftest-reference",
+		"line-height-in-list-item.html":                        "wpt-reftest",
+		"line-height-limited-quirks-mode.html":                 "wpt-reftest",
+		"line-height-preserved-segment-break.html":             "wpt-reftest",
+		"line-height-quirks-mode.html":                         "wpt-reftest",
+		"line-height-ref.html":                                 "wpt-reftest-reference",
+		"line-height-trailing-collapsable-whitespace.html":     "wpt-reftest",
+		"line-height-trailing-collapsable-whitespace-ref.html": "wpt-reftest-reference",
+		"margin-collapsing-quirks-max-height.html":             "wpt-reftest",
+		"margin-collapsing-quirks-max-height-ref.html":         "wpt-reftest-reference",
+		"margin-collapsing-quirks-min-height.html":             "wpt-reftest",
+		"margin-collapsing-quirks-min-height-ref.html":         "wpt-reftest-reference",
+		"percentage-height-quirk-excludes-flex-grid-001.html":  "wpt-reftest",
+		"percentage-height-quirk-excludes-flex-grid-002.html":  "wpt-reftest",
+		"percentage-height-quirk-excludes-flex-grid-003.html":  "wpt-reftest",
+		"percentage-height-quirk-min-height-001.html":          "wpt-reftest",
+		"percentage-height-quirk-min-height-002.html":          "wpt-reftest",
+		"percentage-height-quirk-min-height-003.html":          "wpt-reftest",
+		"percentage-height-quirk-relpos-percent.html":          "wpt-reftest",
+		"table-cell-width-calculation-abspos.html":             "wpt-reftest",
+		"tables-inherit-color-from-body-quirk-001.html":        "wpt-reftest",
+		"tables-inherit-color-from-body-quirk-002.html":        "wpt-reftest",
+		"tables-inherit-color-from-body-quirk-003.html":        "wpt-reftest",
+		"tables-inherit-color-from-body-quirk-004.html":        "wpt-reftest",
+		"tables-inherit-color-from-body-quirk-004-ref.html":    "wpt-reftest-reference",
+		"tables-inherit-color-from-body-quirk-005.html":        "wpt-reftest",
+		"tables-inherit-color-from-body-quirk-005-ref.html":    "wpt-reftest-reference",
+		"tables-inherit-color-from-body-quirk-006.html":        "wpt-reftest",
+		"tables-inherit-color-from-body-quirk-007.html":        "wpt-reftest",
+	},
 	"domparsing": {
 		// Needs the WPT server's {{...}} template substitution.
 		"innerhtml-mxss.sub.html": "wpt-server-substitution",
@@ -948,6 +1002,10 @@ func TestWPTWebLocks(t *testing.T) {
 
 func TestWPTStorage(t *testing.T) {
 	runArea(t, "wpt-storage", "storage", "baseline-storage.txt")
+}
+
+func TestWPTQuirks(t *testing.T) {
+	runArea(t, "wpt-quirks", "quirks", "baseline-quirks.txt")
 }
 
 func itoa(i int) string {

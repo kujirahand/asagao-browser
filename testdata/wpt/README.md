@@ -1,7 +1,7 @@
-# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage)
+# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks)
 
 Vendored subset of [web-platform-tests/wpt](https://github.com/web-platform-tests/wpt)
-for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947). The tests run only via
+for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943). The tests run only via
 `just test-wpt`; the normal test suite does not read this directory.
 
 ## Contents and provenance
@@ -9,6 +9,7 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944
 | Path | Source in WPT | Files |
 |---|---|---|
 | `resources/testharness.js`, `resources/testharnessreport.js` | `resources/` | 2 |
+| `resources/check-layout-th.js` (shared helper for the quirks table-cell suite) | `resources/` | 1 |
 | `dom/common.js`, `dom/constants.js` | `dom/` | 2 |
 | `dom/traversal/*.html` | `dom/traversal/` | 17 |
 | `dom/traversal/support/assert-node.js`, `dom/traversal/support/empty-document.html` | `dom/traversal/support/` | 2 |
@@ -46,6 +47,8 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944
 | `storage/*.html` (top level only; all four are `.https.html`) | `storage/` | 4 |
 | `storage/helpers.js` (shared helper for the storage suites) | `storage/` | 1 |
 | `storage/resources/*` (frame documents, worker script and shared helpers for the partitioned storage suites) | `storage/resources/` | 5 |
+| `quirks/*.html` (top level only) | `quirks/` | 55 |
+| `quirks/support/test-ref-iframe.js` (helper for the quirks reftests) | `quirks/support/` | 1 |
 
 
 - Snapshot commit: `75c374df604fcf5c0057cee2f519ed69247472df` (2026-12-21)
@@ -122,6 +125,18 @@ Not vendored, with reasons:
 - `web-locks/META.yml`, `web-locks/WEB_FEATURES.yml` and
   `web-locks/README.md`: repository metadata / documentation,
   not test content.
+- The `quirks/` subdirectories other than `support/`:
+  `unitless-length/` and `hashless-hex-color/` (testharness
+  suites for two quirks that live only in subdirectories, each
+  with its own `support/common.js`), `historical/`,
+  `text-decoration-doesnt-propagate-into-tables/` and
+  `crashtests/` — subdirectories are outside the vendoring
+  policy, as for every other area, and most of their content
+  is reftests besides. The `reference/` subdirectory (reftest
+  reference pages for the percentage-height and table-cell
+  suites) is not vendored either: the reftests that use them
+  are skipped, so the harness never reads them.
+- `quirks/META.yml`: repository metadata, not test content.
 - `sanitizer-api/META.yml` and `WEB_FEATURES.yml`: repository
   metadata, not test content.
 - `*.html.headers` files (five under `sanitizer-api/`, two under
@@ -222,7 +237,7 @@ Each area has its own baseline file in `internal/wpttest`
 `baseline-custom-elements.txt`, `baseline-shadow-dom.txt`,
 `baseline-console.txt` / `baseline-hr-time.txt` /
 `baseline-web-locks.txt` /
-`baseline-storage.txt`) and its own summary line, so the areas' pass
+`baseline-storage.txt` / `baseline-quirks.txt`) and its own summary line, so the areas' pass
 rates stay visible separately. Files the harness does not run at all
 are listed in `skippedFiles` in `wpt_test.go` with a reason (testdriver
 trusted input, secure-context `.https.html`, WPT server `{{...}}`
@@ -612,6 +627,66 @@ no product code was changed for it.
   above). Measuring the Storage API itself first needs a
   secure context or `.any.js` expansion in the harness;
   that is a separate, larger step, not part of this Issue.
+
+## Measured results (2026-12-30, Issue #943)
+
+The `quirks` area was vendored, measured and baselined only;
+no product code was changed for it.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| quirks | 75 | 42 | 9 | 66 | 12.0% |
+
+- Most of the area is reftests: 31 of the 55 vendored files
+  are `link rel=match` visual comparisons and 11 are their
+  reference pages. Both kinds are skipped (`wpt-reftest` /
+  `wpt-reftest-reference`), as in the other areas, so the
+  measured remainder is the 13 testharness files (two of them
+  crashtests, which pass: the session stays responsive).
+- The headline result is that **asagao has no quirks mode**:
+  `document.compatMode` reports "CSS1Compat" for every
+  document, never "BackCompat", and no quirks behaviour is
+  applied. Direct evidence: the one synchronous subtest of
+  `percentage-height-calculation.html` expects the quirks
+  percentage height (184px) and gets the computed height
+  "auto"; `tables-inherit-color-from-body-quirk-first-body-removed.html`
+  and `class-and-id-matching-after-adoption.html` fail on the
+  compatMode value itself; the nine XML-document variants of
+  the percentage-height suite fail the same way. Of that
+  file's 53 subtests, the other 43 are `promise_test`
+  variants that die before asserting with `TypeError: Cannot
+  convert undefined or null to object` inside the frame
+  plumbing they share with the suites below.
+- Five files collect no results at all and sit in the
+  baseline as one `no-results` entry each:
+  `active-and-hover-manual.html` (a manual test that waits
+  for human clicks on :active / :hover boxes) and
+  `blocks-ignore-line-height.html`,
+  `line-height-calculation.html`,
+  `table-cell-nowrap-minimum-width-calculation.html` and
+  `table-cell-width-calculation.html`, which all drive three
+  iframes through `contentWindow` + `document.open/write/close`
+  and start from the window `load` event — a flow this
+  harness never completes, so no subtest ever registers.
+- `supports.html` fails 4 of its 6 subtests: the quirky
+  (hashless) colour and unitless length are not accepted in
+  `@supports` evaluation, the sanity check reads an undefined
+  computed value, and the `CSS` global (`CSS.supports`) is
+  not defined at all.
+- Passing today: 4 of 6 subtests of
+  `class-and-id-matching-after-adoption.html`, 2 of 6 of
+  `supports.html`, the single subtest of
+  `table-cell-width-calculation-applies-to.html` (which is
+  also why `resources/check-layout-th.js` is now vendored),
+  and both crashtests.
+- Follow-up candidates, deliberately not done here:
+  implementing quirks mode itself (compatMode plus the
+  percentage-height / line-height / table-colour quirks) is
+  a product feature, not a measurement fix; making the
+  iframe `document.write` + load-event flow collect in the
+  harness would unblock five files here (and suites in
+  other areas that use the same pattern); the `CSS.supports`
+  global belongs with the CSSOM work.
 
 ## Updating
 
