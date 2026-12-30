@@ -21,14 +21,20 @@
 // is skipped, and the rest of the upstream suite is
 // .https.any.js sources, so the area measures no subtests at
 // all yet — the figure records that the Web Locks surface is
-// entirely unmeasured, not a pass rate), and storage
+// entirely unmeasured, not a pass rate), storage
 // (Issue #947, likewise measured and baselined only: every
 // vendored HTML suite is a secure-context .https.html file and
 // is skipped, and the rest of the upstream suite is
 // .any.js / .window.js / .worker.js sources, so the area
 // measures no subtests at all yet — the figure records that
 // the Storage API surface is entirely unmeasured, not a pass
-// rate). Everything
+// rate), and quirks
+// (Issue #943, likewise measured and baselined only: most of
+// the area is reftests, which are skipped, and the testharness
+// remainder shows that asagao has no quirks mode at all —
+// document.compatMode is always "CSS1Compat" — plus a group
+// of suites that never collect because they drive iframes
+// through document.write and the window load event). Everything
 // lives behind the "wpt" build
 // tag and runs only through `just test-wpt` (which adds the
 // asagao_js tag), so `go test ./...` and `just check` never pay
@@ -60,7 +66,8 @@
 // baseline-custom-elements.txt, baseline-shadow-dom.txt,
 // baseline-console.txt, baseline-hr-time.txt,
 // baseline-web-locks.txt and baseline-storage.txt (the last
-// two empty: every vendored file of those areas is skipped), one
+// two empty: every vendored file of those areas is skipped)
+// and baseline-quirks.txt, one
 // `wpt:<file>#<subtest-index> <class>` per line. A run passes only
 // when the actual failure set equals the area's baseline.
 // Regenerate with UPDATE_BASELINE=1.
