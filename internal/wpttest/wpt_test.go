@@ -623,6 +623,229 @@ var skippedFiles = map[string]map[string]string{
 		// no server to run it.
 		"speculative-script.tentative.html": "wpt-server-handler",
 	},
+	"html/dom": {
+		// WPT serves these only over HTTPS (secure context).
+		"idlharness.https.html":           "secure-context-required",
+		"usvstring-reflection.https.html": "secure-context-required",
+		// Needs the WPT server's {{...}} template substitution
+		// and a second origin (self-origin compares origins).
+		"self-origin.sub.html": "wpt-server-substitution",
+		// Uses test_driver.get_computed_label, the testdriver
+		// accessibility API, which this harness cannot provide.
+		"aria-element-reflection-labelledby.html": "testdriver-computed-label",
+		// The reflection suites run their whole suite (8,000+
+		// subtests) as one synchronous job in reflection.js, and
+		// the four largest files sit at the session's per-job
+		// limits: the time limit truncated embedded / forms /
+		// text at load-dependent points across two runs (the
+		// collected prefix, and with it the failure set, differs
+		// per run), and the memory limit killed original before
+		// completion in both runs (0 results collected once).
+		// Like name-validation in dom/nodes (Issue #888), the
+		// collected set is therefore the limit's artifact, not a
+		// verdict, so the files sit in their own category instead
+		// of the baseline. The smaller reflection suites
+		// (grouping / sections / tabular / misc / metadata /
+		// obsolete / forms-weekmonth) complete well inside the
+		// limits and are measured normally.
+		"reflection-embedded.html": "session-resource-limit-race",
+		"reflection-forms.html":    "session-resource-limit-race",
+		"reflection-text.html":     "session-resource-limit-race",
+		"reflection-original.html": "session-resource-limit-always",
+	},
+	"html/dom/directionality": {
+		// A reftest and its reference page: visual comparisons
+		// (link rel=match) that this testharness harness cannot
+		// judge (same treatment as the other areas).
+		"bdi-element-invalid-dir.html":     "wpt-reftest",
+		"bdi-element-invalid-dir-ref.html": "wpt-reftest-reference",
+	},
+	"html/dom/elements/global-attributes": {
+		// Reftests: visual comparisons (link rel=match) that
+		// this testharness harness cannot judge (same treatment
+		// as the other areas). Most are the dir_auto / dir-shadow
+		// rendering comparisons; their reference pages are the
+		// same files' own -ref variants or inline reference
+		// markup, and none of them loads testharness.js.
+		"dir-auto-dynamic-simple-dataChange.html":    "wpt-reftest",
+		"dir-auto-dynamic-simple-replace.html":       "wpt-reftest",
+		"dir-auto-dynamic-simple-textContent.html":   "wpt-reftest",
+		"dir-shadow-01.html":                         "wpt-reftest",
+		"dir-shadow-02.html":                         "wpt-reftest",
+		"dir-shadow-03.html":                         "wpt-reftest",
+		"dir-shadow-04.html":                         "wpt-reftest",
+		"dir-shadow-05.html":                         "wpt-reftest",
+		"dir-shadow-06.html":                         "wpt-reftest",
+		"dir-shadow-07.html":                         "wpt-reftest",
+		"dir-shadow-08.html":                         "wpt-reftest",
+		"dir-shadow-09.html":                         "wpt-reftest",
+		"dir-shadow-10.html":                         "wpt-reftest",
+		"dir-shadow-11.html":                         "wpt-reftest",
+		"dir-shadow-12.html":                         "wpt-reftest",
+		"dir-shadow-13.html":                         "wpt-reftest",
+		"dir-shadow-14.html":                         "wpt-reftest",
+		"dir-shadow-15.html":                         "wpt-reftest",
+		"dir-shadow-16.html":                         "wpt-reftest",
+		"dir-shadow-17.html":                         "wpt-reftest",
+		"dir-shadow-18.html":                         "wpt-reftest",
+		"dir-shadow-19.html":                         "wpt-reftest",
+		"dir-shadow-20.html":                         "wpt-reftest",
+		"dir-shadow-21.html":                         "wpt-reftest",
+		"dir-shadow-22.html":                         "wpt-reftest",
+		"dir-shadow-23.html":                         "wpt-reftest",
+		"dir-shadow-24.html":                         "wpt-reftest",
+		"dir-shadow-25.html":                         "wpt-reftest",
+		"dir-shadow-26.html":                         "wpt-reftest",
+		"dir-shadow-27.html":                         "wpt-reftest",
+		"dir-shadow-28.html":                         "wpt-reftest",
+		"dir-shadow-29.html":                         "wpt-reftest",
+		"dir-shadow-30.html":                         "wpt-reftest",
+		"dir-shadow-31.html":                         "wpt-reftest",
+		"dir-shadow-32.html":                         "wpt-reftest",
+		"dir-shadow-33.html":                         "wpt-reftest",
+		"dir-shadow-34.html":                         "wpt-reftest",
+		"dir-shadow-35.html":                         "wpt-reftest",
+		"dir-shadow-36.html":                         "wpt-reftest",
+		"dir-shadow-37.html":                         "wpt-reftest",
+		"dir-shadow-38.html":                         "wpt-reftest",
+		"dir-shadow-39.html":                         "wpt-reftest",
+		"dir-shadow-40.html":                         "wpt-reftest",
+		"dir-shadow-41.html":                         "wpt-reftest",
+		"dir-shadow-42.html":                         "wpt-reftest",
+		"dir_auto-EN-L.html":                         "wpt-reftest",
+		"dir_auto-EN-R.html":                         "wpt-reftest",
+		"dir_auto-L.html":                            "wpt-reftest",
+		"dir_auto-N-EN-L.html":                       "wpt-reftest",
+		"dir_auto-N-EN-R.html":                       "wpt-reftest",
+		"dir_auto-N-EN.html":                         "wpt-reftest",
+		"dir_auto-N-L.html":                          "wpt-reftest",
+		"dir_auto-N-R.html":                          "wpt-reftest",
+		"dir_auto-R.html":                            "wpt-reftest",
+		"dir_auto-contained-L.html":                  "wpt-reftest",
+		"dir_auto-contained-R.html":                  "wpt-reftest",
+		"dir_auto-contained-bdi-L.html":              "wpt-reftest",
+		"dir_auto-contained-bdi-R.html":              "wpt-reftest",
+		"dir_auto-contained-dir-L.html":              "wpt-reftest",
+		"dir_auto-contained-dir-R.html":              "wpt-reftest",
+		"dir_auto-contained-dir_auto-L.html":         "wpt-reftest",
+		"dir_auto-contained-dir_auto-R.html":         "wpt-reftest",
+		"dir_auto-contained-script-L.html":           "wpt-reftest",
+		"dir_auto-contained-script-R.html":           "wpt-reftest",
+		"dir_auto-contained-style-L.html":            "wpt-reftest",
+		"dir_auto-contained-style-R.html":            "wpt-reftest",
+		"dir_auto-contained-textarea-L.html":         "wpt-reftest",
+		"dir_auto-contained-textarea-R.html":         "wpt-reftest",
+		"dir_auto-input-EN-L.html":                   "wpt-reftest",
+		"dir_auto-input-EN-R.html":                   "wpt-reftest",
+		"dir_auto-input-L.html":                      "wpt-reftest",
+		"dir_auto-input-N-EN-L.html":                 "wpt-reftest",
+		"dir_auto-input-N-EN-R.html":                 "wpt-reftest",
+		"dir_auto-input-N-EN.html":                   "wpt-reftest",
+		"dir_auto-input-N-L.html":                    "wpt-reftest",
+		"dir_auto-input-N-R.html":                    "wpt-reftest",
+		"dir_auto-input-R.html":                      "wpt-reftest",
+		"dir_auto-input-script-EN-L.html":            "wpt-reftest",
+		"dir_auto-input-script-EN-R.html":            "wpt-reftest",
+		"dir_auto-input-script-L.html":               "wpt-reftest",
+		"dir_auto-input-script-N-EN-L.html":          "wpt-reftest",
+		"dir_auto-input-script-N-EN-R.html":          "wpt-reftest",
+		"dir_auto-input-script-N-EN.html":            "wpt-reftest",
+		"dir_auto-input-script-N-L.html":             "wpt-reftest",
+		"dir_auto-input-script-N-R.html":             "wpt-reftest",
+		"dir_auto-input-script-R.html":               "wpt-reftest",
+		"dir_auto-isolate.html":                      "wpt-reftest",
+		"dir_auto-pre-N-EN.html":                     "wpt-reftest",
+		"dir_auto-pre-N-between-Rs.html":             "wpt-reftest",
+		"dir_auto-pre-mixed.html":                    "wpt-reftest",
+		"dir_auto-textarea-N-EN.html":                "wpt-reftest",
+		"dir_auto-textarea-N-between-Rs.html":        "wpt-reftest",
+		"dir_auto-textarea-mixed.html":               "wpt-reftest",
+		"dir_auto-textarea-script-N-EN.html":         "wpt-reftest",
+		"dir_auto-textarea-script-N-between-Rs.html": "wpt-reftest",
+		"dir_auto-textarea-script-mixed.html":        "wpt-reftest",
+		"lang-xmllang-01.html":                       "wpt-reftest",
+		"lang-xyzzy.html":                            "wpt-reftest",
+		"style-01.html":                              "wpt-reftest",
+		// Sends trusted key input through testdriver
+		// (test_driver.send_keys), which the single-session
+		// harness cannot provide.
+		"dir-not-changed-text-input-typing.html": "testdriver-trusted-input",
+	},
+	"html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters": {
+		// All 27 suites are reftests (link rel=match into the
+		// reference/ pages, which the vendoring policy does not
+		// take): visual comparisons that this testharness
+		// harness cannot judge.
+		"dir-isolation-001a.html": "wpt-reftest",
+		"dir-isolation-001b.html": "wpt-reftest",
+		"dir-isolation-001c.html": "wpt-reftest",
+		"dir-isolation-002a.html": "wpt-reftest",
+		"dir-isolation-002b.html": "wpt-reftest",
+		"dir-isolation-002c.html": "wpt-reftest",
+		"dir-isolation-003a.html": "wpt-reftest",
+		"dir-isolation-003b.html": "wpt-reftest",
+		"dir-isolation-003c.html": "wpt-reftest",
+		"dir-isolation-004a.html": "wpt-reftest",
+		"dir-isolation-004b.html": "wpt-reftest",
+		"dir-isolation-004c.html": "wpt-reftest",
+		"dir-isolation-005a.html": "wpt-reftest",
+		"dir-isolation-005b.html": "wpt-reftest",
+		"dir-isolation-005c.html": "wpt-reftest",
+		"dir-isolation-006a.html": "wpt-reftest",
+		"dir-isolation-006b.html": "wpt-reftest",
+		"dir-isolation-006c.html": "wpt-reftest",
+		"dir-isolation-007a.html": "wpt-reftest",
+		"dir-isolation-007b.html": "wpt-reftest",
+		"dir-isolation-007c.html": "wpt-reftest",
+		"dir-isolation-008a.html": "wpt-reftest",
+		"dir-isolation-008b.html": "wpt-reftest",
+		"dir-isolation-008c.html": "wpt-reftest",
+		"dir-isolation-009a.html": "wpt-reftest",
+		"dir-isolation-009b.html": "wpt-reftest",
+		"dir-isolation-009c.html": "wpt-reftest",
+	},
+	"html/dom/elements/images": {
+		// Fetches its test image from the wptserve Python
+		// handler image.py (cache revalidation responses with
+		// server-chosen headers); the file-based harness has
+		// no server to answer those requests.
+		"bypass-cache-revalidation.html": "wpt-server-handler",
+	},
+	"html/dom/partial-updates/tentative": {
+		// All three suites stream their subject document from
+		// the wptserve Python handler resources/chunked-html.py
+		// (chunked transfer with delays); the file-based
+		// harness has no server to answer those requests.
+		"template-for-case-sensitive-dom-inserted.html": "wpt-server-handler",
+		"template-for-case-sensitive.html":              "wpt-server-handler",
+		"template-for-mutation-observer.html":           "wpt-server-handler",
+	},
+	"html/dom/partial-updates/tentative/fragment": {
+		// The .sub.html suites need the WPT server's {{...}}
+		// template substitution (and, for the CSP / SRI /
+		// referrer cases, the response headers of their
+		// .headers companions).
+		"src-csp-cors.sub.html":       "wpt-server-substitution",
+		"src-csp.sub.html":            "wpt-server-substitution",
+		"src-nonce.sub.html":          "wpt-server-substitution",
+		"src-referrerpolicy.sub.html": "wpt-server-substitution",
+		"src-sri.sub.html":            "wpt-server-substitution",
+		// The remaining suites fetch their fragments from the
+		// wptserve Python handler ../resources/chunked-html.py
+		// (chunked transfer with delays and handler-chosen
+		// content types); the file-based harness has no server
+		// to answer those requests.
+		"sanitize-default.html":                "wpt-server-handler",
+		"sanitize-nested.html":                 "wpt-server-handler",
+		"sanitize-regular.html":                "wpt-server-handler",
+		"sanitize-unsafe.html":                 "wpt-server-handler",
+		"src-cancel.html":                      "wpt-server-handler",
+		"src-mime-type.html":                   "wpt-server-handler",
+		"src-non-html-target.html":             "wpt-server-handler",
+		"src-parser-blocking.html":             "wpt-server-handler",
+		"src-streaming.html":                   "wpt-server-handler",
+		"streaming-target-marker-removed.html": "wpt-server-handler",
+	},
 }
 
 // reportShim replaces /resources/testharnessreport.js. It registers
@@ -1417,7 +1640,62 @@ func TestWPTHTMLWebAppAPIsUpdateRendering(t *testing.T) {
 
 func TestWPTHTMLWebAppAPIsUserPrompts(t *testing.T) {
 	runArea(t, "wpt-html-webappapis-user-prompts", "html/webappapis/user-prompts", "baseline-html-webappapis-user-prompts.txt")
+}
 
+func TestWPTHTMLDom(t *testing.T) {
+	runArea(t, "wpt-html-dom", "html/dom", "baseline-html-dom.txt")
+}
+
+func TestWPTHTMLDomDirectionality(t *testing.T) {
+	runArea(t, "wpt-html-dom-directionality", "html/dom/directionality", "baseline-html-dom-directionality.txt")
+}
+
+func TestWPTHTMLDomDocumentsDomTreeAccessors(t *testing.T) {
+	runArea(t, "wpt-html-dom-documents-dom-tree-accessors", "html/dom/documents/dom-tree-accessors", "baseline-html-dom-documents-dom-tree-accessors.txt")
+}
+
+func TestWPTHTMLDomDocumentsDomTreeAccessorsDocumentGetElementsByName(t *testing.T) {
+	runArea(t, "wpt-html-dom-documents-dom-tree-accessors-document-getelementsbyname", "html/dom/documents/dom-tree-accessors/document.getElementsByName", "baseline-html-dom-documents-dom-tree-accessors-document-getelementsbyname.txt")
+}
+
+func TestWPTHTMLDomDocumentsResourceMetadataManagement(t *testing.T) {
+	runArea(t, "wpt-html-dom-documents-resource-metadata-management", "html/dom/documents/resource-metadata-management", "baseline-html-dom-documents-resource-metadata-management.txt")
+}
+
+func TestWPTHTMLDomElements(t *testing.T) {
+	runArea(t, "wpt-html-dom-elements", "html/dom/elements", "baseline-html-dom-elements.txt")
+}
+
+func TestWPTHTMLDomElementsElementsInTheDom(t *testing.T) {
+	runArea(t, "wpt-html-dom-elements-elements-in-the-dom", "html/dom/elements/elements-in-the-dom", "baseline-html-dom-elements-elements-in-the-dom.txt")
+}
+
+func TestWPTHTMLDomElementsGlobalAttributes(t *testing.T) {
+	runArea(t, "wpt-html-dom-elements-global-attributes", "html/dom/elements/global-attributes", "baseline-html-dom-elements-global-attributes.txt")
+}
+
+func TestWPTHTMLDomElementsImages(t *testing.T) {
+	runArea(t, "wpt-html-dom-elements-images", "html/dom/elements/images", "baseline-html-dom-elements-images.txt")
+}
+
+func TestWPTHTMLDomElementsBidiRequirements(t *testing.T) {
+	runArea(t, "wpt-html-dom-elements-requirements-relating-to-bidirectional-algorithm-formatting-characters", "html/dom/elements/requirements-relating-to-bidirectional-algorithm-formatting-characters", "baseline-html-dom-elements-requirements-relating-to-bidirectional-algorithm-formatting-characters.txt")
+}
+
+func TestWPTHTMLDomElementsInnerText(t *testing.T) {
+	runArea(t, "wpt-html-dom-elements-the-innertext-and-outertext-properties", "html/dom/elements/the-innertext-and-outertext-properties", "baseline-html-dom-elements-the-innertext-and-outertext-properties.txt")
+}
+
+func TestWPTHTMLDomPartialUpdatesTentative(t *testing.T) {
+	runArea(t, "wpt-html-dom-partial-updates-tentative", "html/dom/partial-updates/tentative", "baseline-html-dom-partial-updates-tentative.txt")
+}
+
+func TestWPTHTMLDomPartialUpdatesTentativeFragment(t *testing.T) {
+	runArea(t, "wpt-html-dom-partial-updates-tentative-fragment", "html/dom/partial-updates/tentative/fragment", "baseline-html-dom-partial-updates-tentative-fragment.txt")
+}
+
+func TestWPTHTMLDomRenderBlocking(t *testing.T) {
+	runArea(t, "wpt-html-dom-render-blocking", "html/dom/render-blocking", "baseline-html-dom-render-blocking.txt")
 }
 
 func itoa(i int) string {
