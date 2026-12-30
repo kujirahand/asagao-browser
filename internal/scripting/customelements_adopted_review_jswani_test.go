@@ -565,6 +565,12 @@ func TestCustomElementsAdoptedCallbackThirdDocumentOwnerAligns(t *testing.T) {
 	// takes it back and links it under div, so its ownerDocument must
 	// follow the tree it lands in (doc2), not the document the
 	// callback last recorded (doc3).
+	//
+	// The final state alone would also hold if adoptedCallback never ran
+	// (the element would simply be appended to div), so the callback
+	// logs the state right after its move to doc3. That line proves the
+	// re-entrant move actually happened before the insertion took the
+	// element back.
 	got := runCustomElements(t, `<p>x</p>`, `
 		var doc2 = document.implementation.createHTMLDocument('');
 		var doc3 = document.implementation.createHTMLDocument('');
@@ -572,16 +578,45 @@ func TestCustomElementsAdoptedCallbackThirdDocumentOwnerAligns(t *testing.T) {
 		var moved = false;
 		class XThird extends HTMLElement {
 			adoptedCallback(oldDoc, newDoc) {
-				if (newDoc === doc2 && !moved) { moved = true; doc3.body.appendChild(this); }
+				if (newDoc === doc2 && !moved) {
+					moved = true;
+					doc3.body.appendChild(this);
+					console.log('moved', this.parentNode === doc3.body, this.ownerDocument === doc3);
+				}
 			}
 		}
 		customElements.define('x-third', XThird);
 		var el = document.createElement('x-third');
 		div.appendChild(el);
-		console.log(el.parentNode === div, el.ownerDocument === doc2);
+		console.log(moved, el.parentNode === div, el.ownerDocument === doc2);
 	`)
 	checkCE(t, got,
-		"log: true true")
+		"log: moved true true",
+		"log: true true true")
+}
+
+func TestDocumentPrependReferenceChildAmongArguments(t *testing.T) {
+	// The document's first child (the comment) is itself an argument.
+	// The spec inserts the arguments as one fragment, so the comment
+	// leaves first and the doctype goes in right after it, before the
+	// root. Using the comment as the reference child would move it to
+	// the end and then reject the doctype, leaving a half-applied call.
+	got := runCustomElements(t, `<p>x</p>`, `
+		var doc2 = document.implementation.createDocument(null, '');
+		var comment = doc2.createComment('c');
+		var root = doc2.createElement('root');
+		doc2.appendChild(comment);
+		doc2.appendChild(root);
+		var dt = document.implementation.createDocumentType('html', '', '');
+		try { doc2.prepend(comment, dt); console.log('ok'); }
+		catch (e) { console.log(e.name); }
+		console.log(Array.prototype.map.call(doc2.childNodes, function (n) { return n.nodeType; }).join(','));
+		console.log(doc2.documentElement === root);
+	`)
+	checkCE(t, got,
+		"log: ok",
+		"log: 8,10,1",
+		"log: true")
 }
 
 func TestDocumentMultiNodeOrderValidatedUpfront(t *testing.T) {

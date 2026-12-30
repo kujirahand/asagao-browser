@@ -4281,9 +4281,34 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		}
 		docPrepend := func(call jswani.FunctionCall) jswani.Value {
 			children, nonIns := convertDocArgs(call.Arguments)
+			// The spec converts the arguments into one temporary
+			// fragment before inserting, so an argument that is already
+			// a document child has left the list by the time the
+			// reference is used. Taking the reference from the current
+			// first child would pick such an argument itself: it then
+			// moves away when inserted, the later leaves are validated
+			// against a position that no longer exists, and a failure
+			// leaves the earlier leaves applied. Use the first existing
+			// child that is not among the flattened leaves instead; it
+			// stays put, so validation and insertion see the same
+			// position. If every child is an argument, nil (append at
+			// the end) is what the emptied fragment-based insert means.
+			inArgs := make(map[*dom.Node]bool, len(children))
+			for _, c := range children {
+				if c.Tag == fragmentTag {
+					for _, leaf := range fragLeaves(c) {
+						inArgs[leaf] = true
+					}
+				} else {
+					inArgs[c] = true
+				}
+			}
 			var first *dom.Node
-			if len(dk.list) > 0 {
-				first = dk.list[0]
+			for _, k := range dk.list {
+				if !inArgs[k] {
+					first = k
+					break
+				}
 			}
 			leaves := validateDocArgs(children, nonIns, first)
 			insertDocLeaves(leaves, first)
