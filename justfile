@@ -16,7 +16,7 @@ test-html5lib:
 
 # WPT testharness サブセット（DOM Traversal パイロット、Issue #858。通常の test / check には含まれない。ベースライン更新は UPDATE_BASELINE=1）
 test-wpt:
-    go test -tags 'wpt asagao_js' -timeout 30m ./internal/wpttest/
+    go test -tags 'wpt asagao_js' -timeout 60m ./internal/wpttest/
 
 # フォントの実ダウンロード検証（ネットワークを使う任意テスト、Issue #340）
 test-fontnet:

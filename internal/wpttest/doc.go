@@ -174,7 +174,26 @@
 // order, are reftest-only and measure nothing, and
 // the area's .htm / .xhtml / .xht suites, its
 // crashtests/ and interactive/ subdirectories and
-// the reference/ pages are not vendored).
+// the reference/ pages are not vendored), and
+// css/css-grid
+// (Issue #932, likewise measured and baselined only:
+// the Issue classifies the area as B — most of it is
+// reftests, and 1,173 of the 1,878 vendored files are
+// skipped as reftests, reference pages or visual
+// tests. The top level and each first-level
+// subdirectory are areas of their own, following the
+// html/syntax precedent; the nested subdirectory
+// trees — above all grid-lanes' two thousand files —
+// are not vendored. Most of the testharness remainder
+// is the check-layout family, which initiates from
+// body.onload and never collects in this harness, as
+// the quirks table-cell suites already showed; the
+// parts that do measure record that the animation
+// suites fail in setup on the undefined CSS global,
+// and that in parsing (20.9%) the grid shorthand does
+// not expand into its longhands and invalid
+// track-list values are not rejected).
+
 // Everything lives behind the "wpt" build
 // tag and runs only through `just test-wpt` (which adds the
 // asagao_js tag), so `go test ./...` and `just check` never pay
@@ -215,9 +234,11 @@
 // baseline-intersection-observer.txt, the eight
 // baseline-html-syntax-*.txt files, the
 // twenty-three baseline-html-webappapis-*.txt
-// files and the fourteen
-// baseline-html-dom*.txt files and the ten
-// baseline-css-flexbox*.txt files, one
+// files, the fourteen
+// baseline-html-dom*.txt files, the ten
+// baseline-css-flexbox*.txt files and
+// baseline-css-grid.txt plus the twelve
+// baseline-css-grid-*.txt files, one
 // `wpt:<file>#<subtest-index> <class>` per line. A run passes only
 // when the actual failure set equals the area's baseline.
 // Regenerate with UPDATE_BASELINE=1.
