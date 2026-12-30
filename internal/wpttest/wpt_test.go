@@ -410,6 +410,49 @@ var skippedFiles = map[string]map[string]string{
 		// and a second (alt) origin for the cross-origin frame.
 		"observer-in-cross-origin-frame.sub.html": "wpt-server-substitution",
 	},
+	"intersection-observer": {
+		// Needs the WPT server's {{...}} template substitution
+		// and a second origin for the cross-origin frames.
+		"cross-origin-iframe.sub.html":             "wpt-server-substitution",
+		"cross-origin-tall-iframe.sub.html":        "wpt-server-substitution",
+		"nested-cross-origin-iframe.sub.html":      "wpt-server-substitution",
+		"same-origin-grand-child-iframe.sub.html":  "wpt-server-substitution",
+		"svg-overflow-clip-margin-iframe.sub.html": "wpt-server-substitution",
+		// A crashtest in form, but its cross-origin variant
+		// still needs the server's substitution first.
+		"transformed-non-invertible-iframe-cross-origin-crash.sub.html": "wpt-server-substitution",
+		// A reftest (link rel=match) and its reference page:
+		// the test is a visual comparison that this
+		// testharness harness cannot judge, and WPT treats
+		// the "-ref" page as a reference, not a test (same
+		// treatment as the reftests of the other areas).
+		// The test file is also a .sub.html suite.
+		"cross-origin-tall-iframe-rendering.sub.html": "wpt-reftest",
+		"cross-origin-tall-iframe-rendering-ref.html": "wpt-reftest-reference",
+		// Not a test in WPT's own manifest: a bare frame host
+		// page with no testharness and no match link (same
+		// treatment as the support files of the other areas).
+		"observer-in-iframe.html": "wpt-support-file",
+		// Cross-realm callback exception reporting whose
+		// completion races the collection window: two measured
+		// runs disagreed on the shape of the failure (no
+		// results collected at all, or the single subtest
+		// timing out in step_wait_func), so no stable baseline
+		// entry exists for it. The underlying gap is the
+		// single-realm model (see the webidl area, Issue
+		// #939); revisit when frame realms land.
+		"callback-cross-realm-report-exception.html": "cross-realm-result-race",
+		// Intermittently deadlocks the harness: three measured
+		// runs completed it (as no-results), but a fourth hung
+		// past the 10-minute go test timeout with the parent
+		// session blocked in submitRaw and the frame
+		// sub-session blocked in the frame bridge (goroutine
+		// dump in the Issue #936 measurement log). A baseline
+		// entry cannot describe a file that can hang the whole
+		// suite, so it is skipped until the frame round-trip
+		// deadlock is fixed (separate-issue candidate).
+		"intersection-ratio-with-fractional-bounds-in-iframe.html": "frame-session-deadlock",
+	},
 	"webidl/ecmascript-binding": {
 		// WPT serves this suite only over HTTPS (secure context);
 		// it also loads /common/sab.js (SharedArrayBuffer helpers),
@@ -1149,6 +1192,10 @@ func TestWPTUIEvents(t *testing.T) {
 
 func TestWPTResizeObserver(t *testing.T) {
 	runArea(t, "wpt-resize-observer", "resize-observer", "baseline-resize-observer.txt")
+}
+
+func TestWPTIntersectionObserver(t *testing.T) {
+	runArea(t, "wpt-intersection-observer", "intersection-observer", "baseline-intersection-observer.txt")
 }
 
 func itoa(i int) string {

@@ -77,7 +77,7 @@
 // input — and the measured failures show the constructor
 // modifier* dictionary members not feeding getModifierState
 // and UIEvent.prototype.pseudoTarget not implemented),
-// and resize-observer
+// resize-observer
 // (Issue #937, likewise measured and baselined only: the
 // area's suites are plain top-level HTML, so unlike
 // web-locks / storage / cors this is a real measurement
@@ -88,7 +88,20 @@
 // scrollbars are not subtracted, content-box observation
 // fires on the wrong changes, multi-fragment targets
 // report one fragment, and the ResizeTestHelper-driven
-// suites never complete inside the settle window).
+// suites never complete inside the settle window), and
+// intersection-observer
+// (Issue #936, likewise measured and baselined only: the
+// area's suites are plain top-level HTML, so unlike
+// web-locks / storage / cors this is a real measurement
+// of the IntersectionObserver implementation — the basic
+// observe / notify suites pass, and the failures cluster
+// in scroll and scroll-margin semantics the headless
+// approximation does not model, SVG targets, iframe
+// suites whose results never reach the harness, and
+// constructor validation; two files are not baselined
+// but skipped, one because its failure shape races the
+// collection window and one because it intermittently
+// deadlocks the frame round-trip).
 // Everything lives behind the "wpt" build
 // tag and runs only through `just test-wpt` (which adds the
 // asagao_js tag), so `go test ./...` and `just check` never pay
@@ -125,8 +138,8 @@
 // baseline-cors.txt (also empty: both vendored files are
 // skipped as WPT-server suites) and baseline-cookies.txt,
 // baseline-webidl.txt / baseline-webidl-binding.txt,
-// baseline-uievents.txt and baseline-resize-observer.txt,
-// one
+// baseline-uievents.txt, baseline-resize-observer.txt
+// and baseline-intersection-observer.txt, one
 // `wpt:<file>#<subtest-index> <class>` per line. A run passes only
 // when the actual failure set equals the area's baseline.
 // Regenerate with UPDATE_BASELINE=1.
