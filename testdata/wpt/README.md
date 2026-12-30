@@ -1,7 +1,7 @@
-# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL / UI Events / Resize Observer)
+# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL / UI Events / Resize Observer / Intersection Observer)
 
 Vendored subset of [web-platform-tests/wpt](https://github.com/web-platform-tests/wpt)
-for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939, #938, #937). The tests run only via
+for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939, #938, #937, #936). The tests run only via
 `just test-wpt`; the normal test suite does not read this directory.
 
 ## Contents and provenance
@@ -59,6 +59,8 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944
 | `uievents/*.html` (top level only; the area's only three top-level suites — the rest of the area lives in topic subdirectories, see below) | `uievents/` | 3 |
 | `resize-observer/*.html` (top level only) | `resize-observer/` | 40 |
 | `resize-observer/resources/*` (frame documents, the shared ResizeTestHelper script and the image observe-006 loads) | `resize-observer/resources/` | 4 |
+| `intersection-observer/*.html` (top level only) | `intersection-observer/` | 121 |
+| `intersection-observer/resources/*` (frame documents, the shared intersection-observer-test-utils script and the OBB filter SVG) | `intersection-observer/resources/` | 24 |
 
 
 - Snapshot commit: `75c374df604fcf5c0057cee2f519ed69247472df` (2026-12-21)
@@ -330,6 +332,19 @@ Not vendored, with reasons:
 - `resize-observer/META.yml` and
   `resize-observer/WEB_FEATURES.yml`: repository
   metadata, not test content.
+- The `intersection-observer/v2/` subdirectory (about 50
+  suites of the IntersectionObserver V2 visibility
+  tracking): a topic subdirectory, which the vendoring
+  policy does not take, as for the other areas. The v2
+  suites also lean on real occlusion / visibility
+  computation that the headless approximation (connected
+  targets report as fully intersecting) does not model.
+- `intersection-observer/idlharness.window.js`: a
+  `.window.js` source (the policy above); it is the
+  area's only generated-wrapper source.
+- `intersection-observer/META.yml` and
+  `intersection-observer/WEB_FEATURES.yml`: repository
+  metadata, not test content.
 - `sanitizer-api/META.yml` and `WEB_FEATURES.yml`: repository
   metadata, not test content.
 - `*.html.headers` files (five under `sanitizer-api/`, two under
@@ -434,7 +449,8 @@ Each area has its own baseline file in `internal/wpttest`
 `baseline-compat.txt` / `baseline-cors.txt` /
 `baseline-cookies.txt` /
 `baseline-webidl.txt` / `baseline-webidl-binding.txt` /
-`baseline-uievents.txt`) and its own summary line, so the areas' pass
+`baseline-uievents.txt` / `baseline-resize-observer.txt` /
+`baseline-intersection-observer.txt`) and its own summary line, so the areas' pass
 rates stay visible separately. Files the harness does not run at all
 are listed in `skippedFiles` in `wpt_test.go` with a reason (testdriver
 trusted input, secure-context `.https.html`, WPT server `{{...}}`
@@ -1277,6 +1293,104 @@ headless pages report the initial size only).
   taken up; the ResizeTestHelper no-results group
   waits on the same notification / animation-frame
   delivery questions as other areas' frame suites.
+
+## Measured results (2026-12-30, Issue #936)
+
+The `intersection-observer` area was vendored, measured
+and baselined only; no product code was changed for it.
+Unlike web-locks / storage / cors, the area's suites are
+plain top-level `.html` files, so this is a real
+measurement of asagao's IntersectionObserver (implemented
+for Issue #374 in `internal/scripting/intersection_jswani.go`:
+the viewer computes entries from layout geometry, while
+headless pages report connected targets as fully
+intersecting).
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| intersection-observer | 228 | 11 | 80 | 148 | 35.1% |
+
+- Eleven files are skipped: the seven `.sub.html` suites
+  (`wpt-server-substitution`: `{{...}}` template
+  substitution and a second origin), the one reftest
+  (`cross-origin-tall-iframe-rendering.sub.html`,
+  `link rel=match`) and its reference page, the bare
+  frame host page `observer-in-iframe.html`
+  (`wpt-support-file`), and two files that cannot hold a
+  stable baseline entry — see the last two bullets.
+- The failure clusters (148 subtests over 88 files):
+  - **Scroll-margin / root-margin semantics** (34
+    subtests): `root-margin-scroll-margin-units.html`
+    alone contributes 13. The headless approximation has
+    no scroll-margin model, and root-margin adjustments
+    do not move the reported rects the way the suites
+    expect.
+  - **No re-notification and no scroll model** (the
+    largest behavioural group): scrolling or restyling a
+    target does not produce the follow-up entries the
+    suites wait for — 31 failures are of the form
+    "entries.length expected N but got 1", and 11 assert
+    `isIntersecting` stays true after the target is
+    scrolled out of view, because the headless report is
+    computed once from the initial layout.
+  - **SVG targets** (23 subtests over 12 `svg-*` files):
+    geometry for SVG elements (rect / group / image /
+    stroke changes, viewBox) is not reported the way
+    the suites expect.
+  - **Iframe suites whose results never arrive** (12
+    files, recorded as `no-results`): `client-rect`,
+    `cross-document-root`,
+    `document-scrolling-element-root`,
+    `fixed-position-iframe-scroll`, `iframe-no-root`
+    (both variants),
+    `iframe-root-with-overflow-propagation`,
+    `img-lazy-loading-not-blocked-by-img-outside-viewport`,
+    `offset-iframe-cross-origin`, `scroll-margin-iframe`,
+    `scroll-margin-propagation` and `timestamp` run in
+    frame sub-sessions whose testharness completion the
+    harness does not collect.
+  - **WPT-server helpers** (4 subtests plus knock-on
+    steps): the `transformed-iframe-*-cross-origin.html`
+    suites load `/common/get-host-info.sub.js`, which is
+    not vendored, so their first step dies with
+    `ReferenceError: get_host_info is not defined` and
+    the cross-origin steps then read null entries.
+  - **Constructor validation** (8 subtests of
+    `observer-exceptions.html`): `assert_throws_dom` /
+    `assert_throws_js` cases the current option parsing
+    does not reject.
+  - The rest is geometry precision: rect components off
+    by the page's default margins / offsets
+    (`assert_approx_equals` on `intersectionRect` /
+    `boundingClientRect`), clip-path and transform
+    handling, and threshold bookkeeping.
+- `callback-cross-realm-report-exception.html` is
+  skipped (`cross-realm-result-race`): two measured runs
+  disagreed on the shape of its failure (no results
+  collected, or the single subtest timing out in
+  `step_wait_func`), so no stable baseline entry exists.
+  The underlying gap is cross-realm exception reporting,
+  the same single-realm model the webidl area records
+  (Issue #939).
+- `intersection-ratio-with-fractional-bounds-in-iframe.html`
+  is skipped (`frame-session-deadlock`): three measured
+  runs completed it (as `no-results`), but a fourth hung
+  past the 10-minute go test timeout with the parent
+  session blocked in `submitRaw`
+  (`internal/scripting/session_jswani.go`) and the frame
+  sub-session blocked in the frame bridge
+  (`framebridge_jswani.go`). A file that can hang the
+  whole suite cannot stay in the baseline; fixing the
+  frame round-trip deadlock is a separate-issue
+  candidate, recorded here and on Issue #936.
+- Follow-up candidates, deliberately not done here:
+  the frame round-trip deadlock above; a scroll /
+  re-notification model for the headless observer (the
+  largest cluster); scroll-margin support; SVG target
+  geometry; and vendoring `/common/get-host-info.sub.js`
+  together with the second-origin machinery the
+  cross-origin suites need (the same WPT-server gap the
+  cors area records, Issue #941).
 
 ## Updating
 
