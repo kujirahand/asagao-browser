@@ -1,7 +1,7 @@
-# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL / UI Events / Resize Observer / Intersection Observer / HTML Syntax / HTML Web App APIs / HTML DOM / CSS Flexbox)
+# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL / UI Events / Resize Observer / Intersection Observer / HTML Syntax / HTML Web App APIs / HTML DOM / CSS Flexbox / CSS Grid)
 
 Vendored subset of [web-platform-tests/wpt](https://github.com/web-platform-tests/wpt)
-for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939, #938, #937, #936, #935, #934, #933, #931). The tests run only via
+for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939, #938, #937, #936, #935, #934, #933, #931, #932). The tests run only via
 `just test-wpt`; the normal test suite does not read this directory.
 
 ## Contents and provenance
@@ -148,6 +148,26 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944
 | `css/css-flexbox/order/*.html` (top level only; all reftests or reference pages, skipped) | `css/css-flexbox/order/` | 6 |
 | `css/css-flexbox/parsing/*.html` (top level only) | `css/css-flexbox/parsing/` | 30 |
 | `css/support/*.js` (the parsing / computed / shorthand / inheritance / interpolation testcommon helpers the flexbox suites load) | `css/support/` | 5 |
+| `css/css-grid/*.html` (top level only) | `css/css-grid/` | 116 |
+| `css/css-grid/support/*` (a shared script and the image the abspos suites paint) | `css/css-grid/support/` | 2 |
+| `css/css-grid/abspos/*.html` (top level only) | `css/css-grid/abspos/` | 339 |
+| `css/css-grid/abspos/support/*` (a shared stylesheet, its script variant and an image) | `css/css-grid/abspos/support/` | 3 |
+| `css/css-grid/alignment/*.html` (top level only) | `css/css-grid/alignment/` | 438 |
+| `css/css-grid/alignment/support/*` (frame images and the style-change script) | `css/css-grid/alignment/support/` | 4 |
+| `css/css-grid/animation/*.html` (top level only) | `css/css-grid/animation/` | 17 |
+| `css/css-grid/grid-definition/*.html` (top level only) | `css/css-grid/grid-definition/` | 119 |
+| `css/css-grid/grid-definition/support/testing-utils.js` | `css/css-grid/grid-definition/support/` | 1 |
+| `css/css-grid/grid-items/*.html` (top level only) | `css/css-grid/grid-items/` | 304 |
+| `css/css-grid/grid-items/support/*` (frame images and a shared stylesheet) | `css/css-grid/grid-items/support/` | 7 |
+| `css/css-grid/grid-lanes/*.html` (top level only; the area's deep subdirectory tree is not vendored, see below) | `css/css-grid/grid-lanes/` | 20 |
+| `css/css-grid/grid-model/*.html` (top level only) | `css/css-grid/grid-model/` | 92 |
+| `css/css-grid/implicit-grids/*.html` (top level only) | `css/css-grid/implicit-grids/` | 9 |
+| `css/css-grid/layout-algorithm/*.html` (top level only) | `css/css-grid/layout-algorithm/` | 125 |
+| `css/css-grid/parsing/*.html` (top level only) | `css/css-grid/parsing/` | 61 |
+| `css/css-grid/placement/*.html` (top level only) | `css/css-grid/placement/` | 42 |
+| `css/css-grid/subgrid/*.html` (top level only) | `css/css-grid/subgrid/` | 196 |
+| `css/support/*` (the shared grid / alignment stylesheets, the keyword-class stylesheets and two images the css-grid suites load; the testcommon helpers are in the flexbox row above) | `css/support/` | 6 |
+| `images/green-100x50.png` (shared image for the alignment suites) | `images/` | 1 |
 
 
 
@@ -608,6 +628,35 @@ Not vendored, with reasons:
   areas, following the `html/syntax` precedent of
   Issue #935 — because the upstream area keeps all of its
   suites in them.
+- The parts of `css/css-grid/` that are not vendored
+  (Issue #932): the first-level topic subdirectories
+  *are* vendored — as independent areas, following the
+  `html/syntax` / `html/webappapis` precedent — but the
+  directories below them are not, as for every other
+  area (subdirectories other than `support/`). That
+  leaves out 2,110 `.html` files: the whole nested tree
+  of `grid-lanes/` (2,003 files in some forty-five topic
+  subdirectories of the tentative grid-lanes / masonry
+  feature — 1,029 reftests, 861 reference pages, 102
+  testharness files and 9 crashtests among them),
+  `alignment/self-baseline/` and
+  `alignment/references/` (79), `subgrid/crashtests/`
+  (16 crashtests), `grid-model/reference/` (7) and
+  `layout-algorithm/references/` (5). The
+  `css/css-grid/reference/` directory (34 reference
+  pages for the top-level reftests, which are skipped
+  anyway) and `css/css-grid/test-plan/` (the CSS Grid
+  test-plan document, not a test suite) are not
+  vendored either, and neither are the area's
+  `META.yml` / `WEB_FEATURES.yml` metadata files.
+- `fonts/ahem.css` and the Ahem font it points at:
+  some 370 vendored css-grid suites link the
+  stylesheet, but font binaries are not committed in
+  this repository, so the suites are measured with
+  fallback font metrics instead of Ahem's exact
+  metrics. Most of the affected suites are check-layout
+  suites, which do not collect in this harness in any
+  case (see the measured results for Issue #932 below).
 
 - The `css/css-flexbox/` files that are not `.html`:
   32 `.htm`, 148 `.xhtml` and 19 `.xht` suites at the
@@ -2048,6 +2097,114 @@ Follow-up candidates, deliberately not fixed here:
 load-event delivery in the harness / session (the
 185-file cluster above), the `CSS` global, and the
 `flex-flow` shorthand.
+
+## Measured results (2026-12-31, Issue #932)
+
+The `css/css-grid` area was vendored, measured and
+baselined only; no product code was changed for it.
+The Issue classifies the area as **B** (most of it
+needs a reftest harness), and the numbers bear that
+out. Upstream keeps its suites at the top level and
+in first-level topic subdirectories, so — following
+the `html/syntax` precedent (Issue #935) — the top
+level and each first-level subdirectory are measured
+as independent areas: thirteen areas, 1,878 vendored
+`.html` files in total. The combined figure is
+total 4,883 / pass 431 / known-fail 4,452 / **8.8%**,
+with 1,173 files skipped (821 reftests, 350 reftest
+reference pages and two visual tests without a match
+link — see the skip classification in
+`internal/wpttest`).
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| css/css-grid | 50 | 95 | 21 | 29 | 42.0% |
+| css/css-grid/abspos | 60 | 279 | 2 | 58 | 3.3% |
+| css/css-grid/alignment | 321 | 151 | 8 | 313 | 2.5% |
+| css/css-grid/animation | 2,092 | 4 | 0 | 2,092 | 0.0% |
+| css/css-grid/grid-definition | 217 | 62 | 5 | 212 | 2.3% |
+| css/css-grid/grid-items | 73 | 251 | 13 | 60 | 17.8% |
+| css/css-grid/grid-lanes | 36 | 17 | 5 | 31 | 13.9% |
+| css/css-grid/grid-model | 50 | 69 | 8 | 42 | 16.0% |
+| css/css-grid/implicit-grids | 6 | 3 | 0 | 6 | 0.0% |
+| css/css-grid/layout-algorithm | 286 | 55 | 10 | 276 | 3.5% |
+| css/css-grid/parsing | 1,521 | 0 | 318 | 1,203 | 20.9% |
+| css/css-grid/placement | 24 | 18 | 0 | 24 | 0.0% |
+| css/css-grid/subgrid | 147 | 169 | 41 | 106 | 27.9% |
+
+- The failure clusters:
+  - **The check-layout family never collects** (the
+    dominant cluster). `check-layout-th.js` initiates
+    its tests from `body.onload` with
+    `explicit_done`, and body / window event-handler
+    content attributes do not fire in this harness —
+    the same gap Issue #934 recorded for the
+    `html/webappapis` event-handler suites, and the
+    same shape as the quirks table-cell suites, which
+    are baselined as no-results for it. Every vendored
+    abspos suite (58 files), every placement suite
+    (24) and every implicit-grids suite (6) ends as a
+    single no-results entry, as do 281 of the 285
+    failing alignment files and most failing files of
+    grid-items (47 of 51), grid-definition (39 of 52),
+    layout-algorithm (47 of 60), grid-model (17 of
+    22) and subgrid (17 of 23). Those files' verdicts
+    on grid geometry are therefore not measured at
+    all; for them the figure records harness coverage,
+    as it does for console and web-locks.
+  - **The animation suites fail in setup on the
+    missing `CSS` global** (2,092 subtests, all 13
+    files): `interpolation-testcommon.js` calls
+    `CSS.*`, and the `CSS` global is not defined —
+    the same absence Issue #942 recorded for compat.
+    No interpolation verdict is reached.
+  - **parsing is a real measurement of the CSS
+    parser** (1,521 subtests, 20.9%): the `grid`
+    shorthand does not expand into its longhands
+    (setting `style.grid` leaves
+    `grid-template-columns` and the rest `""`),
+    invalid track-list values are not rejected
+    (`grid-template-columns: -10px` / `-5fr` are
+    stored instead of dropped), the canonical
+    serialization of the longhands that do parse
+    differs in places, and a slice of the shorthand
+    suites also trips over the missing `CSS` global.
+  - The remaining real failures are spread over
+    computed-value and serialization details in
+    grid-definition, layout-algorithm and subgrid,
+    the two grid-lanes computed-style suites for the
+    unimplemented `display: grid-lanes` properties
+    (31 subtests), and the top level's mixed suites
+    (29).
+  - Some 370 vendored suites link `/fonts/ahem.css`,
+    which is not vendored (see the not-vendored list
+    above), so text-metric-sensitive results are
+    measured with fallback font metrics. Most of the
+    affected suites are check-layout suites, which do
+    not collect here in any case.
+- Not measured at all: the 2,110 `.html` files of
+  the nested subdirectory trees (above all
+  `grid-lanes/`' 2,003), the `reference/` pages and
+  the `test-plan/` document (see the not-vendored
+  list above). Revisit the nested trees if the area
+  is ever split further, and the check-layout family
+  if body `onload` handlers ever fire here.
+- Follow-up candidates, deliberately not done here:
+  body / window event-handler content attributes
+  (the single largest lever — it would unlock the
+  whole check-layout family here and in quirks);
+  the `CSS` global (unlocks the animation area and
+  parts of parsing); `grid` shorthand expansion and
+  track-list value validation in the CSS parser;
+  and the grid geometry gaps themselves
+  (`docs/unsupported.md` already records that only a
+  subset of grid is supported).
+- Adding the thirteen areas roughly doubles the
+  `just test-wpt` wall time (the alignment area
+  alone spends ~3 s of settle wait on each of its
+  ~280 never-collecting files), so the recipe's
+  `-timeout` went from 30 m to 60 m, as it went from
+  10 m to 30 m for Issue #934.
 
 ## Updating
 
