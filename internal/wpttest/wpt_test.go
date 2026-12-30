@@ -526,6 +526,66 @@ var skippedFiles = map[string]map[string]string{
 		"sethtml-with-trustedtypes-createParserOptions-report-only.html":       "csp-violation-events",
 		"sethtml-xml-document-sanitizer-report-only.html":                      "csp-violation-events",
 	},
+	"html/syntax/charset": {
+		// Reftests: visual comparisons (link rel=match /
+		// mismatch) that this testharness harness cannot judge
+		// (same treatment as the reftests of the other areas).
+		// Their reference pages live in charset/references/,
+		// which the vendoring policy does not take; the files
+		// themselves are still vendored because
+		// with-inheritance.html loads them as frame documents.
+		"after-1kb.html":                            "wpt-reftest",
+		"after-bogus-after-1kb.html":                "wpt-reftest",
+		"after-bogus.html":                          "wpt-reftest",
+		"after-head-after-1kb-crlf.html":            "wpt-reftest",
+		"after-head-after-1kb.html":                 "wpt-reftest",
+		"after-head-in-1kb-crlf.html":               "wpt-reftest",
+		"after-head-in-1kb.html":                    "wpt-reftest",
+		"baseline.html":                             "wpt-reftest",
+		"document-write.html":                       "wpt-reftest",
+		"in-comment.html":                           "wpt-reftest",
+		"in-noscript-after-template-after-1kb.html": "wpt-reftest",
+		"in-object.html":                            "wpt-reftest",
+		"in-script.html":                            "wpt-reftest",
+		"in-style.html":                             "wpt-reftest",
+		"in-svg-in-cdata.html":                      "wpt-reftest",
+		"in-svg.html":                               "wpt-reftest",
+		"in-template-after-1kb.html":                "wpt-reftest",
+		"in-template.html":                          "wpt-reftest",
+		"in-title.html":                             "wpt-reftest",
+		"ncr.html":                                  "wpt-reftest",
+		"non-ascii-in-comment-before.html":          "wpt-reftest",
+		"non-ascii-in-title-before.html":            "wpt-reftest",
+		// Loads /common/get-host-info.sub.js and frames a
+		// cross-origin document: needs the WPT server's {{...}}
+		// template substitution and a second origin.
+		"inheritance-bogus-meta.html": "wpt-server-substitution",
+	},
+	"html/syntax/parsing": {
+		// Fetches its test data in chunks from the wptserve
+		// Python handler resources/chunked-response.py (chunked
+		// transfer with delays); the file-based harness has no
+		// server to answer those requests.
+		"parser-text-node-coalescing-and-mutations.html": "wpt-server-handler",
+		// Builds a shadow tree whose host is inside its own
+		// shadow root; the insertion path's shadow-connected
+		// ancestor walk (shadowConnectedTo in
+		// internal/scripting) then never terminates. The loop
+		// is in Go native code, so the session's job watchdog
+		// cannot interrupt it and the harness would hang
+		// forever instead of collecting a verdict (verified
+		// with a goroutine dump, Issue #935). The sibling
+		// template-cycle and adoption-agency shadow-cycle
+		// files complete normally.
+		"custom-element-reparenting-shadow-cycle.html": "native-loop-shadow-cycle",
+	},
+	"html/syntax/speculative-charset": {
+		// Its only suite frames support/speculative-script.py,
+		// a wptserve Python handler that answers with a
+		// generated script document; the file-based harness has
+		// no server to run it.
+		"speculative-script.tentative.html": "wpt-server-handler",
+	},
 }
 
 // reportShim replaces /resources/testharnessreport.js. It registers
@@ -1196,6 +1256,38 @@ func TestWPTResizeObserver(t *testing.T) {
 
 func TestWPTIntersectionObserver(t *testing.T) {
 	runArea(t, "wpt-intersection-observer", "intersection-observer", "baseline-intersection-observer.txt")
+}
+
+func TestWPTHTMLSyntaxParsing(t *testing.T) {
+	runArea(t, "wpt-html-syntax-parsing", "html/syntax/parsing", "baseline-html-syntax-parsing.txt")
+}
+
+func TestWPTHTMLSyntaxCharset(t *testing.T) {
+	runArea(t, "wpt-html-syntax-charset", "html/syntax/charset", "baseline-html-syntax-charset.txt")
+}
+
+func TestWPTHTMLSyntaxParsingHTMLFragments(t *testing.T) {
+	runArea(t, "wpt-html-syntax-parsing-html-fragments", "html/syntax/parsing-html-fragments", "baseline-html-syntax-parsing-html-fragments.txt")
+}
+
+func TestWPTHTMLSyntaxParsingXMLFragments(t *testing.T) {
+	runArea(t, "wpt-html-syntax-parsing-xml-fragments", "html/syntax/parsing-xml-fragments", "baseline-html-syntax-parsing-xml-fragments.txt")
+}
+
+func TestWPTHTMLSyntaxSerializingHTMLFragments(t *testing.T) {
+	runArea(t, "wpt-html-syntax-serializing-html-fragments", "html/syntax/serializing-html-fragments", "baseline-html-syntax-serializing-html-fragments.txt")
+}
+
+func TestWPTHTMLSyntaxSerializingXMLFragments(t *testing.T) {
+	runArea(t, "wpt-html-syntax-serializing-xml-fragments", "html/syntax/serializing-xml-fragments", "baseline-html-syntax-serializing-xml-fragments.txt")
+}
+
+func TestWPTHTMLSyntaxXMLDecl(t *testing.T) {
+	runArea(t, "wpt-html-syntax-xmldecl", "html/syntax/xmldecl", "baseline-html-syntax-xmldecl.txt")
+}
+
+func TestWPTHTMLSyntaxSpeculativeCharset(t *testing.T) {
+	runArea(t, "wpt-html-syntax-speculative-charset", "html/syntax/speculative-charset", "baseline-html-syntax-speculative-charset.txt")
 }
 
 func itoa(i int) string {

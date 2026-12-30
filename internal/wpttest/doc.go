@@ -101,7 +101,23 @@
 // constructor validation; two files are not baselined
 // but skipped, one because its failure shape races the
 // collection window and one because it intermittently
-// deadlocks the frame round-trip).
+// deadlocks the frame round-trip), and
+// html/syntax (Issue #935, likewise measured and baselined
+// only: upstream html/syntax has no top-level files, so
+// eight of its subdirectories are measured as areas of
+// their own, following the webidl precedent. The parsing
+// subdirectory is a real measurement of the HTML parser
+// at 90.2% — its largest failure cluster is the html5lib
+// runner suites, whose .dat loads all fail on XHR's
+// unsupported file: scheme in this harness — while the
+// charset / xmldecl / byte-stream areas mostly record
+// that asagao has no encoding-sniffing layer, and the
+// XML fragment areas show innerHTML / outerHTML not
+// following the XML parsing and serialization rules.
+// One parsing suite is skipped because it hangs the
+// harness: the shadow-cycle file drives a native
+// ancestor walk in internal/scripting that never
+// terminates).
 // Everything lives behind the "wpt" build
 // tag and runs only through `just test-wpt` (which adds the
 // asagao_js tag), so `go test ./...` and `just check` never pay
@@ -138,8 +154,9 @@
 // baseline-cors.txt (also empty: both vendored files are
 // skipped as WPT-server suites) and baseline-cookies.txt,
 // baseline-webidl.txt / baseline-webidl-binding.txt,
-// baseline-uievents.txt, baseline-resize-observer.txt
-// and baseline-intersection-observer.txt, one
+// baseline-uievents.txt, baseline-resize-observer.txt,
+// baseline-intersection-observer.txt and the eight
+// baseline-html-syntax-*.txt files, one
 // `wpt:<file>#<subtest-index> <class>` per line. A run passes only
 // when the actual failure set equals the area's baseline.
 // Regenerate with UPDATE_BASELINE=1.
