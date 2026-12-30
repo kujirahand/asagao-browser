@@ -21,14 +21,35 @@
 // is skipped, and the rest of the upstream suite is
 // .https.any.js sources, so the area measures no subtests at
 // all yet — the figure records that the Web Locks surface is
-// entirely unmeasured, not a pass rate), and storage
+// entirely unmeasured, not a pass rate), storage
 // (Issue #947, likewise measured and baselined only: every
 // vendored HTML suite is a secure-context .https.html file and
 // is skipped, and the rest of the upstream suite is
 // .any.js / .window.js / .worker.js sources, so the area
 // measures no subtests at all yet — the figure records that
 // the Storage API surface is entirely unmeasured, not a pass
-// rate). Everything
+// rate), and quirks
+// (Issue #943, likewise measured and baselined only: most of
+// the area is reftests, which are skipped, and the testharness
+// remainder shows that asagao has no quirks mode at all —
+// document.compatMode is always "CSS1Compat" — plus a group
+// of suites that never collect because they drive iframes
+// through document.write and the window load event), and
+// compat
+// (Issue #942, likewise measured and baselined only: most of
+// the area is reftests, which are skipped, and the testharness
+// remainder shows that no -webkit- prefixed property alias
+// exists on CSSStyleDeclaration and that the CSS global is
+// not defined), and cors
+// (Issue #941, likewise measured and baselined only: both
+// vendored HTML suites are WPT-server suites — a second origin
+// learned through get-host-info {{...}} substitution plus
+// wptserve Python handlers — and the rest of the upstream
+// area is .htm suites and .any.js / .window.js sources, so
+// the area measures no subtests at all yet — the figure
+// records that the CORS surface is entirely unmeasured by
+// this harness, not a verdict on the CORS implementation,
+// which asagao does implement for fetch / XHR). Everything
 // lives behind the "wpt" build
 // tag and runs only through `just test-wpt` (which adds the
 // asagao_js tag), so `go test ./...` and `just check` never pay
@@ -60,7 +81,10 @@
 // baseline-custom-elements.txt, baseline-shadow-dom.txt,
 // baseline-console.txt, baseline-hr-time.txt,
 // baseline-web-locks.txt and baseline-storage.txt (the last
-// two empty: every vendored file of those areas is skipped), one
+// two empty: every vendored file of those areas is skipped)
+// and baseline-quirks.txt, baseline-compat.txt and
+// baseline-cors.txt (also empty: both vendored files are
+// skipped as WPT-server suites), one
 // `wpt:<file>#<subtest-index> <class>` per line. A run passes only
 // when the actual failure set equals the area's baseline.
 // Regenerate with UPDATE_BASELINE=1.

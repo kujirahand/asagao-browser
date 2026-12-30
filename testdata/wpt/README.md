@@ -1,7 +1,7 @@
-# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage)
+# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS)
 
 Vendored subset of [web-platform-tests/wpt](https://github.com/web-platform-tests/wpt)
-for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947). The tests run only via
+for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941). The tests run only via
 `just test-wpt`; the normal test suite does not read this directory.
 
 ## Contents and provenance
@@ -9,6 +9,7 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944
 | Path | Source in WPT | Files |
 |---|---|---|
 | `resources/testharness.js`, `resources/testharnessreport.js` | `resources/` | 2 |
+| `resources/check-layout-th.js` (shared helper for the quirks table-cell suite) | `resources/` | 1 |
 | `dom/common.js`, `dom/constants.js` | `dom/` | 2 |
 | `dom/traversal/*.html` | `dom/traversal/` | 17 |
 | `dom/traversal/support/assert-node.js`, `dom/traversal/support/empty-document.html` | `dom/traversal/support/` | 2 |
@@ -46,6 +47,10 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944
 | `storage/*.html` (top level only; all four are `.https.html`) | `storage/` | 4 |
 | `storage/helpers.js` (shared helper for the storage suites) | `storage/` | 1 |
 | `storage/resources/*` (frame documents, worker script and shared helpers for the partitioned storage suites) | `storage/resources/` | 5 |
+| `quirks/*.html` (top level only) | `quirks/` | 55 |
+| `quirks/support/test-ref-iframe.js` (helper for the quirks reftests) | `quirks/support/` | 1 |
+| `compat/*.html` (top level only) | `compat/` | 74 |
+| `cors/*.html` (top level only; the area's only two `.html` suites, both `.sub` / server-driven) | `cors/` | 2 |
 
 
 - Snapshot commit: `75c374df604fcf5c0057cee2f519ed69247472df` (2026-12-21)
@@ -121,6 +126,65 @@ Not vendored, with reasons:
   below).
 - `web-locks/META.yml`, `web-locks/WEB_FEATURES.yml` and
   `web-locks/README.md`: repository metadata / documentation,
+  not test content.
+- The `quirks/` subdirectories other than `support/`:
+  `unitless-length/` and `hashless-hex-color/` (testharness
+  suites for two quirks that live only in subdirectories, each
+  with its own `support/common.js`), `historical/`,
+  `text-decoration-doesnt-propagate-into-tables/` and
+  `crashtests/` — subdirectories are outside the vendoring
+  policy, as for every other area, and most of their content
+  is reftests besides. The `reference/` subdirectory (reftest
+  reference pages for the percentage-height and table-cell
+  suites) is not vendored either: the reftests that use them
+  are skipped, so the harness never reads them.
+- `quirks/META.yml`: repository metadata, not test content.
+- `compat/idlharness.window.js`: a `.window.js` source (the
+  policy above). It is the area's only generated-wrapper
+  source; everything else at the compat top level is plain
+  HTML and is vendored.
+- `compat/resources/COLR-foreground-color-test-font.ttf`:
+  the test font of the `webkit-text-stroke-colr-*` reftests.
+  Those reftests are skipped (see the measured results for
+  Issue #942 below), so the harness never reads the font.
+- `compat/META.yml` and `compat/WEB_FEATURES.yml`:
+  repository metadata, not test content.
+- Almost all of `cors/`: the area's suites are written against
+  a WPT server, and most of them are not even `.html` files.
+  The 21 top-level `.htm` suites (`basic`, `origin`,
+  `credentials-flag`, the `preflight-*` / `redirect-*` /
+  `status-*` groups and the rest) are not vendored: the
+  harness runs `.html` files only (see the second bullet
+  above), and these suites would not become measurable by
+  renaming — they build their cross-origin URLs from
+  `support.js`, whose `{{ports[...]}}` variables need the
+  server's substitution, point at the `www1` / `www2`
+  subdomains of the serving host, and read their CORS
+  response headers from the wptserve Python handlers under
+  `cors/resources/` (`preflight.py`, `cors-makeheader.py`,
+  `status.py`, `cors-headers.asis` and friends), none of
+  which a file-based harness can serve. `support.js` itself
+  is therefore not vendored either (it contains unsubstituted
+  `{{...}}` variables and is only loaded by the `.htm`
+  suites). The three generated sources
+  (`access-control-expose-headers-parsing.window.js`,
+  `cors-safelisted-request-header.any.js`,
+  `preflight-cache-partitioning.sub.window.js`) are not
+  vendored, as for every other area (see the first bullet).
+  The `resources/` directory is not vendored: it is the
+  server machinery itself (Python handlers and an `.asis`
+  header file), two `.sub.html` frame documents whose parent
+  suites are skipped or not vendored and which themselves
+  need `{{...}}` substitution, one `.html` frame document
+  (`remote-xhrer.html`) for the non-vendored
+  `remote-origin.htm`, and one JSON data file for a
+  `.window.js` suite. The two vendored top-level `.html`
+  files are skipped (`wpt-server-substitution` /
+  `wpt-server-handler`, see `skippedFiles` in
+  `internal/wpttest`), so the area currently measures
+  nothing (see the measured results for Issue #941 below).
+- `cors/META.yml`, `cors/WEB_FEATURES.yml` and
+  `cors/README.md`: repository metadata / documentation,
   not test content.
 - `sanitizer-api/META.yml` and `WEB_FEATURES.yml`: repository
   metadata, not test content.
@@ -222,7 +286,8 @@ Each area has its own baseline file in `internal/wpttest`
 `baseline-custom-elements.txt`, `baseline-shadow-dom.txt`,
 `baseline-console.txt` / `baseline-hr-time.txt` /
 `baseline-web-locks.txt` /
-`baseline-storage.txt`) and its own summary line, so the areas' pass
+`baseline-storage.txt` / `baseline-quirks.txt` /
+`baseline-compat.txt` / `baseline-cors.txt`) and its own summary line, so the areas' pass
 rates stay visible separately. Files the harness does not run at all
 are listed in `skippedFiles` in `wpt_test.go` with a reason (testdriver
 trusted input, secure-context `.https.html`, WPT server `{{...}}`
@@ -612,6 +677,181 @@ no product code was changed for it.
   above). Measuring the Storage API itself first needs a
   secure context or `.any.js` expansion in the harness;
   that is a separate, larger step, not part of this Issue.
+
+## Measured results (2026-12-30, Issue #943)
+
+The `quirks` area was vendored, measured and baselined only;
+no product code was changed for it.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| quirks | 75 | 42 | 9 | 66 | 12.0% |
+
+- Most of the area is reftests: 31 of the 55 vendored files
+  are `link rel=match` visual comparisons and 11 are their
+  reference pages. Both kinds are skipped (`wpt-reftest` /
+  `wpt-reftest-reference`), as in the other areas, so the
+  measured remainder is the 13 testharness files (two of them
+  crashtests, which pass: the session stays responsive).
+- The headline result is that **asagao has no quirks mode**:
+  `document.compatMode` reports "CSS1Compat" for every
+  document, never "BackCompat", and no quirks behaviour is
+  applied. Direct evidence: the one synchronous subtest of
+  `percentage-height-calculation.html` expects the quirks
+  percentage height (184px) and gets the computed height
+  "auto"; `tables-inherit-color-from-body-quirk-first-body-removed.html`
+  and `class-and-id-matching-after-adoption.html` fail on the
+  compatMode value itself; the nine XML-document variants of
+  the percentage-height suite fail the same way. Of that
+  file's 53 subtests, the other 43 are `promise_test`
+  variants that die before asserting with `TypeError: Cannot
+  convert undefined or null to object` inside the frame
+  plumbing they share with the suites below.
+- Five files collect no results at all and sit in the
+  baseline as one `no-results` entry each:
+  `active-and-hover-manual.html` (a manual test that waits
+  for human clicks on :active / :hover boxes) and
+  `blocks-ignore-line-height.html`,
+  `line-height-calculation.html`,
+  `table-cell-nowrap-minimum-width-calculation.html` and
+  `table-cell-width-calculation.html`, which all drive three
+  iframes through `contentWindow` + `document.open/write/close`
+  and start from the window `load` event — a flow this
+  harness never completes, so no subtest ever registers.
+- `supports.html` fails 4 of its 6 subtests: the quirky
+  (hashless) colour and unitless length are not accepted in
+  `@supports` evaluation, the sanity check reads an undefined
+  computed value, and the `CSS` global (`CSS.supports`) is
+  not defined at all.
+- Passing today: 4 of 6 subtests of
+  `class-and-id-matching-after-adoption.html`, 2 of 6 of
+  `supports.html`, the single subtest of
+  `table-cell-width-calculation-applies-to.html` (which is
+  also why `resources/check-layout-th.js` is now vendored),
+  and both crashtests.
+- Follow-up candidates, deliberately not done here:
+  implementing quirks mode itself (compatMode plus the
+  percentage-height / line-height / table-colour quirks) is
+  a product feature, not a measurement fix; making the
+  iframe `document.write` + load-event flow collect in the
+  harness would unblock five files here (and suites in
+  other areas that use the same pattern); the `CSS.supports`
+  global belongs with the CSSOM work.
+
+## Measured results (2026-12-30, Issue #942)
+
+The `compat` area was vendored, measured and baselined only;
+no product code was changed for it.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| compat | 79 | 60 | 8 | 71 | 10.1% |
+
+- Most of the area is reftests: 34 of the 74 vendored files
+  are `link rel=match` / `mismatch` visual comparisons and
+  26 are their reference pages. Both kinds are skipped
+  (`wpt-reftest` / `wpt-reftest-reference`), as in the other
+  areas, so the measured remainder is the 14 remaining
+  files: 13 testharness suites and one assertion-less file.
+- The headline result is that **no `-webkit-` prefixed
+  property alias exists on `CSSStyleDeclaration`**: all 51
+  subtests of `css-style-declaration-alias-enumeration.html`
+  (`webkitAlignContent` through
+  `webkitTransitionTimingFunction`) and all 6 of
+  `webkit-mask-box-enumeration.html` (`webkitMaskBoxImage*`)
+  fail with "found on CSSStyleDeclaration: expected true
+  got false". Exposing the prefixed aliases is a product
+  feature (the unprefixed properties mostly exist), not a
+  measurement fix; it is a follow-up candidate.
+- Seven gradient subtests (`webkit-gradient-comma.html`,
+  `webkit-gradient-sign.html` and
+  `webkit-radial-gradient-radii.html`) die with
+  `CSS is not defined`: the `CSS` global (`CSS.supports`
+  and friends) is not implemented, the same gap the quirks
+  area's `supports.html` records (Issue #943). It belongs
+  with the CSSOM work.
+- Two subtests fail on a missing `sheet`:
+  `webkit-device-pixel-ratio-serialization.html` (4 of 5
+  pass; the `CSSMediaRule` serialization subtest) and
+  `webkit-scrollbar-parse.html` (`insertRule()` with
+  `::-webkit-scrollbar`) both read the `sheet` of an
+  element that has none in asagao.
+- The single subtest of
+  `webkit-box-vertically-centered.html` fails because the
+  child of a vertically centered `-webkit-box` is not
+  centered (its offset is 0), and the single subtest of
+  `webkit-text-fill-color-currentColor.html` reads an
+  empty computed colour where `rgb(0, 0, 255)` is
+  expected.
+- Three files collect no results at all and sit in the
+  baseline as one `no-results` entry each:
+  `webkit-box-fixed-position-child.html` (no testharness
+  and no assertions at all — a crash-test-style file whose
+  script only flips a `display` value) and
+  `webkit-box-item-shrink-001.html` /
+  `webkit-box-item-shrink-002.html`, which drive
+  `check-layout-th.js` (`setup({ explicit_done: true })`
+  started from the window `load` event), a flow this
+  harness never completes — the same pattern as the
+  no-results files of the quirks area (Issue #943).
+  `resources/check-layout-th.js` is vendored for them.
+- Passing today: `historical.html` (3 of 3 — the
+  historical non-standard features are indeed absent),
+  `webkit-box-removing-triggering-anonymous-merge.html`
+  (1 of 1) and 4 of 5 subtests of
+  `webkit-device-pixel-ratio-serialization.html`.
+
+
+## Measured results (2026-12-30, Issue #941)
+
+The `cors` area was vendored, measured and baselined only;
+no product code was changed for it.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| cors | 0 | 2 | 0 | 0 | 0.0% |
+
+The 0.0% is not a pass rate at all — no subtest ran, so there
+is nothing to divide. It records that the CORS surface is
+entirely unmeasured by this harness, not a verdict on the
+implementation (asagao does implement CORS for fetch / XHR,
+including credentials control; that code is simply never
+exercised here):
+
+- The area has exactly two top-level `.html` suites, and
+  both are WPT-server suites end to end, so both are
+  skipped. `image-tainting-in-cross-origin-iframe.sub.html`
+  is a `.sub.html` file: its iframe URL is built from
+  `{{domains[www1]}}` / `{{ports[http][0]}}` substitution,
+  it loads a server-generated image
+  (`/images/blue-png-cachable.py`) and posts its verdict
+  from a cross-origin frame document that itself needs
+  substitution (`wpt-server-substitution`).
+  `script-304.html` learns the remote origin from
+  `/common/get-host-info.sub.js` (substitution again) and
+  loads its cross-origin script from the wptserve Python
+  handler `resources/cache-304.py`, whose 304 / revalidation
+  behaviour is the thing under test (`wpt-server-handler`).
+  The file-based harness provides no server, no
+  substitution and no second origin, so — like the
+  secure-context files of web-locks / storage — they are
+  not kept in the baseline as failures: a `fail` entry
+  would claim a verdict on files that never ran. The
+  baseline file is therefore empty.
+- The bulk of the area cannot be vendored at all yet: the
+  21 top-level suites are `.htm` files (the harness runs
+  `.html` only), and the three remaining sources are
+  `.any.js` / `.window.js` files that need generated HTML
+  wrappers. Even the `.htm` group depends on the same
+  server machinery (substituted `support.js`, the `www1`
+  subdomain, the `resources/*.py` handlers), so no part of
+  the area becomes measurable without a WPT-server
+  equivalent in the harness: a second origin, `{{...}}`
+  substitution and Python-handler-style response control.
+  Building that is a separate, larger step, not part of
+  this Issue; it would also unblock parts of other areas
+  that are skipped as `wpt-server-substitution` /
+  `wpt-server-handler` today (dom/nodes, domparsing).
 
 ## Updating
 
