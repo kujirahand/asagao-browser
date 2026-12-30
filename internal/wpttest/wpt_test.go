@@ -372,6 +372,28 @@ var skippedFiles = map[string]map[string]string{
 		"webkit-text-stroke-colr-foreground-color-006-ref.html":    "wpt-reftest-reference",
 		"webkit-text-stroke-colr-foreground-color-007-ref.html":    "wpt-reftest-reference",
 	},
+	"cors": {
+		// Both vendored HTML suites of this area are WPT-server
+		// suites end to end (Issue #941): the area's tests drive
+		// fetch / XHR / script loads against a second origin (the
+		// www1 subdomain) served by wptserve, learn that origin
+		// from /common/get-host-info.sub.js ({{...}} template
+		// substitution) and get their CORS response headers from
+		// wptserve Python handlers under resources/ (*.py /
+		// *.asis). The file-based harness has no server, no
+		// substitution and no second origin, so neither file can
+		// run here. The rest of the upstream area is .htm suites
+		// (21 files; the harness runs .html only, as for every
+		// other area) plus .any.js / .window.js sources, which
+		// are not vendored (generated wrappers, see
+		// testdata/wpt/README.md) — and the .htm suites depend on
+		// the same server machinery, so the area measures no
+		// subtests at all yet. Revisit when the harness gains a
+		// WPT-server equivalent (second origin, substitution
+		// and handlers).
+		"image-tainting-in-cross-origin-iframe.sub.html": "wpt-server-substitution",
+		"script-304.html": "wpt-server-handler",
+	},
 	"domparsing": {
 		// Needs the WPT server's {{...}} template substitution.
 		"innerhtml-mxss.sub.html": "wpt-server-substitution",
@@ -1080,6 +1102,10 @@ func TestWPTCompat(t *testing.T) {
 
 func TestWPTQuirks(t *testing.T) {
 	runArea(t, "wpt-quirks", "quirks", "baseline-quirks.txt")
+}
+
+func TestWPTCors(t *testing.T) {
+	runArea(t, "wpt-cors", "cors", "baseline-cors.txt")
 }
 
 func itoa(i int) string {
