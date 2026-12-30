@@ -68,7 +68,7 @@
 // objects an iframe document creates report the top-level
 // realm, brand checks do not throw on incompatible
 // receivers, and several interface-object descriptor and
-// sequence-conversion details differ), and uievents
+// sequence-conversion details differ), uievents
 // (Issue #938, likewise measured and baselined only: only
 // the area's three top-level suites are vendored — the rest
 // of the upstream area lives in topic subdirectories, which
@@ -76,9 +76,20 @@
 // groups among them additionally need testdriver trusted
 // input — and the measured failures show the constructor
 // modifier* dictionary members not feeding getModifierState
-// and UIEvent.prototype.pseudoTarget not implemented).
-// Everything
-// lives behind the "wpt" build
+// and UIEvent.prototype.pseudoTarget not implemented),
+// and resize-observer
+// (Issue #937, likewise measured and baselined only: the
+// area's suites are plain top-level HTML, so unlike
+// web-locks / storage / cors this is a real measurement
+// of the ResizeObserver implementation — the basic
+// observe / notify suites pass, and the failures cluster
+// in size computation: zoom is not applied, border-box
+// and writing-mode sizes are exchanged or over-counted,
+// scrollbars are not subtracted, content-box observation
+// fires on the wrong changes, multi-fragment targets
+// report one fragment, and the ResizeTestHelper-driven
+// suites never complete inside the settle window).
+// Everything lives behind the "wpt" build
 // tag and runs only through `just test-wpt` (which adds the
 // asagao_js tag), so `go test ./...` and `just check` never pay
 // for it.
@@ -113,8 +124,9 @@
 // and baseline-quirks.txt, baseline-compat.txt and
 // baseline-cors.txt (also empty: both vendored files are
 // skipped as WPT-server suites) and baseline-cookies.txt,
-// baseline-webidl.txt / baseline-webidl-binding.txt and
-// baseline-uievents.txt, one
+// baseline-webidl.txt / baseline-webidl-binding.txt,
+// baseline-uievents.txt and baseline-resize-observer.txt,
+// one
 // `wpt:<file>#<subtest-index> <class>` per line. A run passes only
 // when the actual failure set equals the area's baseline.
 // Regenerate with UPDATE_BASELINE=1.

@@ -1,7 +1,7 @@
-# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL / UI Events)
+# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL / UI Events / Resize Observer)
 
 Vendored subset of [web-platform-tests/wpt](https://github.com/web-platform-tests/wpt)
-for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939, #938). The tests run only via
+for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939, #938, #937). The tests run only via
 `just test-wpt`; the normal test suite does not read this directory.
 
 ## Contents and provenance
@@ -57,6 +57,8 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944
 | `webidl/ecmascript-binding/support/*` (frame document and shared scripts for the binding suites) | `webidl/ecmascript-binding/support/` | 3 |
 | `common/sab.js` (shared helper for the webidl [AllowShared] / [AllowResizable] suites) | `common/` | 1 |
 | `uievents/*.html` (top level only; the area's only three top-level suites — the rest of the area lives in topic subdirectories, see below) | `uievents/` | 3 |
+| `resize-observer/*.html` (top level only) | `resize-observer/` | 40 |
+| `resize-observer/resources/*` (frame documents, the shared ResizeTestHelper script and the image observe-006 loads) | `resize-observer/resources/` | 4 |
 
 
 - Snapshot commit: `75c374df604fcf5c0057cee2f519ed69247472df` (2026-12-21)
@@ -314,6 +316,20 @@ Not vendored, with reasons:
 - `uievents/META.yml`, `uievents/README.md` and the
   per-subdirectory `README.md` / `WEB_FEATURES.yml` files:
   repository metadata / documentation, not test content.
+- `resize-observer/idlharness.window.js`: a `.window.js`
+  source (the policy above); it is the area's only
+  generated-wrapper source.
+- `resize-observer/svg-with-css-box-002.svg`: a non-HTML
+  test document (the harness runs testharness HTML files
+  only, see the second bullet above).
+- `resize-observer/create-pattern-data-url.js`: the
+  module script of the `devicepixel*.html` reftests.
+  Those reftests are skipped (see the measured results
+  for Issue #937 below), so the harness never reads it
+  (same treatment as the compat COLR test font).
+- `resize-observer/META.yml` and
+  `resize-observer/WEB_FEATURES.yml`: repository
+  metadata, not test content.
 - `sanitizer-api/META.yml` and `WEB_FEATURES.yml`: repository
   metadata, not test content.
 - `*.html.headers` files (five under `sanitizer-api/`, two under
@@ -1175,6 +1191,92 @@ mouse interaction suites, the constructor suites in
   `order-of-events/`, most of `mouse/`) need before they
   can be measured at all — the same testdriver gap the
   cookies area records (Issue #940).
+
+## Measured results (2026-12-30, Issue #937)
+
+The `resize-observer` area was vendored, measured and
+baselined only; no product code was changed for it.
+Unlike web-locks / storage / cors, the area's suites are
+plain top-level `.html` files, so this is a real
+measurement of asagao's ResizeObserver (implemented in
+Issue #492, with entries derived from layout geometry;
+headless pages report the initial size only).
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| resize-observer | 58 | 7 | 33 | 25 | 56.9% |
+
+- Seven files are skipped: the three reftests
+  (`devicepixel.html`, `devicepixel2.html`,
+  `iframe-same-origin.html`, all `link rel=match`) and
+  their three reference pages (`wpt-reftest` /
+  `wpt-reftest-reference`, as for every other area), and
+  `observer-in-cross-origin-frame.sub.html`
+  (`wpt-server-substitution`: it builds its frame URL
+  from `{{hosts[alt][]}}` / `{{ports[http][0]}}` and a
+  second origin).
+- The failure clusters are all in how the reported
+  sizes are computed:
+  - **Zoom is not applied** (4 subtests:
+    `zoom.html`, `zoom-fractional.html`): contentRect
+    offsets come back 0 and device-pixel sizes
+    unscaled, because the harness page has no zoom
+    model for ResizeObserver entries.
+  - **Box-size arithmetic** (6 subtests:
+    `observe-011` / `observe-015` report the
+    border-box width as content + padding + border
+    (108 for a 100px target), `observe-018` expects 40
+    and gets 50, `notify.html` test3 expects 20 and
+    gets 0, and test6 expects an inline element to
+    notify once with 0x0 but gets its laid-out width).
+  - **Writing modes** (3 subtests: `observe-012` /
+    `observe-013` / `observe-014`): logical and
+    physical size properties are not swapped when the
+    writing mode changes, so inline/block sizes are
+    exchanged.
+  - **Scrollbars** (2 subtests: `scrollbars.html`,
+    `scrollbars-2.html`): scrollbar sizes are not
+    subtracted from the content-box size.
+  - **content-box observation semantics** (2 subtests:
+    `observe-009` fires for restyles that do not change
+    the content-box size, `observe-010` never fires
+    for the change it waits on).
+  - **Fragments** (3 subtests of `fragments.html`): a
+    target split across two fragments is reported as
+    one fragment — multi-fragment (column) boxes are
+    not modelled.
+  - **SVG** (1 subtest of `svg-with-css-box-001.html`):
+    observing a `foreignObject` never notifies.
+- Four files collect **no results** and are baselined
+  as such: `change-layout-in-error.html`,
+  `observe-006.html` and `observe-020.html` drive
+  their cases through `resources/resizeTestHelper.js`,
+  whose step chain advances on ResizeObserver
+  notifications chained with `requestAnimationFrame`
+  and never completes inside the harness's settle
+  window; `observe-007.html` (iframe notifications)
+  additionally logs `ResizeTestHelper is not defined`
+  from the frame side. These record a harness /
+  delivery-timing gap, not a size verdict.
+- `callback-cross-realm-report-exception.html` times
+  out waiting for the exception report: exception
+  reporting across realms is the same single-realm
+  limitation the webidl area measured (Issue #939).
+- `multiple-observers-with-mutation-crash.html` runs
+  as a crashtest (its type flag is `crash`) and passes:
+  the session stays responsive.
+- Passing in full today include `eventloop.html`,
+  `ordering.html`, `calculate-depth-for-node.html`,
+  `entry-size-arrays-cached.html`, `svg.html` and the
+  observe-001…005 / 008 / 016 / 017 / 019 suites.
+- Follow-up candidates, deliberately not done here:
+  the size-computation clusters (zoom, box arithmetic,
+  writing modes, scrollbars, content-box semantics)
+  are product behaviour in the ResizeObserver /
+  layout-geometry layer, each a separate issue if
+  taken up; the ResizeTestHelper no-results group
+  waits on the same notification / animation-frame
+  delivery questions as other areas' frame suites.
 
 ## Updating
 
