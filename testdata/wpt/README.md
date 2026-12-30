@@ -1,7 +1,7 @@
-# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console)
+# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time)
 
 Vendored subset of [web-platform-tests/wpt](https://github.com/web-platform-tests/wpt)
-for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944). The tests run only via
+for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945). The tests run only via
 `just test-wpt`; the normal test suite does not read this directory.
 
 ## Contents and provenance
@@ -39,6 +39,8 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944
 | `html/resources/common.js` (shared helper for the shadow-dom attachShadow namespace suite) | `html/resources/` | 1 |
 | `console/*.html` (top level only) | `console/` | 6 |
 | `console/helper.js` (shared helper for the console BiDi suites) | `console/` | 1 |
+| `hr-time/*.html` (top level only) | `hr-time/` | 15 |
+| `hr-time/resources/*` (frame documents and shared scripts) | `hr-time/resources/` | 12 |
 
 
 - Snapshot commit: `75c374df604fcf5c0057cee2f519ed69247472df` (2026-12-21)
@@ -107,6 +109,19 @@ Not vendored, with reasons:
   file-based harness has no server to apply them, so those suites
   run without their CSP headers and their report-only subtests
   fail or never register; they are part of the measured baseline.
+- The three `.any.js` sources of `hr-time/` (`basic`,
+  `monotonic-clock`, `idlharness`) and its `.window.js` source
+  (`window-worker-timeOrigin`): generated HTML wrappers are out
+  of scope, as for every other area (see the first bullet). These
+  include the `performance.now()` monotonicity and IDL suites,
+  which would measure more of the area without a secure context;
+  revisit if the harness ever gains `.any.js` expansion.
+- The five `hr-time/*.html.headers` files: COOP/COEP headers for
+  the cross-origin-isolated suites. Those suites are `.https.html`
+  and are skipped as secure-context-required regardless (see
+  `skippedFiles` in `internal/wpttest`).
+- `hr-time/META.yml` and `hr-time/WEB_FEATURES.yml`: repository
+  metadata, not test content (same as sanitizer-api above).
 - The rest of `domparsing/` that is not vendored: three
   `.window.js` sources and seven `.xhtml` documents (the two
   policies above), plus `resources/slow.css` and
@@ -155,7 +170,7 @@ Each area has its own baseline file in `internal/wpttest`
 `baseline-collections.txt`, `baseline-lists.txt`,
 `baseline-abort.txt`, `baseline-sanitizer.txt`,
 `baseline-custom-elements.txt`, `baseline-shadow-dom.txt`,
-`baseline-console.txt`) and its own summary line, so the areas' pass
+`baseline-console.txt` / `baseline-hr-time.txt`) and its own summary line, so the areas' pass
 rates stay visible separately. Files the harness does not run at all
 are listed in `skippedFiles` in `wpt_test.go` with a reason (testdriver
 trusted input, secure-context `.https.html`, WPT server `{{...}}`
@@ -419,6 +434,48 @@ asagao's console implementation:
 - The console semantics that could be measured without BiDi live
   in the area's `.any.js` sources, which are not vendored (see
   "Not vendored" above).
+
+## Measured results (2026-12-30, Issue #945)
+
+The `hr-time` area was vendored, measured and baselined only; no
+product code was changed for it. One harness accounting fix came
+with it (see the last bullet).
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| hr-time | 9 | 8 | 2 | 7 | 22.2% |
+
+- Eight of the fifteen vendored files are `.https.html` and are
+  skipped as `secure-context-required`; several of them also
+  assume `crossOriginIsolated` via the COOP/COEP headers in their
+  (not vendored) `.headers` files.
+- Of the seven files that run, two subtests pass:
+  `navigation-start-post-before-unload.html` in full and the
+  window-origin subtest of `timeOrigin.html`.
+- `clamped-time-origin.html` and `timing-attack.html` fail their
+  single subtests because `window.crossOriginIsolated` is not
+  defined at all (both assert it equals `false` outside an
+  isolated context).
+- `performance-tojson.html` fails: `Performance.prototype.toJSON`
+  is not implemented.
+- The two worker subtests of `timeOrigin.html` fail: `Worker` is
+  not defined.
+- `test_cross_frame_start.html` records `no-results`: its flow
+  (`explicit_done`, a child frame created a second after the
+  parent, assertions from the frame's load handler) collects no
+  subtest results in this harness.
+- `unload-manual.html` records `no-results`: it is a manual test
+  (`explicit_timeout`) that waits for a human-driven navigation
+  sequence through `resources/unload-a.html` / `unload-b.html` /
+  `unload-c.html`, so nothing can be collected automatically.
+- The area's first summary line exposed an accounting bug in the
+  harness: `finish` subtracted the skipped and resource-limited
+  *file* counts from the *subtest* total, which for this area
+  (8 skipped files, 9 subtests) printed pass=-6 and
+  pass-rate=-600.0%. The summary now counts only collected
+  subtests. Other areas' logged pass counts rise by their
+  skipped-file counts from the figures recorded above; no area's
+  pass-rate goes down, and no baseline comparison is affected.
 
 ## Updating
 
