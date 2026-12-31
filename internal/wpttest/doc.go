@@ -244,7 +244,27 @@
 // are not implemented. Twenty-eight files whose
 // every result is the missing-test_driver
 // ReferenceError are skipped as
-// testdriver-trusted-input instead of baselined).
+// testdriver-trusted-input instead of baselined), and
+// css/cssom
+// (Issue #928, likewise measured and baselined only:
+// the upper cssom/ directory holds no test files
+// upstream, so the area is css/cssom alone, measured
+// as one area at 29.2%. The failures cluster in the
+// lightweight CSSOM's surface: the undefined CSS
+// global (44 subtests), the suites that build a
+// <style> element and read its rules back through
+// firstChild / sheet (77 subtests read firstChild of
+// undefined, and the insertRule / CSSStyleRule /
+// @import families collect no results at all
+// because the element's sheet is undefined),
+// constructable stylesheets, whose sheets are not
+// applied to the layout and whose title is
+// undefined, namespaced selector serialization (60),
+// and getComputedStyle for pseudo-elements (49).
+// Thirty-two files collect no results; seven of
+// them are the getComputedStyle insets suites,
+// whose shared helper is an ES module the module
+// loader cannot load from a file: URL).
 // Everything lives behind the "wpt" build
 // tag and runs only through `just test-wpt` (which adds the
 // asagao_js tag), so `go test ./...` and `just check` never pay
@@ -291,7 +311,8 @@
 // baseline-css-grid.txt plus the twelve
 // baseline-css-grid-*.txt files and the two
 // baseline-css-cascade*.txt files and the nine
-// baseline-css-selectors*.txt files, one
+// baseline-css-selectors*.txt files and
+// baseline-css-cssom.txt, one
 // `wpt:<file>#<subtest-index> <class>` per line. A run passes only
 // when the actual failure set equals the area's baseline.
 // Regenerate with UPDATE_BASELINE=1.

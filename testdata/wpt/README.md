@@ -1,7 +1,7 @@
-# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL / UI Events / Resize Observer / Intersection Observer / HTML Syntax / HTML Web App APIs / HTML DOM / CSS Flexbox / CSS Grid / CSS Cascade / CSS Selectors)
+# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL / UI Events / Resize Observer / Intersection Observer / HTML Syntax / HTML Web App APIs / HTML DOM / CSS Flexbox / CSS Grid / CSS Cascade / CSS Selectors / CSSOM)
 
 Vendored subset of [web-platform-tests/wpt](https://github.com/web-platform-tests/wpt)
-for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939, #938, #937, #936, #935, #934, #933, #931, #932, #930, #929). The tests run only via
+for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939, #938, #937, #936, #935, #934, #933, #931, #932, #930, #929, #928). The tests run only via
 `just test-wpt`; the normal test suite does not read this directory.
 
 ## Contents and provenance
@@ -186,6 +186,12 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944
 | `css/selectors/query/*.html` (top level only) | `css/selectors/query/` | 2 |
 | `css/selectors/selectors-4/*.html` (top level only) | `css/selectors/selectors-4/` | 34 |
 | `css/support/query-testcommon.js` (shared helper for the selectors query suites) | `css/support/` | 1 |
+| `css/cssom/*.html` (top level only) | `css/cssom/` | 313 |
+| `css/cssom/stylesheet-same-origin.css`, `css/cssom/getComputedStyle-realm.html.headers` (the stylesheet the same-origin suites load and the wptserve headers of the realm suite) | `css/cssom/` | 2 |
+| `css/cssom/resources/*` (the stylesheet the adoptedstylesheets link suite loads) | `css/cssom/resources/` | 1 |
+| `css/cssom/support/*` (frame documents, stylesheets, images and the shared getComputedStyle insets helper) | `css/cssom/support/` | 47 |
+| `css/css-fonts/support/font-family-keywords.js` (shared helper for the cssom font-family serialization suite) | `css/css-fonts/support/` | 1 |
+| `css/support/a-green.css`, `css/support/b-green.css`, `css/support/c-red.css` (the class stylesheets the cssom StyleSheet-properties suite links) | `css/support/` | 3 |
 
 
 
@@ -740,6 +746,28 @@ Not vendored, with reasons:
   suites and one `invalidation/` `.sub.html` suite
   stream stalled media from; those three suites are
   skipped instead (`wpt-server-substitution`).
+- The `css/cssom/` files that are not `.html`:
+  the area's `.xhtml` suites (`MediaList2.xhtml`,
+  `getComputedStyle-page-rule.xhtml` and the two
+  `xml-stylesheet-pi-*.xhtml` documents) and the
+  `.window.js` source
+  (`cssstyledeclaration-csstext-setter.window.js`,
+  whose generated HTML form is what WPT runs). The
+  harness runs testharness HTML files only (see the
+  second bullet above). `css/cssom/META.yml` and
+  `WEB_FEATURES.yml` are repository metadata. The
+  `support/xmlss-pi.xhtml` frame document is
+  vendored, as a support file. Seven of the vendored
+  suites link `/fonts/ahem.css`, which is not
+  vendored (see the ahem bullet above), so they run
+  with the harness's default font metrics.
+- `/resources/idlharness.js` and
+  `/resources/WebIDLParser.js` (loaded by
+  `css/cssom/idlharness.html`, which also fetches
+  the `/interfaces/` IDL files): no area vendors the
+  idlharness support scripts, so that one suite is
+  skipped instead (`idlharness-not-vendored`) — the
+  same treatment as the css-cascade suite above.
 
 ## How the harness uses these files
 
@@ -2449,6 +2477,84 @@ the selector parser (attribute-case), CSSOM rule
 visibility and `insertRule` validation (parsing),
 the media loading / playback pseudo-classes, and
 `:dir()` matching.
+
+## Measured results (2026-12-31, Issue #928)
+
+The `css/cssom` area was vendored, measured and
+baselined only; no product code was changed for it.
+The area is classification **A** in the Issue #928
+inventory. The upper `cssom/` directory holds no
+test files upstream, so the area is `css/cssom`
+alone, measured as one area: total 1,232, pass 360,
+known-fail 872, skipped 24 files, **29.2%**.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| css/cssom | 1,232 | 24 | 360 | 872 | 29.2% |
+
+- **The reftest bulk is small here.** Of the 313
+  vendored top-level `.html` files, 12 are reftests
+  (`wpt-reftest`) and 9 are their reference pages
+  (`wpt-reftest-reference`); two `.sub.html` suites
+  need the WPT server (`wpt-server-substitution`)
+  and `idlharness.html` is skipped
+  (`idlharness-not-vendored`). The remaining 270
+  testharness files and the area's 19 `*-crash.html`
+  files (run as crashtests) are measured.
+- **The undefined `CSS` global** fails 44 subtests
+  outright (`CSS.supports`, `CSS.escape`, the
+  namespace-object suites) — the same gap recorded
+  for compat and the css-grid animation suites.
+  More suites fail in their setup on undefined
+  rule-interface constructors (`CSSConditionRule`,
+  `CSSMediaRule`, `CSSPageRule`, ...).
+- **The `<style>` element glue is the largest
+  cluster.** Suites that build a style element and
+  read its rules back fail in two shapes: 77
+  subtests read `firstChild` of undefined (the
+  selectorSerialize family and its kin, which set
+  `style_element.firstChild.data`), and whole
+  families collect no results at all because the
+  element's `sheet` is undefined when their setup
+  reads it (the insertRule no-index suites,
+  CSSStyleRule, the selectorText setters,
+  cssimportrule and the font-face suites). The
+  `@import` suites that do collect fail on the
+  import rule's `styleSheet` / `parentStyleSheet`
+  being undefined.
+- **Constructable stylesheets** (24 failures in
+  CSSStyleSheet-constructable alone, more in the
+  StyleSheetList-constructable and
+  adoptedstylesheets suites): a constructed sheet's
+  `title` is undefined instead of null, and
+  adoptedStyleSheets are not applied to the layout,
+  as the Issue's own survey recorded.
+- **Serialization corners**: namespaced type
+  selectors (60 failures, the area's largest single
+  file), shorthand / all-shorthand serialization,
+  and the cssText newline rule for @font-face /
+  @counter-style rules.
+- **getComputedStyle**: the pseudo-element suites
+  (49 failures over two files) have no pseudo
+  support to measure against, and the resolved-value
+  suites (min-size auto clamping and kin) record
+  the lightweight cascade's limits (#525).
+- **Thirty-two files collect no results** and are
+  baselined as such. Seven are the getComputedStyle
+  insets suites, whose shared helper
+  (`support/getComputedStyle-insets.js`) is an ES
+  module: the module loader rejects the `file:`
+  scheme, so no subtest ever registers. The rest
+  are the `sheet`-undefined families above and the
+  HTMLLinkElement-disabled suites whose link
+  loading never completes here.
+
+Follow-up candidates, deliberately not fixed here:
+the `CSS` global, the `<style>` element's
+sheet / firstChild glue, constructable stylesheet
+application and `title`, namespaced selector
+serialization, pseudo-element getComputedStyle, and
+ES-module support files in the harness.
 
 ## Updating
 

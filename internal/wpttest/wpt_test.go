@@ -4075,6 +4075,60 @@ var skippedFiles = map[string]map[string]string{
 		"lang-024.html":                    "wpt-reftest",
 		"lang-025.html":                    "wpt-reftest",
 	},
+	"css/cssom": {
+		// Most of this area is testharness suites, which
+		// run; the reftests are a visual comparison
+		// (link rel=match / mismatch) that this
+		// testharness harness cannot judge, with the
+		// reference pages WPT treats as references, not
+		// tests — the same treatment as the reftests of
+		// the other areas. The *-crash files run as
+		// crashtests. The classification of the vendored
+		// files was done mechanically from the file
+		// contents (a testharness.js reference, a
+		// match / mismatch link, or being the target of
+		// one) (Issue #928). Four files sit in their own
+		// categories: the two .sub.html suites need the
+		// WPT server ({{...}} substitution and the
+		// /common/redirect.py handler), and idlharness
+		// needs the idlharness.js / WebIDLParser.js
+		// support scripts and the /interfaces IDL
+		// files, which no area vendors. The area's
+		// .xhtml documents (MediaList2, the
+		// getComputedStyle page-rule suite and the two
+		// xml-stylesheet-pi suites) are not vendored:
+		// the harness runs testharness HTML files only.
+		// The upper cssom/ directory holds no test
+		// files upstream, so this area is css/cssom
+		// alone.
+		"CSSStyleSheet-constructable-concat.html":                   "wpt-reftest",
+		"CSSStyleSheet-constructable-concat-ref.html":               "wpt-reftest-reference",
+		"CSSStyleSheet-constructable-insertRule-base-uri.html":      "wpt-reftest",
+		"CSSStyleSheet-constructable-insertRule-base-uri-ref.html":  "wpt-reftest-reference",
+		"HTMLLinkElement-disabled-alternate.html":                   "wpt-reftest",
+		"HTMLLinkElement-disabled-alternate-ref.html":               "wpt-reftest-reference",
+		"adoptedstylesheets-adopt-link.tentative.html":              "wpt-reftest",
+		"adoptedstylesheets-adopt-style-subresource.tentative.html": "wpt-reftest",
+		"adoptedstylesheets-adopt-style.tentative.html":             "wpt-reftest",
+		"all-initial-csstext.html":                                  "wpt-reftest",
+		"all-initial-csstext-ref.html":                              "wpt-reftest-reference",
+		"idlharness.html":                                           "idlharness-not-vendored",
+		"insertRule-from-script.html":                               "wpt-reftest",
+		"insertRule-from-script-ref.html":                           "wpt-reftest-reference",
+		"medialist-dynamic-001.html":                                "wpt-reftest",
+		"medialist-dynamic-001-ref.html":                            "wpt-reftest-reference",
+		"selectorText-modification-restyle-001.html":                "wpt-reftest",
+		"selectorText-modification-restyle-001-ref.html":            "wpt-reftest-reference",
+		"style-attr-clone.html":                                     "wpt-reftest",
+		"style-attr-clone-ref.html":                                 "wpt-reftest-reference",
+		"stylesheet-cross-origin-redirect-quirks.sub.html":          "wpt-server-substitution",
+		"stylesheet-replacedata-dynamic.html":                       "wpt-reftest",
+		"stylesheet-replacedata-dynamic-ref.html":                   "wpt-reftest-reference",
+		"stylesheet-same-origin.sub.html":                           "wpt-server-substitution",
+		// Generated from a .window.js source in real WPT runs; the
+		// vendored tree contains only the .html files of css/cssom.
+		"cssstyledeclaration-csstext-setter.window.js": "window-js-not-vendored",
+	},
 }
 
 // reportShim replaces /resources/testharnessreport.js. It registers
@@ -5060,6 +5114,10 @@ func TestWPTCSSSelectorsQuery(t *testing.T) {
 
 func TestWPTCSSSelectorsSelectors4(t *testing.T) {
 	runArea(t, "wpt-css-selectors-selectors-4", "css/selectors/selectors-4", "baseline-css-selectors-selectors-4.txt")
+}
+
+func TestWPTCSSOM(t *testing.T) {
+	runArea(t, "wpt-css-cssom", "css/cssom", "baseline-css-cssom.txt")
 }
 
 func itoa(i int) string {
