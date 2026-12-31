@@ -1,7 +1,7 @@
-# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL / UI Events / Resize Observer / Intersection Observer / HTML Syntax / HTML Web App APIs / HTML DOM / CSS Flexbox / CSS Grid / CSS Cascade)
+# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL / UI Events / Resize Observer / Intersection Observer / HTML Syntax / HTML Web App APIs / HTML DOM / CSS Flexbox / CSS Grid / CSS Cascade / CSS Selectors)
 
 Vendored subset of [web-platform-tests/wpt](https://github.com/web-platform-tests/wpt)
-for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939, #938, #937, #936, #935, #934, #933, #931, #932, #930). The tests run only via
+for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939, #938, #937, #936, #935, #934, #933, #931, #932, #930, #929). The tests run only via
 `just test-wpt`; the normal test suite does not read this directory.
 
 ## Contents and provenance
@@ -174,6 +174,18 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944
 | `css/css-cascade/support/*` (shared stylesheets for the reftests) | `css/css-cascade/support/` | 2 |
 | `css/css-cascade/reference/*` (reftest reference pages; not run) | `css/css-cascade/reference/` | 2 |
 | `css/support/60x60-green.png` (the image the presentational-hints-rollback suite loads) | `css/support/` | 1 |
+| `css/selectors/*.html` (top level only) | `css/selectors/` | 385 |
+| `css/selectors/resources/*` (frame documents for the partitioned :visited suites and the image they paint) | `css/selectors/resources/` | 3 |
+| `css/selectors/attribute-selectors/*.html` (top level only) | `css/selectors/attribute-selectors/` | 1 |
+| `css/selectors/attribute-selectors/attribute-case/*.html` (top level only) | `css/selectors/attribute-selectors/attribute-case/` | 4 |
+| `css/selectors/attribute-selectors/attribute-case/resources/*` (frame documents, quirks and XML variants, for the syntax / semantics suites) | `css/selectors/attribute-selectors/attribute-case/resources/` | 4 |
+| `css/selectors/i18n/*.html` (top level only) | `css/selectors/i18n/` | 45 |
+| `css/selectors/invalidation/*.html` (top level only) | `css/selectors/invalidation/` | 195 |
+| `css/selectors/media/*.html` (top level only) | `css/selectors/media/` | 7 |
+| `css/selectors/parsing/*.html` (top level only) | `css/selectors/parsing/` | 24 |
+| `css/selectors/query/*.html` (top level only) | `css/selectors/query/` | 2 |
+| `css/selectors/selectors-4/*.html` (top level only) | `css/selectors/selectors-4/` | 34 |
+| `css/support/query-testcommon.js` (shared helper for the selectors query suites) | `css/support/` | 1 |
 
 
 
@@ -696,6 +708,38 @@ Not vendored, with reasons:
   the `/interfaces/` IDL files): no area vendors the
   idlharness support scripts, so that one suite is
   skipped instead (`idlharness-not-vendored`).
+- The `css/selectors/` files that are not `.html`:
+  the `.xml` / `.xhtml` / `.xht` documents (the
+  selectors-empty / selectors-namespace reftest pair
+  in XML form, the of-type-selectors XHTML reftest,
+  the standalone XHTML suites in `i18n/`,
+  `invalidation/` and
+  `attribute-selectors/attribute-case/`, and
+  `historical-xmlid.xht`). The harness runs
+  testharness HTML files only (see the second bullet
+  above); the reftest-side ones would be skipped in
+  any case. `css/selectors/META.yml`,
+  `WEB_FEATURES.yml` and the per-directory
+  `META.yml` / `WEB_FEATURES.yml` files are
+  repository metadata, and the `i18n/README` file is
+  documentation.
+- The `css/selectors/old-tests/` subtree (295
+  files): its suites are the old W3C selector tests
+  in `.xml` form (`css3-modsel-*.xml`), with `.xht`
+  reference pages under `old-tests/reference/`. The
+  harness runs HTML files only, so the subtree is
+  not vendored at all.
+- The `css/selectors/crashtests/` directory (4
+  files) and `css/selectors/invalidation/crashtests/`
+  (2 files): crashtest directories, not vendored —
+  the same treatment as the css-flexbox crashtests.
+  The `*-crash.html` files inside the vendored
+  directories do run, as crashtests.
+- `css/selectors/media/support/stall-resume.py`:
+  the wptserve handler the two `media/` `.sub.html`
+  suites and one `invalidation/` `.sub.html` suite
+  stream stalled media from; those three suites are
+  skipped instead (`wpt-server-substitution`).
 
 ## How the harness uses these files
 
@@ -728,7 +772,8 @@ Each area has its own baseline file in `internal/wpttest`
 `baseline-webidl.txt` / `baseline-webidl-binding.txt` /
 `baseline-uievents.txt` / `baseline-resize-observer.txt` /
 `baseline-intersection-observer.txt` and the twenty-three
-`baseline-html-webappapis-*.txt` files) and its own summary line, so the areas' pass
+`baseline-html-webappapis-*.txt` files and the nine
+`baseline-css-selectors*.txt` files) and its own summary line, so the areas' pass
 rates stay visible separately. Files the harness does not run at all
 are listed in `skippedFiles` in `wpt_test.go` with a reason (testdriver
 trusted input, secure-context `.https.html`, WPT server `{{...}}`
@@ -2300,6 +2345,110 @@ the group-rule cssText serialization format, the
 group-rule CSSOM surface (`cssRules` / `insertRule`
 on group rules, `CSSPositionTryRule`), @scope
 semantics, and `all` shorthand value validation.
+
+## Measured results (2026-12-31, Issue #929)
+
+The `css/selectors` area was vendored, measured and
+baselined only; no product code was changed for it.
+The area is classification **A (partly B)** in the
+Issue #929 inventory: the reftests need a visual
+harness, and the testharness remainder runs here.
+Following the css-grid precedent, the top level and
+each first-level subdirectory are areas of their
+own; `attribute-selectors/attribute-case` sits one
+level deeper and is an area of its own too, while
+`old-tests/` is not vendored (its suites are `.xml`
+documents). Combined: total 6,047, pass 3,644,
+known-fail 2,403, skipped 391 files, **60.3%**.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| css/selectors | 964 | 250 | 384 | 580 | 39.8% |
+| css/selectors/attribute-selectors | 11 | 0 | 8 | 3 | 72.7% |
+| css/selectors/attribute-selectors/attribute-case | 1,582 | 0 | 401 | 1,181 | 25.3% |
+| css/selectors/i18n | 43 | 2 | 38 | 5 | 88.4% |
+| css/selectors/invalidation | 2,974 | 104 | 2,792 | 182 | 93.9% |
+| css/selectors/media | 16 | 2 | 0 | 16 | 0.0% |
+| css/selectors/parsing | 435 | 0 | 0 | 435 | 0.0% |
+| css/selectors/query | 12 | 0 | 12 | 0 | 100.0% |
+| css/selectors/selectors-4 | 10 | 33 | 9 | 1 | 90.0% |
+
+- **The reftest bulk is skipped, not measured.**
+  Of the 385 vendored top-level `.html` files, 137
+  are reftests (`wpt-reftest`) and 88 are their
+  reference pages (`wpt-reftest-reference`); two
+  more are manual tests. The same treatment applies
+  in `invalidation/` (60 + 38) and `selectors-4/`
+  (29 + 4). Only the testharness files and the
+  `*-crash.html` files run.
+- **Twenty-eight files are skipped as
+  testdriver-trusted-input**: their every collected
+  result is the `ReferenceError` for the missing
+  `test_driver` (the `active-*` suites, most of the
+  `focus-visible-*` suites, and five `invalidation/`
+  suites), so they measure nothing here — the same
+  treatment as the css-cascade scope-focus /
+  scope-hover suites. Suites that only partly use
+  test_driver and still collect real results (the
+  focus-visible script-focus family among them) are
+  measured, with their failures in the baseline.
+- **The top level's largest cluster is the
+  unimplemented `:heading` pseudo-class**: the
+  `heading` suite alone is 182 of the 580 failures
+  ("The provided selector is invalid: :heading"),
+  with more in the `invalidation/` `:has()` heading
+  suites (53). Next come the focus-visible family
+  (142: mostly results driven by the missing
+  `test_driver`, with the CSSOM sheet-rule failure
+  below at the head of each file), the class-prefix
+  tentative suites (about 62), the `:dir()` suites
+  (47) and the `featureless` suites (31).
+- **Invalidation is the strong area (93.9%)**: the
+  `:has()` / class / attribute invalidation suites
+  mostly pass. Its failures concentrate in the
+  `:heading`-in-`:has()` suites above, the
+  `:host`-with-`:has()` shadow suites (32) and
+  `has-with-nesting-parent-containing-complex` (18).
+  One file (`has-complexity.html`) fires the job
+  memory limit and is excluded from the comparison
+  under load, as designed (Issue #888).
+- **Attribute-case (25.3%) turns on two generated
+  suites**: `semantics` (778 of the 1,181 failures)
+  and `syntax` (333) build selector strings that
+  carry CSS comments (`[foo='BAR'] /* sanity check
+  */`); the selector parser rejects them in
+  `querySelector` ("The provided selector is
+  invalid") and the in-document variant errors with
+  "Cannot convert undefined or null to object". The
+  quirks-mode and XML frame documents of the same
+  suites are where the remaining failures sit.
+- **Parsing records 0.0%**: the suites run through
+  the shared `parsing-testcommon` helper against the
+  lightweight CSSOM — valid selectors record no rule
+  on the helper's sheet ("Sheet should have 1 rule
+  expected 1 but got 0") and invalid ones do not
+  throw in `insertRule` (84 `assert_throws_dom`
+  failures). The same CSSOM gap recorded for
+  css-cascade.
+- **Media records 0.0%**: the five running suites
+  test the media playback / sound-state
+  pseudo-classes (`:playing`, `:paused`, `:seeking`,
+  `:muted`, `:volume-locked` and friends), which are
+  not implemented; the area's
+  two `.sub.html` suites are skipped as WPT-server
+  suites (see the not-vendored list above).
+- **Query is 100.0%** once its shared helper
+  (`css/support/query-testcommon.js`) is vendored;
+  `:is()` / `:where()` querying itself is complete
+  here. The i18n area (88.4%) fails only in the
+  `:lang()` shadow-boundary and `:dir()` corners.
+
+Follow-up candidates, deliberately not fixed here:
+the `:heading` pseudo-class, comment handling in
+the selector parser (attribute-case), CSSOM rule
+visibility and `insertRule` validation (parsing),
+the media loading / playback pseudo-classes, and
+`:dir()` matching.
 
 ## Updating
 

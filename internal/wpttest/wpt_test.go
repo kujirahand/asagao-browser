@@ -3619,6 +3619,462 @@ var skippedFiles = map[string]map[string]string{
 		"unset-val-001.html":                      "wpt-reftest",
 		"unset-val-002.html":                      "wpt-reftest",
 	},
+	"css/selectors": {
+		// Most of this area is reftests: a visual comparison
+		// (link rel=match / mismatch) that this testharness
+		// harness cannot judge, with the reference pages WPT
+		// treats as references, not tests — the same treatment
+		// as the reftests of the other areas. Only the
+		// testharness files of the area run (plus its *-crash
+		// files, which run as crashtests). The classification
+		// of the vendored files was done mechanically from
+		// the file contents (a testharness.js reference, a
+		// match / mismatch link, or being the target of one)
+		// (Issue #929). The two *-manual files are manual
+		// tests. The area's .xml / .xhtml / .xht documents
+		// (the selectors-empty / selectors-namespace reftest
+		// pair and their references among them) are not
+		// vendored: the harness runs testharness HTML files
+		// only. The old-tests subtree is not vendored either:
+		// its suites are .xml documents, not HTML files.
+		"caret-color-visited-inheritance-ref.html":               "wpt-reftest-reference",
+		"caret-color-visited-inheritance.html":                   "wpt-reftest",
+		"child-indexed-no-parent-ref.html":                       "wpt-reftest-reference",
+		"child-indexed-no-parent.html":                           "wpt-reftest",
+		"dir-pseudo-in-has.html":                                 "wpt-reftest",
+		"dir-pseudo-update-document-element-ref.html":            "wpt-reftest-reference",
+		"dir-pseudo-update-document-element.html":                "wpt-reftest",
+		"dir-selector-auto-direction-change-001.html":            "wpt-reftest",
+		"dir-selector-change-001-ref.html":                       "wpt-reftest-reference",
+		"dir-selector-change-001.html":                           "wpt-reftest",
+		"dir-selector-change-002.html":                           "wpt-reftest",
+		"dir-selector-change-003-ref.html":                       "wpt-reftest-reference",
+		"dir-selector-change-003.html":                           "wpt-reftest",
+		"dir-selector-change-004-ref.html":                       "wpt-reftest-reference",
+		"dir-selector-change-004.html":                           "wpt-reftest",
+		"dir-selector-ltr-001.html":                              "wpt-reftest",
+		"dir-selector-ltr-002.html":                              "wpt-reftest",
+		"dir-selector-ltr-003.html":                              "wpt-reftest",
+		"dir-selector-rtl-001.html":                              "wpt-reftest",
+		"dir-selector-white-space-001-ref.html":                  "wpt-reftest-reference",
+		"dir-selector-white-space-001.html":                      "wpt-reftest",
+		"dir-style-01-ref.html":                                  "wpt-reftest-reference",
+		"dir-style-01a.html":                                     "wpt-reftest",
+		"dir-style-01b.html":                                     "wpt-reftest",
+		"dir-style-02-ref.html":                                  "wpt-reftest-reference",
+		"dir-style-02a.html":                                     "wpt-reftest",
+		"dir-style-02b.html":                                     "wpt-reftest",
+		"dir-style-03-ref.html":                                  "wpt-reftest-reference",
+		"dir-style-03a.html":                                     "wpt-reftest",
+		"dir-style-03b.html":                                     "wpt-reftest",
+		"dir-style-04-ref.html":                                  "wpt-reftest-reference",
+		"dir-style-04.html":                                      "wpt-reftest",
+		"featureless-001.html":                                   "wpt-reftest",
+		"featureless-002.html":                                   "wpt-reftest",
+		"featureless-003.html":                                   "wpt-reftest",
+		"featureless-004.html":                                   "wpt-reftest",
+		"featureless-005.html":                                   "wpt-reftest",
+		"first-letter-flag-001-ref.html":                         "wpt-reftest-reference",
+		"first-letter-flag-001.html":                             "wpt-reftest",
+		"first-line-bidi-001-ref.html":                           "wpt-reftest-reference",
+		"first-line-bidi-001.html":                               "wpt-reftest",
+		"first-line-bidi-002-ref.html":                           "wpt-reftest-reference",
+		"first-line-bidi-002.html":                               "wpt-reftest",
+		"floating-first-letter-05d0.html":                        "wpt-reftest",
+		"floating-first-letter-feff.html":                        "wpt-reftest",
+		"floating-first-letter-ref.html":                         "wpt-reftest-reference",
+		"focus-within-001-ref.html":                              "wpt-reftest-reference",
+		"focus-within-001.html":                                  "wpt-reftest",
+		"focus-within-002.html":                                  "wpt-reftest",
+		"focus-within-003.html":                                  "wpt-reftest",
+		"focus-within-004.html":                                  "wpt-reftest",
+		"focus-within-005.html":                                  "wpt-reftest",
+		"focus-within-006-ref.html":                              "wpt-reftest-reference",
+		"focus-within-006.html":                                  "wpt-reftest",
+		"focus-within-007-ref.html":                              "wpt-reftest-reference",
+		"focus-within-007.html":                                  "wpt-reftest",
+		"focus-within-008.html":                                  "wpt-reftest",
+		"focus-within-010.html":                                  "wpt-reftest",
+		"focus-within-011-ref.html":                              "wpt-reftest-reference",
+		"focus-within-011.html":                                  "wpt-reftest",
+		"focus-within-012-ref.html":                              "wpt-reftest-reference",
+		"focus-within-012.html":                                  "wpt-reftest",
+		"focus-within-013-ref.html":                              "wpt-reftest-reference",
+		"focus-within-013.html":                                  "wpt-reftest",
+		"focus-within-shadow-001-ref.html":                       "wpt-reftest-reference",
+		"focus-within-shadow-001.html":                           "wpt-reftest",
+		"focus-within-shadow-002.html":                           "wpt-reftest",
+		"focus-within-shadow-003.html":                           "wpt-reftest",
+		"focus-within-shadow-004.html":                           "wpt-reftest",
+		"focus-within-shadow-005.html":                           "wpt-reftest",
+		"focus-within-shadow-006.html":                           "wpt-reftest",
+		"focus-within-shadow-007.html":                           "wpt-reftest",
+		"focus-within-shadow-008.html":                           "wpt-reftest",
+		"has-display-none-checked-ref.html":                      "wpt-reftest-reference",
+		"has-display-none-checked.html":                          "wpt-reftest",
+		"has-featureless-mixed.html":                             "wpt-reftest",
+		"has-style-sharing-001-ref.html":                         "wpt-reftest-reference",
+		"has-style-sharing-001.html":                             "wpt-reftest",
+		"has-style-sharing-002-ref.html":                         "wpt-reftest-reference",
+		"has-style-sharing-002.html":                             "wpt-reftest",
+		"has-style-sharing-003-ref.html":                         "wpt-reftest-reference",
+		"has-style-sharing-003.html":                             "wpt-reftest",
+		"has-style-sharing-004-ref.html":                         "wpt-reftest-reference",
+		"has-style-sharing-004.html":                             "wpt-reftest",
+		"has-style-sharing-005-ref.html":                         "wpt-reftest-reference",
+		"has-style-sharing-005.html":                             "wpt-reftest",
+		"has-style-sharing-006-ref.html":                         "wpt-reftest-reference",
+		"has-style-sharing-006.html":                             "wpt-reftest",
+		"has-style-sharing-007-ref.html":                         "wpt-reftest-reference",
+		"has-style-sharing-007.html":                             "wpt-reftest",
+		"has-style-sharing-pseudo-001-ref.html":                  "wpt-reftest-reference",
+		"has-style-sharing-pseudo-001.html":                      "wpt-reftest",
+		"has-style-sharing-pseudo-002-ref.html":                  "wpt-reftest-reference",
+		"has-style-sharing-pseudo-002.html":                      "wpt-reftest",
+		"has-style-sharing-pseudo-003-ref.html":                  "wpt-reftest-reference",
+		"has-style-sharing-pseudo-003.html":                      "wpt-reftest",
+		"has-style-sharing-pseudo-004-ref.html":                  "wpt-reftest-reference",
+		"has-style-sharing-pseudo-004.html":                      "wpt-reftest",
+		"has-style-sharing-pseudo-005-ref.html":                  "wpt-reftest-reference",
+		"has-style-sharing-pseudo-005.html":                      "wpt-reftest",
+		"has-style-sharing-pseudo-006-ref.html":                  "wpt-reftest-reference",
+		"has-style-sharing-pseudo-006.html":                      "wpt-reftest",
+		"has-style-sharing-pseudo-007-ref.html":                  "wpt-reftest-reference",
+		"has-style-sharing-pseudo-007.html":                      "wpt-reftest",
+		"has-style-sharing-pseudo-008-ref.html":                  "wpt-reftest-reference",
+		"has-style-sharing-pseudo-008.html":                      "wpt-reftest",
+		"has-visited-ref.html":                                   "wpt-reftest-reference",
+		"has-visited.html":                                       "wpt-reftest",
+		"hover-001-manual.html":                                  "wpt-manual-test",
+		"is-default-ns-001.html":                                 "wpt-reftest",
+		"is-default-ns-002.html":                                 "wpt-reftest",
+		"is-default-ns-003.html":                                 "wpt-reftest",
+		"is-where-pseudo-elements-ref.html":                      "wpt-reftest-reference",
+		"is-where-pseudo-elements.html":                          "wpt-reftest",
+		"is-where-visited-ref.html":                              "wpt-reftest-reference",
+		"is-where-visited.html":                                  "wpt-reftest",
+		"not-default-ns-001.html":                                "wpt-reftest",
+		"not-default-ns-002.html":                                "wpt-reftest",
+		"not-default-ns-003.html":                                "wpt-reftest",
+		"not-links-ref.html":                                     "wpt-reftest-reference",
+		"not-links.html":                                         "wpt-reftest",
+		"nth-child-and-nth-last-child-ref.html":                  "wpt-reftest-reference",
+		"nth-child-and-nth-last-child.html":                      "wpt-reftest",
+		"nth-child-of-attribute.html":                            "wpt-reftest",
+		"nth-child-of-classname-002.html":                        "wpt-reftest",
+		"nth-child-of-classname-ref.html":                        "wpt-reftest-reference",
+		"nth-child-of-classname.html":                            "wpt-reftest",
+		"nth-child-of-complex-selector-many-children-2-ref.html": "wpt-reftest-reference",
+		"nth-child-of-complex-selector-many-children-2.html":     "wpt-reftest",
+		"nth-child-of-complex-selector-many-children-ref.html":   "wpt-reftest-reference",
+		"nth-child-of-complex-selector-many-children.html":       "wpt-reftest",
+		"nth-child-of-complex-selector-ref.html":                 "wpt-reftest-reference",
+		"nth-child-of-complex-selector.html":                     "wpt-reftest",
+		"nth-child-of-compound-selector-ref.html":                "wpt-reftest-reference",
+		"nth-child-of-compound-selector.html":                    "wpt-reftest",
+		"nth-child-of-has.html":                                  "wpt-reftest",
+		"nth-child-of-nesting-ref.html":                          "wpt-reftest-reference",
+		"nth-child-of-nesting.html":                              "wpt-reftest",
+		"nth-child-of-no-space-after-of-ref.html":                "wpt-reftest-reference",
+		"nth-child-of-no-space-after-of.html":                    "wpt-reftest",
+		"nth-child-of-not.html":                                  "wpt-reftest",
+		"nth-child-of-nth-child.html":                            "wpt-reftest",
+		"nth-child-of-pseudo-ref.html":                           "wpt-reftest-reference",
+		"nth-child-of-pseudo.html":                               "wpt-reftest",
+		"nth-child-of-tagname-ref.html":                          "wpt-reftest-reference",
+		"nth-child-of-tagname.html":                              "wpt-reftest",
+		"nth-child-of-universal-selector.html":                   "wpt-reftest",
+		"nth-child-specificity-1-ref.html":                       "wpt-reftest-reference",
+		"nth-child-specificity-1.html":                           "wpt-reftest",
+		"nth-child-specificity-2-ref.html":                       "wpt-reftest-reference",
+		"nth-child-specificity-2.html":                           "wpt-reftest",
+		"nth-child-specificity-3-ref.html":                       "wpt-reftest-reference",
+		"nth-child-specificity-3.html":                           "wpt-reftest",
+		"nth-child-specificity-4-ref.html":                       "wpt-reftest-reference",
+		"nth-child-specificity-4.html":                           "wpt-reftest",
+		"nth-last-child-of-classname-ref.html":                   "wpt-reftest-reference",
+		"nth-last-child-of-classname.html":                       "wpt-reftest",
+		"nth-last-child-of-complex-selector-ref.html":            "wpt-reftest-reference",
+		"nth-last-child-of-complex-selector.html":                "wpt-reftest",
+		"nth-last-child-of-compound-selector-ref.html":           "wpt-reftest-reference",
+		"nth-last-child-of-compound-selector.html":               "wpt-reftest",
+		"nth-last-child-of-nesting.html":                         "wpt-reftest",
+		"nth-last-child-of-no-space-after-of.html":               "wpt-reftest",
+		"nth-last-child-of-style-sharing-1-ref.html":             "wpt-reftest-reference",
+		"nth-last-child-of-style-sharing-1.html":                 "wpt-reftest",
+		"nth-last-child-of-style-sharing-2-ref.html":             "wpt-reftest-reference",
+		"nth-last-child-of-style-sharing-2.html":                 "wpt-reftest",
+		"nth-last-child-of-tagname-ref.html":                     "wpt-reftest-reference",
+		"nth-last-child-of-tagname.html":                         "wpt-reftest",
+		"nth-last-child-specificity-1-ref.html":                  "wpt-reftest-reference",
+		"nth-last-child-specificity-1.html":                      "wpt-reftest",
+		"nth-last-child-specificity-2-ref.html":                  "wpt-reftest-reference",
+		"nth-last-child-specificity-2.html":                      "wpt-reftest",
+		"nth-last-child-specificity-3-ref.html":                  "wpt-reftest-reference",
+		"nth-last-child-specificity-3.html":                      "wpt-reftest",
+		"nth-last-child-specificity-4-ref.html":                  "wpt-reftest-reference",
+		"nth-last-child-specificity-4.html":                      "wpt-reftest",
+		"nth-of-invalid.html":                                    "wpt-reftest",
+		"nth-of-selector-before.html":                            "wpt-reftest",
+		"partitioned-visited-manual.tentative.html":              "wpt-manual-test",
+		"popover-open-with-has-sibling-selector.html":            "wpt-reftest",
+		"remove-hovered-element-ref.html":                        "wpt-reftest-reference",
+		"remove-hovered-element.html":                            "wpt-reftest",
+		"root-siblings.html":                                     "wpt-reftest",
+		"scope-without-scoping.html":                             "wpt-reftest",
+		"selection-image-001-no-selection-noref.html":            "wpt-reftest-reference",
+		"selection-image-001-noref.html":                         "wpt-reftest-reference",
+		"selection-image-001.html":                               "wpt-reftest",
+		"selection-image-002.html":                               "wpt-reftest",
+		"selector-placeholder-shown-type-change-001-ref.html":    "wpt-reftest-reference",
+		"selector-placeholder-shown-type-change-001.html":        "wpt-reftest",
+		"selector-placeholder-shown-type-change-002-ref.html":    "wpt-reftest-reference",
+		"selector-placeholder-shown-type-change-002.html":        "wpt-reftest",
+		"selector-placeholder-shown-type-change-003-ref.html":    "wpt-reftest-reference",
+		"selector-placeholder-shown-type-change-003.html":        "wpt-reftest",
+		"selector-read-write-type-change-001-ref.html":           "wpt-reftest-reference",
+		"selector-read-write-type-change-001.html":               "wpt-reftest",
+		"selector-read-write-type-change-002-ref.html":           "wpt-reftest-reference",
+		"selector-read-write-type-change-002.html":               "wpt-reftest",
+		"selector-required-ref.html":                             "wpt-reftest-reference",
+		"selector-required-type-change-001-ref.html":             "wpt-reftest-reference",
+		"selector-required-type-change-001.html":                 "wpt-reftest",
+		"selector-required-type-change-002-ref.html":             "wpt-reftest-reference",
+		"selector-required-type-change-002.html":                 "wpt-reftest",
+		"selector-required.html":                                 "wpt-reftest",
+		"selector-structural-pseudo-root-ref.html":               "wpt-reftest-reference",
+		"selector-structural-pseudo-root.html":                   "wpt-reftest",
+		"selectors-attr-many-ref.html":                           "wpt-reftest-reference",
+		"selectors-attr-many.html":                               "wpt-reftest",
+		"selectors-attr-white-space-001-ref.html":                "wpt-reftest-reference",
+		"selectors-attr-white-space-001.html":                    "wpt-reftest",
+		"sharing-in-svg-use-ref.html":                            "wpt-reftest-reference",
+		"sharing-in-svg-use.html":                                "wpt-reftest",
+		"text-emphasis-visited-inheritance-ref.html":             "wpt-reftest-reference",
+		"text-emphasis-visited-inheritance.html":                 "wpt-reftest",
+		"text-fill-color-visited-inheritance-ref.html":           "wpt-reftest-reference",
+		"text-fill-color-visited-inheritance.html":               "wpt-reftest",
+		"text-stroke-color-visited-inheritance-ref.html":         "wpt-reftest-reference",
+		"text-stroke-color-visited-inheritance.html":             "wpt-reftest",
+		"user-invalid-form-submission-invalidation-ref.html":     "wpt-reftest-reference",
+		"user-invalid-form-submission-invalidation.html":         "wpt-reftest",
+		"visited-in-visited-compound-ref.html":                   "wpt-reftest-reference",
+		"visited-in-visited-compound.html":                       "wpt-reftest",
+		"visited-inheritance-ref.html":                           "wpt-reftest-reference",
+		"visited-inheritance.html":                               "wpt-reftest",
+		"visited-nested-ref.html":                                "wpt-reftest-reference",
+		"visited-nested.html":                                    "wpt-reftest",
+		// The suites below need testdriver trusted input
+		// (test_driver.send_keys / click / hover): every
+		// result they collect here is the ReferenceError
+		// for the missing test_driver, so they measure
+		// nothing about the implementation — the same
+		// treatment as the scope-focus / scope-hover
+		// suites of css/css-cascade. Suites that only
+		// partly use test_driver and still collect real
+		// results (the focus-visible script-focus family
+		// among them) are not listed here; their failures
+		// sit in the baseline.
+		"active-after-relayouts.html":                              "testdriver-trusted-input",
+		"active-display-none-001.html":                             "testdriver-trusted-input",
+		"active-inside-link.html":                                  "testdriver-trusted-input",
+		"active-observable.html":                                   "testdriver-trusted-input",
+		"active-shadow-host.html":                                  "testdriver-trusted-input",
+		"focus-visible-001.html":                                   "testdriver-trusted-input",
+		"focus-visible-002.html":                                   "testdriver-trusted-input",
+		"focus-visible-003.html":                                   "testdriver-trusted-input",
+		"focus-visible-004.html":                                   "testdriver-trusted-input",
+		"focus-visible-005.html":                                   "testdriver-trusted-input",
+		"focus-visible-006.html":                                   "testdriver-trusted-input",
+		"focus-visible-007.html":                                   "testdriver-trusted-input",
+		"focus-visible-008.html":                                   "testdriver-trusted-input",
+		"focus-visible-011.html":                                   "testdriver-trusted-input",
+		"focus-visible-013.html":                                   "testdriver-trusted-input",
+		"focus-visible-015.html":                                   "testdriver-trusted-input",
+		"focus-visible-016.html":                                   "testdriver-trusted-input",
+		"focus-visible-022.tentative.html":                         "testdriver-trusted-input",
+		"focus-visible-027.html":                                   "testdriver-trusted-input",
+		"focus-visible-028.html":                                   "testdriver-trusted-input",
+		"hover-boundary-events.html":                               "testdriver-trusted-input",
+		"user-valid-user-invalid-multifield-inputs.tentative.html": "testdriver-trusted-input",
+		"valid-invalid-form-fieldset.html":                         "testdriver-trusted-input",
+	},
+	"css/selectors/i18n": {
+		// The one reftest of the area and its reference
+		// page, skipped like the reftests of the other
+		// areas (Issue #929). The area's one .xhtml suite
+		// (lang-pseudo-class-empty-attribute) is not
+		// vendored: the harness runs HTML files only.
+		"lang-pseudo-class-across-shadow-boundaries-ref.html": "wpt-reftest-reference",
+		"lang-pseudo-class-across-shadow-boundaries.html":     "wpt-reftest",
+	},
+	"css/selectors/invalidation": {
+		// The reftests of the area and their reference
+		// pages, skipped like the reftests of the other
+		// areas, and one .sub.html suite that needs the
+		// WPT server ({{uuid()}} substitution and the
+		// media/support/stall-resume.py handler, which
+		// serves a stalled media response) (Issue #929).
+		// The area's two .xhtml suites are not vendored:
+		// the harness runs HTML files only.
+		"any-link-attribute-removal-ref.html":                                            "wpt-reftest-reference",
+		"any-link-attribute-removal.html":                                                "wpt-reftest",
+		"class-id-attr-ref.html":                                                         "wpt-reftest-reference",
+		"class-id-attr.html":                                                             "wpt-reftest",
+		"dir-pseudo-class-in-has.html":                                                   "wpt-reftest",
+		"has-append-first-node.html":                                                     "wpt-reftest",
+		"has-pseudo-element.html":                                                        "wpt-reftest",
+		"has-sibling-propagation.html":                                                   "wpt-reftest",
+		"has-with-nth-child-sibling-remove.html":                                         "wpt-reftest",
+		"lang-pseudo-class-in-has-document-element.html":                                 "wpt-reftest",
+		"lang-pseudo-class-in-has-multiple-document-elements.html":                       "wpt-reftest",
+		"lang-pseudo-class-in-has.html":                                                  "wpt-reftest",
+		"media-loading-pseudo-classes-in-has.sub.html":                                   "wpt-server-substitution",
+		"negated-always-matches-negated-first-of-type-when-ancestor-changes-ref.html":    "wpt-reftest-reference",
+		"negated-always-matches-negated-first-of-type-when-ancestor-changes.html":        "wpt-reftest",
+		"negated-always-matches-negated-last-of-type-when-ancestor-changes-ref.html":     "wpt-reftest-reference",
+		"negated-always-matches-negated-last-of-type-when-ancestor-changes.html":         "wpt-reftest",
+		"negated-first-of-type-in-nonsubject-position.html":                              "wpt-reftest",
+		"negated-has-in-nonsubject-position.html":                                        "wpt-reftest",
+		"negated-is-always-matches-negated-first-of-type-when-ancestor-changes-ref.html": "wpt-reftest-reference",
+		"negated-is-always-matches-negated-first-of-type-when-ancestor-changes.html":     "wpt-reftest",
+		"negated-is-always-matches-negated-last-of-type-when-ancestor-changes-ref.html":  "wpt-reftest-reference",
+		"negated-is-always-matches-negated-last-of-type-when-ancestor-changes.html":      "wpt-reftest",
+		"negated-is-never-matches-negated-first-of-type-when-ancestor-changes-ref.html":  "wpt-reftest-reference",
+		"negated-is-never-matches-negated-first-of-type-when-ancestor-changes.html":      "wpt-reftest",
+		"negated-is-never-matches-negated-last-of-type-when-ancestor-changes-ref.html":   "wpt-reftest-reference",
+		"negated-is-never-matches-negated-last-of-type-when-ancestor-changes.html":       "wpt-reftest",
+		"negated-last-of-type-invalidation.html":                                         "wpt-reftest",
+		"negated-negated-first-of-type-when-ancestor-changes-ref.html":                   "wpt-reftest-reference",
+		"negated-negated-first-of-type-when-ancestor-changes.html":                       "wpt-reftest",
+		"negated-negated-last-of-type-when-ancestor-changes-ref.html":                    "wpt-reftest-reference",
+		"negated-negated-last-of-type-when-ancestor-changes.html":                        "wpt-reftest",
+		"negated-never-matches-negated-first-of-type-when-ancestor-changes-ref.html":     "wpt-reftest-reference",
+		"negated-never-matches-negated-first-of-type-when-ancestor-changes.html":         "wpt-reftest",
+		"negated-never-matches-negated-last-of-type-when-ancestor-changes-ref.html":      "wpt-reftest-reference",
+		"negated-never-matches-negated-last-of-type-when-ancestor-changes.html":          "wpt-reftest",
+		"negated-nth-child-when-ancestor-changes-ref.html":                               "wpt-reftest-reference",
+		"negated-nth-child-when-ancestor-changes.html":                                   "wpt-reftest",
+		"negated-nth-last-child-when-ancestor-changes-ref.html":                          "wpt-reftest-reference",
+		"negated-nth-last-child-when-ancestor-changes.html":                              "wpt-reftest",
+		"nth-child-containing-ancestor-ref.html":                                         "wpt-reftest-reference",
+		"nth-child-containing-ancestor.html":                                             "wpt-reftest",
+		"nth-child-in-shadow-root-ref.html":                                              "wpt-reftest-reference",
+		"nth-child-in-shadow-root.html":                                                  "wpt-reftest",
+		"nth-child-of-attr-largedom-ref.html":                                            "wpt-reftest-reference",
+		"nth-child-of-attr-largedom.html":                                                "wpt-reftest",
+		"nth-child-of-attr-ref.html":                                                     "wpt-reftest-reference",
+		"nth-child-of-attr.html":                                                         "wpt-reftest",
+		"nth-child-of-class-prefix.html":                                                 "wpt-reftest",
+		"nth-child-of-class-ref.html":                                                    "wpt-reftest-reference",
+		"nth-child-of-class.html":                                                        "wpt-reftest",
+		"nth-child-of-has-ref.html":                                                      "wpt-reftest-reference",
+		"nth-child-of-has.html":                                                          "wpt-reftest",
+		"nth-child-of-id-prefix.html":                                                    "wpt-reftest",
+		"nth-child-of-ids.html":                                                          "wpt-reftest",
+		"nth-child-of-in-ancestor-ref.html":                                              "wpt-reftest-reference",
+		"nth-child-of-in-ancestor.html":                                                  "wpt-reftest",
+		"nth-child-of-in-is.html":                                                        "wpt-reftest",
+		"nth-child-of-in-shadow-root-ref.html":                                           "wpt-reftest-reference",
+		"nth-child-of-in-shadow-root.html":                                               "wpt-reftest",
+		"nth-child-of-is.html":                                                           "wpt-reftest",
+		"nth-child-of-pseudo-class-ref.html":                                             "wpt-reftest-reference",
+		"nth-child-of-pseudo-class.html":                                                 "wpt-reftest",
+		"nth-child-of-sibling-ref.html":                                                  "wpt-reftest-reference",
+		"nth-child-of-sibling.html":                                                      "wpt-reftest",
+		"nth-child-when-ancestor-changes-ref.html":                                       "wpt-reftest-reference",
+		"nth-child-when-ancestor-changes.html":                                           "wpt-reftest",
+		"nth-child-when-sibling-changes-ref.html":                                        "wpt-reftest-reference",
+		"nth-child-when-sibling-changes.html":                                            "wpt-reftest",
+		"nth-last-child-containing-ancestor.html":                                        "wpt-reftest",
+		"nth-last-child-in-shadow-root-ref.html":                                         "wpt-reftest-reference",
+		"nth-last-child-in-shadow-root.html":                                             "wpt-reftest",
+		"nth-last-child-of-attr-ref.html":                                                "wpt-reftest-reference",
+		"nth-last-child-of-attr.html":                                                    "wpt-reftest",
+		"nth-last-child-of-class-prefix.html":                                            "wpt-reftest",
+		"nth-last-child-of-class-ref.html":                                               "wpt-reftest-reference",
+		"nth-last-child-of-class.html":                                                   "wpt-reftest",
+		"nth-last-child-of-has-ref.html":                                                 "wpt-reftest-reference",
+		"nth-last-child-of-has.html":                                                     "wpt-reftest",
+		"nth-last-child-of-id-prefix.html":                                               "wpt-reftest",
+		"nth-last-child-of-ids.html":                                                     "wpt-reftest",
+		"nth-last-child-of-in-ancestor-ref.html":                                         "wpt-reftest-reference",
+		"nth-last-child-of-in-ancestor.html":                                             "wpt-reftest",
+		"nth-last-child-of-in-is.html":                                                   "wpt-reftest",
+		"nth-last-child-of-in-shadow-root-ref.html":                                      "wpt-reftest-reference",
+		"nth-last-child-of-in-shadow-root.html":                                          "wpt-reftest",
+		"nth-last-child-of-is.html":                                                      "wpt-reftest",
+		"nth-last-child-of-pseudo-class-ref.html":                                        "wpt-reftest-reference",
+		"nth-last-child-of-pseudo-class.html":                                            "wpt-reftest",
+		"nth-last-child-of-sibling-ref.html":                                             "wpt-reftest-reference",
+		"nth-last-child-of-sibling.html":                                                 "wpt-reftest",
+		"nth-last-child-when-ancestor-changes-ref.html":                                  "wpt-reftest-reference",
+		"nth-last-child-when-ancestor-changes.html":                                      "wpt-reftest",
+		"nth-last-child-when-sibling-changes-ref.html":                                   "wpt-reftest-reference",
+		"nth-last-child-when-sibling-changes.html":                                       "wpt-reftest",
+		"part-pseudo-ref.html":                                                           "wpt-reftest-reference",
+		"part-pseudo.html":                                                               "wpt-reftest",
+		"sheet-going-away-002-ref.html":                                                  "wpt-reftest-reference",
+		"sheet-going-away-002.html":                                                      "wpt-reftest",
+		// The suites below need testdriver trusted input:
+		// every result they collect here is the
+		// ReferenceError for the missing test_driver, so
+		// they are skipped with the same reason as the
+		// testdriver suites of the top-level area.
+		"fullscreen-pseudo-class-in-has.html":                    "testdriver-trusted-input",
+		"has-with-nesting-parent-containing-hover.html":          "testdriver-trusted-input",
+		"hover-active-pseudo-classes-when-ancestor-changes.html": "testdriver-trusted-input",
+		"user-action-pseudo-classes-in-has.html":                 "testdriver-trusted-input",
+		"user-valid-user-invalid.html":                           "testdriver-trusted-input",
+	},
+	"css/selectors/media": {
+		// Both .sub.html suites of the area need the WPT
+		// server: {{uuid()}} substitution and the
+		// support/stall-resume.py handler (not vendored),
+		// which serves a stalled media response keyed by
+		// that uuid (Issue #929).
+		"media-loading-state-timing.sub.html": "wpt-server-substitution",
+		"media-loading-state.sub.html":        "wpt-server-substitution",
+	},
+	"css/selectors/selectors-4": {
+		// Almost all of this area is reftests, skipped
+		// with their reference pages like the reftests of
+		// the other areas; only its one testharness file
+		// runs (Issue #929).
+		"details-open-pseudo-001-ref.html": "wpt-reftest-reference",
+		"details-open-pseudo-001.html":     "wpt-reftest",
+		"details-open-pseudo-002.html":     "wpt-reftest",
+		"details-open-pseudo-003-ref.html": "wpt-reftest-reference",
+		"details-open-pseudo-003.html":     "wpt-reftest",
+		"lang-000-ref.html":                "wpt-reftest-reference",
+		"lang-000.html":                    "wpt-reftest",
+		"lang-001.html":                    "wpt-reftest",
+		"lang-002.html":                    "wpt-reftest",
+		"lang-003.html":                    "wpt-reftest",
+		"lang-004.html":                    "wpt-reftest",
+		"lang-005.html":                    "wpt-reftest",
+		"lang-006.html":                    "wpt-reftest",
+		"lang-007.html":                    "wpt-reftest",
+		"lang-008.html":                    "wpt-reftest",
+		"lang-009.html":                    "wpt-reftest",
+		"lang-010.html":                    "wpt-reftest",
+		"lang-011.html":                    "wpt-reftest",
+		"lang-012.html":                    "wpt-reftest",
+		"lang-013.html":                    "wpt-reftest",
+		"lang-014.html":                    "wpt-reftest",
+		"lang-015.html":                    "wpt-reftest",
+		"lang-016.html":                    "wpt-reftest",
+		"lang-017.html":                    "wpt-reftest",
+		"lang-018.html":                    "wpt-reftest",
+		"lang-019.html":                    "wpt-reftest",
+		"lang-020-ref.html":                "wpt-reftest-reference",
+		"lang-020.html":                    "wpt-reftest",
+		"lang-021.html":                    "wpt-reftest",
+		"lang-022.html":                    "wpt-reftest",
+		"lang-023.html":                    "wpt-reftest",
+		"lang-024.html":                    "wpt-reftest",
+		"lang-025.html":                    "wpt-reftest",
+	},
 }
 
 // reportShim replaces /resources/testharnessreport.js. It registers
@@ -4568,6 +5024,42 @@ func TestWPTCSSCascade(t *testing.T) {
 
 func TestWPTCSSCascadeParsing(t *testing.T) {
 	runArea(t, "wpt-css-cascade-parsing", "css/css-cascade/parsing", "baseline-css-cascade-parsing.txt")
+}
+
+func TestWPTCSSSelectors(t *testing.T) {
+	runArea(t, "wpt-css-selectors", "css/selectors", "baseline-css-selectors.txt")
+}
+
+func TestWPTCSSSelectorsAttributeSelectors(t *testing.T) {
+	runArea(t, "wpt-css-selectors-attribute-selectors", "css/selectors/attribute-selectors", "baseline-css-selectors-attribute-selectors.txt")
+}
+
+func TestWPTCSSSelectorsAttributeCase(t *testing.T) {
+	runArea(t, "wpt-css-selectors-attribute-case", "css/selectors/attribute-selectors/attribute-case", "baseline-css-selectors-attribute-case.txt")
+}
+
+func TestWPTCSSSelectorsI18n(t *testing.T) {
+	runArea(t, "wpt-css-selectors-i18n", "css/selectors/i18n", "baseline-css-selectors-i18n.txt")
+}
+
+func TestWPTCSSSelectorsInvalidation(t *testing.T) {
+	runArea(t, "wpt-css-selectors-invalidation", "css/selectors/invalidation", "baseline-css-selectors-invalidation.txt")
+}
+
+func TestWPTCSSSelectorsMedia(t *testing.T) {
+	runArea(t, "wpt-css-selectors-media", "css/selectors/media", "baseline-css-selectors-media.txt")
+}
+
+func TestWPTCSSSelectorsParsing(t *testing.T) {
+	runArea(t, "wpt-css-selectors-parsing", "css/selectors/parsing", "baseline-css-selectors-parsing.txt")
+}
+
+func TestWPTCSSSelectorsQuery(t *testing.T) {
+	runArea(t, "wpt-css-selectors-query", "css/selectors/query", "baseline-css-selectors-query.txt")
+}
+
+func TestWPTCSSSelectorsSelectors4(t *testing.T) {
+	runArea(t, "wpt-css-selectors-selectors-4", "css/selectors/selectors-4", "baseline-css-selectors-selectors-4.txt")
 }
 
 func itoa(i int) string {

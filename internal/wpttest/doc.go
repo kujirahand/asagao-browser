@@ -213,7 +213,38 @@
 // and the revert / revert-layer suites. Eight files
 // collect no results at all, among them the
 // all-prop revert suites, whose per-property test
-// loop registers nothing here).
+// loop registers nothing here), and
+// css/selectors
+// (Issue #929, likewise measured and baselined only:
+// the area is classification A (partly B) — the
+// reftests are skipped with their reference pages —
+// so the testharness remainder is measured as nine
+// areas, the top level and the first-level
+// subdirectories (attribute-case sits one level
+// deeper, under attribute-selectors, and is an area
+// of its own; old-tests is not vendored, because its
+// suites are .xml documents, not HTML files). The
+// combined figure is 60.3%. Invalidation is the
+// strong area (93.9%); the top level (39.8%) is held
+// back above all by the unimplemented :heading
+// pseudo-class (the heading suite alone is 182 of
+// its 580 failures), the focus-visible family
+// (142, mostly results driven by the missing
+// test_driver) and the :dir() suites. The
+// attribute-case areas (25.3%) turn on two generated
+// suites whose selector strings carry CSS comments,
+// which the selector parser rejects in querySelector
+// and matches. The parsing area records 0.0%: its
+// suites run against the lightweight CSSOM through
+// the shared parsing-testcommon helper, where valid
+// selectors record no rule on the sheet and invalid
+// ones do not throw in insertRule — the same CSSOM
+// gap as css-cascade's. The media area (0.0%) needs
+// the media loading / playback pseudo-classes, which
+// are not implemented. Twenty-eight files whose
+// every result is the missing-test_driver
+// ReferenceError are skipped as
+// testdriver-trusted-input instead of baselined).
 // Everything lives behind the "wpt" build
 // tag and runs only through `just test-wpt` (which adds the
 // asagao_js tag), so `go test ./...` and `just check` never pay
@@ -259,7 +290,8 @@
 // baseline-css-flexbox*.txt files and
 // baseline-css-grid.txt plus the twelve
 // baseline-css-grid-*.txt files and the two
-// baseline-css-cascade*.txt files, one
+// baseline-css-cascade*.txt files and the nine
+// baseline-css-selectors*.txt files, one
 // `wpt:<file>#<subtest-index> <class>` per line. A run passes only
 // when the actual failure set equals the area's baseline.
 // Regenerate with UPDATE_BASELINE=1.
