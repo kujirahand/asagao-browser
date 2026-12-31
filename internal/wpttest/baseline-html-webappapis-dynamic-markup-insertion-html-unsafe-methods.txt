@@ -10,7 +10,6 @@ wpt:Document-parseHTMLUnsafe-url-pushstate.html#0 fail
 wpt:Document-parseHTMLUnsafe-url-pushstate.html#1 fail
 wpt:Document-parseHTMLUnsafe-url.html#0 fail
 wpt:Document-parseHTMLUnsafe-url.html#1 fail
-wpt:setHTMLUnsafe-CEReactions.html#1 fail
 wpt:setHTMLUnsafe-runScripts.html#11 fail
 wpt:setHTMLUnsafe-runScripts.html#15 fail
 wpt:setHTMLUnsafe-runScripts.html#3 fail
