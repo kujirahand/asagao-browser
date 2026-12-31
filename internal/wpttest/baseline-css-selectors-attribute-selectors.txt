@@ -1,0 +1,3 @@
+wpt:style-attribute-selector.html#10 fail
+wpt:style-attribute-selector.html#8 fail
+wpt:style-attribute-selector.html#9 fail
