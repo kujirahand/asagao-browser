@@ -2618,6 +2618,9 @@ re-recorded; the suites and skips are those of Issue #908 above.
 |---|---|---|---|---|---|
 | dom/observable | 247 | 3 | 230 | 17 | 93.1% |
 
+The same change makes the default abort reason a `DOMException`, which
+fixes `reason-constructor.html` in `dom/abort` (now 2 of 3).
+
 The remaining failures are limits outside the API itself:
 
 - **Blank frames share the parent's realm (12)**: a blank `iframe` a
