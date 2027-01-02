@@ -1,0 +1,2 @@
+wpt:gb18030-decoder.any.js#0-274 fail
+wpt:gb18030-encoder.html#1-253 fail

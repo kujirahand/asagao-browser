@@ -1,0 +1,13 @@
+wpt:realms.window.js#- no-results
+wpt:backpressure.any.js#0-3 fail
+wpt:decode-attributes.any.js#0-27 fail
+wpt:decode-bad-chunks.any.js#0-4 fail
+wpt:decode-ignore-bom.any.js#0-11 fail
+wpt:decode-incomplete-input.any.js#0-1 fail
+wpt:decode-non-utf8.any.js#0-12 fail
+wpt:decode-split-character.any.js#0-10 fail
+wpt:decode-utf8.any.js#0-4 fail
+wpt:encode-bad-chunks.any.js#0-5 fail
+wpt:encode-utf8.any.js#0-25 fail
+wpt:invalid-realm.window.js#0-3 fail
+wpt:readable-writable-properties.any.js#0-1 fail

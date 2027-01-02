@@ -1,0 +1,13 @@
+wpt:iso2022jp-decode-csiso2022jp.html#- no-results
+wpt:iso2022jp-decode-errors.html#- no-results
+wpt:iso2022jp-decode.html#- no-results
+wpt:iso2022jp-encode-form-errors-stateful.html#- no-results
+wpt:iso2022jp-encode-form-csiso2022jp.html#0-799 fail
+wpt:iso2022jp-encode-form-errors-han.html#0-799 fail
+wpt:iso2022jp-encode-form-errors-hangul.html#0-799 fail
+wpt:iso2022jp-encode-form-errors-misc.html#0-799 fail
+wpt:iso2022jp-encode-form.html#0-799 fail
+wpt:iso2022jp-encode-href-errors-han.html#0-21268 fail
+wpt:iso2022jp-encode-href-errors-hangul.html#0-11182 fail
+wpt:iso2022jp-encode-href-errors-misc.html#0-3430 fail
+wpt:iso2022jp-encode-href.html#0-7391 fail

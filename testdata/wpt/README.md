@@ -1,7 +1,7 @@
-# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL / UI Events / Resize Observer / Intersection Observer / HTML Syntax / HTML Web App APIs / HTML DOM / CSS Flexbox / CSS Grid / CSS Cascade / CSS Selectors / CSSOM / Observable)
+# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL / UI Events / Resize Observer / Intersection Observer / HTML Syntax / HTML Web App APIs / HTML DOM / CSS Flexbox / CSS Grid / CSS Cascade / CSS Selectors / CSSOM / Observable / Encoding)
 
 Vendored subset of [web-platform-tests/wpt](https://github.com/web-platform-tests/wpt)
-for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939, #938, #937, #936, #935, #934, #933, #931, #932, #930, #929, #928, #908). The tests run only via
+for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939, #938, #937, #936, #935, #934, #933, #931, #932, #930, #929, #928, #908, #913). The tests run only via
 `just test-wpt`; the normal test suite does not read this directory.
 
 ## Contents and provenance
@@ -28,6 +28,11 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944
 | `dom/abort/*.html` (top level only) | `dom/abort/` | 3 |
 | `dom/observable/tentative/*` (top level only; `.any.js` / `.window.js` sources and HTML suites) | `dom/observable/tentative/` | 31 |
 | `dom/observable/tentative/resources/*` (frame documents of the two incumbent suites) | `dom/observable/tentative/resources/` | 2 |
+| `encoding/*` (top level only; `.any.js` / `.window.js` sources and HTML suites) | `encoding/` | 45 |
+| `encoding/streams/**` (without `crashtests/`) | `encoding/streams/` | 16 |
+| `encoding/resources/*` (shared scripts and frame documents) | `encoding/resources/` | 18 |
+| `encoding/legacy-mb-*/**` (suites, encoders / decoders with their index tables, and the frame documents) | `encoding/legacy-mb-*/` | 155 |
+| `common/subset-tests.js` (shared helper that runs the subtests a `?first-last` variant names) | `common/` | 1 |
 | `common/utils.js` (shared helper for the collections GC and domparsing stream suites) | `common/` | 1 |
 | `sanitizer-api/*.html` (top level only) | `sanitizer-api/` | 50 |
 | `sanitizer-api/*.sub.dat` (html5lib testcase data that four suites fetch) | `sanitizer-api/` | 5 |
@@ -210,8 +215,13 @@ Not vendored, with reasons:
   harness could not do that, so the areas measured before it leave
   these sources out, as the entries below record. It can now (see
   "How the harness uses these files"), so an area can take them in
-  when it is measured again; `dom/observable` is the only one that
-  has them so far.
+  when it is measured again; `dom/observable` and `encoding` are the
+  only ones that have them so far.
+- From `encoding/`: `idlharness.any.js` (needs the idlharness scripts
+  and IDL files), `META.yml` / `WEB_FEATURES.yml` (repository metadata),
+  `streams/crashtests/`, and the `.headers` and `.py` files, which only
+  a WPT server uses. The `.headers` of the legacy suites repeat the
+  charset the documents declare in their own `<meta charset>`.
 - `dom/observable/tentative/crashtests/` (two `.any.js` crash tests, a
   subdirectory, as below), `dom/observable/WEB_FEATURES.yml`
   (repository metadata) and
@@ -822,7 +832,8 @@ Each area has its own baseline file in `internal/wpttest`
 `baseline-intersection-observer.txt` and the twenty-three
 `baseline-html-webappapis-*.txt` files and the nine
 `baseline-css-selectors*.txt` files and
-`baseline-observable.txt`) and its own summary line, so the areas' pass
+`baseline-observable.txt` and the nine
+`baseline-encoding*.txt` files) and its own summary line, so the areas' pass
 rates stay visible separately. Files the harness does not run at all
 are listed in `skippedFiles` in `wpt_test.go` with a reason (testdriver
 trusted input, secure-context `.https.html`, WPT server `{{...}}`
@@ -2640,6 +2651,55 @@ The remaining failures are limits outside the API itself:
   #41 check is not reproduced.
 - **No `unhandledrejection` event (2)**: `observable-from.any.js` #40
   and #45 wait for it.
+
+## Measured results (2027-01-03, Issue #913)
+
+The `encoding` area was vendored, measured and baselined only; no
+product code was changed for it.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| encoding | 11,736 | 8 | 3,708 | 8,028 | 31.6% |
+| encoding/streams | 120 | 0 | 1 | 119 | 0.8% |
+| encoding/legacy-mb-japanese/euc-jp | 48,079 | 4 | 0 | 48,079 | 0.0% |
+| encoding/legacy-mb-japanese/iso-2022-jp | 47,279 | 3 | 0 | 47,279 | 0.0% |
+| encoding/legacy-mb-japanese/shift_jis | 52,084 | 9 | 0 | 52,084 | 0.0% |
+| encoding/legacy-mb-korean/euc-kr | 52,875 | 11 | 0 | 52,875 | 0.0% |
+| encoding/legacy-mb-schinese/gb18030 | 529 | 0 | 1 | 528 | 0.2% |
+| encoding/legacy-mb-schinese/gbk | 131 | 0 | 1 | 130 | 0.8% |
+| encoding/legacy-mb-tchinese/big5 | 52,320 | 7 | 94 | 52,226 | 0.2% |
+
+The legacy suites have one subtest per code point and a copy per label,
+so a few causes make up nearly all of the count:
+
+- **`<body onload="...">` in the markup does not run (Issue #1013)**:
+  the decode suites start from it, so all 34 `*-decode*.html` files
+  collect no results and count as one failure each (the number of their
+  subtests is unknown until they run), as does
+  `remove-only-one-bom.html`.
+- **URL queries and form submissions are not encoded in the document's
+  encoding (Issue #1016)**: the `*-encode-href*.html` and
+  `*-encode-form*.html` suites and the top-level `*-encoder.html` ones.
+  The form suites stop after the first submission, so they report only
+  the first 800 subtests of each file. `document.characterSet` also
+  ignores the BOM and the parent document's encoding.
+- **`TextDecoder` supports few labels and differs from the standard in
+  error, BOM and end-of-stream handling (Issue #1014)**: most failures
+  of the top-level area, and the gb18030 and gbk decoders.
+- **`TextDecoderStream` / `TextEncoderStream` are missing (Issue
+  #1015)**: nearly all of `encoding/streams`.
+- **No WPT server**: `json-document-utf8.html`,
+  `single-byte-decoder-iframe.window.js`, `unsupported-labels.window.js`
+  and the XMLHttpRequest half of
+  `single-byte-decoder.any.js` load `.py` handlers.
+- **Skipped (42 files)**: the `eof-*.html` reftests and their references,
+  and the `*_chars*.html` / `*_errors.html` frame documents.
+
+These suites have over a thousand query variants. Those of the decode
+and encode-form suites run eight at a time (`variantsAtOnce` in
+`wpt_test.go`), as they mostly wait for frames; the area takes about ten
+minutes. Its baselines write consecutive indexes as a range
+(`#0-799 fail`).
 
 ## Updating
 

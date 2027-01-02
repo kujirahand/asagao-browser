@@ -1,0 +1,14 @@
+wpt:eucjp-decode-cseucpkdfmtjapanese.html#- no-results
+wpt:eucjp-decode-errors.html#- no-results
+wpt:eucjp-decode-x-euc-jp.html#- no-results
+wpt:eucjp-decode.html#- no-results
+wpt:eucjp-encode-form-cseucpkdfmtjapanese.html#0-799 fail
+wpt:eucjp-encode-form-errors-han.html#0-799 fail
+wpt:eucjp-encode-form-errors-hangul.html#0-799 fail
+wpt:eucjp-encode-form-errors-misc.html#0-799 fail
+wpt:eucjp-encode-form-x-euc-jp.html#0-799 fail
+wpt:eucjp-encode-form.html#0-799 fail
+wpt:eucjp-encode-href-errors-han.html#0-21268 fail
+wpt:eucjp-encode-href-errors-hangul.html#0-11182 fail
+wpt:eucjp-encode-href-errors-misc.html#0-3430 fail
+wpt:eucjp-encode-href.html#0-7391 fail

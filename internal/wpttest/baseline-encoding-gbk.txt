@@ -1,0 +1,2 @@
+wpt:gbk-decoder.any.js#0-81 fail
+wpt:gbk-encoder.html#1-48 fail
