@@ -829,9 +829,11 @@ func (s *jswaniSession) queueBlankNav(el *dom.Node) {
 	s.enqueueTaskNamed("framenav", func() { s.maybeNavigateBlank(el) })
 }
 
-// maybeNavigateBlank runs one queued about:blank load: the frame's
-// state is rebuilt as an empty document and load fires at the element
-// (Issue #881). A frame whose element has left the document, or whose
+// maybeNavigateBlank runs one queued about:blank load: load fires at the
+// element (Issue #881). A frame still on its initial about:blank document
+// keeps it, as in browsers: a script may already hold contentDocument and
+// have put content there, which a rebuilt document would leave behind in
+// an inactive one. Any other state is rebuilt as an empty document. A frame whose element has left the document, or whose
 // current state has already run, does nothing.
 func (s *jswaniSession) maybeNavigateBlank(el *dom.Node) {
 	if !s.frameNavConnected(el) {
@@ -843,7 +845,7 @@ func (s *jswaniSession) maybeNavigateBlank(el *dom.Node) {
 		s.framesMu.Unlock()
 		return
 	}
-	if cur != nil {
+	if cur != nil && cur.href != "about:blank" {
 		delete(s.frameRoots, cur.root)
 		delete(s.frames, el)
 	}
