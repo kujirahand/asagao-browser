@@ -504,6 +504,12 @@ func (st *browserState) pollNavigation() bool {
 	for _, req := range st.drainSameDoc() {
 		st.applySameDoc(req)
 	}
+	// 押下や選択の途中でページを差し替えると、クリックや選択が失われる。
+	// 結果は受け取らずに残し、離されてから反映する。
+	if st.loading && st.pointerHeld() {
+		st.swapDeferred = true
+		return false
+	}
 	// 読み込み途中のプレビューがあれば先に見せる (Issue #989)
 	previewed := st.pollPreview()
 	// 届いた遷移結果を反映する

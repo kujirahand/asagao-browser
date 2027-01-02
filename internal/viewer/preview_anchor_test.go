@@ -9,9 +9,12 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
+	"github.com/kujirahand/asagao-browser/internal/giobackend"
 )
 
 // boxY returns the top of the element with the given id.
@@ -81,28 +84,40 @@ func TestPreviewKeepsReadingPosition(t *testing.T) {
 	}
 }
 
-// The counterpart of an element is the one at the same place.
-func TestCounterpart(t *testing.T) {
-	parse := func(s string) *dom.Document {
-		d, err := dom.Parse(bytes.NewReader([]byte(s)))
+// The match must not read the live tree, which the page's scripts may be
+// editing: it still works after every node has been emptied.
+func TestPreviewAnchorUsesCopiedTree(t *testing.T) {
+	load := func(html string) anchoredPage {
+		d, err := dom.Parse(strings.NewReader(html))
 		if err != nil {
 			t.Fatal(err)
 		}
-		return d
-	}
-	a := parse("<body>t<p>one</p> <p>two</p>")
-	b := parse("<body><p>1</p><p>2</p>")
-	c := parse("<body><p>1</p>")
-	var two *dom.Node
-	for _, n := range a.Body.Children {
-		if !n.IsText() {
-			two = n
+		p := anchoredPage{index: newAnchorIndex(d)}
+		y := 0.0
+		for _, n := range slices.Clone(d.Body.Children) {
+			if !n.IsText() {
+				p.boxes = append(p.boxes, giobackend.ElementBox{Node: n, Y: y, H: 10})
+				y += 10
+			}
 		}
+		for n := range p.index {
+			n.Children, n.Attr, n.Parent, n.Tag = nil, nil, nil, ""
+		}
+		return p
 	}
-	if got := counterpart(two, dom.RootOf(b.Body)); got == nil || nodeText(got) != "2" {
-		t.Errorf("counterpart = %v", got)
-	}
-	if got := counterpart(two, dom.RootOf(c.Body)); got != nil {
-		t.Errorf("counterpart in a shorter page = %q, want none", nodeText(got))
+	from := load("<body><p>one</p><p>two</p><p>two</p><p>three</p>")
+	for _, tc := range []struct {
+		name, html string
+		top, want  float64
+	}{
+		{"same place", "<body><p>one</p><p>two</p><p>two</p><p>three</p>", 35, 0},
+		{"unique text", "<body><div>x</div><p>one</p><p>two</p><p>two</p><p>three</p>", 35, 10},
+		// The first "two" is ambiguous; the next unique element decides.
+		{"repeated text", "<body><div>x</div><div>y</div><p>one</p><p>two</p><p>two</p><p>three</p>", 15, 20},
+		{"no match", "<body><div>x</div>", 35, 0},
+	} {
+		if got := previewAnchorDelta(from, load(tc.html), 0, tc.top); got != tc.want {
+			t.Errorf("%s: delta = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

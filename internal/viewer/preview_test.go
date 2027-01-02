@@ -9,8 +9,14 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kujirahand/asagao-browser/internal/netload"
+	"github.com/kujirahand/asagao-browser/internal/scripting"
 )
 
 func pollUntil(t *testing.T, st *browserState, what string, ok func() bool) {
@@ -144,4 +150,70 @@ func TestPreviewThenFailure(t *testing.T) {
 	}
 	st.loading = true // the real load is still running: let close discard it
 	st.close()
+}
+
+// A finished page waits for the pointer to be released, so a click or a
+// selection begun on the preview is not lost.
+func TestFinishedPageWaitsForPointer(t *testing.T) {
+	for name, hold := range map[string]func(*browserState, bool){
+		"press": func(st *browserState, on bool) {
+			st.press = nil
+			if on {
+				st.press = &pressState{}
+			}
+		},
+		"selection": func(st *browserState, on bool) { st.selection.held = on },
+	} {
+		t.Run(name, func(t *testing.T) {
+			url, release := slowImageServer(t)
+			st := newTabState(newToolbar())
+			t.Cleanup(st.closeNow)
+			st.navigate(url, "", -1)
+			pollUntil(t, st, "the preview", func() bool { return st.page.preview })
+			hold(st, true)
+			release()
+			pollUntil(t, st, "the load", func() bool { return len(st.navCh) == 1 })
+			if st.pollNavigation() || !st.page.preview {
+				t.Fatal("page replaced while the pointer was held")
+			}
+			if st.takeDeferredSwap() {
+				t.Error("frame requested before the release")
+			}
+			hold(st, false)
+			if !st.takeDeferredSwap() || st.takeDeferredSwap() {
+				t.Error("want exactly one frame requested after the release")
+			}
+			if !st.pollNavigation() || st.page.preview {
+				t.Error("finished page not shown after the release")
+			}
+		})
+	}
+}
+
+// A frame document in a preview hides <noscript>, as its page does.
+func TestPreviewFrameHidesNoscript(t *testing.T) {
+	if !scripting.New().Enabled() {
+		t.Skip("needs JavaScript")
+	}
+	dir := t.TempDir()
+	write := func(name, s string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	links := func(frame string) int {
+		write("frame-1.html", frame)
+		p := write("index.html", `<!doctype html><iframe src=frame-1.html width=300 height=200></iframe>`)
+		lp, err := loadPreview(netload.Partial{Path: p, Base: &url.URL{Scheme: "http", Host: "127.0.0.1", Path: "/"}}, "", -1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer discardLoad(lp)
+		return len(lp.clicks)
+	}
+	if n := links(`<a href=/a>shown</a><noscript><a href=/b>hidden</a></noscript>`); n != 1 {
+		t.Errorf("frame shows %d links, want only the one outside <noscript>", n)
+	}
 }

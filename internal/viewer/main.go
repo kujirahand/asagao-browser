@@ -182,7 +182,10 @@ type loadedPage struct {
 	goIndex    int    // history index to adopt on success; -1 pushes a new entry
 	replace    bool   // script-driven replace navigation (location.replace / reload): swap the current entry
 	err        error
-	preview    bool // a preview of a page still loading (Issue #989): no scripts, forms do nothing
+	// anchors describes the elements for keeping the reading position
+	// across a swap; nil for a page that had no previews.
+	anchors anchorIndex
+	preview bool // a preview of a page still loading (Issue #989): no scripts, forms do nothing
 
 	consoleLogs *consoleLog
 	jsEnabled   bool // whether this page's session can run JavaScript
@@ -418,7 +421,12 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 	// Lay out on the session's loop goroutine, so a timer callback
 	// cannot mutate the DOM in the middle of the layout.
 	var doc *giobackend.Document
-	parsed.Session.Sync(func() { doc, err = renderer.LayoutRecordingBoxes(parsed) })
+	parsed.Session.Sync(func() {
+		doc, err = renderer.LayoutRecordingBoxes(parsed)
+		if opt.onPartial != nil && lp.base != nil {
+			lp.anchors = newAnchorIndex(parsed.Doc)
+		}
+	})
 	if err != nil {
 		parsed.Session.Close()
 		if lp.cleanup != nil {
@@ -834,6 +842,8 @@ type browserState struct {
 	navCh chan loadedPage
 	// previews は読み込み中のページのプレビューを受け取る (Issue #989)。
 	previews *previewSink
+	// swapDeferred は、ポインターが離されるのを待っているページがあること。
+	swapDeferred bool
 	// fragPos はフラグメントへ移動した直後のスクロール位置。fragJump は
 	// その記録待ち。プレビューから差し替えるときに、利用者が動かした
 	// かどうかの判定に使う。
@@ -1641,6 +1651,9 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 			}
 			st.pollSummaries(gtx)
 			st.pollRanges(gtx)
+			if st.takeDeferredSwap() {
+				w.Invalidate()
+			}
 			// ツールバーの操作（戻る・再読み込み・URL 入力で移動）
 			if !kiosk {
 				if it, ok := st.toolbar.poll(gtx); ok {

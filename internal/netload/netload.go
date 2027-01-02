@@ -1703,5 +1703,6 @@ func (l *localizer) loadFrame(abs string) frameStatus {
 		return frameFailed
 	}
 	l.names[abs] = name
+	l.progress.addResource(abs, name)
 	return frameLoaded
 }

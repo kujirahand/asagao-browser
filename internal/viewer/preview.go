@@ -111,6 +111,7 @@ func loadPreview(p netload.Partial, frag string, goIndex int) (loadedPage, error
 	var doc *giobackend.Document
 	parsed.Session.Sync(func() {
 		doc, err = renderer.LayoutRecordingBoxes(parsed)
+		lp.anchors = newAnchorIndex(parsed.Doc)
 	})
 	if err != nil {
 		parsed.Session.Close()
@@ -123,10 +124,9 @@ func loadPreview(p netload.Partial, frag string, goIndex int) (loadedPage, error
 }
 
 // pollPreview shows the preview that arrived, if any, and reports
-// whether it did. A preview waits while a press or a text selection is
-// in progress: replacing the page would lose it.
+// whether it did.
 func (st *browserState) pollPreview() bool {
-	if !st.loading || st.press != nil || st.selection.held {
+	if !st.loading {
 		return false
 	}
 	lp := st.previews.take()
@@ -138,18 +138,35 @@ func (st *browserState) pollPreview() bool {
 	return true
 }
 
+// pointerHeld reports whether a press or a drag selection is in
+// progress. Replacing the page then would lose the click or selection,
+// so previews and finished pages alike wait for the release.
+func (st *browserState) pointerHeld() bool {
+	return st.press != nil || st.selection.held
+}
+
+// takeDeferredSwap reports, once, that the pointer a page was waiting
+// for has been released, so another frame is needed to show it.
+func (st *browserState) takeDeferredSwap() bool {
+	if !st.swapDeferred || st.pointerHeld() {
+		return false
+	}
+	st.swapDeferred = false
+	return true
+}
+
 // show applies a loaded page or a preview and places the scroll
 // position: at the top (or the fragment) for a new page, at the content
 // the user was reading when the page takes over from its own preview.
 func (st *browserState) show(lp loadedPage) {
 	sameLoad := st.page.preview
-	oldBoxes := st.elemBoxes
+	old := anchoredPage{st.elemBoxes, st.page.anchors}
 	st.apply(lp)
 	if sameLoad {
 		// The user has scrolled the preview: leave the page there.
 		moved := st.scroll.Position.First != st.fragPos.First || st.scroll.Position.Offset != st.fragPos.Offset
 		if lp.frag == "" || moved {
-			st.keepReadingPosition(oldBoxes)
+			st.keepReadingPosition(old)
 			return
 		}
 	} else {

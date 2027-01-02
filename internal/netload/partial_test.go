@@ -122,3 +122,45 @@ func TestPartialReporterAfterCleanup(t *testing.T) {
 		t.Errorf("directory came back: %v", err)
 	}
 }
+
+// A frame that has been fetched is reported while the next one is still
+// on its way.
+func TestOnPartialReportsFrames(t *testing.T) {
+	gate := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		switch r.URL.Path {
+		case "/":
+			w.Write([]byte(`<iframe src=/1></iframe><iframe src=/2></iframe>`))
+		case "/2":
+			<-gate
+			fallthrough
+		default:
+			w.Write([]byte("<p>frame</p>"))
+		}
+	}))
+	defer srv.Close()
+	want := `src="` + frameFileName(srv.URL+"/1") + `"`
+	seen := make(chan struct{}, 10)
+	done := make(chan error, 1)
+	go func() {
+		doc, err := (&Loader{Client: srv.Client()}).Load(context.Background(), Request{URL: srv.URL + "/", OnPartial: func(p Partial) {
+			if b, _ := os.ReadFile(p.Path); strings.Contains(string(b), want) {
+				seen <- struct{}{}
+			}
+		}})
+		if err == nil {
+			doc.Cleanup()
+		}
+		done <- err
+	}()
+	select {
+	case <-seen:
+	case <-time.After(10 * time.Second):
+		t.Error("first frame not reported while the second was pending")
+	}
+	close(gate)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
