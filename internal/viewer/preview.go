@@ -110,16 +110,17 @@ func loadPreview(p netload.Partial, frag string, goIndex int) (loadedPage, error
 	}
 	var doc *giobackend.Document
 	parsed.Session.Sync(func() {
-		doc, err = renderer.LayoutRecordingBoxes(parsed)
+		if doc, err = renderer.LayoutRecordingBoxes(parsed); err != nil {
+			return
+		}
+		lp.parsed, lp.doc = parsed, doc
+		lp.prepare()
 		lp.anchors = newAnchorIndex(parsed.Doc)
 	})
 	if err != nil {
 		parsed.Session.Close()
 		return loadedPage{}, err
 	}
-	lp.parsed, lp.doc = parsed, doc
-	lp.jobsAtLoad = parsed.Session.DirtyJobs()
-	lp.clicks = buildLinkClicks(doc, nil)
 	return lp, nil
 }
 

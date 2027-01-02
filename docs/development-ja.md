@@ -20,6 +20,7 @@ just build-gao             # ヘッドレス CLI の gao を bin/gao（Windows �
 just build_nojs            # JavaScript なしの asagao コマンドを bin/asagao（Windows では bin/asagao.exe） にビルド
 just test-html5lib         # html5lib-tests の網羅テストを実行（test / check には含まれない）
 just vet-browser           # ブラウザを vet（GUI のプラットフォームライブラリが必要）
+just test-race             # ブラウザのテストを競合検出付きで実行（GUI のプラットフォームライブラリが必要）
 just fonts                 # IPAex フォントを fonts/ に取得（取得済みなら何もしない）
 just release-binaries v0.1.0 # 指定したバージョンのリリースアーカイブを生成
 just clean                 # out/ と dist/ の生成物を削除

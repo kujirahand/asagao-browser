@@ -17,6 +17,7 @@ import (
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
 	"github.com/kujirahand/asagao-browser/internal/form"
+	"github.com/kujirahand/asagao-browser/internal/netload"
 )
 
 func TestPlaintextEditorUpdatesDOMThroughInput(t *testing.T) {
@@ -140,7 +141,9 @@ document.getElementById("ren").addEventListener("click", function () {
 			walk(c)
 		}
 	}
-	walk(lp.doc.DOM.Body)
+	// The page is live: read its DOM only inside Sync (Issue #1003).
+	sync := lp.parsed.Session.Sync
+	sync(func() { walk(lp.doc.DOM.Body) })
 	if ren == nil {
 		t.Fatal("rename button not found")
 	}
@@ -148,29 +151,35 @@ document.getElementById("ren").addEventListener("click", function () {
 
 	st := &browserState{}
 	st.page = lp
-	st.checks = form.NewState(lp.doc.DOM)
+	sync(func() { st.checks = form.NewState(lp.doc.DOM) })
 	st.relayout()
 	if len(st.submits) != 2 {
 		t.Fatalf("submits = %d, want 2 (the Rename button is one too)", len(st.submits))
 	}
 	var btn *dom.Node
-	for _, s := range st.submits {
-		t.Logf("submit candidate: tag=%q type=%q rect=%v", s.ctrl.Node.Tag, s.ctrl.Node.Attr["type"], s.ctrl)
-		if s.ctrl.Node.Tag == "input" {
-			btn = s.ctrl.Node
+	sync(func() {
+		for _, s := range st.submits {
+			t.Logf("submit candidate: tag=%q type=%q rect=%v", s.ctrl.Node.Tag, s.ctrl.Node.Attr["type"], s.ctrl)
+			if s.ctrl.Node.Tag == "input" {
+				btn = s.ctrl.Node
+			}
 		}
-	}
+	})
 	if btn == nil {
 		t.Fatal("no input submit candidate")
 	}
-	owner := form.Owner(lp.doc.DOM, btn)
-	t.Logf("owner = %v, parent chain:", owner != nil)
-	for p := btn; p != nil; p = p.Parent {
-		t.Logf("  %q", p.Tag)
-	}
+	sync(func() {
+		owner := form.Owner(lp.doc.DOM, btn)
+		t.Logf("owner = %v, parent chain:", owner != nil)
+		for p := btn; p != nil; p = p.Parent {
+			t.Logf("  %q", p.Tag)
+		}
+	})
 	// Pretend we are the bookmarks page so the internal guard passes.
 	st.page.loc = bookmarksPageLoc
-	req, err := st.submitRequest(btn, image.Point{})
+	var req netload.Request
+	var err error
+	sync(func() { req, err = st.submitRequest(btn, image.Point{}) })
 	if err != nil {
 		t.Fatalf("submitRequest: %v", err)
 	}

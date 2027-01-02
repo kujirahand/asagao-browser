@@ -20,6 +20,7 @@ just build-gao        # builds the headless CLI gao as bin/gao (bin/gao.exe on W
 just build_nojs       # builds the asagao command without JavaScript as bin/asagao (bin/asagao.exe on Windows)
 just test-html5lib    # runs the html5lib-tests conformance suites (not part of test or check)
 just vet-browser      # vets the browser build (requires GUI platform libraries)
+just test-race        # runs the browser tests under the race detector (requires GUI platform libraries)
 just fonts            # downloads IPAex fonts into fonts/ if they are not already present
 just release-binaries v0.1.0 # builds release archives for the specified version
 just clean            # removes generated files from out/ and dist/

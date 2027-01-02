@@ -36,9 +36,8 @@ func loadWidgets(t *testing.T, body string) *browserState {
 		t.Fatalf("LoadHTML: %v", err)
 	}
 	return &browserState{
-		widgets: buildControlWidgets(doc),
-		checks:  form.NewState(doc.DOM),
-		selects: buildSelectWidgets(doc),
+		pageWidgets: pageWidgets{widgets: buildControlWidgets(doc), selects: buildSelectWidgets(doc)},
+		checks:      form.NewState(doc.DOM),
 	}
 }
 

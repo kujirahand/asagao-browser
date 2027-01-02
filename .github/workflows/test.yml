@@ -64,6 +64,25 @@ jobs:
       - name: Test with asagao_js
         run: go test -tags asagao_js ./...
 
+  viewer-race:
+    # Issue #1003: the page's scripts and the UI run on different
+    # goroutines and share the DOM, so run the viewer's tests under the
+    # race detector. The browser tag needs the GUI development packages
+    # (the same list as release.yml).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install fonts and GUI development packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk fonts-dejavu-core fonts-liberation gcc pkg-config libx11-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libegl1-mesa-dev libgles2-mesa-dev libxcursor-dev libffi-dev libvulkan-dev
+      - name: Test the viewer with the race detector
+        # Keep the command in step with "just test-race".
+        run: go test -race -tags 'novulkan browser asagao_js' ./internal/viewer
+
   debian-installer-arm64:
     # Exercise the same 64-bit userland used by Raspberry Pi OS.
     runs-on: ubuntu-24.04-arm

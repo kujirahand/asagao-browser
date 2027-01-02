@@ -29,7 +29,17 @@ func clipboardOriginAllowed(u *url.URL) bool {
 }
 
 func (s *jswaniSession) setClipboard(f func(ClipboardRequest) bool) {
-	s.submit(func() { s.clipboard = f })
+	// Not a job: the host must be able to register the handler without
+	// waiting for a running script (Issue #1003).
+	s.cbMu.Lock()
+	s.clipboard = f
+	s.cbMu.Unlock()
+}
+
+func (s *jswaniSession) clipboardHandler() func(ClipboardRequest) bool {
+	s.cbMu.Lock()
+	defer s.cbMu.Unlock()
+	return s.clipboard
 }
 
 func (s *jswaniSession) newClipboardObject() *jswani.Object {
@@ -37,7 +47,8 @@ func (s *jswaniSession) newClipboardObject() *jswani.Object {
 	cb := vm.NewObject()
 	request := func(read bool, call jswani.FunctionCall) jswani.Value {
 		p, resolve, reject := vm.NewPromise()
-		if s.clipboard == nil || !s.clipboardActive {
+		handler := s.clipboardHandler()
+		if handler == nil || !s.clipboardActive {
 			_ = reject(s.namedError("NotAllowedError", "Clipboard requires a direct action in the browser window"))
 			return vm.ToValue(p)
 		}
@@ -73,7 +84,7 @@ func (s *jswaniSession) newClipboardObject() *jswani.Object {
 				})
 			})
 		}
-		if !s.clipboard(req) {
+		if !handler(req) {
 			_ = reject(s.namedError("NotAllowedError", "Clipboard is busy"))
 		}
 		return vm.ToValue(p)
