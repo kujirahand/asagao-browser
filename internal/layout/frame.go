@@ -158,6 +158,7 @@ func LayoutFrameTree(doc *dom.Document, dir string, fonts *text.FontSet, opt Opt
 	// must be evaluated against the same scaled size.
 	frameStyles := css.ComputeStylesOpts(doc, sheets, opt.Warn, css.ComputeOptions{
 		Scripting: doc.ScriptingEnabled,
+		Zoom:      opt.Zoom,
 		Media: css.Media{
 			Type: mediaType, Width: w / 0.75 / scale, Height: h / 0.75 / scale,
 		}})
@@ -170,6 +171,7 @@ func LayoutFrameTree(doc *dom.Document, dir string, fonts *text.FontSet, opt Opt
 		BaseDir:    dir,
 		RootDir:    opt.RootDir,
 		Scale:      scale,
+		Zoom:       opt.Zoom,
 
 		AllowExternalFiles: opt.AllowExternalFiles,
 		ColorEmoji:         opt.ColorEmoji,

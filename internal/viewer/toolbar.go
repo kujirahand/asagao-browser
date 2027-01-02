@@ -75,6 +75,7 @@ const (
 	intentViewSource // menu (Debug > View Page Source): show the page's HTML source
 	intentNewTab     // menu: open a new tab (Issue #399)
 	intentCloseTab   // menu: close the front tab
+	intentTextSize   // menu: open the text size panel (Issue #997)
 )
 
 // menuItem is one row of the popup menu. An item with separator set renders
@@ -133,6 +134,7 @@ func newToolbar() *toolbarState {
 				},
 			},
 			{separator: true},
+			{click: new(gesture.Click), label: uiText.TextSizeMenu, act: intentTextSize},
 			{click: new(gesture.Click), label: uiText.Settings, act: intentSettings},
 			{separator: true},
 			{

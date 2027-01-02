@@ -199,11 +199,12 @@ func TestToolbarSubmenus(t *testing.T) {
 	//   sep:       y in [81, 90)
 	//   History:   y in [90, 126)  center=108
 	//   sep:       y in [126, 135)
-	//   Settings:  y in [135, 171) center=153
-	//   sep:       y in [171, 180)
-	//   Save:      y in [180, 216) center=198
-	//   sep:       y in [216, 225)
-	//   Debug:     y in [225, 261) center=243
+	//   Text Size: y in [135, 171) center=153
+	//   Settings:  y in [171, 207) center=189
+	//   sep:       y in [207, 216)
+	//   Save:      y in [216, 252) center=234
+	//   sep:       y in [252, 261)
+	//   Debug:     y in [261, 297) center=279
 	// Main panel Min.X = 800 - 180 - 6 = 614; submenu sits at [435, 615].
 
 	// Initial layout registers the toolbar buttons.
@@ -216,13 +217,13 @@ func TestToolbarSubmenus(t *testing.T) {
 	if !tb.open {
 		t.Fatalf("menu should be open after clicking hamburger button")
 	}
-	if _, ok := click(700, 356); ok {
+	if _, ok := click(700, 392); ok {
 		t.Fatalf("clicking Debug parent should not emit an intent")
 	}
 	if !tb.open || tb.openSub == nil || tb.openSub.label != uiText.Debug {
 		t.Fatalf("expected Debug submenu to be open; open=%v openSub=%v", tb.open, tb.openSub)
 	}
-	it, ok := click(520, 356)
+	it, ok := click(520, 392)
 	if !ok || it.kind != intentViewSource {
 		t.Fatalf("Debug submenu click = (%+v, %v), want intentViewSource", it, ok)
 	}
@@ -243,27 +244,32 @@ func TestToolbarSubmenus(t *testing.T) {
 		t.Fatalf("History > Show History click = (%+v, %v), want intentHistory", it, ok)
 	}
 
-	// 3. Settings (above Save)
+	// 3. Text Size, and Settings (above Save)
 	click(774, 54)
 	it, ok = click(700, 266)
+	if !ok || it.kind != intentTextSize {
+		t.Fatalf("Text Size click = (%+v, %v), want intentTextSize", it, ok)
+	}
+	click(774, 54)
+	it, ok = click(700, 302)
 	if !ok || it.kind != intentSettings {
 		t.Fatalf("Settings click = (%+v, %v), want intentSettings", it, ok)
 	}
 
 	// 4. Save > Save as Text (below separator inside Save submenu)
-	// Save submenu top = 179 (+113):
-	//   PDF:  [180, 216)
-	//   PNG:  [216, 252)
-	//   sep:  [252, 261)
-	//   Text: [261, 297) center=279
+	// Save submenu top = 215 (+113):
+	//   PDF:  [216, 252)
+	//   PNG:  [252, 288)
+	//   sep:  [288, 297)
+	//   Text: [297, 333) center=315
 	click(774, 54)
-	if _, ok := click(700, 311); ok {
+	if _, ok := click(700, 347); ok {
 		t.Fatalf("clicking Save parent should not emit an intent")
 	}
 	if !tb.open || tb.openSub == nil || tb.openSub.label != uiText.Save {
 		t.Fatalf("expected Save submenu to be open; open=%v openSub=%v", tb.open, tb.openSub)
 	}
-	it, ok = click(520, 392)
+	it, ok = click(520, 428)
 	if !ok || it.kind != intentSaveText {
 		t.Fatalf("Save > Save as Text click = (%+v, %v), want intentSaveText", it, ok)
 	}

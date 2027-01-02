@@ -99,6 +99,7 @@ func TestToolbarUsesUIStrings(t *testing.T) {
 			},
 		},
 		{sep: true},
+		{label: uiText.TextSizeMenu},
 		{label: uiText.Settings},
 		{sep: true},
 		{

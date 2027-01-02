@@ -1265,6 +1265,7 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 	tabs.add(firstTab)
 	firstTab.apply(first)
 	console := newConsole()
+	textSize := newTextSizePanel()
 	defer func() {
 		// ダイアログ表示中にウィンドウが閉じられた場合に、応答待ちの
 		// JS スレッドを先に解放する (Session.Close が完了を待つため)。
@@ -1498,6 +1499,7 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 					if st.closeTopModalDialog() {
 						continue
 					}
+					textSize.open = false
 					st.closeSelect()
 					st.closeContextMenu()
 					st.clipboard.cancelRead()
@@ -1645,6 +1647,10 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 						st.selection.held = false
 						console.open, console.focus = true, true
 						w.Invalidate()
+					case intentTextSize:
+						st.closeSelect()
+						textSize.open = true
+						w.Invalidate()
 					case intentViewSource:
 						// Unlike the navigations above, this one is
 						// not queued while loading: it means "the
@@ -1657,6 +1663,7 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 					}
 				}
 			}
+			textSize.poll(gtx)
 			// 右クリックメニュー (Issue #784)
 			if act, ok := st.pollContextMenu(gtx); ok {
 				switch act.kind {
@@ -1722,7 +1729,10 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 			winW := fullSize.X - 2*padPx
 			viewH := fullSize.Y - barPx - padPx
 			// ウィンドウの大きさでページを組み直す (Issue #347)。
-			st.syncViewport(gtx, viewportFor(winW, viewH, gtx.Metric.PxPerDp), &st.scroll.Position)
+			// 文字サイズ・行間の変更も同じ経路で反映する (Issue #997)。
+			vp := viewportFor(winW, viewH, gtx.Metric.PxPerDp)
+			vp.Zoom = textSize.zoom()
+			st.syncViewport(gtx, vp, &st.scroll.Position)
 			// 遅延画像: 着いた分を反映し、表示範囲に近づいた分を取得する (Issue #358)。
 			st.pollLazyResults()
 			st.startDueLazy(st.scroll.Position, winW, viewH)
@@ -1735,6 +1745,7 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 				// には状態だけを表示する (Issue #399)。
 				layoutTabStatus(gtx, shaper, st, image.Rect(padPx, barPx+padPx, fullSize.X-padPx, fullSize.Y-padPx))
 				layoutFontNoticeAt(gtx, shaper, fullSize.X, noticeTop, noticeH)
+				textSize.layout(gtx, shaper, barPx)
 				if !kiosk {
 					st.toolbar.layoutMenu(gtx, shaper)
 				}
@@ -1804,6 +1815,8 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 				st.sb.layout(gtx, doc, st.scroll.Position, winW, viewH, barPx, fullSize, bg)
 			}
 			st.layoutDropdown(gtx, shaper, st.lastK)
+			// メニューより先に描く: 開いたままメニューを出しても隠さない。
+			textSize.layout(gtx, shaper, barPx)
 			if !kiosk {
 				st.toolbar.layoutMenu(gtx, shaper)
 			}

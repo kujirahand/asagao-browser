@@ -46,6 +46,11 @@ type Computed struct {
 	backdrops map[*dom.Node]*Color
 	// Page is the merged unnamed @page rule from the author stylesheets.
 	Page Page
+	// zoom is the text zoom Style applies; zoomed memoizes the adjusted
+	// copies by the style they were made from, so that Style keeps
+	// returning one pointer per style.
+	zoom   TextZoom
+	zoomed map[*Style]*Style
 	// NamedPages contains top-level page rules keyed by CSS page name.
 	NamedPages map[string]Page
 	// FontFaces are the applicable @font-face rules of the author stylesheets.
@@ -78,8 +83,17 @@ func (c *Computed) Viewport() Viewport {
 }
 
 // Style returns the computed style of n. Nodes outside the computed tree get
-// the initial style.
+// the initial style. The text zoom of ComputeOptions is applied here.
 func (c *Computed) Style(n *dom.Node) *Style {
+	s := c.cascadedStyle(n)
+	if c == nil {
+		return s
+	}
+	return c.applyZoom(s)
+}
+
+// cascadedStyle is Style without the text zoom.
+func (c *Computed) cascadedStyle(n *dom.Node) *Style {
 	if c != nil {
 		if s, ok := c.styles[n]; ok {
 			return s
@@ -230,6 +244,8 @@ type ComputeOptions struct {
 	// Scripting is true when the document runs with scripting enabled; the
 	// content of <noscript> is then not rendered.
 	Scripting bool
+	// Zoom is the reader's text size and line spacing.
+	Zoom TextZoom
 }
 
 // ComputeStylesOpts is ComputeStylesW with resolved Sheets (each may
@@ -247,6 +263,7 @@ func ComputeStylesOpts(doc *dom.Document, sheets []Sheet, w *warn.Collector, opt
 		styles:   map[*dom.Node]*Style{},
 		origins:  map[*dom.Node]map[string]DeclOrigin{},
 		viewport: ViewportFromMedia(opts.Media),
+		zoom:     opts.Zoom,
 	}
 	var author []rule
 	st := newSheetState()

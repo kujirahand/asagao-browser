@@ -266,7 +266,7 @@ func (c *Computed) containmentEligible(n *dom.Node, st *Style) bool {
 		blockified := st.Float != "none" ||
 			st.Position == "absolute" || st.Position == "fixed"
 		if !blockified && c != nil && n.Parent != nil {
-			if parent := c.Style(n.Parent); parent != nil {
+			if parent := c.cascadedStyle(n.Parent); parent != nil {
 				switch parent.Display {
 				case "flex", "inline-flex", "grid", "inline-grid":
 					blockified = true
@@ -289,7 +289,7 @@ func (c *Computed) containmentEligible(n *dom.Node, st *Style) bool {
 			if child == nil || child.IsText() {
 				continue
 			}
-			cs := c.Style(child)
+			cs := c.cascadedStyle(child)
 			if cs == nil || cs.Float != "none" ||
 				cs.Position == "absolute" || cs.Position == "fixed" {
 				continue

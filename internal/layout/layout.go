@@ -595,6 +595,9 @@ func (l *layouter) metrics(st *css.Style) (asc, desc float64) {
 	} else if st.LineHeight > 0 {
 		lh = st.LineHeight * fs
 	}
+	if st.LineScale > 0 {
+		lh *= st.LineScale
+	}
 	half := (lh - (a + d)) / 2
 	return a + half, d + half
 }

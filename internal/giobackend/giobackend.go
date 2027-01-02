@@ -160,6 +160,10 @@ type Parsed struct {
 // means the A4 page width the conversions (PDF / PNG / SVG) use.
 type Viewport struct {
 	Width, Height float64
+	// Zoom is the reader's text size and line spacing (Issue #997). It
+	// travels with the size because it has to reach the same places: the
+	// displayed layout, hit testing and the geometry scripts read.
+	Zoom css.TextZoom
 }
 
 // MinViewportWidth is the narrowest viewport the browser lays out
@@ -229,8 +233,9 @@ func defaultViewport() Viewport {
 func (p *Parsed) Viewport() Viewport { return p.view.get() }
 
 // SetViewport changes the viewport p is laid out for and tells its
-// scripts (innerWidth, a "resize" event). It reports whether the size
-// changed, in which case the caller should lay p out again.
+// scripts (innerWidth, a "resize" event; only the observers when just the
+// text zoom changed). It reports whether the
+// viewport changed, in which case the caller should lay p out again.
 func (p *Parsed) SetViewport(v Viewport) bool {
 	v = effectiveViewport(p.Doc, v.normalized()) // meta viewport width (Issue #791)
 	if p.view == nil {
@@ -2304,7 +2309,7 @@ func layoutPageBanded(doc *dom.Document, baseDir string, fonts *text.FontSet, co
 	if boxes == nil {
 		wc = &warn.Collector{}
 	}
-	styles := css.ComputeStylesOpts(doc, sheets, wc, css.ComputeOptions{Scripting: doc.ScriptingEnabled, Media: css.Media{
+	styles := css.ComputeStylesOpts(doc, sheets, wc, css.ComputeOptions{Scripting: doc.ScriptingEnabled, Zoom: vp.Zoom, Media: css.Media{
 		Type: "screen", Width: pw / 0.75, Height: ph / 0.75,
 	}})
 	if prof != nil {
@@ -2313,6 +2318,7 @@ func layoutPageBanded(doc *dom.Document, baseDir string, fonts *text.FontSet, co
 	lay := layout.Options{
 		DynamicMask:   doc.DynamicMask,
 		FramePage:     framePage,
+		Zoom:          vp.Zoom,
 		Boxes:         boxes,
 		Warn:          wc,
 		PageWidth:     pw, // A4, or the browser viewport
