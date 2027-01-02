@@ -168,6 +168,7 @@ type loadedPage struct {
 	doc        *giobackend.Document
 	parsed     *giobackend.Parsed
 	jobsAtLoad int64
+	prepared   *preparedPage
 	clicks     []*linkClick
 	base       *url.URL // page URL for web pages, nil for local files
 	docBase    *url.URL // <base href> document base URL, nil when the page has none
@@ -419,10 +420,18 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 	}
 	parsed.Session.Sync(func() { parsed.Doc.DynamicMask = dynamicMask })
 	// Lay out on the session's loop goroutine, so a timer callback
-	// cannot mutate the DOM in the middle of the layout.
+	// cannot mutate the DOM in the middle of the layout. Everything else
+	// that showing the page needs from the DOM is read here too: the UI
+	// goroutine must not read it (Issue #1003).
 	var doc *giobackend.Document
 	parsed.Session.Sync(func() {
 		doc, err = renderer.LayoutRecordingBoxes(parsed)
+		if err != nil {
+			return
+		}
+		lp.parsed, lp.doc = parsed, doc
+		lp.prepare()
+		lp.applyLocalBase(parsed.Doc)
 		if opt.onPartial != nil && lp.base != nil {
 			lp.anchors = newAnchorIndex(parsed.Doc)
 		}
@@ -435,11 +444,6 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 		lp.err = err
 		return lp
 	}
-	lp.parsed = parsed
-	lp.jobsAtLoad = parsed.Session.DirtyJobs()
-	lp.doc = doc
-	lp.clicks = buildLinkClicks(doc, nil)
-	lp.applyLocalBase(parsed.Doc)
 	return lp
 }
 
@@ -737,6 +741,7 @@ func (g *navLoopGuard) allow(now time.Time) bool {
 // browserState is the mutable display state: the current page plus
 // navigation history.
 type browserState struct {
+	pageWidgets     // クリック対象・部品・要素の位置。レイアウトごとに作り直す
 	clipboard       pageClipboard
 	page            loadedPage
 	byPage          map[int][]*linkClick
@@ -745,11 +750,7 @@ type browserState struct {
 	pinMaps         []map[*dom.Node]*hlayout.Pin
 	hist            *nav.History
 	loading         bool
-	widgets         []*controlWidget
 	checks          *form.State
-	checkables      []*checkClick
-	submits         []*submitClick
-	buttons         []*btnClick
 	buttonFlashNode *dom.Node
 	// pendingSubmitTarget is the effective target of the submission
 	// trySubmit last built (Issue #176); the frame loop reads it
@@ -760,14 +761,10 @@ type browserState struct {
 	// pollImplicitSubmit.
 	pendingImplicitSubmit *dom.Node
 	buttonFlashAt         time.Time
-	summaries             []*summaryClick
 	// frameActivated holds the elements a click already acted on in
 	// the current frame (links, labels, controls), reset before the
 	// click polls of every frame.
 	frameActivated map[*dom.Node]bool
-	ranges         []*rangeWidget
-	rangeDrags     map[*dom.Node]*rangeDrag // ドラッグ状態。再レイアウトをまたいで残す
-	labels         []*labelClick
 	// Generic element pointer input (Issue #286): one pass-through
 	// pointer area per page, the element boxes to hit-test against,
 	// the press in progress, and the element keyboard input goes to.
@@ -776,14 +773,12 @@ type browserState struct {
 	selectionReleases []selectionRelease
 	selectionClick    selectionClick
 	elemAreas         []*elemArea
-	elemBoxes         []giobackend.ElementBox
 	press             *pressState
 	focusNode         *dom.Node
 	jobsLaidOut       int64
 	viewport          viewportTracker // ウィンドウ幅の変化のデバウンス (Issue #347)
-	selects           []*selectWidget
-	open              *selectWidget // ドロップダウンが開いている select。無ければ nil
-	rows              []*optionRow  // 開いているドロップダウンの行
+	open              *selectWidget   // ドロップダウンが開いている select。無ければ nil
+	rows              []*optionRow    // 開いているドロップダウンの行
 	dismiss           *gesture.Click
 	toolbar           *toolbarState
 	scriptNavMu       sync.Mutex
@@ -994,7 +989,14 @@ func pageTitle(lp loadedPage) string {
 	return lp.loc
 }
 
+// apply shows lp in the tab. The page's scripts are already running, so
+// it uses what the load prepared and does not read the DOM. Nor may it
+// wait for the session with Sync: a script may be blocked in a dialog
+// that only this goroutine can answer.
 func (st *browserState) apply(lp loadedPage) {
+	if lp.prepared == nil {
+		lp.prepare()
+	}
 	st.clipboard.resetPage()
 	// Leaving a page discards its session: pending timers never fire.
 	// A dialog still open on the old page is dismissed first, so the
@@ -1010,7 +1012,7 @@ func (st *browserState) apply(lp loadedPage) {
 	fromPreview := st.page.preview
 	st.page = lp
 	if lp.parsed != nil {
-		st.lazy = newLazyTracker(lp.parsed.Doc, lp.deferred, lp.fetchDeferred)
+		st.lazy = lp.prepared.lazy
 		st.lazy.notify = func() {
 			if winRef != nil {
 				winRef.Invalidate()
@@ -1065,8 +1067,9 @@ func (st *browserState) apply(lp loadedPage) {
 		})
 	}
 	st.jobsLaidOut = lp.jobsAtLoad
-	st.rebuild()
-	st.checks = form.NewState(lp.doc.DOM)
+	st.install(lp.prepared.widgets)
+	st.checks = lp.prepared.checks
+	st.page.prepared = nil // only the first display uses it
 	// 履歴は、読み込みが成功したここで初めて確定する。
 	// 失敗したら表示中のページとインデックスはそのまま残る。
 	shownURL := st.displayURL
@@ -1142,56 +1145,23 @@ func (st *browserState) reloadTarget() (loc, frag string, idx int, ok bool) {
 
 // rebuild recreates the per-document click targets and widgets from the
 // current document. Form state (st.checks) is keyed by DOM node and is
-// not touched, so it survives a re-layout.
+// not touched, so it survives a re-layout. It reads the DOM, so a page
+// with a running session is rebuilt inside Session.Sync.
 func (st *browserState) rebuild() {
+	st.install(buildPageWidgets(&st.page, st.pageWidgets))
+}
+
+// install makes w the widgets of the current document. It does not read
+// the DOM.
+func (st *browserState) install(w pageWidgets) {
 	st.selectionClick = selectionClick{}
 	st.selection = textSelection{}
 	st.byPage = map[int][]*linkClick{}
 	for _, c := range st.page.clicks {
 		st.byPage[c.page] = append(st.byPage[c.page], c)
 	}
-	st.widgets = buildControlWidgets(st.page.doc)
-	if st.page.preview {
-		// 完成したページに差し替わると入力が失われるので、受け付けない。
-		for _, w := range st.widgets {
-			w.ed.ReadOnly = true
-		}
-	}
-	// The click targets keep their gesture.Click across a rebuild
-	// (keyed by DOM node): a press/release pair straddling this
-	// rebuild must still complete as a click (Issue #727).
-	checkReuse := map[*dom.Node]*gesture.Click{}
-	for _, c := range st.checkables {
-		checkReuse[c.ctrl.Node] = c.click
-	}
-	submitReuse := map[*dom.Node]*gesture.Click{}
-	for _, c := range st.submits {
-		submitReuse[c.ctrl.Node] = c.click
-	}
-	buttonReuse := map[*dom.Node]*gesture.Click{}
-	for _, c := range st.buttons {
-		buttonReuse[c.ctrl.Node] = c.click
-	}
-	summaryReuse := map[*dom.Node]*gesture.Click{}
-	for _, c := range st.summaries {
-		summaryReuse[c.ctrl.Node] = c.click
-	}
-	st.checkables = buildCheckClicks(st.page.doc, checkReuse)
-	st.submits = buildSubmitClicks(st.page.doc, submitReuse)
-	st.buttons = buildButtonClicks(st.page.doc, buttonReuse)
-	st.summaries = buildSummaryClicks(st.page.doc, summaryReuse)
-	if st.rangeDrags == nil {
-		st.rangeDrags = map[*dom.Node]*rangeDrag{}
-	}
-	st.ranges = buildRangeWidgets(st.page.doc, st.rangeDrags)
-	labelReuse := map[*dom.Node]*gesture.Click{}
-	for _, c := range st.labels {
-		labelReuse[c.label] = c.click
-	}
-	st.labels = buildLabelClicks(st.page.doc, labelReuse)
-	st.selects = buildSelectWidgets(st.page.doc)
+	st.pageWidgets = w
 	st.elemAreas = st.buildElemAreas(st.page.doc)
-	st.elemBoxes = st.page.doc.ElementBoxes()
 	if st.lazy != nil {
 		// The new boxes may place lazy images differently even at
 		// the same scroll range; do not let due() reuse its memo.

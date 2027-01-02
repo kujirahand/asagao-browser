@@ -28,9 +28,9 @@ func TestHitBoxPinnedFixed(t *testing.T) {
 	gdoc := &giobackend.Document{Pages: []*giobackend.Page{{Pins: []*hlayout.Pin{pin}}}}
 	st := &browserState{
 		pinViews: []pinView{{scrollY: 500, viewH: 300}},
-		elemBoxes: []giobackend.ElementBox{
+		pageWidgets: pageWidgets{elemBoxes: []giobackend.ElementBox{
 			{Node: inner, Page: 0, X: 0, Y: 0, W: 50, H: 20},
-		},
+		}},
 	}
 	st.page.doc = gdoc
 	box := st.hitBoxPinned(0, 10, 510)
@@ -63,10 +63,10 @@ func TestHitBoxPinnedZOrder(t *testing.T) {
 	gdoc := &giobackend.Document{Pages: []*giobackend.Page{{Pins: []*hlayout.Pin{pinA, pinB}}}}
 	st := &browserState{
 		pinViews: []pinView{{scrollY: 0, viewH: 300}},
-		elemBoxes: []giobackend.ElementBox{
+		pageWidgets: pageWidgets{elemBoxes: []giobackend.ElementBox{
 			{Node: bs, Page: 0, X: 0, Y: 0, W: 50, H: 20}, // scanned last, z auto
 			{Node: as, Page: 0, X: 0, Y: 0, W: 50, H: 20}, // z-index 10 wins
-		},
+		}},
 	}
 	st.page.doc = gdoc
 	box := st.hitBoxPinned(0, 10, 10)

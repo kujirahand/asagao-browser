@@ -10,6 +10,10 @@ default:
 test:
     go test ./...
 
+# ビューアのテストを競合検出付きで実行（GUI の開発用ライブラリと cgo が必要、Issue #1003）
+test-race:
+    go test -race -tags 'novulkan browser asagao_js' ./internal/viewer
+
 # html5lib-tests の網羅テスト（通常の test / check には含まれない。ベースライン更新は UPDATE_BASELINE=1）
 test-html5lib:
     go test -tags html5lib ./internal/html5libtest/
