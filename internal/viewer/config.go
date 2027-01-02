@@ -88,6 +88,42 @@ func readFallbackFontDownload(path string) (string, error) {
 	}
 }
 
+// Limits of [history] max_entries.
+const (
+	defaultHistoryEntries = 1000
+	maxHistoryEntries     = 10000
+)
+
+// readHistoryLimit reads [history] max_entries from config.toml: how many
+// pages the browsing history keeps (Issue #999). A missing file or key
+// means the default, 0 means no history. The default is also returned with
+// an error.
+func readHistoryLimit(path string) (int, error) {
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return defaultHistoryEntries, nil
+	}
+	if err != nil {
+		return defaultHistoryEntries, err
+	}
+	var config struct {
+		History struct {
+			MaxEntries *int `toml:"max_entries"`
+		} `toml:"history"`
+	}
+	if _, err := toml.Decode(string(data), &config); err != nil {
+		return defaultHistoryEntries, err
+	}
+	n := config.History.MaxEntries
+	if n == nil {
+		return defaultHistoryEntries, nil
+	}
+	if *n < 0 || *n > maxHistoryEntries {
+		return defaultHistoryEntries, fmt.Errorf("[history] max_entries must be from 0 to %d, got %d", maxHistoryEntries, *n)
+	}
+	return *n, nil
+}
+
 // defaultFontConfigPath returns the per-OS personal data folder for the
 // browser: %APPDATA%\asagao-browser\config.toml on Windows (os.UserConfigDir),
 // and ~/.config/asagao-browser/config.toml on macOS and Linux.

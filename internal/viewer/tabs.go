@@ -351,8 +351,10 @@ func (st *browserState) startNavigation(loc string, req *netload.Request, mode n
 	fmt.Printf("NAVIGATE %q\n", loc)
 	opt := loadOptions{req: req, mode: mode, frag: frag, goIndex: goIndex, historyIndex: -1, storage: st.storage}
 	if isHistoryLoc(loc) {
-		opt.historyEntries = st.hist.Entries()
-		opt.historyIndex = st.hist.Index()
+		opt.historyEntries = visitEntries()
+		if cur, ok := st.hist.Current(); ok {
+			opt.historyIndex = visitIndex(opt.historyEntries, cur)
+		}
 	}
 	ch := st.navCh
 	go func() {

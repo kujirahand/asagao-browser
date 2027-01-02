@@ -589,8 +589,9 @@ func Run(args []string, kiosk bool) error {
 	if len(args) > 0 {
 		loc = args[0]
 	}
+	visits = openVisits(configPath)
 	storage := giobackend.DefaultStorage().SessionScope()
-	first := loadWithOptions(loc, loadOptions{mode: netload.CacheDefault, goIndex: -1, historyIndex: -1, storage: storage})
+	first := loadWithOptions(loc, loadOptions{mode: netload.CacheDefault, goIndex: -1, historyEntries: visitEntries(), historyIndex: -1, storage: storage})
 	if first.err != nil {
 		fmt.Fprintln(os.Stderr, "load:", first.err)
 		os.Exit(1)
@@ -1033,6 +1034,10 @@ func (st *browserState) apply(lp loadedPage) {
 	// 失敗したら表示中のページとインデックスはそのまま残る。
 	st.displayURL = displayLoc(lp.loc, lp.frag)
 	title := pageTitle(lp)
+	if lp.goIndex < 0 {
+		// 戻る・進む・再読み込みは新しい訪問として数えない。
+		visits.Add(lp.loc, lp.frag, title, time.Now())
+	}
 	if lp.replace {
 		st.hist.CommitReplace(nav.Entry{URL: lp.loc, Title: title, Frag: lp.frag, Doc: seq})
 	} else if lp.goIndex >= 0 {
@@ -1064,6 +1069,7 @@ func (st *browserState) applySameDoc(req sameDocReq) {
 	case req.ev.Replace:
 		st.hist.CommitReplace(nav.Entry{URL: loc, Title: pageTitle(st.page), Frag: frag, Doc: st.curDoc})
 	default:
+		visits.Add(loc, frag, pageTitle(st.page), time.Now())
 		st.hist.Commit(nav.Entry{URL: loc, Title: pageTitle(st.page), Frag: frag, Doc: st.curDoc}, -1)
 	}
 	st.displayURL = displayLoc(loc, frag)
@@ -1277,6 +1283,10 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 		netload.FlushPending(loader.Client)
 		// localStorage の未保存分も書き出す。
 		giobackend.FlushStorage()
+		// 閲覧履歴の未保存分も書き出す (Issue #999)。
+		if err := visits.Flush(); err != nil {
+			reportVisitsError(err)
+		}
 	}()
 	var ops op.Ops
 	shaper := text.NewShaper()

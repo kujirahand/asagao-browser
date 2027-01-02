@@ -61,11 +61,28 @@ query.
 
 ### `asagao:history`
 
-The session's browsing history, listed in reverse chronological
-order (most recent first), with the current entry marked. The
-history page itself is left out of the list. Entries for
-http/https pages and local files are links; other entries are
-shown as plain titles.
+The visited pages in reverse chronological order (most recent
+first), with the current entry marked. The list is shared by all
+tabs and includes pages from earlier runs of the browser (Issue
+#999). It covers http/https pages and local files, not the pages
+the viewer generates itself (`asagao:`, `about:blank`,
+`view-source:`). Each page appears once, at its latest visit; going
+back or forward and reloading do not count as visits.
+
+The history is saved in `history.json`, in the same folder as
+`config.toml`. By default the latest 1000 pages are kept;
+`config.toml` can change that (0 to 10000; `0` records no history):
+
+```toml
+[history]
+max_entries = 1000
+```
+
+The `ASAGAO_HISTORY_FILE` environment variable changes the path; an
+empty string saves nothing to a file. User names and passwords in
+URLs are not saved. To clear the history, close the browser and
+delete `history.json`. The back/forward history belongs to each tab
+and is not saved.
 
 ## Common behaviour
 
