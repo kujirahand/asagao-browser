@@ -125,16 +125,18 @@ console.log("default ran:", window.__rs3 || 0);
 
 // Issue #907: a dynamically inserted script with a data: URL runs
 // and fires load (the frameless tests await a sentinel data:
-// script's load event).
+// script's load event). Like any external script it runs in a task of
+// its own, after the inserting script.
 func TestDynamicDataURLScript(t *testing.T) {
-	got := runJS(t, `
+	got := runDisclosure(t, readDoc, `
 window.__ds = 0;
 var sc = document.createElement("script");
 sc.src = "data:text/javascript,window.__ds = 1";
 sc.onload = function() { console.log("loaded:", window.__ds); };
 document.body.appendChild(sc);
+console.log("inserted:", window.__ds);
 `)
-	want := "log: loaded: 1"
+	want := "log: inserted: 0|log: loaded: 1"
 	if got != want {
 		t.Errorf("log = %q, want %q", got, want)
 	}

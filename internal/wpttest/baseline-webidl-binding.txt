@@ -1,12 +1,10 @@
 wpt:allow-resizable.html#0 fail
 wpt:allow-resizable.html#1 fail
-wpt:constructors.html#1 fail
 wpt:constructors.html#10 fail
 wpt:constructors.html#11 fail
 wpt:constructors.html#12 fail
 wpt:constructors.html#13 fail
 wpt:constructors.html#2 fail
-wpt:constructors.html#5 fail
 wpt:constructors.html#6 fail
 wpt:constructors.html#7 fail
 wpt:constructors.html#8 fail

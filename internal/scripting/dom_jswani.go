@@ -2602,6 +2602,22 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				vm.ToValue(func(v string) { b.setAttrMutating(n, "type", v) }), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 			o.DefineAccessorProperty("text", vm.ToValue(func() string { return textContent(n) }),
 				vm.ToValue(func(v string) { b.setTextContentMutating(n, v) }), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			if n.NS == nsXHTML {
+				// async is true while the force async flag is set, and
+				// otherwise reflects the attribute. Setting it clears
+				// the flag (Issue #907).
+				o.DefineAccessorProperty("async", vm.ToValue(func() bool {
+					_, has := n.Attr["async"]
+					return has || !n.ScriptNotForceAsync
+				}), vm.ToValue(func(v jswani.Value) {
+					n.ScriptNotForceAsync = true
+					if v.ToBoolean() {
+						b.setAttrMutating(n, "async", "")
+					} else {
+						b.deleteAttrMutating(n, "async")
+					}
+				}), jswani.FLAG_FALSE, jswani.FLAG_TRUE)
+			}
 		}
 		if n.Tag == "a" || n.Tag == "area" || n.Tag == "link" || n.Tag == "base" {
 			// The href property reflects the attribute, resolved to an

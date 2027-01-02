@@ -41,12 +41,12 @@ func (s *jswaniSession) installDOMParser() {
 		case "text/html":
 			// parseFromString takes no sanitizer options (Issue #953):
 			// it never sanitizes.
-			return s.parseHTMLDocument(str, s.parsedDocURL(), nil)
+			return s.parseHTMLDocument(str, s.parserDocURL(call.This), nil)
 		case "text/xml", "application/xml", "application/xhtml+xml", "image/svg+xml":
 			// parseFromString creates a Document, never an
 			// XMLDocument, whatever the type (Issue #907, WPT
 			// DOMParser-parseFromString-xml).
-			return s.parseXMLDocument(str, typ, s.parsedDocURL(), true)
+			return s.parseXMLDocument(str, typ, s.parserDocURL(call.This), true)
 		}
 		panic(vm.NewTypeError("Failed to execute 'parseFromString' on 'DOMParser': The provided value '" + typ + "' is not a valid enum value of type SupportedType."))
 	})
@@ -111,6 +111,39 @@ func (s *jswaniSession) installDOMParser() {
 // (Issue #907).
 func (s *jswaniSession) parsedDocURL() string {
 	return newLocationParts(s.currentURL()).Href
+}
+
+// parserDocURL is the URL of a document the DOMParser this parses: the
+// current URL of the parser's own document. A parser of another window,
+// borrowed across the frame bridge
+// (DOMParser.prototype.parseFromString.call(frameParser, ...)), keeps
+// the URL of the window it was constructed in, not of the window the
+// method came from (Issue #907).
+func (s *jswaniSession) parserDocURL(this jswani.Value) string {
+	if o, ok := this.AsObject(); ok && o != nil {
+		if home := s.remoteHome[o]; home != nil && home != s {
+			return s.docURLOf(home)
+		}
+	}
+	return s.parsedDocURL()
+}
+
+// docURLOf reads the current document URL of another session from this
+// session's loop. As in frameBridge.into, a session whose loop is
+// stopped in a synchronous wait is read directly; any other runs the
+// read on its own loop while this one is marked as waiting. A session
+// that has shut down no longer changes, so it is read directly too.
+func (s *jswaniSession) docURLOf(other *jswaniSession) string {
+	if other.syncWait.Load() > 0 {
+		return other.parsedDocURL()
+	}
+	var href string
+	s.syncWait.Add(1)
+	defer s.syncWait.Add(-1)
+	if !other.submit(func() { href = other.parsedDocURL() }) {
+		return other.parsedDocURL()
+	}
+	return href
 }
 
 // parsedDocument wraps a parsed tree as a document object with no
@@ -242,7 +275,7 @@ func restoreParsedScripts(doc *dom.Document) {
 		if parent.NS == nsSVG && parent.Tag != "foreignObject" && parent.Tag != "desc" && parent.Tag != "title" {
 			ns = nsSVG
 		}
-		n := &dom.Node{Tag: "script", Attr: map[string]string{}, Parent: parent, NS: ns}
+		n := &dom.Node{Tag: "script", Attr: map[string]string{}, Parent: parent, NS: ns, ScriptNotForceAsync: true}
 		keys := make([]string, 0, len(ref.Attr))
 		for k := range ref.Attr {
 			keys = append(keys, k)

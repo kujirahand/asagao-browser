@@ -995,6 +995,7 @@ func (b *frameBridge) docStandinValue() jswani.Value {
 	standin := parent.b.newDocument(root, sub.doc)
 	parent.translatedDocs[standin] = sub
 	_ = standin.Set("defaultView", b.fr.win.Val())
+	parent.defineFrameDocURL(standin, b.fr)
 	b.docStandin = standin
 	b.toParent[sub.b.doc] = standin.Val()
 	return standin.Val()
