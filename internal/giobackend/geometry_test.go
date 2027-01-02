@@ -170,3 +170,42 @@ document.title = [
 		t.Fatalf("rects = %q, %v", got, err)
 	}
 }
+
+// Equal boxes measure exactly equal wherever they sit on the page, for
+// any line height (WPT css-grid/subgrid
+// sibling-nested-subgrids-overflow-hidden-contribution).
+func TestScriptGeometryEqualBoxes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "geometry-equal.html")
+	if err := os.WriteFile(path, []byte(`<!doctype html>
+<div id="root"></div>
+<script>
+const root = document.getElementById("root");
+let html = "";
+for (let i = 0; i < 20; i++) {
+  html += '<h2>Top</h2><div class="b" style="padding:16.1px;width:200.3px">one<br>two<br>three</div>';
+}
+root.innerHTML = html;
+let uneven = [];
+for (const lh of [1.1, 1.11, 1.14, 1.23, 1.37, 1.49]) {
+  root.style.lineHeight = String(lh);
+  const sizes = new Set();
+  for (const b of document.querySelectorAll(".b")) {
+    const r = b.getBoundingClientRect();
+    sizes.add(r.width + "x" + r.height);
+  }
+  if (sizes.size !== 1) uneven.push(lh + ": " + [...sizes].join(" "));
+}
+document.title = uneven.join("; ") || "equal";
+</script>`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := ParseFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Session.Close()
+	got, _, err := p.Session.Eval("document.title", "geometry test")
+	if err != nil || got != "equal" {
+		t.Fatalf("measurements = %q, %v", got, err)
+	}
+}

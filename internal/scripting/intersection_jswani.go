@@ -468,7 +468,27 @@ func intersectIntersectionRects(a, b intersectionRect) intersectionRect {
 	if right < left || bottom < top {
 		return intersectionRect{x: left, y: top}
 	}
-	return intersectionRect{x: left, y: top, width: right - left, height: bottom - top}
+	return intersectionRect{x: left, y: top,
+		width:  overlapLength(a.x, a.width, b.x, b.width),
+		height: overlapLength(a.y, a.height, b.y, b.height)}
+}
+
+// overlapLength returns the overlap of two ranges on one axis, which the
+// caller knows to meet. A range inside the other keeps its own length:
+// taking it back from the edges, (x+w)-x, is off by a rounding error for
+// fractional boxes, and the ratio of a fully visible target would miss 1
+// and with it a threshold of 1. For the same reason edges closer than
+// slack (far below a layout unit) count as the same edge.
+func overlapLength(aPos, aLen, bPos, bLen float64) float64 {
+	const slack = 1e-6
+	aEnd, bEnd := aPos+aLen, bPos+bLen
+	switch {
+	case aPos >= bPos-slack && aEnd <= bEnd+slack:
+		return aLen
+	case bPos >= aPos-slack && bEnd <= aEnd+slack:
+		return bLen
+	}
+	return math.Min(aEnd, bEnd) - math.Max(aPos, bPos)
 }
 
 func intersectionResult(target, root intersectionRect) (bool, float64) {

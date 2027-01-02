@@ -3,6 +3,7 @@
 package scripting
 
 import (
+	"math"
 	"testing"
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
@@ -345,5 +346,38 @@ var result = out.join("|");
 	want := "function|true|true|true|true|true|true|true|true|false|0||false|0|true|true|0.5|0|TypeError|true|kid|true|1|IntersectionObserverEntry"
 	if got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// A target inside the root has a ratio of exactly 1 whatever its
+// fractional position and size, so that a threshold of 1 is reached (WPT
+// intersection-ratio-with-fractional-bounds-2).
+func TestIntersectionRatioFractionalBounds(t *testing.T) {
+	for i := range 2000 {
+		x, y := float64(i)*0.1+8, float64(i)*0.7+1.0/3
+		target := intersectionRect{x: x, y: y, width: 32.2 + float64(i)/7, height: 50.3 + float64(i)/11}
+		// Root edges that meet the target's, give or take one rounding.
+		for _, root := range []intersectionRect{
+			{width: 1e5, height: 1e5},
+			target,
+			{x: x, y: y, width: math.Nextafter(target.width, 0), height: math.Nextafter(target.height, 0)},
+		} {
+			if ok, ratio := intersectionResult(target, root); !ok || ratio != 1 {
+				t.Fatalf("target %+v in %+v: %v, ratio %v, want 1", target, root, ok, ratio)
+			}
+		}
+	}
+	target := intersectionRect{x: 10, y: 10, width: 100, height: 100}
+	for _, tc := range []struct {
+		root intersectionRect
+		want float64
+	}{
+		{intersectionRect{x: 0, y: 0, width: 60, height: 200}, 0.5},
+		{intersectionRect{x: 20, y: 20, width: 50, height: 50}, 0.25},
+		{intersectionRect{x: 110, y: 0, width: 50, height: 200}, 0},
+	} {
+		if ok, ratio := intersectionResult(target, tc.root); !ok || ratio != tc.want {
+			t.Errorf("root %+v: %v, ratio %v, want %v", tc.root, ok, ratio, tc.want)
+		}
 	}
 }
