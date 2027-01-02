@@ -332,6 +332,12 @@ func (s *jswaniSession) recordMutation(ev *mutationEvent) {
 	// The same funnels that feed MutationObserver are where a
 	// script-driven iframe navigation starts (Issue #866).
 	s.noteFrameNav(ev)
+	// Adding an async attribute clears a script's force async flag, so
+	// removing it again leaves async false (Issue #907). A removal
+	// implies the attribute was there, so either event clears it.
+	if ev.Type == "attributes" && ev.AttrNS == "" && ev.AttrName == "async" && ev.Target.Tag == "script" {
+		ev.Target.ScriptNotForceAsync = true
+	}
 	queued := false
 	for _, ob := range append([]*mutationObserver(nil), s.mutObservers...) {
 		// Every matching registration counts: the event is recorded

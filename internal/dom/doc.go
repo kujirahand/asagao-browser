@@ -61,6 +61,17 @@ type Node struct {
 	// imported, adopted or cloned into the main document (Issue
 	// #907). It is false for every other node.
 	ScriptStarted bool
+	// ScriptNotForceAsync records that a <script> element's "force
+	// async" flag is unset: the document parser created it, or its
+	// async attribute or property has been set. The zero value is the
+	// flag's initial state, so a script a page creates, or one a
+	// fragment parse makes, reports async = true (Issue #907).
+	ScriptNotForceAsync bool
+	// ScriptParserBlocking marks a <script> element a streaming parse
+	// (streamHTML and relatives) inserted without an async or defer
+	// attribute: parsing waits for it, so scripting runs it at the
+	// insertion when its code is at hand (Issue #907).
+	ScriptParserBlocking bool
 	// ShadowRoot is the shadow root attached to this element by
 	// attachShadow, or nil. It is not part of Children: the cascade
 	// renders the shadow tree in place of the element's light children,

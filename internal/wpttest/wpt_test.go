@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"path"
@@ -4507,10 +4508,20 @@ func runFile(t *testing.T, areaDir, name, query string) fileReport {
 	if abs, err := filepath.Abs(filepath.Join(testdataRoot, rel)); err == nil {
 		pageURL = &url.URL{Scheme: "file", Path: filepath.ToSlash(abs), RawQuery: query}
 	}
+	served := servedFiles[areaDir][path.Base(filepath.ToSlash(rel))]
+	if served {
+		if u, err := url.Parse(servedOrigin + "/" + filepath.ToSlash(rel)); err == nil {
+			u.RawQuery = query
+			pageURL = u
+		}
+	}
 	s := scripting.NewSession(doc, pageURL, nil, func(level, text string) {
 		logs = append(logs, level+": "+text)
 	})
 	defer s.Close()
+	if served {
+		s.SetHTTPClient(&http.Client{Transport: wptTransport{}})
+	}
 	// attachLimits stamps a report with the session's job-limit
 	// firings (Issue #888); every return path goes through it.
 	attachLimits := func(rep fileReport) fileReport {

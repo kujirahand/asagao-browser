@@ -22,7 +22,7 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944
 | `dom/events/resources/*` (frame documents and shared scripts) | `dom/events/resources/` | 7 |
 | `dom/ranges/*.html` (top level only), `dom/ranges/Range-mutations.js` | `dom/ranges/` | 54 |
 | `domparsing/*.html` (top level only), `domparsing/insert_adjacent_html.js` | `domparsing/` | 96 |
-| `domparsing/resources/*` (frame documents and shared scripts for the DOMParser URL suites) | `domparsing/resources/` | 8 |
+| `domparsing/resources/*` (frame documents and shared scripts for the DOMParser URL suites, and `slow.sub.js` for the external-script suites) | `domparsing/resources/` | 9 |
 | `dom/collections/*.html` (top level only) | `dom/collections/` | 12 |
 | `dom/lists/*.html` (top level only) | `dom/lists/` | 5 |
 | `dom/abort/*.html` (top level only) | `dom/abort/` | 3 |
@@ -529,10 +529,8 @@ Not vendored, with reasons:
   not test content.
 - The rest of `domparsing/` that is not vendored: three
   `.window.js` sources and seven `.xhtml` documents (the two
-  policies above), plus `resources/slow.css` and
-  `resources/slow.sub.js`. The slow pair is referenced by eleven
-  vendored stream suites, but both are WPT-server mechanisms —
-  `slow.sub.js` is built on `{{GET[...]}}` substitution and
+  policies above), plus `resources/slow.css`. It is referenced by
+  vendored stream suites, but it is a WPT-server mechanism —
   `slow.css` only stays pending through a `?pipe=trickle(...)`
   server pipe — so vendoring the bytes would not reproduce their
   behaviour; the suites fail on the unimplemented streaming
@@ -908,6 +906,15 @@ the Sanitizer-configured positional methods (`positional-*`,
 `external-scripts-async` files that need wptserve (33), and 25
 `DOMParser` moretests that belong to Issue #876's frame area,
 not to Sanitizer.
+
+The last two groups have since been resolved (Issue #907). The
+files listed in `servedFiles` (`internal/wpttest/served.go`) run at
+`http://localhost:8000`, where an in-process transport answers
+their subresource requests from this tree, with the WPT server's
+`{{GET[...]}}` substitution and `trickle(dN)` delay; nothing touches
+the network. domparsing now measures 85.7% (total 3,264, pass
+2,798, known-fail 466), and what remains is the streaming methods
+and the positional methods, none of it in the classic APIs.
 
 Before this expansion, dom/nodes measured 27.9% (2,469 / 8,853) and
 dom/events 32.5% (190 / 598) on the same snapshot. The events total
