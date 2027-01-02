@@ -54,6 +54,7 @@
 | `internal/viewer/tabs.go` | タブ（Issue #399）。タブ一覧 `tabSet`（追加・削除・切り替え）、タブバーの描画と入力、タブのショートカット、各タブの遷移処理（`browserState` のメソッド）、`about:blank` の生成 |
 | `internal/viewer/console.go` | デバッグメニューから開く JavaScript コンソール。現在の文書のログとエラーを保持し、その文書のセッションで入力コードを実行する。ヘッダーのハンバーガーメニューから HTML／CSS のリント・ページ情報・レベルフィルタ（エラー／警告件数はヘッダーにも表示）・ログのコピー／保存（保存は `export.go`）・ログ消去を実行できる（リントの組み立ては `lint.go`）。リソースの読み込み失敗／スキップも `noteResourceIssues`（main.go）経由で記録される |
 | `internal/viewer/textsize.go` | ≡メニューの「文字サイズ…」で開く、文字サイズと行間のパネル（Issue #997）。倍率は `giobackend.Viewport.Zoom`（`css.TextZoom`）としてレイアウトへ渡し、`css.Computed.Style` がカスケード後のスタイルの写しに掛ける。全タブ共通で保存はしない |
+| `internal/viewer/preview.go` | 読み込み途中のページのプレビュー表示（Issue #989）。netload の `Request.OnPartial`（`internal/netload/partial.go`）から届くスナップショットをスクリプトなしでレイアウトし、完成ページが届いたら差し替える。プレビュー中はテキスト欄を読み取り専用にし、フォーム送信と保存を無視する。`preview_anchor.go` は差し替え時に読んでいる位置を保つ |
 | `internal/giobackend/` | レイアウト結果を Gio のベクター描画オペレーションへ変換するバックエンド。`editable.go` はプレーンテキスト編集部品を組み立て、`geometry_cache.go` は同一スクリプトジョブ内の座標計測を再利用する。`selection.go` は選択可能な描画テキストの位置と描画行をまとめ、ヒットテスト・選択矩形・コピー文字列を提供する |
 | `internal/netload/` | http/https のページとサブリソース（CSS・画像）を取得し、ローカルファイルへ書き換えてエンジンで読める形にする |
 | `internal/download/` | ダウンロード判定（`IsDownload`）・保存ファイル名の決定（`Filename`、サニタイズ込み）・保存先（`DefaultDir`）・ファイル保存（`Save`、同名は連番、上限 2GiB）を担う。通信はしない純粋なパッケージ（Issue #586）。netload が主文書応答の保存に使う |

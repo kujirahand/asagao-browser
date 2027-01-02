@@ -532,6 +532,26 @@ func resolveExistingPath(p string) string {
 	}
 }
 
+// HideNoscript makes a document parsed with runJS false hide its
+// <noscript> content, as it will be once its scripts run. The viewer's
+// previews of a page still loading use it (Issue #989).
+func (p *Parsed) HideNoscript() { hideNoscript(p.Doc, p.Session) }
+
+// hideNoscript edits doc on the session's loop goroutine, which owns
+// the tree.
+func hideNoscript(doc *dom.Document, session *scripting.Session) {
+	session.Sync(func() {
+		doc.ScriptingEnabled = true
+		kept := doc.Sheets[:0]
+		for _, sh := range doc.Sheets {
+			if !sh.InNoscript {
+				kept = append(kept, sh)
+			}
+		}
+		doc.Sheets = kept
+	})
+}
+
 func parseFile(ctx context.Context, path string, pageURL *url.URL, runJS bool, onLog func(level, text string), referrer string, store *webstorage.Store) (*Parsed, error) {
 	if store == nil {
 		store = DefaultStorage()
@@ -656,18 +676,8 @@ func parseFile(ctx context.Context, path string, pageURL *url.URL, runJS bool, o
 		// or geometry measurement. Their stylesheets are dropped: a <link>
 		// inside <noscript> would otherwise still be fetched, and fail the
 		// whole load when it is a root-relative path that cannot be read
-		// from disk. The edits run on the session's loop goroutine, which
-		// owns the tree.
-		session.Sync(func() {
-			doc.ScriptingEnabled = true
-			kept := doc.Sheets[:0]
-			for _, sh := range doc.Sheets {
-				if !sh.InNoscript {
-					kept = append(kept, sh)
-				}
-			}
-			doc.Sheets = kept
-		})
+		// from disk.
+		hideNoscript(doc, session)
 		var scriptStart time.Time
 		if prof != nil {
 			scriptStart = time.Now()

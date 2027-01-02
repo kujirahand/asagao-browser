@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"gioui.org/font"
@@ -357,9 +358,18 @@ func (st *browserState) startNavigation(loc string, req *netload.Request, mode n
 		}
 	}
 	ch := st.navCh
+	previews := new(previewSink)
+	st.previews = previews
+	previewFrag := frag
+	if previewFrag == "" {
+		_, previewFrag, _ = strings.Cut(loc, "#") // as loadWithOptions does
+	}
+	opt.onPartial = previews.onPartial(previewFrag, goIndex, replace)
 	go func() {
 		lp := loadWithOptions(loc, opt)
 		lp.replace = replace
+		// 完成したページより後にプレビューが出ないよう、先に締め切る。
+		previews.finish()
 		ch <- lp
 		// 静止したウィンドウでは FrameEvent が来ないため、
 		// 読み込み完了をフレーム側へ知らせる。
@@ -477,8 +487,8 @@ func (st *browserState) pollMetaRefresh(gtx layout.Context) {
 }
 
 // pollNavigation runs the tab's pending script navigation and same-document
-// navigations, and applies a finished load. It reports whether a new page
-// was applied.
+// navigations, and applies a finished load or a preview of one in flight.
+// It reports whether a new page was applied.
 func (st *browserState) pollNavigation() bool {
 	// スクリプトからの遷移要求を実行する。読み込み中は
 	// 要求を保持し、終わってから実行する。
@@ -494,6 +504,8 @@ func (st *browserState) pollNavigation() bool {
 	for _, req := range st.drainSameDoc() {
 		st.applySameDoc(req)
 	}
+	// 読み込み途中のプレビューがあれば先に見せる (Issue #989)
+	previewed := st.pollPreview()
 	// 届いた遷移結果を反映する
 	select {
 	case lp := <-st.navCh:
@@ -501,6 +513,7 @@ func (st *browserState) pollNavigation() bool {
 		if lp.err != nil {
 			fmt.Printf("LOAD ERROR %v\n", lp.err)
 			st.loadErr = lp.err
+			st.endPreview()
 			// A user navigation queued during the failed load
 			// still runs: the user asked for it after whatever
 			// this load was doing (Issue #727).
@@ -508,26 +521,13 @@ func (st *browserState) pollNavigation() bool {
 			return false
 		}
 		st.loadErr = nil
-		st.apply(lp)
-		st.scroll.Position = layout.Position{}
-		st.sb.resetDrag()
-		st.pending = nil
-		if lp.frag != "" {
-			id := lp.frag
-			if u, err := url.PathUnescape(id); err == nil {
-				id = u
-			}
-			if t, ok := lp.doc.Targets[id]; ok {
-				tt := t
-				st.pending = &tt
-			}
-		}
+		st.show(lp)
 		// A user navigation queued while this load was in flight
 		// runs now, superseding the page just applied (Issue #727).
 		st.runQueuedNav()
 		return true
 	default:
-		return false
+		return previewed
 	}
 }
 
@@ -561,6 +561,7 @@ func (st *browserState) close() {
 	st.cancelDialog()
 	st.refresh = nil
 	st.userNavReq = nil
+	st.previews.finish()
 	if st.page.parsed != nil {
 		st.page.parsed.Session.Close()
 	}
