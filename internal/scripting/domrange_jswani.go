@@ -552,6 +552,12 @@ const domRangeJS = `(function() {
     var pt = parent.nodeType;
     if (pt !== 1 && pt !== 9 && pt !== 11)
       throw domExc("HierarchyRequestError", "Failed to execute 'insertNode' on 'Range': The node cannot be inserted at the range's start.");
+    // The node must not be a host-including inclusive ancestor of the
+    // parent either. insertBefore checks that too, but only after the
+    // split and the removal below have changed the tree (Issue #984).
+    for (var anc = parent; anc; anc = anc.parentNode || (anc.nodeType === 11 ? anc.host : null))
+      if (anc === node)
+        throw domExc("HierarchyRequestError", "Failed to execute 'insertNode' on 'Range': The new node contains the range's start.");
     if (sn.nodeType === 3) referenceNode = sn.splitText(st.so);
     if (node === referenceNode) referenceNode = referenceNode.nextSibling;
     if (node.parentNode) node.parentNode.removeChild(node);
