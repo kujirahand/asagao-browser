@@ -216,15 +216,16 @@ type jswaniSession struct {
 	perfEntries       []perfEntry
 	perfObservers     []*perfObserver
 	perfObsProto      *jswani.Object
-	signals           map[*jswani.Object]*abortSignalState
 	sigProto          *jswani.Object
-	formDatas         map[*jswani.Object]*formDataState
-	headersMap        map[*jswani.Object]*headersState
-	hdrProto          *jswani.Object
-	reqData           map[*jswani.Object]*jsRequestData
-	reqProto          *jswani.Object
-	respProto         *jswani.Object
-	abHelper          jswani.Callable // lazily built ArrayBuffer constructor (crypto)
+	// observableWhen is EventTarget.prototype.when of this realm.
+	observableWhen jswani.Callable
+	formDatas      map[*jswani.Object]*formDataState
+	headersMap     map[*jswani.Object]*headersState
+	hdrProto       *jswani.Object
+	reqData        map[*jswani.Object]*jsRequestData
+	reqProto       *jswani.Object
+	respProto      *jswani.Object
+	abHelper       jswani.Callable // lazily built ArrayBuffer constructor (crypto)
 	// Web Crypto keys by their JS CryptoKey object (crypto_jswani.go).
 	cryptoKeys     map[*jswani.Object]*cryptoKeyState
 	cryptoKeyProto *jswani.Object
@@ -741,6 +742,7 @@ func (s *jswaniSession) install() {
 	s.installEncodingAndBlob()
 	s.installStreams()
 	s.installFetchTypes()
+	s.installObservable()
 	s.installXHR()
 	s.installFetch()
 	s.installCaches()

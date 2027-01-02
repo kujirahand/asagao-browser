@@ -2609,6 +2609,38 @@ through the generated wrappers described above.
   (`wpt-server-substitution`), and `idlharness.html` needs the
   idlharness support scripts (`idlharness-not-vendored`).
 
+## Measured results (2027-01-02, Issue #1011)
+
+The Observable API was implemented and the `dom/observable` baseline
+re-recorded; the suites and skips are those of Issue #908 above.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| dom/observable | 247 | 3 | 230 | 17 | 93.1% |
+
+The same change makes the default abort reason a `DOMException`, which
+fixes `reason-constructor.html` in `dom/abort` (now 2 of 3).
+
+The remaining failures are limits outside the API itself:
+
+- **Blank frames share the parent's realm (12)**: a blank `iframe` a
+  script inserts has no session of its own, so `contentWindow.eval` runs
+  in the parent, where `window.frameElement` is null, and its
+  `Observable` is the parent's. These are 3 subtests of
+  `observable-constructor.window.js`, all 4 of
+  `observable-event-target-window-realm.window.js`, 1 of
+  `observable-forEach.window.js`, and 2 each of
+  `observable-from.window.js` and `observable-takeUntil.window.js`. Some
+  other detached-document subtests pass without the frame ever being
+  detached; `TestObservableAcrossFrames` in `internal/scripting` covers
+  the behaviour with a frame that has its own realm.
+- **`queueMicrotask` is a separate queue (3)**: its callbacks run after
+  all pending promise reactions (Issue #365), so the interleaving that
+  `observable-forEach.any.js` #4 and `observable-from.any.js` #36 and
+  #41 check is not reproduced.
+- **No `unhandledrejection` event (2)**: `observable-from.any.js` #40
+  and #45 wait for it.
+
 ## Updating
 
 1. Fetch the files above from the new pinned WPT commit.

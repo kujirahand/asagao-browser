@@ -266,9 +266,8 @@
 // whose shared helper is an ES module the module
 // loader cannot load from a file: URL), and
 // dom/observable
-// (Issue #908, likewise measured and baselined only:
-// 0 of 247 subtests pass, because Observable, Subscriber
-// and EventTarget.prototype.when are not implemented. It
+// (Issue #908; the API was implemented in Issue #1011 and
+// 230 of 247 subtests pass. It
 // is the first area whose suites are .any.js / .window.js
 // sources).
 // Everything lives behind the "wpt" build
