@@ -264,11 +264,21 @@
 // Thirty-two files collect no results; seven of
 // them are the getComputedStyle insets suites,
 // whose shared helper is an ES module the module
-// loader cannot load from a file: URL).
+// loader cannot load from a file: URL), and
+// dom/observable
+// (Issue #908, likewise measured and baselined only:
+// 0 of 247 subtests pass, because Observable, Subscriber
+// and EventTarget.prototype.when are not implemented. It
+// is the first area whose suites are .any.js / .window.js
+// sources).
 // Everything lives behind the "wpt" build
 // tag and runs only through `just test-wpt` (which adds the
 // asagao_js tag), so `go test ./...` and `just check` never pay
 // for it.
+//
+// .any.js / .window.js sources run through the window wrapper a
+// WPT server would generate for them (see wrapper.go); the worker
+// variants of .any.js sources are not run.
 //
 // Each vendored .html test file is parsed with internal/dom, its
 // scripts are collected with scripting.Collect, and the external
@@ -312,7 +322,7 @@
 // baseline-css-grid-*.txt files and the two
 // baseline-css-cascade*.txt files and the nine
 // baseline-css-selectors*.txt files and
-// baseline-css-cssom.txt, one
+// baseline-css-cssom.txt and baseline-observable.txt, one
 // `wpt:<file>#<subtest-index> <class>` per line. A run passes only
 // when the actual failure set equals the area's baseline.
 // Regenerate with UPDATE_BASELINE=1.

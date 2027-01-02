@@ -4129,6 +4129,16 @@ var skippedFiles = map[string]map[string]string{
 		// vendored tree contains only the .html files of css/cssom.
 		"cssstyledeclaration-csstext-setter.window.js": "window-js-not-vendored",
 	},
+	"dom/observable/tentative": {
+		// Both read get_host_info().REMOTE_ORIGIN at the top level:
+		// /common/get-host-info.sub.js and the cross-origin frames
+		// they load need a WPT server.
+		"observable-event-target-incumbent.html":        "wpt-server-substitution",
+		"observable-from-iterable-abort-incumbent.html": "wpt-server-substitution",
+		// Needs /resources/idlharness.js, WebIDLParser.js and the
+		// fetched /interfaces/*.idl, none of which is vendored.
+		"idlharness.html": "idlharness-not-vendored",
+	},
 }
 
 // reportShim replaces /resources/testharnessreport.js. It registers
@@ -4427,6 +4437,17 @@ func queryVariants(raw []byte) []string {
 	return variants
 }
 
+// readTest returns the HTML of one vendored test: the file itself,
+// or the generated window wrapper of an .any.js / .window.js source
+// (Issue #908).
+func readTest(areaDir, name string) ([]byte, error) {
+	raw, err := os.ReadFile(filepath.Join(testdataRoot, filepath.FromSlash(areaDir), name))
+	if err != nil || !isScriptTest(name) {
+		return raw, err
+	}
+	return []byte(windowWrapper(name, string(raw))), nil
+}
+
 // runVariants runs one vendored test file once per query variant it
 // declares (Issue #902), or once without a query when it declares
 // none, and merges the runs into a single report. Results are
@@ -4441,7 +4462,7 @@ func queryVariants(raw []byte) []string {
 // visible in the no-results log line.
 func runVariants(t *testing.T, areaDir, name string) fileReport {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(testdataRoot, filepath.FromSlash(areaDir), name))
+	raw, err := readTest(areaDir, name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4479,9 +4500,13 @@ func runVariants(t *testing.T, areaDir, name string) fileReport {
 func runFile(t *testing.T, areaDir, name, query string) fileReport {
 	t.Helper()
 	rel := filepath.Join(filepath.FromSlash(areaDir), name)
-	raw, err := os.ReadFile(filepath.Join(testdataRoot, rel))
+	raw, err := readTest(areaDir, name)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if isScriptTest(name) {
+		// The document URL is the wrapper's, as on a WPT server.
+		rel = wrapperName(rel)
 	}
 	// Log lines name the variant too, so each run of a file with
 	// query variants stays identifiable (Issue #902).
@@ -4622,7 +4647,8 @@ func isCrashTest(name string) bool {
 	return flag == "crash"
 }
 
-// runArea runs every vendored .html file of one area directory and
+// runArea runs every vendored .html file (and .any.js / .window.js
+// source, through its generated wrapper) of one area directory and
 // checks the failures against the area's own baseline file, so each
 // area's pass-rate stays visible on its own summary line.
 func runArea(t *testing.T, kind, areaDir, baseline string) {
@@ -4633,7 +4659,7 @@ func runArea(t *testing.T, kind, areaDir, baseline string) {
 	}
 	var files []string
 	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".html") {
+		if !e.IsDir() && (strings.HasSuffix(e.Name(), ".html") || isScriptTest(e.Name())) {
 			files = append(files, e.Name())
 		}
 	}
@@ -4650,6 +4676,17 @@ func runArea(t *testing.T, kind, areaDir, baseline string) {
 			skipped++
 			t.Logf("skip %s: %s", name, reason)
 			continue
+		}
+		if isScriptTest(name) {
+			src, err := os.ReadFile(filepath.Join(testdataRoot, filepath.FromSlash(areaDir), name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !runsInWindow(name, string(src)) {
+				skipped++
+				t.Logf("skip %s: no-window-global", name)
+				continue
+			}
 		}
 		// A file with query variants runs once per variant and comes
 		// back as one merged report (Issue #902).
@@ -4735,6 +4772,10 @@ func TestWPTLists(t *testing.T) {
 
 func TestWPTAbort(t *testing.T) {
 	runArea(t, "wpt-abort", "dom/abort", "baseline-abort.txt")
+}
+
+func TestWPTObservable(t *testing.T) {
+	runArea(t, "wpt-observable", "dom/observable/tentative", "baseline-observable.txt")
 }
 
 func TestWPTSanitizer(t *testing.T) {
