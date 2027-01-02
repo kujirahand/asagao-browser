@@ -643,8 +643,8 @@ func parseFile(ctx context.Context, path string, pageURL *url.URL, runJS bool, o
 				ok = true
 			}
 			return scripting.Geometry{
-				X: box.X / 0.75, Y: box.Y / 0.75, Width: box.Width / 0.75, Height: box.Height / 0.75,
-				ClientWidth: box.ClientWidth / 0.75, ClientHeight: box.ClientHeight / 0.75,
+				X: scriptPx(box.X), Y: scriptPx(box.Y), Width: scriptPx(box.Width), Height: scriptPx(box.Height),
+				ClientWidth: scriptPx(box.ClientWidth), ClientHeight: scriptPx(box.ClientHeight),
 				HasBox: ok,
 			}
 		})

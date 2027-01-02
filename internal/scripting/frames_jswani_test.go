@@ -3,6 +3,8 @@
 package scripting
 
 import (
+	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -95,6 +97,48 @@ func TestFrameExternalScriptRunsInFrame(t *testing.T) {
 		return strings.Contains(logs.String(), "log: onload")
 	})
 	wantLogs(t, logs, "log: ext-ran true", "log: onload yes null")
+}
+
+// The about:blank load of an inserted iframe keeps the document a script
+// already reached through contentDocument, so a script put there still
+// gets its load event when its response arrives after the frame's load.
+func TestFrameBlankLoadKeepsDocument(t *testing.T) {
+	respond := make(chan struct{})
+	logs := &syncLog{}
+	pageURL, _ := url.Parse("https://example.com/dir/page.html")
+	s := startSession(parseDoc(t, `<p>x</p>`), pageURL, nil, logs.add,
+		newFakeClock(), 5*time.Second, defaultMemLimit)
+	defer s.close()
+	s.setHTTPClient(&http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		<-respond
+		return makeResponse(req, 200, "OK", `console.log("ext-ran");`,
+			http.Header{"Content-Type": {"text/javascript"}}), nil
+	})})
+	s.run([]Script{{Name: "inline", Source: `
+		var d = document.createElement("iframe");
+		document.body.appendChild(d);
+		var fd = d.contentDocument, fw = d.contentWindow;
+		fd.body.textContent = "kept";
+		d.onload = function() {
+			console.log("frame load", d.contentDocument === fd, d.contentWindow === fw, d.contentDocument.body.textContent);
+		};
+		var sc = fd.createElement("script");
+		sc.src = "lib.js";
+		sc.onload = function() { console.log("script load"); };
+		fd.body.appendChild(sc);
+	`}})
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			close(respond)
+		}
+	}
+	defer release()
+	waitUntil(t, 5*time.Second, func() bool { return strings.Contains(logs.String(), "log: frame load") })
+	release()
+	waitUntil(t, 5*time.Second, func() bool { return strings.Contains(logs.String(), "log: script load") })
+	wantLogs(t, logs, "log: frame load true true kept", "log: ext-ran", "log: script load")
 }
 
 func TestFrameTopLevelFrameElementAndLength(t *testing.T) {
