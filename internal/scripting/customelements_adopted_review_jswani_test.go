@@ -599,10 +599,7 @@ func TestDocumentPrependReferenceChildAmongArguments(t *testing.T) {
 	// The document's first child (the comment) is itself an argument.
 	// The reference child must not be one of the arguments: the
 	// argument moves as it is inserted, so a later leaf validated
-	// against it would aim at a position that no longer exists (and
-	// the first implementation of this fix used a doctype argument,
-	// whose multi-argument conversion is a separate, pre-existing
-	// deviation recorded on the PR, so this test avoids one).
+	// against it would aim at a position that no longer exists.
 	got := runCustomElements(t, `<p>x</p>`, `
 		var doc2 = document.implementation.createDocument(null, '');
 		var first = doc2.createComment('first');
@@ -622,10 +619,10 @@ func TestDocumentPrependReferenceChildAmongArguments(t *testing.T) {
 }
 
 func TestDocumentMultiNodeOrderValidatedUpfront(t *testing.T) {
-	// An element followed by a doctype passes the per-kind counts, but
-	// the doctype would end up after the document element. The whole
-	// argument list is validated before anything changes, so the call
-	// throws without removing the comment or inserting the element.
+	// An element followed by a doctype is invalid (several arguments
+	// cannot include a doctype, Issue #990). The argument list is
+	// checked before anything changes, so the call throws without
+	// removing the comment or inserting the element.
 	got := runCustomElements(t, `<p>x</p>`, `
 		var doc2 = document.implementation.createDocument(null, '');
 		doc2.appendChild(doc2.createComment('c'));

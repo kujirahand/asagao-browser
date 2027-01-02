@@ -4123,6 +4123,19 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 				}
 				children = append(children, child)
 			}
+			// Several arguments are first gathered into a temporary
+			// fragment, which cannot hold a doctype, so they fail here
+			// even where the document would accept the doctype; a lone
+			// argument skips the fragment (Issue #990). As on
+			// elements, the earlier arguments are left where they
+			// were rather than stranded in that fragment.
+			if len(children) > 1 {
+				for _, c := range children {
+					if c.Tag == doctypeTag {
+						panic(hierarchyErr("a doctype can only be inserted into a document"))
+					}
+				}
+			}
 			return children, nonIns
 		}
 		removeDocChildNode := func(c *dom.Node) {
