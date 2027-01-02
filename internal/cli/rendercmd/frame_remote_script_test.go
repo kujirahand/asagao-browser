@@ -19,7 +19,9 @@ func TestRenderURLWithRemoteIframeScript(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/host.html", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		io.WriteString(w, `<html><body><p>framehost</p><iframe src="/widget/child.html?id=1" width="300" height="100"></iframe></body></html>`)
+		// Wide enough for the scripted line not to wrap in any font: a
+		// wrapped second line falls outside the frame and is not drawn.
+		io.WriteString(w, `<html><body><p>framehost</p><iframe src="/widget/child.html?id=1" width="600" height="100"></iframe></body></html>`)
 	})
 	mux.HandleFunc("/widget/child.html", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
