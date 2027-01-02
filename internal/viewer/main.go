@@ -812,6 +812,7 @@ type browserState struct {
 	// 表示中の JavaScript ダイアログ (Issue #308)。JS スレッドが
 	// showDialog で登録し、フレーム側が layoutDialog で応答する。
 	dialogMu       sync.Mutex
+	dialogArrived  chan struct{} // signals a new dialog to frameHost.wait
 	dialog         *dialogState
 	dialogAnswered bool // 直近のフレームでダイアログに応答したか
 
@@ -1001,7 +1002,8 @@ func (st *browserState) apply(lp loadedPage) {
 	// Leaving a page discards its session: pending timers never fire.
 	// A dialog still open on the old page is dismissed first, so the
 	// script thread blocked in it can finish and let Close proceed.
-	st.cancelDialog()
+	// Later ones get the default answer.
+	gen := st.dismissDialogs()
 	st.closeContextMenu()
 	if st.page.parsed != nil && st.page.parsed != lp.parsed {
 		st.page.parsed.Session.Close()
@@ -1028,13 +1030,13 @@ func (st *browserState) apply(lp loadedPage) {
 	}
 	st.buttonFlashNode = nil
 	st.press = nil // a press never carries over to another document
-	gen := st.beginNavGeneration()
 	st.docSeq++
 	seq := st.docSeq
 	st.curDoc = seq
 	if lp.parsed != nil {
 		p := lp.parsed
 		st.clipboard.bind(p.Session)
+		st.bindHostWait(p.Session)
 		p.Session.SetOnJobDone(func() {
 			select {
 			case jsCh <- p:
@@ -1257,6 +1259,10 @@ func (st *browserState) updatePage(gtx layout.Context) {
 	if st.press != nil || st.selection.held {
 		return
 	}
+	// The script is in the middle of a job; lay out what it leaves.
+	if st.currentDialog() != nil {
+		return
+	}
 	if st.page.parsed != nil && st.page.parsed.Session.DirtyJobs() != st.jobsLaidOut {
 		st.relayout()
 	}
@@ -1277,6 +1283,8 @@ func safeTopInsetPx(insetDp, pxPerDp float32, height int) int {
 
 func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk bool) error {
 	winRef = w
+	host := &frameHost{w: w}
+	uiHost = host // before the first page is applied
 	contextMenuNoChrome = kiosk
 	toolbar := newToolbar()
 	tabs := &tabSet{}
@@ -1308,11 +1316,11 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 			reportVisitsError(err)
 		}
 	}()
-	var ops op.Ops
 	shaper := text.NewShaper()
 	if fonts, err := renderer.Fonts(); err == nil {
 		shaper = uiShaper(fonts)
 	}
+	host.shaper = shaper
 	// showTab brings the tab now in front onto the toolbar, the window
 	// title and the console.
 	showTab := func(prev *browserState) {
@@ -1406,29 +1414,14 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 		}
 	}
 	fullscreenOnFirstFrame := kiosk
-	// フルスクリーン時に上端のセーフエリア（ノッチ帯）を避けるための値。
-	var nativeView app.ViewEvent
-	var topInsetDp float32
 	for {
-		switch e := w.Event().(type) {
-		case app.DestroyEvent:
-			return e.Err
-		case app.ViewEvent:
-			nativeView = e
-		case app.ConfigEvent:
-			topInsetDp = 0
-			if e.Config.Mode == app.Fullscreen {
-				topInsetDp = topSafeInsetDp(nativeView)
-			}
+		// The window may have closed while a frame waited for a script.
+		if host.closed {
+			return host.closeErr
+		}
+		switch host.next().(type) {
 		case app.FrameEvent:
-			// ノッチ付きの Mac のフルスクリーンでは画面上端がノッチ帯に
-			// 隠れるので、その分だけ全体を下へずらして描く (Issue #316)。
-			insetPx := safeTopInsetPx(topInsetDp, e.Metric.PxPerDp, e.Size.Y)
-			e.Size.Y -= insetPx
-			gtx := app.NewContext(&ops, e)
-			if insetPx > 0 {
-				op.Offset(image.Pt(0, insetPx)).Push(gtx.Ops)
-			}
+			gtx := host.begin()
 			if fullscreenOnFirstFrame {
 				w.Option(kioskWindowMode().Option())
 				fullscreenOnFirstFrame = false
@@ -1438,7 +1431,7 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 			}
 			if len(tabs.tabs) == 0 {
 				// 最後のタブを閉じ、ウィンドウが閉じるのを待っている。
-				e.Frame(gtx.Ops)
+				host.finish()
 				continue
 			}
 			st := tabs.cur()
@@ -1447,7 +1440,7 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 			if console.pending != nil || (console.open && st.currentDialog() != nil) {
 				console.layout(gtx, shaper, st, w)
 				st.layoutDialog(gtx, shaper)
-				e.Frame(gtx.Ops)
+				host.finish()
 				continue
 			}
 			// JS のジョブで DOM が変わっていたら再レイアウトする。
@@ -1474,13 +1467,13 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 				st.pollMetaRefresh(gtx)
 				console.layout(gtx, shaper, st, w)
 				st.layoutDialog(gtx, shaper)
-				e.Frame(gtx.Ops)
+				host.finish()
 				continue
 			}
 			// タブの操作（Issue #399）。切り替えたら次のフレームで描き直す。
 			if !kiosk && handleTabInput(gtx, tabs, newTab, closeTab, switchTab) {
 				w.Invalidate()
-				e.Frame(gtx.Ops)
+				host.finish()
 				continue
 			}
 			// Alt+Left で履歴を戻る
@@ -1792,7 +1785,7 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 					st.toolbar.layoutMenu(gtx, shaper)
 				}
 				st.layoutDialog(gtx, shaper)
-				e.Frame(gtx.Ops)
+				host.finish()
 				continue
 			}
 			// スクロールバーのドラッグ・クリックを list.Layout より先に反映する (Issue #139)。
@@ -1868,7 +1861,7 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 			st.clipboard.layout(gtx, fullSize, shaper, st.page.clipboardOrigin())
 			layoutFontNoticeAt(gtx, shaper, fullSize.X, noticeTop, noticeH)
 			st.layoutDialog(gtx, shaper)
-			e.Frame(gtx.Ops)
+			host.finish()
 		}
 	}
 }

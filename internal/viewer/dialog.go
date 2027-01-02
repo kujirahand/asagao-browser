@@ -43,11 +43,13 @@ type dialogState struct {
 }
 
 func (st *browserState) showDialog(req scripting.DialogRequest, gen uint64) (string, bool) {
+	// 世代の確認から登録までを dialogMu の中で行い、dismissDialogs の
+	// 後に古いページのダイアログが残らないようにする。
 	// navGen は scriptNavMu が守る (beginNavGeneration 参照)。
+	st.dialogMu.Lock()
 	st.scriptNavMu.Lock()
 	curGen := st.navGen
 	st.scriptNavMu.Unlock()
-	st.dialogMu.Lock()
 	if gen != curGen {
 		st.dialogMu.Unlock()
 		if req.Kind == scripting.DialogAlert {
@@ -71,9 +73,14 @@ func (st *browserState) showDialog(req scripting.DialogRequest, gen uint64) (str
 	}
 	if req.Kind == scripting.DialogPrompt {
 		d.ed.SingleLine = true
+		d.ed.Submit = true
 		d.ed.SetText(req.Default)
 	}
 	st.dialog = d
+	select {
+	case st.dialogArrived <- struct{}{}:
+	default: // 通知済みか、UI がセッションを待つ窓口を持たない（テスト）
+	}
 	st.dialogMu.Unlock()
 
 	if winRef != nil {
@@ -112,6 +119,15 @@ func (st *browserState) cancelDialog() {
 	if d != nil {
 		st.answerDialog(d, "", false)
 	}
+}
+
+// dismissDialogs はページを離れるときに呼ぶ。表示中のダイアログを
+// 取り消し、以後このページが求めるダイアログも表示せずに既定応答を返す。
+// 新しいページの世代を返す。
+func (st *browserState) dismissDialogs() uint64 {
+	gen := st.beginNavGeneration()
+	st.cancelDialog()
+	return gen
 }
 
 func (st *browserState) dialogEscape() bool {
@@ -188,6 +204,27 @@ func (st *browserState) layoutDialog(gtx layout.Context, sh *text.Shaper) {
 		}
 	}
 
+	// Escape はフォーカスの位置によらずダイアログを閉じる。
+	for {
+		ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+		if !ok {
+			break
+		}
+		if kev, ok := ev.(key.Event); ok && kev.State == key.Press {
+			st.dialogEscape()
+			return
+		}
+	}
+
+	if d.req.Kind != scripting.DialogPrompt {
+		// フォーカスを受け取れるタグとして登録する。これがないと
+		// Gio は下の FocusCmd を無視し、Return が届かない。
+		for {
+			if _, ok := gtx.Event(key.FocusFilter{Target: d}); !ok {
+				break
+			}
+		}
+	}
 	if !d.focused {
 		d.focused = true
 		if d.req.Kind == scripting.DialogPrompt {
@@ -205,16 +242,6 @@ func (st *browserState) layoutDialog(gtx layout.Context, sh *text.Shaper) {
 			}
 			if kev, ok := ev.(key.Event); ok && kev.State == key.Press {
 				st.answerDialog(d, "", true)
-				return
-			}
-		}
-		for {
-			ev, ok := gtx.Event(key.Filter{Focus: d, Name: key.NameEscape})
-			if !ok {
-				break
-			}
-			if kev, ok := ev.(key.Event); ok && kev.State == key.Press {
-				st.answerDialog(d, "", false)
 				return
 			}
 		}

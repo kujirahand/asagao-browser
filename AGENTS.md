@@ -55,6 +55,7 @@
 | `internal/viewer/console.go` | デバッグメニューから開く JavaScript コンソール。現在の文書のログとエラーを保持し、その文書のセッションで入力コードを実行する。ヘッダーのハンバーガーメニューから HTML／CSS のリント・ページ情報・レベルフィルタ（エラー／警告件数はヘッダーにも表示）・ログのコピー／保存（保存は `export.go`）・ログ消去を実行できる（リントの組み立ては `lint.go`）。リソースの読み込み失敗／スキップも `noteResourceIssues`（main.go）経由で記録される |
 | `internal/viewer/textsize.go` | ≡メニューの「文字サイズ…」で開く、文字サイズと行間のパネル（Issue #997）。倍率は `giobackend.Viewport.Zoom`（`css.TextZoom`）としてレイアウトへ渡し、`css.Computed.Style` がカスケード後のスタイルの写しに掛ける。全タブ共通で保存はしない |
 | `internal/viewer/prepare.go` | ページの最初の表示に必要な DOM の読み取り（部品・フォーム状態・遅延画像・要素の位置）を、読み込み時の `Session.Sync` 内で済ませて `apply` に渡す（Issue #1003）。UI スレッドの `apply` は DOM を読まず、`Sync` も呼ばない（ダイアログの応答待ちとデッドロックするため） |
+| `internal/viewer/modal_wait.go` | ウィンドウのイベントループとフレームの受け渡し（`frameHost`）。UI の goroutine がスクリプトを待っている間に `alert` などのダイアログが開いたら、その場で小さなイベントループを回して応答を受け取る（`Session.SetHostWait`、Issue #1004）。UI 側の待ちとダイアログの待ち合いによるデッドロックを防ぐ |
 | `internal/viewer/preview.go` | 読み込み途中のページのプレビュー表示（Issue #989）。netload の `Request.OnPartial`（`internal/netload/partial.go`）から届くスナップショットをスクリプトなしでレイアウトし、完成ページが届いたら差し替える。プレビュー中はテキスト欄を読み取り専用にし、フォーム送信と保存を無視する。`preview_anchor.go` は差し替え時に読んでいる位置を保つ |
 | `internal/giobackend/` | レイアウト結果を Gio のベクター描画オペレーションへ変換するバックエンド。`editable.go` はプレーンテキスト編集部品を組み立て、`geometry_cache.go` は同一スクリプトジョブ内の座標計測を再利用する。`selection.go` は選択可能な描画テキストの位置と描画行をまとめ、ヒットテスト・選択矩形・コピー文字列を提供する |
 | `internal/netload/` | http/https のページとサブリソース（CSS・画像）を取得し、ローカルファイルへ書き換えてエンジンで読める形にする |
