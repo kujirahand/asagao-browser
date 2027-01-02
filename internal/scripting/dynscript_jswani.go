@@ -79,20 +79,38 @@ func (s *jswaniSession) onScriptInserted(n *dom.Node) {
 		// A data: script's body is the URL itself (Issue #907):
 		// decode it in place of a fetch and run it through the
 		// usual completion path, so load fires as for a fetched
-		// script. There is no network access to guard.
-		body, _, _, derr := datauri.DecodeAny(target.String())
-		if derr != nil {
-			s.log("warn", "dynamic script "+src+": "+derr.Error())
-			s.fireScriptEvent(n, "error")
+		// script. There is no network access to guard. Like any
+		// external script it does not run inside the inserting job:
+		// it is a task of its own, which the window load event waits
+		// for. Only a parser-blocking script of a streaming parse
+		// runs in place, before the markup after it is handled.
+		run := func() {
+			body, _, _, derr := datauri.DecodeAny(target.String())
+			if derr != nil {
+				s.log("warn", "dynamic script "+src+": "+derr.Error())
+				s.fireScriptEvent(n, "error")
+				return
+			}
+			if len(body) > maxDynamicScriptBytes {
+				s.log("warn", "dynamic script "+src+": too large, skipped")
+				s.fireScriptEvent(n, "error")
+				return
+			}
+			s.runDynamicBody(n, fr, target.String(), string(body), true)
+			s.fireScriptEvent(n, "load")
+		}
+		if n.ScriptParserBlocking {
+			run()
 			return
 		}
-		if len(body) > maxDynamicScriptBytes {
-			s.log("warn", "dynamic script "+src+": too large, skipped")
-			s.fireScriptEvent(n, "error")
-			return
-		}
-		s.runDynamicBody(n, fr, target.String(), string(body), true)
-		s.fireScriptEvent(n, "load")
+		s.pendingDyn++
+		s.enqueueTaskNamed("dynscript", func() {
+			defer func() {
+				s.pendingDyn--
+				s.maybeFireLoad()
+			}()
+			run()
+		})
 		return
 	}
 	// Private Network Access guard (Issue #251): a script element a

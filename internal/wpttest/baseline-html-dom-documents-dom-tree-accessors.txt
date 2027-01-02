@@ -24,7 +24,7 @@ wpt:Document.body.html#7 fail
 wpt:Document.body.html#8 fail
 wpt:Document.body.html#9 fail
 wpt:Document.currentScript.html#1 fail
-wpt:Document.currentScript.html#5 fail
+wpt:Document.currentScript.html#4 fail
 wpt:Document.getElementsByClassName-null-undef.html#0 fail
 wpt:Element.getElementsByClassName-null-undef.html#0 fail
 wpt:document.embeds-document.plugins-01.html#0 fail

@@ -137,7 +137,17 @@ func (s *jswaniSession) readFrameSrc(el *dom.Node) (string, bool) {
 	// confines the result to the base directory.
 	base := s.baseDir
 	if !strings.HasPrefix(p, "/") && s.pageURL != nil && s.pageURL.Scheme == "file" {
-		base = filepath.Dir(filepath.FromSlash(s.pageURL.Path))
+		dir := filepath.Dir(filepath.FromSlash(s.pageURL.Path))
+		if rel, err := filepath.Rel(s.baseDir, dir); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			base = dir
+		} else if s.frameParent != nil {
+			// A frame document reached through a root-relative
+			// reference has a URL relative to the document root, which
+			// the base directory stands for (Issue #907).
+			base = filepath.Join(s.baseDir, dir)
+		} else {
+			base = dir
+		}
 	}
 	data, err := filex.ReadUnder(s.baseDir, filepath.Join(base, p), maxFrameFileSize, false)
 	if err != nil {
@@ -175,6 +185,14 @@ func (s *jswaniSession) frameHref(el *dom.Node, hasSrcdoc, fromFile bool) string
 		return "about:srcdoc"
 	case fromFile:
 		if v := strings.TrimSpace(el.Attr["data-asagao-src"]); v != "" {
+			// The loader records an absolute URL, but a navigation a
+			// script started records the reference as written; a
+			// document URL is always absolute (Issue #907).
+			if s.pageURL != nil {
+				if u, err := s.pageURL.Parse(v); err == nil {
+					return u.String()
+				}
+			}
 			return v
 		}
 		if s.pageURL != nil {
@@ -307,6 +325,7 @@ func (s *jswaniSession) frameFor(el *dom.Node) *frameState {
 
 	href := s.frameHref(el, hasSrcdoc, fromFile)
 	fr.href = href
+	s.defineFrameDocURL(docObj, fr)
 	protocol, host, hostname, port, search, hash, pathname, origin := "about:", "", "", "", "", "", "blank", "null"
 	if hasSrcdoc {
 		pathname = "srcdoc"
@@ -390,6 +409,28 @@ func (s *jswaniSession) frameFor(el *dom.Node) *frameState {
 	// (Issue #881).
 	s.frameDocs[docObj] = fr
 	return fr
+}
+
+// frameDocURL is the current URL of frame fr's document: the URL the
+// frame's own session reports, which follows history.pushState and
+// fragment navigations there, or the URL it was loaded from when the
+// frame runs no session of its own. An about: document's session runs
+// against the page's URL (startFrameSub), so it keeps its about: URL.
+func (s *jswaniSession) frameDocURL(fr *frameState) string {
+	if fr.sub == nil || strings.HasPrefix(fr.href, "about:") {
+		return fr.href
+	}
+	return s.docURLOf(fr.sub)
+}
+
+// defineFrameDocURL makes d, this session's view of frame fr's
+// document, report the frame document's URL instead of a detached
+// document's about:blank (Issue #907).
+func (s *jswaniSession) defineFrameDocURL(d *jswani.Object, fr *frameState) {
+	href := s.vm.ToValue(func() string { return s.frameDocURL(fr) })
+	for _, prop := range []string{"URL", "documentURI"} {
+		_ = d.DefineAccessorProperty(prop, href, jswani.Value{}, jswani.FLAG_TRUE, jswani.FLAG_TRUE)
+	}
 }
 
 // installFrameWindowSurface gives frame fr's window its own

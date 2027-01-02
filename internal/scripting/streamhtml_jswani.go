@@ -228,6 +228,7 @@ func (st *htmlStream) render(final bool) {
 	frag, _ := st.h.parse(st.ctx, input, st.run, st.cfg)
 	nodes := frag.Children
 	frag.Children = nil
+	markStreamedScripts(nodes)
 	ref := st.ref
 	if ref != nil && ref.Parent != st.parent {
 		ref = nil
@@ -236,6 +237,22 @@ func (st *htmlStream) render(final bool) {
 	b := st.h.b
 	if st.parent != nil && b.document != nil && st.parent == b.root && isHTMLHTMLElement(st.parent) {
 		resyncDocument(b.document, b.root)
+	}
+}
+
+// markStreamedScripts gives the scripts of a streamed parse the flags
+// the document parser gives its own (Issue #907): unlike a fragment
+// parse's, they are not forced async, and one without an async or
+// defer attribute blocks the parser.
+func markStreamedScripts(nodes []*dom.Node) {
+	for _, n := range nodes {
+		if isScriptElement(n) {
+			n.ScriptNotForceAsync = true
+			_, async := n.Attr["async"]
+			_, deferred := n.Attr["defer"]
+			n.ScriptParserBlocking = !async && !deferred
+		}
+		markStreamedScripts(n.Children)
 	}
 }
 
