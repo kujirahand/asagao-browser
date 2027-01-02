@@ -21,19 +21,6 @@ import (
 // Fetch Web API types (Issue #112):
 // AbortController, AbortSignal, FormData, Headers, Request, Response.
 
-type abortSignalState struct {
-	obj     *jswani.Object
-	aborted bool
-	reason  jswani.Value
-	ts      *eventTargetState
-	goHooks []*abortHook
-}
-
-// abortHook is a Go-side abort callback registered on a signal. The
-// pointer identity lets a settled fetch unregister its own hook so
-// long-lived signals do not accumulate dead callbacks.
-type abortHook struct{ fn func() }
-
 type formDataEntry struct {
 	name     string
 	strVal   string
@@ -134,9 +121,6 @@ func (rd *jsRequestData) credentialsModeValue() credentialsMode {
 
 func (s *jswaniSession) installFetchTypes() {
 	vm := s.vm
-	if s.signals == nil {
-		s.signals = map[*jswani.Object]*abortSignalState{}
-	}
 	if s.formDatas == nil {
 		s.formDatas = map[*jswani.Object]*formDataState{}
 	}
@@ -153,71 +137,8 @@ func (s *jswaniSession) installFetchTypes() {
 		jswani.FLAG_FALSE, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 	s.sigProto = sigProto
 
-	newSignal := func() *abortSignalState {
-		o := vm.NewObject()
-		_ = o.SetPrototype(sigProto)
-		ts := s.newTargetState(o)
-		st := &abortSignalState{obj: o, reason: jswani.Undefined(), ts: ts}
-		_ = o.DefineAccessorProperty("aborted", vm.ToValue(func() bool { return st.aborted }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
-		_ = o.DefineAccessorProperty("reason", vm.ToValue(func() jswani.Value { return st.reason }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
-		_ = o.Set("onabort", jswani.Null())
-		_ = o.Set("throwIfAborted", func(jswani.FunctionCall) jswani.Value {
-			if st.aborted {
-				panic(st.reason)
-			}
-			return jswani.Undefined()
-		})
-		_ = o.Set("addEventListener", func(call jswani.FunctionCall) jswani.Value {
-			s.addTargetListener(ts, call)
-			return jswani.Undefined()
-		})
-		_ = o.Set("removeEventListener", func(call jswani.FunctionCall) jswani.Value {
-			s.removeTargetListenerCall(ts, call)
-			return jswani.Undefined()
-		})
-		_ = o.Set("dispatchEvent", func(call jswani.FunctionCall) jswani.Value {
-			return s.dispatchTargetEvent(ts, o, call)
-		})
-		s.signals[o] = st
-		return st
-	}
-
-	triggerAbort := func(st *abortSignalState, reason jswani.Value) {
-		if st.aborted {
-			return
-		}
-		st.aborted = true
-		if reason.IsZero() || jswani.IsUndefined(reason) {
-			st.reason = s.namedError("AbortError", "The operation was aborted.")
-		} else {
-			st.reason = reason
-		}
-		hooks := st.goHooks
-		st.goHooks = nil
-		for _, h := range hooks {
-			h.fn()
-		}
-		ev := vm.NewObject()
-		_ = ev.Set("type", "abort")
-		_ = ev.Set("target", st.obj)
-		_ = ev.Set("currentTarget", st.obj)
-		// The onabort handler, like the listeners fireTargetListeners
-		// runs, is skipped while the signal's home document is not fully
-		// active; the aborted state and Go hooks above still apply
-		// (Issue #881).
-		home := st.ts.home
-		if home == nil {
-			home = s
-		}
-		if home.docFullyActive() {
-			if on := st.obj.Get("onabort"); !on.IsZero() && !jswani.IsUndefined(on) && !jswani.IsNull(on) {
-				if fn, ok := jswani.AssertFunction(on); ok {
-					s.call("AbortSignal onabort", fn, st.obj.Val(), ev.Val())
-				}
-			}
-		}
-		s.fireTargetListeners(st.ts, "AbortSignal abort", "abort", st.obj.Val(), ev.Val())
-	}
+	// A signal is an EventTarget, so it has the prototype's methods.
+	_ = sigProto.SetPrototype(s.b.eventTargetProto)
 
 	sigCtor := vm.ToValue(func(jswani.ConstructorCall) *jswani.Object {
 		panic(vm.NewTypeError("Illegal constructor"))
@@ -225,12 +146,12 @@ func (s *jswaniSession) installFetchTypes() {
 	_ = sigCtor.Set("prototype", sigProto)
 	_ = sigProto.Set("constructor", sigCtor)
 	_ = sigCtor.Set("abort", func(call jswani.FunctionCall) jswani.Value {
-		st := newSignal()
+		st := s.newAbortSignal()
 		var reason jswani.Value
 		if len(call.Arguments) > 0 {
 			reason = call.Argument(0)
 		}
-		triggerAbort(st, reason)
+		s.abortSignal(st, reason)
 		return st.obj.Val()
 	})
 	_ = sigCtor.Set("timeout", func(call jswani.FunctionCall) jswani.Value {
@@ -238,11 +159,11 @@ func (s *jswaniSession) installFetchTypes() {
 		if !(ms >= 0) {
 			ms = 0
 		}
-		st := newSignal()
+		st := s.newAbortSignal()
 		s.nextID++
 		s.nextSeq++
 		wrapped := func(jswani.FunctionCall) jswani.Value {
-			triggerAbort(st, s.namedError("TimeoutError", "signal timed out"))
+			s.abortSignal(st, s.domException("TimeoutError", "signal timed out"))
 			return jswani.Undefined()
 		}
 		callable, _ := jswani.AssertFunction(vm.ToValue(wrapped))
@@ -258,31 +179,16 @@ func (s *jswaniSession) installFetchTypes() {
 		return st.obj.Val()
 	})
 	_ = sigCtor.Set("any", func(call jswani.FunctionCall) jswani.Value {
-		st := newSignal()
-		arrObj, ok := call.Argument(0).AsObject()
-		if !ok {
-			return st.obj.Val()
+		var srcs []*abortSignalState
+		if arrObj, ok := call.Argument(0).AsObject(); ok {
+			n := int(arrObj.Get("length").ToInteger())
+			for i := 0; i < n; i++ {
+				if src := abortSignalOf(arrObj.Get(itoa(i))); src != nil {
+					srcs = append(srcs, src)
+				}
+			}
 		}
-		n := int(arrObj.Get("length").ToInteger())
-		for i := 0; i < n; i++ {
-			item, ok := arrObj.Get(itoa(i)).AsObject()
-			if !ok {
-				continue
-			}
-			src, exists := s.signals[item]
-			if !exists {
-				continue
-			}
-			if src.aborted {
-				triggerAbort(st, src.reason)
-				return st.obj.Val()
-			}
-			srcCopy := src
-			srcCopy.goHooks = append(srcCopy.goHooks, &abortHook{fn: func() {
-				triggerAbort(st, srcCopy.reason)
-			}})
-		}
-		return st.obj.Val()
+		return s.anyAbortSignal(srcs).obj.Val()
 	})
 	_ = vm.Set("AbortSignal", sigCtor)
 
@@ -292,14 +198,14 @@ func (s *jswaniSession) installFetchTypes() {
 	acCtor := vm.ToValue(func(call jswani.ConstructorCall) *jswani.Object {
 		o := call.This
 		_ = o.SetPrototype(acProto)
-		st := newSignal()
+		st := s.newAbortSignal()
 		_ = o.DefineAccessorProperty("signal", vm.ToValue(func() jswani.Value { return st.obj.Val() }), jswani.Value{}, jswani.FLAG_FALSE, jswani.FLAG_TRUE)
 		_ = o.Set("abort", func(c jswani.FunctionCall) jswani.Value {
 			var reason jswani.Value
 			if len(c.Arguments) > 0 {
 				reason = c.Argument(0)
 			}
-			triggerAbort(st, reason)
+			s.abortSignal(st, reason)
 			return jswani.Undefined()
 		})
 		return nil
@@ -871,10 +777,8 @@ func (s *jswaniSession) applyRequestInit(rd *jsRequestData, o *jswani.Object) {
 		}
 	}
 	if v := o.Get("signal"); !v.IsZero() && !jswani.IsUndefined(v) && !jswani.IsNull(v) {
-		if so, ok := v.AsObject(); ok {
-			if st, exists := s.signals[so]; exists {
-				rd.signal = st
-			}
+		if st := abortSignalOf(v); st != nil {
+			rd.signal = st
 		}
 	}
 }
