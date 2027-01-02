@@ -46,6 +46,7 @@ type uiStrings struct {
 	InfoTitle, InfoPageTitle, InfoURL, InfoElement, InfoSelector    string
 	InfoLink, InfoErrors, InfoNone                                  string
 	InfoCopyHint, Copied                                            string
+	TextSizeMenu, TextSize, LineSpacing, OriginalSize               string
 }
 
 var uiStringsJA = uiStrings{
@@ -71,6 +72,7 @@ var uiStringsJA = uiStrings{
 	InfoTitle: "情報", InfoPageTitle: "タイトル", InfoURL: "URL", InfoElement: "要素", InfoSelector: "CSSセレクタ",
 	InfoLink: "リンク", InfoErrors: "エラー", InfoNone: "なし",
 	InfoCopyHint: "項目をクリックするとコピーできます", Copied: "コピーしました",
+	TextSizeMenu: "文字サイズ…", TextSize: "文字サイズ", LineSpacing: "行間", OriginalSize: "元のサイズ",
 }
 
 var uiStringsEN = uiStrings{
@@ -96,6 +98,7 @@ var uiStringsEN = uiStrings{
 	InfoTitle: "Info", InfoPageTitle: "Title", InfoURL: "URL", InfoElement: "Element", InfoSelector: "CSS Selector",
 	InfoLink: "Link", InfoErrors: "Errors", InfoNone: "None",
 	InfoCopyHint: "Click an item to copy it", Copied: "Copied",
+	TextSizeMenu: "Text Size…", TextSize: "Text size", LineSpacing: "Line spacing", OriginalSize: "Original",
 }
 
 // uiText is the UI text for this run, chosen once at startup.

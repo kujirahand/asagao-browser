@@ -189,7 +189,10 @@ type Style struct {
 	// height. Both zero means the font's default line height.
 	LineHeight   float64
 	LineHeightPt float64
-	Margin       [4]Length
+	// LineScale multiplies the used line height, whichever way it is
+	// given ("normal" included); zero means 1. Only a text zoom sets it.
+	LineScale float64
+	Margin    [4]Length
 	// MarginAuto marks sides declared as auto; their Length stays 0.
 	// Only flex layout distributes free space into them for now.
 	MarginAuto  [4]bool

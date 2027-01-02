@@ -8,10 +8,67 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/kujirahand/asagao-browser/internal/clog"
+	"github.com/kujirahand/asagao-browser/internal/history"
 	"github.com/kujirahand/asagao-browser/internal/nav"
 )
+
+// visits is the persistent browsing history, shared by all tabs (Issue
+// #999). Run opens it; it stays nil, which records nothing, in tests.
+var visits *history.Store
+
+// openVisits opens the history kept next to the configuration file.
+// ASAGAO_HISTORY_FILE overrides the path; empty keeps it in memory. A file
+// that cannot be read is left alone and the session's history stays in
+// memory. It returns nil, which records nothing, when [history]
+// max_entries is 0.
+func openVisits(configPath string) *history.Store {
+	limit := defaultHistoryEntries
+	if configPath != "" {
+		var err error
+		if limit, err = readHistoryLimit(configPath); err != nil {
+			fmt.Fprintf(os.Stderr, "history configuration: %v; keeping %d pages\n", err, limit)
+		}
+	}
+	if limit == 0 {
+		return nil
+	}
+	path, ok := os.LookupEnv("ASAGAO_HISTORY_FILE")
+	if !ok && configPath != "" {
+		path = filepath.Join(filepath.Dir(configPath), "history.json")
+	}
+	s, err := history.Open(path, limit, reportVisitsError)
+	if err != nil {
+		reportVisitsError(err)
+		s, _ = history.Open("", limit, nil)
+	}
+	return s
+}
+
+func reportVisitsError(err error) {
+	clog.NewAuto(os.Stderr).Warnf("browsing history is not saved: %v\n", err)
+}
+
+// visitEntries returns the visited pages for the history page.
+func visitEntries() []nav.Entry {
+	var out []nav.Entry
+	for _, v := range visits.List() {
+		out = append(out, nav.Entry{URL: v.URL, Title: v.Title, Frag: v.Frag})
+	}
+	return out
+}
+
+// visitIndex finds the page a tab shows among entries, or -1.
+func visitIndex(entries []nav.Entry, cur nav.Entry) int {
+	loc, ok := history.Location(cur.URL)
+	if !ok {
+		return -1
+	}
+	return slices.IndexFunc(entries, func(e nav.Entry) bool { return e.URL == loc && e.Frag == cur.Frag })
+}
 
 // historyPageLoc is the internal browsing history page's location.
 const historyPageLoc = "asagao:history"
@@ -104,7 +161,7 @@ func historyPageText() historyPageStrings {
 	}
 }
 
-// historyPageHTML renders the session history entries in reverse chronological
+// historyPageHTML renders the visited pages in reverse chronological
 // order (most recent first).
 func historyPageHTML(entries []nav.Entry, currentIdx int) string {
 	s := historyPageText()

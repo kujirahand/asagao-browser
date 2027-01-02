@@ -175,16 +175,16 @@ curl -fsSL https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scri
 
 This removes what the installer put in place: the `asagao` binary (`~/.local/bin/asagao` — on macOS a symlink to `Asagao.app/Contents/MacOS/asagao` — or `%LOCALAPPDATA%\Programs\asagao\asagao.exe` on Windows), `Asagao.app` in `~/Applications` on macOS, and the launcher entry and icon under `~/.local/share` on Linux. If you installed with `ASAGAO_INSTALL_DIR` or `ASAGAO_APP_DIR`, set the same variables when you uninstall.
 
-Your settings, cookies, bookmarks and caches are kept, and the uninstaller prints where they are. To remove them as well, add `--purge` (`-Purge` on Windows):
+Your settings, cookies, bookmarks, history and caches are kept, and the uninstaller prints where they are. To remove them as well, add `--purge` (`-Purge` on Windows):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.sh | sh -s -- --uninstall --purge
 ```
 
-| OS | Settings, cookies and bookmarks | Caches |
+| OS | Settings, cookies, bookmarks and history | Caches |
 |---|---|---|
 | Linux | `~/.config/asagao-browser` | `~/.cache/asagao-browser` |
-| macOS | `~/.config/asagao-browser` (config.toml) and `~/Library/Application Support/asagao-browser` | `~/Library/Caches/asagao-browser` |
+| macOS | `~/.config/asagao-browser` (config.toml and history) and `~/Library/Application Support/asagao-browser` | `~/Library/Caches/asagao-browser` |
 | Windows | `%APPDATA%\asagao-browser` | `%LOCALAPPDATA%\asagao-browser` |
 
 `--purge` does not touch files you moved elsewhere with environment variables such as `ASAGAO_CACHE_DIR` or `ASAGAO_COOKIE_FILE`; delete those yourself.

@@ -2635,6 +2635,10 @@ func (s *jswaniSession) setViewport(w, h float64) {
 	}
 	s.submit(func() {
 		if w == s.viewW && h == s.viewH {
+			// Same size, but the host lays the page out differently
+			// (a text zoom, Issue #997): boxes may have moved.
+			s.evaluateIntersectionObservers()
+			s.evaluateResizeObservers()
 			return
 		}
 		s.viewW, s.viewH = w, h

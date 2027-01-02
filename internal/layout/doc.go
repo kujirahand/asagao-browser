@@ -63,6 +63,9 @@ type Options struct {
 	// Scale shrinks (<1) or enlarges (>1) the content; 0 or less means 1.
 	// Layout runs on a virtual page of the real size divided by Scale.
 	Scale float64
+	// Zoom is the text zoom of the styles passed to Layout. Layout hands
+	// it to the styles of nested frame documents, which it computes itself.
+	Zoom css.TextZoom
 
 	// depth is the frame nesting level; 0 for the outermost document.
 	depth int

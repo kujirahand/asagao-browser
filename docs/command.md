@@ -20,6 +20,14 @@ asagao browser page.html    # the explicit form
   and `asagao:history`) are listed in
   [scheme-asagao.md](scheme-asagao.md).
 
+## Text size and line spacing
+
+Choose "Text Size…" in the ≡ menu to open a panel that changes the text size and the line spacing of pages.
+
+- Each can be set from 50% to 200% of the page's own value, in steps of 10%. Use the slider or the `+` (larger) and `-` (smaller) buttons; "Original" returns to 100%.
+- Only text is enlarged. Lengths given in `em` follow the text; images and lengths given in `px` or `rem` do not change.
+- The setting applies to every tab and is reset when the browser closes. It does not affect saving as PDF or PNG.
+
 ## Kiosk mode
 
 Run `asagao browser-kiosk [URL|file]` to open a fullscreen window with the tab bar, toolbar and browser scrollbar hidden. Omit the target to open the start page. Press Esc to close the browser. To use this mode for ordinary browser launches, add the following to your browser’s `config.toml`.

@@ -184,3 +184,30 @@ func TestReadKioskMode(t *testing.T) {
 		}
 	}
 }
+
+func TestReadHistoryLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if n, err := readHistoryLimit(path); n != 1000 || err != nil {
+		t.Errorf("missing file = %d, %v; want 1000", n, err)
+	}
+	for _, tc := range []struct {
+		body    string
+		want    int
+		wantErr bool
+	}{
+		{"[fonts]\n", 1000, false},
+		{"[history]\nmax_entries = 50\n", 50, false},
+		{"[history]\nmax_entries = 0\n", 0, false},
+		{"[history]\nmax_entries = 10000\n", 10000, false},
+		{"[history]\nmax_entries = 10001\n", 1000, true},
+		{"[history]\nmax_entries = -1\n", 1000, true},
+		{"[history]\nmax_entries = \"many\"\n", 1000, true},
+	} {
+		if err := os.WriteFile(path, []byte(tc.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := readHistoryLimit(path); n != tc.want || (err != nil) != tc.wantErr {
+			t.Errorf("%q = %d, %v; want %d, error %v", tc.body, n, err, tc.want, tc.wantErr)
+		}
+	}
+}

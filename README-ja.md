@@ -175,16 +175,16 @@ curl -fsSL https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scri
 
 インストーラが置いたもの、つまり `asagao` 本体（`~/.local/bin/asagao`、macOS では `Asagao.app/Contents/MacOS/asagao` へのシンボリックリンク、Windows では `%LOCALAPPDATA%\Programs\asagao\asagao.exe`）、macOS の `~/Applications` にある `Asagao.app`、Linux の `~/.local/share` にあるランチャーの登録とアイコンを削除します。`ASAGAO_INSTALL_DIR` や `ASAGAO_APP_DIR` を指定してインストールした場合は、アンインストールのときも同じ値を指定してください。
 
-設定・Cookie・ブックマーク・キャッシュは残し、その場所を表示します。これらもまとめて消すときは `--purge`（Windows では `-Purge`）を付けます。
+設定・Cookie・ブックマーク・履歴・キャッシュは残し、その場所を表示します。これらもまとめて消すときは `--purge`（Windows では `-Purge`）を付けます。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kujirahand/asagao-browser/main/scripts/install.sh | sh -s -- --uninstall --purge
 ```
 
-| OS | 設定・Cookie・ブックマーク | キャッシュ |
+| OS | 設定・Cookie・ブックマーク・履歴 | キャッシュ |
 |---|---|---|
 | Linux | `~/.config/asagao-browser` | `~/.cache/asagao-browser` |
-| macOS | `~/.config/asagao-browser`（config.toml）と `~/Library/Application Support/asagao-browser` | `~/Library/Caches/asagao-browser` |
+| macOS | `~/.config/asagao-browser`（config.toml と履歴）と `~/Library/Application Support/asagao-browser` | `~/Library/Caches/asagao-browser` |
 | Windows | `%APPDATA%\asagao-browser` | `%LOCALAPPDATA%\asagao-browser` |
 
 `ASAGAO_CACHE_DIR` や `ASAGAO_COOKIE_FILE` などの環境変数で別の場所に置いたファイルは、`--purge` でも消しません。必要なら手で削除してください。
