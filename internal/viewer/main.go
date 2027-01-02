@@ -182,6 +182,10 @@ type loadedPage struct {
 	goIndex    int    // history index to adopt on success; -1 pushes a new entry
 	replace    bool   // script-driven replace navigation (location.replace / reload): swap the current entry
 	err        error
+	// anchors describes the elements for keeping the reading position
+	// across a swap; nil for a page that had no previews.
+	anchors anchorIndex
+	preview bool // a preview of a page still loading (Issue #989): no scripts, forms do nothing
 
 	consoleLogs *consoleLog
 	jsEnabled   bool // whether this page's session can run JavaScript
@@ -210,6 +214,9 @@ type loadOptions struct {
 	// #399): local areas are shared, session areas belong to the tab.
 	// nil means the shared default store.
 	storage *webstorage.Store
+	// onPartial receives the page while it is still loading; nil for
+	// none. See netload.Request.OnPartial.
+	onPartial func(netload.Partial)
 }
 
 // loadRequest is loadLocation with an optional request for http(s) pages
@@ -334,6 +341,7 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 		// when scrolling nears it (Issue #358). The render/PDF paths
 		// keep the eager default, so their output is unchanged.
 		r.LazyImages = true
+		r.OnPartial = opt.onPartial
 		nd, err := loader.Load(context.Background(), r)
 		if err != nil {
 			lp.err = err
@@ -413,7 +421,12 @@ func loadWithOptions(loc string, opt loadOptions) loadedPage {
 	// Lay out on the session's loop goroutine, so a timer callback
 	// cannot mutate the DOM in the middle of the layout.
 	var doc *giobackend.Document
-	parsed.Session.Sync(func() { doc, err = renderer.LayoutRecordingBoxes(parsed) })
+	parsed.Session.Sync(func() {
+		doc, err = renderer.LayoutRecordingBoxes(parsed)
+		if opt.onPartial != nil && lp.base != nil {
+			lp.anchors = newAnchorIndex(parsed.Doc)
+		}
+	})
 	if err != nil {
 		parsed.Session.Close()
 		if lp.cleanup != nil {
@@ -591,10 +604,15 @@ func Run(args []string, kiosk bool) error {
 	}
 	visits = openVisits(configPath)
 	storage := giobackend.DefaultStorage().SessionScope()
-	first := loadWithOptions(loc, loadOptions{mode: netload.CacheDefault, goIndex: -1, historyEntries: visitEntries(), historyIndex: -1, storage: storage})
-	if first.err != nil {
-		fmt.Fprintln(os.Stderr, "load:", first.err)
-		os.Exit(1)
+	// A web page loads in the open window, which shows its progress
+	// (Issue #989). Anything else is local and quick.
+	first := loadedPage{loc: loc}
+	if !isWebLoc(loc) {
+		first = loadWithOptions(loc, loadOptions{mode: netload.CacheDefault, goIndex: -1, historyEntries: visitEntries(), historyIndex: -1, storage: storage})
+		if first.err != nil {
+			fmt.Fprintln(os.Stderr, "load:", first.err)
+			os.Exit(1)
+		}
 	}
 	go func() {
 		w := new(app.Window)
@@ -613,6 +631,11 @@ func Run(args []string, kiosk bool) error {
 	}()
 	app.Main()
 	return nil
+}
+
+// isWebLoc reports whether loc is an http(s) URL.
+func isWebLoc(loc string) bool {
+	return strings.HasPrefix(loc, "http://") || strings.HasPrefix(loc, "https://")
 }
 
 // reportMissingGlyphs prints one notice to w when the session showed
@@ -817,6 +840,15 @@ type browserState struct {
 	loadErr error
 	// navCh は、このタブの読み込み結果を受け取る。
 	navCh chan loadedPage
+	// previews は読み込み中のページのプレビューを受け取る (Issue #989)。
+	previews *previewSink
+	// swapDeferred は、ポインターが離されるのを待っているページがあること。
+	swapDeferred bool
+	// fragPos はフラグメントへ移動した直後のスクロール位置。fragJump は
+	// その記録待ち。プレビューから差し替えるときに、利用者が動かした
+	// かどうかの判定に使う。
+	fragPos  layout.Position
+	fragJump bool
 	// scroll はページ一覧のスクロール位置、sb はそのスクロールバー。
 	scroll widget.List
 	wheel  wheelScroll // ホイール1ノッチの換算 (Issue #469)
@@ -975,6 +1007,7 @@ func (st *browserState) apply(lp loadedPage) {
 	if st.page.cleanup != nil {
 		st.page.cleanup()
 	}
+	fromPreview := st.page.preview
 	st.page = lp
 	if lp.parsed != nil {
 		st.lazy = newLazyTracker(lp.parsed.Doc, lp.deferred, lp.fetchDeferred)
@@ -986,7 +1019,11 @@ func (st *browserState) apply(lp loadedPage) {
 	} else {
 		st.lazy = nil
 	}
-	st.armMetaRefresh(time.Now())
+	if lp.preview {
+		st.refresh = nil
+	} else {
+		st.armMetaRefresh(time.Now())
+	}
 	st.buttonFlashNode = nil
 	st.press = nil // a press never carries over to another document
 	gen := st.beginNavGeneration()
@@ -1032,25 +1069,26 @@ func (st *browserState) apply(lp loadedPage) {
 	st.checks = form.NewState(lp.doc.DOM)
 	// 履歴は、読み込みが成功したここで初めて確定する。
 	// 失敗したら表示中のページとインデックスはそのまま残る。
+	shownURL := st.displayURL
 	st.displayURL = displayLoc(lp.loc, lp.frag)
 	title := pageTitle(lp)
-	if lp.goIndex < 0 {
+	if lp.goIndex < 0 && !lp.preview {
 		// 戻る・進む・再読み込みは新しい訪問として数えない。
 		visits.Add(lp.loc, lp.frag, title, time.Now())
 	}
-	if lp.replace {
-		st.hist.CommitReplace(nav.Entry{URL: lp.loc, Title: title, Frag: lp.frag, Doc: seq})
-	} else if lp.goIndex >= 0 {
-		st.hist.Commit(nav.Entry{}, lp.goIndex)
-		st.hist.Retag(lp.goIndex, seq)
-	} else {
-		st.hist.Commit(nav.Entry{URL: lp.loc, Title: title, Frag: lp.frag, Doc: seq}, -1)
+	st.commitHistory(lp, title, fromPreview)
+	if !fromPreview || st.displayURL != shownURL {
+		// Otherwise keep what the user may have typed since the preview.
+		st.syncURLBar()
 	}
-	st.syncURLBar()
 	if st.active && winRef != nil {
 		winRef.Option(app.Title(pageTitle(lp)))
 	}
-	fmt.Printf("LOADED %q pages=%d\n", lp.loc, len(lp.doc.Pages))
+	kind := "LOADED"
+	if lp.preview {
+		kind = "PREVIEW"
+	}
+	fmt.Printf("%s %q pages=%d\n", kind, lp.loc, len(lp.doc.Pages))
 }
 
 func (st *browserState) applySameDoc(req sameDocReq) {
@@ -1113,6 +1151,12 @@ func (st *browserState) rebuild() {
 		st.byPage[c.page] = append(st.byPage[c.page], c)
 	}
 	st.widgets = buildControlWidgets(st.page.doc)
+	if st.page.preview {
+		// 完成したページに差し替わると入力が失われるので、受け付けない。
+		for _, w := range st.widgets {
+			w.ed.ReadOnly = true
+		}
+	}
 	// The click targets keep their gesture.Click across a rebuild
 	// (keyed by DOM node): a press/release pair straddling this
 	// rebuild must still complete as a click (Issue #727).
@@ -1269,7 +1313,13 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 	firstTab := newTabState(toolbar)
 	firstTab.storage = firstStorage
 	tabs.add(firstTab)
-	firstTab.apply(first)
+	if first.doc != nil {
+		firstTab.apply(first)
+	} else {
+		firstTab.displayURL = first.loc
+		firstTab.syncURLBar()
+		firstTab.navigate(first.loc, "", -1)
+	}
 	console := newConsole()
 	textSize := newTextSizePanel()
 	defer func() {
@@ -1347,6 +1397,11 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 	// reach the top page or a new tab, Issue #806), _blank and other names
 	// open a new tab, anything else navigates the current tab.
 	followSubmit := func(st *browserState, req netload.Request) {
+		if st.page.preview {
+			// The page's submit handlers are not running yet.
+			fmt.Println("SUBMIT ignored: the page is still loading")
+			return
+		}
 		switch st.submitDisposition(st.pendingSubmitTarget) {
 		case submitSkipFrame:
 			fmt.Printf("SUBMIT to in-page frame %q skipped\n", st.pendingSubmitTarget)
@@ -1596,6 +1651,9 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 			}
 			st.pollSummaries(gtx)
 			st.pollRanges(gtx)
+			if st.takeDeferredSwap() {
+				w.Invalidate()
+			}
 			// ツールバーの操作（戻る・再読み込み・URL 入力で移動）
 			if !kiosk {
 				if it, ok := st.toolbar.poll(gtx); ok {
@@ -1628,6 +1686,10 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 							format = "txt"
 						}
 						if st.page.parsed == nil {
+							break
+						}
+						if st.page.preview {
+							fmt.Println("SAVE ignored: the page is still loading")
 							break
 						}
 						// Exports show the whole page, so fetch every
@@ -1811,6 +1873,7 @@ func run(w *app.Window, first loadedPage, firstStorage *webstorage.Store, kiosk 
 				return layout.Dimensions{Size: image.Pt(winW, pageH+pageGap)}
 			})
 			controlOps := controls.Stop()
+			st.noteFragJump()
 			for i := st.scroll.Position.First; i < st.scroll.Position.First+st.scroll.Position.Count; i++ {
 				st.elemAreas[i].origin = pageOriginY(doc, st.scroll.Position.First, st.scroll.Position.Offset, i, winW)
 			}

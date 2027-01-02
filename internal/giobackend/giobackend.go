@@ -154,6 +154,9 @@ type Parsed struct {
 	// view is the viewport the browser lays this document out for
 	// (Issue #347). nil means the A4 page, as for the conversions.
 	view *viewState
+
+	// hideFrameNoscript is set by HideNoscript for the viewer's previews.
+	hideFrameNoscript bool
 }
 
 // Viewport is the browser viewport size in CSS pixels. The zero value
@@ -532,6 +535,53 @@ func resolveExistingPath(p string) string {
 	}
 }
 
+// HideNoscript makes a document parsed with runJS false hide its
+// <noscript> content, as it will be once its scripts run. The viewer's
+// previews of a page still loading use it (Issue #989).
+// Its frame documents are treated the same way.
+func (p *Parsed) HideNoscript() {
+	hideNoscript(p.Doc, p.Session)
+	p.hideFrameNoscript = true
+}
+
+// previewFrame lays out the saved document of a frame with <noscript>
+// hidden. It returns nil to leave any other frame to layout.
+func (p *Parsed) previewFrame(el *dom.Node, fonts *text.FontSet, opt layout.Options, scale, w, h float64) (*layout.Page, error) {
+	src := el.Attr["src"]
+	if _, ok := el.Attr["srcdoc"]; ok || src == "" || src != filepath.Base(src) {
+		return nil, nil
+	}
+	data, err := filex.ReadUnder(p.BaseDir, filepath.Join(p.BaseDir, src), maxPreviewFrameBytes, false)
+	if err != nil {
+		return nil, nil
+	}
+	doc, err := dom.Parse(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	dropNoscript(doc)
+	return layout.LayoutFrameTree(doc, p.BaseDir, fonts, opt, scale, w, h)
+}
+
+const maxPreviewFrameBytes = 16 << 20
+
+// hideNoscript edits doc on the session's loop goroutine, which owns
+// the tree.
+func hideNoscript(doc *dom.Document, session *scripting.Session) {
+	session.Sync(func() { dropNoscript(doc) })
+}
+
+func dropNoscript(doc *dom.Document) {
+	doc.ScriptingEnabled = true
+	kept := doc.Sheets[:0]
+	for _, sh := range doc.Sheets {
+		if !sh.InNoscript {
+			kept = append(kept, sh)
+		}
+	}
+	doc.Sheets = kept
+}
+
 func parseFile(ctx context.Context, path string, pageURL *url.URL, runJS bool, onLog func(level, text string), referrer string, store *webstorage.Store) (*Parsed, error) {
 	if store == nil {
 		store = DefaultStorage()
@@ -656,18 +706,8 @@ func parseFile(ctx context.Context, path string, pageURL *url.URL, runJS bool, o
 		// or geometry measurement. Their stylesheets are dropped: a <link>
 		// inside <noscript> would otherwise still be fetched, and fail the
 		// whole load when it is a root-relative path that cannot be read
-		// from disk. The edits run on the session's loop goroutine, which
-		// owns the tree.
-		session.Sync(func() {
-			doc.ScriptingEnabled = true
-			kept := doc.Sheets[:0]
-			for _, sh := range doc.Sheets {
-				if !sh.InNoscript {
-					kept = append(kept, sh)
-				}
-			}
-			doc.Sheets = kept
-		})
+		// from disk.
+		hideNoscript(doc, session)
 		var scriptStart time.Time
 		if prof != nil {
 			scriptStart = time.Now()
@@ -933,17 +973,20 @@ func (p *Parsed) framePage() layout.FramePageFunc {
 		return nil
 	}
 	return func(el *dom.Node, fonts *text.FontSet, opt layout.Options, w, h float64) (*layout.Page, error) {
+		scale := opt.Scale
+		if scale <= 0 {
+			scale = 1
+		}
 		sub := p.Session.FrameSession(el)
 		if sub == nil {
+			if p.hideFrameNoscript {
+				return p.previewFrame(el, fonts, opt, scale, w, h)
+			}
 			return nil, nil
 		}
 		doc := sub.Document()
 		if doc == nil {
 			return nil, nil
-		}
-		scale := opt.Scale
-		if scale <= 0 {
-			scale = 1
 		}
 		var fp *layout.Page
 		var err error

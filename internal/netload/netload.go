@@ -247,6 +247,12 @@ type Request struct {
 	// decoded subresource (a stylesheet) with no BOM, Content-Type
 	// charset or @charset falls back to it (Issue #722).
 	DocCharset string
+	// OnPartial, when non-nil, is told about the page before all of its
+	// subresources have arrived (Issue #989): first when the stylesheets
+	// are in, then as more resources land. It is called from another
+	// goroutine, one call at a time, and the last call may come after
+	// Load has returned. A page that loads quickly may get no call.
+	OnPartial func(Partial)
 }
 
 // resolveLimit turns a Request limit into an effective cap: 0 selects
@@ -693,6 +699,25 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 	l := &localizer{client: c, ctx: ctx, mode: req.Cache, userAgent: req.UserAgent, acceptLanguage: req.AcceptLanguage, base: base, dir: dir, names: map[string]string{}, lazy: req.LazyImages, deferredSet: map[string]bool{}, docCharset: charsetName, debug: debugHook(ld), maxResources: resolveLimit(req.MaxResources, maxResources), maxStylesheets: resolveLimit(req.MaxStylesheets, maxStylesheets), blocker: req.ScriptBlocker, blockedSeen: map[string]bool{}, frameBudget: new(int)}
 	l.docBase = findDocBase(root, base)
 	l.collect(root)
+	ldir := &loadDir{path: dir}
+	if req.OnPartial != nil {
+		l.progress = newProgress()
+		docBase := l.docBase
+		reporter := &partialReporter{
+			report:  Partial{Base: base, DocBase: docBase, Source: rawSource, StatusCode: status},
+			emit:    req.OnPartial,
+			body:    body,
+			dir:     ldir,
+			prog:    l.progress,
+			scripts: hasPageScript(root),
+			newLocalizer: func() *localizer {
+				return &localizer{base: base, docBase: docBase, lazy: req.LazyImages, deferredSet: map[string]bool{}, blocker: req.ScriptBlocker, blockedSeen: map[string]bool{}}
+			},
+		}
+		stop := make(chan struct{})
+		defer close(stop)
+		go reporter.run(stop)
+	}
 	l.downloadAll()
 	l.loadFrames(root)
 	// A deferred URL that another element already downloaded
@@ -706,7 +731,7 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 	}
 	if len(deferred) > 0 {
 		if err := os.WriteFile(filepath.Join(dir, lazyPlaceholderName), lazyPlaceholderPNG, 0o644); err != nil {
-			os.RemoveAll(dir)
+			ldir.remove()
 			return nil, err
 		}
 	}
@@ -715,16 +740,16 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 	index := filepath.Join(dir, "index.html")
 	f, err := os.Create(index)
 	if err != nil {
-		os.RemoveAll(dir)
+		ldir.remove()
 		return nil, err
 	}
 	if err := html.Render(f, root); err != nil {
 		f.Close()
-		os.RemoveAll(dir)
+		ldir.remove()
 		return nil, err
 	}
 	if err := f.Close(); err != nil {
-		os.RemoveAll(dir)
+		ldir.remove()
 		return nil, err
 	}
 	origins := map[string]string{}
@@ -745,7 +770,7 @@ func (ld *Loader) Load(ctx context.Context, req Request) (*Document, error) {
 		Blocked:    l.blocked,
 		StatusCode: status,
 		Deferred:   deferred,
-		Cleanup:    func() { os.RemoveAll(dir) },
+		Cleanup:    func() { ldir.remove() },
 	}
 	if len(deferred) > 0 {
 		// Deferred downloads happen long after Load returns, so they
@@ -900,6 +925,10 @@ type localizer struct {
 	// "shift-jis"), inherited by classic scripts that carry no
 	// encoding of their own (Issue #381).
 	docCharset string
+
+	// progress feeds the snapshots of Request.OnPartial; nil for a
+	// frame document and for a load without them.
+	progress *progress
 
 	// debug reports fetch results (Loader.DebugLog); nil reports nothing.
 	debug func(string)
@@ -1130,6 +1159,23 @@ func (l *localizer) collect(root *html.Node) {
 	walk(root)
 }
 
+// hasPageScript reports whether the tree has a <script> the page runs.
+func hasPageScript(n *html.Node) bool {
+	if n.Type == html.ElementNode && n.Data == "script" {
+		typ, _ := attr(n, "type")
+		_, fallback := attr(n, "nomodule")
+		if scripting.IsPageScript(typ, fallback) {
+			return true
+		}
+	}
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if hasPageScript(c) {
+			return true
+		}
+	}
+	return false
+}
+
 // cssURLRe matches a CSS url() reference; group 1 is the URL without
 // quotes. (RE2 has no backreferences, so the quotes are matched loosely.)
 var cssURLRe = regexp.MustCompile(`url\(\s*['"]?([^)'"\s]+)['"]?\s*\)`)
@@ -1321,6 +1367,7 @@ func (l *localizer) downloadAll() {
 		mu.Lock()
 		l.names[abs] = name
 		mu.Unlock()
+		l.progress.addResource(abs, name)
 	}
 
 	// Fetches run in parallel, but the stylesheets' url() targets are
@@ -1351,6 +1398,7 @@ func (l *localizer) downloadAll() {
 			}
 			fetched[i] = fetchedCSS{text: string(body), base: final}
 			fetchOK[i] = true
+			l.progress.addCSS(i, fetched[i])
 		}(i, job)
 	}
 	for _, abs := range docURLs {
@@ -1363,6 +1411,7 @@ func (l *localizer) downloadAll() {
 	go func() {
 		cssWG.Wait()
 		cssMs = time.Since(waveStart).Milliseconds()
+		l.progress.stylesheetsDone()
 		close(cssDone)
 	}()
 	go func() {
@@ -1654,5 +1703,6 @@ func (l *localizer) loadFrame(abs string) frameStatus {
 		return frameFailed
 	}
 	l.names[abs] = name
+	l.progress.addResource(abs, name)
 	return frameLoaded
 }
