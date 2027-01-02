@@ -564,7 +564,7 @@ func (st *browserState) deactivate() {
 // close discards the tab's page: its script session, its temporary
 // files, and the result of a load still in flight.
 func (st *browserState) close() {
-	st.cancelDialog()
+	st.dismissDialogs()
 	st.refresh = nil
 	st.userNavReq = nil
 	st.previews.finish()

@@ -104,6 +104,7 @@ type jswaniSession struct {
 	// event; it is only touched on the loop goroutine.
 	inRequestSubmit bool
 	dialogHandler   DialogHandler
+	hostWait        *hostWait // guarded by cbMu; see setHostWait
 	// curGuard is the time/memory guard of the job currently running
 	// on the loop goroutine, or nil between jobs. A modal dialog
 	// (Issue #308) pauses it while the user answers: waiting for a
@@ -2394,6 +2395,10 @@ func (s *jswaniSession) submit(f func()) bool {
 		f()
 		return true
 	}
+	ok := false
+	if s.waitOnHost(func() { ok = s.submit(f) }) {
+		return ok
+	}
 	// A parked session (see park) runs host work through its park job,
 	// which is already waiting on the loop goroutine. If the park
 	// ended while the work was being handed over, fall through to
@@ -2703,6 +2708,9 @@ func (s *jswaniSession) sync(fn func()) {
 	// executing a request) there is nothing to hand off to.
 	if id := s.loopID.Load(); id != 0 && id == goid() {
 		fn()
+		return
+	}
+	if s.waitOnHost(func() { s.sync(fn) }) {
 		return
 	}
 	if h := s.parkHandle(); h != nil && h.run(fn) {
@@ -3127,6 +3135,9 @@ func (s *jswaniSession) fireFormEvent(typ string, n *dom.Node, ran, prevented *b
 }
 
 func (s *jswaniSession) close() {
+	if s.waitOnHost(s.close) {
+		return
+	}
 	// Frame sub-sessions end with the session that created them.
 	for _, sub := range s.subs() {
 		sub.close()

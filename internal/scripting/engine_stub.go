@@ -64,6 +64,7 @@ func (stubSession) setOnNavigate(func(string, bool, bool))          {}
 func (stubSession) setOnSubmitForm(func(form, submitter *dom.Node)) {}
 func (stubSession) setOnSameDocNavigate(func(SameDocNavigation))    {}
 func (stubSession) setDialogHandler(DialogHandler)                  {}
+func (stubSession) setHostWait(func(<-chan struct{}))               {}
 func (stubSession) traverseHistory(int) bool                        { return false }
 func (stubSession) setHTTPClient(*http.Client)                      {}
 func (stubSession) setBaseDir(string)                               {}

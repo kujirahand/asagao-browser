@@ -87,6 +87,7 @@ type sessionImpl interface {
 	setOnSubmitForm(f func(form, submitter *dom.Node))
 	setOnSameDocNavigate(f func(SameDocNavigation))
 	setDialogHandler(h DialogHandler)
+	setHostWait(f func(done <-chan struct{}))
 	traverseHistory(delta int) bool
 	setHTTPClient(c *http.Client)
 	setBaseDir(dir string)
@@ -503,6 +504,17 @@ func (s *Session) SetOnSubmitForm(f func(form, submitter *dom.Node)) { s.impl.se
 // written to the session log, confirm returns false and prompt returns
 // null. Registering a new handler replaces the previous one.
 func (s *Session) SetDialogHandler(h DialogHandler) { s.impl.setDialogHandler(h) }
+
+// SetHostWait registers how the calling goroutine, the host's UI
+// goroutine, waits for the session (Issue #1004). Calls it makes from then
+// on that wait for the loop (Sync, Close, SetViewport, the Dispatch
+// methods, ...) call f instead of just blocking. f must return once done is
+// closed; until then it can answer a dialog the script opened, which would
+// otherwise wait for the UI goroutine while that waits for the script. f
+// must not call back into the Session or touch state the waiting call
+// shares with the script. Other goroutines are not affected. Registering
+// nil restores plain blocking.
+func (s *Session) SetHostWait(f func(done <-chan struct{})) { s.impl.setHostWait(f) }
 
 // SetOnSameDocNavigate registers f to be called when a script changes the
 // current document's history through a fragment navigation, pushState,
