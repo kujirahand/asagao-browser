@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -4140,6 +4141,62 @@ var skippedFiles = map[string]map[string]string{
 		// fetched /interfaces/*.idl, none of which is vendored.
 		"idlharness.html": "idlharness-not-vendored",
 	},
+	"encoding": {
+		"eof-shift_jis.html":       "wpt-reftest",
+		"eof-shift_jis-ref.html":   "wpt-reftest-reference",
+		"eof-utf-8-one.html":       "wpt-reftest",
+		"eof-utf-8-one-ref.html":   "wpt-reftest-reference",
+		"eof-utf-8-two.html":       "wpt-reftest",
+		"eof-utf-8-two-ref.html":   "wpt-reftest-reference",
+		"eof-utf-8-three.html":     "wpt-reftest",
+		"eof-utf-8-three-ref.html": "wpt-reftest-reference",
+	},
+	// The *_chars / *_errors pages are the documents the decode
+	// suites load into a frame, without tests of their own.
+	"encoding/legacy-mb-japanese/euc-jp": {
+		"eucjp_chars-cseucpkdfmtjapanese.html": "wpt-support-document",
+		"eucjp_chars-x-euc-jp.html":            "wpt-support-document",
+		"eucjp_chars.html":                     "wpt-support-document",
+		"eucjp_errors.html":                    "wpt-support-document",
+	},
+	"encoding/legacy-mb-japanese/iso-2022-jp": {
+		"iso2022jp_chars-csiso2022jp.html": "wpt-support-document",
+		"iso2022jp_chars.html":             "wpt-support-document",
+		"iso2022jp_errors.html":            "wpt-support-document",
+	},
+	"encoding/legacy-mb-japanese/shift_jis": {
+		"sjis_chars-csshiftjis.html":  "wpt-support-document",
+		"sjis_chars-ms932.html":       "wpt-support-document",
+		"sjis_chars-ms_kanji.html":    "wpt-support-document",
+		"sjis_chars-shift-jis.html":   "wpt-support-document",
+		"sjis_chars-sjis.html":        "wpt-support-document",
+		"sjis_chars-windows-31j.html": "wpt-support-document",
+		"sjis_chars-x-sjis.html":      "wpt-support-document",
+		"sjis_chars.html":             "wpt-support-document",
+		"sjis_errors.html":            "wpt-support-document",
+	},
+	"encoding/legacy-mb-korean/euc-kr": {
+		"euckr_chars-cseuckr.html":        "wpt-support-document",
+		"euckr_chars-csksc56011987.html":  "wpt-support-document",
+		"euckr_chars-iso-ir-149.html":     "wpt-support-document",
+		"euckr_chars-korean.html":         "wpt-support-document",
+		"euckr_chars-ks_c_5601-1987.html": "wpt-support-document",
+		"euckr_chars-ks_c_5601-1989.html": "wpt-support-document",
+		"euckr_chars-ksc5601.html":        "wpt-support-document",
+		"euckr_chars-ksc_5601.html":       "wpt-support-document",
+		"euckr_chars-windows-949.html":    "wpt-support-document",
+		"euckr_chars.html":                "wpt-support-document",
+		"euckr_errors.html":               "wpt-support-document",
+	},
+	"encoding/legacy-mb-tchinese/big5": {
+		"big5_chars-big5-hkscs.html": "wpt-support-document",
+		"big5_chars-cn-big5.html":    "wpt-support-document",
+		"big5_chars-csbig5.html":     "wpt-support-document",
+		"big5_chars-x-x-big5.html":   "wpt-support-document",
+		"big5_chars.html":            "wpt-support-document",
+		"big5_chars_extra.html":      "wpt-support-document",
+		"big5_errors.html":           "wpt-support-document",
+	},
 }
 
 // reportShim replaces /resources/testharnessreport.js. It registers
@@ -4449,6 +4506,25 @@ func readTest(areaDir, name string) ([]byte, error) {
 	return []byte(windowWrapper(name, string(raw))), nil
 }
 
+// variantsAtOnce returns how many query variants of a file run at the
+// same time. Only the legacy multi-byte suites of encoding, with their
+// hundreds of variants that mostly wait for frames, run more than one.
+// Their encode-href suites do all their work in one long synchronous job
+// instead, and the job memory limit counts the heap of the whole
+// process, so running several of those together would trip it.
+func variantsAtOnce(areaDir, name string) int {
+	if strings.HasPrefix(areaDir, "encoding/legacy-mb-") && !strings.Contains(name, "-encode-href") {
+		return variantWorkers
+	}
+	return 1
+}
+
+const (
+	variantWorkers = 8
+	// maxLoggedFails bounds the failures logged per file.
+	maxLoggedFails = 1000
+)
+
 // runVariants runs one vendored test file once per query variant it
 // declares (Issue #902), or once without a query when it declares
 // none, and merges the runs into a single report. Results are
@@ -4471,9 +4547,23 @@ func runVariants(t *testing.T, areaDir, name string) fileReport {
 	if len(variants) == 0 {
 		return runFile(t, areaDir, name, "")
 	}
+	// Most of a variant's time is the settle wait, so an area with
+	// very many variants runs several at once (Issue #913).
+	reps := make([]fileReport, len(variants))
+	sem := make(chan struct{}, variantsAtOnce(areaDir, name))
+	var wg sync.WaitGroup
+	for i, v := range variants {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			reps[i] = runFile(t, areaDir, name, v)
+		}()
+	}
+	wg.Wait()
 	var merged fileReport
 	for i, v := range variants {
-		rep := runFile(t, areaDir, name, v)
+		rep := reps[i]
 		t.Logf("%s%s: collected %d result(s), done=%v capped=%v waited=%s",
 			name, v, len(rep.Results), rep.Done, rep.Capped, rep.Waited.Round(time.Millisecond))
 		if i == 0 {
@@ -4742,12 +4832,18 @@ func runArea(t *testing.T, kind, areaDir, baseline string) {
 			t.Logf("%s: no subtest results (done=%v harness=%d %q)", name, rep.Done, rep.HarnessStatus, rep.HarnessMessage)
 			continue
 		}
+		logged := 0
 		for i, r := range rep.Results {
 			total++
 			if r.Status != 0 {
 				fails["wpt:"+name+"#"+itoa(i)] = statusClass(r.Status)
-				t.Logf("FAIL %s#%d %q: %s", name, i, r.Name, r.Message)
+				if logged++; logged <= maxLoggedFails {
+					t.Logf("FAIL %s#%d %q: %s", name, i, r.Name, r.Message)
+				}
 			}
+		}
+		if logged > maxLoggedFails {
+			t.Logf("%s: %d more failures not logged", name, logged-maxLoggedFails)
 		}
 	}
 	finish(t, kind, baseline, total, skipped, limited, fails)
@@ -4787,6 +4883,42 @@ func TestWPTAbort(t *testing.T) {
 
 func TestWPTObservable(t *testing.T) {
 	runArea(t, "wpt-observable", "dom/observable/tentative", "baseline-observable.txt")
+}
+
+func TestWPTEncoding(t *testing.T) {
+	runArea(t, "wpt-encoding", "encoding", "baseline-encoding.txt")
+}
+
+func TestWPTEncodingStreams(t *testing.T) {
+	runArea(t, "wpt-encoding-streams", "encoding/streams", "baseline-encoding-streams.txt")
+}
+
+func TestWPTEncodingEUCJP(t *testing.T) {
+	runArea(t, "wpt-encoding-euc-jp", "encoding/legacy-mb-japanese/euc-jp", "baseline-encoding-euc-jp.txt")
+}
+
+func TestWPTEncodingISO2022JP(t *testing.T) {
+	runArea(t, "wpt-encoding-iso-2022-jp", "encoding/legacy-mb-japanese/iso-2022-jp", "baseline-encoding-iso-2022-jp.txt")
+}
+
+func TestWPTEncodingShiftJIS(t *testing.T) {
+	runArea(t, "wpt-encoding-shift_jis", "encoding/legacy-mb-japanese/shift_jis", "baseline-encoding-shift_jis.txt")
+}
+
+func TestWPTEncodingEUCKR(t *testing.T) {
+	runArea(t, "wpt-encoding-euc-kr", "encoding/legacy-mb-korean/euc-kr", "baseline-encoding-euc-kr.txt")
+}
+
+func TestWPTEncodingGB18030(t *testing.T) {
+	runArea(t, "wpt-encoding-gb18030", "encoding/legacy-mb-schinese/gb18030", "baseline-encoding-gb18030.txt")
+}
+
+func TestWPTEncodingGBK(t *testing.T) {
+	runArea(t, "wpt-encoding-gbk", "encoding/legacy-mb-schinese/gbk", "baseline-encoding-gbk.txt")
+}
+
+func TestWPTEncodingBig5(t *testing.T) {
+	runArea(t, "wpt-encoding-big5", "encoding/legacy-mb-tchinese/big5", "baseline-encoding-big5.txt")
 }
 
 func TestWPTSanitizer(t *testing.T) {

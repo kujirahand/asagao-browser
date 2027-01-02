@@ -269,7 +269,9 @@
 // (Issue #908; the API was implemented in Issue #1011 and
 // 230 of 247 subtests pass. It
 // is the first area whose suites are .any.js / .window.js
-// sources).
+// sources), and encoding with its streams and legacy-mb-*
+// subdirectories (Issue #913, measured and baselined only:
+// 3,805 of 265,153 subtests pass).
 // Everything lives behind the "wpt" build
 // tag and runs only through `just test-wpt` (which adds the
 // asagao_js tag), so `go test ./...` and `just check` never pay
@@ -321,8 +323,10 @@
 // baseline-css-grid-*.txt files and the two
 // baseline-css-cascade*.txt files and the nine
 // baseline-css-selectors*.txt files and
-// baseline-css-cssom.txt and baseline-observable.txt, one
-// `wpt:<file>#<subtest-index> <class>` per line. A run passes only
+// baseline-css-cssom.txt, baseline-observable.txt and the nine
+// baseline-encoding*.txt files, one
+// `wpt:<file>#<subtest-index> <class>` per line (the encoding files
+// join consecutive indexes to `#<first>-<last>`). A run passes only
 // when the actual failure set equals the area's baseline.
 // Regenerate with UPDATE_BASELINE=1.
 //
