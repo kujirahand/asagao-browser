@@ -3,6 +3,7 @@
 package scripting
 
 import (
+	"github.com/kujirahand/jswani-go/file"
 	"github.com/kujirahand/jswani-go/jswani"
 
 	"github.com/kujirahand/asagao-browser/internal/dom"
@@ -66,6 +67,12 @@ func (s *jswaniSession) reportException(v jswani.Value) {
 // (winStandinFor) when the exception belongs to that frame's realm
 // (Issue #881).
 func (s *jswaniSession) reportExceptionAt(target *dom.Node, v jswani.Value) {
+	s.reportExceptionPos(target, v, file.Position{})
+}
+
+// reportExceptionPos is reportExceptionAt with the script position the
+// ErrorEvent names; the zero Position stands for an unknown one.
+func (s *jswaniSession) reportExceptionPos(target *dom.Node, v jswani.Value, pos file.Position) {
 	if s.reportingException || s.evProtos == nil || s.evProtos.error == nil {
 		s.log("error", describeReported(v))
 		return
@@ -83,9 +90,9 @@ func (s *jswaniSession) reportExceptionAt(target *dom.Node, v jswani.Value) {
 	}
 	evObj, st := s.newEvent(nil, "error", false, true, s.evProtos.error, map[string]jswani.Value{
 		"message":  s.vm.ToValue(msg),
-		"filename": s.vm.ToValue(""),
-		"lineno":   s.vm.ToValue(0),
-		"colno":    s.vm.ToValue(0),
+		"filename": s.vm.ToValue(pos.Filename),
+		"lineno":   s.vm.ToValue(pos.Line),
+		"colno":    s.vm.ToValue(pos.Column),
 		"error":    v,
 	})
 	s.reportingException = true

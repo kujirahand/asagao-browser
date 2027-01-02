@@ -1,0 +1,17 @@
+wpt:observable-constructor.window.js#0 fail
+wpt:observable-constructor.window.js#2 fail
+wpt:observable-constructor.window.js#3 fail
+wpt:observable-event-target-window-realm.window.js#0 fail
+wpt:observable-event-target-window-realm.window.js#1 fail
+wpt:observable-event-target-window-realm.window.js#2 fail
+wpt:observable-event-target-window-realm.window.js#3 fail
+wpt:observable-forEach.any.js#4 fail
+wpt:observable-forEach.window.js#1 fail
+wpt:observable-from.any.js#36 fail
+wpt:observable-from.any.js#40 fail
+wpt:observable-from.any.js#41 fail
+wpt:observable-from.any.js#45 fail
+wpt:observable-from.window.js#0 fail
+wpt:observable-from.window.js#1 fail
+wpt:observable-takeUntil.window.js#0 fail
+wpt:observable-takeUntil.window.js#1 fail

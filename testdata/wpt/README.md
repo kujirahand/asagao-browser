@@ -1,7 +1,7 @@
-# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL / UI Events / Resize Observer / Intersection Observer / HTML Syntax / HTML Web App APIs / HTML DOM / CSS Flexbox / CSS Grid / CSS Cascade / CSS Selectors / CSSOM)
+# WPT test data (DOM Traversal / Nodes / Events / Ranges / Parsing / Collections / Lists / Abort / Sanitizer / Custom Elements / Shadow DOM / Console / HR-Time / Web Locks / Storage / Quirks / Compat / CORS / Cookies / WebIDL / UI Events / Resize Observer / Intersection Observer / HTML Syntax / HTML Web App APIs / HTML DOM / CSS Flexbox / CSS Grid / CSS Cascade / CSS Selectors / CSSOM / Observable)
 
 Vendored subset of [web-platform-tests/wpt](https://github.com/web-platform-tests/wpt)
-for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939, #938, #937, #936, #935, #934, #933, #931, #932, #930, #929, #928). The tests run only via
+for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944, #945, #946, #947, #943, #942, #941, #940, #939, #938, #937, #936, #935, #934, #933, #931, #932, #930, #929, #928, #908). The tests run only via
 `just test-wpt`; the normal test suite does not read this directory.
 
 ## Contents and provenance
@@ -26,6 +26,8 @@ for the WPT testharness harness (Issues #858, #864, #900, #909, #924, #925, #944
 | `dom/collections/*.html` (top level only) | `dom/collections/` | 12 |
 | `dom/lists/*.html` (top level only) | `dom/lists/` | 5 |
 | `dom/abort/*.html` (top level only) | `dom/abort/` | 3 |
+| `dom/observable/tentative/*` (top level only; `.any.js` / `.window.js` sources and HTML suites) | `dom/observable/tentative/` | 31 |
+| `dom/observable/tentative/resources/*` (frame documents of the two incumbent suites) | `dom/observable/tentative/resources/` | 2 |
 | `common/utils.js` (shared helper for the collections GC and domparsing stream suites) | `common/` | 1 |
 | `sanitizer-api/*.html` (top level only) | `sanitizer-api/` | 50 |
 | `sanitizer-api/*.sub.dat` (html5lib testcase data that four suites fetch) | `sanitizer-api/` | 5 |
@@ -204,7 +206,17 @@ Not vendored, with reasons:
 
 - `.window.js` / `.any.js` sources (e.g. `dom/nodes/adoption.window.js`,
   `dom/events/EventTarget-addEventListener.any.js`): a WPT runner first
-  expands them into generated HTML wrappers, which is out of scope.
+  expands them into generated HTML wrappers. Until Issue #908 the
+  harness could not do that, so the areas measured before it leave
+  these sources out, as the entries below record. It can now (see
+  "How the harness uses these files"), so an area can take them in
+  when it is measured again; `dom/observable` is the only one that
+  has them so far.
+- `dom/observable/tentative/crashtests/` (two `.any.js` crash tests, a
+  subdirectory, as below), `dom/observable/WEB_FEATURES.yml`
+  (repository metadata) and
+  `observable-event-target-window-realm.window.js.headers` (an
+  Origin-Agent-Cluster header, which needs a WPT server).
 - Non-HTML test documents (`.xhtml`, `.svg`, `.xml`, `.htm`): the harness
   runs testharness HTML files only.
 - Subdirectories other than `support/` / `resources/`:
@@ -784,6 +796,16 @@ disables testharness.js's own HTML result rendering) and registers
 subtest results for the harness to read back. The vendored
 `testharnessreport.js` itself is kept unmodified for provenance.
 
+`.any.js` and `.window.js` sources run through a generated HTML wrapper
+(`internal/wpttest/wrapper.go`, Issue #908) with the same layout as
+wptserve's `.any.html` / `.window.html`: the `// META:` lines at the top
+of the source become the title, the query variants and the helper
+scripts, `.any.js` gets the `self.GLOBAL` object, and the document URL
+is the wrapper's. Baseline keys name the source file. Only the window
+wrapper is generated: the dedicated-worker run WPT also makes of an
+`.any.js` source by default is not measured, and a source whose
+`global=` list leaves out `window` is skipped (`no-window-global`).
+
 Each area has its own baseline file in `internal/wpttest`
 (`baseline.txt` for traversal, `baseline-nodes.txt`,
 `baseline-events.txt`, `baseline-ranges.txt`, `baseline-parsing.txt`,
@@ -799,7 +821,8 @@ Each area has its own baseline file in `internal/wpttest`
 `baseline-uievents.txt` / `baseline-resize-observer.txt` /
 `baseline-intersection-observer.txt` and the twenty-three
 `baseline-html-webappapis-*.txt` files and the nine
-`baseline-css-selectors*.txt` files) and its own summary line, so the areas' pass
+`baseline-css-selectors*.txt` files and
+`baseline-observable.txt`) and its own summary line, so the areas' pass
 rates stay visible separately. Files the harness does not run at all
 are listed in `skippedFiles` in `wpt_test.go` with a reason (testdriver
 trusted input, secure-context `.https.html`, WPT server `{{...}}`
@@ -2562,6 +2585,61 @@ sheet / firstChild glue, constructable stylesheet
 application and `title`, namespaced selector
 serialization, pseudo-element getComputedStyle, and
 ES-module support files in the harness.
+
+## Measured results (2027-01-02, Issue #908)
+
+The `dom/observable` area was vendored, measured and baselined only; no
+product code was changed for it. All its suites are in `tentative/`,
+and 28 of the 31 are `.any.js` / `.window.js` sources, run in a window
+through the generated wrappers described above.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| dom/observable | 247 | 3 | 0 | 247 | 0.0% |
+
+- **Every failure is the missing API.** `Observable`, `Subscriber` and
+  `EventTarget.prototype.when()` are not implemented: 230 subtests stop
+  at `Observable is not defined`, 6 at the missing `when` method, 7 at
+  the suites' own `assert_implements` checks, and the other 4 are
+  assertions that see one of those errors instead of the expected
+  result. All 28 files complete and report all their subtests.
+- **Skipped (3 files)**: `observable-event-target-incumbent.html` and
+  `observable-from-iterable-abort-incumbent.html` build a cross-origin
+  frame URL from `/common/get-host-info.sub.js` at the top level
+  (`wpt-server-substitution`), and `idlharness.html` needs the
+  idlharness support scripts (`idlharness-not-vendored`).
+
+## Measured results (2027-01-02, Issue #1011)
+
+The Observable API was implemented and the `dom/observable` baseline
+re-recorded; the suites and skips are those of Issue #908 above.
+
+| Area | total | skipped | pass | known-fail | pass-rate |
+|---|---|---|---|---|---|
+| dom/observable | 247 | 3 | 230 | 17 | 93.1% |
+
+The same change makes the default abort reason a `DOMException`, which
+fixes `reason-constructor.html` in `dom/abort` (now 2 of 3).
+
+The remaining failures are limits outside the API itself:
+
+- **Blank frames share the parent's realm (12)**: a blank `iframe` a
+  script inserts has no session of its own, so `contentWindow.eval` runs
+  in the parent, where `window.frameElement` is null, and its
+  `Observable` is the parent's. These are 3 subtests of
+  `observable-constructor.window.js`, all 4 of
+  `observable-event-target-window-realm.window.js`, 1 of
+  `observable-forEach.window.js`, and 2 each of
+  `observable-from.window.js` and `observable-takeUntil.window.js`. Some
+  other detached-document subtests pass without the frame ever being
+  detached; `TestObservableAcrossFrames` in `internal/scripting` covers
+  the behaviour with a frame that has its own realm.
+- **`queueMicrotask` is a separate queue (3)**: its callbacks run after
+  all pending promise reactions (Issue #365), so the interleaving that
+  `observable-forEach.any.js` #4 and `observable-from.any.js` #36 and
+  #41 check is not reproduced.
+- **No `unhandledrejection` event (2)**: `observable-from.any.js` #40
+  and #45 wait for it.
 
 ## Updating
 
