@@ -1302,7 +1302,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 			panic(vm.NewTypeError("cannot append to a text node"))
 		}
 		if hostIncludingInclusiveAncestor(c, n) {
-			panic(vm.NewTypeError("cannot append a node to itself or its descendant"))
+			panic(hierarchyErr("cannot insert a node into itself or its descendant"))
 		}
 	}
 	var insertChild func(n, c, before *dom.Node)
@@ -1395,7 +1395,7 @@ func installDocument(vm *jswani.Runtime, doc *dom.Document, decorate func(o *jsw
 		// would make the Parent chain a cycle and every recursive tree
 		// walk would overflow the stack, so validate again. This is the
 		// spec's pre-insertion hierarchy check, so it throws
-		// HierarchyRequestError rather than checkChild's TypeError.
+		// HierarchyRequestError, as checkChild does.
 		if hostIncludingInclusiveAncestor(c, n) {
 			panic(hierarchyErr("cannot insert a node into itself or its descendant"))
 		}
